@@ -12,7 +12,8 @@ The asset `GATED` is a Stellar asset whose issuer has auth required, revocable a
 | (d) Revoked buyer | `revoked_buyer_repay_succeeds_and_new_auction_fails` | **Pass.** After `set_authorized(buyer, false)`, `settle` succeeds, `new_auction` fails with error 1211 (InvalidLiquidation), `claim` fails and the GATED stays in the escrow. | 2026-12-18 |
 | (e) Restricted note as a Blend reserve | `note_is_accepted_as_blend_reserve` | **Pass.** Blend lists NOTE, which moves only between the pool and holders the cover registers. A registered holder supplies it, borrows, repays and withdraws. An unregistered stranger fills a liquidation and gets the NOTE position, but cannot withdraw NOTE (`NotAllowed`), and the pool's balance is unchanged. Not yet run with the escrow as the note holder. | 2026-12-18 |
 | (a) Official factory pool on testnet | testnet script | Not started (due 22 Dec) | |
-| (f) Title-mode probe spike | testnet script | Not started (due 22 Dec) | |
+| (f) Title-mode probe, local | `contracts/title-escrow` tests (14) | **Pass.** An unauthorized escrow works as the SAC spender. `probe` always reverts with ProbeOk (9001) and changes nothing. If the borrower is deauthorized, the probe gives ProbeOk, so the fault is on the borrower's side. The underwriter's side fails with an exact SAC code: frozen #11, shares moved or clawed back #10, allowance revoked or expired #9. Every function needs the desk's auth, `pull` runs at most once, and zero or negative amounts are rejected. | 2026-12-18 |
+| (f) Title-mode probe, testnet | classic accounts with trustlines | Not started (due 22 Dec): the sell-offer forgery, B's trustline limit, a missing trustline, and U = issuer. Local tests use contract balances, which have no trustlines. | |
 
 Supporting tests, all passing: `reserve_covers_one_loan_only`, `stranger_cannot_force_a_healthy_loan_to_exit`, `approved_buyer_claims_after_settle`.
 
