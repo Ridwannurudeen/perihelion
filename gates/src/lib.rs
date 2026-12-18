@@ -1,0 +1,9 @@
+//! Gate tests for the covered-loan merge, run against Blend v2's real wasm
+//! (pinned in `blend-wasm/`, hashes in `blend-wasm/SHA256SUMS`).
+#![cfg(test)]
+
+mod blend;
+mod fixture;
+mod gate_b;
+mod gate_cd;
+mod gate_e;

@@ -1,0 +1,174 @@
+//! Gates (c) and (d): the covered loan. A per-loan escrow owns the Blend
+//! position and holds the buyer's reserved cash; `settle` exits in one call.
+//! Settlement runs with real auth: only the caller's own signature is mocked,
+//! and the escrow authorizes the pool's token pulls itself.
+
+use loan_escrow::{EscrowError, LoanEscrow, LoanEscrowClient, Status};
+use soroban_sdk::{
+    testutils::{Address as _, MockAuth, MockAuthInvoke},
+    vec, Address, Error, IntoVal,
+};
+
+use crate::fixture::*;
+
+const COLLATERAL: i128 = 1_000 * SCALAR_7;
+const LOAN: i128 = 850 * SCALAR_7;
+const RESERVE: i128 = 1_000 * SCALAR_7;
+const POOL_INVALID_LIQUIDATION: u32 = 1211;
+
+struct Covered<'a> {
+    f: Fixture<'a>,
+    escrow: LoanEscrowClient<'a>,
+    borrower: Address,
+    buyer: Address,
+}
+
+fn open_covered_loan<'a>() -> Covered<'a> {
+    let f = Fixture::new();
+    let e = &f.env;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+
+    let maturity = e.ledger().timestamp() + 30 * 24 * 3600;
+    let escrow_id = e.register(
+        LoanEscrow,
+        (
+            f.pool.address.clone(),
+            f.gated.id.clone(),
+            f.usdc.id.clone(),
+            borrower.clone(),
+            buyer.clone(),
+            RESERVE,
+            maturity,
+        ),
+    );
+    // Variant A: the issuer approves the escrow to hold the gated asset.
+    f.gated.admin.set_authorized(&escrow_id, &true);
+    let escrow = LoanEscrowClient::new(e, &escrow_id);
+    escrow.open(&COLLATERAL, &LOAN);
+    assert_eq!(f.usdc.token.balance(&borrower), LOAN);
+
+    Covered {
+        f,
+        escrow,
+        borrower,
+        buyer,
+    }
+}
+
+/// Enforce real auth from here on, mocking only `who`'s signature on `settle`.
+fn sign_settle(c: &Covered, who: &Address) {
+    c.f.env.mock_auths(&[MockAuth {
+        address: who,
+        invoke: &MockAuthInvoke {
+            contract: &c.escrow.address,
+            fn_name: "settle",
+            args: (who.clone(),).into_val(&c.f.env),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+fn assert_exited(c: &Covered) {
+    let positions = c.f.pool.get_positions(&c.escrow.address);
+    assert!(positions.liabilities.is_empty(), "no debt left in the pool");
+    assert!(
+        positions.collateral.is_empty(),
+        "no collateral left in the pool"
+    );
+    assert!(c.f.pool.try_get_auction(&0, &c.escrow.address).is_err());
+    assert_eq!(c.f.gated.token.balance(&c.escrow.address), COLLATERAL);
+    assert_eq!(c.escrow.loan().status, Status::Settled);
+}
+
+#[test]
+fn covered_exit_no_auction_is_one_call() {
+    let c = open_covered_loan();
+    c.f.jump_blocks(100);
+    sign_settle(&c, &c.borrower);
+    c.escrow.settle(&c.borrower);
+    assert_exited(&c);
+}
+
+#[test]
+fn covered_exit_with_open_auction_is_one_call() {
+    let c = open_covered_loan();
+    c.f.set_gated_price(0_9000000);
+    c.f.start_liquidation(&c.escrow.address);
+    c.f.jump_blocks(50);
+    c.f.set_gated_price(0_9000000);
+
+    // A stranger, not the borrower, runs the exit while the auction is live.
+    let stranger = Address::generate(&c.f.env);
+    sign_settle(&c, &stranger);
+    c.escrow.settle(&stranger);
+    assert_exited(&c);
+}
+
+#[test]
+fn revoked_buyer_repay_succeeds_and_new_auction_fails() {
+    let c = open_covered_loan();
+    c.f.gated.admin.set_authorized(&c.buyer, &false);
+
+    sign_settle(&c, &c.borrower);
+    c.escrow.settle(&c.borrower);
+    assert_exited(&c);
+
+    c.f.env.mock_all_auths();
+    let e = &c.f.env;
+    let auction = c.f.pool.try_new_auction(
+        &0,
+        &c.escrow.address,
+        &vec![e, c.f.usdc.id.clone()],
+        &vec![e, c.f.gated.id.clone()],
+        &100,
+    );
+    assert_eq!(
+        auction.err().unwrap().unwrap(),
+        Error::from_contract_error(POOL_INVALID_LIQUIDATION)
+    );
+
+    // Delivery is a separate pull: it fails for the revoked buyer and the
+    // tokens stay in the escrow.
+    assert!(c.escrow.try_claim().is_err());
+    assert_eq!(c.f.gated.token.balance(&c.escrow.address), COLLATERAL);
+    assert_eq!(c.f.gated.token.balance(&c.buyer), 0);
+}
+
+#[test]
+fn reserve_covers_one_loan_only() {
+    let c = open_covered_loan();
+    let again = c.escrow.try_open(&COLLATERAL, &LOAN);
+    assert_eq!(
+        again.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::WrongState as u32)
+    );
+}
+
+#[test]
+fn stranger_cannot_force_a_healthy_loan_to_exit() {
+    let c = open_covered_loan();
+    let stranger = Address::generate(&c.f.env);
+    sign_settle(&c, &stranger);
+    let forced = c.escrow.try_settle(&stranger);
+    assert_eq!(
+        forced.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::NotSettleable as u32)
+    );
+}
+
+#[test]
+fn approved_buyer_claims_after_settle() {
+    let c = open_covered_loan();
+    sign_settle(&c, &c.borrower);
+    c.escrow.settle(&c.borrower);
+    c.f.env.mock_all_auths();
+    c.escrow.claim();
+    assert_eq!(c.f.gated.token.balance(&c.buyer), COLLATERAL);
+    assert_eq!(c.f.gated.token.balance(&c.escrow.address), 0);
+    assert!(
+        c.f.usdc.token.balance(&c.buyer) > 0,
+        "unused reserve returns to the buyer"
+    );
+}

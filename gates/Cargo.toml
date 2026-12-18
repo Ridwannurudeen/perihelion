@@ -1,0 +1,13 @@
+[package]
+name = "gates"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+loan-escrow = { path = "../contracts/loan-escrow", features = ["testutils"] }
+note = { path = "../contracts/note", features = ["testutils"] }
