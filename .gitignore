@@ -1,2 +1,3 @@
 target/
 test_snapshots/
+scripts/testnet/gate_a.log
