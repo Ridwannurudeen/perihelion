@@ -30,6 +30,7 @@ pub struct Config {
     pub asset: Address,
     pub cash: Address,
     pub underwriter: Address,
+    pub recipient: Address,
     pub shares: i128,
 }
 
@@ -63,6 +64,7 @@ impl TitleEscrow {
         asset: Address,
         cash: Address,
         underwriter: Address,
+        recipient: Address,
         shares: i128,
     ) {
         desk.require_auth();
@@ -77,6 +79,7 @@ impl TitleEscrow {
                 asset,
                 cash,
                 underwriter,
+                recipient,
                 shares,
             },
         );
@@ -85,8 +88,8 @@ impl TitleEscrow {
             .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
     }
 
-    /// Move the underwriter's shares to `to` through the allowance.
-    pub fn pull(e: Env, to: Address) {
+    /// Move the underwriter's shares to the recipient through the allowance.
+    pub fn pull(e: Env) {
         let config = load(&e);
         config.desk.require_auth();
         if e.storage().instance().get(&Key::Pulled).unwrap_or(false) {
@@ -96,7 +99,7 @@ impl TitleEscrow {
         token::Client::new(&e, &config.asset).transfer_from(
             &me,
             &config.underwriter,
-            &to,
+            &config.recipient,
             &config.shares,
         );
         e.storage().instance().set(&Key::Pulled, &true);
@@ -184,7 +187,14 @@ mod test {
 
         let escrow = e.register(
             TitleEscrow,
-            (desk.clone(), asset.clone(), cash.clone(), u.clone(), SHARES),
+            (
+                desk.clone(),
+                asset.clone(),
+                cash.clone(),
+                u.clone(),
+                b.clone(),
+                SHARES,
+            ),
         );
 
         TokenClient::new(e, &asset).approve(&u, &escrow, &SHARES, &LIVE_UNTIL);
@@ -213,6 +223,7 @@ mod test {
         let asset = Address::generate(e);
         let cash = Address::generate(e);
         let underwriter = Address::generate(e);
+        let recipient = Address::generate(e);
         let id = e.register(
             TitleEscrow,
             (
@@ -220,6 +231,7 @@ mod test {
                 asset.clone(),
                 cash.clone(),
                 underwriter.clone(),
+                recipient.clone(),
                 1_i128,
             ),
         );
@@ -230,6 +242,7 @@ mod test {
                 asset.clone(),
                 cash.clone(),
                 underwriter.clone(),
+                recipient.clone(),
                 shares,
             );
         })
@@ -245,7 +258,7 @@ mod test {
         let escrow = TitleEscrowClient::new(&e, &c.escrow);
         let asset = TokenClient::new(&e, &c.asset);
 
-        escrow.pull(&c.b);
+        escrow.pull();
 
         assert_eq!(asset.balance(&c.b), SHARES);
         assert_eq!(asset.balance(&c.u), 0);
@@ -280,7 +293,7 @@ mod test {
 
         admin.set_authorized(&c.b, &false);
 
-        assert!(escrow.try_pull(&c.b).is_err());
+        assert!(escrow.try_pull().is_err());
         assert_eq!(
             probe_error(&escrow),
             Error::from_contract_error(EscrowError::ProbeOk as u32)
@@ -296,7 +309,7 @@ mod test {
 
         admin.set_authorized(&c.u, &false);
 
-        assert!(escrow.try_pull(&c.b).is_err());
+        assert!(escrow.try_pull().is_err());
         assert_probe_error(
             &escrow,
             Error::from_contract_error(SAC_BALANCE_DEAUTHORIZED_ERROR),
@@ -315,7 +328,7 @@ mod test {
         admin.set_authorized(&other, &true);
         asset.transfer(&c.u, &other, &SHARES);
 
-        assert!(escrow.try_pull(&c.b).is_err());
+        assert!(escrow.try_pull().is_err());
         assert_probe_error(&escrow, Error::from_contract_error(SAC_BALANCE_ERROR));
     }
 
@@ -328,7 +341,7 @@ mod test {
 
         asset.approve(&c.u, &c.escrow, &0, &LIVE_UNTIL);
 
-        assert!(escrow.try_pull(&c.b).is_err());
+        assert!(escrow.try_pull().is_err());
         assert_probe_error(&escrow, Error::from_contract_error(SAC_ALLOWANCE_ERROR));
     }
 
@@ -342,7 +355,7 @@ mod test {
             li.sequence_number = LIVE_UNTIL + 1;
         });
 
-        assert!(escrow.try_pull(&c.b).is_err());
+        assert!(escrow.try_pull().is_err());
         assert_probe_error(&escrow, Error::from_contract_error(SAC_ALLOWANCE_ERROR));
     }
 
@@ -355,7 +368,7 @@ mod test {
 
         admin.clawback(&c.u, &SHARES);
 
-        assert!(escrow.try_pull(&c.b).is_err());
+        assert!(escrow.try_pull().is_err());
         assert_probe_error(&escrow, Error::from_contract_error(SAC_BALANCE_ERROR));
     }
 
@@ -372,7 +385,7 @@ mod test {
         let auth_error =
             Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction);
         e.mock_auths(&[]);
-        assert_eq!(escrow.try_pull(&c.b).err().unwrap().unwrap(), auth_error);
+        assert_eq!(escrow.try_pull().err().unwrap().unwrap(), auth_error);
         assert_eq!(escrow.try_probe().err().unwrap().unwrap(), auth_error);
         assert_eq!(
             escrow.try_pay(&c.b, &PAY_AMOUNT).err().unwrap().unwrap(),
@@ -414,11 +427,11 @@ mod test {
             invoke: &MockAuthInvoke {
                 contract: &c.escrow,
                 fn_name: "pull",
-                args: (c.b.clone(),).into_val(&e),
+                args: ().into_val(&e),
                 sub_invokes: &[],
             },
         }]);
-        escrow.pull(&c.b);
+        escrow.pull();
         assert_eq!(asset.balance(&c.b), SHARES);
     }
 
@@ -476,9 +489,9 @@ mod test {
         let escrow = TitleEscrowClient::new(&e, &c.escrow);
         let asset = TokenClient::new(&e, &c.asset);
 
-        escrow.pull(&c.b);
+        escrow.pull();
         assert_eq!(
-            escrow.try_pull(&c.b).err().unwrap().unwrap(),
+            escrow.try_pull().err().unwrap().unwrap(),
             Error::from_contract_error(EscrowError::AlreadyPulled as u32)
         );
         assert_eq!(asset.balance(&c.b), SHARES);

@@ -1,0 +1,222 @@
+## escrow_upload
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: 652642ff6ca504e2881d436ac93846925230988b04216652b92993e7f24778e4
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/testnet/tx/652642ff6ca504e2881d436ac93846925230988b04216652b92993e7f24778e4
+c4e8da4c22d7e5d997576cc462d5ab9fa6b2dafcda73713830cdc6e5bf6b6aea
+## desk_upload
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: 97cadebd19947d4f473b87873fc81a6fd0e388700fc4951715b09d0acb82f93b
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/testnet/tx/97cadebd19947d4f473b87873fc81a6fd0e388700fc4951715b09d0acb82f93b
+7ecdc6fdf086081f2a03aa410362b02109f1d25ae6d029fb2232fe55bb80c0f7
+## desk_deploy
+ℹ️  Deploying contract using wasm hash 7ecdc6fdf086081f2a03aa410362b02109f1d25ae6d029fb2232fe55bb80c0f7
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: 2a3c65072846b49d0e8687aa60b60745bc42adb8349951487dc484a7fe9bdfe1
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/testnet/tx/2a3c65072846b49d0e8687aa60b60745bc42adb8349951487dc484a7fe9bdfe1
+🔗 https://lab.stellar.org/r/testnet/contract/CCPAXTFSD2RVCKYVGNY6BKFHY2D2AMB2F3IU44DIGKGLNYE4HMO6YKEQ
+✅ Deployed!
+CCPAXTFSD2RVCKYVGNY6BKFHY2D2AMB2F3IU44DIGKGLNYE4HMO6YKEQ
+## desk_escrow5_open
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: 1d241751d7fdd6b5b603f1b521d1eed630831deb0a9ac2a58e845c58d5791392
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/testnet/tx/1d241751d7fdd6b5b603f1b521d1eed630831deb0a9ac2a58e845c58d5791392
+"CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAXKJRRAJ5MMQKTBW5ZJY3ICX"
+## u5_topup_case5
+ℹ️  Signing transaction: c93f6c2b27f820a4ed61c59dc8b728b82d49e745894c282366840ca61a9c8727
+
+## desk_escrow5_approve
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: d00df862436fe870311370eadd2a087a3a2ba99882a6b3b91e89b588c8b98cad
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/testnet/tx/d00df862436fe870311370eadd2a087a3a2ba99882a6b3b91e89b588c8b98cad
+📅 CD2QASF7HE76GV55SNYS2VJH5S4HKXT2SGGERAJWUEK5I6MA2BHADOMR - Success - Event: Approve (approve), from: "GDSMBBDGF7ADI5QSYNRDCHK4EZRO5VDO4IXRGVNCWQ67NE5PDSRAGAQT", spender: "CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAXKJRRAJ5MMQKTBW5ZJY3ICX", sep0011_asset: "TPROBE:GC4GH7OFK6YHRVY7CVE74QPGIKPDP7JB6P22H5OFZZAOUQ77I6CGNPJ6", amount: "10000000000", live_until_ledger: 6443130
+
+## case5 before
+U GDSMBBDGF7ADI5QSYNRDCHK4EZRO5VDO4IXRGVNCWQ67NE5PDSRAGAQT: trustline balance 1000.0000000 limit 922337203685.4775807 selling_liabilities 0.0000000 buying_liabilities 0.0000000 authorized True
+B GD7XDWEJOMIGBITNIYUREUXWRD2ORV26BB5QZES4QYW4UFA4RFG3NNUU: trustline balance 4000.0000000 limit 922337203685.4775807 selling_liabilities 0.0000000 buying_liabilities 0.0000000 authorized True
+SAC balance(U)          10000000000
+SAC allowance(U,escrow) 10000000000
+SAC authorized(B)       true
+ledger                  6322174
+## case5_deliver
+Delivered, pull Ok, probe NotRun, tx 9ae8a584d1c5f59057b5f8d51dd4625e6116a1f19ef4100b1af1745788530272, ledger 6322177
+## case5 after
+U GDSMBBDGF7ADI5QSYNRDCHK4EZRO5VDO4IXRGVNCWQ67NE5PDSRAGAQT: trustline balance 0.0000000 limit 922337203685.4775807 selling_liabilities 0.0000000 buying_liabilities 0.0000000 authorized True
+B GD7XDWEJOMIGBITNIYUREUXWRD2ORV26BB5QZES4QYW4UFA4RFG3NNUU: trustline balance 5000.0000000 limit 922337203685.4775807 selling_liabilities 0.0000000 buying_liabilities 0.0000000 authorized True
+SAC balance(U)          0
+SAC allowance(U,escrow) 0
+SAC authorized(B)       true
+ledger                  6322178
+## desk_escrow1_open
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: ebc6bf0c2ef4e02f46353db2f4bfc1e6c95493a02090c1176b90a881568ca484
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/testnet/tx/ebc6bf0c2ef4e02f46353db2f4bfc1e6c95493a02090c1176b90a881568ca484
+"CA7U5XLM5BI2W2NVB7JM2IFGSYRTUKHCRRSYWIJQFAKHDMAXOTDR2PVO"
+## desk_escrow1_approve
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: 1c04644d7949df6b8a6ccbc48bde874d95e6e1e84e3964539714bf04bead4595
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/testnet/tx/1c04644d7949df6b8a6ccbc48bde874d95e6e1e84e3964539714bf04bead4595
+📅 CD2QASF7HE76GV55SNYS2VJH5S4HKXT2SGGERAJWUEK5I6MA2BHADOMR - Success - Event: Approve (approve), from: "GCXEH6OTI7FRCVR2NMJ45HSQWQO555Q3YX54ZPLL5OXI24CMYPPL5VWM", spender: "CA7U5XLM5BI2W2NVB7JM2IFGSYRTUKHCRRSYWIJQFAKHDMAXOTDR2PVO", sep0011_asset: "TPROBE:GC4GH7OFK6YHRVY7CVE74QPGIKPDP7JB6P22H5OFZZAOUQ77I6CGNPJ6", amount: "10000000000", live_until_ledger: 6443142
+
+## case1 before
+U GCXEH6OTI7FRCVR2NMJ45HSQWQO555Q3YX54ZPLL5OXI24CMYPPL5VWM: trustline balance 1000.0000000 limit 922337203685.4775807 selling_liabilities 1000.0000000 buying_liabilities 0.0000000 authorized True
+B GD7XDWEJOMIGBITNIYUREUXWRD2ORV26BB5QZES4QYW4UFA4RFG3NNUU: trustline balance 5000.0000000 limit 922337203685.4775807 selling_liabilities 0.0000000 buying_liabilities 0.0000000 authorized True
+SAC balance(U)          10000000000
+SAC allowance(U,escrow) 10000000000
+SAC authorized(B)       true
+ledger                  6322187
+## case1_deliver
+UnderwriterSide, pull Contract #10, probe Contract #10, tx b564e7d96140c07684042ed736f40058f74a7e0ac4033752b7dde038394a26ec, ledger 6322189
+## case1 after
+U GCXEH6OTI7FRCVR2NMJ45HSQWQO555Q3YX54ZPLL5OXI24CMYPPL5VWM: trustline balance 1000.0000000 limit 922337203685.4775807 selling_liabilities 1000.0000000 buying_liabilities 0.0000000 authorized True
+B GD7XDWEJOMIGBITNIYUREUXWRD2ORV26BB5QZES4QYW4UFA4RFG3NNUU: trustline balance 5000.0000000 limit 922337203685.4775807 selling_liabilities 0.0000000 buying_liabilities 0.0000000 authorized True
+SAC balance(U)          10000000000
+SAC allowance(U,escrow) 10000000000
+SAC authorized(B)       true
+ledger                  6322190
+## desk_escrow2_open
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: 13e0d9d912b9679f735a26c8dc764a498b3cd8d2accd71432de78632d738c2e7
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/testnet/tx/13e0d9d912b9679f735a26c8dc764a498b3cd8d2accd71432de78632d738c2e7
+"CADU7A3NYPLRTGPX7ZNLSENGG6SGXASQGCRWTGRSQ5XUG2SIE3QUIWZW"
+## desk_escrow2_approve
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: f53dfa0204cf2ec89856bf8f14b648d32d28d4bc90f8f8c3c5f1b3ae17b62942
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/testnet/tx/f53dfa0204cf2ec89856bf8f14b648d32d28d4bc90f8f8c3c5f1b3ae17b62942
+📅 CD2QASF7HE76GV55SNYS2VJH5S4HKXT2SGGERAJWUEK5I6MA2BHADOMR - Success - Event: Approve (approve), from: "GDJILLVLARUPOLF7AHSTZEJF35LHOCEXETPLMZLH6R25UMFSUYZSRNHI", spender: "CADU7A3NYPLRTGPX7ZNLSENGG6SGXASQGCRWTGRSQ5XUG2SIE3QUIWZW", sep0011_asset: "TPROBE:GC4GH7OFK6YHRVY7CVE74QPGIKPDP7JB6P22H5OFZZAOUQ77I6CGNPJ6", amount: "10000000000", live_until_ledger: 6443154
+
+## case2 before
+U GDJILLVLARUPOLF7AHSTZEJF35LHOCEXETPLMZLH6R25UMFSUYZSRNHI: trustline balance 1000.0000000 limit 922337203685.4775807 selling_liabilities 0.0000000 buying_liabilities 0.0000000 authorized True
+B GB7EDQHCMYZ2UTKU7MM5YOWAMP2FWRBXHO4FXXSRNKY6JTYTNC3EC3PZ: trustline balance 0.0000000 limit 500.0000000 selling_liabilities 0.0000000 buying_liabilities 0.0000000 authorized True
+SAC balance(U)          10000000000
+SAC allowance(U,escrow) 10000000000
+SAC authorized(B)       true
+ledger                  6322198
+## case2_deliver
+BorrowerSide, pull Contract #10, probe Contract #9001, tx 42628804c5125272dd979bc0040ce8db42ad541c92d3523af929dabba30b00ab, ledger 6322200
+## case2 after
+U GDJILLVLARUPOLF7AHSTZEJF35LHOCEXETPLMZLH6R25UMFSUYZSRNHI: trustline balance 1000.0000000 limit 922337203685.4775807 selling_liabilities 0.0000000 buying_liabilities 0.0000000 authorized True
+B GB7EDQHCMYZ2UTKU7MM5YOWAMP2FWRBXHO4FXXSRNKY6JTYTNC3EC3PZ: trustline balance 0.0000000 limit 500.0000000 selling_liabilities 0.0000000 buying_liabilities 0.0000000 authorized True
+SAC balance(U)          10000000000
+SAC allowance(U,escrow) 10000000000
+SAC authorized(B)       true
+ledger                  6322202
+## desk_escrow3_open
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: 1387a82648a78f673fb7368330d48eb40b3d72362cfaf66e15425ab464c83e9b
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/testnet/tx/1387a82648a78f673fb7368330d48eb40b3d72362cfaf66e15425ab464c83e9b
+"CB2JWLSAUJZXQ77QKDRNZBPHPY5C7WWOTK2IIG2HRVVRZPU74DJPWLRY"
+## desk_escrow3_approve
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: 48c28a5267461b2089ced0ac4d63d0d81a9190a3cd68e3a017a1d30d47ab2f56
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/testnet/tx/48c28a5267461b2089ced0ac4d63d0d81a9190a3cd68e3a017a1d30d47ab2f56
+📅 CD2QASF7HE76GV55SNYS2VJH5S4HKXT2SGGERAJWUEK5I6MA2BHADOMR - Success - Event: Approve (approve), from: "GD3XS5NU5BK4ICUUV5Q3UTHMX3CK4HHJR4JPWIV7HXXDU5W5REAGTLTR", spender: "CB2JWLSAUJZXQ77QKDRNZBPHPY5C7WWOTK2IIG2HRVVRZPU74DJPWLRY", sep0011_asset: "TPROBE:GC4GH7OFK6YHRVY7CVE74QPGIKPDP7JB6P22H5OFZZAOUQ77I6CGNPJ6", amount: "10000000000", live_until_ledger: 6443165
+
+## case3 before
+U GD3XS5NU5BK4ICUUV5Q3UTHMX3CK4HHJR4JPWIV7HXXDU5W5REAGTLTR: trustline balance 1000.0000000 limit 922337203685.4775807 selling_liabilities 0.0000000 buying_liabilities 0.0000000 authorized True
+B GBH2EIJHRJIHZXUOZY55ZAGBQBMJOYLAA7XSWZMNWDOLTDJNUWVHRTQE: no TPROBE trustline
+SAC balance(U)          10000000000
+SAC allowance(U,escrow) 10000000000
+SAC authorized(B)       fails with Error(Contract, #13)
+ledger                  6322209
+## case3_deliver
+BorrowerSide, pull Contract #13, probe Contract #9001, tx e29aa7c6c71b2258178f4d77d901144ed6a9b9f179c2a42b52e82148757631ec, ledger 6322211
+## case3 after
+U GD3XS5NU5BK4ICUUV5Q3UTHMX3CK4HHJR4JPWIV7HXXDU5W5REAGTLTR: trustline balance 1000.0000000 limit 922337203685.4775807 selling_liabilities 0.0000000 buying_liabilities 0.0000000 authorized True
+B GBH2EIJHRJIHZXUOZY55ZAGBQBMJOYLAA7XSWZMNWDOLTDJNUWVHRTQE: no TPROBE trustline
+SAC balance(U)          10000000000
+SAC allowance(U,escrow) 10000000000
+SAC authorized(B)       fails with Error(Contract, #13)
+ledger                  6322213
+## desk_escrow4_open
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: 79baf9360bd9d643c64d26cef725e4797cdcebce606f100a236a9ecba98f6238
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/testnet/tx/79baf9360bd9d643c64d26cef725e4797cdcebce606f100a236a9ecba98f6238
+"CCNEDNIOKBUJ44PH4HHO7O4X6XHRI5T3BDMAN3AYFQRLVEHUK5RGWT2Z"
+## desk_escrow4_approve
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: d4d4d6b3ba800d8bf04d0c34a197091f39336e475fdc056b2b01637e1f567e64
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/testnet/tx/d4d4d6b3ba800d8bf04d0c34a197091f39336e475fdc056b2b01637e1f567e64
+📅 CD2QASF7HE76GV55SNYS2VJH5S4HKXT2SGGERAJWUEK5I6MA2BHADOMR - Success - Event: Approve (approve), from: "GC4GH7OFK6YHRVY7CVE74QPGIKPDP7JB6P22H5OFZZAOUQ77I6CGNPJ6", spender: "CCNEDNIOKBUJ44PH4HHO7O4X6XHRI5T3BDMAN3AYFQRLVEHUK5RGWT2Z", sep0011_asset: "TPROBE:GC4GH7OFK6YHRVY7CVE74QPGIKPDP7JB6P22H5OFZZAOUQ77I6CGNPJ6", amount: "10000000000", live_until_ledger: 6443176
+
+## case4 before
+U GC4GH7OFK6YHRVY7CVE74QPGIKPDP7JB6P22H5OFZZAOUQ77I6CGNPJ6: no TPROBE trustline
+B GD7XDWEJOMIGBITNIYUREUXWRD2ORV26BB5QZES4QYW4UFA4RFG3NNUU: trustline balance 5000.0000000 limit 922337203685.4775807 selling_liabilities 0.0000000 buying_liabilities 0.0000000 authorized True
+SAC balance(U)          9223372036854775807
+SAC allowance(U,escrow) 10000000000
+SAC authorized(B)       true
+ledger                  6322220
+## case4_deliver
+Delivered, pull Ok, probe NotRun, tx d5e564820de86ef942595d578a7d11a012e2759a789748b25b72b87012c98570, ledger 6322222
+## case4 after
+U GC4GH7OFK6YHRVY7CVE74QPGIKPDP7JB6P22H5OFZZAOUQ77I6CGNPJ6: no TPROBE trustline
+B GD7XDWEJOMIGBITNIYUREUXWRD2ORV26BB5QZES4QYW4UFA4RFG3NNUU: trustline balance 6000.0000000 limit 922337203685.4775807 selling_liabilities 0.0000000 buying_liabilities 0.0000000 authorized True
+SAC balance(U)          9223372036854775807
+SAC allowance(U,escrow) 0
+SAC authorized(B)       true
+ledger                  6322224
+## case5_retry_deliver
+Inconclusive, pull Contract #9003, probe NotRun, tx 1f760fdad833b6bfc836d9f040b37bf7f74307b2aea6ec318659504fce4c9809, ledger 6322226
+## stray_escrow_deploy
+ℹ️  Deploying contract using wasm hash c4e8da4c22d7e5d997576cc462d5ab9fa6b2dafcda73713830cdc6e5bf6b6aea
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: c9dedc988e3c093132db16dce3c0909758aa6c66f462b0d396f2b6c60ced461b
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/testnet/tx/c9dedc988e3c093132db16dce3c0909758aa6c66f462b0d396f2b6c60ced461b
+🔗 https://lab.stellar.org/r/testnet/contract/CDGF5GTEXME76IUQWGS2XWVBKQRATV36QDXLIJVZ5QTE52T2R7NOQ2IF
+✅ Deployed!
+CDGF5GTEXME76IUQWGS2XWVBKQRATV36QDXLIJVZ5QTE52T2R7NOQ2IF
+## stray_deliver (ledger 6322228) rejected
+❌ error: transaction simulation failed: HostError: Error(Contract, #9101)
+## report 2026-12-18T23:00:01Z
+TPROBE SAC        CD2QASF7HE76GV55SNYS2VJH5S4HKXT2SGGERAJWUEK5I6MA2BHADOMR
+TCASH SAC         CBS7VFVVGF4MRHEF6FNBUNG6ZARMWRI5FA3BVOL5KPWE3AWMKLCKRLHU
+desk              CCPAXTFSD2RVCKYVGNY6BKFHY2D2AMB2F3IU44DIGKGLNYE4HMO6YKEQ
+desk wasm hash    7ecdc6fdf086081f2a03aa410362b02109f1d25ae6d029fb2232fe55bb80c0f7
+escrow wasm hash  c4e8da4c22d7e5d997576cc462d5ab9fa6b2dafcda73713830cdc6e5bf6b6aea
+case 5 escrow CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAXKJRRAJ5MMQKTBW5ZJY3ICX
+  Delivered, pull Ok, probe NotRun
+  tx 9ae8a584d1c5f59057b5f8d51dd4625e6116a1f19ef4100b1af1745788530272 (ledger 6322177)
+case 1 escrow CA7U5XLM5BI2W2NVB7JM2IFGSYRTUKHCRRSYWIJQFAKHDMAXOTDR2PVO
+  UnderwriterSide, pull Contract #10, probe Contract #10
+  tx b564e7d96140c07684042ed736f40058f74a7e0ac4033752b7dde038394a26ec (ledger 6322189)
+case 2 escrow CADU7A3NYPLRTGPX7ZNLSENGG6SGXASQGCRWTGRSQ5XUG2SIE3QUIWZW
+  BorrowerSide, pull Contract #10, probe Contract #9001
+  tx 42628804c5125272dd979bc0040ce8db42ad541c92d3523af929dabba30b00ab (ledger 6322200)
+case 3 escrow CB2JWLSAUJZXQ77QKDRNZBPHPY5C7WWOTK2IIG2HRVVRZPU74DJPWLRY
+  BorrowerSide, pull Contract #13, probe Contract #9001
+  tx e29aa7c6c71b2258178f4d77d901144ed6a9b9f179c2a42b52e82148757631ec (ledger 6322211)
+case 4 escrow CCNEDNIOKBUJ44PH4HHO7O4X6XHRI5T3BDMAN3AYFQRLVEHUK5RGWT2Z
+  Delivered, pull Ok, probe NotRun
+  tx d5e564820de86ef942595d578a7d11a012e2759a789748b25b72b87012c98570 (ledger 6322222)
+case 5_RETRY escrow CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAXKJRRAJ5MMQKTBW5ZJY3ICX
+  Inconclusive, pull Contract #9003, probe NotRun
+  tx 1f760fdad833b6bfc836d9f040b37bf7f74307b2aea6ec318659504fce4c9809 (ledger 6322226)
+stray escrow CDGF5GTEXME76IUQWGS2XWVBKQRATV36QDXLIJVZ5QTE52T2R7NOQ2IF
+  rejected with Error(Contract, #9101) (ledger 6322228)
