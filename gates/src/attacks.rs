@@ -1145,8 +1145,11 @@ fn redeem_rejected_while_loan_open() {
 
 #[test]
 fn note_cannot_be_borrowed() {
-    let cf = CoverFixture::new();
+    let cf = CoverFixture::with_note_config(0, 0_9500000, 0);
     let f = &cf.f;
+    let note_config = f.pool.get_reserve(&f.note.id).config;
+    assert_eq!(note_config.max_util, 0_9500000);
+    assert_eq!(note_config.l_factor, 0);
 
     // Seed the NOTE reserve with liquidity so a borrow could succeed if the
     // reserve allowed it.
@@ -1183,9 +1186,60 @@ fn note_cannot_be_borrowed() {
         &redeemer,
         &vec![&f.env, f.request(REQ_BORROW, &f.note.id, 100 * SCALAR_7)],
     );
-    assert!(borrow.is_err(), "NOTE reserve must not be borrowable");
+    assert_eq!(
+        borrow.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction),
+        "NOTE with l_factor 0 must not allow a borrow"
+    );
     assert_eq!(f.note.token.balance(&redeemer), 0);
     assert_eq!(f.note.token.balance(&f.pool.address), COLLATERAL);
+}
+
+#[test]
+fn note_borrow_succeeds_when_lfactor_nonzero_control() {
+    let cf = CoverFixture::with_note_config(0, 0_9500000, 0_9000000);
+    let f = &cf.f;
+    let note_config = f.pool.get_reserve(&f.note.id).config;
+    assert_eq!(note_config.max_util, 0_9500000);
+    assert_eq!(note_config.l_factor, 0_9000000);
+
+    let lender = f.registered_holder(COLLATERAL);
+    f.pool
+        .submit(
+            &lender,
+            &lender,
+            &lender,
+            &vec![&f.env, f.request(REQ_SUPPLY, &f.note.id, COLLATERAL)],
+        );
+    assert_eq!(f.note.token.balance(&f.pool.address), COLLATERAL);
+
+    let redeemer = f.approved_holder(0);
+    f.usdc.admin.mint(&redeemer, &RESERVE);
+    sign_register_redeemer(&f.env, &cf.cover_id, &redeemer);
+    cf.cover.register_redeemer(&redeemer);
+    f.env.mock_all_auths();
+    f.pool.submit(
+        &redeemer,
+        &redeemer,
+        &redeemer,
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE),
+        ],
+    );
+    assert_eq!(f.usdc.token.balance(&redeemer), 0);
+
+    f.pool.submit(
+        &redeemer,
+        &redeemer,
+        &redeemer,
+        &vec![&f.env, f.request(REQ_BORROW, &f.note.id, 100 * SCALAR_7)],
+    );
+    assert_eq!(f.note.token.balance(&redeemer), 100 * SCALAR_7);
+    assert_eq!(
+        f.note.token.balance(&f.pool.address),
+        COLLATERAL - 100 * SCALAR_7
+    );
 }
 
 #[test]
