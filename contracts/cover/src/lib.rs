@@ -3,9 +3,14 @@
 //! minter: it opens per-loan escrows, registers them to hold NOTE, and mints
 //! NOTE only against GATED actually held by the requesting escrow. An
 //! issuer-approved holder may also register as a redeemer: they withdraw NOTE
-//! from the pool themselves, then `redeem` burns that NOTE and pays GATED from
-//! the cover's market-wide redemption pool, pro rata, rounded down, using the
-//! lesser of the stored pool backing and the GATED the cover actually holds.
+//! from the pool themselves, then burn that NOTE by calling
+//! `request_redeem(holder, amount, min_payout)`. The amount stays counted in
+//! the pool until `complete_redeem(holder)` pays it, after a one-day delay, at
+//! the pool's completion-time rate (pro rata, rounded down, using the lesser of
+//! the stored pool backing and the GATED the cover actually holds). Pending
+//! requests are capped at the unrequested part of the pool, so a delayed
+//! request gives holders time to sync impaired escrows before the rate is set
+//! and never claims more than its share.
 //!
 //! Orphaned NOTE (seized by liquidation fillers) joins the shared pool as soon
 //! as it exists: the escrow calls `sync_orphans` while open or settled, and
@@ -47,6 +52,11 @@ pub enum CoverError {
     NotAuthorized = 7,
     NoteBorrowable = 8,
     NotGovernor = 9,
+    RedeemPending = 10,
+    NoRedeemRequest = 11,
+    RedeemTooEarly = 12,
+    PayoutBelowMin = 13,
+    ZeroPayout = 14,
 }
 
 mod blend {
@@ -72,6 +82,14 @@ pub struct Config {
 }
 
 #[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RedeemRequest {
+    pub amount: i128,
+    pub min_payout: i128,
+    pub ready_ledger: u32,
+}
+
+#[contracttype]
 enum Key {
     Config,
     LoanCounter,
@@ -79,6 +97,8 @@ enum Key {
     Outstanding(Address),
     PooledNotes,
     PooledGated,
+    PendingNotes,
+    Redeem(Address),
 }
 
 #[contract]
@@ -369,33 +389,88 @@ impl Cover {
         NoteClient::new(&e, &config.note).register(&holder);
     }
 
-    /// Burn `amount` NOTE from `holder` and pay GATED from the shared
-    /// redemption pool: `amount * pooled_gated / pooled_notes`, rounded down,
-    /// where `pooled_gated` is capped by the GATED the cover actually holds.
-    /// Without a clawback the payout is exactly `amount`.
-    pub fn redeem(e: Env, holder: Address, amount: i128) {
-        if amount <= 0 {
+    /// Start redeeming `amount` NOTE from `holder`: burn it immediately and
+    /// reserve up to `amount` of the pool's unrequested NOTE. The payout is
+    /// fixed only when `complete_redeem` runs after one day of ledgers, at
+    /// which point it must be at least `min_payout` and above zero.
+    pub fn request_redeem(e: Env, holder: Address, amount: i128, min_payout: i128) {
+        if amount <= 0 || min_payout < 0 {
             panic_with_error!(&e, CoverError::InvalidAmount);
         }
         holder.require_auth();
+        let key = Key::Redeem(holder.clone());
+        if e.storage()
+            .persistent()
+            .get::<_, RedeemRequest>(&key)
+            .is_some()
+        {
+            panic_with_error!(&e, CoverError::RedeemPending);
+        }
         let notes_key = Key::PooledNotes;
         let pooled_notes = read_pooled(&e, &notes_key);
-        if amount > pooled_notes {
+        let pending_key = Key::PendingNotes;
+        let pending = read_pooled(&e, &pending_key);
+        if amount > pooled_notes - pending {
+            panic_with_error!(&e, CoverError::ExceedsOutstanding);
+        }
+        let config = load(&e);
+        NoteClient::new(&e, &config.note).burn(&holder, &amount);
+        write_pooled(&e, &pending_key, pending + amount);
+        e.storage().persistent().set(
+            &key,
+            &RedeemRequest {
+                amount,
+                min_payout,
+                ready_ledger: e.ledger().sequence() + DAY_IN_LEDGERS,
+            },
+        );
+        e.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    }
+
+    /// Complete `holder`'s pending redemption after the delay. Anyone may
+    /// call it; the GATED always pays `holder`. The payout is
+    /// `amount * pooled_gated / pooled_notes`, rounded down, where
+    /// `pooled_gated` is capped by the GATED the cover actually holds and
+    /// `pooled_notes` still counts pending requests.
+    pub fn complete_redeem(e: Env, holder: Address) {
+        let key = Key::Redeem(holder.clone());
+        let request: RedeemRequest = match e.storage().persistent().get(&key) {
+            Some(request) => request,
+            None => panic_with_error!(&e, CoverError::NoRedeemRequest),
+        };
+        if e.ledger().sequence() < request.ready_ledger {
+            panic_with_error!(&e, CoverError::RedeemTooEarly);
+        }
+        let notes_key = Key::PooledNotes;
+        let pooled_notes = read_pooled(&e, &notes_key);
+        if request.amount > pooled_notes {
             panic_with_error!(&e, CoverError::ExceedsOutstanding);
         }
         let config = load(&e);
         let gated_key = Key::PooledGated;
         let pooled_gated = available_pooled_gated(&e, &config);
-        let payout = amount * pooled_gated / pooled_notes;
-        NoteClient::new(&e, &config.note).burn(&holder, &amount);
-        write_pooled(&e, &notes_key, pooled_notes - amount);
-        write_pooled(&e, &gated_key, pooled_gated - payout);
-        if payout > 0 {
-            token::Client::new(&e, &config.gated).transfer(
-                &e.current_contract_address(),
-                &holder,
-                &payout,
-            );
+        let payout = request.amount * pooled_gated / pooled_notes;
+        if payout < request.min_payout {
+            panic_with_error!(&e, CoverError::PayoutBelowMin);
         }
+        if payout == 0 {
+            panic_with_error!(&e, CoverError::ZeroPayout);
+        }
+        e.storage().persistent().remove(&key);
+        let pending_key = Key::PendingNotes;
+        write_pooled(
+            &e,
+            &pending_key,
+            read_pooled(&e, &pending_key) - request.amount,
+        );
+        write_pooled(&e, &notes_key, pooled_notes - request.amount);
+        write_pooled(&e, &gated_key, pooled_gated - payout);
+        token::Client::new(&e, &config.gated).transfer(
+            &e.current_contract_address(),
+            &holder,
+            &payout,
+        );
     }
 }

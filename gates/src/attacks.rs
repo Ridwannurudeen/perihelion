@@ -77,10 +77,15 @@ fn orphan_notes(cf: &CoverFixture, escrow: &Address) -> i128 {
     }
 }
 
+const REDEEM_DELAY: u32 = 17280;
+
 fn redeem_note(cf: &CoverFixture, holder: &Address, amount: i128) -> i128 {
     let before = cf.f.gated.token.balance(holder);
-    sign_redeem(&cf.f.env, &cf.cover_id, holder, amount);
-    cf.cover.redeem(holder, &amount);
+    sign_request_redeem(&cf.f.env, &cf.cover_id, holder, amount, 0);
+    cf.cover.request_redeem(holder, &amount, &0);
+    cf.f.env.mock_all_auths();
+    cf.f.jump_blocks(REDEEM_DELAY);
+    cf.cover.complete_redeem(holder);
     cf.f.env.mock_all_auths();
     cf.f.gated.token.balance(holder) - before
 }
@@ -171,16 +176,26 @@ fn sign_register_redeemer(env: &Env, cover_id: &Address, holder: &Address) {
     }]);
 }
 
-fn sign_redeem(env: &Env, cover_id: &Address, holder: &Address, amount: i128) {
+fn sign_request_redeem(
+    env: &Env,
+    cover_id: &Address,
+    holder: &Address,
+    amount: i128,
+    min_payout: i128,
+) {
     env.mock_auths(&[MockAuth {
         address: holder,
         invoke: &MockAuthInvoke {
             contract: cover_id,
-            fn_name: "redeem",
-            args: (holder.clone(), amount).into_val(env),
+            fn_name: "request_redeem",
+            args: (holder.clone(), amount, min_payout).into_val(env),
             sub_invokes: &[],
         },
     }]);
+}
+
+fn sign_redeem(env: &Env, cover_id: &Address, holder: &Address, amount: i128) {
+    sign_request_redeem(env, cover_id, holder, amount, 0);
 }
 
 fn governor_config(c: &crate::blend::pool::ReserveConfig) -> pool_governor::ReserveConfig {
@@ -783,23 +798,11 @@ fn orphaned_note_redeems_from_shared_pool() {
     assert_eq!(f.note.token.balance(&outsider), orphaned);
     assert_eq!(f.note.token.balance(&f.pool.address), 0);
 
-    // If the GATED transfer fails, the whole redeem reverts and the holder
-    // keeps its NOTE.
-    f.gated.admin.set_authorized(&outsider, &false);
-    sign_redeem(&f.env, &cf.cover_id, &outsider, orphaned);
-    let revoked = cf.cover.try_redeem(&outsider, &orphaned);
-    f.env.mock_all_auths();
-    assert!(revoked.is_err(), "a failed GATED transfer reverts redeem");
-    assert_eq!(f.note.token.balance(&outsider), orphaned);
-    assert_eq!(cf.cover.pooled_notes(), orphaned);
-    assert_eq!(cf.cover.pooled_gated(), orphaned);
-    assert_eq!(f.gated.token.balance(&cf.cover_id), orphaned);
-    assert_eq!(f.gated.token.balance(&outsider), 0);
-    f.gated.admin.set_authorized(&outsider, &true);
-
-    // Redeeming more NOTE than the shared pool holds fails.
-    sign_redeem(&f.env, &cf.cover_id, &outsider, orphaned + 1);
-    let too_much = cf.cover.try_redeem(&outsider, &(orphaned + 1));
+    // Requesting more NOTE than the shared pool holds fails without burning.
+    sign_request_redeem(&f.env, &cf.cover_id, &outsider, orphaned + 1, 0);
+    let too_much = cf
+        .cover
+        .try_request_redeem(&outsider, &(orphaned + 1), &0);
     f.env.mock_all_auths();
     assert_eq!(
         too_much.err().unwrap().unwrap(),
@@ -811,11 +814,52 @@ fn orphaned_note_redeems_from_shared_pool() {
     assert_eq!(f.gated.token.balance(&cf.cover_id), orphaned);
     assert_eq!(f.gated.token.balance(&outsider), 0);
 
-    // Without any clawback the orphaned NOTE redeems 1:1 from the pool.
-    sign_redeem(&f.env, &cf.cover_id, &outsider, orphaned);
-    cf.cover.redeem(&outsider, &orphaned);
+    // A request burns the holder's NOTE immediately but leaves the amount
+    // counted in pooled_notes until completion.
+    sign_request_redeem(&f.env, &cf.cover_id, &outsider, orphaned, 0);
+    cf.cover.request_redeem(&outsider, &orphaned, &0);
     f.env.mock_all_auths();
     assert_eq!(f.note.token.balance(&outsider), 0);
+    assert_eq!(cf.cover.pooled_notes(), orphaned);
+    assert_eq!(cf.cover.pooled_gated(), orphaned);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), orphaned);
+    assert_eq!(f.gated.token.balance(&outsider), 0);
+
+    // A second request while one is pending is rejected.
+    sign_request_redeem(&f.env, &cf.cover_id, &outsider, 1, 0);
+    let pending = cf.cover.try_request_redeem(&outsider, &1_i128, &0);
+    f.env.mock_all_auths();
+    assert_eq!(
+        pending.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::RedeemPending as u32)
+    );
+
+    // Completion before the delay is rejected.
+    let early = cf.cover.try_complete_redeem(&outsider);
+    assert_eq!(
+        early.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::RedeemTooEarly as u32)
+    );
+    assert_eq!(cf.cover.pooled_notes(), orphaned);
+    assert_eq!(cf.cover.pooled_gated(), orphaned);
+
+    // If the GATED transfer fails, completion reverts and the request stays
+    // pending for a later retry.
+    f.jump_blocks(REDEEM_DELAY);
+    f.gated.admin.set_authorized(&outsider, &false);
+    let revoked = cf.cover.try_complete_redeem(&outsider);
+    f.env.mock_all_auths();
+    assert!(revoked.is_err(), "a failed GATED transfer reverts completion");
+    assert_eq!(f.note.token.balance(&outsider), 0);
+    assert_eq!(cf.cover.pooled_notes(), orphaned);
+    assert_eq!(cf.cover.pooled_gated(), orphaned);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), orphaned);
+    assert_eq!(f.gated.token.balance(&outsider), 0);
+
+    // Without any clawback the orphaned NOTE completes 1:1 from the pool.
+    f.gated.admin.set_authorized(&outsider, &true);
+    cf.cover.complete_redeem(&outsider);
+    f.env.mock_all_auths();
     assert_eq!(f.gated.token.balance(&outsider), orphaned);
     assert_eq!(cf.cover.pooled_notes(), 0);
     assert_eq!(cf.cover.pooled_gated(), 0);
@@ -823,9 +867,14 @@ fn orphaned_note_redeems_from_shared_pool() {
     assert_eq!(cf.cover.outstanding(&escrow_id), 0);
     assert_eq!(f.gated.token.balance(&escrow_id), 0);
 
-    // Nothing left in the pool: another redeem burns nothing and pays nothing.
-    sign_redeem(&f.env, &cf.cover_id, &outsider, 1);
-    let empty = cf.cover.try_redeem(&outsider, &1_i128);
+    // The completed request is gone, and an empty pool rejects new requests.
+    let none = cf.cover.try_complete_redeem(&outsider);
+    assert_eq!(
+        none.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::NoRedeemRequest as u32)
+    );
+    sign_request_redeem(&f.env, &cf.cover_id, &outsider, 1, 0);
+    let empty = cf.cover.try_request_redeem(&outsider, &1_i128, &0);
     f.env.mock_all_auths();
     assert_eq!(
         empty.err().unwrap().unwrap(),
@@ -992,13 +1041,17 @@ fn liquidator_repays_withdraws_and_redeems(
     let held = liquidator_withdraws_note(cf, liquidator);
     let pooled_notes_before = cf.cover.pooled_notes();
     let pooled_gated_before = cf.cover.pooled_gated();
-    let gated_before = f.gated.token.balance(liquidator);
     assert!(held <= pooled_notes_before);
-    sign_redeem(&f.env, &cf.cover_id, liquidator, held);
-    cf.cover.redeem(liquidator, &held);
+    sign_request_redeem(&f.env, &cf.cover_id, liquidator, held, 0);
+    cf.cover.request_redeem(liquidator, &held, &0);
     f.env.mock_all_auths();
     assert_eq!(f.note.token.balance(liquidator), 0);
-    assert_eq!(f.gated.token.balance(liquidator) - gated_before, held);
+    assert_eq!(cf.cover.pooled_notes(), pooled_notes_before);
+    f.jump_blocks(REDEEM_DELAY);
+    cf.cover.complete_redeem(liquidator);
+    f.env.mock_all_auths();
+    let paid = f.gated.token.balance(liquidator);
+    assert_eq!(paid, held);
     assert_eq!(cf.cover.pooled_notes(), pooled_notes_before - held);
     assert_eq!(cf.cover.pooled_gated(), pooled_gated_before - held);
     assert_eq!(cf.cover.outstanding(escrow_id), 0);
@@ -1047,16 +1100,22 @@ fn clawback_loss_is_shared_pro_rata() {
     assert_eq!(held_b, COLLATERAL);
 
     // Neither liquidator can redeem more NOTE than it holds.
-    sign_redeem(&f.env, &cf.cover_id, &liquidator_a, held_a + 1);
-    let over = cf.cover.try_redeem(&liquidator_a, &(held_a + 1));
+    sign_request_redeem(&f.env, &cf.cover_id, &liquidator_a, held_a + 1, 0);
+    let over = cf
+        .cover
+        .try_request_redeem(&liquidator_a, &(held_a + 1), &0);
     f.env.mock_all_auths();
     assert!(over.is_err());
     assert_eq!(f.note.token.balance(&liquidator_a), held_a);
 
     // Both redeem at the same half rate and neither takes more than its share.
     let gated_a_before = f.gated.token.balance(&liquidator_a);
-    sign_redeem(&f.env, &cf.cover_id, &liquidator_a, held_a);
-    cf.cover.redeem(&liquidator_a, &held_a);
+    sign_request_redeem(&f.env, &cf.cover_id, &liquidator_a, held_a, 0);
+    cf.cover.request_redeem(&liquidator_a, &held_a, &0);
+    f.env.mock_all_auths();
+    assert_eq!(f.note.token.balance(&liquidator_a), 0);
+    f.jump_blocks(REDEEM_DELAY);
+    cf.cover.complete_redeem(&liquidator_a);
     f.env.mock_all_auths();
     let paid_a = f.gated.token.balance(&liquidator_a) - gated_a_before;
     assert_eq!(paid_a, COLLATERAL / 2);
@@ -1064,8 +1123,11 @@ fn clawback_loss_is_shared_pro_rata() {
     assert_eq!(cf.cover.pooled_gated(), COLLATERAL - paid_a);
 
     let gated_b_before = f.gated.token.balance(&liquidator_b);
-    sign_redeem(&f.env, &cf.cover_id, &liquidator_b, held_b);
-    cf.cover.redeem(&liquidator_b, &held_b);
+    sign_request_redeem(&f.env, &cf.cover_id, &liquidator_b, held_b, 0);
+    cf.cover.request_redeem(&liquidator_b, &held_b, &0);
+    f.env.mock_all_auths();
+    f.jump_blocks(REDEEM_DELAY);
+    cf.cover.complete_redeem(&liquidator_b);
     f.env.mock_all_auths();
     let paid_b = f.gated.token.balance(&liquidator_b) - gated_b_before;
     assert_eq!(paid_b, COLLATERAL / 2);
@@ -1108,7 +1170,12 @@ fn rounding_never_overpays() {
     let mut remaining_gated = initial_gated;
     for _ in 0..100 {
         let expected = small * remaining_gated / remaining_notes;
-        cf.cover.redeem(&liquidator, &small);
+        sign_request_redeem(&f.env, &cf.cover_id, &liquidator, small, 0);
+        cf.cover.request_redeem(&liquidator, &small, &0);
+        f.env.mock_all_auths();
+        f.jump_blocks(REDEEM_DELAY);
+        cf.cover.complete_redeem(&liquidator);
+        f.env.mock_all_auths();
         remaining_notes -= small;
         remaining_gated -= expected;
         assert_eq!(cf.cover.pooled_notes(), remaining_notes);
@@ -1118,7 +1185,12 @@ fn rounding_never_overpays() {
         assert!(remaining_gated >= 0);
     }
     assert!(remaining_notes > 0);
-    cf.cover.redeem(&liquidator, &remaining_notes);
+    sign_request_redeem(&f.env, &cf.cover_id, &liquidator, remaining_notes, 0);
+    cf.cover.request_redeem(&liquidator, &remaining_notes, &0);
+    f.env.mock_all_auths();
+    f.jump_blocks(REDEEM_DELAY);
+    cf.cover.complete_redeem(&liquidator);
+    f.env.mock_all_auths();
     assert_eq!(cf.cover.pooled_notes(), 0);
     assert_eq!(cf.cover.pooled_gated(), 0);
     assert_eq!(f.gated.token.balance(&cf.cover_id), 0);
@@ -1389,12 +1461,12 @@ fn redeem_cannot_drain_unsettled_backing() {
     assert!(held > 0, "outsider withdrew NOTE");
     assert_eq!(escrow.loan().status, Status::Open);
 
-    // The open loan's backing is not in the shared pool yet, so redeeming
-    // cannot pull anything and leaves the escrow untouched.
+    // The open loan's backing is not in the shared pool yet, so requesting a
+    // redemption cannot reserve anything and leaves the escrow untouched.
     assert_eq!(cf.cover.pooled_notes(), 0);
     assert_eq!(cf.cover.pooled_gated(), 0);
     sign_redeem(&f.env, &cf.cover_id, &outsider, held);
-    let early = cf.cover.try_redeem(&outsider, &held);
+    let early = cf.cover.try_request_redeem(&outsider, &held, &0);
     f.env.mock_all_auths();
     assert_eq!(
         early.err().unwrap().unwrap(),
@@ -1418,10 +1490,14 @@ fn redeem_cannot_drain_unsettled_backing() {
     assert_eq!(f.gated.token.balance(&cf.cover_id), held);
     assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL - held);
 
-    sign_redeem(&f.env, &cf.cover_id, &outsider, held);
-    cf.cover.redeem(&outsider, &held);
+    sign_request_redeem(&f.env, &cf.cover_id, &outsider, held, 0);
+    cf.cover.request_redeem(&outsider, &held, &0);
     f.env.mock_all_auths();
     assert_eq!(f.note.token.balance(&outsider), 0);
+    assert_eq!(cf.cover.pooled_notes(), held);
+    f.jump_blocks(REDEEM_DELAY);
+    cf.cover.complete_redeem(&outsider);
+    f.env.mock_all_auths();
     assert_eq!(f.gated.token.balance(&outsider), held);
     assert_eq!(cf.cover.pooled_notes(), 0);
     assert_eq!(cf.cover.pooled_gated(), 0);
@@ -2820,22 +2896,22 @@ fn redeem_stranger_cannot_burn_holders_note() {
     assert_eq!(held, COLLATERAL);
 
     let stranger = Address::generate(&f.env);
-    let args = (liquidator.clone(), held);
+    let args = (liquidator.clone(), held, 0_i128);
     f.env.mock_auths(&[MockAuth {
         address: &stranger,
         invoke: &MockAuthInvoke {
             contract: &cf.cover_id,
-            fn_name: "redeem",
+            fn_name: "request_redeem",
             args: args.into_val(&f.env),
             sub_invokes: &[],
         },
     }]);
-    let rejected = cf.cover.try_redeem(&liquidator, &held);
+    let rejected = cf.cover.try_request_redeem(&liquidator, &held, &0);
     f.env.mock_all_auths();
     assert_eq!(
         rejected.err().unwrap().unwrap(),
         Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction),
-        "a stranger cannot redeem another holder's NOTE"
+        "a stranger cannot request redemption of another holder's NOTE"
     );
     assert_eq!(f.note.token.balance(&liquidator), held);
     assert_eq!(f.gated.token.balance(&liquidator), 0);
@@ -2844,16 +2920,234 @@ fn redeem_stranger_cannot_burn_holders_note() {
     assert_eq!(f.gated.token.balance(&cf.cover_id), COLLATERAL);
 
     f.env.mock_auths(&[]);
-    let no_auth = cf.cover.try_redeem(&liquidator, &held);
+    let no_auth = cf.cover.try_request_redeem(&liquidator, &held, &0);
     f.env.mock_all_auths();
     assert_eq!(
         no_auth.err().unwrap().unwrap(),
         Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction),
-        "redeem needs the holder auth"
+        "request_redeem needs the holder auth"
     );
     assert_eq!(f.note.token.balance(&liquidator), held);
     assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
     assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+}
+
+#[test]
+fn open_loan_clawback_sync_inside_redeem_delay_shares_pro_rata() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 500;
+    let (escrow_a_id, _borrower_a, _buyer_a, liquidator_a) =
+        open_liquidation_loan(&cf, maturity);
+    let (escrow_b_id, borrower_b, _buyer_b, liquidator_b) =
+        open_liquidation_loan(&cf, maturity);
+
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_a_id);
+    f.start_note_liquidation(&escrow_b_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    fill_full_auction(&cf, &escrow_a_id, &liquidator_a);
+    fill_full_auction(&cf, &escrow_b_id, &liquidator_b);
+
+    let escrow_b = CoveredEscrowClient::new(&f.env, &escrow_b_id);
+    sign_settle(&f.env, &escrow_b_id, &borrower_b);
+    escrow_b.settle(&borrower_b, &0);
+    f.env.mock_all_auths();
+    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+
+    // Loan A stays Open and is clawed back. Its liquidator requests to redeem
+    // while the pool still shows only B's backing, and the sync lands inside
+    // the one-day delay before completion fixes the rate.
+    f.gated.admin.clawback(&escrow_a_id, &COLLATERAL);
+    let held_b = liquidator_withdraws_note(&cf, &liquidator_b);
+    assert_eq!(held_b, COLLATERAL);
+    let gated_b_before = f.gated.token.balance(&liquidator_b);
+    sign_request_redeem(&f.env, &cf.cover_id, &liquidator_b, held_b, 0);
+    cf.cover.request_redeem(&liquidator_b, &held_b, &0);
+    f.env.mock_all_auths();
+    assert_eq!(f.note.token.balance(&liquidator_b), 0);
+    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
+
+    sync_orphans(&f.env, &escrow_a_id);
+    assert_eq!(cf.cover.outstanding(&escrow_a_id), 0);
+    assert_eq!(cf.cover.pooled_notes(), 2 * COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+
+    // Pending requests are capped at pooled_notes minus what is already
+    // pending, even though pooled_notes still counts the pending amount.
+    let held_a = liquidator_withdraws_note(&cf, &liquidator_a);
+    assert_eq!(held_a, COLLATERAL);
+    sign_request_redeem(
+        &f.env,
+        &cf.cover_id,
+        &liquidator_a,
+        held_a + 1,
+        0,
+    );
+    let over_pending = cf
+        .cover
+        .try_request_redeem(&liquidator_a, &(held_a + 1), &0);
+    f.env.mock_all_auths();
+    assert_eq!(
+        over_pending.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::ExceedsOutstanding as u32)
+    );
+    assert_eq!(f.note.token.balance(&liquidator_a), held_a);
+
+    f.jump_blocks(REDEEM_DELAY);
+    cf.cover.complete_redeem(&liquidator_b);
+    f.env.mock_all_auths();
+    let paid_b = f.gated.token.balance(&liquidator_b) - gated_b_before;
+    assert_eq!(paid_b, COLLATERAL / 2);
+    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL / 2);
+
+    let gated_a_before = f.gated.token.balance(&liquidator_a);
+    sign_request_redeem(&f.env, &cf.cover_id, &liquidator_a, held_a, 0);
+    cf.cover.request_redeem(&liquidator_a, &held_a, &0);
+    f.env.mock_all_auths();
+    assert_eq!(f.note.token.balance(&liquidator_a), 0);
+    f.jump_blocks(REDEEM_DELAY);
+    cf.cover.complete_redeem(&liquidator_a);
+    f.env.mock_all_auths();
+    let paid_a = f.gated.token.balance(&liquidator_a) - gated_a_before;
+    assert_eq!(paid_a, COLLATERAL / 2);
+    assert_eq!(cf.cover.pooled_notes(), 0);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), 0);
+}
+
+#[test]
+fn redeem_delay_and_min_payout() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 500;
+    let (escrow_id, borrower, _buyer, liquidator) = open_liquidation_loan(&cf, maturity);
+
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    fill_full_auction(&cf, &escrow_id, &liquidator);
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+    sign_settle(&f.env, &escrow_id, &borrower);
+    escrow.settle(&borrower, &0);
+    f.env.mock_all_auths();
+    let held = liquidator_withdraws_note(&cf, &liquidator);
+    assert_eq!(held, COLLATERAL);
+
+    // Below min_payout: the delay boundary is one day of ledgers.
+    sign_request_redeem(&f.env, &cf.cover_id, &liquidator, held, held + 1);
+    cf.cover.request_redeem(&liquidator, &held, &(held + 1));
+    f.env.mock_all_auths();
+    assert_eq!(f.note.token.balance(&liquidator), 0);
+    f.jump_blocks(REDEEM_DELAY - 1);
+    let too_early = cf.cover.try_complete_redeem(&liquidator);
+    assert_eq!(
+        too_early.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::RedeemTooEarly as u32)
+    );
+    f.jump_blocks(1);
+    let below_min = cf.cover.try_complete_redeem(&liquidator);
+    assert_eq!(
+        below_min.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::PayoutBelowMin as u32)
+    );
+    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&liquidator), 0);
+
+    // The request stays pending and cannot be replaced by a second one.
+    let again = cf.cover.try_request_redeem(&liquidator, &held, &0);
+    f.env.mock_all_auths();
+    assert_eq!(
+        again.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::RedeemPending as u32)
+    );
+    // A later payout below the stored minimum still reverts with that error.
+    f.gated.admin.clawback(&cf.cover_id, &(COLLATERAL / 2));
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL / 2);
+    f.gated.admin.clawback(&cf.cover_id, &(COLLATERAL / 2));
+    assert_eq!(cf.cover.pooled_gated(), 0);
+    let still_below = cf.cover.try_complete_redeem(&liquidator);
+    assert_eq!(
+        still_below.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::PayoutBelowMin as u32)
+    );
+}
+
+#[test]
+fn redeem_zero_payout_reverts_and_stranger_can_complete_for_holder() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 500;
+    let (escrow_id, borrower, _buyer, liquidator) = open_liquidation_loan(&cf, maturity);
+
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    fill_full_auction(&cf, &escrow_id, &liquidator);
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+    sign_settle(&f.env, &escrow_id, &borrower);
+    escrow.settle(&borrower, &0);
+    f.env.mock_all_auths();
+    let held = liquidator_withdraws_note(&cf, &liquidator);
+    assert_eq!(held, COLLATERAL);
+
+    // Zero GATED in the pool: a zero-min request reaches completion but pays
+    // nothing, so it reverts and stays pending.
+    f.gated.admin.clawback(&cf.cover_id, &COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+    sign_request_redeem(&f.env, &cf.cover_id, &liquidator, held, 0);
+    cf.cover.request_redeem(&liquidator, &held, &0);
+    f.env.mock_all_auths();
+    f.jump_blocks(REDEEM_DELAY);
+    let zero = cf.cover.try_complete_redeem(&liquidator);
+    assert_eq!(
+        zero.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::ZeroPayout as u32)
+    );
+    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+    assert_eq!(f.gated.token.balance(&liquidator), 0);
+    assert_eq!(f.note.token.balance(&liquidator), 0);
+
+    // Restore backing in a separate holder setup would allow completion; here
+    // we start a fresh pool to test a stranger completing someone else's
+    // request, with the payout going only to the holder.
+    let cf2 = CoverFixture::new();
+    let f2 = &cf2.f;
+    let maturity2 = f2.env.ledger().timestamp() + 500;
+    let (escrow2_id, borrower2, _buyer2, liquidator2) =
+        open_liquidation_loan(&cf2, maturity2);
+    f2.set_note_price(0_9000000);
+    f2.start_note_liquidation(&escrow2_id);
+    f2.jump_blocks(300);
+    f2.set_note_price(0_9000000);
+    fill_full_auction(&cf2, &escrow2_id, &liquidator2);
+    let escrow2 = CoveredEscrowClient::new(&f2.env, &escrow2_id);
+    sign_settle(&f2.env, &escrow2_id, &borrower2);
+    escrow2.settle(&borrower2, &0);
+    f2.env.mock_all_auths();
+    let held2 = liquidator_withdraws_note(&cf2, &liquidator2);
+    assert_eq!(held2, COLLATERAL);
+    sign_request_redeem(&f2.env, &cf2.cover_id, &liquidator2, held2, 0);
+    cf2.cover.request_redeem(&liquidator2, &held2, &0);
+    f2.env.mock_all_auths();
+    f2.jump_blocks(REDEEM_DELAY);
+
+    let stranger = Address::generate(&f2.env);
+    f2.env.mock_auths(&[]);
+    cf2.cover.complete_redeem(&liquidator2);
+    f2.env.mock_all_auths();
+    assert_eq!(f2.note.token.balance(&liquidator2), 0);
+    assert_eq!(f2.gated.token.balance(&liquidator2), held2);
+    assert_eq!(f2.gated.token.balance(&stranger), 0);
+    assert_eq!(cf2.cover.pooled_notes(), 0);
+    assert_eq!(cf2.cover.pooled_gated(), 0);
 }
 
 #[test]
