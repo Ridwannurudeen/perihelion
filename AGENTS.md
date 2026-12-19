@@ -1,17 +1,29 @@
 # Agent notes
 
-Tidelock is a Rust workspace of Soroban contracts in `contracts/`, tested against Blend v2's unmodified wasm pinned in `blend-wasm/` (hashes in `blend-wasm/SHA256SUMS`; do not edit them). Gate tests and fixtures live in `gates/src/`. `stellar-cli` 30.0.1 is the CLI version used for contract builds.
+Tidelock is a Rust workspace of Soroban contracts in `contracts/`, tested against Blend v2's unmodified wasm pinned in `blend-wasm/` (hashes in `blend-wasm/SHA256SUMS`; never edit them). Gate tests and fixtures live in `gates/src/`. `stellar-cli` 30.0.1 with `soroban-sdk` 30.0.0 is the toolchain used here.
 
 ## Build and test (WSL or Linux)
 
-The Windows MSVC linker is not installed on the build machine, so build and test inside WSL Ubuntu (or on Linux). Always set `CARGO_TARGET_DIR` to a folder under your home directory, never a Windows path:
+The Windows MSVC linker is not installed on the build machine, so build and test inside WSL Ubuntu (or on Linux). From the repository root:
 
 ```bash
+rustup target add wasm32v1-none
 CARGO_TARGET_DIR=$HOME/tidelock-target cargo test -p gates      # gate suite, about 90 seconds
 CARGO_TARGET_DIR=$HOME/tidelock-target cargo test --workspace   # gate suite plus contract unit tests
 ```
 
-Run one `cargo test` at a time against a shared target directory. The gate suite is slow because every Blend call runs in the wasm VM. When the ops lane's `Makefile` is present, `make test`, `make build` and `make verify` wrap these commands.
+Always set `CARGO_TARGET_DIR` to a folder under your home directory, never a Windows path. Run one `cargo test` at a time against a shared target directory; two checkouts sharing a target directory can otherwise run each other's test binary. The gate suite is slow because every Blend call runs in the wasm VM. When the ops lane's `Makefile` is present, `make test`, `make build` and `make verify` wrap these commands. The `Makefile` is not on this branch.
+
+Run one package while iterating:
+
+```bash
+CARGO_TARGET_DIR=$HOME/tidelock-target cargo test -p pool-governor
+CARGO_TARGET_DIR=$HOME/tidelock-target cargo test -p title-desk
+CARGO_TARGET_DIR=$HOME/tidelock-target cargo test -p title-escrow
+CARGO_TARGET_DIR=$HOME/tidelock-target cargo test -p note
+```
+
+Do not format crates you did not change. Format only the package you edited (`cargo fmt -p <crate>`).
 
 ## Rebuild test wasm after changing contracts
 
@@ -25,17 +37,29 @@ CARGO_TARGET_DIR=$HOME/tidelock-target stellar contract build --package title-es
 cp $CARGO_TARGET_DIR/wasm32v1-none/release/title_escrow.wasm contracts/title-desk/testdata/title_escrow.wasm
 ```
 
-The comments at the top of `gates/src/fixture.rs` and in the test module of `contracts/title-desk/src/lib.rs` repeat these paths.
+The comments at the top of `gates/src/fixture.rs` and in the test module of `contracts/title-desk/src/lib.rs` repeat these paths. Contract builds for the cover, note, pool governor and loan escrow use the same command with the package name.
 
 ## Where things live
 
 - `contracts/cover`, `contracts/covered-escrow`, `contracts/note`, `contracts/pool-governor`: the covered-loan market. `contracts/loan-escrow`: direct-collateral escrow used by gates (c) and (d). `contracts/title-desk`, `contracts/title-escrow`: title mode.
-- Contract unit tests are inline `#[cfg(test)]` modules in `contracts/note`, `contracts/pool-governor`, `contracts/title-escrow` and `contracts/title-desk`.
-- `gates/src/attacks.rs` holds the covered-loan attack and regression tests; `gates/src/covered.rs` holds the covered-loan happy paths; `gates/src/gate_b.rs`, `gate_cd.rs` and `gate_e.rs` hold gates (b), (c)/(d) and (e). Shared helpers are in `gates/src/fixture.rs` (`Fixture`, `CoverFixture`, `open_loan_id`, `sign_settle`, `sign_repay`, `sign_claim`, `open_liquidation_loan`, `fill_full_auction`), and Blend clients are generated in `gates/src/blend.rs`.
+- Contract unit tests are inline `#[cfg(test)]` modules in `contracts/note` (1 test), `contracts/pool-governor` (3 tests), `contracts/title-escrow` (14 tests) and `contracts/title-desk` (14 tests).
+- `gates/src/attacks.rs` holds the 42 covered-loan attack and regression tests; `gates/src/covered.rs` holds the 9 covered-loan happy paths; `gates/src/gate_b.rs` (1), `gate_cd.rs` (6) and `gate_e.rs` (1) hold gates (b), (c)/(d) and (e). Shared helpers are in `gates/src/fixture.rs` (`Fixture`, `CoverFixture`, `open_loan_id`, `sign_settle`, `sign_repay`, `sign_claim`, `open_liquidation_loan`, `fill_full_auction`, `fill_half_auction`, `sync_orphans`), and Blend clients are generated in `gates/src/blend.rs`.
 - Testnet scripts are `scripts/testnet/gate_a.sh` and `scripts/testnet/gate_f.sh`. They run in WSL, are idempotent by stage, save state in `gate_*.env`, log tx hashes in `gate_*.txs` and full output in `gate_*.log`.
-- Docs: `docs/GATES.md` (gate results), `docs/testnet/gate-a.md` and `docs/testnet/gate-f.md` (testnet runs), `docs/economics.md` (buyer economics), `README.md`.
+- Docs: `README.md` (product, flow, gates, evidence, run steps, limits), `SECURITY.md` (threat model, invariants, attack mapping, keeper responsibilities, limits), `docs/GATES.md` (recorded gate results), `docs/testnet/gate-a.md` and `docs/testnet/gate-f.md` (testnet runs), `docs/ECONOMICS.md` (buyer economics).
+- Unmerged work referenced in docs: governor hardening on `fix/governor-hardening` (hardened policy, merging), testnet covered-market stages, `scripts/demo.sh`, `scripts/testnet/health.sh` and the Makefile on `lane/ops`, keeper and issuer controller on `lane/controller` (`keeper/`), NOTE zero-amount/allowance-order changes on `lane/props` (`0e6f8da`), web app on `lane/web`. Do not edit those worktrees from this lane.
 - `target/`, `test_snapshots/` and `scripts/testnet/gate_a.log` are gitignored.
 
 ## Evidence rules
 
-Any claim in docs or tests must match the code on the branch, a test name, or a recorded transaction in `scripts/testnet/*.txs` or `docs/testnet/*.md`. Do not add attribution of any kind to commits, code or docs.
+- Any claim in docs or tests must match the code on this branch, a test name, or a recorded transaction in `scripts/testnet/*.txs` or `docs/testnet/*.md`. If code and an older doc disagree, fix the doc or report the disagreement; do not invent behaviour or hashes.
+- Never edit recorded evidence files by hand: `blend-wasm/SHA256SUMS`, the pinned wasm files in `blend-wasm/`, `docs/GATES.md`, `docs/testnet/gate-a.md`, `docs/testnet/gate-f.md`, and the saved run outputs in `scripts/testnet/` (`gate_*.env`, `gate_*.txs`, `gate_*.log`). Regenerate script outputs only by rerunning the testnet scripts, which need the local `tidelock-*` identities in the stellar-cli key store.
+- Never invent testnet contract IDs or transaction hashes. The covered-market contracts are not deployed on testnet yet; docs must say deployment is in progress.
+- Do not add attribution of any kind to commits, code or docs.
+- Keep new features out of scope unless asked: the code on this branch is the evidence.
+
+## Before claiming done
+
+1. Run the relevant tests from the repository root in WSL with `CARGO_TARGET_DIR` set as above and capture the exit code. A `grep` or pipe can hide a failure; check the cargo exit status itself.
+2. If a test or contract error changed, update the affected docs (`README.md`, `SECURITY.md`, `docs/ECONOMICS.md`, `docs/GATES.md` only when a gate is rerun) and confirm every quoted test name exists in the source.
+3. Check `git status` and `git diff` for stray test snapshots, scratch files or secrets. No secrets belong in the repo; scripts reference stellar-cli key names only.
+4. Commit with a plain message on the lane branch. Never push or touch another worktree.
