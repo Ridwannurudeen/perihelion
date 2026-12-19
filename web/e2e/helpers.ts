@@ -677,3 +677,67 @@ export async function sacBalance(
 ): Promise<bigint> {
   return viewI128(contractId, "balance", ["--id", account]);
 }
+
+/** Raw stroops as a plain decimal the app's amount inputs accept. */
+export function plainUnits(raw: bigint): string {
+  const fraction = (raw % ONE).toString().padStart(7, "0").replace(/0+$/, "");
+  return fraction === "" ? (raw / ONE).toString() : `${raw / ONE}.${fraction}`;
+}
+
+/**
+ * Set the buyer's USDC trustline limit (stroops); with no limit it is reset
+ * to the maximum. A limit equal to the balance makes incoming USDC fail.
+ */
+export async function setBuyerUsdcLimit(limit: bigint | null): Promise<string> {
+  const run = stellar([
+    "tx",
+    "new",
+    "change-trust",
+    "--network",
+    "local",
+    "--source",
+    IDENTITIES.buyer,
+    "--line",
+    `USDC:${addressFor("tidelock-local-admin")}`,
+    ...(limit === null ? [] : ["--limit", limit.toString()]),
+  ]);
+  const hash = extractTxHash(run.output);
+  console.log(
+    `[setup tx] buyer USDC trustline limit ${limit === null ? "max" : limit.toString()}: ${hash}`,
+  );
+  return hash;
+}
+
+/** Sum of the escrow's Blend liabilities (dTokens) across reserves. */
+export async function escrowLiabilities(escrow: string): Promise<bigint> {
+  const run = stellar([
+    "contract",
+    "invoke",
+    "--network",
+    "local",
+    "--source",
+    "tidelock-local-admin",
+    "--send=no",
+    "--id",
+    deployment().contracts.pool,
+    "--",
+    "get_positions",
+    "--address",
+    escrow,
+  ]);
+  const text = run.stdout;
+  const parsed: unknown = JSON.parse(
+    text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1),
+  );
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new Error(`unexpected get_positions response: ${text}`);
+  }
+  const liabilities = (parsed as { liabilities?: unknown }).liabilities;
+  if (typeof liabilities !== "object" || liabilities === null) {
+    throw new Error(`get_positions has no liabilities map: ${text}`);
+  }
+  return Object.values(liabilities).reduce<bigint>(
+    (sum, value) => sum + BigInt(String(value)),
+    0n,
+  );
+}

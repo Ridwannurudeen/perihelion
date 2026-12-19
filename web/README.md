@@ -56,16 +56,22 @@ The Playwright suite in `web/e2e/local.spec.ts` drives the real app against the
 local RPC. In addition to the UI flows it uses the seeded local identities with
 `stellar` CLI for setup that the app has no button for (oracle price changes,
 starting a Blend auction for liquidation, and opening a fresh title escrow).
-The liquidation test starts both auctions up front and waits for Blend's
+The liquidation test starts all three auctions up front and waits for Blend's
 200-ledger lot ramp: before then a fill would take the full bid for only a
 fraction of the lot and the pool rejects it with `PoolError.InvalidHf (#1205)`.
 Before the stranger's withdraw attack the suite repays the USDC debt that came
 with the stranger's fill, so the rejection comes from NOTE's registered-holder
 guard (`NoteError.NotAllowed`) rather than Blend's health check
-(`PoolError.InvalidHf`). The suite verifies every confirmed receipt
-transaction on-chain with the local RPC, records real rejection labels for the
-stranger attacks, and asserts balance and pool changes as deltas against chain
-reads, so it can run repeatedly against the same deployment.
+(`PoolError.InvalidHf`). For the cover-fill settle it waits until the third
+auction is 300 ledgers old (bid decayed to half) and has the stranger fill 50%
+from the CLI, which leaves the debt above the buyer's share with the auction
+still live. For held cash it caps the buyer's USDC trustline at its balance
+with `stellar tx new change-trust --limit` and restores it afterwards. The
+suite verifies every confirmed receipt transaction on-chain with the local
+RPC, records real rejection labels for the stranger attacks, and asserts
+balance and pool changes as deltas against chain reads. A holder can have only
+one pending redemption, so run it against a fresh `deploy.sh` (stop the
+container and delete `scripts/local/local.env` first).
 
 ## Deployment files
 
@@ -174,13 +180,11 @@ run logs CLI output to `local.log` and tx hashes to `local.txs`.
 - `scripts/local/start.sh` starts only the container; `scripts/local/stop.sh`
   stops and removes it.
 
-**NOTE deployability workaround:** on this branch `contracts/note` still calls
-`minter.require_auth()` in its constructor while NOTE's minter is the cover and
-the cover needs NOTE's address, so a real deployment cannot satisfy that check.
-`deploy.sh` detects that line and builds a temporary copy of NOTE with only
-that constructor check removed (the exact round-5a change) instead of editing
-`contracts/`; after the round-5a merge it builds the repo NOTE package directly.
-Re-running `web/scripts/bindings.sh` after the merge regenerates the bindings.
+**Governor constructor arity:** `deploy.sh` reads the built
+`pool_governor.wasm` interface (`stellar contract info interface --output json`)
+the same way `scripts/testnet/gate_a.sh` does, and passes `--cash <USDC>` only
+when the constructor takes a `cash` argument: the core governor takes
+`(owner, note)`, the hardened governor `(owner, note, cash)`.
 
 ## Regenerating bindings
 
@@ -222,11 +226,53 @@ regeneration works if the interface changes.
 
 **Shared redemption pool strip**
 
-- `cover.pooled_notes()`, `cover.pooled_gated()`;
+- `cover.pooled_notes()` and `cover.pooled_gated()`, which the contract caps at
+  the GATED the cover actually holds;
+- NOTE already burned by pending redemption requests (`PendingNotes`, read
+  from the cover's instance storage because it has no getter);
 - current payout rate (`pooled_gated / pooled_notes`, 4 decimals) and
   face-value percentage;
 - a redeem preview uses the contract's exact floor:
-  `amount × pooled_gated / pooled_notes` (rounded down).
+  `amount × pooled_gated / pooled_notes` (rounded down), fixed at completion.
+
+**Two-step redemption**
+
+- `cover.request_redeem(holder, amount, min_payout)` burns the NOTE at once,
+  counts it as pending and stores `Redeem(holder)` with
+  `ready_ledger = request ledger + 17,280`. Requests are capped at
+  `pooled NOTE − pending`; one request per holder; there is no cancel, so the
+  minimum payout is optional (empty means 0) and can be prefilled from
+  today's estimate.
+- The **Pending redemption** card reads the `Redeem(holder)` persistent
+  storage entry directly and shows the amount, minimum, ready ledger, ledgers
+  left and a time estimate from the measured close time of the last 20
+  ledgers (about 1 s locally, about 5 s on testnet).
+- `cover.complete_redeem(holder)` takes no caller auth: any signer can press
+  it (outsider and stranger panels) and the GATED always pays the holder.
+  Pressing it early sends the real call and shows
+  `CoverError.RedeemTooEarly (#12)`.
+
+**Settle outcome** (`src/lib/settle.ts` mirrors `covered-escrow::settle`)
+
+- the buyer's share of the debt is `reserve × kept NOTE ÷ collateral posted`;
+- with a live auction, NOTE already seized and debt above that share, settle
+  has the cover fill the decayed auction, Blend moves the remaining debt to
+  the backstop, and the reserve pays the cover's bid up to the buyer's share;
+- otherwise the reserve repays the debt, capped at the buyer's share once NOTE
+  was seized, and the caller tops up the rest.
+
+The settle card shows the expected path and prefills the top-up with the
+expected shortfall plus 0.1% for accrued interest; only the real shortfall is
+pulled. After settle the receipt reports the USDC left for the buyer's claim.
+
+**Held cash and orphans**
+
+- If `repay` cannot send the buyer's reserve (for example a trustline at its
+  limit) it keeps it in the escrow (`cash_held`); the receipt, the loan view and
+  the buyer panel show the held amount and `claim` pays it.
+- **Sync orphaned NOTE** (`escrow.sync_orphans()`) is open to anyone while the
+  loan is Open or Settled: it moves NOTE a filler seized, which still counts
+  against the escrow, and the matching GATED into the shared pool.
 
 **Unit math** mirrors the contracts:
 
@@ -259,13 +305,15 @@ the on-chain auth rules; the chain remains the final authority.
 | Borrower | `escrow.open(collateral, borrow)`, `escrow.repay(max)`; settle |
 | Buyer | `cover.open_loan(borrower, buyer, reserve, maturity)`, `cancel` while Funded, `claim` once Settled; settle; track/open a loan |
 | Issuer | GATED `set_authorized(target, true/false)` for the cover, selected escrow or any address; GATED `mint`; settle |
-| Outsider / liquidator | fill a live auction (`pool.submit` with request type 6), repay own Blend USDC debt, withdraw seized NOTE (the 2× request shape the contracts and tests use), `cover.register_redeemer`, `cover.redeem(holder, amount)`; settle |
-| Stranger | the three attack cards below; settle |
+| Outsider / liquidator | fill a live auction (`pool.submit` with request type 6), repay own Blend USDC debt, withdraw seized NOTE (the 2× request shape the contracts and tests use), `cover.register_redeemer`, `cover.request_redeem(holder, amount, min_payout)`, `cover.complete_redeem(holder)`; settle; sync orphans |
+| Stranger | the attack cards below; `cover.complete_redeem(holder)`; settle; sync orphans |
+
+Every role can also call `escrow.sync_orphans()` on the selected loan.
 
 `settle` follows the contract: the borrower can call it while Open at any
 time; anyone else can call it once a liquidation auction is live or the loan
-has reached maturity. The topup field shows the shortfall between escrow cash
-and Blend debt.
+has reached maturity. The top-up field shows the expected shortfall for the
+settle path the contract will take (see "Settle outcome").
 
 Every confirmed action produces a receipt with the transaction hash, its
 ledger, and a plain one-line explanation of what happened. On testnet the hash
@@ -295,7 +343,7 @@ The panel sends real calls and shows whatever the chain returns.
 |---|---|---|---|
 | Take the GATED — register | `cover.register_redeemer(stranger)` | `unauthorized_outsider_cannot_register_or_withdraw_note` | `CoverError.NotAuthorized (#7)` when the stranger has a GATED trustline the issuer has not authorized (an account with no GATED trustline gets `SAC #13 (trustline missing)` before that check) |
 | Take the GATED — withdraw seized NOTE | `pool.submit(withdraw_collateral NOTE, seized × 2)` for a stranger holding a seized position | `outsider_fill_cannot_take_note_or_gated` | `NoteError.NotAllowed (#1)` |
-| Redeem against an open loan | `cover.redeem(stranger, amount)` | `redeem_cannot_drain_unsettled_backing` | `CoverError.ExceedsOutstanding (#6)` when the shared pool is empty (or `NoteError.InsufficientBalance (#2)` if the pool has NOTE and the stranger has none) |
+| Redeem against an open loan | `cover.request_redeem(stranger, amount, 0)` | `redeem_cannot_drain_unsettled_backing` | `CoverError.ExceedsOutstanding (#6)` when the amount is above the pool's unrequested NOTE (or `NoteError.InsufficientBalance (#2)` if the pool has room and the stranger has no NOTE) |
 | Borrow NOTE | `pool.submit(supply USDC, borrow NOTE)` | `note_cannot_be_borrowed`, `note_unborrowable_with_zero_l_factor_alone`, `dust_note_borrow_fails` | `PoolError.InvalidUtilRate (#1207)` on the shipped `util 0 / max_util 1` reserve, or host `Error(Context, InvalidAction)` at the zero-`l_factor` guard for dust borrows |
 
 If an attack is accepted (for example the issuer deliberately authorized the
@@ -334,7 +382,12 @@ title-mode requirements that no code enforces yet.
 - `src/lib/format.test.ts` — stroop formatting/parsing, rounding, pro-rata
   payout math, rates, timestamps, addresses.
 - `src/lib/errors.test.ts` — contract source priority, ambiguity fallback, SAC
-  and host error names, wallet/co-signer errors.
+  and host error names, wallet/co-signer errors, and a readable explanation
+  for every cover, escrow, NOTE and desk error code.
+- `src/lib/redeem.test.ts` — `Redeem(holder)` and `PendingNotes` storage keys,
+  request decoding, the countdown and duration formatting.
+- `src/lib/settle.test.ts` — the settle path, buyer's share and top-up for the
+  reserve and cover-fill branches.
 - `src/lib/deployment.test.ts` — missing/invalid states, canonical and
   ops-style shapes, aliases, validation and dedupe.
 - `src/lib/roles.test.ts` — role action matrix and every gate (buyer cancel /
@@ -344,8 +397,10 @@ title-mode requirements that no code enforces yet.
   plain-object, pair-array and Map shapes.
 - `playwright.config.ts`, `e2e/local.spec.ts`, `e2e/helpers.ts` — browser
   end-to-end coverage against the local network (reads, covered-loan happy
-  path, cancel, GATED mint, stranger attacks, liquidation/settle/redeem,
-  title-mode deliver), verifying every confirmed tx hash on-chain.
+  path with held cash, cancel, GATED mint, stranger attacks,
+  liquidation/settle, redemption request and pending view, sync orphans,
+  cover-fill settle, title-mode deliver), verifying every confirmed tx hash
+  on-chain.
   `vitest.config.ts` keeps Vitest on `src/**/*.test.ts` so `npm test` does not
   collect the Playwright spec.
 
@@ -364,14 +419,26 @@ covered are every RPC read the app makes (market, reserves, loans, auctions,
 signer balances, title mode), `open_loan`, GATED `authorize` for escrow and
 redeemer, `cancel`, `open`, `repay`, `settle`, `claim`, auction `fill`,
 liquidator Blend debt repay and seized NOTE withdraw, `register_redeemer`,
-`redeem`, GATED `mint`, all four stranger attacks rejected with their real
-chain errors, and the title-mode `TitleDesk.deliver` happy path. After a normal
-`repay` the contract returns the borrower's GATED and the buyer's reserve, so
-`claim` there is rejected with `EscrowError.NothingToClaim (#4)`; the buyer's
-`claim` succeeds after a liquidation `settle` leaves collateral in the escrow.
-See the lane report for the exact transaction hashes and rejection strings.
+`request_redeem` with the pending view (ready ledger = request ledger +
+17,280, countdown), `complete_redeem` refused early with
+`CoverError.RedeemTooEarly (#12)`, a second request refused with
+`CoverError.RedeemPending (#10)`, `sync_orphans` by the stranger, a settle where
+the cover fills a decayed auction (escrow debt and outstanding NOTE both 0
+afterwards), GATED `mint`, all four stranger attacks rejected with their real
+chain errors, and the title-mode `TitleDesk.deliver` happy path. With the
+buyer's USDC trustline capped at its balance, `repay` succeeds and holds the
+reserve in the escrow; once the cap is lifted the buyer's `claim` pays it. The
+buyer's `claim` also succeeds after a liquidation `settle` leaves collateral in
+the escrow. See the lane report for the exact transaction hashes and rejection
+strings.
 
 Still unverified here:
+
+- a real `complete_redeem` after the 17,280-ledger delay: the local network
+  closes about one ledger per second, so the suite stops at the request, the
+  pending view and the early rejection (the contract tests cover completion);
+- the backstop's own accounting after the cover-fill settle (the suite checks
+  the escrow side: settled, no Blend debt, no outstanding NOTE);
 
 - live testnet reads and writes, because `deployments/testnet.json` does not
   exist until the ops lane deploys after the core merge and the NOTE reserve

@@ -6,6 +6,7 @@ import {
   assertConfirmedLocalTx,
   clickAndWaitReceipt,
   deployment,
+  escrowLiabilities,
   expectRejected,
   fillAuctionViaCli,
   formatUnitsLikeApp,
@@ -13,10 +14,12 @@ import {
   openLocalApp,
   openLoanViaUi,
   openTitleEscrowViaCli,
+  plainUnits,
   repayStrangerDebtViaCli,
   sacBalance,
   seedLocalSigners,
   selectLoan,
+  setBuyerUsdcLimit,
   setOraclePrice,
   shorten,
   startAuction,
@@ -115,55 +118,69 @@ test("local reads, covered-loan happy path, cancel and GATED mint", async ({
 
   const escrow = await openCoveredLoanViaUi(page, "1000");
 
-  await test.step("borrower repays and buyer claim after repay (happy path)", async () => {
+  await test.step("repay holds the buyer's reserve when it cannot be sent, claim pays it", async () => {
     await expect(page.locator(".loan-detail-stamps")).toContainText("Open");
-    await page.getByRole("button", { name: /Use debt \+ 0\.1%/ }).click();
-    const repayReceipt = await clickAndWaitReceipt(
-      page,
-      () =>
-        page.getByRole("button", { name: "Repay loan", exact: true }).click(),
-      (action) => action === "Repay loan",
-    );
-    await assertConfirmedLocalTx(repayReceipt);
-    await expect(page.locator(".loan-detail-stamps")).toContainText("Settled");
-    await expect(
-      page.locator(".role-console .receipt .tx-local-badge"),
-    ).toHaveText("local network");
-    await expect(
-      page.locator(".role-console .receipt .tx-link-local code"),
-    ).toHaveText(repayReceipt.txHash ?? "");
-    await expect
-      .poll(async () =>
-        (
-          await sacBalance(dep.contracts.gated, addressFor(IDENTITIES.borrower))
-        ).toString(),
-      )
-      .toBe(borrowerGatedBefore.toString());
-    await expect
-      .poll(async () =>
-        (
-          await sacBalance(dep.contracts.usdc, addressFor(IDENTITIES.buyer))
-        ).toString(),
-      )
-      .toBe(buyerUsdcBefore.toString());
+    const buyer = addressFor(IDENTITIES.buyer);
+    const reserve = 1_000n * ONE;
+    // The buyer's USDC trustline is capped at its current balance, so the
+    // escrow's reserve transfer back to the buyer fails inside repay.
+    const buyerUsdcFunded = await sacBalance(dep.contracts.usdc, buyer);
+    expect(buyerUsdcFunded).toBe(buyerUsdcBefore - reserve);
+    try {
+      await setBuyerUsdcLimit(buyerUsdcFunded);
+      await page.getByRole("button", { name: /Use debt \+ 0\.1%/ }).click();
+      const repayReceipt = await clickAndWaitReceipt(
+        page,
+        () =>
+          page.getByRole("button", { name: "Repay loan", exact: true }).click(),
+        (action) => action === "Repay loan",
+      );
+      await assertConfirmedLocalTx(repayReceipt);
+      expect(repayReceipt.summary).toContain("cash_held");
+      expect(repayReceipt.summary).toContain(formatUnitsLikeApp(reserve));
+      await expect(page.locator(".loan-detail-stamps")).toContainText("Settled");
+      await expect(
+        page.locator(".role-console .receipt .tx-local-badge"),
+      ).toHaveText("local network");
+      await expect(
+        page.locator(".role-console .receipt .tx-link-local code"),
+      ).toHaveText(repayReceipt.txHash ?? "");
+      expect(await sacBalance(dep.contracts.usdc, escrow)).toBe(reserve);
+      expect(await sacBalance(dep.contracts.usdc, buyer)).toBe(buyerUsdcFunded);
+      await expect
+        .poll(async () =>
+          (
+            await sacBalance(dep.contracts.gated, addressFor(IDENTITIES.borrower))
+          ).toString(),
+        )
+        .toBe(borrowerGatedBefore.toString());
+      await expect(page.locator(".loan-detail")).toContainText(
+        "held for the buyer's claim",
+        { timeout: 30_000 },
+      );
+    } finally {
+      await setBuyerUsdcLimit(null);
+    }
 
     await switchRole(page, "buyer");
     await selectLoan(page, escrow);
+    await expect(page.locator(".held-cash")).toContainText(
+      formatUnitsLikeApp(reserve),
+    );
     const claimReceipt = await clickAndWaitReceipt(
       page,
       () =>
         page.getByRole("button", { name: "Claim collateral & cash" }).click(),
       (action) => action === "Claim escrow",
     );
-    // Repay already returned the reserve to the buyer and the GATED excess to
-    // the borrower, so there is nothing left for claim; a successful claim is
-    // exercised after settle in the liquidation flow.
-    expectRejected(claimReceipt, "EscrowError.NothingToClaim (#4)");
+    await assertConfirmedLocalTx(claimReceipt);
+    await expect
+      .poll(async () => (await sacBalance(dep.contracts.usdc, buyer)).toString())
+      .toBe((buyerUsdcFunded + reserve).toString());
+    expect(await sacBalance(dep.contracts.usdc, escrow)).toBe(0n);
     await expect
       .poll(async () =>
-        (
-          await sacBalance(dep.contracts.gated, addressFor(IDENTITIES.buyer))
-        ).toString(),
+        (await sacBalance(dep.contracts.gated, buyer)).toString(),
       )
       .toBe(buyerGatedBefore.toString());
   });
@@ -214,7 +231,7 @@ test("local reads, covered-loan happy path, cancel and GATED mint", async ({
   });
 });
 
-test("stranger attacks, liquidation settle redeem and title deliver on local network", async ({
+test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill settle and title deliver on local network", async ({
   page,
 }) => {
   test.setTimeout(900_000);
@@ -225,8 +242,10 @@ test("stranger attacks, liquidation settle redeem and title deliver on local net
 
   const loanA = await openCoveredLoanViaUi(page, "1000");
   const loanB = await openCoveredLoanViaUi(page, "1000");
-  expect(loanA).not.toBe(loanB);
+  const loanC = await openCoveredLoanViaUi(page, "1000");
+  expect(new Set([loanA, loanB, loanC]).size).toBe(3);
   let loanBAuctionHash = "";
+  let loanCAuctionHash = "";
   await selectLoan(page, loanB);
 
   await test.step("stranger attacks are rejected with chain errors", async () => {
@@ -249,7 +268,7 @@ test("stranger attacks, liquidation settle redeem and title deliver on local net
       page,
       () =>
         page
-          .getByRole("button", { name: "Try to redeem", exact: true })
+          .getByRole("button", { name: "Try to request redemption", exact: true })
           .click(),
       (action) => action === "Redeem against open loan",
     );
@@ -263,13 +282,15 @@ test("stranger attacks, liquidation settle redeem and title deliver on local net
     expectRejected(borrowReceipt, "PoolError.InvalidUtilRate (#1207)");
   });
 
-  await test.step("liquidation, outsider fill, settle and redeem", async () => {
+  await test.step("liquidation, outsider fill, settle and two-step redeem request", async () => {
     const priceTx = await setOraclePrice(9_000_000n);
     expect(priceTx).toMatch(/^[0-9a-f]{64}$/);
     const auctionTx = await startAuction(loanA);
     expect(auctionTx).toMatch(/^[0-9a-f]{64}$/);
     loanBAuctionHash = await startAuction(loanB);
     expect(loanBAuctionHash).toMatch(/^[0-9a-f]{64}$/);
+    loanCAuctionHash = await startAuction(loanC);
+    expect(loanCAuctionHash).toMatch(/^[0-9a-f]{64}$/);
     await waitForAuctionWindow(loanA);
     // Oracle prices are valid for 24h on-chain; refreshing keeps the fill
     // simulation well inside the mock oracle's 300s resolution window.
@@ -358,7 +379,7 @@ test("stranger attacks, liquidation settle redeem and title deliver on local net
       page,
       () =>
         page.getByRole("button", { name: "Settle loan", exact: true }).click(),
-      (action) => action === "Settle loan",
+      (action) => action.startsWith("Settle loan"),
     );
     await assertConfirmedLocalTx(settleReceipt);
     await expect(page.locator(".loan-detail-stamps")).toContainText("Settled");
@@ -378,21 +399,76 @@ test("stranger attacks, liquidation settle redeem and title deliver on local net
     await switchRole(page, "liquidator");
     await selectLoan(page, loanA);
     const gatedBefore = await sacBalance(dep.contracts.gated, liquidator);
+    // Request all but 1 NOTE so the pool keeps room for a second request,
+    // which must then fail on the pending request, not on the pool cap.
+    const requested = noteAfter - ONE;
+    expect(requested).toBeGreaterThan(0n);
     await page.locator("#redeem-holder").fill(liquidator);
-    await page.getByRole("button", { name: /Use wallet NOTE/ }).click();
-    await expect(page.locator("#redeem-amount")).not.toHaveValue("");
-    const redeemReceipt = await clickAndWaitReceipt(
+    await expect(
+      page.getByRole("button", { name: /Use wallet NOTE/ }),
+    ).toBeVisible();
+    await page.locator("#redeem-amount").fill(plainUnits(requested));
+    const requestReceipt = await clickAndWaitReceipt(
       page,
       () =>
-        page.getByRole("button", { name: "Redeem NOTE", exact: true }).click(),
-      (action) => action === "Redeem from shared pool",
+        page
+          .getByRole("button", { name: "Request redemption", exact: true })
+          .click(),
+      (action) => action === "Request redemption",
     );
-    await assertConfirmedLocalTx(redeemReceipt);
-    await expect
-      .poll(async () =>
-        (await sacBalance(dep.contracts.gated, liquidator)).toString(),
-      )
-      .toBe((gatedBefore + (noteAfter * pooledGated) / pooledNotes).toString());
+    await assertConfirmedLocalTx(requestReceipt);
+    const requestLedger = requestReceipt.ledger ?? 0;
+    expect(requestLedger).toBeGreaterThan(0);
+    // The NOTE is burned at request time; no GATED moves until completion.
+    expect(await sacBalance(dep.contracts.note, liquidator)).toBe(ONE);
+    expect(await sacBalance(dep.contracts.gated, liquidator)).toBe(gatedBefore);
+    expect(await viewI128(dep.contracts.cover, "pooled_notes")).toBe(pooledNotes);
+
+    const pending = page
+      .locator(".action-card")
+      .filter({ hasText: "Pending redemption" });
+    await expect(pending.locator(".pending-ready-ledger")).toHaveText(
+      (requestLedger + 17_280).toLocaleString("en-US"),
+      { timeout: 30_000 },
+    );
+    await expect(pending.locator(".pending-redeem")).toContainText(
+      formatUnitsLikeApp(requested),
+    );
+    await expect(pending.locator(".redeem-countdown")).toContainText(
+      /ledgers left \(now ledger [\d,]+\), about \d+ h( \d+ min)? at [\d.]+ s per ledger/,
+    );
+    await expect(page.locator(".market-metric").nth(0)).toContainText(
+      formatUnitsLikeApp(pooledNotes),
+    );
+
+    const completeReceipt = await clickAndWaitReceipt(
+      page,
+      () =>
+        pending
+          .getByRole("button", { name: /^Complete redemption/ })
+          .click(),
+      (action) => action === "Complete redemption",
+    );
+    expectRejected(completeReceipt, "CoverError.RedeemTooEarly (#12)");
+    expect(await sacBalance(dep.contracts.gated, liquidator)).toBe(gatedBefore);
+
+    await page.locator("#redeem-amount").fill("1");
+    await expect(page.locator(".action-card").filter({ hasText: "Request redemption" })).toContainText(
+      "already has a pending request",
+    );
+    const secondReceipt = await clickAndWaitReceipt(
+      page,
+      () =>
+        page
+          .getByRole("button", { name: "Request redemption", exact: true })
+          .click(),
+      (action) => action === "Request redemption",
+    );
+    expectRejected(secondReceipt, "CoverError.RedeemPending (#10)");
+    expect(await sacBalance(dep.contracts.note, liquidator)).toBe(ONE);
+    console.log(
+      `[verified] redemption requested at ledger ${requestLedger}; ready at ${requestLedger + 17_280}. Completion after the 17,280-ledger delay is not run end to end.`,
+    );
 
     const buyerGatedBefore = await sacBalance(
       dep.contracts.gated,
@@ -441,6 +517,74 @@ test("stranger attacks, liquidation settle redeem and title deliver on local net
       (action) => action === "Take GATED · withdraw",
     );
     expectRejected(receipt, "NoteError.NotAllowed (#1)");
+  });
+
+  await test.step("anyone syncs loan B's orphaned NOTE into the shared pool", async () => {
+    const pooledBefore = await viewI128(dep.contracts.cover, "pooled_notes");
+    const outstandingBefore = await viewI128(dep.contracts.cover, "outstanding", [
+      "--escrow",
+      loanB,
+    ]);
+    expect(outstandingBefore).toBeGreaterThan(0n);
+    await switchRole(page, "stranger");
+    await selectLoan(page, loanB);
+    const syncCard = page
+      .locator(".action-card")
+      .filter({ hasText: "Sync orphaned NOTE" });
+    await expect(syncCard.locator(".orphan-count")).toHaveText(
+      formatUnitsLikeApp(outstandingBefore),
+    );
+    const receipt = await clickAndWaitReceipt(
+      page,
+      () => syncCard.getByRole("button", { name: "Sync orphans" }).click(),
+      (action) => action === "Sync orphaned NOTE",
+    );
+    await assertConfirmedLocalTx(receipt);
+    expect(receipt.summary).toContain(formatUnitsLikeApp(outstandingBefore));
+    expect(await viewI128(dep.contracts.cover, "pooled_notes")).toBe(
+      pooledBefore + outstandingBefore,
+    );
+    expect(
+      await viewI128(dep.contracts.cover, "outstanding", ["--escrow", loanB]),
+    ).toBe(0n);
+  });
+
+  await test.step("settle has the cover fill a decayed auction and the backstop absorb the rest", async () => {
+    expect(loanCAuctionHash).toMatch(/^[0-9a-f]{64}$/);
+    // Past block +300 the bid has decayed to half, so a 50% fill repays
+    // only a quarter of the debt while taking half the NOTE.
+    await waitForAuctionWindow(loanC, 100);
+    expect(await setOraclePrice(9_000_000n)).toMatch(/^[0-9a-f]{64}$/);
+    expect(await fillAuctionViaCli(loanC, 50)).toMatch(/^[0-9a-f]{64}$/);
+
+    await selectLoan(page, loanC);
+    await page.locator(".btn-header").click();
+    await expect(page.locator(".loan-detail .auction-live")).toBeVisible({
+      timeout: 30_000,
+    });
+    await switchRole(page, "stranger");
+    await selectLoan(page, loanC);
+    const settleCard = page
+      .locator(".action-card")
+      .filter({ hasText: "Settle loan" });
+    await expect(settleCard.locator(".settle-branch-coverFill")).toContainText(
+      "the cover fills the decayed auction and the backstop absorbs the residual debt",
+      { timeout: 30_000 },
+    );
+    const receipt = await clickAndWaitReceipt(
+      page,
+      () =>
+        settleCard
+          .getByRole("button", { name: "Settle loan", exact: true })
+          .click(),
+      (action) => action === "Settle loan (cover fills auction)",
+    );
+    await assertConfirmedLocalTx(receipt);
+    await expect(page.locator(".loan-detail-stamps")).toContainText("Settled");
+    expect(await escrowLiabilities(loanC)).toBe(0n);
+    expect(
+      await viewI128(dep.contracts.cover, "outstanding", ["--escrow", loanC]),
+    ).toBe(0n);
   });
 
   await test.step("TitleDesk.deliver happy path", async () => {
