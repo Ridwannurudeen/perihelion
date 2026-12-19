@@ -41,6 +41,8 @@ export interface ResolvedConfig {
   cover: string;
   pool: string;
   listedLoans: string[];
+  /** Candidate holder addresses checked for pending redeem requests. */
+  redeemers: string[];
   key: KeySource;
   maxTopup: bigint;
   intervalMs: number;
@@ -58,6 +60,8 @@ interface DeploymentJson {
   networkPassphrase?: unknown;
   contracts?: unknown;
   loans?: unknown;
+  redeemers?: unknown;
+  roles?: unknown;
 }
 
 export function parseNetworkName(value: string): NetworkName {
@@ -113,6 +117,58 @@ export function parseListedLoans(value: unknown): string[] {
     }
   }
   return loans;
+}
+
+function isHolderAddress(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    (StrKey.isValidEd25519PublicKey(value) || StrKey.isValidContract(value))
+  );
+}
+
+function addUnique(target: string[], entries: Iterable<string>): void {
+  for (const entry of entries) {
+    if (!target.includes(entry)) target.push(entry);
+  }
+}
+
+function parseDeploymentRedeemers(deployment: DeploymentJson): string[] {
+  const redeemers: string[] = [];
+  if (deployment.redeemers !== undefined && deployment.redeemers !== null) {
+    if (!Array.isArray(deployment.redeemers)) {
+      throw new Error("deployment redeemers must be an array");
+    }
+    for (const entry of deployment.redeemers) {
+      if (!isHolderAddress(entry)) {
+        throw new Error(`deployment redeemer is not a valid address: ${JSON.stringify(entry)}`);
+      }
+      addUnique(redeemers, [entry]);
+    }
+  }
+  if (
+    typeof deployment.roles === "object" &&
+    deployment.roles !== null &&
+    !Array.isArray(deployment.roles)
+  ) {
+    for (const value of Object.values(deployment.roles as Record<string, unknown>)) {
+      if (isHolderAddress(value)) addUnique(redeemers, [value]);
+    }
+  }
+  return redeemers;
+}
+
+function parseEnvRedeemers(raw: string | undefined): string[] {
+  if (raw === undefined) return [];
+  const redeemers: string[] = [];
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (trimmed.length === 0) continue;
+    if (!isHolderAddress(trimmed)) {
+      throw new Error(`KEEPER_REDEEMERS entry is not a valid address: "${trimmed}"`);
+    }
+    addUnique(redeemers, [trimmed]);
+  }
+  return redeemers;
 }
 
 function readDeploymentFile(filePath: string): DeploymentJson {
@@ -186,6 +242,9 @@ export function resolveConfig(
   const cover = requireContractId(contracts.cover, "contracts.cover");
   const pool = requireContractId(contracts.pool, "contracts.pool");
   const listedLoans = parseListedLoans(deployment.loans);
+  const redeemers: string[] = [];
+  addUnique(redeemers, parseDeploymentRedeemers(deployment));
+  addUnique(redeemers, parseEnvRedeemers(env.KEEPER_REDEEMERS));
 
   const defaults = NETWORK_DEFAULTS[network];
   const rpcUrl =
@@ -229,6 +288,7 @@ export function resolveConfig(
     cover,
     pool,
     listedLoans,
+    redeemers,
     key,
     maxTopup,
     intervalMs,
@@ -244,6 +304,7 @@ export function describeConfig(config: ResolvedConfig): string {
     `deployment=${config.deploymentPath}`,
     `cover=${config.cover}`,
     `pool=${config.pool}`,
+    `redeemers=${config.redeemers.length}`,
     `key=${keyDescription}`,
     `maxTopup=${config.maxTopup}`,
     `intervalMs=${config.intervalMs}`,

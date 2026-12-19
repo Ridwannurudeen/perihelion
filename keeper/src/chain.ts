@@ -4,6 +4,7 @@ import {
   type ClientOptions,
   type MethodOptions,
 } from "@stellar/stellar-sdk/contract";
+import { Address, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { Api, Server } from "@stellar/stellar-sdk/rpc";
 import { Client as CoverClient } from "./contracts/cover.js";
 import { Client as EscrowClient, Status } from "./contracts/covered-escrow.js";
@@ -17,6 +18,7 @@ import {
   type KeeperState,
   type LoanState,
   type LoanStatus,
+  type RedeemRequestState,
 } from "./domain.js";
 
 export interface ChainReadOptions {
@@ -26,6 +28,8 @@ export interface ChainReadOptions {
   pool: string;
   keeperAddress: string;
   maxTopup: bigint;
+  /** Holder candidates to check for pending cover redeem requests. */
+  redeemers: readonly string[];
 }
 
 interface SacBalanceClient {
@@ -115,6 +119,90 @@ export async function readLedgerClock(rpcUrl: string): Promise<KeeperClock> {
     ledgerSequence: latest.sequence,
     ledgerTimestamp: parseLedgerCloseTime(latest.closeTime),
   };
+}
+
+/**
+ * Cover storage key for `Key::Redeem(holder)`: a contracttype enum with one
+ * tuple variant encodes as ScVal::Vec([Symbol("Redeem"), Address]).
+ */
+export function redeemRequestStorageKey(holder: string): xdr.ScVal {
+  return xdr.ScVal.scvVec([
+    xdr.ScVal.scvSymbol("Redeem"),
+    new Address(holder).toScVal(),
+  ]);
+}
+
+export function redeemRequestLedgerKey(cover: string, holder: string): xdr.LedgerKey {
+  return xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(cover).toScAddress(),
+      key: redeemRequestStorageKey(holder),
+      durability: xdr.ContractDataDurability.persistent(),
+    }),
+  );
+}
+
+/**
+ * Decode the cover's persistent RedeemRequest struct:
+ * { amount: i128, min_payout: i128, ready_ledger: u32 }.
+ */
+export function decodeRedeemRequest(
+  holder: string,
+  value: xdr.ScVal,
+): RedeemRequestState {
+  const native: unknown = scValToNative(value);
+  if (typeof native !== "object" || native === null || Array.isArray(native)) {
+    throw new Error(`cover redeem request for ${holder} is not a map`);
+  }
+  const record = native as Record<string, unknown>;
+  const amount = record.amount;
+  const minPayout = record.min_payout;
+  const readyLedger = record.ready_ledger;
+  if (
+    typeof amount !== "bigint" ||
+    typeof minPayout !== "bigint" ||
+    typeof readyLedger !== "number" ||
+    !Number.isInteger(readyLedger) ||
+    readyLedger < 0
+  ) {
+    throw new Error(
+      `cover redeem request for ${holder} has an unexpected shape: amount=${String(amount)} min_payout=${String(minPayout)} ready_ledger=${String(readyLedger)}`,
+    );
+  }
+  return { holder, amount, minPayout, readyLedger };
+}
+
+/**
+ * Read each known holder's cover Redeem(holder) entry directly. The cover has
+ * no pending-request list view and request_redeem emits no contract event, so
+ * a direct storage read per configured holder is the exact source of truth.
+ */
+export async function readRedeemRequests(
+  server: Server,
+  cover: string,
+  holders: readonly string[],
+): Promise<RedeemRequestState[]> {
+  const unique = [...new Set(holders)];
+  if (unique.length === 0) return [];
+  const keysByHolder = new Map<string, string>();
+  const ledgerKeys = unique.map((holder) => {
+    const ledgerKey = redeemRequestLedgerKey(cover, holder);
+    keysByHolder.set(holder, ledgerKey.toXDR("base64"));
+    return ledgerKey;
+  });
+  const response = await server.getLedgerEntries(...ledgerKeys);
+  const entriesByKey = new Map(
+    response.entries.map((entry) => [entry.key.toXDR("base64"), entry]),
+  );
+  const requests: RedeemRequestState[] = [];
+  for (const holder of unique) {
+    const key = keysByHolder.get(holder);
+    if (key === undefined) continue;
+    const entry = entriesByKey.get(key);
+    if (!entry) continue;
+    requests.push(decodeRedeemRequest(holder, entry.val.contractData().val()));
+  }
+  return requests;
 }
 
 export async function readKeeperState(
@@ -232,5 +320,6 @@ export async function readKeeperState(
     });
   }
 
-  return { clock, cover: options.cover, loans };
+  const redeemRequests = await readRedeemRequests(server, options.cover, options.redeemers);
+  return { clock, cover: options.cover, loans, redeemRequests };
 }

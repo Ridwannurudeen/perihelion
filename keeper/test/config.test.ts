@@ -176,6 +176,55 @@ describe("resolveConfig", () => {
     expect(text).not.toContain("Snever-print-this-secret");
     expect(text).toContain("key=env:KEEPER_SECRET");
     expect(text).toContain(`cover=${COVER}`);
+    expect(text).toContain("redeemers=0");
+  });
+
+  it("collects redeemer candidates from deployment redeemers, roles, and KEEPER_REDEEMERS", () => {
+    const roleAddress = Keypair.random().publicKey();
+    const explicitAddress = Keypair.random().publicKey();
+    const envAddress = Keypair.random().publicKey();
+    const file = writeDeployment(
+      deployment({
+        redeemers: [explicitAddress, explicitAddress],
+        roles: { admin: roleAddress, label: "not-an-address", cover: COVER },
+      }),
+    );
+    const config = resolveConfig(
+      { deploymentPath: file },
+      {
+        KEEPER_SECRET: "Sx",
+        KEEPER_REDEEMERS: ` ${envAddress}, ${explicitAddress} ,,`,
+      },
+    );
+    expect(config.redeemers).toEqual([explicitAddress, roleAddress, COVER, envAddress]);
+  });
+
+  it("accepts an empty or missing KEEPER_REDEEMERS list", () => {
+    const file = writeDeployment(deployment());
+    expect(
+      resolveConfig({ deploymentPath: file }, { KEEPER_SECRET: "Sx", KEEPER_REDEEMERS: " , " })
+        .redeemers,
+    ).toEqual([]);
+  });
+
+  it("rejects malformed redeemer addresses in the deployment file and environment", () => {
+    const badFile = writeDeployment(deployment({ redeemers: ["GNOT-VALID"] }));
+    expect(() =>
+      resolveConfig({ deploymentPath: badFile }, { KEEPER_SECRET: "Sx" }),
+    ).toThrow(/deployment redeemer is not a valid address/);
+
+    const badList = writeDeployment(deployment({ redeemers: "nope" }));
+    expect(() => resolveConfig({ deploymentPath: badList }, { KEEPER_SECRET: "Sx" })).toThrow(
+      /deployment redeemers must be an array/,
+    );
+
+    const goodFile = writeDeployment(deployment());
+    expect(() =>
+      resolveConfig(
+        { deploymentPath: goodFile },
+        { KEEPER_SECRET: "Sx", KEEPER_REDEEMERS: "GNOT-VALID" },
+      ),
+    ).toThrow(/KEEPER_REDEEMERS entry is not a valid address/);
   });
 });
 

@@ -57,7 +57,8 @@ Options:
   --interval-ms <ms>           watch interval (default: KEEPER_INTERVAL_MS or 15000)
   --max-topup <stroops>        max own USDC top-up for settle (default: 0)
 
-Keeper secret: KEEPER_SECRET (S...) or KEEPER_IDENTITY / --identity.`;
+Keeper secret: KEEPER_SECRET (S...) or KEEPER_IDENTITY / --identity.
+Redeemer candidates: deployment redeemers/roles plus KEEPER_REDEEMERS (comma-separated).`;
 
 export async function runCli(
   argv: readonly string[],

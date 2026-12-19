@@ -41,6 +41,15 @@ export interface KeeperState {
   clock: KeeperClock;
   cover: string;
   loans: LoanState[];
+  /** Pending two-step redemption requests read from each known holder. */
+  redeemRequests: RedeemRequestState[];
+}
+
+export interface RedeemRequestState {
+  holder: string;
+  amount: bigint;
+  minPayout: bigint;
+  readyLedger: number;
 }
 
 export interface DecisionContext {
@@ -71,7 +80,26 @@ export interface DelAuctionAction {
   reason: string;
 }
 
-export type KeeperAction = SyncOrphansAction | SettleAction | DelAuctionAction;
+export interface CompleteRedeemAction {
+  kind: "complete_redeem";
+  holder: string;
+  amount: bigint;
+  minPayout: bigint;
+  readyLedger: number;
+  reason: string;
+}
+
+export type KeeperAction =
+  | SyncOrphansAction
+  | SettleAction
+  | DelAuctionAction
+  | CompleteRedeemAction;
+
+export function actionSubject(action: KeeperAction): string {
+  return action.kind === "complete_redeem"
+    ? `holder=${action.holder}`
+    : `escrow=${action.escrow}`;
+}
 
 export interface Evaluation {
   actions: KeeperAction[];
@@ -79,7 +107,7 @@ export interface Evaluation {
 }
 
 export type LoanRule = (loan: LoanState, context: DecisionContext) => Evaluation;
-export type MarketRule = (state: KeeperState, context: DecisionContext) => KeeperAction[];
+export type MarketRule = (state: KeeperState, context: DecisionContext) => Evaluation;
 
 export interface RuleSet {
   loans: readonly LoanRule[];
@@ -96,6 +124,7 @@ export interface Decision {
   actions: KeeperAction[];
   loans: LoanDecision[];
   marketActions: KeeperAction[];
+  marketNotes: string[];
 }
 
 export function debtFromPosition(dTokens: bigint, dRate: bigint): bigint {
@@ -232,14 +261,41 @@ function delAuctionRule(loan: LoanState, context: DecisionContext): Evaluation {
   };
 }
 
+/**
+ * Two-step redemption: complete_redeem is permissionless, so the keeper
+ * completes any pending request once the ready ledger has passed. The cover
+ * still enforces the holder's min_payout and the pool payout at simulation;
+ * the keeper only schedules the call and the executor skips on rejection.
+ */
+function completeRedeemRule(state: KeeperState, context: DecisionContext): Evaluation {
+  const actions: KeeperAction[] = [];
+  const notes: string[] = [];
+  for (const request of state.redeemRequests) {
+    if (context.clock.ledgerSequence < request.readyLedger) {
+      notes.push(
+        `complete_redeem skipped: holder ${request.holder} not ready until ledger ${request.readyLedger} (current ledger ${context.clock.ledgerSequence}, amount ${request.amount}, min payout ${request.minPayout})`,
+      );
+      continue;
+    }
+    actions.push({
+      kind: "complete_redeem",
+      holder: request.holder,
+      amount: request.amount,
+      minPayout: request.minPayout,
+      readyLedger: request.readyLedger,
+      reason: `ready ledger passed: ledger ${context.clock.ledgerSequence} >= ${request.readyLedger} (amount ${request.amount}, min payout ${request.minPayout})`,
+    });
+  }
+  return { actions, notes };
+}
+
 export const DEFAULT_LOAN_RULES: readonly LoanRule[] = [
   syncOrphansRule,
   settleRule,
   delAuctionRule,
 ];
 
-/** Market-wide rules such as a future complete_redeem scan register here. */
-export const DEFAULT_MARKET_RULES: readonly MarketRule[] = [];
+export const DEFAULT_MARKET_RULES: readonly MarketRule[] = [completeRedeemRule];
 
 export const DEFAULT_RULES: RuleSet = {
   loans: DEFAULT_LOAN_RULES,
@@ -275,10 +331,17 @@ export function decide(
     const evaluation = evaluateLoan(loan, context, rules.loans);
     return { escrow: loan.escrow, actions: evaluation.actions, notes: evaluation.notes };
   });
-  const marketActions = rules.market.flatMap((rule) => rule(state, context));
+  const marketActions: KeeperAction[] = [];
+  const marketNotes: string[] = [];
+  for (const rule of rules.market) {
+    const evaluation = rule(state, context);
+    marketActions.push(...evaluation.actions);
+    marketNotes.push(...evaluation.notes);
+  }
   return {
     actions: [...loans.flatMap((entry) => entry.actions), ...marketActions],
     loans,
     marketActions,
+    marketNotes,
   };
 }

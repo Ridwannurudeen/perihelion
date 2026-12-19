@@ -1,14 +1,20 @@
 import { Keypair } from "@stellar/stellar-sdk";
 import type { ClientOptions } from "@stellar/stellar-sdk/contract";
 import { Api } from "@stellar/stellar-sdk/rpc";
+import { Client as CoverClient } from "./contracts/cover.js";
 import { Client as EscrowClient } from "./contracts/covered-escrow.js";
 import { Client as PoolClient } from "./contracts/pool.js";
-import { AUCTION_USER_LIQUIDATION, type KeeperAction } from "./domain.js";
+import {
+  actionSubject,
+  AUCTION_USER_LIQUIDATION,
+  type KeeperAction,
+} from "./domain.js";
 import { errorMessage, type Logger } from "./logger.js";
 
 export interface ExecutorContext {
   rpcUrl: string;
   networkPassphrase: string;
+  cover: string;
   keeper: {
     keypair: Keypair;
     address: string;
@@ -66,6 +72,24 @@ export interface SimulatedCall {
   }>;
 }
 
+function isPayoutBelowMin(detail: string): boolean {
+  return (
+    /PayoutBelowMin/i.test(detail) ||
+    /Error\(Contract,\s*#?13\)/i.test(detail) ||
+    /\bcontract error\b[^0-9]*13\b/i.test(detail)
+  );
+}
+
+function logRejected(action: KeeperAction, logger: Logger, detail: string): void {
+  const floorNote =
+    action.kind === "complete_redeem" && isPayoutBelowMin(detail)
+      ? ` skipped=PayoutBelowMin minPayout=${action.minPayout} note="holder chose this payout floor; skipping without sending"`
+      : "";
+  logger.warn(
+    `decision action=${action.kind} ${actionSubject(action)} simulation=rejected${floorNote} reason="${detail}"`,
+  );
+}
+
 /**
  * Simulate first, refuse to send on rejection, then sign and wait for the
  * transaction to reach a ledger. Every send goes through this function.
@@ -75,14 +99,13 @@ export async function simulateThenSend(
   logger: Logger,
   build: () => Promise<SimulatedCall>,
 ): Promise<ActionOutcome> {
+  const subject = actionSubject(action);
   let tx: SimulatedCall;
   try {
     tx = await build();
   } catch (error) {
     const detail = errorMessage(error);
-    logger.warn(
-      `decision action=${action.kind} escrow=${action.escrow} simulation=rejected reason="${detail}"`,
-    );
+    logRejected(action, logger, detail);
     return { status: "simulation_rejected", action, error: detail };
   }
   let rejected: string | null = null;
@@ -96,13 +119,11 @@ export async function simulateThenSend(
     rejected = "simulation requires state restoration";
   }
   if (rejected !== null) {
-    logger.warn(
-      `decision action=${action.kind} escrow=${action.escrow} simulation=rejected reason="${rejected}"`,
-    );
+    logRejected(action, logger, rejected);
     return { status: "simulation_rejected", action, error: rejected };
   }
   logger.info(
-    `decision action=${action.kind} escrow=${action.escrow} simulation=ok sending=true reason="${action.reason}"`,
+    `decision action=${action.kind} ${subject} simulation=ok sending=true reason="${action.reason}"`,
   );
   let hash: string | null = null;
   try {
@@ -112,19 +133,19 @@ export async function simulateThenSend(
     if (status !== "SUCCESS") {
       const detail = `transaction finished with status ${status ?? "unknown"}`;
       logger.error(
-        `result action=${action.kind} escrow=${action.escrow} tx=${hash ?? "unknown"} status=${status ?? "unknown"} error="${detail}"`,
+        `result action=${action.kind} ${subject} tx=${hash ?? "unknown"} status=${status ?? "unknown"} error="${detail}"`,
       );
       return { status: "send_failed", action, hash, error: detail };
     }
     const ledger = sent.getTransactionResponse?.ledger ?? null;
     logger.info(
-      `result action=${action.kind} escrow=${action.escrow} tx=${hash ?? "unknown"} ledger=${ledger ?? "unknown"} status=SUCCESS`,
+      `result action=${action.kind} ${subject} tx=${hash ?? "unknown"} ledger=${ledger ?? "unknown"} status=SUCCESS`,
     );
     return { status: "sent", action, hash: hash ?? "unknown", ledger, simulationOk: true };
   } catch (error) {
     const detail = errorMessage(error);
     logger.error(
-      `result action=${action.kind} escrow=${action.escrow} tx=${hash ?? "unknown"} status=failed error="${detail}"`,
+      `result action=${action.kind} ${subject} tx=${hash ?? "unknown"} status=failed error="${detail}"`,
     );
     return { status: "send_failed", action, hash, error: detail };
   }
@@ -160,12 +181,14 @@ const HANDLERS: { [K in KeeperAction["kind"]]: HandlerFor<K> } = {
       ),
     );
   },
+  complete_redeem: (action, context, logger) => {
+    const cover = new CoverClient(writeClientOptions(context, context.cover));
+    return simulateThenSend(action, logger, () =>
+      cover.complete_redeem({ holder: action.holder }, timeoutOptions(context)),
+    );
+  },
 };
 
-/**
- * Pluggable action dispatch: a future complete_redeem handler is added here
- * next to its action rule, only when the cover contract actually exposes it.
- */
 export async function executeAction(
   action: KeeperAction,
   context: ExecutorContext,

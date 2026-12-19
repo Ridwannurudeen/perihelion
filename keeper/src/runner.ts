@@ -3,6 +3,7 @@ import { createIsEscrowReader, readKeeperState } from "./chain.js";
 import type { ResolvedConfig } from "./config.js";
 import { discoverLoans, type DiscoveryResult } from "./discovery.js";
 import {
+  actionSubject,
   decide,
   DEFAULT_RULES,
   isAuctionStale,
@@ -88,11 +89,18 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
     pool: config.pool,
     keeperAddress: address,
     maxTopup: config.maxTopup,
+    redeemers: config.redeemers,
   };
   const state = await readKeeperState(readOptions, discovery.escrows);
   logger.info(
-    `cycle start ledger=${state.clock.ledgerSequence} time=${state.clock.ledgerTimestamp} loans=${state.loans.length}`,
+    `cycle start ledger=${state.clock.ledgerSequence} time=${state.clock.ledgerTimestamp} loans=${state.loans.length} redeemRequests=${state.redeemRequests.length}`,
   );
+  for (const request of state.redeemRequests) {
+    const ready = state.clock.ledgerSequence >= request.readyLedger;
+    logger.info(
+      `redeem holder=${request.holder} amount=${request.amount} minPayout=${request.minPayout} readyLedger=${request.readyLedger} ready=${ready}`,
+    );
+  }
   const decision = decide(state, { maxTopup: config.maxTopup }, runtime.rules ?? DEFAULT_RULES);
 
   const notesByEscrow = new Map(decision.loans.map((entry) => [entry.escrow, entry.notes]));
@@ -107,9 +115,13 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
       `decision loan=${loan.escrow} action=${actionSummary || "none"}${notes.length > 0 ? ` notes="${notes.join("; ")}"` : ""}`,
     );
   }
+  for (const note of decision.marketNotes) {
+    logger.info(`decision market notes="${note}"`);
+  }
   const executorContext: ExecutorContext = {
     rpcUrl: config.rpcUrl,
     networkPassphrase: config.networkPassphrase,
+    cover: config.cover,
     keeper: { keypair, address },
     timeoutInSeconds: runtime.timeoutInSeconds ?? 60,
   };
@@ -117,20 +129,21 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
   const outcomes: ActionOutcome[] = [];
   const errors: string[] = [];
   for (const action of decision.actions) {
+    const subject = actionSubject(action);
     logger.info(
-      `action=${action.kind} escrow=${action.escrow} reason="${action.reason}"`,
+      `action=${action.kind} ${subject} reason="${action.reason}"`,
     );
     let outcome: ActionOutcome;
     try {
       outcome = await executeAction(action, executorContext, logger);
     } catch (error) {
       const detail = errorMessage(error);
-      logger.error(`result action=${action.kind} escrow=${action.escrow} status=failed error="${detail}"`);
+      logger.error(`result action=${action.kind} ${subject} status=failed error="${detail}"`);
       outcome = { status: "send_failed", action, hash: null, error: detail };
     }
     outcomes.push(outcome);
     if (outcome.status === "send_failed") {
-      errors.push(`${action.kind} ${action.escrow}: ${outcome.error}`);
+      errors.push(`${action.kind} ${subject}: ${outcome.error}`);
     }
   }
   const txHashes = outcomes.flatMap((outcome) =>

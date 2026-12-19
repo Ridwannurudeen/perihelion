@@ -182,7 +182,8 @@ for spec in \
   "$BORROWER_KEY USDC:$ADMIN_ADDR" \
   "$BUYER_KEY USDC:$ADMIN_ADDR" \
   "$BUYER_KEY GATED:$GISS_ADDR" \
-  "$LIQUIDATOR_KEY USDC:$ADMIN_ADDR"; do
+  "$LIQUIDATOR_KEY USDC:$ADMIN_ADDR" \
+  "$LIQUIDATOR_KEY GATED:$GISS_ADDR"; do
   key=${spec%% *}; line=${spec#* }
   run "trust_${key}_${line%%:*}" "$S" tx new change-trust --source "$key" --line "$line" >/dev/null
 done

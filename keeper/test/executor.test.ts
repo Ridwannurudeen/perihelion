@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { KeeperAction, SyncOrphansAction } from "../src/domain";
+import type {
+  CompleteRedeemAction,
+  KeeperAction,
+  SyncOrphansAction,
+} from "../src/domain";
 import { simulateThenSend, type SimulatedCall } from "../src/executor";
 import type { Logger } from "../src/logger";
 
@@ -8,6 +12,15 @@ const ACTION: SyncOrphansAction = {
   escrow: "CESCROW",
   orphans: 5n,
   reason: "5 orphaned NOTE",
+};
+
+const REDEEM_ACTION: CompleteRedeemAction = {
+  kind: "complete_redeem",
+  holder: "GHOLDER",
+  amount: 100n,
+  minPayout: 90n,
+  readyLedger: 500,
+  reason: "ready ledger passed",
 };
 
 function loggerInto(lines: string[]): Logger {
@@ -127,5 +140,57 @@ describe("simulate before send", () => {
     const outcome = await simulateThenSend(ACTION, loggerInto(lines), async () => tx);
     expect(outcome).toMatchObject({ status: "send_failed", error: "send failed" });
     expect(lines.join("\n")).toContain("send failed");
+  });
+
+  it("logs and skips complete_redeem when simulation rejects with PayoutBelowMin", async () => {
+    const lines: string[] = [];
+    const tx = call({
+      simulation: { error: "HostError: Error(Contract, #13)" },
+    });
+    const outcome = await simulateThenSend(REDEEM_ACTION, loggerInto(lines), async () => tx);
+    expect(outcome.status).toBe("simulation_rejected");
+    expect(tx.sends).toBe(0);
+    const text = lines.join("\n");
+    expect(text).toContain("action=complete_redeem holder=GHOLDER");
+    expect(text).toContain("simulation=rejected");
+    expect(text).toContain("skipped=PayoutBelowMin");
+    expect(text).toContain("minPayout=90");
+    expect(text).toContain("holder chose this payout floor");
+    expect(text).not.toContain("sending=true");
+  });
+
+  it("recognises PayoutBelowMin when the client throws during simulation", async () => {
+    const lines: string[] = [];
+    const outcome = await simulateThenSend(REDEEM_ACTION, loggerInto(lines), async () => {
+      throw new Error(
+        "Transaction simulation failed: HostError: Error(Contract, #13) PayoutBelowMin",
+      );
+    });
+    expect(outcome.status).toBe("simulation_rejected");
+    expect(lines.join("\n")).toContain("skipped=PayoutBelowMin");
+  });
+
+  it("does not label other complete_redeem simulation failures as a payout floor skip", async () => {
+    const lines: string[] = [];
+    const tx = call({
+      simulation: { error: "HostError: Error(Contract, #11)" },
+    });
+    const outcome = await simulateThenSend(REDEEM_ACTION, loggerInto(lines), async () => tx);
+    expect(outcome.status).toBe("simulation_rejected");
+    expect(tx.sends).toBe(0);
+    const text = lines.join("\n");
+    expect(text).toContain("holder=GHOLDER");
+    expect(text).not.toContain("PayoutBelowMin");
+  });
+
+  it("uses holder= and reports the tx hash when complete_redeem is sent", async () => {
+    const lines: string[] = [];
+    const tx = call();
+    const outcome = await simulateThenSend(REDEEM_ACTION, loggerInto(lines), async () => tx);
+    expect(outcome.status).toBe("sent");
+    expect(tx.sends).toBe(1);
+    const text = lines.join("\n");
+    expect(text).toContain("action=complete_redeem holder=GHOLDER simulation=ok sending=true");
+    expect(text).toContain(`result action=complete_redeem holder=GHOLDER tx=${"a".repeat(64)}`);
   });
 });

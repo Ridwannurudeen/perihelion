@@ -51,11 +51,15 @@ function actionsOf(loanState: LoanState, ctx: DecisionContext = context()) {
   return evaluateLoan(loanState, ctx).actions;
 }
 
-function state(loans: LoanState[]): KeeperState {
+function state(
+  loans: LoanState[],
+  redeemRequests: KeeperState["redeemRequests"] = [],
+): KeeperState {
   return {
     clock: { ledgerSequence: LEDGER, ledgerTimestamp: NOW },
     cover: COVER,
     loans,
+    redeemRequests,
   };
 }
 
@@ -378,14 +382,17 @@ describe("ordering and aggregate decisions", () => {
     const rules: RuleSet = {
       loans: [customLoanRule],
       market: [
-        (currentState) => [
-          {
-            kind: "sync_orphans",
-            escrow: "CMARKET",
-            orphans: BigInt(currentState.loans.length),
-            reason: "market plugin",
-          },
-        ],
+        (currentState) => ({
+          actions: [
+            {
+              kind: "sync_orphans",
+              escrow: "CMARKET",
+              orphans: BigInt(currentState.loans.length),
+              reason: "market plugin",
+            },
+          ],
+          notes: ["market plugin note"],
+        }),
       ],
     };
     const decision = decide(state([loan()]), { maxTopup: 0n }, rules);
@@ -393,7 +400,102 @@ describe("ordering and aggregate decisions", () => {
     expect(decision.marketActions).toMatchObject([
       { kind: "sync_orphans", escrow: "CMARKET", orphans: 1n },
     ]);
+    expect(decision.marketNotes).toEqual(["market plugin note"]);
     expect(decision.actions).toEqual(decision.marketActions);
-    expect(DEFAULT_MARKET_RULES).toEqual([]);
+    expect(DEFAULT_MARKET_RULES).toHaveLength(1);
+  });
+});
+
+describe("complete_redeem rule", () => {
+  const HOLDER = "GHOLDER";
+
+  it("does nothing when no redeem requests are pending", () => {
+    const decision = decide(state([]), { maxTopup: 0n });
+    expect(decision.marketActions).toEqual([]);
+    expect(decision.marketNotes).toEqual([]);
+  });
+
+  it("skips a pending request one ledger before ready_ledger", () => {
+    const decision = decide(
+      state([], [
+        {
+          holder: HOLDER,
+          amount: 100n,
+          minPayout: 90n,
+          readyLedger: LEDGER + 1,
+        },
+      ]),
+      { maxTopup: 0n },
+    );
+    expect(decision.marketActions).toEqual([]);
+    expect(decision.marketNotes).toHaveLength(1);
+    expect(decision.marketNotes[0]).toContain("complete_redeem skipped");
+    expect(decision.marketNotes[0]).toContain(`not ready until ledger ${LEDGER + 1}`);
+    expect(decision.marketNotes[0]).toContain("min payout 90");
+  });
+
+  it("schedules complete_redeem at exactly the ready ledger", () => {
+    const decision = decide(
+      state([], [
+        {
+          holder: HOLDER,
+          amount: 100n,
+          minPayout: 90n,
+          readyLedger: LEDGER,
+        },
+      ]),
+      { maxTopup: 0n },
+    );
+    expect(decision.marketActions).toEqual([
+      {
+        kind: "complete_redeem",
+        holder: HOLDER,
+        amount: 100n,
+        minPayout: 90n,
+        readyLedger: LEDGER,
+        reason: `ready ledger passed: ledger ${LEDGER} >= ${LEDGER} (amount 100, min payout 90)`,
+      },
+    ]);
+    expect(decision.marketNotes).toEqual([]);
+    expect(decision.actions).toEqual(decision.marketActions);
+  });
+
+  it("schedules only ready requests and notes the unready ones", () => {
+    const decision = decide(
+      state([], [
+        { holder: "GREADY", amount: 10n, minPayout: 0n, readyLedger: LEDGER - 5 },
+        { holder: "GWAIT", amount: 20n, minPayout: 5n, readyLedger: LEDGER + 50 },
+        { holder: "GNOW", amount: 30n, minPayout: 1n, readyLedger: LEDGER },
+      ]),
+      { maxTopup: 0n },
+    );
+    expect(decision.marketActions.map((action) => action.kind)).toEqual([
+      "complete_redeem",
+      "complete_redeem",
+    ]);
+    expect(
+      decision.marketActions.map((action) =>
+        action.kind === "complete_redeem" ? action.holder : "",
+      ),
+    ).toEqual(["GREADY", "GNOW"]);
+    expect(decision.marketNotes).toHaveLength(1);
+    expect(decision.marketNotes[0]).toContain("GWAIT");
+    expect(decision.marketNotes[0]).toContain(`not ready until ledger ${LEDGER + 50}`);
+  });
+
+  it("orders market actions after loan actions", () => {
+    const decision = decide(
+      state([loan({ maturity: NOW })], [
+        { holder: HOLDER, amount: 10n, minPayout: 0n, readyLedger: LEDGER },
+      ]),
+      { maxTopup: 0n },
+    );
+    expect(decision.actions.map((action) => action.kind)).toEqual([
+      "settle",
+      "complete_redeem",
+    ]);
+    expect(decision.marketActions.map((action) => action.kind)).toEqual([
+      "complete_redeem",
+    ]);
   });
 });
