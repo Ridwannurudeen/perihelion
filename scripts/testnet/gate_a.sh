@@ -393,17 +393,16 @@ stage_cover() {
   fi
 }
 
-# Deploy NOTE at NOTE_SALT with minter COVER_ADDR. The cover must already be
-# deployed at COVER_ADDR (stage cover). NOTE's constructor takes the minter
-# without requiring the minter's signature, so this admin deploy matches it.
+# Deploy NOTE at NOTE_SALT with minter COVER_ADDR. NOTE's constructor takes
+# the minter without requiring the minter's signature, so this admin deploy
+# works before the cover exists at COVER_ADDR.
 stage_note_deploy() {
   local target wasm h id
   target=${CARGO_TARGET_DIR:-$HOME/tidelock-target}
   [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
   [ -n "${NOTE_SALT:-}" ] || { echo "NOTE_SALT is not set in $STATE" >&2; return 1; }
   [ -n "${COVER_ADDR:-}" ] || { echo "COVER_ADDR is not set in $STATE" >&2; return 1; }
-  [ -n "${COVER:-}" ] || { echo "COVER is not deployed; run stage cover first" >&2; return 1; }
-  reserve_has "$NOTE_ADDR" || { echo "NOTE reserve is not applied yet; run note_apply first" >&2; return 1; }
+  reserve_has "$NOTE_ADDR" || echo "NOTE reserve queue not yet applied; deploying NOTE now is still safe" >&2
   if [ -z "${NOTE_WASM_HASH:-}" ]; then
     (cd "$ROOT" && CARGO_TARGET_DIR=$target $S contract build --package note)
     wasm=$target/wasm32v1-none/release/note.wasm

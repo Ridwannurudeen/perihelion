@@ -13,7 +13,7 @@ fmt:
 	cargo fmt --all -- --check
 
 test:
-	cargo test -p gates
+	cargo test -p gates -- --test-threads=4
 	cargo test --workspace --exclude gates
 
 build:

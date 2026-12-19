@@ -85,9 +85,9 @@ setup_stage() {
 
 setup_stage "applied the NOTE reserve for $NOTE_ADDR" stage_note_apply
 setup_stage "listed NOTE on the oracle at 1.00 USD" stage_note_oracle
-setup_stage "deployed the cover at COVER_SALT $COVER_SALT" stage_cover
 setup_stage "deployed NOTE at NOTE_SALT $NOTE_SALT with minter $COVER_ADDR" stage_note_deploy
 setup_stage "deployed pool-governor and handed over the pool admin role" stage_governor
+setup_stage "deployed the cover at COVER_SALT $COVER_SALT" stage_cover
 setup_stage "issuer authorized cover $COVER on GATED" stage_cover_authorize
 
 # ---------------------------------------------------------------------------
