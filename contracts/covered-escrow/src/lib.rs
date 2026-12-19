@@ -25,6 +25,14 @@
 //! After pooling, the escrow's outstanding covers only its own unwithdrawn
 //! NOTE, and `claim` releases the GATED above outstanding to the buyer. Any
 //! orphaned-NOTE holder redeems from the cover's shared pool pro rata.
+//!
+//! If a decayed liquidation auction was partially filled so the remaining
+//! collateral is worth less than the buyer's share of the debt, `settle` has
+//! the cover fill the rest of the auction from the cover's own Blend position
+//! (`fill_auction`). Blend then moves the escrow's residual debt to the
+//! backstop; the escrow pays the cover's scaled bid from the reserve, the
+//! cover repays it and withdraws the lot (`release_lot`), and normal orphan
+//! pooling and settlement finish.
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
@@ -43,6 +51,8 @@ pub trait Cover {
     fn burn_for(e: Env, escrow: Address, amount: i128);
     fn outstanding(e: Env, escrow: Address) -> i128;
     fn pool_orphans(e: Env, escrow: Address, gated_amount: i128);
+    fn fill_auction(e: Env, escrow: Address) -> i128;
+    fn release_lot(e: Env, escrow: Address);
 }
 
 const REQ_SUPPLY_COLLATERAL: u32 = 2;
@@ -167,6 +177,20 @@ fn position_state(
         .get(pool.get_reserve(&loan.note).config.index)
         .unwrap_or(0);
     (debt, d_tokens > 0, collateral > 0)
+}
+
+/// The escrow's NOTE collateral converted to NOTE underlying, rounded up.
+fn note_backing(loan: &Loan, pool: &PoolClient, positions: &blend::Positions) -> i128 {
+    let reserve = pool.get_reserve(&loan.note);
+    let collateral = positions
+        .collateral
+        .get(reserve.config.index)
+        .unwrap_or(0);
+    if collateral == 0 {
+        0
+    } else {
+        (collateral * reserve.data.b_rate + SCALAR_12 - 1) / SCALAR_12
+    }
 }
 
 /// The GATED the escrow may release: whatever it holds above the NOTE still
@@ -437,13 +461,64 @@ impl CoveredEscrow {
         }
         caller.require_auth();
 
-        let cash = token::Client::new(&e, &loan.cash);
-        let available = cash.balance(&me);
-        let shortfall = if available < debt {
-            debt - available
+        let kept = note_backing(&loan, &pool, &positions);
+        let buyer_cap = if loan.collateral_amount > 0 {
+            let cap = loan.reserve * kept / loan.collateral_amount;
+            if cap > loan.reserve {
+                loan.reserve
+            } else {
+                cap
+            }
         } else {
             0
         };
+        let bad_debt_fill =
+            auction_live && has_collateral && kept < loan.collateral_amount && debt > buyer_cap;
+        if bad_debt_fill {
+            let cash = token::Client::new(&e, &loan.cash);
+            let note = token::Client::new(&e, &loan.note);
+            let note_before = note.balance(&me);
+            let cover = CoverClient::new(&e, &loan.cover);
+            let cover_bid = cover.fill_auction(&me);
+            let available = cash.balance(&me);
+            let usable = if available < buyer_cap {
+                available
+            } else {
+                buyer_cap
+            };
+            let shortfall = if cover_bid > usable {
+                cover_bid - usable
+            } else {
+                0
+            };
+            if shortfall > max_topup {
+                panic_with_error!(&e, EscrowError::TopupTooLow);
+            }
+            if shortfall > 0 {
+                cash.transfer(&caller, &me, &shortfall);
+            }
+            if cover_bid > 0 {
+                cash.transfer(&me, &loan.cover, &cover_bid);
+            }
+            cover.release_lot(&me);
+            let withdrawn = note.balance(&me) - note_before;
+            if withdrawn > 0 {
+                cover.burn_for(&me, &withdrawn);
+            }
+            pool_orphans(&e, &loan, &me);
+            loan.status = Status::Settled;
+            store(&e, &loan);
+            return;
+        }
+
+        let cash = token::Client::new(&e, &loan.cash);
+        let available = cash.balance(&me);
+        let usable = if kept < loan.collateral_amount && debt > buyer_cap && available > buyer_cap {
+            buyer_cap
+        } else {
+            available
+        };
+        let shortfall = if usable < debt { debt - usable } else { 0 };
         if shortfall > max_topup {
             panic_with_error!(&e, EscrowError::TopupTooLow);
         }

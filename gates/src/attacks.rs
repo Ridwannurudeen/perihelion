@@ -2049,7 +2049,6 @@ fn foreign_note_cannot_lock_settlement() {
         pooled_gated_before < pooled_notes_before,
         "pool rate starts below 1"
     );
-    let settle_debt = cf.usdc_debt(&settle_id);
 
     sign_settle(&f.env, &settle_id, &settle_borrower);
     settle_escrow.settle(&settle_borrower, &0);
@@ -2072,7 +2071,9 @@ fn foreign_note_cannot_lock_settlement() {
     f.env.mock_all_auths();
     assert_eq!(f.gated.token.balance(&settle_buyer), held - orphaned);
     assert_eq!(f.gated.token.balance(&settle_id), 0);
-    assert_eq!(f.usdc.token.balance(&settle_buyer), RESERVE - settle_debt);
+    // The auction is past 400 blocks, so its remaining bid is zero: the
+    // buyer's whole reserve comes back and the backstop takes the residue.
+    assert_eq!(f.usdc.token.balance(&settle_buyer), RESERVE);
     assert_eq!(cf.usdc_debt(&settle_id), 0);
 }
 
@@ -2383,7 +2384,10 @@ fn settle_succeeds_with_cover_deauthorized() {
     f.env.mock_all_auths();
     assert_eq!(f.gated.token.balance(&buyer), COLLATERAL - orphans);
     assert_eq!(f.gated.token.balance(&escrow_id), orphans);
-    assert_eq!(f.usdc.token.balance(&buyer), RESERVE - debt);
+    // The buyer pays only the decayed remaining auction bid (2.146251075
+    // USDC); Blend moves the rest of the debt to the backstop.
+    assert_eq!(f.usdc.token.balance(&buyer), 7_853_748_925);
+    assert!(RESERVE - 7_853_748_925 < debt);
 
     f.gated.admin.set_authorized(&cf.cover_id, &true);
     sync_orphans(&f.env, &escrow_id);
@@ -2426,7 +2430,8 @@ fn settle_succeeds_with_escrow_deauthorized() {
     sign_claim(&f.env, &escrow_id, &buyer);
     escrow.claim();
     f.env.mock_all_auths();
-    assert_eq!(f.usdc.token.balance(&buyer), RESERVE - debt);
+    assert_eq!(f.usdc.token.balance(&buyer), 7_853_748_925);
+    assert!(RESERVE - 7_853_748_925 < debt);
     assert_eq!(f.gated.token.balance(&buyer), 0);
     assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
 
@@ -2673,7 +2678,10 @@ fn sync_orphans_after_partial_fill() {
         f.gated.token.balance(&settle_buyer),
         COLLATERAL - settle_orphans
     );
-    assert_eq!(f.usdc.token.balance(&settle_buyer), RESERVE - settle_debt);
+    // The buyer pays only the decayed remaining auction bid (2.146251128
+    // USDC); Blend moves the rest of the debt to the backstop.
+    assert_eq!(f.usdc.token.balance(&settle_buyer), 7_853_748_872);
+    assert!(RESERVE - 7_853_748_872 < settle_debt);
 
     let held_repay = liquidator_withdraws_note(&cf, &repay_liquidator);
     let held_settle = liquidator_withdraws_note(&cf, &settle_liquidator);
@@ -3223,3 +3231,78 @@ fn buyer_cannot_block_repay_by_refusing_reserve() {
     assert_eq!(f.gated.token.balance(&escrow_id), 0);
 }
 
+
+#[test]
+fn decayed_bid_partial_fill_settles_through_bad_debt() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 500;
+    let (escrow_id, _borrower, buyer, liquidator) = open_liquidation_loan(&cf, maturity);
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![&f.env, f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99)],
+    );
+    let remaining_debt = cf.usdc_debt(&escrow_id);
+    let kept = note_in_pool(f, &escrow_id);
+    assert_eq!(kept, 10 * SCALAR_7, "1% of the NOTE collateral remains");
+    assert!(
+        remaining_debt > 400 * SCALAR_7,
+        "the decayed fill leaves about half the debt"
+    );
+    let backstop_before = f
+        .pool
+        .get_positions(&f.backstop.address)
+        .liabilities
+        .get(0)
+        .unwrap_or(0);
+
+    let stranger = Address::generate(&f.env);
+    sign_settle(&f.env, &escrow_id, &stranger);
+    escrow.settle(&stranger, &0);
+    f.env.mock_all_auths();
+    assert_eq!(escrow.loan().status, Status::Settled);
+    let positions = f.pool.get_positions(&escrow_id);
+    assert!(positions.liabilities.is_empty());
+    assert!(positions.collateral.is_empty());
+
+    let backstop_after = f
+        .pool
+        .get_positions(&f.backstop.address)
+        .liabilities
+        .get(0)
+        .unwrap_or(0);
+    assert!(
+        backstop_after > backstop_before,
+        "the residual debt moved to the backstop"
+    );
+
+    sign_claim(&f.env, &escrow_id, &buyer);
+    escrow.claim();
+    f.env.mock_all_auths();
+    let buyer_cash = f.usdc.token.balance(&buyer);
+    // 99% fill at block 300 leaves 425.0427129 USDC of debt against 10
+    // NOTE (1%). The remaining auction bid is 4.2925022 USDC, which is what
+    // the buyer pays: Blend moves the residual 420.7502 USDC (4,207,500,000
+    // dTokens) to the backstop instead of charging it to the buyer's reserve.
+    assert_eq!(remaining_debt, 4_250_427_129);
+    assert_eq!(backstop_before, 0);
+    assert_eq!(backstop_after, 4_207_500_000);
+    assert_eq!(buyer_cash, RESERVE - 42_925_022);
+    assert_eq!(f.gated.token.balance(&buyer), kept);
+    assert_eq!(f.usdc.token.balance(&escrow_id), 0);
+    assert_eq!(f.gated.token.balance(&escrow_id), 0);
+
+    // The first liquidator still holds the seized 990 NOTE, repays its debt,
+    // and redeems 990 GATED from the pooled orphan backing.
+    liquidator_repays_withdraws_and_redeems(&cf, &escrow_id, &liquidator);
+    assert_eq!(cf.cover.pooled_notes(), 0);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+}
