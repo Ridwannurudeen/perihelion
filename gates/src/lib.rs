@@ -4,6 +4,7 @@
 
 mod attacks;
 mod blend;
+mod controller;
 mod covered;
 mod fixture;
 mod gate_b;
