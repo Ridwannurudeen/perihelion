@@ -1,0 +1,405 @@
+//! A live liquidation auction while the pool is on ice or frozen: Blend
+//! refuses the escrow's DELETE_LIQUIDATION_AUCTION request (#1206) and, while
+//! the auction lives, its REPAY and WITHDRAW_COLLATERAL (#1212). Every loan
+//! must still reach Settled through `repay` and `settle`.
+
+use covered_escrow::{CoveredEscrowClient, EscrowError, Status};
+use soroban_sdk::{
+    testutils::{Address as _, MockAuth, MockAuthInvoke},
+    vec, Address, Env, Error, IntoVal,
+};
+
+use crate::fixture::*;
+
+const COLLATERAL: i128 = 1_000 * SCALAR_7;
+const LOAN: i128 = 850 * SCALAR_7;
+const RESERVE: i128 = 1_000 * SCALAR_7;
+const REQ_DELETE: u32 = 9;
+const ON_ICE: u32 = 3;
+const FROZEN: u32 = 5;
+
+struct Loan {
+    escrow: Address,
+    borrower: Address,
+    buyer: Address,
+}
+
+fn sign_repay(f: &Fixture, escrow: &Address, borrower: &Address, max_amount: i128) {
+    f.env.mock_auths(&[MockAuth {
+        address: borrower,
+        invoke: &MockAuthInvoke {
+            contract: escrow,
+            fn_name: "repay",
+            args: (max_amount,).into_val(&f.env),
+            sub_invokes: &[MockAuthInvoke {
+                contract: &f.usdc.id,
+                fn_name: "transfer",
+                args: (borrower.clone(), escrow.clone(), max_amount).into_val(&f.env),
+                sub_invokes: &[],
+            }],
+        },
+    }]);
+}
+
+fn sign_settle(env: &Env, escrow: &Address, who: &Address) {
+    env.mock_auths(&[MockAuth {
+        address: who,
+        invoke: &MockAuthInvoke {
+            contract: escrow,
+            fn_name: "settle",
+            args: (who.clone(), 0_i128).into_val(env),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+fn open_loan(cf: &CoverFixture, maturity: u64) -> Loan {
+    let f = &cf.f;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let escrow = cf.open_loan(&borrower, &buyer, RESERVE, maturity);
+    CoveredEscrowClient::new(&f.env, &escrow).open(&COLLATERAL, &LOAN);
+    Loan {
+        escrow,
+        borrower,
+        buyer,
+    }
+}
+
+/// Queue backstop withdrawals until `update_status` moves the pool to
+/// `status` (on ice or frozen).
+fn set_backstop_status(cf: &CoverFixture, status: u32) {
+    let f = &cf.f;
+    let pool_id = f.pool.address.clone();
+    let shares = f.backstop.user_balance(&pool_id, &cf.whale).shares;
+    f.backstop
+        .queue_withdrawal(&cf.whale, &pool_id, &(shares / 2));
+    assert_eq!(f.pool.update_status(), ON_ICE);
+    if status == FROZEN {
+        f.backstop
+            .dequeue_withdrawal(&cf.whale, &pool_id, &(shares / 2));
+        assert_eq!(f.pool.update_status(), 1);
+        f.backstop
+            .queue_withdrawal(&cf.whale, &pool_id, &(shares * 6 / 10));
+        assert_eq!(f.pool.update_status(), FROZEN);
+    }
+}
+
+/// Open a loan, start a liquidation of all its NOTE at price 0.9, move the
+/// pool to `status`, then let `blocks` pass. Returns the loan and the
+/// auction's start block.
+fn stuck(cf: &CoverFixture, status: u32, maturity: u64, blocks: u32) -> (Loan, u32) {
+    let f = &cf.f;
+    let loan = open_loan(cf, maturity);
+    f.set_note_price(0_9000000);
+    let auction = f.start_note_liquidation(&loan.escrow);
+    assert_eq!(auction.lot.get(f.note.id.clone()), Some(COLLATERAL));
+    set_backstop_status(cf, status);
+    f.jump_blocks(blocks);
+    f.set_note_price(0_9000000);
+    (loan, auction.block)
+}
+
+fn backstop_debt(f: &Fixture) -> i128 {
+    f.pool
+        .get_positions(&f.backstop.address)
+        .liabilities
+        .get(0)
+        .unwrap_or(0)
+}
+
+/// The loan settled with no Blend position or auction left, the cover holds
+/// no Blend position, and the cover's cash is what it was.
+fn assert_settled_clean(cf: &CoverFixture, escrow: &Address, cover_cash: i128) {
+    let f = &cf.f;
+    assert_eq!(
+        CoveredEscrowClient::new(&f.env, escrow).loan().status,
+        Status::Settled
+    );
+    let positions = f.pool.get_positions(escrow);
+    assert!(positions.liabilities.is_empty());
+    assert!(positions.collateral.is_empty());
+    assert!(f.pool.try_get_auction(&0, escrow).is_err());
+    let cover = f.pool.get_positions(&cf.cover_id);
+    assert!(cover.liabilities.is_empty());
+    assert!(cover.collateral.is_empty());
+    assert!(cover.supply.is_empty());
+    assert_eq!(f.usdc.token.balance(&cf.cover_id), cover_cash);
+    assert_eq!(f.note.token.balance(&cf.cover_id), 0);
+}
+
+fn claim(f: &Fixture, loan: &Loan) {
+    f.env.mock_auths(&[MockAuth {
+        address: &loan.buyer,
+        invoke: &MockAuthInvoke {
+            contract: &loan.escrow,
+            fn_name: "claim",
+            args: ().into_val(&f.env),
+            sub_invokes: &[],
+        },
+    }]);
+    CoveredEscrowClient::new(&f.env, &loan.escrow).claim();
+    f.env.mock_all_auths();
+}
+
+/// The borrower repays with `max_amount` and gets every GATED back; the
+/// buyer gets the whole reserve back. Returns what the borrower paid.
+fn repay_and_check(cf: &CoverFixture, loan: &Loan, max_amount: i128) -> i128 {
+    let f = &cf.f;
+    let cover_cash = f.usdc.token.balance(&cf.cover_id);
+    f.usdc.admin.mint(&loan.borrower, &max_amount);
+    let before = f.usdc.token.balance(&loan.borrower);
+    sign_repay(f, &loan.escrow, &loan.borrower, max_amount);
+    CoveredEscrowClient::new(&f.env, &loan.escrow).repay(&max_amount);
+    f.env.mock_all_auths();
+    assert_settled_clean(cf, &loan.escrow, cover_cash);
+    assert_eq!(f.gated.token.balance(&loan.borrower), COLLATERAL);
+    assert_eq!(f.usdc.token.balance(&loan.buyer), RESERVE);
+    assert_eq!(f.usdc.token.balance(&loan.escrow), 0);
+    before - f.usdc.token.balance(&loan.borrower)
+}
+
+/// `who` settles and the buyer claims. Returns the buyer's cash after
+/// claiming.
+fn settle_and_check(cf: &CoverFixture, loan: &Loan, who: &Address) -> i128 {
+    let f = &cf.f;
+    let cover_cash = f.usdc.token.balance(&cf.cover_id);
+    sign_settle(&f.env, &loan.escrow, who);
+    CoveredEscrowClient::new(&f.env, &loan.escrow).settle(who, &0);
+    f.env.mock_all_auths();
+    assert_settled_clean(cf, &loan.escrow, cover_cash);
+    claim(f, loan);
+    assert_eq!(f.usdc.token.balance(&loan.escrow), 0);
+    assert_eq!(f.gated.token.balance(&loan.escrow), 0);
+    f.usdc.token.balance(&loan.buyer)
+}
+
+fn far_maturity(e: &Env) -> u64 {
+    e.ledger().timestamp() + 30 * 24 * 3600
+}
+
+fn blend_error(
+    f: &Fixture,
+    escrow: &Address,
+    request: u32,
+    asset: &Address,
+    amount: i128,
+) -> Error {
+    let requests = vec![&f.env, f.request(request, asset, amount)];
+    f.pool
+        .try_submit(escrow, escrow, escrow, &requests)
+        .err()
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn live_auction_on_ice_or_frozen_blocks_delete_repay_and_withdraw() {
+    for status in [ON_ICE, FROZEN] {
+        let cf = CoverFixture::new();
+        let f = &cf.f;
+        let (loan, start) = stuck(&cf, status, far_maturity(&f.env), 0);
+        let debt = cf.usdc_debt(&loan.escrow);
+        let code = Error::from_contract_error;
+        assert_eq!(
+            blend_error(f, &loan.escrow, REQ_DELETE, &f.usdc.id, 0),
+            code(1206)
+        );
+        assert_eq!(
+            blend_error(f, &loan.escrow, REQ_REPAY, &f.usdc.id, debt),
+            code(1212)
+        );
+        assert_eq!(
+            blend_error(f, &loan.escrow, REQ_WITHDRAW_COLLATERAL, &f.note.id, 1),
+            code(1212)
+        );
+        f.jump_blocks(500);
+        assert_eq!(f.env.ledger().sequence(), start + 499);
+        let stale = f.pool.try_del_auction(&0, &loan.escrow);
+        assert_eq!(stale.err().unwrap().unwrap(), code(1200));
+        f.jump_blocks(1);
+        f.env.mock_auths(&[]);
+        f.pool.del_auction(&0, &loan.escrow);
+        f.env.mock_all_auths();
+        assert!(f.pool.try_get_auction(&0, &loan.escrow).is_err());
+    }
+}
+
+#[test]
+fn on_ice_without_auction_still_repays() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let loan = open_loan(&cf, far_maturity(&f.env));
+    set_backstop_status(&cf, ON_ICE);
+    let debt = cf.usdc_debt(&loan.escrow);
+    assert_eq!(repay_and_check(&cf, &loan, debt + SCALAR_7), debt);
+}
+
+#[test]
+fn on_ice_with_live_auction_still_repays() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let (loan, _) = stuck(&cf, ON_ICE, far_maturity(&f.env), 100);
+    let debt = cf.usdc_debt(&loan.escrow);
+    let paid = repay_and_check(&cf, &loan, debt + SCALAR_7);
+    assert!(paid == debt || paid == debt + 1, "paid {paid} of {debt}");
+    assert_eq!(backstop_debt(f), 0);
+}
+
+#[test]
+fn frozen_with_live_auction_still_repays_one_block_in() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let (loan, _) = stuck(&cf, FROZEN, far_maturity(&f.env), 1);
+    let debt = cf.usdc_debt(&loan.escrow);
+    let paid = repay_and_check(&cf, &loan, debt + SCALAR_7);
+    assert!(paid == debt || paid == debt + 1, "paid {paid} of {debt}");
+    assert_eq!(backstop_debt(f), 0);
+}
+
+#[test]
+fn on_ice_with_live_auction_still_settles() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let (loan, _) = stuck(&cf, ON_ICE, far_maturity(&f.env), 100);
+    let debt = cf.usdc_debt(&loan.escrow);
+    let buyer_cash = settle_and_check(&cf, &loan, &loan.borrower);
+    assert_eq!(f.gated.token.balance(&loan.buyer), COLLATERAL);
+    let paid = RESERVE - buyer_cash;
+    assert!(paid == debt || paid == debt + 1, "paid {paid} of {debt}");
+    assert_eq!(backstop_debt(f), 0);
+}
+
+#[test]
+fn frozen_with_live_auction_still_settles() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 100;
+    let (loan, _) = stuck(&cf, FROZEN, maturity, 100);
+    assert!(f.env.ledger().timestamp() > maturity);
+    let debt = cf.usdc_debt(&loan.escrow);
+    let stranger = Address::generate(&f.env);
+    let buyer_cash = settle_and_check(&cf, &loan, &stranger);
+    assert_eq!(f.gated.token.balance(&loan.buyer), COLLATERAL);
+    let paid = RESERVE - buyer_cash;
+    assert!(paid == debt || paid == debt + 1, "paid {paid} of {debt}");
+    assert_eq!(backstop_debt(f), 0);
+}
+
+/// Past 500 blocks the auction is stale: the escrow deletes it through the
+/// permissionless `del_auction` instead of filling a zero bid, so the full
+/// debt is paid and the backstop takes no loss.
+#[test]
+fn on_ice_stale_auction_settles_through_del_auction() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let (loan, _) = stuck(&cf, ON_ICE, far_maturity(&f.env), 501);
+    let debt = cf.usdc_debt(&loan.escrow);
+    let buyer_cash = settle_and_check(&cf, &loan, &loan.borrower);
+    assert_eq!(f.gated.token.balance(&loan.buyer), COLLATERAL);
+    assert_eq!(buyer_cash, RESERVE - debt);
+    assert_eq!(backstop_debt(f), 0);
+}
+
+/// Between blocks 200 and 500 the bid has decayed: a fill would pay only part
+/// of the debt and move the rest to the backstop. Repaying waits for the
+/// auction to go stale, then pays the full debt.
+#[test]
+fn on_ice_decayed_auction_repay_waits_until_stale() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let (loan, start) = stuck(&cf, ON_ICE, far_maturity(&f.env), 300);
+    let debt = cf.usdc_debt(&loan.escrow);
+    f.usdc.admin.mint(&loan.borrower, &(debt + SCALAR_7));
+    sign_repay(f, &loan.escrow, &loan.borrower, debt + SCALAR_7);
+    let escrow = CoveredEscrowClient::new(&f.env, &loan.escrow);
+    assert_eq!(
+        escrow.try_repay(&(debt + SCALAR_7)).err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::AuctionDecaying as u32)
+    );
+    f.env.mock_all_auths();
+    f.jump_blocks(start + 500 - f.env.ledger().sequence());
+    f.set_note_price(0_9000000);
+    let debt = cf.usdc_debt(&loan.escrow);
+    assert_eq!(repay_and_check(&cf, &loan, debt + SCALAR_7), debt);
+    assert_eq!(backstop_debt(f), 0);
+}
+
+/// Just after block 200 a 99% outside fill leaves 1% of the auction. The
+/// cover's fill of that 1% must not need a healthy interim position: at
+/// block 205 the bid is 97.5% while the 10 NOTE lot backs only 8.1 USDC.
+#[test]
+fn decayed_partial_fill_just_after_block_200_settles() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let loan = open_loan(&cf, far_maturity(&f.env));
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE),
+        ],
+    );
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&loan.escrow);
+    f.jump_blocks(205);
+    f.set_note_price(0_9000000);
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            &f.env,
+            f.request(REQ_FILL_USER_LIQUIDATION, &loan.escrow, 99),
+        ],
+    );
+    let stranger = Address::generate(&f.env);
+    settle_and_check(&cf, &loan, &stranger);
+    assert_eq!(f.gated.token.balance(&loan.buyer), 10 * SCALAR_7);
+    assert!(backstop_debt(f) > 0);
+}
+
+/// An outside filler takes half the auction at block 100, then the pool goes
+/// on ice. The cover fills the other half at its still-whole bid, the loan
+/// settles at the full debt, and the backstop takes no loss.
+#[test]
+fn on_ice_after_early_partial_fill_still_settles() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let loan = open_loan(&cf, far_maturity(&f.env));
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![&f.env, f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE)],
+    );
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&loan.escrow);
+    f.jump_blocks(100);
+    f.set_note_price(0_9000000);
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            &f.env,
+            f.request(REQ_FILL_USER_LIQUIDATION, &loan.escrow, 50),
+        ],
+    );
+    set_backstop_status(&cf, ON_ICE);
+    f.jump_blocks(50);
+    f.set_note_price(0_9000000);
+    let debt = cf.usdc_debt(&loan.escrow);
+    let stranger = Address::generate(&f.env);
+    let buyer_cash = settle_and_check(&cf, &loan, &stranger);
+    let paid = RESERVE - buyer_cash;
+    assert!(paid == debt || paid == debt + 1, "paid {paid} of {debt}");
+    assert_eq!(backstop_debt(f), 0);
+}

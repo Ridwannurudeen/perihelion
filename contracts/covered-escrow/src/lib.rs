@@ -30,9 +30,16 @@
 //! collateral is worth less than the buyer's share of the debt, `settle` has
 //! the cover fill the rest of the auction from the cover's own Blend position
 //! (`fill_auction`). Blend then moves the escrow's residual debt to the
-//! backstop; the escrow pays the cover's scaled bid from the reserve, the
-//! cover repays it and withdraws the lot (`release_lot`), and normal orphan
-//! pooling and settlement finish.
+//! backstop; in the same `submit` the cover repays its scaled bid from cash
+//! the escrow sent, then it withdraws the lot to the escrow, and normal
+//! orphan pooling and settlement finish.
+//!
+//! While the pool is on ice or frozen, Blend refuses to delete a live
+//! auction, and the auction blocks repaying and withdrawing. `repay` and
+//! `settle` then clear it first: an auction whose bid is still whole by the
+//! cover's `fill_auction`, a stale one through the permissionless
+//! `del_auction`. In between they fail with `AuctionDecaying` until the
+//! auction is stale, so the full debt is paid and the backstop takes no loss.
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
@@ -51,8 +58,7 @@ pub trait Cover {
     fn burn_for(e: Env, escrow: Address, amount: i128);
     fn outstanding(e: Env, escrow: Address) -> i128;
     fn pool_orphans(e: Env, escrow: Address, gated_amount: i128);
-    fn fill_auction(e: Env, escrow: Address) -> i128;
-    fn release_lot(e: Env, escrow: Address);
+    fn fill_auction(e: Env, escrow: Address, amount: i128);
 }
 
 const REQ_SUPPLY_COLLATERAL: u32 = 2;
@@ -61,6 +67,8 @@ const REQ_BORROW: u32 = 4;
 const REQ_REPAY: u32 = 5;
 const REQ_DELETE_LIQUIDATION_AUCTION: u32 = 9;
 const AUCTION_USER_LIQUIDATION: u32 = 0;
+const FULL_BID_BLOCKS: u32 = 200;
+const STALE_AUCTION_BLOCKS: u32 = 500;
 const SCALAR_12: i128 = 1_000_000_000_000;
 
 const DAY_IN_LEDGERS: u32 = 17280;
@@ -78,6 +86,7 @@ pub enum EscrowError {
     TopupTooLow = 5,
     MaxBelowDebt = 6,
     NoteBorrowable = 7,
+    AuctionDecaying = 8,
 }
 
 #[contracttype]
@@ -191,6 +200,46 @@ fn note_backing(loan: &Loan, pool: &PoolClient, positions: &blend::Positions) ->
     } else {
         (collateral * reserve.data.b_rate + SCALAR_12 - 1) / SCALAR_12
     }
+}
+
+/// Fill the escrow's whole live auction from the cover's Blend position: send
+/// the cover `offer` cash, at least the scaled bid, and get back the excess
+/// and the NOTE lot. Returns the cash spent.
+fn fill_from_cover(e: &Env, loan: &Loan, me: &Address, offer: i128) -> i128 {
+    let cash = token::Client::new(e, &loan.cash);
+    let before = cash.balance(me);
+    cash.transfer(me, &loan.cover, &offer);
+    CoverClient::new(e, &loan.cover).fill_auction(me, &offer);
+    before - cash.balance(me)
+}
+
+/// Clear a live auction the pool's status forbids deleting (on ice or
+/// frozen): delete a stale one through `del_auction`, or fill one whose bid
+/// is still whole from the cover with up to `offer` cash. While the bid
+/// decays, a fill would move debt to the backstop, so wait until it is stale.
+/// Returns whether an auction is still live, for the DELETE request to
+/// remove, and the cash spent.
+fn clear_auction(
+    e: &Env,
+    loan: &Loan,
+    pool: &PoolClient,
+    me: &Address,
+    offer: i128,
+) -> (bool, i128) {
+    let Ok(Ok(auction)) = pool.try_get_auction(&AUCTION_USER_LIQUIDATION, me) else {
+        return (false, 0);
+    };
+    if pool.get_config().status <= 1 {
+        return (true, 0);
+    }
+    if e.ledger().sequence() >= auction.block + STALE_AUCTION_BLOCKS {
+        pool.del_auction(&AUCTION_USER_LIQUIDATION, me);
+        return (false, 0);
+    }
+    if e.ledger().sequence() > auction.block + FULL_BID_BLOCKS {
+        panic_with_error!(e, EscrowError::AuctionDecaying);
+    }
+    (false, fill_from_cover(e, loan, me, offer))
 }
 
 /// The GATED the escrow may release: whatever it holds above the NOTE still
@@ -371,13 +420,17 @@ impl CoveredEscrow {
         let me = e.current_contract_address();
         let pool = PoolClient::new(&e, &loan.pool);
         let positions = pool.get_positions(&me);
-        let (debt, has_debt, has_collateral) = position_state(&loan, &pool, &positions);
+        let (debt, _, _) = position_state(&loan, &pool, &positions);
         if max_amount < debt {
             panic_with_error!(&e, EscrowError::MaxBelowDebt);
         }
         token::Client::new(&e, &loan.cash).transfer(&loan.borrower, &me, &max_amount);
 
-        let auction_live = pool.try_get_auction(&AUCTION_USER_LIQUIDATION, &me).is_ok();
+        let note = token::Client::new(&e, &loan.note);
+        let note_before = note.balance(&me);
+        let (auction_live, spent) = clear_auction(&e, &loan, &pool, &me, max_amount);
+        let max_amount = max_amount - spent;
+        let (_, has_debt, has_collateral) = position_state(&loan, &pool, &pool.get_positions(&me));
         let mut requests: Vec<Request> = Vec::new(&e);
         if has_debt {
             requests.push_back(Request {
@@ -401,8 +454,6 @@ impl CoveredEscrow {
             });
         }
 
-        let note = token::Client::new(&e, &loan.note);
-        let note_before = note.balance(&me);
         if has_debt {
             authorize_pool_pull(&e, &loan.pool, &loan.cash, max_amount);
         }
@@ -454,7 +505,7 @@ impl CoveredEscrow {
         let me = e.current_contract_address();
         let pool = PoolClient::new(&e, &loan.pool);
         let positions = pool.get_positions(&me);
-        let (debt, has_debt, has_collateral) = position_state(&loan, &pool, &positions);
+        let (debt, _, has_collateral) = position_state(&loan, &pool, &positions);
         let auction_live = pool.try_get_auction(&AUCTION_USER_LIQUIDATION, &me).is_ok();
         if caller != loan.borrower && !auction_live && e.ledger().timestamp() < loan.maturity {
             panic_with_error!(&e, EscrowError::NotSettleable);
@@ -478,14 +529,13 @@ impl CoveredEscrow {
             let cash = token::Client::new(&e, &loan.cash);
             let note = token::Client::new(&e, &loan.note);
             let note_before = note.balance(&me);
-            let cover = CoverClient::new(&e, &loan.cover);
-            let cover_bid = cover.fill_auction(&me);
             let available = cash.balance(&me);
             let usable = if available < buyer_cap {
                 available
             } else {
                 buyer_cap
             };
+            let cover_bid = fill_from_cover(&e, &loan, &me, available);
             let shortfall = if cover_bid > usable {
                 cover_bid - usable
             } else {
@@ -497,13 +547,9 @@ impl CoveredEscrow {
             if shortfall > 0 {
                 cash.transfer(&caller, &me, &shortfall);
             }
-            if cover_bid > 0 {
-                cash.transfer(&me, &loan.cover, &cover_bid);
-            }
-            cover.release_lot(&me);
             let withdrawn = note.balance(&me) - note_before;
             if withdrawn > 0 {
-                cover.burn_for(&me, &withdrawn);
+                CoverClient::new(&e, &loan.cover).burn_for(&me, &withdrawn);
             }
             pool_orphans(&e, &loan, &me);
             loan.status = Status::Settled;
@@ -524,6 +570,18 @@ impl CoveredEscrow {
         }
         if shortfall > 0 {
             cash.transfer(&caller, &me, &shortfall);
+        }
+        let note = token::Client::new(&e, &loan.note);
+        let note_before = note.balance(&me);
+        let (auction_live, _) = clear_auction(&e, &loan, &pool, &me, debt);
+        let (debt, has_debt, has_collateral) =
+            position_state(&loan, &pool, &pool.get_positions(&me));
+        let unpaid = debt - cash.balance(&me);
+        if unpaid > 0 {
+            if shortfall + unpaid > max_topup {
+                panic_with_error!(&e, EscrowError::TopupTooLow);
+            }
+            cash.transfer(&caller, &me, &unpaid);
         }
         let mut requests: Vec<Request> = Vec::new(&e);
         if has_debt {
@@ -548,8 +606,6 @@ impl CoveredEscrow {
             });
         }
 
-        let note = token::Client::new(&e, &loan.note);
-        let note_before = note.balance(&me);
         if has_debt {
             authorize_pool_pull(&e, &loan.pool, &loan.cash, debt);
         }

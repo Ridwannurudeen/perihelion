@@ -28,10 +28,13 @@
 //! partially liquidated loan whose remaining collateral no longer covers the
 //! buyer's fair share of the debt, the escrow calls `fill_auction` so the
 //! cover finishes the decayed auction from its own Blend position and Blend
-//! moves the residual debt to the backstop; `release_lot` then repays the
-//! cover's scaled bid and withdraws the NOTE lot to the escrow. The pool admin
-//! must be the governor configured on the cover and guard this market's NOTE
-//! and cash, and NOTE's `l_factor` must be zero, before a loan can open.
+//! moves the residual debt to the backstop; the same `submit` repays the
+//! cover's scaled bid from cash the escrow sent, and the cover then withdraws
+//! the NOTE lot to the escrow. The escrow also uses `fill_auction` to clear a live auction
+//! while the pool is on ice or frozen, where Blend refuses to delete it. The
+//! pool admin must be the governor configured on the cover and guard this
+//! market's NOTE and cash, and NOTE's `l_factor` must be zero, before a loan
+//! can open.
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
@@ -219,22 +222,6 @@ fn authorize_pool_pull(e: &Env, pool: &Address, token: &Address, amount: i128) {
     ]);
 }
 
-/// The cover's USDC debt in the pool, rounded up to whole tokens.
-fn cover_debt(e: &Env, config: &Config) -> i128 {
-    let pool = blend::Client::new(e, &config.pool);
-    let reserve = pool.get_reserve(&config.cash);
-    let d_tokens = pool
-        .get_positions(&e.current_contract_address())
-        .liabilities
-        .get(reserve.config.index)
-        .unwrap_or(0);
-    if d_tokens == 0 {
-        0
-    } else {
-        (d_tokens * reserve.data.d_rate + SCALAR_12 - 1) / SCALAR_12
-    }
-}
-
 #[contractimpl]
 impl Cover {
     pub fn __constructor(
@@ -414,33 +401,12 @@ impl Cover {
     }
 
     /// Fill all of a registered escrow's live liquidation auction from the
-    /// cover's own Blend position. Only the registered `escrow` may call it.
-    /// A full fill moves the remaining NOTE lot to the cover and leaves the
-    /// cover with any scaled remaining bid as USDC debt; it returns that debt
-    /// rounded up. The escrow then funds the cover and calls `release_lot`.
-    pub fn fill_auction(e: Env, escrow: Address) -> i128 {
-        escrow.require_auth();
-        if !is_escrow(&e, &escrow) {
-            panic_with_error!(&e, CoverError::NotEscrow);
-        }
-        let config = load(&e);
-        let me = e.current_contract_address();
-        let requests = vec![
-            &e,
-            blend::Request {
-                request_type: 6,
-                address: escrow,
-                amount: 100,
-            },
-        ];
-        blend::Client::new(&e, &config.pool).submit(&me, &me, &me, &requests);
-        cover_debt(&e, &config)
-    }
-
-    /// Repay the cover's pool debt with the cash it holds and withdraw the
-    /// filled NOTE lot to the registered `escrow`. Only the registered
-    /// `escrow` may call it.
-    pub fn release_lot(e: Env, escrow: Address) {
+    /// cover's own Blend position in the same `submit` that repays the bid,
+    /// so the cover never holds debt, then withdraw any NOTE lot. The escrow
+    /// first sends the cover `amount` cash, at least the scaled bid; Blend
+    /// refunds the excess repayment and the lot to the escrow, leaving the
+    /// cover's position empty. Only the registered `escrow` may call it.
+    pub fn fill_auction(e: Env, escrow: Address, amount: i128) {
         escrow.require_auth();
         if !is_escrow(&e, &escrow) {
             panic_with_error!(&e, CoverError::NotEscrow);
@@ -448,37 +414,38 @@ impl Cover {
         let config = load(&e);
         let me = e.current_contract_address();
         let pool = blend::Client::new(&e, &config.pool);
-        let positions = pool.get_positions(&me);
-        let cash_reserve = pool.get_reserve(&config.cash);
-        let d_tokens = positions
-            .liabilities
-            .get(cash_reserve.config.index)
-            .unwrap_or(0);
+        let fill = vec![
+            &e,
+            blend::Request {
+                request_type: 6,
+                address: escrow.clone(),
+                amount: 100,
+            },
+            blend::Request {
+                request_type: 5,
+                address: config.cash.clone(),
+                amount,
+            },
+        ];
+        authorize_pool_pull(&e, &config.pool, &config.cash, amount);
+        pool.submit(&me, &me, &escrow, &fill);
+
         let note_reserve = pool.get_reserve(&config.note);
-        let b_tokens = positions
+        let b_tokens = pool
+            .get_positions(&me)
             .collateral
             .get(note_reserve.config.index)
             .unwrap_or(0);
-        let mut requests: soroban_sdk::Vec<blend::Request> = soroban_sdk::Vec::new(&e);
-        if d_tokens > 0 {
-            let debt = (d_tokens * cash_reserve.data.d_rate + SCALAR_12 - 1) / SCALAR_12;
-            authorize_pool_pull(&e, &config.pool, &config.cash, debt);
-            requests.push_back(blend::Request {
-                request_type: 5,
-                address: config.cash.clone(),
-                amount: debt,
-            });
-        }
         if b_tokens > 0 {
-            let lot = (b_tokens * note_reserve.data.b_rate + SCALAR_12 - 1) / SCALAR_12;
-            requests.push_back(blend::Request {
-                request_type: 3,
-                address: config.note.clone(),
-                amount: lot,
-            });
-        }
-        if !requests.is_empty() {
-            pool.submit(&me, &me, &escrow, &requests);
+            let lot = vec![
+                &e,
+                blend::Request {
+                    request_type: 3,
+                    address: config.note.clone(),
+                    amount: (b_tokens * note_reserve.data.b_rate + SCALAR_12 - 1) / SCALAR_12,
+                },
+            ];
+            pool.submit(&me, &me, &escrow, &lot);
         }
     }
 
