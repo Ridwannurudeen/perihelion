@@ -584,3 +584,37 @@ impl Cover {
         );
     }
 }
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use soroban_sdk::testutils::Address as _;
+
+    #[test]
+    fn is_escrow_reads_registry() {
+        let e = Env::default();
+        let cover_id = e.register(
+            Cover,
+            (
+                Address::generate(&e),
+                Address::generate(&e),
+                Address::generate(&e),
+                Address::generate(&e),
+                Address::generate(&e),
+                BytesN::from_array(&e, &[0u8; 32]),
+            ),
+        );
+        let cover = CoverClient::new(&e, &cover_id);
+        let escrow = Address::generate(&e);
+        let other = Address::generate(&e);
+
+        assert!(!cover.is_escrow(&escrow));
+        e.as_contract(&cover_id, || {
+            e.storage()
+                .persistent()
+                .set(&Key::Escrow(escrow.clone()), &true);
+        });
+        assert!(cover.is_escrow(&escrow));
+        assert!(!cover.is_escrow(&other));
+    }
+}
