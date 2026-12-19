@@ -956,13 +956,131 @@ fn note_cannot_be_borrowed() {
 }
 
 #[test]
-fn open_rejects_borrowable_note_reserve() {
-    let cf = CoverFixture::with_note_max_util(0_9500000);
+fn note_unborrowable_with_zero_l_factor_alone() {
+    let cf = CoverFixture::with_note_config(0_8000000, 0_9500000, 0);
     let f = &cf.f;
+    let note_config = f.pool.get_reserve(&f.note.id).config;
+    assert_eq!(note_config.util, 0_8000000);
+    assert_eq!(note_config.max_util, 0_9500000);
+    assert_eq!(note_config.l_factor, 0);
+
+    let lender = f.registered_holder(COLLATERAL);
+    f.pool
+        .submit(
+            &lender,
+            &lender,
+            &lender,
+            &vec![&f.env, f.request(REQ_SUPPLY, &f.note.id, COLLATERAL)],
+        );
+    assert_eq!(f.note.token.balance(&f.pool.address), COLLATERAL);
+
+    let redeemer = f.approved_holder(0);
+    f.usdc.admin.mint(&redeemer, &RESERVE);
+    sign_register_redeemer(&f.env, &cf.cover_id, &redeemer);
+    cf.cover.register_redeemer(&redeemer);
+    f.env.mock_all_auths();
+    f.pool.submit(
+        &redeemer,
+        &redeemer,
+        &redeemer,
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE),
+        ],
+    );
+
+    let dust = f.pool.try_submit(
+        &redeemer,
+        &redeemer,
+        &redeemer,
+        &vec![&f.env, f.request(REQ_BORROW, &f.note.id, 1)],
+    );
+    assert_eq!(
+        dust.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction),
+        "NOTE with l_factor 0 must not allow a dust borrow"
+    );
+    assert_eq!(f.note.token.balance(&redeemer), 0);
+
+    let normal = f.pool.try_submit(
+        &redeemer,
+        &redeemer,
+        &redeemer,
+        &vec![&f.env, f.request(REQ_BORROW, &f.note.id, 100 * SCALAR_7)],
+    );
+    assert_eq!(
+        normal.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction),
+        "NOTE with l_factor 0 must not allow a normal borrow"
+    );
+    assert_eq!(f.note.token.balance(&redeemer), 0);
+    assert_eq!(f.note.token.balance(&f.pool.address), COLLATERAL);
+}
+
+#[test]
+fn dust_note_borrow_fails() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let note_config = f.pool.get_reserve(&f.note.id).config;
+    assert_eq!(note_config.util, 0);
+    assert_eq!(note_config.max_util, 1);
+    assert_eq!(note_config.l_factor, 0);
+
+    let large_collateral: i128 = 10_000_000 * SCALAR_7;
+    assert!(large_collateral >= 10_000_000_000);
+    let borrower = f.approved_holder(large_collateral);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let escrow_id = open_loan_id(
+        &cf,
+        &borrower,
+        &buyer,
+        large_collateral,
+        LOAN,
+        RESERVE,
+        maturity(&f.env),
+    );
+    assert_eq!(f.note.token.balance(&escrow_id), 0);
+    assert_eq!(f.note.token.balance(&f.pool.address), large_collateral);
+
+    let redeemer = f.approved_holder(0);
+    f.usdc.admin.mint(&redeemer, &RESERVE);
+    sign_register_redeemer(&f.env, &cf.cover_id, &redeemer);
+    cf.cover.register_redeemer(&redeemer);
+    f.env.mock_all_auths();
+    f.pool.submit(
+        &redeemer,
+        &redeemer,
+        &redeemer,
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE),
+        ],
+    );
+
+    let dust = f.pool.try_submit(
+        &redeemer,
+        &redeemer,
+        &redeemer,
+        &vec![&f.env, f.request(REQ_BORROW, &f.note.id, 1)],
+    );
+    assert_eq!(
+        dust.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction),
+        "a 1 stroop NOTE borrow must fail under the shipped config"
+    );
+    assert_eq!(f.note.token.balance(&redeemer), 0);
+    assert_eq!(f.note.token.balance(&f.pool.address), large_collateral);
+}
+
+#[test]
+fn open_rejects_borrowable_note_reserve() {
+    let rejected = CoverFixture::with_note_config(0, 1, 0_9000000);
+    let f = &rejected.f;
     let borrower = f.approved_holder(COLLATERAL);
     let buyer = f.approved_holder(0);
     f.usdc.admin.mint(&buyer, &RESERVE);
-    let escrow_id = cf.open_loan(&borrower, &buyer, RESERVE, maturity(&f.env));
+    let escrow_id = rejected.open_loan(&borrower, &buyer, RESERVE, maturity(&f.env));
     let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
 
     let opened = escrow.try_open(&COLLATERAL, &LOAN);
@@ -974,7 +1092,31 @@ fn open_rejects_borrowable_note_reserve() {
     assert_eq!(f.gated.token.balance(&borrower), COLLATERAL);
     assert_eq!(f.gated.token.balance(&escrow_id), 0);
     assert_eq!(f.note.token.balance(&escrow_id), 0);
-    assert_eq!(cf.cover.outstanding(&escrow_id), 0);
+    assert_eq!(rejected.cover.outstanding(&escrow_id), 0);
+
+    let accepted = CoverFixture::with_note_config(0, 0_9500000, 0);
+    let f = &accepted.f;
+    let note_config = f.pool.get_reserve(&f.note.id).config;
+    assert_eq!(note_config.c_factor, 0_9000000);
+    assert_eq!(note_config.l_factor, 0);
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let escrow_id = open_loan_id(
+        &accepted,
+        &borrower,
+        &buyer,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity(&f.env),
+    );
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+    assert_eq!(escrow.loan().status, Status::Open);
+    assert_eq!(f.usdc.token.balance(&borrower), LOAN);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+    assert_eq!(f.note.token.balance(&f.pool.address), COLLATERAL);
+    assert_eq!(accepted.cover.outstanding(&escrow_id), COLLATERAL);
 }
 
 /// Liquidate a fresh loan, have an outsider seize part of its NOTE, then

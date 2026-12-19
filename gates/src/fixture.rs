@@ -372,14 +372,18 @@ pub struct CoverFixture<'a> {
 
 impl<'a> CoverFixture<'a> {
     pub fn new() -> CoverFixture<'a> {
-        Self::build(1, 0)
+        Self::with_note_config(0, 1, 0)
     }
 
-    pub fn with_note_max_util(max_util: u32) -> CoverFixture<'a> {
-        Self::build(max_util, 0_9000000)
+    pub fn with_note_config(
+        note_util: u32,
+        note_max_util: u32,
+        note_l_factor: u32,
+    ) -> CoverFixture<'a> {
+        Self::build(note_util, note_max_util, note_l_factor)
     }
 
-    fn build(note_max_util: u32, note_l_factor: u32) -> CoverFixture<'a> {
+    fn build(note_util: u32, note_max_util: u32, note_l_factor: u32) -> CoverFixture<'a> {
         let e = Env::default();
         e.mock_all_auths();
         e.cost_estimate().budget().reset_unlimited();
@@ -501,7 +505,7 @@ impl<'a> CoverFixture<'a> {
         pool.queue_set_reserve(&usdc.id, &reserve_config(0, 0_9500000, 0_9500000, 0_9500000));
         pool.set_reserve(&usdc.id);
         let mut note_config = reserve_config(1, 0_9000000, note_l_factor, note_max_util);
-        note_config.util = 0;
+        note_config.util = note_util;
         pool.queue_set_reserve(&note.id, &note_config);
         pool.set_reserve(&note.id);
 

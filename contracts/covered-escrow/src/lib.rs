@@ -204,7 +204,7 @@ impl CoveredEscrow {
         }
         let pool = PoolClient::new(&e, &loan.pool);
         let note_config = pool.get_reserve(&loan.note).config;
-        if note_config.max_util != 0 && note_config.l_factor != 0 {
+        if note_config.l_factor != 0 {
             panic_with_error!(&e, EscrowError::NoteBorrowable);
         }
         loan.borrower.require_auth();
