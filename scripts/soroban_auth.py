@@ -7,7 +7,7 @@ Multi-party calls such as cover.open_loan (buyer and borrower) need one more
 address signature. This signs every address credential entry belonging to
 KEY_NAME in a decoded transaction JSON and writes the updated JSON to stdout.
 
-Usage: soroban_auth.py KEY_NAME TX_JSON [--expiration-ledger N] [--network-passphrase PASS]
+Usage: soroban_auth.py KEY_NAME TX_JSON [--expiration-ledger N] [--network NAME] [--network-passphrase PASS]
 """
 import base64
 import hashlib
@@ -42,17 +42,32 @@ def main():
     key_name = args[0]
     tx_path = args[1]
     expiration = None
-    passphrase = "Test SDF Network ; September 2015"
+    network = "testnet"
+    passphrase = None
     i = 2
     while i < len(args):
         if args[i] == "--expiration-ledger":
             expiration = int(args[i + 1])
+            i += 2
+        elif args[i] == "--network":
+            network = args[i + 1]
             i += 2
         elif args[i] == "--network-passphrase":
             passphrase = args[i + 1]
             i += 2
         else:
             sys.exit("unknown arg " + args[i])
+    if passphrase is None:
+        passphrases = {
+            "testnet": "Test SDF Network ; September 2015",
+            "local": "Standalone Network ; February 2017",
+            "ops-local": "Standalone Network ; February 2017",
+            "futurenet": "Test SDF Future Network ; October 2022",
+            "mainnet": "Public Global Stellar Network ; September 2015",
+        }
+        if network not in passphrases:
+            sys.exit(f"pass --network-passphrase for network {network}")
+        passphrase = passphrases[network]
 
     tx = json.load(open(tx_path))
     seed = key_seed(key_name)
@@ -65,7 +80,7 @@ def main():
     if expiration is None:
         latest = json.loads(
             subprocess.check_output(
-                [STELLAR, "ledger", "latest", "--network", "testnet", "--output", "json"],
+                [STELLAR, "ledger", "latest", "--network", network, "--output", "json"],
                 text=True,
             )
         )["sequence"]

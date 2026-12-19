@@ -286,7 +286,8 @@ send_open_loan() {
     return 1
   fi
   if ! STELLAR="$S" python3 "$SCRIPTS/soroban_auth.py" "$borrower_key" \
-    "$w/sim.json" >"$w/signed.json" 2>"$w/auth.err"; then
+    "$w/sim.json" --network "$CHAIN_NETWORK" \
+    --network-passphrase "$NETWORK_PASSPHRASE" >"$w/signed.json" 2>"$w/auth.err"; then
     { echo "$label: auth signing failed"; cat "$w/auth.err"; } >&2
     return 1
   fi
