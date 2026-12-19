@@ -3,20 +3,29 @@
 # and a GATED (auth required, revocable, clawback) collateral reserve, activated
 # and borrowed from.
 #
-# Usage: scripts/testnet/gate_a.sh [all|keys|gated|oracle|pool|governor|cover|fund|activate|borrow|status]
+# Usage: scripts/testnet/gate_a.sh [all|keys|gated|oracle|pool|note_queue|note_apply|note_oracle|cover|note_deploy|governor|cover_authorize|fund|activate|borrow|status|later]
 # Every stage is idempotent. Contract ids are saved to gate_a.env next to this
 # script; transaction hashes go to gate_a.txs and full CLI output to gate_a.log.
-# `governor` and `cover` are the covered-market stages: set NOTE (the deployed
-# NOTE contract id) in the state or environment before running them. `governor`
-# deploys pool-governor and hands the pool admin role over with propose_admin
-# then governor accept_admin; `cover` deploys the cover and authorizes it on
-# GATED with the issuer.
+#
+# The covered-market stages run in this order:
+#   note_queue      queue NOTE_ADDR's reserve (index 2, l_factor 0) as admin
+#   note_apply      set_reserve for NOTE after the 7-day timestamp timelock
+#   note_oracle     add NOTE_ADDR to the oracle with a 1.00 USD price
+#   cover           deploy cover at COVER_SALT (governor address precomputed)
+#   note_deploy     deploy NOTE at NOTE_SALT with minter COVER_ADDR
+#   governor        deploy pool-governor at GOVERNOR_SALT, propose/accept admin
+#   cover_authorize issuer authorizes COVER on GATED once
+# `later` runs note_apply, note_oracle, cover, note_deploy, governor,
+# cover_authorize in that order. NOTE's minter auth is a core-lane decision:
+# until it is settled, note_deploy's admin deploy only works if NOTE's
+# constructor no longer requires COVER_ADDR's auth (or the stage calls the
+# cover's deploy entry point instead).
 # Identities are referenced by stellar-cli key name only; no secrets are stored here.
 set -euo pipefail
 
 S=${STELLAR:-$HOME/.local/bin/stellar}
 NET=(--network testnet)
-DIR=$(cd "$(dirname "$0")" && pwd)
+DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$DIR/../.." && pwd)
 STATE=$DIR/gate_a.env
 TXS=$DIR/gate_a.txs
@@ -33,6 +42,7 @@ BLND=CB22KRA3YZVCNCQI64JQ5WE7UY2VAV7WFLK6A2JN3HEX56T2EDAFO7QF
 USDC=CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU
 BLEND_ISSUER=GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56
 FAUCET=https://ewqw4hx7oa.execute-api.us-east-1.amazonaws.com/getAssets
+HORIZON=https://horizon-testnet.stellar.org
 ONE=10000000
 USDC_FOR_LENDING=$((500 * ONE))
 
@@ -74,6 +84,37 @@ reserve_config() {
   printf '{"decimals":7,"c_factor":%s,"l_factor":%s,"util":8000000,"max_util":9500000,"r_base":100000,"r_one":500000,"r_two":5000000,"r_three":15000000,"reactivity":20,"index":%s,"supply_cap":"170141183460469231731687303715884105727","enabled":true}' "$2" "$2" "$1"
 }
 
+# The NOTE reserve puts NOTE up as collateral only: l_factor 0 makes it
+# unborrowable and util 0 / max_util 1 match the shipped fixture.
+note_reserve_config() {
+  printf '{"decimals":7,"c_factor":9000000,"l_factor":0,"util":0,"max_util":1,"r_base":100000,"r_one":500000,"r_two":5000000,"r_three":15000000,"reactivity":20,"index":%s,"supply_cap":"170141183460469231731687303715884105727","enabled":true}' "$1"
+}
+
+next_index() {
+  view "$POOL" get_reserve_list | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'
+}
+
+# reserve_has ADDR: true when ADDR is one of the pool's applied reserves.
+reserve_has() {
+  local list
+  [ -n "${POOL:-}" ] || return 1
+  list=$(view "$POOL" get_reserve_list) || return 1
+  python3 -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.loads(sys.argv[2]) else 1)' "$1" "$list"
+}
+
+# tx_ledger_time HASH: print the ledger sequence and UTC close time (ISO 8601).
+tx_ledger_time() {
+  local json
+  json=$(curl -sf -m 30 "$HORIZON/transactions/$1") || { echo "Horizon request for tx $1 failed" >&2; return 1; }
+  python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["ledger"], d["created_at"])' "$json"
+}
+
+unlock_utc() {
+  python3 -c 'import datetime,sys
+t = datetime.datetime.strptime(sys.argv[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+print((t + datetime.timedelta(seconds=int(sys.argv[2]))).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1" "$2"
+}
+
 stage_keys() {
   for k in tidelock-admin tidelock-whale tidelock-gissuer tidelock-holder; do
     addr "$k" >/dev/null 2>&1 || $S keys generate "$k" "${NET[@]}" --fund
@@ -108,21 +149,32 @@ stage_gated() {
 }
 
 stage_oracle() {
-  local id admin
+  local id admin with_note=0 assets prices
   admin=$(addr tidelock-admin)
   if [ -z "${ORACLE:-}" ]; then
     id=$(run oracle_deploy $S contract deploy "${NET[@]}" --source tidelock-admin \
       --wasm "$ROOT/blend-wasm/oracle_mock.wasm")
     save_contract ORACLE "$id"
   fi
-  if [ -z "${ORACLE_DATA_SET:-}" ]; then
+  if [ -n "${POOL:-}" ] && reserve_has "$NOTE_ADDR" 2>/dev/null; then with_note=1; fi
+  if [ -z "${ORACLE_DATA_SET:-}" ] || { [ "$with_note" = 1 ] && [ -z "${NOTE_ORACLE_SET:-}" ]; }; then
+    if [ "$with_note" = 1 ]; then
+      assets="[{\"Stellar\":\"$USDC\"},{\"Stellar\":\"$GATED\"},{\"Stellar\":\"$NOTE_ADDR\"}]"
+    else
+      assets="[{\"Stellar\":\"$USDC\"},{\"Stellar\":\"$GATED\"}]"
+    fi
     invoke oracle_set_data tidelock-admin "$ORACLE" set_data --admin "$admin" \
-      --base '{"Other":"USD"}' --assets "[{\"Stellar\":\"$USDC\"},{\"Stellar\":\"$GATED\"}]" \
-      --decimals 7 --resolution 300 >/dev/null
+      --base '{"Other":"USD"}' --assets "$assets" --decimals 7 --resolution 300 >/dev/null
     save ORACLE_DATA_SET 1
+    [ "$with_note" = 0 ] || save NOTE_ORACLE_SET 1
+  fi
+  if [ "$with_note" = 1 ]; then
+    prices="[\"$ONE\",\"$ONE\",\"$ONE\"]"
+  else
+    prices="[\"$ONE\",\"$ONE\"]"
   fi
   # Blend rejects prices older than 24 hours, so refresh on every run.
-  invoke oracle_set_price tidelock-admin "$ORACLE" set_price_stable --prices "[\"$ONE\",\"$ONE\"]" >/dev/null
+  invoke oracle_set_price tidelock-admin "$ORACLE" set_price_stable --prices "$prices" >/dev/null
 }
 
 stage_pool() {
@@ -151,27 +203,146 @@ stage_pool() {
   fi
 }
 
-# Deploy pool-governor (owner tidelock-admin, NOTE guard asset NOTE) and hand
-# the pool admin role over: propose_admin by the current admin, then the
-# governor's owner-authorized accept_admin. accept_admin also cancels any NOTE
-# reserve update queued before the handover.
+# Queue the NOTE reserve while the pool admin is still tidelock-admin. Blend
+# keys a reserve by asset address, so NOTE_ADDR is reserved before the NOTE
+# contract exists; the 7-day timelock is by ledger timestamp (+604800 s).
+stage_note_queue() {
+  local admin idx h ledger at unlock
+  admin=$(addr tidelock-admin)
+  [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
+  [ -n "${NOTE_ADDR:-}" ] || { echo "NOTE_ADDR is not set in $STATE" >&2; return 1; }
+  if [ -z "${NOTE_QUEUED_AT:-}" ]; then
+    [ "$(num "$POOL" get_admin)" = "$admin" ] || { echo "tidelock-admin is not the pool admin" >&2; return 1; }
+    idx=$(next_index)
+    invoke pool_queue_note tidelock-admin "$POOL" queue_set_reserve --asset "$NOTE_ADDR" \
+      --metadata "$(note_reserve_config "$idx")" >/dev/null
+    h=$(awk '$1 == "pool_queue_note" { h = $2 } END { print h }' "$TXS")
+    [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "pool_queue_note tx hash not recorded" >&2; return 1; }
+    read -r ledger at <<<"$(tx_ledger_time "$h")"
+    unlock=$(unlock_utc "$at" 604800)
+    save NOTE_INDEX "$idx"
+    save NOTE_QUEUE_TX "$h"
+    save NOTE_QUEUED_LEDGER "$ledger"
+    save NOTE_QUEUED_AT "$at"
+    save NOTE_UNLOCK_AT "$unlock"
+  fi
+  echo "NOTE reserve queued at index $NOTE_INDEX for $NOTE_ADDR: ledger $NOTE_QUEUED_LEDGER ($NOTE_QUEUED_AT), tx $NOTE_QUEUE_TX; unlocks $NOTE_UNLOCK_AT"
+}
+
+# horizon_latest_close: UTC close time of the latest ledger.
+horizon_latest_close() {
+  curl -sf -m 30 "$HORIZON/ledgers?order=desc&limit=1" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["_embedded"]["records"][0]["closed_at"])'
+}
+
+# Apply the NOTE reserve after its timelock. Blend's set_reserve is
+# permissionless once the queue unlocks, so any source account can send it.
+stage_note_apply() {
+  local now h ledger at cfg
+  [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
+  [ -n "${NOTE_ADDR:-}" ] || { echo "NOTE_ADDR is not set in $STATE" >&2; return 1; }
+  if reserve_has "$NOTE_ADDR"; then
+    echo "NOTE reserve for $NOTE_ADDR is already applied (index ${NOTE_INDEX:-?})"
+    return 0
+  fi
+  [ -n "${NOTE_QUEUED_AT:-}" ] || { echo "NOTE reserve is not queued; run note_queue first" >&2; return 1; }
+  now=$(horizon_latest_close) || { echo "could not read latest ledger close time" >&2; return 1; }
+  if [[ "$now" < "$NOTE_UNLOCK_AT" ]]; then
+    echo "NOTE reserve unlocks at $NOTE_UNLOCK_AT (latest ledger close $now); rerun note_apply then" >&2
+    return 1
+  fi
+  invoke pool_set_note tidelock-holder "$POOL" set_reserve --asset "$NOTE_ADDR" >/dev/null
+  h=$(awk '$1 == "pool_set_note" { h = $2 } END { print h }' "$TXS")
+  [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "pool_set_note tx hash not recorded" >&2; return 1; }
+  read -r ledger at <<<"$(tx_ledger_time "$h")"
+  cfg=$(view "$POOL" get_reserve --asset "$NOTE_ADDR")
+  python3 -c '
+import json, sys
+c = json.loads(sys.argv[1])["config"]
+want = json.loads(sys.argv[2])
+for k in ("decimals", "c_factor", "l_factor", "util", "max_util", "r_base", "r_one", "r_two", "r_three", "reactivity", "index", "supply_cap", "enabled"):
+    assert c[k] == want[k], (k, c[k], want[k])
+' "$cfg" "$(note_reserve_config "${NOTE_INDEX:-2}")" || { echo "NOTE reserve config after set_reserve does not match" >&2; return 1; }
+  save NOTE_APPLIED_TX "$h"
+  save NOTE_APPLIED_LEDGER "$ledger"
+  save NOTE_APPLIED_AT "$at"
+  save NOTE_APPLIED 1
+  echo "NOTE reserve applied for $NOTE_ADDR at ledger $ledger ($at), tx $h"
+}
+
+# Add NOTE to the oracle with price 1.00 USD, keeping USDC and GATED at 1.00.
+stage_note_oracle() {
+  local admin
+  admin=$(addr tidelock-admin)
+  [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
+  [ -n "${ORACLE:-}" ] || { echo "ORACLE is not set; run stage oracle first" >&2; return 1; }
+  reserve_has "$NOTE_ADDR" || { echo "NOTE reserve is not applied yet; it unlocks at ${NOTE_UNLOCK_AT:-unknown}" >&2; return 1; }
+  if [ -z "${NOTE_ORACLE_SET:-}" ]; then
+    invoke oracle_set_data tidelock-admin "$ORACLE" set_data --admin "$admin" \
+      --base '{"Other":"USD"}' \
+      --assets "[{\"Stellar\":\"$USDC\"},{\"Stellar\":\"$GATED\"},{\"Stellar\":\"$NOTE_ADDR\"}]" \
+      --decimals 7 --resolution 300 >/dev/null
+    save NOTE_ORACLE_SET 1
+    save ORACLE_DATA_SET 1
+  fi
+  invoke oracle_set_price tidelock-admin "$ORACLE" set_price_stable --prices "[\"$ONE\",\"$ONE\",\"$ONE\"]" >/dev/null
+  echo "oracle lists NOTE $NOTE_ADDR at $ONE (1.00 USD)"
+}
+
+# Whether the governor wasm's constructor takes the cash asset (governor
+# hardening on newer core branches) as well as owner and NOTE.
+governor_constructor_takes_cash() {
+  "$S" contract info interface --wasm "$1" --output json 2>/dev/null |
+    python3 -c 'import json, sys
+for line in sys.stdin:
+    line = line.strip()
+    if not line.startswith("["):
+        continue
+    for item in json.loads(line):
+        fn = item.get("function_v0")
+        if fn and fn.get("name") == "__constructor" and any(i.get("name") == "cash" for i in fn.get("inputs", [])):
+            sys.exit(0)
+sys.exit(1)'
+}
+
+# Deploy pool-governor (owner tidelock-admin, NOTE guard asset NOTE_ADDR) at
+# GOVERNOR_SALT, then hand the pool admin role over: propose_admin by the
+# current admin, then the governor's owner-authorized accept_admin. accept_admin
+# also cancels any NOTE reserve update queued before the handover.
 stage_governor() {
-  local admin target wasm h id
+  local admin target wasm h id note
+  local -a gov_args
   admin=$(addr tidelock-admin)
   target=${CARGO_TARGET_DIR:-$HOME/tidelock-target}
   [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
-  [ -n "${NOTE:-}" ] || { echo "NOTE is not set; deploy NOTE and save NOTE in $STATE first" >&2; return 1; }
+  [ -n "${NOTE_ADDR:-}" ] || { echo "NOTE_ADDR is not set in $STATE" >&2; return 1; }
+  if [ -z "${NOTE:-}" ] || [ "$NOTE" != "$NOTE_ADDR" ]; then
+    echo "NOTE must be deployed at NOTE_ADDR ($NOTE_ADDR) first" >&2
+    return 1
+  fi
+  [ -n "${GOVERNOR_SALT:-}" ] || { echo "GOVERNOR_SALT is not set in $STATE" >&2; return 1; }
+  note=$NOTE_ADDR
+  wasm=$target/wasm32v1-none/release/pool_governor.wasm
   if [ -z "${GOVERNOR_WASM_HASH:-}" ]; then
     (cd "$ROOT" && CARGO_TARGET_DIR=$target $S contract build --package pool-governor)
-    wasm=$target/wasm32v1-none/release/pool_governor.wasm
     h=$(run governor_upload $S contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm")
     [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "governor upload returned '$h', not a wasm hash" >&2; return 1; }
     save GOVERNOR_WASM_HASH "$h"
   fi
   if [ -z "${GOVERNOR:-}" ]; then
+    gov_args=(--owner "$admin" --note "$note")
+    if governor_constructor_takes_cash "$wasm"; then
+      gov_args+=(--cash "$USDC")
+    fi
     id=$(run governor_deploy $S contract deploy "${NET[@]}" --source tidelock-admin \
-      --wasm-hash "$GOVERNOR_WASM_HASH" -- --owner "$admin" --note "$NOTE" | tr -d '"')
+      --wasm-hash "$GOVERNOR_WASM_HASH" --salt "$GOVERNOR_SALT" \
+      -- "${gov_args[@]}" | tr -d '"')
+    if [ -n "${GOVERNOR_ADDR:-}" ] && [ "$id" != "$GOVERNOR_ADDR" ]; then
+      echo "governor deployed at $id, expected GOVERNOR_ADDR $GOVERNOR_ADDR" >&2
+      return 1
+    fi
     save_contract GOVERNOR "$id"
+    [ -n "${GOVERNOR_ADDR:-}" ] || save_contract GOVERNOR_ADDR "$id"
   fi
   if [ -z "${POOL_ADMIN_PROPOSED:-}" ]; then
     invoke pool_propose_governor tidelock-admin "$POOL" propose_admin --new_admin "$GOVERNOR" >/dev/null
@@ -183,14 +354,17 @@ stage_governor() {
   fi
 }
 
-# Deploy the cover (issuer authorizes it on GATED once so it can hold the
-# shared redemption pool). The pool admin must already be GOVERNOR.
+# Deploy the cover at COVER_SALT with the precomputed GOVERNOR_ADDR (deploying
+# the governor happens after the cover; its address is deterministic). The
+# issuer authorizes the cover on GATED separately in cover_authorize.
 stage_cover() {
-  local target wasm h id
+  local target wasm h id gov
   target=${CARGO_TARGET_DIR:-$HOME/tidelock-target}
   [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
-  [ -n "${GOVERNOR:-}" ] || { echo "GOVERNOR is not set; run stage governor first" >&2; return 1; }
-  [ -n "${NOTE:-}" ] || { echo "NOTE is not set; deploy NOTE and save NOTE in $STATE first" >&2; return 1; }
+  [ -n "${NOTE_ADDR:-}" ] || { echo "NOTE_ADDR is not set in $STATE" >&2; return 1; }
+  [ -n "${COVER_SALT:-}" ] || { echo "COVER_SALT is not set in $STATE" >&2; return 1; }
+  gov=${GOVERNOR:-$GOVERNOR_ADDR}
+  [ -n "$gov" ] || { echo "GOVERNOR/GOVERNOR_ADDR is not set in $STATE" >&2; return 1; }
   if [ -z "${ESCROW_WASM_HASH:-}" ]; then
     (cd "$ROOT" && CARGO_TARGET_DIR=$target $S contract build --package covered-escrow)
     wasm=$target/wasm32v1-none/release/covered_escrow.wasm
@@ -207,14 +381,62 @@ stage_cover() {
   fi
   if [ -z "${COVER:-}" ]; then
     id=$(run cover_deploy $S contract deploy "${NET[@]}" --source tidelock-admin \
-      --wasm-hash "$COVER_WASM_HASH" -- --pool "$POOL" --gated "$GATED" --note "$NOTE" \
-      --cash "$USDC" --governor "$GOVERNOR" --escrow_wasm_hash "$ESCROW_WASM_HASH" | tr -d '"')
+      --wasm-hash "$COVER_WASM_HASH" --salt "$COVER_SALT" \
+      -- --pool "$POOL" --gated "$GATED" --note "$NOTE_ADDR" \
+      --cash "$USDC" --governor "$gov" --escrow_wasm_hash "$ESCROW_WASM_HASH" | tr -d '"')
+    if [ -n "${COVER_ADDR:-}" ] && [ "$id" != "$COVER_ADDR" ]; then
+      echo "cover deployed at $id, expected COVER_ADDR $COVER_ADDR" >&2
+      return 1
+    fi
     save_contract COVER "$id"
+    [ -n "${COVER_ADDR:-}" ] || save_contract COVER_ADDR "$id"
   fi
+}
+
+# Deploy NOTE at NOTE_SALT with minter COVER_ADDR. The cover must already be
+# deployed at COVER_ADDR (stage cover). NOTE's constructor calls
+# minter.require_auth(); a core-lane decision (cover-deploys-NOTE or no
+# minter-auth constructor) is required before this admin deploy succeeds.
+stage_note_deploy() {
+  local target wasm h id
+  target=${CARGO_TARGET_DIR:-$HOME/tidelock-target}
+  [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
+  [ -n "${NOTE_SALT:-}" ] || { echo "NOTE_SALT is not set in $STATE" >&2; return 1; }
+  [ -n "${COVER_ADDR:-}" ] || { echo "COVER_ADDR is not set in $STATE" >&2; return 1; }
+  [ -n "${COVER:-}" ] || { echo "COVER is not deployed; run stage cover first" >&2; return 1; }
+  reserve_has "$NOTE_ADDR" || { echo "NOTE reserve is not applied yet; run note_apply first" >&2; return 1; }
+  if [ -z "${NOTE_WASM_HASH:-}" ]; then
+    (cd "$ROOT" && CARGO_TARGET_DIR=$target $S contract build --package note)
+    wasm=$target/wasm32v1-none/release/note.wasm
+    h=$(run note_upload $S contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm")
+    [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "note upload returned '$h', not a wasm hash" >&2; return 1; }
+    save NOTE_WASM_HASH "$h"
+  fi
+  if [ -z "${NOTE:-}" ]; then
+    id=$(run note_deploy $S contract deploy "${NET[@]}" --source tidelock-admin \
+      --wasm-hash "$NOTE_WASM_HASH" --salt "$NOTE_SALT" \
+      -- --minter "$COVER_ADDR" --pool "$POOL" --decimals 7 --name Note --symbol NOTE | tr -d '"')
+    if [ -n "${NOTE_ADDR:-}" ] && [ "$id" != "$NOTE_ADDR" ]; then
+      echo "NOTE deployed at $id, expected NOTE_ADDR $NOTE_ADDR" >&2
+      return 1
+    fi
+    save_contract NOTE "$id"
+    [ -n "${NOTE_ADDR:-}" ] || save_contract NOTE_ADDR "$id"
+  fi
+  echo "NOTE deployed at $NOTE with minter $COVER_ADDR"
+}
+
+# The issuer authorizes the cover on GATED once so the cover can hold the
+# shared redemption pool.
+stage_cover_authorize() {
+  [ -n "${GATED:-}" ] || { echo "GATED is not set; run stage gated first" >&2; return 1; }
+  [ -n "${COVER:-}" ] || { echo "COVER is not deployed; run stage cover first" >&2; return 1; }
+  [ -n "${POOL_GOVERNED:-}" ] || { echo "the governor is not pool admin yet; run stage governor first" >&2; return 1; }
   if [ -z "${COVER_GATED_AUTHORIZED:-}" ]; then
     invoke gated_authorize_cover tidelock-gissuer "$GATED" set_authorized --id "$COVER" --authorize true >/dev/null
     save COVER_GATED_AUTHORIZED 1
   fi
+  echo "issuer authorized cover $COVER on GATED $GATED"
 }
 
 # Prints the pool's backstop threshold in SCALAR_7 (pool/src/pool/status.rs).
@@ -313,7 +535,12 @@ stage_activate() {
   local st
   st=$(view "$POOL" get_config | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')
   if [ "$st" -gt 1 ]; then
-    invoke pool_set_status_0 tidelock-admin "$POOL" set_status --pool_status 0 >/dev/null
+    if [ -n "${POOL_GOVERNED:-}" ]; then
+      [ -n "${GOVERNOR:-}" ] || { echo "GOVERNOR is not set" >&2; return 1; }
+      invoke governor_set_status_0 tidelock-admin "$GOVERNOR" set_status --pool_status 0 >/dev/null
+    else
+      invoke pool_set_status_0 tidelock-admin "$POOL" set_status --pool_status 0 >/dev/null
+    fi
   fi
 }
 
@@ -343,6 +570,8 @@ stage_status() {
     echo "status           $(view "$POOL" get_config | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')"
     echo "threshold        $t / 10000000 ($(awk -v t="$t" 'BEGIN { printf "%.2f%%", t / 100000 }'))"
     echo "claims           ${CLAIMS:-0}"
+    echo "NOTE_ADDR        ${NOTE_ADDR:-}"
+    echo "NOTE reserve     $(if reserve_has "$NOTE_ADDR"; then echo "applied at index ${NOTE_INDEX:-?}"; else echo "not applied: unlocks ${NOTE_UNLOCK_AT:-not queued}"; fi)"
     echo "holder balance   $(num "$USDC" balance --id "$holder") USDC, $(num "$GATED" balance --id "$holder") TGATE"
     echo "holder positions $(view "$POOL" get_positions --address "$holder")"
   )
@@ -350,8 +579,11 @@ stage_status() {
   { echo "## status $(date -u +%Y-%m-%dT%H:%M:%SZ)"; printf '%s\n' "$out"; } >>"$LOG"
 }
 
-case "${1:-all}" in
-  all) stage_keys; stage_gated; stage_oracle; stage_pool; stage_fund; stage_activate; stage_oracle; stage_borrow; stage_status ;;
-  keys | gated | oracle | pool | governor | cover | fund | activate | borrow | status) "stage_$1" ;;
-  *) echo "unknown stage $1" >&2; exit 2 ;;
-esac
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  case "${1:-all}" in
+    all) stage_keys; stage_gated; stage_oracle; stage_pool; stage_fund; stage_activate; stage_oracle; stage_borrow; stage_status ;;
+    later) stage_note_apply; stage_note_oracle; stage_cover; stage_note_deploy; stage_governor; stage_cover_authorize ;;
+    keys | gated | oracle | pool | note_queue | note_apply | note_oracle | note_deploy | cover | cover_authorize | governor | fund | activate | borrow | status) "stage_$1" ;;
+    *) echo "unknown stage $1" >&2; exit 2 ;;
+  esac
+fi
