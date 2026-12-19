@@ -1,3 +1,4 @@
 target/
 test_snapshots/
 scripts/testnet/gate_a.log
+scripts/testnet/gate_ctl.log

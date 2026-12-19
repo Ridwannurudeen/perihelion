@@ -333,6 +333,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cover-standin"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk",
+]
+
+[[package]]
 name = "covered-escrow"
 version = "0.1.0"
 dependencies = [
