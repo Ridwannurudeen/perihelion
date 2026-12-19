@@ -350,3 +350,232 @@ impl<'a> Fixture<'a> {
         }
     }
 }
+
+/// covered-escrow built by `stellar contract build --package covered-escrow`.
+/// Rebuild and copy it to gates/testdata/covered_escrow.wasm whenever
+/// covered-escrow changes:
+/// `cp $CARGO_TARGET_DIR/wasm32v1-none/release/covered_escrow.wasm gates/testdata/covered_escrow.wasm`
+const COVERED_ESCROW_WASM: &[u8] = include_bytes!("../testdata/covered_escrow.wasm");
+
+/// A Blend pool with a NOTE collateral reserve and a live cover whose NOTE
+/// minter is the cover contract itself.
+pub struct CoverFixture<'a> {
+    pub f: Fixture<'a>,
+    pub cover_id: Address,
+    pub cover: cover::CoverClient<'a>,
+}
+
+impl<'a> CoverFixture<'a> {
+    pub fn new() -> CoverFixture<'a> {
+        let e = Env::default();
+        e.mock_all_auths();
+        e.cost_estimate().budget().reset_unlimited();
+        e.ledger().with_mut(|li| {
+            li.timestamp = 1441065600;
+            li.sequence_number = 150;
+            li.min_temp_entry_ttl = 500000;
+            li.min_persistent_entry_ttl = 500000;
+            li.max_entry_ttl = 9999999;
+        });
+
+        let admin = Address::generate(&e);
+        let whale = Address::generate(&e);
+        let cover_id = Address::generate(&e);
+
+        let blnd = Asset::new(&e, &admin);
+        let usdc = Asset::new(&e, &admin);
+        let gated_sac = e.register_stellar_asset_contract_v2(admin.clone());
+        gated_sac.issuer().set_flag(IssuerFlags::RequiredFlag);
+        gated_sac.issuer().set_flag(IssuerFlags::RevocableFlag);
+        gated_sac
+            .issuer()
+            .set_flag(IssuerFlags::ClawbackEnabledFlag);
+        let gated = Asset {
+            admin: StellarAssetClient::new(&e, &gated_sac.address()),
+            token: TokenClient::new(&e, &gated_sac.address()),
+            id: gated_sac.address(),
+        };
+
+        let lp_id = e.register(comet::WASM, ());
+        let lp = comet::Client::new(&e, &lp_id);
+        blnd.admin.mint(&admin, &(1_000 * SCALAR_7));
+        usdc.admin.mint(&admin, &(25 * SCALAR_7));
+        lp.init(
+            &admin,
+            &vec![&e, blnd.id.clone(), usdc.id.clone()],
+            &vec![&e, 0_8000000, 0_2000000],
+            &vec![&e, 1_000 * SCALAR_7, 25 * SCALAR_7],
+            &0_0030000,
+        );
+
+        let backstop_id = Address::generate(&e);
+        let factory_id = Address::generate(&e);
+
+        let emitter_id = e.register(emitter::WASM, ());
+        let emitter = emitter::Client::new(&e, &emitter_id);
+        blnd.admin.set_admin(&emitter_id);
+        emitter.initialize(&blnd.id, &backstop_id, &lp_id);
+
+        e.register_at(
+            &backstop_id,
+            backstop::WASM,
+            (
+                lp_id.clone(),
+                emitter_id.clone(),
+                blnd.id.clone(),
+                usdc.id.clone(),
+                factory_id.clone(),
+                Vec::<(Address, i128)>::new(&e),
+            ),
+        );
+        let backstop = backstop::Client::new(&e, &backstop_id);
+
+        let pool_hash = e.deployer().upload_contract_wasm(pool::WASM);
+        e.register_at(
+            &factory_id,
+            pool_factory::WASM,
+            (pool_factory::PoolInitMeta {
+                backstop: backstop_id.clone(),
+                pool_hash,
+                blnd_id: blnd.id.clone(),
+            },),
+        );
+        let factory = pool_factory::Client::new(&e, &factory_id);
+
+        let oracle_id = e.register(oracle::WASM, ());
+        let oracle = oracle::Client::new(&e, &oracle_id);
+
+        let pool_id = factory.deploy(
+            &admin,
+            &String::from_str(&e, "Covered"),
+            &BytesN::<32>::random(&e),
+            &oracle_id,
+            &0_1000000,
+            &4,
+            &(1 * SCALAR_7),
+        );
+        let pool = pool::Client::new(&e, &pool_id);
+
+        let note_id = e.register(
+            Note,
+            (
+                cover_id.clone(),
+                pool_id.clone(),
+                7u32,
+                String::from_str(&e, "Note"),
+                String::from_str(&e, "NOTE"),
+            ),
+        );
+        let note = NoteAsset {
+            id: note_id.clone(),
+            admin: NoteClient::new(&e, &note_id),
+            token: TokenClient::new(&e, &note_id),
+        };
+
+        oracle.set_data(
+            &admin,
+            &oracle::Asset::Other(Symbol::new(&e, "USD")),
+            &vec![
+                &e,
+                oracle::Asset::Stellar(usdc.id.clone()),
+                oracle::Asset::Stellar(note.id.clone()),
+            ],
+            &7,
+            &300,
+        );
+        oracle.set_price_stable(&vec![&e, SCALAR_7, SCALAR_7]);
+
+        pool.queue_set_reserve(&usdc.id, &reserve_config(0, 0_9500000, 0_9500000));
+        pool.set_reserve(&usdc.id);
+        pool.queue_set_reserve(&note.id, &reserve_config(1, 0_9000000, 0_9000000));
+        pool.set_reserve(&note.id);
+
+        blnd.admin.mint(&whale, &(110_000_000 * SCALAR_7));
+        usdc.admin.mint(&whale, &(2_600_000 * SCALAR_7));
+        lp.join_pool(
+            &(10_000_000 * SCALAR_7),
+            &vec![&e, 110_000_000 * SCALAR_7, 2_600_000 * SCALAR_7],
+            &whale,
+        );
+        backstop.deposit(&whale, &pool_id, &(50_000 * SCALAR_7));
+        pool.set_status(&0);
+
+        usdc.admin.mint(&whale, &(100_000 * SCALAR_7));
+        pool.submit(
+            &whale,
+            &whale,
+            &whale,
+            &vec![
+                &e,
+                pool::Request {
+                    request_type: REQ_SUPPLY,
+                    address: usdc.id.clone(),
+                    amount: 100_000 * SCALAR_7,
+                },
+            ],
+        );
+
+        let escrow_wasm_hash = e
+            .deployer()
+            .upload_contract_wasm(soroban_sdk::Bytes::from_slice(&e, COVERED_ESCROW_WASM));
+        e.register_at(
+            &cover_id,
+            cover::Cover,
+            (
+                pool_id.clone(),
+                gated.id.clone(),
+                note.id.clone(),
+                usdc.id.clone(),
+                escrow_wasm_hash,
+            ),
+        );
+        let cover = cover::CoverClient::new(&e, &cover_id);
+
+        CoverFixture {
+            f: Fixture {
+                env: e,
+                admin,
+                blnd,
+                usdc,
+                gated,
+                note,
+                oracle,
+                backstop,
+                factory,
+                pool,
+            },
+            cover_id,
+            cover,
+        }
+    }
+
+    /// Open a loan through the cover and authorize its escrow on GATED.
+    pub fn open_loan(
+        &self,
+        borrower: &Address,
+        buyer: &Address,
+        reserve: i128,
+        maturity: u64,
+    ) -> Address {
+        let escrow = self.cover.open_loan(borrower, buyer, &reserve, &maturity);
+        self.f.gated.admin.set_authorized(&escrow, &true);
+        escrow
+    }
+
+    /// The current USDC debt of `user` in the pool.
+    pub fn usdc_debt(&self, user: &Address) -> i128 {
+        let reserve = self.f.pool.get_reserve(&self.f.usdc.id);
+        let d_tokens = self
+            .f
+            .pool
+            .get_positions(user)
+            .liabilities
+            .get(reserve.config.index)
+            .unwrap_or(0);
+        if d_tokens == 0 {
+            0
+        } else {
+            (d_tokens * reserve.data.d_rate + 1_000_000_000_000 - 1) / 1_000_000_000_000
+        }
+    }
+}

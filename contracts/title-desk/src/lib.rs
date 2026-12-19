@@ -12,7 +12,8 @@
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
-    contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error, vec,
+    contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error, token,
+    vec,
     xdr::ScErrorType,
     Address, BytesN, ContractExecutable, Env, Error, Executable, IntoVal, InvokeError, Symbol,
 };
@@ -34,6 +35,7 @@ const SAC_FAULTS: [u32; 5] = [6, 9, 10, 11, 13];
 pub enum DeskError {
     UnknownEscrow = 9101,
     NotStellarAsset = 9102,
+    IssuerUnderwriter = 9103,
 }
 
 #[contractclient(name = "EscrowClient")]
@@ -156,6 +158,9 @@ impl TitleDesk {
         config.admin.require_auth();
         if asset.executable() != Some(Executable::StellarAsset) {
             panic_with_error!(&e, DeskError::NotStellarAsset);
+        }
+        if token::StellarAssetClient::new(&e, &asset).admin() == underwriter {
+            panic_with_error!(&e, DeskError::IssuerUnderwriter);
         }
         let deployer = e.deployer().with_current_contract(salt);
         let escrow = deployer.deployed_address();
@@ -290,6 +295,7 @@ mod test {
         desk: Address,
         asset: Address,
         cash: Address,
+        issuer: Address,
         u: Address,
         b: Address,
         escrow: Address,
@@ -345,7 +351,7 @@ mod test {
         });
 
         let issuer = Address::generate(e);
-        let sac = e.register_stellar_asset_contract_v2(issuer);
+        let sac = e.register_stellar_asset_contract_v2(issuer.clone());
         sac.issuer().set_flag(IssuerFlags::RequiredFlag);
         sac.issuer().set_flag(IssuerFlags::RevocableFlag);
         sac.issuer().set_flag(IssuerFlags::ClawbackEnabledFlag);
@@ -375,6 +381,7 @@ mod test {
             desk,
             asset,
             cash,
+            issuer,
             u,
             b,
             escrow,
@@ -606,6 +613,19 @@ mod test {
                 .err()
                 .unwrap(),
             Error::from_contract_error(DeskError::NotStellarAsset as u32)
+        );
+    }
+
+    #[test]
+    fn issuer_cannot_be_underwriter() {
+        let e = Env::default();
+        let c = setup(&e);
+
+        assert_eq!(
+            try_open(&e, &c.desk, &c.admin, &c.asset, &c.cash, &c.issuer, &c.b)
+                .err()
+                .unwrap(),
+            Error::from_contract_error(DeskError::IssuerUnderwriter as u32)
         );
     }
 

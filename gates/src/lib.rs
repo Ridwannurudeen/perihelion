@@ -2,7 +2,9 @@
 //! (pinned in `blend-wasm/`, hashes in `blend-wasm/SHA256SUMS`).
 #![cfg(test)]
 
+mod attacks;
 mod blend;
+mod covered;
 mod fixture;
 mod gate_b;
 mod gate_cd;

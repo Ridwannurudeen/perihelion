@@ -1,0 +1,498 @@
+//! Attack tests for variant B, the covered loan over a NOTE reserve.
+
+use cover::CoverError;
+use covered_escrow::{CoveredEscrowClient, EscrowError, Status};
+use note::NoteError;
+use soroban_sdk::{
+    testutils::{Address as _, MockAuth, MockAuthInvoke},
+    vec,
+    xdr::{ScErrorCode, ScErrorType},
+    Address, Env, Error, IntoVal,
+};
+
+use crate::fixture::*;
+
+const COLLATERAL: i128 = 1_000 * SCALAR_7;
+const LOAN: i128 = 850 * SCALAR_7;
+const RESERVE: i128 = 1_000 * SCALAR_7;
+
+fn maturity(e: &Env) -> u64 {
+    e.ledger().timestamp() + 30 * 24 * 3600
+}
+
+fn open_loan_id(
+    cf: &CoverFixture,
+    borrower: &Address,
+    buyer: &Address,
+    collateral: i128,
+    loan: i128,
+    reserve: i128,
+    maturity: u64,
+) -> Address {
+    let escrow_id = cf.open_loan(borrower, buyer, reserve, maturity);
+    let escrow = CoveredEscrowClient::new(&cf.f.env, &escrow_id);
+    escrow.open(&collateral, &loan);
+    escrow_id
+}
+
+fn sign_cover(env: &Env, cover_id: &Address, fn_name: &str, escrow: &Address, amount: i128) {
+    env.mock_auths(&[MockAuth {
+        address: escrow,
+        invoke: &MockAuthInvoke {
+            contract: cover_id,
+            fn_name,
+            args: (escrow.clone(), amount).into_val(env),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+fn sign_repay(
+    env: &Env,
+    usdc_id: &Address,
+    escrow: &Address,
+    borrower: &Address,
+    max_amount: i128,
+) {
+    env.mock_auths(&[MockAuth {
+        address: borrower,
+        invoke: &MockAuthInvoke {
+            contract: escrow,
+            fn_name: "repay",
+            args: (max_amount,).into_val(env),
+            sub_invokes: &[MockAuthInvoke {
+                contract: usdc_id,
+                fn_name: "transfer",
+                args: (borrower.clone(), escrow.clone(), max_amount).into_val(env),
+                sub_invokes: &[],
+            }],
+        },
+    }]);
+}
+
+fn sign_settle(env: &Env, escrow: &Address, who: &Address) {
+    env.mock_auths(&[MockAuth {
+        address: who,
+        invoke: &MockAuthInvoke {
+            contract: escrow,
+            fn_name: "settle",
+            args: (who.clone(), 0_i128).into_val(env),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+fn sign_claim(env: &Env, escrow: &Address, buyer: &Address) {
+    env.mock_auths(&[MockAuth {
+        address: buyer,
+        invoke: &MockAuthInvoke {
+            contract: escrow,
+            fn_name: "claim",
+            args: ().into_val(env),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+#[test]
+fn outsider_fill_cannot_take_note_or_gated() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let escrow_id = open_loan_id(
+        &cf,
+        &borrower,
+        &buyer,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity(&f.env),
+    );
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+    assert_eq!(cf.cover.outstanding(&escrow_id), COLLATERAL);
+    assert!(
+        f.gated.token.balance(&escrow_id) >= cf.cover.outstanding(&escrow_id),
+        "GATED backs every NOTE"
+    );
+
+    // Price drops, an auction opens, and past block 200 an outsider fills half.
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    let outsider = Address::generate(&f.env);
+    f.usdc.admin.mint(&outsider, &RESERVE);
+    f.pool.submit(
+        &outsider,
+        &outsider,
+        &outsider,
+        &vec![&f.env, f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 50)],
+    );
+    let seized = f.pool.get_positions(&outsider);
+    assert!(
+        seized.collateral.get(1).unwrap_or(0) > 0,
+        "outsider holds part of the NOTE position"
+    );
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&outsider), 0);
+    assert_eq!(cf.cover.outstanding(&escrow_id), COLLATERAL);
+    assert!(
+        f.gated.token.balance(&escrow_id) >= cf.cover.outstanding(&escrow_id),
+        "GATED backs every NOTE after the fill"
+    );
+
+    // The outsider cannot withdraw NOTE from the pool.
+    let withdraw = f.pool.try_submit(
+        &outsider,
+        &outsider,
+        &outsider,
+        &vec![
+            &f.env,
+            f.request(REQ_WITHDRAW_COLLATERAL, &f.note.id, 10 * SCALAR_7),
+        ],
+    );
+    assert_eq!(
+        withdraw.err().unwrap().unwrap(),
+        Error::from_contract_error(NoteError::NotAllowed as u32)
+    );
+    assert_eq!(f.note.token.balance(&outsider), 0);
+    assert!(f.note.token.balance(&f.pool.address) > 0);
+
+    // Settle still works on the remainder; the orphaned NOTE stays in the pool.
+    sign_settle(&f.env, &escrow_id, &borrower);
+    escrow.settle(&borrower, &0);
+    f.env.mock_all_auths();
+    assert_eq!(escrow.loan().status, Status::Settled);
+    let positions = f.pool.get_positions(&escrow_id);
+    assert!(positions.liabilities.is_empty());
+    assert!(positions.collateral.is_empty());
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+    assert_eq!(f.note.token.balance(&escrow_id), 0);
+    assert!(f.note.token.balance(&f.pool.address) > 0);
+    let orphaned = cf.cover.outstanding(&escrow_id);
+    assert!(orphaned > 0, "orphaned NOTE still counts as outstanding");
+    assert_eq!(f.note.token.balance(&f.pool.address), orphaned);
+    assert!(
+        f.gated.token.balance(&escrow_id) >= orphaned,
+        "escrow keeps GATED backing the orphaned NOTE"
+    );
+
+    // The buyer claims only the GATED that is not backing the orphaned NOTE.
+    sign_claim(&f.env, &escrow_id, &buyer);
+    escrow.claim();
+    f.env.mock_all_auths();
+    assert_eq!(f.gated.token.balance(&buyer), COLLATERAL - orphaned);
+    assert_eq!(f.gated.token.balance(&escrow_id), orphaned);
+    assert_eq!(cf.cover.outstanding(&escrow_id), orphaned);
+    assert!(f.gated.token.balance(&escrow_id) >= cf.cover.outstanding(&escrow_id));
+
+    let withdraw_again = f.pool.try_submit(
+        &outsider,
+        &outsider,
+        &outsider,
+        &vec![
+            &f.env,
+            f.request(REQ_WITHDRAW_COLLATERAL, &f.note.id, 10 * SCALAR_7),
+        ],
+    );
+    assert_eq!(
+        withdraw_again.err().unwrap().unwrap(),
+        Error::from_contract_error(NoteError::NotAllowed as u32)
+    );
+    assert_eq!(f.gated.token.balance(&outsider), 0);
+}
+
+#[test]
+fn second_loan_cannot_reuse_reserve() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let maturity = maturity(&f.env);
+    let escrow_id = open_loan_id(&cf, &borrower, &buyer, COLLATERAL, LOAN, RESERVE, maturity);
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
+    assert_eq!(f.usdc.token.balance(&buyer), 0);
+
+    // The same escrow cannot open twice.
+    let again = escrow.try_open(&COLLATERAL, &LOAN);
+    assert_eq!(
+        again.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::WrongState as u32)
+    );
+
+    // A second loan cannot draw on the first escrow's reserve: the buyer has
+    // no USDC left to fund another reserve.
+    let borrower2 = f.approved_holder(COLLATERAL);
+    assert_eq!(f.usdc.token.balance(&buyer), 0);
+    let second = cf
+        .cover
+        .try_open_loan(&borrower2, &buyer, &RESERVE, &maturity);
+    // The second escrow's constructor pulls the reserve from the buyer and
+    // fails on the Stellar Asset Contract's insufficient balance; the host
+    // wraps a constructor failure in Error(Context, InvalidAction).
+    assert_eq!(
+        second.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction),
+        "buyer cannot fund the same reserve twice"
+    );
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
+    assert_eq!(f.usdc.token.balance(&buyer), 0);
+    assert_eq!(f.gated.token.balance(&borrower2), COLLATERAL);
+}
+
+#[test]
+fn revoked_buyer_cannot_block_settlement() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let escrow_id = open_loan_id(
+        &cf,
+        &borrower,
+        &buyer,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity(&f.env),
+    );
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+
+    f.gated.admin.set_authorized(&buyer, &false);
+    let debt = cf.usdc_debt(&escrow_id);
+
+    sign_settle(&f.env, &escrow_id, &borrower);
+    escrow.settle(&borrower, &0);
+    f.env.mock_all_auths();
+    assert_eq!(escrow.loan().status, Status::Settled);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+    let positions = f.pool.get_positions(&escrow_id);
+    assert!(positions.liabilities.is_empty());
+    assert!(positions.collateral.is_empty());
+
+    // Claim still delivers the USDC to the revoked buyer; the GATED stays.
+    sign_claim(&f.env, &escrow_id, &buyer);
+    let claim = escrow.try_claim();
+    f.env.mock_all_auths();
+    assert!(claim.is_ok());
+    assert_eq!(f.usdc.token.balance(&buyer), RESERVE - debt);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&buyer), 0);
+}
+
+#[test]
+fn stranger_cannot_force_healthy_exit() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let escrow_id = open_loan_id(
+        &cf,
+        &borrower,
+        &buyer,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity(&f.env),
+    );
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+    let stranger = Address::generate(&f.env);
+    sign_settle(&f.env, &escrow_id, &stranger);
+    let forced = escrow.try_settle(&stranger, &0);
+    f.env.mock_all_auths();
+    assert_eq!(
+        forced.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::NotSettleable as u32)
+    );
+    assert_eq!(escrow.loan().status, Status::Open);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+    assert!(!f.pool.get_positions(&escrow_id).collateral.is_empty());
+}
+
+#[test]
+fn clawback_on_one_loan_is_isolated() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = maturity(&f.env);
+
+    // Loan A opens, then the issuer claws back its GATED.
+    let borrower_a = f.approved_holder(COLLATERAL);
+    let buyer_a = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer_a, &RESERVE);
+    let escrow_a_id = open_loan_id(
+        &cf,
+        &borrower_a,
+        &buyer_a,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity,
+    );
+    f.gated.admin.clawback(&escrow_a_id, &COLLATERAL);
+    assert_eq!(f.gated.token.balance(&escrow_a_id), 0);
+    assert_eq!(cf.cover.outstanding(&escrow_a_id), COLLATERAL);
+
+    // Loan A settles and its buyer claims the leftover USDC; no GATED is left.
+    let escrow_a = CoveredEscrowClient::new(&f.env, &escrow_a_id);
+    let debt_a = cf.usdc_debt(&escrow_a_id);
+    sign_settle(&f.env, &escrow_a_id, &borrower_a);
+    escrow_a.settle(&borrower_a, &0);
+    f.env.mock_all_auths();
+    assert_eq!(escrow_a.loan().status, Status::Settled);
+    assert_eq!(cf.cover.outstanding(&escrow_a_id), 0);
+    sign_claim(&f.env, &escrow_a_id, &buyer_a);
+    escrow_a.claim();
+    f.env.mock_all_auths();
+    assert_eq!(f.usdc.token.balance(&buyer_a), RESERVE - debt_a);
+    assert_eq!(f.gated.token.balance(&escrow_a_id), 0);
+    assert_eq!(f.gated.token.balance(&buyer_a), 0);
+
+    // The cover refuses to mint more NOTE for A: it has no GATED backing left.
+    // (mock_auths replaces the escrow address with a mock contract, so this
+    // check runs after the escrow's own calls.)
+    sign_cover(&f.env, &cf.cover_id, "mint_for", &escrow_a_id, 1);
+    let mint_more = cf.cover.try_mint_for(&escrow_a_id, &1_i128);
+    f.env.mock_all_auths();
+    assert_eq!(
+        mint_more.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::InsufficientBacking as u32)
+    );
+    assert_eq!(f.note.token.balance(&escrow_a_id), 0);
+
+    // Loan B settles and its buyer claims normally after the clawback.
+    let borrower_b = f.approved_holder(COLLATERAL);
+    let buyer_b = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer_b, &RESERVE);
+    let escrow_b_id = open_loan_id(
+        &cf,
+        &borrower_b,
+        &buyer_b,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity,
+    );
+    let escrow_b = CoveredEscrowClient::new(&f.env, &escrow_b_id);
+    assert_eq!(f.usdc.token.balance(&borrower_b), LOAN);
+    let debt_b = cf.usdc_debt(&escrow_b_id);
+    sign_settle(&f.env, &escrow_b_id, &borrower_b);
+    escrow_b.settle(&borrower_b, &0);
+    f.env.mock_all_auths();
+    assert_eq!(escrow_b.loan().status, Status::Settled);
+    assert_eq!(cf.cover.outstanding(&escrow_b_id), 0);
+    sign_claim(&f.env, &escrow_b_id, &buyer_b);
+    escrow_b.claim();
+    f.env.mock_all_auths();
+    assert_eq!(f.gated.token.balance(&buyer_b), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&escrow_b_id), 0);
+    assert_eq!(f.usdc.token.balance(&buyer_b), RESERVE - debt_b);
+    let positions_b = f.pool.get_positions(&escrow_b_id);
+    assert!(positions_b.liabilities.is_empty());
+    assert!(positions_b.collateral.is_empty());
+
+    // Loan C opens and repays normally after the clawback.
+    let borrower_c = f.approved_holder(COLLATERAL);
+    let buyer_c = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer_c, &RESERVE);
+    let escrow_c_id = open_loan_id(
+        &cf,
+        &borrower_c,
+        &buyer_c,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity,
+    );
+    let escrow_c = CoveredEscrowClient::new(&f.env, &escrow_c_id);
+    let debt_c = cf.usdc_debt(&escrow_c_id);
+    sign_repay(&f.env, &f.usdc.id, &escrow_c_id, &borrower_c, debt_c);
+    escrow_c.repay(&debt_c);
+    f.env.mock_all_auths();
+    assert_eq!(escrow_c.loan().status, Status::Settled);
+    assert_eq!(f.gated.token.balance(&borrower_c), COLLATERAL);
+    assert_eq!(f.usdc.token.balance(&buyer_c), RESERVE);
+    let positions_c = f.pool.get_positions(&escrow_c_id);
+    assert!(positions_c.liabilities.is_empty());
+    assert!(positions_c.collateral.is_empty());
+}
+
+#[test]
+fn note_without_gated_cannot_be_minted() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let escrow_id = open_loan_id(
+        &cf,
+        &borrower,
+        &buyer,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity(&f.env),
+    );
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+    assert_eq!(f.note.token.balance(&f.pool.address), COLLATERAL);
+
+    // A registered escrow asking for NOTE beyond its GATED fails.
+    sign_cover(&f.env, &cf.cover_id, "mint_for", &escrow_id, 1);
+    let beyond = cf.cover.try_mint_for(&escrow_id, &1_i128);
+    f.env.mock_all_auths();
+    assert_eq!(
+        beyond.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::InsufficientBacking as u32)
+    );
+
+    // An unregistered address calling mint_for fails.
+    let stranger = Address::generate(&f.env);
+    sign_cover(&f.env, &cf.cover_id, "mint_for", &stranger, SCALAR_7);
+    let unregistered = cf.cover.try_mint_for(&stranger, &SCALAR_7);
+    f.env.mock_all_auths();
+    assert_eq!(
+        unregistered.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::NotEscrow as u32)
+    );
+
+    // Negative and zero amounts are rejected by both mint_for and burn_for.
+    sign_cover(&f.env, &cf.cover_id, "mint_for", &escrow_id, -1);
+    let negative_mint = cf.cover.try_mint_for(&escrow_id, &-1_i128);
+    f.env.mock_all_auths();
+    assert_eq!(
+        negative_mint.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::InvalidAmount as u32)
+    );
+
+    sign_cover(&f.env, &cf.cover_id, "mint_for", &escrow_id, 0);
+    let zero_mint = cf.cover.try_mint_for(&escrow_id, &0_i128);
+    f.env.mock_all_auths();
+    assert_eq!(
+        zero_mint.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::InvalidAmount as u32)
+    );
+
+    sign_cover(&f.env, &cf.cover_id, "burn_for", &escrow_id, -1);
+    let negative_burn = cf.cover.try_burn_for(&escrow_id, &-1_i128);
+    f.env.mock_all_auths();
+    assert_eq!(
+        negative_burn.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::InvalidAmount as u32)
+    );
+
+    sign_cover(&f.env, &cf.cover_id, "burn_for", &escrow_id, 0);
+    let zero_burn = cf.cover.try_burn_for(&escrow_id, &0_i128);
+    f.env.mock_all_auths();
+    assert_eq!(
+        zero_burn.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::InvalidAmount as u32)
+    );
+
+    assert_eq!(f.note.token.balance(&escrow_id), 0);
+    assert_eq!(f.note.token.balance(&f.pool.address), COLLATERAL);
+}

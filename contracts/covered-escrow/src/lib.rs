@@ -1,0 +1,386 @@
+#![no_std]
+//! One escrow per covered loan, deployed by the cover. The escrow holds the
+//! buyer's cash and the borrower's GATED. It posts NOTE minted by the cover as
+//! Blend collateral and borrows USDC to the borrower. `repay` closes the loan
+//! normally; `settle` repays from the reserve and exits in one call, deleting
+//! a live liquidation auction first if there is one. Delivery of the GATED to
+//! the buyer is a separate `claim`, so a buyer the issuer has revoked cannot
+//! block settlement.
+//!
+//! Known limit: if an outsider fills part of a liquidation auction before
+//! settlement, the NOTE seized by the outsider stays in the pool at the
+//! outsider's position. The stranger is not registered with NOTE, so that
+//! NOTE cannot leave the pool. That orphaned NOTE still counts as the
+//! escrow's outstanding NOTE in the cover, so `claim` and `repay` release
+//! only the GATED above the outstanding count; the rest stays in the escrow
+//! as backing for the orphaned NOTE.
+
+use soroban_sdk::{
+    auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
+    contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error, token,
+    vec, Address, Env, IntoVal, Symbol, Vec,
+};
+
+mod blend {
+    soroban_sdk::contractimport!(file = "../../blend-wasm/pool.wasm");
+}
+pub use blend::{Client as PoolClient, Request};
+
+#[contractclient(name = "CoverClient")]
+pub trait Cover {
+    fn mint_for(e: Env, escrow: Address, amount: i128);
+    fn burn_for(e: Env, escrow: Address, amount: i128);
+    fn outstanding(e: Env, escrow: Address) -> i128;
+}
+
+const REQ_SUPPLY_COLLATERAL: u32 = 2;
+const REQ_WITHDRAW_COLLATERAL: u32 = 3;
+const REQ_BORROW: u32 = 4;
+const REQ_REPAY: u32 = 5;
+const REQ_DELETE_LIQUIDATION_AUCTION: u32 = 9;
+const AUCTION_USER_LIQUIDATION: u32 = 0;
+const SCALAR_12: i128 = 1_000_000_000_000;
+
+const DAY_IN_LEDGERS: u32 = 17280;
+const TTL_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
+const TTL_EXTEND_TO: u32 = 90 * DAY_IN_LEDGERS;
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum EscrowError {
+    WrongState = 1,
+    ReserveBelowLoan = 2,
+    NotSettleable = 3,
+    NothingToClaim = 4,
+    TopupTooLow = 5,
+    MaxBelowDebt = 6,
+}
+
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Status {
+    Funded = 0,
+    Open = 1,
+    Settled = 2,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Loan {
+    pub cover: Address,
+    pub pool: Address,
+    pub gated: Address,
+    pub note: Address,
+    pub cash: Address,
+    pub borrower: Address,
+    pub buyer: Address,
+    pub reserve: i128,
+    pub collateral_amount: i128,
+    pub borrowed: i128,
+    pub maturity: u64,
+    pub status: Status,
+}
+
+#[contracttype]
+enum Key {
+    Loan,
+}
+
+#[contract]
+pub struct CoveredEscrow;
+
+fn load(e: &Env) -> Loan {
+    e.storage()
+        .instance()
+        .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+    e.storage().instance().get(&Key::Loan).unwrap()
+}
+
+fn store(e: &Env, loan: &Loan) {
+    e.storage().instance().set(&Key::Loan, loan);
+}
+
+/// Pre-authorize the pool's `transfer(escrow, pool, amount)` call on `token`,
+/// which the pool makes on our behalf inside `submit`.
+fn authorize_pool_pull(e: &Env, pool: &Address, token: &Address, amount: i128) {
+    e.authorize_as_current_contract(vec![
+        e,
+        InvokerContractAuthEntry::Contract(SubContractInvocation {
+            context: ContractContext {
+                contract: token.clone(),
+                fn_name: Symbol::new(e, "transfer"),
+                args: (e.current_contract_address(), pool.clone(), amount).into_val(e),
+            },
+            sub_invocations: vec![e],
+        }),
+    ]);
+}
+
+fn current_debt(loan: &Loan, pool: &PoolClient, user: &Address) -> i128 {
+    let reserve = pool.get_reserve(&loan.cash);
+    let d_tokens = pool
+        .get_positions(user)
+        .liabilities
+        .get(reserve.config.index)
+        .unwrap_or(0);
+    if d_tokens == 0 {
+        0
+    } else {
+        (d_tokens * reserve.data.d_rate + SCALAR_12 - 1) / SCALAR_12
+    }
+}
+
+/// The GATED the escrow may release: whatever it holds above the NOTE still
+/// outstanding at the cover, which backs any orphaned NOTE left in the pool.
+fn gated_excess(e: &Env, loan: &Loan, me: &Address) -> i128 {
+    let held = token::Client::new(e, &loan.gated).balance(me);
+    let outstanding = CoverClient::new(e, &loan.cover).outstanding(me);
+    if held > outstanding {
+        held - outstanding
+    } else {
+        0
+    }
+}
+
+#[contractimpl]
+impl CoveredEscrow {
+    /// The buyer reserves `reserve` of `cash` for this loan alone.
+    pub fn __constructor(
+        e: Env,
+        cover: Address,
+        pool: Address,
+        gated: Address,
+        note: Address,
+        cash: Address,
+        borrower: Address,
+        buyer: Address,
+        reserve: i128,
+        maturity: u64,
+    ) {
+        cover.require_auth();
+        buyer.require_auth();
+        token::Client::new(&e, &cash).transfer(&buyer, &e.current_contract_address(), &reserve);
+        store(
+            &e,
+            &Loan {
+                cover,
+                pool,
+                gated,
+                note,
+                cash,
+                borrower,
+                buyer,
+                reserve,
+                collateral_amount: 0,
+                borrowed: 0,
+                maturity,
+                status: Status::Funded,
+            },
+        );
+    }
+
+    /// The borrower deposits GATED, the cover mints the same amount of NOTE
+    /// to the escrow, and the escrow supplies it and borrows USDC in one
+    /// `submit`. Only once.
+    pub fn open(e: Env, collateral_amount: i128, borrow_amount: i128) {
+        let mut loan = load(&e);
+        if loan.status != Status::Funded {
+            panic_with_error!(&e, EscrowError::WrongState);
+        }
+        if borrow_amount > loan.reserve {
+            panic_with_error!(&e, EscrowError::ReserveBelowLoan);
+        }
+        loan.borrower.require_auth();
+        let me = e.current_contract_address();
+        token::Client::new(&e, &loan.gated).transfer(&loan.borrower, &me, &collateral_amount);
+        CoverClient::new(&e, &loan.cover).mint_for(&me, &collateral_amount);
+
+        authorize_pool_pull(&e, &loan.pool, &loan.note, collateral_amount);
+        PoolClient::new(&e, &loan.pool).submit(
+            &me,
+            &me,
+            &loan.borrower,
+            &vec![
+                &e,
+                Request {
+                    request_type: REQ_SUPPLY_COLLATERAL,
+                    address: loan.note.clone(),
+                    amount: collateral_amount,
+                },
+                Request {
+                    request_type: REQ_BORROW,
+                    address: loan.cash.clone(),
+                    amount: borrow_amount,
+                },
+            ],
+        );
+
+        loan.collateral_amount = collateral_amount;
+        loan.borrowed = borrow_amount;
+        loan.status = Status::Open;
+        store(&e, &loan);
+    }
+
+    /// The borrower closes the loan normally: pays up to `max_amount` of USDC
+    /// (Blend refunds any excess above the debt to the escrow, which returns
+    /// it to the borrower), withdraws and burns the NOTE, deleting a live
+    /// liquidation auction first if there is one, takes back the GATED above
+    /// any orphaned NOTE, and returns the unused reserve to the buyer.
+    pub fn repay(e: Env, max_amount: i128) {
+        let mut loan = load(&e);
+        if loan.status != Status::Open {
+            panic_with_error!(&e, EscrowError::WrongState);
+        }
+        loan.borrower.require_auth();
+        let me = e.current_contract_address();
+        let pool = PoolClient::new(&e, &loan.pool);
+        let debt = current_debt(&loan, &pool, &me);
+        if max_amount < debt {
+            panic_with_error!(&e, EscrowError::MaxBelowDebt);
+        }
+        token::Client::new(&e, &loan.cash).transfer(&loan.borrower, &me, &max_amount);
+
+        let auction_live = pool.try_get_auction(&AUCTION_USER_LIQUIDATION, &me).is_ok();
+        let mut requests: Vec<Request> = vec![
+            &e,
+            Request {
+                request_type: REQ_REPAY,
+                address: loan.cash.clone(),
+                amount: max_amount,
+            },
+        ];
+        if auction_live {
+            requests.push_back(Request {
+                request_type: REQ_DELETE_LIQUIDATION_AUCTION,
+                address: loan.cash.clone(),
+                amount: 0,
+            });
+        }
+        requests.push_back(Request {
+            request_type: REQ_WITHDRAW_COLLATERAL,
+            address: loan.note.clone(),
+            amount: loan.collateral_amount * 2,
+        });
+
+        authorize_pool_pull(&e, &loan.pool, &loan.cash, max_amount);
+        pool.submit(&me, &me, &me, &requests);
+
+        let withdrawn = token::Client::new(&e, &loan.note).balance(&me);
+        if withdrawn > 0 {
+            CoverClient::new(&e, &loan.cover).burn_for(&me, &withdrawn);
+        }
+        let cash = token::Client::new(&e, &loan.cash);
+        let refund = cash.balance(&me) - loan.reserve;
+        if refund > 0 {
+            cash.transfer(&me, &loan.borrower, &refund);
+        }
+        cash.transfer(&me, &loan.buyer, &loan.reserve);
+        let excess = gated_excess(&e, &loan, &me);
+        if excess > 0 {
+            token::Client::new(&e, &loan.gated).transfer(&me, &loan.borrower, &excess);
+        }
+
+        loan.status = Status::Settled;
+        store(&e, &loan);
+    }
+
+    /// Repay the whole debt and withdraw the NOTE in one `submit`, deleting a
+    /// live liquidation auction first if there is one, then burn the
+    /// withdrawn NOTE. If the escrow's cash is below the debt, the caller
+    /// tops up the shortfall, which must not exceed `max_topup`. GATED stays
+    /// in the escrow for the buyer's `claim`. Anyone may call it once a
+    /// liquidation auction is live or the loan has matured; the borrower may
+    /// call it at any time.
+    pub fn settle(e: Env, caller: Address, max_topup: i128) {
+        let mut loan = load(&e);
+        if loan.status != Status::Open {
+            panic_with_error!(&e, EscrowError::WrongState);
+        }
+        let me = e.current_contract_address();
+        let pool = PoolClient::new(&e, &loan.pool);
+        let auction_live = pool.try_get_auction(&AUCTION_USER_LIQUIDATION, &me).is_ok();
+        if caller != loan.borrower && !auction_live && e.ledger().timestamp() < loan.maturity {
+            panic_with_error!(&e, EscrowError::NotSettleable);
+        }
+        caller.require_auth();
+
+        let debt = current_debt(&loan, &pool, &me);
+        let cash = token::Client::new(&e, &loan.cash);
+        let available = cash.balance(&me);
+        let shortfall = if available < debt {
+            debt - available
+        } else {
+            0
+        };
+        if shortfall > max_topup {
+            panic_with_error!(&e, EscrowError::TopupTooLow);
+        }
+        if shortfall > 0 {
+            cash.transfer(&caller, &me, &shortfall);
+        }
+        let mut requests: Vec<Request> = vec![
+            &e,
+            Request {
+                request_type: REQ_REPAY,
+                address: loan.cash.clone(),
+                amount: debt,
+            },
+        ];
+        if auction_live {
+            requests.push_back(Request {
+                request_type: REQ_DELETE_LIQUIDATION_AUCTION,
+                address: loan.cash.clone(),
+                amount: 0,
+            });
+        }
+        requests.push_back(Request {
+            request_type: REQ_WITHDRAW_COLLATERAL,
+            address: loan.note.clone(),
+            amount: loan.collateral_amount * 2,
+        });
+
+        authorize_pool_pull(&e, &loan.pool, &loan.cash, debt);
+        pool.submit(&me, &me, &me, &requests);
+
+        let withdrawn = token::Client::new(&e, &loan.note).balance(&me);
+        if withdrawn > 0 {
+            CoverClient::new(&e, &loan.cover).burn_for(&me, &withdrawn);
+        }
+
+        loan.status = Status::Settled;
+        store(&e, &loan);
+    }
+
+    /// The buyer pulls the GATED above any orphaned NOTE's outstanding count
+    /// and any unused cash after settlement. Each asset moves only if its
+    /// releasable amount is positive; it fails only when both are zero. If the
+    /// issuer has revoked the buyer, the GATED transfer fails harmlessly and
+    /// the cash is still delivered; the GATED stays locked in the escrow.
+    pub fn claim(e: Env) {
+        let loan = load(&e);
+        if loan.status != Status::Settled {
+            panic_with_error!(&e, EscrowError::WrongState);
+        }
+        loan.buyer.require_auth();
+        let me = e.current_contract_address();
+        let excess = gated_excess(&e, &loan, &me);
+        let cash = token::Client::new(&e, &loan.cash);
+        let left = cash.balance(&me);
+        if excess == 0 && left == 0 {
+            panic_with_error!(&e, EscrowError::NothingToClaim);
+        }
+        if excess > 0 {
+            let gated = token::Client::new(&e, &loan.gated);
+            let _ = gated.try_transfer(&me, &loan.buyer, &excess);
+        }
+        if left > 0 {
+            cash.transfer(&me, &loan.buyer, &left);
+        }
+    }
+
+    pub fn loan(e: Env) -> Loan {
+        load(&e)
+    }
+}
