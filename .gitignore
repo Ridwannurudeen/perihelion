@@ -2,3 +2,7 @@ target/
 test_snapshots/
 scripts/testnet/gate_a.log
 scripts/testnet/gate_ctl.log
+scripts/local/local.env
+scripts/local/local.log
+scripts/local/local.txs
+deployments/local.json
