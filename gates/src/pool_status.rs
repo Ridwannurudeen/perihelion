@@ -6,7 +6,9 @@
 use covered_escrow::{CoveredEscrowClient, EscrowError, Status};
 use soroban_sdk::{
     testutils::{Address as _, MockAuth, MockAuthInvoke},
-    vec, Address, Env, Error, IntoVal,
+    vec,
+    xdr::{ScErrorCode, ScErrorType},
+    Address, Env, Error, IntoVal,
 };
 
 use crate::fixture::*;
@@ -665,5 +667,61 @@ fn zero_bid_reaches_zero_at_block_400() {
         assert_eq!(buyer_cash, RESERVE - paid);
         assert_eq!(backstop_debt(f), expected_backstop);
         assert_eq!(f.gated.token.balance(&loan.buyer), 10 * SCALAR_7);
+    }
+}
+
+/// Blend stores a new auction's `block` one ledger after creation. On an
+/// active pool `repay` deletes it in the same ledger; on ice or frozen the
+/// cover must fill it first, and Blend refuses to fill it before its block,
+/// so `repay` raises a host invalid-action error. The next ledger is enough:
+/// nothing is stuck, and the repayment then pays the full debt.
+#[test]
+fn same_ledger_auction_repay_succeeds_active_and_waits_one_ledger_on_ice_or_frozen() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let loan = open_loan(&cf, far_maturity(&f.env));
+    f.set_note_price(0_9000000);
+    let auction = f.start_note_liquidation(&loan.escrow);
+    assert_eq!(auction.block, f.env.ledger().sequence() + 1);
+    let debt = cf.usdc_debt(&loan.escrow);
+    let paid = repay_and_check(&cf, &loan, debt + SCALAR_7);
+    assert!(paid >= debt && paid <= debt + SCALAR_7);
+    assert_eq!(backstop_debt(f), 0);
+
+    for status in [ON_ICE, FROZEN] {
+        let cf = CoverFixture::new();
+        let f = &cf.f;
+        let loan = open_loan(&cf, far_maturity(&f.env));
+        f.set_note_price(0_9000000);
+        let auction = f.start_note_liquidation(&loan.escrow);
+        set_backstop_status(&cf, status);
+        f.set_note_price(0_9000000);
+        assert_eq!(auction.block, f.env.ledger().sequence() + 1);
+
+        let debt = cf.usdc_debt(&loan.escrow);
+        let max = debt + SCALAR_7;
+        f.usdc.admin.mint(&loan.borrower, &max);
+        let before = f.usdc.token.balance(&loan.borrower);
+        sign_repay(f, &loan.escrow, &loan.borrower, max);
+        let escrow = CoveredEscrowClient::new(&f.env, &loan.escrow);
+        let failed = escrow.try_repay(&max).err().unwrap().unwrap();
+        f.env.mock_all_auths();
+        assert_eq!(
+            failed,
+            Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction)
+        );
+        assert_eq!(escrow.loan().status, Status::Open);
+        assert!(f.pool.try_get_auction(&0, &loan.escrow).is_ok());
+        assert_eq!(f.usdc.token.balance(&loan.borrower), before);
+        assert_eq!(f.usdc.token.balance(&loan.escrow), RESERVE);
+        assert_eq!(f.gated.token.balance(&loan.escrow), COLLATERAL);
+        assert_eq!(backstop_debt(f), 0);
+
+        f.jump_blocks(1);
+        f.set_note_price(0_9000000);
+        assert_eq!(f.env.ledger().sequence(), auction.block);
+        let paid = repay_and_check(&cf, &loan, debt + SCALAR_7);
+        assert!(paid >= debt && paid <= debt + SCALAR_7);
+        assert_eq!(backstop_debt(f), 0);
     }
 }
