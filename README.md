@@ -13,6 +13,10 @@ GATED is a Stellar asset whose issuer has auth required, revocable and clawback 
 - **USDC buyers and lenders** who reserve USDC for a specific loan and take the gated collateral on settlement if the borrower does not repay.
 - **Counterparties in a title transfer** who need a neutral, on-chain verdict on which side failed to deliver shares (title mode).
 
+## Market
+
+Stellar carries $4.92B of distributed RWA value with 24,106 holders (rwa.xyz, live 2026-12-19) against Blend v2's $97.2M TVL (DefiLlama, live 2026-12-19), and RedStone put RWA-accepting Blend pools just above $2M in August 2026. Market fit, competitors, counter-evidence and first users are in [docs/market.md](docs/market.md).
+
 ## The problem
 
 On a stock Blend v2 pool that lists GATED directly, the issuer cannot stop an unapproved party from taking over the collateral through liquidation. In the test `before_unapproved_filler_wins_and_token_stays_in_pool` (`gates/src/gate_b.rs`), an approved holder supplies 1,000 GATED and borrows 850 USDC. The price is marked down to 0.90 and a liquidation auction opens. A stranger with no GATED authorization fills the auction, holds the GATED position, and borrows 100 USDC against it. The issuer's authorization stops the stranger from withdrawing GATED, and the pool's GATED balance is unchanged, but the collateral position now belongs to the stranger.
@@ -345,6 +349,7 @@ scripts/testnet/gate_f.sh    # gate (f): title-desk deliver cases
 ├── docs/
 │   ├── GATES.md                    recorded gate results
 │   ├── ECONOMICS.md                buyer economics and worked examples
+│   ├── market.md                   market fit, competitors, counter-evidence, first users
 │   ├── submission.md               draft hackathon submission text
 │   ├── video-script.md             demo video shot list (planning only)
 │   └── testnet/
