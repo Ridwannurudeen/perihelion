@@ -69,6 +69,7 @@ const REQ_REPAY: u32 = 5;
 const REQ_DELETE_LIQUIDATION_AUCTION: u32 = 9;
 const AUCTION_USER_LIQUIDATION: u32 = 0;
 const FULL_BID_BLOCKS: u32 = 200;
+const ZERO_BID_BLOCKS: u32 = 400;
 const STALE_AUCTION_BLOCKS: u32 = 500;
 const SCALAR_12: i128 = 1_000_000_000_000;
 
@@ -201,6 +202,30 @@ fn note_backing(loan: &Loan, pool: &PoolClient, positions: &blend::Positions) ->
     } else {
         (collateral * reserve.data.b_rate + SCALAR_12 - 1) / SCALAR_12
     }
+}
+
+/// The underlying cash needed to repay `auction`'s bid at the current block.
+/// The bid is in dTokens and stays whole through FULL_BID_BLOCKS, then decays
+/// linearly to zero at ZERO_BID_BLOCKS.
+fn auction_bid(e: &Env, loan: &Loan, pool: &PoolClient, auction: &blend::AuctionData) -> i128 {
+    let bid = auction.bid.get(loan.cash.clone()).unwrap_or(0);
+    if bid == 0 {
+        return 0;
+    }
+    let elapsed = e.ledger().sequence().saturating_sub(auction.block);
+    let scaled = if elapsed <= FULL_BID_BLOCKS {
+        bid
+    } else if elapsed >= ZERO_BID_BLOCKS {
+        0
+    } else {
+        (bid * (ZERO_BID_BLOCKS - elapsed) as i128 + FULL_BID_BLOCKS as i128 - 1)
+            / FULL_BID_BLOCKS as i128
+    };
+    if scaled == 0 {
+        return 0;
+    }
+    let reserve = pool.get_reserve(&loan.cash);
+    (scaled * reserve.data.d_rate + SCALAR_12 - 1) / SCALAR_12
 }
 
 /// Fill the escrow's whole live auction from the cover's Blend position: send
@@ -526,13 +551,17 @@ impl CoveredEscrow {
         };
         // Fill for bad debt only when the auction's lot is all the NOTE left,
         // so the fill clears the escrow's position.
-        let lot_is_all = match pool.try_get_auction(&AUCTION_USER_LIQUIDATION, &me) {
-            Ok(Ok(auction)) => {
+        let auction = pool
+            .try_get_auction(&AUCTION_USER_LIQUIDATION, &me)
+            .ok()
+            .and_then(|auction| auction.ok());
+        let lot_is_all = match &auction {
+            Some(auction) => {
                 let index = pool.get_reserve(&loan.note).config.index;
                 auction.lot.get(loan.note.clone()).unwrap_or(0)
                     >= positions.collateral.get(index).unwrap_or(0)
             }
-            _ => false,
+            None => false,
         };
         let bad_debt_fill =
             lot_is_all && has_collateral && kept < loan.collateral_amount && debt > buyer_cap;
@@ -546,7 +575,22 @@ impl CoveredEscrow {
             } else {
                 buyer_cap
             };
-            let cover_bid = fill_from_cover(&e, &loan, &me, available);
+            let estimated_bid = auction_bid(&e, &loan, &pool, &auction.unwrap());
+            let estimated_shortfall = if estimated_bid > usable {
+                estimated_bid - usable
+            } else {
+                0
+            };
+            let topup = if estimated_shortfall > max_topup {
+                max_topup
+            } else {
+                estimated_shortfall
+            };
+            if topup > 0 {
+                cash.transfer(&caller, &me, &topup);
+            }
+            let offer = cash.balance(&me);
+            let cover_bid = fill_from_cover(&e, &loan, &me, offer);
             let shortfall = if cover_bid > usable {
                 cover_bid - usable
             } else {
@@ -555,8 +599,10 @@ impl CoveredEscrow {
             if shortfall > max_topup {
                 panic_with_error!(&e, EscrowError::TopupTooLow);
             }
-            if shortfall > 0 {
-                cash.transfer(&caller, &me, &shortfall);
+            if topup > shortfall {
+                cash.transfer(&me, &caller, &(topup - shortfall));
+            } else if shortfall > topup {
+                cash.transfer(&caller, &me, &(shortfall - topup));
             }
             let withdrawn = note.balance(&me) - note_before;
             if withdrawn > 0 {

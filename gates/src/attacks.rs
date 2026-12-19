@@ -3439,3 +3439,99 @@ fn auction_lot_matches_escrow_b_token_collateral() {
         positions.collateral.get(index)
     );
 }
+
+/// A loan that borrowed its whole reserve accrues interest above the
+/// escrow's cash. After a 1% fill at delta 200 the whole remaining auction
+/// lot is still the escrow's collateral, its bid (850.5785685 USDC) exceeds
+/// the 850 USDC cash in the escrow, and the buyer's fair share is 841.5 USDC.
+/// Settling must pull the caller's 9.0785685 USDC top-up before funding the
+/// fill, not after.
+#[test]
+fn bad_debt_settle_pulls_topup_before_filling_a_bid_above_cash() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let reserve = 850 * SCALAR_7;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &reserve);
+    let escrow_id = cf.open_loan(&borrower, &buyer, reserve, maturity(&f.env));
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+    escrow.open(&COLLATERAL, &reserve);
+
+    f.pool.submit(
+        &cf.whale,
+        &cf.whale,
+        &cf.whale,
+        &vec![&f.env, f.request(1, &f.usdc.id, 99_000 * SCALAR_7)],
+    );
+    f.jump_blocks(300_000);
+    f.set_note_price(0_9000000);
+    assert!(cf.usdc_debt(&escrow_id) > reserve);
+    let auction = f.start_note_liquidation(&escrow_id);
+    let current = f.env.ledger().sequence();
+    f.jump_blocks(auction.block + 200 - current);
+    f.set_note_price(0_9000000);
+
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * reserve));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, reserve),
+        ],
+    );
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            &f.env,
+            f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 1),
+        ],
+    );
+
+    let index = f.pool.get_reserve(&f.note.id).config.index;
+    let positions = f.pool.get_positions(&escrow_id);
+    let kept = positions.collateral.get(index).unwrap_or(0);
+    let auction = f.pool.get_auction(&0, &escrow_id);
+    assert_eq!(auction.lot.get(f.note.id.clone()), Some(kept));
+    let bid = cf.usdc_debt(&escrow_id);
+    assert_eq!(bid, 8_505_785_685);
+    assert!(bid > reserve);
+    let buyer_cap = reserve * kept / COLLATERAL;
+    assert_eq!(buyer_cap, 8_415_000_000);
+    let shortfall = bid - buyer_cap;
+    assert_eq!(shortfall, 90_785_685);
+
+    let max_topup = 100_000_000i128;
+    let stranger = Address::generate(&f.env);
+    f.usdc.admin.mint(&stranger, &max_topup);
+    let too_low = shortfall - 1;
+    let rejected = escrow.try_settle(&stranger, &too_low).err().unwrap().unwrap();
+    assert_eq!(
+        rejected,
+        Error::from_contract_error(EscrowError::TopupTooLow as u32)
+    );
+    assert_eq!(escrow.loan().status, Status::Open);
+    assert!(f.pool.try_get_auction(&0, &escrow_id).is_ok());
+    assert_eq!(f.usdc.token.balance(&stranger), max_topup);
+    assert_eq!(f.usdc.token.balance(&escrow_id), reserve);
+
+    escrow.settle(&stranger, &max_topup);
+    assert_eq!(escrow.loan().status, Status::Settled);
+    assert_eq!(f.usdc.token.balance(&stranger), max_topup - shortfall);
+    let positions = f.pool.get_positions(&escrow_id);
+    assert!(positions.liabilities.is_empty());
+    assert!(positions.collateral.is_empty());
+    assert!(f.pool.try_get_auction(&0, &escrow_id).is_err());
+
+    sign_claim(&f.env, &escrow_id, &buyer);
+    escrow.claim();
+    f.env.mock_all_auths();
+    assert_eq!(f.usdc.token.balance(&buyer), reserve - buyer_cap);
+    assert_eq!(f.usdc.token.balance(&escrow_id), 0);
+    assert_eq!(f.gated.token.balance(&buyer), kept);
+}
