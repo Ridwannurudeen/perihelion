@@ -5,7 +5,7 @@ REF ?=
 
 export CARGO_TARGET_DIR
 
-.PHONY: all fmt test build verify demo health clean-clone
+.PHONY: all fmt test build verify demo demo-complete health clean-clone
 
 all: fmt test build verify
 
@@ -32,6 +32,9 @@ verify:
 
 demo:
 	bash scripts/demo.sh
+
+demo-complete:
+	bash scripts/demo-complete.sh
 
 health:
 	bash scripts/testnet/health.sh

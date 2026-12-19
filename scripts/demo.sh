@@ -4,10 +4,17 @@
 #
 # Usage: scripts/demo.sh   (or `make demo`)
 #
+# Runs the story up to and including the outsider's `cover.request_redeem`
+# (the NOTE is burned and the request's ready ledger is recorded in
+# deployments/testnet.json). Redemption completes after 17,280 ledgers with
+# `make demo-complete` (scripts/demo-complete.sh).
+#
 # The demo only runs after Blend's 7-day timelock unlocks the queued NOTE
 # reserve; before then it stops with the exact unlock time and changes nothing.
 # Re-running is safe: setup stages are idempotent and each run uses fresh demo
-# accounts whose USDC is swept back to tidelock-holder at the end.
+# accounts whose USDC is swept back to tidelock-holder at the end. Story tx
+# hashes are appended to scripts/testnet/demo.txs and saved in
+# deployments/testnet.json.
 set -euo pipefail
 
 SCRIPTS=$(cd "$(dirname "$0")" && pwd)
@@ -23,6 +30,10 @@ export STELLAR="$S"
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
+DEMO_TXS="$TESTNET/demo.txs"
+DEMO_TX_RECORDS="$WORK/demo_txs.tsv"
+: >>"$DEMO_TXS"
+: >"$DEMO_TX_RECORDS"
 
 say_tx() {
   printf '%s\n  tx %s\n' "$1" "$LAST_TX"
@@ -62,8 +73,8 @@ EOF
 fi
 
 # ---------------------------------------------------------------------------
-# Setup (idempotent): apply the NOTE reserve, oracle, cover, NOTE, governor
-# and cover authorization.
+# Setup (idempotent): apply the NOTE reserve, oracle, NOTE, governor, cover
+# and cover authorization. NOTE is deployed before the cover.
 # ---------------------------------------------------------------------------
 setup_stage() {
   local explanation=$1 fn=$2 before after label hash
@@ -104,7 +115,7 @@ tx_finish() {
     read -r h status < <(printf '%s' "$out" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
-print(d.get("tx_hash", ""), d.get("status", "SUCCESS"))')
+print(d.get("tx_hash", ""), d.get("status", "SUCCESS"))' | tr -d '\r')
     if [ "$status" != "SUCCESS" ]; then
       { echo "## $label FAILED on chain ($status)"; cat "$err"; } >&2
       return 1
@@ -120,6 +131,8 @@ print(d.get("tx_hash", ""), d.get("status", "SUCCESS"))')
   fi
   LAST_TX=$h
   LAST_OUT=$out
+  printf '%s %s\n' "$label" "$h" >>"$DEMO_TXS"
+  printf '%s\t%s\n' "$label" "$h" >>"$DEMO_TX_RECORDS"
   { echo "## $label $h"; cat "$err"; echo "$out"; } >>"$WORK/demo.log"
   echo "$out"
 }
@@ -203,6 +216,29 @@ idx = str(res["config"]["index"])
 print(int(pos.get("collateral", {}).get(idx, "0")))' "$pos" "$reserve"
 }
 
+note_backing() {
+  local pos reserve
+  pos=$(view "$POOL" get_positions --address "$1")
+  reserve=$(view "$POOL" get_reserve --asset "$NOTE_ADDR")
+  python3 -c '
+import json, sys
+pos = json.loads(sys.argv[1])
+res = json.loads(sys.argv[2])
+idx = str(res["config"]["index"])
+collateral = int(pos.get("collateral", {}).get(idx, "0"))
+b_rate = int(res["data"]["b_rate"])
+print((collateral * b_rate + 10**12 - 1) // 10**12 if collateral else 0)' "$pos" "$reserve"
+}
+
+escrow_positions_empty() {
+  local pos
+  pos=$(view "$POOL" get_positions --address "$1")
+  python3 -c '
+import json, sys
+pos = json.loads(sys.argv[1])
+sys.exit(0 if not pos.get("liabilities") and not pos.get("collateral") else 1)' "$pos"
+}
+
 parse_address_result() {
   python3 -c '
 import json, sys
@@ -262,10 +298,10 @@ COLLATERAL=$((20 * ONE))
 LOAN=$((17 * ONE))
 RESERVE=$((20 * ONE))
 BUFFER=$ONE
-OUTSIDER_FUNDS=$((20 * ONE))
-OUTSIDER_COLLATERAL=$((10 * ONE))
-FILL_PERCENT=50
-FILL_DELAY_BLOCKS=5
+OUTSIDER_FUNDS=$((40 * ONE))
+OUTSIDER_COLLATERAL=$((20 * ONE))
+FILL_PERCENT=99
+FILL_DELAY_BLOCKS=205
 
 GATED_ISSUER=$(addr tidelock-gissuer)
 TGATE="TGATE:$GATED_ISSUER"
@@ -359,7 +395,8 @@ reject_sim "Error(Contract, #4)" \
   "$S" contract invoke "${NET[@]}" --send=no --source "$BUYER_KEY" --id "$ESCROW1" -- claim
 
 # ---------------------------------------------------------------------------
-# Loan 2: price drop, auction, outsider fill, settle, claim, redeem.
+# Loan 2: price drop, decayed auction, outsider fill, bad-debt settle, claim,
+# redemption request.
 # ---------------------------------------------------------------------------
 send_open_loan loan2_open "$BUYER_KEY" "$BORROWER_KEY" "$BUYER" "$BORROWER"
 ESCROW2=$(parse_address_result "$LAST_OUT")
@@ -385,30 +422,92 @@ row_tx "Loan 2: started a 100% liquidation auction for escrow $ESCROW2" loan2_ne
 AUCTION_TX=$LAST_TX
 read -r AUCTION_LEDGER _ <<<"$(tx_ledger_time "$AUCTION_TX")"
 
-row_tx "Loan 2: outsider $OUTSIDER supplied $OUTSIDER_COLLATERAL USDC as Blend collateral so the first-block auction fill is healthy" \
+row_tx "Loan 2: outsider $OUTSIDER supplied $OUTSIDER_COLLATERAL USDC as Blend collateral so the decayed auction fill position is healthy" \
   outsider_supply_collateral "$S" contract invoke "${NET[@]}" --source "$OUTSIDER_KEY" --id "$POOL" -- \
   submit --from "$OUTSIDER" --spender "$OUTSIDER" --to "$OUTSIDER" \
   --requests "[{\"request_type\":2,\"address\":\"$USDC\",\"amount\":\"$OUTSIDER_COLLATERAL\"}]"
 
 TARGET_LEDGER=$((AUCTION_LEDGER + 1 + FILL_DELAY_BLOCKS))
-echo "Waiting for Blend's auction price curve (fills are healthy from block offset $FILL_DELAY_BLOCKS)..."
+echo "Waiting for Blend's auction bid to decay past block 200 (target ledger $TARGET_LEDGER, about $((FILL_DELAY_BLOCKS * 5 / 60)) minutes at 5s per ledger) so a partial fill leaves bad debt..."
 while :; do
   now_ledger=$(latest_ledger_seq)
   [ "$now_ledger" -ge "$TARGET_LEDGER" ] && break
   sleep 4
 done
 
-row_tx "Loan 2: outsider filled ${FILL_PERCENT}% of the liquidation auction, taking seized NOTE collateral and the matching USDC debt" \
+row_tx "Loan 2: outsider filled ${FILL_PERCENT}% of the decayed liquidation auction, taking seized NOTE collateral and its matching USDC debt" \
   loan2_fill "$S" contract invoke "${NET[@]}" --source "$OUTSIDER_KEY" --id "$POOL" -- \
   submit --from "$OUTSIDER" --spender "$OUTSIDER" --to "$OUTSIDER" \
   --requests "[{\"request_type\":6,\"address\":\"$ESCROW2\",\"amount\":\"$FILL_PERCENT\"}]"
 
-row_tx "Loan 2: borrower settled the escrow; the remaining debt was repaid from the reserve, the escrow's NOTE was burned, and the orphaned NOTE backing moved into the cover's shared pool" \
+ESCROW_DEBT=$(usdc_debt "$ESCROW2")
+ESCROW_KEPT=$(note_backing "$ESCROW2")
+if [[ ! $ESCROW_KEPT =~ ^[0-9]+$ ]] || [ "$ESCROW_KEPT" -le 0 ] || [ "$ESCROW_KEPT" -ge "$COLLATERAL" ]; then
+  echo "decayed fill should leave some but not all NOTE collateral (kept '$ESCROW_KEPT' of $COLLATERAL)" >&2
+  exit 1
+fi
+BUYER_CAP=$(python3 -c '
+import sys
+reserve, kept, collateral = map(int, sys.argv[1:4])
+cap = reserve * kept // collateral
+print(min(reserve, cap))' "$RESERVE" "$ESCROW_KEPT" "$COLLATERAL")
+if [[ ! $ESCROW_DEBT =~ ^[0-9]+$ ]] || [ "$ESCROW_DEBT" -le "$BUYER_CAP" ]; then
+  echo "decayed fill left escrow debt '$ESCROW_DEBT' at or below the buyer fair-share cap '$BUYER_CAP'; settle would not take the bad-debt path" >&2
+  exit 1
+fi
+BACKSTOP_DEBT_BEFORE=$(usdc_debt "$BACKSTOP")
+echo "Decayed fill: escrow holds $ESCROW_KEPT GATED of NOTE collateral; debt $ESCROW_DEBT USDC exceeds buyer fair-share cap $BUYER_CAP USDC (reserve $RESERVE * kept $ESCROW_KEPT / collateral $COLLATERAL)"
+
+row_tx "Loan 2: borrower settled the escrow on the decayed-bid bad-debt path; the cover filled the remaining auction from its own Blend position (fill_auction), the buyer's reserve was capped at its $BUYER_CAP fair share, Blend moved the residual debt to the backstop, and the escrow's NOTE was burned" \
   loan2_settle "$S" contract invoke "${NET[@]}" --source "$BORROWER_KEY" --id "$ESCROW2" -- \
   settle --caller "$BORROWER" --max_topup 0
 
-row_tx "Loan 2: buyer claimed the GATED left after backing the orphaned NOTE, plus the unused USDC reserve" \
+if ! escrow_positions_empty "$ESCROW2"; then
+  echo "settle left escrow $ESCROW2 with a Blend position; the bad-debt fill should have cleared it" >&2
+  exit 1
+fi
+ESCROW_DEBT_AFTER=$(usdc_debt "$ESCROW2")
+if [ "$ESCROW_DEBT_AFTER" != "0" ]; then
+  echo "settle left escrow $ESCROW2 with $ESCROW_DEBT_AFTER USDC debt, expected 0" >&2
+  exit 1
+fi
+BACKSTOP_DEBT_AFTER=$(usdc_debt "$BACKSTOP")
+if [[ ! $BACKSTOP_DEBT_AFTER =~ ^[0-9]+$ ]] || [ "$BACKSTOP_DEBT_AFTER" -le "$BACKSTOP_DEBT_BEFORE" ]; then
+  echo "settle did not raise backstop debt (before=$BACKSTOP_DEBT_BEFORE after='$BACKSTOP_DEBT_AFTER')" >&2
+  exit 1
+fi
+BACKSTOP_ABSORBED=$((BACKSTOP_DEBT_AFTER - BACKSTOP_DEBT_BEFORE))
+ESCROW_GATED_LEFT=$(num "$GATED" balance --id "$ESCROW2" | tr -d '"')
+if [[ ! $ESCROW_GATED_LEFT =~ ^[0-9]+$ ]] || [ "$ESCROW_GATED_LEFT" -le 0 ]; then
+  echo "escrow $ESCROW2 holds no GATED for the buyer after settle (got '$ESCROW_GATED_LEFT')" >&2
+  exit 1
+fi
+echo "Decayed settle: escrow Blend position empty; backstop debt rose from $BACKSTOP_DEBT_BEFORE to $BACKSTOP_DEBT_AFTER (+$BACKSTOP_ABSORBED USDC); escrow holds $ESCROW_GATED_LEFT GATED for the buyer claim"
+
+CLAIM_USDC=$(num "$USDC" balance --id "$ESCROW2" | tr -d '"')
+CLAIM_GATED=$ESCROW_GATED_LEFT
+BUYER_USDC_BEFORE=$(num "$USDC" balance --id "$BUYER" | tr -d '"')
+BUYER_GATED_BEFORE=$(num "$GATED" balance --id "$BUYER" | tr -d '"')
+row_tx "Loan 2: buyer claimed the $CLAIM_GATED GATED left after backing the orphaned NOTE and the $CLAIM_USDC USDC reserve returned after paying only the decayed auction bid within its fair share" \
   loan2_claim "$S" contract invoke "${NET[@]}" --source "$BUYER_KEY" --id "$ESCROW2" -- claim
+BUYER_USDC_AFTER=$(num "$USDC" balance --id "$BUYER" | tr -d '"')
+BUYER_GATED_AFTER=$(num "$GATED" balance --id "$BUYER" | tr -d '"')
+CLAIMED_USDC=$((BUYER_USDC_AFTER - BUYER_USDC_BEFORE))
+CLAIMED_GATED=$((BUYER_GATED_AFTER - BUYER_GATED_BEFORE))
+if [ "$CLAIMED_USDC" != "$CLAIM_USDC" ] || [ "$CLAIMED_GATED" != "$CLAIM_GATED" ]; then
+  echo "claim delivered $CLAIMED_GATED GATED and $CLAIMED_USDC USDC, expected $CLAIM_GATED GATED and $CLAIM_USDC USDC" >&2
+  exit 1
+fi
+BUYER_COST=$((RESERVE - CLAIMED_USDC))
+if [ "$BUYER_COST" -le 0 ] || [ "$BUYER_COST" -gt "$BUYER_CAP" ]; then
+  echo "buyer cost $BUYER_COST USDC is outside (0, cap $BUYER_CAP]" >&2
+  exit 1
+fi
+if [ "$BUYER_COST" -ge "$ESCROW_DEBT" ]; then
+  echo "buyer cost $BUYER_COST did not leave residual debt for the backstop (escrow debt $ESCROW_DEBT)" >&2
+  exit 1
+fi
+echo "Decayed claim: buyer paid $BUYER_COST USDC of the $RESERVE reserve (within fair-share cap $BUYER_CAP) for $CLAIMED_GATED GATED and got $CLAIMED_USDC USDC back; backstop absorbed $BACKSTOP_ABSORBED USDC"
 
 row_tx "Loan 2: issuer authorized the outsider on GATED so the cover can register them as a redeemer" \
   outsider_authorize_gated "$S" tx new set-trustline-flags "${NET[@]}" --source tidelock-gissuer \
@@ -435,9 +534,131 @@ if [[ ! $OUTSIDER_NOTE =~ ^[0-9]+$ ]] || [ "$OUTSIDER_NOTE" -le 0 ]; then
   echo "outsider withdrew no NOTE (got '$OUTSIDER_NOTE')" >&2
   exit 1
 fi
-row_tx "Loan 2: outsider redeemed $OUTSIDER_NOTE orphaned NOTE from the cover's shared redemption pool for $OUTSIDER_NOTE GATED" \
-  outsider_redeem "$S" contract invoke "${NET[@]}" --source "$OUTSIDER_KEY" --id "$COVER" -- \
-  redeem --holder "$OUTSIDER" --amount "$OUTSIDER_NOTE"
+POOLED_NOTES=$(num "$COVER" pooled_notes | tr -d '"')
+POOLED_GATED=$(num "$COVER" pooled_gated | tr -d '"')
+if [[ ! $POOLED_NOTES =~ ^[0-9]+$ ]] || [ "$POOLED_NOTES" -le 0 ] ||
+   [[ ! $POOLED_GATED =~ ^[0-9]+$ ]] || [ "$POOLED_GATED" -le 0 ]; then
+  echo "cover shared pool is empty or unreadable (pooled_notes='$POOLED_NOTES', pooled_gated='$POOLED_GATED')" >&2
+  exit 1
+fi
+if [ "$POOLED_NOTES" -lt "$OUTSIDER_NOTE" ]; then
+  echo "cover pooled_notes $POOLED_NOTES is less than the outsider's $OUTSIDER_NOTE NOTE" >&2
+  exit 1
+fi
+EXPECTED_PAYOUT=$(python3 -c '
+import sys
+amount, gated, notes = map(int, sys.argv[1:4])
+print(amount * gated // notes)' "$OUTSIDER_NOTE" "$POOLED_GATED" "$POOLED_NOTES")
+if [[ ! $EXPECTED_PAYOUT =~ ^[0-9]+$ ]] || [ "$EXPECTED_PAYOUT" -le 0 ]; then
+  echo "expected redemption payout is not positive (got '$EXPECTED_PAYOUT')" >&2
+  exit 1
+fi
+MIN_PAYOUT=$EXPECTED_PAYOUT
+
+row_tx "Loan 2: outsider requested redemption of $OUTSIDER_NOTE NOTE; the cover burned the NOTE now and will pay $EXPECTED_PAYOUT GATED (min payout $MIN_PAYOUT) only after 17,280 ledgers" \
+  outsider_request_redeem "$S" contract invoke "${NET[@]}" --source "$OUTSIDER_KEY" --id "$COVER" -- \
+  request_redeem --holder "$OUTSIDER" --amount "$OUTSIDER_NOTE" --min_payout "$MIN_PAYOUT"
+REQUEST_TX=$LAST_TX
+read -r REQUEST_LEDGER REQUEST_AT <<<"$(tx_ledger_time "$REQUEST_TX" | tr -d '\r')"
+READY_LEDGER=$((REQUEST_LEDGER + 17280))
+OUTSIDER_NOTE_AFTER=$(num "$NOTE_ADDR" balance --id "$OUTSIDER" | tr -d '"')
+if [ "$OUTSIDER_NOTE_AFTER" != "0" ]; then
+  echo "outsider NOTE balance after request_redeem is '$OUTSIDER_NOTE_AFTER', expected 0 (NOTE should be burned)" >&2
+  exit 1
+fi
+echo "Redemption request: tx $REQUEST_TX at ledger $REQUEST_LEDGER; NOTE burned, ready ledger $READY_LEDGER (17,280 ledgers later)"
+reject_sim "Error(Contract, #12)" \
+  "Before the delay: stranger $STRANGER tried to complete the request at latest ledger before $READY_LEDGER; rejected in simulation with RedeemTooEarly (#12)" \
+  "$S" contract invoke "${NET[@]}" --send=no --source "$STRANGER_KEY" --id "$COVER" -- \
+  complete_redeem --holder "$OUTSIDER"
+
+python3 - "$ROOT/deployments/testnet.json" "$DEMO_TX_RECORDS" \
+  "$RUN" "$BUYER_KEY" "$BUYER" "$BORROWER_KEY" "$BORROWER" \
+  "$OUTSIDER_KEY" "$OUTSIDER" "$STRANGER_KEY" "$STRANGER" \
+  "$ESCROW1" "$ESCROW2" "$OUTSIDER_NOTE" "$MIN_PAYOUT" "$EXPECTED_PAYOUT" \
+  "$POOLED_NOTES" "$POOLED_GATED" "$REQUEST_LEDGER" "$READY_LEDGER" \
+  "$REQUEST_TX" "$REQUEST_AT" <<'PY'
+import datetime
+import json
+import os
+import sys
+
+(
+    path,
+    txs_path,
+    run,
+    buyer_key,
+    buyer,
+    borrower_key,
+    borrower,
+    outsider_key,
+    outsider,
+    stranger_key,
+    stranger,
+    loan1,
+    loan2,
+    amount,
+    min_payout,
+    expected_payout,
+    pooled_notes,
+    pooled_gated,
+    request_ledger,
+    ready_ledger,
+    request_tx,
+    request_at,
+) = sys.argv[1:23]
+
+data = {}
+if os.path.exists(path):
+    with open(path) as f:
+        data = json.load(f)
+
+txs = []
+if os.path.exists(txs_path):
+    with open(txs_path) as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if line:
+                label, tx_hash = line.split("\t", 1)
+                txs.append({"label": label, "hash": tx_hash})
+
+data["lastRun"] = run
+data["lastDemo"] = {
+    "run": run,
+    "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    ),
+    "accounts": {
+        "buyer": {"key": buyer_key, "address": buyer},
+        "borrower": {"key": borrower_key, "address": borrower},
+        "outsider": {"key": outsider_key, "address": outsider},
+        "stranger": {"key": stranger_key, "address": stranger},
+    },
+    "escrows": {"loan1": loan1, "loan2": loan2},
+    "txs": txs,
+    "redeemRequest": {
+        "holder": outsider,
+        "holderKey": outsider_key,
+        "amount": amount,
+        "minPayout": min_payout,
+        "expectedPayout": expected_payout,
+        "pooledNotesAtRequest": pooled_notes,
+        "pooledGatedAtRequest": pooled_gated,
+        "requestLedger": int(request_ledger),
+        "readyLedger": int(ready_ledger),
+        "delayLedgers": 17280,
+        "requestTx": request_tx,
+        "requestedAt": request_at,
+    },
+    "redeemCompletion": None,
+}
+
+os.makedirs(os.path.dirname(path), exist_ok=True)
+with open(path, "w") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+PY
+echo "Saved redemption request data and story tx hashes to deployments/testnet.json (ready ledger $READY_LEDGER)."
 
 # Restore the 1.00 USD NOTE price and sweep demo USDC back to the liquidity account.
 row_tx "Cleanup: restored the NOTE oracle price to 1.00 USD for the next run" oracle_restore \
@@ -513,16 +734,18 @@ say_tx "Title mode: TitleDesk.deliver returned Delivered: the $TITLE_SHARES TPRO
 # ---------------------------------------------------------------------------
 # Write the deployment file for the web app (keeps earlier run references).
 # ---------------------------------------------------------------------------
-python3 - "$ROOT/deployments/testnet.json" \
+python3 - "$ROOT/deployments/testnet.json" "$DEMO_TX_RECORDS" \
   "$POOL" "$ORACLE" "$GATED" "$USDC" "$NOTE_ADDR" "$COVER" "$GOVERNOR" \
   "$DESK" "$PROBE" "$CASH" "$RUN" "$ESCROW1" "$ESCROW2" "$TITLE_ESCROW" \
   "$GATED_ISSUER" "$(addr tidelock-desk)" <<'PY'
+import datetime
 import json
 import os
 import sys
 
 (
     path,
+    txs_path,
     pool,
     oracle,
     gated,
@@ -539,7 +762,7 @@ import sys
     title_escrow,
     issuer,
     title_admin,
-) = sys.argv[1:18]
+) = sys.argv[1:19]
 
 data = {}
 if os.path.exists(path):
@@ -583,11 +806,31 @@ if not any(isinstance(x, dict) and x.get("escrow") == title_escrow for x in titl
     title_escrows.append({"escrow": title_escrow, "label": f"demo {run} TitleDesk happy path"})
 data["titleEscrows"] = title_escrows[-20:]
 
+txs = []
+if os.path.exists(txs_path):
+    with open(txs_path) as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if line:
+                label, tx_hash = line.split("\t", 1)
+                txs.append({"label": label, "hash": tx_hash})
+
+last_demo = data.get("lastDemo")
+if not isinstance(last_demo, dict) or last_demo.get("run") != run:
+    raise SystemExit("lastDemo from this run was not saved before the title stage")
+last_demo["updatedAt"] = datetime.datetime.now(
+    datetime.timezone.utc
+).strftime("%Y-%m-%dT%H:%M:%SZ")
+last_demo["escrows"] = {"loan1": loan1, "loan2": loan2}
+last_demo["titleEscrow"] = title_escrow
+last_demo["txs"] = txs
+data["lastDemo"] = last_demo
+
 os.makedirs(os.path.dirname(path), exist_ok=True)
 with open(path, "w") as f:
     json.dump(data, f, indent=2)
     f.write("\n")
 PY
-echo "Updated deployments/testnet.json with this run's loan and title escrows."
+echo "Updated deployments/testnet.json with this run's loans, title escrow and story tx hashes."
 
-echo "Demo complete: covered loan repaid, liquidated loan settled with orphaned-NOTE redemption, and TitleDesk delivered."
+echo "Demo complete: covered loan repaid, liquidated loan settled, outsider redemption requested (completes after 17,280 ledgers with make demo-complete), and TitleDesk delivered."
