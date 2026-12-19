@@ -1,0 +1,192 @@
+import type { Keypair } from "@stellar/stellar-sdk";
+import { createIsEscrowReader, readKeeperState } from "./chain.js";
+import type { ResolvedConfig } from "./config.js";
+import { discoverLoans, type DiscoveryResult } from "./discovery.js";
+import {
+  decide,
+  DEFAULT_RULES,
+  isAuctionStale,
+  orphansFrom,
+  shortfallFrom,
+  type Decision,
+  type KeeperClock,
+  type KeeperState,
+  type LoanState,
+  type RuleSet,
+} from "./domain.js";
+import { executeAction, type ActionOutcome, type ExecutorContext } from "./executor.js";
+import { errorMessage, type Logger } from "./logger.js";
+
+export interface KeeperRuntime {
+  config: ResolvedConfig;
+  keypair: Keypair;
+  address: string;
+  logger: Logger;
+  rules?: RuleSet;
+  timeoutInSeconds?: number;
+}
+
+export interface CycleReport {
+  startedAt: string;
+  clock: KeeperClock;
+  discovery: DiscoveryResult;
+  state: KeeperState;
+  decision: Decision;
+  outcomes: ActionOutcome[];
+  txHashes: string[];
+  errors: string[];
+}
+
+function logLoanState(loan: LoanState, clock: KeeperClock, logger: Logger): void {
+  const orphans = orphansFrom(loan.outstanding, loan.noteCollateral);
+  const shortfall = shortfallFrom(loan.debt, loan.cashBalance);
+  const auction = loan.auction
+    ? `block=${loan.auction.block} stale=${isAuctionStale(loan.auction, clock.ledgerSequence)}`
+    : "none";
+  logger.info(
+    [
+      `loan ${loan.escrow}`,
+      `status=${loan.status}`,
+      `maturity=${loan.maturity}`,
+      `debt=${loan.debt}`,
+      `cash=${loan.cashBalance}`,
+      `shortfall=${shortfall}`,
+      `outstanding=${loan.outstanding}`,
+      `ownNote=${loan.noteCollateral}`,
+      `orphans=${orphans}`,
+      `auction=${auction}`,
+    ].join(" "),
+  );
+}
+
+export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
+  const { config, keypair, address, logger } = runtime;
+  const startedAt = new Date().toISOString();
+
+  const isEscrow = createIsEscrowReader(
+    config.rpcUrl,
+    config.networkPassphrase,
+    config.cover,
+  );
+  const discovery = await discoverLoans({
+    cover: config.cover,
+    networkPassphrase: config.networkPassphrase,
+    listedLoans: config.listedLoans,
+    isEscrow,
+  });
+  logger.info(
+    `discovery loans=${discovery.escrows.length} counter=${discovery.counterEscrows.length} listed=${discovery.listedEscrows.length} ignored=${discovery.ignoredListed.length} probes=${discovery.probes} escrows=${discovery.escrows.join(",") || "none"}`,
+  );
+  for (const ignored of discovery.ignoredListed) {
+    logger.warn(`discovery ignored listed loan ${ignored}: cover.is_escrow returned false`);
+  }
+
+  const readOptions = {
+    rpcUrl: config.rpcUrl,
+    networkPassphrase: config.networkPassphrase,
+    cover: config.cover,
+    pool: config.pool,
+    keeperAddress: address,
+    maxTopup: config.maxTopup,
+  };
+  const state = await readKeeperState(readOptions, discovery.escrows);
+  logger.info(
+    `cycle start ledger=${state.clock.ledgerSequence} time=${state.clock.ledgerTimestamp} loans=${state.loans.length}`,
+  );
+  const decision = decide(state, { maxTopup: config.maxTopup }, runtime.rules ?? DEFAULT_RULES);
+
+  const notesByEscrow = new Map(decision.loans.map((entry) => [entry.escrow, entry.notes]));
+  for (const loan of state.loans) {
+    logLoanState(loan, state.clock, logger);
+    const actionsForLoan = decision.loans.find((entry) => entry.escrow === loan.escrow);
+    const actionSummary = (actionsForLoan?.actions ?? [])
+      .map((action) => `${action.kind}(${action.reason})`)
+      .join("; ");
+    const notes = notesByEscrow.get(loan.escrow) ?? [];
+    logger.info(
+      `decision loan=${loan.escrow} action=${actionSummary || "none"}${notes.length > 0 ? ` notes="${notes.join("; ")}"` : ""}`,
+    );
+  }
+  const executorContext: ExecutorContext = {
+    rpcUrl: config.rpcUrl,
+    networkPassphrase: config.networkPassphrase,
+    keeper: { keypair, address },
+    timeoutInSeconds: runtime.timeoutInSeconds ?? 60,
+  };
+
+  const outcomes: ActionOutcome[] = [];
+  const errors: string[] = [];
+  for (const action of decision.actions) {
+    logger.info(
+      `action=${action.kind} escrow=${action.escrow} reason="${action.reason}"`,
+    );
+    let outcome: ActionOutcome;
+    try {
+      outcome = await executeAction(action, executorContext, logger);
+    } catch (error) {
+      const detail = errorMessage(error);
+      logger.error(`result action=${action.kind} escrow=${action.escrow} status=failed error="${detail}"`);
+      outcome = { status: "send_failed", action, hash: null, error: detail };
+    }
+    outcomes.push(outcome);
+    if (outcome.status === "send_failed") {
+      errors.push(`${action.kind} ${action.escrow}: ${outcome.error}`);
+    }
+  }
+  const txHashes = outcomes.flatMap((outcome) =>
+    outcome.status === "sent" ? [outcome.hash] : [],
+  );
+  logger.info(
+    `cycle done ledger=${state.clock.ledgerSequence} sent=${outcomes.filter((outcome) => outcome.status === "sent").length} rejected=${outcomes.filter((outcome) => outcome.status === "simulation_rejected").length} failed=${outcomes.filter((outcome) => outcome.status === "send_failed").length} txs=${txHashes.join(",") || "none"}`,
+  );
+  return {
+    startedAt,
+    clock: state.clock,
+    discovery,
+    state,
+    decision,
+    outcomes,
+    txHashes,
+    errors,
+  };
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+export type CycleRunner = (runtime: KeeperRuntime) => Promise<CycleReport>;
+
+export async function runWatch(
+  runtime: KeeperRuntime,
+  signal?: AbortSignal,
+  sleepFn: (ms: number, signal?: AbortSignal) => Promise<void> = sleep,
+  cycleFn: CycleRunner = runCycle,
+): Promise<void> {
+  const { logger, config } = runtime;
+  while (!signal?.aborted) {
+    try {
+      await cycleFn(runtime);
+    } catch (error) {
+      logger.error(`cycle failed: ${errorMessage(error)}`);
+    }
+    if (signal?.aborted) break;
+    logger.info(`waiting intervalMs=${config.intervalMs}`);
+    await sleepFn(config.intervalMs, signal);
+  }
+  logger.info("watch stopped");
+}

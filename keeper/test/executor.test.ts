@@ -1,0 +1,131 @@
+import { describe, expect, it } from "vitest";
+import type { KeeperAction, SyncOrphansAction } from "../src/domain";
+import { simulateThenSend, type SimulatedCall } from "../src/executor";
+import type { Logger } from "../src/logger";
+
+const ACTION: SyncOrphansAction = {
+  kind: "sync_orphans",
+  escrow: "CESCROW",
+  orphans: 5n,
+  reason: "5 orphaned NOTE",
+};
+
+function loggerInto(lines: string[]): Logger {
+  return {
+    info: (message) => lines.push(`INFO ${message}`),
+    warn: (message) => lines.push(`WARN ${message}`),
+    error: (message) => lines.push(`ERROR ${message}`),
+  };
+}
+
+function call(overrides: Partial<SimulatedCall> = {}): SimulatedCall & {
+  sends: number;
+} {
+  const record: SimulatedCall & { sends: number } = {
+    sends: 0,
+    simulation: { transactionData: { resourceFee: 100 } },
+    signAndSend: async () => {
+      record.sends += 1;
+      return {
+        sendTransactionResponse: { hash: "a".repeat(64) },
+        getTransactionResponse: { status: "SUCCESS", ledger: 42 },
+      };
+    },
+    ...overrides,
+  };
+  return record;
+}
+
+describe("simulate before send", () => {
+  it("sends only after a successful simulation and reports the tx hash", async () => {
+    const lines: string[] = [];
+    const tx = call();
+    const outcome = await simulateThenSend(ACTION, loggerInto(lines), async () => tx);
+    expect(outcome).toEqual({
+      status: "sent",
+      action: ACTION,
+      hash: "a".repeat(64),
+      ledger: 42,
+      simulationOk: true,
+    });
+    expect(tx.sends).toBe(1);
+    expect(lines.join("\n")).toContain("simulation=ok sending=true");
+    expect(lines.join("\n")).toContain(`tx=${"a".repeat(64)}`);
+  });
+
+  it("never sends when simulation reports a contract or host error", async () => {
+    const lines: string[] = [];
+    const tx = call({
+      simulation: { error: "HostError: Error(Contract, #3)" },
+    });
+    const outcome = await simulateThenSend(ACTION, loggerInto(lines), async () => tx);
+    expect(outcome.status).toBe("simulation_rejected");
+    expect(tx.sends).toBe(0);
+    expect(lines.join("\n")).toContain("simulation=rejected");
+    expect(lines.join("\n")).toContain("HostError");
+  });
+
+  it("never sends when building or simulating throws", async () => {
+    const lines: string[] = [];
+    const outcome = await simulateThenSend(ACTION, loggerInto(lines), async () => {
+      throw new Error("Transaction simulation failed: HostError");
+    });
+    expect(outcome).toEqual({
+      status: "simulation_rejected",
+      action: ACTION,
+      error: "Transaction simulation failed: HostError",
+    });
+    expect(lines.join("\n")).toContain("simulation=rejected");
+    expect(lines.join("\n")).not.toContain("sending=true");
+  });
+
+  it("never sends without simulation data, transaction data, or a complete restore", async () => {
+    const cases: Array<[string, SimulatedCall["simulation"]]> = [
+      ["missing", undefined],
+      ["no transaction data", { error: undefined }],
+      ["restore", { transactionData: {}, restorePreamble: { transactionData: "x" } }],
+    ];
+    for (const [label, simulation] of cases) {
+      const lines: string[] = [];
+      const tx = call({ simulation });
+      const outcome = await simulateThenSend(ACTION, loggerInto(lines), async () => tx);
+      expect(outcome.status, label).toBe("simulation_rejected");
+      expect(tx.sends, label).toBe(0);
+      expect(lines.join("\n"), label).not.toContain("sending=true");
+    }
+  });
+
+  it("reports a transaction that finished unsuccessfully as send_failed", async () => {
+    const lines: string[] = [];
+    const action: KeeperAction = {
+      kind: "settle",
+      escrow: "CESCROW",
+      maxTopup: 0n,
+      reason: "matured",
+    };
+    const tx = call({
+      signAndSend: async () => ({
+        sendTransactionResponse: { hash: "b".repeat(64) },
+        getTransactionResponse: { status: "FAILED", ledger: 9 },
+      }),
+    });
+    const outcome = await simulateThenSend(action, loggerInto(lines), async () => tx);
+    expect(outcome).toMatchObject({
+      status: "send_failed",
+      hash: "b".repeat(64),
+    });
+    expect(lines.join("\n")).toContain("status=FAILED");
+  });
+
+  it("reports a throw from signAndSend as send_failed without hiding the error", async () => {
+    const lines: string[] = [];
+    const tx = call({
+      signAndSend: async () => {
+        throw new Error("send failed");
+      },
+    });
+    const outcome = await simulateThenSend(ACTION, loggerInto(lines), async () => tx);
+    expect(outcome).toMatchObject({ status: "send_failed", error: "send failed" });
+    expect(lines.join("\n")).toContain("send failed");
+  });
+});
