@@ -10,7 +10,7 @@ use note::{Note, NoteClient};
 use soroban_sdk::{
     testutils::{Address as _, BytesN as _, IssuerFlags, Ledger},
     token::{StellarAssetClient, TokenClient},
-    vec, Address, BytesN, Env, String, Symbol, Vec,
+    vec, Address, BytesN, Env, String, Symbol, TryFromVal, Vec,
 };
 
 use crate::blend::{backstop, comet, emitter, oracle, pool, pool_factory};
@@ -28,17 +28,19 @@ pub struct Asset<'a> {
     pub id: Address,
     pub admin: StellarAssetClient<'a>,
     pub token: TokenClient<'a>,
+    pub asset: soroban_sdk::xdr::Asset,
 }
 
 impl<'a> Asset<'a> {
     fn new(e: &Env, admin: &Address) -> Asset<'a> {
-        let id = e
-            .register_stellar_asset_contract_v2(admin.clone())
-            .address();
+        let sac = e.register_stellar_asset_contract_v2(admin.clone());
+        let id = sac.address();
+        let asset = sac.asset();
         Asset {
             admin: StellarAssetClient::new(e, &id),
             token: TokenClient::new(e, &id),
             id,
+            asset,
         }
     }
 }
@@ -126,6 +128,7 @@ impl<'a> Fixture<'a> {
             admin: StellarAssetClient::new(&e, &gated_sac.address()),
             token: TokenClient::new(&e, &gated_sac.address()),
             id: gated_sac.address(),
+            asset: gated_sac.asset(),
         };
 
         // BLND:USDC 80:20 Comet LP, the backstop token.
@@ -354,6 +357,86 @@ impl<'a> Fixture<'a> {
             amount,
         }
     }
+
+    /// Generate a classic account address with an account ledger entry.
+    pub fn account(&self, seed: [u8; 32]) -> Address {
+        use soroban_sdk::xdr;
+        use std::rc::Rc;
+        let account_id = xdr::AccountId(xdr::PublicKey::PublicKeyTypeEd25519(xdr::Uint256(seed)));
+        let address = Address::try_from_val(
+            &self.env,
+            &xdr::ScAddress::Account(account_id.clone()),
+        )
+        .unwrap();
+        let key = Rc::new(xdr::LedgerKey::Account(xdr::LedgerKeyAccount {
+            account_id: account_id.clone(),
+        }));
+        let entry = xdr::LedgerEntry {
+            data: xdr::LedgerEntryData::Account(xdr::AccountEntry {
+                account_id,
+                balance: 0,
+                flags: 0,
+                home_domain: Default::default(),
+                inflation_dest: None,
+                num_sub_entries: 0,
+                seq_num: xdr::SequenceNumber(0),
+                thresholds: xdr::Thresholds([1; 4]),
+                signers: xdr::VecM::default(),
+                ext: xdr::AccountEntryExt::V0,
+            }),
+            last_modified_ledger_seq: 0,
+            ext: xdr::LedgerEntryExt::V0,
+        };
+        self.env
+            .host()
+            .add_ledger_entry(&key, &Rc::new(entry), None)
+            .unwrap();
+        address
+    }
+
+    /// Set a classic account's trustline limit for `asset` directly in the
+    /// ledger, as the owner of the trustline would. Creates the trustline if
+    /// the account does not have one yet.
+    pub fn set_trustline_limit(&self, asset: &Asset, holder: &Address, limit: i64) {
+        use soroban_sdk::xdr;
+        use std::rc::Rc;
+        let account_id = match xdr::ScAddress::from(holder.clone()) {
+            xdr::ScAddress::Account(account_id) => account_id,
+            other => panic!("not an account address: {other:?}"),
+        };
+        let asset = match asset.asset.clone() {
+            xdr::Asset::Native => xdr::TrustLineAsset::Native,
+            xdr::Asset::CreditAlphanum4(asset) => xdr::TrustLineAsset::CreditAlphanum4(asset),
+            xdr::Asset::CreditAlphanum12(asset) => xdr::TrustLineAsset::CreditAlphanum12(asset),
+        };
+        let key = Rc::new(xdr::LedgerKey::Trustline(xdr::LedgerKeyTrustLine {
+            account_id: account_id.clone(),
+            asset: asset.clone(),
+        }));
+        let mut entry = match self.env.host().get_ledger_entry(&key).unwrap() {
+            Some((entry, _)) => entry.as_ref().clone(),
+            None => xdr::LedgerEntry {
+                data: xdr::LedgerEntryData::Trustline(xdr::TrustLineEntry {
+                    account_id,
+                    asset,
+                    balance: 0,
+                    limit,
+                    flags: xdr::TrustLineFlags::AuthorizedFlag as u32,
+                    ext: xdr::TrustLineEntryExt::V0,
+                }),
+                last_modified_ledger_seq: 0,
+                ext: xdr::LedgerEntryExt::V0,
+            },
+        };
+        match &mut entry.data {
+            xdr::LedgerEntryData::Trustline(trustline) => trustline.limit = limit,
+            _ => panic!("expected a trustline entry"),
+        }
+        self.env
+            .host()
+            .add_ledger_entry(&key, &Rc::new(entry), None)
+            .unwrap();
+    }
 }
 
 /// covered-escrow built by `stellar contract build --package covered-escrow`.
@@ -432,6 +515,7 @@ impl<'a> CoverFixture<'a> {
             admin: StellarAssetClient::new(&e, &gated_sac.address()),
             token: TokenClient::new(&e, &gated_sac.address()),
             id: gated_sac.address(),
+            asset: gated_sac.asset(),
         };
 
         let lp_id = e.register(comet::WASM, ());

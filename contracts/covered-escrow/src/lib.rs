@@ -5,7 +5,8 @@
 //! normally; `settle` repays from the reserve and exits in one call, deleting
 //! a live liquidation auction first if there is one. Delivery of the GATED to
 //! the buyer is a separate `claim`, so a buyer the issuer has revoked cannot
-//! block settlement.
+//! block settlement. Likewise `repay` keeps the reserve in the escrow and emits
+//! `cash_held` if the buyer's cash transfer fails, and `claim` retries it.
 //!
 //! If an outsider fills part of a liquidation auction, the NOTE seized by the
 //! outsider stays in the pool at the outsider's position. The outsider is not
@@ -103,6 +104,14 @@ enum Key {
 #[contractevent(topics = ["gated_held"], data_format = "single-value")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GatedHeld {
+    #[topic]
+    pub buyer: Address,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["cash_held"], data_format = "single-value")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CashHeld {
     #[topic]
     pub buyer: Address,
     pub amount: i128,
@@ -387,7 +396,16 @@ impl CoveredEscrow {
         if refund > 0 {
             cash.transfer(&me, &loan.borrower, &refund);
         }
-        cash.transfer(&me, &loan.buyer, &loan.reserve);
+        if cash
+            .try_transfer(&me, &loan.buyer, &loan.reserve)
+            .is_err()
+        {
+            CashHeld {
+                buyer: loan.buyer.clone(),
+                amount: loan.reserve,
+            }
+            .publish(&e);
+        }
         let excess = gated_excess(&e, &loan, &me);
         if excess > 0 {
             token::Client::new(&e, &loan.gated).transfer(&me, &loan.borrower, &excess);
@@ -505,8 +523,12 @@ impl CoveredEscrow {
                 .publish(&e);
             }
         }
-        if left > 0 {
-            cash.transfer(&me, &loan.buyer, &left);
+        if left > 0 && cash.try_transfer(&me, &loan.buyer, &left).is_err() {
+            CashHeld {
+                buyer: loan.buyer.clone(),
+                amount: left,
+            }
+            .publish(&e);
         }
     }
 

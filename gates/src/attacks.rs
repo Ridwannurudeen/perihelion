@@ -2855,3 +2855,77 @@ fn redeem_stranger_cannot_burn_holders_note() {
     assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
     assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
 }
+
+#[test]
+fn buyer_cannot_block_repay_by_refusing_reserve() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.account([7u8; 32]);
+    f.set_trustline_limit(&f.usdc, &buyer, i64::MAX);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let escrow_id = open_loan_id(
+        &cf,
+        &borrower,
+        &buyer,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity(&f.env),
+    );
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+    let debt = cf.usdc_debt(&escrow_id);
+    assert_eq!(debt, f.usdc.token.balance(&borrower));
+
+    // The buyer is a classic account that lowers its USDC trustline limit to
+    // zero, so the escrow can no longer send it the unused reserve.
+    f.set_trustline_limit(&f.usdc, &buyer, 0);
+    sign_repay(&f.env, &f.usdc.id, &escrow_id, &borrower, debt);
+    let repaid = escrow.try_repay(&debt);
+    let events = f.env.events().all().filter_by_contract(&escrow_id);
+    f.env.mock_all_auths();
+    assert!(repaid.is_ok(), "repay must settle without delivering the reserve");
+    assert_eq!(escrow.loan().status, Status::Settled);
+    assert_eq!(f.usdc.token.balance(&buyer), 0);
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
+    assert_eq!(
+        events,
+        vec![
+            &f.env,
+            (
+                escrow_id.clone(),
+                (Symbol::new(&f.env, "cash_held"), buyer.clone()).into_val(&f.env),
+                RESERVE.into_val(&f.env),
+            ),
+        ]
+    );
+
+    // Claim while the limit is still zero leaves the cash held and reports it.
+    f.env.mock_all_auths();
+    escrow.claim();
+    let claim_events = f.env.events().all().filter_by_contract(&escrow_id);
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
+    assert_eq!(
+        claim_events,
+        vec![
+            &f.env,
+            (
+                escrow_id.clone(),
+                (Symbol::new(&f.env, "cash_held"), buyer.clone()).into_val(&f.env),
+                RESERVE.into_val(&f.env),
+            ),
+        ]
+    );
+
+    // Once the buyer restores its trustline limit, claim delivers the held
+    // reserve. Repay already returned the GATED to the borrower.
+    f.set_trustline_limit(&f.usdc, &buyer, i64::MAX);
+    f.env.mock_all_auths();
+    escrow.claim();
+    f.env.mock_all_auths();
+    assert_eq!(f.usdc.token.balance(&buyer), RESERVE);
+    assert_eq!(f.gated.token.balance(&borrower), COLLATERAL);
+    assert_eq!(f.usdc.token.balance(&escrow_id), 0);
+    assert_eq!(f.gated.token.balance(&escrow_id), 0);
+}
+
