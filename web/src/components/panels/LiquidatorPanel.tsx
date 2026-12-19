@@ -67,6 +67,10 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
         role,
         action: "Fill liquidation auction",
         sources: ["pool", "sac"],
+        hint: (decoded) =>
+          decoded.errorName === "InvalidHf"
+            ? "Blend rejects a fill that leaves the outsider below health factor 1. A fresh auction's lot scales up over the first 200 ledgers while the bid stays at 100%; wait for the bid discount (about 235 ledgers after the auction starts) so the seized NOTE covers the debt."
+            : undefined,
         successSummary: `Filled ${value}% of the liquidation auction on escrow ${shortAddress(escrow, 6, 5)}. The seized NOTE position and its USDC debt now sit in the outsider's Blend account.`,
         successDetail: () =>
           snapshot && snapshot.blendDebt > 0n
@@ -84,14 +88,16 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
 
   const handleRepayBlend = async () => {
     if (!actionCtx || blendDebt <= 0n) return;
-    const amount = blendDebt;
+    // Interest accrues between the last read and the submit ledger; Blend caps
+    // repayment at the live debt and refunds the excess, so send a small buffer.
+    const amount = blendDebt + blendDebt / 1000n + 1n;
     await ctx.performAction(
       {
         key: "repay-blend",
         role,
         action: "Repay Blend USDC debt",
         sources: ["sac", "pool"],
-        successSummary: `Outsider repaid ${formatAmount(amount, "USDC")} to Blend, clearing the USDC debt attached to the seized position.`,
+        successSummary: `Outsider authorised up to ${formatAmount(amount, "USDC")} for repayment; Blend took only the debt, clearing the USDC debt attached to the seized position.`,
         successDetail: () =>
           "If the position still holds NOTE collateral, withdraw it next.",
       },
@@ -232,7 +238,11 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
           </div>
         </Field>
         <ActionGate reason={fillDecision.reason} />
-        <button type="submit" className="btn btn-primary btn-block" disabled={fillDisabled}>
+        <button
+          type="submit"
+          className="btn btn-primary btn-block"
+          disabled={fillDisabled}
+        >
           {fillPending ? <Spinner label="Filling auction…" /> : "Fill auction"}
         </button>
       </form>
@@ -256,7 +266,8 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
               USDC debt <strong>{formatAmount(blendDebt, "USDC")}</strong>
             </span>
             <span>
-              Seized NOTE <strong>{formatAmount(noteCollateral, "NOTE")}</strong>
+              Seized NOTE{" "}
+              <strong>{formatAmount(noteCollateral, "NOTE")}</strong>
             </span>
             <span>
               Wallet USDC{" "}
@@ -266,16 +277,16 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
             </span>
           </div>
         ) : (
-          <Notice tone="warn">Set a signer to read this address's Blend position.</Notice>
+          <Notice tone="warn">
+            Set a signer to read this address's Blend position.
+          </Notice>
         )}
         <div className="button-row">
           <button
             type="button"
             className="btn btn-secondary"
             onClick={() => void handleRepayBlend()}
-            disabled={
-              !actionCtx || blendDebt <= 0n || ctx.pendingKey !== null
-            }
+            disabled={!actionCtx || blendDebt <= 0n || ctx.pendingKey !== null}
           >
             {ctx.pendingKey === "repay-blend" ? (
               <Spinner label="Repaying…" />
@@ -386,7 +397,8 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
             Pooled GATED <strong>{formatUnits(ctx.market.pooledGated)}</strong>
           </span>
           <span>
-            Rate <strong>{rate === null ? "no pool" : `${rate} GATED/NOTE`}</strong>
+            Rate{" "}
+            <strong>{rate === null ? "no pool" : `${rate} GATED/NOTE`}</strong>
           </span>
         </div>
         <Field
@@ -428,7 +440,11 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
               "No NOTE in the outsider's wallet yet."
             )
           }
-          error={!redeemAmount.ok ? redeemAmount.error : null}
+          error={
+            redeemAmountInput.trim() !== "" && !redeemAmount.ok
+              ? redeemAmount.error
+              : null
+          }
         >
           <div className="input-unit">
             <input
@@ -443,7 +459,9 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
           </div>
         </Field>
         {redeemAmountPositive ? (
-          <p className={`payout-preview ${poolEmpty || exceedsPool ? "bad" : ""}`.trim()}>
+          <p
+            className={`payout-preview ${poolEmpty || exceedsPool ? "bad" : ""}`.trim()}
+          >
             {poolEmpty
               ? "The shared pool holds no NOTE yet, so redeem would revert with CoverError.ExceedsOutstanding."
               : exceedsPool
