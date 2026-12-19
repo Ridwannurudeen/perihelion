@@ -515,3 +515,155 @@ fn early_then_late_partial_fills_do_not_settle_over_live_debt() {
     settle_and_check(&cf, &loan, &stranger);
     assert!(backstop_debt(f) > 0);
 }
+
+const BOUNDARIES: [u32; 8] = [199, 200, 201, 399, 400, 401, 499, 500];
+
+fn align_to_delta(f: &Fixture, auction_block: u32, delta: u32) {
+    let target = auction_block + delta;
+    let current = f.env.ledger().sequence();
+    if target > current {
+        f.jump_blocks(target - current);
+    }
+    assert_eq!(f.env.ledger().sequence() - auction_block, delta);
+    f.set_note_price(0_9000000);
+}
+
+fn repay_boundary(status: u32, delta: u32, succeeds: bool) {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let loan = open_loan(&cf, far_maturity(&f.env));
+    f.set_note_price(0_9000000);
+    let auction = f.start_note_liquidation(&loan.escrow);
+    if status != 0 {
+        set_backstop_status(&cf, status);
+    }
+    align_to_delta(f, auction.block, delta);
+    let debt = cf.usdc_debt(&loan.escrow);
+    if succeeds {
+        let paid = repay_and_check(&cf, &loan, debt + SCALAR_7);
+        assert_eq!(paid, debt);
+        assert_eq!(backstop_debt(f), 0);
+    } else {
+        let max = debt + SCALAR_7;
+        f.usdc.admin.mint(&loan.borrower, &max);
+        sign_repay(f, &loan.escrow, &loan.borrower, max);
+        let escrow = CoveredEscrowClient::new(&f.env, &loan.escrow);
+        let failed = escrow.try_repay(&max).err().unwrap().unwrap();
+        f.env.mock_all_auths();
+        assert_eq!(
+            failed,
+            Error::from_contract_error(EscrowError::AuctionDecaying as u32)
+        );
+        assert_eq!(escrow.loan().status, Status::Open);
+        assert!(f.pool.try_get_auction(&0, &loan.escrow).is_ok());
+        assert_eq!(backstop_debt(f), 0);
+    }
+}
+
+fn settle_boundary(status: u32, delta: u32, succeeds: bool) {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let loan = open_loan(&cf, far_maturity(&f.env));
+    f.set_note_price(0_9000000);
+    let auction = f.start_note_liquidation(&loan.escrow);
+    if status != 0 {
+        set_backstop_status(&cf, status);
+    }
+    align_to_delta(f, auction.block, delta);
+    let debt = cf.usdc_debt(&loan.escrow);
+    let stranger = Address::generate(&f.env);
+    if succeeds {
+        let buyer_cash = settle_and_check(&cf, &loan, &stranger);
+        assert_eq!(RESERVE - buyer_cash, debt);
+        assert_eq!(f.gated.token.balance(&loan.buyer), COLLATERAL);
+        assert_eq!(backstop_debt(f), 0);
+    } else {
+        sign_settle(&f.env, &loan.escrow, &stranger);
+        let escrow = CoveredEscrowClient::new(&f.env, &loan.escrow);
+        let failed = escrow.try_settle(&stranger, &0).err().unwrap().unwrap();
+        f.env.mock_all_auths();
+        assert_eq!(
+            failed,
+            Error::from_contract_error(EscrowError::AuctionDecaying as u32)
+        );
+        assert_eq!(escrow.loan().status, Status::Open);
+        assert!(f.pool.try_get_auction(&0, &loan.escrow).is_ok());
+        assert_eq!(backstop_debt(f), 0);
+    }
+}
+
+fn boundary_succeeds(delta: u32) -> bool {
+    delta <= 200 || delta >= 500
+}
+
+#[test]
+fn active_auction_boundaries_repay_and_settle() {
+    for delta in BOUNDARIES {
+        repay_boundary(0, delta, true);
+        settle_boundary(0, delta, true);
+    }
+}
+
+#[test]
+fn on_ice_auction_boundaries_repay_and_settle() {
+    for delta in BOUNDARIES {
+        let succeeds = boundary_succeeds(delta);
+        repay_boundary(ON_ICE, delta, succeeds);
+        settle_boundary(ON_ICE, delta, succeeds);
+    }
+}
+
+#[test]
+fn frozen_auction_boundaries_repay_and_settle() {
+    for delta in BOUNDARIES {
+        let succeeds = boundary_succeeds(delta);
+        repay_boundary(FROZEN, delta, succeeds);
+        settle_boundary(FROZEN, delta, succeeds);
+    }
+}
+
+/// After a 99% outside fill at delta 300, the remaining 1% lot's bid is
+/// 425,001 stroops at delta 399 and exactly zero from delta 400. From 400 the
+/// cover fills without a repayment, the buyer pays nothing for the kept NOTE,
+/// and the backstop takes the whole residual debt.
+#[test]
+fn zero_bid_reaches_zero_at_block_400() {
+    for (delta, paid, expected_backstop) in [
+        (399u32, 425_001i128, 4_292_075_000i128),
+        (400, 0, 4_292_500_000),
+        (401, 0, 4_292_500_000),
+    ] {
+        let cf = CoverFixture::new();
+        let f = &cf.f;
+        let loan = open_loan(&cf, far_maturity(&f.env));
+        let liquidator = f.approved_holder(0);
+        f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+        f.pool.submit(
+            &liquidator,
+            &liquidator,
+            &liquidator,
+            &vec![
+                &f.env,
+                f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE),
+            ],
+        );
+        f.set_note_price(0_9000000);
+        let auction = f.start_note_liquidation(&loan.escrow);
+        align_to_delta(f, auction.block, 300);
+        f.pool.submit(
+            &liquidator,
+            &liquidator,
+            &liquidator,
+            &vec![
+                &f.env,
+                f.request(REQ_FILL_USER_LIQUIDATION, &loan.escrow, 99),
+            ],
+        );
+        align_to_delta(f, auction.block, delta);
+        let stranger = Address::generate(&f.env);
+        let buyer_cash = settle_and_check(&cf, &loan, &stranger);
+        assert_eq!(buyer_cash, RESERVE - paid);
+        assert_eq!(backstop_debt(f), expected_backstop);
+        assert_eq!(f.gated.token.balance(&loan.buyer), 10 * SCALAR_7);
+    }
+}
