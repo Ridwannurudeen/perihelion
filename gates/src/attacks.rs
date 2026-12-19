@@ -8,7 +8,7 @@ use soroban_sdk::{
     testutils::{Address as _, Events, MockAuth, MockAuthInvoke},
     vec,
     xdr::{ScErrorCode, ScErrorType},
-    Address, Env, Error, IntoVal, Symbol,
+    Address, Env, Error, IntoVal, Symbol, Val, Vec,
 };
 
 use crate::fixture::*;
@@ -16,9 +16,47 @@ use crate::fixture::*;
 const COLLATERAL: i128 = 1_000 * SCALAR_7;
 const LOAN: i128 = 850 * SCALAR_7;
 const RESERVE: i128 = 1_000 * SCALAR_7;
+const SCALAR_12: i128 = 1_000_000_000_000;
 
 fn maturity(e: &Env) -> u64 {
     e.ledger().timestamp() + 30 * 24 * 3600
+}
+
+fn sync_orphans(e: &Env, escrow: &Address) {
+    e.invoke_contract::<()>(
+        escrow,
+        &Symbol::new(e, "sync_orphans"),
+        Vec::<Val>::new(e),
+    );
+}
+
+fn note_in_pool(f: &Fixture, user: &Address) -> i128 {
+    let reserve = f.pool.get_reserve(&f.note.id);
+    let collateral = f
+        .pool
+        .get_positions(user)
+        .collateral
+        .get(reserve.config.index)
+        .unwrap_or(0);
+    (collateral * reserve.data.b_rate + SCALAR_12 - 1) / SCALAR_12
+}
+
+fn orphan_notes(cf: &CoverFixture, escrow: &Address) -> i128 {
+    let outstanding = cf.cover.outstanding(escrow);
+    let own = note_in_pool(&cf.f, escrow);
+    if outstanding > own {
+        outstanding - own
+    } else {
+        0
+    }
+}
+
+fn redeem_note(cf: &CoverFixture, holder: &Address, amount: i128) -> i128 {
+    let before = cf.f.gated.token.balance(holder);
+    sign_redeem(&cf.f.env, &cf.cover_id, holder, amount);
+    cf.cover.redeem(holder, &amount);
+    cf.f.env.mock_all_auths();
+    cf.f.gated.token.balance(holder) - before
 }
 
 fn open_loan_id(
@@ -808,6 +846,24 @@ fn fill_full_auction(cf: &CoverFixture, escrow_id: &Address, liquidator: &Addres
         .get(1)
         .unwrap_or(0);
     assert!(seized > 0, "liquidator holds the seized NOTE position");
+    seized
+}
+
+fn fill_half_auction(cf: &CoverFixture, escrow_id: &Address, liquidator: &Address) -> i128 {
+    let f = &cf.f;
+    f.pool.submit(
+        liquidator,
+        liquidator,
+        liquidator,
+        &vec![&f.env, f.request(REQ_FILL_USER_LIQUIDATION, escrow_id, 50)],
+    );
+    let seized = f
+        .pool
+        .get_positions(liquidator)
+        .collateral
+        .get(1)
+        .unwrap_or(0);
+    assert!(seized > 0, "liquidator holds part of the seized NOTE");
     seized
 }
 
@@ -2198,3 +2254,206 @@ fn pool_orphans_rejects_unauthorized_cover() {
     assert_eq!(cf.cover.pooled_notes(), 0);
     assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
 }
+
+fn open_loan_orphans_join_pool_scenario(redeem_a_first: bool) {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 500;
+    let (escrow_a_id, borrower_a, _buyer_a, liquidator_a) =
+        open_liquidation_loan(&cf, maturity);
+    let (escrow_b_id, borrower_b, _buyer_b, liquidator_b) =
+        open_liquidation_loan(&cf, maturity);
+
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_a_id);
+    f.start_note_liquidation(&escrow_b_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    fill_full_auction(&cf, &escrow_a_id, &liquidator_a);
+    fill_full_auction(&cf, &escrow_b_id, &liquidator_b);
+
+    let escrow_b = CoveredEscrowClient::new(&f.env, &escrow_b_id);
+    sign_settle(&f.env, &escrow_b_id, &borrower_b);
+    escrow_b.settle(&borrower_b, &0);
+    f.env.mock_all_auths();
+    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+
+    // A stays Open. The issuer claws back A's escrow GATED first, then anyone
+    // syncs A's orphans into the shared pool before A settles.
+    f.gated.admin.clawback(&escrow_a_id, &COLLATERAL);
+    sync_orphans(&f.env, &escrow_a_id);
+    assert_eq!(cf.cover.outstanding(&escrow_a_id), 0);
+    assert_eq!(cf.cover.pooled_notes(), 2 * COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), COLLATERAL);
+
+    let held_a = liquidator_withdraws_note(&cf, &liquidator_a);
+    let held_b = liquidator_withdraws_note(&cf, &liquidator_b);
+    assert_eq!(held_a, COLLATERAL);
+    assert_eq!(held_b, COLLATERAL);
+
+    let (paid_a, paid_b) = if redeem_a_first {
+        let paid_a = redeem_note(&cf, &liquidator_a, held_a);
+        let paid_b = redeem_note(&cf, &liquidator_b, held_b);
+        (paid_a, paid_b)
+    } else {
+        let paid_b = redeem_note(&cf, &liquidator_b, held_b);
+        let paid_a = redeem_note(&cf, &liquidator_a, held_a);
+        (paid_a, paid_b)
+    };
+    assert_eq!(paid_a, COLLATERAL / 2);
+    assert_eq!(paid_b, COLLATERAL / 2);
+    assert_eq!(cf.cover.pooled_notes(), 0);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), 0);
+
+    let escrow_a = CoveredEscrowClient::new(&f.env, &escrow_a_id);
+    assert_eq!(escrow_a.loan().status, Status::Open);
+    sign_settle(&f.env, &escrow_a_id, &borrower_a);
+    escrow_a.settle(&borrower_a, &0);
+    f.env.mock_all_auths();
+    assert_eq!(escrow_a.loan().status, Status::Settled);
+    assert_eq!(cf.cover.pooled_notes(), 0);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+}
+
+#[test]
+fn open_loan_orphans_join_pool_before_settlement() {
+    open_loan_orphans_join_pool_scenario(true);
+    open_loan_orphans_join_pool_scenario(false);
+}
+
+#[test]
+fn sync_orphans_is_idempotent() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 500;
+    let (escrow_id, _borrower, _buyer, liquidator) = open_liquidation_loan(&cf, maturity);
+
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    fill_half_auction(&cf, &escrow_id, &liquidator);
+    let orphans = orphan_notes(&cf, &escrow_id);
+    assert!(orphans > 0 && orphans < COLLATERAL);
+
+    // Anyone can call sync_orphans, even with no auth entries at all.
+    f.env.mock_auths(&[]);
+    sync_orphans(&f.env, &escrow_id);
+    f.env.mock_all_auths();
+    let notes = cf.cover.pooled_notes();
+    let pooled_gated = cf.cover.pooled_gated();
+    let outstanding = cf.cover.outstanding(&escrow_id);
+    let escrow_gated = f.gated.token.balance(&escrow_id);
+    let cover_gated = f.gated.token.balance(&cf.cover_id);
+    assert_eq!(notes, orphans);
+    assert_eq!(pooled_gated, orphans);
+    assert_eq!(outstanding, COLLATERAL - orphans);
+    assert_eq!(escrow_gated, COLLATERAL - orphans);
+    assert_eq!(cover_gated, orphans);
+
+    sync_orphans(&f.env, &escrow_id);
+    assert_eq!(cf.cover.pooled_notes(), notes);
+    assert_eq!(cf.cover.pooled_gated(), pooled_gated);
+    assert_eq!(cf.cover.outstanding(&escrow_id), outstanding);
+    assert_eq!(f.gated.token.balance(&escrow_id), escrow_gated);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), cover_gated);
+}
+
+#[test]
+fn sync_orphans_after_partial_fill() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 500;
+    let (repay_id, repay_borrower, repay_buyer, repay_liquidator) =
+        open_liquidation_loan(&cf, maturity);
+    let (settle_id, settle_borrower, settle_buyer, settle_liquidator) =
+        open_liquidation_loan(&cf, maturity);
+
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&repay_id);
+    f.start_note_liquidation(&settle_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    fill_half_auction(&cf, &repay_id, &repay_liquidator);
+    fill_half_auction(&cf, &settle_id, &settle_liquidator);
+
+    let repay_orphans = orphan_notes(&cf, &repay_id);
+    let settle_orphans = orphan_notes(&cf, &settle_id);
+    assert!(repay_orphans > 0 && repay_orphans < COLLATERAL);
+    assert!(settle_orphans > 0 && settle_orphans < COLLATERAL);
+
+    sync_orphans(&f.env, &repay_id);
+    sync_orphans(&f.env, &settle_id);
+    assert_eq!(cf.cover.pooled_notes(), repay_orphans + settle_orphans);
+    assert_eq!(cf.cover.pooled_gated(), repay_orphans + settle_orphans);
+    assert_eq!(cf.cover.outstanding(&repay_id), COLLATERAL - repay_orphans);
+    assert_eq!(cf.cover.outstanding(&settle_id), COLLATERAL - settle_orphans);
+    assert_eq!(
+        f.gated.token.balance(&repay_id),
+        COLLATERAL - repay_orphans
+    );
+    assert_eq!(
+        f.gated.token.balance(&settle_id),
+        COLLATERAL - settle_orphans
+    );
+    assert_eq!(
+        f.gated.token.balance(&cf.cover_id),
+        repay_orphans + settle_orphans
+    );
+
+    let debt = cf.usdc_debt(&repay_id);
+    let have = f.usdc.token.balance(&repay_borrower);
+    if have < debt {
+        f.usdc.admin.mint(&repay_borrower, &(debt - have));
+    }
+    let repay_escrow = CoveredEscrowClient::new(&f.env, &repay_id);
+    sign_repay(&f.env, &f.usdc.id, &repay_id, &repay_borrower, debt);
+    repay_escrow.repay(&debt);
+    f.env.mock_all_auths();
+    assert_eq!(repay_escrow.loan().status, Status::Settled);
+    assert_eq!(cf.cover.outstanding(&repay_id), 0);
+    assert_eq!(cf.cover.pooled_notes(), repay_orphans + settle_orphans);
+    assert_eq!(cf.cover.pooled_gated(), repay_orphans + settle_orphans);
+    assert_eq!(
+        f.gated.token.balance(&repay_borrower),
+        COLLATERAL - repay_orphans
+    );
+    assert_eq!(f.gated.token.balance(&repay_id), 0);
+    assert_eq!(f.usdc.token.balance(&repay_buyer), RESERVE);
+
+    let settle_debt = cf.usdc_debt(&settle_id);
+    let settle_escrow = CoveredEscrowClient::new(&f.env, &settle_id);
+    sign_settle(&f.env, &settle_id, &settle_borrower);
+    settle_escrow.settle(&settle_borrower, &0);
+    f.env.mock_all_auths();
+    assert_eq!(settle_escrow.loan().status, Status::Settled);
+    assert_eq!(cf.cover.outstanding(&settle_id), 0);
+    assert_eq!(cf.cover.pooled_notes(), repay_orphans + settle_orphans);
+    assert_eq!(cf.cover.pooled_gated(), repay_orphans + settle_orphans);
+    assert_eq!(f.gated.token.balance(&settle_id), COLLATERAL - settle_orphans);
+    sign_claim(&f.env, &settle_id, &settle_buyer);
+    settle_escrow.claim();
+    f.env.mock_all_auths();
+    assert_eq!(
+        f.gated.token.balance(&settle_buyer),
+        COLLATERAL - settle_orphans
+    );
+    assert_eq!(f.usdc.token.balance(&settle_buyer), RESERVE - settle_debt);
+
+    let held_repay = liquidator_withdraws_note(&cf, &repay_liquidator);
+    let held_settle = liquidator_withdraws_note(&cf, &settle_liquidator);
+    assert_eq!(held_repay, repay_orphans);
+    assert_eq!(held_settle, settle_orphans);
+    assert_eq!(redeem_note(&cf, &repay_liquidator, held_repay), held_repay);
+    assert_eq!(
+        redeem_note(&cf, &settle_liquidator, held_settle),
+        held_settle
+    );
+    assert_eq!(cf.cover.pooled_notes(), 0);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), 0);
+}
+

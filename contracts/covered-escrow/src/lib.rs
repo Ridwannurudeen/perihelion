@@ -7,17 +7,20 @@
 //! the buyer is a separate `claim`, so a buyer the issuer has revoked cannot
 //! block settlement.
 //!
-//! If an outsider fills part of a liquidation auction before settlement, the
-//! NOTE seized by the outsider stays in the pool at the outsider's position.
-//! The outsider is not registered with NOTE, so that NOTE cannot leave the
-//! pool until the issuer authorizes the outsider on GATED and the cover
-//! registers it as a redeemer. That orphaned NOTE still counts as the
-//! escrow's outstanding NOTE in the cover until the loan becomes Settled:
-//! the escrow then moves `min(GATED held, outstanding)` GATED to the cover and
-//! calls `pool_orphans`, which reads the outstanding count itself and moves it
-//! into one market-wide redemption pool. `claim` then releases all remaining
-//! GATED in the escrow (the excess above the orphans) to the buyer, and any
-//! orphaned-NOTE holder redeems from the cover's shared pool pro rata.
+//! If an outsider fills part of a liquidation auction, the NOTE seized by the
+//! outsider stays in the pool at the outsider's position. The outsider is not
+//! registered with NOTE, so that NOTE cannot leave the pool until the issuer
+//! authorizes the outsider on GATED and the cover registers it as a redeemer.
+//! That orphaned NOTE still counts as the escrow's outstanding NOTE in the
+//! cover while the escrow still holds its own NOTE as collateral. Anyone may
+//! call `sync_orphans` while the loan is Open or Settled to move
+//! `min(GATED held, orphans)` GATED to the cover and call `pool_orphans`, which
+//! computes the orphan count itself and adds it to one market-wide redemption
+//! pool. `repay` and `settle` do the same after burning the NOTE they withdrew
+//! and kept. After this the escrow's outstanding covers only its own
+//! unwithdrawn NOTE, and `claim` releases the GATED above outstanding to the
+//! buyer. Any orphaned-NOTE holder redeems from the cover's shared pool pro
+//! rata.
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
@@ -166,21 +169,44 @@ fn gated_excess(e: &Env, loan: &Loan, me: &Address) -> i128 {
     }
 }
 
-/// Move the settled escrow's orphaned NOTE backing into the cover's shared
-/// redemption pool. The cover records the escrow's outstanding count itself;
-/// the escrow transfers the matching GATED, capped by what it actually holds.
-fn pool_orphans(e: &Env, loan: &Loan, me: &Address) {
+/// The escrow's orphaned NOTE: its cover outstanding count minus the NOTE it
+/// still holds as Blend collateral. The collateral value rounds up so the
+/// count never overstates orphans.
+fn orphan_notes(e: &Env, loan: &Loan, me: &Address) -> i128 {
     let cover = CoverClient::new(e, &loan.cover);
     let outstanding = cover.outstanding(me);
-    if outstanding == 0 {
+    if outstanding <= 0 {
+        return 0;
+    }
+    let pool = PoolClient::new(e, &loan.pool);
+    let reserve = pool.get_reserve(&loan.note);
+    let collateral = pool
+        .get_positions(me)
+        .collateral
+        .get(reserve.config.index)
+        .unwrap_or(0);
+    let own = (collateral * reserve.data.b_rate + SCALAR_12 - 1) / SCALAR_12;
+    if outstanding > own {
+        outstanding - own
+    } else {
+        0
+    }
+}
+
+/// Move any orphaned NOTE backing into the cover's shared redemption pool.
+/// The escrow transfers the matching GATED first, capped by what it actually
+/// holds, and then asks the cover to record both sides together.
+fn pool_orphans(e: &Env, loan: &Loan, me: &Address) {
+    let orphans = orphan_notes(e, loan, me);
+    if orphans == 0 {
         return;
     }
     let held = token::Client::new(e, &loan.gated).balance(me);
-    let moved = if held < outstanding { held } else { outstanding };
-    cover.pool_orphans(me, &moved);
+    let moved = if held < orphans { held } else { orphans };
     if moved > 0 {
         token::Client::new(e, &loan.gated).transfer(me, &loan.cover, &moved);
     }
+    CoverClient::new(e, &loan.cover).pool_orphans(me, &moved);
 }
 
 #[contractimpl]
@@ -279,6 +305,17 @@ impl CoveredEscrow {
         token::Client::new(&e, &loan.cash).transfer(&me, &loan.buyer, &loan.reserve);
         loan.status = Status::Settled;
         store(&e, &loan);
+    }
+
+    /// Bring any orphaned NOTE backing into the cover's shared redemption pool.
+    /// Anyone may call it while the loan is Open or Settled.
+    pub fn sync_orphans(e: Env) {
+        let loan = load(&e);
+        if loan.status == Status::Funded {
+            panic_with_error!(&e, EscrowError::WrongState);
+        }
+        let me = e.current_contract_address();
+        pool_orphans(&e, &loan, &me);
     }
 
     /// The borrower closes the loan normally: pays up to `max_amount` of USDC

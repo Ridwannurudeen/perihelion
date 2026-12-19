@@ -6,12 +6,15 @@
 //! from the pool themselves, then `redeem` burns that NOTE and pays GATED from
 //! the cover's market-wide redemption pool, pro rata, rounded down.
 //!
-//! When a loan settles, the escrow moves the GATED backing its orphaned NOTE
-//! (seized by liquidation fillers) to the cover and calls `pool_orphans`. The
-//! cover reads that escrow's outstanding NOTE itself and adds both to the
-//! shared pool, so a clawback loss on one loan is shared pro rata by every
-//! orphaned-NOTE holder instead of draining one escrow's backing. The issuer
-//! must authorize the cover on GATED once, in addition to the one issuer
+//! Orphaned NOTE (seized by liquidation fillers) joins the shared pool as soon
+//! as it exists: the escrow calls `sync_orphans` while open or settled, and
+//! `repay` and `settle` do the same after burning their own NOTE. The escrow
+//! moves `min(GATED held, orphans)` GATED to the cover and calls
+//! `pool_orphans`. The cover computes the orphan count from the escrow's pool
+//! position itself, never trusting a caller-supplied NOTE count, and adds both
+//! to the shared pool, so a clawback loss on one loan is shared pro rata by
+//! every orphaned-NOTE holder instead of draining one escrow's backing. The
+//! issuer must authorize the cover on GATED once, in addition to the one issuer
 //! action per loan's escrow. The pool admin must be the governor configured on
 //! the cover, and NOTE's `l_factor` must be zero, before a loan can open.
 
@@ -24,6 +27,7 @@ use soroban_sdk::{
 const DAY_IN_LEDGERS: u32 = 17280;
 const TTL_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
 const TTL_EXTEND_TO: u32 = 90 * DAY_IN_LEDGERS;
+const SCALAR_12: i128 = 1_000_000_000_000;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -127,6 +131,28 @@ fn write_pooled(e: &Env, key: &Key, amount: i128) {
         e.storage().instance().remove(key);
     } else {
         e.storage().instance().set(key, &amount);
+    }
+}
+
+/// The escrow's orphaned NOTE: its cover outstanding count minus the NOTE it
+/// still holds as Blend collateral. The collateral value rounds up so the
+/// count never overstates orphans.
+fn orphan_notes(e: &Env, config: &Config, escrow: &Address, outstanding: i128) -> i128 {
+    if outstanding <= 0 {
+        return 0;
+    }
+    let pool = blend::Client::new(e, &config.pool);
+    let reserve = pool.get_reserve(&config.note);
+    let collateral = pool
+        .get_positions(escrow)
+        .collateral
+        .get(reserve.config.index)
+        .unwrap_or(0);
+    let own = (collateral * reserve.data.b_rate + SCALAR_12 - 1) / SCALAR_12;
+    if outstanding > own {
+        outstanding - own
+    } else {
+        0
     }
 }
 
@@ -278,10 +304,11 @@ impl Cover {
         write_outstanding(&e, &escrow, outstanding - amount);
     }
 
-    /// Move a settled escrow's orphaned NOTE backing into the market-wide
-    /// redemption pool. Only the registered `escrow` may call it, and the
-    /// cover reads the escrow's outstanding NOTE itself. `gated_amount` is
-    /// the GATED the escrow is moving to the cover for those orphans.
+    /// Move an escrow's orphaned NOTE backing into the market-wide redemption
+    /// pool. Only the registered `escrow` may call it. The cover computes the
+    /// orphan count itself from the escrow's pool position and outstanding
+    /// NOTE; `gated_amount` is the GATED the escrow moved to the cover for
+    /// those orphans.
     pub fn pool_orphans(e: Env, escrow: Address, gated_amount: i128) {
         escrow.require_auth();
         if !is_escrow(&e, &escrow) {
@@ -298,14 +325,15 @@ impl Cover {
             panic_with_error!(&e, CoverError::NotAuthorized);
         }
         let outstanding = read_outstanding(&e, &escrow);
-        if gated_amount > outstanding {
+        let orphans = orphan_notes(&e, &config, &escrow, outstanding);
+        if gated_amount > orphans {
             panic_with_error!(&e, CoverError::ExceedsOutstanding);
         }
         let notes_key = Key::PooledNotes;
-        write_pooled(&e, &notes_key, read_pooled(&e, &notes_key) + outstanding);
+        write_pooled(&e, &notes_key, read_pooled(&e, &notes_key) + orphans);
         let gated_key = Key::PooledGated;
         write_pooled(&e, &gated_key, read_pooled(&e, &gated_key) + gated_amount);
-        write_outstanding(&e, &escrow, 0);
+        write_outstanding(&e, &escrow, outstanding - orphans);
     }
 
     /// The orphaned NOTE in the shared redemption pool.
