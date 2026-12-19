@@ -401,6 +401,9 @@ impl CoveredEscrow {
     pub fn release_to(e: Env, holder: Address, amount: i128) {
         let loan = load(&e);
         loan.cover.require_auth();
+        if loan.status != Status::Settled {
+            panic_with_error!(&e, EscrowError::WrongState);
+        }
         let me = e.current_contract_address();
         token::Client::new(&e, &loan.gated).transfer(&me, &holder, &amount);
     }

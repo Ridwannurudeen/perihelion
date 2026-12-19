@@ -785,3 +785,127 @@ fn unauthorized_outsider_cannot_register_or_withdraw_note() {
     assert_eq!(f.note.token.balance(&outsider), 0);
     assert_eq!(f.gated.token.balance(&outsider), 0);
 }
+
+#[test]
+fn redeem_rejected_while_loan_open() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let escrow_id = open_loan_id(
+        &cf,
+        &borrower,
+        &buyer,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity(&f.env),
+    );
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    let outsider = Address::generate(&f.env);
+    f.usdc.admin.mint(&outsider, &RESERVE);
+    f.pool.submit(
+        &outsider,
+        &outsider,
+        &outsider,
+        &vec![&f.env, f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 50)],
+    );
+    let seized = f
+        .pool
+        .get_positions(&outsider)
+        .collateral
+        .get(1)
+        .unwrap_or(0);
+    assert!(seized > 0, "outsider holds part of the NOTE position");
+
+    // The outsider repays the USDC debt that came with the seized NOTE, then
+    // the issuer authorizes it on GATED and the cover registers it as a
+    // redeemer so it can withdraw the NOTE out of the pool.
+    let outsider_debt = cf.usdc_debt(&outsider);
+    let repay_requests = vec![&f.env, f.request(REQ_REPAY, &f.usdc.id, outsider_debt)];
+    f.env.mock_auths(&[MockAuth {
+        address: &outsider,
+        invoke: &MockAuthInvoke {
+            contract: &f.pool.address,
+            fn_name: "submit",
+            args: (
+                outsider.clone(),
+                outsider.clone(),
+                outsider.clone(),
+                repay_requests.clone(),
+            )
+                .into_val(&f.env),
+            sub_invokes: &[MockAuthInvoke {
+                contract: &f.usdc.id,
+                fn_name: "transfer",
+                args: (outsider.clone(), f.pool.address.clone(), outsider_debt).into_val(&f.env),
+                sub_invokes: &[],
+            }],
+        },
+    }]);
+    f.pool
+        .submit(&outsider, &outsider, &outsider, &repay_requests);
+    f.env.mock_all_auths();
+
+    f.gated.admin.set_authorized(&outsider, &true);
+    sign_register_redeemer(&f.env, &cf.cover_id, &outsider);
+    cf.cover.register_redeemer(&outsider);
+    f.env.mock_all_auths();
+
+    let requests = vec![
+        &f.env,
+        f.request(REQ_WITHDRAW_COLLATERAL, &f.note.id, seized * 2),
+    ];
+    f.env.mock_auths(&[MockAuth {
+        address: &outsider,
+        invoke: &MockAuthInvoke {
+            contract: &f.pool.address,
+            fn_name: "submit",
+            args: (
+                outsider.clone(),
+                outsider.clone(),
+                outsider.clone(),
+                requests.clone(),
+            )
+                .into_val(&f.env),
+            sub_invokes: &[],
+        },
+    }]);
+    f.pool.submit(&outsider, &outsider, &outsider, &requests);
+    f.env.mock_all_auths();
+    let held = f.note.token.balance(&outsider);
+    assert!(held > 0, "outsider withdrew NOTE");
+    assert_eq!(escrow.loan().status, Status::Open);
+
+    // Redeeming against the still-open escrow must fail and leave state intact.
+    sign_redeem(&f.env, &cf.cover_id, &outsider, &escrow_id, held);
+    let early = cf.cover.try_redeem(&outsider, &escrow_id, &held);
+    f.env.mock_all_auths();
+    assert_eq!(
+        early.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::WrongState as u32)
+    );
+    assert_eq!(f.note.token.balance(&outsider), held);
+    assert_eq!(cf.cover.outstanding(&escrow_id), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&outsider), 0);
+
+    // After settlement the same redeem burns the NOTE and releases its GATED.
+    sign_settle(&f.env, &escrow_id, &borrower);
+    escrow.settle(&borrower, &0);
+    f.env.mock_all_auths();
+    assert_eq!(escrow.loan().status, Status::Settled);
+    assert_eq!(cf.cover.outstanding(&escrow_id), held);
+
+    sign_redeem(&f.env, &cf.cover_id, &outsider, &escrow_id, held);
+    cf.cover.redeem(&outsider, &escrow_id, &held);
+    f.env.mock_all_auths();
+    assert_eq!(f.note.token.balance(&outsider), 0);
+    assert_eq!(f.gated.token.balance(&outsider), held);
+    assert_eq!(cf.cover.outstanding(&escrow_id), 0);
+}
