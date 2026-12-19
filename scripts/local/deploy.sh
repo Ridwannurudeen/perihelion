@@ -288,66 +288,13 @@ load_state() {
 build_all() {
   local pkg wasm err
   err=$(mktemp)
-  for pkg in cover covered-escrow title-desk title-escrow pool-governor; do
+  for pkg in note cover covered-escrow title-desk title-escrow pool-governor; do
     if ! (cd "$ROOT" && CARGO_TARGET_DIR="$TARGET" $S contract build --package "$pkg" >/dev/null 2>"$err"); then
       cat "$err" >&2
       rm -f "$err"
       return 1
     fi
   done
-  # NOTE on this branch still calls minter.require_auth() in its constructor.
-  # NOTE's minter is the cover and the cover needs NOTE's address, so a real
-  # deployment cannot satisfy that check. Build the exact round-5a NOTE
-  # (constructor check removed, nothing else changed) from a temporary copy
-  # when the branch source still has the line; after the merge this builds the
-  # repo package directly.
-  local note_src="$ROOT/contracts/note/src/lib.rs"
-  if grep -q '^        minter.require_auth();$' "$note_src"; then
-    local tmp
-    tmp=$(mktemp -d)
-    mkdir -p "$tmp/src"
-    sed -e '/^        minter.require_auth();$/d' "$note_src" >"$tmp/src/lib.rs"
-    cat >"$tmp/Cargo.toml" <<'TOML'
-[package]
-name = "note"
-version = "0.1.0"
-edition = "2021"
-publish = false
-
-[lib]
-crate-type = ["cdylib", "rlib"]
-doctest = false
-
-[features]
-testutils = ["soroban-sdk/testutils"]
-
-[dependencies]
-soroban-sdk = "=30.0.0"
-
-[profile.release]
-opt-level = "z"
-overflow-checks = true
-debug = 0
-strip = "symbols"
-debug-assertions = false
-panic = "abort"
-codegen-units = 1
-lto = true
-TOML
-    if ! (cd "$tmp" && CARGO_TARGET_DIR="$TARGET" $S contract build >/dev/null 2>"$err"); then
-      cat "$err" >&2
-      rm -rf "$tmp" "$err"
-      return 1
-    fi
-    rm -rf "$tmp"
-    echo "note: built from branch source with the constructor minter auth removed (matches round 5a)"
-  else
-    if ! (cd "$ROOT" && CARGO_TARGET_DIR="$TARGET" $S contract build --package note >/dev/null 2>"$err"); then
-      cat "$err" >&2
-      rm -f "$err"
-      return 1
-    fi
-  fi
   rm -f "$err"
   for wasm in cover covered_escrow title_desk title_escrow pool_governor note; do
     cp "$TARGET/wasm32v1-none/release/$wasm.wasm" "$WASM_DIR/$wasm.wasm"
@@ -595,16 +542,37 @@ refresh_oracle_price() {
 
 # ---------------------------------------------------------------- governor + cover
 
+# governor_constructor_takes_cash WASM: true when the pool governor's
+# constructor has a `cash` argument (the hardened governor), as in
+# scripts/testnet/gate_a.sh.
+governor_constructor_takes_cash() {
+  "$S" contract info interface --wasm "$1" --output json 2>/dev/null |
+    python3 -c 'import json, sys
+for line in sys.stdin:
+    line = line.strip()
+    if not line.startswith("["):
+        continue
+    for item in json.loads(line):
+        fn = item.get("function_v0")
+        if fn and fn.get("name") == "__constructor" and any(i.get("name") == "cash" for i in fn.get("inputs", [])):
+            sys.exit(0)
+sys.exit(1)'
+}
+
 stage_governor() {
   if [ -z "${GOVERNOR:-}" ]; then
     local h id
+    local -a gov_args=(--owner "$ADMIN_ADDR" --note "$NOTE")
+    if governor_constructor_takes_cash "$WASM_DIR/pool_governor.wasm"; then
+      gov_args+=(--cash "$USDC")
+    fi
     if [ -z "${GOVERNOR_WASM_HASH:-}" ]; then
       h=$(upload_wasm governor_upload "$ADMIN_KEY" "$WASM_DIR/pool_governor.wasm")
       save GOVERNOR_WASM_HASH "$h"
     fi
     id=$(run governor_deploy $S contract deploy "${NET[@]}" --source "$ADMIN_KEY" \
       --wasm-hash "$GOVERNOR_WASM_HASH" --salt "$SALT_GOVERNOR" -- \
-      --owner "$ADMIN_ADDR" --note "$NOTE" | tr -d '"\r' | head -n1 | tr -d '[:space:]')
+      "${gov_args[@]}" | tr -d '"\r' | head -n1 | tr -d '[:space:]')
     save_contract GOVERNOR "$id"
   fi
   if [ -z "${POOL_ADMIN_PROPOSED:-}" ]; then
@@ -747,7 +715,7 @@ RECIPIENT_ADDR=$(addr "$RECIPIENT_KEY")
 load_state
 for k in "${ALL_KEYS[@]}"; do fund_account "$k" "$(addr "$k")"; done
 
-if [ -z "${TITLE_ESCROW_APPROVED:-}" ] || [ -z "${COVER:-}" ] || [ -z "${NOTE:-}" ]; then
+if [ -z "${TITLE_ESCROW_APPROVED:-}" ] || [ -z "${COVER:-}" ] || [ -z "${NOTE:-}" ] || [ -z "${GOVERNOR:-}" ]; then
   build_all
 fi
 
