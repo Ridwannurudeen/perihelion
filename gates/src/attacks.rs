@@ -3027,6 +3027,83 @@ fn open_loan_clawback_sync_inside_redeem_delay_shares_pro_rata() {
 }
 
 #[test]
+fn redeem_request_and_completion_emit_events() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 500;
+    let (escrow_id, borrower, _buyer, liquidator) = open_liquidation_loan(&cf, maturity);
+
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    fill_full_auction(&cf, &escrow_id, &liquidator);
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+    sign_settle(&f.env, &escrow_id, &borrower);
+    escrow.settle(&borrower, &0);
+    f.env.mock_all_auths();
+    let held = liquidator_withdraws_note(&cf, &liquidator);
+    let min_payout = held / 2;
+
+    f.env.events().all();
+    let ready_ledger = f.env.ledger().sequence() + REDEEM_DELAY;
+    sign_request_redeem(&f.env, &cf.cover_id, &liquidator, held, min_payout);
+    cf.cover
+        .request_redeem(&liquidator, &held, &min_payout);
+    f.env.mock_all_auths();
+    let events = f.env.events().all().filter_by_contract(&cf.cover_id);
+    let mut data = soroban_sdk::Map::<Symbol, Val>::new(&f.env);
+    data.set(
+        Symbol::new(&f.env, "amount"),
+        held.into_val(&f.env),
+    );
+    data.set(
+        Symbol::new(&f.env, "min_payout"),
+        min_payout.into_val(&f.env),
+    );
+    data.set(
+        Symbol::new(&f.env, "ready_ledger"),
+        ready_ledger.into_val(&f.env),
+    );
+    assert_eq!(
+        events,
+        vec![
+            &f.env,
+            (
+                cf.cover_id.clone(),
+                (
+                    Symbol::new(&f.env, "redeem_requested"),
+                    liquidator.clone(),
+                )
+                    .into_val(&f.env),
+                data.into_val(&f.env),
+            ),
+        ]
+    );
+
+    f.env.events().all();
+    f.jump_blocks(REDEEM_DELAY);
+    cf.cover.complete_redeem(&liquidator);
+    f.env.mock_all_auths();
+    let events = f.env.events().all().filter_by_contract(&cf.cover_id);
+    assert_eq!(
+        events,
+        vec![
+            &f.env,
+            (
+                cf.cover_id.clone(),
+                (
+                    Symbol::new(&f.env, "redeem_completed"),
+                    liquidator.clone(),
+                )
+                    .into_val(&f.env),
+                held.into_val(&f.env),
+            ),
+        ]
+    );
+}
+
+#[test]
 fn redeem_delay_and_min_payout() {
     let cf = CoverFixture::new();
     let f = &cf.f;

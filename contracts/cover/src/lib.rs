@@ -38,8 +38,8 @@
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
-    contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error, token,
-    vec, Address, BytesN, ContractExecutable, Env, IntoVal, Symbol,
+    contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
+    panic_with_error, token, vec, Address, BytesN, ContractExecutable, Env, IntoVal, Symbol,
 };
 
 const DAY_IN_LEDGERS: u32 = 17280;
@@ -102,6 +102,24 @@ pub struct RedeemRequest {
     pub amount: i128,
     pub min_payout: i128,
     pub ready_ledger: u32,
+}
+
+#[contractevent(topics = ["redeem_requested"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RedeemRequested {
+    #[topic]
+    pub holder: Address,
+    pub amount: i128,
+    pub min_payout: i128,
+    pub ready_ledger: u32,
+}
+
+#[contractevent(topics = ["redeem_completed"], data_format = "single-value")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RedeemCompleted {
+    #[topic]
+    pub holder: Address,
+    pub payout: i128,
 }
 
 #[contracttype]
@@ -508,17 +526,25 @@ impl Cover {
         let config = load(&e);
         NoteClient::new(&e, &config.note).burn(&holder, &amount);
         write_pooled(&e, &pending_key, pending + amount);
+        let ready_ledger = e.ledger().sequence() + DAY_IN_LEDGERS;
         e.storage().persistent().set(
             &key,
             &RedeemRequest {
                 amount,
                 min_payout,
-                ready_ledger: e.ledger().sequence() + DAY_IN_LEDGERS,
+                ready_ledger,
             },
         );
         e.storage()
             .persistent()
             .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        RedeemRequested {
+            holder,
+            amount,
+            min_payout,
+            ready_ledger,
+        }
+        .publish(&e);
     }
 
     /// Complete `holder`'s pending redemption after the delay. Anyone may
@@ -564,5 +590,6 @@ impl Cover {
             &holder,
             &payout,
         );
+        RedeemCompleted { holder, payout }.publish(&e);
     }
 }
