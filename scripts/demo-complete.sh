@@ -7,11 +7,17 @@
 # Usage: scripts/demo-complete.sh   (or `make demo-complete`)
 set -euo pipefail
 
+NETWORK=${NETWORK:-testnet}
 SCRIPTS=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPTS/.." && pwd)
 TESTNET=$SCRIPTS/testnet
-STATE_JSON=$ROOT/deployments/testnet.json
-DEMO_TXS=$TESTNET/demo.txs
+if [ "$NETWORK" = local ]; then
+  STATE_JSON=$ROOT/deployments/local-demo.json
+  DEMO_TXS=$TESTNET/demo.local.txs
+else
+  STATE_JSON=$ROOT/deployments/testnet.json
+  DEMO_TXS=$TESTNET/demo.txs
+fi
 
 # shellcheck source=testnet/gate_a.sh
 # shellcheck disable=SC1091
@@ -21,10 +27,10 @@ export STELLAR="$S"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-[ -f "$STATE_JSON" ] || { echo "deployments/testnet.json not found; run make demo first" >&2; exit 1; }
+[ -f "$STATE_JSON" ] || { echo "$STATE_JSON not found; run make demo first" >&2; exit 1; }
 COVER_TARGET=${COVER:-${COVER_ADDR:-}}
 if [ -z "$COVER_TARGET" ] || [ -z "${GATED:-}" ]; then
-  echo "gate_a.env is missing COVER/COVER_ADDR or GATED" >&2
+  echo "gate_a state is missing COVER/COVER_ADDR or GATED" >&2
   exit 1
 fi
 : >>"$DEMO_TXS"
@@ -78,7 +84,7 @@ case "$STATUS" in
     exit 0
     ;;
   NONE)
-    echo "deployments/testnet.json has no recorded redemption request; run make demo first" >&2
+    echo "$STATE_JSON has no recorded redemption request; run make demo first" >&2
     exit 1
     ;;
   PENDING) ;;
@@ -94,13 +100,18 @@ esac
 [[ $MIN_PAYOUT =~ ^[0-9]+$ ]] || { echo "recorded minPayout '$MIN_PAYOUT' is not a number" >&2; exit 1; }
 [[ $REQUEST_TX =~ ^[0-9a-f]{64}$ ]] || { echo "recorded request tx '$REQUEST_TX' is not a hash" >&2; exit 1; }
 
-now_ledger=$(latest_ledger_seq) || { echo "could not read the latest testnet ledger" >&2; exit 1; }
+now_ledger=$(latest_ledger_seq) || { echo "could not read the latest ledger" >&2; exit 1; }
 if [ "$now_ledger" -lt "$READY_LEDGER" ]; then
+  if [ "$NETWORK" = local ]; then
+    secs_per_ledger=1
+  else
+    secs_per_ledger=5
+  fi
   remaining=$(python3 -c '
 import sys
 left = int(sys.argv[1])
-secs = left * 5
-print("%d ledgers (~%dh %02dm at 5s per ledger)" % (left, secs // 3600, (secs % 3600) // 60))' "$((READY_LEDGER - now_ledger))")
+secs = left * int(sys.argv[2])
+print("%d ledgers (~%dh %02dm at %ss per ledger)" % (left, secs // 3600, (secs % 3600) // 60, sys.argv[2]))' "$((READY_LEDGER - now_ledger))" "$secs_per_ledger")
   cat >&2 <<EOF
 Redemption for holder $HOLDER is not ready yet.
   request tx      $REQUEST_TX (ledger ${REQUEST_LEDGER:-?} at ${REQUEST_AT:-?})
@@ -224,4 +235,4 @@ if [ "$payout" -le 0 ] || [ "$payout" -lt "$MIN_PAYOUT" ]; then
   echo "completion tx landed but payout $payout GATED is below min $MIN_PAYOUT" >&2
   exit 1
 fi
-echo "Saved completion to deployments/testnet.json and scripts/testnet/demo.txs."
+echo "Saved completion to $STATE_JSON and $DEMO_TXS."

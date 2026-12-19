@@ -14,17 +14,34 @@
 set -euo pipefail
 shopt -s inherit_errexit
 
+NETWORK=${NETWORK:-testnet}
 S=${STELLAR:-$HOME/.local/bin/stellar}
-NET=(--network testnet)
 DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$DIR/../.." && pwd)
-STATE=$DIR/gate_f.env
-TXS=$DIR/gate_f.txs
-LOG=$DIR/gate_f.log
+case "$NETWORK" in
+  testnet)
+    NET=(--network testnet)
+    STATE=$DIR/gate_f.env
+    TXS=$DIR/gate_f.txs
+    LOG=$DIR/gate_f.log
+    HORIZON=https://horizon-testnet.stellar.org
+    ;;
+  local)
+    NET=(--network "${LOCAL_NETWORK_NAME:-ops-local}")
+    STATE=$DIR/gate_f.local.env
+    TXS=$DIR/gate_f.local.txs
+    LOG=$DIR/gate_f.local.log
+    HORIZON=${LOCAL_HORIZON:-http://localhost:8020}
+    LOCAL_FRIENDBOT=${LOCAL_FRIENDBOT:-http://localhost:8020/friendbot}
+    ;;
+  *)
+    echo "unknown NETWORK '$NETWORK' (expected testnet or local)" >&2
+    exit 2
+    ;;
+esac
 TARGET=${CARGO_TARGET_DIR:-$HOME/tidelock-target}
 ESCROW_WASM=$TARGET/wasm32v1-none/release/title_escrow.wasm
 DESK_WASM=$TARGET/wasm32v1-none/release/title_desk.wasm
-HORIZON=https://horizon-testnet.stellar.org
 touch "$STATE"
 # shellcheck disable=SC1090
 source "$STATE"
@@ -156,8 +173,39 @@ state() {
   { echo "## $1"; printf '%s\n' "$out"; } >>"$LOG"
 }
 
+local_friendbot_fund() {
+  local key=$1 a body code attempt
+  a=$(addr "$key") || return 1
+  curl -sf -m 5 "$HORIZON/accounts/$a" >/dev/null 2>&1 && return 0
+  body=$(mktemp)
+  for attempt in $(seq 1 30); do
+    code=$(curl -s -m 30 -o "$body" -w '%{http_code}' "$LOCAL_FRIENDBOT?addr=$a" || true)
+    if [ "$code" = "200" ] || { [ "$code" = "400" ] && grep -qi 'already funded' "$body"; }; then
+      rm -f "$body"
+      return 0
+    fi
+    if [ "$code" != "000" ] && [ "$code" -lt 500 ]; then
+      echo "local friendbot refused $key ($a): HTTP $code $(cat "$body")" >&2
+      rm -f "$body"
+      return 1
+    fi
+    sleep 1
+  done
+  echo "local friendbot did not answer for $key ($a)" >&2
+  rm -f "$body"
+  return 1
+}
+
 stage_keys() {
   local k
+  if [ "$NETWORK" = local ]; then
+    for k in tidelock-admin tidelock-desk tidelock-pissuer tidelock-u1 tidelock-u2 tidelock-u3 tidelock-u5 \
+      tidelock-bok tidelock-blim tidelock-bnone; do
+      addr "$k" >/dev/null 2>&1 || $S keys generate "$k" "${NET[@]}" >/dev/null
+      local_friendbot_fund "$k"
+    done
+    return 0
+  fi
   for k in tidelock-admin tidelock-desk tidelock-pissuer tidelock-u1 tidelock-u2 tidelock-u3 tidelock-u5 \
     tidelock-bok tidelock-blim tidelock-bnone; do
     addr "$k" >/dev/null 2>&1 || $S keys generate "$k" "${NET[@]}" --fund

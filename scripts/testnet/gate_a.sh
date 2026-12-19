@@ -3,9 +3,11 @@
 # and a GATED (auth required, revocable, clawback) collateral reserve, activated
 # and borrowed from.
 #
-# Usage: scripts/testnet/gate_a.sh [all|keys|gated|oracle|pool|note_queue|note_apply|note_oracle|cover|note_deploy|governor|cover_authorize|fund|activate|borrow|status|later]
+# Usage: scripts/testnet/gate_a.sh [all|keys|local_blend|gated|oracle|pool|note_queue|note_apply|note_oracle|cover|note_deploy|governor|cover_authorize|fund|activate|borrow|status|later]
 # Every stage is idempotent. Contract ids are saved to gate_a.env next to this
 # script; transaction hashes go to gate_a.txs and full CLI output to gate_a.log.
+# NETWORK=local points the same stages at the ops-local network on port 8020
+# and keeps its state in gate_a.local.env, gate_a.local.txs and gate_a.local.log.
 #
 # The covered-market stages run in this order:
 #   note_queue      queue NOTE_ADDR's reserve (index 2, l_factor 0) as admin
@@ -24,28 +26,60 @@
 # Identities are referenced by stellar-cli key name only; no secrets are stored here.
 set -euo pipefail
 
+NETWORK=${NETWORK:-testnet}
 S=${STELLAR:-$HOME/.local/bin/stellar}
-NET=(--network testnet)
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$DIR/../.." && pwd)
-STATE=$DIR/gate_a.env
-TXS=$DIR/gate_a.txs
-LOG=$DIR/gate_a.log
+case "$NETWORK" in
+  testnet)
+    NET=(--network testnet)
+    CHAIN_NETWORK=testnet
+    NETWORK_PASSPHRASE="Test SDF Network ; September 2015"
+    STATE=$DIR/gate_a.env
+    TXS=$DIR/gate_a.txs
+    LOG=$DIR/gate_a.log
+    HORIZON=https://horizon-testnet.stellar.org
+    ;;
+  local)
+    CHAIN_NETWORK=${LOCAL_NETWORK_NAME:-ops-local}
+    NET=(--network "$CHAIN_NETWORK")
+    NETWORK_PASSPHRASE="Standalone Network ; February 2017"
+    STATE=$DIR/gate_a.local.env
+    TXS=$DIR/gate_a.local.txs
+    LOG=$DIR/gate_a.local.log
+    HORIZON=${LOCAL_HORIZON:-http://localhost:8020}
+    LOCAL_FRIENDBOT=${LOCAL_FRIENDBOT:-http://localhost:8020/friendbot}
+    ;;
+  *)
+    echo "unknown NETWORK '$NETWORK' (expected testnet or local)" >&2
+    exit 2
+    ;;
+esac
 touch "$STATE"
 # shellcheck disable=SC1090
 source "$STATE"
 
-# Official Blend v2 testnet deployment (blend-utils b05242df testnet.contracts.json).
-FACTORY=CDV6RX4CGPCOKGTBFS52V3LMWQGZN3LCQTXF5RVPOOCG4XVMHXQ4NTF6
-BACKSTOP=CBDVWXT433PRVTUNM56C3JREF3HIZHRBA64NB2C3B2UNCKIS65ZYCLZA
-COMET=CA5UTUUPHYL5K22UBRUVC37EARZUGYOSGK3IKIXG2JLCC5ZZLI4BDWDM
-BLND=CB22KRA3YZVCNCQI64JQ5WE7UY2VAV7WFLK6A2JN3HEX56T2EDAFO7QF
-USDC=CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU
-BLEND_ISSUER=GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56
-FAUCET=https://ewqw4hx7oa.execute-api.us-east-1.amazonaws.com/getAssets
-HORIZON=https://horizon-testnet.stellar.org
 ONE=10000000
 USDC_FOR_LENDING=$((500 * ONE))
+if [ "$NETWORK" = testnet ]; then
+  # Official Blend v2 testnet deployment (blend-utils b05242df testnet.contracts.json).
+  FACTORY=CDV6RX4CGPCOKGTBFS52V3LMWQGZN3LCQTXF5RVPOOCG4XVMHXQ4NTF6
+  BACKSTOP=CBDVWXT433PRVTUNM56C3JREF3HIZHRBA64NB2C3B2UNCKIS65ZYCLZA
+  COMET=CA5UTUUPHYL5K22UBRUVC37EARZUGYOSGK3IKIXG2JLCC5ZZLI4BDWDM
+  BLND=CB22KRA3YZVCNCQI64JQ5WE7UY2VAV7WFLK6A2JN3HEX56T2EDAFO7QF
+  USDC=CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU
+  BLEND_ISSUER=GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56
+  FAUCET=https://ewqw4hx7oa.execute-api.us-east-1.amazonaws.com/getAssets
+else
+  # Local market ids are saved in gate_a.local.env by stage local_blend.
+  FACTORY=${FACTORY:-}
+  BACKSTOP=${BACKSTOP:-}
+  COMET=${COMET:-}
+  BLND=${BLND:-}
+  USDC=${USDC:-}
+  BLEND_ISSUER=${BLEND_ISSUER:-}
+  FAUCET=
+fi
 
 save() { printf '%s=%q\n' "$1" "$2" >>"$STATE"; printf -v "$1" '%s' "$2"; }
 save_contract() {
@@ -57,6 +91,42 @@ addr() {
   a=$("$S" keys address "$1")
   [[ $a =~ ^G[A-Z2-7]{55}$ ]] || { echo "bad account id for $1: '$a'" >&2; return 1; }
   printf '%s\n' "$a"
+}
+
+local_account_exists() {
+  curl -sf -m 5 "$HORIZON/accounts/$1" >/dev/null 2>&1
+}
+
+# Fund a key from the local quickstart friendbot on port 8020. The RPC
+# advertises its container-internal port 8000, so use LOCAL_FRIENDBOT.
+local_friendbot_fund() {
+  local key=$1 a body code attempt
+  a=$(addr "$key") || return 1
+  local_account_exists "$a" && return 0
+  body=$(mktemp)
+  for attempt in $(seq 1 30); do
+    code=$(curl -s -m 30 -o "$body" -w '%{http_code}' "$LOCAL_FRIENDBOT?addr=$a" || true)
+    if [ "$code" = "200" ] || { [ "$code" = "400" ] && grep -qi 'already funded' "$body"; }; then
+      rm -f "$body"
+      return 0
+    fi
+    if [ "$code" != "000" ] && [ "$code" -lt 500 ]; then
+      echo "local friendbot refused $key ($a): HTTP $code $(cat "$body")" >&2
+      rm -f "$body"
+      return 1
+    fi
+    sleep 1
+  done
+  echo "local friendbot did not answer for $key ($a)" >&2
+  rm -f "$body"
+  return 1
+}
+
+predict_id() {
+  local salt=$1 out
+  out=$("$S" contract id wasm "${NET[@]}" --source-account tidelock-admin --salt "$salt" | tr -d '"\r\n ')
+  [[ $out =~ ^C[A-Z2-7]{55}$ ]] || { echo "could not derive contract id for salt $salt: '$out'" >&2; return 1; }
+  printf '%s\n' "$out"
 }
 
 # run LABEL CMD...: run a command, log its output, record its tx hash, print stdout.
@@ -124,9 +194,119 @@ print((t + datetime.timedelta(seconds=int(sys.argv[2]))).strftime("%Y-%m-%dT%H:%
 }
 
 stage_keys() {
+  local k
+  if [ "$NETWORK" = local ]; then
+    for k in tidelock-admin tidelock-whale tidelock-gissuer tidelock-holder; do
+      addr "$k" >/dev/null 2>&1 || "$S" keys generate "$k" "${NET[@]}" >/dev/null
+      local_friendbot_fund "$k"
+    done
+    return 0
+  fi
   for k in tidelock-admin tidelock-whale tidelock-gissuer tidelock-holder; do
     addr "$k" >/dev/null 2>&1 || "$S" keys generate "$k" "${NET[@]}" --fund
   done
+}
+
+# Local only: deploy the pinned Blend stack from blend-wasm/ (comet, emitter,
+# backstop, pool factory) plus local USDC and BLND SACs, and precompute the
+# deterministic NOTE, governor and cover addresses from fixed salts. No faucet
+# is used: the whale is minted BLND and USDC directly by the local admin.
+stage_local_blend() {
+  local admin whale id h pred
+  [ "$NETWORK" = local ] || { echo "stage local_blend is only for NETWORK=local" >&2; return 1; }
+  admin=$(addr tidelock-admin)
+  whale=$(addr tidelock-whale)
+
+  if [ -z "${BLEND_ISSUER:-}" ]; then
+    save BLEND_ISSUER "$admin"
+  fi
+  local note_default=000000000000000000000000000000000000000000000000000000000000000a
+  local governor_default=000000000000000000000000000000000000000000000000000000000000000b
+  local cover_default=000000000000000000000000000000000000000000000000000000000000000c
+  local pool_default=000000000000000000000000000000000000000000000000000000000000000d
+  [ -n "${NOTE_SALT:-}" ] || save NOTE_SALT "$note_default"
+  [ -n "${GOVERNOR_SALT:-}" ] || save GOVERNOR_SALT "$governor_default"
+  [ -n "${COVER_SALT:-}" ] || save COVER_SALT "$cover_default"
+  [ -n "${POOL_SALT:-}" ] || save POOL_SALT "$pool_default"
+  [ -n "${NOTE_ADDR:-}" ] || save_contract NOTE_ADDR "$(predict_id "$NOTE_SALT")"
+  [ -n "${GOVERNOR_ADDR:-}" ] || save_contract GOVERNOR_ADDR "$(predict_id "$GOVERNOR_SALT")"
+  [ -n "${COVER_ADDR:-}" ] || save_contract COVER_ADDR "$(predict_id "$COVER_SALT")"
+
+  if [ -z "${USDC:-}" ]; then
+    run usdc_sac_deploy "$S" contract asset deploy "${NET[@]}" --source tidelock-admin --asset "USDC:$BLEND_ISSUER" >/dev/null
+    id=$("$S" contract id asset "${NET[@]}" --asset "USDC:$BLEND_ISSUER" | tr -d '"\r\n ')
+    save_contract USDC "$id"
+  fi
+  if [ -z "${BLND:-}" ]; then
+    run blnd_sac_deploy "$S" contract asset deploy "${NET[@]}" --source tidelock-admin --asset "BLND:$BLEND_ISSUER" >/dev/null
+    id=$("$S" contract id asset "${NET[@]}" --asset "BLND:$BLEND_ISSUER" | tr -d '"\r\n ')
+    save_contract BLND "$id"
+  fi
+  if [ -z "${WHALE_TRUSTS:-}" ]; then
+    run whale_trust_usdc "$S" tx new change-trust "${NET[@]}" --source tidelock-whale --line "USDC:$BLEND_ISSUER" >/dev/null
+    run whale_trust_blnd "$S" tx new change-trust "${NET[@]}" --source tidelock-whale --line "BLND:$BLEND_ISSUER" >/dev/null
+    save WHALE_TRUSTS 1
+  fi
+  if [ -z "${LOCAL_MINTED:-}" ]; then
+    invoke whale_blnd_mint tidelock-admin "$BLND" mint --to "$whale" --amount $((120000000 * ONE)) >/dev/null
+    invoke whale_usdc_mint tidelock-admin "$USDC" mint --to "$whale" --amount $((3000000 * ONE)) >/dev/null
+    save LOCAL_MINTED 1
+  fi
+
+  if [ -z "${COMET:-}" ]; then
+    id=$(run comet_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/comet.wasm" | tr -d '"\r\n ')
+    save_contract COMET "$id"
+  fi
+  if [ -z "${COMET_INIT:-}" ]; then
+    invoke comet_init tidelock-whale "$COMET" init \
+      --controller "$whale" --tokens "[\"$BLND\",\"$USDC\"]" \
+      --weights "[\"8000000\",\"2000000\"]" \
+      --balances "[\"$((1000 * ONE))\",\"$((25 * ONE))\"]" --swap_fee 30000 >/dev/null
+    save COMET_INIT 1
+  fi
+
+  if [ -z "${EMITTER:-}" ]; then
+    id=$(run emitter_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/emitter.wasm" | tr -d '"\r\n ')
+    save_contract EMITTER "$id"
+  fi
+  if [ -z "${BLND_ADMIN_EMITTER:-}" ]; then
+    invoke blnd_set_admin tidelock-admin "$BLND" set_admin --new_admin "$EMITTER" >/dev/null
+    save BLND_ADMIN_EMITTER 1
+  fi
+
+  local backstop_salt=0000000000000000000000000000000000000000000000000000000000000003
+  local factory_salt=0000000000000000000000000000000000000000000000000000000000000004
+  local backstop_pred factory_pred
+  backstop_pred=$(predict_id "$backstop_salt")
+  factory_pred=$(predict_id "$factory_salt")
+  if [ -z "${EMITTER_INIT:-}" ]; then
+    invoke emitter_initialize tidelock-admin "$EMITTER" initialize \
+      --blnd_token "$BLND" --backstop "$backstop_pred" --backstop_token "$COMET" >/dev/null
+    save EMITTER_INIT 1
+  fi
+  if [ -z "${BACKSTOP:-}" ]; then
+    id=$(run backstop_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
+      --wasm "$ROOT/blend-wasm/backstop.wasm" --salt "$backstop_salt" \
+      -- --backstop_token "$COMET" --emitter "$EMITTER" --blnd_token "$BLND" \
+      --usdc_token "$USDC" --pool_factory "$factory_pred" --drop_list "[]" | tr -d '"\r\n ')
+    [ "$id" = "$backstop_pred" ] || { echo "backstop id $id != predicted $backstop_pred" >&2; return 1; }
+    save_contract BACKSTOP "$id"
+  fi
+  if [ -z "${POOL_WASM_HASH:-}" ]; then
+    h=$(run pool_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/pool.wasm")
+    [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "pool upload returned '$h', not a wasm hash" >&2; return 1; }
+    save POOL_WASM_HASH "$h"
+  fi
+  if [ -z "${FACTORY:-}" ]; then
+    id=$(run factory_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
+      --wasm "$ROOT/blend-wasm/pool_factory.wasm" --salt "$factory_salt" \
+      -- --pool_init_meta "{\"backstop\":\"$BACKSTOP\",\"blnd_id\":\"$BLND\",\"pool_hash\":\"$POOL_WASM_HASH\"}" | tr -d '"\r\n ')
+    [ "$id" = "$factory_pred" ] || { echo "factory id $id != predicted $factory_pred" >&2; return 1; }
+    save_contract FACTORY "$id"
+  fi
+  save LOCAL_BLEND_READY 1
+  echo "local Blend stack: factory $FACTORY backstop $BACKSTOP comet $COMET; USDC $USDC BLND $BLND"
+  echo "local predicted addresses: NOTE $NOTE_ADDR governor $GOVERNOR_ADDR cover $COVER_ADDR"
 }
 
 stage_gated() {
@@ -227,14 +407,20 @@ stage_note_queue() {
     h=$(awk '$1 == "pool_queue_note" { h = $2 } END { print h }' "$TXS")
     [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "pool_queue_note tx hash not recorded" >&2; return 1; }
     read -r ledger at <<<"$(tx_ledger_time "$h")"
-    unlock=$(unlock_utc "$at" 604800)
     save NOTE_INDEX "$idx"
     save NOTE_QUEUE_TX "$h"
     save NOTE_QUEUED_LEDGER "$ledger"
     save NOTE_QUEUED_AT "$at"
-    save NOTE_UNLOCK_AT "$unlock"
+    if [ "$NETWORK" = testnet ]; then
+      unlock=$(unlock_utc "$at" 604800)
+      save NOTE_UNLOCK_AT "$unlock"
+    fi
   fi
-  echo "NOTE reserve queued at index $NOTE_INDEX for $NOTE_ADDR: ledger $NOTE_QUEUED_LEDGER ($NOTE_QUEUED_AT), tx $NOTE_QUEUE_TX; unlocks $NOTE_UNLOCK_AT"
+  if [ "$NETWORK" = local ]; then
+    echo "NOTE reserve queued at index $NOTE_INDEX for $NOTE_ADDR during pool setup: ledger $NOTE_QUEUED_LEDGER ($NOTE_QUEUED_AT), tx $NOTE_QUEUE_TX; local note_apply applies it immediately while status is 6"
+  else
+    echo "NOTE reserve queued at index $NOTE_INDEX for $NOTE_ADDR: ledger $NOTE_QUEUED_LEDGER ($NOTE_QUEUED_AT), tx $NOTE_QUEUE_TX; unlocks $NOTE_UNLOCK_AT"
+  fi
 }
 
 # horizon_latest_close: UTC close time of the latest ledger.
@@ -254,6 +440,32 @@ stage_note_apply() {
     return 0
   fi
   [ -n "${NOTE_QUEUED_AT:-}" ] || { echo "NOTE reserve is not queued; run note_queue first" >&2; return 1; }
+  if [ "$NETWORK" = local ]; then
+    local st cfg
+    st=$(view "$POOL" get_config | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')
+    if [ "$st" != "6" ]; then
+      echo "local NOTE reserve needs pool setup status 6 (Blend applies reserve changes immediately only in setup); pool status is $st" >&2
+      return 1
+    fi
+    invoke pool_set_note tidelock-holder "$POOL" set_reserve --asset "$NOTE_ADDR" >/dev/null
+    h=$(awk '$1 == "pool_set_note" { h = $2 } END { print h }' "$TXS")
+    [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "pool_set_note tx hash not recorded" >&2; return 1; }
+    read -r ledger at <<<"$(tx_ledger_time "$h")"
+    cfg=$(view "$POOL" get_reserve --asset "$NOTE_ADDR")
+    python3 -c '
+import json, sys
+c = json.loads(sys.argv[1])["config"]
+want = json.loads(sys.argv[2])
+for k in ("decimals", "c_factor", "l_factor", "util", "max_util", "r_base", "r_one", "r_two", "r_three", "reactivity", "index", "supply_cap", "enabled"):
+    assert c[k] == want[k], (k, c[k], want[k])
+' "$cfg" "$(note_reserve_config "${NOTE_INDEX:-2}")" || { echo "NOTE reserve config after set_reserve does not match" >&2; return 1; }
+    save NOTE_APPLIED_TX "$h"
+    save NOTE_APPLIED_LEDGER "$ledger"
+    save NOTE_APPLIED_AT "$at"
+    save NOTE_APPLIED 1
+    echo "NOTE reserve applied for $NOTE_ADDR at ledger $ledger ($at), tx $h while the pool was still in setup (status 6)"
+    return 0
+  fi
   now=$(horizon_latest_close) || { echo "could not read latest ledger close time" >&2; return 1; }
   if [[ "$now" < "$NOTE_UNLOCK_AT" ]]; then
     echo "NOTE reserve unlocks at $NOTE_UNLOCK_AT (latest ledger close $now); rerun note_apply then" >&2
@@ -546,6 +758,28 @@ join_and_deposit() {
 # funding and activation cannot drop it below.
 stage_fund() {
   local t
+  if [ "$NETWORK" = local ]; then
+    local whale
+    whale=$(addr tidelock-whale)
+    [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
+    [ -n "${BACKSTOP:-}" ] || { echo "BACKSTOP is not set; run stage local_blend first" >&2; return 1; }
+    if [ -z "${LOCAL_BACKSTOP_FUNDED:-}" ]; then
+      invoke local_comet_join tidelock-whale "$COMET" join_pool \
+        --pool_amount_out "$((10000000 * ONE))" \
+        --max_amounts_in "[\"$((110000000 * ONE))\",\"$((2600000 * ONE))\"]" \
+        --user "$whale" >/dev/null
+      invoke local_backstop_deposit tidelock-whale "$BACKSTOP" deposit \
+        --from "$whale" --pool_address "$POOL" --amount "$((50000 * ONE))" >/dev/null
+      save LOCAL_BACKSTOP_FUNDED 1
+    fi
+    t=$(threshold)
+    if [ "$t" -lt 10300000 ]; then
+      echo "local backstop threshold $t / 10000000 is below 10300000" >&2
+      return 1
+    fi
+    echo "threshold $t / 10000000 after local minted backstop funding: funded"
+    return 0
+  fi
   t=$(threshold)
   while [ "$t" -lt 10300000 ]; do
     echo "threshold $t / 10000000 after ${CLAIMS:-0} claims"
@@ -608,7 +842,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   case "${1:-all}" in
     all) stage_keys; stage_gated; stage_oracle; stage_pool; stage_fund; stage_activate; stage_oracle; stage_borrow; stage_status ;;
     later) stage_note_apply; stage_note_oracle; stage_note_deploy; stage_governor; stage_cover; stage_cover_authorize ;;
-    keys | gated | oracle | pool | note_queue | note_apply | note_oracle | note_deploy | cover | cover_authorize | governor | fund | activate | borrow | status) "stage_$1" ;;
+    keys | local_blend | gated | oracle | pool | note_queue | note_apply | note_oracle | note_deploy | cover | cover_authorize | governor | fund | activate | borrow | status) "stage_$1" ;;
     *) echo "unknown stage $1" >&2; exit 2 ;;
   esac
 fi

@@ -1,0 +1,87 @@
+# Local demo rehearsal (ops lane)
+
+`NETWORK=local make demo` (or `scripts/demo-local.sh`) rehearses the whole
+testnet demo on a local Stellar network, with no testnet transactions.
+
+## Network and state files
+
+- Starts or reuses only its own quickstart container, `stellar-ops-local`, on
+  host port 8020 (`stellar container start local --protocol-version 30 --name
+  ops-local --ports-mapping 8020:8000`). It never touches other containers
+  such as `stellar-tidelock-local` or `stellar-keeper-*`.
+- Configures a separate stellar-cli network alias, `ops-local`, pointing at
+  `http://localhost:8020/soroban/rpc` with passphrase `Standalone Network ;
+  February 2017`.
+- Local state is kept out of the testnet files: `scripts/testnet/gate_a.local.env`,
+  `scripts/testnet/gate_f.local.env`, `deployments/local-demo.json`, and the
+  `*.local.txs` / `*.local.log` run logs. `scripts/testnet/gate_a.env`,
+  `gate_a.txs`, `gate_f.env`, `deployments/testnet.json` and
+  `scripts/testnet/demo.txs` are never written.
+- If the container is fresh and has none of the saved accounts, local-only
+  state is cleared and redeployed with the same fixed salts.
+
+## Market deployment
+
+`scripts/demo-local.sh` runs the same `gate_a.sh` stages pointed at local:
+
+`keys`, `local_blend`, `gated`, `oracle`, `pool`, `note_queue`, `note_apply`,
+`note_oracle`, `note_deploy`, `fund`, `activate`, `borrow`, `governor`,
+`cover`, `cover_authorize`.
+
+`local_blend` deploys the pinned Blend stack from `blend-wasm/` (comet,
+emitter, backstop, pool factory, oracle mock, pool via the factory) plus local
+USDC and BLND SACs issued by `tidelock-admin`. The whale is minted 120,000,000
+BLND and 3,000,000 USDC, joins the comet with 10,000,000 LP and deposits
+50,000 LP into the backstop for the pool (no external faucet). The NOTE reserve
+is queued at index 2 and applied while the pool is still in setup (see below),
+NOTE is deployed at its precomputed salt with the cover as minter, the pool
+governor is deployed and takes the pool admin role, the cover is deployed, and
+the GATED issuer authorizes the cover on GATED.
+
+## Local NOTE reserve path (why there is no timelock wait)
+
+Blend applies a queued reserve change immediately while the pool is in setup
+(`PoolConfig.status == 6`), before `set_status` activates it. The pinned wasm
+used in `gates/src/fixture.rs` relies on this (reserves are set while the pool
+is in setup, when changes apply at once). Locally `gate_a.sh` follows the same
+path:
+
+1. `stage_pool` adds USDC and GATED reserves while status is 6.
+2. `stage_note_queue` queues NOTE at index 2 (`queue_set_reserve`) still while
+   status is 6.
+3. `stage_note_apply` (local branch) checks `get_config.status == 6`, calls
+   `set_reserve(NOTE)` as `tidelock-holder`, verifies the applied config
+   (`index 2`, `l_factor 0`, `util 0`, `max_util 1`, `c_factor 9000000`), and
+   only then does `stage_activate` call `set_status(0)`.
+
+This is Blend's own setup path, not a timed-out bypass: the pool is not yet
+active when the reserve is listed. On testnet the pool was already active
+(status 0) from 18 Dec when the NOTE reserve was queued on 19 Dec, so Blend's
+7-day timestamp timelock (unlock 2026-12-26T13:47:55Z) applies; on local the
+reserve is applied in setup at ledger 462 with no wait.
+
+## Differences from testnet
+
+- Blend contracts are deployed locally from the pinned `blend-wasm/` files
+  (comet, emitter, backstop, pool factory, oracle mock, pool); testnet uses
+  Blend's official factory, backstop, comet and oracle on the official
+  deployment.
+- Backstop funding is locally minted BLND/USDC joined into the comet and
+  deposited as 50,000 LP; testnet used Blend's testnet faucet claims (25
+  accounts). The local threshold is 781250000 / 10000000 (7812.5%); testnet was
+  113.9%.
+- USDC and BLND are SACs issued by the local `tidelock-admin` account; testnet
+  USDC/BLND are issued by Blend's test issuer.
+- Local ledger close time is 1 s, so the 205-ledger auction decay wait is about
+  3.5 minutes and the 17,280-ledger redemption delay is about 4.8 hours (testnet
+  is 5 s/ledger, about 24 hours for redemption).
+- Locally `tidelock-holder` is topped up with USDC by the admin issuer across
+  reruns (there is no external testnet liquidity source); testnet relies on the
+  borrowed 100 USDC and the end-of-run sweeps.
+- Local keys use the existing `tidelock-*` names on the standalone chain funded
+  by the local friendbot at `http://localhost:8020/friendbot`. The RPC
+  advertises its container-internal port 8000, so the scripts fund directly on
+  port 8020 instead.
+- Title mode runs `gate_f.sh` against `gate_f.local.env` / `gate_f.local.txs` /
+  `gate_f.local.log`; TPROBE and TCASH are deployed locally from the same
+  issuer keys.

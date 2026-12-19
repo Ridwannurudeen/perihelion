@@ -2,8 +2,10 @@ STELLAR ?= stellar
 CARGO_TARGET_DIR ?= target
 WASM_DIR := $(CARGO_TARGET_DIR)/wasm32v1-none/release
 REF ?=
+NETWORK ?= testnet
 
 export CARGO_TARGET_DIR
+export NETWORK
 
 .PHONY: all fmt test build verify demo demo-complete health clean-clone
 

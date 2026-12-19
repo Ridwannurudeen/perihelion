@@ -17,21 +17,31 @@
 # deployments/testnet.json.
 set -euo pipefail
 
+NETWORK=${NETWORK:-testnet}
 SCRIPTS=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPTS/.." && pwd)
 TESTNET=$SCRIPTS/testnet
+if [ "$NETWORK" = local ] && [ -z "${TIDELOCK_LOCAL_READY:-}" ]; then
+  exec bash "$SCRIPTS/demo-local.sh"
+fi
 
-# gate_a.sh loads the testnet contract state, pod-governor handover helpers and
+# gate_a.sh loads the selected contract state, governor handover helpers and
 # the reserve/oracle helpers reused by the demo setup.
 # shellcheck source=testnet/gate_a.sh
 # shellcheck disable=SC1091
 source "$TESTNET/gate_a.sh"
 TESTNET="$ROOT/scripts/testnet"
 export STELLAR="$S"
+if [ "$NETWORK" = local ]; then
+  DEMO_TXS="$TESTNET/demo.local.txs"
+  STATE_JSON="$ROOT/deployments/local-demo.json"
+else
+  DEMO_TXS="$TESTNET/demo.txs"
+  STATE_JSON="$ROOT/deployments/testnet.json"
+fi
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-DEMO_TXS="$TESTNET/demo.txs"
 DEMO_TX_RECORDS="$WORK/demo_txs.tsv"
 : >>"$DEMO_TXS"
 : >"$DEMO_TX_RECORDS"
@@ -315,9 +325,17 @@ STRANGER_KEY="tdemo-${RUN}-stranger"
 
 new_account() {
   local key=$1
-  if ! "$S" keys generate "$key" "${NET[@]}" --fund >/dev/null 2>"$WORK/keygen.err"; then
-    { echo "could not generate/fund demo key $key"; cat "$WORK/keygen.err"; } >&2
-    return 1
+  if [ "$NETWORK" = local ]; then
+    if ! "$S" keys generate "$key" "${NET[@]}" >/dev/null 2>"$WORK/keygen.err" ||
+      ! local_friendbot_fund "$key" 2>>"$WORK/keygen.err"; then
+      { echo "could not generate/fund demo key $key"; cat "$WORK/keygen.err"; } >&2
+      return 1
+    fi
+  else
+    if ! "$S" keys generate "$key" "${NET[@]}" --fund >/dev/null 2>"$WORK/keygen.err"; then
+      { echo "could not generate/fund demo key $key"; cat "$WORK/keygen.err"; } >&2
+      return 1
+    fi
   fi
   "$S" keys address "$key"
 }
@@ -429,11 +447,15 @@ row_tx "Loan 2: outsider $OUTSIDER supplied $OUTSIDER_COLLATERAL USDC as Blend c
   --requests "[{\"request_type\":2,\"address\":\"$USDC\",\"amount\":\"$OUTSIDER_COLLATERAL\"}]"
 
 TARGET_LEDGER=$((AUCTION_LEDGER + 1 + FILL_DELAY_BLOCKS))
-echo "Waiting for Blend's auction bid to decay past block 200 (target ledger $TARGET_LEDGER, about $((FILL_DELAY_BLOCKS * 5 / 60)) minutes at 5s per ledger) so a partial fill leaves bad debt..."
+if [ "$NETWORK" = local ]; then
+  echo "Waiting for Blend's auction bid to decay past block 200 (target ledger $TARGET_LEDGER, about $FILL_DELAY_BLOCKS seconds at 1s per ledger) so a partial fill leaves bad debt..."
+else
+  echo "Waiting for Blend's auction bid to decay past block 200 (target ledger $TARGET_LEDGER, about $((FILL_DELAY_BLOCKS * 5 / 60)) minutes at 5s per ledger) so a partial fill leaves bad debt..."
+fi
 while :; do
   now_ledger=$(latest_ledger_seq)
   [ "$now_ledger" -ge "$TARGET_LEDGER" ] && break
-  sleep 4
+  if [ "$NETWORK" = local ]; then sleep 1; else sleep 4; fi
 done
 
 row_tx "Loan 2: outsider filled ${FILL_PERCENT}% of the decayed liquidation auction, taking seized NOTE collateral and its matching USDC debt" \
@@ -573,7 +595,7 @@ reject_sim "Error(Contract, #12)" \
   "$S" contract invoke "${NET[@]}" --send=no --source "$STRANGER_KEY" --id "$COVER" -- \
   complete_redeem --holder "$OUTSIDER"
 
-python3 - "$ROOT/deployments/testnet.json" "$DEMO_TX_RECORDS" \
+python3 - "$STATE_JSON" "$DEMO_TX_RECORDS" \
   "$RUN" "$BUYER_KEY" "$BUYER" "$BORROWER_KEY" "$BORROWER" \
   "$OUTSIDER_KEY" "$OUTSIDER" "$STRANGER_KEY" "$STRANGER" \
   "$ESCROW1" "$ESCROW2" "$OUTSIDER_NOTE" "$MIN_PAYOUT" "$EXPECTED_PAYOUT" \
@@ -659,7 +681,7 @@ with open(path, "w") as f:
     json.dump(data, f, indent=2)
     f.write("\n")
 PY
-echo "Saved redemption request data and story tx hashes to deployments/testnet.json (ready ledger $READY_LEDGER)."
+echo "Saved redemption request data and story tx hashes to $STATE_JSON (ready ledger $READY_LEDGER)."
 
 # Restore the 1.00 USD NOTE price and sweep demo USDC back to the liquidity account.
 row_tx "Cleanup: restored the NOTE oracle price to 1.00 USD for the next run" oracle_restore \
@@ -688,10 +710,15 @@ for stage in keys asset accounts deploy; do
     exit 1
   fi
 done
+if [ "$NETWORK" = local ]; then
+  GATE_F_ENV="$TESTNET/gate_f.local.env"
+else
+  GATE_F_ENV="$TESTNET/gate_f.env"
+fi
 # shellcheck disable=SC1090,SC1091
-source "$TESTNET/gate_f.env"
+source "$GATE_F_ENV"
 if [ -z "${DESK:-}" ] || [ -z "${PROBE:-}" ] || [ -z "${CASH:-}" ]; then
-  echo "gate_f.env is missing DESK, PROBE or CASH" >&2
+  echo "$GATE_F_ENV is missing DESK, PROBE or CASH" >&2
   exit 1
 fi
 
@@ -735,10 +762,11 @@ say_tx "Title mode: TitleDesk.deliver returned Delivered: the $TITLE_SHARES TPRO
 # ---------------------------------------------------------------------------
 # Write the deployment file for the web app (keeps earlier run references).
 # ---------------------------------------------------------------------------
-python3 - "$ROOT/deployments/testnet.json" "$DEMO_TX_RECORDS" \
+python3 - "$STATE_JSON" "$DEMO_TX_RECORDS" \
   "$POOL" "$ORACLE" "$GATED" "$USDC" "$NOTE_ADDR" "$COVER" "$GOVERNOR" \
   "$DESK" "$PROBE" "$CASH" "$RUN" "$ESCROW1" "$ESCROW2" "$TITLE_ESCROW" \
-  "$GATED_ISSUER" "$(addr tidelock-desk)" <<'PY'
+  "$GATED_ISSUER" "$(addr tidelock-desk)" "$NETWORK" "$CHAIN_NETWORK" "$HORIZON" \
+  "$NETWORK_PASSPHRASE" <<'PY'
 import datetime
 import json
 import os
@@ -763,17 +791,28 @@ import sys
     title_escrow,
     issuer,
     title_admin,
-) = sys.argv[1:19]
+    network,
+    chain_network,
+    horizon,
+    passphrase,
+) = sys.argv[1:23]
 
 data = {}
 if os.path.exists(path):
     with open(path) as f:
         data = json.load(f)
 
-data.setdefault("network", "testnet")
-data.setdefault("networkPassphrase", "Test SDF Network ; September 2015")
-data.setdefault("rpcUrl", "https://soroban-testnet.stellar.org")
-data.setdefault("horizonUrl", "https://horizon-testnet.stellar.org")
+if network == "local":
+    data.setdefault("network", "local")
+    data.setdefault("networkPassphrase", passphrase)
+    data.setdefault("rpcUrl", "http://localhost:8020/soroban/rpc")
+    data.setdefault("horizonUrl", horizon)
+    data.setdefault("friendbotUrl", "http://localhost:8020/friendbot")
+else:
+    data.setdefault("network", "testnet")
+    data.setdefault("networkPassphrase", "Test SDF Network ; September 2015")
+    data.setdefault("rpcUrl", "https://soroban-testnet.stellar.org")
+    data.setdefault("horizonUrl", "https://horizon-testnet.stellar.org")
 contracts = dict(data.get("contracts") or {})
 contracts.update(
     pool=pool,
@@ -832,6 +871,6 @@ with open(path, "w") as f:
     json.dump(data, f, indent=2)
     f.write("\n")
 PY
-echo "Updated deployments/testnet.json with this run's loans, title escrow and story tx hashes."
+echo "Updated $STATE_JSON with this run's loans, title escrow and story tx hashes."
 
 echo "Demo complete: covered loan repaid, liquidated loan settled, outsider redemption requested (completes after 17,280 ledgers with make demo-complete), and TitleDesk delivered."
