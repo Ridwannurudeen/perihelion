@@ -817,6 +817,16 @@ stage_borrow() {
       --requests "[{\"request_type\":2,\"address\":\"$GATED\",\"amount\":\"$((1000 * ONE))\"},{\"request_type\":4,\"address\":\"$USDC\",\"amount\":\"$((100 * ONE))\"}]" >/dev/null
     save BORROWED 1
   fi
+  if [ "$NETWORK" = local ]; then
+    # The local admin is USDC's issuer and the demo funds its fresh accounts
+    # from tidelock-holder. Keep that faucet topped up across reruns and failed
+    # runs, since locally there is no testnet-style external liquidity source.
+    local bal target=$((1000 * ONE))
+    bal=$(num "$USDC" balance --id "$holder" | tr -d '"')
+    if [[ $bal =~ ^[0-9]+$ ]] && [ "$bal" -lt "$target" ]; then
+      invoke local_holder_usdc_mint tidelock-admin "$USDC" mint --to "$holder" --amount $((target - bal)) >/dev/null
+    fi
+  fi
 }
 
 stage_status() {
