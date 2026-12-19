@@ -25,6 +25,7 @@ pub enum NoteError {
     InsufficientAllowance = 3,
     InvalidExpiration = 4,
     NegativeAmount = 5,
+    ZeroAmount = 6,
 }
 
 #[contracttype]
@@ -130,6 +131,13 @@ fn require_nonnegative(e: &Env, amount: i128) {
     }
 }
 
+fn require_positive(e: &Env, amount: i128) {
+    require_nonnegative(e, amount);
+    if amount == 0 {
+        panic_with_error!(e, NoteError::ZeroAmount);
+    }
+}
+
 fn spend_allowance(e: &Env, from: &Address, spender: &Address, amount: i128) {
     let key = Key::Allowance(AllowanceKey {
         from: from.clone(),
@@ -151,7 +159,6 @@ fn spend_allowance(e: &Env, from: &Address, spender: &Address, amount: i128) {
 }
 
 fn move_balance(e: &Env, from: &Address, to: &Address, amount: i128) {
-    require_nonnegative(e, amount);
     let from_balance = read_balance(e, from);
     if from_balance < amount {
         panic_with_error!(e, NoteError::InsufficientBalance);
@@ -209,6 +216,7 @@ impl TokenInterface for Note {
     fn transfer(e: Env, from: Address, to: MuxedAddress, amount: i128) {
         from.require_auth();
         let config = load(&e);
+        require_positive(&e, amount);
         let to = to.address();
         check_transfer(&e, &config.pool, &from, &to);
         move_balance(&e, &from, &to, amount);
@@ -217,6 +225,7 @@ impl TokenInterface for Note {
     fn transfer_from(e: Env, spender: Address, from: Address, to: Address, amount: i128) {
         spender.require_auth();
         let config = load(&e);
+        require_positive(&e, amount);
         check_transfer(&e, &config.pool, &from, &to);
         spend_allowance(&e, &from, &spender, amount);
         move_balance(&e, &from, &to, amount);
@@ -225,7 +234,7 @@ impl TokenInterface for Note {
     fn burn(e: Env, from: Address, amount: i128) {
         let config = load(&e);
         config.minter.require_auth();
-        require_nonnegative(&e, amount);
+        require_positive(&e, amount);
         let balance = read_balance(&e, &from);
         if balance < amount {
             panic_with_error!(&e, NoteError::InsufficientBalance);
@@ -235,7 +244,7 @@ impl TokenInterface for Note {
 
     fn burn_from(e: Env, spender: Address, from: Address, amount: i128) {
         spender.require_auth();
-        require_nonnegative(&e, amount);
+        require_positive(&e, amount);
         spend_allowance(&e, &from, &spender, amount);
         let balance = read_balance(&e, &from);
         if balance < amount {
@@ -285,7 +294,7 @@ impl Note {
     pub fn mint(e: Env, to: Address, amount: i128) {
         let config = load(&e);
         config.minter.require_auth();
-        require_nonnegative(&e, amount);
+        require_positive(&e, amount);
         if !is_registered(&e, &to) {
             panic_with_error!(&e, NoteError::NotAllowed);
         }

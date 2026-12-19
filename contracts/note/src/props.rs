@@ -2,13 +2,12 @@ use super::*;
 extern crate std;
 use proptest::prelude::*;
 use soroban_sdk::{
-    testutils::{Address as _, Ledger, MockAuth, MockAuthInvoke},
+    testutils::{Address as _, EnvTestConfig, Ledger, MockAuth, MockAuthInvoke},
     xdr::{ScErrorCode, ScErrorType},
     Address, ConversionError, Env, Error, IntoVal, InvokeError, String, Val,
 };
 
 const LEDGER: u32 = 1_000;
-const ZERO_AMOUNT_ERROR: u32 = 6;
 const N: usize = 6;
 const MINTER: usize = 0;
 const POOL: usize = 1;
@@ -26,7 +25,10 @@ fn contract_error(error: NoteError) -> Error {
 }
 
 fn base_env() -> Env {
-    let e = Env::default();
+    let mut e = Env::default();
+    e.set_config(EnvTestConfig {
+        capture_snapshot_at_drop: false,
+    });
     e.ledger().with_mut(|li| {
         li.sequence_number = LEDGER;
         li.min_temp_entry_ttl = 500_000;
@@ -123,7 +125,6 @@ fn mint_as(
 ) -> Result<(), Failure> {
     set_auth(e, signer, &f.id, "mint", (to.clone(), amount).into_val(e));
     let result = f.client(e).try_mint(to, &amount);
-    e.mock_auths(&[]);
     outcome(result)
 }
 
@@ -141,7 +142,6 @@ fn register_as(
         (holder.clone(),).into_val(e),
     );
     let result = f.client(e).try_register(holder);
-    e.mock_auths(&[]);
     outcome(result)
 }
 
@@ -159,7 +159,6 @@ fn unregister_as(
         (holder.clone(),).into_val(e),
     );
     let result = f.client(e).try_unregister(holder);
-    e.mock_auths(&[]);
     outcome(result)
 }
 
@@ -179,7 +178,6 @@ fn transfer_as(
         (from.clone(), to.clone(), amount).into_val(e),
     );
     let result = f.client(e).try_transfer(from, to, &amount);
-    e.mock_auths(&[]);
     outcome(result)
 }
 
@@ -200,7 +198,6 @@ fn transfer_from_as(
         (spender.clone(), from.clone(), to.clone(), amount).into_val(e),
     );
     let result = f.client(e).try_transfer_from(spender, from, to, &amount);
-    e.mock_auths(&[]);
     outcome(result)
 }
 
@@ -223,7 +220,6 @@ fn approve_as(
     let result = f
         .client(e)
         .try_approve(from, spender, &amount, &expiration_ledger);
-    e.mock_auths(&[]);
     outcome(result)
 }
 
@@ -242,7 +238,6 @@ fn burn_as(
         (from.clone(), amount).into_val(e),
     );
     let result = f.client(e).try_burn(from, &amount);
-    e.mock_auths(&[]);
     outcome(result)
 }
 
@@ -262,7 +257,6 @@ fn burn_from_as(
         (spender.clone(), from.clone(), amount).into_val(e),
     );
     let result = f.client(e).try_burn_from(spender, from, &amount);
-    e.mock_auths(&[]);
     outcome(result)
 }
 
@@ -372,10 +366,12 @@ fn expiration_for(ledger: u32, offset: i32) -> u32 {
 }
 
 fn check_positive(amount: i128) -> Option<Error> {
-    if amount < 0 {
-        Some(contract_error(NoteError::NegativeAmount))
-    } else if amount == 0 {
-        Some(Error::from_contract_error(ZERO_AMOUNT_ERROR))
+    if amount <= 0 {
+        Some(if amount < 0 {
+            contract_error(NoteError::NegativeAmount)
+        } else {
+            contract_error(NoteError::ZeroAmount)
+        })
     } else {
         None
     }
@@ -560,40 +556,119 @@ impl Model {
     }
 }
 
+fn read_registered(e: &Env, f: &Fixture, idx: usize) -> bool {
+    e.storage()
+        .persistent()
+        .get::<_, bool>(&Key::Registered(f.actors[idx].clone()))
+        .unwrap_or(false)
+}
+
+fn read_stored_balance(e: &Env, f: &Fixture, idx: usize) -> i128 {
+    e.storage()
+        .persistent()
+        .get::<_, i128>(&Key::Balance(f.actors[idx].clone()))
+        .unwrap_or(0)
+}
+
+fn read_stored_allowance(e: &Env, f: &Fixture, from: usize, spender: usize) -> Option<(i128, u32)> {
+    e.storage()
+        .persistent()
+        .get::<_, AllowanceValue>(&Key::Allowance(AllowanceKey {
+            from: f.actors[from].clone(),
+            spender: f.actors[spender].clone(),
+        }))
+        .map(|value| (value.amount, value.expiration_ledger))
+}
+
+fn assert_allowance_matches(stored: Option<(i128, u32)>, expected: Allowance, context: &str) {
+    if expected.amount == 0 {
+        assert!(stored.is_none(), "{context}: expected absent");
+    } else {
+        let (amount, expiration) = stored.unwrap_or_else(|| panic!("{context}: missing"));
+        assert_eq!(amount, expected.amount, "{context}: amount");
+        assert_eq!(expiration, expected.expiration, "{context}: expiration");
+    }
+}
+
+fn assert_touched_state(e: &Env, f: &Fixture, model: &Model, op: &Op) {
+    let a = op.a as usize;
+    let b = op.b as usize;
+    let c = op.c as usize;
+    e.as_contract(&f.id, || {
+        let mut balances = [false; N];
+        let mut registrations = [false; N];
+        let mut allowances = [(0usize, 0usize); 1];
+        let mut allowance_count = 0;
+        match op.kind {
+            0 => balances[a] = true,
+            1 | 2 => registrations[a] = true,
+            3 => {
+                balances[a] = true;
+                balances[b] = true;
+            }
+            4 => {
+                balances[b] = true;
+                balances[c] = true;
+                allowances[0] = (b, a);
+                allowance_count = 1;
+            }
+            5 => {
+                allowances[0] = (a, b);
+                allowance_count = 1;
+            }
+            6 => balances[a] = true,
+            7 => {
+                balances[b] = true;
+                allowances[0] = (b, a);
+                allowance_count = 1;
+            }
+            _ => unreachable!(),
+        }
+        for i in 0..N {
+            if balances[i] {
+                assert_eq!(
+                    read_stored_balance(e, f, i),
+                    model.balances[i],
+                    "stored balance {i}"
+                );
+            }
+            if registrations[i] {
+                assert_eq!(
+                    read_registered(e, f, i),
+                    model.registered[i],
+                    "registration {i}"
+                );
+            }
+        }
+        for &(from, spender) in &allowances[..allowance_count] {
+            assert_allowance_matches(
+                read_stored_allowance(e, f, from, spender),
+                model.allowances[from][spender],
+                "allowance",
+            );
+        }
+    });
+}
+
 fn assert_state(e: &Env, f: &Fixture, model: &Model) {
     e.as_contract(&f.id, || {
         for i in 0..N {
-            let registered = e
-                .storage()
-                .persistent()
-                .get::<_, bool>(&Key::Registered(f.actors[i].clone()))
-                .unwrap_or(false);
-            assert_eq!(registered, model.registered[i], "registration {i}");
-            let balance = e
-                .storage()
-                .persistent()
-                .get::<_, i128>(&Key::Balance(f.actors[i].clone()))
-                .unwrap_or(0);
-            assert_eq!(balance, model.balances[i], "stored balance {i}");
+            assert_eq!(
+                read_registered(e, f, i),
+                model.registered[i],
+                "registration {i}"
+            );
+            assert_eq!(
+                read_stored_balance(e, f, i),
+                model.balances[i],
+                "stored balance {i}"
+            );
             for j in 0..N {
-                let stored = e
-                    .storage()
-                    .persistent()
-                    .get::<_, AllowanceValue>(&Key::Allowance(AllowanceKey {
-                        from: f.actors[i].clone(),
-                        spender: f.actors[j].clone(),
-                    }));
-                let expected = model.allowances[i][j];
-                if expected.amount == 0 {
-                    assert!(stored.is_none(), "allowance {i}->{j} should be absent");
-                } else {
-                    let stored = stored.unwrap_or_else(|| panic!("allowance {i}->{j} missing"));
-                    assert_eq!(stored.amount, expected.amount, "allowance {i}->{j} amount");
-                    assert_eq!(
-                        stored.expiration_ledger, expected.expiration,
-                        "allowance {i}->{j} expiration"
-                    );
-                }
+                assert_allowance_matches(
+                    read_stored_allowance(e, f, i, j),
+                    model.allowances[i][j],
+                    "stored allowance",
+                );
             }
         }
     });
@@ -658,8 +733,8 @@ fn amount_strategy() -> impl Strategy<Value = i128> {
     prop_oneof![
         1 => Just(0i128),
         2 => Just(1i128),
-        6 => (1i128..=200i128),
-        2 => (-10i128..=-1i128),
+        6 => 1i128..=200i128,
+        2 => -10i128..=-1i128,
         1 => Just(i128::MIN),
     ]
 }
@@ -775,22 +850,19 @@ fn check_expectation(
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(12))]
+    #![proptest_config(ProptestConfig::with_cases(16))]
     #[test]
     fn random_operation_sequences_preserve_supply_holding_and_allowances(
-        ops in proptest::collection::vec(op_strategy(), 32)
+        ops in proptest::collection::vec(op_strategy(), 48)
     ) {
         let e = base_env();
         let f = Fixture::new(&e);
         let mut model = seed_model(&e, &f);
-        assert_state(&e, &f, &model);
-        assert_public_state(&e, &f, &model);
 
         for op in &ops {
             if op.advance > 0 {
                 model.ledger += op.advance;
                 e.ledger().with_mut(|li| li.sequence_number = model.ledger);
-                assert_state(&e, &f, &model);
             }
 
             let required = match op.kind {
@@ -817,9 +889,10 @@ proptest! {
             let result = execute(&e, &f, op, signer);
             check_expectation(op, &expected, &result, &next);
             model = next;
-            assert_state(&e, &f, &model);
+            assert_touched_state(&e, &f, &model, op);
             prop_assert_eq!(model.total(), model.minted - model.burned, "op {:?}", op);
         }
+        assert_state(&e, &f, &model);
         assert_public_state(&e, &f, &model);
     }
 }
@@ -836,7 +909,7 @@ fn zero_amounts_are_rejected_everywhere() {
     assert!(mint_as(&e, &f, Some(minter), holder, 100).is_ok());
     assert!(approve_as(&e, &f, Some(holder), holder, spender, 50, LEDGER + 10).is_ok());
 
-    let zero = Error::from_contract_error(ZERO_AMOUNT_ERROR);
+    let zero = contract_error(NoteError::ZeroAmount);
     assert_error(mint_as(&e, &f, Some(minter), holder, 0), zero, "mint zero");
     assert_error(
         transfer_as(&e, &f, Some(holder), holder, pool, 0),
@@ -1080,6 +1153,32 @@ fn transfers_only_move_between_pool_and_registered_holder() {
 }
 
 #[test]
+fn pool_is_the_only_unregistered_holder_by_design() {
+    let e = base_env();
+    let f = Fixture::new(&e);
+    let minter = &f.actors[MINTER];
+    let pool = &f.actors[POOL];
+    let holder = &f.actors[HOLDER_A];
+    let spender = &f.actors[SPENDER];
+    assert!(register_as(&e, &f, Some(minter), holder).is_ok());
+    assert!(mint_as(&e, &f, Some(minter), holder, 100).is_ok());
+    assert!(!stored_registered(&e, &f.id, pool));
+
+    assert_error(
+        mint_as(&e, &f, Some(minter), pool, 1),
+        contract_error(NoteError::NotAllowed),
+        "mint to unregistered pool",
+    );
+    assert!(transfer_as(&e, &f, Some(holder), holder, pool, 10).is_ok());
+    assert!(approve_as(&e, &f, Some(holder), holder, spender, 5, LEDGER + 10).is_ok());
+    assert!(transfer_from_as(&e, &f, Some(spender), spender, holder, pool, 5).is_ok());
+    assert_eq!(f.client(&e).balance(pool), 15);
+    assert!(transfer_as(&e, &f, Some(pool), pool, holder, 15).is_ok());
+    assert_eq!(f.client(&e).balance(pool), 0);
+    assert_eq!(f.client(&e).balance(holder), 100);
+}
+
+#[test]
 fn unregistering_holder_with_balance_freezes_it() {
     let e = base_env();
     let f = Fixture::new(&e);
@@ -1222,7 +1321,7 @@ fn amounts_sweep_rejects_negative_and_zero() {
         let expected = if amount < 0 {
             contract_error(NoteError::NegativeAmount)
         } else {
-            Error::from_contract_error(ZERO_AMOUNT_ERROR)
+            contract_error(NoteError::ZeroAmount)
         };
         assert_error(
             mint_as(&e, &f, Some(minter), holder, amount),
@@ -1344,9 +1443,11 @@ fn overflowing_amounts_are_rejected_and_change_nothing() {
     assert_eq!(f.client(&e).balance(pool), i128::MAX);
     assert_eq!(f.client(&e).allowance(holder, spender), i128::MAX);
 
-    assert!(burn_as(&e, &f, Some(minter), holder, i128::MAX).is_ok());
+    assert!(burn_from_as(&e, &f, Some(spender), spender, holder, i128::MAX).is_ok());
     assert_eq!(f.client(&e).balance(holder), 0);
-    assert_eq!(f.client(&e).balance(pool), i128::MAX);
+    assert_eq!(f.client(&e).allowance(holder, spender), 0);
+    assert!(burn_as(&e, &f, Some(minter), pool, i128::MAX).is_ok());
+    assert_eq!(f.client(&e).balance(pool), 0);
 }
 
 #[test]
