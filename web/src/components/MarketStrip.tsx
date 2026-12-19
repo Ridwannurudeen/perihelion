@@ -1,4 +1,5 @@
 import type { MarketSnapshot } from "../lib/chain";
+import { poolStatusLabel } from "../lib/auction";
 import {
   formatFaceValuePercent,
   formatRate,
@@ -17,7 +18,8 @@ export function MarketStrip({ market }: { market: MarketSnapshot }) {
           Shared redemption pool
         </span>
         <span className="market-formula">
-          payout = amount × pooled GATED ÷ pooled NOTE, rounded down
+          payout = amount × pooled GATED ÷ pooled NOTE, rounded down · Blend pool:{" "}
+          {poolStatusLabel(market.poolStatus)} ({market.poolStatus})
         </span>
       </div>
       <div className="market-metrics">

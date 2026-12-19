@@ -151,6 +151,16 @@ describe("every Tidelock contract error has a readable explanation", () => {
     });
   }
 
+  it("explains AuctionDecaying as waiting for the stale-auction delete", () => {
+    const decoded = describeError("Error(Contract, #8)", {
+      sources: ["escrow"],
+    });
+    expect(decoded.short).toBe("EscrowError.AuctionDecaying (#8)");
+    expect(decoded.explanation).toContain("stale");
+    expect(decoded.explanation).toContain("del_auction");
+    expect(decoded.explanation).toContain("500");
+  });
+
   it("names the two-step redemption errors", () => {
     expect(
       describeError("Error(Contract, #12)", { sources: ["cover"] }).short,

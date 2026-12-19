@@ -100,6 +100,8 @@ const EXPLANATIONS: Record<string, string> = {
     "The max repay is below the current Blend debt. Use at least the displayed debt.",
   "escrow.NoteBorrowable":
     "Blend lists NOTE as borrowable (its l_factor is non-zero), so the loan cannot open.",
+  "escrow.AuctionDecaying":
+    "The Blend pool is not active (on ice or frozen) and the live liquidation auction's bid has decayed. Repay and settle wait until the auction is stale at start block + 500 ledgers, when del_auction deletes it and the loan can exit.",
   "pool.BadRequest": "Blend rejected the request as malformed.",
   "pool.UnauthorizedError": "Blend did not accept this account's authorization.",
   "pool.InvalidUtilRate":

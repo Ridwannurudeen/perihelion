@@ -2,7 +2,9 @@ import { useEffect, useState, type FormEvent } from "react";
 import { settleLoanAction } from "../../lib/actions";
 import { formatAmount, formatUnits, parseUnits } from "../../lib/format";
 import { canSettle } from "../../lib/roles";
+import { auctionWindow } from "../../lib/auction";
 import { settlePlan, suggestedTopup } from "../../lib/settle";
+import { AuctionNotice } from "../AuctionNotice";
 import { buildGateContext, type ConsoleContext } from "../types";
 import { ActionGate, Field, Spinner } from "../ui";
 
@@ -54,12 +56,20 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
     // Blend's debt before the call, at the snapshot's stored rate; the live
     // debt is at least this much.
     const debtBefore = loan?.debt ?? 0n;
+    const auction = loan?.auction ?? null;
+    const window = auction
+      ? auctionWindow(auction.block, ctx.market.ledger, ctx.market.poolStatus)
+      : null;
     await ctx.performAction(
       {
         key,
         role,
         action: "Settle loan",
         sources: ["escrow", "cover", "pool", "note", "sac"],
+        hint: (decoded) =>
+          decoded.errorName === "AuctionDecaying" && window
+            ? `EscrowError.AuctionDecaying: the pool is not active and the live auction's bid has decayed. It goes stale at ledger ${window.staleAt}; settle can delete it through del_auction then.`
+            : undefined,
         successSummary: (result) =>
           `${
             debtBefore === 0n
@@ -120,6 +130,7 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
           </p>
         </>
       ) : null}
+      <AuctionNotice ctx={ctx} />
       <Field
         label="Max top-up (USDC)"
         htmlFor={`settle-topup-${role}`}

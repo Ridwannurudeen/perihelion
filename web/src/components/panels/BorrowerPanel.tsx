@@ -5,7 +5,9 @@ import {
   formatUnits,
   parseUnits,
 } from "../../lib/format";
+import { auctionWindow } from "../../lib/auction";
 import { canOpen, canRepay } from "../../lib/roles";
+import { AuctionNotice } from "../AuctionNotice";
 import { buildGateContext, type ConsoleContext } from "../types";
 import { ActionGate, Field, Spinner } from "../ui";
 import { SettleCard } from "./SettleCard";
@@ -106,12 +108,20 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
     const actionCtx = ctx.actionCtx;
     if (!actionCtx || !escrow || !repay.ok) return;
     const maxAmount = repay.value;
+    const auction = loan?.auction ?? null;
+    const window = auction
+      ? auctionWindow(auction.block, ctx.market.ledger, ctx.market.poolStatus)
+      : null;
     await ctx.performAction(
       {
         key: repayKey,
         role,
         action: "Repay loan",
         sources: ["escrow", "pool", "note", "sac"],
+        hint: (decoded) =>
+          decoded.errorName === "AuctionDecaying" && window
+            ? `EscrowError.AuctionDecaying: the pool is not active and the live auction's bid has decayed. It goes stale at ledger ${window.staleAt}; repay can delete it through del_auction then.`
+            : undefined,
         successSummary: (result) =>
           result.cashHeld > 0n
             ? `Borrower authorised up to ${formatAmount(maxAmount, "USDC")} for repayment. Blend took only the debt, NOTE was burned and the GATED excess returned to the borrower. The buyer's reserve could not be sent, so the escrow holds ${formatAmount(result.cashHeld, "USDC")} (cash_held) for the buyer to claim. The loan is Settled.`
@@ -252,6 +262,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
             ) : null}
           </div>
         ) : null}
+        <AuctionNotice ctx={ctx} />
         <Field
           label="Max repay (USDC)"
           htmlFor="repay-max"

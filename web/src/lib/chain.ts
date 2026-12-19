@@ -119,7 +119,7 @@ export async function readResult<T>(
   return tx.result;
 }
 
-async function readOptional<T>(
+export async function readOptional<T>(
   call: Promise<AssembledTransaction<T>>,
 ): Promise<T | null> {
   try {
@@ -207,6 +207,8 @@ export interface MarketSnapshot {
   pendingNotes: bigint;
   /** Measured from recent ledger close times; null if the RPC could not say. */
   secondsPerLedger: number | null;
+  /** Blend pool status from `pool.get_config().status` (0/1 active, 3 on ice, 5 frozen). */
+  poolStatus: number;
   noteReserve: Reserve;
   usdcReserve: Reserve;
   gatedAdmin: string | null;
@@ -240,7 +242,7 @@ export interface DashboardData {
   rpcUrl: string;
 }
 
-function parseLedgerTime(closeTime: string): number {
+export function parseLedgerTime(closeTime: string): number {
   const parsed = Number(closeTime);
   if (Number.isFinite(parsed) && parsed > 0) return parsed;
   return Math.floor(Date.now() / 1000);
@@ -397,6 +399,7 @@ export async function loadDashboard(
     pooledGated,
     noteReserve,
     usdcReserve,
+    poolConfig,
     gatedAdmin,
     coverAuthorized,
   ] = await Promise.all([
@@ -405,6 +408,7 @@ export async function loadDashboard(
     readResult(cover.pooled_gated()),
     readResult(pool.get_reserve({ asset: deployment.contracts.note })),
     readResult(pool.get_reserve({ asset: deployment.contracts.usdc })),
+    readResult(pool.get_config()),
     readOptional(gated.admin()),
     readOptional(gated.authorized({ id: deployment.contracts.cover })),
   ]);
@@ -422,6 +426,7 @@ export async function loadDashboard(
     pooledGated,
     pendingNotes,
     secondsPerLedger,
+    poolStatus: poolConfig.status,
     noteReserve,
     usdcReserve,
     gatedAdmin,
