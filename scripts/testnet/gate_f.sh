@@ -258,6 +258,15 @@ stage_accounts() {
   # Case 1: U sells all N for XLM at 1,000 XLM each, far above any bid, so the
   # offer rests and its selling liabilities lock the shares.
   if [ -z "${U1_OFFER:-}" ]; then
+    local u1 u1_bal
+    u1=$(addr tidelock-u1)
+    u1_bal=$(view "$PROBE" balance --id "$u1")
+    num "balance($u1)" "$u1_bal"
+    if ((u1_bal < N)); then
+      tprobe=TPROBE:$(addr tidelock-pissuer)
+      run u1_topup_for_offer $S tx new payment "${NET[@]}" --source tidelock-pissuer \
+        --destination "$u1" --asset "$tprobe" --amount $((N - u1_bal)) >/dev/null
+    fi
     run u1_sell_offer $S tx new manage-sell-offer "${NET[@]}" --source tidelock-u1 \
       --selling "$tprobe" --buying native --amount "$N" --price 1000:1 >/dev/null
     save U1_OFFER 1
