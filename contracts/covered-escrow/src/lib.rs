@@ -7,18 +7,19 @@
 //! the buyer is a separate `claim`, so a buyer the issuer has revoked cannot
 //! block settlement.
 //!
-//! Known limit: if an outsider fills part of a liquidation auction before
-//! settlement, the NOTE seized by the outsider stays in the pool at the
-//! outsider's position. The stranger is not registered with NOTE, so that
-//! NOTE cannot leave the pool. That orphaned NOTE still counts as the
+//! If an outsider fills part of a liquidation auction before settlement, the
+//! NOTE seized by the outsider stays in the pool at the outsider's position.
+//! The outsider is not registered with NOTE, so that NOTE cannot leave the
+//! pool until the issuer authorizes the outsider on GATED and the cover
+//! registers it as a redeemer. That orphaned NOTE still counts as the
 //! escrow's outstanding NOTE in the cover, so `claim` and `repay` release
 //! only the GATED above the outstanding count; the rest stays in the escrow
-//! as backing for the orphaned NOTE.
+//! as backing for the orphaned NOTE, which `redeem` can burn for that GATED.
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
-    contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error, token,
-    vec, Address, Env, IntoVal, Symbol, Vec,
+    contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
+    panic_with_error, token, vec, Address, Env, IntoVal, Symbol, Vec,
 };
 
 mod blend {
@@ -86,6 +87,14 @@ pub struct Loan {
 #[contracttype]
 enum Key {
     Loan,
+}
+
+#[contractevent(topics = ["gated_held"], data_format = "single-value")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GatedHeld {
+    #[topic]
+    pub buyer: Address,
+    pub amount: i128,
 }
 
 #[contract]
@@ -357,7 +366,8 @@ impl CoveredEscrow {
     /// and any unused cash after settlement. Each asset moves only if its
     /// releasable amount is positive; it fails only when both are zero. If the
     /// issuer has revoked the buyer, the GATED transfer fails harmlessly and
-    /// the cash is still delivered; the GATED stays locked in the escrow.
+    /// the cash is still delivered; the GATED stays locked in the escrow and
+    /// a `gated_held` event reports the buyer and the amount.
     pub fn claim(e: Env) {
         let loan = load(&e);
         if loan.status != Status::Settled {
@@ -373,11 +383,26 @@ impl CoveredEscrow {
         }
         if excess > 0 {
             let gated = token::Client::new(&e, &loan.gated);
-            let _ = gated.try_transfer(&me, &loan.buyer, &excess);
+            if gated.try_transfer(&me, &loan.buyer, &excess).is_err() {
+                GatedHeld {
+                    buyer: loan.buyer.clone(),
+                    amount: excess,
+                }
+                .publish(&e);
+            }
         }
         if left > 0 {
             cash.transfer(&me, &loan.buyer, &left);
         }
+    }
+
+    /// The cover releases `amount` GATED to `holder` after burning the
+    /// holder's NOTE. Only the cover may call it.
+    pub fn release_to(e: Env, holder: Address, amount: i128) {
+        let loan = load(&e);
+        loan.cover.require_auth();
+        let me = e.current_contract_address();
+        token::Client::new(&e, &loan.gated).transfer(&me, &holder, &amount);
     }
 
     pub fn loan(e: Env) -> Loan {

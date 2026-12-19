@@ -1,7 +1,10 @@
 #![no_std]
 //! One cover per (pool, GATED, NOTE, USDC) market. The cover is the NOTE
 //! minter: it opens per-loan escrows, registers them to hold NOTE, and mints
-//! NOTE only against GATED actually held by the requesting escrow.
+//! NOTE only against GATED actually held by the requesting escrow. An
+//! issuer-approved holder may also register as a redeemer: they withdraw NOTE
+//! from the pool themselves, then `redeem` burns that NOTE and releases the
+//! matching GATED from the escrow to them.
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
@@ -23,6 +26,7 @@ pub enum CoverError {
     NotEscrow = 4,
     InsufficientBacking = 5,
     ExceedsOutstanding = 6,
+    NotAuthorized = 7,
 }
 
 #[contractclient(name = "NoteClient")]
@@ -30,6 +34,11 @@ pub trait Note {
     fn register(e: Env, holder: Address);
     fn mint(e: Env, to: Address, amount: i128);
     fn burn(e: Env, from: Address, amount: i128);
+}
+
+#[contractclient(name = "EscrowClient")]
+pub trait Escrow {
+    fn release_to(e: Env, holder: Address, amount: i128);
 }
 
 #[contracttype]
@@ -227,5 +236,40 @@ impl Cover {
         let config = load(&e);
         NoteClient::new(&e, &config.note).burn(&escrow, &amount);
         write_outstanding(&e, &escrow, outstanding - amount);
+    }
+
+    /// Register `holder` to hold and receive NOTE out of the pool, only if the
+    /// issuer has authorized the holder on GATED.
+    pub fn register_redeemer(e: Env, holder: Address) {
+        holder.require_auth();
+        let config = load(&e);
+        if !token::StellarAssetClient::new(&e, &config.gated).authorized(&holder) {
+            panic_with_error!(&e, CoverError::NotAuthorized);
+        }
+        NoteClient::new(&e, &config.note).register(&holder);
+    }
+
+    /// Burn `amount` NOTE from `holder` and release the same GATED from the
+    /// registered `escrow` to `holder`. The GATED backing of the remaining
+    /// outstanding NOTE is left untouched.
+    pub fn redeem(e: Env, holder: Address, escrow: Address, amount: i128) {
+        if amount <= 0 {
+            panic_with_error!(&e, CoverError::InvalidAmount);
+        }
+        holder.require_auth();
+        if !is_escrow(&e, &escrow) {
+            panic_with_error!(&e, CoverError::NotEscrow);
+        }
+        let config = load(&e);
+        let outstanding = read_outstanding(&e, &escrow);
+        if amount > outstanding {
+            panic_with_error!(&e, CoverError::ExceedsOutstanding);
+        }
+        if token::Client::new(&e, &config.gated).balance(&escrow) < outstanding {
+            panic_with_error!(&e, CoverError::InsufficientBacking);
+        }
+        NoteClient::new(&e, &config.note).burn(&holder, &amount);
+        write_outstanding(&e, &escrow, outstanding - amount);
+        EscrowClient::new(&e, &escrow).release_to(&holder, &amount);
     }
 }

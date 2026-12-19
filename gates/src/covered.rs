@@ -397,23 +397,33 @@ fn repay_max_amount_absorbs_accrued_interest() {
     let f = &c.cf.f;
     let escrow_id = c.escrow.address.clone();
     let quoted = c.cf.usdc_debt(&escrow_id);
+    let margin = 5 * SCALAR_7;
+    let max_amount = quoted + margin;
+    let extra = 100 * SCALAR_7;
+    f.usdc.admin.mint(&c.borrower, &extra);
+    let before = f.usdc.token.balance(&c.borrower);
+
+    sign_repay(&c, max_amount);
     f.jump_blocks(10_000);
     let debt = c.cf.usdc_debt(&escrow_id);
     assert!(debt > quoted, "interest accrued after the quote");
-    let extra = 100 * SCALAR_7;
-    f.usdc.admin.mint(&c.borrower, &extra);
-    let max_amount = debt + 5 * SCALAR_7;
-    assert!(max_amount > quoted);
+    assert!(
+        max_amount > debt,
+        "quoted margin absorbed the accrued interest"
+    );
 
-    sign_repay(&c, max_amount);
     c.escrow.repay(&max_amount);
     f.env.mock_all_auths();
+    let refund = max_amount - debt;
 
     assert_eq!(c.escrow.loan().status, Status::Settled);
     assert_eq!(f.gated.token.balance(&c.borrower), COLLATERAL);
     assert_eq!(f.gated.token.balance(&escrow_id), 0);
     assert_eq!(f.usdc.token.balance(&c.buyer), RESERVE);
-    assert_eq!(f.usdc.token.balance(&c.borrower), LOAN + extra - debt);
+    assert_eq!(
+        f.usdc.token.balance(&c.borrower),
+        before - max_amount + refund
+    );
     assert_eq!(f.note.token.balance(&f.pool.address), 0);
     assert_eq!(c.cf.cover.outstanding(&escrow_id), 0);
     let positions = f.pool.get_positions(&escrow_id);
