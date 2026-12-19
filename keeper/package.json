@@ -1,0 +1,23 @@
+{
+  "name": "tidelock-keeper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Tidelock keeper: discovers covered loans and calls permissionless safety actions.",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "once": "npm run build --silent && node dist/cli.js once",
+    "watch": "npm run build --silent && node dist/cli.js watch"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "16.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}
