@@ -16,8 +16,12 @@
 //! to the shared pool, so a clawback loss on one loan is shared pro rata by
 //! every orphaned-NOTE holder instead of draining one escrow's backing. The
 //! issuer must authorize the cover on GATED once, in addition to the one issuer
-//! action per loan's escrow. The pool admin must be the governor configured on
-//! the cover, and NOTE's `l_factor` must be zero, before a loan can open.
+//! action per loan's escrow, before a loan opens. Repaying or settling never
+//! depends on GATED authorization: if the escrow's GATED transfer to the cover
+//! cannot happen, the orphans stay outstanding and the GATED stays reserved in
+//! the escrow until a later `sync_orphans` succeeds. The pool admin must be the
+//! governor configured on the cover, and NOTE's `l_factor` must be zero, before
+//! a loan can open.
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
@@ -331,12 +335,6 @@ impl Cover {
             panic_with_error!(&e, CoverError::InvalidAmount);
         }
         let config = load(&e);
-        if gated_amount > 0
-            && !token::StellarAssetClient::new(&e, &config.gated)
-                .authorized(&e.current_contract_address())
-        {
-            panic_with_error!(&e, CoverError::NotAuthorized);
-        }
         let outstanding = read_outstanding(&e, &escrow);
         let orphans = orphan_notes(&e, &config, &escrow, outstanding);
         if gated_amount > orphans {

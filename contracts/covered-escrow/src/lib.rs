@@ -17,10 +17,13 @@
 //! `min(GATED held, orphans)` GATED to the cover and call `pool_orphans`, which
 //! computes the orphan count itself and adds it to one market-wide redemption
 //! pool. `repay` and `settle` do the same after burning the NOTE they withdrew
-//! and kept. After this the escrow's outstanding covers only its own
-//! unwithdrawn NOTE, and `claim` releases the GATED above outstanding to the
-//! buyer. Any orphaned-NOTE holder redeems from the cover's shared pool pro
-//! rata.
+//! and kept. If the GATED transfer to the cover fails (for example because the
+//! issuer deauthorized the escrow or the cover), nothing is recorded: the
+//! orphans stay outstanding and the GATED stays reserved in the escrow, while
+//! settlement still succeeds and a later `sync_orphans` retries the pooling.
+//! After pooling, the escrow's outstanding covers only its own unwithdrawn
+//! NOTE, and `claim` releases the GATED above outstanding to the buyer. Any
+//! orphaned-NOTE holder redeems from the cover's shared pool pro rata.
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
@@ -194,17 +197,20 @@ fn orphan_notes(e: &Env, loan: &Loan, me: &Address) -> i128 {
 }
 
 /// Move any orphaned NOTE backing into the cover's shared redemption pool.
-/// The escrow transfers the matching GATED first, capped by what it actually
-/// holds, and then asks the cover to record both sides together.
+/// The escrow tries to transfer the matching GATED first, capped by what it
+/// actually holds, and only then asks the cover to record both sides together.
+/// If the transfer fails, the orphans stay outstanding and the GATED stays
+/// reserved in the escrow for a later retry.
 fn pool_orphans(e: &Env, loan: &Loan, me: &Address) {
     let orphans = orphan_notes(e, loan, me);
     if orphans == 0 {
         return;
     }
-    let held = token::Client::new(e, &loan.gated).balance(me);
+    let gated = token::Client::new(e, &loan.gated);
+    let held = gated.balance(me);
     let moved = if held < orphans { held } else { orphans };
-    if moved > 0 {
-        token::Client::new(e, &loan.gated).transfer(me, &loan.cover, &moved);
+    if moved > 0 && gated.try_transfer(me, &loan.cover, &moved).is_err() {
+        return;
     }
     CoverClient::new(e, &loan.cover).pool_orphans(me, &moved);
 }
