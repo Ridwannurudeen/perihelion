@@ -14,6 +14,7 @@ STATE_JSON=$ROOT/deployments/testnet.json
 DEMO_TXS=$TESTNET/demo.txs
 
 # shellcheck source=testnet/gate_a.sh
+# shellcheck disable=SC1091
 source "$TESTNET/gate_a.sh"
 export STELLAR="$S"
 

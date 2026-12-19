@@ -54,7 +54,7 @@ save_contract() {
 }
 addr() {
   local a
-  a=$($S keys address "$1")
+  a=$("$S" keys address "$1")
   [[ $a =~ ^G[A-Z2-7]{55}$ ]] || { echo "bad account id for $1: '$a'" >&2; return 1; }
   printf '%s\n' "$a"
 }
@@ -70,15 +70,16 @@ run() {
     return 1
   fi
   { echo "## $label"; cat "$err"; echo "$out"; } >>"$LOG"
-  for h in $(grep -E 'Signing transaction:|Transaction hash is' "$err" | grep -oE '[0-9a-f]{64}' | awk '!seen[$0]++'); do
+  while read -r h; do
+    [ -n "$h" ] || continue
     echo "$label $h" >>"$TXS"
-  done
+  done < <(grep -E 'Signing transaction:|Transaction hash is' "$err" | grep -oE '[0-9a-f]{64}' | awk '!seen[$0]++')
   rm -f "$err"
   echo "$out"
 }
 
-invoke() { local label=$1 src=$2 id=$3; shift 3; run "$label" $S contract invoke "${NET[@]}" --source "$src" --id "$id" -- "$@"; }
-view() { local id=$1; shift; $S contract invoke "${NET[@]}" --source tidelock-admin --send=no --id "$id" -- "$@" 2>/dev/null; }
+invoke() { local label=$1 src=$2 id=$3; shift 3; run "$label" "$S" contract invoke "${NET[@]}" --source "$src" --id "$id" -- "$@"; }
+view() { local id=$1; shift; "$S" contract invoke "${NET[@]}" --source tidelock-admin --send=no --id "$id" -- "$@" 2>/dev/null; }
 num() { view "$@" | tr -d '"'; }
 
 reserve_config() {
@@ -124,7 +125,7 @@ print((t + datetime.timedelta(seconds=int(sys.argv[2]))).strftime("%Y-%m-%dT%H:%
 
 stage_keys() {
   for k in tidelock-admin tidelock-whale tidelock-gissuer tidelock-holder; do
-    addr "$k" >/dev/null 2>&1 || $S keys generate "$k" "${NET[@]}" --fund
+    addr "$k" >/dev/null 2>&1 || "$S" keys generate "$k" "${NET[@]}" --fund
   done
 }
 
@@ -135,21 +136,21 @@ stage_gated() {
   TGATE=TGATE:$issuer
   # Flags first: clawback applies only to trustlines created afterwards.
   if [ -z "${GATED_FLAGS:-}" ]; then
-    run gated_issuer_flags $S tx new set-options "${NET[@]}" --source tidelock-gissuer \
+    run gated_issuer_flags "$S" tx new set-options "${NET[@]}" --source tidelock-gissuer \
       --set-required --set-revocable --set-clawback-enabled >/dev/null
     save GATED_FLAGS 1
   fi
   if [ -z "${GATED:-}" ]; then
-    run gated_sac_deploy $S contract asset deploy "${NET[@]}" --source tidelock-gissuer --asset "$TGATE" >/dev/null
-    id=$($S contract id asset "${NET[@]}" --asset "$TGATE")
+    run gated_sac_deploy "$S" contract asset deploy "${NET[@]}" --source tidelock-gissuer --asset "$TGATE" >/dev/null
+    id=$("$S" contract id asset "${NET[@]}" --asset "$TGATE")
     save_contract GATED "$id"
   fi
   if [ -z "${HOLDER_READY:-}" ]; then
-    run holder_trust_tgate $S tx new change-trust "${NET[@]}" --source tidelock-holder --line "$TGATE" >/dev/null
-    run holder_trust_usdc $S tx new change-trust "${NET[@]}" --source tidelock-holder --line "USDC:$BLEND_ISSUER" >/dev/null
-    run holder_authorize $S tx new set-trustline-flags "${NET[@]}" --source tidelock-gissuer \
+    run holder_trust_tgate "$S" tx new change-trust "${NET[@]}" --source tidelock-holder --line "$TGATE" >/dev/null
+    run holder_trust_usdc "$S" tx new change-trust "${NET[@]}" --source tidelock-holder --line "USDC:$BLEND_ISSUER" >/dev/null
+    run holder_authorize "$S" tx new set-trustline-flags "${NET[@]}" --source tidelock-gissuer \
       --trustor "$holder" --asset "$TGATE" --set-authorize >/dev/null
-    run holder_mint_tgate $S tx new payment "${NET[@]}" --source tidelock-gissuer \
+    run holder_mint_tgate "$S" tx new payment "${NET[@]}" --source tidelock-gissuer \
       --destination "$holder" --asset "$TGATE" --amount $((1000 * ONE)) >/dev/null
     save HOLDER_READY 1
   fi
@@ -159,7 +160,7 @@ stage_oracle() {
   local id admin with_note=0 assets prices
   admin=$(addr tidelock-admin)
   if [ -z "${ORACLE:-}" ]; then
-    id=$(run oracle_deploy $S contract deploy "${NET[@]}" --source tidelock-admin \
+    id=$(run oracle_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
       --wasm "$ROOT/blend-wasm/oracle_mock.wasm")
     save_contract ORACLE "$id"
   fi
@@ -331,8 +332,8 @@ stage_governor() {
   note=$NOTE_ADDR
   wasm=$target/wasm32v1-none/release/pool_governor.wasm
   if [ -z "${GOVERNOR_WASM_HASH:-}" ]; then
-    (cd "$ROOT" && CARGO_TARGET_DIR=$target $S contract build --package pool-governor)
-    h=$(run governor_upload $S contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm")
+    (cd "$ROOT" && CARGO_TARGET_DIR=$target "$S" contract build --package pool-governor)
+    h=$(run governor_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm")
     [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "governor upload returned '$h', not a wasm hash" >&2; return 1; }
     save GOVERNOR_WASM_HASH "$h"
   fi
@@ -341,7 +342,7 @@ stage_governor() {
     if governor_constructor_takes_cash "$wasm"; then
       gov_args+=(--cash "$USDC")
     fi
-    id=$(run governor_deploy $S contract deploy "${NET[@]}" --source tidelock-admin \
+    id=$(run governor_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
       --wasm-hash "$GOVERNOR_WASM_HASH" --salt "$GOVERNOR_SALT" \
       -- "${gov_args[@]}" | tr -d '"')
     if [ -n "${GOVERNOR_ADDR:-}" ] && [ "$id" != "$GOVERNOR_ADDR" ]; then
@@ -373,21 +374,21 @@ stage_cover() {
   gov=${GOVERNOR:-$GOVERNOR_ADDR}
   [ -n "$gov" ] || { echo "GOVERNOR/GOVERNOR_ADDR is not set in $STATE" >&2; return 1; }
   if [ -z "${ESCROW_WASM_HASH:-}" ]; then
-    (cd "$ROOT" && CARGO_TARGET_DIR=$target $S contract build --package covered-escrow)
+    (cd "$ROOT" && CARGO_TARGET_DIR=$target "$S" contract build --package covered-escrow)
     wasm=$target/wasm32v1-none/release/covered_escrow.wasm
-    h=$(run covered_escrow_upload $S contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm")
+    h=$(run covered_escrow_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm")
     [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "covered-escrow upload returned '$h', not a wasm hash" >&2; return 1; }
     save ESCROW_WASM_HASH "$h"
   fi
   if [ -z "${COVER_WASM_HASH:-}" ]; then
-    (cd "$ROOT" && CARGO_TARGET_DIR=$target $S contract build --package cover)
+    (cd "$ROOT" && CARGO_TARGET_DIR=$target "$S" contract build --package cover)
     wasm=$target/wasm32v1-none/release/cover.wasm
-    h=$(run cover_upload $S contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm")
+    h=$(run cover_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm")
     [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "cover upload returned '$h', not a wasm hash" >&2; return 1; }
     save COVER_WASM_HASH "$h"
   fi
   if [ -z "${COVER:-}" ]; then
-    id=$(run cover_deploy $S contract deploy "${NET[@]}" --source tidelock-admin \
+    id=$(run cover_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
       --wasm-hash "$COVER_WASM_HASH" --salt "$COVER_SALT" \
       -- --pool "$POOL" --gated "$GATED" --note "$NOTE_ADDR" \
       --cash "$USDC" --governor "$gov" --escrow_wasm_hash "$ESCROW_WASM_HASH" | tr -d '"')
@@ -428,14 +429,14 @@ stage_note_deploy() {
   [ -n "${COVER_ADDR:-}" ] || { echo "COVER_ADDR is not set in $STATE" >&2; return 1; }
   reserve_has "$NOTE_ADDR" || echo "NOTE reserve queue not yet applied; deploying NOTE now is still safe" >&2
   if [ -z "${NOTE_WASM_HASH:-}" ]; then
-    (cd "$ROOT" && CARGO_TARGET_DIR=$target $S contract build --package note)
+    (cd "$ROOT" && CARGO_TARGET_DIR=$target "$S" contract build --package note)
     wasm=$target/wasm32v1-none/release/note.wasm
-    h=$(run note_upload $S contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm")
+    h=$(run note_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm")
     [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "note upload returned '$h', not a wasm hash" >&2; return 1; }
     save NOTE_WASM_HASH "$h"
   fi
   if [ -z "${NOTE:-}" ]; then
-    id=$(run note_deploy $S contract deploy "${NET[@]}" --source tidelock-admin \
+    id=$(run note_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
       --wasm-hash "$NOTE_WASM_HASH" --salt "$NOTE_SALT" \
       -- --minter "$COVER_ADDR" --pool "$POOL" --decimals 7 --name Note --symbol NOTE | tr -d '"')
     if [ -n "${NOTE_ADDR:-}" ] && [ "$id" != "$NOTE_ADDR" ]; then
@@ -475,23 +476,23 @@ print(b**4 * u * 10**7 // 10**25)'
 claim() {
   local n=$1 k=tidelock-f$1 a x f src whale
   local submitted=CLAIM_SUBMITTED_$n usdc=CLAIM_USDC_$n blnd=CLAIM_BLND_$n
-  addr "$k" >/dev/null 2>&1 || $S keys generate "$k" "${NET[@]}" --fund
+  addr "$k" >/dev/null 2>&1 || "$S" keys generate "$k" "${NET[@]}" --fund
   a=$(addr "$k")
   whale=$(addr tidelock-whale)
   if [ -z "${!submitted:-}" ]; then
     x=$(curl -sf -m 60 "$FAUCET?userId=$a")
     [ -n "$x" ] || { echo "faucet returned an empty envelope for $k" >&2; return 1; }
-    if ! src=$(printf '%s\n' "$x" | $S tx decode | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["tx"]["tx"]["source_account"])'); then
+    if ! src=$(printf '%s\n' "$x" | "$S" tx decode | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["tx"]["tx"]["source_account"])'); then
       echo "faucet envelope for $k did not decode" >&2
       return 1
     fi
     [ "$src" = "$a" ] || { echo "faucet envelope for $k has source $src, expected $a" >&2; return 1; }
     f=$(mktemp)
-    if ! printf '%s\n' "$x" | $S tx sign "${NET[@]}" --sign-with-key "$k" >"$f"; then
+    if ! printf '%s\n' "$x" | "$S" tx sign "${NET[@]}" --sign-with-key "$k" >"$f"; then
       rm -f "$f"
       return 1
     fi
-    if ! run "faucet_claim_$n" $S tx send "${NET[@]}" <"$f" >/dev/null; then
+    if ! run "faucet_claim_$n" "$S" tx send "${NET[@]}" <"$f" >/dev/null; then
       rm -f "$f"
       return 1
     fi
@@ -499,12 +500,12 @@ claim() {
     save "$submitted" 1
   fi
   if [ -z "${!usdc:-}" ]; then
-    run "consolidate_usdc_$n" $S tx new payment "${NET[@]}" --source "$k" --destination "$whale" \
+    run "consolidate_usdc_$n" "$S" tx new payment "${NET[@]}" --source "$k" --destination "$whale" \
       --asset "USDC:$BLEND_ISSUER" --amount $((1000 * ONE)) >/dev/null
     save "$usdc" 1
   fi
   if [ -z "${!blnd:-}" ]; then
-    run "consolidate_blnd_$n" $S tx new payment "${NET[@]}" --source "$k" --destination "$whale" \
+    run "consolidate_blnd_$n" "$S" tx new payment "${NET[@]}" --source "$k" --destination "$whale" \
       --asset "BLND:$BLEND_ISSUER" --amount $((5000 * ONE)) >/dev/null
     save "$blnd" 1
   fi

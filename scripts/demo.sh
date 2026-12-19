@@ -24,6 +24,7 @@ TESTNET=$SCRIPTS/testnet
 # gate_a.sh loads the testnet contract state, pod-governor handover helpers and
 # the reserve/oracle helpers reused by the demo setup.
 # shellcheck source=testnet/gate_a.sh
+# shellcheck disable=SC1091
 source "$TESTNET/gate_a.sh"
 TESTNET="$ROOT/scripts/testnet"
 export STELLAR="$S"
@@ -687,7 +688,7 @@ for stage in keys asset accounts deploy; do
     exit 1
   fi
 done
-# shellcheck disable=SC1090
+# shellcheck disable=SC1090,SC1091
 source "$TESTNET/gate_f.env"
 if [ -z "${DESK:-}" ] || [ -z "${PROBE:-}" ] || [ -z "${CASH:-}" ]; then
   echo "gate_f.env is missing DESK, PROBE or CASH" >&2
