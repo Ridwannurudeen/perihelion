@@ -3,8 +3,16 @@
 //! minter: it opens per-loan escrows, registers them to hold NOTE, and mints
 //! NOTE only against GATED actually held by the requesting escrow. An
 //! issuer-approved holder may also register as a redeemer: they withdraw NOTE
-//! from the pool themselves, then `redeem` burns that NOTE and releases the
-//! matching GATED from the escrow to them.
+//! from the pool themselves, then `redeem` burns that NOTE and pays GATED from
+//! the cover's market-wide redemption pool, pro rata, rounded down.
+//!
+//! When a loan settles, the escrow moves the GATED backing its orphaned NOTE
+//! (seized by liquidation fillers) to the cover and calls `pool_orphans`. The
+//! cover reads that escrow's outstanding NOTE itself and adds both to the
+//! shared pool, so a clawback loss on one loan is shared pro rata by every
+//! orphaned-NOTE holder instead of draining one escrow's backing. The issuer
+//! must authorize the cover on GATED once, in addition to the one issuer
+//! action per loan's escrow.
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
@@ -41,11 +49,6 @@ pub trait Note {
     fn burn(e: Env, from: Address, amount: i128);
 }
 
-#[contractclient(name = "EscrowClient")]
-pub trait Escrow {
-    fn release_to(e: Env, holder: Address, amount: i128);
-}
-
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Config {
@@ -62,6 +65,8 @@ enum Key {
     LoanCounter,
     Escrow(Address),
     Outstanding(Address),
+    PooledNotes,
+    PooledGated,
 }
 
 #[contract]
@@ -110,6 +115,18 @@ fn write_outstanding(e: &Env, escrow: &Address, amount: i128) {
     }
 }
 
+fn read_pooled(e: &Env, key: &Key) -> i128 {
+    e.storage().instance().get(key).unwrap_or(0)
+}
+
+fn write_pooled(e: &Env, key: &Key, amount: i128) {
+    if amount == 0 {
+        e.storage().instance().remove(key);
+    } else {
+        e.storage().instance().set(key, &amount);
+    }
+}
+
 #[contractimpl]
 impl Cover {
     pub fn __constructor(
@@ -137,7 +154,8 @@ impl Cover {
 
     /// Deploy a covered-escrow for one loan, register it, and register it as
     /// a NOTE holder. The buyer and borrower authorize; the cover authorizes
-    /// its own escrow constructor call. The issuer must still authorize the
+    /// its own escrow constructor call. The issuer must authorize the cover
+    /// once on GATED to hold the shared redemption pool, and authorize each
     /// returned escrow on GATED: one issuer action per loan.
     pub fn open_loan(
         e: Env,
@@ -156,6 +174,11 @@ impl Cover {
         borrower.require_auth();
 
         let config = load(&e);
+        if !token::StellarAssetClient::new(&e, &config.gated)
+            .authorized(&e.current_contract_address())
+        {
+            panic_with_error!(&e, CoverError::NotAuthorized);
+        }
         let pool = blend::Client::new(&e, &config.pool);
         if pool.get_reserve(&config.note).config.l_factor != 0 {
             panic_with_error!(&e, CoverError::NoteBorrowable);
@@ -247,6 +270,46 @@ impl Cover {
         write_outstanding(&e, &escrow, outstanding - amount);
     }
 
+    /// Move a settled escrow's orphaned NOTE backing into the market-wide
+    /// redemption pool. Only the registered `escrow` may call it, and the
+    /// cover reads the escrow's outstanding NOTE itself. `gated_amount` is
+    /// the GATED the escrow is moving to the cover for those orphans.
+    pub fn pool_orphans(e: Env, escrow: Address, gated_amount: i128) {
+        escrow.require_auth();
+        if !is_escrow(&e, &escrow) {
+            panic_with_error!(&e, CoverError::NotEscrow);
+        }
+        if gated_amount < 0 {
+            panic_with_error!(&e, CoverError::InvalidAmount);
+        }
+        let config = load(&e);
+        if gated_amount > 0
+            && !token::StellarAssetClient::new(&e, &config.gated)
+                .authorized(&e.current_contract_address())
+        {
+            panic_with_error!(&e, CoverError::NotAuthorized);
+        }
+        let outstanding = read_outstanding(&e, &escrow);
+        if gated_amount > outstanding {
+            panic_with_error!(&e, CoverError::ExceedsOutstanding);
+        }
+        let notes_key = Key::PooledNotes;
+        write_pooled(&e, &notes_key, read_pooled(&e, &notes_key) + outstanding);
+        let gated_key = Key::PooledGated;
+        write_pooled(&e, &gated_key, read_pooled(&e, &gated_key) + gated_amount);
+        write_outstanding(&e, &escrow, 0);
+    }
+
+    /// The orphaned NOTE in the shared redemption pool.
+    pub fn pooled_notes(e: Env) -> i128 {
+        read_pooled(&e, &Key::PooledNotes)
+    }
+
+    /// The GATED backing the shared redemption pool.
+    pub fn pooled_gated(e: Env) -> i128 {
+        read_pooled(&e, &Key::PooledGated)
+    }
+
     /// Register `holder` to hold and receive NOTE out of the pool, only if the
     /// issuer has authorized the holder on GATED.
     pub fn register_redeemer(e: Env, holder: Address) {
@@ -258,27 +321,32 @@ impl Cover {
         NoteClient::new(&e, &config.note).register(&holder);
     }
 
-    /// Burn `amount` NOTE from `holder` and release the same GATED from the
-    /// registered `escrow` to `holder`. The GATED backing of the remaining
-    /// outstanding NOTE is left untouched.
-    pub fn redeem(e: Env, holder: Address, escrow: Address, amount: i128) {
+    /// Burn `amount` NOTE from `holder` and pay GATED from the shared
+    /// redemption pool: `amount * pooled_gated / pooled_notes`, rounded down.
+    /// Without a clawback the payout is exactly `amount`.
+    pub fn redeem(e: Env, holder: Address, amount: i128) {
         if amount <= 0 {
             panic_with_error!(&e, CoverError::InvalidAmount);
         }
         holder.require_auth();
-        if !is_escrow(&e, &escrow) {
-            panic_with_error!(&e, CoverError::NotEscrow);
-        }
-        let config = load(&e);
-        let outstanding = read_outstanding(&e, &escrow);
-        if amount > outstanding {
+        let notes_key = Key::PooledNotes;
+        let pooled_notes = read_pooled(&e, &notes_key);
+        if amount > pooled_notes {
             panic_with_error!(&e, CoverError::ExceedsOutstanding);
         }
-        if token::Client::new(&e, &config.gated).balance(&escrow) < outstanding {
-            panic_with_error!(&e, CoverError::InsufficientBacking);
-        }
+        let gated_key = Key::PooledGated;
+        let pooled_gated = read_pooled(&e, &gated_key);
+        let payout = amount * pooled_gated / pooled_notes;
+        let config = load(&e);
         NoteClient::new(&e, &config.note).burn(&holder, &amount);
-        write_outstanding(&e, &escrow, outstanding - amount);
-        EscrowClient::new(&e, &escrow).release_to(&holder, &amount);
+        write_pooled(&e, &notes_key, pooled_notes - amount);
+        write_pooled(&e, &gated_key, pooled_gated - payout);
+        if payout > 0 {
+            token::Client::new(&e, &config.gated).transfer(
+                &e.current_contract_address(),
+                &holder,
+                &payout,
+            );
+        }
     }
 }

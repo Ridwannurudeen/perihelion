@@ -534,6 +534,9 @@ impl<'a> CoverFixture<'a> {
             ],
         );
 
+        // The cover holds the shared redemption pool's GATED, so the issuer
+        // authorizes the cover on GATED once, plus one action per loan escrow.
+        gated.admin.set_authorized(&cover_id, &true);
         let escrow_wasm_hash = e
             .deployer()
             .upload_contract_wasm(soroban_sdk::Bytes::from_slice(&e, COVERED_ESCROW_WASM));

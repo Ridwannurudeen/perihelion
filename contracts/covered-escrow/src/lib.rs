@@ -12,9 +12,12 @@
 //! The outsider is not registered with NOTE, so that NOTE cannot leave the
 //! pool until the issuer authorizes the outsider on GATED and the cover
 //! registers it as a redeemer. That orphaned NOTE still counts as the
-//! escrow's outstanding NOTE in the cover, so `claim` and `repay` release
-//! only the GATED above the outstanding count; the rest stays in the escrow
-//! as backing for the orphaned NOTE, which `redeem` can burn for that GATED.
+//! escrow's outstanding NOTE in the cover until the loan becomes Settled:
+//! the escrow then moves `min(GATED held, outstanding)` GATED to the cover and
+//! calls `pool_orphans`, which reads the outstanding count itself and moves it
+//! into one market-wide redemption pool. `claim` then releases all remaining
+//! GATED in the escrow (the excess above the orphans) to the buyer, and any
+//! orphaned-NOTE holder redeems from the cover's shared pool pro rata.
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
@@ -32,6 +35,7 @@ pub trait Cover {
     fn mint_for(e: Env, escrow: Address, amount: i128);
     fn burn_for(e: Env, escrow: Address, amount: i128);
     fn outstanding(e: Env, escrow: Address) -> i128;
+    fn pool_orphans(e: Env, escrow: Address, gated_amount: i128);
 }
 
 const REQ_SUPPLY_COLLATERAL: u32 = 2;
@@ -159,6 +163,23 @@ fn gated_excess(e: &Env, loan: &Loan, me: &Address) -> i128 {
         held - outstanding
     } else {
         0
+    }
+}
+
+/// Move the settled escrow's orphaned NOTE backing into the cover's shared
+/// redemption pool. The cover records the escrow's outstanding count itself;
+/// the escrow transfers the matching GATED, capped by what it actually holds.
+fn pool_orphans(e: &Env, loan: &Loan, me: &Address) {
+    let cover = CoverClient::new(e, &loan.cover);
+    let outstanding = cover.outstanding(me);
+    if outstanding == 0 {
+        return;
+    }
+    let held = token::Client::new(e, &loan.gated).balance(me);
+    let moved = if held < outstanding { held } else { outstanding };
+    cover.pool_orphans(me, &moved);
+    if moved > 0 {
+        token::Client::new(e, &loan.gated).transfer(me, &loan.cover, &moved);
     }
 }
 
@@ -317,6 +338,7 @@ impl CoveredEscrow {
         if withdrawn > 0 {
             CoverClient::new(&e, &loan.cover).burn_for(&me, &withdrawn);
         }
+        pool_orphans(&e, &loan, &me);
         let cash = token::Client::new(&e, &loan.cash);
         let refund = cash.balance(&me) - loan.reserve;
         if refund > 0 {
@@ -403,17 +425,20 @@ impl CoveredEscrow {
         if withdrawn > 0 {
             CoverClient::new(&e, &loan.cover).burn_for(&me, &withdrawn);
         }
+        pool_orphans(&e, &loan, &me);
 
         loan.status = Status::Settled;
         store(&e, &loan);
     }
 
-    /// The buyer pulls the GATED above any orphaned NOTE's outstanding count
-    /// and any unused cash after settlement. Each asset moves only if its
-    /// releasable amount is positive; it fails only when both are zero. If the
-    /// issuer has revoked the buyer, the GATED transfer fails harmlessly and
-    /// the cash is still delivered; the GATED stays locked in the escrow and
-    /// a `gated_held` event reports the buyer and the amount.
+    /// The buyer pulls all remaining GATED in the escrow (the excess above
+    /// any orphaned NOTE's outstanding count, which is zero once settlement
+    /// pooled the orphans) and any unused cash after settlement. Each asset
+    /// moves only if its releasable amount is positive; it fails only when
+    /// both are zero. If the issuer has revoked the buyer, the GATED transfer
+    /// fails harmlessly and the cash is still delivered; the GATED stays
+    /// locked in the escrow and a `gated_held` event reports the buyer and
+    /// the amount.
     pub fn claim(e: Env) {
         let loan = load(&e);
         if loan.status != Status::Settled {
@@ -440,18 +465,6 @@ impl CoveredEscrow {
         if left > 0 {
             cash.transfer(&me, &loan.buyer, &left);
         }
-    }
-
-    /// The cover releases `amount` GATED to `holder` after burning the
-    /// holder's NOTE. Only the cover may call it.
-    pub fn release_to(e: Env, holder: Address, amount: i128) {
-        let loan = load(&e);
-        loan.cover.require_auth();
-        if loan.status != Status::Settled {
-            panic_with_error!(&e, EscrowError::WrongState);
-        }
-        let me = e.current_contract_address();
-        token::Client::new(&e, &loan.gated).transfer(&me, &holder, &amount);
     }
 
     pub fn loan(e: Env) -> Loan {
