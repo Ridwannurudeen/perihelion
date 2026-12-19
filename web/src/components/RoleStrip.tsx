@@ -1,0 +1,33 @@
+import { ROLES, ROLE_META, type Role } from "../lib/roles";
+
+export function RoleStrip({
+  activeRole,
+  onChange,
+}: {
+  activeRole: Role;
+  onChange: (role: Role) => void;
+}) {
+  return (
+    <nav className="role-strip" aria-label="Demo role switcher">
+      {ROLES.map((role) => {
+        const meta = ROLE_META[role];
+        const active = role === activeRole;
+        return (
+          <button
+            key={role}
+            type="button"
+            className={`role-tab ${active ? "active" : ""}`}
+            onClick={() => onChange(role)}
+            aria-pressed={active}
+          >
+            <span className="role-step">{meta.step}</span>
+            <span className="role-copy">
+              <span className="role-name">{meta.label}</span>
+              <span className="role-verb">{meta.verb}</span>
+            </span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}

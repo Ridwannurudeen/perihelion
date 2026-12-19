@@ -1,0 +1,276 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { openEscrowAction, repayLoanAction } from "../../lib/actions";
+import {
+  formatAmount,
+  formatUnits,
+  parseUnits,
+} from "../../lib/format";
+import { canOpen, canRepay } from "../../lib/roles";
+import { buildGateContext, type ConsoleContext } from "../types";
+import { ActionGate, Field, Spinner } from "../ui";
+import { SettleCard } from "./SettleCard";
+
+export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
+  const role = ctx.wallet.activeRole;
+  const gate = buildGateContext(role, ctx);
+  const openDecision = canOpen(gate);
+  const repayDecision = canRepay(gate);
+  const loan = ctx.selectedLoan;
+  const escrow = ctx.selectedEscrow;
+  const snapshot = ctx.signerSnapshot;
+
+  const defaultBorrow =
+    loan && loan.loan.reserve > 0n
+      ? loan.loan.reserve >= 8_500_000_000n
+        ? "850"
+        : formatUnits(loan.loan.reserve, { minFractionDigits: 0 })
+      : "850";
+
+  const [collateralInput, setCollateralInput] = useState("1000");
+  const [borrowInput, setBorrowInput] = useState(defaultBorrow);
+  const [repayInput, setRepayInput] = useState("");
+
+  useEffect(() => {
+    setBorrowInput(defaultBorrow);
+    setCollateralInput("1000");
+  }, [escrow, defaultBorrow]);
+
+  const debtKey = loan ? loan.debt.toString() : "";
+  useEffect(() => {
+    setRepayInput(loan ? formatUnits(loan.debt, { minFractionDigits: 0 }) : "");
+    // Only reset when the selected loan or its debt changes, not on every
+    // refresh of the rest of the snapshot.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [escrow, debtKey]);
+
+  const collateral = parseUnits(collateralInput);
+  const borrow = parseUnits(borrowInput);
+  const repay = parseUnits(repayInput);
+
+  const borrowTooHigh =
+    borrow.ok && loan && borrow.value > loan.loan.reserve
+      ? "Borrow cannot exceed the buyer's reserve."
+      : null;
+  const collateralZero = collateral.ok && collateral.value <= 0n;
+  const borrowZero = borrow.ok && borrow.value <= 0n;
+
+  const openKey = escrow ? `open:${escrow}` : "open";
+  const repayKey = escrow ? `repay:${escrow}` : "repay";
+  const openPending = ctx.pendingKey === openKey;
+  const repayPending = ctx.pendingKey === repayKey;
+
+  const openDisabled =
+    !openDecision.allowed ||
+    !ctx.actionCtx ||
+    !escrow ||
+    !collateral.ok ||
+    !borrow.ok ||
+    collateralZero ||
+    borrowZero ||
+    Boolean(borrowTooHigh) ||
+    ctx.pendingKey !== null;
+
+  const repayDisabled =
+    !repayDecision.allowed ||
+    !ctx.actionCtx ||
+    !escrow ||
+    !repay.ok ||
+    repay.value <= 0n ||
+    ctx.pendingKey !== null;
+
+  const handleOpen = async (event: FormEvent) => {
+    event.preventDefault();
+    const actionCtx = ctx.actionCtx;
+    if (!actionCtx || !escrow || !collateral.ok || !borrow.ok) return;
+    await ctx.performAction(
+      {
+        key: openKey,
+        role,
+        action: "Open loan",
+        sources: ["escrow", "pool", "note", "sac"],
+        successSummary: `Borrower posted ${formatAmount(collateral.value, "GATED")}, the cover minted the same NOTE as collateral, and Blend lent ${formatAmount(borrow.value, "USDC")}. The loan is now Open.`,
+        successDetail: () =>
+          "Repay in USDC to close it normally; GATED stays in the escrow until settlement.",
+      },
+      () =>
+        openEscrowAction(actionCtx, escrow, {
+          collateral: collateral.value,
+          borrow: borrow.value,
+        }),
+    );
+  };
+
+  const handleRepay = async (event: FormEvent) => {
+    event.preventDefault();
+    const actionCtx = ctx.actionCtx;
+    if (!actionCtx || !escrow || !repay.ok) return;
+    const maxAmount = repay.value;
+    await ctx.performAction(
+      {
+        key: repayKey,
+        role,
+        action: "Repay loan",
+        sources: ["escrow", "pool", "note", "sac"],
+        successSummary: `Borrower authorised up to ${formatAmount(maxAmount, "USDC")} for repayment. Blend took only the debt, refunded any excess, NOTE was burned, the GATED excess returned to the borrower and the buyer's reserve went back to the buyer. The loan is Settled.`,
+        successDetail: () =>
+          "The buyer still claims any GATED in the escrow with claim.",
+      },
+      () => repayLoanAction(actionCtx, escrow, maxAmount),
+    );
+  };
+
+  return (
+    <div className="panel-stack">
+      <form className="action-card" onSubmit={handleOpen}>
+        <div className="action-head">
+          <div>
+            <div className="eyebrow">Borrower · step 1</div>
+            <h3>Open the loan</h3>
+          </div>
+          <span className="action-tag">escrow.open</span>
+        </div>
+        <p className="action-copy">
+          The borrower posts GATED. The cover mints NOTE 1:1 to the escrow,
+          Blend accepts that NOTE as collateral, and the escrow borrows USDC to
+          the borrower.
+        </p>
+        {snapshot ? (
+          <div className="inline-figures">
+            <span>
+              Signer GATED <strong>{snapshot.gated === null ? "—" : formatUnits(snapshot.gated)}</strong>
+            </span>
+            <span>
+              Max borrow{" "}
+              <strong>
+                {loan ? formatUnits(loan.loan.reserve) : "—"} USDC
+              </strong>
+            </span>
+          </div>
+        ) : null}
+        <div className="form-grid">
+          <Field
+            label="Collateral (GATED)"
+            htmlFor="open-collateral"
+            hint="Posted from the borrower's wallet into the escrow."
+            error={
+              !collateral.ok
+                ? collateral.error
+                : collateralZero
+                  ? "Collateral must be greater than zero."
+                  : null
+            }
+          >
+            <div className="input-unit">
+              <input
+                id="open-collateral"
+                className="input mono"
+                inputMode="decimal"
+                value={collateralInput}
+                onChange={(event) => setCollateralInput(event.target.value)}
+              />
+              <span>GATED</span>
+            </div>
+          </Field>
+          <Field
+            label="Borrow (USDC)"
+            htmlFor="open-borrow"
+            hint="Never above the buyer's reserved USDC."
+            error={
+              !borrow.ok
+                ? borrow.error
+                : borrowZero
+                  ? "Borrow must be greater than zero."
+                  : borrowTooHigh
+            }
+          >
+            <div className="input-unit">
+              <input
+                id="open-borrow"
+                className="input mono"
+                inputMode="decimal"
+                value={borrowInput}
+                onChange={(event) => setBorrowInput(event.target.value)}
+              />
+              <span>USDC</span>
+            </div>
+          </Field>
+        </div>
+        <ActionGate reason={openDecision.reason} />
+        {!loan ? <p className="gate-reason">Select a Funded loan first.</p> : null}
+        <button type="submit" className="btn btn-primary btn-block" disabled={openDisabled}>
+          {openPending ? <Spinner label="Opening loan…" /> : "Open loan"}
+        </button>
+      </form>
+
+      <form className="action-card" onSubmit={handleRepay}>
+        <div className="action-head">
+          <div>
+            <div className="eyebrow">Borrower · repay</div>
+            <h3>Repay loan</h3>
+          </div>
+          <span className="action-tag">escrow.repay</span>
+        </div>
+        <p className="action-copy">
+          Pulls up to the max USDC from the borrower, lets Blend take only the
+          debt, refunds any excess, withdraws and burns NOTE, deletes a live
+          auction if present, returns excess GATED to the borrower and the full
+          reserve to the buyer.
+        </p>
+        {loan ? (
+          <div className="inline-figures">
+            <span>
+              Blend debt <strong>{formatUnits(loan.debt)} USDC</strong>
+            </span>
+            <span>
+              Signer USDC{" "}
+              <strong>
+                {snapshot?.usdc === null || snapshot?.usdc === undefined
+                  ? "—"
+                  : formatUnits(snapshot.usdc)}
+              </strong>
+            </span>
+            {loan.debt > 0n ? (
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() =>
+                  setRepayInput(
+                    formatUnits(loan.debt + loan.debt / 1000n + 1n, {
+                      minFractionDigits: 0,
+                    }),
+                  )
+                }
+              >
+                Use debt + 0.1%
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        <Field
+          label="Max repay (USDC)"
+          htmlFor="repay-max"
+          hint="The exact debt is fine; add a little if interest accrued since the last read. Unused USDC is refunded."
+          error={!repay.ok ? repay.error : null}
+        >
+          <div className="input-unit">
+            <input
+              id="repay-max"
+              className="input mono"
+              inputMode="decimal"
+              value={repayInput}
+              onChange={(event) => setRepayInput(event.target.value)}
+              disabled={!loan}
+            />
+            <span>USDC</span>
+          </div>
+        </Field>
+        <ActionGate reason={repayDecision.reason} />
+        <button type="submit" className="btn btn-primary btn-block" disabled={repayDisabled}>
+          {repayPending ? <Spinner label="Repaying…" /> : "Repay loan"}
+        </button>
+      </form>
+
+      <SettleCard ctx={ctx} />
+    </div>
+  );
+}

@@ -1,0 +1,228 @@
+import { useState, type FormEvent } from "react";
+import { formatUnits } from "../lib/format";
+import { ROLE_META, type Role } from "../lib/roles";
+import type { SignerSnapshot } from "../lib/chain";
+import type { WalletApi } from "../lib/useWallet";
+import { addressFromSecret, fundWithFriendbot } from "../lib/wallet";
+import { CopyButton, Notice, Spinner } from "./ui";
+
+function BalancePill({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: bigint | null | undefined;
+  tone: "gated" | "usdc" | "note";
+}) {
+  const text =
+    value === null || value === undefined ? "—" : formatUnits(value, { minFractionDigits: 2 });
+  const title =
+    value === null || value === undefined
+      ? "No balance or trustline found for this account"
+      : `${formatUnits(value)} ${label}`;
+  return (
+    <span className={`balance-pill tone-${tone}`} title={title}>
+      <span className="balance-pill-label">{label}</span>
+      <strong>{text}</strong>
+    </span>
+  );
+}
+
+export function SignerDesk({
+  role,
+  wallet,
+  signerSnapshot,
+}: {
+  role: Role;
+  wallet: WalletApi;
+  signerSnapshot: SignerSnapshot | null;
+}) {
+  const slot = wallet.slots[role];
+  const signer = wallet.signersByRole[role];
+  const [busy, setBusy] = useState<"freighter" | "friendbot" | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [secretInput, setSecretInput] = useState("");
+  const [importError, setImportError] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ tone: "ok" | "warn" | "error"; text: string } | null>(null);
+
+  const snapshot =
+    signer && signerSnapshot && signerSnapshot.address === signer.address
+      ? signerSnapshot
+      : null;
+  const meta = ROLE_META[role];
+
+  const handleConnectFreighter = async () => {
+    setBusy("freighter");
+    setMessage(null);
+    const result = await wallet.connectFreighter(role);
+    setBusy(null);
+    if (!result.ok) {
+      setMessage({ tone: "error", text: result.error ?? "Freighter could not connect." });
+      return;
+    }
+    if (result.notice) {
+      setMessage({ tone: "warn", text: result.notice });
+    } else {
+      setMessage({ tone: "ok", text: "Freighter connected for this role." });
+    }
+  };
+
+  const handleGenerate = () => {
+    wallet.generateLocalKey(role);
+    setMessage({
+      tone: "ok",
+      text: "Created a throwaway keypair in this browser for this role.",
+    });
+  };
+
+  const handleImport = (event: FormEvent) => {
+    event.preventDefault();
+    const result = wallet.importSecret(role, secretInput);
+    if (!result.ok) {
+      setImportError(result.error ?? "That key could not be imported.");
+      return;
+    }
+    setSecretInput("");
+    setImportError(null);
+    setImportOpen(false);
+    setMessage({ tone: "ok", text: "Secret key imported into this browser for this role." });
+  };
+
+  const handleFund = async () => {
+    if (!signer) return;
+    setBusy("friendbot");
+    setMessage(null);
+    const result = await fundWithFriendbot(signer.address);
+    setBusy(null);
+    setMessage({ tone: result.ok ? "ok" : "error", text: result.message });
+  };
+
+  return (
+    <section className="signer-desk" aria-label={`Signer for ${meta.label}`}>
+      <div className="signer-desk-head">
+        <div>
+          <div className="eyebrow">Acting signer · {meta.label}</div>
+          {signer ? (
+            <div className="signer-address">
+              <code title={signer.address}>{signer.address}</code>
+              <CopyButton text={signer.address} label="Copy signer address" />
+              <span className="mode-badge">
+                {slot?.mode === "freighter"
+                  ? "Freighter"
+                  : slot?.mode === "imported"
+                    ? "Imported key"
+                    : "Local throwaway key"}
+              </span>
+            </div>
+          ) : (
+            <p className="signer-empty">
+              No signer for this role yet. Create a local throwaway key, connect
+              Freighter, or import a testnet key below.
+            </p>
+          )}
+        </div>
+        {signer ? (
+          <div className="signer-balances" aria-label="Signer balances">
+            <BalancePill label="GATED" value={snapshot?.gated} tone="gated" />
+            <BalancePill label="USDC" value={snapshot?.usdc} tone="usdc" />
+            <BalancePill label="NOTE" value={snapshot?.note} tone="note" />
+          </div>
+        ) : null}
+      </div>
+
+      <div className="signer-actions">
+        {slot?.mode !== "local" || !signer ? (
+          <button type="button" className="btn btn-small" onClick={handleGenerate}>
+            {signer ? "New local key" : "Generate local key"}
+          </button>
+        ) : (
+          <button type="button" className="btn btn-small btn-ghost" onClick={handleGenerate}>
+            Rotate local key
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn btn-small"
+          onClick={() => void handleConnectFreighter()}
+          disabled={busy !== null}
+        >
+          {busy === "freighter" ? <Spinner label="Waiting for Freighter…" /> : slot?.mode === "freighter" ? "Reconnect Freighter" : "Use Freighter"}
+        </button>
+        <button
+          type="button"
+          className="btn btn-small btn-ghost"
+          onClick={() => setImportOpen((open) => !open)}
+          aria-expanded={importOpen}
+        >
+          {importOpen ? "Close import" : "Import key"}
+        </button>
+        {signer ? (
+          <>
+            <button
+              type="button"
+              className="btn btn-small btn-ghost"
+              onClick={() => void handleFund()}
+              disabled={busy !== null}
+              title="Fund this account with testnet XLM through Friendbot"
+            >
+              {busy === "friendbot" ? <Spinner label="Funding…" /> : "Fund XLM"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-small btn-quiet"
+              onClick={() => {
+                wallet.clearSigner(role);
+                setMessage(null);
+              }}
+            >
+              Remove
+            </button>
+          </>
+        ) : null}
+      </div>
+
+      {importOpen ? (
+        <form className="import-form" onSubmit={handleImport}>
+          <label className="field-label" htmlFor={`import-secret-${role}`}>
+            Testnet secret key (starts with S)
+          </label>
+          <div className="import-row">
+            <input
+              id={`import-secret-${role}`}
+              className="input mono"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="S…"
+              value={secretInput}
+              onChange={(event) => {
+                setSecretInput(event.target.value);
+                setImportError(null);
+              }}
+            />
+            <button type="submit" className="btn btn-small">
+              Use key
+            </button>
+          </div>
+          {secretInput.trim() ? (
+            <p className="field-hint">
+              {addressFromSecret(secretInput) ? "Valid Stellar secret key." : "Not a valid Stellar secret key."}
+            </p>
+          ) : null}
+          {importError ? <p className="field-error">{importError}</p> : null}
+        </form>
+      ) : null}
+
+      {slot?.mode !== "freighter" && signer ? (
+        <p className="signer-note">
+          Testnet only. The secret stays in this browser's localStorage and is
+          only used to sign transactions here. Never paste a mainnet key.
+        </p>
+      ) : null}
+      {message ? (
+        <Notice tone={message.tone}>{message.text}</Notice>
+      ) : null}
+    </section>
+  );
+}

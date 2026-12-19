@@ -1,0 +1,158 @@
+import { Buffer } from "buffer";
+import { Address } from "@stellar/stellar-sdk";
+import {
+  AssembledTransaction,
+  Client as ContractClient,
+  ClientOptions as ContractClientOptions,
+  MethodOptions,
+  Result,
+  Spec as ContractSpec,
+} from "@stellar/stellar-sdk/contract";
+import type {
+  u32,
+  i32,
+  u64,
+  i64,
+  u128,
+  i128,
+  u256,
+  i256,
+  Option,
+  Timepoint,
+  Duration,
+} from "@stellar/stellar-sdk/contract";
+export * from "@stellar/stellar-sdk";
+export * as contract from "@stellar/stellar-sdk/contract";
+export * as rpc from "@stellar/stellar-sdk/rpc";
+
+if (typeof window !== "undefined") {
+  //@ts-ignore Buffer exists
+  window.Buffer = window.Buffer || Buffer;
+}
+
+
+
+
+export const CoverError = {
+  1: {message:"InvalidParties"},
+  2: {message:"InvalidReserve"},
+  3: {message:"InvalidAmount"},
+  4: {message:"NotEscrow"},
+  5: {message:"InsufficientBacking"},
+  6: {message:"ExceedsOutstanding"},
+  7: {message:"NotAuthorized"},
+  8: {message:"NoteBorrowable"},
+  9: {message:"NotGovernor"}
+}
+
+export interface Client {
+  /**
+   * Construct and simulate a redeem transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Burn `amount` NOTE from `holder` and pay GATED from the shared
+   * redemption pool: `amount * pooled_gated / pooled_notes`, rounded down.
+   * Without a clawback the payout is exactly `amount`.
+   */
+  redeem: ({holder, amount}: {holder: string, amount: i128}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
+
+  /**
+   * Construct and simulate a burn_for transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Burn a registered escrow's NOTE and reduce its outstanding count.
+   */
+  burn_for: ({escrow, amount}: {escrow: string, amount: i128}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
+
+  /**
+   * Construct and simulate a mint_for transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Mint NOTE to a registered escrow, never more than the GATED it holds.
+   */
+  mint_for: ({escrow, amount}: {escrow: string, amount: i128}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
+
+  /**
+   * Construct and simulate a open_loan transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Deploy a covered-escrow for one loan, register it, and register it as
+   * a NOTE holder. The buyer and borrower authorize; the cover authorizes
+   * its own escrow constructor call. The issuer must authorize the cover
+   * once on GATED to hold the shared redemption pool, and authorize each
+   * returned escrow on GATED: one issuer action per loan.
+   */
+  open_loan: ({borrower, buyer, reserve, maturity}: {borrower: string, buyer: string, reserve: i128, maturity: u64}, options?: MethodOptions) => Promise<AssembledTransaction<string>>
+
+  /**
+   * Construct and simulate a outstanding transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * The NOTE minted for `escrow` and not yet burned.
+   */
+  outstanding: ({escrow}: {escrow: string}, options?: MethodOptions) => Promise<AssembledTransaction<i128>>
+
+  /**
+   * Construct and simulate a pool_orphans transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Move a settled escrow's orphaned NOTE backing into the market-wide
+   * redemption pool. Only the registered `escrow` may call it, and the
+   * cover reads the escrow's outstanding NOTE itself. `gated_amount` is
+   * the GATED the escrow is moving to the cover for those orphans.
+   */
+  pool_orphans: ({escrow, gated_amount}: {escrow: string, gated_amount: i128}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
+
+  /**
+   * Construct and simulate a pooled_gated transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * The GATED backing the shared redemption pool.
+   */
+  pooled_gated: (options?: MethodOptions) => Promise<AssembledTransaction<i128>>
+
+  /**
+   * Construct and simulate a pooled_notes transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * The orphaned NOTE in the shared redemption pool.
+   */
+  pooled_notes: (options?: MethodOptions) => Promise<AssembledTransaction<i128>>
+
+  /**
+   * Construct and simulate a register_redeemer transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Register `holder` to hold and receive NOTE out of the pool, only if the
+   * issuer has authorized the holder on GATED.
+   */
+  register_redeemer: ({holder}: {holder: string}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
+
+}
+export class Client extends ContractClient {
+  static async deploy<T = Client>(
+        /** Constructor/Initialization Args for the contract's `__constructor` method */
+        {pool, gated, note, cash, governor, escrow_wasm_hash}: {pool: string, gated: string, note: string, cash: string, governor: string, escrow_wasm_hash: Buffer},
+    /** Options for initializing a Client as well as for calling a method, with extras specific to deploying. */
+    options: MethodOptions &
+      Omit<ContractClientOptions, "contractId"> & {
+        /** The hash of the Wasm blob, which must already be installed on-chain. */
+        wasmHash: Buffer | string;
+        /** Salt used to generate the contract's ID. Passed through to {@link Operation.createCustomContract}. Default: random. */
+        salt?: Buffer | Uint8Array;
+        /** The format used to decode `wasmHash`, if it's provided as a string. */
+        format?: "hex" | "base64";
+      }
+  ): Promise<AssembledTransaction<T>> {
+    return ContractClient.deploy({pool, gated, note, cash, governor, escrow_wasm_hash}, options)
+  }
+  constructor(public readonly options: ContractClientOptions) {
+    super(
+      new ContractSpec([ "AAAABAAAAAAAAAAAAAAACkNvdmVyRXJyb3IAAAAAAAkAAAAAAAAADkludmFsaWRQYXJ0aWVzAAAAAAABAAAAAAAAAA5JbnZhbGlkUmVzZXJ2ZQAAAAAAAgAAAAAAAAANSW52YWxpZEFtb3VudAAAAAAAAAMAAAAAAAAACU5vdEVzY3JvdwAAAAAAAAQAAAAAAAAAE0luc3VmZmljaWVudEJhY2tpbmcAAAAABQAAAAAAAAASRXhjZWVkc091dHN0YW5kaW5nAAAAAAAGAAAAAAAAAA1Ob3RBdXRob3JpemVkAAAAAAAABwAAAAAAAAAOTm90ZUJvcnJvd2FibGUAAAAAAAgAAAAAAAAAC05vdEdvdmVybm9yAAAAAAk=",
+        "AAAAAAAAALhCdXJuIGBhbW91bnRgIE5PVEUgZnJvbSBgaG9sZGVyYCBhbmQgcGF5IEdBVEVEIGZyb20gdGhlIHNoYXJlZApyZWRlbXB0aW9uIHBvb2w6IGBhbW91bnQgKiBwb29sZWRfZ2F0ZWQgLyBwb29sZWRfbm90ZXNgLCByb3VuZGVkIGRvd24uCldpdGhvdXQgYSBjbGF3YmFjayB0aGUgcGF5b3V0IGlzIGV4YWN0bHkgYGFtb3VudGAuAAAABnJlZGVlbQAAAAAAAgAAAAAAAAAGaG9sZGVyAAAAAAATAAAAAAAAAAZhbW91bnQAAAAAAAsAAAAA",
+        "AAAAAAAAAEFCdXJuIGEgcmVnaXN0ZXJlZCBlc2Nyb3cncyBOT1RFIGFuZCByZWR1Y2UgaXRzIG91dHN0YW5kaW5nIGNvdW50LgAAAAAAAAhidXJuX2ZvcgAAAAIAAAAAAAAABmVzY3JvdwAAAAAAEwAAAAAAAAAGYW1vdW50AAAAAAALAAAAAA==",
+        "AAAAAAAAAEVNaW50IE5PVEUgdG8gYSByZWdpc3RlcmVkIGVzY3JvdywgbmV2ZXIgbW9yZSB0aGFuIHRoZSBHQVRFRCBpdCBob2xkcy4AAAAAAAAIbWludF9mb3IAAAACAAAAAAAAAAZlc2Nyb3cAAAAAABMAAAAAAAAABmFtb3VudAAAAAAACwAAAAA=",
+        "AAAAAAAAAUtEZXBsb3kgYSBjb3ZlcmVkLWVzY3JvdyBmb3Igb25lIGxvYW4sIHJlZ2lzdGVyIGl0LCBhbmQgcmVnaXN0ZXIgaXQgYXMKYSBOT1RFIGhvbGRlci4gVGhlIGJ1eWVyIGFuZCBib3Jyb3dlciBhdXRob3JpemU7IHRoZSBjb3ZlciBhdXRob3JpemVzCml0cyBvd24gZXNjcm93IGNvbnN0cnVjdG9yIGNhbGwuIFRoZSBpc3N1ZXIgbXVzdCBhdXRob3JpemUgdGhlIGNvdmVyCm9uY2Ugb24gR0FURUQgdG8gaG9sZCB0aGUgc2hhcmVkIHJlZGVtcHRpb24gcG9vbCwgYW5kIGF1dGhvcml6ZSBlYWNoCnJldHVybmVkIGVzY3JvdyBvbiBHQVRFRDogb25lIGlzc3VlciBhY3Rpb24gcGVyIGxvYW4uAAAAAAlvcGVuX2xvYW4AAAAAAAAEAAAAAAAAAAhib3Jyb3dlcgAAABMAAAAAAAAABWJ1eWVyAAAAAAAAEwAAAAAAAAAHcmVzZXJ2ZQAAAAALAAAAAAAAAAhtYXR1cml0eQAAAAYAAAABAAAAEw==",
+        "AAAAAAAAADBUaGUgTk9URSBtaW50ZWQgZm9yIGBlc2Nyb3dgIGFuZCBub3QgeWV0IGJ1cm5lZC4AAAALb3V0c3RhbmRpbmcAAAAAAQAAAAAAAAAGZXNjcm93AAAAAAATAAAAAQAAAAs=",
+        "AAAAAAAAAQhNb3ZlIGEgc2V0dGxlZCBlc2Nyb3cncyBvcnBoYW5lZCBOT1RFIGJhY2tpbmcgaW50byB0aGUgbWFya2V0LXdpZGUKcmVkZW1wdGlvbiBwb29sLiBPbmx5IHRoZSByZWdpc3RlcmVkIGBlc2Nyb3dgIG1heSBjYWxsIGl0LCBhbmQgdGhlCmNvdmVyIHJlYWRzIHRoZSBlc2Nyb3cncyBvdXRzdGFuZGluZyBOT1RFIGl0c2VsZi4gYGdhdGVkX2Ftb3VudGAgaXMKdGhlIEdBVEVEIHRoZSBlc2Nyb3cgaXMgbW92aW5nIHRvIHRoZSBjb3ZlciBmb3IgdGhvc2Ugb3JwaGFucy4AAAAMcG9vbF9vcnBoYW5zAAAAAgAAAAAAAAAGZXNjcm93AAAAAAATAAAAAAAAAAxnYXRlZF9hbW91bnQAAAALAAAAAA==",
+        "AAAAAAAAAC1UaGUgR0FURUQgYmFja2luZyB0aGUgc2hhcmVkIHJlZGVtcHRpb24gcG9vbC4AAAAAAAAMcG9vbGVkX2dhdGVkAAAAAAAAAAEAAAAL",
+        "AAAAAAAAADBUaGUgb3JwaGFuZWQgTk9URSBpbiB0aGUgc2hhcmVkIHJlZGVtcHRpb24gcG9vbC4AAAAMcG9vbGVkX25vdGVzAAAAAAAAAAEAAAAL",
+        "AAAAAAAAAAAAAAANX19jb25zdHJ1Y3RvcgAAAAAAAAYAAAAAAAAABHBvb2wAAAATAAAAAAAAAAVnYXRlZAAAAAAAABMAAAAAAAAABG5vdGUAAAATAAAAAAAAAARjYXNoAAAAEwAAAAAAAAAIZ292ZXJub3IAAAATAAAAAAAAABBlc2Nyb3dfd2FzbV9oYXNoAAAD7gAAACAAAAAA",
+        "AAAAAAAAAHJSZWdpc3RlciBgaG9sZGVyYCB0byBob2xkIGFuZCByZWNlaXZlIE5PVEUgb3V0IG9mIHRoZSBwb29sLCBvbmx5IGlmIHRoZQppc3N1ZXIgaGFzIGF1dGhvcml6ZWQgdGhlIGhvbGRlciBvbiBHQVRFRC4AAAAAABFyZWdpc3Rlcl9yZWRlZW1lcgAAAAAAAAEAAAAAAAAABmhvbGRlcgAAAAAAEwAAAAA=" ]),
+      options
+    )
+  }
+  public readonly fromJSON = {
+    redeem: this.txFromJSON<null>,
+        burn_for: this.txFromJSON<null>,
+        mint_for: this.txFromJSON<null>,
+        open_loan: this.txFromJSON<string>,
+        outstanding: this.txFromJSON<i128>,
+        pool_orphans: this.txFromJSON<null>,
+        pooled_gated: this.txFromJSON<i128>,
+        pooled_notes: this.txFromJSON<i128>,
+        register_redeemer: this.txFromJSON<null>
+  }
+}

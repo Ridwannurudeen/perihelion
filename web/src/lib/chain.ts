@@ -1,0 +1,456 @@
+/**
+ * Read side of the testnet app: builds generated contract clients, loads the
+ * market + per-loan snapshots from Blend and the Tidelock contracts, and
+ * mirrors the contracts' own unit conversions.
+ */
+
+import {
+  Client as ContractClient,
+  type AssembledTransaction,
+  type ClientOptions,
+  type MethodOptions,
+} from "@stellar/stellar-sdk/contract";
+import { Server } from "@stellar/stellar-sdk/rpc";
+import { Client as CoverClient } from "../contracts/cover";
+import { Client as EscrowClient, type Loan } from "../contracts/covered-escrow";
+import { Client as NoteClient } from "../contracts/note";
+import { Client as PoolClient, type Reserve } from "../contracts/pool";
+import type { LoanStatusName } from "./roles";
+import {
+  DEFAULT_RPC_URL,
+  TESTNET_EXPLORER,
+  type Deployment,
+} from "./deployment";
+import { extractErrorMessage } from "./errors";
+import type { FullSigner } from "./wallet";
+
+export const SCALAR_12 = 1_000_000_000_000n;
+export const AUCTION_USER_LIQUIDATION = 0;
+export const REQ_SUPPLY_COLLATERAL = 2;
+export const REQ_WITHDRAW_COLLATERAL = 3;
+export const REQ_BORROW = 4;
+export const REQ_REPAY = 5;
+export const REQ_FILL_USER_LIQUIDATION = 6;
+
+/** Generous timeout for testnet inclusion; all actions override defaults. */
+export const TX_OPTIONS: MethodOptions = { timeoutInSeconds: 60 };
+
+interface SacMethods {
+  balance: (args: { id: string }, options?: MethodOptions) => Promise<AssembledTransaction<bigint>>;
+  authorized: (args: { id: string }, options?: MethodOptions) => Promise<AssembledTransaction<boolean>>;
+  admin: (options?: MethodOptions) => Promise<AssembledTransaction<string>>;
+  set_authorized: (
+    args: { id: string; authorize: boolean },
+    options?: MethodOptions,
+  ) => Promise<AssembledTransaction<null>>;
+  mint: (
+    args: { to: string; amount: bigint },
+    options?: MethodOptions,
+  ) => Promise<AssembledTransaction<null>>;
+  transfer: (
+    args: { from: string; to: string; amount: bigint },
+    options?: MethodOptions,
+  ) => Promise<AssembledTransaction<null>>;
+  decimals: (options?: MethodOptions) => Promise<AssembledTransaction<number>>;
+  symbol: (options?: MethodOptions) => Promise<AssembledTransaction<string>>;
+}
+
+export type SacClient = ContractClient & SacMethods;
+
+export function clientOptions(
+  deployment: Deployment,
+  contractId: string,
+  signer?: FullSigner | null,
+): ClientOptions {
+  const options: ClientOptions = {
+    contractId,
+    rpcUrl: deployment.rpcUrl,
+    networkPassphrase: deployment.networkPassphrase,
+    allowHttp: deployment.rpcUrl.startsWith("http://"),
+  };
+  if (signer) {
+    options.publicKey = signer.address;
+    options.signTransaction = signer.signTransaction;
+    options.signAuthEntry = signer.signAuthEntry;
+  }
+  return options;
+}
+
+const readSacCache = new Map<string, Promise<SacClient>>();
+
+function rpcUrlOf(deployment: Deployment): string {
+  return deployment.rpcUrl || DEFAULT_RPC_URL;
+}
+
+/**
+ * The SDK embeds the standard Stellar Asset Contract spec and detects a SAC
+ * on chain, so GATED and USDC need no hand-written ABI.
+ */
+export async function getSacClient(
+  deployment: Deployment,
+  contractId: string,
+  signer?: FullSigner | null,
+): Promise<SacClient> {
+  if (signer) {
+    return ContractClient.from<SacMethods>(
+      clientOptions(deployment, contractId, signer),
+    );
+  }
+  const key = `${rpcUrlOf(deployment)}|${deployment.networkPassphrase}|${contractId}`;
+  const cached = readSacCache.get(key);
+  if (cached) return cached;
+  const created = ContractClient.from<SacMethods>(
+    clientOptions(deployment, contractId),
+  );
+  readSacCache.set(key, created);
+  created.catch(() => {
+    if (readSacCache.get(key) === created) readSacCache.delete(key);
+  });
+  return created;
+}
+
+export async function readResult<T>(
+  call: Promise<AssembledTransaction<T>>,
+): Promise<T> {
+  const tx = await call;
+  return tx.result;
+}
+
+async function readOptional<T>(
+  call: Promise<AssembledTransaction<T>>,
+): Promise<T | null> {
+  try {
+    return await readResult(call);
+  } catch {
+    return null;
+  }
+}
+
+export function debtFromPosition(dTokens: bigint, dRate: bigint): bigint {
+  if (dTokens <= 0n) return 0n;
+  return (dTokens * dRate + SCALAR_12 - 1n) / SCALAR_12;
+}
+
+export function collateralFromPosition(bTokens: bigint, bRate: bigint): bigint {
+  if (bTokens <= 0n) return 0n;
+  return (bTokens * bRate) / SCALAR_12;
+}
+
+function mapValue(map: Map<number, bigint> | undefined, index: number): bigint {
+  if (!map || typeof map.get !== "function") return 0n;
+  return map.get(index) ?? 0n;
+}
+
+function entriesOfMap(map: Map<string, bigint> | undefined): AssetAmount[] {
+  if (!map || typeof map.entries !== "function") return [];
+  return Array.from(map.entries()).map(([asset, amount]) => ({ asset, amount }));
+}
+
+export function statusName(status: number): LoanStatusName {
+  if (status === 0) return "Funded";
+  if (status === 1) return "Open";
+  return "Settled";
+}
+
+export interface AssetAmount {
+  asset: string;
+  amount: bigint;
+}
+
+export interface AuctionSnapshot {
+  block: number;
+  bid: AssetAmount[];
+  lot: AssetAmount[];
+}
+
+export interface LoanSnapshot {
+  escrow: string;
+  loan: Loan;
+  status: LoanStatusName;
+  /** USDC debt in underlying stroops, from Blend's dTokens and d_rate. */
+  debt: bigint;
+  /** NOTE collateral in underlying stroops, from Blend's bTokens and b_rate. */
+  noteCollateral: bigint;
+  noteCollateralRaw: bigint;
+  gatedHeld: bigint;
+  usdcCash: bigint;
+  noteHeld: bigint;
+  outstanding: bigint;
+  /** max(gatedHeld - outstanding, 0): what claim can release. */
+  claimableGated: bigint;
+  gatedAuthorized: boolean | null;
+  auction: AuctionSnapshot | null;
+}
+
+export interface MarketSnapshot {
+  ledger: number;
+  ledgerTime: number;
+  pooledNotes: bigint;
+  pooledGated: bigint;
+  noteReserve: Reserve;
+  usdcReserve: Reserve;
+  gatedAdmin: string | null;
+  coverAuthorized: boolean | null;
+}
+
+export interface SignerSnapshot {
+  address: string;
+  gated: bigint | null;
+  usdc: bigint | null;
+  note: bigint | null;
+  gatedAuthorized: boolean | null;
+  blendDebt: bigint;
+  noteCollateralRaw: bigint;
+  noteCollateral: bigint;
+}
+
+export interface LoanEntry {
+  escrow: string;
+  snapshot: LoanSnapshot | null;
+  error: string | null;
+}
+
+export interface DashboardData {
+  market: MarketSnapshot;
+  loans: LoanEntry[];
+  signer: SignerSnapshot | null;
+  signerError: string | null;
+  fetchedAt: number;
+  rpcUrl: string;
+}
+
+function parseLedgerTime(closeTime: string): number {
+  const parsed = Number(closeTime);
+  if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  return Math.floor(Date.now() / 1000);
+}
+
+async function loadAuction(
+  pool: PoolClient,
+  escrow: string,
+): Promise<AuctionSnapshot | null> {
+  try {
+    const auction = await readResult(
+      pool.get_auction({
+        auction_type: AUCTION_USER_LIQUIDATION,
+        user: escrow,
+      }),
+    );
+    return {
+      block: auction.block,
+      bid: entriesOfMap(auction.bid),
+      lot: entriesOfMap(auction.lot),
+    };
+  } catch (error) {
+    // Blend panics when no auction exists; any failed simulation of this
+    // read means "no live auction". Network failures still propagate.
+    const message = extractErrorMessage(error);
+    if (/simulation failed|HostError|Error\(/i.test(message)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+interface ReadClients {
+  cover: CoverClient;
+  pool: PoolClient;
+  note: NoteClient;
+  gated: SacClient;
+  usdc: SacClient;
+}
+
+async function loadLoan(
+  deployment: Deployment,
+  escrowId: string,
+  market: MarketSnapshot,
+  clients: ReadClients,
+): Promise<LoanSnapshot> {
+  const escrowClient = new EscrowClient(
+    clientOptions(deployment, escrowId),
+  );
+  const [loan, positions, outstanding, gatedHeld, usdcCash, noteHeld, gatedAuthorized, auction] =
+    await Promise.all([
+      readResult(escrowClient.loan()),
+      readResult(clients.pool.get_positions({ address: escrowId })),
+      readResult(clients.cover.outstanding({ escrow: escrowId })),
+      readResult(clients.gated.balance({ id: escrowId })),
+      readResult(clients.usdc.balance({ id: escrowId })),
+      readResult(clients.note.balance({ id: escrowId })),
+      readOptional(clients.gated.authorized({ id: escrowId })),
+      loadAuction(clients.pool, escrowId),
+    ]);
+
+  const debt = debtFromPosition(
+    mapValue(positions.liabilities, market.usdcReserve.config.index),
+    market.usdcReserve.data.d_rate,
+  );
+  const noteCollateralRaw = mapValue(
+    positions.collateral,
+    market.noteReserve.config.index,
+  );
+  const noteCollateral = collateralFromPosition(
+    noteCollateralRaw,
+    market.noteReserve.data.b_rate,
+  );
+  return {
+    escrow: escrowId,
+    loan,
+    status: statusName(loan.status),
+    debt,
+    noteCollateral,
+    noteCollateralRaw,
+    gatedHeld,
+    usdcCash,
+    noteHeld,
+    outstanding,
+    claimableGated: gatedHeld > outstanding ? gatedHeld - outstanding : 0n,
+    gatedAuthorized,
+    auction,
+  };
+}
+
+async function loadSigner(
+  address: string,
+  market: MarketSnapshot,
+  clients: ReadClients,
+): Promise<SignerSnapshot> {
+  const [gated, usdc, note, gatedAuthorized, positions] = await Promise.all([
+    readOptional(clients.gated.balance({ id: address })),
+    readOptional(clients.usdc.balance({ id: address })),
+    readOptional(clients.note.balance({ id: address })),
+    readOptional(clients.gated.authorized({ id: address })),
+    readResult(clients.pool.get_positions({ address })),
+  ]);
+  const debt = debtFromPosition(
+    mapValue(positions.liabilities, market.usdcReserve.config.index),
+    market.usdcReserve.data.d_rate,
+  );
+  const noteCollateralRaw = mapValue(
+    positions.collateral,
+    market.noteReserve.config.index,
+  );
+  return {
+    address,
+    gated,
+    usdc,
+    note,
+    gatedAuthorized,
+    blendDebt: debt,
+    noteCollateralRaw,
+    noteCollateral: collateralFromPosition(
+      noteCollateralRaw,
+      market.noteReserve.data.b_rate,
+    ),
+  };
+}
+
+export async function loadDashboard(
+  deployment: Deployment,
+  escrowIds: string[],
+  signerAddress: string | null,
+): Promise<DashboardData> {
+  const options = (contractId: string) =>
+    clientOptions(deployment, contractId);
+  const cover = new CoverClient(options(deployment.contracts.cover));
+  const pool = new PoolClient(options(deployment.contracts.pool));
+  const note = new NoteClient(options(deployment.contracts.note));
+  const server = new Server(rpcUrlOf(deployment), {
+    allowHttp: deployment.rpcUrl.startsWith("http://"),
+  });
+  const [gated, usdc] = await Promise.all([
+    getSacClient(deployment, deployment.contracts.gated),
+    getSacClient(deployment, deployment.contracts.usdc),
+  ]);
+
+  const [
+    latestLedger,
+    pooledNotes,
+    pooledGated,
+    noteReserve,
+    usdcReserve,
+    gatedAdmin,
+    coverAuthorized,
+  ] = await Promise.all([
+    server.getLatestLedger(),
+    readResult(cover.pooled_notes()),
+    readResult(cover.pooled_gated()),
+    readResult(pool.get_reserve({ asset: deployment.contracts.note })),
+    readResult(pool.get_reserve({ asset: deployment.contracts.usdc })),
+    readOptional(gated.admin()),
+    readOptional(gated.authorized({ id: deployment.contracts.cover })),
+  ]);
+
+  const market: MarketSnapshot = {
+    ledger: latestLedger.sequence,
+    ledgerTime: parseLedgerTime(latestLedger.closeTime),
+    pooledNotes,
+    pooledGated,
+    noteReserve,
+    usdcReserve,
+    gatedAdmin,
+    coverAuthorized,
+  };
+  const clients: ReadClients = { cover, pool, note, gated, usdc };
+
+  const loans = await Promise.all(
+    escrowIds.map(async (escrow): Promise<LoanEntry> => {
+      try {
+        return {
+          escrow,
+          snapshot: await loadLoan(deployment, escrow, market, clients),
+          error: null,
+        };
+      } catch (error) {
+        return {
+          escrow,
+          snapshot: null,
+          error: extractErrorMessage(error),
+        };
+      }
+    }),
+  );
+
+  let signer: SignerSnapshot | null = null;
+  let signerError: string | null = null;
+  if (signerAddress) {
+    try {
+      signer = await loadSigner(signerAddress, market, clients);
+    } catch (error) {
+      signerError = extractErrorMessage(error);
+    }
+  }
+
+  return {
+    market,
+    loans,
+    signer,
+    signerError,
+    fetchedAt: Date.now(),
+    rpcUrl: rpcUrlOf(deployment),
+  };
+}
+
+export async function readGatedAuthorization(
+  deployment: Deployment,
+  address: string,
+): Promise<boolean | null> {
+  try {
+    const gated = await getSacClient(deployment, deployment.contracts.gated);
+    return await readResult(gated.authorized({ id: address }));
+  } catch {
+    return null;
+  }
+}
+
+export function explorerTxUrl(hash: string): string {
+  return `${TESTNET_EXPLORER}/tx/${hash}`;
+}
+
+export function explorerContractUrl(id: string): string {
+  return `${TESTNET_EXPLORER}/contract/${id}`;
+}
+
+export function explorerAccountUrl(id: string): string {
+  return `${TESTNET_EXPLORER}/account/${id}`;
+}
