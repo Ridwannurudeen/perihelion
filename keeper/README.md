@@ -216,6 +216,34 @@ stellar container stop keeper-tidelock-local
 # or: docker rm -f stellar-keeper-tidelock-local
 ```
 
+### Long redemption run (post-delay `complete_redeem`)
+
+`test/local/long-redeem.sh` is the unattended proof for the full one-day
+redemption delay. It reuses `test/local/setup.sh` to deploy on its own
+`stellar-keeper-long` container on port 8011 (never touching other containers),
+prepares the same orphaned-NOTE scenario as the integration test, calls
+`request_redeem` with `min_payout` equal to the expected pro-rata payout, then
+runs `npm run watch` (default 15 s interval) while polling the holder's GATED
+balance and the cover's `Redeem(holder)` entry. It stops at success or after
+6.5 hours, writes `keeper/test/local/long-redeem.result.md` with every tx hash,
+`ready_ledger`, completion ledger, payout and balances, and removes its own
+container. It exits 0 only when the keeper-mined `complete_redeem` succeeds and
+the payout equals `floor(amount * pooled_gated / pooled_notes)`.
+
+Its state and logs live in `keeper/test/.local/long/`. Start the long run from
+WSL Ubuntu as the Docker-enabled user:
+
+```bash
+wsl -d Ubuntu -u gudman bash /mnt/c/Users/gudma/OneDrive/Desktop/GITHUB-FILES/tidelock-lanes/controller/keeper/test/local/long-redeem.sh
+```
+
+Dry run (stops after `request_redeem`, checks the keeper logs `not ready`, writes
+a dry-run result, and cleans up):
+
+```bash
+wsl -d Ubuntu -u gudman env LONG_REDEEM_DELAY_CHECK_ONLY=1 bash /mnt/c/Users/gudma/OneDrive/Desktop/GITHUB-FILES/tidelock-lanes/controller/keeper/test/local/long-redeem.sh
+```
+
 ## Integration run: 2026-12-19
 
 Run in WSL Ubuntu against a dedicated local network container
