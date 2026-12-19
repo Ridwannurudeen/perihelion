@@ -313,10 +313,12 @@ for line in sys.stdin:
 sys.exit(1)'
 }
 
-# Deploy pool-governor (owner tidelock-admin, NOTE guard asset NOTE_ADDR) at
-# GOVERNOR_SALT, then hand the pool admin role over: propose_admin by the
-# current admin, then the governor's owner-authorized accept_admin. accept_admin
-# also cancels any NOTE reserve update queued before the handover.
+# Deploy pool-governor (owner tidelock-admin, NOTE guard asset NOTE_ADDR, and
+# --cash USDC when the built wasm's constructor takes it, as the hardened
+# governor does) at GOVERNOR_SALT, then hand the pool admin role over:
+# propose_admin by the current admin, then the governor's owner-authorized
+# accept_admin. accept_admin also cancels any NOTE reserve update queued before
+# the handover.
 stage_governor() {
   local admin target wasm h id note
   local -a gov_args
@@ -362,9 +364,9 @@ stage_governor() {
   fi
 }
 
-# Deploy the cover at COVER_SALT with the precomputed GOVERNOR_ADDR (deploying
-# the governor happens after the cover; its address is deterministic). The
-# issuer authorizes the cover on GATED separately in cover_authorize.
+# Deploy the cover at COVER_SALT with the precomputed GOVERNOR_ADDR. The
+# governor is deployed first using that deterministic address. The issuer
+# authorizes the cover on GATED separately in cover_authorize.
 stage_cover() {
   local target wasm h id gov
   target=${CARGO_TARGET_DIR:-$HOME/tidelock-target}
