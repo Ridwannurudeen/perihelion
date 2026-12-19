@@ -113,7 +113,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
         sources: ["escrow", "pool", "note", "sac"],
         successSummary: `Borrower authorised up to ${formatAmount(maxAmount, "USDC")} for repayment. Blend took only the debt, refunded any excess, NOTE was burned, the GATED excess returned to the borrower and the buyer's reserve went back to the buyer. The loan is Settled.`,
         successDetail: () =>
-          "The buyer still claims any GATED in the escrow with claim.",
+          "Repay already returned the buyer's reserve and the borrower's GATED excess; claim only has assets to deliver when a settle left collateral in the escrow.",
       },
       () => repayLoanAction(actionCtx, escrow, maxAmount),
     );

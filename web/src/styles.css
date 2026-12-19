@@ -202,6 +202,43 @@ a {
   justify-content: flex-end;
 }
 
+.network-switch {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid rgba(244, 239, 227, 0.22);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.network-switch-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: rgba(244, 239, 227, 0.68);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 5px 9px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.network-switch-btn + .network-switch-btn {
+  border-left: 1px solid rgba(244, 239, 227, 0.22);
+}
+
+.network-switch-btn:hover {
+  color: #fbf6ea;
+  background: rgba(244, 239, 227, 0.08);
+}
+
+.network-switch-btn.active {
+  color: #12231f;
+  background: var(--gold);
+  font-weight: 700;
+}
+
 .network-pill {
   display: inline-flex;
   align-items: center;
@@ -1701,6 +1738,32 @@ a {
 .tx-link:hover {
   color: var(--ink);
   border-bottom-color: var(--ink);
+}
+
+.tx-link-local {
+  color: var(--ink-soft);
+  border-bottom-style: solid;
+  border-bottom-color: rgba(19, 37, 34, 0.18);
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.tx-link-local code {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.tx-local-badge {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--tide);
+  background: rgba(15, 107, 98, 0.1);
+  border: 1px solid rgba(15, 107, 98, 0.25);
+  border-radius: 2px;
+  padding: 1px 5px;
+  white-space: nowrap;
 }
 
 .tx-link code {

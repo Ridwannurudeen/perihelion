@@ -1,7 +1,7 @@
 /**
  * Signer plumbing: local throwaway keypairs (browser only), an optional
- * imported testnet secret, and Freighter for accounts the judge already holds.
- * All three expose the same full signer shape (envelope + auth entry).
+ * imported secret, and Freighter for accounts the judge already holds. All
+ * three expose the same full signer shape (envelope + auth entry).
  */
 
 import { Keypair } from "@stellar/stellar-sdk";
@@ -17,7 +17,6 @@ import {
   signAuthEntry as freighterSignAuthEntry,
   signTransaction as freighterSignTransaction,
 } from "@stellar/freighter-api";
-import { FRIENDBOT_URL } from "./deployment";
 import type { StoredSigner } from "./types";
 
 export interface FullSigner {
@@ -129,7 +128,7 @@ export async function requestFreighterAddress(): Promise<string> {
     throw new Error(
       walletMessage(
         result.error,
-        "Freighter did not return an address. Install or unlock the extension and allow testnet access.",
+        "Freighter did not return an address. Install or unlock the extension and allow this network in Freighter.",
       ),
     );
   }
@@ -157,7 +156,7 @@ export async function freighterNetworkNotice(
       result.networkPassphrase &&
       result.networkPassphrase !== expectedPassphrase
     ) {
-      return `Freighter is on ${result.network || "another network"}; switch it to Testnet so signing prompts match.`;
+      return `Freighter is on ${result.network || "another network"}; switch it to the network this app is showing so signing prompts match.`;
     }
     return null;
   } catch {
@@ -170,20 +169,28 @@ export interface FriendbotResult {
   message: string;
 }
 
-export async function fundWithFriendbot(address: string): Promise<FriendbotResult> {
+export async function fundWithFriendbot(
+  address: string,
+  friendbotUrl: string,
+  networkLabel: string,
+): Promise<FriendbotResult> {
   try {
+    const separator = friendbotUrl.includes("?") ? "&" : "?";
     const response = await fetch(
-      `${FRIENDBOT_URL}/?addr=${encodeURIComponent(address)}`,
+      `${friendbotUrl}${separator}addr=${encodeURIComponent(address)}`,
     );
     if (response.ok) {
       return {
         ok: true,
-        message: "Friendbot funded this account with testnet XLM for fees.",
+        message: `Friendbot funded this account with ${networkLabel} XLM for fees.`,
       };
     }
     const body = await response.text();
     if (/already|exist/i.test(body)) {
-      return { ok: true, message: "This account is already funded on testnet." };
+      return {
+        ok: true,
+        message: `This account is already funded on ${networkLabel}.`,
+      };
     }
     return {
       ok: false,

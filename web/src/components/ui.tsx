@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { explorerTxUrl } from "../lib/chain";
 import { formatInteger, shortAddress } from "../lib/format";
+import { useNetwork } from "../lib/network";
 import { CheckIcon, CopyIcon, ExternalIcon } from "./icons";
 
 export async function copyText(text: string): Promise<boolean> {
@@ -110,20 +110,33 @@ export function TxLink({
   ledger?: number | null;
   compact?: boolean;
 }) {
+  const network = useNetwork();
   if (!hash) return null;
+  const href = network.txUrl(hash);
   return (
     <span className={`tx-link-wrap ${compact ? "compact" : ""}`.trim()}>
-      <a
-        className="tx-link"
-        href={explorerTxUrl(hash)}
-        target="_blank"
-        rel="noreferrer"
-        title={`${hash} on Stellar Expert`}
-      >
-        <span className="tx-label">{compact ? "tx" : "Transaction"}</span>
-        <code>{shortAddress(hash, compact ? 6 : 10, compact ? 6 : 8)}</code>
-        <ExternalIcon />
-      </a>
+      {href ? (
+        <a
+          className="tx-link"
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          title={`${hash} on Stellar Expert`}
+        >
+          <span className="tx-label">{compact ? "tx" : "Transaction"}</span>
+          <code>{shortAddress(hash, compact ? 6 : 10, compact ? 6 : 8)}</code>
+          <ExternalIcon />
+        </a>
+      ) : (
+        <span
+          className="tx-link tx-link-local"
+          title={`${hash} (local network, no explorer)`}
+        >
+          <span className="tx-label">{compact ? "tx" : "Transaction"}</span>
+          <code>{hash}</code>
+          <span className="tx-local-badge">local network</span>
+        </span>
+      )}
       {typeof ledger === "number" ? (
         <span className="tx-ledger">ledger {formatInteger(ledger)}</span>
       ) : null}

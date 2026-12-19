@@ -301,7 +301,7 @@ export function describeError(
       errorName: "AccountNotFunded",
       short: "Account not funded",
       explanation:
-        "This account is not funded on Stellar testnet yet. Use Fund with Friendbot, then try again.",
+        "This account is not funded on this network yet. Use Fund XLM with Friendbot, then try again.",
       raw,
     };
   }
@@ -312,7 +312,7 @@ export function describeError(
       errorName: "NetworkError",
       short: "Network error",
       explanation:
-        "The testnet RPC or wallet could not be reached. Check the connection and retry.",
+        "The network RPC or wallet could not be reached. Check the connection and retry.",
       raw,
     };
   }

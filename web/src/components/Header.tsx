@@ -1,3 +1,4 @@
+import { NETWORK_LABEL, type NetworkName } from "../lib/deployment";
 import { LogoMark, RefreshIcon } from "./icons";
 
 export type AppTab = "loans" | "title";
@@ -8,12 +9,16 @@ export function Header({
   refreshing = false,
   onRefresh,
   updatedLabel,
+  network,
+  onNetworkChange,
 }: {
   tab?: AppTab;
   onTab?: (tab: AppTab) => void;
   refreshing?: boolean;
   onRefresh?: () => void;
   updatedLabel?: string | null;
+  network?: NetworkName | null;
+  onNetworkChange?: (network: NetworkName) => void;
 }) {
   return (
     <header className="site-header">
@@ -22,7 +27,7 @@ export function Header({
           <LogoMark />
           <div className="brand-copy">
             <div className="brand-name">TIDELOCK</div>
-            <div className="brand-sub">Covered loans on Stellar testnet</div>
+            <div className="brand-sub">Covered loans on Stellar</div>
           </div>
         </div>
 
@@ -47,26 +52,54 @@ export function Header({
           </nav>
         ) : null}
 
-        {tab && onTab ? (
-          <div className="header-status">
-            <span className="network-pill">
-              <span className="live-dot" aria-hidden="true" />
-              Stellar Testnet
-            </span>
-            {updatedLabel ? <span className="updated-label">{updatedLabel}</span> : null}
-            {onRefresh ? (
+        <div className="header-status">
+          {onNetworkChange ? (
+            <div
+              className="network-switch"
+              role="group"
+              aria-label="Network"
+            >
               <button
                 type="button"
-                className="btn btn-small btn-header"
-                onClick={onRefresh}
-                disabled={refreshing}
+                className={`network-switch-btn ${
+                  network === "testnet" ? "active" : ""
+                }`}
+                onClick={() => onNetworkChange("testnet")}
+                aria-pressed={network === "testnet"}
               >
-                <RefreshIcon spinning={refreshing} />
-                {refreshing ? "Reading…" : "Refresh"}
+                Testnet
               </button>
-            ) : null}
-          </div>
-        ) : null}
+              <button
+                type="button"
+                className={`network-switch-btn ${
+                  network === "local" ? "active" : ""
+                }`}
+                onClick={() => onNetworkChange("local")}
+                aria-pressed={network === "local"}
+              >
+                Local
+              </button>
+            </div>
+          ) : null}
+          <span className="network-pill">
+            <span className="live-dot" aria-hidden="true" />
+            {network ? NETWORK_LABEL[network] : "Stellar"}
+          </span>
+          {updatedLabel ? (
+            <span className="updated-label">{updatedLabel}</span>
+          ) : null}
+          {onRefresh ? (
+            <button
+              type="button"
+              className="btn btn-small btn-header"
+              onClick={onRefresh}
+              disabled={refreshing}
+            >
+              <RefreshIcon spinning={refreshing} />
+              {refreshing ? "Reading…" : "Refresh"}
+            </button>
+          ) : null}
+        </div>
       </div>
     </header>
   );

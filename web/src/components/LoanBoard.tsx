@@ -369,7 +369,7 @@ export function LoanBoard({
               and shared-pool backing appear here.
             </p>
             {dataUnavailable ? (
-              <Notice tone="error" title="The testnet read failed">
+              <Notice tone="error" title="The chain read failed">
                 The dashboard could not be loaded. Use Refresh to try again.
               </Notice>
             ) : null}
@@ -395,7 +395,7 @@ export function LoanBoard({
           </div>
         ) : (
           <div className="panel empty-stage">
-            <Spinner label={loading ? "Reading the loan from testnet…" : "Waiting for the loan snapshot…"} />
+            <Spinner label={loading ? "Reading the loan from the network…" : "Waiting for the loan snapshot…"} />
           </div>
         )}
       </section>

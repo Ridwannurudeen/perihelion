@@ -422,7 +422,7 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
         <p className="action-copy">
           A convenience for playing the demo with local throwaway keys: the
           GATED issuer mints GATED to an already-authorized account. USDC comes
-          from the existing testnet holders; this app never mints USDC.
+          from the seeded holders; this app never mints USDC.
         </p>
         {ctx.wallet.activeSigner && ctx.signerSnapshot ? (
           <div className="inline-figures">

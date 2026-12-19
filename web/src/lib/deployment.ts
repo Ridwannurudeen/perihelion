@@ -1,6 +1,6 @@
 /**
- * Loads and normalises `deployments/testnet.json` (written by the ops lane at
- * the repo root). The file shape is allowed to be flat, nested under
+ * Loads and normalises `deployments/testnet.json` or `deployments/local.json`
+ * at the repo root. The file shape is allowed to be flat, nested under
  * `contracts`, env-style uppercase, or camelCase; required ids are validated
  * with StrKey. Until the file exists the app offers a clean not-deployed state
  * and never invents ids.
@@ -8,11 +8,23 @@
 
 import { StrKey } from "@stellar/stellar-sdk";
 
+export type NetworkName = "testnet" | "local";
+
 export const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
+export const LOCAL_PASSPHRASE = "Standalone Network ; February 2017";
 export const DEFAULT_RPC_URL = "https://soroban-testnet.stellar.org";
+export const LOCAL_RPC_URL = "http://localhost:8000/soroban/rpc";
 export const TESTNET_EXPLORER = "https://stellar.expert/explorer/testnet";
-export const FRIENDBOT_URL = "https://friendbot.stellar.org";
-export const DEPLOYMENT_URL = "/deployments/testnet.json";
+export const TESTNET_FRIENDBOT_URL = "https://friendbot.stellar.org";
+export const LOCAL_FRIENDBOT_URL = "http://localhost:8000/friendbot";
+export const DEPLOYMENT_FILES: Record<NetworkName, string> = {
+  testnet: "/deployments/testnet.json",
+  local: "/deployments/local.json",
+};
+export const NETWORK_LABEL: Record<NetworkName, string> = {
+  testnet: "Stellar Testnet",
+  local: "Local network",
+};
 
 export interface ContractIds {
   pool: string;
@@ -31,9 +43,11 @@ export interface LoanRef {
 }
 
 export interface Deployment {
-  network: "testnet";
+  network: NetworkName;
   rpcUrl: string;
   networkPassphrase: string;
+  friendbotUrl: string;
+  protocolVersion?: number;
   contracts: ContractIds;
   loans: LoanRef[];
   titleEscrows: LoanRef[];
@@ -45,6 +59,39 @@ export type DeploymentState =
   | { status: "missing" }
   | { status: "invalid"; error: string }
   | { status: "ready"; deployment: Deployment };
+
+export function isNetworkName(value: unknown): value is NetworkName {
+  return value === "testnet" || value === "local";
+}
+
+export function networkLabel(network: NetworkName): string {
+  return NETWORK_LABEL[network];
+}
+
+export function deploymentFileFor(network: NetworkName): string {
+  return DEPLOYMENT_FILES[network];
+}
+
+export function explorerTxUrl(
+  network: NetworkName,
+  hash: string,
+): string | null {
+  return network === "testnet" ? `${TESTNET_EXPLORER}/tx/${hash}` : null;
+}
+
+export function explorerContractUrl(
+  network: NetworkName,
+  id: string,
+): string | null {
+  return network === "testnet" ? `${TESTNET_EXPLORER}/contract/${id}` : null;
+}
+
+export function explorerAccountUrl(
+  network: NetworkName,
+  id: string,
+): string | null {
+  return network === "testnet" ? `${TESTNET_EXPLORER}/account/${id}` : null;
+}
 
 type JsonRecord = Record<string, unknown>;
 
@@ -262,26 +309,68 @@ function parseDeploymentObject(root: JsonRecord): DeploymentState {
   const errors: string[] = [];
 
   const rawNetwork = findString(root, ["network", "networkName"]);
-  if (
-    rawNetwork &&
-    !["testnet", "test", "stellar testnet", "stellar-testnet"].includes(
-      rawNetwork.toLowerCase(),
-    )
-  ) {
-    errors.push(`only Stellar testnet is supported (file says "${rawNetwork}")`);
+  let network: NetworkName | undefined;
+  if (rawNetwork) {
+    const normalized = rawNetwork.toLowerCase();
+    if (["testnet", "test", "stellar testnet", "stellar-testnet"].includes(normalized)) {
+      network = "testnet";
+    } else if (
+      ["local", "standalone", "stellar local", "stellar-local", "local network"].includes(
+        normalized,
+      )
+    ) {
+      network = "local";
+    } else {
+      errors.push(
+        `only Stellar testnet and the local network are supported (file says "${rawNetwork}")`,
+      );
+    }
   }
 
   const passphrase = findString(root, ["networkPassphrase", "passphrase"]);
-  if (passphrase && passphrase !== TESTNET_PASSPHRASE) {
-    errors.push("networkPassphrase must be the Stellar testnet passphrase");
+  if (!network && passphrase) {
+    if (passphrase === LOCAL_PASSPHRASE) network = "local";
+    else if (passphrase === TESTNET_PASSPHRASE) network = "testnet";
   }
-  const networkPassphrase = TESTNET_PASSPHRASE;
+  const resolvedNetwork: NetworkName = network ?? "testnet";
+  const expectedPassphrase =
+    resolvedNetwork === "local" ? LOCAL_PASSPHRASE : TESTNET_PASSPHRASE;
+  if (passphrase && passphrase !== expectedPassphrase) {
+    errors.push(
+      resolvedNetwork === "local"
+        ? `networkPassphrase must be the local network passphrase ("${LOCAL_PASSPHRASE}")`
+        : "networkPassphrase must be the Stellar testnet passphrase",
+    );
+  }
+  const networkPassphrase = expectedPassphrase;
 
   const rawRpc = findString(root, ["rpcUrl", "sorobanRpcUrl", "rpc", "rpcEndpoint"]);
-  const rpcUrl = rawRpc && rawRpc.length > 0 ? rawRpc : DEFAULT_RPC_URL;
+  const rpcUrl =
+    rawRpc && rawRpc.length > 0
+      ? rawRpc
+      : resolvedNetwork === "local"
+        ? LOCAL_RPC_URL
+        : DEFAULT_RPC_URL;
   if (!/^https?:\/\//i.test(rpcUrl)) {
     errors.push("rpcUrl must be an http(s) URL");
   }
+
+  const rawFriendbot = findString(root, ["friendbotUrl", "friendbot", "faucetUrl"]);
+  const friendbotUrl =
+    rawFriendbot && rawFriendbot.length > 0
+      ? rawFriendbot
+      : resolvedNetwork === "local"
+        ? LOCAL_FRIENDBOT_URL
+        : TESTNET_FRIENDBOT_URL;
+  if (!/^https?:\/\//i.test(friendbotUrl)) {
+    errors.push("friendbotUrl must be an http(s) URL");
+  }
+
+  const rawProtocol = findValue(root, ["protocolVersion"]);
+  const protocolVersion =
+    typeof rawProtocol === "number" && Number.isInteger(rawProtocol)
+      ? rawProtocol
+      : undefined;
 
   const contracts: Partial<ContractIds> = {};
   for (const [field, aliases] of REQUIRED_CONTRACTS) {
@@ -329,9 +418,11 @@ function parseDeploymentObject(root: JsonRecord): DeploymentState {
   return {
     status: "ready",
     deployment: {
-      network: "testnet",
+      network: resolvedNetwork,
       rpcUrl,
       networkPassphrase,
+      friendbotUrl,
+      ...(protocolVersion !== undefined ? { protocolVersion } : {}),
       contracts: contracts as ContractIds,
       loans,
       titleEscrows,
@@ -374,5 +465,5 @@ export function parseDeploymentText(
 
 /** Stable key for localStorage buckets scoped to one market deployment. */
 export function marketKey(deployment: Deployment): string {
-  return `${deployment.contracts.cover}.${deployment.contracts.pool}`;
+  return `${deployment.network}.${deployment.contracts.cover}.${deployment.contracts.pool}`;
 }

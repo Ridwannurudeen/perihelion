@@ -1,7 +1,7 @@
 /**
- * Read side of the testnet app: builds generated contract clients, loads the
- * market + per-loan snapshots from Blend and the Tidelock contracts, and
- * mirrors the contracts' own unit conversions.
+ * Read side of the app: builds generated contract clients, loads the market +
+ * per-loan snapshots from Blend and the Tidelock contracts, and mirrors the
+ * contracts' own unit conversions.
  */
 
 import {
@@ -16,12 +16,9 @@ import { Client as EscrowClient, type Loan } from "../contracts/covered-escrow";
 import { Client as NoteClient } from "../contracts/note";
 import { Client as PoolClient, type Reserve } from "../contracts/pool";
 import type { LoanStatusName } from "./roles";
-import {
-  DEFAULT_RPC_URL,
-  TESTNET_EXPLORER,
-  type Deployment,
-} from "./deployment";
+import { DEFAULT_RPC_URL, type Deployment } from "./deployment";
 import { extractErrorMessage } from "./errors";
+import { mapEntries, mapLookup } from "./maps";
 import type { FullSigner } from "./wallet";
 
 export const SCALAR_12 = 1_000_000_000_000n;
@@ -32,7 +29,7 @@ export const REQ_BORROW = 4;
 export const REQ_REPAY = 5;
 export const REQ_FILL_USER_LIQUIDATION = 6;
 
-/** Generous timeout for testnet inclusion; all actions override defaults. */
+/** Generous timeout for ledger inclusion; all actions override defaults. */
 export const TX_OPTIONS: MethodOptions = { timeoutInSeconds: 60 };
 
 interface SacMethods {
@@ -136,14 +133,12 @@ export function collateralFromPosition(bTokens: bigint, bRate: bigint): bigint {
   return (bTokens * bRate) / SCALAR_12;
 }
 
-function mapValue(map: Map<number, bigint> | undefined, index: number): bigint {
-  if (!map || typeof map.get !== "function") return 0n;
-  return map.get(index) ?? 0n;
+function mapValue(map: unknown, index: number): bigint {
+  return mapLookup(map, index);
 }
 
-function entriesOfMap(map: Map<string, bigint> | undefined): AssetAmount[] {
-  if (!map || typeof map.entries !== "function") return [];
-  return Array.from(map.entries()).map(([asset, amount]) => ({ asset, amount }));
+function entriesOfMap(map: unknown): AssetAmount[] {
+  return mapEntries(map).map(([asset, amount]) => ({ asset, amount }));
 }
 
 export function statusName(status: number): LoanStatusName {
@@ -441,16 +436,4 @@ export async function readGatedAuthorization(
   } catch {
     return null;
   }
-}
-
-export function explorerTxUrl(hash: string): string {
-  return `${TESTNET_EXPLORER}/tx/${hash}`;
-}
-
-export function explorerContractUrl(id: string): string {
-  return `${TESTNET_EXPLORER}/contract/${id}`;
-}
-
-export function explorerAccountUrl(id: string): string {
-  return `${TESTNET_EXPLORER}/account/${id}`;
 }

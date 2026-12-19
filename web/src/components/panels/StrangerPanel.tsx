@@ -11,6 +11,7 @@ import {
   parseUnits,
   shortAddress,
 } from "../../lib/format";
+import { useNetwork } from "../../lib/network";
 import { canStrangerAttack } from "../../lib/roles";
 import { buildGateContext, type ConsoleContext } from "../types";
 import { ReceiptCard } from "../Receipts";
@@ -18,6 +19,7 @@ import { ActionGate, Field, Notice, Spinner } from "../ui";
 import { SettleCard } from "./SettleCard";
 
 export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
+  const network = useNetwork();
   const role = ctx.wallet.activeRole;
   const decision = canStrangerAttack(buildGateContext(role, ctx));
   const loan = ctx.selectedLoan;
@@ -47,12 +49,14 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
         receipt.action === "Take GATED · withdraw",
     ) ?? null;
   const redeemReceipt =
-    ctx.receipts.find((receipt) => receipt.action === "Redeem against open loan") ??
-    null;
+    ctx.receipts.find(
+      (receipt) => receipt.action === "Redeem against open loan",
+    ) ?? null;
   const borrowReceipt =
     ctx.receipts.find((receipt) => receipt.action === "Borrow NOTE") ?? null;
 
-  const baseDisabled = !decision.allowed || !actionCtx || ctx.pendingKey !== null;
+  const baseDisabled =
+    !decision.allowed || !actionCtx || ctx.pendingKey !== null;
 
   const handleTakeRegister = async () => {
     if (!actionCtx) return;
@@ -81,6 +85,10 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
         sources: ["note", "sac", "pool"],
         testProof:
           "outsider_fill_cannot_take_note_or_gated, unauthorized_outsider_cannot_register_or_withdraw_note",
+        hint: (decoded) =>
+          decoded.errorName === "InvalidHf"
+            ? "Blend refused first: this account still owes the USDC debt that came with the fill. Once that debt is repaid, the withdraw reaches NOTE's own guard, which refuses an unregistered holder with NoteError.NotAllowed."
+            : undefined,
         successSummary:
           "Accepted: the seized NOTE left Blend, so this address is already a registered, issuer-authorized holder. That is the approved path, not a bypass.",
       },
@@ -127,9 +135,12 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
         testProof:
           "note_cannot_be_borrowed, note_unborrowable_with_zero_l_factor_alone, dust_note_borrow_fails",
         hint: (decoded) =>
-          decoded.kind === "host" && decoded.errorName === "Context.InvalidAction"
-            ? "Blend rejected the borrow with host InvalidAction: NOTE's reserve has lending factor 0, so the borrow leg cannot execute and the whole submit reverts."
-            : undefined,
+          decoded.errorName === "InvalidUtilRate"
+            ? "Blend rejected the borrow at NOTE's utilization cap (max_util 1, util 0); NOTE also has lending factor 0, so a borrow can never succeed."
+            : decoded.kind === "host" &&
+                decoded.errorName === "Context.InvalidAction"
+              ? "Blend rejected the borrow with host InvalidAction: NOTE's reserve has lending factor 0, so the borrow leg cannot execute and the whole submit reverts."
+              : undefined,
         successSummary:
           "Unexpected acceptance: Blend allowed a NOTE borrow. That contradicts the reserve guard and should be investigated on-chain.",
       },
@@ -153,10 +164,11 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
         </div>
         <p className="action-copy">
           Tidelock's claim is that an unapproved outsider cannot take the
-          collateral or borrow NOTE. Press an attack to send the real call to
-          testnet. A rejection is reported with the chain's own error name; if
-          any call is accepted, it is shown as a confirmed transaction with its
-          hash and a plain account of what happened.
+          collateral or borrow NOTE. Press an attack to send the real call to{" "}
+          {network.label.toLowerCase()}. A rejection is reported with the
+          chain's own error name; if any call is accepted, it is shown as a
+          confirmed transaction with its hash and a plain account of what
+          happened.
         </p>
         {loan ? (
           <div className="inline-figures">
@@ -188,13 +200,16 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
             <div className="eyebrow">Attack 01</div>
             <h3>Take the GATED</h3>
           </div>
-          <span className="expect-tag">Expected · CoverError.NotAuthorized (#7)</span>
+          <span className="expect-tag">
+            Expected · CoverError.NotAuthorized (#7)
+          </span>
         </div>
         <p className="action-copy">
           The first gate to taking GATED is becoming a NOTE holder. The cover
           only registers an address the issuer has authorized on GATED, so an
-          unapproved stranger is refused with{" "}
-          <code>CoverError.NotAuthorized (#7)</code>.
+          unapproved stranger with a GATED trustline is refused with{" "}
+          <code>CoverError.NotAuthorized (#7)</code> (an address with no GATED
+          trustline at all fails earlier with <code>SAC #13</code>).
         </p>
         <div className="attack-actions">
           <button
@@ -250,7 +265,9 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
             <div className="eyebrow">Attack 02</div>
             <h3>Redeem against an open loan</h3>
           </div>
-          <span className="expect-tag">Expected · CoverError.ExceedsOutstanding (#6)</span>
+          <span className="expect-tag">
+            Expected · CoverError.ExceedsOutstanding (#6)
+          </span>
         </div>
         <p className="action-copy">
           An open loan's GATED sits in its escrow and is not in the shared
@@ -306,12 +323,18 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
             <div className="eyebrow">Attack 03</div>
             <h3>Borrow NOTE from Blend</h3>
           </div>
-          <span className="expect-tag">Expected · HostError Context.InvalidAction</span>
+          <span className="expect-tag">
+            Expected · PoolError.InvalidUtilRate (#1207) or HostError
+            Context.InvalidAction
+          </span>
         </div>
         <p className="action-copy">
           The stranger supplies USDC collateral and asks Blend to borrow NOTE.
-          The NOTE reserve has lending factor 0 (with max_util 1), so the borrow
-          leg is rejected and the host reports{" "}
+          The NOTE reserve has lending factor 0 and max_util 1 (util 0), so the
+          borrow is rejected: a normal borrow against the reserve's NOTE supply
+          trips the utilization cap with{" "}
+          <code>PoolError.InvalidUtilRate (#1207)</code>, while a dust borrow
+          can reach the zero-lending-factor guard and report host{" "}
           <code>Error(Context, InvalidAction)</code>. If the account lacks USDC
           or a USDC trustline, that earlier failure is shown with its own real
           name instead.

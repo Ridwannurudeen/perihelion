@@ -445,7 +445,7 @@ export function deliverTitleAction(
   const titleDesk = ctx.deployment.contracts.titleDesk;
   if (!titleDesk) {
     throw new Error(
-      "TitleDesk is not in deployments/testnet.json yet, so deliver cannot be called.",
+      "TitleDesk is not in this deployment file, so deliver cannot be called.",
     );
   }
   const client = new TitleDeskClient(

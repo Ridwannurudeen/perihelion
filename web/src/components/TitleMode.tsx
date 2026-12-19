@@ -4,6 +4,7 @@ import { deliverTitleAction } from "../lib/actions";
 import type { SignerSnapshot } from "../lib/chain";
 import type { Deployment, LoanRef } from "../lib/deployment";
 import { shortAddress } from "../lib/format";
+import { useNetwork } from "../lib/network";
 import type { PerformAction } from "../lib/perform";
 import { ROLE_META } from "../lib/roles";
 import {
@@ -13,7 +14,11 @@ import {
   verdictLabel,
   verdictTag,
 } from "../lib/title";
-import type { ActionReceipt, StoredTitleDelivery, TitleVerdict } from "../lib/types";
+import type {
+  ActionReceipt,
+  StoredTitleDelivery,
+  TitleVerdict,
+} from "../lib/types";
 import type { WalletApi } from "../lib/useWallet";
 import { ReceiptCard } from "./Receipts";
 import { SignerDesk } from "./SignerDesk";
@@ -57,7 +62,8 @@ function DeliveryResult({ delivery }: { delivery: StoredTitleDelivery }) {
       <div className="verdict-result-head">
         <span className="verdict-stamp">{verdictLabel(delivery.verdict)}</span>
         <span className="verdict-outcomes">
-          pull {describeOutcome(delivery.pull)} · probe {describeOutcome(delivery.probe)}
+          pull {describeOutcome(delivery.pull)} · probe{" "}
+          {describeOutcome(delivery.probe)}
         </span>
       </div>
       <p>{verdictExplanation(delivery.verdict)}</p>
@@ -91,9 +97,11 @@ export function TitleMode({
   onRecordDelivery: (delivery: StoredTitleDelivery) => void;
   latestReceipt: ActionReceipt | null;
 }) {
+  const network = useNetwork();
   const [trackInput, setTrackInput] = useState("");
   const [trackError, setTrackError] = useState<string | null>(null);
   const deskId = deployment.contracts.titleDesk;
+  const deskHref = deskId ? network.contractUrl(deskId) : null;
   const activeRole = wallet.activeRole;
   const signer = wallet.activeSigner;
 
@@ -122,8 +130,7 @@ export function TitleMode({
             : undefined,
         successSummary: (delivery) =>
           `TitleDesk returned ${verdictLabel(verdictTag(delivery))} (pull ${describeOutcome(toOutcomeRecord(delivery.pull))}, probe ${describeOutcome(toOutcomeRecord(delivery.probe))}).`,
-        successDetail: (delivery) =>
-          verdictExplanation(verdictTag(delivery)),
+        successDetail: (delivery) => verdictExplanation(verdictTag(delivery)),
         refreshAfter: false,
         onSuccess: (out) => {
           onRecordDelivery({
@@ -150,8 +157,8 @@ export function TitleMode({
           <p className="title-lede">
             <code>TitleDesk.deliver(escrow)</code> pulls the underwriter's
             shares to the borrower's chosen recipient. If the pull fails on a
-            Stellar Asset Contract fault, the desk probes the escrow in the
-            same invocation, so nothing can change in between. The verdict is
+            Stellar Asset Contract fault, the desk probes the escrow in the same
+            invocation, so nothing can change in between. The verdict is
             returned by the transaction itself.
           </p>
           <p className="title-rule">
@@ -182,7 +189,9 @@ export function TitleMode({
                 <h2>TitleDesk</h2>
               </div>
               {deskId ? (
-                <span className="mode-badge">on testnet</span>
+                <span className="mode-badge">
+                  on {network.label.toLowerCase()}
+                </span>
               ) : (
                 <span className="mode-badge muted">not in file</span>
               )}
@@ -193,14 +202,17 @@ export function TitleMode({
                   value={deskId}
                   prefix="Desk"
                   display={shortAddress(deskId, 10, 8)}
-                  href={`https://stellar.expert/explorer/testnet/contract/${deskId}`}
+                  {...(deskHref ? { href: deskHref } : {})}
                 />
               </div>
             ) : (
-              <Notice tone="warn" title="TitleDesk is not in deployments/testnet.json">
+              <Notice
+                tone="warn"
+                title={`TitleDesk is not in ${network.file.replace(/^\//, "")}`}
+              >
                 The covered-loan ids loaded, but this file has no{" "}
                 <code>titleDesk</code> contract id. Title mode stays empty until
-                the ops lane adds it. No placeholder desk is used.
+                the deployment adds it. No placeholder desk is used.
               </Notice>
             )}
 
@@ -212,8 +224,8 @@ export function TitleMode({
             {titleRefs.length === 0 ? (
               <p className="rail-empty">
                 No title escrows are listed yet. The ops demo can add them to{" "}
-                <code>titleEscrows</code>, or paste an escrow opened by the
-                desk below.
+                <code>titleEscrows</code>, or paste an escrow opened by the desk
+                below.
               </p>
             ) : (
               <ul className="title-escrow-list">
@@ -241,9 +253,7 @@ export function TitleMode({
                           className="btn btn-primary"
                           onClick={() => void handleDeliver(ref.escrow)}
                           disabled={
-                            !deskId ||
-                            !actionCtx ||
-                            pendingKey !== null
+                            !deskId || !actionCtx || pendingKey !== null
                           }
                         >
                           {pending ? (
@@ -268,7 +278,10 @@ export function TitleMode({
             )}
 
             {latestReceipt ? (
-              <ReceiptCard receipt={latestReceipt} ribbon="Latest title receipt" />
+              <ReceiptCard
+                receipt={latestReceipt}
+                ribbon="Latest title receipt"
+              />
             ) : null}
 
             <form className="track-form" onSubmit={handleTrack}>
@@ -299,7 +312,11 @@ export function TitleMode({
             </form>
           </div>
 
-          <Notice tone="info" title="Known limits that no code enforces yet" className="title-limits">
+          <Notice
+            tone="info"
+            title="Known limits that no code enforces yet"
+            className="title-limits"
+          >
             <ul>
               <li>
                 <code>balance(U) ≥ N</code> does not prove deliverable
@@ -329,7 +346,9 @@ export function TitleMode({
                 <code>{shortAddress(signer.address, 7, 6)}</code>
               </p>
             ) : (
-              <p className="title-signer-line">No signer for the active role yet.</p>
+              <p className="title-signer-line">
+                No signer for the active role yet.
+              </p>
             )}
           </div>
           <SignerDesk

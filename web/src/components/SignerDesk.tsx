@@ -3,6 +3,7 @@ import { formatUnits } from "../lib/format";
 import { ROLE_META, type Role } from "../lib/roles";
 import type { SignerSnapshot } from "../lib/chain";
 import type { WalletApi } from "../lib/useWallet";
+import { useNetwork } from "../lib/network";
 import { addressFromSecret, fundWithFriendbot } from "../lib/wallet";
 import { CopyButton, Notice, Spinner } from "./ui";
 
@@ -38,6 +39,7 @@ export function SignerDesk({
   wallet: WalletApi;
   signerSnapshot: SignerSnapshot | null;
 }) {
+  const network = useNetwork();
   const slot = wallet.slots[role];
   const signer = wallet.signersByRole[role];
   const [busy, setBusy] = useState<"freighter" | "friendbot" | null>(null);
@@ -93,7 +95,11 @@ export function SignerDesk({
     if (!signer) return;
     setBusy("friendbot");
     setMessage(null);
-    const result = await fundWithFriendbot(signer.address);
+    const result = await fundWithFriendbot(
+      signer.address,
+      network.deployment.friendbotUrl,
+      network.label,
+    );
     setBusy(null);
     setMessage({ tone: result.ok ? "ok" : "error", text: result.message });
   };
@@ -118,7 +124,7 @@ export function SignerDesk({
           ) : (
             <p className="signer-empty">
               No signer for this role yet. Create a local throwaway key, connect
-              Freighter, or import a testnet key below.
+              Freighter, or import a secret key below.
             </p>
           )}
         </div>
@@ -164,7 +170,7 @@ export function SignerDesk({
               className="btn btn-small btn-ghost"
               onClick={() => void handleFund()}
               disabled={busy !== null}
-              title="Fund this account with testnet XLM through Friendbot"
+              title={`Fund this account with ${network.label} XLM through Friendbot`}
             >
               {busy === "friendbot" ? <Spinner label="Funding…" /> : "Fund XLM"}
             </button>
@@ -185,7 +191,7 @@ export function SignerDesk({
       {importOpen ? (
         <form className="import-form" onSubmit={handleImport}>
           <label className="field-label" htmlFor={`import-secret-${role}`}>
-            Testnet secret key (starts with S)
+            Stellar secret key (starts with S)
           </label>
           <div className="import-row">
             <input
@@ -216,8 +222,8 @@ export function SignerDesk({
 
       {slot?.mode !== "freighter" && signer ? (
         <p className="signer-note">
-          Testnet only. The secret stays in this browser's localStorage and is
-          only used to sign transactions here. Never paste a mainnet key.
+          {network.label} only. The secret stays in this browser's localStorage
+          and is only used to sign transactions here. Never paste a mainnet key.
         </p>
       ) : null}
       {message ? (

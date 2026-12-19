@@ -26,9 +26,11 @@ import {
   marketKey,
   type Deployment,
   type LoanRef,
+  type NetworkName,
 } from "./lib/deployment";
 import { describeError } from "./lib/errors";
 import { formatInteger } from "./lib/format";
+import { NetworkProvider, useNetwork } from "./lib/network";
 import type { ActionSpec, PerformAction } from "./lib/perform";
 import {
   STORAGE_KEYS,
@@ -60,28 +62,51 @@ interface DashboardState {
 }
 
 export default function App() {
-  const { state, reload } = useDeployment();
-  if (state.status === "loading") return <DeploymentLoading />;
-  if (state.status === "missing") return <NotDeployed onReload={reload} />;
+  const { network, setNetwork, state, reload } = useDeployment();
+  if (state.status === "loading") {
+    return <DeploymentLoading network={network} onNetworkChange={setNetwork} />;
+  }
+  if (state.status === "missing") {
+    return (
+      <NotDeployed
+        network={network}
+        onNetworkChange={setNetwork}
+        onReload={reload}
+      />
+    );
+  }
   if (state.status === "invalid") {
-    return <DeploymentInvalid error={state.error} onReload={reload} />;
+    return (
+      <DeploymentInvalid
+        network={network}
+        onNetworkChange={setNetwork}
+        error={state.error}
+        onReload={reload}
+      />
+    );
   }
   return (
-    <TidelockApp
-      key={marketKey(state.deployment)}
-      deployment={state.deployment}
-      onReloadDeployment={reload}
-    />
+    <NetworkProvider deployment={state.deployment}>
+      <TidelockApp
+        key={marketKey(state.deployment)}
+        deployment={state.deployment}
+        onReloadDeployment={reload}
+        onNetworkChange={setNetwork}
+      />
+    </NetworkProvider>
   );
 }
 
 function TidelockApp({
   deployment,
   onReloadDeployment,
+  onNetworkChange,
 }: {
   deployment: Deployment;
   onReloadDeployment: () => void;
+  onNetworkChange: (network: NetworkName) => void;
 }) {
+  const activeNetwork = useNetwork();
   const wallet = useWallet(deployment.networkPassphrase);
   const storageKey = marketKey(deployment);
 
@@ -284,7 +309,7 @@ function TidelockApp({
         status,
         ok: false,
         summary: onChain
-          ? `The transaction reached testnet but failed on chain: ${onChain.message}`
+          ? `The transaction reached ${activeNetwork.label.toLowerCase()} but failed on chain: ${onChain.message}`
           : decoded.explanation,
         errorLabel: onChain ? "Transaction failed on chain" : decoded.short,
         rawError: onChain ? onChain.message : decoded.raw,
@@ -397,6 +422,8 @@ function TidelockApp({
         refreshing={dashboard.loading}
         onRefresh={() => void refresh()}
         updatedLabel={updatedLabel}
+        network={deployment.network}
+        onNetworkChange={onNetworkChange}
       />
       <RoleStrip activeRole={wallet.activeRole} onChange={wallet.setActiveRole} />
 
@@ -432,12 +459,15 @@ function TidelockApp({
             </>
           ) : dashboard.error ? (
             <div className="panel loading-panel">
-              <Notice tone="error" title="Could not read the testnet contracts">
+              <Notice
+                tone="error"
+                title={`Could not read the ${activeNetwork.label.toLowerCase()} contracts`}
+              >
                 {dashboard.error}
               </Notice>
               <p>
                 The app only displays what it reads from the chain. Check the
-                RPC URL in <code>deployments/testnet.json</code> and try again.
+                RPC URL in <code>{activeNetwork.file}</code> and try again.
               </p>
               <button
                 type="button"
@@ -449,7 +479,9 @@ function TidelockApp({
             </div>
           ) : (
             <div className="panel loading-panel">
-              <Spinner label="Reading the deployment contracts from testnet…" />
+              <Spinner
+                label={`Reading the deployment contracts from ${activeNetwork.label.toLowerCase()}…`}
+              />
               <p>
                 Loading the shared redemption pool and{" "}
                 {loanIds.length === 0
@@ -486,9 +518,9 @@ function TidelockApp({
         />
         <footer className="site-footer">
           <span>
-            Tidelock testnet demo · figures are read from the chain on load and
-            refresh; nothing is mocked. Actions are signed only by your wallet
-            or the keys kept in this browser.
+            Tidelock demo on {activeNetwork.label.toLowerCase()} · figures are
+            read from the chain on load and refresh; nothing is mocked. Actions
+            are signed only by your wallet or the keys kept in this browser.
           </span>
         </footer>
       </main>

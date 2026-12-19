@@ -89,7 +89,7 @@ export function useWallet(networkPassphrase: string): WalletApi {
   const importSecret = useCallback(
     (role: Role, secret: string): ImportSecretResult => {
       const trimmed = secret.trim();
-      if (!trimmed) return { ok: false, error: "Paste a testnet secret key." };
+      if (!trimmed) return { ok: false, error: "Paste a Stellar secret key." };
       try {
         Keypair.fromSecret(trimmed);
       } catch {

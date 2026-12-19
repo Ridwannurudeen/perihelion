@@ -1,3 +1,4 @@
+import { useNetwork } from "../lib/network";
 import { ROLE_META } from "../lib/roles";
 import type { ActionReceipt } from "../lib/types";
 import { CheckIcon } from "./icons";
@@ -99,6 +100,7 @@ export function ReceiptCard({
 }
 
 export function ReceiptFeed({ receipts }: { receipts: ActionReceipt[] }) {
+  const network = useNetwork();
   const items = receipts.slice(0, 12);
   return (
     <section className="receipt-feed" aria-label="Action ledger">
@@ -109,7 +111,9 @@ export function ReceiptFeed({ receipts }: { receipts: ActionReceipt[] }) {
         </div>
         <p className="feed-sub">
           Stored in this browser. Rejections show the chain's own error name;
-          confirmed calls link to the testnet explorer.
+          confirmed calls {network.network === "testnet"
+            ? "link to the testnet explorer."
+            : "show the tx hash with a local network label."}
         </p>
       </div>
       {items.length === 0 ? (

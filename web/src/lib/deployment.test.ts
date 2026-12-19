@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_RPC_URL,
+  DEPLOYMENT_FILES,
+  LOCAL_FRIENDBOT_URL,
+  LOCAL_PASSPHRASE,
+  LOCAL_RPC_URL,
+  TESTNET_FRIENDBOT_URL,
   TESTNET_PASSPHRASE,
+  deploymentFileFor,
+  explorerContractUrl,
+  explorerTxUrl,
   parseDeploymentJson,
   parseDeploymentText,
   type Deployment,
@@ -57,6 +65,7 @@ describe("deployment loader", () => {
     expect(deployment.network).toBe("testnet");
     expect(deployment.rpcUrl).toBe(DEFAULT_RPC_URL);
     expect(deployment.networkPassphrase).toBe(TESTNET_PASSPHRASE);
+    expect(deployment.friendbotUrl).toBe(TESTNET_FRIENDBOT_URL);
     expect(deployment.contracts.pool).toBe(IDS.pool);
     expect(deployment.contracts.titleDesk).toBe(IDS.titleDesk);
     expect(deployment.loans).toEqual([
@@ -188,5 +197,55 @@ describe("deployment loader", () => {
   it("round-trips through parseDeploymentText", () => {
     const state = parseDeploymentText(JSON.stringify({ contracts: IDS }));
     expect(state.status).toBe("ready");
+  });
+
+  it("parses the local network deployment with its own defaults", () => {
+    const deployment = ready(
+      parseDeploymentJson({
+        network: "local",
+        contracts: IDS,
+        protocolVersion: 30,
+        titleEscrows: [{ escrow: IDS.titleEscrow, label: "Happy path" }],
+      }),
+    );
+    expect(deployment.network).toBe("local");
+    expect(deployment.rpcUrl).toBe(LOCAL_RPC_URL);
+    expect(deployment.networkPassphrase).toBe(LOCAL_PASSPHRASE);
+    expect(deployment.friendbotUrl).toBe(LOCAL_FRIENDBOT_URL);
+    expect(deployment.protocolVersion).toBe(30);
+    expect(deployment.titleEscrows).toEqual([
+      { escrow: IDS.titleEscrow, label: "Happy path" },
+    ]);
+  });
+
+  it("infers the local network from its passphrase and validates mismatch", () => {
+    const inferred = ready(
+      parseDeploymentJson({
+        networkPassphrase: LOCAL_PASSPHRASE,
+        contracts: IDS,
+      }),
+    );
+    expect(inferred.network).toBe("local");
+
+    const mismatched = parseDeploymentJson({
+      network: "local",
+      networkPassphrase: TESTNET_PASSPHRASE,
+      contracts: IDS,
+    });
+    expect(mismatched.status).toBe("invalid");
+    if (mismatched.status === "invalid") {
+      expect(mismatched.error).toContain("local network passphrase");
+    }
+  });
+
+  it("uses explorer links only on testnet and selects the right file", () => {
+    expect(explorerTxUrl("testnet", "abc")).toBe(
+      "https://stellar.expert/explorer/testnet/tx/abc",
+    );
+    expect(explorerTxUrl("local", "abc")).toBeNull();
+    expect(explorerContractUrl("local", IDS.pool)).toBeNull();
+    expect(explorerContractUrl("testnet", IDS.pool)).toContain(IDS.pool);
+    expect(deploymentFileFor("testnet")).toBe(DEPLOYMENT_FILES.testnet);
+    expect(deploymentFileFor("local")).toBe("/deployments/local.json");
   });
 });
