@@ -692,8 +692,10 @@ fn try_repay(cf: &CoverFixture, loan: &Loan) -> Option<Error> {
 /// (status 3) or frozen (5) through the backstop, the governor can never
 /// override that, and only a backstop recovery reopens it: after that anyone
 /// can call `update_status` (active, 1) or the governor `set_status(0)`.
-/// While the pool is on ice or frozen, a loan with a live auction cannot
-/// repay (`#1206`), but a loan without one still can.
+/// While the pool is on ice or frozen, Blend refuses to delete a live
+/// auction (`#1206`); a loan with one still repays, from one ledger after the
+/// auction starts, because the escrow has the cover fill it or, once it is
+/// stale, deletes it through `del_auction`.
 #[test]
 fn pool_status_follows_the_backstop_not_the_governor() {
     let cf = CoverFixture::new();
@@ -703,9 +705,13 @@ fn pool_status_follows_the_backstop_not_the_governor() {
     assert_eq!(pool_status(&cf), 0);
     let quiet_on_ice = open_loan(&cf);
     let quiet_frozen = open_loan(&cf);
-    let auctioned = open_loan(&cf);
+    let auctioned_on_ice = open_loan(&cf);
+    let auctioned_frozen = open_loan(&cf);
+    let auctioned_stale = open_loan(&cf);
     f.set_note_price(0_9000000);
-    f.start_note_liquidation(&auctioned.escrow);
+    f.start_note_liquidation(&auctioned_on_ice.escrow);
+    f.start_note_liquidation(&auctioned_frozen.escrow);
+    f.start_note_liquidation(&auctioned_stale.escrow);
     f.set_note_price(SCALAR_7);
 
     // Under half the backstop queued for withdrawal, nothing changes.
@@ -727,8 +733,10 @@ fn pool_status_follows_the_backstop_not_the_governor() {
         cf.governor.try_set_status(&0).err().unwrap().unwrap(),
         blocked
     );
-    let live_auction = Some(Error::from_contract_error(1206));
-    assert_eq!(try_repay(&cf, &auctioned), live_auction);
+    assert!(try_repay(&cf, &auctioned_on_ice).is_some());
+    f.jump_blocks(1);
+    f.set_note_price(SCALAR_7);
+    assert_eq!(try_repay(&cf, &auctioned_on_ice), None);
     assert_eq!(try_repay(&cf, &quiet_on_ice), None);
     f.backstop
         .dequeue_withdrawal(&cf.whale, &pool_id, &(shares / 2));
@@ -742,7 +750,7 @@ fn pool_status_follows_the_backstop_not_the_governor() {
         cf.governor.try_set_status(&0).err().unwrap().unwrap(),
         blocked
     );
-    assert_eq!(try_repay(&cf, &auctioned), live_auction);
+    assert_eq!(try_repay(&cf, &auctioned_frozen), None);
     assert_eq!(try_repay(&cf, &quiet_frozen), None);
     f.backstop.dequeue_withdrawal(&cf.whale, &pool_id, &most);
     cf.governor.set_status(&0);
@@ -759,9 +767,8 @@ fn pool_status_follows_the_backstop_not_the_governor() {
         cf.governor.try_set_status(&0).err().unwrap().unwrap(),
         blocked
     );
-    assert_eq!(try_repay(&cf, &auctioned), live_auction);
+    assert_eq!(try_repay(&cf, &auctioned_stale), None);
     f.backstop.deposit(&cf.whale, &pool_id, &tokens);
     cf.governor.set_status(&0);
     assert_eq!(pool_status(&cf), 0);
-    repay(&cf, &auctioned);
 }
