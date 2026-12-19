@@ -1795,9 +1795,14 @@ fn open_rejects_borrowable_note_reserve() {
     assert_eq!(accepted.cover.outstanding(&escrow_id), COLLATERAL);
 }
 
-/// Liquidate a fresh loan, have an outsider seize part of its NOTE, then
-/// withdraw that NOTE straight into `victim`'s escrow.
-fn seize_note_and_withdraw_to(cf: &CoverFixture, victim: &Address) -> i128 {
+/// Liquidate a fresh loan, let an outsider seize part of its NOTE, claw back
+/// `clawback` of the source escrow's GATED if positive, settle it, then
+/// withdraw the seized NOTE straight into `victim`'s escrow.
+fn seize_note_and_withdraw_to(
+    cf: &CoverFixture,
+    victim: &Address,
+    clawback: i128,
+) -> i128 {
     let f = &cf.f;
     f.set_note_price(SCALAR_7);
     let borrower = f.approved_holder(COLLATERAL);
@@ -1834,6 +1839,9 @@ fn seize_note_and_withdraw_to(cf: &CoverFixture, victim: &Address) -> i128 {
         .unwrap_or(0);
     assert!(seized > 0, "outsider holds part of the NOTE position");
 
+    if clawback > 0 {
+        f.gated.admin.clawback(&source_id, &clawback);
+    }
     sign_settle(&f.env, &source_id, &borrower);
     source.settle(&borrower, &0);
     f.env.mock_all_auths();
@@ -1933,7 +1941,7 @@ fn foreign_note_cannot_lock_settlement() {
 
     // A liquidation winner withdraws seized NOTE straight into a live loan's
     // escrow, which must still repay normally.
-    let foreign_repay = seize_note_and_withdraw_to(&cf, &repay_id);
+    let foreign_repay = seize_note_and_withdraw_to(&cf, &repay_id, 0);
     let debt = cf.usdc_debt(&repay_id);
     f.usdc.admin.mint(&repay_borrower, &(debt - LOAN));
     sign_repay(&f.env, &f.usdc.id, &repay_id, &repay_borrower, debt);
@@ -1945,19 +1953,50 @@ fn foreign_note_cannot_lock_settlement() {
     assert_eq!(f.gated.token.balance(&repay_borrower), COLLATERAL);
     assert_eq!(f.usdc.token.balance(&repay_buyer), RESERVE);
 
-    // A second liquidation winner does the same to another live loan, which
-    // must still settle normally.
-    let foreign_settle = seize_note_and_withdraw_to(&cf, &settle_id);
+    // The second victim has its own partial-fill orphans. The source loan in
+    // the foreign-NOTE withdrawal is clawed back so the pool rate is below 1.
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&settle_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    let own_liquidator = Address::generate(&f.env);
+    f.usdc.admin.mint(&own_liquidator, &RESERVE);
+    fill_half_auction(&cf, &settle_id, &own_liquidator);
+    let foreign_settle = seize_note_and_withdraw_to(&cf, &settle_id, 600 * SCALAR_7);
+    let orphaned = orphan_notes(&cf, &settle_id);
+    let held = f.gated.token.balance(&settle_id);
+    assert!(orphaned > 0 && orphaned < COLLATERAL);
+    assert_eq!(held, COLLATERAL);
+    let pooled_notes_before = cf.cover.pooled_notes();
+    let pooled_gated_before = cf.cover.pooled_gated();
+    assert!(
+        pooled_gated_before < pooled_notes_before,
+        "pool rate starts below 1"
+    );
+    let settle_debt = cf.usdc_debt(&settle_id);
+
     sign_settle(&f.env, &settle_id, &settle_borrower);
     settle_escrow.settle(&settle_borrower, &0);
     f.env.mock_all_auths();
     assert_eq!(settle_escrow.loan().status, Status::Settled);
     assert_eq!(cf.cover.outstanding(&settle_id), 0);
+    assert_eq!(
+        cf.cover.pooled_notes() - pooled_notes_before,
+        orphaned,
+        "pooled notes rise by exactly the victim's orphan count"
+    );
+    assert_eq!(
+        cf.cover.pooled_gated() - pooled_gated_before,
+        held.min(orphaned),
+        "pooled GATED rises by min(held, orphans)"
+    );
     assert_eq!(f.note.token.balance(&settle_id), foreign_settle);
     sign_claim(&f.env, &settle_id, &settle_buyer);
     settle_escrow.claim();
     f.env.mock_all_auths();
-    assert_eq!(f.gated.token.balance(&settle_buyer), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&settle_buyer), held - orphaned);
+    assert_eq!(f.gated.token.balance(&settle_id), 0);
+    assert_eq!(f.usdc.token.balance(&settle_buyer), RESERVE - settle_debt);
     assert_eq!(cf.usdc_debt(&settle_id), 0);
 }
 
@@ -2670,3 +2709,149 @@ fn note_deploys_without_minter_auth() {
     assert_eq!(note.symbol(), String::from_str(&e, "NOTE"));
 }
 
+#[test]
+fn pool_orphans_and_sync_orphans_auth() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 500;
+    let (escrow_id, _borrower, _buyer, liquidator) = open_liquidation_loan(&cf, maturity);
+
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    fill_half_auction(&cf, &escrow_id, &liquidator);
+    let orphans = orphan_notes(&cf, &escrow_id);
+    assert!(orphans > 0);
+
+    // An auth entry for a stranger does not authorize pooling this escrow.
+    let stranger = Address::generate(&f.env);
+    let args = (escrow_id.clone(), 0_i128);
+    f.env.mock_auths(&[MockAuth {
+        address: &stranger,
+        invoke: &MockAuthInvoke {
+            contract: &cf.cover_id,
+            fn_name: "pool_orphans",
+            args: args.into_val(&f.env),
+            sub_invokes: &[],
+        },
+    }]);
+    let stranger_auth = cf.cover.try_pool_orphans(&escrow_id, &0_i128);
+    f.env.mock_all_auths();
+    assert_eq!(
+        stranger_auth.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction),
+        "stranger auth cannot pool orphans"
+    );
+    assert_eq!(cf.cover.pooled_notes(), 0);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+    assert_eq!(cf.cover.outstanding(&escrow_id), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+
+    // No auth at all also fails.
+    f.env.mock_auths(&[]);
+    let no_auth = cf.cover.try_pool_orphans(&escrow_id, &0_i128);
+    f.env.mock_all_auths();
+    assert_eq!(
+        no_auth.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction),
+        "pool_orphans needs the escrow auth"
+    );
+    assert_eq!(cf.cover.pooled_notes(), 0);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+    assert_eq!(cf.cover.outstanding(&escrow_id), COLLATERAL);
+
+    // An address the cover never registered as an escrow is rejected.
+    let unregistered = Address::generate(&f.env);
+    let unregistered_args = (unregistered.clone(), 0_i128);
+    f.env.mock_auths(&[MockAuth {
+        address: &unregistered,
+        invoke: &MockAuthInvoke {
+            contract: &cf.cover_id,
+            fn_name: "pool_orphans",
+            args: unregistered_args.into_val(&f.env),
+            sub_invokes: &[],
+        },
+    }]);
+    let not_escrow = cf.cover.try_pool_orphans(&unregistered, &0_i128);
+    f.env.mock_all_auths();
+    assert_eq!(
+        not_escrow.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::NotEscrow as u32)
+    );
+
+    // Anyone can call sync_orphans with no auth, and the loan still settles.
+    f.env.mock_auths(&[]);
+    sync_orphans(&f.env, &escrow_id);
+    f.env.mock_all_auths();
+    assert_eq!(cf.cover.pooled_notes(), orphans);
+    assert_eq!(cf.cover.pooled_gated(), orphans);
+    assert_eq!(cf.cover.outstanding(&escrow_id), COLLATERAL - orphans);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL - orphans);
+
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+    sign_settle(&f.env, &escrow_id, &_borrower);
+    escrow.settle(&_borrower, &0);
+    f.env.mock_all_auths();
+    assert_eq!(escrow.loan().status, Status::Settled);
+    assert_eq!(cf.cover.outstanding(&escrow_id), 0);
+    assert_eq!(cf.cover.pooled_notes(), orphans);
+    assert_eq!(cf.cover.pooled_gated(), orphans);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL - orphans);
+}
+
+#[test]
+fn redeem_stranger_cannot_burn_holders_note() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 500;
+    let (escrow_id, borrower, _buyer, liquidator) = open_liquidation_loan(&cf, maturity);
+
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    fill_full_auction(&cf, &escrow_id, &liquidator);
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+    sign_settle(&f.env, &escrow_id, &borrower);
+    escrow.settle(&borrower, &0);
+    f.env.mock_all_auths();
+    let held = liquidator_withdraws_note(&cf, &liquidator);
+    assert_eq!(held, COLLATERAL);
+
+    let stranger = Address::generate(&f.env);
+    let args = (liquidator.clone(), held);
+    f.env.mock_auths(&[MockAuth {
+        address: &stranger,
+        invoke: &MockAuthInvoke {
+            contract: &cf.cover_id,
+            fn_name: "redeem",
+            args: args.into_val(&f.env),
+            sub_invokes: &[],
+        },
+    }]);
+    let rejected = cf.cover.try_redeem(&liquidator, &held);
+    f.env.mock_all_auths();
+    assert_eq!(
+        rejected.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction),
+        "a stranger cannot redeem another holder's NOTE"
+    );
+    assert_eq!(f.note.token.balance(&liquidator), held);
+    assert_eq!(f.gated.token.balance(&liquidator), 0);
+    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), COLLATERAL);
+
+    f.env.mock_auths(&[]);
+    let no_auth = cf.cover.try_redeem(&liquidator, &held);
+    f.env.mock_all_auths();
+    assert_eq!(
+        no_auth.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction),
+        "redeem needs the holder auth"
+    );
+    assert_eq!(f.note.token.balance(&liquidator), held);
+    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+}
