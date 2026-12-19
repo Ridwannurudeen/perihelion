@@ -651,3 +651,6 @@ mod test {
         assert_eq!(TokenClient::new(&e, &c.asset).balance(&c.b), 0);
     }
 }
+
+#[cfg(test)]
+mod props;
