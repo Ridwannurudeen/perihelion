@@ -11,4 +11,5 @@ mod gate_b;
 mod gate_cd;
 mod gate_e;
 mod governor_attacks;
+mod invariants;
 mod pool_status;

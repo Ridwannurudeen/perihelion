@@ -15,3 +15,6 @@ issuer-controller = { path = "../contracts/issuer-controller", features = ["test
 loan-escrow = { path = "../contracts/loan-escrow", features = ["testutils"] }
 note = { path = "../contracts/note", features = ["testutils"] }
 pool-governor = { path = "../contracts/pool-governor", features = ["testutils"] }
+
+[dev-dependencies]
+proptest = "=1.12.0"

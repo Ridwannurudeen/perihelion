@@ -15,4 +15,5 @@ testutils = ["soroban-sdk/testutils"]
 soroban-sdk = { workspace = true }
 
 [dev-dependencies]
+proptest = "=1.12.0"
 soroban-sdk = { workspace = true, features = ["testutils"] }
