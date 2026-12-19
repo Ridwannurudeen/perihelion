@@ -106,7 +106,9 @@ impl IssuerController {
     pub fn revoke_cover(e: Env, cover: Address) {
         let config = load(&e);
         config.owner.require_auth();
-        e.storage().persistent().remove(&Key::Approved(cover.clone()));
+        e.storage()
+            .persistent()
+            .remove(&Key::Approved(cover.clone()));
         token::StellarAssetClient::new(&e, &config.gated).set_authorized(&cover, &false);
     }
 
@@ -291,7 +293,13 @@ mod test {
         register_escrow(&e, &c.cover, &escrow);
         assert!(!gated.authorized(&c.cover));
 
-        mock_auth(&e, &stranger, &c.controller, "approve_cover", (c.cover.clone(),));
+        mock_auth(
+            &e,
+            &stranger,
+            &c.controller,
+            "approve_cover",
+            (c.cover.clone(),),
+        );
         assert_eq!(
             controller
                 .try_approve_cover(&c.cover)
@@ -341,7 +349,13 @@ mod test {
         assert!(gated.authorized(&escrow));
         assert!(gated.authorized(&c.cover));
 
-        mock_auth(&e, &stranger, &c.controller, "revoke_cover", (c.cover.clone(),));
+        mock_auth(
+            &e,
+            &stranger,
+            &c.controller,
+            "revoke_cover",
+            (c.cover.clone(),),
+        );
         assert_eq!(
             controller
                 .try_revoke_cover(&c.cover)
@@ -514,12 +528,7 @@ mod test {
         );
         assert!(!gated.authorized(&holder));
 
-        owner_auth(
-            &e,
-            &c,
-            "set_authorized",
-            (holder.clone(), true),
-        );
+        owner_auth(&e, &c, "set_authorized", (holder.clone(), true));
         controller.set_authorized(&holder, &true);
         assert!(gated.authorized(&holder));
 
@@ -540,12 +549,7 @@ mod test {
         );
         assert!(gated.authorized(&holder));
 
-        owner_auth(
-            &e,
-            &c,
-            "set_authorized",
-            (holder.clone(), false),
-        );
+        owner_auth(&e, &c, "set_authorized", (holder.clone(), false));
         controller.set_authorized(&holder, &false);
         assert!(!gated.authorized(&holder));
     }
@@ -690,11 +694,7 @@ mod test {
 
         owner_auth(&e, &c, "mint", (holder.clone(), 100_i128));
         assert_eq!(
-            controller
-                .try_mint(&holder, &100)
-                .err()
-                .unwrap()
-                .unwrap(),
+            controller.try_mint(&holder, &100).err().unwrap().unwrap(),
             Error::from_contract_error(REQUIRED_BALANCE_DEAUTHORIZED)
         );
         assert_eq!(gated.balance(&holder), 0);

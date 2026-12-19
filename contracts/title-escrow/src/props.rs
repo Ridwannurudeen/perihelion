@@ -359,7 +359,10 @@ fn entry_points_reject_strangers_and_change_nothing() {
     assert_eq!(asset.allowance(&c.u, &c.escrow), allowance_before);
     assert_eq!(try_probe_as(&e, &c, &c.desk).err().unwrap(), probe_ok());
 
-    assert_eq!(try_pay_as(&e, &c, &stranger, &c.b, 1).err().unwrap(), auth_error());
+    assert_eq!(
+        try_pay_as(&e, &c, &stranger, &c.b, 1).err().unwrap(),
+        auth_error()
+    );
     assert_eq!(no_auth_pay(&e, &c, &c.b, 1).err().unwrap(), auth_error());
     assert_eq!(cash.balance(&c.b), 0);
     assert_eq!(cash.balance(&c.escrow), CASH);

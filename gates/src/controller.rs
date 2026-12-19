@@ -198,7 +198,9 @@ fn open_loan_and_escrow(m: &Market) -> CoveredEscrowClient<'static> {
     let escrow = CoveredEscrowClient::new(e, &m.escrow_id);
 
     sign_open_loan(e, m);
-    let returned = m.cf.cover.open_loan(&m.borrower, &m.buyer, &RESERVE, &m.maturity);
+    let returned =
+        m.cf.cover
+            .open_loan(&m.borrower, &m.buyer, &RESERVE, &m.maturity);
     assert_eq!(returned, m.escrow_id);
     assert!(!m.cf.f.gated.admin.authorized(&m.escrow_id));
 
@@ -245,10 +247,7 @@ fn controller_authorized_escrow_settles_and_buyer_claims_without_per_loan_issuer
     escrow.settle(&m.borrower, &0);
     assert_eq!(escrow.loan().status, Status::Settled);
     assert_eq!(m.cf.f.gated.token.balance(&m.escrow_id), COLLATERAL);
-    assert_eq!(
-        m.cf.f.usdc.token.balance(&m.escrow_id),
-        RESERVE - debt
-    );
+    assert_eq!(m.cf.f.usdc.token.balance(&m.escrow_id), RESERVE - debt);
 
     sign_claim(e, &m);
     escrow.claim();

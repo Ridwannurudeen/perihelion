@@ -134,13 +134,7 @@ fn register_as(
     signer: Option<&Address>,
     holder: &Address,
 ) -> Result<(), Failure> {
-    set_auth(
-        e,
-        signer,
-        &f.id,
-        "register",
-        (holder.clone(),).into_val(e),
-    );
+    set_auth(e, signer, &f.id, "register", (holder.clone(),).into_val(e));
     let result = f.client(e).try_register(holder);
     outcome(result)
 }
@@ -230,13 +224,7 @@ fn burn_as(
     from: &Address,
     amount: i128,
 ) -> Result<(), Failure> {
-    set_auth(
-        e,
-        signer,
-        &f.id,
-        "burn",
-        (from.clone(), amount).into_val(e),
-    );
+    set_auth(e, signer, &f.id, "burn", (from.clone(), amount).into_val(e));
     let result = f.client(e).try_burn(from, &amount);
     outcome(result)
 }
@@ -500,10 +488,7 @@ impl Model {
                 next.allowances[a][b] = if amount == 0 {
                     Allowance::empty()
                 } else {
-                    Allowance {
-                        amount,
-                        expiration,
-                    }
+                    Allowance { amount, expiration }
                 };
                 (Expect::Ok, next)
             }
@@ -763,26 +748,19 @@ fn op_strategy() -> impl Strategy<Value = Op> {
         -3i32..6i32,
         0u32..3u32,
     )
-        .prop_map(
-            |(kind, attack, a, b, c, amount, exp_offset, advance)| Op {
-                kind,
-                attack,
-                a,
-                b,
-                c,
-                amount,
-                exp_offset,
-                advance,
-            },
-        )
+        .prop_map(|(kind, attack, a, b, c, amount, exp_offset, advance)| Op {
+            kind,
+            attack,
+            a,
+            b,
+            c,
+            amount,
+            exp_offset,
+            advance,
+        })
 }
 
-fn execute(
-    e: &Env,
-    f: &Fixture,
-    op: &Op,
-    signer: Option<&Address>,
-) -> Result<(), Failure> {
+fn execute(e: &Env, f: &Fixture, op: &Op, signer: Option<&Address>) -> Result<(), Failure> {
     let a = &f.actors[op.a as usize];
     let b = &f.actors[op.b as usize];
     let c = &f.actors[op.c as usize];
@@ -1414,10 +1392,7 @@ fn overflowing_amounts_are_rejected_and_change_nothing() {
     assert!(mint_as(&e, &f, Some(minter), pool, i128::MAX).is_ok());
     assert!(mint_as(&e, &f, Some(minter), holder, i128::MAX).is_ok());
 
-    assert_rejected(
-        mint_as(&e, &f, Some(minter), holder, 1),
-        "mint overflow",
-    );
+    assert_rejected(mint_as(&e, &f, Some(minter), holder, 1), "mint overflow");
     assert_eq!(f.client(&e).balance(holder), i128::MAX);
 
     assert_rejected(
@@ -1434,7 +1409,16 @@ fn overflowing_amounts_are_rejected_and_change_nothing() {
     assert_eq!(f.client(&e).balance(holder), i128::MAX);
     assert_eq!(f.client(&e).balance(pool), i128::MAX);
 
-    assert!(approve_as(&e, &f, Some(holder), holder, spender, i128::MAX, LEDGER + 10).is_ok());
+    assert!(approve_as(
+        &e,
+        &f,
+        Some(holder),
+        holder,
+        spender,
+        i128::MAX,
+        LEDGER + 10
+    )
+    .is_ok());
     assert_rejected(
         transfer_from_as(&e, &f, Some(spender), spender, holder, pool, 1),
         "transfer_from recipient overflow",

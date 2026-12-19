@@ -25,8 +25,8 @@ const SAC_OVERFLOW_ERROR: u32 = 12;
 const SAC_ALLOWANCE_ERROR: u32 = 9;
 const SAC_TRUSTLINE_MISSING_ERROR: u32 = 13;
 const B_SEED: u8 = 0xB2;
-const AUTHORIZED: u32 = TrustLineFlags::AuthorizedFlag as u32
-    | TrustLineFlags::TrustlineClawbackEnabledFlag as u32;
+const AUTHORIZED: u32 =
+    TrustLineFlags::AuthorizedFlag as u32 | TrustLineFlags::TrustlineClawbackEnabledFlag as u32;
 
 enum BTrust {
     Full,
@@ -97,13 +97,7 @@ fn trustline_asset(asset: Asset) -> TrustLineAsset {
     }
 }
 
-fn add_trustline(
-    e: &Env,
-    address: &Address,
-    asset: &TrustLineAsset,
-    limit: i64,
-    flags: u32,
-) {
+fn add_trustline(e: &Env, address: &Address, asset: &TrustLineAsset, limit: i64, flags: u32) {
     let account_id = AccountId::try_from(address).unwrap();
     let key = LedgerKey::Trustline(LedgerKeyTrustLine {
         account_id: account_id.clone(),
@@ -231,9 +225,7 @@ fn try_open_with_salt(
             sub_invokes: &[],
         },
     }]);
-    let result = TitleDeskClient::new(e, desk).try_open_escrow(
-        &salt, asset, cash, u, b, &shares,
-    );
+    let result = TitleDeskClient::new(e, desk).try_open_escrow(&salt, asset, cash, u, b, &shares);
     e.mock_auths(&[]);
     result
         .map(|address| address.unwrap())
@@ -251,9 +243,7 @@ fn try_open_no_auth(
     salt: BytesN<32>,
 ) -> Result<Address, Error> {
     e.mock_auths(&[]);
-    let result = TitleDeskClient::new(e, desk).try_open_escrow(
-        &salt, asset, cash, u, b, &shares,
-    );
+    let result = TitleDeskClient::new(e, desk).try_open_escrow(&salt, asset, cash, u, b, &shares);
     result
         .map(|address| address.unwrap())
         .map_err(|error| error.unwrap())
@@ -511,7 +501,8 @@ fn underwriter_failures_are_underwriter_side() {
     // Allowance expired.
     let e = Env::default();
     let c = setup(&e);
-    e.ledger().with_mut(|li| li.sequence_number = LIVE_UNTIL + 1);
+    e.ledger()
+        .with_mut(|li| li.sequence_number = LIVE_UNTIL + 1);
     assert_underwriter_side(&e, &c, SAC_ALLOWANCE_ERROR, SHARES);
 }
 
@@ -667,13 +658,7 @@ fn fake_setup(e: &Env) -> FakeCtx {
     let desk = e.register(TitleDesk, (admin.clone(), BytesN::<32>::random(e)));
     let stub = e.register(
         StubEscrow,
-        (
-            0_u32,
-            0_u32,
-            0_u32,
-            0_u32,
-            Address::generate(e),
-        ),
+        (0_u32, 0_u32, 0_u32, 0_u32, Address::generate(e)),
     );
     e.as_contract(&desk, || {
         e.storage()
@@ -862,9 +847,7 @@ fn unregistered_escrow_is_rejected_before_call() {
     .unwrap();
     approve(&e, &c.asset, &c.u, &stray, SHARES, LIVE_UNTIL);
     assert_eq!(
-        try_deliver_as(&e, &c.desk, &c.admin, &stray)
-            .err()
-            .unwrap(),
+        try_deliver_as(&e, &c.desk, &c.admin, &stray).err().unwrap(),
         Error::from_contract_error(DeskError::UnknownEscrow as u32)
     );
     assert_eq!(asset.balance(&c.u), SHARES);
@@ -874,18 +857,10 @@ fn unregistered_escrow_is_rejected_before_call() {
     // A stub that would report a successful pull also never gets called.
     let stub = e.register(
         StubEscrow,
-        (
-            0_u32,
-            0_u32,
-            0_u32,
-            0_u32,
-            Address::generate(&e),
-        ),
+        (0_u32, 0_u32, 0_u32, 0_u32, Address::generate(&e)),
     );
     assert_eq!(
-        try_deliver_as(&e, &c.desk, &c.admin, &stub)
-            .err()
-            .unwrap(),
+        try_deliver_as(&e, &c.desk, &c.admin, &stub).err().unwrap(),
         Error::from_contract_error(DeskError::UnknownEscrow as u32)
     );
     assert_eq!(asset.balance(&c.u), SHARES);
@@ -917,15 +892,7 @@ fn issuer_cannot_be_underwriter_and_failed_open_leaves_nothing() {
     );
 
     let opened = try_open_with_salt(
-        &e,
-        &c.desk,
-        &c.admin,
-        &c.asset,
-        &c.cash,
-        &c.u,
-        &c.b,
-        SHARES,
-        salt,
+        &e, &c.desk, &c.admin, &c.asset, &c.cash, &c.u, &c.b, SHARES, salt,
     )
     .unwrap();
     e.as_contract(&c.desk, || assert!(is_escrow(&e, &opened)));
@@ -971,15 +938,7 @@ fn open_escrow_rejects_stranger_and_leaves_salt_reusable() {
     );
 
     let escrow = try_open_with_salt(
-        &e,
-        &c.desk,
-        &c.admin,
-        &c.asset,
-        &c.cash,
-        &c.u,
-        &c.b,
-        SHARES,
-        salt,
+        &e, &c.desk, &c.admin, &c.asset, &c.cash, &c.u, &c.b, SHARES, salt,
     )
     .unwrap();
     e.as_contract(&c.desk, || assert!(is_escrow(&e, &escrow)));
@@ -1035,15 +994,7 @@ fn open_escrow_rejects_invalid_shares_sweep() {
         assert!(error.is_type(ScErrorType::Context), "shares {shares}");
         assert!(error.is_code(ScErrorCode::InvalidAction), "shares {shares}");
         let opened = try_open_with_salt(
-            &e,
-            &c.desk,
-            &c.admin,
-            &c.asset,
-            &c.cash,
-            &c.u,
-            &c.b,
-            SHARES,
-            salt,
+            &e, &c.desk, &c.admin, &c.asset, &c.cash, &c.u, &c.b, SHARES, salt,
         )
         .unwrap();
         e.as_contract(&c.desk, || assert!(is_escrow(&e, &opened)));
