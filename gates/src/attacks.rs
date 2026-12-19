@@ -2457,3 +2457,75 @@ fn sync_orphans_after_partial_fill() {
     assert_eq!(f.gated.token.balance(&cf.cover_id), 0);
 }
 
+#[test]
+fn cover_clawback_loss_is_shared_pro_rata() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 500;
+    let (escrow_a_id, borrower_a, _buyer_a, liquidator_a) =
+        open_liquidation_loan(&cf, maturity);
+    let (escrow_b_id, borrower_b, _buyer_b, liquidator_b) =
+        open_liquidation_loan(&cf, maturity);
+
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_a_id);
+    f.start_note_liquidation(&escrow_b_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    fill_full_auction(&cf, &escrow_a_id, &liquidator_a);
+    fill_full_auction(&cf, &escrow_b_id, &liquidator_b);
+    let escrow_a = CoveredEscrowClient::new(&f.env, &escrow_a_id);
+    let escrow_b = CoveredEscrowClient::new(&f.env, &escrow_b_id);
+    sign_settle(&f.env, &escrow_a_id, &borrower_a);
+    escrow_a.settle(&borrower_a, &0);
+    f.env.mock_all_auths();
+    sign_settle(&f.env, &escrow_b_id, &borrower_b);
+    escrow_b.settle(&borrower_b, &0);
+    f.env.mock_all_auths();
+    assert_eq!(cf.cover.pooled_notes(), 2 * COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), 2 * COLLATERAL);
+
+    // The issuer claws back half of the GATED backing the shared pool. The
+    // loss is shared pro rata, so each holder of 1000 pooled NOTE gets half.
+    f.gated.admin.clawback(&cf.cover_id, &COLLATERAL);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+    let held_a = liquidator_withdraws_note(&cf, &liquidator_a);
+    let held_b = liquidator_withdraws_note(&cf, &liquidator_b);
+    assert_eq!(held_a, COLLATERAL);
+    assert_eq!(held_b, COLLATERAL);
+
+    let paid_a = redeem_note(&cf, &liquidator_a, held_a);
+    assert_eq!(paid_a, COLLATERAL / 2);
+    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL / 2);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), COLLATERAL / 2);
+    let paid_b = redeem_note(&cf, &liquidator_b, held_b);
+    assert_eq!(paid_b, COLLATERAL / 2);
+    assert_eq!(cf.cover.pooled_notes(), 0);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), 0);
+
+    // A later healthy loan joins an empty pool at par and is not diluted by
+    // the earlier clawback that the two holders already absorbed pro rata.
+    f.set_note_price(SCALAR_7);
+    let (escrow_c_id, borrower_c, _buyer_c, liquidator_c) =
+        open_liquidation_loan(&cf, f.env.ledger().timestamp() + 500);
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_c_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    fill_full_auction(&cf, &escrow_c_id, &liquidator_c);
+    let escrow_c = CoveredEscrowClient::new(&f.env, &escrow_c_id);
+    sign_settle(&f.env, &escrow_c_id, &borrower_c);
+    escrow_c.settle(&borrower_c, &0);
+    f.env.mock_all_auths();
+    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+    let held_c = liquidator_withdraws_note(&cf, &liquidator_c);
+    assert_eq!(held_c, COLLATERAL);
+    assert_eq!(redeem_note(&cf, &liquidator_c, held_c), COLLATERAL);
+    assert_eq!(cf.cover.pooled_notes(), 0);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+}
+

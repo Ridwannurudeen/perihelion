@@ -4,7 +4,8 @@
 //! NOTE only against GATED actually held by the requesting escrow. An
 //! issuer-approved holder may also register as a redeemer: they withdraw NOTE
 //! from the pool themselves, then `redeem` burns that NOTE and pays GATED from
-//! the cover's market-wide redemption pool, pro rata, rounded down.
+//! the cover's market-wide redemption pool, pro rata, rounded down, using the
+//! lesser of the stored pool backing and the GATED the cover actually holds.
 //!
 //! Orphaned NOTE (seized by liquidation fillers) joins the shared pool as soon
 //! as it exists: the escrow calls `sync_orphans` while open or settled, and
@@ -153,6 +154,18 @@ fn orphan_notes(e: &Env, config: &Config, escrow: &Address, outstanding: i128) -
         outstanding - own
     } else {
         0
+    }
+}
+
+/// The GATED actually backing the shared pool: the stored counter capped by
+/// the cover's live balance, so a clawback from the cover is never paid twice.
+fn available_pooled_gated(e: &Env, config: &Config) -> i128 {
+    let stored = read_pooled(e, &Key::PooledGated);
+    let held = token::Client::new(e, &config.gated).balance(&e.current_contract_address());
+    if held < stored {
+        held
+    } else {
+        stored
     }
 }
 
@@ -343,7 +356,8 @@ impl Cover {
 
     /// The GATED backing the shared redemption pool.
     pub fn pooled_gated(e: Env) -> i128 {
-        read_pooled(&e, &Key::PooledGated)
+        let config = load(&e);
+        available_pooled_gated(&e, &config)
     }
 
     /// Register `holder` to hold and receive NOTE out of the pool, only if the
@@ -358,7 +372,8 @@ impl Cover {
     }
 
     /// Burn `amount` NOTE from `holder` and pay GATED from the shared
-    /// redemption pool: `amount * pooled_gated / pooled_notes`, rounded down.
+    /// redemption pool: `amount * pooled_gated / pooled_notes`, rounded down,
+    /// where `pooled_gated` is capped by the GATED the cover actually holds.
     /// Without a clawback the payout is exactly `amount`.
     pub fn redeem(e: Env, holder: Address, amount: i128) {
         if amount <= 0 {
@@ -370,10 +385,10 @@ impl Cover {
         if amount > pooled_notes {
             panic_with_error!(&e, CoverError::ExceedsOutstanding);
         }
-        let gated_key = Key::PooledGated;
-        let pooled_gated = read_pooled(&e, &gated_key);
-        let payout = amount * pooled_gated / pooled_notes;
         let config = load(&e);
+        let gated_key = Key::PooledGated;
+        let pooled_gated = available_pooled_gated(&e, &config);
+        let payout = amount * pooled_gated / pooled_notes;
         NoteClient::new(&e, &config.note).burn(&holder, &amount);
         write_pooled(&e, &notes_key, pooled_notes - amount);
         write_pooled(&e, &gated_key, pooled_gated - payout);
