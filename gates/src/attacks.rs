@@ -5,11 +5,37 @@ use covered_escrow::{CoveredEscrow, CoveredEscrowClient, EscrowError, Status};
 use note::NoteError;
 use pool_governor::GovernorError;
 use soroban_sdk::{
+    contract, contractimpl,
     testutils::{Address as _, Events, MockAuth, MockAuthInvoke},
     vec,
     xdr::{ScErrorCode, ScErrorType},
-    Address, Env, Error, IntoVal, Symbol, Val, Vec,
+    Address, BytesN, ContractExecutable, Env, Error, IntoVal, String, Symbol, Val, Vec,
 };
+
+#[contract]
+pub struct NoteDeployer;
+
+#[contractimpl]
+impl NoteDeployer {
+    pub fn deploy(
+        e: Env,
+        wasm_hash: BytesN<32>,
+        salt: BytesN<32>,
+        minter: Address,
+        pool: Address,
+        decimals: u32,
+        name: String,
+        symbol: String,
+    ) -> Address {
+        let deployer = e.deployer().with_current_contract(salt);
+        let address = deployer.deployed_address();
+        deployer.deploy_contract(
+            ContractExecutable::Wasm(wasm_hash),
+            (minter, pool, decimals, name, symbol),
+        );
+        address
+    }
+}
 
 use crate::fixture::*;
 
@@ -2618,5 +2644,29 @@ fn cover_clawback_loss_is_shared_pro_rata() {
     assert_eq!(redeem_note(&cf, &liquidator_c, held_c), COLLATERAL);
     assert_eq!(cf.cover.pooled_notes(), 0);
     assert_eq!(cf.cover.pooled_gated(), 0);
+}
+
+#[test]
+fn note_deploys_without_minter_auth() {
+    let e = Env::default();
+    let minter = Address::generate(&e);
+    let pool = Address::generate(&e);
+    let hash = e.upload(note::Note);
+    let deployer_id = e.register(NoteDeployer, ());
+    let deployer = NoteDeployerClient::new(&e, &deployer_id);
+    let salt = BytesN::from_array(&e, &[1u8; 32]);
+    e.mock_auths(&[]);
+    let note_id = deployer.deploy(
+        &hash,
+        &salt,
+        &minter,
+        &pool,
+        &7u32,
+        &String::from_str(&e, "Note"),
+        &String::from_str(&e, "NOTE"),
+    );
+    let note = note::NoteClient::new(&e, &note_id);
+    assert_eq!(note.decimals(), 7);
+    assert_eq!(note.symbol(), String::from_str(&e, "NOTE"));
 }
 

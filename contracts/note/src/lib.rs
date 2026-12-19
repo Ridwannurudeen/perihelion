@@ -2,7 +2,10 @@
 //! A restricted SEP-41 note token. The minter registers the addresses that may
 //! hold notes. Transfers only move between the pool and a registered holder, so
 //! the note can collateralize a Blend position but cannot leave the pool to
-//! anyone the minter has not registered.
+//! anyone the minter has not registered. The constructor does not require the
+//! minter's authorization so NOTE can be deployed before its cover; naming a
+//! minter that never agreed is harmless because only the minter can mint or
+//! register NOTE.
 
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, panic_with_error, token::TokenInterface,
@@ -264,7 +267,6 @@ impl Note {
         name: String,
         symbol: String,
     ) {
-        minter.require_auth();
         e.storage().instance().set(
             &Key::Config,
             &Config {
