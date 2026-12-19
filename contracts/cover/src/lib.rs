@@ -27,6 +27,11 @@ pub enum CoverError {
     InsufficientBacking = 5,
     ExceedsOutstanding = 6,
     NotAuthorized = 7,
+    NoteBorrowable = 8,
+}
+
+mod blend {
+    soroban_sdk::contractimport!(file = "../../blend-wasm/pool.wasm");
 }
 
 #[contractclient(name = "NoteClient")]
@@ -151,6 +156,10 @@ impl Cover {
         borrower.require_auth();
 
         let config = load(&e);
+        let pool = blend::Client::new(&e, &config.pool);
+        if pool.get_reserve(&config.note).config.l_factor != 0 {
+            panic_with_error!(&e, CoverError::NoteBorrowable);
+        }
         let counter: u64 = e.storage().instance().get(&Key::LoanCounter).unwrap_or(0);
         e.storage()
             .instance()

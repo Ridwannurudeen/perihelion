@@ -246,6 +246,20 @@ impl CoveredEscrow {
         store(&e, &loan);
     }
 
+    /// The buyer recovers the reserve from a loan that was funded but never
+    /// opened. Cancelling settles the escrow so it cannot be opened later.
+    pub fn cancel(e: Env) {
+        let mut loan = load(&e);
+        if loan.status != Status::Funded {
+            panic_with_error!(&e, EscrowError::WrongState);
+        }
+        loan.buyer.require_auth();
+        let me = e.current_contract_address();
+        token::Client::new(&e, &loan.cash).transfer(&me, &loan.buyer, &loan.reserve);
+        loan.status = Status::Settled;
+        store(&e, &loan);
+    }
+
     /// The borrower closes the loan normally: pays up to `max_amount` of USDC
     /// (Blend refunds any excess above the debt to the escrow, which returns
     /// it to the borrower), withdraws and burns the NOTE, deleting a live

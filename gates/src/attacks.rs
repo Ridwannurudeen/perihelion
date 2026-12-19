@@ -1,7 +1,7 @@
 //! Attack tests for variant B, the covered loan over a NOTE reserve.
 
 use cover::CoverError;
-use covered_escrow::{CoveredEscrowClient, EscrowError, Status};
+use covered_escrow::{CoveredEscrow, CoveredEscrowClient, EscrowError, Status};
 use note::NoteError;
 use soroban_sdk::{
     testutils::{Address as _, Events, MockAuth, MockAuthInvoke},
@@ -1307,13 +1307,116 @@ fn dust_note_borrow_fails() {
 }
 
 #[test]
+fn open_loan_rejects_borrowable_note_reserve() {
+    let cf = CoverFixture::with_note_config(0, 0_9500000, 0_9000000);
+    let f = &cf.f;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+
+    let rejected = cf
+        .cover
+        .try_open_loan(&borrower, &buyer, &RESERVE, &maturity(&f.env));
+    assert_eq!(
+        rejected.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::NoteBorrowable as u32)
+    );
+    assert_eq!(f.usdc.token.balance(&buyer), RESERVE);
+    assert_eq!(f.gated.token.balance(&borrower), COLLATERAL);
+    assert_eq!(f.note.token.balance(&f.pool.address), 0);
+}
+
+#[test]
+fn buyer_can_cancel_funded_escrow() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let maturity = maturity(&f.env);
+    let escrow_id = cf.open_loan(&borrower, &buyer, RESERVE, maturity);
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+    assert_eq!(escrow.loan().status, Status::Funded);
+    assert_eq!(f.usdc.token.balance(&buyer), 0);
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
+
+    let stranger = Address::generate(&f.env);
+    f.env.mock_auths(&[MockAuth {
+        address: &stranger,
+        invoke: &MockAuthInvoke {
+            contract: &escrow_id,
+            fn_name: "cancel",
+            args: ().into_val(&f.env),
+            sub_invokes: &[],
+        },
+    }]);
+    let denied = escrow.try_cancel();
+    f.env.mock_all_auths();
+    assert!(denied.is_err(), "only the buyer may cancel");
+    assert_eq!(escrow.loan().status, Status::Funded);
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
+
+    f.env.mock_auths(&[MockAuth {
+        address: &buyer,
+        invoke: &MockAuthInvoke {
+            contract: &escrow_id,
+            fn_name: "cancel",
+            args: ().into_val(&f.env),
+            sub_invokes: &[],
+        },
+    }]);
+    escrow.cancel();
+    f.env.mock_all_auths();
+    assert_eq!(escrow.loan().status, Status::Settled);
+    assert_eq!(f.usdc.token.balance(&buyer), RESERVE);
+    assert_eq!(f.usdc.token.balance(&escrow_id), 0);
+
+    let reopened = escrow.try_open(&COLLATERAL, &LOAN);
+    assert_eq!(
+        reopened.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::WrongState as u32)
+    );
+    let claimed = escrow.try_claim();
+    assert_eq!(
+        claimed.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::NothingToClaim as u32)
+    );
+
+    let borrower2 = f.approved_holder(COLLATERAL);
+    let buyer2 = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer2, &RESERVE);
+    let open_id = open_loan_id(&cf, &borrower2, &buyer2, COLLATERAL, LOAN, RESERVE, maturity);
+    let open_escrow = CoveredEscrowClient::new(&f.env, &open_id);
+    let cancel_open = open_escrow.try_cancel();
+    assert_eq!(
+        cancel_open.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::WrongState as u32)
+    );
+    assert_eq!(open_escrow.loan().status, Status::Open);
+    assert_eq!(f.usdc.token.balance(&open_id), RESERVE);
+}
+
+#[test]
 fn open_rejects_borrowable_note_reserve() {
-    let rejected = CoverFixture::with_note_config(0, 1, 0_9000000);
+    let rejected = CoverFixture::with_note_config(0, 0_9500000, 0_9000000);
     let f = &rejected.f;
     let borrower = f.approved_holder(COLLATERAL);
     let buyer = f.approved_holder(0);
     f.usdc.admin.mint(&buyer, &RESERVE);
-    let escrow_id = rejected.open_loan(&borrower, &buyer, RESERVE, maturity(&f.env));
+    let escrow_id = f.env.register(
+        CoveredEscrow,
+        (
+            rejected.cover_id.clone(),
+            f.pool.address.clone(),
+            f.gated.id.clone(),
+            f.note.id.clone(),
+            f.usdc.id.clone(),
+            borrower.clone(),
+            buyer.clone(),
+            RESERVE,
+            maturity(&f.env),
+        ),
+    );
     let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
 
     let opened = escrow.try_open(&COLLATERAL, &LOAN);
