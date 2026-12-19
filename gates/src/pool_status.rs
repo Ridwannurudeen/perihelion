@@ -458,3 +458,60 @@ fn stale_partial_auction_deleted_then_new_auction_settles() {
     assert_eq!(settle_and_check(&cf, &loan, &stranger), RESERVE);
     assert!(backstop_debt(f) > 0);
 }
+
+/// An outside filler takes half the auction at block 100, which leaves a
+/// quarter of the NOTE outside the auction, then 99% of the rest at block 360.
+/// Filling the last 1% would not clear the escrow's position, so settling
+/// must not mark the loan Settled over the NOTE and debt still in Blend.
+/// Once the auction is stale, a new auction of all the kept NOTE decays to a
+/// zero bid and the stranger settles.
+#[test]
+fn early_then_late_partial_fills_do_not_settle_over_live_debt() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let loan = open_loan(&cf, far_maturity(&f.env));
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE),
+        ],
+    );
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&loan.escrow);
+    for (blocks, percent) in [(100, 50), (260, 99)] {
+        f.jump_blocks(blocks);
+        f.set_note_price(0_9000000);
+        f.pool.submit(
+            &liquidator,
+            &liquidator,
+            &liquidator,
+            &vec![
+                &f.env,
+                f.request(REQ_FILL_USER_LIQUIDATION, &loan.escrow, percent),
+            ],
+        );
+    }
+    let stranger = Address::generate(&f.env);
+    let escrow = CoveredEscrowClient::new(&f.env, &loan.escrow);
+    sign_settle(&f.env, &loan.escrow, &stranger);
+    assert_eq!(
+        escrow.try_settle(&stranger, &0).err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::TopupTooLow as u32)
+    );
+    f.env.mock_all_auths();
+    assert_eq!(escrow.loan().status, Status::Open);
+
+    f.jump_blocks(141);
+    f.set_note_price(0_9000000);
+    f.pool.del_auction(&0, &loan.escrow);
+    f.start_note_liquidation(&loan.escrow);
+    f.jump_blocks(450);
+    f.set_note_price(0_9000000);
+    settle_and_check(&cf, &loan, &stranger);
+    assert!(backstop_debt(f) > 0);
+}

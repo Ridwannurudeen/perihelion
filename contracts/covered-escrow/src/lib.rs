@@ -27,8 +27,9 @@
 //! orphaned-NOTE holder redeems from the cover's shared pool pro rata.
 //!
 //! If a decayed liquidation auction was partially filled so the remaining
-//! collateral is worth less than the buyer's share of the debt, `settle` has
-//! the cover fill the rest of the auction from the cover's own Blend position
+//! collateral is worth less than the buyer's share of the debt, and the
+//! auction's lot is all the NOTE left, `settle` has the cover fill the rest
+//! of the auction from the cover's own Blend position
 //! (`fill_auction`). Blend then moves the escrow's residual debt to the
 //! backstop; in the same `submit` the cover repays its scaled bid from cash
 //! the escrow sent, then it withdraws the lot to the escrow, and normal
@@ -523,8 +524,18 @@ impl CoveredEscrow {
         } else {
             0
         };
+        // Fill for bad debt only when the auction's lot is all the NOTE left,
+        // so the fill clears the escrow's position.
+        let lot_is_all = match pool.try_get_auction(&AUCTION_USER_LIQUIDATION, &me) {
+            Ok(Ok(auction)) => {
+                let index = pool.get_reserve(&loan.note).config.index;
+                auction.lot.get(loan.note.clone()).unwrap_or(0)
+                    >= positions.collateral.get(index).unwrap_or(0)
+            }
+            _ => false,
+        };
         let bad_debt_fill =
-            auction_live && has_collateral && kept < loan.collateral_amount && debt > buyer_cap;
+            lot_is_all && has_collateral && kept < loan.collateral_amount && debt > buyer_cap;
         if bad_debt_fill {
             let cash = token::Client::new(&e, &loan.cash);
             let note = token::Client::new(&e, &loan.note);
