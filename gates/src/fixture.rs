@@ -64,12 +64,7 @@ pub struct Fixture<'a> {
     pub pool: pool::Client<'a>,
 }
 
-fn reserve_config(
-    index: u32,
-    c_factor: u32,
-    l_factor: u32,
-    max_util: u32,
-) -> pool::ReserveConfig {
+fn reserve_config(index: u32, c_factor: u32, l_factor: u32, max_util: u32) -> pool::ReserveConfig {
     pool::ReserveConfig {
         decimals: 7,
         c_factor,
@@ -238,10 +233,16 @@ impl<'a> Fixture<'a> {
         }
 
         // Reserves are set while the pool is in setup, when changes apply at once.
-        pool.queue_set_reserve(&usdc.id, &reserve_config(0, 0_9500000, 0_9500000, 0_9500000));
+        pool.queue_set_reserve(
+            &usdc.id,
+            &reserve_config(0, 0_9500000, 0_9500000, 0_9500000),
+        );
         pool.set_reserve(&usdc.id);
         let collateral = if with_note { &note.id } else { &gated.id };
-        pool.queue_set_reserve(collateral, &reserve_config(1, 0_9000000, 0_9000000, 0_9500000));
+        pool.queue_set_reserve(
+            collateral,
+            &reserve_config(1, 0_9000000, 0_9000000, 0_9500000),
+        );
         pool.set_reserve(collateral);
         if !with_note {
             // With auth required, the pool cannot hold GATED until the issuer
@@ -363,11 +364,8 @@ impl<'a> Fixture<'a> {
         use soroban_sdk::xdr;
         use std::rc::Rc;
         let account_id = xdr::AccountId(xdr::PublicKey::PublicKeyTypeEd25519(xdr::Uint256(seed)));
-        let address = Address::try_from_val(
-            &self.env,
-            &xdr::ScAddress::Account(account_id.clone()),
-        )
-        .unwrap();
+        let address =
+            Address::try_from_val(&self.env, &xdr::ScAddress::Account(account_id.clone())).unwrap();
         let key = Rc::new(xdr::LedgerKey::Account(xdr::LedgerKeyAccount {
             account_id: account_id.clone(),
         }));
@@ -643,7 +641,10 @@ impl<'a> CoverFixture<'a> {
         );
         oracle.set_price_stable(&vec![&e, SCALAR_7, SCALAR_7]);
 
-        pool.queue_set_reserve(&usdc.id, &reserve_config(0, 0_9500000, 0_9500000, 0_9500000));
+        pool.queue_set_reserve(
+            &usdc.id,
+            &reserve_config(0, 0_9500000, 0_9500000, 0_9500000),
+        );
         pool.set_reserve(&usdc.id);
         let mut note_config = reserve_config(1, 0_9000000, 0, note_max_util);
         note_config.util = note_util;

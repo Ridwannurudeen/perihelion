@@ -193,10 +193,7 @@ fn position_state(
 /// The escrow's NOTE collateral converted to NOTE underlying, rounded up.
 fn note_backing(loan: &Loan, pool: &PoolClient, positions: &blend::Positions) -> i128 {
     let reserve = pool.get_reserve(&loan.note);
-    let collateral = positions
-        .collateral
-        .get(reserve.config.index)
-        .unwrap_or(0);
+    let collateral = positions.collateral.get(reserve.config.index).unwrap_or(0);
     if collateral == 0 {
         0
     } else {
@@ -497,10 +494,7 @@ impl CoveredEscrow {
         if refund > 0 {
             cash.transfer(&me, &loan.borrower, &refund);
         }
-        if cash
-            .try_transfer(&me, &loan.buyer, &loan.reserve)
-            .is_err()
-        {
+        if cash.try_transfer(&me, &loan.buyer, &loan.reserve).is_err() {
             CashHeld {
                 buyer: loan.buyer.clone(),
                 amount: loan.reserve,

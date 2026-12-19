@@ -284,7 +284,9 @@ mod test {
         }
 
         pub fn set_status(e: Env, pool_status: u32) {
-            e.storage().instance().set(&MockKey::LastStatus, &pool_status);
+            e.storage()
+                .instance()
+                .set(&MockKey::LastStatus, &pool_status);
         }
 
         pub fn set_emissions_config(e: Env, _metadata: Vec<blend::ReserveEmissionMetadata>) {
@@ -426,10 +428,10 @@ mod test {
                 sub_invokes: &[],
             },
         }]);
-        assert!(governor.try_queue_set_reserve(&note, &reserve_config(0)).is_err());
-        e.mock_all_auths();
         assert!(governor
-            .try_update_pool(&0_1000000, &4, &1)
-            .is_ok());
+            .try_queue_set_reserve(&note, &reserve_config(0))
+            .is_err());
+        e.mock_all_auths();
+        assert!(governor.try_update_pool(&0_1000000, &4, &1).is_ok());
     }
 }
