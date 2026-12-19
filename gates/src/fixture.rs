@@ -62,13 +62,18 @@ pub struct Fixture<'a> {
     pub pool: pool::Client<'a>,
 }
 
-fn reserve_config(index: u32, c_factor: u32, l_factor: u32) -> pool::ReserveConfig {
+fn reserve_config(
+    index: u32,
+    c_factor: u32,
+    l_factor: u32,
+    max_util: u32,
+) -> pool::ReserveConfig {
     pool::ReserveConfig {
         decimals: 7,
         c_factor,
         l_factor,
         util: 0_8000000,
-        max_util: 0_9500000,
+        max_util,
         r_base: 0_0100000,
         r_one: 0_0500000,
         r_two: 0_5000000,
@@ -230,10 +235,10 @@ impl<'a> Fixture<'a> {
         }
 
         // Reserves are set while the pool is in setup, when changes apply at once.
-        pool.queue_set_reserve(&usdc.id, &reserve_config(0, 0_9500000, 0_9500000));
+        pool.queue_set_reserve(&usdc.id, &reserve_config(0, 0_9500000, 0_9500000, 0_9500000));
         pool.set_reserve(&usdc.id);
         let collateral = if with_note { &note.id } else { &gated.id };
-        pool.queue_set_reserve(collateral, &reserve_config(1, 0_9000000, 0_9000000));
+        pool.queue_set_reserve(collateral, &reserve_config(1, 0_9000000, 0_9000000, 0_9500000));
         pool.set_reserve(collateral);
         if !with_note {
             // With auth required, the pool cannot hold GATED until the issuer
@@ -367,6 +372,14 @@ pub struct CoverFixture<'a> {
 
 impl<'a> CoverFixture<'a> {
     pub fn new() -> CoverFixture<'a> {
+        Self::build(1, 0)
+    }
+
+    pub fn with_note_max_util(max_util: u32) -> CoverFixture<'a> {
+        Self::build(max_util, 0_9000000)
+    }
+
+    fn build(note_max_util: u32, note_l_factor: u32) -> CoverFixture<'a> {
         let e = Env::default();
         e.mock_all_auths();
         e.cost_estimate().budget().reset_unlimited();
@@ -485,9 +498,11 @@ impl<'a> CoverFixture<'a> {
         );
         oracle.set_price_stable(&vec![&e, SCALAR_7, SCALAR_7]);
 
-        pool.queue_set_reserve(&usdc.id, &reserve_config(0, 0_9500000, 0_9500000));
+        pool.queue_set_reserve(&usdc.id, &reserve_config(0, 0_9500000, 0_9500000, 0_9500000));
         pool.set_reserve(&usdc.id);
-        pool.queue_set_reserve(&note.id, &reserve_config(1, 0_9000000, 0_9000000));
+        let mut note_config = reserve_config(1, 0_9000000, note_l_factor, note_max_util);
+        note_config.util = 0;
+        pool.queue_set_reserve(&note.id, &note_config);
         pool.set_reserve(&note.id);
 
         blnd.admin.mint(&whale, &(110_000_000 * SCALAR_7));

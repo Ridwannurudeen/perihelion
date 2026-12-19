@@ -909,3 +909,70 @@ fn redeem_rejected_while_loan_open() {
     assert_eq!(f.gated.token.balance(&outsider), held);
     assert_eq!(cf.cover.outstanding(&escrow_id), 0);
 }
+
+#[test]
+fn note_cannot_be_borrowed() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+
+    // Seed the NOTE reserve with liquidity so a borrow could succeed if the
+    // reserve allowed it.
+    let lender = f.registered_holder(COLLATERAL);
+    f.pool
+        .submit(
+            &lender,
+            &lender,
+            &lender,
+            &vec![&f.env, f.request(REQ_SUPPLY, &f.note.id, COLLATERAL)],
+        );
+    assert_eq!(f.note.token.balance(&f.pool.address), COLLATERAL);
+
+    // A registered redeemer supplies USDC collateral and tries to borrow NOTE.
+    let redeemer = f.approved_holder(0);
+    f.usdc.admin.mint(&redeemer, &RESERVE);
+    sign_register_redeemer(&f.env, &cf.cover_id, &redeemer);
+    cf.cover.register_redeemer(&redeemer);
+    f.env.mock_all_auths();
+    f.pool.submit(
+        &redeemer,
+        &redeemer,
+        &redeemer,
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE),
+        ],
+    );
+    assert_eq!(f.usdc.token.balance(&redeemer), 0);
+
+    let borrow = f.pool.try_submit(
+        &redeemer,
+        &redeemer,
+        &redeemer,
+        &vec![&f.env, f.request(REQ_BORROW, &f.note.id, 100 * SCALAR_7)],
+    );
+    assert!(borrow.is_err(), "NOTE reserve must not be borrowable");
+    assert_eq!(f.note.token.balance(&redeemer), 0);
+    assert_eq!(f.note.token.balance(&f.pool.address), COLLATERAL);
+}
+
+#[test]
+fn open_rejects_borrowable_note_reserve() {
+    let cf = CoverFixture::with_note_max_util(0_9500000);
+    let f = &cf.f;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let escrow_id = cf.open_loan(&borrower, &buyer, RESERVE, maturity(&f.env));
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+
+    let opened = escrow.try_open(&COLLATERAL, &LOAN);
+    assert_eq!(
+        opened.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::NoteBorrowable as u32)
+    );
+    assert_eq!(escrow.loan().status, Status::Funded);
+    assert_eq!(f.gated.token.balance(&borrower), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&escrow_id), 0);
+    assert_eq!(f.note.token.balance(&escrow_id), 0);
+    assert_eq!(cf.cover.outstanding(&escrow_id), 0);
+}

@@ -56,6 +56,7 @@ pub enum EscrowError {
     NothingToClaim = 4,
     TopupTooLow = 5,
     MaxBelowDebt = 6,
+    NoteBorrowable = 7,
 }
 
 #[contracttype]
@@ -201,13 +202,18 @@ impl CoveredEscrow {
         if borrow_amount > loan.reserve {
             panic_with_error!(&e, EscrowError::ReserveBelowLoan);
         }
+        let pool = PoolClient::new(&e, &loan.pool);
+        let note_config = pool.get_reserve(&loan.note).config;
+        if note_config.max_util != 0 && note_config.l_factor != 0 {
+            panic_with_error!(&e, EscrowError::NoteBorrowable);
+        }
         loan.borrower.require_auth();
         let me = e.current_contract_address();
         token::Client::new(&e, &loan.gated).transfer(&loan.borrower, &me, &collateral_amount);
         CoverClient::new(&e, &loan.cover).mint_for(&me, &collateral_amount);
 
         authorize_pool_pull(&e, &loan.pool, &loan.note, collateral_amount);
-        PoolClient::new(&e, &loan.pool).submit(
+        pool.submit(
             &me,
             &me,
             &loan.borrower,
