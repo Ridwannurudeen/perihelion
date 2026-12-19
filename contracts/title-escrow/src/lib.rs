@@ -21,6 +21,7 @@ pub enum EscrowError {
     NegativeAmount = 9002,
     AlreadyPulled = 9003,
     ZeroShares = 9004,
+    ZeroAmount = 9005,
 }
 
 #[contracttype]
@@ -126,6 +127,9 @@ impl TitleEscrow {
         let config = load(&e);
         config.desk.require_auth();
         require_nonnegative(&e, amount);
+        if amount == 0 {
+            panic_with_error!(&e, EscrowError::ZeroAmount);
+        }
         token::Client::new(&e, &config.cash).transfer(&e.current_contract_address(), &to, &amount);
     }
 }

@@ -13,7 +13,6 @@ const SAC_ALLOWANCE_ERROR: u32 = 9;
 const SAC_BALANCE_ERROR: u32 = 10;
 const SAC_BALANCE_DEAUTHORIZED_ERROR: u32 = 11;
 const SAC_OVERFLOW_ERROR: u32 = 12;
-const ZERO_AMOUNT_ERROR: u32 = 9005;
 
 struct Ctx {
     desk: Address,
@@ -289,7 +288,7 @@ fn pay_rejects_zero_amount() {
 
     assert_eq!(
         try_pay_as(&e, &c, &c.desk, &c.b, 0).err().unwrap(),
-        Error::from_contract_error(ZERO_AMOUNT_ERROR)
+        Error::from_contract_error(EscrowError::ZeroAmount as u32)
     );
     assert_eq!(cash.balance(&c.b), 0);
     assert_eq!(cash.balance(&c.escrow), CASH);
