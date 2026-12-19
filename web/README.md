@@ -62,10 +62,16 @@ fraction of the lot and the pool rejects it with `PoolError.InvalidHf (#1205)`.
 Before the stranger's withdraw attack the suite repays the USDC debt that came
 with the stranger's fill, so the rejection comes from NOTE's registered-holder
 guard (`NoteError.NotAllowed`) rather than Blend's health check
-(`PoolError.InvalidHf`). For the cover-fill settle it waits until the third
-auction is 300 ledgers old (bid decayed to half) and has the stranger fill 50%
-from the CLI, which leaves the debt above the buyer's share with the auction
-still live. For held cash it caps the buyer's USDC trustline at its balance
+(`PoolError.InvalidHf`). The outsider fills loan A's auction 100% in the app;
+that leaves the escrow with no collateral, Blend clears its remaining debt at
+the fill (observed: zero liabilities), and loan A settles with nothing to repay
+and the reserve untouched. For the
+cover-fill settle the suite waits until the third auction is 300 ledgers old
+(bid decayed to half) and has the stranger fill 50% from the CLI, which leaves
+the debt above the buyer's share with the auction still live. Both settle
+paths are checked from balances, not from the app's prediction: for loan A
+nothing is paid and the reserve stays whole; on the cover-fill path Blend's
+debt is cleared while the escrow and caller together pay less than it. For held cash it caps the buyer's USDC trustline at its balance
 with `stellar tx new change-trust --limit` and restores it afterwards. The
 suite verifies every confirmed receipt transaction on-chain with the local
 RPC, records real rejection labels for the stranger attacks, and asserts
@@ -261,9 +267,13 @@ regeneration works if the interface changes.
 - otherwise the reserve repays the debt, capped at the buyer's share once NOTE
   was seized, and the caller tops up the rest.
 
-The settle card shows the expected path and prefills the top-up with the
-expected shortfall plus 0.1% for accrued interest; only the real shortfall is
-pulled. After settle the receipt reports the USDC left for the buyer's claim.
+The settle card shows the expected path and prefills the top-up with 0.1% on
+top of the debt (or the cover's bid bound) for accrued interest, minus the
+escrow cash the contract will use; only the real shortfall is pulled. The
+receipt reports the path that actually ran, measured from balances: USDC that
+left the escrow and the caller is compared with the debt, because the reserve
+path pays the whole debt and the cover-fill path pays only the cover's decayed
+bid. It also reports the top-up and the USDC left for the buyer's claim.
 
 **Held cash and orphans**
 
@@ -422,9 +432,10 @@ liquidator Blend debt repay and seized NOTE withdraw, `register_redeemer`,
 `request_redeem` with the pending view (ready ledger = request ledger +
 17,280, countdown), `complete_redeem` refused early with
 `CoverError.RedeemTooEarly (#12)`, a second request refused with
-`CoverError.RedeemPending (#10)`, `sync_orphans` by the stranger, a settle where
-the cover fills a decayed auction (escrow debt and outstanding NOTE both 0
-afterwards), GATED `mint`, all four stranger attacks rejected with their real
+`CoverError.RedeemPending (#10)`, `sync_orphans` by the stranger, a settle
+after a 100% fill (no debt left, reserve untouched), a
+settle where the cover fills a decayed auction (escrow debt and outstanding
+NOTE both 0, paid less than the debt), GATED `mint`, all four stranger attacks rejected with their real
 chain errors, and the title-mode `TitleDesk.deliver` happy path. With the
 buyer's USDC trustline capped at its balance, `repay` succeeds and holds the
 reserve in the escrow; once the cap is lifted the buyer's `claim` pays it. The
@@ -438,7 +449,11 @@ Still unverified here:
   closes about one ledger per second, so the suite stops at the request, the
   pending view and the early rejection (the contract tests cover completion);
 - the backstop's own accounting after the cover-fill settle (the suite checks
-  the escrow side: settled, no Blend debt, no outstanding NOTE);
+  the escrow side: settled, no Blend debt, no outstanding NOTE, paid less than
+  the debt);
+- a reserve-path settle that repays a positive Blend debt (a partial fill
+  leaves the auction live, which takes the cover-fill path, and a full fill
+  leaves no debt); unit tests cover that math, including the buyer's-share cap;
 
 - live testnet reads and writes, because `deployments/testnet.json` does not
   exist until the ops lane deploys after the core merge and the NOTE reserve
