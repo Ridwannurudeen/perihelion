@@ -976,3 +976,169 @@ fn open_rejects_borrowable_note_reserve() {
     assert_eq!(f.note.token.balance(&escrow_id), 0);
     assert_eq!(cf.cover.outstanding(&escrow_id), 0);
 }
+
+/// Liquidate a fresh loan, have an outsider seize part of its NOTE, then
+/// withdraw that NOTE straight into `victim`'s escrow.
+fn seize_note_and_withdraw_to(cf: &CoverFixture, victim: &Address) -> i128 {
+    let f = &cf.f;
+    f.set_note_price(SCALAR_7);
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let source_id = open_loan_id(
+        &cf,
+        &borrower,
+        &buyer,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity(&f.env),
+    );
+    let source = CoveredEscrowClient::new(&f.env, &source_id);
+
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&source_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    let outsider = Address::generate(&f.env);
+    f.usdc.admin.mint(&outsider, &RESERVE);
+    f.pool.submit(
+        &outsider,
+        &outsider,
+        &outsider,
+        &vec![&f.env, f.request(REQ_FILL_USER_LIQUIDATION, &source_id, 50)],
+    );
+    let seized = f
+        .pool
+        .get_positions(&outsider)
+        .collateral
+        .get(1)
+        .unwrap_or(0);
+    assert!(seized > 0, "outsider holds part of the NOTE position");
+
+    sign_settle(&f.env, &source_id, &borrower);
+    source.settle(&borrower, &0);
+    f.env.mock_all_auths();
+
+    let outsider_debt = cf.usdc_debt(&outsider);
+    let repay_requests = vec![&f.env, f.request(REQ_REPAY, &f.usdc.id, outsider_debt)];
+    f.env.mock_auths(&[MockAuth {
+        address: &outsider,
+        invoke: &MockAuthInvoke {
+            contract: &f.pool.address,
+            fn_name: "submit",
+            args: (
+                outsider.clone(),
+                outsider.clone(),
+                outsider.clone(),
+                repay_requests.clone(),
+            )
+                .into_val(&f.env),
+            sub_invokes: &[MockAuthInvoke {
+                contract: &f.usdc.id,
+                fn_name: "transfer",
+                args: (outsider.clone(), f.pool.address.clone(), outsider_debt).into_val(&f.env),
+                sub_invokes: &[],
+            }],
+        },
+    }]);
+    f.pool
+        .submit(&outsider, &outsider, &outsider, &repay_requests);
+    f.env.mock_all_auths();
+
+    f.gated.admin.set_authorized(&outsider, &true);
+    sign_register_redeemer(&f.env, &cf.cover_id, &outsider);
+    cf.cover.register_redeemer(&outsider);
+    f.env.mock_all_auths();
+
+    let before = f.note.token.balance(victim);
+    let requests = vec![
+        &f.env,
+        f.request(REQ_WITHDRAW_COLLATERAL, &f.note.id, seized * 2),
+    ];
+    f.env.mock_auths(&[MockAuth {
+        address: &outsider,
+        invoke: &MockAuthInvoke {
+            contract: &f.pool.address,
+            fn_name: "submit",
+            args: (
+                outsider.clone(),
+                outsider.clone(),
+                victim.clone(),
+                requests.clone(),
+            )
+                .into_val(&f.env),
+            sub_invokes: &[],
+        },
+    }]);
+    f.pool.submit(&outsider, &outsider, victim, &requests);
+    f.env.mock_all_auths();
+
+    let foreign = f.note.token.balance(victim) - before;
+    assert!(foreign > 0, "victim escrow received foreign NOTE");
+    assert_eq!(f.note.token.balance(&outsider), 0);
+    foreign
+}
+
+#[test]
+fn foreign_note_cannot_lock_settlement() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+
+    let repay_borrower = f.approved_holder(COLLATERAL);
+    let repay_buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&repay_buyer, &RESERVE);
+    let repay_id = open_loan_id(
+        &cf,
+        &repay_borrower,
+        &repay_buyer,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity(&f.env),
+    );
+    let repay_escrow = CoveredEscrowClient::new(&f.env, &repay_id);
+
+    let settle_borrower = f.approved_holder(COLLATERAL);
+    let settle_buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&settle_buyer, &RESERVE);
+    let settle_id = open_loan_id(
+        &cf,
+        &settle_borrower,
+        &settle_buyer,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity(&f.env),
+    );
+    let settle_escrow = CoveredEscrowClient::new(&f.env, &settle_id);
+
+    // A liquidation winner withdraws seized NOTE straight into a live loan's
+    // escrow, which must still repay normally.
+    let foreign_repay = seize_note_and_withdraw_to(&cf, &repay_id);
+    let debt = cf.usdc_debt(&repay_id);
+    f.usdc.admin.mint(&repay_borrower, &(debt - LOAN));
+    sign_repay(&f.env, &f.usdc.id, &repay_id, &repay_borrower, debt);
+    repay_escrow.repay(&debt);
+    f.env.mock_all_auths();
+    assert_eq!(repay_escrow.loan().status, Status::Settled);
+    assert_eq!(cf.cover.outstanding(&repay_id), 0);
+    assert_eq!(f.note.token.balance(&repay_id), foreign_repay);
+    assert_eq!(f.gated.token.balance(&repay_borrower), COLLATERAL);
+    assert_eq!(f.usdc.token.balance(&repay_buyer), RESERVE);
+
+    // A second liquidation winner does the same to another live loan, which
+    // must still settle normally.
+    let foreign_settle = seize_note_and_withdraw_to(&cf, &settle_id);
+    sign_settle(&f.env, &settle_id, &settle_borrower);
+    settle_escrow.settle(&settle_borrower, &0);
+    f.env.mock_all_auths();
+    assert_eq!(settle_escrow.loan().status, Status::Settled);
+    assert_eq!(cf.cover.outstanding(&settle_id), 0);
+    assert_eq!(f.note.token.balance(&settle_id), foreign_settle);
+    sign_claim(&f.env, &settle_id, &settle_buyer);
+    settle_escrow.claim();
+    f.env.mock_all_auths();
+    assert_eq!(f.gated.token.balance(&settle_buyer), COLLATERAL);
+    assert_eq!(cf.usdc_debt(&settle_id), 0);
+}

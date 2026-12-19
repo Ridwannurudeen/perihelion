@@ -279,10 +279,12 @@ impl CoveredEscrow {
             amount: loan.collateral_amount * 2,
         });
 
+        let note = token::Client::new(&e, &loan.note);
+        let note_before = note.balance(&me);
         authorize_pool_pull(&e, &loan.pool, &loan.cash, max_amount);
         pool.submit(&me, &me, &me, &requests);
 
-        let withdrawn = token::Client::new(&e, &loan.note).balance(&me);
+        let withdrawn = note.balance(&me) - note_before;
         if withdrawn > 0 {
             CoverClient::new(&e, &loan.cover).burn_for(&me, &withdrawn);
         }
@@ -356,10 +358,12 @@ impl CoveredEscrow {
             amount: loan.collateral_amount * 2,
         });
 
+        let note = token::Client::new(&e, &loan.note);
+        let note_before = note.balance(&me);
         authorize_pool_pull(&e, &loan.pool, &loan.cash, debt);
         pool.submit(&me, &me, &me, &requests);
 
-        let withdrawn = token::Client::new(&e, &loan.note).balance(&me);
+        let withdrawn = note.balance(&me) - note_before;
         if withdrawn > 0 {
             CoverClient::new(&e, &loan.cover).burn_for(&me, &withdrawn);
         }
