@@ -11,15 +11,16 @@
 #   note_queue      queue NOTE_ADDR's reserve (index 2, l_factor 0) as admin
 #   note_apply      set_reserve for NOTE after the 7-day timestamp timelock
 #   note_oracle     add NOTE_ADDR to the oracle with a 1.00 USD price
-#   cover           deploy cover at COVER_SALT (governor address precomputed)
 #   note_deploy     deploy NOTE at NOTE_SALT with minter COVER_ADDR
 #   governor        deploy pool-governor at GOVERNOR_SALT, propose/accept admin
+#   cover           deploy cover at COVER_SALT (governor address precomputed)
 #   cover_authorize issuer authorizes COVER on GATED once
-# `later` runs note_apply, note_oracle, cover, note_deploy, governor,
+# `later` runs note_apply, note_oracle, note_deploy, governor, cover,
 # cover_authorize in that order. NOTE's constructor takes minter, pool,
 # decimals, name and symbol and does not require the minter's signature, so
-# note_deploy's admin deploy works with COVER_ADDR as minter (the cover must
-# still be deployed first so its address exists).
+# note_deploy's admin deploy works before the cover exists and the cover is
+# deployed after NOTE. NOTE is already deployed at NOTE_ADDR on testnet and
+# cannot be upgraded, so note_deploy skips when it exists there.
 # Identities are referenced by stellar-cli key name only; no secrets are stored here.
 set -euo pipefail
 
@@ -100,6 +101,12 @@ reserve_has() {
   [ -n "${POOL:-}" ] || return 1
   list=$(view "$POOL" get_reserve_list) || return 1
   python3 -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.loads(sys.argv[2]) else 1)' "$1" "$list"
+}
+
+# contract_wasm_hash_at ADDR: read the deployed wasm hash at ADDR, or nothing.
+contract_wasm_hash_at() {
+  "$S" contract info hash "${NET[@]}" --id "$1" 2>/dev/null |
+    grep -oE '[0-9a-f]{64}' | head -n1 || true
 }
 
 # tx_ledger_time HASH: print the ledger sequence and UTC close time (ISO 8601).
@@ -395,10 +402,27 @@ stage_cover() {
 
 # Deploy NOTE at NOTE_SALT with minter COVER_ADDR. NOTE's constructor takes
 # the minter without requiring the minter's signature, so this admin deploy
-# works before the cover exists at COVER_ADDR.
+# works before the cover exists at COVER_ADDR. NOTE cannot be upgraded; once
+# a contract exists at NOTE_ADDR, skip without building or sending anything.
 stage_note_deploy() {
-  local target wasm h id
+  local target wasm h id existing
   target=${CARGO_TARGET_DIR:-$HOME/tidelock-target}
+  [ -n "${NOTE_ADDR:-}" ] || { echo "NOTE_ADDR is not set in $STATE" >&2; return 1; }
+  existing=$(contract_wasm_hash_at "$NOTE_ADDR" || true)
+  if [[ $existing =~ ^[0-9a-f]{64}$ ]]; then
+    if [ -n "${NOTE_WASM_HASH:-}" ] && [ "$NOTE_WASM_HASH" != "$existing" ]; then
+      echo "NOTE at $NOTE_ADDR has wasm $existing, not recorded NOTE_WASM_HASH $NOTE_WASM_HASH" >&2
+      return 1
+    fi
+    [ -n "${NOTE_WASM_HASH:-}" ] || save NOTE_WASM_HASH "$existing"
+    [ "$(printf '%s' "${NOTE:-}")" = "$NOTE_ADDR" ] || save_contract NOTE "$NOTE_ADDR"
+    echo "NOTE already deployed at $NOTE_ADDR (wasm $existing); skipping deploy"
+    return 0
+  fi
+  if [ "${NOTE:-}" = "$NOTE_ADDR" ] && [ -n "${NOTE_WASM_HASH:-}" ]; then
+    echo "NOTE already recorded as deployed at $NOTE_ADDR (wasm $NOTE_WASM_HASH); skipping deploy"
+    return 0
+  fi
   [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
   [ -n "${NOTE_SALT:-}" ] || { echo "NOTE_SALT is not set in $STATE" >&2; return 1; }
   [ -n "${COVER_ADDR:-}" ] || { echo "COVER_ADDR is not set in $STATE" >&2; return 1; }
@@ -580,7 +604,7 @@ stage_status() {
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   case "${1:-all}" in
     all) stage_keys; stage_gated; stage_oracle; stage_pool; stage_fund; stage_activate; stage_oracle; stage_borrow; stage_status ;;
-    later) stage_note_apply; stage_note_oracle; stage_cover; stage_note_deploy; stage_governor; stage_cover_authorize ;;
+    later) stage_note_apply; stage_note_oracle; stage_note_deploy; stage_governor; stage_cover; stage_cover_authorize ;;
     keys | gated | oracle | pool | note_queue | note_apply | note_oracle | note_deploy | cover | cover_authorize | governor | fund | activate | borrow | status) "stage_$1" ;;
     *) echo "unknown stage $1" >&2; exit 2 ;;
   esac
