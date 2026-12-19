@@ -903,6 +903,7 @@ dependencies = [
  "loan-escrow",
  "note",
  "pool-governor",
+ "proptest",
  "soroban-sdk",
 ]
 
