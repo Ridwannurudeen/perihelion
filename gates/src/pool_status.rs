@@ -725,3 +725,4 @@ fn same_ledger_auction_repay_succeeds_active_and_waits_one_ledger_on_ice_or_froz
         assert_eq!(backstop_debt(f), 0);
     }
 }
+

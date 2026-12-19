@@ -3305,3 +3305,137 @@ fn decayed_bid_partial_fill_settles_through_bad_debt() {
     assert_eq!(cf.cover.pooled_notes(), 0);
     assert_eq!(cf.cover.pooled_gated(), 0);
 }
+
+/// NOTE with `l_factor == 0` never borrows, so its reserve never accrues
+/// interest and its bRate stays one. Blend also refuses to lower a listed
+/// reserve's l_factor from nonzero back to zero (#1202 InvalidReserveMetadata),
+/// so no reserve can arrive at l_factor zero with a history of NOTE borrows.
+/// That makes a NOTE bRate other than one unreachable for the cover's market.
+#[test]
+fn note_b_rate_stays_one_with_zero_l_factor() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let note_config = f.pool.get_reserve(&f.note.id).config;
+    assert_eq!(note_config.l_factor, 0);
+    let before = f.pool.get_reserve(&f.note.id).data;
+    assert_eq!(before.b_rate, SCALAR_12);
+    assert_eq!(before.d_supply, 0);
+
+    let lender = f.registered_holder(10 * COLLATERAL);
+    f.pool.submit(
+        &lender,
+        &lender,
+        &lender,
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY, &f.note.id, 10 * COLLATERAL),
+        ],
+    );
+    f.jump_blocks(100_000);
+    f.set_note_price(SCALAR_7);
+    let second = f.registered_holder(SCALAR_7);
+    f.pool.submit(
+        &second,
+        &second,
+        &second,
+        &vec![&f.env, f.request(REQ_SUPPLY, &f.note.id, SCALAR_7)],
+    );
+
+    let after = f.pool.get_reserve(&f.note.id).data;
+    assert_eq!(after.b_rate, SCALAR_12);
+    assert_eq!(after.d_rate, SCALAR_12);
+    assert_eq!(after.d_supply, 0);
+}
+
+#[test]
+fn listed_note_l_factor_cannot_return_to_zero() {
+    let cf = CoverFixture::without_governor_handover();
+    let f = &cf.f;
+    let note = f.pool.get_reserve(&f.note.id).config;
+    assert_eq!(note.l_factor, 0);
+
+    let mut borrowable = note.clone();
+    borrowable.l_factor = 0_9000000;
+    f.pool.queue_set_reserve(&f.note.id, &borrowable);
+    f.jump_blocks(8 * 17_280);
+    f.set_note_price(SCALAR_7);
+    f.pool.set_reserve(&f.note.id);
+    assert_eq!(
+        f.pool.get_reserve(&f.note.id).config.l_factor,
+        0_9000000
+    );
+
+    let mut zero = borrowable.clone();
+    zero.l_factor = 0;
+    let rejected = f.pool.try_queue_set_reserve(&f.note.id, &zero);
+    assert_eq!(
+        rejected.err().unwrap().unwrap(),
+        Error::from_contract_error(1202),
+        "Blend rejects lowering l_factor to zero"
+    );
+    assert_eq!(f.pool.get_reserve(&f.note.id).config.l_factor, 0_9000000);
+}
+
+/// The UserLiquidation auction's lot is bTokens, the same unit as the
+/// escrow's Blend collateral, so the full-lot comparison at covered-escrow
+/// settle is exact. The bRate of this market is one because it must stay at
+/// l_factor zero; the tests above show a non-one bRate is unreachable.
+#[test]
+fn auction_lot_matches_escrow_b_token_collateral() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    assert_eq!(
+        f.pool.get_reserve(&f.note.id).data.b_rate,
+        SCALAR_12
+    );
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let escrow_id = open_loan_id(
+        &cf,
+        &borrower,
+        &buyer,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity(&f.env),
+    );
+    f.set_note_price(0_9000000);
+    let auction = f.start_note_liquidation(&escrow_id);
+    let index = f.pool.get_reserve(&f.note.id).config.index;
+    let positions = f.pool.get_positions(&escrow_id);
+    assert_eq!(
+        auction.lot.get(f.note.id.clone()),
+        positions.collateral.get(index)
+    );
+
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE),
+        ],
+    );
+    let current = f.env.ledger().sequence();
+    f.jump_blocks(auction.block + 300 - current);
+    f.set_note_price(0_9000000);
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            &f.env,
+            f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99),
+        ],
+    );
+    let auction = f.pool.get_auction(&0, &escrow_id);
+    let positions = f.pool.get_positions(&escrow_id);
+    assert_eq!(
+        auction.lot.get(f.note.id.clone()),
+        positions.collateral.get(index)
+    );
+}
