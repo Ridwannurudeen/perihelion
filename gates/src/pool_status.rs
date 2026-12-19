@@ -726,3 +726,65 @@ fn same_ledger_auction_repay_succeeds_active_and_waits_one_ledger_on_ice_or_froz
     }
 }
 
+/// A 50% liquidation auction leaves half the debt for the borrower to repay
+/// after the cover fills the auction's half on ice or frozen. Accrued interest
+/// rounds the full debt and the cover's bid up separately, so `debt - spent`
+/// is one stroop below the remaining debt. Passing exactly `debt` leaves debt
+/// and reverts; one stroop of margin repays it, and the borrower pays `debt`
+/// or `debt + 1` with the buyer's reserve whole.
+#[test]
+fn partial_percent_auction_repay_needs_a_one_stroop_margin() {
+    for status in [ON_ICE, FROZEN] {
+        let cf = CoverFixture::new();
+        let f = &cf.f;
+        let loan = open_loan(&cf, far_maturity(&f.env));
+        f.jump_blocks(300_000);
+        f.usdc.admin.mint(&cf.whale, &SCALAR_7);
+        f.pool.submit(
+            &cf.whale,
+            &cf.whale,
+            &cf.whale,
+            &vec![&f.env, f.request(REQ_SUPPLY, &f.usdc.id, SCALAR_7)],
+        );
+        f.set_note_price(0_9900000);
+        let auction = f.pool.new_auction(
+            &0,
+            &loan.escrow,
+            &vec![&f.env, f.usdc.id.clone()],
+            &vec![&f.env, f.note.id.clone()],
+            &50,
+        );
+        assert!(auction.lot.get(f.note.id.clone()).unwrap() < COLLATERAL);
+        set_backstop_status(&cf, status);
+        f.jump_blocks(1);
+        f.set_note_price(0_9900000);
+        let debt = cf.usdc_debt(&loan.escrow);
+        let escrow = CoveredEscrowClient::new(&f.env, &loan.escrow);
+
+        f.usdc.admin.mint(&loan.borrower, &debt);
+        let before_exact = f.usdc.token.balance(&loan.borrower);
+        sign_repay(f, &loan.escrow, &loan.borrower, debt);
+        let exact = escrow.try_repay(&debt);
+        f.env.mock_all_auths();
+        assert!(exact.is_err(), "exact debt unexpectedly repaid on {status}");
+        assert_eq!(escrow.loan().status, Status::Open);
+        assert_eq!(f.usdc.token.balance(&loan.escrow), RESERVE);
+        assert_eq!(f.usdc.token.balance(&loan.borrower), before_exact);
+        assert_eq!(f.gated.token.balance(&loan.escrow), COLLATERAL);
+        assert!(f.pool.try_get_auction(&0, &loan.escrow).is_ok());
+
+        let max = debt + 1;
+        f.usdc.admin.mint(&loan.borrower, &1);
+        let before = f.usdc.token.balance(&loan.borrower);
+        sign_repay(f, &loan.escrow, &loan.borrower, max);
+        escrow.repay(&max);
+        f.env.mock_all_auths();
+        let paid = before - f.usdc.token.balance(&loan.borrower);
+        assert!(paid == debt || paid == debt + 1, "paid {paid} of {debt}");
+        assert_eq!(escrow.loan().status, Status::Settled);
+        assert_eq!(f.usdc.token.balance(&loan.buyer), RESERVE);
+        assert_eq!(f.usdc.token.balance(&loan.escrow), 0);
+        assert_eq!(f.gated.token.balance(&loan.borrower), COLLATERAL);
+        assert_eq!(backstop_debt(f), 0);
+    }
+}
