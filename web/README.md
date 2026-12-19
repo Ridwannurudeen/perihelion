@@ -1,14 +1,14 @@
 # Tidelock web app
 
-A Stellar testnet app for the Tidelock covered-loan story. It reads every
-contract id from `deployments/testnet.json` at the repo root, shows each
-covered loan from the chain, lets you switch between five roles (borrower,
+A Stellar app for the Tidelock covered-loan story that runs against **testnet
+or a local Stellar network**. It reads every contract id from
+`deployments/testnet.json` or `deployments/local.json` at the repo root, shows
+each covered loan from the chain, lets you switch between five roles (borrower,
 buyer, issuer, outsider/liquidator, stranger), tries the attacks the test suite
 proves fail, and has a second tab for `TitleDesk.deliver` verdicts.
 
-No mock balances or placeholder contract ids ship in the app. Until the ops
-lane writes the deployment file, the app shows a clear **not deployed yet**
-state.
+No mock balances or placeholder contract ids ship in the app. Until a
+deployment file exists the app shows a clear **not deployed yet** state.
 
 ## Run it (inside WSL)
 
@@ -16,31 +16,71 @@ state.
 cd web
 npm install
 npm run dev        # http://localhost:5173
-npm test           # vitest (47 tests)
+npm test           # vitest
 npm run typecheck  # tsc --noEmit
 npm run build      # tsc --noEmit && vite build
 ```
 
-The dev server reads `../deployments/testnet.json` (the repo root) on every
-request to `/deployments/testnet.json`, so once ops writes the file, reload the
-page. `npm run preview` does the same from the root file. `npm run build` copies
-the file into `dist/deployments/testnet.json` when it exists at build time; if
-it does not, the build prints a warning and the built app shows the
-not-deployed state.
+For the local network, deploy the full market from the repo root first:
 
-## Deployment file
+```bash
+bash scripts/local/deploy.sh   # starts the protocol-30 local network if needed
+bash scripts/local/stop.sh     # stops the local container when finished
+```
+
+The network switch in the header (or `?network=local` / `?network=testnet`)
+chooses which deployment file, RPC URL and passphrase the app uses. With no
+saved choice the app defaults to testnet when `deployments/testnet.json`
+exists, otherwise local. Testnet entries link to Stellar Expert; on the local
+network each confirmed action shows the full tx hash with a **local network**
+label and no explorer link.
+
+The dev server serves `../deployments/testnet.json` and
+`../deployments/local.json` on every request (`/deployments/testnet.json`,
+`/deployments/local.json`), so reload after either file changes.
+`npm run preview` does the same from the root files. `npm run build` copies
+whichever files exist into `dist/deployments/`; if neither exists the build
+prints a warning and the built app shows the not-deployed state.
+
+### End-to-end run against the local network
+
+With `scripts/local/deploy.sh` completed and the local container running:
+
+```bash
+cd web
+npx playwright install chromium   # once
+npm run e2e
+```
+
+The Playwright suite in `web/e2e/local.spec.ts` drives the real app against the
+local RPC. In addition to the UI flows it uses the seeded local identities with
+`stellar` CLI for setup that the app has no button for (oracle price changes,
+starting a Blend auction for liquidation, and opening a fresh title escrow).
+The liquidation test starts both auctions up front and waits for Blend's
+200-ledger lot ramp: before then a fill would take the full bid for only a
+fraction of the lot and the pool rejects it with `PoolError.InvalidHf (#1205)`.
+Before the stranger's withdraw attack the suite repays the USDC debt that came
+with the stranger's fill, so the rejection comes from NOTE's registered-holder
+guard (`NoteError.NotAllowed`) rather than Blend's health check
+(`PoolError.InvalidHf`). The suite verifies every confirmed receipt
+transaction on-chain with the local RPC, records real rejection labels for the
+stranger attacks, and asserts balance and pool changes as deltas against chain
+reads, so it can run repeatedly against the same deployment.
+
+## Deployment files
 
 Required contract ids: `cover`, `pool`, `note`, `gated`, `usdc`. Optional:
-`titleDesk`, `governor`, `oracle`, `loans`, `titleEscrows`. All ids are
-validated with StrKey; a missing or malformed required id shows an invalid-file
-state naming the field, never an invented id.
+`titleDesk`, `governor`, `oracle`, `loans`, `titleEscrows`, `issuer`,
+`titleAdmin`. All ids are validated with StrKey; a missing or malformed required
+id shows an invalid-file state naming the field, never an invented id.
 
-Canonical shape:
+Canonical testnet shape:
 
 ```json
 {
   "network": "testnet",
   "rpcUrl": "https://soroban-testnet.stellar.org",
+  "networkPassphrase": "Test SDF Network ; September 2015",
   "contracts": {
     "pool": "CCMO…",
     "cover": "C…",
@@ -60,6 +100,13 @@ Canonical shape:
 }
 ```
 
+`deployments/local.json` is the same shape with `"network": "local"`,
+`"rpcUrl": "http://localhost:8000/soroban/rpc"`,
+`"networkPassphrase": "Standalone Network ; February 2017"`,
+`"friendbotUrl": "http://localhost:8000/friendbot"`, `protocolVersion: 30`,
+and a local-only `roles` address map. The loader defaults `rpcUrl` and
+`friendbotUrl` per network when omitted.
+
 The loader (`src/lib/deployment.ts`) is tolerant of the shapes the ops lane is
 likely to write:
 
@@ -72,14 +119,68 @@ likely to write:
   or an object mapping labels to ids; duplicates are removed;
 - `title: { desk, escrows }` is accepted as well as top-level `titleDesk` and
   `titleEscrows`;
-- only Stellar testnet is accepted (`network`, if present, must be testnet and
-  `networkPassphrase`, if present, must be `Test SDF Network ; September 2015`);
-- `rpcUrl` defaults to `https://soroban-testnet.stellar.org`.
+- `network` may be `testnet` or `local`; the passphrase must match
+  (`Test SDF Network ; September 2015` or `Standalone Network ; February 2017`),
+  and any other network such as mainnet is rejected;
+- `rpcUrl` defaults to `https://soroban-testnet.stellar.org` on testnet and
+  `http://localhost:8000/soroban/rpc` on local; `friendbotUrl` has matching
+  defaults.
+
+The local file written by `scripts/local/deploy.sh` has `"network": "local"`,
+`"rpcUrl": "http://localhost:8000/soroban/rpc"`,
+`"networkPassphrase": "Standalone Network ; February 2017"`,
+`"friendbotUrl": "http://localhost:8000/friendbot"`, `"protocolVersion": 30`,
+`issuer` and `titleAdmin`, plus an optional `roles` map of seeded addresses.
 
 The cover does not enumerate its escrows on chain, so loan discovery comes from
 `loans` in the file plus escrows this browser tracks (new loans opened through
 the app, or an escrow id pasted into **Track an escrow**). Title escrows work
 the same way. Tracked ids and receipts live in `localStorage`.
+
+## Local network deployment (`scripts/local/`)
+
+`scripts/local/deploy.sh` starts the local Stellar network if it is not
+running and deploys the complete Tidelock market from nothing. It is
+idempotent: every stage records what it completed in `scripts/local/local.env`
+(gitignored) and skips it on the next run; a restarted container is detected
+and redeployed with the same deterministic contract ids from fixed salts. A
+run logs CLI output to `local.log` and tx hashes to `local.txs`.
+
+- Network: `stellar container start local --protocol-version 30 --name tidelock-local`,
+  protocol **30** (the protocol testnet reports today), passphrase
+  `Standalone Network ; February 2017`, RPC `http://localhost:8000/soroban/rpc`,
+  friendbot `http://localhost:8000/friendbot`.
+- Contracts: the pinned Blend wasm from `blend-wasm/` (comet, emitter,
+  backstop, pool factory, oracle mock, pool) in the same order as
+  `gates/src/fixture.rs` and `scripts/testnet/gate_a.sh`; local USDC, BLND and
+  GATED (auth required, revocable, clawback) plus TPROBE for title mode; the
+  USDC reserve and the NOTE reserve set while the pool is still in setup
+  (`util 0`, `max_util 1`, `l_factor 0`) with oracle prices; locally minted
+  BLND/USDC joined into the Comet and deposited in the backstop past its
+  threshold; the pool activated and supplied with 100,000 USDC; NOTE deployed
+  before the cover; the pool governor deployed and handed the pool admin role
+  with `propose_admin` then `accept_admin`; the cover authorized by the GATED
+  issuer; the title desk plus one open escrow with the underwriter allowance.
+- Accounts: seeded local identities live in stellar-cli config
+  (`tidelock-local-admin`, `-gissuer`, `-whale`, `-borrower`, `-buyer`,
+  `-liquidator`, `-stranger`, `-desk`, `-underwriter`, `-recipient`). The roles
+  are funded with XLM, trustlines and demo balances (borrower GATED/USDC,
+  buyer and liquidator USDC, stranger USDC, underwriter TPROBE); the
+  liquidator's GATED trustline starts unauthorized so the issuer can enable it
+  through the app. `deployments/local.json` lists role addresses under `roles`,
+  never secrets. It is gitignored: the role keys, and therefore the GATED
+  issuer and asset ids, are generated per machine, so each checkout runs
+  `deploy.sh` to write its own.
+- `scripts/local/start.sh` starts only the container; `scripts/local/stop.sh`
+  stops and removes it.
+
+**NOTE deployability workaround:** on this branch `contracts/note` still calls
+`minter.require_auth()` in its constructor while NOTE's minter is the cover and
+the cover needs NOTE's address, so a real deployment cannot satisfy that check.
+`deploy.sh` detects that line and builds a temporary copy of NOTE with only
+that constructor check removed (the exact round-5a change) instead of editing
+`contracts/`; after the round-5a merge it builds the repo NOTE package directly.
+Re-running `web/scripts/bindings.sh` after the merge regenerates the bindings.
 
 ## Regenerating bindings
 
@@ -142,7 +243,7 @@ Each role has its own signer slot. A slot can be:
 1. a **browser-local throwaway keypair** generated in this browser (stored in
    `localStorage`);
 2. **Freighter** (SEP-43 signing: `signTransaction` and `signAuthEntry`);
-3. an **imported testnet secret** (`S…`, stored in `localStorage`).
+3. an **imported secret key** (`S…`, stored in `localStorage`).
 
 Secrets stay in this browser and are only used to sign transactions; never
 paste a mainnet key. Each role has a **Fund XLM** button for Friendbot. The app
@@ -166,12 +267,13 @@ time; anyone else can call it once a liquidation auction is live or the loan
 has reached maturity. The topup field shows the shortfall between escrow cash
 and Blend debt.
 
-Every confirmed action produces a receipt with the transaction hash linked to
-`https://stellar.expert/explorer/testnet/tx/<hash>`, its ledger, and a plain
-one-line explanation of what happened. Rejections produce a receipt with the
-chain's error name and raw simulation response, and say that no transaction was
-sent. The last 20 receipts are kept in `localStorage` and shown in the Action
-ledger.
+Every confirmed action produces a receipt with the transaction hash, its
+ledger, and a plain one-line explanation of what happened. On testnet the hash
+links to `https://stellar.expert/explorer/testnet/tx/<hash>`; on the local
+network there is no explorer, so the full hash is shown with a **local network**
+label. Rejections produce a receipt with the chain's error name and raw
+simulation response, and say that no transaction was sent. The last 20 receipts
+are kept in `localStorage` and shown in the Action ledger.
 
 ## Error-name mapping
 
@@ -191,17 +293,22 @@ The panel sends real calls and shows whatever the chain returns.
 
 | Attack | Call | Test proof | Expected rejection |
 |---|---|---|---|
-| Take the GATED — register | `cover.register_redeemer(stranger)` | `unauthorized_outsider_cannot_register_or_withdraw_note` | `CoverError.NotAuthorized (#7)` when the issuer has not authorized the stranger on GATED |
+| Take the GATED — register | `cover.register_redeemer(stranger)` | `unauthorized_outsider_cannot_register_or_withdraw_note` | `CoverError.NotAuthorized (#7)` when the stranger has a GATED trustline the issuer has not authorized (an account with no GATED trustline gets `SAC #13 (trustline missing)` before that check) |
 | Take the GATED — withdraw seized NOTE | `pool.submit(withdraw_collateral NOTE, seized × 2)` for a stranger holding a seized position | `outsider_fill_cannot_take_note_or_gated` | `NoteError.NotAllowed (#1)` |
 | Redeem against an open loan | `cover.redeem(stranger, amount)` | `redeem_cannot_drain_unsettled_backing` | `CoverError.ExceedsOutstanding (#6)` when the shared pool is empty (or `NoteError.InsufficientBalance (#2)` if the pool has NOTE and the stranger has none) |
-| Borrow NOTE | `pool.submit(supply USDC, borrow NOTE)` | `note_cannot_be_borrowed`, `note_unborrowable_with_zero_l_factor_alone`, `dust_note_borrow_fails` | host `Error(Context, InvalidAction)` because NOTE's `l_factor` is 0 |
+| Borrow NOTE | `pool.submit(supply USDC, borrow NOTE)` | `note_cannot_be_borrowed`, `note_unborrowable_with_zero_l_factor_alone`, `dust_note_borrow_fails` | `PoolError.InvalidUtilRate (#1207)` on the shipped `util 0 / max_util 1` reserve, or host `Error(Context, InvalidAction)` at the zero-`l_factor` guard for dust borrows |
 
 If an attack is accepted (for example the issuer deliberately authorized the
 stranger, or the shared pool really holds orphans), the receipt says so as a
 confirmed transaction with its hash instead of hiding it. The borrow-NOTE
 attack needs the stranger's account to have a USDC trustline and enough USDC
 for the collateral leg; an earlier token failure is shown with its own real
-error name.
+error name. For `register_redeemer`, the local deployment gives the stranger a
+GATED trustline that the issuer leaves unauthorized, so the cover's
+`authorized` check returns false and yields `CoverError.NotAuthorized (#7)`;
+an address with no GATED trustline at all fails earlier at the SAC with
+`SAC #13 (trustline missing)` because the SAC's `authorized` call errors before
+the cover can return its own code.
 
 ## Title mode
 
@@ -233,31 +340,44 @@ title-mode requirements that no code enforces yet.
 - `src/lib/roles.test.ts` — role action matrix and every gate (buyer cancel /
   claim, borrower open / repay, settle timing, issuer admin, liquidator
   auctions, stranger).
+- `src/lib/maps.test.ts` — Soroban map decoding normalised across the SDK's
+  plain-object, pair-array and Map shapes.
+- `playwright.config.ts`, `e2e/local.spec.ts`, `e2e/helpers.ts` — browser
+  end-to-end coverage against the local network (reads, covered-loan happy
+  path, cancel, GATED mint, stranger attacks, liquidation/settle/redeem,
+  title-mode deliver), verifying every confirmed tx hash on-chain.
+  `vitest.config.ts` keeps Vitest on `src/**/*.test.ts` so `npm test` does not
+  collect the Playwright spec.
 
 Other important files: `vite.config.ts` (dev/preview middleware and build copy
-for the deployment file), `scripts/bindings.sh`, `src/lib/{chain,actions,wallet,useWallet,storage,title,types,perform}.ts`,
+for both deployment files), `scripts/bindings.sh`, `src/lib/{chain,actions,wallet,useWallet,storage,title,types,perform,network}.ts(x)`,
 `src/components/` (Header, RoleStrip, MarketStrip, LoanBoard, SignerDesk,
 RoleConsole + role panels, StrangerPanel receipts, TitleMode, DeploymentCard,
 receipts) and `src/styles.css`.
 
-## Not verified yet in this lane
+## Verified live on the local network
 
-No live testnet reads or writes were run here, because
-`deployments/testnet.json` does not exist until the ops lane deploys after the
-core merge and the NOTE reserve update applies. That leaves these unverified
-against live testnet state:
+`scripts/local/deploy.sh` deployed the full stack on the local protocol-30
+network and `npm run e2e` drove the real app through the browser flows,
+checking every confirmed receipt transaction with the local RPC. The flows
+covered are every RPC read the app makes (market, reserves, loans, auctions,
+signer balances, title mode), `open_loan`, GATED `authorize` for escrow and
+redeemer, `cancel`, `open`, `repay`, `settle`, `claim`, auction `fill`,
+liquidator Blend debt repay and seized NOTE withdraw, `register_redeemer`,
+`redeem`, GATED `mint`, all four stranger attacks rejected with their real
+chain errors, and the title-mode `TitleDesk.deliver` happy path. After a normal
+`repay` the contract returns the borrower's GATED and the buyer's reserve, so
+`claim` there is rejected with `EscrowError.NothingToClaim (#4)`; the buyer's
+`claim` succeeds after a liquidation `settle` leaves collateral in the escrow.
+See the lane report for the exact transaction hashes and rejection strings.
 
-- every RPC read (market, reserves, loans, auctions, signer balances, title
-  deliveries);
-- every action: `open_loan`, `open`, `authorize`, `cancel`, `repay`, `settle`,
-  `claim`, `fill`, liquidator debt repay / withdraw, `register_redeemer`,
-  `redeem`, GATED mint, and `TitleDesk.deliver`;
-- Freighter popups/signing and Friendbot funding against the browser
-  extension/testnet endpoints;
-- the error strings live RPC returns for actual rejections (the mapping is
-  tested against the same forms the local tests prove).
+Still unverified here:
 
-The app's not-deployed state, layout, role switching, form gating, local key
-generation and title/receipt rendering were exercised in Chromium once the
-repo's dev server was up; full UI states were checked against a temporary
-local preview stub outside the repo (not committed, no mock code in the app).
+- live testnet reads and writes, because `deployments/testnet.json` does not
+  exist until the ops lane deploys after the core merge and the NOTE reserve
+  update applies;
+- Freighter popups/signing in the browser extension (the local throwaway and
+  imported signer paths are exercised; Freighter itself needs the extension);
+- the testnet friendbot endpoint from the browser (the local friendbot path
+  was exercised by `deploy.sh`; the app's Fund XLM button uses the deployment
+  file's friendbot URL).
