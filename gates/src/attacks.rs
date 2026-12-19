@@ -2099,12 +2099,12 @@ fn governor_rejects_borrowable_note_reserve() {
     // A zero-l_factor NOTE update passes through, as does another asset.
     let mut ok_note = note.clone();
     ok_note.l_factor = 0;
-    ok_note.c_factor = 0_8000000;
+    ok_note.c_factor = 0_9500000;
     cf.governor
         .queue_set_reserve(&f.note.id, &governor_config(&ok_note));
     cf.governor.cancel_set_reserve(&f.note.id);
     let mut other = f.pool.get_reserve(&f.usdc.id).config.clone();
-    other.l_factor = 0_8000000;
+    other.l_factor = 1_0000000;
     cf.governor
         .queue_set_reserve(&f.usdc.id, &governor_config(&other));
     cf.governor.cancel_set_reserve(&f.usdc.id);
@@ -2267,8 +2267,7 @@ fn note_reserve_change_cannot_block_live_loans() {
 
     // Other admin pass-throughs work and do not make NOTE borrowable or
     // block loan exit.
-    let huge = 1_000_000_000 * SCALAR_7;
-    cf.governor.update_pool(&0_1000000, &2, &huge);
+    cf.governor.update_pool(&0_1000000, &8, &0);
     cf.governor.set_emissions_config(&vec![
         e,
         pool_governor::ReserveEmissionMetadata {
