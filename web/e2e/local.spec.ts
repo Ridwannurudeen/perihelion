@@ -40,20 +40,6 @@ test("local reads, covered-loan happy path, cancel and GATED mint", async ({
   await openLocalApp(page);
 
   await test.step("reads the local deployment honestly", async () => {
-    await page
-      .locator(".network-switch-btn")
-      .filter({ hasText: "Testnet" })
-      .click();
-    await expect(page.locator(".state-card-missing")).toBeVisible({
-      timeout: 30_000,
-    });
-    await expect(page.locator(".state-card-missing")).toContainText(
-      "deployments/testnet.json",
-    );
-    await page
-      .locator(".network-switch-btn")
-      .filter({ hasText: "Local" })
-      .click();
     await expect(page.locator(".deployment-card")).toBeVisible({
       timeout: 60_000,
     });

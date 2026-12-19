@@ -148,7 +148,11 @@ export function PendingRedeemCard({
         />
       </Field>
 
-      {state.status === "loading" ? (
+      {state.status === "idle" ? (
+        <p className="gate-reason">
+          Enter a valid holder address (G…) to read their pending request.
+        </p>
+      ) : state.status === "loading" ? (
         <Spinner label="Reading the holder's request…" />
       ) : state.status === "error" ? (
         <Notice tone="error" title="Could not read the request">

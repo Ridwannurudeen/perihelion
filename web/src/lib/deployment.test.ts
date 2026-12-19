@@ -75,6 +75,37 @@ describe("deployment loader", () => {
     expect(deployment.titleEscrows).toEqual([{ escrow: IDS.titleEscrow }]);
   });
 
+  it("keeps the optional testnet noteReserve timing metadata", () => {
+    const deployment = ready(
+      parseDeploymentJson({
+        network: "testnet",
+        contracts: IDS,
+        admin: "GCD27DD7TVOCMRUOKJMEXXL26YI2CTW2TVV2MMYGUSF2TFOB6G2FDMIA",
+        horizonUrl: "https://horizon-testnet.stellar.org",
+        noteReserve: {
+          index: 2,
+          address: IDS.note,
+          queuedLedger: 6332884,
+          queuedAt: "2026-12-19T13:47:55Z",
+          queueTx: "e553a00ec7752c82f66fcdf46af26b90916b407faadc9fa5eeed3ae30b062bec",
+          unlockAt: "2026-12-26T13:47:55Z",
+        },
+      }),
+    );
+    expect(deployment.admin).toBe(
+      "GCD27DD7TVOCMRUOKJMEXXL26YI2CTW2TVV2MMYGUSF2TFOB6G2FDMIA",
+    );
+    expect(deployment.horizonUrl).toBe("https://horizon-testnet.stellar.org");
+    expect(deployment.noteReserve).toEqual({
+      index: 2,
+      address: IDS.note,
+      queuedLedger: 6332884,
+      queuedAt: "2026-12-19T13:47:55Z",
+      queueTx: "e553a00ec7752c82f66fcdf46af26b90916b407faadc9fa5eeed3ae30b062bec",
+      unlockAt: "2026-12-26T13:47:55Z",
+    });
+  });
+
   it("accepts flat uppercase ops-style fields and the cash alias", () => {
     const deployment = ready(
       parseDeploymentJson({

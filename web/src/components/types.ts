@@ -31,6 +31,7 @@ export interface ConsoleContext {
   wallet: WalletApi;
   actionCtx: ActionContext | null;
   signerSnapshot: SignerSnapshot | null;
+  signerError: string | null;
   performAction: PerformAction;
   pendingKey: string | null;
   ledgerTime: number;

@@ -240,9 +240,19 @@ export function shortAddress(
   return `${value.slice(0, leading)}…${value.slice(value.length - trailing)}`;
 }
 
-/** Format a 32-bit percentage-like value from Blend (7 decimals) bluntly. */
-export function formatPercentFromScaled(value: number, digits = 1): string {
-  return `${((value / 10_000_000) * 100).toFixed(digits)}%`;
+/**
+ * Format a 32-bit percentage-like Blend value (SCALAR_7) as a percentage,
+ * trimming trailing zeros so the tiny NOTE cap `max_util = 1` reads as
+ * `0.00001%` rather than rounding to `0.0%`.
+ */
+export function formatPercentFromScaled(value: number, digits = 5): string {
+  const places = Math.min(Math.max(Math.trunc(digits), 0), 7);
+  const percent = (value / 10_000_000) * 100;
+  const fixed = percent.toFixed(places);
+  const trimmed = fixed.includes(".")
+    ? fixed.replace(/0+$/, "").replace(/\.$/, "")
+    : fixed;
+  return `${trimmed === "" ? "0" : trimmed}%`;
 }
 
 export function formatInteger(value: number | bigint): string {

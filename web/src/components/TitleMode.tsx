@@ -76,6 +76,7 @@ export function TitleMode({
   deployment,
   wallet,
   signerSnapshot,
+  signerError,
   titleRefs,
   deliveries,
   onTrackTitleEscrow,
@@ -88,6 +89,7 @@ export function TitleMode({
   deployment: Deployment;
   wallet: WalletApi;
   signerSnapshot: SignerSnapshot | null;
+  signerError?: string | null;
   titleRefs: LoanRef[];
   deliveries: Record<string, StoredTitleDelivery>;
   onTrackTitleEscrow: (escrow: string) => string | null;
@@ -356,6 +358,7 @@ export function TitleMode({
             role={activeRole}
             wallet={wallet}
             signerSnapshot={signerSnapshot}
+            signerError={signerError}
           />
         </aside>
       </div>

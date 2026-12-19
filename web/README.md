@@ -7,6 +7,12 @@ each covered loan from the chain, lets you switch between five roles (borrower,
 buyer, issuer, outsider/liquidator, stranger), tries the attacks the test suite
 proves fail, and has a second tab for `TitleDesk.deliver` verdicts.
 
+On testnet today the NOTE reserve is still queued until the 26 Dec 2026
+reserve unlock and the governor and cover are not deployed yet, so testnet mode
+shows a **read-only preview** instead of the market: pool status and reserves,
+NOTE metadata, the queued reserve state and unlock countdown, and oracle
+prices. It reads only and sends no testnet transactions.
+
 No mock balances or placeholder contract ids ship in the app. Until a
 deployment file exists the app shows a clear **not deployed yet** state.
 
@@ -53,7 +59,10 @@ npm run e2e
 ```
 
 The Playwright suite in `web/e2e/local.spec.ts` drives the real app against the
-local RPC. In addition to the UI flows it uses the seeded local identities with
+local RPC. `web/e2e/testnet.spec.ts` opens `deployments/testnet.json` in
+read-only mode against the live testnet RPC and asserts the preview makes no
+`sendTransaction` or Horizon writes; it skips itself when testnet is
+unreachable. In addition to the UI flows the local suite uses the seeded local identities with
 `stellar` CLI for setup that the app has no button for (oracle price changes,
 starting a Blend auction for liquidation, and opening a fresh title escrow).
 The liquidation test starts all three auctions up front and waits for Blend's
@@ -212,6 +221,8 @@ The script runs `stellar contract build --package <name>` for `cover`,
 - `src/contracts/note.ts`
 - `src/contracts/title-desk.ts`
 - `src/contracts/pool.ts` (generated from the pinned `blend-wasm/pool.wasm`)
+- `src/contracts/oracle.ts` (generated from the pinned
+  `blend-wasm/oracle_mock.wasm` for read-only oracle price views)
 
 There is no hand-written contract ABI. GATED and USDC are Stellar Asset
 Contracts; the app calls them with `@stellar/stellar-sdk`'s
@@ -257,6 +268,15 @@ regeneration works if the interface changes.
   it (outsider and stranger panels) and the GATED always pays the holder.
   Pressing it early sends the real call and shows
   `CoverError.RedeemTooEarly (#12)`.
+
+**Auction decay window** (`src/lib/auction.ts` mirrors
+`covered-escrow::clear_auction`)
+
+- the repay and settle cards show a live auction's start block and the
+  `AuctionDecaying` window when the pool is on ice or frozen (status > 1):
+  the bid stays whole through start block + 200, decays from +201, and fails
+  repay/settle with `EscrowError.AuctionDecaying` until the auction goes stale
+  at +500 ledgers, when `del_auction` deletes it and the loan exits.
 
 **Settle outcome** (`src/lib/settle.ts` mirrors `covered-escrow::settle`)
 
@@ -398,19 +418,25 @@ title-mode requirements that no code enforces yet.
   request decoding, the countdown and duration formatting.
 - `src/lib/settle.test.ts` — the settle path, buyer's share and top-up for the
   reserve and cover-fill branches.
+- `src/lib/auction.test.ts` — the live-auction phases around the decaying
+  window and stale `del_auction` threshold.
+- `src/lib/testnet.test.ts` — queued reserve decoding, oracle price
+  formatting, unlock countdown and asset labels.
 - `src/lib/deployment.test.ts` — missing/invalid states, canonical and
-  ops-style shapes, aliases, validation and dedupe.
+  ops-style shapes, aliases, testnet `noteReserve` metadata, validation and
+  dedupe.
 - `src/lib/roles.test.ts` — role action matrix and every gate (buyer cancel /
   claim, borrower open / repay, settle timing, issuer admin, liquidator
   auctions, stranger).
 - `src/lib/maps.test.ts` — Soroban map decoding normalised across the SDK's
   plain-object, pair-array and Map shapes.
-- `playwright.config.ts`, `e2e/local.spec.ts`, `e2e/helpers.ts` — browser
-  end-to-end coverage against the local network (reads, covered-loan happy
-  path with held cash, cancel, GATED mint, stranger attacks,
-  liquidation/settle, redemption request and pending view, sync orphans,
-  cover-fill settle, title-mode deliver), verifying every confirmed tx hash
-  on-chain.
+- `playwright.config.ts`, `e2e/local.spec.ts`, `e2e/testnet.spec.ts`,
+  `e2e/helpers.ts` — browser end-to-end coverage against the local network
+  (reads, covered-loan happy path with held cash, cancel, GATED mint,
+  stranger attacks, liquidation/settle, redemption request and pending view,
+  sync orphans, cover-fill settle, title-mode deliver), verifying every
+  confirmed tx hash on-chain, plus the read-only testnet preview test that
+  skips when testnet is offline.
   `vitest.config.ts` keeps Vitest on `src/**/*.test.ts` so `npm test` does not
   collect the Playwright spec.
 
@@ -455,9 +481,10 @@ Still unverified here:
   leaves the auction live, which takes the cover-fill path, and a full fill
   leaves no debt); unit tests cover that math, including the buyer's-share cap;
 
-- live testnet reads and writes, because `deployments/testnet.json` does not
-  exist until the ops lane deploys after the core merge and the NOTE reserve
-  update applies;
+- testnet writes, because the pool governor and cover deploy after the
+  26 Dec 2026 NOTE reserve unlock; live testnet reads are covered by
+  `e2e/testnet.spec.ts` (pool status/reserves, NOTE metadata, queued NOTE
+  reserve and unlock countdown, oracle prices) and send no transactions;
 - Freighter popups/signing in the browser extension (the local throwaway and
   imported signer paths are exercised; Freighter itself needs the extension);
 - the testnet friendbot endpoint from the browser (the local friendbot path

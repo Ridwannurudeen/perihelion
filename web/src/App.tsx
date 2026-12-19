@@ -7,11 +7,13 @@ import {
   NotDeployed,
 } from "./components/DeploymentStates";
 import { Header, type AppTab } from "./components/Header";
+import { LandingIntro } from "./components/LandingIntro";
 import { LoanBoard } from "./components/LoanBoard";
 import { MarketStrip } from "./components/MarketStrip";
 import { ReceiptFeed } from "./components/Receipts";
 import { RoleConsole } from "./components/RoleConsole";
 import { RoleStrip } from "./components/RoleStrip";
+import { TestnetPreview } from "./components/TestnetPreview";
 import { TitleMode } from "./components/TitleMode";
 import type { ConsoleContext } from "./components/types";
 import { Notice, Spinner } from "./components/ui";
@@ -31,6 +33,7 @@ import {
 import { describeError } from "./lib/errors";
 import { formatInteger } from "./lib/format";
 import { NetworkProvider, useNetwork } from "./lib/network";
+import { loadTestnetOverview, type TestnetOverview } from "./lib/testnet";
 import type { ActionSpec, PerformAction } from "./lib/perform";
 import {
   STORAGE_KEYS,
@@ -194,6 +197,7 @@ function TidelockApp({
     data: null,
     error: null,
   });
+  const [prelaunch, setPrelaunch] = useState<TestnetOverview | null>(null);
   const refreshSeq = useRef(0);
   const pendingRef = useRef<string | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
@@ -206,12 +210,22 @@ function TidelockApp({
       error: null,
     }));
     try {
+      if (deployment.network === "testnet") {
+        const overview = await loadTestnetOverview(deployment);
+        if (seq !== refreshSeq.current) return;
+        if (!overview.deployed.cover || !overview.deployed.governor) {
+          setPrelaunch(overview);
+          setDashboard({ loading: false, data: null, error: null });
+          return;
+        }
+      }
       const data = await loadDashboard(
         deployment,
         loanIds,
         activeSignerAddress,
       );
       if (seq !== refreshSeq.current) return;
+      setPrelaunch(null);
       setDashboard({ loading: false, data, error: null });
     } catch (error) {
       if (seq !== refreshSeq.current) return;
@@ -403,6 +417,7 @@ function TidelockApp({
           wallet,
           actionCtx,
           signerSnapshot,
+          signerError: data.signerError,
           performAction,
           pendingKey,
           ledgerTime,
@@ -412,10 +427,16 @@ function TidelockApp({
 
   const updatedLabel = data
     ? `Ledger ${formatInteger(data.market.ledger)}`
-    : null;
+    : prelaunch
+      ? `Ledger ${formatInteger(prelaunch.ledger)}`
+      : null;
+  const showPrelaunch = tab === "loans" && prelaunch !== null;
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main-workspace">
+        Skip to market
+      </a>
       <Header
         tab={tab}
         onTab={setTab}
@@ -425,12 +446,25 @@ function TidelockApp({
         network={deployment.network}
         onNetworkChange={onNetworkChange}
       />
-      <RoleStrip activeRole={wallet.activeRole} onChange={wallet.setActiveRole} />
+      {showPrelaunch ? null : (
+        <RoleStrip activeRole={wallet.activeRole} onChange={wallet.setActiveRole} />
+      )}
 
-      <main className="workspace">
+      <main className="workspace" id="main-workspace" tabIndex={-1}>
         {tab === "loans" ? (
-          data && market && consoleCtx ? (
+          prelaunch ? (
             <>
+              {dashboard.error ? (
+                <Notice tone="warn" title="Refresh failed" className="refresh-warning">
+                  Showing the last successful read. The latest refresh failed:{" "}
+                  {dashboard.error}
+                </Notice>
+              ) : null}
+              <TestnetPreview overview={prelaunch} deployment={deployment} />
+            </>
+          ) : data && market && consoleCtx ? (
+            <>
+              <LandingIntro />
               <MarketStrip market={market} />
               {dashboard.error ? (
                 <Notice tone="warn" title="Refresh failed" className="refresh-warning">
@@ -496,6 +530,7 @@ function TidelockApp({
             deployment={deployment}
             wallet={wallet}
             signerSnapshot={signerSnapshot}
+            signerError={data?.signerError ?? null}
             titleRefs={titleRefs}
             deliveries={titleDeliveries}
             onTrackTitleEscrow={trackTitleEscrow}

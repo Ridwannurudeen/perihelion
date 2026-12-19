@@ -4,6 +4,7 @@ import {
   formatDuration,
   formatFaceValuePercent,
   formatInteger,
+  formatPercentFromScaled,
   formatRate,
   formatRelativeTime,
   formatTimestamp,
@@ -97,6 +98,13 @@ describe("shared redemption pool math", () => {
       "95.00%",
     );
     expect(formatFaceValuePercent(0n, 0n)).toBeNull();
+  });
+
+  it("formats Blend scaled percentages without rounding tiny caps away", () => {
+    expect(formatPercentFromScaled(9_500_000)).toBe("95%");
+    expect(formatPercentFromScaled(8_000_000)).toBe("80%");
+    expect(formatPercentFromScaled(0)).toBe("0%");
+    expect(formatPercentFromScaled(1)).toBe("0.00001%");
   });
 });
 

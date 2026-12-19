@@ -1,0 +1,47 @@
+import { ROLES, ROLE_META } from "../lib/roles";
+
+/**
+ * Short first-run explanation shown on the covered-loans landing view: what
+ * Tidelock does and what each role console is for.
+ */
+export function LandingIntro() {
+  return (
+    <section className="landing-intro panel" aria-label="How Tidelock works">
+      <div className="landing-intro-head">
+        <div>
+          <div className="eyebrow">Start here</div>
+          <h2>What Tidelock does</h2>
+        </div>
+        <p className="landing-lede">
+          A buyer reserves USDC for one loan and the borrower posts GATED
+          collateral. The cover mints NOTE 1:1 against that GATED, Blend accepts
+          the NOTE as collateral and lends the borrower USDC. Repay in USDC to
+          close the loan, or let liquidation auction the NOTE: any leftover NOTE
+          enters a shared pool where registered holders redeem it for its GATED
+          backing pro rata. Every figure below is read from the chain.
+        </p>
+      </div>
+      <div className="landing-roles">
+        {ROLES.map((role) => {
+          const meta = ROLE_META[role];
+          return (
+            <div className="landing-role" key={role}>
+              <div className="landing-role-title">
+                <span className="role-step">{meta.step}</span>
+                <strong>{meta.label}</strong>
+                <span className="landing-role-verb">{meta.verb}</span>
+              </div>
+              <p>{meta.blurb}</p>
+            </div>
+          );
+        })}
+      </div>
+      <p className="landing-foot">
+        Pick a role above to switch its signer slot; the role console on the
+        right changes with it. A role only gets the buttons the contracts allow
+        for that signer, and every call leaves a receipt with its tx hash or the
+        chain's real rejection.
+      </p>
+    </section>
+  );
+}

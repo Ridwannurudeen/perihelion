@@ -35,6 +35,7 @@ export function RoleConsole({
         role={role}
         wallet={ctx.wallet}
         signerSnapshot={ctx.signerSnapshot}
+        signerError={ctx.signerError}
       />
 
       {role === "borrower" ? <BorrowerPanel ctx={ctx} /> : null}

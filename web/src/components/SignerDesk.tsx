@@ -34,10 +34,12 @@ export function SignerDesk({
   role,
   wallet,
   signerSnapshot,
+  signerError = null,
 }: {
   role: Role;
   wallet: WalletApi;
   signerSnapshot: SignerSnapshot | null;
+  signerError?: string | null;
 }) {
   const network = useNetwork();
   const slot = wallet.slots[role];
@@ -225,6 +227,11 @@ export function SignerDesk({
           {network.label} only. The secret stays in this browser's localStorage
           and is only used to sign transactions here. Never paste a mainnet key.
         </p>
+      ) : null}
+      {signerError ? (
+        <Notice tone="error" title="Could not read the signer's balances">
+          {signerError}
+        </Notice>
       ) : null}
       {message ? (
         <Notice tone={message.tone}>{message.text}</Notice>

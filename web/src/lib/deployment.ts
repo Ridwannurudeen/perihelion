@@ -42,6 +42,15 @@ export interface LoanRef {
   label?: string;
 }
 
+export interface NoteReserveMeta {
+  index?: number;
+  address?: string;
+  queuedLedger?: number;
+  queuedAt?: string;
+  queueTx?: string;
+  unlockAt?: string;
+}
+
 export interface Deployment {
   network: NetworkName;
   rpcUrl: string;
@@ -53,6 +62,9 @@ export interface Deployment {
   titleEscrows: LoanRef[];
   issuer?: string;
   titleAdmin?: string;
+  admin?: string;
+  horizonUrl?: string;
+  noteReserve?: NoteReserveMeta;
 }
 
 export type DeploymentState =
@@ -305,6 +317,33 @@ function optionalAccount(
   return StrKey.isValidEd25519PublicKey(raw) ? raw : undefined;
 }
 
+function parseNoteReserveMeta(root: JsonRecord): NoteReserveMeta | undefined {
+  const raw = getKey(root, ["noteReserve", "note_reserve"]);
+  if (!isRecord(raw)) return undefined;
+  const meta: NoteReserveMeta = {};
+  const index = getKey(raw, ["index", "reserveIndex"]);
+  if (typeof index === "number" && Number.isInteger(index)) meta.index = index;
+  const address = getKey(raw, ["address", "asset", "contract"]);
+  if (typeof address === "string" && StrKey.isValidContract(address.trim())) {
+    meta.address = address.trim();
+  }
+  const queuedLedger = getKey(raw, ["queuedLedger", "queued_ledger"]);
+  if (typeof queuedLedger === "number" && Number.isInteger(queuedLedger)) {
+    meta.queuedLedger = queuedLedger;
+  }
+  for (const [field, aliases] of [
+    ["queuedAt", ["queuedAt", "queued_at"]],
+    ["queueTx", ["queueTx", "queue_tx", "tx"]],
+    ["unlockAt", ["unlockAt", "unlock_at"]],
+  ] as const) {
+    const value = getKey(raw, aliases);
+    if (typeof value === "string" && value.trim() !== "") {
+      meta[field] = value.trim();
+    }
+  }
+  return Object.keys(meta).length > 0 ? meta : undefined;
+}
+
 function parseDeploymentObject(root: JsonRecord): DeploymentState {
   const errors: string[] = [];
 
@@ -410,6 +449,14 @@ function parseDeploymentObject(root: JsonRecord): DeploymentState {
 
   const issuer = optionalAccount(root, ["issuer", "gatedIssuer", "issuerAddress"]);
   const titleAdmin = optionalAccount(root, ["titleAdmin", "deskAdmin"]);
+  const admin = optionalAccount(root, ["admin", "poolAdmin", "adminAddress"]);
+  const rawHorizon = findString(root, ["horizonUrl", "horizon"]);
+  let horizonUrl: string | undefined;
+  if (rawHorizon) {
+    if (/^https?:\/\//i.test(rawHorizon)) horizonUrl = rawHorizon;
+    else errors.push("horizonUrl must be an http(s) URL");
+  }
+  const noteReserve = parseNoteReserveMeta(root);
 
   if (errors.length > 0) {
     return { status: "invalid", error: errors.join("; ") };
@@ -428,6 +475,9 @@ function parseDeploymentObject(root: JsonRecord): DeploymentState {
       titleEscrows,
       ...(issuer ? { issuer } : {}),
       ...(titleAdmin ? { titleAdmin } : {}),
+      ...(admin ? { admin } : {}),
+      ...(horizonUrl ? { horizonUrl } : {}),
+      ...(noteReserve ? { noteReserve } : {}),
     },
   };
 }
