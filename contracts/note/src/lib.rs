@@ -371,3 +371,6 @@ mod test {
         assert_eq!(note.balance(&holder), 0);
     }
 }
+
+#[cfg(test)]
+mod props;
