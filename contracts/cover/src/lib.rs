@@ -12,7 +12,8 @@
 //! shared pool, so a clawback loss on one loan is shared pro rata by every
 //! orphaned-NOTE holder instead of draining one escrow's backing. The issuer
 //! must authorize the cover on GATED once, in addition to the one issuer
-//! action per loan's escrow.
+//! action per loan's escrow. The pool admin must be the governor configured on
+//! the cover, and NOTE's `l_factor` must be zero, before a loan can open.
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
@@ -36,6 +37,7 @@ pub enum CoverError {
     ExceedsOutstanding = 6,
     NotAuthorized = 7,
     NoteBorrowable = 8,
+    NotGovernor = 9,
 }
 
 mod blend {
@@ -56,6 +58,7 @@ pub struct Config {
     pub gated: Address,
     pub note: Address,
     pub cash: Address,
+    pub governor: Address,
     pub escrow_wasm_hash: BytesN<32>,
 }
 
@@ -135,6 +138,7 @@ impl Cover {
         gated: Address,
         note: Address,
         cash: Address,
+        governor: Address,
         escrow_wasm_hash: BytesN<32>,
     ) {
         e.storage().instance().set(
@@ -144,6 +148,7 @@ impl Cover {
                 gated,
                 note,
                 cash,
+                governor,
                 escrow_wasm_hash,
             },
         );
@@ -180,6 +185,9 @@ impl Cover {
             panic_with_error!(&e, CoverError::NotAuthorized);
         }
         let pool = blend::Client::new(&e, &config.pool);
+        if pool.get_admin() != config.governor {
+            panic_with_error!(&e, CoverError::NotGovernor);
+        }
         if pool.get_reserve(&config.note).config.l_factor != 0 {
             panic_with_error!(&e, CoverError::NoteBorrowable);
         }

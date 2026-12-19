@@ -13,3 +13,4 @@ cover = { path = "../contracts/cover", features = ["testutils"] }
 covered-escrow = { path = "../contracts/covered-escrow", features = ["testutils"] }
 loan-escrow = { path = "../contracts/loan-escrow", features = ["testutils"] }
 note = { path = "../contracts/note", features = ["testutils"] }
+pool-governor = { path = "../contracts/pool-governor", features = ["testutils"] }

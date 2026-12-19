@@ -3,6 +3,7 @@
 use cover::CoverError;
 use covered_escrow::{CoveredEscrow, CoveredEscrowClient, EscrowError, Status};
 use note::NoteError;
+use pool_governor::GovernorError;
 use soroban_sdk::{
     testutils::{Address as _, Events, MockAuth, MockAuthInvoke},
     vec,
@@ -116,6 +117,24 @@ fn sign_redeem(env: &Env, cover_id: &Address, holder: &Address, amount: i128) {
             sub_invokes: &[],
         },
     }]);
+}
+
+fn governor_config(c: &crate::blend::pool::ReserveConfig) -> pool_governor::ReserveConfig {
+    pool_governor::ReserveConfig {
+        decimals: c.decimals,
+        c_factor: c.c_factor,
+        l_factor: c.l_factor,
+        util: c.util,
+        max_util: c.max_util,
+        r_base: c.r_base,
+        r_one: c.r_one,
+        r_two: c.r_two,
+        r_three: c.r_three,
+        reactivity: c.reactivity,
+        index: c.index,
+        supply_cap: c.supply_cap,
+        enabled: c.enabled,
+    }
 }
 
 #[test]
@@ -1858,6 +1877,260 @@ fn foreign_note_cannot_lock_settlement() {
     f.env.mock_all_auths();
     assert_eq!(f.gated.token.balance(&settle_buyer), COLLATERAL);
     assert_eq!(cf.usdc_debt(&settle_id), 0);
+}
+
+#[test]
+fn governor_rejects_borrowable_note_reserve() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    assert_eq!(f.pool.get_admin(), cf.governor_id);
+    let mut note = f.pool.get_reserve(&f.note.id).config.clone();
+    assert_eq!(note.l_factor, 0);
+
+    note.l_factor = 0_9000000;
+    let rejected = cf
+        .governor
+        .try_queue_set_reserve(&f.note.id, &governor_config(&note));
+    assert_eq!(
+        rejected.err().unwrap().unwrap(),
+        Error::from_contract_error(GovernorError::NoteBorrowable as u32)
+    );
+    assert_eq!(f.pool.get_reserve(&f.note.id).config.l_factor, 0);
+    assert!(f.pool.try_set_reserve(&f.note.id).is_err());
+
+    // A zero-l_factor NOTE update passes through, as does another asset.
+    let mut ok_note = note.clone();
+    ok_note.l_factor = 0;
+    ok_note.c_factor = 0_8000000;
+    cf.governor
+        .queue_set_reserve(&f.note.id, &governor_config(&ok_note));
+    cf.governor.cancel_set_reserve(&f.note.id);
+    let mut other = f.pool.get_reserve(&f.usdc.id).config.clone();
+    other.l_factor = 0_8000000;
+    cf.governor
+        .queue_set_reserve(&f.usdc.id, &governor_config(&other));
+    cf.governor.cancel_set_reserve(&f.usdc.id);
+    assert_eq!(f.pool.get_reserve(&f.note.id).config.l_factor, 0);
+    assert!(f.pool.try_set_reserve(&f.note.id).is_err());
+}
+
+#[test]
+fn governor_cannot_transfer_admin() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let e = &f.env;
+    assert_eq!(f.pool.get_admin(), cf.governor_id);
+
+    // The governor exposes no propose_admin entry point.
+    let new_admin = Address::generate(e);
+    let call = e.try_invoke_contract::<(), Error>(
+        &cf.governor_id,
+        &Symbol::new(e, "propose_admin"),
+        vec![e, new_admin.into_val(e)],
+    );
+    assert!(call.is_err(), "governor must not expose propose_admin");
+
+    // Accepting again leaves the same governor as admin.
+    assert!(cf.governor.try_accept_admin(&f.pool.address).is_ok());
+    assert_eq!(f.pool.get_admin(), cf.governor_id);
+
+    // Only the governor (the admin) can propose a new admin on the pool.
+    e.mock_auths(&[]);
+    let direct = f.pool.try_propose_admin(&new_admin);
+    e.mock_all_auths();
+    assert!(direct.is_err());
+    assert_eq!(f.pool.get_admin(), cf.governor_id);
+}
+
+#[test]
+fn open_loan_requires_governor_admin() {
+    let cf = CoverFixture::without_governor_handover();
+    let f = &cf.f;
+    assert_ne!(f.pool.get_admin(), cf.governor_id);
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+
+    let rejected = cf
+        .cover
+        .try_open_loan(&borrower, &buyer, &RESERVE, &maturity(&f.env));
+    assert_eq!(
+        rejected.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::NotGovernor as u32)
+    );
+    assert_eq!(f.usdc.token.balance(&buyer), RESERVE);
+    assert_eq!(f.gated.token.balance(&borrower), COLLATERAL);
+
+    // After the handover the same open succeeds.
+    f.pool.propose_admin(&cf.governor_id);
+    cf.governor.accept_admin(&f.pool.address);
+    assert_eq!(f.pool.get_admin(), cf.governor_id);
+    let escrow_id = cf.open_loan(&borrower, &buyer, RESERVE, maturity(&f.env));
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
+    assert_eq!(f.usdc.token.balance(&buyer), 0);
+}
+
+#[test]
+fn pre_handover_queued_note_update_is_neutralised() {
+    let cf = CoverFixture::with_pre_handover_note_queue();
+    let f = &cf.f;
+    assert_eq!(f.pool.get_admin(), cf.governor_id);
+    assert_eq!(f.pool.get_reserve(&f.note.id).config.l_factor, 0);
+
+    // The queued update is gone immediately after acceptance: set_reserve
+    // has nothing to apply.
+    assert!(f.pool.try_set_reserve(&f.note.id).is_err());
+
+    // Even after the queue's timelock would have passed, nothing applies.
+    f.jump_blocks(8 * 17_280);
+    f.set_note_price(SCALAR_7);
+    assert!(f.pool.try_set_reserve(&f.note.id).is_err());
+    assert_eq!(f.pool.get_reserve(&f.note.id).config.l_factor, 0);
+
+    // The market still opens loans with NOTE at l_factor 0.
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let escrow_id = open_loan_id(
+        &cf,
+        &borrower,
+        &buyer,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity(&f.env),
+    );
+    assert_eq!(f.note.token.balance(&f.pool.address), COLLATERAL);
+    assert_eq!(cf.cover.outstanding(&escrow_id), COLLATERAL);
+}
+
+#[test]
+fn note_reserve_change_cannot_block_live_loans() {
+    let cf = CoverFixture::with_note_config(0, 0_9500000, 0);
+    let f = &cf.f;
+    let e = &f.env;
+    let maturity = maturity(e);
+
+    let repay_borrower = f.approved_holder(COLLATERAL);
+    let repay_buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&repay_buyer, &RESERVE);
+    let repay_id = open_loan_id(
+        &cf,
+        &repay_borrower,
+        &repay_buyer,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity,
+    );
+    let repay_escrow = CoveredEscrowClient::new(e, &repay_id);
+
+    let settle_borrower = f.approved_holder(COLLATERAL);
+    let settle_buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&settle_buyer, &RESERVE);
+    let settle_id = open_loan_id(
+        &cf,
+        &settle_borrower,
+        &settle_buyer,
+        COLLATERAL,
+        LOAN,
+        RESERVE,
+        maturity,
+    );
+    let settle_escrow = CoveredEscrowClient::new(e, &settle_id);
+    assert_eq!(repay_escrow.loan().status, Status::Open);
+    assert_eq!(settle_escrow.loan().status, Status::Open);
+
+    // Try to re-enable NOTE borrowing through the governor, through the pool
+    // directly, and through every other admin path left open.
+    let mut bad_note = f.pool.get_reserve(&f.note.id).config.clone();
+    bad_note.l_factor = 0_9000000;
+    let via_gov = cf
+        .governor
+        .try_queue_set_reserve(&f.note.id, &governor_config(&bad_note));
+    assert_eq!(
+        via_gov.err().unwrap().unwrap(),
+        Error::from_contract_error(GovernorError::NoteBorrowable as u32)
+    );
+
+    e.mock_auths(&[]);
+    let direct = f.pool.try_queue_set_reserve(&f.note.id, &bad_note);
+    e.mock_all_auths();
+    assert!(direct.is_err(), "only the governor is pool admin");
+
+    for status in [1u32, 2, 3, 4, 5, 6] {
+        let unsafe_status = cf.governor.try_set_status(&status);
+        assert_eq!(
+            unsafe_status.err().unwrap().unwrap(),
+            Error::from_contract_error(GovernorError::UnsafeStatus as u32)
+        );
+    }
+    cf.governor.set_status(&0);
+
+    // Other admin pass-throughs work and do not make NOTE borrowable or
+    // block loan exit.
+    let huge = 1_000_000_000 * SCALAR_7;
+    cf.governor.update_pool(&0_1000000, &2, &huge);
+    cf.governor.set_emissions_config(&vec![
+        e,
+        pool_governor::ReserveEmissionMetadata {
+            res_index: 0,
+            res_type: 0,
+            share: 1_0000000,
+        },
+    ]);
+    cf.governor.cancel_set_reserve(&f.note.id);
+    cf.governor.cancel_set_reserve(&f.usdc.id);
+
+    assert_eq!(f.pool.get_reserve(&f.note.id).config.l_factor, 0);
+    assert!(f.pool.try_set_reserve(&f.note.id).is_err());
+
+    // A registered redeemer still cannot borrow NOTE (l_factor 0).
+    let redeemer = f.approved_holder(0);
+    f.usdc.admin.mint(&redeemer, &RESERVE);
+    sign_register_redeemer(&f.env, &cf.cover_id, &redeemer);
+    cf.cover.register_redeemer(&redeemer);
+    f.env.mock_all_auths();
+    let borrow = f.pool.try_submit(
+        &redeemer,
+        &redeemer,
+        &redeemer,
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE),
+            f.request(REQ_BORROW, &f.note.id, 100 * SCALAR_7),
+        ],
+    );
+    assert_eq!(
+        borrow.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction)
+    );
+    assert_eq!(f.note.token.balance(&redeemer), 0);
+
+    // Live loans still repay and settle.
+    let debt = cf.usdc_debt(&repay_id);
+    let have = f.usdc.token.balance(&repay_borrower);
+    if have < debt {
+        f.usdc.admin.mint(&repay_borrower, &(debt - have));
+    }
+    sign_repay(&f.env, &f.usdc.id, &repay_id, &repay_borrower, debt);
+    repay_escrow.repay(&debt);
+    f.env.mock_all_auths();
+    assert_eq!(repay_escrow.loan().status, Status::Settled);
+    assert_eq!(f.gated.token.balance(&repay_borrower), COLLATERAL);
+    assert_eq!(f.usdc.token.balance(&repay_buyer), RESERVE);
+
+    let settle_debt = cf.usdc_debt(&settle_id);
+    sign_settle(&f.env, &settle_id, &settle_borrower);
+    settle_escrow.settle(&settle_borrower, &0);
+    f.env.mock_all_auths();
+    assert_eq!(settle_escrow.loan().status, Status::Settled);
+    sign_claim(&f.env, &settle_id, &settle_buyer);
+    settle_escrow.claim();
+    f.env.mock_all_auths();
+    assert_eq!(f.gated.token.balance(&settle_buyer), COLLATERAL);
+    assert_eq!(f.usdc.token.balance(&settle_buyer), RESERVE - settle_debt);
+    assert_eq!(f.pool.get_reserve(&f.note.id).config.l_factor, 0);
 }
 
 #[test]

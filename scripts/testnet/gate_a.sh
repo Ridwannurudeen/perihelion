@@ -3,9 +3,14 @@
 # and a GATED (auth required, revocable, clawback) collateral reserve, activated
 # and borrowed from.
 #
-# Usage: scripts/testnet/gate_a.sh [all|keys|gated|oracle|pool|fund|activate|borrow|status]
+# Usage: scripts/testnet/gate_a.sh [all|keys|gated|oracle|pool|governor|cover|fund|activate|borrow|status]
 # Every stage is idempotent. Contract ids are saved to gate_a.env next to this
 # script; transaction hashes go to gate_a.txs and full CLI output to gate_a.log.
+# `governor` and `cover` are the covered-market stages: set NOTE (the deployed
+# NOTE contract id) in the state or environment before running them. `governor`
+# deploys pool-governor and hands the pool admin role over with propose_admin
+# then governor accept_admin; `cover` deploys the cover and authorizes it on
+# GATED with the issuer.
 # Identities are referenced by stellar-cli key name only; no secrets are stored here.
 set -euo pipefail
 
@@ -146,6 +151,72 @@ stage_pool() {
   fi
 }
 
+# Deploy pool-governor (owner tidelock-admin, NOTE guard asset NOTE) and hand
+# the pool admin role over: propose_admin by the current admin, then the
+# governor's owner-authorized accept_admin. accept_admin also cancels any NOTE
+# reserve update queued before the handover.
+stage_governor() {
+  local admin target wasm h id
+  admin=$(addr tidelock-admin)
+  target=${CARGO_TARGET_DIR:-$HOME/tidelock-target}
+  [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
+  [ -n "${NOTE:-}" ] || { echo "NOTE is not set; deploy NOTE and save NOTE in $STATE first" >&2; return 1; }
+  if [ -z "${GOVERNOR_WASM_HASH:-}" ]; then
+    (cd "$ROOT" && CARGO_TARGET_DIR=$target $S contract build --package pool-governor)
+    wasm=$target/wasm32v1-none/release/pool_governor.wasm
+    h=$(run governor_upload $S contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm")
+    [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "governor upload returned '$h', not a wasm hash" >&2; return 1; }
+    save GOVERNOR_WASM_HASH "$h"
+  fi
+  if [ -z "${GOVERNOR:-}" ]; then
+    id=$(run governor_deploy $S contract deploy "${NET[@]}" --source tidelock-admin \
+      --wasm-hash "$GOVERNOR_WASM_HASH" -- --owner "$admin" --note "$NOTE" | tr -d '"')
+    save_contract GOVERNOR "$id"
+  fi
+  if [ -z "${POOL_ADMIN_PROPOSED:-}" ]; then
+    invoke pool_propose_governor tidelock-admin "$POOL" propose_admin --new_admin "$GOVERNOR" >/dev/null
+    save POOL_ADMIN_PROPOSED 1
+  fi
+  if [ -z "${POOL_GOVERNED:-}" ]; then
+    invoke governor_accept_admin tidelock-admin "$GOVERNOR" accept_admin --pool "$POOL" >/dev/null
+    save POOL_GOVERNED 1
+  fi
+}
+
+# Deploy the cover (issuer authorizes it on GATED once so it can hold the
+# shared redemption pool). The pool admin must already be GOVERNOR.
+stage_cover() {
+  local target wasm h id
+  target=${CARGO_TARGET_DIR:-$HOME/tidelock-target}
+  [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
+  [ -n "${GOVERNOR:-}" ] || { echo "GOVERNOR is not set; run stage governor first" >&2; return 1; }
+  [ -n "${NOTE:-}" ] || { echo "NOTE is not set; deploy NOTE and save NOTE in $STATE first" >&2; return 1; }
+  if [ -z "${ESCROW_WASM_HASH:-}" ]; then
+    (cd "$ROOT" && CARGO_TARGET_DIR=$target $S contract build --package covered-escrow)
+    wasm=$target/wasm32v1-none/release/covered_escrow.wasm
+    h=$(run covered_escrow_upload $S contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm")
+    [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "covered-escrow upload returned '$h', not a wasm hash" >&2; return 1; }
+    save ESCROW_WASM_HASH "$h"
+  fi
+  if [ -z "${COVER_WASM_HASH:-}" ]; then
+    (cd "$ROOT" && CARGO_TARGET_DIR=$target $S contract build --package cover)
+    wasm=$target/wasm32v1-none/release/cover.wasm
+    h=$(run cover_upload $S contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm")
+    [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "cover upload returned '$h', not a wasm hash" >&2; return 1; }
+    save COVER_WASM_HASH "$h"
+  fi
+  if [ -z "${COVER:-}" ]; then
+    id=$(run cover_deploy $S contract deploy "${NET[@]}" --source tidelock-admin \
+      --wasm-hash "$COVER_WASM_HASH" -- --pool "$POOL" --gated "$GATED" --note "$NOTE" \
+      --cash "$USDC" --governor "$GOVERNOR" --escrow_wasm_hash "$ESCROW_WASM_HASH" | tr -d '"')
+    save_contract COVER "$id"
+  fi
+  if [ -z "${COVER_GATED_AUTHORIZED:-}" ]; then
+    invoke gated_authorize_cover tidelock-gissuer "$GATED" set_authorized --id "$COVER" --authorize true >/dev/null
+    save COVER_GATED_AUTHORIZED 1
+  fi
+}
+
 # Prints the pool's backstop threshold in SCALAR_7 (pool/src/pool/status.rs).
 threshold() {
   view "$BACKSTOP" pool_data --pool "$POOL" | python3 -c '
@@ -281,6 +352,6 @@ stage_status() {
 
 case "${1:-all}" in
   all) stage_keys; stage_gated; stage_oracle; stage_pool; stage_fund; stage_activate; stage_oracle; stage_borrow; stage_status ;;
-  keys | gated | oracle | pool | fund | activate | borrow | status) "stage_$1" ;;
+  keys | gated | oracle | pool | governor | cover | fund | activate | borrow | status) "stage_$1" ;;
   *) echo "unknown stage $1" >&2; exit 2 ;;
 esac
