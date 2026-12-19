@@ -16,10 +16,10 @@
 #   governor        deploy pool-governor at GOVERNOR_SALT, propose/accept admin
 #   cover_authorize issuer authorizes COVER on GATED once
 # `later` runs note_apply, note_oracle, cover, note_deploy, governor,
-# cover_authorize in that order. NOTE's minter auth is a core-lane decision:
-# until it is settled, note_deploy's admin deploy only works if NOTE's
-# constructor no longer requires COVER_ADDR's auth (or the stage calls the
-# cover's deploy entry point instead).
+# cover_authorize in that order. NOTE's constructor takes minter, pool,
+# decimals, name and symbol and does not require the minter's signature, so
+# note_deploy's admin deploy works with COVER_ADDR as minter (the cover must
+# still be deployed first so its address exists).
 # Identities are referenced by stellar-cli key name only; no secrets are stored here.
 set -euo pipefail
 
@@ -394,9 +394,8 @@ stage_cover() {
 }
 
 # Deploy NOTE at NOTE_SALT with minter COVER_ADDR. The cover must already be
-# deployed at COVER_ADDR (stage cover). NOTE's constructor calls
-# minter.require_auth(); a core-lane decision (cover-deploys-NOTE or no
-# minter-auth constructor) is required before this admin deploy succeeds.
+# deployed at COVER_ADDR (stage cover). NOTE's constructor takes the minter
+# without requiring the minter's signature, so this admin deploy matches it.
 stage_note_deploy() {
   local target wasm h id
   target=${CARGO_TARGET_DIR:-$HOME/tidelock-target}

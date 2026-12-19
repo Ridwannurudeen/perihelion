@@ -1,10 +1,11 @@
 STELLAR ?= stellar
 CARGO_TARGET_DIR ?= target
 WASM_DIR := $(CARGO_TARGET_DIR)/wasm32v1-none/release
+REF ?=
 
 export CARGO_TARGET_DIR
 
-.PHONY: all fmt test build verify demo
+.PHONY: all fmt test build verify demo health clean-clone
 
 all: fmt test build verify
 
@@ -31,3 +32,9 @@ verify:
 
 demo:
 	bash scripts/demo.sh
+
+health:
+	bash scripts/testnet/health.sh
+
+clean-clone:
+	bash scripts/clean-clone-check.sh $(REF)
