@@ -497,3 +497,6 @@ mod test {
         assert_eq!(asset.balance(&c.b), SHARES);
     }
 }
+
+#[cfg(test)]
+mod props;
