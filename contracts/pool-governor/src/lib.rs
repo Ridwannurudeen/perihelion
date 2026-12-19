@@ -1,12 +1,23 @@
 #![no_std]
 //! The Blend pool admin for one Tidelock market. The owner may only take the
-//! admin role and submit the safe admin actions below; the contract has no
-//! `propose_admin`, so it can never hand the role away. For the NOTE asset,
-//! every queued reserve config must keep `l_factor == 0`, so NOTE can never
-//! become borrowable. `accept_admin` cancels any NOTE reserve update queued
-//! before the handover, and `set_status` only allows the active status because
-//! other statuses block borrowing, supplying or cancelling liquidation
-//! auctions.
+//! admin role and submit admin actions that can neither lower a live
+//! position's health, raise its debt nor block its exit; the contract has no
+//! `propose_admin`, so it can never hand the role away.
+//!
+//! - NOTE never becomes borrowable: every queued NOTE config keeps
+//!   `l_factor == 0`, including its first listing. Once NOTE is listed, only
+//!   `supply_cap`, `enabled` and a higher `c_factor` may change.
+//! - Cash: `c_factor`, `l_factor` and `util` never drop; `max_util`, the rates
+//!   and `reactivity` never rise; `decimals` and `index` never change.
+//! - `update_pool` never raises `min_collateral` or lowers `max_positions`.
+//! - `set_status` only allows the active status, because the other statuses
+//!   block borrowing, supplying or cancelling liquidation auctions.
+//! - `accept_admin` cancels every reserve update queued before the handover
+//!   and refuses a pool whose NOTE is already borrowable.
+//!
+//! Each check compares against the reserve's current config. Blend keeps one
+//! queued update per asset and only the governor can queue, so nothing else
+//! can change a reserve between a check and the update it allows.
 
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, panic_with_error, Address, Env, Vec,
@@ -23,6 +34,8 @@ pub enum GovernorError {
     NoteBorrowable = 1,
     UnsafeStatus = 2,
     NoPool = 3,
+    UnsafeReserve = 4,
+    UnsafePoolConfig = 5,
 }
 
 mod blend {
@@ -35,6 +48,7 @@ pub use blend::{ReserveConfig, ReserveEmissionMetadata};
 pub struct Config {
     pub owner: Address,
     pub note: Address,
+    pub cash: Address,
 }
 
 #[contracttype]
@@ -61,37 +75,107 @@ fn load_pool(e: &Env) -> blend::Client<'_> {
     blend::Client::new(e, &pool)
 }
 
+/// A listed NOTE may only change `supply_cap`, `enabled`, or raise `c_factor`.
+fn note_change_is_safe(current: &ReserveConfig, new: &ReserveConfig) -> bool {
+    new.c_factor >= current.c_factor
+        && new.l_factor == current.l_factor
+        && new.decimals == current.decimals
+        && new.index == current.index
+        && new.util == current.util
+        && new.max_util == current.max_util
+        && new.r_base == current.r_base
+        && new.r_one == current.r_one
+        && new.r_two == current.r_two
+        && new.r_three == current.r_three
+        && new.reactivity == current.reactivity
+}
+
+/// A listed cash reserve may not lower any position's health or raise any
+/// debt's interest rate.
+fn cash_change_is_safe(current: &ReserveConfig, new: &ReserveConfig) -> bool {
+    new.c_factor >= current.c_factor
+        && new.l_factor >= current.l_factor
+        && new.util >= current.util
+        && new.max_util <= current.max_util
+        && new.r_base <= current.r_base
+        && new.r_one <= current.r_one
+        && new.r_two <= current.r_two
+        && new.r_three <= current.r_three
+        && new.reactivity <= current.reactivity
+        && new.decimals == current.decimals
+        && new.index == current.index
+}
+
 #[contractimpl]
 impl PoolGovernor {
-    pub fn __constructor(e: Env, owner: Address, note: Address) {
+    pub fn __constructor(e: Env, owner: Address, note: Address, cash: Address) {
         e.storage()
             .instance()
-            .set(&Key::Config, &Config { owner, note });
+            .set(&Key::Config, &Config { owner, note, cash });
         e.storage()
             .instance()
             .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
     }
 
+    /// The NOTE asset this governor keeps unborrowable.
+    pub fn note(e: Env) -> Address {
+        load_config(&e).note
+    }
+
+    /// The cash asset whose risk and rate parameters this governor guards.
+    pub fn cash(e: Env) -> Address {
+        load_config(&e).cash
+    }
+
     /// Take the pool admin role after the current admin proposed this
-    /// contract. Any NOTE reserve update queued before the handover is
-    /// cancelled, so it can never apply.
+    /// contract. Every reserve update queued before the handover, for any
+    /// listed asset, NOTE or cash, is cancelled. An update the old admin
+    /// already applied cannot be undone, so the handover reverts if NOTE is
+    /// listed with a nonzero `l_factor`: Blend never lets a listed reserve's
+    /// `l_factor` go back to zero.
     pub fn accept_admin(e: Env, pool: Address) {
         let config = load_config(&e);
         config.owner.require_auth();
         let client = blend::Client::new(&e, &pool);
         client.accept_admin();
-        client.cancel_set_reserve(&config.note);
+        let listed = client.get_reserve_list();
+        let mut assets = listed.clone();
+        for asset in [&config.note, &config.cash] {
+            if !assets.contains(asset) {
+                assets.push_back(asset.clone());
+            }
+        }
+        for asset in assets.iter() {
+            client.cancel_set_reserve(&asset);
+        }
+        if listed.contains(&config.note) && client.get_reserve(&config.note).config.l_factor != 0 {
+            panic_with_error!(&e, GovernorError::NoteBorrowable);
+        }
         e.storage().instance().set(&Key::Pool, &pool);
     }
 
-    /// Pass through a queued reserve config, keeping NOTE's `l_factor` zero.
+    /// Pass through a queued reserve config. NOTE's `l_factor` stays zero,
+    /// and a listed NOTE or cash reserve only takes changes that keep live
+    /// positions as healthy and their debt as cheap as before.
     pub fn queue_set_reserve(e: Env, asset: Address, config: ReserveConfig) {
         let cfg = load_config(&e);
         cfg.owner.require_auth();
         if asset == cfg.note && config.l_factor != 0 {
             panic_with_error!(&e, GovernorError::NoteBorrowable);
         }
-        load_pool(&e).queue_set_reserve(&asset, &config);
+        let pool = load_pool(&e);
+        if (asset == cfg.note || asset == cfg.cash) && pool.get_reserve_list().contains(&asset) {
+            let current = pool.get_reserve(&asset).config;
+            let safe = if asset == cfg.note {
+                note_change_is_safe(&current, &config)
+            } else {
+                cash_change_is_safe(&current, &config)
+            };
+            if !safe {
+                panic_with_error!(&e, GovernorError::UnsafeReserve);
+            }
+        }
+        pool.queue_set_reserve(&asset, &config);
     }
 
     pub fn cancel_set_reserve(e: Env, asset: Address) {
@@ -99,9 +183,18 @@ impl PoolGovernor {
         load_pool(&e).cancel_set_reserve(&asset);
     }
 
+    /// `min_collateral` may only fall and `max_positions` may only rise, so
+    /// no live position can become unable to act. The backstop take rate only
+    /// splits interest between lenders and the backstop and never touches a
+    /// borrower's debt.
     pub fn update_pool(e: Env, backstop_take_rate: u32, max_positions: u32, min_collateral: i128) {
         load_config(&e).owner.require_auth();
-        load_pool(&e).update_pool(&backstop_take_rate, &max_positions, &min_collateral);
+        let pool = load_pool(&e);
+        let current = pool.get_config();
+        if min_collateral > current.min_collateral || max_positions < current.max_positions {
+            panic_with_error!(&e, GovernorError::UnsafePoolConfig);
+        }
+        pool.update_pool(&backstop_take_rate, &max_positions, &min_collateral);
     }
 
     /// Only the active status (0) is allowed: on-ice and frozen statuses block
@@ -115,6 +208,8 @@ impl PoolGovernor {
         load_pool(&e).set_status(&0);
     }
 
+    /// Emissions only split BLND rewards among suppliers and borrowers; they
+    /// never enter a position's health or debt.
     pub fn set_emissions_config(e: Env, res_emission_metadata: Vec<ReserveEmissionMetadata>) {
         load_config(&e).owner.require_auth();
         load_pool(&e).set_emissions_config(&res_emission_metadata);
@@ -146,6 +241,22 @@ mod test {
     impl MockPool {
         pub fn accept_admin(e: Env) {
             e.storage().instance().set(&MockKey::Admin, &true);
+        }
+
+        /// Nothing is listed: the reserve checks are exercised against the
+        /// real pool in the gates crate.
+        pub fn get_reserve_list(e: Env) -> Vec<Address> {
+            Vec::new(&e)
+        }
+
+        pub fn get_config(e: Env) -> blend::PoolConfig {
+            blend::PoolConfig {
+                bstop_rate: 0,
+                max_positions: 4,
+                min_collateral: 1,
+                oracle: e.current_contract_address(),
+                status: 0,
+            }
         }
 
         pub fn cancel_set_reserve(e: Env, asset: Address) {
@@ -199,23 +310,34 @@ mod test {
         }
     }
 
+    fn queued(e: &Env, pool: &Address, asset: &Address) -> bool {
+        e.as_contract(pool, || {
+            e.storage()
+                .instance()
+                .get::<_, bool>(&MockKey::Queued(asset.clone()))
+                .is_some()
+        })
+    }
+
     #[test]
-    fn accept_admin_cancels_note_queue_and_keeps_other_assets() {
+    fn accept_admin_cancels_unlisted_note_and_cash_queues() {
         let e = Env::default();
         e.mock_all_auths();
         let owner = Address::generate(&e);
         let note = Address::generate(&e);
-        let other = Address::generate(&e);
+        let cash = Address::generate(&e);
         let pool = e.register(MockPool, ());
-        let governor_id = e.register(PoolGovernor, (owner, note.clone()));
+        let governor_id = e.register(PoolGovernor, (owner, note.clone(), cash.clone()));
         let governor = PoolGovernorClient::new(&e, &governor_id);
+        assert_eq!(governor.note(), note);
+        assert_eq!(governor.cash(), cash);
         e.as_contract(&pool, || {
             e.storage()
                 .instance()
                 .set(&MockKey::Queued(note.clone()), &true);
             e.storage()
                 .instance()
-                .set(&MockKey::Queued(other.clone()), &true);
+                .set(&MockKey::Queued(cash.clone()), &true);
         });
 
         governor.accept_admin(&pool);
@@ -224,22 +346,9 @@ mod test {
                 e.storage().instance().get::<_, bool>(&MockKey::Admin),
                 Some(true)
             );
-            assert_eq!(
-                e.storage()
-                    .instance()
-                    .get::<_, bool>(&MockKey::Cancelled(note.clone())),
-                Some(true)
-            );
-            assert!(e
-                .storage()
-                .instance()
-                .get::<_, bool>(&MockKey::Queued(note.clone()))
-                .is_none());
-            assert_eq!(
-                e.storage().instance().get::<_, bool>(&MockKey::Queued(other)),
-                Some(true)
-            );
         });
+        assert!(!queued(&e, &pool, &note));
+        assert!(!queued(&e, &pool, &cash));
         // Cancelling when nothing is queued is harmless.
         governor.cancel_set_reserve(&note);
     }
@@ -250,9 +359,10 @@ mod test {
         e.mock_all_auths();
         let owner = Address::generate(&e);
         let note = Address::generate(&e);
+        let cash = Address::generate(&e);
         let other = Address::generate(&e);
         let pool = e.register(MockPool, ());
-        let governor_id = e.register(PoolGovernor, (owner, note.clone()));
+        let governor_id = e.register(PoolGovernor, (owner, note.clone(), cash));
         let governor = PoolGovernorClient::new(&e, &governor_id);
         governor.accept_admin(&pool);
 
@@ -261,26 +371,14 @@ mod test {
             bad.err().unwrap().unwrap(),
             Error::from_contract_error(GovernorError::NoteBorrowable as u32)
         );
-        e.as_contract(&pool, || {
-            assert!(e
-                .storage()
-                .instance()
-                .get::<_, bool>(&MockKey::Queued(note.clone()))
-                .is_none());
-        });
+        assert!(!queued(&e, &pool, &note));
 
+        // NOTE's first listing passes with l_factor 0, and an asset that is
+        // neither NOTE nor cash passes through.
         governor.queue_set_reserve(&note, &reserve_config(0));
         governor.queue_set_reserve(&other, &reserve_config(0_9000000));
-        e.as_contract(&pool, || {
-            assert_eq!(
-                e.storage().instance().get::<_, bool>(&MockKey::Queued(note)),
-                Some(true)
-            );
-            assert_eq!(
-                e.storage().instance().get::<_, bool>(&MockKey::Queued(other)),
-                Some(true)
-            );
-        });
+        assert!(queued(&e, &pool, &note));
+        assert!(queued(&e, &pool, &other));
     }
 
     #[test]
@@ -289,8 +387,9 @@ mod test {
         e.mock_all_auths();
         let owner = Address::generate(&e);
         let note = Address::generate(&e);
+        let cash = Address::generate(&e);
         let pool = e.register(MockPool, ());
-        let governor_id = e.register(PoolGovernor, (owner.clone(), note.clone()));
+        let governor_id = e.register(PoolGovernor, (owner.clone(), note.clone(), cash));
         let governor = PoolGovernorClient::new(&e, &governor_id);
         governor.accept_admin(&pool);
 

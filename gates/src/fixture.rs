@@ -453,6 +453,16 @@ pub struct CoverFixture<'a> {
     pub cover: cover::CoverClient<'a>,
     pub governor_id: Address,
     pub governor: pool_governor::PoolGovernorClient<'a>,
+    /// The backstop depositor that turned the pool on.
+    pub whale: Address,
+}
+
+/// Which market assets the governor is built to guard.
+#[derive(Clone, Copy)]
+enum Guard {
+    Market,
+    OtherNote,
+    OtherCash,
 }
 
 impl<'a> CoverFixture<'a> {
@@ -465,28 +475,54 @@ impl<'a> CoverFixture<'a> {
         note_max_util: u32,
         note_l_factor: u32,
     ) -> CoverFixture<'a> {
-        Self::build(note_util, note_max_util, note_l_factor, None, true)
+        Self::build(
+            note_util,
+            note_max_util,
+            Some(note_l_factor),
+            None,
+            true,
+            Guard::Market,
+        )
     }
 
     /// The standard market, with a borrowable NOTE reserve update queued by
     /// the old admin before proposing the governor. `accept_admin` must clear
     /// it.
     pub fn with_pre_handover_note_queue() -> CoverFixture<'a> {
-        Self::build(0, 1, 0, Some(0_9000000), true)
+        Self::build(0, 1, Some(0), Some(0_9000000), true, Guard::Market)
     }
 
     /// The standard market with the governor deployed and configured on the
     /// cover, but the pool admin is still the old admin.
     pub fn without_governor_handover() -> CoverFixture<'a> {
-        Self::build(0, 1, 0, None, false)
+        Self::build(0, 1, Some(0), None, false, Guard::Market)
+    }
+
+    /// The governor took over a pool where NOTE is not listed yet, so the
+    /// governor makes NOTE's first listing.
+    pub fn with_unlisted_note() -> CoverFixture<'a> {
+        Self::build(0, 1, None, None, true, Guard::Market)
+    }
+
+    /// The standard market, but its governor was built to guard a different
+    /// NOTE, so the market's real NOTE is unguarded.
+    pub fn with_governor_for_other_note() -> CoverFixture<'a> {
+        Self::build(0, 1, Some(0), None, true, Guard::OtherNote)
+    }
+
+    /// The standard market, but its governor was built to guard a different
+    /// cash asset, so the market's real cash reserve is unguarded.
+    pub fn with_governor_for_other_cash() -> CoverFixture<'a> {
+        Self::build(0, 1, Some(0), None, true, Guard::OtherCash)
     }
 
     fn build(
         note_util: u32,
         note_max_util: u32,
-        note_l_factor: u32,
+        note_l_factor: Option<u32>,
         pre_handover_note_l_factor: Option<u32>,
         handover: bool,
+        guard: Guard,
     ) -> CoverFixture<'a> {
         let e = Env::default();
         e.mock_all_auths();
@@ -609,10 +645,13 @@ impl<'a> CoverFixture<'a> {
 
         pool.queue_set_reserve(&usdc.id, &reserve_config(0, 0_9500000, 0_9500000, 0_9500000));
         pool.set_reserve(&usdc.id);
-        let mut note_config = reserve_config(1, 0_9000000, note_l_factor, note_max_util);
+        let mut note_config = reserve_config(1, 0_9000000, 0, note_max_util);
         note_config.util = note_util;
-        pool.queue_set_reserve(&note.id, &note_config);
-        pool.set_reserve(&note.id);
+        if let Some(l_factor) = note_l_factor {
+            note_config.l_factor = l_factor;
+            pool.queue_set_reserve(&note.id, &note_config);
+            pool.set_reserve(&note.id);
+        }
 
         blnd.admin.mint(&whale, &(110_000_000 * SCALAR_7));
         usdc.admin.mint(&whale, &(2_600_000 * SCALAR_7));
@@ -645,14 +684,29 @@ impl<'a> CoverFixture<'a> {
             pool.queue_set_reserve(&note.id, &queued);
         }
 
+        let guarded_note = match guard {
+            Guard::OtherNote => Address::generate(&e),
+            _ => note.id.clone(),
+        };
+        let guarded_cash = match guard {
+            Guard::OtherCash => Address::generate(&e),
+            _ => usdc.id.clone(),
+        };
         let governor_id = e.register(
             pool_governor::PoolGovernor,
-            (admin.clone(), note.id.clone()),
+            (admin.clone(), guarded_note, guarded_cash),
         );
         let governor = pool_governor::PoolGovernorClient::new(&e, &governor_id);
         if handover {
             pool.propose_admin(&governor_id);
-            governor.accept_admin(&pool_id);
+            if note_config.l_factor == 0 {
+                governor.accept_admin(&pool_id);
+            } else {
+                // The governor refuses a pool whose NOTE is already
+                // borrowable. The borrowable-NOTE controls still need it as
+                // admin, so the pool accepts on its behalf under mocked auth.
+                pool.accept_admin();
+            }
             assert_eq!(pool.get_admin(), governor_id);
         }
 
@@ -693,6 +747,7 @@ impl<'a> CoverFixture<'a> {
             cover,
             governor_id,
             governor,
+            whale,
         }
     }
 

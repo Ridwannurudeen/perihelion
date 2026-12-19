@@ -30,8 +30,8 @@
 //! cover finishes the decayed auction from its own Blend position and Blend
 //! moves the residual debt to the backstop; `release_lot` then repays the
 //! cover's scaled bid and withdraws the NOTE lot to the escrow. The pool admin
-//! must be the governor configured on the cover, and NOTE's `l_factor` must be
-//! zero, before a loan can open.
+//! must be the governor configured on the cover and guard this market's NOTE
+//! and cash, and NOTE's `l_factor` must be zero, before a loan can open.
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
@@ -73,6 +73,12 @@ pub trait Note {
     fn register(e: Env, holder: Address);
     fn mint(e: Env, to: Address, amount: i128);
     fn burn(e: Env, from: Address, amount: i128);
+}
+
+#[contractclient(name = "GovernorClient")]
+pub trait Governor {
+    fn note(e: Env) -> Address;
+    fn cash(e: Env) -> Address;
 }
 
 #[contracttype]
@@ -284,7 +290,11 @@ impl Cover {
             panic_with_error!(&e, CoverError::NotAuthorized);
         }
         let pool = blend::Client::new(&e, &config.pool);
-        if pool.get_admin() != config.governor {
+        let governor = GovernorClient::new(&e, &config.governor);
+        if pool.get_admin() != config.governor
+            || governor.note() != config.note
+            || governor.cash() != config.cash
+        {
             panic_with_error!(&e, CoverError::NotGovernor);
         }
         if pool.get_reserve(&config.note).config.l_factor != 0 {
