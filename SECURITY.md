@@ -19,13 +19,22 @@ Severity is the finder's rating unless noted. Status values are `fixed` (fix com
 | **Buyer** | Fund one loan's reserve; `cancel` while `Funded`; `claim` after `Settled`; refuse the returned reserve transfer. | Claim before settlement (`WrongState`); cancel an `Open` loan (`WrongState`, `contracts/covered-escrow/src/lib.rs:337-347`); fund two loans with one reserve (`second_loan_needs_its_own_reserve`); stop `repay` by refusing the returned reserve (`buyer_cannot_block_repay_by_refusing_reserve`: the reserve stays in the escrow, `cash_held` is emitted, and `claim` retries); block settlement by being revoked on GATED (`revoked_buyer_cannot_block_settlement`). |
 | **Issuer** | Set GATED flags (auth required, revocable, clawback); authorize or deauthorize the cover, an escrow or a holder; claw back GATED from an escrow or the cover; authorize a redeemer on GATED. | Move a loan's USDC or change its terms. Without issuer authorization on GATED, GATED must not reach an unapproved holder or the pool (`outsider_fill_cannot_take_note_or_gated`, `unauthorized_outsider_cannot_register_or_withdraw_note`). Deauthorizing the escrow or the cover cannot block settlement: orphans stay outstanding and GATED reserved until `sync_orphans` retries (`settle_succeeds_with_escrow_deauthorized`, `settle_succeeds_with_cover_deauthorized`, `repay_succeeds_with_cover_deauthorized`). |
 | **Outsider / liquidator** | Fill a Blend liquidation auction and hold the resulting NOTE position and debt. After issuer authorization on GATED and `register_redeemer`, withdraw NOTE and burn it by calling `request_redeem(holder, amount, min_payout)` for its own NOTE. | Withdraw NOTE while unregistered (`NoteError::NotAllowed`, `outsider_fill_cannot_take_note_or_gated`); take GATED directly; request redemption of another holder's NOTE (`redeem_stranger_cannot_burn_holders_note`); redeem more than the pool rate or drain another loan's backing (`open_loan_orphans_join_pool_before_settlement`, `decayed_bid_partial_fill_settles_through_bad_debt`); claim more than its share while a request is pending (`request_redeem` cap, `open_loan_clawback_sync_inside_redeem_delay_shares_pro_rata`). |
-| **Stranger** | Call `settle` only after maturity or while an auction is live; call `sync_orphans` while a loan is `Open` or `Settled`; call `complete_redeem(holder)` after the delay (GATED always pays `holder`); read views. | Force a healthy loan to exit (`stranger_cannot_force_healthy_exit`; direct-collateral `stranger_cannot_force_a_healthy_loan_to_exit`); settle before maturity without an auction (`NotSettleable`); register as a redeemer without GATED authorization (`NotAuthorized`, `contracts/cover/src/lib.rs:488-495`); lock settlement with foreign NOTE (`foreign_note_cannot_lock_settlement`); call `request_redeem` for another holder (`redeem_stranger_cannot_burn_holders_note`). |
+| **Keeper (stranger, any third party)** | Call `settle` only after maturity or while an auction is live; call `sync_orphans` while a loan is `Open` or `Settled`; call `complete_redeem(holder)` after the delay (GATED always pays `holder`); read views. | Force a healthy loan to exit (`stranger_cannot_force_healthy_exit`; direct-collateral `stranger_cannot_force_a_healthy_loan_to_exit`); settle before maturity without an auction (`NotSettleable`); register as a redeemer without GATED authorization (`NotAuthorized`, `contracts/cover/src/lib.rs:488-495`); lock settlement with foreign NOTE (`foreign_note_cannot_lock_settlement`); call `request_redeem` for another holder (`redeem_stranger_cannot_burn_holders_note`). |
 | **Pool admin / governor owner** | On this branch the Blend pool admin is `pool-governor`. Its owner can call `accept_admin`, `queue_set_reserve`, `cancel_set_reserve`, `update_pool`, `set_status` (status 0 only) and `set_emissions_config` (`contracts/pool-governor/src/lib.rs:78-121`). | Make NOTE borrowable (`governor_rejects_borrowable_note_reserve`, `contracts/pool-governor/src/lib.rs:88-95`); hand the admin role away (`governor_cannot_transfer_admin`; no `propose_admin` in `contracts/pool-governor/src/lib.rs`); apply a pre-handover queued NOTE update (`pre_handover_queued_note_update_is_neutralised`, `contracts/pool-governor/src/lib.rs:78-85`). On this branch other reserve parameters and `update_pool` are still unrestricted; the hardened policy that bounds them is merging on `fix/governor-hardening` (F9-F11 below). |
 | **Blend backstop LPs** | Supply or queue withdrawal of backstop LP shares; affect the pool's backstop threshold. | Move escrow or buyer assets outside Blend's pool rules. They are a liveness dependency: if the threshold falls below 100% or queued withdrawals reach 50%, anyone can move the pool on-ice. On-ice or frozen pool status with a live auction still blocks `repay` and `settle` on this branch (open finding F12, Blend issue `#1206`; a fix is being built, not on this branch). Backstop LPs bear residual bad debt after a full liquidation fill or a decayed-bid partial fill (`full_liquidation_fill_still_settles`, `decayed_bid_partial_fill_settles_through_bad_debt`). |
 
 ## Invariants and the tests that pin them
 
 Unless another file is named, tests are in `gates/src/attacks.rs`.
+
+Core invariants in one line each:
+
+- **`gated.balance(escrow) >= cover.outstanding(escrow)` absent an issuer clawback.** `mint_for` refuses to mint beyond the GATED an escrow holds, burns lower outstanding before GATED leaves, and `claim`/`sync_orphans` release only GATED above outstanding (items 1 and 3 below; `note_without_gated_cannot_be_minted`, `outsider_fill_cannot_take_note_or_gated`, `sync_orphans_after_partial_fill`). An issuer clawback can lower an escrow balance below its outstanding NOTE; the cover then refuses more minting and settlement pools what GATED remains (see Issuer powers).
+- **NOTE moves only between the Blend pool and a registered holder.** `Note::check_transfer` rejects every other direction with `NoteError::NotAllowed` (item 2; `outsider_fill_cannot_take_note_or_gated`, `note_is_accepted_as_blend_reserve` in `gates/src/gate_e.rs`).
+- **`settle` is callable by anyone only in distress or at maturity.** A non-borrower fails `NotSettleable` unless a liquidation auction is live or the ledger timestamp has reached maturity; the borrower may call it any time (item 9; `stranger_cannot_force_healthy_exit`, `open_then_settle_with_live_auction_buyer_claims_gated`).
+- **One reserve backs one loan.** The buyer's reserve is pulled into a dedicated escrow per loan, the escrow opens once, and `cancel` works only before `open` and marks the escrow `Settled` (item 6; `second_loan_needs_its_own_reserve`, `buyer_can_cancel_funded_escrow`; direct-collateral `reserve_covers_one_loan_only`).
+
+Numbered invariants:
 
 1. **In the covered flow, GATED stays in the per-loan escrow or the cover's redemption pool and never reaches an unapproved holder or the pool.** `outsider_fill_cannot_take_note_or_gated`, `unauthorized_outsider_cannot_register_or_withdraw_note`, `note_is_accepted_as_blend_reserve` (`gates/src/gate_e.rs`), `open_loan_orphans_join_pool_before_settlement`.
 2. **NOTE moves only between the pool and registered holders; only the minter can mint or register.** `outsider_fill_cannot_take_note_or_gated`, `note_is_accepted_as_blend_reserve` (`gates/src/gate_e.rs`), `note_deploys_without_minter_auth` (constructor has no `require_auth`, `contracts/note/src/lib.rs:262-283`; `mint`, `register` and `unregister` require the minter, `contracts/note/src/lib.rs:285-310`; transfers are checked by `check_transfer`, `contracts/note/src/lib.rs:164-169`).
@@ -43,6 +52,55 @@ Unless another file is named, tests are in `gates/src/attacks.rs`.
 14. **Repay and settle accounting is exact; `settle` may top up from the caller when the reserve is short; `settle` caps the buyer's reserve at its fair share and lets the backstop absorb residual debt after a decayed-bid partial fill.** `repay_below_debt_fails_cleanly`, `repay_max_amount_absorbs_accrued_interest`, `settle_with_topup_covers_accrued_interest`, `settle_with_topup_too_low_fails_cleanly` (`gates/src/covered.rs`), `decayed_bid_partial_fill_settles_through_bad_debt` (`contracts/covered-escrow/src/lib.rs:449-512`, `contracts/cover/src/lib.rs:406-473`).
 15. **Title mode: only the desk can call the escrow, `probe` changes nothing, `pull` runs once, and inputs are validated.** `only_desk_can_call`, `probe_reverts_with_probe_ok_and_changes_nothing`, `pull_only_happens_once`, `unauthorized_contract_can_be_spender`, `negative_pay_is_rejected`, `constructor_rejects_negative_shares`, `constructor_rejects_zero_shares` (`contracts/title-escrow`).
 16. **Title mode: fault attribution has one verdict per cause, and everything else stays inconclusive.** `delivered`, `borrower_deauthorized_is_borrower_side`, `underwriter_frozen_is_underwriter_side`, `shares_moved_is_underwriter_side`, `allowance_revoked_is_underwriter_side`, `retry_after_delivery_is_inconclusive`, `host_error_is_inconclusive`, `non_allowlisted_code_is_inconclusive`, `probe_fallthrough_is_inconclusive`, `unregistered_escrow_is_rejected`, `non_sac_asset_is_rejected`, `issuer_cannot_be_underwriter`, `open_escrow_needs_admin_and_records_escrow`, `only_admin_can_deliver` (`contracts/title-desk`); escrow-side probes `allowance_expired_is_underwriter_side`, `clawback_at_underwriter_is_underwriter_side` (`contracts/title-escrow`).
+
+### Attack tests mapped to threats
+
+All 42 attack tests in `gates/src/attacks.rs`, mapped to the actor each guards against:
+
+| Test | Actor | Threat covered |
+|---|---|---|
+| `outsider_fill_cannot_take_note_or_gated` | Outsider / liquidator | Partial fill leaves seized NOTE in the pool; unregistered outsider cannot withdraw NOTE (`NotAllowed`); buyer gets only GATED above orphaned NOTE. |
+| `second_loan_needs_its_own_reserve` | Buyer / borrower | One escrow's reserve cannot fund a second loan; the same escrow cannot open twice. |
+| `revoked_buyer_cannot_block_settlement` | Issuer / buyer | Buyer revocation cannot block `settle`; `claim` delivers cash and holds GATED with `gated_held`. |
+| `stranger_cannot_force_healthy_exit` | Keeper | Non-borrower `settle` before maturity with no live auction fails `NotSettleable`. |
+| `clawback_on_one_loan_is_isolated` | Issuer | Clawback on loan A does not affect loans B and C; cover refuses further NOTE without backing; buyer A gets cash only. |
+| `note_without_gated_cannot_be_minted` | Escrow / outsider | `mint_for` refuses NOTE beyond GATED backing; only registered escrows mint; zero and negative amounts fail. |
+| `orphaned_note_redeems_from_shared_pool` | Outsider / keeper | Orphaned NOTE is pooled on settlement; approved registered redeemer withdraws NOTE and redeems at the pool rate. |
+| `clawback_loss_is_shared_pro_rata` | Issuer | Clawback on one of two full-fill loans is shared equally by both orphaned-NOTE holders. |
+| `rounding_never_overpays` | Outsider / keeper | Redemption rounds down; total payout never exceeds pool GATED. |
+| `full_liquidation_fill_still_settles` | Outsider / keeper | Full fill leaves zero debt and collateral; settle or repay still works; backstop carries unpaid debt. |
+| `zero_debt_with_collateral_still_settles` | Keeper | 0.85-price full fill leaves no debt but some collateral; settle and repay still work. |
+| `unauthorized_outsider_cannot_register_or_withdraw_note` | Outsider / issuer | Issuer-unauthorized outsider fails `register_redeemer` (`NotAuthorized`) and cannot withdraw NOTE (`NotAllowed`). |
+| `redeem_cannot_drain_unsettled_backing` | Outsider | NOTE from an open loan cannot request redemption until the loan settles and pools its orphans. |
+| `note_cannot_be_borrowed` | Outsider | With NOTE `l_factor` zero, borrowing NOTE against USDC collateral fails. |
+| `note_borrow_succeeds_when_lfactor_nonzero_control` | Control | With `l_factor` 0.9 the same NOTE borrow succeeds, showing the guard is `l_factor`. |
+| `note_unborrowable_with_zero_l_factor_alone` | Outsider | Zero `l_factor` alone blocks dust and normal NOTE borrows even when `util` and `max_util` allow them. |
+| `dust_note_borrow_fails` | Outsider | A 1-stroop NOTE borrow fails under the shipped zero-`l_factor` config. |
+| `open_loan_rejects_borrowable_note_reserve` | Buyer / borrower | `cover.open_loan` fails `NoteBorrowable` before moving the buyer's reserve when NOTE `l_factor` is nonzero. |
+| `buyer_can_cancel_funded_escrow` | Buyer / keeper | Only the buyer can cancel a `Funded` escrow; reserve returns; cancel fails on `Open`; settled escrow cannot reopen or claim. |
+| `open_rejects_borrowable_note_reserve` | Borrower | `escrow.open` fails `NoteBorrowable` before moving GATED; the same open succeeds at `l_factor` zero. |
+| `foreign_note_cannot_lock_settlement` | Outsider | Foreign NOTE withdrawn into a live escrow does not block repay or settle and does not change the buyer's payout. |
+| `governor_rejects_borrowable_note_reserve` | Pool admin | Governor rejects a NOTE reserve config with nonzero `l_factor`; zero-`l_factor` NOTE and other asset updates pass. |
+| `governor_cannot_transfer_admin` | Pool admin | Governor exposes no `propose_admin`; the pool admin cannot propose a new admin directly. |
+| `open_loan_requires_governor_admin` | Buyer / pool admin | Cover refuses `open_loan` (`NotGovernor`) until the pool admin is the configured governor. |
+| `pre_handover_queued_note_update_is_neutralised` | Pool admin | `accept_admin` cancels a NOTE update queued before handover; it cannot apply after the timelock; loans still open. |
+| `note_reserve_change_cannot_block_live_loans` | Pool admin | Attempts to re-enable NOTE borrowing, change status and change admin parameters leave NOTE `l_factor` zero; live loans repay and settle. |
+| `open_loan_rejects_unauthorized_cover` | Issuer | Cover fails `open_loan` (`NotAuthorized`) when the issuer has not authorized it on GATED. |
+| `settle_succeeds_with_cover_deauthorized` | Issuer | With cover deauthorized, settle succeeds; orphans stay outstanding and reserved; after reauthorization `sync_orphans` pools them. |
+| `settle_succeeds_with_escrow_deauthorized` | Issuer | With escrow deauthorized, settle succeeds; claim pays cash and holds all GATED until reauthorization and sync; then claim pays the remainder. |
+| `repay_succeeds_with_cover_deauthorized` | Issuer | With cover deauthorized, repay succeeds and borrower gets GATED above orphans; later sync pools orphans. |
+| `open_loan_orphans_join_pool_before_settlement` | Outsider / keeper | An open loan's orphans can be synced before settlement; after a clawback both holders get half regardless of redemption order. |
+| `sync_orphans_is_idempotent` | Keeper | Anyone can call `sync_orphans` with no auth; a second call changes no balances. |
+| `sync_orphans_after_partial_fill` | Keeper | Sync records exact orphans after partial fills; later repay and settle do not double count; both liquidators redeem in full. |
+| `cover_clawback_loss_is_shared_pro_rata` | Issuer | Clawback on pooled GATED halves the rate for both holders; a later healthy loan joins an empty pool at par. |
+| `note_deploys_without_minter_auth` | Deployer / outsider | NOTE deploys with no auth entries; minter is fixed in config and only the minter can mint or register. |
+| `pool_orphans_and_sync_orphans_auth` | Outsider / keeper | `cover.pool_orphans` needs the registered escrow's auth; stranger and no-auth calls fail; unregistered address fails `NotEscrow`; anyone can call `sync_orphans`. |
+| `redeem_stranger_cannot_burn_holders_note` | Outsider | A stranger cannot request redemption of another holder's NOTE; `request_redeem` needs holder auth. |
+| `open_loan_clawback_sync_inside_redeem_delay_shares_pro_rata` | Issuer / keeper | Clawback and an open loan's sync during the one-day delay set the lower rate before completion; both holders get half; pending cap holds. |
+| `redeem_delay_and_min_payout` | Outsider / keeper | Completion before 17,280 ledgers fails `RedeemTooEarly`; below `min_payout` fails `PayoutBelowMin`; a second request fails `RedeemPending`. |
+| `redeem_zero_payout_reverts_and_stranger_can_complete_for_holder` | Keeper / outsider | Zero pool yields `ZeroPayout` and stays pending; a stranger with no auth can complete another holder's request and only the holder is paid. |
+| `buyer_cannot_block_repay_by_refusing_reserve` | Buyer | Lowering the USDC trustline limit cannot block repay; reserve stays in escrow with `cash_held`; claim retries after restore. |
+| `decayed_bid_partial_fill_settles_through_bad_debt` | Outsider / keeper | 99% fill at 0.90 leaves 10 NOTE and 425.0427129 USDC debt; settle fills through the cover, buyer pays 4.2925022 USDC and gets 10 NOTE; backstop absorbs residual debt. |
 
 ## Findings
 
@@ -93,6 +151,10 @@ The issuer controls GATED: auth required, revocable and clawback. It must author
 - **Revocation and deauthorization.** The issuer can revoke the buyer on GATED. The GATED transfer in `claim` then fails, the escrow emits `gated_held`, and the GATED stays locked in the escrow until the issuer re-authorizes the buyer (`revoked_buyer_cannot_block_settlement`). Deauthorizing the escrow or the cover does not block `settle` or `repay`: the GATED transfer to the cover fails harmlessly, orphans stay outstanding and reserved in the escrow, and a later `sync_orphans` retries after re-authorization (`settle_succeeds_with_escrow_deauthorized`, `settle_succeeds_with_cover_deauthorized`, `repay_succeeds_with_cover_deauthorized`).
 - **Buyer reserve refusal.** On `repay`, if the buyer's USDC transfer fails (for example a trustline limit of zero), the escrow emits `cash_held` and keeps the reserve; `claim` retries the transfer (`buyer_cannot_block_repay_by_refusing_reserve`).
 
+### Orphaned NOTE collateral
+
+NOTE's `c_factor` stays 0.90 on this branch. A liquidation filler that holds a seized NOTE position can therefore use it as Blend collateral to borrow other assets until the NOTE is redeemed. `l_factor` zero stops the NOTE reserve itself being borrowed out of the pool; it does not stop a holder using NOTE as collateral. See also "NOTE amount validation on this branch" below.
+
 ### Governor owner powers
 
 On this branch the governor owner can call `accept_admin`, `queue_set_reserve`, `cancel_set_reserve`, `update_pool`, `set_status` (status 0 only) and `set_emissions_config` (`contracts/pool-governor/src/lib.rs:78-121`). There is no `propose_admin`. `queue_set_reserve` rejects a NOTE config with `l_factor != 0` (`contracts/pool-governor/src/lib.rs:88-95`), and `accept_admin` cancels a NOTE reserve update queued before the handover (`contracts/pool-governor/src/lib.rs:78-85`). Other reserve fields and `update_pool` arguments are not bounded on this branch.
@@ -128,8 +190,4 @@ The gate (a) backstop was funded through Blend's testnet faucet endpoint, which 
 
 ## How to report a vulnerability
 
-Do not open a public issue for an unfixed vulnerability. Send a private report to:
-
-`CONTACT: to be filled by owner`
-
-Include the affected contract and commit hash, the steps or test that reproduces the issue, and whether funds are at risk. This contact line is a placeholder for the repository owner to fill in.
+Open a GitHub issue in this repository. Include the affected contract and commit hash, the steps or test that reproduces the issue, and whether funds are at risk.

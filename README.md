@@ -276,7 +276,7 @@ rustup target add wasm32v1-none
 
 ### Tests
 
-This branch has no `Makefile`. Until the ops lane's `Makefile` merges, from the repo root in WSL or Linux run:
+This branch has no `Makefile`. Once the ops lane's `Makefile` merges, run `make test`. Until then, from the repo root in WSL or Linux run:
 
 ```bash
 CARGO_TARGET_DIR=$HOME/tidelock-target cargo test -p gates   # about 90 seconds

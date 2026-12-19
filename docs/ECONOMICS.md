@@ -1,6 +1,6 @@
 # Buyer economics
 
-This document describes who pays what, and who receives what, in the covered-loan flow. Every formula is taken from the contracts on this branch; where the code does not define a number, that is stated instead of estimated. Test names refer to `gates/src/attacks.rs` unless another file is named. Amounts are in USDC or GATED units unless stroops are called out.
+This document describes who pays what, and who receives what, in the covered-loan flow. Every formula is taken from the contracts on this branch; where the code does not define a number, that is stated instead of estimated. Test names refer to `gates/src/attacks.rs` unless another file is named. Amounts are in USDC or GATED units unless stroops are called out. All numeric examples use the test parameters (`C = 1,000`, `R = 1,000`, borrow `850`, mock oracle at 0.90 etc.); they are test values, not market data.
 
 ## Who the buyer is
 
@@ -217,6 +217,30 @@ Setup used by the main attack and covered-loan tests: `C = 1,000 GATED`, loan `=
 | **Cancel** before open | 0 | 1,000 USDC | 0 | keeps 1,000 GATED | — |
 
 For the partial fill, `s` is set by Blend's auction and the tests assert only `s > 0` (`outsider_fill_cannot_take_note_or_gated`). On repayment instead of settlement, the borrower receives `1,000 - s` GATED and the buyer receives the full 1,000 USDC.
+
+## Capital efficiency
+
+- **Full reserve per loan.** The buyer reserves at least the principal (`borrow <= reserve`; `ReserveBelowLoan`) and one reserve cannot back a second loan (`second_loan_needs_its_own_reserve`). Two loans need two reserves.
+- **The reserve does not earn.** It stays idle in the escrow and is never supplied to Blend, so the buyer receives no Blend interest or other yield. Blend interest on the borrower's debt goes to the pool's USDC suppliers.
+- **The reserve comes back when unused.** Repay returns the full reserve; ordinary settlement returns `max(0, R - d)` on `claim`; a decayed-bid settlement returns the reserve above the buyer's fair share; `cancel` returns all of it before `open`. Recovered USDC can be reused for another loan.
+- **Interest above the reserve is not pre-funded.** When `d > R`, a settle caller must top up `d - R` (or the excess above the buyer's cap in the bad-debt path), capped by `max_topup`; the buyer is never asked for more. The buyer's downside is capped at the reserve.
+- **The cost of the guarantee is no leverage and no yield on the reserve.** The buyer's return is the value of the GATED received minus the USDC paid, less the opportunity cost of idle reserve. In the test case (`C = 1,000`, `d = 850`, `R = 1,000`, mock price 0.90), 850 USDC paid for 1,000 GATED marked at 900 USDC is a 50 USDC arithmetic difference before interest above the reserve, clawback, or opportunity cost. This uses test values, not market data.
+- **No fee parameters.** No contract charges the buyer or any other party, so there is no fee revenue that offsets the idle-reserve cost. Any fee or yield distribution would be a contract change, not present on this branch.
+
+## Assumed vs implemented
+
+| Item | Status | Evidence |
+|---|---|---|
+| One reserve per loan; `borrow <= reserve`; reserve held in escrow, not supplied to Blend | Implemented | `contracts/covered-escrow/src/lib.rs` `open`; `second_loan_needs_its_own_reserve` |
+| Full reserve returned on repay or cancel; unused reserve returned on claim | Implemented | `open_then_borrower_repays_gets_gated_back_buyer_gets_reserve`, `buyer_can_cancel_funded_escrow`, `buyer_cannot_block_repay_by_refusing_reserve` |
+| Settlement pays debt from the reserve, caller top-up for any shortfall, capped by `max_topup` | Implemented | `settle_with_topup_covers_accrued_interest`, `settle_with_topup_too_low_fails_cleanly` |
+| Decayed-bid bad-debt path caps the buyer at `buyer_cap` and lets the backstop absorb residual debt | Implemented | `decayed_bid_partial_fill_settles_through_bad_debt` |
+| Shared pro-rata redemption, delayed two-step request with `min_payout` | Implemented | `orphaned_note_redeems_from_shared_pool`, `redeem_delay_and_min_payout`, `clawback_loss_is_shared_pro_rata`, `cover_clawback_loss_is_shared_pro_rata` |
+| No fee, no buyer yield, no keeper reward | Implemented (absent) | No fee or reward field in `contracts/` |
+| Buyer can exit an `Open` loan unilaterally | Not supported | `cancel` works only while `Funded`; after `open` the buyer depends on repay, a settle caller, or claim |
+| GATED market price and realised value; buyer's opportunity cost | Assumed / off-chain test values | Mock oracle is moved to 0.90 or 0.85 in tests; no contract prices GATED and no market data is claimed |
+| Buyer demand for full-reserve cover; issuer approves the cover, each escrow and each redeemer | Assumed / off-chain | Not testable in code; no market data is claimed |
+| Legal redemption and enforceability of issuer controls | Assumed / off-chain | Issuer keys, flags and oracle are mocked in tests and testnet |
 
 ## What the code does not define
 
