@@ -1,0 +1,33 @@
+STELLAR ?= stellar
+CARGO_TARGET_DIR ?= target
+WASM_DIR := $(CARGO_TARGET_DIR)/wasm32v1-none/release
+
+export CARGO_TARGET_DIR
+
+.PHONY: all fmt test build verify demo
+
+all: fmt test build verify
+
+fmt:
+	cargo fmt --all -- --check
+
+test:
+	cargo test -p gates
+	cargo test --workspace --exclude gates
+
+build:
+	$(STELLAR) contract build --locked
+
+verify:
+	cd blend-wasm && sha256sum -c SHA256SUMS
+	$(STELLAR) contract build --locked --package covered-escrow
+	$(STELLAR) contract build --locked --package title-escrow
+	$(STELLAR) contract build --locked --package pool-governor
+	cmp $(WASM_DIR)/covered_escrow.wasm gates/testdata/covered_escrow.wasm
+	cmp $(WASM_DIR)/title_escrow.wasm contracts/title-desk/testdata/title_escrow.wasm
+	@if [ -f contracts/pool-governor/testdata/pool_governor.wasm ]; then \
+		cmp $(WASM_DIR)/pool_governor.wasm contracts/pool-governor/testdata/pool_governor.wasm; \
+	fi
+
+demo:
+	bash scripts/demo.sh
