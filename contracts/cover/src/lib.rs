@@ -46,6 +46,7 @@ const DAY_IN_LEDGERS: u32 = 17280;
 const TTL_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
 const TTL_EXTEND_TO: u32 = 90 * DAY_IN_LEDGERS;
 const SCALAR_12: i128 = 1_000_000_000_000;
+const ZERO_BID_BLOCKS: u32 = 400;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -405,7 +406,9 @@ impl Cover {
     /// so the cover never holds debt, then withdraw any NOTE lot. The escrow
     /// first sends the cover `amount` cash, at least the scaled bid; Blend
     /// refunds the excess repayment and the lot to the escrow, leaving the
-    /// cover's position empty. Only the registered `escrow` may call it.
+    /// cover's position empty. From block 400 the bid is zero and Blend
+    /// refuses a repayment, so the cover fills alone and returns the cash.
+    /// Only the registered `escrow` may call it.
     pub fn fill_auction(e: Env, escrow: Address, amount: i128) {
         escrow.require_auth();
         if !is_escrow(&e, &escrow) {
@@ -414,21 +417,28 @@ impl Cover {
         let config = load(&e);
         let me = e.current_contract_address();
         let pool = blend::Client::new(&e, &config.pool);
-        let fill = vec![
+        let mut fill = vec![
             &e,
             blend::Request {
                 request_type: 6,
                 address: escrow.clone(),
                 amount: 100,
             },
-            blend::Request {
+        ];
+        let bid_left =
+            e.ledger().sequence() < pool.get_auction(&0, &escrow).block + ZERO_BID_BLOCKS;
+        if bid_left {
+            fill.push_back(blend::Request {
                 request_type: 5,
                 address: config.cash.clone(),
                 amount,
-            },
-        ];
-        authorize_pool_pull(&e, &config.pool, &config.cash, amount);
+            });
+            authorize_pool_pull(&e, &config.pool, &config.cash, amount);
+        }
         pool.submit(&me, &me, &escrow, &fill);
+        if !bid_left {
+            token::Client::new(&e, &config.cash).transfer(&me, &escrow, &amount);
+        }
 
         let note_reserve = pool.get_reserve(&config.note);
         let b_tokens = pool

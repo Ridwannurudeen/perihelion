@@ -333,31 +333,7 @@ fn on_ice_decayed_auction_repay_waits_until_stale() {
 fn decayed_partial_fill_just_after_block_200_settles() {
     let cf = CoverFixture::new();
     let f = &cf.f;
-    let loan = open_loan(&cf, far_maturity(&f.env));
-    let liquidator = f.approved_holder(0);
-    f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
-    f.pool.submit(
-        &liquidator,
-        &liquidator,
-        &liquidator,
-        &vec![
-            &f.env,
-            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE),
-        ],
-    );
-    f.set_note_price(0_9000000);
-    f.start_note_liquidation(&loan.escrow);
-    f.jump_blocks(205);
-    f.set_note_price(0_9000000);
-    f.pool.submit(
-        &liquidator,
-        &liquidator,
-        &liquidator,
-        &vec![
-            &f.env,
-            f.request(REQ_FILL_USER_LIQUIDATION, &loan.escrow, 99),
-        ],
-    );
+    let loan = partly_filled(&cf, 205);
     let stranger = Address::generate(&f.env);
     settle_and_check(&cf, &loan, &stranger);
     assert_eq!(f.gated.token.balance(&loan.buyer), 10 * SCALAR_7);
@@ -378,7 +354,10 @@ fn on_ice_after_early_partial_fill_still_settles() {
         &liquidator,
         &liquidator,
         &liquidator,
-        &vec![&f.env, f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE)],
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE),
+        ],
     );
     f.set_note_price(0_9000000);
     f.start_note_liquidation(&loan.escrow);
@@ -402,4 +381,80 @@ fn on_ice_after_early_partial_fill_still_settles() {
     let paid = RESERVE - buyer_cash;
     assert!(paid == debt || paid == debt + 1, "paid {paid} of {debt}");
     assert_eq!(backstop_debt(f), 0);
+}
+
+/// Open a loan, let an outside liquidator fill 99% of its auction at
+/// `blocks`, then return the loan.
+fn partly_filled(cf: &CoverFixture, blocks: u32) -> Loan {
+    let f = &cf.f;
+    let loan = open_loan(cf, far_maturity(&f.env));
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE),
+        ],
+    );
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&loan.escrow);
+    f.jump_blocks(blocks);
+    f.set_note_price(0_9000000);
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            &f.env,
+            f.request(REQ_FILL_USER_LIQUIDATION, &loan.escrow, 99),
+        ],
+    );
+    loan
+}
+
+/// From block 400 the remaining bid is zero: the cover's fill takes on no
+/// debt, the buyer pays nothing for the kept NOTE, and the backstop takes
+/// the residual debt.
+#[test]
+fn zero_bid_partial_fill_settles() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let loan = partly_filled(&cf, 300);
+    f.jump_blocks(150);
+    f.set_note_price(0_9000000);
+    let stranger = Address::generate(&f.env);
+    assert_eq!(settle_and_check(&cf, &loan, &stranger), RESERVE);
+    assert_eq!(f.gated.token.balance(&loan.buyer), 10 * SCALAR_7);
+    assert!(backstop_debt(f) > 0);
+}
+
+/// Once the partly filled auction is stale, anyone may delete it. With no
+/// auction and before maturity a stranger cannot settle; anyone may start a
+/// new auction of the kept NOTE, and once its bid has decayed to zero the
+/// stranger settles and the backstop takes the residual debt.
+#[test]
+fn stale_partial_auction_deleted_then_new_auction_settles() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let loan = partly_filled(&cf, 300);
+    f.jump_blocks(500);
+    f.set_note_price(0_9000000);
+    f.pool.del_auction(&0, &loan.escrow);
+    let stranger = Address::generate(&f.env);
+    let escrow = CoveredEscrowClient::new(&f.env, &loan.escrow);
+    sign_settle(&f.env, &loan.escrow, &stranger);
+    assert_eq!(
+        escrow.try_settle(&stranger, &0).err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::NotSettleable as u32)
+    );
+    f.env.mock_all_auths();
+    let auction = f.start_note_liquidation(&loan.escrow);
+    assert_eq!(auction.lot.get(f.note.id.clone()), Some(10 * SCALAR_7));
+    f.jump_blocks(450);
+    f.set_note_price(0_9000000);
+    assert_eq!(settle_and_check(&cf, &loan, &stranger), RESERVE);
+    assert!(backstop_debt(f) > 0);
 }
