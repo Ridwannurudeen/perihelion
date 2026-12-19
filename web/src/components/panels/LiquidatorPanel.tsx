@@ -159,8 +159,7 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
     ctx.market.pooledNotes > ctx.market.pendingNotes
       ? ctx.market.pooledNotes - ctx.market.pendingNotes
       : 0n;
-  const exceedsPool =
-    redeemAmountPositive && redeemAmount.value > requestable;
+  const exceedsPool = redeemAmountPositive && redeemAmount.value > requestable;
   const poolEmpty = requestable <= 0n;
   const rate = formatRate(ctx.market.pooledGated, ctx.market.pooledNotes, 4);
   // An empty minimum means no minimum (0); a typed value must parse.
@@ -400,8 +399,9 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
         <p className="action-copy">
           Burns the holder's NOTE now and reserves it against the shared pool.
           The payout is fixed a day later by <code>complete_redeem</code>, pro
-          rata and rounded down: <code>amount × pooled GATED ÷ pooled NOTE</code>
-          , with pooled GATED capped by the GATED the cover actually holds.
+          rata and rounded down:{" "}
+          <code>amount × pooled GATED ÷ pooled NOTE</code>, with pooled GATED
+          capped by the GATED the cover actually holds.
         </p>
         <div className="inline-figures">
           <span>
@@ -484,7 +484,9 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
                 type="button"
                 className="link-btn"
                 onClick={() =>
-                  setMinPayoutInput(formatUnits(payout, { minFractionDigits: 0 }))
+                  setMinPayoutInput(
+                    formatUnits(payout, { minFractionDigits: 0 }),
+                  )
                 }
               >
                 Use today's estimate ({formatUnits(payout)})

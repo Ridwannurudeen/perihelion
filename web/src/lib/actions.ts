@@ -240,6 +240,14 @@ export async function repayLoanAction(
 export interface SettleOutcome {
   /** USDC left in the escrow after settle: the buyer's claimable cash. */
   cashLeft: bigint;
+  /** USDC the caller's top-up added. */
+  toppedUp: bigint;
+  /**
+   * USDC that left the escrow and the caller together. The reserve path
+   * repays Blend's whole live debt; the cover-fill path pays only the cover's
+   * decayed bid, and Blend moves the rest of the debt to the backstop.
+   */
+  paid: bigint;
 }
 
 export async function settleLoanAction(
@@ -247,16 +255,20 @@ export async function settleLoanAction(
   escrow: string,
   maxTopup: bigint,
 ): Promise<TxOutcome<SettleOutcome>> {
+  const usdc = await getSacClient(ctx.deployment, ctx.deployment.contracts.usdc);
+  const caller = ctx.signer.address;
+  const escrowBefore = (await usdc.balance({ id: escrow })).result;
+  const callerBefore = (await usdc.balance({ id: caller })).result;
   const out = await submitAssembled(
-    escrowClient(ctx, escrow).settle(
-      { caller: ctx.signer.address, max_topup: maxTopup },
-      TX_OPTIONS,
-    ),
+    escrowClient(ctx, escrow).settle({ caller, max_topup: maxTopup }, TX_OPTIONS),
     ctx,
   );
-  const usdc = await getSacClient(ctx.deployment, ctx.deployment.contracts.usdc);
   const cashLeft = (await usdc.balance({ id: escrow })).result;
-  return { ...out, result: { cashLeft } };
+  const toppedUp = callerBefore - (await usdc.balance({ id: caller })).result;
+  return {
+    ...out,
+    result: { cashLeft, toppedUp, paid: escrowBefore - cashLeft + toppedUp },
+  };
 }
 
 /**

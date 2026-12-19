@@ -88,10 +88,13 @@ export function settlePlan(input: SettleInputs): SettlePlan {
 }
 
 /**
- * The debt read from the last snapshot uses Blend's stored rate; interest
- * accrues until the call lands. Settle pulls only the real shortfall, so a
- * 0.1% margin on the cap is never charged unless needed.
+ * Top-up to prefill. The snapshot's debt uses Blend's stored rate and
+ * interest accrues on the whole debt until the call lands, so the margin goes
+ * on the debt (or, for a cover fill, the bid bound) before the escrow's usable
+ * cash is subtracted. Settle pulls only the real shortfall.
  */
-export function withAccrualMargin(amount: bigint): bigint {
-  return amount > 0n ? amount + amount / 1000n + 1n : 0n;
+export function suggestedTopup(input: SettleInputs, plan: SettlePlan): bigint {
+  const owed = plan.branch === "coverFill" ? input.auctionBid : input.debt;
+  if (owed <= 0n) return 0n;
+  return positive(owed + owed / 1000n + 1n - plan.usable);
 }

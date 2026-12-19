@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { settleLoanAction } from "../../lib/actions";
 import { formatAmount, formatUnits, parseUnits } from "../../lib/format";
 import { canSettle } from "../../lib/roles";
-import { settlePlan, withAccrualMargin } from "../../lib/settle";
+import { settlePlan, suggestedTopup } from "../../lib/settle";
 import { buildGateContext, type ConsoleContext } from "../types";
 import { ActionGate, Field, Spinner } from "../ui";
 
@@ -11,8 +11,8 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
   const decision = canSettle(buildGateContext(role, ctx));
   const loan = ctx.selectedLoan;
   const usdc = ctx.deployment.contracts.usdc;
-  const plan = loan
-    ? settlePlan({
+  const inputs = loan
+    ? {
         debt: loan.debt,
         cash: loan.usdcCash,
         reserve: loan.loan.reserve,
@@ -21,12 +21,14 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
         auctionLive: loan.auction !== null,
         auctionBid:
           loan.auction?.bid.find((entry) => entry.asset === usdc)?.amount ?? 0n,
-      })
+      }
     : null;
+  const plan = inputs ? settlePlan(inputs) : null;
   const shortfall = plan?.topupNeeded ?? 0n;
-  const suggested = formatUnits(withAccrualMargin(shortfall), {
-    minFractionDigits: 0,
-  });
+  const suggested = formatUnits(
+    inputs && plan ? suggestedTopup(inputs, plan) : 0n,
+    { minFractionDigits: 0 },
+  );
   const [topupInput, setTopupInput] = useState(suggested);
 
   useEffect(() => {
@@ -49,20 +51,23 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
     const escrow = ctx.selectedEscrow;
     if (!actionCtx || !escrow || !parsed.ok) return;
     const topup = parsed.value;
-    const branch = plan?.branch ?? "reserve";
+    // Blend's debt before the call, at the snapshot's stored rate; the live
+    // debt is at least this much.
+    const debtBefore = loan?.debt ?? 0n;
     await ctx.performAction(
       {
         key,
         role,
-        action:
-          branch === "coverFill" ? "Settle loan (cover fills auction)" : "Settle loan",
+        action: "Settle loan",
         sources: ["escrow", "cover", "pool", "note", "sac"],
         successSummary: (result) =>
           `${
-            branch === "coverFill"
-              ? "Settled the loan: the cover filled the rest of the decayed auction, Blend moved the escrow's remaining debt to the backstop, and the escrow paid the cover's bid from the reserve up to the buyer's share"
-              : "Settled the loan: repaid Blend from the reserve, withdrew and burned the escrow's NOTE and deleted any live auction"
-          }${topup > 0n ? ` (top-up allowed up to ${formatAmount(topup, "USDC")}, only the real shortfall is pulled)` : ""}. ${
+            debtBefore === 0n
+              ? "Settled with no Blend debt left: withdrew and burned any NOTE the escrow still had and pooled any orphaned NOTE."
+              : result.paid < debtBefore
+              ? `Settled through the cover: the escrow's ${formatAmount(debtBefore, "USDC")} Blend debt was cleared for ${formatAmount(result.paid, "USDC")}, the cover's bid on the decayed auction, and Blend moved the remaining ${formatAmount(debtBefore - result.paid, "USDC")} or more to the backstop.`
+              : `Settled from the reserve: paid Blend's ${formatAmount(result.paid, "USDC")} debt, withdrew and burned the escrow's NOTE and deleted any live auction.`
+          } The caller's top-up was ${formatAmount(result.toppedUp, "USDC")}. ${
             result.cashLeft > 0n
               ? `${formatAmount(result.cashLeft, "USDC")} stays in the escrow for the buyer's claim.`
               : "No cash is left in the escrow."
@@ -105,7 +110,9 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
             </span>
           </div>
           <p className={`settle-branch settle-branch-${plan.branch}`}>
-            {plan.branch === "coverFill"
+            {loan.debt === 0n
+              ? "Expected path: Blend holds no debt for this escrow (a full liquidation fill clears it), so settle only burns any NOTE left and pools any orphaned NOTE; the reserve stays for the buyer's claim."
+              : plan.branch === "coverFill"
               ? `Expected path: the auction is live and the debt is above the buyer's share, so the cover fills the decayed auction and the backstop absorbs the residual debt. The escrow pays the cover's bid from up to ${formatUnits(plan.usable)} USDC of reserve; the top-up covers any bid above that.`
               : plan.usable < loan.usdcCash
                 ? `Expected path: repay from the reserve, capped at the buyer's share (${formatUnits(plan.usable)} USDC); the caller tops up the rest of the debt.`
@@ -116,7 +123,7 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
       <Field
         label="Max top-up (USDC)"
         htmlFor={`settle-topup-${role}`}
-        hint="Prefilled with the expected top-up plus 0.1% for interest accrued since the last read. Only the real shortfall is pulled; anything above it is never taken."
+        hint="Prefilled with 0.1% on top of the debt (or the cover's bid bound) for interest accrued since the last read, minus the escrow cash the contract will use. Only the real shortfall is pulled; anything above it is never taken."
         error={!parsed.ok ? parsed.error : null}
       >
         <input

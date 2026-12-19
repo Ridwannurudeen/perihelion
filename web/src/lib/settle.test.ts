@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { settlePlan, withAccrualMargin } from "./settle";
+import { settlePlan, suggestedTopup } from "./settle";
 
 const ONE = 10_000_000n;
 const base = {
@@ -78,8 +78,38 @@ describe("settlePlan mirrors covered-escrow::settle", () => {
     expect(plan.topupNeeded).toBe(200n * ONE);
   });
 
-  it("adds a 0.1% accrual margin only to a positive cap", () => {
-    expect(withAccrualMargin(0n)).toBe(0n);
-    expect(withAccrualMargin(1_000n)).toBe(1_002n);
+  it("puts the accrual margin on the whole debt, not on the shortfall", () => {
+    // Cash covers the snapshot debt exactly: interest accrued before the call
+    // lands still needs a small top-up.
+    const input = {
+      ...base,
+      cash: 850n * ONE,
+      debt: 850n * ONE,
+      kept: 1_000n * ONE,
+      auctionLive: false,
+    };
+    const plan = settlePlan(input);
+    expect(plan.topupNeeded).toBe(0n);
+    expect(suggestedTopup(input, plan)).toBe((850n * ONE) / 1000n + 1n);
+  });
+
+  it("bounds a cover-fill top-up by the bid plus margin above usable cash", () => {
+    const input = {
+      ...base,
+      cash: 300n * ONE,
+      debt: 640n * ONE,
+      kept: 500n * ONE,
+      auctionLive: true,
+      auctionBid: 425n * ONE,
+    };
+    const plan = settlePlan(input);
+    expect(suggestedTopup(input, plan)).toBe(
+      425n * ONE + (425n * ONE) / 1000n + 1n - 300n * ONE,
+    );
+  });
+
+  it("suggests nothing when there is no debt", () => {
+    const input = { ...base, debt: 0n, kept: 1_000n * ONE, auctionLive: false };
+    expect(suggestedTopup(input, settlePlan(input))).toBe(0n);
   });
 });
