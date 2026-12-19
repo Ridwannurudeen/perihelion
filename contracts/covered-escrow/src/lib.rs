@@ -128,18 +128,26 @@ fn authorize_pool_pull(e: &Env, pool: &Address, token: &Address, amount: i128) {
     ]);
 }
 
-fn current_debt(loan: &Loan, pool: &PoolClient, user: &Address) -> i128 {
-    let reserve = pool.get_reserve(&loan.cash);
-    let d_tokens = pool
-        .get_positions(user)
+fn position_state(
+    loan: &Loan,
+    pool: &PoolClient,
+    positions: &blend::Positions,
+) -> (i128, bool, bool) {
+    let cash_reserve = pool.get_reserve(&loan.cash);
+    let d_tokens = positions
         .liabilities
-        .get(reserve.config.index)
+        .get(cash_reserve.config.index)
         .unwrap_or(0);
-    if d_tokens == 0 {
+    let debt = if d_tokens == 0 {
         0
     } else {
-        (d_tokens * reserve.data.d_rate + SCALAR_12 - 1) / SCALAR_12
-    }
+        (d_tokens * cash_reserve.data.d_rate + SCALAR_12 - 1) / SCALAR_12
+    };
+    let collateral = positions
+        .collateral
+        .get(pool.get_reserve(&loan.note).config.index)
+        .unwrap_or(0);
+    (debt, d_tokens > 0, collateral > 0)
 }
 
 /// The GATED the escrow may release: whatever it holds above the NOTE still
@@ -251,21 +259,22 @@ impl CoveredEscrow {
         loan.borrower.require_auth();
         let me = e.current_contract_address();
         let pool = PoolClient::new(&e, &loan.pool);
-        let debt = current_debt(&loan, &pool, &me);
+        let positions = pool.get_positions(&me);
+        let (debt, has_debt, has_collateral) = position_state(&loan, &pool, &positions);
         if max_amount < debt {
             panic_with_error!(&e, EscrowError::MaxBelowDebt);
         }
         token::Client::new(&e, &loan.cash).transfer(&loan.borrower, &me, &max_amount);
 
         let auction_live = pool.try_get_auction(&AUCTION_USER_LIQUIDATION, &me).is_ok();
-        let mut requests: Vec<Request> = vec![
-            &e,
-            Request {
+        let mut requests: Vec<Request> = Vec::new(&e);
+        if has_debt {
+            requests.push_back(Request {
                 request_type: REQ_REPAY,
                 address: loan.cash.clone(),
                 amount: max_amount,
-            },
-        ];
+            });
+        }
         if auction_live {
             requests.push_back(Request {
                 request_type: REQ_DELETE_LIQUIDATION_AUCTION,
@@ -273,16 +282,22 @@ impl CoveredEscrow {
                 amount: 0,
             });
         }
-        requests.push_back(Request {
-            request_type: REQ_WITHDRAW_COLLATERAL,
-            address: loan.note.clone(),
-            amount: loan.collateral_amount * 2,
-        });
+        if has_collateral {
+            requests.push_back(Request {
+                request_type: REQ_WITHDRAW_COLLATERAL,
+                address: loan.note.clone(),
+                amount: loan.collateral_amount * 2,
+            });
+        }
 
         let note = token::Client::new(&e, &loan.note);
         let note_before = note.balance(&me);
-        authorize_pool_pull(&e, &loan.pool, &loan.cash, max_amount);
-        pool.submit(&me, &me, &me, &requests);
+        if has_debt {
+            authorize_pool_pull(&e, &loan.pool, &loan.cash, max_amount);
+        }
+        if !requests.is_empty() {
+            pool.submit(&me, &me, &me, &requests);
+        }
 
         let withdrawn = note.balance(&me) - note_before;
         if withdrawn > 0 {
@@ -317,13 +332,14 @@ impl CoveredEscrow {
         }
         let me = e.current_contract_address();
         let pool = PoolClient::new(&e, &loan.pool);
+        let positions = pool.get_positions(&me);
+        let (debt, has_debt, has_collateral) = position_state(&loan, &pool, &positions);
         let auction_live = pool.try_get_auction(&AUCTION_USER_LIQUIDATION, &me).is_ok();
         if caller != loan.borrower && !auction_live && e.ledger().timestamp() < loan.maturity {
             panic_with_error!(&e, EscrowError::NotSettleable);
         }
         caller.require_auth();
 
-        let debt = current_debt(&loan, &pool, &me);
         let cash = token::Client::new(&e, &loan.cash);
         let available = cash.balance(&me);
         let shortfall = if available < debt {
@@ -337,14 +353,14 @@ impl CoveredEscrow {
         if shortfall > 0 {
             cash.transfer(&caller, &me, &shortfall);
         }
-        let mut requests: Vec<Request> = vec![
-            &e,
-            Request {
+        let mut requests: Vec<Request> = Vec::new(&e);
+        if has_debt {
+            requests.push_back(Request {
                 request_type: REQ_REPAY,
                 address: loan.cash.clone(),
                 amount: debt,
-            },
-        ];
+            });
+        }
         if auction_live {
             requests.push_back(Request {
                 request_type: REQ_DELETE_LIQUIDATION_AUCTION,
@@ -352,16 +368,22 @@ impl CoveredEscrow {
                 amount: 0,
             });
         }
-        requests.push_back(Request {
-            request_type: REQ_WITHDRAW_COLLATERAL,
-            address: loan.note.clone(),
-            amount: loan.collateral_amount * 2,
-        });
+        if has_collateral {
+            requests.push_back(Request {
+                request_type: REQ_WITHDRAW_COLLATERAL,
+                address: loan.note.clone(),
+                amount: loan.collateral_amount * 2,
+            });
+        }
 
         let note = token::Client::new(&e, &loan.note);
         let note_before = note.balance(&me);
-        authorize_pool_pull(&e, &loan.pool, &loan.cash, debt);
-        pool.submit(&me, &me, &me, &requests);
+        if has_debt {
+            authorize_pool_pull(&e, &loan.pool, &loan.cash, debt);
+        }
+        if !requests.is_empty() {
+            pool.submit(&me, &me, &me, &requests);
+        }
 
         let withdrawn = note.balance(&me) - note_before;
         if withdrawn > 0 {

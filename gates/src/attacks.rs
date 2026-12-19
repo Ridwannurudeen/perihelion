@@ -720,6 +720,239 @@ fn orphaned_note_redeems_for_gated_after_settle() {
     assert_eq!(f.gated.token.balance(&outsider), orphaned);
 }
 
+fn open_liquidation_loan(
+    cf: &CoverFixture,
+    maturity: u64,
+) -> (Address, Address, Address, Address) {
+    let f = &cf.f;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE),
+        ],
+    );
+    let escrow_id = open_loan_id(cf, &borrower, &buyer, COLLATERAL, LOAN, RESERVE, maturity);
+    (escrow_id, borrower, buyer, liquidator)
+}
+
+fn fill_full_auction(cf: &CoverFixture, escrow_id: &Address, liquidator: &Address) -> i128 {
+    let f = &cf.f;
+    f.pool.submit(
+        liquidator,
+        liquidator,
+        liquidator,
+        &vec![&f.env, f.request(REQ_FILL_USER_LIQUIDATION, escrow_id, 100)],
+    );
+    let seized = f
+        .pool
+        .get_positions(liquidator)
+        .collateral
+        .get(1)
+        .unwrap_or(0);
+    assert!(seized > 0, "liquidator holds the seized NOTE position");
+    seized
+}
+
+fn settle_and_claim(cf: &CoverFixture, escrow_id: &Address, caller: &Address, buyer: &Address) {
+    let f = &cf.f;
+    let escrow = CoveredEscrowClient::new(&f.env, escrow_id);
+    sign_settle(&f.env, escrow_id, caller);
+    escrow.settle(caller, &0);
+    f.env.mock_all_auths();
+    assert_eq!(escrow.loan().status, Status::Settled);
+    let outstanding = cf.cover.outstanding(escrow_id);
+    assert!(outstanding <= COLLATERAL);
+    assert_eq!(f.gated.token.balance(escrow_id), COLLATERAL);
+    assert_eq!(f.usdc.token.balance(escrow_id), RESERVE);
+
+    sign_claim(&f.env, escrow_id, buyer);
+    escrow.claim();
+    f.env.mock_all_auths();
+    assert_eq!(f.gated.token.balance(buyer), COLLATERAL - outstanding);
+    assert_eq!(f.gated.token.balance(escrow_id), outstanding);
+    assert_eq!(f.usdc.token.balance(buyer), RESERVE);
+    assert_eq!(f.usdc.token.balance(escrow_id), 0);
+}
+
+fn repay_and_claim(cf: &CoverFixture, escrow_id: &Address, borrower: &Address, buyer: &Address) {
+    let f = &cf.f;
+    let escrow = CoveredEscrowClient::new(&f.env, escrow_id);
+    let borrower_before = f.usdc.token.balance(borrower);
+    assert!(borrower_before > 0);
+    sign_repay(&f.env, &f.usdc.id, escrow_id, borrower, borrower_before);
+    escrow.repay(&borrower_before);
+    f.env.mock_all_auths();
+    assert_eq!(escrow.loan().status, Status::Settled);
+    assert_eq!(
+        f.usdc.token.balance(borrower),
+        borrower_before,
+        "unused max_amount is refunded to the borrower"
+    );
+    assert_eq!(f.usdc.token.balance(buyer), RESERVE);
+    assert_eq!(f.usdc.token.balance(escrow_id), 0);
+
+    let outstanding = cf.cover.outstanding(escrow_id);
+    assert!(outstanding <= COLLATERAL);
+    let excess = COLLATERAL - outstanding;
+    assert_eq!(f.gated.token.balance(borrower), excess);
+    assert_eq!(f.gated.token.balance(buyer), 0);
+    assert_eq!(f.gated.token.balance(escrow_id), outstanding);
+}
+
+fn liquidator_repays_withdraws_and_redeems(
+    cf: &CoverFixture,
+    escrow_id: &Address,
+    liquidator: &Address,
+) {
+    let f = &cf.f;
+    let debt = cf.usdc_debt(liquidator);
+    if debt > 0 {
+        f.pool.submit(
+            liquidator,
+            liquidator,
+            liquidator,
+            &vec![&f.env, f.request(REQ_REPAY, &f.usdc.id, debt)],
+        );
+    }
+    sign_register_redeemer(&f.env, &cf.cover_id, liquidator);
+    cf.cover.register_redeemer(liquidator);
+    f.env.mock_all_auths();
+    let seized = f
+        .pool
+        .get_positions(liquidator)
+        .collateral
+        .get(1)
+        .unwrap_or(0);
+    assert!(seized > 0, "liquidator still holds seized NOTE");
+    f.pool.submit(
+        liquidator,
+        liquidator,
+        liquidator,
+        &vec![
+            &f.env,
+            f.request(REQ_WITHDRAW_COLLATERAL, &f.note.id, seized * 2),
+        ],
+    );
+    let held = f.note.token.balance(liquidator);
+    assert!(held > 0, "liquidator withdrew its NOTE");
+    assert_eq!(cf.cover.outstanding(escrow_id), held);
+    sign_redeem(&f.env, &cf.cover_id, liquidator, escrow_id, held);
+    cf.cover.redeem(liquidator, escrow_id, &held);
+    f.env.mock_all_auths();
+    assert_eq!(f.note.token.balance(liquidator), 0);
+    assert_eq!(f.gated.token.balance(liquidator), held);
+    assert_eq!(cf.cover.outstanding(escrow_id), 0);
+    assert_eq!(f.gated.token.balance(escrow_id), 0);
+}
+
+#[test]
+fn full_liquidation_fill_still_settles() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 500;
+    let (settle_id, settle_borrower, settle_buyer, settle_liquidator) =
+        open_liquidation_loan(&cf, maturity);
+    let (stranger_id, _, stranger_buyer, stranger_liquidator) =
+        open_liquidation_loan(&cf, maturity);
+    let (repay_id, repay_borrower, repay_buyer, repay_liquidator) =
+        open_liquidation_loan(&cf, maturity);
+
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&settle_id);
+    f.start_note_liquidation(&stranger_id);
+    f.start_note_liquidation(&repay_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    fill_full_auction(&cf, &settle_id, &settle_liquidator);
+    fill_full_auction(&cf, &stranger_id, &stranger_liquidator);
+    fill_full_auction(&cf, &repay_id, &repay_liquidator);
+
+    for id in [&settle_id, &stranger_id, &repay_id] {
+        let positions = f.pool.get_positions(id);
+        assert!(
+            positions.liabilities.is_empty(),
+            "the full fill leaves no escrow debt"
+        );
+        assert!(
+            positions.collateral.is_empty(),
+            "the full fill leaves no escrow collateral"
+        );
+    }
+    let backstop_debt = f
+        .pool
+        .get_positions(&f.backstop.address)
+        .liabilities
+        .get(0)
+        .unwrap_or(0);
+    assert!(
+        backstop_debt > 0,
+        "Blend moved the escrow's unpaid debt to the backstop"
+    );
+    assert!(f.env.ledger().timestamp() >= maturity);
+
+    let stranger = Address::generate(&f.env);
+    settle_and_claim(&cf, &settle_id, &settle_borrower, &settle_buyer);
+    settle_and_claim(&cf, &stranger_id, &stranger, &stranger_buyer);
+    repay_and_claim(&cf, &repay_id, &repay_borrower, &repay_buyer);
+
+    liquidator_repays_withdraws_and_redeems(&cf, &settle_id, &settle_liquidator);
+    liquidator_repays_withdraws_and_redeems(&cf, &stranger_id, &stranger_liquidator);
+    liquidator_repays_withdraws_and_redeems(&cf, &repay_id, &repay_liquidator);
+}
+
+#[test]
+fn zero_debt_with_collateral_still_settles() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 500;
+    let (settle_id, settle_borrower, settle_buyer, settle_liquidator) =
+        open_liquidation_loan(&cf, maturity);
+    let (stranger_id, _, stranger_buyer, stranger_liquidator) =
+        open_liquidation_loan(&cf, maturity);
+    let (repay_id, repay_borrower, repay_buyer, repay_liquidator) =
+        open_liquidation_loan(&cf, maturity);
+
+    f.set_note_price(0_8500000);
+    f.start_note_liquidation(&settle_id);
+    f.start_note_liquidation(&stranger_id);
+    f.start_note_liquidation(&repay_id);
+    f.jump_blocks(150);
+    f.set_note_price(0_8500000);
+    fill_full_auction(&cf, &settle_id, &settle_liquidator);
+    fill_full_auction(&cf, &stranger_id, &stranger_liquidator);
+    fill_full_auction(&cf, &repay_id, &repay_liquidator);
+
+    for id in [&settle_id, &stranger_id, &repay_id] {
+        let positions = f.pool.get_positions(id);
+        assert!(
+            positions.liabilities.is_empty(),
+            "the fill clears the escrow debt"
+        );
+        assert!(
+            !positions.collateral.is_empty(),
+            "the fill leaves some escrow collateral"
+        );
+    }
+    assert!(f.env.ledger().timestamp() >= maturity);
+
+    let stranger = Address::generate(&f.env);
+    settle_and_claim(&cf, &settle_id, &settle_borrower, &settle_buyer);
+    settle_and_claim(&cf, &stranger_id, &stranger, &stranger_buyer);
+    repay_and_claim(&cf, &repay_id, &repay_borrower, &repay_buyer);
+
+    liquidator_repays_withdraws_and_redeems(&cf, &settle_id, &settle_liquidator);
+    liquidator_repays_withdraws_and_redeems(&cf, &stranger_id, &stranger_liquidator);
+    liquidator_repays_withdraws_and_redeems(&cf, &repay_id, &repay_liquidator);
+}
+
 #[test]
 fn unauthorized_outsider_cannot_register_or_withdraw_note() {
     let cf = CoverFixture::new();
