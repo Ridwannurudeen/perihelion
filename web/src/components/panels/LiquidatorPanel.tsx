@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { StrKey } from "@stellar/stellar-sdk";
 import {
   fillAuctionAction,
-  redeemNoteAction,
+  requestRedeemAction,
   registerRedeemerAction,
   repayBlendDebtAction,
   withdrawSeizedNoteAction,
@@ -18,19 +18,21 @@ import {
 } from "../../lib/format";
 import {
   canFillAuction,
-  canRedeem,
+  canRequestRedeem,
   canRegisterRedeemer,
 } from "../../lib/roles";
 import { buildGateContext, type ConsoleContext } from "../types";
 import { ActionGate, Field, Notice, Spinner } from "../ui";
+import { PendingRedeemCard } from "./PendingRedeemCard";
 import { SettleCard } from "./SettleCard";
+import { SyncOrphansCard } from "./SyncOrphansCard";
 
 export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
   const role = ctx.wallet.activeRole;
   const gate = buildGateContext(role, ctx);
   const fillDecision = canFillAuction(gate);
   const registerDecision = canRegisterRedeemer(gate);
-  const redeemDecision = canRedeem(gate);
+  const redeemDecision = canRequestRedeem(gate);
   const loan = ctx.selectedLoan;
   const escrow = ctx.selectedEscrow;
   const snapshot = ctx.signerSnapshot;
@@ -41,6 +43,7 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
   const [registerHolder, setRegisterHolder] = useState(signerAddress);
   const [redeemHolder, setRedeemHolder] = useState(signerAddress);
   const [redeemAmountInput, setRedeemAmountInput] = useState("");
+  const [minPayoutInput, setMinPayoutInput] = useState("");
 
   useEffect(() => {
     setRegisterHolder(signerAddress);
@@ -151,12 +154,26 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
         ctx.market.pooledNotes,
       )
     : null;
+  // Requests are capped at the pool's unrequested NOTE.
+  const requestable =
+    ctx.market.pooledNotes > ctx.market.pendingNotes
+      ? ctx.market.pooledNotes - ctx.market.pendingNotes
+      : 0n;
   const exceedsPool =
-    redeemAmountPositive && redeemAmount.value > ctx.market.pooledNotes;
-  const poolEmpty = ctx.market.pooledNotes <= 0n;
+    redeemAmountPositive && redeemAmount.value > requestable;
+  const poolEmpty = requestable <= 0n;
   const rate = formatRate(ctx.market.pooledGated, ctx.market.pooledNotes, 4);
+  // An empty minimum means no minimum (0); a typed value must parse.
+  const minPayout =
+    minPayoutInput.trim() === ""
+      ? ({ ok: true, value: 0n } as const)
+      : parseUnits(minPayoutInput);
+  const holderHasRequest =
+    snapshot !== null &&
+    snapshot.address === redeemHolder.trim() &&
+    snapshot.redeemRequest !== null;
 
-  const redeemKey = "redeem-note";
+  const redeemKey = "request-redeem";
   const redeemPending = ctx.pendingKey === redeemKey;
   const redeemDisabled =
     !redeemDecision.allowed ||
@@ -164,32 +181,28 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
     !redeemHolderValid ||
     !redeemAmount.ok ||
     !redeemAmountPositive ||
+    !minPayout.ok ||
     ctx.pendingKey !== null ||
     poolEmpty ||
     exceedsPool;
 
   const handleRedeem = async (event: FormEvent) => {
     event.preventDefault();
-    if (!actionCtx || !redeemHolderValid || !redeemAmount.ok) return;
+    if (!actionCtx || !redeemHolderValid || !redeemAmount.ok || !minPayout.ok) {
+      return;
+    }
     const holder = redeemHolder.trim();
     const amount = redeemAmount.value;
-    const expectedPayout = payoutFor(
-      amount,
-      ctx.market.pooledGated,
-      ctx.market.pooledNotes,
-    );
+    const minimum = minPayout.value;
     await ctx.performAction(
       {
         key: redeemKey,
         role,
-        action: "Redeem from shared pool",
+        action: "Request redemption",
         sources: ["note", "cover", "sac"],
-        successSummary:
-          expectedPayout !== null
-            ? `Burned ${formatAmount(amount, "NOTE")} from ${shortAddress(holder, 6, 5)} and paid ${formatAmount(expectedPayout, "GATED")} from the shared pool, rounded down.`
-            : `Redeemed ${formatAmount(amount, "NOTE")} from the shared pool.`,
+        successSummary: `Burned ${formatAmount(amount, "NOTE")} from ${shortAddress(holder, 6, 5)} and queued a redemption with a ${formatAmount(minimum, "GATED")} minimum payout. Anyone can complete it after 17,280 ledgers; the payout is set at the pool rate then.`,
       },
-      () => redeemNoteAction(actionCtx, holder, amount),
+      () => requestRedeemAction(actionCtx, holder, amount, minimum),
     );
   };
 
@@ -379,22 +392,26 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
       <form className="action-card" onSubmit={handleRedeem}>
         <div className="action-head">
           <div>
-            <div className="eyebrow">Outsider · shared pool</div>
-            <h3>Redeem NOTE for GATED</h3>
+            <div className="eyebrow">Outsider · shared pool · step 1</div>
+            <h3>Request redemption</h3>
           </div>
-          <span className="action-tag">cover.redeem</span>
+          <span className="action-tag">cover.request_redeem</span>
         </div>
         <p className="action-copy">
-          Burns NOTE from the holder and pays pooled GATED pro rata, rounded
-          down: <code>amount × pooled GATED ÷ pooled NOTE</code>. With no
-          clawback the payout is 1:1.
+          Burns the holder's NOTE now and reserves it against the shared pool.
+          The payout is fixed a day later by <code>complete_redeem</code>, pro
+          rata and rounded down: <code>amount × pooled GATED ÷ pooled NOTE</code>
+          , with pooled GATED capped by the GATED the cover actually holds.
         </p>
         <div className="inline-figures">
           <span>
             Pooled NOTE <strong>{formatUnits(ctx.market.pooledNotes)}</strong>
           </span>
           <span>
-            Pooled GATED <strong>{formatUnits(ctx.market.pooledGated)}</strong>
+            Pending <strong>{formatUnits(ctx.market.pendingNotes)}</strong>
+          </span>
+          <span>
+            Requestable <strong>{formatUnits(requestable)}</strong>
           </span>
           <span>
             Rate{" "}
@@ -458,18 +475,62 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
             <span>NOTE</span>
           </div>
         </Field>
+        <Field
+          label="Minimum payout (GATED, optional)"
+          htmlFor="redeem-min-payout"
+          hint={
+            payout !== null ? (
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() =>
+                  setMinPayoutInput(formatUnits(payout, { minFractionDigits: 0 }))
+                }
+              >
+                Use today's estimate ({formatUnits(payout)})
+              </button>
+            ) : (
+              "Empty means no minimum."
+            )
+          }
+          error={!minPayout.ok ? minPayout.error : null}
+        >
+          <div className="input-unit">
+            <input
+              id="redeem-min-payout"
+              className="input mono"
+              inputMode="decimal"
+              placeholder="0 (no minimum)"
+              value={minPayoutInput}
+              onChange={(event) => setMinPayoutInput(event.target.value)}
+            />
+            <span>GATED</span>
+          </div>
+        </Field>
+        <p className="field-hint">
+          There is no cancel. If the pool rate at completion pays less than this
+          minimum, <code>complete_redeem</code> is refused with{" "}
+          <code>CoverError.PayoutBelowMin</code> and the request stays pending
+          until the rate recovers, so set it no higher than you need.
+        </p>
         {redeemAmountPositive ? (
           <p
             className={`payout-preview ${poolEmpty || exceedsPool ? "bad" : ""}`.trim()}
           >
             {poolEmpty
-              ? "The shared pool holds no NOTE yet, so redeem would revert with CoverError.ExceedsOutstanding."
+              ? "The shared pool has no unrequested NOTE, so the request would revert with CoverError.ExceedsOutstanding."
               : exceedsPool
-                ? `Amount is above pooled NOTE (${formatUnits(ctx.market.pooledNotes)}); redeem would revert with CoverError.ExceedsOutstanding.`
+                ? `Amount is above the requestable NOTE (${formatUnits(requestable)}); the request would revert with CoverError.ExceedsOutstanding.`
                 : payout !== null
-                  ? `Payout at current rate ≈ ${formatAmount(payout, "GATED")} for ${formatAmount(redeemAmount.value, "NOTE")}`
+                  ? `At today's rate ≈ ${formatAmount(payout, "GATED")} for ${formatAmount(redeemAmount.value, "NOTE")}; the rate is fixed at completion.`
                   : ""}
           </p>
+        ) : null}
+        {holderHasRequest ? (
+          <Notice tone="warn">
+            This holder already has a pending request; a second one is refused
+            with <code>CoverError.RedeemPending</code> until it completes.
+          </Notice>
         ) : null}
         <ActionGate reason={redeemDecision.reason} />
         <button
@@ -477,11 +538,18 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
           className="btn btn-primary btn-block"
           disabled={redeemDisabled}
         >
-          {redeemPending ? <Spinner label="Redeeming…" /> : "Redeem NOTE"}
+          {redeemPending ? (
+            <Spinner label="Requesting…" />
+          ) : (
+            "Request redemption"
+          )}
         </button>
       </form>
 
+      <PendingRedeemCard ctx={ctx} defaultHolder={signerAddress} />
+
       <SettleCard ctx={ctx} />
+      <SyncOrphansCard ctx={ctx} />
     </div>
   );
 }

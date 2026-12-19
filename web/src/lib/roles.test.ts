@@ -7,7 +7,9 @@ import {
   canFillAuction,
   canOpen,
   canOpenLoan,
-  canRedeem,
+  canCompleteRedeem,
+  canRequestRedeem,
+  canSyncOrphans,
   canRegisterRedeemer,
   canRepay,
   canSettle,
@@ -47,17 +49,30 @@ function ctx(overrides: Partial<GateContext> = {}): GateContext {
 }
 
 describe("role action matrix", () => {
-  it("gives each role its own actions plus settle", () => {
-    expect(ROLE_ACTIONS.buyer).toEqual(["open_loan", "cancel", "claim", "settle"]);
-    expect(ROLE_ACTIONS.borrower).toEqual(["open", "repay", "settle"]);
-    expect(ROLE_ACTIONS.issuer).toEqual(["authorize_gated", "settle"]);
+  it("gives each role its own actions plus the anyone actions", () => {
+    expect(ROLE_ACTIONS.buyer).toEqual([
+      "open_loan",
+      "cancel",
+      "claim",
+      "settle",
+      "sync_orphans",
+    ]);
+    expect(ROLE_ACTIONS.borrower).toEqual(["open", "repay", "settle", "sync_orphans"]);
+    expect(ROLE_ACTIONS.issuer).toEqual(["authorize_gated", "settle", "sync_orphans"]);
     expect(ROLE_ACTIONS.liquidator).toEqual([
       "fill_auction",
       "register_redeemer",
-      "redeem",
+      "request_redeem",
+      "complete_redeem",
       "settle",
+      "sync_orphans",
     ]);
-    expect(ROLE_ACTIONS.stranger).toEqual(["stranger_attack", "settle"]);
+    expect(ROLE_ACTIONS.stranger).toEqual([
+      "stranger_attack",
+      "complete_redeem",
+      "settle",
+      "sync_orphans",
+    ]);
   });
 
   it("requires a signer for every gated action", () => {
@@ -234,12 +249,37 @@ describe("liquidator and stranger gating", () => {
     ).toBe(false);
   });
 
-  it("gates register and redeem to the outsider role", () => {
+  it("gates register and request to the outsider role", () => {
     expect(canRegisterRedeemer(ctx({ role: "liquidator", actor: OTHER })).allowed).toBe(
       true,
     );
-    expect(canRedeem(ctx({ role: "liquidator", actor: OTHER })).allowed).toBe(true);
-    expect(canRedeem(ctx({ role: "buyer", actor: OTHER })).allowed).toBe(false);
+    expect(canRequestRedeem(ctx({ role: "liquidator", actor: OTHER })).allowed).toBe(
+      true,
+    );
+    expect(canRequestRedeem(ctx({ role: "buyer", actor: OTHER })).allowed).toBe(false);
+  });
+
+  it("lets any signer complete a redemption", () => {
+    expect(canCompleteRedeem(ctx({ role: "stranger", actor: OTHER })).allowed).toBe(
+      true,
+    );
+    expect(canCompleteRedeem(ctx({ role: "stranger", actor: null })).allowed).toBe(
+      false,
+    );
+  });
+
+  it("lets anyone sync orphans while Open or Settled, never while Funded", () => {
+    expect(canSyncOrphans(ctx({ role: "stranger", actor: OTHER })).allowed).toBe(true);
+    expect(
+      canSyncOrphans(
+        ctx({ role: "issuer", actor: OTHER, loan: loan({ status: "Settled" }) }),
+      ).allowed,
+    ).toBe(true);
+    expect(
+      canSyncOrphans(
+        ctx({ role: "buyer", actor: BUYER, loan: loan({ status: "Funded" }) }),
+      ).allowed,
+    ).toBe(false);
   });
 
   it("gates the stranger panel to the stranger role", () => {

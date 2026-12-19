@@ -16,7 +16,9 @@ import { canStrangerAttack } from "../../lib/roles";
 import { buildGateContext, type ConsoleContext } from "../types";
 import { ReceiptCard } from "../Receipts";
 import { ActionGate, Field, Notice, Spinner } from "../ui";
+import { PendingRedeemCard } from "./PendingRedeemCard";
 import { SettleCard } from "./SettleCard";
+import { SyncOrphansCard } from "./SyncOrphansCard";
 
 export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
   const network = useNetwork();
@@ -110,7 +112,7 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
         sources: ["note", "cover", "sac"],
         testProof: "redeem_cannot_drain_unsettled_backing",
         successSummary:
-          "Accepted: the redeem paid from the shared pool, so the stranger held real NOTE and the pool held orphaned backing. The open loan's escrow backing was not touched.",
+          "Accepted: the request burned the stranger's real NOTE against the shared pool's unrequested NOTE; it pays from pooled GATED only after the one-day delay. The open loan's escrow backing was not touched.",
       },
       () => attemptRedeemOpenLoanAction(actionCtx, amount),
     );
@@ -271,11 +273,12 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
         </div>
         <p className="action-copy">
           An open loan's GATED sits in its escrow and is not in the shared
-          redemption pool. Calling <code>cover.redeem(stranger, amount)</code>{" "}
-          against that backing fails with{" "}
-          <code>CoverError.ExceedsOutstanding (#6)</code> when the pool is
-          empty. If the stranger holds no NOTE and the pool has some, the burn
-          fails with <code>NoteError.InsufficientBalance (#2)</code> instead.
+          redemption pool. Calling{" "}
+          <code>cover.request_redeem(stranger, amount, 0)</code> against that
+          backing fails with <code>CoverError.ExceedsOutstanding (#6)</code>{" "}
+          when the amount is above the pool's unrequested NOTE. If the stranger
+          holds no NOTE and the pool has room, the burn fails with{" "}
+          <code>NoteError.InsufficientBalance (#2)</code> instead.
         </p>
         <form className="attack-form" onSubmit={handleRedeem}>
           <Field
@@ -283,7 +286,7 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
             htmlFor="attack-redeem-amount"
             hint={
               loan
-                ? `Defaults to this loan's outstanding NOTE (${formatUnits(loan.outstanding)}). Pooled NOTE: ${formatUnits(ctx.market.pooledNotes)}.`
+                ? `Defaults to this loan's outstanding NOTE (${formatUnits(loan.outstanding)}). Pooled NOTE: ${formatUnits(ctx.market.pooledNotes)}, pending: ${formatUnits(ctx.market.pendingNotes)}.`
                 : "Select a loan to default to its outstanding NOTE."
             }
             error={!redeemParsed.ok ? redeemParsed.error : null}
@@ -305,9 +308,9 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
             disabled={baseDisabled || !redeemValid}
           >
             {ctx.pendingKey === "attack-redeem-open" ? (
-              <Spinner label="Trying to redeem…" />
+              <Spinner label="Trying to request…" />
             ) : (
-              "Try to redeem"
+              "Try to request redemption"
             )}
           </button>
         </form>
@@ -394,6 +397,11 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
       </section>
 
       <SettleCard ctx={ctx} />
+      <SyncOrphansCard ctx={ctx} />
+      <PendingRedeemCard
+        ctx={ctx}
+        defaultHolder={ctx.wallet.signersByRole.liquidator?.address ?? ""}
+      />
     </div>
   );
 }

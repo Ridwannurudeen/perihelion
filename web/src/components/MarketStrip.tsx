@@ -29,7 +29,7 @@ export function MarketStrip({ market }: { market: MarketSnapshot }) {
         <div className="market-metric">
           <div className="market-label">Pooled GATED</div>
           <div className="market-value">{formatUnits(market.pooledGated)}</div>
-          <div className="market-sub">backing held by the cover</div>
+          <div className="market-sub">backing, capped by the cover's GATED balance</div>
         </div>
         <div className="market-metric">
           <div className="market-label">Current payout rate</div>

@@ -211,31 +211,72 @@ export function openEscrowAction(
   );
 }
 
-export function repayLoanAction(
+export interface RepayOutcome {
+  /**
+   * USDC left in the escrow after repay. Repay sends any refund to the
+   * borrower and the reserve to the buyer, so a positive balance is the
+   * reserve the contract kept (`cash_held`) because the buyer's transfer
+   * failed; `claim` pays it later.
+   */
+  cashHeld: bigint;
+}
+
+export async function repayLoanAction(
   ctx: ActionContext,
   escrow: string,
   maxAmount: bigint,
-): Promise<TxOutcome<null>> {
-  return submitAssembled(
+): Promise<TxOutcome<RepayOutcome>> {
+  const out = await submitAssembled(
     escrowClient(ctx, escrow).repay({ max_amount: maxAmount }, TX_OPTIONS),
     ctx,
   );
+  const usdc = await getSacClient(ctx.deployment, ctx.deployment.contracts.usdc);
+  const cashHeld = (await usdc.balance({ id: escrow })).result;
+  return { ...out, result: { cashHeld } };
 }
 
 // ---------------------------------------------------------------- anyone
 
-export function settleLoanAction(
+export interface SettleOutcome {
+  /** USDC left in the escrow after settle: the buyer's claimable cash. */
+  cashLeft: bigint;
+}
+
+export async function settleLoanAction(
   ctx: ActionContext,
   escrow: string,
   maxTopup: bigint,
-): Promise<TxOutcome<null>> {
-  return submitAssembled(
+): Promise<TxOutcome<SettleOutcome>> {
+  const out = await submitAssembled(
     escrowClient(ctx, escrow).settle(
       { caller: ctx.signer.address, max_topup: maxTopup },
       TX_OPTIONS,
     ),
     ctx,
   );
+  const usdc = await getSacClient(ctx.deployment, ctx.deployment.contracts.usdc);
+  const cashLeft = (await usdc.balance({ id: escrow })).result;
+  return { ...out, result: { cashLeft } };
+}
+
+/**
+ * Move the escrow's orphaned NOTE backing into the shared redemption pool.
+ * Anyone may call it while the loan is Open or Settled.
+ */
+export async function syncOrphansAction(
+  ctx: ActionContext,
+  escrow: string,
+): Promise<TxOutcome<{ pooled: bigint }>> {
+  const cover = new CoverClient(
+    clientOptions(ctx.deployment, ctx.deployment.contracts.cover),
+  );
+  const before = (await cover.pooled_notes()).result;
+  const out = await submitAssembled(
+    escrowClient(ctx, escrow).sync_orphans(TX_OPTIONS),
+    ctx,
+  );
+  const after = (await cover.pooled_notes()).result;
+  return { ...out, result: { pooled: after - before } };
 }
 
 // ---------------------------------------------------------------- issuer
@@ -362,15 +403,38 @@ export function registerRedeemerAction(
   );
 }
 
-export function redeemNoteAction(
+/** Burn `amount` NOTE now; the payout is fixed by `complete_redeem` a day later. */
+export function requestRedeemAction(
   ctx: ActionContext,
   holder: string,
   amount: bigint,
+  minPayout: bigint,
 ): Promise<TxOutcome<null>> {
   return submitAssembled(
-    coverClient(ctx).redeem({ holder, amount }, TX_OPTIONS),
+    coverClient(ctx).request_redeem(
+      { holder, amount, min_payout: minPayout },
+      TX_OPTIONS,
+    ),
     ctx,
   );
+}
+
+/**
+ * Anyone may complete a holder's request once its ready ledger has passed.
+ * Returns the GATED the holder actually received, read before and after.
+ */
+export async function completeRedeemAction(
+  ctx: ActionContext,
+  holder: string,
+): Promise<TxOutcome<{ paid: bigint }>> {
+  const gated = await getSacClient(ctx.deployment, ctx.deployment.contracts.gated);
+  const before = (await gated.balance({ id: holder })).result;
+  const out = await submitAssembled(
+    coverClient(ctx).complete_redeem({ holder }, TX_OPTIONS),
+    ctx,
+  );
+  const after = (await gated.balance({ id: holder })).result;
+  return { ...out, result: { paid: after - before } };
 }
 
 // ---------------------------------------------------------------- stranger
@@ -394,15 +458,15 @@ export function attemptWithdrawSeizedNoteAction(
   return withdrawSeizedNoteAction(ctx, rawCollateral);
 }
 
-/** Try to redeem NOTE against the shared pool while the selected loan is Open. */
+/**
+ * Try to request a redemption against the shared pool while the selected
+ * loan is Open. The minimum payout is zero, so only the pool cap can refuse it.
+ */
 export function attemptRedeemOpenLoanAction(
   ctx: ActionContext,
   amount: bigint,
 ): Promise<TxOutcome<null>> {
-  return submitAssembled(
-    coverClient(ctx).redeem({ holder: ctx.signer.address, amount }, TX_OPTIONS),
-    ctx,
-  );
+  return requestRedeemAction(ctx, ctx.signer.address, amount, 0n);
 }
 
 /** Supply USDC collateral and try to borrow NOTE from Blend. */

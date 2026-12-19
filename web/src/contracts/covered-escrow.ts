@@ -56,6 +56,7 @@ export enum Status {
 }
 
 
+
 export const EscrowError = {
   1: {message:"WrongState"},
   2: {message:"ReserveBelowLoan"},
@@ -122,6 +123,13 @@ export interface Client {
    */
   settle: ({caller, max_topup}: {caller: string, max_topup: i128}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
 
+  /**
+   * Construct and simulate a sync_orphans transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Bring any orphaned NOTE backing into the cover's shared redemption pool.
+   * Anyone may call it while the loan is Open or Settled.
+   */
+  sync_orphans: (options?: MethodOptions) => Promise<AssembledTransaction<null>>
+
 }
 export class Client extends ContractClient {
   static async deploy<T = Client>(
@@ -144,6 +152,7 @@ export class Client extends ContractClient {
     super(
       new ContractSpec([ "AAAAAQAAAAAAAAAAAAAABExvYW4AAAAMAAAAAAAAAAhib3Jyb3dlZAAAAAsAAAAAAAAACGJvcnJvd2VyAAAAEwAAAAAAAAAFYnV5ZXIAAAAAAAATAAAAAAAAAARjYXNoAAAAEwAAAAAAAAARY29sbGF0ZXJhbF9hbW91bnQAAAAAAAALAAAAAAAAAAVjb3ZlcgAAAAAAABMAAAAAAAAABWdhdGVkAAAAAAAAEwAAAAAAAAAIbWF0dXJpdHkAAAAGAAAAAAAAAARub3RlAAAAEwAAAAAAAAAEcG9vbAAAABMAAAAAAAAAB3Jlc2VydmUAAAAACwAAAAAAAAAGc3RhdHVzAAAAAAfQAAAABlN0YXR1cwAA",
         "AAAAAwAAAAAAAAAAAAAABlN0YXR1cwAAAAAAAwAAAAAAAAAGRnVuZGVkAAAAAAAAAAAAAAAAAARPcGVuAAAAAQAAAAAAAAAHU2V0dGxlZAAAAAAC",
+        "AAAABQAAAAAAAAAAAAAACENhc2hIZWxkAAAAAQAAAAljYXNoX2hlbGQAAAAAAAACAAAAAAAAAAVidXllcgAAAAAAABMAAAABAAAAAAAAAAZhbW91bnQAAAAAAAsAAAAAAAAAAA==",
         "AAAABQAAAAAAAAAAAAAACUdhdGVkSGVsZAAAAAAAAAEAAAAKZ2F0ZWRfaGVsZAAAAAAAAgAAAAAAAAAFYnV5ZXIAAAAAAAATAAAAAQAAAAAAAAAGYW1vdW50AAAAAAALAAAAAAAAAAA=",
         "AAAABAAAAAAAAAAAAAAAC0VzY3Jvd0Vycm9yAAAAAAcAAAAAAAAACldyb25nU3RhdGUAAAAAAAEAAAAAAAAAEFJlc2VydmVCZWxvd0xvYW4AAAACAAAAAAAAAA1Ob3RTZXR0bGVhYmxlAAAAAAAAAwAAAAAAAAAOTm90aGluZ1RvQ2xhaW0AAAAAAAQAAAAAAAAAC1RvcHVwVG9vTG93AAAAAAUAAAAAAAAADE1heEJlbG93RGVidAAAAAYAAAAAAAAADk5vdGVCb3Jyb3dhYmxlAAAAAAAH",
         "AAAAAAAAAAAAAAAEbG9hbgAAAAAAAAABAAAH0AAAAARMb2Fu",
@@ -152,6 +161,7 @@ export class Client extends ContractClient {
         "AAAAAAAAAVVUaGUgYm9ycm93ZXIgY2xvc2VzIHRoZSBsb2FuIG5vcm1hbGx5OiBwYXlzIHVwIHRvIGBtYXhfYW1vdW50YCBvZiBVU0RDCihCbGVuZCByZWZ1bmRzIGFueSBleGNlc3MgYWJvdmUgdGhlIGRlYnQgdG8gdGhlIGVzY3Jvdywgd2hpY2ggcmV0dXJucwppdCB0byB0aGUgYm9ycm93ZXIpLCB3aXRoZHJhd3MgYW5kIGJ1cm5zIHRoZSBOT1RFLCBkZWxldGluZyBhIGxpdmUKbGlxdWlkYXRpb24gYXVjdGlvbiBmaXJzdCBpZiB0aGVyZSBpcyBvbmUsIHRha2VzIGJhY2sgdGhlIEdBVEVEIGFib3ZlCmFueSBvcnBoYW5lZCBOT1RFLCBhbmQgcmV0dXJucyB0aGUgdW51c2VkIHJlc2VydmUgdG8gdGhlIGJ1eWVyLgAAAAAAAAVyZXBheQAAAAAAAAEAAAAAAAAACm1heF9hbW91bnQAAAAAAAsAAAAA",
         "AAAAAAAAAIhUaGUgYnV5ZXIgcmVjb3ZlcnMgdGhlIHJlc2VydmUgZnJvbSBhIGxvYW4gdGhhdCB3YXMgZnVuZGVkIGJ1dCBuZXZlcgpvcGVuZWQuIENhbmNlbGxpbmcgc2V0dGxlcyB0aGUgZXNjcm93IHNvIGl0IGNhbm5vdCBiZSBvcGVuZWQgbGF0ZXIuAAAABmNhbmNlbAAAAAAAAAAAAAA=",
         "AAAAAAAAAalSZXBheSB0aGUgd2hvbGUgZGVidCBhbmQgd2l0aGRyYXcgdGhlIE5PVEUgaW4gb25lIGBzdWJtaXRgLCBkZWxldGluZyBhCmxpdmUgbGlxdWlkYXRpb24gYXVjdGlvbiBmaXJzdCBpZiB0aGVyZSBpcyBvbmUsIHRoZW4gYnVybiB0aGUKd2l0aGRyYXduIE5PVEUuIElmIHRoZSBlc2Nyb3cncyBjYXNoIGlzIGJlbG93IHRoZSBkZWJ0LCB0aGUgY2FsbGVyCnRvcHMgdXAgdGhlIHNob3J0ZmFsbCwgd2hpY2ggbXVzdCBub3QgZXhjZWVkIGBtYXhfdG9wdXBgLiBHQVRFRCBzdGF5cwppbiB0aGUgZXNjcm93IGZvciB0aGUgYnV5ZXIncyBgY2xhaW1gLiBBbnlvbmUgbWF5IGNhbGwgaXQgb25jZSBhCmxpcXVpZGF0aW9uIGF1Y3Rpb24gaXMgbGl2ZSBvciB0aGUgbG9hbiBoYXMgbWF0dXJlZDsgdGhlIGJvcnJvd2VyIG1heQpjYWxsIGl0IGF0IGFueSB0aW1lLgAAAAAAAAZzZXR0bGUAAAAAAAIAAAAAAAAABmNhbGxlcgAAAAAAEwAAAAAAAAAJbWF4X3RvcHVwAAAAAAAACwAAAAA=",
+        "AAAAAAAAAH5CcmluZyBhbnkgb3JwaGFuZWQgTk9URSBiYWNraW5nIGludG8gdGhlIGNvdmVyJ3Mgc2hhcmVkIHJlZGVtcHRpb24gcG9vbC4KQW55b25lIG1heSBjYWxsIGl0IHdoaWxlIHRoZSBsb2FuIGlzIE9wZW4gb3IgU2V0dGxlZC4AAAAAAAxzeW5jX29ycGhhbnMAAAAAAAAAAA==",
         "AAAAAAAAADtUaGUgYnV5ZXIgcmVzZXJ2ZXMgYHJlc2VydmVgIG9mIGBjYXNoYCBmb3IgdGhpcyBsb2FuIGFsb25lLgAAAAANX19jb25zdHJ1Y3RvcgAAAAAAAAkAAAAAAAAABWNvdmVyAAAAAAAAEwAAAAAAAAAEcG9vbAAAABMAAAAAAAAABWdhdGVkAAAAAAAAEwAAAAAAAAAEbm90ZQAAABMAAAAAAAAABGNhc2gAAAATAAAAAAAAAAhib3Jyb3dlcgAAABMAAAAAAAAABWJ1eWVyAAAAAAAAEwAAAAAAAAAHcmVzZXJ2ZQAAAAALAAAAAAAAAAhtYXR1cml0eQAAAAYAAAAA" ]),
       options
     )
@@ -162,6 +172,7 @@ export class Client extends ContractClient {
         claim: this.txFromJSON<null>,
         repay: this.txFromJSON<null>,
         cancel: this.txFromJSON<null>,
-        settle: this.txFromJSON<null>
+        settle: this.txFromJSON<null>,
+        sync_orphans: this.txFromJSON<null>
   }
 }

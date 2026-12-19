@@ -127,7 +127,8 @@ export function parseInteger(
 
 /**
  * The contract's pro-rata redemption payout, rounded down exactly like
- * `cover.redeem`: amount * pooled_gated / pooled_notes.
+ * `cover.complete_redeem`: amount * pooled_gated / pooled_notes, with
+ * pooled_gated already capped by the cover's GATED balance.
  */
 export function payoutFor(
   amount: bigint,

@@ -42,18 +42,15 @@ export const CoverError = {
   6: {message:"ExceedsOutstanding"},
   7: {message:"NotAuthorized"},
   8: {message:"NoteBorrowable"},
-  9: {message:"NotGovernor"}
+  9: {message:"NotGovernor"},
+  10: {message:"RedeemPending"},
+  11: {message:"NoRedeemRequest"},
+  12: {message:"RedeemTooEarly"},
+  13: {message:"PayoutBelowMin"},
+  14: {message:"ZeroPayout"}
 }
 
 export interface Client {
-  /**
-   * Construct and simulate a redeem transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
-   * Burn `amount` NOTE from `holder` and pay GATED from the shared
-   * redemption pool: `amount * pooled_gated / pooled_notes`, rounded down.
-   * Without a clawback the payout is exactly `amount`.
-   */
-  redeem: ({holder, amount}: {holder: string, amount: i128}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
-
   /**
    * Construct and simulate a burn_for transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
    * Burn a registered escrow's NOTE and reduce its outstanding count.
@@ -83,11 +80,30 @@ export interface Client {
   outstanding: ({escrow}: {escrow: string}, options?: MethodOptions) => Promise<AssembledTransaction<i128>>
 
   /**
+   * Construct and simulate a release_lot transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Repay the cover's pool debt with the cash it holds and withdraw the
+   * filled NOTE lot to the registered `escrow`. Only the registered
+   * `escrow` may call it.
+   */
+  release_lot: ({escrow}: {escrow: string}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
+
+  /**
+   * Construct and simulate a fill_auction transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Fill all of a registered escrow's live liquidation auction from the
+   * cover's own Blend position. Only the registered `escrow` may call it.
+   * A full fill moves the remaining NOTE lot to the cover and leaves the
+   * cover with any scaled remaining bid as USDC debt; it returns that debt
+   * rounded up. The escrow then funds the cover and calls `release_lot`.
+   */
+  fill_auction: ({escrow}: {escrow: string}, options?: MethodOptions) => Promise<AssembledTransaction<i128>>
+
+  /**
    * Construct and simulate a pool_orphans transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
-   * Move a settled escrow's orphaned NOTE backing into the market-wide
-   * redemption pool. Only the registered `escrow` may call it, and the
-   * cover reads the escrow's outstanding NOTE itself. `gated_amount` is
-   * the GATED the escrow is moving to the cover for those orphans.
+   * Move an escrow's orphaned NOTE backing into the market-wide redemption
+   * pool. Only the registered `escrow` may call it. The cover computes the
+   * orphan count itself from the escrow's pool position and outstanding
+   * NOTE; `gated_amount` is the GATED the escrow moved to the cover for
+   * those orphans.
    */
   pool_orphans: ({escrow, gated_amount}: {escrow: string, gated_amount: i128}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
 
@@ -102,6 +118,25 @@ export interface Client {
    * The orphaned NOTE in the shared redemption pool.
    */
   pooled_notes: (options?: MethodOptions) => Promise<AssembledTransaction<i128>>
+
+  /**
+   * Construct and simulate a request_redeem transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Start redeeming `amount` NOTE from `holder`: burn it immediately and
+   * reserve up to `amount` of the pool's unrequested NOTE. The payout is
+   * fixed only when `complete_redeem` runs after one day of ledgers, at
+   * which point it must be at least `min_payout` and above zero.
+   */
+  request_redeem: ({holder, amount, min_payout}: {holder: string, amount: i128, min_payout: i128}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
+
+  /**
+   * Construct and simulate a complete_redeem transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Complete `holder`'s pending redemption after the delay. Anyone may
+   * call it; the GATED always pays `holder`. The payout is
+   * `amount * pooled_gated / pooled_notes`, rounded down, where
+   * `pooled_gated` is capped by the GATED the cover actually holds and
+   * `pooled_notes` still counts pending requests.
+   */
+  complete_redeem: ({holder}: {holder: string}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
 
   /**
    * Construct and simulate a register_redeemer transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
@@ -130,29 +165,35 @@ export class Client extends ContractClient {
   }
   constructor(public readonly options: ContractClientOptions) {
     super(
-      new ContractSpec([ "AAAABAAAAAAAAAAAAAAACkNvdmVyRXJyb3IAAAAAAAkAAAAAAAAADkludmFsaWRQYXJ0aWVzAAAAAAABAAAAAAAAAA5JbnZhbGlkUmVzZXJ2ZQAAAAAAAgAAAAAAAAANSW52YWxpZEFtb3VudAAAAAAAAAMAAAAAAAAACU5vdEVzY3JvdwAAAAAAAAQAAAAAAAAAE0luc3VmZmljaWVudEJhY2tpbmcAAAAABQAAAAAAAAASRXhjZWVkc091dHN0YW5kaW5nAAAAAAAGAAAAAAAAAA1Ob3RBdXRob3JpemVkAAAAAAAABwAAAAAAAAAOTm90ZUJvcnJvd2FibGUAAAAAAAgAAAAAAAAAC05vdEdvdmVybm9yAAAAAAk=",
-        "AAAAAAAAALhCdXJuIGBhbW91bnRgIE5PVEUgZnJvbSBgaG9sZGVyYCBhbmQgcGF5IEdBVEVEIGZyb20gdGhlIHNoYXJlZApyZWRlbXB0aW9uIHBvb2w6IGBhbW91bnQgKiBwb29sZWRfZ2F0ZWQgLyBwb29sZWRfbm90ZXNgLCByb3VuZGVkIGRvd24uCldpdGhvdXQgYSBjbGF3YmFjayB0aGUgcGF5b3V0IGlzIGV4YWN0bHkgYGFtb3VudGAuAAAABnJlZGVlbQAAAAAAAgAAAAAAAAAGaG9sZGVyAAAAAAATAAAAAAAAAAZhbW91bnQAAAAAAAsAAAAA",
+      new ContractSpec([ "AAAABAAAAAAAAAAAAAAACkNvdmVyRXJyb3IAAAAAAA4AAAAAAAAADkludmFsaWRQYXJ0aWVzAAAAAAABAAAAAAAAAA5JbnZhbGlkUmVzZXJ2ZQAAAAAAAgAAAAAAAAANSW52YWxpZEFtb3VudAAAAAAAAAMAAAAAAAAACU5vdEVzY3JvdwAAAAAAAAQAAAAAAAAAE0luc3VmZmljaWVudEJhY2tpbmcAAAAABQAAAAAAAAASRXhjZWVkc091dHN0YW5kaW5nAAAAAAAGAAAAAAAAAA1Ob3RBdXRob3JpemVkAAAAAAAABwAAAAAAAAAOTm90ZUJvcnJvd2FibGUAAAAAAAgAAAAAAAAAC05vdEdvdmVybm9yAAAAAAkAAAAAAAAADVJlZGVlbVBlbmRpbmcAAAAAAAAKAAAAAAAAAA9Ob1JlZGVlbVJlcXVlc3QAAAAACwAAAAAAAAAOUmVkZWVtVG9vRWFybHkAAAAAAAwAAAAAAAAADlBheW91dEJlbG93TWluAAAAAAANAAAAAAAAAApaZXJvUGF5b3V0AAAAAAAO",
         "AAAAAAAAAEFCdXJuIGEgcmVnaXN0ZXJlZCBlc2Nyb3cncyBOT1RFIGFuZCByZWR1Y2UgaXRzIG91dHN0YW5kaW5nIGNvdW50LgAAAAAAAAhidXJuX2ZvcgAAAAIAAAAAAAAABmVzY3JvdwAAAAAAEwAAAAAAAAAGYW1vdW50AAAAAAALAAAAAA==",
         "AAAAAAAAAEVNaW50IE5PVEUgdG8gYSByZWdpc3RlcmVkIGVzY3JvdywgbmV2ZXIgbW9yZSB0aGFuIHRoZSBHQVRFRCBpdCBob2xkcy4AAAAAAAAIbWludF9mb3IAAAACAAAAAAAAAAZlc2Nyb3cAAAAAABMAAAAAAAAABmFtb3VudAAAAAAACwAAAAA=",
         "AAAAAAAAAUtEZXBsb3kgYSBjb3ZlcmVkLWVzY3JvdyBmb3Igb25lIGxvYW4sIHJlZ2lzdGVyIGl0LCBhbmQgcmVnaXN0ZXIgaXQgYXMKYSBOT1RFIGhvbGRlci4gVGhlIGJ1eWVyIGFuZCBib3Jyb3dlciBhdXRob3JpemU7IHRoZSBjb3ZlciBhdXRob3JpemVzCml0cyBvd24gZXNjcm93IGNvbnN0cnVjdG9yIGNhbGwuIFRoZSBpc3N1ZXIgbXVzdCBhdXRob3JpemUgdGhlIGNvdmVyCm9uY2Ugb24gR0FURUQgdG8gaG9sZCB0aGUgc2hhcmVkIHJlZGVtcHRpb24gcG9vbCwgYW5kIGF1dGhvcml6ZSBlYWNoCnJldHVybmVkIGVzY3JvdyBvbiBHQVRFRDogb25lIGlzc3VlciBhY3Rpb24gcGVyIGxvYW4uAAAAAAlvcGVuX2xvYW4AAAAAAAAEAAAAAAAAAAhib3Jyb3dlcgAAABMAAAAAAAAABWJ1eWVyAAAAAAAAEwAAAAAAAAAHcmVzZXJ2ZQAAAAALAAAAAAAAAAhtYXR1cml0eQAAAAYAAAABAAAAEw==",
         "AAAAAAAAADBUaGUgTk9URSBtaW50ZWQgZm9yIGBlc2Nyb3dgIGFuZCBub3QgeWV0IGJ1cm5lZC4AAAALb3V0c3RhbmRpbmcAAAAAAQAAAAAAAAAGZXNjcm93AAAAAAATAAAAAQAAAAs=",
-        "AAAAAAAAAQhNb3ZlIGEgc2V0dGxlZCBlc2Nyb3cncyBvcnBoYW5lZCBOT1RFIGJhY2tpbmcgaW50byB0aGUgbWFya2V0LXdpZGUKcmVkZW1wdGlvbiBwb29sLiBPbmx5IHRoZSByZWdpc3RlcmVkIGBlc2Nyb3dgIG1heSBjYWxsIGl0LCBhbmQgdGhlCmNvdmVyIHJlYWRzIHRoZSBlc2Nyb3cncyBvdXRzdGFuZGluZyBOT1RFIGl0c2VsZi4gYGdhdGVkX2Ftb3VudGAgaXMKdGhlIEdBVEVEIHRoZSBlc2Nyb3cgaXMgbW92aW5nIHRvIHRoZSBjb3ZlciBmb3IgdGhvc2Ugb3JwaGFucy4AAAAMcG9vbF9vcnBoYW5zAAAAAgAAAAAAAAAGZXNjcm93AAAAAAATAAAAAAAAAAxnYXRlZF9hbW91bnQAAAALAAAAAA==",
+        "AAAAAAAAAJlSZXBheSB0aGUgY292ZXIncyBwb29sIGRlYnQgd2l0aCB0aGUgY2FzaCBpdCBob2xkcyBhbmQgd2l0aGRyYXcgdGhlCmZpbGxlZCBOT1RFIGxvdCB0byB0aGUgcmVnaXN0ZXJlZCBgZXNjcm93YC4gT25seSB0aGUgcmVnaXN0ZXJlZApgZXNjcm93YCBtYXkgY2FsbCBpdC4AAAAAAAALcmVsZWFzZV9sb3QAAAAAAQAAAAAAAAAGZXNjcm93AAAAAAATAAAAAA==",
+        "AAAAAAAAAVpGaWxsIGFsbCBvZiBhIHJlZ2lzdGVyZWQgZXNjcm93J3MgbGl2ZSBsaXF1aWRhdGlvbiBhdWN0aW9uIGZyb20gdGhlCmNvdmVyJ3Mgb3duIEJsZW5kIHBvc2l0aW9uLiBPbmx5IHRoZSByZWdpc3RlcmVkIGBlc2Nyb3dgIG1heSBjYWxsIGl0LgpBIGZ1bGwgZmlsbCBtb3ZlcyB0aGUgcmVtYWluaW5nIE5PVEUgbG90IHRvIHRoZSBjb3ZlciBhbmQgbGVhdmVzIHRoZQpjb3ZlciB3aXRoIGFueSBzY2FsZWQgcmVtYWluaW5nIGJpZCBhcyBVU0RDIGRlYnQ7IGl0IHJldHVybnMgdGhhdCBkZWJ0CnJvdW5kZWQgdXAuIFRoZSBlc2Nyb3cgdGhlbiBmdW5kcyB0aGUgY292ZXIgYW5kIGNhbGxzIGByZWxlYXNlX2xvdGAuAAAAAAAMZmlsbF9hdWN0aW9uAAAAAQAAAAAAAAAGZXNjcm93AAAAAAATAAAAAQAAAAs=",
+        "AAAAAAAAASRNb3ZlIGFuIGVzY3JvdydzIG9ycGhhbmVkIE5PVEUgYmFja2luZyBpbnRvIHRoZSBtYXJrZXQtd2lkZSByZWRlbXB0aW9uCnBvb2wuIE9ubHkgdGhlIHJlZ2lzdGVyZWQgYGVzY3Jvd2AgbWF5IGNhbGwgaXQuIFRoZSBjb3ZlciBjb21wdXRlcyB0aGUKb3JwaGFuIGNvdW50IGl0c2VsZiBmcm9tIHRoZSBlc2Nyb3cncyBwb29sIHBvc2l0aW9uIGFuZCBvdXRzdGFuZGluZwpOT1RFOyBgZ2F0ZWRfYW1vdW50YCBpcyB0aGUgR0FURUQgdGhlIGVzY3JvdyBtb3ZlZCB0byB0aGUgY292ZXIgZm9yCnRob3NlIG9ycGhhbnMuAAAADHBvb2xfb3JwaGFucwAAAAIAAAAAAAAABmVzY3JvdwAAAAAAEwAAAAAAAAAMZ2F0ZWRfYW1vdW50AAAACwAAAAA=",
         "AAAAAAAAAC1UaGUgR0FURUQgYmFja2luZyB0aGUgc2hhcmVkIHJlZGVtcHRpb24gcG9vbC4AAAAAAAAMcG9vbGVkX2dhdGVkAAAAAAAAAAEAAAAL",
         "AAAAAAAAADBUaGUgb3JwaGFuZWQgTk9URSBpbiB0aGUgc2hhcmVkIHJlZGVtcHRpb24gcG9vbC4AAAAMcG9vbGVkX25vdGVzAAAAAAAAAAEAAAAL",
         "AAAAAAAAAAAAAAANX19jb25zdHJ1Y3RvcgAAAAAAAAYAAAAAAAAABHBvb2wAAAATAAAAAAAAAAVnYXRlZAAAAAAAABMAAAAAAAAABG5vdGUAAAATAAAAAAAAAARjYXNoAAAAEwAAAAAAAAAIZ292ZXJub3IAAAATAAAAAAAAABBlc2Nyb3dfd2FzbV9oYXNoAAAD7gAAACAAAAAA",
+        "AAAAAAAAAQpTdGFydCByZWRlZW1pbmcgYGFtb3VudGAgTk9URSBmcm9tIGBob2xkZXJgOiBidXJuIGl0IGltbWVkaWF0ZWx5IGFuZApyZXNlcnZlIHVwIHRvIGBhbW91bnRgIG9mIHRoZSBwb29sJ3MgdW5yZXF1ZXN0ZWQgTk9URS4gVGhlIHBheW91dCBpcwpmaXhlZCBvbmx5IHdoZW4gYGNvbXBsZXRlX3JlZGVlbWAgcnVucyBhZnRlciBvbmUgZGF5IG9mIGxlZGdlcnMsIGF0CndoaWNoIHBvaW50IGl0IG11c3QgYmUgYXQgbGVhc3QgYG1pbl9wYXlvdXRgIGFuZCBhYm92ZSB6ZXJvLgAAAAAADnJlcXVlc3RfcmVkZWVtAAAAAAADAAAAAAAAAAZob2xkZXIAAAAAABMAAAAAAAAABmFtb3VudAAAAAAACwAAAAAAAAAKbWluX3BheW91dAAAAAAACwAAAAA=",
+        "AAAAAAAAASZDb21wbGV0ZSBgaG9sZGVyYCdzIHBlbmRpbmcgcmVkZW1wdGlvbiBhZnRlciB0aGUgZGVsYXkuIEFueW9uZSBtYXkKY2FsbCBpdDsgdGhlIEdBVEVEIGFsd2F5cyBwYXlzIGBob2xkZXJgLiBUaGUgcGF5b3V0IGlzCmBhbW91bnQgKiBwb29sZWRfZ2F0ZWQgLyBwb29sZWRfbm90ZXNgLCByb3VuZGVkIGRvd24sIHdoZXJlCmBwb29sZWRfZ2F0ZWRgIGlzIGNhcHBlZCBieSB0aGUgR0FURUQgdGhlIGNvdmVyIGFjdHVhbGx5IGhvbGRzIGFuZApgcG9vbGVkX25vdGVzYCBzdGlsbCBjb3VudHMgcGVuZGluZyByZXF1ZXN0cy4AAAAAAA9jb21wbGV0ZV9yZWRlZW0AAAAAAQAAAAAAAAAGaG9sZGVyAAAAAAATAAAAAA==",
         "AAAAAAAAAHJSZWdpc3RlciBgaG9sZGVyYCB0byBob2xkIGFuZCByZWNlaXZlIE5PVEUgb3V0IG9mIHRoZSBwb29sLCBvbmx5IGlmIHRoZQppc3N1ZXIgaGFzIGF1dGhvcml6ZWQgdGhlIGhvbGRlciBvbiBHQVRFRC4AAAAAABFyZWdpc3Rlcl9yZWRlZW1lcgAAAAAAAAEAAAAAAAAABmhvbGRlcgAAAAAAEwAAAAA=" ]),
       options
     )
   }
   public readonly fromJSON = {
-    redeem: this.txFromJSON<null>,
-        burn_for: this.txFromJSON<null>,
+    burn_for: this.txFromJSON<null>,
         mint_for: this.txFromJSON<null>,
         open_loan: this.txFromJSON<string>,
         outstanding: this.txFromJSON<i128>,
+        release_lot: this.txFromJSON<null>,
+        fill_auction: this.txFromJSON<i128>,
         pool_orphans: this.txFromJSON<null>,
         pooled_gated: this.txFromJSON<i128>,
         pooled_notes: this.txFromJSON<i128>,
+        request_redeem: this.txFromJSON<null>,
+        complete_redeem: this.txFromJSON<null>,
         register_redeemer: this.txFromJSON<null>
   }
 }

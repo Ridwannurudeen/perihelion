@@ -9,6 +9,7 @@ import { canOpen, canRepay } from "../../lib/roles";
 import { buildGateContext, type ConsoleContext } from "../types";
 import { ActionGate, Field, Spinner } from "../ui";
 import { SettleCard } from "./SettleCard";
+import { SyncOrphansCard } from "./SyncOrphansCard";
 
 export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
   const role = ctx.wallet.activeRole;
@@ -111,9 +112,14 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
         role,
         action: "Repay loan",
         sources: ["escrow", "pool", "note", "sac"],
-        successSummary: `Borrower authorised up to ${formatAmount(maxAmount, "USDC")} for repayment. Blend took only the debt, refunded any excess, NOTE was burned, the GATED excess returned to the borrower and the buyer's reserve went back to the buyer. The loan is Settled.`,
-        successDetail: () =>
-          "Repay already returned the buyer's reserve and the borrower's GATED excess; claim only has assets to deliver when a settle left collateral in the escrow.",
+        successSummary: (result) =>
+          result.cashHeld > 0n
+            ? `Borrower authorised up to ${formatAmount(maxAmount, "USDC")} for repayment. Blend took only the debt, NOTE was burned and the GATED excess returned to the borrower. The buyer's reserve could not be sent, so the escrow holds ${formatAmount(result.cashHeld, "USDC")} (cash_held) for the buyer to claim. The loan is Settled.`
+            : `Borrower authorised up to ${formatAmount(maxAmount, "USDC")} for repayment. Blend took only the debt, refunded any excess, NOTE was burned, the GATED excess returned to the borrower and the buyer's reserve went back to the buyer. The loan is Settled.`,
+        successDetail: (result) =>
+          result.cashHeld > 0n
+            ? "The repay still succeeded: a failed reserve transfer (for example a buyer trustline at its limit) never blocks the borrower. The buyer's claim pays the held cash later."
+            : "Repay already returned the buyer's reserve and the borrower's GATED excess; claim only has assets to deliver when a settle left collateral in the escrow.",
       },
       () => repayLoanAction(actionCtx, escrow, maxAmount),
     );
@@ -271,6 +277,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
       </form>
 
       <SettleCard ctx={ctx} />
+      <SyncOrphansCard ctx={ctx} />
     </div>
   );
 }

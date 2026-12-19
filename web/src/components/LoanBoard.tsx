@@ -230,7 +230,11 @@ function LoanDetail({
         <div className="mini-figure">
           <div className="figure-label">USDC cash in escrow</div>
           <div className="mini-value tone-usdc">{formatUnits(snapshot.usdcCash)}</div>
-          <div className="figure-sub">the reserve waiting for settlement</div>
+          <div className="figure-sub">
+            {snapshot.status === "Settled" && snapshot.usdcCash > 0n
+              ? "held for the buyer's claim"
+              : "the reserve waiting for settlement"}
+          </div>
         </div>
       </div>
 

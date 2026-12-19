@@ -65,16 +65,28 @@ export type GateAction =
   | "authorize_gated"
   | "fill_auction"
   | "register_redeemer"
-  | "redeem"
+  | "request_redeem"
+  | "complete_redeem"
+  | "sync_orphans"
   | "stranger_attack";
 
-/** The actions each role's console owns. Anyone may settle once allowed. */
+/**
+ * The actions each role's console owns. Anyone may settle once allowed and
+ * sync a loan's orphaned NOTE; anyone may complete a ready redemption.
+ */
 export const ROLE_ACTIONS: Record<Role, readonly GateAction[]> = {
-  borrower: ["open", "repay", "settle"],
-  buyer: ["open_loan", "cancel", "claim", "settle"],
-  issuer: ["authorize_gated", "settle"],
-  liquidator: ["fill_auction", "register_redeemer", "redeem", "settle"],
-  stranger: ["stranger_attack", "settle"],
+  borrower: ["open", "repay", "settle", "sync_orphans"],
+  buyer: ["open_loan", "cancel", "claim", "settle", "sync_orphans"],
+  issuer: ["authorize_gated", "settle", "sync_orphans"],
+  liquidator: [
+    "fill_auction",
+    "register_redeemer",
+    "request_redeem",
+    "complete_redeem",
+    "settle",
+    "sync_orphans",
+  ],
+  stranger: ["stranger_attack", "complete_redeem", "settle", "sync_orphans"],
 };
 
 export type LoanStatusName = "Funded" | "Open" | "Settled";
@@ -239,9 +251,28 @@ export function canRegisterRedeemer(ctx: GateContext): GateDecision {
   return allow();
 }
 
-export function canRedeem(ctx: GateContext): GateDecision {
-  if (ctx.role !== "liquidator") return deny("Redeem from the outsider panel.");
+export function canRequestRedeem(ctx: GateContext): GateDecision {
+  if (ctx.role !== "liquidator") {
+    return deny("Request redemptions from the outsider panel.");
+  }
   if (!ctx.actor) return actorMissing();
+  return allow();
+}
+
+/** `cover.complete_redeem` takes no caller authorization: any signer may pay. */
+export function canCompleteRedeem(ctx: GateContext): GateDecision {
+  if (!ctx.actor) return actorMissing();
+  return allow();
+}
+
+/** Mirrors `covered-escrow::sync_orphans`: anyone, while Open or Settled. */
+export function canSyncOrphans(ctx: GateContext): GateDecision {
+  if (!ctx.actor) return actorMissing();
+  const loan = needLoan(ctx);
+  if (isDecision(loan)) return loan;
+  if (loan.status === "Funded") {
+    return deny("Sync orphans is only available once the loan is Open or Settled.");
+  }
   return allow();
 }
 
@@ -262,7 +293,9 @@ export function evaluateGates(ctx: GateContext): Record<GateAction, GateDecision
     authorize_gated: canAuthorizeGated(ctx),
     fill_auction: canFillAuction(ctx),
     register_redeemer: canRegisterRedeemer(ctx),
-    redeem: canRedeem(ctx),
+    request_redeem: canRequestRedeem(ctx),
+    complete_redeem: canCompleteRedeem(ctx),
+    sync_orphans: canSyncOrphans(ctx),
     stranger_attack: canStrangerAttack(ctx),
   };
 }

@@ -15,6 +15,7 @@ import { ROLES, ROLE_META, canAuthorizeGated } from "../../lib/roles";
 import { buildGateContext, type ConsoleContext } from "../types";
 import { CodeChip, Field, Notice, Spinner } from "../ui";
 import { SettleCard } from "./SettleCard";
+import { SyncOrphansCard } from "./SyncOrphansCard";
 
 function AuthPill({ status }: { status: boolean | null }) {
   const label =
@@ -482,6 +483,7 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
       </form>
 
       <SettleCard ctx={ctx} />
+      <SyncOrphansCard ctx={ctx} />
     </div>
   );
 }

@@ -19,6 +19,12 @@ import type { LoanStatusName } from "./roles";
 import { DEFAULT_RPC_URL, type Deployment } from "./deployment";
 import { extractErrorMessage } from "./errors";
 import { mapEntries, mapLookup } from "./maps";
+import {
+  measureSecondsPerLedger,
+  readPendingNotes,
+  readRedeemRequest,
+  type RedeemRequestView,
+} from "./redeem";
 import type { FullSigner } from "./wallet";
 
 export const SCALAR_12 = 1_000_000_000_000n;
@@ -133,6 +139,18 @@ export function collateralFromPosition(bTokens: bigint, bRate: bigint): bigint {
   return (bTokens * bRate) / SCALAR_12;
 }
 
+/** NOTE backing rounded up, as the escrow and cover count it. */
+export function backingFromPosition(bTokens: bigint, bRate: bigint): bigint {
+  if (bTokens <= 0n) return 0n;
+  return (bTokens * bRate + SCALAR_12 - 1n) / SCALAR_12;
+}
+
+export function rpcServer(deployment: Deployment): Server {
+  return new Server(rpcUrlOf(deployment), {
+    allowHttp: deployment.rpcUrl.startsWith("http://"),
+  });
+}
+
 function mapValue(map: unknown, index: number): bigint {
   return mapLookup(map, index);
 }
@@ -167,6 +185,8 @@ export interface LoanSnapshot {
   /** NOTE collateral in underlying stroops, from Blend's bTokens and b_rate. */
   noteCollateral: bigint;
   noteCollateralRaw: bigint;
+  /** NOTE collateral rounded up: what settle counts as still backing the loan. */
+  noteBacking: bigint;
   gatedHeld: bigint;
   usdcCash: bigint;
   noteHeld: bigint;
@@ -181,7 +201,12 @@ export interface MarketSnapshot {
   ledger: number;
   ledgerTime: number;
   pooledNotes: bigint;
+  /** `pooled_gated`: the stored backing capped by the cover's GATED balance. */
   pooledGated: bigint;
+  /** NOTE burned by pending redemption requests and not yet paid out. */
+  pendingNotes: bigint;
+  /** Measured from recent ledger close times; null if the RPC could not say. */
+  secondsPerLedger: number | null;
   noteReserve: Reserve;
   usdcReserve: Reserve;
   gatedAdmin: string | null;
@@ -197,6 +222,7 @@ export interface SignerSnapshot {
   blendDebt: bigint;
   noteCollateralRaw: bigint;
   noteCollateral: bigint;
+  redeemRequest: RedeemRequestView | null;
 }
 
 export interface LoanEntry {
@@ -248,6 +274,8 @@ async function loadAuction(
 }
 
 interface ReadClients {
+  server: Server;
+  coverId: string;
   cover: CoverClient;
   pool: PoolClient;
   note: NoteClient;
@@ -295,6 +323,10 @@ async function loadLoan(
     debt,
     noteCollateral,
     noteCollateralRaw,
+    noteBacking: backingFromPosition(
+      noteCollateralRaw,
+      market.noteReserve.data.b_rate,
+    ),
     gatedHeld,
     usdcCash,
     noteHeld,
@@ -310,13 +342,15 @@ async function loadSigner(
   market: MarketSnapshot,
   clients: ReadClients,
 ): Promise<SignerSnapshot> {
-  const [gated, usdc, note, gatedAuthorized, positions] = await Promise.all([
-    readOptional(clients.gated.balance({ id: address })),
-    readOptional(clients.usdc.balance({ id: address })),
-    readOptional(clients.note.balance({ id: address })),
-    readOptional(clients.gated.authorized({ id: address })),
-    readResult(clients.pool.get_positions({ address })),
-  ]);
+  const [gated, usdc, note, gatedAuthorized, positions, redeemRequest] =
+    await Promise.all([
+      readOptional(clients.gated.balance({ id: address })),
+      readOptional(clients.usdc.balance({ id: address })),
+      readOptional(clients.note.balance({ id: address })),
+      readOptional(clients.gated.authorized({ id: address })),
+      readResult(clients.pool.get_positions({ address })),
+      readRedeemRequest(clients.server, clients.coverId, address),
+    ]);
   const debt = debtFromPosition(
     mapValue(positions.liabilities, market.usdcReserve.config.index),
     market.usdcReserve.data.d_rate,
@@ -337,6 +371,7 @@ async function loadSigner(
       noteCollateralRaw,
       market.noteReserve.data.b_rate,
     ),
+    redeemRequest,
   };
 }
 
@@ -350,9 +385,7 @@ export async function loadDashboard(
   const cover = new CoverClient(options(deployment.contracts.cover));
   const pool = new PoolClient(options(deployment.contracts.pool));
   const note = new NoteClient(options(deployment.contracts.note));
-  const server = new Server(rpcUrlOf(deployment), {
-    allowHttp: deployment.rpcUrl.startsWith("http://"),
-  });
+  const server = rpcServer(deployment);
   const [gated, usdc] = await Promise.all([
     getSacClient(deployment, deployment.contracts.gated),
     getSacClient(deployment, deployment.contracts.usdc),
@@ -375,18 +408,34 @@ export async function loadDashboard(
     readOptional(gated.admin()),
     readOptional(gated.authorized({ id: deployment.contracts.cover })),
   ]);
+  const [pendingNotes, secondsPerLedger] = await Promise.all([
+    readPendingNotes(server, deployment.contracts.cover),
+    // Only the countdown's time estimate depends on this; the ledger count
+    // stays exact when the RPC cannot serve recent ledgers.
+    measureSecondsPerLedger(server, latestLedger.sequence).catch(() => null),
+  ]);
 
   const market: MarketSnapshot = {
     ledger: latestLedger.sequence,
     ledgerTime: parseLedgerTime(latestLedger.closeTime),
     pooledNotes,
     pooledGated,
+    pendingNotes,
+    secondsPerLedger,
     noteReserve,
     usdcReserve,
     gatedAdmin,
     coverAuthorized,
   };
-  const clients: ReadClients = { cover, pool, note, gated, usdc };
+  const clients: ReadClients = {
+    server,
+    coverId: deployment.contracts.cover,
+    cover,
+    pool,
+    note,
+    gated,
+    usdc,
+  };
 
   const loans = await Promise.all(
     escrowIds.map(async (escrow): Promise<LoanEntry> => {

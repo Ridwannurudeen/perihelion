@@ -16,6 +16,7 @@ import { canCancel, canClaim, canOpenLoan } from "../../lib/roles";
 import { buildGateContext, type ConsoleContext } from "../types";
 import { ActionGate, Field, Spinner } from "../ui";
 import { SettleCard } from "./SettleCard";
+import { SyncOrphansCard } from "./SyncOrphansCard";
 
 export function BuyerPanel({
   ctx,
@@ -286,6 +287,13 @@ export function BuyerPanel({
             )}
           </button>
         </div>
+        {loan && loan.status === "Settled" && loan.usdcCash > 0n ? (
+          <p className="held-cash">
+            Held for you: <strong>{formatAmount(loan.usdcCash, "USDC")}</strong>{" "}
+            stays in the escrow (repay or settle could not send it, or settle
+            left unused reserve). Claim pays it out.
+          </p>
+        ) : null}
         {!cancelDecision.allowed ? (
           <p className="gate-reason">Cancel · {cancelDecision.reason}</p>
         ) : null}
@@ -295,6 +303,7 @@ export function BuyerPanel({
       </div>
 
       <SettleCard ctx={ctx} />
+      <SyncOrphansCard ctx={ctx} />
     </div>
   );
 }

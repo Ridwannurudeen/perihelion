@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeError, errorLabel } from "./errors";
+import { ERROR_TABLES, describeError, errorLabel, type ErrorSource } from "./errors";
 
 describe("describeError: contract errors from generated bindings", () => {
   it("maps a NOTE code with the note source", () => {
@@ -132,5 +132,31 @@ describe("describeError: host and wallet errors", () => {
     expect(decoded.errorName).toBe("Error");
     expect(decoded.explanation).toBe("something odd happened");
     expect(errorLabel(new Error("something odd happened"))).toBe("Call failed");
+  });
+});
+
+describe("every Tidelock contract error has a readable explanation", () => {
+  const sources: ErrorSource[] = ["cover", "escrow", "note", "titleDesk"];
+  for (const source of sources) {
+    it(`covers every ${ERROR_TABLES[source].label} code`, () => {
+      for (const [code, name] of Object.entries(ERROR_TABLES[source].names)) {
+        const decoded = describeError(`Error(Contract, #${code})`, {
+          sources: [source],
+        });
+        expect(decoded.errorName).toBe(name);
+        expect(decoded.explanation).not.toBe(
+          `The ${ERROR_TABLES[source].label} rejected the call with ${name}.`,
+        );
+      }
+    });
+  }
+
+  it("names the two-step redemption errors", () => {
+    expect(
+      describeError("Error(Contract, #12)", { sources: ["cover"] }).short,
+    ).toBe("CoverError.RedeemTooEarly (#12)");
+    expect(
+      describeError("Error(Contract, #10)", { sources: ["cover"] }).short,
+    ).toBe("CoverError.RedeemPending (#10)");
   });
 });

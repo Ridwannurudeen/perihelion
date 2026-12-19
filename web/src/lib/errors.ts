@@ -70,11 +70,21 @@ const EXPLANATIONS: Record<string, string> = {
   "cover.InsufficientBacking":
     "The escrow does not hold enough GATED to back that much NOTE.",
   "cover.ExceedsOutstanding":
-    "The shared redemption pool holds less NOTE than this redeem asks for. An open loan's backing is not in the shared pool.",
+    "The shared redemption pool holds less unrequested NOTE than this asks for (pooled NOTE minus pending requests). An open loan's backing is not in the shared pool.",
   "cover.NotAuthorized":
     "The GATED issuer has not authorized this address on GATED. Unapproved addresses cannot become NOTE holders.",
   "cover.NoteBorrowable":
     "Blend's NOTE reserve has a non-zero lending factor, so new loans are refused.",
+  "cover.RedeemPending":
+    "This holder already has a pending redemption request. Complete it after its ready ledger before requesting again.",
+  "cover.NoRedeemRequest":
+    "This holder has no pending redemption request to complete.",
+  "cover.RedeemTooEarly":
+    "The request's one-day delay has not passed yet. Complete it at or after its ready ledger.",
+  "cover.PayoutBelowMin":
+    "At today's pool rate the payout would be below the request's minimum payout, so completion is refused and the request stays pending.",
+  "cover.ZeroPayout":
+    "At today's pool rate this request would pay zero GATED, so completion is refused.",
   "cover.NotGovernor":
     "The Blend pool admin is not the Tidelock pool governor. The loan cannot open until the handover is complete.",
   "escrow.WrongState": "The loan is not in the state this action requires.",
