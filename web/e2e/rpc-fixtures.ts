@@ -160,13 +160,32 @@ function contractDataEntry(
 }
 
 function instanceEntry(contractId: string): xdr.LedgerEntryData {
+  const storage =
+    contractId === IDS.cover
+      ? [
+          new xdr.ScMapEntry({
+            key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Config")]),
+            val: mapVal([
+              ["pool", addressVal(IDS.pool)],
+              ["gated", addressVal(IDS.gated)],
+              ["note", addressVal(IDS.note)],
+              ["cash", addressVal(IDS.usdc)],
+              ["governor", addressVal(IDS.governor)],
+              [
+                "escrow_wasm_hash",
+                xdr.ScVal.scvBytes(new Uint8Array(32)),
+              ],
+            ]),
+          }),
+        ]
+      : [];
   return contractDataEntry(
     contractId,
     xdr.ScVal.scvLedgerKeyContractInstance(),
     xdr.ScVal.scvContractInstance(
       new xdr.ScContractInstance({
         executable: xdr.ContractExecutable.contractExecutableStellarAsset(),
-        storage: [],
+        storage,
       }),
     ),
   );

@@ -50,7 +50,7 @@ to turn on the footer source link.
 
 ### Tests
 
-`npm test` runs 167 Vitest tests across 17 files. The Playwright config uses
+`npm test` runs 231 Vitest tests across 23 files. The Playwright config uses
 port **5177** by default (`E2E_PORT=5183` to override) so it never collides
 with a running dev server on 5173. On Windows, set `E2E_CHANNEL=chrome` if the
 Playwright browser download is absent. The live testnet check is skipped with
@@ -194,7 +194,17 @@ The parser validates the schema strictly:
 - Each loan `status` is `pending` or `recorded`; an explicit `pending` loan
   shows no values even if fields are present.
 - Financial quantities must be decimal strings, never JSON numbers. Unsafe or
-  numeric values are rejected with an error instead of being rounded.
+  numeric values are rejected with an error instead of being rounded. Decimal
+  tokens are validated completely: grouping and precision must be well formed,
+  and a following unit must be `USDC`, `GATED` or `NOTE`; nested observations
+  may only use schema fields.
+- Completion outcomes are explicit verified fields (`outcomes.repayment`,
+  `outcomes.liquidation`, `outcomes.settlement`, `outcomes.redemption`) with
+  `status` `completed`, `failed`, `cancelled` or `pending`. A completed outcome
+  needs a 64-hex `txHash` that matches a verified transaction in that loan with
+  the same explicit `kind` (`repayment`, `liquidation`, `settlement`,
+  `redemption`). Free-text cells never establish completion, and the Status
+  page and console use the same derived completion state.
 - Each displayed cell and transaction must be verified: either the loan has
   `"verified": true`, or the observation carries `"verified": true` /
   `"verification": "verified" | "live" | "archived" | "observed" | "local"`.
@@ -214,8 +224,7 @@ The parser validates the schema strictly:
     "reserve": "applied",
     "deployment": "cover and governor deployed",
     "authorization": "cover authorized on GATED",
-    "origination": "ready",
-    "demo": "completed"
+    "origination": "ready"
   },
   "loans": {
     "A": {
@@ -230,8 +239,11 @@ The parser validates the schema strictly:
         "buyerExpenditure": "..."
       },
       "transactions": [
-        { "label": "Open loan", "txHash": "…64 hex…", "network": "testnet" }
-      ]
+        { "label": "Repay", "txHash": "…64 hex…", "kind": "repayment", "network": "testnet" }
+      ],
+      "outcomes": {
+        "repayment": { "status": "completed", "txHash": "…same hash…" }
+      }
     },
     "B": {
       "status": "recorded",
@@ -243,16 +255,23 @@ The parser validates the schema strictly:
         "redemption": "Completed: …"
       },
       "transactions": [
-        { "label": "Redeem", "txHash": "…64 hex…", "network": "testnet" }
-      ]
+        { "label": "Liquidate", "txHash": "…64 hex…", "kind": "liquidation", "network": "testnet" },
+        { "label": "Redeem", "txHash": "…64 hex…", "kind": "redemption", "network": "testnet" }
+      ],
+      "outcomes": {
+        "liquidation": { "status": "completed", "txHash": "…liquidation hash…" },
+        "redemption": { "status": "completed", "txHash": "…redemption hash…" }
+      }
     }
   }
 }
 ```
 
 The completed-demo readiness state is derived from validated, matching-network
-evidence for both outcomes and a completed redemption. Listing a loan in
-`deployments/testnet.json` alone does not mark the demonstration complete.
+structured outcomes for Loan A repayment, Loan B liquidation or settlement, and
+a completed Loan B redemption, each tied to a matching transaction. Supplied
+`states.demo` text is ignored. Listing a loan in `deployments/testnet.json`
+alone does not mark the demonstration complete.
 
 The local file written by `scripts/local/deploy.sh` has `"network": "local"`,
 `"rpcUrl": "http://localhost:8000/soroban/rpc"`,
@@ -491,6 +510,12 @@ Each role has its own signer slot. A slot can be:
 2. **Freighter** (SEP-43 signing: `signTransaction` and `signAuthEntry`);
 3. an **imported secret key** (`S…`, stored in `localStorage`).
 
+Older unscoped signers, and testnet signers saved by earlier revisions under
+the literal `testnet` scope, are never assigned to a network automatically. The
+notice recovers them only into an explicitly confirmed market scope, requiring
+a choice for every occupied-role collision and verifying the saved copy before
+removing the old record, or deletes the old record.
+
 Secrets stay in this browser and are only used to sign transactions; never
 paste a mainnet key. Each role has a **Fund XLM** button for Friendbot. The app
 never mints USDC; the issuer role includes a GATED `mint` convenience so a
@@ -596,7 +621,7 @@ title-mode requirements that no code enforces yet.
 
 ## Tests and files
 
-`npm test` runs 167 Vitest tests across 17 files.
+`npm test` runs 231 Vitest tests across 23 files.
 
 - `src/lib/evidence.test.ts` — generated two-loan evidence parsing, pending
   defaults, local evidence without public links, malformed files.

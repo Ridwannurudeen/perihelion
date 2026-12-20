@@ -193,6 +193,70 @@ test("deterministic RPC fixtures exercise the actual app routing and readiness s
   );
 });
 
+test("tracked title escrows load and save under the desk-scoped key wired in App", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const kind: FixtureKind = "operational";
+  const fixture = deploymentForFixture(kind);
+  const contracts = fixture.contracts as Record<string, string>;
+  const cover = contracts.cover ?? "";
+  const pool = contracts.pool ?? "";
+  const titleDesk = contracts.titleDesk ?? "";
+  const market = `testnet.${cover}.${pool}`;
+  const titleScope = `${market}.${titleDesk}`;
+  const preloaded = "CBS7VFVVGF4MRHEF6FNBUNG6ZARMWRI5FA3BVOL5KPWE3AWMKLCKRLHU";
+  const second = "CA7U5XLM5BI2W2NVB7JM2IFGSYRTUKHCRRSYWIJQFAKHDMAXOTDR2PVO";
+  const titleKey = `perihelion.v1.trackedTitleEscrows.${titleScope}`;
+  const marketKey = `perihelion.v1.trackedTitleEscrows.${market}`;
+  await page.addInitScript(
+    ({ key, values }) => {
+      window.localStorage.setItem(key, JSON.stringify(values));
+    },
+    { key: titleKey, values: [preloaded] },
+  );
+  await page.route("**/deployments/testnet.json", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(fixture),
+    }),
+  );
+  await page.route("http://127.0.0.1:9/rpc", async (route) => {
+    const body: unknown = route.request().postDataJSON();
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(handleRpcFixture(kind, body)),
+    });
+  });
+  await page.goto("/app?network=testnet");
+  await expect(page.locator(".market-strip")).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Title mode", exact: true }).click();
+  await expect(page.locator(".title-mode")).toBeVisible();
+  const items = page.locator(".title-escrow-item");
+  await expect(items).toHaveCount(1);
+  await expect(items.first().locator(".code-chip").first()).toHaveAttribute(
+    "title",
+    preloaded,
+  );
+
+  await page.locator("#track-title-escrow").fill(second);
+  await page.getByRole("button", { name: "Track", exact: true }).click();
+  await expect(items).toHaveCount(2);
+  await expect
+    .poll(() =>
+      page.evaluate((key) => {
+        const raw = window.localStorage.getItem(key);
+        return raw ? (JSON.parse(raw) as unknown[]) : [];
+      }, titleKey),
+    )
+    .toContain(second);
+  expect(
+    await page.evaluate((key) => window.localStorage.getItem(key), marketKey),
+  ).toBeNull();
+});
+
 test("live testnet read-only preview makes no testnet writes", async ({
   page,
 }) => {
