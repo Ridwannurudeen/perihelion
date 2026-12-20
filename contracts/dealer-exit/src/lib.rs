@@ -38,8 +38,6 @@ mod blend {
 
 #[contractclient(name = "CoverClient")]
 pub trait Cover {
-    fn request_redeem(e: Env, holder: Address, amount: i128, min_payout: i128);
-    fn cancel_redeem(e: Env, holder: Address);
     fn complete_redeem(e: Env, holder: Address);
     fn pooled_notes(e: Env) -> i128;
     fn pooled_gated(e: Env) -> i128;
@@ -68,20 +66,20 @@ const TTL_EXTEND_TO: u32 = 90 * DAY_IN_LEDGERS;
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum DealerError {
-    InvalidAmount = 1,
-    InvalidExpiry = 2,
-    InvalidParties = 3,
-    DealerNotAuthorized = 4,
-    QuoteNotFound = 5,
-    WrongStatus = 6,
-    Expired = 7,
-    ProceedsBelowMin = 8,
-    InsufficientCapacity = 9,
-    NothingToSell = 10,
-    NoteOutputBelowMin = 11,
-    RedemptionPending = 12,
-    CoverStateMismatch = 13,
-    ArithmeticOverflow = 14,
+    InvalidAmount = 101,
+    InvalidExpiry = 102,
+    InvalidParties = 103,
+    DealerNotAuthorized = 104,
+    QuoteNotFound = 105,
+    WrongStatus = 106,
+    Expired = 107,
+    ProceedsBelowMin = 108,
+    InsufficientCapacity = 109,
+    NothingToSell = 110,
+    NoteOutputBelowMin = 111,
+    CoverStateMismatch = 113,
+    ArithmeticOverflow = 114,
+    HolderNotAuthorized = 115,
 }
 
 #[contracttype]
@@ -720,6 +718,15 @@ impl DealerExit {
                 .publish(&e);
             }
             Err(Ok(error)) if error == Error::from_contract_error(COVER_NO_REDEEM_REQUEST) => {
+                // The Stellar Asset Contract's `BalanceDeauthorizedError` is
+                // also 11. A GATED transfer failure during issuer
+                // deauthorization must not be mistaken for a missing Cover
+                // request, so require both parties to still be authorized
+                // before treating the code as Cover's `NoRedeemRequest`.
+                let gated_admin = token::StellarAssetClient::new(&e, &config.gated);
+                if !gated_admin.authorized(&holder) || !gated_admin.authorized(&config.cover) {
+                    panic_with_error!(&e, DealerError::HolderNotAuthorized);
+                }
                 let payout = HolderClient::new(&e, &holder).proceeds();
                 if payout <= 0 || payout < quote.min_payout {
                     panic_with_error!(&e, DealerError::CoverStateMismatch);
@@ -740,8 +747,10 @@ impl DealerExit {
     }
 
     /// Pay the quote's recorded GATED payout from its holder to the bound,
-    /// authenticated dealer exactly once. A failed transfer reverts atomically
-    /// and leaves the quote claimable.
+    /// authenticated dealer exactly once, capped by the holder's remaining
+    /// balance if the issuer clawed GATED back after the quote became
+    /// claimable. A failed transfer reverts atomically and leaves the quote
+    /// claimable.
     pub fn claim(e: Env, quote_id: u64) {
         let mut quote = load_quote(&e, quote_id);
         if quote.status != QuoteStatus::Claimable {
@@ -750,20 +759,58 @@ impl DealerExit {
         quote.dealer.require_auth();
         let config = load_config(&e);
         let gated = token::Client::new(&e, &config.gated);
+        let available = gated.balance(&quote.holder);
+        let payout = if quote.payout < available {
+            quote.payout
+        } else {
+            available
+        };
         let before = gated.balance(&quote.dealer);
-        HolderClient::new(&e, &quote.holder).release(&quote.payout);
+        if payout > 0 {
+            HolderClient::new(&e, &quote.holder).release(&payout);
+        }
         let after = gated.balance(&quote.dealer);
-        if after.checked_sub(before) != Some(quote.payout) {
+        if after.checked_sub(before) != Some(payout) {
             panic_with_error!(&e, DealerError::CoverStateMismatch);
         }
+        quote.payout = payout;
         quote.status = QuoteStatus::Completed;
         store_quote(&e, quote_id, &quote);
         ProceedsClaimed {
             dealer: quote.dealer.clone(),
             quote_id,
-            amount: quote.payout,
+            amount: payout,
         }
         .publish(&e);
+    }
+
+    /// Release any GATED left in a completed quote's holder, such as donations
+    /// made before or after the request, to the bound dealer. Only the quote's
+    /// dealer may call this. NOTE cannot be swept because NOTE transfers are
+    /// pool-only.
+    pub fn sweep(e: Env, quote_id: u64) {
+        let quote = load_quote(&e, quote_id);
+        if quote.status != QuoteStatus::Completed {
+            panic_with_error!(&e, DealerError::WrongStatus);
+        }
+        quote.dealer.require_auth();
+        let config = load_config(&e);
+        let gated = token::Client::new(&e, &config.gated);
+        let amount = gated.balance(&quote.holder);
+        if amount > 0 {
+            let before = gated.balance(&quote.dealer);
+            HolderClient::new(&e, &quote.holder).release(&amount);
+            let after = gated.balance(&quote.dealer);
+            if after.checked_sub(before) != Some(amount) {
+                panic_with_error!(&e, DealerError::CoverStateMismatch);
+            }
+            ProceedsClaimed {
+                dealer: quote.dealer.clone(),
+                quote_id,
+                amount,
+            }
+            .publish(&e);
+        }
     }
 }
 
