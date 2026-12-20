@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Start the local Stellar network for Perihelion (protocol 30, matching testnet
-# today) with RPC, Horizon and friendbot. Idempotent: does nothing when the
-# local RPC is already healthy. `scripts/local/deploy.sh` calls the same
-# startup logic before deploying the market.
+# today) with RPC, Horizon and friendbot. Reuses a healthy local RPC after
+# checking that it is not served by a legacy Tidelock container.
 set -euo pipefail
 
 S=${STELLAR:-$HOME/.local/bin/stellar}
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-RPC=http://localhost:8000/soroban/rpc
+DIR=$(cd "$(dirname "$0")" && pwd)
+PORT=8000
+RPC=http://localhost:$PORT/soroban/rpc
 CONTAINER=perihelion-local
 
 rpc_up() {
@@ -15,6 +16,7 @@ rpc_up() {
     -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' | grep -q '"status":"healthy"'
 }
 
+bash "$DIR/legacy-container.sh" "$PORT"
 if rpc_up; then
   echo "local network already running"
 else

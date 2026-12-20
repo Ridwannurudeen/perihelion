@@ -1,6 +1,8 @@
+import { Buffer } from "buffer";
 import { describe, expect, it } from "vitest";
-import { Address, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { Address, Keypair, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import {
+  confirmedGatedWithdrawal,
   decodeActivityEvent,
   filterActivityEvents,
   sortActivityEvents,
@@ -9,9 +11,8 @@ import {
 } from "./events";
 
 const COVER = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
-const ESCROW = "CAAV3AE3VKD2P4TY7LWTQMMJHHIHMLLF3EGX2HZ5WMT4AZMATDDCNHX";
-const OTHER_CONTRACT =
-  "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const ESCROW = StrKey.encodeContract(Buffer.alloc(32, 1));
+const OTHER_CONTRACT = StrKey.encodeContract(Buffer.alloc(32, 2));
 
 function raw(overrides: Partial<RawActivityEvent>): RawActivityEvent {
   return {
@@ -31,6 +32,52 @@ function raw(overrides: Partial<RawActivityEvent>): RawActivityEvent {
 function holderAddress(): string {
   return Keypair.random().publicKey();
 }
+
+describe("confirmed GATED withdrawal", () => {
+  it("uses the paid amount from the matching escrow and borrower event", () => {
+    const borrower = holderAddress();
+    const paid = 9_000_000_000n;
+    const ext = new xdr.ExtensionPoint(0);
+    const withdrawalEvent = (contractId: string, account: string, name: string) =>
+      new xdr.ContractEvent({
+        ext,
+        contractId: StrKey.decodeContract(contractId),
+        type: xdr.ContractEventType.contract(),
+        body: new xdr.ContractEventBody(0, new xdr.ContractEventV0({
+          topics: [xdr.ScVal.scvSymbol(name), new Address(account).toScVal()],
+          data: nativeToScVal(paid, { type: "i128" }),
+        })),
+      });
+    const decoys = [
+      withdrawalEvent(OTHER_CONTRACT, borrower, "gated_withdrawn"),
+      withdrawalEvent(ESCROW, holderAddress(), "gated_withdrawn"),
+      withdrawalEvent(ESCROW, borrower, "borrower_gated_held"),
+    ];
+    const matching = withdrawalEvent(ESCROW, borrower, "gated_withdrawn");
+    const resultMetaXdr = new xdr.TransactionMeta(4, new xdr.TransactionMetaV4({
+      ext,
+      txChangesBefore: [],
+      operations: [new xdr.OperationMetaV2({ ext, changes: [], events: [matching] })],
+      txChangesAfter: [],
+      sorobanMeta: null,
+      events: [],
+      diagnosticEvents: [],
+    }));
+
+    expect(confirmedGatedWithdrawal({
+      events: { contractEventsXdr: [decoys, [matching]], transactionEventsXdr: [] },
+      resultMetaXdr: new xdr.TransactionMeta(0, []),
+    }, ESCROW, borrower)).toBe(paid);
+    expect(confirmedGatedWithdrawal({
+      events: { contractEventsXdr: [decoys], transactionEventsXdr: [] },
+      resultMetaXdr: new xdr.TransactionMeta(0, []),
+    }, ESCROW, borrower)).toBeNull();
+    expect(confirmedGatedWithdrawal({
+      events: { contractEventsXdr: [], transactionEventsXdr: [] },
+      resultMetaXdr,
+    }, ESCROW, borrower)).toBe(paid);
+  });
+});
 
 describe("decodeActivityEvent", () => {
   it("decodes redeem_requested from the holder topic and data map", () => {

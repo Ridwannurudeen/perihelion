@@ -12,6 +12,7 @@ import {
 import { auctionWindow } from "../../lib/auction";
 import { canOpen, canRepay, canWithdrawGated } from "../../lib/roles";
 import {
+  borrowerGatedWithdrawal,
   repayWithBuffer,
   suggestedRepayMax,
   withdrawGatedHint,
@@ -30,7 +31,11 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
   const loan = ctx.selectedLoan;
   const escrow = ctx.selectedEscrow;
   const snapshot = ctx.signerSnapshot;
-  const heldGated = loan?.borrowerGated ?? 0n;
+  const owedGated = loan?.borrowerGated ?? 0n;
+  const { withdrawable, remaining } = borrowerGatedWithdrawal(
+    owedGated,
+    loan?.gatedHeld ?? 0n,
+  );
   const withdrawDecision = canWithdrawGated(gate);
   const withdrawKey = `withdraw-gated:${escrow}`;
   const withdrawDisabled =
@@ -160,7 +165,10 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
         action: "Withdraw GATED",
         sources: ["escrow", "sac"],
         hint: withdrawGatedHint,
-        successSummary: `Withdrew ${formatAmount(heldGated, "GATED")} to the borrower's wallet.`,
+        successSummary: (paid) =>
+          paid === null
+            ? "GATED withdrawal confirmed. The paid amount is unavailable."
+            : `Withdrew ${formatAmount(paid, "GATED")} to the borrower's wallet.`,
       },
       () => withdrawGatedAction(actionCtx, escrow),
     );
@@ -319,15 +327,20 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
         </button>
       </form>
 
-      {heldGated > 0n ? (
+      {owedGated > 0n ? (
         <div className="action-card">
           <div className="action-head">
-            <h3>GATED held after repayment</h3>
+            <h3>GATED owed after repayment</h3>
           </div>
-          <p className="action-copy">
-            The escrow holds <strong>{formatAmount(heldGated, "GATED")}</strong>{" "}
-            for the borrower to withdraw.
-          </p>
+          <div className="inline-figures">
+            <span>Owed <strong>{formatAmount(owedGated, "GATED")}</strong></span>
+            <span>Withdrawable now <strong>{formatAmount(withdrawable, "GATED")}</strong></span>
+          </div>
+          {withdrawable > 0n && remaining > 0n ? (
+            <p className="action-copy">
+              {formatAmount(remaining, "GATED")} would still be owed after this withdrawal.
+            </p>
+          ) : null}
           <ActionGate reason={withdrawDecision.reason} />
           <button
             type="button"

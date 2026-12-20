@@ -15,7 +15,9 @@ import type {
   TitleVerdict,
 } from "./types";
 
-const PREFIX = "perihelion.v1";
+const LEGACY_PREFIX = "tidelock.";
+const CURRENT_PREFIX = "perihelion.";
+const VERSION = "v1.";
 
 function storage(): Storage | null {
   try {
@@ -26,12 +28,58 @@ function storage(): Storage | null {
   }
 }
 
-export function readJson(key: string): unknown {
+export function migrateLegacyStorage(store = storage()): void {
+  if (!store) return;
+  const keys = Array.from({ length: store.length }, (_, index) => store.key(index));
+  for (const oldKey of keys) {
+    if (!oldKey?.startsWith(LEGACY_PREFIX)) continue;
+    const newKey = CURRENT_PREFIX + oldKey.slice(LEGACY_PREFIX.length);
+    try {
+      if (store.getItem(newKey) === null) {
+        const value = store.getItem(oldKey);
+        if (value === null) continue;
+        store.setItem(newKey, value);
+      }
+      store.removeItem(oldKey);
+    } catch {
+      // A failed copy leaves the legacy value available for the next startup.
+    }
+  }
+}
+
+function storedKey(store: Storage, key: string): string {
+  const newKey = CURRENT_PREFIX + VERSION + key;
+  const oldKey = LEGACY_PREFIX + VERSION + key;
+  // Keep using the old entry if a quota error prevented it from being moved.
+  return store.getItem(newKey) === null && store.getItem(oldKey) !== null
+    ? oldKey
+    : newKey;
+}
+
+export function readStoredValue(key: string): string | null {
   const store = storage();
   if (!store) return null;
   try {
-    const raw = store.getItem(`${PREFIX}.${key}`);
-    if (raw === null) return null;
+    return store.getItem(storedKey(store, key));
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredValue(key: string, value: string): void {
+  const store = storage();
+  if (!store) return;
+  try {
+    store.setItem(storedKey(store, key), value);
+  } catch {
+    // Storage may be full or disabled; the app still works for the session.
+  }
+}
+
+export function readJson(key: string): unknown {
+  const raw = readStoredValue(key);
+  if (raw === null) return null;
+  try {
     return JSON.parse(raw) as unknown;
   } catch {
     return null;
@@ -39,12 +87,10 @@ export function readJson(key: string): unknown {
 }
 
 export function writeJson(key: string, value: unknown): void {
-  const store = storage();
-  if (!store) return;
   try {
-    store.setItem(`${PREFIX}.${key}`, JSON.stringify(value));
+    writeStoredValue(key, JSON.stringify(value));
   } catch {
-    // Storage may be full or disabled; the app still works for the session.
+    // Keep the stored value if the new value cannot be serialized.
   }
 }
 

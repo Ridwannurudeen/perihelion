@@ -54,7 +54,7 @@ Contracts and flow diagram: [README](../README.md#how-it-works). Loan lifecycle,
 
 ## Security
 
-Two internal reviews ran 2026-12-19. All review findings are in [SECURITY.md](../SECURITY.md) with fix commits and pinning tests. F1-F12 are fixed on this branch with tests (including the hardened governor policy F9-F11 merged in `297db57`/`b65e977` and the on-ice/frozen auction fix F12 in `ef8c6ef`/`e3407e5`/`9d77bfa`/`a79f62c`, pinned by `gates/src/governor_attacks.rs` and `gates/src/pool_status.rs`). F13 (testnet covered-market stages) is in progress on `lane/ops`; F14 remains partial (the `pool_orphans` cap is untested); F18 and F19 are accepted limits. No external audit has been done. Public calls the protocol relies on someone making (`sync_orphans`, `settle`, `complete_redeem`, stale `del_auction`) are listed in SECURITY.md with the keeper in `keeper/` on this branch, which has a recorded local integration run and is not deployed on testnet.
+Two internal reviews ran 2026-12-19. All review findings are in [SECURITY.md](../SECURITY.md) with fix commits and pinning tests. F1-F12 are fixed on this branch with tests (including the hardened governor policy F9-F11 merged in `297db57`/`b65e977` and the on-ice/frozen auction fix F12 in `ef8c6ef`/`e3407e5`/`9d77bfa`/`a79f62c`, pinned by `gates/src/governor_attacks.rs` and `gates/src/pool_status.rs`). The F13 scripts are integrated and the testnet covered-market deployment is in progress. F14 remains partial (the `pool_orphans` cap is untested). F18 and F19 are accepted limits. No external audit has been done. Public calls the protocol relies on someone making (`sync_orphans`, `settle`, `complete_redeem`, stale `del_auction`) are listed in SECURITY.md with the keeper in `keeper/` on this branch, which has a recorded local integration run and is not deployed on testnet.
 
 ## What is mocked
 
@@ -62,4 +62,8 @@ Issuer keys and GATED flags (we hold them), Blend's mock price oracle (also on t
 
 ## What is next
 
-Apply the queued NOTE reserve after `2026-12-26T13:47:55Z` and record the covered flow on testnet with `make demo` on 27 Dec and `make demo-complete` on 28 Dec for the two-step redemption; deploy and verify the keeper on testnet; ship the web app from `lane/web` and `make health` / the `lane/ops` Makefile; add title-mode SDEX liability checks; seek an external audit.
+The Makefile, deployment and demo scripts, `make health`, the keeper and the web app are integrated.
+
+On 26 Dec, apply the queued NOTE reserve and deploy the remaining covered market after `2026-12-26T13:47:55Z`. Record the covered flow and redemption request with `make demo` on 27 Dec, then complete redemption with `make demo-complete` on 28 Dec after `ready_ledger` passes. [Testnet runbook](testnet/runbook-dec26.md).
+
+Deploy and verify the keeper on testnet, add title-mode SDEX liability checks and seek an external audit.

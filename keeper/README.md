@@ -167,10 +167,12 @@ npm run typecheck
 # One pass
 KEEPER_DEPLOYMENT=../deployments/local.json KEEPER_SECRET=S... npm run once
 
-# Or with a stellar-cli identity, against testnet
+# Replace the placeholder with your existing funded stellar-cli identity on testnet
 KEEPER_NETWORK=testnet KEEPER_DEPLOYMENT=../deployments/testnet.json \
-  KEEPER_IDENTITY=perihelion-keeper npm run watch
+  KEEPER_IDENTITY="<funded-stellar-cli-identity>" npm run watch
 ```
+
+Run the testnet command once the covered market is deployed on testnet.
 
 `npm run once` runs one cycle and exits non-zero on a cycle-level error (RPC
 failure, failed send, degraded redemption reads, or a failed post-action

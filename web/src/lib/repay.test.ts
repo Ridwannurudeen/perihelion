@@ -3,12 +3,14 @@ import { nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import {
   REPAY_STROOP_MARGIN,
   borrowerGatedFromStorage,
+  borrowerGatedWithdrawal,
   buyerClaimableGated,
   repayWithBuffer,
   suggestedRepayMax,
   withdrawGatedHint,
 } from "./repay";
 import { describeError } from "./errors";
+import { STROOPS_PER_UNIT, formatAmount } from "./format";
 
 describe("repay prefill mirrors the partial-percent auction margin", () => {
   it("adds one stroop over the rounded debt", () => {
@@ -30,6 +32,28 @@ describe("repay prefill mirrors the partial-percent auction margin", () => {
 });
 
 describe("borrower's held GATED", () => {
+  it("quotes 900 withdrawable and 100 still owed when the escrow holds 900 of 1,000 GATED", () => {
+    const owed = 1_000n * STROOPS_PER_UNIT;
+    const { withdrawable, remaining } = borrowerGatedWithdrawal(
+      owed,
+      900n * STROOPS_PER_UNIT,
+    );
+    expect(formatAmount(owed, "GATED")).toBe("1,000.00 GATED");
+    expect(formatAmount(withdrawable, "GATED")).toBe("900.00 GATED");
+    expect(formatAmount(remaining, "GATED")).toBe("100.00 GATED");
+  });
+
+  it("quotes the full entitlement when covered and leaves all of it owed when empty", () => {
+    expect(borrowerGatedWithdrawal(1_000n, 1_100n)).toEqual({
+      withdrawable: 1_000n,
+      remaining: 0n,
+    });
+    expect(borrowerGatedWithdrawal(1_000n, 0n)).toEqual({
+      withdrawable: 0n,
+      remaining: 1_000n,
+    });
+  });
+
   it("reads the stored i128 entitlement and defaults a missing key to zero", () => {
     const key = xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("BorrowerGated")]);
     const entry = new xdr.ScMapEntry({

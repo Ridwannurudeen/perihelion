@@ -8,10 +8,9 @@ import {
   type NetworkName,
 } from "../lib/deployment";
 import { extractErrorMessage } from "../lib/errors";
+import { readStoredValue, writeStoredValue } from "../lib/storage";
 
 export type DeploymentLoadState = { status: "loading" } | DeploymentState;
-
-const NETWORK_PREF_KEY = "perihelion.v1.network";
 
 function readQueryNetwork(): NetworkName | null {
   if (typeof window === "undefined") return null;
@@ -20,24 +19,6 @@ function readQueryNetwork(): NetworkName | null {
     return isNetworkName(value) ? value : null;
   } catch {
     return null;
-  }
-}
-
-function readStoredNetwork(): NetworkName | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const value = window.localStorage.getItem(NETWORK_PREF_KEY);
-    return isNetworkName(value) ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-function storeNetwork(network: NetworkName): void {
-  try {
-    window.localStorage.setItem(NETWORK_PREF_KEY, network);
-  } catch {
-    // Storage may be unavailable; the switch still works for this session.
   }
 }
 
@@ -98,7 +79,8 @@ export function useDeployment(): {
   reload: () => void;
 } {
   const [network, setNetworkState] = useState<NetworkName | null>(() => {
-    return readQueryNetwork() ?? readStoredNetwork();
+    const preferred = readQueryNetwork() ?? readStoredValue("network");
+    return isNetworkName(preferred) ? preferred : null;
   });
   const [state, setState] = useState<DeploymentLoadState>({ status: "loading" });
   const [tick, setTick] = useState(0);
@@ -124,7 +106,7 @@ export function useDeployment(): {
   }, [network, tick]);
 
   const setNetwork = useCallback((next: NetworkName) => {
-    storeNetwork(next);
+    writeStoredValue("network", next);
     try {
       const url = new URL(window.location.href);
       url.searchParams.set("network", next);

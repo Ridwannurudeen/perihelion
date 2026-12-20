@@ -101,6 +101,7 @@ export interface LoanGateState {
   maturity: number;
   auctionLive: boolean;
   borrowerGated: bigint;
+  gatedHeld: bigint;
   gatedAuthorized: boolean | null;
 }
 
@@ -214,6 +215,9 @@ export function canWithdrawGated(ctx: GateContext): GateDecision {
     return deny("Only this loan's borrower can withdraw the held GATED.");
   }
   if (loan.borrowerGated <= 0n) return deny("There is no held GATED to withdraw.");
+  if (loan.gatedHeld <= 0n) {
+    return deny("The escrow currently holds no GATED. The amount is still owed.");
+  }
   if (loan.gatedAuthorized === false) {
     return deny("The GATED issuer must authorize this escrow before you can withdraw.");
   }

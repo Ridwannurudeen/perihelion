@@ -12,7 +12,7 @@ CARGO_TARGET_DIR=$HOME/perihelion-target cargo test -p gates      # gate suite, 
 CARGO_TARGET_DIR=$HOME/perihelion-target cargo test --workspace   # gate suite plus contract unit tests
 ```
 
-Always set `CARGO_TARGET_DIR` to a folder under your home directory, never a Windows path. Run one `cargo test` at a time against a shared target directory; two checkouts sharing a target directory can otherwise run each other's test binary. The gate suite is slow because every Blend call runs in the wasm VM. When the ops lane's `Makefile` is present, `make test`, `make build` and `make verify` wrap these commands. The `Makefile` is not on this branch.
+Always set `CARGO_TARGET_DIR` to a folder under your home directory, never a Windows path. Run one `cargo test` at a time against a shared target directory; two checkouts sharing a target directory can otherwise run each other's test binary. The gate suite is slow because every Blend call runs in the wasm VM. The root `Makefile` provides `make test`, `make build` and `make verify` for the workspace tests, contract builds and wasm verification.
 
 Run one package while iterating:
 
@@ -46,14 +46,15 @@ The comments at the top of `gates/src/fixture.rs` and in the test module of `con
 - The 121 gate tests are in `gates/src/attacks.rs` (50), `covered.rs` (15), `gate_b.rs` (1), `gate_cd.rs` (8), `gate_e.rs` (1), `governor_attacks.rs` (21), `pool_status.rs` (19), `controller.rs` (2) and `invariants.rs` (4). Shared helpers are in `gates/src/fixture.rs` (`Fixture`, `CoverFixture`, `open_loan_id`, `sign_settle`, `sign_repay`, `sign_claim`, `open_liquidation_loan`, `fill_full_auction`, `fill_half_auction`, `sync_orphans`), and Blend clients are generated in `gates/src/blend.rs`.
 - Testnet scripts are `scripts/testnet/gate_a.sh` and `scripts/testnet/gate_f.sh`. They run in WSL, are idempotent by stage, save state in `gate_*.env`, log tx hashes in `gate_*.txs` and full output in `gate_*.log`.
 - Docs: `README.md` (product, flow, gates, evidence, run steps, limits), `SECURITY.md` (threat model, invariants, attack mapping, keeper responsibilities, limits), `docs/GATES.md` (recorded gate results), `docs/testnet/gate-a.md` and `docs/testnet/gate-f.md` (testnet runs), `docs/ECONOMICS.md` (buyer economics).
-- Unmerged work referenced in docs: governor hardening on `fix/governor-hardening` (hardened policy, merging), testnet covered-market stages, `scripts/demo.sh`, `scripts/testnet/health.sh` and the Makefile on `lane/ops`, keeper and issuer controller on `lane/controller` (`keeper/`), NOTE zero-amount/allowance-order changes on `lane/props` (`0e6f8da`), web app on `lane/web`. Do not edit those worktrees from this lane.
+- This checkout includes governor hardening, the on-ice/frozen auction fix, NOTE amount validation, the issuer controller, `keeper/`, `web/`, and the Makefile and operator scripts for health checks, deployment and demos.
+- Remaining testnet work is to apply the queued NOTE reserve and deploy the remaining covered market after the 26 Dec unlock, run the demo and complete its redemption. See `docs/testnet/runbook-dec26.md`.
 - `target/`, `test_snapshots/` and `scripts/testnet/gate_a.log` are gitignored.
 
 ## Evidence rules
 
 - Any claim in docs or tests must match the code on this branch, a test name, or a recorded transaction in `scripts/testnet/*.txs` or `docs/testnet/*.md`. If code and an older doc disagree, fix the doc or report the disagreement; do not invent behaviour or hashes.
 - Never edit recorded evidence files by hand: `blend-wasm/SHA256SUMS`, the pinned wasm files in `blend-wasm/`, `docs/GATES.md`, `docs/testnet/gate-a.md`, `docs/testnet/gate-f.md`, and the saved run outputs in `scripts/testnet/` (`gate_*.env`, `gate_*.txs`, `gate_*.log`). Regenerate script outputs only by rerunning the testnet scripts, which need the local `tidelock-*` identities in the stellar-cli key store.
-- Never invent testnet contract IDs or transaction hashes. The covered-market contracts are not deployed on testnet yet; docs must say deployment is in progress.
+- Never invent testnet contract IDs or transaction hashes. NOTE is deployed on testnet and its reserve is queued until `2026-12-26T13:47:55Z`. The remaining covered-market deployment is in progress.
 - Do not add attribution of any kind to commits, code or docs.
 - Keep new features out of scope unless asked: the code on this branch is the evidence.
 

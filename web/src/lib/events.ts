@@ -13,7 +13,7 @@
  * dropping them.
  */
 
-import { scValToNative, xdr } from "@stellar/stellar-sdk";
+import { StrKey, scValToNative, xdr } from "@stellar/stellar-sdk";
 import type { Api, Server } from "@stellar/stellar-sdk/rpc";
 
 export interface RawActivityEvent {
@@ -85,6 +85,44 @@ function toNative(value: xdr.ScVal): Native {
   } catch {
     return { ok: false };
   }
+}
+
+export function confirmedGatedWithdrawal(
+  response: Pick<Api.GetSuccessfulTransactionResponse, "events" | "resultMetaXdr">,
+  escrow: string,
+  borrower: string,
+): bigint | null {
+  let events = response.events.contractEventsXdr.flat();
+  if (events.length === 0) {
+    const meta = response.resultMetaXdr;
+    switch (meta.switch()) {
+      case 3:
+        events = meta.v3().sorobanMeta()?.events() ?? [];
+        break;
+      case 4:
+        events = meta.v4().operations().flatMap((operation) => operation.events());
+        break;
+    }
+  }
+  for (const event of events) {
+    const contract = event.contractId();
+    if (!contract || StrKey.encodeContract(contract) !== escrow) continue;
+    if (event.type() !== xdr.ContractEventType.contract()) continue;
+    const body = event.body().v0();
+    const [name, account] = body.topics();
+    if (
+      name?.switch() !== xdr.ScValType.scvSymbol() ||
+      account?.switch() !== xdr.ScValType.scvAddress() ||
+      scValToNative(name) !== "gated_withdrawn" ||
+      scValToNative(account) !== borrower ||
+      body.data().switch() !== xdr.ScValType.scvI128()
+    ) {
+      continue;
+    }
+    const amount: unknown = scValToNative(body.data());
+    if (typeof amount === "bigint" && amount > 0n) return amount;
+  }
+  return null;
 }
 
 function fieldOf(value: unknown, name: string): unknown {

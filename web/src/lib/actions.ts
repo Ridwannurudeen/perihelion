@@ -22,6 +22,7 @@ import {
 } from "./chain";
 import type { Deployment } from "./deployment";
 import { extractErrorMessage } from "./errors";
+import { confirmedGatedWithdrawal } from "./events";
 import type { FullSigner } from "./wallet";
 
 export interface ActionContext {
@@ -54,7 +55,7 @@ export class OnChainActionError extends Error {
 async function submitAssembled<T>(
   call: Promise<AssembledTransaction<T>>,
   ctx: ActionContext,
-): Promise<TxOutcome<T>> {
+): Promise<TxOutcome<T> & { response: Api.GetSuccessfulTransactionResponse }> {
   const tx = await call;
   if (tx.simulation && Api.isSimulationError(tx.simulation)) {
     throw new Error(`Transaction simulation failed: "${tx.simulation.error}"`);
@@ -103,6 +104,7 @@ async function submitAssembled<T>(
     ledger,
     result: sent.result,
     signerAddress: ctx.signer.address,
+    response,
   };
 }
 
@@ -235,11 +237,15 @@ export async function repayLoanAction(
   return { ...out, result: { cashHeld } };
 }
 
-export function withdrawGatedAction(
+export async function withdrawGatedAction(
   ctx: ActionContext,
   escrow: string,
-): Promise<TxOutcome<null>> {
-  return submitAssembled(escrowClient(ctx, escrow).withdraw_gated(TX_OPTIONS), ctx);
+): Promise<TxOutcome<bigint | null>> {
+  const { response, ...out } = await submitAssembled(
+    escrowClient(ctx, escrow).withdraw_gated(TX_OPTIONS),
+    ctx,
+  );
+  return { ...out, result: confirmedGatedWithdrawal(response, escrow, out.signerAddress) };
 }
 
 // ---------------------------------------------------------------- anyone

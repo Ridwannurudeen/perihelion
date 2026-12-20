@@ -336,7 +336,9 @@ bid. It also reports the top-up and the USDC left for the buyer's claim.
 - If `repay` cannot return the borrower's GATED, the escrow records the
   amount in `BorrowerGated` in instance storage. The borrower can use
   **Withdraw GATED** (`escrow.withdraw_gated()`) when the issuer has
-  authorized the escrow and the borrower's wallet on GATED.
+  authorized the escrow and the borrower's wallet on GATED. The card shows the
+  amount owed and the portion the escrow can pay now. Any unpaid amount remains
+  owed, and the receipt uses the confirmed `gated_withdrawn` event amount.
 - **Sync orphaned NOTE** (`escrow.sync_orphans()`) is open to anyone while the
   loan is Open or Settled: it moves NOTE a filler seized, which still counts
   against the escrow, and the matching GATED into the shared pool. If a
@@ -449,7 +451,7 @@ title-mode requirements that no code enforces yet.
 
 ## Tests and files
 
-`npm test` runs 114 Vitest tests across 11 files.
+`npm test` runs 121 Vitest tests across 12 files.
 
 - `src/lib/format.test.ts` — stroop formatting/parsing, rounding, pro-rata
   payout math, rates, timestamps, addresses.
@@ -462,9 +464,11 @@ title-mode requirements that no code enforces yet.
   `auction_bid` with `d_rate`, and top-up for the reserve and cover-fill
   branches.
 - `src/lib/repay.test.ts` — the max-repay margin, held GATED storage,
-  buyer claim preview and withdrawal error label.
+  buyer claim preview, partial withdrawal amounts and the withdrawal error label.
 - `src/lib/events.test.ts` — redemption and escrow event decoding and
-  filtering, unknown events, tx hashes and ledger ordering.
+  filtering, the confirmed withdrawal amount, unknown events, tx hashes and ledger ordering.
+- `src/lib/storage.test.ts` — legacy browser storage migration, existing-value
+  preservation and failed copies.
 - `src/lib/auction.test.ts` — the live-auction phases around the decaying
   window and stale `del_auction` threshold.
 - `src/lib/testnet.test.ts` — queued reserve decoding, oracle price

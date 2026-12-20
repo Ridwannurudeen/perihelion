@@ -14,7 +14,9 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$DIR/../../.." && pwd)
 LOCAL_DIR=${KEEPER_LOCAL_DIR:-$ROOT/keeper/test/.local}
 PORT=${KEEPER_LOCAL_PORT:-8010}
-NAME=${KEEPER_LOCAL_CONTAINER_NAME:-keeper-perihelion-local}
+DEFAULT_NAME=keeper-perihelion-local
+LEGACY_CONTAINER=stellar-keeper-tidelock-local
+NAME=${KEEPER_LOCAL_CONTAINER_NAME:-$DEFAULT_NAME}
 RESET=${KEEPER_LOCAL_RESET:-1}
 TARGET=${CARGO_TARGET_DIR:-$HOME/perihelion-target-controller}
 RPC="http://localhost:$PORT/soroban/rpc"
@@ -82,12 +84,17 @@ wait_http() {
 
 # ---------------------------------------------------------------- network
 if [ "$RESET" = 1 ]; then
-  if docker ps -a --format '{{.Names}}' | grep -qx "stellar-$NAME"; then
+  containers=$(docker ps -a --format '{{.Names}}')
+  if grep -Fxq "stellar-$NAME" <<<"$containers"; then
     docker rm -f "stellar-$NAME" >/dev/null
+  fi
+  if [ "$NAME" = "$DEFAULT_NAME" ] && grep -Fxq "$LEGACY_CONTAINER" <<<"$containers"; then
+    docker rm -f "$LEGACY_CONTAINER" >/dev/null
   fi
   rm -rf "$LOCAL_DIR/deployment.json" "$LOCAL_DIR/keys.json"
 fi
 
+bash "$ROOT/scripts/local/legacy-container.sh" "$PORT"
 if ! curl -sf -m 5 -X POST "$RPC" -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' 2>/dev/null | grep -q '"status":"healthy"'; then
   say "starting local network container stellar-$NAME on port $PORT (protocol 30)"

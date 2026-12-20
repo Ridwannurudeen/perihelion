@@ -67,6 +67,14 @@ export function buyerClaimableGated(
   return excess > 0n ? excess : 0n;
 }
 
+export function borrowerGatedWithdrawal(owed: bigint, balance: bigint): {
+  withdrawable: bigint;
+  remaining: bigint;
+} {
+  const withdrawable = owed < balance ? owed : balance;
+  return { withdrawable, remaining: owed - withdrawable };
+}
+
 export function withdrawGatedHint(error: DecodedError): string | undefined {
   if (error.source === "sac" && error.code === 11) {
     return "Your GATED is still held. Ask the issuer to authorize the escrow and your wallet on GATED, then try again.";

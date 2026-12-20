@@ -36,6 +36,7 @@ function loan(overrides: Partial<LoanGateState> = {}): LoanGateState {
     maturity: NOW + 86_400,
     auctionLive: false,
     borrowerGated: 0n,
+    gatedHeld: 900n,
     gatedAuthorized: true,
     ...overrides,
   };
@@ -123,6 +124,22 @@ describe("buyer gating", () => {
 });
 
 describe("borrower gating", () => {
+  it("disables withdrawal with an explanation when the escrow holds no GATED", () => {
+    const borrower = ctx({
+      role: "borrower",
+      actor: BORROWER,
+      loan: loan({ status: "Settled", borrowerGated: 1_000n, gatedHeld: 0n }),
+    });
+    expect(canWithdrawGated(borrower)).toEqual({
+      allowed: false,
+      reason: "The escrow currently holds no GATED. The amount is still owed.",
+    });
+    expect(canWithdrawGated({
+      ...borrower,
+      loan: loan({ status: "Settled", borrowerGated: 1_000n, gatedHeld: 900n }),
+    }).allowed).toBe(true);
+  });
+
   it("allows only the borrower to withdraw a positive entitlement", () => {
     const borrower = ctx({
       role: "borrower",

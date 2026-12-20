@@ -2,7 +2,7 @@
 
 All market sources below were accessed or queried on **2026-12-19** unless a publication date is given. Confidence labels: **P** = primary (API, on-chain, official site), **S** = secondary (news or third party repeating a primary), **V** = vendor or interested party. Derived arithmetic is labelled. "Not found" means searched and no source located; it is not proof of absence. A "search snippet only" item is marked and is not treated as a confirmed fact.
 
-Code references are to this branch (`lane/docs`).
+Code references are to this checkout.
 
 ## 1. The gap, in numbers
 
@@ -154,7 +154,7 @@ In short: **filling a liquidation is permissionless, closing the loan is permiss
 - **Capital and buyer economics.** One reserve backs one loan and is locked until repayment or settlement. Repaying returns the reserve with no yield to the buyer; the buyer's only upside is the GATED received on settlement, and the contracts charge no fee. No named buyer, desk or LOI for this role has been located.
 - **Liquidation still needs callers.** `settle`, `sync_orphans` and `complete_redeem` are permissionless, but someone has to send them; no fee or reimbursement pays a stranger or keeper ([SECURITY.md](../SECURITY.md) keeper responsibilities). The keeper in `keeper/` has a recorded local run and awaits testnet deployment. It simulates `sync_orphans` and skips sending on `SyncBlocked`. When authorization blocks a positive transfer, orphans wait in the escrow until sync succeeds.
 - **Issuer dependence and clawback.** The issuer must authorize the cover once, each escrow per loan and each redeemer. It keeps clawback over GATED in escrows and in the pooled balance; a clawback reduces every orphaned-NOTE holder's payout pro rata, while borrowers and buyers stay isolated per loan. An issuer that does not want a permissioned integration will not use Perihelion.
-- **Not live yet.** The covered-market contracts (`cover`, `covered-escrow`, `note`, `pool-governor`) are not deployed on testnet and no covered-market testnet transaction is recorded. On `lane/ops` the NOTE reserve was queued on 2026-12-19 (tx `e553a00ec7752c82f66fcdf46af26b90916b407faadc9fa5eeed3ae30b062bec`, ledger 6332884) and unlocks `2026-12-26T13:47:55Z`; it is not applied yet. Governor hardening (F9-F11) is merging on `fix/governor-hardening`; F12 (on-ice or frozen Blend pool status with a live auction blocks `repay` and `settle`, Blend issue `#1206`) is an open finding with a fix being built; no external audit has been done ([SECURITY.md](../SECURITY.md)). The only recorded testnet evidence is gate (a)'s official-factory pool with raw TGATE and gate (f)'s title mode.
+- **Testnet deployment is in progress.** NOTE is deployed on testnet (tx `4af80239b0d1a2ffe4f158061f9d1ea8c601303a79ad8d09183a974e20edab4b`). Its Blend reserve was queued on 2026-12-19 (tx `e553a00ec7752c82f66fcdf46af26b90916b407faadc9fa5eeed3ae30b062bec`, ledger 6332884) and unlocks at `2026-12-26T13:47:55Z`. The reserve awaits application, and the cover, per-loan covered escrow and pool governor still need deployment. The covered-loan flow has local evidence and awaits a recorded testnet run. [Recorded testnet transactions](../scripts/testnet/gate_a.txs), [deployment status](submission.md#live-on-testnet-recorded-tx-only).
 
 ## 5. First users and the path to them
 
@@ -170,10 +170,12 @@ In short: **filling a liquidation is permissionless, closing the loan is permiss
 
 ### Concrete next steps
 
-1. **Land the covered market on testnet.** After `2026-12-26T13:47:55Z`, apply the queued NOTE reserve on `lane/ops` (queue tx `e553a00ec7752c82f66fcdf46af26b90916b407faadc9fa5eeed3ae30b062bec`, ledger 6332884) and deploy `cover`, `covered-escrow`, `note` and `pool-governor`; record the covered flow (open, repay, liquidation, orphan sync, two-step redemption) with real tx hashes. Today only local gate tests against pinned Blend wasm prove it.
-2. **Close the open security work before asking anyone to use it.** Merge `fix/governor-hardening` and recheck F9-F11; land the round 6 fix for F12 and a pinning test; finish the keeper on `lane/controller` (`sync_orphans`, `settle`, `complete_redeem`, stale `del_auction`) and wire the issuer controller (`gate-ctl`) to the real cover; run an external audit.
+The Makefile, operator scripts, web app, keeper and issuer controller are integrated, along with the governor hardening (F9–F11) and the on-ice/frozen auction fix (F12). [Repository layout](../README.md#repository-layout), [security findings](../SECURITY.md).
+
+1. **Land the covered market on testnet.** Apply the queued NOTE reserve and deploy the remaining market on 26 Dec after the `2026-12-26T13:47:55Z` unlock. Record the testnet flow with `make demo` on 27 Dec and capture redemption completion with `make demo-complete` on 28 Dec. [Testnet runbook](testnet/runbook-dec26.md).
+2. **Verify the operators on testnet.** Deploy and verify the keeper, wire the issuer controller to the deployed cover and seek an external audit.
 3. **Add a production oracle and price guard.** Pick a real Stellar price source (RedStone already publishes 47 feeds on Stellar, 18 SEP-40 compliant) and bound prices or LTV the way Horizon uses Chainlink NAV bounds. Until this exists, the pricing objection from RedStone and Templar is unanswered.
-4. **Ship the operator and user surfaces.** `make demo`, `make health` and the web app are on `lane/ops` and `lane/web`; add title-mode SDEX liability checks (see README known limits).
+4. **Add title-mode SDEX liability checks.** See the [README known limits](../README.md#known-limits).
 5. **Run pilot conversations with the two named segments.** Approach auth-required issuers (Franklin, WisdomTree) with one concrete pilot: issuer authorizes the cover and an escrow, a holder borrows USDC, a reserve buyer commits the exit reserve. In parallel approach market makers or the issuer's own treasury as reserve buyers. No conversation, term sheet or LOI is claimed yet.
 
 ## Source list

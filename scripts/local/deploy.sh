@@ -152,6 +152,7 @@ rpc_up() {
 }
 
 ensure_network() {
+  bash "$DIR/legacy-container.sh" 8000
   if ! rpc_up; then
     echo "starting local Stellar network (protocol 30)"
     if ! $S container start local --protocol-version 30 --name perihelion-local >/dev/null 2>&1; then

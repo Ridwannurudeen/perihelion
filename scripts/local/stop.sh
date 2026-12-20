@@ -8,6 +8,9 @@ export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 CONTAINER=perihelion-local
 
 $S container stop "$CONTAINER" || true
-if docker ps -a --format '{{.Names}}' | grep -qx "stellar-$CONTAINER"; then
-  docker rm -f "stellar-$CONTAINER" >/dev/null
-fi
+containers=$(docker ps -a --format '{{.Names}}')
+for container in "stellar-$CONTAINER" stellar-tidelock-local; do
+  if grep -Fxq "$container" <<<"$containers"; then
+    docker rm -f "$container" >/dev/null
+  fi
+done
