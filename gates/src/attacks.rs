@@ -194,6 +194,18 @@ fn sign_redeem(env: &Env, cover_id: &Address, holder: &Address, amount: i128) {
     sign_request_redeem(env, cover_id, holder, amount, 0);
 }
 
+fn sign_cancel_redeem(env: &Env, cover_id: &Address, holder: &Address) {
+    env.mock_auths(&[MockAuth {
+        address: holder,
+        invoke: &MockAuthInvoke {
+            contract: cover_id,
+            fn_name: "cancel_redeem",
+            args: (holder.clone(),).into_val(env),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
 fn governor_config(c: &crate::blend::pool::ReserveConfig) -> pool_governor::ReserveConfig {
     pool_governor::ReserveConfig {
         decimals: c.decimals,
@@ -3126,6 +3138,167 @@ fn redeem_delay_and_min_payout() {
         still_below.err().unwrap().unwrap(),
         Error::from_contract_error(CoverError::PayoutBelowMin as u32)
     );
+}
+
+fn pending_redemption<'a>() -> (CoverFixture<'a>, Address, i128) {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 500;
+    let (escrow_id, borrower, _buyer, liquidator) = open_liquidation_loan(&cf, maturity);
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    fill_full_auction(&cf, &escrow_id, &liquidator);
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+    sign_settle(&f.env, &escrow_id, &borrower);
+    escrow.settle(&borrower, &0);
+    f.env.mock_all_auths();
+    let held = liquidator_withdraws_note(&cf, &liquidator);
+    assert_eq!(held, COLLATERAL);
+    sign_request_redeem(&f.env, &cf.cover_id, &liquidator, held, held);
+    cf.cover.request_redeem(&liquidator, &held, &held);
+    f.env.mock_all_auths();
+    (cf, liquidator, held)
+}
+
+fn pending_notes(cf: &CoverFixture) -> i128 {
+    cf.f.env.as_contract(&cf.cover_id, || {
+        cf.f.env
+            .storage()
+            .instance()
+            .get(&vec![&cf.f.env, Symbol::new(&cf.f.env, "PendingNotes")])
+            .unwrap_or(0)
+    })
+}
+
+#[test]
+fn holder_can_cancel_impaired_redemption() {
+    let (cf, holder, amount) = pending_redemption();
+    let f = &cf.f;
+    f.gated.admin.clawback(&cf.cover_id, &(COLLATERAL / 2));
+    f.jump_blocks(REDEEM_DELAY);
+    let rejected = cf.cover.try_complete_redeem(&holder);
+    assert_eq!(
+        rejected.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::PayoutBelowMin as u32)
+    );
+    assert_eq!(f.note.token.balance(&holder), 0);
+    assert_eq!(pending_notes(&cf), amount);
+    let pooled_notes = cf.cover.pooled_notes();
+    let pooled_gated = cf.cover.pooled_gated();
+    let stored_gated: i128 = f.env.as_contract(&cf.cover_id, || {
+        f.env
+            .storage()
+            .instance()
+            .get(&vec![&f.env, Symbol::new(&f.env, "PooledGated")])
+            .unwrap()
+    });
+
+    sign_cancel_redeem(&f.env, &cf.cover_id, &holder);
+    cf.cover.cancel_redeem(&holder);
+    let events = f.env.events().all().filter_by_contract(&cf.cover_id);
+    f.env.mock_all_auths();
+    assert_eq!(f.note.token.balance(&holder), amount);
+    assert_eq!(pending_notes(&cf), 0);
+    assert_eq!(cf.cover.pooled_notes(), pooled_notes);
+    assert_eq!(cf.cover.pooled_gated(), pooled_gated);
+    assert_eq!(f.gated.token.balance(&holder), 0);
+    assert_eq!(
+        f.env.as_contract(&cf.cover_id, || {
+            f.env
+                .storage()
+                .instance()
+                .get::<_, i128>(&vec![&f.env, Symbol::new(&f.env, "PooledGated")])
+        }),
+        Some(stored_gated)
+    );
+    assert_eq!(
+        events,
+        vec![
+            &f.env,
+            (
+                cf.cover_id.clone(),
+                (Symbol::new(&f.env, "redeem_cancelled"), holder.clone()).into_val(&f.env),
+                amount.into_val(&f.env),
+            ),
+        ]
+    );
+    let missing = cf.cover.try_complete_redeem(&holder);
+    assert_eq!(
+        missing.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::NoRedeemRequest as u32)
+    );
+    let again = cf.cover.try_cancel_redeem(&holder);
+    assert_eq!(
+        again.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::NoRedeemRequest as u32)
+    );
+    assert_eq!(f.note.token.balance(&holder), amount);
+}
+
+#[test]
+fn stranger_cannot_cancel_redeem() {
+    let (cf, holder, amount) = pending_redemption();
+    let f = &cf.f;
+    let stranger = Address::generate(&f.env);
+    f.env.mock_auths(&[MockAuth {
+        address: &stranger,
+        invoke: &MockAuthInvoke {
+            contract: &cf.cover_id,
+            fn_name: "cancel_redeem",
+            args: (holder.clone(),).into_val(&f.env),
+            sub_invokes: &[],
+        },
+    }]);
+    let rejected = cf.cover.try_cancel_redeem(&holder);
+    f.env.mock_all_auths();
+    assert_eq!(
+        rejected.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction)
+    );
+    assert_eq!(f.note.token.balance(&holder), 0);
+    assert_eq!(f.note.token.balance(&stranger), 0);
+    assert_eq!(pending_notes(&cf), amount);
+    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+    sign_cancel_redeem(&f.env, &cf.cover_id, &holder);
+    cf.cover.cancel_redeem(&holder);
+    f.env.mock_all_auths();
+    assert_eq!(f.note.token.balance(&holder), amount);
+    assert_eq!(pending_notes(&cf), 0);
+}
+
+#[test]
+fn cancel_redeem_then_request_starts_fresh_delay() {
+    let (cf, holder, amount) = pending_redemption();
+    let f = &cf.f;
+    f.jump_blocks(REDEEM_DELAY);
+    sign_cancel_redeem(&f.env, &cf.cover_id, &holder);
+    cf.cover.cancel_redeem(&holder);
+    f.env.mock_all_auths();
+    sign_request_redeem(&f.env, &cf.cover_id, &holder, amount, 0);
+    cf.cover.request_redeem(&holder, &amount, &0);
+    f.env.mock_all_auths();
+    assert_eq!(pending_notes(&cf), amount);
+    let early = cf.cover.try_complete_redeem(&holder);
+    assert_eq!(
+        early.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::RedeemTooEarly as u32)
+    );
+    f.jump_blocks(REDEEM_DELAY - 1);
+    let still_early = cf.cover.try_complete_redeem(&holder);
+    assert_eq!(
+        still_early.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::RedeemTooEarly as u32)
+    );
+    f.jump_blocks(1);
+    cf.cover.complete_redeem(&holder);
+    assert_eq!(f.gated.token.balance(&holder), amount);
+    assert_eq!(f.note.token.balance(&holder), 0);
+    assert_eq!(pending_notes(&cf), 0);
+    assert_eq!(cf.cover.pooled_notes(), 0);
+    assert_eq!(cf.cover.pooled_gated(), 0);
 }
 
 #[test]
