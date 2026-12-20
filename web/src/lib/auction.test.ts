@@ -5,6 +5,7 @@ import {
   auctionTerms,
   auctionWindow,
   formatBps,
+  isAbsentAuctionError,
   poolStatusLabel,
   toUnderlyingCeil,
   toUnderlyingFloor,
@@ -169,5 +170,18 @@ describe("auction notice branches", () => {
     expect(stale.phase).toBe("stale");
     expect(stale.repay).toBe("deletes-stale");
     expect(stale.settleOrdinary).toBe("deletes-stale");
+  });
+});
+
+describe("absent auction reads", () => {
+  it("recognises only the known absent-auction panics and leaves other failures unknown", () => {
+    expect(isAbsentAuctionError("HostError: Error(WasmVm, InvalidAction)")).toBe(
+      true,
+    );
+    expect(isAbsentAuctionError("transaction simulation failed: HostError: Error(WasmVm, InvalidAction)")).toBe(true);
+    expect(isAbsentAuctionError("HostError: Error(Contract, #1)")).toBe(true);
+    expect(isAbsentAuctionError("MissingValue")).toBe(true);
+    expect(isAbsentAuctionError("Failed to fetch")).toBe(false);
+    expect(isAbsentAuctionError("HostError: Error(Contract, #1210)")).toBe(false);
   });
 });

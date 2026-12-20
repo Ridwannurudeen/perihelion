@@ -4,8 +4,9 @@ import { rpcServer } from "../lib/chain";
 import type { Deployment } from "../lib/deployment";
 import { extractErrorMessage } from "../lib/errors";
 import {
-  loadActivityEvents,
+  loadActivity,
   type ActivityEvent,
+  type ActivityResult,
 } from "../lib/events";
 import {
   formatAmount,
@@ -16,7 +17,7 @@ import { Field, Notice, Spinner, TxLink } from "./ui";
 
 type FeedState =
   | { status: "loading" }
-  | { status: "ready"; events: ActivityEvent[] }
+  | { status: "ready"; result: ActivityResult }
   | { status: "error"; error: string };
 
 function eventTitle(event: ActivityEvent): string {
@@ -62,9 +63,10 @@ function eventDetail(event: ActivityEvent): string {
 }
 
 /**
- * Small live feed of the cover's redemption events for one holder and the
- * selected loan escrow's events, read with RPC `getEvents`. Every row keeps
- * the full tx hash and ledger so the video can point at real chain evidence.
+ * Live feed of the cover's redemption events for one holder and the selected
+ * loan escrow's events, read with RPC `getEvents`. Shows the queried ledger
+ * window, distinguishes an empty history from an incomplete scan, and keeps
+ * each row's full tx hash and ledger.
  */
 export function RecentActivity({
   deployment,
@@ -91,13 +93,13 @@ export function RecentActivity({
   useEffect(() => {
     let cancelled = false;
     setState({ status: "loading" });
-    loadActivityEvents(rpcServer(deployment), {
+    loadActivity(rpcServer(deployment), {
       coverId: deployment.contracts.cover,
       escrowId,
       holder: holderValid ? holder : null,
     })
-      .then((events) => {
-        if (!cancelled) setState({ status: "ready", events });
+      .then((result) => {
+        if (!cancelled) setState({ status: "ready", result });
       })
       .catch((error: unknown) => {
         if (!cancelled) {
@@ -109,8 +111,9 @@ export function RecentActivity({
     };
   }, [deployment, escrowId, holder, holderValid, refreshKey, reloadTick]);
 
-  const shown = state.status === "ready" ? state.events.slice(0, 10) : [];
-  const total = state.status === "ready" ? state.events.length : 0;
+  const result = state.status === "ready" ? state.result : null;
+  const shown = result ? result.events.slice(0, 10) : [];
+  const total = result ? result.events.length : 0;
 
   return (
     <section className="recent-activity panel" aria-label="Recent activity">
@@ -120,8 +123,13 @@ export function RecentActivity({
           <h2>Recent activity</h2>
         </div>
         <p className="activity-sub">
-          Cover redemption events for this holder and events from the selected
-          loan's escrow. Each row shows the event's transaction hash and ledger.
+          Cover redemption events (<code>redeem_requested</code>,{" "}
+          <code>redeem_completed</code>, <code>redeem_cancelled</code>) for the
+          selected holder, plus escrow <code>gated_held</code>,{" "}
+          <code>cash_held</code>, <code>borrower_gated_held</code> and{" "}
+          <code>gated_withdrawn</code> events for the selected loan. Repay and
+          open do not emit escrow events here; their evidence is the receipt
+          and transaction hash.
         </p>
       </div>
 
@@ -129,7 +137,7 @@ export function RecentActivity({
         <Field
           label="Holder address"
           htmlFor="activity-holder"
-          hint="Cover events (redeem_requested, redeem_completed, redeem_cancelled) are filtered to this holder."
+          hint="Cover redemption events are filtered to this holder. Leave empty to show only the selected escrow's events."
           error={
             holder !== "" && !holderValid
               ? "Enter a valid Stellar account address (G…)."
@@ -152,6 +160,12 @@ export function RecentActivity({
             {escrowId ? shortAddress(escrowId, 8, 6) : "none"}
           </code>
         </div>
+        <div className="activity-scope">
+          <span className="activity-scope-label">Selected holder</span>
+          <code title={holder || undefined}>
+            {holderValid ? shortAddress(holder, 8, 6) : "none"}
+          </code>
+        </div>
         <button
           type="button"
           className="btn btn-secondary btn-small"
@@ -161,49 +175,91 @@ export function RecentActivity({
         </button>
       </div>
 
+      {result?.range ? (
+        <p className="activity-range">
+          Queried ledgers{" "}
+          <strong>{formatInteger(result.range.fromLedger)}</strong> to{" "}
+          <strong>{formatInteger(result.range.toLedger)}</strong> for cover{" "}
+          <code>{shortAddress(deployment.contracts.cover, 6, 5)}</code>
+          {escrowId ? (
+            <>
+              {" "}
+              and escrow <code>{shortAddress(escrowId, 6, 5)}</code>
+            </>
+          ) : null}
+          {holderValid ? (
+            <>
+              {" "}
+              · holder <code>{shortAddress(holder, 6, 5)}</code>
+            </>
+          ) : (
+            " · no holder filter (escrow events only)"
+          )}
+          . {result.scannedPages} page{result.scannedPages === 1 ? "" : "s"}{" "}
+          scanned.
+        </p>
+      ) : null}
+
       {state.status === "loading" ? (
         <Spinner label="Reading contract events…" />
       ) : state.status === "error" ? (
         <Notice tone="error" title="Could not read the event log">
           {state.error}
         </Notice>
-      ) : shown.length === 0 ? (
-        <p className="activity-empty">
-          No events for this loan and holder yet. Actions such as repay,
-          settle, claim and redemption emit events here on the next refresh.
-        </p>
-      ) : (
+      ) : result ? (
         <>
-          <ol className="activity-list">
-            {shown.map((event) => (
-              <li
-                key={event.id}
-                className={`activity-item activity-${event.role}`}
-              >
-                <div className="activity-row-head">
-                  <span className={`activity-role activity-role-${event.role}`}>
-                    {event.role === "cover" ? "cover" : "escrow"}
-                  </span>
-                  <code className="activity-name">{event.name}</code>
-                  <span className="activity-ledger">
-                    ledger {formatInteger(event.ledger)}
-                  </span>
-                </div>
-                <div className="activity-body">
-                  <strong>{eventTitle(event)}</strong>
-                  <span>{eventDetail(event)}</span>
-                </div>
-                <TxLink hash={event.txHash} ledger={event.ledger} compact />
-              </li>
-            ))}
-          </ol>
-          {total > shown.length ? (
-            <p className="activity-more">
-              Showing the latest {shown.length} of {total} matching events.
-            </p>
+          {!result.complete ? (
+            <Notice tone="warn" title="Event history scan is incomplete">
+              {result.incompleteReason ?? "The scan stopped early."} The rows
+              below are only from the pages that were read, not proof that no
+              other events exist in the queried range.
+            </Notice>
           ) : null}
+          {shown.length === 0 ? (
+            <p className="activity-empty">
+              {result.complete
+                ? "No matching events in the queried ledger range for this loan and holder. This feed only reads the listed event names; it is not a complete transaction history."
+                : "No matching events found in the pages that were read before the scan stopped."}
+            </p>
+          ) : (
+            <>
+              <ol className="activity-list">
+                {shown.map((event) => (
+                  <li
+                    key={event.id}
+                    className={`activity-item activity-${event.role}`}
+                  >
+                    <div className="activity-row-head">
+                      <span className={`activity-role activity-role-${event.role}`}>
+                        {event.role === "cover" ? "cover" : "escrow"}
+                      </span>
+                      <code className="activity-name">{event.name}</code>
+                      <span className="activity-ledger">
+                        ledger {formatInteger(event.ledger)}
+                      </span>
+                    </div>
+                    <div className="activity-body">
+                      <strong>{eventTitle(event)}</strong>
+                      <span>{eventDetail(event)}</span>
+                    </div>
+                    <TxLink
+                      hash={event.txHash}
+                      ledger={event.ledger}
+                      network={deployment.network}
+                      compact
+                    />
+                  </li>
+                ))}
+              </ol>
+              {total > shown.length ? (
+                <p className="activity-more">
+                  Showing the latest {shown.length} of {total} matching events.
+                </p>
+              ) : null}
+            </>
+          )}
         </>
-      )}
+      ) : null}
     </section>
   );
 }

@@ -4,7 +4,9 @@ import { ExternalIcon, LogoMark } from "./components/icons";
 import { Inline } from "./Inline";
 import "./landing.css";
 
-const SITE_REPO_PUBLIC = false;
+function sourceRepoUrl(): string {
+  return typeof __SITE_REPO_URL__ === "string" ? __SITE_REPO_URL__ : "";
+}
 
 export function Launch() {
   return (
@@ -181,11 +183,9 @@ export function Site({
           Perihelion
         </a>
         {links}
-        {SITE_REPO_PUBLIC && (
-          <a href="https://github.com/Ridwannurudeen/perihelion">
-            Source (opens when public)
-          </a>
-        )}
+        {sourceRepoUrl() ? (
+          <a href={sourceRepoUrl()}>Source</a>
+        ) : null}
       </footer>
     </>
   );

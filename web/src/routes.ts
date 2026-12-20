@@ -27,7 +27,7 @@ export const pages = {
   "/status": [
     "Status",
     "Testnet status",
-    "As of **20 December 2026**, the NOTE reserve is queued. The covered market still awaits deployment.",
+    "Trace Loan A and Loan B side by side, follow the reserve, deployment, authorization and demo states, and see which evidence is still pending.",
   ],
 } as const;
 

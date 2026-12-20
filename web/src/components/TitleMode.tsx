@@ -10,6 +10,7 @@ import { ROLE_META } from "../lib/roles";
 import {
   describeOutcome,
   toOutcomeRecord,
+  toStoredDelivery,
   verdictExplanation,
   verdictLabel,
   verdictTag,
@@ -67,7 +68,17 @@ function DeliveryResult({ delivery }: { delivery: StoredTitleDelivery }) {
         </span>
       </div>
       <p>{verdictExplanation(delivery.verdict)}</p>
-      <TxLink hash={delivery.txHash} ledger={delivery.ledger} />
+      {delivery.network === null ? (
+        <p className="field-hint">
+          Legacy result without a recorded network or deployment; shown without
+          an explorer link.
+        </p>
+      ) : null}
+      <TxLink
+        hash={delivery.txHash}
+        ledger={delivery.ledger}
+        network={delivery.network}
+      />
     </div>
   );
 }
@@ -79,6 +90,7 @@ export function TitleMode({
   signerError,
   titleRefs,
   deliveries,
+  legacyDeliveries = {},
   onTrackTitleEscrow,
   performAction,
   actionCtx,
@@ -92,6 +104,7 @@ export function TitleMode({
   signerError?: string | null;
   titleRefs: LoanRef[];
   deliveries: Record<string, StoredTitleDelivery>;
+  legacyDeliveries?: Record<string, StoredTitleDelivery>;
   onTrackTitleEscrow: (escrow: string) => string | null;
   performAction: PerformAction;
   actionCtx: ActionContext | null;
@@ -135,15 +148,16 @@ export function TitleMode({
         successDetail: (delivery) => verdictExplanation(verdictTag(delivery)),
         refreshAfter: false,
         onSuccess: (out) => {
-          onRecordDelivery({
-            escrow,
-            verdict: verdictTag(out.result),
-            pull: toOutcomeRecord(out.result.pull),
-            probe: toOutcomeRecord(out.result.probe),
-            txHash: out.hash,
-            ledger: out.ledger,
-            time: Date.now(),
-          });
+          onRecordDelivery(
+            toStoredDelivery(
+              escrow,
+              out.result,
+              out.hash,
+              out.ledger,
+              Date.now(),
+              deployment.network,
+            ),
+          );
         },
       },
       () => deliverTitleAction(actionCtx, escrow),
@@ -278,6 +292,35 @@ export function TitleMode({
                 })}
               </ul>
             )}
+
+            {Object.keys(legacyDeliveries).length > 0 ? (
+              <details className="legacy-title">
+                <summary>
+                  Earlier title results without a recorded deployment (
+                  {Object.keys(legacyDeliveries).length})
+                </summary>
+                <p className="field-hint">
+                  Saved before title history was scoped to a deployment. Kept
+                  separate and shown without explorer links.
+                </p>
+                <ul className="title-escrow-list">
+                  {Object.entries(legacyDeliveries).map(([escrow, delivery]) => (
+                    <li key={escrow} className="title-escrow-item">
+                      <div className="title-escrow-top">
+                        <div>
+                          <div className="eyebrow">Legacy title escrow</div>
+                          <CodeChip
+                            value={escrow}
+                            display={shortAddress(escrow, 8, 6)}
+                          />
+                        </div>
+                      </div>
+                      <DeliveryResult delivery={delivery} />
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
 
             {latestReceipt ? (
               <ReceiptCard

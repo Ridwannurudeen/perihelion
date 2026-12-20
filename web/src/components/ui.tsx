@@ -1,4 +1,14 @@
-import { useRef, useState, type ReactNode } from "react";
+import {
+  Children,
+  cloneElement,
+  isValidElement,
+  useId,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import { explorerTxUrl, type NetworkName } from "../lib/deployment";
 import { formatInteger, shortAddress } from "../lib/format";
 import { useNetwork } from "../lib/network";
 import { ms } from "../motion";
@@ -109,17 +119,33 @@ export function TxLink({
   hash,
   ledger,
   compact = false,
+  network,
 }: {
   hash: string;
   ledger?: number | null;
   compact?: boolean;
+  /**
+   * Origin network for this transaction. Omitted uses the active network;
+   * `null` marks a legacy record with no recorded origin and renders unlinked.
+   */
+  network?: NetworkName | null;
 }) {
-  const network = useNetwork();
+  const current = useNetwork();
   if (!hash) return null;
-  const href = network.txUrl(hash);
+  const origin = network === undefined ? current.network : network;
+  const href = origin === null ? null : explorerTxUrl(origin, hash);
   return (
     <span className={`tx-link-wrap ${compact ? "compact" : ""}`.trim()}>
-      {href ? (
+      {origin === null ? (
+        <span
+          className="tx-link tx-link-local tx-link-legacy"
+          title={`${hash} (origin network not recorded)`}
+        >
+          <span className="tx-label">{compact ? "tx" : "Transaction"}</span>
+          <code>{hash}</code>
+          <span className="tx-local-badge">origin unrecorded</span>
+        </span>
+      ) : href ? (
         <a
           className="tx-link"
           href={href}
@@ -152,6 +178,41 @@ export function StatusStamp({ status }: { status: "Funded" | "Open" | "Settled" 
   return <span key={status} className={`stamp status-${status.toLowerCase()}`}>{status}</span>;
 }
 
+type ControlProps = {
+  "aria-describedby"?: string;
+  "aria-invalid"?: true;
+  children?: ReactNode;
+};
+
+function associateControls(
+  node: ReactNode,
+  describedBy: string | undefined,
+  invalid: boolean,
+): ReactNode {
+  return Children.map(node, (child) => {
+    if (!isValidElement(child)) return child;
+    const element = child as ReactElement<ControlProps>;
+    if (
+      element.type === "input" ||
+      element.type === "select" ||
+      element.type === "textarea"
+    ) {
+      return cloneElement(element, {
+        ...(describedBy ? { "aria-describedby": describedBy } : {}),
+        ...(invalid ? { "aria-invalid": true } : {}),
+      });
+    }
+    if (element.props.children === undefined) return child;
+    return cloneElement(element, {
+      children: associateControls(
+        element.props.children,
+        describedBy,
+        invalid,
+      ),
+    });
+  });
+}
+
 export function Field({
   label,
   htmlFor,
@@ -167,15 +228,28 @@ export function Field({
   children: ReactNode;
   suffix?: string;
 }) {
+  const generatedId = useId();
+  const baseId = htmlFor ?? generatedId;
+  const hintId = hint && !error ? `${baseId}-hint` : undefined;
+  const errorId = error ? `${baseId}-error` : undefined;
+  const describedBy = [errorId, hintId].filter(Boolean).join(" ") || undefined;
   return (
     <div className="field">
       <label className="field-label" htmlFor={htmlFor}>
         <span>{label}</span>
         {suffix ? <span className="field-suffix">{suffix}</span> : null}
       </label>
-      {children}
-      {error ? <p className="field-error">{error}</p> : null}
-      {hint && !error ? <p className="field-hint">{hint}</p> : null}
+      {associateControls(children, describedBy, Boolean(error))}
+      {error ? (
+        <p className="field-error" id={errorId} role="alert">
+          {error}
+        </p>
+      ) : null}
+      {hint && !error ? (
+        <p className="field-hint" id={hintId}>
+          {hint}
+        </p>
+      ) : null}
     </div>
   );
 }

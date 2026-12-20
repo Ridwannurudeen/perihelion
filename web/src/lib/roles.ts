@@ -10,6 +10,15 @@ export const ROLES = [
 
 export type Role = (typeof ROLES)[number];
 
+/** The 20 / 20 / 17 demonstration preset shared by the guided forms. */
+export const DEMO_PRESET = {
+  reserve: "20",
+  collateral: "20",
+  borrow: "17",
+  termDays: "30",
+  fillPercent: "99",
+} as const;
+
 export const ROLE_META: Record<
   Role,
   { label: string; step: string; verb: string; blurb: string }
@@ -331,4 +340,220 @@ export function evaluateGates(ctx: GateContext): Record<GateAction, GateDecision
     sync_orphans: canSyncOrphans(ctx),
     stranger_attack: canStrangerAttack(ctx),
   };
+}
+
+export type ChecklistState = "done" | "todo" | "unknown" | "blocked";
+
+export interface ParticipantStep {
+  id:
+    | "fund"
+    | "trustline"
+    | "cover-approval"
+    | "account-approval"
+    | "buyer-signature"
+    | "borrower-signature"
+    | "escrow-approval"
+    | "draw"
+    | "exit";
+  title: string;
+  /** Which role performs this step ("anyone" for shared actions). */
+  owner: Role | "anyone";
+  state: ChecklistState;
+  detail: string;
+}
+
+export interface ParticipantChecklistInput {
+  role: Role;
+  signerAddress: string | null;
+  xlmFunded: boolean | null;
+  gatedTrustline: boolean | null;
+  usdcTrustline: boolean | null;
+  gatedAuthorized: boolean | null;
+  coverAuthorized: boolean | null;
+  borrowerKeyPresent: boolean;
+  loanStatus: LoanStatusName | null;
+  escrowAuthorized: boolean | null;
+}
+
+function triState(
+  value: boolean | null,
+  done: string,
+  todo: string,
+  unknown: string,
+): { state: ChecklistState; detail: string } {
+  if (value === true) return { state: "done", detail: done };
+  if (value === false) return { state: "todo", detail: todo };
+  return { state: "unknown", detail: unknown };
+}
+
+/**
+ * A participant's prerequisite checklist: funding, trustlines, issuer
+ * approvals, buyer and borrower signatures, escrow approval, draw and exit.
+ * States are derived from reads; missing reads stay `unknown`.
+ */
+export function participantChecklist(
+  input: ParticipantChecklistInput,
+): ParticipantStep[] {
+  const hasSigner = input.signerAddress !== null;
+  const needsUsdc = input.role === "buyer" || input.role === "borrower";
+  const loanExists = input.loanStatus !== null;
+  const opened = input.loanStatus === "Open" || input.loanStatus === "Settled";
+
+  const fund: ParticipantStep = !hasSigner
+    ? {
+        id: "fund",
+        title: "Set a signer and fund XLM",
+        owner: input.role,
+        state: "blocked",
+        detail:
+          "Generate a local key, import one, or connect Freighter for this role, then use Fund XLM.",
+      }
+    : {
+        id: "fund",
+        title: "Set a signer and fund XLM",
+        owner: input.role,
+        ...triState(
+          input.xlmFunded,
+          "The signer account exists on chain.",
+          "The signer account is not funded yet. Use Fund XLM (Friendbot).",
+          "Whether the signer account exists could not be read.",
+        ),
+      };
+
+  const trustlineState: ChecklistState = !hasSigner
+    ? "blocked"
+    : input.gatedTrustline === false ||
+        (needsUsdc && input.usdcTrustline === false)
+      ? "todo"
+      : input.gatedTrustline === true &&
+          (!needsUsdc || input.usdcTrustline === true)
+        ? "done"
+        : "unknown";
+  const trustline: ParticipantStep = {
+    id: "trustline",
+    title: needsUsdc ? "Hold GATED and USDC trustlines" : "Hold a GATED trustline",
+    owner: input.role,
+    state: trustlineState,
+    detail:
+      trustlineState === "done"
+        ? "The required token trustlines exist."
+        : trustlineState === "todo"
+          ? `Create the missing ${needsUsdc ? "GATED/USDC" : "GATED"} trustline from the signer account. Trustlines are created by the account; issuer authorization does not create them.`
+          : trustlineState === "blocked"
+            ? "Set a signer first."
+            : "Trustline presence could not be confirmed from the balance read.",
+  };
+
+  const coverApproval: ParticipantStep = {
+    id: "cover-approval",
+    title: "Issuer authorizes the cover on GATED",
+    owner: "issuer",
+    ...triState(
+      input.coverAuthorized,
+      "The cover is authorized to hold pooled GATED.",
+      "The issuer still needs to authorize the cover contract on GATED.",
+      "Cover authorization could not be read.",
+    ),
+  };
+
+  const accountApproval: ParticipantStep = !hasSigner
+    ? {
+        id: "account-approval",
+        title: "Issuer authorizes this account on GATED",
+        owner: "issuer",
+        state: "blocked",
+        detail: "Set this role's signer address first.",
+      }
+    : {
+        id: "account-approval",
+        title: "Issuer authorizes this account on GATED",
+        owner: "issuer",
+        ...triState(
+          input.gatedAuthorized,
+          "The issuer authorized this signer on GATED.",
+          "Ask the issuer to authorize this address on GATED in the Issuer console.",
+          "GATED authorization could not be read.",
+        ),
+      };
+
+  const buyerSignature: ParticipantStep = {
+    id: "buyer-signature",
+    title: "Buyer opens a funded escrow",
+    owner: "buyer",
+    state: loanExists ? "done" : "todo",
+    detail: loanExists
+      ? "A covered loan escrow exists for this market."
+      : "The buyer reserves USDC with cover.open_loan (default preset 20 USDC).",
+  };
+
+  const borrowerSignature: ParticipantStep = {
+    id: "borrower-signature",
+    title: "Borrower co-signs cover.open_loan",
+    owner: "borrower",
+    state: loanExists
+      ? "done"
+      : input.borrowerKeyPresent
+        ? "todo"
+        : "unknown",
+    detail: loanExists
+      ? "Both buyer and borrower authorizations were signed when the escrow opened."
+      : input.borrowerKeyPresent
+        ? "The borrower's key is in this browser, so open_loan co-signs automatically."
+        : "Set the borrower's key in this browser, or have the borrower sign the open_loan authorization.",
+  };
+
+  const escrowApproval: ParticipantStep = !loanExists
+    ? {
+        id: "escrow-approval",
+        title: "Issuer authorizes the loan escrow on GATED",
+        owner: "issuer",
+        state: "todo",
+        detail: "Available once a Funded escrow exists.",
+      }
+    : {
+        id: "escrow-approval",
+        title: "Issuer authorizes the loan escrow on GATED",
+        owner: "issuer",
+        ...triState(
+          input.escrowAuthorized,
+          "The selected escrow is authorized on GATED.",
+          "In the Issuer console, authorize the selected escrow on GATED.",
+          "Escrow authorization could not be read.",
+        ),
+      };
+
+  const draw: ParticipantStep = {
+    id: "draw",
+    title: "Borrower posts GATED and draws USDC",
+    owner: "borrower",
+    state: opened ? "done" : "todo",
+    detail: opened
+      ? "The loan is open: GATED is in escrow and Blend lent USDC."
+      : "Open the loan with the 20 GATED collateral / 17 USDC draw preset after issuer approval.",
+  };
+
+  const exit: ParticipantStep = {
+    id: "exit",
+    title: "Repay or settle the loan",
+    owner: "borrower",
+    state: input.loanStatus === "Settled" ? "done" : input.loanStatus === "Open" ? "todo" : "todo",
+    detail:
+      input.loanStatus === "Settled"
+        ? "The loan is settled and exits are complete."
+        : input.loanStatus === "Open"
+          ? "The borrower can repay in USDC; anyone may settle once an auction is live or the loan matures."
+          : "Available once the loan is open.",
+  };
+
+  return [
+    fund,
+    trustline,
+    coverApproval,
+    accountApproval,
+    buyerSignature,
+    borrowerSignature,
+    escrowApproval,
+    draw,
+    exit,
+  ];
 }

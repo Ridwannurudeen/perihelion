@@ -1,4 +1,4 @@
-import { poolStatusLabel } from "../lib/auction";
+import { poolStatusLabel, toUnderlyingCeil, toUnderlyingFloor } from "../lib/auction";
 import type { Deployment } from "../lib/deployment";
 import {
   formatInteger,
@@ -9,6 +9,7 @@ import {
 } from "../lib/format";
 import { useNetwork } from "../lib/network";
 import {
+  deriveMarketReadiness,
   formatShortDate,
   oracleAssetKey,
   oracleAssetLabel,
@@ -44,31 +45,48 @@ export function TestnetPreview({
     ? oracleAssetKey(overview.oracle.base).replace(/^Other:/, "")
     : "USD";
   const oracleDecimals = overview.oracle.decimals ?? 7;
+  const readiness = deriveMarketReadiness({
+    deployment,
+    overview,
+    market: null,
+  });
   const open = overview.deployed.cover && overview.deployed.governor;
+  const heroTitle = open
+    ? "Market contracts are deployed"
+    : readiness.reserve.stage === "applied"
+      ? "NOTE reserve applied; cover and governor pending"
+      : readiness.reserve.stage === "ready-to-apply"
+        ? "NOTE reserve unlocked and ready to apply"
+        : readiness.reserve.stage === "queued"
+          ? `Market opens after the ${unlockDay} reserve unlock`
+          : readiness.reserve.stage === "absent"
+            ? "NOTE reserve is not queued yet"
+            : "Market state is unknown";
+  const heroCopy = open
+    ? "The pool, NOTE, governor and cover are present on chain. The market dashboard reads the same contracts; origination still requires the cover authorization, applied NOTE reserve and governor wiring shown below."
+    : readiness.reserve.stage === "queued"
+      ? `NOTE is deployed at its reserved address, but its Blend reserve is still queued${
+          unlockTime !== null
+            ? ` until ${formatTimestamp(unlockTime)}${
+                countdown ? ` (${countdown.label})` : ""
+              }`
+            : ""
+        }. The pool governor and cover deploy after that reserve unlocks, and the issuer must authorize the cover on GATED before any loan can open. This preview screen only reads the chain and sends no transactions.`
+      : readiness.reserve.stage === "ready-to-apply"
+        ? "The NOTE reserve timelock has passed, but the reserve is not applied yet. Next: apply the queued NOTE reserve, deploy the governor and cover, then authorize the cover on GATED. This preview screen only reads the chain and sends no transactions."
+        : readiness.reserve.stage === "applied"
+          ? "The NOTE reserve is applied. Next: deploy the governor and cover and authorize the cover on GATED. This preview screen only reads the chain and sends no transactions."
+          : "The reserve state could not be read from the chain. No state is assumed. This preview screen only reads the chain and sends no transactions.";
 
   return (
     <div className="testnet-preview">
       <section className="prelaunch-hero" aria-label="Testnet market status">
         <div className="prelaunch-hero-copy">
           <div className="eyebrow">Stellar Testnet · read-only preview</div>
-          <h1>
-            {open
-              ? "Market contracts are deployed"
-              : `Market opens after the ${unlockDay} reserve unlock`}
-          </h1>
-          <p className="prelaunch-lede">
-            {open
-              ? "The pool, NOTE, governor and cover are present on chain. The market dashboard below reads the same contracts."
-              : `NOTE is deployed at its reserved address, but its Blend reserve is still queued${
-                  unlockTime !== null
-                    ? ` until ${formatTimestamp(unlockTime)}${
-                        countdown ? ` (${countdown.label})` : ""
-                      }`
-                    : ""
-                }. The pool governor and cover deploy after that reserve unlocks. Until then this app only reads the chain and sends no testnet transactions.`}
-          </p>
+          <h1>{heroTitle}</h1>
+          <p className="prelaunch-lede">{heroCopy}</p>
           <div className="prelaunch-facts">
-            <span className="prelaunch-chip">Read only · no transactions</span>
+            <span className="prelaunch-chip">This preview is read only · no transactions</span>
             <span className="prelaunch-chip">
               Ledger {formatInteger(overview.ledger)}
             </span>
@@ -139,6 +157,42 @@ export function TestnetPreview({
                 </strong>
               </li>
             ) : null}
+          </ul>
+          <ul className="readiness-list" aria-label="Market readiness">
+            <li>
+              <span>Reserve</span>
+              <strong className={`state-${readiness.reserve.stage}`}>
+                {readiness.reserve.stage === "ready-to-apply"
+                  ? "unlocked · ready to apply"
+                  : readiness.reserve.stage.replace("-", " ")}
+              </strong>
+            </li>
+            <li>
+              <span>Cover authorization</span>
+              <strong className={`state-${readiness.authorization}`}>
+                {readiness.authorization.replace("-", " ")}
+              </strong>
+            </li>
+            <li>
+              <span>Origination</span>
+              <strong
+                className={
+                  readiness.origination.ready ? "ready" : "waiting"
+                }
+              >
+                {readiness.origination.ready
+                  ? "ready"
+                  : (readiness.nextCondition ?? "waiting")}
+              </strong>
+            </li>
+            <li>
+              <span>Completed demo</span>
+              <strong className={`state-demo-${readiness.demo.status}`}>
+                {readiness.demo.status === "pending"
+                  ? "pending · runs 26–28 Dec"
+                  : readiness.demo.status}
+              </strong>
+            </li>
           </ul>
         </div>
       </section>
@@ -211,16 +265,40 @@ export function TestnetPreview({
                         <span>
                           supplied{" "}
                           <strong>
-                            {formatUnits(reserve.data.b_supply)}{" "}
+                            ≈{" "}
+                            {formatUnits(
+                              toUnderlyingFloor(
+                                reserve.data.b_supply,
+                                reserve.data.b_rate,
+                              ),
+                            )}{" "}
                             {assetLabel(asset, deployment)}
                           </strong>
                         </span>
                         <span>
                           borrowed{" "}
                           <strong>
-                            {formatUnits(reserve.data.d_supply)}{" "}
+                            ≈{" "}
+                            {formatUnits(
+                              toUnderlyingCeil(
+                                reserve.data.d_supply,
+                                reserve.data.d_rate,
+                              ),
+                            )}{" "}
                             {assetLabel(asset, deployment)}
                           </strong>
+                        </span>
+                      </div>
+                      <div className="testnet-reserve-figures reserve-raw">
+                        <span>
+                          raw b_supply{" "}
+                          <strong>{formatInteger(reserve.data.b_supply)}</strong>{" "}
+                          at b_rate {formatInteger(reserve.data.b_rate)}
+                        </span>
+                        <span>
+                          raw d_supply{" "}
+                          <strong>{formatInteger(reserve.data.d_supply)}</strong>{" "}
+                          at d_rate {formatInteger(reserve.data.d_rate)}
                         </span>
                       </div>
                     </li>
@@ -449,7 +527,8 @@ export function TestnetPreview({
               <p className="testnet-note">
                 Base {oracleBase} · resolution{" "}
                 {overview.oracle.resolution ?? "?"} s · decimals{" "}
-                {overview.oracle.decimals ?? "?"}
+                {overview.oracle.decimals ?? "?"} · team-controlled mock oracle
+                (test prices with no real value).
               </p>
               {overview.oracle.prices.length === 0 ? (
                 <p className="rail-empty">
@@ -470,7 +549,7 @@ export function TestnetPreview({
                           {oracleBase}
                           <span className="oracle-time">
                             {" "}
-                            · {formatTimestamp(Number(price.timestamp))}
+                            · observed {formatTimestamp(Number(price.timestamp))}
                           </span>
                         </span>
                       ) : (
@@ -478,6 +557,22 @@ export function TestnetPreview({
                       )}
                     </li>
                   ))}
+                  {overview.oracle.prices.some(
+                    ({ asset }) =>
+                      oracleAssetKey(asset) ===
+                      oracleAssetKey({
+                        tag: "Stellar",
+                        values: [deployment.contracts.note],
+                      }),
+                  ) ? null : (
+                    <li className="oracle-price-item oracle-price-missing">
+                      <span className="oracle-asset">NOTE</span>
+                      <span className="muted">
+                        Not listed in the mock oracle yet; no NOTE price or
+                        observation time is available.
+                      </span>
+                    </li>
+                  )}
                 </ul>
               )}
             </>

@@ -445,7 +445,17 @@ export function deriveMarketReadiness(input: {
   );
 
   let reserve: MarketReadiness["reserve"];
-  if (overview) {
+  if (market) {
+    // The dashboard's own reserve read succeeded, so NOTE is listed and applied.
+    reserve = {
+      stage: "applied",
+      queued: false,
+      applied: true,
+      unlocked: true,
+      unlockTime: overview?.noteReserve.queued?.unlockTime ?? noteReserveFileUnlock,
+      ledgerTime,
+    };
+  } else if (overview) {
     const queued = overview.noteReserve.queued;
     const applied = overview.noteReserve.applied;
     const unlockTime = queued?.unlockTime ?? noteReserveFileUnlock;
@@ -466,15 +476,6 @@ export function deriveMarketReadiness(input: {
       unlockTime,
       ledgerTime,
     };
-  } else if (market) {
-    reserve = {
-      stage: "applied",
-      queued: false,
-      applied: true,
-      unlocked: true,
-      unlockTime: null,
-      ledgerTime,
-    };
   } else {
     reserve = {
       stage: "unknown",
@@ -487,7 +488,25 @@ export function deriveMarketReadiness(input: {
   }
 
   let deploymentState: MarketReadiness["deployment"];
-  if (overview) {
+  if (market) {
+    deploymentState = {
+      pool: true,
+      note: true,
+      cover: true,
+      governor: overview ? overview.deployed.governor : deployment.contracts.governor ? true : null,
+      oracle: overview ? overview.deployed.oracle : deployment.contracts.oracle ? true : null,
+      titleDesk: overview
+        ? overview.deployed.titleDesk
+        : deployment.contracts.titleDesk
+          ? true
+          : null,
+      allCore: overview
+        ? overview.deployed.governor
+        : deployment.contracts.governor
+          ? true
+          : null,
+    };
+  } else if (overview) {
     const d = overview.deployed;
     deploymentState = {
       pool: d.pool,
@@ -497,16 +516,6 @@ export function deriveMarketReadiness(input: {
       oracle: d.oracle,
       titleDesk: d.titleDesk,
       allCore: d.pool && d.note && d.cover && d.governor,
-    };
-  } else if (market) {
-    deploymentState = {
-      pool: true,
-      note: true,
-      cover: true,
-      governor: deployment.contracts.governor ? true : null,
-      oracle: deployment.contracts.oracle ? true : null,
-      titleDesk: deployment.contracts.titleDesk ? true : null,
-      allCore: deployment.contracts.governor ? true : null,
     };
   } else {
     deploymentState = {
@@ -521,7 +530,7 @@ export function deriveMarketReadiness(input: {
   }
 
   const coverAuthorized =
-    overview?.coverAuthorized ?? market?.coverAuthorized ?? null;
+    market?.coverAuthorized ?? overview?.coverAuthorized ?? null;
   const authorization: AuthorizationStage =
     coverAuthorized === true
       ? "authorized"
@@ -530,8 +539,8 @@ export function deriveMarketReadiness(input: {
         : "unknown";
 
   const noteLFactor =
-    overview?.noteReserve.applied?.config.l_factor ??
     market?.noteReserve.config.l_factor ??
+    overview?.noteReserve.applied?.config.l_factor ??
     null;
   const blockers: string[] = [];
   if (reserve.stage !== "applied") {

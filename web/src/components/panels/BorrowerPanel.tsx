@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
   openEscrowAction,
+  previewOpenEscrow,
   repayLoanAction,
   withdrawGatedAction,
+  type EscrowDrawPreview,
 } from "../../lib/actions";
 import {
   formatAmount,
@@ -10,16 +12,17 @@ import {
   parseUnits,
 } from "../../lib/format";
 import { auctionWindow } from "../../lib/auction";
-import { canOpen, canRepay, canWithdrawGated } from "../../lib/roles";
+import { DEMO_PRESET, canOpen, canRepay, canWithdrawGated } from "../../lib/roles";
 import {
   borrowerGatedWithdrawal,
+  refundableRepayMax,
   repayWithBuffer,
-  suggestedRepayMax,
   withdrawGatedHint,
+  zeroDebtResidualCollateral,
 } from "../../lib/repay";
 import { AuctionNotice } from "../AuctionNotice";
 import { buildGateContext, type ConsoleContext } from "../types";
-import { ActionGate, Field, Spinner } from "../ui";
+import { ActionGate, Field, Notice, Spinner } from "../ui";
 import { SettleCard } from "./SettleCard";
 import { SyncOrphansCard } from "./SyncOrphansCard";
 
@@ -43,18 +46,21 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
 
   const defaultBorrow =
     loan && loan.loan.reserve > 0n
-      ? loan.loan.reserve >= 8_500_000_000n
-        ? "850"
+      ? loan.loan.reserve >= 170_000_000n
+        ? DEMO_PRESET.borrow
         : formatUnits(loan.loan.reserve, { minFractionDigits: 0 })
-      : "850";
+      : DEMO_PRESET.borrow;
 
-  const [collateralInput, setCollateralInput] = useState("1000");
+  const [collateralInput, setCollateralInput] = useState<string>(
+    DEMO_PRESET.collateral,
+  );
   const [borrowInput, setBorrowInput] = useState(defaultBorrow);
   const [repayOverride, setRepayOverride] = useState<string | null>(null);
+  const [drawPreview, setDrawPreview] = useState<EscrowDrawPreview | null>(null);
 
   useEffect(() => {
     setBorrowInput(defaultBorrow);
-    setCollateralInput("1000");
+    setCollateralInput(DEMO_PRESET.collateral);
   }, [escrow, defaultBorrow]);
 
   useEffect(() => {
@@ -63,11 +69,15 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
 
   const collateral = parseUnits(collateralInput);
   const borrow = parseUnits(borrowInput);
-  const repayInput = repayOverride ?? (
-    loan
-      ? formatUnits(suggestedRepayMax(loan.debt), { minFractionDigits: 0 })
-      : ""
-  );
+  const zeroDebtCollateral = loan
+    ? zeroDebtResidualCollateral(loan.debt, loan.noteCollateralRaw)
+    : false;
+  const repayDefault = loan
+    ? formatUnits(refundableRepayMax(loan.debt, snapshot?.usdc ?? null), {
+        minFractionDigits: 0,
+      })
+    : "";
+  const repayInput = repayOverride ?? repayDefault;
   const repay = parseUnits(repayInput);
 
   const borrowTooHigh =
@@ -76,6 +86,51 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
       : null;
   const collateralZero = collateral.ok && collateral.value <= 0n;
   const borrowZero = borrow.ok && borrow.value <= 0n;
+
+  useEffect(() => {
+    if (
+      !loan ||
+      loan.status !== "Funded" ||
+      !escrow ||
+      !collateral.ok ||
+      !borrow.ok
+    ) {
+      setDrawPreview(null);
+      return;
+    }
+    const collateralAmount = collateral.value;
+    const borrowAmount = borrow.value;
+    if (
+      collateralAmount <= 0n ||
+      borrowAmount <= 0n ||
+      borrowAmount > loan.loan.reserve
+    ) {
+      setDrawPreview(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void previewOpenEscrow(ctx.deployment, escrow, {
+        collateral: collateralAmount,
+        borrow: borrowAmount,
+      }).then((preview) => {
+        if (!cancelled) setDrawPreview(preview);
+      });
+    }, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    ctx.deployment,
+    escrow,
+    loan?.status,
+    loan?.loan.reserve,
+    collateral.ok,
+    collateral.ok ? collateral.value : null,
+    borrow.ok,
+    borrow.ok ? borrow.value : null,
+  ]);
 
   const openKey = escrow ? `open:${escrow}` : "open";
   const repayKey = escrow ? `repay:${escrow}` : "repay";
@@ -98,7 +153,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
     !ctx.actionCtx ||
     !escrow ||
     !repay.ok ||
-    repay.value <= 0n ||
+    (repay.value <= 0n && !zeroDebtCollateral) ||
     ctx.pendingKey !== null;
 
   const handleOpen = async (event: FormEvent) => {
@@ -143,13 +198,17 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
             ? `EscrowError.AuctionDecaying: the pool is not active and the live auction's bid has decayed. It goes stale at ledger ${window.staleAt}; repay can delete it through del_auction then.`
             : undefined,
         successSummary: (result) =>
-          result.cashHeld > 0n
-            ? `Loan repaid. The escrow holds ${formatAmount(result.cashHeld, "USDC")} (cash_held) for the buyer to claim.`
-            : `Loan repaid. Blend took only the debt, unused USDC was refunded, NOTE was burned and the buyer's reserve was returned.`,
+          result.cashHeld === null
+            ? "Loan repaid. The transaction confirmed, but the post-call escrow balance read failed; the held cash amount is unavailable."
+            : result.cashHeld > 0n
+              ? `Loan repaid. The escrow holds ${formatAmount(result.cashHeld, "USDC")} (cash_held) for the buyer to claim.`
+              : `Loan repaid. Blend took only the debt, unused USDC was refunded, NOTE was burned and the buyer's reserve was returned.`,
         successDetail: (result) =>
-          result.cashHeld > 0n
-            ? "The buyer can claim the held cash. Any GATED the escrow could not return is available under Withdraw GATED."
-            : "Any GATED the escrow could not return is available under Withdraw GATED.",
+          result.cashHeld === null
+            ? "Refresh to read the escrow balances. Any GATED the escrow could not return is available under Withdraw GATED."
+            : result.cashHeld > 0n
+              ? "The buyer can claim the held cash. Any GATED the escrow could not return is available under Withdraw GATED."
+              : "Any GATED the escrow could not return is available under Withdraw GATED.",
       },
       () => repayLoanAction(actionCtx, escrow, maxAmount),
     );
@@ -195,12 +254,42 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
               Signer GATED <strong>{snapshot.gated === null ? "—" : formatUnits(snapshot.gated)}</strong>
             </span>
             <span>
-              Max borrow{" "}
+              Reserve cap{" "}
               <strong>
                 {loan ? formatUnits(loan.loan.reserve) : "—"} USDC
               </strong>
             </span>
           </div>
+        ) : null}
+        {loan && loan.status === "Funded" ? (
+          <p className="action-copy draw-preview-wrap">
+            Reserve cap is the most the buyer reserved; the draw must also pass
+            Blend's collateral and price checks.{" "}
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => {
+                setCollateralInput(DEMO_PRESET.collateral);
+                setBorrowInput(
+                  loan.loan.reserve >= 170_000_000n
+                    ? DEMO_PRESET.borrow
+                    : formatUnits(loan.loan.reserve, { minFractionDigits: 0 }),
+                );
+              }}
+            >
+              Use demo preset ({DEMO_PRESET.collateral} GATED / {DEMO_PRESET.borrow} USDC)
+            </button>
+            {drawPreview ? (
+              <span
+                className={`draw-preview ${drawPreview.ok ? "ok" : "bad"}`}
+                role="status"
+              >
+                {drawPreview.ok
+                  ? "Simulated draw: accepted at current chain state."
+                  : `Simulated draw: rejected — ${drawPreview.explanation}`}
+              </span>
+            ) : null}
+          </p>
         ) : null}
         <div className="form-grid">
           <Field
@@ -303,10 +392,26 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
           </div>
         ) : null}
         <AuctionNotice ctx={ctx} />
+        {zeroDebtCollateral && loan ? (
+          <Notice tone="warn" title="Blend debt is zero; NOTE collateral remains">
+            Liquidation cleared the USDC debt but the escrow still holds{" "}
+            {formatAmount(loan.noteCollateral, "NOTE")} of NOTE collateral in
+            Blend. Repay takes a refundable max (prefilled with your USDC
+            balance): the escrow pulls it, repays nothing, refunds the full
+            unused amount, withdraws and burns the NOTE, returns the remaining{" "}
+            {formatAmount(loan.gatedHeld, "GATED")} to you as borrower, and
+            returns the reserve to the buyer. Settling instead burns the NOTE
+            and leaves the remaining GATED for the buyer&apos;s claim.
+          </Notice>
+        ) : null}
         <Field
           label="Max repay (USDC)"
           htmlFor="repay-max"
-          hint="Prefilled with the rounded Blend debt plus 1 stroop: a partial-percent auction filled from the cover on an on-ice or frozen pool rounds the cover bid and the remaining debt separately, so exact debt can fall 1 stroop short. Add a little more if interest accrued since the last read; unused USDC is refunded."
+          hint={
+            zeroDebtCollateral
+              ? "Refundable maximum: with zero Blend debt, the contract refunds every unit it pulls. The tested path sends the borrower's whole USDC balance."
+              : "Prefilled with the rounded Blend debt plus 1 stroop: a partial-percent auction filled from the cover on an on-ice or frozen pool rounds the cover bid and the remaining debt separately, so exact debt can fall 1 stroop short. Add a little more if interest accrued since the last read; unused USDC is refunded."
+          }
           error={!repay.ok ? repay.error : null}
         >
           <div className="input-unit">

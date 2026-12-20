@@ -100,6 +100,19 @@ export function toUnderlyingCeil(tokens: bigint, rate: bigint): bigint {
   return (tokens * rate + SCALAR_12 - 1n) / SCALAR_12;
 }
 
+/**
+ * Blend's `get_auction` has no optional return: an absent auction surfaces as
+ * a contract panic. Recognise only the known absent-auction panics so any
+ * other failed read stays an explicit unknown state.
+ */
+export function isAbsentAuctionError(message: string): boolean {
+  return (
+    /Error\(\s*Contract\s*,\s*#1\s*\)/.test(message) ||
+    /Error\(\s*WasmVm\s*,\s*InvalidAction\s*\)/.test(message) ||
+    /MissingValue|does not exist|not found/i.test(message)
+  );
+}
+
 export interface AuctionProgress {
   /** Ledgers since the auction block. */
   elapsedLedgers: number;

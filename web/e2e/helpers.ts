@@ -19,6 +19,7 @@ export interface LocalDeployment {
   networkPassphrase: string;
   friendbotUrl: string;
   protocolVersion?: number;
+  generation?: string;
   contracts: {
     pool: string;
     cover: string;
@@ -146,8 +147,16 @@ export function extractTxHash(text: string): string {
   return match[0];
 }
 
+/** Mirrors `marketKey` for a local deployment (network + market + generation). */
+export function localDeploymentScope(dep: LocalDeployment): string {
+  const generation =
+    dep.generation ?? `${dep.contracts.gated}.${dep.issuer ?? "noissuer"}`;
+  return `local.${dep.contracts.cover}.${dep.contracts.pool}.${generation}`;
+}
+
 /** Seed the browser's role signer slots with the local seeded identities. */
 export async function seedLocalSigners(page: Page): Promise<void> {
+  const dep = deployment();
   const signers: Record<RoleName, { mode: "imported"; secret: string }> = {
     borrower: { mode: "imported", secret: secretFor("borrower") },
     buyer: { mode: "imported", secret: secretFor("buyer") },
@@ -155,19 +164,22 @@ export async function seedLocalSigners(page: Page): Promise<void> {
     liquidator: { mode: "imported", secret: secretFor("liquidator") },
     stranger: { mode: "imported", secret: secretFor("stranger") },
   };
-  await page.addInitScript((seed) => {
-    try {
-      window.localStorage.setItem("perihelion.v1.signers", JSON.stringify(seed));
-      if (!window.localStorage.getItem("perihelion.v1.activeRole")) {
-        window.localStorage.setItem(
-          "perihelion.v1.activeRole",
-          JSON.stringify("buyer"),
-        );
+  const scope = localDeploymentScope(dep);
+  await page.addInitScript(
+    ({ seed, signerScope }) => {
+      try {
+        const signerKey = "perihelion.v1.signers." + signerScope;
+        const roleKey = "perihelion.v1.activeRole." + signerScope;
+        window.localStorage.setItem(signerKey, JSON.stringify(seed));
+        if (!window.localStorage.getItem(roleKey)) {
+          window.localStorage.setItem(roleKey, JSON.stringify("buyer"));
+        }
+      } catch {
+        // localStorage may be blocked on about:blank; origin pages work.
       }
-    } catch {
-      // localStorage may be blocked on about:blank; origin pages work.
-    }
-  }, signers);
+    },
+    { seed: signers, signerScope: scope },
+  );
 }
 
 export async function openLocalApp(page: Page): Promise<void> {
@@ -189,25 +201,39 @@ export async function switchRole(page: Page, role: RoleName): Promise<void> {
 export interface ReceiptRecord {
   id: string;
   action: string;
-  status: "confirmed" | "rejected" | "failed";
+  status:
+    | "confirmed"
+    | "rejected"
+    | "failed"
+    | "cancelled"
+    | "pending"
+    | "unknown";
   ok: boolean;
   summary: string;
   txHash?: string;
   ledger?: number | null;
   errorLabel?: string;
   rawError?: string;
+  network?: string | null;
+  scope?: string;
 }
 
 export async function latestReceipt(page: Page): Promise<ReceiptRecord | null> {
-  const raw = await page.evaluate(() =>
-    window.localStorage.getItem("perihelion.v1.receipts"),
-  );
-  if (!raw) return null;
-  const parsed: unknown = JSON.parse(raw);
-  if (!Array.isArray(parsed) || parsed.length === 0) return null;
-  const first: unknown = parsed[0];
-  if (typeof first !== "object" || first === null) return null;
-  return first as ReceiptRecord;
+  return page.evaluate(() => {
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index);
+      if (!key?.startsWith("perihelion.v1.receipts.")) continue;
+      const raw = window.localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed) || parsed.length === 0) continue;
+      const first: unknown = parsed[0];
+      if (typeof first === "object" && first !== null) {
+        return first as ReceiptRecord;
+      }
+    }
+    return null;
+  });
 }
 
 export async function clickAndWaitReceipt(
@@ -224,6 +250,8 @@ export async function clickAndWaitReceipt(
         const current = await latestReceipt(page);
         if (!current || current.id === beforeId) return null;
         if (!actionMatches(current.action)) return null;
+        // Wait for the receipt to settle past the immediate pending record.
+        if (current.status === "pending") return null;
         return `${current.id}:${current.status}`;
       },
       { timeout: 150_000, intervals: [300, 600, 1000, 2000] },

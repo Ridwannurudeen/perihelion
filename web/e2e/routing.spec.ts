@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { expect, test } from "@playwright/test";
 
 test("landing stays independent of the console and accepts legacy tab links", async ({
@@ -69,6 +73,20 @@ test("public navigation reaches real routes, sections and deployment files", asy
         "href",
         path,
       );
+      const origin = new URL(page.url()).origin;
+      await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+        "href",
+        new URL(path === "/" ? "/" : path, origin).href,
+      );
+      const ogImage = await page
+        .locator('meta[property="og:image"]')
+        .getAttribute("content");
+      expect(ogImage).toContain("/share/");
+      const imageResponse = await page.request.get(ogImage ?? "");
+      expect(imageResponse.ok()).toBe(true);
+      expect(imageResponse.headers()["content-type"]).toContain(
+        "image/svg+xml",
+      );
       expect(
         await page.evaluate(() =>
           performance
@@ -134,4 +152,117 @@ test("phone menus reach articles and their sections", async ({ page }) => {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
+});
+
+function runViteBuild(
+  outDir: string,
+  extraEnv: Record<string, string | undefined>,
+): { status: number; output: string } {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.SITE_URL;
+  delete env.CF_PAGES_URL;
+  delete env.CF_PAGES;
+  delete env.RELEASE_BUILD;
+  delete env.SITE_REPO_URL;
+  for (const [key, value] of Object.entries(extraEnv)) {
+    if (value === undefined) delete env[key];
+    else env[key] = value;
+  }
+  const npx = process.platform === "win32" ? "npx.cmd" : "npx";
+  const result = spawnSync(
+    npx,
+    ["vite", "build", "--outDir", outDir, "--emptyOutDir"],
+    { cwd: process.cwd(), env, encoding: "utf8", shell: process.platform === "win32" },
+  );
+  if (result.error) throw result.error;
+  return {
+    status: result.status ?? 1,
+    output: `${result.stdout ?? ""}\n${result.stderr ?? ""}`,
+  };
+}
+
+test("release build requires a public origin and emits canonical HTML, share images, sitemap and deployment JSON", () => {
+  test.setTimeout(180_000);
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), "perihelion-build-"));
+  try {
+    const origin = "https://release.example";
+    const releaseOut = path.join(tempRoot, "release");
+    const release = runViteBuild(releaseOut, {
+      SITE_URL: origin,
+      RELEASE_BUILD: "1",
+      SITE_REPO_URL: "https://github.com/example/perihelion-shared",
+    });
+    expect(release.status, release.output).toBe(0);
+    const paths = [
+      "/",
+      "/how-it-works",
+      "/security",
+      "/economics",
+      "/market",
+      "/docs",
+      "/status",
+      "/app",
+    ];
+    for (const route of paths) {
+      const file =
+        route === "/"
+          ? path.join(releaseOut, "index.html")
+          : path.join(releaseOut, route.slice(1), "index.html");
+      expect(existsSync(file), file).toBe(true);
+      const html = readFileSync(file, "utf8");
+      const url = `${origin}${route === "/" ? "/" : route}`;
+      expect(html).toContain(`<link rel="canonical" href="${url}" />`);
+      expect(html).toContain(`<meta property="og:url" content="${url}" />`);
+      expect(html).toContain(`<meta property="og:image" content="${origin}/share/`);
+      expect(html).not.toContain("127.0.0.1");
+      expect(html).not.toContain("localhost");
+    }
+    const shareFiles = readdirSync(path.join(releaseOut, "share"));
+    expect(shareFiles.length).toBeGreaterThanOrEqual(8);
+    for (const name of shareFiles) {
+      const svg = readFileSync(path.join(releaseOut, "share", name), "utf8");
+      expect(svg.startsWith("<svg")).toBe(true);
+    }
+    const sitemap = readFileSync(path.join(releaseOut, "sitemap.xml"), "utf8");
+    for (const route of paths) {
+      expect(sitemap).toContain(`<loc>${origin}${route}</loc>`);
+    }
+    expect(readFileSync(path.join(releaseOut, "robots.txt"), "utf8")).toContain(
+      `Sitemap: ${origin}/sitemap.xml`,
+    );
+    const deployment = JSON.parse(
+      readFileSync(path.join(releaseOut, "deployments", "testnet.json"), "utf8"),
+    ) as { network?: string };
+    expect(deployment.network).toBe("testnet");
+    const assets = readdirSync(path.join(releaseOut, "assets"));
+    const bundles = assets
+      .filter((name) => name.endsWith(".js"))
+      .map((name) => readFileSync(path.join(releaseOut, "assets", name), "utf8"))
+      .join("\n");
+    expect(bundles).toContain("https://github.com/example/perihelion-shared");
+    expect(bundles).not.toContain("127.0.0.1:4173");
+
+    const loopbackOut = path.join(tempRoot, "loopback");
+    const loopback = runViteBuild(loopbackOut, {
+      SITE_URL: "https://127.0.0.1:4173",
+      RELEASE_BUILD: "1",
+    });
+    expect(loopback.status).not.toBe(0);
+    expect(loopback.output).toContain("public https origin");
+
+    const missingOut = path.join(tempRoot, "missing");
+    const missing = runViteBuild(missingOut, { RELEASE_BUILD: "1" });
+    expect(missing.status).not.toBe(0);
+    expect(missing.output).toContain("SITE_URL or CF_PAGES_URL");
+
+    const localOut = path.join(tempRoot, "local");
+    const local = runViteBuild(localOut, {});
+    expect(local.status, local.output).toBe(0);
+    const localHtml = readFileSync(path.join(localOut, "index.html"), "utf8");
+    expect(localHtml).not.toContain("127.0.0.1");
+    expect(localHtml).not.toContain("localhost");
+    expect(localHtml).not.toContain('rel="canonical"');
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
 });

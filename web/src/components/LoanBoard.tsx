@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from "react";
 import type { LoanEntry, LoanSnapshot } from "../lib/chain";
 import type { Deployment, LoanRef } from "../lib/deployment";
+import { auctionTerms, formatBps } from "../lib/auction";
 import {
+  formatAmount as formatTokenAmount,
   formatInteger,
   formatRelativeTime,
   formatTimestamp,
@@ -69,10 +71,27 @@ function LoanRailItem({
 function AuctionBlock({
   snapshot,
   deployment,
+  ledger,
 }: {
   snapshot: LoanSnapshot;
   deployment: Deployment;
+  ledger: number;
 }) {
+  if (snapshot.auctionError) {
+    return (
+      <div className="auction-idle auction-unknown" role="status">
+        <span className="auction-idle-mark" aria-hidden="true" />
+        <div>
+          <strong>Auction state unknown</strong>
+          <p>
+            The Blend auction read failed at ledger {formatInteger(ledger)}:{" "}
+            <code>{snapshot.auctionError}</code>. Refresh to retry; the app
+            does not treat an unreadable auction as absent.
+          </p>
+        </div>
+      </div>
+    );
+  }
   const auction = snapshot.auction;
   if (!auction) {
     return (
@@ -81,13 +100,27 @@ function AuctionBlock({
         <div>
           <strong>No live liquidation auction</strong>
           <p>
-            Blend opens one when the position falls under its collateral
-            requirement. A live auction also unlocks anyone to settle.
+            Blend opens one through an operator call (<code>new_auction</code>)
+            when the position falls under its collateral requirement; this app
+            only reads, fills and settles auctions. A live auction also unlocks
+            anyone to settle.
           </p>
         </div>
       </div>
     );
   }
+  const noteAsset = deployment.contracts.note;
+  const usdcAsset = deployment.contracts.usdc;
+  const rawBid = auction.bid.find((item) => item.asset === usdcAsset)?.amount ?? 0n;
+  const rawLot = auction.lot.find((item) => item.asset === noteAsset)?.amount ?? 0n;
+  const terms = auctionTerms({
+    bidRaw: rawBid,
+    lotRaw: rawLot,
+    auctionBlock: auction.block,
+    ledger,
+    noteBRate: auction.noteBRate,
+    usdcDRate: auction.usdcDRate,
+  });
   return (
     <div className="auction-live" aria-label="Live liquidation auction">
       <div className="auction-live-head">
@@ -97,42 +130,85 @@ function AuctionBlock({
           started at ledger block {formatInteger(auction.block)}
         </span>
       </div>
+      <div className="auction-terms-line">
+        Elapsed <strong>{formatInteger(terms.progress.elapsedLedgers)}</strong>{" "}
+        ledgers · lot ramp{" "}
+        <strong>{formatBps(terms.progress.lotAvailableBps)}</strong> · current
+        bid <strong>{formatBps(terms.progress.bidBps)}</strong>
+      </div>
       <div className="auction-grid">
         <div>
-          <div className="eyebrow">Lot · filler receives</div>
+          <div className="eyebrow">Lot · filler receives (bTokens)</div>
           <ul className="auction-list">
             {auction.lot.length === 0 ? (
               <li>Empty lot</li>
             ) : (
-              auction.lot.map((item) => (
-                <li key={`lot-${item.asset}`}>
-                  <span>{formatUnits(item.amount)}</span>
-                  <strong>{assetLabel(item.asset, deployment)}</strong>
-                </li>
-              ))
+              auction.lot.map((item) => {
+                const isNote = item.asset === noteAsset;
+                return (
+                  <li key={`lot-${item.asset}`}>
+                    <span>
+                      raw {formatUnits(item.amount)}{" "}
+                      {isNote ? "bTokens" : assetLabel(item.asset, deployment)}
+                    </span>
+                    <strong>
+                      {isNote
+                        ? `≈ ${formatTokenAmount(terms.lotUnderlying, "NOTE")}`
+                        : assetLabel(item.asset, deployment)}
+                    </strong>
+                  </li>
+                );
+              })
             )}
           </ul>
+          {rawLot > 0n ? (
+            <p className="auction-foot">
+              Available now at the ramp: ≈{" "}
+              {formatTokenAmount(terms.availableLotUnderlying, "NOTE")} of the{" "}
+              {formatTokenAmount(terms.lotUnderlying, "NOTE")} lot.
+            </p>
+          ) : null}
         </div>
         <div>
-          <div className="eyebrow">Bid · filler gives</div>
+          <div className="eyebrow">Bid · filler gives (dTokens)</div>
           <ul className="auction-list">
             {auction.bid.length === 0 ? (
               <li>Zero bid</li>
             ) : (
-              auction.bid.map((item) => (
-                <li key={`bid-${item.asset}`}>
-                  <span>{formatUnits(item.amount)}</span>
-                  <strong>{assetLabel(item.asset, deployment)}</strong>
-                </li>
-              ))
+              auction.bid.map((item) => {
+                const isUsdc = item.asset === usdcAsset;
+                return (
+                  <li key={`bid-${item.asset}`}>
+                    <span>
+                      raw {formatUnits(item.amount)}{" "}
+                      {isUsdc ? "dTokens" : assetLabel(item.asset, deployment)}
+                    </span>
+                    <strong>
+                      {isUsdc
+                        ? `full ≈ ${formatTokenAmount(terms.fullBidUnderlying, "USDC")}`
+                        : assetLabel(item.asset, deployment)}
+                    </strong>
+                  </li>
+                );
+              })
             )}
           </ul>
+          {rawBid > 0n ? (
+            <p className="auction-foot">
+              Effective bidder debt now: ≈{" "}
+              {formatTokenAmount(terms.effectiveBidUnderlying, "USDC")} (
+              {formatBps(terms.progress.bidBps)} of the full bid). The escrow
+              cover-fill estimate is separate:{" "}
+              {formatTokenAmount(terms.coverBidUsdc, "USDC")}.
+            </p>
+          ) : null}
         </div>
       </div>
       <p className="auction-foot">
-        The seized position lands in the filler's Blend account. Fill it from
-        the Outsider console; the seized NOTE can only leave Blend for a
-        registered holder.
+        Filling moves Blend accounting positions (NOTE bTokens and USDC
+        dTokens) to the filler&apos;s Blend account; effective terms scale with
+        elapsed ledgers. Fill it from the Outsider console; the seized NOTE can
+        only leave Blend for a registered holder.
       </p>
     </div>
   );
@@ -145,6 +221,7 @@ function LoanDetail({
   label,
   deployment,
   now,
+  ledger,
 }: {
   snapshot: LoanSnapshot;
   escrow: string;
@@ -152,6 +229,7 @@ function LoanDetail({
   label?: string;
   deployment: Deployment;
   now: number;
+  ledger: number;
 }) {
   const { loan } = snapshot;
   const auction = snapshot.auction;
@@ -177,7 +255,11 @@ function LoanDetail({
         </div>
         <div className="loan-detail-stamps">
           <StatusStamp status={snapshot.status} />
-          {auction ? <span className="stamp status-auction">Auction live</span> : null}
+          {snapshot.auctionError ? (
+            <span className="stamp status-auction">Auction unknown</span>
+          ) : auction ? (
+            <span className="stamp status-auction">Auction live</span>
+          ) : null}
         </div>
       </header>
 
@@ -256,7 +338,7 @@ function LoanDetail({
         </div>
       </div>
 
-      <AuctionBlock snapshot={snapshot} deployment={deployment} />
+      <AuctionBlock snapshot={snapshot} deployment={deployment} ledger={ledger} />
     </article>
   );
 }
@@ -269,6 +351,7 @@ export function LoanBoard({
   onSelect,
   onTrackLoan,
   now,
+  ledger,
   loading,
   dataUnavailable,
 }: {
@@ -279,6 +362,7 @@ export function LoanBoard({
   onSelect: (escrow: string) => void;
   onTrackLoan: (escrow: string) => string | null;
   now: number;
+  ledger: number;
   loading: boolean;
   dataUnavailable: boolean;
 }) {
@@ -386,6 +470,7 @@ export function LoanBoard({
             label={selectedRef.label}
             deployment={deployment}
             now={now}
+            ledger={ledger}
           />
         ) : selectedEntry?.error ? (
           <div className="panel empty-stage">

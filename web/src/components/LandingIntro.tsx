@@ -37,10 +37,10 @@ export function LandingIntro() {
         })}
       </div>
       <p className="landing-foot">
-        Pick a role above to switch its signer slot; the role console on the
-        right changes with it. A role only gets the buttons the contracts allow
-        for that signer, and every call leaves a receipt with its tx hash or the
-        chain's real rejection.
+        Pick a role in the role switcher; the role console changes with it and
+        has a “Go to console” jump link. A role only gets the buttons the
+        contracts allow for that signer, and every call leaves a receipt with
+        its tx hash or the chain&apos;s real rejection.
       </p>
     </section>
   );

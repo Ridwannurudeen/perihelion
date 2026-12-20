@@ -44,22 +44,25 @@ export interface WalletApi {
 }
 
 /**
- * One signer slot per role. Local/imported secrets live only in localStorage;
- * Freighter slots follow the connected extension address. Switching roles
- * therefore switches the acting account without five browser profiles.
+ * One signer slot per role. Local/imported secrets live only in localStorage
+ * under the network/deployment scope; Freighter slots follow the connected
+ * extension address. Switching roles therefore switches the acting account
+ * without five browser profiles.
  */
-export function useWallet(networkPassphrase: string): WalletApi {
-  const [slots, setSlots] = useState<RoleSlots>(() => loadRoleSlots());
-  const [activeRole, setActiveRoleState] = useState<Role>(() => loadActiveRole());
+export function useWallet(networkPassphrase: string, scope: string): WalletApi {
+  const [slots, setSlots] = useState<RoleSlots>(() => loadRoleSlots(scope));
+  const [activeRole, setActiveRoleState] = useState<Role>(() =>
+    loadActiveRole(scope),
+  );
   const [freighterAddress, setFreighterAddress] = useState<string | null>(null);
 
   useEffect(() => {
-    saveRoleSlots(slots);
-  }, [slots]);
+    saveRoleSlots(scope, slots);
+  }, [scope, slots]);
 
   useEffect(() => {
-    saveActiveRole(activeRole);
-  }, [activeRole]);
+    saveActiveRole(scope, activeRole);
+  }, [scope, activeRole]);
 
   useEffect(() => {
     let cancelled = false;

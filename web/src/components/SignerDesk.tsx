@@ -10,18 +10,24 @@ import { CopyButton, Notice, Spinner } from "./ui";
 function BalancePill({
   label,
   value,
+  trustline,
   tone,
 }: {
   label: string;
   value: bigint | null | undefined;
+  trustline?: boolean | null;
   tone: "gated" | "usdc" | "note";
 }) {
   const text =
     value === null || value === undefined ? "—" : formatUnits(value, { minFractionDigits: 2 });
   const title =
-    value === null || value === undefined
-      ? "No balance or trustline found for this account"
-      : `${formatUnits(value)} ${label}`;
+    value !== null && value !== undefined
+      ? `${formatUnits(value)} ${label}`
+      : trustline === false
+        ? `No ${label} trustline for this account yet`
+        : trustline === null || trustline === undefined
+          ? `No ${label} balance read (unknown)`
+          : `No ${label} balance yet`;
   return (
     <span className={`balance-pill tone-${tone}`} title={title}>
       <span className="balance-pill-label">{label}</span>
@@ -76,7 +82,7 @@ export function SignerDesk({
     wallet.generateLocalKey(role);
     setMessage({
       tone: "ok",
-      text: "Created a throwaway keypair in this browser for this role.",
+      text: "Created a throwaway keypair in this browser for this role. Next: Fund XLM, then make sure the account has its GATED/USDC trustlines (the local deploy seeds trustlines for the named role keys).",
     });
   };
 
@@ -132,12 +138,34 @@ export function SignerDesk({
         </div>
         {signer ? (
           <div className="signer-balances" aria-label="Signer balances">
-            <BalancePill label="GATED" value={snapshot?.gated} tone="gated" />
-            <BalancePill label="USDC" value={snapshot?.usdc} tone="usdc" />
-            <BalancePill label="NOTE" value={snapshot?.note} tone="note" />
+            <BalancePill
+              label="GATED"
+              value={snapshot?.gated}
+              trustline={snapshot?.gatedTrustline}
+              tone="gated"
+            />
+            <BalancePill
+              label="USDC"
+              value={snapshot?.usdc}
+              trustline={snapshot?.usdcTrustline}
+              tone="usdc"
+            />
+            <BalancePill
+              label="NOTE"
+              value={snapshot?.note}
+              trustline={snapshot?.noteTrustline}
+              tone="note"
+            />
           </div>
         ) : null}
       </div>
+      {signer && snapshot?.xlmFunded === false ? (
+        <p className="signer-note">
+          This account has no XLM yet. Use Fund XLM (Friendbot) before sending
+          transactions. Token trustlines are created by the account and stay
+          separate from issuer authorization.
+        </p>
+      ) : null}
 
       <div className="signer-actions">
         {slot?.mode !== "local" || !signer ? (

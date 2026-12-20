@@ -222,7 +222,12 @@ export default function Landing() {
             Lend against issuer-controlled real-world assets on Stellar. A buyer
             commits USDC before the loan opens on an unmodified Blend pool.
           </p>
-          <Launch />
+          <div className="intro-actions">
+            <Launch />
+            <a className="trace-link" href="/status#trace">
+              Trace a loan
+            </a>
+          </div>
         </div>
         <Orbit />
       </section>
@@ -233,8 +238,11 @@ export default function Landing() {
         </a>
         <LandingStats />
         <p>
-          Prices come from a mock oracle. The NOTE reserve unlocks on 26 Dec
-          2026 at 13:47:55 UTC. Loan figures follow once the market is deployed.
+          Prices come from a team-controlled mock oracle (test assets, no real
+          value), with NOTE&apos;s price shown when listed. The NOTE reserve
+          unlocks on 26 Dec 2026 at 13:47:55 UTC. Loan figures follow once the
+          market is deployed;{" "}
+          <a href="/status#trace">trace Loan A and Loan B</a>.
         </p>
       </section>
 
@@ -269,9 +277,10 @@ export default function Landing() {
         <h2>What’s on testnet</h2>
         <div>
           <p>
-            Blend runs its unmodified contracts. We control the test issuer, set
-            oracle prices and fund the demo accounts with test tokens. The
-            assets have no real value.
+            Blend runs its unmodified contracts. We control the test issuer,
+            set mock oracle prices, fund the demo accounts with test liquidity
+            and hold the browser or wallet keys for every demo role. The assets
+            have no real value.
           </p>
           <p>
             After the timelock expires, the team still needs to apply the NOTE

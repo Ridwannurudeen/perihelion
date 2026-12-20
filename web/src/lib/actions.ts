@@ -19,10 +19,21 @@ import {
   TX_OPTIONS,
   clientOptions,
   getSacClient,
+  rpcServer,
 } from "./chain";
 import type { Deployment } from "./deployment";
-import { extractErrorMessage } from "./errors";
-import { confirmedGatedWithdrawal } from "./events";
+import {
+  describeError,
+  extractErrorMessage,
+  type DecodedError,
+} from "./errors";
+import {
+  confirmedGatedWithdrawal,
+  confirmedRedeemPayout,
+  confirmedTokenTransfers,
+  type TokenTransfer,
+} from "./events";
+import { settleEvidence, type SettleEvidence } from "./settle";
 import type { FullSigner } from "./wallet";
 
 export interface ActionContext {
@@ -30,6 +41,8 @@ export interface ActionContext {
   signer: FullSigner;
   /** Finds a stored local/imported signer (or Freighter) for a co-signer. */
   resolveSigner: (address: string) => FullSigner | null;
+  /** Records a submitted transaction hash immediately, before confirmation. */
+  reportSubmitted?: (hash: string) => void;
 }
 
 export interface TxOutcome<T> {
@@ -39,16 +52,24 @@ export interface TxOutcome<T> {
   signerAddress: string;
 }
 
-/** A transaction that reached the chain but failed (has a real hash). */
+/** A transaction that reached the chain (or may have): it has a real hash. */
 export class OnChainActionError extends Error {
   readonly hash: string;
   readonly ledger: number | null;
+  /** True when the chain returned a failed status; false when confirmation is unknown. */
+  readonly confirmed: boolean;
 
-  constructor(message: string, hash: string, ledger: number | null) {
+  constructor(
+    message: string,
+    hash: string,
+    ledger: number | null,
+    confirmed: boolean,
+  ) {
     super(message);
     this.name = "OnChainActionError";
     this.hash = hash;
     this.ledger = ledger;
+    this.confirmed = confirmed;
   }
 }
 
@@ -85,18 +106,26 @@ async function submitAssembled<T>(
     sent.sendTransactionResponse?.hash ??
     sent.getTransactionResponse?.txHash ??
     "";
+  if (hash) ctx.reportSubmitted?.(hash);
   const response = sent.getTransactionResponse;
   const ledger =
     response && "ledger" in response && typeof response.ledger === "number"
       ? response.ledger
       : null;
-  if (!response || response.status !== Api.GetTransactionStatus.SUCCESS) {
+  if (!response) {
     throw new OnChainActionError(
-      response
-        ? `The transaction failed on chain (status ${response.status}).`
-        : "The transaction was not confirmed before the timeout.",
+      "The transaction was not confirmed before the timeout.",
+      hash,
+      null,
+      false,
+    );
+  }
+  if (response.status !== Api.GetTransactionStatus.SUCCESS) {
+    throw new OnChainActionError(
+      `The transaction failed on chain (status ${response.status}).`,
       hash,
       ledger,
+      true,
     );
   }
   return {
@@ -115,19 +144,35 @@ async function sendSigned<T>(
   try {
     return await tx.signAndSend({
       signTransaction: ctx.signer.signTransaction,
+      watcher: {
+        onSubmitted: (response) => {
+          if (response?.hash) ctx.reportSubmitted?.(response.hash);
+        },
+      },
     });
   } catch (error) {
     const message = extractErrorMessage(error);
     const hashMatch = /"hash"\s*:\s*"([0-9a-fA-F]{64})"/.exec(message);
     if (hashMatch?.[1]) {
+      const hash = hashMatch[1];
+      ctx.reportSubmitted?.(hash);
       const firstLine = message.split("\n")[0] ?? message;
       throw new OnChainActionError(
         firstLine.slice(0, 300),
-        hashMatch[1],
+        hash,
         null,
+        false,
       );
     }
     throw error;
+  }
+}
+
+async function safeRead<T>(call: Promise<T>): Promise<T | null> {
+  try {
+    return await call;
+  } catch {
+    return null;
   }
 }
 
@@ -215,12 +260,11 @@ export function openEscrowAction(
 
 export interface RepayOutcome {
   /**
-   * USDC left in the escrow after repay. Repay sends any refund to the
-   * borrower and the reserve to the buyer, so a positive balance is the
-   * reserve the contract kept (`cash_held`) because the buyer's transfer
-   * failed; `claim` pays it later.
+   * USDC left in the escrow after repay, or null when the post-call balance
+   * read failed. A positive value is the reserve the contract kept
+   * (`cash_held`) because the buyer's transfer failed; `claim` pays it later.
    */
-  cashHeld: bigint;
+  cashHeld: bigint | null;
 }
 
 export async function repayLoanAction(
@@ -232,8 +276,11 @@ export async function repayLoanAction(
     escrowClient(ctx, escrow).repay({ max_amount: maxAmount }, TX_OPTIONS),
     ctx,
   );
-  const usdc = await getSacClient(ctx.deployment, ctx.deployment.contracts.usdc);
-  const cashHeld = (await usdc.balance({ id: escrow })).result;
+  const cashHeld = await safeRead(
+    getSacClient(ctx.deployment, ctx.deployment.contracts.usdc).then((usdc) =>
+      usdc.balance({ id: escrow }).then((tx) => tx.result),
+    ),
+  );
   return { ...out, result: { cashHeld } };
 }
 
@@ -251,16 +298,16 @@ export async function withdrawGatedAction(
 // ---------------------------------------------------------------- anyone
 
 export interface SettleOutcome {
-  /** USDC left in the escrow after settle: the buyer's claimable cash. */
-  cashLeft: bigint;
-  /** USDC the caller's top-up added. */
-  toppedUp: bigint;
-  /**
-   * USDC that left the escrow and the caller together. The reserve path
-   * repays Blend's whole live debt; the cover-fill path pays only the cover's
-   * decayed bid, and Blend moves the rest of the debt to the backstop.
-   */
-  paid: bigint;
+  /** USDC left in the escrow after settle; null when the read failed. */
+  cashLeft: bigint | null;
+  /** USDC the caller's top-up added; null when the reads failed. */
+  toppedUp: bigint | null;
+  /** USDC spent from the escrow plus the caller's top-up; null when unknown. */
+  paid: bigint | null;
+  /** USDC the escrow itself spent; null when the reads failed. */
+  escrowSpent: bigint | null;
+  /** Which branch actually ran, from confirmed USDC transfer events. */
+  evidence: SettleEvidence;
 }
 
 export async function settleLoanAction(
@@ -268,19 +315,54 @@ export async function settleLoanAction(
   escrow: string,
   maxTopup: bigint,
 ): Promise<TxOutcome<SettleOutcome>> {
-  const usdc = await getSacClient(ctx.deployment, ctx.deployment.contracts.usdc);
+  const usdc = await safeRead(
+    getSacClient(ctx.deployment, ctx.deployment.contracts.usdc),
+  );
   const caller = ctx.signer.address;
-  const escrowBefore = (await usdc.balance({ id: escrow })).result;
-  const callerBefore = (await usdc.balance({ id: caller })).result;
+  const balanceOf = (address: string) =>
+    usdc
+      ? safeRead(usdc.balance({ id: address }).then((tx) => tx.result))
+      : Promise.resolve(null);
+  const [escrowBefore, callerBefore] = await Promise.all([
+    balanceOf(escrow),
+    balanceOf(caller),
+  ]);
   const out = await submitAssembled(
     escrowClient(ctx, escrow).settle({ caller, max_topup: maxTopup }, TX_OPTIONS),
     ctx,
   );
-  const cashLeft = (await usdc.balance({ id: escrow })).result;
-  const toppedUp = callerBefore - (await usdc.balance({ id: caller })).result;
+  let transfers: TokenTransfer[] | null = null;
+  try {
+    transfers = confirmedTokenTransfers(
+      out.response,
+      ctx.deployment.contracts.usdc,
+    );
+  } catch {
+    transfers = null;
+  }
+  const evidence = settleEvidence(transfers, {
+    escrow,
+    cover: ctx.deployment.contracts.cover,
+    pool: ctx.deployment.contracts.pool,
+    caller,
+  });
+  const [cashLeft, callerAfter] = await Promise.all([
+    balanceOf(escrow),
+    balanceOf(caller),
+  ]);
+  const escrowSpent =
+    escrowBefore !== null && cashLeft !== null ? escrowBefore - cashLeft : null;
+  const toppedUp =
+    callerBefore !== null && callerAfter !== null
+      ? callerBefore - callerAfter
+      : null;
+  const paid =
+    escrowSpent !== null && toppedUp !== null
+      ? escrowSpent + toppedUp
+      : null;
   return {
     ...out,
-    result: { cashLeft, toppedUp, paid: escrowBefore - cashLeft + toppedUp },
+    result: { cashLeft, toppedUp, paid, escrowSpent, evidence },
   };
 }
 
@@ -291,17 +373,19 @@ export async function settleLoanAction(
 export async function syncOrphansAction(
   ctx: ActionContext,
   escrow: string,
-): Promise<TxOutcome<{ pooled: bigint }>> {
+): Promise<TxOutcome<{ pooled: bigint | null }>> {
   const cover = new CoverClient(
     clientOptions(ctx.deployment, ctx.deployment.contracts.cover),
   );
-  const before = (await cover.pooled_notes()).result;
+  const before = await safeRead(cover.pooled_notes().then((tx) => tx.result));
   const out = await submitAssembled(
     escrowClient(ctx, escrow).sync_orphans(TX_OPTIONS),
     ctx,
   );
-  const after = (await cover.pooled_notes()).result;
-  return { ...out, result: { pooled: after - before } };
+  const after = await safeRead(cover.pooled_notes().then((tx) => tx.result));
+  const pooled =
+    before !== null && after !== null ? after - before : null;
+  return { ...out, result: { pooled } };
 }
 
 // ---------------------------------------------------------------- issuer
@@ -451,22 +535,51 @@ export function cancelRedeemAction(ctx: ActionContext): Promise<TxOutcome<null>>
   );
 }
 
+export interface CompleteRedeemOutcome {
+  /** Confirmed payout: the event amount first, else the balance delta. */
+  paid: bigint | null;
+  eventPaid: bigint | null;
+  balancePaid: bigint | null;
+}
+
 /**
  * Anyone may complete a holder's request once its ready ledger has passed.
- * Returns the GATED the holder actually received, read before and after.
+ * The payout comes from the confirmed `redeem_completed` event; a balance
+ * read is kept separately and never discards a confirmed transaction.
  */
 export async function completeRedeemAction(
   ctx: ActionContext,
   holder: string,
-): Promise<TxOutcome<{ paid: bigint }>> {
-  const gated = await getSacClient(ctx.deployment, ctx.deployment.contracts.gated);
-  const before = (await gated.balance({ id: holder })).result;
+): Promise<TxOutcome<CompleteRedeemOutcome>> {
+  const gated = await safeRead(
+    getSacClient(ctx.deployment, ctx.deployment.contracts.gated),
+  );
+  const balanceOf = () =>
+    gated
+      ? safeRead(gated.balance({ id: holder }).then((tx) => tx.result))
+      : Promise.resolve(null);
+  const before = await balanceOf();
   const out = await submitAssembled(
     coverClient(ctx).complete_redeem({ holder }, TX_OPTIONS),
     ctx,
   );
-  const after = (await gated.balance({ id: holder })).result;
-  return { ...out, result: { paid: after - before } };
+  let eventPaid: bigint | null = null;
+  try {
+    eventPaid = confirmedRedeemPayout(
+      out.response,
+      ctx.deployment.contracts.cover,
+      holder,
+    );
+  } catch {
+    eventPaid = null;
+  }
+  const after = await balanceOf();
+  const balancePaid =
+    before !== null && after !== null ? after - before : null;
+  return {
+    ...out,
+    result: { paid: eventPaid ?? balancePaid, eventPaid, balancePaid },
+  };
 }
 
 // ---------------------------------------------------------------- stranger
@@ -548,4 +661,76 @@ export function deliverTitleAction(
     clientOptions(ctx.deployment, titleDesk, ctx.signer),
   );
   return submitAssembled(client.deliver({ escrow }, TX_OPTIONS), ctx);
+}
+
+// ---------------------------------------------------------------- reconciliation
+
+export interface TransactionCheck {
+  status: "confirmed" | "failed" | "unknown";
+  ledger: number | null;
+}
+
+/** Re-read a previously submitted hash to resolve a pending/unknown receipt. */
+export async function checkTransactionStatus(
+  deployment: Deployment,
+  hash: string,
+): Promise<TransactionCheck> {
+  try {
+    const tx = await rpcServer(deployment).getTransaction(hash);
+    const ledger =
+      "ledger" in tx && typeof tx.ledger === "number" ? tx.ledger : null;
+    if (tx.status === Api.GetTransactionStatus.SUCCESS) {
+      return { status: "confirmed", ledger };
+    }
+    if (tx.status === Api.GetTransactionStatus.FAILED) {
+      return { status: "failed", ledger };
+    }
+    return { status: "unknown", ledger: null };
+  } catch {
+    return { status: "unknown", ledger: null };
+  }
+}
+
+export type EscrowDrawPreview =
+  | { ok: true }
+  | { ok: false; error: string; explanation: string };
+
+/**
+ * Simulate the borrower's proposed draw (`escrow.open`) with the current
+ * chain state, without signing or sending anything. Used for the guided draw
+ * preview and feasibility hint.
+ */
+export async function previewOpenEscrow(
+  deployment: Deployment,
+  escrow: string,
+  args: OpenEscrowArgs,
+): Promise<EscrowDrawPreview> {
+  try {
+    const client = new EscrowClient(clientOptions(deployment, escrow));
+    const tx = await client.open(
+      { collateral_amount: args.collateral, borrow_amount: args.borrow },
+      TX_OPTIONS,
+    );
+    if (tx.simulation && Api.isSimulationError(tx.simulation)) {
+      const decoded: DecodedError = describeError(
+        `Transaction simulation failed: "${tx.simulation.error}"`,
+        { sources: ["escrow", "pool", "note", "sac"] },
+      );
+      return {
+        ok: false,
+        error: decoded.short,
+        explanation: decoded.explanation,
+      };
+    }
+    return { ok: true };
+  } catch (error) {
+    const decoded = describeError(error, {
+      sources: ["escrow", "pool", "note", "sac"],
+    });
+    return {
+      ok: false,
+      error: decoded.short,
+      explanation: decoded.explanation,
+    };
+  }
 }

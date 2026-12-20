@@ -1,5 +1,6 @@
 import { ROLE_META } from "../lib/roles";
 import type { ActionReceipt } from "../lib/types";
+import { ParticipantChecklist } from "./ParticipantChecklist";
 import { SignerDesk } from "./SignerDesk";
 import { ReceiptCard } from "./Receipts";
 import { BorrowerPanel } from "./panels/BorrowerPanel";
@@ -21,7 +22,15 @@ export function RoleConsole({
   const role = ctx.wallet.activeRole;
   const meta = ROLE_META[role];
   return (
-    <aside className="role-console" aria-label={`${meta.label} role console`}>
+    <aside
+      className="role-console"
+      id="role-console"
+      tabIndex={-1}
+      aria-label={`${meta.label} role console`}
+    >
+      <a className="console-back" href="#role-switcher">
+        Back to role switcher
+      </a>
       <header className="console-head">
         <div className="eyebrow">
           Role console · {meta.step} · {meta.verb}
@@ -37,6 +46,8 @@ export function RoleConsole({
         signerSnapshot={ctx.signerSnapshot}
         signerError={ctx.signerError}
       />
+
+      <ParticipantChecklist ctx={ctx} />
 
       {role === "borrower" ? <BorrowerPanel ctx={ctx} /> : null}
       {role === "buyer" ? (

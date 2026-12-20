@@ -9,6 +9,7 @@ import {
 } from "../../lib/actions";
 import {
   formatAmount,
+  formatInteger,
   formatRate,
   formatUnits,
   parseInteger,
@@ -16,11 +17,16 @@ import {
   payoutFor,
   shortAddress,
 } from "../../lib/format";
+import { positionSummary } from "../../lib/maps";
+import { pooledSupply } from "../../lib/redeem";
+import { registrationHint } from "../../lib/errors";
 import {
+  DEMO_PRESET,
   canFillAuction,
   canRequestRedeem,
   canRegisterRedeemer,
 } from "../../lib/roles";
+import type { Positions } from "../../contracts/pool";
 import { buildGateContext, type ConsoleContext } from "../types";
 import { ActionGate, Field, Notice, Spinner } from "../ui";
 import { PendingRedeemCard } from "./PendingRedeemCard";
@@ -39,16 +45,34 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
   const actionCtx = ctx.actionCtx;
   const signerAddress = ctx.wallet.activeSigner?.address ?? "";
 
-  const [percentInput, setPercentInput] = useState("50");
+  const rates = {
+    usdcIndex: ctx.market.usdcReserve.config.index,
+    usdcDRate: ctx.market.usdcReserve.data.d_rate,
+    noteIndex: ctx.market.noteReserve.config.index,
+    noteBRate: ctx.market.noteReserve.data.b_rate,
+  };
+  const ratesKey = `${rates.usdcIndex}:${rates.usdcDRate}:${rates.noteIndex}:${rates.noteBRate}`;
+
+  const [percentInput, setPercentInput] = useState<string>(DEMO_PRESET.fillPercent);
   const [registerHolder, setRegisterHolder] = useState(signerAddress);
   const [redeemHolder, setRedeemHolder] = useState(signerAddress);
   const [redeemAmountInput, setRedeemAmountInput] = useState("");
   const [minPayoutInput, setMinPayoutInput] = useState("");
+  const [localFill, setLocalFill] = useState<{
+    assumedDebt: bigint;
+    note: bigint;
+    debtTokens: bigint;
+    noteTokens: bigint;
+  } | null>(null);
 
   useEffect(() => {
     setRegisterHolder(signerAddress);
     setRedeemHolder(signerAddress);
   }, [signerAddress]);
+
+  useEffect(() => {
+    setLocalFill(null);
+  }, [escrow, signerAddress, ratesKey]);
 
   const percent = parseInteger(percentInput, { min: 1, max: 100 });
   const fillKey = escrow ? `fill:${escrow}` : "fill";
@@ -64,7 +88,7 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
     event.preventDefault();
     if (!actionCtx || !escrow || !percent.ok) return;
     const value = percent.value;
-    await ctx.performAction(
+    const out = await ctx.performAction(
       {
         key: fillKey,
         role,
@@ -74,14 +98,40 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
           decoded.errorName === "InvalidHf"
             ? "Blend rejects a fill that leaves the outsider below health factor 1. A fresh auction's lot scales up over the first 200 ledgers while the bid stays at 100%; wait for the bid discount (about 235 ledgers after the auction starts) so the seized NOTE covers the debt."
             : undefined,
-        successSummary: `Filled ${value}% of the liquidation auction on escrow ${shortAddress(escrow, 6, 5)}. The seized NOTE position and its USDC debt now sit in the outsider's Blend account.`,
-        successDetail: () =>
-          snapshot && snapshot.blendDebt > 0n
-            ? "Next: repay the USDC debt, get authorized on GATED, register as a redeemer, withdraw NOTE and redeem."
-            : "Next: withdraw NOTE after authorization and registration, then redeem from the shared pool.",
+        successSummary: (positions) => {
+          const summary = positionSummary(positions, rates);
+          const debtPart =
+            summary.debt === 0n
+              ? "no USDC Blend debt was assumed (a zero-bid fill)"
+              : `assumed ${formatAmount(summary.debt, "USDC")} Blend debt`;
+          const notePart =
+            summary.note > 0n
+              ? `received ${formatAmount(summary.note, "NOTE")} collateral`
+              : "added no NOTE collateral position";
+          return `Filled ${value}% of the liquidation auction on escrow ${shortAddress(escrow, 6, 5)}: the returned Blend position ${debtPart} and ${notePart}.`;
+        },
+        successDetail: (positions) => {
+          const summary = positionSummary(positions, rates);
+          if (summary.note <= 0n) {
+            return "The returned Blend position holds no NOTE collateral, so there is nothing to withdraw from this fill.";
+          }
+          if (summary.debt === 0n) {
+            return "No Blend USDC debt came with this fill, so no Blend repayment is needed. Next: get authorized on GATED as Issuer (if not already), register as a redeemer, withdraw NOTE and request redemption.";
+          }
+          return `The fill's returned position carries ${formatAmount(summary.debt, "USDC")} of assumed debt (${formatInteger(summary.debtTokens)} dTokens) and ${formatAmount(summary.note, "NOTE")} of NOTE collateral (${formatInteger(summary.noteTokens)} bTokens). Next: repay that Blend USDC debt, get authorized on GATED, register as a redeemer, withdraw NOTE and request redemption.`;
+        },
       },
       () => fillAuctionAction(actionCtx, escrow, value),
     );
+    if (out) {
+      const summary = positionSummary(out.result as Positions, rates);
+      setLocalFill({
+        assumedDebt: summary.debt,
+        note: summary.note,
+        debtTokens: summary.debtTokens,
+        noteTokens: summary.noteTokens,
+      });
+    }
   };
 
   const blendDebt = snapshot?.blendDebt ?? 0n;
@@ -138,6 +188,8 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
         role,
         action: "Register redeemer",
         sources: ["cover", "sac"],
+        sourceOverrides: { 6: "sac", 9: "sac", 10: "sac", 11: "sac", 13: "sac" },
+        hint: registrationHint,
         successSummary: `The cover registered ${shortAddress(holder, 6, 5)} as a NOTE holder. The address can now receive NOTE out of Blend.`,
       },
       () => registerRedeemerAction(actionCtx, holder),
@@ -155,10 +207,8 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
       )
     : null;
   // Requests are capped at the pool's unrequested NOTE.
-  const requestable =
-    ctx.market.pooledNotes > ctx.market.pendingNotes
-      ? ctx.market.pooledNotes - ctx.market.pendingNotes
-      : 0n;
+  const supply = pooledSupply(ctx.market.pooledNotes, ctx.market.pendingNotes);
+  const requestable = supply.requestable;
   const exceedsPool = redeemAmountPositive && redeemAmount.value > requestable;
   const poolEmpty = requestable <= 0n;
   const rate = formatRate(ctx.market.pooledGated, ctx.market.pooledNotes, 4);
@@ -275,11 +325,21 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
         </p>
         {snapshot ? (
           <div className="inline-figures">
+            {localFill ? (
+              <span>
+                Assumed at fill{" "}
+                <strong>
+                  {formatAmount(localFill.assumedDebt, "USDC")} ·{" "}
+                  {formatAmount(localFill.note, "NOTE")}
+                </strong>
+              </span>
+            ) : null}
             <span>
-              USDC debt <strong>{formatAmount(blendDebt, "USDC")}</strong>
+              Remaining Blend debt{" "}
+              <strong>{formatAmount(blendDebt, "USDC")}</strong>
             </span>
             <span>
-              Seized NOTE{" "}
+              NOTE collateral{" "}
               <strong>{formatAmount(noteCollateral, "NOTE")}</strong>
             </span>
             <span>
@@ -294,6 +354,13 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
             Set a signer to read this address's Blend position.
           </Notice>
         )}
+        {localFill && localFill.assumedDebt > 0n && blendDebt < localFill.assumedDebt ? (
+          <p className="field-hint">
+            Assumed {formatAmount(localFill.assumedDebt, "USDC")} at fill;
+            remaining now {formatAmount(blendDebt, "USDC")} (repaid{" "}
+            {formatAmount(localFill.assumedDebt - blendDebt, "USDC")}).
+          </p>
+        ) : null}
         <div className="button-row">
           <button
             type="button"
@@ -406,13 +473,15 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
         </p>
         <div className="inline-figures">
           <span>
-            Pooled NOTE <strong>{formatUnits(ctx.market.pooledNotes)}</strong>
+            Pooled obligations{" "}
+            <strong>{formatUnits(supply.obligations)}</strong>
           </span>
           <span>
-            Pending <strong>{formatUnits(ctx.market.pendingNotes)}</strong>
+            Burned pending claims{" "}
+            <strong>{formatUnits(supply.pendingBurned)}</strong>
           </span>
           <span>
-            Requestable <strong>{formatUnits(requestable)}</strong>
+            Requestable supply <strong>{formatUnits(requestable)}</strong>
           </span>
           <span>
             Rate{" "}

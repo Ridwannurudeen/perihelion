@@ -795,3 +795,90 @@ footer [aria-current] {
     font-size: 0.89rem;
   }
 }
+
+.intro-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 22px;
+}
+.trace-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 13px 22px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  font-size: 1rem;
+  color: var(--ink);
+}
+.trace-link:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.landing-stats {
+  grid-template-columns: repeat(5, 1fr);
+}
+.landing-stat-time {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.44em;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--muted);
+}
+.landing-stats div:nth-child(5) dd {
+  animation-delay: calc(4 * var(--reading));
+}
+.trace-pending,
+.trace-meta {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f0eee8;
+  color: var(--ink-soft);
+  font-size: 1rem;
+}
+.trace-scroll {
+  overflow-x: auto;
+}
+.trace-table th:first-child {
+  width: 27%;
+}
+.trace-pending-cell {
+  color: var(--muted);
+  font-style: italic;
+}
+.trace-recorded {
+  color: var(--ink);
+  font-weight: 600;
+}
+.trace-transactions h3 {
+  margin-top: 26px;
+  font-size: 1.15rem;
+}
+.trace-transactions ul {
+  margin: 12px 0 0;
+  font-weight: 400;
+}
+.trace-network {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.trace-foot {
+  margin-top: 18px;
+  font-size: 0.95rem;
+}
+@media (max-width: 900px) {
+  .landing-stats {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+@media (max-width: 740px) {
+  .landing-stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .trace-table th:first-child {
+    width: 36%;
+  }
+}

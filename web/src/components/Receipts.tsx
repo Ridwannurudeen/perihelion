@@ -13,25 +13,59 @@ function clock(ms: number): string {
 }
 
 function StatusBadge({ receipt }: { receipt: ActionReceipt }) {
-  if (receipt.status === "confirmed") {
-    return (
-      <span className="receipt-status ok">
-        <CheckIcon /> Confirmed
-      </span>
-    );
+  switch (receipt.status) {
+    case "confirmed":
+      return (
+        <span className="receipt-status ok">
+          <CheckIcon /> Confirmed
+        </span>
+      );
+    case "rejected":
+      return (
+        <span className="receipt-status rejected">Rejected in simulation</span>
+      );
+    case "cancelled":
+      return <span className="receipt-status cancelled">Wallet cancelled</span>;
+    case "pending":
+      return <span className="receipt-status pending">Submitted · confirming</span>;
+    case "unknown":
+      return (
+        <span className="receipt-status unknown">Confirmation unknown</span>
+      );
+    case "failed":
+      return (
+        <span className="receipt-status failed">
+          {receipt.txHash ? "Failed on chain" : "Not sent"}
+        </span>
+      );
   }
-  if (receipt.status === "rejected") {
-    return <span className="receipt-status rejected">Rejected in simulation</span>;
+}
+
+function statusTag(receipt: ActionReceipt): string {
+  switch (receipt.status) {
+    case "rejected":
+      return "rejected";
+    case "cancelled":
+      return "cancelled";
+    case "pending":
+      return "submitted";
+    case "unknown":
+      return "unknown";
+    case "failed":
+      return receipt.txHash ? "failed" : "not sent";
+    case "confirmed":
+      return "confirmed";
   }
-  return <span className="receipt-status failed">Not sent</span>;
 }
 
 export function ReceiptCard({
   receipt,
   ribbon,
+  onRecheck,
 }: {
   receipt: ActionReceipt | null;
   ribbon?: string;
+  onRecheck?: () => void;
 }) {
   if (!receipt) {
     return (
@@ -42,6 +76,7 @@ export function ReceiptCard({
     );
   }
   const role = ROLE_META[receipt.role];
+  const awaiting = receipt.status === "pending" || receipt.status === "unknown";
   return (
     <article
       className={`receipt receipt-${receipt.status}`}
@@ -57,6 +92,7 @@ export function ReceiptCard({
           <div className="receipt-action">{receipt.action}</div>
           <div className="receipt-role">
             {role.label} · {role.step}
+            {receipt.network ? ` · ${receipt.network}` : ""}
           </div>
         </div>
         <StatusBadge key={receipt.id} receipt={receipt} />
@@ -69,7 +105,11 @@ export function ReceiptCard({
           ) : null}
           {receipt.detail ? <p className="receipt-detail">{receipt.detail}</p> : null}
           {receipt.txHash ? (
-            <TxLink hash={receipt.txHash} ledger={receipt.ledger} />
+            <TxLink
+              hash={receipt.txHash}
+              ledger={receipt.ledger}
+              network={receipt.network}
+            />
           ) : null}
         </>
       ) : (
@@ -85,8 +125,28 @@ export function ReceiptCard({
             <p className="receipt-detail">
               The chain rejected this in simulation, so no transaction was sent.
             </p>
+          ) : receipt.status === "cancelled" ? (
+            <p className="receipt-detail">
+              The wallet declined to sign, so no transaction was sent.
+            </p>
+          ) : awaiting ? (
+            <p className="receipt-detail">
+              The hash was recorded when it was broadcast. Re-check it before
+              retrying; it may still confirm.
+            </p>
           ) : null}
-          {receipt.txHash ? <TxLink hash={receipt.txHash} ledger={receipt.ledger} /> : null}
+          {receipt.txHash ? (
+            <TxLink
+              hash={receipt.txHash}
+              ledger={receipt.ledger}
+              network={receipt.network}
+            />
+          ) : null}
+          {awaiting && onRecheck ? (
+            <button type="button" className="btn btn-small btn-ghost" onClick={onRecheck}>
+              Re-check transaction
+            </button>
+          ) : null}
           {receipt.rawError ? (
             <details className="receipt-raw">
               <summary>Raw chain response</summary>
@@ -99,7 +159,15 @@ export function ReceiptCard({
   );
 }
 
-export function ReceiptFeed({ receipts }: { receipts: ActionReceipt[] }) {
+export function ReceiptFeed({
+  receipts,
+  legacyReceipts = [],
+  onRecheck,
+}: {
+  receipts: ActionReceipt[];
+  legacyReceipts?: ActionReceipt[];
+  onRecheck?: (receipt: ActionReceipt) => void;
+}) {
   const network = useNetwork();
   const items = receipts.slice(0, 12);
   return (
@@ -110,15 +178,17 @@ export function ReceiptFeed({ receipts }: { receipts: ActionReceipt[] }) {
           <h2>Action ledger</h2>
         </div>
         <p className="feed-sub">
-          Stored in this browser. Rejections show the chain's own error name;
-          confirmed calls {network.network === "testnet"
-            ? "link to the testnet explorer."
-            : "show the tx hash with a local network label."}
+          Stored in this browser for this {network.label.toLowerCase()}{" "}
+          deployment. Each record keeps its origin network; confirmed calls{" "}
+          {network.network === "testnet"
+            ? "on testnet link to the testnet explorer, and local calls show the tx hash with a local network label."
+            : "on the local network show the tx hash with a local network label; testnet receipts keep their testnet links."}
         </p>
       </div>
       {items.length === 0 ? (
         <p className="feed-empty">
-          No actions yet. Use a role console and the receipt will appear here.
+          No actions yet in this deployment. Use a role console and the receipt
+          will appear here.
         </p>
       ) : (
         <ol className="feed-list">
@@ -137,17 +207,61 @@ export function ReceiptFeed({ receipts }: { receipts: ActionReceipt[] }) {
               </span>
               <span className="feed-meta">
                 {receipt.txHash ? (
-                  <TxLink hash={receipt.txHash} ledger={receipt.ledger} compact />
+                  <TxLink
+                    hash={receipt.txHash}
+                    ledger={receipt.ledger}
+                    network={receipt.network}
+                    compact
+                  />
                 ) : (
-                  <span className="feed-tag">
-                    {receipt.status === "rejected" ? "rejected" : "not sent"}
-                  </span>
+                  <span className="feed-tag">{statusTag(receipt)}</span>
                 )}
+                {onRecheck &&
+                receipt.txHash &&
+                (receipt.status === "pending" || receipt.status === "unknown") ? (
+                  <button
+                    type="button"
+                    className="btn btn-small btn-ghost"
+                    onClick={() => onRecheck(receipt)}
+                  >
+                    Re-check
+                  </button>
+                ) : null}
               </span>
             </li>
           ))}
         </ol>
       )}
+      {legacyReceipts.length > 0 ? (
+        <details className="legacy-receipts">
+          <summary>
+            Earlier receipts without a recorded network ({legacyReceipts.length})
+          </summary>
+          <p className="feed-sub">
+            These were saved before receipts recorded their network or
+            deployment. They are kept separate and shown without explorer links.
+          </p>
+          <ul className="legacy-receipt-list">
+            {legacyReceipts.slice(0, 10).map((receipt) => (
+              <li key={receipt.id} className="feed-item">
+                <span className="feed-time">{clock(receipt.time)}</span>
+                <span className="feed-role">{ROLE_META[receipt.role].label}</span>
+                <span className="feed-body">
+                  <strong>{receipt.action}</strong>
+                  <span>{receipt.summary}</span>
+                </span>
+                <span className="feed-meta">
+                  {receipt.txHash ? (
+                    <TxLink hash={receipt.txHash} network={null} compact />
+                  ) : (
+                    <span className="feed-tag">{statusTag(receipt)}</span>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
     </section>
   );
 }

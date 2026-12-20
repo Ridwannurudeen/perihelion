@@ -192,6 +192,10 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
             {decision.reason}
           </Notice>
         )}
+        <p className="action-copy">
+          Each account creates its own GATED trustline; issuer authorization
+          enables transfers on that existing trustline and never creates one.
+        </p>
       </div>
 
       <div className="action-card">
@@ -440,7 +444,7 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
         <Field
           label="Recipient account"
           htmlFor="mint-target"
-          hint="Authorize the account on GATED first so the trustline exists."
+          hint="The recipient needs a GATED trustline already; issuer authorization does not create trustlines."
           error={
             mintTarget.trim() !== "" && !mintTargetValid
               ? "Enter a valid Stellar account address (G…)."

@@ -12,9 +12,9 @@ import {
   parseUnits,
   shortAddress,
 } from "../../lib/format";
-import { canCancel, canClaim, canOpenLoan } from "../../lib/roles";
+import { canCancel, canClaim, canOpenLoan, DEMO_PRESET } from "../../lib/roles";
 import { buildGateContext, type ConsoleContext } from "../types";
-import { ActionGate, Field, Spinner } from "../ui";
+import { ActionGate, Field, Notice, Spinner } from "../ui";
 import { SettleCard } from "./SettleCard";
 import { SyncOrphansCard } from "./SyncOrphansCard";
 
@@ -36,8 +36,8 @@ export function BuyerPanel({
 
   const borrowerSigner = ctx.wallet.signersByRole.borrower?.address ?? "";
   const [borrowerInput, setBorrowerInput] = useState(borrowerSigner);
-  const [reserveInput, setReserveInput] = useState("1000");
-  const [daysInput, setDaysInput] = useState("30");
+  const [reserveInput, setReserveInput] = useState<string>(DEMO_PRESET.reserve);
+  const [daysInput, setDaysInput] = useState<string>(DEMO_PRESET.termDays);
 
   useEffect(() => {
     setBorrowerInput((current) => current || borrowerSigner);
@@ -51,11 +51,18 @@ export function BuyerPanel({
   const reserve = parseUnits(reserveInput);
   const days = parseInteger(daysInput, { min: 1, max: 3650 });
   const reservePositive = reserve.ok && reserve.value > 0n;
+  const borrowerKeyHeld =
+    borrowerInput.trim() !== "" &&
+    ctx.wallet.resolveSigner(borrowerInput.trim()) !== null;
+  const readiness = ctx.readiness ?? null;
+  const originationBlocked =
+    readiness !== null && !readiness.origination.ready;
   const newLoanKey = "open-loan";
   const newLoanPending = ctx.pendingKey === newLoanKey;
   const newLoanDisabled =
     !openDecision.allowed ||
     !ctx.actionCtx ||
+    originationBlocked ||
     !borrowerValid ||
     sameParty ||
     !reserve.ok ||
@@ -142,8 +149,18 @@ export function BuyerPanel({
         <p className="action-copy">
           The buyer reserves USDC for one loan escrow. The reserve can only be
           drawn by this loan. The cover deploys the escrow and registers it as a
-          NOTE holder; the issuer and borrower still have to act.
+          NOTE holder; the issuer and borrower still have to act. Preset:{" "}
+          {DEMO_PRESET.reserve} USDC reserve for the {DEMO_PRESET.collateral}{" "}
+          GATED / {DEMO_PRESET.borrow} USDC draw.
         </p>
+        {originationBlocked && readiness ? (
+          <Notice tone="warn" title="Origination is not ready yet">
+            {readiness.origination.blockers.join(". ")}. Exit actions on
+            existing loans stay available, but opening a new loan waits until
+            the reserve is applied, the cover and governor are deployed and the
+            cover is authorized on GATED.
+          </Notice>
+        ) : null}
         {snapshot ? (
           <div className="inline-figures">
             <span>
@@ -190,6 +207,13 @@ export function BuyerPanel({
             autoComplete="off"
           />
         </Field>
+        {borrowerValid ? (
+          <p className="field-hint">
+            {borrowerKeyHeld
+              ? "Borrower co-signature: this browser holds the borrower key and signs the open_loan auth entry with you."
+              : "Borrower co-signature: this browser does not hold the borrower key; the borrower must sign the open_loan authorization."}
+          </p>
+        ) : null}
         <div className="form-grid">
           <Field
             label="Reserve (USDC)"
@@ -231,6 +255,19 @@ export function BuyerPanel({
               <span>days</span>
             </div>
           </Field>
+        </div>
+        <div className="button-row">
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => {
+              setReserveInput(DEMO_PRESET.reserve);
+              setDaysInput(DEMO_PRESET.termDays);
+              if (borrowerSigner) setBorrowerInput(borrowerSigner);
+            }}
+          >
+            Use demo preset ({DEMO_PRESET.reserve} USDC, {DEMO_PRESET.termDays} days)
+          </button>
         </div>
         <ActionGate reason={openDecision.reason} />
         <button type="submit" className="btn btn-primary btn-block" disabled={newLoanDisabled}>

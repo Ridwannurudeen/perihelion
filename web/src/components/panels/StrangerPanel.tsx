@@ -11,6 +11,7 @@ import {
   parseUnits,
   shortAddress,
 } from "../../lib/format";
+import { registrationHint } from "../../lib/errors";
 import { useNetwork } from "../../lib/network";
 import { canStrangerAttack } from "../../lib/roles";
 import { buildGateContext, type ConsoleContext } from "../types";
@@ -68,6 +69,8 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
         role,
         action: "Take GATED · register",
         sources: ["cover", "sac"],
+        sourceOverrides: { 6: "sac", 9: "sac", 10: "sac", 11: "sac", 13: "sac" },
+        hint: registrationHint,
         testProof: "unauthorized_outsider_cannot_register_or_withdraw_note",
         successSummary:
           "Accepted: the issuer had authorized this address on GATED, so the cover registered it. That is the intended path for an approved holder, not a bypass.",

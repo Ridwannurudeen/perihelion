@@ -144,6 +144,36 @@ export function confirmedTokenTransfers(
   return transfers;
 }
 
+/**
+ * Decode the confirmed `redeem_completed` payout for `holder` from the cover's
+ * transaction events. Returns null when the event is absent or unreadable.
+ */
+export function confirmedRedeemPayout(
+  response: Pick<Api.GetSuccessfulTransactionResponse, "events" | "resultMetaXdr">,
+  coverId: string,
+  holder: string,
+): bigint | null {
+  for (const event of responseEvents(response)) {
+    const contract = event.contractId();
+    if (!contract || StrKey.encodeContract(contract) !== coverId) continue;
+    if (event.type() !== xdr.ContractEventType.contract()) continue;
+    const body = event.body().v0();
+    const [name, account] = body.topics();
+    if (
+      name?.switch() !== xdr.ScValType.scvSymbol() ||
+      account?.switch() !== xdr.ScValType.scvAddress() ||
+      scValToNative(name) !== "redeem_completed" ||
+      scValToNative(account) !== holder ||
+      body.data().switch() !== xdr.ScValType.scvI128()
+    ) {
+      continue;
+    }
+    const amount: unknown = scValToNative(body.data());
+    if (typeof amount === "bigint") return amount;
+  }
+  return null;
+}
+
 export function confirmedGatedWithdrawal(
   response: Pick<Api.GetSuccessfulTransactionResponse, "events" | "resultMetaXdr">,
   escrow: string,

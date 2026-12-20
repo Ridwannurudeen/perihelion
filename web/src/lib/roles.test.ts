@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEMO_PRESET,
   ROLE_ACTIONS,
   canAuthorizeGated,
   canCancel,
@@ -17,6 +18,7 @@ import {
   canStrangerAttack,
   canWithdrawGated,
   evaluateGates,
+  participantChecklist,
   type GateContext,
   type LoanGateState,
 } from "./roles";
@@ -352,5 +354,83 @@ describe("liquidator and stranger gating", () => {
     expect(gates.settle.allowed).toBe(true);
     expect(gates.fill_auction.allowed).toBe(false);
     expect(gates.claim.allowed).toBe(false);
+  });
+});
+
+describe("guided participant checklist", () => {
+  const input = {
+    role: "borrower" as const,
+    signerAddress: BORROWER,
+    xlmFunded: true,
+    gatedTrustline: true,
+    usdcTrustline: true,
+    gatedAuthorized: true,
+    coverAuthorized: true,
+    borrowerKeyPresent: true,
+    loanStatus: null,
+    escrowAuthorized: null,
+  };
+
+  it("uses the 20 / 20 / 17 demonstration preset", () => {
+    expect(DEMO_PRESET).toMatchObject({
+      reserve: "20",
+      collateral: "20",
+      borrow: "17",
+      fillPercent: "99",
+    });
+  });
+
+  it("walks from funding and trustlines to approvals, draw and exit", () => {
+    const steps = participantChecklist(input);
+    const byId = new Map(steps.map((step) => [step.id, step]));
+    expect(byId.get("fund")?.state).toBe("done");
+    expect(byId.get("trustline")?.state).toBe("done");
+    expect(byId.get("buyer-signature")?.state).toBe("todo");
+    expect(byId.get("escrow-approval")?.state).toBe("todo");
+    expect(byId.get("draw")?.state).toBe("todo");
+
+    const funded = participantChecklist({
+      ...input,
+      loanStatus: "Funded",
+      escrowAuthorized: false,
+    });
+    const fundedById = new Map(funded.map((step) => [step.id, step]));
+    expect(fundedById.get("buyer-signature")?.state).toBe("done");
+    expect(fundedById.get("borrower-signature")?.state).toBe("done");
+    expect(fundedById.get("escrow-approval")?.state).toBe("todo");
+    expect(fundedById.get("draw")?.state).toBe("todo");
+
+    const open = participantChecklist({
+      ...input,
+      loanStatus: "Open",
+      escrowAuthorized: true,
+    });
+    const openById = new Map(open.map((step) => [step.id, step]));
+    expect(openById.get("escrow-approval")?.state).toBe("done");
+    expect(openById.get("draw")?.state).toBe("done");
+    expect(openById.get("exit")?.state).toBe("todo");
+
+    const settled = participantChecklist({
+      ...input,
+      loanStatus: "Settled",
+      escrowAuthorized: true,
+    });
+    expect(settled.find((step) => step.id === "exit")?.state).toBe("done");
+  });
+
+  it("shows missing trustlines and unknown reads honestly", () => {
+    const missing = participantChecklist({
+      ...input,
+      gatedTrustline: false,
+      xlmFunded: null,
+    });
+    const map = new Map(missing.map((step) => [step.id, step]));
+    expect(map.get("fund")?.state).toBe("unknown");
+    expect(map.get("trustline")?.state).toBe("todo");
+    expect(map.get("trustline")?.detail).toContain("issuer authorization does not create them");
+
+    const noSigner = participantChecklist({ ...input, signerAddress: null });
+    expect(noSigner.find((step) => step.id === "fund")?.state).toBe("blocked");
+    expect(noSigner.find((step) => step.id === "account-approval")?.state).toBe("blocked");
   });
 });

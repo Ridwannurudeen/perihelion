@@ -52,6 +52,9 @@ test("1280x720 polish: labels, visible focus and no horizontal overflow across r
     expect(audit.unlabeledInputs).toEqual([]);
   }
 
+  await expect(page.locator(".updated-label")).toContainText(
+    /Ledger [\d,]+ · updated/,
+  );
   await expect(page.locator(".landing-intro")).toContainText(
     "What Perihelion does",
   );
@@ -87,4 +90,56 @@ test("1280x720 polish: labels, visible focus and no horizontal overflow across r
   const titleAudit = await auditLayout(page);
   expect(titleAudit.overflow).toBeLessThanOrEqual(1);
   expect(titleAudit.unlabeledInputs).toEqual([]);
+});
+
+test("375px mobile and keyboard access: jump link, field associations and no overflow", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await openLocalApp(page);
+
+  const jump = page.locator(".console-jump");
+  await expect(jump).toBeVisible();
+  await jump.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#role-console$/);
+  await expect(page.locator("#role-console")).toBeInViewport();
+  await expect(
+    page.locator("#role-console .console-back"),
+  ).toContainText("Back to role switcher");
+
+  for (const role of ["borrower", "buyer", "issuer", "liquidator", "stranger"] as const) {
+    await switchRole(page, role);
+    const audit = await auditLayout(page);
+    expect(audit.overflow, role).toBeLessThanOrEqual(1);
+    expect(audit.unlabeledInputs, role).toEqual([]);
+    const fieldIssues = await page.evaluate(() => {
+      const issues: string[] = [];
+      for (const field of document.querySelectorAll(".field")) {
+        const message = field.querySelector(".field-hint, .field-error");
+        const control = field.querySelector("input, select, textarea");
+        if (!message || !control) continue;
+        const id = message.getAttribute("id");
+        if (!id) {
+          issues.push(`missing message id in ${field.textContent.slice(0, 30)}`);
+          continue;
+        }
+        const describedBy = control.getAttribute("aria-describedby") ?? "";
+        if (!describedBy.split(/\s+/).includes(id)) {
+          issues.push(`unlinked ${id}`);
+        }
+        if (
+          message.classList.contains("field-error") &&
+          control.getAttribute("aria-invalid") !== "true"
+        ) {
+          issues.push(`error not marked invalid ${id}`);
+        }
+      }
+      return issues;
+    });
+    expect(fieldIssues, role).toEqual([]);
+  }
+
+  await expect(page.locator(".landing-intro")).not.toContainText("on the right");
 });

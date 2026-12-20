@@ -13,12 +13,29 @@ const DEPLOYMENT_ROUTES: Record<string, string> = {
   "/deployments/local.json": fileURLToPath(
     new URL("../deployments/local.json", import.meta.url),
   ),
+  "/deployments/evidence.json": fileURLToPath(
+    new URL("../deployments/evidence.json", import.meta.url),
+  ),
 };
 
 function readDeployment(route: string): Buffer | null {
   const file = DEPLOYMENT_ROUTES[route];
   if (!file) return null;
   return existsSync(file) ? readFileSync(file) : null;
+}
+
+/**
+ * Read the generated two-loan evidence file at build time. Missing or
+ * unreadable evidence stays `null`, which renders the honest pending state.
+ */
+function readEvidence(): unknown {
+  const file = DEPLOYMENT_ROUTES["/deployments/evidence.json"];
+  if (!file || !existsSync(file)) return null;
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as unknown;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -87,6 +104,17 @@ function deploymentFilePlugin(): Plugin {
   };
 }
 
+function sourceRepoUrl(): string {
+  const raw = process.env.SITE_REPO_URL?.trim() ?? "";
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" ? parsed.toString().replace(/\/$/, "") : "";
+  } catch {
+    return "";
+  }
+}
+
 // Pre-encode only unsigned getter calls. The browser simulates them against
 // the current ledger without downloading the SDK or a snapshot of prices.
 async function landingReads(): Promise<LandingReads | null> {
@@ -106,21 +134,24 @@ async function landingReads(): Promise<LandingReads | null> {
   const options = { simulate: false, timeoutInSeconds: 0 };
   const price = (id: string) =>
     oracle.lastprice({ asset: { tag: "Stellar", values: [id] } }, options);
-  const calls = await Promise.all([
+  const [list, base, scale, usdc, gated, notePrice] = await Promise.all([
     pool.get_reserve_list(options),
     oracle.base(options),
     oracle.decimals(options),
     price(contracts.usdc),
     price(contracts.gated),
+    price(contracts.note),
   ]);
   return {
     rpcUrl,
     note: contracts.note,
-    queries: calls.map((call) => call.raw!.build().toXDR()),
+    queries: [list, base, scale, usdc, gated, notePrice].map((call) =>
+      call.raw!.build().toXDR(),
+    ),
   };
 }
 
-export default defineConfig(async () => ({
+export default defineConfig(async ({ command }) => ({
   build: {
     rolldownOptions: {
       output: {
@@ -135,6 +166,17 @@ export default defineConfig(async () => ({
       },
     },
   },
-  define: { __TESTNET_READS__: JSON.stringify(await landingReads()) },
-  plugins: [react(), deploymentFilePlugin(), siteMeta()],
+  define: {
+    __TESTNET_READS__: JSON.stringify(await landingReads()),
+    __EVIDENCE__: JSON.stringify(readEvidence()),
+    __SITE_REPO_URL__: JSON.stringify(sourceRepoUrl()),
+  },
+  plugins: [
+    react(),
+    deploymentFilePlugin(),
+    siteMeta({
+      command,
+      release: process.env.RELEASE_BUILD === "1" || process.env.CF_PAGES === "1",
+    }),
+  ],
 }));

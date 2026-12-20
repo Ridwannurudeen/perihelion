@@ -8,6 +8,7 @@ import type { Deployment, LoanRef } from "../lib/deployment";
 import { shortAddress } from "../lib/format";
 import type { PerformAction } from "../lib/perform";
 import type { GateContext, Role } from "../lib/roles";
+import type { MarketReadiness } from "../lib/testnet";
 import type { ActionReceipt } from "../lib/types";
 import type { WalletApi } from "../lib/useWallet";
 
@@ -36,6 +37,8 @@ export interface ConsoleContext {
   pendingKey: string | null;
   ledgerTime: number;
   receipts: ActionReceipt[];
+  /** Reserve, deployment, authorization, origination and demo states. */
+  readiness?: MarketReadiness | null;
 }
 
 export function buildGateContext(
@@ -60,18 +63,5 @@ export function buildGateContext(
           gatedAuthorized: loan.gatedAuthorized,
         }
       : null,
-  };
-}
-
-export function loanTitle(
-  loanRefs: LoanRef[],
-  escrow: string | null,
-): { title: string; label: string | null } {
-  if (!escrow) return { title: "No loan selected", label: null };
-  const index = loanRefs.findIndex((ref) => ref.escrow === escrow);
-  const ref = index >= 0 ? loanRefs[index] : undefined;
-  return {
-    title: index >= 0 ? `Loan ${String(index + 1).padStart(2, "0")}` : "Loan",
-    label: ref?.label ?? null,
   };
 }

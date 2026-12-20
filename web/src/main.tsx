@@ -62,9 +62,16 @@ if (route) {
   meta.name = "description";
   meta.content = description;
   document.head.append(meta);
+  const canonical =
+    document.querySelector<HTMLLinkElement>('link[rel="canonical"]') ??
+    document.createElement("link");
+  canonical.rel = "canonical";
+  canonical.href = new URL(route === "/" ? "/" : route, location.origin).href;
+  document.head.append(canonical);
   for (const [name, value] of Object.entries({
     title,
     description,
+    url: canonical.href,
     image: new URL(image, location.origin).href,
   })) {
     const tag =

@@ -11,13 +11,15 @@ import {
   type MethodOptions,
 } from "@stellar/stellar-sdk/contract";
 import { Server } from "@stellar/stellar-sdk/rpc";
+import { Keypair, xdr } from "@stellar/stellar-sdk";
 import { Client as CoverClient } from "../contracts/cover";
 import { Client as EscrowClient, type Loan } from "../contracts/covered-escrow";
 import { Client as NoteClient } from "../contracts/note";
 import { Client as PoolClient, type Reserve } from "../contracts/pool";
+import { isAbsentAuctionError } from "./auction";
 import type { LoanStatusName } from "./roles";
 import { DEFAULT_RPC_URL, type Deployment } from "./deployment";
-import { extractErrorMessage } from "./errors";
+import { describeError, extractErrorMessage } from "./errors";
 import { mapEntries, mapLookup } from "./maps";
 import {
   measureSecondsPerLedger,
@@ -173,8 +175,13 @@ export interface AssetAmount {
 
 export interface AuctionSnapshot {
   block: number;
+  /** Blend accounting positions: bid is USDC dTokens, lot is NOTE bTokens. */
   bid: AssetAmount[];
   lot: AssetAmount[];
+  /** USDC reserve `data.d_rate` used to show underlying equivalents. */
+  usdcDRate: bigint;
+  /** NOTE reserve `data.b_rate` used to show underlying equivalents. */
+  noteBRate: bigint;
 }
 
 export interface LoanSnapshot {
@@ -197,6 +204,8 @@ export interface LoanSnapshot {
   claimableGated: bigint;
   gatedAuthorized: boolean | null;
   auction: AuctionSnapshot | null;
+  /** Set when the auction read failed for a reason other than "no auction". */
+  auctionError?: string | null;
 }
 
 export interface MarketSnapshot {
@@ -227,6 +236,12 @@ export interface SignerSnapshot {
   noteCollateralRaw: bigint;
   noteCollateral: bigint;
   redeemRequest: RedeemRequestView | null;
+  /** Whether the account exists on chain (funded with XLM), or null unknown. */
+  xlmFunded: boolean | null;
+  /** Trustline presence read from each SAC balance call; null unknown. */
+  gatedTrustline: boolean | null;
+  usdcTrustline: boolean | null;
+  noteTrustline: boolean | null;
 }
 
 export interface LoanEntry {
@@ -250,10 +265,16 @@ export function parseLedgerTime(closeTime: string): number {
   return Math.floor(Date.now() / 1000);
 }
 
+interface AuctionRead {
+  snapshot: AuctionSnapshot | null;
+  error: string | null;
+}
+
 async function loadAuction(
   pool: PoolClient,
   escrow: string,
-): Promise<AuctionSnapshot | null> {
+  market: MarketSnapshot,
+): Promise<AuctionRead> {
   try {
     const auction = await readResult(
       pool.get_auction({
@@ -262,18 +283,24 @@ async function loadAuction(
       }),
     );
     return {
-      block: auction.block,
-      bid: entriesOfMap(auction.bid),
-      lot: entriesOfMap(auction.lot),
+      snapshot: {
+        block: auction.block,
+        bid: entriesOfMap(auction.bid),
+        lot: entriesOfMap(auction.lot),
+        usdcDRate: market.usdcReserve.data.d_rate,
+        noteBRate: market.noteReserve.data.b_rate,
+      },
+      error: null,
     };
   } catch (error) {
-    // Blend panics when no auction exists; any failed simulation of this
-    // read means "no live auction". Network failures still propagate.
     const message = extractErrorMessage(error);
-    if (/simulation failed|HostError|Error\(/i.test(message)) {
-      return null;
+    // Blend panics when no auction exists (WasmVm InvalidAction or
+    // PoolError.InternalError #1). That is a confirmed "no live auction"; any
+    // other failed read stays an explicit unknown state.
+    if (isAbsentAuctionError(message)) {
+      return { snapshot: null, error: null };
     }
-    throw error;
+    return { snapshot: null, error: message || "auction read failed" };
   }
 }
 
@@ -314,7 +341,7 @@ async function loadLoan(
     readResult(clients.usdc.balance({ id: escrowId })),
     readResult(clients.note.balance({ id: escrowId })),
     readOptional(clients.gated.authorized({ id: escrowId })),
-    loadAuction(clients.pool, escrowId),
+    loadAuction(clients.pool, escrowId, market),
     readBorrowerGated(clients.server, escrowId),
   ]);
 
@@ -348,8 +375,46 @@ async function loadLoan(
     outstanding,
     claimableGated: buyerClaimableGated(gatedHeld, outstanding, borrowerGated),
     gatedAuthorized,
-    auction,
+    auction: auction.snapshot,
+    auctionError: auction.error,
   };
+}
+
+interface BalanceRead {
+  balance: bigint | null;
+  trustline: boolean | null;
+}
+
+async function readSacBalanceState(
+  client: SacClient,
+  id: string,
+): Promise<BalanceRead> {
+  try {
+    return { balance: await readResult(client.balance({ id })), trustline: true };
+  } catch (error) {
+    const decoded = describeError(error, { sources: ["sac"] });
+    if (decoded.source === "sac" && decoded.code === 13) {
+      return { balance: null, trustline: false };
+    }
+    if (decoded.source === "sac" && decoded.code === 11) {
+      return { balance: null, trustline: true };
+    }
+    return { balance: null, trustline: null };
+  }
+}
+
+async function readAccountFunded(
+  server: Server,
+  address: string,
+): Promise<boolean | null> {
+  try {
+    const accountId = Keypair.fromPublicKey(address).xdrPublicKey();
+    const key = xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId }));
+    const response = await server.getLedgerEntries(key);
+    return response.entries.length > 0;
+  } catch {
+    return null;
+  }
 }
 
 async function loadSigner(
@@ -357,15 +422,23 @@ async function loadSigner(
   market: MarketSnapshot,
   clients: ReadClients,
 ): Promise<SignerSnapshot> {
-  const [gated, usdc, note, gatedAuthorized, positions, redeemRequest] =
-    await Promise.all([
-      readOptional(clients.gated.balance({ id: address })),
-      readOptional(clients.usdc.balance({ id: address })),
-      readOptional(clients.note.balance({ id: address })),
-      readOptional(clients.gated.authorized({ id: address })),
-      readResult(clients.pool.get_positions({ address })),
-      readRedeemRequest(clients.server, clients.coverId, address),
-    ]);
+  const [
+    gatedState,
+    usdcState,
+    noteBalance,
+    gatedAuthorized,
+    positions,
+    redeemRequest,
+    xlmFunded,
+  ] = await Promise.all([
+    readSacBalanceState(clients.gated, address),
+    readSacBalanceState(clients.usdc, address),
+    readOptional(clients.note.balance({ id: address })),
+    readOptional(clients.gated.authorized({ id: address })),
+    readResult(clients.pool.get_positions({ address })),
+    readRedeemRequest(clients.server, clients.coverId, address),
+    readAccountFunded(clients.server, address),
+  ]);
   const debt = debtFromPosition(
     mapValue(positions.liabilities, market.usdcReserve.config.index),
     market.usdcReserve.data.d_rate,
@@ -376,9 +449,9 @@ async function loadSigner(
   );
   return {
     address,
-    gated,
-    usdc,
-    note,
+    gated: gatedState.balance,
+    usdc: usdcState.balance,
+    note: noteBalance,
     gatedAuthorized,
     blendDebt: debt,
     noteCollateralRaw,
@@ -387,13 +460,24 @@ async function loadSigner(
       market.noteReserve.data.b_rate,
     ),
     redeemRequest,
+    xlmFunded,
+    gatedTrustline: gatedState.trustline,
+    usdcTrustline: usdcState.trustline,
+    noteTrustline: noteBalance !== null ? true : null,
   };
+}
+
+export interface DashboardLoadOptions {
+  /** Load this escrow first and publish the partial dashboard as soon as it is ready. */
+  selectedEscrow?: string | null;
+  onPartial?: (data: DashboardData) => void;
 }
 
 export async function loadDashboard(
   deployment: Deployment,
   escrowIds: string[],
   signerAddress: string | null,
+  loadOptions: DashboardLoadOptions = {},
 ): Promise<DashboardData> {
   const options = (contractId: string) =>
     clientOptions(deployment, contractId);
@@ -455,41 +539,71 @@ export async function loadDashboard(
     usdc,
   };
 
-  const loans = await Promise.all(
-    escrowIds.map(async (escrow): Promise<LoanEntry> => {
-      try {
-        return {
-          escrow,
-          snapshot: await loadLoan(deployment, escrow, market, clients),
-          error: null,
-        };
-      } catch (error) {
-        return {
-          escrow,
-          snapshot: null,
-          error: extractErrorMessage(error),
-        };
-      }
-    }),
-  );
-
-  let signer: SignerSnapshot | null = null;
-  let signerError: string | null = null;
-  if (signerAddress) {
+  const priorityEscrow =
+    loadOptions.selectedEscrow && escrowIds.includes(loadOptions.selectedEscrow)
+      ? loadOptions.selectedEscrow
+      : (escrowIds[0] ?? null);
+  const loadEntry = async (escrow: string): Promise<LoanEntry> => {
     try {
-      signer = await loadSigner(signerAddress, market, clients);
+      return {
+        escrow,
+        snapshot: await loadLoan(deployment, escrow, market, clients),
+        error: null,
+      };
     } catch (error) {
-      signerError = extractErrorMessage(error);
+      return {
+        escrow,
+        snapshot: null,
+        error: extractErrorMessage(error),
+      };
     }
-  }
+  };
 
-  return {
+  // Load the selected loan and the active signer first so the console is
+  // usable even when another tracked loan is slow; the rest follow.
+  const priorityEntry =
+    priorityEscrow !== null ? await loadEntry(priorityEscrow) : null;
+  const signerResult = await (async (): Promise<{
+    signer: SignerSnapshot | null;
+    signerError: string | null;
+  }> => {
+    if (!signerAddress) return { signer: null, signerError: null };
+    try {
+      return {
+        signer: await loadSigner(signerAddress, market, clients),
+        signerError: null,
+      };
+    } catch (error) {
+      return { signer: null, signerError: extractErrorMessage(error) };
+    }
+  })();
+
+  const entries: LoanEntry[] = escrowIds.map((escrow) =>
+    escrow === priorityEscrow && priorityEntry
+      ? priorityEntry
+      : { escrow, snapshot: null, error: null },
+  );
+  const partial: DashboardData = {
     market,
-    loans,
-    signer,
-    signerError,
+    loans: entries,
+    signer: signerResult.signer,
+    signerError: signerResult.signerError,
     fetchedAt: Date.now(),
     rpcUrl: rpcUrlOf(deployment),
+  };
+  loadOptions.onPartial?.(partial);
+  if (escrowIds.length <= (priorityEscrow !== null ? 1 : 0)) return partial;
+
+  const rest = await Promise.all(
+    escrowIds
+      .filter((escrow) => escrow !== priorityEscrow)
+      .map(async (escrow) => ({ escrow, entry: await loadEntry(escrow) })),
+  );
+  const byEscrow = new Map(rest.map((item) => [item.escrow, item.entry]));
+  return {
+    ...partial,
+    loans: entries.map((entry) => byEscrow.get(entry.escrow) ?? entry),
+    fetchedAt: Date.now(),
   };
 }
 

@@ -13,27 +13,70 @@ function shareCard(label: string) {
  <g font-family="sans-serif" fill="#201e1b"><text x="64" y="302" font-size="90" font-weight="bold">Perihelion</text><text x="70" y="378" font-size="46">${label}</text></g></svg>`;
 }
 
-export function siteMeta(): Plugin {
-  const origin = new URL(
-    process.env.SITE_URL || process.env.CF_PAGES_URL || "http://127.0.0.1:4173",
-  ).origin;
+export interface SiteMetaOptions {
+  /** True for a release build: a public SITE_URL/CF_PAGES_URL is required. */
+  release?: boolean;
+  command?: "serve" | "build";
+}
+
+function isLoopback(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
+}
+
+/**
+ * Resolve the canonical public origin. Release builds refuse to guess or to
+ * use a loopback origin; ordinary local builds without SITE_URL emit relative
+ * metadata only (never loopback URLs).
+ */
+function resolveOrigin(release: boolean): string | null {
+  const configured = process.env.SITE_URL || process.env.CF_PAGES_URL;
+  if (!configured) {
+    if (release) {
+      throw new Error(
+        "Release builds require SITE_URL or CF_PAGES_URL set to the approved public origin (for example RELEASE_BUILD=1 SITE_URL=https://example.org npm run build).",
+      );
+    }
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(configured);
+  } catch {
+    throw new Error(`SITE_URL/CF_PAGES_URL is not a valid URL: ${configured}`);
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error("SITE_URL/CF_PAGES_URL must be an http(s) URL.");
+  }
+  if (release && (isLoopback(parsed.hostname) || parsed.protocol !== "https:")) {
+    throw new Error(
+      `Release builds require a public https origin; got ${parsed.origin}`,
+    );
+  }
+  return parsed.origin;
+}
+
+export function siteMeta(options: SiteMetaOptions = {}): Plugin {
+  const release = options.release === true;
+  const origin = resolveOrigin(release);
   const paths = Object.keys(routes) as Route[];
   const assets = new Map<string, [string, string]>();
   for (const path of paths) {
     const label = path === "/" ? "Covered loans on Stellar" : routes[path][0];
     assets.set(metadata(path).image, ["image/svg+xml", shareCard(label)]);
   }
-  assets.set("/robots.txt", [
-    "text/plain",
-    `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`,
-  ]);
-  assets.set("/sitemap.xml", [
-    "application/xml",
-    `<?xml version="1.0" encoding="UTF-8"?>
+  if (origin) {
+    assets.set("/robots.txt", [
+      "text/plain",
+      `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`,
+    ]);
+    assets.set("/sitemap.xml", [
+      "application/xml",
+      `<?xml version="1.0" encoding="UTF-8"?>
  <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
  ${paths.map((path) => `<url><loc>${origin}${path}</loc></url>`).join("\n")}
  </urlset>`,
-  ]);
+    ]);
+  }
   return {
     name: "perihelion-pages",
     configureServer(server) {
@@ -53,14 +96,22 @@ export function siteMeta(): Plugin {
         const template = String(index.source);
         const emit = (fileName: string, source: string) =>
           this.emitFile({ type: "asset", fileName, source });
-
+        if (!origin) {
+          this.warn(
+            "SITE_URL/CF_PAGES_URL is not set: built pages omit absolute canonical URLs, share images and sitemap. Set it (and RELEASE_BUILD=1 for releases) before deploying.",
+          );
+        }
         for (const path of paths) {
           const { title, description, image } = metadata(path);
+          const canonical =
+            path === "/" ? `${origin ?? ""}/` : `${origin ?? ""}${path}`;
           const head = `<title>${title}</title>
  <meta name="description" content="${description}" />
+ ${origin ? `<link rel="canonical" href="${canonical}" />` : ""}
  <meta property="og:title" content="${title}" />
  <meta property="og:description" content="${description}" />
- <meta property="og:image" content="${origin}${image}" />`;
+ ${origin ? `<meta property="og:url" content="${canonical}" />` : ""}
+ <meta property="og:image" content="${origin ? `${origin}${image}` : image}" />`;
           const html = template.replace(/<title>.*?<\/title>/, head);
           if (path === "/") index.source = html;
           else emit(path.slice(1) + "/index.html", html);

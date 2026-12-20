@@ -1,6 +1,10 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { formatOraclePrice } from "./format";
 import type { Deployment } from "./deployment";
+import { NetworkProvider } from "./network";
+import { TestnetPreview } from "../components/TestnetPreview";
 import {
   deriveMarketReadiness,
   formatShortDate,
@@ -133,7 +137,7 @@ function overview(overrides: Partial<TestnetOverview> = {}): TestnetOverview {
       config: {
         bstop_rate: 2_000_000,
         max_positions: 4,
-        min_collateral: 5_000_000,
+        min_collateral: 5_000_000n,
         oracle: DEPLOYMENT.contracts.oracle ?? "",
         status: 0,
       },
@@ -273,5 +277,93 @@ describe("market readiness states", () => {
     expect(unavailable.authorization).toBe("unknown");
     expect(unavailable.origination.ready).toBe(false);
     expect(unavailable.demo.status).toBe("pending");
+  });
+});
+
+function renderPreview(overview: TestnetOverview): string {
+  const scene = createElement(TestnetPreview, {
+    overview,
+    deployment: DEPLOYMENT,
+  });
+  return renderToStaticMarkup(
+    createElement(NetworkProvider, { deployment: DEPLOYMENT, children: scene }),
+  );
+}
+
+describe("deterministic preview fixtures", () => {
+  const applied = appliedReserve();
+
+  it("renders queued, unlocked, applied and partially deployed fixtures distinctly", () => {
+    const queued = renderPreview(overview());
+    expect(queued).toContain("Market opens after the 26 Dec reserve unlock");
+    expect(queued).toContain("queued");
+    expect(queued).toContain("This preview is read only");
+    expect(queued).toContain("Cover authorization");
+    expect(queued).toContain("unknown");
+
+    const unlocked = renderPreview(overview({ ledgerTime: 1_798_300_000 }));
+    expect(unlocked).toContain("NOTE reserve unlocked and ready to apply");
+    expect(unlocked).toContain("still needs to be applied");
+
+    const appliedOnly = renderPreview(
+      overview({
+        ledgerTime: 1_798_300_000,
+        noteReserve: { applied, queued: null },
+      }),
+    );
+    expect(appliedOnly).toContain("NOTE reserve applied; cover and governor pending");
+
+    const partial = renderPreview(
+      overview({
+        deployed: {
+          pool: true,
+          note: true,
+          cover: true,
+          governor: false,
+          oracle: true,
+          titleDesk: true,
+        },
+        noteReserve: { applied, queued: null },
+        coverAuthorized: false,
+      }),
+    );
+    expect(partial).toContain("Pool governor is not deployed");
+    expect(partial).toContain("not authorized");
+  });
+
+  it("renders the operational fixture with origination ready and NOTE price guidance", () => {
+    const operational = renderPreview(
+      overview({
+        deployed: {
+          pool: true,
+          note: true,
+          cover: true,
+          governor: true,
+          oracle: true,
+          titleDesk: true,
+        },
+        noteReserve: { applied, queued: null },
+        coverAuthorized: true,
+        oracle: {
+          base: { tag: "Other", values: ["USD"] },
+          decimals: 7,
+          resolution: 300,
+          prices: [
+            {
+              asset: { tag: "Stellar", values: [DEPLOYMENT.contracts.note] },
+              price: {
+                price: 9_000_000n,
+                timestamp: 1_798_000_000n,
+              },
+            },
+          ],
+        },
+      }),
+    );
+    expect(operational).toContain("Market contracts are deployed");
+    expect(operational).toContain("NOTE");
+    expect(operational).toContain(">0.90</strong> USD");
+    expect(operational).toContain("observed 23 Dec 2026");
+    expect(operational).toContain("ready");
   });
 });

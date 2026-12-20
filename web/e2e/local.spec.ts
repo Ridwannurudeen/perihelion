@@ -70,8 +70,12 @@ test("local reads, covered-loan happy path, cancel and GATED mint", async ({
       formatUnitsLikeApp(pooledGated),
     );
     if (pooledNotes === 0n) {
-      await expect(page.locator(".market-metric").nth(2)).toContainText(
+      await expect(page.locator(".market-metric").nth(3)).toContainText(
         "No pool yet",
+      );
+    } else {
+      await expect(page.locator(".market-metric").nth(3)).toContainText(
+        formatUnitsLikeApp(pooledGated),
       );
     }
     await expect(page.locator(".signer-balances")).toContainText(
@@ -456,7 +460,7 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
     await assertConfirmedLocalTx(settleReceipt);
     await expect(page.locator(".loan-detail-stamps")).toContainText("Settled");
     // Nothing was paid: the reserve stays whole for the buyer's claim.
-    expect(settleReceipt.summary).toContain("Settled with no Blend debt left");
+    expect(settleReceipt.summary).toContain("Settled with no USDC transfer");
     expect(await sacBalance(dep.contracts.usdc, loanA)).toBe(escrowCashBefore);
     expect(await sacBalance(dep.contracts.usdc, borrower)).toBe(
       borrowerCashBefore,
@@ -470,7 +474,7 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
         timeout: 30_000,
       })
       .toContain(formatUnitsLikeApp(pooledNotes));
-    await expect(page.locator(".market-metric").nth(1)).toContainText(
+    await expect(page.locator(".market-metric").nth(3)).toContainText(
       formatUnitsLikeApp(pooledGated),
     );
 
@@ -515,7 +519,7 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
       formatUnitsLikeApp(requested),
     );
     await expect(pending.locator(".redeem-countdown")).toContainText(
-      /ledgers left \(now ledger [\d,]+\), about \d+ h( \d+ min)? at [\d.]+ s per ledger/,
+      /ledgers left \(now ledger [\d,]+; [\d,]+ ledgers elapsed since the request\), about \d+ h( \d+ min)? at [\d.]+ s per ledger/,
     );
     await expect(page.locator(".market-metric").nth(0)).toContainText(
       formatUnitsLikeApp(pooledNotes),
@@ -690,6 +694,17 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
       "the cover fills the decayed auction and the backstop absorbs the residual debt",
       { timeout: 30_000 },
     );
+    // An explicit max top-up survives a refresh; the estimate stays separate
+    // and can be accepted deliberately.
+    const topupField = settleCard.locator('input[id^="settle-topup-"]');
+    await topupField.fill("5");
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(topupField).toHaveValue("5");
+    await expect(settleCard.locator(".estimate-update")).toBeVisible();
+    await settleCard
+      .getByRole("button", { name: /Use updated estimate/ })
+      .click();
+    await expect(topupField).not.toHaveValue("5");
     const receipt = await clickAndWaitReceipt(
       page,
       () =>
@@ -700,7 +715,8 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
     );
     await assertConfirmedLocalTx(receipt);
     await expect(page.locator(".loan-detail-stamps")).toContainText("Settled");
-    expect(receipt.summary).toContain("Settled through the cover");
+    expect(receipt.summary).toContain("Settled through the cover fill");
+    expect(receipt.summary).toContain("confirmed USDC transfer");
     // Blend's debt is gone although the escrow and the caller together paid
     // less than its dTokens (debt >= dTokens): only the cover's decayed bid
     // was paid, and the rest of the debt went to the backstop.
@@ -751,4 +767,81 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
   });
 
   await setOraclePrice(ONE);
+});
+
+test("guided 20/20/17 preset rehearsal: comma guard, checklist, draw preview and repay", async ({
+  page,
+}) => {
+  test.setTimeout(420_000);
+  await seedLocalSigners(page);
+  await setOraclePrice(ONE);
+  await openLocalApp(page);
+
+  await expect(page.locator(".readiness-strip")).toContainText("Origination");
+  await expect(page.locator(".readiness-strip")).toContainText("ready");
+  await expect(page.locator(".participant-guide")).toContainText(
+    "Guided participant checklist",
+  );
+  await expect(
+    page.locator('.participant-step[data-step="trustline"]'),
+  ).toHaveAttribute("data-state", "done");
+
+  await switchRole(page, "buyer");
+  await expect(page.locator("#loan-reserve")).toHaveValue("20");
+  await expect(page.locator("#loan-term")).toHaveValue("30");
+  await page.locator("#loan-reserve").fill("1,50");
+  await expect(page.locator("#loan-reserve")).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
+  await expect(page.locator("#loan-reserve")).toHaveAttribute(
+    "aria-describedby",
+    /loan-reserve-error/,
+  );
+  await expect(
+    page.locator("#loan-reserve-error"),
+  ).toContainText("commas");
+  await expect(
+    page.getByRole("button", { name: "Open loan (reserve USDC)" }),
+  ).toBeDisabled();
+  await page.locator("#loan-reserve").fill("20");
+
+  const escrow = await openLoanViaUi(page, "20");
+  await expect(
+    page.locator('.participant-step[data-step="buyer-signature"]'),
+  ).toHaveAttribute("data-state", "done");
+  await authorizeEscrowViaUi(page, escrow);
+  await expect(
+    page.locator('.participant-step[data-step="escrow-approval"]'),
+  ).toHaveAttribute("data-state", "done");
+
+  await switchRole(page, "borrower");
+  await selectLoan(page, escrow);
+  await expect(page.locator("#open-collateral")).toHaveValue("20");
+  await expect(page.locator("#open-borrow")).toHaveValue("17");
+  await expect(page.locator(".role-console")).toContainText("Reserve cap");
+  await expect(page.locator(".draw-preview")).toContainText(
+    "Simulated draw: accepted",
+    { timeout: 20_000 },
+  );
+  const openReceipt = await clickAndWaitReceipt(
+    page,
+    () => page.getByRole("button", { name: "Open loan", exact: true }).click(),
+    (action) => action === "Open loan",
+  );
+  await assertConfirmedLocalTx(openReceipt);
+  await expect(
+    page.locator('.participant-step[data-step="draw"]'),
+  ).toHaveAttribute("data-state", "done");
+  await page.getByRole("button", { name: /Use debt \+ 0\.1%/ }).click();
+  const repayReceipt = await clickAndWaitReceipt(
+    page,
+    () => page.getByRole("button", { name: "Repay loan", exact: true }).click(),
+    (action) => action === "Repay loan",
+  );
+  await assertConfirmedLocalTx(repayReceipt);
+  await expect(page.locator(".loan-detail-stamps")).toContainText("Settled");
+  await expect(
+    page.locator('.participant-step[data-step="exit"]'),
+  ).toHaveAttribute("data-state", "done");
 });

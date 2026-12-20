@@ -5,6 +5,7 @@ import {
   DeploymentInvalid,
   DeploymentLoading,
   NotDeployed,
+  ReadinessStrip,
 } from "./components/DeploymentStates";
 import { Header, type AppTab } from "./components/Header";
 import { LandingIntro } from "./components/LandingIntro";
@@ -21,23 +22,36 @@ import { Notice, Spinner } from "./components/ui";
 import { useDeployment } from "./hooks/useDeployment";
 import {
   OnChainActionError,
+  checkTransactionStatus,
   type ActionContext,
   type TxOutcome,
 } from "./lib/actions";
 import { loadDashboard, type DashboardData } from "./lib/chain";
 import {
+  NETWORK_LABEL,
   marketKey,
+  signerScope,
+  titleScope,
   type Deployment,
   type LoanRef,
   type NetworkName,
 } from "./lib/deployment";
 import { describeError } from "./lib/errors";
-import { formatInteger } from "./lib/format";
+import { formatAge, formatInteger } from "./lib/format";
 import { NetworkProvider, useNetwork } from "./lib/network";
-import { loadTestnetOverview, type TestnetOverview } from "./lib/testnet";
+import {
+  deriveMarketReadiness,
+  loadTestnetOverview,
+  type MarketReadiness,
+  type TestnetOverview,
+} from "./lib/testnet";
 import type { ActionSpec, PerformAction } from "./lib/perform";
+import { classifyActionFailure } from "./lib/perform";
+import { RefreshCoordinator } from "./lib/refresh";
 import {
   STORAGE_KEYS,
+  loadLegacyReceipts,
+  loadLegacyTitleDeliveries,
   loadReceipts,
   loadStringList,
   loadTitleDeliveries,
@@ -47,7 +61,6 @@ import {
 } from "./lib/storage";
 import type {
   ActionReceipt,
-  ReceiptStatus,
   StoredTitleDelivery,
 } from "./lib/types";
 import { useWallet } from "./lib/useWallet";
@@ -111,8 +124,12 @@ function PerihelionApp({
   onNetworkChange: (network: NetworkName) => void;
 }) {
   const activeNetwork = useNetwork();
-  const wallet = useWallet(deployment.networkPassphrase);
   const storageKey = marketKey(deployment);
+  const wallet = useWallet(
+    deployment.networkPassphrase,
+    signerScope(deployment),
+  );
+  const titleStorageScope = titleScope(deployment);
 
   const [tab, setTabState] = useState<AppTab>(() =>
     typeof window !== "undefined" && window.location.hash === "#title"
@@ -199,6 +216,8 @@ function PerihelionApp({
     selectedEscrow && loanRefs.some((ref) => ref.escrow === selectedEscrow)
       ? selectedEscrow
       : (loanRefs[0]?.escrow ?? null);
+  const selectedEscrowRef = useRef(effectiveSelected);
+  selectedEscrowRef.current = effectiveSelected;
 
   const activeSigner = wallet.activeSigner;
   const activeSignerAddress = activeSigner?.address ?? null;
@@ -208,38 +227,52 @@ function PerihelionApp({
     data: null,
     error: null,
   });
-  const [prelaunch, setPrelaunch] = useState<TestnetOverview | null>(null);
-  const refreshSeq = useRef(0);
+  const [overview, setOverview] = useState<TestnetOverview | null>(null);
+  const coordinatorRef = useRef(new RefreshCoordinator());
+  const deployedKnownRef = useRef(false);
+  const refreshRef = useRef<() => Promise<void>>(async () => {});
   const pendingRef = useRef<string | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    const seq = ++refreshSeq.current;
+    const ticket = coordinatorRef.current.begin();
+    if (!ticket.run) return;
+    const gen = ticket.generation;
     setDashboard((previous) => ({
       ...previous,
       loading: true,
-      error: null,
     }));
     try {
-      if (deployment.network === "testnet") {
-        const overview = await loadTestnetOverview(deployment);
-        if (seq !== refreshSeq.current) return;
-        if (!overview.deployed.cover || !overview.deployed.governor) {
-          setPrelaunch(overview);
+      if (deployment.network === "testnet" && !deployedKnownRef.current) {
+        const nextOverview = await loadTestnetOverview(deployment);
+        if (!coordinatorRef.current.isCurrent(gen)) return;
+        setOverview(nextOverview);
+        if (!nextOverview.deployed.cover || !nextOverview.deployed.governor) {
           setDashboard({ loading: false, data: null, error: null });
           return;
         }
+        deployedKnownRef.current = true;
       }
       const data = await loadDashboard(
         deployment,
         loanIds,
         activeSignerAddress,
+        {
+          selectedEscrow: selectedEscrowRef.current,
+          onPartial: (partial) => {
+            if (!coordinatorRef.current.isCurrent(gen)) return;
+            setDashboard((previous) => ({
+              ...previous,
+              loading: true,
+              data: partial,
+            }));
+          },
+        },
       );
-      if (seq !== refreshSeq.current) return;
-      setPrelaunch(null);
+      if (!coordinatorRef.current.isCurrent(gen)) return;
       setDashboard({ loading: false, data, error: null });
     } catch (error) {
-      if (seq !== refreshSeq.current) return;
+      if (!coordinatorRef.current.isCurrent(gen)) return;
       const decoded = describeError(error, {
         sources: ["pool", "cover", "escrow", "sac"],
       });
@@ -248,10 +281,12 @@ function PerihelionApp({
         loading: false,
         error: `${decoded.short}: ${decoded.explanation}`,
       }));
+    } finally {
+      if (coordinatorRef.current.finish(gen)) {
+        void refreshRef.current();
+      }
     }
   }, [deployment, loanIds, activeSignerAddress]);
-
-  const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
 
   useEffect(() => {
@@ -259,114 +294,269 @@ function PerihelionApp({
   }, [refresh]);
 
   useEffect(() => {
-    const handle = window.setInterval(() => {
-      if (document.visibilityState === "visible" && pendingRef.current === null) {
-        void refreshRef.current();
-      }
-    }, 15_000);
-    return () => window.clearInterval(handle);
+    let timer = 0;
+    const schedule = () => {
+      timer = window.setTimeout(() => {
+        if (
+          document.visibilityState === "visible" &&
+          pendingRef.current === null &&
+          !coordinatorRef.current.running
+        ) {
+          void refreshRef.current();
+        }
+        schedule();
+      }, 15_000);
+    };
+    schedule();
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 5_000);
+    return () => window.clearInterval(timer);
   }, []);
 
   const [receipts, setReceipts] = useState<ActionReceipt[]>(() =>
-    loadReceipts(),
+    loadReceipts(storageKey),
+  );
+  const [legacyReceipts] = useState<ActionReceipt[]>(() =>
+    loadLegacyReceipts(),
   );
   useEffect(() => {
-    saveReceipts(receipts);
-  }, [receipts]);
+    saveReceipts(storageKey, receipts);
+  }, [storageKey, receipts]);
 
   const [titleDeliveries, setTitleDeliveries] = useState<
     Record<string, StoredTitleDelivery>
-  >(() => loadTitleDeliveries());
+  >(() => loadTitleDeliveries(titleStorageScope));
+  const [legacyTitleDeliveries] = useState<
+    Record<string, StoredTitleDelivery>
+  >(() => loadLegacyTitleDeliveries());
   useEffect(() => {
-    saveTitleDeliveries(titleDeliveries);
-  }, [titleDeliveries]);
+    saveTitleDeliveries(titleStorageScope, titleDeliveries);
+  }, [titleStorageScope, titleDeliveries]);
 
-  const performAction = useCallback<PerformAction>(async <T,>(
-    spec: ActionSpec<T>,
-    run: () => Promise<TxOutcome<T>>,
-  ): Promise<TxOutcome<T> | null> => {
-    if (pendingRef.current !== null) return null;
-    pendingRef.current = spec.key;
-    setPendingKey(spec.key);
-    let succeeded = false;
-    try {
-      const out = await run();
-      const summary =
-        typeof spec.successSummary === "function"
-          ? spec.successSummary(out.result, out)
-          : spec.successSummary;
-      const detail = spec.successDetail?.(out.result);
-      const receipt: ActionReceipt = {
-        id: newReceiptId(),
-        time: Date.now(),
-        role: spec.role,
-        action: spec.action,
-        status: "confirmed",
-        ok: true,
-        summary,
-        txHash: out.hash,
-        ledger: out.ledger,
-        ...(detail ? { detail } : {}),
-        ...(spec.testProof ? { testProof: spec.testProof } : {}),
-      };
-      setReceipts((previous) => [receipt, ...previous].slice(0, 20));
-      spec.onSuccess?.(out);
-      succeeded = true;
-      return out;
-    } catch (error) {
-      const base = describeError(error, {
-        sources: spec.sources,
-        sourceOverrides: spec.sourceOverrides,
+  const updateReceiptById = useCallback(
+    (
+      id: string,
+      update: (receipt: ActionReceipt) => ActionReceipt,
+    ): void => {
+      setReceipts((previous) => {
+        let changed = false;
+        const next = previous.map((receipt) => {
+          if (receipt.id !== id) return receipt;
+          const updated = update(receipt);
+          if (updated !== receipt) changed = true;
+          return updated;
+        });
+        if (changed) saveReceipts(storageKey, next);
+        return changed ? next : previous;
       });
-      const hint =
-        typeof spec.hint === "function" ? spec.hint(base) : spec.hint;
-      const decoded = hint
-        ? describeError(error, {
-            sources: spec.sources,
-            sourceOverrides: spec.sourceOverrides,
-            hint,
-          })
-        : base;
-      const onChain = error instanceof OnChainActionError ? error : null;
-      const status: ReceiptStatus = onChain
-        ? "failed"
-        : decoded.kind === "contract" || decoded.kind === "host"
-          ? "rejected"
-          : "failed";
-      const receipt: ActionReceipt = {
-        id: newReceiptId(),
-        time: Date.now(),
-        role: spec.role,
-        action: spec.action,
-        status,
-        ok: false,
-        summary: onChain
-          ? `The transaction reached ${activeNetwork.label.toLowerCase()} but failed on chain: ${onChain.message}`
-          : decoded.explanation,
-        errorLabel: onChain ? "Transaction failed on chain" : decoded.short,
-        rawError: onChain ? onChain.message : decoded.raw,
-        ...(spec.testProof ? { testProof: spec.testProof } : {}),
-        ...(onChain?.hash ? { txHash: onChain.hash } : {}),
-        ...(onChain && onChain.ledger !== null
-          ? { ledger: onChain.ledger }
-          : {}),
-      };
-      setReceipts((previous) => [receipt, ...previous].slice(0, 20));
-      return null;
-    } finally {
-      pendingRef.current = null;
-      setPendingKey(null);
-      if (succeeded && spec.refreshAfter !== false) {
-        void refreshRef.current();
-      }
+    },
+    [storageKey],
+  );
+
+  const reconciledRef = useRef(new Set<string>());
+  const reconcile = useCallback(
+    async (receipt: ActionReceipt): Promise<void> => {
+      if (!receipt.txHash) return;
+      const check = await checkTransactionStatus(deployment, receipt.txHash);
+      if (check.status === "unknown") return;
+      updateReceiptById(receipt.id, (current) => {
+        if (current.status !== "pending" && current.status !== "unknown") {
+          return current;
+        }
+        if (check.status === "confirmed") {
+          return {
+            ...current,
+            status: "confirmed",
+            ok: true,
+            ledger: check.ledger ?? current.ledger,
+            summary: `Re-checked on chain: ${current.action} confirmed. ${current.summary}`,
+          };
+        }
+        return {
+          ...current,
+          status: "failed",
+          ok: false,
+          ledger: check.ledger ?? current.ledger,
+          errorLabel: "Transaction failed on chain",
+          summary: `Re-checked on chain: ${current.action} failed.`,
+        };
+      });
+    },
+    [deployment, updateReceiptById],
+  );
+
+  useEffect(() => {
+    const unresolved = loadReceipts(storageKey).filter(
+      (receipt) =>
+        (receipt.status === "pending" || receipt.status === "unknown") &&
+        receipt.txHash &&
+        receipt.network === deployment.network &&
+        !reconciledRef.current.has(receipt.id),
+    );
+    for (const receipt of unresolved) {
+      reconciledRef.current.add(receipt.id);
+      void reconcile(receipt);
     }
-  }, []);
+    // Run once per deployment scope; manual rechecks use recheckReceipt.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storageKey, deployment.network]);
+
+  const submissionRef = useRef<((hash: string) => void) | null>(null);
+
+  const performAction = useCallback<PerformAction>(
+    async <T,>(
+      spec: ActionSpec<T>,
+      run: () => Promise<TxOutcome<T>>,
+    ): Promise<TxOutcome<T> | null> => {
+      if (pendingRef.current !== null) return null;
+      pendingRef.current = spec.key;
+      setPendingKey(spec.key);
+      const receiptId = newReceiptId();
+      let submittedHash: string | null = null;
+      const reportSubmitted = (hash: string) => {
+        if (!hash || submittedHash === hash) return;
+        submittedHash = hash;
+        const pendingReceipt: ActionReceipt = {
+          id: receiptId,
+          time: Date.now(),
+          role: spec.role,
+          action: spec.action,
+          status: "pending",
+          ok: false,
+          summary: `Submitted to ${NETWORK_LABEL[deployment.network].toLowerCase()}; waiting for confirmation.`,
+          txHash: hash,
+          network: deployment.network,
+          scope: storageKey,
+          ...(spec.testProof ? { testProof: spec.testProof } : {}),
+        };
+        setReceipts((previous) => {
+          const next = [
+            pendingReceipt,
+            ...previous.filter((receipt) => receipt.id !== receiptId),
+          ].slice(0, 20);
+          saveReceipts(storageKey, next);
+          return next;
+        });
+      };
+      submissionRef.current = reportSubmitted;
+      let succeeded = false;
+      try {
+        const out = await run();
+        const summary =
+          typeof spec.successSummary === "function"
+            ? spec.successSummary(out.result, out)
+            : spec.successSummary;
+        const detail = spec.successDetail?.(out.result);
+        const receipt: ActionReceipt = {
+          id: receiptId,
+          time: Date.now(),
+          role: spec.role,
+          action: spec.action,
+          status: "confirmed",
+          ok: true,
+          summary,
+          txHash: out.hash,
+          ledger: out.ledger,
+          network: deployment.network,
+          scope: storageKey,
+          ...(detail ? { detail } : {}),
+          ...(spec.testProof ? { testProof: spec.testProof } : {}),
+        };
+        setReceipts((previous) => {
+          const next = [
+            receipt,
+            ...previous.filter((item) => item.id !== receiptId),
+          ].slice(0, 20);
+          saveReceipts(storageKey, next);
+          return next;
+        });
+        spec.onSuccess?.(out);
+        succeeded = true;
+        return out;
+      } catch (error) {
+        const base = describeError(error, {
+          sources: spec.sources,
+          sourceOverrides: spec.sourceOverrides,
+        });
+        const hint =
+          typeof spec.hint === "function" ? spec.hint(base) : spec.hint;
+        const decoded = hint
+          ? describeError(error, {
+              sources: spec.sources,
+              sourceOverrides: spec.sourceOverrides,
+              hint,
+            })
+          : base;
+        const onChain = error instanceof OnChainActionError ? error : null;
+        const classification = classifyActionFailure(
+          decoded,
+          onChain
+            ? {
+                hash: onChain.hash,
+                ledger: onChain.ledger,
+                confirmed: onChain.confirmed,
+              }
+            : null,
+          submittedHash !== null,
+        );
+        const summary = onChain?.confirmed
+          ? `The transaction reached ${NETWORK_LABEL[deployment.network].toLowerCase()} but failed on chain: ${onChain.message}`
+          : classification.summary;
+        const receipt: ActionReceipt = {
+          id: receiptId,
+          time: Date.now(),
+          role: spec.role,
+          action: spec.action,
+          status: classification.status,
+          ok: false,
+          summary,
+          errorLabel: onChain
+            ? classification.errorLabel
+            : decoded.short,
+          rawError: onChain ? onChain.message : decoded.raw,
+          network: deployment.network,
+          scope: storageKey,
+          ...(spec.testProof ? { testProof: spec.testProof } : {}),
+          ...(onChain?.hash
+            ? { txHash: onChain.hash }
+            : submittedHash
+              ? { txHash: submittedHash }
+              : {}),
+          ...(onChain && onChain.ledger !== null
+            ? { ledger: onChain.ledger }
+            : {}),
+        };
+        setReceipts((previous) => {
+          const next = [
+            receipt,
+            ...previous.filter((item) => item.id !== receiptId),
+          ].slice(0, 20);
+          saveReceipts(storageKey, next);
+          return next;
+        });
+        return null;
+      } finally {
+        submissionRef.current = null;
+        pendingRef.current = null;
+        setPendingKey(null);
+        if (succeeded && spec.refreshAfter !== false) {
+          void refreshRef.current();
+        }
+      }
+    },
+    [deployment, storageKey],
+  );
 
   const actionCtx: ActionContext | null = activeSigner
     ? {
         deployment,
         signer: activeSigner,
         resolveSigner: wallet.resolveSigner,
+        reportSubmitted: (hash) => submissionRef.current?.(hash),
       }
     : null;
 
@@ -382,6 +572,16 @@ function PerihelionApp({
     data?.signer && data.signer.address === activeSignerAddress
       ? data.signer
       : null;
+
+  const readiness = useMemo<MarketReadiness>(
+    () =>
+      deriveMarketReadiness({
+        deployment,
+        overview,
+        market,
+      }),
+    [deployment, overview, market],
+  );
 
   const handleLoanOpened = (escrow: string) => {
     setTrackedLoans((previous) =>
@@ -420,7 +620,10 @@ function PerihelionApp({
   const recordTitleDelivery = (delivery: StoredTitleDelivery) => {
     setTitleDeliveries((previous) => ({
       ...previous,
-      [delivery.escrow]: delivery,
+      [delivery.escrow]: {
+        ...delivery,
+        network: deployment.network,
+      },
     }));
   };
 
@@ -440,15 +643,21 @@ function PerihelionApp({
           pendingKey,
           ledgerTime,
           receipts,
+          readiness,
         }
       : null;
 
+  const showPrelaunch =
+    tab === "loans" &&
+    overview !== null &&
+    (!overview.deployed.cover || !overview.deployed.governor) &&
+    data === null;
   const updatedLabel = data
-    ? `Ledger ${formatInteger(data.market.ledger)}`
-    : prelaunch
-      ? `Ledger ${formatInteger(prelaunch.ledger)}`
+    ? `Ledger ${formatInteger(data.market.ledger)} · updated ${formatAge(nowMs - data.fetchedAt)}`
+    : overview
+      ? `Ledger ${formatInteger(overview.ledger)}`
       : null;
-  const showPrelaunch = tab === "loans" && prelaunch !== null;
+  const networkLabel = activeNetwork.label.toLowerCase();
 
   return (
     <div className="app-shell">
@@ -464,13 +673,14 @@ function PerihelionApp({
         network={deployment.network}
         onNetworkChange={onNetworkChange}
       />
-      {showPrelaunch ? null : (
+      {showPrelaunch || (data === null && overview !== null) ? null : data !==
+        null ? (
         <RoleStrip activeRole={wallet.activeRole} onChange={wallet.setActiveRole} />
-      )}
+      ) : null}
 
       <main className="workspace" id="main-workspace" tabIndex={-1}>
         {tab === "loans" ? (
-          prelaunch ? (
+          showPrelaunch && overview ? (
             <>
               {dashboard.error ? (
                 <Notice tone="warn" title="Refresh failed" className="refresh-warning">
@@ -478,16 +688,19 @@ function PerihelionApp({
                   {dashboard.error}
                 </Notice>
               ) : null}
-              <TestnetPreview overview={prelaunch} deployment={deployment} />
+              <TestnetPreview overview={overview} deployment={deployment} />
             </>
           ) : data && market && consoleCtx ? (
             <>
+              <ReadinessStrip readiness={readiness} />
               <LandingIntro />
               <MarketStrip market={market} />
               {dashboard.error ? (
                 <Notice tone="warn" title="Refresh failed" className="refresh-warning">
-                  Showing the last successful read. The latest refresh failed:{" "}
-                  {dashboard.error}
+                  Showing the last successful read (ledger{" "}
+                  {formatInteger(market.ledger)}, updated{" "}
+                  {formatAge(nowMs - data.fetchedAt)}). The latest refresh
+                  failed: {dashboard.error}
                 </Notice>
               ) : null}
               <div className="loans-layout">
@@ -500,6 +713,7 @@ function PerihelionApp({
                     onSelect={setSelectedEscrow}
                     onTrackLoan={trackLoan}
                     now={ledgerTime}
+                    ledger={market.ledger}
                     loading={dashboard.loading}
                     dataUnavailable={Boolean(dashboard.error)}
                   />
@@ -521,7 +735,7 @@ function PerihelionApp({
             <div className="panel loading-panel">
               <Notice
                 tone="error"
-                title={`Could not read the ${activeNetwork.label.toLowerCase()} contracts`}
+                title={`Could not read the ${networkLabel} contracts`}
               >
                 {dashboard.error}
               </Notice>
@@ -540,7 +754,7 @@ function PerihelionApp({
           ) : (
             <div className="panel loading-panel">
               <Spinner
-                label={`Reading the deployment contracts from ${activeNetwork.label.toLowerCase()}…`}
+                label={`Reading the deployment contracts from ${networkLabel}…`}
               />
               <p>
                 Loading the shared redemption pool and{" "}
@@ -559,6 +773,7 @@ function PerihelionApp({
             signerError={data?.signerError ?? null}
             titleRefs={titleRefs}
             deliveries={titleDeliveries}
+            legacyDeliveries={legacyTitleDeliveries}
             onTrackTitleEscrow={trackTitleEscrow}
             performAction={performAction}
             actionCtx={actionCtx}
@@ -572,16 +787,25 @@ function PerihelionApp({
           />
         )}
 
-        <ReceiptFeed receipts={receipts} />
+        <ReceiptFeed
+          receipts={receipts}
+          legacyReceipts={legacyReceipts}
+          onRecheck={(receipt) => {
+            if (!receipt.txHash) return;
+            const fresh = receipts.find((item) => item.id === receipt.id);
+            if (fresh) void reconcile(fresh);
+          }}
+        />
         <DeploymentCard
           deployment={deployment}
           onReloadDeployment={onReloadDeployment}
         />
         <footer className="site-footer">
           <span>
-            Perihelion demo on {activeNetwork.label.toLowerCase()} · figures are
-            read from the chain on load and refresh; nothing is mocked. Actions
-            are signed only by your wallet or the keys kept in this browser.
+            Perihelion demo on {networkLabel}. Ledger figures are read from the
+            chain on load and refresh. Demonstration inputs are team-controlled:
+            test assets, a mock price oracle, funded demo accounts and local or
+            wallet keys. Nothing here is mainnet.
           </span>
         </footer>
       </main>

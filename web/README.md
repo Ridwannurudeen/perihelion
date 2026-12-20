@@ -16,6 +16,14 @@ prices. It reads only and sends no testnet transactions.
 No mock balances or placeholder contract ids ship in the app. Until a
 deployment file exists the app shows a clear **not deployed yet** state.
 
+The public site keeps `/status#trace` as **Trace a loan**: Loan A and Loan B
+side by side, driven only by the generated `deployments/evidence.json` read at
+build time. Until that file exists every observed result says
+“Pending · runs 26–28 Dec”; no values or transaction links are invented.
+`/app` adds a guided participant checklist (funding, trustlines, issuer
+approvals, buyer and borrower signatures, escrow approval, draw and exit) and
+the 20/20/17 demonstration preset.
+
 ## Run it (inside WSL)
 
 ```bash
@@ -26,6 +34,28 @@ npm test           # vitest
 npm run typecheck  # tsc --noEmit
 npm run build      # tsc --noEmit && vite build
 ```
+
+Release builds require the approved public origin:
+
+```bash
+RELEASE_BUILD=1 SITE_URL=https://your-public-origin.example npm run build
+```
+
+A release build fails without `SITE_URL`/`CF_PAGES_URL`, rejects loopback or
+non-https origins, and emits per-route HTML with canonical URLs, `og:image`
+share SVGs, `sitemap.xml`, `robots.txt` and the deployment JSON. A plain
+`npm run build` never embeds loopback URLs; it omits absolute canonical/sitemap
+metadata with a warning. Set `SITE_REPO_URL` to a public https repository URL
+to turn on the footer source link.
+
+### Tests
+
+`npm test` runs 167 Vitest tests across 17 files. The Playwright config uses
+port **5177** by default (`E2E_PORT=5183` to override) so it never collides
+with a running dev server on 5173. On Windows, set `E2E_CHANNEL=chrome` if the
+Playwright browser download is absent. The live testnet check is skipped with
+an explicit annotation when testnet RPC is unreachable; set
+`REQUIRE_LIVE_TESTNET=1` to fail instead of skipping in release checks.
 
 For the local network, deploy the full market from the repo root first:
 
@@ -145,7 +175,55 @@ likely to write:
   and any other network such as mainnet is rejected;
 - `rpcUrl` defaults to `https://soroban-testnet.stellar.org` on testnet and
   `http://localhost:8000/soroban/rpc` on local; `friendbotUrl` has matching
-  defaults.
+  defaults;
+- optional `generation` (or `deploymentGeneration`/`deploymentId`) scopes local
+  receipts, signer slots and title history to a fresh local deployment; when
+  absent the local generation falls back to the GATED contract and issuer.
+
+### Two-loan evidence file (`deployments/evidence.json`)
+
+`/status#trace` reads this file at build time (`__EVIDENCE__`), and
+`/deployments/evidence.json` is served/copied when present. If the file is
+missing or malformed the page says “Pending · runs 26–28 Dec” and shows no
+invented values. Recognised shape (all values optional; only present fields
+are displayed):
+
+```json
+{
+  "network": "testnet",
+  "generatedAt": "2026-12-28T12:00:00Z",
+  "sourceRevision": "abc1234",
+  "states": {
+    "reserve": "applied",
+    "deployment": "cover and governor deployed",
+    "authorization": "cover authorized on GATED",
+    "origination": "ready",
+    "demo": "completed"
+  },
+  "loans": {
+    "A": {
+      "startingCollateral": "20 GATED",
+      "reservedCash": "20 USDC",
+      "borrowed": "17 USDC",
+      "exit": "Repayment",
+      "borrowerPosition": "...",
+      "buyerExpenditure": "...",
+      "backstopLiabilityChange": "...",
+      "transactions": [
+        { "label": "Open loan", "txHash": "…64 hex…", "network": "testnet" }
+      ]
+    },
+    "B": {
+      "bidderPosition": "...",
+      "redemption": "...",
+      "transactions": ["…64 hex…"]
+    }
+  }
+}
+```
+
+Values are shown verbatim; testnet transactions link to Stellar Expert, local
+records never get public explorer links.
 
 The local file written by `scripts/local/deploy.sh` has `"network": "local"`,
 `"rpcUrl": "http://localhost:8000/soroban/rpc"`,
@@ -233,20 +311,27 @@ regeneration works if the interface changes.
 
 **Loan view** (Covered loans tab)
 
+- readiness strip with separate reserve, deployment, authorization,
+  origination and completed-demo states;
 - status: Funded / Open / Settled;
 - reserve, posted collateral, Blend debt, maturity (UTC + countdown);
 - GATED held in escrow and the buyer's releasable GATED;
 - NOTE outstanding at the cover, NOTE collateral in Blend, USDC cash in escrow;
 - borrower and buyer;
 - live liquidation auction (`pool.get_auction(0, escrow)`: start block, lot,
-  bid) when one exists, or an explicit "no live liquidation auction" note.
+  bid) when one exists, or an explicit "no live liquidation auction" note. An
+  unreadable auction is shown as an explicit unknown state, never assumed
+  absent. Auction positions are shown as raw Blend bTokens/dTokens **and**
+  converted underlying equivalents at the reserve `b_rate`/`d_rate`, with
+  elapsed ledgers, lot-ramp/bid percentages, effective bidder debt and the
+  escrow cover-fill estimate kept separate.
 
 **Shared redemption pool strip**
 
 - `cover.pooled_notes()` and `cover.pooled_gated()`, which the contract caps at
   the GATED the cover actually holds;
-- NOTE already burned by pending redemption requests (`PendingNotes`, read
-  from the cover's instance storage because it has no getter);
+- pooled obligations, NOTE already burned by pending requests
+  (`PendingNotes`), and the remaining requestable supply shown separately;
 - current payout rate (`pooled_gated / pooled_notes`, 4 decimals) and
   face-value percentage;
 - a redeem preview uses the contract's exact floor:
@@ -260,13 +345,17 @@ regeneration works if the interface changes.
   `pooled NOTE − pending`, with one request per holder. The optional minimum
   payout defaults to 0 and can be prefilled from today's estimate.
 - The **Pending redemption** card reads the `Redeem(holder)` persistent
-  storage entry directly and shows the amount, minimum, ready ledger, ledgers
-  left and a time estimate from the measured close time of the last 20
-  ledgers (about 1 s locally, about 5 s on testnet).
+  storage entry directly and shows distinct states: waiting with elapsed
+  ledgers, eligible after the delay, below-minimum, zero-backing, zero-payout
+  and exceeds-outstanding, plus a confirmed payout notice after completion.
+  The payout comes from the confirmed `redeem_completed` event when present,
+  otherwise from a balance delta; a failed post-call read never discards a
+  confirmed transaction.
 - `cover.complete_redeem(holder)` takes no caller auth: any signer can press
   it (outsider and stranger panels) and the GATED always pays the holder.
   Pressing it early sends the real call and shows
-  `CoverError.RedeemTooEarly (#12)`.
+  `CoverError.RedeemTooEarly (#12)`; below-minimum and zero-payout errors give
+  distinct recovery copy.
 - **Cancel request** calls `cover.cancel_redeem(holder)`. The holder can
   cancel any pending request to recover the burned NOTE. A new request starts
   a fresh 17,280-ledger delay (about a day).
@@ -304,6 +393,14 @@ escrow and the caller is compared with the debt, because the reserve path
 pays the whole debt and the cover-fill path pays only the cover's decayed
 bid. It also reports the top-up and the USDC left for the buyer's claim.
 
+The settle card preserves an explicit max top-up across refreshes and shows
+the live estimate separately with a deliberate “Use updated estimate” action.
+The receipt derives which branch ran from confirmed USDC transfer events in
+the transaction (escrow→cover for a cover fill, escrow→pool for the reserve
+path), never from the price difference alone; a full-price cover fill does not
+claim a backstop increase. Post-call balance reads are optional enrichment and
+never discard a confirmed hash.
+
 **Repay margin** (`src/lib/repay.ts`)
 
 - The max repay field is prefilled with the rounded Blend debt plus 1 stroop.
@@ -316,7 +413,12 @@ bid. It also reports the top-up and the USDC left for the buyer's claim.
 **Recent activity feed** (`src/components/RecentActivity.tsx`, `src/lib/events.ts`)
 
 - Reads the cover and the selected loan escrow with RPC `getEvents` across
-  the RPC retention window (paged by cursor) and filters client-side.
+  the RPC retention window, continuing past short or empty pages while the
+  cursor advances; stalled cursors or the page cap mark the scan incomplete
+  instead of looking like an empty history.
+- Shows the queried ledger range, page count, selected loan and selected
+  holder; empty copy says exactly which event names are read and that repay
+  and open are not among them.
 - Cover events for the selected holder: `redeem_requested` (map with
   `amount`, `min_payout`, `ready_ledger`), `redeem_completed` (GATED payout)
   and `redeem_cancelled` (NOTE returned).
@@ -325,8 +427,7 @@ bid. It also reports the top-up and the USDC left for the buyer's claim.
   topic and GATED amount). Other event names appear as generic rows.
 - Every row shows the event name, a plain summary, the full tx hash (a
   Stellar Expert link on testnet, a local-network badge with the hash
-  locally), and the ledger. The holder field defaults to the active role's
-  signer; 1280×720 layout fits without horizontal overflow.
+  locally), and the ledger.
 
 **Held cash, held GATED and orphans**
 
@@ -388,12 +489,27 @@ has reached maturity. The top-up field shows the expected shortfall for the
 settle path the contract will take (see "Settle outcome").
 
 Every confirmed action produces a receipt with the transaction hash, its
-ledger, and a plain one-line explanation of what happened. On testnet the hash
-links to `https://stellar.expert/explorer/testnet/tx/<hash>`; on the local
-network there is no explorer, so the full hash is shown with a **local network**
-label. Rejections produce a receipt with the chain's error name and raw
-simulation response, and say that no transaction was sent. The last 20 receipts
-are kept in `localStorage` and shown in the Action ledger.
+ledger, origin network and a plain one-line explanation. The hash is saved
+immediately when the transaction is submitted (status **pending**); failures
+are classified as rejected in simulation, wallet cancelled, confirmation
+unknown (hash kept for re-check), confirmed on-chain failure or failed before
+sending. Pending/unknown hashes are reconciled on load and can be re-checked
+from the action ledger. On testnet a testnet-origin hash links to
+`https://stellar.expert/explorer/testnet/tx/<hash>`; a local-origin receipt
+always shows the full hash with a **local network** label even while viewing
+testnet, and the reverse holds too. Receipts, signer slots and title history
+are scoped to the network/market/desk/local generation; unscoped legacy
+records appear separately with no explorer links.
+
+The shared monetary parser rejects ambiguous comma decimals (`1,50`),
+malformed grouping and values above i128, while accepting grouped thousands
+and seven-decimal precision. Console fields attach hints and errors with
+`aria-describedby` / `aria-invalid`.
+
+The console refreshes at most one dashboard read at a time, prioritises the
+selected loan snapshot and active signer, keeps the last successful read with
+its ledger and age, and avoids re-reading the preview overview once the market
+is deployed.
 
 ## Error-name mapping
 
@@ -451,10 +567,17 @@ title-mode requirements that no code enforces yet.
 
 ## Tests and files
 
-`npm test` runs 126 Vitest tests across 14 files.
+`npm test` runs 167 Vitest tests across 17 files.
 
-- `src/lib/format.test.ts` — stroop formatting/parsing, rounding, pro-rata
-  payout math, rates, timestamps, addresses.
+- `src/lib/evidence.test.ts` — generated two-loan evidence parsing, pending
+  defaults, local evidence without public links, malformed files.
+- `src/lib/refresh.test.ts` — single-flight refresh coordination, queued
+  reruns and superseded generations.
+- `src/lib/perform.test.ts` — receipt classification for simulation
+  rejection, wallet cancellation, confirmed failure and unknown confirmation.
+- `src/lib/format.test.ts` — stroop formatting/parsing (including comma and
+  i128 guards), rounding, pro-rata payout math, rates, timestamps, ages,
+  addresses.
 - `src/lib/errors.test.ts` — contract source priority, ambiguity fallback, SAC
   and host error names, wallet/co-signer errors, and a readable explanation
   for every cover, escrow, NOTE and desk error code.
@@ -468,11 +591,15 @@ title-mode requirements that no code enforces yet.
 - `src/lib/events.test.ts` — redemption and escrow event decoding and
   filtering, the confirmed withdrawal amount, unknown events, tx hashes and ledger ordering.
 - `src/lib/storage.test.ts` — legacy browser storage migration, existing-value
-  preservation and failed copies.
+  preservation, failed copies, provenance scoping per network/market/desk and
+  unlinked legacy receipts/title results.
 - `src/lib/auction.test.ts` — the live-auction phases around the decaying
   window and stale `del_auction` threshold.
 - `src/lib/testnet.test.ts` — queued reserve decoding, oracle price
-  formatting, unlock countdown and asset labels.
+  formatting, unlock countdown, asset labels, separate reserve/deployment/
+  authorization/origination/demo readiness states and deterministic preview
+  fixtures (queued, unlocked, applied, partially deployed, operational,
+  unavailable).
 - `src/lib/deployment.test.ts` — missing/invalid states, canonical and
   ops-style shapes, aliases, testnet `noteReserve` metadata, validation and
   dedupe.
@@ -484,14 +611,19 @@ title-mode requirements that no code enforces yet.
 - `src/motion.test.ts` — reduced motion, explicit freeze, timing budgets and orbit geometry.
 - `e2e/motion.spec.ts` — browser freeze hook and pause/resume behavior (`e2e/motion.spec.ts:32-41`).
 - `src/routes.test.tsx` — console aliases, public route isolation and inline markdown escaping.
-- `playwright.config.ts`, `e2e/local.spec.ts`, `e2e/testnet.spec.ts`,
-  `e2e/helpers.ts` — browser end-to-end coverage against the local network
-  (reads, covered-loan happy path with held cash, held GATED withdrawal,
-  cancel, GATED mint, stranger attacks, liquidation/settle, redemption request
-  and cancellation, recent activity, sync orphans, cover-fill settle,
-  title-mode deliver), verifying every confirmed tx hash
-  on-chain, plus the read-only testnet preview test that skips when testnet
-  is offline.
+- `web/e2e/local.spec.ts`, `e2e/testnet.spec.ts`, `e2e/routing.spec.ts`,
+  `e2e/polish.spec.ts`, `e2e/motion.spec.ts`, `e2e/helpers.ts` — browser
+  end-to-end coverage against the local network (reads, covered-loan happy
+  path with held cash, held GATED withdrawal, cancel, GATED mint, stranger
+  attacks, liquidation/settle, redemption request and cancellation, recent
+  activity, sync orphans, cover-fill settle with preserved top-up max,
+  title-mode deliver, and the guided 20/20/17 preset rehearsal), verifying
+  every confirmed tx hash on-chain; deterministic 375px/keyboard/field
+  association checks; routing plus a release-build check that verifies raw
+  per-route HTML, canonical URLs, share images, sitemap, deployment JSON and
+  public-origin enforcement; and testnet unavailable-state fixtures plus the
+  separate live read-only testnet check (skips with annotation when offline;
+  `REQUIRE_LIVE_TESTNET=1` makes that a failure).
   `vitest.config.ts` excludes the Playwright specs from `npm test`.
 
 Other important files: `vite.config.ts` (dev/preview middleware and build copy

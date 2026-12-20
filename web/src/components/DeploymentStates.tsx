@@ -1,4 +1,5 @@
 import { deploymentFileFor, type NetworkName } from "../lib/deployment";
+import type { MarketReadiness } from "../lib/testnet";
 import { Header } from "./Header";
 import { RefreshIcon } from "./icons";
 import { Spinner } from "./ui";
@@ -89,6 +90,73 @@ export function NotDeployed({
         </div>
       </main>
     </div>
+  );
+}
+
+export function ReadinessStrip({ readiness }: { readiness: MarketReadiness }) {
+  const deploymentLabel =
+    readiness.deployment.allCore === true
+      ? "pool, NOTE, cover, governor"
+      : readiness.deployment.allCore === false
+        ? "incomplete"
+        : "unknown";
+  const reserveLabel =
+    readiness.reserve.stage === "applied"
+      ? "APPLIED"
+      : readiness.reserve.stage === "ready-to-apply"
+        ? "unlocked · ready to apply"
+        : readiness.reserve.stage === "queued"
+          ? "QUEUED"
+          : readiness.reserve.stage === "absent"
+            ? "NOT QUEUED"
+            : "UNKNOWN";
+  const authLabel =
+    readiness.authorization === "authorized"
+      ? "cover authorized"
+      : readiness.authorization === "not-authorized"
+        ? "cover not authorized"
+        : "unknown";
+  return (
+    <section className="readiness-strip" aria-label="Market readiness">
+      <div className="readiness-item">
+        <span className="eyebrow">Reserve</span>
+        <strong className={`readiness-value state-${readiness.reserve.stage}`}>
+          {reserveLabel}
+        </strong>
+      </div>
+      <div className="readiness-item">
+        <span className="eyebrow">Deployment</span>
+        <strong className="readiness-value">{deploymentLabel}</strong>
+      </div>
+      <div className="readiness-item">
+        <span className="eyebrow">Authorization</span>
+        <strong className={`readiness-value state-${readiness.authorization}`}>
+          {authLabel}
+        </strong>
+      </div>
+      <div className="readiness-item">
+        <span className="eyebrow">Origination</span>
+        <strong
+          className={`readiness-value ${
+            readiness.origination.ready ? "state-ready" : "state-blocked"
+          }`}
+        >
+          {readiness.origination.ready
+            ? "ready"
+            : (readiness.nextCondition ?? "blocked")}
+        </strong>
+      </div>
+      <div className="readiness-item">
+        <span className="eyebrow">Completed demo</span>
+        <strong className={`readiness-value state-demo-${readiness.demo.status}`}>
+          {readiness.demo.status === "recorded"
+            ? "recorded"
+            : readiness.demo.status === "pending"
+              ? "pending · runs 26–28 Dec"
+              : "unknown"}
+        </strong>
+      </div>
+    </section>
   );
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { formatOraclePrice } from "./lib/format";
+import { formatOraclePrice, formatTimestamp } from "./lib/format";
 
 export interface LandingReads {
   rpcUrl: string;
@@ -13,19 +13,36 @@ const labels = [
   "Blend reserves",
   "USDC oracle",
   "GATED oracle",
+  "NOTE oracle",
   "NOTE reserve",
 ];
 
 interface ReadValue {
   u32?: number;
   vec?: { address?: string; symbol?: string }[];
-  map?: { key: { symbol: string }; val: { i128?: string } }[];
+  map?: {
+    key: { symbol: string };
+    val: { i128?: string; u64?: string };
+  }[];
+}
+
+interface ReadCell {
+  value: string;
+  observed?: string;
+}
+
+function fieldValue(value: ReadValue | null, field: string): string | null {
+  if (!Array.isArray(value?.map)) return null;
+  const entry = value.map.find((item) => item?.key?.symbol === field);
+  const raw = entry?.val?.i128 ?? entry?.val?.u64;
+  if (typeof raw !== "string" || !/^-?\d+$/.test(raw)) return null;
+  return raw;
 }
 
 async function loadStats(
   { rpcUrl, note, queries }: LandingReads,
   signal: AbortSignal,
-) {
+): Promise<ReadCell[]> {
   const results = await Promise.allSettled(
     queries.map(async (transaction, id): Promise<ReadValue> => {
       const response = await fetch(rpcUrl, {
@@ -44,7 +61,7 @@ async function loadStats(
       return result?.results?.[0]?.returnValueJson;
     }),
   );
-  const [list, base, scale, usdc, gated] = results.map((r) =>
+  const [list, base, scale, usdc, gated, notePrice] = results.map((r) =>
     r.status === "fulfilled" ? r.value : null,
   );
   const reserves = list?.vec;
@@ -53,37 +70,47 @@ async function loadStats(
     reserves.every((item) => typeof item?.address === "string");
   const unit = base?.vec?.[1]?.symbol;
   const decimals = scale?.u32;
-  function price(data: ReadValue | null) {
-    const raw = Array.isArray(data?.map)
-      ? data.map.find((item) => item?.key?.symbol === "price")?.val?.i128
-      : null;
+  function price(data: ReadValue | null): ReadCell {
+    const raw = fieldValue(data, "price");
     if (
-      typeof raw !== "string" ||
-      !/^-?\d+$/.test(raw) ||
+      raw === null ||
       typeof unit !== "string" ||
       decimals === undefined ||
       !Number.isInteger(decimals) ||
       decimals < 0 ||
       decimals > 18
     ) {
-      return "Unavailable";
+      return { value: "Unavailable" };
     }
-    return `${formatOraclePrice(BigInt(raw), decimals)} ${unit}`;
+    const timestampRaw = fieldValue(data, "timestamp");
+    const timestamp =
+      timestampRaw === null ? Number.NaN : Number(timestampRaw);
+    return {
+      value: `${formatOraclePrice(BigInt(raw), decimals)} ${unit}`,
+      observed: Number.isFinite(timestamp) && timestamp > 0
+        ? `observed ${formatTimestamp(timestamp)}`
+        : "observation time unavailable",
+    };
   }
   return [
-    listed ? String(reserves.length) : "Unavailable",
+    {
+      value: listed ? String(reserves.length) : "Unavailable",
+    },
     price(usdc),
     price(gated),
-    listed
-      ? reserves.some(({ address }) => address === note)
-        ? "Listed"
-        : "Unlisted"
-      : "Unavailable",
+    price(notePrice),
+    {
+      value: listed
+        ? reserves.some(({ address }) => address === note)
+          ? "Listed"
+          : "Unlisted"
+        : "Unavailable",
+    },
   ];
 }
 
 export default function LandingStats() {
-  const [values, setValues] = useState<string[] | null>(null);
+  const [values, setValues] = useState<ReadCell[] | null>(null);
   useEffect(() => {
     const reads = __TESTNET_READS__;
     if (!reads) return;
@@ -100,15 +127,21 @@ export default function LandingStats() {
 
   return (
     <dl className="landing-stats" aria-live="polite">
-      {labels.map((label, index) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd className={values ? "resolved" : undefined}>
-            {values?.[index] ??
-              (__TESTNET_READS__ ? "Reading…" : "Unavailable")}
-          </dd>
-        </div>
-      ))}
+      {labels.map((label, index) => {
+        const cell = values?.[index];
+        return (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd className={cell ? "resolved" : undefined}>
+              {cell?.value ??
+                (__TESTNET_READS__ ? "Reading…" : "Unavailable")}
+              {cell?.observed ? (
+                <small className="landing-stat-time">{cell.observed}</small>
+              ) : null}
+            </dd>
+          </div>
+        );
+      })}
     </dl>
   );
 }

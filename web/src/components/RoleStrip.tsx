@@ -8,7 +8,7 @@ export function RoleStrip({
   onChange: (role: Role) => void;
 }) {
   return (
-    <nav className="role-strip" aria-label="Demo role switcher">
+    <nav className="role-strip" id="role-switcher" aria-label="Demo role switcher">
       {ROLES.map((role) => {
         const meta = ROLE_META[role];
         const active = role === activeRole;
@@ -28,6 +28,9 @@ export function RoleStrip({
           </button>
         );
       })}
+      <a className="console-jump" href="#role-console">
+        Go to {ROLE_META[activeRole].label} console
+      </a>
     </nav>
   );
 }

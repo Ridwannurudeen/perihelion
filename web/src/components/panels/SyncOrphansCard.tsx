@@ -34,9 +34,11 @@ export function SyncOrphansCard({ ctx }: { ctx: ConsoleContext }) {
         action: "Sync orphaned NOTE",
         sources: ["escrow", "cover", "sac"],
         successSummary: (result) =>
-          result.pooled > 0n
-            ? `Moved ${formatAmount(result.pooled, "NOTE")} of orphaned NOTE from escrow ${shortAddress(escrow, 6, 5)} into the shared pool, with the GATED that backs it.`
-            : `Escrow ${shortAddress(escrow, 6, 5)} had no orphaned NOTE to move into the shared pool.`,
+          result.pooled === null
+            ? `Sync transaction confirmed for escrow ${shortAddress(escrow, 6, 5)}, but the pooled NOTE balance could not be read before and after.`
+            : result.pooled > 0n
+              ? `Moved ${formatAmount(result.pooled, "NOTE")} of orphaned NOTE from escrow ${shortAddress(escrow, 6, 5)} into the shared pool, with the GATED that backs it.`
+              : `Escrow ${shortAddress(escrow, 6, 5)} had no orphaned NOTE to move into the shared pool.`,
       },
       () => syncOrphansAction(actionCtx, escrow),
     );

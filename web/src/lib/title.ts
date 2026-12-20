@@ -1,4 +1,5 @@
 import type { Delivery, Outcome } from "../contracts/title-desk";
+import type { NetworkName } from "./deployment";
 import type { OutcomeRecord, StoredTitleDelivery, TitleVerdict } from "./types";
 
 export function toOutcomeRecord(outcome: Outcome): OutcomeRecord {
@@ -24,6 +25,7 @@ export function toStoredDelivery(
   txHash: string,
   ledger: number | null,
   time: number,
+  network: NetworkName,
 ): StoredTitleDelivery {
   return {
     escrow,
@@ -33,6 +35,7 @@ export function toStoredDelivery(
     txHash,
     ledger,
     time,
+    network,
   };
 }
 
@@ -65,19 +68,6 @@ export function describeOutcome(outcome: OutcomeRecord): string {
   }
 }
 
-export function describeOutcomeShort(outcome: OutcomeRecord): string {
-  switch (outcome.tag) {
-    case "NotRun":
-      return "NotRun";
-    case "Ok":
-      return "Ok";
-    case "Host":
-      return "Host";
-    case "Contract":
-      return `Contract #${outcome.code}`;
-  }
-}
-
 export function verdictLabel(verdict: TitleVerdict): string {
   switch (verdict) {
     case "Delivered":
@@ -102,8 +92,4 @@ export function verdictExplanation(verdict: TitleVerdict): string {
     case "Inconclusive":
       return "The failure is outside the allowlist (for example AlreadyPulled #9003 or a host error). No side is blamed.";
   }
-}
-
-export function verdictSummary(delivery: StoredTitleDelivery): string {
-  return `${verdictLabel(delivery.verdict)}: pull ${describeOutcomeShort(delivery.pull)}, probe ${describeOutcomeShort(delivery.probe)}. ${verdictExplanation(delivery.verdict)}`;
 }
