@@ -1066,11 +1066,12 @@ async function collectReconciliationOnce(
       `RPC event retention starts at ledger ${health.oldestLedger}; events before that ledger may be unavailable`,
     );
   }
+  const discoveryProbe = createLedgerProbe(observe);
   const isEscrow = createIsEscrowReader(
     params.rpcUrl,
     params.networkPassphrase,
     params.cover,
-    observe,
+    discoveryProbe.observe,
   );
   const discovery = await discoverLoans({
     cover: params.cover,
@@ -1078,6 +1079,7 @@ async function collectReconciliationOnce(
     listedLoans: params.listedLoans,
     isEscrow,
   });
+  recordProvenance("discovery.isEscrow", discoveryProbe.ledger());
   if (discovery.ignoredListed.length > 0) {
     warnings.push(
       `listed loans not registered with cover: ${discovery.ignoredListed.join(",")}`,

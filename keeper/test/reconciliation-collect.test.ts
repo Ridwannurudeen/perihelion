@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   sign: vi.fn(),
   sendTransaction: vi.fn(),
   ledger: { latest: 25_000, tx: 25_000 },
+  isEscrow: null as null | ((escrow: string) => Promise<{ result: boolean; ledger: number }>),
+  escrowLoan: null as null | ((contractId: string) => unknown),
   coverGatedBalance: 4_000_000_000n,
   pooledNotes: 5_000_000_000n,
   pooledGated: 4_000_000_000n,
@@ -102,7 +104,11 @@ vi.mock("@stellar/stellar-sdk/contract", async (importOriginal) => {
 
 vi.mock("../src/contracts/cover.js", () => ({
   Client: class {
-    async is_escrow() {
+    async is_escrow({ escrow }: { escrow: string }) {
+      if (mocks.isEscrow) {
+        const { result, ledger } = await mocks.isEscrow(escrow);
+        return txResult(result, ledger);
+      }
       return txResult(false, mocks.ledger.tx);
     }
     async pooled_notes() {
@@ -120,7 +126,14 @@ vi.mock("../src/contracts/cover.js", () => ({
 vi.mock("../src/contracts/covered-escrow.js", () => ({
   Status: { Funded: 0, Open: 1, Settled: 2 },
   Client: class {
+    private readonly contractId: string;
+    constructor(options: { contractId: string }) {
+      this.contractId = options.contractId;
+    }
     async loan() {
+      if (mocks.escrowLoan) {
+        return txResult(mocks.escrowLoan(this.contractId), mocks.ledger.tx);
+      }
       throw new Error("unexpected escrow read");
     }
   },
@@ -151,6 +164,7 @@ import {
   reconcileCoveredMarket,
   resolveReconciliationConfig,
 } from "../src/reconciliation";
+import { escrowAddressForCounter } from "../src/discovery";
 import type { Logger } from "../src/logger";
 
 function account(seed: number): string {
@@ -237,6 +251,8 @@ describe("reconciliation CLI collection pipeline", () => {
   beforeEach(() => {
     mocks.holder0 = "";
     mocks.ledger = { latest: 25_000, tx: 25_000 };
+    mocks.isEscrow = null;
+    mocks.escrowLoan = null;
     mocks.coverGatedBalance = 4_000_000_000n;
     mocks.pooledNotes = 5_000_000_000n;
     mocks.pooledGated = 4_000_000_000n;
@@ -737,6 +753,88 @@ describe("reconciliation CLI collection pipeline", () => {
       report.coverage.warnings.some((warning) => warning.startsWith("inconsistent:")),
     ).toBe(true);
     expect(noteReads).toBe(3);
+  });
+
+  it("retries stale negative escrow discovery before accepting the collection", async () => {
+    const holder = account(3004);
+    const borrower = account(3005);
+    const buyer = account(3006);
+    const escrow = escrowAddressForCounter(mocks.ids.cover, 0, PASS);
+    mocks.ledger = { latest: 25_001, tx: 25_001 };
+    mocks.coverGatedBalance = 0n;
+    mocks.pooledNotes = 0n;
+    mocks.pooledGated = 0n;
+    const probes = [
+      { result: false, ledger: 25_000 },
+      { result: true, ledger: 25_001 },
+      { result: false, ledger: 25_001 },
+    ];
+    let probeCalls = 0;
+    mocks.isEscrow = async () => {
+      const probe = probes[probeCalls] ?? { result: false, ledger: 25_001 };
+      probeCalls += 1;
+      return probe;
+    };
+    mocks.escrowLoan = () => ({
+      cover: mocks.ids.cover,
+      pool: mocks.ids.pool,
+      gated: mocks.ids.gated,
+      note: mocks.ids.note,
+      cash: mocks.ids.cash,
+      borrower,
+      buyer,
+      reserve: ONE * 10n,
+      collateral_amount: 0n,
+      borrowed: 0n,
+      maturity: 0n,
+      status: 1,
+    });
+    wireServerMocks();
+    const reserveDeposit = apiEvent({
+      contractId: mocks.ids.cash,
+      id: "0000000000000000004000-0000000000",
+      ledger: 20_000,
+      topic: [
+        xdr.ScVal.scvSymbol("transfer"),
+        new Address(buyer).toScVal(),
+        new Address(escrow).toScVal(),
+        xdr.ScVal.scvString("USDC:GISS"),
+      ],
+      value: nativeToScVal(ONE * 10n, { type: "i128" }),
+    });
+    mocks.getEvents.mockImplementation((request: Api.GetEventsRequest) => {
+      const ids = request.filters[0]?.contractIds ?? [];
+      return eventResponse(
+        ids.includes(mocks.ids.cash) && request.startLedger !== undefined
+          ? [reserveDeposit]
+          : [],
+        cursorFor(mocks.ledger.latest),
+      );
+    });
+    seedCoverInstance();
+    const escrowInstanceKey = contractKey(
+      escrow,
+      xdr.ScVal.scvLedgerKeyContractInstance(),
+    );
+    mocks.ledgerEntries.set(
+      escrowInstanceKey.toXDR("base64"),
+      ledgerEntry(
+        escrowInstanceKey,
+        xdr.ScVal.scvContractInstance(
+          new xdr.ScContractInstance({
+            executable: xdr.ContractExecutable.contractExecutableStellarAsset(),
+            storage: [],
+          }),
+        ),
+      ),
+    );
+    const report = await reconcileConfiguredHolder(holder);
+    expect(probeCalls).toBe(3);
+    expect(report.summary.loans).toBe(1);
+    expect(report.loans.map((loan) => loan.escrow)).toEqual([escrow]);
+    expect(report.coverage.consistent).toBe(true);
+    expect(report.coverage.complete).toBe(true);
+    expect(report.coverage.inconsistencies).toEqual([]);
   });
 
   it("marks coverage inconsistent when values keep changing across retries", async () => {
