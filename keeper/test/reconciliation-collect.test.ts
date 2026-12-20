@@ -27,6 +27,12 @@ const mocks = vi.hoisted(() => ({
   signAndSend: vi.fn(),
   sign: vi.fn(),
   sendTransaction: vi.fn(),
+  ledger: { latest: 25_000, tx: 25_000 },
+  coverGatedBalance: 4_000_000_000n,
+  pooledNotes: 5_000_000_000n,
+  pooledGated: 4_000_000_000n,
+  noteBalance: null as null | ((id: string) => bigint),
+  positions: null as null | ((address: string) => unknown),
   getHealth: vi.fn(),
   getLatestLedger: vi.fn(),
   getEvents: vi.fn(),
@@ -60,9 +66,10 @@ vi.mock("@stellar/stellar-sdk/rpc", async (importOriginal) => {
   };
 });
 
-function txResult<T>(result: T) {
+function txResult<T>(result: T, ledger = mocks.ledger.tx) {
   return {
     result,
+    simulation: { latestLedger: ledger },
     signAndSend: mocks.signAndSend,
     sign: mocks.sign,
   };
@@ -75,15 +82,19 @@ vi.mock("@stellar/stellar-sdk/contract", async (importOriginal) => {
     Client: {
       from: (options: { contractId: string }) => ({
         balance: async ({ id }: { id: string }) => {
+          const ledger = mocks.ledger.tx;
+          if (options.contractId === mocks.ids.note && mocks.noteBalance) {
+            return txResult(mocks.noteBalance(id), ledger);
+          }
           if (options.contractId === mocks.ids.gated && id === mocks.ids.cover) {
-            return txResult(ONE * 400n);
+            return txResult(mocks.coverGatedBalance, ledger);
           }
           if (options.contractId === mocks.ids.note && id === mocks.holder0) {
-            return txResult(ONE * 500n);
+            return txResult(ONE * 500n, ledger);
           }
-          return txResult(0n);
+          return txResult(0n, ledger);
         },
-        authorized: async () => txResult(true),
+        authorized: async () => txResult(true, mocks.ledger.tx),
       }),
     },
   };
@@ -92,16 +103,16 @@ vi.mock("@stellar/stellar-sdk/contract", async (importOriginal) => {
 vi.mock("../src/contracts/cover.js", () => ({
   Client: class {
     async is_escrow() {
-      return txResult(false);
+      return txResult(false, mocks.ledger.tx);
     }
     async pooled_notes() {
-      return txResult(ONE * 500n);
+      return txResult(mocks.pooledNotes, mocks.ledger.tx);
     }
     async pooled_gated() {
-      return txResult(ONE * 400n);
+      return txResult(mocks.pooledGated, mocks.ledger.tx);
     }
     async outstanding() {
-      return txResult(0n);
+      return txResult(0n, mocks.ledger.tx);
     }
   },
 }));
@@ -123,17 +134,23 @@ vi.mock("../src/contracts/pool.js", () => ({
         data: { d_rate: 1_000_000_000_000n, b_rate: 1_000_000_000_000n },
       });
     }
-    async get_positions() {
-      return txResult({ liabilities: [[0, 0n]], collateral: [[1, 0n]] });
+    async get_positions({ address }: { address: string }) {
+      const positions = mocks.positions
+        ? mocks.positions(address)
+        : { liabilities: [[0, 0n]], collateral: [[1, 0n]] };
+      return txResult(positions, mocks.ledger.tx);
     }
     async get_auction() {
-      return txResult({ block: 5 });
+      return txResult({ block: 5 }, mocks.ledger.tx);
     }
   },
 }));
 
 import { runCli } from "../src/cli";
-import { resolveReconciliationConfig } from "../src/reconciliation";
+import {
+  reconcileCoveredMarket,
+  resolveReconciliationConfig,
+} from "../src/reconciliation";
 import type { Logger } from "../src/logger";
 
 function account(seed: number): string {
@@ -199,7 +216,7 @@ function eventResponse(events: Api.EventResponse[], cursor: string) {
   return {
     events,
     cursor,
-    latestLedger: 25_000,
+    latestLedger: mocks.ledger.latest,
     oldestLedger: 1,
     latestLedgerCloseTime: "1797693747",
     oldestLedgerCloseTime: "1797690000",
@@ -219,6 +236,12 @@ describe("reconciliation CLI collection pipeline", () => {
 
   beforeEach(() => {
     mocks.holder0 = "";
+    mocks.ledger = { latest: 25_000, tx: 25_000 };
+    mocks.coverGatedBalance = 4_000_000_000n;
+    mocks.pooledNotes = 5_000_000_000n;
+    mocks.pooledGated = 4_000_000_000n;
+    mocks.noteBalance = null;
+    mocks.positions = null;
     mocks.serverUrls = [];
     mocks.ledgerEntries = new Map();
     mocks.ledgerBatches = [];
@@ -239,6 +262,71 @@ describe("reconciliation CLI collection pipeline", () => {
       tempDir = null;
     }
   });
+
+  function wireServerMocks(): void {
+    mocks.getHealth.mockImplementation(() => ({
+      status: "healthy",
+      oldestLedger: 1,
+      latestLedger: mocks.ledger.latest,
+      ledgerRetentionWindow: 25_000,
+      latestLedgerCloseTime: "1797693747",
+      oldestLedgerCloseTime: "1797690000",
+    }));
+    mocks.getLatestLedger.mockImplementation(() => ({
+      sequence: mocks.ledger.latest,
+      closeTime: "1797693747",
+    }));
+    mocks.getEvents.mockImplementation(() =>
+      eventResponse([], cursorFor(mocks.ledger.latest)),
+    );
+    mocks.getLedgerEntries.mockImplementation((...keys: xdr.LedgerKey[]) => ({
+      latestLedger: mocks.ledger.latest,
+      entries: keys
+        .map((key) => mocks.ledgerEntries.get(key.toXDR("base64")))
+        .filter((entry): entry is Api.LedgerEntryResult => entry !== undefined),
+    }));
+  }
+
+  function seedCoverInstance(): void {
+    const coverInstanceKey = contractKey(
+      mocks.ids.cover,
+      xdr.ScVal.scvLedgerKeyContractInstance(),
+    );
+    mocks.ledgerEntries.set(
+      coverInstanceKey.toXDR("base64"),
+      ledgerEntry(
+        coverInstanceKey,
+        xdr.ScVal.scvContractInstance(
+          new xdr.ScContractInstance({
+            executable: xdr.ContractExecutable.contractExecutableStellarAsset(),
+            storage: [],
+          }),
+        ),
+      ),
+    );
+  }
+
+  async function reconcileConfiguredHolder(holder: string) {
+    tempDir = mkdtempSync(path.join(tmpdir(), "keeper-recon-r07-"));
+    const deploymentPath = path.join(tempDir, "deployment.json");
+    writeFileSync(
+      deploymentPath,
+      JSON.stringify({
+        network: "local",
+        contracts: {
+          cover: mocks.ids.cover,
+          pool: mocks.ids.pool,
+          gated: mocks.ids.gated,
+          note: mocks.ids.note,
+          usdc: mocks.ids.cash,
+        },
+        redeemers: [holder],
+      }),
+      "utf8",
+    );
+    const config = resolveReconciliationConfig({ deploymentPath }, [], {});
+    return reconcileCoveredMarket(config);
+  }
 
   it("runs read-only collection with pagination, holder batching, storage decoding and malformed event isolation", async () => {
     const { cover, gated, note, cash } = mocks.ids;
@@ -522,5 +610,90 @@ describe("reconciliation CLI collection pipeline", () => {
     );
     expect(config.holders).toEqual([configured]);
     expect(config.providedHolders).toEqual([provided]);
+  });
+
+  it("retries collection when NOTE moves from a wallet into Blend between reads", async () => {
+    const holder = account(3000);
+    mocks.coverGatedBalance = 0n;
+    mocks.pooledNotes = 0n;
+    mocks.pooledGated = 0n;
+    let noteReads = 0;
+    mocks.noteBalance = (id) => {
+      if (id !== holder) return 0n;
+      noteReads += 1;
+      if (mocks.ledger.tx === 25_000) {
+        mocks.ledger.tx = 25_001;
+        mocks.ledger.latest = 25_001;
+        return ONE * 500n;
+      }
+      return 0n;
+    };
+    mocks.positions = (address) =>
+      address === holder && mocks.ledger.tx >= 25_001
+        ? { liabilities: [[0, 0n]], collateral: [[1, ONE * 500n]] }
+        : { liabilities: [[0, 0n]], collateral: [[1, 0n]] };
+    wireServerMocks();
+    seedCoverInstance();
+    const report = await reconcileConfiguredHolder(holder);
+    const holderReport = report.holders.find((entry) => entry.address === holder);
+    expect(holderReport?.balances.note.value).toBe(0n);
+    expect(holderReport?.blendExposure).toMatchObject({
+      status: "ok",
+      noteCollateralTokens: ONE * 500n,
+      noteCollateral: ONE * 500n,
+    });
+    expect(holderReport?.indirectNoteExposure.totalNoteExposure).toBe(ONE * 500n);
+    expect(noteReads).toBe(2);
+    expect(report.coverage.consistent).toBe(true);
+    expect(report.coverage.complete).toBe(true);
+    expect(report.coverage.inconsistencies).toEqual([]);
+  });
+
+  it("accepts an unchanged multi-ledger control after revalidation", async () => {
+    const holder = account(3001);
+    mocks.ledger = { latest: 25_001, tx: 25_000 };
+    mocks.coverGatedBalance = 0n;
+    mocks.pooledNotes = 0n;
+    mocks.pooledGated = 0n;
+    let noteReads = 0;
+    mocks.noteBalance = (id) => {
+      if (id === holder) noteReads += 1;
+      return id === holder ? ONE * 500n : 0n;
+    };
+    wireServerMocks();
+    seedCoverInstance();
+    const report = await reconcileConfiguredHolder(holder);
+    const holderReport = report.holders.find((entry) => entry.address === holder);
+    expect(holderReport?.balances.note.value).toBe(ONE * 500n);
+    expect(noteReads).toBe(2);
+    expect(report.coverage.consistent).toBe(true);
+    expect(report.coverage.complete).toBe(true);
+    expect(report.coverage.inconsistencies).toEqual([]);
+  });
+
+  it("marks coverage inconsistent when values keep changing across retries", async () => {
+    const holder = account(3002);
+    mocks.ledger = { latest: 25_001, tx: 25_000 };
+    mocks.coverGatedBalance = 0n;
+    mocks.pooledNotes = 0n;
+    mocks.pooledGated = 0n;
+    let noteReads = 0;
+    mocks.noteBalance = (id) => {
+      if (id !== holder) return 0n;
+      noteReads += 1;
+      return noteReads % 2 === 1 ? ONE * 500n : 0n;
+    };
+    wireServerMocks();
+    seedCoverInstance();
+    const report = await reconcileConfiguredHolder(holder);
+    expect(noteReads).toBe(3);
+    expect(report.coverage.consistent).toBe(false);
+    expect(report.coverage.complete).toBe(false);
+    expect(report.coverage.inconsistencies.join(" ")).toMatch(
+      /coherent snapshot could not be established/,
+    );
+    expect(
+      report.coverage.warnings.some((warning) => warning.startsWith("inconsistent:")),
+    ).toBe(true);
   });
 });

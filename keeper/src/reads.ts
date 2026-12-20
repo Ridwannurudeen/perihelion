@@ -9,6 +9,7 @@ import {
 } from "@stellar/stellar-sdk/contract";
 import { Api, Server } from "@stellar/stellar-sdk/rpc";
 import { Status } from "./contracts/covered-escrow.js";
+import { Client as CoverClient } from "./contracts/cover.js";
 import type { Client as PoolClient, Reserve } from "./contracts/pool.js";
 import {
   NETWORK_DEFAULTS,
@@ -19,7 +20,6 @@ import {
   type NetworkName,
 } from "./config.js";
 import {
-  createIsEscrowReader,
   decodeRedeemRequest,
   decodeRedeemRequestedEvent,
   isSimulationError,
@@ -42,7 +42,6 @@ import { errorMessage } from "./logger.js";
 
 export {
   NETWORK_DEFAULTS,
-  createIsEscrowReader,
   decodeRedeemRequest,
   decodeRedeemRequestedEvent,
   isSimulationError,
@@ -348,6 +347,20 @@ export function recordSimulationLedger(tx: SimulationLedger, observe?: LedgerObs
   if (typeof ledger === "number") observe?.(ledger);
 }
 
+export function createIsEscrowReader(
+  rpcUrl: string,
+  networkPassphrase: string,
+  cover: string,
+  observe?: LedgerObserver,
+): (escrow: string) => Promise<boolean> {
+  const client = new CoverClient(readClientOptions(rpcUrl, networkPassphrase, cover));
+  return async (escrow: string): Promise<boolean> => {
+    const tx = await client.is_escrow({ escrow });
+    recordSimulationLedger(tx, observe);
+    return tx.result;
+  };
+}
+
 export function createSacClientCache(
   rpcUrl: string,
   networkPassphrase: string,
@@ -398,38 +411,34 @@ export async function readAuctionBlock(
   }
 }
 
-export async function readSacBalance(
-  client: SacClient,
-  holder: string,
+async function readSacResult<T>(
+  read: () => Promise<AssembledTransaction<T>>,
   observe?: LedgerObserver,
-): Promise<ReadResult<bigint>> {
+): Promise<ReadResult<T>> {
   try {
-    const tx = await client.balance({ id: holder });
+    const tx = await read();
     recordSimulationLedger(tx, observe);
     return { value: tx.result, error: null };
   } catch (error) {
-    if (isSimulationError(error)) {
-      return { value: null, error: errorMessage(error) };
-    }
+    if (isSimulationError(error)) return { value: null, error: errorMessage(error) };
     throw error;
   }
 }
 
-export async function readSacAuthorized(
+export function readSacBalance(
+  client: SacClient,
+  holder: string,
+  observe?: LedgerObserver,
+): Promise<ReadResult<bigint>> {
+  return readSacResult(() => client.balance({ id: holder }), observe);
+}
+
+export function readSacAuthorized(
   client: SacClient,
   holder: string,
   observe?: LedgerObserver,
 ): Promise<ReadResult<boolean>> {
-  try {
-    const tx = await client.authorized({ id: holder });
-    recordSimulationLedger(tx, observe);
-    return { value: tx.result, error: null };
-  } catch (error) {
-    if (isSimulationError(error)) {
-      return { value: null, error: errorMessage(error) };
-    }
-    throw error;
-  }
+  return readSacResult(() => client.authorized({ id: holder }), observe);
 }
 
 export function chunks<T>(items: readonly T[], size: number): T[][] {

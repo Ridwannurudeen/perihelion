@@ -335,7 +335,8 @@ function loanRead(params: {
   noteCollateral?: bigint;
   noteDebt?: bigint;
   auctionBlock?: number | null;
-  escrowAuthorized?: boolean;
+  escrowAuthorized?: boolean | null;
+  escrowAuthorizedError?: string;
 }): RawLoanRead {
   return {
     escrow: params.escrow,
@@ -360,7 +361,13 @@ function loanRead(params: {
     noteCollateral: params.noteCollateral ?? 0n,
     noteDebt: params.noteDebt ?? 0n,
     auctionBlock: params.auctionBlock ?? null,
-    escrowAuthorized: { value: params.escrowAuthorized ?? true, error: null },
+    escrowAuthorized:
+      params.escrowAuthorized === null
+        ? {
+            value: null,
+            error: params.escrowAuthorizedError ?? "escrow authorization unavailable",
+          }
+        : { value: params.escrowAuthorized ?? true, error: null },
   };
 }
 
@@ -1440,6 +1447,7 @@ describe("reconciliation report scenarios", () => {
       amount: null,
       minPayout: null,
       readyLedger: null,
+      ready: true,
       requestPoint: null,
       requestEvidence: "missing",
       payout: ONE * 400n,
@@ -1460,6 +1468,7 @@ describe("reconciliation report scenarios", () => {
       status: "cancelled",
       amount: null,
       requestEvidence: "missing",
+      ready: null,
       payout: null,
     });
     expect(cancelledHistory?.cancelledPoint?.ledger).toBe(210);
@@ -1467,6 +1476,16 @@ describe("reconciliation report scenarios", () => {
     expect(report.coverage.missingEvidence.join(" ")).toMatch(
       /no matching redeem_requested event/,
     );
+    const markdown = renderReconciliationMarkdown(report);
+    const completedLine = markdown
+      .split("\n")
+      .find((line) => line.startsWith("  - completed:"));
+    const cancelledLine = markdown
+      .split("\n")
+      .find((line) => line.startsWith("  - cancelled:"));
+    expect(completedLine).toContain("(ready)");
+    expect(completedLine).not.toContain("not ready");
+    expect(cancelledLine).toContain("(readiness unknown)");
   });
 
   it("marks the report inconsistent when collection crosses an unresolved state change", () => {
@@ -1502,6 +1521,26 @@ describe("reconciliation report scenarios", () => {
       true,
     );
     expect(renderReconciliationMarkdown(report)).toContain("Consistent: no");
+
+    const withinLedger = buildReconciliationReport(
+      baseData({
+        snapshot: point(100, "2026-12-20T10:00:00Z"),
+        collection: { startLedger: 100, cutoffLedger: 100, endLedger: 100 },
+        holders: [
+          holderRead({ address: holder, sources: ["cover_event"], gatedAuthorized: true }),
+        ],
+        events: {
+          cover: [decodeCoverEvent(request, COVER) as CoverEvent],
+          escrows: [],
+          gatedTransfers: [],
+          cashTransfers: [],
+        },
+      }),
+    );
+    expect(withinLedger.holders[0]?.redemptionEpisodes[0]?.status).toBe("unknown");
+    expect(withinLedger.coverage.consistent).toBe(true);
+    expect(withinLedger.coverage.complete).toBe(false);
+    expect(withinLedger.coverage.missingEvidence.join(" ")).toMatch(/outcome is unknown/);
   });
 
   it("matches pool-to-borrower proceeds by collateral transaction and reports ambiguity", () => {
@@ -1833,6 +1872,87 @@ describe("reconciliation report scenarios", () => {
     expect(unknown.coverage.complete).toBe(false);
     expect(unknown.coverage.missingEvidence.join(" ")).toMatch(/NOTE balance read failed/);
     expect(unknown.coverage.missingEvidence.join(" ")).toMatch(/Blend position read failed/);
+    const noteOnly = buildReconciliationReport(
+      baseData({
+        holders: [
+          holderRead({
+            address,
+            sources: ["configured"],
+            gatedAuthorized: true,
+            gatedBalance: 0n,
+            noteBalance: null,
+          }),
+        ],
+      }),
+    );
+    expect(noteOnly.holders).toHaveLength(1);
+    expect(noteOnly.coverage.missingEvidence.join(" ")).toMatch(/NOTE balance read failed/);
+    expect(noteOnly.coverage.missingEvidence.join(" ")).not.toMatch(
+      /Blend position read failed/,
+    );
+    const blendOnly = buildReconciliationReport(
+      baseData({
+        holders: [
+          holderRead({
+            address,
+            sources: ["configured"],
+            gatedAuthorized: true,
+            gatedBalance: 0n,
+            noteBalance: 0n,
+            blendUnavailable: "position read failed",
+          }),
+        ],
+      }),
+    );
+    expect(blendOnly.holders).toHaveLength(1);
+    expect(blendOnly.coverage.missingEvidence.join(" ")).toMatch(
+      /Blend position read failed/,
+    );
+    expect(blendOnly.coverage.missingEvidence.join(" ")).not.toMatch(
+      /NOTE balance read failed/,
+    );
+    const debtOnly = buildReconciliationReport(
+      baseData({
+        holders: [
+          holderRead({
+            address,
+            sources: ["configured"],
+            gatedAuthorized: true,
+            gatedBalance: 0n,
+            noteBalance: 0n,
+            debtTokens: ONE,
+            debt: ONE * 50n,
+          }),
+        ],
+      }),
+    );
+    expect(debtOnly.holders).toHaveLength(1);
+    expect(debtOnly.holders[0]?.blendExposure).toMatchObject({
+      status: "ok",
+      debtTokens: ONE,
+      debt: ONE * 50n,
+    });
+    const collateralTokensOnly = buildReconciliationReport(
+      baseData({
+        holders: [
+          holderRead({
+            address,
+            sources: ["configured"],
+            gatedAuthorized: true,
+            gatedBalance: 0n,
+            noteBalance: 0n,
+            noteCollateralTokens: 1n,
+            noteCollateral: 0n,
+          }),
+        ],
+      }),
+    );
+    expect(collateralTokensOnly.holders).toHaveLength(1);
+    expect(collateralTokensOnly.holders[0]?.blendExposure).toMatchObject({
+      status: "ok",
+      noteCollateralTokens: 1n,
+      noteCollateral: 0n,
+    });
     const knownZero = buildReconciliationReport(
       baseData({
         holders: [
@@ -1847,6 +1967,202 @@ describe("reconciliation report scenarios", () => {
       }),
     );
     expect(knownZero.holders).toEqual([]);
+  });
+
+  it("records failed cover and escrow sender authorization reads as missing evidence", () => {
+    const coverHolder = account(80);
+    const request = coverRequestedEnvelope({
+      holder: coverHolder,
+      amount: ONE * 100n,
+      minPayout: 0n,
+      readyLedger: 50,
+      ledger: 100,
+      closedAt: "2026-12-20T10:00:00Z",
+    });
+    const coverFailure = buildReconciliationReport(
+      baseData({
+        snapshot: point(200, "2026-12-20T10:02:00Z"),
+        cover: {
+          pooledNotes: ONE * 500n,
+          pooledGated: ONE * 400n,
+          pendingNotes: ONE * 100n,
+          gatedBalance: ONE * 400n,
+          gatedAuthorized: { value: null, error: "cover auth rpc failed" },
+        },
+        holders: [
+          holderRead({
+            address: coverHolder,
+            sources: ["cover_event"],
+            gatedAuthorized: true,
+            noteRegistered: true,
+          }),
+        ],
+        events: {
+          cover: [decodeCoverEvent(request, COVER) as CoverEvent],
+          escrows: [],
+          gatedTransfers: [],
+          cashTransfers: [],
+        },
+        pendingRedeemRequests: [
+          {
+            holder: coverHolder,
+            amount: ONE * 100n,
+            minPayout: 0n,
+            readyLedger: 50,
+          },
+        ],
+      }),
+    );
+    const coverPending = coverFailure.market.pendingRedeemRequests[0];
+    expect(coverPending?.status).toBe("conditional");
+    expect(coverPending?.detail).toMatch(/unknown authorization/);
+    expect(coverFailure.coverage.consistent).toBe(true);
+    expect(coverFailure.coverage.complete).toBe(false);
+    expect(coverFailure.coverage.missingEvidence.join(" ")).toMatch(
+      new RegExp(`cover ${COVER} GATED authorization read failed: cover auth rpc failed`),
+    );
+    expect(coverFailure.coverage.missingEvidence.join(" ")).not.toMatch(
+      /holder .* GATED authorization read failed/,
+    );
+
+    const borrower = account(81);
+    const buyer = account(82);
+    const escrow = escrowAddressForCounter(COVER, 44, PASS);
+    const escrowFailure = buildReconciliationReport(
+      baseData({
+        loans: [
+          loanRead({
+            escrow,
+            borrower,
+            buyer,
+            status: "Settled",
+            gatedBalance: ONE * 1000n,
+            cashBalance: ONE * 50n,
+            escrowAuthorized: null,
+            escrowAuthorizedError: "escrow auth rpc failed",
+          }),
+        ],
+        holders: [
+          holderRead({ address: buyer, sources: ["loan_party"], gatedAuthorized: true }),
+        ],
+      }),
+    );
+    const loan = escrowFailure.loans[0];
+    expect(loan?.pendingClaims.buyer.gatedStatus).toBe("conditional");
+    expect(loan?.pendingClaims.buyer.cashStatus).toBe("available");
+    expect(escrowFailure.coverage.consistent).toBe(true);
+    expect(escrowFailure.coverage.complete).toBe(false);
+    expect(escrowFailure.coverage.missingEvidence.join(" ")).toMatch(
+      new RegExp(`escrow ${escrow} GATED authorization read failed: escrow auth rpc failed`),
+    );
+    expect(escrowFailure.coverage.missingEvidence.join(" ")).not.toMatch(
+      /holder .* GATED authorization read failed/,
+    );
+  });
+
+  it("uses one capped GATED backing estimate and flags conflicting backing observations", () => {
+    const holder = account(83);
+    const request = coverRequestedEnvelope({
+      holder,
+      amount: ONE * 100n,
+      minPayout: 0n,
+      readyLedger: 100,
+      ledger: 50,
+      closedAt: "2026-12-20T10:00:00Z",
+    });
+    const report = buildReconciliationReport(
+      baseData({
+        snapshot: point(200, "2026-12-20T10:02:00Z"),
+        cover: {
+          pooledNotes: ONE * 500n,
+          pooledGated: ONE * 400n,
+          pendingNotes: ONE * 100n,
+          gatedBalance: ONE * 200n,
+          gatedAuthorized: { value: true, error: null },
+        },
+        holders: [
+          holderRead({
+            address: holder,
+            sources: ["cover_event"],
+            gatedAuthorized: true,
+            noteRegistered: true,
+            noteBalance: ONE * 100n,
+          }),
+        ],
+        events: {
+          cover: [decodeCoverEvent(request, COVER) as CoverEvent],
+          escrows: [],
+          gatedTransfers: [],
+          cashTransfers: [],
+        },
+        pendingRedeemRequests: [
+          { holder, amount: ONE * 100n, minPayout: 0n, readyLedger: 100 },
+        ],
+      }),
+    );
+    const pending = report.market.pendingRedeemRequests[0];
+    expect(pending?.ready).toBe(true);
+    expect(pending?.estimatedPayout).toBe(ONE * 40n);
+    const holderReport = report.holders.find((entry) => entry.address === holder);
+    expect(holderReport?.redemptionEpisodes[0]).toMatchObject({
+      status: "pending",
+      ready: true,
+      estimatedPayout: ONE * 40n,
+    });
+    expect(
+      holderReport?.pendingClaims.find((claim) => claim.kind === "redemption_request"),
+    ).toMatchObject({ amount: ONE * 40n });
+    expect(holderReport?.indirectNoteExposure.estimatedProRataGated).toBe(ONE * 40n);
+    expect(report.coverage.consistent).toBe(false);
+    expect(report.coverage.complete).toBe(false);
+    expect(report.coverage.inconsistencies.join(" ")).toMatch(
+      /backing observations conflict/,
+    );
+  });
+
+  it("distinguishes storage-backed pending requests from unmatched outcome events", () => {
+    const holder = account(84);
+    const report = buildReconciliationReport(
+      baseData({
+        cover: {
+          pooledNotes: ONE * 500n,
+          pooledGated: ONE * 400n,
+          pendingNotes: ONE * 100n,
+          gatedBalance: ONE * 400n,
+          gatedAuthorized: { value: true, error: null },
+        },
+        holders: [
+          holderRead({
+            address: holder,
+            sources: ["configured"],
+            gatedAuthorized: true,
+          }),
+        ],
+        pendingRedeemRequests: [
+          {
+            holder,
+            amount: ONE * 100n,
+            minPayout: ONE * 10n,
+            readyLedger: 500,
+          },
+        ],
+      }),
+    );
+    const episode = report.holders[0]?.redemptionEpisodes[0];
+    expect(episode).toMatchObject({
+      status: "pending",
+      requestEvidence: "missing",
+      amount: ONE * 100n,
+      minPayout: ONE * 10n,
+      readyLedger: 500,
+    });
+    const missing = report.coverage.missingEvidence.join(" ");
+    expect(missing).toMatch(
+      /redemption request for holder .* has no matching redeem_requested event; request timestamp and transaction hash are unknown \(amount, min payout and ready ledger are read from cover storage\)/,
+    );
+    expect(missing).not.toMatch(
+      /redemption pending for holder .* request amount, min payout, ready ledger and request time are unknown/,
+    );
   });
 
   it("sanitizes RPC provider credentials from reports and Markdown", () => {

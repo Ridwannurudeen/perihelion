@@ -233,8 +233,10 @@ describe("shared read primitives", () => {
     );
     const cursor = firstPage[99]?.id;
     if (!cursor) throw new Error("missing first page cursor");
+    const calls: Api.GetEventsRequest[] = [];
     const server = {
       getEvents: vi.fn(async (request: Api.GetEventsRequest) => {
+        calls.push(request);
         if (request.startLedger === 1) return response(firstPage, cursor);
         if (request.cursor === cursor) {
           return response([event(101, "101-0"), event(102, "102-0")], cursorFor(102));
@@ -247,5 +249,7 @@ describe("shared read primitives", () => {
     expect(result.warnings).toEqual([]);
     expect(result.events).toHaveLength(100);
     expect(result.events.every((entry) => entry.ledger === 100)).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.cursor).toBe(cursor);
   });
 });
