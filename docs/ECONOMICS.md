@@ -245,6 +245,69 @@ When a qualifying cover fill runs, the caller's top-up is calculated against the
 
 For the partial fill, `s` is set by Blend's auction and the tests assert only `s > 0` (`outsider_fill_cannot_take_note_or_gated`). On repayment instead of settlement, the borrower receives `1,000 - s` GATED and the buyer receives the full 1,000 USDC.
 
+## Experimental quoted reserve
+
+`contracts/reserve-quote` is an **experimental contract** on branch `audit/quotes` (worktree `../a-quotes`), not on this branch. It is proven only by **LOCAL gate tests with mocked authorization trees** (`gates/src/quotes.rs`, 16 tests using `MockAuth`/`MockAuthInvoke`; they model the invocation tree locally and do not exercise actual transaction signatures, and no testnet or mainnet transactions were sent). **It is not part of the 26 Dec testnet deployment.** The frozen contracts (`cover`, `covered-escrow`, `note`, `pool-governor`, `issuer-controller`) are unchanged on that branch.
+
+The quote makes the reserve provider's compensation explicit. The provider commits a reserve to one quote; the quoted borrower can draw it once in one atomic call; the borrower pays a stated premium only when that draw succeeds; and the whole quoted reserve stays in the loan's escrow as its settlement reserve.
+
+### Quote lifecycle
+
+- **Commit.** The constructor binds the market (cover, issuer controller, pool, GATED, NOTE, USDC asset), provider, borrower, `min_collateral`, `max_loan`, `reserve`, `activation_expiry`, `maturity`, `premium` and `min_proceeds`, and pulls the full `reserve` from the provider into the quote. Getters are `quote()`, `status()` and `escrow()`.
+- **Draw.** `draw(collateral, borrow, escrow)` is one atomic call requiring the borrower's authorization. It checks `Active` (`WrongState`), `now < activation_expiry` (`Expired`), `collateral >= min_collateral` (`CollateralBelowMin`), `0 < borrow <= max_loan` (`InvalidAmount`, `LoanAboveMax`), and `borrow - premium >= min_proceeds` (`ProceedsBelowMin`). It marks the quote `Drawn`, records the expected escrow address, pre-authorizes only that address for the cover's escrow constructor and the reserve pull, and calls `cover.open_loan(borrower, quote, reserve, maturity)`, which deploys the escrow and pulls the whole reserve from the quote. It rejects a different returned address (`EscrowMismatch`) or changed loan terms (`EscrowTermsMismatch`), calls `issuer-controller.authorize_escrow` and requires the escrow to be authorized on GATED (`NotAuthorized`), calls `escrow.open(collateral, borrow)`, and transfers `premium` from the borrower to the provider **last**. Any earlier failure reverts the whole call, so no premium is paid without a successful draw, and the premium is separate borrower cash: the reserve is never reduced by it.
+- **Cancel.** `cancel()` is provider-only while `Active` and returns the quote's full asset balance (the full reserve) to the provider. A `Drawn` or `Cancelled` quote fails `WrongState`.
+- **Release.** `release()` is provider-only once the drawn escrow is `Settled` (`NotSettled` otherwise). It calls `escrow.claim()` only if the escrow still holds cash or GATED, and treats `EscrowError::NothingToClaim` (4) as no current collection when the escrow holds GATED reserved for the borrower's deferred collateral or as backing for outstanding orphaned NOTE. It then forwards the quote's own cash and GATED balances to the provider; if both are zero it fails `NothingToRelease` (12). The frozen escrow's entitlement rules decide what leaves it; the quote does not take reserved borrower GATED.
+- **Storage maintenance.** Every entry point, including `quote()`, `status()` and `escrow()`, extends the quote's instance storage to 90 days whenever its remaining TTL is below 30 days. A quote held longer, or a drawn loan left open longer, needs a transaction that reaches it while less than 30 days of TTL remain (and before expiry; a read-only simulation does not persist the extension) to refresh it back to 90 days. If the entry is archived, the accessing transaction must restore it in its footprint (protocol 23 automatic restoration), and that same call refreshes it back to 90 days.
+- **Issuer setup.** GATED's admin must be held by `issuer-controller` with the cover approved, and the issuer owner must authorize each quote contract on GATED once (`set_authorized(quote, true)`) for settled GATED to pass through it, like a redeemer.
+
+### Measured quote terms
+
+Measured directly from `gates/src/quotes.rs` (`SCALAR_7 = 10_000_000`; quoted maturity 30 days, activation expiry 1 day; same-ledger draw and repayment means zero accrued interest, debt = 850 exactly). The 20/17 demo column is linear scaling of the measured terms by 1/50, not a separate test run.
+
+| Measure | Measured gate terms | 20/17 demo scale |
+|---|---:|---:|
+| Settlement reserve committed | 1,000.0000000 USDC | 20.0000000 USDC |
+| Borrower collateral | 1,000.0000000 GATED | 20.0000000 GATED |
+| Loan drawn | 850.0000000 USDC | 17.0000000 USDC |
+| Premium | 17.0000000 USDC | 0.3400000 USDC |
+| Premium as % of loan | 2.00% | 2.00% |
+| Premium as % of reserve | 1.70% | 1.70% |
+| Minimum proceeds / net to borrower on draw | 833.0000000 USDC | 16.6600000 USDC |
+| Reserve in escrow after draw | 1,000.0000000 USDC (intact) | 20.0000000 USDC |
+| Provider cash after repayment + release | 1,017.0000000 USDC | 20.3400000 USDC |
+| Provider net return on repayment | +17.0000000 USDC | +0.3400000 USDC |
+| Provider gross return on committed reserve for the tested repayment outcome | +1.70% | +1.70% |
+| Illustrative opportunity cost at 5% annual for 30 days | 4.1095890 USDC | 0.0821918 USDC |
+| Premium coverage of that illustrative 30-day opportunity cost | 4.14x | 4.14x |
+| Gross committed cash per USDC borrowed (reserve 1,000 + Blend loan 850, divided by 850) | 2.176x | 2.176x |
+
+The repayment return is an immediate-repayment measurement: `draw_pays_premium_only_on_success_and_preserves_reserve` advances no time, so the debt stays 850 USDC exactly. The 1.70% is the **gross return on committed reserve for the tested repayment outcome**, **not an annual or 30-day yield**. The 5% annual opportunity cost is illustrative arithmetic, not a measured duration or a promised return.
+
+Settlement path measured in `settle_release_claims_leftover_cash_and_collateral_for_the_provider` (borrower-called `settle`, no auction, no accrued interest):
+
+| Measure | Value |
+|---|---:|
+| Reserve before settlement | 1,000.0000000 USDC |
+| Debt repaid from reserve | 850.0000000 USDC |
+| Reserve used | 85% |
+| Leftover cash preserved and delivered to provider | 150.0000000 USDC (15%) |
+| Collateral delivered to provider | 1,000.0000000 GATED |
+| Provider cash after draw premium + settlement release | 167.0000000 USDC (17 premium + 150 leftover) |
+| Borrower cash retained | 833.0000000 USDC |
+| Borrower collateral retained | 0 GATED |
+
+On the repayment path the full 1,000 USDC reserve stays in the escrow during the loan and returns to the quote on repayment; `release` forwards it plus the 17 USDC premium to the provider. On the settlement path the reserve is spent only by the escrow's normal settlement, and the unused 150 USDC plus the 1,000 GATED are claimed and delivered to the provider through `release`.
+
+### Quote tests (`gates/src/quotes.rs`, 16, branch `audit/quotes`)
+
+All are LOCAL gate tests with mocked authorization trees; no testnet or mainnet transactions were sent, and the contract is not part of the 26 Dec testnet deployment.
+
+- `draw_pays_premium_only_on_success_and_preserves_reserve` — the 1,000/850/17 repayment path, the intact reserve in escrow after draw, the 1,017 USDC provider cash after release, a rejected replay, and a repeat `release()` failing `NothingToRelease` with balances unchanged.
+- `settle_release_claims_leftover_cash_and_collateral_for_the_provider` — the settlement table above, GATED delivered to the provider, and a repeat `release()` failing `NothingToRelease` with balances unchanged.
+- `no_draw_pays_no_premium_and_cancel_returns_the_reserve`, `expiry_rejects_draw_and_the_provider_recovers_the_reserve`, `altered_terms_are_rejected_without_moving_funds`, `minimum_proceeds_failure_opens_no_loan_and_pays_no_premium` (a borrow of 849.9999999 USDC, one atomic unit below 850, fails `ProceedsBelowMin` and pays no premium), `two_competing_offers_each_keep_their_terms_and_reserve` (1,000/850/17 and 800/500/10 offers).
+- `wrong_escrow_hint_reverts_atomically_and_quote_stays_usable`, `escrow_opening_failure_reverts_atomically_and_retry_succeeds`, `premium_payment_failure_reverts_atomically_and_retry_succeeds`, `draw_requires_an_approved_cover_and_reverts_atomically`, `only_the_borrower_can_draw_and_only_the_provider_can_cancel_or_release`, `draw_requires_the_borrower_signature_not_another_account`, `release_forwards_repayment_reserve_when_borrower_gated_is_deferred`.
+- `active_quote_refreshes_ttl_across_threshold_and_still_draws`, `drawn_quote_refreshes_ttl_across_threshold_and_restores_after_archival`.
+
 ## Capital efficiency
 
 - **Full reserve per loan.** The buyer reserves at least the principal (`borrow <= reserve`; `ReserveBelowLoan`) and one reserve cannot back a second loan (`second_loan_needs_its_own_reserve`). Two loans need two reserves.

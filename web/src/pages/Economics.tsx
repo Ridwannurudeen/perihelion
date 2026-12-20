@@ -50,8 +50,9 @@ export default function Economics() {
         <p>
           Interest goes to Blend’s USDC suppliers. The buyer’s reserve stays
           idle in a separate escrow. Each loan needs its own reserve at least as
-          large as the principal. Perihelion charges no fee and pays the buyer
-          no yield.
+          large as the principal. Perihelion’s covered-loan contracts charge no
+          fee and pay the buyer no yield; the experimental quote contract below
+          adds a premium paid by the borrower.
         </p>
         <p>
           On repayment, the borrower pays the debt including interest. On
@@ -73,6 +74,63 @@ export default function Economics() {
           auction or after maturity. If the shortfall exceeds the caller’s{" "}
           <code>max_topup</code>, settlement fails. The reserve can stay locked
           until someone covers the difference or the borrower repays.
+        </p>
+      </section>
+      <section id="quoted-reserve">
+        <h2>Quoted reserve (experimental)</h2>
+        <p>
+          A separate contract, <code>reserve-quote</code>, is on branch{" "}
+          <code>audit/quotes</code> only. It is experimental and is not part of
+          the 26 December testnet deployment. It holds a reserve provider’s
+          USDC and lets a quoted borrower draw it in one atomic call that opens
+          the covered loan and then pays a stated premium from the borrower to
+          the provider. The premium is paid only if the draw succeeds, and the
+          whole reserve stays in the loan’s escrow.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Measured local gate terms</th>
+              <th scope="col">USDC</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Reserve committed</th>
+              <td>1,000</td>
+            </tr>
+            <tr>
+              <th scope="row">Loan drawn</th>
+              <td>850</td>
+            </tr>
+            <tr>
+              <th scope="row">Premium (2.00% of loan, 1.70% of reserve)</th>
+              <td>17</td>
+            </tr>
+            <tr>
+              <th scope="row">Net proceeds to borrower on draw</th>
+              <td>833</td>
+            </tr>
+            <tr>
+              <th scope="row">Provider cash after repayment and release</th>
+              <td>1,017</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          Local gate tests in <code>gates/src/quotes.rs</code> prove this: 16
+          tests with mocked authorization trees, including{" "}
+          <code>draw_pays_premium_only_on_success_and_preserves_reserve</code>.{" "}
+          Another is{" "}
+          <code>settle_release_claims_leftover_cash_and_collateral_for_the_provider</code>.
+          No testnet or mainnet transactions were sent. On settlement,{" "}
+          <code>release</code> claims only what the frozen escrow entitles its
+          buyer to and forwards the quote’s cash and GATED to the provider. The
+          1.70% is the gross return on committed reserve for the tested
+          repayment outcome, an immediate repayment with no elapsed time; it is
+          not an annual or 30-day yield. A 30-day opportunity cost of 4.1095890
+          USDC at 5% annual is illustrative arithmetic, and the 17 USDC premium
+          covers it 4.14×.
         </p>
       </section>
       <section id="liquidation">
