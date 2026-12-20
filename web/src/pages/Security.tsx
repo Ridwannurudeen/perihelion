@@ -310,9 +310,9 @@ export default function Security() {
           850.0004272 USDC debt, with buyers receiving 149.9999985 and
           149.9995728 USDC plus 1,000 GATED. After a 99% outside fill, delayed
           settlement carries 429.2502158 USDC debt; the buyer spends 4.2500022
-          USDC and receives 995.7499978 USDC plus 10 GATED, the bidder keeps
-          990 GATED with 420.7502115 USDC debt, and backstop liability changes
-          by +4,250,000,000 dTokens. On the full-reserve loan, zero and
+          USDC and receives 995.7499978 USDC plus 10 GATED, the bidder owed
+          420.7502115 USDC after settlement, repaid it in full, then redeemed
+          990 GATED, and backstop liability changes by +4,250,000,000 dTokens. On the full-reserve loan, zero and
           4,271-stroop top-ups fail <code>TopupTooLow</code> against the
           4,272-stroop (0.0004272 USDC) shortfall, while 4,272 stroops succeeds
           with the buyer spending 850.0000000 USDC and receiving 1,000 GATED. On
@@ -329,8 +329,9 @@ export default function Security() {
           <code>experiment_d_matched_auction_positions_and_approval_paths</code>{" "}
           (<code>gates/src/audit.rs</code>) are 1,000 tokens each (GATED direct,
           NOTE covered) with 425.0002136 USDC debt and a 100 USDC extra borrow;
-          restricted withdrawal fails before approval in both, covered
-          registration before issuer approval fails{" "}
+          after both bidders repay their entire debt, including the additional
+          100 USDC borrow, restricted withdrawal fails before approval in both,
+          covered registration before issuer approval fails{" "}
           <code>CoverError::NotAuthorized</code>, direct delivery needs issuer
           authorization only, and covered delivery needs{" "}
           <code>register_redeemer</code> plus withdrawal,{" "}

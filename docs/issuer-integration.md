@@ -94,16 +94,16 @@ The read-only reconciliation report is implemented in `keeper/src/reconciliation
 
 **How a transfer agent uses it**
 
-1. Point `--deployment` at the market's deployment record (the same shape as `deployments/local.json` or `deployments/testnet.json`, with `contracts.cover`, `contracts.pool`, `contracts.gated` and optionally `contracts.note` and `contracts.cash`/`contracts.usdc`). Pass `--network`, `--rpc-url` or `--out` to override the network, RPC endpoint or output directory, and pass repeatable `--holder <address>` entries for any holder or counterparty the transfer agent has on record that the automatic candidates would miss.
+1. Point `--deployment` at an existing deployment record (the same shape as `deployments/testnet.json`, or `deployments/local.json` after `bash scripts/local/deploy.sh` has written it, with `contracts.cover`, `contracts.pool` and `contracts.gated`). `contracts.note` and `contracts.cash`/`contracts.usdc` are optional when at least one loan is discovered, but they are required when no loans are discovered because they cannot be derived. If passed, `--network` must match the deployment record's `network` (it cannot select a different network); `--rpc-url` and `--out` override the RPC endpoint and output directory. Pass repeatable `--holder <address>` entries for any holder or counterparty the transfer agent has on record that the automatic candidates would miss.
 2. Run from `keeper/`:
 
    ```bash
    npm run reconcile -- --deployment ../deployments/local.json --out ../reports/reconciliation
    ```
 
-   The command needs no keeper key, signs nothing and sends no transaction, and makes no on-chain writes. It writes only `reconciliation.json` and `reconciliation.md` into the output directory.
+   The example's `../deployments/local.json` exists only after `bash scripts/local/deploy.sh` writes the local deployment record; otherwise point `--deployment` at an existing record such as `../deployments/testnet.json`. The command needs no keeper key, signs nothing and sends no transaction, and makes no on-chain writes. It writes only `reconciliation.json` and `reconciliation.md` into the output directory.
 3. Compare the report with the transfer agent's official ownership record. `reconciliation.md` provides the readable per-loan and per-holder sections; `reconciliation.json` is the complete structured report with big integers as decimal strings.
-4. Check `coverage.complete` and `coverage.consistent` before relying on the report. Resolve every listed `issuerDecisions` id with the issuer, and review `coverage.warnings` and `coverage.missingEvidence` for gaps. The report is incomplete or inconsistent when event windows cannot be exhausted, RPC responses lag the requested ledger, reads mix stale and fresh ledgers after retries, discovery misses an escrow, or required events or reads are missing; it never fills those gaps silently.
+4. Check both `coverage.complete` and `coverage.consistent` before relying on the report. Missing evidence or incomplete collection makes coverage incomplete; recorded inconsistencies additionally make it inconsistent. Resolve every listed `issuerDecisions` id with the issuer, and review `coverage.warnings` and `coverage.missingEvidence` for gaps. Event windows that cannot be exhausted, lagging RPC responses, mixed stale and fresh ledger reads after retries, missed escrow discovery, and missing required events or reads are reported; the tool never fills those gaps silently.
 
 For each loan, position or holder the report lets the transfer agent reconcile:
 

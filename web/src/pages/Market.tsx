@@ -234,8 +234,9 @@ export default function Market() {
           and 149.9995728 USDC plus 1,000 GATED. A delayed settle after a 99%
           outside fill carries 429.2502158 USDC debt; the buyer spends
           4.2500022 USDC and receives 995.7499978 USDC plus 10 GATED, the
-          bidder keeps 990 GATED with 420.7502115 USDC debt, and backstop
-          liability changes by +4,250,000,000 dTokens (debt accounting units).
+          bidder owed 420.7502115 USDC after settlement, repaid it in full,
+          then redeemed 990 GATED, and backstop liability changes by
+          +4,250,000,000 dTokens (debt accounting units).
           On the full-reserve loan, zero and 4,271-stroop top-ups fail{" "}
           <code>TopupTooLow</code> against the 4,272-stroop (0.0004272 USDC)
           shortfall, while 4,272 stroops succeeds; on ice or frozen, age 300

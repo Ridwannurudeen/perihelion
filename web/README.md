@@ -768,6 +768,7 @@ yet, and distinguishes current source behavior from the historical desk.
 - `src/motion.test.ts` — reduced motion, explicit freeze, timing budgets and orbit geometry.
 - `e2e/motion.spec.ts` — browser freeze hook and pause/resume behavior (`e2e/motion.spec.ts:32-41`).
 - `src/routes.test.tsx` — console aliases, public route isolation and inline markdown escaping.
+- `src/pages/Economics.test.tsx` — the experimental quoted-reserve terms, caveats and sample tests on the economics page.
 - `web/e2e/local.spec.ts`, `e2e/testnet.spec.ts`, `e2e/routing.spec.ts`,
   `e2e/polish.spec.ts`, `e2e/motion.spec.ts`, `e2e/helpers.ts` — browser
   end-to-end coverage against the local network (reads, covered-loan happy

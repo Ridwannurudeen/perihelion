@@ -32,7 +32,7 @@ export CARGO_TARGET_DIR="$HOME/perihelion-target"
 make verify
 ```
 
-**What it proves:** `make verify` checks the pinned Blend wasm hashes against `blend-wasm/SHA256SUMS`, builds `covered-escrow`, `title-escrow` and `pool-governor` with `--locked`, and compares the built artifacts with the checked-in test fixtures (`gates/testdata/covered_escrow.wasm`, `contracts/title-desk/testdata/title_escrow.wasm`, and `contracts/pool-governor/testdata/pool_governor.wasm` when present). A clean exit shows the local suite is running against the pinned, unmodified Blend wasm and the repository fixtures. A first build can take longer than five minutes; if your environment is not set up, read the recorded results linked above instead.
+**What it proves:** `make verify` checks the pinned Blend wasm hashes against `blend-wasm/SHA256SUMS`, builds `covered-escrow`, `title-escrow` and `pool-governor` with `--locked`, and compares the built artifacts with the checked-in test fixtures (`gates/testdata/covered_escrow.wasm`, `contracts/title-desk/testdata/title_escrow.wasm`, and `contracts/pool-governor/testdata/pool_governor.wasm` when present). It verifies artifact hashes and fixture equivalence only; it does not run the gate suite. A clean exit shows the local artifacts match the pinned, unmodified Blend wasm and repository fixtures. Run the gate tests in the next step. A first build can take longer than five minutes; if your environment is not set up, read the recorded results linked above instead.
 
 ### 2:00–3:30 — Run the gate tests
 
@@ -44,10 +44,10 @@ cargo test --workspace --exclude gates
 **What each proves (local evidence):**
 
 - `gates/src/gate_b.rs`: on a stock pool listing GATED directly, an unapproved stranger fills a liquidation, holds the GATED position, borrows 100 USDC against it, and cannot withdraw GATED.
-- `gates/src/gate_e.rs`: Blend accepts the restricted NOTE receipt as a reserve; an unregistered liquidation filler holds the NOTE position but cannot withdraw NOTE (`NotAllowed`) and the pool balance is unchanged.
+- `gates/src/gate_e.rs`: Blend accepts the restricted NOTE receipt as a reserve; an unregistered liquidation filler holds the NOTE position, withdrawal fails and the pool balance is unchanged. Gate E does not assert the specific error; the `NoteError::NotAllowed` withdrawal error is asserted in `unauthorized_outsider_cannot_register_or_withdraw_note` (`gates/src/attacks.rs:1306-1368`).
 - `gates/src/attacks.rs` (50), `gates/src/covered.rs` (15), `gates/src/pool_status.rs` (19), `gates/src/governor_attacks.rs` (21), `gates/src/invariants.rs` (4), `gates/src/controller.rs` (2): covered exits, deferred transfers, orphan sync, delays and cancellation, on-ice/frozen auctions, governor bounds, issuer controller with the real cover, and randomized invariants.
 - `cargo test --workspace --exclude gates` runs the contract unit tests (83: cover, cover-standin, issuer-controller, note, pool-governor, title-desk, title-escrow) including NOTE amount validation and title-mode fault attribution.
-- The seven Priority 4 matched controls (`gates/src/audit.rs`) and the two companion controls are on branch `audit/contracts` in `../a-contracts`, not in this checkout; their measured results are in [docs/conformance.md](conformance.md).
+- The seven Priority 4 matched controls (`gates/src/audit.rs`) and the two companion controls require branch `audit/contracts`, not present at the reviewed base `65bd5e2` or in this checkout; their measured results are in [docs/conformance.md](conformance.md). Once `audit/contracts` merges to `main`, run `cargo test -p gates <test-name>` from a normal clone of `main`.
 
 A `grep` or pipe can hide a failing test; check Cargo's exit status directly.
 
@@ -90,7 +90,7 @@ On this branch `/status` is the status/recorded-transactions page; the Trace a l
 
 ## 4. Deeper local checks (optional, still not testnet)
 
-- **Priority 4 matched controls:** on branch `audit/contracts` in `../a-contracts`, run `cargo test -p gates experiment_a_frozen_escrow_settlement_and_recovery -- --nocapture` (and the other tests listed in [docs/conformance.md](conformance.md)). These are local gate tests.
+- **Priority 4 matched controls:** these tests require branch `audit/contracts` (not present at the reviewed base `65bd5e2`). With that branch checked out, or from `main` after it merges, run `cargo test -p gates experiment_a_frozen_escrow_settlement_and_recovery` (and the other tests listed in [docs/conformance.md](conformance.md)) from a normal clone. These are local gate tests.
 - **Local demo rehearsal:** `make demo NETWORK=local` runs an isolated quickstart network; see [docs/local-demo.md](local-demo.md). Local runs are kept separate from testnet files.
 - **Keeper:** `cd keeper && npm ci && npm test`; local-network integration and long-redemption evidence are in [keeper/README.md](../keeper/README.md) and [keeper/test/local/long-redeem.result.md](../keeper/test/local/long-redeem.result.md).
 - **Transfer-agent reconciliation:** read-only `npm run reconcile` in `keeper/` writes `reconciliation.json` and `reconciliation.md` from contract state and events without signing or sending anything, covered by `keeper/test/reconciliation.test.ts`, `keeper/test/reconciliation-collect.test.ts` and `keeper/test/reads.test.ts` (see [keeper/README.md](../keeper/README.md#reconciliation-report)).

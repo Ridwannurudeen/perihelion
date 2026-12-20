@@ -247,9 +247,10 @@ export default function How() {
           backstop liability change 0, and buyers receiving 149.9999985 and
           149.9995728 USDC plus 1,000 GATED. After a 99% outside fill, delayed
           settlement carries 429.2502158 USDC debt; the buyer spends 4.2500022
-          USDC and receives 995.7499978 USDC plus 10 GATED, the bidder keeps
-          990 GATED with 420.7502115 USDC debt, and backstop liability changes
-          by +4,250,000,000 dTokens (debt accounting units). On the
+          USDC and receives 995.7499978 USDC plus 10 GATED, the bidder owed
+          420.7502115 USDC after settlement, repaid it in full, then redeemed
+          990 GATED, and backstop liability changes by +4,250,000,000 dTokens
+          (debt accounting units). On the
           full-reserve loan the 0.0004272 USDC shortfall is 4,272 stroops;
           zero and 4,271-stroop top-ups fail <code>TopupTooLow</code> with no
           state change, and 4,272 stroops succeeds with the buyer spending
@@ -268,9 +269,11 @@ export default function How() {
           <code>experiment_d_matched_auction_positions_and_approval_paths</code>{" "}
           (<code>gates/src/audit.rs</code>) give each unapproved bidder a
           1,000-token position (GATED direct, NOTE covered) with 425.0002136
-          USDC debt, and each can borrow 100 USDC against it. Restricted
-          withdrawal fails before approval in both; covered registration before
-          issuer approval fails <code>CoverError::NotAuthorized</code>. Direct
+          USDC debt, and each can borrow 100 USDC against it. After both
+          bidders repay their entire debt, including the additional 100 USDC
+          borrow, restricted withdrawal fails before approval in both; covered
+          registration before issuer approval fails{" "}
+          <code>CoverError::NotAuthorized</code>. Direct
           delivery needs only issuer authorization; covered delivery also needs{" "}
           <code>register_redeemer</code> and, after withdrawal and{" "}
           <code>request_redeem</code>, the 17,280-ledger delay and{" "}

@@ -267,8 +267,8 @@ collateral, buyer for the cash reserve), the contract custody addresses (the
 loan escrow and the cover's shared pool), deposit quantities and times with
 their event or state-only source, each escrow exit and its time in escrow, the
 remaining GATED held in escrow, transfers into and elapsed time in the cover's
-shared pool, GATED recipient authorization for buyer, borrower and escrow, NOTE
-registration, pending buyer and borrower claims (including stored
+shared pool, GATED recipient authorization for buyer, borrower and escrow,
+pending buyer and borrower claims (including stored
 `BorrowerGated` entitlement and shortfall), final delivery records and status,
 and unresolved dividend or income questions. For each holder it records roles,
 GATED authorization and NOTE registration, GATED and NOTE balances, Blend NOTE
@@ -358,10 +358,13 @@ balances, GATED authorization, NOTE registration and Blend positions, and
 pending redemption storage reads. A single attempt is accepted when no tracked
 value was observed below the maximum ledger observed in that attempt.
 
-Otherwise `collectReconciliationData` retries, up to three attempts. A retry is
-accepted only when its state signature (`cover`, `loans`, `holders` and
-`pendingRedeemRequests`) matches the previous attempt and every tracked value
-was freshly observed at or beyond the previous attempt's revalidation boundary.
+Otherwise `collectReconciliationData` retries, up to three attempts. A fully
+fresh attempt (no tracked value observed below the maximum ledger observed in
+that attempt) is accepted immediately. When a retry still contains mixed-ledger
+observations, it is accepted only when its state signature (`cover`, `loans`,
+`holders` and `pendingRedeemRequests`) matches the previous attempt and every
+tracked value was freshly observed at or beyond the previous attempt's
+revalidation boundary.
 Persistently stale observations after three attempts add a
 `collectionInconsistencies` entry that names the stale keys and ledgers and the
 maximum observed ledger; it forces `consistent: false` and `complete: false`.
@@ -379,7 +382,7 @@ Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection w
 
 ## Tests
 
-- `npm test` runs 147 Vitest unit tests across eleven files: position/orphan/shortfall rounding,
+- `npm test` runs 147 Vitest unit tests across 11 files: position/orphan/shortfall rounding,
   every decision rule and boundary (including pending redeem readiness, the
   payout-floor log, zero-bid live-auction settle simulation, degraded
   redemption skipping, action ordering, deferred redemption after failed or

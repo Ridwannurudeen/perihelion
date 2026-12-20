@@ -118,7 +118,7 @@ export default function Economics() {
           </tbody>
         </table>
         <p>
-          Local gate tests in <code>gates/src/quotes.rs</code> prove this: 16
+          Local gate tests in <code>gates/src/quotes.rs</code> prove this: 17
           tests with mocked authorization trees, including{" "}
           <code>draw_pays_premium_only_on_success_and_preserves_reserve</code>.{" "}
           Another is{" "}
@@ -221,9 +221,10 @@ export default function Economics() {
           850.0004272 USDC debt, with buyers receiving 149.9999985 and
           149.9995728 USDC plus 1,000 GATED. After a 99% outside fill, delayed
           settlement carries 429.2502158 USDC debt; the buyer spends 4.2500022
-          USDC and receives 995.7499978 USDC plus 10 GATED, the bidder keeps
-          990 GATED with 420.7502115 USDC debt, and backstop liability changes
-          by +4,250,000,000 dTokens (debt accounting units). On the
+          USDC and receives 995.7499978 USDC plus 10 GATED, the bidder owed
+          420.7502115 USDC after settlement, repaid it in full, then redeemed
+          990 GATED, and backstop liability changes by +4,250,000,000 dTokens
+          (debt accounting units). On the
           full-reserve loan, zero and 4,271-stroop top-ups fail{" "}
           <code>TopupTooLow</code> against the 4,272-stroop (0.0004272 USDC)
           shortfall, while 4,272 stroops succeeds with the buyer spending
@@ -239,8 +240,9 @@ export default function Economics() {
           escrow, escrow to cover and cover to bidder. Matched positions in{" "}
           <code>experiment_d_matched_auction_positions_and_approval_paths</code>{" "}
           (<code>gates/src/audit.rs</code>) are 1,000 tokens each with
-          425.0002136 USDC debt and a 100 USDC extra borrow; direct delivery
-          needs issuer authorization only, covered delivery also needs{" "}
+          425.0002136 USDC debt and a 100 USDC extra borrow; after both bidders
+          repay their entire debt, including the additional 100 USDC borrow,
+          direct delivery needs issuer authorization only, covered delivery also needs{" "}
           <code>register_redeemer</code> and, after withdrawal and{" "}
           <code>request_redeem</code>, the 17,280-ledger delay and{" "}
           <code>complete_redeem</code>. Final bidder GATED is 1,000 in both.
