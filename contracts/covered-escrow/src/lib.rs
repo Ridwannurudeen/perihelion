@@ -550,16 +550,21 @@ impl CoveredEscrow {
     pub fn withdraw_gated(e: Env) {
         let loan = load(&e);
         loan.borrower.require_auth();
-        let amount = borrower_gated(&e);
+        let me = e.current_contract_address();
+        let gated = token::Client::new(&e, &loan.gated);
+        let entitlement = borrower_gated(&e);
+        let amount = entitlement.min(gated.balance(&me));
         if amount == 0 {
             panic_with_error!(&e, EscrowError::NothingToClaim);
         }
-        e.storage().instance().remove(&Key::BorrowerGated);
-        token::Client::new(&e, &loan.gated).transfer(
-            &e.current_contract_address(),
-            &loan.borrower,
-            &amount,
-        );
+        if amount == entitlement {
+            e.storage().instance().remove(&Key::BorrowerGated);
+        } else {
+            e.storage()
+                .instance()
+                .set(&Key::BorrowerGated, &(entitlement - amount));
+        }
+        gated.transfer(&me, &loan.borrower, &amount);
         GatedWithdrawn {
             borrower: loan.borrower,
             amount,

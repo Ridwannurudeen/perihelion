@@ -181,7 +181,7 @@ fn repay_succeeds_with_escrow_deauthorized() {
     let f = &c.cf.f;
     let e = &f.env;
     let escrow = &c.escrow.address;
-    repay_with_escrow_deauthorized(&c);
+    repay_with_escrow_deauthorized(&c, COLLATERAL);
 
     assert_eq!(c.escrow.loan().status, Status::Settled);
     let positions = f.pool.get_positions(escrow);
@@ -202,7 +202,7 @@ fn repay_succeeds_with_escrow_deauthorized() {
     f.gated.admin.set_authorized(escrow, &true);
     sign_withdraw_gated(&c, &c.borrower);
     c.escrow.withdraw_gated();
-    assert_gated_event(&c, "gated_withdrawn");
+    assert_gated_event(&c, "gated_withdrawn", COLLATERAL);
     sign_withdraw_gated(&c, &c.borrower);
     let repeated = c.escrow.try_withdraw_gated();
     e.mock_all_auths();
@@ -216,7 +216,116 @@ fn repay_succeeds_with_escrow_deauthorized() {
     assert_eq!(f.gated.token.balance(escrow), 0);
 }
 
-fn repay_with_escrow_deauthorized(c: &Covered) {
+#[test]
+fn partial_clawback_does_not_strand_deferred_borrower_gated() {
+    let c = open_covered_loan();
+    assert_partial_clawback_recovery(&c, 0, false);
+}
+
+#[test]
+fn partial_clawback_withdraw_before_orphan_sync() {
+    assert_partial_clawback_with_orphans(false);
+}
+
+#[test]
+fn partial_clawback_sync_before_withdraw() {
+    assert_partial_clawback_with_orphans(true);
+}
+
+fn assert_partial_clawback_with_orphans(sync_first: bool) {
+    let c = open_covered_loan();
+    let f = &c.cf.f;
+    let escrow = &c.escrow.address;
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE),
+        ],
+    );
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(escrow);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![&f.env, f.request(REQ_FILL_USER_LIQUIDATION, escrow, 50)],
+    );
+    let note_index = f.pool.get_reserve(&f.note.id).config.index;
+    let orphans = f
+        .pool
+        .get_positions(&liquidator)
+        .collateral
+        .get(note_index)
+        .unwrap();
+    assert!(orphans > 0 && orphans < COLLATERAL);
+
+    assert_partial_clawback_recovery(&c, orphans, sync_first);
+}
+
+fn assert_partial_clawback_recovery(c: &Covered, orphans: i128, sync_first: bool) {
+    let f = &c.cf.f;
+    let escrow = &c.escrow.address;
+    let entitlement = COLLATERAL - orphans;
+    repay_with_escrow_deauthorized(c, entitlement);
+    assert_eq!(c.escrow.loan().status, Status::Settled);
+    assert_eq!(c.cf.cover.outstanding(escrow), orphans);
+    assert_eq!(c.cf.cover.pooled_notes(), 0);
+    assert_eq!(f.gated.token.balance(escrow), COLLATERAL);
+
+    // Impair both the orphan backing and the borrower's deferred collateral.
+    let remainder = entitlement / 10;
+    let surviving = entitlement - remainder;
+    f.gated.admin.clawback(escrow, &(orphans + remainder));
+    f.gated.admin.set_authorized(escrow, &true);
+
+    if sync_first {
+        c.escrow.sync_orphans();
+    }
+    let nothing_to_claim = Err(Ok(Error::from_contract_error(
+        EscrowError::NothingToClaim as u32,
+    )));
+    sign_claim(c);
+    assert_eq!(c.escrow.try_claim(), nothing_to_claim);
+    assert_eq!(f.gated.token.balance(escrow), surviving);
+
+    sign_withdraw_gated(c, &c.borrower);
+    assert_eq!(c.escrow.try_withdraw_gated(), Ok(Ok(())));
+    assert_gated_event(c, "gated_withdrawn", surviving);
+    assert_eq!(f.gated.token.balance(&c.borrower), surviving);
+    assert_eq!(f.gated.token.balance(escrow), 0);
+
+    sign_withdraw_gated(c, &c.borrower);
+    assert_eq!(c.escrow.try_withdraw_gated(), nothing_to_claim);
+    assert_eq!(f.gated.token.balance(&c.borrower), surviving);
+    assert_eq!(f.gated.token.balance(&c.buyer), 0);
+
+    f.env.mock_auths(&[]);
+    if !sync_first {
+        assert_eq!(c.cf.cover.outstanding(escrow), orphans);
+        c.escrow.sync_orphans();
+    }
+    assert_eq!(c.cf.cover.outstanding(escrow), 0);
+    assert_eq!(c.cf.cover.pooled_notes(), orphans);
+    assert_eq!(c.cf.cover.pooled_gated(), 0);
+    assert_eq!(f.gated.token.balance(&c.cf.cover_id), 0);
+
+    f.env.mock_all_auths();
+    f.gated.admin.mint(escrow, &(remainder + 1));
+    sign_withdraw_gated(c, &c.borrower);
+    c.escrow.withdraw_gated();
+    assert_gated_event(c, "gated_withdrawn", remainder);
+    assert_eq!(f.gated.token.balance(&c.borrower), entitlement);
+    assert_eq!(f.gated.token.balance(escrow), 1);
+}
+
+fn repay_with_escrow_deauthorized(c: &Covered, deferred: i128) {
     let f = &c.cf.f;
     f.gated.admin.set_authorized(&c.escrow.address, &false);
     let debt = c.cf.usdc_debt(&c.escrow.address);
@@ -224,10 +333,10 @@ fn repay_with_escrow_deauthorized(c: &Covered) {
     let repaid = c.escrow.try_repay(&debt);
     f.env.mock_all_auths();
     assert_eq!(repaid, Ok(Ok(())));
-    assert_gated_event(c, "borrower_gated_held");
+    assert_gated_event(c, "borrower_gated_held", deferred);
 }
 
-fn assert_gated_event(c: &Covered, topic: &str) {
+fn assert_gated_event(c: &Covered, topic: &str, amount: i128) {
     let e = &c.cf.f.env;
     let escrow = &c.escrow.address;
     let expected: Vec<(Address, Vec<Val>, Val)> = vec![
@@ -235,7 +344,7 @@ fn assert_gated_event(c: &Covered, topic: &str) {
         (
             escrow.clone(),
             (Symbol::new(e, topic), c.borrower.clone()).into_val(e),
-            COLLATERAL.into_val(e),
+            amount.into_val(e),
         ),
     ];
     assert_eq!(e.events().all().filter_by_contract(escrow), expected);
@@ -258,7 +367,7 @@ fn sign_withdraw_gated(c: &Covered, signer: &Address) {
 fn buyer_claim_excludes_deferred_borrower_gated() {
     let c = open_covered_loan();
     let f = &c.cf.f;
-    repay_with_escrow_deauthorized(&c);
+    repay_with_escrow_deauthorized(&c, COLLATERAL);
     f.gated.admin.set_authorized(&c.escrow.address, &true);
 
     sign_claim(&c);
@@ -280,7 +389,7 @@ fn stranger_cannot_withdraw_deferred_borrower_gated() {
     let f = &c.cf.f;
     let e = &f.env;
     let escrow = &c.escrow.address;
-    repay_with_escrow_deauthorized(&c);
+    repay_with_escrow_deauthorized(&c, COLLATERAL);
     f.gated.admin.set_authorized(escrow, &true);
 
     let stranger = Address::generate(e);
