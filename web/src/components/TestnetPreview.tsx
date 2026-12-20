@@ -1,5 +1,6 @@
 import { poolStatusLabel, toUnderlyingCeil, toUnderlyingFloor } from "../lib/auction";
 import type { Deployment } from "../lib/deployment";
+import type { EvidenceView } from "../lib/evidence";
 import {
   formatInteger,
   formatOraclePrice,
@@ -32,7 +33,7 @@ export function TestnetPreview({
 }: {
   overview: TestnetOverview;
   deployment: Deployment;
-  evidence?: import("../lib/evidence").EvidenceView | null;
+  evidence?: EvidenceView | null;
 }) {
   const network = useNetwork();
   const queued = overview.noteReserve.queued;
