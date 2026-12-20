@@ -933,7 +933,7 @@ fn guard_rejects_duplicate_sources() {
 }
 
 #[test]
-fn guard_rejects_expired_quote() {
+fn guard_ignores_expired_quote_capacity() {
     let m = market();
     let e = &m.cf.f.env;
     let now = e.ledger().timestamp();
@@ -951,6 +951,26 @@ fn guard_rejects_expired_quote() {
     ];
     expect_guard_error(&m, &borrower, &buyer, &a, GuardError::NoSettlementCapacity);
     assert_eq!(m.cf.f.usdc.token.balance(&buyer), RESERVE);
+
+    // The expired quote is ignored: it adds no capacity and its 0.85 price is
+    // not range-checked, so the valid quote still admits the loan.
+    let mut a = admission(&m.cf);
+    let valid = a.quotes.get(0).unwrap();
+    a.quotes = vec![
+        e,
+        valid,
+        DealerQuote {
+            dealer: Address::generate(e),
+            price: 0_8500000,
+            capacity: RESERVE,
+            expires_at: now - 1,
+            executable: true,
+        },
+    ];
+    let escrow_id = open_through_guard(&m, &borrower, &buyer, &a);
+    let escrow = CoveredEscrowClient::new(e, &escrow_id);
+    assert_eq!(escrow.loan().status, Status::Open);
+    assert_eq!(m.cf.f.usdc.token.balance(&buyer), 0);
 }
 
 #[test]
@@ -1011,6 +1031,15 @@ fn guard_requires_buyer_and_borrower_authorization() {
     );
     assert_eq!(f.usdc.token.balance(&buyer), RESERVE);
     assert!(!m.cf.cover.is_escrow(&escrow_id));
+
+    let id = sign_cover_open(&m, &borrower, &buyer, RESERVE, maturity, true, true, 0);
+    assert_eq!(
+        m.guard
+            .admit_loan(&borrower, &buyer, &RESERVE, &maturity, &a),
+        id
+    );
+    assert!(m.cf.cover.is_escrow(&id));
+    assert_eq!(f.usdc.token.balance(&buyer), 0);
 }
 
 #[test]
@@ -1261,7 +1290,7 @@ fn direct_cover_admits_while_guard_rejects_impaired_backing() {
 }
 
 #[test]
-fn draw_after_guard_admission_is_not_rechecked_when_market_closes() {
+fn draw_is_not_rechecked_after_guard_rejects_closed_market_admission() {
     let m = market();
     let f = &m.cf.f;
     let e = &f.env;
@@ -1291,7 +1320,8 @@ fn draw_after_guard_admission_is_not_rechecked_when_market_closes() {
     assert_eq!(f.usdc.token.balance(&check_buyer), RESERVE);
 
     // The advisory wrapper has no draw hook. The funded escrow still opens
-    // and creates debt after the market closes and the old inputs expire.
+    // and creates debt after the wrapper rejects a closed-market admission
+    // and the old inputs go stale.
     e.ledger().with_mut(|li| li.timestamp += 3_601);
     let stale = m
         .guard

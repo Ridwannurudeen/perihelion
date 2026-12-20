@@ -66,7 +66,7 @@ pub struct Policy {
     pub max_impairment_bps: u32,
 }
 
-/// A synthetic dated issuer NAV observation for the configured asset.
+/// A synthetic dated independent price observation reported by `source`.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PriceObservation {
