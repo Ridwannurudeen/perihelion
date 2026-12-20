@@ -61,6 +61,21 @@ fn setup_market() -> Market<'static> {
     let borrower2 = cf.f.approved_holder(COLLATERAL);
     let buyer2 = cf.f.approved_holder(0);
     cf.f.usdc.admin.mint(&buyer2, &RESERVE);
+    let usdc_admin = Address::generate(e);
+    cf.f.usdc.admin.set_admin(&usdc_admin);
+    let oracle_admin = Address::generate(e);
+    cf.f.oracle.set_data(
+        &oracle_admin,
+        &crate::blend::oracle::Asset::Other(Symbol::new(e, "USD")),
+        &vec![
+            e,
+            crate::blend::oracle::Asset::Stellar(cf.f.usdc.id.clone()),
+            crate::blend::oracle::Asset::Stellar(cf.f.note.id.clone()),
+        ],
+        &7,
+        &300,
+    );
+    cf.f.set_note_price(SCALAR_7);
     cf.f.gated.admin.set_authorized(&cf.cover_id, &false);
     assert!(!cf.f.gated.admin.authorized(&cf.cover_id));
 
@@ -428,38 +443,50 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
 
     let liquidator = Address::generate(e);
     f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     f.pool.submit(
         &liquidator,
         &liquidator,
         &liquidator,
         &vec![e, f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE)],
     );
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     f.set_note_price(0_9000000);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     f.start_note_liquidation(&m.escrow_id);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     f.jump_blocks(300);
     f.set_note_price(0_9000000);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     f.pool.submit(
         &liquidator,
         &liquidator,
         &liquidator,
         &vec![e, f.request(REQ_FILL_USER_LIQUIDATION, &m.escrow_id, 100)],
     );
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     assert!(f.pool.get_positions(&m.escrow_id).liabilities.is_empty());
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
 
     sign_settle(e, &m, &m.borrower, 0);
     first_escrow.settle(&m.borrower, &0);
     e.mock_all_auths();
     assert_eq!(first_escrow.loan().status, Status::Settled);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     assert_eq!(m.cf.cover.pooled_notes(), COLLATERAL);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     assert_eq!(m.cf.cover.pooled_gated(), COLLATERAL);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     sign_claim(e, &m);
     first_escrow.claim();
     e.mock_all_auths();
     assert_eq!(f.usdc.token.balance(&m.buyer), RESERVE);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
 
     // Before the issuer approves this redeemer, registration and NOTE
     // withdrawal both fail without any issuer action.
     assert!(!f.gated.admin.authorized(&liquidator));
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     sign_register_redeemer(e, &m.cf.cover_id, &liquidator);
     let unapproved = m.cf.cover.try_register_redeemer(&liquidator);
     e.mock_all_auths();
@@ -468,12 +495,14 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
         soroban_sdk::Error::from_contract_error(CoverError::NotAuthorized as u32)
     );
     let note_index = f.pool.get_reserve(&f.note.id).config.index;
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     let seized = f
         .pool
         .get_positions(&liquidator)
         .collateral
         .get(note_index)
         .unwrap_or(0);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     assert!(seized > 0);
     let blocked_withdraw = f.pool.try_submit(
         &liquidator,
@@ -484,6 +513,7 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
             f.request(REQ_WITHDRAW_COLLATERAL, &f.note.id, 10 * SCALAR_7),
         ],
     );
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     assert_eq!(
         blocked_withdraw.err().unwrap().unwrap(),
         soroban_sdk::Error::from_contract_error(note::NoteError::NotAllowed as u32)
@@ -505,16 +535,20 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
     m.cf.cover.register_redeemer(&liquidator);
     e.mock_all_auths();
     let debt = m.cf.usdc_debt(&liquidator);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     let have = f.usdc.token.balance(&liquidator);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     if have < debt {
         f.usdc.admin.mint(&liquidator, &(debt - have));
     }
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     f.pool.submit(
         &liquidator,
         &liquidator,
         &liquidator,
         &vec![e, f.request(REQ_REPAY, &f.usdc.id, debt)],
     );
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     f.pool.submit(
         &liquidator,
         &liquidator,
@@ -524,7 +558,9 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
             f.request(REQ_WITHDRAW_COLLATERAL, &f.note.id, seized * 2),
         ],
     );
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     let held_note = f.note.token.balance(&liquidator);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     assert_eq!(held_note, COLLATERAL);
     sign_request_redeem(e, &m.cf.cover_id, &liquidator, held_note, held_note);
     m.cf.cover
@@ -551,22 +587,29 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
     let new_loan =
         m.cf.cover
             .try_open_loan(&m.borrower2, &m.buyer2, &RESERVE, &m.maturity);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     assert_eq!(
         new_loan.err().unwrap().unwrap(),
         soroban_sdk::Error::from_contract_error(CoverError::NotAuthorized as u32)
     );
 
     let debt2 = m.cf.usdc_debt(&escrow2_id);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     let have2 = f.usdc.token.balance(&m.borrower2);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     if have2 < debt2 {
         f.usdc.admin.mint(&m.borrower2, &(debt2 - have2));
     }
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     sign_repay_for(e, &f.usdc.id, &escrow2_id, &m.borrower2, debt2);
     escrow2.repay(&debt2);
     e.mock_all_auths();
     assert_eq!(escrow2.loan().status, Status::Settled);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     assert_eq!(f.gated.token.balance(&m.borrower2), COLLATERAL);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     assert_eq!(f.usdc.token.balance(&m.buyer2), RESERVE);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
 
     m.cf.f.jump_blocks(REDEEM_DELAY);
     e.mock_auths(&[]);
@@ -579,7 +622,9 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
     assert!(blocked_complete.is_err());
     assert_eq!(pending_notes(&m.cf), held_note);
     assert_eq!(f.gated.token.balance(&liquidator), 0);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     assert_eq!(f.gated.token.balance(&m.cf.cover_id), COLLATERAL);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
 
     owner_auth(
         e,
@@ -629,9 +674,12 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
     );
     e.mock_all_auths();
     assert_eq!(f.gated.token.balance(&liquidator), held_note);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     assert_eq!(pending_notes(&m.cf), 0);
     assert_eq!(m.cf.cover.pooled_notes(), 0);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     assert_eq!(m.cf.cover.pooled_gated(), 0);
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
     let expected_issuer_auths = std::vec![
         (f.gated.id.clone(), Symbol::new(e, "set_admin")),
         (m.controller_id.clone(), Symbol::new(e, "approve_cover")),

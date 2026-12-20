@@ -664,6 +664,7 @@ fn b_delayed_with_fill(age: u32) -> BMeasure {
         ],
     );
     let held_note = f.note.token.balance(&liquidator);
+    assert_eq!(held_note, 9_900_000_000);
     assert!(held_note > 0);
     sign_request_redeem(e, &c.cf.cover_id, &liquidator, held_note, 0);
     c.cf.cover.request_redeem(&liquidator, &held_note, &0);
@@ -978,6 +979,14 @@ fn experiment_c_pool_never_authorized_for_gated() {
     assert_eq!(f.gated.token.balance(&c.escrow_id), COLLATERAL);
     assert_eq!(f.gated.token.balance(&c.escrow_id), 10_000_000_000);
     assert_eq!(f.gated.token.balance(&cf.cover_id), 0);
+    let note_index = f.pool.get_reserve(&f.note.id).config.index;
+    let seized = f
+        .pool
+        .get_positions(&bidder)
+        .collateral
+        .get(note_index)
+        .unwrap_or(0);
+    assert_eq!(seized, 10_000_000_000);
     let cover_gated_before_settle = f.gated.token.balance(&cf.cover_id);
     let escrow_gated_before_settle = f.gated.token.balance(&c.escrow_id);
     sign_covered_settle(e, &c.escrow_id, &f.usdc.id, &c.borrower, 0, 0);
@@ -1006,13 +1015,6 @@ fn experiment_c_pool_never_authorized_for_gated() {
     assert_eq!(f.gated.token.balance(&cf.cover_id), COLLATERAL);
     assert_eq!(f.gated.token.balance(&cf.cover_id), 10_000_000_000);
 
-    let note_index = f.pool.get_reserve(&f.note.id).config.index;
-    let seized = f
-        .pool
-        .get_positions(&bidder)
-        .collateral
-        .get(note_index)
-        .unwrap_or(0);
     let debt = usdc_debt_on(f, &bidder);
     let have = f.usdc.token.balance(&bidder);
     if have < debt {
