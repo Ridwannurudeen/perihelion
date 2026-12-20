@@ -8,7 +8,7 @@
 
 use note::{Note, NoteClient};
 use soroban_sdk::{
-    testutils::{Address as _, BytesN as _, IssuerFlags, Ledger},
+    testutils::{Address as _, BytesN as _, EnvTestConfig, IssuerFlags, Ledger},
     token::{StellarAssetClient, TokenClient},
     vec, Address, BytesN, Env, String, Symbol, TryFromVal, Vec,
 };
@@ -54,13 +54,11 @@ pub struct NoteAsset<'a> {
 pub struct Fixture<'a> {
     pub env: Env,
     pub admin: Address,
-    pub blnd: Asset<'a>,
     pub usdc: Asset<'a>,
     pub gated: Asset<'a>,
     pub note: NoteAsset<'a>,
     pub oracle: oracle::Client<'a>,
     pub backstop: backstop::Client<'a>,
-    pub factory: pool_factory::Client<'a>,
     pub pool: pool::Client<'a>,
 }
 
@@ -280,13 +278,11 @@ impl<'a> Fixture<'a> {
         Fixture {
             env: e,
             admin,
-            blnd,
             usdc,
             gated,
             note,
             oracle,
             backstop,
-            factory,
             pool,
         }
     }
@@ -468,6 +464,10 @@ impl<'a> CoverFixture<'a> {
         Self::with_note_config(0, 1, 0)
     }
 
+    pub fn new_without_snapshots() -> CoverFixture<'a> {
+        Self::build(0, 1, Some(0), None, true, Guard::Market, false)
+    }
+
     pub fn with_note_config(
         note_util: u32,
         note_max_util: u32,
@@ -480,6 +480,7 @@ impl<'a> CoverFixture<'a> {
             None,
             true,
             Guard::Market,
+            true,
         )
     }
 
@@ -487,31 +488,31 @@ impl<'a> CoverFixture<'a> {
     /// the old admin before proposing the governor. `accept_admin` must clear
     /// it.
     pub fn with_pre_handover_note_queue() -> CoverFixture<'a> {
-        Self::build(0, 1, Some(0), Some(0_9000000), true, Guard::Market)
+        Self::build(0, 1, Some(0), Some(0_9000000), true, Guard::Market, true)
     }
 
     /// The standard market with the governor deployed and configured on the
     /// cover, but the pool admin is still the old admin.
     pub fn without_governor_handover() -> CoverFixture<'a> {
-        Self::build(0, 1, Some(0), None, false, Guard::Market)
+        Self::build(0, 1, Some(0), None, false, Guard::Market, true)
     }
 
     /// The governor took over a pool where NOTE is not listed yet, so the
     /// governor makes NOTE's first listing.
     pub fn with_unlisted_note() -> CoverFixture<'a> {
-        Self::build(0, 1, None, None, true, Guard::Market)
+        Self::build(0, 1, None, None, true, Guard::Market, true)
     }
 
     /// The standard market, but its governor was built to guard a different
     /// NOTE, so the market's real NOTE is unguarded.
     pub fn with_governor_for_other_note() -> CoverFixture<'a> {
-        Self::build(0, 1, Some(0), None, true, Guard::OtherNote)
+        Self::build(0, 1, Some(0), None, true, Guard::OtherNote, true)
     }
 
     /// The standard market, but its governor was built to guard a different
     /// cash asset, so the market's real cash reserve is unguarded.
     pub fn with_governor_for_other_cash() -> CoverFixture<'a> {
-        Self::build(0, 1, Some(0), None, true, Guard::OtherCash)
+        Self::build(0, 1, Some(0), None, true, Guard::OtherCash, true)
     }
 
     fn build(
@@ -521,8 +522,14 @@ impl<'a> CoverFixture<'a> {
         pre_handover_note_l_factor: Option<u32>,
         handover: bool,
         guard: Guard,
+        snapshots: bool,
     ) -> CoverFixture<'a> {
-        let e = Env::default();
+        let mut e = Env::default();
+        if !snapshots {
+            e.set_config(EnvTestConfig {
+                capture_snapshot_at_drop: false,
+            });
+        }
         e.mock_all_auths();
         e.cost_estimate().budget().reset_unlimited();
         e.ledger().with_mut(|li| {
@@ -735,13 +742,11 @@ impl<'a> CoverFixture<'a> {
             f: Fixture {
                 env: e,
                 admin,
-                blnd,
                 usdc,
                 gated,
                 note,
                 oracle,
                 backstop,
-                factory,
                 pool,
             },
             cover_id,

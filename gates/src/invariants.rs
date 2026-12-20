@@ -11,9 +11,7 @@ use note::NoteError;
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
 use soroban_sdk::{
-    testutils::{
-        Address as _, ContractEvents, EnvTestConfig, Events, Ledger, MockAuth, MockAuthInvoke,
-    },
+    testutils::{Address as _, ContractEvents, Events, Ledger, MockAuth, MockAuthInvoke},
     xdr::{ScErrorCode, ScErrorType},
     Address, Env, Error, FromVal, IntoVal, Symbol, Val,
 };
@@ -805,6 +803,11 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                         ));
                     }
                     m.loans[index].borrower_gated = retained;
+                    assert_settled_positions(
+                        cf,
+                        &escrow_id,
+                        &format!("repay loan {index}"),
+                    );
                 }
             }
         }
@@ -861,6 +864,13 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                     Status::Open,
                     "failed settle changed loan status on {escrow_id:?}"
                 );
+            } else {
+                assert_eq!(
+                    loan_status(cf, &escrow_id),
+                    Status::Settled,
+                    "settle did not settle {escrow_id:?}"
+                );
+                assert_settled_positions(cf, &escrow_id, &format!("settle loan {index}"));
             }
         }
         Op::Claim { slot } => {
@@ -1350,6 +1360,22 @@ fn step(cf: &CoverFixture, m: &mut Model, op: &Op, index: usize) {
     assert_invariants(cf, m, &context);
 }
 
+fn assert_settled_positions(cf: &CoverFixture, escrow_id: &Address, context: &str) {
+    let positions = cf.f.pool.get_positions(escrow_id);
+    assert!(
+        positions.liabilities.is_empty(),
+        "{context}: settled Blend position still has liabilities"
+    );
+    assert!(
+        positions.collateral.is_empty(),
+        "{context}: settled Blend position still has collateral"
+    );
+    assert!(
+        cf.f.pool.try_get_auction(&0, escrow_id).is_err(),
+        "{context}: settled Blend position still has a live auction"
+    );
+}
+
 fn assert_invariants(cf: &CoverFixture, m: &Model, context: &str) {
     let mut total_note = note_balance(cf, &cf.f.pool.address);
     total_note += note_balance(cf, &cf.cover_id);
@@ -1455,19 +1481,6 @@ fn assert_invariants(cf: &CoverFixture, m: &Model, context: &str) {
             );
             continue;
         }
-        let positions = cf.f.pool.get_positions(escrow_id);
-        assert!(
-            positions.liabilities.is_empty(),
-            "{context}: settled loan {i} has Blend liabilities"
-        );
-        assert!(
-            positions.collateral.is_empty(),
-            "{context}: settled loan {i} has Blend collateral"
-        );
-        assert!(
-            cf.f.pool.try_get_auction(&0, escrow_id).is_err(),
-            "{context}: settled loan {i} still has a live auction"
-        );
         assert_eq!(
             state.buyer, loan.buyer,
             "{context}: settled loan {i} changed buyer"
@@ -1542,6 +1555,7 @@ fn drive_liveness(cf: &CoverFixture, m: &mut Model) {
                     "liveness settle failed for loan {slot} with max_topup {max_topup}"
                 );
                 assert_eq!(loan_status(cf, &escrow_id), Status::Settled);
+                assert_settled_positions(cf, &escrow_id, &format!("liveness settle loan {slot}"));
                 let cover_after = gated_balance(cf, &cf.cover_id);
                 assert!(
                     cover_after >= cover_before,
@@ -1564,6 +1578,7 @@ fn drive_liveness(cf: &CoverFixture, m: &mut Model) {
             Status::Settled,
             "loan {slot} did not reach Settled"
         );
+        assert_settled_positions(cf, &escrow_id, &format!("final loan {slot}"));
         let before = actor_snapshot(cf, m);
         let _ = claim_slot(cf, &mut m.loans[slot]);
         let context = format!("liveness claim loan {slot}");
@@ -1589,32 +1604,8 @@ fn drive_liveness(cf: &CoverFixture, m: &mut Model) {
     }
 }
 
-fn disable_snapshots(cf: &mut CoverFixture) {
-    fn off(env: &mut Env) {
-        env.set_config(EnvTestConfig {
-            capture_snapshot_at_drop: false,
-        });
-    }
-    off(&mut cf.f.env);
-    off(&mut cf.f.blnd.admin.env);
-    off(&mut cf.f.blnd.token.env);
-    off(&mut cf.f.usdc.admin.env);
-    off(&mut cf.f.usdc.token.env);
-    off(&mut cf.f.gated.admin.env);
-    off(&mut cf.f.gated.token.env);
-    off(&mut cf.f.note.admin.env);
-    off(&mut cf.f.note.token.env);
-    off(&mut cf.f.oracle.env);
-    off(&mut cf.f.backstop.env);
-    off(&mut cf.f.factory.env);
-    off(&mut cf.f.pool.env);
-    off(&mut cf.cover.env);
-    off(&mut cf.governor.env);
-}
-
 fn run_ops(ops: &[Op], loan_count: usize) {
-    let mut cf = CoverFixture::new();
-    disable_snapshots(&mut cf);
+    let cf = CoverFixture::new_without_snapshots();
     cf.f.env.mock_all_auths();
     let mut model = new_model(&cf, loan_count);
     for (index, op) in ops.iter().enumerate() {
