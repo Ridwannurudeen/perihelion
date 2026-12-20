@@ -1,25 +1,37 @@
 #![no_std]
-//! Experimental admission guard for a restricted-collateral market.
+//! Advisory admission wrapper for a restricted-collateral market experiment.
 //!
-//! This contract decides whether NEW exposure may be admitted, before calling
-//! the existing cover's `open_loan`. Blend fixes its oracle at pool creation,
-//! so this is an admission guard, not a replacement oracle. Every observation
-//! and quote in `Admission` is a synthetic test input supplied by the caller;
-//! none is fetched from a live feed.
+//! This is an advisory, local-only experiment. It is not enforced by the
+//! frozen cover: a borrower and reserve buyer can call `cover.open_loan`
+//! directly with their own authorization and skip this wrapper. The wrapper
+//! only checks synthetic, caller-supplied inputs before composing into
+//! `cover.open_loan`; none is fetched from a live feed, and there is no
+//! recheck when a funded escrow later draws.
 //!
-//! The guard rejects a new loan when the issuer identity or exact asset
-//! contract is missing or wrong, the dated issuer NAV or an independent price
-//! observation is stale, prices diverge beyond the policy bound, the market is
-//! closed, the cover's shared redemption pool is impaired beyond the policy
-//! bound, or executable dealer quotes do not cover the reserve.
+//! Blend fixes its oracle at pool creation, so this is an advisory admission
+//! check, not a replacement oracle. The wrapper rejects a proposed admission
+//! when the issuer identity or exact asset contract is missing or wrong, the
+//! dated issuer NAV or an independent price observation is stale or
+//! future-dated, prices diverge beyond the policy bound, the market is closed,
+//! the cover's shared redemption pool is impaired beyond the policy bound, or
+//! executable dealer quotes do not cover the reserve.
 //!
-//! Existing debt reduction and exits are untouched: the guard only composes
+//! Divergence is checked as
+//! `(highest - lowest) * 10_000 <= highest * max_divergence_bps`, using the
+//! highest input price as its denominator. Impairment is checked as
+//! `(pooled_notes - pooled_gated) * 10_000 <= pooled_notes * max_impairment_bps`.
+//! Both limits are inclusive: equality passes, one unit above fails. A quote
+//! expiring at the current ledger timestamp is still eligible; earlier is
+//! expired. Policy validation requires `min_sources >= 2` and both `_bps`
+//! thresholds at most 10,000.
+//!
+//! Existing debt reduction and exits are untouched: the wrapper only composes
 //! ahead of `cover.open_loan`, and never wraps `repay`, `settle`, `claim`,
 //! `request_redeem`, `complete_redeem` or `cancel_redeem`.
 
 use soroban_sdk::{
     contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error, token,
-    Address, Env, Symbol, Vec,
+    Address, Env, Symbol, Vec, U256,
 };
 
 #[contracterror]
@@ -40,6 +52,8 @@ pub enum GuardError {
     BackingImpaired = 12,
     NoSettlementCapacity = 13,
     InvalidReserve = 14,
+    InvalidPolicy = 15,
+    InvalidBacking = 16,
 }
 
 #[contracttype]
@@ -134,6 +148,15 @@ fn check_issuer(e: &Env, config: &Config, admission: &Admission) {
     }
 }
 
+fn validate_policy(e: &Env, policy: &Policy) {
+    if policy.min_sources < 2
+        || policy.max_divergence_bps > 10_000
+        || policy.max_impairment_bps > 10_000
+    {
+        panic_with_error!(e, GuardError::InvalidPolicy);
+    }
+}
+
 fn check_nav(e: &Env, config: &Config, admission: &Admission, now: u64) {
     if admission.nav <= 0 {
         panic_with_error!(e, GuardError::InvalidNav);
@@ -183,14 +206,16 @@ fn check_prices(
     }
 }
 
-/// Sum executable, unexpired dealer quote capacity and add their prices to the
-/// running range. Quotes that are not executable, expired or invalid do not
-/// contribute capacity.
+/// Sum executable, unexpired dealer quote capacity, capped at `reserve`, and
+/// add every eligible quote's price to the running range. Quotes that are not
+/// executable, expired or invalid do not contribute capacity. Every eligible
+/// quote's price is still evaluated after the capacity cap is reached.
 fn check_quotes(
     e: &Env,
     config: &Config,
     admission: &Admission,
     now: u64,
+    reserve: i128,
     min_price: &mut i128,
     max_price: &mut i128,
 ) -> i128 {
@@ -206,9 +231,20 @@ fn check_quotes(
         if quote.price > *max_price {
             *max_price = quote.price;
         }
-        capacity += quote.capacity;
+        if capacity < reserve {
+            let room = reserve - capacity;
+            capacity += if quote.capacity < room {
+                quote.capacity
+            } else {
+                room
+            };
+        }
     }
-    if (*max_price - *min_price) * 10_000 > *max_price * config.policy.max_divergence_bps as i128 {
+    let spread =
+        U256::from_u128(e, (*max_price - *min_price) as u128).mul(&U256::from_u32(e, 10_000));
+    let bound = U256::from_u128(e, *max_price as u128)
+        .mul(&U256::from_u32(e, config.policy.max_divergence_bps));
+    if spread > bound {
         panic_with_error!(e, GuardError::DivergentInputs);
     }
     capacity
@@ -217,15 +253,18 @@ fn check_quotes(
 fn check_backing(e: &Env, config: &Config) {
     let cover = CoverClient::new(e, &config.cover);
     let pooled_notes = cover.pooled_notes();
-    if pooled_notes == 0 {
-        return;
-    }
     let pooled_gated = cover.pooled_gated();
-    if pooled_gated >= pooled_notes {
+    if pooled_notes < 0 || pooled_gated < 0 {
+        panic_with_error!(e, GuardError::InvalidBacking);
+    }
+    if pooled_notes == 0 || pooled_gated >= pooled_notes {
         return;
     }
     let impairment = pooled_notes - pooled_gated;
-    if impairment * 10_000 > pooled_notes * config.policy.max_impairment_bps as i128 {
+    let lhs = U256::from_u128(e, impairment as u128).mul(&U256::from_u32(e, 10_000));
+    let rhs = U256::from_u128(e, pooled_notes as u128)
+        .mul(&U256::from_u32(e, config.policy.max_impairment_bps));
+    if lhs > rhs {
         panic_with_error!(e, GuardError::BackingImpaired);
     }
 }
@@ -233,6 +272,7 @@ fn check_backing(e: &Env, config: &Config) {
 #[contractimpl]
 impl ValuationGuard {
     pub fn __constructor(e: Env, cover: Address, issuer: Address, asset: Address, policy: Policy) {
+        validate_policy(&e, &policy);
         e.storage().instance().set(
             &Key::Config,
             &Config {
@@ -270,7 +310,15 @@ impl ValuationGuard {
         let mut min_price = admission.nav;
         let mut max_price = admission.nav;
         check_prices(&e, &config, &admission, now, &mut min_price, &mut max_price);
-        let capacity = check_quotes(&e, &config, &admission, now, &mut min_price, &mut max_price);
+        let capacity = check_quotes(
+            &e,
+            &config,
+            &admission,
+            now,
+            reserve,
+            &mut min_price,
+            &mut max_price,
+        );
         if capacity < reserve {
             panic_with_error!(&e, GuardError::NoSettlementCapacity);
         }
