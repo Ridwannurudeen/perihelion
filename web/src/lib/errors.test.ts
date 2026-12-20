@@ -150,7 +150,7 @@ describe("describeError: host and wallet errors", () => {
   });
 });
 
-describe("every Tidelock contract error has a readable explanation", () => {
+describe("every Perihelion contract error has a readable explanation", () => {
   const sources: ErrorSource[] = ["cover", "escrow", "note", "titleDesk"];
   for (const source of sources) {
     it(`covers every ${ERROR_TABLES[source].label} code`, () => {

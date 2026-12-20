@@ -52,7 +52,7 @@ function deploymentFilePlugin(): Plugin {
   };
 
   return {
-    name: "tidelock-deployment-files",
+    name: "perihelion-deployment-files",
     configureServer(server) {
       server.middlewares.use(middleware);
     },

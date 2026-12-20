@@ -6,7 +6,7 @@ export default defineConfig({
   testDir: "./e2e",
   outputDir:
     process.env.PLAYWRIGHT_OUTPUT_DIR ??
-    path.join(os.tmpdir(), "tidelock-web-playwright"),
+    path.join(os.tmpdir(), "perihelion-web-playwright"),
   timeout: 600_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,

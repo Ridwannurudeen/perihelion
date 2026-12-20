@@ -87,7 +87,7 @@ const EXPLANATIONS: Record<string, string> = {
   "cover.ZeroPayout":
     "At today's pool rate this request would pay zero GATED, so completion is refused.",
   "cover.NotGovernor":
-    "The Blend pool admin is not the Tidelock pool governor. The loan cannot open until the handover is complete.",
+    "The Blend pool admin is not the Perihelion pool governor. The loan cannot open until the handover is complete.",
   "escrow.WrongState": "The loan is not in the state this action requires.",
   "escrow.ReserveBelowLoan":
     "The borrow amount is higher than the buyer's reserved USDC.",

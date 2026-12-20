@@ -26,7 +26,7 @@ export function Header({
         <div className="brand">
           <LogoMark />
           <div className="brand-copy">
-            <div className="brand-name">TIDELOCK</div>
+            <div className="brand-name">PERIHELION</div>
             <div className="brand-sub">Covered loans on Stellar</div>
           </div>
         </div>

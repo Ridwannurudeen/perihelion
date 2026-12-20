@@ -2,15 +2,15 @@ import { ROLES, ROLE_META } from "../lib/roles";
 
 /**
  * Short first-run explanation shown on the covered-loans landing view: what
- * Tidelock does and what each role console is for.
+ * Perihelion does and what each role console is for.
  */
 export function LandingIntro() {
   return (
-    <section className="landing-intro panel" aria-label="How Tidelock works">
+    <section className="landing-intro panel" aria-label="How Perihelion works">
       <div className="landing-intro-head">
         <div>
           <div className="eyebrow">Start here</div>
-          <h2>What Tidelock does</h2>
+          <h2>What Perihelion does</h2>
         </div>
         <p className="landing-lede">
           A buyer reserves USDC for one loan and the borrower posts GATED

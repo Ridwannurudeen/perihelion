@@ -53,7 +53,7 @@ test("1280x720 polish: labels, visible focus and no horizontal overflow across r
   }
 
   await expect(page.locator(".landing-intro")).toContainText(
-    "What Tidelock does",
+    "What Perihelion does",
   );
   await expect(page.locator(".landing-intro")).toContainText(
     /Borrower[\s\S]*Buyer[\s\S]*Issuer[\s\S]*Outsider[\s\S]*Stranger/,

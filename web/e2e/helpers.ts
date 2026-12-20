@@ -39,11 +39,11 @@ export interface LocalDeployment {
 export const ONE = 10_000_000n;
 
 export const IDENTITIES: Record<RoleName, string> = {
-  borrower: "tidelock-local-borrower",
-  buyer: "tidelock-local-buyer",
-  issuer: "tidelock-local-gissuer",
-  liquidator: "tidelock-local-liquidator",
-  stranger: "tidelock-local-stranger",
+  borrower: "perihelion-local-borrower",
+  buyer: "perihelion-local-buyer",
+  issuer: "perihelion-local-gissuer",
+  liquidator: "perihelion-local-liquidator",
+  stranger: "perihelion-local-stranger",
 };
 
 const ROLE_LABEL: Record<RoleName, string> = {
@@ -157,10 +157,10 @@ export async function seedLocalSigners(page: Page): Promise<void> {
   };
   await page.addInitScript((seed) => {
     try {
-      window.localStorage.setItem("tidelock.v1.signers", JSON.stringify(seed));
-      if (!window.localStorage.getItem("tidelock.v1.activeRole")) {
+      window.localStorage.setItem("perihelion.v1.signers", JSON.stringify(seed));
+      if (!window.localStorage.getItem("perihelion.v1.activeRole")) {
         window.localStorage.setItem(
-          "tidelock.v1.activeRole",
+          "perihelion.v1.activeRole",
           JSON.stringify("buyer"),
         );
       }
@@ -200,7 +200,7 @@ export interface ReceiptRecord {
 
 export async function latestReceipt(page: Page): Promise<ReceiptRecord | null> {
   const raw = await page.evaluate(() =>
-    window.localStorage.getItem("tidelock.v1.receipts"),
+    window.localStorage.getItem("perihelion.v1.receipts"),
   );
   if (!raw) return null;
   const parsed: unknown = JSON.parse(raw);
@@ -266,7 +266,7 @@ export async function trackedLoans(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     for (let index = 0; index < window.localStorage.length; index += 1) {
       const key = window.localStorage.key(index);
-      if (key?.startsWith("tidelock.v1.trackedLoans.")) {
+      if (key?.startsWith("perihelion.v1.trackedLoans.")) {
         const raw = window.localStorage.getItem(key);
         if (!raw) return [];
         const parsed: unknown = JSON.parse(raw);
@@ -395,7 +395,7 @@ export async function setOraclePrice(notePrice: bigint): Promise<string> {
     "--network",
     "local",
     "--source",
-    "tidelock-local-admin",
+    "perihelion-local-admin",
     "--id",
     dep.contracts.oracle,
     "--",
@@ -419,7 +419,7 @@ export async function startAuction(escrow: string): Promise<string> {
       "--network",
       "local",
       "--source",
-      "tidelock-local-admin",
+      "perihelion-local-admin",
       "--id",
       dep.contracts.pool,
     ];
@@ -473,7 +473,7 @@ export async function waitForAuctionWindow(
     "--network",
     "local",
     "--source",
-    "tidelock-local-admin",
+    "perihelion-local-admin",
     "--send=no",
     "--id",
     dep.contracts.pool,
@@ -584,7 +584,7 @@ export function tprobeContract(): string {
     "--network",
     "local",
     "--asset",
-    `TPROBE:${addressFor("tidelock-local-gissuer")}`,
+    `TPROBE:${addressFor("perihelion-local-gissuer")}`,
   ])
     .stdout.trim()
     .replace(/^"|"$/g, "");
@@ -594,8 +594,8 @@ export async function openTitleEscrowViaCli(): Promise<string> {
   const dep = deployment();
   if (!dep.contracts.titleDesk) throw new Error("no TitleDesk in deployment");
   const tprobe = tprobeContract();
-  const underwriter = addressFor("tidelock-local-underwriter");
-  const recipient = addressFor("tidelock-local-recipient");
+  const underwriter = addressFor("perihelion-local-underwriter");
+  const recipient = addressFor("perihelion-local-recipient");
   const shares = 1_000n * ONE;
   const salt = randomBytes(32).toString("hex");
   const opened = stellar([
@@ -604,7 +604,7 @@ export async function openTitleEscrowViaCli(): Promise<string> {
     "--network",
     "local",
     "--source",
-    "tidelock-local-gissuer",
+    "perihelion-local-gissuer",
     "--id",
     dep.contracts.titleDesk,
     "--",
@@ -630,7 +630,7 @@ export async function openTitleEscrowViaCli(): Promise<string> {
     "--network",
     "local",
     "--source",
-    "tidelock-local-underwriter",
+    "perihelion-local-underwriter",
     "--id",
     tprobe,
     "--",
@@ -659,7 +659,7 @@ export async function viewI128(
     "--network",
     "local",
     "--source",
-    "tidelock-local-admin",
+    "perihelion-local-admin",
     "--send=no",
     "--id",
     contractId,
@@ -698,7 +698,7 @@ export async function setBuyerUsdcLimit(limit: bigint | null): Promise<string> {
     "--source",
     IDENTITIES.buyer,
     "--line",
-    `USDC:${addressFor("tidelock-local-admin")}`,
+    `USDC:${addressFor("perihelion-local-admin")}`,
     ...(limit === null ? [] : ["--limit", limit.toString()]),
   ]);
   const hash = extractTxHash(run.output);
@@ -716,7 +716,7 @@ export async function escrowLiabilities(escrow: string): Promise<bigint> {
     "--network",
     "local",
     "--source",
-    "tidelock-local-admin",
+    "perihelion-local-admin",
     "--send=no",
     "--id",
     deployment().contracts.pool,

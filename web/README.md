@@ -1,6 +1,6 @@
-# Tidelock web app
+# Perihelion web app
 
-A Stellar app for the Tidelock covered-loan story that runs against **testnet
+A Stellar app for the Perihelion covered-loan story that runs against **testnet
 or a local Stellar network**. It reads every contract id from
 `deployments/testnet.json` or `deployments/local.json` at the repo root, shows
 each covered loan from the chain, lets you switch between five roles (borrower,
@@ -161,13 +161,13 @@ the same way. Tracked ids and receipts live in `localStorage`.
 ## Local network deployment (`scripts/local/`)
 
 `scripts/local/deploy.sh` starts the local Stellar network if it is not
-running and deploys the complete Tidelock market from nothing. It is
+running and deploys the complete Perihelion market from nothing. It is
 idempotent: every stage records what it completed in `scripts/local/local.env`
 (gitignored) and skips it on the next run; a restarted container is detected
 and redeployed with the same deterministic contract ids from fixed salts. A
 run logs CLI output to `local.log` and tx hashes to `local.txs`.
 
-- Network: `stellar container start local --protocol-version 30 --name tidelock-local`,
+- Network: `stellar container start local --protocol-version 30 --name perihelion-local`,
   protocol **30** (the protocol testnet reports today), passphrase
   `Standalone Network ; February 2017`, RPC `http://localhost:8000/soroban/rpc`,
   friendbot `http://localhost:8000/friendbot`.
@@ -183,7 +183,7 @@ run logs CLI output to `local.log` and tx hashes to `local.txs`.
   with `propose_admin` then `accept_admin`; the cover authorized by the GATED
   issuer; the title desk plus one open escrow with the underwriter allowance.
 - Accounts: seeded local identities live in stellar-cli config
-  (`tidelock-local-admin`, `-gissuer`, `-whale`, `-borrower`, `-buyer`,
+  (`perihelion-local-admin`, `-gissuer`, `-whale`, `-borrower`, `-buyer`,
   `-liquidator`, `-stranger`, `-desk`, `-underwriter`, `-recipient`). The roles
   are funded with XLM, trustlines and demo balances (borrower GATED/USDC,
   buyer and liquidator USDC, stranger USDC, underwriter TPROBE); the
@@ -209,12 +209,12 @@ contracts:
 
 ```bash
 # inside WSL; uses only the web lane's Cargo target dir
-CARGO_TARGET_DIR=$HOME/tidelock-target-web bash web/scripts/bindings.sh
+CARGO_TARGET_DIR=$HOME/perihelion-target-web bash web/scripts/bindings.sh
 ```
 
 The script runs `stellar contract build --package <name>` for `cover`,
 `covered-escrow`, `note` and `title-desk` with `CARGO_TARGET_DIR` defaulting to
-`$HOME/tidelock-target-web`, then writes:
+`$HOME/perihelion-target-web`, then writes:
 
 - `src/contracts/cover.ts`
 - `src/contracts/covered-escrow.ts`
@@ -448,6 +448,8 @@ admin secret or connect Freighter with it). The tab also lists the open
 title-mode requirements that no code enforces yet.
 
 ## Tests and files
+
+`npm test` runs 114 Vitest tests across 11 files.
 
 - `src/lib/format.test.ts` — stroop formatting/parsing, rounding, pro-rata
   payout math, rates, timestamps, addresses.

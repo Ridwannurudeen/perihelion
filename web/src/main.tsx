@@ -12,7 +12,7 @@ if (typeof window !== "undefined") {
 
 const container = document.getElementById("root");
 if (!container) {
-  throw new Error("Tidelock could not find the #root element.");
+  throw new Error("Perihelion could not find the #root element.");
 }
 
 createRoot(container).render(

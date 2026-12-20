@@ -1,6 +1,6 @@
 /**
  * Read side of the app: builds generated contract clients, loads the market +
- * per-loan snapshots from Blend and the Tidelock contracts, and mirrors the
+ * per-loan snapshots from Blend and the Perihelion contracts, and mirrors the
  * contracts' own unit conversions.
  */
 

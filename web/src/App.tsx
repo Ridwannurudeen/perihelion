@@ -91,7 +91,7 @@ export default function App() {
   }
   return (
     <NetworkProvider deployment={state.deployment}>
-      <TidelockApp
+      <PerihelionApp
         key={marketKey(state.deployment)}
         deployment={state.deployment}
         onReloadDeployment={reload}
@@ -101,7 +101,7 @@ export default function App() {
   );
 }
 
-function TidelockApp({
+function PerihelionApp({
   deployment,
   onReloadDeployment,
   onNetworkChange,
@@ -569,7 +569,7 @@ function TidelockApp({
         />
         <footer className="site-footer">
           <span>
-            Tidelock demo on {activeNetwork.label.toLowerCase()} · figures are
+            Perihelion demo on {activeNetwork.label.toLowerCase()} · figures are
             read from the chain on load and refresh; nothing is mocked. Actions
             are signed only by your wallet or the keys kept in this browser.
           </span>

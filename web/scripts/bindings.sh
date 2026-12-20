@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Rebuild the Tidelock contracts and regenerate the TypeScript bindings the web
+# Rebuild the Perihelion contracts and regenerate the TypeScript bindings the web
 # app imports. Run from anywhere; uses only the web lane's Cargo target dir.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WEB="$ROOT/web"
 OUT="$WEB/src/contracts"
-TARGET="${CARGO_TARGET_DIR:-$HOME/tidelock-target-web}"
+TARGET="${CARGO_TARGET_DIR:-$HOME/perihelion-target-web}"
 STELLAR="${STELLAR:-$HOME/.local/bin/stellar}"
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 

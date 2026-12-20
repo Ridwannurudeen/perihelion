@@ -166,7 +166,7 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
           <span className="action-tag">live chain</span>
         </div>
         <p className="action-copy">
-          Tidelock's claim is that an unapproved outsider cannot take the
+          Perihelion's claim is that an unapproved outsider cannot take the
           collateral or borrow NOTE. Press an attack to send the real call to{" "}
           {network.label.toLowerCase()}. A rejection is reported with the
           chain's own error name; if any call is accepted, it is shown as a

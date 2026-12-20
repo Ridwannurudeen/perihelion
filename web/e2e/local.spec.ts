@@ -721,7 +721,7 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
 
   await test.step("TitleDesk.deliver happy path", async () => {
     const titleEscrow = await openTitleEscrowViaCli();
-    const recipient = addressFor("tidelock-local-recipient");
+    const recipient = addressFor("perihelion-local-recipient");
     const tprobe = tprobeContract();
     const before = await sacBalance(tprobe, recipient);
 

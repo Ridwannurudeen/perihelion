@@ -11,7 +11,7 @@ import { extractErrorMessage } from "../lib/errors";
 
 export type DeploymentLoadState = { status: "loading" } | DeploymentState;
 
-const NETWORK_PREF_KEY = "tidelock.v1.network";
+const NETWORK_PREF_KEY = "perihelion.v1.network";
 
 function readQueryNetwork(): NetworkName | null {
   if (typeof window === "undefined") return null;

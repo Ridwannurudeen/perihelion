@@ -15,7 +15,7 @@ import type {
   TitleVerdict,
 } from "./types";
 
-const PREFIX = "tidelock.v1";
+const PREFIX = "perihelion.v1";
 
 function storage(): Storage | null {
   try {

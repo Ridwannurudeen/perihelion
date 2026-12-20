@@ -9,7 +9,7 @@ export function LogoMark({ size = 36 }: IconProps) {
       height={size}
       viewBox="0 0 48 48"
       role="img"
-      aria-label="Tidelock mark"
+      aria-label="Perihelion mark"
       className="logo-mark"
     >
       <rect width="48" height="48" rx="9" fill="#0f6b62" />
