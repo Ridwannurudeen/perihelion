@@ -104,14 +104,14 @@ describe("resolveConfig", () => {
     );
     const config = resolveConfig(
       { deploymentPath: file },
-      { KEEPER_IDENTITY: "tidelock-keeper" },
+      { KEEPER_IDENTITY: "perihelion-keeper" },
     );
     expect(config.network).toBe("testnet");
     expect(config.rpcUrl).toBe(NETWORK_DEFAULTS.testnet.rpcUrl);
     expect(config.networkPassphrase).toBe(NETWORK_DEFAULTS.testnet.networkPassphrase);
     expect(config.key).toEqual({
       kind: "identity",
-      identity: "tidelock-keeper",
+      identity: "perihelion-keeper",
       stellarBin: "stellar",
     });
   });

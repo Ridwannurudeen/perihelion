@@ -18,7 +18,7 @@ export STELLAR="$S"
 # The Makefile defaults CARGO_TARGET_DIR to ./target; keep local builds off the
 # Windows mount unless the caller chose a target directory explicitly.
 case "${CARGO_TARGET_DIR:-}" in
-  "" | target) export CARGO_TARGET_DIR="$HOME/tidelock-target-ops" ;;
+  "" | target) export CARGO_TARGET_DIR="$HOME/perihelion-target-ops" ;;
 esac
 
 CONTAINER=stellar-ops-local
@@ -49,7 +49,7 @@ rpc_up() {
     -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' | grep -q '"status":"healthy"'
 }
 
-# Start or reuse only our container. Other containers (stellar-tidelock-local,
+# Start or reuse only our container. Other containers (stellar-perihelion-local,
 # stellar-keeper-*) are never inspected by name or touched.
 if docker ps --format '{{.Names}}' | grep -qx "$CONTAINER"; then
   :
@@ -131,5 +131,5 @@ run_stage governor
 run_stage cover
 run_stage cover_authorize
 
-export TIDELOCK_LOCAL_READY=1
+export PERIHELION_LOCAL_READY=1
 exec bash "$SCRIPTS/demo.sh"

@@ -47,7 +47,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   return { mode, overrides, help };
 }
 
-export const USAGE = `Usage: tidelock-keeper <once|watch> [options]
+export const USAGE = `Usage: perihelion-keeper <once|watch> [options]
 
 Options:
   --network <local|testnet>    Network (default: KEEPER_NETWORK or local)

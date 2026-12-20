@@ -1,6 +1,6 @@
 # Agent notes
 
-Tidelock is a Rust workspace of Soroban contracts in `contracts/`, tested against Blend v2's unmodified wasm pinned in `blend-wasm/` (hashes in `blend-wasm/SHA256SUMS`; never edit them). Gate tests and fixtures live in `gates/src/`. `stellar-cli` 30.0.1 with `soroban-sdk` 30.0.0 is the toolchain used here.
+Perihelion is a Rust workspace of Soroban contracts in `contracts/`, tested against Blend v2's unmodified wasm pinned in `blend-wasm/` (hashes in `blend-wasm/SHA256SUMS`; never edit them). Gate tests and fixtures live in `gates/src/`. `stellar-cli` 30.0.1 with `soroban-sdk` 30.0.0 is the toolchain used here.
 
 ## Build and test (WSL or Linux)
 
@@ -8,8 +8,8 @@ The Windows MSVC linker is not installed on the build machine, so build and test
 
 ```bash
 rustup target add wasm32v1-none
-CARGO_TARGET_DIR=$HOME/tidelock-target cargo test -p gates      # gate suite, about 90 seconds
-CARGO_TARGET_DIR=$HOME/tidelock-target cargo test --workspace   # gate suite plus contract unit tests
+CARGO_TARGET_DIR=$HOME/perihelion-target cargo test -p gates      # gate suite, about 90 seconds
+CARGO_TARGET_DIR=$HOME/perihelion-target cargo test --workspace   # gate suite plus contract unit tests
 ```
 
 Always set `CARGO_TARGET_DIR` to a folder under your home directory, never a Windows path. Run one `cargo test` at a time against a shared target directory; two checkouts sharing a target directory can otherwise run each other's test binary. The gate suite is slow because every Blend call runs in the wasm VM. When the ops lane's `Makefile` is present, `make test`, `make build` and `make verify` wrap these commands. The `Makefile` is not on this branch.
@@ -17,10 +17,10 @@ Always set `CARGO_TARGET_DIR` to a folder under your home directory, never a Win
 Run one package while iterating:
 
 ```bash
-CARGO_TARGET_DIR=$HOME/tidelock-target cargo test -p pool-governor
-CARGO_TARGET_DIR=$HOME/tidelock-target cargo test -p title-desk
-CARGO_TARGET_DIR=$HOME/tidelock-target cargo test -p title-escrow
-CARGO_TARGET_DIR=$HOME/tidelock-target cargo test -p note
+CARGO_TARGET_DIR=$HOME/perihelion-target cargo test -p pool-governor
+CARGO_TARGET_DIR=$HOME/perihelion-target cargo test -p title-desk
+CARGO_TARGET_DIR=$HOME/perihelion-target cargo test -p title-escrow
+CARGO_TARGET_DIR=$HOME/perihelion-target cargo test -p note
 ```
 
 Do not format crates you did not change. Format only the package you edited (`cargo fmt -p <crate>`).
@@ -30,10 +30,10 @@ Do not format crates you did not change. Format only the package you edited (`ca
 `gates` loads `covered-escrow` from `gates/testdata/covered_escrow.wasm`, and `title-desk` loads `title-escrow` from `contracts/title-desk/testdata/title_escrow.wasm`. After any change to those crates, rebuild and copy the wasm before running tests, using the same `CARGO_TARGET_DIR`:
 
 ```bash
-CARGO_TARGET_DIR=$HOME/tidelock-target stellar contract build --package covered-escrow
+CARGO_TARGET_DIR=$HOME/perihelion-target stellar contract build --package covered-escrow
 cp $CARGO_TARGET_DIR/wasm32v1-none/release/covered_escrow.wasm gates/testdata/covered_escrow.wasm
 
-CARGO_TARGET_DIR=$HOME/tidelock-target stellar contract build --package title-escrow
+CARGO_TARGET_DIR=$HOME/perihelion-target stellar contract build --package title-escrow
 cp $CARGO_TARGET_DIR/wasm32v1-none/release/title_escrow.wasm contracts/title-desk/testdata/title_escrow.wasm
 ```
 
@@ -42,8 +42,8 @@ The comments at the top of `gates/src/fixture.rs` and in the test module of `con
 ## Where things live
 
 - `contracts/cover`, `contracts/covered-escrow`, `contracts/note`, `contracts/pool-governor`: the covered-loan market. `contracts/loan-escrow`: direct-collateral escrow used by gates (c) and (d). `contracts/title-desk`, `contracts/title-escrow`: title mode.
-- Contract unit tests are inline `#[cfg(test)]` modules in `contracts/note` (1 test), `contracts/pool-governor` (3 tests), `contracts/title-escrow` (14 tests) and `contracts/title-desk` (14 tests).
-- `gates/src/attacks.rs` holds the 42 covered-loan attack and regression tests; `gates/src/covered.rs` holds the 9 covered-loan happy paths; `gates/src/gate_b.rs` (1), `gate_cd.rs` (6) and `gate_e.rs` (1) hold gates (b), (c)/(d) and (e). Shared helpers are in `gates/src/fixture.rs` (`Fixture`, `CoverFixture`, `open_loan_id`, `sign_settle`, `sign_repay`, `sign_claim`, `open_liquidation_loan`, `fill_full_auction`, `fill_half_auction`, `sync_orphans`), and Blend clients are generated in `gates/src/blend.rs`.
+- The 83 contract tests are in `contracts/cover` (1), `contracts/cover-standin` (1), `contracts/issuer-controller` (12), `contracts/note` (17), `contracts/pool-governor` (3), `contracts/title-desk` (28) and `contracts/title-escrow` (21). NOTE and both title crates also have `props.rs` test modules.
+- The 121 gate tests are in `gates/src/attacks.rs` (50), `covered.rs` (15), `gate_b.rs` (1), `gate_cd.rs` (8), `gate_e.rs` (1), `governor_attacks.rs` (21), `pool_status.rs` (19), `controller.rs` (2) and `invariants.rs` (4). Shared helpers are in `gates/src/fixture.rs` (`Fixture`, `CoverFixture`, `open_loan_id`, `sign_settle`, `sign_repay`, `sign_claim`, `open_liquidation_loan`, `fill_full_auction`, `fill_half_auction`, `sync_orphans`), and Blend clients are generated in `gates/src/blend.rs`.
 - Testnet scripts are `scripts/testnet/gate_a.sh` and `scripts/testnet/gate_f.sh`. They run in WSL, are idempotent by stage, save state in `gate_*.env`, log tx hashes in `gate_*.txs` and full output in `gate_*.log`.
 - Docs: `README.md` (product, flow, gates, evidence, run steps, limits), `SECURITY.md` (threat model, invariants, attack mapping, keeper responsibilities, limits), `docs/GATES.md` (recorded gate results), `docs/testnet/gate-a.md` and `docs/testnet/gate-f.md` (testnet runs), `docs/ECONOMICS.md` (buyer economics).
 - Unmerged work referenced in docs: governor hardening on `fix/governor-hardening` (hardened policy, merging), testnet covered-market stages, `scripts/demo.sh`, `scripts/testnet/health.sh` and the Makefile on `lane/ops`, keeper and issuer controller on `lane/controller` (`keeper/`), NOTE zero-amount/allowance-order changes on `lane/props` (`0e6f8da`), web app on `lane/web`. Do not edit those worktrees from this lane.

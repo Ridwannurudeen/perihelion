@@ -1,9 +1,9 @@
 {
-  "name": "tidelock-keeper",
+  "name": "perihelion-keeper",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Tidelock keeper: discovers covered loans and calls permissionless safety actions.",
+  "description": "Perihelion keeper: discovers covered loans and calls permissionless safety actions.",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",

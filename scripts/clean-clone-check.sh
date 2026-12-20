@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Clean-clone verification for Tidelock.
+# Clean-clone verification for Perihelion.
 #
 # Usage: scripts/clean-clone-check.sh [ref]   (or `make clean-clone [REF=<ref>]`)
 #
@@ -78,7 +78,7 @@ if [ -z "$REF" ]; then
   exit 1
 fi
 
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/tidelock-clean-clone.XXXXXX")
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/perihelion-clean-clone.XXXXXX")
 cleanup() {
   if [ -n "${TMP:-}" ] && [ -d "$TMP" ]; then
     rm -rf "$TMP"

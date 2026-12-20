@@ -1,5 +1,5 @@
 #![no_std]
-//! The Blend pool admin for one Tidelock market. The owner may only take the
+//! The Blend pool admin for one Perihelion market. The owner may only take the
 //! admin role and submit admin actions that can neither lower a live
 //! position's health, raise its debt nor block its exit; the contract has no
 //! `propose_admin`, so it can never hand the role away.

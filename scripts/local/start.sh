@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the local Stellar network for Tidelock (protocol 30, matching testnet
+# Start the local Stellar network for Perihelion (protocol 30, matching testnet
 # today) with RPC, Horizon and friendbot. Idempotent: does nothing when the
 # local RPC is already healthy. `scripts/local/deploy.sh` calls the same
 # startup logic before deploying the market.
@@ -8,7 +8,7 @@ set -euo pipefail
 S=${STELLAR:-$HOME/.local/bin/stellar}
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 RPC=http://localhost:8000/soroban/rpc
-CONTAINER=tidelock-local
+CONTAINER=perihelion-local
 
 rpc_up() {
   curl -sf -m 5 -X POST "$RPC" -H 'Content-Type: application/json' \

@@ -1,4 +1,4 @@
-# Tidelock keeper
+# Perihelion keeper
 
 The keeper monitors covered loans and submits permissionless maintenance
 transactions when its rules and simulation allow:
@@ -169,7 +169,7 @@ KEEPER_DEPLOYMENT=../deployments/local.json KEEPER_SECRET=S... npm run once
 
 # Or with a stellar-cli identity, against testnet
 KEEPER_NETWORK=testnet KEEPER_DEPLOYMENT=../deployments/testnet.json \
-  KEEPER_IDENTITY=tidelock-keeper npm run watch
+  KEEPER_IDENTITY=perihelion-keeper npm run watch
 ```
 
 `npm run once` runs one cycle and exits non-zero on a cycle-level error (RPC
@@ -180,7 +180,7 @@ cycle, and stops cleanly on SIGINT/SIGTERM.
 
 ## Tests
 
-- `npm test` runs the Vitest unit tests: position/orphan/shortfall rounding,
+- `npm test` runs 99 Vitest unit tests across eight files: position/orphan/shortfall rounding,
   every decision rule and boundary (including pending redeem readiness, the
   payout-floor log, zero-bid live-auction settle simulation, degraded
   redemption skipping, action ordering, deferred redemption after failed or
@@ -207,9 +207,9 @@ you run Vitest inside WSL, run `npm install` there first so Vitest gets its
 Linux native binding.
 
 `setup.sh` starts a dedicated local Stellar network container named
-`keeper-tidelock-local` on port 8010 (`stellar-keeper-tidelock-local` in
+`keeper-perihelion-local` on port 8010 (`stellar-keeper-perihelion-local` in
 Docker), builds the current branch's `cover`, `covered-escrow`, `note` and
-`pool-governor` wasms into `$HOME/tidelock-target-controller`, deploys the
+`pool-governor` wasms into `$HOME/perihelion-target-controller`, deploys the
 pinned Blend wasm stack with a NOTE reserve and active pool, funds the
 backstop, deploys the governor and cover, and writes
 `keeper/test/.local/deployment.json` plus throwaway local-network keys to
@@ -246,8 +246,8 @@ and executor unit tests, not by a mined local transaction.
 Stop the container when finished:
 
 ```bash
-stellar container stop keeper-tidelock-local
-# or: docker rm -f stellar-keeper-tidelock-local
+stellar container stop keeper-perihelion-local
+# or: docker rm -f stellar-keeper-perihelion-local
 ```
 
 ### Long redemption run (post-delay `complete_redeem`)
@@ -264,18 +264,17 @@ balance and the cover's `Redeem(holder)` entry. It stops at success or after
 container. It exits 0 only when the keeper-mined `complete_redeem` succeeds and
 the payout equals `floor(amount * pooled_gated / pooled_notes)`.
 
-Its state and logs live in `keeper/test/.local/long/`. Start the long run from
-WSL Ubuntu as the Docker-enabled user:
+Its state and logs live in `keeper/test/.local/long/`. From the repository root in PowerShell, start the long run in WSL Ubuntu as the Docker-enabled user:
 
 ```bash
-wsl -d Ubuntu -u gudman bash /mnt/c/Users/gudma/OneDrive/Desktop/GITHUB-FILES/tidelock-lanes/controller/keeper/test/local/long-redeem.sh
+wsl -d Ubuntu -u gudman bash keeper/test/local/long-redeem.sh
 ```
 
 Dry run (stops after `request_redeem`, checks the keeper logs `not ready`, writes
 a dry-run result, and cleans up):
 
 ```bash
-wsl -d Ubuntu -u gudman env LONG_REDEEM_DELAY_CHECK_ONLY=1 bash /mnt/c/Users/gudma/OneDrive/Desktop/GITHUB-FILES/tidelock-lanes/controller/keeper/test/local/long-redeem.sh
+wsl -d Ubuntu -u gudman env LONG_REDEEM_DELAY_CHECK_ONLY=1 bash keeper/test/local/long-redeem.sh
 ```
 
 ### Long redemption run result: 2026-12-20
@@ -385,11 +384,8 @@ Deployment transaction hashes (from `setup.sh` log; 55 steps):
 
 ## Integration run: 2026-12-19
 
-Run in WSL Ubuntu against a dedicated local network container
-`stellar-keeper-tidelock-local` on port 8010 (protocol 30, standalone
-passphrase), never touching the web lane's container. Contracts were built from
-this branch into `$HOME/tidelock-target-controller` with
-`CARGO_TARGET_DIR=$HOME/tidelock-target-controller`.
+Run in WSL Ubuntu against a dedicated local Stellar network on port 8010
+(protocol 30, standalone passphrase), using contract builds from this branch.
 
 Keeper transaction hashes (all verified `SUCCESS` on chain):
 

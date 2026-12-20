@@ -7,7 +7,7 @@
 **Tooling and environment:** run everything in WSL Ubuntu from the integration checkout that contains the `fix/core-holes` contracts and the `lane/ops` scripts. Use stellar-cli 30.0.1 / soroban-sdk 30.0.0. Set a target directory under `$HOME`, never a Windows path:
 
 ```bash
-export CARGO_TARGET_DIR=$HOME/tidelock-target
+export CARGO_TARGET_DIR=$HOME/perihelion-target
 ```
 
 `gate_a.sh` and the demo write state to `scripts/testnet/gate_a.env` (IDs, salts, unlock times and stage flags) and transaction hashes to `scripts/testnet/gate_a.txs`; full CLI output goes to `scripts/testnet/gate_a.log`. The demo's story transactions are printed to stdout and logged only to a temp directory that it deletes on exit, so capture the terminal transcript before leaving it.

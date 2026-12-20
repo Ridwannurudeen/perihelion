@@ -4,7 +4,7 @@
 
 The stand-in cover is `contracts/cover-standin`. The real `cover` was not used on testnet because its constructor needs a live Blend pool, NOTE, cash asset and governor, and `open_loan` checks the pool admin and NOTE's `l_factor`; that market is covered locally in `gates/src/controller.rs`. `cover-standin` is a test-only contract that implements only `register_escrow` and `is_escrow`, with no auth check on `register_escrow`. The escrow addresses in this gate are fresh deployments of that same stand-in wasm used as placeholder contract addresses, so `is_escrow` and the SAC's contract-address authorization are exercised without a real covered-escrow.
 
-Isolation: the four identities are new (`tidelock-ctl-*`), each funded by one friendbot request. `tidelock-admin`, `tidelock-gissuer`, `TGATE`, pool `CCMOGYRS62B33N33PIJOHPUVVGEE4ZCLBFFRTRBJWGO7LN3KQY6OHZK2`, `gate_a.*` and `gate_f.*` were not used.
+Isolation: the four identities are new (`perihelion-ctl-*`), each funded by one friendbot request. `tidelock-admin`, `tidelock-gissuer`, `TGATE`, pool `CCMOGYRS62B33N33PIJOHPUVVGEE4ZCLBFFRTRBJWGO7LN3KQY6OHZK2`, `gate_a.*` and `gate_f.*` were not used.
 
 | Stage | Criterion | Result | Evidence |
 |---|---|---|---|
@@ -109,7 +109,7 @@ Owner `set_admin(issuer)` through the controller: tx `59907ea141f9eb11bc22caa141
 scripts/testnet/gate_ctl.sh          # all stages, idempotent; or one of keys|asset|handover|approve|authorize|reject|admin|revoke|takeback|report
 ```
 
-Run it in WSL with `CARGO_TARGET_DIR=$HOME/tidelock-target-controller`. State is in `scripts/testnet/gate_ctl.env` and hashes in `scripts/testnet/gate_ctl.txs`, with full local CLI output in `scripts/testnet/gate_ctl.log` (ignored). Identities are stellar-cli key names (`tidelock-ctl-issuer`, `tidelock-ctl-owner`, `tidelock-ctl-holder`, `tidelock-ctl-stranger`); no secrets are in the repo. A full `gate_ctl.sh all` rerun after the pass exited 0 and sent no transactions (`gate_ctl.txs` stayed at 19 entries).
+Run it in WSL with `CARGO_TARGET_DIR=$HOME/perihelion-target-controller`. State is in `scripts/testnet/gate_ctl.env` and hashes in `scripts/testnet/gate_ctl.txs`, with full local CLI output in `scripts/testnet/gate_ctl.log` (ignored). Identities are stellar-cli key names (`tidelock-ctl-issuer`, `tidelock-ctl-owner`, `tidelock-ctl-holder`, `tidelock-ctl-stranger`); no secrets are in the repo. A full `gate_ctl.sh all` rerun after the pass exited 0 and sent no transactions (`gate_ctl.txs` stayed at 19 entries).
 
 ## All transaction hashes (from `gate_ctl.txs`)
 

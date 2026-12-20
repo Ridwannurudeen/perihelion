@@ -8,7 +8,7 @@ testnet demo on a local Stellar network, with no testnet transactions.
 - Starts or reuses only its own quickstart container, `stellar-ops-local`, on
   host port 8020 (`stellar container start local --protocol-version 30 --name
   ops-local --ports-mapping 8020:8000`). It never touches other containers
-  such as `stellar-tidelock-local` or `stellar-keeper-*`.
+  such as `stellar-perihelion-local` or `stellar-keeper-*`.
 - Configures a separate stellar-cli network alias, `ops-local`, pointing at
   `http://localhost:8020/soroban/rpc` with passphrase `Standalone Network ;
   February 2017`.

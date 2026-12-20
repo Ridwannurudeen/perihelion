@@ -39,7 +39,7 @@ case "$NETWORK" in
     exit 2
     ;;
 esac
-TARGET=${CARGO_TARGET_DIR:-$HOME/tidelock-target}
+TARGET=${CARGO_TARGET_DIR:-$HOME/perihelion-target}
 ESCROW_WASM=$TARGET/wasm32v1-none/release/title_escrow.wasm
 DESK_WASM=$TARGET/wasm32v1-none/release/title_desk.wasm
 touch "$STATE"

@@ -671,7 +671,7 @@ function writeResult(localDir, resultPath, mode, reason) {
   ];
 
   const lines = [];
-  lines.push("# Tidelock long redemption result", "");
+  lines.push("# Perihelion long redemption result", "");
   lines.push(`- Mode: ${mode}${reason ? ` (${reason})` : ""}`);
   lines.push(`- Generated: ${new Date().toISOString()}`);
   lines.push("- Network container: `stellar-keeper-long` on port 8011 (protocol 30)");

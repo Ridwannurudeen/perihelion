@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Read-only health check for the Tidelock testnet pool and its demo inputs.
+# Read-only health check for the Perihelion testnet pool and its demo inputs.
 #
 # Usage: scripts/testnet/health.sh   (or `make health`)
 #
@@ -75,7 +75,7 @@ print(int(t.timestamp()))')
 ledger_seq=$(printf '%s' "$ledger_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["_embedded"]["records"][0]["sequence"])')
 ledger_iso=$(printf '%s' "$ledger_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["_embedded"]["records"][0]["closed_at"])')
 
-printf '=== Tidelock testnet pool health (read-only) ===\n'
+printf '=== Perihelion testnet pool health (read-only) ===\n'
 printf 'checked at     %s UTC (ledger %s)\n' "$ledger_iso" "$ledger_seq"
 printf 'pool           %s\n' "$POOL"
 printf 'oracle         %s\n' "$ORACLE"

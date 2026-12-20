@@ -167,7 +167,7 @@ The rate uses the pool totals at completion and includes only orphans that have 
 
 ### 6. Clawback
 
-Clawback is an issuer action on the GATED Stellar Asset Contract, not a Tidelock entry point. It can hit an open escrow before liquidation, reduce the GATED a settled loan moves into the shared pool, or take GATED directly from the cover's pool.
+Clawback is an issuer action on the GATED Stellar Asset Contract, not a Perihelion entry point. It can hit an open escrow before liquidation, reduce the GATED a settled loan moves into the shared pool, or take GATED directly from the cover's pool.
 
 **Before any liquidation** (`clawback_on_one_loan_is_isolated`): the issuer claws back loan A's 1,000 GATED. The escrow holds 0 GATED while its outstanding NOTE is still 1,000, and the cover refuses to mint more NOTE for it (`InsufficientBacking`). On settlement the buyer's reserve pays the debt; the buyer receives `R - debt_a` USDC and 0 GATED. Loans B and C settle and repay normally.
 
@@ -205,7 +205,7 @@ The status becomes `Settled`, so a later `open` fails with `WrongState` and `cla
 - With the cover deauthorized (`settle_succeeds_with_cover_deauthorized`): settle succeeds, buyer's `claim` gets `C - orphans` GATED and the escrow keeps `orphans` GATED; after re-authorization `sync_orphans` moves them to the cover.
 - With the escrow deauthorized (`settle_succeeds_with_escrow_deauthorized`): settle succeeds, `claim` delivers the buyer's cash (`7_853_748_925` stroops in the test) and no GATED while the whole `C` stays in the escrow; after reauthorization and sync, the cover receives `orphans` and the escrow retains `C - orphans` for the buyer's claim.
 - Repay with the cover deauthorized (`repay_succeeds_with_cover_deauthorized`): repay succeeds, borrower receives `C - orphans` GATED, escrow keeps `orphans` until sync after re-authorization, and the buyer gets the full reserve.
-- Repay with the escrow deauthorized (`repay_succeeds_with_escrow_deauthorized`, `gates/src/covered.rs`): repay still closes the loan. The escrow holds the borrower's excess GATED separately for `withdraw_gated()` and excludes it from buyer claims and later orphan syncs.
+- Repay with the escrow deauthorized (`repay_succeeds_with_escrow_deauthorized`, `gates/src/covered.rs`): repay still closes the loan. The escrow holds the borrower's excess GATED separately for `withdraw_gated()` and excludes it from buyer claims and later orphan syncs. After partial clawback the borrower can withdraw the lesser of the entitlement and the live balance, with the unpaid remainder still owed. This gives surviving GATED to the borrower before orphan backing (`partial_clawback_withdraw_before_orphan_sync`, `partial_clawback_sync_before_withdraw`).
 
 ## Worked example with the test numbers
 
@@ -261,7 +261,7 @@ For the partial fill, `s` is set by Blend's auction and the tests assert only `s
 
 - **Fees.** No contract takes a fee from the buyer, borrower, cover, or redemption. There is no fee field or constant anywhere in `contracts/`.
 - **Interest paid to the buyer.** Blend interest accrues on the borrower's USDC debt to the pool's USDC suppliers. On `repay` the borrower pays it; on `settle` the buyer's reserve pays it up to the reserve or the buyer's fair share, and the caller pays any excess. None of it is paid to the buyer as interest.
-- **Liquidation price or bonus.** The tests observe Blend's fill results; Tidelock does not compute auction prices, `s`, `b`, or the filler's assumed debt.
+- **Liquidation price or bonus.** The tests observe Blend's fill results; Perihelion does not compute auction prices, `s`, `b`, or the filler's assumed debt.
 - **A reward for `settle`, `sync_orphans` or `complete_redeem` callers.** No fee, reimbursement, or incentive is paid to a stranger who calls these; `complete_redeem` always pays the holder, never the caller. The keeper in `keeper/` on this branch (merged from `lane/controller`) is meant to make these calls on a schedule; its local-network integration run is recorded in `keeper/README.md`, it is not deployed on testnet, and its [long-redemption run](../keeper/test/local/long-redeem.result.md) passed on a local Stellar network. Transaction `4deacd86a43ab4f26d2eee283e101148a7b5c4907dfaf883eba556afd11e369a` paid the holder 17.5 GATED at the pro-rata pool rate.
 - **Recourse after a clawback or revocation.** There is no insurance fund, reserve, or alternate payout path. A revoked buyer cannot redirect GATED; a clawed-back asset is simply gone from the escrow or the cover.
 - **Off-chain valuation or legal claim.** The contracts price nothing and define no legal rights; the oracle is Blend's mock in the tests and testnet runs.

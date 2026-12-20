@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tidelock one-command testnet demo: a covered loan, its liquidation exit and
+# Perihelion one-command testnet demo: a covered loan, its liquidation exit and
 # the title-mode happy path on the existing Blend v2 testnet pool.
 #
 # Usage: scripts/demo.sh   (or `make demo`)
@@ -21,7 +21,7 @@ NETWORK=${NETWORK:-testnet}
 SCRIPTS=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPTS/.." && pwd)
 TESTNET=$SCRIPTS/testnet
-if [ "$NETWORK" = local ] && [ -z "${TIDELOCK_LOCAL_READY:-}" ]; then
+if [ "$NETWORK" = local ] && [ -z "${PERIHELION_LOCAL_READY:-}" ]; then
   exec bash "$SCRIPTS/demo-local.sh"
 fi
 
@@ -68,7 +68,7 @@ if ! reserve_has "$NOTE_ADDR" 2>/dev/null; then
   fi
   if [[ "$now" < "$NOTE_UNLOCK_AT" ]]; then
     cat >&2 <<EOF
-Tidelock demo is not ready yet: the NOTE reserve is queued but Blend's
+Perihelion demo is not ready yet: the NOTE reserve is queued but Blend's
 7-day timelock has not unlocked it.
 
   NOTE address        $NOTE_ADDR

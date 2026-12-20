@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy the current-branch Tidelock market on a dedicated local Stellar
+# Deploy the current-branch Perihelion market on a dedicated local Stellar
 # network for the keeper integration test. Run inside WSL Ubuntu.
 #
 # Writes keeper/test/.local/deployment.json (keeper config input) and
@@ -14,9 +14,9 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$DIR/../../.." && pwd)
 LOCAL_DIR=${KEEPER_LOCAL_DIR:-$ROOT/keeper/test/.local}
 PORT=${KEEPER_LOCAL_PORT:-8010}
-NAME=${KEEPER_LOCAL_CONTAINER_NAME:-keeper-tidelock-local}
+NAME=${KEEPER_LOCAL_CONTAINER_NAME:-keeper-perihelion-local}
 RESET=${KEEPER_LOCAL_RESET:-1}
-TARGET=${CARGO_TARGET_DIR:-$HOME/tidelock-target-controller}
+TARGET=${CARGO_TARGET_DIR:-$HOME/perihelion-target-controller}
 RPC="http://localhost:$PORT/soroban/rpc"
 FRIENDBOT="http://localhost:$PORT/friendbot"
 PASS="Standalone Network ; February 2017"
@@ -102,13 +102,13 @@ echo "$netinfo" | grep -q '"protocolVersion":30' || { say "unexpected network: $
 echo "$netinfo" | grep -q "$PASS" || { say "unexpected passphrase: $netinfo"; exit 1; }
 
 # ---------------------------------------------------------------- keys
-ADMIN_KEY=tidelock-kpr-admin
-GISS_KEY=tidelock-kpr-gissuer
-WHALE_KEY=tidelock-kpr-whale
-BORROWER_KEY=tidelock-kpr-borrower
-BUYER_KEY=tidelock-kpr-buyer
-LIQUIDATOR_KEY=tidelock-kpr-liquidator
-KEEPER_KEY=tidelock-kpr-keeper
+ADMIN_KEY=perihelion-kpr-admin
+GISS_KEY=perihelion-kpr-gissuer
+WHALE_KEY=perihelion-kpr-whale
+BORROWER_KEY=perihelion-kpr-borrower
+BUYER_KEY=perihelion-kpr-buyer
+LIQUIDATOR_KEY=perihelion-kpr-liquidator
+KEEPER_KEY=perihelion-kpr-keeper
 ALL_KEYS=("$ADMIN_KEY" "$GISS_KEY" "$WHALE_KEY" "$BORROWER_KEY" "$BUYER_KEY" "$LIQUIDATOR_KEY" "$KEEPER_KEY")
 for k in "${ALL_KEYS[@]}"; do
   "$S" keys address "$k" >/dev/null 2>&1 || "$S" keys generate "$k" >/dev/null
@@ -372,7 +372,7 @@ stellar = os.environ.get("STELLAR", os.path.expanduser("~/.local/bin/stellar"))
 names = sys.argv[2:]
 keys = {}
 for name in names:
-    role = "issuer" if name.endswith("-gissuer") else name.replace("tidelock-kpr-", "")
+    role = "issuer" if name.endswith("-gissuer") else name.replace("perihelion-kpr-", "")
     address = subprocess.check_output([stellar, "keys", "address", name], text=True).strip()
     secret = subprocess.check_output([stellar, "keys", "secret", name], text=True).strip()
     keys[role] = {"name": name, "address": address, "secret": secret}

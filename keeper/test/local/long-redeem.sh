@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Unattended long-delay redemption proof for the Tidelock keeper. Run inside
+# Unattended long-delay redemption proof for the Perihelion keeper. Run inside
 # WSL Ubuntu where stellar-cli 30.x and Docker are available (for example
 # `wsl -d Ubuntu -u gudman bash keeper/test/local/long-redeem.sh`).
 #
 # Owns only the dedicated container stellar-keeper-long on port 8011. It never
-# touches stellar-keeper-tidelock-local or any other container.
+# touches stellar-keeper-perihelion-local or any other container.
 #
 # LONG_REDEEM_DELAY_CHECK_ONLY=1 stops after request_redeem, checks the keeper
 # logs `not ready`, writes a dry-run result, and removes its own container.
@@ -75,7 +75,7 @@ start_watch() {
     exec setsid env \
       KEEPER_DEPLOYMENT="$LOCAL_DIR/deployment.json" \
       KEEPER_NETWORK="local" \
-      KEEPER_IDENTITY="tidelock-kpr-keeper" \
+      KEEPER_IDENTITY="perihelion-kpr-keeper" \
       STELLAR_BIN="$S" \
       KEEPER_MAX_TOPUP="0" \
       KEEPER_INTERVAL_MS="$INTERVAL_MS" \
@@ -88,7 +88,7 @@ keeper_env() {
   env \
     KEEPER_DEPLOYMENT="$LOCAL_DIR/deployment.json" \
     KEEPER_NETWORK="local" \
-    KEEPER_IDENTITY="tidelock-kpr-keeper" \
+    KEEPER_IDENTITY="perihelion-kpr-keeper" \
     STELLAR_BIN="$S" \
     KEEPER_MAX_TOPUP="0" \
     KEEPER_INTERVAL_MS="$INTERVAL_MS" \

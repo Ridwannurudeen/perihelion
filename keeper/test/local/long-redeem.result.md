@@ -1,4 +1,4 @@
-# Tidelock long redemption result
+# Perihelion long redemption result
 
 - Mode: success
 - Generated: 2026-12-20T01:05:39.300Z

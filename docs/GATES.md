@@ -33,7 +33,7 @@ The `settle` tests run with real auth. Only the caller's own signature on `settl
 The Windows MSVC linker is not installed on the build machine, so tests run in WSL:
 
 ```bash
-CARGO_TARGET_DIR=$HOME/tidelock-target cargo test -p gates
+CARGO_TARGET_DIR=$HOME/perihelion-target cargo test -p gates
 stellar contract build --package loan-escrow   # stellar-cli 30.0.1
 ```
 

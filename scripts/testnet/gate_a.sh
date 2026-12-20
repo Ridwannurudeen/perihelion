@@ -535,7 +535,7 @@ stage_governor() {
   local admin target wasm h id note
   local -a gov_args
   admin=$(addr tidelock-admin)
-  target=${CARGO_TARGET_DIR:-$HOME/tidelock-target}
+  target=${CARGO_TARGET_DIR:-$HOME/perihelion-target}
   [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
   [ -n "${NOTE_ADDR:-}" ] || { echo "NOTE_ADDR is not set in $STATE" >&2; return 1; }
   if [ -z "${NOTE:-}" ] || [ "$NOTE" != "$NOTE_ADDR" ]; then
@@ -581,7 +581,7 @@ stage_governor() {
 # authorizes the cover on GATED separately in cover_authorize.
 stage_cover() {
   local target wasm h id gov
-  target=${CARGO_TARGET_DIR:-$HOME/tidelock-target}
+  target=${CARGO_TARGET_DIR:-$HOME/perihelion-target}
   [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
   [ -n "${NOTE_ADDR:-}" ] || { echo "NOTE_ADDR is not set in $STATE" >&2; return 1; }
   [ -n "${COVER_SALT:-}" ] || { echo "COVER_SALT is not set in $STATE" >&2; return 1; }
@@ -621,7 +621,7 @@ stage_cover() {
 # a contract exists at NOTE_ADDR, skip without building or sending anything.
 stage_note_deploy() {
   local target wasm h id existing
-  target=${CARGO_TARGET_DIR:-$HOME/tidelock-target}
+  target=${CARGO_TARGET_DIR:-$HOME/perihelion-target}
   [ -n "${NOTE_ADDR:-}" ] || { echo "NOTE_ADDR is not set in $STATE" >&2; return 1; }
   existing=$(contract_wasm_hash_at "$NOTE_ADDR" || true)
   if [[ $existing =~ ^[0-9a-f]{64}$ ]]; then

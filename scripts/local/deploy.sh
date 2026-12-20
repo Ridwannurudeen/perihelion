@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy the complete Tidelock market to the local Stellar network started by
+# Deploy the complete Perihelion market to the local Stellar network started by
 # `stellar container start local --protocol-version 30`. Idempotent: every
 # stage records what it completed in local.env and skips on the next run. If
 # the container was restarted (empty chain), stale state is detected and the
@@ -24,7 +24,7 @@ OUT=$ROOT/deployments/local.json
 STATE=$DIR/local.env
 TXS=$DIR/local.txs
 LOG=$DIR/local.log
-TARGET=${CARGO_TARGET_DIR:-$HOME/tidelock-target-web}
+TARGET=${CARGO_TARGET_DIR:-$HOME/perihelion-target-web}
 WASM_DIR=$(mktemp -d)
 trap 'rm -rf "$WASM_DIR"' EXIT
 
@@ -32,16 +32,16 @@ ONE=10000000
 USDC_SUPPLY=$((100000 * ONE))
 
 # Identity names are local-only; they never collide with the testnet names.
-ADMIN_KEY=tidelock-local-admin
-GISS_KEY=tidelock-local-gissuer
-WHALE_KEY=tidelock-local-whale
-BORROWER_KEY=tidelock-local-borrower
-BUYER_KEY=tidelock-local-buyer
-LIQUIDATOR_KEY=tidelock-local-liquidator
-STRANGER_KEY=tidelock-local-stranger
-DESK_KEY=tidelock-local-desk
-UNDERWRITER_KEY=tidelock-local-underwriter
-RECIPIENT_KEY=tidelock-local-recipient
+ADMIN_KEY=perihelion-local-admin
+GISS_KEY=perihelion-local-gissuer
+WHALE_KEY=perihelion-local-whale
+BORROWER_KEY=perihelion-local-borrower
+BUYER_KEY=perihelion-local-buyer
+LIQUIDATOR_KEY=perihelion-local-liquidator
+STRANGER_KEY=perihelion-local-stranger
+DESK_KEY=perihelion-local-desk
+UNDERWRITER_KEY=perihelion-local-underwriter
+RECIPIENT_KEY=perihelion-local-recipient
 ALL_KEYS=("$ADMIN_KEY" "$GISS_KEY" "$WHALE_KEY" "$BORROWER_KEY" "$BUYER_KEY" "$LIQUIDATOR_KEY" "$STRANGER_KEY" "$DESK_KEY" "$UNDERWRITER_KEY" "$RECIPIENT_KEY")
 
 # Fixed 32-byte salts make contract ids stable across a fresh local chain.
@@ -154,12 +154,12 @@ rpc_up() {
 ensure_network() {
   if ! rpc_up; then
     echo "starting local Stellar network (protocol 30)"
-    if ! $S container start local --protocol-version 30 --name tidelock-local >/dev/null 2>&1; then
+    if ! $S container start local --protocol-version 30 --name perihelion-local >/dev/null 2>&1; then
       # A stopped container with the same name can linger; restart it cleanly.
-      if docker ps -a --format '{{.Names}}' | grep -qx 'stellar-tidelock-local'; then
-        docker rm -f stellar-tidelock-local >/dev/null
+      if docker ps -a --format '{{.Names}}' | grep -qx 'stellar-perihelion-local'; then
+        docker rm -f stellar-perihelion-local >/dev/null
       fi
-      $S container start local --protocol-version 30 --name tidelock-local >/dev/null
+      $S container start local --protocol-version 30 --name perihelion-local >/dev/null
     fi
     for _ in $(seq 1 90); do
       rpc_up && break
