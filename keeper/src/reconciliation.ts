@@ -2260,7 +2260,12 @@ function buildRedemptionEpisodes(
         : null;
     episodes.push(
       makeEpisode(status, requestFields, {
-        ready: status === "completed" ? true : request ? false : null,
+        ready:
+          status === "completed"
+            ? true
+            : request
+              ? outcomePoint.ledger >= request.readyLedger
+              : null,
         completed,
         cancelled,
         requestToOutcomeDuration:

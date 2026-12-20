@@ -1155,6 +1155,7 @@ describe("reconciliation report scenarios", () => {
     if (!holder) throw new Error("missing cancelled holder");
     expect(holder.pendingRedemption).toBeNull();
     expect(holder.redemptionEpisodes[0]?.status).toBe("cancelled");
+    expect(holder.redemptionEpisodes[0]?.ready).toBe(false);
     expect(holder.redemptionEpisodes[0]?.cancelled?.point.ledger).toBe(587);
     expect(holder.redemptionEpisodes[0]?.requestToOutcomeDuration?.duration.ledgers).toBe(
       7,
@@ -1164,6 +1165,65 @@ describe("reconciliation report scenarios", () => {
     expect(holder.indirectNoteExposure.estimatedProRataGated).toBe(ONE * 1000n);
     expect(holder.issuerDecisionIds).toContain("note_indirect_exposure");
   });
+
+  it("reports matched cancellation readiness from the cancellation ledger", () => {
+    const holders = [account(70), account(71), account(72)];
+    const readyLedger = 200;
+    const cancellationLedgers = [199, 200, 201];
+    const coverEvents: CoverEvent[] = [];
+    for (const [index, holder] of holders.entries()) {
+      const ledger = cancellationLedgers[index];
+      if (ledger === undefined) throw new Error("missing cancellation ledger");
+      const requested = coverRequestedEnvelope({
+        holder,
+        amount: ONE * 100n,
+        minPayout: 0n,
+        readyLedger,
+        ledger: 100,
+        closedAt: "2026-12-20T10:00:00Z",
+      });
+      const cancelled = coverOutcomeEnvelope({
+        name: "redeem_cancelled",
+        holder,
+        amount: ONE * 100n,
+        ledger,
+        closedAt: "2026-12-20T10:05:00Z",
+      });
+      coverEvents.push(
+        decodeCoverEvent(requested, COVER) as CoverEvent,
+        decodeCoverEvent(cancelled, COVER) as CoverEvent,
+      );
+    }
+    const report = buildReconciliationReport(
+      baseData({
+        snapshot: point(300, "2026-12-20T11:00:00Z"),
+        holders: holders.map((address) =>
+          holderRead({ address, sources: ["cover_event"], gatedAuthorized: true }),
+        ),
+        events: {
+          cover: coverEvents,
+          escrows: [],
+          gatedTransfers: [],
+          cashTransfers: [],
+        },
+      }),
+    );
+    const expectedReadiness = [false, true, true];
+    for (const [index, holder] of holders.entries()) {
+      const holderReport = report.holders.find((entry) => entry.address === holder);
+      const episode = holderReport?.redemptionEpisodes[0];
+      expect(episode?.status).toBe("cancelled");
+      expect(episode?.ready).toBe(expectedReadiness[index]);
+      const history = report.market.redemptionHistory.find(
+        (item) => item.holder === holder,
+      );
+      expect(history?.ready).toBe(expectedReadiness[index]);
+    }
+    const markdown = renderReconciliationMarkdown(report);
+    expect(markdown).toContain("(not ready)");
+    expect(markdown).toContain("(ready)");
+  });
+
   it("reports a pending redemption estimate in GATED and blocks completion below min payout", () => {
     const holder = account(51);
     const request = coverRequestedEnvelope({
