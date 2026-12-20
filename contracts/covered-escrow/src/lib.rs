@@ -7,6 +7,8 @@
 //! the buyer is a separate `claim`, so a buyer the issuer has revoked cannot
 //! block settlement. Likewise `repay` keeps the reserve in the escrow and emits
 //! `cash_held` if the buyer's cash transfer fails, and `claim` retries it.
+//! If the borrower's GATED transfer fails during repayment, the escrow emits
+//! `borrower_gated_held` and reserves that GATED for `withdraw_gated`.
 //!
 //! If an outsider fills part of a liquidation auction, the NOTE seized by the
 //! outsider stays in the pool at the outsider's position. The outsider is not
@@ -15,16 +17,18 @@
 //! That orphaned NOTE still counts as the escrow's outstanding NOTE in the
 //! cover while the escrow still holds its own NOTE as collateral. Anyone may
 //! call `sync_orphans` while the loan is Open or Settled to move
-//! `min(GATED held, orphans)` GATED to the cover and call `pool_orphans`, which
+//! up to one GATED per orphaned NOTE to the cover and call `pool_orphans`, which
 //! computes the orphan count itself and adds it to one market-wide redemption
 //! pool. `repay` and `settle` do the same after burning the NOTE they withdrew
 //! and kept. If the GATED transfer to the cover fails (for example because the
 //! issuer deauthorized the escrow or the cover), nothing is recorded: the
 //! orphans stay outstanding and the GATED stays reserved in the escrow, while
-//! settlement still succeeds and a later `sync_orphans` retries the pooling.
+//! repayment and settlement still succeed. Explicit `sync_orphans` reports
+//! `SyncBlocked` until the transfer can succeed.
 //! After pooling, the escrow's outstanding covers only its own unwithdrawn
-//! NOTE, and `claim` releases the GATED above outstanding to the buyer. Any
-//! orphaned-NOTE holder redeems from the cover's shared pool pro rata.
+//! NOTE, and `claim` releases the GATED above outstanding and any borrower
+//! entitlement to the buyer. Any orphaned-NOTE holder redeems from the
+//! cover's shared pool pro rata.
 //!
 //! If a decayed liquidation auction was partially filled so the remaining
 //! collateral is worth less than the buyer's share of the debt, and the
@@ -89,6 +93,7 @@ pub enum EscrowError {
     MaxBelowDebt = 6,
     NoteBorrowable = 7,
     AuctionDecaying = 8,
+    SyncBlocked = 9,
 }
 
 #[contracttype]
@@ -120,6 +125,7 @@ pub struct Loan {
 #[contracttype]
 enum Key {
     Loan,
+    BorrowerGated,
 }
 
 #[contractevent(topics = ["gated_held"], data_format = "single-value")]
@@ -135,6 +141,22 @@ pub struct GatedHeld {
 pub struct CashHeld {
     #[topic]
     pub buyer: Address,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["borrower_gated_held"], data_format = "single-value")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BorrowerGatedHeld {
+    #[topic]
+    pub borrower: Address,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["gated_withdrawn"], data_format = "single-value")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GatedWithdrawn {
+    #[topic]
+    pub borrower: Address,
     pub amount: i128,
 }
 
@@ -265,16 +287,16 @@ fn clear_auction(
     (false, fill_from_cover(e, loan, me, offer))
 }
 
-/// The GATED the escrow may release: whatever it holds above the NOTE still
-/// outstanding at the cover, which backs any orphaned NOTE left in the pool.
+fn borrower_gated(e: &Env) -> i128 {
+    e.storage().instance().get(&Key::BorrowerGated).unwrap_or(0)
+}
+
+/// The GATED the escrow may release above the outstanding NOTE and the
+/// borrower's deferred collateral.
 fn gated_excess(e: &Env, loan: &Loan, me: &Address) -> i128 {
     let held = token::Client::new(e, &loan.gated).balance(me);
     let outstanding = CoverClient::new(e, &loan.cover).outstanding(me);
-    if held > outstanding {
-        held - outstanding
-    } else {
-        0
-    }
+    (held - borrower_gated(e) - outstanding).max(0)
 }
 
 /// The escrow's orphaned NOTE: its cover outstanding count minus the NOTE it
@@ -306,18 +328,19 @@ fn orphan_notes(e: &Env, loan: &Loan, me: &Address) -> i128 {
 /// actually holds, and only then asks the cover to record both sides together.
 /// If the transfer fails, the orphans stay outstanding and the GATED stays
 /// reserved in the escrow for a later retry.
-fn pool_orphans(e: &Env, loan: &Loan, me: &Address) {
+fn pool_orphans(e: &Env, loan: &Loan, me: &Address) -> Result<(), EscrowError> {
     let orphans = orphan_notes(e, loan, me);
     if orphans == 0 {
-        return;
+        return Ok(());
     }
     let gated = token::Client::new(e, &loan.gated);
-    let held = gated.balance(me);
+    let held = (gated.balance(me) - borrower_gated(e)).max(0);
     let moved = if held < orphans { held } else { orphans };
     if moved > 0 && gated.try_transfer(me, &loan.cover, &moved).is_err() {
-        return;
+        return Err(EscrowError::SyncBlocked);
     }
     CoverClient::new(e, &loan.cover).pool_orphans(me, &moved);
+    Ok(())
 }
 
 #[contractimpl]
@@ -419,14 +442,17 @@ impl CoveredEscrow {
     }
 
     /// Bring any orphaned NOTE backing into the cover's shared redemption pool.
-    /// Anyone may call it while the loan is Open or Settled.
+    /// Anyone may call it while the loan is Open or Settled. Fails with
+    /// `SyncBlocked` if the GATED transfer is rejected.
     pub fn sync_orphans(e: Env) {
         let loan = load(&e);
         if loan.status == Status::Funded {
             panic_with_error!(&e, EscrowError::WrongState);
         }
         let me = e.current_contract_address();
-        pool_orphans(&e, &loan, &me);
+        if let Err(error) = pool_orphans(&e, &loan, &me) {
+            panic_with_error!(&e, error);
+        }
     }
 
     /// The borrower closes the loan normally: pays up to `max_amount` of USDC
@@ -488,7 +514,7 @@ impl CoveredEscrow {
         if withdrawn > 0 {
             CoverClient::new(&e, &loan.cover).burn_for(&me, &withdrawn);
         }
-        pool_orphans(&e, &loan, &me);
+        let _ = pool_orphans(&e, &loan, &me);
         let cash = token::Client::new(&e, &loan.cash);
         let refund = cash.balance(&me) - loan.reserve;
         if refund > 0 {
@@ -502,12 +528,43 @@ impl CoveredEscrow {
             .publish(&e);
         }
         let excess = gated_excess(&e, &loan, &me);
-        if excess > 0 {
-            token::Client::new(&e, &loan.gated).transfer(&me, &loan.borrower, &excess);
+        if excess > 0
+            && token::Client::new(&e, &loan.gated)
+                .try_transfer(&me, &loan.borrower, &excess)
+                .is_err()
+        {
+            e.storage().instance().set(&Key::BorrowerGated, &excess);
+            BorrowerGatedHeld {
+                borrower: loan.borrower.clone(),
+                amount: excess,
+            }
+            .publish(&e);
         }
 
         loan.status = Status::Settled;
         store(&e, &loan);
+    }
+
+    /// Pull the borrower's deferred GATED after repayment. If the transfer
+    /// fails, the entitlement remains available for a later retry.
+    pub fn withdraw_gated(e: Env) {
+        let loan = load(&e);
+        loan.borrower.require_auth();
+        let amount = borrower_gated(&e);
+        if amount == 0 {
+            panic_with_error!(&e, EscrowError::NothingToClaim);
+        }
+        e.storage().instance().remove(&Key::BorrowerGated);
+        token::Client::new(&e, &loan.gated).transfer(
+            &e.current_contract_address(),
+            &loan.borrower,
+            &amount,
+        );
+        GatedWithdrawn {
+            borrower: loan.borrower,
+            amount,
+        }
+        .publish(&e);
     }
 
     /// Repay the whole debt and withdraw the NOTE in one `submit`, deleting a
@@ -602,7 +659,7 @@ impl CoveredEscrow {
             if withdrawn > 0 {
                 CoverClient::new(&e, &loan.cover).burn_for(&me, &withdrawn);
             }
-            pool_orphans(&e, &loan, &me);
+            let _ = pool_orphans(&e, &loan, &me);
             loan.status = Status::Settled;
             store(&e, &loan);
             return;
@@ -668,15 +725,15 @@ impl CoveredEscrow {
         if withdrawn > 0 {
             CoverClient::new(&e, &loan.cover).burn_for(&me, &withdrawn);
         }
-        pool_orphans(&e, &loan, &me);
+        let _ = pool_orphans(&e, &loan, &me);
 
         loan.status = Status::Settled;
         store(&e, &loan);
     }
 
     /// The buyer pulls all remaining GATED in the escrow (the excess above
-    /// any orphaned NOTE's outstanding count, which is zero once settlement
-    /// pooled the orphans) and any unused cash after settlement. Each asset
+    /// any orphaned NOTE's outstanding count and the borrower's deferred
+    /// collateral) and any unused cash after settlement. Each asset
     /// moves only if its releasable amount is positive; it fails only when
     /// both are zero. If the issuer has revoked the buyer, the GATED transfer
     /// fails harmlessly and the cash is still delivered; the GATED stays

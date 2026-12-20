@@ -122,6 +122,14 @@ pub struct RedeemCompleted {
     pub payout: i128,
 }
 
+#[contractevent(topics = ["redeem_cancelled"], data_format = "single-value")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RedeemCancelled {
+    #[topic]
+    pub holder: Address,
+    pub amount: i128,
+}
+
 #[contracttype]
 enum Key {
     Config,
@@ -548,6 +556,30 @@ impl Cover {
             amount,
             min_payout,
             ready_ledger,
+        }
+        .publish(&e);
+    }
+
+    /// Cancel `holder`'s pending redemption and restore the burned NOTE.
+    pub fn cancel_redeem(e: Env, holder: Address) {
+        holder.require_auth();
+        let key = Key::Redeem(holder.clone());
+        let request: RedeemRequest = match e.storage().persistent().get(&key) {
+            Some(request) => request,
+            None => panic_with_error!(&e, CoverError::NoRedeemRequest),
+        };
+        let config = load(&e);
+        e.storage().persistent().remove(&key);
+        let pending_key = Key::PendingNotes;
+        write_pooled(
+            &e,
+            &pending_key,
+            read_pooled(&e, &pending_key) - request.amount,
+        );
+        NoteClient::new(&e, &config.note).mint(&holder, &request.amount);
+        RedeemCancelled {
+            holder,
+            amount: request.amount,
         }
         .publish(&e);
     }

@@ -3,8 +3,10 @@
 
 use covered_escrow::{CoveredEscrowClient, EscrowError, Status};
 use soroban_sdk::{
-    testutils::{Address as _, MockAuth, MockAuthInvoke},
-    Address, BytesN, Error, IntoVal,
+    testutils::{Address as _, Events, MockAuth, MockAuthInvoke},
+    vec,
+    xdr::{ScErrorCode, ScErrorType},
+    Address, BytesN, Error, IntoVal, Symbol, Val, Vec,
 };
 
 use crate::fixture::*;
@@ -171,6 +173,129 @@ fn open_then_borrower_repays_gets_gated_back_buyer_gets_reserve() {
     let positions = f.pool.get_positions(&escrow_id);
     assert!(positions.liabilities.is_empty());
     assert!(positions.collateral.is_empty());
+}
+
+#[test]
+fn repay_succeeds_with_escrow_deauthorized() {
+    let c = open_covered_loan();
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow = &c.escrow.address;
+    repay_with_escrow_deauthorized(&c);
+
+    assert_eq!(c.escrow.loan().status, Status::Settled);
+    let positions = f.pool.get_positions(escrow);
+    assert!(positions.liabilities.is_empty());
+    assert!(positions.collateral.is_empty());
+    assert_eq!(f.note.token.balance(&f.pool.address), 0);
+    assert_eq!(f.note.token.balance(escrow), 0);
+    assert_eq!(c.cf.cover.outstanding(escrow), 0);
+    assert_eq!(f.usdc.token.balance(&c.buyer), RESERVE);
+    assert_eq!(f.gated.token.balance(&c.borrower), 0);
+    assert_eq!(f.gated.token.balance(escrow), COLLATERAL);
+
+    sign_withdraw_gated(&c, &c.borrower);
+    assert!(c.escrow.try_withdraw_gated().is_err());
+    e.mock_all_auths();
+    assert_eq!(f.gated.token.balance(escrow), COLLATERAL);
+
+    f.gated.admin.set_authorized(escrow, &true);
+    sign_withdraw_gated(&c, &c.borrower);
+    c.escrow.withdraw_gated();
+    assert_gated_event(&c, "gated_withdrawn");
+    sign_withdraw_gated(&c, &c.borrower);
+    let repeated = c.escrow.try_withdraw_gated();
+    e.mock_all_auths();
+    assert_eq!(
+        repeated,
+        Err(Ok(Error::from_contract_error(
+            EscrowError::NothingToClaim as u32
+        )))
+    );
+    assert_eq!(f.gated.token.balance(&c.borrower), COLLATERAL);
+    assert_eq!(f.gated.token.balance(escrow), 0);
+}
+
+fn repay_with_escrow_deauthorized(c: &Covered) {
+    let f = &c.cf.f;
+    f.gated.admin.set_authorized(&c.escrow.address, &false);
+    let debt = c.cf.usdc_debt(&c.escrow.address);
+    sign_repay(c, debt);
+    let repaid = c.escrow.try_repay(&debt);
+    f.env.mock_all_auths();
+    assert_eq!(repaid, Ok(Ok(())));
+    assert_gated_event(c, "borrower_gated_held");
+}
+
+fn assert_gated_event(c: &Covered, topic: &str) {
+    let e = &c.cf.f.env;
+    let escrow = &c.escrow.address;
+    let expected: Vec<(Address, Vec<Val>, Val)> = vec![
+        e,
+        (
+            escrow.clone(),
+            (Symbol::new(e, topic), c.borrower.clone()).into_val(e),
+            COLLATERAL.into_val(e),
+        ),
+    ];
+    assert_eq!(e.events().all().filter_by_contract(escrow), expected);
+}
+
+fn sign_withdraw_gated(c: &Covered, signer: &Address) {
+    let e = &c.cf.f.env;
+    e.mock_auths(&[MockAuth {
+        address: signer,
+        invoke: &MockAuthInvoke {
+            contract: &c.escrow.address,
+            fn_name: "withdraw_gated",
+            args: ().into_val(e),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+#[test]
+fn buyer_claim_excludes_deferred_borrower_gated() {
+    let c = open_covered_loan();
+    let f = &c.cf.f;
+    repay_with_escrow_deauthorized(&c);
+    f.gated.admin.set_authorized(&c.escrow.address, &true);
+
+    sign_claim(&c);
+    let claim = c.escrow.try_claim();
+    f.env.mock_all_auths();
+    assert_eq!(
+        claim,
+        Err(Ok(Error::from_contract_error(
+            EscrowError::NothingToClaim as u32
+        )))
+    );
+    assert_eq!(f.gated.token.balance(&c.buyer), 0);
+    assert_eq!(f.gated.token.balance(&c.escrow.address), COLLATERAL);
+}
+
+#[test]
+fn stranger_cannot_withdraw_deferred_borrower_gated() {
+    let c = open_covered_loan();
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow = &c.escrow.address;
+    repay_with_escrow_deauthorized(&c);
+    f.gated.admin.set_authorized(escrow, &true);
+
+    let stranger = Address::generate(e);
+    sign_withdraw_gated(&c, &stranger);
+    let denied = c.escrow.try_withdraw_gated();
+    e.mock_all_auths();
+    assert_eq!(
+        denied,
+        Err(Ok(Error::from_type_and_code(
+            ScErrorType::Context,
+            ScErrorCode::InvalidAction
+        )))
+    );
+    assert_eq!(f.gated.token.balance(&c.borrower), 0);
+    assert_eq!(f.gated.token.balance(escrow), COLLATERAL);
 }
 
 #[test]

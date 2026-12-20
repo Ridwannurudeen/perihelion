@@ -52,6 +52,7 @@ export const CoverError = {
 
 
 
+
 export interface Client {
   /**
    * Construct and simulate a burn_for transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
@@ -123,6 +124,12 @@ export interface Client {
   pooled_notes: (options?: MethodOptions) => Promise<AssembledTransaction<i128>>
 
   /**
+   * Construct and simulate a cancel_redeem transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Cancel `holder`'s pending redemption and restore the burned NOTE.
+   */
+  cancel_redeem: ({holder}: {holder: string}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
+
+  /**
    * Construct and simulate a request_redeem transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
    * Start redeeming `amount` NOTE from `holder`: burn it immediately and
    * reserve up to `amount` of the pool's unrequested NOTE. The payout is
@@ -169,6 +176,7 @@ export class Client extends ContractClient {
   constructor(public readonly options: ContractClientOptions) {
     super(
       new ContractSpec([ "AAAABAAAAAAAAAAAAAAACkNvdmVyRXJyb3IAAAAAAA4AAAAAAAAADkludmFsaWRQYXJ0aWVzAAAAAAABAAAAAAAAAA5JbnZhbGlkUmVzZXJ2ZQAAAAAAAgAAAAAAAAANSW52YWxpZEFtb3VudAAAAAAAAAMAAAAAAAAACU5vdEVzY3JvdwAAAAAAAAQAAAAAAAAAE0luc3VmZmljaWVudEJhY2tpbmcAAAAABQAAAAAAAAASRXhjZWVkc091dHN0YW5kaW5nAAAAAAAGAAAAAAAAAA1Ob3RBdXRob3JpemVkAAAAAAAABwAAAAAAAAAOTm90ZUJvcnJvd2FibGUAAAAAAAgAAAAAAAAAC05vdEdvdmVybm9yAAAAAAkAAAAAAAAADVJlZGVlbVBlbmRpbmcAAAAAAAAKAAAAAAAAAA9Ob1JlZGVlbVJlcXVlc3QAAAAACwAAAAAAAAAOUmVkZWVtVG9vRWFybHkAAAAAAAwAAAAAAAAADlBheW91dEJlbG93TWluAAAAAAANAAAAAAAAAApaZXJvUGF5b3V0AAAAAAAO",
+        "AAAABQAAAAAAAAAAAAAAD1JlZGVlbUNhbmNlbGxlZAAAAAABAAAAEHJlZGVlbV9jYW5jZWxsZWQAAAACAAAAAAAAAAZob2xkZXIAAAAAABMAAAABAAAAAAAAAAZhbW91bnQAAAAAAAsAAAAAAAAAAA==",
         "AAAABQAAAAAAAAAAAAAAD1JlZGVlbUNvbXBsZXRlZAAAAAABAAAAEHJlZGVlbV9jb21wbGV0ZWQAAAACAAAAAAAAAAZob2xkZXIAAAAAABMAAAABAAAAAAAAAAZwYXlvdXQAAAAAAAsAAAAAAAAAAA==",
         "AAAABQAAAAAAAAAAAAAAD1JlZGVlbVJlcXVlc3RlZAAAAAABAAAAEHJlZGVlbV9yZXF1ZXN0ZWQAAAAEAAAAAAAAAAZob2xkZXIAAAAAABMAAAABAAAAAAAAAAZhbW91bnQAAAAAAAsAAAAAAAAAAAAAAAptaW5fcGF5b3V0AAAAAAALAAAAAAAAAAAAAAAMcmVhZHlfbGVkZ2VyAAAABAAAAAAAAAAC",
         "AAAAAAAAAEFCdXJuIGEgcmVnaXN0ZXJlZCBlc2Nyb3cncyBOT1RFIGFuZCByZWR1Y2UgaXRzIG91dHN0YW5kaW5nIGNvdW50LgAAAAAAAAhidXJuX2ZvcgAAAAIAAAAAAAAABmVzY3JvdwAAAAAAEwAAAAAAAAAGYW1vdW50AAAAAAALAAAAAA==",
@@ -181,6 +189,7 @@ export class Client extends ContractClient {
         "AAAAAAAAAC1UaGUgR0FURUQgYmFja2luZyB0aGUgc2hhcmVkIHJlZGVtcHRpb24gcG9vbC4AAAAAAAAMcG9vbGVkX2dhdGVkAAAAAAAAAAEAAAAL",
         "AAAAAAAAADBUaGUgb3JwaGFuZWQgTk9URSBpbiB0aGUgc2hhcmVkIHJlZGVtcHRpb24gcG9vbC4AAAAMcG9vbGVkX25vdGVzAAAAAAAAAAEAAAAL",
         "AAAAAAAAAAAAAAANX19jb25zdHJ1Y3RvcgAAAAAAAAYAAAAAAAAABHBvb2wAAAATAAAAAAAAAAVnYXRlZAAAAAAAABMAAAAAAAAABG5vdGUAAAATAAAAAAAAAARjYXNoAAAAEwAAAAAAAAAIZ292ZXJub3IAAAATAAAAAAAAABBlc2Nyb3dfd2FzbV9oYXNoAAAD7gAAACAAAAAA",
+        "AAAAAAAAAEFDYW5jZWwgYGhvbGRlcmAncyBwZW5kaW5nIHJlZGVtcHRpb24gYW5kIHJlc3RvcmUgdGhlIGJ1cm5lZCBOT1RFLgAAAAAAAA1jYW5jZWxfcmVkZWVtAAAAAAAAAQAAAAAAAAAGaG9sZGVyAAAAAAATAAAAAA==",
         "AAAAAAAAAQpTdGFydCByZWRlZW1pbmcgYGFtb3VudGAgTk9URSBmcm9tIGBob2xkZXJgOiBidXJuIGl0IGltbWVkaWF0ZWx5IGFuZApyZXNlcnZlIHVwIHRvIGBhbW91bnRgIG9mIHRoZSBwb29sJ3MgdW5yZXF1ZXN0ZWQgTk9URS4gVGhlIHBheW91dCBpcwpmaXhlZCBvbmx5IHdoZW4gYGNvbXBsZXRlX3JlZGVlbWAgcnVucyBhZnRlciBvbmUgZGF5IG9mIGxlZGdlcnMsIGF0CndoaWNoIHBvaW50IGl0IG11c3QgYmUgYXQgbGVhc3QgYG1pbl9wYXlvdXRgIGFuZCBhYm92ZSB6ZXJvLgAAAAAADnJlcXVlc3RfcmVkZWVtAAAAAAADAAAAAAAAAAZob2xkZXIAAAAAABMAAAAAAAAABmFtb3VudAAAAAAACwAAAAAAAAAKbWluX3BheW91dAAAAAAACwAAAAA=",
         "AAAAAAAAASZDb21wbGV0ZSBgaG9sZGVyYCdzIHBlbmRpbmcgcmVkZW1wdGlvbiBhZnRlciB0aGUgZGVsYXkuIEFueW9uZSBtYXkKY2FsbCBpdDsgdGhlIEdBVEVEIGFsd2F5cyBwYXlzIGBob2xkZXJgLiBUaGUgcGF5b3V0IGlzCmBhbW91bnQgKiBwb29sZWRfZ2F0ZWQgLyBwb29sZWRfbm90ZXNgLCByb3VuZGVkIGRvd24sIHdoZXJlCmBwb29sZWRfZ2F0ZWRgIGlzIGNhcHBlZCBieSB0aGUgR0FURUQgdGhlIGNvdmVyIGFjdHVhbGx5IGhvbGRzIGFuZApgcG9vbGVkX25vdGVzYCBzdGlsbCBjb3VudHMgcGVuZGluZyByZXF1ZXN0cy4AAAAAAA9jb21wbGV0ZV9yZWRlZW0AAAAAAQAAAAAAAAAGaG9sZGVyAAAAAAATAAAAAA==",
         "AAAAAAAAAHJSZWdpc3RlciBgaG9sZGVyYCB0byBob2xkIGFuZCByZWNlaXZlIE5PVEUgb3V0IG9mIHRoZSBwb29sLCBvbmx5IGlmIHRoZQppc3N1ZXIgaGFzIGF1dGhvcml6ZWQgdGhlIGhvbGRlciBvbiBHQVRFRC4AAAAAABFyZWdpc3Rlcl9yZWRlZW1lcgAAAAAAAAEAAAAAAAAABmhvbGRlcgAAAAAAEwAAAAA=" ]),
@@ -197,6 +206,7 @@ export class Client extends ContractClient {
         pool_orphans: this.txFromJSON<null>,
         pooled_gated: this.txFromJSON<i128>,
         pooled_notes: this.txFromJSON<i128>,
+        cancel_redeem: this.txFromJSON<null>,
         request_redeem: this.txFromJSON<null>,
         complete_redeem: this.txFromJSON<null>,
         register_redeemer: this.txFromJSON<null>
