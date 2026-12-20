@@ -348,6 +348,25 @@ describe("reconciliation CLI collection pipeline", () => {
       value: nativeToScVal(0n, { type: "i128" }),
     });
 
+    const finalLedgerPage = Array.from({ length: 100 }, (_, index) =>
+      apiEvent({
+        contractId: cover,
+        id: `0000000000010000-${index.toString().padStart(10, "0")}`,
+        ledger: 25_000,
+        topic: [xdr.ScVal.scvSymbol("ignored_event")],
+        value: nativeToScVal(0n, { type: "i128" }),
+      }),
+    );
+    const finalLedgerCursor = finalLedgerPage[99]?.id;
+    if (!finalLedgerCursor) throw new Error("missing final ledger cursor");
+    const finalLedgerTail = apiEvent({
+      contractId: cover,
+      id: "0000000000010000-0000000100",
+      ledger: 25_000,
+      topic: [xdr.ScVal.scvSymbol("ignored_event")],
+      value: nativeToScVal(0n, { type: "i128" }),
+    });
+
     mocks.getHealth.mockResolvedValue({
       status: "healthy",
       oldestLedger: 1,
@@ -363,16 +382,19 @@ describe("reconciliation CLI collection pipeline", () => {
     mocks.getEvents.mockImplementation((request: Api.GetEventsRequest) => {
       const ids = request.filters[0]?.contractIds ?? [];
       if (ids.includes(cover)) {
-        if (request.cursor === cursorFor(6000)) {
-          return eventResponse([], cursorFor(10_000));
-        }
-        if (request.cursor === cursorFor(5000)) {
-          return eventResponse([requestEvent], cursorFor(6000));
-        }
         if (request.startLedger === 1) {
-          return eventResponse([], cursorFor(5000));
+          return eventResponse([requestEvent], cursorFor(10_000));
         }
-        return eventResponse([], "");
+        if (request.startLedger === 10_001) {
+          return eventResponse([], cursorFor(20_000));
+        }
+        if (request.startLedger === 20_001) {
+          return eventResponse(finalLedgerPage, finalLedgerCursor);
+        }
+        if (request.cursor === finalLedgerCursor) {
+          return eventResponse([finalLedgerTail], cursorFor(25_000));
+        }
+        return eventResponse([], cursorFor(25_000));
       }
       if (ids.includes(gated) && request.startLedger === 1) {
         return eventResponse([malformedTransfer, zeroTransfer], "");
@@ -443,15 +465,15 @@ describe("reconciliation CLI collection pipeline", () => {
       (call) => call.filters[0]?.contractIds?.includes(cover) && call.startLedger !== undefined,
     );
     expect(coverWindowCalls.map((call) => [call.startLedger, call.endLedger])).toEqual([
-      [1, 10_000],
-      [10_001, 20_000],
-      [20_001, 25_000],
+      [1, 10_001],
+      [10_001, 20_001],
+      [20_001, 25_001],
     ]);
     expect(
       mocks.eventCalls.some(
         (call) =>
           call.filters[0]?.contractIds?.includes(cover) &&
-          call.cursor === cursorFor(5000),
+          call.cursor === finalLedgerCursor,
       ),
     ).toBe(true);
     expect(mocks.ledgerBatches.some((size) => size === 200)).toBe(true);

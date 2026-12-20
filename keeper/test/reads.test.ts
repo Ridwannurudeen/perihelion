@@ -68,6 +68,8 @@ function response(events: Api.EventResponse[], cursor: string): Api.GetEventsRes
   };
 }
 
+const FILTERS: Api.EventFilter[] = [{ type: "contract", contractIds: [COVER] }];
+
 describe("shared read primitives", () => {
   for (const count of [200, 201, 401]) {
     it(`batches ${count} redemption holders into groups of at most 200`, async () => {
@@ -112,50 +114,138 @@ describe("shared read primitives", () => {
     });
   }
 
-  it("follows short and empty intermediate pages with continuation cursors", async () => {
+  it("follows short pages with a continuation cursor and advances exclusive windows", async () => {
+    const calls: Api.GetEventsRequest[] = [];
     const server = {
       getEvents: vi.fn(async (request: Api.GetEventsRequest) => {
+        calls.push(request);
         if (request.startLedger === 1) {
-          return response([], cursorFor(5000));
+          return response([event(5000, "5000-0")], "5000-0");
         }
-        if (request.cursor === cursorFor(5000)) {
-          return response([event(6000, "6000-0")], cursorFor(6000));
+        if (request.cursor === "5000-0") {
+          return response([event(6000, "6000-0")], "6000-0");
         }
-        if (request.cursor === cursorFor(6000)) {
+        if (request.cursor === "6000-0") {
           return response([], cursorFor(10_000));
         }
         if (request.startLedger === 10_001) {
-          return response([event(15_000, "15000-0")], cursorFor(15_000));
+          return response([event(15_000, "15000-0")], cursorFor(20_000));
         }
         return response([], cursorFor(20_000));
       }),
     } as unknown as Server;
-    const result = await fetchEventRange(
-      server,
-      [{ type: "contract", contractIds: [COVER] }],
-      1,
-      20_000,
-      COVER,
-    );
+    const result = await fetchEventRange(server, FILTERS, 1, 20_000, COVER);
     expect(result.complete).toBe(true);
     expect(result.warnings).toEqual([]);
-    expect(result.events.map((entry) => entry.ledger)).toEqual([6000, 15_000]);
+    expect(result.events.map((entry) => entry.ledger)).toEqual([5000, 6000, 15_000]);
+    expect(
+      calls
+        .filter((call) => call.startLedger !== undefined)
+        .map((call) => [call.startLedger, call.endLedger]),
+    ).toEqual([
+      [1, 10_001],
+      [10_001, 20_001],
+    ]);
   });
 
   it("marks traversal incomplete when a repeated cursor cannot reach the target", async () => {
     const stuck = cursorFor(5000);
-    const server = {
-      getEvents: vi.fn(async () => response([], stuck)),
-    } as unknown as Server;
-    const result = await fetchEventRange(
-      server,
-      [{ type: "contract", contractIds: [COVER] }],
-      1,
-      20_000,
-      COVER,
+    const page = Array.from({ length: 100 }, (_, index) =>
+      event(100, `stuck-${index}`),
     );
+    const server = {
+      getEvents: vi.fn(async () => response(page, stuck)),
+    } as unknown as Server;
+    const result = await fetchEventRange(server, FILTERS, 1, 20_000, COVER);
     expect(result.complete).toBe(false);
-    expect(result.events).toEqual([]);
     expect(result.warnings.join(" ")).toMatch(/did not reach target ledger/);
+  });
+
+  it("fetches a single-ledger window with an exclusive end bound", async () => {
+    const calls: Api.GetEventsRequest[] = [];
+    const server = {
+      getEvents: vi.fn(async (request: Api.GetEventsRequest) => {
+        calls.push(request);
+        return response([event(50, "50-0")], cursorFor(50));
+      }),
+    } as unknown as Server;
+    const result = await fetchEventRange(server, FILTERS, 50, 50, COVER);
+    expect(result.complete).toBe(true);
+    expect(result.warnings).toEqual([]);
+    expect(result.events.map((entry) => entry.id)).toEqual(["50-0"]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ startLedger: 50, endLedger: 51 });
+  });
+
+  it("continues a full page when the final ledger is split across pages", async () => {
+    const firstPage = Array.from({ length: 100 }, (_, index) =>
+      event(100, `100-${index}`),
+    );
+    const cursor = firstPage[99]?.id;
+    if (!cursor) throw new Error("missing first page cursor");
+    const calls: Api.GetEventsRequest[] = [];
+    const server = {
+      getEvents: vi.fn(async (request: Api.GetEventsRequest) => {
+        calls.push(request);
+        if (request.startLedger === 1) return response(firstPage, cursor);
+        if (request.cursor === cursor) {
+          return response([event(100, "100-100")], cursorFor(100));
+        }
+        return response([], cursorFor(100));
+      }),
+    } as unknown as Server;
+    const result = await fetchEventRange(server, FILTERS, 1, 100, COVER);
+    expect(result.complete).toBe(true);
+    expect(result.warnings).toEqual([]);
+    expect(result.events).toHaveLength(101);
+    expect(result.events[100]?.id).toBe("100-100");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toMatchObject({ cursor, limit: 100 });
+    expect(calls[1]?.startLedger).toBeUndefined();
+    expect(calls[1]?.endLedger).toBeUndefined();
+  });
+
+  it("consumes the final page cursor for exactly 100 final-ledger events", async () => {
+    const firstPage = Array.from({ length: 100 }, (_, index) =>
+      event(100, `100-${index}`),
+    );
+    const cursor = firstPage[99]?.id;
+    if (!cursor) throw new Error("missing first page cursor");
+    const calls: Api.GetEventsRequest[] = [];
+    const server = {
+      getEvents: vi.fn(async (request: Api.GetEventsRequest) => {
+        calls.push(request);
+        if (request.startLedger === 1) return response(firstPage, cursor);
+        return response([], cursorFor(100));
+      }),
+    } as unknown as Server;
+    const result = await fetchEventRange(server, FILTERS, 1, 100, COVER);
+    expect(result.complete).toBe(true);
+    expect(result.warnings).toEqual([]);
+    expect(result.events).toHaveLength(100);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.cursor).toBe(cursor);
+  });
+
+  it("stops at the cutoff when a continuation page extends beyond it", async () => {
+    const firstPage = Array.from({ length: 100 }, (_, index) =>
+      event(100, `100-${index}`),
+    );
+    const cursor = firstPage[99]?.id;
+    if (!cursor) throw new Error("missing first page cursor");
+    const server = {
+      getEvents: vi.fn(async (request: Api.GetEventsRequest) => {
+        if (request.startLedger === 1) return response(firstPage, cursor);
+        if (request.cursor === cursor) {
+          return response([event(101, "101-0"), event(102, "102-0")], cursorFor(102));
+        }
+        return response([], cursorFor(102));
+      }),
+    } as unknown as Server;
+    const result = await fetchEventRange(server, FILTERS, 1, 100, COVER);
+    expect(result.complete).toBe(true);
+    expect(result.warnings).toEqual([]);
+    expect(result.events).toHaveLength(100);
+    expect(result.events.every((entry) => entry.ledger === 100)).toBe(true);
   });
 });

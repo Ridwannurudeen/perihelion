@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
-import { Address, StrKey, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { StrKey, xdr } from "@stellar/stellar-sdk";
 import {
   Client as ContractClient,
   type AssembledTransaction,
@@ -8,36 +8,53 @@ import {
   type MethodOptions,
 } from "@stellar/stellar-sdk/contract";
 import { Api, Server } from "@stellar/stellar-sdk/rpc";
-import { Client as CoverClient } from "./contracts/cover.js";
 import { Status } from "./contracts/covered-escrow.js";
 import type { Client as PoolClient, Reserve } from "./contracts/pool.js";
+import {
+  NETWORK_DEFAULTS,
+  parseListedLoans,
+  parseNetworkName,
+  type ConfigOverrides,
+  type NetworkDefaults,
+  type NetworkName,
+} from "./config.js";
+import {
+  createIsEscrowReader,
+  decodeRedeemRequest,
+  decodeRedeemRequestedEvent,
+  isSimulationError,
+  parseLedgerCloseTime,
+  positionAmount,
+  readLedgerClock,
+  redeemRequestLedgerKey,
+  redeemRequestStorageKey,
+  type PositionMapLike,
+  type RedeemRequestedEvent,
+} from "./chain.js";
 import {
   AUCTION_USER_LIQUIDATION,
   debtFromPosition,
   noteCollateralFromPosition,
-  type KeeperClock,
   type LoanStatus,
   type RedeemRequestState,
 } from "./domain.js";
 import { errorMessage } from "./logger.js";
 
-export type NetworkName = "local" | "testnet";
-
-export interface NetworkDefaults {
-  rpcUrl: string;
-  networkPassphrase: string;
-}
-
-export const NETWORK_DEFAULTS: Record<NetworkName, NetworkDefaults> = {
-  local: {
-    rpcUrl: "http://localhost:8000/soroban/rpc",
-    networkPassphrase: "Standalone Network ; February 2017",
-  },
-  testnet: {
-    rpcUrl: "https://soroban-testnet.stellar.org",
-    networkPassphrase: "Test SDF Network ; September 2015",
-  },
+export {
+  NETWORK_DEFAULTS,
+  createIsEscrowReader,
+  decodeRedeemRequest,
+  decodeRedeemRequestedEvent,
+  isSimulationError,
+  parseLedgerCloseTime,
+  parseListedLoans,
+  parseNetworkName,
+  positionAmount,
+  readLedgerClock,
+  redeemRequestLedgerKey,
+  redeemRequestStorageKey,
 };
+export type { NetworkDefaults, NetworkName, PositionMapLike, RedeemRequestedEvent };
 
 export interface KeylessDeployment {
   network: NetworkName;
@@ -73,47 +90,16 @@ interface DeploymentJson {
   roles?: unknown;
 }
 
-export interface DeploymentOverrides {
-  network?: string;
-  rpcUrl?: string;
-  deploymentPath?: string;
-}
-
-export function parseNetworkName(value: string): NetworkName {
-  if (value === "local" || value === "testnet") return value;
-  throw new Error(`network must be "local" or "testnet", got "${value}"`);
-}
+export type DeploymentOverrides = Pick<
+  ConfigOverrides,
+  "network" | "rpcUrl" | "deploymentPath"
+>;
 
 export function requireContractId(value: unknown, label: string): string {
   if (typeof value !== "string" || !StrKey.isValidContract(value)) {
     throw new Error(`deployment ${label} is not a valid contract id: ${JSON.stringify(value)}`);
   }
   return value;
-}
-
-export function parseListedLoans(value: unknown): string[] {
-  if (value === undefined || value === null) return [];
-  if (!Array.isArray(value)) throw new Error("deployment loans must be an array");
-  const loans: string[] = [];
-  const seen = new Set<string>();
-  for (const entry of value) {
-    let escrow: unknown;
-    if (typeof entry === "string") {
-      escrow = entry;
-    } else if (typeof entry === "object" && entry !== null && "escrow" in entry) {
-      escrow = (entry as { escrow?: unknown }).escrow;
-    } else {
-      throw new Error(
-        `deployment loan entry must be an escrow id or {escrow}: ${JSON.stringify(entry)}`,
-      );
-    }
-    const validated = requireContractId(escrow, "loan escrow");
-    if (!seen.has(validated)) {
-      seen.add(validated);
-      loans.push(validated);
-    }
-  }
-  return loans;
 }
 
 export function isHolderAddress(value: unknown): value is string {
@@ -296,53 +282,11 @@ export function readClientOptions(
   };
 }
 
-export function parseLedgerCloseTime(closeTime: string): bigint {
-  const trimmed = closeTime.trim();
-  if (/^\d+$/.test(trimmed)) return BigInt(trimmed);
-  const parsed = Date.parse(trimmed);
-  if (Number.isNaN(parsed)) {
-    throw new Error(`unrecognised ledger closeTime "${closeTime}"`);
-  }
-  return BigInt(Math.floor(parsed / 1000));
-}
-
-export function isSimulationError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  return (
-    error.name === "SimulationFailedError" ||
-    error.message.includes("Transaction simulation failed:") ||
-    error.message.includes("Simulation failed") ||
-    error.message.includes("HostError:") ||
-    error.message.includes("Error(Contract") ||
-    error.message.includes("SyncBlocked")
-  );
-}
-
 export function statusName(status: Status): LoanStatus {
   if (status === Status.Funded) return "Funded";
   if (status === Status.Open) return "Open";
   if (status === Status.Settled) return "Settled";
   throw new Error(`unknown escrow status value ${String(status)}`);
-}
-
-export type PositionMapLike =
-  | Map<number, bigint>
-  | ReadonlyArray<readonly [number, bigint]>
-  | undefined;
-
-/**
- * SDK 16.4.1's typed spec decoder returns contract maps as [key, value] entry
- * arrays even though generated bindings declare Map. Accept both shapes.
- */
-export function positionAmount(map: PositionMapLike, index: number): bigint {
-  if (!map) return 0n;
-  if (Array.isArray(map)) {
-    for (const entry of map as ReadonlyArray<readonly [number, bigint]>) {
-      if (entry[0] === index) return entry[1];
-    }
-    return 0n;
-  }
-  return map instanceof Map ? (map.get(index) ?? 0n) : 0n;
 }
 
 export interface PoolPosition {
@@ -393,6 +337,17 @@ export type ReadResult<T> =
   | { value: T; error: null }
   | { value: null; error: string };
 
+export type LedgerObserver = (ledger: number) => void;
+
+export interface SimulationLedger {
+  simulation?: { latestLedger?: number };
+}
+
+export function recordSimulationLedger(tx: SimulationLedger, observe?: LedgerObserver): void {
+  const ledger = tx.simulation?.latestLedger;
+  if (typeof ledger === "number") observe?.(ledger);
+}
+
 export function createSacClientCache(
   rpcUrl: string,
   networkPassphrase: string,
@@ -411,26 +366,30 @@ export function createSacClientCache(
 
 export function createReserveCache(
   pool: PoolClient,
+  observe?: LedgerObserver,
 ): (asset: string) => Promise<Reserve> {
   const reserves = new Map<string, Reserve>();
   return async (asset: string): Promise<Reserve> => {
     const cached = reserves.get(asset);
     if (cached) return cached;
-    const reserve = (await pool.get_reserve({ asset })).result;
-    reserves.set(asset, reserve);
-    return reserve;
+    const tx = await pool.get_reserve({ asset });
+    recordSimulationLedger(tx, observe);
+    reserves.set(asset, tx.result);
+    return tx.result;
   };
 }
 
 export async function readAuctionBlock(
   pool: PoolClient,
   escrowId: string,
+  observe?: LedgerObserver,
 ): Promise<number | null> {
   try {
     const tx = await pool.get_auction({
       auction_type: AUCTION_USER_LIQUIDATION,
       user: escrowId,
     });
+    recordSimulationLedger(tx, observe);
     if (tx.simulation && Api.isSimulationError(tx.simulation)) return null;
     return tx.result.block;
   } catch (error) {
@@ -439,22 +398,15 @@ export async function readAuctionBlock(
   }
 }
 
-export async function sacBalance(client: SacClient, holder: string): Promise<bigint> {
-  const tx = await client.balance({ id: holder });
-  return tx.result;
-}
-
-export async function sacAuthorized(client: SacClient, holder: string): Promise<boolean> {
-  const tx = await client.authorized({ id: holder });
-  return tx.result;
-}
-
 export async function readSacBalance(
   client: SacClient,
   holder: string,
+  observe?: LedgerObserver,
 ): Promise<ReadResult<bigint>> {
   try {
-    return { value: await sacBalance(client, holder), error: null };
+    const tx = await client.balance({ id: holder });
+    recordSimulationLedger(tx, observe);
+    return { value: tx.result, error: null };
   } catch (error) {
     if (isSimulationError(error)) {
       return { value: null, error: errorMessage(error) };
@@ -466,136 +418,18 @@ export async function readSacBalance(
 export async function readSacAuthorized(
   client: SacClient,
   holder: string,
+  observe?: LedgerObserver,
 ): Promise<ReadResult<boolean>> {
   try {
-    return { value: await sacAuthorized(client, holder), error: null };
+    const tx = await client.authorized({ id: holder });
+    recordSimulationLedger(tx, observe);
+    return { value: tx.result, error: null };
   } catch (error) {
     if (isSimulationError(error)) {
       return { value: null, error: errorMessage(error) };
     }
     throw error;
   }
-}
-
-export function createIsEscrowReader(
-  rpcUrl: string,
-  networkPassphrase: string,
-  cover: string,
-): (escrow: string) => Promise<boolean> {
-  const client = new CoverClient(readClientOptions(rpcUrl, networkPassphrase, cover));
-  return async (escrow: string): Promise<boolean> => {
-    const tx = await client.is_escrow({ escrow });
-    return tx.result;
-  };
-}
-
-export async function readLedgerClock(rpcUrl: string): Promise<KeeperClock> {
-  const server = new Server(rpcUrl, { allowHttp: rpcUrl.startsWith("http://") });
-  const latest = await server.getLatestLedger();
-  return {
-    ledgerSequence: latest.sequence,
-    ledgerTimestamp: parseLedgerCloseTime(latest.closeTime),
-  };
-}
-
-/**
- * Cover storage key for `Key::Redeem(holder)`: a contracttype enum with one
- * tuple variant encodes as ScVal::Vec([Symbol("Redeem"), Address]).
- */
-export function redeemRequestStorageKey(holder: string): xdr.ScVal {
-  return xdr.ScVal.scvVec([
-    xdr.ScVal.scvSymbol("Redeem"),
-    new Address(holder).toScVal(),
-  ]);
-}
-
-export function redeemRequestLedgerKey(cover: string, holder: string): xdr.LedgerKey {
-  return xdr.LedgerKey.contractData(
-    new xdr.LedgerKeyContractData({
-      contract: new Address(cover).toScAddress(),
-      key: redeemRequestStorageKey(holder),
-      durability: xdr.ContractDataDurability.persistent(),
-    }),
-  );
-}
-
-interface RedeemRequestFields {
-  amount: bigint;
-  minPayout: bigint;
-  readyLedger: number;
-}
-
-function parseRedeemRequestFields(native: unknown, label: string): RedeemRequestFields {
-  if (typeof native !== "object" || native === null || Array.isArray(native)) {
-    throw new Error(`${label} is not a map`);
-  }
-  const record = native as Record<string, unknown>;
-  const amount = record.amount;
-  const minPayout = record.min_payout;
-  const readyLedger = record.ready_ledger;
-  if (
-    typeof amount !== "bigint" ||
-    typeof minPayout !== "bigint" ||
-    typeof readyLedger !== "number" ||
-    !Number.isInteger(readyLedger) ||
-    readyLedger < 0
-  ) {
-    throw new Error(
-      `${label} has an unexpected shape: amount=${String(amount)} min_payout=${String(minPayout)} ready_ledger=${String(readyLedger)}`,
-    );
-  }
-  return { amount, minPayout, readyLedger };
-}
-
-/**
- * Decode the cover's persistent RedeemRequest struct:
- * { amount: i128, min_payout: i128, ready_ledger: u32 }.
- */
-export function decodeRedeemRequest(
-  holder: string,
-  value: xdr.ScVal,
-): RedeemRequestState {
-  const fields = parseRedeemRequestFields(
-    scValToNative(value),
-    `cover redeem request for ${holder}`,
-  );
-  return { holder, ...fields };
-}
-
-export interface RedeemRequestedEvent {
-  holder: string;
-  amount: bigint;
-  minPayout: bigint;
-  readyLedger: number;
-}
-
-/**
- * Decode a cover `redeem_requested` contract event: topics
- * [Symbol("redeem_requested"), Address(holder)], data map
- * { amount, min_payout, ready_ledger }.
- */
-export function decodeRedeemRequestedEvent(
-  cover: string,
-  event: Pick<Api.EventResponse, "contractId" | "topic" | "value">,
-): RedeemRequestedEvent | null {
-  if (event.contractId?.contractId() !== cover) return null;
-  const [nameTopic, holderTopic] = event.topic;
-  if (!nameTopic || !holderTopic) return null;
-  if (scValToNative(nameTopic) !== "redeem_requested") return null;
-  const holder: unknown = scValToNative(holderTopic);
-  if (
-    typeof holder !== "string" ||
-    (!StrKey.isValidEd25519PublicKey(holder) && !StrKey.isValidContract(holder))
-  ) {
-    throw new Error(
-      `cover redeem_requested event has an unexpected holder topic: ${String(holder)}`,
-    );
-  }
-  const fields = parseRedeemRequestFields(
-    scValToNative(event.value),
-    `cover redeem_requested event for ${holder}`,
-  );
-  return { holder, ...fields };
 }
 
 export function chunks<T>(items: readonly T[], size: number): T[][] {
@@ -606,10 +440,27 @@ export function chunks<T>(items: readonly T[], size: number): T[][] {
   return result;
 }
 
-const LEDGER_KEY_BATCH = 200;
+export const LEDGER_KEY_BATCH = 200;
 
-function keyId(key: xdr.LedgerKey): string {
+export function keyId(key: xdr.LedgerKey): string {
   return key.toXDR("base64");
+}
+
+export async function readLedgerEntriesByKey(
+  server: Server,
+  keys: readonly xdr.LedgerKey[],
+  observe?: LedgerObserver,
+): Promise<Map<string, Api.LedgerEntryResult>> {
+  const found = new Map<string, Api.LedgerEntryResult>();
+  for (const batch of chunks(keys, LEDGER_KEY_BATCH)) {
+    if (batch.length === 0) continue;
+    const response = await server.getLedgerEntries(...batch);
+    if (typeof response.latestLedger === "number") observe?.(response.latestLedger);
+    for (const entry of response.entries) {
+      found.set(keyId(entry.key), entry);
+    }
+  }
+  return found;
 }
 
 /**
@@ -622,28 +473,19 @@ export async function readRedeemRequests(
   server: Server,
   cover: string,
   holders: readonly string[],
+  observe?: LedgerObserver,
 ): Promise<RedeemRequestState[]> {
   const unique = [...new Set(holders)];
   if (unique.length === 0) return [];
+  const keysByHolder = new Map(
+    unique.map((holder) => [holder, redeemRequestLedgerKey(cover, holder)] as const),
+  );
+  const entries = await readLedgerEntriesByKey(server, [...keysByHolder.values()], observe);
   const requests: RedeemRequestState[] = [];
-  for (const batch of chunks(unique, LEDGER_KEY_BATCH)) {
-    const keysByHolder = new Map<string, string>();
-    const ledgerKeys = batch.map((holder) => {
-      const ledgerKey = redeemRequestLedgerKey(cover, holder);
-      keysByHolder.set(holder, keyId(ledgerKey));
-      return ledgerKey;
-    });
-    const response = await server.getLedgerEntries(...ledgerKeys);
-    const entriesByKey = new Map(
-      response.entries.map((entry) => [keyId(entry.key), entry]),
-    );
-    for (const holder of batch) {
-      const key = keysByHolder.get(holder);
-      if (key === undefined) continue;
-      const entry = entriesByKey.get(key);
-      if (!entry) continue;
-      requests.push(decodeRedeemRequest(holder, entry.val.contractData().val()));
-    }
+  for (const [holder, key] of keysByHolder) {
+    const entry = entries.get(keyId(key));
+    if (!entry) continue;
+    requests.push(decodeRedeemRequest(holder, entry.val.contractData().val()));
   }
   return requests;
 }
@@ -658,20 +500,13 @@ export interface EventFetchResult {
   complete: boolean;
 }
 
-function cursorLedger(cursor: string): number | null {
-  const head = cursor.split("-")[0];
-  if (!head || !/^\d+$/.test(head)) return null;
-  const toid = BigInt(head);
-  const ledger = toid >> 32n;
-  if (ledger > BigInt(Number.MAX_SAFE_INTEGER)) return null;
-  return Number(ledger);
-}
-
 /**
  * Traverse contract events across [fromLedger, toLedger] using bounded
- * ledger windows and cursor continuation. Short and empty intermediate pages
- * with a continuation cursor are followed rather than treated as the end.
- * `complete` is false whenever traversal stops before `toLedger`.
+ * [startLedger, endLedger) windows. Stellar RPC treats endLedger as exclusive
+ * and returns a full page's cursor after its last event, or an end-of-window
+ * cursor after a short page. Follow continuation cursors even when the last
+ * event is on the final requested ledger, filter events beyond the cutoff,
+ * and mark `complete` false when traversal cannot exhaust a window.
  */
 export async function fetchEventRange(
   server: Server,
@@ -679,6 +514,7 @@ export async function fetchEventRange(
   fromLedger: number,
   toLedger: number,
   label: string,
+  observe?: LedgerObserver,
 ): Promise<EventFetchResult> {
   const events: Api.EventResponse[] = [];
   const warnings: string[] = [];
@@ -689,7 +525,7 @@ export async function fetchEventRange(
   let windowStart = fromLedger;
   let complete = true;
   while (windowStart <= toLedger) {
-    const windowEnd = Math.min(windowStart + MAX_EVENT_LEDGER_WINDOW - 1, toLedger);
+    const endExclusive = Math.min(windowStart + MAX_EVENT_LEDGER_WINDOW, toLedger + 1);
     let cursor: string | undefined;
     let reachedWindowEnd = false;
     let lastProgress = windowStart - 1;
@@ -699,55 +535,47 @@ export async function fetchEventRange(
         : await server.getEvents({
             filters: [...filters],
             startLedger: windowStart,
-            endLedger: windowEnd,
+            endLedger: endExclusive,
             limit: EVENT_PAGE_LIMIT,
           });
-      let pageMaxLedger = lastProgress;
+      if (typeof response.latestLedger === "number") observe?.(response.latestLedger);
+      let beyondWindow = false;
       for (const event of response.events) {
+        if (event.ledger >= endExclusive) {
+          beyondWindow = true;
+          break;
+        }
         if (event.ledger < fromLedger || event.ledger > toLedger) continue;
         if (!seen.has(event.id)) {
           seen.add(event.id);
           events.push(event);
         }
-        if (event.ledger > pageMaxLedger) pageMaxLedger = event.ledger;
+        if (event.ledger > lastProgress) lastProgress = event.ledger;
       }
-      const parsedCursorLedger = response.cursor ? cursorLedger(response.cursor) : null;
-      if (parsedCursorLedger !== null && parsedCursorLedger > pageMaxLedger) {
-        pageMaxLedger = parsedCursorLedger;
-      }
-      if (pageMaxLedger > lastProgress) lastProgress = pageMaxLedger;
-      if (lastProgress >= windowEnd) {
+      if (beyondWindow) {
         reachedWindowEnd = true;
         break;
       }
-      const nextCursor =
-        response.cursor && response.cursor !== cursor ? response.cursor : undefined;
-      if (nextCursor !== undefined) {
-        cursor = nextCursor;
-        if (parsedCursorLedger !== null && parsedCursorLedger > toLedger) {
-          reachedWindowEnd = true;
-          break;
-        }
-        continue;
-      }
-      if (
-        cursor === undefined &&
-        response.events.length < EVENT_PAGE_LIMIT &&
-        response.cursor.length === 0
-      ) {
+      const lastEvent = response.events[response.events.length - 1];
+      const hasContinuation =
+        response.events.length >= EVENT_PAGE_LIMIT ||
+        (lastEvent !== undefined && response.cursor === lastEvent.id);
+      if (!hasContinuation) {
         reachedWindowEnd = true;
         break;
       }
-      break;
+      const nextCursor = response.cursor;
+      if (!nextCursor || nextCursor === cursor) break;
+      cursor = nextCursor;
     }
     if (!reachedWindowEnd) {
       complete = false;
       warnings.push(
-        `event pagination for ${label} did not reach target ledger ${windowEnd} (stopped at ledger ${lastProgress}) in window starting at ${windowStart}; later events may be missing`,
+        `event pagination for ${label} did not reach target ledger ${endExclusive - 1} (stopped at ledger ${lastProgress}) in window [${windowStart}, ${endExclusive}); later events may be missing`,
       );
       break;
     }
-    windowStart = windowEnd + 1;
+    windowStart = endExclusive;
   }
   return { events, warnings, complete };
 }
