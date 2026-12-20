@@ -1,16 +1,16 @@
 # Tidelock keeper
 
-The keeper keeps every covered loan live by calling the permissionless safety
-actions that anyone may call, as soon as they are both safe and allowed:
+The keeper monitors covered loans and submits permissionless maintenance
+transactions when its rules and simulation allow:
 
 - `covered-escrow.sync_orphans()` brings orphaned NOTE and its backing into the
-  cover's shared redemption pool before anyone redeems at a stale rate.
+  cover's shared redemption pool. Completion uses the pool totals at the time
+  the transaction runs.
 - `covered-escrow.settle(caller, max_topup)` closes a matured loan, or a loan
-  with a live liquidation auction, from the escrow's own cash. On the round-6
-  bad-debt path the escrow itself calls the cover's
-  `fill_auction(escrow, amount)`, which fills the auction and repays and
-  withdraws the lot in the same `submit`, so the keeper still calls only
-  `settle`.
+  with a live liquidation auction, using escrow cash and any allowed caller
+  top-up. On the bad-debt path, `settle` calls `fill_auction(escrow, amount)`.
+  The cover fills and repays any bid in one `submit`, then withdraws the lot
+  in a second `submit` in the same transaction.
 - Blend `pool.del_auction(0, escrow)` removes a user-liquidation auction that
   has been stale for Blend's 500-block rule.
 - `cover.complete_redeem(holder)` completes a pending two-step redemption once
@@ -89,7 +89,9 @@ this order:
    the escrow is deauthorized it skips the sync with `skipped=SyncBlocked`
    without building a transaction, and a `SyncBlocked` contract error
    (`Error(Contract, #9)` or the named error) is treated as the same expected
-   skip.
+   skip. The contract returns `SyncBlocked` for a rejected positive GATED
+   transfer. Zero-backed orphans can be recorded by the contract without a
+   transfer, although the keeper still applies its authorization checks.
 2. **settle** when the loan is `Open`, either a user-liquidation auction is
    live or `ledger.timestamp >= maturity`. Without a live auction the keeper
    requires `shortfall <= maxTopup` and `shortfall <= keeperCash`. With a live
@@ -112,7 +114,9 @@ this order:
    call is simulated like every other action; if simulation rejects with the
    cover's `PayoutBelowMin` error (#13), the keeper logs that the holder chose
    that payout floor and skips it without sending. `ZeroPayout` and all other
-   rejections are skipped by the same simulate-before-send rule.
+   rejections are skipped by the same simulate-before-send rule. The holder
+   can call `cancel_redeem(holder)` to recover their NOTE and release the
+   pending reservation. A new request starts a fresh delay.
 
 All four may be emitted in one pass: syncing first brings losses into the
 shared pool even if settlement later fails; settlement clears a live auction
@@ -121,7 +125,8 @@ settlement is not possible or its simulation fails. If settle succeeds, the
 later `del_auction` simulation sees no auction and is skipped without sending.
 Settlement calls `escrow.settle`; on a decayed partial-liquidation fill the
 escrow invokes the cover's `fill_auction(escrow, amount)` internally, which
-fills the auction and repays and withdraws the lot in the same `submit`. The
+fills the auction and repays any bid in one `submit`, then withdraws the lot
+in a second `submit` in the same transaction. The
 keeper still estimates top-up need from debt minus escrow cash for its policy
 check on matured loans without a live auction, and every action is simulated
 separately against current chain state; a rejected simulation is logged and
@@ -154,7 +159,7 @@ Secrets are never hard-coded, logged, or committed.
 
 ```bash
 cd keeper
-npm install
+npm ci
 npm run build
 npm run typecheck
 
@@ -273,10 +278,9 @@ wsl -d Ubuntu -u gudman env LONG_REDEEM_DELAY_CHECK_ONLY=1 bash /mnt/c/Users/gud
 
 ### Long redemption run result: 2026-12-20
 
-The unattended run finished with mode `success` and `complete_redeem` mined
-`PASS` (generated `2026-12-20T01:05:39.300Z` on its own
-`stellar-keeper-long` container, port 8011, protocol 30). Full raw result:
-`keeper/test/local/long-redeem.result.md`.
+The unattended run passed on a local Stellar network (`stellar-keeper-long`,
+port 8011, protocol 30). The keeper mined `complete_redeem` and paid the
+holder 17.5 GATED at the pro-rata rate. See [the recorded result](test/local/long-redeem.result.md).
 
 - Pool: `CC2HPBZLULUADO2NKCUTBVAC3DFJXZEKURXMX6AZ5XUHNHBJN764S6FS`
 - Cover: `CB6QYGO4YZATLDJR3DLGHSNSBLQALMDKAWYXQKDGVPYMI7AGRTF5HEAB`
@@ -434,7 +438,8 @@ Actions are split between pure decision rules and executor handlers:
   `complete_redeem` against the cover client.
 - `src/contracts/cover.ts` is generated from the current cover wasm
   (`stellar contract bindings typescript`) and includes `request_redeem`,
-  `complete_redeem`, `register_redeemer`, `fill_auction(escrow, amount)` and
-  the `redeem_requested` / `redeem_completed` event spec.
+  `complete_redeem`, `cancel_redeem`, `register_redeemer`, `fill_auction(escrow, amount)` and
+  the `redeem_requested`, `redeem_completed` and `redeem_cancelled` event specs.
 - `src/contracts/covered-escrow.ts` is generated from the current escrow wasm
-  and includes `EscrowError.AuctionDecaying = 8`.
+  and includes `withdraw_gated`, `EscrowError.AuctionDecaying = 8` and
+  `EscrowError.SyncBlocked = 9`.
