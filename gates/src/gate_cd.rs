@@ -5,7 +5,7 @@
 
 use loan_escrow::{EscrowError, LoanEscrow, LoanEscrowClient, Status};
 use soroban_sdk::{
-    testutils::{Address as _, MockAuth, MockAuthInvoke},
+    testutils::{Address as _, Ledger, MockAuth, MockAuthInvoke},
     vec, Address, Error, IntoVal,
 };
 
@@ -23,7 +23,7 @@ struct Covered<'a> {
     buyer: Address,
 }
 
-fn open_covered_loan<'a>() -> Covered<'a> {
+fn fund_covered_loan<'a>() -> Covered<'a> {
     let f = Fixture::new();
     let e = &f.env;
     let borrower = f.approved_holder(COLLATERAL);
@@ -46,15 +46,19 @@ fn open_covered_loan<'a>() -> Covered<'a> {
     // Variant A: the issuer approves the escrow to hold the gated asset.
     f.gated.admin.set_authorized(&escrow_id, &true);
     let escrow = LoanEscrowClient::new(e, &escrow_id);
-    escrow.open(&COLLATERAL, &LOAN);
-    assert_eq!(f.usdc.token.balance(&borrower), LOAN);
-
     Covered {
         f,
         escrow,
         borrower,
         buyer,
     }
+}
+
+fn open_covered_loan<'a>() -> Covered<'a> {
+    let c = fund_covered_loan();
+    c.escrow.open(&COLLATERAL, &LOAN);
+    assert_eq!(c.f.usdc.token.balance(&c.borrower), LOAN);
+    c
 }
 
 /// Enforce real auth from here on, mocking only `who`'s signature on `settle`.
@@ -65,6 +69,19 @@ fn sign_settle(c: &Covered, who: &Address) {
             contract: &c.escrow.address,
             fn_name: "settle",
             args: (who.clone(),).into_val(&c.f.env),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+/// Enforce real auth from here on, mocking only `who`'s signature on `cancel`.
+fn sign_cancel(c: &Covered, who: &Address) {
+    c.f.env.mock_auths(&[MockAuth {
+        address: who,
+        invoke: &MockAuthInvoke {
+            contract: &c.escrow.address,
+            fn_name: "cancel",
+            args: ().into_val(&c.f.env),
             sub_invokes: &[],
         },
     }]);
@@ -159,16 +176,69 @@ fn stranger_cannot_force_a_healthy_loan_to_exit() {
 }
 
 #[test]
+fn buyer_can_cancel_unopened_direct_escrow() {
+    let c = fund_covered_loan();
+    let maturity = c.escrow.loan().maturity;
+    c.f.env.ledger().with_mut(|li| li.timestamp = maturity + 1);
+    assert_eq!(c.escrow.loan().status, Status::Funded);
+    assert_eq!(c.f.usdc.token.balance(&c.escrow.address), RESERVE);
+    assert_eq!(c.f.usdc.token.balance(&c.buyer), 0);
+
+    let stranger = Address::generate(&c.f.env);
+    sign_cancel(&c, &stranger);
+    assert!(c.escrow.try_cancel().is_err(), "only the buyer may cancel");
+    assert_eq!(c.escrow.loan().status, Status::Funded);
+    assert_eq!(c.f.usdc.token.balance(&c.escrow.address), RESERVE);
+
+    sign_cancel(&c, &c.buyer);
+    c.escrow.cancel();
+    assert_eq!(c.escrow.loan().status, Status::Settled);
+    assert_eq!(c.f.usdc.token.balance(&c.buyer), RESERVE);
+    assert_eq!(c.f.usdc.token.balance(&c.escrow.address), 0);
+
+    c.f.env.mock_all_auths();
+    let again = c.escrow.try_cancel();
+    assert_eq!(
+        again.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::WrongState as u32)
+    );
+    let reopened = c.escrow.try_open(&COLLATERAL, &LOAN);
+    assert_eq!(
+        reopened.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::WrongState as u32)
+    );
+    assert_eq!(c.f.usdc.token.balance(&c.buyer), RESERVE);
+}
+
+#[test]
+fn opened_loan_cannot_be_cancelled() {
+    let c = open_covered_loan();
+    sign_cancel(&c, &c.buyer);
+    let cancelled = c.escrow.try_cancel();
+    c.f.env.mock_all_auths();
+    assert_eq!(
+        cancelled.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::WrongState as u32)
+    );
+    assert_eq!(c.escrow.loan().status, Status::Open);
+    assert_eq!(c.f.usdc.token.balance(&c.buyer), 0);
+}
+
+#[test]
 fn approved_buyer_claims_after_settle() {
     let c = open_covered_loan();
     sign_settle(&c, &c.borrower);
     c.escrow.settle(&c.borrower);
     c.f.env.mock_all_auths();
-    c.escrow.claim();
-    assert_eq!(c.f.gated.token.balance(&c.buyer), COLLATERAL);
+
+    let remaining = c.f.usdc.token.balance(&c.escrow.address);
+    assert!(remaining > 0, "unused reserve remains in the escrow");
+    c.f.gated.admin.clawback(&c.escrow.address, &COLLATERAL);
     assert_eq!(c.f.gated.token.balance(&c.escrow.address), 0);
-    assert!(
-        c.f.usdc.token.balance(&c.buyer) > 0,
-        "unused reserve returns to the buyer"
-    );
+
+    c.escrow.claim();
+    assert_eq!(c.f.gated.token.balance(&c.buyer), 0);
+    assert_eq!(c.f.gated.token.balance(&c.escrow.address), 0);
+    assert_eq!(c.f.usdc.token.balance(&c.buyer), remaining);
+    assert_eq!(c.f.usdc.token.balance(&c.escrow.address), 0);
 }

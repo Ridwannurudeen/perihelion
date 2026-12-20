@@ -14,8 +14,9 @@ use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error, token,
     vec,
-    xdr::ScErrorType,
-    Address, BytesN, ContractExecutable, Env, Error, Executable, IntoVal, InvokeError, Symbol,
+    xdr::{ScErrorType, ToXdr},
+    Address, Bytes, BytesN, ContractExecutable, Env, Error, Executable, IntoVal, InvokeError,
+    Symbol,
 };
 
 const DAY_IN_LEDGERS: u32 = 17280;
@@ -126,6 +127,51 @@ fn is_sac_fault(outcome: &Outcome) -> bool {
     matches!(outcome, Outcome::Contract(code) if SAC_FAULTS.contains(code))
 }
 
+/// The immutable issuer of a credit asset, read from the SAC's `name()`
+/// (`CODE:ISSUER`). `open_escrow` has already checked the asset's executable
+/// is `StellarAsset`, so only a real SAC can supply this name. Rebuilding the
+/// asset XDR and deriving its SAC address binds that name to `asset`.
+fn issuer_of(e: &Env, asset: &Address) -> Option<Address> {
+    let name = token::Client::new(e, asset).name();
+    let bytes = name.to_bytes();
+    let mut colon = None;
+    for i in 0..bytes.len() {
+        if bytes.get_unchecked(i) == b':' {
+            colon = Some(i);
+            break;
+        }
+    }
+    let colon = colon?;
+    let issuer = Address::from_string_bytes(&bytes.slice(colon + 1..));
+    let key_xdr = issuer.clone().to_xdr(e);
+    let code = bytes.slice(0..colon);
+    if key_xdr.len() != 44 || code.len() > 12 {
+        panic_with_error!(e, DeskError::NotStellarAsset);
+    }
+    let mut encoded = Bytes::new(e);
+    if code.len() <= 4 {
+        encoded.extend_from_slice(&1u32.to_be_bytes());
+        let mut padded = [0u8; 4];
+        for i in 0..code.len() {
+            padded[i as usize] = code.get_unchecked(i);
+        }
+        encoded.extend_from_slice(&padded);
+    } else {
+        encoded.extend_from_slice(&2u32.to_be_bytes());
+        let mut padded = [0u8; 12];
+        for i in 0..code.len() {
+            padded[i as usize] = code.get_unchecked(i);
+        }
+        encoded.extend_from_slice(&padded);
+    }
+    encoded.extend_from_slice(&[0, 0, 0, 0]);
+    encoded.append(&key_xdr.slice(12..44));
+    if e.deployer().with_stellar_asset(encoded).deployed_address() != *asset {
+        panic_with_error!(e, DeskError::NotStellarAsset);
+    }
+    Some(issuer)
+}
+
 #[contractimpl]
 impl TitleDesk {
     pub fn __constructor(e: Env, admin: Address, escrow_wasm_hash: BytesN<32>) {
@@ -159,7 +205,9 @@ impl TitleDesk {
         if asset.executable() != Some(Executable::StellarAsset) {
             panic_with_error!(&e, DeskError::NotStellarAsset);
         }
-        if token::StellarAssetClient::new(&e, &asset).admin() == underwriter {
+        if token::StellarAssetClient::new(&e, &asset).admin() == underwriter
+            || issuer_of(&e, &asset) == Some(underwriter.clone())
+        {
             panic_with_error!(&e, DeskError::IssuerUnderwriter);
         }
         let deployer = e.deployer().with_current_contract(salt);
@@ -295,6 +343,7 @@ mod test {
         desk: Address,
         asset: Address,
         cash: Address,
+        asset_admin: Address,
         issuer: Address,
         u: Address,
         b: Address,
@@ -350,11 +399,12 @@ mod test {
             li.max_entry_ttl = 9_999_999;
         });
 
-        let issuer = Address::generate(e);
-        let sac = e.register_stellar_asset_contract_v2(issuer.clone());
+        let sac_admin = Address::generate(e);
+        let sac = e.register_stellar_asset_contract_v2(sac_admin.clone());
         sac.issuer().set_flag(IssuerFlags::RequiredFlag);
         sac.issuer().set_flag(IssuerFlags::RevocableFlag);
         sac.issuer().set_flag(IssuerFlags::ClawbackEnabledFlag);
+        let issuer = sac.issuer().address();
         let asset = sac.address();
         let cash = e
             .register_stellar_asset_contract_v2(Address::generate(e))
@@ -381,6 +431,7 @@ mod test {
             desk,
             asset,
             cash,
+            asset_admin: sac_admin,
             issuer,
             u,
             b,
@@ -617,9 +668,31 @@ mod test {
     }
 
     #[test]
-    fn issuer_cannot_be_underwriter() {
+    fn admin_cannot_be_underwriter() {
         let e = Env::default();
         let c = setup(&e);
+
+        assert_eq!(
+            try_open(
+                &e,
+                &c.desk,
+                &c.admin,
+                &c.asset,
+                &c.cash,
+                &c.asset_admin,
+                &c.b
+            )
+            .err()
+            .unwrap(),
+            Error::from_contract_error(DeskError::IssuerUnderwriter as u32)
+        );
+    }
+
+    #[test]
+    fn actual_issuer_cannot_underwrite_after_admin_handover() {
+        let e = Env::default();
+        let c = setup(&e);
+        assert_ne!(c.issuer, c.asset_admin);
 
         assert_eq!(
             try_open(&e, &c.desk, &c.admin, &c.asset, &c.cash, &c.issuer, &c.b)
@@ -627,6 +700,26 @@ mod test {
                 .unwrap(),
             Error::from_contract_error(DeskError::IssuerUnderwriter as u32)
         );
+        assert_eq!(
+            try_open(
+                &e,
+                &c.desk,
+                &c.admin,
+                &c.asset,
+                &c.cash,
+                &c.asset_admin,
+                &c.b
+            )
+            .err()
+            .unwrap(),
+            Error::from_contract_error(DeskError::IssuerUnderwriter as u32)
+        );
+
+        let u = Address::generate(&e);
+        StellarAssetClient::new(&e, &c.asset).set_authorized(&u, &true);
+        StellarAssetClient::new(&e, &c.asset).mint(&u, &SHARES);
+        let escrow = try_open(&e, &c.desk, &c.admin, &c.asset, &c.cash, &u, &c.b).unwrap();
+        e.as_contract(&c.desk, || assert!(is_escrow(&e, &escrow)));
     }
 
     #[test]
