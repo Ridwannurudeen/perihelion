@@ -1256,7 +1256,6 @@ async function collectReconciliationOnce(
   }
   const sources = new Map<string, Set<HolderSource>>();
   const addSource = (address: string, source: HolderSource): void => {
-    if (!isHolderAddress(address)) return;
     if (address === params.cover || address === params.pool || address === params.gated) return;
     if (address === note || address === cash) return;
     if (escrowIdSet.has(address)) return;
