@@ -10,12 +10,12 @@ import {
 } from "./storage";
 import type { RoleSlots } from "./types";
 import {
-  detectFreighterAddress,
-  freighterNetworkNotice,
-  freighterSigner,
+  freighterSlotIssue,
   generateLocalKeypair,
+  readFreighterStatus,
   requestFreighterAddress,
   signerForSlot,
+  type FreighterStatus,
   type FullSigner,
 } from "./wallet";
 
@@ -38,7 +38,9 @@ export interface WalletApi {
   setActiveRole: (role: Role) => void;
   signersByRole: Record<Role, FullSigner | null>;
   activeSigner: FullSigner | null;
-  freighterAddress: string | null;
+  freighterStatus: FreighterStatus;
+  activeSignerIssue: string | null;
+  issueForRole: (role: Role) => string | null;
   generateLocalKey: (role: Role) => void;
   importSecret: (role: Role, secret: string) => ImportSecretResult;
   connectFreighter: (role: Role) => Promise<ConnectFreighterResult>;
@@ -46,11 +48,19 @@ export interface WalletApi {
   resolveSigner: (address: string) => FullSigner | null;
 }
 
+const EMPTY_FREIGHTER_STATUS: FreighterStatus = {
+  address: null,
+  networkPassphrase: null,
+  network: null,
+  error: null,
+};
+
 /**
  * One signer slot per role. Local/imported secrets live only in localStorage
- * under the network/deployment scope; Freighter slots follow the connected
- * extension address. Switching roles therefore switches the acting account
- * without five browser profiles.
+ * under the network/deployment scope. Each Freighter slot stores the public
+ * address that role is expected to sign with: switching the extension account
+ * leaves the other slots' expected addresses intact and raises a blocking
+ * mismatch until the account is switched back or the role is reconnected.
  */
 export function useWallet(networkPassphrase: string, scope: string): WalletApi {
   const [hydration] = useState<RoleSlotsRead>(() => readRoleSlots(scope));
@@ -60,7 +70,9 @@ export function useWallet(networkPassphrase: string, scope: string): WalletApi {
   const [activeRole, setActiveRoleState] = useState<Role>(() =>
     loadActiveRole(scope),
   );
-  const [freighterAddress, setFreighterAddress] = useState<string | null>(null);
+  const [freighterStatus, setFreighterStatus] = useState<FreighterStatus>(
+    EMPTY_FREIGHTER_STATUS,
+  );
   const slotsError = hydration.ok ? null : hydration.error;
 
   useEffect(() => {
@@ -75,23 +87,37 @@ export function useWallet(networkPassphrase: string, scope: string): WalletApi {
 
   useEffect(() => {
     let cancelled = false;
-    void detectFreighterAddress().then((address) => {
-      if (!cancelled && address) {
-        setFreighterAddress((current) => current ?? address);
-      }
+    void readFreighterStatus().then((status) => {
+      if (!cancelled) setFreighterStatus(status);
     });
+    const onFocus = () => {
+      void readFreighterStatus().then((status) => {
+        if (!cancelled) setFreighterStatus(status);
+      });
+    };
+    window.addEventListener("focus", onFocus);
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", onFocus);
     };
   }, []);
 
   const signersByRole = useMemo(() => {
     const next: Partial<Record<Role, FullSigner | null>> = {};
     for (const role of ROLES) {
-      next[role] = signerForSlot(slots[role], freighterAddress, networkPassphrase);
+      next[role] = signerForSlot(slots[role], networkPassphrase);
     }
     return next as Record<Role, FullSigner | null>;
-  }, [slots, freighterAddress, networkPassphrase]);
+  }, [slots, networkPassphrase]);
+
+  const issueForRole = useCallback(
+    (role: Role): string | null => {
+      const slot = slots[role];
+      if (!slot || slot.mode !== "freighter") return null;
+      return freighterSlotIssue(slot.address, networkPassphrase, freighterStatus);
+    },
+    [slots, networkPassphrase, freighterStatus],
+  );
 
   const generateLocalKey = useCallback(
     (role: Role) => {
@@ -136,9 +162,13 @@ export function useWallet(networkPassphrase: string, scope: string): WalletApi {
       }
       try {
         const address = await requestFreighterAddress();
-        setFreighterAddress(address);
-        setSlots((current) => ({ ...current, [role]: { mode: "freighter" } }));
-        const notice = await freighterNetworkNotice(networkPassphrase);
+        setSlots((current) => ({
+          ...current,
+          [role]: { mode: "freighter", address },
+        }));
+        const status = await readFreighterStatus();
+        setFreighterStatus(status);
+        const notice = freighterSlotIssue(address, networkPassphrase, status);
         return { ok: true, notice };
       } catch (error) {
         return {
@@ -169,22 +199,22 @@ export function useWallet(networkPassphrase: string, scope: string): WalletApi {
         const signer = signersByRole[role];
         if (signer && signer.address === address) return signer;
       }
-      if (freighterAddress === address) {
-        return freighterSigner(freighterAddress, networkPassphrase);
-      }
       return null;
     },
-    [signersByRole, freighterAddress, networkPassphrase],
+    [signersByRole],
   );
 
+  const activeSigner = signersByRole[activeRole];
   return {
     slots,
     slotsError,
     activeRole,
     setActiveRole: setActiveRoleState,
     signersByRole,
-    activeSigner: signersByRole[activeRole],
-    freighterAddress,
+    activeSigner,
+    freighterStatus,
+    activeSignerIssue: issueForRole(activeRole),
+    issueForRole,
     generateLocalKey,
     importSecret,
     connectFreighter,

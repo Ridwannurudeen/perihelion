@@ -16,6 +16,9 @@ const DEPLOYMENT_ROUTES: Record<string, string> = {
   "/deployments/evidence.json": fileURLToPath(
     new URL("../deployments/evidence.json", import.meta.url),
   ),
+  "/deployments/title-history.json": fileURLToPath(
+    new URL("../deployments/title-history.json", import.meta.url),
+  ),
 };
 
 function readDeployment(route: string): Buffer | null {
@@ -30,6 +33,16 @@ function readDeployment(route: string): Buffer | null {
  */
 function readEvidence(): unknown {
   const file = DEPLOYMENT_ROUTES["/deployments/evidence.json"];
+  if (!file || !existsSync(file)) return null;
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function readTitleHistory(): unknown {
+  const file = DEPLOYMENT_ROUTES["/deployments/title-history.json"];
   if (!file || !existsSync(file)) return null;
   try {
     return JSON.parse(readFileSync(file, "utf8")) as unknown;
@@ -169,6 +182,7 @@ export default defineConfig(async ({ command }) => ({
   define: {
     __TESTNET_READS__: JSON.stringify(await landingReads()),
     __EVIDENCE__: JSON.stringify(readEvidence()),
+    __TITLE_HISTORY__: JSON.stringify(readTitleHistory()),
     __SITE_REPO_URL__: JSON.stringify(sourceRepoUrl()),
   },
   plugins: [

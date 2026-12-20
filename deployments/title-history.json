@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "network": "testnet",
+  "recordedAt": "2026-12-18T23:00:01Z",
+  "source": {
+    "document": "docs/testnet/gate-f.md",
+    "transactions": "scripts/testnet/gate_f.txs",
+    "state": "scripts/testnet/gate_f.env",
+    "log": "scripts/testnet/gate_f.log"
+  },
+  "run": {
+    "date": "2026-12-18",
+    "ledgerRange": { "from": 6322177, "to": 6322228 },
+    "desk": "CCPAXTFSD2RVCKYVGNY6BKFHY2D2AMB2F3IU44DIGKGLNYE4HMO6YKEQ",
+    "deskAdmin": "GCIDICGQ7STMXYFRRLKDEEPFHXHLSCNZRR6G2DPF37VFRPUMJHTMGUZ6",
+    "deskWasmHash": "7ecdc6fdf086081f2a03aa410362b02109f1d25ae6d029fb2232fe55bb80c0f7",
+    "escrowWasmHash": "c4e8da4c22d7e5d997576cc462d5ab9fa6b2dafcda73713830cdc6e5bf6b6aea",
+    "escrowWasmProvenance": "Built from the uncommitted working tree on top of d2d6e70; as recorded in docs/testnet/gate-f.md, equal to contracts/title-desk/testdata/title_escrow.wasm in that tree.",
+    "shares": "10000000000",
+    "asset": {
+      "code": "TPROBE",
+      "issuer": "GC4GH7OFK6YHRVY7CVE74QPGIKPDP7JB6P22H5OFZZAOUQ77I6CGNPJ6",
+      "sac": "CD2QASF7HE76GV55SNYS2VJH5S4HKXT2SGGERAJWUEK5I6MA2BHADOMR",
+      "flags": ["auth required", "revocable", "clawback"]
+    },
+    "cashSac": "CBS7VFVVGF4MRHEF6FNBUNG6ZARMWRI5FA3BVOL5KPWE3AWMKLCKRLHU",
+    "caseOrder": ["5", "1", "2", "3", "4", "5 retry", "stray"]
+  },
+  "events": [
+    {
+      "id": "case5-delivered",
+      "ledger": 6322177,
+      "kind": "delivery",
+      "case": "5",
+      "caseLabel": "control happy path",
+      "escrow": "CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAXKJRRAJ5MMQKTBW5ZJY3ICX",
+      "underwriter": "GDSMBBDGF7ADI5QSYNRDCHK4EZRO5VDO4IXRGVNCWQ67NE5PDSRAGAQT",
+      "recipient": "GD7XDWEJOMIGBITNIYUREUXWRD2ORV26BB5QZES4QYW4UFA4RFG3NNUU",
+      "txHash": "9ae8a584d1c5f59057b5f8d51dd4625e6116a1f19ef4100b1af1745788530272",
+      "verdict": "Delivered",
+      "pull": { "tag": "Ok" },
+      "probe": { "tag": "NotRun" },
+      "result": "Delivered, pull Ok, probe NotRun",
+      "observation": "U went from 1,000 to 0 and B from 4,000 to 5,000 TPROBE."
+    },
+    {
+      "id": "case1-underwriter-side",
+      "ledger": 6322189,
+      "kind": "delivery",
+      "case": "1",
+      "caseLabel": "sell-offer forgery",
+      "escrow": "CA7U5XLM5BI2W2NVB7JM2IFGSYRTUKHCRRSYWIJQFAKHDMAXOTDR2PVO",
+      "underwriter": "GCXEH6OTI7FRCVR2NMJ45HSQWQO555Q3YX54ZPLL5OXI24CMYPPL5VWM",
+      "recipient": "GD7XDWEJOMIGBITNIYUREUXWRD2ORV26BB5QZES4QYW4UFA4RFG3NNUU",
+      "txHash": "b564e7d96140c07684042ed736f40058f74a7e0ac4033752b7dde038394a26ec",
+      "verdict": "UnderwriterSide",
+      "pull": { "tag": "Contract", "code": 10 },
+      "probe": { "tag": "Contract", "code": 10 },
+      "result": "UnderwriterSide, pull Contract #10, probe Contract #10",
+      "setupTx": "41e3ed8785109018c94145871b1750e0a3282226ca072d59551c9f1510ffb04d",
+      "observation": "U1's resting SDEX offer sells all N TPROBE for XLM at 1000:1. Horizon showed balance 1000.0000000 and selling liabilities 1000.0000000 while the SAC reported balance(U1) = N. State before and after the delivery matched, so nothing moved."
+    },
+    {
+      "id": "case2-borrower-side-limit",
+      "ledger": 6322200,
+      "kind": "delivery",
+      "case": "2",
+      "caseLabel": "B's trustline limit below N",
+      "escrow": "CADU7A3NYPLRTGPX7ZNLSENGG6SGXASQGCRWTGRSQ5XUG2SIE3QUIWZW",
+      "underwriter": "GDJILLVLARUPOLF7AHSTZEJF35LHOCEXETPLMZLH6R25UMFSUYZSRNHI",
+      "recipient": "GB7EDQHCMYZ2UTKU7MM5YOWAMP2FWRBXHO4FXXSRNKY6JTYTNC3EC3PZ",
+      "txHash": "42628804c5125272dd979bc0040ce8db42ad541c92d3523af929dabba30b00ab",
+      "verdict": "BorrowerSide",
+      "pull": { "tag": "Contract", "code": 10 },
+      "probe": { "tag": "Contract", "code": 9001 },
+      "result": "BorrowerSide, pull Contract #10, probe Contract #9001",
+      "observation": "B is authorized with a trustline limit of 500 TPROBE. The pull fails with SAC #10, the same code as case 1; only the probe tells the two apart. State before and after matched."
+    },
+    {
+      "id": "case3-borrower-side-missing-trustline",
+      "ledger": 6322211,
+      "kind": "delivery",
+      "case": "3",
+      "caseLabel": "B has no trustline",
+      "escrow": "CB2JWLSAUJZXQ77QKDRNZBPHPY5C7WWOTK2IIG2HRVVRZPU74DJPWLRY",
+      "underwriter": "GD3XS5NU5BK4ICUUV5Q3UTHMX3CK4HHJR4JPWIV7HXXDU5W5REAGTLTR",
+      "recipient": "GBH2EIJHRJIHZXUOZY55ZAGBQBMJOYLAA7XSWZMNWDOLTDJNUWVHRTQE",
+      "txHash": "e29aa7c6c71b2258178f4d77d901144ed6a9b9f179c2a42b52e82148757631ec",
+      "verdict": "BorrowerSide",
+      "pull": { "tag": "Contract", "code": 13 },
+      "probe": { "tag": "Contract", "code": 9001 },
+      "result": "BorrowerSide, pull Contract #13, probe Contract #9001",
+      "observation": "B has no TPROBE trustline. The pull fails with SAC #13; authorized(B) also failed with Error(Contract, #13) before and after the case. State before and after matched."
+    },
+    {
+      "id": "case4-issuer-underwriter",
+      "ledger": 6322222,
+      "kind": "delivery",
+      "case": "4",
+      "caseLabel": "U = TPROBE issuer",
+      "escrow": "CCNEDNIOKBUJ44PH4HHO7O4X6XHRI5T3BDMAN3AYFQRLVEHUK5RGWT2Z",
+      "underwriter": "GC4GH7OFK6YHRVY7CVE74QPGIKPDP7JB6P22H5OFZZAOUQ77I6CGNPJ6",
+      "recipient": "GD7XDWEJOMIGBITNIYUREUXWRD2ORV26BB5QZES4QYW4UFA4RFG3NNUU",
+      "txHash": "d5e564820de86ef942595d578a7d11a012e2759a789748b25b72b87012c98570",
+      "verdict": "Delivered",
+      "pull": { "tag": "Ok" },
+      "probe": { "tag": "NotRun" },
+      "result": "Delivered (it mints), pull Ok, probe NotRun",
+      "observation": "U is the TPROBE issuer. The pull minted N new TPROBE to B: B went from 5,000 to 6,000 TPROBE, and balance(issuer) reads i64::MAX."
+    },
+    {
+      "id": "case5-retry-already-pulled",
+      "ledger": 6322226,
+      "kind": "retry",
+      "case": "5 retry",
+      "caseLabel": "deliver again on case 5's escrow",
+      "escrow": "CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAXKJRRAJ5MMQKTBW5ZJY3ICX",
+      "underwriter": "GDSMBBDGF7ADI5QSYNRDCHK4EZRO5VDO4IXRGVNCWQ67NE5PDSRAGAQT",
+      "recipient": "GD7XDWEJOMIGBITNIYUREUXWRD2ORV26BB5QZES4QYW4UFA4RFG3NNUU",
+      "txHash": "1f760fdad833b6bfc836d9f040b37bf7f74307b2aea6ec318659504fce4c9809",
+      "verdict": "Inconclusive",
+      "pull": { "tag": "Contract", "code": 9003 },
+      "probe": { "tag": "NotRun" },
+      "result": "Inconclusive, pull Contract #9003, probe NotRun",
+      "previousEventId": "case5-delivered",
+      "observation": "A second deliver on the already delivered case 5 escrow returns Inconclusive with AlreadyPulled (#9003); it does not blame the underwriter."
+    },
+    {
+      "id": "stray-unknown-escrow",
+      "ledger": 6322228,
+      "kind": "simulation-rejection",
+      "case": "stray",
+      "caseLabel": "escrow not opened by the desk",
+      "escrow": "CDGF5GTEXME76IUQWGS2XWVBKQRATV36QDXLIJVZ5QTE52T2R7NOQ2IF",
+      "txHash": null,
+      "escrowDeployTx": "c9dedc988e3c093132db16dce3c0909758aa6c66f462b0d396f2b6c60ced461b",
+      "error": { "code": 9101, "name": "UnknownEscrow" },
+      "result": "rejected with Error(Contract, #9101) UnknownEscrow",
+      "observation": "The stray escrow is a genuine title-escrow from the same wasm, deployed directly with the desk account as its desk. The desk refused it before calling it. The call failed simulation at ledger 6322228, so there is no transaction hash."
+    }
+  ],
+  "unknown": [
+    {
+      "id": "earlier-superseded-runs",
+      "label": "Earlier superseded Gate F versions (run1_ and run2_)",
+      "status": "unknown",
+      "detail": "scripts/testnet/gate_f.txs keeps 13 run1_ transactions and 21 run2_ transactions from two superseded versions of the gate. The retained gate_f.log was restarted for the 18 Dec run and records no per-case verdicts for those earlier runs, so their delivery outcomes are unknown and not published here."
+    },
+    {
+      "id": "manifest-dry-run-escrow",
+      "label": "Title mode dry run listed in deployments/testnet.json",
+      "status": "unknown",
+      "escrow": "CDALYRYKU2FX7QLS7EMC27TRV4Y7CP3UCSNMAZS4TCP7LBZWHWYJJSQD",
+      "detail": "deployments/testnet.json lists this escrow with the label 'title mode dry run (delivered happy path)', but docs/testnet/gate-f.md and the recorded gate_f files contain no transaction, ledger or verdict for it. Its delivery history stays unknown."
+    }
+  ]
+}

@@ -518,7 +518,7 @@ export function participantChecklist(
     detail: loanExists
       ? "Both buyer and borrower authorizations were signed when the escrow opened."
       : input.borrowerKeyPresent
-        ? "The borrower's key is in this browser, so open_loan co-signs automatically."
+        ? "The borrower's key is in this browser; use Borrower approves terms in the Buyer console so the borrower signs the authorization entry in a separate session before the buyer signs the envelope."
         : "Set the borrower's key in this browser, or have the borrower sign the open_loan authorization.",
   };
 

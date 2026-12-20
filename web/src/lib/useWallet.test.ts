@@ -153,7 +153,7 @@ describe("wallet signer hydration", () => {
       }
       return getItem(key);
     };
-    vi.stubGlobal("window", { localStorage: store });
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: store }));
     runtime.state.reset();
 
     let wallet = runtime.render(() =>
@@ -186,7 +186,7 @@ describe("wallet signer hydration", () => {
   it("preserves invalid JSON instead of overwriting it with empty slots", () => {
     const raw = "{not valid json";
     const store = memoryStorage({ [KEY]: raw });
-    vi.stubGlobal("window", { localStorage: store });
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: store }));
     runtime.state.reset();
     const wallet = runtime.render(() =>
       useWallet("Standalone Network ; February 2017", "local.market"),

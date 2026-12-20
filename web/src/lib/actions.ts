@@ -4,7 +4,12 @@
  * receipt layer can decode the rejection. No optimistic state is written here.
  */
 
-import { StrKey, type Transaction, type xdr } from "@stellar/stellar-sdk";
+import {
+  SorobanDataBuilder,
+  StrKey,
+  type Transaction,
+  type xdr,
+} from "@stellar/stellar-sdk";
 import type { AssembledTransaction } from "@stellar/stellar-sdk/contract";
 import { Api } from "@stellar/stellar-sdk/rpc";
 import { Client as CoverClient } from "../contracts/cover";
@@ -35,7 +40,8 @@ import {
   type TokenTransfer,
 } from "./events";
 import { settleEvidence, type SettleEvidence } from "./settle";
-import type { ActionReceipt } from "./types";
+import { deskAdminBlockReason } from "./title";
+import type { ActionReceipt, TitleResourceUse } from "./types";
 import type { FullSigner } from "./wallet";
 
 export interface TransactionWindow {
@@ -270,14 +276,41 @@ export async function signAndSubmit<T, E extends SignedEnvelope>(
   }
 }
 
+/**
+ * Recheck a signer's bound network and, for extension-backed roles, the live
+ * account and network, before any signature is requested.
+ */
+export async function revalidateSigner(
+  signer: FullSigner,
+  expectedPassphrase: string,
+): Promise<void> {
+  if (signer.networkPassphrase !== expectedPassphrase) {
+    throw new Error(
+      `Network mismatch: the signer for ${signer.address} is bound to "${signer.networkPassphrase}", but this action targets "${expectedPassphrase}". Nothing was signed.`,
+    );
+  }
+  if (signer.revalidate) {
+    await signer.revalidate();
+  }
+}
+
+export interface SubmitOptions<T> {
+  /** Adjust the simulated transaction before the envelope is signed. */
+  beforeSign?: (tx: AssembledTransaction<T>) => void | Promise<void>;
+  /** Inspect the signed transaction (for example to record resource use). */
+  afterSign?: (tx: AssembledTransaction<T>) => void;
+}
+
 async function submitAssembled<T>(
   call: Promise<AssembledTransaction<T>>,
   ctx: ActionContext,
+  options: SubmitOptions<T> = {},
 ): Promise<TxOutcome<T> & { response: Api.GetSuccessfulTransactionResponse }> {
   const tx = await call;
   if (tx.simulation && Api.isSimulationError(tx.simulation)) {
     throw new Error(`Transaction simulation failed: "${tx.simulation.error}"`);
   }
+  await revalidateSigner(ctx.signer, ctx.deployment.networkPassphrase);
 
   // Multi-party flows (open_loan needs the borrower as well as the buyer)
   // sign every G-address auth entry we hold a key for in this browser.
@@ -292,17 +325,21 @@ async function submitAssembled<T>(
         `Missing co-signer: ${address} needs to sign this transaction. Set that account's key on its role (local or imported) first.`,
       );
     }
+    await revalidateSigner(coSigner, ctx.deployment.networkPassphrase);
     await tx.signAuthEntries({
       address,
       signAuthEntry: coSigner.signAuthEntry,
     });
   }
 
+  if (options.beforeSign) await options.beforeSign(tx);
+  await revalidateSigner(ctx.signer, ctx.deployment.networkPassphrase);
   const submitted = await signAndSubmit(
     tx,
     ctx,
     rpcTransport(ctx.deployment),
   );
+  options.afterSign?.(tx);
   return {
     hash: submitted.hash,
     ledger: submitted.ledger,
@@ -382,22 +419,225 @@ export function openLoanRequest(input: OpenLoanRequestInput): {
   };
 }
 
-export function openLoanAction(
+export interface OpenLoanTerms {
+  borrower: string;
+  buyer: string;
+  reserve: bigint;
+  maturity: bigint;
+}
+
+/** Stable identity for one exact set of open_loan terms on this deployment. */
+export function openLoanTermsKey(
+  deployment: Deployment,
+  terms: OpenLoanTerms,
+): string {
+  return [
+    deployment.network,
+    deployment.networkPassphrase,
+    deployment.contracts.cover,
+    terms.buyer,
+    terms.borrower,
+    terms.reserve.toString(),
+    terms.maturity.toString(),
+  ].join("|");
+}
+
+export interface PreparedOpenLoan {
+  terms: OpenLoanTerms;
+  termsKey: string;
+  tx: AssembledTransaction<string>;
+}
+
+/**
+ * Simulate cover.open_loan with the buyer as invoker without signing it, so
+ * the borrower can approve these exact terms in a separate signing session.
+ */
+export async function prepareOpenLoan(
   ctx: ActionContext,
   args: OpenLoanArgs,
-): Promise<TxOutcome<string>> {
-  return submitAssembled(
-    coverClient(ctx).open_loan(
-      {
-        borrower: args.borrower,
-        buyer: ctx.signer.address,
-        reserve: args.reserve,
-        maturity: args.maturity,
-      },
-      TX_OPTIONS,
-    ),
-    ctx,
+): Promise<PreparedOpenLoan> {
+  const terms: OpenLoanTerms = {
+    borrower: args.borrower,
+    buyer: ctx.signer.address,
+    reserve: args.reserve,
+    maturity: args.maturity,
+  };
+  const tx = await coverClient(ctx).open_loan(
+    {
+      borrower: terms.borrower,
+      buyer: terms.buyer,
+      reserve: terms.reserve,
+      maturity: terms.maturity,
+    },
+    TX_OPTIONS,
   );
+  if (tx.simulation && Api.isSimulationError(tx.simulation)) {
+    throw new Error(`Transaction simulation failed: "${tx.simulation.error}"`);
+  }
+  return {
+    terms,
+    termsKey: openLoanTermsKey(ctx.deployment, terms),
+    tx,
+  };
+}
+
+/** The borrower's independent authorization for one prepared open_loan. */
+export interface BorrowerOpenLoanApproval {
+  termsKey: string;
+  terms: OpenLoanTerms;
+  borrower: string;
+  /** Serialized assembled transaction including the borrower's signed auth entry. */
+  txJson: string;
+  /** The exact signed authorization entry XDR(s), base64. */
+  authEntries: string[];
+}
+
+/** The signed approval together with the form values it was produced for. */
+export interface OpenLoanApprovalRecord {
+  approval: BorrowerOpenLoanApproval;
+  days: number;
+  reserveInput: string;
+}
+
+export interface OpenLoanApprovalState {
+  current: OpenLoanApprovalRecord | null;
+  discarded: OpenLoanApprovalRecord | null;
+}
+
+export interface OpenLoanFormTerms {
+  buyer: string;
+  borrower: string;
+  reserve: bigint | null;
+  days: number | null;
+  reserveInput: string;
+}
+
+export function approvalRecordMatchesTerms(
+  record: OpenLoanApprovalRecord,
+  terms: OpenLoanFormTerms,
+): boolean {
+  return (
+    record.approval.terms.buyer === terms.buyer &&
+    record.approval.terms.borrower === terms.borrower &&
+    record.days === terms.days &&
+    record.reserveInput === terms.reserveInput &&
+    record.approval.terms.reserve === terms.reserve
+  );
+}
+
+/**
+ * Discard a stored approval as soon as the form terms change. Restoring the
+ * previous values later does not revive the discarded record.
+ */
+export function invalidateApprovalOnTermsChange(
+  state: OpenLoanApprovalState,
+  terms: OpenLoanFormTerms,
+): OpenLoanApprovalState {
+  const current = state.current;
+  if (current === null || approvalRecordMatchesTerms(current, terms)) {
+    return state;
+  }
+  return { current: null, discarded: current };
+}
+
+/**
+ * Sign only the borrower's authorization entry for the prepared terms. This is
+ * a separate classic-account signing session: the buyer has not signed the
+ * envelope yet, and changing the terms discards this approval.
+ */
+export async function approveOpenLoanAsBorrower(
+  ctx: ActionContext,
+  prepared: PreparedOpenLoan,
+): Promise<BorrowerOpenLoanApproval> {
+  const borrowerSigner =
+    prepared.terms.borrower === ctx.signer.address
+      ? ctx.signer
+      : ctx.resolveSigner(prepared.terms.borrower);
+  if (!borrowerSigner || borrowerSigner.address !== prepared.terms.borrower) {
+    throw new Error(
+      `Missing co-signer: ${prepared.terms.borrower} needs to sign this transaction. Set that account's key on its role (local or imported) first.`,
+    );
+  }
+  if (!prepared.tx.needsNonInvokerSigningBy().includes(borrowerSigner.address)) {
+    throw new Error(
+      `This transaction does not need ${borrowerSigner.address}'s authorization.`,
+    );
+  }
+  await revalidateSigner(borrowerSigner, ctx.deployment.networkPassphrase);
+  const authEntries: string[] = [];
+  await prepared.tx.signAuthEntries({
+    address: borrowerSigner.address,
+    signAuthEntry: async (preimage, options) => {
+      const signed = await borrowerSigner.signAuthEntry(preimage, options);
+      authEntries.push(signed.signedAuthEntry);
+      return signed;
+    },
+  });
+  if (authEntries.length === 0) {
+    throw new Error(
+      `The borrower's authorization entry was not signed for ${borrowerSigner.address}.`,
+    );
+  }
+  return {
+    termsKey: prepared.termsKey,
+    terms: prepared.terms,
+    borrower: borrowerSigner.address,
+    txJson: prepared.tx.toJSON(),
+    authEntries,
+  };
+}
+
+/**
+ * Submit a prepared open_loan using the borrower's already-signed
+ * authorization and the buyer's envelope signature. The approval must match
+ * the exact terms prepared for this deployment.
+ */
+export function submitApprovedOpenLoan(
+  ctx: ActionContext,
+  approval: BorrowerOpenLoanApproval,
+  expectedTermsKey: string,
+): Promise<TxOutcome<string>> {
+  const recordedTermsKey = openLoanTermsKey(ctx.deployment, approval.terms);
+  if (
+    approval.termsKey !== recordedTermsKey ||
+    expectedTermsKey !== recordedTermsKey
+  ) {
+    return Promise.reject(
+      new Error(
+        "Loan terms changed after the borrower approved them. Ask the borrower to approve the new terms before opening the loan.",
+      ),
+    );
+  }
+  if (approval.terms.buyer !== ctx.signer.address) {
+    return Promise.reject(
+      new Error(
+        `The active signer ${ctx.signer.address} is not the buyer ${approval.terms.buyer} who prepared these terms.`,
+      ),
+    );
+  }
+  if (
+    approval.borrower !== approval.terms.borrower ||
+    approval.authEntries.length === 0
+  ) {
+    return Promise.reject(
+      new Error(
+        "The borrower approval does not match these terms or contains no signed authorization entry.",
+      ),
+    );
+  }
+  const client = coverClient(ctx);
+  const tx = client.fromJSON.open_loan(approval.txJson);
+  const remaining = tx
+    .needsNonInvokerSigningBy()
+    .filter((address) => address.startsWith("G"));
+  if (remaining.length > 0) {
+    return Promise.reject(
+      new Error(
+        `Borrower approval is missing or no longer covers this transaction. Missing signer(s): ${remaining.join(", ")}.`,
+      ),
+    );
+  }
+  return submitAssembled(Promise.resolve(tx), ctx);
 }
 
 export function cancelLoanAction(
@@ -816,20 +1056,165 @@ export function attemptBorrowNoteAction(
 
 // ---------------------------------------------------------------- title mode
 
+/**
+ * Headroom applied to TitleDesk.deliver before signing. A failed pull writes
+ * back the allowance entry at full size even though simulation drops entries
+ * first loaded inside the rolled-back call: Gate F recorded 296 write bytes
+ * against a simulated 0. The flat margin of 4,096 write bytes and 1,000,000
+ * stroops of resource fee leaves room on every measured delivery outcome; the
+ * signed envelope is checked for the adjusted figures.
+ */
+export const TITLE_DELIVERY_WRITE_MARGIN = 4_096;
+export const TITLE_DELIVERY_FEE_MARGIN = 1_000_000n;
+
+interface SimulationResources {
+  instructions: number;
+  diskReadBytes: number;
+  writeBytes: number;
+  resourceFee: bigint;
+}
+
+function simulationBuilder<T>(
+  tx: AssembledTransaction<T>,
+): SorobanDataBuilder {
+  const simulation = tx.simulation;
+  if (!simulation || Api.isSimulationError(simulation)) {
+    throw new Error(
+      "The simulation did not return transaction resource data, so delivery headroom cannot be applied.",
+    );
+  }
+  return simulation.transactionData;
+}
+
+export function readSimulationResources<T>(
+  tx: AssembledTransaction<T>,
+): SimulationResources {
+  const data = simulationBuilder(tx).build();
+  const resources = data.resources();
+  return {
+    instructions: resources.instructions(),
+    diskReadBytes: resources.diskReadBytes(),
+    writeBytes: resources.writeBytes(),
+    resourceFee: BigInt(data.resourceFee().toString()),
+  };
+}
+
+export function applyDeliveryHeadroom<T>(
+  tx: AssembledTransaction<T>,
+  writeMargin = TITLE_DELIVERY_WRITE_MARGIN,
+  feeMargin = TITLE_DELIVERY_FEE_MARGIN,
+): SimulationResources {
+  const builder = simulationBuilder(tx);
+  const simulated = readSimulationResources(tx);
+  builder
+    .setResources(
+      simulated.instructions,
+      simulated.diskReadBytes,
+      simulated.writeBytes + writeMargin,
+    )
+    .setResourceFee(simulated.resourceFee + feeMargin);
+  if (!tx.built) {
+    throw new Error(
+      "The transaction has not been built, so delivery headroom cannot be applied.",
+    );
+  }
+  return simulated;
+}
+
+export function readSignedTitleResources<T>(
+  tx: AssembledTransaction<T>,
+): { writeBytes: number; resourceFee: bigint; fee: bigint } | null {
+  const signed = tx.signed;
+  if (!signed) return null;
+  const envelope = signed.toEnvelope();
+  const txExt = envelope.v1().tx().ext();
+  if (txExt.switch() !== 1) return null;
+  const data = txExt.sorobanData();
+  return {
+    writeBytes: data.resources().writeBytes(),
+    resourceFee: BigInt(data.resourceFee().toString()),
+    fee: BigInt(signed.fee),
+  };
+}
+
+export interface TitleDeliveryResult {
+  delivery: Delivery;
+  /** Simulated vs submitted resource use, verified from the signed envelope. */
+  resources: TitleResourceUse | null;
+}
+
 export function deliverTitleAction(
   ctx: ActionContext,
   escrow: string,
-): Promise<TxOutcome<Delivery>> {
+): Promise<TxOutcome<TitleDeliveryResult>> {
   const titleDesk = ctx.deployment.contracts.titleDesk;
   if (!titleDesk) {
     throw new Error(
       "TitleDesk is not in this deployment file, so deliver cannot be called.",
     );
   }
+  const adminBlock = deskAdminBlockReason(
+    ctx.signer.address,
+    ctx.deployment.titleAdmin,
+  );
+  if (adminBlock) {
+    return Promise.reject(new Error(adminBlock));
+  }
   const client = new TitleDeskClient(
     clientOptions(ctx.deployment, titleDesk, ctx.signer),
   );
-  return submitAssembled(client.deliver({ escrow }, TX_OPTIONS), ctx);
+  let resources: TitleResourceUse | null = null;
+  let beforeSignMetrics: {
+    simulated: SimulationResources;
+    simulatedFee: bigint;
+  } | null = null;
+  return submitAssembled(client.deliver({ escrow }, TX_OPTIONS), ctx, {
+    beforeSign: (tx) => {
+      if (!tx.built) {
+        throw new Error(
+          "The transaction has not been built, so delivery headroom cannot be applied.",
+        );
+      }
+      const simulatedFee = BigInt(tx.built.fee);
+      const simulated = applyDeliveryHeadroom(tx);
+      beforeSignMetrics = { simulated, simulatedFee };
+    },
+    afterSign: (tx) => {
+      if (!beforeSignMetrics) return;
+      const signed = readSignedTitleResources(tx);
+      if (!signed) {
+        throw new Error(
+          "The signed delivery envelope has no Soroban resource data to verify.",
+        );
+      }
+      const { simulated, simulatedFee } = beforeSignMetrics;
+      if (
+        signed.writeBytes !==
+          simulated.writeBytes + TITLE_DELIVERY_WRITE_MARGIN ||
+        signed.resourceFee !==
+          simulated.resourceFee + TITLE_DELIVERY_FEE_MARGIN ||
+        signed.fee < simulatedFee + TITLE_DELIVERY_FEE_MARGIN ||
+        signed.fee < signed.resourceFee
+      ) {
+        throw new Error(
+          "The signed delivery envelope did not keep the simulated resource headroom.",
+        );
+      }
+      resources = {
+        simulatedWriteBytes: simulated.writeBytes,
+        submittedWriteBytes: signed.writeBytes,
+        writeMargin: TITLE_DELIVERY_WRITE_MARGIN,
+        simulatedResourceFee: simulated.resourceFee.toString(),
+        submittedResourceFee: signed.resourceFee.toString(),
+        feeMargin: TITLE_DELIVERY_FEE_MARGIN.toString(),
+        simulatedFee: simulatedFee.toString(),
+        submittedFee: signed.fee.toString(),
+      };
+    },
+  }).then((out) => ({
+    ...out,
+    result: { delivery: out.result, resources },
+  }));
 }
 
 // ---------------------------------------------------------------- reconciliation

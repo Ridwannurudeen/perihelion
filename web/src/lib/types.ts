@@ -3,7 +3,7 @@ import type { Role } from "./roles";
 export type StoredSigner =
   | { mode: "local"; secret: string }
   | { mode: "imported"; secret: string }
-  | { mode: "freighter" };
+  | { mode: "freighter"; address: string };
 
 export type RoleSlots = Partial<Record<Role, StoredSigner>>;
 
@@ -67,6 +67,17 @@ export type OutcomeRecord =
   | { tag: "Host" }
   | { tag: "Contract"; code: number };
 
+export interface TitleResourceUse {
+  simulatedWriteBytes: number;
+  submittedWriteBytes: number;
+  writeMargin: number;
+  simulatedResourceFee: string;
+  submittedResourceFee: string;
+  feeMargin: string;
+  simulatedFee: string;
+  submittedFee: string;
+}
+
 export interface StoredTitleDelivery {
   escrow: string;
   verdict: TitleVerdict;
@@ -79,4 +90,9 @@ export interface StoredTitleDelivery {
   network?: NetworkName | null;
   /** Old records without recorded provenance are shown unlinked. */
   legacy?: boolean;
+  /** Measured simulated and submitted resources for this delivery. */
+  resources?: TitleResourceUse;
 }
+
+/** Every browser-local attempt per escrow, kept separately and chronologically. */
+export type TitleDeliveryHistory = Record<string, StoredTitleDelivery[]>;

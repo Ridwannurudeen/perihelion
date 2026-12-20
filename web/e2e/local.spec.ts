@@ -2,15 +2,21 @@ import { expect, test } from "@playwright/test";
 import {
   IDENTITIES,
   ONE,
+  accountHint,
   addressFor,
   assertConfirmedLocalTx,
   authorizeEscrowViaUi,
+  authorizeTprobeTrustline,
   clickAndWaitReceipt,
+  confirmedTransactionResources,
+  createTrustlineWithLimit,
   deployment,
   escrowLiabilities,
   expectRejected,
   fillAuctionViaCli,
   formatUnitsLikeApp,
+  mintTprobe,
+  newDisposableAccount,
   openCoveredLoanViaUi,
   openLocalApp,
   openLoanViaUi,
@@ -21,6 +27,7 @@ import {
   secretFor,
   seedLocalSigners,
   selectLoan,
+  sellAllTprobe,
   setBuyerUsdcLimit,
   setOraclePrice,
   shorten,
@@ -28,12 +35,50 @@ import {
   storedRoleSecret,
   switchRole,
   createTrustlines,
+  titleAttempts,
+  transactionSigners,
   transferUsdcFromWhale,
   tprobeContract,
   trackedLoans,
   viewI128,
   waitForAuctionWindow,
+  type ReceiptRecord,
+  type StoredTitleAttempt,
 } from "./helpers";
+
+async function expectTitleResources(
+  attempt: StoredTitleAttempt | undefined,
+  receipt: ReceiptRecord,
+): Promise<void> {
+  if (!attempt?.resources) {
+    throw new Error(
+      `no resource measurement stored for ${attempt?.verdict ?? "attempt"}`,
+    );
+  }
+  const resources = attempt.resources;
+  expect(resources.writeMargin).toBe(4096);
+  expect(resources.feeMargin).toBe("1000000");
+  expect(resources.submittedWriteBytes).toBe(
+    resources.simulatedWriteBytes + resources.writeMargin,
+  );
+  expect(resources.submittedResourceFee).toBe(
+    (BigInt(resources.simulatedResourceFee) + BigInt(resources.feeMargin)).toString(),
+  );
+  expect(BigInt(resources.submittedFee)).toBeGreaterThanOrEqual(
+    BigInt(resources.simulatedFee) + BigInt(resources.feeMargin),
+  );
+  expect(BigInt(resources.submittedFee)).toBeGreaterThanOrEqual(
+    BigInt(resources.submittedResourceFee),
+  );
+  const chain = await confirmedTransactionResources(receipt.txHash as string);
+  expect(chain.writeBytes).toBe(resources.submittedWriteBytes);
+  expect(chain.resourceFee).toBe(resources.submittedResourceFee);
+  expect(BigInt(chain.fee)).toBe(BigInt(resources.submittedFee));
+  expect(chain.writeBytes).toBe(resources.simulatedWriteBytes + 4096);
+  expect(chain.resourceFee).toBe(
+    (BigInt(resources.simulatedResourceFee) + 1_000_000n).toString(),
+  );
+}
 
 test("local reads, covered-loan happy path, cancel and GATED mint", async ({
   page,
@@ -1054,4 +1099,416 @@ test("guided 20/20/17 preset rehearsal: disposable participants, trustlines, app
   await expect(
     page.locator('.participant-step[data-step="exit"]'),
   ).toHaveAttribute("data-state", "done");
+});
+
+test("two classic-account signing sessions require renewed approval when loan terms change", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await seedLocalSigners(page);
+  await setOraclePrice(ONE);
+  await openLocalApp(page);
+  const buyer = addressFor(IDENTITIES.buyer);
+  const borrower = addressFor(IDENTITIES.borrower);
+
+  await switchRole(page, "buyer");
+  const card = page
+    .locator(".action-card")
+    .filter({ hasText: "Open a covered loan" });
+  await expect(card.locator("#loan-borrower")).toHaveValue(borrower);
+  await card.locator("#loan-reserve").fill("20");
+  await card.locator("#loan-term").fill("30");
+  const openButton = card.getByRole("button", {
+    name: "Open loan (reserve USDC)",
+  });
+  await expect(openButton).toBeDisabled();
+
+  await card.getByRole("button", { name: "Borrower approves terms" }).click();
+  await expect(card).toContainText("Borrower approved these exact terms", {
+    timeout: 60_000,
+  });
+  await expect(card).toContainText(shorten(borrower, 6, 5));
+  await expect(openButton).toBeEnabled();
+
+  await card.locator("#loan-reserve").fill("21");
+  await expect(card).toContainText(
+    "Terms changed — renewed borrower approval required",
+  );
+  await expect(openButton).toBeDisabled();
+
+  await card.locator("#loan-reserve").fill("20");
+  await expect(card).toContainText(
+    "Terms changed — renewed borrower approval required",
+  );
+  await expect(
+    card.getByRole("button", { name: "Borrower approves terms" }),
+  ).toBeVisible();
+  await expect(openButton).toBeDisabled();
+  await card.locator("#loan-reserve").fill("21");
+  await expect(openButton).toBeDisabled();
+
+  await card.getByRole("button", { name: "Borrower approves terms" }).click();
+  await expect(card).toContainText("Borrower approved these exact terms", {
+    timeout: 60_000,
+  });
+  await expect(card).toContainText("21.00 USDC");
+  await expect(openButton).toBeEnabled();
+  const approvalNotice = await card.getByText(/signed the authorization entry for/).textContent();
+  const approvedMaturity = approvalNotice?.match(/maturity (\d+)/)?.[1];
+  expect(approvedMaturity).toBeDefined();
+
+  const receipt = await clickAndWaitReceipt(
+    page,
+    () => openButton.click(),
+    (action) => action === "Open loan (cover.open_loan)",
+  );
+  await assertConfirmedLocalTx(receipt);
+  expect(receipt.actionKey).toBe(`open-loan:${borrower}:${21n * ONE}:30|${buyer}`);
+  expect(receipt.operationMaturity).toBe(Number(approvedMaturity));
+  expect(receipt.summary).toContain("21.00 USDC");
+  expect(receipt.detail).toContain("Two independent classic-account sessions");
+  expect(receipt.detail).toContain(borrower);
+  expect(receipt.detail).toContain(buyer);
+  const signers = await transactionSigners(receipt.txHash as string);
+  expect(
+    signers.authEntries.some(
+      (entry) => entry.address === borrower && entry.signatureBytes > 0,
+    ),
+  ).toBe(true);
+  expect(signers.envelopeHints).toContain(accountHint(buyer));
+});
+
+test("title history, admin restriction, readiness diagnostics and measured delivery outcomes", async ({
+  page,
+}) => {
+  test.setTimeout(900_000);
+  const dep = deployment();
+  await seedLocalSigners(page);
+  await setOraclePrice(ONE);
+  await openLocalApp(page);
+  const tprobe = tprobeContract();
+  const issuer = addressFor(IDENTITIES.issuer);
+
+  const happyEscrow = await openTitleEscrowViaCli();
+  const missingRecipient = await newDisposableAccount();
+  const missingEscrow = await openTitleEscrowViaCli({
+    recipient: missingRecipient.address,
+  });
+  const limitRecipient = await newDisposableAccount();
+  createTrustlineWithLimit(
+    limitRecipient.secret,
+    `TPROBE:${issuer}`,
+    500n * ONE,
+  );
+  authorizeTprobeTrustline(limitRecipient.address);
+  const limitEscrow = await openTitleEscrowViaCli({
+    recipient: limitRecipient.address,
+  });
+  const lockedUnderwriter = await newDisposableAccount();
+  createTrustlines(lockedUnderwriter.secret, [`TPROBE:${issuer}`]);
+  authorizeTprobeTrustline(lockedUnderwriter.address);
+  mintTprobe(lockedUnderwriter.address, 1_000n * ONE);
+  const lockedEscrow = await openTitleEscrowViaCli({
+    underwriter: lockedUnderwriter.address,
+    approveSecret: lockedUnderwriter.secret,
+  });
+  sellAllTprobe(lockedUnderwriter.secret, 1_000n * ONE);
+  const unlockedUnderwriter = addressFor("perihelion-local-underwriter");
+  const defaultRecipient = addressFor("perihelion-local-recipient");
+
+  await page.getByRole("button", { name: "Title mode", exact: true }).click();
+  await expect(page.locator(".title-mode")).toBeVisible();
+
+  await test.step("recorded Gate F history is published chronologically", async () => {
+    const history = page.locator(".title-history");
+    await expect(history).toContainText("Historical deliveries, chronologically");
+    await expect(history.locator(".title-history-item")).toHaveCount(7);
+    const ledgers = await history
+      .locator(".title-history-top .eyebrow")
+      .allInnerTexts();
+    const numbers = ledgers
+      .map((text) => /Ledger ([\d,]+)/.exec(text)?.[1] ?? "")
+      .map((value) => Number(value.replace(/,/g, "")));
+    expect(numbers).toEqual([...numbers].sort((a, b) => a - b));
+    await expect(history.locator('[data-event="case5-delivered"]')).toContainText(
+      "Delivered",
+    );
+    await expect(
+      history.locator('[data-event="case5-retry-already-pulled"]'),
+    ).toContainText("Inconclusive");
+    await expect(
+      history.locator('[data-event="case5-retry-already-pulled"]'),
+    ).toContainText("AlreadyPulled");
+    await expect(
+      history.locator('[data-event="case1-underwriter-side"]'),
+    ).toContainText("pull Contract #10");
+    await expect(
+      history.locator('[data-event="case2-borrower-side-limit"]'),
+    ).toContainText("probe Contract #9001");
+    await expect(
+      history.locator('[data-event="stray-unknown-escrow"]'),
+    ).toContainText("UnknownEscrow");
+    await expect(
+      history.locator('[data-event="stray-unknown-escrow"]'),
+    ).toContainText("no transaction");
+    await expect(history).toContainText("Earlier superseded Gate F versions");
+    await expect(history).toContainText("Title mode dry run listed");
+  });
+
+  const itemFor = (escrow: string) =>
+    page
+      .locator(".title-escrow-item")
+      .filter({ hasText: shorten(escrow, 8, 6) });
+
+  await test.step("only the recorded desk administrator can sign deliver", async () => {
+    await switchRole(page, "buyer");
+    for (const escrow of [happyEscrow, missingEscrow, limitEscrow, lockedEscrow]) {
+      await page.locator("#track-title-escrow").fill(escrow);
+      await page.getByRole("button", { name: "Track", exact: true }).click();
+    }
+    for (const escrow of [happyEscrow, missingEscrow, limitEscrow, lockedEscrow]) {
+      await expect(itemFor(escrow)).toBeVisible();
+    }
+    const happyItem = itemFor(happyEscrow);
+    await expect(
+      happyItem.getByRole("button", { name: "Deliver shares" }),
+    ).toBeDisabled();
+    await expect(happyItem).toContainText("Only the desk administrator");
+    await switchRole(page, "issuer");
+    await expect(
+      itemFor(happyEscrow).getByRole("button", { name: "Deliver shares" }),
+    ).toBeEnabled();
+  });
+
+  await test.step("readiness reports every diagnostic outcome before delivery", async () => {
+    for (const escrow of [happyEscrow, missingEscrow, limitEscrow, lockedEscrow]) {
+      await expect(
+        itemFor(escrow).locator(".title-readiness, .notice-warn").first(),
+      ).toBeVisible({ timeout: 60_000 });
+    }
+    const happyItem = itemFor(happyEscrow);
+    for (const id of [
+      "seller-shares",
+      "exchange-liabilities",
+      "allowance",
+      "seller-authorization",
+      "receiver-authorization",
+      "receiver-capacity",
+    ]) {
+      await expect(
+        happyItem.locator(`[data-check="${id}"]`),
+      ).toHaveAttribute("data-status", "ok");
+    }
+    await expect(happyItem.locator(".readiness-status")).toHaveText(
+      "Ready at this observation",
+    );
+    await expect(happyItem.locator(".title-readiness-sim")).toContainText(
+      "Simulated deliver: Delivered",
+    );
+
+    const missingItem = itemFor(missingEscrow);
+    await expect(
+      missingItem.locator('[data-check="receiver-authorization"]'),
+    ).toHaveAttribute("data-status", "blocked");
+    await expect(
+      missingItem.locator('[data-check="receiver-authorization"]'),
+    ).toContainText("no trustline");
+    await expect(
+      missingItem.locator('[data-check="receiver-capacity"]'),
+    ).toHaveAttribute("data-status", "blocked");
+    await expect(missingItem.locator(".title-readiness-sim")).toContainText(
+      "Simulated deliver: BorrowerSide",
+    );
+    await expect(missingItem.locator(".title-readiness-sim")).toContainText(
+      "pull Contract #13 (trustline missing)",
+    );
+
+    const limitItem = itemFor(limitEscrow);
+    await expect(
+      limitItem.locator('[data-check="seller-shares"]'),
+    ).toHaveAttribute("data-status", "ok");
+    await expect(
+      limitItem.locator('[data-check="receiver-capacity"]'),
+    ).toHaveAttribute("data-status", "blocked");
+    await expect(limitItem.locator(".title-readiness-sim")).toContainText(
+      "Simulated deliver: BorrowerSide",
+    );
+    await expect(limitItem.locator(".title-readiness-sim")).toContainText(
+      "pull Contract #10 (balance insufficient or moved)",
+    );
+    await expect(limitItem.locator(".title-readiness-sim")).toContainText(
+      "probe Contract #9001 (ProbeOk)",
+    );
+
+    const lockedItem = itemFor(lockedEscrow);
+    await expect(
+      lockedItem.locator('[data-check="seller-shares"]'),
+    ).toHaveAttribute("data-status", "blocked");
+    await expect(
+      lockedItem.locator('[data-check="exchange-liabilities"]'),
+    ).toHaveAttribute("data-status", "blocked");
+    await expect(
+      lockedItem.locator('[data-check="exchange-liabilities"]'),
+    ).toContainText("resting SDEX sell offer");
+    await expect(lockedItem.locator(".title-readiness-sim")).toContainText(
+      "Simulated deliver: UnderwriterSide",
+    );
+    await expect(lockedItem.locator(".title-readiness-sim")).toContainText(
+      "probe Contract #10 (balance insufficient or moved)",
+    );
+  });
+
+  const deliverViaUi = async (escrow: string) => {
+    const item = itemFor(escrow);
+    const button = item.getByRole("button", { name: "Deliver shares" });
+    await expect(button).toBeEnabled({ timeout: 30_000 });
+    return clickAndWaitReceipt(
+      page,
+      () => button.click(),
+      (action) => action.startsWith("TitleDesk.deliver"),
+    );
+  };
+
+  await test.step("deliver outcomes are produced through the browser sender and resources are measured", async () => {
+    const happyReceipt = await deliverViaUi(happyEscrow);
+    await assertConfirmedLocalTx(happyReceipt);
+    await expect(itemFor(happyEscrow).locator(".verdict-stamp")).toHaveText(
+      "Delivered",
+    );
+    await expect(
+      itemFor(happyEscrow).locator(".verdict-outcomes"),
+    ).toContainText("pull Ok · probe Not run");
+    const happyAttempts = await titleAttempts(page, happyEscrow);
+    expect(happyAttempts).toHaveLength(1);
+    const happyAttempt = happyAttempts[0];
+    await expectTitleResources(happyAttempt, happyReceipt);
+    console.log("[title-resources] Delivered", happyAttempt?.resources);
+
+    const limitUnderwriterBefore = await sacBalance(
+      tprobe,
+      unlockedUnderwriter,
+    );
+    const limitRecipientBefore = await sacBalance(tprobe, limitRecipient.address);
+    const limitReceipt = await deliverViaUi(limitEscrow);
+    await assertConfirmedLocalTx(limitReceipt);
+    await expect(itemFor(limitEscrow).locator(".verdict-stamp")).toHaveText(
+      "BorrowerSide",
+    );
+    await expect(
+      itemFor(limitEscrow).locator(".verdict-outcomes"),
+    ).toContainText("pull Contract #10 (balance insufficient or moved)");
+    await expect(
+      itemFor(limitEscrow).locator(".verdict-outcomes"),
+    ).toContainText("probe Contract #9001 (ProbeOk)");
+    expect(await sacBalance(tprobe, unlockedUnderwriter)).toBe(
+      limitUnderwriterBefore,
+    );
+    expect(await sacBalance(tprobe, limitRecipient.address)).toBe(
+      limitRecipientBefore,
+    );
+    const limitAttempt = (await titleAttempts(page, limitEscrow))[0];
+    if (!limitAttempt?.resources) {
+      throw new Error("no limit-case resource measurement");
+    }
+    expect(limitAttempt.resources.simulatedWriteBytes).toBe(0);
+    expect(limitAttempt.resources.submittedWriteBytes).toBe(4096);
+    await expectTitleResources(limitAttempt, limitReceipt);
+    console.log("[title-resources] BorrowerSide limit", limitAttempt.resources);
+
+    const missingUnderwriterBefore = await sacBalance(
+      tprobe,
+      unlockedUnderwriter,
+    );
+    const missingReceipt = await deliverViaUi(missingEscrow);
+    await assertConfirmedLocalTx(missingReceipt);
+    await expect(itemFor(missingEscrow).locator(".verdict-stamp")).toHaveText(
+      "BorrowerSide",
+    );
+    await expect(
+      itemFor(missingEscrow).locator(".verdict-outcomes"),
+    ).toContainText("pull Contract #13 (trustline missing)");
+    await expect(
+      itemFor(missingEscrow).locator(".verdict-outcomes"),
+    ).toContainText("probe Contract #9001 (ProbeOk)");
+    expect(await sacBalance(tprobe, unlockedUnderwriter)).toBe(
+      missingUnderwriterBefore,
+    );
+    const missingAttempt = (await titleAttempts(page, missingEscrow))[0];
+    if (!missingAttempt?.resources) {
+      throw new Error("no missing-trustline resource measurement");
+    }
+    expect(missingAttempt.resources.simulatedWriteBytes).toBe(0);
+    expect(missingAttempt.resources.submittedWriteBytes).toBe(4096);
+    await expectTitleResources(missingAttempt, missingReceipt);
+    console.log(
+      "[title-resources] BorrowerSide missing trustline",
+      missingAttempt.resources,
+    );
+
+    const lockedUnderwriterBefore = await sacBalance(
+      tprobe,
+      lockedUnderwriter.address,
+    );
+    const lockedRecipientBefore = await sacBalance(tprobe, defaultRecipient);
+    const lockedReceipt = await deliverViaUi(lockedEscrow);
+    await assertConfirmedLocalTx(lockedReceipt);
+    await expect(itemFor(lockedEscrow).locator(".verdict-stamp")).toHaveText(
+      "UnderwriterSide",
+    );
+    await expect(
+      itemFor(lockedEscrow).locator(".verdict-outcomes"),
+    ).toContainText("pull Contract #10 (balance insufficient or moved)");
+    await expect(
+      itemFor(lockedEscrow).locator(".verdict-outcomes"),
+    ).toContainText("probe Contract #10 (balance insufficient or moved)");
+    expect(await sacBalance(tprobe, lockedUnderwriter.address)).toBe(
+      lockedUnderwriterBefore,
+    );
+    expect(await sacBalance(tprobe, defaultRecipient)).toBe(
+      lockedRecipientBefore,
+    );
+    const lockedAttempt = (await titleAttempts(page, lockedEscrow))[0];
+    if (!lockedAttempt?.resources) {
+      throw new Error("no underwriter-side resource measurement");
+    }
+    expect(lockedAttempt.resources.simulatedWriteBytes).toBe(0);
+    expect(lockedAttempt.resources.submittedWriteBytes).toBe(4096);
+    await expectTitleResources(lockedAttempt, lockedReceipt);
+    console.log("[title-resources] UnderwriterSide", lockedAttempt.resources);
+
+    const retryReceipt = await deliverViaUi(happyEscrow);
+    await assertConfirmedLocalTx(retryReceipt);
+    await expect(itemFor(happyEscrow).locator(".verdict-stamp").last()).toHaveText(
+      "Inconclusive",
+    );
+    await expect(
+      itemFor(happyEscrow).locator(".verdict-outcomes").last(),
+    ).toContainText("pull Contract #9003 (AlreadyPulled)");
+    const retried = await titleAttempts(page, happyEscrow);
+    expect(retried.map((attempt) => attempt.verdict)).toEqual([
+      "Delivered",
+      "Inconclusive",
+    ]);
+    await expectTitleResources(retried[1], retryReceipt);
+    await expect(itemFor(happyEscrow)).toContainText(
+      "Browser-local attempts (2)",
+    );
+  });
+
+  await test.step("an escrow the desk did not open is rejected in simulation through the browser", async () => {
+    const deskId = dep.contracts.titleDesk;
+    if (!deskId) throw new Error("no title desk in local deployment");
+    await switchRole(page, "issuer");
+    await page.locator("#track-title-escrow").fill(deskId);
+    await page.getByRole("button", { name: "Track", exact: true }).click();
+    const item = itemFor(deskId);
+    await expect(item).toBeVisible();
+    const receipt = await clickAndWaitReceipt(
+      page,
+      () => item.getByRole("button", { name: "Deliver shares" }).click(),
+      (action) => action.startsWith("TitleDesk.deliver"),
+    );
+    expectRejected(receipt, "DeskError.UnknownEscrow (#9101)");
+    expect(receipt.txHash).toBeUndefined();
+  });
 });

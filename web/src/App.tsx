@@ -57,6 +57,7 @@ import {
 import { RefreshCoordinator } from "./lib/refresh";
 import {
   STORAGE_KEYS,
+  appendTitleDelivery,
   loadLegacyReceipts,
   loadLegacyTitleDeliveries,
   loadReceipts,
@@ -66,9 +67,11 @@ import {
   saveStringList,
   saveTitleDeliveries,
 } from "./lib/storage";
+import { embeddedTitleHistory, parseTitleHistory } from "./lib/title";
 import type {
   ActionReceipt,
   StoredTitleDelivery,
+  TitleDeliveryHistory,
 } from "./lib/types";
 import { useWallet } from "./lib/useWallet";
 
@@ -336,12 +339,16 @@ function PerihelionApp({
     loadLegacyReceipts(),
   );
 
-  const [titleDeliveries, setTitleDeliveries] = useState<
-    Record<string, StoredTitleDelivery>
-  >(() => loadTitleDeliveries(titleStorageScope));
-  const [legacyTitleDeliveries] = useState<
-    Record<string, StoredTitleDelivery>
-  >(() => loadLegacyTitleDeliveries());
+  const [titleDeliveries, setTitleDeliveries] = useState<TitleDeliveryHistory>(
+    () => loadTitleDeliveries(titleStorageScope),
+  );
+  const [legacyTitleDeliveries] = useState<TitleDeliveryHistory>(() =>
+    loadLegacyTitleDeliveries(),
+  );
+  const titleHistory = useMemo(
+    () => parseTitleHistory(embeddedTitleHistory()),
+    [],
+  );
   useEffect(() => {
     saveTitleDeliveries(titleStorageScope, titleDeliveries);
   }, [titleStorageScope, titleDeliveries]);
@@ -476,15 +483,16 @@ function PerihelionApp({
     [],
   );
 
-  const actionCtx: ActionContext | null = activeSigner
-    ? {
-        deployment,
-        signer: activeSigner,
-        resolveSigner: wallet.resolveSigner,
-        reportSubmitted: (hash, window) =>
-          runnerRef.current?.reportSubmitted(hash, window),
-      }
-    : null;
+  const actionCtx: ActionContext | null =
+    activeSigner && !wallet.slotsError && !wallet.activeSignerIssue
+      ? {
+          deployment,
+          signer: activeSigner,
+          resolveSigner: wallet.resolveSigner,
+          reportSubmitted: (hash, window) =>
+            runnerRef.current?.reportSubmitted(hash, window),
+        }
+      : null;
 
   const data = dashboard.data;
   const market = data?.market ?? null;
@@ -539,13 +547,12 @@ function PerihelionApp({
   };
 
   const recordTitleDelivery = (delivery: StoredTitleDelivery) => {
-    setTitleDeliveries((previous) => ({
-      ...previous,
-      [delivery.escrow]: {
+    setTitleDeliveries((previous) =>
+      appendTitleDelivery(previous, {
         ...delivery,
         network: deployment.network,
-      },
-    }));
+      }),
+    );
   };
 
   const consoleCtx: ConsoleContext | null =
@@ -717,6 +724,7 @@ function PerihelionApp({
             titleRefs={titleRefs}
             deliveries={titleDeliveries}
             legacyDeliveries={legacyTitleDeliveries}
+            titleHistory={titleHistory}
             onTrackTitleEscrow={trackTitleEscrow}
             performAction={performAction}
             actionCtx={actionCtx}

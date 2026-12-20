@@ -61,6 +61,8 @@ export function SignerDesk({
       ? signerSnapshot
       : null;
   const meta = ROLE_META[role];
+  const signerIssue = wallet.issueForRole(role);
+  const freighterStatus = wallet.freighterStatus;
 
   const handleConnectFreighter = async () => {
     setBusy("freighter");
@@ -73,9 +75,16 @@ export function SignerDesk({
     }
     if (result.notice) {
       setMessage({ tone: "warn", text: result.notice });
-    } else {
-      setMessage({ tone: "ok", text: "Freighter connected for this role." });
+      return;
     }
+    const expected = wallet.slots[role];
+    setMessage({
+      tone: "ok",
+      text:
+        expected?.mode === "freighter"
+          ? `Freighter connected for ${meta.label}: expected account ${expected.address}.`
+          : "Freighter connected for this role.",
+    });
   };
 
   const handleGenerate = () => {
@@ -169,6 +178,28 @@ export function SignerDesk({
           transactions. Token trustlines are created by the account and stay
           separate from issuer authorization.
         </p>
+      ) : null}
+
+      {slot?.mode === "freighter" ? (
+        <div className="signer-freighter-binding">
+          <p className="signer-note">
+            Expected Freighter account for {meta.label}:{" "}
+            <code>{slot.address}</code>. The extension reports{" "}
+            <code>{freighterStatus.address ?? "no account"}</code>
+            {freighterStatus.network ? (
+              <>
+                {" "}
+                on <strong>{freighterStatus.network}</strong>
+              </>
+            ) : null}
+            .
+          </p>
+          {signerIssue ? (
+            <Notice tone="error" title="Freighter signing is blocked">
+              {signerIssue}
+            </Notice>
+          ) : null}
+        </div>
       ) : null}
 
       <div className="signer-actions">

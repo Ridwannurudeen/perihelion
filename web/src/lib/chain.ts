@@ -10,13 +10,14 @@ import {
   type ClientOptions,
   type MethodOptions,
 } from "@stellar/stellar-sdk/contract";
-import { Server } from "@stellar/stellar-sdk/rpc";
+import { Api, Server } from "@stellar/stellar-sdk/rpc";
 import { Address, Keypair, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { Client as CoverClient } from "../contracts/cover";
 import { Client as EscrowClient, type Loan } from "../contracts/covered-escrow";
 import { Client as NoteClient } from "../contracts/note";
 import { Client as PoolClient, type Reserve } from "../contracts/pool";
 import { Client as GovernorClient } from "../contracts/pool-governor";
+import { Client as TitleDeskClient } from "../contracts/title-desk";
 import { isAbsentAuctionError, type AuctionState } from "./auction";
 import type { LoanStatusName } from "./roles";
 import { DEFAULT_RPC_URL, type Deployment } from "./deployment";
@@ -29,6 +30,12 @@ import {
   type RedeemRequestView,
 } from "./redeem";
 import { buyerClaimableGated, readBorrowerGated } from "./repay";
+import { parseUnits } from "./format";
+import {
+  buildTitleReadiness,
+  type TitleReadinessReport,
+  type TitleTrustlineRead,
+} from "./title";
 import type { FullSigner } from "./wallet";
 
 export const SCALAR_12 = 1_000_000_000_000n;
@@ -45,6 +52,11 @@ export const TX_OPTIONS: MethodOptions = { timeoutInSeconds: 60 };
 interface SacMethods {
   balance: (args: { id: string }, options?: MethodOptions) => Promise<AssembledTransaction<bigint>>;
   authorized: (args: { id: string }, options?: MethodOptions) => Promise<AssembledTransaction<boolean>>;
+  allowance: (
+    args: { from: string; spender: string },
+    options?: MethodOptions,
+  ) => Promise<AssembledTransaction<bigint>>;
+  name: (options?: MethodOptions) => Promise<AssembledTransaction<string>>;
   admin: (options?: MethodOptions) => Promise<AssembledTransaction<string>>;
   set_authorized: (
     args: { id: string; authorize: boolean },
@@ -748,4 +760,421 @@ export async function readGatedAuthorization(
   } catch {
     return null;
   }
+}
+
+// ------------------------------------------------------------ title readiness
+
+export const TESTNET_HORIZON_URL = "https://horizon-testnet.stellar.org";
+export const LOCAL_HORIZON_URL = "http://localhost:8000";
+
+export function horizonUrlFor(deployment: Deployment): string {
+  if (deployment.horizonUrl) return deployment.horizonUrl;
+  return deployment.network === "local" ? LOCAL_HORIZON_URL : TESTNET_HORIZON_URL;
+}
+
+export interface TitleEscrowConfig {
+  desk: string;
+  asset: string;
+  cash: string;
+  underwriter: string;
+  recipient: string;
+  shares: bigint;
+}
+
+function fieldString(record: Record<string, unknown>, key: string): string {
+  const value = record[key];
+  if (typeof value === "string" && value.length > 0) return value;
+  throw new Error(`title escrow config is missing ${key}`);
+}
+
+/**
+ * Read the title escrow's stored Config from its contract instance storage.
+ * The contract exposes no config getter, so this reads the ledger entry
+ * directly and parses the contracttype map.
+ */
+export async function readTitleEscrowConfig(
+  deployment: Deployment,
+  escrowId: string,
+): Promise<TitleEscrowConfig> {
+  const server = rpcServer(deployment);
+  const contract = new Address(escrowId).toScAddress();
+  const key = xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract,
+      key: xdr.ScVal.scvLedgerKeyContractInstance(),
+      durability: xdr.ContractDataDurability.persistent(),
+    }),
+  );
+  const response = await server.getLedgerEntries(key);
+  const entry = response.entries[0];
+  if (!entry) {
+    throw new Error("no contract instance entry for this title escrow");
+  }
+  const data = entry.val;
+  if (data.switch().name !== "contractData") {
+    throw new Error("title escrow entry is not contract data");
+  }
+  const value = data.contractData().val();
+  if (value.switch().name !== "scvContractInstance") {
+    throw new Error("title escrow entry has no contract instance");
+  }
+  const storage = value.instance().storage() ?? [];
+  for (const mapEntry of storage) {
+    const keyVal = mapEntry.key();
+    let keyName = "";
+    if (keyVal.switch().name === "scvSymbol") {
+      keyName = String(keyVal.sym());
+    } else if (keyVal.switch().name === "scvString") {
+      keyName = String(keyVal.str());
+    } else if (keyVal.switch().name === "scvVec") {
+      for (const item of keyVal.vec() ?? []) {
+        if (item.switch().name === "scvSymbol") {
+          keyName = String(item.sym());
+          break;
+        }
+      }
+    }
+    if (keyName !== "Config") continue;
+    const native: unknown = scValToNative(mapEntry.val());
+    let record: Record<string, unknown>;
+    if (native instanceof Map) {
+      record = Object.fromEntries(
+        Array.from(native.entries(), ([key, value]) => [String(key), value]),
+      );
+    } else if (typeof native === "object" && native !== null) {
+      record = native as Record<string, unknown>;
+    } else {
+      throw new Error("title escrow config is not a map");
+    }
+    const shares = record.shares;
+    if (typeof shares !== "bigint") {
+      throw new Error("title escrow config has no integer shares");
+    }
+    return {
+      desk: fieldString(record, "desk"),
+      asset: fieldString(record, "asset"),
+      cash: fieldString(record, "cash"),
+      underwriter: fieldString(record, "underwriter"),
+      recipient: fieldString(record, "recipient"),
+      shares,
+    };
+  }
+  throw new Error("title escrow has no Config entry");
+}
+
+interface HorizonBalance {
+  asset_type?: string;
+  asset_code?: string;
+  asset_issuer?: string;
+  balance?: string;
+  limit?: string;
+  selling_liabilities?: string;
+  buying_liabilities?: string;
+  is_authorized?: boolean;
+}
+
+interface HorizonAccount {
+  balances?: HorizonBalance[];
+}
+
+function horizonStroops(value: string | undefined, field: string): bigint {
+  const parsed = parseUnits(value ?? "");
+  if (!parsed.ok) {
+    throw new Error(`Horizon ${field} is not a valid decimal amount`);
+  }
+  return parsed.value;
+}
+
+export function horizonTrustline(
+  account: HorizonAccount,
+  code: string,
+  issuer: string,
+): TitleTrustlineRead | null {
+  if (!Array.isArray(account.balances)) {
+    throw new Error("Horizon account response has no balances array");
+  }
+  if (
+    account.balances.some(
+      (item) => typeof item !== "object" || item === null,
+    )
+  ) {
+    throw new Error("Horizon account response has an invalid balance entry");
+  }
+  if (
+    account.balances.some((item) => {
+      if (
+        item.asset_type === "native" ||
+        item.asset_type === "liquidity_pool_shares"
+      ) {
+        return false;
+      }
+      if (
+        item.asset_type !== "credit_alphanum4" &&
+        item.asset_type !== "credit_alphanum12"
+      ) {
+        return true;
+      }
+      return (
+        typeof item.asset_code !== "string" ||
+        item.asset_code.length === 0 ||
+        typeof item.asset_issuer !== "string" ||
+        item.asset_issuer.length === 0
+      );
+    })
+  ) {
+    throw new Error("Horizon account response has an incomplete balance entry");
+  }
+  const line = account.balances.find(
+    (item) =>
+      (item.asset_type === "credit_alphanum4" ||
+        item.asset_type === "credit_alphanum12") &&
+      item.asset_code === code &&
+      item.asset_issuer === issuer,
+  );
+  if (!line) return null;
+  if (
+    typeof line.selling_liabilities !== "string" ||
+    typeof line.buying_liabilities !== "string"
+  ) {
+    throw new Error(
+      "Horizon trustline response is missing selling or buying liabilities",
+    );
+  }
+  return {
+    balance: horizonStroops(line.balance, "balance"),
+    limit: horizonStroops(line.limit, "limit"),
+    sellingLiabilities: horizonStroops(
+      line.selling_liabilities,
+      "selling_liabilities",
+    ),
+    buyingLiabilities: horizonStroops(
+      line.buying_liabilities,
+      "buying_liabilities",
+    ),
+  };
+}
+
+async function readHorizonAccount(
+  baseUrl: string,
+  address: string,
+): Promise<HorizonAccount> {
+  const response = await fetch(
+    `${baseUrl.replace(/\/$/, "")}/accounts/${encodeURIComponent(address)}`,
+  );
+  if (!response.ok) {
+    throw new Error(`Horizon returned HTTP ${response.status} for ${address}`);
+  }
+  const parsed: unknown = await response.json();
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new Error(`Horizon returned an invalid account for ${address}`);
+  }
+  return parsed as HorizonAccount;
+}
+
+interface SacRead<T> {
+  value: T | null;
+  trustline: boolean | null;
+  error: string | null;
+}
+
+function classifySacReadError(error: unknown): {
+  trustline: boolean | null;
+  message: string;
+} {
+  const decoded = describeError(error, { sources: ["sac"] });
+  if (decoded.source === "sac" && decoded.code === 13) {
+    return { trustline: false, message: decoded.short };
+  }
+  if (decoded.source === "sac" && decoded.code === 11) {
+    return { trustline: true, message: decoded.short };
+  }
+  return { trustline: null, message: decoded.short };
+}
+
+async function readSacValue<T>(
+  call: () => Promise<AssembledTransaction<T>>,
+): Promise<SacRead<T>> {
+  try {
+    const tx = await call();
+    return { value: tx.result, trustline: true, error: null };
+  } catch (error) {
+    const classified = classifySacReadError(error);
+    return {
+      value: null,
+      trustline: classified.trustline,
+      error: classified.message,
+    };
+  }
+}
+
+export type TitleReadinessResult =
+  | { ok: true; report: TitleReadinessReport }
+  | { ok: false; error: string; ledger: number | null };
+
+/**
+ * Advisory title delivery readiness: available seller shares after selling
+ * liabilities, exchange liabilities, receiver capacity, allowance and both
+ * trustline authorizations, plus a read-only simulation of deliver(). Every
+ * value comes from chain or Horizon reads; unreadable inputs stay unknown.
+ */
+export async function readTitleReadiness(
+  deployment: Deployment,
+  escrowId: string,
+): Promise<TitleReadinessResult> {
+  const server = rpcServer(deployment);
+  let ledger: number | null = null;
+  try {
+    const latest = await server.getLatestLedger();
+    ledger = latest.sequence;
+  } catch {
+    ledger = null;
+  }
+  let config: TitleEscrowConfig;
+  try {
+    config = await readTitleEscrowConfig(deployment, escrowId);
+  } catch (error) {
+    const message = extractErrorMessage(error);
+    return {
+      ok: false,
+      error: message || "title escrow config could not be read",
+      ledger,
+    };
+  }
+
+  const sac = await getSacClient(deployment, config.asset);
+  let assetCode: string | null = null;
+  let assetIssuer: string | null = null;
+  let sacError: string | null = null;
+  try {
+    const name = await readResult(sac.name());
+    const colon = name.indexOf(":");
+    if (colon > 0) {
+      assetCode = name.slice(0, colon);
+      assetIssuer = name.slice(colon + 1);
+    } else {
+      sacError = `asset name "${name}" is not CODE:ISSUER; Horizon trustline matching is unavailable`;
+    }
+  } catch (error) {
+    sacError = describeError(error, { sources: ["sac"] }).short;
+  }
+
+  const [
+    sellerBalanceRead,
+    sellerAuthorizedRead,
+    recipientAuthorizedRead,
+    allowanceRead,
+  ] = await Promise.all([
+    readSacValue(() => sac.balance({ id: config.underwriter })),
+    readSacValue(() => sac.authorized({ id: config.underwriter })),
+    readSacValue(() => sac.authorized({ id: config.recipient })),
+    readSacValue(() =>
+      sac.allowance({ from: config.underwriter, spender: escrowId }),
+    ),
+  ]);
+
+  let horizonError: string | null = null;
+  let sellerTrustlineInfo: TitleTrustlineRead | null = null;
+  let recipientTrustlineInfo: TitleTrustlineRead | null = null;
+  let horizonLoaded = false;
+  if (!assetCode || !assetIssuer) {
+    horizonError =
+      sacError ?? "the asset code and issuer could not be read from the SAC";
+  } else {
+    const base = horizonUrlFor(deployment);
+    try {
+      const [sellerAccount, recipientAccount] = await Promise.all([
+        readHorizonAccount(base, config.underwriter),
+        readHorizonAccount(base, config.recipient),
+      ]);
+      const sellerInfo = horizonTrustline(
+        sellerAccount,
+        assetCode,
+        assetIssuer,
+      );
+      const recipientInfo = horizonTrustline(
+        recipientAccount,
+        assetCode,
+        assetIssuer,
+      );
+      sellerTrustlineInfo = sellerInfo;
+      recipientTrustlineInfo = recipientInfo;
+      horizonLoaded = true;
+    } catch (error) {
+      sellerTrustlineInfo = null;
+      recipientTrustlineInfo = null;
+      horizonLoaded = false;
+      horizonError = extractErrorMessage(error);
+    }
+  }
+
+  let simulated: TitleReadinessReport["simulated"] = null;
+  let simulationError: string | null = null;
+  const titleDesk = deployment.contracts.titleDesk;
+  if (!titleDesk) {
+    simulationError = "TitleDesk is not in this deployment file.";
+  } else {
+    try {
+      const client = new TitleDeskClient(
+        clientOptions(deployment, titleDesk),
+      );
+      const tx = await client.deliver({ escrow: escrowId }, TX_OPTIONS);
+      if (tx.simulation && Api.isSimulationError(tx.simulation)) {
+        simulationError = describeError(
+          `Transaction simulation failed: "${tx.simulation.error}"`,
+          { sources: ["titleDesk", "sac"] },
+        ).short;
+      } else {
+        simulated = tx.result;
+      }
+    } catch (error) {
+      const decoded = describeError(error, {
+        sources: ["titleDesk", "sac"],
+      });
+      simulationError =
+        decoded.kind === "unknown"
+          ? extractErrorMessage(error)
+          : `${decoded.short}: ${decoded.explanation}`;
+    }
+  }
+
+  const sellerTrustline =
+    sellerBalanceRead.trustline === false ||
+    sellerAuthorizedRead.trustline === false ||
+    (horizonLoaded && sellerTrustlineInfo === null)
+      ? false
+      : sellerBalanceRead.trustline ?? sellerAuthorizedRead.trustline;
+  const recipientTrustline =
+    recipientAuthorizedRead.trustline === false ||
+    (horizonLoaded && recipientTrustlineInfo === null)
+      ? false
+      : recipientAuthorizedRead.trustline;
+  const firstSacError =
+    sellerBalanceRead.error ??
+    sellerAuthorizedRead.error ??
+    recipientAuthorizedRead.error ??
+    allowanceRead.error;
+
+  const report = buildTitleReadiness({
+    escrow: escrowId,
+    shares: config.shares,
+    underwriter: config.underwriter,
+    recipient: config.recipient,
+    asset: config.asset,
+    assetIssuer,
+    cash: config.cash,
+    observationLedger: ledger,
+    sellerBalance: sellerBalanceRead.value,
+    sellerAuthorized: sellerAuthorizedRead.value,
+    sellerTrustline,
+    recipientAuthorized: recipientAuthorizedRead.value,
+    recipientTrustline,
+    sellerTrustlineInfo,
+    recipientTrustlineInfo,
+    allowance: allowanceRead.value,
+    horizonError,
+    sacError: firstSacError ?? sacError,
+    simulated,
+    simulationError,
+  });
+  return { ok: true, report };
 }

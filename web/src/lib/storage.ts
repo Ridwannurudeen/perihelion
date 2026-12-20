@@ -5,6 +5,7 @@
  * transmitted anywhere except as transaction signatures.
  */
 
+import { StrKey } from "@stellar/stellar-sdk";
 import { isNetworkName } from "./deployment";
 import { ROLES, isRole, type Role } from "./roles";
 import type {
@@ -14,6 +15,8 @@ import type {
   RoleSlots,
   StoredSigner,
   StoredTitleDelivery,
+  TitleDeliveryHistory,
+  TitleResourceUse,
   TitleVerdict,
 } from "./types";
 
@@ -131,7 +134,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function parseStoredSigner(value: unknown): StoredSigner | null {
   if (!isRecord(value) || typeof value.mode !== "string") return null;
-  if (value.mode === "freighter") return { mode: "freighter" };
+  if (value.mode === "freighter") {
+    // Slots written before expected addresses were stored are ambiguous:
+    // never attach them to whichever extension account happens to be active.
+    return typeof value.address === "string" &&
+      StrKey.isValidEd25519PublicKey(value.address)
+      ? { mode: "freighter", address: value.address }
+      : null;
+  }
   if (
     (value.mode === "local" || value.mode === "imported") &&
     typeof value.secret === "string" &&
@@ -178,7 +188,10 @@ export function saveRoleSlots(scope: string, slots: RoleSlots): boolean {
 function sameSigner(a: StoredSigner | undefined, b: StoredSigner | undefined): boolean {
   if (!a || !b) return a === b;
   if (a.mode !== b.mode) return false;
-  if (a.mode === "freighter" || b.mode === "freighter") return true;
+  if (a.mode === "freighter" && b.mode === "freighter") {
+    return a.address === b.address;
+  }
+  if (a.mode === "freighter" || b.mode === "freighter") return false;
   return a.secret === b.secret;
 }
 
@@ -620,56 +633,128 @@ const TITLE_VERDICTS: readonly TitleVerdict[] = [
   "Inconclusive",
 ];
 
+function parseResourceUse(value: unknown): TitleResourceUse | undefined {
+  if (!isRecord(value)) return undefined;
+  const numeric = [
+    "simulatedWriteBytes",
+    "submittedWriteBytes",
+    "writeMargin",
+  ] as const;
+  const text = [
+    "simulatedResourceFee",
+    "submittedResourceFee",
+    "feeMargin",
+    "simulatedFee",
+    "submittedFee",
+  ] as const;
+  for (const key of numeric) {
+    if (typeof value[key] !== "number" || !Number.isInteger(value[key])) {
+      return undefined;
+    }
+  }
+  for (const key of text) {
+    if (typeof value[key] !== "string" || !/^\d+$/.test(value[key])) {
+      return undefined;
+    }
+  }
+  return {
+    simulatedWriteBytes: value.simulatedWriteBytes as number,
+    submittedWriteBytes: value.submittedWriteBytes as number,
+    writeMargin: value.writeMargin as number,
+    simulatedResourceFee: value.simulatedResourceFee as string,
+    submittedResourceFee: value.submittedResourceFee as string,
+    feeMargin: value.feeMargin as string,
+    simulatedFee: value.simulatedFee as string,
+    submittedFee: value.submittedFee as string,
+  };
+}
+
+function parseTitleDelivery(
+  escrow: string,
+  item: unknown,
+  legacy: boolean,
+): StoredTitleDelivery | null {
+  if (!isRecord(item)) return null;
+  const pull = parseOutcome(item.pull);
+  const probe = parseOutcome(item.probe);
+  if (
+    !pull ||
+    !probe ||
+    typeof item.verdict !== "string" ||
+    !TITLE_VERDICTS.includes(item.verdict as TitleVerdict) ||
+    typeof item.txHash !== "string" ||
+    typeof item.time !== "number"
+  ) {
+    return null;
+  }
+  const resources = parseResourceUse(item.resources);
+  return {
+    escrow,
+    verdict: item.verdict as TitleVerdict,
+    pull,
+    probe,
+    txHash: item.txHash,
+    ledger: typeof item.ledger === "number" ? item.ledger : null,
+    time: item.time,
+    network: legacy ? null : isNetworkName(item.network) ? item.network : null,
+    ...(legacy || item.legacy === true ? { legacy: true } : {}),
+    ...(resources ? { resources } : {}),
+  };
+}
+
 function parseTitleDeliveries(
   raw: unknown,
   legacy: boolean,
-): Record<string, StoredTitleDelivery> {
+): TitleDeliveryHistory {
   if (!isRecord(raw)) return {};
-  const deliveries: Record<string, StoredTitleDelivery> = {};
-  for (const [escrow, item] of Object.entries(raw)) {
-    if (!isRecord(item)) continue;
-    const pull = parseOutcome(item.pull);
-    const probe = parseOutcome(item.probe);
-    if (
-      !pull ||
-      !probe ||
-      typeof item.verdict !== "string" ||
-      !TITLE_VERDICTS.includes(item.verdict as TitleVerdict) ||
-      typeof item.txHash !== "string" ||
-      typeof item.time !== "number"
-    ) {
-      continue;
+  const deliveries: TitleDeliveryHistory = {};
+  for (const [escrow, value] of Object.entries(raw)) {
+    // Older records stored one object per escrow; keep reading that shape and
+    // also accept the attempt array that preserves later retries separately.
+    const items = Array.isArray(value) ? value : [value];
+    const parsed: StoredTitleDelivery[] = [];
+    for (const item of items) {
+      const delivery = parseTitleDelivery(escrow, item, legacy);
+      if (!delivery) continue;
+      if (parsed.some((existing) => existing.txHash === delivery.txHash)) {
+        continue;
+      }
+      parsed.push(delivery);
     }
-    deliveries[escrow] = {
-      escrow,
-      verdict: item.verdict as TitleVerdict,
-      pull,
-      probe,
-      txHash: item.txHash,
-      ledger: typeof item.ledger === "number" ? item.ledger : null,
-      time: item.time,
-      network: legacy ? null : isNetworkName(item.network) ? item.network : null,
-      ...(legacy || item.legacy === true ? { legacy: true } : {}),
-    };
+    if (parsed.length > 0) {
+      parsed.sort((a, b) => a.time - b.time);
+      deliveries[escrow] = parsed;
+    }
   }
   return deliveries;
 }
 
-export function loadTitleDeliveries(
-  scope: string,
-): Record<string, StoredTitleDelivery> {
+/** Append one attempt without replacing earlier deliveries or retries. */
+export function appendTitleDelivery(
+  deliveries: TitleDeliveryHistory,
+  delivery: StoredTitleDelivery,
+): TitleDeliveryHistory {
+  const existing = deliveries[delivery.escrow] ?? [];
+  if (existing.some((item) => item.txHash === delivery.txHash)) {
+    return deliveries;
+  }
+  const next = [...existing, delivery].sort((a, b) => a.time - b.time);
+  return { ...deliveries, [delivery.escrow]: next };
+}
+
+export function loadTitleDeliveries(scope: string): TitleDeliveryHistory {
   return parseTitleDeliveries(readJson(`titleDeliveries.${scope}`), false);
 }
 
 export function saveTitleDeliveries(
   scope: string,
-  deliveries: Record<string, StoredTitleDelivery>,
+  deliveries: TitleDeliveryHistory,
 ): void {
   writeJson(`titleDeliveries.${scope}`, deliveries);
 }
 
 /** Old unscoped title history, flagged legacy and never linked. */
-export function loadLegacyTitleDeliveries(): Record<string, StoredTitleDelivery> {
+export function loadLegacyTitleDeliveries(): TitleDeliveryHistory {
   return parseTitleDeliveries(readJson("titleDeliveries"), true);
 }
 

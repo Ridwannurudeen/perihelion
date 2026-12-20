@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
+import { Address, Keypair, type xdr } from "@stellar/stellar-sdk";
 import { Server } from "@stellar/stellar-sdk/rpc";
 
 export type RoleName =
@@ -107,8 +108,12 @@ export function stellar(args: string[]): StellarRun {
   return result;
 }
 
+export function secretForIdentity(identity: string): string {
+  return stellar(["keys", "secret", identity]).stdout.trim();
+}
+
 export function secretFor(role: RoleName): string {
-  return stellar(["keys", "secret", IDENTITIES[role]]).stdout.trim();
+  return secretForIdentity(IDENTITIES[role]);
 }
 
 export function addressFor(identity: string): string {
@@ -276,6 +281,8 @@ export async function switchRole(page: Page, role: RoleName): Promise<void> {
 }
 
 export interface ReceiptRecord {
+  actionKey?: string;
+  operationMaturity?: number;
   id: string;
   action: string;
   status:
@@ -291,6 +298,7 @@ export interface ReceiptRecord {
   ledger?: number | null;
   errorLabel?: string;
   rawError?: string;
+  detail?: string;
   network?: string | null;
   scope?: string;
 }
@@ -433,6 +441,15 @@ export async function openLoanViaUi(
   const before = (await trackedLoans(page)).length;
   await page.locator("#loan-reserve").fill(reserve);
   await page.locator("#loan-term").fill("30");
+  const openCard = page
+    .locator(".action-card")
+    .filter({ hasText: "Open a covered loan" });
+  if ((await openCard.getByText("Borrower approved these exact terms").count()) === 0) {
+    await openCard.getByRole("button", { name: "Borrower approves terms" }).click();
+    await expect(openCard).toContainText("Borrower approved these exact terms", {
+      timeout: 60_000,
+    });
+  }
   const receipt = await clickAndWaitReceipt(
     page,
     () =>
@@ -697,13 +714,26 @@ export function tprobeContract(): string {
     .replace(/^"|"$/g, "");
 }
 
-export async function openTitleEscrowViaCli(): Promise<string> {
+export interface OpenTitleEscrowOptions {
+  underwriter?: string;
+  recipient?: string;
+  shares?: bigint;
+  /** Secret key used to approve the escrow allowance; false skips approval. */
+  approveSecret?: string | false;
+  approveAmount?: bigint;
+}
+
+export async function openTitleEscrowViaCli(
+  options: OpenTitleEscrowOptions = {},
+): Promise<string> {
   const dep = deployment();
   if (!dep.contracts.titleDesk) throw new Error("no TitleDesk in deployment");
   const tprobe = tprobeContract();
-  const underwriter = addressFor("perihelion-local-underwriter");
-  const recipient = addressFor("perihelion-local-recipient");
-  const shares = 1_000n * ONE;
+  const underwriter =
+    options.underwriter ?? addressFor("perihelion-local-underwriter");
+  const recipient =
+    options.recipient ?? addressFor("perihelion-local-recipient");
+  const shares = options.shares ?? 1_000n * ONE;
   const salt = randomBytes(32).toString("hex");
   const opened = stellar([
     "contract",
@@ -730,28 +760,283 @@ export async function openTitleEscrowViaCli(): Promise<string> {
     shares.toString(),
   ]);
   const escrow = extractContractId(opened.stdout);
-  const liveUntil = latestLedger() + 120_960;
-  stellar([
+  const approveSecret =
+    options.approveSecret === false
+      ? false
+      : (options.approveSecret ??
+        secretForIdentity("perihelion-local-underwriter"));
+  if (approveSecret !== false) {
+    const liveUntil = latestLedger() + 120_960;
+    stellar([
+      "contract",
+      "invoke",
+      "--network",
+      "local",
+      "--source-account",
+      approveSecret,
+      "--id",
+      tprobe,
+      "--",
+      "approve",
+      "--from",
+      underwriter,
+      "--spender",
+      escrow,
+      "--amount",
+      (options.approveAmount ?? shares).toString(),
+      // stellar-cli 27 (Windows e2e host) names this argument expiration_ledger.
+      "--expiration_ledger",
+      String(liveUntil),
+    ]);
+  }
+  return escrow;
+}
+
+/** Generate and fund a disposable classic account on the local network. */
+export async function newDisposableAccount(): Promise<{
+  secret: string;
+  address: string;
+}> {
+  const keypair = Keypair.random();
+  const url = `${deployment().friendbotUrl}?addr=${encodeURIComponent(keypair.publicKey())}`;
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    try {
+      const response = await fetch(url);
+      if (response.ok || /already|exist/i.test(await response.text())) {
+        return { secret: keypair.secret(), address: keypair.publicKey() };
+      }
+    } catch {
+      // The local friendbot can take a moment to answer after startup.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  throw new Error("local friendbot did not fund the disposable account");
+}
+
+export function createTrustlineWithLimit(
+  secret: string,
+  line: string,
+  limit: bigint,
+): string {
+  const run = stellar([
+    "tx",
+    "new",
+    "change-trust",
+    "--network",
+    "local",
+    "--source-account",
+    secret,
+    "--line",
+    line,
+    "--limit",
+    limit.toString(),
+  ]);
+  const hash = extractTxHash(run.output);
+  console.log(`[setup tx] trustline ${line} limit ${limit}: ${hash}`);
+  return hash;
+}
+
+export function authorizeTprobeTrustline(trustor: string): string {
+  const issuer = addressFor("perihelion-local-gissuer");
+  const asset = `TPROBE:${issuer}`;
+  const run = stellar([
+    "tx",
+    "new",
+    "set-trustline-flags",
+    "--network",
+    "local",
+    "--source",
+    "perihelion-local-gissuer",
+    "--trustor",
+    trustor,
+    "--asset",
+    asset,
+    "--set-authorize",
+  ]);
+  const hash = extractTxHash(run.output);
+  console.log(`[setup tx] authorize TPROBE trustline for ${trustor}: ${hash}`);
+  return hash;
+}
+
+export function mintTprobe(to: string, amount: bigint): string {
+  const tprobe = tprobeContract();
+  const run = stellar([
     "contract",
     "invoke",
     "--network",
     "local",
     "--source",
-    "perihelion-local-underwriter",
+    "perihelion-local-gissuer",
     "--id",
     tprobe,
     "--",
-    "approve",
-    "--from",
-    underwriter,
-    "--spender",
-    escrow,
+    "mint",
+    "--to",
+    to,
     "--amount",
-    shares.toString(),
-    "--expiration_ledger",
-    String(liveUntil),
+    amount.toString(),
   ]);
-  return escrow;
+  const hash = extractTxHash(run.output);
+  console.log(`[setup tx] mint ${amount} TPROBE to ${to}: ${hash}`);
+  return hash;
+}
+
+export function sellAllTprobe(secret: string, amount: bigint): string {
+  const issuer = addressFor("perihelion-local-gissuer");
+  const run = stellar([
+    "tx",
+    "new",
+    "manage-sell-offer",
+    "--network",
+    "local",
+    "--source-account",
+    secret,
+    "--selling",
+    `TPROBE:${issuer}`,
+    "--buying",
+    "native",
+    "--amount",
+    amount.toString(),
+    "--price",
+    "1000:1",
+  ]);
+  const hash = extractTxHash(run.output);
+  console.log(`[setup tx] selling offer locking ${amount} TPROBE: ${hash}`);
+  return hash;
+}
+
+export interface TransactionSigners {
+  envelopeHints: string[];
+  authEntries: Array<{ address: string; signatureBytes: number }>;
+}
+
+/** Inspect the confirmed envelope and auth entries for a submitted transaction. */
+export async function transactionSigners(
+  hash: string,
+): Promise<TransactionSigners> {
+  const tx = await server.getTransaction(hash);
+  if (tx.status !== "SUCCESS") {
+    throw new Error(`transaction ${hash} is ${tx.status}`);
+  }
+  if (tx.feeBump) throw new Error("fee-bump transactions are not expected");
+  const envelope = tx.envelopeXdr;
+  if (envelope.switch().name !== "envelopeTypeTx") {
+    throw new Error("unexpected transaction envelope type");
+  }
+  const v1 = envelope.v1();
+  const envelopeHints = v1.signatures().map((sig) =>
+    Buffer.from(sig.hint()).toString("hex"),
+  );
+  const op = v1.tx().operations()[0];
+  if (!op || op.body().switch().name !== "invokeHostFunction") {
+    throw new Error("transaction has no invokeHostFunction operation");
+  }
+  const invoke = op.body().invokeHostFunctionOp();
+  const auth = invoke.auth();
+  const bytesIn = (value: xdr.ScVal): number => {
+    const kind = value.switch().name;
+    if (kind === "scvBytes") return value.bytes().length;
+    if (kind === "scvVec") {
+      return (value.vec() ?? []).reduce((total, item) => total + bytesIn(item), 0);
+    }
+    if (kind === "scvMap") {
+      return (value.map() ?? []).reduce(
+        (total, item) => total + bytesIn(item.key()) + bytesIn(item.val()),
+        0,
+      );
+    }
+    return 0;
+  };
+  const authEntries = auth.map((entry) => {
+    const credentials = entry.credentials();
+    if (credentials.switch().name !== "sorobanCredentialsAddress") {
+      return { address: "", signatureBytes: 0 };
+    }
+    const addressCredentials = credentials.address();
+    const address = Address.fromScAddress(addressCredentials.address()).toString();
+    return {
+      address,
+      signatureBytes: bytesIn(addressCredentials.signature()),
+    };
+  });
+  return { envelopeHints, authEntries };
+}
+
+/** Derive the 4-byte signature hint of a classic account. */
+export function accountHint(address: string): string {
+  return Buffer.from(Keypair.fromPublicKey(address).signatureHint()).toString(
+    "hex",
+  );
+}
+
+export interface StoredTitleAttempt {
+  escrow: string;
+  verdict: string;
+  pull: { tag: string; code?: number };
+  probe: { tag: string; code?: number };
+  txHash: string;
+  ledger: number | null;
+  time: number;
+  resources?: {
+    simulatedWriteBytes: number;
+    submittedWriteBytes: number;
+    writeMargin: number;
+    simulatedResourceFee: string;
+    submittedResourceFee: string;
+    feeMargin: string;
+    simulatedFee: string;
+    submittedFee: string;
+  };
+}
+
+export async function titleAttempts(
+  page: Page,
+  escrow: string,
+): Promise<StoredTitleAttempt[]> {
+  return page.evaluate((target) => {
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index);
+      if (!key?.startsWith("perihelion.v1.titleDeliveries.")) continue;
+      const raw = window.localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const entry = parsed[target];
+      if (!entry) continue;
+      return (Array.isArray(entry) ? entry : [entry]) as StoredTitleAttempt[];
+    }
+    return [];
+  }, escrow);
+}
+
+export interface OnChainResources {
+  writeBytes: number;
+  resourceFee: string;
+  fee: string;
+}
+
+/** Read the submitted Soroban resource figures from a confirmed transaction. */
+export async function confirmedTransactionResources(
+  hash: string,
+): Promise<OnChainResources> {
+  const tx = await server.getTransaction(hash);
+  if (tx.status !== "SUCCESS") {
+    throw new Error(`transaction ${hash} is ${tx.status}`);
+  }
+  const envelope = tx.envelopeXdr;
+  if (envelope.switch().name !== "envelopeTypeTx") {
+    throw new Error("unexpected transaction envelope type");
+  }
+  const v1 = envelope.v1();
+  const ext = v1.tx().ext();
+  if (ext.switch() !== 1) {
+    throw new Error("transaction has no Soroban resource data");
+  }
+  const data = ext.sorobanData();
+  return {
+    writeBytes: data.resources().writeBytes(),
+    resourceFee: data.resourceFee().toString(),
+    fee: String(v1.tx().fee()),
+  };
 }
 
 /** Simulate a read-only contract call that returns an i128. */

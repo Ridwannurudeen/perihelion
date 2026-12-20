@@ -1,11 +1,19 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { StrKey } from "@stellar/stellar-sdk";
 import {
+  approvalRecordMatchesTerms,
+  approveOpenLoanAsBorrower,
   cancelLoanAction,
   claimLoanAction,
-  openLoanAction,
+  invalidateApprovalOnTermsChange,
   openLoanRequest,
+  openLoanTermsKey,
+  prepareOpenLoan,
+  submitApprovedOpenLoan,
+  type OpenLoanApprovalState,
+  type OpenLoanFormTerms,
 } from "../../lib/actions";
+import { describeError, extractErrorMessage } from "../../lib/errors";
 import {
   formatAmount,
   formatUnits,
@@ -58,6 +66,66 @@ export function BuyerPanel({
   const readiness = ctx.readiness ?? null;
   const originationBlocked =
     readiness !== null && !readiness.origination.ready;
+  const [approvalState, setApprovalState] = useState<OpenLoanApprovalState>({
+    current: null,
+    discarded: null,
+  });
+  const [approveBusy, setApproveBusy] = useState(false);
+  const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
+  const approvalRevision = useRef(0);
+  const latestContext = useRef(ctx);
+  latestContext.current = ctx;
+
+  const borrower = borrowerInput.trim();
+  const formTerms: OpenLoanFormTerms = {
+    buyer: buyerAddress,
+    borrower,
+    reserve: reserve.ok ? reserve.value : null,
+    days: days.ok ? days.value : null,
+    reserveInput,
+  };
+  const termsWith = (overrides: {
+    borrowerInput?: string;
+    reserveInput?: string;
+    daysInput?: string;
+  }): OpenLoanFormTerms => {
+    const nextBorrowerInput = overrides.borrowerInput ?? borrowerInput;
+    const nextReserveInput = overrides.reserveInput ?? reserveInput;
+    const nextDaysInput = overrides.daysInput ?? daysInput;
+    const nextReserve = parseUnits(nextReserveInput);
+    const nextDays = parseInteger(nextDaysInput, { min: 1, max: 3650 });
+    return {
+      buyer: buyerAddress,
+      borrower: nextBorrowerInput.trim(),
+      reserve: nextReserve.ok ? nextReserve.value : null,
+      days: nextDays.ok ? nextDays.value : null,
+      reserveInput: nextReserveInput,
+    };
+  };
+  const approvalRecord = approvalState.current;
+  useEffect(() => {
+    approvalRevision.current += 1;
+    setApprovalState((previous) =>
+      invalidateApprovalOnTermsChange(previous, formTerms),
+    );
+  }, [buyerAddress]);
+  const approvalCurrent =
+    approvalRecord !== null &&
+    approvalRecordMatchesTerms(approvalRecord, formTerms);
+  const discardedApproval =
+    approvalState.discarded ??
+    (approvalRecord !== null && !approvalCurrent ? approvalRecord : null);
+  const approvalStale = discardedApproval !== null;
+  const liveTermsKey =
+    approvalRecord && approvalCurrent && reserve.ok
+      ? openLoanTermsKey(ctx.deployment, {
+          borrower,
+          buyer: buyerAddress,
+          reserve: reserve.value,
+          maturity: approvalRecord.approval.terms.maturity,
+        })
+      : null;
   const newLoanKey = "open-loan";
   const newLoanPending = ctx.pendingKey === newLoanKey;
   const newLoanDisabled =
@@ -69,14 +137,88 @@ export function BuyerPanel({
     !reserve.ok ||
     !reservePositive ||
     !days.ok ||
-    ctx.pendingKey !== null;
+    !approvalCurrent ||
+    ctx.pendingKey !== null ||
+    approveBusy;
+
+  const handleApproveTerms = async () => {
+    const actionCtx = ctx.actionCtx;
+    if (
+      !actionCtx ||
+      !borrowerValid ||
+      sameParty ||
+      !reserve.ok ||
+      !reservePositive ||
+      !days.ok ||
+      approveBusy
+    ) {
+      return;
+    }
+    setApproveBusy(true);
+    setApprovalError(null);
+    setApprovalNotice(null);
+    const revision = approvalRevision.current;
+    try {
+      const request = openLoanRequest({
+        borrower,
+        reserve: reserve.value,
+        termDays: days.value,
+        ledgerTime: ctx.ledgerTime,
+        signer: actionCtx.signer.address,
+        receipts: ctx.receipts,
+      });
+      const prepared = await prepareOpenLoan(actionCtx, {
+        borrower,
+        reserve: reserve.value,
+        maturity: request.freshMaturity,
+      });
+      if (approvalRevision.current !== revision) return;
+      const signed = await approveOpenLoanAsBorrower(actionCtx, prepared);
+      if (approvalRevision.current !== revision) {
+        setApprovalState({
+          current: null,
+          discarded: { approval: signed, days: days.value, reserveInput },
+        });
+        return;
+      }
+      setApprovalState({
+        current: { approval: signed, days: days.value, reserveInput },
+        discarded: null,
+      });
+      setApprovalNotice(
+        `Borrower ${shortAddress(signed.borrower, 6, 5)} signed the authorization entry for ${formatAmount(signed.terms.reserve, "USDC")} reserve and maturity ${signed.terms.maturity.toString()} in a separate classic-account session (${signed.authEntries.length} signed auth ${signed.authEntries.length === 1 ? "entry" : "entries"}). The buyer still has to sign the envelope.`,
+      );
+    } catch (error) {
+      const decoded = describeError(error, {
+        sources: ["cover", "pool", "sac"],
+      });
+      setApprovalError(
+        decoded.kind === "unknown"
+          ? extractErrorMessage(error)
+          : `${decoded.short}: ${decoded.explanation}`,
+      );
+    } finally {
+      setApproveBusy(false);
+    }
+  };
 
   const handleOpenLoan = async (event: FormEvent) => {
     event.preventDefault();
     const actionCtx = ctx.actionCtx;
-    if (!actionCtx || !borrowerValid || !reserve.ok || !days.ok) return;
-    const borrower = borrowerInput.trim();
-    const reserveAmount = reserve.value;
+    if (
+      !actionCtx ||
+      !borrowerValid ||
+      !reserve.ok ||
+      !days.ok ||
+      !approvalRecord ||
+      !approvalCurrent ||
+      liveTermsKey === null
+    ) {
+      return;
+    }
+    const signedApproval = approvalRecord.approval;
+    const reserveAmount = signedApproval.terms.reserve;
+    const revision = approvalRevision.current;
     const request = openLoanRequest({
       borrower,
       reserve: reserveAmount,
@@ -85,30 +227,39 @@ export function BuyerPanel({
       signer: actionCtx.signer.address,
       receipts: ctx.receipts,
     });
-    const borrowerKeyHeld = Boolean(ctx.wallet.resolveSigner(borrower));
     await ctx.performAction(
       {
         key: newLoanKey,
         actionKey: request.actionKey,
-        operationMaturity: Number(request.freshMaturity),
+        operationMaturity: Number(signedApproval.terms.maturity),
         role,
         action: "Open loan (cover.open_loan)",
         actionType: "open_loan",
         sources: ["cover", "pool", "sac"],
-        successSummary: `Buyer reserved ${formatAmount(reserveAmount, "USDC")} for ${shortAddress(borrower, 6, 5)} in a new Funded loan escrow. The issuer must authorize the escrow on GATED and the borrower must open it.`,
-        successDetail: borrowerKeyHeld
-          ? () => "The borrower's key stored in this browser co-signed the transaction."
-          : undefined,
+        successSummary: `Buyer reserved ${formatAmount(reserveAmount, "USDC")} for ${shortAddress(signedApproval.terms.borrower, 6, 5)} in a new Funded loan escrow. The issuer must authorize the escrow on GATED and the borrower must open it.`,
+        successDetail: () =>
+          `Two independent classic-account sessions: borrower ${signedApproval.borrower} signed the authorization entry, and buyer ${signedApproval.terms.buyer} signed the transaction envelope. Terms: ${formatAmount(signedApproval.terms.reserve, "USDC")} reserve, maturity ${signedApproval.terms.maturity.toString()}.`,
         onSuccess: (out) => {
+          setApprovalState({ current: null, discarded: null });
+          setApprovalNotice(null);
+          setApprovalError(null);
           if (StrKey.isValidContract(out.result)) onLoanOpened(out.result);
         },
       },
-      () =>
-        openLoanAction(actionCtx, {
-          borrower,
-          reserve: reserveAmount,
-          maturity: request.freshMaturity,
-        }),
+      () => {
+        setApprovalState({ current: null, discarded: null });
+        setApprovalNotice(null);
+        if (
+          approvalRevision.current !== revision ||
+          signedApproval.terms.maturity <= BigInt(latestContext.current.ledgerTime) ||
+          latestContext.current.actionCtx?.signer !== actionCtx.signer
+        ) {
+          throw new Error(
+            "The approved loan terms changed or matured, or the buyer signing session changed. Ask the borrower to approve fresh terms before opening the loan.",
+          );
+        }
+        return submitApprovedOpenLoan(actionCtx, signedApproval, liveTermsKey);
+      },
     );
   };
 
@@ -199,8 +350,8 @@ export function BuyerPanel({
           htmlFor="loan-borrower"
           hint={
             borrowerSigner
-              ? "Defaults to the local Borrower role key; both buyer and borrower sign open_loan."
-              : "Create the Borrower role's local key first to co-sign automatically."
+              ? "Defaults to the local Borrower role key. Borrower and buyer sign in two separate classic-account sessions."
+              : "Set the Borrower role key first so the borrower can approve the terms."
           }
           error={
             borrowerInput.trim() !== "" && !borrowerValid
@@ -215,7 +366,17 @@ export function BuyerPanel({
             className="input mono"
             placeholder="G…"
             value={borrowerInput}
-            onChange={(event) => setBorrowerInput(event.target.value)}
+            onChange={(event) => {
+              const value = event.target.value;
+              approvalRevision.current += 1;
+              setBorrowerInput(value);
+              setApprovalState((previous) =>
+                invalidateApprovalOnTermsChange(
+                  previous,
+                  termsWith({ borrowerInput: value }),
+                ),
+              );
+            }}
             spellCheck={false}
             autoComplete="off"
           />
@@ -223,7 +384,7 @@ export function BuyerPanel({
         {borrowerValid ? (
           <p className="field-hint">
             {borrowerKeyHeld
-              ? "Borrower co-signature: this browser holds the borrower key and signs the open_loan auth entry with you."
+              ? `Borrower co-signature: this browser holds ${shortAddress(borrower, 6, 5)}'s key. Approve these exact terms with the borrower's separate signing session before the buyer signs the envelope.`
               : "Borrower co-signature: this browser does not hold the borrower key; the borrower must sign the open_loan authorization."}
           </p>
         ) : null}
@@ -246,7 +407,17 @@ export function BuyerPanel({
                 className="input mono"
                 inputMode="decimal"
                 value={reserveInput}
-                onChange={(event) => setReserveInput(event.target.value)}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  approvalRevision.current += 1;
+                  setReserveInput(value);
+                  setApprovalState((previous) =>
+                    invalidateApprovalOnTermsChange(
+                      previous,
+                      termsWith({ reserveInput: value }),
+                    ),
+                  );
+                }}
               />
               <span>USDC</span>
             </div>
@@ -263,7 +434,17 @@ export function BuyerPanel({
                 className="input mono"
                 inputMode="numeric"
                 value={daysInput}
-                onChange={(event) => setDaysInput(event.target.value)}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  approvalRevision.current += 1;
+                  setDaysInput(value);
+                  setApprovalState((previous) =>
+                    invalidateApprovalOnTermsChange(
+                      previous,
+                      termsWith({ daysInput: value }),
+                    ),
+                  );
+                }}
               />
               <span>days</span>
             </div>
@@ -274,14 +455,77 @@ export function BuyerPanel({
             type="button"
             className="link-btn"
             onClick={() => {
+              approvalRevision.current += 1;
+              const nextBorrower = borrowerSigner || borrowerInput;
               setReserveInput(DEMO_PRESET.reserve);
               setDaysInput(DEMO_PRESET.termDays);
               if (borrowerSigner) setBorrowerInput(borrowerSigner);
+              setApprovalState((previous) =>
+                invalidateApprovalOnTermsChange(
+                  previous,
+                  termsWith({
+                    borrowerInput: nextBorrower,
+                    reserveInput: DEMO_PRESET.reserve,
+                    daysInput: DEMO_PRESET.termDays,
+                  }),
+                ),
+              );
             }}
           >
             Use demo preset ({DEMO_PRESET.reserve} USDC, {DEMO_PRESET.termDays} days)
           </button>
         </div>
+        <div className="button-row">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => void handleApproveTerms()}
+            disabled={
+              !openDecision.allowed ||
+              !ctx.actionCtx ||
+              originationBlocked ||
+              !borrowerValid ||
+              sameParty ||
+              !reserve.ok ||
+              !reservePositive ||
+              !days.ok ||
+              !borrowerKeyHeld ||
+              ctx.pendingKey !== null ||
+              approveBusy
+            }
+          >
+            {approveBusy ? (
+              <Spinner label="Borrower signing…" />
+            ) : approvalCurrent ? (
+              "Renew borrower approval"
+            ) : (
+              "Borrower approves terms"
+            )}
+          </button>
+        </div>
+        {approvalCurrent && approvalRecord ? (
+          <Notice tone="ok" title="Borrower approved these exact terms">
+            {approvalNotice ??
+              `Borrower ${shortAddress(approvalRecord.approval.borrower, 6, 5)} signed the authorization entry for ${formatAmount(approvalRecord.approval.terms.reserve, "USDC")} reserve, maturity ${approvalRecord.approval.terms.maturity.toString()}.`}{" "}
+            Any change to the borrower, reserve or term requires a renewed
+            borrower approval.
+          </Notice>
+        ) : null}
+        {approvalStale && discardedApproval ? (
+          <Notice tone="warn" title="Terms changed — renewed borrower approval required">
+            The borrower approved {formatAmount(discardedApproval.approval.terms.reserve, "USDC")}{" "}
+            for {shortAddress(discardedApproval.approval.terms.borrower, 6, 5)} with term{" "}
+            {discardedApproval.days} days at maturity{" "}
+            {discardedApproval.approval.terms.maturity.toString()}. That
+            approval was discarded when the terms changed and cannot be reused.
+            Have the borrower approve the current terms in a fresh session.
+          </Notice>
+        ) : null}
+        {approvalError ? (
+          <Notice tone="error" title="Borrower approval failed">
+            {approvalError}
+          </Notice>
+        ) : null}
         <ActionGate reason={openDecision.reason} />
         <button type="submit" className="btn btn-primary btn-block" disabled={newLoanDisabled}>
           {newLoanPending ? <Spinner label="Opening escrow…" /> : "Open loan (reserve USDC)"}

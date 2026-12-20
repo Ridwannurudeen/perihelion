@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LegacySignerNotice } from "../components/LegacySignerNotice";
 import {
+  appendTitleDelivery,
   deleteLegacyRoleSlots,
   deletePreviousTestnetRoleSlots,
   limitReceipts,
@@ -213,7 +214,10 @@ describe("provenance-scoped browser records", () => {
   it("never assigns legacy unscoped signers to a network silently", () => {
     const legacy = {
       borrower: { mode: "imported" as const, secret: "SLEGACY" },
-      buyer: { mode: "freighter" as const },
+      buyer: {
+        mode: "freighter" as const,
+        address: "GD7XDWEJOMIGBITNIYUREUXWRD2ORV26BB5QZES4QYW4UFA4RFG3NNUU",
+      },
     };
     useStorage(
       memoryStorage({
@@ -228,7 +232,10 @@ describe("provenance-scoped browser records", () => {
   it("recovers legacy signers only after saving and verifying the destination scope", () => {
     const legacy = {
       borrower: { mode: "imported" as const, secret: "SLEGACY" },
-      buyer: { mode: "freighter" as const },
+      buyer: {
+        mode: "freighter" as const,
+        address: "GD7XDWEJOMIGBITNIYUREUXWRD2ORV26BB5QZES4QYW4UFA4RFG3NNUU",
+      },
     };
     useStorage(
       memoryStorage({
@@ -240,6 +247,34 @@ describe("provenance-scoped browser records", () => {
     expect(loadRoleSlots("testnet.cover.pool")).toEqual(legacy);
     expect(loadRoleSlots("local.cover.pool")).toEqual({});
     expect(loadLegacyRoleSlots()).toBeNull();
+  });
+
+  it("keeps separate expected addresses for extension-backed roles", () => {
+    useStorage(memoryStorage({}));
+    const buyer = "GD7XDWEJOMIGBITNIYUREUXWRD2ORV26BB5QZES4QYW4UFA4RFG3NNUU";
+    const borrower = "GB7EDQHCMYZ2UTKU7MM5YOWAMP2FWRBXHO4FXXSRNKY6JTYTNC3EC3PZ";
+    saveRoleSlots("local.market", {
+      buyer: { mode: "freighter", address: buyer },
+      borrower: { mode: "freighter", address: borrower },
+    });
+    expect(loadRoleSlots("local.market")).toEqual({
+      buyer: { mode: "freighter", address: buyer },
+      borrower: { mode: "freighter", address: borrower },
+    });
+  });
+
+  it("drops legacy Freighter slots without an expected address instead of binding them to a live account", () => {
+    useStorage(
+      memoryStorage({
+        "perihelion.v1.signers.local.market": JSON.stringify({
+          buyer: { mode: "freighter" },
+          borrower: { mode: "imported", secret: "S1" },
+        }),
+      }),
+    );
+    expect(loadRoleSlots("local.market")).toEqual({
+      borrower: { mode: "imported", secret: "S1" },
+    });
   });
 
   it("keeps legacy signers when the scoped save cannot be verified", () => {
@@ -668,11 +703,78 @@ describe("provenance-scoped browser records", () => {
         C2: { ...delivery, escrow: "C2", txHash: "d".repeat(64) },
       }),
     }));
-    saveTitleDeliveries("local.cover.pool.desk", { C1: delivery });
-    expect(loadTitleDeliveries("local.cover.pool.desk")).toEqual({ C1: delivery });
+    saveTitleDeliveries("local.cover.pool.desk", { C1: [delivery] });
+    expect(loadTitleDeliveries("local.cover.pool.desk")).toEqual({
+      C1: [delivery],
+    });
     expect(loadTitleDeliveries("testnet.cover.pool.desk")).toEqual({});
     const legacy = loadLegacyTitleDeliveries();
-    expect(legacy.C2?.network).toBeNull();
-    expect(legacy.C2?.legacy).toBe(true);
+    expect(legacy.C2?.[0]?.network).toBeNull();
+    expect(legacy.C2?.[0]?.legacy).toBe(true);
+  });
+
+  it("preserves successful deliveries and later retries separately", () => {
+    const delivered: StoredTitleDelivery = {
+      escrow: "C1",
+      verdict: "Delivered",
+      pull: { tag: "Ok" },
+      probe: { tag: "NotRun" },
+      txHash: "a".repeat(64),
+      ledger: 6322177,
+      time: 1000,
+      network: "testnet",
+    };
+    const retry: StoredTitleDelivery = {
+      escrow: "C1",
+      verdict: "Inconclusive",
+      pull: { tag: "Contract", code: 9003 },
+      probe: { tag: "NotRun" },
+      txHash: "b".repeat(64),
+      ledger: 6322226,
+      time: 2000,
+      network: "testnet",
+      resources: {
+        simulatedWriteBytes: 0,
+        submittedWriteBytes: 4096,
+        writeMargin: 4096,
+        simulatedResourceFee: "100",
+        submittedResourceFee: "1000100",
+        feeMargin: "1000000",
+        simulatedFee: "200",
+        submittedFee: "1000200",
+      },
+    };
+    useStorage(memoryStorage({}));
+    const once = appendTitleDelivery({}, retry);
+    const twice = appendTitleDelivery(once, delivered);
+    const duplicate = appendTitleDelivery(twice, delivered);
+    expect(duplicate).toBe(twice);
+    saveTitleDeliveries("testnet.cover.pool.desk", twice);
+    expect(loadTitleDeliveries("testnet.cover.pool.desk").C1).toEqual([
+      delivered,
+      retry,
+    ]);
+  });
+
+  it("reads the legacy single-result title shape as one attempt", () => {
+    useStorage(
+      memoryStorage({
+        "perihelion.v1.titleDeliveries.local.market": JSON.stringify({
+          C1: {
+            escrow: "C1",
+            verdict: "Delivered",
+            pull: { tag: "Ok" },
+            probe: { tag: "NotRun" },
+            txHash: "c".repeat(64),
+            ledger: 9,
+            time: 3,
+            network: "local",
+          },
+        }),
+      }),
+    );
+    expect(loadTitleDeliveries("local.market").C1?.map((item) => item.txHash)).toEqual([
+      "c".repeat(64),
+    ]);
   });
 });

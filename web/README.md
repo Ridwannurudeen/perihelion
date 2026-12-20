@@ -50,7 +50,7 @@ to turn on the footer source link.
 
 ### Tests
 
-`npm test` runs 231 Vitest tests across 23 files. The Playwright config uses
+`npm test` runs the Vitest suite. The Playwright config uses
 port **5177** by default (`E2E_PORT=5183` to override) so it never collides
 with a running dev server on 5173. On Windows, set `E2E_CHANNEL=chrome` if the
 Playwright browser download is absent. The live testnet check is skipped with
@@ -71,9 +71,10 @@ exists, otherwise local. Testnet entries link to Stellar Expert; on the local
 network each confirmed action shows the full tx hash with a **local network**
 label and no explorer link.
 
-The dev server serves `../deployments/testnet.json` and
-`../deployments/local.json` on every request (`/deployments/testnet.json`,
-`/deployments/local.json`), so reload after either file changes.
+The dev server serves `../deployments/testnet.json`,
+`../deployments/local.json`, `../deployments/evidence.json` (when present) and
+`../deployments/title-history.json` on every request, so reload after any of
+those files changes.
 `npm run preview` does the same from the root files. `npm run build` copies
 whichever files exist into `dist/deployments/`; if neither exists the build
 prints a warning and the built app shows the not-deployed state.
@@ -512,7 +513,8 @@ Each role has its own signer slot. A slot can be:
 
 1. a **browser-local throwaway keypair** generated in this browser (stored in
    `localStorage`);
-2. **Freighter** (SEP-43 signing: `signTransaction` and `signAuthEntry`);
+2. **Freighter** (SEP-43 signing: `signTransaction` and `signAuthEntry`), with
+   the role's expected public address stored alongside the slot;
 3. an **imported secret key** (`S…`, stored in `localStorage`).
 
 Older unscoped signers, and testnet signers saved by earlier revisions under
@@ -520,6 +522,31 @@ the literal `testnet` scope, are never assigned to a network automatically. The
 notice recovers them only into an explicitly confirmed market scope, requiring
 a choice for every occupied-role collision and verifying the saved copy before
 removing the old record, or deletes the old record.
+
+Extension-backed roles preserve their own expected addresses: connecting a
+different Freighter account only replaces the address for the role being
+connected and leaves other roles' expected addresses intact. Before every
+signature the Freighter account and network are rechecked against the role's
+expected address and the app's network passphrase. A mismatch keeps a
+persistent warning in the signer desk and blocks signing until the extension
+is switched back or that role is explicitly reconnected. Legacy Freighter
+slots without a recorded address are not bound to whichever account is active;
+they must be reconnected. Local and imported signers are also bound to the
+network passphrase they were created for, and every action rechecks the signer
+before requesting a signature.
+
+Opening a covered loan runs two independent classic-account signing sessions.
+**Borrower approves terms** builds and simulates `cover.open_loan` without
+signing, then signs only the borrower's authorization entry for those exact
+terms (recording the signed auth entry XDR alongside the prepared transaction).
+**Open loan** then has the buyer sign the envelope and submit. Any change to
+the borrower, reserve or term discards the approval and disables submission
+until the borrower approves the new terms in a fresh session; restoring the
+previous values does not revive the discarded approval. The receipt records
+both exact signer addresses. Each submission attempt consumes its approval;
+after a failed or expired attempt, the borrower approves fresh terms before
+the buyer retries. Pending or unknown submissions are reconciled using the
+same borrower, reserve, requested term and buyer identity across ledger refreshes.
 
 Secrets stay in this browser and are only used to sign transactions; never
 paste a mainnet key. Each role has a **Fund XLM** button for Friendbot. The app
@@ -614,20 +641,89 @@ A second tab calls `TitleDesk.deliver(escrow)` and renders the returned
 - **BorrowerSide** — pull hit an allowlisted SAC fault (6, 9, 10, 11, 13) and
   the probe returned `ProbeOk` (#9001);
 - **UnderwriterSide** — both pull and probe hit an allowlisted SAC fault;
-- **Inconclusive** — anything else (retry #9003 AlreadyPulled, host error,
-  non-allowlisted code, non-SAC asset, unknown escrow #9101, etc.).
+- **Inconclusive** — a registered escrow's delivery failed outside the
+  allowlist, such as the retry `AlreadyPulled` (#9003), a host error or a
+  contract code outside the allowlist.
+
+Rejected calls are not verdicts: `deliver` on an escrow the desk did not open
+fails simulation with `DeskError.UnknownEscrow (#9101)`, and `open_escrow`
+rejects a non-SAC asset with `NotStellarAsset (#9102)` and an issuer
+underwriter with `IssuerUnderwriter (#9103)`.
 
 The verdict is shown in the escrow row, with `pull` and `probe` outcome labels
-and the tx hash, and persists in this browser's storage. Title escrows come
-from `titleEscrows` in the deployment file or the track field. `deliver`
-requires the desk admin's signature; use the active role's signer (import the
-admin secret or connect Freighter with it). The tab also lists the open
-title-mode requirements that no code enforces yet.
+and the tx hash. Browser-local attempts are stored per escrow as a
+chronological list, so a later retry or Inconclusive result never replaces an
+earlier confirmed Delivered result. Title escrows come from `titleEscrows` in
+the deployment file or the track field. `deliver` requires the recorded desk
+administrator's signature: the tab displays that address from `titleAdmin`,
+disables Deliver for any other signer, and `deliverTitleAction` refuses before
+building a transaction if the active signer differs.
+
+### Recorded Gate F history (`deployments/title-history.json`)
+
+The tab publishes the immutable Gate F testnet evidence built only from
+`docs/testnet/gate-f.md` and the recorded `gate_f` files, in chronological
+ledger order: case 5 Delivered (ledger 6322177), case 1 UnderwriterSide
+(6322189), case 2 BorrowerSide (6322200), case 3 BorrowerSide (6322211), case
+4 Delivered via issuer mint (6322222), the separate case 5 retry Inconclusive
+`AlreadyPulled` (6322226), and the stray escrow's simulation rejection
+`UnknownEscrow` with no transaction hash (6322228). Cases 1 and 2 are shown
+side by side because both pull faults are SAC #10 and only the probe separates
+them. The historical escrow wasm `c4e8da4c…` and desk wasm `7ecdc6fd…` are
+labelled with their provenance; the current fixture differs and the current
+desk source adds the issuer-underwriter opening rejection. Unrecorded history
+stays explicitly unknown: the 13 `run1_` and 21 `run2_` transactions from two
+superseded gate versions have no retained per-case verdicts, and the second
+manifest escrow's "title mode dry run (delivered happy path)" label has no
+matching transaction or ledger in the recorded files.
+
+### Title readiness report and measured delivery resources
+
+Each title escrow gets a readiness report read from chain and Horizon data at
+an observation ledger: available seller shares (SAC balance minus Horizon
+selling liabilities), exchange selling liabilities, receiver capacity
+(trustline limit minus balance and buying liabilities), allowance to the
+escrow, and both trustline authorizations. Missing trustlines (#13),
+deauthorization (#11), insufficient capacity, locked seller shares, revoked or
+expired allowances and unreadable Horizon/SAC reads each show their own
+blocked or unknown state. An issuer recipient is reported as issuer redemption
+with ordinary receiver trustline capacity marked not applicable. The report
+also simulates `deliver()` read-only. Only a `Delivered` simulation can make
+the report ready; definitive delivery failures (`BorrowerSide` or
+`UnderwriterSide`) block it, and `Inconclusive` or unavailable simulations
+stay unknown. The atomic deliver transaction remains final.
+
+`deliverTitleAction` applies headroom before signing because a failed pull
+writes back the allowance entry at full size even when simulation drops
+entries first loaded inside the rolled-back call. Gate F recorded 296 write
+bytes against a simulated 0. The action adds 4,096 write bytes and 1,000,000
+stroops of resource fee, then inspects the signed envelope and fails if the
+added write bytes or resource fee were lost; the measured simulated and
+submitted figures are stored with the attempt and shown on its result card.
+The local browser e2e checks each stored measurement against the confirmed
+transaction envelope, including write bytes, resource fee and total fee.
+
+The tab also lists the open title-mode requirements that no code enforces
+yet, and distinguishes current source behavior from the historical desk.
 
 ## Tests and files
 
-`npm test` runs 231 Vitest tests across 23 files.
+`npm test` runs the Vitest suite.
 
+- `src/lib/title.test.ts` — recorded Gate F history chronology, malformed-input
+  rejection, recorded transaction provenance with swapped hashes and retry or
+  unknown separation, desk-admin restriction, and readiness diagnostics for
+  ready, locked seller, receiver limit, missing trustline, issuer redemption,
+  allowance, deauthorized, unreadable-Horizon and simulated-verdict inputs.
+- `src/lib/chain.test.ts` — dashboard merge timestamps and Horizon trustline
+  parsing that rejects incomplete balance or liability responses.
+- `src/lib/wallet.test.ts` — per-role extension expected addresses, account
+  and network mismatch warnings, pre-signature rechecks and returned signer
+  verification.
+- `src/lib/signing.test.ts` — signer revalidation, two-session open-loan terms
+  binding, stale-approval refusal and discarded approvals that stay discarded
+  after terms are restored, title delivery headroom and non-admin deliver
+  refusal.
 - `src/lib/evidence.test.ts` — generated two-loan evidence parsing, pending
   defaults, local evidence without public links, malformed files.
 - `src/lib/refresh.test.ts` — single-flight refresh coordination, queued
@@ -650,8 +746,10 @@ title-mode requirements that no code enforces yet.
 - `src/lib/events.test.ts` — redemption and escrow event decoding and
   filtering, the confirmed withdrawal amount, unknown events, tx hashes and ledger ordering.
 - `src/lib/storage.test.ts` — legacy browser storage migration, existing-value
-  preservation, failed copies, provenance scoping per network/market/desk and
-  unlinked legacy receipts/title results.
+  preservation, failed copies, provenance scoping per network/market/desk,
+  per-role Freighter expected addresses and ambiguous legacy Freighter slots,
+  preserved title attempt history across retries, and unlinked legacy
+  receipts/title results.
 - `src/lib/auction.test.ts` — the live-auction phases around the decaying
   window and stale `del_auction` threshold.
 - `src/lib/testnet.test.ts` — queued reserve decoding, oracle price
@@ -676,8 +774,12 @@ title-mode requirements that no code enforces yet.
   path with held cash, held GATED withdrawal, cancel, GATED mint, stranger
   attacks, liquidation/settle, redemption request and cancellation, recent
   activity, sync orphans, cover-fill settle with preserved top-up max,
-  title-mode deliver, and the guided 20/20/17 preset rehearsal), verifying
-  every confirmed tx hash on-chain; deterministic 375px/keyboard/field
+  title-mode deliver, two independent classic-account open-loan signing
+  sessions with renewed approval after a terms change, recorded title history,
+  desk-admin restriction, readiness diagnostics and measured browser-funded
+  delivery outcomes including retry and unknown-escrow rejection, and the
+  guided 20/20/17 preset rehearsal), verifying every confirmed tx hash
+  on-chain; deterministic 375px/keyboard/field
   association checks; routing plus a release-build check that verifies raw
   per-route HTML, canonical URLs, share images, sitemap, deployment JSON and
   public-origin enforcement; and testnet unavailable-state fixtures plus the

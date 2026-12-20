@@ -2,6 +2,11 @@
  * Signer plumbing: local throwaway keypairs (browser only), an optional
  * imported secret, and Freighter for accounts the judge already holds. All
  * three expose the same full signer shape (envelope + auth entry).
+ *
+ * Extension-backed roles keep their own expected public address. Before every
+ * signature the extension account and network are rechecked against that
+ * binding, so switching accounts in Freighter can never silently sign for the
+ * wrong role.
  */
 
 import { Keypair } from "@stellar/stellar-sdk";
@@ -19,10 +24,27 @@ import {
 } from "@stellar/freighter-api";
 import type { StoredSigner } from "./types";
 
+export type SignerKind = "local" | "imported" | "freighter";
+
 export interface FullSigner {
   address: string;
+  networkPassphrase: string;
+  kind: SignerKind;
   signTransaction: SignTransaction;
   signAuthEntry: SignAuthEntry;
+  /**
+   * Recheck the account and network before signing. Local keys are bound to
+   * the passphrase they were created with; extension signers re-read the live
+   * account and network from Freighter.
+   */
+  revalidate?: () => Promise<void>;
+}
+
+export interface FreighterStatus {
+  address: string | null;
+  networkPassphrase: string | null;
+  network: string | null;
+  error: string | null;
 }
 
 function walletMessage(error: unknown, fallback: string): string {
@@ -41,9 +63,20 @@ function walletMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
-export function localSigner(secret: string, networkPassphrase: string): FullSigner {
+export function localSigner(
+  secret: string,
+  networkPassphrase: string,
+  kind: "local" | "imported" = "local",
+): FullSigner {
   const keypair = Keypair.fromSecret(secret);
-  return new KeypairSigner(keypair, networkPassphrase);
+  const signer = new KeypairSigner(keypair, networkPassphrase);
+  return {
+    address: keypair.publicKey(),
+    networkPassphrase,
+    kind,
+    signTransaction: signer.signTransaction,
+    signAuthEntry: signer.signAuthEntry,
+  };
 }
 
 export function generateLocalKeypair(): { secret: string; address: string } {
@@ -59,13 +92,93 @@ export function addressFromSecret(secret: string): string | null {
   }
 }
 
+export async function readFreighterStatus(): Promise<FreighterStatus> {
+  let address: string | null = null;
+  let networkPassphrase: string | null = null;
+  let network: string | null = null;
+  let error: string | null = null;
+  try {
+    const addressResult = await getAddress();
+    if (addressResult.error || !addressResult.address) {
+      error = walletMessage(
+        addressResult.error,
+        "Freighter did not report its current account.",
+      );
+    } else {
+      address = addressResult.address;
+    }
+  } catch (cause) {
+    error = walletMessage(cause, "Freighter could not be reached.");
+  }
+  if (address) {
+    try {
+      const networkResult = await getNetwork();
+      if (networkResult.error) {
+        error = walletMessage(
+          networkResult.error,
+          "Freighter did not report its current network.",
+        );
+      } else {
+        networkPassphrase = networkResult.networkPassphrase ?? null;
+        network = networkResult.network ?? null;
+      }
+    } catch (cause) {
+      error = walletMessage(cause, "Freighter network could not be read.");
+    }
+  }
+  return { address, networkPassphrase, network, error };
+}
+
+/**
+ * The persistent mismatch warning for an extension-backed role. The slot's
+ * expected address is fixed at connect time; signing is blocked while the
+ * extension reports another account, another network, or cannot be read.
+ */
+export function freighterSlotIssue(
+  expectedAddress: string,
+  expectedPassphrase: string,
+  status: FreighterStatus,
+): string | null {
+  if (status.error) {
+    return `Freighter account check failed: ${status.error}`;
+  }
+  if (!status.address) {
+    return "Freighter did not report an account. Unlock the extension with the expected account or reconnect this role.";
+  }
+  if (status.address !== expectedAddress) {
+    return `Freighter account mismatch: this role expects ${expectedAddress}, but Freighter currently reports ${status.address}. Switch Freighter back to the expected account or reconnect this role.`;
+  }
+  if (!status.networkPassphrase) {
+    return "Freighter did not report its network, so signing is blocked until it can be checked.";
+  }
+  if (status.networkPassphrase !== expectedPassphrase) {
+    return `Freighter network mismatch: this app is bound to "${expectedPassphrase}", but Freighter reports "${status.networkPassphrase}"${status.network ? ` (${status.network})` : ""}. Switch Freighter's network before signing.`;
+  }
+  return null;
+}
+
+/** Recheck the live extension account and network; throws on any mismatch. */
+export async function verifyFreighterBinding(
+  expectedAddress: string,
+  expectedPassphrase: string,
+): Promise<void> {
+  const status = await readFreighterStatus();
+  const issue = freighterSlotIssue(expectedAddress, expectedPassphrase, status);
+  if (issue) throw new Error(issue);
+}
+
 export function freighterSigner(
   address: string,
   networkPassphrase: string,
 ): FullSigner {
+  const revalidate = () => verifyFreighterBinding(address, networkPassphrase);
   return {
     address,
+    networkPassphrase,
+    kind: "freighter",
+    revalidate,
     signTransaction: async (xdr, options) => {
+      await revalidate();
       const result = await freighterSignTransaction(xdr, {
         networkPassphrase: options?.networkPassphrase ?? networkPassphrase,
         address,
@@ -78,12 +191,18 @@ export function freighterSigner(
           ),
         );
       }
+      if (result.signerAddress && result.signerAddress !== address) {
+        throw new Error(
+          `Freighter signed with ${result.signerAddress}, but this role expects ${address}.`,
+        );
+      }
       return {
         signedTxXdr: result.signedTxXdr,
         signerAddress: result.signerAddress || address,
       };
     },
     signAuthEntry: async (entryXdr, options) => {
+      await revalidate();
       const result = await freighterSignAuthEntry(entryXdr, {
         networkPassphrase: options?.networkPassphrase ?? networkPassphrase,
         address,
@@ -96,6 +215,11 @@ export function freighterSigner(
           ),
         );
       }
+      if (result.signerAddress && result.signerAddress !== address) {
+        throw new Error(
+          `Freighter signed the authorization entry with ${result.signerAddress}, but this role expects ${address}.`,
+        );
+      }
       return {
         signedAuthEntry: result.signedAuthEntry,
         signerAddress: result.signerAddress || address,
@@ -106,17 +230,16 @@ export function freighterSigner(
 
 export function signerForSlot(
   slot: StoredSigner | undefined,
-  freighterAddress: string | null,
   networkPassphrase: string,
 ): FullSigner | null {
   if (!slot) return null;
   if (slot.mode === "freighter") {
-    return freighterAddress
-      ? freighterSigner(freighterAddress, networkPassphrase)
+    return slot.address
+      ? freighterSigner(slot.address, networkPassphrase)
       : null;
   }
   try {
-    return localSigner(slot.secret, networkPassphrase);
+    return localSigner(slot.secret, networkPassphrase, slot.mode);
   } catch {
     return null;
   }
@@ -133,35 +256,6 @@ export async function requestFreighterAddress(): Promise<string> {
     );
   }
   return result.address;
-}
-
-export async function detectFreighterAddress(): Promise<string | null> {
-  try {
-    const result = await getAddress();
-    if (result.error || !result.address) return null;
-    return result.address;
-  } catch {
-    return null;
-  }
-}
-
-/** Returns a warning when Freighter is on a different network, else null. */
-export async function freighterNetworkNotice(
-  expectedPassphrase: string,
-): Promise<string | null> {
-  try {
-    const result = await getNetwork();
-    if (result.error) return null;
-    if (
-      result.networkPassphrase &&
-      result.networkPassphrase !== expectedPassphrase
-    ) {
-      return `Freighter is on ${result.network || "another network"}; switch it to the network this app is showing so signing prompts match.`;
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 export interface FriendbotResult {
