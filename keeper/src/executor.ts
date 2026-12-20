@@ -1,6 +1,7 @@
 import { Keypair } from "@stellar/stellar-sdk";
 import type { ClientOptions } from "@stellar/stellar-sdk/contract";
 import { Api } from "@stellar/stellar-sdk/rpc";
+import { isSimulationError, readSacAuthorized } from "./chain.js";
 import { Client as CoverClient } from "./contracts/cover.js";
 import { Client as EscrowClient } from "./contracts/covered-escrow.js";
 import { Client as PoolClient } from "./contracts/pool.js";
@@ -16,6 +17,7 @@ export interface ExecutorContext {
   rpcUrl: string;
   networkPassphrase: string;
   cover: string;
+  gated: string;
   keeper: {
     keypair: Keypair;
     address: string;
@@ -89,6 +91,14 @@ function isAuctionDecaying(detail: string): boolean {
   );
 }
 
+function isSyncBlocked(detail: string): boolean {
+  return (
+    /SyncBlocked/i.test(detail) ||
+    /Error\(Contract,\s*#?9\)/i.test(detail) ||
+    /\bcontract error\b[^0-9]*9\b/i.test(detail)
+  );
+}
+
 function logRejected(action: KeeperAction, logger: Logger, detail: string): void {
   let skipNote = "";
   if (action.kind === "complete_redeem" && isPayoutBelowMin(detail)) {
@@ -100,6 +110,8 @@ function logRejected(action: KeeperAction, logger: Logger, detail: string): void
       const staleLedger = action.auctionBlock + BLEND_AUCTION_STALE_BLOCKS;
       skipNote = ` skipped=AuctionDecaying auctionBlock=${action.auctionBlock} staleAtLedger=${staleLedger} note="auction is decaying; auction stale at ledger ${staleLedger}, then del_auction applies"`;
     }
+  } else if (action.kind === "sync_orphans" && isSyncBlocked(detail)) {
+    skipNote = ` skipped=SyncBlocked note="GATED authorization blocked the transfer; retry after the escrow and cover are authorized"`;
   }
   logger.warn(
     `decision action=${action.kind} ${actionSubject(action)} simulation=rejected${skipNote} reason="${detail}"`,
@@ -120,6 +132,7 @@ export async function simulateThenSend(
   try {
     tx = await build();
   } catch (error) {
+    if (!isSimulationError(error)) throw error;
     const detail = errorMessage(error);
     logRejected(action, logger, detail);
     return { status: "simulation_rejected", action, error: detail };
@@ -174,7 +187,34 @@ type HandlerFor<K extends KeeperAction["kind"]> = (
 ) => Promise<ActionOutcome>;
 
 const HANDLERS: { [K in KeeperAction["kind"]]: HandlerFor<K> } = {
-  sync_orphans: (action, context, logger) => {
+  sync_orphans: async (action, context, logger) => {
+    const [coverAuthorized, escrowAuthorized] = await Promise.all([
+      readSacAuthorized(
+        context.rpcUrl,
+        context.networkPassphrase,
+        context.gated,
+        context.cover,
+      ),
+      readSacAuthorized(
+        context.rpcUrl,
+        context.networkPassphrase,
+        context.gated,
+        action.escrow,
+      ),
+    ]);
+    if (!coverAuthorized || !escrowAuthorized) {
+      const blocked = [
+        coverAuthorized ? null : `cover ${context.cover}`,
+        escrowAuthorized ? null : `escrow ${action.escrow}`,
+      ]
+        .filter((part): part is string => part !== null)
+        .join(" and ");
+      const detail = `SyncBlocked: ${blocked} deauthorized on GATED ${context.gated}`;
+      logger.warn(
+        `decision action=sync_orphans escrow=${action.escrow} skipped=SyncBlocked reason="${detail}"`,
+      );
+      return { status: "simulation_rejected", action, error: detail };
+    }
     const escrow = new EscrowClient(writeClientOptions(context, action.escrow));
     return simulateThenSend(action, logger, () => escrow.sync_orphans(timeoutOptions(context)));
   },

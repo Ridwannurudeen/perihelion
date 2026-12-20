@@ -65,7 +65,11 @@ escrow's `loan()`, Blend `get_positions`, `get_reserve` for cash and NOTE,
 `get_auction(0, escrow)`, the escrow's cash token balance, the cover's
 `outstanding(escrow)`, and (only when a top-up is configured) the keeper's own
 cash balance. It also reads the cover's `Redeem(holder)` storage entry for each
-known holder candidate.
+known holder candidate. Redemption discovery (`getEvents`/`getHealth`) and
+those storage reads are isolated from loan evaluation: if either fails the
+state is marked `redemption.status=degraded` with the error, `complete_redeem`
+actions are skipped and logged, and the loans that were read are still
+evaluated.
 
 Derived values mirror the contracts:
 
@@ -80,24 +84,35 @@ Actions are pure functions of that state (`src/domain.ts`) and are emitted in
 this order:
 
 1. **sync_orphans** when the loan is `Open` or `Settled` and `orphans > 0`.
-   A `Funded` loan is skipped because the contract rejects it.
+   A `Funded` loan is skipped because the contract rejects it. Before sending,
+   the keeper reads the GATED SAC `authorized(addr)` view: when the cover or
+   the escrow is deauthorized it skips the sync with `skipped=SyncBlocked`
+   without building a transaction, and a `SyncBlocked` contract error
+   (`Error(Contract, #9)` or the named error) is treated as the same expected
+   skip.
 2. **settle** when the loan is `Open`, either a user-liquidation auction is
-   live or `ledger.timestamp >= maturity`, and `shortfall <= maxTopup` and
-   `shortfall <= keeperCash`. It calls `settle(keeper, maxTopup)`; the default
-   `maxTopup` is 0, so the escrow's cash must cover the whole debt. If
-   simulation fails with the escrow's `AuctionDecaying` error (#8, raised for
-   both `settle` and `repay` while a decaying auction is fresh on an inactive
-   pool), the keeper logs `auction.block + 500`, the ledger at which the
-   auction goes stale, and skips the action without sending. Once the auction
-   is stale the existing `del_auction` rule applies.
+   live or `ledger.timestamp >= maturity`. Without a live auction the keeper
+   requires `shortfall <= maxTopup` and `shortfall <= keeperCash`. With a live
+   auction it simulates regardless of nominal debt versus escrow cash, so a
+   decayed or zero-bid fill can settle; the escrow still enforces
+   `max_topup` at simulation and a rejected simulation is never sent. The
+   default `maxTopup` is 0. If simulation fails with the escrow's
+   `AuctionDecaying` error (#8, raised for both `settle` and `repay` while a
+   decaying auction is fresh on an inactive pool), the keeper logs
+   `auction.block + 500`, the ledger at which the auction goes stale, and
+   skips the action without sending. Once the auction is stale the existing
+   `del_auction` rule applies.
 3. **del_auction** when a user-liquidation auction exists and is stale.
 4. **complete_redeem** (market-wide, after all loan actions) for every pending
    request whose `ready_ledger <= ledger.sequence`. Requests before their ready
-   ledger are logged and skipped. The call is simulated like every other
-   action; if simulation rejects with the cover's `PayoutBelowMin` error
-   (#13), the keeper logs that the holder chose that payout floor and skips it
-   without sending. `ZeroPayout` and all other rejections are skipped by the
-   same simulate-before-send rule.
+   ledger are logged and skipped. When any `sync_orphans` or `settle` action
+   this cycle fails or is not sent, or a sent one leaves orphans outstanding
+   when re-read from chain, every `complete_redeem` is deferred that cycle and
+   logged with the reason. A degraded redemption read also skips them. The
+   call is simulated like every other action; if simulation rejects with the
+   cover's `PayoutBelowMin` error (#13), the keeper logs that the holder chose
+   that payout floor and skips it without sending. `ZeroPayout` and all other
+   rejections are skipped by the same simulate-before-send rule.
 
 All four may be emitted in one pass: syncing first brings losses into the
 shared pool even if settlement later fails; settlement clears a live auction
@@ -108,16 +123,17 @@ Settlement calls `escrow.settle`; on a decayed partial-liquidation fill the
 escrow invokes the cover's `fill_auction(escrow, amount)` internally, which
 fills the auction and repays and withdraws the lot in the same `submit`. The
 keeper still estimates top-up need from debt minus escrow cash for its policy
-check, and every action is simulated separately against current chain state;
-any difference on the round-6 path is caught by simulation, and a rejected
-simulation is logged and skipped without sending.
+check on matured loans without a live auction, and every action is simulated
+separately against current chain state; a rejected simulation is logged and
+skipped without sending. Transport or construction errors are not simulation
+rejections: they fail the action and the once-mode run exits non-zero.
 
 ## Configuration
 
 The keeper reads a deployment file in the same shape as
 `deployments/testnet.json` and `deployments/local.json`: `network`, `rpcUrl`,
-`networkPassphrase`, `contracts.cover`, `contracts.pool`, and optionally
-`loans`.
+`networkPassphrase`, `contracts.cover`, `contracts.pool`, `contracts.gated`,
+and optionally `loans`.
 
 | Setting | Env | CLI flag | Default |
 |---|---|---|---|
@@ -159,10 +175,13 @@ cycle, and stops cleanly on SIGINT/SIGTERM.
 
 - `npm test` runs the Vitest unit tests: position/orphan/shortfall rounding,
   every decision rule and boundary (including pending redeem readiness, the
-  payout-floor log, and `AuctionDecaying` stale-ledger logging), action
-  ordering, rule-plugin dispatch, config/key parsing (secrets never echoed),
-  deterministic discovery including `redeem_requested` event decoding, and the
-  simulate-before-send executor.
+  payout-floor log, zero-bid live-auction settle simulation, degraded
+  redemption skipping, action ordering, deferred redemption after failed or
+  incomplete sync, and `AuctionDecaying` stale-ledger logging), rule-plugin
+  dispatch, config/key parsing (secrets never echoed), deterministic discovery
+  including `redeem_requested` event decoding, redemption read isolation, and
+  the simulate-before-send executor including GATED authorization skips and
+  transport-error propagation.
 - `npm run test:integration` runs the local-network test against state
   prepared by `test/local/setup.sh` and prints real transaction hashes.
 

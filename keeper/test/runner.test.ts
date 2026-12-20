@@ -1,8 +1,43 @@
 import { Keypair } from "@stellar/stellar-sdk";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ResolvedConfig } from "../src/config";
+import type { KeeperState, LoanState, KeeperAction } from "../src/domain";
 import type { Logger } from "../src/logger";
-import { runWatch, type CycleReport, type KeeperRuntime } from "../src/runner";
+import type { ActionOutcome } from "../src/executor";
+
+const mocks = vi.hoisted(() => ({
+  readKeeperState: vi.fn(),
+  readLoanStates: vi.fn(),
+  readSacAuthorized: vi.fn(),
+  executeAction: vi.fn(),
+  isEscrow: vi.fn(),
+}));
+
+vi.mock("../src/chain.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/chain.js")>();
+  return {
+    ...actual,
+    createIsEscrowReader: () => mocks.isEscrow,
+    readKeeperState: (...args: Parameters<typeof actual.readKeeperState>) =>
+      mocks.readKeeperState(...args),
+    readLoanStates: (...args: Parameters<typeof actual.readLoanStates>) =>
+      mocks.readLoanStates(...args),
+    readSacAuthorized: (...args: Parameters<typeof actual.readSacAuthorized>) =>
+      mocks.readSacAuthorized(...args),
+  };
+});
+
+vi.mock("../src/executor.js", () => ({
+  executeAction: (...args: unknown[]) => mocks.executeAction(...args),
+}));
+
+import { runCycle, runWatch, type CycleReport, type KeeperRuntime } from "../src/runner";
+
+const COVER = "CBDCKAM7MNRFYRZTW744GW7452FEZ2WGG42WHESKEFQXZXAXVKPIJ3AW";
+const POOL = "CCMOGYRS62B33N33PIJOHPUVVGEE4ZCLBFFRTRBJWGO7LN3KQY6OHZK2";
+const GATED = "CBJPS6B7DWTFDLK6KJRXF6BJDFB6L7SZL7NVTCTYVQVVQPOF3BC4A7SB";
+const ESCROW = "CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAXKJRRAJ5MMQKTBW5ZJY3ICX";
+const HOLDER = "GCOA5VYUV5XQXEPWCFS44IPD255NF2JCCXKN64ASOEHS77BA5QOV7SA3";
 
 const REPORT = { txHashes: [], errors: [] } as unknown as CycleReport;
 
@@ -16,13 +51,182 @@ function loggerInto(lines: string[]): Logger {
 
 function runtime(lines: string[], intervalMs = 1234): KeeperRuntime {
   const pair = Keypair.random();
+  const config: ResolvedConfig = {
+    network: "local",
+    rpcUrl: "http://127.0.0.1:8010/soroban/rpc",
+    networkPassphrase: "Standalone Network ; February 2017",
+    deploymentPath: "/tmp/deployment.json",
+    cover: COVER,
+    pool: POOL,
+    gated: GATED,
+    listedLoans: [],
+    redeemers: [],
+    key: { kind: "secret", secret: pair.secret() },
+    maxTopup: 0n,
+    intervalMs,
+  };
   return {
-    config: { intervalMs } as ResolvedConfig,
+    config,
     keypair: pair,
     address: pair.publicKey(),
     logger: loggerInto(lines),
   };
 }
+
+function loan(overrides: Partial<LoanState> = {}): LoanState {
+  return {
+    escrow: ESCROW,
+    pool: POOL,
+    status: "Settled",
+    maturity: 5_000_000n,
+    debt: 0n,
+    cashBalance: 0n,
+    keeperCashBalance: 0n,
+    outstanding: 1_000n,
+    noteCollateral: 975n,
+    auction: null,
+    ...overrides,
+  };
+}
+
+function keeperState(overrides: Partial<KeeperState> = {}): KeeperState {
+  return {
+    clock: { ledgerSequence: 2_000, ledgerTimestamp: 1_000_000n },
+    cover: COVER,
+    loans: [],
+    redeemRequests: [],
+    redemption: { status: "ok", error: null },
+    ...overrides,
+  };
+}
+
+const READY_REDEEM = {
+  holder: HOLDER,
+  amount: 100n,
+  minPayout: 0n,
+  readyLedger: 1_500,
+};
+
+describe("keeper cycle", () => {
+  beforeEach(() => {
+    mocks.readKeeperState.mockReset();
+    mocks.readLoanStates.mockReset().mockResolvedValue([]);
+    mocks.readSacAuthorized.mockReset().mockResolvedValue(true);
+    mocks.executeAction.mockReset();
+    mocks.isEscrow.mockReset().mockResolvedValue(false);
+  });
+
+  it("defers_completion_until_known_orphans_are_synced", async () => {
+    const state = keeperState({
+      loans: [loan()],
+      redeemRequests: [READY_REDEEM],
+    });
+    mocks.readKeeperState.mockResolvedValue(state);
+    const executed: string[] = [];
+    let syncFails = true;
+    mocks.executeAction.mockImplementation(async (action: KeeperAction): Promise<ActionOutcome> => {
+      executed.push(action.kind);
+      if (action.kind === "sync_orphans" && syncFails) {
+        return { status: "send_failed", action, hash: null, error: "rpc unavailable" };
+      }
+      return {
+        status: "sent",
+        action,
+        hash: "a".repeat(64),
+        ledger: 42,
+        simulationOk: true,
+      };
+    });
+
+    const lines1: string[] = [];
+    const report1 = await runCycle(runtime(lines1));
+    expect(executed).toEqual(["sync_orphans"]);
+    expect(report1.outcomes.map((outcome) => outcome.action.kind)).toEqual(["sync_orphans"]);
+    const text1 = lines1.join("\n");
+    expect(text1).toContain("action=complete_redeem");
+    expect(text1).toContain("skipped=deferred");
+    expect(text1).toContain("sync_orphans");
+
+    executed.length = 0;
+    syncFails = false;
+    mocks.readLoanStates.mockResolvedValue([
+      loan({ outstanding: 975n, noteCollateral: 975n }),
+    ]);
+    const lines2: string[] = [];
+    const report2 = await runCycle(runtime(lines2));
+    expect(executed).toEqual(["sync_orphans", "complete_redeem"]);
+    expect(report2.outcomes.map((outcome) => `${outcome.action.kind}:${outcome.status}`)).toEqual([
+      "sync_orphans:sent",
+      "complete_redeem:sent",
+    ]);
+    expect(report2.errors).toEqual([]);
+  });
+
+  it("defers completion when a sync succeeds but leaves orphans outstanding", async () => {
+    mocks.readKeeperState.mockResolvedValue(
+      keeperState({ loans: [loan()], redeemRequests: [READY_REDEEM] }),
+    );
+    const executed: string[] = [];
+    mocks.executeAction.mockImplementation(async (action: KeeperAction): Promise<ActionOutcome> => {
+      executed.push(action.kind);
+      return {
+        status: "sent",
+        action,
+        hash: "a".repeat(64),
+        ledger: 42,
+        simulationOk: true,
+      };
+    });
+    mocks.readLoanStates.mockResolvedValue([loan()]);
+
+    const lines: string[] = [];
+    const report = await runCycle(runtime(lines));
+    expect(executed).toEqual(["sync_orphans"]);
+    expect(report.outcomes.map((outcome) => outcome.action.kind)).toEqual(["sync_orphans"]);
+    const text = lines.join("\n");
+    expect(text).toContain("skipped=deferred");
+    expect(text).toContain("orphans remain");
+  });
+
+  it("event_rpc_failure_does_not_block_matured_settlement", async () => {
+    const maturedLoan = loan({
+      status: "Open",
+      maturity: 900_000n,
+      debt: 850n,
+      cashBalance: 850n,
+      outstanding: 0n,
+      noteCollateral: 0n,
+      auction: null,
+    });
+    mocks.readKeeperState.mockResolvedValue(
+      keeperState({
+        loans: [maturedLoan],
+        redeemRequests: [READY_REDEEM],
+        redemption: { status: "degraded", error: "getEvents unavailable" },
+      }),
+    );
+    mocks.executeAction.mockImplementation(async (action: KeeperAction): Promise<ActionOutcome> => ({
+      status: "sent",
+      action,
+      hash: "b".repeat(64),
+      ledger: 43,
+      simulationOk: true,
+    }));
+
+    const lines: string[] = [];
+    const report = await runCycle(runtime(lines));
+    expect(report.state.redemption).toEqual({
+      status: "degraded",
+      error: "getEvents unavailable",
+    });
+    expect(report.decision.marketActions).toEqual([]);
+    expect(report.outcomes.map((outcome) => outcome.action.kind)).toEqual(["settle"]);
+    expect(report.outcomes[0].status).toBe("sent");
+    const text = lines.join("\n");
+    expect(text).toContain("degraded");
+    expect(text).toContain("complete_redeem skipped");
+  });
+});
 
 describe("watch loop", () => {
   it("runs one cycle, waits the configured interval, and stops on abort", async () => {

@@ -17,6 +17,7 @@ import { parseArgs } from "../src/cli";
 
 const COVER = "CBDCKAM7MNRFYRZTW744GW7452FEZ2WGG42WHESKEFQXZXAXVKPIJ3AW";
 const POOL = "CCMOGYRS62B33N33PIJOHPUVVGEE4ZCLBFFRTRBJWGO7LN3KQY6OHZK2";
+const GATED = "CBJPS6B7DWTFDLK6KJRXF6BJDFB6L7SZL7NVTCTYVQVVQPOF3BC4A7SB";
 const ESCROW = "CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAXKJRRAJ5MMQKTBW5ZJY3ICX";
 
 let tempDir: string | null = null;
@@ -39,7 +40,7 @@ function deployment(overrides: Record<string, unknown> = {}): Record<string, unk
     network: "local",
     rpcUrl: "http://127.0.0.1:8100/soroban/rpc",
     networkPassphrase: "Standalone Network ; February 2017",
-    contracts: { cover: COVER, pool: POOL },
+    contracts: { cover: COVER, pool: POOL, gated: GATED },
     loans: [],
     ...overrides,
   };
@@ -86,6 +87,7 @@ describe("resolveConfig", () => {
     expect(config.networkPassphrase).toBe(NETWORK_DEFAULTS.local.networkPassphrase);
     expect(config.cover).toBe(COVER);
     expect(config.pool).toBe(POOL);
+    expect(config.gated).toBe(GATED);
     expect(config.listedLoans).toEqual([ESCROW, COVER]);
     expect(config.maxTopup).toBe(0n);
     expect(config.intervalMs).toBe(15_000);
@@ -159,6 +161,12 @@ describe("resolveConfig", () => {
     const bad = writeDeployment(deployment({ contracts: { cover: "nope", pool: POOL } }));
     expect(() => resolveConfig({ deploymentPath: bad }, { KEEPER_SECRET: "Sx" })).toThrow(
       /contracts.cover/,
+    );
+    const badGated = writeDeployment(
+      deployment({ contracts: { cover: COVER, pool: POOL, gated: "nope" } }),
+    );
+    expect(() => resolveConfig({ deploymentPath: badGated }, { KEEPER_SECRET: "Sx" })).toThrow(
+      /contracts.gated/,
     );
     const noContracts = writeDeployment({ network: "local" });
     expect(() => resolveConfig({ deploymentPath: noContracts }, { KEEPER_SECRET: "Sx" })).toThrow(

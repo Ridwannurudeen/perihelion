@@ -54,12 +54,14 @@ function actionsOf(loanState: LoanState, ctx: DecisionContext = context()) {
 function state(
   loans: LoanState[],
   redeemRequests: KeeperState["redeemRequests"] = [],
+  redemption: KeeperState["redemption"] = { status: "ok", error: null },
 ): KeeperState {
   return {
     clock: { ledgerSequence: LEDGER, ledgerTimestamp: NOW },
     cover: COVER,
     loans,
     redeemRequests,
+    redemption,
   };
 }
 
@@ -194,7 +196,7 @@ describe("settle rule", () => {
     expect(evaluation.notes.join(" ")).toContain("shortfall 1 exceeds configured max top-up 0");
   });
 
-  it("refuses to settle with a live auction when escrow cash is short and no top-up is configured", () => {
+  it("simulates a live-auction settle when escrow cash is short and no top-up is configured", () => {
     const evaluation = evaluateLoan(
       loan({
         maturity: NOW + 10_000n,
@@ -204,8 +206,42 @@ describe("settle rule", () => {
       }),
       context(),
     );
+    expect(evaluation.actions).toMatchObject([
+      { kind: "settle", maxTopup: 0n, auctionBlock: LEDGER - 1 },
+    ]);
+    expect(evaluation.actions[0].reason).toContain("simulate settlement");
+    expect(evaluation.actions[0].reason).toContain("nominal shortfall 50");
+  });
+
+  it("simulates_zero_bid_settlement_when_nominal_debt_exceeds_cash", () => {
+    const evaluation = evaluateLoan(
+      loan({
+        maturity: NOW + 10_000_000n,
+        debt: 8_505_785_685n,
+        cashBalance: 8_500_000_000n,
+        auction: { block: LEDGER - 400 },
+      }),
+      context({ policy: { maxTopup: 0n } }),
+    );
+    expect(evaluation.actions).toMatchObject([
+      { kind: "settle", maxTopup: 0n, auctionBlock: LEDGER - 400 },
+    ]);
+    expect(evaluation.actions[0].reason).toContain("live liquidation auction");
+    expect(evaluation.actions[0].reason).toContain("simulate settlement");
+  });
+
+  it("still refuses a matured loan without a live auction when escrow cash is short", () => {
+    const evaluation = evaluateLoan(
+      loan({
+        maturity: NOW,
+        auction: null,
+        debt: 8_505_785_685n,
+        cashBalance: 8_500_000_000n,
+      }),
+      context({ policy: { maxTopup: 0n } }),
+    );
     expect(evaluation.actions).toEqual([]);
-    expect(evaluation.notes.join(" ")).toContain("shortfall 50");
+    expect(evaluation.notes.join(" ")).toContain("exceeds configured max top-up 0");
   });
 
   it("allows a configured top-up when the shortfall fits both maxTopup and keeper cash", () => {
@@ -287,7 +323,7 @@ describe("del_auction rule", () => {
     ]);
   });
 
-  it("deletes an auction at exactly 500 blocks old", () => {
+  it("deletes an auction at exactly 500 blocks old after scheduling simulate-first settle", () => {
     const actions = actionsOf(
       loan({
         debt: 2_000n,
@@ -295,18 +331,18 @@ describe("del_auction rule", () => {
         auction: { block: LEDGER - BLEND_AUCTION_STALE_BLOCKS },
       }),
     );
-    expect(actions).toHaveLength(1);
-    expect(actions[0]).toMatchObject({
+    expect(actions.map((action) => action.kind)).toEqual(["settle", "del_auction"]);
+    expect(actions[1]).toMatchObject({
       kind: "del_auction",
       escrow: "CESCROW1",
       pool: POOL,
       auctionBlock: LEDGER - 500,
       ledgerSequence: LEDGER,
     });
-    expect(actions[0].reason).toContain("500");
+    expect(actions[1].reason).toContain("500");
   });
 
-  it("leaves an auction one block younger than stale alone", () => {
+  it("leaves a fresh auction without del_auction one block before stale", () => {
     const evaluation = evaluateLoan(
       loan({
         debt: 2_000n,
@@ -315,7 +351,7 @@ describe("del_auction rule", () => {
       }),
       context(),
     );
-    expect(evaluation.actions).toEqual([]);
+    expect(evaluation.actions.map((action) => action.kind)).toEqual(["settle"]);
     expect(evaluation.notes.join(" ")).toContain("fresh");
   });
 
@@ -392,6 +428,7 @@ describe("ordering and aggregate decisions", () => {
     expect(decision.actions.map((action) => `${action.escrow}:${action.kind}`)).toEqual([
       "CESCROW1:sync_orphans",
       "CESCROW1:settle",
+      "CESCROW3:settle",
       "CESCROW3:del_auction",
     ]);
     expect(decision.loans[1].notes.length).toBeGreaterThan(0);
@@ -505,6 +542,22 @@ describe("complete_redeem rule", () => {
     expect(decision.marketNotes).toHaveLength(1);
     expect(decision.marketNotes[0]).toContain("GWAIT");
     expect(decision.marketNotes[0]).toContain(`not ready until ledger ${LEDGER + 50}`);
+  });
+
+  it("skips redemption actions when redemption reads are degraded", () => {
+    const decision = decide(
+      state(
+        [],
+        [{ holder: HOLDER, amount: 100n, minPayout: 0n, readyLedger: LEDGER }],
+        { status: "degraded", error: "getEvents unavailable" },
+      ),
+      { maxTopup: 0n },
+    );
+    expect(decision.marketActions).toEqual([]);
+    expect(decision.actions).toEqual([]);
+    expect(decision.marketNotes.join(" ")).toContain("complete_redeem skipped");
+    expect(decision.marketNotes.join(" ")).toContain("degraded");
+    expect(decision.marketNotes.join(" ")).toContain("getEvents unavailable");
   });
 
   it("orders market actions after loan actions", () => {

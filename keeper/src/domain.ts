@@ -43,6 +43,13 @@ export interface KeeperState {
   loans: LoanState[];
   /** Pending two-step redemption requests read from each known holder. */
   redeemRequests: RedeemRequestState[];
+  /** Whether redemption discovery and storage reads completed this cycle. */
+  redemption: RedemptionState;
+}
+
+export interface RedemptionState {
+  status: "ok" | "degraded";
+  error: string | null;
 }
 
 export interface RedeemRequestState {
@@ -200,21 +207,27 @@ function settleRule(loan: LoanState, context: DecisionContext): Evaluation {
     };
   }
   const shortfall = shortfallFrom(loan.debt, loan.cashBalance);
-  if (shortfall > context.policy.maxTopup) {
-    return {
-      actions: [],
-      notes: [
-        `settle skipped: cash shortfall ${shortfall} exceeds configured max top-up ${context.policy.maxTopup} (debt ${loan.debt}, escrow cash ${loan.cashBalance})`,
-      ],
-    };
-  }
-  if (shortfall > loan.keeperCashBalance) {
-    return {
-      actions: [],
-      notes: [
-        `settle skipped: keeper USDC balance ${loan.keeperCashBalance} is below shortfall ${shortfall}`,
-      ],
-    };
+  // A live liquidation auction can settle through a decayed fill whose cash
+  // requirement is below the nominal debt. Let simulation and the contract's
+  // max_topup check decide; matured loans without a live auction keep the
+  // nominal shortfall gate.
+  if (!auctionLive) {
+    if (shortfall > context.policy.maxTopup) {
+      return {
+        actions: [],
+        notes: [
+          `settle skipped: cash shortfall ${shortfall} exceeds configured max top-up ${context.policy.maxTopup} (debt ${loan.debt}, escrow cash ${loan.cashBalance})`,
+        ],
+      };
+    }
+    if (shortfall > loan.keeperCashBalance) {
+      return {
+        actions: [],
+        notes: [
+          `settle skipped: keeper USDC balance ${loan.keeperCashBalance} is below shortfall ${shortfall}`,
+        ],
+      };
+    }
   }
   const triggers: string[] = [];
   if (auctionLive) triggers.push("live liquidation auction");
@@ -222,7 +235,9 @@ function settleRule(loan: LoanState, context: DecisionContext): Evaluation {
   const funding =
     shortfall === 0n
       ? "escrow cash covers debt"
-      : `top-up ${shortfall} within configured max ${context.policy.maxTopup}`;
+      : auctionLive
+        ? `simulate settlement with max top-up ${context.policy.maxTopup} (nominal shortfall ${shortfall}; contract enforces max_topup)`
+        : `top-up ${shortfall} within configured max ${context.policy.maxTopup}`;
   return {
     actions: [
       {
@@ -271,6 +286,14 @@ function delAuctionRule(loan: LoanState, context: DecisionContext): Evaluation {
  * the keeper only schedules the call and the executor skips on rejection.
  */
 function completeRedeemRule(state: KeeperState, context: DecisionContext): Evaluation {
+  if (state.redemption.status === "degraded") {
+    return {
+      actions: [],
+      notes: [
+        `complete_redeem skipped: redemption reads degraded (${state.redemption.error ?? "unknown error"})`,
+      ],
+    };
+  }
   const actions: KeeperAction[] = [];
   const notes: string[] = [];
   for (const request of state.redeemRequests) {

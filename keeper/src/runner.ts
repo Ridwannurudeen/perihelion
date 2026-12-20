@@ -1,5 +1,5 @@
 import type { Keypair } from "@stellar/stellar-sdk";
-import { createIsEscrowReader, readKeeperState } from "./chain.js";
+import { createIsEscrowReader, readKeeperState, readLoanStates } from "./chain.js";
 import type { ResolvedConfig } from "./config.js";
 import { discoverLoans, type DiscoveryResult } from "./discovery.js";
 import {
@@ -10,6 +10,7 @@ import {
   orphansFrom,
   shortfallFrom,
   type Decision,
+  type KeeperAction,
   type KeeperClock,
   type KeeperState,
   type LoanState,
@@ -93,8 +94,13 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
   };
   const state = await readKeeperState(readOptions, discovery.escrows);
   logger.info(
-    `cycle start ledger=${state.clock.ledgerSequence} time=${state.clock.ledgerTimestamp} loans=${state.loans.length} redeemRequests=${state.redeemRequests.length}`,
+    `cycle start ledger=${state.clock.ledgerSequence} time=${state.clock.ledgerTimestamp} loans=${state.loans.length} redeemRequests=${state.redeemRequests.length} redemption=${state.redemption.status}`,
   );
+  if (state.redemption.status === "degraded") {
+    logger.warn(
+      `cycle degraded redemption="${state.redemption.error ?? "unknown error"}" complete_redeem=skipped`,
+    );
+  }
   for (const request of state.redeemRequests) {
     const ready = state.clock.ledgerSequence >= request.readyLedger;
     logger.info(
@@ -122,13 +128,14 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
     rpcUrl: config.rpcUrl,
     networkPassphrase: config.networkPassphrase,
     cover: config.cover,
+    gated: config.gated,
     keeper: { keypair, address },
     timeoutInSeconds: runtime.timeoutInSeconds ?? 60,
   };
 
   const outcomes: ActionOutcome[] = [];
   const errors: string[] = [];
-  for (const action of decision.actions) {
+  const runAction = async (action: KeeperAction): Promise<ActionOutcome> => {
     const subject = actionSubject(action);
     logger.info(
       `action=${action.kind} ${subject} reason="${action.reason}"`,
@@ -144,6 +151,64 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
     outcomes.push(outcome);
     if (outcome.status === "send_failed") {
       errors.push(`${action.kind} ${subject}: ${outcome.error}`);
+    }
+    return outcome;
+  };
+  const loanActions = decision.actions.filter((action) => action.kind !== "complete_redeem");
+  const redeemActions = decision.actions.filter((action) => action.kind === "complete_redeem");
+  const orphanSensitive: Array<{
+    action: Extract<KeeperAction, { kind: "sync_orphans" | "settle" }>;
+    outcome: ActionOutcome;
+  }> = [];
+  for (const action of loanActions) {
+    const outcome = await runAction(action);
+    if (action.kind === "sync_orphans" || action.kind === "settle") {
+      orphanSensitive.push({ action, outcome });
+    }
+  }
+  let deferReason: string | null = null;
+  if (redeemActions.length > 0 && orphanSensitive.length > 0) {
+    const failed = orphanSensitive.filter(({ outcome }) => outcome.status !== "sent");
+    if (failed.length > 0) {
+      deferReason = failed
+        .map(({ action, outcome }) => {
+          if (outcome.status === "sent") {
+            return `${action.kind} ${actionSubject(action)} sent`;
+          }
+          return `${action.kind} ${actionSubject(action)} ${outcome.status}: ${outcome.error}`;
+        })
+        .join("; ");
+    } else {
+      const escrowIds = [...new Set(orphanSensitive.map(({ action }) => action.escrow))];
+      try {
+        const afterLoans = await readLoanStates(readOptions, escrowIds);
+        const remaining = afterLoans
+          .map((loan) => ({
+            escrow: loan.escrow,
+            orphans: orphansFrom(loan.outstanding, loan.noteCollateral),
+          }))
+          .filter((entry) => entry.orphans > 0n);
+        if (remaining.length > 0) {
+          deferReason = `orphans remain outstanding: ${remaining
+            .map((entry) => `${entry.escrow} orphans=${entry.orphans}`)
+            .join("; ")}`;
+        }
+      } catch (error) {
+        deferReason = `could not verify orphans after loan actions: ${errorMessage(error)}`;
+      }
+    }
+  }
+  if (redeemActions.length > 0) {
+    if (deferReason !== null) {
+      for (const action of redeemActions) {
+        logger.warn(
+          `decision action=complete_redeem ${actionSubject(action)} skipped=deferred reason="${deferReason}"`,
+        );
+      }
+    } else {
+      for (const action of redeemActions) {
+        await runAction(action);
+      }
     }
   }
   const txHashes = outcomes.flatMap((outcome) =>

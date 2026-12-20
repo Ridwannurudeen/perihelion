@@ -40,6 +40,7 @@ export interface ResolvedConfig {
   deploymentPath: string;
   cover: string;
   pool: string;
+  gated: string;
   listedLoans: string[];
   /** Candidate holder addresses checked for pending redeem requests. */
   redeemers: string[];
@@ -241,6 +242,7 @@ export function resolveConfig(
   const contracts = deployment.contracts as DeploymentContractMap;
   const cover = requireContractId(contracts.cover, "contracts.cover");
   const pool = requireContractId(contracts.pool, "contracts.pool");
+  const gated = requireContractId(contracts.gated, "contracts.gated");
   const listedLoans = parseListedLoans(deployment.loans);
   const redeemers: string[] = [];
   addUnique(redeemers, parseDeploymentRedeemers(deployment));
@@ -287,6 +289,7 @@ export function resolveConfig(
     deploymentPath,
     cover,
     pool,
+    gated,
     listedLoans,
     redeemers,
     key,
@@ -304,6 +307,7 @@ export function describeConfig(config: ResolvedConfig): string {
     `deployment=${config.deploymentPath}`,
     `cover=${config.cover}`,
     `pool=${config.pool}`,
+    `gated=${config.gated}`,
     `redeemers=${config.redeemers.length}`,
     `key=${keyDescription}`,
     `maxTopup=${config.maxTopup}`,

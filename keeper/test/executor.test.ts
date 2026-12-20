@@ -79,7 +79,7 @@ describe("simulate before send", () => {
     expect(lines.join("\n")).toContain("HostError");
   });
 
-  it("never sends when building or simulating throws", async () => {
+  it("never sends when building or simulating throws a simulation error", async () => {
     const lines: string[] = [];
     const outcome = await simulateThenSend(ACTION, loggerInto(lines), async () => {
       throw new Error("Transaction simulation failed: HostError");
@@ -91,6 +91,41 @@ describe("simulate before send", () => {
     });
     expect(lines.join("\n")).toContain("simulation=rejected");
     expect(lines.join("\n")).not.toContain("sending=true");
+  });
+
+  it("propagates transport errors during build instead of treating them as simulation rejections", async () => {
+    const lines: string[] = [];
+    await expect(
+      simulateThenSend(ACTION, loggerInto(lines), async () => {
+        throw new Error("connect ETIMEDOUT 127.0.0.1:8010");
+      }),
+    ).rejects.toThrow("connect ETIMEDOUT 127.0.0.1:8010");
+    expect(lines.join("\n")).not.toContain("simulation=rejected");
+    expect(lines.join("\n")).not.toContain("sending=true");
+  });
+
+  it("logs SyncBlocked contract errors as an expected sync skip", async () => {
+    const lines: string[] = [];
+    const tx = call({
+      simulation: { error: "HostError: Error(Contract, #9)" },
+    });
+    const outcome = await simulateThenSend(ACTION, loggerInto(lines), async () => tx);
+    expect(outcome.status).toBe("simulation_rejected");
+    expect(tx.sends).toBe(0);
+    const text = lines.join("\n");
+    expect(text).toContain("action=sync_orphans escrow=CESCROW");
+    expect(text).toContain("skipped=SyncBlocked");
+  });
+
+  it("logs a thrown SyncBlocked simulation error as an expected sync skip", async () => {
+    const lines: string[] = [];
+    const outcome = await simulateThenSend(ACTION, loggerInto(lines), async () => {
+      throw new Error(
+        "Transaction simulation failed: HostError: Error(Contract, #9) SyncBlocked",
+      );
+    });
+    expect(outcome.status).toBe("simulation_rejected");
+    expect(lines.join("\n")).toContain("skipped=SyncBlocked");
   });
 
   it("never sends without simulation data, transaction data, or a complete restore", async () => {

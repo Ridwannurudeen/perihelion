@@ -19,7 +19,9 @@ import {
   type LoanState,
   type LoanStatus,
   type RedeemRequestState,
+  type RedemptionState,
 } from "./domain.js";
+import { errorMessage } from "./logger.js";
 
 export interface ChainReadOptions {
   rpcUrl: string;
@@ -37,6 +39,13 @@ interface SacBalanceClient {
     args: { id: string },
     options?: MethodOptions,
   ) => Promise<AssembledTransaction<bigint>>;
+}
+
+interface SacAuthorizationClient {
+  authorized: (
+    args: { id: string },
+    options?: MethodOptions,
+  ) => Promise<AssembledTransaction<boolean>>;
 }
 
 function readClientOptions(
@@ -69,7 +78,8 @@ export function isSimulationError(error: unknown): boolean {
     error.message.includes("Transaction simulation failed:") ||
     error.message.includes("Simulation failed") ||
     error.message.includes("HostError:") ||
-    error.message.includes("Error(Contract")
+    error.message.includes("Error(Contract") ||
+    error.message.includes("SyncBlocked")
   );
 }
 
@@ -306,19 +316,23 @@ export async function readRedeemRequests(
   return requests;
 }
 
-export async function readKeeperState(
+export async function readSacAuthorized(
+  rpcUrl: string,
+  networkPassphrase: string,
+  sac: string,
+  address: string,
+): Promise<boolean> {
+  const client = await ContractClient.from<SacAuthorizationClient>(
+    readClientOptions(rpcUrl, networkPassphrase, sac),
+  );
+  const tx = await client.authorized({ id: address });
+  return tx.result;
+}
+
+export async function readLoanStates(
   options: ChainReadOptions,
   escrowIds: readonly string[],
-): Promise<KeeperState> {
-  const server = new Server(options.rpcUrl, {
-    allowHttp: options.rpcUrl.startsWith("http://"),
-  });
-  const latest = await server.getLatestLedger();
-  const clock: KeeperClock = {
-    ledgerSequence: latest.sequence,
-    ledgerTimestamp: parseLedgerCloseTime(latest.closeTime),
-  };
-
+): Promise<LoanState[]> {
   const cover = new CoverClient(
     readClientOptions(options.rpcUrl, options.networkPassphrase, options.cover),
   );
@@ -420,9 +434,31 @@ export async function readKeeperState(
       auction,
     });
   }
+  return loans;
+}
 
-  const eventHolders = await discoverRedeemRequestHolders(server, options.cover);
-  const holderCandidates = [...new Set([...options.redeemers, ...eventHolders])];
-  const redeemRequests = await readRedeemRequests(server, options.cover, holderCandidates);
-  return { clock, cover: options.cover, loans, redeemRequests };
+export async function readKeeperState(
+  options: ChainReadOptions,
+  escrowIds: readonly string[],
+): Promise<KeeperState> {
+  const server = new Server(options.rpcUrl, {
+    allowHttp: options.rpcUrl.startsWith("http://"),
+  });
+  const latest = await server.getLatestLedger();
+  const clock: KeeperClock = {
+    ledgerSequence: latest.sequence,
+    ledgerTimestamp: parseLedgerCloseTime(latest.closeTime),
+  };
+  const loans = await readLoanStates(options, escrowIds);
+  let redeemRequests: RedeemRequestState[] = [];
+  let redemption: RedemptionState = { status: "ok", error: null };
+  try {
+    const eventHolders = await discoverRedeemRequestHolders(server, options.cover);
+    const holderCandidates = [...new Set([...options.redeemers, ...eventHolders])];
+    redeemRequests = await readRedeemRequests(server, options.cover, holderCandidates);
+  } catch (error) {
+    redeemRequests = [];
+    redemption = { status: "degraded", error: errorMessage(error) };
+  }
+  return { clock, cover: options.cover, loans, redeemRequests, redemption };
 }
