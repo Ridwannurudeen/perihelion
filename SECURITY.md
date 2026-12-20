@@ -75,7 +75,7 @@ All 50 attack tests in `gates/src/attacks.rs`, mapped to the actor each guards a
 | `full_liquidation_fill_still_settles` | Outsider / keeper | Full fill leaves zero debt and collateral; settle or repay still works; backstop carries unpaid debt. |
 | `zero_debt_with_collateral_still_settles` | Keeper | 0.85-price full fill leaves no debt but some collateral; settle and repay still work. |
 | `unauthorized_outsider_cannot_register_or_withdraw_note` | Outsider / issuer | Issuer-unauthorized outsider fails `register_redeemer` (`NotAuthorized`) and cannot withdraw NOTE (`NotAllowed`). |
-| `redeem_cannot_drain_unsettled_backing` | Outsider | NOTE from an open loan cannot request redemption until the loan settles and pools its orphans. |
+| `redeem_cannot_drain_unsettled_backing` | Outsider | A redemption request cannot reserve backing that has not entered the shared pool. An open loan can pool its orphans through `sync_orphans` before settlement. |
 | `note_cannot_be_borrowed` | Outsider | With NOTE `l_factor` zero, borrowing NOTE against USDC collateral fails. |
 | `note_borrow_succeeds_when_lfactor_nonzero_control` | Control | With `l_factor` 0.9 the same NOTE borrow succeeds, showing the guard is `l_factor`. |
 | `note_unborrowable_with_zero_l_factor_alone` | Outsider | Zero `l_factor` alone blocks dust and normal NOTE borrows even when `util` and `max_util` allow them. |
