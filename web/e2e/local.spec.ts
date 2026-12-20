@@ -676,6 +676,71 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
 
   await test.step("settle has the cover fill a decayed auction and the backstop absorb the rest", async () => {
     expect(loanCAuctionHash).toMatch(/^[0-9a-f]{64}$/);
+    await switchRole(page, "stranger");
+    await selectLoan(page, loanC);
+    const settleCard = page
+      .locator(".action-card")
+      .filter({ hasText: "Settle loan" });
+    const topupField = settleCard.locator('input[id^="settle-topup-"]');
+    const stripUsdc = (text: string) =>
+      text.replace(/\s*USDC\s*$/, "").trim();
+    const pollChangedEstimate = async (previous: string): Promise<string> => {
+      let found = "";
+      await expect
+        .poll(
+          async () => {
+            const refresh = page.getByRole("button", {
+              name: "Refresh",
+              exact: true,
+            });
+            if (await refresh.isEnabled()) await refresh.click();
+            await page.waitForTimeout(700);
+            const strong = settleCard.locator(".estimate-update strong");
+            if ((await strong.count()) === 0) return false;
+            const shown = stripUsdc(await strong.first().innerText());
+            if (shown !== "" && shown !== previous) {
+              found = shown;
+              return true;
+            }
+            return false;
+          },
+          { timeout: 60_000, intervals: [1_500] },
+        )
+        .toBe(true);
+      return found;
+    };
+
+    // An explicit max top-up survives a refresh; accepting an estimate stores
+    // that exact value, and two successive estimate changes keep it fixed
+    // until the user accepts again. Transferring USDC into the escrow changes
+    // the live shortfall deterministically.
+    await expect(topupField).toBeVisible({ timeout: 30_000 });
+    await topupField.fill("5");
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(topupField).toHaveValue("5");
+    await expect(settleCard.locator(".estimate-update")).toBeVisible();
+    await settleCard
+      .getByRole("button", { name: /Use updated estimate/ })
+      .click();
+    await expect(topupField).not.toHaveValue("5");
+    const acceptedFirst = await topupField.inputValue();
+    await expect(settleCard.locator(".estimate-update")).toHaveCount(0);
+
+    transferUsdcFromWhale(loanC, ONE);
+    const estimateSecond = await pollChangedEstimate(acceptedFirst);
+    expect(estimateSecond).not.toBe("");
+    await expect(topupField).toHaveValue(acceptedFirst);
+    await settleCard
+      .getByRole("button", { name: /Use updated estimate/ })
+      .click();
+    await expect(topupField).toHaveValue(estimateSecond);
+    await expect(settleCard.locator(".estimate-update")).toHaveCount(0);
+
+    transferUsdcFromWhale(loanC, ONE);
+    const estimateThird = await pollChangedEstimate(estimateSecond);
+    expect(estimateThird).not.toBe("");
+    await expect(topupField).toHaveValue(estimateSecond);
+
     // Past block +300 the bid has decayed to half, so a 50% fill repays
     // only a quarter of the debt while taking half the NOTE.
     await waitForAuctionWindow(loanC, 100);
@@ -694,61 +759,10 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
     expect(loanCDTokens).toBeGreaterThan(0n);
     await switchRole(page, "stranger");
     await selectLoan(page, loanC);
-    const settleCard = page
-      .locator(".action-card")
-      .filter({ hasText: "Settle loan" });
     await expect(settleCard.locator(".settle-branch-coverFill")).toContainText(
       "the cover fills the decayed auction and the backstop absorbs the residual debt",
       { timeout: 30_000 },
     );
-    // An explicit max top-up survives a refresh; accepting an estimate stores
-    // that exact value, and two successive estimate changes keep it fixed
-    // until the user accepts again.
-    const topupField = settleCard.locator('input[id^="settle-topup-"]');
-    const stripUsdc = (text: string) =>
-      text.replace(/\s*USDC\s*$/, "").trim();
-    await topupField.fill("5");
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
-    await expect(topupField).toHaveValue("5");
-    await expect(settleCard.locator(".estimate-update")).toBeVisible();
-    await settleCard
-      .getByRole("button", { name: /Use updated estimate/ })
-      .click();
-    await expect(topupField).not.toHaveValue("5");
-    const acceptedFirst = await topupField.inputValue();
-    await expect(settleCard.locator(".estimate-update")).toHaveCount(0);
-
-    let estimateSecond = "";
-    for (let attempt = 0; attempt < 40 && !estimateSecond; attempt += 1) {
-      const refresh = page.getByRole("button", { name: "Refresh", exact: true });
-      if (await refresh.isEnabled()) await refresh.click();
-      await page.waitForTimeout(2_500);
-      const strong = settleCard.locator(".estimate-update strong");
-      if ((await strong.count()) > 0) {
-        const shown = stripUsdc(await strong.first().innerText());
-        if (shown !== acceptedFirst) estimateSecond = shown;
-      }
-    }
-    expect(estimateSecond).not.toBe("");
-    await expect(topupField).toHaveValue(acceptedFirst);
-    await settleCard
-      .getByRole("button", { name: /Use updated estimate/ })
-      .click();
-    await expect(topupField).toHaveValue(estimateSecond);
-    await expect(settleCard.locator(".estimate-update")).toHaveCount(0);
-
-    let estimateThird = "";
-    for (let attempt = 0; attempt < 40 && !estimateThird; attempt += 1) {
-      const refresh = page.getByRole("button", { name: "Refresh", exact: true });
-      if (await refresh.isEnabled()) await refresh.click();
-      await page.waitForTimeout(2_500);
-      const strong = settleCard.locator(".estimate-update strong");
-      if ((await strong.count()) > 0) {
-        const shown = stripUsdc(await strong.first().innerText());
-        if (shown !== estimateSecond) estimateThird = shown;
-      }
-    }
-    expect(estimateThird).not.toBe("");
     await expect(topupField).toHaveValue(estimateSecond);
     const receipt = await clickAndWaitReceipt(
       page,
