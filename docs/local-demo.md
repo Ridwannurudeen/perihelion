@@ -2,9 +2,9 @@
 
 `NETWORK=local make demo` (or `bash scripts/demo-local.sh`) rehearses the
 testnet demo through redemption request and title delivery on a local Stellar
-network, with no testnet transactions. Redemption completion was separately
-demonstrated in the keeper's local long-redemption run
-(`keeper/test/local/long-redeem.result.md:23-32`). Local
+network, with no testnet transactions (`docs/testnet/runbook-dec26.md:172`).
+Redemption completion was separately demonstrated in the keeper's local
+long-redemption run (`keeper/test/local/long-redeem.result.md:23-32`). Local
 runs are local evidence, not testnet evidence, and simulations are labelled
 separately from confirmed transactions.
 
