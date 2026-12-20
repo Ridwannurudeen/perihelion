@@ -2387,6 +2387,21 @@ fn settle_succeeds_with_cover_deauthorized() {
     assert_eq!(f.usdc.token.balance(&buyer), 7_853_748_925);
     assert!(RESERVE - 7_853_748_925 < debt);
 
+    f.env.mock_auths(&[]);
+    let blocked = escrow.try_sync_orphans();
+    f.env.mock_all_auths();
+    assert_eq!(
+        blocked,
+        Err(Ok(Error::from_contract_error(
+            EscrowError::SyncBlocked as u32
+        )))
+    );
+    assert_eq!(cf.cover.outstanding(&escrow_id), orphans);
+    assert_eq!(cf.cover.pooled_notes(), 0);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+    assert_eq!(f.gated.token.balance(&escrow_id), orphans);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), 0);
+
     f.gated.admin.set_authorized(&cf.cover_id, &true);
     sync_orphans(&f.env, &escrow_id);
     assert_eq!(cf.cover.outstanding(&escrow_id), 0);

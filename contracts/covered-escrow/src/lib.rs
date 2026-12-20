@@ -17,13 +17,14 @@
 //! That orphaned NOTE still counts as the escrow's outstanding NOTE in the
 //! cover while the escrow still holds its own NOTE as collateral. Anyone may
 //! call `sync_orphans` while the loan is Open or Settled to move
-//! `min(GATED held, orphans)` GATED to the cover and call `pool_orphans`, which
+//! up to one GATED per orphaned NOTE to the cover and call `pool_orphans`, which
 //! computes the orphan count itself and adds it to one market-wide redemption
 //! pool. `repay` and `settle` do the same after burning the NOTE they withdrew
 //! and kept. If the GATED transfer to the cover fails (for example because the
 //! issuer deauthorized the escrow or the cover), nothing is recorded: the
 //! orphans stay outstanding and the GATED stays reserved in the escrow, while
-//! settlement still succeeds and a later `sync_orphans` retries the pooling.
+//! repayment and settlement still succeed. Explicit `sync_orphans` reports
+//! `SyncBlocked` until the transfer can succeed.
 //! After pooling, the escrow's outstanding covers only its own unwithdrawn
 //! NOTE, and `claim` releases the GATED above outstanding and any borrower
 //! entitlement to the buyer. Any orphaned-NOTE holder redeems from the
@@ -92,6 +93,7 @@ pub enum EscrowError {
     MaxBelowDebt = 6,
     NoteBorrowable = 7,
     AuctionDecaying = 8,
+    SyncBlocked = 9,
 }
 
 #[contracttype]
@@ -326,18 +328,19 @@ fn orphan_notes(e: &Env, loan: &Loan, me: &Address) -> i128 {
 /// actually holds, and only then asks the cover to record both sides together.
 /// If the transfer fails, the orphans stay outstanding and the GATED stays
 /// reserved in the escrow for a later retry.
-fn pool_orphans(e: &Env, loan: &Loan, me: &Address) {
+fn pool_orphans(e: &Env, loan: &Loan, me: &Address) -> Result<(), EscrowError> {
     let orphans = orphan_notes(e, loan, me);
     if orphans == 0 {
-        return;
+        return Ok(());
     }
     let gated = token::Client::new(e, &loan.gated);
     let held = (gated.balance(me) - borrower_gated(e)).max(0);
     let moved = if held < orphans { held } else { orphans };
     if moved > 0 && gated.try_transfer(me, &loan.cover, &moved).is_err() {
-        return;
+        return Err(EscrowError::SyncBlocked);
     }
     CoverClient::new(e, &loan.cover).pool_orphans(me, &moved);
+    Ok(())
 }
 
 #[contractimpl]
@@ -439,14 +442,17 @@ impl CoveredEscrow {
     }
 
     /// Bring any orphaned NOTE backing into the cover's shared redemption pool.
-    /// Anyone may call it while the loan is Open or Settled.
+    /// Anyone may call it while the loan is Open or Settled. Fails with
+    /// `SyncBlocked` if the GATED transfer is rejected.
     pub fn sync_orphans(e: Env) {
         let loan = load(&e);
         if loan.status == Status::Funded {
             panic_with_error!(&e, EscrowError::WrongState);
         }
         let me = e.current_contract_address();
-        pool_orphans(&e, &loan, &me);
+        if let Err(error) = pool_orphans(&e, &loan, &me) {
+            panic_with_error!(&e, error);
+        }
     }
 
     /// The borrower closes the loan normally: pays up to `max_amount` of USDC
@@ -508,7 +514,7 @@ impl CoveredEscrow {
         if withdrawn > 0 {
             CoverClient::new(&e, &loan.cover).burn_for(&me, &withdrawn);
         }
-        pool_orphans(&e, &loan, &me);
+        let _ = pool_orphans(&e, &loan, &me);
         let cash = token::Client::new(&e, &loan.cash);
         let refund = cash.balance(&me) - loan.reserve;
         if refund > 0 {
@@ -653,7 +659,7 @@ impl CoveredEscrow {
             if withdrawn > 0 {
                 CoverClient::new(&e, &loan.cover).burn_for(&me, &withdrawn);
             }
-            pool_orphans(&e, &loan, &me);
+            let _ = pool_orphans(&e, &loan, &me);
             loan.status = Status::Settled;
             store(&e, &loan);
             return;
@@ -719,7 +725,7 @@ impl CoveredEscrow {
         if withdrawn > 0 {
             CoverClient::new(&e, &loan.cover).burn_for(&me, &withdrawn);
         }
-        pool_orphans(&e, &loan, &me);
+        let _ = pool_orphans(&e, &loan, &me);
 
         loan.status = Status::Settled;
         store(&e, &loan);

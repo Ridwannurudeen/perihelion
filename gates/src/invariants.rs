@@ -696,8 +696,14 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
             };
             let escrow = CoveredEscrowClient::new(&cf.f.env, &escrow_id);
             cf.f.env.mock_auths(&[]);
-            escrow.sync_orphans();
+            let result = escrow.try_sync_orphans();
             cf.f.env.mock_all_auths();
+            if let Err(error) = result {
+                assert_eq!(
+                    error,
+                    Ok(Error::from_contract_error(EscrowError::SyncBlocked as u32))
+                );
+            }
         }
         Op::Repay { slot } => {
             let start = *slot as usize % count;
