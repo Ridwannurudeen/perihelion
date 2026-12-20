@@ -4,6 +4,7 @@ export default function How() {
       <section id="flow">
         <h2>Three states of a loan</h2>
         <svg
+          className="lifecycle"
           role="img"
           aria-label="The buyer can cancel a funded loan before it opens. An open loan ends in repayment or settlement. All three exits are final."
           viewBox="0 0 400 156"
@@ -13,8 +14,22 @@ export default function How() {
           fontSize="16"
         >
           <g stroke="#be3516" strokeWidth="1.5" fill="none">
-            <path d="M56 77H186m-7-5 7 5-7 5M214 77H344m-7-5 7 5-7 5" />
-            <path d="M42 63Q60 18 164 18M236 18Q340 18 358 63m-8-4 8 4 3-9" />
+            <g id="paths">
+              <path id="draw" pathLength="1" d="M56 77H186l-7-5 7 5-7 5" />
+              <path id="close" pathLength="1" d="M214 77H344l-7-5 7 5-7 5" />
+              <path id="cancel-start" pathLength="1" d="M42 63Q60 18 164 18" />
+              <path
+                id="cancel"
+                pathLength="1"
+                d="M236 18Q340 18 358 63l-8-4 8 4 3-9"
+              />
+            </g>
+            <g className="legs">
+              <use href="#draw" />
+              <use href="#close" />
+              <use href="#cancel-start" />
+              <use href="#cancel" />
+            </g>
           </g>
           <circle
             cx="42"

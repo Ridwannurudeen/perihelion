@@ -25,7 +25,7 @@ function BalancePill({
   return (
     <span className={`balance-pill tone-${tone}`} title={title}>
       <span className="balance-pill-label">{label}</span>
-      <strong>{text}</strong>
+      <strong key={text}>{text}</strong>
     </span>
   );
 }

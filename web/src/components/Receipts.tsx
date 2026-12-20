@@ -59,7 +59,7 @@ export function ReceiptCard({
             {role.label} · {role.step}
           </div>
         </div>
-        <StatusBadge receipt={receipt} />
+        <StatusBadge key={receipt.id} receipt={receipt} />
       </div>
       {receipt.status === "confirmed" ? (
         <>
@@ -75,7 +75,7 @@ export function ReceiptCard({
       ) : (
         <>
           <div className="receipt-rejection">
-            <div className="rejection-label">{receipt.errorLabel ?? "Call failed"}</div>
+            <div key={receipt.id} className="rejection-label">{receipt.errorLabel ?? "Call failed"}</div>
             <p className="receipt-summary">{receipt.summary}</p>
           </div>
           {receipt.testProof ? (

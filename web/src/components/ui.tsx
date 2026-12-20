@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { formatInteger, shortAddress } from "../lib/format";
 import { useNetwork } from "../lib/network";
+import { ms } from "../motion";
 import { CheckIcon, CopyIcon, ExternalIcon } from "./icons";
 
 export async function copyText(text: string): Promise<boolean> {
@@ -38,17 +39,20 @@ export function CopyButton({
   className?: string;
 }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const reset = useRef<number | undefined>(undefined);
 
   const handleCopy = async () => {
     const ok = await copyText(text);
     setState(ok ? "copied" : "failed");
-    window.setTimeout(() => setState("idle"), 1600);
+    window.clearTimeout(reset.current);
+    reset.current = window.setTimeout(() => setState("idle"), ms.copyHold);
   };
 
   return (
     <button
       type="button"
       className={`icon-btn ${className}`.trim()}
+      data-copy={state}
       onClick={() => void handleCopy()}
       aria-label={state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : label}
       title={state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : label}
@@ -145,7 +149,7 @@ export function TxLink({
 }
 
 export function StatusStamp({ status }: { status: "Funded" | "Open" | "Settled" }) {
-  return <span className={`stamp status-${status.toLowerCase()}`}>{status}</span>;
+  return <span key={status} className={`stamp status-${status.toLowerCase()}`}>{status}</span>;
 }
 
 export function Field({

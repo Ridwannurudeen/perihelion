@@ -38,7 +38,7 @@ export function CheckIcon({ size = 14 }: IconProps) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="M3 8.5 6.5 12 13 4.5" />
+      <path pathLength="1" d="M3 8.5 6.5 12 13 4.5" />
     </svg>
   );
 }

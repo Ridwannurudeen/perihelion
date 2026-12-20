@@ -1,0 +1,39 @@
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+}
+
+::view-transition {
+  pointer-events: none;
+}
+:root:has(#root:empty)::view-transition-group(root),
+:root:has(#root:empty)::view-transition-old(root),
+:root:has(#root:empty)::view-transition-new(root) {
+  animation-play-state: paused;
+}
+::view-transition-group(root),
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--route);
+  animation-timing-function: var(--enter);
+}
+:root[data-motion="off"] *,
+:root[data-motion="off"] *::before,
+:root[data-motion="off"] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+:root[data-motion="off"]::view-transition-group(root),
+:root[data-motion="off"]::view-transition-old(root),
+:root[data-motion="off"]::view-transition-new(root) {
+  animation: none !important;
+  transition: none !important;
+}
+:root[data-hidden] *,
+:root[data-hidden] *::before,
+[data-paused],
+[data-paused]::before,
+[data-paused] * {
+  animation-play-state: paused !important;
+}

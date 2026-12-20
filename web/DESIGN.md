@@ -38,4 +38,4 @@ The landing page requests unsigned simulations for the reserve list and oracle d
 
 ## Motion
 
-The foreground body approaches its final position once over 1.8 seconds. Keep the console pulse, loading spinners and receipt stamps at their existing timings. Reduced motion skips the transit and reduces console animation and transition durations to 0.001 ms with a single iteration.
+The foreground body approaches over 1.8 seconds and continues around the sun. See [the motion brief](MOTION.md) for orbital timing, console feedback and the static version.

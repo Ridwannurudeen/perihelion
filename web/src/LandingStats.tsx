@@ -103,7 +103,7 @@ export default function LandingStats() {
       {labels.map((label, index) => (
         <div key={label}>
           <dt>{label}</dt>
-          <dd>
+          <dd className={values ? "resolved" : undefined}>
             {values?.[index] ??
               (__TESTNET_READS__ ? "Reading…" : "Unavailable")}
           </dd>

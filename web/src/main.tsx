@@ -2,8 +2,29 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { metadata, resolveRoute } from "./routes";
 import "./fonts.css";
+import "./motion.css";
+import { installMotion } from "./motion";
+
+installMotion();
 
 async function loadConsole() {
+  const loops = new IntersectionObserver((entries) => {
+    for (const entry of entries)
+      entry.target.toggleAttribute("data-paused", !entry.isIntersecting);
+  });
+  document.addEventListener("animationstart", ({ target, animationName }) => {
+    if (target instanceof Element && ["spin", "pulse"].includes(animationName))
+      loops.observe(target);
+  });
+  document.addEventListener("animationcancel", ({ target, animationName }) => {
+    if (
+      target instanceof Element &&
+      ["spin", "pulse"].includes(animationName)
+    ) {
+      loops.unobserve(target);
+      target.removeAttribute("data-paused");
+    }
+  });
   // Install Buffer before evaluating the generated Stellar bindings.
   const { Buffer } = await import("buffer");
   (window as Window & { Buffer?: typeof Buffer }).Buffer ??= Buffer;

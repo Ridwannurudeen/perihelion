@@ -34,7 +34,15 @@ function Reader({ route, children }: { route: Article; children: ReactNode }) {
           <g transform="translate(180 110) rotate(-23)">
             <circle r="61" fill="#ed491c" />
             {[36, 52, 68, 84].map((ry) => (
-              <ellipse key={ry} rx="179" ry={ry} stroke="#958c7c" fill="none" />
+              <ellipse
+                className="rail"
+                pathLength="1"
+                key={ry}
+                rx="179"
+                ry={ry}
+                stroke="#958c7c"
+                fill="none"
+              />
             ))}
             <path
               d="M-59 34 Q0 38 59 34 M-59 49 Q0 55 59 49"
@@ -91,6 +99,33 @@ export function Site({
   useLayoutEffect(() => {
     // Reapply the fragment once the lazy page has mounted its targets.
     if (location.hash) location.replace(location.hash);
+    const reveal = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.intersectionRatio >= 0.6) {
+            entry.target.classList.add("tracing");
+            reveal.unobserve(entry.target);
+          }
+        }
+      },
+      {
+        rootMargin: `0px 0px -${Math.round(innerHeight * 0.3)}px`,
+        threshold: 0.6,
+      },
+    );
+    const visibility = new IntersectionObserver((entries) => {
+      for (const entry of entries)
+        entry.target.toggleAttribute("data-paused", !entry.isIntersecting);
+    });
+    const steps = ".lifecycle, #mechanism li + li h3";
+    document.querySelectorAll(steps).forEach((item) => reveal.observe(item));
+    document
+      .querySelectorAll(steps + ", .reader-orbit, .landing-stats")
+      .forEach((item) => visibility.observe(item));
+    return () => {
+      reveal.disconnect();
+      visibility.disconnect();
+    };
   }, []);
   const links = Object.entries(pages).map(([url, [label]]) => (
     <a key={url} href={url} aria-current={route === url ? "page" : undefined}>

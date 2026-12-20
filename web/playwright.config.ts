@@ -19,6 +19,7 @@ export default defineConfig({
     actionTimeout: 20_000,
     navigationTimeout: 30_000,
     ...devices["Desktop Chrome"],
+    reducedMotion: "reduce",
   },
   webServer: {
     command: "npm run dev -- --host 127.0.0.1 --port 5173 --strictPort",

@@ -184,24 +184,24 @@ function LoanDetail({
       <div className="figure-grid">
         <div className="figure">
           <div className="figure-label">Reserve</div>
-          <div className="figure-value">{formatUnits(loan.reserve)}</div>
+          <div key={loan.reserve} className="figure-value">{formatUnits(loan.reserve)}</div>
           <div className="figure-sub">USDC reserved by the buyer</div>
         </div>
         <div className="figure">
           <div className="figure-label">Collateral</div>
-          <div className="figure-value">{formatUnits(loan.collateral_amount)}</div>
+          <div key={loan.collateral_amount} className="figure-value">{formatUnits(loan.collateral_amount)}</div>
           <div className="figure-sub">
             {loan.collateral_amount > 0n ? "GATED posted by the borrower" : "GATED posts when the borrower opens"}
           </div>
         </div>
         <div className="figure">
           <div className="figure-label">Blend debt</div>
-          <div className="figure-value">{formatUnits(snapshot.debt)}</div>
+          <div key={snapshot.debt} className="figure-value">{formatUnits(snapshot.debt)}</div>
           <div className="figure-sub">USDC · from Blend positions</div>
         </div>
         <div className="figure">
           <div className="figure-label">Maturity</div>
-          <div className="figure-value figure-value-date">
+          <div key={loan.maturity} className="figure-value figure-value-date">
             {formatTimestamp(loan.maturity)}
           </div>
           <div className="figure-sub">{formatRelativeTime(loan.maturity, now)}</div>
@@ -211,19 +211,19 @@ function LoanDetail({
       <div className="mini-grid">
         <div className="mini-figure">
           <div className="figure-label">GATED held in escrow</div>
-          <div className="mini-value tone-gated">{formatUnits(snapshot.gatedHeld)}</div>
+          <div key={snapshot.gatedHeld} className="mini-value tone-gated">{formatUnits(snapshot.gatedHeld)}</div>
           <div className="figure-sub">
             buyer can claim {formatUnits(snapshot.claimableGated)}
           </div>
         </div>
         <div className="mini-figure">
           <div className="figure-label">NOTE outstanding</div>
-          <div className="mini-value tone-note">{formatUnits(snapshot.outstanding)}</div>
+          <div key={snapshot.outstanding} className="mini-value tone-note">{formatUnits(snapshot.outstanding)}</div>
           <div className="figure-sub">minted for this escrow by the cover</div>
         </div>
         <div className="mini-figure">
           <div className="figure-label">NOTE collateral in Blend</div>
-          <div className="mini-value">{formatUnits(snapshot.noteCollateral)}</div>
+          <div key={snapshot.noteCollateral} className="mini-value">{formatUnits(snapshot.noteCollateral)}</div>
           <div className="figure-sub">
             {snapshot.noteCollateralRaw > 0n
               ? "from the escrow's Blend position"
@@ -232,7 +232,7 @@ function LoanDetail({
         </div>
         <div className="mini-figure">
           <div className="figure-label">USDC cash in escrow</div>
-          <div className="mini-value tone-usdc">{formatUnits(snapshot.usdcCash)}</div>
+          <div key={snapshot.usdcCash} className="mini-value tone-usdc">{formatUnits(snapshot.usdcCash)}</div>
           <div className="figure-sub">
             {snapshot.status === "Settled" && snapshot.usdcCash > 0n
               ? "held for the buyer's claim"
