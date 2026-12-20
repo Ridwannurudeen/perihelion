@@ -241,12 +241,14 @@ impl LoanEscrow {
         let me = e.current_contract_address();
         let collateral = token::Client::new(&e, &loan.collateral);
         let held = collateral.balance(&me);
-        if held == 0 {
-            panic_with_error!(&e, EscrowError::NothingToClaim);
-        }
-        collateral.transfer(&me, &loan.buyer, &held);
         let cash = token::Client::new(&e, &loan.cash);
         let left = cash.balance(&me);
+        if held == 0 && left == 0 {
+            panic_with_error!(&e, EscrowError::NothingToClaim);
+        }
+        if held > 0 {
+            collateral.transfer(&me, &loan.buyer, &held);
+        }
         if left > 0 {
             cash.transfer(&me, &loan.buyer, &left);
         }

@@ -230,11 +230,15 @@ fn approved_buyer_claims_after_settle() {
     sign_settle(&c, &c.borrower);
     c.escrow.settle(&c.borrower);
     c.f.env.mock_all_auths();
-    c.escrow.claim();
-    assert_eq!(c.f.gated.token.balance(&c.buyer), COLLATERAL);
+
+    let remaining = c.f.usdc.token.balance(&c.escrow.address);
+    assert!(remaining > 0, "unused reserve remains in the escrow");
+    c.f.gated.admin.clawback(&c.escrow.address, &COLLATERAL);
     assert_eq!(c.f.gated.token.balance(&c.escrow.address), 0);
-    assert!(
-        c.f.usdc.token.balance(&c.buyer) > 0,
-        "unused reserve returns to the buyer"
-    );
+
+    c.escrow.claim();
+    assert_eq!(c.f.gated.token.balance(&c.buyer), 0);
+    assert_eq!(c.f.gated.token.balance(&c.escrow.address), 0);
+    assert_eq!(c.f.usdc.token.balance(&c.buyer), remaining);
+    assert_eq!(c.f.usdc.token.balance(&c.escrow.address), 0);
 }
