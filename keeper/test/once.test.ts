@@ -14,7 +14,11 @@ const mocks = vi.hoisted(() => ({
   state: null as KeeperState | null,
   escrowBuildError: null as Error | null,
   coverBuildError: null as Error | null,
+  readLoanStates: vi.fn(),
   settleBuilds: 0,
+  settleSends: 0,
+  syncBuilds: 0,
+  syncSends: 0,
   redeemBuilds: 0,
 }));
 
@@ -27,7 +31,7 @@ vi.mock("../src/chain.js", async (importOriginal) => {
       if (!mocks.state) throw new Error("test state not set");
       return mocks.state;
     },
-    readLoanStates: async () => [],
+    readLoanStates: (...args: unknown[]) => mocks.readLoanStates(...args),
   };
 });
 
@@ -36,11 +40,31 @@ vi.mock("../src/contracts/covered-escrow.js", () => ({
   Client: class {
     async settle() {
       mocks.settleBuilds += 1;
-      throw mocks.escrowBuildError ?? new Error("unexpected settle build");
+      if (mocks.escrowBuildError) throw mocks.escrowBuildError;
+      return {
+        simulation: { transactionData: { resourceFee: 100 } },
+        signAndSend: async () => {
+          mocks.settleSends += 1;
+          return {
+            sendTransactionResponse: { hash: "a".repeat(64) },
+            getTransactionResponse: { status: "SUCCESS", ledger: 43 },
+          };
+        },
+      };
     }
 
     async sync_orphans() {
-      throw new Error("unexpected sync_orphans build");
+      mocks.syncBuilds += 1;
+      return {
+        simulation: { transactionData: { resourceFee: 100 } },
+        signAndSend: async () => {
+          mocks.syncSends += 1;
+          return {
+            sendTransactionResponse: { hash: "c".repeat(64) },
+            getTransactionResponse: { status: "SUCCESS", ledger: 44 },
+          };
+        },
+      };
     }
   },
 }));
@@ -94,6 +118,19 @@ const MATURED_LOAN: LoanState = {
   auction: null,
 };
 
+const ORPHANED_LOAN: LoanState = {
+  escrow: ESCROW,
+  pool: POOL,
+  status: "Settled",
+  maturity: 5_000_000n,
+  debt: 0n,
+  cashBalance: 0n,
+  keeperCashBalance: 0n,
+  outstanding: 1_000n,
+  noteCollateral: 975n,
+  auction: null,
+};
+
 const READY_REDEEM: RedeemRequestState = {
   holder: HOLDER,
   amount: 100n,
@@ -127,7 +164,11 @@ beforeEach(() => {
   mocks.state = null;
   mocks.escrowBuildError = null;
   mocks.coverBuildError = null;
+  mocks.readLoanStates.mockReset().mockResolvedValue([]);
   mocks.settleBuilds = 0;
+  mocks.settleSends = 0;
+  mocks.syncBuilds = 0;
+  mocks.syncSends = 0;
   mocks.redeemBuilds = 0;
 });
 
@@ -167,5 +208,45 @@ describe("once mode outcome reporting", () => {
     expect(report.outcomes[0].status).toBe("simulation_rejected");
     expect(mocks.redeemBuilds).toBe(1);
     expect(lines.join("\n")).toContain("skipped=PayoutBelowMin");
+  });
+
+  it("post_sync_rpc_timeout_fails_once_mode", async () => {
+    mocks.state = keeperState({
+      loans: [ORPHANED_LOAN],
+      redeemRequests: [READY_REDEEM],
+    });
+    mocks.readLoanStates.mockRejectedValue(
+      new Error("connect ETIMEDOUT 127.0.0.1:8010"),
+    );
+    const lines: string[] = [];
+
+    await expect(runCli(["once"], env, loggerInto(lines))).rejects.toThrow(
+      /cycle completed with errors: .*connect ETIMEDOUT/,
+    );
+    expect(mocks.syncBuilds).toBe(1);
+    expect(mocks.syncSends).toBe(1);
+    expect(mocks.redeemBuilds).toBe(0);
+    const text = lines.join("\n");
+    expect(text).toContain("skipped=deferred");
+    expect(text).toContain("could not verify orphans after loan actions");
+  });
+
+  it("degraded_redemption_reads_fail_once_after_loan_maintenance", async () => {
+    mocks.state = keeperState({
+      loans: [MATURED_LOAN],
+      redeemRequests: [READY_REDEEM],
+      redemption: { status: "degraded", error: "getEvents unavailable" },
+    });
+    const lines: string[] = [];
+
+    await expect(runCli(["once"], env, loggerInto(lines))).rejects.toThrow(
+      /cycle completed with errors: .*getEvents unavailable/,
+    );
+    expect(mocks.settleBuilds).toBe(1);
+    expect(mocks.settleSends).toBe(1);
+    expect(mocks.redeemBuilds).toBe(0);
+    const text = lines.join("\n");
+    expect(text).toContain("degraded");
+    expect(text).toContain("complete_redeem skipped");
   });
 });

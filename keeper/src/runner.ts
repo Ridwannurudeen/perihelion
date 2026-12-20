@@ -96,9 +96,12 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
   logger.info(
     `cycle start ledger=${state.clock.ledgerSequence} time=${state.clock.ledgerTimestamp} loans=${state.loans.length} redeemRequests=${state.redeemRequests.length} redemption=${state.redemption.status}`,
   );
+  const errors: string[] = [];
   if (state.redemption.status === "degraded") {
+    const detail = state.redemption.error ?? "unknown error";
+    errors.push(`redemption reads degraded: ${detail}`);
     logger.warn(
-      `cycle degraded redemption="${state.redemption.error ?? "unknown error"}" complete_redeem=skipped`,
+      `cycle degraded redemption="${detail}" complete_redeem=skipped`,
     );
   }
   for (const request of state.redeemRequests) {
@@ -128,13 +131,11 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
     rpcUrl: config.rpcUrl,
     networkPassphrase: config.networkPassphrase,
     cover: config.cover,
-    gated: config.gated,
     keeper: { keypair, address },
     timeoutInSeconds: runtime.timeoutInSeconds ?? 60,
   };
 
   const outcomes: ActionOutcome[] = [];
-  const errors: string[] = [];
   const runAction = async (action: KeeperAction): Promise<ActionOutcome> => {
     const subject = actionSubject(action);
     logger.info(
@@ -194,7 +195,10 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
             .join("; ")}`;
         }
       } catch (error) {
-        deferReason = `could not verify orphans after loan actions: ${errorMessage(error)}`;
+        const detail = errorMessage(error);
+        logger.error(`post-action orphan read failed: ${detail}`);
+        errors.push(`could not verify orphans after loan actions: ${detail}`);
+        deferReason = `could not verify orphans after loan actions: ${detail}`;
       }
     }
   }

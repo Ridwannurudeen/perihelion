@@ -1,7 +1,7 @@
 import { Keypair } from "@stellar/stellar-sdk";
 import type { ClientOptions } from "@stellar/stellar-sdk/contract";
 import { Api } from "@stellar/stellar-sdk/rpc";
-import { isSimulationError, readSacAuthorized } from "./chain.js";
+import { isSimulationError } from "./chain.js";
 import { Client as CoverClient } from "./contracts/cover.js";
 import { Client as EscrowClient } from "./contracts/covered-escrow.js";
 import { Client as PoolClient } from "./contracts/pool.js";
@@ -17,7 +17,6 @@ export interface ExecutorContext {
   rpcUrl: string;
   networkPassphrase: string;
   cover: string;
-  gated: string;
   keeper: {
     keypair: Keypair;
     address: string;
@@ -187,34 +186,7 @@ type HandlerFor<K extends KeeperAction["kind"]> = (
 ) => Promise<ActionOutcome>;
 
 const HANDLERS: { [K in KeeperAction["kind"]]: HandlerFor<K> } = {
-  sync_orphans: async (action, context, logger) => {
-    const [coverAuthorized, escrowAuthorized] = await Promise.all([
-      readSacAuthorized(
-        context.rpcUrl,
-        context.networkPassphrase,
-        context.gated,
-        context.cover,
-      ),
-      readSacAuthorized(
-        context.rpcUrl,
-        context.networkPassphrase,
-        context.gated,
-        action.escrow,
-      ),
-    ]);
-    if (!coverAuthorized || !escrowAuthorized) {
-      const blocked = [
-        coverAuthorized ? null : `cover ${context.cover}`,
-        escrowAuthorized ? null : `escrow ${action.escrow}`,
-      ]
-        .filter((part): part is string => part !== null)
-        .join(" and ");
-      const detail = `SyncBlocked: ${blocked} deauthorized on GATED ${context.gated}`;
-      logger.warn(
-        `decision action=sync_orphans escrow=${action.escrow} skipped=SyncBlocked reason="${detail}"`,
-      );
-      return { status: "simulation_rejected", action, error: detail };
-    }
+  sync_orphans: (action, context, logger) => {
     const escrow = new EscrowClient(writeClientOptions(context, action.escrow));
     return simulateThenSend(action, logger, () => escrow.sync_orphans(timeoutOptions(context)));
   },

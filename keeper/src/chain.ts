@@ -41,13 +41,6 @@ interface SacBalanceClient {
   ) => Promise<AssembledTransaction<bigint>>;
 }
 
-interface SacAuthorizationClient {
-  authorized: (
-    args: { id: string },
-    options?: MethodOptions,
-  ) => Promise<AssembledTransaction<boolean>>;
-}
-
 function readClientOptions(
   rpcUrl: string,
   networkPassphrase: string,
@@ -314,19 +307,6 @@ export async function readRedeemRequests(
     requests.push(decodeRedeemRequest(holder, entry.val.contractData().val()));
   }
   return requests;
-}
-
-export async function readSacAuthorized(
-  rpcUrl: string,
-  networkPassphrase: string,
-  sac: string,
-  address: string,
-): Promise<boolean> {
-  const client = await ContractClient.from<SacAuthorizationClient>(
-    readClientOptions(rpcUrl, networkPassphrase, sac),
-  );
-  const tx = await client.authorized({ id: address });
-  return tx.result;
 }
 
 export async function readLoanStates(

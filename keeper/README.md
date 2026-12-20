@@ -84,14 +84,13 @@ Actions are pure functions of that state (`src/domain.ts`) and are emitted in
 this order:
 
 1. **sync_orphans** when the loan is `Open` or `Settled` and `orphans > 0`.
-   A `Funded` loan is skipped because the contract rejects it. Before sending,
-   the keeper reads the GATED SAC `authorized(addr)` view: when the cover or
-   the escrow is deauthorized it skips the sync with `skipped=SyncBlocked`
-   without building a transaction, and a `SyncBlocked` contract error
-   (`Error(Contract, #9)` or the named error) is treated as the same expected
-   skip. The contract returns `SyncBlocked` for a rejected positive GATED
-   transfer. Zero-backed orphans can be recorded by the contract without a
-   transfer, although the keeper still applies its authorization checks.
+   A `Funded` loan is skipped because the contract rejects it. The keeper
+   simulates the sync and lets the contract decide whether a GATED transfer is
+   required: a `SyncBlocked` rejection (`Error(Contract, #9)` or the named
+   error) is treated as an expected skip, never sent, and logged with
+   `skipped=SyncBlocked`. The contract returns `SyncBlocked` for a rejected
+   positive GATED transfer, while zero-backed orphans are recorded without a
+   transfer even when the escrow or cover is deauthorized.
 2. **settle** when the loan is `Open`, either a user-liquidation auction is
    live or `ledger.timestamp >= maturity`. Without a live auction the keeper
    requires `shortfall <= maxTopup` and `shortfall <= keeperCash`. With a live
@@ -110,7 +109,9 @@ this order:
    ledger are logged and skipped. When any `sync_orphans` or `settle` action
    this cycle fails or is not sent, or a sent one leaves orphans outstanding
    when re-read from chain, every `complete_redeem` is deferred that cycle and
-   logged with the reason. A degraded redemption read also skips them. The
+   logged with the reason; a failed post-action re-read is also recorded in the
+   cycle errors. A degraded redemption read also skips them and is recorded in
+   the cycle errors. The
    call is simulated like every other action; if simulation rejects with the
    cover's `PayoutBelowMin` error (#13), the keeper logs that the holder chose
    that payout floor and skips it without sending. `ZeroPayout` and all other
@@ -172,7 +173,8 @@ KEEPER_NETWORK=testnet KEEPER_DEPLOYMENT=../deployments/testnet.json \
 ```
 
 `npm run once` runs one cycle and exits non-zero on a cycle-level error (RPC
-failure or failed send); simulation rejections are normal safe skips.
+failure, failed send, degraded redemption reads, or a failed post-action
+orphan re-read); expected contract simulation rejections are normal safe skips.
 `npm run watch` repeats on the interval, logs and continues after a failed
 cycle, and stops cleanly on SIGINT/SIGTERM.
 
@@ -185,7 +187,7 @@ cycle, and stops cleanly on SIGINT/SIGTERM.
   incomplete sync, and `AuctionDecaying` stale-ledger logging), rule-plugin
   dispatch, config/key parsing (secrets never echoed), deterministic discovery
   including `redeem_requested` event decoding, redemption read isolation, and
-  the simulate-before-send executor including GATED authorization skips and
+  the simulate-before-send executor including `SyncBlocked` skips and
   transport-error propagation.
 - `npm run test:integration` runs the local-network test against state
   prepared by `test/local/setup.sh` and prints real transaction hashes.

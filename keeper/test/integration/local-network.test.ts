@@ -615,7 +615,6 @@ describe("keeper on a local Stellar network", () => {
         rpcUrl: deployment.rpcUrl,
         networkPassphrase: deployment.networkPassphrase,
         cover: deployment.contracts.cover,
-        gated: deployment.contracts.gated,
         keeper: { keypair: keeper, address: keeper.publicKey() },
         timeoutInSeconds: 60,
       },
