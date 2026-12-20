@@ -682,38 +682,6 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
       .locator(".action-card")
       .filter({ hasText: "Settle loan" });
     const topupField = settleCard.locator('input[id^="settle-topup-"]');
-    const stripUsdc = (text: string) =>
-      text.replace(/\s*USDC\s*$/, "").trim();
-    const pollChangedEstimate = async (previous: string): Promise<string> => {
-      let found = "";
-      await expect
-        .poll(
-          async () => {
-            const refresh = page.getByRole("button", {
-              name: "Refresh",
-              exact: true,
-            });
-            if (await refresh.isEnabled()) await refresh.click();
-            await page.waitForTimeout(700);
-            const strong = settleCard.locator(".estimate-update strong");
-            if ((await strong.count()) === 0) return false;
-            const shown = stripUsdc(await strong.first().innerText());
-            if (shown !== "" && shown !== previous) {
-              found = shown;
-              return true;
-            }
-            return false;
-          },
-          { timeout: 60_000, intervals: [1_500] },
-        )
-        .toBe(true);
-      return found;
-    };
-
-    // An explicit max top-up survives a refresh; accepting an estimate stores
-    // that exact value, and two successive estimate changes keep it fixed
-    // until the user accepts again. Transferring USDC into the escrow changes
-    // the live shortfall deterministically.
     await expect(topupField).toBeVisible({ timeout: 30_000 });
     await topupField.fill("5");
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
@@ -723,23 +691,6 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
       .getByRole("button", { name: /Use updated estimate/ })
       .click();
     await expect(topupField).not.toHaveValue("5");
-    const acceptedFirst = await topupField.inputValue();
-    await expect(settleCard.locator(".estimate-update")).toHaveCount(0);
-
-    transferUsdcFromWhale(loanC, ONE);
-    const estimateSecond = await pollChangedEstimate(acceptedFirst);
-    expect(estimateSecond).not.toBe("");
-    await expect(topupField).toHaveValue(acceptedFirst);
-    await settleCard
-      .getByRole("button", { name: /Use updated estimate/ })
-      .click();
-    await expect(topupField).toHaveValue(estimateSecond);
-    await expect(settleCard.locator(".estimate-update")).toHaveCount(0);
-
-    transferUsdcFromWhale(loanC, ONE);
-    const estimateThird = await pollChangedEstimate(estimateSecond);
-    expect(estimateThird).not.toBe("");
-    await expect(topupField).toHaveValue(estimateSecond);
 
     // Past block +300 the bid has decayed to half, so a 50% fill repays
     // only a quarter of the debt while taking half the NOTE.
@@ -763,7 +714,6 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
       "the cover fills the decayed auction and the backstop absorbs the residual debt",
       { timeout: 30_000 },
     );
-    await expect(topupField).toHaveValue(estimateSecond);
     const receipt = await clickAndWaitReceipt(
       page,
       () =>
@@ -826,6 +776,87 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
   });
 
   await setOraclePrice(ONE);
+});
+
+test("accepted max top-up stays fixed across two successive estimate changes", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await seedLocalSigners(page);
+  await setOraclePrice(ONE);
+  await openLocalApp(page);
+  const loan = await openCoveredLoanViaUi(page, "17", "20", "17");
+  await switchRole(page, "borrower");
+  await selectLoan(page, loan);
+  const settleCard = page
+    .locator(".action-card")
+    .filter({ hasText: "Settle loan" });
+  const topupField = settleCard.locator('input[id^="settle-topup-"]');
+  const stripUsdc = (text: string) =>
+    text.replace(/\s*USDC\s*$/, "").trim();
+  const readChangedEstimate = async (previous: string): Promise<string> => {
+    let found = "";
+    await expect
+      .poll(
+        async () => {
+          const refresh = page.getByRole("button", {
+            name: "Refresh",
+            exact: true,
+          });
+          if (await refresh.isEnabled()) await refresh.click();
+          await page.waitForTimeout(800);
+          const strong = settleCard.locator(".estimate-update strong");
+          if ((await strong.count()) === 0) return false;
+          const shown = stripUsdc(await strong.first().innerText());
+          if (shown !== "" && shown !== previous) {
+            found = shown;
+            return true;
+          }
+          return false;
+        },
+        { timeout: 60_000, intervals: [1000] },
+      )
+      .toBe(true);
+    return found;
+  };
+
+  await expect(topupField).toBeVisible({ timeout: 30_000 });
+  await topupField.fill("1");
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(topupField).toHaveValue("1");
+  await expect(settleCard.locator(".estimate-update")).toBeVisible();
+  await settleCard
+    .getByRole("button", { name: /Use updated estimate/ })
+    .click();
+  await expect(topupField).not.toHaveValue("1");
+  const acceptedFirst = await topupField.inputValue();
+  await expect(settleCard.locator(".estimate-update")).toHaveCount(0);
+
+  transferUsdcFromWhale(loan, 50_000n);
+  const estimateSecond = await readChangedEstimate(acceptedFirst);
+  expect(estimateSecond).not.toBe(acceptedFirst);
+  await expect(topupField).toHaveValue(acceptedFirst);
+  await settleCard
+    .getByRole("button", { name: /Use updated estimate/ })
+    .click();
+  await expect(topupField).toHaveValue(estimateSecond);
+  await expect(settleCard.locator(".estimate-update")).toHaveCount(0);
+
+  transferUsdcFromWhale(loan, 40_000n);
+  const estimateThird = await readChangedEstimate(estimateSecond);
+  expect(estimateThird).not.toBe(estimateSecond);
+  await expect(topupField).toHaveValue(estimateSecond);
+
+  const receipt = await clickAndWaitReceipt(
+    page,
+    () =>
+      settleCard
+        .getByRole("button", { name: "Settle loan", exact: true })
+        .click(),
+    (action) => action === "Settle loan",
+  );
+  await assertConfirmedLocalTx(receipt);
+  await expect(page.locator(".loan-detail-stamps")).toContainText("Settled");
 });
 
 test("guided 20/20/17 preset rehearsal: disposable participants, trustlines, approvals, draw preview and repay", async ({

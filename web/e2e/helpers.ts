@@ -475,13 +475,15 @@ export async function authorizeEscrowViaUi(
 export async function openCoveredLoanViaUi(
   page: Page,
   reserve = "1000",
+  collateral = "1000",
+  borrow = "850",
 ): Promise<string> {
   const escrow = await openLoanViaUi(page, reserve);
   await authorizeEscrowViaUi(page, escrow);
   await switchRole(page, "borrower");
   await selectLoan(page, escrow);
-  await page.locator("#open-collateral").fill("1000");
-  await page.locator("#open-borrow").fill("850");
+  await page.locator("#open-collateral").fill(collateral);
+  await page.locator("#open-borrow").fill(borrow);
   const receipt = await clickAndWaitReceipt(
     page,
     () => page.getByRole("button", { name: "Open loan", exact: true }).click(),
@@ -746,7 +748,7 @@ export async function openTitleEscrowViaCli(): Promise<string> {
     escrow,
     "--amount",
     shares.toString(),
-    "--live_until_ledger",
+    "--expiration_ledger",
     String(liveUntil),
   ]);
   return escrow;
