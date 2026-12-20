@@ -5,10 +5,12 @@
  * transmitted anywhere except as transaction signatures.
  */
 
+import { isNetworkName } from "./deployment";
 import { ROLES, isRole, type Role } from "./roles";
 import type {
   ActionReceipt,
   OutcomeRecord,
+  ReceiptStatus,
   RoleSlots,
   StoredSigner,
   StoredTitleDelivery,
@@ -111,8 +113,12 @@ function parseStoredSigner(value: unknown): StoredSigner | null {
   return null;
 }
 
-export function loadRoleSlots(): RoleSlots {
-  const raw = readJson("signers");
+/**
+ * Signer slots are scoped to a network (and to the local deployment
+ * generation) so a local throwaway key never appears on testnet.
+ */
+export function loadRoleSlots(scope: string): RoleSlots {
+  const raw = readJson(`signers.${scope}`);
   if (!isRecord(raw)) return {};
   const slots: RoleSlots = {};
   for (const role of ROLES) {
@@ -122,17 +128,17 @@ export function loadRoleSlots(): RoleSlots {
   return slots;
 }
 
-export function saveRoleSlots(slots: RoleSlots): void {
-  writeJson("signers", slots);
+export function saveRoleSlots(scope: string, slots: RoleSlots): void {
+  writeJson(`signers.${scope}`, slots);
 }
 
-export function loadActiveRole(): Role {
-  const raw = readJson("activeRole");
+export function loadActiveRole(scope: string): Role {
+  const raw = readJson(`activeRole.${scope}`);
   return isRole(raw) ? raw : "borrower";
 }
 
-export function saveActiveRole(role: Role): void {
-  writeJson("activeRole", role);
+export function saveActiveRole(scope: string, role: Role): void {
+  writeJson(`activeRole.${scope}`, role);
 }
 
 export function loadStringList(key: string): string[] {
@@ -170,8 +176,16 @@ function parseOutcome(value: unknown): OutcomeRecord | null {
   }
 }
 
-export function loadReceipts(): ActionReceipt[] {
-  const raw = readJson("receipts");
+const RECEIPT_STATUSES: readonly ReceiptStatus[] = [
+  "confirmed",
+  "rejected",
+  "cancelled",
+  "pending",
+  "unknown",
+  "failed",
+];
+
+function parseReceipts(raw: unknown): ActionReceipt[] {
   if (!Array.isArray(raw)) return [];
   const receipts: ActionReceipt[] = [];
   for (const item of raw.slice(0, 20)) {
@@ -183,9 +197,8 @@ export function loadReceipts(): ActionReceipt[] {
       typeof item.action !== "string" ||
       typeof item.summary !== "string" ||
       typeof item.ok !== "boolean" ||
-      (item.status !== "confirmed" &&
-        item.status !== "rejected" &&
-        item.status !== "failed")
+      typeof item.status !== "string" ||
+      !RECEIPT_STATUSES.includes(item.status as ReceiptStatus)
     ) {
       continue;
     }
@@ -194,9 +207,12 @@ export function loadReceipts(): ActionReceipt[] {
       time: item.time,
       role: item.role,
       action: item.action,
-      status: item.status,
+      status: item.status as ReceiptStatus,
       ok: item.ok,
       summary: item.summary,
+      network: isNetworkName(item.network) ? item.network : null,
+      ...(typeof item.scope === "string" ? { scope: item.scope } : {}),
+      ...(item.legacy === true ? { legacy: true } : {}),
       ...(typeof item.txHash === "string" ? { txHash: item.txHash } : {}),
       ...(typeof item.ledger === "number" || item.ledger === null
         ? { ledger: item.ledger as number | null }
@@ -214,8 +230,25 @@ export function loadReceipts(): ActionReceipt[] {
   return receipts;
 }
 
-export function saveReceipts(receipts: ActionReceipt[]): void {
-  writeJson("receipts", receipts.slice(0, 20));
+export function loadReceipts(scope: string): ActionReceipt[] {
+  return parseReceipts(readJson(`receipts.${scope}`));
+}
+
+export function saveReceipts(scope: string, receipts: ActionReceipt[]): void {
+  writeJson(`receipts.${scope}`, receipts.slice(0, 20));
+}
+
+/**
+ * Receipts written before provenance was recorded live under the old global
+ * key. They are returned separately, flagged legacy and with no network, so
+ * the UI never attaches an explorer link to an unknown origin.
+ */
+export function loadLegacyReceipts(): ActionReceipt[] {
+  return parseReceipts(readJson("receipts")).map((receipt) => ({
+    ...receipt,
+    network: null,
+    legacy: true,
+  }));
 }
 
 const TITLE_VERDICTS: readonly TitleVerdict[] = [
@@ -225,8 +258,10 @@ const TITLE_VERDICTS: readonly TitleVerdict[] = [
   "Inconclusive",
 ];
 
-export function loadTitleDeliveries(): Record<string, StoredTitleDelivery> {
-  const raw = readJson("titleDeliveries");
+function parseTitleDeliveries(
+  raw: unknown,
+  legacy: boolean,
+): Record<string, StoredTitleDelivery> {
   if (!isRecord(raw)) return {};
   const deliveries: Record<string, StoredTitleDelivery> = {};
   for (const [escrow, item] of Object.entries(raw)) {
@@ -251,15 +286,29 @@ export function loadTitleDeliveries(): Record<string, StoredTitleDelivery> {
       txHash: item.txHash,
       ledger: typeof item.ledger === "number" ? item.ledger : null,
       time: item.time,
+      network: legacy ? null : isNetworkName(item.network) ? item.network : null,
+      ...(legacy || item.legacy === true ? { legacy: true } : {}),
     };
   }
   return deliveries;
 }
 
+export function loadTitleDeliveries(
+  scope: string,
+): Record<string, StoredTitleDelivery> {
+  return parseTitleDeliveries(readJson(`titleDeliveries.${scope}`), false);
+}
+
 export function saveTitleDeliveries(
+  scope: string,
   deliveries: Record<string, StoredTitleDelivery>,
 ): void {
-  writeJson("titleDeliveries", deliveries);
+  writeJson(`titleDeliveries.${scope}`, deliveries);
+}
+
+/** Old unscoped title history, flagged legacy and never linked. */
+export function loadLegacyTitleDeliveries(): Record<string, StoredTitleDelivery> {
+  return parseTitleDeliveries(readJson("titleDeliveries"), true);
 }
 
 export const STORAGE_KEYS = {

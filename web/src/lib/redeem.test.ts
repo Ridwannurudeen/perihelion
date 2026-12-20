@@ -6,7 +6,9 @@ import {
   parseRedeemRequest,
   pendingNotesFromStorage,
   pendingNotesStorageKey,
+  pooledSupply,
   redeemCountdown,
+  redeemState,
   redeemCancellationCopy,
   redeemStorageKey,
 } from "./redeem";
@@ -111,5 +113,68 @@ describe("redemption countdown", () => {
     expect(formatDuration(30)).toBe("under a minute");
     expect(formatDuration(240)).toBe("4 min");
     expect(formatDuration(86_340)).toBe("23 h 59 min");
+  });
+});
+
+describe("redemption states and pooled supply", () => {
+  const request = { amount: 1_000n, minPayout: 900n, readyLedger: 18_000 };
+
+  it("distinguishes waiting with time elapsed from being ready", () => {
+    const waiting = redeemState(request, 10_000, 5, 10_000n, 10_000n);
+    expect(waiting.state).toBe("waiting");
+    expect(waiting.ready).toBe(false);
+    expect(waiting.ledgersLeft).toBe(8_000);
+    expect(waiting.secondsLeft).toBe(40_000);
+    expect(waiting.elapsedLedgers).toBe(9_280);
+    expect(waiting.completable).toBe(false);
+
+    const eligible = redeemState(request, 18_000, 5, 10_000n, 10_000n);
+    expect(eligible.state).toBe("eligible");
+    expect(eligible.ready).toBe(true);
+    expect(eligible.ledgersLeft).toBe(0);
+    expect(eligible.payoutNow).toBe(1_000n);
+    expect(eligible.completable).toBe(true);
+  });
+
+  it("reports below-minimum, zero-backing, zero-payout and exceeds-outstanding distinctly", () => {
+    const below = redeemState(request, 18_000, 1, 8_000n, 10_000n);
+    expect(below.state).toBe("below-minimum");
+    expect(below.payoutNow).toBe(800n);
+    expect(below.completable).toBe(false);
+
+    const noBacking = redeemState(request, 18_000, 1, 0n, 10_000n);
+    expect(noBacking.state).toBe("zero-backing");
+    expect(noBacking.payoutNow).toBe(0n);
+
+    const dust = redeemState(
+      { amount: 1n, minPayout: 0n, readyLedger: 18_000 },
+      18_000,
+      1,
+      1n,
+      100n,
+    );
+    expect(dust.state).toBe("zero-payout");
+
+    const exceeds = redeemState(request, 18_000, 1, 10_000n, 500n);
+    expect(exceeds.state).toBe("exceeds-outstanding");
+    expect(exceeds.payoutNow).toBeNull();
+  });
+
+  it("separates pooled obligations, burned pending claims and requestable supply", () => {
+    expect(pooledSupply(1_000n, 400n)).toEqual({
+      obligations: 1_000n,
+      pendingBurned: 400n,
+      requestable: 600n,
+    });
+    expect(pooledSupply(1_000n, 1_200n)).toEqual({
+      obligations: 1_000n,
+      pendingBurned: 1_000n,
+      requestable: 0n,
+    });
+    expect(pooledSupply(0n, 50n)).toEqual({
+      obligations: 0n,
+      pendingBurned: 0n,
+      requestable: 0n,
+    });
   });
 });

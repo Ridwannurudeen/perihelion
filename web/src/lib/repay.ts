@@ -24,6 +24,32 @@ export function repayWithBuffer(debt: bigint): bigint {
   return debt + debt / 1000n + REPAY_STROOP_MARGIN;
 }
 
+/**
+ * A liquidation fill can clear the escrow's Blend debt while leaving some
+ * NOTE collateral in Blend (for example a full fill while the auction lot was
+ * still ramping up). The loan is still Open and both exits remain available.
+ */
+export function zeroDebtResidualCollateral(
+  debt: bigint,
+  noteCollateralRaw: bigint,
+): boolean {
+  return debt === 0n && noteCollateralRaw > 0n;
+}
+
+/**
+ * Max repay to prefill when Blend debt is zero. The contract pulls
+ * `max_amount` from the borrower and refunds all of it as unused, so the
+ * tested refundable maximum is the borrower's whole USDC balance; without a
+ * known balance the call uses the raw tested value `0`.
+ */
+export function refundableRepayMax(
+  debt: bigint,
+  usdcBalance: bigint | null,
+): bigint {
+  if (debt > 0n) return suggestedRepayMax(debt);
+  return usdcBalance !== null && usdcBalance > 0n ? usdcBalance : 0n;
+}
+
 export function borrowerGatedFromStorage(
   storage: readonly xdr.ScMapEntry[] | null | undefined,
 ): bigint {

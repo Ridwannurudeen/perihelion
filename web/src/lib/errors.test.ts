@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { ERROR_TABLES, describeError, errorLabel, type ErrorSource } from "./errors";
+import {
+  ERROR_TABLES,
+  describeError,
+  errorLabel,
+  redeemCompletionHint,
+  registrationHint,
+  type ErrorSource,
+} from "./errors";
 
 describe("describeError: contract errors from generated bindings", () => {
   it("maps a NOTE code with the note source", () => {
@@ -183,5 +190,48 @@ describe("every Perihelion contract error has a readable explanation", () => {
     expect(
       describeError("Error(Contract, #10)", { sources: ["cover"] }).short,
     ).toBe("CoverError.RedeemPending (#10)");
+  });
+});
+
+describe("action-specific error attribution", () => {
+  const registrationSources = {
+    sources: ["cover", "sac"] as const,
+    sourceOverrides: { 6: "sac", 9: "sac", 10: "sac", 11: "sac", 13: "sac" } as const,
+  };
+
+  it("separates a missing trustline, a deauthorized trustline and an unauthorized holder", () => {
+    const missing = describeError("Error(Contract, #13)", registrationSources);
+    expect(missing.source).toBe("sac");
+    expect(missing.short).toBe("SAC #13 (trustline missing)");
+    expect(registrationHint(missing)).toContain("no GATED trustline");
+    expect(registrationHint(missing)).toContain("issuer");
+
+    const deauthorized = describeError("Error(Contract, #11)", registrationSources);
+    expect(deauthorized.source).toBe("sac");
+    expect(registrationHint(deauthorized)).toContain("deauthorized");
+
+    const unauthorized = describeError("Error(Contract, #7)", registrationSources);
+    expect(unauthorized.source).toBe("cover");
+    expect(unauthorized.short).toBe("CoverError.NotAuthorized (#7)");
+    expect(registrationHint(unauthorized)).toContain("has not authorized");
+    expect(registrationHint(unauthorized)).not.toEqual(registrationHint(missing));
+  });
+
+  it("gives different recovery copy for too early, below minimum and zero payout", () => {
+    const cover = { sources: ["cover", "sac"] as const, sourceOverrides: { 13: "cover" } as const };
+    const tooEarly = describeError("Error(Contract, #12)", cover);
+    expect(redeemCompletionHint(tooEarly, 18_000, 42)).toContain("18,000");
+    expect(redeemCompletionHint(tooEarly, 18_000, 42)).toContain("42 ledgers");
+
+    const belowMin = describeError("Error(Contract, #13)", cover);
+    expect(belowMin.short).toBe("CoverError.PayoutBelowMin (#13)");
+    expect(redeemCompletionHint(belowMin, 18_000, 0)).toContain("below this request's minimum");
+    expect(redeemCompletionHint(belowMin, 18_000, 0)).toContain("cancel");
+
+    const zero = describeError("Error(Contract, #14)", cover);
+    expect(zero.short).toBe("CoverError.ZeroPayout (#14)");
+    expect(redeemCompletionHint(zero, 18_000, 0)).toContain("zero GATED");
+
+    expect(redeemCompletionHint(describeError("Error(Contract, #1)", cover), 1, 0)).toBeUndefined();
   });
 });

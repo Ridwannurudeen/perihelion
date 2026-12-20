@@ -8,7 +8,7 @@
 
 import { Address, scValToNative, xdr } from "@stellar/stellar-sdk";
 import type { Server } from "@stellar/stellar-sdk/rpc";
-import { formatInteger } from "./format";
+import { formatInteger, payoutFor } from "./format";
 
 /** `request_redeem` sets `ready_ledger` this many ledgers ahead (one day). */
 export const REDEEM_DELAY_LEDGERS = 17_280;
@@ -158,6 +158,132 @@ export function redeemCountdown(
       secondsPerLedger === null
         ? null
         : Math.round(ledgersLeft * secondsPerLedger),
+  };
+}
+
+export type RedeemStateName =
+  | "waiting"
+  | "eligible"
+  | "below-minimum"
+  | "zero-backing"
+  | "zero-payout"
+  | "exceeds-outstanding";
+
+export interface RedeemState {
+  state: RedeemStateName;
+  ready: boolean;
+  ledgersLeft: number;
+  secondsLeft: number | null;
+  /** Ledgers elapsed since the request was made (ready ledger - delay). */
+  elapsedLedgers: number;
+  /** Payout at today's pool rate, or null when it cannot be computed. */
+  payoutNow: bigint | null;
+  /** True only when anyone can complete the request right now. */
+  completable: boolean;
+}
+
+/**
+ * Distinct redemption states for a pending request:
+ * - `waiting`: the 17,280-ledger delay has not elapsed (time elapsed is still shown);
+ * - `zero-backing`: the pool holds no GATED (or no obligations) to pay with;
+ * - `zero-payout`: backing exists but this amount floors to zero GATED;
+ * - `below-minimum`: today's payout is under the request's minimum;
+ * - `eligible`: ready and payable, so anyone can complete it;
+ * - `exceeds-outstanding`: the request exceeds the pool's pooled obligations.
+ */
+export function redeemState(
+  request: RedeemRequestView,
+  currentLedger: number,
+  secondsPerLedger: number | null,
+  pooledGated: bigint,
+  pooledNotes: bigint,
+): RedeemState {
+  const countdown = redeemCountdown(
+    request.readyLedger,
+    currentLedger,
+    secondsPerLedger,
+  );
+  const requestLedger = request.readyLedger - REDEEM_DELAY_LEDGERS;
+  const elapsedLedgers = Math.max(currentLedger - requestLedger, 0);
+  if (!countdown.ready) {
+    return {
+      state: "waiting",
+      ...countdown,
+      elapsedLedgers,
+      payoutNow: null,
+      completable: false,
+    };
+  }
+  if (pooledNotes <= 0n || request.amount > pooledNotes) {
+    return {
+      state: "exceeds-outstanding",
+      ...countdown,
+      elapsedLedgers,
+      payoutNow: null,
+      completable: false,
+    };
+  }
+  if (pooledGated <= 0n) {
+    return {
+      state: "zero-backing",
+      ...countdown,
+      elapsedLedgers,
+      payoutNow: 0n,
+      completable: false,
+    };
+  }
+  const payoutNow = payoutFor(request.amount, pooledGated, pooledNotes);
+  if (payoutNow === null || payoutNow === 0n) {
+    return {
+      state: "zero-payout",
+      ...countdown,
+      elapsedLedgers,
+      payoutNow: 0n,
+      completable: false,
+    };
+  }
+  if (payoutNow < request.minPayout) {
+    return {
+      state: "below-minimum",
+      ...countdown,
+      elapsedLedgers,
+      payoutNow,
+      completable: false,
+    };
+  }
+  return {
+    state: "eligible",
+    ...countdown,
+    elapsedLedgers,
+    payoutNow,
+    completable: true,
+  };
+}
+
+export interface PooledSupply {
+  /** Pooled NOTE obligations; pending burned claims stay in the denominator. */
+  obligations: bigint;
+  /** NOTE already burned by pending requests and counted in obligations. */
+  pendingBurned: bigint;
+  /** New requests can ask for at most obligations minus pending burned NOTE. */
+  requestable: bigint;
+}
+
+export function pooledSupply(
+  pooledNotes: bigint,
+  pendingNotes: bigint,
+): PooledSupply {
+  const obligations = pooledNotes > 0n ? pooledNotes : 0n;
+  const pending =
+    pendingNotes <= 0n
+      ? 0n
+      : pendingNotes > obligations
+        ? obligations
+        : pendingNotes;
+  return {
+    obligations,
+    pendingBurned: pending,
+    requestable: obligations > pending ? obligations - pending : 0n,
   };
 }
 

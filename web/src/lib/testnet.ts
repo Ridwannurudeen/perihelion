@@ -11,11 +11,13 @@ import { Client as OracleClient, type Asset, type PriceData } from "../contracts
 import { Client as PoolClient, type PoolConfig, type Reserve } from "../contracts/pool";
 import {
   clientOptions,
+  getSacClient,
   parseLedgerTime,
   readOptional,
   readResult,
   rpcServer,
 } from "./chain";
+import type { MarketSnapshot } from "./chain";
 import type { Deployment } from "./deployment";
 import { formatDuration } from "./format";
 
@@ -155,6 +157,8 @@ export interface TestnetOverview {
     resolution: number | null;
     prices: OraclePriceView[];
   };
+  /** GATED authorization of the cover contract, or null when unknown. */
+  coverAuthorized: boolean | null;
   fetchedAt: number;
   rpcUrl: string;
 }
@@ -287,11 +291,21 @@ export async function loadTestnetOverview(
     };
   };
 
-  const [poolResult, noteResult, oracleResult] = await Promise.all([
-    loadPool(),
-    loadNote(),
-    loadOracle(),
-  ]);
+  const [poolResult, noteResult, oracleResult, coverAuthorized] =
+    await Promise.all([
+      loadPool(),
+      loadNote(),
+      loadOracle(),
+      (async () => {
+        if (!deployed.pool) return null;
+        try {
+          const gated = await getSacClient(deployment, contracts.gated);
+          return await readOptional(gated.authorized({ id: contracts.cover }));
+        } catch {
+          return null;
+        }
+      })(),
+    ]);
   const appliedNoteReserve =
     poolResult.reserves.find((entry) => entry.asset === contracts.note)
       ?.reserve ?? null;
@@ -304,6 +318,7 @@ export async function loadTestnetOverview(
     note: noteResult,
     noteReserve: { applied: appliedNoteReserve, queued: poolResult.queued },
     oracle: oracleResult,
+    coverAuthorized,
     fetchedAt: Date.now(),
     rpcUrl: deployment.rpcUrl,
   };
@@ -360,4 +375,205 @@ export function oracleAssetLabel(asset: Asset, deployment: Deployment): string {
   if (address === deployment.contracts.gated) return "GATED";
   if (address === deployment.contracts.note) return "NOTE";
   return address;
+}
+
+export type ReserveStage =
+  | "applied"
+  | "ready-to-apply"
+  | "queued"
+  | "absent"
+  | "unknown";
+
+export type AuthorizationStage =
+  | "authorized"
+  | "not-authorized"
+  | "unknown";
+
+export interface MarketReadiness {
+  reserve: {
+    stage: ReserveStage;
+    queued: boolean | null;
+    applied: boolean | null;
+    unlocked: boolean | null;
+    unlockTime: number | null;
+    ledgerTime: number | null;
+  };
+  deployment: {
+    pool: boolean | null;
+    note: boolean | null;
+    cover: boolean | null;
+    governor: boolean | null;
+    oracle: boolean | null;
+    titleDesk: boolean | null;
+    allCore: boolean | null;
+  };
+  authorization: AuthorizationStage;
+  origination: {
+    ready: boolean;
+    blockers: string[];
+  };
+  demo: {
+    status: "pending" | "recorded" | "unknown";
+    detail: string;
+  };
+  /** The single next unmet condition, or null when ready to originate. */
+  nextCondition: string | null;
+}
+
+function parseIsoSeconds(value: string | undefined): number | null {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : null;
+}
+
+/**
+ * Separate the market's reserve, deployment, authorization, origination and
+ * finished-demo states. A missing read stays `null`/unknown rather than being
+ * guessed, and the caller keeps any exit actions that remain eligible.
+ */
+export function deriveMarketReadiness(input: {
+  deployment: Deployment;
+  overview: TestnetOverview | null;
+  market: MarketSnapshot | null;
+  demoStatus?: "pending" | "recorded" | "unknown";
+  demoDetail?: string;
+}): MarketReadiness {
+  const { deployment, overview, market } = input;
+  const ledgerTime = overview?.ledgerTime ?? market?.ledgerTime ?? null;
+  const noteReserveFileUnlock = parseIsoSeconds(
+    deployment.noteReserve?.unlockAt,
+  );
+
+  let reserve: MarketReadiness["reserve"];
+  if (overview) {
+    const queued = overview.noteReserve.queued;
+    const applied = overview.noteReserve.applied;
+    const unlockTime = queued?.unlockTime ?? noteReserveFileUnlock;
+    const unlocked =
+      unlockTime !== null && ledgerTime !== null
+        ? ledgerTime >= unlockTime
+        : null;
+    let stage: ReserveStage;
+    if (applied) stage = "applied";
+    else if (queued) stage = unlocked === true ? "ready-to-apply" : "queued";
+    else if (!overview.deployed.pool) stage = "unknown";
+    else stage = "absent";
+    reserve = {
+      stage,
+      queued: queued !== null,
+      applied: applied !== null,
+      unlocked,
+      unlockTime,
+      ledgerTime,
+    };
+  } else if (market) {
+    reserve = {
+      stage: "applied",
+      queued: false,
+      applied: true,
+      unlocked: true,
+      unlockTime: null,
+      ledgerTime,
+    };
+  } else {
+    reserve = {
+      stage: "unknown",
+      queued: null,
+      applied: null,
+      unlocked: null,
+      unlockTime: noteReserveFileUnlock,
+      ledgerTime,
+    };
+  }
+
+  let deploymentState: MarketReadiness["deployment"];
+  if (overview) {
+    const d = overview.deployed;
+    deploymentState = {
+      pool: d.pool,
+      note: d.note,
+      cover: d.cover,
+      governor: d.governor,
+      oracle: d.oracle,
+      titleDesk: d.titleDesk,
+      allCore: d.pool && d.note && d.cover && d.governor,
+    };
+  } else if (market) {
+    deploymentState = {
+      pool: true,
+      note: true,
+      cover: true,
+      governor: deployment.contracts.governor ? true : null,
+      oracle: deployment.contracts.oracle ? true : null,
+      titleDesk: deployment.contracts.titleDesk ? true : null,
+      allCore: deployment.contracts.governor ? true : null,
+    };
+  } else {
+    deploymentState = {
+      pool: null,
+      note: null,
+      cover: null,
+      governor: null,
+      oracle: null,
+      titleDesk: null,
+      allCore: null,
+    };
+  }
+
+  const coverAuthorized =
+    overview?.coverAuthorized ?? market?.coverAuthorized ?? null;
+  const authorization: AuthorizationStage =
+    coverAuthorized === true
+      ? "authorized"
+      : coverAuthorized === false
+        ? "not-authorized"
+        : "unknown";
+
+  const noteLFactor =
+    overview?.noteReserve.applied?.config.l_factor ??
+    market?.noteReserve.config.l_factor ??
+    null;
+  const blockers: string[] = [];
+  if (reserve.stage !== "applied") {
+    blockers.push(
+      reserve.stage === "queued"
+        ? `NOTE reserve is queued${reserve.unlockTime !== null ? ` until ${formatShortDate(reserve.unlockTime)}` : ""}`
+        : reserve.stage === "ready-to-apply"
+          ? "NOTE reserve timelock has passed and the reserve still needs to be applied"
+          : reserve.stage === "absent"
+            ? "NOTE reserve is not queued or applied"
+            : "NOTE reserve state is unknown",
+    );
+  }
+  if (deploymentState.cover !== true) blockers.push("Cover is not deployed");
+  if (deploymentState.governor !== true) {
+    blockers.push("Pool governor is not deployed");
+  }
+  if (authorization !== "authorized") {
+    blockers.push(
+      authorization === "not-authorized"
+        ? "Cover is not authorized on GATED"
+        : "Cover authorization on GATED is unknown",
+    );
+  }
+  if (noteLFactor !== null && noteLFactor !== 0) {
+    blockers.push("NOTE lending factor is not zero");
+  }
+  const originationReady = blockers.length === 0;
+  const demoStatus =
+    input.demoStatus ?? (deployment.loans.length > 0 ? "recorded" : "pending");
+  const demoDetail =
+    input.demoDetail ??
+    (demoStatus === "recorded"
+      ? "Covered-loan records are listed for this deployment."
+      : "The two-loan demonstration is pending, runs 26–28 Dec.");
+
+  return {
+    reserve,
+    deployment: deploymentState,
+    authorization,
+    origination: { ready: originationReady, blockers },
+    demo: { status: demoStatus, detail: demoDetail },
+    nextCondition: blockers[0] ?? null,
+  };
 }

@@ -65,6 +65,8 @@ export interface Deployment {
   admin?: string;
   horizonUrl?: string;
   noteReserve?: NoteReserveMeta;
+  /** Optional local deployment generation id written by a reset/redeploy. */
+  generation?: string;
 }
 
 export type DeploymentState =
@@ -457,6 +459,13 @@ function parseDeploymentObject(root: JsonRecord): DeploymentState {
     else errors.push("horizonUrl must be an http(s) URL");
   }
   const noteReserve = parseNoteReserveMeta(root);
+  const rawGeneration = findString(root, [
+    "generation",
+    "deploymentGeneration",
+    "deploymentId",
+  ]);
+  const generation =
+    rawGeneration && rawGeneration.length > 0 ? rawGeneration : undefined;
 
   if (errors.length > 0) {
     return { status: "invalid", error: errors.join("; ") };
@@ -478,6 +487,7 @@ function parseDeploymentObject(root: JsonRecord): DeploymentState {
       ...(admin ? { admin } : {}),
       ...(horizonUrl ? { horizonUrl } : {}),
       ...(noteReserve ? { noteReserve } : {}),
+      ...(generation ? { generation } : {}),
     },
   };
 }
@@ -513,7 +523,26 @@ export function parseDeploymentText(
   return parseDeploymentJson(parsed);
 }
 
-/** Stable key for localStorage buckets scoped to one market deployment. */
+/**
+ * Stable key for localStorage buckets scoped to one market deployment. On the
+ * local network it also carries the deployment generation (the explicit
+ * `generation` field, else the GATED contract and issuer of that deployment).
+ */
 export function marketKey(deployment: Deployment): string {
-  return `${deployment.network}.${deployment.contracts.cover}.${deployment.contracts.pool}`;
+  const base = `${deployment.network}.${deployment.contracts.cover}.${deployment.contracts.pool}`;
+  if (deployment.network !== "local") return base;
+  const generation =
+    deployment.generation ??
+    `${deployment.contracts.gated}.${deployment.issuer ?? "noissuer"}`;
+  return `${base}.${generation}`;
+}
+
+/** Signer slots are per network and, locally, per deployment generation. */
+export function signerScope(deployment: Deployment): string {
+  return deployment.network === "local" ? marketKey(deployment) : "testnet";
+}
+
+/** Title history is scoped to the deployment market and its title desk. */
+export function titleScope(deployment: Deployment): string {
+  return `${marketKey(deployment)}.${deployment.contracts.titleDesk ?? "no-desk"}`;
 }

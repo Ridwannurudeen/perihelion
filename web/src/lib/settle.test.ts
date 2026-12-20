@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   auctionCashBid,
   decayedAuctionBid,
+  settleEvidence,
   settlePlan,
   suggestedTopup,
   type SettleInputs,
@@ -207,5 +208,44 @@ describe("settlePlan mirrors covered-escrow::settle", () => {
       auctionLive: false,
     };
     expect(suggestedTopup(input, settlePlan(input))).toBe(0n);
+  });
+});
+
+describe("settlement mechanism evidence", () => {
+  const escrow = "CESCROW";
+  const cover = "CCOVER";
+  const pool = "CPOOL";
+  const caller = "GCALLER";
+  const parties = { escrow, cover, pool, caller };
+
+  it("identifies a reserve path from the escrow-to-pool transfer", () => {
+    const evidence = settleEvidence(
+      [
+        { from: caller, to: escrow, amount: 100n * ONE },
+        { from: escrow, to: pool, amount: 640n * ONE },
+      ],
+      parties,
+    );
+    expect(evidence.mechanism).toBe("reserve");
+    expect(evidence.escrowToPool).toBe(640n * ONE);
+    expect(evidence.callerToEscrow).toBe(100n * ONE);
+  });
+
+  it("identifies a cover fill from the escrow-to-cover transfer even when the full price is paid", () => {
+    const evidence = settleEvidence(
+      [{ from: escrow, to: cover, amount: 640n * ONE }],
+      parties,
+    );
+    expect(evidence.mechanism).toBe("coverFill");
+    expect(evidence.escrowToCover).toBe(640n * ONE);
+    expect(evidence.escrowToPool).toBe(0n);
+  });
+
+  it("keeps no-transfer settlements distinct and leaves missing events unknown", () => {
+    expect(settleEvidence([], parties).mechanism).toBe("none");
+    expect(settleEvidence(null, parties).mechanism).toBe("unknown");
+    expect(
+      settleEvidence([{ from: pool, to: escrow, amount: 5n }], parties).mechanism,
+    ).toBe("unknown");
   });
 });

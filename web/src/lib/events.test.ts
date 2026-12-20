@@ -1,12 +1,16 @@
 import { Buffer } from "buffer";
 import { describe, expect, it } from "vitest";
-import { Address, Keypair, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { Address, Contract, Keypair, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import type { Api } from "@stellar/stellar-sdk/rpc";
 import {
   confirmedGatedWithdrawal,
+  confirmedTokenTransfers,
   decodeActivityEvent,
   filterActivityEvents,
+  loadActivity,
   sortActivityEvents,
   type ActivityEvent,
+  type ActivityEventSource,
   type RawActivityEvent,
 } from "./events";
 
@@ -305,5 +309,143 @@ describe("filterActivityEvents and sortActivityEvents", () => {
       holder: null,
     });
     expect(noHolder.map((event) => event.id)).toEqual(["90-1"]);
+  });
+});
+
+describe("confirmed token transfers", () => {
+  it("decodes transfer events for the requested token and ignores other contracts", () => {
+    const from = holderAddress();
+    const to = holderAddress();
+    const ext = new xdr.ExtensionPoint(0);
+    const event = (contractId: string, name: string, amount: bigint) =>
+      new xdr.ContractEvent({
+        ext,
+        contractId: StrKey.decodeContract(contractId),
+        type: xdr.ContractEventType.contract(),
+        body: new xdr.ContractEventBody(
+          0,
+          new xdr.ContractEventV0({
+            topics: [
+              xdr.ScVal.scvSymbol(name),
+              new Address(from).toScVal(),
+              new Address(to).toScVal(),
+            ],
+            data: nativeToScVal(amount, { type: "i128" }),
+          }),
+        ),
+      });
+    const other = StrKey.encodeContract(Buffer.alloc(32, 9));
+    const response = {
+      events: {
+        contractEventsXdr: [
+          [event(other, "transfer", 5n), event(COVER, "approve", 9n)],
+          [event(COVER, "transfer", 7n)],
+        ],
+        transactionEventsXdr: [],
+      },
+      resultMetaXdr: new xdr.TransactionMeta(0, []),
+    };
+    expect(confirmedTokenTransfers(response, COVER)).toEqual([
+      { from, to, amount: 7n },
+    ]);
+  });
+});
+
+describe("loadActivity paging and coverage", () => {
+  const holder = holderAddress();
+  const event = (id: string, ledger: number): Api.EventResponse =>
+    ({
+      id,
+      ledger,
+      ledgerClosedAt: "2026-12-20T00:00:00Z",
+      txHash: "a".repeat(64),
+      transactionIndex: 0,
+      operationIndex: 0,
+      contractId: new Contract(COVER),
+      topic: [
+        xdr.ScVal.scvSymbol("redeem_completed"),
+        new Address(holder).toScVal(),
+      ],
+      value: nativeToScVal(1n, { type: "i128" }),
+    }) as unknown as Api.EventResponse;
+
+  const query = { coverId: COVER, escrowId: ESCROW, holder };
+
+  it("continues past short and empty pages while the cursor advances", async () => {
+    const pages: Array<{ events: Api.EventResponse[]; cursor?: string }> = [
+      { events: [event("a", 5)], cursor: "c1" },
+      { events: [], cursor: "c2" },
+      { events: [event("b", 6)], cursor: "c3" },
+      { events: [], cursor: "c3" },
+    ];
+    let call = 0;
+    const source: ActivityEventSource = {
+      async getHealth() {
+        return { oldestLedger: 1, latestLedger: 10 };
+      },
+      async getEvents() {
+        return pages[call++]!;
+      },
+    };
+    const result = await loadActivity(source, query);
+    expect(result.events.map((item) => item.id)).toEqual(["b", "a"]);
+    expect(result.complete).toBe(true);
+    expect(result.range).toEqual({ fromLedger: 1, toLedger: 10 });
+    expect(result.scannedPages).toBe(4);
+  });
+
+  it("marks a stalled cursor and the page cap as incomplete", async () => {
+    const stalled: ActivityEventSource = {
+      async getHealth() {
+        return { oldestLedger: 1, latestLedger: 10 };
+      },
+      async getEvents() {
+        return { events: [event("a", 5)], cursor: "same" };
+      },
+    };
+    const first = await loadActivity(stalled, query, { maxPages: 5 });
+    expect(first.complete).toBe(false);
+    expect(first.incompleteReason).toContain("stalled");
+    expect(first.events).toHaveLength(1);
+
+    let n = 0;
+    const endless: ActivityEventSource = {
+      async getHealth() {
+        return { oldestLedger: 1, latestLedger: 10 };
+      },
+      async getEvents() {
+        n += 1;
+        return { events: [event(`e${n}`, n)], cursor: `c${n}` };
+      },
+    };
+    const capped = await loadActivity(endless, query, { maxPages: 3 });
+    expect(capped.complete).toBe(false);
+    expect(capped.incompleteReason).toContain("3 pages");
+    expect(capped.scannedPages).toBe(3);
+  });
+
+  it("reports an empty ledger window as complete and propagates authoritative failures", async () => {
+    const noEvents: ActivityEventSource = {
+      async getHealth() {
+        return { oldestLedger: 0, latestLedger: 0 };
+      },
+      async getEvents() {
+        throw new Error("should not be called");
+      },
+    };
+    const empty = await loadActivity(noEvents, query);
+    expect(empty.events).toEqual([]);
+    expect(empty.complete).toBe(false);
+    expect(empty.range).toBeNull();
+
+    const failing: ActivityEventSource = {
+      async getHealth() {
+        return { oldestLedger: 1, latestLedger: 10 };
+      },
+      async getEvents() {
+        throw new Error("rpc unavailable");
+      },
+    };
+    await expect(loadActivity(failing, query)).rejects.toThrow("rpc unavailable");
   });
 });

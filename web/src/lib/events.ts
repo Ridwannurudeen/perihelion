@@ -14,7 +14,7 @@
  */
 
 import { StrKey, scValToNative, xdr } from "@stellar/stellar-sdk";
-import type { Api, Server } from "@stellar/stellar-sdk/rpc";
+import type { Api } from "@stellar/stellar-sdk/rpc";
 
 export interface RawActivityEvent {
   id: string;
@@ -87,11 +87,15 @@ function toNative(value: xdr.ScVal): Native {
   }
 }
 
-export function confirmedGatedWithdrawal(
+export interface TokenTransfer {
+  from: string;
+  to: string;
+  amount: bigint;
+}
+
+function responseEvents(
   response: Pick<Api.GetSuccessfulTransactionResponse, "events" | "resultMetaXdr">,
-  escrow: string,
-  borrower: string,
-): bigint | null {
+): xdr.ContractEvent[] {
   let events = response.events.contractEventsXdr.flat();
   if (events.length === 0) {
     const meta = response.resultMetaXdr;
@@ -104,7 +108,48 @@ export function confirmedGatedWithdrawal(
         break;
     }
   }
-  for (const event of events) {
+  return events;
+}
+
+/**
+ * Decode confirmed transfer events of one Stellar Asset Contract from the
+ * transaction response. SEP-41/SAC transfer topics carry the symbol, then
+ * the from and to addresses; the value is the i128 amount.
+ */
+export function confirmedTokenTransfers(
+  response: Pick<Api.GetSuccessfulTransactionResponse, "events" | "resultMetaXdr">,
+  tokenId: string,
+): TokenTransfer[] {
+  const transfers: TokenTransfer[] = [];
+  for (const event of responseEvents(response)) {
+    const contract = event.contractId();
+    if (!contract || StrKey.encodeContract(contract) !== tokenId) continue;
+    if (event.type() !== xdr.ContractEventType.contract()) continue;
+    const body = event.body().v0();
+    const topics = body.topics();
+    if (topics[0]?.switch() !== xdr.ScValType.scvSymbol()) continue;
+    if (scValToNative(topics[0]) !== "transfer") continue;
+    if (body.data().switch() !== xdr.ScValType.scvI128()) continue;
+    const amount: unknown = scValToNative(body.data());
+    if (typeof amount !== "bigint" || amount <= 0n) continue;
+    const addresses: string[] = [];
+    for (const topic of topics.slice(1)) {
+      if (topic.switch() !== xdr.ScValType.scvAddress()) continue;
+      const native: unknown = scValToNative(topic);
+      if (typeof native === "string") addresses.push(native);
+    }
+    if (addresses.length < 2) continue;
+    transfers.push({ from: addresses[0]!, to: addresses[1]!, amount });
+  }
+  return transfers;
+}
+
+export function confirmedGatedWithdrawal(
+  response: Pick<Api.GetSuccessfulTransactionResponse, "events" | "resultMetaXdr">,
+  escrow: string,
+  borrower: string,
+): bigint | null {
+  for (const event of responseEvents(response)) {
     const contract = event.contractId();
     if (!contract || StrKey.encodeContract(contract) !== escrow) continue;
     if (event.type() !== xdr.ContractEventType.contract()) continue;
@@ -307,15 +352,74 @@ function fromRpcEvent(event: Api.EventResponse): RawActivityEvent {
 const PAGE_LIMIT = 100;
 const MAX_PAGES = 50;
 
-/** Page through `getEvents` for the cover and selected escrow, then filter. */
-export async function loadActivityEvents(
-  server: Server,
+export interface ActivityRange {
+  fromLedger: number;
+  toLedger: number;
+}
+
+export interface ActivityEventSource {
+  getHealth(): Promise<{ oldestLedger: number; latestLedger: number }>;
+  getEvents(input: {
+    filters: Api.EventFilter[];
+    cursor?: string;
+    startLedger?: number;
+    limit?: number;
+  }): Promise<{ events: Api.EventResponse[]; cursor?: string }>;
+}
+
+export interface ActivityResult {
+  events: ActivityEvent[];
+  /** Ledger window the RPC can serve, when health answered. */
+  range: ActivityRange | null;
+  /** True only when the scan reached the end of the retained events. */
+  complete: boolean;
+  scannedPages: number;
+  /** Why the scan is incomplete, when it is. */
+  incompleteReason: string | null;
+}
+
+export interface ActivityScanOptions {
+  pageLimit?: number;
+  maxPages?: number;
+}
+
+/**
+ * Page through `getEvents` for the cover and selected escrow. Continues past
+ * short or empty pages while the cursor advances, reports a stalled cursor or
+ * page-limit stop as incomplete (not as an empty history), and throws when the
+ * authoritative read itself fails.
+ */
+export async function loadActivity(
+  server: ActivityEventSource,
   query: ActivityQuery,
-): Promise<ActivityEvent[]> {
+  options: ActivityScanOptions = {},
+): Promise<ActivityResult> {
+  const pageLimit = options.pageLimit ?? PAGE_LIMIT;
+  const maxPages = options.maxPages ?? MAX_PAGES;
   const health = await server.getHealth();
-  if (health.latestLedger <= 0) return [];
+  if (health.latestLedger <= 0) {
+    return {
+      events: [],
+      range: null,
+      complete: false,
+      scannedPages: 0,
+      incompleteReason: "RPC reported no ledgers",
+    };
+  }
   const startLedger = Math.max(health.oldestLedger, 1);
-  if (startLedger > health.latestLedger) return [];
+  const range: ActivityRange = {
+    fromLedger: startLedger,
+    toLedger: health.latestLedger,
+  };
+  if (startLedger > health.latestLedger) {
+    return {
+      events: [],
+      range,
+      complete: true,
+      scannedPages: 0,
+      incompleteReason: null,
+    };
+  }
 
   const contractIds = [query.coverId];
   if (query.escrowId && query.escrowId !== query.coverId) {
@@ -324,26 +428,44 @@ export async function loadActivityEvents(
   const filters: Api.EventFilter[] = [{ type: "contract", contractIds }];
 
   const rawEvents: RawActivityEvent[] = [];
+  const seenIds = new Set<string>();
   let cursor: string | undefined;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
+  let scannedPages = 0;
+  let complete = false;
+  let incompleteReason: string | null = null;
+
+  while (scannedPages < maxPages) {
+    const previousCursor = cursor;
     const response = cursor
-      ? await server.getEvents({ filters, cursor, limit: PAGE_LIMIT })
-      : await server.getEvents({
-          filters,
-          startLedger,
-          limit: PAGE_LIMIT,
-        });
+      ? await server.getEvents({ filters, cursor, limit: pageLimit })
+      : await server.getEvents({ filters, startLedger, limit: pageLimit });
+    scannedPages += 1;
     for (const event of response.events) {
+      if (seenIds.has(event.id)) continue;
+      seenIds.add(event.id);
       rawEvents.push(fromRpcEvent(event));
     }
-    if (
-      response.events.length < PAGE_LIMIT ||
-      !response.cursor ||
-      response.cursor === cursor
-    ) {
+    const nextCursor = response.cursor;
+    if (response.events.length === 0) {
+      if (nextCursor && nextCursor !== previousCursor) {
+        cursor = nextCursor;
+        continue;
+      }
+      complete = true;
       break;
     }
-    cursor = response.cursor;
+    if (!nextCursor) {
+      incompleteReason = "RPC returned no cursor to continue from";
+      break;
+    }
+    if (nextCursor === previousCursor) {
+      incompleteReason = "event cursor stalled";
+      break;
+    }
+    cursor = nextCursor;
+  }
+  if (scannedPages >= maxPages && !complete && incompleteReason === null) {
+    incompleteReason = `stopped after ${maxPages} pages`;
   }
 
   const decoded: ActivityEvent[] = [];
@@ -354,5 +476,11 @@ export async function loadActivityEvents(
     });
     if (event) decoded.push(event);
   }
-  return sortActivityEvents(filterActivityEvents(decoded, query));
+  return {
+    events: sortActivityEvents(filterActivityEvents(decoded, query)),
+    range,
+    complete,
+    scannedPages,
+    incompleteReason,
+  };
 }

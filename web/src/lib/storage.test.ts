@@ -1,5 +1,18 @@
-import { describe, expect, it } from "vitest";
-import { migrateLegacyStorage } from "./storage";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  loadActiveRole,
+  loadLegacyReceipts,
+  loadLegacyTitleDeliveries,
+  loadReceipts,
+  loadRoleSlots,
+  loadTitleDeliveries,
+  migrateLegacyStorage,
+  saveActiveRole,
+  saveReceipts,
+  saveRoleSlots,
+  saveTitleDeliveries,
+} from "./storage";
+import type { ActionReceipt, StoredTitleDelivery } from "./types";
 
 function memoryStorage(values: Record<string, string>): Storage {
   const entries = new Map(Object.entries(values));
@@ -14,6 +27,14 @@ function memoryStorage(values: Record<string, string>): Storage {
     clear: () => { entries.clear(); },
   };
 }
+
+function useStorage(store: Storage): void {
+  vi.stubGlobal("window", { localStorage: store });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("legacy browser storage", () => {
   it("moves all legacy keys with their raw values intact", () => {
@@ -74,5 +95,97 @@ describe("legacy browser storage", () => {
     expect(store.getItem("perihelion.v1.signers")).toBeNull();
     expect(store.getItem("tidelock.v1.network")).toBeNull();
     expect(store.getItem("perihelion.v1.network")).toBe("testnet");
+  });
+});
+
+describe("provenance-scoped browser records", () => {
+  it("keeps signers and active role separate per scope", () => {
+    useStorage(memoryStorage({}));
+    saveRoleSlots("local.market", { buyer: { mode: "imported", secret: "S1" } });
+    saveActiveRole("local.market", "buyer");
+
+    expect(loadRoleSlots("local.market").buyer).toEqual({ mode: "imported", secret: "S1" });
+    expect(loadRoleSlots("testnet")).toEqual({});
+    expect(loadActiveRole("local.market")).toBe("buyer");
+    expect(loadActiveRole("testnet")).toBe("borrower");
+  });
+
+  it("keeps receipts, origin network and legacy receipts apart", () => {
+    const store = memoryStorage({
+      "perihelion.v1.receipts": JSON.stringify([
+        {
+          id: "old",
+          time: 1,
+          role: "buyer",
+          action: "Legacy",
+          status: "confirmed",
+          ok: true,
+          summary: "old receipt",
+          txHash: "a".repeat(64),
+        },
+      ]),
+    });
+    useStorage(store);
+    const receipt: ActionReceipt = {
+      id: "r1",
+      time: 2,
+      role: "buyer",
+      action: "Open loan",
+      status: "confirmed",
+      ok: true,
+      summary: "local confirmed",
+      txHash: "b".repeat(64),
+      ledger: 5,
+      network: "local",
+      scope: "local.cover.pool",
+    };
+    saveReceipts("local.cover.pool", [receipt]);
+
+    expect(loadReceipts("local.cover.pool")).toEqual([receipt]);
+    expect(loadReceipts("testnet.cover.pool")).toEqual([]);
+    const legacy = loadLegacyReceipts();
+    expect(legacy).toHaveLength(1);
+    expect(legacy[0]?.network).toBeNull();
+    expect(legacy[0]?.legacy).toBe(true);
+  });
+
+  it("accepts the full receipt status set and ignores malformed entries", () => {
+    useStorage(memoryStorage({
+      "perihelion.v1.receipts.scope": JSON.stringify([
+        { id: "a", time: 1, role: "buyer", action: "x", status: "pending", ok: false, summary: "s", network: "testnet" },
+        { id: "b", time: 2, role: "buyer", action: "x", status: "unknown", ok: false, summary: "s", network: "testnet" },
+        { id: "c", time: 3, role: "buyer", action: "x", status: "cancelled", ok: false, summary: "s" },
+        { id: "d", time: 4, role: "buyer", action: "x", status: "nope", ok: false, summary: "s" },
+      ]),
+    }));
+    const parsed = loadReceipts("scope");
+    expect(parsed.map((item) => item.status)).toEqual(["pending", "unknown", "cancelled"]);
+    expect(parsed[0]?.network).toBe("testnet");
+    expect(parsed[1]?.network).toBe("testnet");
+    expect(parsed[2]?.network).toBeNull();
+  });
+
+  it("scopes title history by deployment and flags legacy records", () => {
+    const delivery: StoredTitleDelivery = {
+      escrow: "C1",
+      verdict: "Delivered",
+      pull: { tag: "Ok" },
+      probe: { tag: "NotRun" },
+      txHash: "c".repeat(64),
+      ledger: 9,
+      time: 3,
+      network: "local",
+    };
+    useStorage(memoryStorage({
+      "perihelion.v1.titleDeliveries": JSON.stringify({
+        C2: { ...delivery, escrow: "C2", txHash: "d".repeat(64) },
+      }),
+    }));
+    saveTitleDeliveries("local.cover.pool.desk", { C1: delivery });
+    expect(loadTitleDeliveries("local.cover.pool.desk")).toEqual({ C1: delivery });
+    expect(loadTitleDeliveries("testnet.cover.pool.desk")).toEqual({});
+    const legacy = loadLegacyTitleDeliveries();
+    expect(legacy.C2?.network).toBeNull();
+    expect(legacy.C2?.legacy).toBe(true);
   });
 });

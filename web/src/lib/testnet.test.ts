@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { formatOraclePrice } from "./format";
+import type { Deployment } from "./deployment";
 import {
+  deriveMarketReadiness,
   formatShortDate,
   oracleAssetKey,
   parseQueuedReserveNative,
   unlockCountdown,
+  type TestnetOverview,
 } from "./testnet";
 
 const QUEUED = {
@@ -91,5 +94,184 @@ describe("testnet read-only formatting", () => {
       }),
     ).toBe("CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU");
     expect(oracleAssetKey({ tag: "Other", values: ["USD"] })).toBe("Other:USD");
+  });
+});
+
+const DEPLOYMENT: Deployment = {
+  network: "testnet",
+  rpcUrl: "https://soroban-testnet.stellar.org",
+  networkPassphrase: "Test SDF Network ; September 2015",
+  friendbotUrl: "https://friendbot.stellar.org",
+  contracts: {
+    pool: "CCMOGYRS62B33N33PIJOHPUVVGEE4ZCLBFFRTRBJWGO7LN3KQY6OHZK2",
+    cover: "CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAXKJRRAJ5MMQKTBW5ZJY3ICX",
+    note: "CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLAZXH2BVNE4CSMNDDD",
+    gated: "CBJPS6B7DWTFDLK6KJRXF6BJDFB6L7SZL7NVTCTYVQVVQPOF3BC4A7SB",
+    usdc: "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+    oracle: "CDXAJLARN654GDOULJBIDXNSCPJRCWW2JNMKUA6R5WQUSMI74O2ID22B",
+    titleDesk: "CCPAXTFSD2RVCKYVGNY6BKFHY2D2AMB2F3IU44DIGKGLNYE4HMO6YKEQ",
+  },
+  loans: [],
+  titleEscrows: [],
+  noteReserve: { unlockAt: "2026-12-26T13:47:55Z" },
+};
+
+function overview(overrides: Partial<TestnetOverview> = {}): TestnetOverview {
+  const queued = parseQueuedReserveNative(QUEUED);
+  return {
+    ledger: 6_400_000,
+    ledgerTime: 1_798_000_000, // before the 1,798,292,875 unlock
+    deployed: {
+      pool: true,
+      note: true,
+      cover: false,
+      governor: false,
+      oracle: true,
+      titleDesk: true,
+    },
+    pool: {
+      config: {
+        bstop_rate: 2_000_000,
+        max_positions: 4,
+        min_collateral: 5_000_000,
+        oracle: DEPLOYMENT.contracts.oracle ?? "",
+        status: 0,
+      },
+      reserves: [],
+    },
+    note: { name: "Note", symbol: "NOTE", decimals: 7 },
+    noteReserve: { applied: null, queued },
+    oracle: { base: null, decimals: 7, resolution: 300, prices: [] },
+    coverAuthorized: null,
+    fetchedAt: 1,
+    rpcUrl: DEPLOYMENT.rpcUrl,
+    ...overrides,
+  };
+}
+
+function appliedReserve(): NonNullable<TestnetOverview["noteReserve"]["applied"]> {
+  return {
+    asset: DEPLOYMENT.contracts.note,
+    config: {
+      index: 2,
+      decimals: 7,
+      enabled: true,
+      c_factor: 9_000_000,
+      l_factor: 0,
+      util: 0,
+      max_util: 1,
+      r_base: 100_000,
+      r_one: 500_000,
+      r_two: 5_000_000,
+      r_three: 15_000_000,
+      reactivity: 20,
+      supply_cap: 170141183460469231731687303715884105727n,
+    },
+    data: {
+      b_rate: 1_000_000_000_000n,
+      d_rate: 1_000_000_000_000n,
+      b_supply: 0n,
+      d_supply: 0n,
+      backstop_credit: 0n,
+      ir_mod: 0n,
+      last_time: 0n,
+    },
+    scalar: 10_000_000n,
+  };
+}
+
+describe("market readiness states", () => {
+  it("shows the queued reserve before its timelock", () => {
+    const readiness = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview(),
+      market: null,
+    });
+    expect(readiness.reserve.stage).toBe("queued");
+    expect(readiness.reserve.unlocked).toBe(false);
+    expect(readiness.reserve.unlockTime).toBe(1_798_292_875);
+    expect(readiness.deployment.allCore).toBe(false);
+    expect(readiness.authorization).toBe("unknown");
+    expect(readiness.origination.ready).toBe(false);
+    expect(readiness.nextCondition).toContain("queued");
+    expect(readiness.demo.status).toBe("pending");
+    expect(readiness.demo.detail).toContain("pending, runs 26");
+  });
+
+  it("distinguishes unlocked-but-not-applied, applied and partially deployed states", () => {
+    const unlocked = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({ ledgerTime: 1_798_300_000 }),
+      market: null,
+    });
+    expect(unlocked.reserve.stage).toBe("ready-to-apply");
+    expect(unlocked.nextCondition).toContain("still needs to be applied");
+
+    const applied = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({
+        ledgerTime: 1_798_300_000,
+        noteReserve: { applied: appliedReserve(), queued: null },
+      }),
+      market: null,
+    });
+    expect(applied.reserve.stage).toBe("applied");
+    expect(applied.origination.blockers).toContain("Cover is not deployed");
+    expect(applied.origination.blockers).toContain("Pool governor is not deployed");
+
+    const partial = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({
+        deployed: {
+          pool: true,
+          note: true,
+          cover: true,
+          governor: false,
+          oracle: true,
+          titleDesk: true,
+        },
+        noteReserve: { applied: appliedReserve(), queued: null },
+        coverAuthorized: false,
+      }),
+      market: null,
+    });
+    expect(partial.deployment.cover).toBe(true);
+    expect(partial.deployment.governor).toBe(false);
+    expect(partial.authorization).toBe("not-authorized");
+    expect(partial.origination.ready).toBe(false);
+    expect(partial.nextCondition).toBe("Pool governor is not deployed");
+  });
+
+  it("marks an operational market ready and keeps unknown reads unknown", () => {
+    const operational = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({
+        deployed: {
+          pool: true,
+          note: true,
+          cover: true,
+          governor: true,
+          oracle: true,
+          titleDesk: true,
+        },
+        noteReserve: { applied: appliedReserve(), queued: null },
+        coverAuthorized: true,
+      }),
+      market: null,
+    });
+    expect(operational.origination.ready).toBe(true);
+    expect(operational.nextCondition).toBeNull();
+    expect(operational.authorization).toBe("authorized");
+
+    const unavailable = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: null,
+      market: null,
+    });
+    expect(unavailable.reserve.stage).toBe("unknown");
+    expect(unavailable.deployment.allCore).toBeNull();
+    expect(unavailable.authorization).toBe("unknown");
+    expect(unavailable.origination.ready).toBe(false);
+    expect(unavailable.demo.status).toBe("pending");
   });
 });

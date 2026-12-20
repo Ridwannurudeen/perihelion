@@ -7,7 +7,15 @@ export type StoredSigner =
 
 export type RoleSlots = Partial<Record<Role, StoredSigner>>;
 
-export type ReceiptStatus = "confirmed" | "rejected" | "failed";
+import type { NetworkName } from "./deployment";
+
+export type ReceiptStatus =
+  | "confirmed"
+  | "rejected"
+  | "cancelled"
+  | "pending"
+  | "unknown"
+  | "failed";
 
 export interface ActionReceipt {
   id: string;
@@ -25,6 +33,12 @@ export interface ActionReceipt {
   rawError?: string;
   detail?: string;
   testProof?: string;
+  /** Network that produced this receipt; null for unscoped legacy records. */
+  network?: NetworkName | null;
+  /** Deployment scope that produced this receipt. */
+  scope?: string;
+  /** Old records without recorded provenance are shown unlinked. */
+  legacy?: boolean;
 }
 
 export type TitleVerdict =
@@ -47,4 +61,8 @@ export interface StoredTitleDelivery {
   txHash: string;
   ledger: number | null;
   time: number;
+  /** Network that produced this result; null for unscoped legacy records. */
+  network?: NetworkName | null;
+  /** Old records without recorded provenance are shown unlinked. */
+  legacy?: boolean;
 }

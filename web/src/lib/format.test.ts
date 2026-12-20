@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  I128_MAX,
+  formatAge,
   formatAmount,
   formatDuration,
   formatFaceValuePercent,
@@ -51,14 +53,33 @@ describe("parseUnits", () => {
     expect(parseUnits(".5")).toEqual({ ok: true, value: 5_000_000n });
   });
 
-  it("rejects empty, negative, malformed and over-precise input", () => {
+  it("rejects ambiguous commas, malformed grouping and over-precise input", () => {
     expect(parseUnits("  ").ok).toBe(false);
     expect(parseUnits("-1").ok).toBe(false);
     expect(parseUnits("1.2.3").ok).toBe(false);
     expect(parseUnits("ten").ok).toBe(false);
+    for (const ambiguous of ["1,50", "0,01", "1,,0", "1,0000", "1000,000", "1.000,50"]) {
+      const parsed = parseUnits(ambiguous);
+      expect(parsed.ok, ambiguous).toBe(false);
+      if (!parsed.ok) expect(parsed.error, ambiguous).toMatch(/comma|decimal/i);
+    }
     const tooPrecise = parseUnits("0.00000001");
     expect(tooPrecise.ok).toBe(false);
     if (!tooPrecise.ok) expect(tooPrecise.error).toContain("7 decimal");
+  });
+
+  it("accepts grouped thousands with seven decimals and rejects above i128", () => {
+    expect(parseUnits("12,345,678.1234567")).toEqual({
+      ok: true,
+      value: 123_456_781_234_567n,
+    });
+    expect(parseUnits("1,234")).toEqual({ ok: true, value: 12_340_000_000n });
+    const max = parseUnits("17014118346046923173168730371588.4105727");
+    expect(max.ok).toBe(true);
+    if (max.ok) expect(max.value).toBe(I128_MAX);
+    const above = parseUnits("17014118346046923173168730371588.4105728");
+    expect(above.ok).toBe(false);
+    if (!above.ok) expect(above.error).toContain("too large");
   });
 });
 
@@ -124,6 +145,10 @@ describe("time and address formatting", () => {
     expect(formatRelativeTime(1_000, 8_200)).toBe("matured 2h ago");
     expect(formatRelativeTime(61, 0)).toBe("in 1m");
     expect(formatRelativeTime(30, 60)).toBe("just matured");
+    expect(formatAge(500)).toBe("just now");
+    expect(formatAge(12_000)).toBe("12s ago");
+    expect(formatAge(180_000)).toBe("3m ago");
+    expect(formatAge(7_200_000)).toBe("2h ago");
   });
 
   it("shortens addresses and groups integers", () => {

@@ -79,9 +79,13 @@ export type ParseAmountResult =
   | { ok: true; value: bigint }
   | { ok: false; error: string };
 
+/** Largest value an i128 stroop amount can hold. */
+export const I128_MAX = (1n << 127n) - 1n;
+
 /**
  * Parse a user-entered whole-unit amount (for example `"1,000.5"`) into
- * stroops. Negative amounts, garbage and more than 7 decimals are rejected.
+ * stroops. Negative amounts, garbage, ambiguous comma grouping or decimals
+ * (`1,50`), more than 7 decimals and values above i128 are rejected.
  */
 export function parseUnits(input: string): ParseAmountResult {
   const trimmed = input.trim();
@@ -89,21 +93,59 @@ export function parseUnits(input: string): ParseAmountResult {
   if (trimmed.startsWith("-")) {
     return { ok: false, error: "Amount cannot be negative." };
   }
-  const cleaned = trimmed.replace(/,/g, "");
-  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(cleaned)) {
+  const dot = trimmed.indexOf(".");
+  if (dot !== trimmed.lastIndexOf(".")) {
     return { ok: false, error: "Use digits and a single decimal point." };
   }
-  const [wholePart = "", fractionPart = ""] = cleaned.split(".");
-  if (fractionPart.length > DECIMALS) {
-    return { ok: false, error: `Amounts have at most ${DECIMALS} decimal places.` };
+  const wholePart = dot >= 0 ? trimmed.slice(0, dot) : trimmed;
+  const fractionPart = dot >= 0 ? trimmed.slice(dot + 1) : "";
+  if (dot >= 0 && (wholePart.includes(",") || fractionPart.includes(","))) {
+    if (fractionPart.includes(",")) {
+      return {
+        ok: false,
+        error:
+          "Comma decimals are not accepted. Use digits and a single decimal point.",
+      };
+    }
   }
-  if (wholePart.length > 40) {
+  if (wholePart === "" && fractionPart === "") {
+    return { ok: false, error: "Use digits and a single decimal point." };
+  }
+  if (!/^\d*$/.test(fractionPart)) {
+    return { ok: false, error: "Use digits and a single decimal point." };
+  }
+  let wholeDigits: string;
+  if (wholePart.includes(",")) {
+    if (!/^\d{1,3}(,\d{3})+$/.test(wholePart)) {
+      return {
+        ok: false,
+        error:
+          "Use commas only between groups of three digits (for example 1,000.50).",
+      };
+    }
+    wholeDigits = wholePart.replace(/,/g, "");
+  } else if (/^\d*$/.test(wholePart)) {
+    wholeDigits = wholePart;
+  } else {
+    return { ok: false, error: "Use digits and a single decimal point." };
+  }
+  if (fractionPart.length > DECIMALS) {
+    return {
+      ok: false,
+      error: `Amounts have at most ${DECIMALS} decimal places.`,
+    };
+  }
+  if (wholeDigits.length > 40) {
     return { ok: false, error: "That amount is too large." };
   }
-  const whole = wholePart === "" ? 0n : BigInt(wholePart);
+  const whole = wholeDigits === "" ? 0n : BigInt(wholeDigits);
   const fractionPadded = fractionPart.padEnd(DECIMALS, "0");
   const fraction = fractionPadded === "" ? 0n : BigInt(fractionPadded);
-  return { ok: true, value: whole * STROOPS_PER_UNIT + fraction };
+  const value = whole * STROOPS_PER_UNIT + fraction;
+  if (value > I128_MAX) {
+    return { ok: false, error: "That amount is too large." };
+  }
+  return { ok: true, value };
 }
 
 /** Parse a positive integer input (percent, term in days). */
@@ -196,6 +238,18 @@ export function formatTimestamp(epochSeconds: number | bigint): string {
   const hours = String(date.getUTCHours()).padStart(2, "0");
   const minutes = String(date.getUTCMinutes()).padStart(2, "0");
   return `${day} ${month} ${year} · ${hours}:${minutes} UTC`;
+}
+
+/** Age of an observation in milliseconds, e.g. `"12s ago"`, `"3m ago"`. */
+export function formatAge(elapsedMs: number): string {
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 0) return "unknown age";
+  const seconds = Math.floor(elapsedMs / 1000);
+  if (seconds < 2) return "just now";
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`;
 }
 
 /** Human duration in days/hours/minutes. */

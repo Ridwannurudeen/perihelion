@@ -9,6 +9,7 @@ import { EscrowError } from "../contracts/covered-escrow";
 import { NoteError } from "../contracts/note";
 import { PoolError } from "../contracts/pool";
 import { DeskError } from "../contracts/title-desk";
+import { formatInteger } from "./format";
 
 export type ErrorSource =
   | "cover"
@@ -363,4 +364,46 @@ export function describeError(
 /** Convenience: the compact label for an error without any source context. */
 export function errorLabel(error: unknown, context?: DescribeErrorContext): string {
   return describeError(error, context).short;
+}
+
+/**
+ * Action-specific recovery copy for `cover.register_redeemer`: a missing
+ * trustline (SAC #13), a deauthorized trustline and an unauthorized holder
+ * (CoverError.NotAuthorized #7) are different conditions.
+ */
+export function registrationHint(decoded: DecodedError): string | undefined {
+  if (decoded.source === "sac" && decoded.code === 13) {
+    return "This address has no GATED trustline yet. Create a GATED trustline from that account first; a trustline is separate from issuer authorization. Then ask the issuer to authorize the address on GATED and register again.";
+  }
+  if (decoded.source === "sac" && decoded.code === 11) {
+    return "This address's GATED trustline is deauthorized. Ask the issuer to authorize the address again on GATED, then register.";
+  }
+  if (decoded.source === "cover" && decoded.errorName === "NotAuthorized") {
+    return "This address has a GATED trustline the issuer has not authorized. Authorize it on GATED in the Issuer console first, then register again.";
+  }
+  return undefined;
+}
+
+/**
+ * Recovery copy for `cover.complete_redeem` when the request exists but cannot
+ * pay: too early, below its minimum payout, or zero backing/payout.
+ */
+export function redeemCompletionHint(
+  decoded: DecodedError,
+  readyLedger: number,
+  ledgersLeft: number,
+): string | undefined {
+  if (decoded.errorName === "RedeemTooEarly") {
+    return `The chain refused: the request is ready at ledger ${formatInteger(readyLedger)} and about ${formatInteger(ledgersLeft)} ledgers remain. Nothing moved; the request stays pending.`;
+  }
+  if (decoded.errorName === "PayoutBelowMin") {
+    return "At today's pool rate the payout is below this request's minimum, so completion is refused and the request stays pending. Wait for the pool rate to recover, or cancel to return the burned NOTE to the holder.";
+  }
+  if (decoded.errorName === "ZeroPayout") {
+    return "At today's pool backing this request would pay zero GATED, so completion is refused and the request stays pending. Wait for backing to return, or cancel to recover the burned NOTE.";
+  }
+  if (decoded.errorName === "ExceedsOutstanding") {
+    return "The pooled obligations are now below the burned amount of this request, so completion is refused. Nothing moved; the request stays pending for cancellation.";
+  }
+  return undefined;
 }

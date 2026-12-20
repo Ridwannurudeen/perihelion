@@ -5,9 +5,11 @@ import {
   borrowerGatedFromStorage,
   borrowerGatedWithdrawal,
   buyerClaimableGated,
+  refundableRepayMax,
   repayWithBuffer,
   suggestedRepayMax,
   withdrawGatedHint,
+  zeroDebtResidualCollateral,
 } from "./repay";
 import { describeError } from "./errors";
 import { STROOPS_PER_UNIT, formatAmount } from "./format";
@@ -28,6 +30,17 @@ describe("repay prefill mirrors the partial-percent auction margin", () => {
     const debt = 8_505_785_685n;
     expect(repayWithBuffer(debt)).toBe(debt + debt / 1000n + 1n);
     expect(repayWithBuffer(0n)).toBe(0n);
+  });
+
+  it("recognises zero debt with residual NOTE collateral and offers the refundable maximum", () => {
+    expect(zeroDebtResidualCollateral(0n, 100n)).toBe(true);
+    expect(zeroDebtResidualCollateral(1n, 100n)).toBe(false);
+    expect(zeroDebtResidualCollateral(0n, 0n)).toBe(false);
+    expect(refundableRepayMax(0n, 5_000_000_000n)).toBe(5_000_000_000n);
+    expect(refundableRepayMax(0n, null)).toBe(0n);
+    expect(refundableRepayMax(8_500_000_000n, 5_000_000_000n)).toBe(
+      suggestedRepayMax(8_500_000_000n),
+    );
   });
 });
 
