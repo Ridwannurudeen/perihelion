@@ -1,0 +1,328 @@
+{
+  "title": "Dated collateral appendix: Stellar issuer flags, Blend reserve visibility and recorded valuations",
+  "asOf": "2026-12-19",
+  "sourceDocument": "docs/market.md",
+  "confidenceLabels": {
+    "P": "primary (API, on-chain, official site)",
+    "S": "secondary (news or third party repeating a primary)",
+    "V": "vendor or interested party"
+  },
+  "calculationMethod": [
+    "Issuer flags are read from Horizon account flags for each issuer account on 2026-12-19 and matched to that issuer's own https://<home_domain>/.well-known/stellar.toml, excluding look-alike assets from other accounts.",
+    "Horizon fields used: auth_required, auth_revocable, auth_clawback_enabled (displayed here as authRequired, authRevocable, clawback).",
+    "Trustline counts are live stellar.expert API values recorded on 2026-12-19.",
+    "Blend reserve membership is inferred from the DefiLlama blend-pools-v2 tokensInUsd breakdown for all factory pools (live 2026-12-19). DefiLlama can omit tokens it cannot price; this is not a per-pool reserve check and the Blend app pool list was not obtained.",
+    "Derived arithmetic: XLM is about 86% of priced Blend token value; visible RWA tokens in Blend are Etherfuse CETES (about $8.2K) and TESOURO ($551), about $8.8K combined; RWA-accepting Blend pools were put at just above $2M in August 2026 by RedStone (vendor blog).",
+    "Asset prices: no live Stellar market price for these issuer assets was recorded in docs/market.md. The repository's mock oracle prices (USDC, GATED, NOTE at 1.00 USD) are test inputs, not market prices.",
+    "Valuation figures conflict across sources and dates; each figure is recorded separately with its source and confidence rather than reconciled."
+  ],
+  "assets": [
+    {
+      "issuer": "Franklin Templeton",
+      "homeDomain": "franklintempleton.com",
+      "issuerAccount": "GBHNGLLIE3KWGKCHIKMHJ5HVZHYIK7WTBE4QF5PLAKL4CJGSEU7HZIW5",
+      "assetCode": "BENJI",
+      "flags": {
+        "authRequired": true,
+        "authRevocable": true,
+        "clawback": true
+      },
+      "reserveMembership": {
+        "visibleInBlendPricedList": false,
+        "observedBalanceUsd": null,
+        "note": "No BENJI in the DefiLlama priced token list; not a per-pool reserve check."
+      },
+      "prices": {
+        "assetPriceUsd": null,
+        "assetPriceObservation": "not fetched; no live Stellar market price recorded"
+      },
+      "observedValue": {
+        "figures": [
+          {
+            "value": "$1.2B across 4 assets",
+            "source": "https://app.rwa.xyz/networks/stellar",
+            "confidence": "P",
+            "date": "live 2026-12-19"
+          },
+          {
+            "value": "$605M on Stellar as of 2026-10-06 ($654M undated; $2B all chains)",
+            "source": "https://stellar.org/case-studies/franklin-templeton",
+            "confidence": "P",
+            "date": "2026-10-06"
+          },
+          {
+            "value": "$546M",
+            "source": "https://cointelegraph.com/news/stellar-tokenized-rwa-market-nears-4b-after-fourfold-2026-growth",
+            "confidence": "S",
+            "date": "2026-08-27"
+          },
+          {
+            "value": "$460M",
+            "source": "RedStone blog",
+            "confidence": "V",
+            "date": "August 2026"
+          }
+        ],
+        "note": "Likely differing asset sets and dates; no source reconciles them."
+      },
+      "trustlines": {
+        "total": 2604,
+        "authorized": 1413,
+        "funded": 1019,
+        "source": "stellar.expert live API",
+        "date": "2026-12-19"
+      },
+      "missingCoverage": [
+        "No per-pool Blend reserve list.",
+        "No live Stellar market price recorded.",
+        "No issuer commitment to authorize a contract or pool address."
+      ]
+    },
+    {
+      "issuer": "WisdomTree",
+      "homeDomain": "stellar.wisdomtree.com",
+      "issuerAccount": "GB3ZUC7FGDEEBXY3BDEJWMPNGBFA66YRI4QQT6PBO3ZT6F33S7RL36VF",
+      "assetCode": "WTSY",
+      "flags": {
+        "authRequired": true,
+        "authRevocable": true,
+        "clawback": true
+      },
+      "reserveMembership": {
+        "visibleInBlendPricedList": false,
+        "observedBalanceUsd": null,
+        "note": "No WTSY in the DefiLlama priced token list; not a per-pool reserve check."
+      },
+      "prices": {
+        "assetPriceUsd": null,
+        "assetPriceObservation": "not fetched; no live Stellar market price recorded"
+      },
+      "observedValue": {
+        "figures": [],
+        "note": "WisdomTree is not in the top five rwa.xyz Stellar platforms table; no value recorded for WTSY in docs/market.md."
+      },
+      "trustlines": {
+        "total": 31194,
+        "authorized": 320,
+        "funded": 64,
+        "source": "stellar.expert live API",
+        "date": "2026-12-19"
+      },
+      "relatedAssets": [
+        {
+          "assetCode": "WTGX",
+          "fund": "WTGXX",
+          "source": "https://stellar.wisdomtree.com/.well-known/stellar.toml",
+          "note": "WisdomTree's Stellar issuer metadata identifies WTGXX using asset code WTGX. Keep separate from WTSY; the WTGXX issuer account, flags, reserve membership and price were not fetched in the dated 2026-12-19 check."
+        }
+      ],
+      "missingCoverage": [
+        "WTGXX/WTGX issuer account, flags, trustlines and price were not fetched.",
+        "No per-pool Blend reserve list.",
+        "No issuer commitment to authorize a contract or pool address."
+      ]
+    },
+    {
+      "issuer": "Ondo",
+      "homeDomain": "ondo.finance",
+      "issuerAccount": "GAJMPX5N...TADAZ6",
+      "issuerAccountNote": "Short form as recorded in docs/market.md; full account not recorded there.",
+      "assetCode": "USDY",
+      "flags": {
+        "authRequired": false,
+        "authRevocable": true,
+        "clawback": true
+      },
+      "reserveMembership": {
+        "visibleInBlendPricedList": false,
+        "observedBalanceUsd": null,
+        "note": "Not in the DefiLlama priced token breakdown; not a per-pool reserve check."
+      },
+      "prices": {
+        "assetPriceUsd": null,
+        "assetPriceObservation": "not fetched; no live Stellar market price recorded"
+      },
+      "observedValue": {
+        "figures": [
+          {
+            "value": "$542.0M",
+            "source": "https://app.rwa.xyz/networks/stellar",
+            "confidence": "P",
+            "date": "live 2026-12-19"
+          }
+        ],
+        "note": "rwa.xyz league table value; the page does not say whether the table uses distributed or represented value."
+      },
+      "trustlines": null,
+      "missingCoverage": [
+        "Full issuer account not recorded in docs/market.md.",
+        "Trustline counts not recorded.",
+        "No per-pool Blend reserve list."
+      ]
+    },
+    {
+      "issuer": "Etherfuse",
+      "homeDomain": "etherfuse.com",
+      "issuerAccount": "GCRYUGD5...4LATMYWC",
+      "issuerAccountNote": "Short form as recorded in docs/market.md; full account not recorded there.",
+      "assetCode": "CETES, USTRY, TESOURO",
+      "flags": {
+        "authRequired": false,
+        "authRevocable": true,
+        "clawback": true
+      },
+      "reserveMembership": {
+        "visibleInBlendPricedList": true,
+        "observedBalanceUsd": "about $8,800 combined for CETES and TESOURO (CETES about $8,200; TESOURO $551)",
+        "note": "Visible in DefiLlama Blend v2 tokensInUsd; derived sum. USTRY not listed in the Blend breakdown."
+      },
+      "prices": {
+        "assetPriceUsd": null,
+        "assetPriceObservation": "not fetched; no live Stellar market price recorded"
+      },
+      "observedValue": {
+        "figures": [
+          {
+            "value": "CETES/TESOURO/USTRY non-US sovereign debt on Stellar about $490M as of 2026-08-20",
+            "source": "Cointelegraph (secondary, includes Etherfuse)",
+            "confidence": "S",
+            "date": "2026-08-20"
+          }
+        ],
+        "note": "Includes Etherfuse; not a per-asset value."
+      },
+      "trustlines": null,
+      "missingCoverage": [
+        "Full issuer account not recorded in docs/market.md.",
+        "Trustline counts not recorded.",
+        "No per-pool Blend reserve list; visibility is aggregate token composition only."
+      ]
+    },
+    {
+      "issuer": "Paxos",
+      "homeDomain": "token-metadata.paxos.com",
+      "issuerAccount": "GDQE7IXJ...ZTU2V5",
+      "issuerAccountNote": "Short form as recorded in docs/market.md; full account not recorded there.",
+      "assetCode": "PYUSD",
+      "flags": {
+        "authRequired": false,
+        "authRevocable": true,
+        "clawback": true
+      },
+      "reserveMembership": {
+        "visibleInBlendPricedList": true,
+        "observedBalanceUsd": "$270",
+        "note": "Stablecoin visible in the DefiLlama Blend v2 token value breakdown; not counted as an RWA token."
+      },
+      "prices": {
+        "assetPriceUsd": null,
+        "assetPriceObservation": "not fetched; no live Stellar market price recorded"
+      },
+      "observedValue": {
+        "figures": [],
+        "note": "Stablecoin; no separate RWA value recorded."
+      },
+      "trustlines": null,
+      "missingCoverage": [
+        "Full issuer account not recorded in docs/market.md.",
+        "Trustline counts not recorded.",
+        "No per-pool Blend reserve list."
+      ]
+    },
+    {
+      "issuer": "Circle",
+      "homeDomain": "circle.com",
+      "issuerAccount": "GA5ZSEJY...K4KZVN / GDHU6WRG...4ITNPP2",
+      "issuerAccountNote": "Two accounts (USDC and EURC); short forms as recorded in docs/market.md; full accounts not recorded there.",
+      "assetCode": "USDC, EURC",
+      "flags": {
+        "authRequired": false,
+        "authRevocable": true,
+        "clawback": false
+      },
+      "reserveMembership": {
+        "visibleInBlendPricedList": true,
+        "observedBalanceUsd": "USDC $13.57M; EURC $50.3K",
+        "note": "Stablecoins visible in the DefiLlama Blend v2 token value breakdown; not counted as RWA tokens."
+      },
+      "prices": {
+        "assetPriceUsd": null,
+        "assetPriceObservation": "not fetched; no live Stellar market price recorded"
+      },
+      "observedValue": {
+        "figures": [],
+        "note": "Stablecoins; no separate RWA value recorded."
+      },
+      "trustlines": null,
+      "missingCoverage": [
+        "Full issuer accounts not recorded in docs/market.md.",
+        "Trustline counts not recorded.",
+        "No per-pool Blend reserve list."
+      ]
+    },
+    {
+      "issuer": "Matrixdock",
+      "homeDomain": "xaum.stellarmaster.com",
+      "issuerAccount": "GC2JDS2F...OZ272IXAUM",
+      "issuerAccountNote": "Short form as recorded in docs/market.md; full account not recorded there.",
+      "assetCode": "XAUm",
+      "flags": {
+        "authRequired": false,
+        "authRevocable": false,
+        "clawback": false
+      },
+      "reserveMembership": {
+        "visibleInBlendPricedList": false,
+        "observedBalanceUsd": null,
+        "note": "Not in the DefiLlama priced token breakdown; not a per-pool reserve check."
+      },
+      "prices": {
+        "assetPriceUsd": null,
+        "assetPriceObservation": "not fetched; no live Stellar market price recorded"
+      },
+      "observedValue": {
+        "figures": [],
+        "note": "No value recorded in docs/market.md."
+      },
+      "trustlines": null,
+      "missingCoverage": [
+        "Full issuer account not recorded in docs/market.md.",
+        "Trustline counts not recorded.",
+        "No per-pool Blend reserve list."
+      ]
+    }
+  ],
+  "derivedSummary": {
+    "issuersChecked": 7,
+    "accountsChecked": 8,
+    "authRequiredIssuers": 2,
+    "revocableIssuers": 6,
+    "clawbackIssuers": 5,
+    "rwaInBlendPricedListUsd": "about $8,800 (Etherfuse CETES and TESOURO)",
+    "rwaAcceptingBlendPoolsTvl": "just above $2M (RedStone, August 2026, vendor; RWAs not named)",
+    "note": "Only auth-required tokens strictly block an unauthorized Blend pool from holding them; revocable-only tokens can sit in a pool, but the issuer can freeze or claw back the pool's trustline."
+  },
+  "marketContext": {
+    "rwaXyzDistributedAssetValue": "$4.92B (-0.67% over 30d), live 2026-12-19, rwa.xyz",
+    "rwaXyzRepresentedAssetValue": "$77.41M, live 2026-12-19, rwa.xyz",
+    "rwaXyzAssetsAndHolders": "86 assets / 24,106 holders (-8.42% over 30d), live 2026-12-19",
+    "blendV2Tvl": "$97,225,499, live 2026-12-19, DefiLlama",
+    "blendV2Borrowed": "$12,031,892, live 2026-12-19, DefiLlama",
+    "redStoneResearch": {
+      "published": "2026-10-16",
+      "source": "https://www.redstone.finance/research/next-phase-rwa-stellar-2026/",
+      "distributedRwaUsd": "$3.56B",
+      "postedAsLendingCollateralUsd": "$4.2M",
+      "lendingUtilization": "0.118%",
+      "rwaWithoutOnchainTradingMarket": "83%",
+      "note": "Separate observation date and definitions from the rwa.xyz live figure; keep separate."
+    },
+    "missingCoverage": [
+      "No per-pool reserve check across all Blend factory pools; Blend app pool list not obtained.",
+      "No live Stellar price observation for the listed issuer assets.",
+      "Spiko, Realiz, Tradable, VuMe and Centrifuge deRWA were not located as classic Stellar issuers in the 2026-12-19 check; they may be Soroban-native tokens and are not in the flag table.",
+      "No issuer on record authorizing a contract or pool address for an auth-required token.",
+      "No named reserve buyer, desk, market maker or LOI."
+    ]
+  }
+}

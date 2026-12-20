@@ -1,0 +1,94 @@
+# Pilot brief: first customer, reserve-provider decision sheet, issuer assessments
+
+**Status:** written material for the pilot proposition. It records a hypothesis and the questions to ask; it is not a term sheet, a quote, an endorsement or evidence of issuer participation. No named borrower, reserve buyer, desk, issuer approval or letter of intent exists yet. Outreach is handled separately by the owner.
+
+## 1. The first-customer story
+
+**Customer:** a treasury that holds permissioned money-market fund shares on Stellar and needs short-duration USDC liquidity after a primary-market processing cutoff. It expects a separate incoming payment and wants to keep its shares rather than sell them.
+
+**How the loan works:**
+
+1. The treasury (borrower) holds an issuer-gated fund share such as a tokenized money-market fund position. It needs USDC before the next incoming payment arrives, after the fund's primary-market processing cutoff has passed for the day.
+2. A qualified inventory desk (the buyer/reserve provider) commits a finite USDC reserve to one loan before the borrower draws. The reserve is held in that loan's escrow and is not supplied to Blend.
+3. The issuer authorizes the loan escrow on the fund share. The borrower deposits the shares; the cover mints restricted NOTE 1:1 against them; the escrow supplies NOTE to an unmodified Blend v2 pool and borrows USDC for the borrower.
+4. The borrower repays from the incoming payment. The escrow burns the NOTE, returns the shares to the borrower and returns the full reserve to the desk.
+5. If the borrower does not repay and the loan settles or is liquidated, the desk may acquire the restricted shares under the issuer's permitted conditions, up to the buyer's capped share of the settlement. Delivery to the desk can remain pending until the issuer authorizes the desk to receive the shares and backing is available.
+
+**Why this is a defensible institutional workflow:** the financing need is short and tied to a known incoming payment; the borrower wants to retain the shares; and the reserve provider is a qualified desk that can hold or place restricted shares under issuer rules. This matches the way permissioned money-market funds describe processing cutoffs and time-based income allocation.
+
+**Sources for the customer workflow:**
+
+- [WisdomTree WTGXX fund FAQ](https://dataspanapi.wisdomtree.com/pdr/documents/WEBSITE_FUND_DETAILS/WDT/US/EN-US/WTGXX_3/#page=3): discusses collateral and lending integrations, a 3:30 p.m. ET processing cutoff, and time-based income allocation.
+- [WisdomTree onchain secondary markets](https://www.wisdomtree.com/onchain/onchain-markets): an existing competing route where eligible investors can access bilateral liquidity subject to inventory and pricing.
+
+**When Perihelion is preferable to the secondary market:** when the holder wants to retain the shares rather than sell them, when a secondary buyer is thin or unavailable at short notice, and when an issuer is willing to authorize a contract escrow while retaining control over who may receive the shares. The secondary market may still be better when immediate sale is acceptable and an eligible counterparty is available.
+
+**What is not yet established:** no treasury has agreed to borrow, no desk has agreed to reserve, and no issuer has agreed to authorize the cover, an escrow or a redeemer. The story is a testable hypothesis; it is not a signed pipeline.
+
+## 2. Reserve-provider decision sheet
+
+The reserve provider compares three choices for the same 17 USDC short-duration financing need. The figures below are **illustrative arithmetic only**, not market data, a quote, a fee schedule or a promise of return. Assumptions: 17 USDC loan, 20 USDC reserve, 30-day duration, an assumed 5% annual alternative return on idle USDC, the repository's mock 0.90 NOTE price where a share value is needed, and no contract fees (there are none in this codebase). Actual desk terms must be obtained.
+
+**Opportunity cost arithmetic:** `20 * 0.05 * 30 / 365 = 0.08219...`, shown as approximately **0.0822 USDC** over 30 days. That is approximately **0.48% of the 17 USDC loan** (`0.0822 / 17 = 0.004835...`) before pricing or delivery risk. The 5% assumption is illustrative.
+
+| Choice | Duration and opportunity cost | Expected income | Maximum cash commitment | Early borrower settlement | Delayed or blocked delivery | Collateral impairment | Clawback loss | Capital required for the next loan | Minimum acceptable compensation |
+|---|---|---|---|---|---|---|---|---|---|
+| **1. Lend 17 USDC directly** | 30 days; about 0.070 USDC opportunity cost on 17 USDC at the illustrative 5% (`17 * 0.05 * 30 / 365`). | Interest set by the direct loan; no rate is set by Perihelion contracts. | 17 USDC. | Principal plus accrued interest returned if the borrower prepays per the loan terms. | No share delivery; the exposure is the borrower's credit. | No fund-share collateral unless separately negotiated; credit loss on the borrower. | Not applicable to a cash loan. | 17 USDC recycled after repayment. | A credit spread covering expected borrower default and servicing cost. |
+| **2. Purchase fund inventory when an opportunity arises** | Held until resale or redemption; could be days or a fund redemption window. Opportunity cost depends on holding period. | Discount to net asset value or resale spread; not set by Perihelion. | Purchase price of the inventory; no fixed cap stated. | Not applicable; the desk already owns the shares. | Redemption or resale may be delayed; issuer transfer approval and redemption windows apply. | Market price can fall below purchase price; the desk bears the full position. | The desk holds the shares and bears any issuer clawback. | Capital stays tied up until the position is sold or redeemed. | A discount or spread that covers redemption wait, price risk and issuer restrictions. |
+| **3. Reserve 20 USDC against a Perihelion loan** | Reserve is committed for the loan's life; 30-day illustrative opportunity cost about 0.0822 USDC on 20 USDC at 5%, about 0.48% of the 17 USDC loan. | No contract fee and no interest on the reserve. Only upside is restricted shares received on settlement, capped at the buyer's share; at the 0.90 mock price, 20 GATED is valued at 18 USDC for at most 17 USDC of settlement spending, a 1 USDC paper difference before risk, expenses and the borrower's choice to repay. | 20 USDC reserve per loan. One reserve backs one loan only; a second loan needs a second reserve. | Full 20 USDC reserve returns; the buyer earns nothing and bears the elapsed opportunity cost. | Shares may stay held in the escrow until the issuer authorizes the buyer; delivery can wait indefinitely. | If shares are worth less than the cash spent, the buyer loses the difference; the buyer's spending is capped at `min(reserve, reserve * kept / collateral)` after a partial liquidation. | A clawback from the escrow can leave the buyer with cash only and no shares; a clawback from the cover's pool reduces orphaned-NOTE holders pro rata. | After repayment the 20 USDC is available again; after settlement the spent part is gone and only unused reserve returns, so the next loan needs a fresh 20 USDC reserve. | At least the 0.0822 USDC illustrative opportunity cost plus a premium for delivery delay, price and clawback risk. The contracts provide no fee, so compensation must come from the settlement discount or an off-chain agreement not present in this code. |
+
+**System-wide capital intensity:** in the repository's 20/20/17 example, the buyer commits 20 USDC and Blend supplies the 17 USDC loan, so the system ties up about 37 USDC across two funding roles for every 17 USDC delivered, or approximately **2.18 USDC of gross committed cash per USDC borrowed** (`37 / 17 = 2.176...`), excluding backstop capital. That is a real economic trade-off, not a claim that the model is capital-efficient.
+
+**What the reserve provider should ask before committing:**
+
+- What minimum premium, acquisition discount and exposure limit does the desk require?
+- Will the issuer permit the escrow, the cover and the indirect exposure created through a seized NOTE position?
+- How does the issuer treat contract custody and income accrual while shares sit in the escrow or the cover's pool?
+- Can the desk hold the restricted shares if settlement occurs, and how long does issuer authorization take?
+- What happens to the reserve if delivery is blocked, the issuer claws back, or the borrower repays early?
+
+## 3. Issuer integration assessments
+
+These assessments state what is known from public sources and what would have to be tested. They are not endorsements, approvals or partnerships. No WisdomTree or Spiko approval or partnership has been established.
+
+### WisdomTree — recommended first assessment
+
+**Identity:** [WisdomTree's Stellar issuer metadata](https://stellar.wisdomtree.com/.well-known/stellar.toml) identifies WTGXX using asset code **WTGX**. Keep WTGXX separate from the WTSY example in `docs/market.md`'s dated issuer flag table; the WTGXX issuer account and flags were not fetched in that check, so they are missing coverage rather than confirmed either way.
+
+**Why it is the first assessment:** WisdomTree's [WTGXX fund FAQ](https://dataspanapi.wisdomtree.com/pdr/documents/WEBSITE_FUND_DETAILS/WDT/US/EN-US/WTGXX_3/#page=3) discusses collateral and lending integrations, a 3:30 p.m. ET processing cutoff and time-based income allocation. Its [onchain secondary-market service](https://www.wisdomtree.com/onchain/onchain-markets) also shows an existing competing route for eligible investors. Perihelion must explain when its approach is preferable to that route.
+
+**Questions to evaluate:**
+
+- Whether contract custody (the per-loan escrow and the cover's pooled custody) is acceptable to the issuer.
+- How approved contracts would appear in issuer records, and what authorization process applies to the cover, each escrow and each redeemer.
+- Whether NOTE's indirect economic exposure is acceptable: a liquidation bidder can hold a seized NOTE position without being authorized for the fund share, and can use NOTE as Blend collateral until redeemed.
+- How income accrual and time-based income allocation are assigned while shares are in the escrow or the cover's pool.
+- Whether a dealer can commit reserve inventory and receive the restricted shares after issuer approval.
+- What reconciliation report the issuer or transfer agent would need (holder, custody address, time and quantity deposited, time in escrow and cover custody, authorization, pending claims, final delivery, unresolved income entitlement and indirect exposure through NOTE).
+
+**Status:** no WisdomTree approval, pilot or partnership exists.
+
+### Spiko — second assessment
+
+**What Spiko publishes:** Spiko publishes [Stellar fund, permission-manager and redemption-manager contracts](https://docs.spiko.io/documentation/tokenization/addresses/). Its [transfer documentation](https://docs.spiko.io/documentation/tokenization/transfers/) requires approved addresses, and its [Stellar implementation](https://github.com/spiko-tech/stellar-contracts/blob/main/contracts/token/src/contract.rs) uses a separate permission manager rather than relying only on Stellar Asset Contract authorization. Spiko was not located as a classic Stellar issuer in the dated `docs/market.md` check; its tokens appear to be Soroban-native, so the classic issuer flag table does not cover them.
+
+**What works today:** Perihelion's current issuer checks call Stellar Asset Contract operations (for example the authorization check in `cover.register_redeemer` and the optional issuer-controller's SAC admin handover). Those checks are designed for classic Stellar assets wrapped by a Stellar Asset Contract. They have not been tested against Spiko's token contract, permission manager or redemption manager.
+
+**What a Spiko integration would require:**
+
+- An explicit compatibility assessment of Spiko's token contract, permission manager and redemption manager against Perihelion's cover, escrow and issuer-controller calls.
+- Potentially a dedicated adapter that queries and uses Spiko's permission manager for holder approval and registration instead of the Stellar Asset Contract `authorized`/`set_authorized` operations.
+- A decision on how Spiko redemption-manager timing interacts with Perihelion's 17,280-ledger redemption delay and the cover's pooled redemption rate.
+- Tests against the actual Spiko contract interfaces before any claim that the integration works.
+
+**Status:** no Spiko approval, partnership or integration exists; current Perihelion contracts should not be described as compatible with Spiko without the adapter work and tests above.
+
+## 4. Decisions to seek from prospective participants
+
+When the owner authorizes outreach, record dated answers, including objections and refusals, and distinguish feedback, testnet participation, pilot interest and binding commitments:
+
+- **Borrower:** would it use this financing, for how long, and at what cost?
+- **Reserve desk:** what minimum premium, acquisition discount and exposure limit would it require?
+- **Issuer or transfer agent:** would it permit the escrow, the cover and the indirect exposure created through a seized NOTE position?
+
+An independent desk funding even one properly authorized test transaction would be stronger evidence than another internally funded demonstration. None exists yet.

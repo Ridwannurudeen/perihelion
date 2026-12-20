@@ -178,7 +178,10 @@ Run the testnet command once the covered market is deployed on testnet.
 failure, failed send, degraded redemption reads, or a failed post-action
 orphan re-read); expected contract simulation rejections are normal safe skips.
 `npm run watch` repeats on the interval, logs and continues after a failed
-cycle, and stops cleanly on SIGINT/SIGTERM.
+cycle, and stops cleanly on SIGINT/SIGTERM. A simulation rejection is never a
+confirmed transaction and has no tx hash; the recorded runs below list only
+transactions whose receipts were checked on chain. The keeper is not deployed
+on testnet.
 
 ## Tests
 
@@ -203,14 +206,14 @@ bash keeper/test/local/setup.sh
 cd keeper && npm run test:integration
 ```
 
-Run `npm run test:integration` from the environment where `npm install` was run
+Run `npm run test:integration` from the environment where `npm ci` was run
 (for example Windows Node calling the WSL container's forwarded RPC port). If
-you run Vitest inside WSL, run `npm install` there first so Vitest gets its
+you run Vitest inside WSL, run `npm ci` there first so Vitest gets its
 Linux native binding.
 
-`setup.sh` starts a dedicated local Stellar network container named
+`bash keeper/test/local/setup.sh` starts a dedicated local Stellar network container named
 `keeper-perihelion-local` on port 8010 (`stellar-keeper-perihelion-local` in
-Docker), builds the current branch's `cover`, `covered-escrow`, `note` and
+Docker), builds the checked-out tree's `cover`, `covered-escrow`, `note` and
 `pool-governor` wasms into `$HOME/perihelion-target-controller`, deploys the
 pinned Blend wasm stack with a NOTE reserve and active pool, funds the
 backstop, deploys the governor and cover, and writes
@@ -255,7 +258,7 @@ stellar container stop keeper-perihelion-local
 ### Long redemption run (post-delay `complete_redeem`)
 
 `test/local/long-redeem.sh` is the unattended proof for the full one-day
-redemption delay. It reuses `test/local/setup.sh` to deploy on its own
+redemption delay. It reuses `bash test/local/setup.sh` to deploy on its own
 `stellar-keeper-long` container on port 8011 (never touching other containers),
 prepares the same orphaned-NOTE scenario as the integration test, calls
 `request_redeem` with `min_payout` equal to the expected pro-rata payout, then

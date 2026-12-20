@@ -8,33 +8,34 @@ The Windows MSVC linker is not installed on the build machine, so build and test
 
 ```bash
 rustup target add wasm32v1-none
-CARGO_TARGET_DIR=$HOME/perihelion-target cargo test -p gates      # gate suite, about 90 seconds
-CARGO_TARGET_DIR=$HOME/perihelion-target cargo test --workspace   # gate suite plus contract unit tests
+export CARGO_TARGET_DIR=$HOME/perihelion-target
+cargo test -p gates      # gate suite, about 90 seconds
+cargo test --workspace   # gate suite plus contract unit tests
 ```
 
-Always set `CARGO_TARGET_DIR` to a folder under your home directory, never a Windows path. Run one `cargo test` at a time against a shared target directory; two checkouts sharing a target directory can otherwise run each other's test binary. The gate suite is slow because every Blend call runs in the wasm VM. The root `Makefile` provides `make test`, `make build` and `make verify` for the workspace tests, contract builds and wasm verification.
+Always set `CARGO_TARGET_DIR` to a folder under your home directory, never a Windows path, and export it once per shell session. Run one `cargo test` at a time against a shared target directory; two checkouts sharing a target directory can otherwise run each other's test binary. The gate suite is slow because every Blend call runs in the wasm VM. The root `Makefile` provides `make test`, `make build` and `make verify` for the workspace tests, contract builds and wasm verification.
 
 Run one package while iterating:
 
 ```bash
-CARGO_TARGET_DIR=$HOME/perihelion-target cargo test -p pool-governor
-CARGO_TARGET_DIR=$HOME/perihelion-target cargo test -p title-desk
-CARGO_TARGET_DIR=$HOME/perihelion-target cargo test -p title-escrow
-CARGO_TARGET_DIR=$HOME/perihelion-target cargo test -p note
+cargo test -p pool-governor
+cargo test -p title-desk
+cargo test -p title-escrow
+cargo test -p note
 ```
 
-Do not format crates you did not change. Format only the package you edited (`cargo fmt -p <crate>`).
+Do not format crates you did not change. Format only the package you edited (`cargo fmt -p <crate>`). Run shell scripts with Bash (`bash scripts/...`); do not assume they are executable.
 
 ## Rebuild test wasm after changing contracts
 
-`gates` loads `covered-escrow` from `gates/testdata/covered_escrow.wasm`, and `title-desk` loads `title-escrow` from `contracts/title-desk/testdata/title_escrow.wasm`. After any change to those crates, rebuild and copy the wasm before running tests, using the same `CARGO_TARGET_DIR`:
+`gates` loads `covered-escrow` from `gates/testdata/covered_escrow.wasm`, and `title-desk` loads `title-escrow` from `contracts/title-desk/testdata/title_escrow.wasm`. After any change to those crates, rebuild and copy the wasm before running tests, using the same exported `CARGO_TARGET_DIR`:
 
 ```bash
-CARGO_TARGET_DIR=$HOME/perihelion-target stellar contract build --package covered-escrow
-cp $CARGO_TARGET_DIR/wasm32v1-none/release/covered_escrow.wasm gates/testdata/covered_escrow.wasm
+stellar contract build --package covered-escrow
+cp "$CARGO_TARGET_DIR/wasm32v1-none/release/covered_escrow.wasm" gates/testdata/covered_escrow.wasm
 
-CARGO_TARGET_DIR=$HOME/perihelion-target stellar contract build --package title-escrow
-cp $CARGO_TARGET_DIR/wasm32v1-none/release/title_escrow.wasm contracts/title-desk/testdata/title_escrow.wasm
+stellar contract build --package title-escrow
+cp "$CARGO_TARGET_DIR/wasm32v1-none/release/title_escrow.wasm" contracts/title-desk/testdata/title_escrow.wasm
 ```
 
 The comments at the top of `gates/src/fixture.rs` and in the test module of `contracts/title-desk/src/lib.rs` repeat these paths. Contract builds for the cover, note, pool governor and loan escrow use the same command with the package name.
@@ -45,7 +46,8 @@ The comments at the top of `gates/src/fixture.rs` and in the test module of `con
 - The 83 contract tests are in `contracts/cover` (1), `contracts/cover-standin` (1), `contracts/issuer-controller` (12), `contracts/note` (17), `contracts/pool-governor` (3), `contracts/title-desk` (28) and `contracts/title-escrow` (21). NOTE and both title crates also have `props.rs` test modules.
 - The 121 gate tests are in `gates/src/attacks.rs` (50), `covered.rs` (15), `gate_b.rs` (1), `gate_cd.rs` (8), `gate_e.rs` (1), `governor_attacks.rs` (21), `pool_status.rs` (19), `controller.rs` (2) and `invariants.rs` (4). Shared helpers are in `gates/src/fixture.rs` (`Fixture`, `CoverFixture`, `open_loan_id`, `sign_settle`, `sign_repay`, `sign_claim`, `open_liquidation_loan`, `fill_full_auction`, `fill_half_auction`, `sync_orphans`), and Blend clients are generated in `gates/src/blend.rs`.
 - Testnet scripts are `scripts/testnet/gate_a.sh` and `scripts/testnet/gate_f.sh`. They run in WSL, are idempotent by stage, save state in `gate_*.env`, log tx hashes in `gate_*.txs` and full output in `gate_*.log`.
-- Docs: `README.md` (product, flow, gates, evidence, run steps, limits), `SECURITY.md` (threat model, invariants, attack mapping, keeper responsibilities, limits), `docs/GATES.md` (recorded gate results), `docs/testnet/gate-a.md` and `docs/testnet/gate-f.md` (testnet runs), `docs/ECONOMICS.md` (buyer economics).
+- Docs: `README.md` (product, flow, gates, evidence, run steps, limits), `SECURITY.md` (threat model, invariants, attack mapping, keeper responsibilities, limits), `docs/GATES.md` (recorded gate results), `docs/testnet/gate-a.md` and `docs/testnet/gate-f.md` (testnet runs), `docs/ECONOMICS.md` (buyer economics), `docs/integration.md` (integration guide, behavior-to-test map and version compatibility), `docs/pilot.md` (first-customer story, reserve-provider decision sheet and issuer assessments), `docs/market.md` and `docs/market-evidence.json` (market fit, dated collateral appendix).
+- `web/` runs 126 Vitest tests across 14 files (`npm test`); `keeper/` runs 99 Vitest tests across 8 files (`npm test`). Both use `npm ci` from their lockfiles.
 - This checkout includes governor hardening, the on-ice/frozen auction fix, NOTE amount validation, the issuer controller, `keeper/`, `web/`, and the Makefile and operator scripts for health checks, deployment and demos.
 - Remaining testnet work is to apply the queued NOTE reserve and deploy the remaining covered market after the 26 Dec unlock, run the demo and complete its redemption. See `docs/testnet/runbook-dec26.md`.
 - `target/`, `test_snapshots/` and `scripts/testnet/gate_a.log` are gitignored.
@@ -60,7 +62,7 @@ The comments at the top of `gates/src/fixture.rs` and in the test module of `con
 
 ## Before claiming done
 
-1. Run the relevant tests from the repository root in WSL with `CARGO_TARGET_DIR` set as above and capture the exit code. A `grep` or pipe can hide a failure; check the cargo exit status itself.
-2. If a test or contract error changed, update the affected docs (`README.md`, `SECURITY.md`, `docs/ECONOMICS.md`, `docs/GATES.md` only when a gate is rerun) and confirm every quoted test name exists in the source.
+1. Run the relevant tests from the repository root in WSL with `CARGO_TARGET_DIR` exported as above and capture the exit code. A `grep` or pipe can hide a failure; check the cargo exit status itself. For web or keeper changes run `npm test`, `npm run typecheck` and `npm run build` in the relevant directory with real exit codes.
+2. If a test or contract error changed, update the affected docs (`README.md`, `SECURITY.md`, `docs/ECONOMICS.md`, `docs/integration.md`, `docs/GATES.md` only when a gate is rerun) and confirm every quoted test name exists in the source. Distinguish simulation rejections from confirmed transactions.
 3. Check `git status` and `git diff` for stray test snapshots, scratch files or secrets. No secrets belong in the repo; scripts reference stellar-cli key names only.
-4. Commit with a plain message on the lane branch. Never push or touch another worktree.
+4. Commit with a plain message on the lane branch. Never push or touch another worktree. Replace local branch dependencies with verified commit revisions; do not cite another checkout's branch as a dependency.

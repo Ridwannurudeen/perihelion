@@ -142,14 +142,27 @@ export default function How() {
           The borrower can call <code>settle(caller, max_topup)</code> at any
           time while the loan is open. Anyone else can do so only at maturity or
           later, or during a live liquidation auction. The caller signs and pays
-          any shortfall up to the limit they set.
+          any shortfall up to the limit they set, with no on-chain right to
+          reimbursement.
         </p>
         <p>
           Normally, the escrow uses the buyer’s reserve and any top-up to clear
           the debt, closes the auction and burns the NOTE it recovers. After a
-          partial fill, if the remaining auction covers all remaining collateral
-          and debt exceeds the buyer’s proportional share, the cover can fill
-          the discounted bid. Blend moves residual debt to its backstop.
+          partial fill, the buyer’s cash is capped at{" "}
+          <code>min(reserve, reserve × kept ÷ collateral)</code>; if the
+          remaining auction covers all remaining collateral and debt exceeds
+          that share, the cover can fill the discounted bid. Blend moves
+          residual debt to its backstop. A liquidation fill does not eliminate
+          the debt: matching debt moves to the bidder and residual debt can move
+          to the backstop.
+        </p>
+        <p>
+          On an active pool the normal auction deletion path applies. On an
+          on-ice or frozen pool with a live auction, the cover can fill at the
+          whole bid up to block 200; elapsed ledgers 201–499 wait with{" "}
+          <code>AuctionDecaying</code>; from 500 the escrow deletes the stale
+          auction and exits at the full debt. A qualifying bad-debt fill can
+          have a zero bid from elapsed ledger 400.
         </p>
         <p>
           Once the loan is <strong>Settled</strong>, only the buyer can call{" "}
@@ -171,7 +184,11 @@ export default function How() {
           Repayment and settlement also attempt this step. If issuer
           restrictions block a transfer, the escrow keeps the backing reserved
           and explicit sync returns <code>SyncBlocked</code>. Anyone can retry
-          once the issuer restores approval.
+          once the issuer restores approval. A clawback loss from an
+          unsynchronized escrow enters the shared rate only after that loan’s
+          orphans are synced; a loss from the cover’s pooled GATED lowers the
+          rate immediately. The cover holds pooled GATED in one market-wide
+          custody balance, not per-loan buckets.
         </p>
       </section>
       <section id="redeem">
@@ -206,8 +223,13 @@ export default function How() {
         <p>
           The issuer approves the cover once, each new escrow and each redeemer.
           Only the issuer can revoke GATED approval or claw back GATED. A
-          clawback can reduce the payout for every holder in the shared pool.
-          The issuer cannot move the loan’s USDC or rewrite its terms. See{" "}
+          clawback can reduce the payout for every holder in the shared pool
+          once the loss reaches the pool. The issuer cannot move the loan’s USDC
+          or rewrite its terms. Delivery can remain pending until the issuer
+          authorizes the recipient and backing conditions permit it; no exit
+          price, return or payout is guaranteed. We demonstrate an
+          issuer-controlled test asset and publish integration assessments, not
+          a regulated issuer integration. See{" "}
           <a href="/security">security guarantees and limits</a>.
         </p>
       </section>

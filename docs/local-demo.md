@@ -1,7 +1,9 @@
-# Local demo rehearsal (ops lane)
+# Local demo rehearsal
 
-`NETWORK=local make demo` (or `scripts/demo-local.sh`) rehearses the whole
-testnet demo on a local Stellar network, with no testnet transactions.
+`NETWORK=local make demo` (or `bash scripts/demo-local.sh`) rehearses the whole
+testnet demo on a local Stellar network, with no testnet transactions. Local
+runs are local evidence, not testnet evidence, and simulations are labelled
+separately from confirmed transactions.
 
 ## Network and state files
 
@@ -22,7 +24,7 @@ testnet demo on a local Stellar network, with no testnet transactions.
 
 ## Market deployment
 
-`scripts/demo-local.sh` runs the same `gate_a.sh` stages pointed at local:
+`bash scripts/demo-local.sh` runs the same `gate_a.sh` stages pointed at local:
 
 `keys`, `local_blend`, `gated`, `oracle`, `pool`, `note_queue`, `note_apply`,
 `note_oracle`, `note_deploy`, `fund`, `activate`, `borrow`, `governor`,

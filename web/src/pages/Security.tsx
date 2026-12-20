@@ -250,6 +250,38 @@ export default function Security() {
           only part of the market.
         </p>
       </section>
+      <section id="not-claimed">
+        <h2>What this page does not claim</h2>
+        <p>
+          Perihelion does not guarantee an exit price, a return or delivery. A
+          buyer commits reserve cash with conditional settlement expenditure and
+          recovery; delivery can remain pending until the issuer authorizes the
+          recipient and backing conditions permit it. Anyone cannot settle any
+          loan immediately: the borrower may call <code>settle</code> at any
+          time, while anyone else is eligible only after maturity or during a
+          live liquidation auction, subject to funding and pool state.
+        </p>
+        <p>
+          Liquidation does not eliminate debt. The escrow can close while
+          matching debt is assumed by the bidder or residual debt moves to
+          Blend’s backstop. Clawback losses do not automatically become shared:
+          a loss from an unsynchronized escrow enters the shared rate only after
+          that loan’s orphans are synced, while a loss from the cover’s pooled
+          GATED lowers the rate immediately. The cover holds pooled GATED in one
+          market-wide custody balance.
+        </p>
+        <p>
+          NOTE is not fully SEP-41 event compliant: it implements token
+          operations without the standard Stellar token event stream. We do not
+          have a regulated issuer integration; we demonstrate an issuer-controlled
+          test asset and publish integration assessments. The testnet deployment
+          does not match the latest source everywhere: NOTE is the earlier
+          <code>7ced86fc</code> build, the recorded title-escrow artifact{" "}
+          <code>c4e8da4c</code> matched the fixture at <code>1d751e1</code>{" "}
+          while the current fixture is <code>5d5b2b23</code>, and cover,
+          covered escrow and governor are not deployed yet.
+        </p>
+      </section>
       {guarantees.map(({ id, title, tests }) => (
         <section key={id} id={id}>
           <h2>{title}</h2>
@@ -280,6 +312,9 @@ export default function Security() {
           The optional issuer controller lets anyone trigger approval for a
           registered escrow after the issuer delegates administration. Its
           testnet run used a stand-in cover. The real cover was tested locally.
+          We have no regulated issuer integration, approval or partnership;
+          WisdomTree and Spiko assessments are written material, not an
+          integration.
         </p>
       </section>
       <section id="keeper">
@@ -321,7 +356,8 @@ export default function Security() {
           The immutable testnet NOTE predates stricter amount checks. It rejects
           negatives but accepts zero amounts. Current source rejects both for
           transfers, burns and minting. A zero approval still revokes an
-          allowance.
+          allowance. NOTE’s standard token event stream is not yet complete, so
+          downstream indexers must not assume full SEP-41 event compliance.
         </p>
         <h3>Collateral and governance</h3>
         <p>
@@ -354,7 +390,9 @@ export default function Security() {
           the balance looks sufficient. The desk trusts its admin to open
           escrows and deliver. It excludes the asset issuer and current asset
           contract admin from underwriting. The recorded testnet run predates
-          these checks.
+          these checks and used the historical title-escrow artifact{" "}
+          <code>c4e8da4c</code> (fixture at <code>1d751e1</code>); the current
+          fixture is <code>5d5b2b23</code>.
         </p>
         <p>
           Failed deliveries can exceed simulation estimates. The testnet run

@@ -20,7 +20,7 @@ deployment file exists the app shows a clear **not deployed yet** state.
 
 ```bash
 cd web
-npm install
+npm ci
 npm run dev        # http://localhost:5173
 npm test           # vitest
 npm run typecheck  # tsc --noEmit
@@ -128,7 +128,7 @@ Canonical testnet shape:
 and a local-only `roles` address map. The loader defaults `rpcUrl` and
 `friendbotUrl` per network when omitted.
 
-The loader (`src/lib/deployment.ts`) is tolerant of the shapes the ops lane is
+The loader (`src/lib/deployment.ts`) is tolerant of the shapes the deployment scripts are
 likely to write:
 
 - flat or nested under `contracts` / similar records; keys are matched
@@ -208,7 +208,7 @@ when the constructor takes a `cash` argument: the core governor takes
 contracts:
 
 ```bash
-# inside WSL; uses only the web lane's Cargo target dir
+# inside WSL; uses the web Cargo target dir
 CARGO_TARGET_DIR=$HOME/perihelion-target-web bash web/scripts/bindings.sh
 ```
 
@@ -451,7 +451,7 @@ title-mode requirements that no code enforces yet.
 
 ## Tests and files
 
-`npm test` runs 121 Vitest tests across 12 files.
+`npm test` runs 126 Vitest tests across 14 files.
 
 - `src/lib/format.test.ts` — stroop formatting/parsing, rounding, pro-rata
   payout math, rates, timestamps, addresses.
@@ -481,6 +481,8 @@ title-mode requirements that no code enforces yet.
   auctions, stranger).
 - `src/lib/maps.test.ts` — Soroban map decoding normalised across the SDK's
   plain-object, pair-array and Map shapes.
+- `src/motion.test.ts` — reduced-motion and pause/play behavior.
+- `src/routes.test.tsx` — console aliases, public route isolation and inline markdown escaping.
 - `playwright.config.ts`, `e2e/local.spec.ts`, `e2e/testnet.spec.ts`,
   `e2e/helpers.ts` — browser end-to-end coverage against the local network
   (reads, covered-loan happy path with held cash, held GATED withdrawal,
@@ -517,7 +519,7 @@ chain errors, and the title-mode `TitleDesk.deliver` happy path. With the
 buyer's USDC trustline capped at its balance, `repay` succeeds and holds the
 reserve in the escrow; once the cap is lifted the buyer's `claim` pays it. The
 buyer's `claim` also succeeds after a liquidation `settle` leaves collateral in
-the escrow. See the lane report for the exact transaction hashes and rejection
+the escrow. See the project report for the exact transaction hashes and rejection
 strings.
 
 The browser suite revokes an escrow's GATED authorization, repays the loan,
