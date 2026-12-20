@@ -7,50 +7,51 @@
  * balances and flags every question that needs an issuer or transfer-agent
  * decision.
  */
-
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
-import { Address, Contract, StrKey, scValToNative, xdr } from "@stellar/stellar-sdk";
-import {
-  Client as ContractClient,
-  type AssembledTransaction,
-  type ClientOptions,
-  type MethodOptions,
-} from "@stellar/stellar-sdk/contract";
+import { Address, Contract, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { Api, Server } from "@stellar/stellar-sdk/rpc";
-import {
-  decodeRedeemRequestedEvent,
-  isSimulationError,
-  positionAmount,
-  readLedgerClock,
-  readRedeemRequests,
-  createIsEscrowReader,
-} from "./chain.js";
-import {
-  NETWORK_DEFAULTS,
-  parseListedLoans,
-  parseNetworkName,
-  type NetworkName,
-} from "./config.js";
 import { Client as CoverClient } from "./contracts/cover.js";
-import { Client as EscrowClient, Status } from "./contracts/covered-escrow.js";
-import { Client as PoolClient, type Reserve } from "./contracts/pool.js";
+import { Client as EscrowClient } from "./contracts/covered-escrow.js";
+import { Client as PoolClient } from "./contracts/pool.js";
 import { discoverLoans } from "./discovery.js";
 import {
-  debtFromPosition,
-  noteCollateralFromPosition,
   orphansFrom,
   type KeeperClock,
   type LoanStatus,
   type RedeemRequestState,
 } from "./domain.js";
 import { errorMessage, type Logger } from "./logger.js";
+import {
+  chunks,
+  createIsEscrowReader,
+  createReserveCache,
+  createSacClientCache,
+  decodeRedeemRequestedEvent,
+  fetchEventRange,
+  isHolderAddress,
+  isSimulationError,
+  poolPositionAmounts,
+  readAuctionBlock,
+  readClientOptions,
+  readLedgerClock,
+  readRedeemRequests,
+  readSacAuthorized,
+  readSacBalance,
+  resolveKeylessDeployment,
+  sanitizeRpcOrigin,
+  statusName,
+  addUnique,
+  type NetworkName,
+  type ReadResult,
+} from "./reads.js";
+
+export type { ReadResult } from "./reads.js";
 
 export const RECONCILIATION_SCHEMA_VERSION = 1;
 
 export const LEGAL_OWNERSHIP_NOTICE =
   "This report is derived from on-chain contract state and events only. It NEVER infers legal ownership, beneficial ownership, or entitlement to dividends or income from contract balances. Contract custody balances are not an ownership record. The issuer or its transfer agent maintains the official ownership record. Every item marked requires issuer decision must be resolved by the issuer or transfer agent.";
-
 export const RECONCILE_USAGE = `Usage: perihelion-keeper reconcile [options]
 
 Options:
@@ -60,7 +61,6 @@ Options:
   --out <directory>            output directory for reconciliation.json and reconciliation.md
                                (default: reconciliation-report)
   --holder <address>           extra holder or counterparty to include (repeatable)
-
 The reconcile command is read-only: it signs and sends nothing.
 It writes JSON and a Markdown report with a legal ownership notice in the header.`;
 
@@ -76,25 +76,6 @@ export interface ReconcileCliArgs {
   outputDir: string | null;
   holders: string[];
   help: boolean;
-}
-
-interface ReconciliationDeploymentContracts {
-  cover?: unknown;
-  pool?: unknown;
-  gated?: unknown;
-  note?: unknown;
-  cash?: unknown;
-  usdc?: unknown;
-}
-
-interface ReconciliationDeploymentJson {
-  network?: unknown;
-  rpcUrl?: unknown;
-  networkPassphrase?: unknown;
-  contracts?: unknown;
-  loans?: unknown;
-  redeemers?: unknown;
-  roles?: unknown;
 }
 
 export interface ReconciliationConfig {
@@ -176,18 +157,22 @@ export type CoverEvent =
   | CoverRedeemRequestedEvent
   | CoverRedeemCompletedEvent
   | CoverRedeemCancelledEvent;
-
 export type EscrowEventKind =
   | "gated_held"
   | "cash_held"
   | "borrower_gated_held"
   | "gated_withdrawn";
-
 export interface EscrowEvent {
   kind: EscrowEventKind;
   event: EventEnvelope;
   account: string;
   amount: bigint;
+}
+
+export interface CollectionLedgers {
+  startLedger: number;
+  cutoffLedger: number;
+  endLedger: number;
 }
 
 export interface TokenTransferEvent {
@@ -198,10 +183,6 @@ export interface TokenTransferEvent {
   to: string;
   amount: bigint;
 }
-
-export type ReadResult<T> =
-  | { value: T; error: null }
-  | { value: null; error: string };
 
 export interface EscrowLoanRead {
   cover: string;
@@ -237,7 +218,6 @@ export type HolderSource =
   | "loan_party"
   | "cover_event"
   | "gated_counterparty";
-
 export interface RawHolderBlendRead {
   status: "ok";
   noteCollateralTokens: bigint;
@@ -268,8 +248,10 @@ export interface ReconciliationData {
   rpcUrl: string;
   contracts: MarketContracts;
   snapshot: ChainPoint;
+  collection: CollectionLedgers;
   health: { oldestLedger: number; latestLedger: number };
   eventWarnings: string[];
+  eventMissingEvidence: string[];
   cover: {
     pooledNotes: bigint;
     pooledGated: bigint;
@@ -306,7 +288,7 @@ export interface DepositView {
   originalHolder: string;
   quantity: bigint;
   point: ChainPoint | null;
-  source: "event" | "state_only" | "not_applicable";
+  source: "event" | "state_only" | "ambiguous" | "not_applicable";
   txHash: string | null;
   note: string;
 }
@@ -340,14 +322,21 @@ export interface PendingClaimEvent {
   amount: bigint;
 }
 
+export type ClaimStatus =
+  | "none"
+  | "conditional"
+  | "available"
+  | "blocked_pending_authorization"
+  | "blocked_payout_ineligible"
+  | "blocked_insufficient_gated";
 export interface PendingClaimView {
-  status:
-    | "none"
-    | "conditional"
-    | "available"
-    | "blocked_pending_authorization";
+  status: ClaimStatus;
+  gatedStatus: ClaimStatus;
+  cashStatus: ClaimStatus;
   gated: bigint | null;
   cash: bigint | null;
+  storedGatedEntitlement: bigint | null;
+  gatedShortfall: bigint | null;
   detail: string;
   events: PendingClaimEvent[];
   issuerDecisionIds: string[];
@@ -402,7 +391,7 @@ export interface LoanReconciliation {
   status: LoanStatus;
   maturity: {
     unixSeconds: bigint;
-    closedAt: string;
+    closedAt: string | null;
   };
   reserve: bigint;
   collateralAmount: bigint;
@@ -417,7 +406,6 @@ export interface LoanReconciliation {
     currentBalance: bigint;
     deposited: bigint;
     exits: ExitView[];
-    remaining: bigint;
     flowDifference: bigint;
     timeInEscrowForRemaining: TimeSpanView | null;
     note: string;
@@ -428,7 +416,7 @@ export interface LoanReconciliation {
     transfersFromEscrow: CustodyTransfer[];
     totalTransferred: bigint;
     firstTransfer: ChainPoint | null;
-    timeInSharedCustodyToSnapshot: TimeSpanView | null;
+    elapsedSinceFirstObservedInflow: TimeSpanView | null;
     note: string;
   };
   noteAccounting: {
@@ -436,7 +424,6 @@ export interface LoanReconciliation {
     ownNoteCollateral: bigint;
     orphansPendingSync: bigint;
     pendingNotesInCover: bigint;
-    noteCollateral: bigint;
     cashDebt: bigint;
     auctionBlock: number | null;
   };
@@ -455,11 +442,12 @@ export interface LoanReconciliation {
 
 export interface RedemptionEpisode {
   status: "pending" | "completed" | "cancelled" | "unknown";
-  amount: bigint;
-  minPayout: bigint;
-  readyLedger: number;
+  amount: bigint | null;
+  minPayout: bigint | null;
+  readyLedger: number | null;
   requestPoint: ChainPoint | null;
   requestTxHash: string | null;
+  requestEvidence: "observed" | "missing";
   ready: boolean;
   completed: {
     payout: bigint;
@@ -471,7 +459,7 @@ export interface RedemptionEpisode {
     point: ChainPoint;
     txHash: string | null;
   } | null;
-  timeInSharedCoverCustody: TimeSpanView | null;
+  requestToOutcomeDuration: TimeSpanView | null;
   estimatedPayout: bigint | null;
   note: string;
 }
@@ -482,6 +470,9 @@ export interface PendingRedemptionView {
   minPayout: bigint;
   readyLedger: number;
   ready: boolean;
+  payoutEligible: boolean;
+  eligibilityReasons: string[];
+  status: ClaimStatus;
   estimatedPayout: bigint;
   requestPoint: ChainPoint | null;
   detail: string;
@@ -492,7 +483,10 @@ export interface HolderPendingClaim {
   escrow: string | null;
   asset: string;
   amount: bigint | null;
-  status: PendingClaimView["status"];
+  requestedNoteAmount: bigint | null;
+  storedEntitlement: bigint | null;
+  shortfall: bigint | null;
+  status: ClaimStatus;
   detail: string;
 }
 
@@ -553,6 +547,14 @@ export interface CustodyRecord {
   escrow: string | null;
 }
 
+export interface CustodyInterval {
+  quantity: bigint;
+  fromPoint: ChainPoint | null;
+  toPoint: ChainPoint;
+  duration: DurationView;
+  closed: boolean;
+}
+
 export interface SharedPoolSummary {
   custodyAddress: string;
   asset: string;
@@ -566,6 +568,7 @@ export interface SharedPoolSummary {
   observedInflowTotal: bigint;
   observedOutflowTotal: bigint;
   balanceDifference: bigint;
+  custodyIntervals: CustodyInterval[];
   note: string;
 }
 
@@ -581,6 +584,9 @@ export interface IssuerDecision {
 
 export interface ReconciliationCoverage {
   eventWindow: { oldestLedger: number; latestLedger: number };
+  collection: CollectionLedgers;
+  consistent: boolean;
+  inconsistencies: string[];
   complete: boolean;
   warnings: string[];
   missingEvidence: string[];
@@ -614,15 +620,16 @@ export interface ReconciliationReport {
     redemptionHistory: Array<{
       holder: string;
       status: RedemptionEpisode["status"];
-      amount: bigint;
-      minPayout: bigint;
-      readyLedger: number;
+      amount: bigint | null;
+      minPayout: bigint | null;
+      readyLedger: number | null;
       ready: boolean;
       payout: bigint | null;
       requestPoint: ChainPoint | null;
       completedPoint: ChainPoint | null;
       cancelledPoint: ChainPoint | null;
-      timeInSharedCoverCustody: TimeSpanView | null;
+      requestEvidence: RedemptionEpisode["requestEvidence"];
+      requestToOutcomeDuration: TimeSpanView | null;
       estimatedPayout: bigint | null;
     }>;
   };
@@ -630,17 +637,6 @@ export interface ReconciliationReport {
   holders: HolderReconciliation[];
   issuerDecisions: IssuerDecision[];
   coverage: ReconciliationCoverage;
-}
-
-interface SacClient {
-  balance: (
-    args: { id: string },
-    options?: MethodOptions,
-  ) => Promise<AssembledTransaction<bigint>>;
-  authorized: (
-    args: { id: string },
-    options?: MethodOptions,
-  ) => Promise<AssembledTransaction<boolean>>;
 }
 
 export interface ReconciliationReadParams {
@@ -658,31 +654,8 @@ export interface ReconciliationReadParams {
   generatedAt?: string;
 }
 
-function readClientOptions(
-  rpcUrl: string,
-  networkPassphrase: string,
-  contractId: string,
-): ClientOptions {
-  return {
-    contractId,
-    rpcUrl,
-    networkPassphrase,
-    allowHttp: rpcUrl.startsWith("http://"),
-  };
-}
-
-function statusName(status: Status): LoanStatus {
-  if (status === Status.Funded) return "Funded";
-  if (status === Status.Open) return "Open";
-  if (status === Status.Settled) return "Settled";
-  throw new Error(`unknown escrow status value ${String(status)}`);
-}
-
 function isAddress(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    (StrKey.isValidEd25519PublicKey(value) || StrKey.isValidContract(value))
-  );
+  return isHolderAddress(value);
 }
 
 function pointFromClock(clock: KeeperClock): ChainPoint {
@@ -708,28 +681,14 @@ function parseClosedAt(closedAt: string): { closedAt: string | null; unixSeconds
 
 function pointFromEvent(event: EventEnvelope): ChainPoint {
   const parsed = parseClosedAt(event.closedAt);
-  return {
-    ledger: event.ledger,
-    closedAt: parsed.closedAt,
-    unixSeconds: parsed.unixSeconds,
-  };
+  return { ledger: event.ledger, closedAt: parsed.closedAt, unixSeconds: parsed.unixSeconds };
 }
 
 function timeSpan(from: ChainPoint | null, to: ChainPoint): TimeSpanView {
-  if (from === null) {
-    return { from: null, to, duration: { ledgers: null, seconds: null } };
-  }
-  return {
-    from,
-    to,
-    duration: {
-      ledgers: to.ledger >= from.ledger ? to.ledger - from.ledger : null,
-      seconds:
-        from.unixSeconds !== null && to.unixSeconds !== null && to.unixSeconds >= from.unixSeconds
-          ? to.unixSeconds - from.unixSeconds
-          : null,
-    },
-  };
+  if (from === null) return { from: null, to, duration: { ledgers: null, seconds: null } };
+  const ledgers = to.ledger >= from.ledger ? to.ledger - from.ledger : null;
+  const seconds = from.unixSeconds !== null && to.unixSeconds !== null && to.unixSeconds >= from.unixSeconds ? to.unixSeconds - from.unixSeconds : null;
+  return { from, to, duration: { ledgers, seconds } };
 }
 
 function compareEvents(a: EventEnvelope, b: EventEnvelope): number {
@@ -825,6 +784,29 @@ export function decodeEscrowEvent(raw: EventEnvelope, escrow: string): EscrowEve
   return { kind, event: raw, account, amount };
 }
 
+function transferAmountValue(value: xdr.ScVal, token: string): bigint {
+  const scalar = i128Value(value);
+  if (scalar !== null) return scalar;
+  const native: unknown = scValToNative(value);
+  let amount: unknown;
+  if (native instanceof Map) {
+    amount = native.get("amount");
+  } else if (Array.isArray(native)) {
+    for (const entry of native) {
+      if (Array.isArray(entry) && entry[0] === "amount") {
+        amount = entry[1];
+        break;
+      }
+    }
+  } else if (typeof native === "object" && native !== null) {
+    amount = (native as Record<string, unknown>).amount;
+  }
+  if (typeof amount !== "bigint") {
+    throw new Error(`token transfer event on ${token} has an unexpected amount`);
+  }
+  return amount;
+}
+
 export function decodeTokenTransferEvent(
   raw: EventEnvelope,
   token: string,
@@ -836,10 +818,11 @@ export function decodeTokenTransferEvent(
   if (from === null || to === null) {
     throw new Error(`token transfer event on ${token} has unexpected address topics`);
   }
-  const amount = i128Value(raw.value);
-  if (amount === null || amount <= 0n) {
-    throw new Error(`token transfer event on ${token} has an unexpected amount`);
+  const amount = transferAmountValue(raw.value, token);
+  if (amount < 0n) {
+    throw new Error(`token transfer event on ${token} has a negative amount`);
   }
+  if (amount === 0n) return null;
   return { kind: "transfer", event: raw, token, from, to, amount };
 }
 
@@ -857,8 +840,6 @@ export function fromApiEvent(event: Api.EventResponse): EventEnvelope {
   };
 }
 
-const EVENT_PAGE_LIMIT = 100;
-const MAX_EVENT_PAGES = 50;
 const MAX_EVENT_FILTER_CONTRACTS = 5;
 const LEDGER_KEY_BATCH = 200;
 
@@ -871,7 +852,7 @@ async function fetchEvents(
   server: Server,
   health: Api.GetHealthResponse,
   contractIds: readonly string[],
-  topics?: string[][],
+  cutoffLedger: number,
 ): Promise<EventFetchResult> {
   if (health.latestLedger <= 0 || contractIds.length === 0) {
     return { events: [], warnings: [] };
@@ -880,39 +861,40 @@ async function fetchEvents(
   if (startLedger > health.latestLedger) {
     return { events: [], warnings: ["RPC reported an empty event ledger window"] };
   }
+  const targetLedger = Math.min(health.latestLedger, cutoffLedger);
   const events: EventEnvelope[] = [];
   const warnings: string[] = [];
+  if (targetLedger < cutoffLedger) {
+    warnings.push(
+      `RPC latest ledger ${health.latestLedger} is behind the chosen cutoff ledger ${cutoffLedger}; event traversal stopped at ledger ${targetLedger}`,
+    );
+  }
+  if (startLedger > targetLedger) {
+    warnings.push(
+      `RPC event window starts at ledger ${startLedger}, after the cutoff ledger ${targetLedger}; events may be missing`,
+    );
+    return { events, warnings };
+  }
   for (const contractBatch of chunks(contractIds, MAX_EVENT_FILTER_CONTRACTS)) {
-    const filter: Api.EventFilter = {
-      type: "contract",
-      contractIds: [...contractBatch],
-    };
-    if (topics !== undefined) filter.topics = topics;
-    const filters = [filter];
-    let cursor: string | undefined;
-    for (let page = 0; page < MAX_EVENT_PAGES; page += 1) {
-      const response = cursor
-        ? await server.getEvents({ filters, cursor, limit: EVENT_PAGE_LIMIT })
-        : await server.getEvents({ filters, startLedger, limit: EVENT_PAGE_LIMIT });
-      for (const event of response.events) {
-        if (event.inSuccessfulContractCall !== false) events.push(fromApiEvent(event));
-      }
-      if (response.events.length < EVENT_PAGE_LIMIT) break;
-      if (!response.cursor || response.cursor === cursor) {
-        warnings.push(
-          `event pagination for ${contractBatch.join(",")} stopped on a repeated cursor; later events may be missing`,
-        );
-        break;
-      }
-      cursor = response.cursor;
-      if (page === MAX_EVENT_PAGES - 1) {
-        warnings.push(
-          `event pagination for ${contractBatch.join(",")} reached the ${MAX_EVENT_PAGES}-page cap; later events may be missing`,
-        );
-      }
+    const filters: Api.EventFilter[] = [
+      {
+        type: "contract",
+        contractIds: [...contractBatch],
+      },
+    ];
+    const result = await fetchEventRange(
+      server,
+      filters,
+      startLedger,
+      targetLedger,
+      contractBatch.join(","),
+    );
+    warnings.push(...result.warnings);
+    for (const event of result.events) {
+      if (event.inSuccessfulContractCall !== false) events.push(fromApiEvent(event));
     }
   }
-  return { events, warnings };
+  return { events, warnings: [...new Set(warnings)] };
 }
 
 function instanceLedgerKey(contractId: string): xdr.LedgerKey {
@@ -937,14 +919,6 @@ function storageLedgerKey(contractId: string, key: xdr.ScVal): xdr.LedgerKey {
 
 function keyId(key: xdr.LedgerKey): string {
   return key.toXDR("base64");
-}
-
-function chunks<T>(items: readonly T[], size: number): T[][] {
-  const result: T[][] = [];
-  for (let index = 0; index < items.length; index += size) {
-    result.push(items.slice(index, index + size));
-  }
-  return result;
 }
 
 async function readLedgerEntriesByKey(
@@ -1038,114 +1012,6 @@ async function readNoteRegistered(
   return result;
 }
 
-async function readSacBalance(
-  client: SacClient,
-  holder: string,
-): Promise<ReadResult<bigint>> {
-  try {
-    const tx = await client.balance({ id: holder });
-    return { value: tx.result, error: null };
-  } catch (error) {
-    if (isSimulationError(error)) {
-      return { value: null, error: errorMessage(error) };
-    }
-    throw error;
-  }
-}
-
-async function readSacAuthorized(
-  client: SacClient,
-  holder: string,
-): Promise<ReadResult<boolean>> {
-  try {
-    const tx = await client.authorized({ id: holder });
-    return { value: tx.result, error: null };
-  } catch (error) {
-    if (isSimulationError(error)) {
-      return { value: null, error: errorMessage(error) };
-    }
-    throw error;
-  }
-}
-
-function parseAddressList(raw: string | undefined): string[] {
-  if (raw === undefined) return [];
-  const result: string[] = [];
-  for (const part of raw.split(",")) {
-    const trimmed = part.trim();
-    if (trimmed.length === 0) continue;
-    if (!isAddress(trimmed)) {
-      throw new Error(`holder entry is not a valid address: "${trimmed}"`);
-    }
-    if (!result.includes(trimmed)) result.push(trimmed);
-  }
-  return result;
-}
-
-function parseDeploymentAddresses(deployment: ReconciliationDeploymentJson): string[] {
-  const holders: string[] = [];
-  const add = (value: string): void => {
-    if (!holders.includes(value)) holders.push(value);
-  };
-  if (deployment.redeemers !== undefined && deployment.redeemers !== null) {
-    if (!Array.isArray(deployment.redeemers)) {
-      throw new Error("deployment redeemers must be an array");
-    }
-    for (const entry of deployment.redeemers) {
-      if (!isAddress(entry)) {
-        throw new Error(`deployment redeemer is not a valid address: ${JSON.stringify(entry)}`);
-      }
-      add(entry);
-    }
-  }
-  if (
-    typeof deployment.roles === "object" &&
-    deployment.roles !== null &&
-    !Array.isArray(deployment.roles)
-  ) {
-    for (const value of Object.values(deployment.roles as Record<string, unknown>)) {
-      if (isAddress(value)) add(value);
-    }
-  }
-  return holders;
-}
-
-function requireContractId(value: unknown, label: string): string {
-  if (typeof value !== "string" || !StrKey.isValidContract(value)) {
-    throw new Error(`deployment ${label} is not a valid contract id: ${JSON.stringify(value)}`);
-  }
-  return value;
-}
-
-function readDeploymentFile(filePath: string): ReconciliationDeploymentJson {
-  let raw: string;
-  try {
-    raw = readFileSync(filePath, "utf8");
-  } catch (error) {
-    throw new Error(`cannot read deployment file ${filePath}: ${errorMessage(error)}`);
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error) {
-    throw new Error(`deployment file ${filePath} is not valid JSON: ${errorMessage(error)}`);
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new Error(`deployment file ${filePath} must contain a JSON object`);
-  }
-  return parsed as ReconciliationDeploymentJson;
-}
-
-function nonEmpty(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function defaultDeploymentPath(network: NetworkName): string {
-  return path.resolve(__dirname, "..", "..", "deployments", `${network}.json`);
-}
-
 export function resolveReconciliationConfig(
   overrides: {
     network?: string;
@@ -1155,91 +1021,26 @@ export function resolveReconciliationConfig(
   extraHolders: readonly string[] = [],
   env: NodeJS.ProcessEnv = process.env,
 ): ReconciliationConfig {
-  const explicitNetwork = nonEmpty(overrides.network ?? env.KEEPER_NETWORK);
-  const explicitDeployment = nonEmpty(
-    overrides.deploymentPath ?? env.KEEPER_DEPLOYMENT,
-  );
-  let deploymentPath: string;
-  let network: NetworkName;
-  let deployment: ReconciliationDeploymentJson;
-  if (explicitDeployment !== undefined) {
-    deploymentPath = path.resolve(explicitDeployment);
-    deployment = readDeploymentFile(deploymentPath);
-    if (explicitNetwork !== undefined) {
-      network = parseNetworkName(explicitNetwork);
-    } else if (typeof deployment.network === "string") {
-      network = parseNetworkName(deployment.network);
-    } else {
-      network = "local";
-    }
-  } else {
-    network = parseNetworkName(explicitNetwork ?? "local");
-    deploymentPath = defaultDeploymentPath(network);
-    deployment = readDeploymentFile(deploymentPath);
-  }
-  if (typeof deployment.network === "string" && deployment.network !== network) {
-    throw new Error(
-      `deployment file ${deploymentPath} is for network "${deployment.network}", but the report selected "${network}"`,
-    );
-  }
-  if (typeof deployment.contracts !== "object" || deployment.contracts === null) {
-    throw new Error(`deployment file ${deploymentPath} is missing contracts`);
-  }
-  const contracts = deployment.contracts as ReconciliationDeploymentContracts;
-  const cover = requireContractId(contracts.cover, "contracts.cover");
-  const pool = requireContractId(contracts.pool, "contracts.pool");
-  const gated = requireContractId(contracts.gated, "contracts.gated");
-  const noteValue = contracts.note;
-  const cashValue = contracts.cash ?? contracts.usdc;
-  const note =
-    noteValue === undefined || noteValue === null
-      ? null
-      : requireContractId(noteValue, "contracts.note");
-  const cash =
-    cashValue === undefined || cashValue === null
-      ? null
-      : requireContractId(cashValue, "contracts.cash");
-  const defaults = NETWORK_DEFAULTS[network];
-  const rpcUrl =
-    nonEmpty(overrides.rpcUrl ?? env.KEEPER_RPC_URL) ??
-    (typeof deployment.rpcUrl === "string" && deployment.rpcUrl.length > 0
-      ? deployment.rpcUrl
-      : defaults.rpcUrl);
-  const networkPassphrase =
-    typeof deployment.networkPassphrase === "string" &&
-    deployment.networkPassphrase.length > 0
-      ? deployment.networkPassphrase
-      : defaults.networkPassphrase;
-  const holders: string[] = [];
-  for (const entry of [
-    ...parseDeploymentAddresses(deployment),
-    ...parseAddressList(env.KEEPER_REDEEMERS),
-    ...extraHolders,
-  ]) {
-    if (!isAddress(entry)) {
-      throw new Error(`holder entry is not a valid address: "${entry}"`);
-    }
-    if (!holders.includes(entry)) holders.push(entry);
-  }
+  const deployment = resolveKeylessDeployment(overrides, env);
   const providedHolders: string[] = [];
-  for (const entry of extraHolders) {
+  for (const entry of new Set(extraHolders)) {
     if (!isAddress(entry)) {
       throw new Error(`holder entry is not a valid address: "${entry}"`);
     }
-    if (!providedHolders.includes(entry)) providedHolders.push(entry);
+    addUnique(providedHolders, [entry]);
   }
   return {
-    network,
-    rpcUrl,
-    networkPassphrase,
-    deploymentPath,
-    cover,
-    pool,
-    gated,
-    note,
-    cash,
-    listedLoans: parseListedLoans(deployment.loans),
-    holders,
+    network: deployment.network,
+    rpcUrl: deployment.rpcUrl,
+    networkPassphrase: deployment.networkPassphrase,
+    deploymentPath: deployment.deploymentPath,
+    cover: deployment.cover,
+    pool: deployment.pool,
+    gated: deployment.gated,
+    note: deployment.note,
+    cash: deployment.cash,
+    listedLoans: deployment.listedLoans,
+    holders: deployment.redeemers,
     providedHolders,
   };
 }
@@ -1256,13 +1057,14 @@ export async function collectReconciliationData(
     throw new Error("RPC reported no latest ledger");
   }
   const snapshot = pointFromClock(clock);
+  const cutoffLedger = snapshot.ledger;
   const warnings: string[] = [];
+  const eventMissingEvidence: string[] = [];
   if (health.oldestLedger > 1) {
     warnings.push(
       `RPC event retention starts at ledger ${health.oldestLedger}; events before that ledger may be unavailable`,
     );
   }
-
   const isEscrow = createIsEscrowReader(
     params.rpcUrl,
     params.networkPassphrase,
@@ -1280,33 +1082,14 @@ export async function collectReconciliationData(
     );
   }
   const escrowIds = discovery.escrows;
-
   const cover = new CoverClient(
     readClientOptions(params.rpcUrl, params.networkPassphrase, params.cover),
   );
   const pool = new PoolClient(
     readClientOptions(params.rpcUrl, params.networkPassphrase, params.pool),
   );
-  const reserveCache = new Map<string, Reserve>();
-  const reserveOf = async (asset: string): Promise<Reserve> => {
-    const cached = reserveCache.get(asset);
-    if (cached) return cached;
-    const reserve = (await pool.get_reserve({ asset })).result;
-    reserveCache.set(asset, reserve);
-    return reserve;
-  };
-
-  const sacClients = new Map<string, Promise<SacClient>>();
-  const sacClient = (asset: string): Promise<SacClient> => {
-    const cached = sacClients.get(asset);
-    if (cached) return cached;
-    const created = ContractClient.from<SacClient>(
-      readClientOptions(params.rpcUrl, params.networkPassphrase, asset),
-    );
-    sacClients.set(asset, created);
-    return created;
-  };
-
+  const reserveOf = createReserveCache(pool);
+  const sacClient = createSacClientCache(params.rpcUrl, params.networkPassphrase);
   const coverGatedBalance = await readSacBalance(
     await sacClient(params.gated),
     params.cover,
@@ -1320,7 +1103,6 @@ export async function collectReconciliationData(
   );
   const pooledNotes = (await cover.pooled_notes()).result;
   const pooledGated = (await cover.pooled_gated()).result;
-
   const rawLoans: Array<{
     escrow: string;
     loan: EscrowLoanRead;
@@ -1367,19 +1149,10 @@ export async function collectReconciliationData(
     }
     const cashReserve = await reserveOf(loan.cash);
     const noteReserve = await reserveOf(loan.note);
-    const [positions, outstanding, auctionTx, gatedBal, cashBal] = await Promise.all([
+    const [positions, outstanding, auctionBlock, gatedBal, cashBal] = await Promise.all([
       pool.get_positions({ address: escrowId }).then((tx) => tx.result),
       cover.outstanding({ escrow: escrowId }).then((tx) => tx.result),
-      pool
-        .get_auction({ auction_type: 0, user: escrowId })
-        .then((tx) => {
-          if (tx.simulation && Api.isSimulationError(tx.simulation)) return null;
-          return tx.result.block;
-        })
-        .catch((error: unknown) => {
-          if (isSimulationError(error)) return null;
-          throw error;
-        }),
+      readAuctionBlock(pool, escrowId),
       readSacBalance(await sacClient(loan.gated), escrowId),
       readSacBalance(await sacClient(loan.cash), escrowId),
     ]);
@@ -1389,14 +1162,7 @@ export async function collectReconciliationData(
     if (cashBal.value === null) {
       throw new Error(`could not read cash balance for escrow ${escrowId}: ${cashBal.error}`);
     }
-    const noteCollateral = noteCollateralFromPosition(
-      positionAmount(positions.collateral, noteReserve.config.index),
-      noteReserve.data.b_rate,
-    );
-    const noteDebt = debtFromPosition(
-      positionAmount(positions.liabilities, cashReserve.config.index),
-      cashReserve.data.d_rate,
-    );
+    const amounts = poolPositionAmounts(positions, noteReserve, cashReserve);
     rawLoans.push({
       escrow: escrowId,
       loan: {
@@ -1416,12 +1182,11 @@ export async function collectReconciliationData(
       outstanding,
       gatedBalance: gatedBal.value,
       cashBalance: cashBal.value,
-      noteCollateral,
-      noteDebt,
-      auctionBlock: auctionTx,
+      noteCollateral: amounts.noteCollateral,
+      noteDebt: amounts.debt,
+      auctionBlock,
     });
   }
-
   if (derivedNote === null || derivedCash === null) {
     throw new Error(
       "deployment must include contracts.note and contracts.usdc (or contracts.cash), or at least one loan to derive them",
@@ -1431,7 +1196,6 @@ export async function collectReconciliationData(
   const cash = derivedCash;
   await reserveOf(note);
   await reserveOf(cash);
-
   const escrowInstanceKeys = escrowIds.map((id) => instanceLedgerKey(id));
   const instanceEntries = await readLedgerEntriesByKey(server, [
     instanceLedgerKey(params.cover),
@@ -1457,40 +1221,54 @@ export async function collectReconciliationData(
       ),
     );
   }
-
   const coverEscrowEvents = await fetchEvents(server, health, [
     params.cover,
     ...escrowIds,
-  ]);
+  ], cutoffLedger);
   warnings.push(...coverEscrowEvents.warnings);
-  const gatedEvents = await fetchEvents(server, health, [params.gated]);
+  const gatedEvents = await fetchEvents(server, health, [params.gated], cutoffLedger);
   warnings.push(...gatedEvents.warnings);
-  const cashEvents = await fetchEvents(server, health, [cash]);
+  const cashEvents = await fetchEvents(server, health, [cash], cutoffLedger);
   warnings.push(...cashEvents.warnings);
-
   const escrowIdSet = new Set(escrowIds);
   const coverEvents: CoverEvent[] = [];
   const escrowEvents: EscrowEvent[] = [];
+  const isolate = (label: string, event: EventEnvelope, decode: () => void): void => {
+    try {
+      decode();
+    } catch (error) {
+      const message = `malformed ${label} event ${event.id} at ledger ${event.ledger}: ${errorMessage(error)}`;
+      warnings.push(message);
+      eventMissingEvidence.push(message);
+    }
+  };
   for (const raw of coverEscrowEvents.events) {
     if (raw.contractId === params.cover) {
-      const decoded = decodeCoverEvent(raw, params.cover);
-      if (decoded) coverEvents.push(decoded);
+      isolate("cover", raw, () => {
+        const decoded = decodeCoverEvent(raw, params.cover);
+        if (decoded) coverEvents.push(decoded);
+      });
     } else if (escrowIdSet.has(raw.contractId)) {
-      const decoded = decodeEscrowEvent(raw, raw.contractId);
-      if (decoded) escrowEvents.push(decoded);
+      isolate("escrow", raw, () => {
+        const decoded = decodeEscrowEvent(raw, raw.contractId);
+        if (decoded) escrowEvents.push(decoded);
+      });
     }
   }
   const gatedTransfers: TokenTransferEvent[] = [];
   for (const raw of gatedEvents.events) {
-    const decoded = decodeTokenTransferEvent(raw, params.gated);
-    if (decoded) gatedTransfers.push(decoded);
+    isolate("GATED transfer", raw, () => {
+      const decoded = decodeTokenTransferEvent(raw, params.gated);
+      if (decoded) gatedTransfers.push(decoded);
+    });
   }
   const cashTransfers: TokenTransferEvent[] = [];
   for (const raw of cashEvents.events) {
-    const decoded = decodeTokenTransferEvent(raw, cash);
-    if (decoded) cashTransfers.push(decoded);
+    isolate("cash transfer", raw, () => {
+      const decoded = decodeTokenTransferEvent(raw, cash);
+      if (decoded) cashTransfers.push(decoded);
+    });
   }
-
   const sources = new Map<string, Set<HolderSource>>();
   const addSource = (address: string, source: HolderSource): void => {
     if (!isAddress(address)) return;
@@ -1522,7 +1300,6 @@ export async function collectReconciliationData(
     params.cover,
     candidateHolders,
   );
-
   const registered = await readNoteRegistered(server, note, candidateHolders);
   const noteReserve = await reserveOf(note);
   const cashReserve = await reserveOf(cash);
@@ -1547,23 +1324,17 @@ export async function collectReconciliationData(
       ]);
     let blend: RawHolderRead["blend"];
     if (positionResult.ok) {
-      const noteCollateralTokens = positionAmount(
-        positionResult.positions.collateral,
-        noteReserve.config.index,
-      );
-      const debtTokens = positionAmount(
-        positionResult.positions.liabilities,
-        cashReserve.config.index,
+      const amounts = poolPositionAmounts(
+        positionResult.positions,
+        noteReserve,
+        cashReserve,
       );
       blend = {
         status: "ok",
-        noteCollateralTokens,
-        noteCollateral: noteCollateralFromPosition(
-          noteCollateralTokens,
-          noteReserve.data.b_rate,
-        ),
-        debtTokens,
-        debt: debtFromPosition(debtTokens, cashReserve.data.d_rate),
+        noteCollateralTokens: amounts.noteCollateralTokens,
+        noteCollateral: amounts.noteCollateral,
+        debtTokens: amounts.debtTokens,
+        debt: amounts.debt,
       };
     } else {
       blend = { status: "unavailable", error: positionResult.error };
@@ -1583,7 +1354,6 @@ export async function collectReconciliationData(
       blend,
     });
   }
-
   const escrowAuthorizedEntries = await Promise.all(
     escrowIds.map(async (escrowId) => ({
       escrowId,
@@ -1601,24 +1371,17 @@ export async function collectReconciliationData(
       error: "escrow authorization was not read",
     },
   }));
-
+  const endLedger = (await server.getLatestLedger()).sequence;
   return {
     generatedAt: params.generatedAt ?? new Date().toISOString(),
     network: params.network,
-    rpcUrl: params.rpcUrl,
-    contracts: {
-      cover: params.cover,
-      pool: params.pool,
-      gated: params.gated,
-      note,
-      cash,
-    },
+    rpcUrl: sanitizeRpcOrigin(params.rpcUrl, params.network),
+    contracts: { cover: params.cover, pool: params.pool, gated: params.gated, note, cash },
     snapshot,
-    health: {
-      oldestLedger: health.oldestLedger,
-      latestLedger: health.latestLedger,
-    },
+    collection: { startLedger: snapshot.ledger, cutoffLedger, endLedger },
+    health: { oldestLedger: health.oldestLedger, latestLedger: health.latestLedger },
     eventWarnings: [...new Set(warnings)],
+    eventMissingEvidence,
     cover: {
       pooledNotes,
       pooledGated,
@@ -1639,19 +1402,11 @@ export async function collectReconciliationData(
 }
 
 function authorizationView(result: ReadResult<boolean>, source: string): AuthorizationView {
-  return {
-    authorized: result.value,
-    source,
-    error: result.error,
-  };
+  return { authorized: result.value, source, error: result.error };
 }
 
 function balanceView(result: ReadResult<bigint>, source: string): TokenBalanceView {
-  return {
-    value: result.value,
-    source,
-    error: result.error,
-  };
+  return { value: result.value, source, error: result.error };
 }
 
 function tokenView(raw: RawHolderRead): {
@@ -1706,11 +1461,7 @@ function tokenView(raw: RawHolderRead): {
   return {
     authorization: {
       gated,
-      noteRegistered: {
-        registered: raw.noteRegistered,
-        source: "note_storage.Registered",
-        error: raw.noteRegisteredError,
-      },
+      noteRegistered: { registered: raw.noteRegistered, source: "note_storage.Registered", error: raw.noteRegisteredError },
     },
     balances,
     blendExposure,
@@ -1733,12 +1484,79 @@ function proRataPayout(
   return (amount * pooledGated) / pooledNotes;
 }
 
+interface DecisionBook {
+  ensure(id: string, create: () => IssuerDecision): void;
+  attach(id: string, loans?: readonly string[], addresses?: readonly string[]): void;
+  has(id: string): boolean;
+  get(id: string): IssuerDecision | undefined;
+  values(): IssuerDecision[];
+  size(): number;
+}
+
+function issuerDecision(
+  id: string,
+  topic: string,
+  question: string,
+  context: string,
+  relatedLoans: string[] = [],
+  relatedAddresses: string[] = [],
+): IssuerDecision {
+  return { id, topic, question, context, requiresIssuerDecision: true, relatedLoans, relatedAddresses };
+}
+
+function createDecisionBook(): DecisionBook {
+  const decisions = new Map<string, IssuerDecision>();
+  return {
+    ensure(id, create) {
+      if (decisions.has(id)) return;
+      const decision = create();
+      if (decision.id !== id) throw new Error(`issuer decision id mismatch: ${decision.id} !== ${id}`);
+      decisions.set(id, decision);
+    },
+    attach(id, loans = [], addresses = []) {
+      const decision = decisions.get(id);
+      if (!decision) throw new Error(`unknown issuer decision ${id}`);
+      addUnique(decision.relatedLoans, loans);
+      addUnique(decision.relatedAddresses, addresses);
+    },
+    has: (id) => decisions.has(id),
+    get: (id) => decisions.get(id),
+    values: () => [...decisions.values()],
+    size: () => decisions.size,
+  };
+}
+
+interface TransferAuthorization {
+  senderValue: boolean | null;
+  recipientValue: boolean | null;
+  senderBlocked: boolean;
+  recipientBlocked: boolean;
+  blocked: boolean;
+  unknown: boolean;
+}
+
+function checkTransferAuthorization(
+  sender: ReadResult<boolean>,
+  recipient: ReadResult<boolean>,
+): TransferAuthorization {
+  return {
+    senderValue: sender.value,
+    recipientValue: recipient.value,
+    senderBlocked: sender.value === false,
+    recipientBlocked: recipient.value === false,
+    blocked: sender.value === false || recipient.value === false,
+    unknown: sender.value === null || recipient.value === null,
+  };
+}
+
+const MAX_ISO_MATURITY_SECONDS = 8_640_000_000_000n;
+
 function buildLoan(
   raw: RawLoanRead,
   data: ReconciliationData,
   point: ChainPoint,
   holderByAddress: Map<string, RawHolderRead>,
-  issuance: Map<string, IssuerDecision>,
+  decisions: DecisionBook,
   warnings: string[],
 ): LoanReconciliation {
   const { loan, escrow } = raw;
@@ -1762,9 +1580,7 @@ function buildLoan(
     value: null,
     error: "borrower authorization was not read",
   };
-  const buyerAuthorized = buyerAuthorization.value;
-  const borrowerAuthorized = borrowerAuthorization.value;
-
+  const escrowAuthorization = raw.escrowAuthorized;
   const collateralDepositEvent =
     loan.collateralAmount > 0n
       ? gatedTransfers.find(
@@ -1780,15 +1596,19 @@ function buildLoan(
       transfer.to === escrow &&
       transfer.amount === loan.reserve,
   );
-  const borrowEvent =
-    loan.borrowed > 0n
-      ? cashTransfers.find(
-          (transfer) =>
-            (transfer.from === escrow || transfer.from === data.contracts.pool) &&
-            transfer.to === loan.borrower &&
-            transfer.amount === loan.borrowed,
-        )
-      : undefined;
+  let borrowEvent: TokenTransferEvent | undefined;
+  let borrowAmbiguous = false;
+  if (loan.borrowed > 0n && collateralDepositEvent) {
+    const matching = cashTransfers.filter(
+      (transfer) =>
+        transfer.from === data.contracts.pool &&
+        transfer.to === loan.borrower &&
+        transfer.amount === loan.borrowed &&
+        transfer.event.txHash === collateralDepositEvent.event.txHash,
+    );
+    if (matching.length === 1) borrowEvent = matching[0];
+    else if (matching.length > 1) borrowAmbiguous = true;
+  }
   const depositPoint = collateralDepositEvent
     ? pointFromEvent(collateralDepositEvent.event)
     : null;
@@ -1796,19 +1616,9 @@ function buildLoan(
     ? pointFromEvent(reserveDepositEvent.event)
     : null;
   const borrowPoint = borrowEvent ? pointFromEvent(borrowEvent.event) : null;
-
   const collateralDeposit: DepositView =
     loan.collateralAmount === 0n
-      ? {
-          asset: loan.gated,
-          assetLabel: "GATED",
-          originalHolder: loan.borrower,
-          quantity: 0n,
-          point: null,
-          source: "not_applicable",
-          txHash: null,
-          note: "No borrower GATED deposited; the loan was never opened.",
-        }
+      ? { asset: loan.gated, assetLabel: "GATED", originalHolder: loan.borrower, quantity: 0n, point: null, source: "not_applicable", txHash: null, note: "No borrower GATED deposited; the loan was never opened." }
       : {
           asset: loan.gated,
           assetLabel: "GATED",
@@ -1842,23 +1652,26 @@ function buildLoan(
     source:
       loan.borrowed === 0n
         ? "not_applicable"
-        : borrowPoint
+        : borrowEvent
           ? "event"
-          : "state_only",
+          : borrowAmbiguous
+            ? "ambiguous"
+            : "state_only",
     txHash: borrowEvent?.event.txHash ?? null,
     note:
       loan.borrowed === 0n
         ? "No borrow occurred."
-        : borrowPoint
-          ? "Cash proceeds transferred from escrow to borrower when the loan opened."
-          : "Quantity comes from escrow loan() state; the borrow transfer event was not found in the RPC event window.",
+        : borrowEvent
+          ? "Cash proceeds transferred from the pool to the borrower when the loan opened, matched to the collateral deposit transaction."
+          : borrowAmbiguous
+            ? "Multiple pool-to-borrower transfers in the collateral deposit transaction match the borrowed amount; the borrow transaction is ambiguous and reported as unknown."
+            : "Quantity comes from escrow loan() state; no pool-to-borrower transfer matching the collateral deposit transaction was found in the RPC event window.",
   };
-
   const exits: ExitView[] = gatedTransfers
     .filter((transfer) => transfer.from === escrow)
     .sort((a, b) => compareEvents(a.event, b.event))
     .map((transfer) => {
-      const point = pointFromEvent(transfer.event);
+      const exitPoint = pointFromEvent(transfer.event);
       let destination: ExitView["destination"];
       let reason: ExitView["reason"];
       if (transfer.to === loan.buyer) {
@@ -1879,14 +1692,13 @@ function buildLoan(
         recipient: transfer.to,
         destination,
         reason,
-        point,
+        point: exitPoint,
         txHash: transfer.event.txHash,
-        heldInEscrow: timeSpan(depositPoint, point),
+        heldInEscrow: timeSpan(depositPoint, exitPoint),
       };
     });
   const exitsTotal = exits.reduce((total, exit) => total + exit.quantity, 0n);
-  const flowDifference =
-    loan.collateralAmount - exitsTotal - gatedBalance;
+  const flowDifference = loan.collateralAmount - exitsTotal - gatedBalance;
   if (flowDifference !== 0n) {
     warnings.push(
       `escrow ${escrow} GATED flow difference is ${flowDifference.toString()} stroops (deposited ${loan.collateralAmount.toString()}, observed exits ${exitsTotal.toString()}, current balance ${gatedBalance.toString()}); event history may be incomplete or a clawback occurred`,
@@ -1909,14 +1721,14 @@ function buildLoan(
     (total, transfer) => total + transfer.quantity,
     0n,
   );
-  const firstSharedPoint = sharedTransfers.length > 0
-    ? {
-        ledger: sharedTransfers[0].ledger,
-        closedAt: sharedTransfers[0].closedAt,
-        unixSeconds: sharedTransfers[0].unixSeconds,
-      }
-    : null;
-
+  const firstSharedPoint =
+    sharedTransfers.length > 0
+      ? {
+          ledger: sharedTransfers[0].ledger,
+          closedAt: sharedTransfers[0].closedAt,
+          unixSeconds: sharedTransfers[0].unixSeconds,
+        }
+      : null;
   const buyerEvents = escrowEvents
     .filter(
       (event) =>
@@ -1941,40 +1753,63 @@ function buildLoan(
       txHash: event.event.txHash,
       amount: event.amount,
     }));
-
   const claimableGated =
     gatedBalance > outstanding + borrowerGated
       ? gatedBalance - outstanding - borrowerGated
       : 0n;
   const gatedHeldEvent = buyerEvents.some((event) => event.kind === "gated_held");
   const issuerDecisionIds: string[] = [];
-  const addDecision = (decision: IssuerDecision): void => {
-    if (!issuance.has(decision.id)) issuance.set(decision.id, decision);
-    if (!issuerDecisionIds.includes(decision.id)) issuerDecisionIds.push(decision.id);
+  const recordLoanDecision = (
+    id: string,
+    create: (() => IssuerDecision) | null,
+    addresses: readonly string[],
+  ): void => {
+    if (create !== null) decisions.ensure(id, create);
+    decisions.attach(id, [escrow], addresses);
+    if (!issuerDecisionIds.includes(id)) issuerDecisionIds.push(id);
   };
-
-  let buyerClaimStatus: PendingClaimView["status"];
+  const ensureBlockedEscrowDecision = (): void => {
+    const id = `authorize_escrow:${escrow}`;
+    recordLoanDecision(id, () => issuerDecision(id, "Sender authorization", `Should the issuer authorize escrow ${escrow} on GATED so GATED held by the escrow can be delivered?`, `Escrow ${escrow} is not authorized on GATED; transfers from the escrow to a claim recipient will fail until the issuer restores authorization for ${escrow}.`, [escrow], [escrow]), [escrow]);
+  };
+  const ensureBlockedBuyerDecision = (): void => {
+    const id = `authorize_recipient:buyer:${escrow}`;
+    recordLoanDecision(id, () => issuerDecision(id, "Recipient authorization", `Should the issuer authorize buyer ${loan.buyer} on GATED so the pending claim from escrow ${escrow} can deliver GATED?`, `Escrow ${escrow} is Settled with ${claimableGated.toString()} GATED stroops releasable to the buyer and ${cashBalance.toString()} cash stroops; buyer GATED authorized=${String(buyerAuthorization.value)}.`, [escrow], [loan.buyer]), [loan.buyer]);
+  };
+  const ensureBlockedBorrowerDecision = (): void => {
+    const id = `authorize_recipient:borrower:${escrow}`;
+    recordLoanDecision(id, () => issuerDecision(id, "Recipient authorization", `Should the issuer authorize borrower ${loan.borrower} on GATED so deferred collateral in escrow ${escrow} can be withdrawn?`, `Escrow ${escrow} records ${borrowerGated.toString()} GATED stroops owed to the borrower (BorrowerGated); the borrower is currently unauthorized on GATED.`, [escrow], [loan.borrower]), [loan.borrower]);
+  };
+  let buyerClaimStatus: ClaimStatus;
+  let buyerGatedStatus: ClaimStatus;
+  let buyerCashStatus: ClaimStatus;
   let buyerGated: bigint | null = 0n;
   let buyerCash: bigint | null = 0n;
   let buyerDetail: string;
   if (loan.status === "Funded") {
-    buyerClaimStatus = cashBalance > 0n ? "available" : "none";
     buyerGated = 0n;
+    buyerGatedStatus = "none";
     buyerCash = cashBalance;
+    buyerCashStatus = cashBalance > 0n ? "available" : "none";
+    buyerClaimStatus = buyerCashStatus;
     buyerDetail =
       cashBalance > 0n
         ? "Escrow is Funded and not open; the buyer can call cancel() to recover the reserve."
         : "Escrow is Funded with no cash balance.";
   } else if (loan.status === "Open") {
-    buyerClaimStatus = "conditional";
     buyerGated = null;
+    buyerGatedStatus = "conditional";
     buyerCash = null;
+    buyerCashStatus = "conditional";
+    buyerClaimStatus = "conditional";
     buyerDetail =
       "No buyer claim is available while the loan is Open; repayment returns the reserve and settlement leaves releasable GATED and cash in the escrow.";
   } else if (loan.collateralAmount === 0n) {
-    buyerClaimStatus = cashBalance > 0n ? "available" : "none";
     buyerGated = 0n;
+    buyerGatedStatus = "none";
     buyerCash = cashBalance;
+    buyerCashStatus = cashBalance > 0n ? "available" : "none";
+    buyerClaimStatus = buyerCashStatus;
     buyerDetail =
       cashBalance > 0n
         ? "Funded escrow was settled without opening; buyer cash remains in escrow."
@@ -1982,82 +1817,118 @@ function buildLoan(
   } else {
     buyerGated = claimableGated;
     buyerCash = cashBalance;
-    if (claimableGated === 0n && cashBalance === 0n) {
-      buyerClaimStatus = "none";
-      buyerDetail = "Escrow is Settled with no releasable GATED or cash remaining.";
-    } else if (
-      claimableGated > 0n &&
-      (buyerAuthorized === false || (gatedHeldEvent && buyerAuthorized !== true))
-    ) {
-      buyerClaimStatus = "blocked_pending_authorization";
-      buyerDetail = `Buyer has ${claimableGated.toString()} GATED stroops pending claim; GATED authorized is ${String(buyerAuthorized)}. The buyer claim cannot deliver GATED until the issuer authorizes the buyer.`;
-      addDecision({
-        id: `authorize_recipient:buyer:${escrow}`,
-        topic: "Recipient authorization",
-        question: `Should the issuer authorize buyer ${loan.buyer} on GATED so the pending claim from escrow ${escrow} can deliver GATED?`,
-        context: `Escrow ${escrow} is Settled with ${claimableGated.toString()} GATED stroops releasable to the buyer and ${cashBalance.toString()} cash stroops; buyer GATED authorized=${String(buyerAuthorized)}.`,
-        requiresIssuerDecision: true,
-        relatedLoans: [escrow],
-        relatedAddresses: [loan.buyer],
-      });
+    let gatedDetail: string;
+    if (claimableGated === 0n) {
+      buyerGatedStatus = "none";
+      gatedDetail = "No releasable GATED remains for the buyer.";
     } else {
-      buyerClaimStatus = "available";
-      buyerDetail = `Buyer can claim ${claimableGated.toString()} GATED stroops and ${cashBalance.toString()} cash stroops from the settled escrow.`;
+      const auth = checkTransferAuthorization(escrowAuthorization, buyerAuthorization);
+      if (auth.senderBlocked) ensureBlockedEscrowDecision();
+      if (auth.recipientBlocked) ensureBlockedBuyerDecision();
+      if (auth.blocked) {
+        buyerGatedStatus = "blocked_pending_authorization";
+        gatedDetail = `Buyer has ${claimableGated.toString()} GATED stroops pending claim; escrow GATED authorized=${String(auth.senderValue)}, buyer GATED authorized=${String(auth.recipientValue)}. A known authorization revocation blocks GATED delivery until the issuer restores the blocked address.`;
+      } else if (auth.unknown) {
+        buyerGatedStatus = "conditional";
+        gatedDetail = `Buyer has ${claimableGated.toString()} GATED stroops pending claim, but escrow GATED authorized=${String(auth.senderValue)} and buyer GATED authorized=${String(auth.recipientValue)}; authorization is unknown, so GATED availability is conditional.`;
+      } else {
+        buyerGatedStatus = "available";
+        gatedDetail = `Buyer can claim ${claimableGated.toString()} GATED stroops from the settled escrow.`;
+      }
     }
-    if ((claimableGated > 0n || cashBalance > 0n) && buyerClaimStatus !== "none") {
-      addDecision({
-        id: `pending_claim_income:buyer:${escrow}`,
-        topic: "Income while a buyer claim is pending",
-        question: `How are dividends or income allocated while the buyer's ${claimableGated.toString()} GATED stroops claim remains in escrow ${escrow} after settlement?`,
-        context: `Claim status is ${buyerClaimStatus}. GATED held in escrow is not legally owned by the buyer merely because claim() can transfer it; record date and entitlement need an issuer decision.`,
-        requiresIssuerDecision: true,
-        relatedLoans: [escrow],
-        relatedAddresses: [loan.buyer],
-      });
+    buyerCashStatus = cashBalance > 0n ? "available" : "none";
+    const cashDetail =
+      cashBalance > 0n
+        ? `Buyer can claim ${cashBalance.toString()} cash stroops from the settled escrow independent of GATED authorization.`
+        : "No cash remains for the buyer.";
+    if (buyerGatedStatus === "blocked_pending_authorization") {
+      buyerClaimStatus = "blocked_pending_authorization";
+    } else if (buyerGatedStatus === "conditional") {
+      buyerClaimStatus = "conditional";
+    } else if (buyerGatedStatus === "available" || buyerCashStatus === "available") {
+      buyerClaimStatus = "available";
+    } else {
+      buyerClaimStatus = "none";
+    }
+    buyerDetail =
+      claimableGated === 0n && cashBalance === 0n
+        ? "Escrow is Settled with no releasable GATED or cash remaining."
+        : `${gatedDetail} ${cashDetail}`;
+    if (claimableGated > 0n || cashBalance > 0n) {
+      const id = `pending_claim_income:buyer:${escrow}`;
+      recordLoanDecision(
+        id,
+        () =>
+          issuerDecision(
+            id,
+            "Income while a buyer claim is pending",
+            `How are dividends or income allocated while the buyer's ${claimableGated.toString()} GATED stroops claim remains in escrow ${escrow} after settlement?`,
+            `Claim status is ${buyerClaimStatus}. GATED held in escrow is not legally owned by the buyer merely because claim() can transfer it; record date and entitlement need an issuer decision.`,
+            [escrow],
+            [loan.buyer],
+          ),
+        [loan.buyer],
+      );
     }
   }
-
-  let borrowerClaimStatus: PendingClaimView["status"] = "none";
+  const storedBorrowerEntitlement = borrowerGated;
+  const borrowerWithdrawable =
+    storedBorrowerEntitlement > gatedBalance ? gatedBalance : storedBorrowerEntitlement;
+  const borrowerShortfall = storedBorrowerEntitlement - borrowerWithdrawable;
+  let borrowerClaimStatus: ClaimStatus = "none";
   let borrowerDetail = "No deferred borrower GATED entitlement is recorded.";
-  if (borrowerGated > 0n) {
-    if (borrowerAuthorized === false) {
+  if (storedBorrowerEntitlement > 0n) {
+    const auth = checkTransferAuthorization(escrowAuthorization, borrowerAuthorization);
+    if (auth.senderBlocked) ensureBlockedEscrowDecision();
+    if (auth.recipientBlocked) ensureBlockedBorrowerDecision();
+    const position =
+      `stored BorrowerGated entitlement ${storedBorrowerEntitlement.toString()} GATED stroops, withdrawable ${borrowerWithdrawable.toString()} (escrow GATED balance ${gatedBalance.toString()}), shortfall ${borrowerShortfall.toString()}`;
+    if (auth.blocked) {
       borrowerClaimStatus = "blocked_pending_authorization";
-      borrowerDetail = `Borrower has ${borrowerGated.toString()} GATED stroops deferred in escrow; GATED authorized is false, so withdraw_gated() cannot deliver until the issuer authorizes the borrower.`;
-      addDecision({
-        id: `authorize_recipient:borrower:${escrow}`,
-        topic: "Recipient authorization",
-        question: `Should the issuer authorize borrower ${loan.borrower} on GATED so deferred collateral in escrow ${escrow} can be withdrawn?`,
-        context: `Escrow ${escrow} records ${borrowerGated.toString()} GATED stroops owed to the borrower (BorrowerGated); the borrower is currently unauthorized on GATED.`,
-        requiresIssuerDecision: true,
-        relatedLoans: [escrow],
-        relatedAddresses: [loan.borrower],
-      });
+      borrowerDetail = `Borrower has ${position}; escrow GATED authorized=${String(auth.senderValue)}, borrower GATED authorized=${String(auth.recipientValue)}. A known authorization revocation blocks withdraw_gated() until the issuer restores the blocked address.`;
+    } else if (borrowerWithdrawable === 0n) {
+      borrowerClaimStatus = "blocked_insufficient_gated";
+      borrowerDetail = `Borrower has ${position}; withdraw_gated() would fail with NothingToClaim while the escrow holds no GATED.`;
+    } else if (auth.unknown) {
+      borrowerClaimStatus = "conditional";
+      borrowerDetail = `Borrower has ${position}; escrow GATED authorized=${String(auth.senderValue)} and borrower GATED authorized=${String(auth.recipientValue)}, so withdraw_gated() availability is conditional on unknown authorization.`;
     } else {
       borrowerClaimStatus = "available";
-      borrowerDetail = `Borrower has ${borrowerGated.toString()} GATED stroops deferred in escrow and can call withdraw_gated().`;
+      borrowerDetail = `Borrower has ${position} and can call withdraw_gated() for up to ${borrowerWithdrawable.toString()} GATED stroops.`;
     }
-    addDecision({
-      id: `pending_claim_income:borrower:${escrow}`,
-      topic: "Income while deferred collateral is pending",
-      question: `How are dividends or income allocated while ${borrowerGated.toString()} GATED stroops of borrower collateral remain deferred in escrow ${escrow}?`,
-      context: `The borrower's return transfer failed or is deferred (BorrowerGated storage). Entitlement during the deferred period needs an issuer decision.`,
-      requiresIssuerDecision: true,
-      relatedLoans: [escrow],
-      relatedAddresses: [loan.borrower],
-    });
+    {
+      const id = `pending_claim_income:borrower:${escrow}`;
+      recordLoanDecision(
+        id,
+        () =>
+          issuerDecision(
+            id,
+            "Income while deferred collateral is pending",
+            `How are dividends or income allocated while ${storedBorrowerEntitlement.toString()} GATED stroops of borrower collateral remain deferred in escrow ${escrow}?`,
+            "The borrower's return transfer failed or is deferred (BorrowerGated storage). Entitlement during the deferred period needs an issuer decision.",
+            [escrow],
+            [loan.borrower],
+          ),
+        [loan.borrower],
+      );
+    }
   }
   if (orphansPendingSync > 0n) {
-    addDecision({
-      id: `unsynced_orphans:${escrow}`,
-      topic: "Orphaned NOTE not yet pooled",
-      question: `Escrow ${escrow} has ${orphansPendingSync.toString()} orphaned NOTE stroops not yet moved into the shared pool; does the issuer need this backing synchronized before allocating income?`,
-      context: `Outstanding NOTE is ${outstanding.toString()}, escrow's own NOTE collateral is ${raw.noteCollateral.toString()}. Until sync_orphans succeeds, shared-pool custody and income attribution are incomplete.`,
-      requiresIssuerDecision: true,
-      relatedLoans: [escrow],
-      relatedAddresses: [loan.borrower, loan.buyer],
-    });
+    const id = `unsynced_orphans:${escrow}`;
+    recordLoanDecision(
+      id,
+      () =>
+        issuerDecision(
+          id,
+          "Orphaned NOTE not yet pooled",
+          `Escrow ${escrow} has ${orphansPendingSync.toString()} orphaned NOTE stroops not yet moved into the shared pool; does the issuer need this backing synchronized before allocating income?`,
+          `Outstanding NOTE is ${outstanding.toString()}, escrow's own NOTE collateral is ${raw.noteCollateral.toString()}. Until sync_orphans succeeds, shared-pool custody and income attribution are incomplete.`,
+          [escrow],
+          [loan.borrower, loan.buyer],
+        ),
+      [loan.borrower, loan.buyer],
+    );
   }
-
   const deliveryRecords: DeliveryRecord[] = [];
   for (const exit of exits) {
     if (exit.destination === "buyer") {
@@ -2108,16 +1979,15 @@ function buildLoan(
     deliverySummary = `Loan is Open with ${gatedBalance.toString()} GATED stroops in escrow.`;
   } else {
     const pendingBuyer = claimableGated > 0n;
-    const pendingBorrower = borrowerGated > 0n;
+    const pendingBorrower = storedBorrowerEntitlement > 0n;
     const pendingOrphans = orphansPendingSync > 0n;
     if (pendingBuyer || pendingBorrower || pendingOrphans || gatedBalance > 0n) {
       if (
-        (pendingBuyer || pendingBorrower) &&
-        ((pendingBuyer && buyerAuthorized === false) ||
-          (pendingBorrower && borrowerAuthorized === false))
+        (pendingBuyer && buyerGatedStatus === "blocked_pending_authorization") ||
+        (pendingBorrower && borrowerClaimStatus === "blocked_pending_authorization")
       ) {
         deliveryStatus = "blocked_pending_authorization";
-        deliverySummary = "GATED remains in escrow and a recipient is not authorized on GATED.";
+        deliverySummary = "GATED remains in escrow and a sender or recipient is not authorized on GATED.";
       } else if (deliveryRecords.length > 0) {
         deliveryStatus = "partially_delivered";
         deliverySummary = `Part of the collateral was delivered; ${gatedBalance.toString()} GATED stroops remain in escrow.`;
@@ -2128,9 +1998,7 @@ function buildLoan(
     } else if (buyerDeliveredTotal > 0n) {
       deliveryStatus = "delivered";
       deliverySummary = `Buyer received ${buyerDeliveredTotal.toString()} GATED stroops through claim delivery.`;
-    } else if (
-      exits.some((exit) => exit.destination === "borrower")
-    ) {
+    } else if (exits.some((exit) => exit.destination === "borrower")) {
       deliveryStatus = "returned_to_borrower";
       deliverySummary = "Collateral was returned to the borrower on repayment.";
     } else if (sharedTotal > 0n) {
@@ -2141,88 +2009,39 @@ function buildLoan(
       deliverySummary = "No GATED delivery records were found.";
     }
   }
-
   if (loan.collateralAmount > 0n) {
-    addDecision({
-      id: "escrow_income_entitlement",
-      topic: "Income while GATED is in escrow",
-      question:
-        "How are dividends or income allocated while borrower GATED is held in a loan escrow during an open or settled loan?",
-      context: `Loan escrow ${escrow} holds borrower-deposited GATED under contract custody; the issuer's record holder and income allocation policy for escrow custody is not established by this report.`,
-      requiresIssuerDecision: true,
-      relatedLoans: [escrow],
-      relatedAddresses: [loan.borrower, loan.buyer],
-    });
-    addDecision({
-      id: "income_record_date",
-      topic: "Income record date",
-      question:
-        "Which on-chain event fixes the income record date for the underlying asset: deposit, loan settlement or repayment, buyer claim, redemption request, or redemption completion?",
-      context: `This market records deposit, settlement, claim and a redemption delay (17,280 ledgers) at different ledgers; see loan ${escrow}.`,
-      requiresIssuerDecision: true,
-      relatedLoans: [escrow],
-      relatedAddresses: [loan.borrower, loan.buyer],
-    });
+    recordLoanDecision("escrow_income_entitlement", null, [loan.borrower, loan.buyer]);
+    recordLoanDecision("income_record_date", null, [loan.borrower, loan.buyer]);
   }
   if (sharedTotal > 0n) {
-    addDecision({
-      id: "shared_pool_income_entitlement",
-      topic: "Income while GATED is in shared cover custody",
-      question:
-        "How are dividends or income allocated while GATED backing orphaned NOTE sits in the cover's shared redemption pool?",
-      context: `Escrow ${escrow} transferred ${sharedTotal.toString()} GATED stroops to the shared pool at cover ${data.contracts.cover}; the pool is market-wide and fungible across original holders and redeeming NOTE holders.`,
-      requiresIssuerDecision: true,
-      relatedLoans: [escrow],
-      relatedAddresses: [loan.borrower, loan.buyer],
-    });
+    recordLoanDecision("shared_pool_income_entitlement", null, [loan.borrower, loan.buyer]);
   }
   if (raw.noteCollateral > 0n || outstanding > 0n) {
-    addDecision({
-      id: "note_indirect_exposure",
-      topic: "Indirect economic exposure through NOTE",
-      question:
-        "Does the issuer accept indirect economic exposure to the underlying asset through NOTE, including NOTE supplied as Blend collateral or seized in a liquidation auction by an unapproved address?",
-      context: `Loan ${escrow} has outstanding NOTE ${outstanding.toString()} and NOTE collateral ${raw.noteCollateral.toString()}. NOTE is a restricted receipt token and does not itself establish legal ownership of GATED.`,
-      requiresIssuerDecision: true,
-      relatedLoans: [escrow],
-      relatedAddresses: [loan.borrower, loan.buyer],
-    });
+    recordLoanDecision("note_indirect_exposure", null, [loan.borrower, loan.buyer]);
   }
-
+  if (storedBorrowerEntitlement > 0n || gatedHeldEvent) {
+    recordLoanDecision("deferred_claim_income", null, [loan.borrower, loan.buyer]);
+  }
+  const maturityClosedAt =
+    loan.maturity > MAX_ISO_MATURITY_SECONDS
+      ? null
+      : new Date(Number(loan.maturity) * 1000).toISOString();
   return {
     escrow,
-    originalHolder: {
-      borrower: loan.borrower,
-      buyer: loan.buyer,
-    },
-    custody: {
-      escrow,
-      sharedPool: data.contracts.cover,
-    },
-    assets: {
-      gated: loan.gated,
-      note: loan.note,
-      cash: loan.cash,
-    },
+    originalHolder: { borrower: loan.borrower, buyer: loan.buyer },
+    custody: { escrow, sharedPool: data.contracts.cover },
+    assets: { gated: loan.gated, note: loan.note, cash: loan.cash },
     status: loan.status,
-    maturity: {
-      unixSeconds: loan.maturity,
-      closedAt: new Date(Number(loan.maturity) * 1000).toISOString(),
-    },
+    maturity: { unixSeconds: loan.maturity, closedAt: maturityClosedAt },
     reserve: loan.reserve,
     collateralAmount: loan.collateralAmount,
     borrowed: loan.borrowed,
-    deposits: {
-      collateral: collateralDeposit,
-      reserve: reserveDeposit,
-      borrowProceeds,
-    },
+    deposits: { collateral: collateralDeposit, reserve: reserveDeposit, borrowProceeds },
     escrowCustody: {
       asset: loan.gated,
       currentBalance: gatedBalance,
       deposited: loan.collateralAmount,
       exits,
-      remaining: gatedBalance,
       flowDifference,
       timeInEscrowForRemaining:
         depositPoint !== null && gatedBalance > 0n
@@ -2236,41 +2055,50 @@ function buildLoan(
       transfersFromEscrow: sharedTransfers,
       totalTransferred: sharedTotal,
       firstTransfer: firstSharedPoint,
-      timeInSharedCustodyToSnapshot:
+      elapsedSinceFirstObservedInflow:
         firstSharedPoint !== null ? timeSpan(firstSharedPoint, point) : null,
-      note: "The cover holds one market-wide, fungible GATED pool. Amounts transferred from an escrow into the cover enter shared cover custody; individual units cannot be attributed to one holder from on-chain state. The interval shown runs from the first observed transfer from this escrow to the report snapshot.",
+      note: "Elapsed time since the first observed transfer from this escrow into the shared cover pool. The cover holds one market-wide, fungible GATED pool; individual units cannot be attributed to one holder, so this is not an individual unit custody duration. See the market shared pool aggregate custody intervals.",
     },
     noteAccounting: {
       outstanding,
       ownNoteCollateral: raw.noteCollateral,
       orphansPendingSync,
       pendingNotesInCover: data.cover.pendingNotes,
-      noteCollateral: raw.noteCollateral,
       cashDebt: raw.noteDebt,
       auctionBlock: raw.auctionBlock,
     },
     pendingClaims: {
       buyer: {
         status: buyerClaimStatus,
+        gatedStatus: buyerGatedStatus,
+        cashStatus: buyerCashStatus,
         gated: buyerGated,
         cash: buyerCash,
+        storedGatedEntitlement: null,
+        gatedShortfall: null,
         detail: buyerDetail,
         events: buyerEvents,
         issuerDecisionIds: issuerDecisionIds.filter(
           (id) =>
             id === `authorize_recipient:buyer:${escrow}` ||
+            id === `authorize_escrow:${escrow}` ||
             id === `pending_claim_income:buyer:${escrow}`,
         ),
       },
       borrower: {
         status: borrowerClaimStatus,
-        gated: borrowerGated,
+        gatedStatus: borrowerClaimStatus,
+        cashStatus: "none",
+        gated: borrowerWithdrawable,
         cash: 0n,
+        storedGatedEntitlement: storedBorrowerEntitlement,
+        gatedShortfall: borrowerShortfall,
         detail: borrowerDetail,
         events: borrowerEvents,
         issuerDecisionIds: issuerDecisionIds.filter(
           (id) =>
             id === `authorize_recipient:borrower:${escrow}` ||
+            id === `authorize_escrow:${escrow}` ||
             id === `pending_claim_income:borrower:${escrow}`,
         ),
       },
@@ -2290,7 +2118,7 @@ function buildLoan(
     recipientAuthorization: {
       buyer: authorizationView(buyerAuthorization, "gated_sac.authorized"),
       borrower: authorizationView(borrowerAuthorization, "gated_sac.authorized"),
-      escrow: authorizationView(raw.escrowAuthorized, "gated_sac.authorized"),
+      escrow: authorizationView(escrowAuthorization, "gated_sac.authorized"),
     },
     issuerDecisionIds,
   };
@@ -2301,75 +2129,80 @@ function buildRedemptionEpisodes(
   events: CoverEvent[],
   pending: RedeemRequestState | undefined,
 ): RedemptionEpisode[] {
-  const requests = events.filter(
-    (event): event is CoverRedeemRequestedEvent =>
-      event.kind === "redeem_requested" && event.holder === holder,
-  );
-  const outcomes = events.filter(
-    (
-      event,
-    ): event is CoverRedeemCompletedEvent | CoverRedeemCancelledEvent =>
-      (event.kind === "redeem_completed" || event.kind === "redeem_cancelled") &&
-      event.holder === holder,
-  );
-  const usedOutcomes = new Set<CoverEvent>();
+  const holderEvents = events
+    .filter((event) => event.holder === holder)
+    .sort((a, b) => compareEvents(a.event, b.event));
   const episodes: RedemptionEpisode[] = [];
-  const sortedRequests = [...requests].sort((a, b) =>
-    compareEvents(a.event, b.event),
-  );
-  for (const request of sortedRequests) {
-    const outcome = outcomes.find(
-      (candidate) =>
-        !usedOutcomes.has(candidate) &&
-        compareEvents(candidate.event, request.event) > 0,
-    );
-    const requestPoint = pointFromEvent(request.event);
-    if (outcome && outcome.kind === "redeem_completed") {
-      usedOutcomes.add(outcome);
-      const completionPoint = pointFromEvent(outcome.event);
-      episodes.push({
-        status: "completed",
-        amount: request.amount,
-        minPayout: request.minPayout,
-        readyLedger: request.readyLedger,
-        requestPoint,
-        requestTxHash: request.event.txHash,
-        ready: true,
-        completed: {
-          payout: outcome.payout,
-          point: completionPoint,
-          txHash: outcome.event.txHash,
-        },
-        cancelled: null,
-        timeInSharedCoverCustody: timeSpan(requestPoint, completionPoint),
-        estimatedPayout: outcome.payout,
-        note: "Completed redemption: NOTE was burned at request and the holder received the completion-time pro-rata GATED payout. The cover pool is fungible; the interval shown runs from request to completion.",
-      });
+  let openRequest: CoverRedeemRequestedEvent | null = null;
+  const notes: Record<RedemptionEpisode["status"], string> = {
+    completed: "Completed redemption: NOTE was burned at request and the holder received the completion-time pro-rata GATED payout. The request-to-outcome interval is separate from observed shared-pool custody intervals.",
+    cancelled: "Redemption was cancelled; the burned NOTE was restored to the holder and no GATED payout occurred. The request-to-outcome interval is separate from observed shared-pool custody intervals.",
+    pending: "Pending redemption request read from cover storage.",
+    unknown: "No matching pending storage entry or completion/cancellation event was found; event history may be incomplete or state changed after the cutoff.",
+  };
+  const pushOutcome = (
+    status: "completed" | "cancelled",
+    request: CoverRedeemRequestedEvent | null,
+    outcome: CoverRedeemCompletedEvent | CoverRedeemCancelledEvent,
+  ): void => {
+    const outcomePoint = pointFromEvent(outcome.event);
+    const requestPoint = request ? pointFromEvent(request.event) : null;
+    const completed =
+      status === "completed" && outcome.kind === "redeem_completed"
+        ? { payout: outcome.payout, point: outcomePoint, txHash: outcome.event.txHash }
+        : null;
+    const cancelled =
+      status === "cancelled" && outcome.kind === "redeem_cancelled"
+        ? { amount: outcome.amount, point: outcomePoint, txHash: outcome.event.txHash }
+        : null;
+    episodes.push({
+      status,
+      amount: request?.amount ?? null,
+      minPayout: request?.minPayout ?? null,
+      readyLedger: request?.readyLedger ?? null,
+      requestPoint,
+      requestTxHash: request?.event.txHash ?? null,
+      requestEvidence: request ? "observed" : "missing",
+      ready: status === "completed" && request !== null,
+      completed,
+      cancelled,
+      requestToOutcomeDuration:
+        requestPoint !== null ? timeSpan(requestPoint, outcomePoint) : null,
+      estimatedPayout: completed?.payout ?? null,
+      note: request
+        ? notes[status]
+        : `${status === "completed" ? "Completion" : "Cancellation"} event observed without a matching redeem_requested event in the RPC event window; request amount, minimum, ready ledger and request time are unknown.`,
+    });
+  };
+  const finalizeUnknown = (request: CoverRedeemRequestedEvent): void => {
+    episodes.push({
+      status: "unknown",
+      amount: request.amount,
+      minPayout: request.minPayout,
+      readyLedger: request.readyLedger,
+      requestPoint: pointFromEvent(request.event),
+      requestTxHash: request.event.txHash,
+      requestEvidence: "observed",
+      ready: false,
+      completed: null,
+      cancelled: null,
+      requestToOutcomeDuration: null,
+      estimatedPayout: null,
+      note: notes.unknown,
+    });
+  };
+  for (const event of holderEvents) {
+    if (event.kind === "redeem_requested") {
+      if (openRequest !== null) finalizeUnknown(openRequest);
+      openRequest = event;
       continue;
     }
-    if (outcome && outcome.kind === "redeem_cancelled") {
-      usedOutcomes.add(outcome);
-      const cancelPoint = pointFromEvent(outcome.event);
-      episodes.push({
-        status: "cancelled",
-        amount: request.amount,
-        minPayout: request.minPayout,
-        readyLedger: request.readyLedger,
-        requestPoint,
-        requestTxHash: request.event.txHash,
-        ready: false,
-        completed: null,
-        cancelled: {
-          amount: outcome.amount,
-          point: cancelPoint,
-          txHash: outcome.event.txHash,
-        },
-        timeInSharedCoverCustody: timeSpan(requestPoint, cancelPoint),
-        estimatedPayout: null,
-        note: "Redemption was cancelled; the burned NOTE was restored to the holder and no GATED payout occurred.",
-      });
-      continue;
-    }
+    const request = openRequest;
+    openRequest = null;
+    pushOutcome(event.kind === "redeem_completed" ? "completed" : "cancelled", request, event);
+  }
+  if (openRequest !== null) {
+    const request = openRequest;
     if (
       pending !== undefined &&
       pending.holder === holder &&
@@ -2382,31 +2215,19 @@ function buildRedemptionEpisodes(
         amount: request.amount,
         minPayout: request.minPayout,
         readyLedger: request.readyLedger,
-        requestPoint,
+        requestPoint: pointFromEvent(request.event),
         requestTxHash: request.event.txHash,
+        requestEvidence: "observed",
         ready: false,
         completed: null,
         cancelled: null,
-        timeInSharedCoverCustody: null,
+        requestToOutcomeDuration: null,
         estimatedPayout: null,
-        note: "Pending redemption request read from cover storage.",
+        note: notes.pending,
       });
-      continue;
+    } else {
+      finalizeUnknown(request);
     }
-    episodes.push({
-      status: "unknown",
-      amount: request.amount,
-      minPayout: request.minPayout,
-      readyLedger: request.readyLedger,
-      requestPoint,
-      requestTxHash: request.event.txHash,
-      ready: false,
-      completed: null,
-      cancelled: null,
-      timeInSharedCoverCustody: null,
-      estimatedPayout: null,
-      note: "No matching pending storage entry or completion/cancellation event was found; event history may be incomplete.",
-    });
   }
   if (
     pending !== undefined &&
@@ -2425,10 +2246,11 @@ function buildRedemptionEpisodes(
       readyLedger: pending.readyLedger,
       requestPoint: null,
       requestTxHash: null,
+      requestEvidence: "missing",
       ready: false,
       completed: null,
       cancelled: null,
-      timeInSharedCoverCustody: null,
+      requestToOutcomeDuration: null,
       estimatedPayout: null,
       note: "Pending redemption request read from cover storage; no matching redeem_requested event was found in the RPC event window.",
     });
@@ -2436,131 +2258,184 @@ function buildRedemptionEpisodes(
   return episodes;
 }
 
+interface RedemptionEvaluation {
+  ready: boolean;
+  payoutEligible: boolean;
+  eligibilityReasons: string[];
+  status: ClaimStatus;
+  estimatedPayout: bigint;
+  detail: string;
+}
+
+function evaluateRedemption(
+  request: RedeemRequestState,
+  data: ReconciliationData,
+  sender: ReadResult<boolean>,
+  recipient: ReadResult<boolean>,
+): RedemptionEvaluation {
+  const ready = data.snapshot.ledger >= request.readyLedger;
+  const availableGated =
+    data.cover.pooledGated < data.cover.gatedBalance
+      ? data.cover.pooledGated
+      : data.cover.gatedBalance;
+  const estimatedPayout = proRataPayout(request.amount, data.cover.pooledNotes, availableGated);
+  const reasons: string[] = [];
+  if (request.amount > data.cover.pooledNotes) {
+    reasons.push(`ExceedsOutstanding: request ${request.amount.toString()} exceeds pooled NOTE ${data.cover.pooledNotes.toString()}`);
+  }
+  if (estimatedPayout < request.minPayout) {
+    reasons.push(`PayoutBelowMin: estimated payout ${estimatedPayout.toString()} is below min_payout ${request.minPayout.toString()}`);
+  }
+  if (estimatedPayout === 0n) reasons.push("ZeroPayout: estimated payout is zero");
+  const auth = checkTransferAuthorization(sender, recipient);
+  const authorizationReasons: string[] = [];
+  if (auth.senderBlocked) authorizationReasons.push(`cover sender ${data.contracts.cover} is unauthorized on GATED`);
+  if (auth.recipientBlocked) authorizationReasons.push(`holder ${request.holder} is unauthorized on GATED`);
+  if (auth.senderValue === null) authorizationReasons.push(`cover sender ${data.contracts.cover} GATED authorization is unknown`);
+  if (auth.recipientValue === null) authorizationReasons.push(`holder ${request.holder} GATED authorization is unknown`);
+  const payoutEligible = reasons.length === 0 && auth.senderValue === true && auth.recipientValue === true;
+  let status: ClaimStatus;
+  if (!ready) status = "conditional";
+  else if (auth.blocked) status = "blocked_pending_authorization";
+  else if (reasons.length > 0) status = "blocked_payout_ineligible";
+  else if (auth.unknown) status = "conditional";
+  else status = "available";
+  const delayText = ready
+    ? `Ready since ledger ${request.readyLedger} (snapshot ledger ${data.snapshot.ledger}).`
+    : `Waiting until ready_ledger ${request.readyLedger} (snapshot ledger ${data.snapshot.ledger}).`;
+  const amountText = `Request burned ${request.amount.toString()} NOTE stroops; estimated GATED payout is ${estimatedPayout.toString()} stroops at the current pool rate (minimum ${request.minPayout.toString()}).`;
+  let outcomeText: string;
+  if (!ready) {
+    outcomeText = reasons.length > 0 || authorizationReasons.length > 0
+      ? `Completion after the delay is not yet eligible: ${[...reasons, ...authorizationReasons].join("; ")}.`
+      : "Completion is waiting for the delay to elapse.";
+  } else if (auth.blocked) {
+    outcomeText = `Completion is blocked by authorization: ${authorizationReasons.join("; ")}.`;
+  } else if (reasons.length > 0) {
+    outcomeText = `Completion is blocked by payout conditions: ${reasons.join("; ")}.`;
+  } else if (auth.unknown) {
+    outcomeText = `Completion is conditional on unknown authorization: ${authorizationReasons.join("; ")}.`;
+  } else {
+    outcomeText = "complete_redeem can pay the estimated GATED payout at the current pool rate.";
+  }
+  return {
+    ready,
+    payoutEligible,
+    eligibilityReasons: [...reasons, ...authorizationReasons],
+    status,
+    estimatedPayout,
+    detail: `${delayText} ${amountText} ${outcomeText}`,
+  };
+}
+
+function buildCustodyIntervals(
+  transfers: readonly TokenTransferEvent[],
+  cover: string,
+  snapshot: ChainPoint,
+): CustodyInterval[] {
+  interface Lot { point: ChainPoint; quantity: bigint; }
+  const lots: Lot[] = [];
+  const intervals: CustodyInterval[] = [];
+  for (const transfer of [...transfers].sort((a, b) => compareEvents(a.event, b.event))) {
+    const transferPoint = pointFromEvent(transfer.event);
+    if (transfer.to === cover) {
+      lots.push({ point: transferPoint, quantity: transfer.amount });
+      continue;
+    }
+    if (transfer.from !== cover) continue;
+    let remaining = transfer.amount;
+    for (const lot of lots) {
+      if (remaining === 0n) break;
+      if (lot.quantity === 0n) continue;
+      const quantity = lot.quantity < remaining ? lot.quantity : remaining;
+      lot.quantity -= quantity;
+      remaining -= quantity;
+      intervals.push({ quantity, fromPoint: lot.point, toPoint: transferPoint, duration: timeSpan(lot.point, transferPoint).duration, closed: true });
+    }
+    if (remaining > 0n) {
+      intervals.push({ quantity: remaining, fromPoint: null, toPoint: transferPoint, duration: { ledgers: null, seconds: null }, closed: true });
+    }
+  }
+  for (const lot of lots) {
+    if (lot.quantity > 0n) {
+      intervals.push({ quantity: lot.quantity, fromPoint: lot.point, toPoint: snapshot, duration: timeSpan(lot.point, snapshot).duration, closed: false });
+    }
+  }
+  return intervals;
+}
+
 export function buildReconciliationReport(
   data: ReconciliationData,
 ): ReconciliationReport {
   const warnings = [...new Set(data.eventWarnings)];
-  const missingEvidence: string[] = [];
+  const missingEvidence = [...data.eventMissingEvidence];
   const notes: string[] = [];
   const point = data.snapshot;
-  const issuance = new Map<string, IssuerDecision>();
-  const addIssuance = (decision: IssuerDecision): void => {
-    if (!issuance.has(decision.id)) issuance.set(decision.id, decision);
+  const collection = data.collection;
+  const decisions = createDecisionBook();
+  const inconsistencies: string[] = [];
+  const recordInconsistency = (message: string): void => {
+    if (!inconsistencies.includes(message)) inconsistencies.push(message);
   };
-
-  addIssuance({
-    id: "legal_record_holder",
-    topic: "Legal record holder during contract custody",
-    question:
-      "Which party does the issuer or transfer agent treat as the holder of record while GATED is held by a loan escrow or the cover contract?",
-    context:
-      "On-chain custody addresses hold GATED balances but do not establish legal ownership. The issuer's transfer agent maintains the official ownership record.",
-    requiresIssuerDecision: true,
-    relatedLoans: data.loans.map((loan) => loan.escrow),
-    relatedAddresses: [data.contracts.cover],
-  });
-  addIssuance({
-    id: "escrow_income_entitlement",
-    topic: "Income while GATED is in escrow",
-    question:
-      "How are dividends or income allocated while borrower GATED is held in a loan escrow during an open or settled loan?",
-    context:
-      "Loan escrows may hold borrower-deposited GATED for the life of a loan or while a claim is pending.",
-    requiresIssuerDecision: true,
-    relatedLoans: data.loans.map((loan) => loan.escrow),
-    relatedAddresses: [],
-  });
-  addIssuance({
-    id: "shared_pool_income_entitlement",
-    topic: "Income while GATED is in shared cover custody",
-    question:
-      "How are dividends or income allocated while GATED backing orphaned NOTE sits in the cover's shared redemption pool?",
-    context:
-      "The cover holds pooled GATED backing orphaned NOTE; original holders, borrowers and redeeming NOTE holders may each assert an interest.",
-    requiresIssuerDecision: true,
-    relatedLoans: data.loans.map((loan) => loan.escrow),
-    relatedAddresses: [data.contracts.cover],
-  });
-  addIssuance({
-    id: "income_record_date",
-    topic: "Income record date",
-    question:
-      "Which on-chain event fixes the income record date for the underlying asset: deposit, loan settlement or repayment, buyer claim, redemption request, or redemption completion?",
-    context:
-      "Deposits, settlements, claims and two-step redemptions (17,280-ledger delay) occur at different ledgers.",
-    requiresIssuerDecision: true,
-    relatedLoans: data.loans.map((loan) => loan.escrow),
-    relatedAddresses: [],
-  });
-  addIssuance({
-    id: "note_indirect_exposure",
-    topic: "Indirect economic exposure through NOTE",
-    question:
-      "Does the issuer accept indirect economic exposure to the underlying asset through NOTE, including NOTE supplied as Blend collateral or seized in a liquidation auction by an unapproved address?",
-    context:
-      "NOTE is a restricted receipt token redeemable pro rata from the shared pool after a delay; it is not legal title to GATED.",
-    requiresIssuerDecision: true,
-    relatedLoans: data.loans.map((loan) => loan.escrow),
-    relatedAddresses: [],
-  });
-  addIssuance({
-    id: "redemption_delay_income",
-    topic: "Income during redemption delay",
-    question:
-      "Is a holder whose NOTE is burned in a pending redemption request entitled to dividends or income during the 17,280-ledger delay before completion?",
-    context:
-      "request_redeem burns NOTE immediately and reserves a claim in the cover; complete_redeem pays GATED after ready_ledger.",
-    requiresIssuerDecision: true,
-    relatedLoans: [],
-    relatedAddresses: data.pendingRedeemRequests.map((request) => request.holder),
-  });
-  addIssuance({
-    id: "redemption_residual_allocation",
-    topic: "Residual pooled GATED and rounding",
-    question:
-      "How should residual or rounding dust in the shared cover pool be allocated after pro-rata redemption payouts?",
-    context:
-      "complete_redeem pays floor(amount * pooled_gated / pooled_notes); integer rounding can leave residual GATED in the cover.",
-    requiresIssuerDecision: true,
-    relatedLoans: [],
-    relatedAddresses: [data.contracts.cover],
-  });
-  addIssuance({
-    id: "deferred_claim_income",
-    topic: "Income while claims are deferred",
-    question:
-      "Who is entitled to income while a buyer's GATED claim is locked in a settled escrow (gated_held) or a borrower's deferred GATED awaits withdraw_gated()?",
-    context:
-      "The escrow can emit gated_held, cash_held or borrower_gated_held when a transfer fails or is deferred.",
-    requiresIssuerDecision: true,
-    relatedLoans: data.loans.map((loan) => loan.escrow),
-    relatedAddresses: [],
-  });
-
+  const genericDecisions: Array<[string, string, string, string, string[]?]> = [
+    ["legal_record_holder", "Legal record holder during contract custody", "Which party does the issuer or transfer agent treat as the holder of record while GATED is held by a loan escrow or the cover contract?", "On-chain custody addresses hold GATED balances but do not establish legal ownership. The issuer's transfer agent maintains the official ownership record."],
+    ["escrow_income_entitlement", "Income while GATED is in escrow", "How are dividends or income allocated while borrower GATED is held in a loan escrow during an open or settled loan?", "Loan escrows may hold borrower-deposited GATED for the life of a loan or while a claim is pending."],
+    ["shared_pool_income_entitlement", "Income while GATED is in shared cover custody", "How are dividends or income allocated while GATED backing orphaned NOTE sits in the cover's shared redemption pool?", "The cover holds pooled GATED backing orphaned NOTE; original holders, borrowers and redeeming NOTE holders may each assert an interest."],
+    ["income_record_date", "Income record date", "Which on-chain event fixes the income record date for the underlying asset: deposit, loan settlement or repayment, buyer claim, redemption request, or redemption completion?", "Deposits, settlements, claims and two-step redemptions (17,280-ledger delay) occur at different ledgers."],
+    ["note_indirect_exposure", "Indirect economic exposure through NOTE", "Does the issuer accept indirect economic exposure to the underlying asset through NOTE, including NOTE supplied as Blend collateral or seized in a liquidation auction by an unapproved address?", "NOTE is a restricted receipt token redeemable pro rata from the shared pool after a delay; it is not legal title to GATED."],
+    ["redemption_delay_income", "Income during redemption delay", "Is a holder whose NOTE is burned in a pending redemption request entitled to dividends or income during the 17,280-ledger delay before completion?", "request_redeem burns NOTE immediately and reserves a claim in the cover; complete_redeem pays GATED after ready_ledger."],
+    ["redemption_residual_allocation", "Residual pooled GATED and rounding", "How should residual or rounding dust in the shared cover pool be allocated after pro-rata redemption payouts?", "complete_redeem pays floor(amount * pooled_gated / pooled_notes); integer rounding can leave residual GATED in the cover.", [data.contracts.cover]],
+    ["deferred_claim_income", "Income while claims are deferred", "Who is entitled to income while a buyer's GATED claim is locked in a settled escrow (gated_held) or a borrower's deferred GATED awaits withdraw_gated()?", "The escrow can emit gated_held, cash_held or borrower_gated_held when a transfer fails or is deferred."],
+  ];
+  for (const [id, topic, question, context, addresses] of genericDecisions) {
+    decisions.ensure(id, () => issuerDecision(id, topic, question, context, [], addresses));
+  }
+  if (collection.endLedger < collection.cutoffLedger) {
+    recordInconsistency(
+      `RPC latest ledger ${collection.endLedger} is behind the collection cutoff ledger ${collection.cutoffLedger}`,
+    );
+  }
   const pendingByHolder = new Map<string, RedeemRequestState>();
   for (const request of data.pendingRedeemRequests) {
     pendingByHolder.set(request.holder, request);
+    decisions.attach("redemption_delay_income", [], [request.holder]);
   }
   const pendingNotesSum = data.pendingRedeemRequests.reduce(
     (total, request) => total + request.amount,
     0n,
   );
   if (pendingNotesSum !== data.cover.pendingNotes) {
-    warnings.push(
-      `cover PendingNotes storage is ${data.cover.pendingNotes.toString()} stroops but discovered pending requests total ${pendingNotesSum.toString()} stroops; some pending requests may belong to holders outside the discovered candidate set`,
-    );
+    const message = `cover PendingNotes storage is ${data.cover.pendingNotes.toString()} stroops but discovered pending requests total ${pendingNotesSum.toString()} stroops; some pending requests may belong to holders outside the discovered candidate set`;
+    if (collection.endLedger > collection.cutoffLedger) {
+      recordInconsistency(
+        `${message} (state may have changed after cutoff ledger ${collection.cutoffLedger})`,
+      );
+    } else {
+      warnings.push(message);
+    }
   }
   notes.push(
     "NOTE emits no standard token event stream; holders with only a passive NOTE position and no cover event, loan role or supplied address may be omitted from the holder list.",
   );
-
   const holderByAddress = new Map(data.holders.map((holder) => [holder.address, holder]));
   const loans = data.loans.map((loan) =>
-    buildLoan(loan, data, point, holderByAddress, issuance, warnings),
+    buildLoan(loan, data, point, holderByAddress, decisions, warnings),
   );
-  const loanByEscrow = new Map(loans.map((loan) => [loan.escrow, loan]));
   const loanRawByEscrow = new Map(data.loans.map((loan) => [loan.escrow, loan]));
-
+  decisions.attach(
+    "legal_record_holder",
+    data.loans.map((loan) => loan.escrow),
+    [data.contracts.cover, ...data.loans.map((loan) => loan.escrow)],
+  );
+  if (collection.endLedger > collection.cutoffLedger) {
+    for (const loan of loans) {
+      if (loan.escrowCustody.flowDifference !== 0n) {
+        recordInconsistency(
+          `escrow ${loan.escrow} GATED balance differs from event flow across collection ledgers ${collection.startLedger}..${collection.endLedger} (cutoff ${collection.cutoffLedger}); state may have changed during collection`,
+        );
+      }
+    }
+  }
   const sharedInflows: CustodyRecord[] = data.events.gatedTransfers
     .filter((transfer) => transfer.to === data.contracts.cover)
     .map((transfer) => ({
@@ -2586,17 +2461,23 @@ export function buildReconciliationReport(
       escrow: null,
     }));
   const inflowTotal = sharedInflows.reduce((total, item) => total + item.quantity, 0n);
-  const outflowTotal = sharedOutflows.reduce(
-    (total, item) => total + item.quantity,
-    0n,
-  );
-  const balanceDifference =
-    data.cover.gatedBalance - (inflowTotal - outflowTotal);
+  const outflowTotal = sharedOutflows.reduce((total, item) => total + item.quantity, 0n);
+  const balanceDifference = data.cover.gatedBalance - (inflowTotal - outflowTotal);
   if (balanceDifference !== 0n) {
-    warnings.push(
-      `cover GATED balance ${data.cover.gatedBalance.toString()} differs from observed event flow balance ${(inflowTotal - outflowTotal).toString()} by ${balanceDifference.toString()} stroops; event history may be incomplete or a clawback occurred`,
-    );
+    const message = `cover GATED balance ${data.cover.gatedBalance.toString()} differs from observed event flow balance ${(inflowTotal - outflowTotal).toString()} by ${balanceDifference.toString()} stroops; event history may be incomplete or a clawback occurred`;
+    if (collection.endLedger > collection.cutoffLedger) {
+      recordInconsistency(
+        `${message} (state read across collection ledgers ${collection.startLedger}..${collection.endLedger}; cutoff ${collection.cutoffLedger})`,
+      );
+    } else {
+      warnings.push(message);
+    }
   }
+  const custodyIntervals = buildCustodyIntervals(
+    data.events.gatedTransfers,
+    data.contracts.cover,
+    point,
+  );
   const sharedPool: SharedPoolSummary = {
     custodyAddress: data.contracts.cover,
     asset: data.contracts.gated,
@@ -2613,9 +2494,9 @@ export function buildReconciliationReport(
     observedInflowTotal: inflowTotal,
     observedOutflowTotal: outflowTotal,
     balanceDifference,
-    note: "The cover holds one market-wide pooled GATED balance. Pro-rata payout at completion is floor(amount * pooled_gated / pooled_notes), capped by the cover's live GATED balance. Individual GATED units are fungible and cannot be attributed to one deposit from on-chain state.",
+    custodyIntervals,
+    note: "The cover holds one market-wide pooled GATED balance. Pro-rata payout at completion is floor(amount * pooled_gated / pooled_notes), capped by the cover's live GATED balance. Individual GATED units are fungible and cannot be attributed to one deposit from on-chain state, so individual unit custody duration is unknown; aggregate custody intervals are derived by matching observed pool inflows and outflows in ledger order and leave the unmatched balance open to the snapshot.",
   };
-
   const allCoverEvents = data.events.cover;
   const eventHolderAddresses = [...new Set(allCoverEvents.map((event) => event.holder))];
   for (const holder of eventHolderAddresses) {
@@ -2625,20 +2506,64 @@ export function buildReconciliationReport(
       );
     }
   }
-
   const holders: HolderReconciliation[] = [];
   for (const rawHolder of data.holders) {
+    const address = rawHolder.address;
+    if (rawHolder.gatedBalance.value === null) {
+      missingEvidence.push(
+        `holder ${address} GATED balance read failed: ${rawHolder.gatedBalance.error}`,
+      );
+    }
+    if (rawHolder.gatedAuthorized.value === null) {
+      missingEvidence.push(
+        `holder ${address} GATED authorization read failed: ${rawHolder.gatedAuthorized.error}`,
+      );
+    }
+    if (rawHolder.noteBalance.value === null) {
+      missingEvidence.push(
+        `holder ${address} NOTE balance read failed: ${rawHolder.noteBalance.error}`,
+      );
+    }
+    if (rawHolder.noteRegisteredError !== null) {
+      missingEvidence.push(
+        `holder ${address} NOTE registration read failed: ${rawHolder.noteRegisteredError}`,
+      );
+    }
+    if (rawHolder.blend.status === "unavailable") {
+      missingEvidence.push(
+        `holder ${address} Blend position read failed: ${rawHolder.blend.error}`,
+      );
+    }
     const episodes = buildRedemptionEpisodes(
-      rawHolder.address,
+      address,
       allCoverEvents,
-      pendingByHolder.get(rawHolder.address),
+      pendingByHolder.get(address),
     );
+    for (const episode of episodes) {
+      if (episode.requestEvidence === "missing") {
+        missingEvidence.push(
+          `redemption ${episode.status} for holder ${address} has no matching redeem_requested event; request amount, min payout, ready ledger and request time are unknown`,
+        );
+      }
+      if (collection.endLedger > collection.cutoffLedger) {
+        if (episode.status === "unknown" && episode.requestPoint !== null) {
+          recordInconsistency(
+            `redemption request for ${address} at ledger ${episode.requestPoint.ledger} has no outcome event at or before cutoff ledger ${collection.cutoffLedger}, but was absent from pending storage read by end ledger ${collection.endLedger}; state changed during collection`,
+          );
+        }
+        if (episode.status === "pending" && episode.requestEvidence === "missing") {
+          recordInconsistency(
+            `pending redemption storage entry for ${address} has no redeem_requested event at or before cutoff ledger ${collection.cutoffLedger} (end ledger ${collection.endLedger}); state may have changed during collection`,
+          );
+        }
+      }
+    }
     const roles: string[] = [];
     for (const source of rawHolder.sources) {
       if (source === "loan_party") {
         for (const loan of loans) {
-          if (loan.originalHolder.borrower === rawHolder.address) roles.push("borrower");
-          if (loan.originalHolder.buyer === rawHolder.address) roles.push("buyer");
+          if (loan.originalHolder.borrower === address) roles.push("borrower");
+          if (loan.originalHolder.buyer === address) roles.push("buyer");
         }
       } else if (source === "cover_event") {
         roles.push("cover_event_holder");
@@ -2652,27 +2577,28 @@ export function buildReconciliationReport(
     }
     if (episodes.length > 0) roles.push("redeemer");
     const uniqueRoles = [...new Set(roles)];
-    const pendingRequest = pendingByHolder.get(rawHolder.address);
+    const pendingRequest = pendingByHolder.get(address);
     const pendingEpisode = episodes.find((episode) => episode.status === "pending");
     let pendingRedemption: PendingRedemptionView | null = null;
     if (pendingRequest) {
-      const estimatedPayout = proRataPayout(
-        pendingRequest.amount,
-        data.cover.pooledNotes,
-        data.cover.pooledGated,
+      const evaluation = evaluateRedemption(
+        pendingRequest,
+        data,
+        data.cover.gatedAuthorized,
+        rawHolder.gatedAuthorized,
       );
       pendingRedemption = {
-        holder: rawHolder.address,
+        holder: address,
         amount: pendingRequest.amount,
         minPayout: pendingRequest.minPayout,
         readyLedger: pendingRequest.readyLedger,
-        ready: data.snapshot.ledger >= pendingRequest.readyLedger,
-        estimatedPayout,
+        ready: evaluation.ready,
+        payoutEligible: evaluation.payoutEligible,
+        eligibilityReasons: evaluation.eligibilityReasons,
+        status: evaluation.status,
+        estimatedPayout: evaluation.estimatedPayout,
         requestPoint: pendingEpisode?.requestPoint ?? null,
-        detail:
-          data.snapshot.ledger >= pendingRequest.readyLedger
-            ? `Ready since ledger ${pendingRequest.readyLedger}; complete_redeem can pay estimated ${estimatedPayout.toString()} GATED stroops at the current pool rate.`
-            : `Waiting until ready_ledger ${pendingRequest.readyLedger} (snapshot ledger ${data.snapshot.ledger}); estimated ${estimatedPayout.toString()} GATED stroops at the current pool rate.`,
+        detail: evaluation.detail,
       };
     }
     const tokenFields = tokenView(rawHolder);
@@ -2688,63 +2614,95 @@ export function buildReconciliationReport(
       ...tokenFields.indirectNoteExposure,
       estimatedProRataGated: estimatedExposure,
     };
-
     const pendingClaims: HolderPendingClaim[] = [];
     for (const loan of loans) {
-      if (loan.originalHolder.buyer === rawHolder.address) {
+      if (loan.originalHolder.buyer === address) {
         const buyerClaim = loan.pendingClaims.buyer;
-        if (buyerClaim.status !== "none") {
-          const gatedAmount =
-            buyerClaim.gated !== null && buyerClaim.gated > 0n
-              ? buyerClaim.gated
-              : null;
+        if (buyerClaim.gated !== null && buyerClaim.gated > 0n) {
           pendingClaims.push({
             kind: "buyer_claim",
             escrow: loan.escrow,
-            asset:
-              gatedAmount !== null ? data.contracts.gated : data.contracts.cash,
-            amount: gatedAmount ?? buyerClaim.cash,
+            asset: data.contracts.gated,
+            amount: buyerClaim.gated,
+            requestedNoteAmount: null,
+            storedEntitlement: null,
+            shortfall: null,
+            status: buyerClaim.gatedStatus,
+            detail: buyerClaim.detail,
+          });
+        }
+        if (buyerClaim.cash !== null && buyerClaim.cash > 0n) {
+          pendingClaims.push({
+            kind: "buyer_claim",
+            escrow: loan.escrow,
+            asset: data.contracts.cash,
+            amount: buyerClaim.cash,
+            requestedNoteAmount: null,
+            storedEntitlement: null,
+            shortfall: null,
+            status: buyerClaim.cashStatus,
+            detail: buyerClaim.detail,
+          });
+        }
+        if (
+          buyerClaim.gated === null &&
+          buyerClaim.cash === null &&
+          buyerClaim.status !== "none"
+        ) {
+          pendingClaims.push({
+            kind: "buyer_claim",
+            escrow: loan.escrow,
+            asset: data.contracts.cash,
+            amount: null,
+            requestedNoteAmount: null,
+            storedEntitlement: null,
+            shortfall: null,
             status: buyerClaim.status,
             detail: buyerClaim.detail,
           });
         }
       }
-      if (loan.originalHolder.borrower === rawHolder.address) {
+      if (loan.originalHolder.borrower === address) {
         const borrowerClaim = loan.pendingClaims.borrower;
-        if (borrowerClaim.status !== "none") {
+        if (borrowerClaim.status !== "none" || (borrowerClaim.storedGatedEntitlement ?? 0n) > 0n) {
           pendingClaims.push({
             kind: "borrower_withdraw_gated",
             escrow: loan.escrow,
             asset: data.contracts.gated,
             amount: borrowerClaim.gated,
+            requestedNoteAmount: null,
+            storedEntitlement: borrowerClaim.storedGatedEntitlement,
+            shortfall: borrowerClaim.gatedShortfall,
             status: borrowerClaim.status,
             detail: borrowerClaim.detail,
           });
         }
       }
     }
-    if (pendingRedemption) {
+    if (pendingRedemption && pendingRequest) {
       pendingClaims.push({
         kind: "redemption_request",
         escrow: null,
         asset: data.contracts.gated,
-        amount: pendingRedemption.amount,
-        status: pendingRedemption.ready ? "available" : "conditional",
+        amount: pendingRedemption.estimatedPayout,
+        requestedNoteAmount: pendingRequest.amount,
+        storedEntitlement: null,
+        shortfall: null,
+        status: pendingRedemption.status,
         detail: pendingRedemption.detail,
       });
     }
-
     const finalDeliveries: DeliveryRecord[] = [];
     for (const loan of loans) {
       for (const record of loan.finalDelivery.records) {
-        if (record.recipient === rawHolder.address) finalDeliveries.push(record);
+        if (record.recipient === address) finalDeliveries.push(record);
       }
     }
     for (const episode of episodes) {
       if (episode.status === "completed" && episode.completed) {
         finalDeliveries.push({
           asset: data.contracts.gated,
-          recipient: rawHolder.address,
+          recipient: address,
           quantity: episode.completed.payout,
           point: episode.completed.point,
           txHash: episode.completed.txHash,
@@ -2754,99 +2712,51 @@ export function buildReconciliationReport(
       }
     }
     const holderDecisionIds: string[] = [];
-    const addHolderDecision = (decision: IssuerDecision): void => {
-      if (!issuance.has(decision.id)) issuance.set(decision.id, decision);
-      if (!holderDecisionIds.includes(decision.id)) holderDecisionIds.push(decision.id);
+    const recordHolderDecision = (id: string, addresses: readonly string[] = []): void => {
+      if (addresses.length > 0) decisions.attach(id, [], addresses);
+      if (!holderDecisionIds.includes(id)) holderDecisionIds.push(id);
     };
-    if (pendingRedemption) {
-      addHolderDecision({
-        id: `pending_redemption_income:${rawHolder.address}`,
-        topic: "Income during a pending redemption",
-        question: `Is ${rawHolder.address} entitled to dividends or income during the pending redemption delay for ${pendingRedemption.amount.toString()} burned NOTE stroops (ready ledger ${pendingRedemption.readyLedger})?`,
-        context: `NOTE is burned at request and the holder's payout occurs only at complete_redeem after the delay. Current estimated payout is ${pendingRedemption.estimatedPayout.toString()} GATED stroops.`,
-        requiresIssuerDecision: true,
-        relatedLoans: [],
-        relatedAddresses: [rawHolder.address],
-      });
-      if (tokenFields.authorization.gated.authorized === false) {
-        addHolderDecision({
-          id: `authorize_recipient:redeemer:${rawHolder.address}`,
-          topic: "Recipient authorization",
-          question: `Should the issuer authorize redeemer ${rawHolder.address} on GATED so the pending redemption payout can be delivered?`,
-          context: `Holder has pending redemption ${pendingRedemption.amount.toString()} NOTE stroops; GATED authorized is false.`,
-          requiresIssuerDecision: true,
-          relatedLoans: [],
-          relatedAddresses: [rawHolder.address],
-        });
+    if (pendingRedemption && pendingRequest) {
+      const incomeId = `pending_redemption_income:${address}`;
+      decisions.ensure(incomeId, () => issuerDecision(incomeId, "Income during a pending redemption", `Is ${address} entitled to dividends or income during the pending redemption delay for ${pendingRequest.amount.toString()} burned NOTE stroops (ready ledger ${pendingRequest.readyLedger})?`, `NOTE is burned at request and the holder's payout occurs only at complete_redeem after the delay. Current estimated payout is ${pendingRedemption.estimatedPayout.toString()} GATED stroops.`, [], [address]));
+      recordHolderDecision(incomeId);
+      decisions.attach("redemption_delay_income", [], [address]);
+      if (data.cover.gatedAuthorized.value === false) {
+        const coverId = `authorize_cover:${data.contracts.cover}`;
+        decisions.ensure(coverId, () => issuerDecision(coverId, "Sender authorization", `Should the issuer authorize cover ${data.contracts.cover} on GATED so pending redemption payouts can be delivered?`, `The cover ${data.contracts.cover} is unauthorized on GATED; complete_redeem transfers GATED from the cover to the holder and will fail until authorization is restored for ${data.contracts.cover}.`, [], [data.contracts.cover]));
+        recordHolderDecision(coverId);
+      }
+      if (rawHolder.gatedAuthorized.value === false) {
+        const redeemerId = `authorize_recipient:redeemer:${address}`;
+        decisions.ensure(redeemerId, () => issuerDecision(redeemerId, "Recipient authorization", `Should the issuer authorize redeemer ${address} on GATED so the pending redemption payout can be delivered?`, `Holder ${address} has pending redemption ${pendingRequest.amount.toString()} NOTE stroops; GATED authorized is false for ${address}.`, [], [address]));
+        recordHolderDecision(redeemerId);
       }
     }
-    const noteExposure = indirect.totalNoteExposure ?? 0n;
+    const noteExposure = indirect.totalNoteExposure;
     const blendNoteCollateralTokens =
       tokenFields.blendExposure.status === "ok"
         ? tokenFields.blendExposure.noteCollateralTokens
         : null;
     if (
-      noteExposure > 0n ||
+      (noteExposure !== null && noteExposure > 0n) ||
       (blendNoteCollateralTokens !== null && blendNoteCollateralTokens > 0n)
     ) {
-      addHolderDecision({
-        id: "note_indirect_exposure",
-        topic: "Indirect economic exposure through NOTE",
-        question:
-          "Does the issuer accept indirect economic exposure to the underlying asset through NOTE, including NOTE supplied as Blend collateral or seized in a liquidation auction by an unapproved address?",
-        context: `Holder ${rawHolder.address} has NOTE balance ${String(tokenFields.balances.note.value)} and Blend NOTE collateral ${String(indirect.noteCollateral)}.`,
-        requiresIssuerDecision: true,
-        relatedLoans: [],
-        relatedAddresses: [rawHolder.address],
-      });
-      if (
-        tokenFields.authorization.gated.authorized !== true ||
-        tokenFields.authorization.noteRegistered.registered !== true
-      ) {
-        addHolderDecision({
-          id: `note_holder_exposure:${rawHolder.address}`,
-          topic: "NOTE holder eligibility",
-          question: `Holder ${rawHolder.address} has indirect NOTE exposure (balance ${String(indirect.noteBalance)}, Blend collateral ${String(indirect.noteCollateral)}) but GATED authorized=${String(tokenFields.authorization.gated.authorized)} and NOTE registered=${String(tokenFields.authorization.noteRegistered.registered)}. Does the issuer permit this exposure, and what authorization or registration conditions apply?`,
-          context:
-            "NOTE transfers require the recipient to be registered by the minter; redemption requires the holder to hold NOTE and be authorized on GATED for delivery.",
-          requiresIssuerDecision: true,
-          relatedLoans: [],
-          relatedAddresses: [rawHolder.address],
-        });
+      decisions.attach("note_indirect_exposure", [], [address]);
+      recordHolderDecision("note_indirect_exposure");
+      if (tokenFields.authorization.gated.authorized !== true || tokenFields.authorization.noteRegistered.registered !== true) {
+        const exposureId = `note_holder_exposure:${address}`;
+        decisions.ensure(exposureId, () => issuerDecision(exposureId, "NOTE holder eligibility", `Holder ${address} has indirect NOTE exposure (balance ${String(indirect.noteBalance)}, Blend collateral ${String(indirect.noteCollateral)}) but GATED authorized=${String(tokenFields.authorization.gated.authorized)} and NOTE registered=${String(tokenFields.authorization.noteRegistered.registered)}. Does the issuer permit this exposure, and what authorization or registration conditions apply?`, "NOTE transfers require the recipient to be registered by the minter; redemption requires the holder to hold NOTE and be authorized on GATED for delivery.", [], [address]));
+        recordHolderDecision(exposureId);
       }
     }
     for (const loan of loans) {
-      const isBorrower = loan.originalHolder.borrower === rawHolder.address;
-      const isBuyer = loan.originalHolder.buyer === rawHolder.address;
+      const isBorrower = loan.originalHolder.borrower === address;
+      const isBuyer = loan.originalHolder.buyer === address;
       if (!isBorrower && !isBuyer) continue;
       for (const id of loan.issuerDecisionIds) {
         if (id.includes(":buyer:") && !isBuyer) continue;
         if (id.includes(":borrower:") && !isBorrower) continue;
-        const existing = issuance.get(id);
-        if (existing) {
-          addHolderDecision(existing);
-        }
-      }
-    }
-    for (const claim of pendingClaims) {
-      if (claim.kind === "redemption_request" || claim.escrow === null) continue;
-      const loan = loanByEscrow.get(claim.escrow);
-      if (!loan) continue;
-      for (const id of [
-        ...loan.pendingClaims.buyer.issuerDecisionIds,
-        ...loan.pendingClaims.borrower.issuerDecisionIds,
-      ]) {
-        if (id.startsWith("pending_claim_income:") || id.startsWith("authorize_recipient:")) {
-          addHolderDecision(issuance.get(id) ?? {
-            id,
-            topic: "Pending claim",
-            question: `Resolve pending claim decision ${id} for escrow ${claim.escrow}.`,
-            context: claim.detail,
-            requiresIssuerDecision: true,
-            relatedLoans: [claim.escrow],
-            relatedAddresses: [rawHolder.address],
-          });
-        }
+        recordHolderDecision(id);
       }
     }
     if (
@@ -2856,6 +2766,9 @@ export function buildReconciliationReport(
       uniqueRoles[0] === "configured_candidate" &&
       noteExposure === 0n &&
       tokenFields.balances.gated.value === 0n &&
+      rawHolder.gatedAuthorized.value !== null &&
+      rawHolder.noteRegisteredError === null &&
+      tokenFields.blendExposure.status === "ok" &&
       episodes.length === 0 &&
       pendingClaims.length === 0 &&
       finalDeliveries.length === 0
@@ -2863,21 +2776,23 @@ export function buildReconciliationReport(
       continue;
     }
     holders.push({
-      address: rawHolder.address,
+      address,
       roles: uniqueRoles,
       recipientAuthorization: tokenFields.authorization,
       balances: tokenFields.balances,
       blendExposure: tokenFields.blendExposure,
       indirectNoteExposure: indirect,
       redemptionEpisodes: episodes.map((episode) => {
-        if (episode.status !== "pending") return episode;
+        if (
+          episode.status !== "pending" ||
+          episode.amount === null ||
+          episode.readyLedger === null
+        ) {
+          return episode;
+        }
         return {
           ...episode,
           ready: data.snapshot.ledger >= episode.readyLedger,
-          timeInSharedCoverCustody:
-            episode.requestPoint !== null
-              ? timeSpan(episode.requestPoint, point)
-              : null,
           estimatedPayout: proRataPayout(
             episode.amount,
             data.cover.pooledNotes,
@@ -2891,7 +2806,6 @@ export function buildReconciliationReport(
       issuerDecisionIds: holderDecisionIds,
     });
   }
-
   const redemptionHistory = holders.flatMap((holder) =>
     holder.redemptionEpisodes.map((episode) => ({
       holder: holder.address,
@@ -2904,14 +2818,14 @@ export function buildReconciliationReport(
       requestPoint: episode.requestPoint,
       completedPoint: episode.completed?.point ?? null,
       cancelledPoint: episode.cancelled?.point ?? null,
-      timeInSharedCoverCustody: episode.timeInSharedCoverCustody,
+      requestEvidence: episode.requestEvidence,
+      requestToOutcomeDuration: episode.requestToOutcomeDuration,
       estimatedPayout: episode.estimatedPayout,
     })),
   );
   const pendingRedeemRequests = holders
     .flatMap((holder) => (holder.pendingRedemption ? [holder.pendingRedemption] : []))
     .sort((a, b) => a.holder.localeCompare(b.holder));
-
   if (holders.length === 0) {
     missingEvidence.push("No holder candidates were discovered for this market report.");
   }
@@ -2926,12 +2840,24 @@ export function buildReconciliationReport(
         `reserve deposit event not found for escrow ${loan.escrow}; reserve time is unknown`,
       );
     }
+    if (loan.borrowed > 0n && loan.deposits.borrowProceeds.source !== "event") {
+      missingEvidence.push(
+        `borrow proceeds transfer event not matched or ambiguous for escrow ${loan.escrow}; borrow time is unknown`,
+      );
+    }
     if (loan.noteAccounting.orphansPendingSync > 0n) {
       missingEvidence.push(
         `escrow ${loan.escrow} has ${loan.noteAccounting.orphansPendingSync.toString()} orphaned NOTE stroops not yet moved to the shared pool`,
       );
     }
   }
+  const finalWarnings = [
+    ...new Set([
+      ...warnings,
+      ...inconsistencies.map((message) => `inconsistent: ${message}`),
+    ]),
+  ];
+  const consistent = inconsistencies.length === 0;
   const summary: ReconciliationSummary = {
     loans: loans.length,
     openLoans: loans.filter((loan) => loan.status === "Open").length,
@@ -2943,13 +2869,13 @@ export function buildReconciliationReport(
       .length,
     cancelledRedemptions: redemptionHistory.filter((item) => item.status === "cancelled")
       .length,
-    issuerDecisions: issuance.size,
+    issuerDecisions: decisions.size(),
   };
   const report: ReconciliationReport = {
     schemaVersion: RECONCILIATION_SCHEMA_VERSION,
     generatedAt: data.generatedAt,
     network: data.network,
-    rpcUrl: data.rpcUrl,
+    rpcUrl: sanitizeRpcOrigin(data.rpcUrl, data.network),
     contracts: data.contracts,
     snapshot: data.snapshot,
     legalOwnershipNotice: LEGAL_OWNERSHIP_NOTICE,
@@ -2961,17 +2887,23 @@ export function buildReconciliationReport(
     },
     loans,
     holders,
-    issuerDecisions: [...issuance.values()],
+    issuerDecisions: decisions.values(),
     coverage: {
       eventWindow: {
         oldestLedger: data.health.oldestLedger,
-        latestLedger: data.health.latestLedger,
+        latestLedger: collection.cutoffLedger,
       },
+      collection,
+      consistent,
+      inconsistencies,
       complete:
-        warnings.filter((warning) => !warning.startsWith("RPC event retention starts")).length ===
-          0 && missingEvidence.length === 0,
-      warnings,
-      missingEvidence,
+        consistent &&
+        finalWarnings.filter(
+          (warning) => !warning.startsWith("RPC event retention starts"),
+        ).length === 0 &&
+        missingEvidence.length === 0,
+      warnings: finalWarnings,
+      missingEvidence: [...new Set(missingEvidence)],
       notes,
     },
   };
@@ -3040,8 +2972,11 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
   );
   lines.push(`- Generated: ${report.generatedAt}`);
   lines.push(`- Network: ${report.network}`);
-  lines.push(`- RPC: ${report.rpcUrl}`);
+  lines.push(`- RPC provider: ${report.rpcUrl}`);
   lines.push(`- Snapshot: ${formatPoint(report.snapshot)}`);
+  lines.push(
+    `- Collection ledgers: start ${report.coverage.collection.startLedger}, cutoff ${report.coverage.collection.cutoffLedger}, end ${report.coverage.collection.endLedger}`,
+  );
   lines.push(
     `- Event window: ledgers ${report.coverage.eventWindow.oldestLedger} to ${report.coverage.eventWindow.latestLedger}`,
   );
@@ -3052,7 +2987,6 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
     `- Totals: ${report.summary.loans} loans (${report.summary.openLoans} open, ${report.summary.settledLoans} settled, ${report.summary.fundedLoans} funded), ${report.summary.holders} holders, ${report.summary.pendingRedemptionRequests} pending redemptions, ${report.summary.completedRedemptions} completed redemptions, ${report.summary.issuerDecisions} issuer decisions`,
     "",
   );
-
   lines.push("## Issuer decisions required", "");
   lines.push("| ID | Topic | Question | Context | Related loans | Related addresses |");
   lines.push("|---|---|---|---|---|---|");
@@ -3062,7 +2996,6 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
     );
   }
   lines.push("");
-
   lines.push("## Market and shared cover custody", "");
   const pool = report.market.sharedPool;
   lines.push(`- Shared cover custody address: \`${pool.custodyAddress}\``);
@@ -3092,29 +3025,39 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
     }
     lines.push("");
   }
+  if (pool.custodyIntervals.length > 0) {
+    lines.push("### Aggregate shared pool custody intervals", "");
+    lines.push("| Quantity | From | To | Duration | Closed |");
+    lines.push("|---|---|---|---|---|");
+    for (const interval of pool.custodyIntervals) {
+      lines.push(
+        `| ${formatAmount(interval.quantity)} | ${formatPoint(interval.fromPoint)} | ${formatPoint(interval.toPoint)} | ${interval.duration.ledgers ?? "unknown"} ledgers / ${interval.duration.seconds ?? "unknown"} s | ${interval.closed ? "yes" : "open to snapshot"} |`,
+      );
+    }
+    lines.push("");
+  }
   if (report.market.pendingRedeemRequests.length > 0) {
     lines.push("### Pending redemption requests", "");
-    lines.push("| Holder | Amount NOTE | Min payout | Ready ledger | Ready | Estimated payout GATED | Request ledger/time |");
-    lines.push("|---|---|---|---|---|---|---|");
+    lines.push("| Holder | Amount NOTE | Min payout | Ready ledger | Delay ready | Payout eligible | Status | Estimated payout GATED | Request ledger/time |");
+    lines.push("|---|---|---|---|---|---|---|---|---|");
     for (const request of report.market.pendingRedeemRequests) {
       lines.push(
-        `| \`${request.holder}\` | ${formatAmount(request.amount)} | ${formatAmount(request.minPayout)} | ${request.readyLedger} | ${request.ready ? "yes" : "no"} | ${formatAmount(request.estimatedPayout)} | ${formatPoint(request.requestPoint)} |`,
+        `| \`${request.holder}\` | ${formatAmount(request.amount)} | ${formatAmount(request.minPayout)} | ${request.readyLedger} | ${request.ready ? "yes" : "no"} | ${request.payoutEligible ? "yes" : "no"} (${request.status}) | ${request.status} | ${formatAmount(request.estimatedPayout)} | ${formatPoint(request.requestPoint)} |`,
       );
     }
     lines.push("");
   }
   if (report.market.redemptionHistory.length > 0) {
     lines.push("### Redemption history", "");
-    lines.push("| Holder | Status | Amount NOTE | Min payout | Ready ledger | Payout GATED | Request | Completion | Cancellation | Custody interval |");
-    lines.push("|---|---|---|---|---|---|---|---|---|---|");
+    lines.push("| Holder | Status | Amount NOTE | Min payout | Ready ledger | Payout GATED | Request | Completion | Cancellation | Request-to-outcome duration | Request evidence |");
+    lines.push("|---|---|---|---|---|---|---|---|---|---|---|");
     for (const item of report.market.redemptionHistory) {
       lines.push(
-        `| \`${item.holder}\` | ${item.status} | ${formatAmount(item.amount)} | ${formatAmount(item.minPayout)} | ${item.readyLedger} | ${formatAmount(item.payout)} | ${formatPoint(item.requestPoint)} | ${formatPoint(item.completedPoint)} | ${formatPoint(item.cancelledPoint)} | ${item.timeInSharedCoverCustody ? `${item.timeInSharedCoverCustody.duration.ledgers ?? "unknown"} ledgers / ${item.timeInSharedCoverCustody.duration.seconds ?? "unknown"} s` : "—"} |`,
+        `| \`${item.holder}\` | ${item.status} | ${formatAmount(item.amount)} | ${formatAmount(item.minPayout)} | ${item.readyLedger ?? "unknown"} | ${formatAmount(item.payout)} | ${formatPoint(item.requestPoint)} | ${formatPoint(item.completedPoint)} | ${formatPoint(item.cancelledPoint)} | ${item.requestToOutcomeDuration ? `${item.requestToOutcomeDuration.duration.ledgers ?? "unknown"} ledgers / ${item.requestToOutcomeDuration.duration.seconds ?? "unknown"} s` : "—"} | ${item.requestEvidence} |`,
       );
     }
     lines.push("");
   }
-
   lines.push("## Loans", "");
   if (report.loans.length === 0) {
     lines.push("No covered loans were discovered for this market.", "");
@@ -3129,17 +3072,15 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
     lines.push(`- Reserve: ${formatAmount(loan.reserve)} USDC (cash \`${loan.assets.cash}\`)`);
     lines.push(`- Collateral deposited: ${formatAmount(loan.collateralAmount)} GATED (\`${loan.assets.gated}\`)`);
     lines.push(`- Borrowed: ${formatAmount(loan.borrowed)} USDC`);
-    lines.push(`- Maturity: ${loan.maturity.closedAt} (${loan.maturity.unixSeconds.toString()} unix)`);
+    lines.push(`- Maturity: ${loan.maturity.closedAt ?? "unknown (outside supported ISO date range)"} (${loan.maturity.unixSeconds.toString()} unix)`);
     lines.push(`- NOTE accounting: outstanding ${formatAmount(loan.noteAccounting.outstanding)}, own NOTE collateral ${formatAmount(loan.noteAccounting.ownNoteCollateral)}, orphans pending sync ${formatAmount(loan.noteAccounting.orphansPendingSync)}, pending NOTE in cover ${formatAmount(loan.noteAccounting.pendingNotesInCover)}, cash debt ${formatAmount(loan.noteAccounting.cashDebt)}${loan.noteAccounting.auctionBlock !== null ? `, live auction block ${loan.noteAccounting.auctionBlock}` : ""}`);
     lines.push(`- Recipient authorization: buyer ${formatAuthorization(loan.recipientAuthorization.buyer)}; borrower ${formatAuthorization(loan.recipientAuthorization.borrower)}; escrow ${formatAuthorization(loan.recipientAuthorization.escrow)}`, "");
-
     lines.push("#### Deposits", "");
     lines.push("| Asset | Original holder | Quantity | Time | Source | Evidence |");
     lines.push("|---|---|---|---|---|---|");
     lines.push(`| GATED collateral | \`${loan.deposits.collateral.originalHolder}\` | ${formatAmount(loan.deposits.collateral.quantity)} | ${formatPoint(loan.deposits.collateral.point)} | ${loan.deposits.collateral.source} | ${loan.deposits.collateral.note} |`);
     lines.push(`| USDC reserve | \`${loan.deposits.reserve.originalHolder}\` | ${formatAmount(loan.deposits.reserve.quantity)} | ${formatPoint(loan.deposits.reserve.point)} | ${loan.deposits.reserve.source} | ${loan.deposits.reserve.note} |`);
     lines.push(`| USDC borrow proceeds | \`${loan.deposits.borrowProceeds.originalHolder}\` | ${formatAmount(loan.deposits.borrowProceeds.quantity)} | ${formatPoint(loan.deposits.borrowProceeds.point)} | ${loan.deposits.borrowProceeds.source} | ${loan.deposits.borrowProceeds.note} |`, "");
-
     lines.push("#### Escrow custody and exits", "");
     lines.push(`- Current GATED in escrow: ${formatAmount(loan.escrowCustody.currentBalance)}`);
     lines.push(`- Deposited: ${formatAmount(loan.escrowCustody.deposited)}; exits observed: ${loan.escrowCustody.exits.length}; flow difference: ${formatAmount(loan.escrowCustody.flowDifference)}`);
@@ -3156,17 +3097,15 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
     lines.push("#### Shared cover custody for this loan", "");
     lines.push(`- GATED transferred from escrow to cover: ${formatAmount(loan.sharedCoverCustody.totalTransferred)} across ${loan.sharedCoverCustody.transfersFromEscrow.length} transfer(s)`);
     lines.push(`- First transfer into shared custody: ${formatPoint(loan.sharedCoverCustody.firstTransfer)}`);
-    lines.push(`- Time in shared cover custody to snapshot: ${formatDuration(loan.sharedCoverCustody.timeInSharedCustodyToSnapshot)}`);
+    lines.push(`- Elapsed time since first observed inflow: ${formatDuration(loan.sharedCoverCustody.elapsedSinceFirstObservedInflow)}`);
     lines.push(`- ${loan.sharedCoverCustody.note}`, "");
-
     lines.push("#### Pending claims", "");
     lines.push(`- Buyer claim: **${loan.pendingClaims.buyer.status}** — ${loan.pendingClaims.buyer.detail}`);
     lines.push(`  - GATED: ${formatAmount(loan.pendingClaims.buyer.gated)}; cash: ${formatAmount(loan.pendingClaims.buyer.cash)}`);
     lines.push(`  - Events: ${loan.pendingClaims.buyer.events.map((event) => `${event.kind}@${event.point.ledger}:${event.amount.toString()}`).join(", ") || "none"}`);
     lines.push(`- Borrower claim: **${loan.pendingClaims.borrower.status}** — ${loan.pendingClaims.borrower.detail}`);
-    lines.push(`  - GATED: ${formatAmount(loan.pendingClaims.borrower.gated)}; cash: ${formatAmount(loan.pendingClaims.borrower.cash)}`);
+    lines.push(`  - Stored entitlement: ${formatAmount(loan.pendingClaims.borrower.storedGatedEntitlement)}; withdrawable: ${formatAmount(loan.pendingClaims.borrower.gated)}; shortfall: ${formatAmount(loan.pendingClaims.borrower.gatedShortfall)}; cash: ${formatAmount(loan.pendingClaims.borrower.cash)}`);
     lines.push(`  - Events: ${loan.pendingClaims.borrower.events.map((event) => `${event.kind}@${event.point.ledger}:${event.amount.toString()}`).join(", ") || "none"}`, "");
-
     lines.push("#### Final delivery", "");
     lines.push(`- Status: **${loan.finalDelivery.status}** — ${loan.finalDelivery.summary}`);
     lines.push(`- Remaining GATED in escrow: ${formatAmount(loan.finalDelivery.remainingGatedInEscrow)}; pending GATED for buyer: ${formatAmount(loan.finalDelivery.pendingGatedForBuyer)}`);
@@ -3184,7 +3123,6 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
     }
     lines.push("");
   }
-
   lines.push("## Holders", "");
   if (report.holders.length === 0) {
     lines.push("No holder candidates were discovered for this market.", "");
@@ -3202,20 +3140,28 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
     lines.push(`- Indirect economic exposure through NOTE: NOTE balance ${formatAmount(holder.indirectNoteExposure.noteBalance)}, NOTE collateral ${formatAmount(holder.indirectNoteExposure.noteCollateral)}, total ${formatAmount(holder.indirectNoteExposure.totalNoteExposure)}, estimated pro-rata GATED ${formatAmount(holder.indirectNoteExposure.estimatedProRataGated)}`);
     lines.push(`  - ${holder.indirectNoteExposure.note}`, "");
     if (holder.pendingRedemption) {
-      lines.push(`- Pending redemption: ${formatAmount(holder.pendingRedemption.amount)} NOTE, min payout ${formatAmount(holder.pendingRedemption.minPayout)}, ready ledger ${holder.pendingRedemption.readyLedger} (${holder.pendingRedemption.ready ? "ready" : "waiting"}), estimated payout ${formatAmount(holder.pendingRedemption.estimatedPayout)} GATED`);
+      lines.push(`- Pending redemption: ${formatAmount(holder.pendingRedemption.amount)} NOTE, min payout ${formatAmount(holder.pendingRedemption.minPayout)}, ready ledger ${holder.pendingRedemption.readyLedger} (${holder.pendingRedemption.ready ? "delay ready" : "delay waiting"}), payout eligible ${holder.pendingRedemption.payoutEligible ? "yes" : "no"}, status ${holder.pendingRedemption.status}, estimated payout ${formatAmount(holder.pendingRedemption.estimatedPayout)} GATED`);
     }
     if (holder.redemptionEpisodes.length > 0) {
       lines.push("- Redemption episodes:");
       for (const episode of holder.redemptionEpisodes) {
         lines.push(
-          `  - ${episode.status}: amount ${formatAmount(episode.amount)} NOTE, min payout ${formatAmount(episode.minPayout)}, ready ledger ${episode.readyLedger} (${episode.ready ? "ready" : "not ready"}); request ${formatPoint(episode.requestPoint)}; completed ${formatPoint(episode.completed?.point ?? null)} payout ${formatAmount(episode.completed?.payout ?? null)}; cancelled ${formatPoint(episode.cancelled?.point ?? null)}; estimated payout ${formatAmount(episode.estimatedPayout)}; custody/claim interval ${formatDuration(episode.timeInSharedCoverCustody)}`,
+          `  - ${episode.status}: amount ${formatAmount(episode.amount)} NOTE, min payout ${formatAmount(episode.minPayout)}, ready ledger ${episode.readyLedger ?? "unknown"} (${episode.ready ? "ready" : "not ready"}); request evidence ${episode.requestEvidence}; request ${formatPoint(episode.requestPoint)}; completed ${formatPoint(episode.completed?.point ?? null)} payout ${formatAmount(episode.completed?.payout ?? null)}; cancelled ${formatPoint(episode.cancelled?.point ?? null)}; estimated payout ${formatAmount(episode.estimatedPayout)}; request-to-outcome duration ${formatDuration(episode.requestToOutcomeDuration)}`,
         );
       }
     }
     if (holder.pendingClaims.length > 0) {
       lines.push("- Pending claims:");
       for (const claim of holder.pendingClaims) {
-        lines.push(`  - ${claim.kind}${claim.escrow ? ` (escrow \`${claim.escrow}\`)` : ""}: ${claim.status}, asset \`${claim.asset}\`, amount ${formatAmount(claim.amount)} — ${claim.detail}`);
+        const noteText =
+          claim.requestedNoteAmount !== null
+            ? `, requested NOTE ${formatAmount(claim.requestedNoteAmount)}`
+            : "";
+        const storedText =
+          claim.storedEntitlement !== null
+            ? `, stored entitlement ${formatAmount(claim.storedEntitlement)}, shortfall ${formatAmount(claim.shortfall)}`
+            : "";
+        lines.push(`  - ${claim.kind}${claim.escrow ? ` (escrow \`${claim.escrow}\`)` : ""}: ${claim.status}, asset \`${claim.asset}\`, amount ${formatAmount(claim.amount)}${noteText}${storedText} — ${claim.detail}`);
       }
     }
     if (holder.finalDeliveries.length > 0) {
@@ -3234,9 +3180,13 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
     }
     lines.push("");
   }
-
   lines.push("## Coverage and warnings", "");
   lines.push(`- Complete: ${report.coverage.complete ? "yes" : "no"}`);
+  lines.push(`- Consistent: ${report.coverage.consistent ? "yes" : "no"}`);
+  if (report.coverage.inconsistencies.length > 0) {
+    lines.push("- Inconsistencies:");
+    for (const item of report.coverage.inconsistencies) lines.push(`  - ${item}`);
+  }
   if (report.coverage.warnings.length === 0) {
     lines.push("- Warnings: none");
   } else {
@@ -3276,12 +3226,6 @@ export async function reconcileCoveredMarket(
   return buildReconciliationReport(data);
 }
 
-export interface WrittenReconciliation {
-  report: ReconciliationReport;
-  jsonPath: string;
-  markdownPath: string;
-}
-
 export function writeReconciliationReport(
   report: ReconciliationReport,
   outDir: string,
@@ -3316,7 +3260,7 @@ export async function runReconcileCli(
     env,
   );
   logger?.info(
-    `reconcile network=${config.network} rpc=${config.rpcUrl} deployment=${config.deploymentPath} cover=${config.cover} pool=${config.pool} gated=${config.gated}`,
+    `reconcile network=${config.network} rpc=${sanitizeRpcOrigin(config.rpcUrl, config.network)} deployment=${config.deploymentPath} cover=${config.cover} pool=${config.pool} gated=${config.gated}`,
   );
   const report = await reconcileCoveredMarket(config);
   const outDir = args.outputDir ?? "reconciliation-report";

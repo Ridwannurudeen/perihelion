@@ -274,30 +274,48 @@ function coverOutcomeEnvelope(params: {
 function holderRead(params: {
   address: string;
   sources: HolderSource[];
-  gatedAuthorized: boolean;
-  gatedBalance?: bigint;
-  noteBalance?: bigint;
+  gatedAuthorized?: boolean | null;
+  gatedBalance?: bigint | null;
+  noteBalance?: bigint | null;
   noteRegistered?: boolean;
   noteCollateralTokens?: bigint;
   noteCollateral?: bigint;
   debtTokens?: bigint;
   debt?: bigint;
+  blendUnavailable?: string;
 }): RawHolderRead {
+  const gatedAuthorized =
+    params.gatedAuthorized === undefined ? true : params.gatedAuthorized;
   return {
     address: params.address,
     sources: params.sources,
-    gatedBalance: { value: params.gatedBalance ?? 0n, error: null },
-    gatedAuthorized: { value: params.gatedAuthorized, error: null },
-    noteBalance: { value: params.noteBalance ?? 0n, error: null },
+    gatedBalance:
+      params.gatedBalance === undefined
+        ? { value: 0n, error: null }
+        : params.gatedBalance === null
+          ? { value: null, error: "gated balance unavailable" }
+          : { value: params.gatedBalance, error: null },
+    gatedAuthorized:
+      gatedAuthorized === null
+        ? { value: null, error: "gated authorization unavailable" }
+        : { value: gatedAuthorized, error: null },
+    noteBalance:
+      params.noteBalance === undefined
+        ? { value: 0n, error: null }
+        : params.noteBalance === null
+          ? { value: null, error: "note balance unavailable" }
+          : { value: params.noteBalance, error: null },
     noteRegistered: params.noteRegistered ?? false,
     noteRegisteredError: null,
-    blend: {
-      status: "ok",
-      noteCollateralTokens: params.noteCollateralTokens ?? 0n,
-      noteCollateral: params.noteCollateral ?? 0n,
-      debtTokens: params.debtTokens ?? 0n,
-      debt: params.debt ?? 0n,
-    },
+    blend: params.blendUnavailable
+      ? { status: "unavailable", error: params.blendUnavailable }
+      : {
+          status: "ok",
+          noteCollateralTokens: params.noteCollateralTokens ?? 0n,
+          noteCollateral: params.noteCollateral ?? 0n,
+          debtTokens: params.debtTokens ?? 0n,
+          debt: params.debt ?? 0n,
+        },
   };
 }
 
@@ -347,14 +365,21 @@ function loanRead(params: {
 }
 
 function baseData(overrides: Partial<ReconciliationData> = {}): ReconciliationData {
+  const snapshot = overrides.snapshot ?? point(20000, "2026-12-20T16:30:00Z");
   return {
     generatedAt: "2026-12-20T16:30:00.000Z",
     network: "local",
     rpcUrl: "http://localhost:8000/soroban/rpc",
     contracts: { cover: COVER, pool: POOL, gated: GATED, note: NOTE, cash: CASH },
-    snapshot: point(20000, "2026-12-20T16:30:00Z"),
-    health: { oldestLedger: 7, latestLedger: 20000 },
+    snapshot,
+    collection: {
+      startLedger: snapshot.ledger,
+      cutoffLedger: snapshot.ledger,
+      endLedger: snapshot.ledger,
+    },
+    health: { oldestLedger: 7, latestLedger: snapshot.ledger },
     eventWarnings: [],
+    eventMissingEvidence: [],
     cover: {
       pooledNotes: 0n,
       pooledGated: 0n,
@@ -616,11 +641,12 @@ describe("reconciliation report scenarios", () => {
     const borrowProceeds = transferEnvelope({
       token: CASH,
       asset: "USDC:ADMIN",
-      ledger: 101,
-      closedAt: "2026-12-20T10:01:00Z",
+      ledger: 100,
+      closedAt: "2026-12-20T10:00:00Z",
       from: POOL,
       to: borrower,
       amount: ONE * 850n,
+      txHash: gatedDeposit.txHash,
     });
     const data = baseData({
       snapshot: point(1000, "2026-12-20T22:00:00Z"),
@@ -674,9 +700,17 @@ describe("reconciliation report scenarios", () => {
     expect(loan.escrowCustody.exits[1]?.heldInEscrow?.duration.ledgers).toBe(310);
     expect(loan.sharedCoverCustody.totalTransferred).toBe(ONE * 400n);
     expect(loan.sharedCoverCustody.transfersFromEscrow).toHaveLength(1);
-    expect(loan.sharedCoverCustody.timeInSharedCustodyToSnapshot?.duration.ledgers).toBe(
-      600,
-    );
+    expect(
+      loan.sharedCoverCustody.elapsedSinceFirstObservedInflow?.duration.ledgers,
+    ).toBe(600);
+    expect(report.market.sharedPool.custodyIntervals).toHaveLength(1);
+    expect(report.market.sharedPool.custodyIntervals[0]).toMatchObject({
+      quantity: ONE * 400n,
+      closed: false,
+    });
+    expect(report.market.sharedPool.custodyIntervals[0]?.fromPoint?.ledger).toBe(400);
+    expect(report.market.sharedPool.custodyIntervals[0]?.toPoint.ledger).toBe(1000);
+    expect(report.market.sharedPool.custodyIntervals[0]?.duration.ledgers).toBe(600);
     expect(loan.noteAccounting.orphansPendingSync).toBe(0n);
     expect(loan.pendingClaims.buyer.status).toBe("none");
     expect(loan.issuerDecisionIds).toContain("shared_pool_income_entitlement");
@@ -789,13 +823,51 @@ describe("reconciliation report scenarios", () => {
     expect(loan.issuerDecisionIds).toContain("escrow_income_entitlement");
     expect(loan.issuerDecisionIds).toContain(`authorize_recipient:buyer:${escrow}`);
     const buyerHolder = report.holders.find((entry) => entry.address === buyer);
-    expect(buyerHolder?.pendingClaims.map((claim) => claim.kind)).toContain("buyer_claim");
+    const buyerClaims = buyerHolder?.pendingClaims.filter(
+      (claim) => claim.kind === "buyer_claim",
+    );
+    expect(buyerClaims).toHaveLength(2);
+    const gatedClaim = buyerClaims?.find((claim) => claim.asset === GATED);
+    expect(gatedClaim).toMatchObject({
+      escrow,
+      asset: GATED,
+      amount: ONE * 800n,
+      status: "blocked_pending_authorization",
+      requestedNoteAmount: null,
+    });
+    const cashClaim = buyerClaims?.find((claim) => claim.asset === CASH);
+    expect(cashClaim).toMatchObject({
+      escrow,
+      asset: CASH,
+      amount: ONE * 50n,
+      status: "available",
+    });
     expect(buyerHolder?.issuerDecisionIds).toContain(
       `authorize_recipient:buyer:${escrow}`,
     );
+    expect(buyerHolder?.issuerDecisionIds).not.toContain(
+      `authorize_recipient:borrower:${escrow}`,
+    );
+    expect(buyerHolder?.issuerDecisionIds).not.toContain(
+      `pending_claim_income:borrower:${escrow}`,
+    );
     const borrowerHolder = report.holders.find((entry) => entry.address === borrower);
-    expect(borrowerHolder?.pendingClaims.map((claim) => claim.kind)).toContain(
-      "borrower_withdraw_gated",
+    const borrowerClaim = borrowerHolder?.pendingClaims.find(
+      (claim) => claim.kind === "borrower_withdraw_gated",
+    );
+    expect(borrowerClaim).toMatchObject({
+      escrow,
+      asset: GATED,
+      amount: ONE * 200n,
+      storedEntitlement: ONE * 200n,
+      shortfall: 0n,
+      status: "available",
+    });
+    expect(borrowerHolder?.issuerDecisionIds).not.toContain(
+      `authorize_recipient:buyer:${escrow}`,
+    );
+    expect(borrowerHolder?.issuerDecisionIds).not.toContain(
+      `pending_claim_income:buyer:${escrow}`,
     );
     const markdown = renderReconciliationMarkdown(report);
     assertHeaderNotice(report, markdown);
@@ -848,6 +920,8 @@ describe("reconciliation report scenarios", () => {
     expect(pending.holder).toBe(RECORDED_HOLDER);
     expect(pending.amount).toBe(9_990_000_000n);
     expect(pending.ready).toBe(false);
+    expect(pending.payoutEligible).toBe(true);
+    expect(pending.status).toBe("conditional");
     expect(pending.readyLedger).toBe(17_860);
     expect(pending.estimatedPayout).toBe(9_990_000_000n);
     expect(pending.requestPoint?.ledger).toBe(580);
@@ -855,14 +929,20 @@ describe("reconciliation report scenarios", () => {
     if (!holder) throw new Error("missing recorded holder");
     expect(holder.roles).toContain("redeemer");
     expect(holder.pendingRedemption?.estimatedPayout).toBe(9_990_000_000n);
-    expect(holder.pendingClaims.map((claim) => claim.kind)).toContain(
-      "redemption_request",
+    const redemptionClaim = holder.pendingClaims.find(
+      (claim) => claim.kind === "redemption_request",
     );
+    expect(redemptionClaim).toMatchObject({
+      asset: GATED,
+      amount: 9_990_000_000n,
+      requestedNoteAmount: 9_990_000_000n,
+      status: "conditional",
+    });
     expect(holder.redemptionEpisodes).toHaveLength(1);
     const episode = holder.redemptionEpisodes[0];
     if (!episode) throw new Error("missing pending episode");
     expect(episode.status).toBe("pending");
-    expect(episode.timeInSharedCoverCustody?.duration.ledgers).toBe(5);
+    expect(episode.requestToOutcomeDuration).toBeNull();
     const ids = decisionsById(report);
     expect(ids.has("redemption_delay_income")).toBe(true);
     expect(ids.has(`pending_redemption_income:${RECORDED_HOLDER}`)).toBe(true);
@@ -988,7 +1068,10 @@ describe("reconciliation report scenarios", () => {
     expect(history.payout).toBe(ONE * 400n);
     expect(history.requestPoint?.ledger).toBe(100);
     expect(history.completedPoint?.ledger).toBe(17_400);
-    expect(history.timeInSharedCoverCustody?.duration.ledgers).toBe(17_300);
+    expect(history.requestEvidence).toBe("observed");
+    expect(history.requestToOutcomeDuration?.duration.ledgers).toBe(17_300);
+    expect(history.requestToOutcomeDuration?.from?.ledger).toBe(100);
+    expect(history.requestToOutcomeDuration?.to.ledger).toBe(17_400);
     const redeemer = report.holders.find((entry) => entry.address === holder);
     if (!redeemer) throw new Error("missing completed redeemer");
     expect(redeemer.pendingRedemption).toBeNull();
@@ -1005,6 +1088,25 @@ describe("reconciliation report scenarios", () => {
     expect(report.market.sharedPool.observedOutflowTotal).toBe(ONE * 400n);
     expect(report.market.sharedPool.balanceDifference).toBe(0n);
     expect(report.market.sharedPool.outflows[0]?.to).toBe(holder);
+    expect(report.market.sharedPool.custodyIntervals).toHaveLength(2);
+    expect(report.market.sharedPool.custodyIntervals[0]).toMatchObject({
+      quantity: ONE * 400n,
+      closed: true,
+    });
+    expect(report.market.sharedPool.custodyIntervals[0]?.duration.ledgers).toBe(
+      17_350,
+    );
+    expect(report.market.sharedPool.custodyIntervals[1]).toMatchObject({
+      quantity: ONE * 400n,
+      closed: false,
+    });
+    expect(report.market.sharedPool.custodyIntervals[1]?.duration.ledgers).toBe(
+      17_450,
+    );
+    expect(
+      report.loans[0]?.sharedCoverCustody.elapsedSinceFirstObservedInflow?.duration
+        .ledgers,
+    ).toBe(17_450);
     const markdown = renderReconciliationMarkdown(report);
     assertHeaderNotice(report, markdown);
     expect(markdown).toContain("Redemption history");
@@ -1047,13 +1149,803 @@ describe("reconciliation report scenarios", () => {
     expect(holder.pendingRedemption).toBeNull();
     expect(holder.redemptionEpisodes[0]?.status).toBe("cancelled");
     expect(holder.redemptionEpisodes[0]?.cancelled?.point.ledger).toBe(587);
-    expect(holder.redemptionEpisodes[0]?.timeInSharedCoverCustody?.duration.ledgers).toBe(
+    expect(holder.redemptionEpisodes[0]?.requestToOutcomeDuration?.duration.ledgers).toBe(
       7,
     );
     expect(holder.finalDeliveries).toEqual([]);
     expect(holder.indirectNoteExposure.totalNoteExposure).toBe(ONE * 1000n);
     expect(holder.indirectNoteExposure.estimatedProRataGated).toBe(ONE * 1000n);
     expect(holder.issuerDecisionIds).toContain("note_indirect_exposure");
+  });
+  it("reports a pending redemption estimate in GATED and blocks completion below min payout", () => {
+    const holder = account(51);
+    const request = coverRequestedEnvelope({
+      holder,
+      amount: ONE * 100n,
+      minPayout: ONE * 90n,
+      readyLedger: 150,
+      ledger: 100,
+      closedAt: "2026-12-20T10:00:00Z",
+    });
+    const backingInflow = transferEnvelope({
+      token: GATED,
+      asset: "GATED:GISS",
+      ledger: 50,
+      closedAt: "2026-12-20T09:00:00Z",
+      from: escrowAddressForCounter(COVER, 43, PASS),
+      to: COVER,
+      amount: ONE * 400n,
+    });
+    const data = baseData({
+      snapshot: point(200, "2026-12-20T10:02:00Z"),
+      cover: {
+        pooledNotes: ONE * 500n,
+        pooledGated: ONE * 400n,
+        pendingNotes: ONE * 100n,
+        gatedBalance: ONE * 400n,
+        gatedAuthorized: { value: true, error: null },
+      },
+      holders: [
+        holderRead({
+          address: holder,
+          sources: ["cover_event"],
+          gatedAuthorized: true,
+          noteRegistered: true,
+        }),
+      ],
+      events: {
+        cover: [decodeCoverEvent(request, COVER) as CoverEvent],
+        escrows: [],
+        gatedTransfers: [
+          decodeTokenTransferEvent(backingInflow, GATED) as TokenTransferEvent,
+        ],
+        cashTransfers: [],
+      },
+      pendingRedeemRequests: [
+        { holder, amount: ONE * 100n, minPayout: ONE * 90n, readyLedger: 150 },
+      ],
+    });
+    const report = buildReconciliationReport(data);
+    const pending = report.market.pendingRedeemRequests[0];
+    if (!pending) throw new Error("missing pending redemption");
+    expect(pending.ready).toBe(true);
+    expect(pending.estimatedPayout).toBe(ONE * 80n);
+    expect(pending.payoutEligible).toBe(false);
+    expect(pending.status).toBe("blocked_payout_ineligible");
+    expect(pending.eligibilityReasons.join(" ")).toMatch(/PayoutBelowMin/);
+    expect(pending.detail).toMatch(/blocked/);
+    const holderReport = report.holders.find((entry) => entry.address === holder);
+    const claim = holderReport?.pendingClaims.find(
+      (entry) => entry.kind === "redemption_request",
+    );
+    expect(claim).toMatchObject({
+      asset: GATED,
+      amount: ONE * 80n,
+      requestedNoteAmount: ONE * 100n,
+      status: "blocked_payout_ineligible",
+    });
+    expect(claim?.detail).toMatch(/min_payout/);
+    expect(report.coverage.complete).toBe(true);
+  });
+
+  it("preserves stored borrower entitlement and exposes clawback shortfall", () => {
+    const borrower = account(52);
+    const buyer = account(53);
+    const escrow = escrowAddressForCounter(COVER, 33, PASS);
+    const partial = buildReconciliationReport(
+      baseData({
+        loans: [
+          loanRead({
+            escrow,
+            borrower,
+            buyer,
+            status: "Settled",
+            gatedBalance: ONE * 50n,
+            borrowerGated: ONE * 200n,
+          }),
+        ],
+        holders: [
+          holderRead({ address: borrower, sources: ["loan_party"], gatedAuthorized: true }),
+        ],
+      }),
+    );
+    const partialClaim = partial.loans[0]?.pendingClaims.borrower;
+    expect(partialClaim).toMatchObject({
+      status: "available",
+      gated: ONE * 50n,
+      storedGatedEntitlement: ONE * 200n,
+      gatedShortfall: ONE * 150n,
+    });
+    const partialHolder = partial.holders.find((entry) => entry.address === borrower);
+    expect(
+      partialHolder?.pendingClaims.find((entry) => entry.kind === "borrower_withdraw_gated"),
+    ).toMatchObject({
+      amount: ONE * 50n,
+      storedEntitlement: ONE * 200n,
+      shortfall: ONE * 150n,
+      status: "available",
+    });
+    const empty = buildReconciliationReport(
+      baseData({
+        loans: [
+          loanRead({
+            escrow,
+            borrower,
+            buyer,
+            status: "Settled",
+            gatedBalance: 0n,
+            borrowerGated: ONE * 200n,
+          }),
+        ],
+        holders: [
+          holderRead({ address: borrower, sources: ["loan_party"], gatedAuthorized: true }),
+        ],
+      }),
+    );
+    const emptyClaim = empty.loans[0]?.pendingClaims.borrower;
+    expect(emptyClaim).toMatchObject({
+      status: "blocked_insufficient_gated",
+      gated: 0n,
+      storedGatedEntitlement: ONE * 200n,
+      gatedShortfall: ONE * 200n,
+    });
+    const emptyHolder = empty.holders.find((entry) => entry.address === borrower);
+    expect(
+      emptyHolder?.pendingClaims.find((entry) => entry.kind === "borrower_withdraw_gated"),
+    ).toMatchObject({ amount: 0n, status: "blocked_insufficient_gated" });
+  });
+
+  it("evaluates escrow and recipient authorization independently for claims", () => {
+    const borrower = account(54);
+    const buyer = account(55);
+    const escrow = escrowAddressForCounter(COVER, 34, PASS);
+    const revokedEscrow = buildReconciliationReport(
+      baseData({
+        loans: [
+          loanRead({
+            escrow,
+            borrower,
+            buyer,
+            status: "Settled",
+            collateralAmount: ONE * 1000n,
+            gatedBalance: ONE * 1000n,
+            cashBalance: ONE * 50n,
+            escrowAuthorized: false,
+          }),
+        ],
+        holders: [
+          holderRead({ address: buyer, sources: ["loan_party"], gatedAuthorized: true }),
+        ],
+      }),
+    );
+    const revokedLoan = revokedEscrow.loans[0];
+    expect(revokedLoan?.pendingClaims.buyer.status).toBe("blocked_pending_authorization");
+    expect(revokedLoan?.pendingClaims.buyer.gatedStatus).toBe(
+      "blocked_pending_authorization",
+    );
+    expect(revokedLoan?.pendingClaims.buyer.cashStatus).toBe("available");
+    const escrowDecision = revokedEscrow.issuerDecisions.find(
+      (decision) => decision.id === `authorize_escrow:${escrow}`,
+    );
+    expect(escrowDecision?.relatedAddresses).toEqual([escrow]);
+    expect(
+      decisionsById(revokedEscrow).has(`authorize_recipient:buyer:${escrow}`),
+    ).toBe(false);
+    const revokedBuyer = revokedEscrow.holders.find((entry) => entry.address === buyer);
+    const revokedClaims = revokedBuyer?.pendingClaims ?? [];
+    expect(revokedClaims.find((claim) => claim.asset === GATED)?.status).toBe(
+      "blocked_pending_authorization",
+    );
+    expect(revokedClaims.find((claim) => claim.asset === CASH)?.status).toBe("available");
+
+    const unknownRecipient = buildReconciliationReport(
+      baseData({
+        loans: [
+          loanRead({
+            escrow,
+            borrower,
+            buyer,
+            status: "Settled",
+            gatedBalance: ONE * 1000n,
+            cashBalance: ONE * 10n,
+          }),
+        ],
+        holders: [
+          holderRead({ address: buyer, sources: ["loan_party"], gatedAuthorized: null }),
+        ],
+      }),
+    );
+    const unknownLoan = unknownRecipient.loans[0];
+    expect(unknownLoan?.pendingClaims.buyer.gatedStatus).toBe("conditional");
+    expect(unknownLoan?.pendingClaims.buyer.cashStatus).toBe("available");
+    const unknownBuyer = unknownRecipient.holders.find((entry) => entry.address === buyer);
+    const unknownClaims = unknownBuyer?.pendingClaims ?? [];
+    expect(unknownClaims.find((claim) => claim.asset === GATED)?.status).toBe("conditional");
+    expect(unknownClaims.find((claim) => claim.asset === CASH)?.status).toBe("available");
+    expect(unknownRecipient.coverage.missingEvidence.join(" ")).toMatch(
+      /GATED authorization read failed/,
+    );
+  });
+
+  it("preserves unmatched redemption outcomes without request events", () => {
+    const completedHolder = account(56);
+    const cancelledHolder = account(57);
+    const escrowSource = escrowAddressForCounter(COVER, 35, PASS);
+    const completed = coverOutcomeEnvelope({
+      name: "redeem_completed",
+      holder: completedHolder,
+      amount: ONE * 400n,
+      ledger: 200,
+      closedAt: "2026-12-20T10:00:00Z",
+    });
+    const cancelled = coverOutcomeEnvelope({
+      name: "redeem_cancelled",
+      holder: cancelledHolder,
+      amount: ONE * 500n,
+      ledger: 210,
+      closedAt: "2026-12-20T10:01:00Z",
+    });
+    const inflow = transferEnvelope({
+      token: GATED,
+      asset: "GATED:GISS",
+      ledger: 50,
+      closedAt: "2026-12-20T09:00:00Z",
+      from: escrowSource,
+      to: COVER,
+      amount: ONE * 400n,
+    });
+    const payout = transferEnvelope({
+      token: GATED,
+      asset: "GATED:GISS",
+      ledger: 200,
+      closedAt: "2026-12-20T10:00:00Z",
+      from: COVER,
+      to: completedHolder,
+      amount: ONE * 400n,
+    });
+    const data = baseData({
+      snapshot: point(300, "2026-12-20T11:00:00Z"),
+      cover: {
+        pooledNotes: 0n,
+        pooledGated: 0n,
+        pendingNotes: 0n,
+        gatedBalance: 0n,
+        gatedAuthorized: { value: true, error: null },
+      },
+      holders: [
+        holderRead({ address: completedHolder, sources: ["cover_event"], gatedAuthorized: true }),
+        holderRead({ address: cancelledHolder, sources: ["cover_event"], gatedAuthorized: true }),
+      ],
+      events: {
+        cover: [
+          decodeCoverEvent(completed, COVER) as CoverEvent,
+          decodeCoverEvent(cancelled, COVER) as CoverEvent,
+        ],
+        escrows: [],
+        gatedTransfers: [
+          decodeTokenTransferEvent(inflow, GATED) as TokenTransferEvent,
+          decodeTokenTransferEvent(payout, GATED) as TokenTransferEvent,
+        ],
+        cashTransfers: [],
+      },
+    });
+    const report = buildReconciliationReport(data);
+    expect(report.summary.completedRedemptions).toBe(1);
+    expect(report.summary.cancelledRedemptions).toBe(1);
+    const completedHistory = report.market.redemptionHistory.find(
+      (item) => item.holder === completedHolder,
+    );
+    expect(completedHistory).toMatchObject({
+      status: "completed",
+      amount: null,
+      minPayout: null,
+      readyLedger: null,
+      requestPoint: null,
+      requestEvidence: "missing",
+      payout: ONE * 400n,
+    });
+    const completedHolderReport = report.holders.find(
+      (entry) => entry.address === completedHolder,
+    );
+    expect(completedHolderReport?.finalDeliveries).toHaveLength(1);
+    expect(completedHolderReport?.finalDeliveries[0]).toMatchObject({
+      kind: "redemption_payout",
+      quantity: ONE * 400n,
+    });
+    expect(report.market.sharedPool.observedOutflowTotal).toBe(ONE * 400n);
+    const cancelledHistory = report.market.redemptionHistory.find(
+      (item) => item.holder === cancelledHolder,
+    );
+    expect(cancelledHistory).toMatchObject({
+      status: "cancelled",
+      amount: null,
+      requestEvidence: "missing",
+      payout: null,
+    });
+    expect(cancelledHistory?.cancelledPoint?.ledger).toBe(210);
+    expect(report.coverage.complete).toBe(false);
+    expect(report.coverage.missingEvidence.join(" ")).toMatch(
+      /no matching redeem_requested event/,
+    );
+  });
+
+  it("marks the report inconsistent when collection crosses an unresolved state change", () => {
+    const holder = account(58);
+    const request = coverRequestedEnvelope({
+      holder,
+      amount: ONE * 100n,
+      minPayout: 0n,
+      readyLedger: 200,
+      ledger: 99,
+      closedAt: "2026-12-20T09:59:00Z",
+    });
+    const report = buildReconciliationReport(
+      baseData({
+        snapshot: point(100, "2026-12-20T10:00:00Z"),
+        collection: { startLedger: 100, cutoffLedger: 100, endLedger: 105 },
+        holders: [
+          holderRead({ address: holder, sources: ["cover_event"], gatedAuthorized: true }),
+        ],
+        events: {
+          cover: [decodeCoverEvent(request, COVER) as CoverEvent],
+          escrows: [],
+          gatedTransfers: [],
+          cashTransfers: [],
+        },
+      }),
+    );
+    expect(report.holders[0]?.redemptionEpisodes[0]?.status).toBe("unknown");
+    expect(report.coverage.consistent).toBe(false);
+    expect(report.coverage.complete).toBe(false);
+    expect(report.coverage.inconsistencies.join(" ")).toMatch(/state changed during collection/);
+    expect(report.coverage.warnings.some((warning) => warning.startsWith("inconsistent:"))).toBe(
+      true,
+    );
+    expect(renderReconciliationMarkdown(report)).toContain("Consistent: no");
+  });
+
+  it("matches pool-to-borrower proceeds by collateral transaction and reports ambiguity", () => {
+    const borrower = account(59);
+    const buyer = account(60);
+    const escrowOne = escrowAddressForCounter(COVER, 36, PASS);
+    const escrowTwo = escrowAddressForCounter(COVER, 37, PASS);
+    const depositOne = transferEnvelope({
+      token: GATED,
+      asset: "GATED:GISS",
+      ledger: 100,
+      closedAt: "2026-12-20T10:00:00Z",
+      from: borrower,
+      to: escrowOne,
+      amount: ONE * 1000n,
+      txHash: deterministicHash("loan-one"),
+    });
+    const depositTwo = transferEnvelope({
+      token: GATED,
+      asset: "GATED:GISS",
+      ledger: 200,
+      closedAt: "2026-12-20T11:00:00Z",
+      from: borrower,
+      to: escrowTwo,
+      amount: ONE * 1000n,
+      txHash: deterministicHash("loan-two"),
+    });
+    const borrowOne = transferEnvelope({
+      token: CASH,
+      asset: "USDC:ADMIN",
+      ledger: 100,
+      closedAt: "2026-12-20T10:00:00Z",
+      from: POOL,
+      to: borrower,
+      amount: ONE * 850n,
+      txHash: depositOne.txHash,
+    });
+    const borrowTwo = transferEnvelope({
+      token: CASH,
+      asset: "USDC:ADMIN",
+      ledger: 200,
+      closedAt: "2026-12-20T11:00:00Z",
+      from: POOL,
+      to: borrower,
+      amount: ONE * 850n,
+      txHash: depositTwo.txHash,
+    });
+    const report = buildReconciliationReport(
+      baseData({
+        snapshot: point(300, "2026-12-20T12:00:00Z"),
+        loans: [
+          loanRead({ escrow: escrowOne, borrower, buyer, status: "Open" }),
+          loanRead({ escrow: escrowTwo, borrower, buyer, status: "Open" }),
+        ],
+        holders: [
+          holderRead({ address: borrower, sources: ["loan_party"], gatedAuthorized: true }),
+        ],
+        events: {
+          cover: [],
+          escrows: [],
+          gatedTransfers: [
+            decodeTokenTransferEvent(depositOne, GATED) as TokenTransferEvent,
+            decodeTokenTransferEvent(depositTwo, GATED) as TokenTransferEvent,
+          ],
+          cashTransfers: [
+            decodeTokenTransferEvent(borrowOne, CASH) as TokenTransferEvent,
+            decodeTokenTransferEvent(borrowTwo, CASH) as TokenTransferEvent,
+          ],
+        },
+      }),
+    );
+    expect(report.loans[0]?.deposits.borrowProceeds).toMatchObject({
+      source: "event",
+      txHash: depositOne.txHash,
+    });
+    expect(report.loans[0]?.deposits.borrowProceeds.point?.ledger).toBe(100);
+    expect(report.loans[1]?.deposits.borrowProceeds).toMatchObject({
+      source: "event",
+      txHash: depositTwo.txHash,
+    });
+    expect(report.loans[1]?.deposits.borrowProceeds.point?.ledger).toBe(200);
+    expect(report.loans[0]?.deposits.borrowProceeds.note).toMatch(/from the pool to the borrower/);
+
+    const escrow = escrowAddressForCounter(COVER, 38, PASS);
+    const deposit = transferEnvelope({
+      token: GATED,
+      asset: "GATED:GISS",
+      ledger: 100,
+      closedAt: "2026-12-20T10:00:00Z",
+      from: borrower,
+      to: escrow,
+      amount: ONE * 1000n,
+      txHash: deterministicHash("loan-ambiguous"),
+    });
+    const first = transferEnvelope({
+      token: CASH,
+      asset: "USDC:ADMIN",
+      ledger: 100,
+      closedAt: "2026-12-20T10:00:00Z",
+      from: POOL,
+      to: borrower,
+      amount: ONE * 850n,
+      txHash: deposit.txHash,
+      transactionIndex: 1,
+    });
+    const second = transferEnvelope({
+      token: CASH,
+      asset: "USDC:ADMIN",
+      ledger: 100,
+      closedAt: "2026-12-20T10:00:00Z",
+      from: POOL,
+      to: borrower,
+      amount: ONE * 850n,
+      txHash: deposit.txHash,
+      transactionIndex: 2,
+    });
+    const refund = transferEnvelope({
+      token: CASH,
+      asset: "USDC:ADMIN",
+      ledger: 150,
+      closedAt: "2026-12-20T10:01:00Z",
+      from: escrow,
+      to: borrower,
+      amount: ONE * 850n,
+      txHash: deterministicHash("refund"),
+    });
+    const ambiguous = buildReconciliationReport(
+      baseData({
+        snapshot: point(300, "2026-12-20T12:00:00Z"),
+        loans: [loanRead({ escrow, borrower, buyer, status: "Open" })],
+        events: {
+          cover: [],
+          escrows: [],
+          gatedTransfers: [decodeTokenTransferEvent(deposit, GATED) as TokenTransferEvent],
+          cashTransfers: [
+            decodeTokenTransferEvent(first, CASH) as TokenTransferEvent,
+            decodeTokenTransferEvent(second, CASH) as TokenTransferEvent,
+            decodeTokenTransferEvent(refund, CASH) as TokenTransferEvent,
+          ],
+        },
+      }),
+    );
+    expect(ambiguous.loans[0]?.deposits.borrowProceeds).toMatchObject({
+      source: "ambiguous",
+      point: null,
+      txHash: null,
+    });
+    expect(ambiguous.coverage.missingEvidence.join(" ")).toMatch(/ambiguous/);
+
+    const refundOnly = buildReconciliationReport(
+      baseData({
+        snapshot: point(300, "2026-12-20T12:00:00Z"),
+        loans: [loanRead({ escrow, borrower, buyer, status: "Open" })],
+        events: {
+          cover: [],
+          escrows: [],
+          gatedTransfers: [decodeTokenTransferEvent(deposit, GATED) as TokenTransferEvent],
+          cashTransfers: [decodeTokenTransferEvent(refund, CASH) as TokenTransferEvent],
+        },
+      }),
+    );
+    expect(refundOnly.loans[0]?.deposits.borrowProceeds).toMatchObject({
+      source: "state_only",
+      point: null,
+      txHash: null,
+    });
+  });
+
+  it("reports aggregate custody intervals for a complete shared pool drain", () => {
+    const holder = account(61);
+    const borrower = account(62);
+    const buyer = account(63);
+    const escrow = escrowAddressForCounter(COVER, 39, PASS);
+    const deposit = transferEnvelope({
+      token: GATED,
+      asset: "GATED:GISS",
+      ledger: 40,
+      closedAt: "2026-12-20T09:00:00Z",
+      from: borrower,
+      to: escrow,
+      amount: ONE * 800n,
+    });
+    const inflow = transferEnvelope({
+      token: GATED,
+      asset: "GATED:GISS",
+      ledger: 50,
+      closedAt: "2026-12-20T09:05:00Z",
+      from: escrow,
+      to: COVER,
+      amount: ONE * 800n,
+    });
+    const outflow = transferEnvelope({
+      token: GATED,
+      asset: "GATED:GISS",
+      ledger: 17_400,
+      closedAt: "2026-12-21T05:00:00Z",
+      from: COVER,
+      to: holder,
+      amount: ONE * 800n,
+    });
+    const report = buildReconciliationReport(
+      baseData({
+        snapshot: point(17_500, "2026-12-21T05:20:00Z"),
+        cover: {
+          pooledNotes: 0n,
+          pooledGated: 0n,
+          pendingNotes: 0n,
+          gatedBalance: 0n,
+          gatedAuthorized: { value: true, error: null },
+        },
+        loans: [
+          loanRead({
+            escrow,
+            borrower,
+            buyer,
+            reserve: ONE * 800n,
+            collateralAmount: ONE * 800n,
+            gatedBalance: 0n,
+            status: "Settled",
+          }),
+        ],
+        holders: [
+          holderRead({ address: holder, sources: ["cover_event"], gatedAuthorized: true }),
+        ],
+        events: {
+          cover: [],
+          escrows: [],
+          gatedTransfers: [
+            decodeTokenTransferEvent(deposit, GATED) as TokenTransferEvent,
+            decodeTokenTransferEvent(inflow, GATED) as TokenTransferEvent,
+            decodeTokenTransferEvent(outflow, GATED) as TokenTransferEvent,
+          ],
+          cashTransfers: [],
+        },
+      }),
+    );
+    const intervals = report.market.sharedPool.custodyIntervals;
+    expect(intervals).toHaveLength(1);
+    expect(intervals[0]).toMatchObject({
+      quantity: ONE * 800n,
+      closed: true,
+    });
+    expect(intervals[0]?.fromPoint?.ledger).toBe(50);
+    expect(intervals[0]?.toPoint.ledger).toBe(17_400);
+    expect(intervals[0]?.duration.ledgers).toBe(17_350);
+    expect(report.market.sharedPool.observedInflowTotal).toBe(ONE * 800n);
+    expect(report.market.sharedPool.observedOutflowTotal).toBe(ONE * 800n);
+    expect(report.market.sharedPool.balanceDifference).toBe(0n);
+    expect(
+      report.loans[0]?.sharedCoverCustody.elapsedSinceFirstObservedInflow?.duration
+        .ledgers,
+    ).toBe(17_450);
+  });
+
+  it("decodes map-valued and zero-value transfer events", () => {
+    const holder = account(64);
+    const base = transferEnvelope({
+      token: GATED,
+      asset: "GATED:GISS",
+      ledger: 100,
+      closedAt: "2026-12-20T10:00:00Z",
+      from: COVER,
+      to: holder,
+      amount: ONE,
+    });
+    const mapValue = xdr.ScVal.scvMap([
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol("amount"),
+        val: nativeToScVal(ONE * 5n, { type: "i128" }),
+      }),
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol("to_muxed_id"),
+        val: nativeToScVal(7n, { type: "u64" }),
+      }),
+    ]);
+    const mapped = decodeTokenTransferEvent({ ...base, value: mapValue }, GATED);
+    expect(mapped?.amount).toBe(ONE * 5n);
+    const zero = decodeTokenTransferEvent(
+      { ...base, value: nativeToScVal(0n, { type: "i128" }) },
+      GATED,
+    );
+    expect(zero).toBeNull();
+    const malformed = xdr.ScVal.scvMap([
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol("to_muxed_id"),
+        val: nativeToScVal(7n, { type: "u64" }),
+      }),
+    ]);
+    expect(() =>
+      decodeTokenTransferEvent({ ...base, value: malformed }, GATED),
+    ).toThrow(/unexpected amount/);
+  });
+
+  it("keeps exact u64 maturity seconds and returns a nullable ISO timestamp", () => {
+    const borrower = account(65);
+    const buyer = account(66);
+    const escrow = escrowAddressForCounter(COVER, 40, PASS);
+    const maturity = (1n << 64n) - 1n;
+    const report = buildReconciliationReport(
+      baseData({
+        loans: [loanRead({ escrow, borrower, buyer, maturity, status: "Open" })],
+      }),
+    );
+    expect(report.loans[0]?.maturity.unixSeconds).toBe(maturity);
+    expect(report.loans[0]?.maturity.closedAt).toBeNull();
+    expect(() => renderReconciliationMarkdown(report)).not.toThrow();
+    expect(renderReconciliationMarkdown(report)).toContain("outside supported");
+  });
+
+  it("keeps configured holders with unknown NOTE exposure and records failed reads", () => {
+    const address = account(67);
+    const unknown = buildReconciliationReport(
+      baseData({
+        holders: [
+          holderRead({
+            address,
+            sources: ["configured"],
+            gatedAuthorized: true,
+            gatedBalance: 0n,
+            noteBalance: null,
+            blendUnavailable: "position read failed",
+          }),
+        ],
+      }),
+    );
+    expect(unknown.holders).toHaveLength(1);
+    expect(unknown.holders[0]?.balances.note.value).toBeNull();
+    expect(unknown.holders[0]?.blendExposure.status).toBe("unavailable");
+    expect(unknown.coverage.complete).toBe(false);
+    expect(unknown.coverage.missingEvidence.join(" ")).toMatch(/NOTE balance read failed/);
+    expect(unknown.coverage.missingEvidence.join(" ")).toMatch(/Blend position read failed/);
+    const knownZero = buildReconciliationReport(
+      baseData({
+        holders: [
+          holderRead({
+            address,
+            sources: ["configured"],
+            gatedAuthorized: true,
+            gatedBalance: 0n,
+            noteBalance: 0n,
+          }),
+        ],
+      }),
+    );
+    expect(knownZero.holders).toEqual([]);
+  });
+
+  it("sanitizes RPC provider credentials from reports and Markdown", () => {
+    const report = buildReconciliationReport(
+      baseData({
+        rpcUrl: "https://user:super-secret@rpc.example.com/key-path?token=secret-token",
+      }),
+    );
+    expect(report.rpcUrl).toBe("https://rpc.example.com");
+    const json = renderReconciliationJson(report);
+    const markdown = renderReconciliationMarkdown(report);
+    for (const text of [json, markdown]) {
+      expect(text).not.toContain("super-secret");
+      expect(text).not.toContain("secret-token");
+      expect(text).not.toContain("key-path");
+      expect(text).not.toContain("user:");
+    }
+    expect(markdown).toContain("RPC provider: https://rpc.example.com");
+  });
+
+  it("defines generic issuer decisions once and accumulates all related entities", () => {
+    const borrowerOne = account(70);
+    const buyerOne = account(71);
+    const borrowerTwo = account(72);
+    const buyerTwo = account(73);
+    const escrowOne = escrowAddressForCounter(COVER, 41, PASS);
+    const escrowTwo = escrowAddressForCounter(COVER, 42, PASS);
+    const report = buildReconciliationReport(
+      baseData({
+        loans: [
+          loanRead({
+            escrow: escrowOne,
+            borrower: borrowerOne,
+            buyer: buyerOne,
+            status: "Settled",
+            outstanding: ONE * 100n,
+          }),
+          loanRead({
+            escrow: escrowTwo,
+            borrower: borrowerTwo,
+            buyer: buyerTwo,
+            status: "Settled",
+            outstanding: ONE * 200n,
+          }),
+        ],
+      }),
+    );
+    const escrowIncome = report.issuerDecisions.filter(
+      (decision) => decision.id === "escrow_income_entitlement",
+    );
+    expect(escrowIncome).toHaveLength(1);
+    expect(escrowIncome[0]?.relatedLoans).toEqual([escrowOne, escrowTwo]);
+    expect(escrowIncome[0]?.relatedAddresses).toEqual([
+      borrowerOne,
+      buyerOne,
+      borrowerTwo,
+      buyerTwo,
+    ]);
+    const noteExposure = report.issuerDecisions.filter(
+      (decision) => decision.id === "note_indirect_exposure",
+    );
+    expect(noteExposure).toHaveLength(1);
+    expect(noteExposure[0]?.relatedLoans).toEqual([escrowOne, escrowTwo]);
+    expect(noteExposure[0]?.relatedAddresses).toEqual([
+      borrowerOne,
+      buyerOne,
+      borrowerTwo,
+      buyerTwo,
+    ]);
+  });
+
+  it("validates extra holders once and preserves their provided source", () => {
+    const configured = account(74);
+    const provided = account(75);
+    const dir = mkdtempSync(path.join(tmpdir(), "keeper-recon-holder-"));
+    try {
+      const deploymentPath = path.join(dir, "deployment.json");
+      writeFileSync(
+        deploymentPath,
+        JSON.stringify({
+          network: "local",
+          contracts: { cover: COVER, pool: POOL, gated: GATED, note: NOTE, usdc: CASH },
+          redeemers: [configured],
+        }),
+        "utf8",
+      );
+      const config = resolveReconciliationConfig(
+        { deploymentPath },
+        [provided, provided],
+        {},
+      );
+      expect(config.holders).toEqual([configured]);
+      expect(config.providedHolders).toEqual([provided]);
+      expect(() =>
+        resolveReconciliationConfig({ deploymentPath }, ["not-an-address"], {}),
+      ).toThrow(/holder entry is not a valid address/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -1107,6 +1999,13 @@ describe("reconciliation output, CLI and configuration", () => {
       overrides: { network: "testnet" },
       help: false,
     });
+    expect(
+      parseArgs(["watch", "--network", "testnet", "--interval-ms", "2500"]),
+    ).toEqual({
+      mode: "watch",
+      overrides: { network: "testnet", intervalMs: "2500" },
+      help: false,
+    });
     expect(parseArgs(["--help"])).toEqual({ mode: null, overrides: {}, help: true });
   });
 
@@ -1138,7 +2037,7 @@ describe("reconciliation output, CLI and configuration", () => {
     expect(config.cash).toBe(CASH);
     expect(config.holders).toContain(RECORDED_HOLDER);
     expect(config.holders).toContain(BORROWER_REPAID);
-    expect(config.holders).toContain(account(41));
+    expect(config.holders).not.toContain(account(41));
     expect(config.providedHolders).toEqual([account(41)]);
     expect(config.network).toBe("local");
     const result = await runReconcileCli(

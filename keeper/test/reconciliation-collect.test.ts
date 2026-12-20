@@ -1,0 +1,504 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
+import { Address, Contract, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import type { Api } from "@stellar/stellar-sdk/rpc";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const ONE = 10_000_000n;
+const PASS = "Standalone Network ; February 2017";
+
+const mocks = vi.hoisted(() => ({
+  ids: {
+    cover: "CA4R2OOEZ5QFYOUZRVH2FTFUWETL3OEOTKBY6SVZTK63OHWB5XKAH2TN",
+    pool: "CAZOQSDX7ZQG6Q372K4F6GDDXLL5L2DYWPPS47ZDTOMZVJ3HDTOUH3OA",
+    gated: "CBD7S4RCSPXGUI3X6MEM555UDZIJLFVXAVKTQSIYH75HHSFRK5KLLQI4",
+    note: "CCTNSSKQO5HSE4N5NDGXHTBPRIYXNGBPAJHSYAAUXJZYP52KKCJQCT6F",
+    cash: "CCIJJFG5KFCUJHBPIZAGX62FJUQVVBBQ52WVJ4SBOWYVJTUSA6YJ77TW",
+  },
+  holder0: "",
+  serverUrls: [] as string[],
+  ledgerEntries: new Map<string, Api.LedgerEntryResult>(),
+  ledgerBatches: [] as number[],
+  eventCalls: [] as Api.GetEventsRequest[],
+  loadKeeperKeypair: vi.fn(() => {
+    throw new Error("key loading must not run in reconcile mode");
+  }),
+  signAndSend: vi.fn(),
+  sign: vi.fn(),
+  sendTransaction: vi.fn(),
+  getHealth: vi.fn(),
+  getLatestLedger: vi.fn(),
+  getEvents: vi.fn(),
+  getLedgerEntries: vi.fn(),
+}));
+
+vi.mock("../src/key", () => ({
+  loadKeeperKeypair: mocks.loadKeeperKeypair,
+}));
+
+vi.mock("@stellar/stellar-sdk/rpc", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@stellar/stellar-sdk/rpc")>();
+  return {
+    ...actual,
+    Server: class {
+      constructor(url: string) {
+        mocks.serverUrls.push(url);
+      }
+      getHealth = mocks.getHealth;
+      getLatestLedger = mocks.getLatestLedger;
+      getEvents = (request: Api.GetEventsRequest) => {
+        mocks.eventCalls.push(request);
+        return mocks.getEvents(request);
+      };
+      getLedgerEntries = (...keys: xdr.LedgerKey[]) => {
+        mocks.ledgerBatches.push(keys.length);
+        return mocks.getLedgerEntries(...keys);
+      };
+      sendTransaction = mocks.sendTransaction;
+    },
+  };
+});
+
+function txResult<T>(result: T) {
+  return {
+    result,
+    signAndSend: mocks.signAndSend,
+    sign: mocks.sign,
+  };
+}
+
+vi.mock("@stellar/stellar-sdk/contract", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@stellar/stellar-sdk/contract")>();
+  return {
+    ...actual,
+    Client: {
+      from: (options: { contractId: string }) => ({
+        balance: async ({ id }: { id: string }) => {
+          if (options.contractId === mocks.ids.gated && id === mocks.ids.cover) {
+            return txResult(ONE * 400n);
+          }
+          if (options.contractId === mocks.ids.note && id === mocks.holder0) {
+            return txResult(ONE * 500n);
+          }
+          return txResult(0n);
+        },
+        authorized: async () => txResult(true),
+      }),
+    },
+  };
+});
+
+vi.mock("../src/contracts/cover.js", () => ({
+  Client: class {
+    async is_escrow() {
+      return txResult(false);
+    }
+    async pooled_notes() {
+      return txResult(ONE * 500n);
+    }
+    async pooled_gated() {
+      return txResult(ONE * 400n);
+    }
+    async outstanding() {
+      return txResult(0n);
+    }
+  },
+}));
+
+vi.mock("../src/contracts/covered-escrow.js", () => ({
+  Status: { Funded: 0, Open: 1, Settled: 2 },
+  Client: class {
+    async loan() {
+      throw new Error("unexpected escrow read");
+    }
+  },
+}));
+
+vi.mock("../src/contracts/pool.js", () => ({
+  Client: class {
+    async get_reserve({ asset }: { asset: string }) {
+      return txResult({
+        config: { index: asset === mocks.ids.note ? 1 : 0 },
+        data: { d_rate: 1_000_000_000_000n, b_rate: 1_000_000_000_000n },
+      });
+    }
+    async get_positions() {
+      return txResult({ liabilities: [[0, 0n]], collateral: [[1, 0n]] });
+    }
+    async get_auction() {
+      return txResult({ block: 5 });
+    }
+  },
+}));
+
+import { runCli } from "../src/cli";
+import { resolveReconciliationConfig } from "../src/reconciliation";
+import type { Logger } from "../src/logger";
+
+function account(seed: number): string {
+  const bytes = Buffer.alloc(32, 0);
+  bytes.writeUInt32BE(seed, 28);
+  return Keypair.fromRawEd25519Seed(bytes).publicKey();
+}
+
+function cursorFor(ledger: number): string {
+  return `${(BigInt(ledger) << 32n).toString()}-0000000000`;
+}
+
+function contractKey(contractId: string, key: xdr.ScVal): xdr.LedgerKey {
+  return xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(contractId).toScAddress(),
+      key,
+      durability: xdr.ContractDataDurability.persistent(),
+    }),
+  );
+}
+
+function ledgerEntry(key: xdr.LedgerKey, val: xdr.ScVal): Api.LedgerEntryResult {
+  const contractData = key.contractData();
+  return {
+    key,
+    val: xdr.LedgerEntryData.contractData(
+      new xdr.ContractDataEntry({
+        ext: new xdr.ExtensionPoint(0),
+        contract: contractData.contract(),
+        key: contractData.key(),
+        durability: xdr.ContractDataDurability.persistent(),
+        val,
+      }),
+    ),
+    lastModifiedLedgerSeq: 100,
+  };
+}
+
+function apiEvent(params: {
+  contractId: string;
+  id: string;
+  ledger: number;
+  topic: xdr.ScVal[];
+  value: xdr.ScVal;
+}): Api.EventResponse {
+  return {
+    type: "contract",
+    ledger: params.ledger,
+    ledgerClosedAt: "2026-12-20T15:00:00Z",
+    contractId: new Contract(params.contractId),
+    id: params.id,
+    operationIndex: 0,
+    transactionIndex: 0,
+    txHash: "ab".repeat(32),
+    topic: params.topic,
+    value: params.value,
+    inSuccessfulContractCall: true,
+  };
+}
+
+function eventResponse(events: Api.EventResponse[], cursor: string) {
+  return {
+    events,
+    cursor,
+    latestLedger: 25_000,
+    oldestLedger: 1,
+    latestLedgerCloseTime: "1797693747",
+    oldestLedgerCloseTime: "1797690000",
+  };
+}
+
+function loggerInto(lines: string[]): Logger {
+  return {
+    info: (message) => lines.push(`INFO ${message}`),
+    warn: (message) => lines.push(`WARN ${message}`),
+    error: (message) => lines.push(`ERROR ${message}`),
+  };
+}
+
+describe("reconciliation CLI collection pipeline", () => {
+  let tempDir: string | null = null;
+
+  beforeEach(() => {
+    mocks.holder0 = "";
+    mocks.serverUrls = [];
+    mocks.ledgerEntries = new Map();
+    mocks.ledgerBatches = [];
+    mocks.eventCalls = [];
+    mocks.loadKeeperKeypair.mockClear();
+    mocks.signAndSend.mockClear();
+    mocks.sign.mockClear();
+    mocks.sendTransaction.mockClear();
+    mocks.getHealth.mockReset();
+    mocks.getLatestLedger.mockReset();
+    mocks.getEvents.mockReset();
+    mocks.getLedgerEntries.mockReset();
+  });
+
+  afterEach(() => {
+    if (tempDir) {
+      rmSync(tempDir, { recursive: true, force: true });
+      tempDir = null;
+    }
+  });
+
+  it("runs read-only collection with pagination, holder batching, storage decoding and malformed event isolation", async () => {
+    const { cover, gated, note, cash } = mocks.ids;
+    const holders = Array.from({ length: 201 }, (_, index) => account(1000 + index));
+    const holder0 = holders[0];
+    if (!holder0) throw new Error("missing holder");
+    mocks.holder0 = holder0;
+
+    const coverInstanceKey = contractKey(cover, xdr.ScVal.scvLedgerKeyContractInstance());
+    const pendingNotesEntry = new xdr.ScMapEntry({
+      key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("PendingNotes")]),
+      val: nativeToScVal(ONE * 100n, { type: "i128" }),
+    });
+    mocks.ledgerEntries.set(
+      coverInstanceKey.toXDR("base64"),
+      ledgerEntry(
+        coverInstanceKey,
+        xdr.ScVal.scvContractInstance(
+          new xdr.ScContractInstance({
+            executable: xdr.ContractExecutable.contractExecutableStellarAsset(),
+            storage: [pendingNotesEntry],
+          }),
+        ),
+      ),
+    );
+    const redeemKey = contractKey(
+      cover,
+      xdr.ScVal.scvVec([
+        xdr.ScVal.scvSymbol("Redeem"),
+        new Address(holder0).toScVal(),
+      ]),
+    );
+    mocks.ledgerEntries.set(
+      redeemKey.toXDR("base64"),
+      ledgerEntry(
+        redeemKey,
+        nativeToScVal(
+          { amount: ONE * 100n, min_payout: 0n, ready_ledger: 30_000 },
+          {
+            type: {
+              amount: ["symbol", "i128"],
+              min_payout: ["symbol", "i128"],
+              ready_ledger: ["symbol", "u32"],
+            },
+          },
+        ),
+      ),
+    );
+    const registeredKey = contractKey(
+      note,
+      xdr.ScVal.scvVec([
+        xdr.ScVal.scvSymbol("Registered"),
+        new Address(holder0).toScVal(),
+      ]),
+    );
+    mocks.ledgerEntries.set(
+      registeredKey.toXDR("base64"),
+      ledgerEntry(registeredKey, xdr.ScVal.scvBool(true)),
+    );
+
+    const requestEvent = apiEvent({
+      contractId: cover,
+      id: "0000000000000000006000-0000000000",
+      ledger: 6000,
+      topic: [
+        xdr.ScVal.scvSymbol("redeem_requested"),
+        new Address(holder0).toScVal(),
+      ],
+      value: nativeToScVal(
+        { amount: ONE * 100n, min_payout: 0n, ready_ledger: 30_000 },
+        {
+          type: {
+            amount: ["symbol", "i128"],
+            min_payout: ["symbol", "i128"],
+            ready_ledger: ["symbol", "u32"],
+          },
+        },
+      ),
+    });
+    const malformedTransfer = apiEvent({
+      contractId: gated,
+      id: "0000000000000000000500-0000000001",
+      ledger: 500,
+      topic: [
+        xdr.ScVal.scvSymbol("transfer"),
+        new Address(holder0).toScVal(),
+        new Address(holders[1] ?? holder0).toScVal(),
+        xdr.ScVal.scvString("GATED:GISS"),
+      ],
+      value: xdr.ScVal.scvMap([
+        new xdr.ScMapEntry({
+          key: xdr.ScVal.scvSymbol("to_muxed_id"),
+          val: nativeToScVal(1n, { type: "u64" }),
+        }),
+      ]),
+    });
+    const zeroTransfer = apiEvent({
+      contractId: gated,
+      id: "0000000000000000000500-0000000002",
+      ledger: 500,
+      topic: [
+        xdr.ScVal.scvSymbol("transfer"),
+        new Address(holder0).toScVal(),
+        new Address(holders[1] ?? holder0).toScVal(),
+        xdr.ScVal.scvString("GATED:GISS"),
+      ],
+      value: nativeToScVal(0n, { type: "i128" }),
+    });
+
+    mocks.getHealth.mockResolvedValue({
+      status: "healthy",
+      oldestLedger: 1,
+      latestLedger: 25_000,
+      ledgerRetentionWindow: 25_000,
+      latestLedgerCloseTime: "1797693747",
+      oldestLedgerCloseTime: "1797690000",
+    });
+    mocks.getLatestLedger.mockResolvedValue({
+      sequence: 25_000,
+      closeTime: "1797693747",
+    });
+    mocks.getEvents.mockImplementation((request: Api.GetEventsRequest) => {
+      const ids = request.filters[0]?.contractIds ?? [];
+      if (ids.includes(cover)) {
+        if (request.cursor === cursorFor(6000)) {
+          return eventResponse([], cursorFor(10_000));
+        }
+        if (request.cursor === cursorFor(5000)) {
+          return eventResponse([requestEvent], cursorFor(6000));
+        }
+        if (request.startLedger === 1) {
+          return eventResponse([], cursorFor(5000));
+        }
+        return eventResponse([], "");
+      }
+      if (ids.includes(gated) && request.startLedger === 1) {
+        return eventResponse([malformedTransfer, zeroTransfer], "");
+      }
+      return eventResponse([], "");
+    });
+    mocks.getLedgerEntries.mockImplementation((...keys: xdr.LedgerKey[]) => ({
+      latestLedger: 25_000,
+      entries: keys
+        .map((key) => mocks.ledgerEntries.get(key.toXDR("base64")))
+        .filter((entry): entry is Api.LedgerEntryResult => entry !== undefined),
+    }));
+
+    tempDir = mkdtempSync(path.join(tmpdir(), "keeper-recon-cli-"));
+    const deploymentPath = path.join(tempDir, "deployment.json");
+    writeFileSync(
+      deploymentPath,
+      JSON.stringify({
+        network: "local",
+        rpcUrl: "https://user:super-secret@rpc.example.com/key-path?token=secret-token",
+        networkPassphrase: PASS,
+        contracts: { cover, pool: mocks.ids.pool, gated, note, usdc: cash },
+        redeemers: holders,
+      }),
+      "utf8",
+    );
+    const lines: string[] = [];
+    const outDir = path.join(tempDir, "report");
+    await runCli(
+      ["reconcile", "--deployment", deploymentPath, "--out", outDir],
+      {},
+      loggerInto(lines),
+    );
+
+    const report = JSON.parse(
+      readFileSync(path.join(outDir, "reconciliation.json"), "utf8"),
+    ) as {
+      rpcUrl: string;
+      summary: { pendingRedemptionRequests: number };
+      holders: Array<{ address: string; recipientAuthorization: { noteRegistered: { registered: boolean | null } } }>;
+      market: {
+        pendingRedeemRequests: Array<{ holder: string; amount: string; requestPoint: { ledger: number } | null }>;
+        sharedPool: { pendingNotes: string };
+      };
+      coverage: { complete: boolean; warnings: string[]; missingEvidence: string[] };
+    };
+    const markdown = readFileSync(path.join(outDir, "reconciliation.md"), "utf8");
+
+    expect(report.summary.pendingRedemptionRequests).toBe(1);
+    expect(report.market.pendingRedeemRequests).toHaveLength(1);
+    expect(report.market.pendingRedeemRequests[0]).toMatchObject({
+      holder: holder0,
+      amount: (ONE * 100n).toString(),
+      requestPoint: { ledger: 6000 },
+    });
+    expect(report.market.sharedPool.pendingNotes).toBe((ONE * 100n).toString());
+    expect(report.holders).toHaveLength(1);
+    expect(report.holders[0]?.address).toBe(holder0);
+    expect(report.holders[0]?.recipientAuthorization.noteRegistered.registered).toBe(true);
+    expect(report.coverage.complete).toBe(false);
+    expect(report.coverage.missingEvidence.join(" ")).toMatch(/malformed GATED transfer/);
+    expect(report.coverage.missingEvidence.join(" ")).not.toMatch(/zero/);
+    expect(report.coverage.warnings.some((warning) => warning.includes("malformed GATED transfer"))).toBe(
+      true,
+    );
+
+    const coverWindowCalls = mocks.eventCalls.filter(
+      (call) => call.filters[0]?.contractIds?.includes(cover) && call.startLedger !== undefined,
+    );
+    expect(coverWindowCalls.map((call) => [call.startLedger, call.endLedger])).toEqual([
+      [1, 10_000],
+      [10_001, 20_000],
+      [20_001, 25_000],
+    ]);
+    expect(
+      mocks.eventCalls.some(
+        (call) =>
+          call.filters[0]?.contractIds?.includes(cover) &&
+          call.cursor === cursorFor(5000),
+      ),
+    ).toBe(true);
+    expect(mocks.ledgerBatches.some((size) => size === 200)).toBe(true);
+    expect(mocks.ledgerBatches.every((size) => size <= 200)).toBe(true);
+    expect(mocks.ledgerBatches.filter((size) => size === 200)).toHaveLength(2);
+    expect(mocks.ledgerBatches.filter((size) => size === 1).length).toBeGreaterThanOrEqual(3);
+
+    expect(mocks.loadKeeperKeypair).not.toHaveBeenCalled();
+    expect(mocks.signAndSend).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.sendTransaction).not.toHaveBeenCalled();
+    expect(mocks.serverUrls.every((url) => url.includes("super-secret"))).toBe(true);
+    expect(report.rpcUrl).toBe("https://rpc.example.com");
+    for (const text of [markdown, lines.join("\n")]) {
+      expect(text).not.toContain("super-secret");
+      expect(text).not.toContain("secret-token");
+      expect(text).not.toContain("key-path");
+    }
+    expect(lines.join("\n")).toContain("rpc=https://rpc.example.com");
+  });
+
+  it("keeps extra holders with their provided source only", () => {
+    const configured = account(2001);
+    const provided = account(2002);
+    tempDir = mkdtempSync(path.join(tmpdir(), "keeper-recon-config-"));
+    const deploymentPath = path.join(tempDir, "deployment.json");
+    writeFileSync(
+      deploymentPath,
+      JSON.stringify({
+        network: "local",
+        contracts: {
+          cover: mocks.ids.cover,
+          pool: mocks.ids.pool,
+          gated: mocks.ids.gated,
+          note: mocks.ids.note,
+          usdc: mocks.ids.cash,
+        },
+        redeemers: [configured],
+      }),
+      "utf8",
+    );
+    const config = resolveReconciliationConfig(
+      { deploymentPath },
+      [provided, provided],
+      {},
+    );
+    expect(config.holders).toEqual([configured]);
+    expect(config.providedHolders).toEqual([provided]);
+  });
+});
