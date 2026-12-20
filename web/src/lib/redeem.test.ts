@@ -1,0 +1,109 @@
+import { describe, expect, it } from "vitest";
+import { Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import {
+  REDEEM_DELAY_LEDGERS,
+  formatDuration,
+  parseRedeemRequest,
+  pendingNotesFromStorage,
+  pendingNotesStorageKey,
+  redeemCountdown,
+  redeemStorageKey,
+} from "./redeem";
+
+const HOLDER = Keypair.random().publicKey();
+
+describe("cover storage keys", () => {
+  it("encodes Redeem(holder) as a [Symbol, Address] vec", () => {
+    const key = redeemStorageKey(HOLDER);
+    const items = key.vec();
+    expect(items).not.toBeNull();
+    expect(items?.[0]?.sym().toString()).toBe("Redeem");
+    expect(items?.[1]?.switch().name).toBe("scvAddress");
+  });
+
+  it("encodes the unit variant PendingNotes as a one-symbol vec", () => {
+    const items = pendingNotesStorageKey().vec();
+    expect(items?.length).toBe(1);
+    expect(items?.[0]?.sym().toString()).toBe("PendingNotes");
+  });
+});
+
+describe("stored values", () => {
+  it("parses a RedeemRequest struct", () => {
+    const value = xdr.ScVal.scvMap([
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol("amount"),
+        val: nativeToScVal(500n, { type: "i128" }),
+      }),
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol("min_payout"),
+        val: nativeToScVal(499n, { type: "i128" }),
+      }),
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol("ready_ledger"),
+        val: nativeToScVal(18_000, { type: "u32" }),
+      }),
+    ]);
+    expect(parseRedeemRequest(value)).toEqual({
+      amount: 500n,
+      minPayout: 499n,
+      readyLedger: 18_000,
+    });
+  });
+
+  it("rejects a value that is not a RedeemRequest", () => {
+    expect(() => parseRedeemRequest(xdr.ScVal.scvU32(1))).toThrow(
+      "unexpected shape",
+    );
+  });
+
+  it("reads PendingNotes from instance storage and treats absence as zero", () => {
+    const entry = new xdr.ScMapEntry({
+      key: pendingNotesStorageKey(),
+      val: nativeToScVal(700n, { type: "i128" }),
+    });
+    const other = new xdr.ScMapEntry({
+      key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("PooledNotes")]),
+      val: nativeToScVal(900n, { type: "i128" }),
+    });
+    expect(pendingNotesFromStorage([other, entry])).toBe(700n);
+    expect(pendingNotesFromStorage([other])).toBe(0n);
+    expect(pendingNotesFromStorage(undefined)).toBe(0n);
+  });
+});
+
+describe("redemption countdown", () => {
+  it("counts ledgers and time left until ready_ledger", () => {
+    const request = 1_000;
+    const countdown = redeemCountdown(
+      request + REDEEM_DELAY_LEDGERS,
+      request,
+      5,
+    );
+    expect(countdown).toEqual({
+      ready: false,
+      ledgersLeft: 17_280,
+      secondsLeft: 86_400,
+    });
+    expect(formatDuration(countdown.secondsLeft ?? 0)).toBe("24 h");
+  });
+
+  it("is ready at and after ready_ledger", () => {
+    expect(redeemCountdown(2_000, 2_000, 1).ready).toBe(true);
+    expect(redeemCountdown(2_000, 2_500, 1)).toEqual({
+      ready: true,
+      ledgersLeft: 0,
+      secondsLeft: 0,
+    });
+  });
+
+  it("leaves the time unknown when the close time was not measured", () => {
+    expect(redeemCountdown(2_000, 1_990, null).secondsLeft).toBeNull();
+  });
+
+  it("formats durations", () => {
+    expect(formatDuration(30)).toBe("under a minute");
+    expect(formatDuration(240)).toBe("4 min");
+    expect(formatDuration(86_340)).toBe("23 h 59 min");
+  });
+});

@@ -6,3 +6,7 @@ scripts/testnet/gate_a.local.*
 scripts/testnet/gate_f.local.*
 scripts/testnet/demo.local.txs
 deployments/local-demo.json
+scripts/local/local.env
+scripts/local/local.log
+scripts/local/local.txs
+deployments/local.json

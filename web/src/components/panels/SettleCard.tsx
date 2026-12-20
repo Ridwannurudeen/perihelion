@@ -1,0 +1,168 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { settleLoanAction } from "../../lib/actions";
+import { formatAmount, formatUnits, parseUnits } from "../../lib/format";
+import { canSettle } from "../../lib/roles";
+import { auctionWindow } from "../../lib/auction";
+import { settlePlan, suggestedTopup } from "../../lib/settle";
+import { AuctionNotice } from "../AuctionNotice";
+import { buildGateContext, type ConsoleContext } from "../types";
+import { ActionGate, Field, Spinner } from "../ui";
+
+export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
+  const role = ctx.wallet.activeRole;
+  const decision = canSettle(buildGateContext(role, ctx));
+  const loan = ctx.selectedLoan;
+  const usdc = ctx.deployment.contracts.usdc;
+  const note = ctx.deployment.contracts.note;
+  const auction = loan?.auction ?? null;
+  const noteLot =
+    auction?.lot.find((entry) => entry.asset === note)?.amount ?? 0n;
+  const lotIsAll =
+    auction !== null &&
+    loan !== null &&
+    loan.noteCollateralRaw > 0n &&
+    noteLot >= loan.noteCollateralRaw;
+  const inputs = loan
+    ? {
+        debt: loan.debt,
+        cash: loan.usdcCash,
+        reserve: loan.loan.reserve,
+        collateralAmount: loan.loan.collateral_amount,
+        kept: loan.noteBacking,
+        hasCollateral: loan.noteCollateralRaw > 0n,
+        auctionLive: auction !== null,
+        lotIsAll,
+        auctionBid:
+          auction?.bid.find((entry) => entry.asset === usdc)?.amount ?? 0n,
+        auctionBlock: auction?.block ?? 0,
+        ledger: ctx.market.ledger,
+        cashDRate: ctx.market.usdcReserve.data.d_rate,
+      }
+    : null;
+  const plan = inputs ? settlePlan(inputs) : null;
+  const shortfall = plan?.topupNeeded ?? 0n;
+  const suggested = formatUnits(
+    inputs && plan ? suggestedTopup(inputs, plan) : 0n,
+    { minFractionDigits: 0 },
+  );
+  const [topupInput, setTopupInput] = useState(suggested);
+
+  useEffect(() => {
+    setTopupInput(suggested);
+  }, [ctx.selectedEscrow, suggested]);
+
+  const parsed = parseUnits(topupInput);
+  const key = ctx.selectedEscrow ? `settle:${ctx.selectedEscrow}` : "settle";
+  const pending = ctx.pendingKey === key;
+  const disabled =
+    !decision.allowed ||
+    !ctx.actionCtx ||
+    !ctx.selectedEscrow ||
+    !parsed.ok ||
+    ctx.pendingKey !== null;
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const actionCtx = ctx.actionCtx;
+    const escrow = ctx.selectedEscrow;
+    if (!actionCtx || !escrow || !parsed.ok) return;
+    const topup = parsed.value;
+    // Blend's debt before the call, at the snapshot's stored rate; the live
+    // debt is at least this much.
+    const debtBefore = loan?.debt ?? 0n;
+    const window = auction
+      ? auctionWindow(auction.block, ctx.market.ledger, ctx.market.poolStatus)
+      : null;
+    await ctx.performAction(
+      {
+        key,
+        role,
+        action: "Settle loan",
+        sources: ["escrow", "cover", "pool", "note", "sac"],
+        hint: (decoded) =>
+          decoded.errorName === "AuctionDecaying" && window
+            ? `EscrowError.AuctionDecaying: the pool is not active and the live auction's bid has decayed. It goes stale at ledger ${window.staleAt}; settle can delete it through del_auction then.`
+            : undefined,
+        successSummary: (result) =>
+          `${
+            debtBefore === 0n
+              ? "Settled with no Blend debt left: withdrew and burned any NOTE the escrow still had and pooled any orphaned NOTE."
+              : result.paid < debtBefore
+              ? `Settled through the cover: the escrow's ${formatAmount(debtBefore, "USDC")} Blend debt was cleared for ${formatAmount(result.paid, "USDC")}, the cover's bid on the decayed auction, and Blend moved the remaining ${formatAmount(debtBefore - result.paid, "USDC")} or more to the backstop.`
+              : `Settled from the reserve: paid Blend's ${formatAmount(result.paid, "USDC")} debt, withdrew and burned the escrow's NOTE and deleted any live auction.`
+          } The caller's top-up was ${formatAmount(result.toppedUp, "USDC")}. ${
+            result.cashLeft > 0n
+              ? `${formatAmount(result.cashLeft, "USDC")} stays in the escrow for the buyer's claim.`
+              : "No cash is left in the escrow."
+          }`,
+      },
+      () => settleLoanAction(actionCtx, escrow, topup),
+    );
+  };
+
+  return (
+    <form className="action-card action-card-anyone" onSubmit={handleSubmit}>
+      <div className="action-head">
+        <div>
+          <div className="eyebrow">Anyone · once allowed</div>
+          <h3>Settle loan</h3>
+        </div>
+        <span className="action-tag">escrow.settle</span>
+      </div>
+      <p className="action-copy">
+        One call repays the debt, withdraws and burns NOTE and deletes any live
+        auction. The borrower can settle any time; anyone can settle once an
+        auction is live or the loan has matured. Once liquidation took part of
+        the NOTE, the reserve pays at most the buyer's share of the debt.
+      </p>
+      {loan && plan ? (
+        <>
+          <div className="inline-figures">
+            <span>
+              Debt <strong>{formatUnits(loan.debt)} USDC</strong>
+            </span>
+            <span>
+              Escrow cash <strong>{formatUnits(loan.usdcCash)} USDC</strong>
+            </span>
+            <span>
+              Buyer's share <strong>{formatUnits(plan.buyerCap)} USDC</strong>
+            </span>
+            <span>
+              {plan.branch === "coverFill" ? "Top-up up to" : "Shortfall"}{" "}
+              <strong>{formatUnits(shortfall)} USDC</strong>
+            </span>
+          </div>
+          <p className={`settle-branch settle-branch-${plan.branch}`}>
+            {loan.debt === 0n
+              ? "Expected path: Blend holds no debt for this escrow (a full liquidation fill clears it), so settle only burns any NOTE left and pools any orphaned NOTE; the reserve stays for the buyer's claim."
+              : plan.branch === "coverFill"
+              ? `Expected path: the auction is live with all remaining NOTE in its lot and the debt is above the buyer's share, so the cover fills the decayed auction and the backstop absorbs the residual debt. The escrow pays the cover's bid from up to ${formatUnits(plan.usable)} USDC of reserve; the caller's top-up covers any bid above that and is pulled before the fill.`
+              : plan.usable < loan.usdcCash
+                ? `Expected path: repay from the reserve, capped at the buyer's share (${formatUnits(plan.usable)} USDC); the caller tops up the rest of the debt.`
+                : "Expected path: repay the debt from the escrow's cash; the caller tops up any shortfall."}
+          </p>
+        </>
+      ) : null}
+      <AuctionNotice ctx={ctx} />
+      <Field
+        label="Max top-up (USDC)"
+        htmlFor={`settle-topup-${role}`}
+        hint="Prefilled with 0.1% on top of the debt (or the cover's decayed bid) for interest accrued since the last read, minus the escrow cash the contract will use. On the cover-fill path the contract pulls its estimated shortfall before the fill, bounded by this max top-up, then refunds any excess after the fill."
+        error={!parsed.ok ? parsed.error : null}
+      >
+        <input
+          id={`settle-topup-${role}`}
+          className="input mono"
+          inputMode="decimal"
+          value={topupInput}
+          onChange={(event) => setTopupInput(event.target.value)}
+          disabled={!loan}
+        />
+      </Field>
+      <ActionGate reason={decision.reason} />
+      <button type="submit" className="btn btn-primary btn-block" disabled={disabled}>
+        {pending ? <Spinner label="Settling…" /> : "Settle loan"}
+      </button>
+    </form>
+  );
+}
