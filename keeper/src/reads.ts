@@ -502,6 +502,7 @@ export async function readRedeemRequests(
 const EVENT_PAGE_LIMIT = 100;
 const MAX_EVENT_LEDGER_WINDOW = 10_000;
 const MAX_EVENT_PAGES_PER_WINDOW = 2_000;
+const MAX_EVENT_LAG_RETRIES = 3;
 
 export interface EventFetchResult {
   events: Api.EventResponse[];
@@ -535,53 +536,88 @@ export async function fetchEventRange(
   let complete = true;
   while (windowStart <= toLedger) {
     const endExclusive = Math.min(windowStart + MAX_EVENT_LEDGER_WINDOW, toLedger + 1);
-    let cursor: string | undefined;
-    let reachedWindowEnd = false;
+    const targetLedger = endExclusive - 1;
     let lastProgress = windowStart - 1;
-    for (let page = 0; page < MAX_EVENT_PAGES_PER_WINDOW; page += 1) {
-      const response = cursor
-        ? await server.getEvents({ filters: [...filters], cursor, limit: EVENT_PAGE_LIMIT })
-        : await server.getEvents({
-            filters: [...filters],
-            startLedger: windowStart,
-            endLedger: endExclusive,
-            limit: EVENT_PAGE_LIMIT,
-          });
-      if (typeof response.latestLedger === "number") observe?.(response.latestLedger);
-      let beyondWindow = false;
-      for (const event of response.events) {
-        if (event.ledger >= endExclusive) {
-          beyondWindow = true;
+    let scanStart = windowStart;
+    let lagRetries = 0;
+    let reachedWindowEnd = false;
+    let lagExhausted = false;
+    let lastObservedLatest: number | null = null;
+    for (;;) {
+      let cursor: string | undefined;
+      let terminalLag = false;
+      for (let page = 0; page < MAX_EVENT_PAGES_PER_WINDOW; page += 1) {
+        const response = cursor
+          ? await server.getEvents({ filters: [...filters], cursor, limit: EVENT_PAGE_LIMIT })
+          : await server.getEvents({
+              filters: [...filters],
+              startLedger: scanStart,
+              endLedger: endExclusive,
+              limit: EVENT_PAGE_LIMIT,
+            });
+        if (typeof response.latestLedger === "number") observe?.(response.latestLedger);
+        let beyondWindow = false;
+        for (const event of response.events) {
+          if (event.ledger >= endExclusive) {
+            beyondWindow = true;
+            break;
+          }
+          if (event.ledger < fromLedger || event.ledger > toLedger) continue;
+          if (!seen.has(event.id)) {
+            seen.add(event.id);
+            events.push(event);
+          }
+          if (event.ledger > lastProgress) lastProgress = event.ledger;
+        }
+        if (beyondWindow) {
+          reachedWindowEnd = true;
           break;
         }
-        if (event.ledger < fromLedger || event.ledger > toLedger) continue;
-        if (!seen.has(event.id)) {
-          seen.add(event.id);
-          events.push(event);
+        const lastEvent = response.events[response.events.length - 1];
+        const hasContinuation =
+          response.events.length >= EVENT_PAGE_LIMIT ||
+          (lastEvent !== undefined && response.cursor === lastEvent.id);
+        if (!hasContinuation) {
+          const observedLatest =
+            typeof response.latestLedger === "number" ? response.latestLedger : null;
+          if (observedLatest === null || observedLatest < targetLedger) {
+            lastObservedLatest = observedLatest;
+            terminalLag = true;
+            break;
+          }
+          reachedWindowEnd = true;
+          break;
         }
-        if (event.ledger > lastProgress) lastProgress = event.ledger;
+        const nextCursor = response.cursor;
+        if (!nextCursor || nextCursor === cursor) break;
+        cursor = nextCursor;
       }
-      if (beyondWindow) {
-        reachedWindowEnd = true;
+      if (reachedWindowEnd) break;
+      if (!terminalLag) break;
+      if (lagRetries >= MAX_EVENT_LAG_RETRIES) {
+        lagExhausted = true;
         break;
       }
-      const lastEvent = response.events[response.events.length - 1];
-      const hasContinuation =
-        response.events.length >= EVENT_PAGE_LIMIT ||
-        (lastEvent !== undefined && response.cursor === lastEvent.id);
-      if (!hasContinuation) {
-        reachedWindowEnd = true;
+      lagRetries += 1;
+      scanStart = Math.max(windowStart, lastProgress + 1);
+      if (scanStart > targetLedger) {
+        lagExhausted = true;
         break;
       }
-      const nextCursor = response.cursor;
-      if (!nextCursor || nextCursor === cursor) break;
-      cursor = nextCursor;
     }
     if (!reachedWindowEnd) {
       complete = false;
-      warnings.push(
-        `event pagination for ${label} did not reach target ledger ${endExclusive - 1} (stopped at ledger ${lastProgress}) in window [${windowStart}, ${endExclusive}); later events may be missing`,
-      );
+      if (lagExhausted) {
+        const observed =
+          lastObservedLatest === null ? "unknown" : String(lastObservedLatest);
+        warnings.push(
+          `event pagination for ${label} did not reach target ledger ${targetLedger}: requested ledger ${targetLedger}, observed RPC latest ledger ${observed} (stopped at ledger ${lastProgress}) in window [${windowStart}, ${endExclusive}); later events may be missing`,
+        );
+      } else {
+        warnings.push(
+          `event pagination for ${label} did not reach target ledger ${targetLedger} (stopped at ledger ${lastProgress}) in window [${windowStart}, ${endExclusive}); later events may be missing`,
+        );
+      }
       break;
     }
     windowStart = endExclusive;

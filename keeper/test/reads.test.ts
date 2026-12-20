@@ -57,11 +57,15 @@ function event(ledger: number, id: string): Api.EventResponse {
   };
 }
 
-function response(events: Api.EventResponse[], cursor: string): Api.GetEventsResponse {
+function response(
+  events: Api.EventResponse[],
+  cursor: string,
+  latestLedger = 20_000,
+): Api.GetEventsResponse {
   return {
     events,
     cursor,
-    latestLedger: 20_000,
+    latestLedger,
     oldestLedger: 1,
     latestLedgerCloseTime: "1797693747",
     oldestLedgerCloseTime: "1797690000",
@@ -251,5 +255,58 @@ describe("shared read primitives", () => {
     expect(result.events.every((entry) => entry.ledger === 100)).toBe(true);
     expect(calls).toHaveLength(2);
     expect(calls[1]?.cursor).toBe(cursor);
+  });
+
+  it("retries a lagging nonempty terminal page and completes once the node catches up", async () => {
+    const calls: Api.GetEventsRequest[] = [];
+    let lagging = true;
+    const server = {
+      getEvents: vi.fn(async (request: Api.GetEventsRequest) => {
+        calls.push(request);
+        if (lagging) {
+          lagging = false;
+          return response([event(50, "50-0")], cursorFor(50), 99);
+        }
+        return response([], cursorFor(100), 100);
+      }),
+    } as unknown as Server;
+    const result = await fetchEventRange(server, FILTERS, 1, 100, COVER);
+    expect(result.complete).toBe(true);
+    expect(result.warnings).toEqual([]);
+    expect(result.events.map((entry) => entry.id)).toEqual(["50-0"]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatchObject({ startLedger: 1, endLedger: 101 });
+    expect(calls[1]).toMatchObject({ startLedger: 51, endLedger: 101 });
+  });
+
+  it("marks a persisted lagging empty page incomplete with requested and observed ledgers", async () => {
+    const calls: Api.GetEventsRequest[] = [];
+    const server = {
+      getEvents: vi.fn(async (request: Api.GetEventsRequest) => {
+        calls.push(request);
+        return response([], cursorFor(99), 99);
+      }),
+    } as unknown as Server;
+    const result = await fetchEventRange(server, FILTERS, 1, 100, COVER);
+    expect(result.complete).toBe(false);
+    expect(result.events).toEqual([]);
+    expect(result.warnings.join(" ")).toMatch(/requested ledger 100/);
+    expect(result.warnings.join(" ")).toMatch(/observed RPC latest ledger 99/);
+    expect(calls).toHaveLength(4);
+  });
+
+  it("accepts a fully current empty page", async () => {
+    const calls: Api.GetEventsRequest[] = [];
+    const server = {
+      getEvents: vi.fn(async (request: Api.GetEventsRequest) => {
+        calls.push(request);
+        return response([], cursorFor(100), 100);
+      }),
+    } as unknown as Server;
+    const result = await fetchEventRange(server, FILTERS, 1, 100, COVER);
+    expect(result.complete).toBe(true);
+    expect(result.warnings).toEqual([]);
+    expect(result.events).toEqual([]);
+    expect(calls).toHaveLength(1);
   });
 });
