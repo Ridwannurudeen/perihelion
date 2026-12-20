@@ -80,6 +80,8 @@ struct Model {
     stranger: Address,
     price: i128,
     gated_pooled_total: i128,
+    expected_pooled_notes: i128,
+    expected_pooled_gated: i128,
     cover_clawed_total: i128,
     cumulative_payouts: i128,
     registered: Vec<bool>,
@@ -222,6 +224,8 @@ fn new_model(cf: &CoverFixture, count: usize) -> Model {
         stranger,
         price: SCALAR_7,
         gated_pooled_total: 0,
+        expected_pooled_notes: 0,
+        expected_pooled_gated: 0,
         cover_clawed_total: 0,
         cumulative_payouts: 0,
         registered: vec![false; LIQUIDATORS],
@@ -272,6 +276,63 @@ fn orphan_notes(cf: &CoverFixture, escrow: &Address) -> i128 {
         .unwrap_or(0);
     let own = (collateral * reserve.data.b_rate + SCALAR_12 - 1) / SCALAR_12;
     (outstanding - own).max(0)
+}
+
+fn note_withdraw_underlying(f: &Fixture, account: &Address) -> i128 {
+    let reserve = f.pool.get_reserve(&f.note.id);
+    let collateral = f
+        .pool
+        .get_positions(account)
+        .collateral
+        .get(reserve.config.index)
+        .unwrap_or(0);
+    (collateral * reserve.data.b_rate) / SCALAR_12
+}
+
+fn expected_pooled_move(
+    cf: &CoverFixture,
+    escrow: &Address,
+    orphans: i128,
+    gated_before: i128,
+    borrower_gated: i128,
+) -> (i128, i128) {
+    if orphans <= 0 {
+        return (0, 0);
+    }
+    let held = (gated_before - borrower_gated).max(0);
+    let moved = held.min(orphans);
+    let authorized =
+        cf.f.gated.admin.authorized(escrow) && cf.f.gated.admin.authorized(&cf.cover_id);
+    if moved == 0 || authorized {
+        (orphans, moved)
+    } else {
+        (0, 0)
+    }
+}
+
+fn auction_timing_error(cf: &CoverFixture, escrow: &Address) -> Option<Error> {
+    let Ok(Ok(auction)) = cf.f.pool.try_get_auction(&0, escrow) else {
+        return None;
+    };
+    if cf.f.pool.get_config().status <= 1 {
+        return None;
+    }
+    let now = cf.f.env.ledger().sequence();
+    if now >= auction.block + STALE_AUCTION_BLOCKS {
+        return None;
+    }
+    if now > auction.block + 200 {
+        return Some(Error::from_contract_error(
+            EscrowError::AuctionDecaying as u32,
+        ));
+    }
+    if now < auction.block {
+        return Some(Error::from_type_and_code(
+            ScErrorType::Context,
+            ScErrorCode::InvalidAction,
+        ));
+    }
+    None
 }
 
 fn actor_snapshot(cf: &CoverFixture, m: &Model) -> Vec<[i128; 4]> {
@@ -530,12 +591,12 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                 let result = cf
                     .cover
                     .try_open_loan(&borrower, &buyer, &reserve, &maturity);
-                if let Ok(Ok(escrow_id)) = result {
-                    cf.f.gated.admin.set_authorized(&escrow_id, &true);
-                    m.loans[index].escrow = Some(escrow_id);
-                } else {
-                    return;
-                }
+                let escrow_id = match result {
+                    Ok(Ok(escrow_id)) => escrow_id,
+                    other => panic!("open_loan failed: {other:?}"),
+                };
+                cf.f.gated.admin.set_authorized(&escrow_id, &true);
+                m.loans[index].escrow = Some(escrow_id);
             }
             if *activate {
                 if let Some(escrow_id) = m.loans[index].escrow.clone() {
@@ -543,7 +604,28 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                     if escrow.loan().status == Status::Funded {
                         let collateral = m.loans[index].collateral;
                         let borrow = m.loans[index].borrow;
-                        let _ = escrow.try_open(&collateral, &borrow);
+                        let result = escrow.try_open(&collateral, &borrow);
+                        if !cf.f.gated.admin.authorized(&escrow_id) {
+                            assert_eq!(
+                                result.err().unwrap().unwrap(),
+                                Error::from_contract_error(11),
+                                "deauthorized escrow open on {escrow_id:?}"
+                            );
+                            assert_eq!(escrow.loan().status, Status::Funded);
+                        } else if cf.f.pool.get_config().status > 1 {
+                            assert_eq!(
+                                result.err().unwrap().unwrap(),
+                                Error::from_contract_error(1206),
+                                "inactive pool open on {escrow_id:?}"
+                            );
+                            assert_eq!(escrow.loan().status, Status::Funded);
+                        } else {
+                            assert!(
+                                result.is_ok(),
+                                "escrow open failed on {escrow_id:?}: {result:?}"
+                            );
+                            assert_eq!(escrow.loan().status, Status::Open);
+                        }
                     }
                 }
             }
@@ -710,9 +792,13 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                 &f.env,
                 f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, percent)
             ];
-            let _ = f
+            let result = f
                 .pool
                 .try_submit(&liquidator, &liquidator, &liquidator, &request);
+            assert!(
+                result.is_ok(),
+                "fill failed on {escrow_id:?} for {percent}%: {result:?}"
+            );
         }
         Op::Sync { slot } => {
             let start = *slot as usize % count;
@@ -723,7 +809,7 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                     if loan_status(cf, escrow_id) != Status::Funded
                         && orphan_notes(cf, escrow_id) > 0
                     {
-                        chosen = Some(escrow_id.clone());
+                        chosen = Some((i, escrow_id.clone()));
                         break;
                     }
                 }
@@ -733,24 +819,39 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                     let i = (start + off) % count;
                     if let Some(escrow_id) = &m.loans[i].escrow {
                         if loan_status(cf, escrow_id) != Status::Funded {
-                            chosen = Some(escrow_id.clone());
+                            chosen = Some((i, escrow_id.clone()));
                             break;
                         }
                     }
                 }
             }
-            let Some(escrow_id) = chosen else {
+            let Some((index, escrow_id)) = chosen else {
                 return;
             };
+            let orphans = orphan_notes(cf, &escrow_id);
+            let gated_before = gated_balance(cf, &escrow_id);
+            let deferred = m.loans[index].borrower_gated;
+            let (notes_added, gated_moved) =
+                expected_pooled_move(cf, &escrow_id, orphans, gated_before, deferred);
+            let expect_blocked = orphans > 0 && notes_added == 0;
             let escrow = CoveredEscrowClient::new(&cf.f.env, &escrow_id);
             cf.f.env.mock_auths(&[]);
             let result = escrow.try_sync_orphans();
             cf.f.env.mock_all_auths();
-            if let Err(error) = result {
+            if expect_blocked {
                 assert_eq!(
-                    error,
-                    Ok(Error::from_contract_error(EscrowError::SyncBlocked as u32))
+                    result.err().unwrap().unwrap(),
+                    Error::from_contract_error(EscrowError::SyncBlocked as u32),
+                    "sync_orphans on {escrow_id:?} should be blocked"
                 );
+            } else {
+                assert!(
+                    result.is_ok(),
+                    "sync_orphans failed on {escrow_id:?}: {result:?}"
+                );
+                m.expected_pooled_notes += notes_added;
+                m.expected_pooled_gated += gated_moved;
+                m.gated_pooled_total += gated_moved;
             }
         }
         Op::Repay { slot } => {
@@ -783,32 +884,51 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                 usdc_balance(cf, &borrower)
             };
             if max_amount > 0 {
+                let expected_error = auction_timing_error(cf, &escrow_id);
+                let outstanding_before = cf.cover.outstanding(&escrow_id);
+                let gated_before = gated_balance(cf, &escrow_id);
+                let deferred_before = m.loans[index].borrower_gated;
+                let expected_burn = note_withdraw_underlying(&cf.f, &escrow_id);
+                let orphans = (outstanding_before - expected_burn).max(0);
                 let result = escrow.try_repay(&max_amount);
-                let events = cf.f.env.events().all();
-                if result.is_ok() {
-                    let retained =
-                        (gated_balance(cf, &escrow_id) - cf.cover.outstanding(&escrow_id)).max(0);
-                    if retained > 0 {
-                        let e = &cf.f.env;
-                        let topics: soroban_sdk::Vec<Val> =
-                            (Symbol::new(e, "borrower_gated_held"), borrower.clone()).into_val(e);
-                        let topics: soroban_sdk::xdr::VecM<_> = topics.into();
-                        let data: Val = retained.into_val(e);
-                        let data = soroban_sdk::xdr::ScVal::from_val(e, &data);
-                        assert!(events.filter_by_contract(&escrow_id).events().iter().any(
-                            |event| {
-                                let soroban_sdk::xdr::ContractEventBody::V0(body) = &event.body;
-                                body.topics == topics && body.data == data
-                            }
-                        ));
-                    }
-                    m.loans[index].borrower_gated = retained;
-                    assert_settled_positions(
-                        cf,
-                        &escrow_id,
-                        &format!("repay loan {index}"),
+                if let Some(expected) = expected_error {
+                    assert_eq!(
+                        result.err().unwrap().unwrap(),
+                        expected,
+                        "repay on {escrow_id:?} returned an unexpected error"
                     );
+                    assert_eq!(loan_status(cf, &escrow_id), Status::Open);
+                    assert_eq!(cf.cover.outstanding(&escrow_id), outstanding_before);
+                    assert_eq!(gated_balance(cf, &escrow_id), gated_before);
+                    return;
                 }
+                assert!(result.is_ok(), "repay failed on {escrow_id:?}: {result:?}");
+                let events = cf.f.env.events().all();
+                let (notes_added, gated_moved) =
+                    expected_pooled_move(cf, &escrow_id, orphans, gated_before, deferred_before);
+                m.expected_pooled_notes += notes_added;
+                m.expected_pooled_gated += gated_moved;
+                m.gated_pooled_total += gated_moved;
+                let retained =
+                    (gated_balance(cf, &escrow_id) - cf.cover.outstanding(&escrow_id)).max(0);
+                if retained > 0 {
+                    let e = &cf.f.env;
+                    let topics: soroban_sdk::Vec<Val> =
+                        (Symbol::new(e, "borrower_gated_held"), borrower.clone()).into_val(e);
+                    let topics: soroban_sdk::xdr::VecM<_> = topics.into();
+                    let data: Val = retained.into_val(e);
+                    let data = soroban_sdk::xdr::ScVal::from_val(e, &data);
+                    assert!(events
+                        .filter_by_contract(&escrow_id)
+                        .events()
+                        .iter()
+                        .any(|event| {
+                            let soroban_sdk::xdr::ContractEventBody::V0(body) = &event.body;
+                            body.topics == topics && body.data == data
+                        }));
+                }
+                m.loans[index].borrower_gated = retained;
+                assert_settled_positions(cf, &escrow_id, &format!("repay loan {index}"));
             }
         }
         Op::Settle { slot, stranger } => {
@@ -846,6 +966,11 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                 cf.f.usdc.admin.mint(&caller, &minted);
                 m.usdc_total += minted;
             }
+            let outstanding_before = cf.cover.outstanding(&escrow_id);
+            let gated_before = gated_balance(cf, &escrow_id);
+            let deferred_before = m.loans[index].borrower_gated;
+            let expected_burn = note_withdraw_underlying(&cf.f, &escrow_id);
+            let orphans = (outstanding_before - expected_burn).max(0);
             let result = escrow.try_settle(&caller, &max_topup);
             if let Err(e) = result {
                 let err = e.unwrap();
@@ -865,6 +990,11 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                     "failed settle changed loan status on {escrow_id:?}"
                 );
             } else {
+                let (notes_added, gated_moved) =
+                    expected_pooled_move(cf, &escrow_id, orphans, gated_before, deferred_before);
+                m.expected_pooled_notes += notes_added;
+                m.expected_pooled_gated += gated_moved;
+                m.gated_pooled_total += gated_moved;
                 assert_eq!(
                     loan_status(cf, &escrow_id),
                     Status::Settled,
@@ -958,6 +1088,7 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                 let actual = before - after;
                 assert_eq!(actual, amount, "cover clawback amount mismatch");
                 m.pending_cover_clawed = actual;
+                m.expected_pooled_gated -= actual;
             }
         }
         Op::SetAuthorized { target, authorized } => {
@@ -1043,7 +1174,8 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
             }
             let holder = m.liquidators[index].clone();
             let pending = m.pending_redeem[index];
-            let notes_before = cf.cover.pooled_notes();
+            let notes_before = m.expected_pooled_notes;
+            assert_eq!(cf.cover.pooled_notes(), notes_before);
             let note_before = note_balance(cf, &holder);
             let total_pending = pending_notes(m);
             if pending > 0 {
@@ -1137,8 +1269,10 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                 );
                 return;
             }
-            let notes_before = cf.cover.pooled_notes();
-            let gated_before = cf.cover.pooled_gated();
+            let notes_before = m.expected_pooled_notes;
+            let gated_before = m.expected_pooled_gated;
+            assert_eq!(cf.cover.pooled_notes(), notes_before);
+            assert_eq!(cf.cover.pooled_gated(), gated_before);
             let holder_gated_before = gated_balance(cf, &holder);
             let cover_gated_before = gated_balance(cf, &cf.cover_id);
             if cf.f.env.ledger().sequence() < m.pending_ready[index] {
@@ -1194,8 +1328,10 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                     expected,
                     "redeem payout not pro rata"
                 );
-                assert_eq!(cf.cover.pooled_notes(), notes_before - pending);
-                assert_eq!(cf.cover.pooled_gated(), gated_before - expected);
+                m.expected_pooled_notes -= pending;
+                m.expected_pooled_gated -= expected;
+                assert_eq!(cf.cover.pooled_notes(), m.expected_pooled_notes);
+                assert_eq!(cf.cover.pooled_gated(), m.expected_pooled_gated);
                 assert_eq!(
                     gated_balance(cf, &cf.cover_id),
                     cover_gated_before - expected
@@ -1218,8 +1354,10 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
             }
             let holder = m.liquidators[index].clone();
             let pending = m.pending_redeem[index];
-            let notes_before = cf.cover.pooled_notes();
-            let gated_before = cf.cover.pooled_gated();
+            let notes_before = m.expected_pooled_notes;
+            let gated_before = m.expected_pooled_gated;
+            assert_eq!(cf.cover.pooled_notes(), notes_before);
+            assert_eq!(cf.cover.pooled_gated(), gated_before);
             let note_before = note_balance(cf, &holder);
             sign_cancel_redeem(&cf.f.env, &cf.cover_id, &holder);
             let res = cf.cover.try_cancel_redeem(&holder);
@@ -1322,6 +1460,7 @@ fn assert_isolated(
 fn step(cf: &CoverFixture, m: &mut Model, op: &Op, index: usize) {
     let before = actor_snapshot(cf, m);
     let cover_before = gated_balance(cf, &cf.cover_id);
+    let expected_gated_before = m.expected_pooled_gated;
     m.pending_redeem_payout = 0;
     m.pending_cover_clawed = 0;
     execute(cf, m, op);
@@ -1346,14 +1485,13 @@ fn step(cf: &CoverFixture, m: &mut Model, op: &Op, index: usize) {
             );
             m.cover_clawed_total += clawed;
         }
-        _ => {
-            assert!(
-                cover_after >= cover_before,
-                "step {index} {op:?}: unexpected cover GATED decrease"
-            );
-            m.gated_pooled_total += cover_after - cover_before;
-        }
+        _ => {}
     }
+    assert_eq!(
+        cover_after - cover_before,
+        m.expected_pooled_gated - expected_gated_before,
+        "step {index} {op:?}: cover GATED balance changed unexpectedly"
+    );
 
     let context = format!("after step {index}: {op:?}");
     assert_isolated(cf, m, m.last_target, &before, &context);
@@ -1369,6 +1507,23 @@ fn assert_settled_positions(cf: &CoverFixture, escrow_id: &Address, context: &st
     assert!(
         positions.collateral.is_empty(),
         "{context}: settled Blend position still has collateral"
+    );
+    assert!(
+        positions.supply.is_empty(),
+        "{context}: settled Blend position still has supply"
+    );
+    let cover = cf.f.pool.get_positions(&cf.cover_id);
+    assert!(
+        cover.liabilities.is_empty(),
+        "{context}: cover Blend position still has liabilities"
+    );
+    assert!(
+        cover.collateral.is_empty(),
+        "{context}: cover Blend position still has collateral"
+    );
+    assert!(
+        cover.supply.is_empty(),
+        "{context}: cover Blend position still has supply"
     );
     assert!(
         cf.f.pool.try_get_auction(&0, escrow_id).is_err(),
@@ -1401,8 +1556,17 @@ fn assert_invariants(cf: &CoverFixture, m: &Model, context: &str) {
             );
         }
     }
-    let pooled_notes = cf.cover.pooled_notes();
-    assert!(pooled_notes >= 0, "{context}: negative pooled_notes");
+    let pooled_notes = m.expected_pooled_notes;
+    assert!(
+        pooled_notes >= 0,
+        "{context}: negative expected pooled_notes"
+    );
+    assert_eq!(
+        cf.cover.pooled_notes(),
+        pooled_notes,
+        "{context}: contract pooled_notes {} != expected {pooled_notes}",
+        cf.cover.pooled_notes()
+    );
     let pending = pending_notes(m);
     assert!(pending >= 0, "{context}: negative pending notes");
     assert_eq!(
@@ -1450,15 +1614,23 @@ fn assert_invariants(cf: &CoverFixture, m: &Model, context: &str) {
 
     let cover_balance = gated_balance(cf, &cf.cover_id);
     let pooled_gated = cf.cover.pooled_gated();
-    assert!(pooled_gated >= 0, "{context}: negative pooled_gated");
-    assert!(
-        pooled_gated <= cover_balance,
-        "{context}: pooled_gated {pooled_gated} exceeds cover balance {cover_balance}"
+    assert_eq!(
+        pooled_gated, cover_balance,
+        "{context}: available pooled_gated {pooled_gated} != cover balance {cover_balance}"
     );
     assert_eq!(
-        cover_balance,
-        m.gated_pooled_total - m.cover_clawed_total - m.cumulative_payouts,
+        pooled_gated, m.expected_pooled_gated,
+        "{context}: contract pooled_gated {pooled_gated} != expected {}",
+        m.expected_pooled_gated
+    );
+    assert_eq!(
+        cover_balance, m.expected_pooled_gated,
         "{context}: cover GATED accounting mismatch"
+    );
+    assert_eq!(
+        m.expected_pooled_gated,
+        m.gated_pooled_total - m.cover_clawed_total - m.cumulative_payouts,
+        "{context}: expected pooled GATED does not reconcile contributions, clawbacks and payouts"
     );
     assert!(
         m.cumulative_payouts <= m.gated_pooled_total - m.cover_clawed_total,
@@ -1488,8 +1660,14 @@ fn assert_invariants(cf: &CoverFixture, m: &Model, context: &str) {
         let cash = usdc_balance(cf, escrow_id);
         let held = gated_balance(cf, escrow_id);
         let outstanding = cf.cover.outstanding(escrow_id);
-        let excess = (held - outstanding - loan.borrower_gated).max(0);
-        assert!(cash >= 0 && excess >= 0);
+        let entitled = outstanding + loan.borrower_gated;
+        assert!(
+            held + loan.escrow_clawed >= entitled,
+            "{context}: settled loan {i} GATED {held} + clawed {} < outstanding {outstanding} + deferred {}",
+            loan.escrow_clawed,
+            loan.borrower_gated
+        );
+        let excess = (held - entitled).max(0);
         if loan.claim_done {
             assert_eq!(
                 cash, 0,
@@ -1548,20 +1726,31 @@ fn drive_liveness(cf: &CoverFixture, m: &mut Model) {
                     cf.f.usdc.admin.mint(&caller, &minted);
                     m.usdc_total += minted;
                 }
+                let outstanding_before = cf.cover.outstanding(&escrow_id);
+                let gated_before = gated_balance(cf, &escrow_id);
+                let deferred_before = m.loans[slot].borrower_gated;
+                let expected_burn = note_withdraw_underlying(&cf.f, &escrow_id);
+                let orphans = (outstanding_before - expected_burn).max(0);
                 let escrow = CoveredEscrowClient::new(&cf.f.env, &escrow_id);
                 let result = escrow.try_settle(&caller, &max_topup);
                 assert!(
                     result.is_ok(),
                     "liveness settle failed for loan {slot} with max_topup {max_topup}"
                 );
+                let (notes_added, gated_moved) =
+                    expected_pooled_move(cf, &escrow_id, orphans, gated_before, deferred_before);
+                m.expected_pooled_notes += notes_added;
+                m.expected_pooled_gated += gated_moved;
+                m.gated_pooled_total += gated_moved;
                 assert_eq!(loan_status(cf, &escrow_id), Status::Settled);
                 assert_settled_positions(cf, &escrow_id, &format!("liveness settle loan {slot}"));
                 let cover_after = gated_balance(cf, &cf.cover_id);
-                assert!(
-                    cover_after >= cover_before,
-                    "liveness settle decreased cover GATED"
+                assert_eq!(
+                    cover_after - cover_before,
+                    gated_moved,
+                    "liveness settle cover GATED delta mismatch"
                 );
-                m.gated_pooled_total += cover_after - cover_before;
+                assert_eq!(cover_after, m.expected_pooled_gated);
             }
         }
         let context = format!("liveness loan {slot}");
@@ -1612,6 +1801,161 @@ fn run_ops(ops: &[Op], loan_count: usize) {
         step(&cf, &mut model, op, index);
     }
     drive_liveness(&cf, &mut model);
+}
+
+#[test]
+fn deterministic_pending_redemptions_rejections_and_completion() {
+    let cf = CoverFixture::new_without_snapshots();
+    cf.f.env.mock_all_auths();
+    let mut model = new_model(&cf, 3);
+    let setup_ops = [
+        Op::Open {
+            slot: 0,
+            activate: true,
+        },
+        Op::Open {
+            slot: 1,
+            activate: true,
+        },
+        Op::Open {
+            slot: 2,
+            activate: true,
+        },
+        Op::Price { pick: 2 },
+        Op::Auction { slot: 0 },
+        Op::Fill {
+            slot: 0,
+            who: 0,
+            percent: 1,
+        },
+        Op::Auction { slot: 2 },
+        Op::Fill {
+            slot: 2,
+            who: 1,
+            percent: 1,
+        },
+        Op::Settle {
+            slot: 0,
+            stranger: false,
+        },
+        Op::Settle {
+            slot: 2,
+            stranger: false,
+        },
+        Op::RegisterRedeemer { who: 0 },
+        Op::RegisterRedeemer { who: 1 },
+        Op::WithdrawNote { who: 0 },
+        Op::WithdrawNote { who: 1 },
+        Op::RequestRedeem {
+            who: 0,
+            pick: 1,
+            min_pick: 4,
+        },
+        Op::RequestRedeem {
+            who: 1,
+            pick: 0,
+            min_pick: 0,
+        },
+    ];
+    for (index, op) in setup_ops.iter().enumerate() {
+        step(&cf, &mut model, op, index);
+    }
+    assert!(
+        model.pending_redeem.iter().all(|&pending| pending > 0),
+        "pending={:?} notes=({}, {}) registered={:?} expected={}/{} loans={:?}",
+        model.pending_redeem,
+        cf.f.note.token.balance(&model.liquidators[0]),
+        cf.f.note.token.balance(&model.liquidators[1]),
+        model.registered,
+        model.expected_pooled_notes,
+        model.expected_pooled_gated,
+        model
+            .loans
+            .iter()
+            .map(|loan| loan.escrow.as_ref().map(|id| loan_status(&cf, id)))
+            .collect::<std::vec::Vec<_>>()
+    );
+    assert_eq!(model.expected_pooled_notes, 20_000_000_000);
+    assert_eq!(model.expected_pooled_gated, 20_000_000_000);
+
+    let index = setup_ops.len();
+    step(&cf, &mut model, &Op::Advance { pick: 3 }, index);
+    step(&cf, &mut model, &Op::CompleteRedeem { who: 0 }, index + 1);
+    assert_eq!(model.pending_redeem[0], 5_000_000_000);
+    assert_eq!(model.expected_pooled_notes, 20_000_000_000);
+
+    step(&cf, &mut model, &Op::CancelRedeem { who: 0 }, index + 2);
+    assert_eq!(model.pending_redeem[0], 0);
+    assert_eq!(model.pending_redeem[1], 10_000_000_000);
+    assert_eq!(model.expected_pooled_notes, 20_000_000_000);
+
+    step(&cf, &mut model, &Op::CompleteRedeem { who: 1 }, index + 3);
+    assert_eq!(model.pending_redeem[1], 0);
+    assert_eq!(model.expected_pooled_notes, 10_000_000_000);
+    assert_eq!(model.expected_pooled_gated, 10_000_000_000);
+
+    step(
+        &cf,
+        &mut model,
+        &Op::RequestRedeem {
+            who: 0,
+            pick: 0,
+            min_pick: 3,
+        },
+        index + 4,
+    );
+    assert_eq!(model.pending_redeem[0], 10_000_000_000);
+    step(&cf, &mut model, &Op::Advance { pick: 3 }, index + 5);
+    step(&cf, &mut model, &Op::CompleteRedeem { who: 0 }, index + 6);
+    assert_eq!(model.pending_redeem[0], 0);
+    assert_eq!(model.expected_pooled_notes, 0);
+    assert_eq!(model.expected_pooled_gated, 0);
+    assert_eq!(model.cumulative_payouts, 20_000_000_000);
+}
+
+#[test]
+fn deterministic_deferred_withdrawal_succeeds_after_reauthorization() {
+    let cf = CoverFixture::new_without_snapshots();
+    let f = &cf.f;
+    let e = &f.env;
+    e.mock_all_auths();
+    let maturity = e.ledger().timestamp() + 500;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let escrow_id = cf.open_loan(&borrower, &buyer, RESERVE, maturity);
+    let escrow = CoveredEscrowClient::new(e, &escrow_id);
+    escrow.open(&COLLATERAL, &LOAN);
+    let debt = cf.usdc_debt(&escrow_id);
+    let have = f.usdc.token.balance(&borrower);
+    if have < debt {
+        f.usdc.admin.mint(&borrower, &(debt - have));
+    }
+
+    f.gated.admin.set_authorized(&borrower, &false);
+    escrow.repay(&debt);
+    assert_eq!(escrow.loan().status, Status::Settled);
+    assert_eq!(f.gated.token.balance(&borrower), 0);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+    assert_eq!(f.usdc.token.balance(&buyer), RESERVE);
+
+    sign_withdraw_gated(e, &escrow_id, &borrower);
+    let blocked = escrow.try_withdraw_gated();
+    e.mock_all_auths();
+    assert!(blocked.is_err(), "deauthorized borrower cannot withdraw");
+    assert_eq!(f.gated.token.balance(&borrower), 0);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+
+    f.gated.admin.set_authorized(&borrower, &true);
+    sign_withdraw_gated(e, &escrow_id, &borrower);
+    let withdrawn = escrow.try_withdraw_gated();
+    e.mock_all_auths();
+    assert!(
+        withdrawn.is_ok(),
+        "withdraw_gated failed after reauthorization: {withdrawn:?}"
+    );
+    assert_eq!(f.gated.token.balance(&borrower), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&escrow_id), 0);
 }
 
 proptest! {

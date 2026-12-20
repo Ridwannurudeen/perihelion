@@ -7,7 +7,7 @@ use cover::CoverError;
 use covered_escrow::{CoveredEscrowClient, Status};
 use issuer_controller::IssuerControllerClient;
 use soroban_sdk::{
-    testutils::{Address as _, MockAuth, MockAuthInvoke},
+    testutils::{Address as _, AuthorizedFunction, MockAuth, MockAuthInvoke},
     vec, Address, BytesN, Env, IntoVal, Symbol, Val, Vec,
 };
 
@@ -28,6 +28,24 @@ struct Market<'a> {
     buyer2: Address,
     escrow_id: Address,
     maturity: u64,
+    issuer_actions: std::vec::Vec<(Address, Symbol)>,
+}
+
+fn issuer_auth_calls(e: &Env, issuer: &Address) -> std::vec::Vec<(Address, Symbol)> {
+    e.auths()
+        .into_iter()
+        .filter_map(|(address, invocation)| {
+            if &address != issuer {
+                return None;
+            }
+            match invocation.function {
+                AuthorizedFunction::Contract((contract, fn_name, _args)) => {
+                    Some((contract, fn_name))
+                }
+                _ => panic!("unexpected issuer authorization root"),
+            }
+        })
+        .collect()
 }
 
 /// Build the market, reset the cover to unauthorized, hand GATED's admin to a
@@ -60,6 +78,7 @@ fn setup_market() -> Market<'static> {
         },
     }]);
     cf.f.gated.admin.set_admin(&controller_id);
+    let mut issuer_actions = issuer_auth_calls(e, &issuer);
     assert_eq!(cf.f.gated.admin.admin(), controller_id);
 
     let controller = IssuerControllerClient::new(e, &controller_id);
@@ -73,6 +92,7 @@ fn setup_market() -> Market<'static> {
         },
     }]);
     controller.approve_cover(&cf.cover_id);
+    issuer_actions.extend(issuer_auth_calls(e, &issuer));
     assert!(cf.f.gated.admin.authorized(&cf.cover_id));
 
     let maturity = e.ledger().timestamp() + 30 * 24 * 3600;
@@ -91,6 +111,7 @@ fn setup_market() -> Market<'static> {
         buyer2,
         escrow_id,
         maturity,
+        issuer_actions,
     }
 }
 
@@ -253,6 +274,10 @@ fn open_loan_and_escrow(m: &Market) -> CoveredEscrowClient<'static> {
 
     e.mock_auths(&[]);
     controller.authorize_escrow(&m.cf.cover_id, &m.escrow_id);
+    assert!(
+        e.auths().is_empty(),
+        "authorize_escrow is permissionless and requires no auth"
+    );
     assert!(m.cf.f.gated.admin.authorized(&m.escrow_id));
 
     sign_escrow_open(e, m);
@@ -367,13 +392,14 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
     let e = &m.cf.f.env;
     let f = &m.cf.f;
     let controller = IssuerControllerClient::new(e, &m.controller_id);
-    // setup_market used two issuer actions: set_admin(controller) and
-    // approve_cover(cover).
-    let mut issuer_actions = 2u32;
+    // setup_market recorded two issuer actions: set_admin(controller) and
+    // approve_cover(cover). Everything below observes required root auths.
+    let mut observer_issuer_auths = m.issuer_actions.clone();
+    assert_eq!(observer_issuer_auths.len(), 2);
 
     let first_escrow = open_loan_and_escrow(&m);
     e.mock_all_auths();
-    assert_eq!(issuer_actions, 2);
+    assert_eq!(observer_issuer_auths.len(), 2);
 
     // A second loan is authorized before the cover is revoked and stays an
     // existing obligation the issuer does not re-approve.
@@ -390,11 +416,15 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
     assert_eq!(returned, escrow2_id);
     e.mock_auths(&[]);
     controller.authorize_escrow(&m.cf.cover_id, &escrow2_id);
+    assert!(
+        e.auths().is_empty(),
+        "second authorize_escrow is permissionless"
+    );
     sign_escrow_open_for(e, &f.gated.id, &escrow2_id, &m.borrower2, COLLATERAL, LOAN);
     let escrow2 = CoveredEscrowClient::new(e, &escrow2_id);
     escrow2.open(&COLLATERAL, &LOAN);
     e.mock_all_auths();
-    assert_eq!(issuer_actions, 2);
+    assert_eq!(observer_issuer_auths.len(), 2);
 
     let liquidator = Address::generate(e);
     f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
@@ -467,7 +497,8 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
         (liquidator.clone(), true),
     );
     controller.set_authorized(&liquidator, &true);
-    issuer_actions += 1;
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
+    assert_eq!(observer_issuer_auths.len(), 3);
     assert!(f.gated.admin.authorized(&liquidator));
 
     sign_register_redeemer(e, &m.cf.cover_id, &liquidator);
@@ -500,7 +531,7 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
         .request_redeem(&liquidator, &held_note, &held_note);
     e.mock_all_auths();
     assert_eq!(pending_notes(&m.cf), held_note);
-    assert_eq!(issuer_actions, 3);
+    assert_eq!(observer_issuer_auths.len(), 3);
 
     owner_auth(
         e,
@@ -510,7 +541,8 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
         (m.cf.cover_id.clone(),),
     );
     controller.revoke_cover(&m.cf.cover_id);
-    issuer_actions += 1;
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
+    assert_eq!(observer_issuer_auths.len(), 4);
     assert!(!f.gated.admin.authorized(&m.cf.cover_id));
     assert!(f.gated.admin.authorized(&m.escrow_id));
     assert!(f.gated.admin.authorized(&escrow2_id));
@@ -539,6 +571,10 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
     m.cf.f.jump_blocks(REDEEM_DELAY);
     e.mock_auths(&[]);
     let blocked_complete = m.cf.cover.try_complete_redeem(&liquidator);
+    assert!(
+        e.auths().is_empty(),
+        "blocked complete_redeem requires no auth"
+    );
     e.mock_all_auths();
     assert!(blocked_complete.is_err());
     assert_eq!(pending_notes(&m.cf), held_note);
@@ -553,7 +589,8 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
         (m.issuer.clone(),),
     );
     controller.set_admin(&m.issuer);
-    issuer_actions += 1;
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
+    assert_eq!(observer_issuer_auths.len(), 5);
     assert_eq!(f.gated.admin.admin(), m.issuer);
     assert!(!f.gated.admin.authorized(&m.cf.cover_id));
 
@@ -567,7 +604,8 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
         },
     }]);
     f.gated.admin.set_admin(&m.controller_id);
-    issuer_actions += 1;
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
+    assert_eq!(observer_issuer_auths.len(), 6);
     assert_eq!(f.gated.admin.admin(), m.controller_id);
     assert!(!f.gated.admin.authorized(&m.cf.cover_id));
 
@@ -579,15 +617,29 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
         (m.cf.cover_id.clone(),),
     );
     controller.approve_cover(&m.cf.cover_id);
-    issuer_actions += 1;
+    observer_issuer_auths.extend(issuer_auth_calls(e, &m.issuer));
+    assert_eq!(observer_issuer_auths.len(), 7);
     assert!(f.gated.admin.authorized(&m.cf.cover_id));
 
     e.mock_auths(&[]);
     m.cf.cover.complete_redeem(&liquidator);
+    assert!(
+        e.auths().is_empty(),
+        "complete_redeem is permissionless and requires no auth"
+    );
     e.mock_all_auths();
     assert_eq!(f.gated.token.balance(&liquidator), held_note);
     assert_eq!(pending_notes(&m.cf), 0);
     assert_eq!(m.cf.cover.pooled_notes(), 0);
     assert_eq!(m.cf.cover.pooled_gated(), 0);
-    assert_eq!(issuer_actions, 7);
+    let expected_issuer_auths = std::vec![
+        (f.gated.id.clone(), Symbol::new(e, "set_admin")),
+        (m.controller_id.clone(), Symbol::new(e, "approve_cover")),
+        (m.controller_id.clone(), Symbol::new(e, "set_authorized")),
+        (m.controller_id.clone(), Symbol::new(e, "revoke_cover")),
+        (m.controller_id.clone(), Symbol::new(e, "set_admin")),
+        (f.gated.id.clone(), Symbol::new(e, "set_admin")),
+        (m.controller_id.clone(), Symbol::new(e, "approve_cover")),
+    ];
+    assert_eq!(observer_issuer_auths, expected_issuer_auths);
 }

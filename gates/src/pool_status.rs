@@ -8,7 +8,7 @@ use soroban_sdk::{
     testutils::{Address as _, MockAuth, MockAuthInvoke},
     vec,
     xdr::{ScErrorCode, ScErrorType},
-    Address, Env, Error, IntoVal,
+    Address, Env, Error, IntoVal, Symbol,
 };
 
 use crate::fixture::*;
@@ -579,6 +579,140 @@ fn note_backing(f: &Fixture, escrow: &Address) -> i128 {
     }
 }
 
+fn stored_pooled_gated(cf: &CoverFixture) -> i128 {
+    cf.f.env.as_contract(&cf.cover_id, || {
+        cf.f.env
+            .storage()
+            .instance()
+            .get(&vec![&cf.f.env, Symbol::new(&cf.f.env, "PooledGated")])
+            .unwrap_or(0)
+    })
+}
+
+struct MixedFillSnapshot {
+    escrow_positions: crate::blend::pool::Positions,
+    cover_positions: crate::blend::pool::Positions,
+    auction: crate::blend::pool::AuctionData,
+    outstanding: i128,
+    pooled_notes: i128,
+    pooled_gated: i128,
+    stored_pooled_gated: i128,
+    backstop_debt: i128,
+    buyer: i128,
+    borrower: i128,
+    stranger: i128,
+    escrow_cash: i128,
+    pool_cash: i128,
+    cover_cash: i128,
+    liquidator_cash: i128,
+    escrow_gated: i128,
+    cover_gated: i128,
+    buyer_gated: i128,
+    borrower_gated: i128,
+    liquidator_gated: i128,
+}
+
+impl MixedFillSnapshot {
+    fn capture(cf: &CoverFixture, loan: &Loan, liquidator: &Address, stranger: &Address) -> Self {
+        let f = &cf.f;
+        Self {
+            escrow_positions: f.pool.get_positions(&loan.escrow),
+            cover_positions: f.pool.get_positions(&cf.cover_id),
+            auction: f.pool.get_auction(&0, &loan.escrow),
+            outstanding: cf.cover.outstanding(&loan.escrow),
+            pooled_notes: cf.cover.pooled_notes(),
+            pooled_gated: cf.cover.pooled_gated(),
+            stored_pooled_gated: stored_pooled_gated(cf),
+            backstop_debt: backstop_debt(f),
+            buyer: f.usdc.token.balance(&loan.buyer),
+            borrower: f.usdc.token.balance(&loan.borrower),
+            stranger: f.usdc.token.balance(stranger),
+            escrow_cash: f.usdc.token.balance(&loan.escrow),
+            pool_cash: f.usdc.token.balance(&f.pool.address),
+            cover_cash: f.usdc.token.balance(&cf.cover_id),
+            liquidator_cash: f.usdc.token.balance(liquidator),
+            escrow_gated: f.gated.token.balance(&loan.escrow),
+            cover_gated: f.gated.token.balance(&cf.cover_id),
+            buyer_gated: f.gated.token.balance(&loan.buyer),
+            borrower_gated: f.gated.token.balance(&loan.borrower),
+            liquidator_gated: f.gated.token.balance(liquidator),
+        }
+    }
+
+    fn assert_unchanged(
+        &self,
+        cf: &CoverFixture,
+        loan: &Loan,
+        liquidator: &Address,
+        stranger: &Address,
+        context: &str,
+    ) {
+        let after = Self::capture(cf, loan, liquidator, stranger);
+        assert_eq!(
+            after.outstanding, self.outstanding,
+            "{context}: outstanding"
+        );
+        assert_eq!(
+            after.pooled_notes, self.pooled_notes,
+            "{context}: pooled_notes"
+        );
+        assert_eq!(
+            after.pooled_gated, self.pooled_gated,
+            "{context}: pooled_gated"
+        );
+        assert_eq!(
+            after.stored_pooled_gated, self.stored_pooled_gated,
+            "{context}: stored PooledGated"
+        );
+        assert_eq!(
+            after.backstop_debt, self.backstop_debt,
+            "{context}: backstop debt"
+        );
+        assert_eq!(after.auction, self.auction, "{context}: auction");
+        assert_eq!(
+            after.escrow_positions, self.escrow_positions,
+            "{context}: escrow positions"
+        );
+        assert_eq!(
+            after.cover_positions, self.cover_positions,
+            "{context}: cover positions"
+        );
+        assert_eq!(after.buyer, self.buyer, "{context}: buyer cash");
+        assert_eq!(after.borrower, self.borrower, "{context}: borrower cash");
+        assert_eq!(after.stranger, self.stranger, "{context}: stranger cash");
+        assert_eq!(
+            after.escrow_cash, self.escrow_cash,
+            "{context}: escrow cash"
+        );
+        assert_eq!(after.pool_cash, self.pool_cash, "{context}: pool cash");
+        assert_eq!(after.cover_cash, self.cover_cash, "{context}: cover cash");
+        assert_eq!(
+            after.liquidator_cash, self.liquidator_cash,
+            "{context}: liquidator cash"
+        );
+        assert_eq!(
+            after.escrow_gated, self.escrow_gated,
+            "{context}: escrow GATED"
+        );
+        assert_eq!(
+            after.cover_gated, self.cover_gated,
+            "{context}: cover GATED"
+        );
+        assert_eq!(
+            after.buyer_gated, self.buyer_gated,
+            "{context}: buyer GATED"
+        );
+        assert_eq!(
+            after.borrower_gated, self.borrower_gated,
+            "{context}: borrower GATED"
+        );
+        assert_eq!(
+            after.liquidator_gated, self.liquidator_gated,
+            "{context}: liquidator GATED"
+        );
+    }
+}
+
 /// The funded mixed-fill regression: an ordinary settlement after a mixed
 /// early/late outside fill whose auction lot is smaller than the escrow's
 /// remaining NOTE. With zero or insufficient caller funding it fails
@@ -594,11 +728,16 @@ fn funded_mixed_fill_settles_and_reconciles_cash() {
     let debt = cf.usdc_debt(&loan.escrow);
     let kept = note_backing(f, &loan.escrow);
     let buyer_cap = RESERVE * kept / COLLATERAL;
+    let shortfall = debt - buyer_cap;
+    assert_eq!(debt, 3_387_464_535);
+    assert_eq!(kept, 2_575_000_000);
+    assert_eq!(buyer_cap, 2_575_000_000);
+    assert_eq!(shortfall, 812_464_535);
     assert!(kept < COLLATERAL);
     assert!(debt > buyer_cap, "debt {debt} <= buyer cap {buyer_cap}");
-    let shortfall = debt - buyer_cap;
     assert!(shortfall > 0);
 
+    let zero_snapshot = MixedFillSnapshot::capture(&cf, &loan, &liquidator, &stranger);
     sign_settle(&f.env, &loan.escrow, &stranger);
     let failed = escrow.try_settle(&stranger, &0);
     f.env.mock_all_auths();
@@ -609,9 +748,12 @@ fn funded_mixed_fill_settles_and_reconciles_cash() {
     assert_eq!(escrow.loan().status, Status::Open);
     assert_eq!(f.usdc.token.balance(&loan.escrow), RESERVE);
     assert!(f.pool.try_get_auction(&0, &loan.escrow).is_ok());
+    zero_snapshot.assert_unchanged(&cf, &loan, &liquidator, &stranger, "zero topup rejection");
 
     let under = shortfall - 1;
+    assert_eq!(under, 812_464_534);
     f.usdc.admin.mint(&stranger, &under);
+    let under_snapshot = MixedFillSnapshot::capture(&cf, &loan, &liquidator, &stranger);
     sign_settle_topup(&f.env, &loan.escrow, &f.usdc.id, &stranger, under, 0);
     let failed = escrow.try_settle(&stranger, &under);
     f.env.mock_all_auths();
@@ -622,6 +764,13 @@ fn funded_mixed_fill_settles_and_reconciles_cash() {
     assert_eq!(escrow.loan().status, Status::Open);
     assert_eq!(f.usdc.token.balance(&loan.escrow), RESERVE);
     assert_eq!(f.usdc.token.balance(&stranger), under);
+    under_snapshot.assert_unchanged(
+        &cf,
+        &loan,
+        &liquidator,
+        &stranger,
+        "under-shortfall rejection",
+    );
 
     f.usdc.admin.mint(&stranger, &1);
     assert_eq!(f.usdc.token.balance(&stranger), shortfall);
@@ -634,6 +783,7 @@ fn funded_mixed_fill_settles_and_reconciles_cash() {
     let liquidator_before = f.usdc.token.balance(&liquidator);
     let liquidator_debt_before = cf.usdc_debt(&liquidator);
     let backstop_before = backstop_debt(f);
+    assert_eq!(backstop_before, 0);
     assert_eq!(escrow_before, RESERVE);
     assert_eq!(buyer_before, 0);
     assert_eq!(borrower_before, LOAN);
@@ -651,8 +801,10 @@ fn funded_mixed_fill_settles_and_reconciles_cash() {
     assert_settled_clean(&cf, &loan.escrow, cover_before);
 
     let pooled = cf.cover.pooled_notes();
+    assert_eq!(pooled, 7_425_000_000);
     assert_eq!(pooled, cf.cover.pooled_gated());
     assert_eq!(pooled, COLLATERAL - kept);
+    assert_eq!(stored_pooled_gated(&cf), 7_425_000_000);
     assert_eq!(f.usdc.token.balance(&stranger), stranger_before - shortfall);
     assert_eq!(f.usdc.token.balance(&loan.borrower), borrower_before);
     assert_eq!(f.usdc.token.balance(&loan.buyer), buyer_before);
@@ -663,11 +815,13 @@ fn funded_mixed_fill_settles_and_reconciles_cash() {
         "the pool received the full debt"
     );
     assert_eq!(backstop_debt(f), backstop_before);
+    assert_eq!(backstop_debt(f), 0);
     assert_eq!(f.usdc.token.balance(&liquidator), liquidator_before);
     assert_eq!(cf.usdc_debt(&liquidator), liquidator_debt_before);
 
     claim(f, &loan);
     let buyer_returned = f.usdc.token.balance(&loan.buyer) - buyer_before;
+    assert_eq!(buyer_returned, 7_425_000_000);
     assert_eq!(buyer_returned, RESERVE - buyer_cap);
     assert_eq!(f.gated.token.balance(&loan.buyer), kept);
     assert_eq!(f.gated.token.balance(&cf.cover_id), pooled);

@@ -19,6 +19,7 @@ const SCALAR_12: i128 = 1_000_000_000_000;
 const REDEEM_DELAY: u32 = 17_280;
 const ON_ICE: u32 = 3;
 const FROZEN: u32 = 5;
+const SAC_BALANCE_DEAUTHORIZED_ERROR: u32 = 11;
 
 fn far_maturity(e: &Env) -> u64 {
     e.ledger().timestamp() + 30 * 24 * 3600
@@ -194,7 +195,7 @@ struct CoveredLoan<'a> {
     buyer: Address,
 }
 
-fn open_covered_loan<'a>(collateral: i128, borrow: i128, reserve: i128) -> CoveredLoan<'a> {
+fn create_covered_loan<'a>(collateral: i128, reserve: i128) -> CoveredLoan<'a> {
     let cf = CoverFixture::new();
     let e = &cf.f.env;
     let borrower = cf.f.approved_holder(collateral);
@@ -202,8 +203,6 @@ fn open_covered_loan<'a>(collateral: i128, borrow: i128, reserve: i128) -> Cover
     cf.f.usdc.admin.mint(&buyer, &reserve);
     let maturity = far_maturity(e);
     let escrow_id = cf.open_loan(&borrower, &buyer, reserve, maturity);
-    let escrow = CoveredEscrowClient::new(e, &escrow_id);
-    escrow.open(&collateral, &borrow);
     CoveredLoan {
         cf,
         escrow_id,
@@ -212,10 +211,24 @@ fn open_covered_loan<'a>(collateral: i128, borrow: i128, reserve: i128) -> Cover
     }
 }
 
+fn open_covered_loan<'a>(collateral: i128, borrow: i128, reserve: i128) -> CoveredLoan<'a> {
+    let c = create_covered_loan(collateral, reserve);
+    let escrow = CoveredEscrowClient::new(&c.cf.f.env, &c.escrow_id);
+    escrow.open(&collateral, &borrow);
+    c
+}
+
 struct AMeasure {
     debt_at_start: i128,
+    open_pool_collateral: i128,
+    open_pool_raw_gated: i128,
     settled_after_attempt: bool,
     settle_failed: bool,
+    settle_error: Option<Error>,
+    escrow_authorized_before_settle: bool,
+    direct_status_after_attempt: Option<DirectStatus>,
+    auction_live_after_attempt: bool,
+    reserve_before_recovery: i128,
     claim_succeeded_before_recovery: bool,
     remaining_debt: i128,
     pool_raw_gated: i128,
@@ -226,12 +239,15 @@ struct AMeasure {
     buyer_gated_after_recovery: i128,
     escrow_cash_end: i128,
     escrow_gated_end: i128,
+    debt_after_recovery: i128,
 }
 
 fn run_a_direct(freeze: bool) -> AMeasure {
     let d = open_direct_loan();
     let f = &d.f;
     let e = &f.env;
+    let open_pool_raw_gated = f.gated.token.balance(&f.pool.address);
+    let open_pool_collateral = open_pool_raw_gated;
     f.set_gated_price(0_9000000);
     let auction = f.start_liquidation(&d.escrow_id);
     jump_to_auction_age(f, auction.block, 300);
@@ -242,11 +258,19 @@ fn run_a_direct(freeze: bool) -> AMeasure {
     }
     let stranger = Address::generate(e);
     let escrow = LoanEscrowClient::new(e, &d.escrow_id);
+    let escrow_authorized_before_settle = f.gated.admin.authorized(&d.escrow_id);
     sign_direct_settle(e, &d.escrow_id, &stranger);
     let result = escrow.try_settle(&stranger);
     e.mock_all_auths();
-    let settle_failed = result.is_err();
-    let settled_after_attempt = !settle_failed && escrow.loan().status == DirectStatus::Settled;
+    let settle_error = match result {
+        Ok(Ok(())) => None,
+        Err(Ok(error)) => Some(error),
+        Err(Err(abort)) => panic!("direct settle aborted: {abort:?}"),
+        Ok(Err(conversion)) => panic!("direct settle conversion error: {conversion:?}"),
+    };
+    let settle_failed = settle_error.is_some();
+    let direct_status_after_attempt = Some(escrow.loan().status);
+    let settled_after_attempt = direct_status_after_attempt == Some(DirectStatus::Settled);
     let mut claim_succeeded_before_recovery = false;
     if settled_after_attempt {
         sign_direct_claim(e, &d.escrow_id, &d.buyer);
@@ -260,6 +284,8 @@ fn run_a_direct(freeze: bool) -> AMeasure {
         e.mock_all_auths();
         assert!(claim.is_err(), "claim before settle must fail");
     }
+    let auction_live_after_attempt = f.pool.try_get_auction(&0, &d.escrow_id).is_ok();
+    let reserve_before_recovery = f.usdc.token.balance(&d.escrow_id);
     let remaining_debt = usdc_debt_on(f, &d.escrow_id);
     let pool_raw_gated = f.gated.token.balance(&f.pool.address);
     let buyer_cash_before_recovery = f.usdc.token.balance(&d.buyer);
@@ -278,10 +304,18 @@ fn run_a_direct(freeze: bool) -> AMeasure {
             e.mock_all_auths();
         }
     }
+    let debt_after_recovery = usdc_debt_on(f, &d.escrow_id);
     AMeasure {
         debt_at_start,
+        open_pool_collateral,
+        open_pool_raw_gated,
         settled_after_attempt,
         settle_failed,
+        settle_error,
+        escrow_authorized_before_settle,
+        direct_status_after_attempt,
+        auction_live_after_attempt,
+        reserve_before_recovery,
         claim_succeeded_before_recovery,
         remaining_debt,
         pool_raw_gated,
@@ -292,6 +326,7 @@ fn run_a_direct(freeze: bool) -> AMeasure {
         buyer_gated_after_recovery: f.gated.token.balance(&d.buyer),
         escrow_cash_end: f.usdc.token.balance(&d.escrow_id),
         escrow_gated_end: f.gated.token.balance(&d.escrow_id),
+        debt_after_recovery,
     }
 }
 
@@ -299,6 +334,8 @@ fn run_a_covered(freeze: bool) -> AMeasure {
     let c = open_covered_loan(COLLATERAL, LOAN, RESERVE);
     let f = &c.cf.f;
     let e = &f.env;
+    let open_pool_raw_gated = f.gated.token.balance(&f.pool.address);
+    let open_pool_collateral = f.note.token.balance(&f.pool.address);
     f.set_note_price(0_9000000);
     let auction = f.start_note_liquidation(&c.escrow_id);
     jump_to_auction_age(f, auction.block, 300);
@@ -309,10 +346,17 @@ fn run_a_covered(freeze: bool) -> AMeasure {
     }
     let stranger = Address::generate(e);
     let escrow = CoveredEscrowClient::new(e, &c.escrow_id);
+    let escrow_authorized_before_settle = f.gated.admin.authorized(&c.escrow_id);
     sign_covered_settle(e, &c.escrow_id, &f.usdc.id, &stranger, 0, 0);
     let result = escrow.try_settle(&stranger, &0);
     e.mock_all_auths();
-    let settle_failed = result.is_err();
+    let settle_error = match result {
+        Ok(Ok(())) => None,
+        Err(Ok(error)) => Some(error),
+        Err(Err(abort)) => panic!("covered settle aborted: {abort:?}"),
+        Ok(Err(conversion)) => panic!("covered settle conversion error: {conversion:?}"),
+    };
+    let settle_failed = settle_error.is_some();
     let settled_after_attempt = !settle_failed && escrow.loan().status == Status::Settled;
     let mut claim_succeeded_before_recovery = false;
     if settled_after_attempt {
@@ -322,6 +366,8 @@ fn run_a_covered(freeze: bool) -> AMeasure {
         assert!(claim.is_ok(), "covered claim failed: {claim:?}");
         claim_succeeded_before_recovery = true;
     }
+    let auction_live_after_attempt = f.pool.try_get_auction(&0, &c.escrow_id).is_ok();
+    let reserve_before_recovery = f.usdc.token.balance(&c.escrow_id);
     let remaining_debt = usdc_debt_on(f, &c.escrow_id);
     let pool_raw_gated = f.gated.token.balance(&f.pool.address);
     let buyer_cash_before_recovery = f.usdc.token.balance(&c.buyer);
@@ -333,10 +379,18 @@ fn run_a_covered(freeze: bool) -> AMeasure {
         escrow.claim();
         e.mock_all_auths();
     }
+    let debt_after_recovery = usdc_debt_on(f, &c.escrow_id);
     AMeasure {
         debt_at_start,
+        open_pool_collateral,
+        open_pool_raw_gated,
         settled_after_attempt,
         settle_failed,
+        settle_error,
+        escrow_authorized_before_settle,
+        direct_status_after_attempt: None,
+        auction_live_after_attempt,
+        reserve_before_recovery,
         claim_succeeded_before_recovery,
         remaining_debt,
         pool_raw_gated,
@@ -347,6 +401,7 @@ fn run_a_covered(freeze: bool) -> AMeasure {
         buyer_gated_after_recovery: f.gated.token.balance(&c.buyer),
         escrow_cash_end: f.usdc.token.balance(&c.escrow_id),
         escrow_gated_end: f.gated.token.balance(&c.escrow_id),
+        debt_after_recovery,
     }
 }
 
@@ -354,17 +409,31 @@ fn run_a_covered(freeze: bool) -> AMeasure {
 fn experiment_a_normal_settlement_matched_direct_and_covered() {
     let direct = run_a_direct(false);
     let covered = run_a_covered(false);
+    assert_eq!(direct.debt_at_start, 8_500_004_272);
+    assert_eq!(covered.debt_at_start, 8_500_004_272);
     assert_eq!(direct.debt_at_start, covered.debt_at_start);
     for (name, m) in [("direct", &direct), ("covered", &covered)] {
         assert!(m.settled_after_attempt, "{name} did not settle");
         assert!(!m.settle_failed, "{name} settle failed");
         assert!(m.claim_succeeded_before_recovery);
+        assert_eq!(m.debt_at_start, 8_500_004_272, "{name} starting debt");
+        assert_eq!(m.open_pool_collateral, 10_000_000_000);
+        if name == "direct" {
+            assert_eq!(m.open_pool_raw_gated, 10_000_000_000);
+        } else {
+            assert_eq!(m.open_pool_raw_gated, 0);
+        }
+        assert_eq!(
+            m.buyer_cash_after_recovery, 1_499_995_728,
+            "{name} buyer cash"
+        );
         assert_eq!(m.remaining_debt, 0, "{name} remaining debt");
         assert_eq!(m.pool_raw_gated, 0, "{name} pool raw GATED");
         assert_eq!(m.buyer_cash_after_recovery, RESERVE - m.debt_at_start);
         assert_eq!(m.buyer_gated_after_recovery, COLLATERAL);
         assert_eq!(m.escrow_cash_end, 0);
         assert_eq!(m.escrow_gated_end, 0);
+        assert_eq!(m.debt_after_recovery, 0, "{name} debt after recovery");
         println!(
             "A normal {name}: debt={} buyer_cash={} buyer_gated={} pool_raw_gated={} remaining_debt={}",
             m.debt_at_start,
@@ -380,16 +449,33 @@ fn experiment_a_normal_settlement_matched_direct_and_covered() {
 fn experiment_a_frozen_escrow_settlement_and_recovery() {
     let direct = run_a_direct(true);
     let covered = run_a_covered(true);
+    assert_eq!(direct.debt_at_start, 8_500_004_272);
+    assert_eq!(covered.debt_at_start, 8_500_004_272);
     assert_eq!(direct.debt_at_start, covered.debt_at_start);
+    assert_eq!(direct.open_pool_collateral, 10_000_000_000);
+    assert_eq!(direct.open_pool_raw_gated, 10_000_000_000);
+    assert_eq!(covered.open_pool_collateral, 10_000_000_000);
+    assert_eq!(covered.open_pool_raw_gated, 0);
 
+    assert!(!direct.escrow_authorized_before_settle);
+    assert!(!covered.escrow_authorized_before_settle);
     assert!(direct.settle_failed);
+    assert_eq!(
+        direct.settle_error,
+        Some(Error::from_contract_error(SAC_BALANCE_DEAUTHORIZED_ERROR))
+    );
+    assert_eq!(direct.direct_status_after_attempt, Some(DirectStatus::Open));
+    assert!(direct.auction_live_after_attempt);
+    assert_eq!(direct.reserve_before_recovery, RESERVE);
     assert!(!direct.settled_after_attempt);
     assert!(!direct.claim_succeeded_before_recovery);
-    assert_eq!(direct.remaining_debt, direct.debt_at_start);
+    assert_eq!(direct.remaining_debt, 8_500_004_272);
     assert_eq!(direct.pool_raw_gated, COLLATERAL);
+    assert_eq!(direct.pool_raw_gated, 10_000_000_000);
     assert_eq!(direct.buyer_cash_before_recovery, 0);
     assert_eq!(direct.buyer_gated_before_recovery, 0);
     assert_eq!(direct.escrow_gated_before_recovery, 0);
+    assert_eq!(direct.buyer_cash_after_recovery, 1_499_995_728);
     assert_eq!(
         direct.buyer_cash_after_recovery,
         RESERVE - direct.debt_at_start
@@ -397,18 +483,21 @@ fn experiment_a_frozen_escrow_settlement_and_recovery() {
     assert_eq!(direct.buyer_gated_after_recovery, COLLATERAL);
     assert_eq!(direct.escrow_cash_end, 0);
     assert_eq!(direct.escrow_gated_end, 0);
+    assert_eq!(direct.debt_after_recovery, 0);
 
     assert!(!covered.settle_failed);
     assert!(covered.settled_after_attempt);
     assert!(covered.claim_succeeded_before_recovery);
     assert_eq!(covered.remaining_debt, 0);
     assert_eq!(covered.pool_raw_gated, 0);
+    assert_eq!(covered.buyer_cash_before_recovery, 1_499_995_728);
     assert_eq!(
         covered.buyer_cash_before_recovery,
         RESERVE - covered.debt_at_start
     );
     assert_eq!(covered.buyer_gated_before_recovery, 0);
     assert_eq!(covered.escrow_gated_before_recovery, COLLATERAL);
+    assert_eq!(covered.buyer_cash_after_recovery, 1_499_995_728);
     assert_eq!(
         covered.buyer_cash_after_recovery,
         RESERVE - covered.debt_at_start
@@ -416,6 +505,7 @@ fn experiment_a_frozen_escrow_settlement_and_recovery() {
     assert_eq!(covered.buyer_gated_after_recovery, COLLATERAL);
     assert_eq!(covered.escrow_cash_end, 0);
     assert_eq!(covered.escrow_gated_end, 0);
+    assert_eq!(covered.debt_after_recovery, 0);
 
     println!(
         "A frozen direct: settle_failed={} remaining_debt={} pool_raw_gated={} buyer_cash_before={} buyer_gated_after={}",
@@ -443,8 +533,10 @@ struct BMeasure {
     buyer_cash: i128,
     buyer_gated: i128,
     caller_contribution: i128,
-    bidder_debt: i128,
-    bidder_gated: i128,
+    bidder_debt: Option<i128>,
+    bidder_debt_after_settle: Option<i128>,
+    bidder_debt_after_repay: Option<i128>,
+    bidder_gated: Option<i128>,
     backstop_delta: i128,
 }
 
@@ -484,8 +576,10 @@ fn b_no_fill(age: u32) -> BMeasure {
         buyer_cash,
         buyer_gated,
         caller_contribution,
-        bidder_debt: 0,
-        bidder_gated: 0,
+        bidder_debt: None,
+        bidder_debt_after_settle: None,
+        bidder_debt_after_repay: None,
+        bidder_gated: None,
         backstop_delta,
     }
 }
@@ -535,6 +629,7 @@ fn b_delayed_with_fill(age: u32) -> BMeasure {
         settled.is_ok(),
         "filled settle at age {age} failed: {settled:?}"
     );
+    let bidder_debt_after_settle = usdc_debt_on(f, &liquidator);
     sign_covered_claim(e, &c.escrow_id, &c.buyer);
     escrow.claim();
     e.mock_all_auths();
@@ -553,6 +648,8 @@ fn b_delayed_with_fill(age: u32) -> BMeasure {
         &liquidator,
         &vec![e, f.request(REQ_REPAY, &f.usdc.id, bidder_debt)],
     );
+    let bidder_debt_after_repay = usdc_debt_on(f, &liquidator);
+    assert_eq!(bidder_debt_after_repay, 0);
     f.gated.admin.set_authorized(&liquidator, &true);
     sign_register_redeemer(e, &c.cf.cover_id, &liquidator);
     c.cf.cover.register_redeemer(&liquidator);
@@ -583,8 +680,10 @@ fn b_delayed_with_fill(age: u32) -> BMeasure {
         buyer_cash,
         buyer_gated,
         caller_contribution,
-        bidder_debt,
-        bidder_gated,
+        bidder_debt: Some(bidder_debt),
+        bidder_debt_after_settle: Some(bidder_debt_after_settle),
+        bidder_debt_after_repay: Some(bidder_debt_after_repay),
+        bidder_gated: Some(bidder_gated),
         backstop_delta,
     }
 }
@@ -597,18 +696,41 @@ fn experiment_b_liquidation_timing_controls() {
     assert_eq!(prompt.auction_age, 0);
     assert_eq!(delayed.auction_age, 300);
     assert_eq!(filled.auction_age, 300);
+    assert_eq!(prompt.debt, 8_500_000_015);
+    assert_eq!(prompt.buyer_spent, 8_500_000_015);
+    assert_eq!(prompt.buyer_cash, 1_499_999_985);
+    assert_eq!(delayed.debt, 8_500_004_272);
+    assert_eq!(delayed.buyer_spent, 8_500_004_272);
+    assert_eq!(delayed.buyer_cash, 1_499_995_728);
+    assert_eq!(filled.debt, 4_292_502_158);
+    assert_eq!(filled.buyer_spent, 42_500_022);
+    assert_eq!(filled.buyer_cash, 9_957_499_978);
     assert_eq!(prompt.backstop_delta, 0);
     assert_eq!(delayed.backstop_delta, 0);
+    assert_eq!(filled.backstop_delta, 4_250_000_000);
     assert!(filled.backstop_delta > 0);
     assert_eq!(prompt.caller_contribution, 0);
     assert_eq!(delayed.caller_contribution, 0);
     assert_eq!(filled.caller_contribution, 0);
-    assert_eq!(prompt.bidder_debt, 0);
-    assert_eq!(delayed.bidder_debt, 0);
-    assert!(filled.bidder_debt > 0);
+    assert_eq!(prompt.bidder_debt, None);
+    assert_eq!(delayed.bidder_debt, None);
+    assert_eq!(prompt.bidder_debt_after_settle, None);
+    assert_eq!(delayed.bidder_debt_after_settle, None);
+    assert_eq!(prompt.bidder_debt_after_repay, None);
+    assert_eq!(delayed.bidder_debt_after_repay, None);
+    assert_eq!(prompt.bidder_gated, None);
+    assert_eq!(delayed.bidder_gated, None);
+    assert_eq!(filled.bidder_debt, Some(4_207_502_115));
+    assert_eq!(filled.bidder_debt_after_settle, Some(4_207_502_115));
+    assert_eq!(filled.bidder_debt_after_repay, Some(0));
+    assert_eq!(filled.bidder_gated, Some(9_900_000_000));
+    assert_eq!(filled.buyer_gated, 100_000_000);
     assert_eq!(prompt.buyer_gated, COLLATERAL);
     assert_eq!(delayed.buyer_gated, COLLATERAL);
-    assert!(filled.buyer_gated + filled.bidder_gated == COLLATERAL);
+    assert_eq!(
+        filled.buyer_gated + filled.bidder_gated.unwrap(),
+        COLLATERAL
+    );
     assert!(
         delayed.debt > prompt.debt,
         "interest accrues over 300 ledgers"
@@ -627,10 +749,17 @@ fn experiment_b_liquidation_timing_controls() {
             m.buyer_cash,
             m.buyer_gated,
             m.caller_contribution,
-            m.bidder_debt,
-            m.bidder_gated,
+            display_optional(m.bidder_debt),
+            display_optional(m.bidder_gated),
             m.backstop_delta
         );
+    }
+}
+
+fn display_optional(value: Option<i128>) -> String {
+    match value {
+        Some(value) => value.to_string(),
+        None => "N/A".to_string(),
     }
 }
 
@@ -644,8 +773,10 @@ fn experiment_b_insufficient_funding_and_zero_contribution() {
     jump_to_auction_age(f, auction.block, 300);
     f.set_note_price(0_9000000);
     let debt = usdc_debt_on(f, &c.escrow_id);
+    assert_eq!(debt, 8_500_004_272);
     assert!(debt > LOAN, "interest exceeds the full-reserve loan");
     let shortfall = debt - LOAN;
+    assert_eq!(shortfall, 4_272);
     let stranger = Address::generate(e);
     let escrow = CoveredEscrowClient::new(e, &c.escrow_id);
 
@@ -661,6 +792,7 @@ fn experiment_b_insufficient_funding_and_zero_contribution() {
     assert_eq!(f.usdc.token.balance(&stranger), 0);
 
     let under = shortfall - 1;
+    assert_eq!(under, 4_271);
     sign_covered_settle(e, &c.escrow_id, &f.usdc.id, &stranger, under, 0);
     let short = escrow.try_settle(&stranger, &under);
     e.mock_all_auths();
@@ -671,6 +803,7 @@ fn experiment_b_insufficient_funding_and_zero_contribution() {
     assert_eq!(escrow.loan().status, Status::Open);
     assert_eq!(f.usdc.token.balance(&c.escrow_id), LOAN);
 
+    let pool_before = f.usdc.token.balance(&f.pool.address);
     f.usdc.admin.mint(&stranger, &shortfall);
     sign_covered_settle(e, &c.escrow_id, &f.usdc.id, &stranger, shortfall, shortfall);
     escrow.settle(&stranger, &shortfall);
@@ -678,7 +811,14 @@ fn experiment_b_insufficient_funding_and_zero_contribution() {
     assert_eq!(escrow.loan().status, Status::Settled);
     assert_eq!(f.usdc.token.balance(&stranger), 0);
     assert_eq!(f.usdc.token.balance(&c.escrow_id), 0);
-    assert_eq!(f.usdc.token.balance(&f.pool.address) > 0, true);
+    assert_eq!(
+        f.usdc.token.balance(&f.pool.address) - pool_before,
+        8_500_004_272
+    );
+    let positions = f.pool.get_positions(&c.escrow_id);
+    assert!(positions.liabilities.is_empty());
+    assert!(positions.collateral.is_empty());
+    assert!(positions.supply.is_empty());
     sign_covered_claim(e, &c.escrow_id, &c.buyer);
     escrow.claim();
     e.mock_all_auths();
@@ -733,6 +873,7 @@ fn experiment_b_inactive_pool_waiting_periods() {
         jump_to_auction_age(f, auction.block, 500);
         f.set_note_price(0_9000000);
         let debt = usdc_debt_on(f, &c.escrow_id);
+        assert_eq!(debt, 8_500_007_111);
         sign_covered_settle(e, &c.escrow_id, &f.usdc.id, &stranger, 0, 0);
         escrow.settle(&stranger, &0);
         e.mock_all_auths();
@@ -742,7 +883,9 @@ fn experiment_b_inactive_pool_waiting_periods() {
         escrow.claim();
         e.mock_all_auths();
         assert_eq!(f.gated.token.balance(&c.buyer), COLLATERAL);
+        assert_eq!(f.usdc.token.balance(&c.buyer), 1_499_992_889);
         assert_eq!(f.usdc.token.balance(&c.buyer), RESERVE - debt);
+        assert_eq!(RESERVE - f.usdc.token.balance(&c.buyer), 8_500_007_111);
         println!(
             "B inactive status={status}: age_fail=300 error=AuctionDecaying age_success=500 buyer_spent={} backstop_delta=0",
             debt
@@ -765,13 +908,47 @@ fn assert_pool_never_holds_gated(cf: &CoverFixture, stage: &str) {
 
 #[test]
 fn experiment_c_pool_never_authorized_for_gated() {
-    let c = open_covered_loan(COLLATERAL, LOAN, RESERVE);
+    let c = create_covered_loan(COLLATERAL, RESERVE);
     let cf = &c.cf;
     let f = &cf.f;
     let e = &f.env;
-    assert_pool_never_holds_gated(cf, "before open");
-    let borrower_gated_before_open = f.gated.token.balance(&c.escrow_id);
+    let escrow = CoveredEscrowClient::new(e, &c.escrow_id);
+    assert_pool_never_holds_gated(cf, "before escrow open");
+    let borrower_gated_before_open = f.gated.token.balance(&c.borrower);
+    let escrow_gated_before_open = f.gated.token.balance(&c.escrow_id);
+    let cover_gated_before_open = f.gated.token.balance(&cf.cover_id);
+    let pool_note_before_open = f.note.token.balance(&f.pool.address);
     assert_eq!(borrower_gated_before_open, COLLATERAL);
+    assert_eq!(borrower_gated_before_open, 10_000_000_000);
+    assert_eq!(escrow_gated_before_open, 0);
+    assert_eq!(cover_gated_before_open, 0);
+    assert_eq!(pool_note_before_open, 0);
+
+    escrow.open(&COLLATERAL, &LOAN);
+    assert_pool_never_holds_gated(cf, "after escrow open");
+    let borrower_gated_after_open = f.gated.token.balance(&c.borrower);
+    let escrow_gated_after_open = f.gated.token.balance(&c.escrow_id);
+    let cover_gated_after_open = f.gated.token.balance(&cf.cover_id);
+    assert_eq!(borrower_gated_after_open, 0);
+    assert_eq!(escrow_gated_after_open, COLLATERAL);
+    assert_eq!(escrow_gated_after_open, 10_000_000_000);
+    assert_eq!(cover_gated_after_open, 0);
+    assert_eq!(
+        borrower_gated_before_open - borrower_gated_after_open,
+        COLLATERAL
+    );
+    assert_eq!(
+        borrower_gated_before_open - borrower_gated_after_open,
+        10_000_000_000
+    );
+    assert_eq!(
+        escrow_gated_after_open - escrow_gated_before_open,
+        COLLATERAL
+    );
+    assert_eq!(
+        escrow_gated_after_open - escrow_gated_before_open,
+        10_000_000_000
+    );
     assert_eq!(
         f.note.token.balance(&f.pool.address),
         COLLATERAL,
@@ -797,15 +974,37 @@ fn experiment_c_pool_never_authorized_for_gated() {
         &vec![e, f.request(REQ_FILL_USER_LIQUIDATION, &c.escrow_id, 100)],
     );
     assert_pool_never_holds_gated(cf, "after liquidation fill");
-    let escrow = CoveredEscrowClient::new(e, &c.escrow_id);
+    assert_eq!(f.gated.token.balance(&c.borrower), 0);
+    assert_eq!(f.gated.token.balance(&c.escrow_id), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&c.escrow_id), 10_000_000_000);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), 0);
+    let cover_gated_before_settle = f.gated.token.balance(&cf.cover_id);
+    let escrow_gated_before_settle = f.gated.token.balance(&c.escrow_id);
     sign_covered_settle(e, &c.escrow_id, &f.usdc.id, &c.borrower, 0, 0);
     escrow.settle(&c.borrower, &0);
     e.mock_all_auths();
     assert_eq!(escrow.loan().status, Status::Settled);
     assert_pool_never_holds_gated(cf, "after settlement");
+    assert_eq!(
+        escrow_gated_before_settle - f.gated.token.balance(&c.escrow_id),
+        COLLATERAL
+    );
+    assert_eq!(
+        escrow_gated_before_settle - f.gated.token.balance(&c.escrow_id),
+        10_000_000_000
+    );
+    assert_eq!(
+        f.gated.token.balance(&cf.cover_id) - cover_gated_before_settle,
+        COLLATERAL
+    );
+    assert_eq!(
+        f.gated.token.balance(&cf.cover_id) - cover_gated_before_settle,
+        10_000_000_000
+    );
     assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
     assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
     assert_eq!(f.gated.token.balance(&cf.cover_id), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), 10_000_000_000);
 
     let note_index = f.pool.get_reserve(&f.note.id).config.index;
     let seized = f
@@ -829,6 +1028,8 @@ fn experiment_c_pool_never_authorized_for_gated() {
     sign_register_redeemer(e, &cf.cover_id, &bidder);
     cf.cover.register_redeemer(&bidder);
     e.mock_all_auths();
+    let cover_gated_before_withdrawal = f.gated.token.balance(&cf.cover_id);
+    let bidder_gated_before_withdrawal = f.gated.token.balance(&bidder);
     f.pool.submit(
         &bidder,
         &bidder,
@@ -841,16 +1042,49 @@ fn experiment_c_pool_never_authorized_for_gated() {
     let held_note = f.note.token.balance(&bidder);
     assert_eq!(held_note, COLLATERAL);
     assert_pool_never_holds_gated(cf, "after NOTE withdrawal");
+    assert_eq!(
+        f.gated.token.balance(&cf.cover_id),
+        cover_gated_before_withdrawal
+    );
+    assert_eq!(
+        f.gated.token.balance(&bidder),
+        bidder_gated_before_withdrawal
+    );
     sign_request_redeem(e, &cf.cover_id, &bidder, held_note, held_note);
     cf.cover.request_redeem(&bidder, &held_note, &held_note);
     e.mock_all_auths();
     assert_pool_never_holds_gated(cf, "after redemption request");
+    assert_eq!(
+        f.gated.token.balance(&cf.cover_id),
+        cover_gated_before_withdrawal
+    );
+    assert_eq!(f.gated.token.balance(&cf.cover_id), 10_000_000_000);
+    assert_eq!(f.gated.token.balance(&bidder), 0);
+    let cover_gated_before_completion = f.gated.token.balance(&cf.cover_id);
+    let bidder_gated_before_completion = f.gated.token.balance(&bidder);
     f.jump_blocks(REDEEM_DELAY);
     e.mock_auths(&[]);
     cf.cover.complete_redeem(&bidder);
     e.mock_all_auths();
     assert_pool_never_holds_gated(cf, "after redemption completion");
+    assert_eq!(
+        cover_gated_before_completion - f.gated.token.balance(&cf.cover_id),
+        COLLATERAL
+    );
+    assert_eq!(
+        cover_gated_before_completion - f.gated.token.balance(&cf.cover_id),
+        10_000_000_000
+    );
+    assert_eq!(
+        f.gated.token.balance(&bidder) - bidder_gated_before_completion,
+        COLLATERAL
+    );
+    assert_eq!(
+        f.gated.token.balance(&bidder) - bidder_gated_before_completion,
+        10_000_000_000
+    );
     assert_eq!(f.gated.token.balance(&bidder), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&bidder), 10_000_000_000);
     assert_eq!(f.gated.token.balance(&cf.cover_id), 0);
     assert_eq!(f.gated.token.balance(&c.escrow_id), 0);
     assert_eq!(cf.cover.pooled_notes(), 0);
@@ -885,8 +1119,10 @@ fn experiment_d_matched_auction_positions_and_approval_paths() {
         .collateral
         .get(direct_index)
         .unwrap_or(0);
+    assert_eq!(direct_position, 10_000_000_000);
     assert!(direct_position > 0);
     let direct_debt = usdc_debt_on(df, &direct_bidder);
+    assert_eq!(direct_debt, 4_250_002_136);
     assert!(direct_debt > 0);
 
     // Covered auction position with the same terms, price and auction age.
@@ -913,6 +1149,8 @@ fn experiment_d_matched_auction_positions_and_approval_paths() {
         .get(covered_note_index)
         .unwrap_or(0);
     let covered_debt = usdc_debt_on(f, &covered_bidder);
+    assert_eq!(covered_position, 10_000_000_000);
+    assert_eq!(covered_debt, 4_250_002_136);
     assert_eq!(direct_position, covered_position);
     assert_eq!(direct_debt, covered_debt);
 
@@ -939,6 +1177,7 @@ fn experiment_d_matched_auction_positions_and_approval_paths() {
 
     // Both bidders can borrow another asset (USDC) against the seized position.
     let extra = 100 * SCALAR_7;
+    assert_eq!(extra, 1_000_000_000);
     let direct_usdc_before = df.usdc.token.balance(&direct_bidder);
     df.pool.submit(
         &direct_bidder,
@@ -957,6 +1196,8 @@ fn experiment_d_matched_auction_positions_and_approval_paths() {
     let covered_borrowed = f.usdc.token.balance(&covered_bidder) - covered_usdc_before;
     assert_eq!(direct_borrowed, extra);
     assert_eq!(covered_borrowed, extra);
+    assert_eq!(direct_borrowed, 1_000_000_000);
+    assert_eq!(covered_borrowed, 1_000_000_000);
 
     // Both withdraw attempts are blocked before the restricted asset accepts
     // the bidder.
@@ -1032,6 +1273,7 @@ fn experiment_d_matched_auction_positions_and_approval_paths() {
     );
     let direct_delivered = df.gated.token.balance(&direct_bidder);
     assert_eq!(direct_delivered, COLLATERAL);
+    assert_eq!(direct_delivered, 10_000_000_000);
 
     // Covered delivery needs issuer authorization plus cover registration.
     f.gated.admin.set_authorized(&covered_bidder, &true);
@@ -1072,6 +1314,7 @@ fn experiment_d_matched_auction_positions_and_approval_paths() {
     e.mock_all_auths();
     let covered_delivered = f.gated.token.balance(&covered_bidder);
     assert_eq!(covered_delivered, COLLATERAL);
+    assert_eq!(covered_delivered, 10_000_000_000);
     assert_eq!(f.note.token.balance(&covered_bidder), 0);
     assert_eq!(f.note.token.balance(&f.pool.address), 0);
     assert_eq!(cf.cover.pooled_notes(), 0);

@@ -421,12 +421,13 @@ impl Model {
                         self.clone(),
                     );
                 }
+                if a == b {
+                    return (Expect::Ok, next);
+                }
                 match self.balances[b].checked_add(amount) {
                     Some(balance) => {
-                        if a != b {
-                            next.balances[a] = self.balances[a] - amount;
-                            next.balances[b] = balance;
-                        }
+                        next.balances[a] = self.balances[a] - amount;
+                        next.balances[b] = balance;
                         (Expect::Ok, next)
                     }
                     None => (Expect::AnyError, self.clone()),
@@ -455,21 +456,24 @@ impl Model {
                         self.clone(),
                     );
                 }
+                let remaining = allowance.amount - amount;
+                let updated_allowance = if remaining == 0 {
+                    Allowance::empty()
+                } else {
+                    Allowance {
+                        amount: remaining,
+                        expiration: allowance.expiration,
+                    }
+                };
+                if b == c {
+                    next.allowances[b][a] = updated_allowance;
+                    return (Expect::Ok, next);
+                }
                 match self.balances[c].checked_add(amount) {
                     Some(balance) => {
-                        let remaining = allowance.amount - amount;
-                        next.allowances[b][a] = if remaining == 0 {
-                            Allowance::empty()
-                        } else {
-                            Allowance {
-                                amount: remaining,
-                                expiration: allowance.expiration,
-                            }
-                        };
-                        if b != c {
-                            next.balances[b] = self.balances[b] - amount;
-                            next.balances[c] = balance;
-                        }
+                        next.allowances[b][a] = updated_allowance;
+                        next.balances[b] = self.balances[b] - amount;
+                        next.balances[c] = balance;
                         (Expect::Ok, next)
                     }
                     None => (Expect::AnyError, self.clone()),
@@ -1536,4 +1540,68 @@ fn deployment_needs_no_minter_auth_and_nobody_else_gains_power() {
         auth_error(),
         "stranger unregister after unauth deploy",
     );
+}
+
+#[test]
+fn maximum_balance_self_transfers_preserve_balance_and_consume_allowance() {
+    let e = base_env();
+    let f = Fixture::new(&e);
+    let minter = &f.actors[MINTER];
+    let pool = &f.actors[POOL];
+    let spender = &f.actors[SPENDER];
+    let mut model = Model::empty(LEDGER);
+
+    assert!(register_as(&e, &f, Some(minter), pool).is_ok());
+    model.registered[POOL] = true;
+    assert!(mint_as(&e, &f, Some(minter), pool, i128::MAX).is_ok());
+    model.balances[POOL] = i128::MAX;
+    model.minted = i128::MAX;
+    assert_eq!(f.client(&e).balance(pool), i128::MAX);
+
+    let self_transfer = Op {
+        kind: 3,
+        attack: false,
+        a: POOL as u8,
+        b: POOL as u8,
+        c: 0,
+        amount: i128::MAX,
+        exp_offset: 0,
+        advance: 0,
+    };
+    let (expected, next) = model.plan(&self_transfer);
+    let result = execute(&e, &f, &self_transfer, Some(pool));
+    check_expectation(&self_transfer, &expected, &result, &next);
+    model = next;
+    assert_eq!(model.balances[POOL], i128::MAX);
+    assert_eq!(f.client(&e).balance(pool), i128::MAX);
+    assert_state(&e, &f, &model);
+    assert_public_state(&e, &f, &model);
+
+    let expiration = LEDGER + 20;
+    assert!(approve_as(&e, &f, Some(pool), pool, spender, 500, expiration).is_ok());
+    model.allowances[POOL][SPENDER] = Allowance {
+        amount: 500,
+        expiration,
+    };
+    let delegated_self_transfer = Op {
+        kind: 4,
+        attack: false,
+        a: SPENDER as u8,
+        b: POOL as u8,
+        c: POOL as u8,
+        amount: 500,
+        exp_offset: 0,
+        advance: 0,
+    };
+    let (expected, next) = model.plan(&delegated_self_transfer);
+    let result = execute(&e, &f, &delegated_self_transfer, Some(spender));
+    check_expectation(&delegated_self_transfer, &expected, &result, &next);
+    model = next;
+    assert_eq!(model.balances[POOL], i128::MAX);
+    assert_eq!(model.allowances[POOL][SPENDER], Allowance::empty());
+    assert_eq!(f.client(&e).balance(pool), i128::MAX);
+    assert_eq!(f.client(&e).allowance(pool, spender), 0);
+    assert_eq!(stored_allowance(&e, &f.id, pool, spender), None);
+    assert_state(&e, &f, &model);
+    assert_public_state(&e, &f, &model);
 }
