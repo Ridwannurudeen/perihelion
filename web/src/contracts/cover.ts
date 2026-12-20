@@ -50,6 +50,8 @@ export const CoverError = {
   14: {message:"ZeroPayout"}
 }
 
+
+
 export interface Client {
   /**
    * Construct and simulate a burn_for transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
@@ -62,6 +64,12 @@ export interface Client {
    * Mint NOTE to a registered escrow, never more than the GATED it holds.
    */
   mint_for: ({escrow, amount}: {escrow: string, amount: i128}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
+
+  /**
+   * Construct and simulate a is_escrow transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Whether `escrow` was deployed and registered by this cover.
+   */
+  is_escrow: ({escrow}: {escrow: string}, options?: MethodOptions) => Promise<AssembledTransaction<boolean>>
 
   /**
    * Construct and simulate a open_loan transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
@@ -161,8 +169,11 @@ export class Client extends ContractClient {
   constructor(public readonly options: ContractClientOptions) {
     super(
       new ContractSpec([ "AAAABAAAAAAAAAAAAAAACkNvdmVyRXJyb3IAAAAAAA4AAAAAAAAADkludmFsaWRQYXJ0aWVzAAAAAAABAAAAAAAAAA5JbnZhbGlkUmVzZXJ2ZQAAAAAAAgAAAAAAAAANSW52YWxpZEFtb3VudAAAAAAAAAMAAAAAAAAACU5vdEVzY3JvdwAAAAAAAAQAAAAAAAAAE0luc3VmZmljaWVudEJhY2tpbmcAAAAABQAAAAAAAAASRXhjZWVkc091dHN0YW5kaW5nAAAAAAAGAAAAAAAAAA1Ob3RBdXRob3JpemVkAAAAAAAABwAAAAAAAAAOTm90ZUJvcnJvd2FibGUAAAAAAAgAAAAAAAAAC05vdEdvdmVybm9yAAAAAAkAAAAAAAAADVJlZGVlbVBlbmRpbmcAAAAAAAAKAAAAAAAAAA9Ob1JlZGVlbVJlcXVlc3QAAAAACwAAAAAAAAAOUmVkZWVtVG9vRWFybHkAAAAAAAwAAAAAAAAADlBheW91dEJlbG93TWluAAAAAAANAAAAAAAAAApaZXJvUGF5b3V0AAAAAAAO",
+        "AAAABQAAAAAAAAAAAAAAD1JlZGVlbUNvbXBsZXRlZAAAAAABAAAAEHJlZGVlbV9jb21wbGV0ZWQAAAACAAAAAAAAAAZob2xkZXIAAAAAABMAAAABAAAAAAAAAAZwYXlvdXQAAAAAAAsAAAAAAAAAAA==",
+        "AAAABQAAAAAAAAAAAAAAD1JlZGVlbVJlcXVlc3RlZAAAAAABAAAAEHJlZGVlbV9yZXF1ZXN0ZWQAAAAEAAAAAAAAAAZob2xkZXIAAAAAABMAAAABAAAAAAAAAAZhbW91bnQAAAAAAAsAAAAAAAAAAAAAAAptaW5fcGF5b3V0AAAAAAALAAAAAAAAAAAAAAAMcmVhZHlfbGVkZ2VyAAAABAAAAAAAAAAC",
         "AAAAAAAAAEFCdXJuIGEgcmVnaXN0ZXJlZCBlc2Nyb3cncyBOT1RFIGFuZCByZWR1Y2UgaXRzIG91dHN0YW5kaW5nIGNvdW50LgAAAAAAAAhidXJuX2ZvcgAAAAIAAAAAAAAABmVzY3JvdwAAAAAAEwAAAAAAAAAGYW1vdW50AAAAAAALAAAAAA==",
         "AAAAAAAAAEVNaW50IE5PVEUgdG8gYSByZWdpc3RlcmVkIGVzY3JvdywgbmV2ZXIgbW9yZSB0aGFuIHRoZSBHQVRFRCBpdCBob2xkcy4AAAAAAAAIbWludF9mb3IAAAACAAAAAAAAAAZlc2Nyb3cAAAAAABMAAAAAAAAABmFtb3VudAAAAAAACwAAAAA=",
+        "AAAAAAAAADtXaGV0aGVyIGBlc2Nyb3dgIHdhcyBkZXBsb3llZCBhbmQgcmVnaXN0ZXJlZCBieSB0aGlzIGNvdmVyLgAAAAAJaXNfZXNjcm93AAAAAAAAAQAAAAAAAAAGZXNjcm93AAAAAAATAAAAAQAAAAE=",
         "AAAAAAAAAUtEZXBsb3kgYSBjb3ZlcmVkLWVzY3JvdyBmb3Igb25lIGxvYW4sIHJlZ2lzdGVyIGl0LCBhbmQgcmVnaXN0ZXIgaXQgYXMKYSBOT1RFIGhvbGRlci4gVGhlIGJ1eWVyIGFuZCBib3Jyb3dlciBhdXRob3JpemU7IHRoZSBjb3ZlciBhdXRob3JpemVzCml0cyBvd24gZXNjcm93IGNvbnN0cnVjdG9yIGNhbGwuIFRoZSBpc3N1ZXIgbXVzdCBhdXRob3JpemUgdGhlIGNvdmVyCm9uY2Ugb24gR0FURUQgdG8gaG9sZCB0aGUgc2hhcmVkIHJlZGVtcHRpb24gcG9vbCwgYW5kIGF1dGhvcml6ZSBlYWNoCnJldHVybmVkIGVzY3JvdyBvbiBHQVRFRDogb25lIGlzc3VlciBhY3Rpb24gcGVyIGxvYW4uAAAAAAlvcGVuX2xvYW4AAAAAAAAEAAAAAAAAAAhib3Jyb3dlcgAAABMAAAAAAAAABWJ1eWVyAAAAAAAAEwAAAAAAAAAHcmVzZXJ2ZQAAAAALAAAAAAAAAAhtYXR1cml0eQAAAAYAAAABAAAAEw==",
         "AAAAAAAAADBUaGUgTk9URSBtaW50ZWQgZm9yIGBlc2Nyb3dgIGFuZCBub3QgeWV0IGJ1cm5lZC4AAAALb3V0c3RhbmRpbmcAAAAAAQAAAAAAAAAGZXNjcm93AAAAAAATAAAAAQAAAAs=",
         "AAAAAAAAAgVGaWxsIGFsbCBvZiBhIHJlZ2lzdGVyZWQgZXNjcm93J3MgbGl2ZSBsaXF1aWRhdGlvbiBhdWN0aW9uIGZyb20gdGhlCmNvdmVyJ3Mgb3duIEJsZW5kIHBvc2l0aW9uIGluIHRoZSBzYW1lIGBzdWJtaXRgIHRoYXQgcmVwYXlzIHRoZSBiaWQsCnNvIHRoZSBjb3ZlciBuZXZlciBob2xkcyBkZWJ0LCB0aGVuIHdpdGhkcmF3IGFueSBOT1RFIGxvdC4gVGhlIGVzY3JvdwpmaXJzdCBzZW5kcyB0aGUgY292ZXIgYGFtb3VudGAgY2FzaCwgYXQgbGVhc3QgdGhlIHNjYWxlZCBiaWQ7IEJsZW5kCnJlZnVuZHMgdGhlIGV4Y2VzcyByZXBheW1lbnQgYW5kIHRoZSBsb3QgdG8gdGhlIGVzY3JvdywgbGVhdmluZyB0aGUKY292ZXIncyBwb3NpdGlvbiBlbXB0eS4gRnJvbSBibG9jayA0MDAgdGhlIGJpZCBpcyB6ZXJvIGFuZCBCbGVuZApyZWZ1c2VzIGEgcmVwYXltZW50LCBzbyB0aGUgY292ZXIgZmlsbHMgYWxvbmUgYW5kIHJldHVybnMgdGhlIGNhc2guCk9ubHkgdGhlIHJlZ2lzdGVyZWQgYGVzY3Jvd2AgbWF5IGNhbGwgaXQuAAAAAAAADGZpbGxfYXVjdGlvbgAAAAIAAAAAAAAABmVzY3JvdwAAAAAAEwAAAAAAAAAGYW1vdW50AAAAAAALAAAAAA==",
@@ -179,6 +190,7 @@ export class Client extends ContractClient {
   public readonly fromJSON = {
     burn_for: this.txFromJSON<null>,
         mint_for: this.txFromJSON<null>,
+        is_escrow: this.txFromJSON<boolean>,
         open_loan: this.txFromJSON<string>,
         outstanding: this.txFromJSON<i128>,
         fill_auction: this.txFromJSON<null>,

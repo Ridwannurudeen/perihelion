@@ -63,6 +63,7 @@ const EXPLANATIONS: Record<string, string> = {
     "The NOTE allowance is too low or has expired.",
   "note.InvalidExpiration": "The allowance expiration is already in the past.",
   "note.NegativeAmount": "NOTE amounts cannot be negative.",
+  "note.ZeroAmount": "NOTE amounts must be greater than zero.",
   "cover.InvalidParties": "Buyer and borrower must be different accounts.",
   "cover.InvalidReserve": "The reserve must be greater than zero.",
   "cover.InvalidAmount": "The amount must be greater than zero.",
@@ -95,9 +96,9 @@ const EXPLANATIONS: Record<string, string> = {
   "escrow.NothingToClaim":
     "There is no releasable GATED or unused USDC left in this escrow.",
   "escrow.TopupTooLow":
-    "The escrow's cash is short of the Blend debt; raise max top-up to cover the shortfall.",
+    "Max top-up is below the shortfall. On the reserve path it must cover the Blend debt above the escrow's usable cash; on the cover-fill path it must cover the cover's decayed bid above that cash, which is pulled before the fill.",
   "escrow.MaxBelowDebt":
-    "The max repay is below the current Blend debt. Use at least the displayed debt.",
+    "The max repay is below the current Blend debt. Use at least the displayed debt; a partial liquidation auction filled from the cover can need 1 stroop more.",
   "escrow.NoteBorrowable":
     "Blend lists NOTE as borrowable (its l_factor is non-zero), so the loan cannot open.",
   "escrow.AuctionDecaying":
@@ -157,6 +158,12 @@ export interface DecodedError {
 export interface DescribeErrorContext {
   /** Ordered sources used to attribute a raw contract code. */
   sources?: readonly ErrorSource[];
+  /**
+   * Codes that more than one source defines, resolved explicitly for the
+   * specific action (for example NOTE's ZeroAmount #6 versus the cover's
+   * ExceedsOutstanding #6 inside `request_redeem`).
+   */
+  sourceOverrides?: Readonly<Partial<Record<number, ErrorSource>>>;
   /** One-line explanation tailored to the action, overriding the table. */
   hint?: string;
 }
@@ -197,10 +204,17 @@ function explanationFor(
 function decodeContractCode(
   code: number,
   sources: readonly ErrorSource[],
+  overrides: Readonly<Partial<Record<number, ErrorSource>>> | undefined,
   raw: string,
   hint: string | undefined,
 ): DecodedError {
-  for (const source of sources) {
+  const ordered = overrides?.[code]
+    ? [
+        overrides[code],
+        ...sources.filter((source) => source !== overrides[code]),
+      ].filter((source): source is ErrorSource => source !== undefined)
+    : sources;
+  for (const source of ordered) {
     const table = ERROR_TABLES[source];
     const name = table.names[code];
     if (name) {
@@ -267,7 +281,13 @@ export function describeError(
   const contractMatch = CONTRACT_ERROR.exec(text);
   if (contractMatch?.[1]) {
     const code = Number(contractMatch[1]);
-    return decodeContractCode(Number.isFinite(code) ? code : -1, sources, text, hint);
+    return decodeContractCode(
+      Number.isFinite(code) ? code : -1,
+      sources,
+      context.sourceOverrides,
+      text,
+      hint,
+    );
   }
 
   const hostMatch = HOST_ERROR.exec(text);

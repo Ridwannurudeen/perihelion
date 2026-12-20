@@ -110,6 +110,7 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
         role,
         action: "Redeem against open loan",
         sources: ["note", "cover", "sac"],
+        sourceOverrides: { 2: "note", 3: "cover", 6: "cover" },
         testProof: "redeem_cannot_drain_unsettled_backing",
         successSummary:
           "Accepted: the request burned the stranger's real NOTE against the shared pool's unrequested NOTE; it pays from pooled GATED only after the one-day delay. The open loan's escrow backing was not touched.",

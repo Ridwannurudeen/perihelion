@@ -11,6 +11,7 @@ import { LandingIntro } from "./components/LandingIntro";
 import { LoanBoard } from "./components/LoanBoard";
 import { MarketStrip } from "./components/MarketStrip";
 import { ReceiptFeed } from "./components/Receipts";
+import { RecentActivity } from "./components/RecentActivity";
 import { RoleConsole } from "./components/RoleConsole";
 import { RoleStrip } from "./components/RoleStrip";
 import { TestnetPreview } from "./components/TestnetPreview";
@@ -303,11 +304,18 @@ function TidelockApp({
       succeeded = true;
       return out;
     } catch (error) {
-      const base = describeError(error, { sources: spec.sources });
+      const base = describeError(error, {
+        sources: spec.sources,
+        sourceOverrides: spec.sourceOverrides,
+      });
       const hint =
         typeof spec.hint === "function" ? spec.hint(base) : spec.hint;
       const decoded = hint
-        ? describeError(error, { sources: spec.sources, hint })
+        ? describeError(error, {
+            sources: spec.sources,
+            sourceOverrides: spec.sourceOverrides,
+            hint,
+          })
         : base;
       const onChain = error instanceof OnChainActionError ? error : null;
       const status: ReceiptStatus = onChain
@@ -473,17 +481,25 @@ function TidelockApp({
                 </Notice>
               ) : null}
               <div className="loans-layout">
-                <LoanBoard
-                  deployment={deployment}
-                  loanRefs={loanRefs}
-                  entries={data.loans}
-                  selectedEscrow={effectiveSelected}
-                  onSelect={setSelectedEscrow}
-                  onTrackLoan={trackLoan}
-                  now={ledgerTime}
-                  loading={dashboard.loading}
-                  dataUnavailable={Boolean(dashboard.error)}
-                />
+                <div className="loan-column">
+                  <LoanBoard
+                    deployment={deployment}
+                    loanRefs={loanRefs}
+                    entries={data.loans}
+                    selectedEscrow={effectiveSelected}
+                    onSelect={setSelectedEscrow}
+                    onTrackLoan={trackLoan}
+                    now={ledgerTime}
+                    loading={dashboard.loading}
+                    dataUnavailable={Boolean(dashboard.error)}
+                  />
+                  <RecentActivity
+                    deployment={deployment}
+                    escrowId={effectiveSelected}
+                    defaultHolder={activeSignerAddress}
+                    refreshKey={data.fetchedAt}
+                  />
+                </div>
                 <RoleConsole
                   ctx={consoleCtx}
                   latestReceipt={receipts[0] ?? null}

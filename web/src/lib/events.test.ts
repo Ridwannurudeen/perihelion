@@ -1,0 +1,214 @@
+import { describe, expect, it } from "vitest";
+import { Address, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import {
+  decodeActivityEvent,
+  filterActivityEvents,
+  sortActivityEvents,
+  type ActivityEvent,
+  type RawActivityEvent,
+} from "./events";
+
+const COVER = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+const ESCROW = "CAAV3AE3VKD2P4TY7LWTQMMJHHIHMLLF3EGX2HZ5WMT4AZMATDDCNHX";
+const OTHER_CONTRACT =
+  "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+function raw(overrides: Partial<RawActivityEvent>): RawActivityEvent {
+  return {
+    id: "0000000010000000000-0000000001",
+    ledger: 100,
+    closedAt: "2026-12-19T12:00:00Z",
+    txHash: "a".repeat(64),
+    transactionIndex: 1,
+    operationIndex: 0,
+    contractId: COVER,
+    topics: [],
+    value: xdr.ScVal.scvVoid(),
+    ...overrides,
+  };
+}
+
+function holderAddress(): string {
+  return Keypair.random().publicKey();
+}
+
+describe("decodeActivityEvent", () => {
+  it("decodes redeem_requested from the holder topic and data map", () => {
+    const holder = holderAddress();
+    const event = decodeActivityEvent(
+      raw({
+        contractId: COVER,
+        ledger: 321,
+        txHash: "b".repeat(64),
+        topics: [
+          xdr.ScVal.scvSymbol("redeem_requested"),
+          new Address(holder).toScVal(),
+        ],
+        value: nativeToScVal(
+          {
+            amount: 42_000_000n,
+            min_payout: 40_000_000n,
+            ready_ledger: 17_601,
+          },
+          {
+            type: {
+              amount: ["symbol", "i128"],
+              min_payout: ["symbol", "i128"],
+              ready_ledger: ["symbol", "u32"],
+            },
+          },
+        ),
+      }),
+      { coverId: COVER, escrowId: ESCROW },
+    );
+    expect(event?.kind).toBe("redeem_requested");
+    if (event?.kind !== "redeem_requested") throw new Error("wrong kind");
+    expect(event.role).toBe("cover");
+    expect(event.account).toBe(holder);
+    expect(event.amount).toBe(42_000_000n);
+    expect(event.minPayout).toBe(40_000_000n);
+    expect(event.readyLedger).toBe(17_601);
+    expect(event.ledger).toBe(321);
+    expect(event.txHash).toBe("b".repeat(64));
+  });
+
+  it("decodes redeem_completed, gated_held and cash_held single values", () => {
+    const holder = holderAddress();
+    const completed = decodeActivityEvent(
+      raw({
+        contractId: COVER,
+        topics: [
+          xdr.ScVal.scvSymbol("redeem_completed"),
+          new Address(holder).toScVal(),
+        ],
+        value: nativeToScVal(39_000_000n, { type: "i128" }),
+      }),
+      { coverId: COVER, escrowId: ESCROW },
+    );
+    expect(completed?.kind).toBe("redeem_completed");
+    if (completed?.kind !== "redeem_completed") throw new Error("wrong kind");
+    expect(completed.payout).toBe(39_000_000n);
+    expect(completed.account).toBe(holder);
+
+    for (const name of ["gated_held", "cash_held"] as const) {
+      const event = decodeActivityEvent(
+        raw({
+          contractId: ESCROW,
+          topics: [
+            xdr.ScVal.scvSymbol(name),
+            new Address(holder).toScVal(),
+          ],
+          value: nativeToScVal(1_000_000_000n, { type: "i128" }),
+        }),
+        { coverId: COVER, escrowId: ESCROW },
+      );
+      expect(event?.kind).toBe(name);
+      if (event?.kind !== "gated_held" && event?.kind !== "cash_held") {
+        throw new Error("wrong kind");
+      }
+      expect(event.account).toBe(holder);
+      expect(event.amount).toBe(1_000_000_000n);
+      expect(event.role).toBe("escrow");
+    }
+  });
+
+  it("keeps unknown event names as generic entries and ignores other contracts", () => {
+    const holder = holderAddress();
+    const other = decodeActivityEvent(
+      raw({
+        contractId: OTHER_CONTRACT,
+        topics: [xdr.ScVal.scvSymbol("cash_held")],
+        value: nativeToScVal(1n, { type: "i128" }),
+      }),
+      { coverId: COVER, escrowId: ESCROW },
+    );
+    expect(other).toBeNull();
+
+    const unknown = decodeActivityEvent(
+      raw({
+        contractId: ESCROW,
+        topics: [
+          xdr.ScVal.scvSymbol("note_synced"),
+          new Address(holder).toScVal(),
+        ],
+        value: nativeToScVal(7n, { type: "i128" }),
+      }),
+      { coverId: COVER, escrowId: ESCROW },
+    );
+    expect(unknown?.kind).toBe("other");
+    if (unknown?.kind !== "other") throw new Error("wrong kind");
+    expect(unknown.name).toBe("note_synced");
+    expect(unknown.summary).toContain(holder);
+    expect(unknown.summary).toContain("7");
+  });
+});
+
+describe("filterActivityEvents and sortActivityEvents", () => {
+  const holder = holderAddress();
+  const otherHolder = holderAddress();
+  const decoded = (input: RawActivityEvent): ActivityEvent => {
+    const event = decodeActivityEvent(input, {
+      coverId: COVER,
+      escrowId: ESCROW,
+    });
+    if (!event) throw new Error("event did not decode");
+    return event;
+  };
+  const coverEvent = decoded(
+    raw({
+      contractId: COVER,
+      id: "120-1",
+      ledger: 120,
+      topics: [
+        xdr.ScVal.scvSymbol("redeem_completed"),
+        new Address(holder).toScVal(),
+      ],
+      value: nativeToScVal(1n, { type: "i128" }),
+    }),
+  );
+  const otherHolderEvent = decoded(
+    raw({
+      contractId: COVER,
+      id: "80-1",
+      ledger: 80,
+      topics: [
+        xdr.ScVal.scvSymbol("redeem_completed"),
+        new Address(otherHolder).toScVal(),
+      ],
+      value: nativeToScVal(1n, { type: "i128" }),
+    }),
+  );
+  const escrowEvent = decoded(
+    raw({
+      contractId: ESCROW,
+      id: "90-1",
+      ledger: 90,
+      topics: [
+        xdr.ScVal.scvSymbol("cash_held"),
+        new Address(otherHolder).toScVal(),
+      ],
+      value: nativeToScVal(2n, { type: "i128" }),
+    }),
+  );
+  const events = [otherHolderEvent, coverEvent, escrowEvent];
+
+  it("keeps selected escrow events and cover events for the selected holder only", () => {
+    const filtered = filterActivityEvents(events, {
+      coverId: COVER,
+      escrowId: ESCROW,
+      holder,
+    });
+    expect(filtered.map((event) => event.id)).toEqual(["120-1", "90-1"]);
+  });
+
+  it("sorts newest ledger first and handles a missing holder", () => {
+    const sorted = sortActivityEvents([escrowEvent, coverEvent]);
+    expect(sorted.map((event) => event.ledger)).toEqual([120, 90]);
+    const noHolder = filterActivityEvents(events, {
+      coverId: COVER,
+      escrowId: ESCROW,
+      holder: null,
+    });
+    expect(noHolder.map((event) => event.id)).toEqual(["90-1"]);
+  });
+});

@@ -7,6 +7,7 @@ import {
 } from "../../lib/format";
 import { auctionWindow } from "../../lib/auction";
 import { canOpen, canRepay } from "../../lib/roles";
+import { repayWithBuffer, suggestedRepayMax } from "../../lib/repay";
 import { AuctionNotice } from "../AuctionNotice";
 import { buildGateContext, type ConsoleContext } from "../types";
 import { ActionGate, Field, Spinner } from "../ui";
@@ -40,7 +41,11 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
 
   const debtKey = loan ? loan.debt.toString() : "";
   useEffect(() => {
-    setRepayInput(loan ? formatUnits(loan.debt, { minFractionDigits: 0 }) : "");
+    setRepayInput(
+      loan
+        ? formatUnits(suggestedRepayMax(loan.debt), { minFractionDigits: 0 })
+        : "",
+    );
     // Only reset when the selected loan or its debt changes, not on every
     // refresh of the rest of the snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -251,7 +256,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
                 className="link-btn"
                 onClick={() =>
                   setRepayInput(
-                    formatUnits(loan.debt + loan.debt / 1000n + 1n, {
+                    formatUnits(repayWithBuffer(loan.debt), {
                       minFractionDigits: 0,
                     }),
                   )
@@ -266,7 +271,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
         <Field
           label="Max repay (USDC)"
           htmlFor="repay-max"
-          hint="The exact debt is fine; add a little if interest accrued since the last read. Unused USDC is refunded."
+          hint="Prefilled with the rounded Blend debt plus 1 stroop: a partial-percent auction filled from the cover on an on-ice or frozen pool rounds the cover bid and the remaining debt separately, so exact debt can fall 1 stroop short. Add a little more if interest accrued since the last read; unused USDC is refunded."
           error={!repay.ok ? repay.error : null}
         >
           <div className="input-unit">

@@ -19,16 +19,31 @@ describe("describeError: contract errors from generated bindings", () => {
 
     const redeemEmpty = describeError("HostError: Error(Contract, #6)", {
       sources: ["note", "cover"],
+      sourceOverrides: { 6: "cover" },
     });
     expect(redeemEmpty.source).toBe("cover");
     expect(redeemEmpty.errorName).toBe("ExceedsOutstanding");
     expect(redeemEmpty.explanation).toContain("shared redemption pool");
+
+    const noteZero = describeError("Error(Contract, #6)", {
+      sources: ["note", "cover"],
+    });
+    expect(noteZero.source).toBe("note");
+    expect(noteZero.errorName).toBe("ZeroAmount");
+    expect(noteZero.explanation).toContain("greater than zero");
 
     const redeemNoNote = describeError("Error(Contract, #2)", {
       sources: ["note", "cover"],
     });
     expect(redeemNoNote.source).toBe("note");
     expect(redeemNoNote.errorName).toBe("InsufficientBalance");
+
+    const coverInvalidAmount = describeError("Error(Contract, #3)", {
+      sources: ["note", "cover"],
+      sourceOverrides: { 3: "cover" },
+    });
+    expect(coverInvalidAmount.source).toBe("cover");
+    expect(coverInvalidAmount.errorName).toBe("InvalidAmount");
   });
 
   it("maps escrow, pool and title-desk codes", () => {

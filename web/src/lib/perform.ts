@@ -10,6 +10,8 @@ export interface ActionSpec<T> {
   action: string;
   /** Contract sources in priority order for error-code attribution. */
   sources: ErrorSource[];
+  /** Explicit source for codes shared by more than one contract. */
+  sourceOverrides?: Readonly<Partial<Record<number, ErrorSource>>>;
   /**
    * Optional action-specific explanation used instead of the table text, or
    * a matcher that returns one only for the failure it describes.

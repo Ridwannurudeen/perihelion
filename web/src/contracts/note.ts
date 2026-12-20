@@ -38,7 +38,8 @@ export const NoteError = {
   2: {message:"InsufficientBalance"},
   3: {message:"InsufficientAllowance"},
   4: {message:"InvalidExpiration"},
-  5: {message:"NegativeAmount"}
+  5: {message:"NegativeAmount"},
+  6: {message:"ZeroAmount"}
 }
 
 export interface Client {
@@ -127,7 +128,7 @@ export class Client extends ContractClient {
   }
   constructor(public readonly options: ContractClientOptions) {
     super(
-      new ContractSpec([ "AAAABAAAAAAAAAAAAAAACU5vdGVFcnJvcgAAAAAAAAUAAAAAAAAACk5vdEFsbG93ZWQAAAAAAAEAAAAAAAAAE0luc3VmZmljaWVudEJhbGFuY2UAAAAAAgAAAAAAAAAVSW5zdWZmaWNpZW50QWxsb3dhbmNlAAAAAAAAAwAAAAAAAAARSW52YWxpZEV4cGlyYXRpb24AAAAAAAAEAAAAAAAAAA5OZWdhdGl2ZUFtb3VudAAAAAAABQ==",
+      new ContractSpec([ "AAAABAAAAAAAAAAAAAAACU5vdGVFcnJvcgAAAAAAAAYAAAAAAAAACk5vdEFsbG93ZWQAAAAAAAEAAAAAAAAAE0luc3VmZmljaWVudEJhbGFuY2UAAAAAAgAAAAAAAAAVSW5zdWZmaWNpZW50QWxsb3dhbmNlAAAAAAAAAwAAAAAAAAARSW52YWxpZEV4cGlyYXRpb24AAAAAAAAEAAAAAAAAAA5OZWdhdGl2ZUFtb3VudAAAAAAABQAAAAAAAAAKWmVyb0Ftb3VudAAAAAAABg==",
         "AAAAAAAAAAAAAAAEYnVybgAAAAIAAAAAAAAABGZyb20AAAATAAAAAAAAAAZhbW91bnQAAAAAAAsAAAAA",
         "AAAAAAAAAAAAAAAEbWludAAAAAIAAAAAAAAAAnRvAAAAAAATAAAAAAAAAAZhbW91bnQAAAAAAAsAAAAA",
         "AAAAAAAAAAAAAAAEbmFtZQAAAAAAAAABAAAAEA==",

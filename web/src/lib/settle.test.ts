@@ -1,13 +1,50 @@
 import { describe, expect, it } from "vitest";
-import { settlePlan, suggestedTopup } from "./settle";
+import {
+  auctionCashBid,
+  decayedAuctionBid,
+  settlePlan,
+  suggestedTopup,
+  type SettleInputs,
+} from "./settle";
 
 const ONE = 10_000_000n;
-const base = {
+const DRATE_ONE = 1_000_000_000_000n;
+const base: SettleInputs = {
   reserve: 1_000n * ONE,
   collateralAmount: 1_000n * ONE,
   cash: 1_000n * ONE,
+  debt: 0n,
+  kept: 1_000n * ONE,
+  hasCollateral: true,
+  auctionLive: false,
+  lotIsAll: false,
   auctionBid: 0n,
+  auctionBlock: 100,
+  ledger: 100,
+  cashDRate: DRATE_ONE,
 };
+
+describe("auction_bid mirrors covered-escrow", () => {
+  it("keeps the whole bid through block +200, decays linearly, and reaches zero at +400", () => {
+    const bid = 425n * ONE;
+    expect(decayedAuctionBid(bid, 100, 100)).toBe(bid);
+    expect(decayedAuctionBid(bid, 100, 300)).toBe(bid);
+    expect(decayedAuctionBid(bid, 100, 400)).toBe((bid * 100n + 199n) / 200n);
+    expect(decayedAuctionBid(bid, 100, 499)).toBe((bid + 199n) / 200n);
+    expect(decayedAuctionBid(bid, 100, 500)).toBe(0n);
+    expect(decayedAuctionBid(bid, 100, 700)).toBe(0n);
+  });
+
+  it("rounds the decayed bid up and converts dTokens to USDC with d_rate, rounded up", () => {
+    // bid = 4,250,000,001 dTokens at delta 399 decays to 21,250,001 dTokens.
+    expect(decayedAuctionBid(4_250_000_001n, 100, 499)).toBe(21_250_001n);
+    const dRate = 1_000_500_000_000n;
+    expect(auctionCashBid(4_250_000_001n, 100, 499, dRate)).toBe(
+      (21_250_001n * dRate + DRATE_ONE - 1n) / DRATE_ONE,
+    );
+    expect(auctionCashBid(1n, 100, 500, dRate)).toBe(0n);
+  });
+});
 
 describe("settlePlan mirrors covered-escrow::settle", () => {
   it("repays from the reserve when no collateral was seized", () => {
@@ -37,31 +74,78 @@ describe("settlePlan mirrors covered-escrow::settle", () => {
     expect(plan.topupNeeded).toBe(100n * ONE);
   });
 
-  it("has the cover fill a live auction when the debt exceeds the buyer's share", () => {
+  it("has the cover fill a live all-lot auction when the debt exceeds the buyer's share", () => {
     const plan = settlePlan({
       ...base,
       debt: 640n * ONE,
       kept: 500n * ONE,
       auctionLive: true,
+      lotIsAll: true,
       auctionBid: 425n * ONE,
     });
     expect(plan.branch).toBe("coverFill");
     expect(plan.usable).toBe(500n * ONE);
+    expect(plan.auctionBidUsdc).toBe(425n * ONE);
     expect(plan.topupNeeded).toBe(0n);
   });
 
-  it("bounds the cover-fill top-up by the full auction bid above the buyer's share", () => {
+  it("stays on the reserve path when the live auction's lot is not all the escrow's NOTE", () => {
+    const plan = settlePlan({
+      ...base,
+      debt: 640n * ONE,
+      kept: 500n * ONE,
+      auctionLive: true,
+      lotIsAll: false,
+      auctionBid: 425n * ONE,
+    });
+    expect(plan.branch).toBe("reserve");
+    expect(plan.usable).toBe(500n * ONE);
+  });
+
+  it("bounds the cover-fill top-up by the decayed bid above the usable cash", () => {
     const plan = settlePlan({
       ...base,
       cash: 300n * ONE,
       debt: 640n * ONE,
       kept: 500n * ONE,
       auctionLive: true,
+      lotIsAll: true,
       auctionBid: 425n * ONE,
+      // At delta 300 the bid is half: 212.5 USDC.
+      ledger: 400,
     });
     expect(plan.branch).toBe("coverFill");
     expect(plan.usable).toBe(300n * ONE);
-    expect(plan.topupNeeded).toBe(125n * ONE);
+    expect(plan.auctionBidUsdc).toBe((425n * ONE) / 2n);
+    expect(plan.topupNeeded).toBe(0n);
+  });
+
+  it("converts the cover bid with d_rate and counts the decayed shortfall", () => {
+    const dRate = 1_002_000_000_000n;
+    // Loan borrowed its whole reserve: cash 850, buyer's share 841.5, the
+    // decayed bid (at delta 200, d_rate above 1) is 851.7 USDC.
+    const rawBid = 850n * ONE;
+    const shownBid = 850n * ONE;
+    const cash = 850n * ONE;
+    const buyerCap = (850n * ONE * 990n) / 1_000n;
+    const usdcBid = (shownBid * dRate + DRATE_ONE - 1n) / DRATE_ONE;
+    const plan = settlePlan({
+      ...base,
+      reserve: 850n * ONE,
+      cash,
+      debt: usdcBid,
+      kept: 990n * ONE,
+      hasCollateral: true,
+      auctionLive: true,
+      lotIsAll: true,
+      auctionBid: rawBid,
+      ledger: 300,
+      cashDRate: dRate,
+    });
+    expect(plan.branch).toBe("coverFill");
+    expect(plan.usable).toBe(cash < buyerCap ? cash : buyerCap);
+    expect(plan.auctionBidUsdc).toBe(usdcBid);
+    expect(plan.topupNeeded).toBe(usdcBid - plan.usable);
   });
 
   it("stays on the reserve path when the auction took every NOTE", () => {
@@ -69,7 +153,9 @@ describe("settlePlan mirrors covered-escrow::settle", () => {
       ...base,
       debt: 200n * ONE,
       kept: 0n,
+      hasCollateral: false,
       auctionLive: true,
+      lotIsAll: true,
       auctionBid: 100n * ONE,
     });
     expect(plan.branch).toBe("reserve");
@@ -81,7 +167,7 @@ describe("settlePlan mirrors covered-escrow::settle", () => {
   it("puts the accrual margin on the whole debt, not on the shortfall", () => {
     // Cash covers the snapshot debt exactly: interest accrued before the call
     // lands still needs a small top-up.
-    const input = {
+    const input: SettleInputs = {
       ...base,
       cash: 850n * ONE,
       debt: 850n * ONE,
@@ -93,23 +179,33 @@ describe("settlePlan mirrors covered-escrow::settle", () => {
     expect(suggestedTopup(input, plan)).toBe((850n * ONE) / 1000n + 1n);
   });
 
-  it("bounds a cover-fill top-up by the bid plus margin above usable cash", () => {
-    const input = {
+  it("bounds a cover-fill top-up by the decayed bid plus margin above usable cash", () => {
+    const input: SettleInputs = {
       ...base,
-      cash: 300n * ONE,
+      cash: 100n * ONE,
       debt: 640n * ONE,
       kept: 500n * ONE,
       auctionLive: true,
+      lotIsAll: true,
       auctionBid: 425n * ONE,
+      // With cash 100 and buyer cap 500, usable is 100; at delta 300 the bid is 212.5.
+      ledger: 400,
     };
     const plan = settlePlan(input);
+    const bid = (425n * ONE) / 2n;
+    expect(plan.usable).toBe(100n * ONE);
     expect(suggestedTopup(input, plan)).toBe(
-      425n * ONE + (425n * ONE) / 1000n + 1n - 300n * ONE,
+      bid + bid / 1000n + 1n - 100n * ONE,
     );
   });
 
   it("suggests nothing when there is no debt", () => {
-    const input = { ...base, debt: 0n, kept: 1_000n * ONE, auctionLive: false };
+    const input: SettleInputs = {
+      ...base,
+      debt: 0n,
+      kept: 1_000n * ONE,
+      auctionLive: false,
+    };
     expect(suggestedTopup(input, settlePlan(input))).toBe(0n);
   });
 });

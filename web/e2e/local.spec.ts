@@ -149,6 +149,19 @@ test("local reads, covered-loan happy path, cancel and GATED mint", async ({
         "held for the buyer's claim",
         { timeout: 30_000 },
       );
+      const activity = page.locator(".recent-activity");
+      const cashHeldRow = activity
+        .locator(".activity-item")
+        .filter({ hasText: "cash_held" });
+      await expect(cashHeldRow).toBeVisible({ timeout: 30_000 });
+      await expect(cashHeldRow).toContainText("USDC cash held for buyer");
+      await expect(cashHeldRow).toContainText(formatUnitsLikeApp(reserve));
+      await expect(cashHeldRow.locator(".tx-link-local code")).toHaveText(
+        repayReceipt.txHash ?? "",
+      );
+      await expect(cashHeldRow).toContainText(
+        `ledger ${(repayReceipt.ledger ?? 0).toLocaleString("en-US")}`,
+      );
     } finally {
       await setBuyerUsdcLimit(null);
     }
@@ -456,6 +469,23 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
     );
     await expect(page.locator(".market-metric").nth(0)).toContainText(
       formatUnitsLikeApp(pooledNotes),
+    );
+
+    const activity = page.locator(".recent-activity");
+    await expect(activity.locator("#activity-holder")).toHaveValue(liquidator);
+    const redeemRow = activity
+      .locator(".activity-item")
+      .filter({ hasText: "redeem_requested" });
+    await expect(redeemRow).toBeVisible({ timeout: 30_000 });
+    await expect(redeemRow).toContainText("Redemption requested");
+    await expect(redeemRow).toContainText("burned");
+    await expect(redeemRow).toContainText(formatUnitsLikeApp(requested));
+    await expect(redeemRow).toContainText("min payout");
+    await expect(redeemRow.locator(".tx-link-local code")).toHaveText(
+      requestReceipt.txHash ?? "",
+    );
+    await expect(redeemRow).toContainText(
+      `ledger ${requestLedger.toLocaleString("en-US")}`,
     );
 
     const completeReceipt = await clickAndWaitReceipt(

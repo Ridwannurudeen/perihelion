@@ -199,6 +199,7 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
         role,
         action: "Request redemption",
         sources: ["note", "cover", "sac"],
+        sourceOverrides: { 2: "note", 3: "cover", 6: "cover" },
         successSummary: `Burned ${formatAmount(amount, "NOTE")} from ${shortAddress(holder, 6, 5)} and queued a redemption with a ${formatAmount(minimum, "GATED")} minimum payout. Anyone can complete it after 17,280 ledgers; the payout is set at the pool rate then.`,
       },
       () => requestRedeemAction(actionCtx, holder, amount, minimum),

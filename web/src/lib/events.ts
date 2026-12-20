@@ -1,0 +1,311 @@
+/**
+ * On-chain contract events for the recent-activity feed. Reads the cover and
+ * the selected loan escrow with RPC `getEvents` and decodes every event those
+ * contracts emit:
+ *
+ * - cover: `redeem_requested` (holder topic; map with amount, min_payout,
+ *   ready_ledger) and `redeem_completed` (holder topic; payout)
+ * - covered-escrow: `gated_held` and `cash_held` (buyer topic; amount)
+ *
+ * Unknown event names are kept and shown as a generic entry instead of
+ * dropping them.
+ */
+
+import { scValToNative, xdr } from "@stellar/stellar-sdk";
+import type { Api, Server } from "@stellar/stellar-sdk/rpc";
+
+export interface RawActivityEvent {
+  id: string;
+  ledger: number;
+  closedAt: string;
+  txHash: string;
+  transactionIndex: number;
+  operationIndex: number;
+  contractId: string;
+  topics: readonly xdr.ScVal[];
+  value: xdr.ScVal;
+}
+
+export interface ActivityQuery {
+  coverId: string;
+  escrowId: string | null;
+  holder: string | null;
+}
+
+export interface ActivityEventBase {
+  id: string;
+  contractId: string;
+  /** Which contract of the feed emitted the event. */
+  role: "cover" | "escrow";
+  name: string;
+  ledger: number;
+  closedAt: string;
+  txHash: string;
+  transactionIndex: number;
+  operationIndex: number;
+  /** Holder for cover events, buyer for escrow events; null if undecoded. */
+  account: string | null;
+}
+
+export type ActivityEvent =
+  | (ActivityEventBase & {
+      kind: "redeem_requested";
+      account: string;
+      amount: bigint;
+      minPayout: bigint;
+      readyLedger: number;
+    })
+  | (ActivityEventBase & {
+      kind: "redeem_completed";
+      account: string;
+      payout: bigint;
+    })
+  | (ActivityEventBase & {
+      kind: "gated_held";
+      account: string;
+      amount: bigint;
+    })
+  | (ActivityEventBase & {
+      kind: "cash_held";
+      account: string;
+      amount: bigint;
+    })
+  | (ActivityEventBase & {
+      kind: "other";
+      summary: string;
+    });
+
+type Native = { ok: true; value: unknown } | { ok: false };
+
+function toNative(value: xdr.ScVal): Native {
+  try {
+    return { ok: true, value: scValToNative(value) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function fieldOf(value: unknown, name: string): unknown {
+  if (value instanceof Map) return value.get(name);
+  if (typeof value === "object" && value !== null) {
+    return (value as Record<string, unknown>)[name];
+  }
+  return undefined;
+}
+
+function bigintField(value: unknown, name: string): bigint | null {
+  const field = fieldOf(value, name);
+  return typeof field === "bigint" ? field : null;
+}
+
+function numberField(value: unknown, name: string): number | null {
+  const field = fieldOf(value, name);
+  return typeof field === "number" ? field : null;
+}
+
+function summarizeNative(value: unknown): string {
+  if (typeof value === "bigint") return value.toString();
+  if (typeof value === "string" || typeof value === "number") {
+    return String(value);
+  }
+  if (Array.isArray(value)) return value.map(summarizeNative).join(", ");
+  if (typeof value === "object" && value !== null) {
+    const entries =
+      value instanceof Map
+        ? Array.from(value.entries())
+        : Object.entries(value as Record<string, unknown>);
+    return entries
+      .map(([key, item]) => `${String(key)}=${summarizeNative(item)}`)
+      .join(" ");
+  }
+  return "";
+}
+
+/** Decode one RPC event from the cover or escrow contract. */
+export function decodeActivityEvent(
+  raw: RawActivityEvent,
+  ids: { coverId: string; escrowId: string | null },
+): ActivityEvent | null {
+  if (raw.contractId !== ids.coverId && raw.contractId !== ids.escrowId) {
+    return null;
+  }
+  const role = raw.contractId === ids.coverId ? "cover" : "escrow";
+  const nameNative = raw.topics[0] ? toNative(raw.topics[0]) : null;
+  const name =
+    nameNative?.ok && typeof nameNative.value === "string"
+      ? nameNative.value
+      : "unknown_event";
+  const accountNative = raw.topics[1] ? toNative(raw.topics[1]) : null;
+  const account =
+    accountNative?.ok && typeof accountNative.value === "string"
+      ? accountNative.value
+      : null;
+  const value = toNative(raw.value);
+  const base: ActivityEventBase = {
+    id: raw.id,
+    contractId: raw.contractId,
+    role,
+    name,
+    ledger: raw.ledger,
+    closedAt: raw.closedAt,
+    txHash: raw.txHash,
+    transactionIndex: raw.transactionIndex,
+    operationIndex: raw.operationIndex,
+    account,
+  };
+
+  if (name === "redeem_requested" && account !== null && value.ok) {
+    const amount = bigintField(value.value, "amount");
+    const minPayout = bigintField(value.value, "min_payout");
+    const readyLedger = numberField(value.value, "ready_ledger");
+    if (amount !== null && minPayout !== null && readyLedger !== null) {
+      return {
+        ...base,
+        kind: "redeem_requested",
+        account,
+        amount,
+        minPayout,
+        readyLedger,
+      };
+    }
+  }
+  if (name === "redeem_completed" && account !== null && value.ok) {
+    if (typeof value.value === "bigint") {
+      return {
+        ...base,
+        kind: "redeem_completed",
+        account,
+        payout: value.value,
+      };
+    }
+  }
+  if (
+    (name === "gated_held" || name === "cash_held") &&
+    account !== null &&
+    value.ok &&
+    typeof value.value === "bigint"
+  ) {
+    return {
+      ...base,
+      kind: name,
+      account,
+      amount: value.value,
+    };
+  }
+
+  const decodedValue =
+    value.ok && value.value !== null && value.value !== undefined
+      ? summarizeNative(value.value)
+      : "";
+  const summary = [account, decodedValue].filter(Boolean).join(" · ");
+  return {
+    ...base,
+    kind: "other",
+    summary: summary || name,
+  };
+}
+
+/**
+ * Keep events for the selected loan's escrow and the selected holder's cover
+ * events; cover events of other holders are left out.
+ */
+export function filterActivityEvents(
+  events: readonly ActivityEvent[],
+  query: { coverId: string; escrowId: string | null; holder: string | null },
+): ActivityEvent[] {
+  return events.filter((event) => {
+    if (query.escrowId !== null && event.contractId === query.escrowId) {
+      return event.role === "escrow";
+    }
+    if (event.contractId === query.coverId) {
+      return (
+        event.role === "cover" &&
+        query.holder !== null &&
+        event.account === query.holder
+      );
+    }
+    return false;
+  });
+}
+
+export function sortActivityEvents(
+  events: readonly ActivityEvent[],
+): ActivityEvent[] {
+  return [...events].sort((a, b) => {
+    if (a.ledger !== b.ledger) return b.ledger - a.ledger;
+    if (a.transactionIndex !== b.transactionIndex) {
+      return b.transactionIndex - a.transactionIndex;
+    }
+    if (a.operationIndex !== b.operationIndex) {
+      return b.operationIndex - a.operationIndex;
+    }
+    return b.id.localeCompare(a.id);
+  });
+}
+
+function fromRpcEvent(event: Api.EventResponse): RawActivityEvent {
+  return {
+    id: event.id,
+    ledger: event.ledger,
+    closedAt: event.ledgerClosedAt,
+    txHash: event.txHash,
+    transactionIndex: event.transactionIndex,
+    operationIndex: event.operationIndex,
+    contractId: event.contractId ? event.contractId.contractId() : "",
+    topics: event.topic,
+    value: event.value,
+  };
+}
+
+const PAGE_LIMIT = 100;
+const MAX_PAGES = 50;
+
+/** Page through `getEvents` for the cover and selected escrow, then filter. */
+export async function loadActivityEvents(
+  server: Server,
+  query: ActivityQuery,
+): Promise<ActivityEvent[]> {
+  const health = await server.getHealth();
+  if (health.latestLedger <= 0) return [];
+  const startLedger = Math.max(health.oldestLedger, 1);
+  if (startLedger > health.latestLedger) return [];
+
+  const contractIds = [query.coverId];
+  if (query.escrowId && query.escrowId !== query.coverId) {
+    contractIds.push(query.escrowId);
+  }
+  const filters: Api.EventFilter[] = [{ type: "contract", contractIds }];
+
+  const rawEvents: RawActivityEvent[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const response = cursor
+      ? await server.getEvents({ filters, cursor, limit: PAGE_LIMIT })
+      : await server.getEvents({
+          filters,
+          startLedger,
+          limit: PAGE_LIMIT,
+        });
+    for (const event of response.events) {
+      rawEvents.push(fromRpcEvent(event));
+    }
+    if (
+      response.events.length < PAGE_LIMIT ||
+      !response.cursor ||
+      response.cursor === cursor
+    ) {
+      break;
+    }
+    cursor = response.cursor;
+  }
+
+  const decoded: ActivityEvent[] = [];
+  for (const raw of rawEvents) {
+    const event = decodeActivityEvent(raw, {
+      coverId: query.coverId,
+      escrowId: query.escrowId,
+    });
+    if (event) decoded.push(event);
+  }
+  return sortActivityEvents(filterActivityEvents(decoded, query));
+}

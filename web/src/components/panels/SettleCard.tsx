@@ -13,6 +13,15 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
   const decision = canSettle(buildGateContext(role, ctx));
   const loan = ctx.selectedLoan;
   const usdc = ctx.deployment.contracts.usdc;
+  const note = ctx.deployment.contracts.note;
+  const auction = loan?.auction ?? null;
+  const noteLot =
+    auction?.lot.find((entry) => entry.asset === note)?.amount ?? 0n;
+  const lotIsAll =
+    auction !== null &&
+    loan !== null &&
+    loan.noteCollateralRaw > 0n &&
+    noteLot >= loan.noteCollateralRaw;
   const inputs = loan
     ? {
         debt: loan.debt,
@@ -20,9 +29,14 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
         reserve: loan.loan.reserve,
         collateralAmount: loan.loan.collateral_amount,
         kept: loan.noteBacking,
-        auctionLive: loan.auction !== null,
+        hasCollateral: loan.noteCollateralRaw > 0n,
+        auctionLive: auction !== null,
+        lotIsAll,
         auctionBid:
-          loan.auction?.bid.find((entry) => entry.asset === usdc)?.amount ?? 0n,
+          auction?.bid.find((entry) => entry.asset === usdc)?.amount ?? 0n,
+        auctionBlock: auction?.block ?? 0,
+        ledger: ctx.market.ledger,
+        cashDRate: ctx.market.usdcReserve.data.d_rate,
       }
     : null;
   const plan = inputs ? settlePlan(inputs) : null;
@@ -56,7 +70,6 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
     // Blend's debt before the call, at the snapshot's stored rate; the live
     // debt is at least this much.
     const debtBefore = loan?.debt ?? 0n;
-    const auction = loan?.auction ?? null;
     const window = auction
       ? auctionWindow(auction.block, ctx.market.ledger, ctx.market.poolStatus)
       : null;
@@ -123,7 +136,7 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
             {loan.debt === 0n
               ? "Expected path: Blend holds no debt for this escrow (a full liquidation fill clears it), so settle only burns any NOTE left and pools any orphaned NOTE; the reserve stays for the buyer's claim."
               : plan.branch === "coverFill"
-              ? `Expected path: the auction is live and the debt is above the buyer's share, so the cover fills the decayed auction and the backstop absorbs the residual debt. The escrow pays the cover's bid from up to ${formatUnits(plan.usable)} USDC of reserve; the top-up covers any bid above that.`
+              ? `Expected path: the auction is live with all remaining NOTE in its lot and the debt is above the buyer's share, so the cover fills the decayed auction and the backstop absorbs the residual debt. The escrow pays the cover's bid from up to ${formatUnits(plan.usable)} USDC of reserve; the caller's top-up covers any bid above that and is pulled before the fill.`
               : plan.usable < loan.usdcCash
                 ? `Expected path: repay from the reserve, capped at the buyer's share (${formatUnits(plan.usable)} USDC); the caller tops up the rest of the debt.`
                 : "Expected path: repay the debt from the escrow's cash; the caller tops up any shortfall."}
@@ -134,7 +147,7 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
       <Field
         label="Max top-up (USDC)"
         htmlFor={`settle-topup-${role}`}
-        hint="Prefilled with 0.1% on top of the debt (or the cover's bid bound) for interest accrued since the last read, minus the escrow cash the contract will use. Only the real shortfall is pulled; anything above it is never taken."
+        hint="Prefilled with 0.1% on top of the debt (or the cover's decayed bid) for interest accrued since the last read, minus the escrow cash the contract will use. On the cover-fill path the contract pulls its estimated shortfall before the fill, bounded by this max top-up, then refunds any excess after the fill."
         error={!parsed.ok ? parsed.error : null}
       >
         <input

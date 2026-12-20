@@ -281,19 +281,50 @@ regeneration works if the interface changes.
 **Settle outcome** (`src/lib/settle.ts` mirrors `covered-escrow::settle`)
 
 - the buyer's share of the debt is `reserve × kept NOTE ÷ collateral posted`;
-- with a live auction, NOTE already seized and debt above that share, settle
-  has the cover fill the decayed auction, Blend moves the remaining debt to
-  the backstop, and the reserve pays the cover's bid up to the buyer's share;
+- with a live auction whose lot is all the escrow's remaining NOTE, NOTE
+  already seized and debt above that share, settle has the cover fill the
+  decayed auction, Blend moves the remaining debt to the backstop, and the
+  reserve pays the cover's bid up to the buyer's share;
 - otherwise the reserve repays the debt, capped at the buyer's share once NOTE
   was seized, and the caller tops up the rest.
 
-The settle card shows the expected path and prefills the top-up with 0.1% on
-top of the debt (or the cover's bid bound) for accrued interest, minus the
-escrow cash the contract will use; only the real shortfall is pulled. The
-receipt reports the path that actually ran, measured from balances: USDC that
-left the escrow and the caller is compared with the debt, because the reserve
-path pays the whole debt and the cover-fill path pays only the cover's decayed
+The cover-fill estimate mirrors the contract's `auction_bid`: the raw bid in
+USDC dTokens decays linearly from block +201 to zero at block +400 and is
+then converted to USDC with the reserve's `d_rate` (rounded up). The settle
+card shows the expected path and prefills the top-up with 0.1% on top of the
+debt (or that decayed cover bid) for accrued interest, minus the escrow cash
+the contract will use. On the cover-fill path the contract now pulls its
+estimated shortfall before the cover fill, bounded by `max_topup`, then
+reconciles the exact difference and refunds any excess; if the bid outruns
+`max_topup` it reverts with `EscrowError.TopupTooLow`. The receipt reports
+the path that actually ran, measured from balances: USDC that left the
+escrow and the caller is compared with the debt, because the reserve path
+pays the whole debt and the cover-fill path pays only the cover's decayed
 bid. It also reports the top-up and the USDC left for the buyer's claim.
+
+**Repay margin** (`src/lib/repay.ts`)
+
+- The max repay field is prefilled with the rounded Blend debt plus 1 stroop.
+  On a partial-percent liquidation auction on an on-ice or frozen pool, repay
+  first has the cover fill the auction's share and then repays the rest; the
+  full debt and the cover bid round up separately, so exact rounded debt can
+  leave the remaining debt 1 stroop short and revert. The "Use debt + 0.1%"
+  shortcut adds a larger interest buffer; unused USDC is refunded.
+
+**Recent activity feed** (`src/components/RecentActivity.tsx`, `src/lib/events.ts`)
+
+- Reads the cover and the selected loan escrow with RPC `getEvents` across
+  the RPC retention window (paged by cursor) and filters client-side.
+- Cover events for the selected holder: `redeem_requested` (holder topic;
+  map with `amount`, `min_payout`, `ready_ledger`) and `redeem_completed`
+  (holder topic; `payout`).
+- Escrow events for the selected loan: `gated_held` and `cash_held` (buyer
+  topic; `amount`). Any other event name from those contracts is kept as a
+  generic row.
+- Every row shows the event name, a plain summary, the full tx hash (a
+  Stellar Expert link on testnet, a local-network badge with the hash
+  locally), and the ledger. The holder field defaults to the active role's
+  signer; 1280×720 layout fits without horizontal overflow.
 
 **Held cash and orphans**
 
@@ -416,8 +447,14 @@ title-mode requirements that no code enforces yet.
   for every cover, escrow, NOTE and desk error code.
 - `src/lib/redeem.test.ts` — `Redeem(holder)` and `PendingNotes` storage keys,
   request decoding, the countdown and duration formatting.
-- `src/lib/settle.test.ts` — the settle path, buyer's share and top-up for the
-  reserve and cover-fill branches.
+- `src/lib/settle.test.ts` — the settle path, buyer's share, decayed
+  `auction_bid` with `d_rate`, and top-up for the reserve and cover-fill
+  branches.
+- `src/lib/repay.test.ts` — the one-stroop max-repay margin and the 0.1%
+  shortcut.
+- `src/lib/events.test.ts` — decoding and filtering `redeem_requested`,
+  `redeem_completed`, `gated_held` and `cash_held`, unknown events, tx hash
+  and ledger ordering.
 - `src/lib/auction.test.ts` — the live-auction phases around the decaying
   window and stale `del_auction` threshold.
 - `src/lib/testnet.test.ts` — queued reserve decoding, oracle price
@@ -434,17 +471,18 @@ title-mode requirements that no code enforces yet.
   `e2e/helpers.ts` — browser end-to-end coverage against the local network
   (reads, covered-loan happy path with held cash, cancel, GATED mint,
   stranger attacks, liquidation/settle, redemption request and pending view,
-  sync orphans, cover-fill settle, title-mode deliver), verifying every
-  confirmed tx hash on-chain, plus the read-only testnet preview test that
-  skips when testnet is offline.
+  recent-activity rows for `cash_held` and `redeem_requested`, sync orphans,
+  cover-fill settle, title-mode deliver), verifying every confirmed tx hash
+  on-chain, plus the read-only testnet preview test that skips when testnet
+  is offline.
   `vitest.config.ts` keeps Vitest on `src/**/*.test.ts` so `npm test` does not
   collect the Playwright spec.
 
 Other important files: `vite.config.ts` (dev/preview middleware and build copy
 for both deployment files), `scripts/bindings.sh`, `src/lib/{chain,actions,wallet,useWallet,storage,title,types,perform,network}.ts(x)`,
-`src/components/` (Header, RoleStrip, MarketStrip, LoanBoard, SignerDesk,
-RoleConsole + role panels, StrangerPanel receipts, TitleMode, DeploymentCard,
-receipts) and `src/styles.css`.
+`src/components/` (Header, RoleStrip, MarketStrip, LoanBoard, RecentActivity,
+SignerDesk, RoleConsole + role panels, StrangerPanel receipts, TitleMode,
+DeploymentCard, receipts) and `src/styles.css`.
 
 ## Verified live on the local network
 
