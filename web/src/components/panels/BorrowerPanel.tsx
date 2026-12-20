@@ -58,9 +58,10 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
   );
   const [borrowInput, setBorrowInput] = useState(defaultBorrow);
   const [repayOverride, setRepayOverride] = useState<string | null>(null);
-  const [drawPreview, setDrawPreview] = useState<
-    { status: "pending" } | EscrowDrawPreview | null
-  >(null);
+  const [drawPreview, setDrawPreview] = useState<{
+    key: string;
+    preview: { status: "pending" } | EscrowDrawPreview;
+  } | null>(null);
 
   useEffect(() => {
     setBorrowInput(defaultBorrow);
@@ -126,18 +127,17 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
       setDrawPreview(null);
       return;
     }
+    const key = previewKey;
     const collateralAmount = collateral.value;
     const borrowAmount = borrow.value;
     let cancelled = false;
-    // Clear any previous result as soon as the keyed inputs or observation
-    // ledger change, then show pending while the new simulation runs.
-    setDrawPreview({ status: "pending" });
+    setDrawPreview({ key, preview: { status: "pending" } });
     const timer = window.setTimeout(() => {
       void previewOpenEscrow(ctx.deployment, escrow, {
         collateral: collateralAmount,
         borrow: borrowAmount,
       }).then((preview) => {
-        if (!cancelled) setDrawPreview(preview);
+        if (!cancelled) setDrawPreview({ key, preview });
       });
     }, 400);
     return () => {
@@ -148,6 +148,14 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
     // reserve and authorization reads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewKey]);
+
+  // A changed key never shows the previous result, even before the effect runs.
+  const shownPreview =
+    previewKey === null
+      ? null
+      : drawPreview && drawPreview.key === previewKey
+        ? drawPreview.preview
+        : ({ status: "pending" } as const);
 
   const openKey = escrow ? `open:${escrow}` : "open";
   const repayKey = escrow ? `repay:${escrow}` : "repay";
@@ -296,24 +304,24 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
             >
               Use demo preset ({DEMO_PRESET.collateral} GATED / {DEMO_PRESET.borrow} USDC)
             </button>
-            {drawPreview ? (
+            {shownPreview ? (
               <span
                 className={`draw-preview ${
-                  drawPreview.status === "ok"
+                  shownPreview.status === "ok"
                     ? "ok"
-                    : drawPreview.status === "rejected"
+                    : shownPreview.status === "rejected"
                       ? "bad"
                       : "pending"
                 }`}
                 role="status"
               >
-                {drawPreview.status === "pending"
+                {shownPreview.status === "pending"
                   ? "Simulated draw: checking current chain state…"
-                  : drawPreview.status === "ok"
+                  : shownPreview.status === "ok"
                     ? "Simulated draw: accepted at current chain state."
-                    : drawPreview.status === "rejected"
-                      ? `Simulated draw: rejected — ${drawPreview.explanation}`
-                      : `Simulated draw unavailable: the RPC read failed before simulation — ${drawPreview.explanation}`}
+                    : shownPreview.status === "rejected"
+                      ? `Simulated draw: rejected — ${shownPreview.explanation}`
+                      : `Simulated draw unavailable: the RPC read failed before simulation — ${shownPreview.explanation}`}
               </span>
             ) : null}
           </p>
