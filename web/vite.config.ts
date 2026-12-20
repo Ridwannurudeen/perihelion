@@ -1,3 +1,4 @@
+import { siteMeta } from "./site-meta.ts";
 import { defineConfig, runnerImport, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { existsSync, readFileSync } from "node:fs";
@@ -135,5 +136,5 @@ export default defineConfig(async () => ({
     },
   },
   define: { __TESTNET_READS__: JSON.stringify(await landingReads()) },
-  plugins: [react(), deploymentFilePlugin()],
+  plugins: [react(), deploymentFilePlugin(), siteMeta()],
 }));

@@ -1,0 +1,157 @@
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { pages, type Article } from "./routes";
+import { ExternalIcon, LogoMark } from "./components/icons";
+import { Inline } from "./Inline";
+import "./landing.css";
+
+const SITE_REPO_PUBLIC = false;
+
+export function Launch() {
+  return (
+    <a className="launch" href="/app">
+      Open app <ExternalIcon size={18} />
+    </a>
+  );
+}
+
+function Reader({ route, children }: { route: Article; children: ReactNode }) {
+  const [, title, intro] = pages[route];
+  const [expanded, setExpanded] = useState(false);
+  const article = useRef<HTMLElement>(null);
+  const [sections, setSections] = useState<{ id: string; title: string }[]>([]);
+  useLayoutEffect(() => {
+    setSections(
+      Array.from(
+        article.current!.querySelectorAll("section[id] > h2"),
+        (h) => ({ id: h.parentElement!.id, title: h.textContent! }),
+      ),
+    );
+  }, []);
+  return (
+    <main className="reader">
+      <header>
+        <svg className="reader-orbit" viewBox="0 0 360 220" aria-hidden="true">
+          <g transform="translate(180 110) rotate(-23)">
+            <circle r="61" fill="#ed491c" />
+            {[36, 52, 68, 84].map((ry) => (
+              <ellipse key={ry} rx="179" ry={ry} stroke="#958c7c" fill="none" />
+            ))}
+            <path
+              d="M-59 34 Q0 38 59 34 M-59 49 Q0 55 59 49"
+              stroke="#fff4dd"
+              fill="none"
+            />
+            <circle r="16" cx="118" cy="51" fill="#201e1b" />
+            <circle r="6" cx="-135" cy="-55" fill="#be3516" />
+          </g>
+        </svg>
+        <h1>{title}</h1>
+        <p>
+          <Inline text={intro} />
+        </p>
+      </header>
+      <aside aria-label="On this page">
+        <button
+          aria-controls="contents"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          On this page
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M2 5l6 6 6-6"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+            />
+          </svg>
+        </button>
+        <div id="contents" className={expanded ? "open" : ""}>
+          {sections.map(({ id, title }) => (
+            <a href={"#" + id} key={id}>
+              {title}
+            </a>
+          ))}
+        </div>
+      </aside>
+      <article ref={article}>{children}</article>
+    </main>
+  );
+}
+
+export function Site({
+  route,
+  children,
+}: {
+  route: Article | "/" | null;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    // Reapply the fragment once the lazy page has mounted its targets.
+    if (location.hash) location.replace(location.hash);
+  }, []);
+  const links = Object.entries(pages).map(([url, [label]]) => (
+    <a key={url} href={url} aria-current={route === url ? "page" : undefined}>
+      {label}
+    </a>
+  ));
+  return (
+    <>
+      <header className="mast">
+        <nav
+          aria-label="Main"
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && open) {
+              setOpen(false);
+              toggle.current?.focus();
+            }
+          }}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget))
+              setOpen(false);
+          }}
+        >
+          <a
+            className="wordmark"
+            href="/"
+            aria-current={route === "/" ? "page" : undefined}
+          >
+            <LogoMark size={42} />
+            Perihelion
+          </a>
+          <button
+            ref={toggle}
+            aria-expanded={open}
+            aria-controls="menu"
+            onClick={() => setOpen(!open)}
+          >
+            {open ? "Close" : "Menu"}
+          </button>
+          <div id="menu" className={open ? "open" : ""}>
+            {links}
+          </div>
+          <Launch />
+        </nav>
+      </header>
+      {route && route !== "/" ? (
+        <Reader route={route}>{children}</Reader>
+      ) : (
+        children
+      )}
+      <footer>
+        <a className="wordmark" href="/">
+          <LogoMark />
+          Perihelion
+        </a>
+        {links}
+        {SITE_REPO_PUBLIC && (
+          <a href="https://github.com/Ridwannurudeen/perihelion">
+            Source (opens when public)
+          </a>
+        )}
+      </footer>
+    </>
+  );
+}

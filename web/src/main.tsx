@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { metadata, resolveRoute } from "./routes";
 import "./fonts.css";
 
 async function loadConsole() {
@@ -20,34 +21,76 @@ if (!container) {
   throw new Error("Perihelion could not find the #root element.");
 }
 
-function hasConsoleHash() {
-  return location.hash === "#title" || location.hash === "#loans";
+const route = resolveRoute(location);
+if (location.pathname === "/") {
+  if (route === "/app")
+    history.replaceState(null, "", "/app" + location.search + location.hash);
+  else
+    window.addEventListener("hashchange", () => {
+      if (resolveRoute(location) === "/app")
+        location.replace("/app" + location.search + location.hash);
+    });
 }
 
-const { pathname, search } = window.location;
-const consoleRoute =
-  pathname === "/app" ||
-  pathname === "/app/" ||
-  new URLSearchParams(search).has("network") ||
-  hasConsoleHash();
-
-if (pathname === "/" && consoleRoute) {
-  history.replaceState(null, "", "/app" + search + location.hash);
-} else if (!consoleRoute) {
-  window.addEventListener("hashchange", () => {
-    if (hasConsoleHash()) location.replace("/app" + search + location.hash);
-  });
+if (route) {
+  const { title, description, image } = metadata(route);
+  document.title = title;
+  const meta =
+    document.querySelector<HTMLMetaElement>('meta[name="description"]') ??
+    document.createElement("meta");
+  meta.name = "description";
+  meta.content = description;
+  document.head.append(meta);
+  for (const [name, value] of Object.entries({
+    title,
+    description,
+    image: new URL(image, location.origin).href,
+  })) {
+    const tag =
+      document.querySelector<HTMLMetaElement>(
+        'meta[property="og:' + name + '"]',
+      ) ?? document.createElement("meta");
+    tag.setAttribute("property", "og:" + name);
+    tag.content = value;
+    document.head.append(tag);
+  }
 }
 
-const page = consoleRoute ? loadConsole() : import("./Landing");
-page
-  .then(({ default: Page }) => {
-    createRoot(container).render(
-      <StrictMode>
-        <Page />
-      </StrictMode>,
+async function loadPage() {
+  if (route === "/app") {
+    const { default: App } = await loadConsole();
+    return <App />;
+  }
+  const { Site } = await import("./Site");
+  if (!route)
+    return (
+      <Site route={null}>
+        <main>
+          <h1>Page not found</h1>
+          <a href="/">Return home</a>
+        </main>
+      </Site>
     );
-  })
+  const { default: Page } = await loaders[route]();
+  return (
+    <Site route={route}>
+      <Page />
+    </Site>
+  );
+}
+
+const loaders = {
+  "/": () => import("./Landing"),
+  "/how-it-works": () => import("./pages/How"),
+  "/security": () => import("./pages/Security"),
+  "/economics": () => import("./pages/Economics"),
+  "/market": () => import("./pages/Market"),
+  "/docs": () => import("./pages/Docs"),
+  "/status": () => import("./pages/Status"),
+};
+
+loadPage()
+  .then((page) => createRoot(container).render(<StrictMode>{page}</StrictMode>))
   .catch(() => {
     container.textContent =
       "Perihelion could not load. Refresh the page to try again.";
