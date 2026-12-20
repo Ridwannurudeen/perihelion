@@ -213,9 +213,50 @@ export default function Market() {
           still claw back assets; losses from an unsynchronized escrow enter the
           shared rate only after sync. Buyers lock cash for one loan at a time
           and earn no interest. The <a href="/economics">buyer examples</a> show
-          when that trade can lose money. The matched direct-versus-covered
-          issuer-freeze experiment and the public testnet covered-loan lifecycle
-          are pending.
+          when that trade can lose money. In matched local gate tests against
+          Blend v2’s pinned wasm (not testnet), a third party cannot settle the
+          directly collateralized loan while the escrow is frozen: the settle
+          fails and 850.0004272 USDC debt stays with 1,000 raw GATED in Blend.
+          The covered loan settles to zero debt while the issuer’s revocation
+          keeps the 1,000 GATED shares reserved in the escrow, and the buyer
+          recovers 149.9995728 USDC; once authorization is restored, the direct
+          settle and claim and the covered buyer claim succeed, ending with
+          149.9995728 USDC and 1,000 GATED for the buyer in both. Those are
+          local <code>gates/src/audit.rs</code> results{" "}
+          <code>experiment_a_normal_settlement_matched_direct_and_covered</code>{" "}
+          and <code>experiment_a_frozen_escrow_settlement_and_recovery</code>.
+          The public testnet two-loan lifecycle stays pending.
+        </p>
+        <p>
+          Local gate tests also measured the liquidation timing controls: prompt
+          and delayed no-fill settles leave 0 backstop change at 850.0000015
+          and 850.0004272 USDC escrow debt, with buyers receiving 149.9999985
+          and 149.9995728 USDC plus 1,000 GATED. A delayed settle after a 99%
+          outside fill carries 429.2502158 USDC debt; the buyer spends
+          4.2500022 USDC and receives 995.7499978 USDC plus 10 GATED, the
+          bidder keeps 990 GATED with 420.7502115 USDC debt, and backstop
+          liability changes by +4,250,000,000 dTokens (debt accounting units).
+          On the full-reserve loan, zero and 4,271-stroop top-ups fail{" "}
+          <code>TopupTooLow</code> against the 4,272-stroop (0.0004272 USDC)
+          shortfall, while 4,272 stroops succeeds; on ice or frozen, age 300
+          fails <code>AuctionDecaying</code> and age 500 succeeds with the
+          buyer spending 850.0007111 USDC and backstop change 0. The pool is
+          never authorized for GATED and holds 0 raw GATED at every checked
+          stage, with 1,000 GATED moving borrower to escrow, escrow to cover
+          and cover to bidder. Matched auction positions are 1,000 tokens each
+          with 425.0002136 USDC debt and a 100 USDC extra borrow; the funded
+          mixed-fill test asserts zero and shortfall-1 top-ups fail{" "}
+          <code>TopupTooLow</code>, exact funding succeeds, and USDC and 1,000
+          GATED are conserved. See <code>gates/src/audit.rs</code>{" "}
+          (<code>experiment_b_liquidation_timing_controls</code>,{" "}
+          <code>experiment_b_insufficient_funding_and_zero_contribution</code>,{" "}
+          <code>experiment_b_inactive_pool_waiting_periods</code>,{" "}
+          <code>experiment_c_pool_never_authorized_for_gated</code>,{" "}
+          <code>experiment_d_matched_auction_positions_and_approval_paths</code>
+          ), <code>gates/src/gate_cd.rs</code>{" "}
+          (<code>stranger_settles_intact_direct_escrow_at_exact_maturity_and_buyer_claims_both</code>
+          ) and <code>gates/src/pool_status.rs</code>{" "}
+          (<code>funded_mixed_fill_settles_and_reconciles_cash</code>).
         </p>
         <p>
           Someone must also submit settlement, backing updates and redemption
