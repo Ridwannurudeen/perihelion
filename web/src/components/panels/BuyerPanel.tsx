@@ -123,7 +123,7 @@ export function BuyerPanel({
         sources: ["escrow", "sac"],
         successSummary: `Buyer called claim. Up to ${formatAmount(releasable, "GATED")} and ${formatAmount(cash, "USDC")} were releasable; GATED blocked by an issuer revocation stays in the escrow (gated_held).`,
         successDetail: () =>
-          "Releasable GATED is the escrow's GATED above the NOTE still outstanding; cash is the unused reserve.",
+          "The escrow reserves GATED for outstanding NOTE and any held borrower collateral. The buyer can claim the excess and the unused USDC reserve.",
       },
       () => claimLoanAction(actionCtx, escrow),
     );

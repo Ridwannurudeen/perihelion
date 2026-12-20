@@ -4,6 +4,7 @@ import {
   ONE,
   addressFor,
   assertConfirmedLocalTx,
+  authorizeEscrowViaUi,
   clickAndWaitReceipt,
   deployment,
   escrowLiabilities,
@@ -214,6 +215,55 @@ test("local reads, covered-loan happy path, cancel and GATED mint", async ({
       )
       .toBe(usdcBefore.toString());
     await expect((await trackedLoans(page)).includes(cancelEscrow)).toBe(true);
+  });
+
+  await test.step("borrower withdraws held GATED after the issuer reauthorizes the escrow", async () => {
+    const borrower = addressFor(IDENTITIES.borrower);
+    const before = await sacBalance(dep.contracts.gated, borrower);
+    const heldEscrow = await openCoveredLoanViaUi(page);
+    await switchRole(page, "issuer");
+    const revoke = await clickAndWaitReceipt(
+      page,
+      () => page.getByRole("button", { name: "Revoke escrow", exact: true }).click(),
+      (action) => action === "Revoke on GATED",
+    );
+    await assertConfirmedLocalTx(revoke);
+    await switchRole(page, "borrower");
+    const maxRepay = page.locator("#repay-max");
+    await maxRepay.fill("900");
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeVisible();
+    await expect(maxRepay).toHaveValue("900");
+    const repay = await clickAndWaitReceipt(
+      page,
+      () => page.getByRole("button", { name: "Repay loan", exact: true }).click(),
+      (action) => action === "Repay loan",
+    );
+    await assertConfirmedLocalTx(repay);
+
+    const withdraw = page.getByRole("button", { name: "Withdraw GATED", exact: true });
+    const card = page.locator(".action-card").filter({ has: withdraw });
+    await expect(card).toContainText("1,000.00 GATED");
+    await expect(card).toContainText("issuer must authorize this escrow");
+    await expect(withdraw).toBeDisabled();
+    await expect(page.locator(".loan-detail")).toContainText("buyer can claim 0.00");
+    expect(await sacBalance(dep.contracts.gated, borrower)).toBe(before - 1_000n * ONE);
+    const activity = page.locator(".recent-activity");
+    await expect(activity.locator(".activity-item").filter({ hasText: "borrower_gated_held" }))
+      .toContainText("GATED held for borrower");
+
+    await authorizeEscrowViaUi(page, heldEscrow);
+    await switchRole(page, "borrower");
+    const receipt = await clickAndWaitReceipt(
+      page,
+      () => withdraw.click(),
+      (action) => action === "Withdraw GATED",
+    );
+    await assertConfirmedLocalTx(receipt);
+    expect(await sacBalance(dep.contracts.gated, borrower)).toBe(before);
+    await expect(withdraw).toHaveCount(0);
+    await expect(activity.locator(".activity-item").filter({ hasText: "gated_withdrawn" }))
+      .toContainText("GATED withdrawn");
   });
 
   await test.step("issuer mints GATED to an authorized account", async () => {
@@ -514,6 +564,24 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
     console.log(
       `[verified] redemption requested at ledger ${requestLedger}; ready at ${requestLedger + 17_280}. Completion after the 17,280-ledger delay is not run end to end.`,
     );
+
+    await test.step("holder cancels the request and gets the burned NOTE back", async () => {
+      await expect(pending).toContainText("17,280 ledgers (about a day)");
+      const cancel = await clickAndWaitReceipt(
+        page,
+        () => pending.getByRole("button", { name: "Cancel request", exact: true }).click(),
+        (action) => action === "Cancel request",
+      );
+      await assertConfirmedLocalTx(cancel);
+      expect(await sacBalance(dep.contracts.note, liquidator)).toBe(noteAfter);
+      expect(await sacBalance(dep.contracts.gated, liquidator)).toBe(gatedBefore);
+      await expect(pending.locator(".pending-redeem-none")).toBeVisible();
+      const cancelledRow = activity
+        .locator(".activity-item")
+        .filter({ hasText: "redeem_cancelled" });
+      await expect(cancelledRow).toContainText("Redemption cancelled");
+      await expect(cancelledRow).toContainText(formatUnitsLikeApp(requested));
+    });
 
     const buyerGatedBefore = await sacBalance(
       dep.contracts.gated,

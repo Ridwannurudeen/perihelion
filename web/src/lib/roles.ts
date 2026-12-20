@@ -61,12 +61,14 @@ export type GateAction =
   | "claim"
   | "open"
   | "repay"
+  | "withdraw_gated"
   | "settle"
   | "authorize_gated"
   | "fill_auction"
   | "register_redeemer"
   | "request_redeem"
   | "complete_redeem"
+  | "cancel_redeem"
   | "sync_orphans"
   | "stranger_attack";
 
@@ -75,7 +77,7 @@ export type GateAction =
  * sync a loan's orphaned NOTE; anyone may complete a ready redemption.
  */
 export const ROLE_ACTIONS: Record<Role, readonly GateAction[]> = {
-  borrower: ["open", "repay", "settle", "sync_orphans"],
+  borrower: ["open", "repay", "withdraw_gated", "settle", "sync_orphans"],
   buyer: ["open_loan", "cancel", "claim", "settle", "sync_orphans"],
   issuer: ["authorize_gated", "settle", "sync_orphans"],
   liquidator: [
@@ -83,10 +85,11 @@ export const ROLE_ACTIONS: Record<Role, readonly GateAction[]> = {
     "register_redeemer",
     "request_redeem",
     "complete_redeem",
+    "cancel_redeem",
     "settle",
     "sync_orphans",
   ],
-  stranger: ["stranger_attack", "complete_redeem", "settle", "sync_orphans"],
+  stranger: ["stranger_attack", "complete_redeem", "cancel_redeem", "settle", "sync_orphans"],
 };
 
 export type LoanStatusName = "Funded" | "Open" | "Settled";
@@ -97,6 +100,8 @@ export interface LoanGateState {
   buyer: string;
   maturity: number;
   auctionLive: boolean;
+  borrowerGated: bigint;
+  gatedAuthorized: boolean | null;
 }
 
 export interface GateContext {
@@ -108,6 +113,7 @@ export interface GateContext {
   loan?: LoanGateState | null;
   /** GATED SAC admin (issuer) read from the chain. */
   gatedAdmin?: string | null;
+  pendingRedeemHolder?: string | null;
 }
 
 export interface GateDecision {
@@ -200,6 +206,20 @@ export function canRepay(ctx: GateContext): GateDecision {
   return allow();
 }
 
+export function canWithdrawGated(ctx: GateContext): GateDecision {
+  if (!ctx.actor) return actorMissing();
+  const loan = needLoan(ctx);
+  if (isDecision(loan)) return loan;
+  if (ctx.actor !== loan.borrower) {
+    return deny("Only this loan's borrower can withdraw the held GATED.");
+  }
+  if (loan.borrowerGated <= 0n) return deny("There is no held GATED to withdraw.");
+  if (loan.gatedAuthorized === false) {
+    return deny("The GATED issuer must authorize this escrow before you can withdraw.");
+  }
+  return allow();
+}
+
 /**
  * Anyone may settle once a liquidation auction is live or the loan has
  * matured. The borrower may settle at any time. Mirrors `covered-escrow::settle`.
@@ -265,6 +285,13 @@ export function canCompleteRedeem(ctx: GateContext): GateDecision {
   return allow();
 }
 
+export function canCancelRedeem(ctx: GateContext): GateDecision {
+  if (!ctx.actor) return actorMissing();
+  if (!ctx.pendingRedeemHolder) return deny("There is no pending request to cancel.");
+  if (ctx.actor !== ctx.pendingRedeemHolder) return deny("Only the holder can cancel this request.");
+  return allow();
+}
+
 /** Mirrors `covered-escrow::sync_orphans`: anyone, while Open or Settled. */
 export function canSyncOrphans(ctx: GateContext): GateDecision {
   if (!ctx.actor) return actorMissing();
@@ -289,12 +316,14 @@ export function evaluateGates(ctx: GateContext): Record<GateAction, GateDecision
     claim: canClaim(ctx),
     open: canOpen(ctx),
     repay: canRepay(ctx),
+    withdraw_gated: canWithdrawGated(ctx),
     settle: canSettle(ctx),
     authorize_gated: canAuthorizeGated(ctx),
     fill_auction: canFillAuction(ctx),
     register_redeemer: canRegisterRedeemer(ctx),
     request_redeem: canRequestRedeem(ctx),
     complete_redeem: canCompleteRedeem(ctx),
+    cancel_redeem: canCancelRedeem(ctx),
     sync_orphans: canSyncOrphans(ctx),
     stranger_attack: canStrangerAttack(ctx),
   };

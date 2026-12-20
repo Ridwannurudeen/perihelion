@@ -25,6 +25,7 @@ import {
   readRedeemRequest,
   type RedeemRequestView,
 } from "./redeem";
+import { buyerClaimableGated, readBorrowerGated } from "./repay";
 import type { FullSigner } from "./wallet";
 
 export const SCALAR_12 = 1_000_000_000_000n;
@@ -188,10 +189,11 @@ export interface LoanSnapshot {
   /** NOTE collateral rounded up: what settle counts as still backing the loan. */
   noteBacking: bigint;
   gatedHeld: bigint;
+  borrowerGated: bigint;
   usdcCash: bigint;
   noteHeld: bigint;
   outstanding: bigint;
-  /** max(gatedHeld - outstanding, 0): what claim can release. */
+  /** GATED above outstanding NOTE and the borrower's held collateral. */
   claimableGated: bigint;
   gatedAuthorized: boolean | null;
   auction: AuctionSnapshot | null;
@@ -294,17 +296,27 @@ async function loadLoan(
   const escrowClient = new EscrowClient(
     clientOptions(deployment, escrowId),
   );
-  const [loan, positions, outstanding, gatedHeld, usdcCash, noteHeld, gatedAuthorized, auction] =
-    await Promise.all([
-      readResult(escrowClient.loan()),
-      readResult(clients.pool.get_positions({ address: escrowId })),
-      readResult(clients.cover.outstanding({ escrow: escrowId })),
-      readResult(clients.gated.balance({ id: escrowId })),
-      readResult(clients.usdc.balance({ id: escrowId })),
-      readResult(clients.note.balance({ id: escrowId })),
-      readOptional(clients.gated.authorized({ id: escrowId })),
-      loadAuction(clients.pool, escrowId),
-    ]);
+  const [
+    loan,
+    positions,
+    outstanding,
+    gatedHeld,
+    usdcCash,
+    noteHeld,
+    gatedAuthorized,
+    auction,
+    borrowerGated,
+  ] = await Promise.all([
+    readResult(escrowClient.loan()),
+    readResult(clients.pool.get_positions({ address: escrowId })),
+    readResult(clients.cover.outstanding({ escrow: escrowId })),
+    readResult(clients.gated.balance({ id: escrowId })),
+    readResult(clients.usdc.balance({ id: escrowId })),
+    readResult(clients.note.balance({ id: escrowId })),
+    readOptional(clients.gated.authorized({ id: escrowId })),
+    loadAuction(clients.pool, escrowId),
+    readBorrowerGated(clients.server, escrowId),
+  ]);
 
   const debt = debtFromPosition(
     mapValue(positions.liabilities, market.usdcReserve.config.index),
@@ -330,10 +342,11 @@ async function loadLoan(
       market.noteReserve.data.b_rate,
     ),
     gatedHeld,
+    borrowerGated,
     usdcCash,
     noteHeld,
     outstanding,
-    claimableGated: gatedHeld > outstanding ? gatedHeld - outstanding : 0n,
+    claimableGated: buyerClaimableGated(gatedHeld, outstanding, borrowerGated),
     gatedAuthorized,
     auction,
   };

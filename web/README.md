@@ -257,9 +257,8 @@ regeneration works if the interface changes.
 - `cover.request_redeem(holder, amount, min_payout)` burns the NOTE at once,
   counts it as pending and stores `Redeem(holder)` with
   `ready_ledger = request ledger + 17,280`. Requests are capped at
-  `pooled NOTE − pending`; one request per holder; there is no cancel, so the
-  minimum payout is optional (empty means 0) and can be prefilled from
-  today's estimate.
+  `pooled NOTE − pending`, with one request per holder. The optional minimum
+  payout defaults to 0 and can be prefilled from today's estimate.
 - The **Pending redemption** card reads the `Redeem(holder)` persistent
   storage entry directly and shows the amount, minimum, ready ledger, ledgers
   left and a time estimate from the measured close time of the last 20
@@ -268,6 +267,9 @@ regeneration works if the interface changes.
   it (outsider and stranger panels) and the GATED always pays the holder.
   Pressing it early sends the real call and shows
   `CoverError.RedeemTooEarly (#12)`.
+- **Cancel request** calls `cover.cancel_redeem(holder)`. The holder can
+  cancel any pending request to recover the burned NOTE. A new request starts
+  a fresh 17,280-ledger delay (about a day).
 
 **Auction decay window** (`src/lib/auction.ts` mirrors
 `covered-escrow::clear_auction`)
@@ -315,31 +317,36 @@ bid. It also reports the top-up and the USDC left for the buyer's claim.
 
 - Reads the cover and the selected loan escrow with RPC `getEvents` across
   the RPC retention window (paged by cursor) and filters client-side.
-- Cover events for the selected holder: `redeem_requested` (holder topic;
-  map with `amount`, `min_payout`, `ready_ledger`) and `redeem_completed`
-  (holder topic; `payout`).
+- Cover events for the selected holder: `redeem_requested` (map with
+  `amount`, `min_payout`, `ready_ledger`), `redeem_completed` (GATED payout)
+  and `redeem_cancelled` (NOTE returned).
 - Escrow events for the selected loan: `gated_held` and `cash_held` (buyer
-  topic; `amount`). Any other event name from those contracts is kept as a
-  generic row.
+  topic and amount), `borrower_gated_held` and `gated_withdrawn` (borrower
+  topic and GATED amount). Other event names appear as generic rows.
 - Every row shows the event name, a plain summary, the full tx hash (a
   Stellar Expert link on testnet, a local-network badge with the hash
   locally), and the ledger. The holder field defaults to the active role's
   signer; 1280×720 layout fits without horizontal overflow.
 
-**Held cash and orphans**
+**Held cash, held GATED and orphans**
 
 - If `repay` cannot send the buyer's reserve (for example a trustline at its
   limit) it keeps it in the escrow (`cash_held`); the receipt, the loan view and
   the buyer panel show the held amount and `claim` pays it.
+- If `repay` cannot return the borrower's GATED, the escrow records the
+  amount in `BorrowerGated` in instance storage. The borrower can use
+  **Withdraw GATED** (`escrow.withdraw_gated()`) when the issuer has
+  authorized the escrow and the borrower's wallet on GATED.
 - **Sync orphaned NOTE** (`escrow.sync_orphans()`) is open to anyone while the
   loan is Open or Settled: it moves NOTE a filler seized, which still counts
-  against the escrow, and the matching GATED into the shared pool.
+  against the escrow, and the matching GATED into the shared pool. If a
+  required transfer fails, the escrow reports `EscrowError.SyncBlocked (#9)`.
 
 **Unit math** mirrors the contracts:
 
 - debt = `ceil(dTokens × d_rate / 1e12)` (`10^12 = SCALAR_12`);
 - NOTE collateral = `floor(bTokens × b_rate / 1e12)`;
-- releasable GATED = `max(gatedHeld - outstanding, 0)`;
+- buyer's releasable GATED = `max(gatedHeld - borrowerGated - outstanding, 0)`;
 - all amounts come from the chain in 7-decimal stroops and display in whole
   units with grouped digits.
 
@@ -363,13 +370,15 @@ the on-chain auth rules; the chain remains the final authority.
 
 | Role | Actions in the console |
 |---|---|
-| Borrower | `escrow.open(collateral, borrow)`, `escrow.repay(max)`; settle |
+| Borrower | `escrow.open(collateral, borrow)`, `escrow.repay(max)`, `escrow.withdraw_gated()`; settle |
 | Buyer | `cover.open_loan(borrower, buyer, reserve, maturity)`, `cancel` while Funded, `claim` once Settled; settle; track/open a loan |
 | Issuer | GATED `set_authorized(target, true/false)` for the cover, selected escrow or any address; GATED `mint`; settle |
 | Outsider / liquidator | fill a live auction (`pool.submit` with request type 6), repay own Blend USDC debt, withdraw seized NOTE (the 2× request shape the contracts and tests use), `cover.register_redeemer`, `cover.request_redeem(holder, amount, min_payout)`, `cover.complete_redeem(holder)`; settle; sync orphans |
 | Stranger | the attack cards below; `cover.complete_redeem(holder)`; settle; sync orphans |
 
 Every role can also call `escrow.sync_orphans()` on the selected loan.
+The Outsider and Stranger panels let the connected holder cancel a pending
+redemption.
 
 `settle` follows the contract: the borrower can call it while Open at any
 time; anyone else can call it once a liquidation auction is live or the loan
@@ -446,15 +455,14 @@ title-mode requirements that no code enforces yet.
   and host error names, wallet/co-signer errors, and a readable explanation
   for every cover, escrow, NOTE and desk error code.
 - `src/lib/redeem.test.ts` — `Redeem(holder)` and `PendingNotes` storage keys,
-  request decoding, the countdown and duration formatting.
+  request decoding, countdown and duration formatting, cancellation copy.
 - `src/lib/settle.test.ts` — the settle path, buyer's share, decayed
   `auction_bid` with `d_rate`, and top-up for the reserve and cover-fill
   branches.
-- `src/lib/repay.test.ts` — the one-stroop max-repay margin and the 0.1%
-  shortcut.
-- `src/lib/events.test.ts` — decoding and filtering `redeem_requested`,
-  `redeem_completed`, `gated_held` and `cash_held`, unknown events, tx hash
-  and ledger ordering.
+- `src/lib/repay.test.ts` — the max-repay margin, held GATED storage,
+  buyer claim preview and withdrawal error label.
+- `src/lib/events.test.ts` — redemption and escrow event decoding and
+  filtering, unknown events, tx hashes and ledger ordering.
 - `src/lib/auction.test.ts` — the live-auction phases around the decaying
   window and stale `del_auction` threshold.
 - `src/lib/testnet.test.ts` — queued reserve decoding, oracle price
@@ -469,14 +477,13 @@ title-mode requirements that no code enforces yet.
   plain-object, pair-array and Map shapes.
 - `playwright.config.ts`, `e2e/local.spec.ts`, `e2e/testnet.spec.ts`,
   `e2e/helpers.ts` — browser end-to-end coverage against the local network
-  (reads, covered-loan happy path with held cash, cancel, GATED mint,
-  stranger attacks, liquidation/settle, redemption request and pending view,
-  recent-activity rows for `cash_held` and `redeem_requested`, sync orphans,
-  cover-fill settle, title-mode deliver), verifying every confirmed tx hash
+  (reads, covered-loan happy path with held cash, held GATED withdrawal,
+  cancel, GATED mint, stranger attacks, liquidation/settle, redemption request
+  and cancellation, recent activity, sync orphans, cover-fill settle,
+  title-mode deliver), verifying every confirmed tx hash
   on-chain, plus the read-only testnet preview test that skips when testnet
   is offline.
-  `vitest.config.ts` keeps Vitest on `src/**/*.test.ts` so `npm test` does not
-  collect the Playwright spec.
+  `vitest.config.ts` excludes the Playwright specs from `npm test`.
 
 Other important files: `vite.config.ts` (dev/preview middleware and build copy
 for both deployment files), `scripts/bindings.sh`, `src/lib/{chain,actions,wallet,useWallet,storage,title,types,perform,network}.ts(x)`,
@@ -507,11 +514,17 @@ buyer's `claim` also succeeds after a liquidation `settle` leaves collateral in
 the escrow. See the lane report for the exact transaction hashes and rejection
 strings.
 
+The browser suite revokes an escrow's GATED authorization, repays the loan,
+and verifies that the buyer's claim preview excludes the borrower's 1,000
+held GATED. After reauthorization it checks the withdrawal, restored balance,
+and both activity events. It also checks that cancelling a pending redemption
+clears the request, restores the exact NOTE balance, and leaves GATED unchanged.
+
 Still unverified here:
 
 - a real `complete_redeem` after the 17,280-ledger delay: the local network
-  closes about one ledger per second, so the suite stops at the request, the
-  pending view and the early rejection (the contract tests cover completion);
+  closes about one ledger per second. The browser test checks the early
+  rejection and cancels the request. The contract tests cover completion;
 - the backstop's own accounting after the cover-fill settle (the suite checks
   the escrow side: settled, no Blend debt, no outstanding NOTE, paid less than
   the debt);

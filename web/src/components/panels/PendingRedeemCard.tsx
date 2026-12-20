@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { StrKey } from "@stellar/stellar-sdk";
-import { completeRedeemAction } from "../../lib/actions";
+import { cancelRedeemAction, completeRedeemAction } from "../../lib/actions";
 import { rpcServer } from "../../lib/chain";
 import { extractErrorMessage } from "../../lib/errors";
 import {
@@ -12,23 +12,24 @@ import {
 import {
   formatDuration,
   readRedeemRequest,
+  redeemCancellationCopy,
   redeemCountdown,
   type RedeemRequestView,
 } from "../../lib/redeem";
-import { canCompleteRedeem } from "../../lib/roles";
+import { canCancelRedeem, canCompleteRedeem } from "../../lib/roles";
 import { buildGateContext, type ConsoleContext } from "../types";
 import { ActionGate, Field, Notice, Spinner } from "../ui";
 
 type RequestState =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "ready"; request: RedeemRequestView | null }
+  | { status: "ready"; holder: string; request: RedeemRequestView | null }
   | { status: "error"; error: string };
 
 /**
  * Shows a holder's pending `request_redeem` (read from the cover's
- * `Redeem(holder)` storage entry), the countdown to its ready ledger, and a
- * `complete_redeem` button any signer may press for that holder.
+ * `Redeem(holder)` storage entry), the countdown to its ready ledger,
+ * completion for any signer and cancellation for the holder.
  */
 export function PendingRedeemCard({
   ctx,
@@ -38,7 +39,8 @@ export function PendingRedeemCard({
   defaultHolder: string;
 }) {
   const role = ctx.wallet.activeRole;
-  const decision = canCompleteRedeem(buildGateContext(role, ctx));
+  const gate = buildGateContext(role, ctx);
+  const decision = canCompleteRedeem(gate);
   const [holderInput, setHolderInput] = useState(defaultHolder);
   const [state, setState] = useState<RequestState>({ status: "idle" });
 
@@ -59,7 +61,7 @@ export function PendingRedeemCard({
     setState({ status: "loading" });
     readRedeemRequest(rpcServer(deployment), deployment.contracts.cover, holder)
       .then((request) => {
-        if (!cancelled) setState({ status: "ready", request });
+        if (!cancelled) setState({ status: "ready", holder, request });
       })
       .catch((error: unknown) => {
         if (!cancelled) {
@@ -71,7 +73,15 @@ export function PendingRedeemCard({
     };
   }, [deployment, holder, holderValid, market]);
 
-  const request = state.status === "ready" ? state.request : null;
+  const request =
+    state.status === "ready" && state.holder === holder ? state.request : null;
+  const cancelDecision = canCancelRedeem({
+    ...gate,
+    pendingRedeemHolder: request ? holder : null,
+  });
+  const cancelKey = `cancel-redeem:${holder}`;
+  const cancelDisabled =
+    !cancelDecision.allowed || !ctx.actionCtx || ctx.pendingKey !== null;
   const countdown = request
     ? redeemCountdown(
         request.readyLedger,
@@ -111,6 +121,21 @@ export function PendingRedeemCard({
           `Completed ${shortAddress(holder, 6, 5)}'s request: the cover paid ${formatAmount(result.paid, "GATED")} for ${formatAmount(request.amount, "NOTE")} at the completion-time pool rate, rounded down.`,
       },
       () => completeRedeemAction(actionCtx, holder),
+    );
+  };
+
+  const handleCancel = async () => {
+    const actionCtx = ctx.actionCtx;
+    if (!actionCtx || cancelDisabled || actionCtx.signer.address !== holder) return;
+    await ctx.performAction(
+      {
+        key: cancelKey,
+        role,
+        action: "Cancel request",
+        sources: ["cover"],
+        successSummary: "Redemption cancelled. The burned NOTE is back in your wallet.",
+      },
+      () => cancelRedeemAction(actionCtx),
     );
   };
 
@@ -220,6 +245,24 @@ export function PendingRedeemCard({
           Pressing it early sends the real call; the cover refuses it with{" "}
           <code>CoverError.RedeemTooEarly</code> and nothing moves.
         </p>
+      ) : null}
+      {request ? (
+        <>
+          <p className="field-hint">{redeemCancellationCopy}</p>
+          <ActionGate reason={decision.allowed ? cancelDecision.reason : null} />
+          <button
+            type="button"
+            className="btn btn-secondary btn-block"
+            onClick={() => void handleCancel()}
+            disabled={cancelDisabled}
+          >
+            {ctx.pendingKey === cancelKey ? (
+              <Spinner label="Cancelling…" />
+            ) : (
+              "Cancel request"
+            )}
+          </button>
+        </>
       ) : null}
     </div>
   );
