@@ -595,12 +595,14 @@ fn happy_path_quote_repays_debt_delivers_note_and_pays_bidder() {
     assert_eq!(f.gated.token.balance(&s.borrower), 0);
     assert_eq!(f.gated.token.balance(&s.buyer), 0);
     assert_eq!(f.gated.token.balance(&s.bidder), 0);
+    let bidder_usdc = f.usdc.token.balance(&s.bidder);
+    assert_eq!(bidder_usdc, RESERVE + cash_returned + net);
     println!(
         "dealer happy: debt={} net={} recovered_cash={} bidder_usdc={} dealer_gated={} payout={}",
         debt,
         net,
         cash_returned,
-        RESERVE + cash_returned + net,
+        bidder_usdc,
         s.note_b,
         quote.payout
     );
