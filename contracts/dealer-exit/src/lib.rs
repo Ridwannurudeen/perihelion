@@ -19,7 +19,7 @@
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
-    panic_with_error, token, vec, Address, Env, IntoVal, Symbol, Vec,
+    panic_with_error, token, vec, Address, Env, IntoVal, Symbol, Vec, U256,
 };
 
 mod blend {
@@ -29,7 +29,10 @@ mod blend {
 #[contractclient(name = "CoverClient")]
 pub trait Cover {
     fn request_redeem(e: Env, holder: Address, amount: i128, min_payout: i128);
+    fn cancel_redeem(e: Env, holder: Address);
     fn complete_redeem(e: Env, holder: Address);
+    fn pooled_notes(e: Env) -> i128;
+    fn pooled_gated(e: Env) -> i128;
 }
 
 const REQ_WITHDRAW_COLLATERAL: u32 = 3;
@@ -54,6 +57,10 @@ pub enum DealerError {
     ProceedsBelowMin = 8,
     InsufficientCapacity = 9,
     NothingToSell = 10,
+    NoteOutputBelowMin = 11,
+    RedemptionPending = 12,
+    CoverStateMismatch = 13,
+    ArithmeticOverflow = 14,
 }
 
 #[contracttype]
@@ -73,6 +80,9 @@ pub enum QuoteStatus {
     Open = 0,
     Executed = 1,
     Completed = 2,
+    RedemptionPending = 3,
+    Cancelled = 4,
+    Expired = 5,
 }
 
 #[contracttype]
@@ -82,6 +92,7 @@ pub struct Quote {
     pub bidder: Address,
     pub price: i128,
     pub min_proceeds: i128,
+    pub min_note_out: i128,
     pub expires_at: u64,
     pub status: QuoteStatus,
     pub note_amount: i128,
@@ -91,11 +102,19 @@ pub struct Quote {
 }
 
 #[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingRedemption {
+    pub quote_id: u64,
+    pub amount: i128,
+}
+
+#[contracttype]
 enum Key {
     Config,
     QuoteCounter,
     Quote(u64),
     Capacity(Address),
+    PendingRedemption(Address),
 }
 
 #[contractevent(topics = ["quote_created"])]
@@ -107,6 +126,7 @@ pub struct QuoteCreated {
     pub bidder: Address,
     pub price: i128,
     pub min_proceeds: i128,
+    pub min_note_out: i128,
     pub expires_at: u64,
 }
 
@@ -187,6 +207,96 @@ fn store_quote(e: &Env, quote_id: u64, quote: &Quote) {
         .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
 }
 
+fn read_pending_redemption(e: &Env, dealer: &Address) -> Option<PendingRedemption> {
+    let key = Key::PendingRedemption(dealer.clone());
+    let pending = e.storage().persistent().get::<_, PendingRedemption>(&key);
+    if pending.is_some() {
+        e.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    }
+    pending
+}
+
+fn write_pending_redemption(e: &Env, dealer: &Address, pending: Option<&PendingRedemption>) {
+    let key = Key::PendingRedemption(dealer.clone());
+    match pending {
+        Some(value) => {
+            e.storage().persistent().set(&key, value);
+            e.storage()
+                .persistent()
+                .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        }
+        None => e.storage().persistent().remove(&key),
+    }
+}
+
+fn to_u256(e: &Env, value: i128) -> U256 {
+    if value < 0 {
+        panic_with_error!(e, DealerError::InvalidAmount);
+    }
+    U256::from_u128(e, value as u128)
+}
+
+fn narrow_u256(e: &Env, value: U256) -> i128 {
+    match value.to_u128() {
+        Some(v) if v <= i128::MAX as u128 => v as i128,
+        _ => panic_with_error!(e, DealerError::ArithmeticOverflow),
+    }
+}
+
+fn scaled_ceil(e: &Env, amount: i128, rate: i128) -> i128 {
+    let product = match to_u256(e, amount).checked_mul(&to_u256(e, rate)) {
+        Some(value) => value,
+        None => panic_with_error!(e, DealerError::ArithmeticOverflow),
+    };
+    let numerator = match product.checked_add(&U256::from_u128(e, (SCALAR_12 - 1) as u128)) {
+        Some(value) => value,
+        None => panic_with_error!(e, DealerError::ArithmeticOverflow),
+    };
+    let quotient = match numerator.checked_div(&U256::from_u128(e, SCALAR_12 as u128)) {
+        Some(value) => value,
+        None => panic_with_error!(e, DealerError::ArithmeticOverflow),
+    };
+    narrow_u256(e, quotient)
+}
+
+fn scaled_floor(e: &Env, amount: i128, rate: i128) -> i128 {
+    let product = match to_u256(e, amount).checked_mul(&to_u256(e, rate)) {
+        Some(value) => value,
+        None => panic_with_error!(e, DealerError::ArithmeticOverflow),
+    };
+    let quotient = match product.checked_div(&U256::from_u128(e, SCALAR_12 as u128)) {
+        Some(value) => value,
+        None => panic_with_error!(e, DealerError::ArithmeticOverflow),
+    };
+    narrow_u256(e, quotient)
+}
+
+/// Request floor(position * b_rate / 10^12) + 1, which reaches Blend's
+/// full-withdrawal clamp without doubling the amount.
+fn full_withdrawal_amount(e: &Env, position: i128, b_rate: i128) -> i128 {
+    match scaled_floor(e, position, b_rate).checked_add(1) {
+        Some(value) => value,
+        None => panic_with_error!(e, DealerError::ArithmeticOverflow),
+    }
+}
+
+fn expected_payout(e: &Env, amount: i128, pooled_gated: i128, pooled_notes: i128) -> i128 {
+    if amount < 0 || pooled_gated < 0 || pooled_notes <= 0 {
+        panic_with_error!(e, DealerError::CoverStateMismatch);
+    }
+    let product = match to_u256(e, amount).checked_mul(&to_u256(e, pooled_gated)) {
+        Some(value) => value,
+        None => panic_with_error!(e, DealerError::ArithmeticOverflow),
+    };
+    let quotient = match product.checked_div(&U256::from_u128(e, pooled_notes as u128)) {
+        Some(value) => value,
+        None => panic_with_error!(e, DealerError::ArithmeticOverflow),
+    };
+    narrow_u256(e, quotient)
+}
+
 /// Pre-authorize the pool's `transfer(contract, pool, amount)` call on `token`,
 /// which the pool makes on our behalf inside `submit`.
 fn authorize_pool_pull(e: &Env, pool: &Address, token: &Address, amount: i128) {
@@ -236,9 +346,13 @@ impl DealerExit {
         }
         dealer.require_auth();
         let config = load_config(&e);
+        let new_capacity = match read_capacity(&e, &dealer).checked_add(amount) {
+            Some(value) => value,
+            None => panic_with_error!(&e, DealerError::ArithmeticOverflow),
+        };
         let me = e.current_contract_address();
         token::Client::new(&e, &config.cash).transfer(&dealer, &me, &amount);
-        write_capacity(&e, &dealer, read_capacity(&e, &dealer) + amount);
+        write_capacity(&e, &dealer, new_capacity);
     }
 
     /// Withdraw unspent USDC capacity.
@@ -273,10 +387,11 @@ impl DealerExit {
         bidder: Address,
         price: i128,
         min_proceeds: i128,
+        min_note_out: i128,
         expires_at: u64,
     ) -> u64 {
         dealer.require_auth();
-        if price <= 0 || min_proceeds < 0 {
+        if price <= 0 || min_proceeds < 0 || min_note_out <= 0 {
             panic_with_error!(&e, DealerError::InvalidAmount);
         }
         if dealer == bidder {
@@ -289,7 +404,11 @@ impl DealerExit {
         if !token::StellarAssetClient::new(&e, &config.gated).authorized(&dealer) {
             panic_with_error!(&e, DealerError::DealerNotAuthorized);
         }
-        let quote_id: u64 = e.storage().instance().get(&Key::QuoteCounter).unwrap_or(0) + 1;
+        let counter: u64 = e.storage().instance().get(&Key::QuoteCounter).unwrap_or(0);
+        let quote_id = match counter.checked_add(1) {
+            Some(value) => value,
+            None => panic_with_error!(&e, DealerError::ArithmeticOverflow),
+        };
         e.storage().instance().set(&Key::QuoteCounter, &quote_id);
         store_quote(
             &e,
@@ -299,6 +418,7 @@ impl DealerExit {
                 bidder: bidder.clone(),
                 price,
                 min_proceeds,
+                min_note_out,
                 expires_at,
                 status: QuoteStatus::Open,
                 note_amount: 0,
@@ -313,6 +433,7 @@ impl DealerExit {
             bidder,
             price,
             min_proceeds,
+            min_note_out,
             expires_at,
         }
         .publish(&e);
@@ -320,7 +441,25 @@ impl DealerExit {
     }
 
     pub fn quote(e: Env, quote_id: u64) -> Quote {
-        load_quote(&e, quote_id)
+        let mut quote = load_quote(&e, quote_id);
+        if quote.status == QuoteStatus::Open && e.ledger().timestamp() >= quote.expires_at {
+            quote.status = QuoteStatus::Expired;
+        }
+        quote
+    }
+
+    /// Dealer cancels an unexpired open quote. Cancellation is terminal.
+    pub fn cancel_quote(e: Env, quote_id: u64) {
+        let mut quote = load_quote(&e, quote_id);
+        if quote.status != QuoteStatus::Open {
+            panic_with_error!(&e, DealerError::WrongStatus);
+        }
+        quote.dealer.require_auth();
+        if e.ledger().timestamp() >= quote.expires_at {
+            panic_with_error!(&e, DealerError::Expired);
+        }
+        quote.status = QuoteStatus::Cancelled;
+        store_quote(&e, quote_id, &quote);
     }
 
     /// Accept a quote as the bidder. Repays the bidder's Blend USDC debt from
@@ -357,7 +496,7 @@ impl DealerExit {
         if note_b <= 0 {
             panic_with_error!(&e, DealerError::NothingToSell);
         }
-        let note_underlying = (note_b * note_reserve.data.b_rate + SCALAR_12 - 1) / SCALAR_12;
+        let note_request = full_withdrawal_amount(&e, note_b, note_reserve.data.b_rate);
         let cash_reserve = pool.get_reserve(&config.cash);
         let d_tokens = positions
             .liabilities
@@ -366,17 +505,12 @@ impl DealerExit {
         let debt = if d_tokens == 0 {
             0
         } else {
-            (d_tokens * cash_reserve.data.d_rate + SCALAR_12 - 1) / SCALAR_12
+            scaled_ceil(&e, d_tokens, cash_reserve.data.d_rate)
         };
         let cash_b = positions
             .collateral
             .get(cash_reserve.config.index)
             .unwrap_or(0);
-        let cash_underlying = if cash_b == 0 {
-            0
-        } else {
-            (cash_b * cash_reserve.data.b_rate + SCALAR_12 - 1) / SCALAR_12
-        };
         if quote.price < debt {
             panic_with_error!(&e, DealerError::ProceedsBelowMin);
         }
@@ -402,25 +536,29 @@ impl DealerExit {
         first.push_back(blend::Request {
             request_type: REQ_WITHDRAW_COLLATERAL,
             address: config.note.clone(),
-            amount: note_underlying * 2,
+            amount: note_request,
         });
         pool.submit(&quote.bidder, &me, &quote.dealer, &first);
 
         if cash_b > 0 {
+            let cash_request = full_withdrawal_amount(&e, cash_b, cash_reserve.data.b_rate);
             let second = vec![
                 &e,
                 blend::Request {
                     request_type: REQ_WITHDRAW_COLLATERAL,
                     address: config.cash.clone(),
-                    amount: cash_underlying * 2,
+                    amount: cash_request,
                 },
             ];
             pool.submit(&quote.bidder, &me, &quote.bidder, &second);
         }
 
-        let delivered = note.balance(&quote.dealer) - note_before;
-        if delivered <= 0 {
-            panic_with_error!(&e, DealerError::NothingToSell);
+        let delivered = match note.balance(&quote.dealer).checked_sub(note_before) {
+            Some(value) => value,
+            None => panic_with_error!(&e, DealerError::NothingToSell),
+        };
+        if delivered < quote.min_note_out {
+            panic_with_error!(&e, DealerError::NoteOutputBelowMin);
         }
         if net > 0 {
             token::Client::new(&e, &config.cash).transfer(&me, &quote.bidder, &net);
@@ -442,33 +580,105 @@ impl DealerExit {
     }
 
     /// Dealer requests redemption of the NOTE delivered by the executed quote.
+    /// At most one redemption may be outstanding per dealer.
     pub fn request_redemption(e: Env, quote_id: u64, min_payout: i128) {
-        let quote = load_quote(&e, quote_id);
+        let mut quote = load_quote(&e, quote_id);
         if quote.status != QuoteStatus::Executed {
             panic_with_error!(&e, DealerError::WrongStatus);
         }
         quote.dealer.require_auth();
+        if min_payout < 0 {
+            panic_with_error!(&e, DealerError::InvalidAmount);
+        }
+        if read_pending_redemption(&e, &quote.dealer).is_some() {
+            panic_with_error!(&e, DealerError::RedemptionPending);
+        }
         let config = load_config(&e);
         CoverClient::new(&e, &config.cover).request_redeem(
             &quote.dealer,
             &quote.note_amount,
             &min_payout,
         );
+        write_pending_redemption(
+            &e,
+            &quote.dealer,
+            Some(&PendingRedemption {
+                quote_id,
+                amount: quote.note_amount,
+            }),
+        );
+        quote.status = QuoteStatus::RedemptionPending;
+        store_quote(&e, quote_id, &quote);
+    }
+
+    /// Cancel the recorded pending redemption and restore the burned NOTE.
+    pub fn cancel_redemption(e: Env, quote_id: u64) {
+        let mut quote = load_quote(&e, quote_id);
+        if quote.status != QuoteStatus::RedemptionPending {
+            panic_with_error!(&e, DealerError::WrongStatus);
+        }
+        quote.dealer.require_auth();
+        let pending = match read_pending_redemption(&e, &quote.dealer) {
+            Some(pending)
+                if pending.quote_id == quote_id && pending.amount == quote.note_amount =>
+            {
+                pending
+            }
+            _ => panic_with_error!(&e, DealerError::CoverStateMismatch),
+        };
+        let config = load_config(&e);
+        let note = token::Client::new(&e, &config.note);
+        let before = note.balance(&quote.dealer);
+        CoverClient::new(&e, &config.cover).cancel_redeem(&quote.dealer);
+        let restored = match note.balance(&quote.dealer).checked_sub(before) {
+            Some(value) => value,
+            None => panic_with_error!(&e, DealerError::CoverStateMismatch),
+        };
+        if restored != pending.amount {
+            panic_with_error!(&e, DealerError::CoverStateMismatch);
+        }
+        write_pending_redemption(&e, &quote.dealer, None);
+        quote.status = QuoteStatus::Executed;
+        store_quote(&e, quote_id, &quote);
     }
 
     /// Complete the dealer's redemption after the cover delay. The payout is
     /// the GATED actually delivered to the dealer, which may be below the NOTE
-    /// amount when the shared pool is impaired.
+    /// amount when the shared pool is impaired. Acts only on the recorded
+    /// pending redemption and fails closed if the cover's payout disagrees
+    /// with that record.
     pub fn complete_redemption(e: Env, quote_id: u64) {
         let mut quote = load_quote(&e, quote_id);
-        if quote.status != QuoteStatus::Executed {
+        if quote.status != QuoteStatus::RedemptionPending {
             panic_with_error!(&e, DealerError::WrongStatus);
         }
+        let pending = match read_pending_redemption(&e, &quote.dealer) {
+            Some(pending)
+                if pending.quote_id == quote_id && pending.amount == quote.note_amount =>
+            {
+                pending
+            }
+            _ => panic_with_error!(&e, DealerError::CoverStateMismatch),
+        };
         let config = load_config(&e);
+        let cover = CoverClient::new(&e, &config.cover);
+        let pooled_notes = cover.pooled_notes();
+        if pending.amount > pooled_notes {
+            panic_with_error!(&e, DealerError::CoverStateMismatch);
+        }
+        let pooled_gated = cover.pooled_gated();
+        let expected = expected_payout(&e, pending.amount, pooled_gated, pooled_notes);
         let gated = token::Client::new(&e, &config.gated);
         let before = gated.balance(&quote.dealer);
-        CoverClient::new(&e, &config.cover).complete_redeem(&quote.dealer);
-        let payout = gated.balance(&quote.dealer) - before;
+        cover.complete_redeem(&quote.dealer);
+        let payout = match gated.balance(&quote.dealer).checked_sub(before) {
+            Some(value) => value,
+            None => panic_with_error!(&e, DealerError::CoverStateMismatch),
+        };
+        if payout != expected {
+            panic_with_error!(&e, DealerError::CoverStateMismatch);
+        }
+        write_pending_redemption(&e, &quote.dealer, None);
         quote.status = QuoteStatus::Completed;
         quote.payout = payout;
         store_quote(&e, quote_id, &quote);
@@ -478,5 +688,107 @@ impl DealerExit {
             payout,
         }
         .publish(&e);
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use soroban_sdk::{contract, contractimpl, Env, Error};
+
+    #[contract]
+    struct MathHarness;
+
+    #[contractimpl]
+    impl MathHarness {
+        pub fn scaled_ceil(e: Env, amount: i128, rate: i128) -> i128 {
+            scaled_ceil(&e, amount, rate)
+        }
+
+        pub fn scaled_floor(e: Env, amount: i128, rate: i128) -> i128 {
+            scaled_floor(&e, amount, rate)
+        }
+
+        pub fn full_withdrawal_amount(e: Env, position: i128, b_rate: i128) -> i128 {
+            full_withdrawal_amount(&e, position, b_rate)
+        }
+
+        pub fn expected_payout(
+            e: Env,
+            amount: i128,
+            pooled_gated: i128,
+            pooled_notes: i128,
+        ) -> i128 {
+            expected_payout(&e, amount, pooled_gated, pooled_notes)
+        }
+    }
+
+    fn harness(e: &Env) -> MathHarnessClient<'_> {
+        let id = e.register(MathHarness, ());
+        MathHarnessClient::new(e, &id)
+    }
+
+    #[test]
+    fn scaled_conversions_use_wide_intermediates_and_exact_rounding() {
+        let e = Env::default();
+        let h = harness(&e);
+        let max = i128::MAX;
+
+        assert_eq!(h.scaled_ceil(&1, &(SCALAR_12 + 1)), 2);
+        assert_eq!(h.scaled_floor(&1, &(SCALAR_12 + 1)), 1);
+        assert_eq!(h.scaled_ceil(&1, &1), 1);
+        assert_eq!(h.scaled_floor(&1, &1), 0);
+
+        // Products exceed i128::MAX while the quotients remain representable.
+        assert_eq!(h.scaled_ceil(&max, &SCALAR_12), max);
+        assert_eq!(h.scaled_floor(&max, &SCALAR_12), max);
+        assert_eq!(h.full_withdrawal_amount(&(max - 1), &SCALAR_12), max);
+    }
+
+    #[test]
+    fn expected_payout_rounds_down_and_widens_the_product() {
+        let e = Env::default();
+        let h = harness(&e);
+
+        assert_eq!(h.expected_payout(&7, &5, &10), 3);
+        assert_eq!(
+            h.expected_payout(&10_000_000_000, &19_999_999_999, &20_000_000_000),
+            9_999_999_999
+        );
+        assert_eq!(h.expected_payout(&i128::MAX, &2, &4), i128::MAX / 2);
+    }
+
+    #[test]
+    fn out_of_range_conversions_return_atomic_errors() {
+        let e = Env::default();
+        let h = harness(&e);
+        let overflow = Error::from_contract_error(DealerError::ArithmeticOverflow as u32);
+        let mismatch = Error::from_contract_error(DealerError::CoverStateMismatch as u32);
+
+        assert_eq!(
+            h.try_full_withdrawal_amount(&i128::MAX, &SCALAR_12)
+                .err()
+                .unwrap()
+                .unwrap(),
+            overflow
+        );
+        assert_eq!(
+            h.try_scaled_ceil(&i128::MAX, &(2 * SCALAR_12))
+                .err()
+                .unwrap()
+                .unwrap(),
+            overflow
+        );
+        assert_eq!(
+            h.try_expected_payout(&i128::MAX, &2, &1)
+                .err()
+                .unwrap()
+                .unwrap(),
+            overflow
+        );
+        assert_eq!(
+            h.try_expected_payout(&10, &10, &0).err().unwrap().unwrap(),
+            mismatch
+        );
     }
 }
