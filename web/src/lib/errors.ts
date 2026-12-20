@@ -77,9 +77,9 @@ const EXPLANATIONS: Record<string, string> = {
   "cover.NoteBorrowable":
     "Blend's NOTE reserve has a non-zero lending factor, so new loans are refused.",
   "cover.RedeemPending":
-    "This holder already has a pending redemption request. Complete it after its ready ledger before requesting again.",
+    "This holder already has a pending redemption request. Cancel it or complete it once it is ready before requesting again.",
   "cover.NoRedeemRequest":
-    "This holder has no pending redemption request to complete.",
+    "This holder has no pending redemption request to complete or cancel.",
   "cover.RedeemTooEarly":
     "The request's one-day delay has not passed yet. Complete it at or after its ready ledger.",
   "cover.PayoutBelowMin":
@@ -103,6 +103,8 @@ const EXPLANATIONS: Record<string, string> = {
     "Blend lists NOTE as borrowable (its l_factor is non-zero), so the loan cannot open.",
   "escrow.AuctionDecaying":
     "The Blend pool is not active (on ice or frozen) and the live liquidation auction's bid has decayed. Repay and settle wait until the auction is stale at start block + 500 ledgers, when del_auction deletes it and the loan can exit.",
+  "escrow.SyncBlocked":
+    "The escrow could not transfer GATED to the shared redemption pool. The backing stays in the escrow until the transfer can succeed.",
   "pool.BadRequest": "Blend rejected the request as malformed.",
   "pool.UnauthorizedError": "Blend did not accept this account's authorization.",
   "pool.InvalidUtilRate":

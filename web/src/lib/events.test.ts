@@ -112,6 +112,54 @@ describe("decodeActivityEvent", () => {
     }
   });
 
+  it.each([
+    ["redeem_cancelled", COVER, "cover"],
+    ["borrower_gated_held", ESCROW, "escrow"],
+    ["gated_withdrawn", ESCROW, "escrow"],
+  ])(
+    "decodes %s with the account topic and i128 amount",
+    (name, contractId, role) => {
+      const account = holderAddress();
+      const amount = 9_007_199_254_740_993n;
+      const event = decodeActivityEvent(
+        raw({
+          contractId,
+          topics: [xdr.ScVal.scvSymbol(name), new Address(account).toScVal()],
+          value: nativeToScVal(amount, { type: "i128" }),
+        }),
+        { coverId: COVER, escrowId: ESCROW },
+      );
+      expect(event).toMatchObject({ kind: name, role, account, amount });
+    },
+  );
+
+  it("keeps recovery events with a mismatched contract or malformed amount generic", () => {
+    const account = holderAddress();
+    const topics = [
+      xdr.ScVal.scvSymbol("gated_withdrawn"),
+      new Address(account).toScVal(),
+    ];
+    const ids = { coverId: COVER, escrowId: ESCROW };
+    const wrongContract = decodeActivityEvent(
+      raw({
+        contractId: COVER,
+        topics,
+        value: nativeToScVal(1n, { type: "i128" }),
+      }),
+      ids,
+    );
+    const wrongAmount = decodeActivityEvent(
+      raw({
+        contractId: ESCROW,
+        topics,
+        value: nativeToScVal(1n, { type: "u64" }),
+      }),
+      ids,
+    );
+    expect(wrongContract?.kind).toBe("other");
+    expect(wrongAmount?.kind).toBe("other");
+  });
+
   it("keeps unknown event names as generic entries and ignores other contracts", () => {
     const holder = holderAddress();
     const other = decodeActivityEvent(

@@ -170,6 +170,9 @@ function LoanDetail({
               display={shortAddress(escrow, 10, 8)}
               full={false}
             />
+            {snapshot.gatedAuthorized === false ? (
+              <span className="flag-warn">Escrow is not authorized on GATED</span>
+            ) : null}
           </div>
         </div>
         <div className="loan-detail-stamps">
@@ -243,9 +246,6 @@ function LoanDetail({
           <div className="eyebrow">Borrower</div>
           <div className="party-row">
             <CodeChip value={loan.borrower} display={shortAddress(loan.borrower, 8, 6)} />
-            {snapshot.gatedAuthorized === false ? (
-              <span className="flag-warn">not yet authorized on GATED</span>
-            ) : null}
           </div>
         </div>
         <div className="party">

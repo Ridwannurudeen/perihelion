@@ -25,8 +25,14 @@ function eventTitle(event: ActivityEvent): string {
       return "Redemption requested";
     case "redeem_completed":
       return "Redemption completed";
+    case "redeem_cancelled":
+      return "Redemption cancelled";
     case "gated_held":
       return "GATED held for buyer";
+    case "borrower_gated_held":
+      return "GATED held for borrower";
+    case "gated_withdrawn":
+      return "GATED withdrawn";
     case "cash_held":
       return "USDC cash held for buyer";
     case "other":
@@ -40,8 +46,14 @@ function eventDetail(event: ActivityEvent): string {
       return `${shortAddress(event.account, 6, 5)} burned ${formatAmount(event.amount, "NOTE")} · min payout ${formatAmount(event.minPayout, "GATED")} · ready at ledger ${formatInteger(event.readyLedger)}`;
     case "redeem_completed":
       return `${shortAddress(event.account, 6, 5)} received ${formatAmount(event.payout, "GATED")}`;
+    case "redeem_cancelled":
+      return `${shortAddress(event.account, 6, 5)} received ${formatAmount(event.amount, "NOTE")} back`;
     case "gated_held":
       return `${formatAmount(event.amount, "GATED")} locked for ${shortAddress(event.account, 6, 5)}`;
+    case "borrower_gated_held":
+      return `${formatAmount(event.amount, "GATED")} kept in escrow for ${shortAddress(event.account, 6, 5)}`;
+    case "gated_withdrawn":
+      return `${shortAddress(event.account, 6, 5)} withdrew ${formatAmount(event.amount, "GATED")}`;
     case "cash_held":
       return `${formatAmount(event.amount, "USDC")} kept in escrow for ${shortAddress(event.account, 6, 5)}`;
     case "other":
@@ -117,7 +129,7 @@ export function RecentActivity({
         <Field
           label="Holder address"
           htmlFor="activity-holder"
-          hint="Cover events (redeem_requested, redeem_completed) are filtered to this holder."
+          hint="Cover events (redeem_requested, redeem_completed, redeem_cancelled) are filtered to this holder."
           error={
             holder !== "" && !holderValid
               ? "Enter a valid Stellar account address (G…)."

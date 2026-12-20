@@ -511,10 +511,9 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
           </div>
         </Field>
         <p className="field-hint">
-          There is no cancel. If the pool rate at completion pays less than this
-          minimum, <code>complete_redeem</code> is refused with{" "}
-          <code>CoverError.PayoutBelowMin</code> and the request stays pending
-          until the rate recovers, so set it no higher than you need.
+          If the pool rate at completion pays less than this minimum, the
+          request stays pending. The holder can wait for the rate to recover
+          or cancel below to recover the NOTE.
         </p>
         {redeemAmountPositive ? (
           <p
@@ -532,7 +531,8 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
         {holderHasRequest ? (
           <Notice tone="warn">
             This holder already has a pending request; a second one is refused
-            with <code>CoverError.RedeemPending</code> until it completes.
+            with <code>CoverError.RedeemPending</code> until the request is
+            completed or cancelled.
           </Notice>
         ) : null}
         <ActionGate reason={redeemDecision.reason} />

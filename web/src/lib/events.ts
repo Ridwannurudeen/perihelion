@@ -4,8 +4,10 @@
  * contracts emit:
  *
  * - cover: `redeem_requested` (holder topic; map with amount, min_payout,
- *   ready_ledger) and `redeem_completed` (holder topic; payout)
- * - covered-escrow: `gated_held` and `cash_held` (buyer topic; amount)
+ *   ready_ledger), `redeem_completed` (holder topic; payout), and
+ *   `redeem_cancelled` (holder topic; NOTE amount)
+ * - covered-escrow: `gated_held` and `cash_held` (buyer topic; amount), and
+ *   `borrower_gated_held` and `gated_withdrawn` (borrower topic; GATED amount)
  *
  * Unknown event names are kept and shown as a generic entry instead of
  * dropping them.
@@ -43,7 +45,7 @@ export interface ActivityEventBase {
   txHash: string;
   transactionIndex: number;
   operationIndex: number;
-  /** Holder for cover events, buyer for escrow events; null if undecoded. */
+  /** Holder for cover events, buyer or borrower for escrow events. */
   account: string | null;
 }
 
@@ -61,12 +63,12 @@ export type ActivityEvent =
       payout: bigint;
     })
   | (ActivityEventBase & {
-      kind: "gated_held";
-      account: string;
-      amount: bigint;
-    })
-  | (ActivityEventBase & {
-      kind: "cash_held";
+      kind:
+        | "redeem_cancelled"
+        | "gated_held"
+        | "cash_held"
+        | "borrower_gated_held"
+        | "gated_withdrawn";
       account: string;
       amount: bigint;
     })
@@ -180,8 +182,15 @@ export function decodeActivityEvent(
     }
   }
   if (
-    (name === "gated_held" || name === "cash_held") &&
+    ((role === "cover" && name === "redeem_cancelled") ||
+      (role === "escrow" &&
+        (name === "gated_held" ||
+          name === "cash_held" ||
+          name === "borrower_gated_held" ||
+          name === "gated_withdrawn"))) &&
     account !== null &&
+    raw.topics[1]?.switch() === xdr.ScValType.scvAddress() &&
+    raw.value.switch() === xdr.ScValType.scvI128() &&
     value.ok &&
     typeof value.value === "bigint"
   ) {

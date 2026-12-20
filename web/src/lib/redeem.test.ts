@@ -7,10 +7,16 @@ import {
   pendingNotesFromStorage,
   pendingNotesStorageKey,
   redeemCountdown,
+  redeemCancellationCopy,
   redeemStorageKey,
 } from "./redeem";
 
 const HOLDER = Keypair.random().publicKey();
+
+it("labels cancellation as returning NOTE and restarting the full delay", () => {
+  expect(redeemCancellationCopy).toContain("returns the burned NOTE");
+  expect(redeemCancellationCopy).toContain("17,280 ledgers (about a day)");
+});
 
 describe("cover storage keys", () => {
   it("encodes Redeem(holder) as a [Symbol, Address] vec", () => {

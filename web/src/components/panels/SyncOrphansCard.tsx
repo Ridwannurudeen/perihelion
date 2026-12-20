@@ -36,7 +36,7 @@ export function SyncOrphansCard({ ctx }: { ctx: ConsoleContext }) {
         successSummary: (result) =>
           result.pooled > 0n
             ? `Moved ${formatAmount(result.pooled, "NOTE")} of orphaned NOTE from escrow ${shortAddress(escrow, 6, 5)} into the shared pool, with the GATED that backs it.`
-            : `Escrow ${shortAddress(escrow, 6, 5)} had no orphaned NOTE to pool (or its GATED transfer to the cover failed and stays reserved for a retry), so the shared pool did not change.`,
+            : `Escrow ${shortAddress(escrow, 6, 5)} had no orphaned NOTE to move into the shared pool.`,
       },
       () => syncOrphansAction(actionCtx, escrow),
     );

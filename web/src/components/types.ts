@@ -55,6 +55,8 @@ export function buildGateContext(
           buyer: loan.loan.buyer,
           maturity: Number(loan.loan.maturity),
           auctionLive: loan.auction !== null,
+          borrowerGated: loan.borrowerGated,
+          gatedAuthorized: loan.gatedAuthorized,
         }
       : null,
   };

@@ -1,3 +1,7 @@
+import { Address, scValToNative, xdr } from "@stellar/stellar-sdk";
+import type { Server } from "@stellar/stellar-sdk/rpc";
+import type { DecodedError } from "./errors";
+
 /**
  * `covered-escrow::repay` on a partial-percent liquidation auction (for
  * example a 50% auction on an on-ice or frozen pool) fills the auction's half
@@ -18,4 +22,53 @@ export function suggestedRepayMax(debt: bigint): bigint {
 export function repayWithBuffer(debt: bigint): bigint {
   if (debt <= 0n) return 0n;
   return debt + debt / 1000n + REPAY_STROOP_MARGIN;
+}
+
+export function borrowerGatedFromStorage(
+  storage: readonly xdr.ScMapEntry[] | null | undefined,
+): bigint {
+  const key = xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("BorrowerGated")]);
+  const wanted = key.toXDR("base64");
+  const entry = storage?.find((item) => item.key().toXDR("base64") === wanted);
+  if (!entry) return 0n;
+  const value = entry.val();
+  const amount: unknown = scValToNative(value);
+  if (value.switch() !== xdr.ScValType.scvI128() || typeof amount !== "bigint") {
+    throw new Error("The escrow's BorrowerGated entry is not an i128.");
+  }
+  return amount;
+}
+
+export async function readBorrowerGated(
+  server: Server,
+  escrow: string,
+): Promise<bigint> {
+  const key = xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(escrow).toScAddress(),
+      key: xdr.ScVal.scvLedgerKeyContractInstance(),
+      durability: xdr.ContractDataDurability.persistent(),
+    }),
+  );
+  const { entries } = await server.getLedgerEntries(key);
+  const entry = entries[0];
+  if (!entry) throw new Error("The escrow's contract instance was not found.");
+  return borrowerGatedFromStorage(
+    entry.val.contractData().val().instance().storage(),
+  );
+}
+
+export function buyerClaimableGated(
+  held: bigint,
+  outstanding: bigint,
+  borrowerGated: bigint,
+): bigint {
+  const excess = held - outstanding - borrowerGated;
+  return excess > 0n ? excess : 0n;
+}
+
+export function withdrawGatedHint(error: DecodedError): string | undefined {
+  if (error.source === "sac" && error.code === 11) {
+    return "Your GATED is still held. Ask the issuer to authorize the escrow and your wallet on GATED, then try again.";
+  }
 }

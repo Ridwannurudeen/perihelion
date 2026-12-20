@@ -8,9 +8,13 @@
 
 import { Address, scValToNative, xdr } from "@stellar/stellar-sdk";
 import type { Server } from "@stellar/stellar-sdk/rpc";
+import { formatInteger } from "./format";
 
 /** `request_redeem` sets `ready_ledger` this many ledgers ahead (one day). */
 export const REDEEM_DELAY_LEDGERS = 17_280;
+
+export const redeemCancellationCopy =
+  `Cancelling returns the burned NOTE to the holder's wallet. A new request starts a fresh delay of ${formatInteger(REDEEM_DELAY_LEDGERS)} ledgers (about a day).`;
 
 export interface RedeemRequestView {
   amount: bigint;

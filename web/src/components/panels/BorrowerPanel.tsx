@@ -1,13 +1,21 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { openEscrowAction, repayLoanAction } from "../../lib/actions";
+import {
+  openEscrowAction,
+  repayLoanAction,
+  withdrawGatedAction,
+} from "../../lib/actions";
 import {
   formatAmount,
   formatUnits,
   parseUnits,
 } from "../../lib/format";
 import { auctionWindow } from "../../lib/auction";
-import { canOpen, canRepay } from "../../lib/roles";
-import { repayWithBuffer, suggestedRepayMax } from "../../lib/repay";
+import { canOpen, canRepay, canWithdrawGated } from "../../lib/roles";
+import {
+  repayWithBuffer,
+  suggestedRepayMax,
+  withdrawGatedHint,
+} from "../../lib/repay";
 import { AuctionNotice } from "../AuctionNotice";
 import { buildGateContext, type ConsoleContext } from "../types";
 import { ActionGate, Field, Spinner } from "../ui";
@@ -22,6 +30,11 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
   const loan = ctx.selectedLoan;
   const escrow = ctx.selectedEscrow;
   const snapshot = ctx.signerSnapshot;
+  const heldGated = loan?.borrowerGated ?? 0n;
+  const withdrawDecision = canWithdrawGated(gate);
+  const withdrawKey = `withdraw-gated:${escrow}`;
+  const withdrawDisabled =
+    !withdrawDecision.allowed || !ctx.actionCtx || ctx.pendingKey !== null;
 
   const defaultBorrow =
     loan && loan.loan.reserve > 0n
@@ -32,27 +45,24 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
 
   const [collateralInput, setCollateralInput] = useState("1000");
   const [borrowInput, setBorrowInput] = useState(defaultBorrow);
-  const [repayInput, setRepayInput] = useState("");
+  const [repayOverride, setRepayOverride] = useState<string | null>(null);
 
   useEffect(() => {
     setBorrowInput(defaultBorrow);
     setCollateralInput("1000");
   }, [escrow, defaultBorrow]);
 
-  const debtKey = loan ? loan.debt.toString() : "";
   useEffect(() => {
-    setRepayInput(
-      loan
-        ? formatUnits(suggestedRepayMax(loan.debt), { minFractionDigits: 0 })
-        : "",
-    );
-    // Only reset when the selected loan or its debt changes, not on every
-    // refresh of the rest of the snapshot.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [escrow, debtKey]);
+    setRepayOverride(null);
+  }, [escrow]);
 
   const collateral = parseUnits(collateralInput);
   const borrow = parseUnits(borrowInput);
+  const repayInput = repayOverride ?? (
+    loan
+      ? formatUnits(suggestedRepayMax(loan.debt), { minFractionDigits: 0 })
+      : ""
+  );
   const repay = parseUnits(repayInput);
 
   const borrowTooHigh =
@@ -129,14 +139,30 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
             : undefined,
         successSummary: (result) =>
           result.cashHeld > 0n
-            ? `Borrower authorised up to ${formatAmount(maxAmount, "USDC")} for repayment. Blend took only the debt, NOTE was burned and the GATED excess returned to the borrower. The buyer's reserve could not be sent, so the escrow holds ${formatAmount(result.cashHeld, "USDC")} (cash_held) for the buyer to claim. The loan is Settled.`
-            : `Borrower authorised up to ${formatAmount(maxAmount, "USDC")} for repayment. Blend took only the debt, refunded any excess, NOTE was burned, the GATED excess returned to the borrower and the buyer's reserve went back to the buyer. The loan is Settled.`,
+            ? `Loan repaid. The escrow holds ${formatAmount(result.cashHeld, "USDC")} (cash_held) for the buyer to claim.`
+            : `Loan repaid. Blend took only the debt, unused USDC was refunded, NOTE was burned and the buyer's reserve was returned.`,
         successDetail: (result) =>
           result.cashHeld > 0n
-            ? "The repay still succeeded: a failed reserve transfer (for example a buyer trustline at its limit) never blocks the borrower. The buyer's claim pays the held cash later."
-            : "Repay already returned the buyer's reserve and the borrower's GATED excess; claim only has assets to deliver when a settle left collateral in the escrow.",
+            ? "The buyer can claim the held cash. Any GATED the escrow could not return is available under Withdraw GATED."
+            : "Any GATED the escrow could not return is available under Withdraw GATED.",
       },
       () => repayLoanAction(actionCtx, escrow, maxAmount),
+    );
+  };
+
+  const handleWithdraw = async () => {
+    const actionCtx = ctx.actionCtx;
+    if (!actionCtx || !escrow || withdrawDisabled) return;
+    await ctx.performAction(
+      {
+        key: withdrawKey,
+        role,
+        action: "Withdraw GATED",
+        sources: ["escrow", "sac"],
+        hint: withdrawGatedHint,
+        successSummary: `Withdrew ${formatAmount(heldGated, "GATED")} to the borrower's wallet.`,
+      },
+      () => withdrawGatedAction(actionCtx, escrow),
     );
   };
 
@@ -234,8 +260,9 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
         <p className="action-copy">
           Pulls up to the max USDC from the borrower, lets Blend take only the
           debt, refunds any excess, withdraws and burns NOTE, deletes a live
-          auction if present, returns excess GATED to the borrower and the full
-          reserve to the buyer.
+          auction if present, and tries to return excess GATED to the borrower
+          and the reserve to the buyer. The escrow holds either transfer for
+          later if it fails.
         </p>
         {loan ? (
           <div className="inline-figures">
@@ -255,7 +282,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
                 type="button"
                 className="link-btn"
                 onClick={() =>
-                  setRepayInput(
+                  setRepayOverride(
                     formatUnits(repayWithBuffer(loan.debt), {
                       minFractionDigits: 0,
                     }),
@@ -280,7 +307,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
               className="input mono"
               inputMode="decimal"
               value={repayInput}
-              onChange={(event) => setRepayInput(event.target.value)}
+              onChange={(event) => setRepayOverride(event.target.value)}
               disabled={!loan}
             />
             <span>USDC</span>
@@ -292,6 +319,30 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
         </button>
       </form>
 
+      {heldGated > 0n ? (
+        <div className="action-card">
+          <div className="action-head">
+            <h3>GATED held after repayment</h3>
+          </div>
+          <p className="action-copy">
+            The escrow holds <strong>{formatAmount(heldGated, "GATED")}</strong>{" "}
+            for the borrower to withdraw.
+          </p>
+          <ActionGate reason={withdrawDecision.reason} />
+          <button
+            type="button"
+            className="btn btn-primary btn-block"
+            disabled={withdrawDisabled}
+            onClick={() => void handleWithdraw()}
+          >
+            {ctx.pendingKey === withdrawKey ? (
+              <Spinner label="Withdrawing…" />
+            ) : (
+              "Withdraw GATED"
+            )}
+          </button>
+        </div>
+      ) : null}
       <SettleCard ctx={ctx} />
       <SyncOrphansCard ctx={ctx} />
     </div>

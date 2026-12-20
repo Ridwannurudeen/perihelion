@@ -235,6 +235,13 @@ export async function repayLoanAction(
   return { ...out, result: { cashHeld } };
 }
 
+export function withdrawGatedAction(
+  ctx: ActionContext,
+  escrow: string,
+): Promise<TxOutcome<null>> {
+  return submitAssembled(escrowClient(ctx, escrow).withdraw_gated(TX_OPTIONS), ctx);
+}
+
 // ---------------------------------------------------------------- anyone
 
 export interface SettleOutcome {
@@ -427,6 +434,13 @@ export function requestRedeemAction(
       { holder, amount, min_payout: minPayout },
       TX_OPTIONS,
     ),
+    ctx,
+  );
+}
+
+export function cancelRedeemAction(ctx: ActionContext): Promise<TxOutcome<null>> {
+  return submitAssembled(
+    coverClient(ctx).cancel_redeem({ holder: ctx.signer.address }, TX_OPTIONS),
     ctx,
   );
 }
