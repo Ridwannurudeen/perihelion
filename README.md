@@ -1,5 +1,7 @@
 # Perihelion
 
+**Evaluating the project?** Start with [docs/judges.md](docs/judges.md), a five-minute verification guide for a judge: what to open, which commands to run, and what each proves, with local evidence separated from public testnet evidence.
+
 ## What it is
 
 **A loan can close even while the issuer refuses to release the shares.** Perihelion lets an open lending market work with restricted assets while preserving the issuer's control over delivery.
@@ -440,6 +442,10 @@ bash scripts/testnet/gate_f.sh
 │   ├── market-evidence.json        dated collateral appendix (flags, reserve visibility, missing coverage)
 │   ├── pilot.md                    first-customer story, reserve-provider decision sheet, issuer assessments
 │   ├── integration.md              restricted-collateral integration guide and version compatibility
+│   ├── reference-architecture.md   reusable restricted-collateral arrangement and direct-collateral controls
+│   ├── conformance.md              proposed restricted-collateral conformance suite (no SEP status)
+│   ├── issuer-integration.md       issuer controller lifecycle, integration checklist and assessments
+│   ├── judges.md                   five-minute verification guide for a judge
 │   ├── submission.md               draft hackathon submission text
 │   ├── local-demo.md               local demo rehearsal runbook
 │   ├── video-script.md             demo video shot list (planning only)
