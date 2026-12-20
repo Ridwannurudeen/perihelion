@@ -168,14 +168,46 @@ describe("provenance-scoped browser records", () => {
         { id: "a", time: 1, role: "buyer", action: "x", status: "pending", ok: false, summary: "s", network: "testnet" },
         { id: "b", time: 2, role: "buyer", action: "x", status: "unknown", ok: false, summary: "s", network: "testnet" },
         { id: "c", time: 3, role: "buyer", action: "x", status: "cancelled", ok: false, summary: "s" },
-        { id: "d", time: 4, role: "buyer", action: "x", status: "nope", ok: false, summary: "s" },
+        { id: "d", time: 4, role: "buyer", action: "x", status: "expired", ok: false, summary: "s", errorLabel: "Expired before inclusion" },
+        { id: "e", time: 5, role: "buyer", action: "x", status: "nope", ok: false, summary: "s" },
       ]),
     }));
     const parsed = loadReceipts("scope");
-    expect(parsed.map((item) => item.status)).toEqual(["pending", "unknown", "cancelled"]);
+    expect(parsed.map((item) => item.status)).toEqual([
+      "pending",
+      "unknown",
+      "cancelled",
+      "expired",
+    ]);
     expect(parsed[0]?.network).toBe("testnet");
     expect(parsed[1]?.network).toBe("testnet");
     expect(parsed[2]?.network).toBeNull();
+    expect(parsed[3]).toMatchObject({
+      status: "expired",
+      errorLabel: "Expired before inclusion",
+    });
+  });
+
+  it("persists an open-loan operation maturity with its receipt", () => {
+    useStorage(memoryStorage({}));
+    const receipt: ActionReceipt = {
+      id: "loan",
+      time: 1,
+      role: "buyer",
+      action: "Open loan",
+      actionKey: "open-loan:borrower:20000000:30|buyer",
+      actionType: "open_loan",
+      operationMaturity: 1_700_000_000,
+      status: "pending",
+      ok: false,
+      summary: "submitted",
+      txHash: "a".repeat(64),
+      network: "local",
+      scope: "scope",
+    };
+    const stored = persistReceipts("scope", [receipt]);
+    expect(stored[0]?.operationMaturity).toBe(1_700_000_000);
+    expect(loadReceipts("scope")[0]).toEqual(receipt);
   });
 
   it("never assigns legacy unscoped signers to a network silently", () => {
@@ -489,6 +521,84 @@ describe("provenance-scoped browser records", () => {
     expect(rendered).toContain("Recover signers");
     expect(rendered).toContain("Delete old signers");
     expect(rendered).toContain("testnet.cover.pool");
+  });
+
+  it("reports deletion failures and keeps the old record when removal cannot be verified", () => {
+    const legacy = {
+      borrower: { mode: "imported" as const, secret: "SOLD" },
+    };
+    const previous = {
+      buyer: { mode: "imported" as const, secret: "SOLDNET" },
+    };
+    const store = memoryStorage({
+      "perihelion.v1.signers": JSON.stringify(legacy),
+      "perihelion.v1.signers.testnet": JSON.stringify(previous),
+      "perihelion.v1.signers.testnet.cover.pool": JSON.stringify({
+        buyer: { mode: "imported", secret: "SNEW" },
+      }),
+    });
+    store.removeItem = () => {};
+    useStorage(store);
+    const legacyResult = deleteLegacyRoleSlots();
+    expect(legacyResult.ok).toBe(false);
+    if (!legacyResult.ok) {
+      expect(legacyResult.error).toContain("could not be removed");
+    }
+    expect(loadLegacyRoleSlots()).toEqual(legacy);
+    const previousResult = deletePreviousTestnetRoleSlots();
+    expect(previousResult.ok).toBe(false);
+    if (!previousResult.ok) {
+      expect(previousResult.error).toContain("could not be removed");
+    }
+    expect(loadPreviousTestnetRoleSlots()).toEqual(previous);
+
+    const working = memoryStorage({
+      "perihelion.v1.signers": JSON.stringify(legacy),
+      "perihelion.v1.signers.testnet": JSON.stringify(previous),
+    });
+    useStorage(working);
+    expect(deleteLegacyRoleSlots()).toEqual({ ok: true });
+    expect(loadLegacyRoleSlots()).toBeNull();
+    expect(deletePreviousTestnetRoleSlots()).toEqual({ ok: true });
+    expect(loadPreviousTestnetRoleSlots()).toBeNull();
+  });
+
+  it("uses independent radio groups when both recovery notices conflict on the same role", () => {
+    useStorage(
+      memoryStorage({
+        "perihelion.v1.signers": JSON.stringify({
+          buyer: { mode: "imported", secret: "SLEGACYBUYER" },
+        }),
+        "perihelion.v1.signers.testnet": JSON.stringify({
+          buyer: { mode: "imported", secret: "SOLDNETBUYER" },
+        }),
+        "perihelion.v1.signers.testnet.cover.pool": JSON.stringify({
+          buyer: { mode: "imported", secret: "SNEWBUYER" },
+        }),
+      }),
+    );
+    const rendered = renderToStaticMarkup(
+      createElement(LegacySignerNotice, {
+        scope: "testnet.cover.pool",
+        networkLabel: "Testnet",
+        canRecoverPreviousTestnet: true,
+        onRecovered: () => {},
+      }),
+    );
+    expect(rendered).toContain("Old unscoped signers found");
+    expect(rendered).toContain("Old testnet-scoped signers found");
+    const names = [
+      ...rendered.matchAll(/type="radio"[^>]*name="([^"]+)"/g),
+    ].map((match) => match[1]);
+    expect(names).toHaveLength(4);
+    expect(new Set(names).size).toBe(2);
+    for (const name of new Set(names)) {
+      expect(names.filter((item) => item === name)).toHaveLength(2);
+    }
+    expect(names).toContain("resolve-legacy-testnet.cover.pool-buyer");
+    expect(names).toContain(
+      "resolve-previous-testnet-testnet.cover.pool-buyer",
+    );
   });
 
   it("deletes only the legacy signer record", () => {

@@ -9,6 +9,7 @@ import {
   recoverLegacyRoleSlots,
   recoverPreviousTestnetRoleSlots,
   roleSlotConflicts,
+  type SignerDeletionResult,
   type SignerRecoveryResult,
   type SignerResolution,
 } from "../lib/storage";
@@ -18,22 +19,26 @@ import { Notice } from "./ui";
 function SignerRecoveryNotice({
   title,
   description,
+  sourceId,
   scope,
   networkLabel,
   slots,
   canRecover,
   recover,
   remove,
+  onRemoved,
   onRecovered,
 }: {
   title: string;
   description: string;
+  sourceId: string;
   scope: string;
   networkLabel: string;
   slots: RoleSlots;
   canRecover: boolean;
   recover: (resolutions?: SignerResolution) => SignerRecoveryResult;
-  remove: () => void;
+  remove: () => SignerDeletionResult;
+  onRemoved: () => void;
   onRecovered: () => void;
 }) {
   const [confirmed, setConfirmed] = useState(false);
@@ -66,7 +71,13 @@ function SignerRecoveryNotice({
     ) {
       return;
     }
-    remove();
+    const result = remove();
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    setError(null);
+    onRemoved();
   };
 
   return (
@@ -93,7 +104,7 @@ function SignerRecoveryNotice({
               <label>
                 <input
                   type="radio"
-                  name={`resolve-${scope}-${role}`}
+                  name={`resolve-${sourceId}-${scope}-${role}`}
                   checked={resolutions[role] === "destination"}
                   onChange={() =>
                     setResolutions((current) => ({
@@ -107,7 +118,7 @@ function SignerRecoveryNotice({
               <label>
                 <input
                   type="radio"
-                  name={`resolve-${scope}-${role}`}
+                  name={`resolve-${sourceId}-${scope}-${role}`}
                   checked={resolutions[role] === "legacy"}
                   onChange={() =>
                     setResolutions((current) => ({
@@ -195,6 +206,7 @@ export function LegacySignerNotice({
         <SignerRecoveryNotice
           title="Old unscoped signers found"
           description={`An earlier version saved ${rolesLabel(legacy)} role signer${rolesLabel(legacy) === 1 ? "" : "s"} without a deployment scope`}
+          sourceId="legacy"
           scope={scope}
           networkLabel={networkLabel}
           slots={legacy}
@@ -202,10 +214,8 @@ export function LegacySignerNotice({
           recover={(resolutions) =>
             recoverLegacyRoleSlots(scope, legacy, resolutions)
           }
-          remove={() => {
-            deleteLegacyRoleSlots();
-            setLegacy(null);
-          }}
+          remove={() => deleteLegacyRoleSlots()}
+          onRemoved={() => setLegacy(null)}
           onRecovered={onRecovered}
         />
       ) : null}
@@ -213,6 +223,7 @@ export function LegacySignerNotice({
         <SignerRecoveryNotice
           title="Old testnet-scoped signers found"
           description={`A previous version saved ${rolesLabel(previousTestnet)} testnet role signer${rolesLabel(previousTestnet) === 1 ? "s" : "s"} under the literal testnet scope`}
+          sourceId="previous-testnet"
           scope={scope}
           networkLabel={networkLabel}
           slots={previousTestnet}
@@ -220,10 +231,8 @@ export function LegacySignerNotice({
           recover={(resolutions) =>
             recoverPreviousTestnetRoleSlots(scope, previousTestnet, resolutions)
           }
-          remove={() => {
-            deletePreviousTestnetRoleSlots();
-            setPreviousTestnet(null);
-          }}
+          remove={() => deletePreviousTestnetRoleSlots()}
+          onRemoved={() => setPreviousTestnet(null)}
           onRecovered={onRecovered}
         />
       ) : null}

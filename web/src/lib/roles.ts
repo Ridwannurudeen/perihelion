@@ -370,7 +370,7 @@ export interface ParticipantStep {
     | "exit";
   title: string;
   /** Which role performs this step ("anyone" for shared actions). */
-  owner: Role | "anyone";
+  owner: Role | "buyer-and-borrower" | "anyone";
   state: ChecklistState;
   detail: string;
 }
@@ -620,31 +620,48 @@ export function participantChecklist(
               ? "The loan was cancelled while Funded, but the remaining buyer claim and borrower withdrawal could not be read."
               : "The loan is settled, but the outstanding buyer claim and borrower withdrawal could not be read.",
           }
-        : buyerClaimPending || borrowerWithdrawalPending
+        : buyerClaimPending && borrowerWithdrawalPending
           ? {
               id: "exit",
-              title: "Repay or settle the loan",
-              owner: "borrower",
+              title:
+                "Buyer claims remaining collateral and cash; borrower withdraws remaining GATED",
+              owner: "buyer-and-borrower",
               state: "todo",
               detail: `${cancelled ? "The loan was cancelled while Funded, but some balances remain" : "The loan is settled, but some exits remain"}. Buyer claim outstanding: ${formatUnits(input.buyerClaimableGated ?? 0n, { minFractionDigits: 0 })} GATED and ${formatUnits(input.escrowUsdcCash ?? 0n, { minFractionDigits: 0 })} USDC. Borrower withdrawal outstanding: ${formatUnits(input.borrowerGatedOwed ?? 0n, { minFractionDigits: 0 })} GATED.`,
             }
-          : cancelled
+          : buyerClaimPending
             ? {
                 id: "exit",
-                title: "Repay or settle the loan",
-                owner: "borrower",
-                state: "done",
-                detail:
-                  "The loan was cancelled while Funded: the buyer recovered the reserve and no borrower draw, buyer claim or borrower withdrawal remains.",
+                title: "Buyer claims remaining collateral and cash",
+                owner: "buyer",
+                state: "todo",
+                detail: `${cancelled ? "The loan was cancelled while Funded, but a buyer balance remains" : "The loan is settled, but a buyer claim remains"}. Buyer claim outstanding: ${formatUnits(input.buyerClaimableGated ?? 0n, { minFractionDigits: 0 })} GATED and ${formatUnits(input.escrowUsdcCash ?? 0n, { minFractionDigits: 0 })} USDC.`,
               }
-            : {
-                id: "exit",
-                title: "Repay or settle the loan",
-                owner: "borrower",
-                state: "done",
-                detail:
-                  "The loan is settled; no buyer claim or borrower withdrawal remains outstanding.",
-              }
+            : borrowerWithdrawalPending
+              ? {
+                  id: "exit",
+                  title: "Borrower withdraws remaining GATED",
+                  owner: "borrower",
+                  state: "todo",
+                  detail: `${cancelled ? "The loan was cancelled while Funded, but a borrower entitlement remains" : "The loan is settled, but a borrower entitlement remains"}. Borrower withdrawal outstanding: ${formatUnits(input.borrowerGatedOwed ?? 0n, { minFractionDigits: 0 })} GATED.`,
+                }
+              : cancelled
+                ? {
+                    id: "exit",
+                    title: "Repay or settle the loan",
+                    owner: "borrower",
+                    state: "done",
+                    detail:
+                      "The loan was cancelled while Funded: the buyer recovered the reserve and no borrower draw, buyer claim or borrower withdrawal remains.",
+                  }
+                : {
+                    id: "exit",
+                    title: "Repay or settle the loan",
+                    owner: "borrower",
+                    state: "done",
+                    detail:
+                      "The loan is settled; no buyer claim or borrower withdrawal remains outstanding.",
+                  }
       : input.loanStatus === "Open"
         ? {
             id: "exit",

@@ -3,9 +3,10 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { ROLES, type Role } from "./roles";
 import {
   loadActiveRole,
-  loadRoleSlots,
+  readRoleSlots,
   saveActiveRole,
   saveRoleSlots,
+  type RoleSlotsRead,
 } from "./storage";
 import type { RoleSlots } from "./types";
 import {
@@ -31,6 +32,8 @@ export interface ImportSecretResult {
 
 export interface WalletApi {
   slots: RoleSlots;
+  /** Why stored signer slots could not be read; slot changes are refused while set. */
+  slotsError: string | null;
   activeRole: Role;
   setActiveRole: (role: Role) => void;
   signersByRole: Record<Role, FullSigner | null>;
@@ -50,19 +53,25 @@ export interface WalletApi {
  * without five browser profiles.
  */
 export function useWallet(networkPassphrase: string, scope: string): WalletApi {
-  const [slots, setSlots] = useState<RoleSlots>(() => loadRoleSlots(scope));
+  const [hydration] = useState<RoleSlotsRead>(() => readRoleSlots(scope));
+  const [slots, setSlots] = useState<RoleSlots>(() =>
+    hydration.ok ? hydration.slots : {},
+  );
   const [activeRole, setActiveRoleState] = useState<Role>(() =>
     loadActiveRole(scope),
   );
   const [freighterAddress, setFreighterAddress] = useState<string | null>(null);
+  const slotsError = hydration.ok ? null : hydration.error;
 
   useEffect(() => {
+    if (!hydration.ok) return;
     saveRoleSlots(scope, slots);
-  }, [scope, slots]);
+  }, [scope, slots, hydration]);
 
   useEffect(() => {
+    if (!hydration.ok) return;
     saveActiveRole(scope, activeRole);
-  }, [scope, activeRole]);
+  }, [scope, activeRole, hydration]);
 
   useEffect(() => {
     let cancelled = false;
@@ -84,13 +93,23 @@ export function useWallet(networkPassphrase: string, scope: string): WalletApi {
     return next as Record<Role, FullSigner | null>;
   }, [slots, freighterAddress, networkPassphrase]);
 
-  const generateLocalKey = useCallback((role: Role) => {
-    const { secret } = generateLocalKeypair();
-    setSlots((current) => ({ ...current, [role]: { mode: "local", secret } }));
-  }, []);
+  const generateLocalKey = useCallback(
+    (role: Role) => {
+      if (!hydration.ok) return;
+      const { secret } = generateLocalKeypair();
+      setSlots((current) => ({ ...current, [role]: { mode: "local", secret } }));
+    },
+    [hydration],
+  );
 
   const importSecret = useCallback(
     (role: Role, secret: string): ImportSecretResult => {
+      if (!hydration.ok) {
+        return {
+          ok: false,
+          error: `Stored signer slots could not be read (${hydration.error}); nothing was changed.`,
+        };
+      }
       const trimmed = secret.trim();
       if (!trimmed) return { ok: false, error: "Paste a Stellar secret key." };
       try {
@@ -104,11 +123,17 @@ export function useWallet(networkPassphrase: string, scope: string): WalletApi {
       setSlots((current) => ({ ...current, [role]: { mode: "imported", secret: trimmed } }));
       return { ok: true };
     },
-    [],
+    [hydration],
   );
 
   const connectFreighter = useCallback(
     async (role: Role): Promise<ConnectFreighterResult> => {
+      if (!hydration.ok) {
+        return {
+          ok: false,
+          error: `Stored signer slots could not be read (${hydration.error}); nothing was changed.`,
+        };
+      }
       try {
         const address = await requestFreighterAddress();
         setFreighterAddress(address);
@@ -122,17 +147,21 @@ export function useWallet(networkPassphrase: string, scope: string): WalletApi {
         };
       }
     },
-    [networkPassphrase],
+    [hydration, networkPassphrase],
   );
 
-  const clearSigner = useCallback((role: Role) => {
-    setSlots((current) => {
-      if (!(role in current)) return current;
-      const next = { ...current };
-      delete next[role];
-      return next;
-    });
-  }, []);
+  const clearSigner = useCallback(
+    (role: Role) => {
+      if (!hydration.ok) return;
+      setSlots((current) => {
+        if (!(role in current)) return current;
+        const next = { ...current };
+        delete next[role];
+        return next;
+      });
+    },
+    [hydration],
+  );
 
   const resolveSigner = useCallback(
     (address: string): FullSigner | null => {
@@ -150,6 +179,7 @@ export function useWallet(networkPassphrase: string, scope: string): WalletApi {
 
   return {
     slots,
+    slotsError,
     activeRole,
     setActiveRole: setActiveRoleState,
     signersByRole,

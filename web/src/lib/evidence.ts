@@ -283,50 +283,46 @@ function parseCell(
   const verified =
     verification === "verified" || (verification === "none" && loanVerified);
   if (!verified) return { kind: "unverified" };
-  for (const name of ["display", "text", "value", "amount", "result"]) {
-    const candidate = raw[name];
-    if (typeof candidate === "number" || typeof candidate === "bigint") {
-      return {
-        kind: "error",
-        error: `${key}.${name} must be a decimal string, not a numeric value`,
-      };
-    }
-  }
   if (raw.unit !== undefined && raw.unit !== null) {
     const unit = displayString(raw.unit);
     if (!unit || !FINANCIAL_UNITS.has(unit)) {
       return { kind: "error", error: `${key}.unit is not a permitted unit` };
     }
   }
-  if (raw.amount !== undefined && raw.amount !== null) {
-    const amountText = displayString(raw.amount);
-    if (!amountText || !isDecimalToken(amountText)) {
-      return { kind: "error", error: `${key}.amount must be a decimal string` };
+  let text: string | undefined;
+  for (const name of ["display", "text", "value", "amount", "result"]) {
+    const candidate = raw[name];
+    if (candidate === undefined || candidate === null) continue;
+    if (typeof candidate === "number" || typeof candidate === "bigint") {
+      return {
+        kind: "error",
+        error: `${key}.${name} must be a decimal string, not a numeric value`,
+      };
     }
+    const candidateText = displayString(candidate);
+    if (!candidateText) {
+      return {
+        kind: "error",
+        error: `${key}.${name} must be a non-empty string`,
+      };
+    }
+    if (name === "amount") {
+      if (!isDecimalToken(candidateText)) {
+        return {
+          kind: "error",
+          error: `${key}.amount must be a decimal string`,
+        };
+      }
+    } else if (
+      FINANCIAL_CELLS.has(key) &&
+      !isFinancialText(candidateText)
+    ) {
+      return { kind: "error", error: `${key} must be a decimal string` };
+    }
+    if (text === undefined) text = candidateText;
   }
-  const field = ["display", "text", "value", "amount", "result"].find(
-    (name) => raw[name] !== undefined && raw[name] !== null,
-  );
-  if (!field) {
+  if (text === undefined) {
     return { kind: "error", error: `${key} has no display value` };
-  }
-  const fieldValue = raw[field];
-  const text = displayString(fieldValue);
-  if (!text) {
-    return { kind: "error", error: `${key}.${field} must be a non-empty string` };
-  }
-  if (field === "amount" && !isDecimalToken(text)) {
-    return {
-      kind: "error",
-      error: `${key}.amount must be a decimal string`,
-    };
-  }
-  if (
-    FINANCIAL_CELLS.has(key) &&
-    field !== "amount" &&
-    !isFinancialText(text)
-  ) {
-    return { kind: "error", error: `${key} must be a decimal string` };
   }
   return { kind: "ok", value: text };
 }
@@ -503,6 +499,10 @@ const ALL_LOAN_KEYS = new Set<string>([
   ...Object.values(CELL_ALIASES).flat().map(normalizedKey),
 ]);
 
+const NESTED_CELL_KEYS = new Set<string>(
+  Object.values(CELL_ALIASES).flat().map(normalizedKey),
+);
+
 type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
 function parseTransactions(
@@ -678,6 +678,14 @@ function parseLoan(
     if (!isRecord(found)) {
       return { ok: false, error: `loan ${label} ${field} must be an object` };
     }
+    for (const name of Object.keys(found)) {
+      if (!NESTED_CELL_KEYS.has(normalizedKey(name))) {
+        return {
+          ok: false,
+          error: `loan ${label} ${field} has unexpected field ${name}`,
+        };
+      }
+    }
     container = { ...container, ...found };
   }
   // Flat fields live beside the nested container; nested values override.
@@ -708,6 +716,7 @@ function parseLoan(
     if (!isRecord(rawOutcomes)) {
       return { ok: false, error: `loan ${label} outcomes must be an object` };
     }
+    const seenKinds = new Set<EvidenceOutcomeKind>();
     for (const [key, value] of Object.entries(rawOutcomes)) {
       const kind = normalizeOutcomeKind(key);
       if (!kind) {
@@ -716,6 +725,13 @@ function parseLoan(
           error: `loan ${label} outcomes has unexpected field ${key}`,
         };
       }
+      if (seenKinds.has(kind)) {
+        return {
+          ok: false,
+          error: `loan ${label} outcomes has duplicate entry for ${kind}`,
+        };
+      }
+      seenKinds.add(kind);
       const parsed = parseOutcome(kind, value, loanVerified);
       if (!parsed.ok) {
         return { ok: false, error: `loan ${label} ${parsed.error}` };

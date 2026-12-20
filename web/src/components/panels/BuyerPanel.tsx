@@ -4,6 +4,7 @@ import {
   cancelLoanAction,
   claimLoanAction,
   openLoanAction,
+  openLoanRequest,
 } from "../../lib/actions";
 import {
   formatAmount,
@@ -76,12 +77,20 @@ export function BuyerPanel({
     if (!actionCtx || !borrowerValid || !reserve.ok || !days.ok) return;
     const borrower = borrowerInput.trim();
     const reserveAmount = reserve.value;
-    const maturity = BigInt(ctx.ledgerTime + days.value * 86_400);
+    const request = openLoanRequest({
+      borrower,
+      reserve: reserveAmount,
+      termDays: days.value,
+      ledgerTime: ctx.ledgerTime,
+      signer: actionCtx.signer.address,
+      receipts: ctx.receipts,
+    });
     const borrowerKeyHeld = Boolean(ctx.wallet.resolveSigner(borrower));
     await ctx.performAction(
       {
         key: newLoanKey,
-        actionKey: `open-loan:${borrower}:${reserveAmount}:${maturity}`,
+        actionKey: request.actionKey,
+        operationMaturity: Number(request.maturity),
         role,
         action: "Open loan (cover.open_loan)",
         actionType: "open_loan",
@@ -98,7 +107,7 @@ export function BuyerPanel({
         openLoanAction(actionCtx, {
           borrower,
           reserve: reserveAmount,
-          maturity,
+          maturity: request.maturity,
         }),
     );
   };

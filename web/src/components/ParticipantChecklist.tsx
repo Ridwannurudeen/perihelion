@@ -58,7 +58,9 @@ export function ParticipantChecklist({ ctx }: { ctx: ConsoleContext }) {
                 <span className="participant-owner">
                   {step.owner === "anyone"
                     ? "anyone"
-                    : ROLE_META[step.owner].label}
+                    : step.owner === "buyer-and-borrower"
+                      ? "Buyer and borrower"
+                      : ROLE_META[step.owner].label}
                 </span>
               </strong>
               <p>{step.detail}</p>

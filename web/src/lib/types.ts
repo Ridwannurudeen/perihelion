@@ -15,6 +15,7 @@ export type ReceiptStatus =
   | "cancelled"
   | "pending"
   | "unknown"
+  | "expired"
   | "failed";
 
 export type ActionType = "open_loan";
@@ -29,6 +30,8 @@ export interface ActionReceipt {
   actionKey?: string;
   /** Structured action type used to decode a confirmed return value. */
   actionType?: ActionType;
+  /** Original maturity (unix seconds) computed for an open_loan operation. */
+  operationMaturity?: number;
   status: ReceiptStatus;
   ok: boolean;
   /** Plain one-line explanation of what happened. */

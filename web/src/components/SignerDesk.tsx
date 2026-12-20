@@ -79,6 +79,10 @@ export function SignerDesk({
   };
 
   const handleGenerate = () => {
+    if (wallet.slotsError) {
+      setMessage({ tone: "error", text: wallet.slotsError });
+      return;
+    }
     wallet.generateLocalKey(role);
     setMessage({
       tone: "ok",
@@ -255,6 +259,12 @@ export function SignerDesk({
           {network.label} only. The secret stays in this browser's localStorage
           and is only used to sign transactions here. Never paste a mainnet key.
         </p>
+      ) : null}
+      {wallet.slotsError ? (
+        <Notice tone="error" title="Stored signer slots could not be read">
+          {wallet.slotsError} Signer changes are refused until this browser can
+          read the destination slot record.
+        </Notice>
       ) : null}
       {signerError ? (
         <Notice tone="error" title="Could not read the signer's balances">

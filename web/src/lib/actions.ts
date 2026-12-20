@@ -35,6 +35,7 @@ import {
   type TokenTransfer,
 } from "./events";
 import { settleEvidence, type SettleEvidence } from "./settle";
+import type { ActionReceipt } from "./types";
 import type { FullSigner } from "./wallet";
 
 export interface TransactionWindow {
@@ -343,6 +344,38 @@ export interface OpenLoanArgs {
   borrower: string;
   reserve: bigint;
   maturity: bigint;
+}
+
+export interface OpenLoanRequestInput {
+  borrower: string;
+  reserve: bigint;
+  termDays: number;
+  ledgerTime: number;
+  signer: string;
+  receipts: readonly ActionReceipt[];
+}
+
+/**
+ * Stable form-intent identity for the buyer's open-loan form: borrower,
+ * reserve, requested term and acting signer (appended by the action runner).
+ * Refreshing the ledger time never changes it.
+ */
+export function openLoanRequest(input: OpenLoanRequestInput): {
+  actionKey: string;
+  maturity: bigint;
+} {
+  const actionKey = `open-loan:${input.borrower}:${input.reserve}:${input.termDays}`;
+  const operationKey = `${actionKey}|${input.signer}`;
+  const unresolved = input.receipts.find(
+    (receipt) =>
+      receipt.actionKey === operationKey &&
+      (receipt.status === "pending" || receipt.status === "unknown") &&
+      typeof receipt.operationMaturity === "number",
+  );
+  const maturitySeconds =
+    unresolved?.operationMaturity ??
+    input.ledgerTime + input.termDays * 86_400;
+  return { actionKey, maturity: BigInt(maturitySeconds) };
 }
 
 export function openLoanAction(

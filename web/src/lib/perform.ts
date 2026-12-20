@@ -25,6 +25,8 @@ export interface ActionSpec<T> {
   action: string;
   /** Structured action type persisted for reconciliation after reload. */
   actionType?: ActionType;
+  /** Original maturity (unix seconds) computed for an open_loan operation. */
+  operationMaturity?: number;
   /** Contract sources in priority order for error-code attribution. */
   sources: ErrorSource[];
   /** Explicit source for codes shared by more than one contract. */
@@ -133,6 +135,7 @@ export interface PendingReceiptInput {
   action: string;
   actionKey?: string;
   actionType?: ActionType;
+  operationMaturity?: number;
   summary: string;
   txHash: string;
   validFrom?: number;
@@ -163,8 +166,21 @@ export function buildPendingReceipt(input: PendingReceiptInput): ActionReceipt {
     scope: input.scope,
     ...(input.actionKey ? { actionKey: input.actionKey } : {}),
     ...(input.actionType ? { actionType: input.actionType } : {}),
+    ...(input.operationMaturity !== undefined
+      ? { operationMaturity: input.operationMaturity }
+      : {}),
     ...(input.testProof ? { testProof: input.testProof } : {}),
   };
+}
+
+function legacyOperationKeyMatches(
+  legacyKey: string,
+  operationKey: string,
+): boolean {
+  if (legacyKey.includes("|")) return false;
+  const separator = operationKey.lastIndexOf("|");
+  const base = separator === -1 ? operationKey : operationKey.slice(0, separator);
+  return base === legacyKey || base.startsWith(`${legacyKey}:`);
 }
 
 /** A receipt with the same action key that still blocks a duplicate retry. */
@@ -172,13 +188,19 @@ export function unresolvedReceiptForAction(
   receipts: readonly ActionReceipt[],
   actionKey: string,
 ): ActionReceipt | null {
+  const unresolved = receipts.filter(
+    (receipt) =>
+      Boolean(receipt.txHash) &&
+      (receipt.status === "pending" || receipt.status === "unknown"),
+  );
   return (
-    receipts.find(
+    unresolved.find((receipt) => receipt.actionKey === actionKey) ??
+    unresolved.find(
       (receipt) =>
-        receipt.actionKey === actionKey &&
-        Boolean(receipt.txHash) &&
-        (receipt.status === "pending" || receipt.status === "unknown"),
-    ) ?? null
+        receipt.actionKey !== undefined &&
+        legacyOperationKeyMatches(receipt.actionKey, actionKey),
+    ) ??
+    null
   );
 }
 
@@ -213,10 +235,10 @@ export function applyTransactionCheck(
   if (check.expired) {
     return {
       ...current,
-      status: "failed",
+      status: "expired",
       ok: false,
       ledger: check.ledger ?? current.ledger,
-      errorLabel: "Transaction expired before inclusion",
+      errorLabel: "Expired before inclusion",
       summary: `Re-checked: ${current.action} was not included before its signed validity window expired, and the RPC's ledger history covers that window, so it cannot confirm. It is safe to retry.`,
     };
   }
@@ -282,6 +304,7 @@ export class ActionRunner {
     const submission = {
       hash: null as string | null,
       window: null as TransactionWindow | null,
+      submittedAt: null as number | null,
     };
     let succeeded = false;
     try {
@@ -295,10 +318,13 @@ export class ActionRunner {
           const hash = blocker.txHash
             ? `${blocker.txHash.slice(0, 10)}…`
             : "without a recorded hash";
+          const legacyBlocker = blocker.actionKey !== operationKey;
           this.deps.onBlocked?.(
             check?.status === "confirmed"
               ? `An earlier ${blocker.action} submission (tx ${hash}) confirmed on chain; refresh or retry once the receipt has updated.`
-              : `An earlier ${blocker.action} submission (tx ${hash}) is still unresolved (${blocker.status}). Retry is blocked until it confirms, fails on chain, or expires and the RPC's ledger history covers its validity window. ${blocker.summary}`,
+              : legacyBlocker
+                ? `An earlier ${blocker.action} submission (tx ${hash}) was saved without full operation parameters and is still unresolved (${blocker.status}). The intended operation cannot be established as different, so retry is blocked until it confirms, fails on chain, or expires and the RPC's ledger history covers its validity window. ${blocker.summary}`
+                : `An earlier ${blocker.action} submission (tx ${hash}) is still unresolved (${blocker.status}). Retry is blocked until it confirms, fails on chain, or expires and the RPC's ledger history covers its validity window. ${blocker.summary}`,
           );
           return null;
         }
@@ -306,13 +332,19 @@ export class ActionRunner {
       this.deps.onBlocked?.(null);
       const reportSubmitted = (hash: string, window?: TransactionWindow) => {
         if (!hash || submission.hash === hash) return;
+        if (submission.submittedAt === null) {
+          submission.submittedAt = this.deps.now();
+        }
         const pendingReceipt = buildPendingReceipt({
           id: receiptId,
-          time: this.deps.now(),
+          time: submission.submittedAt,
           role: spec.role,
           action: spec.action,
           actionKey: operationKey,
           ...(spec.actionType ? { actionType: spec.actionType } : {}),
+          ...(spec.operationMaturity !== undefined
+            ? { operationMaturity: spec.operationMaturity }
+            : {}),
           summary: `Submitted to ${NETWORK_LABEL[this.deps.deployment.network].toLowerCase()}; waiting for confirmation.`,
           txHash: hash,
           ...(window?.validFrom !== undefined
@@ -353,11 +385,14 @@ export class ActionRunner {
       const submittedWindow = submission.window as TransactionWindow | null;
       const receipt: ActionReceipt = {
         id: receiptId,
-        time: this.deps.now(),
+        time: submission.submittedAt ?? this.deps.now(),
         role: spec.role,
         action: spec.action,
         actionKey: operationKey,
         ...(spec.actionType ? { actionType: spec.actionType } : {}),
+        ...(spec.operationMaturity !== undefined
+          ? { operationMaturity: spec.operationMaturity }
+          : {}),
         status: "confirmed",
         ok: true,
         summary,
@@ -416,11 +451,14 @@ export class ActionRunner {
         : classification.summary;
       const receipt: ActionReceipt = {
         id: receiptId,
-        time: this.deps.now(),
+        time: submission.submittedAt ?? this.deps.now(),
         role: spec.role,
         action: spec.action,
         actionKey: operationKey,
         ...(spec.actionType ? { actionType: spec.actionType } : {}),
+        ...(spec.operationMaturity !== undefined
+          ? { operationMaturity: spec.operationMaturity }
+          : {}),
         status: classification.status,
         ok: false,
         summary,

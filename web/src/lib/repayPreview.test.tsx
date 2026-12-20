@@ -151,6 +151,7 @@ function context(): ConsoleContext {
       ) as ConsoleContext["wallet"]["signersByRole"],
       activeSigner: null,
       freighterAddress: null,
+      slotsError: null,
       generateLocalKey: () => {},
       importSecret: () => ({ ok: true }),
       connectFreighter: async () => ({ ok: true }),

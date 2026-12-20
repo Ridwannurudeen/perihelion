@@ -50,7 +50,6 @@ const PENDING_STATES: Record<string, string> = {
     "Issuer must authorize the cover on GATED before origination.",
   origination:
     "Waits on the applied NOTE reserve, deployed cover and governor, and cover authorization.",
-  demo: "Pending · runs 26–28 Dec",
 };
 
 function shortHash(hash: string): string {
@@ -65,13 +64,7 @@ export default function Status({ rawEvidence }: StatusProps) {
   const evidence = parseEvidence(
     rawEvidence === undefined ? embeddedEvidence() : rawEvidence,
   );
-  const derivedDemo =
-    evidence.network === "testnet" || evidence.network === "local"
-      ? demoCompletionFromEvidence(evidence, evidence.network)
-      : {
-          status: "pending" as const,
-          detail: PENDING_STATES.demo ?? "Pending",
-        };
+  const derivedDemo = demoCompletionFromEvidence(evidence, "testnet");
   const states = Object.fromEntries(
     STATE_LABELS.map(([key, label]) => [
       key,

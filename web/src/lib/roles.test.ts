@@ -521,6 +521,67 @@ describe("guided participant checklist", () => {
     expect(unknownExit?.detail).toContain("cancelled while Funded");
   });
 
+  it("assigns cancellation exit balances to the right owner", () => {
+    const cancelledBase = {
+      ...input,
+      loanStatus: "Settled" as const,
+      escrowAuthorized: false,
+      borrowed: 0n,
+      collateralAmount: 0n,
+      buyerClaimableGated: 0n,
+      escrowUsdcCash: 0n,
+      borrowerGatedOwed: 0n,
+    };
+    const buyerGated = participantChecklist({
+      ...cancelledBase,
+      buyerClaimableGated: 5_000_000n,
+    }).find((step) => step.id === "exit");
+    expect(buyerGated).toMatchObject({
+      title: "Buyer claims remaining collateral and cash",
+      owner: "buyer",
+      state: "todo",
+    });
+    expect(buyerGated?.detail).toContain("Buyer claim outstanding: 0.5 GATED and 0 USDC");
+    expect(buyerGated?.detail).not.toContain("Borrower withdrawal");
+
+    const buyerCash = participantChecklist({
+      ...cancelledBase,
+      escrowUsdcCash: 3_000_000n,
+    }).find((step) => step.id === "exit");
+    expect(buyerCash).toMatchObject({
+      title: "Buyer claims remaining collateral and cash",
+      owner: "buyer",
+      state: "todo",
+    });
+    expect(buyerCash?.detail).toContain("Buyer claim outstanding: 0 GATED and 0.3 USDC");
+
+    const borrowerOnly = participantChecklist({
+      ...cancelledBase,
+      borrowerGatedOwed: 2_000_000n,
+    }).find((step) => step.id === "exit");
+    expect(borrowerOnly).toMatchObject({
+      title: "Borrower withdraws remaining GATED",
+      owner: "borrower",
+      state: "todo",
+    });
+    expect(borrowerOnly?.detail).toContain("Borrower withdrawal outstanding: 0.2 GATED");
+    expect(borrowerOnly?.detail).not.toContain("Buyer claim");
+
+    const both = participantChecklist({
+      ...cancelledBase,
+      buyerClaimableGated: 5_000_000n,
+      borrowerGatedOwed: 2_000_000n,
+    }).find((step) => step.id === "exit");
+    expect(both).toMatchObject({
+      title:
+        "Buyer claims remaining collateral and cash; borrower withdraws remaining GATED",
+      owner: "buyer-and-borrower",
+      state: "todo",
+    });
+    expect(both?.detail).toContain("Buyer claim outstanding: 0.5 GATED and 0 USDC");
+    expect(both?.detail).toContain("Borrower withdrawal outstanding: 0.2 GATED");
+  });
+
   it("shows buyer claims and borrower withdrawals separately after settlement", () => {
     const outstanding = participantChecklist({
       ...input,

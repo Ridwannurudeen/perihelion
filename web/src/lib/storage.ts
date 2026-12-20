@@ -279,8 +279,40 @@ function recoverRoleSlotsFrom(
   return { ok: true };
 }
 
-function removeLegacySignerEntry(store: Storage): void {
-  removeSignerEntry(store, "");
+export type SignerDeletionResult =
+  | { ok: true }
+  | { ok: false; error: string };
+
+function deleteSignerScope(
+  scope: string,
+  sourceLabel: string,
+): SignerDeletionResult {
+  const store = storage();
+  if (!store) {
+    return { ok: false, error: "Browser storage is unavailable." };
+  }
+  let removalError = false;
+  try {
+    removeSignerEntry(store, scope);
+  } catch {
+    removalError = true;
+  }
+  let remaining: boolean;
+  try {
+    remaining = signerKeys(scope).some((key) => store.getItem(key) !== null);
+  } catch {
+    return {
+      ok: false,
+      error: `The ${sourceLabel} signer entries could not be verified as removed; the old record may still be stored.`,
+    };
+  }
+  if (removalError || remaining) {
+    return {
+      ok: false,
+      error: `The ${sourceLabel} signer entries could not be removed; the old record may still be stored.`,
+    };
+  }
+  return { ok: true };
 }
 
 /**
@@ -292,14 +324,8 @@ export function loadLegacyRoleSlots(): RoleSlots | null {
   return Object.keys(slots).length > 0 ? slots : null;
 }
 
-export function deleteLegacyRoleSlots(): void {
-  const store = storage();
-  if (!store) return;
-  try {
-    removeLegacySignerEntry(store);
-  } catch {
-    // Storage may be unavailable; nothing else can be done in this session.
-  }
+export function deleteLegacyRoleSlots(): SignerDeletionResult {
+  return deleteSignerScope("", "unscoped");
 }
 
 /**
@@ -327,14 +353,8 @@ export function loadPreviousTestnetRoleSlots(): RoleSlots | null {
   return Object.keys(slots).length > 0 ? slots : null;
 }
 
-export function deletePreviousTestnetRoleSlots(): void {
-  const store = storage();
-  if (!store) return;
-  try {
-    removeSignerEntry(store, "testnet");
-  } catch {
-    // Storage may be unavailable; nothing else can be done in this session.
-  }
+export function deletePreviousTestnetRoleSlots(): SignerDeletionResult {
+  return deleteSignerScope("testnet", "previous testnet-scoped");
 }
 
 export function recoverPreviousTestnetRoleSlots(
@@ -402,6 +422,7 @@ const RECEIPT_STATUSES: readonly ReceiptStatus[] = [
   "cancelled",
   "pending",
   "unknown",
+  "expired",
   "failed",
 ];
 
@@ -461,6 +482,10 @@ function parseReceipts(raw: unknown): ActionReceipt[] {
       ...(item.actionType === "open_loan"
         ? { actionType: "open_loan" as const }
         : {}),
+      ...(typeof item.operationMaturity === "number" &&
+      Number.isFinite(item.operationMaturity)
+        ? { operationMaturity: item.operationMaturity }
+        : {}),
       network: isNetworkName(item.network) ? item.network : null,
       ...(typeof item.scope === "string" ? { scope: item.scope } : {}),
       ...(item.legacy === true ? { legacy: true } : {}),
@@ -502,6 +527,7 @@ function sameReceipt(a: ActionReceipt, b: ActionReceipt): boolean {
     a.summary === b.summary &&
     a.actionKey === b.actionKey &&
     a.actionType === b.actionType &&
+    a.operationMaturity === b.operationMaturity &&
     (a.network ?? null) === (b.network ?? null) &&
     a.scope === b.scope &&
     a.legacy === b.legacy &&

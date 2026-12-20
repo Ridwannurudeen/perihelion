@@ -32,6 +32,10 @@ function StatusBadge({ receipt }: { receipt: ActionReceipt }) {
       return (
         <span className="receipt-status unknown">Confirmation unknown</span>
       );
+    case "expired":
+      return (
+        <span className="receipt-status expired">Expired before inclusion</span>
+      );
     case "failed":
       return (
         <span className="receipt-status failed">
@@ -51,6 +55,8 @@ function statusTag(receipt: ActionReceipt): string {
       return "submitted";
     case "unknown":
       return "unknown";
+    case "expired":
+      return "Expired before inclusion";
     case "failed":
       return receipt.txHash ? "failed" : "not sent";
     case "confirmed":

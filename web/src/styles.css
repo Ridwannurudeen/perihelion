@@ -2154,7 +2154,8 @@ a {
   background: var(--rust-soft);
 }
 
-.receipt-status.failed {
+.receipt-status.failed,
+.receipt-status.expired {
   color: #7a5b18;
   background: #f8eed7;
 }
@@ -2251,7 +2252,8 @@ a {
   background: #fdf6f2;
 }
 
-.receipt-failed {
+.receipt-failed,
+.receipt-expired {
   border-color: #c9a25a;
 }
 
