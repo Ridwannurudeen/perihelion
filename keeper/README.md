@@ -183,11 +183,15 @@ confirmed transaction and has no tx hash; the recorded runs below list only
 transactions whose receipts were checked on chain. The keeper is not deployed
 on testnet.
 
-## Reconciliation report (read-only)
+## Reconciliation report
 
-`reconcile` produces an issuer and transfer-agent reconciliation report for one
-covered market from on-chain state and contract events. It signs and sends
-nothing and does not need a keeper key.
+`npm run reconcile` produces a read-only issuer and transfer-agent
+reconciliation report for one covered market from on-chain contract state and
+contract events. It does not load a keeper key, signs nothing and sends no
+transaction, and makes no on-chain writes; the only files it writes are
+`reconciliation.json` and `reconciliation.md` under `--out`. The report is
+derived from chain data only and never infers legal ownership from contract
+balances.
 
 ```bash
 cd keeper
@@ -196,60 +200,186 @@ npm run reconcile -- \
   --out ../reports/reconciliation
 ```
 
-It writes two files into `--out` (default `reconciliation-report` in the current
-directory):
+`npm run reconcile` builds and runs `dist/cli.js reconcile`. The default output
+directory is `reconciliation-report` in the current directory.
 
-- `reconciliation.json`: the complete structured report. Big integers are
-  decimal strings.
-- `reconciliation.md`: a readable Markdown report with the legal ownership
-  notice in the header, the issuer decisions table, market and shared-pool
-  custody, one section for each loan and one section for each holder.
+### Inputs
 
 Options are `--network <local|testnet>`, `--rpc-url <url>`,
 `--deployment <path>`, `--out <directory>` and repeatable `--holder <address>`
-for additional holder or counterparty candidates. Network, RPC URL,
-passphrase, contracts (`cover`, `pool`, `gated`, `note`, and `cash` or `usdc`),
-listed `loans`, `redeemers` and address values in `roles` are read from the
-same deployment file shape as the keeper. The command reads `cover.is_escrow`
-via the deterministic counter scan, escrow `loan()` state, Blend positions and
-reserves, cover `pooled_notes`/`pooled_gated` and escrow `BorrowerGated`/
-cover `PendingNotes` instance storage, GATED/NOTE/cash balances and GATED
-`authorized` checks, cover `Redeem(holder)` requests, and RPC contract events
-(`redeem_requested`, `redeem_completed`, `redeem_cancelled`, the escrow held
-and withdrawn events, and GATED/cash transfers). RPC event queries split
-contract IDs into filters of at most five, the protocol limit.
+for additional holder or counterparty candidates. The environment variables
+`KEEPER_NETWORK`, `KEEPER_DEPLOYMENT`, `KEEPER_RPC_URL` and
+`KEEPER_REDEEMERS` are read with the same precedence as the keeper; no keeper
+key or identity is needed.
 
-For each loan or holder the report includes:
+The deployment file is the same shape as `deployments/local.json` and
+`deployments/testnet.json`: `network`, `rpcUrl`, `networkPassphrase`,
+`contracts.cover`, `contracts.pool`, `contracts.gated`, optional
+`contracts.note` and `contracts.cash` (or `contracts.usdc`; both may be derived
+when at least one loan exists, otherwise they must resolve), `loans`,
+`redeemers` and address values in `roles`. Holder candidates come from the
+configured `redeemers` and `roles`, `KEEPER_REDEEMERS`, `--holder`, loan
+borrowers and buyers, holders named in cover events, and GATED transfer
+counterparties touching the cover or an escrow; the cover, pool, GATED, NOTE,
+cash and escrow addresses themselves are excluded.
 
-- the original holder (borrower for GATED collateral, buyer for the cash
-  reserve) and the contract custody address (the loan escrow and the cover's
-  shared pool);
-- the time and quantity deposited, each escrow exit and its time in escrow,
-  the remaining GATED held in escrow, and transfers into and time in the
-  cover's shared pool;
-- recipient authorization status on GATED, and NOTE registration status read
-  from the note contract's `Registered(holder)` storage entry;
-- pending claims for the buyer, the borrower (`BorrowerGated`/`withdraw_gated`)
-  and each pending two-step redemption request, with `ready_ledger` and the
-  current pro-rata GATED estimate;
-- final delivery records (buyer claim delivery, borrower return, orphan
-  backing transfer to the shared pool, and completed redemption payouts);
-- open questions about dividend or income entitlement; and
-- indirect economic exposure through NOTE: NOTE balance, NOTE supplied as
-  Blend collateral, cash debt against it, and an estimated pro-rata payout.
+The collection reads `cover.is_escrow` through the deterministic counter scan
+and the listed loans, escrow `loan()` state, Blend `get_positions` and
+`get_reserve`, `get_auction`, cover `pooled_notes`/`pooled_gated`, cover
+`PendingNotes` and escrow `BorrowerGated` contract-instance storage, GATED,
+NOTE and cash SAC balances and GATED `authorized` checks, the note contract's
+`Registered(holder)` storage entry, cover `Redeem(holder)` storage entries in
+batches of at most 200 ledger keys, and RPC contract events for the cover,
+escrows, GATED and cash. Event queries split contract IDs into filters of at
+most five (the protocol limit) and keep only events with
+`inSuccessfulContractCall !== false`. Decoded event kinds are `redeem_requested`,
+`redeem_completed` and `redeem_cancelled` on the cover; `gated_held`,
+`cash_held`, `borrower_gated_held` and `gated_withdrawn` on escrows; and
+`transfer` on GATED and the cash token. Malformed events are isolated into
+warnings and missing evidence instead of failing the run. RPC provider
+credentials are stripped: `rpcUrl` is written as its origin only.
 
-Every question that needs an issuer or transfer-agent decision is listed with
-an id and also referenced from the affected loans and holders. The report never
-infers legal ownership from contract balances and states that in its header.
-Coverage warnings record the RPC event window, incomplete flow reconciliation,
-missing deposit events, unsynchronized orphaned NOTE, and the fact that NOTE
-does not emit a standard token event stream, so passive NOTE holders may only
-be found through cover events, loan roles, deployment candidates and
-`--holder` addresses.
+### Output formats
+
+`--out` receives two files:
+
+- `reconciliation.json`: the complete structured report, `schemaVersion` 1.
+  Top-level fields are `generatedAt`, `network`, `rpcUrl`, `contracts`,
+  `snapshot` (ledger, close time and unix seconds), `legalOwnershipNotice`,
+  `summary` (loan, holder, redemption and issuer-decision counts), `market`
+  (`sharedPool` totals, inflows, outflows, balance difference and aggregate
+  custody intervals; `pendingRedeemRequests`; `redemptionHistory`), `loans`,
+  `holders`, `issuerDecisions` and `coverage`. Big integers are serialized as
+  decimal strings. `coverage` contains `eventWindow`, `collection`
+  (`startLedger`, `cutoffLedger`, `endLedger`), `consistent`, `inconsistencies`,
+  `complete`, `warnings`, `missingEvidence` and `notes`.
+- `reconciliation.md`: a readable Markdown report with the legal ownership
+  notice and a "NEVER infer legal ownership from contract balances" line in the
+  header, report metadata and totals, the issuer decisions table, market and
+  shared cover custody (including pending requests and redemption history), one
+  section per loan and one per holder, and a final Coverage and warnings section
+  that prints Complete, Consistent, inconsistencies, warnings and missing
+  evidence. Amounts are shown as seven-decimal units with the raw stroops in
+  parentheses; unknown values are printed as `unknown`.
+
+For each loan the report records the original holder (borrower for GATED
+collateral, buyer for the cash reserve), the contract custody addresses (the
+loan escrow and the cover's shared pool), deposit quantities and times with
+their event or state-only source, each escrow exit and its time in escrow, the
+remaining GATED held in escrow, transfers into and elapsed time in the cover's
+shared pool, GATED recipient authorization for buyer, borrower and escrow, NOTE
+registration, pending buyer and borrower claims (including stored
+`BorrowerGated` entitlement and shortfall), final delivery records and status,
+and unresolved dividend or income questions. For each holder it records roles,
+GATED authorization and NOTE registration, GATED and NOTE balances, Blend NOTE
+collateral and cash debt, indirect NOTE exposure (NOTE balance plus Blend
+collateral, total and estimated pro-rata GATED), redemption episodes with
+request evidence and readiness, pending redemption status, pending claims and
+final deliveries. Every question that needs an issuer or transfer-agent
+decision is listed with an id and cross-referenced from the affected loans and
+holders. NOTE emits no standard token event stream, so a passive NOTE holder
+with no cover event, loan role, deployment candidate or `--holder` entry can be
+omitted; the report carries a coverage note saying so.
+
+### How completeness and consistency are decided
+
+`coverage.consistent` is true only when `coverage.inconsistencies` is empty.
+Inconsistencies are recorded when:
+
+- the collection exhausts its three attempts with stale mixed-ledger
+  observations (see below); the message reports "a coherent snapshot could not
+  be established" with the stale keys and ledgers;
+- `collection.endLedger < collection.cutoffLedger`, meaning the last RPC
+  latest-ledger response is behind the snapshot ledger (`cutoffLedger` is the
+  ledger clock snapshot used for events and decisions);
+- cover `pooled_gated` backing exceeds the cover's live GATED balance;
+- the collection crossed ledgers (`endLedger > cutoffLedger`) and an observed
+  state/event mismatch cannot be explained by the cutoff: an escrow's GATED
+  balance differs from its deposit and exit flow, the cover GATED balance
+  differs from observed inflows and outflows, `PendingNotes` storage differs
+  from the sum of discovered pending requests, a pending redemption storage
+  entry has no `redeem_requested` event at or before the cutoff, or a
+  redemption request has no outcome event by the cutoff and is absent from
+  pending storage by `endLedger`.
+
+Every inconsistency is also copied into `warnings` with an `inconsistent:`
+prefix.
+
+`coverage.complete` is true only when the report is consistent, has no
+warnings other than the informational `RPC event retention starts at ledger ...`
+warning, and has no `missingEvidence`. Warnings and missing evidence that make
+a report incomplete include:
+
+- event-traversal warnings: the RPC latest ledger is behind the cutoff, the RPC
+  event window starts after the cutoff, pagination did not reach the target
+  ledger, or events are malformed;
+- listed loans not registered with the cover; flow differences or pending-NOTE
+  mismatches when the collection did not cross ledgers; a cover event naming a
+  holder missing from the holder snapshot;
+- a redemption request, completion or cancellation with no matching
+  `redeem_requested` event, or a request whose outcome is unknown;
+- failed GATED/balance/NOTE registration/Blend position/authorization reads;
+- no holder candidates discovered; missing or ambiguous collateral, reserve or
+  borrow-proceeds deposit events; or orphaned NOTE not yet moved to the shared
+  pool.
+
+### Exclusive event windows and lagging responses
+
+`fetchEventRange` in `src/reads.ts` traverses `[fromLedger, toLedger]` in
+bounded windows of at most 10,000 ledgers with an exclusive Stellar RPC
+`endLedger`: a window ending at ledger `to` requests `endLedger = to + 1` (a
+single-ledger window 50..50 requests `startLedger: 50, endLedger: 51`). It
+follows continuation cursors for full pages or when the returned cursor is the
+last event id, stops a window when events reach or pass `endExclusive`, filters
+events outside the requested range and caps a window at 2,000 pages. A repeated
+or stuck cursor, or exhausting the page cap, leaves the traversal incomplete
+with a warning. Event traversal stops at `min(health.latestLedger, cutoffLedger)`.
+
+A short or empty terminal page is accepted only when its `latestLedger` is at
+least the window's requested target ledger. A lagging terminal page is retried
+from `lastProgress + 1` (or the window start when there was no progress) up to
+three lag retries. If the node remains behind, traversal is incomplete and the
+warning records the requested ledger, the observed RPC latest ledger, the
+stopped ledger and the `[windowStart, endExclusive)` window. Non-lagging
+pagination failures keep the incomplete warning without the lag details.
+
+Tests in `test/reads.test.ts` cover this: `follows short pages with a continuation cursor and advances exclusive windows`, `fetches a single-ledger window with an exclusive end bound`, `continues a full page when the final ledger is split across pages`, `consumes the final page cursor for exactly 100 final-ledger events`, `stops at the cutoff when a continuation page extends beyond it`, `marks traversal incomplete when a repeated cursor cannot reach the target`, `retries a lagging nonempty terminal page and completes once the node catches up`, `marks a persisted lagging empty page incomplete with requested and observed ledgers` and `accepts a fully current empty page`.
+
+### Stale mixed-ledger reads and discovery provenance
+
+A collection reads the chain over several calls, so values can come from
+different ledgers. Each tracked value records its earliest observed ledger
+provenance: discovery, cover GATED balance and authorization, cover
+`pooled_notes`/`pooled_gated`, cover `PendingNotes`, per-loan `loan()` state,
+positions and derived amounts (including the cached reserve ledgers exposed by
+`createReserveCache.ledgerOf`), `outstanding`, auction block, escrow GATED and
+cash balances, `BorrowerGated`, escrow GATED authorization, holder GATED/NOTE
+balances, GATED authorization, NOTE registration and Blend positions, and
+pending redemption storage reads. A single attempt is accepted when no tracked
+value was observed below the maximum ledger observed in that attempt.
+
+Otherwise `collectReconciliationData` retries, up to three attempts. A retry is
+accepted only when its state signature (`cover`, `loans`, `holders` and
+`pendingRedeemRequests`) matches the previous attempt and every tracked value
+was freshly observed at or beyond the previous attempt's revalidation boundary.
+Persistently stale observations after three attempts add a
+`collectionInconsistencies` entry that names the stale keys and ledgers and the
+maximum observed ledger; it forces `consistent: false` and `complete: false`.
+`collection.endLedger` is the actual final `getLatestLedger` sequence, kept
+separate from `maxObservedLedger`, so `endLedger < cutoffLedger` remains
+diagnosable.
+
+Discovery has its own ledger probe. `createIsEscrowReader` observes every
+`is_escrow` simulation, including negative counter-scan probes and listed-loan
+probes, and the earliest observation is recorded as `discovery.isEscrow`. A
+stale negative discovery therefore makes provenance stale: collection retries
+and discovers the loan instead of accepting a short loan list.
+
+Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection when NOTE moves from a wallet into Blend between reads`, `accepts an unchanged multi-ledger control after revalidation`, `rejects persistently stale mixed-ledger observations that double NOTE exposure`, `retries stale negative escrow discovery before accepting the collection` and `marks coverage inconsistent when values keep changing across retries`. The same file covers the read-only CLI pipeline with `runs read-only collection with pagination, holder batching, storage decoding and malformed event isolation` and `keeps extra holders with their provided source only`.
 
 ## Tests
 
-- `npm test` runs 111 Vitest unit tests across nine files: position/orphan/shortfall rounding,
+- `npm test` runs 147 Vitest unit tests across eleven files: position/orphan/shortfall rounding,
   every decision rule and boundary (including pending redeem readiness, the
   payout-floor log, zero-bid live-auction settle simulation, degraded
   redemption skipping, action ordering, deferred redemption after failed or
@@ -262,6 +392,12 @@ be found through cover events, loan roles, deployment candidates and
   orphans, deferred delivery, pending redemption, completed redemption and
   cancelled redemption reports, the legal notice in JSON and Markdown, and the
   `reconcile` CLI flags and deployment config parsing.
+  `test/reconciliation-collect.test.ts` covers the read-only collection
+  pipeline, holder batching, malformed event isolation, stale mixed-ledger
+  retries and rejection, unchanged multi-ledger revalidation and stale negative
+  escrow discovery. `test/reads.test.ts` covers 200-key redemption batching,
+  exclusive event windows, continuation cursors, cutoff stops and lagging
+  terminal responses.
 - `npm run test:integration` runs the local-network test against state
   prepared by `test/local/setup.sh` and prints real transaction hashes.
 

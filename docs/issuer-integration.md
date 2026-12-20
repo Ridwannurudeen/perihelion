@@ -58,7 +58,7 @@ What that means on-chain, and where each fact is established:
 4. **Review the indirect exposure and pool custody.** A liquidation bidder can hold a seized NOTE position and use it as Blend collateral while `c_factor` is 0.90; `l_factor == 0` only stops NOTE itself being borrowed out of the pool. The cover holds pooled GATED market-wide for orphaned NOTE, and a clawback from the pool lowers the redemption rate. The issuer should understand that contract custody appears in issuer records and how income accrual and time-based allocation treat shares in the escrow or cover pool (see the WisdomTree questions below and [docs/pilot.md](pilot.md)).
 5. **Set up the market prerequisites.** The Blend pool must list USDC and NOTE with NOTE `l_factor == 0`, have the oracle configured, and hand the pool admin role to `contracts/pool-governor`, which rejects a borrowable NOTE reserve, bounds listed changes and cannot hand admin away (`contracts/cover/src/lib.rs:301-316`; `contracts/pool-governor/src/lib.rs:79-107`, `136-211`). On testnet the NOTE reserve queue unlocks `2026-12-26T13:47:55Z`; see [README.md](../README.md#version-and-artifact-compatibility).
 6. **Name an operator for permissionless calls.** Someone must call `sync_orphans`, eligible `settle`, stale `del_auction` and ready `complete_redeem`; no fee or reimbursement pays these callers. `keeper/` implements the rules (`keeper/README.md`), is tested on a local network and is not deployed on testnet.
-7. **Plan reconciliation and reporting.** Agree with the transfer agent what records are needed; the reconciliation report is planned, not built (section 4 below).
+7. **Plan reconciliation and reporting.** Run the read-only transfer-agent reconciliation report (section 4 below) and agree with the transfer agent which records and issuer decisions it needs to resolve. The report never infers legal ownership and is not a substitute for the official ownership record.
 8. **Publish the evidence boundaries.** Identify the network, contract addresses, artifact hashes and version differences ([docs/integration.md](integration.md#3-version-and-artifact-compatibility)); disclose the team-controlled issuer, mock oracle prices, test assets and participants; no external audit has been completed. A production market needs a real price guard and issuer approvals that do not exist today.
 
 ## 3. Issuer integration assessments
@@ -76,7 +76,7 @@ Perihelion currently checks authorization through classic Stellar Asset Contract
 | Identity | WisdomTree's Stellar issuer metadata identifies **WTGXX** using asset code **WTGX**. Keep WTGXX separate from the WTSY example in [docs/market.md](market.md)'s dated issuer flag table; the WTGXX issuer account and flags were not fetched in the dated 2026-12-19 check, so they are missing coverage rather than confirmed either way. |
 | Why assessed first | WisdomTree's [WTGXX fund FAQ](https://dataspanapi.wisdomtree.com/pdr/documents/WEBSITE_FUND_DETAILS/WDT/US/EN-US/WTGXX_3/#page=3) discusses collateral and lending integrations, a 3:30 p.m. ET processing cutoff and time-based income allocation. Its [onchain secondary-market service](https://www.wisdomtree.com/onchain/onchain-markets) is an existing competing route; Perihelion must explain when it is preferable. |
 | What works today | Nothing has been tested against WTGX or WTGXX. The contracts work with a classic Stellar Asset Contract using auth-required, revocable and clawback flags; WTGX's actual contract form and flags are the first thing to confirm. The issuer account and flags are missing from the dated check. |
-| What an integration needs | Confirm the WTGX SAC form and flags; then obtain issuer decisions on the evaluation questions in [docs/pilot.md](pilot.md): whether contract custody (per-loan escrow and cover pooled custody) is acceptable; how approved contracts appear in issuer records and what authorization process applies to cover, escrow and redeemer; whether NOTE's indirect economic exposure is acceptable; how income accrual and time-based allocation are assigned while shares sit in escrow or the cover pool; and whether a dealer can commit reserve inventory and receive restricted shares after issuer approval. A transfer-agent reconciliation report (planned, section 4) would support the records and income questions. Any dedicated adapter, if needed, would have to be specified after those checks. |
+| What an integration needs | Confirm the WTGX SAC form and flags; then obtain issuer decisions on the evaluation questions in [docs/pilot.md](pilot.md): whether contract custody (per-loan escrow and cover pooled custody) is acceptable; how approved contracts appear in issuer records and what authorization process applies to cover, escrow and redeemer; whether NOTE's indirect economic exposure is acceptable; how income accrual and time-based allocation are assigned while shares sit in escrow or the cover pool; and whether a dealer can commit reserve inventory and receive restricted shares after issuer approval. The read-only transfer-agent reconciliation report (section 4) supports the records and income questions. Any dedicated adapter, if needed, would have to be specified after those checks. |
 | Status | **No WisdomTree approval, pilot, partnership or integration exists.** |
 
 ### Spiko — second assessment
@@ -88,24 +88,35 @@ Perihelion currently checks authorization through classic Stellar Asset Contract
 | What an adapter would need | An explicit compatibility assessment of Spiko's token contract, permission manager and redemption manager against Perihelion's cover, escrow and issuer-controller calls. Potentially a dedicated adapter that queries and uses Spiko's permission manager for holder approval and registration instead of the SAC `authorized`/`set_authorized` operations. A decision on how Spiko redemption-manager timing interacts with Perihelion's 17,280-ledger redemption delay and the cover's pooled redemption rate. Tests against the actual Spiko contract interfaces before any claim that the integration works. |
 | Status | **No Spiko approval, partnership or integration exists.** Current Perihelion contracts should not be described as compatible with Spiko without the adapter work and tests above. |
 
-## 4. Planned transfer-agent reconciliation report
+## 4. Transfer-agent reconciliation report
 
-**Planned for a later round; not implemented in this checkout.** No `keeper/src/reconciliation.ts`, `keeper/test/reconciliation.test.ts` or reconciliation view in `web/src/pages/Market.tsx` exists on this branch.
+The read-only reconciliation report is implemented in `keeper/src/reconciliation.ts` with shared read primitives in `keeper/src/reads.ts`, and runs as `npm run reconcile` in `keeper/`. The full command, inputs, output formats and coverage rules are in [keeper/README.md](../keeper/README.md#reconciliation-report). It is local keeper tooling covered by unit tests, including recorded local-network RPC event fixtures; it has not been run against a production market or any issuer's transfer-agent system, and no issuer has agreed to use it. There is no reconciliation view in the web application in this checkout.
 
-The proposed report would let a prospective issuer or transfer agent reconcile the official ownership record with contract activity. It should cover, per holder or position:
+**How a transfer agent uses it**
 
-- Original holder.
-- Contract custody address.
-- Time and quantity deposited.
-- Time spent in the escrow.
-- Time spent in shared cover custody.
-- Recipient authorization.
-- Pending claims.
-- Final delivery.
-- Unresolved dividend or income entitlement.
-- Indirect economic exposure through NOTE.
+1. Point `--deployment` at the market's deployment record (the same shape as `deployments/local.json` or `deployments/testnet.json`, with `contracts.cover`, `contracts.pool`, `contracts.gated` and optionally `contracts.note` and `contracts.cash`/`contracts.usdc`). Pass `--network`, `--rpc-url` or `--out` to override the network, RPC endpoint or output directory, and pass repeatable `--holder <address>` entries for any holder or counterparty the transfer agent has on record that the automatic candidates would miss.
+2. Run from `keeper/`:
 
-The report must flag questions that require an issuer decision and **must not infer legal ownership from contract balances**. WisdomTree's published material describes wallet-level income allocation based on holding duration and its transfer agent maintains the official ownership record; the report is designed to reconcile against that record, not replace it. This is a keeper feature for a later round and is not evidence that any issuer has agreed to it.
+   ```bash
+   npm run reconcile -- --deployment ../deployments/local.json --out ../reports/reconciliation
+   ```
+
+   The command needs no keeper key, signs nothing and sends no transaction, and makes no on-chain writes. It writes only `reconciliation.json` and `reconciliation.md` into the output directory.
+3. Compare the report with the transfer agent's official ownership record. `reconciliation.md` provides the readable per-loan and per-holder sections; `reconciliation.json` is the complete structured report with big integers as decimal strings.
+4. Check `coverage.complete` and `coverage.consistent` before relying on the report. Resolve every listed `issuerDecisions` id with the issuer, and review `coverage.warnings` and `coverage.missingEvidence` for gaps. The report is incomplete or inconsistent when event windows cannot be exhausted, RPC responses lag the requested ledger, reads mix stale and fresh ledgers after retries, discovery misses an escrow, or required events or reads are missing; it never fills those gaps silently.
+
+For each loan, position or holder the report lets the transfer agent reconcile:
+
+- **Original holder and contract custody address.** Borrower (GATED collateral) and buyer (cash reserve), the loan escrow and the cover's shared pool, with contract IDs.
+- **Time and quantity deposited.** Collateral GATED, cash reserve and borrow proceeds with event or state-only evidence, transaction hash and ledger/time.
+- **Time spent in the escrow and shared cover custody.** Each escrow exit with its recipient and time in escrow, remaining GATED in escrow, transfers from the escrow into the shared pool, time since first observed inflow, and aggregate shared-pool custody intervals. Individual GATED units in the shared pool are fungible and cannot be attributed to one holder, so individual unit custody duration is not reported.
+- **Recipient authorization.** GATED authorization for buyer, borrower, escrow and holders, and NOTE registration from the note contract's storage.
+- **Pending claims.** Buyer GATED and cash claims, stored `BorrowerGated` borrower entitlement with shortfall, and pending two-step redemption requests with `ready_ledger`, payout eligibility and the current pro-rata GATED estimate.
+- **Final delivery.** Buyer claim delivery, borrower return, orphan backing transfer to the shared pool, and completed redemption payouts with ledger, time and transaction hash.
+- **Unresolved dividend or income entitlement.** Every question that requires an issuer decision is listed with an id and cross-referenced from the affected loans and holders; it is not answered by the tool.
+- **Indirect economic exposure through NOTE.** NOTE balance, NOTE supplied as Blend collateral, total NOTE exposure and an estimated pro-rata GATED amount. The pro-rata estimate is not a guarantee of payout.
+
+The report **must not infer legal ownership from contract balances**. Its JSON carries `legalOwnershipNotice` and its Markdown header repeats that contract balances are on-chain observations only; the issuer or transfer agent maintains the official ownership record. WisdomTree's published material describes wallet-level income allocation based on holding duration and its transfer agent maintains the official ownership record; the report is designed to reconcile against that record, not replace it. NOTE emits no standard token event stream, so a passive NOTE holder with no cover event, loan role, deployment candidate or `--holder` entry may be omitted, and RPC event retention bounds how far back events can be read.
 
 ## 5. Operational and tooling status (§4.6)
 
@@ -117,4 +128,5 @@ The report must flag questions that require an issuer decision and **must not in
 | Keeper deployment and recovery guide | **Partial** | `keeper/README.md` documents discovery, rules, configuration and local integration; `keeper/test/local/long-redeem.result.md` records a local long-redemption run. The keeper is not deployed on testnet. Testnet deployment and recovery operations are still pending. |
 | Economic test vectors | **Present** | [docs/ECONOMICS.md](ECONOMICS.md) contains the buyer-economics formulas, worked examples and the measured local gate values. |
 | Issuer integration checklist | **Present** | Section 2 of this document. |
+| Transfer-agent reconciliation report | **Present (local tooling)** | `keeper/src/reconciliation.ts` and `keeper/src/reads.ts`; run `npm run reconcile` in `keeper/` (section 4) to write `reconciliation.json` and `reconciliation.md`. Read-only, no key, no chain writes. Tests: `keeper/test/reconciliation.test.ts`, `keeper/test/reconciliation-collect.test.ts` and `keeper/test/reads.test.ts`. Not run on testnet; no issuer or transfer agent has used it. |
 | Historical and current contract version boundaries | **Present** | [docs/integration.md](integration.md#3-version-and-artifact-compatibility) separates the historical title-escrow `c4e8da4c...`, current fixture `5d5b2b23...`, deployed testnet NOTE `7ced86fc...`, pinned Blend wasm hashes and pending cover/governor. Historical artifacts without matching attestations remain explicitly identified. Draft SEP-55's build-verification approach is a future consideration for new builds, not something this checkout claims to have applied. |

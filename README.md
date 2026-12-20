@@ -407,6 +407,8 @@ KEEPER_IDENTITY=perihelion-local-stranger npm run watch
 
 The keeper simulates `sync_orphans` before signing. It logs and skips `SyncBlocked` (#9), retries on later cycles if orphans remain, and can sync zero-backed orphans because they need no GATED transfer. See [keeper/README.md](keeper/README.md) for configuration and integration tests.
 
+`npm run reconcile` in `keeper/` produces a read-only issuer and transfer-agent reconciliation report from on-chain contract state and events as `reconciliation.json` and `reconciliation.md` (see [keeper/README.md](keeper/README.md#reconciliation-report)).
+
 ### Recorded testnet gates
 
 The gate scripts use Stellar CLI 30.0.1 and the local `tidelock-*` identities. They are idempotent by stage and write state and transaction hashes in `scripts/testnet/`.

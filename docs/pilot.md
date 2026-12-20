@@ -69,9 +69,23 @@ These assessments state what is known from public sources and what would have to
 - Whether NOTE's indirect economic exposure is acceptable: a liquidation bidder can hold a seized NOTE position without being authorized for the fund share, and can use NOTE as Blend collateral until redeemed.
 - How income accrual and time-based income allocation are assigned while shares are in the escrow or the cover's pool.
 - Whether a dealer can commit reserve inventory and receive the restricted shares after issuer approval.
-- What reconciliation report the issuer or transfer agent would need (holder, custody address, time and quantity deposited, time in escrow and cover custody, authorization, pending claims, final delivery, unresolved income entitlement and indirect exposure through NOTE).
+- Whether the read-only transfer-agent reconciliation report (holder, custody address, time and quantity deposited, time in escrow and cover custody, authorization, pending claims, final delivery, unresolved income entitlement and indirect exposure through NOTE; see the workflow below) gives the issuer and its transfer agent the records they need, and how they would resolve the issuer-decision items it lists.
 
 **Status:** no WisdomTree approval, pilot or partnership exists.
+
+### How a transfer agent uses the reconciliation report
+
+A transfer agent can run the read-only reconciliation report in `keeper/` against a covered-market deployment; the command, inputs, output formats and coverage rules are in [keeper/README.md](../keeper/README.md#reconciliation-report) and the issuer-facing workflow is in [docs/issuer-integration.md](issuer-integration.md#4-transfer-agent-reconciliation-report). It needs no keeper key, signs nothing and sends no transaction, and writes only `reconciliation.json` and `reconciliation.md` into the chosen output directory:
+
+```bash
+cd keeper
+npm run reconcile -- \
+  --deployment ../deployments/local.json \
+  --out ../reports/reconciliation \
+  --holder <extra-counterparty-address>
+```
+
+The transfer agent supplies the deployment record for the market and any holder addresses on its official record that automatic discovery could miss, then compares each loan and holder section with that record: original holder and contract custody address, deposit quantity and time, time in escrow and shared cover custody, GATED authorization and NOTE registration, pending claims, final delivery, unresolved income or dividend questions, and indirect NOTE exposure (NOTE balance, Blend collateral and an estimated pro-rata GATED amount). Every unresolved question is listed as an issuer decision with an id. The report never infers legal ownership from contract balances; it is reconciled against the transfer agent's record, not treated as that record. Before relying on it, check `coverage.complete` and `coverage.consistent`: stale mixed-ledger reads after retries, incomplete or lagging event windows, stale escrow discovery and missing events or reads make the report incomplete or inconsistent, and the warnings and missing-evidence list show why. This is local tooling covered by keeper unit tests and recorded local RPC fixtures; it has not been run on testnet, and no issuer or transfer agent has used it.
 
 ### Spiko — second assessment
 
