@@ -486,6 +486,29 @@ describe("keeper on a local Stellar network", () => {
     );
     expect((await noteBalance.balance({ id: liquidator.publicKey() })).result).toBe(0n);
 
+    // The redeem_requested event alone supplies the holder candidate when no
+    // configured redeemer list is given; cover storage confirms it is pending.
+    const eventDiscovered = await readKeeperState(
+      {
+        rpcUrl: deployment.rpcUrl,
+        networkPassphrase: deployment.networkPassphrase,
+        cover: deployment.contracts.cover,
+        pool: deployment.contracts.pool,
+        keeperAddress: keeper.publicKey(),
+        maxTopup: 0n,
+        redeemers: [],
+      },
+      [loan1],
+    );
+    expect(eventDiscovered.redeemRequests).toEqual([
+      {
+        holder: liquidator.publicKey(),
+        amount: heldNote,
+        minPayout: 0n,
+        readyLedger: expectedReadyLedger,
+      },
+    ]);
+
     // Loan 2 is healthy and only matures shortly after it opens.
     const latestForLoan2 = await server.getLatestLedger();
     const loan2Maturity = BigInt(latestForLoan2.closeTime) + 15n;
@@ -585,6 +608,7 @@ describe("keeper on a local Stellar network", () => {
         kind: "settle",
         escrow: loan1,
         maxTopup: 0n,
+        auctionBlock: null,
         reason: "negative test: loan is already settled",
       },
       {

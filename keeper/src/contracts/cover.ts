@@ -50,6 +50,8 @@ export const CoverError = {
   14: {message:"ZeroPayout"}
 }
 
+
+
 export interface Client {
   /**
    * Construct and simulate a burn_for transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
@@ -86,22 +88,17 @@ export interface Client {
   outstanding: ({escrow}: {escrow: string}, options?: MethodOptions) => Promise<AssembledTransaction<i128>>
 
   /**
-   * Construct and simulate a release_lot transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
-   * Repay the cover's pool debt with the cash it holds and withdraw the
-   * filled NOTE lot to the registered `escrow`. Only the registered
-   * `escrow` may call it.
-   */
-  release_lot: ({escrow}: {escrow: string}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
-
-  /**
    * Construct and simulate a fill_auction transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
    * Fill all of a registered escrow's live liquidation auction from the
-   * cover's own Blend position. Only the registered `escrow` may call it.
-   * A full fill moves the remaining NOTE lot to the cover and leaves the
-   * cover with any scaled remaining bid as USDC debt; it returns that debt
-   * rounded up. The escrow then funds the cover and calls `release_lot`.
+   * cover's own Blend position in the same `submit` that repays the bid,
+   * so the cover never holds debt, then withdraw any NOTE lot. The escrow
+   * first sends the cover `amount` cash, at least the scaled bid; Blend
+   * refunds the excess repayment and the lot to the escrow, leaving the
+   * cover's position empty. From block 400 the bid is zero and Blend
+   * refuses a repayment, so the cover fills alone and returns the cash.
+   * Only the registered `escrow` may call it.
    */
-  fill_auction: ({escrow}: {escrow: string}, options?: MethodOptions) => Promise<AssembledTransaction<i128>>
+  fill_auction: ({escrow, amount}: {escrow: string, amount: i128}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
 
   /**
    * Construct and simulate a pool_orphans transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
@@ -172,13 +169,14 @@ export class Client extends ContractClient {
   constructor(public readonly options: ContractClientOptions) {
     super(
       new ContractSpec([ "AAAABAAAAAAAAAAAAAAACkNvdmVyRXJyb3IAAAAAAA4AAAAAAAAADkludmFsaWRQYXJ0aWVzAAAAAAABAAAAAAAAAA5JbnZhbGlkUmVzZXJ2ZQAAAAAAAgAAAAAAAAANSW52YWxpZEFtb3VudAAAAAAAAAMAAAAAAAAACU5vdEVzY3JvdwAAAAAAAAQAAAAAAAAAE0luc3VmZmljaWVudEJhY2tpbmcAAAAABQAAAAAAAAASRXhjZWVkc091dHN0YW5kaW5nAAAAAAAGAAAAAAAAAA1Ob3RBdXRob3JpemVkAAAAAAAABwAAAAAAAAAOTm90ZUJvcnJvd2FibGUAAAAAAAgAAAAAAAAAC05vdEdvdmVybm9yAAAAAAkAAAAAAAAADVJlZGVlbVBlbmRpbmcAAAAAAAAKAAAAAAAAAA9Ob1JlZGVlbVJlcXVlc3QAAAAACwAAAAAAAAAOUmVkZWVtVG9vRWFybHkAAAAAAAwAAAAAAAAADlBheW91dEJlbG93TWluAAAAAAANAAAAAAAAAApaZXJvUGF5b3V0AAAAAAAO",
+        "AAAABQAAAAAAAAAAAAAAD1JlZGVlbUNvbXBsZXRlZAAAAAABAAAAEHJlZGVlbV9jb21wbGV0ZWQAAAACAAAAAAAAAAZob2xkZXIAAAAAABMAAAABAAAAAAAAAAZwYXlvdXQAAAAAAAsAAAAAAAAAAA==",
+        "AAAABQAAAAAAAAAAAAAAD1JlZGVlbVJlcXVlc3RlZAAAAAABAAAAEHJlZGVlbV9yZXF1ZXN0ZWQAAAAEAAAAAAAAAAZob2xkZXIAAAAAABMAAAABAAAAAAAAAAZhbW91bnQAAAAAAAsAAAAAAAAAAAAAAAptaW5fcGF5b3V0AAAAAAALAAAAAAAAAAAAAAAMcmVhZHlfbGVkZ2VyAAAABAAAAAAAAAAC",
         "AAAAAAAAAEFCdXJuIGEgcmVnaXN0ZXJlZCBlc2Nyb3cncyBOT1RFIGFuZCByZWR1Y2UgaXRzIG91dHN0YW5kaW5nIGNvdW50LgAAAAAAAAhidXJuX2ZvcgAAAAIAAAAAAAAABmVzY3JvdwAAAAAAEwAAAAAAAAAGYW1vdW50AAAAAAALAAAAAA==",
         "AAAAAAAAAEVNaW50IE5PVEUgdG8gYSByZWdpc3RlcmVkIGVzY3JvdywgbmV2ZXIgbW9yZSB0aGFuIHRoZSBHQVRFRCBpdCBob2xkcy4AAAAAAAAIbWludF9mb3IAAAACAAAAAAAAAAZlc2Nyb3cAAAAAABMAAAAAAAAABmFtb3VudAAAAAAACwAAAAA=",
         "AAAAAAAAADtXaGV0aGVyIGBlc2Nyb3dgIHdhcyBkZXBsb3llZCBhbmQgcmVnaXN0ZXJlZCBieSB0aGlzIGNvdmVyLgAAAAAJaXNfZXNjcm93AAAAAAAAAQAAAAAAAAAGZXNjcm93AAAAAAATAAAAAQAAAAE=",
         "AAAAAAAAAUtEZXBsb3kgYSBjb3ZlcmVkLWVzY3JvdyBmb3Igb25lIGxvYW4sIHJlZ2lzdGVyIGl0LCBhbmQgcmVnaXN0ZXIgaXQgYXMKYSBOT1RFIGhvbGRlci4gVGhlIGJ1eWVyIGFuZCBib3Jyb3dlciBhdXRob3JpemU7IHRoZSBjb3ZlciBhdXRob3JpemVzCml0cyBvd24gZXNjcm93IGNvbnN0cnVjdG9yIGNhbGwuIFRoZSBpc3N1ZXIgbXVzdCBhdXRob3JpemUgdGhlIGNvdmVyCm9uY2Ugb24gR0FURUQgdG8gaG9sZCB0aGUgc2hhcmVkIHJlZGVtcHRpb24gcG9vbCwgYW5kIGF1dGhvcml6ZSBlYWNoCnJldHVybmVkIGVzY3JvdyBvbiBHQVRFRDogb25lIGlzc3VlciBhY3Rpb24gcGVyIGxvYW4uAAAAAAlvcGVuX2xvYW4AAAAAAAAEAAAAAAAAAAhib3Jyb3dlcgAAABMAAAAAAAAABWJ1eWVyAAAAAAAAEwAAAAAAAAAHcmVzZXJ2ZQAAAAALAAAAAAAAAAhtYXR1cml0eQAAAAYAAAABAAAAEw==",
         "AAAAAAAAADBUaGUgTk9URSBtaW50ZWQgZm9yIGBlc2Nyb3dgIGFuZCBub3QgeWV0IGJ1cm5lZC4AAAALb3V0c3RhbmRpbmcAAAAAAQAAAAAAAAAGZXNjcm93AAAAAAATAAAAAQAAAAs=",
-        "AAAAAAAAAJlSZXBheSB0aGUgY292ZXIncyBwb29sIGRlYnQgd2l0aCB0aGUgY2FzaCBpdCBob2xkcyBhbmQgd2l0aGRyYXcgdGhlCmZpbGxlZCBOT1RFIGxvdCB0byB0aGUgcmVnaXN0ZXJlZCBgZXNjcm93YC4gT25seSB0aGUgcmVnaXN0ZXJlZApgZXNjcm93YCBtYXkgY2FsbCBpdC4AAAAAAAALcmVsZWFzZV9sb3QAAAAAAQAAAAAAAAAGZXNjcm93AAAAAAATAAAAAA==",
-        "AAAAAAAAAVpGaWxsIGFsbCBvZiBhIHJlZ2lzdGVyZWQgZXNjcm93J3MgbGl2ZSBsaXF1aWRhdGlvbiBhdWN0aW9uIGZyb20gdGhlCmNvdmVyJ3Mgb3duIEJsZW5kIHBvc2l0aW9uLiBPbmx5IHRoZSByZWdpc3RlcmVkIGBlc2Nyb3dgIG1heSBjYWxsIGl0LgpBIGZ1bGwgZmlsbCBtb3ZlcyB0aGUgcmVtYWluaW5nIE5PVEUgbG90IHRvIHRoZSBjb3ZlciBhbmQgbGVhdmVzIHRoZQpjb3ZlciB3aXRoIGFueSBzY2FsZWQgcmVtYWluaW5nIGJpZCBhcyBVU0RDIGRlYnQ7IGl0IHJldHVybnMgdGhhdCBkZWJ0CnJvdW5kZWQgdXAuIFRoZSBlc2Nyb3cgdGhlbiBmdW5kcyB0aGUgY292ZXIgYW5kIGNhbGxzIGByZWxlYXNlX2xvdGAuAAAAAAAMZmlsbF9hdWN0aW9uAAAAAQAAAAAAAAAGZXNjcm93AAAAAAATAAAAAQAAAAs=",
+        "AAAAAAAAAgVGaWxsIGFsbCBvZiBhIHJlZ2lzdGVyZWQgZXNjcm93J3MgbGl2ZSBsaXF1aWRhdGlvbiBhdWN0aW9uIGZyb20gdGhlCmNvdmVyJ3Mgb3duIEJsZW5kIHBvc2l0aW9uIGluIHRoZSBzYW1lIGBzdWJtaXRgIHRoYXQgcmVwYXlzIHRoZSBiaWQsCnNvIHRoZSBjb3ZlciBuZXZlciBob2xkcyBkZWJ0LCB0aGVuIHdpdGhkcmF3IGFueSBOT1RFIGxvdC4gVGhlIGVzY3JvdwpmaXJzdCBzZW5kcyB0aGUgY292ZXIgYGFtb3VudGAgY2FzaCwgYXQgbGVhc3QgdGhlIHNjYWxlZCBiaWQ7IEJsZW5kCnJlZnVuZHMgdGhlIGV4Y2VzcyByZXBheW1lbnQgYW5kIHRoZSBsb3QgdG8gdGhlIGVzY3JvdywgbGVhdmluZyB0aGUKY292ZXIncyBwb3NpdGlvbiBlbXB0eS4gRnJvbSBibG9jayA0MDAgdGhlIGJpZCBpcyB6ZXJvIGFuZCBCbGVuZApyZWZ1c2VzIGEgcmVwYXltZW50LCBzbyB0aGUgY292ZXIgZmlsbHMgYWxvbmUgYW5kIHJldHVybnMgdGhlIGNhc2guCk9ubHkgdGhlIHJlZ2lzdGVyZWQgYGVzY3Jvd2AgbWF5IGNhbGwgaXQuAAAAAAAADGZpbGxfYXVjdGlvbgAAAAIAAAAAAAAABmVzY3JvdwAAAAAAEwAAAAAAAAAGYW1vdW50AAAAAAALAAAAAA==",
         "AAAAAAAAASRNb3ZlIGFuIGVzY3JvdydzIG9ycGhhbmVkIE5PVEUgYmFja2luZyBpbnRvIHRoZSBtYXJrZXQtd2lkZSByZWRlbXB0aW9uCnBvb2wuIE9ubHkgdGhlIHJlZ2lzdGVyZWQgYGVzY3Jvd2AgbWF5IGNhbGwgaXQuIFRoZSBjb3ZlciBjb21wdXRlcyB0aGUKb3JwaGFuIGNvdW50IGl0c2VsZiBmcm9tIHRoZSBlc2Nyb3cncyBwb29sIHBvc2l0aW9uIGFuZCBvdXRzdGFuZGluZwpOT1RFOyBgZ2F0ZWRfYW1vdW50YCBpcyB0aGUgR0FURUQgdGhlIGVzY3JvdyBtb3ZlZCB0byB0aGUgY292ZXIgZm9yCnRob3NlIG9ycGhhbnMuAAAADHBvb2xfb3JwaGFucwAAAAIAAAAAAAAABmVzY3JvdwAAAAAAEwAAAAAAAAAMZ2F0ZWRfYW1vdW50AAAACwAAAAA=",
         "AAAAAAAAAC1UaGUgR0FURUQgYmFja2luZyB0aGUgc2hhcmVkIHJlZGVtcHRpb24gcG9vbC4AAAAAAAAMcG9vbGVkX2dhdGVkAAAAAAAAAAEAAAAL",
         "AAAAAAAAADBUaGUgb3JwaGFuZWQgTk9URSBpbiB0aGUgc2hhcmVkIHJlZGVtcHRpb24gcG9vbC4AAAAMcG9vbGVkX25vdGVzAAAAAAAAAAEAAAAL",
@@ -195,8 +193,7 @@ export class Client extends ContractClient {
         is_escrow: this.txFromJSON<boolean>,
         open_loan: this.txFromJSON<string>,
         outstanding: this.txFromJSON<i128>,
-        release_lot: this.txFromJSON<null>,
-        fill_auction: this.txFromJSON<i128>,
+        fill_auction: this.txFromJSON<null>,
         pool_orphans: this.txFromJSON<null>,
         pooled_gated: this.txFromJSON<i128>,
         pooled_notes: this.txFromJSON<i128>,

@@ -4,7 +4,7 @@ import {
   type ClientOptions,
   type MethodOptions,
 } from "@stellar/stellar-sdk/contract";
-import { Address, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { Address, StrKey, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { Api, Server } from "@stellar/stellar-sdk/rpc";
 import { Client as CoverClient } from "./contracts/cover.js";
 import { Client as EscrowClient, Status } from "./contracts/covered-escrow.js";
@@ -142,17 +142,15 @@ export function redeemRequestLedgerKey(cover: string, holder: string): xdr.Ledge
   );
 }
 
-/**
- * Decode the cover's persistent RedeemRequest struct:
- * { amount: i128, min_payout: i128, ready_ledger: u32 }.
- */
-export function decodeRedeemRequest(
-  holder: string,
-  value: xdr.ScVal,
-): RedeemRequestState {
-  const native: unknown = scValToNative(value);
+interface RedeemRequestFields {
+  amount: bigint;
+  minPayout: bigint;
+  readyLedger: number;
+}
+
+function parseRedeemRequestFields(native: unknown, label: string): RedeemRequestFields {
   if (typeof native !== "object" || native === null || Array.isArray(native)) {
-    throw new Error(`cover redeem request for ${holder} is not a map`);
+    throw new Error(`${label} is not a map`);
   }
   const record = native as Record<string, unknown>;
   const amount = record.amount;
@@ -166,16 +164,119 @@ export function decodeRedeemRequest(
     readyLedger < 0
   ) {
     throw new Error(
-      `cover redeem request for ${holder} has an unexpected shape: amount=${String(amount)} min_payout=${String(minPayout)} ready_ledger=${String(readyLedger)}`,
+      `${label} has an unexpected shape: amount=${String(amount)} min_payout=${String(minPayout)} ready_ledger=${String(readyLedger)}`,
     );
   }
-  return { holder, amount, minPayout, readyLedger };
+  return { amount, minPayout, readyLedger };
 }
 
 /**
- * Read each known holder's cover Redeem(holder) entry directly. The cover has
- * no pending-request list view and request_redeem emits no contract event, so
- * a direct storage read per configured holder is the exact source of truth.
+ * Decode the cover's persistent RedeemRequest struct:
+ * { amount: i128, min_payout: i128, ready_ledger: u32 }.
+ */
+export function decodeRedeemRequest(
+  holder: string,
+  value: xdr.ScVal,
+): RedeemRequestState {
+  const fields = parseRedeemRequestFields(
+    scValToNative(value),
+    `cover redeem request for ${holder}`,
+  );
+  return { holder, ...fields };
+}
+
+export interface RedeemRequestedEvent {
+  holder: string;
+  amount: bigint;
+  minPayout: bigint;
+  readyLedger: number;
+}
+
+/**
+ * Decode a cover `redeem_requested` contract event: topics
+ * [Symbol("redeem_requested"), Address(holder)], data map
+ * { amount, min_payout, ready_ledger }.
+ */
+export function decodeRedeemRequestedEvent(
+  cover: string,
+  event: Pick<Api.EventResponse, "contractId" | "topic" | "value">,
+): RedeemRequestedEvent | null {
+  if (event.contractId?.contractId() !== cover) return null;
+  const [nameTopic, holderTopic] = event.topic;
+  if (!nameTopic || !holderTopic) return null;
+  if (scValToNative(nameTopic) !== "redeem_requested") return null;
+  const holder: unknown = scValToNative(holderTopic);
+  if (
+    typeof holder !== "string" ||
+    (!StrKey.isValidEd25519PublicKey(holder) && !StrKey.isValidContract(holder))
+  ) {
+    throw new Error(
+      `cover redeem_requested event has an unexpected holder topic: ${String(holder)}`,
+    );
+  }
+  const fields = parseRedeemRequestFields(
+    scValToNative(event.value),
+    `cover redeem_requested event for ${holder}`,
+  );
+  return { holder, ...fields };
+}
+
+const EVENT_PAGE_LIMIT = 100;
+const MAX_EVENT_PAGES = 50;
+
+/**
+ * List holders that emitted a cover `redeem_requested` event inside RPC's
+ * retained ledger window. Events supply holder candidates only; the cover's
+ * Redeem(holder) storage entry remains the truth for whether a request is
+ * still pending.
+ */
+export async function discoverRedeemRequestHolders(
+  server: Server,
+  cover: string,
+): Promise<string[]> {
+  const health = await server.getHealth();
+  if (health.latestLedger <= 0) return [];
+  const startLedger = Math.max(health.oldestLedger, 1);
+  if (startLedger > health.latestLedger) return [];
+  const filters: Api.EventFilter[] = [
+    {
+      type: "contract",
+      contractIds: [cover],
+      topics: [[xdr.ScVal.scvSymbol("redeem_requested").toXDR("base64"), "*"]],
+    },
+  ];
+  const holders: string[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_EVENT_PAGES; page += 1) {
+    const response = cursor
+      ? await server.getEvents({ filters, cursor, limit: EVENT_PAGE_LIMIT })
+      : await server.getEvents({
+          filters,
+          startLedger,
+          limit: EVENT_PAGE_LIMIT,
+        });
+    for (const event of response.events) {
+      const decoded = decodeRedeemRequestedEvent(cover, event);
+      if (decoded !== null && !holders.includes(decoded.holder)) {
+        holders.push(decoded.holder);
+      }
+    }
+    if (
+      response.events.length < EVENT_PAGE_LIMIT ||
+      !response.cursor ||
+      response.cursor === cursor
+    ) {
+      break;
+    }
+    cursor = response.cursor;
+  }
+  return holders;
+}
+
+/**
+ * Read each candidate holder's cover Redeem(holder) entry directly. Holders
+ * come from `redeem_requested` events plus the configured candidates, and the
+ * storage entry decides whether the request is still pending.
  */
 export async function readRedeemRequests(
   server: Server,
@@ -320,6 +421,8 @@ export async function readKeeperState(
     });
   }
 
-  const redeemRequests = await readRedeemRequests(server, options.cover, options.redeemers);
+  const eventHolders = await discoverRedeemRequestHolders(server, options.cover);
+  const holderCandidates = [...new Set([...options.redeemers, ...eventHolders])];
+  const redeemRequests = await readRedeemRequests(server, options.cover, holderCandidates);
   return { clock, cover: options.cover, loans, redeemRequests };
 }

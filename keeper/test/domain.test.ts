@@ -170,7 +170,11 @@ describe("settle rule", () => {
       loan({ maturity: NOW + 10_000n, auction: { block: LEDGER - 10 } }),
     );
     expect(actions).toHaveLength(1);
-    expect(actions[0]).toMatchObject({ kind: "settle", maxTopup: 0n });
+    expect(actions[0]).toMatchObject({
+      kind: "settle",
+      maxTopup: 0n,
+      auctionBlock: LEDGER - 10,
+    });
     expect(actions[0].reason).toContain("live liquidation auction");
   });
 
@@ -263,6 +267,26 @@ describe("settle rule", () => {
 });
 
 describe("del_auction rule", () => {
+  it("schedules del_auction once the decaying auction reaches block + 500", () => {
+    const auction = { block: 1_500 };
+    const fresh = evaluateLoan(
+      loan({ maturity: NOW, auction }),
+      context({ clock: { ledgerSequence: 1_999, ledgerTimestamp: NOW } }),
+    );
+    expect(fresh.actions.map((action) => action.kind)).toEqual(["settle"]);
+    expect(fresh.notes.join(" ")).toContain("del_auction skipped");
+    expect(fresh.notes.join(" ")).toContain("stale at ledger 2000");
+
+    const stale = evaluateLoan(
+      loan({ maturity: NOW, auction }),
+      context({ clock: { ledgerSequence: 2_000, ledgerTimestamp: NOW } }),
+    );
+    expect(stale.actions.map((action) => action.kind)).toEqual([
+      "settle",
+      "del_auction",
+    ]);
+  });
+
   it("deletes an auction at exactly 500 blocks old", () => {
     const actions = actionsOf(
       loan({

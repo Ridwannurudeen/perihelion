@@ -68,6 +68,8 @@ export interface SettleAction {
   kind: "settle";
   escrow: string;
   maxTopup: bigint;
+  /** Block of the live liquidation auction, if one triggered this settle. */
+  auctionBlock: number | null;
   reason: string;
 }
 
@@ -227,6 +229,7 @@ function settleRule(loan: LoanState, context: DecisionContext): Evaluation {
         kind: "settle",
         escrow: loan.escrow,
         maxTopup: context.policy.maxTopup,
+        auctionBlock: loan.auction ? loan.auction.block : null,
         reason: `settle allowed: ${triggers.join(" and ")}; ${funding} (debt ${loan.debt}, escrow cash ${loan.cashBalance})`,
       },
     ],

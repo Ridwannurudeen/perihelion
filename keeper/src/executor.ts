@@ -7,6 +7,7 @@ import { Client as PoolClient } from "./contracts/pool.js";
 import {
   actionSubject,
   AUCTION_USER_LIQUIDATION,
+  BLEND_AUCTION_STALE_BLOCKS,
   type KeeperAction,
 } from "./domain.js";
 import { errorMessage, type Logger } from "./logger.js";
@@ -80,13 +81,28 @@ function isPayoutBelowMin(detail: string): boolean {
   );
 }
 
+function isAuctionDecaying(detail: string): boolean {
+  return (
+    /AuctionDecaying/i.test(detail) ||
+    /Error\(Contract,\s*#?8\)/i.test(detail) ||
+    /\bcontract error\b[^0-9]*8\b/i.test(detail)
+  );
+}
+
 function logRejected(action: KeeperAction, logger: Logger, detail: string): void {
-  const floorNote =
-    action.kind === "complete_redeem" && isPayoutBelowMin(detail)
-      ? ` skipped=PayoutBelowMin minPayout=${action.minPayout} note="holder chose this payout floor; skipping without sending"`
-      : "";
+  let skipNote = "";
+  if (action.kind === "complete_redeem" && isPayoutBelowMin(detail)) {
+    skipNote = ` skipped=PayoutBelowMin minPayout=${action.minPayout} note="holder chose this payout floor; skipping without sending"`;
+  } else if (action.kind === "settle" && isAuctionDecaying(detail)) {
+    if (action.auctionBlock === null) {
+      skipNote = ` skipped=AuctionDecaying note="auction is decaying; wait until auction block + ${BLEND_AUCTION_STALE_BLOCKS}, then del_auction applies"`;
+    } else {
+      const staleLedger = action.auctionBlock + BLEND_AUCTION_STALE_BLOCKS;
+      skipNote = ` skipped=AuctionDecaying auctionBlock=${action.auctionBlock} staleAtLedger=${staleLedger} note="auction is decaying; auction stale at ledger ${staleLedger}, then del_auction applies"`;
+    }
+  }
   logger.warn(
-    `decision action=${action.kind} ${actionSubject(action)} simulation=rejected${floorNote} reason="${detail}"`,
+    `decision action=${action.kind} ${actionSubject(action)} simulation=rejected${skipNote} reason="${detail}"`,
   );
 }
 

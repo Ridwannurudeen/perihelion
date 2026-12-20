@@ -1,6 +1,10 @@
-import { StrKey } from "@stellar/stellar-sdk";
+import { Address, Contract, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
-import { isSimulationError, parseLedgerCloseTime } from "../src/chain";
+import {
+  decodeRedeemRequestedEvent,
+  isSimulationError,
+  parseLedgerCloseTime,
+} from "../src/chain";
 import {
   discoverLoans,
   escrowAddressForCounter,
@@ -135,6 +139,81 @@ describe("discoverLoans", () => {
     expect(result.counterEscrows).toHaveLength(1);
     expect(result.listedEscrows).toEqual([]);
     expect(result.escrows).toHaveLength(1);
+  });
+});
+
+describe("redeem_requested event decoding", () => {
+  const HOLDER = "GCOA5VYUV5XQXEPWCFS44IPD255NF2JCCXKN64ASOEHS77BA5QOV7SA3";
+  const OTHER_COVER = "CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAXKJRRAJ5MMQKTBW5ZJY3ICX";
+
+  function eventData() {
+    return xdr.ScVal.scvMap([
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol("amount"),
+        val: nativeToScVal(42_000_000n, { type: "i128" }),
+      }),
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol("min_payout"),
+        val: nativeToScVal(40_000_000n, { type: "i128" }),
+      }),
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol("ready_ledger"),
+        val: nativeToScVal(17_601, { type: "u32" }),
+      }),
+    ]);
+  }
+
+  it("decodes the holder topic and data map of redeem_requested", () => {
+    const decoded = decodeRedeemRequestedEvent(COVER, {
+      contractId: new Contract(COVER),
+      topic: [
+        xdr.ScVal.scvSymbol("redeem_requested"),
+        new Address(HOLDER).toScVal(),
+      ],
+      value: eventData(),
+    });
+    expect(decoded).toEqual({
+      holder: HOLDER,
+      amount: 42_000_000n,
+      minPayout: 40_000_000n,
+      readyLedger: 17_601,
+    });
+  });
+
+  it("ignores other contracts and other cover events", () => {
+    expect(
+      decodeRedeemRequestedEvent(COVER, {
+        contractId: new Contract(OTHER_COVER),
+        topic: [
+          xdr.ScVal.scvSymbol("redeem_requested"),
+          new Address(HOLDER).toScVal(),
+        ],
+        value: eventData(),
+      }),
+    ).toBeNull();
+    expect(
+      decodeRedeemRequestedEvent(COVER, {
+        contractId: new Contract(COVER),
+        topic: [
+          xdr.ScVal.scvSymbol("redeem_completed"),
+          new Address(HOLDER).toScVal(),
+        ],
+        value: nativeToScVal(39_000_000n, { type: "i128" }),
+      }),
+    ).toBeNull();
+  });
+
+  it("rejects a malformed redeem_requested data payload", () => {
+    expect(() =>
+      decodeRedeemRequestedEvent(COVER, {
+        contractId: new Contract(COVER),
+        topic: [
+          xdr.ScVal.scvSymbol("redeem_requested"),
+          new Address(HOLDER).toScVal(),
+        ],
+        value: nativeToScVal(39_000_000n, { type: "i128" }),
+      }),
+    ).toThrow(/has an unexpected shape|is not a map/);
   });
 });
 

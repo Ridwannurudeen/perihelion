@@ -309,7 +309,7 @@ invoke pool_supply_usdc "$WHALE_KEY" "$POOL" submit \
 # ---------------------------------------------------------------- governor + cover
 GOVERNOR_WASM_HASH=$(upload_wasm governor_upload "$ADMIN_KEY" "$WASM_DIR/pool_governor.wasm")
 GOVERNOR=$(deploy_contract governor_deploy "$ADMIN_KEY" "$WASM_DIR/pool_governor.wasm" "$SALT_GOVERNOR" -- \
-  --owner "$ADMIN_ADDR" --note "$NOTE")
+  --owner "$ADMIN_ADDR" --note "$NOTE" --cash "$USDC")
 invoke pool_propose_governor "$ADMIN_KEY" "$POOL" propose_admin --new_admin "$GOVERNOR" >/dev/null
 invoke governor_accept_admin "$ADMIN_KEY" "$GOVERNOR" accept_admin --pool "$POOL" >/dev/null
 

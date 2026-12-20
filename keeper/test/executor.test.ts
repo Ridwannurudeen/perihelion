@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type {
   CompleteRedeemAction,
   KeeperAction,
+  SettleAction,
   SyncOrphansAction,
 } from "../src/domain";
 import { simulateThenSend, type SimulatedCall } from "../src/executor";
@@ -114,6 +115,7 @@ describe("simulate before send", () => {
       kind: "settle",
       escrow: "CESCROW",
       maxTopup: 0n,
+      auctionBlock: null,
       reason: "matured",
     };
     const tx = call({
@@ -181,6 +183,75 @@ describe("simulate before send", () => {
     const text = lines.join("\n");
     expect(text).toContain("holder=GHOLDER");
     expect(text).not.toContain("PayoutBelowMin");
+  });
+
+  it("logs the stale ledger and skips settle when simulation fails with AuctionDecaying", async () => {
+    const lines: string[] = [];
+    const settle: SettleAction = {
+      kind: "settle",
+      escrow: "CESCROW",
+      maxTopup: 0n,
+      auctionBlock: 141,
+      reason: "live liquidation auction",
+    };
+    const tx = call({
+      simulation: { error: "HostError: Error(Contract, #8)" },
+    });
+    const outcome = await simulateThenSend(settle, loggerInto(lines), async () => tx);
+    expect(outcome.status).toBe("simulation_rejected");
+    expect(tx.sends).toBe(0);
+    const text = lines.join("\n");
+    expect(text).toContain("action=settle escrow=CESCROW");
+    expect(text).toContain("simulation=rejected");
+    expect(text).toContain("skipped=AuctionDecaying");
+    expect(text).toContain("auctionBlock=141");
+    expect(text).toContain("staleAtLedger=641");
+    expect(text).toContain("auction stale at ledger 641");
+    expect(text).not.toContain("sending=true");
+  });
+
+  it("recognises AuctionDecaying when the settle client throws during simulation", async () => {
+    const lines: string[] = [];
+    const settle: SettleAction = {
+      kind: "settle",
+      escrow: "CESCROW",
+      maxTopup: 0n,
+      auctionBlock: 900,
+      reason: "live liquidation auction",
+    };
+    const outcome = await simulateThenSend(settle, loggerInto(lines), async () => {
+      throw new Error(
+        "Transaction simulation failed: HostError: Error(Contract, #8) AuctionDecaying",
+      );
+    });
+    expect(outcome.status).toBe("simulation_rejected");
+    const text = lines.join("\n");
+    expect(text).toContain("skipped=AuctionDecaying");
+    expect(text).toContain("auctionBlock=900");
+    expect(text).toContain("staleAtLedger=1400");
+  });
+
+  it("does not label other settle failures or cover errors as AuctionDecaying", async () => {
+    const lines: string[] = [];
+    const settle: SettleAction = {
+      kind: "settle",
+      escrow: "CESCROW",
+      maxTopup: 0n,
+      auctionBlock: 141,
+      reason: "live liquidation auction",
+    };
+    const settleTx = call({
+      simulation: { error: "HostError: Error(Contract, #3)" },
+    });
+    await simulateThenSend(settle, loggerInto(lines), async () => settleTx);
+    expect(settleTx.sends).toBe(0);
+    const redeemTx = call({
+      simulation: { error: "HostError: Error(Contract, #8)" },
+    });
+    await simulateThenSend(REDEEM_ACTION, loggerInto(lines), async () => redeemTx);
+    const text = lines.join("\n");
+    expect(text).not.toContain("skipped=AuctionDecaying");
+    expect(text).not.toContain("staleAtLedger");
   });
 
   it("uses holder= and reports the tx hash when complete_redeem is sent", async () => {
