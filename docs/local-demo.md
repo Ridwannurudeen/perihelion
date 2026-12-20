@@ -1,7 +1,10 @@
 # Local demo rehearsal
 
-`NETWORK=local make demo` (or `bash scripts/demo-local.sh`) rehearses the whole
-testnet demo on a local Stellar network, with no testnet transactions. Local
+`NETWORK=local make demo` (or `bash scripts/demo-local.sh`) rehearses the
+testnet demo through redemption request and title delivery on a local Stellar
+network, with no testnet transactions. Redemption completion was separately
+demonstrated in the keeper's local long-redemption run
+(`keeper/test/local/long-redeem.result.md:23-32`). Local
 runs are local evidence, not testnet evidence, and simulations are labelled
 separately from confirmed transactions.
 
@@ -69,8 +72,8 @@ reserve is applied in setup at ledger 462 with no wait.
   Blend's official factory, backstop, comet and oracle on the official
   deployment.
 - Backstop funding is locally minted BLND/USDC joined into the comet and
-  deposited as 50,000 LP; testnet used Blend's testnet faucet claims (25
-  accounts). The local threshold is 781250000 / 10000000 (7812.5%); testnet was
+  deposited as 50,000 LP; testnet used Blend's testnet faucet claims: 25 helper-account claims
+  plus one manual whale claim, 26 total. The local threshold is 781250000 / 10000000 (7812.5%); testnet was
   113.9%.
 - USDC and BLND are SACs issued by the local `tidelock-admin` account; testnet
   USDC/BLND are issued by Blend's test issuer.

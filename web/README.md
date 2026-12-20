@@ -481,7 +481,8 @@ title-mode requirements that no code enforces yet.
   auctions, stranger).
 - `src/lib/maps.test.ts` — Soroban map decoding normalised across the SDK's
   plain-object, pair-array and Map shapes.
-- `src/motion.test.ts` — reduced-motion and pause/play behavior.
+- `src/motion.test.ts` — reduced motion, explicit freeze, timing budgets and orbit geometry.
+- `e2e/motion.spec.ts` — browser freeze hook and pause/resume behavior (`e2e/motion.spec.ts:32-41`).
 - `src/routes.test.tsx` — console aliases, public route isolation and inline markdown escaping.
 - `playwright.config.ts`, `e2e/local.spec.ts`, `e2e/testnet.spec.ts`,
   `e2e/helpers.ts` — browser end-to-end coverage against the local network
@@ -519,8 +520,8 @@ chain errors, and the title-mode `TitleDesk.deliver` happy path. With the
 buyer's USDC trustline capped at its balance, `repay` succeeds and holds the
 reserve in the escrow; once the cap is lifted the buyer's `claim` pays it. The
 buyer's `claim` also succeeds after a liquidation `settle` leaves collateral in
-the escrow. See the project report for the exact transaction hashes and rejection
-strings.
+the escrow. See [`e2e/local.spec.ts`](e2e/local.spec.ts) for the executable
+assertions; the browser-run receipts are unavailable in this checkout.
 
 The browser suite revokes an escrow's GATED authorization, repays the loan,
 and verifies that the buyer's claim preview excludes the borrower's 1,000

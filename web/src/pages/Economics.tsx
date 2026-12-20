@@ -61,12 +61,15 @@ export default function Economics() {
           USDC example, that person contributes 40 USDC.
         </p>
         <p>
-          After a partial liquidation the buyer’s share is capped at{" "}
+          On the ordinary settlement path, with no qualifying cover fill, the
+          buyer’s share after a partial liquidation is capped at{" "}
           <code>min(reserve, reserve × kept ÷ collateral)</code>. With a 1,000
           USDC reserve, 600 USDC debt and half the collateral remaining, the
           buyer’s reserve pays at most 500 USDC and the caller must provide the
-          other 100 USDC. Only the buyer can cancel before the borrower draws
-          funds. After that, the buyer can call for settlement during a live
+          other 100 USDC. When a qualifying cover fill runs, the caller’s
+          shortfall is calculated against the cover’s actual auction bid instead:
+          a 425 USDC bid against a 500 USDC buyer share needs no top-up. Only the
+          buyer can cancel before the borrower draws funds. After that, the buyer can call for settlement during a live
           auction or after maturity. If the shortfall exceeds the caller’s{" "}
           <code>max_topup</code>, settlement fails. The reserve can stay locked
           until someone covers the difference or the borrower repays.

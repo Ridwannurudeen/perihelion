@@ -157,12 +157,13 @@ export default function How() {
           to the backstop.
         </p>
         <p>
-          On an active pool the normal auction deletion path applies. On an
-          on-ice or frozen pool with a live auction, the cover can fill at the
-          whole bid up to block 200; elapsed ledgers 201–499 wait with{" "}
-          <code>AuctionDecaying</code>; from 500 the escrow deletes the stale
-          auction and exits at the full debt. A qualifying bad-debt fill can
-          have a zero bid from elapsed ledger 400.
+          For ordinary exits on an on-ice or frozen pool with a live auction, the
+          cover can fill at the whole bid up to block 200; elapsed ledgers
+          201–499 wait with <code>AuctionDecaying</code>; from 500 the escrow
+          deletes the stale auction and exits at the full debt. On an active
+          pool the normal auction deletion path applies. A qualifying bad-debt
+          fill executes before ordinary auction clearing and can have a zero bid
+          from elapsed ledger 400.
         </p>
         <p>
           Once the loan is <strong>Settled</strong>, only the buyer can call{" "}

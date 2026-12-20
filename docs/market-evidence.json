@@ -300,7 +300,7 @@
     "clawbackIssuers": 5,
     "rwaInBlendPricedListUsd": "about $8,800 (Etherfuse CETES and TESOURO)",
     "rwaAcceptingBlendPoolsTvl": "just above $2M (RedStone, August 2026, vendor; RWAs not named)",
-    "note": "Only auth-required tokens strictly block an unauthorized Blend pool from holding them; revocable-only tokens can sit in a pool, but the issuer can freeze or claw back the pool's trustline."
+    "note": "Only auth-required tokens strictly block an unauthorized Blend pool from holding them; revocable tokens can sit in a pool. Revocation permits freezing. Clawback additionally requires clawback-enabled authorization."
   },
   "marketContext": {
     "rwaXyzDistributedAssetValue": "$4.92B (-0.67% over 30d), live 2026-12-19, rwa.xyz",
@@ -321,7 +321,7 @@
       "No per-pool reserve check across all Blend factory pools; Blend app pool list not obtained.",
       "No live Stellar price observation for the listed issuer assets.",
       "Spiko, Realiz, Tradable, VuMe and Centrifuge deRWA were not located as classic Stellar issuers in the 2026-12-19 check; they may be Soroban-native tokens and are not in the flag table.",
-      "No issuer on record authorizing a contract or pool address for an auth-required token.",
+      "No independent regulated issuer has been verified authorizing Perihelion's contracts for a production asset.",
       "No named reserve buyer, desk, market maker or LOI."
     ]
   }
