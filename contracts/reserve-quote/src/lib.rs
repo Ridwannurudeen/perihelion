@@ -37,20 +37,29 @@
 //! (one owner action per quote, like a redeemer) for settled collateral to
 //! pass through it.
 //!
-//! Storage maintenance and restoration: the quote's instance storage is
-//! extended to 90 days (`TTL_EXTEND_TO`) by the constructor and by every entry
-//! point, including the `quote`, `status` and `escrow` getters, whenever its
-//! remaining TTL is below 30 days (`TTL_THRESHOLD`). The constructor accepts
-//! activation expiries and maturities longer than that target, so a quote
-//! held longer than 90 days since its last call, or a drawn loan left open
-//! longer than 90 days, must be kept current by calling any entry point at
-//! least every 90 days (for example `quote()` or `status()`) before the entry
-//! expires. If the entry has been archived, the transaction accessing it must
-//! restore it in its footprint (protocol 23 automatic restoration); a restored
-//! entry receives only the network's minimum persistent TTL, which is below
-//! the 30-day threshold here, so the same call refreshes it back to 90 days.
-//! Read-only simulations do not persist a TTL extension, so maintaining a
-//! quote requires a transaction.
+//! Storage maintenance and restoration: the quote's instance entry has a
+//! live-until ledger, so maintenance is scheduled by its remaining ledger TTL,
+//! not by elapsed wall-clock time. The constructor and every entry point,
+//! including the `quote`, `status` and `escrow` getters, call
+//! `extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO)`: when the remaining TTL is below
+//! 30 days (`TTL_THRESHOLD`), the entry's live-until ledger advances to 90 days
+//! from the current ledger (`TTL_EXTEND_TO`); when 30 days or more remain, the
+//! call leaves the live-until ledger unchanged. The constructor accepts
+//! activation expiries and maturities longer than 90 days, so a quote or drawn
+//! loan that must outlive its current live-until ledger needs a successful
+//! maintenance transaction inside the refresh window: while the remaining TTL
+//! is below 30 days and before the live-until ledger is reached, submit a
+//! transaction calling any entry point (for example `quote()` or `status()`)
+//! and confirm in the result that the entry's live-until ledger advanced. A
+//! transaction that leaves the live-until ledger unchanged did not extend the
+//! entry, and read-only simulations do not persist a TTL extension. If the
+//! entry has already expired, the transaction accessing it must restore it in
+//! its footprint (protocol 23 automatic restoration); a restored entry
+//! initially receives only the network's minimum persistent TTL, which is
+//! below the 30-day threshold here, so confirm that the same transaction
+//! advances the live-until ledger to the 90-day target. Repeat maintenance
+//! whenever remaining TTL falls below 30 days while the quote or drawn loan
+//! must remain accessible.
 //!
 //! A future protocol revision would remove both external steps: `open_loan`
 //! (or a companion entry point) would return the counter or accept a
@@ -69,8 +78,9 @@ use soroban_sdk::{
 };
 
 /// 30 days and 90 days in ledgers. Every entry point extends the quote's
-/// instance storage to 90 days when less than 30 days remain; see the module
-/// docs for maintaining quotes with longer maturities and for restoration.
+/// instance storage to 90 days when its remaining ledger TTL is below 30 days;
+/// see the module docs for scheduling maintenance by remaining TTL and for
+/// restoration.
 const DAY_IN_LEDGERS: u32 = 17280;
 const TTL_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
 const TTL_EXTEND_TO: u32 = 90 * DAY_IN_LEDGERS;

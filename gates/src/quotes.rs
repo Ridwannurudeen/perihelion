@@ -9,7 +9,7 @@ use reserve_quote::{
 };
 use soroban_sdk::{
     testutils::{storage::Instance as _, Address as _, Ledger as _, MockAuth, MockAuthInvoke},
-    xdr::{ScErrorCode, ScErrorType},
+    xdr::{LedgerKey, ScAddress, ScErrorCode, ScErrorType, ScVal},
     Address, BytesN, Env, Error, IntoVal,
 };
 
@@ -376,6 +376,25 @@ fn gated(m: &Market, who: &Address) -> i128 {
 fn quote_ttl(m: &Market, quote_id: &Address) -> u32 {
     let e = &m.cf.f.env;
     e.as_contract(quote_id, || e.storage().instance().get_ttl())
+}
+
+/// The quote instance entry's live-until ledger, read from a ledger snapshot
+/// without invoking the quote contract.
+fn quote_live_until(m: &Market, quote_id: &Address) -> u32 {
+    let e = &m.cf.f.env;
+    let contract: ScAddress = quote_id.clone().into();
+    e.to_ledger_snapshot()
+        .entries()
+        .into_iter()
+        .find_map(|(key, (_, live_until))| match key.as_ref() {
+            LedgerKey::ContractData(entry)
+                if entry.contract == contract && entry.key == ScVal::LedgerKeyContractInstance =>
+            {
+                *live_until
+            }
+            _ => None,
+        })
+        .expect("quote instance entry missing from ledger snapshot")
 }
 
 fn advance_ledgers(m: &Market, ledgers: u32) {
@@ -1334,13 +1353,27 @@ fn drawn_quote_refreshes_ttl_across_threshold_and_restores_after_archival() {
     assert_eq!(usdc(&m, &borrower), 0);
     assert_eq!(gated(&m, &borrower), COLLATERAL);
 
-    // Advancing past the 90-day TTL archives the instance; the next entry
-    // point restores it (SDK protocol-23 automatic restoration) and refreshes
-    // its TTL, and the release workflow continues from the restored state.
+    // Advancing 91 days past the refreshed 90-day TTL expires the instance
+    // entry: its live-until ledger is now below the current sequence number,
+    // read from the ledger snapshot without calling the quote. The next entry
+    // point triggers the SDK test environment's emulated protocol-23
+    // automatic restoration, which is not a submitted network restoration
+    // transaction, and then refreshes its TTL. The getters read the restored
+    // state and the release workflow continues from it.
     advance_ledgers(&m, 91 * LEDGERS_PER_DAY);
+    let sequence = e.ledger().sequence();
+    let live_until = quote_live_until(&m, &quote_id);
+    assert!(
+        live_until < sequence,
+        "quote instance should be expired: live-until {live_until} >= {sequence}"
+    );
     assert_eq!(quote.status(), QuoteStatus::Drawn);
     assert_eq!(quote.escrow(), escrow_id);
     assert_eq!(quote_ttl(&m, &quote_id), TTL_EXTEND_LEDGERS);
+    assert_eq!(
+        quote_live_until(&m, &quote_id),
+        sequence + TTL_EXTEND_LEDGERS
+    );
 
     sign_release(&m, &quote_id, &provider);
     quote.release();
@@ -1353,4 +1386,69 @@ fn drawn_quote_refreshes_ttl_across_threshold_and_restores_after_archival() {
     assert_eq!(gated(&m, &borrower), COLLATERAL);
     assert_eq!(gated(&m, &escrow_id), 0);
     assert_eq!(quote_ttl(&m, &quote_id), TTL_EXTEND_LEDGERS);
+}
+
+#[test]
+fn expired_quote_instance_is_restored_before_release_uses_its_state() {
+    let m = new_market();
+    let e = &m.cf.f.env;
+    let provider = m.cf.f.approved_holder(0);
+    let borrower = m.cf.f.approved_holder(COLLATERAL);
+    fund_provider(&m, &provider, RESERVE);
+    let terms = Terms {
+        expiry_delay: 2 * DAY,
+        maturity_delay: 120 * DAY,
+        ..default_terms()
+    };
+    let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &terms);
+    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+
+    sign_draw(
+        &m, &quote_id, &quote, &provider, &borrower, &escrow_id, COLLATERAL, LOAN,
+    );
+    quote.draw(&COLLATERAL, &LOAN, &escrow_id);
+    e.mock_all_auths();
+
+    // Repay while the quote instance is live; the reserve returns to the
+    // quote and the escrow is settled.
+    m.cf.f.usdc.admin.mint(&borrower, &PREMIUM);
+    let escrow = CoveredEscrowClient::new(e, &escrow_id);
+    sign_repay(&m, &escrow_id, &borrower, LOAN);
+    escrow.repay(&LOAN);
+    e.mock_all_auths();
+    assert_eq!(escrow.loan().status, Status::Settled);
+    assert_eq!(usdc(&m, &quote_id), RESERVE);
+
+    // Advance past the quote's 90-day TTL and prove from the ledger snapshot,
+    // without calling the quote, that its instance entry has expired.
+    advance_ledgers(&m, 91 * LEDGERS_PER_DAY);
+    let sequence = e.ledger().sequence();
+    let live_until = quote_live_until(&m, &quote_id);
+    assert!(
+        live_until < sequence,
+        "quote instance should be expired: live-until {live_until} >= {sequence}"
+    );
+
+    // `release` is the first access to the expired quote. The SDK test
+    // environment emulates protocol-23 automatic restoration for this access
+    // before the contract reads its status and stored escrow; no network
+    // restoration transaction is submitted. The release uses that restored
+    // state to forward the reserve and premium and refreshes the TTL.
+    sign_release(&m, &quote_id, &provider);
+    quote.release();
+    e.mock_all_auths();
+    assert_eq!(usdc(&m, &quote_id), 0);
+    assert_eq!(usdc(&m, &provider), RESERVE + PREMIUM);
+    assert_eq!(usdc(&m, &borrower), 0);
+    assert_eq!(gated(&m, &quote_id), 0);
+    assert_eq!(gated(&m, &provider), 0);
+    assert_eq!(gated(&m, &borrower), COLLATERAL);
+    assert_eq!(gated(&m, &escrow_id), 0);
+    assert_eq!(quote.status(), QuoteStatus::Drawn);
+    assert_eq!(quote.escrow(), escrow_id);
+    assert_eq!(quote_ttl(&m, &quote_id), TTL_EXTEND_LEDGERS);
+    assert_eq!(
+        quote_live_until(&m, &quote_id),
+        sequence + TTL_EXTEND_LEDGERS
+    );
 }
