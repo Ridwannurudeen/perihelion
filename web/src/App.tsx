@@ -22,8 +22,6 @@ import type { ConsoleContext } from "./components/types";
 import { Notice, Spinner } from "./components/ui";
 import { useDeployment } from "./hooks/useDeployment";
 import {
-  OnChainActionError,
-  SubmissionRefusalError,
   checkTransactionStatus,
   decodeOpenLoanEscrow,
   type ActionContext,
@@ -52,21 +50,20 @@ import {
 } from "./lib/testnet";
 import type { ActionSpec, PerformAction } from "./lib/perform";
 import {
+  ActionRunner,
   appendEscrowOnce,
   applyTransactionCheck,
-  buildPendingReceipt,
-  classifyActionFailure,
-  unresolvedReceiptForAction,
 } from "./lib/perform";
 import { RefreshCoordinator } from "./lib/refresh";
 import {
   STORAGE_KEYS,
+  limitReceipts,
   loadLegacyReceipts,
   loadLegacyTitleDeliveries,
   loadReceipts,
   loadStringList,
   loadTitleDeliveries,
-  saveReceipts,
+  persistReceipts,
   saveStringList,
   saveTitleDeliveries,
 } from "./lib/storage";
@@ -232,6 +229,8 @@ function PerihelionApp({
 
   const activeSigner = wallet.activeSigner;
   const activeSignerAddress = activeSigner?.address ?? null;
+  const activeSignerAddressRef = useRef<string | null>(null);
+  activeSignerAddressRef.current = activeSignerAddress;
 
   const [dashboard, setDashboard] = useState<DashboardState>({
     loading: true,
@@ -244,6 +243,7 @@ function PerihelionApp({
   const refreshRef = useRef<() => Promise<void>>(async () => {});
   const pendingRef = useRef<string | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [blockedMessage, setBlockedMessage] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     const ticket = coordinatorRef.current.begin();
@@ -331,12 +331,11 @@ function PerihelionApp({
   const [receipts, setReceipts] = useState<ActionReceipt[]>(() =>
     loadReceipts(storageKey),
   );
+  const receiptsRef = useRef<ActionReceipt[]>([]);
+  receiptsRef.current = receipts;
   const [legacyReceipts] = useState<ActionReceipt[]>(() =>
     loadLegacyReceipts(),
   );
-  useEffect(() => {
-    saveReceipts(storageKey, receipts);
-  }, [storageKey, receipts]);
 
   const [titleDeliveries, setTitleDeliveries] = useState<
     Record<string, StoredTitleDelivery>
@@ -348,28 +347,33 @@ function PerihelionApp({
     saveTitleDeliveries(titleStorageScope, titleDeliveries);
   }, [titleStorageScope, titleDeliveries]);
 
+  const commitReceipts = useCallback(
+    (next: ActionReceipt[]): void => {
+      const limited = limitReceipts(next);
+      const stored = persistReceipts(storageKey, limited);
+      receiptsRef.current = stored;
+      setReceipts(stored);
+    },
+    [storageKey],
+  );
+
   const updateReceiptById = useCallback(
     (
       id: string,
       update: (receipt: ActionReceipt) => ActionReceipt,
     ): void => {
-      setReceipts((previous) => {
-        let changed = false;
-        const next = previous.map((receipt) => {
-          if (receipt.id !== id) return receipt;
-          const updated = update(receipt);
-          if (updated !== receipt) changed = true;
-          return updated;
-        });
-        if (changed) saveReceipts(storageKey, next);
-        return changed ? next : previous;
+      const previous = receiptsRef.current;
+      let changed = false;
+      const next = previous.map((receipt) => {
+        if (receipt.id !== id) return receipt;
+        const updated = update(receipt);
+        if (updated !== receipt) changed = true;
+        return updated;
       });
+      if (changed) commitReceipts(next);
     },
-    [storageKey],
+    [commitReceipts],
   );
-
-  const receiptsRef = useRef<ActionReceipt[]>([]);
-  receiptsRef.current = receipts;
 
   const handleLoanOpened = useCallback((escrow: string) => {
     setTrackedLoans((previous) => appendEscrowOnce(previous, escrow));
@@ -380,7 +384,20 @@ function PerihelionApp({
   const reconcile = useCallback(
     async (receipt: ActionReceipt): Promise<TransactionCheck | null> => {
       if (!receipt.txHash) return null;
-      const check = await checkTransactionStatus(deployment, receipt.txHash);
+      const check = await checkTransactionStatus(
+        deployment,
+        receipt.txHash,
+        undefined,
+        {
+          submittedAt: Math.floor(receipt.time / 1000),
+          ...(receipt.validFrom !== undefined
+            ? { validFrom: receipt.validFrom }
+            : {}),
+          ...(receipt.validUntil !== undefined
+            ? { validUntil: receipt.validUntil }
+            : {}),
+        },
+      );
       if (check.status === "unknown") return check;
       const openedEscrow =
         check.status === "confirmed" && receipt.actionType === "open_loan"
@@ -412,167 +429,42 @@ function PerihelionApp({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storageKey, deployment.network]);
 
-  const submissionRef = useRef<((hash: string) => void) | null>(null);
+  const reconcileRef = useRef<
+    (receipt: ActionReceipt) => Promise<TransactionCheck | null>
+  >(async () => null);
+  reconcileRef.current = reconcile;
+
+  const runnerRef = useRef<ActionRunner | null>(null);
+  if (runnerRef.current === null) {
+    runnerRef.current = new ActionRunner({
+      deployment,
+      storageKey,
+      signerAddress: () => activeSignerAddressRef.current,
+      now: () => Date.now(),
+      newId: newReceiptId,
+      getReceipts: () => receiptsRef.current,
+      commitReceipts: (next) => commitReceipts(next),
+      reconcile: (receipt) => reconcileRef.current(receipt),
+      onPendingChange: (key) => {
+        pendingRef.current = key;
+        setPendingKey(key);
+      },
+      onRefresh: () => {
+        void refreshRef.current();
+      },
+      onBlocked: (message) => setBlockedMessage(message),
+    });
+  }
 
   const performAction = useCallback<PerformAction>(
-    async <T,>(
+    <T,>(
       spec: ActionSpec<T>,
       run: () => Promise<TxOutcome<T>>,
-    ): Promise<TxOutcome<T> | null> => {
-      if (pendingRef.current !== null) return null;
-      // Reconcile an unresolved receipt for this action key before allowing a
-      // duplicate retry. A confirmed or still-unknown hash blocks the retry.
-      const blocker = unresolvedReceiptForAction(receiptsRef.current, spec.key);
-      if (blocker) {
-        const check = await reconcile(blocker);
-        if (!check || check.status !== "failed") return null;
-      }
-      pendingRef.current = spec.key;
-      setPendingKey(spec.key);
-      const receiptId = newReceiptId();
-      let submittedHash: string | null = null;
-      const reportSubmitted = (hash: string) => {
-        if (!hash || submittedHash === hash) return;
-        submittedHash = hash;
-        const pendingReceipt = buildPendingReceipt({
-          id: receiptId,
-          time: Date.now(),
-          role: spec.role,
-          action: spec.action,
-          actionKey: spec.key,
-          ...(spec.actionType ? { actionType: spec.actionType } : {}),
-          summary: `Submitted to ${NETWORK_LABEL[deployment.network].toLowerCase()}; waiting for confirmation.`,
-          txHash: hash,
-          network: deployment.network,
-          scope: storageKey,
-          ...(spec.testProof ? { testProof: spec.testProof } : {}),
-        });
-        setReceipts((previous) => {
-          const next = [
-            pendingReceipt,
-            ...previous.filter((receipt) => receipt.id !== receiptId),
-          ].slice(0, 20);
-          saveReceipts(storageKey, next);
-          return next;
-        });
-      };
-      submissionRef.current = reportSubmitted;
-      let succeeded = false;
-      try {
-        const out = await run();
-        const summary =
-          typeof spec.successSummary === "function"
-            ? spec.successSummary(out.result, out)
-            : spec.successSummary;
-        const detail = spec.successDetail?.(out.result);
-        const receipt: ActionReceipt = {
-          id: receiptId,
-          time: Date.now(),
-          role: spec.role,
-          action: spec.action,
-          actionKey: spec.key,
-          ...(spec.actionType ? { actionType: spec.actionType } : {}),
-          status: "confirmed",
-          ok: true,
-          summary,
-          txHash: out.hash,
-          ledger: out.ledger,
-          network: deployment.network,
-          scope: storageKey,
-          ...(detail ? { detail } : {}),
-          ...(spec.testProof ? { testProof: spec.testProof } : {}),
-        };
-        setReceipts((previous) => {
-          const next = [
-            receipt,
-            ...previous.filter((item) => item.id !== receiptId),
-          ].slice(0, 20);
-          saveReceipts(storageKey, next);
-          return next;
-        });
-        spec.onSuccess?.(out);
-        succeeded = true;
-        return out;
-      } catch (error) {
-        const base = describeError(error, {
-          sources: spec.sources,
-          sourceOverrides: spec.sourceOverrides,
-        });
-        const hint =
-          typeof spec.hint === "function" ? spec.hint(base) : spec.hint;
-        const decoded = hint
-          ? describeError(error, {
-              sources: spec.sources,
-              sourceOverrides: spec.sourceOverrides,
-              hint,
-            })
-          : base;
-        const onChain = error instanceof OnChainActionError ? error : null;
-        const refusal =
-          error instanceof SubmissionRefusalError ? error : null;
-        const classification = classifyActionFailure(
-          decoded,
-          onChain
-            ? {
-                hash: onChain.hash,
-                ledger: onChain.ledger,
-                confirmed: onChain.confirmed,
-              }
-            : null,
-          submittedHash !== null,
-          refusal?.status ?? null,
-        );
-        const summary = onChain?.confirmed
-          ? `The transaction reached ${NETWORK_LABEL[deployment.network].toLowerCase()} but failed on chain: ${onChain.message}`
-          : classification.summary;
-        const receipt: ActionReceipt = {
-          id: receiptId,
-          time: Date.now(),
-          role: spec.role,
-          action: spec.action,
-          actionKey: spec.key,
-          ...(spec.actionType ? { actionType: spec.actionType } : {}),
-          status: classification.status,
-          ok: false,
-          summary,
-          errorLabel:
-            onChain || refusal ? classification.errorLabel : decoded.short,
-          rawError: onChain
-            ? onChain.message
-            : refusal
-              ? refusal.message
-              : decoded.raw,
-          network: deployment.network,
-          scope: storageKey,
-          ...(spec.testProof ? { testProof: spec.testProof } : {}),
-          ...(onChain?.hash
-            ? { txHash: onChain.hash }
-            : !refusal && submittedHash
-              ? { txHash: submittedHash }
-              : {}),
-          ...(onChain && onChain.ledger !== null
-            ? { ledger: onChain.ledger }
-            : {}),
-        };
-        setReceipts((previous) => {
-          const next = [
-            receipt,
-            ...previous.filter((item) => item.id !== receiptId),
-          ].slice(0, 20);
-          saveReceipts(storageKey, next);
-          return next;
-        });
-        return null;
-      } finally {
-        submissionRef.current = null;
-        pendingRef.current = null;
-        setPendingKey(null);
-        if (succeeded && spec.refreshAfter !== false) {
-          void refreshRef.current();
-        }
-      }
-    },
-    [deployment, storageKey, reconcile],
+    ): Promise<TxOutcome<T> | null> =>
+      runnerRef.current
+        ? runnerRef.current.perform(spec, run)
+        : Promise.resolve(null),
+    [],
   );
 
   const actionCtx: ActionContext | null = activeSigner
@@ -580,7 +472,8 @@ function PerihelionApp({
         deployment,
         signer: activeSigner,
         resolveSigner: wallet.resolveSigner,
-        reportSubmitted: (hash) => submissionRef.current?.(hash),
+        reportSubmitted: (hash, window) =>
+          runnerRef.current?.reportSubmitted(hash, window),
       }
     : null;
 
@@ -695,8 +588,18 @@ function PerihelionApp({
       <LegacySignerNotice
         scope={storageKey}
         networkLabel={NETWORK_LABEL[deployment.network]}
+        canRecoverPreviousTestnet={deployment.network === "testnet"}
         onRecovered={() => window.location.reload()}
       />
+      {blockedMessage ? (
+        <Notice
+          tone="warn"
+          title="Action blocked by an unresolved submission"
+          className="retry-block-notice"
+        >
+          {blockedMessage}
+        </Notice>
+      ) : null}
       {tab === "title" || data !== null ? (
         <RoleStrip
           activeRole={wallet.activeRole}

@@ -9,7 +9,6 @@ import {
 } from "../../lib/actions";
 import {
   formatAmount,
-  formatInteger,
   formatRate,
   formatUnits,
   parseInteger,
@@ -17,7 +16,14 @@ import {
   payoutFor,
   shortAddress,
 } from "../../lib/format";
-import { fillAccountTotals, recordFill, type FillRecord } from "../../lib/fills";
+import {
+  fillAccountTotals,
+  fillHistoryIdentity,
+  fillReceiptDetail,
+  fillReceiptSummary,
+  recordFill,
+  type FillRecord,
+} from "../../lib/fills";
 import { pooledSupply } from "../../lib/redeem";
 import { registrationHint } from "../../lib/errors";
 import {
@@ -57,18 +63,20 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
   const [redeemHolder, setRedeemHolder] = useState(signerAddress);
   const [redeemAmountInput, setRedeemAmountInput] = useState("");
   const [minPayoutInput, setMinPayoutInput] = useState("");
-  const [fillHistory, setFillHistory] = useState<FillRecord[]>([]);
+  const fillIdentity = fillHistoryIdentity(escrow, signerAddress);
+  const [fillHistoryState, setFillHistoryState] = useState<{
+    identity: string;
+    records: FillRecord[];
+  }>({ identity: fillIdentity, records: [] });
+  // Keep the fill history across rate refreshes; only a different loan or
+  // signer starts a new Blend account history.
+  const fillHistory =
+    fillHistoryState.identity === fillIdentity ? fillHistoryState.records : [];
 
   useEffect(() => {
     setRegisterHolder(signerAddress);
     setRedeemHolder(signerAddress);
   }, [signerAddress]);
-
-  useEffect(() => {
-    // Keep the fill history across rate refreshes; only a different loan or
-    // signer starts a new Blend account history.
-    setFillHistory([]);
-  }, [escrow, signerAddress]);
 
   const percent = parseInteger(percentInput, { min: 1, max: 100 });
   const fillKey = escrow ? `fill:${escrow}` : "fill";
@@ -87,6 +95,7 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
     const out = await ctx.performAction(
       {
         key: fillKey,
+        actionKey: `fill:${escrow}:${value}`,
         role,
         action: "Fill liquidation auction",
         sources: ["pool", "sac"],
@@ -94,43 +103,28 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
           decoded.errorName === "InvalidHf"
             ? "Blend rejects a fill that leaves the outsider below health factor 1. A fresh auction's lot scales up over the first 200 ledgers while the bid stays at 100%; wait for the bid discount (about 235 ledgers after the auction starts) so the seized NOTE covers the debt."
             : undefined,
-        successSummary: (positions) => {
-          const summary = fillAccountTotals(positions, rates);
-          const debtPart =
-            summary.debt === 0n
-              ? "the account holds no USDC Blend debt"
-              : `the account holds ${formatAmount(summary.debt, "USDC")} USDC Blend debt`;
-          const notePart =
-            summary.note > 0n
-              ? `${formatAmount(summary.note, "NOTE")} NOTE collateral`
-              : "no NOTE collateral";
-          return `Filled ${value}% of the liquidation auction on escrow ${shortAddress(escrow, 6, 5)}. Blend returned the signer's account totals after the fill: ${debtPart} and ${notePart}.`;
-        },
-        successDetail: (positions) => {
-          const summary = fillAccountTotals(positions, rates);
-          if (summary.note <= 0n) {
-            return "The account totals hold no NOTE collateral, so there is nothing to withdraw. These totals include any position held before this fill.";
-          }
-          if (summary.debt === 0n) {
-            return "The account totals hold no USDC Blend debt, so no Blend repayment is needed. These totals include any position held before this fill and are not a per-fill delta. Next: get authorized on GATED as Issuer (if not already), register as a redeemer, withdraw NOTE and request redemption.";
-          }
-          return `The account totals after the fill are ${formatAmount(summary.debt, "USDC")} USDC debt (${formatInteger(summary.debtTokens)} dTokens) and ${formatAmount(summary.note, "NOTE")} NOTE collateral (${formatInteger(summary.noteTokens)} bTokens). They include any position held before this fill, not just this fill's delta. Next: repay the Blend USDC debt, get authorized on GATED, register as a redeemer, withdraw NOTE and request redemption.`;
-        },
+        successSummary: (positions) =>
+          fillReceiptSummary(positions, rates, value, escrow),
+        successDetail: (positions) => fillReceiptDetail(positions, rates),
       },
       () => fillAuctionAction(actionCtx, escrow, value),
     );
     if (out) {
       const totals = fillAccountTotals(out.result as Positions, rates);
-      setFillHistory((previous) =>
-        recordFill(previous, {
-          id: out.hash,
-          txHash: out.hash,
-          percent: value,
-          time: Date.now(),
-          rates: { ...rates },
-          totals,
-        }),
-      );
+      setFillHistoryState((previous) => ({
+        identity: fillIdentity,
+        records: recordFill(
+          previous.identity === fillIdentity ? previous.records : [],
+          {
+            id: out.hash,
+            txHash: out.hash,
+            percent: value,
+            time: Date.now(),
+            rates: { ...rates },
+            totals,
+          },
+        ),
+      }));
     }
   };
 
@@ -147,6 +141,7 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
     await ctx.performAction(
       {
         key: "repay-blend",
+        actionKey: `repay-blend:${amount}`,
         role,
         action: "Repay Blend USDC debt",
         sources: ["sac", "pool"],
@@ -164,6 +159,7 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
     await ctx.performAction(
       {
         key: "withdraw-note",
+        actionKey: `withdraw-note:${noteRaw}`,
         role,
         action: "Withdraw seized NOTE",
         sources: ["note", "sac", "pool"],
@@ -185,6 +181,7 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
     await ctx.performAction(
       {
         key: "register-redeemer",
+        actionKey: `register-redeemer:${holder}`,
         role,
         action: "Register redeemer",
         sources: ["cover", "sac"],
@@ -246,6 +243,7 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
     await ctx.performAction(
       {
         key: redeemKey,
+        actionKey: `request-redeem:${holder}:${amount}:${minimum}`,
         role,
         action: "Request redemption",
         sources: ["note", "cover", "sac"],

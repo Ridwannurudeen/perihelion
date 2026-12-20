@@ -1,12 +1,25 @@
-import type { RefusalStatus, TransactionCheck, TxOutcome } from "./actions";
-import type { NetworkName } from "./deployment";
-import type { DecodedError, ErrorSource } from "./errors";
+import {
+  OnChainActionError,
+  SubmissionRefusalError,
+  type RefusalStatus,
+  type TransactionCheck,
+  type TransactionWindow,
+  type TxOutcome,
+} from "./actions";
+import { NETWORK_LABEL, type Deployment, type NetworkName } from "./deployment";
+import { describeError, type DecodedError, type ErrorSource } from "./errors";
 import type { Role } from "./roles";
 import type { ActionReceipt, ActionType, ReceiptStatus } from "./types";
 
 export interface ActionSpec<T> {
-  /** Unique key while an action is in flight; also scopes retry blocking. */
+  /** Unique key while an action is in flight; also scopes the UI pending state. */
   key: string;
+  /**
+   * Operation identity including the action's relevant parameters. The acting
+   * signer is appended when persisted, so broad action names never share a
+   * retry block across different operations. Defaults to `key`.
+   */
+  actionKey?: string;
   role: Role;
   /** Short action name shown in the action ledger. */
   action: string;
@@ -122,6 +135,8 @@ export interface PendingReceiptInput {
   actionType?: ActionType;
   summary: string;
   txHash: string;
+  validFrom?: number;
+  validUntil?: number;
   network: NetworkName;
   scope: string;
   testProof?: string;
@@ -142,6 +157,8 @@ export function buildPendingReceipt(input: PendingReceiptInput): ActionReceipt {
     ok: false,
     summary: input.summary,
     txHash: input.txHash,
+    ...(input.validFrom !== undefined ? { validFrom: input.validFrom } : {}),
+    ...(input.validUntil !== undefined ? { validUntil: input.validUntil } : {}),
     network: input.network,
     scope: input.scope,
     ...(input.actionKey ? { actionKey: input.actionKey } : {}),
@@ -193,6 +210,16 @@ export function applyTransactionCheck(
       summary,
     };
   }
+  if (check.expired) {
+    return {
+      ...current,
+      status: "failed",
+      ok: false,
+      ledger: check.ledger ?? current.ledger,
+      errorLabel: "Transaction expired before inclusion",
+      summary: `Re-checked: ${current.action} was not included before its signed validity window expired, and the RPC's ledger history covers that window, so it cannot confirm. It is safe to retry.`,
+    };
+  }
   return {
     ...current,
     status: "failed",
@@ -201,4 +228,246 @@ export function applyTransactionCheck(
     errorLabel: "Transaction failed on chain",
     summary: `Re-checked on chain: ${current.action} failed on chain.`,
   };
+}
+
+export interface ActionRunnerDeps {
+  deployment: Deployment;
+  storageKey: string;
+  signerAddress: () => string | null;
+  now: () => number;
+  newId: () => string;
+  getReceipts: () => ActionReceipt[];
+  /** Persists and verifies receipts, then publishes them to the UI. */
+  commitReceipts: (receipts: ActionReceipt[]) => void;
+  reconcile: (receipt: ActionReceipt) => Promise<TransactionCheck | null>;
+  onPendingChange: (key: string | null) => void;
+  onRefresh: () => void;
+  onBlocked?: (message: string | null) => void;
+}
+
+/**
+ * Single-flight action runner. The pending lock is acquired synchronously
+ * before any await so concurrent retries cannot both reconcile or submit.
+ */
+export class ActionRunner {
+  private pendingKey: string | null = null;
+  private submission:
+    | ((hash: string, window?: TransactionWindow) => void)
+    | null = null;
+
+  constructor(private readonly deps: ActionRunnerDeps) {}
+
+  isPending(): boolean {
+    return this.pendingKey !== null;
+  }
+
+  operationKey(spec: Pick<ActionSpec<unknown>, "key" | "actionKey">): string {
+    const signer = this.deps.signerAddress() ?? "no-signer";
+    return `${spec.actionKey ?? spec.key}|${signer}`;
+  }
+
+  reportSubmitted = (hash: string, window?: TransactionWindow): void => {
+    this.submission?.(hash, window);
+  };
+
+  async perform<T>(
+    spec: ActionSpec<T>,
+    run: () => Promise<TxOutcome<T>>,
+  ): Promise<TxOutcome<T> | null> {
+    if (this.pendingKey !== null) return null;
+    this.pendingKey = spec.key;
+    this.deps.onPendingChange(spec.key);
+    const operationKey = this.operationKey(spec);
+    const receiptId = this.deps.newId();
+    const submission = {
+      hash: null as string | null,
+      window: null as TransactionWindow | null,
+    };
+    let succeeded = false;
+    try {
+      const blocker = unresolvedReceiptForAction(
+        this.deps.getReceipts(),
+        operationKey,
+      );
+      if (blocker) {
+        const check = await this.deps.reconcile(blocker);
+        if (!check || check.status !== "failed") {
+          const hash = blocker.txHash
+            ? `${blocker.txHash.slice(0, 10)}…`
+            : "without a recorded hash";
+          this.deps.onBlocked?.(
+            check?.status === "confirmed"
+              ? `An earlier ${blocker.action} submission (tx ${hash}) confirmed on chain; refresh or retry once the receipt has updated.`
+              : `An earlier ${blocker.action} submission (tx ${hash}) is still unresolved (${blocker.status}). Retry is blocked until it confirms, fails on chain, or expires and the RPC's ledger history covers its validity window. ${blocker.summary}`,
+          );
+          return null;
+        }
+      }
+      this.deps.onBlocked?.(null);
+      const reportSubmitted = (hash: string, window?: TransactionWindow) => {
+        if (!hash || submission.hash === hash) return;
+        const pendingReceipt = buildPendingReceipt({
+          id: receiptId,
+          time: this.deps.now(),
+          role: spec.role,
+          action: spec.action,
+          actionKey: operationKey,
+          ...(spec.actionType ? { actionType: spec.actionType } : {}),
+          summary: `Submitted to ${NETWORK_LABEL[this.deps.deployment.network].toLowerCase()}; waiting for confirmation.`,
+          txHash: hash,
+          ...(window?.validFrom !== undefined
+            ? { validFrom: window.validFrom }
+            : {}),
+          ...(window?.validUntil !== undefined
+            ? { validUntil: window.validUntil }
+            : {}),
+          network: this.deps.deployment.network,
+          scope: this.deps.storageKey,
+          ...(spec.testProof ? { testProof: spec.testProof } : {}),
+        });
+        const next = [
+          pendingReceipt,
+          ...this.deps
+            .getReceipts()
+            .filter((receipt) => receipt.id !== receiptId),
+        ];
+        try {
+          this.deps.commitReceipts(next);
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          throw new Error(
+            `Could not save the pending transaction receipt before dispatch (${message}). Nothing was sent.`,
+          );
+        }
+        submission.hash = hash;
+        submission.window = window ?? null;
+      };
+      this.submission = reportSubmitted;
+      const out = await run();
+      const summary =
+        typeof spec.successSummary === "function"
+          ? spec.successSummary(out.result, out)
+          : spec.successSummary;
+      const detail = spec.successDetail?.(out.result);
+      const submittedWindow = submission.window as TransactionWindow | null;
+      const receipt: ActionReceipt = {
+        id: receiptId,
+        time: this.deps.now(),
+        role: spec.role,
+        action: spec.action,
+        actionKey: operationKey,
+        ...(spec.actionType ? { actionType: spec.actionType } : {}),
+        status: "confirmed",
+        ok: true,
+        summary,
+        txHash: out.hash,
+        ...(submittedWindow?.validFrom !== undefined
+          ? { validFrom: submittedWindow.validFrom }
+          : {}),
+        ...(submittedWindow?.validUntil !== undefined
+          ? { validUntil: submittedWindow.validUntil }
+          : {}),
+        ledger: out.ledger,
+        network: this.deps.deployment.network,
+        scope: this.deps.storageKey,
+        ...(detail ? { detail } : {}),
+        ...(spec.testProof ? { testProof: spec.testProof } : {}),
+      };
+      this.deps.commitReceipts([
+        receipt,
+        ...this.deps.getReceipts().filter((item) => item.id !== receiptId),
+      ]);
+      spec.onSuccess?.(out);
+      succeeded = true;
+      return out;
+    } catch (error) {
+      const base = describeError(error, {
+        sources: spec.sources,
+        sourceOverrides: spec.sourceOverrides,
+      });
+      const hint =
+        typeof spec.hint === "function" ? spec.hint(base) : spec.hint;
+      const decoded = hint
+        ? describeError(error, {
+            sources: spec.sources,
+            sourceOverrides: spec.sourceOverrides,
+            hint,
+          })
+        : base;
+      const submittedHash = submission.hash as string | null;
+      const submittedWindow = submission.window as TransactionWindow | null;
+      const onChain = error instanceof OnChainActionError ? error : null;
+      const refusal = error instanceof SubmissionRefusalError ? error : null;
+      const classification = classifyActionFailure(
+        decoded,
+        onChain
+          ? {
+              hash: onChain.hash,
+              ledger: onChain.ledger,
+              confirmed: onChain.confirmed,
+            }
+          : null,
+        submittedHash !== null,
+        refusal?.status ?? null,
+      );
+      const summary = onChain?.confirmed
+        ? `The transaction reached ${NETWORK_LABEL[this.deps.deployment.network].toLowerCase()} but failed on chain: ${onChain.message}`
+        : classification.summary;
+      const receipt: ActionReceipt = {
+        id: receiptId,
+        time: this.deps.now(),
+        role: spec.role,
+        action: spec.action,
+        actionKey: operationKey,
+        ...(spec.actionType ? { actionType: spec.actionType } : {}),
+        status: classification.status,
+        ok: false,
+        summary,
+        errorLabel:
+          onChain || refusal ? classification.errorLabel : decoded.short,
+        rawError: onChain
+          ? onChain.message
+          : refusal
+            ? refusal.message
+            : decoded.raw,
+        network: this.deps.deployment.network,
+        scope: this.deps.storageKey,
+        ...(spec.testProof ? { testProof: spec.testProof } : {}),
+        ...(onChain?.hash
+          ? { txHash: onChain.hash }
+          : !refusal && submittedHash
+            ? { txHash: submittedHash }
+            : {}),
+        ...(submittedWindow?.validFrom !== undefined
+          ? { validFrom: submittedWindow.validFrom }
+          : {}),
+        ...(submittedWindow?.validUntil !== undefined
+          ? { validUntil: submittedWindow.validUntil }
+          : {}),
+        ...(onChain && onChain.ledger !== null
+          ? { ledger: onChain.ledger }
+          : {}),
+      };
+      const next = [
+        receipt,
+        ...this.deps.getReceipts().filter((item) => item.id !== receiptId),
+      ];
+      try {
+        this.deps.commitReceipts(next);
+      } catch (storageError) {
+        const message =
+          storageError instanceof Error ? storageError.message : String(storageError);
+        this.deps.onBlocked?.(`The receipt could not be saved: ${message}`);
+      }
+      return null;
+    } finally {
+      this.submission = null;
+      this.pendingKey = null;
+      this.deps.onPendingChange(null);
+      if (succeeded && spec.refreshAfter !== false) {
+        this.deps.onRefresh();
+      }
+    }
+  }
 }

@@ -37,13 +37,20 @@ import {
 import { settleEvidence, type SettleEvidence } from "./settle";
 import type { FullSigner } from "./wallet";
 
+export interface TransactionWindow {
+  /** Signed transaction minTime in unix seconds (0 when unset). */
+  validFrom?: number;
+  /** Signed transaction maxTime in unix seconds (0 when unset). */
+  validUntil?: number;
+}
+
 export interface ActionContext {
   deployment: Deployment;
   signer: FullSigner;
   /** Finds a stored local/imported signer (or Freighter) for a co-signer. */
   resolveSigner: (address: string) => FullSigner | null;
   /** Records a submitted transaction hash immediately, before confirmation. */
-  reportSubmitted?: (hash: string) => void;
+  reportSubmitted?: (hash: string, window?: TransactionWindow) => void;
 }
 
 export interface TxOutcome<T> {
@@ -91,6 +98,8 @@ export class SubmissionRefusalError extends Error {
 
 export interface SignedEnvelope {
   hash(): Uint8Array;
+  /** Signed transaction time bounds, with unix timestamps as strings. */
+  timeBounds?: { minTime: string; maxTime: string };
 }
 
 export interface SubmittableTransaction<
@@ -151,9 +160,16 @@ export async function signAndSubmit<T, E extends SignedEnvelope>(
   const hash = Array.from(signed.hash(), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
+  const bounds = signed.timeBounds;
+  const minTime = bounds ? Number(bounds.minTime) : Number.NaN;
+  const maxTime = bounds ? Number(bounds.maxTime) : Number.NaN;
+  const window: TransactionWindow | undefined =
+    Number.isFinite(minTime) && Number.isFinite(maxTime)
+      ? { validFrom: minTime, validUntil: maxTime }
+      : undefined;
   // Persist before dispatch: an accepted response lost in transit must never
   // make a sent transaction invisible.
-  ctx.reportSubmitted?.(hash);
+  ctx.reportSubmitted?.(hash, window);
 
   let sent: Api.SendTransactionResponse;
   try {
@@ -786,15 +802,30 @@ export interface TransactionCheck {
   ledger: number | null;
   /** The successful RPC response, with its return value, when confirmed. */
   response: Api.GetSuccessfulTransactionResponse | null;
+  /** True when an expired NOT_FOUND is resolved by covered ledger history. */
+  expired?: boolean;
 }
 
-/** Re-read a previously submitted hash to resolve a pending/unknown receipt. */
+export interface TransactionCheckWindow {
+  /** Unix seconds when the transaction was submitted. */
+  submittedAt: number;
+  validFrom?: number;
+  validUntil?: number;
+}
+
+/**
+ * Re-read a previously submitted hash to resolve a pending/unknown receipt.
+ * A NOT_FOUND transaction resolves as expired only when its signed validity
+ * window has passed and the RPC's retained ledger history covers the whole
+ * window since submission; otherwise it stays unknown.
+ */
 export async function checkTransactionStatus(
   deployment: Deployment,
   hash: string,
   getTransaction?: (
     hash: string,
   ) => Promise<Api.GetTransactionResponse>,
+  window?: TransactionCheckWindow,
 ): Promise<TransactionCheck> {
   try {
     const tx = getTransaction
@@ -807,6 +838,33 @@ export async function checkTransactionStatus(
     }
     if (tx.status === Api.GetTransactionStatus.FAILED) {
       return { status: "failed", ledger, response: null };
+    }
+    if (
+      tx.status === Api.GetTransactionStatus.NOT_FOUND &&
+      window &&
+      typeof window.validUntil === "number" &&
+      window.validUntil > 0
+    ) {
+      const oldestClose = Number(tx.oldestLedgerCloseTime);
+      const latestClose = Number(tx.latestLedgerCloseTime);
+      const requiredFrom =
+        typeof window.validFrom === "number" && window.validFrom > 0
+          ? Math.min(window.submittedAt, window.validFrom)
+          : window.submittedAt;
+      if (
+        Number.isFinite(oldestClose) &&
+        Number.isFinite(latestClose) &&
+        oldestClose > 0 &&
+        latestClose > window.validUntil &&
+        oldestClose <= requiredFrom
+      ) {
+        return {
+          status: "failed",
+          ledger: null,
+          response: null,
+          expired: true,
+        };
+      }
     }
     return { status: "unknown", ledger: null, response: null };
   } catch {
@@ -840,6 +898,20 @@ export type EscrowDrawPreview =
   | { status: "ok" }
   | { status: "rejected"; error: string; explanation: string }
   | { status: "unavailable"; error: string; explanation: string };
+
+export type ShownDrawPreview = { status: "pending" } | EscrowDrawPreview;
+
+/**
+ * The preview to display synchronously for the current key. A result stored
+ * for a previous key never leaks into the new key before the effect runs.
+ */
+export function shownDrawPreview(
+  key: string | null,
+  stored: { key: string; preview: ShownDrawPreview } | null,
+): ShownDrawPreview | null {
+  if (key === null) return null;
+  return stored && stored.key === key ? stored.preview : { status: "pending" };
+}
 
 /** Identity of a draw preview: deployment, escrow, amounts and observation ledger. */
 export function drawPreviewKey(

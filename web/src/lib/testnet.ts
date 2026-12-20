@@ -11,6 +11,7 @@ import { Client as OracleClient, type Asset, type PriceData } from "../contracts
 import { Client as PoolClient, type PoolConfig, type Reserve } from "../contracts/pool";
 import {
   clientOptions,
+  coverConfigFromStorage,
   getSacClient,
   parseLedgerTime,
   readGovernorConfig,
@@ -18,9 +19,12 @@ import {
   readResult,
   rpcServer,
 } from "./chain";
-import type { MarketSnapshot } from "./chain";
-import type { Deployment, NetworkName } from "./deployment";
-import type { EvidenceView } from "./evidence";
+import type { CoverConfigView, MarketSnapshot } from "./chain";
+import type { Deployment } from "./deployment";
+import {
+  demoCompletionFromEvidence,
+  type EvidenceView,
+} from "./evidence";
 import { formatDuration } from "./format";
 
 export interface QueuedReserveConfig {
@@ -166,6 +170,8 @@ export interface TestnetOverview {
   };
   /** GATED authorization of the cover contract, or null when unknown. */
   coverAuthorized: boolean | null;
+  /** Cover instance configuration decoded from the same instance read. */
+  coverConfig: CoverConfigView | null;
   fetchedAt: number;
   rpcUrl: string;
 }
@@ -224,6 +230,17 @@ export async function loadTestnetOverview(
         scValToNative(queuedEntry.val.contractData().val()),
       )
     : null;
+  const coverEntry = found.get(coverKey);
+  let coverConfig: CoverConfigView | null = null;
+  if (coverEntry) {
+    try {
+      coverConfig = coverConfigFromStorage(
+        coverEntry.val.contractData().val().instance().storage(),
+      );
+    } catch {
+      coverConfig = null;
+    }
+  }
 
   const loadPool = async () => {
     if (!deployed.pool) {
@@ -337,6 +354,7 @@ export async function loadTestnetOverview(
     noteReserve: { applied: appliedNoteReserve, queued: poolResult.queued },
     oracle: oracleResult,
     coverAuthorized: coverAuthorized ?? null,
+    coverConfig,
     fetchedAt: Date.now(),
     rpcUrl: deployment.rpcUrl,
   };
@@ -449,54 +467,6 @@ function parseIsoSeconds(value: string | undefined): number | null {
  * finished-demo states. A missing read stays `null`/unknown rather than being
  * guessed, and the caller keeps any exit actions that remain eligible.
  */
-export function demoCompletionFromEvidence(
-  evidence: EvidenceView | null | undefined,
-  network: NetworkName,
-): { status: "pending" | "recorded" | "unknown"; detail: string } {
-  if (!evidence || !evidence.loaded || evidence.error) {
-    return {
-      status: "pending",
-      detail:
-        "The two-loan demonstration is pending, runs 26–28 Dec: no validated evidence is loaded.",
-    };
-  }
-  if (evidence.network !== network) {
-    return {
-      status: "pending",
-      detail: `The demonstration is pending, runs 26–28 Dec: evidence is for ${evidence.network ?? "an unknown network"}, not ${network}.`,
-    };
-  }
-  const a = evidence.loans.A;
-  const b = evidence.loans.B;
-  const aRepayment =
-    a.status === "recorded" &&
-    Boolean(a.cells.exit) &&
-    /repay/i.test(a.cells.exit ?? "") &&
-    a.transactions.length > 0;
-  const bLiquidation =
-    b.status === "recorded" &&
-    Boolean(b.cells.exit) &&
-    /liquidat|settle/i.test(b.cells.exit ?? "") &&
-    b.transactions.length > 0;
-  const redemption = b.cells.redemption ?? "";
-  const redemptionComplete =
-    b.status === "recorded" &&
-    redemption.trim() !== "" &&
-    !/pending|not yet|unavailable/i.test(redemption);
-  if (aRepayment && bLiquidation && redemptionComplete) {
-    return {
-      status: "recorded",
-      detail:
-        "Validated, matching-network evidence records Loan A repayment, Loan B liquidation and settlement, and completed redemption.",
-    };
-  }
-  return {
-    status: "pending",
-    detail:
-      "The two-loan demonstration is pending: both outcomes and completed redemption need validated, matching-network evidence.",
-  };
-}
-
 export function deriveMarketReadiness(input: {
   deployment: Deployment;
   overview: TestnetOverview | null;
@@ -625,6 +595,10 @@ export function deriveMarketReadiness(input: {
     market !== null
       ? market.governorCash
       : (overview?.governor?.cash ?? null);
+  const coverConfig =
+    market !== null
+      ? market.coverConfig
+      : (overview?.coverConfig ?? null);
   const blockers: string[] = [];
   if (reserve.stage !== "applied") {
     blockers.push(
@@ -655,6 +629,38 @@ export function deriveMarketReadiness(input: {
       blockers.push("Governor cash configuration is unknown");
     } else if (governorCash !== deployment.contracts.usdc) {
       blockers.push("Governor cash configuration does not match the cover's cash");
+    }
+  }
+  if (deploymentState.cover === true) {
+    if (coverConfig === null) {
+      blockers.push("Cover configuration is unknown");
+    } else {
+      if (coverConfig.pool !== deployment.contracts.pool) {
+        blockers.push("Cover pool configuration does not match the deployment pool");
+      }
+      if (coverConfig.gated !== deployment.contracts.gated) {
+        blockers.push("Cover GATED configuration does not match the deployment GATED");
+      }
+      if (coverConfig.governor !== deployment.contracts.governor) {
+        blockers.push(
+          "Cover governor configuration does not match the deployment governor",
+        );
+      }
+      if (coverConfig.note !== deployment.contracts.note) {
+        blockers.push("Cover NOTE configuration does not match the deployment NOTE");
+      }
+      if (coverConfig.cash !== deployment.contracts.usdc) {
+        blockers.push("Cover cash configuration does not match the deployment USDC");
+      }
+      if (poolAdmin !== null && coverConfig.governor !== poolAdmin) {
+        blockers.push("Cover governor configuration does not match the current pool admin");
+      }
+      if (governorNote !== null && coverConfig.note !== governorNote) {
+        blockers.push("Cover NOTE configuration does not match the governor's NOTE");
+      }
+      if (governorCash !== null && coverConfig.cash !== governorCash) {
+        blockers.push("Cover cash configuration does not match the governor's cash");
+      }
     }
   }
   if (authorization !== "authorized") {

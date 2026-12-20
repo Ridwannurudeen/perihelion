@@ -11,7 +11,7 @@ import {
   type MethodOptions,
 } from "@stellar/stellar-sdk/contract";
 import { Server } from "@stellar/stellar-sdk/rpc";
-import { Keypair, xdr } from "@stellar/stellar-sdk";
+import { Address, Keypair, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { Client as CoverClient } from "../contracts/cover";
 import { Client as EscrowClient, type Loan } from "../contracts/covered-escrow";
 import { Client as NoteClient } from "../contracts/note";
@@ -211,6 +211,75 @@ export interface LoanSnapshot {
   auctionError?: string | null;
 }
 
+export interface CoverConfigView {
+  pool: string;
+  gated: string;
+  note: string;
+  cash: string;
+  governor: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function parseCoverConfigNative(value: unknown): CoverConfigView | null {
+  if (!isRecord(value)) return null;
+  const { pool, gated, note, cash, governor } = value;
+  if (
+    typeof pool !== "string" ||
+    typeof gated !== "string" ||
+    typeof note !== "string" ||
+    typeof cash !== "string" ||
+    typeof governor !== "string"
+  ) {
+    return null;
+  }
+  return { pool, gated, note, cash, governor };
+}
+
+/** Decode the cover's `Key::Config` entry from its instance storage. */
+export function coverConfigFromStorage(
+  storage: readonly xdr.ScMapEntry[] | null | undefined,
+): CoverConfigView | null {
+  if (!storage) return null;
+  const wanted = xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Config")])
+    .toXDR("base64");
+  for (const entry of storage) {
+    if (entry.key().toXDR("base64") !== wanted) continue;
+    try {
+      return parseCoverConfigNative(scValToNative(entry.val()));
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/** Read the cover's instance configuration; null when unreadable or unknown. */
+export async function readCoverConfig(
+  server: Server,
+  coverId: string,
+): Promise<CoverConfigView | null> {
+  try {
+    const key = xdr.LedgerKey.contractData(
+      new xdr.LedgerKeyContractData({
+        contract: new Address(coverId).toScAddress(),
+        key: xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: xdr.ContractDataDurability.persistent(),
+      }),
+    );
+    const response = await server.getLedgerEntries(key);
+    const entry = response.entries[0];
+    if (!entry) return null;
+    return coverConfigFromStorage(
+      entry.val.contractData().val().instance().storage(),
+    );
+  } catch {
+    return null;
+  }
+}
+
 export interface MarketSnapshot {
   ledger: number;
   ledgerTime: number;
@@ -233,6 +302,8 @@ export interface MarketSnapshot {
   governorNote: string | null;
   /** Current governor cash configuration. */
   governorCash: string | null;
+  /** Current cover instance configuration, or null when unknown. */
+  coverConfig: CoverConfigView | null;
 }
 
 export interface GovernorConfig {
@@ -539,6 +610,7 @@ export async function loadDashboard(
     governorConfig,
     gatedAdmin,
     coverAuthorized,
+    coverConfig,
   ] = await Promise.all([
     server.getLatestLedger(),
     readResult(cover.pooled_notes()),
@@ -552,6 +624,7 @@ export async function loadDashboard(
       : Promise.resolve({ note: null, cash: null }),
     readOptional(gated.admin()),
     readOptional(gated.authorized({ id: deployment.contracts.cover })),
+    readCoverConfig(server, deployment.contracts.cover),
   ]);
   const [pendingNotes, secondsPerLedger] = await Promise.all([
     readPendingNotes(server, deployment.contracts.cover),
@@ -575,6 +648,7 @@ export async function loadDashboard(
     poolAdmin: poolAdmin ?? null,
     governorNote: governorConfig.note,
     governorCash: governorConfig.cash,
+    coverConfig,
   };
   const clients: ReadClients = {
     server,

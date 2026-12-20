@@ -4,8 +4,9 @@ import {
   openEscrowAction,
   previewOpenEscrow,
   repayLoanAction,
+  shownDrawPreview,
   withdrawGatedAction,
-  type EscrowDrawPreview,
+  type ShownDrawPreview,
 } from "../../lib/actions";
 import {
   formatAmount,
@@ -60,7 +61,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
   const [repayOverride, setRepayOverride] = useState<string | null>(null);
   const [drawPreview, setDrawPreview] = useState<{
     key: string;
-    preview: { status: "pending" } | EscrowDrawPreview;
+    preview: ShownDrawPreview;
   } | null>(null);
 
   useEffect(() => {
@@ -150,12 +151,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
   }, [previewKey]);
 
   // A changed key never shows the previous result, even before the effect runs.
-  const shownPreview =
-    previewKey === null
-      ? null
-      : drawPreview && drawPreview.key === previewKey
-        ? drawPreview.preview
-        : ({ status: "pending" } as const);
+  const shownPreview = shownDrawPreview(previewKey, drawPreview);
 
   const openKey = escrow ? `open:${escrow}` : "open";
   const repayKey = escrow ? `repay:${escrow}` : "repay";
@@ -188,6 +184,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
     await ctx.performAction(
       {
         key: openKey,
+        actionKey: `open:${escrow}:${collateral.value}:${borrow.value}`,
         role,
         action: "Open loan",
         sources: ["escrow", "pool", "note", "sac"],
@@ -215,6 +212,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
     await ctx.performAction(
       {
         key: repayKey,
+        actionKey: `repay:${escrow}:${maxAmount}`,
         role,
         action: "Repay loan",
         sources: ["escrow", "pool", "note", "sac"],
@@ -245,6 +243,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
     await ctx.performAction(
       {
         key: withdrawKey,
+        actionKey: `withdraw-gated:${escrow}`,
         role,
         action: "Withdraw GATED",
         sources: ["escrow", "sac"],
@@ -429,22 +428,41 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
         <AuctionNotice ctx={ctx} />
         {zeroDebtCollateral && loan ? (
           <Notice tone="warn" title="Blend debt is zero; NOTE collateral remains">
-            Liquidation cleared the USDC debt but the escrow still holds{" "}
-            {formatAmount(loan.noteCollateral, "NOTE")} of NOTE collateral in
-            Blend. Repay takes a refundable max (prefilled with your USDC
-            balance): the escrow pulls it, repays nothing, refunds the full
-            unused amount, withdraws and burns{" "}
-            {zeroDebtExit ? formatAmount(zeroDebtExit.noteBurned, "NOTE") : "the NOTE"}.
-            Any orphaned NOTE backing stays reserved:{" "}
-            {zeroDebtExit
-              ? `${formatAmount(zeroDebtExit.orphanBacking, "NOTE")} orphaned NOTE needs ${formatAmount(zeroDebtExit.orphanBacking, "GATED")} moved to the cover.`
-              : "the cover reserves GATED for orphaned NOTE."}{" "}
-            {zeroDebtExit && zeroDebtExit.reservedBorrower > 0n
-              ? `${formatAmount(zeroDebtExit.reservedBorrower, "GATED")} is already reserved for your deferred withdrawal and stays yours. `
-              : ""}
-            {zeroDebtExit && zeroDebtExit.distributable !== null
-              ? `Repay returns the remaining ${formatAmount(zeroDebtExit.distributable, "GATED")} to you as borrower and the reserve to the buyer. Settling instead leaves that remaining ${formatAmount(zeroDebtExit.distributable, "GATED")} for the buyer's claim.`
-              : `The exact remaining GATED cannot be established from this snapshot: ${zeroDebtExit?.unknownReason ?? "the NOTE backing is unknown"}. On repay the excess above orphan backing and reserved borrower GATED goes to you as borrower; on settle it goes to the buyer's claim.`}
+            {zeroDebtExit &&
+            zeroDebtExit.noteBurned !== null &&
+            zeroDebtExit.orphanBacking !== null ? (
+              <>
+                Liquidation cleared the USDC debt but the escrow still holds{" "}
+                {formatAmount(loan.noteCollateral, "NOTE")} of NOTE collateral
+                in Blend. Repay takes a refundable max (prefilled with your
+                USDC balance): the escrow pulls it, repays nothing, refunds the
+                full unused amount, withdraws and burns{" "}
+                {formatAmount(zeroDebtExit.noteBurned, "NOTE")}. Any orphaned
+                NOTE backing stays reserved:{" "}
+                {`${formatAmount(zeroDebtExit.orphanBacking, "NOTE")} orphaned NOTE needs ${formatAmount(zeroDebtExit.orphanBacking, "GATED")} moved to the cover.`}{" "}
+                {zeroDebtExit.reservedBorrower > 0n
+                  ? `${formatAmount(zeroDebtExit.reservedBorrower, "GATED")} is already reserved for your deferred withdrawal and stays yours. `
+                  : ""}
+                {zeroDebtExit.distributable !== null
+                  ? `Repay returns the remaining ${formatAmount(zeroDebtExit.distributable, "GATED")} to you as borrower and the reserve to the buyer. Settling instead leaves that remaining ${formatAmount(zeroDebtExit.distributable, "GATED")} for the buyer's claim.`
+                  : `The exact remaining GATED cannot be established from this snapshot: ${zeroDebtExit.unknownReason ?? "the NOTE backing is unknown"}. On repay the excess above orphan backing and reserved borrower GATED goes to you as borrower; on settle it goes to the buyer's claim.`}
+              </>
+            ) : (
+              <>
+                Liquidation cleared the USDC debt but the escrow still holds{" "}
+                {formatAmount(loan.noteCollateral, "NOTE")} of NOTE collateral
+                in Blend. On repay the escrow takes a refundable max, repays
+                nothing, refunds the unused amount, withdraws and burns the NOTE
+                it can establish, and keeps any orphaned NOTE backing reserved
+                for the cover; on settle the excess goes to the buyer&apos;s
+                claim instead. The exact NOTE burn, orphan backing and
+                remaining GATED cannot be established from this snapshot:{" "}
+                {zeroDebtExit?.unknownReason ?? "the NOTE backing is unknown"}.
+                {zeroDebtExit && zeroDebtExit.reservedBorrower > 0n
+                  ? ` ${formatAmount(zeroDebtExit.reservedBorrower, "GATED")} is still reserved for your deferred withdrawal and stays yours.`
+                  : ""}
+              </>
+            )}
             {loan.gatedAuthorized === false
               ? " The GATED issuer has not authorized this escrow, so GATED deliveries are deferred in the escrow until it is authorized."
               : ""}

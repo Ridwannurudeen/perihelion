@@ -136,6 +136,7 @@ export function TitleMode({
     await performAction(
       {
         key: `title:${escrow}`,
+        actionKey: `title:${escrow}`,
         role: activeRole,
         action: `TitleDesk.deliver · ${shortAddress(escrow, 5, 4)}`,
         sources: ["titleDesk"],

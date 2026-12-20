@@ -610,31 +610,32 @@ export function participantChecklist(
 
   const exit: ParticipantStep =
     input.loanStatus === "Settled"
-      ? cancelled
+      ? !amountsKnown || !claimsKnown
         ? {
             id: "exit",
             title: "Repay or settle the loan",
             owner: "borrower",
-            state: "done",
-            detail:
-              "The loan was cancelled while Funded: the buyer recovered the reserve and no borrower draw, buyer claim or borrower withdrawal remains.",
+            state: "unknown",
+            detail: cancelled
+              ? "The loan was cancelled while Funded, but the remaining buyer claim and borrower withdrawal could not be read."
+              : "The loan is settled, but the outstanding buyer claim and borrower withdrawal could not be read.",
           }
-        : !amountsKnown || !claimsKnown
+        : buyerClaimPending || borrowerWithdrawalPending
           ? {
               id: "exit",
               title: "Repay or settle the loan",
               owner: "borrower",
-              state: "unknown",
-              detail:
-                "The loan is settled, but the outstanding buyer claim and borrower withdrawal could not be read.",
+              state: "todo",
+              detail: `${cancelled ? "The loan was cancelled while Funded, but some balances remain" : "The loan is settled, but some exits remain"}. Buyer claim outstanding: ${formatUnits(input.buyerClaimableGated ?? 0n, { minFractionDigits: 0 })} GATED and ${formatUnits(input.escrowUsdcCash ?? 0n, { minFractionDigits: 0 })} USDC. Borrower withdrawal outstanding: ${formatUnits(input.borrowerGatedOwed ?? 0n, { minFractionDigits: 0 })} GATED.`,
             }
-          : buyerClaimPending || borrowerWithdrawalPending
+          : cancelled
             ? {
                 id: "exit",
                 title: "Repay or settle the loan",
                 owner: "borrower",
-                state: "todo",
-                detail: `The loan is settled, but some exits remain. Buyer claim outstanding: ${formatUnits(input.buyerClaimableGated ?? 0n, { minFractionDigits: 0 })} GATED and ${formatUnits(input.escrowUsdcCash ?? 0n, { minFractionDigits: 0 })} USDC. Borrower withdrawal outstanding: ${formatUnits(input.borrowerGatedOwed ?? 0n, { minFractionDigits: 0 })} GATED.`,
+                state: "done",
+                detail:
+                  "The loan was cancelled while Funded: the buyer recovered the reserve and no borrower draw, buyer claim or borrower withdrawal remains.",
               }
             : {
                 id: "exit",

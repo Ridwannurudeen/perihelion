@@ -48,10 +48,10 @@ export interface ZeroDebtExitInput {
 }
 
 export interface ZeroDebtExitPreview {
-  /** NOTE withdrawn from Blend and burned by the exit. */
-  noteBurned: bigint;
-  /** GATED moved to the cover to back orphaned NOTE after the burn. */
-  orphanBacking: bigint;
+  /** NOTE withdrawn from Blend and burned by the exit; null when unknown. */
+  noteBurned: bigint | null;
+  /** GATED moved to the cover to back orphaned NOTE; null when unknown. */
+  orphanBacking: bigint | null;
   /** GATED already reserved for the borrower's deferred withdrawal. */
   reservedBorrower: bigint;
   /** GATED distributable to the borrower on repay or buyer claim on settle. */
@@ -73,12 +73,12 @@ export function zeroDebtExitPreview(
   const reservedBorrower = input.borrowerGated;
   if (input.outstanding < input.noteCollateral) {
     return {
-      noteBurned: input.noteCollateral,
-      orphanBacking: 0n,
+      noteBurned: null,
+      orphanBacking: null,
       reservedBorrower,
       distributable: null,
       unknownReason:
-        "the escrow's withdrawable NOTE exceeds its recorded outstanding NOTE, so the burn amount cannot be established from this snapshot",
+        "the escrow's withdrawable NOTE exceeds its recorded outstanding NOTE, so the burn and backing amounts cannot be established from this snapshot",
     };
   }
   const orphanBacking = input.outstanding - input.noteCollateral;

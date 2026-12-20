@@ -6,6 +6,8 @@ export interface ActivityFeedState {
   result: ActivityResult | null;
   loading: boolean;
   error: string | null;
+  /** Latest scan could not establish a ledger window, kept separate from the result. */
+  unavailable: string | null;
 }
 
 export type ActivityLoader = (query: ActivityQuery) => Promise<ActivityResult>;
@@ -21,6 +23,7 @@ export class ActivityFeed {
     result: null,
     loading: false,
     error: null,
+    unavailable: null,
   };
   private active = false;
   private queued: { query: ActivityQuery; key: string } | null = null;
@@ -40,7 +43,13 @@ export class ActivityFeed {
     if (this.disposed) return;
     if (key !== this.state.queryKey) {
       this.generation += 1;
-      this.state = { queryKey: key, result: null, loading: true, error: null };
+      this.state = {
+        queryKey: key,
+        result: null,
+        loading: true,
+        error: null,
+        unavailable: null,
+      };
       this.onChange(this.state);
     } else {
       this.state = { ...this.state, loading: true };
@@ -69,11 +78,27 @@ export class ActivityFeed {
     this.load(query)
       .then((result) => {
         if (this.disposed || generation !== this.generation) return;
+        if (result.range === null) {
+          // A resolved but unhealthy read cannot establish the ledger window.
+          // Keep the previous successful result for the same query and report
+          // the latest unavailable status separately.
+          this.state = {
+            ...this.state,
+            queryKey: key,
+            loading: false,
+            error: null,
+            unavailable:
+              result.incompleteReason ?? "RPC ledger health is unavailable.",
+          };
+          this.onChange(this.state);
+          return;
+        }
         this.state = {
           queryKey: key,
           result,
           loading: false,
           error: null,
+          unavailable: null,
         };
         this.onChange(this.state);
       })
@@ -83,6 +108,7 @@ export class ActivityFeed {
           ...this.state,
           loading: false,
           error: extractErrorMessage(error),
+          unavailable: null,
         };
         this.onChange(this.state);
       })

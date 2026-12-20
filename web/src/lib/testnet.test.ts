@@ -150,6 +150,13 @@ function overview(overrides: Partial<TestnetOverview> = {}): TestnetOverview {
     noteReserve: { applied: null, queued },
     oracle: { base: null, decimals: 7, resolution: 300, prices: [] },
     coverAuthorized: null,
+    coverConfig: {
+      pool: DEPLOYMENT.contracts.pool,
+      gated: DEPLOYMENT.contracts.gated,
+      note: DEPLOYMENT.contracts.note,
+      cash: DEPLOYMENT.contracts.usdc,
+      governor: DEPLOYMENT.contracts.governor ?? "",
+    },
     fetchedAt: 1,
     rpcUrl: DEPLOYMENT.rpcUrl,
     ...overrides,
@@ -364,6 +371,13 @@ describe("market readiness states", () => {
         poolAdmin: DEPLOYMENT.contracts.governor ?? null,
         governorNote: DEPLOYMENT.contracts.note,
         governorCash: DEPLOYMENT.contracts.usdc,
+        coverConfig: {
+          pool: DEPLOYMENT.contracts.pool,
+          gated: DEPLOYMENT.contracts.gated,
+          note: DEPLOYMENT.contracts.note,
+          cash: DEPLOYMENT.contracts.usdc,
+          governor: DEPLOYMENT.contracts.governor ?? "",
+        },
       },
     });
     expect(stale.authorization).toBe("unknown");
@@ -373,7 +387,7 @@ describe("market readiness states", () => {
     );
   });
 
-  it("does not treat listed loans as a completed demo and requires validated matching evidence", () => {
+  it("requires structured verified completion outcomes tied to matching transactions", () => {
     const listed = deriveMarketReadiness({
       deployment: { ...DEPLOYMENT, loans: [{ escrow: "CBS7VFVVGF4MRHEF6FNBUNG6ZARMWRI5FA3BVOL5KPWE3AWMKLCKRLHU" }] },
       overview: null,
@@ -381,71 +395,266 @@ describe("market readiness states", () => {
     });
     expect(listed.demo.status).toBe("pending");
 
-    const hash = "a".repeat(64);
-    const evidence = parseEvidence({
-      network: "testnet",
-      loans: {
-        A: {
-          status: "recorded",
-          verified: true,
-          cells: {
-            exit: "Repayment",
-            borrowed: "17 USDC",
+    const repayHash = "a".repeat(64);
+    const exitHash = "b".repeat(64);
+    const redeemHash = "c".repeat(64);
+    const openHash = "d".repeat(64);
+    function demoEvidence(options: {
+      aOutcome?: unknown;
+      aTransactionKind?: string;
+      bOutcome?: unknown;
+      bTransactionKind?: string;
+      redemptionOutcome?: unknown;
+      redemptionKind?: string;
+      redemptionTx?: string;
+    } = {}) {
+      return parseEvidence({
+        network: "testnet",
+        loans: {
+          A: {
+            status: "recorded",
+            verified: true,
+            cells: { exit: "Repayment", borrowed: "17 USDC" },
+            transactions: [
+              {
+                label: options.aTransactionKind === "open" ? "Open loan" : "Repay",
+                txHash: options.aTransactionKind === "open" ? openHash : repayHash,
+                network: "testnet",
+                verified: true,
+                kind: options.aTransactionKind ?? "repayment",
+              },
+            ],
+            outcomes: {
+              repayment: options.aOutcome ?? {
+                status: "completed",
+                txHash: repayHash,
+                verified: true,
+              },
+            },
           },
-          transactions: [{ label: "Open loan", txHash: hash, network: "testnet" }],
-        },
-        B: {
-          status: "recorded",
-          verified: true,
-          cells: {
-            exit: "Liquidation and settlement",
-            redemption: "Completed: 17.5 GATED paid",
+          B: {
+            status: "recorded",
+            verified: true,
+            cells: {
+              exit: "Liquidation and settlement",
+              redemption: "Completed: 17.5 GATED paid",
+            },
+            transactions: [
+              {
+                label: "Exit",
+                txHash: exitHash,
+                network: "testnet",
+                verified: true,
+                kind: options.bTransactionKind ?? "liquidation",
+              },
+              {
+                label: "Redeem",
+                txHash: options.redemptionTx ?? redeemHash,
+                network: "testnet",
+                verified: true,
+                kind: options.redemptionKind ?? "redemption",
+              },
+            ],
+            outcomes: {
+              liquidation: options.bOutcome ?? {
+                status: "completed",
+                txHash: exitHash,
+                verified: true,
+              },
+              redemption: options.redemptionOutcome ?? {
+                status: "completed",
+                txHash: redeemHash,
+                verified: true,
+              },
+            },
           },
-          transactions: [{ label: "Redeem", txHash: hash, network: "testnet" }],
         },
-      },
-    });
-    const recorded = deriveMarketReadiness({
-      deployment: DEPLOYMENT,
-      overview: null,
-      market: null,
-      evidence,
-    });
-    expect(recorded.demo.status).toBe("recorded");
+      });
+    }
+    const statusOf = (raw: ReturnType<typeof parseEvidence>) =>
+      deriveMarketReadiness({
+        deployment: DEPLOYMENT,
+        overview: null,
+        market: null,
+        evidence: raw,
+      });
+
+    const evidence = demoEvidence();
+    expect(evidence.loaded).toBe(true);
+    expect(statusOf(evidence).demo.status).toBe("recorded");
 
     const wrongNetwork = deriveMarketReadiness({
-      deployment: { ...DEPLOYMENT, network: "local", networkPassphrase: "Standalone Network ; February 2017" },
+      deployment: {
+        ...DEPLOYMENT,
+        network: "local",
+        networkPassphrase: "Standalone Network ; February 2017",
+      },
       overview: null,
       market: null,
       evidence,
     });
     expect(wrongNetwork.demo.status).toBe("pending");
 
-    const missingRedemption = parseEvidence({
+    const settlement = parseEvidence({
       network: "testnet",
       loans: {
         A: {
           status: "recorded",
           verified: true,
-          cells: { exit: "Repayment" },
-          transactions: [{ label: "Open loan", txHash: hash }],
+          transactions: [
+            { label: "Repay", txHash: repayHash, kind: "repayment", verified: true },
+          ],
+          outcomes: {
+            repayment: { status: "completed", txHash: repayHash, verified: true },
+          },
         },
         B: {
           status: "recorded",
           verified: true,
-          cells: { exit: "Liquidation and settlement" },
-          transactions: [{ label: "Fill", txHash: hash }],
+          transactions: [
+            { label: "Settle", txHash: exitHash, kind: "settlement", verified: true },
+            { label: "Redeem", txHash: redeemHash, kind: "redemption", verified: true },
+          ],
+          outcomes: {
+            settlement: { status: "completed", txHash: exitHash, verified: true },
+            redemption: { status: "completed", txHash: redeemHash, verified: true },
+          },
         },
       },
     });
+    expect(statusOf(settlement).demo.status).toBe("recorded");
+
     expect(
-      deriveMarketReadiness({
-        deployment: DEPLOYMENT,
-        overview: null,
-        market: null,
-        evidence: missingRedemption,
-      }).demo.status,
+      statusOf(demoEvidence({ redemptionOutcome: { status: "failed", txHash: redeemHash, verified: true } })).demo.status,
     ).toBe("pending");
+    expect(
+      statusOf(demoEvidence({ redemptionOutcome: { status: "cancelled", txHash: redeemHash, verified: true } })).demo.status,
+    ).toBe("pending");
+    expect(
+      statusOf(demoEvidence({ aOutcome: { status: "pending", verified: true } })).demo.status,
+    ).toBe("pending");
+    expect(
+      statusOf(demoEvidence({ redemptionOutcome: { status: "completed", txHash: redeemHash } })).demo.status,
+    ).toBe("recorded");
+    // A repayment outcome pointing at an opening transaction does not count.
+    expect(
+      statusOf(
+        demoEvidence({
+          aOutcome: { status: "completed", txHash: openHash, verified: true },
+          aTransactionKind: "open",
+        }),
+      ).demo.status,
+    ).toBe("pending");
+    // A completed outcome whose hash does not match any transaction does not count.
+    expect(
+      statusOf(
+        demoEvidence({
+          redemptionTx: "e".repeat(64),
+        }),
+      ).demo.status,
+    ).toBe("pending");
+    expect(
+      statusOf(demoEvidence({ redemptionOutcome: { status: "completed", verified: true } })).demo.status,
+    ).toBe("pending");
+    expect(
+      statusOf(demoEvidence({ bOutcome: { status: "failed", txHash: exitHash, verified: true } })).demo.status,
+    ).toBe("pending");
+  });
+
+  it("blocks origination when the cover instance configuration is unknown or mismatched", () => {
+    const base = {
+      deployed: {
+        pool: true,
+        note: true,
+        cover: true,
+        governor: true,
+        oracle: true,
+        titleDesk: true,
+      },
+      noteReserve: { applied: appliedReserve(), queued: null },
+      coverAuthorized: true,
+    };
+    const matching = {
+      pool: DEPLOYMENT.contracts.pool,
+      gated: DEPLOYMENT.contracts.gated,
+      note: DEPLOYMENT.contracts.note,
+      cash: DEPLOYMENT.contracts.usdc,
+      governor: DEPLOYMENT.contracts.governor ?? "",
+    };
+    const unknown = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({ ...base, coverConfig: null }),
+      market: null,
+    });
+    expect(unknown.origination.ready).toBe(false);
+    expect(unknown.origination.blockers).toContain(
+      "Cover configuration is unknown",
+    );
+
+    const wrongPool = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({
+        ...base,
+        coverConfig: { ...matching, pool: "COTHERPOOL" },
+      }),
+      market: null,
+    });
+    expect(wrongPool.origination.blockers).toContain(
+      "Cover pool configuration does not match the deployment pool",
+    );
+
+    const wrongWiring = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({
+        ...base,
+        coverConfig: {
+          ...matching,
+          governor: "COTHERGOV",
+          note: DEPLOYMENT.contracts.usdc,
+          cash: DEPLOYMENT.contracts.note,
+          gated: DEPLOYMENT.contracts.usdc,
+        },
+      }),
+      market: null,
+    });
+    expect(wrongWiring.origination.blockers).toEqual(
+      expect.arrayContaining([
+        "Cover GATED configuration does not match the deployment GATED",
+        "Cover governor configuration does not match the deployment governor",
+        "Cover NOTE configuration does not match the deployment NOTE",
+        "Cover cash configuration does not match the deployment USDC",
+        "Cover governor configuration does not match the current pool admin",
+        "Cover NOTE configuration does not match the governor's NOTE",
+        "Cover cash configuration does not match the governor's cash",
+      ]),
+    );
+
+    // A current market read with an unknown cover configuration stays blocked.
+    const currentUnknown = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview(base),
+      market: {
+        ledger: 1,
+        ledgerTime: 1,
+        pooledNotes: 0n,
+        pooledGated: 0n,
+        pendingNotes: 0n,
+        secondsPerLedger: 5,
+        poolStatus: 0,
+        noteReserve: appliedReserve(),
+        usdcReserve: appliedReserve(),
+        gatedAdmin: null,
+        coverAuthorized: true,
+        poolAdmin: DEPLOYMENT.contracts.governor ?? null,
+        governorNote: DEPLOYMENT.contracts.note,
+        governorCash: DEPLOYMENT.contracts.usdc,
+        coverConfig: null,
+      },
+    });
+    expect(currentUnknown.origination.ready).toBe(false);
+    expect(currentUnknown.origination.blockers).toContain(
+      "Cover configuration is unknown",
+    );
   });
 
   it("blocks origination when the NOTE lending factor is unknown", () => {

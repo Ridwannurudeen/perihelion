@@ -96,6 +96,7 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
     const out = await ctx.performAction(
       {
         key: `gated:${target}:${allow ? "allow" : "revoke"}`,
+        actionKey: `gated:${target}:${allow ? "allow" : "revoke"}`,
         role,
         action: allow ? "Authorize on GATED" : "Revoke on GATED",
         sources: ["sac"],
@@ -130,6 +131,7 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
     await ctx.performAction(
       {
         key: "gated-mint",
+        actionKey: `gated-mint:${target}:${amount}`,
         role,
         action: "Mint GATED",
         sources: ["sac"],

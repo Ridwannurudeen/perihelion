@@ -145,6 +145,8 @@ describe("borrower's held GATED", () => {
       borrowerGated: 0n,
     });
     expect(unknown?.distributable).toBeNull();
+    expect(unknown?.noteBurned).toBeNull();
+    expect(unknown?.orphanBacking).toBeNull();
     expect(unknown?.unknownReason).toContain("exceeds");
     expect(
       zeroDebtExitPreview({

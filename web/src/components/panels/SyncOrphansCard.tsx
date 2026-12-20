@@ -30,6 +30,7 @@ export function SyncOrphansCard({ ctx }: { ctx: ConsoleContext }) {
     await ctx.performAction(
       {
         key,
+        actionKey: `sync-orphans:${escrow}`,
         role,
         action: "Sync orphaned NOTE",
         sources: ["escrow", "cover", "sac"],

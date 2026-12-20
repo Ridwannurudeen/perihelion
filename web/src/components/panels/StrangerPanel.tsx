@@ -66,6 +66,7 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
     await ctx.performAction(
       {
         key: "attack-take-gated-register",
+        actionKey: "attack-take-gated-register",
         role,
         action: "Take GATED · register",
         sources: ["cover", "sac"],
@@ -85,6 +86,7 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
     await ctx.performAction(
       {
         key: "attack-take-gated-withdraw",
+        actionKey: `attack-take-gated-withdraw:${rawNotePosition}`,
         role,
         action: "Take GATED · withdraw",
         sources: ["note", "sac", "pool"],
@@ -110,6 +112,7 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
     await ctx.performAction(
       {
         key: "attack-redeem-open",
+        actionKey: `attack-redeem-open:${amount}`,
         role,
         action: "Redeem against open loan",
         sources: ["note", "cover", "sac"],
@@ -135,6 +138,7 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
     await ctx.performAction(
       {
         key: "attack-borrow-note",
+        actionKey: `attack-borrow-note:${borrowCollateral.value}:${borrowNote.value}`,
         role,
         action: "Borrow NOTE",
         sources: ["pool", "sac"],

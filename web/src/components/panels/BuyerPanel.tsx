@@ -81,6 +81,7 @@ export function BuyerPanel({
     await ctx.performAction(
       {
         key: newLoanKey,
+        actionKey: `open-loan:${borrower}:${reserveAmount}:${maturity}`,
         role,
         action: "Open loan (cover.open_loan)",
         actionType: "open_loan",
@@ -109,6 +110,7 @@ export function BuyerPanel({
     await ctx.performAction(
       {
         key: `cancel:${escrow}`,
+        actionKey: `cancel:${escrow}`,
         role,
         action: "Cancel funded escrow",
         sources: ["escrow", "sac"],
@@ -126,6 +128,7 @@ export function BuyerPanel({
     await ctx.performAction(
       {
         key: `claim:${escrow}`,
+        actionKey: `claim:${escrow}`,
         role,
         action: "Claim escrow",
         sources: ["escrow", "sac"],

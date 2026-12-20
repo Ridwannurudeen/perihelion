@@ -5,6 +5,8 @@
  * from a validated hash on matching testnet provenance.
  */
 
+import type { NetworkName } from "./deployment";
+
 export type EvidenceCellKey =
   | "startingCollateral"
   | "reservedCash"
@@ -59,18 +61,47 @@ const CELL_ALIASES: Record<EvidenceCellKey, readonly string[]> = {
   redemption: ["redemption", "redemptionResult", "redeem"],
 };
 
+export type EvidenceTransactionKind =
+  | "open"
+  | "repayment"
+  | "liquidation"
+  | "settlement"
+  | "redemption"
+  | "other";
+
 export interface EvidenceTransaction {
   label: string;
   txHash: string;
+  /** Explicit role of this transaction in the loan lifecycle. */
+  kind: EvidenceTransactionKind | null;
   /** Canonical public explorer URL, only for validated testnet provenance. */
   url: string | null;
   network: string | null;
+}
+
+export type EvidenceOutcomeKind =
+  | "repayment"
+  | "liquidation"
+  | "settlement"
+  | "redemption";
+
+export type EvidenceOutcomeStatus =
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "pending";
+
+export interface EvidenceOutcome {
+  status: EvidenceOutcomeStatus;
+  /** Transaction hash the outcome is tied to, required when completed. */
+  txHash: string | null;
 }
 
 export interface EvidenceLoan {
   status: "pending" | "recorded";
   cells: Partial<Record<EvidenceCellKey, string>>;
   transactions: EvidenceTransaction[];
+  outcomes: Partial<Record<EvidenceOutcomeKind, EvidenceOutcome>>;
 }
 
 export interface EvidenceView {
@@ -144,6 +175,32 @@ function pick(record: Record<string, unknown>, aliases: readonly string[]): unkn
   return undefined;
 }
 
+const FINANCIAL_UNITS = new Set(["USDC", "GATED", "NOTE"]);
+const DECIMAL_TOKEN = /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/;
+const OBSERVATION_KEYS = new Set([
+  "verified",
+  "verification",
+  "verificationstatus",
+  "display",
+  "text",
+  "value",
+  "amount",
+  "result",
+  "unit",
+]);
+
+function isDecimalToken(value: string): boolean {
+  return DECIMAL_TOKEN.test(value.trim());
+}
+
+function isFinancialText(text: string): boolean {
+  const tokens = text.trim().split(/\s+/);
+  const amount = tokens[0];
+  if (!amount || !isDecimalToken(amount)) return false;
+  if (tokens.length > 1 && !FINANCIAL_UNITS.has(tokens[1]!)) return false;
+  return true;
+}
+
 function hasUnsafeNumber(value: unknown): boolean {
   if (typeof value === "number") {
     return !Number.isSafeInteger(value);
@@ -200,7 +257,7 @@ function parseCell(
     const trimmed = raw.trim();
     if (trimmed === "") return { kind: "unverified" };
     if (!loanVerified) return { kind: "unverified" };
-    if (FINANCIAL_CELLS.has(key) && !/^[+-]?\d[\d,]*(\.\d+)?(?:\s|$)/.test(trimmed)) {
+    if (FINANCIAL_CELLS.has(key) && !isFinancialText(trimmed)) {
       return {
         kind: "error",
         error: `${key} must be a decimal string`,
@@ -210,6 +267,14 @@ function parseCell(
   }
   if (!isRecord(raw)) {
     return { kind: "error", error: `${key} has an invalid value shape` };
+  }
+  for (const name of Object.keys(raw)) {
+    if (!OBSERVATION_KEYS.has(normalizedKey(name))) {
+      return {
+        kind: "error",
+        error: `${key} has unexpected observation field ${name}`,
+      };
+    }
   }
   const verification = verificationOf(raw);
   if (verification === "error") {
@@ -227,9 +292,15 @@ function parseCell(
       };
     }
   }
+  if (raw.unit !== undefined && raw.unit !== null) {
+    const unit = displayString(raw.unit);
+    if (!unit || !FINANCIAL_UNITS.has(unit)) {
+      return { kind: "error", error: `${key}.unit is not a permitted unit` };
+    }
+  }
   if (raw.amount !== undefined && raw.amount !== null) {
     const amountText = displayString(raw.amount);
-    if (!amountText || !/^[+-]?\d+(\.\d+)?$/.test(amountText)) {
+    if (!amountText || !isDecimalToken(amountText)) {
       return { kind: "error", error: `${key}.amount must be a decimal string` };
     }
   }
@@ -244,7 +315,7 @@ function parseCell(
   if (!text) {
     return { kind: "error", error: `${key}.${field} must be a non-empty string` };
   }
-  if (field === "amount" && !/^[+-]?\d+(\.\d+)?$/.test(text)) {
+  if (field === "amount" && !isDecimalToken(text)) {
     return {
       kind: "error",
       error: `${key}.amount must be a decimal string`,
@@ -253,7 +324,7 @@ function parseCell(
   if (
     FINANCIAL_CELLS.has(key) &&
     field !== "amount" &&
-    !/^[+-]?\d[\d,]*(\.\d+)?(?:\s|$)/.test(text)
+    !isFinancialText(text)
   ) {
     return { kind: "error", error: `${key} must be a decimal string` };
   }
@@ -261,7 +332,151 @@ function parseCell(
 }
 
 function pendingLoan(): EvidenceLoan {
-  return { status: "pending", cells: {}, transactions: [] };
+  return { status: "pending", cells: {}, transactions: [], outcomes: {} };
+}
+
+function parseTransactionKind(value: string): EvidenceTransactionKind | null {
+  const normalized = value.trim().toLowerCase().replace(/[^a-z]/g, "");
+  switch (normalized) {
+    case "open":
+    case "openloan":
+    case "fund":
+      return "open";
+    case "repay":
+    case "repayment":
+    case "repaid":
+      return "repayment";
+    case "liquidate":
+    case "liquidation":
+    case "liquidated":
+      return "liquidation";
+    case "settle":
+    case "settlement":
+    case "settled":
+      return "settlement";
+    case "redeem":
+    case "redemption":
+    case "redeemcomplete":
+    case "redeemcompleted":
+      return "redemption";
+    case "other":
+      return "other";
+    default:
+      return null;
+  }
+}
+
+function normalizeOutcomeKind(key: string): EvidenceOutcomeKind | null {
+  const normalized = normalizedKey(key);
+  switch (normalized) {
+    case "repayment":
+    case "repay":
+      return "repayment";
+    case "liquidation":
+    case "liquidate":
+      return "liquidation";
+    case "settlement":
+    case "settle":
+      return "settlement";
+    case "redemption":
+    case "redeem":
+      return "redemption";
+    default:
+      return null;
+  }
+}
+
+function parseOutcomeStatus(value: string): EvidenceOutcomeStatus | null {
+  const normalized = value.trim().toLowerCase();
+  switch (normalized) {
+    case "completed":
+    case "complete":
+    case "success":
+    case "succeeded":
+    case "done":
+      return "completed";
+    case "failed":
+    case "failure":
+      return "failed";
+    case "cancelled":
+    case "canceled":
+      return "cancelled";
+    case "pending":
+    case "queued":
+      return "pending";
+    default:
+      return null;
+  }
+}
+
+const OUTCOME_KEYS = new Set([
+  "status",
+  "state",
+  "result",
+  "txhash",
+  "hash",
+  "tx",
+  "transaction",
+  "verified",
+  "verification",
+  "verificationstatus",
+]);
+
+function parseOutcome(
+  kind: EvidenceOutcomeKind,
+  raw: unknown,
+  loanVerified: boolean,
+): ParseResult<EvidenceOutcome | null> {
+  if (!isRecord(raw)) {
+    return { ok: false, error: `outcome ${kind} must be an object` };
+  }
+  for (const name of Object.keys(raw)) {
+    if (!OUTCOME_KEYS.has(normalizedKey(name))) {
+      return {
+        ok: false,
+        error: `outcome ${kind} has unexpected field ${name}`,
+      };
+    }
+  }
+  const verification = verificationOf(raw);
+  if (verification === "error") {
+    return {
+      ok: false,
+      error: `outcome ${kind} has an invalid verification marker`,
+    };
+  }
+  const verified =
+    verification === "verified" || (verification === "none" && loanVerified);
+  if (!verified) return { ok: true, value: null };
+  const rawStatus = pick(raw, ["status", "state", "result"]);
+  if (typeof rawStatus !== "string") {
+    return { ok: false, error: `outcome ${kind} status must be a string` };
+  }
+  const status = parseOutcomeStatus(rawStatus);
+  if (!status) {
+    return {
+      ok: false,
+      error: `outcome ${kind} has invalid status "${rawStatus}"`,
+    };
+  }
+  const rawHash = pick(raw, ["txHash", "hash", "tx", "transaction"]);
+  let txHash: string | null = null;
+  if (rawHash !== undefined) {
+    if (typeof rawHash !== "string" || !/^[0-9a-fA-F]{64}$/.test(rawHash)) {
+      return {
+        ok: false,
+        error: `outcome ${kind} txHash must be 64 hex characters`,
+      };
+    }
+    txHash = rawHash.toLowerCase();
+  }
+  if (status === "completed" && txHash === null) {
+    return {
+      ok: false,
+      error: `completed outcome ${kind} needs a transaction reference`,
+    };
+  }
+  return { ok: true, value: { status, txHash } };
 }
 
 const LOAN_METADATA_KEYS = new Set([
@@ -273,6 +488,7 @@ const LOAN_METADATA_KEYS = new Set([
   "values",
   "results",
   "transactions",
+  "outcomes",
   "observed",
   "records",
   "steps",
@@ -309,6 +525,7 @@ function parseTransactions(
       transactions.push({
         label: "Transaction",
         txHash: item,
+        kind: null,
         url:
           rootNetwork === "testnet"
             ? `https://stellar.expert/explorer/testnet/tx/${item.toLowerCase()}`
@@ -334,6 +551,8 @@ function parseTransactions(
       "verified",
       "verification",
       "verificationstatus",
+      "kind",
+      "purpose",
       // Explicit URL/explorer fields are tolerated in input but never read;
       // the displayed link is always built from the validated hash/network.
       "url",
@@ -377,9 +596,24 @@ function parseTransactions(
       }
       label = rawLabel.trim();
     }
+    const rawKind = pick(item, ["kind", "purpose"]);
+    let kind: EvidenceTransactionKind | null = null;
+    if (rawKind !== undefined) {
+      if (typeof rawKind !== "string") {
+        return { ok: false, error: "transaction kind must be a string" };
+      }
+      kind = parseTransactionKind(rawKind);
+      if (!kind) {
+        return {
+          ok: false,
+          error: `transaction kind "${rawKind}" is not supported`,
+        };
+      }
+    }
     transactions.push({
       label,
       txHash: rawHash,
+      kind,
       url:
         rootNetwork === "testnet" && network === "testnet"
           ? `https://stellar.expert/explorer/testnet/tx/${rawHash.toLowerCase()}`
@@ -468,14 +702,37 @@ function parseLoan(
     return { ok: false, error: `loan ${label} ${txResult.error}` };
   }
   const transactions = txResult.value;
+  const outcomes: Partial<Record<EvidenceOutcomeKind, EvidenceOutcome>> = {};
+  const rawOutcomes = pick(raw, ["outcomes"]);
+  if (rawOutcomes !== undefined && rawOutcomes !== null) {
+    if (!isRecord(rawOutcomes)) {
+      return { ok: false, error: `loan ${label} outcomes must be an object` };
+    }
+    for (const [key, value] of Object.entries(rawOutcomes)) {
+      const kind = normalizeOutcomeKind(key);
+      if (!kind) {
+        return {
+          ok: false,
+          error: `loan ${label} outcomes has unexpected field ${key}`,
+        };
+      }
+      const parsed = parseOutcome(kind, value, loanVerified);
+      if (!parsed.ok) {
+        return { ok: false, error: `loan ${label} ${parsed.error}` };
+      }
+      if (parsed.value) outcomes[kind] = parsed.value;
+    }
+  }
   const status: "pending" | "recorded" =
-    Object.keys(cells).length > 0 || transactions.length > 0
+    Object.keys(cells).length > 0 ||
+    transactions.length > 0 ||
+    Object.keys(outcomes).length > 0
       ? "recorded"
       : "pending";
   if (explicitStatus === "recorded" && status !== "recorded") {
     return { ok: true, value: pendingLoan() };
   }
-  return { ok: true, value: { status, cells, transactions } };
+  return { ok: true, value: { status, cells, transactions, outcomes } };
 }
 
 function pickLoan(root: Record<string, unknown>, label: "A" | "B"): unknown {
@@ -592,6 +849,66 @@ export function parseEvidence(raw: unknown): EvidenceView {
     network,
     states,
     loans: { A: loanA.value, B: loanB.value },
+  };
+}
+
+/**
+ * Derive the finished two-loan demonstration state only from explicit,
+ * verified outcomes tied to matching transaction kinds on the same network.
+ */
+export function demoCompletionFromEvidence(
+  evidence: EvidenceView | null | undefined,
+  network: NetworkName,
+): { status: "pending" | "recorded" | "unknown"; detail: string } {
+  if (!evidence || !evidence.loaded || evidence.error) {
+    return {
+      status: "pending",
+      detail:
+        "The two-loan demonstration is pending, runs 26–28 Dec: no validated evidence is loaded.",
+    };
+  }
+  if (evidence.network !== network) {
+    return {
+      status: "pending",
+      detail: `The demonstration is pending, runs 26–28 Dec: evidence is for ${evidence.network ?? "an unknown network"}, not ${network}.`,
+    };
+  }
+  const a = evidence.loans.A;
+  const b = evidence.loans.B;
+  const outcomeCompleted = (
+    loan: EvidenceLoan,
+    kind: EvidenceOutcomeKind,
+  ): boolean => {
+    if (loan.status !== "recorded") return false;
+    const outcome = loan.outcomes[kind];
+    if (!outcome || outcome.status !== "completed" || !outcome.txHash) {
+      return false;
+    }
+    return loan.transactions.some(
+      (tx) =>
+        tx.kind === kind &&
+        tx.txHash.toLowerCase() === outcome.txHash?.toLowerCase(),
+    );
+  };
+  const aRepayment = outcomeCompleted(a, "repayment");
+  const bExit =
+    outcomeCompleted(b, "liquidation") ||
+    outcomeCompleted(b, "settlement");
+  const redemptionComplete = outcomeCompleted(b, "redemption");
+  if (aRepayment && bExit && redemptionComplete) {
+    return {
+      status: "recorded",
+      detail:
+        "Validated, matching-network evidence records Loan A repayment, Loan B liquidation or settlement, and completed redemption.",
+    };
+  }
+  const missing: string[] = [];
+  if (!aRepayment) missing.push("Loan A completed repayment");
+  if (!bExit) missing.push("Loan B completed liquidation or settlement");
+  if (!redemptionComplete) missing.push("Loan B completed redemption");
+  return {
+    status: "pending",
+    detail: `The two-loan demonstration is pending: validated, matching-network evidence is needed for ${missing.join(", ")}.`,
   };
 }
 

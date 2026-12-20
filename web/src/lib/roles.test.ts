@@ -482,6 +482,45 @@ describe("guided participant checklist", () => {
     expect(cancelledById.get("exit")?.detail).toContain("cancelled while Funded");
   });
 
+  it("does not declare a cancelled loan complete while balances remain or claims are unknown", () => {
+    const remaining = participantChecklist({
+      ...input,
+      loanStatus: "Settled",
+      escrowAuthorized: false,
+      borrowed: 0n,
+      collateralAmount: 0n,
+      buyerClaimableGated: 5_000_000n,
+      escrowUsdcCash: 3_000_000n,
+      borrowerGatedOwed: 2_000_000n,
+    });
+    const remainingById = new Map(remaining.map((step) => [step.id, step]));
+    expect(remainingById.get("draw")?.state).toBe("blocked");
+    expect(remainingById.get("exit")?.state).toBe("todo");
+    expect(remainingById.get("exit")?.detail).toContain(
+      "cancelled while Funded, but some balances remain",
+    );
+    expect(remainingById.get("exit")?.detail).toContain(
+      "Buyer claim outstanding: 0.5 GATED and 0.3 USDC",
+    );
+    expect(remainingById.get("exit")?.detail).toContain(
+      "Borrower withdrawal outstanding: 0.2 GATED",
+    );
+
+    const unknown = participantChecklist({
+      ...input,
+      loanStatus: "Settled",
+      escrowAuthorized: false,
+      borrowed: 0n,
+      collateralAmount: 0n,
+      buyerClaimableGated: null,
+      escrowUsdcCash: null,
+      borrowerGatedOwed: null,
+    });
+    const unknownExit = unknown.find((step) => step.id === "exit");
+    expect(unknownExit?.state).toBe("unknown");
+    expect(unknownExit?.detail).toContain("cancelled while Funded");
+  });
+
   it("shows buyer claims and borrower withdrawals separately after settlement", () => {
     const outstanding = participantChecklist({
       ...input,

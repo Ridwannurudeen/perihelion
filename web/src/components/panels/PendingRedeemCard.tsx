@@ -117,6 +117,7 @@ export function PendingRedeemCard({
     const out = await ctx.performAction(
       {
         key,
+        actionKey: `complete-redeem:${holder}`,
         role,
         action: "Complete redemption",
         sources: ["cover", "sac"],
@@ -152,6 +153,7 @@ export function PendingRedeemCard({
     await ctx.performAction(
       {
         key: cancelKey,
+        actionKey: `cancel-redeem:${holder}`,
         role,
         action: "Cancel request",
         sources: ["cover"],

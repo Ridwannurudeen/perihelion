@@ -76,6 +76,7 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
     await ctx.performAction(
       {
         key,
+        actionKey: `settle:${escrow}:${topup}`,
         role,
         action: "Settle loan",
         sources: ["escrow", "cover", "pool", "note", "sac"],
@@ -125,7 +126,9 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
           </div>
           <p className={`settle-branch settle-branch-${plan.branch}`}>
             {loan.debt === 0n && loan.noteCollateralRaw > 0n
-              ? zeroDebtExit
+              ? zeroDebtExit &&
+                zeroDebtExit.noteBurned !== null &&
+                zeroDebtExit.orphanBacking !== null
                 ? `Expected path: Blend holds no USDC debt but the escrow still holds ${formatAmount(loan.noteCollateral, "NOTE")} of NOTE collateral. Settle withdraws and burns ${formatAmount(zeroDebtExit.noteBurned, "NOTE")}, reserves ${formatAmount(zeroDebtExit.orphanBacking, "GATED")} for orphaned NOTE backing and leaves ${
                     zeroDebtExit.distributable !== null
                       ? formatAmount(zeroDebtExit.distributable, "GATED")
@@ -139,7 +142,15 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
                       ? " GATED deliveries are deferred while the escrow is not authorized on GATED."
                       : ""
                   }`
-                : "Expected path: Blend holds no USDC debt but the escrow still holds NOTE collateral. Settle withdraws and burns the NOTE, reserves GATED for orphaned NOTE backing, and leaves the excess and the reserve for the buyer's claim; the exact remaining GATED cannot be established from this snapshot. Borrower repay instead returns the excess GATED to the borrower."
+                : `Expected path: Blend holds no USDC debt but the escrow still holds ${formatAmount(loan.noteCollateral, "NOTE")} of NOTE collateral. Settle withdraws and burns the NOTE it can establish, reserves GATED for orphaned NOTE backing, and leaves the excess and the reserve for the buyer's claim. The exact NOTE burn, orphan backing and remaining GATED cannot be established from this snapshot: ${zeroDebtExit?.unknownReason ?? "the NOTE backing is unknown"}.${
+                    zeroDebtExit && zeroDebtExit.reservedBorrower > 0n
+                      ? ` ${formatAmount(zeroDebtExit.reservedBorrower, "GATED")} stays reserved for the borrower's withdrawal.`
+                      : ""
+                  } Borrower repay instead returns the excess GATED to the borrower.${
+                    loan.gatedAuthorized === false
+                      ? " GATED deliveries are deferred while the escrow is not authorized on GATED."
+                      : ""
+                  }`
               : loan.debt === 0n
                 ? "Expected path: Blend holds no debt for this escrow (a full liquidation fill clears it), so settle only burns any NOTE left and pools any orphaned NOTE; the reserve stays for the buyer's claim."
                 : plan.branch === "coverFill"

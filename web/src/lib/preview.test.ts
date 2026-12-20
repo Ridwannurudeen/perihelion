@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { drawPreviewKey, previewOpenEscrow } from "./actions";
+import {
+  drawPreviewKey,
+  previewOpenEscrow,
+  shownDrawPreview,
+} from "./actions";
 import type { Deployment } from "./deployment";
 
 const DEPLOYMENT: Deployment = {
@@ -51,6 +55,14 @@ describe("draw preview identity and availability", () => {
         100,
       ),
     ).not.toBe(base);
+  });
+
+  it("removes a stored result synchronously when the preview key changes", () => {
+    const accepted = { status: "ok" as const };
+    const stored = { key: "old-key", preview: accepted };
+    expect(shownDrawPreview("new-key", stored)).toEqual({ status: "pending" });
+    expect(shownDrawPreview("old-key", stored)).toBe(accepted);
+    expect(shownDrawPreview(null, stored)).toBeNull();
   });
 
   it("distinguishes an unavailable RPC read from a simulation rejection", async () => {

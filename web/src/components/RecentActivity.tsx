@@ -79,6 +79,7 @@ export function RecentActivity({
     result: null,
     loading: true,
     error: null,
+    unavailable: null,
   });
   const [reloadTick, setReloadTick] = useState(0);
   const feedRef = useRef<ActivityFeed | null>(null);
@@ -227,6 +228,14 @@ export function RecentActivity({
       {state.error ? (
         <Notice tone="error" title="Could not read the event log">
           {state.error}
+        </Notice>
+      ) : null}
+      {state.unavailable ? (
+        <Notice tone="warn" title="Latest event scan could not read ledger health">
+          {state.unavailable}
+          {result
+            ? " The last successful scan for this query is shown below."
+            : " No successful scan is available for this query yet."}
         </Notice>
       ) : null}
       {result ? (

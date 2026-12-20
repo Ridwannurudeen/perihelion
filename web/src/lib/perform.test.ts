@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Address, nativeToScVal, scValToNative, type xdr } from "@stellar/stellar-sdk";
 import { Api } from "@stellar/stellar-sdk/rpc";
 import {
-  OnChainActionError,
   SubmissionRefusalError,
   checkTransactionStatus,
   decodeOpenLoanEscrow,
@@ -11,17 +10,27 @@ import {
   type SignedEnvelope,
   type SubmittableTransaction,
   type SubmissionTransport,
+  type TransactionCheck,
+  type TxOutcome,
 } from "./actions";
 import type { Deployment } from "./deployment";
 import type { DecodedError } from "./errors";
 import {
+  ActionRunner,
   appendEscrowOnce,
   applyTransactionCheck,
-  buildPendingReceipt,
   classifyActionFailure,
   unresolvedReceiptForAction,
+  type ActionRunnerDeps,
+  type ActionSpec,
 } from "./perform";
-import { loadReceipts, saveReceipts } from "./storage";
+import {
+  STORAGE_KEYS,
+  loadReceipts,
+  loadStringList,
+  persistReceipts,
+  saveStringList,
+} from "./storage";
 import type { ActionReceipt } from "./types";
 
 function decoded(overrides: Partial<DecodedError>): DecodedError {
@@ -150,6 +159,21 @@ describe("receipt failure classification", () => {
 });
 
 const HASH = "b".repeat(64);
+function blockerFor(hash: string, actionKey: string): ActionReceipt {
+  return {
+    id: "blocker",
+    time: 1,
+    role: "buyer",
+    action: "Open loan (cover.open_loan)",
+    actionKey,
+    status: "unknown",
+    ok: false,
+    summary: "Waiting for confirmation.",
+    txHash: hash,
+    network: "local",
+    scope: "local.cover.pool",
+  };
+}
 const ESCROW = "CBS7VFVVGF4MRHEF6FNBUNG6ZARMWRI5FA3BVOL5KPWE3AWMKLCKRLHU";
 const COVER = "CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAKXJRRAJ5MMQKTBW5ZJY3ICX";
 const DEPLOYMENT: Deployment = {
@@ -211,11 +235,16 @@ function sendResponse(status: Api.SendTransactionStatus): Api.SendTransactionRes
   return { status, hash: HASH, latestLedger: 10 } as Api.SendTransactionResponse;
 }
 
-function fakeTx(): SubmittableTransaction<string, SignedEnvelope> {
+function fakeTx(
+  timeBounds?: { minTime: string; maxTime: string },
+): SubmittableTransaction<string, SignedEnvelope> {
   let signed: SignedEnvelope | undefined;
   return {
     async sign() {
-      signed = { hash: () => Buffer.from(HASH, "hex") };
+      signed = {
+        hash: () => Buffer.from(HASH, "hex"),
+        ...(timeBounds ? { timeBounds } : {}),
+      };
     },
     get signed() {
       return signed;
@@ -350,58 +379,85 @@ describe("signed submission handling", () => {
     });
   });
 
-  it("survives storage, reload and reconciliation of a timed-out open_loan", async () => {
+  it("persists the signed hash before dispatch, survives reload and reconciles a timed-out open_loan", async () => {
     const store = memoryStorage({});
     vi.stubGlobal("window", { localStorage: store });
     const scope = "local.cover.pool";
-    const receiptId = "r-open";
-    const base = {
-      id: receiptId,
-      time: 1,
-      role: "buyer" as const,
+    const signer = "GBUYER7";
+    const operationKey = `open-loan:borrower:100:200|${signer}`;
+    let receipts: ActionReceipt[] = [];
+    let pendingStates: Array<string | null> = [];
+    let storageDuringSend: ActionReceipt[] | null = null;
+
+    const runner = new ActionRunner({
+      deployment: DEPLOYMENT,
+      storageKey: scope,
+      signerAddress: () => signer,
+      now: () => 1_700_000_000_000,
+      newId: () => "r-open",
+      getReceipts: () => receipts,
+      commitReceipts: (next) => {
+        receipts = persistReceipts(scope, next);
+      },
+      reconcile: async () => null,
+      onPendingChange: (key) => pendingStates.push(key),
+      onRefresh: () => {},
+    });
+    const spec: ActionSpec<string> = {
+      key: "open-loan",
+      actionKey: "open-loan:borrower:100:200",
+      role: "buyer",
       action: "Open loan (cover.open_loan)",
-      actionKey: "open-loan",
-      actionType: "open_loan" as const,
-      network: "local" as const,
-      scope,
+      actionType: "open_loan",
+      sources: ["cover", "pool", "sac"],
+      successSummary: "Opened loan.",
     };
-    let storage = [buildPendingReceipt({
-      ...base,
-      summary: "Submitted; waiting for confirmation.",
-      txHash: HASH,
-    })];
-    saveReceipts(scope, storage);
+    const transport: SubmissionTransport<SignedEnvelope> = {
+      async sendTransaction() {
+        storageDuringSend = loadReceipts(scope);
+        return sendResponse("PENDING");
+      },
+      async getTransaction() {
+        return notFound();
+      },
+    };
 
-    await expect(
-      signAndSubmit(
-        fakeTx(),
-        {
-          reportSubmitted: (hash) => {
-            storage = [
-              buildPendingReceipt({
-                ...base,
-                summary: "Submitted; waiting for confirmation.",
-                txHash: hash,
-              }),
-            ];
-            saveReceipts(scope, storage);
-          },
-        },
-        transportWith("PENDING", [notFound()]),
+    expect(loadReceipts(scope)).toEqual([]);
+    const out = await runner.perform(spec, async () => {
+      const submitted = await signAndSubmit(
+        fakeTx({ minTime: "0", maxTime: "1700000060" }),
+        { reportSubmitted: runner.reportSubmitted },
+        transport,
         { timeoutMs: 0 },
-      ),
-    ).rejects.toBeInstanceOf(OnChainActionError);
+      );
+      const { response: _response, ...rest } = submitted;
+      return { ...rest, signerAddress: signer };
+    });
+    expect(out).toBeNull();
+    expect(storageDuringSend).not.toBeNull();
+    expect(storageDuringSend).toHaveLength(1);
+    expect(storageDuringSend?.[0]).toMatchObject({
+      id: "r-open",
+      status: "pending",
+      txHash: HASH,
+      actionKey: operationKey,
+      validFrom: 0,
+      validUntil: 1_700_000_060,
+    });
 
-    // Reload from storage after the timeout.
+    // Reload from empty storage after the timeout.
     const reloaded = loadReceipts(scope);
     expect(reloaded).toHaveLength(1);
     expect(reloaded[0]).toMatchObject({
-      status: "pending",
+      status: "unknown",
       txHash: HASH,
-      actionKey: "open-loan",
+      actionKey: operationKey,
       actionType: "open_loan",
+      validFrom: 0,
+      validUntil: 1_700_000_060,
     });
-    expect(unresolvedReceiptForAction(reloaded, "open-loan")?.id).toBe(receiptId);
+    expect(unresolvedReceiptForAction(reloaded, operationKey)?.id).toBe("r-open");
+    expect(pendingStates).toEqual(["open-loan", null]);
 
     const check = await checkTransactionStatus(DEPLOYMENT, HASH, async () => success());
     expect(check.status).toBe("confirmed");
@@ -412,10 +468,12 @@ describe("signed submission handling", () => {
     expect(resolved.status).toBe("confirmed");
     expect(resolved.summary).toContain(ESCROW);
     expect(resolved.summary).not.toContain("waiting for confirmation");
-    saveReceipts(scope, [resolved]);
+    persistReceipts(scope, [resolved]);
     expect(loadReceipts(scope)[0]?.status).toBe("confirmed");
-    expect(unresolvedReceiptForAction(loadReceipts(scope), "open-loan")).toBeNull();
-    const trackedOnce = appendEscrowOnce([], escrow);
+    expect(unresolvedReceiptForAction(loadReceipts(scope), operationKey)).toBeNull();
+    const trackedOnce = appendEscrowOnce(loadStringList(STORAGE_KEYS.trackedLoans(scope)), escrow);
+    saveStringList(STORAGE_KEYS.trackedLoans(scope), trackedOnce);
+    expect(loadStringList(STORAGE_KEYS.trackedLoans(scope))).toContain(escrow);
     expect(appendEscrowOnce(trackedOnce, escrow)).toBe(trackedOnce);
 
     // A confirmed on-chain failure clears the retry block after reconciliation.
@@ -423,7 +481,7 @@ describe("signed submission handling", () => {
     expect(failedCheck.status).toBe("failed");
     const failedReceipt = applyTransactionCheck(reloaded[0]!, failedCheck, null);
     expect(failedReceipt.status).toBe("failed");
-    expect(unresolvedReceiptForAction([failedReceipt], "open-loan")).toBeNull();
+    expect(unresolvedReceiptForAction([failedReceipt], operationKey)).toBeNull();
 
     // A returned value that is not a contract id is not tracked.
     const badCheck = await checkTransactionStatus(DEPLOYMENT, HASH, async () => ({
@@ -438,6 +496,274 @@ describe("signed submission handling", () => {
     );
     expect(badReceipt.status).toBe("confirmed");
     expect(badReceipt.summary).toContain("could not be decoded");
+  });
+
+  it("refuses to dispatch when the pending receipt cannot be persisted and verified", async () => {
+    const base = memoryStorage({});
+    const writeOnly = {
+      ...base,
+      setItem: () => {},
+      removeItem: () => {},
+    } as Storage;
+    vi.stubGlobal("window", { localStorage: writeOnly });
+    const scope = "local.cover.pool";
+    let receipts: ActionReceipt[] = [];
+    let sent = 0;
+    const blocked: string[] = [];
+    const runner = new ActionRunner({
+      deployment: DEPLOYMENT,
+      storageKey: scope,
+      signerAddress: () => "GBUYER7",
+      now: () => 1_700_000_000_000,
+      newId: () => "r-blocked",
+      getReceipts: () => receipts,
+      commitReceipts: (next) => {
+        receipts = persistReceipts(scope, next);
+      },
+      reconcile: async () => null,
+      onPendingChange: () => {},
+      onRefresh: () => {},
+      onBlocked: (message) => {
+        if (message) blocked.push(message);
+      },
+    });
+    const transport: SubmissionTransport<SignedEnvelope> = {
+      async sendTransaction() {
+        sent += 1;
+        return sendResponse("PENDING");
+      },
+      async getTransaction() {
+        return notFound();
+      },
+    };
+    const out = await runner.perform(
+      {
+        key: "open-loan",
+        actionKey: "open-loan:borrower:100:200",
+        role: "buyer",
+        action: "Open loan (cover.open_loan)",
+        sources: ["cover", "pool", "sac"],
+        successSummary: "Opened loan.",
+      },
+      async () => {
+        const submitted = await signAndSubmit(
+          fakeTx(),
+          { reportSubmitted: runner.reportSubmitted },
+          transport,
+          { timeoutMs: 0 },
+        );
+        const { response: _response, ...rest } = submitted;
+        return { ...rest, signerAddress: "GBUYER7" };
+      },
+    );
+    expect(out).toBeNull();
+    expect(sent).toBe(0);
+    expect(receipts).toEqual([]);
+    expect(blocked.some((message) => message.includes("could not be saved"))).toBe(
+      true,
+    );
+  });
+
+  it("serializes concurrent retries so two simultaneous requests produce one submission", async () => {
+    const store = memoryStorage({});
+    vi.stubGlobal("window", { localStorage: store });
+    const scope = "local.cover.pool";
+    const signer = "GBUYER7";
+    const operationKey = `open-loan:borrower:100:200|${signer}`;
+    const blocker: ActionReceipt = {
+      id: "old",
+      time: 1,
+      role: "buyer",
+      action: "Open loan (cover.open_loan)",
+      actionKey: operationKey,
+      status: "unknown",
+      ok: false,
+      summary: "Waiting for confirmation.",
+      txHash: HASH,
+      network: "local",
+      scope,
+    };
+    let receipts = persistReceipts(scope, [blocker]);
+    let reconcileCalls = 0;
+    let runCalls = 0;
+    let resolveReconcile!: (check: TransactionCheck) => void;
+    const pendingStates: Array<string | null> = [];
+    const deps: ActionRunnerDeps = {
+      deployment: DEPLOYMENT,
+      storageKey: scope,
+      signerAddress: () => signer,
+      now: () => 1_700_000_000_000,
+      newId: () => "new",
+      getReceipts: () => receipts,
+      commitReceipts: (next) => {
+        receipts = persistReceipts(scope, next);
+      },
+      reconcile: () => {
+        reconcileCalls += 1;
+        return new Promise<TransactionCheck>((resolve) => {
+          resolveReconcile = resolve;
+        });
+      },
+      onPendingChange: (key) => pendingStates.push(key),
+      onRefresh: () => {},
+    };
+    const runner = new ActionRunner(deps);
+    const spec: ActionSpec<string> = {
+      key: "open-loan",
+      actionKey: "open-loan:borrower:100:200",
+      role: "buyer",
+      action: "Open loan (cover.open_loan)",
+      sources: ["cover", "pool", "sac"],
+      successSummary: "Opened loan.",
+    };
+    const run = async (): Promise<TxOutcome<string>> => {
+      runCalls += 1;
+      return { hash: HASH, ledger: 42, result: ESCROW, signerAddress: signer };
+    };
+    const first = runner.perform(spec, run);
+    const second = runner.perform(spec, run);
+    expect(reconcileCalls).toBe(1);
+    expect(runCalls).toBe(0);
+    const expiredCheck: TransactionCheck = {
+      status: "failed",
+      ledger: null,
+      response: null,
+      expired: true,
+    };
+    receipts = persistReceipts(scope, [
+      applyTransactionCheck(blocker, expiredCheck, null),
+    ]);
+    resolveReconcile(expiredCheck);
+    expect(await second).toBeNull();
+    expect(await first).not.toBeNull();
+    expect(runCalls).toBe(1);
+    expect(pendingStates).toEqual(["open-loan", null]);
+    expect(
+      loadReceipts(scope).filter((receipt) => receipt.id === "old")[0]?.status,
+    ).toBe("failed");
+  });
+
+  it("blocks a still-unknown retry with an explanation and scopes operations by signer and parameters", async () => {
+    const store = memoryStorage({});
+    vi.stubGlobal("window", { localStorage: store });
+    const scope = "local.cover.pool";
+    const operationKey = `gated-mint:target:17|GISSUER`;
+    const blocker: ActionReceipt = {
+      id: "old-mint",
+      time: 1,
+      role: "issuer",
+      action: "Mint GATED",
+      actionKey: operationKey,
+      status: "unknown",
+      ok: false,
+      summary: "Waiting for confirmation.",
+      txHash: HASH,
+      network: "local",
+      scope,
+    };
+    let receipts = persistReceipts(scope, [blocker]);
+    let runCalls = 0;
+    let reconcileCalls = 0;
+    const blocked: Array<string | null> = [];
+    const runner = new ActionRunner({
+      deployment: DEPLOYMENT,
+      storageKey: scope,
+      signerAddress: () => "GISSUER",
+      now: () => 1_700_000_000_000,
+      newId: () => "new",
+      getReceipts: () => receipts,
+      commitReceipts: (next) => {
+        receipts = persistReceipts(scope, next);
+      },
+      reconcile: async () => {
+        reconcileCalls += 1;
+        return { status: "unknown", ledger: null, response: null };
+      },
+      onPendingChange: () => {},
+      onRefresh: () => {},
+      onBlocked: (message) => blocked.push(message),
+    });
+    const run = async (): Promise<TxOutcome<null>> => {
+      runCalls += 1;
+      return { hash: HASH, ledger: 42, result: null, signerAddress: "GISSUER" };
+    };
+    const sameSpec: ActionSpec<null> = {
+      key: "gated-mint",
+      actionKey: "gated-mint:target:17",
+      role: "issuer",
+      action: "Mint GATED",
+      sources: ["sac"],
+      successSummary: "Minted.",
+    };
+    expect(await runner.perform(sameSpec, run)).toBeNull();
+    expect(reconcileCalls).toBe(1);
+    expect(runCalls).toBe(0);
+    expect(blocked[blocked.length - 1]).toContain("still unresolved");
+
+    // Different parameters are a different operation, so the old receipt does
+    // not block it.
+    const otherSpec: ActionSpec<null> = {
+      ...sameSpec,
+      actionKey: "gated-mint:target:99",
+    };
+    expect(await runner.perform(otherSpec, run)).not.toBeNull();
+    expect(runCalls).toBe(1);
+  });
+
+  it("resolves an expired NOT_FOUND only when retained history covers the validity window", async () => {
+    const base = notFound();
+    const at = (oldestClose: number, latestClose: number) =>
+      ({
+        ...base,
+        oldestLedgerCloseTime: oldestClose,
+        latestLedgerCloseTime: latestClose,
+      }) as Api.GetTransactionResponse;
+    const window = { submittedAt: 100, validUntil: 150 };
+
+    const covered = await checkTransactionStatus(
+      DEPLOYMENT,
+      HASH,
+      async () => at(50, 200),
+      window,
+    );
+    expect(covered.status).toBe("failed");
+    expect(covered.expired).toBe(true);
+
+    const pruned = await checkTransactionStatus(
+      DEPLOYMENT,
+      HASH,
+      async () => at(120, 200),
+      window,
+    );
+    expect(pruned.status).toBe("unknown");
+    expect(pruned.expired).toBeUndefined();
+
+    const notExpired = await checkTransactionStatus(
+      DEPLOYMENT,
+      HASH,
+      async () => at(50, 140),
+      window,
+    );
+    expect(notExpired.status).toBe("unknown");
+
+    const noWindow = await checkTransactionStatus(
+      DEPLOYMENT,
+      HASH,
+      async () => at(50, 200),
+    );
+    expect(noWindow.status).toBe("unknown");
+
+    const expiredReceipt = applyTransactionCheck(
+      blockerFor(HASH, "open-loan"),
+      covered,
+      null,
+    );
+    expect(expiredReceipt.status).toBe("failed");
+    expect(expiredReceipt.errorLabel).toBe(
+      "Transaction expired before inclusion",
+    );
+    expect(expiredReceipt.summary).toContain("safe to retry");
+    expect(unresolvedReceiptForAction([expiredReceipt], "open-loan")).toBeNull();
   });
 
   it("treats a refusal as not submitted but an ambiguous transport error as unknown", async () => {

@@ -117,6 +117,44 @@ describe("activity feed coordinator", () => {
     expect(feed.getState().result).toBe(fresh);
   });
 
+  it("retains the previous successful result when a later scan resolves without a ledger window", async () => {
+    const loads: Array<ReturnType<typeof deferred<ActivityResult>>> = [];
+    const feed = new ActivityFeed(
+      () => {
+        const next = deferred<ActivityResult>();
+        loads.push(next);
+        return next.promise;
+      },
+      () => {},
+    );
+    feed.request(queryA, "A");
+    const first = result("first");
+    loads[0]!.resolve(first);
+    await flush();
+    expect(feed.getState().result).toBe(first);
+
+    feed.request(queryA, "A");
+    loads[1]!.resolve({
+      events: [],
+      range: null,
+      complete: false,
+      scannedPages: 0,
+      incompleteReason: "RPC reported no ledgers",
+    });
+    await flush();
+    expect(feed.getState().result).toBe(first);
+    expect(feed.getState().unavailable).toContain("no ledgers");
+    expect(feed.getState().loading).toBe(false);
+    expect(feed.getState().error).toBeNull();
+
+    feed.request(queryA, "A");
+    const third = result("third");
+    loads[2]!.resolve(third);
+    await flush();
+    expect(feed.getState().result).toBe(third);
+    expect(feed.getState().unavailable).toBeNull();
+  });
+
   it("retains the previous successful result when a refresh fails", async () => {
     const loads: Array<ReturnType<typeof deferred<ActivityResult>>> = [];
     const feed = new ActivityFeed(

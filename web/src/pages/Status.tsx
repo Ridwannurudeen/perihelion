@@ -1,5 +1,6 @@
 import {
   EVIDENCE_CELLS,
+  demoCompletionFromEvidence,
   embeddedEvidence,
   parseEvidence,
 } from "../lib/evidence";
@@ -64,10 +65,19 @@ export default function Status({ rawEvidence }: StatusProps) {
   const evidence = parseEvidence(
     rawEvidence === undefined ? embeddedEvidence() : rawEvidence,
   );
+  const derivedDemo =
+    evidence.network === "testnet" || evidence.network === "local"
+      ? demoCompletionFromEvidence(evidence, evidence.network)
+      : {
+          status: "pending" as const,
+          detail: PENDING_STATES.demo ?? "Pending",
+        };
   const states = Object.fromEntries(
     STATE_LABELS.map(([key, label]) => [
       key,
-      evidence.states[key] ?? PENDING_STATES[key] ?? `${label}: pending`,
+      key === "demo"
+        ? derivedDemo.detail
+        : (evidence.states[key] ?? PENDING_STATES[key] ?? `${label}: pending`),
     ]),
   ) as Record<string, string>;
 
@@ -167,9 +177,10 @@ export default function Status({ rawEvidence }: StatusProps) {
         <p className="trace-foot">
           Evidence comes from <code>deployments/evidence.json</code>, read at
           build time. Verified observations are displayed exactly as recorded
-          there and are never inferred from a price difference. The independent
-          verifier is <code>make verify-demo</code>, run from the repository
-          root.
+          there and are never inferred from a price difference. An independent
+          verifier command, <code>make verify-demo</code>, is planned; that
+          Makefile target does not exist yet, so today verification relies on
+          the repository tests and recorded transactions.
         </p>
       </section>
 

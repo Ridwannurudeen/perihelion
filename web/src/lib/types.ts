@@ -34,6 +34,9 @@ export interface ActionReceipt {
   /** Plain one-line explanation of what happened. */
   summary: string;
   txHash?: string;
+  /** Signed transaction validity window in unix seconds, when it had time bounds. */
+  validFrom?: number;
+  validUntil?: number;
   ledger?: number | null;
   errorLabel?: string;
   rawError?: string;

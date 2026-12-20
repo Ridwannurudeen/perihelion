@@ -26,7 +26,13 @@ function validEvidence(): Record<string, unknown> {
           buyerExpenditure: "0 USDC net",
         },
         transactions: [
-          { label: "Open loan", txHash: HASH_A, network: "testnet", verified: true },
+          {
+            label: "Open loan",
+            txHash: HASH_A,
+            kind: "open",
+            network: "testnet",
+            verified: true,
+          },
         ],
       },
       B: {
@@ -39,7 +45,13 @@ function validEvidence(): Record<string, unknown> {
           redemption: "Completed: 17.5 GATED paid",
         },
         transactions: [
-          { label: "Fill", txHash: HASH_B, network: "testnet", verified: true },
+          {
+            label: "Fill",
+            txHash: HASH_B,
+            kind: "liquidation",
+            network: "testnet",
+            verified: true,
+          },
         ],
       },
     },
@@ -77,6 +89,7 @@ describe("generated evidence parser", () => {
     expect(view.loans.A.transactions[0]).toEqual({
       label: "Open loan",
       txHash: HASH_A,
+      kind: "open",
       url: `https://stellar.expert/explorer/testnet/tx/${HASH_A}`,
       network: "testnet",
     });
@@ -157,6 +170,103 @@ describe("generated evidence parser", () => {
     const nestedView = parseEvidence(nested);
     expect(nestedView.loaded).toBe(false);
     expect(nestedView.error).toContain("decimal string");
+  });
+
+  it("validates complete financial decimal tokens, grouping and permitted units", () => {
+    const malformed = validEvidence();
+    const malformedLoans = malformed.loans as Record<string, Record<string, unknown>>;
+    malformedLoans.A = {
+      status: "recorded",
+      verified: true,
+      cells: { startingCollateral: "17,, USDC" },
+    };
+    expect(parseEvidence(malformed).loaded).toBe(false);
+    expect(parseEvidence(malformed).error).toContain("decimal string");
+
+    const badGrouping = validEvidence();
+    const groupingLoans = badGrouping.loans as Record<string, Record<string, unknown>>;
+    groupingLoans.A = {
+      status: "recorded",
+      verified: true,
+      cells: { borrowed: "1,50 USDC" },
+    };
+    expect(parseEvidence(badGrouping).loaded).toBe(false);
+
+    const badUnit = validEvidence();
+    const unitLoans = badUnit.loans as Record<string, Record<string, unknown>>;
+    unitLoans.A = {
+      status: "recorded",
+      verified: true,
+      cells: { borrowed: "17 DOLLARS" },
+    };
+    expect(parseEvidence(badUnit).error).toContain("decimal string");
+
+    const nestedMalformed = validEvidence();
+    const nestedLoans = nestedMalformed.loans as Record<string, Record<string, unknown>>;
+    nestedLoans.A = {
+      status: "recorded",
+      verified: true,
+      borrowed: { amount: "17,,", unit: "USDC", display: "17 USDC", verified: true },
+    };
+    expect(parseEvidence(nestedMalformed).loaded).toBe(false);
+    expect(parseEvidence(nestedMalformed).error).toContain("decimal string");
+
+    const nestedUnit = validEvidence();
+    const nestedUnitLoans = nestedUnit.loans as Record<string, Record<string, unknown>>;
+    nestedUnitLoans.A = {
+      status: "recorded",
+      verified: true,
+      borrowed: { amount: "17", unit: "DOLLARS", display: "17 USDC", verified: true },
+    };
+    expect(parseEvidence(nestedUnit).error).toContain("permitted unit");
+
+    const grouped = validEvidence();
+    const groupedLoans = grouped.loans as Record<string, Record<string, unknown>>;
+    groupedLoans.A = {
+      status: "recorded",
+      verified: true,
+      cells: { borrowed: "1,700.25 USDC" },
+    };
+    const groupedView = parseEvidence(grouped);
+    expect(groupedView.loaded).toBe(true);
+    expect(groupedView.loans.A.cells.borrowed).toBe("1,700.25 USDC");
+  });
+
+  it("rejects unknown nested observation fields and outcome kinds", () => {
+    const unknownObservation = validEvidence();
+    const loans = unknownObservation.loans as Record<string, Record<string, unknown>>;
+    loans.A = {
+      status: "recorded",
+      verified: true,
+      borrowed: {
+        display: "17 USDC",
+        verified: true,
+        mystery: "not in the schema",
+      },
+    };
+    const view = parseEvidence(unknownObservation);
+    expect(view.loaded).toBe(false);
+    expect(view.error).toContain("unexpected observation field");
+
+    const unknownOutcome = validEvidence();
+    const outcomeLoans = unknownOutcome.loans as Record<string, Record<string, unknown>>;
+    outcomeLoans.A = {
+      status: "recorded",
+      verified: true,
+      outcomes: { mystery: { status: "completed", verified: true } },
+    };
+    const outcomeView = parseEvidence(unknownOutcome);
+    expect(outcomeView.loaded).toBe(false);
+    expect(outcomeView.error).toContain("unexpected field");
+
+    const badOutcomeStatus = validEvidence();
+    const badStatusLoans = badOutcomeStatus.loans as Record<string, Record<string, unknown>>;
+    badStatusLoans.A = {
+      status: "recorded",
+      verified: true,
+      outcomes: { repayment: { status: "sort-of", verified: true } },
+    };
+    expect(parseEvidence(badOutcomeStatus).error).toContain("invalid status");
   });
 
   it("rejects malformed schema objects instead of accepting any JSON object", () => {
@@ -268,7 +378,9 @@ describe("generated evidence parser", () => {
       `href="https://stellar.expert/explorer/testnet/tx/${HASH_A}"`,
     );
     expect(rendered).toContain("make verify-demo");
-    expect(rendered).toContain("run from the repository root");
+    expect(rendered).toContain("is planned");
+    expect(rendered).toContain("does not exist yet");
+    expect(rendered).not.toContain("verifier is");
 
     const pendingData = validEvidence();
     const loans = pendingData.loans as Record<string, Record<string, unknown>>;
@@ -286,5 +398,73 @@ describe("generated evidence parser", () => {
     );
     expect(invalid).toContain("Evidence could not be read");
     expect(invalid).not.toContain('class="trace-recorded"');
+  });
+
+  it("derives the Status completed-demo state from structured outcomes, not supplied state text", () => {
+    const data = validEvidence();
+    const loans = data.loans as Record<string, Record<string, unknown>>;
+    const repayHash = "e".repeat(64);
+    const redeemHash = "f".repeat(64);
+    loans.A = {
+      status: "recorded",
+      verified: true,
+      transactions: [
+        { label: "Repay", txHash: repayHash, kind: "repayment", verified: true },
+      ],
+      outcomes: {
+        repayment: { status: "completed", txHash: repayHash, verified: true },
+      },
+    };
+    loans.B = {
+      status: "recorded",
+      verified: true,
+      transactions: [
+        { label: "Liquidate", txHash: HASH_B, kind: "liquidation", verified: true },
+        { label: "Redeem", txHash: redeemHash, kind: "redemption", verified: true },
+      ],
+      outcomes: {
+        liquidation: { status: "completed", txHash: HASH_B, verified: true },
+        redemption: { status: "failed", txHash: redeemHash, verified: true },
+      },
+    };
+    data.states = { demo: "FAKE-COMPLETED-TEXT" };
+    const failed = renderToStaticMarkup(
+      createElement(Status, { rawEvidence: data }),
+    );
+    expect(failed).toContain("The two-loan demonstration is pending");
+    expect(failed).not.toContain("FAKE-COMPLETED-TEXT");
+
+    const completed = validEvidence();
+    const completedLoans = completed.loans as Record<string, Record<string, unknown>>;
+    completedLoans.A = {
+      status: "recorded",
+      verified: true,
+      transactions: [
+        { label: "Repay", txHash: repayHash, kind: "repayment", verified: true },
+      ],
+      outcomes: {
+        repayment: { status: "completed", txHash: repayHash, verified: true },
+      },
+    };
+    completedLoans.B = {
+      status: "recorded",
+      verified: true,
+      transactions: [
+        { label: "Liquidate", txHash: HASH_B, kind: "liquidation", verified: true },
+        { label: "Redeem", txHash: redeemHash, kind: "redemption", verified: true },
+      ],
+      outcomes: {
+        liquidation: { status: "completed", txHash: HASH_B, verified: true },
+        redemption: { status: "completed", txHash: redeemHash, verified: true },
+      },
+    };
+    completed.states = { demo: "stale pending text" };
+    const recorded = renderToStaticMarkup(
+      createElement(Status, { rawEvidence: completed }),
+    );
+    expect(recorded).toContain(
+      "Validated, matching-network evidence records Loan A repayment",
+    );
+    expect(recorded).not.toContain("stale pending text");
   });
 });
