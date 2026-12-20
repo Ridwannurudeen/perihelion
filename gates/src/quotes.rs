@@ -8,7 +8,7 @@ use reserve_quote::{
     Market as QuoteMarket, QuoteError, QuoteStatus, ReserveQuote, ReserveQuoteClient,
 };
 use soroban_sdk::{
-    testutils::{Address as _, Ledger as _, MockAuth, MockAuthInvoke},
+    testutils::{storage::Instance as _, Address as _, Ledger as _, MockAuth, MockAuthInvoke},
     xdr::{ScErrorCode, ScErrorType},
     Address, BytesN, Env, Error, IntoVal,
 };
@@ -21,6 +21,11 @@ const LOAN: i128 = 850 * SCALAR_7;
 const RESERVE: i128 = 1_000 * SCALAR_7;
 const PREMIUM: i128 = 17 * SCALAR_7;
 const MIN_PROCEEDS: i128 = LOAN - PREMIUM;
+const LEDGERS_PER_DAY: u32 = 17280;
+const TTL_THRESHOLD_LEDGERS: u32 = 30 * LEDGERS_PER_DAY;
+const TTL_EXTEND_LEDGERS: u32 = 90 * LEDGERS_PER_DAY;
+/// Stellar Asset Contract insufficient-balance error code.
+const SAC_BALANCE_ERROR: u32 = 10;
 
 struct Market<'a> {
     cf: CoverFixture<'a>,
@@ -127,8 +132,10 @@ fn deploy_quote(
     (quote_id, quote)
 }
 
-/// Real auth for the quoted borrower calling `draw`, including the cover
-/// deployment, the escrow open with its GATED transfer, and the premium.
+/// Explicit mocked borrower authorization tree for the quoted borrower
+/// calling `draw`: the cover deployment, the escrow open with its GATED
+/// transfer, and the premium. Mocked authorization models the invocation tree
+/// locally; it does not exercise real transaction signatures.
 fn sign_draw(
     m: &Market,
     quote_id: &Address,
@@ -139,45 +146,96 @@ fn sign_draw(
     collateral: i128,
     borrow_amount: i128,
 ) {
+    sign_draw_auth(
+        m,
+        quote_id,
+        quote,
+        provider,
+        borrower,
+        escrow,
+        collateral,
+        borrow_amount,
+        true,
+    );
+}
+
+/// Explicit mocked borrower authorization tree for a draw that omits the final
+/// premium transfer, so the call reaches premium payment and fails there.
+fn sign_draw_without_premium_auth(
+    m: &Market,
+    quote_id: &Address,
+    quote: &ReserveQuoteClient,
+    provider: &Address,
+    borrower: &Address,
+    escrow: &Address,
+    collateral: i128,
+    borrow_amount: i128,
+) {
+    sign_draw_auth(
+        m,
+        quote_id,
+        quote,
+        provider,
+        borrower,
+        escrow,
+        collateral,
+        borrow_amount,
+        false,
+    );
+}
+
+fn sign_draw_auth(
+    m: &Market,
+    quote_id: &Address,
+    quote: &ReserveQuoteClient,
+    provider: &Address,
+    borrower: &Address,
+    escrow: &Address,
+    collateral: i128,
+    borrow_amount: i128,
+    include_premium: bool,
+) {
     let e = &m.cf.f.env;
     let terms = quote.quote();
+    let subs = [
+        MockAuthInvoke {
+            contract: &m.cf.cover_id,
+            fn_name: "open_loan",
+            args: (
+                borrower.clone(),
+                quote_id.clone(),
+                terms.reserve,
+                terms.maturity,
+            )
+                .into_val(e),
+            sub_invokes: &[],
+        },
+        MockAuthInvoke {
+            contract: escrow,
+            fn_name: "open",
+            args: (collateral, borrow_amount).into_val(e),
+            sub_invokes: &[MockAuthInvoke {
+                contract: &m.cf.f.gated.id,
+                fn_name: "transfer",
+                args: (borrower.clone(), escrow.clone(), collateral).into_val(e),
+                sub_invokes: &[],
+            }],
+        },
+        MockAuthInvoke {
+            contract: &m.cf.f.usdc.id,
+            fn_name: "transfer",
+            args: (borrower.clone(), provider.clone(), terms.premium).into_val(e),
+            sub_invokes: &[],
+        },
+    ];
+    let sub_invokes: &[MockAuthInvoke] = if include_premium { &subs } else { &subs[..2] };
     e.mock_auths(&[MockAuth {
         address: borrower,
         invoke: &MockAuthInvoke {
             contract: quote_id,
             fn_name: "draw",
             args: (collateral, borrow_amount, escrow.clone()).into_val(e),
-            sub_invokes: &[
-                MockAuthInvoke {
-                    contract: &m.cf.cover_id,
-                    fn_name: "open_loan",
-                    args: (
-                        borrower.clone(),
-                        quote_id.clone(),
-                        terms.reserve,
-                        terms.maturity,
-                    )
-                        .into_val(e),
-                    sub_invokes: &[],
-                },
-                MockAuthInvoke {
-                    contract: escrow,
-                    fn_name: "open",
-                    args: (collateral, borrow_amount).into_val(e),
-                    sub_invokes: &[MockAuthInvoke {
-                        contract: &m.cf.f.gated.id,
-                        fn_name: "transfer",
-                        args: (borrower.clone(), escrow.clone(), collateral).into_val(e),
-                        sub_invokes: &[],
-                    }],
-                },
-                MockAuthInvoke {
-                    contract: &m.cf.f.usdc.id,
-                    fn_name: "transfer",
-                    args: (borrower.clone(), provider.clone(), terms.premium).into_val(e),
-                    sub_invokes: &[],
-                },
-            ],
+            sub_invokes,
         },
     }]);
 }
@@ -294,12 +352,65 @@ fn sign_settle(m: &Market, escrow_id: &Address, caller: &Address, max_topup: i12
     }]);
 }
 
+fn sign_withdraw_gated(m: &Market, escrow_id: &Address, borrower: &Address) {
+    let e = &m.cf.f.env;
+    e.mock_auths(&[MockAuth {
+        address: borrower,
+        invoke: &MockAuthInvoke {
+            contract: escrow_id,
+            fn_name: "withdraw_gated",
+            args: ().into_val(e),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
 fn usdc(m: &Market, who: &Address) -> i128 {
     m.cf.f.usdc.token.balance(who)
 }
 
 fn gated(m: &Market, who: &Address) -> i128 {
     m.cf.f.gated.token.balance(who)
+}
+
+fn quote_ttl(m: &Market, quote_id: &Address) -> u32 {
+    let e = &m.cf.f.env;
+    e.as_contract(quote_id, || e.storage().instance().get_ttl())
+}
+
+fn advance_ledgers(m: &Market, ledgers: u32) {
+    m.cf.f.env.ledger().with_mut(|li| {
+        li.sequence_number += ledgers;
+        li.timestamp += 5 * ledgers as u64;
+    });
+}
+
+/// The complete balance sheet, quote state, escrow registration and NOTE state
+/// a rejected draw must leave unchanged.
+fn assert_pre_draw_sheet(
+    m: &Market,
+    quote_id: &Address,
+    quote: &ReserveQuoteClient,
+    escrow_id: &Address,
+    provider: &Address,
+    borrower: &Address,
+    borrower_gated: i128,
+) {
+    assert_eq!(quote.status(), QuoteStatus::Active);
+    assert!(quote.try_escrow().is_err());
+    assert_eq!(usdc(m, provider), 0);
+    assert_eq!(usdc(m, quote_id), RESERVE);
+    assert_eq!(usdc(m, borrower), 0);
+    assert_eq!(usdc(m, escrow_id), 0);
+    assert_eq!(gated(m, provider), 0);
+    assert_eq!(gated(m, quote_id), 0);
+    assert_eq!(gated(m, escrow_id), 0);
+    assert_eq!(gated(m, borrower), borrower_gated);
+    assert!(!m.cf.cover.is_escrow(escrow_id));
+    assert_eq!(m.cf.cover.outstanding(escrow_id), 0);
+    assert_eq!(m.cf.cover.pooled_notes(), 0);
+    assert_eq!(m.cf.cover.pooled_gated(), 0);
+    assert_eq!(m.cf.f.note.token.balance(&m.cf.f.pool.address), 0);
 }
 
 #[test]
@@ -375,8 +486,97 @@ fn draw_pays_premium_only_on_success_and_preserves_reserve() {
     e.mock_all_auths();
     assert_eq!(usdc(&m, &quote_id), 0);
     assert_eq!(usdc(&m, &provider), RESERVE + PREMIUM);
+    assert_eq!(usdc(&m, &borrower), 0);
+    assert_eq!(usdc(&m, &escrow_id), 0);
     assert_eq!(gated(&m, &quote_id), 0);
     assert_eq!(gated(&m, &provider), 0);
+    assert_eq!(gated(&m, &borrower), COLLATERAL);
+    assert_eq!(gated(&m, &escrow_id), 0);
+
+    // The quote stays Drawn, but there is nothing left to release and no
+    // participant balance moves.
+    sign_release(&m, &quote_id, &provider);
+    let second_release = quote.try_release();
+    e.mock_all_auths();
+    assert_eq!(
+        second_release.err().unwrap().unwrap(),
+        Error::from_contract_error(QuoteError::NothingToRelease as u32)
+    );
+    assert_eq!(quote.status(), QuoteStatus::Drawn);
+    assert_eq!(usdc(&m, &quote_id), 0);
+    assert_eq!(usdc(&m, &provider), RESERVE + PREMIUM);
+    assert_eq!(usdc(&m, &borrower), 0);
+    assert_eq!(usdc(&m, &escrow_id), 0);
+    assert_eq!(gated(&m, &quote_id), 0);
+    assert_eq!(gated(&m, &provider), 0);
+    assert_eq!(gated(&m, &borrower), COLLATERAL);
+    assert_eq!(gated(&m, &escrow_id), 0);
+}
+
+#[test]
+fn release_forwards_repayment_reserve_when_borrower_gated_is_deferred() {
+    let m = new_market();
+    let e = &m.cf.f.env;
+    let provider = m.cf.f.approved_holder(0);
+    let borrower = m.cf.f.approved_holder(COLLATERAL);
+    fund_provider(&m, &provider, RESERVE);
+    let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &default_terms());
+    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+
+    sign_draw(
+        &m, &quote_id, &quote, &provider, &borrower, &escrow_id, COLLATERAL, LOAN,
+    );
+    quote.draw(&COLLATERAL, &LOAN, &escrow_id);
+    e.mock_all_auths();
+    let escrow = CoveredEscrowClient::new(e, &escrow_id);
+
+    // The escrow is deauthorized on GATED, so repayment cannot return the
+    // borrower's collateral; the frozen escrow reserves it for withdraw_gated.
+    m.cf.f.gated.admin.set_authorized(&escrow_id, &false);
+    m.cf.f.usdc.admin.mint(&borrower, &PREMIUM);
+    sign_repay(&m, &escrow_id, &borrower, LOAN);
+    escrow.repay(&LOAN);
+    e.mock_all_auths();
+    assert_eq!(escrow.loan().status, Status::Settled);
+    assert_eq!(usdc(&m, &escrow_id), 0);
+    assert_eq!(usdc(&m, &quote_id), RESERVE);
+    assert_eq!(gated(&m, &escrow_id), COLLATERAL);
+    assert_eq!(gated(&m, &borrower), 0);
+
+    // The provider recovers the reserve already returned to the quote even
+    // though the escrow still holds GATED for the borrower.
+    sign_release(&m, &quote_id, &provider);
+    quote.release();
+    e.mock_all_auths();
+    assert_eq!(usdc(&m, &quote_id), 0);
+    assert_eq!(usdc(&m, &provider), RESERVE + PREMIUM);
+    assert_eq!(usdc(&m, &borrower), 0);
+    assert_eq!(gated(&m, &quote_id), 0);
+    assert_eq!(gated(&m, &provider), 0);
+    assert_eq!(gated(&m, &escrow_id), COLLATERAL);
+    assert_eq!(gated(&m, &borrower), 0);
+
+    // Releasing again cannot take the borrower's reserved collateral.
+    sign_release(&m, &quote_id, &provider);
+    let second_release = quote.try_release();
+    e.mock_all_auths();
+    assert_eq!(
+        second_release.err().unwrap().unwrap(),
+        Error::from_contract_error(QuoteError::NothingToRelease as u32)
+    );
+    assert_eq!(usdc(&m, &provider), RESERVE + PREMIUM);
+    assert_eq!(gated(&m, &provider), 0);
+    assert_eq!(gated(&m, &escrow_id), COLLATERAL);
+
+    // Once reauthorized, the borrower withdraws the deferred collateral.
+    m.cf.f.gated.admin.set_authorized(&escrow_id, &true);
+    sign_withdraw_gated(&m, &escrow_id, &borrower);
+    escrow.withdraw_gated();
+    e.mock_all_auths();
+    assert_eq!(gated(&m, &borrower), COLLATERAL);
+    assert_eq!(gated(&m, &escrow_id), 0);
+    assert_eq!(gated(&m, &provider), 0);
+    assert_eq!(gated(&m, &quote_id), 0);
 }
 
 #[test]
@@ -637,19 +837,28 @@ fn two_competing_offers_each_keep_their_terms_and_reserve() {
     e.mock_all_auths();
     assert_eq!(quote_b.status(), QuoteStatus::Drawn);
     assert_eq!(quote_b.escrow(), escrow_b);
-    assert_eq!(usdc(&m, &provider_b), premium_b);
-    assert_eq!(usdc(&m, &provider_a), PREMIUM);
-    assert_eq!(usdc(&m, &quote_b_id), 0);
-    assert_eq!(usdc(&m, &escrow_b), reserve_b);
-    assert_eq!(usdc(&m, &borrower), (LOAN - PREMIUM) + (loan_b - premium_b));
-    assert_eq!(gated(&m, &escrow_b), collateral_b);
-    assert_eq!(gated(&m, &escrow_a), COLLATERAL);
-    assert_eq!(
-        gated(&m, &borrower),
-        2 * COLLATERAL - COLLATERAL - collateral_b
-    );
-    assert_eq!(m.cf.cover.outstanding(&escrow_a), COLLATERAL);
-    assert_eq!(m.cf.cover.outstanding(&escrow_b), collateral_b);
+    let assert_drawn_balances = || {
+        assert_eq!(quote_a.status(), QuoteStatus::Drawn);
+        assert_eq!(quote_b.status(), QuoteStatus::Drawn);
+        assert_eq!(quote_a.escrow(), escrow_a);
+        assert_eq!(quote_b.escrow(), escrow_b);
+        assert_eq!(usdc(&m, &quote_a_id), 0);
+        assert_eq!(usdc(&m, &quote_b_id), 0);
+        assert_eq!(usdc(&m, &escrow_a), RESERVE);
+        assert_eq!(usdc(&m, &escrow_b), reserve_b);
+        assert_eq!(usdc(&m, &provider_a), PREMIUM);
+        assert_eq!(usdc(&m, &provider_b), premium_b);
+        assert_eq!(usdc(&m, &borrower), (LOAN - PREMIUM) + (loan_b - premium_b));
+        assert_eq!(gated(&m, &escrow_a), COLLATERAL);
+        assert_eq!(gated(&m, &escrow_b), collateral_b);
+        assert_eq!(
+            gated(&m, &borrower),
+            2 * COLLATERAL - COLLATERAL - collateral_b
+        );
+        assert_eq!(m.cf.cover.outstanding(&escrow_a), COLLATERAL);
+        assert_eq!(m.cf.cover.outstanding(&escrow_b), collateral_b);
+    };
+    assert_drawn_balances();
 
     sign_draw_root(&m, &quote_a_id, &borrower, &escrow_a, COLLATERAL, LOAN);
     let replay_a = quote_a.try_draw(&COLLATERAL, &LOAN, &escrow_a);
@@ -658,8 +867,16 @@ fn two_competing_offers_each_keep_their_terms_and_reserve() {
         replay_a.err().unwrap().unwrap(),
         Error::from_contract_error(QuoteError::WrongState as u32)
     );
-    assert_eq!(usdc(&m, &provider_a), PREMIUM);
-    assert_eq!(usdc(&m, &provider_b), premium_b);
+    assert_drawn_balances();
+
+    sign_draw_root(&m, &quote_b_id, &borrower, &escrow_b, collateral_b, loan_b);
+    let replay_b = quote_b.try_draw(&collateral_b, &loan_b, &escrow_b);
+    e.mock_all_auths();
+    assert_eq!(
+        replay_b.err().unwrap().unwrap(),
+        Error::from_contract_error(QuoteError::WrongState as u32)
+    );
+    assert_drawn_balances();
 }
 
 #[test]
@@ -708,6 +925,96 @@ fn wrong_escrow_hint_reverts_atomically_and_quote_stays_usable() {
     assert_eq!(quote.escrow(), good_escrow);
     assert_eq!(usdc(&m, &provider), PREMIUM);
     assert_eq!(usdc(&m, &escrow_address(e, &m.cf.cover_id, 0)), RESERVE);
+}
+
+#[test]
+fn escrow_opening_failure_reverts_atomically_and_retry_succeeds() {
+    let m = new_market();
+    let e = &m.cf.f.env;
+    let provider = m.cf.f.approved_holder(0);
+    // One atomic unit short of the quoted collateral, so the quote's terms
+    // pass and the escrow's GATED pull inside `open` fails.
+    let borrower = m.cf.f.approved_holder(COLLATERAL - 1);
+    fund_provider(&m, &provider, RESERVE);
+    let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &default_terms());
+    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+
+    sign_draw(
+        &m, &quote_id, &quote, &provider, &borrower, &escrow_id, COLLATERAL, LOAN,
+    );
+    let failed = quote.try_draw(&COLLATERAL, &LOAN, &escrow_id);
+    e.mock_all_auths();
+    assert_eq!(
+        failed.err().unwrap().unwrap(),
+        Error::from_contract_error(SAC_BALANCE_ERROR)
+    );
+    assert_pre_draw_sheet(
+        &m,
+        &quote_id,
+        &quote,
+        &escrow_id,
+        &provider,
+        &borrower,
+        COLLATERAL - 1,
+    );
+
+    // Funding the missing collateral lets the same quote, escrow address and
+    // cover counter complete the retry.
+    m.cf.f.gated.admin.mint(&borrower, &1);
+    sign_draw(
+        &m, &quote_id, &quote, &provider, &borrower, &escrow_id, COLLATERAL, LOAN,
+    );
+    quote.draw(&COLLATERAL, &LOAN, &escrow_id);
+    e.mock_all_auths();
+    assert_eq!(quote.status(), QuoteStatus::Drawn);
+    assert_eq!(quote.escrow(), escrow_id);
+    assert_eq!(usdc(&m, &quote_id), 0);
+    assert_eq!(usdc(&m, &escrow_id), RESERVE);
+    assert_eq!(usdc(&m, &provider), PREMIUM);
+    assert_eq!(usdc(&m, &borrower), LOAN - PREMIUM);
+    assert_eq!(gated(&m, &escrow_id), COLLATERAL);
+    assert_eq!(gated(&m, &borrower), 0);
+    assert_eq!(m.cf.cover.outstanding(&escrow_id), COLLATERAL);
+    assert_eq!(m.cf.f.note.token.balance(&m.cf.f.pool.address), COLLATERAL);
+}
+
+#[test]
+fn premium_payment_failure_reverts_atomically_and_retry_succeeds() {
+    let m = new_market();
+    let e = &m.cf.f.env;
+    let provider = m.cf.f.approved_holder(0);
+    let borrower = m.cf.f.approved_holder(COLLATERAL);
+    fund_provider(&m, &provider, RESERVE);
+    let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &default_terms());
+    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+
+    // The mocked borrower authorization tree omits the premium transfer, so
+    // the draw reaches its final step and fails there.
+    sign_draw_without_premium_auth(
+        &m, &quote_id, &quote, &provider, &borrower, &escrow_id, COLLATERAL, LOAN,
+    );
+    let failed = quote.try_draw(&COLLATERAL, &LOAN, &escrow_id);
+    e.mock_all_auths();
+    assert_eq!(failed.err().unwrap().unwrap(), auth_error());
+    assert_pre_draw_sheet(
+        &m, &quote_id, &quote, &escrow_id, &provider, &borrower, COLLATERAL,
+    );
+
+    sign_draw(
+        &m, &quote_id, &quote, &provider, &borrower, &escrow_id, COLLATERAL, LOAN,
+    );
+    quote.draw(&COLLATERAL, &LOAN, &escrow_id);
+    e.mock_all_auths();
+    assert_eq!(quote.status(), QuoteStatus::Drawn);
+    assert_eq!(quote.escrow(), escrow_id);
+    assert_eq!(usdc(&m, &quote_id), 0);
+    assert_eq!(usdc(&m, &escrow_id), RESERVE);
+    assert_eq!(usdc(&m, &provider), PREMIUM);
+    assert_eq!(usdc(&m, &borrower), LOAN - PREMIUM);
+    assert_eq!(gated(&m, &escrow_id), COLLATERAL);
+    assert_eq!(gated(&m, &borrower), 0);
+    assert_eq!(m.cf.cover.outstanding(&escrow_id), COLLATERAL);
+    assert_eq!(m.cf.f.note.token.balance(&m.cf.f.pool.address), COLLATERAL);
 }
 
 #[test]
@@ -888,6 +1195,24 @@ fn settle_release_claims_leftover_cash_and_collateral_for_the_provider() {
     assert_eq!(gated(&m, &provider), COLLATERAL);
     assert_eq!(usdc(&m, &borrower), LOAN - PREMIUM);
     assert_eq!(gated(&m, &borrower), 0);
+
+    // A second release finds nothing and leaves every participant unchanged.
+    sign_release(&m, &quote_id, &provider);
+    let second_release = quote.try_release();
+    e.mock_all_auths();
+    assert_eq!(
+        second_release.err().unwrap().unwrap(),
+        Error::from_contract_error(QuoteError::NothingToRelease as u32)
+    );
+    assert_eq!(quote.status(), QuoteStatus::Drawn);
+    assert_eq!(usdc(&m, &escrow_id), 0);
+    assert_eq!(gated(&m, &escrow_id), 0);
+    assert_eq!(usdc(&m, &quote_id), 0);
+    assert_eq!(gated(&m, &quote_id), 0);
+    assert_eq!(usdc(&m, &provider), PREMIUM + leftover);
+    assert_eq!(gated(&m, &provider), COLLATERAL);
+    assert_eq!(usdc(&m, &borrower), LOAN - PREMIUM);
+    assert_eq!(gated(&m, &borrower), 0);
 }
 
 #[test]
@@ -917,4 +1242,115 @@ fn draw_requires_the_borrower_signature_not_another_account() {
     assert_eq!(usdc(&m, &quote_id), RESERVE);
     assert_eq!(gated(&m, &borrower), COLLATERAL);
     assert_eq!(gated(&m, &other), COLLATERAL);
+}
+
+#[test]
+fn active_quote_refreshes_ttl_across_threshold_and_still_draws() {
+    let m = new_market();
+    let e = &m.cf.f.env;
+    let provider = m.cf.f.approved_holder(0);
+    let borrower = m.cf.f.approved_holder(COLLATERAL);
+    fund_provider(&m, &provider, RESERVE);
+    // Expiry and maturity longer than the 90-day TTL extension target.
+    let terms = Terms {
+        expiry_delay: 80 * DAY,
+        maturity_delay: 120 * DAY,
+        ..default_terms()
+    };
+    let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &terms);
+    assert_eq!(quote_ttl(&m, &quote_id), TTL_EXTEND_LEDGERS);
+
+    advance_ledgers(&m, 61 * LEDGERS_PER_DAY);
+    let remaining = quote_ttl(&m, &quote_id);
+    assert!(remaining > 0 && remaining < TTL_THRESHOLD_LEDGERS);
+
+    // The status getter refreshes the instance TTL back to 90 days.
+    assert_eq!(quote.status(), QuoteStatus::Active);
+    assert_eq!(quote_ttl(&m, &quote_id), TTL_EXTEND_LEDGERS);
+
+    // Refresh the demo oracle after the time jump, then the maintained active
+    // quote still draws after day 61.
+    m.cf.f.set_note_price(SCALAR_7);
+    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+    sign_draw(
+        &m, &quote_id, &quote, &provider, &borrower, &escrow_id, COLLATERAL, LOAN,
+    );
+    quote.draw(&COLLATERAL, &LOAN, &escrow_id);
+    e.mock_all_auths();
+    assert_eq!(quote.status(), QuoteStatus::Drawn);
+    assert_eq!(quote.escrow(), escrow_id);
+    assert_eq!(usdc(&m, &escrow_id), RESERVE);
+    assert_eq!(usdc(&m, &provider), PREMIUM);
+    assert_eq!(usdc(&m, &borrower), LOAN - PREMIUM);
+    assert_eq!(gated(&m, &escrow_id), COLLATERAL);
+    assert_eq!(quote_ttl(&m, &quote_id), TTL_EXTEND_LEDGERS);
+}
+
+#[test]
+fn drawn_quote_refreshes_ttl_across_threshold_and_restores_after_archival() {
+    let m = new_market();
+    let e = &m.cf.f.env;
+    let provider = m.cf.f.approved_holder(0);
+    let borrower = m.cf.f.approved_holder(COLLATERAL);
+    fund_provider(&m, &provider, RESERVE);
+    let terms = Terms {
+        expiry_delay: 2 * DAY,
+        maturity_delay: 120 * DAY,
+        ..default_terms()
+    };
+    let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &terms);
+    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+
+    sign_draw(
+        &m, &quote_id, &quote, &provider, &borrower, &escrow_id, COLLATERAL, LOAN,
+    );
+    quote.draw(&COLLATERAL, &LOAN, &escrow_id);
+    e.mock_all_auths();
+    assert_eq!(quote.status(), QuoteStatus::Drawn);
+    assert_eq!(quote_ttl(&m, &quote_id), TTL_EXTEND_LEDGERS);
+
+    // The escrow getter refreshes a drawn quote across the 30-day threshold.
+    advance_ledgers(&m, 61 * LEDGERS_PER_DAY);
+    let remaining = quote_ttl(&m, &quote_id);
+    assert!(remaining > 0 && remaining < TTL_THRESHOLD_LEDGERS);
+    assert_eq!(quote.escrow(), escrow_id);
+    assert_eq!(quote_ttl(&m, &quote_id), TTL_EXTEND_LEDGERS);
+
+    // Repay at day 61 after refreshing the demo oracle; accrued interest is
+    // paid in full and the reserve returns to the quote.
+    m.cf.f.set_note_price(SCALAR_7);
+    let escrow = CoveredEscrowClient::new(e, &escrow_id);
+    let debt = m.cf.usdc_debt(&escrow_id);
+    assert!(debt >= LOAN);
+    m.cf.f
+        .usdc
+        .admin
+        .mint(&borrower, &(debt - (LOAN - PREMIUM)));
+    sign_repay(&m, &escrow_id, &borrower, debt);
+    escrow.repay(&debt);
+    e.mock_all_auths();
+    assert_eq!(escrow.loan().status, Status::Settled);
+    assert_eq!(usdc(&m, &quote_id), RESERVE);
+    assert_eq!(usdc(&m, &borrower), 0);
+    assert_eq!(gated(&m, &borrower), COLLATERAL);
+
+    // Advancing past the 90-day TTL archives the instance; the next entry
+    // point restores it (SDK protocol-23 automatic restoration) and refreshes
+    // its TTL, and the release workflow continues from the restored state.
+    advance_ledgers(&m, 91 * LEDGERS_PER_DAY);
+    assert_eq!(quote.status(), QuoteStatus::Drawn);
+    assert_eq!(quote.escrow(), escrow_id);
+    assert_eq!(quote_ttl(&m, &quote_id), TTL_EXTEND_LEDGERS);
+
+    sign_release(&m, &quote_id, &provider);
+    quote.release();
+    e.mock_all_auths();
+    assert_eq!(usdc(&m, &quote_id), 0);
+    assert_eq!(usdc(&m, &provider), RESERVE + PREMIUM);
+    assert_eq!(usdc(&m, &borrower), 0);
+    assert_eq!(gated(&m, &quote_id), 0);
+    assert_eq!(gated(&m, &provider), 0);
+    assert_eq!(gated(&m, &borrower), COLLATERAL);
+    assert_eq!(gated(&m, &escrow_id), 0);
+    assert_eq!(quote_ttl(&m, &quote_id), TTL_EXTEND_LEDGERS);
 }

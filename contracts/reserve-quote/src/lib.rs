@@ -25,11 +25,32 @@
 //! transfer to the hinted address only, and rejects the draw if the cover
 //! deployed any other address.
 //!
-//! After the loan settles, the provider calls `release`, which claims any
-//! cash and collateral still held by the escrow and forwards this contract's
-//! balances to the provider. The issuer must also authorize this contract on
-//! GATED (one owner action per quote, like a redeemer) for settled collateral
-//! to pass through it.
+//! After the loan settles, the provider calls `release`. It collects only what
+//! the frozen escrow entitles its buyer to through `escrow.claim()`, treating
+//! the escrow's `NothingToClaim` as no current collection when the remaining
+//! balance is reserved for the borrower's deferred collateral or as backing
+//! for outstanding orphaned NOTE, and separately forwards balances this
+//! contract already holds (the reserve returned on repayment, or cash and
+//! collateral just claimed) to the provider. The escrow's entitlement rules
+//! decide what leaves it: deferred borrower GATED and orphaned NOTE backing
+//! stay in the escrow. The issuer must also authorize this contract on GATED
+//! (one owner action per quote, like a redeemer) for settled collateral to
+//! pass through it.
+//!
+//! Storage maintenance and restoration: the quote's instance storage is
+//! extended to 90 days (`TTL_EXTEND_TO`) by the constructor and by every entry
+//! point, including the `quote`, `status` and `escrow` getters, whenever its
+//! remaining TTL is below 30 days (`TTL_THRESHOLD`). The constructor accepts
+//! activation expiries and maturities longer than that target, so a quote
+//! held longer than 90 days since its last call, or a drawn loan left open
+//! longer than 90 days, must be kept current by calling any entry point at
+//! least every 90 days (for example `quote()` or `status()`) before the entry
+//! expires. If the entry has been archived, the transaction accessing it must
+//! restore it in its footprint (protocol 23 automatic restoration); a restored
+//! entry receives only the network's minimum persistent TTL, which is below
+//! the 30-day threshold here, so the same call refreshes it back to 90 days.
+//! Read-only simulations do not persist a TTL extension, so maintaining a
+//! quote requires a transaction.
 //!
 //! A future protocol revision would remove both external steps: `open_loan`
 //! (or a companion entry point) would return the counter or accept a
@@ -42,12 +63,21 @@
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
-    panic_with_error, token, vec, Address, Env, IntoVal, Symbol,
+    panic_with_error, token, vec,
+    xdr::ScErrorType,
+    Address, Env, IntoVal, Symbol,
 };
 
+/// 30 days and 90 days in ledgers. Every entry point extends the quote's
+/// instance storage to 90 days when less than 30 days remain; see the module
+/// docs for maintaining quotes with longer maturities and for restoration.
 const DAY_IN_LEDGERS: u32 = 17280;
 const TTL_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
 const TTL_EXTEND_TO: u32 = 90 * DAY_IN_LEDGERS;
+
+/// `covered-escrow::EscrowError::NothingToClaim`, the frozen escrow's answer
+/// when it holds a balance but none of it is buyer-claimable.
+const ESCROW_NOTHING_TO_CLAIM: u32 = 4;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -197,10 +227,14 @@ enum Key {
 #[contract]
 pub struct ReserveQuote;
 
-fn load_quote(e: &Env) -> Quote {
+fn extend_instance_ttl(e: &Env) {
     e.storage()
         .instance()
         .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+}
+
+fn load_quote(e: &Env) -> Quote {
+    extend_instance_ttl(e);
     e.storage().instance().get(&Key::Quote).unwrap()
 }
 
@@ -323,9 +357,7 @@ impl ReserveQuote {
         token::Client::new(&e, &quote.asset).transfer(&provider, &me, &reserve);
         e.storage().instance().set(&Key::Quote, &quote);
         store_status(&e, &QuoteStatus::Active);
-        e.storage()
-            .instance()
-            .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+        extend_instance_ttl(&e);
     }
 
     /// The quote's terms.
@@ -334,11 +366,13 @@ impl ReserveQuote {
     }
 
     pub fn status(e: Env) -> QuoteStatus {
+        extend_instance_ttl(&e);
         load_status(&e)
     }
 
     /// The claimed loan escrow, once the quote has been drawn.
     pub fn escrow(e: Env) -> Address {
+        extend_instance_ttl(&e);
         load_escrow(&e)
     }
 
@@ -429,9 +463,13 @@ impl ReserveQuote {
         .publish(&e);
     }
 
-    /// After the drawn loan has settled, claim any cash and collateral the
-    /// escrow still holds for its buyer and forward this contract's full
-    /// balances to the provider. The provider authorizes it.
+    /// After the drawn loan has settled, collect whatever the frozen escrow
+    /// currently entitles its buyer to, then forward this contract's full
+    /// balances to the provider. The escrow's `NothingToClaim` means it holds
+    /// nothing currently claimable (for example GATED reserved for the
+    /// borrower's deferred collateral or for outstanding orphaned NOTE), so
+    /// forwarding balances the quote already holds continues without taking
+    /// that reserved balance. The provider authorizes it.
     pub fn release(e: Env) {
         let quote = load_quote(&e);
         quote.provider.require_auth();
@@ -447,7 +485,17 @@ impl ReserveQuote {
         let cash = token::Client::new(&e, &quote.asset);
         let gated = token::Client::new(&e, &quote.gated);
         if cash.balance(&escrow_address) > 0 || gated.balance(&escrow_address) > 0 {
-            loan_escrow.claim();
+            match loan_escrow.try_claim() {
+                Ok(_) => {}
+                Err(error) => {
+                    let error = error.unwrap();
+                    if !(error.is_type(ScErrorType::Contract)
+                        && error.get_code() == ESCROW_NOTHING_TO_CLAIM)
+                    {
+                        panic_with_error!(&e, error);
+                    }
+                }
+            }
         }
         let cash_out = cash.balance(&me);
         let gated_out = gated.balance(&me);
