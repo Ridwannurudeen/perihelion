@@ -846,9 +846,15 @@ export interface TransactionCheck {
 export interface TransactionCheckWindow {
   /** Unix seconds when the transaction was submitted. */
   submittedAt: number;
+  /** False if a legacy receipt might contain the confirmation timeout time. */
+  dispatchTimeTrusted?: boolean;
   validFrom?: number;
   validUntil?: number;
 }
+
+// Older receipts stored the timeout callback time in place of dispatch time.
+// Those envelopes used a 60-second timeout measured from transaction assembly.
+const LEGACY_SIGNED_TIMEOUT_SECONDS = 60;
 
 /**
  * Re-read a previously submitted hash to resolve a pending/unknown receipt.
@@ -887,7 +893,9 @@ export async function checkTransactionStatus(
       const requiredFrom =
         typeof window.validFrom === "number" && window.validFrom > 0
           ? Math.min(window.submittedAt, window.validFrom)
-          : window.submittedAt;
+          : window.dispatchTimeTrusted === false
+            ? Math.min(window.submittedAt, window.validUntil - LEGACY_SIGNED_TIMEOUT_SECONDS)
+            : window.submittedAt;
       if (
         Number.isFinite(oldestClose) &&
         Number.isFinite(latestClose) &&

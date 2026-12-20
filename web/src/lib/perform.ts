@@ -100,6 +100,13 @@ export function classifyActionFailure(
       summary: `The transaction was submitted (tx ${onChain.hash.slice(0, 10)}…) but its confirmation could not be read. Check the hash before retrying; it may still succeed.`,
     };
   }
+  if (hasSubmittedHash) {
+    return {
+      status: "unknown",
+      errorLabel: decoded.short,
+      summary: `${decoded.explanation} A transaction was already submitted; check its hash before retrying.`,
+    };
+  }
   if (decoded.kind === "wallet" && decoded.errorName === "UserRejected") {
     return {
       status: "cancelled",
@@ -112,13 +119,6 @@ export function classifyActionFailure(
       status: "rejected",
       errorLabel: decoded.short,
       summary: decoded.explanation,
-    };
-  }
-  if (hasSubmittedHash) {
-    return {
-      status: "unknown",
-      errorLabel: decoded.short,
-      summary: `${decoded.explanation} A transaction was already submitted; check its hash before retrying.`,
     };
   }
   return {
@@ -186,10 +186,13 @@ function openLoanBaseParts(base: string): string[] | null {
 }
 
 function legacyOperationKeyMatches(
-  legacyKey: string,
+  receipt: ActionReceipt,
   operationKey: string,
 ): boolean {
-  const legacy = parseOperationKey(legacyKey);
+  if (receipt.actionKey === undefined || receipt.operationMaturity !== undefined) {
+    return false;
+  }
+  const legacy = parseOperationKey(receipt.actionKey);
   const operation = parseOperationKey(operationKey);
   if (legacy.signer !== null) {
     if (operation.signer === null || legacy.signer !== operation.signer) {
@@ -218,6 +221,7 @@ function legacyOperationKeyMatches(
 export function unresolvedReceiptForAction(
   receipts: readonly ActionReceipt[],
   actionKey: string,
+  scopedAction?: { action: string; scope: string; network: NetworkName },
 ): ActionReceipt | null {
   const unresolved = receipts.filter(
     (receipt) =>
@@ -228,8 +232,13 @@ export function unresolvedReceiptForAction(
     unresolved.find((receipt) => receipt.actionKey === actionKey) ??
     unresolved.find(
       (receipt) =>
-        receipt.actionKey !== undefined &&
-        legacyOperationKeyMatches(receipt.actionKey, actionKey),
+        legacyOperationKeyMatches(receipt, actionKey) ||
+        (receipt.actionKey === undefined &&
+          scopedAction !== undefined &&
+          receipt.legacy !== true &&
+          receipt.scope === scopedAction.scope &&
+          receipt.network === scopedAction.network &&
+          receipt.action === scopedAction.action),
     ) ??
     null
   );
@@ -339,11 +348,21 @@ export class ActionRunner {
     };
     let succeeded = false;
     try {
-      const blocker = unresolvedReceiptForAction(
-        this.deps.getReceipts(),
-        operationKey,
-      );
-      if (blocker) {
+      // Reconcile the initially applicable receipts even if a background
+      // recheck updates one of them while this retry is waiting.
+      let candidates = this.deps.getReceipts();
+      const scopedAction = {
+        action: spec.action,
+        scope: this.deps.storageKey,
+        network: this.deps.deployment.network,
+      };
+      for (;;) {
+        const blocker = unresolvedReceiptForAction(
+          candidates,
+          operationKey,
+          scopedAction,
+        );
+        if (!blocker) break;
         const check = await this.deps.reconcile(blocker);
         if (!check || check.status !== "failed") {
           const hash = blocker.txHash
@@ -359,6 +378,7 @@ export class ActionRunner {
           );
           return null;
         }
+        candidates = candidates.filter((receipt) => receipt !== blocker);
       }
       this.deps.onBlocked?.(null);
       const reportSubmitted = (hash: string, window?: TransactionWindow) => {
@@ -491,6 +511,9 @@ export class ActionRunner {
           ? { operationMaturity: spec.operationMaturity }
           : {}),
         status: classification.status,
+        ...(classification.status === "unknown" && submission.submittedAt !== null
+          ? { dispatchTimeTrusted: true as const }
+          : {}),
         ok: false,
         summary,
         errorLabel:

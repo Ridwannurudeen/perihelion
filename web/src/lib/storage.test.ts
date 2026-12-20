@@ -465,6 +465,42 @@ describe("provenance-scoped browser records", () => {
       "done-1",
       "done-2",
     ]);
+    const updated = persistReceipts("scope", [
+      ...stored.filter((receipt) => receipt.id !== unresolved.id),
+      { ...unresolved, status: "expired" },
+    ]);
+    expect(updated).toHaveLength(20);
+    expect(loadReceipts("scope").some((receipt) => receipt.status === "unknown")).toBe(false);
+  });
+
+  it("preserves unresolved transactions when a stale or unreadable receipt list is saved", () => {
+    const scope = "local.cover.pool";
+    const old: ActionReceipt = {
+      id: "original",
+      time: 1,
+      role: "buyer",
+      action: "Open loan",
+      status: "unknown",
+      ok: false,
+      summary: "waiting",
+      txHash: "a".repeat(64),
+      network: "local",
+      scope,
+    };
+    const key = `perihelion.v1.receipts.${scope}`;
+    const original = JSON.stringify([old]);
+    const store = memoryStorage({ [key]: original });
+    useStorage(store);
+    const next = { ...old, id: "retry", txHash: "b".repeat(64), status: "pending" as const };
+    const getItem = store.getItem;
+    expect(() => persistReceipts(scope, [next])).toThrow("unresolved");
+    expect(() => persistReceipts(scope, [{ ...next, status: "failed" }])).toThrow("unresolved");
+    const invalid = vi.spyOn(store, "getItem").mockImplementation(() => {
+      throw new Error("Read unavailable");
+    });
+    expect(() => persistReceipts(scope, [next])).toThrow("could not be read");
+    invalid.mockRestore();
+    expect(getItem(key)).toBe(original);
   });
 
   it("fails receipt persistence when the write cannot be verified", () => {

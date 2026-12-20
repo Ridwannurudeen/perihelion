@@ -57,7 +57,6 @@ import {
 import { RefreshCoordinator } from "./lib/refresh";
 import {
   STORAGE_KEYS,
-  limitReceipts,
   loadLegacyReceipts,
   loadLegacyTitleDeliveries,
   loadReceipts,
@@ -349,8 +348,7 @@ function PerihelionApp({
 
   const commitReceipts = useCallback(
     (next: ActionReceipt[]): void => {
-      const limited = limitReceipts(next);
-      const stored = persistReceipts(storageKey, limited);
+      const stored = persistReceipts(storageKey, next);
       receiptsRef.current = stored;
       setReceipts(stored);
     },
@@ -390,6 +388,10 @@ function PerihelionApp({
         undefined,
         {
           submittedAt: Math.floor(receipt.time / 1000),
+          dispatchTimeTrusted:
+            receipt.status === "pending" ||
+            receipt.dispatchTimeTrusted === true ||
+            receipt.operationMaturity !== undefined,
           ...(receipt.validFrom !== undefined
             ? { validFrom: receipt.validFrom }
             : {}),
@@ -413,6 +415,13 @@ function PerihelionApp({
     [deployment, updateReceiptById, handleLoanOpened],
   );
 
+  const recheckReceipt = useCallback((receipt: ActionReceipt) => {
+    void reconcile(receipt).catch((error: unknown) => {
+      const { short, explanation } = describeError(error, { sources: [] });
+      setBlockedMessage(`${short}: ${explanation}`);
+    });
+  }, [reconcile]);
+
   useEffect(() => {
     const unresolved = loadReceipts(storageKey).filter(
       (receipt) =>
@@ -423,7 +432,7 @@ function PerihelionApp({
     );
     for (const receipt of unresolved) {
       reconciledRef.current.add(receipt.id);
-      void reconcile(receipt);
+      recheckReceipt(receipt);
     }
     // Run once per deployment scope; manual rechecks use recheckReceipt.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -727,7 +736,7 @@ function PerihelionApp({
           onRecheck={(receipt) => {
             if (!receipt.txHash) return;
             const fresh = receipts.find((item) => item.id === receipt.id);
-            if (fresh) void reconcile(fresh);
+            if (fresh) recheckReceipt(fresh);
           }}
         />
         <DeploymentCard

@@ -157,6 +157,21 @@ function normalizedKey(key: string): string {
   return key.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
+function duplicateField(
+  record: Record<string, unknown>,
+  groups: ReadonlyArray<readonly string[]> = [],
+): string | undefined {
+  const seen = new Set<string>();
+  for (const name of Object.keys(record)) {
+    const key = normalizedKey(name);
+    const group = groups.find((aliases) => aliases.some((alias) => normalizedKey(alias) === key));
+    const field = group?.[0] ?? key;
+    if (seen.has(field)) return field;
+    seen.add(field);
+  }
+  return undefined;
+}
+
 function normalizedMap(record: Record<string, unknown>): Map<string, unknown> {
   const map = new Map<string, unknown>();
   for (const [key, value] of Object.entries(record)) {
@@ -202,6 +217,16 @@ const OBSERVATION_KEYS = new Set([
   "result",
   "unit",
 ]);
+const VERIFICATION_FIELDS = ["verification", "verificationStatus"];
+const DISPLAY_FIELDS = ["display", "text", "value", "amount", "result"];
+const HASH_FIELDS = ["txHash", "hash", "tx", "transaction"];
+const OUTCOME_STATUS_FIELDS = ["status", "state", "result"];
+const LOAN_STATUS_FIELDS = ["status", "state", "recordStatus"];
+const TRANSACTION_LIST_FIELDS = ["transactions", "observed", "records", "steps"];
+const TRANSACTION_LABEL_FIELDS = ["label", "title", "name", "step"];
+const TRANSACTION_KIND_FIELDS = ["kind", "purpose"];
+const LOAN_ID_FIELDS = ["id", "name", "loan", "label"];
+const STATE_FIELDS = ["states", "readiness"];
 
 function isDecimalToken(value: string): boolean {
   return DECIMAL_TOKEN.test(value.trim());
@@ -255,7 +280,7 @@ function verificationOf(
       return "error";
     }
   }
-  const status = pick(record, ["verification", "verificationStatus"]);
+  const status = pick(record, VERIFICATION_FIELDS);
   if (status !== undefined) {
     const normalized = (status as string).trim().toLowerCase();
     if (VERIFIED_STATUSES.has(normalized)) return "verified";
@@ -312,7 +337,11 @@ function parseCell(
   }
   const verified =
     verification === "verified" || (verification === "none" && loanVerified);
-  if (!verified) return { kind: "unverified" };
+  const duplicate = duplicateField(raw, [
+    VERIFICATION_FIELDS,
+    ["display", "text", "value", "result"],
+  ]);
+  if (!verified && !duplicate) return { kind: "unverified" };
   for (const entry of entries) {
     if (entry.key !== "unit" || entry.value === undefined || entry.value === null) {
       continue;
@@ -322,9 +351,8 @@ function parseCell(
       return { kind: "error", error: `${key}.${entry.name} is not a permitted unit` };
     }
   }
-  const displayFields = ["display", "text", "value", "amount", "result"] as const;
   for (const entry of entries) {
-    if (!(displayFields as readonly string[]).includes(entry.key)) continue;
+    if (!DISPLAY_FIELDS.includes(entry.key)) continue;
     const candidate = entry.value;
     if (candidate === undefined || candidate === null) continue;
     if (typeof candidate === "number" || typeof candidate === "bigint") {
@@ -354,9 +382,12 @@ function parseCell(
       return { kind: "error", error: `${key} must be a decimal string` };
     }
   }
+  if (duplicate) {
+    return { kind: "error", error: `${key} has duplicate field ${duplicate}` };
+  }
   let text: string | undefined;
   const byNormalized = normalizedMap(raw);
-  for (const field of displayFields) {
+  for (const field of DISPLAY_FIELDS) {
     const candidate = byNormalized.get(field);
     if (candidate === undefined || candidate === null) continue;
     text = displayString(candidate);
@@ -475,6 +506,10 @@ function parseOutcome(
       };
     }
   }
+  const duplicate = duplicateField(raw, [OUTCOME_STATUS_FIELDS, HASH_FIELDS, VERIFICATION_FIELDS]);
+  if (duplicate) {
+    return { ok: false, error: `outcome ${kind} has duplicate field ${duplicate}` };
+  }
   const verification = verificationOf(raw);
   if (verification === "error") {
     return {
@@ -485,7 +520,7 @@ function parseOutcome(
   const verified =
     verification === "verified" || (verification === "none" && loanVerified);
   if (!verified) return { ok: true, value: null };
-  const rawStatus = pick(raw, ["status", "state", "result"]);
+  const rawStatus = pick(raw, OUTCOME_STATUS_FIELDS);
   if (typeof rawStatus !== "string") {
     return { ok: false, error: `outcome ${kind} status must be a string` };
   }
@@ -496,7 +531,7 @@ function parseOutcome(
       error: `outcome ${kind} has invalid status "${rawStatus}"`,
     };
   }
-  const rawHash = pick(raw, ["txHash", "hash", "tx", "transaction"]);
+  const rawHash = pick(raw, HASH_FIELDS);
   let txHash: string | null = null;
   if (rawHash !== undefined) {
     if (typeof rawHash !== "string" || !/^[0-9a-fA-F]{64}$/.test(rawHash)) {
@@ -558,7 +593,7 @@ function parseTransactions(
   rootNetwork: "testnet" | "local",
   loanVerified: boolean,
 ): ParseResult<EvidenceTransaction[]> {
-  const raw = pick(loanRecord, ["transactions", "observed", "records", "steps"]);
+  const raw = pick(loanRecord, TRANSACTION_LIST_FIELDS);
   if (raw === undefined) return { ok: true, value: [] };
   if (!Array.isArray(raw)) {
     return { ok: false, error: "transactions must be an array" };
@@ -611,7 +646,13 @@ function parseTransactions(
         return { ok: false, error: `transaction has unexpected field ${key}` };
       }
     }
-    const rawHash = pick(item, ["txHash", "hash", "tx", "transaction"]);
+    const duplicate = duplicateField(item, [
+      HASH_FIELDS, VERIFICATION_FIELDS, TRANSACTION_LABEL_FIELDS, TRANSACTION_KIND_FIELDS,
+    ]);
+    if (duplicate) {
+      return { ok: false, error: `transaction has duplicate field ${duplicate}` };
+    }
+    const rawHash = pick(item, HASH_FIELDS);
     if (typeof rawHash !== "string" || !/^[0-9a-fA-F]{64}$/.test(rawHash)) {
       return { ok: false, error: "transaction hash must be 64 hex characters" };
     }
@@ -636,7 +677,7 @@ function parseTransactions(
     const verified =
       verification === "verified" || (verification === "none" && loanVerified);
     if (!verified) continue;
-    const rawLabel = pick(item, ["label", "title", "name", "step"]);
+    const rawLabel = pick(item, TRANSACTION_LABEL_FIELDS);
     let label = "Transaction";
     if (rawLabel !== undefined) {
       if (typeof rawLabel !== "string" || rawLabel.trim() === "") {
@@ -644,7 +685,7 @@ function parseTransactions(
       }
       label = rawLabel.trim();
     }
-    const rawKind = pick(item, ["kind", "purpose"]);
+    const rawKind = pick(item, TRANSACTION_KIND_FIELDS);
     let kind: EvidenceTransactionKind | null = null;
     if (rawKind !== undefined) {
       if (typeof rawKind !== "string") {
@@ -688,7 +729,15 @@ function parseLoan(
       return { ok: false, error: `loan ${label} has unexpected field ${key}` };
     }
   }
-  const rawStatus = pick(raw, ["status", "state", "recordStatus"]);
+  const duplicate = duplicateField(raw, [LOAN_STATUS_FIELDS, TRANSACTION_LIST_FIELDS, LOAN_ID_FIELDS]);
+  if (duplicate) {
+    return { ok: false, error: `loan ${label} has duplicate field ${duplicate}` };
+  }
+  const identity = loanLabel(pick(raw, LOAN_ID_FIELDS));
+  if (identity !== null && identity !== label) {
+    return { ok: false, error: `loan ${label} has conflicting loan identity ${identity}` };
+  }
+  const rawStatus = pick(raw, LOAN_STATUS_FIELDS);
   let explicitStatus: "pending" | "recorded" | null = null;
   if (rawStatus !== undefined) {
     if (typeof rawStatus !== "string") {
@@ -705,17 +754,14 @@ function parseLoan(
       };
     }
   }
+  const marker = normalizedEntries(raw).find((entry) => entry.key === "verified");
+  if (marker && typeof marker.value !== "boolean") {
+    return { ok: false, error: `loan ${label} verified must be a boolean` };
+  }
   if (explicitStatus === "pending") {
     return { ok: true, value: pendingLoan() };
   }
-  let loanVerified = false;
-  for (const [key, value] of Object.entries(raw)) {
-    if (normalizedKey(key) !== "verified") continue;
-    if (typeof value !== "boolean") {
-      return { ok: false, error: `loan ${label} verified must be a boolean` };
-    }
-    loanVerified = value;
-  }
+  const loanVerified = marker?.value === true;
   const containers = {
     cells: [] as Record<string, unknown>[],
     values: [] as Record<string, unknown>[],
@@ -757,16 +803,19 @@ function parseLoan(
     }
   }
   const cells: Partial<Record<EvidenceCellKey, string>> = {};
+  const seenCells = new Set<EvidenceCellKey>();
   for (const observation of observations) {
-    if (observation.raw === undefined || observation.raw === null) continue;
-    const parsed = parseCell(observation.cellKey, observation.raw, loanVerified);
-    if (parsed.kind === "error") {
+    const { cellKey, raw: value } = observation;
+    const parsed = value == null ? null : parseCell(cellKey, value, loanVerified);
+    if (parsed?.kind === "error") {
       return { ok: false, error: `loan ${label} ${parsed.error}` };
     }
-    if (parsed.kind === "ok") {
-      cells[observation.cellKey] = parsed.value;
-    } else {
-      delete cells[observation.cellKey];
+    if (seenCells.has(cellKey)) {
+      return { ok: false, error: `loan ${label} has duplicate cell ${cellKey}` };
+    }
+    seenCells.add(cellKey);
+    if (parsed?.kind === "ok") {
+      cells[cellKey] = parsed.value;
     }
   }
   const txResult = parseTransactions(raw, rootNetwork, loanVerified);
@@ -815,25 +864,40 @@ function parseLoan(
   return { ok: true, value: { status, cells, transactions, outcomes } };
 }
 
-function pickLoan(root: Record<string, unknown>, label: "A" | "B"): unknown {
-  const source = pick(root, ["loans"]);
+function loanLabel(name: unknown): "A" | "B" | null {
+  if (typeof name !== "string") return null;
+  const key = normalizedKey(name);
+  if (key === "a" || key === "loana") return "A";
+  if (key === "b" || key === "loanb") return "B";
+  return null;
+}
+
+function indexLoans(
+  source: Record<string, unknown> | unknown[],
+): ParseResult<Map<"A" | "B", unknown>> {
+  const entries: [unknown, unknown][] = [];
   if (Array.isArray(source)) {
-    return source.find((item) => {
-      if (!isRecord(item)) return false;
-      const id = pick(item, ["id", "name", "loan", "label"]);
-      if (typeof id !== "string") return false;
-      return id.toUpperCase().replace(/[^AB]/g, "") === label;
-    });
+    for (const item of source) {
+      if (!isRecord(item)) continue;
+      const identities = normalizedEntries(item).filter((entry) => LOAN_ID_FIELDS.includes(entry.key));
+      if (identities.length > 1) {
+        return { ok: false, error: "loan has duplicate identity field" };
+      }
+      entries.push([identities[0]?.value, item]);
+    }
+  } else {
+    entries.push(...Object.entries(source));
   }
-  if (isRecord(source)) {
-    return pick(source, [
-      label,
-      `loan${label}`,
-      `loan_${label}`,
-      `loan ${label}`,
-    ]);
+  const loans = new Map<"A" | "B", unknown>();
+  for (const [name, value] of entries) {
+    const label = loanLabel(name);
+    if (!label) continue;
+    if (loans.has(label)) {
+      return { ok: false, error: `duplicate loan ${label}` };
+    }
+    loans.set(label, value);
   }
-  return undefined;
+  return { ok: true, value: loans };
 }
 
 export function parseEvidence(raw: unknown): EvidenceView {
@@ -862,10 +926,13 @@ export function parseEvidence(raw: unknown): EvidenceView {
       return { ...base, error: `evidence has unexpected field ${key}` };
     }
   }
-  if ("schemaVersion" in raw) {
-    if (raw.schemaVersion !== 1) {
-      return { ...base, error: "evidence schemaVersion must be 1" };
-    }
+  const duplicate = duplicateField(raw, [STATE_FIELDS]);
+  if (duplicate) {
+    return { ...base, error: `evidence has duplicate field ${duplicate}` };
+  }
+  const version = normalizedEntries(raw).find((entry) => entry.key === "schemaversion");
+  if (version && version.value !== 1) {
+    return { ...base, error: "evidence schemaVersion must be 1" };
   }
   const rawNetwork = displayString(pick(raw, ["network"]));
   if (!rawNetwork) {
@@ -897,10 +964,14 @@ export function parseEvidence(raw: unknown): EvidenceView {
     sourceRevision = text;
   }
   const states: Record<string, string> = {};
-  const rawStates = pick(raw, ["states", "readiness"]);
+  const rawStates = pick(raw, STATE_FIELDS);
   if (rawStates !== undefined) {
     if (!isRecord(rawStates)) {
       return { ...base, error: "evidence states must be an object" };
+    }
+    const duplicate = duplicateField(rawStates);
+    if (duplicate) {
+      return { ...base, error: `evidence states has duplicate field ${duplicate}` };
     }
     for (const [key, value] of Object.entries(rawStates)) {
       const normalized = normalizedKey(key);
@@ -917,9 +988,11 @@ export function parseEvidence(raw: unknown): EvidenceView {
   if (!isRecord(rawLoans) && !Array.isArray(rawLoans)) {
     return { ...base, error: "evidence must include a loans object or array" };
   }
-  const loanA = parseLoan(pickLoan(raw, "A"), network, "A");
+  const loans = indexLoans(rawLoans);
+  if (!loans.ok) return { ...base, error: loans.error };
+  const loanA = parseLoan(loans.value.get("A"), network, "A");
   if (!loanA.ok) return { ...base, error: loanA.error };
-  const loanB = parseLoan(pickLoan(raw, "B"), network, "B");
+  const loanB = parseLoan(loans.value.get("B"), network, "B");
   if (!loanB.ok) return { ...base, error: loanB.error };
   return {
     loaded: true,

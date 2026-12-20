@@ -24,6 +24,8 @@ export interface ActionReceipt {
   id: string;
   /** Milliseconds since epoch, for display in the action ledger. */
   time: number;
+  /** An unknown receipt's time was captured immediately before dispatch. */
+  dispatchTimeTrusted?: true;
   role: Role;
   action: string;
   /** Action key used to block duplicate retries while unresolved. */

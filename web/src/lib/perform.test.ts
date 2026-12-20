@@ -157,6 +157,15 @@ describe("receipt failure classification", () => {
     expect(busy.errorLabel).toContain("TRY_AGAIN_LATER");
     expect(busy.summary).toContain("safe to retry");
   });
+
+  it.each([
+    { kind: "contract", errorName: "NotAllowed" },
+    { kind: "wallet", errorName: "UserRejected" },
+  ] as const)("keeps a recorded submission unresolved after a generic $kind error", (error) => {
+    const result = classifyActionFailure(decoded(error), null, true);
+    expect(result.status).toBe("unknown");
+    expect(result.summary).toContain("check its hash");
+  });
 });
 
 const HASH = "b".repeat(64);
@@ -765,6 +774,29 @@ describe("signed submission handling", () => {
     expect(unresolvedReceiptForAction([expiredReceipt], "open-loan")).toBeNull();
   });
 
+  it("keeps a legacy timeout unresolved when RPC history starts after the possible dispatch", async () => {
+    const window = {
+      submittedAt: 160,
+      dispatchTimeTrusted: false,
+      validFrom: 0,
+      validUntil: 150,
+    };
+    const check = (oldestLedgerCloseTime: number, bounds = window) =>
+      checkTransactionStatus(DEPLOYMENT, HASH, async () => ({
+        ...notFound(),
+        oldestLedgerCloseTime,
+        latestLedgerCloseTime: 200,
+      }) as Api.GetTransactionResponse, bounds);
+    expect(await check(130)).toMatchObject({ status: "unknown" });
+    expect(await check(90)).toMatchObject({ status: "failed", expired: true });
+    expect(await check(135, {
+      ...window,
+      submittedAt: 145,
+      validUntil: 160,
+      dispatchTimeTrusted: true,
+    })).toMatchObject({ status: "failed", expired: true });
+  });
+
   it("treats a refusal as not submitted but an ambiguous transport error as unknown", async () => {
     await expect(
       signAndSubmit(fakeTx(), {}, transportWith("ERROR", []), { timeoutMs: 0 }),
@@ -977,6 +1009,119 @@ describe("signed submission handling", () => {
         "without full operation parameters",
       );
     }
+  });
+
+  it.each([
+    ["WEB-38 skips the unrelated receipt and checks the round-2 pending loan", true, 60, ["round2"], 0, false],
+    ["WEB-39 lets a 60-day request proceed beside a current 30-day loan", false, 30, [], 1, false],
+    ["checks a second applicable receipt after confirmed failure", true, 30, ["current", "round2"], 0, false],
+    ["checks a second applicable receipt after expiry", true, 30, ["current", "round2"], 0, true],
+    ["checks another current receipt of the same term after failure", false, 60, ["same-term", "current"], 0, false],
+  ] as const)("%s", async (_name, hasLegacy, currentTerm, expectedChecks, submissions, expires) => {
+    const signer = "buyer";
+    const requestedTerm = hasLegacy ? 30 : 60;
+    const current: ActionReceipt = {
+      ...blockerFor(HASH, `open-loan:borrower:100:${currentTerm}|${signer}`),
+      id: "current",
+      operationMaturity: 1_700_000_000 + currentTerm * 86_400,
+      actionType: "open_loan",
+    };
+    const legacy = { ...blockerFor("a".repeat(64), "open-loan"), id: "round2", status: "pending" as const };
+    const sameTerm = { ...current, id: "same-term", txHash: "a".repeat(64) };
+    let receipts = hasLegacy ? [current, legacy] : currentTerm === requestedTerm ? [sameTerm, current] : [current];
+    const checks: string[] = [];
+    const runner = new ActionRunner({
+      deployment: DEPLOYMENT,
+      storageKey: current.scope!,
+      signerAddress: () => signer,
+      now: () => 1_700_000_000_000,
+      newId: () => "new",
+      getReceipts: () => receipts,
+      commitReceipts: (next) => {
+        receipts = next;
+      },
+      reconcile: async (receipt) => {
+        checks.push(receipt.id);
+        const terminal = receipt.id === "same-term" || (receipt.id === "current" && hasLegacy);
+        const check: TransactionCheck = {
+          status: terminal ? "failed" : "unknown",
+          ledger: terminal && !expires ? 42 : null,
+          response: null,
+          ...(terminal && expires ? { expired: true } : {}),
+        };
+        receipts = receipts.map((item) =>
+          item.id === receipt.id ? applyTransactionCheck(item, check, null) : item,
+        );
+        return check;
+      },
+      onPendingChange: () => {},
+      onRefresh: () => {},
+    });
+    const run = vi.fn(async () => ({ hash: "c".repeat(64), ledger: 43, result: ESCROW, signerAddress: signer }));
+    await runner.perform({
+      key: "open-loan",
+      actionKey: `open-loan:borrower:100:${requestedTerm}`,
+      operationMaturity: 1_700_000_000 + requestedTerm * 86_400,
+      role: "buyer",
+      action: current.action,
+      actionType: "open_loan",
+      sources: ["cover"],
+      successSummary: "Opened loan.",
+    }, run);
+    expect([checks, run.mock.calls.length]).toEqual([expectedChecks, submissions]);
+    if (hasLegacy) {
+      expect(receipts.find((receipt) => receipt.id === legacy.id)?.status).toBe("pending");
+    }
+  });
+
+  it("recovers a scoped pre-action-key loan before considering a retry", async () => {
+    const scope = "local.cover.pool";
+    const historical = {
+      id: "round1",
+      time: 1_700_000_000_000,
+      role: "buyer",
+      action: "Open loan (cover.open_loan)",
+      status: "pending",
+      ok: false,
+      summary: "Submitted to local; waiting for confirmation.",
+      txHash: HASH,
+      network: "local",
+      scope,
+    };
+    vi.stubGlobal("window", {
+      localStorage: memoryStorage({
+        [`perihelion.v1.receipts.${scope}`]: JSON.stringify([historical]),
+      }),
+    });
+    const receipts = loadReceipts(scope);
+    const check = vi.fn(async (): Promise<TransactionCheck> => ({
+      status: "unknown", ledger: null, response: null,
+    }));
+    const runner = new ActionRunner({
+      deployment: DEPLOYMENT,
+      storageKey: scope,
+      signerAddress: () => "buyer",
+      now: () => 1_700_000_000_000,
+      newId: () => "new",
+      getReceipts: () => receipts,
+      commitReceipts: () => {},
+      reconcile: check,
+      onPendingChange: () => {},
+      onRefresh: () => {},
+    });
+    const run = vi.fn(async () => ({ hash: "a".repeat(64), ledger: 43, result: ESCROW, signerAddress: "buyer" }));
+    await runner.perform({
+      key: "open-loan",
+      actionKey: "open-loan:borrower:100:30",
+      operationMaturity: 1_702_592_000,
+      role: "buyer",
+      action: historical.action,
+      actionType: "open_loan",
+      sources: ["cover"],
+      successSummary: "Opened loan.",
+    }, run);
+    expect([check.mock.calls.length, run.mock.calls.length]).toEqual([1, 0]);
+    expect(receipts[0]).toMatchObject({ actionType: "open_loan" });
   });
 
   it("uses fresh maturity after an earlier open-loan resolves as failed or expired", async () => {
@@ -1241,6 +1386,7 @@ describe("signed submission handling", () => {
     const stored = loadReceipts(scope)[0];
     expect(stored).toMatchObject({
       status: "unknown",
+      dispatchTimeTrusted: true,
       txHash: HASH,
       validFrom: 0,
       validUntil: 150,

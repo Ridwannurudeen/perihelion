@@ -402,6 +402,106 @@ describe("generated evidence parser", () => {
     }
   });
 
+  it.each([
+    { verified: false, Verified: true },
+    { Verified: true, verified: false },
+  ])("WEB-40 rejects conflicting loan verification markers %j", (markers) => {
+    const data = validEvidence();
+    const loans = data.loans as Record<string, Record<string, unknown>>;
+    const redeemHash = "f".repeat(64);
+    loans.A = {
+      status: "recorded",
+      ...markers,
+      cells: { borrowed: "17 USDC" },
+      transactions: [{ label: "Repay", txHash: HASH_A, kind: "repayment" }],
+      outcomes: { repayment: { status: "completed", txHash: HASH_A } },
+    };
+    loans.B = {
+      status: "recorded",
+      verified: true,
+      transactions: [
+        { label: "Liquidate", txHash: HASH_B, kind: "liquidation" },
+        { label: "Redeem", txHash: redeemHash, kind: "redemption" },
+      ],
+      outcomes: {
+        liquidation: { status: "completed", txHash: HASH_B },
+        redemption: { status: "completed", txHash: redeemHash },
+      },
+    };
+    const view = parseEvidence(data);
+    const rendered = renderToStaticMarkup(
+      createElement(Status, { rawEvidence: data }),
+    );
+    expect({
+      loaded: view.loaded,
+      borrowed: view.loans.A.cells.borrowed,
+      pending: rendered.includes("The two-loan demonstration is pending"),
+      recorded: rendered.includes("Validated, matching-network evidence records"),
+    }).toEqual({ loaded: false, borrowed: undefined, pending: true, recorded: false });
+    expect(view.error).toContain("duplicate");
+  });
+
+  it.each([
+    ["root network", { Network: "local" }, {}],
+    ["root state containers", { readiness: { reserve: "queued" } }, {}],
+    ["root loan containers", { Loans: {} }, {}],
+    ["root schema version", { schemaVersion: 1, schema_version: 2 }, {}],
+    ["root metadata", { Source_Revision: "different" }, {}],
+    ["normalized state", { states: { reserve: "queued", Reserve: "applied" } }, {}],
+    ["loan status", {}, { state: "pending" }],
+    ["loan observation containers", {}, { Cells: { borrowed: "18 USDC" } }],
+    ["flat and nested cell aliases", {}, { borrow: "18 USDC" }],
+    ["cell aliases within a container", {}, { cells: { borrowed: "17 USDC", Borrow: "18 USDC" } }],
+    ["cell aliases across containers", {}, { values: { borrow: { display: "17 USDC", verified: false } } }],
+    ["normalized observation unit", {}, { cells: { borrowed: { display: "17 USDC", unit: "USDC", Unit: "NOTE" } } }],
+    ["observation display aliases", {}, { cells: { borrowed: { display: "17 USDC", text: "18 USDC" } } }],
+    ["observation verification status", {}, { cells: { borrowed: { display: "17 USDC", verification: "live", verificationStatus: "simulated" } } }],
+    ["normalized observation verification marker", {}, { cells: { borrowed: { display: "17 USDC", verified: true, Verified: false } } }],
+    ["transaction lists", {}, { steps: [] }],
+    ["transaction verification status", {}, { transactions: [{ txHash: HASH_A, verification: "live", verificationStatus: "pending" }] }],
+    ["transaction network", {}, { transactions: [{ txHash: HASH_A, network: "testnet", Network: "local" }] }],
+    ["transaction kind", {}, { transactions: [{ txHash: HASH_A, kind: "repayment", purpose: "open" }] }],
+    ["transaction hash", {}, { transactions: [{ txHash: HASH_A, hash: HASH_B }] }],
+    ["transaction label", {}, { transactions: [{ txHash: HASH_A, label: "Repay", title: "Open" }] }],
+    ["outcome containers", {}, { outcomes: {}, Outcomes: {} }],
+    ["outcome status", {}, { outcomes: { repayment: { status: "completed", state: "failed", txHash: HASH_A } } }],
+    ["outcome hash", {}, { outcomes: { repayment: { status: "completed", txHash: HASH_A, transaction: HASH_B } } }],
+    ["outcome verification status", {}, { outcomes: { repayment: { status: "completed", txHash: HASH_A, verification: "live", Verification_Status: "simulated" } } }],
+  ] as const)("rejects duplicate aliases in %s", (_name, rootFields, loanFields) => {
+    const data = validEvidence();
+    const loans = data.loans as Record<string, Record<string, unknown>>;
+    Object.assign(data, rootFields);
+    Object.assign(loans.A!, loanFields);
+    const view = parseEvidence(data);
+    expect(view.loaded).toBe(false);
+    expect(view.error).toContain("duplicate");
+  });
+
+  it.each([
+    { loans: { A: { status: "pending" }, loan_A: { status: "recorded", verified: true, borrowed: "17 USDC" } } },
+    { loans: [{ id: "A", status: "pending" }, { id: "Loan A", verified: true, borrowed: "17 USDC" }] },
+    { loans: [{ id: "A", name: "B", verified: true, borrowed: "17 USDC" }] },
+  ])("rejects ambiguous loan identities %j", ({ loans }) => {
+    const view = parseEvidence({ ...validEvidence(), loans });
+    expect(view.loaded).toBe(false);
+    expect(view.error).toContain("duplicate");
+  });
+
+  it("validates the schema version after normalizing its spelling", () => {
+    expect(parseEvidence({ ...validEvidence(), schema_version: 1 }).loaded).toBe(true);
+    expect(parseEvidence({ ...validEvidence(), schema_version: 2 }).error).toContain("schemaVersion must be 1");
+    expect(parseEvidence({ ...validEvidence(), schemaVersion: null }).error).toContain("schemaVersion must be 1");
+  });
+
+  it("rejects a loan key and an inner loan identity that name different loans", () => {
+    const data = validEvidence();
+    const loans = data.loans as Record<string, Record<string, unknown>>;
+    loans.A!.id = "Loan B";
+    const view = parseEvidence(data);
+    expect(view.loaded).toBe(false);
+    expect(view.error).toContain("conflicting loan identity");
+  });
+
   it("rejects unknown nested observation fields and outcome kinds", () => {
     const unknownObservation = validEvidence();
     const loans = unknownObservation.loans as Record<string, Record<string, unknown>>;

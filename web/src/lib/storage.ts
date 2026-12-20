@@ -473,6 +473,7 @@ function parseReceipts(raw: unknown): ActionReceipt[] {
     receipts.push({
       id: item.id,
       time: item.time,
+      ...(item.dispatchTimeTrusted === true ? { dispatchTimeTrusted: true } : {}),
       role: item.role,
       action: item.action,
       status: item.status as ReceiptStatus,
@@ -513,13 +514,30 @@ function parseReceipts(raw: unknown): ActionReceipt[] {
 }
 
 export function loadReceipts(scope: string): ActionReceipt[] {
-  return parseReceipts(readJson(`receipts.${scope}`));
+  return parseReceipts(readJson(`receipts.${scope}`)).map((receipt) =>
+    normalizeScopedReceipt(receipt, scope),
+  );
+}
+
+function normalizeScopedReceipt(receipt: ActionReceipt, scope: string): ActionReceipt {
+  if (
+    receipt.scope === scope &&
+    receipt.network != null &&
+    receipt.legacy !== true &&
+    receipt.actionKey === undefined &&
+    receipt.actionType === undefined &&
+    receipt.action === "Open loan (cover.open_loan)"
+  ) {
+    return { ...receipt, actionType: "open_loan" };
+  }
+  return receipt;
 }
 
 function sameReceipt(a: ActionReceipt, b: ActionReceipt): boolean {
   return (
     a.id === b.id &&
     a.time === b.time &&
+    a.dispatchTimeTrusted === b.dispatchTimeTrusted &&
     a.role === b.role &&
     a.action === b.action &&
     a.status === b.status &&
@@ -551,8 +569,24 @@ export function persistReceipts(
   scope: string,
   receipts: readonly ActionReceipt[],
 ): ActionReceipt[] {
-  const expected = limitReceipts(receipts);
-  if (!writeJson(`receipts.${scope}`, expected)) {
+  const key = `receipts.${scope}`;
+  const previous = readJsonState(key);
+  if (!previous.ok) {
+    throw new Error(previous.error);
+  }
+  if (previous.value !== null && !Array.isArray(previous.value)) {
+    throw new Error("The stored receipt history is not an array.");
+  }
+  const nextIds = new Set(receipts.map((receipt) => receipt.id));
+  if (parseReceipts(previous.value).some((receipt) =>
+    isUnresolvedReceipt(receipt) && receipt.txHash && !nextIds.has(receipt.id)
+  )) {
+    throw new Error("The saved history contains an unresolved transaction missing from this view. Reload before retrying.");
+  }
+  const expected = limitReceipts(receipts).map((receipt) =>
+    normalizeScopedReceipt(receipt, scope),
+  );
+  if (!writeJson(key, expected)) {
     throw new Error("Browser storage refused the receipt write.");
   }
   const stored = loadReceipts(scope);
