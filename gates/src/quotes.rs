@@ -1437,6 +1437,11 @@ fn expired_quote_instance_is_restored_before_release_uses_its_state() {
     sign_release(&m, &quote_id, &provider);
     quote.release();
     e.mock_all_auths();
+    assert_eq!(quote_ttl(&m, &quote_id), TTL_EXTEND_LEDGERS);
+    assert_eq!(
+        quote_live_until(&m, &quote_id),
+        sequence + TTL_EXTEND_LEDGERS
+    );
     assert_eq!(usdc(&m, &quote_id), 0);
     assert_eq!(usdc(&m, &provider), RESERVE + PREMIUM);
     assert_eq!(usdc(&m, &borrower), 0);
@@ -1446,9 +1451,4 @@ fn expired_quote_instance_is_restored_before_release_uses_its_state() {
     assert_eq!(gated(&m, &escrow_id), 0);
     assert_eq!(quote.status(), QuoteStatus::Drawn);
     assert_eq!(quote.escrow(), escrow_id);
-    assert_eq!(quote_ttl(&m, &quote_id), TTL_EXTEND_LEDGERS);
-    assert_eq!(
-        quote_live_until(&m, &quote_id),
-        sequence + TTL_EXTEND_LEDGERS
-    );
 }

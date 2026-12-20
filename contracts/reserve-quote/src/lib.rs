@@ -41,14 +41,14 @@
 //! live-until ledger, so maintenance is scheduled by its remaining ledger TTL,
 //! not by elapsed wall-clock time. The constructor and every entry point,
 //! including the `quote`, `status` and `escrow` getters, call
-//! `extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO)`: when the remaining TTL is below
-//! 30 days (`TTL_THRESHOLD`), the entry's live-until ledger advances to 90 days
-//! from the current ledger (`TTL_EXTEND_TO`); when 30 days or more remain, the
-//! call leaves the live-until ledger unchanged. The constructor accepts
+//! `extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO)`: when the remaining TTL is
+//! 30 days or less (`TTL_THRESHOLD`), the entry's live-until ledger advances to
+//! 90 days from the current ledger (`TTL_EXTEND_TO`); when more than 30 days
+//! remain, the call leaves the live-until ledger unchanged. The constructor accepts
 //! activation expiries and maturities longer than 90 days, so a quote or drawn
 //! loan that must outlive its current live-until ledger needs a successful
 //! maintenance transaction inside the refresh window: while the remaining TTL
-//! is below 30 days and before the live-until ledger is reached, submit a
+//! is 30 days or less and before the live-until ledger is reached, submit a
 //! transaction calling any entry point (for example `quote()` or `status()`)
 //! and confirm in the result that the entry's live-until ledger advanced. A
 //! transaction that leaves the live-until ledger unchanged did not extend the
@@ -58,7 +58,7 @@
 //! initially receives only the network's minimum persistent TTL, which is
 //! below the 30-day threshold here, so confirm that the same transaction
 //! advances the live-until ledger to the 90-day target. Repeat maintenance
-//! whenever remaining TTL falls below 30 days while the quote or drawn loan
+//! whenever remaining TTL is 30 days or less while the quote or drawn loan
 //! must remain accessible.
 //!
 //! A future protocol revision would remove both external steps: `open_loan`
@@ -78,7 +78,7 @@ use soroban_sdk::{
 };
 
 /// 30 days and 90 days in ledgers. Every entry point extends the quote's
-/// instance storage to 90 days when its remaining ledger TTL is below 30 days;
+/// instance storage to 90 days when its remaining ledger TTL is 30 days or less;
 /// see the module docs for scheduling maintenance by remaining TTL and for
 /// restoration.
 const DAY_IN_LEDGERS: u32 = 17280;
