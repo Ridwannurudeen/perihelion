@@ -108,6 +108,7 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
+import { Keypair } from "@stellar/stellar-sdk";
 import { useWallet } from "./useWallet";
 
 function memoryStorage(values: Record<string, string>): Storage {
@@ -167,8 +168,9 @@ describe("wallet signer hydration", () => {
       useWallet("Standalone Network ; February 2017", "local.market"),
     );
     expect(wallet.slots).toEqual({});
-    const imported = wallet.importSecret("issuer", "SIMPORTED");
+    const imported = wallet.importSecret("issuer", Keypair.random().secret());
     expect(imported.ok).toBe(false);
+    expect(imported.error).toContain("could not be read");
     expect(store.getItem(KEY)).toBe(raw);
 
     // Storage access is restored: a fresh mount reads the untouched record.

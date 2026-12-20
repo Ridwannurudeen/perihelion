@@ -197,14 +197,19 @@ The parser validates the schema strictly:
   numeric values are rejected with an error instead of being rounded. Decimal
   tokens are validated completely: grouping and precision must be well formed,
   and a following unit must be `USDC`, `GATED` or `NOTE`; nested observations
-  may only use schema fields.
+  may only use schema fields and every supplied display/text/value/amount/result
+  field must validate. Unknown nested `cells`/`values`/`results` field names are
+  rejected before merging.
 - Completion outcomes are explicit verified fields (`outcomes.repayment`,
   `outcomes.liquidation`, `outcomes.settlement`, `outcomes.redemption`) with
   `status` `completed`, `failed`, `cancelled` or `pending`. A completed outcome
   needs a 64-hex `txHash` that matches a verified transaction in that loan with
   the same explicit `kind` (`repayment`, `liquidation`, `settlement`,
-  `redemption`). Free-text cells never establish completion, and the Status
-  page and console use the same derived completion state.
+  `redemption`). Duplicate outcome aliases that normalize to the same kind are
+  rejected before either is assigned. Free-text cells never establish
+  completion, and the Status page and console use the same derived completion
+  state. The public Status page requires `testnet` evidence; complete `local`
+  evidence stays pending there.
 - Each displayed cell and transaction must be verified: either the loan has
   `"verified": true`, or the observation carries `"verified": true` /
   `"verification": "verified" | "live" | "archived" | "observed" | "local"`.
