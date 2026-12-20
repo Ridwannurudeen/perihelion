@@ -363,6 +363,7 @@ export interface OpenLoanRequestInput {
 export function openLoanRequest(input: OpenLoanRequestInput): {
   actionKey: string;
   maturity: bigint;
+  freshMaturity: bigint;
 } {
   const actionKey = `open-loan:${input.borrower}:${input.reserve}:${input.termDays}`;
   const operationKey = `${actionKey}|${input.signer}`;
@@ -372,10 +373,13 @@ export function openLoanRequest(input: OpenLoanRequestInput): {
       (receipt.status === "pending" || receipt.status === "unknown") &&
       typeof receipt.operationMaturity === "number",
   );
-  const maturitySeconds =
-    unresolved?.operationMaturity ??
-    input.ledgerTime + input.termDays * 86_400;
-  return { actionKey, maturity: BigInt(maturitySeconds) };
+  const freshSeconds = input.ledgerTime + input.termDays * 86_400;
+  const maturitySeconds = unresolved?.operationMaturity ?? freshSeconds;
+  return {
+    actionKey,
+    maturity: BigInt(maturitySeconds),
+    freshMaturity: BigInt(freshSeconds),
+  };
 }
 
 export function openLoanAction(

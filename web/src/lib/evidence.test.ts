@@ -302,6 +302,58 @@ describe("generated evidence parser", () => {
     );
   });
 
+  it("validates every supplied observation field and container before merging", () => {
+    const mixedCase = validEvidence();
+    const mixedLoans = mixedCase.loans as Record<string, Record<string, unknown>>;
+    mixedLoans.A = {
+      status: "recorded",
+      verified: true,
+      cells: {
+        borrowed: { display: "17 USDC", Value: "17,, USDC", verified: true },
+      },
+    };
+    const mixedView = parseEvidence(mixedCase);
+    expect(mixedView.loaded).toBe(false);
+    expect(mixedView.error).toContain("decimal string");
+
+    const malformedUnitCase = validEvidence();
+    const unitLoans = malformedUnitCase.loans as Record<string, Record<string, unknown>>;
+    unitLoans.A = {
+      status: "recorded",
+      verified: true,
+      cells: {
+        borrowed: { display: "17 USDC", Unit: "DOLLARS", verified: true },
+      },
+    };
+    const unitView = parseEvidence(malformedUnitCase);
+    expect(unitView.loaded).toBe(false);
+    expect(unitView.error).toContain("permitted unit");
+
+    const overriddenContainer = validEvidence();
+    const containerLoans = overriddenContainer.loans as Record<string, Record<string, unknown>>;
+    containerLoans.A = {
+      status: "recorded",
+      verified: true,
+      cells: { borrowed: "17,, USDC" },
+      values: { borrowed: "17 USDC" },
+    };
+    const containerView = parseEvidence(overriddenContainer);
+    expect(containerView.loaded).toBe(false);
+    expect(containerView.error).toContain("decimal string");
+
+    const overriddenFlat = validEvidence();
+    const flatLoans = overriddenFlat.loans as Record<string, Record<string, unknown>>;
+    flatLoans.A = {
+      status: "recorded",
+      verified: true,
+      borrowed: "17,, USDC",
+      cells: { borrowed: "17 USDC" },
+    };
+    const flatView = parseEvidence(overriddenFlat);
+    expect(flatView.loaded).toBe(false);
+    expect(flatView.error).toContain("decimal string");
+  });
+
   it("rejects conflicting normalized outcome aliases in both orders", () => {
     for (const outcomes of [
       {

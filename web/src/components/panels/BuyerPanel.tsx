@@ -90,7 +90,7 @@ export function BuyerPanel({
       {
         key: newLoanKey,
         actionKey: request.actionKey,
-        operationMaturity: Number(request.maturity),
+        operationMaturity: Number(request.freshMaturity),
         role,
         action: "Open loan (cover.open_loan)",
         actionType: "open_loan",
@@ -107,7 +107,7 @@ export function BuyerPanel({
         openLoanAction(actionCtx, {
           borrower,
           reserve: reserveAmount,
-          maturity: request.maturity,
+          maturity: request.freshMaturity,
         }),
     );
   };

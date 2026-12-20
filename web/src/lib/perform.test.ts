@@ -898,6 +898,206 @@ describe("signed submission handling", () => {
     expect(runCalls).toBe(1);
   });
 
+  it("reconciles unresolved round-3 maturity action keys after upgrade", async () => {
+    const signer = "GBUYER7";
+    const borrower = "GBORROWER7";
+    const reserve = 20_000_000n;
+    const maturity = 1_702_592_000;
+    for (const status of ["pending", "unknown"] as const) {
+      const store = memoryStorage({});
+      vi.stubGlobal("window", { localStorage: store });
+      const scope = "local.cover.pool";
+      const round3 = persistReceipts(scope, [
+        {
+          id: "round3-loan",
+          time: 1_700_000_000_000,
+          role: "buyer",
+          action: "Open loan (cover.open_loan)",
+          actionKey: `open-loan:${borrower}:${reserve}:${maturity}|${signer}`,
+          actionType: "open_loan",
+          status,
+          ok: false,
+          summary: "Waiting for confirmation.",
+          txHash: HASH,
+          validFrom: 0,
+          validUntil: 1_700_000_060,
+          network: "local",
+          scope,
+        },
+      ]);
+      expect(round3[0]?.operationMaturity).toBeUndefined();
+      let receipts = loadReceipts(scope);
+      const reconcileCalls: string[] = [];
+      const blocked: Array<string | null> = [];
+      let runCalls = 0;
+      const runner = new ActionRunner({
+        deployment: DEPLOYMENT,
+        storageKey: scope,
+        signerAddress: () => signer,
+        now: () => 1_700_000_000_000,
+        newId: () => "new",
+        getReceipts: () => receipts,
+        commitReceipts: (next) => {
+          receipts = persistReceipts(scope, next);
+        },
+        reconcile: async (receipt) => {
+          reconcileCalls.push(receipt.id);
+          return { status: "unknown", ledger: null, response: null };
+        },
+        onPendingChange: () => {},
+        onRefresh: () => {},
+        onBlocked: (message) => blocked.push(message),
+      });
+      const request = openLoanRequest({
+        borrower,
+        reserve,
+        termDays: 30,
+        ledgerTime: 1_700_000_000,
+        signer,
+        receipts,
+      });
+      const spec: ActionSpec<string> = {
+        key: "open-loan",
+        actionKey: request.actionKey,
+        operationMaturity: Number(request.freshMaturity),
+        role: "buyer",
+        action: "Open loan (cover.open_loan)",
+        actionType: "open_loan",
+        sources: ["cover", "pool", "sac"],
+        successSummary: "Opened loan.",
+      };
+      const out = await runner.perform(spec, async () => {
+        runCalls += 1;
+        return { hash: HASH, ledger: 42, result: ESCROW, signerAddress: signer };
+      });
+      expect(out).toBeNull();
+      expect(reconcileCalls).toEqual(["round3-loan"]);
+      expect(runCalls).toBe(0);
+      expect(blocked[blocked.length - 1]).toContain(
+        "without full operation parameters",
+      );
+    }
+  });
+
+  it("uses fresh maturity after an earlier open-loan resolves as failed or expired", async () => {
+    const signer = "GBUYER7";
+    const borrower = "GBORROWER7";
+    const reserve = 20_000_000n;
+    const first = openLoanRequest({
+      borrower,
+      reserve,
+      termDays: 30,
+      ledgerTime: 1_700_000_000,
+      signer,
+      receipts: [],
+    });
+    const retryLedgerTime = 1_700_000_000 + 31 * 86_400;
+    const expectedFresh = 1_705_270_400;
+    const disposition = [
+      { expired: true, status: "expired" as const },
+      { expired: false, status: "failed" as const },
+    ];
+    for (const outcome of disposition) {
+      const scope = "local.cover.pool";
+      const store = memoryStorage({});
+      vi.stubGlobal("window", { localStorage: store });
+      const operationKey = `${first.actionKey}|${signer}`;
+      const pending: ActionReceipt = {
+        id: "loan-to",
+        time: 1_700_000_000_000,
+        role: "buyer",
+        action: "Open loan (cover.open_loan)",
+        actionKey: operationKey,
+        actionType: "open_loan",
+        operationMaturity: Number(first.maturity),
+        status: "unknown",
+        ok: false,
+        summary: "Waiting for confirmation.",
+        txHash: HASH,
+        validFrom: 0,
+        validUntil: 1_700_000_060,
+        network: "local",
+        scope,
+      };
+      let receipts = persistReceipts(scope, [pending]);
+      const check: TransactionCheck = {
+        status: "failed",
+        ledger: outcome.expired ? null : 42,
+        response: null,
+        ...(outcome.expired ? { expired: true } : {}),
+      };
+      const refreshed = openLoanRequest({
+        borrower,
+        reserve,
+        termDays: 30,
+        ledgerTime: retryLedgerTime,
+        signer,
+        receipts,
+      });
+      expect(refreshed.actionKey).toBe(first.actionKey);
+      expect(refreshed.maturity).toBe(first.maturity);
+      expect(refreshed.freshMaturity).toBe(BigInt(expectedFresh));
+      const reconcileCalls: string[] = [];
+      let runCalls = 0;
+      let submittedMaturity: number | null = null;
+      const runner = new ActionRunner({
+        deployment: DEPLOYMENT,
+        storageKey: scope,
+        signerAddress: () => signer,
+        now: () => retryLedgerTime * 1000,
+        newId: () => "fresh-loan",
+        getReceipts: () => receipts,
+        commitReceipts: (next) => {
+          receipts = persistReceipts(scope, next);
+        },
+        reconcile: async (receipt) => {
+          reconcileCalls.push(receipt.id);
+          receipts = persistReceipts(
+            scope,
+            receipts.map((item) =>
+              item.id === receipt.id
+                ? applyTransactionCheck(item, check, null)
+                : item,
+            ),
+          );
+          return check;
+        },
+        onPendingChange: () => {},
+        onRefresh: () => {},
+      });
+      const spec: ActionSpec<string> = {
+        key: "open-loan",
+        actionKey: refreshed.actionKey,
+        operationMaturity: Number(refreshed.freshMaturity),
+        role: "buyer",
+        action: "Open loan (cover.open_loan)",
+        actionType: "open_loan",
+        sources: ["cover", "pool", "sac"],
+        successSummary: "Opened loan.",
+      };
+      const out = await runner.perform(spec, async () => {
+        runCalls += 1;
+        submittedMaturity = spec.operationMaturity ?? null;
+        return { hash: HASH, ledger: 42, result: ESCROW, signerAddress: signer };
+      });
+      expect(out).not.toBeNull();
+      expect(reconcileCalls).toEqual(["loan-to"]);
+      expect(runCalls).toBe(1);
+      expect(submittedMaturity).toBe(expectedFresh);
+      const stored = loadReceipts(scope);
+      expect(
+        stored.find((receipt) => receipt.id === "loan-to"),
+      ).toMatchObject({
+        status: outcome.status,
+        operationMaturity: Number(first.maturity),
+      });
+      expect(stored.find((receipt) => receipt.id === "fresh-loan")).toMatchObject({
+        status: "confirmed",
+        operationMaturity: expectedFresh,
+      });
+    }
+  });
+
   it("uses a stable open-loan intent across ledger refreshes and keeps the original maturity", async () => {
     const store = memoryStorage({});
     vi.stubGlobal("window", { localStorage: store });

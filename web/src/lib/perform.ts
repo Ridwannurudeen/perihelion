@@ -173,14 +173,45 @@ export function buildPendingReceipt(input: PendingReceiptInput): ActionReceipt {
   };
 }
 
+function parseOperationKey(key: string): { base: string; signer: string | null } {
+  const separator = key.lastIndexOf("|");
+  if (separator === -1) return { base: key, signer: null };
+  return { base: key.slice(0, separator), signer: key.slice(separator + 1) };
+}
+
+function openLoanBaseParts(base: string): string[] | null {
+  const parts = base.split(":");
+  if (parts.length !== 4 || parts[0] !== "open-loan") return null;
+  return parts;
+}
+
 function legacyOperationKeyMatches(
   legacyKey: string,
   operationKey: string,
 ): boolean {
-  if (legacyKey.includes("|")) return false;
-  const separator = operationKey.lastIndexOf("|");
-  const base = separator === -1 ? operationKey : operationKey.slice(0, separator);
-  return base === legacyKey || base.startsWith(`${legacyKey}:`);
+  const legacy = parseOperationKey(legacyKey);
+  const operation = parseOperationKey(operationKey);
+  if (legacy.signer !== null) {
+    if (operation.signer === null || legacy.signer !== operation.signer) {
+      return false;
+    }
+  }
+  const legacyOpenLoan = openLoanBaseParts(legacy.base);
+  const operationOpenLoan = openLoanBaseParts(operation.base);
+  if (legacyOpenLoan && operationOpenLoan) {
+    // Round 3 recorded the absolute maturity in the fourth segment while
+    // round 4 records the requested term. With the same borrower, reserve and
+    // signer the two intents cannot be distinguished reliably, so keep
+    // blocking until the earlier operation resolves.
+    return (
+      legacyOpenLoan[1] === operationOpenLoan[1] &&
+      legacyOpenLoan[2] === operationOpenLoan[2]
+    );
+  }
+  return (
+    operation.base === legacy.base ||
+    operation.base.startsWith(`${legacy.base}:`)
+  );
 }
 
 /** A receipt with the same action key that still blocks a duplicate retry. */

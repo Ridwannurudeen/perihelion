@@ -166,6 +166,20 @@ function normalizedMap(record: Record<string, unknown>): Map<string, unknown> {
   return map;
 }
 
+interface NormalizedEntry {
+  name: string;
+  key: string;
+  value: unknown;
+}
+
+function normalizedEntries(record: Record<string, unknown>): NormalizedEntry[] {
+  return Object.entries(record).map(([name, value]) => ({
+    name,
+    key: normalizedKey(name),
+    value,
+  }));
+}
+
 function pick(record: Record<string, unknown>, aliases: readonly string[]): unknown {
   const map = normalizedMap(record);
   for (const alias of aliases) {
@@ -221,19 +235,34 @@ function displayString(value: unknown): string | undefined {
 function verificationOf(
   record: Record<string, unknown>,
 ): "verified" | "unverified" | "none" | "error" {
-  if ("verified" in record) {
-    if (typeof record.verified !== "boolean") return "error";
-    if (record.verified !== true) return "unverified";
+  const entries = normalizedEntries(record);
+  const verifiedEntries = entries.filter((entry) => entry.key === "verified");
+  for (const entry of verifiedEntries) {
+    if (typeof entry.value !== "boolean") return "error";
+  }
+  if (verifiedEntries.some((entry) => entry.value !== true)) return "unverified";
+  for (const entry of entries) {
+    if (entry.key !== "verification" && entry.key !== "verificationstatus") {
+      continue;
+    }
+    if (entry.value === undefined || entry.value === null) continue;
+    if (typeof entry.value !== "string") return "error";
+    const normalized = entry.value.trim().toLowerCase();
+    if (
+      !VERIFIED_STATUSES.has(normalized) &&
+      !UNVERIFIED_STATUSES.has(normalized)
+    ) {
+      return "error";
+    }
   }
   const status = pick(record, ["verification", "verificationStatus"]);
   if (status !== undefined) {
-    if (typeof status !== "string") return "error";
-    const normalized = status.trim().toLowerCase();
+    const normalized = (status as string).trim().toLowerCase();
     if (VERIFIED_STATUSES.has(normalized)) return "verified";
     if (UNVERIFIED_STATUSES.has(normalized)) return "unverified";
     return "error";
   }
-  if ("verified" in record && record.verified === true) return "verified";
+  if (verifiedEntries.length > 0) return "verified";
   return "none";
 }
 
@@ -268,11 +297,12 @@ function parseCell(
   if (!isRecord(raw)) {
     return { kind: "error", error: `${key} has an invalid value shape` };
   }
-  for (const name of Object.keys(raw)) {
-    if (!OBSERVATION_KEYS.has(normalizedKey(name))) {
+  const entries = normalizedEntries(raw);
+  for (const entry of entries) {
+    if (!OBSERVATION_KEYS.has(entry.key)) {
       return {
         kind: "error",
-        error: `${key} has unexpected observation field ${name}`,
+        error: `${key} has unexpected observation field ${entry.name}`,
       };
     }
   }
@@ -283,34 +313,38 @@ function parseCell(
   const verified =
     verification === "verified" || (verification === "none" && loanVerified);
   if (!verified) return { kind: "unverified" };
-  if (raw.unit !== undefined && raw.unit !== null) {
-    const unit = displayString(raw.unit);
+  for (const entry of entries) {
+    if (entry.key !== "unit" || entry.value === undefined || entry.value === null) {
+      continue;
+    }
+    const unit = displayString(entry.value);
     if (!unit || !FINANCIAL_UNITS.has(unit)) {
-      return { kind: "error", error: `${key}.unit is not a permitted unit` };
+      return { kind: "error", error: `${key}.${entry.name} is not a permitted unit` };
     }
   }
-  let text: string | undefined;
-  for (const name of ["display", "text", "value", "amount", "result"]) {
-    const candidate = raw[name];
+  const displayFields = ["display", "text", "value", "amount", "result"] as const;
+  for (const entry of entries) {
+    if (!(displayFields as readonly string[]).includes(entry.key)) continue;
+    const candidate = entry.value;
     if (candidate === undefined || candidate === null) continue;
     if (typeof candidate === "number" || typeof candidate === "bigint") {
       return {
         kind: "error",
-        error: `${key}.${name} must be a decimal string, not a numeric value`,
+        error: `${key}.${entry.name} must be a decimal string, not a numeric value`,
       };
     }
     const candidateText = displayString(candidate);
     if (!candidateText) {
       return {
         kind: "error",
-        error: `${key}.${name} must be a non-empty string`,
+        error: `${key}.${entry.name} must be a non-empty string`,
       };
     }
-    if (name === "amount") {
+    if (entry.key === "amount") {
       if (!isDecimalToken(candidateText)) {
         return {
           kind: "error",
-          error: `${key}.amount must be a decimal string`,
+          error: `${key}.${entry.name} must be a decimal string`,
         };
       }
     } else if (
@@ -319,7 +353,14 @@ function parseCell(
     ) {
       return { kind: "error", error: `${key} must be a decimal string` };
     }
-    if (text === undefined) text = candidateText;
+  }
+  let text: string | undefined;
+  const byNormalized = normalizedMap(raw);
+  for (const field of displayFields) {
+    const candidate = byNormalized.get(field);
+    if (candidate === undefined || candidate === null) continue;
+    text = displayString(candidate);
+    break;
   }
   if (text === undefined) {
     return { kind: "error", error: `${key} has no display value` };
@@ -503,6 +544,13 @@ const NESTED_CELL_KEYS = new Set<string>(
   Object.values(CELL_ALIASES).flat().map(normalizedKey),
 );
 
+const CELL_KEY_BY_ALIAS = new Map<string, EvidenceCellKey>();
+for (const cellKey of Object.keys(CELL_ALIASES) as EvidenceCellKey[]) {
+  for (const alias of CELL_ALIASES[cellKey]) {
+    CELL_KEY_BY_ALIAS.set(normalizedKey(alias), cellKey);
+  }
+}
+
 type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
 function parseTransactions(
@@ -661,49 +709,65 @@ function parseLoan(
     return { ok: true, value: pendingLoan() };
   }
   let loanVerified = false;
-  if ("verified" in raw) {
-    if (typeof raw.verified !== "boolean") {
+  for (const [key, value] of Object.entries(raw)) {
+    if (normalizedKey(key) !== "verified") continue;
+    if (typeof value !== "boolean") {
       return { ok: false, error: `loan ${label} verified must be a boolean` };
     }
-    loanVerified = raw.verified;
+    loanVerified = value;
   }
-  let container: Record<string, unknown> = {};
-  for (const [field, aliases] of [
-    ["cells", ["cells"]],
-    ["values", ["values"]],
-    ["results", ["results"]],
-  ] as const) {
-    const found = pick(raw, aliases);
-    if (found === undefined) continue;
+  const containers = {
+    cells: [] as Record<string, unknown>[],
+    values: [] as Record<string, unknown>[],
+    results: [] as Record<string, unknown>[],
+  };
+  for (const [name, found] of Object.entries(raw)) {
+    const field = normalizedKey(name);
+    if (field !== "cells" && field !== "values" && field !== "results") continue;
     if (!isRecord(found)) {
       return { ok: false, error: `loan ${label} ${field} must be an object` };
     }
-    for (const name of Object.keys(found)) {
-      if (!NESTED_CELL_KEYS.has(normalizedKey(name))) {
+    for (const nestedName of Object.keys(found)) {
+      if (!NESTED_CELL_KEYS.has(normalizedKey(nestedName))) {
         return {
           ok: false,
-          error: `loan ${label} ${field} has unexpected field ${name}`,
+          error: `loan ${label} ${field} has unexpected field ${nestedName}`,
         };
       }
     }
-    container = { ...container, ...found };
+    containers[field].push(found);
   }
-  // Flat fields live beside the nested container; nested values override.
-  const flat: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(raw)) {
-    if (LOAN_METADATA_KEYS.has(normalizedKey(key))) continue;
-    flat[key] = value;
+  // Validate every supplied observation before merging; flat fields first,
+  // then nested containers in the documented precedence order.
+  const observations: Array<{ cellKey: EvidenceCellKey; raw: unknown }> = [];
+  for (const [name, value] of Object.entries(raw)) {
+    const key = normalizedKey(name);
+    if (LOAN_METADATA_KEYS.has(key)) continue;
+    const cellKey = CELL_KEY_BY_ALIAS.get(key);
+    if (!cellKey) continue;
+    observations.push({ cellKey, raw: value });
   }
-  const source = { ...flat, ...container };
+  for (const field of ["cells", "values", "results"] as const) {
+    for (const container of containers[field]) {
+      for (const [name, value] of Object.entries(container)) {
+        const cellKey = CELL_KEY_BY_ALIAS.get(normalizedKey(name));
+        if (!cellKey) continue;
+        observations.push({ cellKey, raw: value });
+      }
+    }
+  }
   const cells: Partial<Record<EvidenceCellKey, string>> = {};
-  for (const cellKey of Object.keys(CELL_ALIASES) as EvidenceCellKey[]) {
-    const cellRaw = pick(source, CELL_ALIASES[cellKey]);
-    if (cellRaw === undefined || cellRaw === null) continue;
-    const parsed = parseCell(cellKey, cellRaw, loanVerified);
+  for (const observation of observations) {
+    if (observation.raw === undefined || observation.raw === null) continue;
+    const parsed = parseCell(observation.cellKey, observation.raw, loanVerified);
     if (parsed.kind === "error") {
       return { ok: false, error: `loan ${label} ${parsed.error}` };
     }
-    if (parsed.kind === "ok") cells[cellKey] = parsed.value;
+    if (parsed.kind === "ok") {
+      cells[observation.cellKey] = parsed.value;
+    } else {
+      delete cells[observation.cellKey];
+    }
   }
   const txResult = parseTransactions(raw, rootNetwork, loanVerified);
   if (!txResult.ok) {
