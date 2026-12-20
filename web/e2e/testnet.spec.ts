@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import {
+  deploymentForFixture,
+  handleRpcFixture,
+  type FixtureKind,
+} from "./rpc-fixtures";
 
 interface TestnetDeployment {
   rpcUrl: string;
@@ -105,6 +110,89 @@ test("testnet unavailable reads and malformed deployment files stay explicit", a
   await expect(page.getByRole("button", { name: "Retry read" })).toBeVisible();
 });
 
+test("deterministic RPC fixtures exercise the actual app routing and readiness states", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  let kind: FixtureKind = "queued";
+  await page.route("**/deployments/testnet.json", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(deploymentForFixture(kind)),
+    }),
+  );
+  await page.route("http://127.0.0.1:9/rpc", async (route) => {
+    const body: unknown = route.request().postDataJSON();
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(handleRpcFixture(kind, body)),
+    });
+  });
+
+  const open = async (next: FixtureKind) => {
+    kind = next;
+    await page.goto("/app?network=testnet");
+    await expect(page.locator(".deployment-card")).toBeVisible({
+      timeout: 60_000,
+    });
+  };
+
+  await open("queued");
+  await expect(page.locator(".prelaunch-hero h1")).toContainText(
+    "Market opens after the 26 Dec reserve unlock",
+  );
+  await expect(page.locator(".prelaunch-facts")).toContainText(
+    "This preview is read only",
+  );
+  await expect(page.locator(".readiness-list")).toContainText("queued");
+  await expect(page.locator(".readiness-list")).toContainText(
+    "Completed demo",
+  );
+  // Title tab keeps its role selector during the prelaunch state.
+  await page.getByRole("button", { name: "Title mode", exact: true }).click();
+  await expect(page.locator(".title-mode")).toBeVisible();
+  await expect(page.locator(".role-strip")).toBeVisible();
+  await expect(page.locator(".console-jump")).toHaveCount(0);
+
+  await open("unlocked");
+  await expect(page.locator(".prelaunch-hero h1")).toContainText(
+    "NOTE reserve unlocked and ready to apply",
+  );
+  await expect(page.locator(".prelaunch-hero")).toContainText(
+    "still needs to be applied",
+  );
+
+  await open("applied");
+  await expect(page.locator(".prelaunch-hero h1")).toContainText(
+    "NOTE reserve applied; cover and governor pending",
+  );
+
+  await open("partial");
+  await expect(page.locator(".prelaunch-hero h1")).toContainText(
+    "NOTE reserve applied; cover and governor pending",
+  );
+  await expect(page.locator(".readiness-list")).toContainText(
+    "Pool governor is not deployed",
+  );
+
+  await open("operational");
+  await expect(page.locator(".market-strip")).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator(".readiness-strip")).toBeVisible();
+  await expect(page.locator(".readiness-strip")).toContainText("Origination");
+  await expect(page.locator(".readiness-strip .state-ready")).toContainText(
+    "ready",
+  );
+  await expect(page.locator(".prelaunch-hero")).toHaveCount(0);
+
+  await open("unavailable");
+  await expect(page.getByRole("alert")).toContainText(
+    /Could not read the .*contracts/,
+    { timeout: 30_000 },
+  );
+});
+
 test("live testnet read-only preview makes no testnet writes", async ({
   page,
 }) => {
@@ -147,9 +235,12 @@ test("live testnet read-only preview makes no testnet writes", async ({
   await expect(page.locator(".deployment-card")).toBeVisible({
     timeout: 90_000,
   });
+  // Require an actual chain observation: an error notice must not pass this
+  // live read test (failure states are asserted by the separate test above).
   await expect(
-    page.locator(".prelaunch-hero, .market-strip, .notice-error").first(),
+    page.locator(".prelaunch-hero, .market-strip").first(),
   ).toBeVisible({ timeout: 90_000 });
+  await expect(page.locator(".notice-error")).toHaveCount(0);
   const prelaunch = page.locator(".prelaunch-hero");
   if ((await prelaunch.count()) > 0) {
     await expect(prelaunch.locator("h1")).toHaveText(/\S+/);
@@ -168,16 +259,20 @@ test("live testnet read-only preview makes no testnet writes", async ({
     await expect(
       page.getByRole("button", { name: /Open loan|Settle loan|Repay loan/i }),
     ).toHaveCount(0);
-  } else if ((await page.locator(".market-strip").count()) > 0) {
+  } else {
     await expect(page.locator(".market-strip")).toBeVisible({
       timeout: 60_000,
     });
     await expect(page.locator(".readiness-strip")).toBeVisible();
-  } else {
-    await expect(page.locator(".notice-error")).toContainText(
-      /Could not read the/,
-    );
   }
+  // Exercise both tabs in the live read-only check.
+  await page.getByRole("button", { name: "Title mode", exact: true }).click();
+  await expect(page.locator(".title-mode")).toBeVisible();
+  await expect(page.locator(".role-strip")).toBeVisible();
+  await page.getByRole("button", { name: "Covered loans", exact: true }).click();
+  await expect(
+    page.locator(".prelaunch-hero, .market-strip").first(),
+  ).toBeVisible({ timeout: 60_000 });
   await expect(page.locator(".deployment-card")).toContainText(
     "deployments/testnet.json",
   );

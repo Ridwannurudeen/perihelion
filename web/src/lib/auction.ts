@@ -105,11 +105,12 @@ export function toUnderlyingCeil(tokens: bigint, rate: bigint): bigint {
  * a contract panic. Recognise only the known absent-auction panics so any
  * other failed read stays an explicit unknown state.
  */
+export type AuctionState = "present" | "absent" | "unknown";
+
 export function isAbsentAuctionError(message: string): boolean {
   return (
     /Error\(\s*Contract\s*,\s*#1\s*\)/.test(message) ||
-    /Error\(\s*WasmVm\s*,\s*InvalidAction\s*\)/.test(message) ||
-    /MissingValue|does not exist|not found/i.test(message)
+    /Error\(\s*WasmVm\s*,\s*InvalidAction\s*\)/.test(message)
   );
 }
 

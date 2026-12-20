@@ -3854,3 +3854,17 @@ a {
     justify-self: start;
   }
 }
+
+.draw-preview.pending {
+  border-style: dashed;
+}
+
+.legacy-signers .legacy-signer-confirm {
+  display: block;
+  margin: 6px 0;
+}
+
+.fill-history ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}

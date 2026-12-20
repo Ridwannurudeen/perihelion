@@ -17,12 +17,18 @@ export type ReceiptStatus =
   | "unknown"
   | "failed";
 
+export type ActionType = "open_loan";
+
 export interface ActionReceipt {
   id: string;
   /** Milliseconds since epoch, for display in the action ledger. */
   time: number;
   role: Role;
   action: string;
+  /** Action key used to block duplicate retries while unresolved. */
+  actionKey?: string;
+  /** Structured action type used to decode a confirmed return value. */
+  actionType?: ActionType;
   status: ReceiptStatus;
   ok: boolean;
   /** Plain one-line explanation of what happened. */

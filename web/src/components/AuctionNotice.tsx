@@ -30,7 +30,7 @@ function outcomeCopy(
 export function AuctionNotice({ ctx }: { ctx: ConsoleContext }) {
   const loan = ctx.selectedLoan;
   if (!loan || loan.status !== "Open") return null;
-  if (loan.auctionError) {
+  if (loan.auctionState === "unknown") {
     return (
       <Notice
         tone="warn"
@@ -45,7 +45,7 @@ export function AuctionNotice({ ctx }: { ctx: ConsoleContext }) {
     );
   }
   const auction = loan.auction;
-  if (!auction) return null;
+  if (loan.auctionState !== "present" || !auction) return null;
   const loanPlan = planForLoan(loan, ctx.market);
   const model = auctionNoticeModel({
     auctionBlock: auction.block,

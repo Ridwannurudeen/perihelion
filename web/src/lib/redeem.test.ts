@@ -141,10 +141,23 @@ describe("redemption states and pooled supply", () => {
     expect(below.state).toBe("below-minimum");
     expect(below.payoutNow).toBe(800n);
     expect(below.completable).toBe(false);
+    expect(below.predictedError).toBe("PayoutBelowMin");
 
     const noBacking = redeemState(request, 18_000, 1, 0n, 10_000n);
     expect(noBacking.state).toBe("zero-backing");
     expect(noBacking.payoutNow).toBe(0n);
+    expect(noBacking.zeroBacking).toBe(true);
+    expect(noBacking.predictedError).toBe("PayoutBelowMin");
+
+    const noBackingZeroMin = redeemState(
+      { ...request, minPayout: 0n },
+      18_000,
+      1,
+      0n,
+      10_000n,
+    );
+    expect(noBackingZeroMin.state).toBe("zero-backing");
+    expect(noBackingZeroMin.predictedError).toBe("ZeroPayout");
 
     const dust = redeemState(
       { amount: 1n, minPayout: 0n, readyLedger: 18_000 },
@@ -154,10 +167,22 @@ describe("redemption states and pooled supply", () => {
       100n,
     );
     expect(dust.state).toBe("zero-payout");
+    expect(dust.predictedError).toBe("ZeroPayout");
+
+    const dustWithMinimum = redeemState(
+      { amount: 1n, minPayout: 1n, readyLedger: 18_000 },
+      18_000,
+      1,
+      1n,
+      100n,
+    );
+    expect(dustWithMinimum.state).toBe("zero-payout");
+    expect(dustWithMinimum.predictedError).toBe("PayoutBelowMin");
 
     const exceeds = redeemState(request, 18_000, 1, 10_000n, 500n);
     expect(exceeds.state).toBe("exceeds-outstanding");
     expect(exceeds.payoutNow).toBeNull();
+    expect(exceeds.predictedError).toBe("ExceedsOutstanding");
   });
 
   it("separates pooled obligations, burned pending claims and requestable supply", () => {

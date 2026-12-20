@@ -424,7 +424,7 @@ describe("loadActivity paging and coverage", () => {
     expect(capped.scannedPages).toBe(3);
   });
 
-  it("reports an empty ledger window as complete and propagates authoritative failures", async () => {
+  it("separates unavailable health from a successfully scanned empty window", async () => {
     const noEvents: ActivityEventSource = {
       async getHealth() {
         return { oldestLedger: 0, latestLedger: 0 };
@@ -433,11 +433,29 @@ describe("loadActivity paging and coverage", () => {
         throw new Error("should not be called");
       },
     };
-    const empty = await loadActivity(noEvents, query);
-    expect(empty.events).toEqual([]);
-    expect(empty.complete).toBe(false);
-    expect(empty.range).toBeNull();
+    const unavailable = await loadActivity(noEvents, query);
+    expect(unavailable.events).toEqual([]);
+    expect(unavailable.complete).toBe(false);
+    expect(unavailable.range).toBeNull();
+    expect(unavailable.incompleteReason).toContain("no ledgers");
 
+    const healthyEmpty: ActivityEventSource = {
+      async getHealth() {
+        return { oldestLedger: 1, latestLedger: 10 };
+      },
+      async getEvents() {
+        return { events: [] };
+      },
+    };
+    const empty = await loadActivity(healthyEmpty, query);
+    expect(empty.events).toEqual([]);
+    expect(empty.complete).toBe(true);
+    expect(empty.incompleteReason).toBeNull();
+    expect(empty.range).toEqual({ fromLedger: 1, toLedger: 10 });
+    expect(empty.scannedPages).toBe(1);
+  });
+
+  it("propagates authoritative failures", async () => {
     const failing: ActivityEventSource = {
       async getHealth() {
         return { oldestLedger: 1, latestLedger: 10 };

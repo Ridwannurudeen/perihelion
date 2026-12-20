@@ -1,5 +1,6 @@
 import type { Plugin } from "vite";
 import { metadata, routes, type Route } from "./src/routes.ts";
+import { isLoopbackHost } from "./src/lib/loopback.ts";
 
 function shareCard(label: string) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
@@ -17,10 +18,6 @@ export interface SiteMetaOptions {
   /** True for a release build: a public SITE_URL/CF_PAGES_URL is required. */
   release?: boolean;
   command?: "serve" | "build";
-}
-
-function isLoopback(hostname: string): boolean {
-  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
 }
 
 /**
@@ -47,7 +44,10 @@ function resolveOrigin(release: boolean): string | null {
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new Error("SITE_URL/CF_PAGES_URL must be an http(s) URL.");
   }
-  if (release && (isLoopback(parsed.hostname) || parsed.protocol !== "https:")) {
+  if (
+    release &&
+    (isLoopbackHost(parsed.hostname) || parsed.protocol !== "https:")
+  ) {
     throw new Error(
       `Release builds require a public https origin; got ${parsed.origin}`,
     );

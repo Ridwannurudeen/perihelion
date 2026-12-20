@@ -1,4 +1,5 @@
-import { shortAddress } from "./format";
+import type { AuctionState } from "./auction";
+import { formatUnits, shortAddress } from "./format";
 
 export const ROLES = [
   "borrower",
@@ -108,7 +109,7 @@ export interface LoanGateState {
   borrower: string;
   buyer: string;
   maturity: number;
-  auctionLive: boolean;
+  auctionState: AuctionState;
   borrowerGated: bigint;
   gatedHeld: bigint;
   gatedAuthorized: boolean | null;
@@ -245,8 +246,13 @@ export function canSettle(ctx: GateContext): GateDecision {
     return deny(`Settle is only available while Open (this loan is ${loan.status}).`);
   }
   if (ctx.actor === loan.borrower) return allow();
-  if (loan.auctionLive) return allow();
+  if (loan.auctionState === "present") return allow();
   if (ctx.now >= loan.maturity) return allow();
+  if (loan.auctionState === "unknown") {
+    return deny(
+      "Auction state is unknown; settle unlocks for non-borrowers once the auction read succeeds or the loan matures.",
+    );
+  }
   return deny(
     "Settle unlocks for non-borrowers when a liquidation auction is live or the loan matures.",
   );
@@ -274,7 +280,14 @@ export function canFillAuction(ctx: GateContext): GateDecision {
   if (loan.status !== "Open") {
     return deny("Only an Open loan can have a live liquidation auction.");
   }
-  if (!loan.auctionLive) return deny("No live liquidation auction on this loan.");
+  if (loan.auctionState === "unknown") {
+    return deny(
+      "Auction state is unknown; refresh before relying on a liquidation auction.",
+    );
+  }
+  if (loan.auctionState !== "present") {
+    return deny("No live liquidation auction on this loan.");
+  }
   return allow();
 }
 
@@ -373,6 +386,13 @@ export interface ParticipantChecklistInput {
   borrowerKeyPresent: boolean;
   loanStatus: LoanStatusName | null;
   escrowAuthorized: boolean | null;
+  /** `loan.borrowed`: zero for a loan cancelled while Funded. */
+  borrowed: bigint | null;
+  /** `loan.collateral_amount`: zero for a loan cancelled while Funded. */
+  collateralAmount: bigint | null;
+  buyerClaimableGated: bigint | null;
+  escrowUsdcCash: bigint | null;
+  borrowerGatedOwed: bigint | null;
 }
 
 function triState(
@@ -522,28 +542,124 @@ export function participantChecklist(
         ),
       };
 
-  const draw: ParticipantStep = {
-    id: "draw",
-    title: "Borrower posts GATED and draws USDC",
-    owner: "borrower",
-    state: opened ? "done" : "todo",
-    detail: opened
-      ? "The loan is open: GATED is in escrow and Blend lent USDC."
-      : "Open the loan with the 20 GATED collateral / 17 USDC draw preset after issuer approval.",
-  };
+  const amountsKnown =
+    input.borrowed !== null && input.collateralAmount !== null;
+  const drawn =
+    amountsKnown &&
+    ((input.borrowed ?? 0n) > 0n || (input.collateralAmount ?? 0n) > 0n);
+  const cancelled =
+    input.loanStatus === "Settled" && amountsKnown && !drawn;
 
-  const exit: ParticipantStep = {
-    id: "exit",
-    title: "Repay or settle the loan",
-    owner: "borrower",
-    state: input.loanStatus === "Settled" ? "done" : input.loanStatus === "Open" ? "todo" : "todo",
-    detail:
-      input.loanStatus === "Settled"
-        ? "The loan is settled and exits are complete."
-        : input.loanStatus === "Open"
-          ? "The borrower can repay in USDC; anyone may settle once an auction is live or the loan matures."
-          : "Available once the loan is open.",
-  };
+  const draw: ParticipantStep = !opened
+    ? {
+        id: "draw",
+        title: "Borrower posts GATED and draws USDC",
+        owner: "borrower",
+        state: "todo",
+        detail:
+          "Open the loan with the 20 GATED collateral / 17 USDC draw preset after issuer approval.",
+      }
+    : !amountsKnown
+      ? {
+          id: "draw",
+          title: "Borrower posts GATED and draws USDC",
+          owner: "borrower",
+          state: "unknown",
+          detail:
+            "The recorded borrow and collateral amounts could not be read, so a cancellation cannot be distinguished from a drawn loan.",
+        }
+      : cancelled
+        ? {
+            id: "draw",
+            title: "Borrower posts GATED and draws USDC",
+            owner: "borrower",
+            state: "blocked",
+            detail:
+              "The loan was cancelled while Funded: the borrower never posted GATED or drew USDC.",
+          }
+        : drawn
+          ? {
+              id: "draw",
+              title: "Borrower posts GATED and draws USDC",
+              owner: "borrower",
+              state: "done",
+              detail:
+                input.loanStatus === "Open"
+                  ? "The loan is open: GATED is in escrow and Blend lent USDC."
+                  : "The loan was drawn and is now settled.",
+            }
+          : {
+              id: "draw",
+              title: "Borrower posts GATED and draws USDC",
+              owner: "borrower",
+              state: "todo",
+              detail:
+                "Open the loan with the 20 GATED collateral / 17 USDC draw preset after issuer approval.",
+            };
+
+  const claimsKnown =
+    input.buyerClaimableGated !== null &&
+    input.escrowUsdcCash !== null &&
+    input.borrowerGatedOwed !== null;
+  const buyerClaimPending =
+    claimsKnown &&
+    ((input.buyerClaimableGated ?? 0n) > 0n ||
+      (input.escrowUsdcCash ?? 0n) > 0n);
+  const borrowerWithdrawalPending =
+    claimsKnown && (input.borrowerGatedOwed ?? 0n) > 0n;
+
+  const exit: ParticipantStep =
+    input.loanStatus === "Settled"
+      ? cancelled
+        ? {
+            id: "exit",
+            title: "Repay or settle the loan",
+            owner: "borrower",
+            state: "done",
+            detail:
+              "The loan was cancelled while Funded: the buyer recovered the reserve and no borrower draw, buyer claim or borrower withdrawal remains.",
+          }
+        : !amountsKnown || !claimsKnown
+          ? {
+              id: "exit",
+              title: "Repay or settle the loan",
+              owner: "borrower",
+              state: "unknown",
+              detail:
+                "The loan is settled, but the outstanding buyer claim and borrower withdrawal could not be read.",
+            }
+          : buyerClaimPending || borrowerWithdrawalPending
+            ? {
+                id: "exit",
+                title: "Repay or settle the loan",
+                owner: "borrower",
+                state: "todo",
+                detail: `The loan is settled, but some exits remain. Buyer claim outstanding: ${formatUnits(input.buyerClaimableGated ?? 0n, { minFractionDigits: 0 })} GATED and ${formatUnits(input.escrowUsdcCash ?? 0n, { minFractionDigits: 0 })} USDC. Borrower withdrawal outstanding: ${formatUnits(input.borrowerGatedOwed ?? 0n, { minFractionDigits: 0 })} GATED.`,
+              }
+            : {
+                id: "exit",
+                title: "Repay or settle the loan",
+                owner: "borrower",
+                state: "done",
+                detail:
+                  "The loan is settled; no buyer claim or borrower withdrawal remains outstanding.",
+              }
+      : input.loanStatus === "Open"
+        ? {
+            id: "exit",
+            title: "Repay or settle the loan",
+            owner: "borrower",
+            state: "todo",
+            detail:
+              "The borrower can repay in USDC; anyone may settle once an auction is live or the loan matures.",
+          }
+        : {
+            id: "exit",
+            title: "Repay or settle the loan",
+            owner: "borrower",
+            state: "todo",
+            detail: "Available once the loan is open.",
+          };
 
   return [
     fund,

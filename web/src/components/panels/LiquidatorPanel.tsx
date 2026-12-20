@@ -17,7 +17,7 @@ import {
   payoutFor,
   shortAddress,
 } from "../../lib/format";
-import { positionSummary } from "../../lib/maps";
+import { fillAccountTotals, recordFill, type FillRecord } from "../../lib/fills";
 import { pooledSupply } from "../../lib/redeem";
 import { registrationHint } from "../../lib/errors";
 import {
@@ -51,19 +51,13 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
     noteIndex: ctx.market.noteReserve.config.index,
     noteBRate: ctx.market.noteReserve.data.b_rate,
   };
-  const ratesKey = `${rates.usdcIndex}:${rates.usdcDRate}:${rates.noteIndex}:${rates.noteBRate}`;
 
   const [percentInput, setPercentInput] = useState<string>(DEMO_PRESET.fillPercent);
   const [registerHolder, setRegisterHolder] = useState(signerAddress);
   const [redeemHolder, setRedeemHolder] = useState(signerAddress);
   const [redeemAmountInput, setRedeemAmountInput] = useState("");
   const [minPayoutInput, setMinPayoutInput] = useState("");
-  const [localFill, setLocalFill] = useState<{
-    assumedDebt: bigint;
-    note: bigint;
-    debtTokens: bigint;
-    noteTokens: bigint;
-  } | null>(null);
+  const [fillHistory, setFillHistory] = useState<FillRecord[]>([]);
 
   useEffect(() => {
     setRegisterHolder(signerAddress);
@@ -71,8 +65,10 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
   }, [signerAddress]);
 
   useEffect(() => {
-    setLocalFill(null);
-  }, [escrow, signerAddress, ratesKey]);
+    // Keep the fill history across rate refreshes; only a different loan or
+    // signer starts a new Blend account history.
+    setFillHistory([]);
+  }, [escrow, signerAddress]);
 
   const percent = parseInteger(percentInput, { min: 1, max: 100 });
   const fillKey = escrow ? `fill:${escrow}` : "fill";
@@ -99,38 +95,42 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
             ? "Blend rejects a fill that leaves the outsider below health factor 1. A fresh auction's lot scales up over the first 200 ledgers while the bid stays at 100%; wait for the bid discount (about 235 ledgers after the auction starts) so the seized NOTE covers the debt."
             : undefined,
         successSummary: (positions) => {
-          const summary = positionSummary(positions, rates);
+          const summary = fillAccountTotals(positions, rates);
           const debtPart =
             summary.debt === 0n
-              ? "no USDC Blend debt was assumed (a zero-bid fill)"
-              : `assumed ${formatAmount(summary.debt, "USDC")} Blend debt`;
+              ? "the account holds no USDC Blend debt"
+              : `the account holds ${formatAmount(summary.debt, "USDC")} USDC Blend debt`;
           const notePart =
             summary.note > 0n
-              ? `received ${formatAmount(summary.note, "NOTE")} collateral`
-              : "added no NOTE collateral position";
-          return `Filled ${value}% of the liquidation auction on escrow ${shortAddress(escrow, 6, 5)}: the returned Blend position ${debtPart} and ${notePart}.`;
+              ? `${formatAmount(summary.note, "NOTE")} NOTE collateral`
+              : "no NOTE collateral";
+          return `Filled ${value}% of the liquidation auction on escrow ${shortAddress(escrow, 6, 5)}. Blend returned the signer's account totals after the fill: ${debtPart} and ${notePart}.`;
         },
         successDetail: (positions) => {
-          const summary = positionSummary(positions, rates);
+          const summary = fillAccountTotals(positions, rates);
           if (summary.note <= 0n) {
-            return "The returned Blend position holds no NOTE collateral, so there is nothing to withdraw from this fill.";
+            return "The account totals hold no NOTE collateral, so there is nothing to withdraw. These totals include any position held before this fill.";
           }
           if (summary.debt === 0n) {
-            return "No Blend USDC debt came with this fill, so no Blend repayment is needed. Next: get authorized on GATED as Issuer (if not already), register as a redeemer, withdraw NOTE and request redemption.";
+            return "The account totals hold no USDC Blend debt, so no Blend repayment is needed. These totals include any position held before this fill and are not a per-fill delta. Next: get authorized on GATED as Issuer (if not already), register as a redeemer, withdraw NOTE and request redemption.";
           }
-          return `The fill's returned position carries ${formatAmount(summary.debt, "USDC")} of assumed debt (${formatInteger(summary.debtTokens)} dTokens) and ${formatAmount(summary.note, "NOTE")} of NOTE collateral (${formatInteger(summary.noteTokens)} bTokens). Next: repay that Blend USDC debt, get authorized on GATED, register as a redeemer, withdraw NOTE and request redemption.`;
+          return `The account totals after the fill are ${formatAmount(summary.debt, "USDC")} USDC debt (${formatInteger(summary.debtTokens)} dTokens) and ${formatAmount(summary.note, "NOTE")} NOTE collateral (${formatInteger(summary.noteTokens)} bTokens). They include any position held before this fill, not just this fill's delta. Next: repay the Blend USDC debt, get authorized on GATED, register as a redeemer, withdraw NOTE and request redemption.`;
         },
       },
       () => fillAuctionAction(actionCtx, escrow, value),
     );
     if (out) {
-      const summary = positionSummary(out.result as Positions, rates);
-      setLocalFill({
-        assumedDebt: summary.debt,
-        note: summary.note,
-        debtTokens: summary.debtTokens,
-        noteTokens: summary.noteTokens,
-      });
+      const totals = fillAccountTotals(out.result as Positions, rates);
+      setFillHistory((previous) =>
+        recordFill(previous, {
+          id: out.hash,
+          txHash: out.hash,
+          percent: value,
+          time: Date.now(),
+          rates: { ...rates },
+          totals,
+        }),
+      );
     }
   };
 
@@ -256,7 +256,12 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
     );
   };
 
-  const hasAuction = Boolean(loan?.auction);
+  const auctionLabel =
+    loan?.auctionState === "present"
+      ? "live"
+      : loan?.auctionState === "unknown"
+        ? "unknown"
+        : "none";
 
   return (
     <div className="panel-stack">
@@ -279,7 +284,7 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
               Loan status <strong>{loan.status}</strong>
             </span>
             <span>
-              Auction <strong>{hasAuction ? "live" : "none"}</strong>
+              Auction <strong>{auctionLabel}</strong>
             </span>
           </div>
         ) : null}
@@ -325,15 +330,6 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
         </p>
         {snapshot ? (
           <div className="inline-figures">
-            {localFill ? (
-              <span>
-                Assumed at fill{" "}
-                <strong>
-                  {formatAmount(localFill.assumedDebt, "USDC")} ·{" "}
-                  {formatAmount(localFill.note, "NOTE")}
-                </strong>
-              </span>
-            ) : null}
             <span>
               Remaining Blend debt{" "}
               <strong>{formatAmount(blendDebt, "USDC")}</strong>
@@ -354,12 +350,24 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
             Set a signer to read this address's Blend position.
           </Notice>
         )}
-        {localFill && localFill.assumedDebt > 0n && blendDebt < localFill.assumedDebt ? (
-          <p className="field-hint">
-            Assumed {formatAmount(localFill.assumedDebt, "USDC")} at fill;
-            remaining now {formatAmount(blendDebt, "USDC")} (repaid{" "}
-            {formatAmount(localFill.assumedDebt - blendDebt, "USDC")}).
-          </p>
+        {fillHistory.length > 0 ? (
+          <div className="fill-history">
+            <p className="field-hint">
+              Blend account totals returned by fills in this session. Each row
+              includes any position already in the account, and the fresh
+              remaining debt above is shown separately.
+            </p>
+            <ul>
+              {[...fillHistory].reverse().map((fill) => (
+                <li key={fill.id}>
+                  {fill.percent}% fill · account totals{" "}
+                  {formatAmount(fill.totals.debt, "USDC")} debt ·{" "}
+                  {formatAmount(fill.totals.note, "NOTE")} · tx{" "}
+                  {shortAddress(fill.txHash, 6, 5)}
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : null}
         <div className="button-row">
           <button

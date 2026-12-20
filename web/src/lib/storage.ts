@@ -113,12 +113,7 @@ function parseStoredSigner(value: unknown): StoredSigner | null {
   return null;
 }
 
-/**
- * Signer slots are scoped to a network (and to the local deployment
- * generation) so a local throwaway key never appears on testnet.
- */
-export function loadRoleSlots(scope: string): RoleSlots {
-  const raw = readJson(`signers.${scope}`);
+function parseRoleSlots(raw: unknown): RoleSlots {
   if (!isRecord(raw)) return {};
   const slots: RoleSlots = {};
   for (const role of ROLES) {
@@ -128,8 +123,88 @@ export function loadRoleSlots(scope: string): RoleSlots {
   return slots;
 }
 
+/**
+ * Signer slots are scoped to a network market so a local throwaway key never
+ * appears on another deployment or network.
+ */
+export function loadRoleSlots(scope: string): RoleSlots {
+  return parseRoleSlots(readJson(`signers.${scope}`));
+}
+
 export function saveRoleSlots(scope: string, slots: RoleSlots): void {
   writeJson(`signers.${scope}`, slots);
+}
+
+function sameSigner(a: StoredSigner | undefined, b: StoredSigner | undefined): boolean {
+  if (!a || !b) return a === b;
+  if (a.mode !== b.mode) return false;
+  if (a.mode === "freighter" || b.mode === "freighter") return true;
+  return a.secret === b.secret;
+}
+
+function sameRoleSlots(a: RoleSlots, b: RoleSlots): boolean {
+  return ROLES.every((role) => sameSigner(a[role], b[role]));
+}
+
+function removeLegacySignerEntry(store: Storage): void {
+  for (const key of [
+    `${CURRENT_PREFIX}${VERSION}signers`,
+    `${LEGACY_PREFIX}${VERSION}signers`,
+  ]) {
+    store.removeItem(key);
+  }
+}
+
+/**
+ * Signers saved before slots were deployment-scoped. They are never assigned
+ * to a network automatically; the user explicitly recovers or deletes them.
+ */
+export function loadLegacyRoleSlots(): RoleSlots | null {
+  const slots = parseRoleSlots(readJson("signers"));
+  return Object.keys(slots).length > 0 ? slots : null;
+}
+
+export function deleteLegacyRoleSlots(): void {
+  const store = storage();
+  if (!store) return;
+  try {
+    removeLegacySignerEntry(store);
+  } catch {
+    // Storage may be unavailable; nothing else can be done in this session.
+  }
+}
+
+/**
+ * Save legacy signers into an explicitly confirmed destination scope, verify
+ * the saved copy reads back identically, and only then remove the legacy entry.
+ */
+export function recoverLegacyRoleSlots(
+  scope: string,
+  legacy: RoleSlots,
+): { ok: true } | { ok: false; error: string } {
+  const store = storage();
+  if (!store) {
+    return { ok: false, error: "Browser storage is unavailable." };
+  }
+  const expected: RoleSlots = { ...loadRoleSlots(scope), ...legacy };
+  saveRoleSlots(scope, expected);
+  if (!sameRoleSlots(loadRoleSlots(scope), expected)) {
+    return {
+      ok: false,
+      error:
+        "The scoped signer save could not be verified; the legacy entry was left in place.",
+    };
+  }
+  try {
+    removeLegacySignerEntry(store);
+  } catch {
+    return {
+      ok: false,
+      error:
+        "The legacy signers were saved to this scope, but the legacy entry could not be removed.",
+    };
+  }
+  return { ok: true };
 }
 
 export function loadActiveRole(scope: string): Role {
@@ -210,6 +285,10 @@ function parseReceipts(raw: unknown): ActionReceipt[] {
       status: item.status as ReceiptStatus,
       ok: item.ok,
       summary: item.summary,
+      ...(typeof item.actionKey === "string" ? { actionKey: item.actionKey } : {}),
+      ...(item.actionType === "open_loan"
+        ? { actionType: "open_loan" as const }
+        : {}),
       network: isNetworkName(item.network) ? item.network : null,
       ...(typeof item.scope === "string" ? { scope: item.scope } : {}),
       ...(item.legacy === true ? { legacy: true } : {}),

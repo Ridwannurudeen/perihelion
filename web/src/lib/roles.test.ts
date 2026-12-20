@@ -36,7 +36,7 @@ function loan(overrides: Partial<LoanGateState> = {}): LoanGateState {
     borrower: BORROWER,
     buyer: BUYER,
     maturity: NOW + 86_400,
-    auctionLive: false,
+    auctionState: "absent",
     borrowerGated: 0n,
     gatedHeld: 900n,
     gatedAuthorized: true,
@@ -219,7 +219,7 @@ describe("anyone can settle once allowed", () => {
         ctx({
           role: "stranger",
           actor: OTHER,
-          loan: loan({ auctionLive: true }),
+          loan: loan({ auctionState: "present" }),
         }),
       ).allowed,
     ).toBe(true);
@@ -233,6 +233,46 @@ describe("anyone can settle once allowed", () => {
         }),
       ).allowed,
     ).toBe(true);
+  });
+
+  it("keeps an unknown auction explicit without blocking independent exits", () => {
+    const unknownBefore = canSettle(
+      ctx({
+        role: "stranger",
+        actor: OTHER,
+        loan: loan({ auctionState: "unknown", maturity: NOW + 100 }),
+      }),
+    );
+    expect(unknownBefore.allowed).toBe(false);
+    expect(unknownBefore.reason).toContain("Auction state is unknown");
+    expect(
+      canSettle(
+        ctx({
+          role: "stranger",
+          actor: OTHER,
+          now: NOW + 100,
+          loan: loan({ auctionState: "unknown", maturity: NOW }),
+        }),
+      ).allowed,
+    ).toBe(true);
+    expect(
+      canSettle(
+        ctx({
+          role: "borrower",
+          actor: BORROWER,
+          loan: loan({ auctionState: "unknown", maturity: NOW + 100 }),
+        }),
+      ).allowed,
+    ).toBe(true);
+    const fill = canFillAuction(
+      ctx({
+        role: "liquidator",
+        actor: OTHER,
+        loan: loan({ auctionState: "unknown" }),
+      }),
+    );
+    expect(fill.allowed).toBe(false);
+    expect(fill.reason).toContain("Auction state is unknown");
   });
 
   it("refuses settle unless the loan is Open", () => {
@@ -281,7 +321,7 @@ describe("liquidator and stranger gating", () => {
         ctx({
           role: "liquidator",
           actor: OTHER,
-          loan: loan({ auctionLive: true }),
+          loan: loan({ auctionState: "present" }),
         }),
       ).allowed,
     ).toBe(true);
@@ -293,13 +333,13 @@ describe("liquidator and stranger gating", () => {
         ctx({
           role: "liquidator",
           actor: OTHER,
-          loan: loan({ auctionLive: true, status: "Settled" }),
+          loan: loan({ auctionState: "present", status: "Settled" }),
         }),
       ).allowed,
     ).toBe(false);
     expect(
       canFillAuction(
-        ctx({ role: "stranger", actor: OTHER, loan: loan({ auctionLive: true }) }),
+        ctx({ role: "stranger", actor: OTHER, loan: loan({ auctionState: "present" }) }),
       ).allowed,
     ).toBe(false);
   });
@@ -348,7 +388,7 @@ describe("liquidator and stranger gating", () => {
 
   it("evaluates the full gate set", () => {
     const gates = evaluateGates(
-      ctx({ role: "stranger", actor: OTHER, loan: loan({ auctionLive: true }) }),
+      ctx({ role: "stranger", actor: OTHER, loan: loan({ auctionState: "present" }) }),
     );
     expect(gates.stranger_attack.allowed).toBe(true);
     expect(gates.settle.allowed).toBe(true);
@@ -369,6 +409,11 @@ describe("guided participant checklist", () => {
     borrowerKeyPresent: true,
     loanStatus: null,
     escrowAuthorized: null,
+    borrowed: 0n,
+    collateralAmount: 0n,
+    buyerClaimableGated: 0n,
+    escrowUsdcCash: 0n,
+    borrowerGatedOwed: 0n,
   };
 
   it("uses the 20 / 20 / 17 demonstration preset", () => {
@@ -404,6 +449,8 @@ describe("guided participant checklist", () => {
       ...input,
       loanStatus: "Open",
       escrowAuthorized: true,
+      borrowed: 17_000_000n,
+      collateralAmount: 20_000_000n,
     });
     const openById = new Map(open.map((step) => [step.id, step]));
     expect(openById.get("escrow-approval")?.state).toBe("done");
@@ -414,8 +461,53 @@ describe("guided participant checklist", () => {
       ...input,
       loanStatus: "Settled",
       escrowAuthorized: true,
+      borrowed: 17_000_000n,
+      collateralAmount: 20_000_000n,
     });
     expect(settled.find((step) => step.id === "exit")?.state).toBe("done");
+  });
+
+  it("distinguishes a cancelled Funded loan from a drawn loan", () => {
+    const cancelled = participantChecklist({
+      ...input,
+      loanStatus: "Settled",
+      escrowAuthorized: false,
+      borrowed: 0n,
+      collateralAmount: 0n,
+    });
+    const cancelledById = new Map(cancelled.map((step) => [step.id, step]));
+    expect(cancelledById.get("draw")?.state).toBe("blocked");
+    expect(cancelledById.get("draw")?.detail).toContain("cancelled while Funded");
+    expect(cancelledById.get("exit")?.state).toBe("done");
+    expect(cancelledById.get("exit")?.detail).toContain("cancelled while Funded");
+  });
+
+  it("shows buyer claims and borrower withdrawals separately after settlement", () => {
+    const outstanding = participantChecklist({
+      ...input,
+      loanStatus: "Settled",
+      escrowAuthorized: true,
+      borrowed: 17_000_000n,
+      collateralAmount: 20_000_000n,
+      buyerClaimableGated: 500_000_000n,
+      escrowUsdcCash: 3_000_000n,
+      borrowerGatedOwed: 2_000_000n,
+    });
+    const exit = outstanding.find((step) => step.id === "exit");
+    expect(exit?.state).toBe("todo");
+    expect(exit?.detail).toContain("Buyer claim outstanding: 50 GATED and 0.3 USDC");
+    expect(exit?.detail).toContain("Borrower withdrawal outstanding: 0.2 GATED");
+
+    const settled = participantChecklist({
+      ...input,
+      loanStatus: "Settled",
+      escrowAuthorized: true,
+      borrowed: 17_000_000n,
+      collateralAmount: 20_000_000n,
+    });
+    expect(settled.find((step) => step.id === "exit")?.detail).toContain(
+      "no buyer claim or borrower withdrawal remains outstanding",
+    );
   });
 
   it("shows missing trustlines and unknown reads honestly", () => {

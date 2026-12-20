@@ -18,13 +18,17 @@ import {
   plainUnits,
   repayStrangerDebtViaCli,
   sacBalance,
+  secretFor,
   seedLocalSigners,
   selectLoan,
   setBuyerUsdcLimit,
   setOraclePrice,
   shorten,
   startAuction,
+  storedRoleSecret,
   switchRole,
+  createTrustlines,
+  transferUsdcFromWhale,
   tprobeContract,
   trackedLoans,
   viewI128,
@@ -459,8 +463,11 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
     );
     await assertConfirmedLocalTx(settleReceipt);
     await expect(page.locator(".loan-detail-stamps")).toContainText("Settled");
-    // Nothing was paid: the reserve stays whole for the buyer's claim.
-    expect(settleReceipt.summary).toContain("Settled with no USDC transfer");
+    // Nothing was paid: the reserve stays whole for the buyer's claim. The
+    // receipt reports the observed flows without claiming no debt existed.
+    expect(settleReceipt.summary).toContain(
+      "did not establish the settlement branch",
+    );
     expect(await sacBalance(dep.contracts.usdc, loanA)).toBe(escrowCashBefore);
     expect(await sacBalance(dep.contracts.usdc, borrower)).toBe(
       borrowerCashBefore,
@@ -694,9 +701,12 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
       "the cover fills the decayed auction and the backstop absorbs the residual debt",
       { timeout: 30_000 },
     );
-    // An explicit max top-up survives a refresh; the estimate stays separate
-    // and can be accepted deliberately.
+    // An explicit max top-up survives a refresh; accepting an estimate stores
+    // that exact value, and two successive estimate changes keep it fixed
+    // until the user accepts again.
     const topupField = settleCard.locator('input[id^="settle-topup-"]');
+    const stripUsdc = (text: string) =>
+      text.replace(/\s*USDC\s*$/, "").trim();
     await topupField.fill("5");
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(topupField).toHaveValue("5");
@@ -705,6 +715,41 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
       .getByRole("button", { name: /Use updated estimate/ })
       .click();
     await expect(topupField).not.toHaveValue("5");
+    const acceptedFirst = await topupField.inputValue();
+    await expect(settleCard.locator(".estimate-update")).toHaveCount(0);
+
+    let estimateSecond = "";
+    for (let attempt = 0; attempt < 40 && !estimateSecond; attempt += 1) {
+      const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+      if (await refresh.isEnabled()) await refresh.click();
+      await page.waitForTimeout(2_500);
+      const strong = settleCard.locator(".estimate-update strong");
+      if ((await strong.count()) > 0) {
+        const shown = stripUsdc(await strong.first().innerText());
+        if (shown !== acceptedFirst) estimateSecond = shown;
+      }
+    }
+    expect(estimateSecond).not.toBe("");
+    await expect(topupField).toHaveValue(acceptedFirst);
+    await settleCard
+      .getByRole("button", { name: /Use updated estimate/ })
+      .click();
+    await expect(topupField).toHaveValue(estimateSecond);
+    await expect(settleCard.locator(".estimate-update")).toHaveCount(0);
+
+    let estimateThird = "";
+    for (let attempt = 0; attempt < 40 && !estimateThird; attempt += 1) {
+      const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+      if (await refresh.isEnabled()) await refresh.click();
+      await page.waitForTimeout(2_500);
+      const strong = settleCard.locator(".estimate-update strong");
+      if ((await strong.count()) > 0) {
+        const shown = stripUsdc(await strong.first().innerText());
+        if (shown !== estimateSecond) estimateThird = shown;
+      }
+    }
+    expect(estimateThird).not.toBe("");
+    await expect(topupField).toHaveValue(estimateSecond);
     const receipt = await clickAndWaitReceipt(
       page,
       () =>
@@ -769,24 +814,138 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
   await setOraclePrice(ONE);
 });
 
-test("guided 20/20/17 preset rehearsal: comma guard, checklist, draw preview and repay", async ({
+test("guided 20/20/17 preset rehearsal: disposable participants, trustlines, approvals, draw preview and repay", async ({
   page,
 }) => {
-  test.setTimeout(420_000);
-  await seedLocalSigners(page);
+  test.setTimeout(600_000);
   await setOraclePrice(ONE);
   await openLocalApp(page);
+  const dep = deployment();
+  const usdcLine = `USDC:${addressFor("perihelion-local-admin")}`;
+  const gatedLine = `GATED:${dep.issuer ?? addressFor("perihelion-local-gissuer")}`;
 
-  await expect(page.locator(".readiness-strip")).toContainText("Origination");
-  await expect(page.locator(".readiness-strip")).toContainText("ready");
+  // Start with no browser signers at all: the checklist is blocked until a
+  // disposable participant is generated and funded.
+  await expect(page.locator(".role-strip")).toBeVisible();
   await expect(page.locator(".participant-guide")).toContainText(
     "Guided participant checklist",
   );
   await expect(
+    page.locator('.participant-step[data-step="fund"]'),
+  ).toHaveAttribute("data-state", "blocked");
+  await expect(
     page.locator('.participant-step[data-step="trustline"]'),
-  ).toHaveAttribute("data-state", "done");
+  ).toHaveAttribute("data-state", "blocked");
 
   await switchRole(page, "buyer");
+  const buyerDesk = page.locator(".role-console .signer-desk");
+  await buyerDesk
+    .getByRole("button", { name: "Generate local key", exact: true })
+    .click();
+  await expect(buyerDesk.locator(".signer-address code")).toBeVisible();
+  const buyerAddress = (
+    await buyerDesk.locator(".signer-address code").innerText()
+  ).trim();
+  await expect(
+    page.locator('.participant-step[data-step="fund"]'),
+  ).toHaveAttribute("data-state", "todo", { timeout: 30_000 });
+  await expect(
+    page.locator('.participant-step[data-step="trustline"]'),
+  ).toHaveAttribute("data-state", "todo");
+  await buyerDesk.getByRole("button", { name: "Fund XLM", exact: true }).click();
+  await expect(buyerDesk.locator(".notice")).toContainText(
+    /funded this account|already funded/i,
+    { timeout: 60_000 },
+  );
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(
+    page.locator('.participant-step[data-step="fund"]'),
+  ).toHaveAttribute("data-state", "done", { timeout: 60_000 });
+
+  const buyerSecret = await storedRoleSecret(page, "buyer");
+  createTrustlines(buyerSecret, [gatedLine, usdcLine]);
+  transferUsdcFromWhale(buyerAddress, 100n * ONE);
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(
+    page.locator('.participant-step[data-step="trustline"]'),
+  ).toHaveAttribute("data-state", "done", { timeout: 60_000 });
+
+  await switchRole(page, "borrower");
+  const borrowerDesk = page.locator(".role-console .signer-desk");
+  await borrowerDesk
+    .getByRole("button", { name: "Generate local key", exact: true })
+    .click();
+  await expect(borrowerDesk.locator(".signer-address code")).toBeVisible();
+  const borrowerAddress = (
+    await borrowerDesk.locator(".signer-address code").innerText()
+  ).trim();
+  await expect(
+    page.locator('.participant-step[data-step="fund"]'),
+  ).toHaveAttribute("data-state", "todo", { timeout: 30_000 });
+  await borrowerDesk
+    .getByRole("button", { name: "Fund XLM", exact: true })
+    .click();
+  await expect(borrowerDesk.locator(".notice")).toContainText(
+    /funded this account|already funded/i,
+    { timeout: 60_000 },
+  );
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(
+    page.locator('.participant-step[data-step="fund"]'),
+  ).toHaveAttribute("data-state", "done", { timeout: 60_000 });
+  const borrowerSecret = await storedRoleSecret(page, "borrower");
+  createTrustlines(borrowerSecret, [gatedLine, usdcLine]);
+  transferUsdcFromWhale(borrowerAddress, 10n * ONE);
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(
+    page.locator('.participant-step[data-step="trustline"]'),
+  ).toHaveAttribute("data-state", "done", { timeout: 60_000 });
+  await expect(
+    page.locator('.participant-step[data-step="account-approval"]'),
+  ).toHaveAttribute("data-state", "todo", { timeout: 60_000 });
+
+  // The issuer authorizes the disposable borrower, then the borrower sees the
+  // authorization transition and receives test GATED from the issuer mint.
+  await switchRole(page, "issuer");
+  const issuerDesk = page.locator(".role-console .signer-desk");
+  await issuerDesk
+    .getByRole("button", { name: "Import key", exact: true })
+    .click();
+  await issuerDesk
+    .locator('input[id^="import-secret-issuer"]')
+    .fill(secretFor("issuer"));
+  await issuerDesk.getByRole("button", { name: "Use key", exact: true }).click();
+  await expect(issuerDesk.locator(".signer-address code")).toBeVisible();
+  await page.locator("#gated-custom").fill(borrowerAddress);
+  const authorizeBorrower = await clickAndWaitReceipt(
+    page,
+    () =>
+      page.getByRole("button", { name: "Authorize address", exact: true }).click(),
+    (action) => action === "Authorize on GATED",
+  );
+  await assertConfirmedLocalTx(authorizeBorrower);
+
+  await switchRole(page, "borrower");
+  await expect(
+    page.locator('.participant-step[data-step="account-approval"]'),
+  ).toHaveAttribute("data-state", "done", { timeout: 60_000 });
+
+  await switchRole(page, "issuer");
+  await page.locator("#mint-target").fill(borrowerAddress);
+  await page.locator("#mint-amount").fill("20");
+  const mintReceipt = await clickAndWaitReceipt(
+    page,
+    () => page.getByRole("button", { name: "Mint GATED", exact: true }).click(),
+    (action) => action === "Mint GATED",
+  );
+  await assertConfirmedLocalTx(mintReceipt);
+
+  await switchRole(page, "buyer");
+  await expect(page.locator(".readiness-strip")).toContainText("Origination");
+  await expect(page.locator(".readiness-strip")).toContainText("ready");
+  await expect(page.locator("#loan-borrower")).toHaveValue(borrowerAddress, {
+    timeout: 30_000,
+  });
   await expect(page.locator("#loan-reserve")).toHaveValue("20");
   await expect(page.locator("#loan-term")).toHaveValue("30");
   await page.locator("#loan-reserve").fill("1,50");
@@ -810,13 +969,19 @@ test("guided 20/20/17 preset rehearsal: comma guard, checklist, draw preview and
   await expect(
     page.locator('.participant-step[data-step="buyer-signature"]'),
   ).toHaveAttribute("data-state", "done");
-  await authorizeEscrowViaUi(page, escrow);
+  await expect(
+    page.locator('.participant-step[data-step="borrower-signature"]'),
+  ).toHaveAttribute("data-state", "done");
   await expect(
     page.locator('.participant-step[data-step="escrow-approval"]'),
-  ).toHaveAttribute("data-state", "done");
+  ).toHaveAttribute("data-state", "todo");
+  await authorizeEscrowViaUi(page, escrow);
 
   await switchRole(page, "borrower");
   await selectLoan(page, escrow);
+  await expect(
+    page.locator('.participant-step[data-step="escrow-approval"]'),
+  ).toHaveAttribute("data-state", "done", { timeout: 30_000 });
   await expect(page.locator("#open-collateral")).toHaveValue("20");
   await expect(page.locator("#open-borrow")).toHaveValue("17");
   await expect(page.locator(".role-console")).toContainText("Reserve cap");

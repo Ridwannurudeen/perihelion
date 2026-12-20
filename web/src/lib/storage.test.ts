@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  deleteLegacyRoleSlots,
   loadActiveRole,
   loadLegacyReceipts,
+  loadLegacyRoleSlots,
   loadLegacyTitleDeliveries,
   loadReceipts,
   loadRoleSlots,
   loadTitleDeliveries,
   migrateLegacyStorage,
+  recoverLegacyRoleSlots,
   saveActiveRole,
   saveReceipts,
   saveRoleSlots,
@@ -163,6 +166,72 @@ describe("provenance-scoped browser records", () => {
     expect(parsed[0]?.network).toBe("testnet");
     expect(parsed[1]?.network).toBe("testnet");
     expect(parsed[2]?.network).toBeNull();
+  });
+
+  it("never assigns legacy unscoped signers to a network silently", () => {
+    const legacy = {
+      borrower: { mode: "imported" as const, secret: "SLEGACY" },
+      buyer: { mode: "freighter" as const },
+    };
+    useStorage(
+      memoryStorage({
+        "perihelion.v1.signers": JSON.stringify(legacy),
+      }),
+    );
+    expect(loadRoleSlots("testnet.cover.pool")).toEqual({});
+    expect(loadRoleSlots("local.cover.pool")).toEqual({});
+    expect(loadLegacyRoleSlots()).toEqual(legacy);
+  });
+
+  it("recovers legacy signers only after saving and verifying the destination scope", () => {
+    const legacy = {
+      borrower: { mode: "imported" as const, secret: "SLEGACY" },
+      buyer: { mode: "freighter" as const },
+    };
+    useStorage(
+      memoryStorage({
+        "perihelion.v1.signers": JSON.stringify(legacy),
+      }),
+    );
+    const result = recoverLegacyRoleSlots("testnet.cover.pool", legacy);
+    expect(result.ok).toBe(true);
+    expect(loadRoleSlots("testnet.cover.pool")).toEqual(legacy);
+    expect(loadRoleSlots("local.cover.pool")).toEqual({});
+    expect(loadLegacyRoleSlots()).toBeNull();
+  });
+
+  it("keeps legacy signers when the scoped save cannot be verified", () => {
+    const legacy = {
+      borrower: { mode: "imported" as const, secret: "SLEGACY" },
+    };
+    const store = memoryStorage({
+      "perihelion.v1.signers": JSON.stringify(legacy),
+    });
+    const setItem = store.setItem.bind(store);
+    store.setItem = (key, value) => {
+      if (key.includes("signers.testnet")) throw new Error("Quota exceeded");
+      setItem(key, value);
+    };
+    useStorage(store);
+    const result = recoverLegacyRoleSlots("testnet.cover.pool", legacy);
+    expect(result.ok).toBe(false);
+    expect(loadLegacyRoleSlots()).toEqual(legacy);
+    expect(loadRoleSlots("testnet.cover.pool")).toEqual({});
+  });
+
+  it("deletes only the legacy signer record", () => {
+    const scoped = { borrower: { mode: "imported", secret: "SNEW" } };
+    useStorage(
+      memoryStorage({
+        "perihelion.v1.signers": JSON.stringify({
+          borrower: { mode: "imported", secret: "SOLD" },
+        }),
+        "perihelion.v1.signers.testnet.cover.pool": JSON.stringify(scoped),
+      }),
+    );
+    deleteLegacyRoleSlots();
+    expect(loadLegacyRoleSlots()).toBeNull();
+    expect(loadRoleSlots("testnet.cover.pool")).toEqual(scoped);
   });
 
   it("scopes title history by deployment and flags legacy records", () => {

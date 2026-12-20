@@ -161,6 +161,7 @@ export function PendingRedeemCard({
     );
   };
 
+  const predictedError = redemption?.predictedError ?? null;
   const stateCopy =
     redemption && request
       ? redemption.state === "waiting"
@@ -171,13 +172,21 @@ export function PendingRedeemCard({
           }.`
         : redemption.state === "eligible"
           ? "Delay elapsed and today's payout meets the minimum: anyone can complete it now."
-          : redemption.state === "below-minimum"
-            ? `Delay elapsed, but today's payout of ${formatAmount(redemption.payoutNow ?? 0n, "GATED")} is below the minimum of ${formatAmount(request.minPayout, "GATED")}. Completion would be refused with CoverError.PayoutBelowMin; wait for the rate to recover or cancel.`
-            : redemption.state === "zero-backing"
-              ? "Delay elapsed, but the shared pool currently holds no GATED backing (zero backing). Completion would be refused with CoverError.ZeroPayout; wait for backing or cancel to recover the NOTE."
+          : redemption.state === "exceeds-outstanding"
+            ? "Delay elapsed, but the pool's obligations no longer cover this burned amount. Completion would be refused with CoverError.ExceedsOutstanding; cancel to recover the NOTE."
+            : redemption.zeroBacking
+              ? `Delay elapsed, but the shared pool currently holds no GATED backing (zero backing). ${
+                  predictedError === "PayoutBelowMin"
+                    ? `Zero payout is below the minimum of ${formatAmount(request.minPayout, "GATED")}, so completion would be refused with CoverError.PayoutBelowMin.`
+                    : "Zero backing floors the payout to zero, so completion would be refused with CoverError.ZeroPayout."
+                } Wait for backing or cancel to recover the NOTE.`
               : redemption.state === "zero-payout"
-                ? "Delay elapsed, but today's rate floors this request's payout to zero GATED. Completion would be refused with CoverError.ZeroPayout; wait for backing or cancel to recover the NOTE."
-                : "Delay elapsed, but the pool's obligations no longer cover this burned amount. Completion would be refused with CoverError.ExceedsOutstanding; cancel to recover the NOTE."
+                ? `Delay elapsed, but today's rate floors this request's payout to zero GATED. ${
+                    predictedError === "PayoutBelowMin"
+                      ? `Zero is below the minimum of ${formatAmount(request.minPayout, "GATED")}, so completion would be refused with CoverError.PayoutBelowMin.`
+                      : "Completion would be refused with CoverError.ZeroPayout."
+                  } Wait for the rate or cancel to recover the NOTE.`
+                : `Delay elapsed, but today's payout of ${formatAmount(redemption.payoutNow ?? 0n, "GATED")} is below the minimum of ${formatAmount(request.minPayout, "GATED")}. Completion would be refused with CoverError.PayoutBelowMin; wait for the rate to recover or cancel.`
       : "";
 
   const stateClass =

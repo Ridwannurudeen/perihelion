@@ -1,10 +1,7 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { formatOraclePrice } from "./format";
 import type { Deployment } from "./deployment";
-import { NetworkProvider } from "./network";
-import { TestnetPreview } from "../components/TestnetPreview";
+import { parseEvidence } from "./evidence";
 import {
   deriveMarketReadiness,
   formatShortDate,
@@ -114,6 +111,7 @@ const DEPLOYMENT: Deployment = {
     usdc: "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
     oracle: "CDXAJLARN654GDOULJBIDXNSCPJRCWW2JNMKUA6R5WQUSMI74O2ID22B",
     titleDesk: "CCPAXTFSD2RVCKYVGNY6BKFHY2D2AMB2F3IU44DIGKGLNYE4HMO6YKEQ",
+    governor: "CAV65UVWOSUBTY3FOKTKTZD3AJ3XYCQXPCV32WRUSMILME3OVN3HV6OS",
   },
   loans: [],
   titleEscrows: [],
@@ -142,6 +140,11 @@ function overview(overrides: Partial<TestnetOverview> = {}): TestnetOverview {
         status: 0,
       },
       reserves: [],
+      admin: DEPLOYMENT.contracts.governor ?? null,
+    },
+    governor: {
+      note: DEPLOYMENT.contracts.note,
+      cash: DEPLOYMENT.contracts.usdc,
     },
     note: { name: "Note", symbol: "NOTE", decimals: 7 },
     noteReserve: { applied: null, queued },
@@ -264,6 +267,7 @@ describe("market readiness states", () => {
       market: null,
     });
     expect(operational.origination.ready).toBe(true);
+    expect(operational.origination.blockers).toEqual([]);
     expect(operational.nextCondition).toBeNull();
     expect(operational.authorization).toBe("authorized");
 
@@ -278,62 +282,176 @@ describe("market readiness states", () => {
     expect(unavailable.origination.ready).toBe(false);
     expect(unavailable.demo.status).toBe("pending");
   });
-});
 
-function renderPreview(overview: TestnetOverview): string {
-  const scene = createElement(TestnetPreview, {
-    overview,
-    deployment: DEPLOYMENT,
-  });
-  return renderToStaticMarkup(
-    createElement(NetworkProvider, { deployment: DEPLOYMENT, children: scene }),
-  );
-}
-
-describe("deterministic preview fixtures", () => {
-  const applied = appliedReserve();
-
-  it("renders queued, unlocked, applied and partially deployed fixtures distinctly", () => {
-    const queued = renderPreview(overview());
-    expect(queued).toContain("Market opens after the 26 Dec reserve unlock");
-    expect(queued).toContain("queued");
-    expect(queued).toContain("This preview is read only");
-    expect(queued).toContain("Cover authorization");
-    expect(queued).toContain("unknown");
-
-    const unlocked = renderPreview(overview({ ledgerTime: 1_798_300_000 }));
-    expect(unlocked).toContain("NOTE reserve unlocked and ready to apply");
-    expect(unlocked).toContain("still needs to be applied");
-
-    const appliedOnly = renderPreview(
-      overview({
-        ledgerTime: 1_798_300_000,
-        noteReserve: { applied, queued: null },
+  it("blocks origination on mismatched or unknown governor wiring and stale authorization", () => {
+    const base = {
+      deployed: {
+        pool: true,
+        note: true,
+        cover: true,
+        governor: true,
+        oracle: true,
+        titleDesk: true,
+      },
+      noteReserve: { applied: appliedReserve(), queued: null },
+      coverAuthorized: true,
+    };
+    const wrongAdmin = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({
+        ...base,
+        pool: { ...overview(base).pool, admin: "COTHER" },
       }),
+      market: null,
+    });
+    expect(wrongAdmin.origination.ready).toBe(false);
+    expect(wrongAdmin.origination.blockers).toContain(
+      "Pool admin is not the pool governor",
     );
-    expect(appliedOnly).toContain("NOTE reserve applied; cover and governor pending");
 
-    const partial = renderPreview(
-      overview({
-        deployed: {
-          pool: true,
-          note: true,
-          cover: true,
-          governor: false,
-          oracle: true,
-          titleDesk: true,
+    const wrongGovernor = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({
+        ...base,
+        governor: {
+          note: DEPLOYMENT.contracts.usdc,
+          cash: DEPLOYMENT.contracts.note,
         },
-        noteReserve: { applied, queued: null },
-        coverAuthorized: false,
       }),
+      market: null,
+    });
+    expect(wrongGovernor.origination.blockers).toContain(
+      "Governor NOTE configuration does not match the cover's NOTE",
     );
-    expect(partial).toContain("Pool governor is not deployed");
-    expect(partial).toContain("not authorized");
+    expect(wrongGovernor.origination.blockers).toContain(
+      "Governor cash configuration does not match the cover's cash",
+    );
+
+    const unknownWiring = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({
+        ...base,
+        pool: { ...overview(base).pool, admin: null },
+        governor: { note: null, cash: null },
+      }),
+      market: null,
+    });
+    expect(unknownWiring.origination.blockers).toEqual(
+      expect.arrayContaining([
+        "Pool admin is unknown",
+        "Governor NOTE configuration is unknown",
+        "Governor cash configuration is unknown",
+      ]),
+    );
+
+    // The dashboard's current authorization read failing stays unknown instead
+    // of falling back to the older preview's true value.
+    const stale = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview(base),
+      market: {
+        ledger: 1,
+        ledgerTime: 1,
+        pooledNotes: 0n,
+        pooledGated: 0n,
+        pendingNotes: 0n,
+        secondsPerLedger: 5,
+        poolStatus: 0,
+        noteReserve: appliedReserve(),
+        usdcReserve: appliedReserve(),
+        gatedAdmin: null,
+        coverAuthorized: null,
+        poolAdmin: DEPLOYMENT.contracts.governor ?? null,
+        governorNote: DEPLOYMENT.contracts.note,
+        governorCash: DEPLOYMENT.contracts.usdc,
+      },
+    });
+    expect(stale.authorization).toBe("unknown");
+    expect(stale.origination.ready).toBe(false);
+    expect(stale.origination.blockers).toContain(
+      "Cover authorization on GATED is unknown",
+    );
   });
 
-  it("renders the operational fixture with origination ready and NOTE price guidance", () => {
-    const operational = renderPreview(
-      overview({
+  it("does not treat listed loans as a completed demo and requires validated matching evidence", () => {
+    const listed = deriveMarketReadiness({
+      deployment: { ...DEPLOYMENT, loans: [{ escrow: "CBS7VFVVGF4MRHEF6FNBUNG6ZARMWRI5FA3BVOL5KPWE3AWMKLCKRLHU" }] },
+      overview: null,
+      market: null,
+    });
+    expect(listed.demo.status).toBe("pending");
+
+    const hash = "a".repeat(64);
+    const evidence = parseEvidence({
+      network: "testnet",
+      loans: {
+        A: {
+          status: "recorded",
+          verified: true,
+          cells: {
+            exit: "Repayment",
+            borrowed: "17 USDC",
+          },
+          transactions: [{ label: "Open loan", txHash: hash, network: "testnet" }],
+        },
+        B: {
+          status: "recorded",
+          verified: true,
+          cells: {
+            exit: "Liquidation and settlement",
+            redemption: "Completed: 17.5 GATED paid",
+          },
+          transactions: [{ label: "Redeem", txHash: hash, network: "testnet" }],
+        },
+      },
+    });
+    const recorded = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: null,
+      market: null,
+      evidence,
+    });
+    expect(recorded.demo.status).toBe("recorded");
+
+    const wrongNetwork = deriveMarketReadiness({
+      deployment: { ...DEPLOYMENT, network: "local", networkPassphrase: "Standalone Network ; February 2017" },
+      overview: null,
+      market: null,
+      evidence,
+    });
+    expect(wrongNetwork.demo.status).toBe("pending");
+
+    const missingRedemption = parseEvidence({
+      network: "testnet",
+      loans: {
+        A: {
+          status: "recorded",
+          verified: true,
+          cells: { exit: "Repayment" },
+          transactions: [{ label: "Open loan", txHash: hash }],
+        },
+        B: {
+          status: "recorded",
+          verified: true,
+          cells: { exit: "Liquidation and settlement" },
+          transactions: [{ label: "Fill", txHash: hash }],
+        },
+      },
+    });
+    expect(
+      deriveMarketReadiness({
+        deployment: DEPLOYMENT,
+        overview: null,
+        market: null,
+        evidence: missingRedemption,
+      }).demo.status,
+    ).toBe("pending");
+  });
+
+  it("blocks origination when the NOTE lending factor is unknown", () => {
+    const readiness = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({
         deployed: {
           pool: true,
           note: true,
@@ -342,28 +460,14 @@ describe("deterministic preview fixtures", () => {
           oracle: true,
           titleDesk: true,
         },
-        noteReserve: { applied, queued: null },
+        noteReserve: { applied: null, queued: null },
         coverAuthorized: true,
-        oracle: {
-          base: { tag: "Other", values: ["USD"] },
-          decimals: 7,
-          resolution: 300,
-          prices: [
-            {
-              asset: { tag: "Stellar", values: [DEPLOYMENT.contracts.note] },
-              price: {
-                price: 9_000_000n,
-                timestamp: 1_798_000_000n,
-              },
-            },
-          ],
-        },
       }),
+      market: null,
+    });
+    expect(readiness.origination.ready).toBe(false);
+    expect(readiness.origination.blockers).toContain(
+      "NOTE lending factor is unknown",
     );
-    expect(operational).toContain("Market contracts are deployed");
-    expect(operational).toContain("NOTE");
-    expect(operational).toContain(">0.90</strong> USD");
-    expect(operational).toContain("observed 23 Dec 2026");
-    expect(operational).toContain("ready");
   });
 });

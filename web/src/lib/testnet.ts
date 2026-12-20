@@ -13,12 +13,14 @@ import {
   clientOptions,
   getSacClient,
   parseLedgerTime,
+  readGovernorConfig,
   readOptional,
   readResult,
   rpcServer,
 } from "./chain";
 import type { MarketSnapshot } from "./chain";
-import type { Deployment } from "./deployment";
+import type { Deployment, NetworkName } from "./deployment";
+import type { EvidenceView } from "./evidence";
 import { formatDuration } from "./format";
 
 export interface QueuedReserveConfig {
@@ -141,6 +143,11 @@ export interface TestnetOverview {
   pool: {
     config: PoolConfig | null;
     reserves: ReserveView[];
+    admin: string | null;
+  };
+  governor: {
+    note: string | null;
+    cash: string | null;
   };
   note: {
     name: string | null;
@@ -223,12 +230,14 @@ export async function loadTestnetOverview(
       return {
         config: null as PoolConfig | null,
         reserves: [] as ReserveView[],
+        admin: null as string | null,
         queued: null as QueuedReserveView | null,
       };
     }
-    const [config, list] = await Promise.all([
+    const [config, list, admin] = await Promise.all([
       readResult(pool.get_config()),
       readResult(pool.get_reserve_list()),
+      readOptional(pool.get_admin()),
     ]);
     const reserves = await Promise.all(
       list.map(async (asset) => ({
@@ -240,6 +249,7 @@ export async function loadTestnetOverview(
     return {
       config,
       reserves,
+      admin: admin ?? null,
       queued: noteListed ? null : queuedStored,
     };
   };
@@ -291,7 +301,7 @@ export async function loadTestnetOverview(
     };
   };
 
-  const [poolResult, noteResult, oracleResult, coverAuthorized] =
+  const [poolResult, noteResult, oracleResult, coverAuthorized, governor] =
     await Promise.all([
       loadPool(),
       loadNote(),
@@ -305,6 +315,9 @@ export async function loadTestnetOverview(
           return null;
         }
       })(),
+      deployed.governor && contracts.governor
+        ? readGovernorConfig(deployment, contracts.governor)
+        : Promise.resolve({ note: null, cash: null }),
     ]);
   const appliedNoteReserve =
     poolResult.reserves.find((entry) => entry.asset === contracts.note)
@@ -314,11 +327,16 @@ export async function loadTestnetOverview(
     ledger: latest.sequence,
     ledgerTime: parseLedgerTime(latest.closeTime),
     deployed,
-    pool: { config: poolResult.config, reserves: poolResult.reserves },
+    pool: {
+      config: poolResult.config,
+      reserves: poolResult.reserves,
+      admin: poolResult.admin,
+    },
+    governor,
     note: noteResult,
     noteReserve: { applied: appliedNoteReserve, queued: poolResult.queued },
     oracle: oracleResult,
-    coverAuthorized,
+    coverAuthorized: coverAuthorized ?? null,
     fetchedAt: Date.now(),
     rpcUrl: deployment.rpcUrl,
   };
@@ -431,10 +449,59 @@ function parseIsoSeconds(value: string | undefined): number | null {
  * finished-demo states. A missing read stays `null`/unknown rather than being
  * guessed, and the caller keeps any exit actions that remain eligible.
  */
+export function demoCompletionFromEvidence(
+  evidence: EvidenceView | null | undefined,
+  network: NetworkName,
+): { status: "pending" | "recorded" | "unknown"; detail: string } {
+  if (!evidence || !evidence.loaded || evidence.error) {
+    return {
+      status: "pending",
+      detail:
+        "The two-loan demonstration is pending, runs 26–28 Dec: no validated evidence is loaded.",
+    };
+  }
+  if (evidence.network !== network) {
+    return {
+      status: "pending",
+      detail: `The demonstration is pending, runs 26–28 Dec: evidence is for ${evidence.network ?? "an unknown network"}, not ${network}.`,
+    };
+  }
+  const a = evidence.loans.A;
+  const b = evidence.loans.B;
+  const aRepayment =
+    a.status === "recorded" &&
+    Boolean(a.cells.exit) &&
+    /repay/i.test(a.cells.exit ?? "") &&
+    a.transactions.length > 0;
+  const bLiquidation =
+    b.status === "recorded" &&
+    Boolean(b.cells.exit) &&
+    /liquidat|settle/i.test(b.cells.exit ?? "") &&
+    b.transactions.length > 0;
+  const redemption = b.cells.redemption ?? "";
+  const redemptionComplete =
+    b.status === "recorded" &&
+    redemption.trim() !== "" &&
+    !/pending|not yet|unavailable/i.test(redemption);
+  if (aRepayment && bLiquidation && redemptionComplete) {
+    return {
+      status: "recorded",
+      detail:
+        "Validated, matching-network evidence records Loan A repayment, Loan B liquidation and settlement, and completed redemption.",
+    };
+  }
+  return {
+    status: "pending",
+    detail:
+      "The two-loan demonstration is pending: both outcomes and completed redemption need validated, matching-network evidence.",
+  };
+}
+
 export function deriveMarketReadiness(input: {
   deployment: Deployment;
   overview: TestnetOverview | null;
   market: MarketSnapshot | null;
+  evidence?: EvidenceView | null;
   demoStatus?: "pending" | "recorded" | "unknown";
   demoDetail?: string;
 }): MarketReadiness {
@@ -529,8 +596,12 @@ export function deriveMarketReadiness(input: {
     };
   }
 
+  // Preserve an unavailable current dashboard read as unknown instead of
+  // falling back to the older initial preview snapshot.
   const coverAuthorized =
-    market?.coverAuthorized ?? overview?.coverAuthorized ?? null;
+    market !== null
+      ? market.coverAuthorized
+      : (overview?.coverAuthorized ?? null);
   const authorization: AuthorizationStage =
     coverAuthorized === true
       ? "authorized"
@@ -539,9 +610,21 @@ export function deriveMarketReadiness(input: {
         : "unknown";
 
   const noteLFactor =
-    market?.noteReserve.config.l_factor ??
-    overview?.noteReserve.applied?.config.l_factor ??
-    null;
+    market !== null
+      ? market.noteReserve.config.l_factor
+      : (overview?.noteReserve.applied?.config.l_factor ?? null);
+  const poolAdmin =
+    market !== null
+      ? market.poolAdmin
+      : (overview?.pool.admin ?? null);
+  const governorNote =
+    market !== null
+      ? market.governorNote
+      : (overview?.governor?.note ?? null);
+  const governorCash =
+    market !== null
+      ? market.governorCash
+      : (overview?.governor?.cash ?? null);
   const blockers: string[] = [];
   if (reserve.stage !== "applied") {
     blockers.push(
@@ -557,6 +640,22 @@ export function deriveMarketReadiness(input: {
   if (deploymentState.cover !== true) blockers.push("Cover is not deployed");
   if (deploymentState.governor !== true) {
     blockers.push("Pool governor is not deployed");
+  } else {
+    if (poolAdmin === null) {
+      blockers.push("Pool admin is unknown");
+    } else if (poolAdmin !== deployment.contracts.governor) {
+      blockers.push("Pool admin is not the pool governor");
+    }
+    if (governorNote === null) {
+      blockers.push("Governor NOTE configuration is unknown");
+    } else if (governorNote !== deployment.contracts.note) {
+      blockers.push("Governor NOTE configuration does not match the cover's NOTE");
+    }
+    if (governorCash === null) {
+      blockers.push("Governor cash configuration is unknown");
+    } else if (governorCash !== deployment.contracts.usdc) {
+      blockers.push("Governor cash configuration does not match the cover's cash");
+    }
   }
   if (authorization !== "authorized") {
     blockers.push(
@@ -565,17 +664,18 @@ export function deriveMarketReadiness(input: {
         : "Cover authorization on GATED is unknown",
     );
   }
-  if (noteLFactor !== null && noteLFactor !== 0) {
+  if (noteLFactor === null) {
+    blockers.push("NOTE lending factor is unknown");
+  } else if (noteLFactor !== 0) {
     blockers.push("NOTE lending factor is not zero");
   }
   const originationReady = blockers.length === 0;
-  const demoStatus =
-    input.demoStatus ?? (deployment.loans.length > 0 ? "recorded" : "pending");
-  const demoDetail =
-    input.demoDetail ??
-    (demoStatus === "recorded"
-      ? "Covered-loan records are listed for this deployment."
-      : "The two-loan demonstration is pending, runs 26–28 Dec.");
+  const derivedDemo = demoCompletionFromEvidence(
+    input.evidence,
+    deployment.network,
+  );
+  const demoStatus = input.demoStatus ?? derivedDemo.status;
+  const demoDetail = input.demoDetail ?? derivedDemo.detail;
 
   return {
     reserve,

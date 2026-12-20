@@ -9,6 +9,7 @@ import {
 } from "./components/DeploymentStates";
 import { Header, type AppTab } from "./components/Header";
 import { LandingIntro } from "./components/LandingIntro";
+import { LegacySignerNotice } from "./components/LegacySignerNotice";
 import { LoanBoard } from "./components/LoanBoard";
 import { MarketStrip } from "./components/MarketStrip";
 import { ReceiptFeed } from "./components/Receipts";
@@ -22,8 +23,11 @@ import { Notice, Spinner } from "./components/ui";
 import { useDeployment } from "./hooks/useDeployment";
 import {
   OnChainActionError,
+  SubmissionRefusalError,
   checkTransactionStatus,
+  decodeOpenLoanEscrow,
   type ActionContext,
+  type TransactionCheck,
   type TxOutcome,
 } from "./lib/actions";
 import { loadDashboard, type DashboardData } from "./lib/chain";
@@ -37,6 +41,7 @@ import {
   type NetworkName,
 } from "./lib/deployment";
 import { describeError } from "./lib/errors";
+import { embeddedEvidence, parseEvidence } from "./lib/evidence";
 import { formatAge, formatInteger } from "./lib/format";
 import { NetworkProvider, useNetwork } from "./lib/network";
 import {
@@ -46,7 +51,13 @@ import {
   type TestnetOverview,
 } from "./lib/testnet";
 import type { ActionSpec, PerformAction } from "./lib/perform";
-import { classifyActionFailure } from "./lib/perform";
+import {
+  appendEscrowOnce,
+  applyTransactionCheck,
+  buildPendingReceipt,
+  classifyActionFailure,
+  unresolvedReceiptForAction,
+} from "./lib/perform";
 import { RefreshCoordinator } from "./lib/refresh";
 import {
   STORAGE_KEYS,
@@ -163,7 +174,7 @@ function PerihelionApp({
     loadStringList(STORAGE_KEYS.trackedLoans(storageKey)),
   );
   const [trackedTitleEscrows, setTrackedTitleEscrows] = useState<string[]>(() =>
-    loadStringList(STORAGE_KEYS.trackedTitleEscrows(storageKey)),
+    loadStringList(STORAGE_KEYS.trackedTitleEscrows(titleStorageScope)),
   );
 
   useEffect(() => {
@@ -171,10 +182,10 @@ function PerihelionApp({
   }, [storageKey, trackedLoans]);
   useEffect(() => {
     saveStringList(
-      STORAGE_KEYS.trackedTitleEscrows(storageKey),
+      STORAGE_KEYS.trackedTitleEscrows(titleStorageScope),
       trackedTitleEscrows,
     );
-  }, [storageKey, trackedTitleEscrows]);
+  }, [titleStorageScope, trackedTitleEscrows]);
 
   const loanRefs = useMemo<LoanRef[]>(() => {
     const seen = new Set<string>();
@@ -357,36 +368,32 @@ function PerihelionApp({
     [storageKey],
   );
 
+  const receiptsRef = useRef<ActionReceipt[]>([]);
+  receiptsRef.current = receipts;
+
+  const handleLoanOpened = useCallback((escrow: string) => {
+    setTrackedLoans((previous) => appendEscrowOnce(previous, escrow));
+    setSelectedEscrow(escrow);
+  }, []);
+
   const reconciledRef = useRef(new Set<string>());
   const reconcile = useCallback(
-    async (receipt: ActionReceipt): Promise<void> => {
-      if (!receipt.txHash) return;
+    async (receipt: ActionReceipt): Promise<TransactionCheck | null> => {
+      if (!receipt.txHash) return null;
       const check = await checkTransactionStatus(deployment, receipt.txHash);
-      if (check.status === "unknown") return;
-      updateReceiptById(receipt.id, (current) => {
-        if (current.status !== "pending" && current.status !== "unknown") {
-          return current;
-        }
-        if (check.status === "confirmed") {
-          return {
-            ...current,
-            status: "confirmed",
-            ok: true,
-            ledger: check.ledger ?? current.ledger,
-            summary: `Re-checked on chain: ${current.action} confirmed. ${current.summary}`,
-          };
-        }
-        return {
-          ...current,
-          status: "failed",
-          ok: false,
-          ledger: check.ledger ?? current.ledger,
-          errorLabel: "Transaction failed on chain",
-          summary: `Re-checked on chain: ${current.action} failed.`,
-        };
-      });
+      if (check.status === "unknown") return check;
+      const openedEscrow =
+        check.status === "confirmed" && receipt.actionType === "open_loan"
+          ? decodeOpenLoanEscrow(deployment, check.response)
+          : null;
+      updateReceiptById(receipt.id, (current) =>
+        applyTransactionCheck(current, check, openedEscrow),
+      );
+      if (openedEscrow) handleLoanOpened(openedEscrow);
+      if (check.status === "confirmed") void refreshRef.current();
+      return check;
     },
-    [deployment, updateReceiptById],
+    [deployment, updateReceiptById, handleLoanOpened],
   );
 
   useEffect(() => {
@@ -413,6 +420,13 @@ function PerihelionApp({
       run: () => Promise<TxOutcome<T>>,
     ): Promise<TxOutcome<T> | null> => {
       if (pendingRef.current !== null) return null;
+      // Reconcile an unresolved receipt for this action key before allowing a
+      // duplicate retry. A confirmed or still-unknown hash blocks the retry.
+      const blocker = unresolvedReceiptForAction(receiptsRef.current, spec.key);
+      if (blocker) {
+        const check = await reconcile(blocker);
+        if (!check || check.status !== "failed") return null;
+      }
       pendingRef.current = spec.key;
       setPendingKey(spec.key);
       const receiptId = newReceiptId();
@@ -420,19 +434,19 @@ function PerihelionApp({
       const reportSubmitted = (hash: string) => {
         if (!hash || submittedHash === hash) return;
         submittedHash = hash;
-        const pendingReceipt: ActionReceipt = {
+        const pendingReceipt = buildPendingReceipt({
           id: receiptId,
           time: Date.now(),
           role: spec.role,
           action: spec.action,
-          status: "pending",
-          ok: false,
+          actionKey: spec.key,
+          ...(spec.actionType ? { actionType: spec.actionType } : {}),
           summary: `Submitted to ${NETWORK_LABEL[deployment.network].toLowerCase()}; waiting for confirmation.`,
           txHash: hash,
           network: deployment.network,
           scope: storageKey,
           ...(spec.testProof ? { testProof: spec.testProof } : {}),
-        };
+        });
         setReceipts((previous) => {
           const next = [
             pendingReceipt,
@@ -456,6 +470,8 @@ function PerihelionApp({
           time: Date.now(),
           role: spec.role,
           action: spec.action,
+          actionKey: spec.key,
+          ...(spec.actionType ? { actionType: spec.actionType } : {}),
           status: "confirmed",
           ok: true,
           summary,
@@ -492,6 +508,8 @@ function PerihelionApp({
             })
           : base;
         const onChain = error instanceof OnChainActionError ? error : null;
+        const refusal =
+          error instanceof SubmissionRefusalError ? error : null;
         const classification = classifyActionFailure(
           decoded,
           onChain
@@ -502,6 +520,7 @@ function PerihelionApp({
               }
             : null,
           submittedHash !== null,
+          refusal?.status ?? null,
         );
         const summary = onChain?.confirmed
           ? `The transaction reached ${NETWORK_LABEL[deployment.network].toLowerCase()} but failed on chain: ${onChain.message}`
@@ -511,19 +530,24 @@ function PerihelionApp({
           time: Date.now(),
           role: spec.role,
           action: spec.action,
+          actionKey: spec.key,
+          ...(spec.actionType ? { actionType: spec.actionType } : {}),
           status: classification.status,
           ok: false,
           summary,
-          errorLabel: onChain
-            ? classification.errorLabel
-            : decoded.short,
-          rawError: onChain ? onChain.message : decoded.raw,
+          errorLabel:
+            onChain || refusal ? classification.errorLabel : decoded.short,
+          rawError: onChain
+            ? onChain.message
+            : refusal
+              ? refusal.message
+              : decoded.raw,
           network: deployment.network,
           scope: storageKey,
           ...(spec.testProof ? { testProof: spec.testProof } : {}),
           ...(onChain?.hash
             ? { txHash: onChain.hash }
-            : submittedHash
+            : !refusal && submittedHash
               ? { txHash: submittedHash }
               : {}),
           ...(onChain && onChain.ledger !== null
@@ -548,7 +572,7 @@ function PerihelionApp({
         }
       }
     },
-    [deployment, storageKey],
+    [deployment, storageKey, reconcile],
   );
 
   const actionCtx: ActionContext | null = activeSigner
@@ -573,22 +597,17 @@ function PerihelionApp({
       ? data.signer
       : null;
 
+  const evidence = useMemo(() => parseEvidence(embeddedEvidence()), []);
   const readiness = useMemo<MarketReadiness>(
     () =>
       deriveMarketReadiness({
         deployment,
         overview,
         market,
+        evidence,
       }),
-    [deployment, overview, market],
+    [deployment, overview, market, evidence],
   );
-
-  const handleLoanOpened = (escrow: string) => {
-    setTrackedLoans((previous) =>
-      previous.includes(escrow) ? previous : [...previous, escrow],
-    );
-    setSelectedEscrow(escrow);
-  };
 
   const trackLoan = (raw: string): string | null => {
     const value = raw.trim();
@@ -673,9 +692,17 @@ function PerihelionApp({
         network={deployment.network}
         onNetworkChange={onNetworkChange}
       />
-      {showPrelaunch || (data === null && overview !== null) ? null : data !==
-        null ? (
-        <RoleStrip activeRole={wallet.activeRole} onChange={wallet.setActiveRole} />
+      <LegacySignerNotice
+        scope={storageKey}
+        networkLabel={NETWORK_LABEL[deployment.network]}
+        onRecovered={() => window.location.reload()}
+      />
+      {tab === "title" || data !== null ? (
+        <RoleStrip
+          activeRole={wallet.activeRole}
+          onChange={wallet.setActiveRole}
+          showConsoleJump={tab !== "title"}
+        />
       ) : null}
 
       <main className="workspace" id="main-workspace" tabIndex={-1}>
@@ -688,7 +715,11 @@ function PerihelionApp({
                   {dashboard.error}
                 </Notice>
               ) : null}
-              <TestnetPreview overview={overview} deployment={deployment} />
+              <TestnetPreview
+                overview={overview}
+                deployment={deployment}
+                evidence={evidence}
+              />
             </>
           ) : data && market && consoleCtx ? (
             <>

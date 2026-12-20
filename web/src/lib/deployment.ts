@@ -537,9 +537,9 @@ export function marketKey(deployment: Deployment): string {
   return `${base}.${generation}`;
 }
 
-/** Signer slots are per network and, locally, per deployment generation. */
+/** Signer slots are scoped to one deployment market on every network. */
 export function signerScope(deployment: Deployment): string {
-  return deployment.network === "local" ? marketKey(deployment) : "testnet";
+  return marketKey(deployment);
 }
 
 /** Title history is scoped to the deployment market and its title desk. */

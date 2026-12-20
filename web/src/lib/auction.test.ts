@@ -180,8 +180,11 @@ describe("absent auction reads", () => {
     );
     expect(isAbsentAuctionError("transaction simulation failed: HostError: Error(WasmVm, InvalidAction)")).toBe(true);
     expect(isAbsentAuctionError("HostError: Error(Contract, #1)")).toBe(true);
-    expect(isAbsentAuctionError("MissingValue")).toBe(true);
+    expect(isAbsentAuctionError("MissingValue")).toBe(false);
+    expect(isAbsentAuctionError("entry does not exist")).toBe(false);
+    expect(isAbsentAuctionError("storage key not found")).toBe(false);
     expect(isAbsentAuctionError("Failed to fetch")).toBe(false);
     expect(isAbsentAuctionError("HostError: Error(Contract, #1210)")).toBe(false);
+    expect(isAbsentAuctionError("RPC storage error: ledger entry unavailable")).toBe(false);
   });
 });

@@ -17,6 +17,7 @@
 
 import type { LoanSnapshot, MarketSnapshot } from "./chain";
 import type { TokenTransfer } from "./events";
+import { formatAmount, parseUnits } from "./format";
 
 export type SettleBranch = "coverFill" | "reserve";
 
@@ -165,11 +166,26 @@ export function suggestedTopup(input: SettleInputs, plan: SettlePlan): bigint {
   return positive(owed + owed / 1000n + 1n - plan.usable);
 }
 
+/**
+ * Whether an explicit max top-up differs from the current live estimate.
+ * Formatting differences of the same parsed amount do not count as a change.
+ */
+export function topupEstimateChanged(
+  overrideInput: string | null,
+  suggested: bigint,
+): boolean {
+  if (overrideInput === null) return false;
+  const parsed = parseUnits(overrideInput);
+  return parsed.ok && parsed.value !== suggested;
+}
+
 export interface LoanSettlePlan {
   inputs: SettleInputs;
   plan: SettlePlan;
   /** `auction.lot[NOTE] >= escrow NOTE bTokens`: the whole remaining lot. */
   lotIsAll: boolean;
+  /** False while the auction state is unknown, so no forecast is supported. */
+  supported: boolean;
 }
 
 /** Build the settle forecast inputs from a loan snapshot and market state. */
@@ -178,10 +194,12 @@ export function planForLoan(
   market: MarketSnapshot,
 ): LoanSettlePlan {
   const auction = loan.auction;
+  const auctionLive = loan.auctionState === "present" && auction !== null;
   const noteLot =
     auction?.lot.find((entry) => entry.asset === market.noteReserve.asset)
       ?.amount ?? 0n;
   const lotIsAll =
+    auctionLive &&
     auction !== null &&
     loan.noteCollateralRaw > 0n &&
     noteLot >= loan.noteCollateralRaw;
@@ -192,7 +210,7 @@ export function planForLoan(
     collateralAmount: loan.loan.collateral_amount,
     kept: loan.noteBacking,
     hasCollateral: loan.noteCollateralRaw > 0n,
-    auctionLive: auction !== null,
+    auctionLive,
     lotIsAll,
     auctionBid:
       auction?.bid.find((entry) => entry.asset === market.usdcReserve.asset)
@@ -201,13 +219,20 @@ export function planForLoan(
     ledger: market.ledger,
     cashDRate: market.usdcReserve.data.d_rate,
   };
-  return { inputs, plan: settlePlan(inputs), lotIsAll };
+  return {
+    inputs,
+    plan: settlePlan(inputs),
+    lotIsAll,
+    supported: loan.auctionState !== "unknown",
+  };
 }
 
-export type SettleMechanism = "coverFill" | "reserve" | "none" | "unknown";
+export type SettleMechanism = "coverFill" | "reserve" | "mixed" | "unknown";
 
 export interface SettleEvidence {
   mechanism: SettleMechanism;
+  /** True when transaction-specific USDC transfer events were decoded. */
+  transfersKnown: boolean;
   /** USDC transferred from the escrow to the cover (cover-fill signature). */
   escrowToCover: bigint;
   /** USDC transferred from the escrow to the Blend pool (reserve path). */
@@ -216,30 +241,49 @@ export interface SettleEvidence {
   callerToEscrow: bigint;
   /** USDC the escrow refunded to the caller. */
   escrowToCaller: bigint;
+  /** USDC the cover refunded to the escrow (for example a zero-bid fill). */
+  coverToEscrow: bigint;
+  /** USDC the Blend pool refunded to the escrow (excess repayment). */
+  poolToEscrow: bigint;
+  /** Net USDC the caller contributed, null when the flows are unknown. */
+  callerSpent: bigint | null;
+  /** Net USDC the escrow paid out including refunds to the caller, null when unknown. */
+  escrowSpent: bigint | null;
+  /** Net USDC paid to the cover and pool by the escrow and caller, null when unknown. */
+  paid: bigint | null;
 }
 
 /**
- * Derive which settle branch actually ran from confirmed USDC transfer events,
- * not from comparing paid amounts with a snapshot debt. Returns `unknown` when
- * the events were unavailable or show no recognised path.
+ * Derive the settle branch and net USDC expenditure from confirmed,
+ * transaction-specific USDC transfer events, not from before/after balances
+ * or from comparing paid amounts with a snapshot debt. Empty or unrecognised
+ * metadata leaves the mechanism unknown.
  */
 export function settleEvidence(
   transfers: readonly TokenTransfer[] | null,
   parties: { escrow: string; cover: string; pool: string; caller: string },
 ): SettleEvidence {
+  const empty = {
+    transfersKnown: transfers !== null,
+    escrowToCover: 0n,
+    escrowToPool: 0n,
+    callerToEscrow: 0n,
+    escrowToCaller: 0n,
+    coverToEscrow: 0n,
+    poolToEscrow: 0n,
+    callerSpent: null,
+    escrowSpent: null,
+    paid: null,
+  };
   if (transfers === null) {
-    return {
-      mechanism: "unknown",
-      escrowToCover: 0n,
-      escrowToPool: 0n,
-      callerToEscrow: 0n,
-      escrowToCaller: 0n,
-    };
+    return { mechanism: "unknown", ...empty };
   }
   let escrowToCover = 0n;
   let escrowToPool = 0n;
   let callerToEscrow = 0n;
   let escrowToCaller = 0n;
+  let coverToEscrow = 0n;
+  let poolToEscrow = 0n;
   for (const transfer of transfers) {
     if (transfer.from === parties.escrow && transfer.to === parties.cover) {
       escrowToCover += transfer.amount;
@@ -249,21 +293,113 @@ export function settleEvidence(
       callerToEscrow += transfer.amount;
     } else if (transfer.from === parties.escrow && transfer.to === parties.caller) {
       escrowToCaller += transfer.amount;
+    } else if (transfer.from === parties.cover && transfer.to === parties.escrow) {
+      coverToEscrow += transfer.amount;
+    } else if (transfer.from === parties.pool && transfer.to === parties.escrow) {
+      poolToEscrow += transfer.amount;
     }
   }
+  const hasCover = escrowToCover > 0n;
+  const hasPool = escrowToPool > 0n;
   const mechanism: SettleMechanism =
-    escrowToCover > 0n
-      ? "coverFill"
-      : escrowToPool > 0n
-        ? "reserve"
-        : transfers.length === 0
-          ? "none"
+    hasCover && hasPool
+      ? "mixed"
+      : hasCover
+        ? "coverFill"
+        : hasPool
+          ? "reserve"
           : "unknown";
+  const flowsKnown = mechanism !== "unknown";
+  const callerSpent = flowsKnown ? callerToEscrow - escrowToCaller : null;
+  const escrowSpent = flowsKnown
+    ? escrowToCover +
+      escrowToPool +
+      escrowToCaller -
+      coverToEscrow -
+      poolToEscrow -
+      callerToEscrow
+    : null;
+  const paid = flowsKnown
+    ? escrowToCover + escrowToPool - coverToEscrow - poolToEscrow
+    : null;
   return {
     mechanism,
+    transfersKnown: true,
     escrowToCover,
     escrowToPool,
     callerToEscrow,
     escrowToCaller,
+    coverToEscrow,
+    poolToEscrow,
+    callerSpent,
+    escrowSpent,
+    paid,
   };
+}
+
+export interface SettlementReceiptOutcome {
+  evidence: SettleEvidence;
+  cashLeft: bigint | null;
+}
+
+/**
+ * Plain-language settlement receipt built only from decoded transaction flows
+ * and the post-call cash read. It never infers the branch from balances or
+ * claims a backstop liability change without independently measured evidence.
+ */
+export function settlementSummary(outcome: SettlementReceiptOutcome): string {
+  const { evidence, cashLeft } = outcome;
+  const parts: string[] = [];
+  if (evidence.mechanism === "coverFill") {
+    parts.push(
+      "Settled through the cover fill: confirmed USDC transfer evidence went from the escrow to the cover.",
+    );
+  } else if (evidence.mechanism === "mixed") {
+    parts.push(
+      "Settled through a mixed path: confirmed USDC transfers went from the escrow to both the cover and the Blend pool.",
+    );
+  } else if (evidence.mechanism === "reserve") {
+    parts.push(
+      "Settled from the reserve: confirmed USDC transfer evidence went from the escrow to the Blend pool.",
+    );
+  } else if (evidence.transfersKnown) {
+    parts.push(
+      "Settlement confirmed, but the transaction's USDC transfer events did not establish the settlement branch or expenditure.",
+    );
+  } else {
+    parts.push(
+      "Settlement confirmed, but the transaction's USDC transfer metadata could not be decoded, so the settlement branch and expenditure are unknown.",
+    );
+  }
+  if (evidence.paid !== null && evidence.escrowSpent !== null && evidence.callerSpent !== null) {
+    const refunds: string[] = [];
+    if (evidence.escrowToCaller > 0n) {
+      refunds.push(
+        `${formatAmount(evidence.escrowToCaller, "USDC")} refunded from the escrow to the caller`,
+      );
+    }
+    if (evidence.coverToEscrow > 0n) {
+      refunds.push(
+        `${formatAmount(evidence.coverToEscrow, "USDC")} refunded from the cover to the escrow`,
+      );
+    }
+    if (evidence.poolToEscrow > 0n) {
+      refunds.push(
+        `${formatAmount(evidence.poolToEscrow, "USDC")} refunded from the Blend pool to the escrow`,
+      );
+    }
+    parts.push(
+      `Net USDC paid ${formatAmount(evidence.paid, "USDC")} (escrow net ${formatAmount(evidence.escrowSpent, "USDC")}, caller net ${formatAmount(evidence.callerSpent, "USDC")})${refunds.length > 0 ? `; ${refunds.join("; ")}` : ""}.`,
+    );
+  }
+  if (cashLeft === null) {
+    parts.push("The post-call escrow cash balance could not be read.");
+  } else if (cashLeft > 0n) {
+    parts.push(
+      `${formatAmount(cashLeft, "USDC")} stays in the escrow for the buyer's claim.`,
+    );
+  } else {
+    parts.push("No cash is left in the escrow.");
+  }
+  return parts.join(" ");
 }

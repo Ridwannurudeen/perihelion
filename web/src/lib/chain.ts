@@ -16,7 +16,8 @@ import { Client as CoverClient } from "../contracts/cover";
 import { Client as EscrowClient, type Loan } from "../contracts/covered-escrow";
 import { Client as NoteClient } from "../contracts/note";
 import { Client as PoolClient, type Reserve } from "../contracts/pool";
-import { isAbsentAuctionError } from "./auction";
+import { Client as GovernorClient } from "../contracts/pool-governor";
+import { isAbsentAuctionError, type AuctionState } from "./auction";
 import type { LoanStatusName } from "./roles";
 import { DEFAULT_RPC_URL, type Deployment } from "./deployment";
 import { describeError, extractErrorMessage } from "./errors";
@@ -204,6 +205,8 @@ export interface LoanSnapshot {
   claimableGated: bigint;
   gatedAuthorized: boolean | null;
   auction: AuctionSnapshot | null;
+  /** Explicit present / absent / unknown auction state from the read. */
+  auctionState: AuctionState;
   /** Set when the auction read failed for a reason other than "no auction". */
   auctionError?: string | null;
 }
@@ -224,6 +227,34 @@ export interface MarketSnapshot {
   usdcReserve: Reserve;
   gatedAdmin: string | null;
   coverAuthorized: boolean | null;
+  /** Current pool admin read for origination wiring checks. */
+  poolAdmin: string | null;
+  /** Current governor NOTE configuration. */
+  governorNote: string | null;
+  /** Current governor cash configuration. */
+  governorCash: string | null;
+}
+
+export interface GovernorConfig {
+  note: string | null;
+  cash: string | null;
+}
+
+/** Read governor NOTE/cash configuration, preserving unknown reads as null. */
+export async function readGovernorConfig(
+  deployment: Deployment,
+  governorId: string,
+): Promise<GovernorConfig> {
+  try {
+    const client = new GovernorClient(clientOptions(deployment, governorId));
+    const [note, cash] = await Promise.all([
+      readOptional(client.note()),
+      readOptional(client.cash()),
+    ]);
+    return { note: note ?? null, cash: cash ?? null };
+  } catch {
+    return { note: null, cash: null };
+  }
 }
 
 export interface SignerSnapshot {
@@ -267,6 +298,7 @@ export function parseLedgerTime(closeTime: string): number {
 
 interface AuctionRead {
   snapshot: AuctionSnapshot | null;
+  state: AuctionState;
   error: string | null;
 }
 
@@ -290,17 +322,21 @@ async function loadAuction(
         usdcDRate: market.usdcReserve.data.d_rate,
         noteBRate: market.noteReserve.data.b_rate,
       },
+      state: "present",
       error: null,
     };
   } catch (error) {
     const message = extractErrorMessage(error);
-    // Blend panics when no auction exists (WasmVm InvalidAction or
-    // PoolError.InternalError #1). That is a confirmed "no live auction"; any
-    // other failed read stays an explicit unknown state.
+    // Only the verified absent-auction panic diagnostics count as a confirmed
+    // "no live auction"; any other failed read stays an explicit unknown state.
     if (isAbsentAuctionError(message)) {
-      return { snapshot: null, error: null };
+      return { snapshot: null, state: "absent", error: null };
     }
-    return { snapshot: null, error: message || "auction read failed" };
+    return {
+      snapshot: null,
+      state: "unknown",
+      error: message || "auction read failed",
+    };
   }
 }
 
@@ -376,6 +412,7 @@ async function loadLoan(
     claimableGated: buyerClaimableGated(gatedHeld, outstanding, borrowerGated),
     gatedAuthorized,
     auction: auction.snapshot,
+    auctionState: auction.state,
     auctionError: auction.error,
   };
 }
@@ -490,6 +527,7 @@ export async function loadDashboard(
     getSacClient(deployment, deployment.contracts.usdc),
   ]);
 
+  const governorId = deployment.contracts.governor;
   const [
     latestLedger,
     pooledNotes,
@@ -497,6 +535,8 @@ export async function loadDashboard(
     noteReserve,
     usdcReserve,
     poolConfig,
+    poolAdmin,
+    governorConfig,
     gatedAdmin,
     coverAuthorized,
   ] = await Promise.all([
@@ -506,6 +546,10 @@ export async function loadDashboard(
     readResult(pool.get_reserve({ asset: deployment.contracts.note })),
     readResult(pool.get_reserve({ asset: deployment.contracts.usdc })),
     readResult(pool.get_config()),
+    readOptional(pool.get_admin()),
+    governorId
+      ? readGovernorConfig(deployment, governorId)
+      : Promise.resolve({ note: null, cash: null }),
     readOptional(gated.admin()),
     readOptional(gated.authorized({ id: deployment.contracts.cover })),
   ]);
@@ -528,6 +572,9 @@ export async function loadDashboard(
     usdcReserve,
     gatedAdmin,
     coverAuthorized,
+    poolAdmin: poolAdmin ?? null,
+    governorNote: governorConfig.note,
+    governorCash: governorConfig.cash,
   };
   const clients: ReadClients = {
     server,
@@ -583,12 +630,14 @@ export async function loadDashboard(
       ? priorityEntry
       : { escrow, snapshot: null, error: null },
   );
+  // One observation time for this whole read; the final merge keeps it.
+  const fetchedAt = Date.now();
   const partial: DashboardData = {
     market,
     loans: entries,
     signer: signerResult.signer,
     signerError: signerResult.signerError,
-    fetchedAt: Date.now(),
+    fetchedAt,
     rpcUrl: rpcUrlOf(deployment),
   };
   loadOptions.onPartial?.(partial);
@@ -600,10 +649,18 @@ export async function loadDashboard(
       .map(async (escrow) => ({ escrow, entry: await loadEntry(escrow) })),
   );
   const byEscrow = new Map(rest.map((item) => [item.escrow, item.entry]));
+  return mergeDashboardRest(partial, entries, byEscrow);
+}
+
+/** Merge remaining loan entries without resetting the observation timestamp. */
+export function mergeDashboardRest(
+  partial: DashboardData,
+  entries: LoanEntry[],
+  byEscrow: ReadonlyMap<string, LoanEntry>,
+): DashboardData {
   return {
     ...partial,
     loans: entries.map((entry) => byEscrow.get(entry.escrow) ?? entry),
-    fetchedAt: Date.now(),
   };
 }
 

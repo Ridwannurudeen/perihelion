@@ -4,6 +4,7 @@
  * receipt layer can decode the rejection. No optimistic state is written here.
  */
 
+import { StrKey, type Transaction, type xdr } from "@stellar/stellar-sdk";
 import type { AssembledTransaction } from "@stellar/stellar-sdk/contract";
 import { Api } from "@stellar/stellar-sdk/rpc";
 import { Client as CoverClient } from "../contracts/cover";
@@ -73,6 +74,185 @@ export class OnChainActionError extends Error {
   }
 }
 
+export type RefusalStatus = "ERROR" | "TRY_AGAIN_LATER";
+
+/** The network explicitly refused the signed transaction before applying it. */
+export class SubmissionRefusalError extends Error {
+  readonly hash: string;
+  readonly status: RefusalStatus;
+
+  constructor(message: string, hash: string, status: RefusalStatus) {
+    super(message);
+    this.name = "SubmissionRefusalError";
+    this.hash = hash;
+    this.status = status;
+  }
+}
+
+export interface SignedEnvelope {
+  hash(): Uint8Array;
+}
+
+export interface SubmittableTransaction<
+  T,
+  E extends SignedEnvelope = SignedEnvelope,
+> {
+  sign(): Promise<void>;
+  signed?: E;
+  options: {
+    parseResultXdr: (value: xdr.ScVal) => T;
+    timeoutInSeconds?: number;
+  };
+  readonly result?: T;
+}
+
+export interface SubmissionTransport<
+  E extends SignedEnvelope = SignedEnvelope,
+> {
+  sendTransaction(signed: E): Promise<Api.SendTransactionResponse>;
+  getTransaction(hash: string): Promise<Api.GetTransactionResponse>;
+}
+
+export interface SubmissionTiming {
+  timeoutMs?: number;
+  pollMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+function rpcTransport(deployment: Deployment): SubmissionTransport<Transaction> {
+  const server = rpcServer(deployment);
+  return {
+    sendTransaction: (signed) => server.sendTransaction(signed),
+    getTransaction: (hash) => server.getTransaction(hash),
+  };
+}
+
+/**
+ * Sign the transaction, persist its signed hash before dispatch, and handle
+ * every submission response separately. Explicit refusals are not reported
+ * as possibly-sent; ambiguous submissions keep the hash and stay unknown.
+ */
+export async function signAndSubmit<T, E extends SignedEnvelope>(
+  tx: SubmittableTransaction<T, E>,
+  ctx: Pick<ActionContext, "reportSubmitted">,
+  transport: SubmissionTransport<E>,
+  timing: SubmissionTiming = {},
+): Promise<{
+  hash: string;
+  ledger: number | null;
+  result: T;
+  response: Api.GetSuccessfulTransactionResponse;
+}> {
+  await tx.sign();
+  if (!tx.signed) {
+    throw new Error("The transaction was not signed.");
+  }
+  const signed = tx.signed;
+  const hash = Array.from(signed.hash(), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  // Persist before dispatch: an accepted response lost in transit must never
+  // make a sent transaction invisible.
+  ctx.reportSubmitted?.(hash);
+
+  let sent: Api.SendTransactionResponse;
+  try {
+    sent = await transport.sendTransaction(signed);
+  } catch (error) {
+    const firstLine =
+      extractErrorMessage(error).split("\n")[0] ?? "submission failed";
+    throw new OnChainActionError(
+      `The submission response was lost; the transaction may have reached the network (${firstLine}).`,
+      hash,
+      null,
+      false,
+    );
+  }
+
+  if (sent.status === "ERROR" || sent.status === "TRY_AGAIN_LATER") {
+    const detail = JSON.stringify(sent).slice(0, 300);
+    throw new SubmissionRefusalError(
+      sent.status === "ERROR"
+        ? `The network refused the signed transaction (status ERROR): ${detail}`
+        : `The network did not accept the transaction right now (status TRY_AGAIN_LATER): ${detail}`,
+      hash,
+      sent.status,
+    );
+  }
+  // PENDING and DUPLICATE both mean the transaction may be on chain (a
+  // duplicate is the same signed hash). Poll for its final status.
+  const timeoutMs =
+    timing.timeoutMs ?? (tx.options.timeoutInSeconds ?? 60) * 1000;
+  const pollMs = timing.pollMs ?? 1000;
+  const sleep =
+    timing.sleep ??
+    ((ms: number) =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, ms);
+      }));
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    let response: Api.GetTransactionResponse;
+    try {
+      response = await transport.getTransaction(hash);
+    } catch (error) {
+      const firstLine =
+        extractErrorMessage(error).split("\n")[0] ?? "confirmation read failed";
+      throw new OnChainActionError(
+        `The transaction was submitted but its confirmation could not be read (${firstLine}).`,
+        hash,
+        null,
+        false,
+      );
+    }
+    if (response.status === Api.GetTransactionStatus.SUCCESS) {
+      const ledger =
+        "ledger" in response && typeof response.ledger === "number"
+          ? response.ledger
+          : null;
+      let result: T;
+      try {
+        if (response.returnValue !== undefined) {
+          result = tx.options.parseResultXdr(response.returnValue);
+        } else if (tx.result !== undefined) {
+          result = tx.result;
+        } else {
+          throw new Error("missing return value");
+        }
+      } catch (error) {
+        throw new OnChainActionError(
+          `The transaction confirmed, but its return value could not be parsed: ${extractErrorMessage(error)}`,
+          hash,
+          ledger,
+          false,
+        );
+      }
+      return { hash, ledger, result, response };
+    }
+    if (response.status === Api.GetTransactionStatus.FAILED) {
+      const ledger =
+        "ledger" in response && typeof response.ledger === "number"
+          ? response.ledger
+          : null;
+      throw new OnChainActionError(
+        "The transaction failed on chain (status FAILED).",
+        hash,
+        ledger,
+        true,
+      );
+    }
+    if (Date.now() >= deadline) {
+      throw new OnChainActionError(
+        "The transaction was submitted but was not confirmed before the timeout.",
+        hash,
+        null,
+        false,
+      );
+    }
+    await sleep(Math.min(pollMs, Math.max(deadline - Date.now(), 1)));
+  }
+}
+
 async function submitAssembled<T>(
   call: Promise<AssembledTransaction<T>>,
   ctx: ActionContext,
@@ -101,71 +281,18 @@ async function submitAssembled<T>(
     });
   }
 
-  const sent = await sendSigned(tx, ctx);
-  const hash =
-    sent.sendTransactionResponse?.hash ??
-    sent.getTransactionResponse?.txHash ??
-    "";
-  if (hash) ctx.reportSubmitted?.(hash);
-  const response = sent.getTransactionResponse;
-  const ledger =
-    response && "ledger" in response && typeof response.ledger === "number"
-      ? response.ledger
-      : null;
-  if (!response) {
-    throw new OnChainActionError(
-      "The transaction was not confirmed before the timeout.",
-      hash,
-      null,
-      false,
-    );
-  }
-  if (response.status !== Api.GetTransactionStatus.SUCCESS) {
-    throw new OnChainActionError(
-      `The transaction failed on chain (status ${response.status}).`,
-      hash,
-      ledger,
-      true,
-    );
-  }
+  const submitted = await signAndSubmit(
+    tx,
+    ctx,
+    rpcTransport(ctx.deployment),
+  );
   return {
-    hash,
-    ledger,
-    result: sent.result,
+    hash: submitted.hash,
+    ledger: submitted.ledger,
+    result: submitted.result,
     signerAddress: ctx.signer.address,
-    response,
+    response: submitted.response,
   };
-}
-
-async function sendSigned<T>(
-  tx: AssembledTransaction<T>,
-  ctx: ActionContext,
-) {
-  try {
-    return await tx.signAndSend({
-      signTransaction: ctx.signer.signTransaction,
-      watcher: {
-        onSubmitted: (response) => {
-          if (response?.hash) ctx.reportSubmitted?.(response.hash);
-        },
-      },
-    });
-  } catch (error) {
-    const message = extractErrorMessage(error);
-    const hashMatch = /"hash"\s*:\s*"([0-9a-fA-F]{64})"/.exec(message);
-    if (hashMatch?.[1]) {
-      const hash = hashMatch[1];
-      ctx.reportSubmitted?.(hash);
-      const firstLine = message.split("\n")[0] ?? message;
-      throw new OnChainActionError(
-        firstLine.slice(0, 300),
-        hash,
-        null,
-        false,
-      );
-    }
-    throw error;
-  }
 }
 
 async function safeRead<T>(call: Promise<T>): Promise<T | null> {
@@ -300,13 +427,13 @@ export async function withdrawGatedAction(
 export interface SettleOutcome {
   /** USDC left in the escrow after settle; null when the read failed. */
   cashLeft: bigint | null;
-  /** USDC the caller's top-up added; null when the reads failed. */
+  /** Net USDC the caller contributed (top-up minus refund); null when unknown. */
   toppedUp: bigint | null;
-  /** USDC spent from the escrow plus the caller's top-up; null when unknown. */
+  /** Net USDC paid to the cover and pool by the escrow and caller; null when unknown. */
   paid: bigint | null;
-  /** USDC the escrow itself spent; null when the reads failed. */
+  /** Net USDC the escrow paid out including refunds; null when unknown. */
   escrowSpent: bigint | null;
-  /** Which branch actually ran, from confirmed USDC transfer events. */
+  /** Which branch actually ran and its USDC flows, from confirmed events. */
   evidence: SettleEvidence;
 }
 
@@ -315,18 +442,7 @@ export async function settleLoanAction(
   escrow: string,
   maxTopup: bigint,
 ): Promise<TxOutcome<SettleOutcome>> {
-  const usdc = await safeRead(
-    getSacClient(ctx.deployment, ctx.deployment.contracts.usdc),
-  );
   const caller = ctx.signer.address;
-  const balanceOf = (address: string) =>
-    usdc
-      ? safeRead(usdc.balance({ id: address }).then((tx) => tx.result))
-      : Promise.resolve(null);
-  const [escrowBefore, callerBefore] = await Promise.all([
-    balanceOf(escrow),
-    balanceOf(caller),
-  ]);
   const out = await submitAssembled(
     escrowClient(ctx, escrow).settle({ caller, max_topup: maxTopup }, TX_OPTIONS),
     ctx,
@@ -346,23 +462,23 @@ export async function settleLoanAction(
     pool: ctx.deployment.contracts.pool,
     caller,
   });
-  const [cashLeft, callerAfter] = await Promise.all([
-    balanceOf(escrow),
-    balanceOf(caller),
-  ]);
-  const escrowSpent =
-    escrowBefore !== null && cashLeft !== null ? escrowBefore - cashLeft : null;
-  const toppedUp =
-    callerBefore !== null && callerAfter !== null
-      ? callerBefore - callerAfter
-      : null;
-  const paid =
-    escrowSpent !== null && toppedUp !== null
-      ? escrowSpent + toppedUp
-      : null;
+  const usdc = await safeRead(
+    getSacClient(ctx.deployment, ctx.deployment.contracts.usdc),
+  );
+  const cashLeft = usdc
+    ? await safeRead(
+        usdc.balance({ id: escrow }).then((tx) => tx.result),
+      )
+    : null;
   return {
     ...out,
-    result: { cashLeft, toppedUp, paid, escrowSpent, evidence },
+    result: {
+      cashLeft,
+      toppedUp: evidence.callerSpent,
+      paid: evidence.paid,
+      escrowSpent: evidence.escrowSpent,
+      evidence,
+    },
   };
 }
 
@@ -668,37 +784,87 @@ export function deliverTitleAction(
 export interface TransactionCheck {
   status: "confirmed" | "failed" | "unknown";
   ledger: number | null;
+  /** The successful RPC response, with its return value, when confirmed. */
+  response: Api.GetSuccessfulTransactionResponse | null;
 }
 
 /** Re-read a previously submitted hash to resolve a pending/unknown receipt. */
 export async function checkTransactionStatus(
   deployment: Deployment,
   hash: string,
+  getTransaction?: (
+    hash: string,
+  ) => Promise<Api.GetTransactionResponse>,
 ): Promise<TransactionCheck> {
   try {
-    const tx = await rpcServer(deployment).getTransaction(hash);
+    const tx = getTransaction
+      ? await getTransaction(hash)
+      : await rpcServer(deployment).getTransaction(hash);
     const ledger =
       "ledger" in tx && typeof tx.ledger === "number" ? tx.ledger : null;
     if (tx.status === Api.GetTransactionStatus.SUCCESS) {
-      return { status: "confirmed", ledger };
+      return { status: "confirmed", ledger, response: tx };
     }
     if (tx.status === Api.GetTransactionStatus.FAILED) {
-      return { status: "failed", ledger };
+      return { status: "failed", ledger, response: null };
     }
-    return { status: "unknown", ledger: null };
+    return { status: "unknown", ledger: null, response: null };
   } catch {
-    return { status: "unknown", ledger: null };
+    return { status: "unknown", ledger: null, response: null };
+  }
+}
+
+/** Decode and validate the escrow address returned by a confirmed open_loan. */
+export function decodeOpenLoanEscrow(
+  deployment: Deployment,
+  response: Api.GetSuccessfulTransactionResponse | null,
+): string | null {
+  if (!response || response.returnValue === undefined) return null;
+  try {
+    const client = new CoverClient(
+      clientOptions(deployment, deployment.contracts.cover),
+    );
+    const value: unknown = client.spec.funcResToNative(
+      "open_loan",
+      response.returnValue,
+    );
+    return typeof value === "string" && StrKey.isValidContract(value)
+      ? value
+      : null;
+  } catch {
+    return null;
   }
 }
 
 export type EscrowDrawPreview =
-  | { ok: true }
-  | { ok: false; error: string; explanation: string };
+  | { status: "ok" }
+  | { status: "rejected"; error: string; explanation: string }
+  | { status: "unavailable"; error: string; explanation: string };
+
+/** Identity of a draw preview: deployment, escrow, amounts and observation ledger. */
+export function drawPreviewKey(
+  deployment: Deployment,
+  escrow: string,
+  args: OpenEscrowArgs,
+  ledger: number,
+): string {
+  return [
+    deployment.network,
+    deployment.rpcUrl,
+    deployment.networkPassphrase,
+    deployment.contracts.cover,
+    deployment.contracts.pool,
+    escrow,
+    args.collateral.toString(),
+    args.borrow.toString(),
+    String(ledger),
+  ].join("|");
+}
 
 /**
  * Simulate the borrower's proposed draw (`escrow.open`) with the current
- * chain state, without signing or sending anything. Used for the guided draw
- * preview and feasibility hint.
+ * chain state, without signing or sending anything. Distinguishes an actual
+ * simulation rejection from an unavailable RPC read.
  */
 export async function previewOpenEscrow(
   deployment: Deployment,
@@ -717,18 +883,30 @@ export async function previewOpenEscrow(
         { sources: ["escrow", "pool", "note", "sac"] },
       );
       return {
-        ok: false,
+        status: "rejected",
         error: decoded.short,
         explanation: decoded.explanation,
       };
     }
-    return { ok: true };
+    return { status: "ok" };
   } catch (error) {
+    const message = extractErrorMessage(error);
     const decoded = describeError(error, {
       sources: ["escrow", "pool", "note", "sac"],
     });
+    const rejected =
+      decoded.kind === "contract" ||
+      decoded.kind === "host" ||
+      /simulation failed|hosterror|error\(\s*(contract|wasmvm)/i.test(message);
+    if (rejected) {
+      return {
+        status: "rejected",
+        error: decoded.short,
+        explanation: decoded.explanation,
+      };
+    }
     return {
-      ok: false,
+      status: "unavailable",
       error: decoded.short,
       explanation: decoded.explanation,
     };

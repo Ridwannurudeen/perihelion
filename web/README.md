@@ -184,12 +184,29 @@ likely to write:
 
 `/status#trace` reads this file at build time (`__EVIDENCE__`), and
 `/deployments/evidence.json` is served/copied when present. If the file is
-missing or malformed the page says “Pending · runs 26–28 Dec” and shows no
-invented values. Recognised shape (all values optional; only present fields
-are displayed):
+missing or fails schema validation the page says “Pending · runs 26–28 Dec”
+and shows no invented values.
+
+The parser validates the schema strictly:
+
+- `network` is required and must be `testnet` or `local`.
+- `loans` is required and contains Loan `A` and Loan `B` records.
+- Each loan `status` is `pending` or `recorded`; an explicit `pending` loan
+  shows no values even if fields are present.
+- Financial quantities must be decimal strings, never JSON numbers. Unsafe or
+  numeric values are rejected with an error instead of being rounded.
+- Each displayed cell and transaction must be verified: either the loan has
+  `"verified": true`, or the observation carries `"verified": true` /
+  `"verification": "verified" | "live" | "archived" | "observed" | "local"`.
+  Simulated, unavailable or pending observations are not displayed.
+- Transaction URLs are never read from the file. Links are constructed only
+  from a validated 64-hex hash when the evidence and transaction networks are
+  both `testnet`; an item-level network that conflicts with the file network
+  is rejected.
 
 ```json
 {
+  "schemaVersion": 1,
   "network": "testnet",
   "generatedAt": "2026-12-28T12:00:00Z",
   "sourceRevision": "abc1234",
@@ -202,28 +219,40 @@ are displayed):
   },
   "loans": {
     "A": {
-      "startingCollateral": "20 GATED",
-      "reservedCash": "20 USDC",
-      "borrowed": "17 USDC",
-      "exit": "Repayment",
-      "borrowerPosition": "...",
-      "buyerExpenditure": "...",
-      "backstopLiabilityChange": "...",
+      "status": "recorded",
+      "verified": true,
+      "cells": {
+        "startingCollateral": { "amount": "20", "display": "20 GATED" },
+        "reservedCash": { "amount": "20", "display": "20 USDC" },
+        "borrowed": { "amount": "17", "display": "17 USDC" },
+        "exit": "Repayment",
+        "borrowerPosition": "...",
+        "buyerExpenditure": "..."
+      },
       "transactions": [
         { "label": "Open loan", "txHash": "…64 hex…", "network": "testnet" }
       ]
     },
     "B": {
-      "bidderPosition": "...",
-      "redemption": "...",
-      "transactions": ["…64 hex…"]
+      "status": "recorded",
+      "verified": true,
+      "cells": {
+        "exit": "Liquidation and settlement",
+        "bidderPosition": "...",
+        "backstopLiabilityChange": "...",
+        "redemption": "Completed: …"
+      },
+      "transactions": [
+        { "label": "Redeem", "txHash": "…64 hex…", "network": "testnet" }
+      ]
     }
   }
 }
 ```
 
-Values are shown verbatim; testnet transactions link to Stellar Expert, local
-records never get public explorer links.
+The completed-demo readiness state is derived from validated, matching-network
+evidence for both outcomes and a completed redemption. Listing a loan in
+`deployments/testnet.json` alone does not mark the demonstration complete.
 
 The local file written by `scripts/local/deploy.sh` has `"network": "local"`,
 `"rpcUrl": "http://localhost:8000/soroban/rpc"`,

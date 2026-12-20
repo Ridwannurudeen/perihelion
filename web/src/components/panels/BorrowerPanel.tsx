@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  drawPreviewKey,
   openEscrowAction,
   previewOpenEscrow,
   repayLoanAction,
@@ -18,6 +19,7 @@ import {
   refundableRepayMax,
   repayWithBuffer,
   withdrawGatedHint,
+  zeroDebtExitPreview,
   zeroDebtResidualCollateral,
 } from "../../lib/repay";
 import { AuctionNotice } from "../AuctionNotice";
@@ -56,7 +58,9 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
   );
   const [borrowInput, setBorrowInput] = useState(defaultBorrow);
   const [repayOverride, setRepayOverride] = useState<string | null>(null);
-  const [drawPreview, setDrawPreview] = useState<EscrowDrawPreview | null>(null);
+  const [drawPreview, setDrawPreview] = useState<
+    { status: "pending" } | EscrowDrawPreview | null
+  >(null);
 
   useEffect(() => {
     setBorrowInput(defaultBorrow);
@@ -72,6 +76,17 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
   const zeroDebtCollateral = loan
     ? zeroDebtResidualCollateral(loan.debt, loan.noteCollateralRaw)
     : false;
+  const zeroDebtExit =
+    loan && zeroDebtCollateral
+      ? zeroDebtExitPreview({
+          debt: loan.debt,
+          noteCollateral: loan.noteCollateral,
+          noteCollateralRaw: loan.noteCollateralRaw,
+          outstanding: loan.outstanding,
+          gatedHeld: loan.gatedHeld,
+          borrowerGated: loan.borrowerGated,
+        })
+      : null;
   const repayDefault = loan
     ? formatUnits(refundableRepayMax(loan.debt, snapshot?.usdc ?? null), {
         minFractionDigits: 0,
@@ -87,28 +102,36 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
   const collateralZero = collateral.ok && collateral.value <= 0n;
   const borrowZero = borrow.ok && borrow.value <= 0n;
 
+  const drawInputsValid =
+    Boolean(loan) &&
+    loan?.status === "Funded" &&
+    Boolean(escrow) &&
+    collateral.ok &&
+    borrow.ok &&
+    collateral.value > 0n &&
+    borrow.value > 0n &&
+    borrow.value <= (loan?.loan.reserve ?? 0n);
+  const previewKey =
+    drawInputsValid && loan && escrow && collateral.ok && borrow.ok
+      ? `${drawPreviewKey(
+          ctx.deployment,
+          escrow,
+          { collateral: collateral.value, borrow: borrow.value },
+          ctx.market.ledger,
+        )}|${loan.status}|${loan.loan.reserve}|${loan.gatedAuthorized}`
+      : null;
+
   useEffect(() => {
-    if (
-      !loan ||
-      loan.status !== "Funded" ||
-      !escrow ||
-      !collateral.ok ||
-      !borrow.ok
-    ) {
+    if (!previewKey || !loan || !escrow || !collateral.ok || !borrow.ok) {
       setDrawPreview(null);
       return;
     }
     const collateralAmount = collateral.value;
     const borrowAmount = borrow.value;
-    if (
-      collateralAmount <= 0n ||
-      borrowAmount <= 0n ||
-      borrowAmount > loan.loan.reserve
-    ) {
-      setDrawPreview(null);
-      return;
-    }
     let cancelled = false;
+    // Clear any previous result as soon as the keyed inputs or observation
+    // ledger change, then show pending while the new simulation runs.
+    setDrawPreview({ status: "pending" });
     const timer = window.setTimeout(() => {
       void previewOpenEscrow(ctx.deployment, escrow, {
         collateral: collateralAmount,
@@ -121,16 +144,10 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [
-    ctx.deployment,
-    escrow,
-    loan?.status,
-    loan?.loan.reserve,
-    collateral.ok,
-    collateral.ok ? collateral.value : null,
-    borrow.ok,
-    borrow.ok ? borrow.value : null,
-  ]);
+    // previewKey already includes deployment, escrow, amounts, ledger, status,
+    // reserve and authorization reads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewKey]);
 
   const openKey = escrow ? `open:${escrow}` : "open";
   const repayKey = escrow ? `repay:${escrow}` : "repay";
@@ -281,12 +298,22 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
             </button>
             {drawPreview ? (
               <span
-                className={`draw-preview ${drawPreview.ok ? "ok" : "bad"}`}
+                className={`draw-preview ${
+                  drawPreview.status === "ok"
+                    ? "ok"
+                    : drawPreview.status === "rejected"
+                      ? "bad"
+                      : "pending"
+                }`}
                 role="status"
               >
-                {drawPreview.ok
-                  ? "Simulated draw: accepted at current chain state."
-                  : `Simulated draw: rejected — ${drawPreview.explanation}`}
+                {drawPreview.status === "pending"
+                  ? "Simulated draw: checking current chain state…"
+                  : drawPreview.status === "ok"
+                    ? "Simulated draw: accepted at current chain state."
+                    : drawPreview.status === "rejected"
+                      ? `Simulated draw: rejected — ${drawPreview.explanation}`
+                      : `Simulated draw unavailable: the RPC read failed before simulation — ${drawPreview.explanation}`}
               </span>
             ) : null}
           </p>
@@ -398,10 +425,21 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
             {formatAmount(loan.noteCollateral, "NOTE")} of NOTE collateral in
             Blend. Repay takes a refundable max (prefilled with your USDC
             balance): the escrow pulls it, repays nothing, refunds the full
-            unused amount, withdraws and burns the NOTE, returns the remaining{" "}
-            {formatAmount(loan.gatedHeld, "GATED")} to you as borrower, and
-            returns the reserve to the buyer. Settling instead burns the NOTE
-            and leaves the remaining GATED for the buyer&apos;s claim.
+            unused amount, withdraws and burns{" "}
+            {zeroDebtExit ? formatAmount(zeroDebtExit.noteBurned, "NOTE") : "the NOTE"}.
+            Any orphaned NOTE backing stays reserved:{" "}
+            {zeroDebtExit
+              ? `${formatAmount(zeroDebtExit.orphanBacking, "NOTE")} orphaned NOTE needs ${formatAmount(zeroDebtExit.orphanBacking, "GATED")} moved to the cover.`
+              : "the cover reserves GATED for orphaned NOTE."}{" "}
+            {zeroDebtExit && zeroDebtExit.reservedBorrower > 0n
+              ? `${formatAmount(zeroDebtExit.reservedBorrower, "GATED")} is already reserved for your deferred withdrawal and stays yours. `
+              : ""}
+            {zeroDebtExit && zeroDebtExit.distributable !== null
+              ? `Repay returns the remaining ${formatAmount(zeroDebtExit.distributable, "GATED")} to you as borrower and the reserve to the buyer. Settling instead leaves that remaining ${formatAmount(zeroDebtExit.distributable, "GATED")} for the buyer's claim.`
+              : `The exact remaining GATED cannot be established from this snapshot: ${zeroDebtExit?.unknownReason ?? "the NOTE backing is unknown"}. On repay the excess above orphan backing and reserved borrower GATED goes to you as borrower; on settle it goes to the buyer's claim.`}
+            {loan.gatedAuthorized === false
+              ? " The GATED issuer has not authorized this escrow, so GATED deliveries are deferred in the escrow until it is authorized."
+              : ""}
           </Notice>
         ) : null}
         <Field

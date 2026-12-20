@@ -36,6 +36,67 @@ export function zeroDebtResidualCollateral(
   return debt === 0n && noteCollateralRaw > 0n;
 }
 
+export interface ZeroDebtExitInput {
+  debt: bigint;
+  /** NOTE underlying the escrow's Blend collateral withdraws (floor). */
+  noteCollateral: bigint;
+  noteCollateralRaw: bigint;
+  /** The cover's outstanding NOTE count for the escrow before the exit. */
+  outstanding: bigint;
+  gatedHeld: bigint;
+  borrowerGated: bigint;
+}
+
+export interface ZeroDebtExitPreview {
+  /** NOTE withdrawn from Blend and burned by the exit. */
+  noteBurned: bigint;
+  /** GATED moved to the cover to back orphaned NOTE after the burn. */
+  orphanBacking: bigint;
+  /** GATED already reserved for the borrower's deferred withdrawal. */
+  reservedBorrower: bigint;
+  /** GATED distributable to the borrower on repay or buyer claim on settle. */
+  distributable: bigint | null;
+  unknownReason: string | null;
+}
+
+/**
+ * Expected distributable GATED in the zero-debt residual-collateral state.
+ * Repay/settle withdraw and burn the escrow's NOTE, move one GATED per
+ * orphaned NOTE to the cover, keep the borrower's reserved balance, and only
+ * the excess reaches the borrower (repay) or buyer claim (settle). Returns
+ * null when the loan is not in that state.
+ */
+export function zeroDebtExitPreview(
+  input: ZeroDebtExitInput,
+): ZeroDebtExitPreview | null {
+  if (input.debt !== 0n || input.noteCollateralRaw <= 0n) return null;
+  const reservedBorrower = input.borrowerGated;
+  if (input.outstanding < input.noteCollateral) {
+    return {
+      noteBurned: input.noteCollateral,
+      orphanBacking: 0n,
+      reservedBorrower,
+      distributable: null,
+      unknownReason:
+        "the escrow's withdrawable NOTE exceeds its recorded outstanding NOTE, so the burn amount cannot be established from this snapshot",
+    };
+  }
+  const orphanBacking = input.outstanding - input.noteCollateral;
+  const available =
+    input.gatedHeld > reservedBorrower
+      ? input.gatedHeld - reservedBorrower
+      : 0n;
+  const distributable =
+    available > orphanBacking ? available - orphanBacking : 0n;
+  return {
+    noteBurned: input.noteCollateral,
+    orphanBacking,
+    reservedBorrower,
+    distributable,
+    unknownReason: null,
+  };
+}
+
 /**
  * Max repay to prefill when Blend debt is zero. The contract pulls
  * `max_amount` from the borrower and refunds all of it as unused, so the

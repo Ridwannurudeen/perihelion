@@ -182,6 +182,83 @@ export async function seedLocalSigners(page: Page): Promise<void> {
   );
 }
 
+/** Read a role's stored secret for the current local deployment scope. */
+export async function storedRoleSecret(
+  page: Page,
+  role: RoleName,
+): Promise<string> {
+  const dep = deployment();
+  const scope = localDeploymentScope(dep);
+  const secret = await page.evaluate(
+    ({ signerScope, roleName }) => {
+      try {
+        const raw = window.localStorage.getItem(
+          "perihelion.v1.signers." + signerScope,
+        );
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        const slot = parsed[roleName] as { secret?: unknown } | undefined;
+        return typeof slot?.secret === "string" ? slot.secret : null;
+      } catch {
+        return null;
+      }
+    },
+    { signerScope: scope, roleName: role },
+  );
+  if (!secret) throw new Error(`no stored secret for ${role} in ${scope}`);
+  return secret;
+}
+
+/** Create classic trustlines for a disposable account via the Stellar CLI. */
+export function createTrustlines(
+  secret: string,
+  lines: string[],
+): string[] {
+  return lines.map((line) => {
+    const run = stellar([
+      "tx",
+      "new",
+      "change-trust",
+      "--network",
+      "local",
+      "--source-account",
+      secret,
+      "--line",
+      line,
+    ]);
+    const hash = extractTxHash(run.output);
+    console.log(`[setup tx] trustline ${line}: ${hash}`);
+    return hash;
+  });
+}
+
+/** Send USDC from the seeded local whale to a disposable account. */
+export function transferUsdcFromWhale(to: string, amount: bigint): string {
+  const dep = deployment();
+  const whale = addressFor("perihelion-local-whale");
+  const run = stellar([
+    "contract",
+    "invoke",
+    "--network",
+    "local",
+    "--source",
+    "perihelion-local-whale",
+    "--id",
+    dep.contracts.usdc,
+    "--",
+    "transfer",
+    "--from",
+    whale,
+    "--to",
+    to,
+    "--amount",
+    amount.toString(),
+  ]);
+  const hash = extractTxHash(run.output);
+  console.log(`[setup tx] whale USDC transfer to ${to}: ${hash}`);
+  return hash;
+}
+
 export async function openLocalApp(page: Page): Promise<void> {
   await page.goto("/app?network=local&motion=off");
   await expect(page.locator(".deployment-card")).toBeVisible({

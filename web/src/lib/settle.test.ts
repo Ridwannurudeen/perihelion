@@ -2,11 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   auctionCashBid,
   decayedAuctionBid,
+  planForLoan,
   settleEvidence,
   settlePlan,
+  settlementSummary,
   suggestedTopup,
+  topupEstimateChanged,
   type SettleInputs,
 } from "./settle";
+import type { LoanSnapshot, MarketSnapshot } from "./chain";
 
 const ONE = 10_000_000n;
 const DRATE_ONE = 1_000_000_000_000n;
@@ -209,6 +213,54 @@ describe("settlePlan mirrors covered-escrow::settle", () => {
     };
     expect(suggestedTopup(input, settlePlan(input))).toBe(0n);
   });
+
+  it("suppresses the settle forecast while the auction state is unknown", () => {
+    const loan = {
+      debt: 0n,
+      noteCollateral: 0n,
+      noteCollateralRaw: 0n,
+      noteBacking: 0n,
+      gatedHeld: 0n,
+      borrowerGated: 0n,
+      usdcCash: 0n,
+      noteHeld: 0n,
+      outstanding: 0n,
+      claimableGated: 0n,
+      gatedAuthorized: true,
+      auction: null,
+      auctionState: "unknown",
+      auctionError: "rpc error",
+      loan: {
+        reserve: 0n,
+        collateral_amount: 0n,
+      },
+    } as unknown as LoanSnapshot;
+    const market = {
+      ledger: 100,
+      usdcReserve: {
+        asset: "USDC",
+        config: { index: 0 },
+        data: { d_rate: 1_000_000_000_000n },
+      },
+      noteReserve: {
+        asset: "NOTE",
+        config: { index: 1 },
+        data: { b_rate: 1_000_000_000_000n },
+      },
+    } as unknown as MarketSnapshot;
+    expect(planForLoan(loan, market).supported).toBe(false);
+    const absent = { ...loan, auctionState: "absent" } as LoanSnapshot;
+    expect(planForLoan(absent, market).supported).toBe(true);
+  });
+
+  it("compares explicit top-up amounts by parsed value across estimate changes", () => {
+    expect(topupEstimateChanged(null, 5n * ONE)).toBe(false);
+    expect(topupEstimateChanged("5", 5n * ONE)).toBe(false);
+    expect(topupEstimateChanged("5.0000000", 5n * ONE)).toBe(false);
+    expect(topupEstimateChanged("5", 4n * ONE)).toBe(true);
+    expect(topupEstimateChanged("5", 6n * ONE)).toBe(true);
+    expect(topupEstimateChanged("bad", 5n * ONE)).toBe(false);
+  });
 });
 
 describe("settlement mechanism evidence", () => {
@@ -241,11 +293,87 @@ describe("settlement mechanism evidence", () => {
     expect(evidence.escrowToPool).toBe(0n);
   });
 
-  it("keeps no-transfer settlements distinct and leaves missing events unknown", () => {
-    expect(settleEvidence([], parties).mechanism).toBe("none");
-    expect(settleEvidence(null, parties).mechanism).toBe("unknown");
+  it("classifies mixed settlement flows explicitly and nets cover and caller refunds", () => {
+    const mixed = settleEvidence(
+      [
+        { from: caller, to: escrow, amount: 100n },
+        { from: escrow, to: cover, amount: 150n },
+        { from: cover, to: escrow, amount: 30n },
+        { from: escrow, to: pool, amount: 400n },
+        { from: pool, to: escrow, amount: 20n },
+        { from: escrow, to: caller, amount: 10n },
+      ],
+      parties,
+    );
+    expect(mixed.mechanism).toBe("mixed");
+    expect(mixed.escrowToCover).toBe(150n);
+    expect(mixed.escrowToPool).toBe(400n);
+    expect(mixed.coverToEscrow).toBe(30n);
+    expect(mixed.poolToEscrow).toBe(20n);
+    expect(mixed.escrowToCaller).toBe(10n);
+    expect(mixed.callerSpent).toBe(90n);
+    expect(mixed.escrowSpent).toBe(150n + 400n + 10n - 30n - 20n - 100n);
+    expect(mixed.paid).toBe(150n + 400n - 30n - 20n);
+  });
+
+  it("treats empty or unrecognised metadata as unknown rather than proving no debt", () => {
+    const empty = settleEvidence([], parties);
+    expect(empty.mechanism).toBe("unknown");
+    expect(empty.transfersKnown).toBe(true);
+    expect(empty.paid).toBeNull();
+    const missing = settleEvidence(null, parties);
+    expect(missing.mechanism).toBe("unknown");
+    expect(missing.transfersKnown).toBe(false);
+    expect(missing.paid).toBeNull();
     expect(
       settleEvidence([{ from: pool, to: escrow, amount: 5n }], parties).mechanism,
     ).toBe("unknown");
+  });
+
+  it("does not claim no debt or a backstop change from transfer flows", () => {
+    const summary = settlementSummary({
+      evidence: settleEvidence([], parties),
+      cashLeft: 0n,
+    });
+    expect(summary).not.toContain("held no debt");
+    expect(summary).not.toContain("backstop");
+    expect(summary).toContain("did not establish the settlement branch");
+
+    const mixedSummary = settlementSummary({
+      evidence: settleEvidence(
+        [
+          { from: escrow, to: cover, amount: 100n * ONE },
+          { from: escrow, to: pool, amount: 200n * ONE },
+        ],
+        parties,
+      ),
+      cashLeft: 0n,
+    });
+    expect(mixedSummary).toContain("mixed path");
+    expect(mixedSummary).toContain("Net USDC paid 300.00 USDC");
+    expect(mixedSummary).not.toContain("backstop");
+
+    const undecoded = settlementSummary({
+      evidence: settleEvidence(null, parties),
+      cashLeft: null,
+    });
+    expect(undecoded).toContain("could not be decoded");
+    expect(undecoded).toContain("post-call escrow cash balance could not be read");
+
+    const refunded = settlementSummary({
+      evidence: settleEvidence(
+        [
+          { from: caller, to: escrow, amount: 100n * ONE },
+          { from: escrow, to: cover, amount: 120n * ONE },
+          { from: cover, to: escrow, amount: 20n * ONE },
+          { from: escrow, to: caller, amount: 10n * ONE },
+        ],
+        parties,
+      ),
+      cashLeft: 0n,
+    });
+    expect(refunded).toContain("refunded from the escrow to the caller");
+    expect(refunded).toContain("refunded from the cover to the escrow");
+    expect(refunded).toContain("Net USDC paid 100.00 USDC");
   });
 });

@@ -77,7 +77,7 @@ function AuctionBlock({
   deployment: Deployment;
   ledger: number;
 }) {
-  if (snapshot.auctionError) {
+  if (snapshot.auctionState === "unknown") {
     return (
       <div className="auction-idle auction-unknown" role="status">
         <span className="auction-idle-mark" aria-hidden="true" />
@@ -93,7 +93,7 @@ function AuctionBlock({
     );
   }
   const auction = snapshot.auction;
-  if (!auction) {
+  if (snapshot.auctionState === "absent" || !auction) {
     return (
       <div className="auction-idle">
         <span className="auction-idle-mark" aria-hidden="true" />
@@ -255,7 +255,7 @@ function LoanDetail({
         </div>
         <div className="loan-detail-stamps">
           <StatusStamp status={snapshot.status} />
-          {snapshot.auctionError ? (
+          {snapshot.auctionState === "unknown" ? (
             <span className="stamp status-auction">Auction unknown</span>
           ) : auction ? (
             <span className="stamp status-auction">Auction live</span>

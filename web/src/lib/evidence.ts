@@ -1,7 +1,8 @@
 /**
  * Parser for the generated two-loan evidence file (`deployments/evidence.json`,
- * embedded at build time). It only displays values that are present in the
- * file; missing evidence stays pending and is never filled with placeholders.
+ * embedded at build time). It validates the schema, respects explicit pending
+ * states, displays only verified observations and builds explorer links only
+ * from a validated hash on matching testnet provenance.
  */
 
 export type EvidenceCellKey =
@@ -34,6 +35,14 @@ export const EVIDENCE_CELLS: ReadonlyArray<{
   { key: "redemption", label: "Redemption", notApplicableForA: true },
 ];
 
+const FINANCIAL_CELLS: ReadonlySet<EvidenceCellKey> = new Set([
+  "startingCollateral",
+  "reservedCash",
+  "borrowed",
+  "buyerExpenditure",
+  "backstopLiabilityChange",
+]);
+
 const CELL_ALIASES: Record<EvidenceCellKey, readonly string[]> = {
   startingCollateral: ["startingCollateral", "startCollateral", "collateral"],
   reservedCash: ["reservedCash", "reserve", "reserveCash"],
@@ -53,7 +62,7 @@ const CELL_ALIASES: Record<EvidenceCellKey, readonly string[]> = {
 export interface EvidenceTransaction {
   label: string;
   txHash: string;
-  /** Public explorer URL, only for records explicitly labelled testnet. */
+  /** Canonical public explorer URL, only for validated testnet provenance. */
   url: string | null;
   network: string | null;
 }
@@ -65,7 +74,7 @@ export interface EvidenceLoan {
 }
 
 export interface EvidenceView {
-  /** True only when a JSON object was supplied and parsed. */
+  /** True only when a schema-valid JSON evidence object was supplied. */
   loaded: boolean;
   error: string | null;
   generatedAt: string | null;
@@ -75,6 +84,40 @@ export interface EvidenceView {
   loans: { A: EvidenceLoan; B: EvidenceLoan };
 }
 
+const TOP_LEVEL_KEYS = new Set([
+  "schemaversion",
+  "network",
+  "generatedat",
+  "sourcerevision",
+  "states",
+  "readiness",
+  "loans",
+]);
+
+const STATE_KEYS = [
+  "reserve",
+  "deployment",
+  "authorization",
+  "origination",
+  "demo",
+] as const;
+
+const VERIFIED_STATUSES = new Set([
+  "verified",
+  "live",
+  "archived",
+  "observed",
+  "local",
+]);
+
+const UNVERIFIED_STATUSES = new Set([
+  "simulated",
+  "unavailable",
+  "pending",
+  "unverified",
+  "unknown",
+]);
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -83,12 +126,17 @@ function normalizedKey(key: string): string {
   return key.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-function pick(record: Record<string, unknown>, aliases: readonly string[]): unknown {
+function normalizedMap(record: Record<string, unknown>): Map<string, unknown> {
   const map = new Map<string, unknown>();
   for (const [key, value] of Object.entries(record)) {
     const normalized = normalizedKey(key);
     if (!map.has(normalized)) map.set(normalized, value);
   }
+  return map;
+}
+
+function pick(record: Record<string, unknown>, aliases: readonly string[]): unknown {
+  const map = normalizedMap(record);
   for (const alias of aliases) {
     const found = map.get(normalizedKey(alias));
     if (found !== undefined && found !== null) return found;
@@ -96,33 +144,348 @@ function pick(record: Record<string, unknown>, aliases: readonly string[]): unkn
   return undefined;
 }
 
-function displayValue(value: unknown): string | undefined {
+function hasUnsafeNumber(value: unknown): boolean {
+  if (typeof value === "number") {
+    return !Number.isSafeInteger(value);
+  }
+  if (Array.isArray(value)) return value.some(hasUnsafeNumber);
+  if (isRecord(value)) return Object.values(value).some(hasUnsafeNumber);
+  return false;
+}
+
+function displayString(value: unknown): string | undefined {
   if (typeof value === "string") {
     const trimmed = value.trim();
     return trimmed === "" ? undefined : trimmed;
   }
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  if (typeof value === "bigint") return value.toString();
-  if (isRecord(value)) {
-    for (const field of ["display", "text", "value", "amount", "result"]) {
-      const nested = displayValue(value[field]);
-      if (nested) return nested;
-    }
-  }
   return undefined;
 }
 
+function verificationOf(
+  record: Record<string, unknown>,
+): "verified" | "unverified" | "none" | "error" {
+  if ("verified" in record) {
+    if (typeof record.verified !== "boolean") return "error";
+    if (record.verified !== true) return "unverified";
+  }
+  const status = pick(record, ["verification", "verificationStatus"]);
+  if (status !== undefined) {
+    if (typeof status !== "string") return "error";
+    const normalized = status.trim().toLowerCase();
+    if (VERIFIED_STATUSES.has(normalized)) return "verified";
+    if (UNVERIFIED_STATUSES.has(normalized)) return "unverified";
+    return "error";
+  }
+  if ("verified" in record && record.verified === true) return "verified";
+  return "none";
+}
+
+type CellResult =
+  | { kind: "ok"; value: string }
+  | { kind: "unverified" }
+  | { kind: "error"; error: string };
+
+function parseCell(
+  key: EvidenceCellKey,
+  raw: unknown,
+  loanVerified: boolean,
+): CellResult {
+  if (typeof raw === "number" || typeof raw === "bigint") {
+    return {
+      kind: "error",
+      error: `${key} must be a decimal string, not a numeric value`,
+    };
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed === "") return { kind: "unverified" };
+    if (!loanVerified) return { kind: "unverified" };
+    if (FINANCIAL_CELLS.has(key) && !/^[+-]?\d[\d,]*(\.\d+)?(?:\s|$)/.test(trimmed)) {
+      return {
+        kind: "error",
+        error: `${key} must be a decimal string`,
+      };
+    }
+    return { kind: "ok", value: trimmed };
+  }
+  if (!isRecord(raw)) {
+    return { kind: "error", error: `${key} has an invalid value shape` };
+  }
+  const verification = verificationOf(raw);
+  if (verification === "error") {
+    return { kind: "error", error: `${key} has an invalid verification marker` };
+  }
+  const verified =
+    verification === "verified" || (verification === "none" && loanVerified);
+  if (!verified) return { kind: "unverified" };
+  for (const name of ["display", "text", "value", "amount", "result"]) {
+    const candidate = raw[name];
+    if (typeof candidate === "number" || typeof candidate === "bigint") {
+      return {
+        kind: "error",
+        error: `${key}.${name} must be a decimal string, not a numeric value`,
+      };
+    }
+  }
+  if (raw.amount !== undefined && raw.amount !== null) {
+    const amountText = displayString(raw.amount);
+    if (!amountText || !/^[+-]?\d+(\.\d+)?$/.test(amountText)) {
+      return { kind: "error", error: `${key}.amount must be a decimal string` };
+    }
+  }
+  const field = ["display", "text", "value", "amount", "result"].find(
+    (name) => raw[name] !== undefined && raw[name] !== null,
+  );
+  if (!field) {
+    return { kind: "error", error: `${key} has no display value` };
+  }
+  const fieldValue = raw[field];
+  const text = displayString(fieldValue);
+  if (!text) {
+    return { kind: "error", error: `${key}.${field} must be a non-empty string` };
+  }
+  if (field === "amount" && !/^[+-]?\d+(\.\d+)?$/.test(text)) {
+    return {
+      kind: "error",
+      error: `${key}.amount must be a decimal string`,
+    };
+  }
+  if (
+    FINANCIAL_CELLS.has(key) &&
+    field !== "amount" &&
+    !/^[+-]?\d[\d,]*(\.\d+)?(?:\s|$)/.test(text)
+  ) {
+    return { kind: "error", error: `${key} must be a decimal string` };
+  }
+  return { kind: "ok", value: text };
+}
+
+function pendingLoan(): EvidenceLoan {
+  return { status: "pending", cells: {}, transactions: [] };
+}
+
+const LOAN_METADATA_KEYS = new Set([
+  "status",
+  "state",
+  "recordstatus",
+  "verified",
+  "cells",
+  "values",
+  "results",
+  "transactions",
+  "observed",
+  "records",
+  "steps",
+  "id",
+  "name",
+  "loan",
+  "label",
+]);
+
+const ALL_LOAN_KEYS = new Set<string>([
+  ...LOAN_METADATA_KEYS,
+  ...Object.values(CELL_ALIASES).flat().map(normalizedKey),
+]);
+
+type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string };
+
+function parseTransactions(
+  loanRecord: Record<string, unknown>,
+  rootNetwork: "testnet" | "local",
+  loanVerified: boolean,
+): ParseResult<EvidenceTransaction[]> {
+  const raw = pick(loanRecord, ["transactions", "observed", "records", "steps"]);
+  if (raw === undefined) return { ok: true, value: [] };
+  if (!Array.isArray(raw)) {
+    return { ok: false, error: "transactions must be an array" };
+  }
+  const transactions: EvidenceTransaction[] = [];
+  for (const item of raw) {
+    if (typeof item === "string") {
+      if (!/^[0-9a-fA-F]{64}$/.test(item)) {
+        return { ok: false, error: "transaction hash must be 64 hex characters" };
+      }
+      if (!loanVerified) continue;
+      transactions.push({
+        label: "Transaction",
+        txHash: item,
+        url:
+          rootNetwork === "testnet"
+            ? `https://stellar.expert/explorer/testnet/tx/${item.toLowerCase()}`
+            : null,
+        network: rootNetwork,
+      });
+      continue;
+    }
+    if (!isRecord(item)) {
+      return { ok: false, error: "transaction entry must be an object or hash" };
+    }
+    const keys = Object.keys(item).map(normalizedKey);
+    const allowed = new Set([
+      "label",
+      "title",
+      "name",
+      "step",
+      "txhash",
+      "hash",
+      "tx",
+      "transaction",
+      "network",
+      "verified",
+      "verification",
+      "verificationstatus",
+      // Explicit URL/explorer fields are tolerated in input but never read;
+      // the displayed link is always built from the validated hash/network.
+      "url",
+      "explorerurl",
+    ]);
+    for (const key of keys) {
+      if (!allowed.has(key)) {
+        return { ok: false, error: `transaction has unexpected field ${key}` };
+      }
+    }
+    const rawHash = pick(item, ["txHash", "hash", "tx", "transaction"]);
+    if (typeof rawHash !== "string" || !/^[0-9a-fA-F]{64}$/.test(rawHash)) {
+      return { ok: false, error: "transaction hash must be 64 hex characters" };
+    }
+    let network: string = rootNetwork;
+    const rawNetwork = pick(item, ["network"]);
+    if (rawNetwork !== undefined) {
+      if (typeof rawNetwork !== "string" || rawNetwork.trim() === "") {
+        return { ok: false, error: "transaction network must be a string" };
+      }
+      network = rawNetwork.trim().toLowerCase();
+      if (network !== rootNetwork) {
+        return {
+          ok: false,
+          error: `conflicting network declaration: evidence is ${rootNetwork} but a transaction says ${network}`,
+        };
+      }
+    }
+    const verification = verificationOf(item);
+    if (verification === "error") {
+      return { ok: false, error: "transaction has an invalid verification marker" };
+    }
+    const verified =
+      verification === "verified" || (verification === "none" && loanVerified);
+    if (!verified) continue;
+    const rawLabel = pick(item, ["label", "title", "name", "step"]);
+    let label = "Transaction";
+    if (rawLabel !== undefined) {
+      if (typeof rawLabel !== "string" || rawLabel.trim() === "") {
+        return { ok: false, error: "transaction label must be a non-empty string" };
+      }
+      label = rawLabel.trim();
+    }
+    transactions.push({
+      label,
+      txHash: rawHash,
+      url:
+        rootNetwork === "testnet" && network === "testnet"
+          ? `https://stellar.expert/explorer/testnet/tx/${rawHash.toLowerCase()}`
+          : null,
+      network,
+    });
+  }
+  return { ok: true, value: transactions };
+}
+
+function parseLoan(
+  raw: unknown,
+  rootNetwork: "testnet" | "local",
+  label: "A" | "B",
+): ParseResult<EvidenceLoan> {
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: pendingLoan() };
+  }
+  if (!isRecord(raw)) {
+    return { ok: false, error: `loan ${label} must be an object` };
+  }
+  for (const key of Object.keys(raw)) {
+    if (!ALL_LOAN_KEYS.has(normalizedKey(key))) {
+      return { ok: false, error: `loan ${label} has unexpected field ${key}` };
+    }
+  }
+  const rawStatus = pick(raw, ["status", "state", "recordStatus"]);
+  let explicitStatus: "pending" | "recorded" | null = null;
+  if (rawStatus !== undefined) {
+    if (typeof rawStatus !== "string") {
+      return { ok: false, error: `loan ${label} status must be a string` };
+    }
+    const normalized = rawStatus.trim().toLowerCase();
+    if (normalized === "pending") explicitStatus = "pending";
+    else if (normalized === "recorded" || normalized === "verified")
+      explicitStatus = "recorded";
+    else {
+      return {
+        ok: false,
+        error: `loan ${label} has invalid status "${rawStatus}"`,
+      };
+    }
+  }
+  if (explicitStatus === "pending") {
+    return { ok: true, value: pendingLoan() };
+  }
+  let loanVerified = false;
+  if ("verified" in raw) {
+    if (typeof raw.verified !== "boolean") {
+      return { ok: false, error: `loan ${label} verified must be a boolean` };
+    }
+    loanVerified = raw.verified;
+  }
+  let container: Record<string, unknown> = {};
+  for (const [field, aliases] of [
+    ["cells", ["cells"]],
+    ["values", ["values"]],
+    ["results", ["results"]],
+  ] as const) {
+    const found = pick(raw, aliases);
+    if (found === undefined) continue;
+    if (!isRecord(found)) {
+      return { ok: false, error: `loan ${label} ${field} must be an object` };
+    }
+    container = { ...container, ...found };
+  }
+  // Flat fields live beside the nested container; nested values override.
+  const flat: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (LOAN_METADATA_KEYS.has(normalizedKey(key))) continue;
+    flat[key] = value;
+  }
+  const source = { ...flat, ...container };
+  const cells: Partial<Record<EvidenceCellKey, string>> = {};
+  for (const cellKey of Object.keys(CELL_ALIASES) as EvidenceCellKey[]) {
+    const cellRaw = pick(source, CELL_ALIASES[cellKey]);
+    if (cellRaw === undefined || cellRaw === null) continue;
+    const parsed = parseCell(cellKey, cellRaw, loanVerified);
+    if (parsed.kind === "error") {
+      return { ok: false, error: `loan ${label} ${parsed.error}` };
+    }
+    if (parsed.kind === "ok") cells[cellKey] = parsed.value;
+  }
+  const txResult = parseTransactions(raw, rootNetwork, loanVerified);
+  if (!txResult.ok) {
+    return { ok: false, error: `loan ${label} ${txResult.error}` };
+  }
+  const transactions = txResult.value;
+  const status: "pending" | "recorded" =
+    Object.keys(cells).length > 0 || transactions.length > 0
+      ? "recorded"
+      : "pending";
+  if (explicitStatus === "recorded" && status !== "recorded") {
+    return { ok: true, value: pendingLoan() };
+  }
+  return { ok: true, value: { status, cells, transactions } };
+}
+
 function pickLoan(root: Record<string, unknown>, label: "A" | "B"): unknown {
-  const source = isRecord(root.loans)
-    ? root.loans
-    : Array.isArray(root.loans)
-      ? root.loans
-      : root;
+  const source = pick(root, ["loans"]);
   if (Array.isArray(source)) {
     return source.find((item) => {
       if (!isRecord(item)) return false;
-      const id = displayValue(pick(item, ["id", "name", "loan", "label"]));
-      return id !== undefined && id.toUpperCase().replace(/[^AB]/g, "") === label;
+      const id = pick(item, ["id", "name", "loan", "label"]);
+      if (typeof id !== "string") return false;
+      return id.toUpperCase().replace(/[^AB]/g, "") === label;
     });
   }
   if (isRecord(source)) {
@@ -134,83 +497,6 @@ function pickLoan(root: Record<string, unknown>, label: "A" | "B"): unknown {
     ]);
   }
   return undefined;
-}
-
-function parseTransactions(
-  loanRecord: Record<string, unknown>,
-  defaultNetwork: string | null,
-): EvidenceTransaction[] {
-  const raw = pick(loanRecord, ["transactions", "observed", "records", "steps"]);
-  if (!Array.isArray(raw)) return [];
-  const transactions: EvidenceTransaction[] = [];
-  for (const item of raw) {
-    if (typeof item === "string" && /^[0-9a-fA-F]{64}$/.test(item)) {
-      transactions.push({
-        label: "Transaction",
-        txHash: item,
-        url:
-          defaultNetwork === "testnet"
-            ? `https://stellar.expert/explorer/testnet/tx/${item}`
-            : null,
-        network: defaultNetwork,
-      });
-      continue;
-    }
-    if (!isRecord(item)) continue;
-    const hash = displayValue(pick(item, ["txHash", "hash", "tx", "transaction"]));
-    if (!hash || !/^[0-9a-fA-F]{64}$/.test(hash)) continue;
-    const label =
-      displayValue(pick(item, ["label", "title", "name", "step"])) ??
-      "Transaction";
-    const network =
-      displayValue(pick(item, ["network"])) ?? defaultNetwork;
-    const explicitUrl = displayValue(pick(item, ["url", "explorerUrl"]));
-    const safeUrl =
-      explicitUrl && /^https?:\/\//i.test(explicitUrl) ? explicitUrl : null;
-    transactions.push({
-      label,
-      txHash: hash,
-      url:
-        network === "testnet"
-          ? (safeUrl ??
-            `https://stellar.expert/explorer/testnet/tx/${hash}`)
-          : null,
-      network,
-    });
-  }
-  return transactions;
-}
-
-function parseLoan(
-  raw: unknown,
-  defaultNetwork: string | null,
-): EvidenceLoan {
-  if (!isRecord(raw)) {
-    return { status: "pending", cells: {}, transactions: [] };
-  }
-  const cells: Partial<Record<EvidenceCellKey, string>> = {};
-  // Accept either flat fields or a nested `cells` / `values` / `results` map.
-  const container = isRecord(raw.cells)
-    ? { ...raw, ...raw.cells }
-    : isRecord(raw.values)
-      ? { ...raw, ...raw.values }
-      : isRecord(raw.results)
-        ? { ...raw, ...raw.results }
-        : raw;
-  for (const key of Object.keys(CELL_ALIASES) as EvidenceCellKey[]) {
-    const value = displayValue(pick(container, CELL_ALIASES[key]));
-    if (value !== undefined) cells[key] = value;
-  }
-  const transactions = parseTransactions(raw, defaultNetwork);
-  const status =
-    Object.keys(cells).length > 0 || transactions.length > 0
-      ? "recorded"
-      : "pending";
-  return { status, cells, transactions };
-}
-
-function pendingLoan(): EvidenceLoan {
-  return { status: "pending", cells: {}, transactions: [] };
 }
 
 export function parseEvidence(raw: unknown): EvidenceView {
@@ -227,25 +513,77 @@ export function parseEvidence(raw: unknown): EvidenceView {
   if (!isRecord(raw)) {
     return { ...base, error: "evidence.json is not a JSON object" };
   }
-  const network = displayValue(pick(raw, ["network"])) ?? null;
-  const generatedAt =
-    displayValue(pick(raw, ["generatedAt", "recordedAt", "date"])) ?? null;
-  const sourceRevision =
-    displayValue(pick(raw, ["sourceRevision", "commit", "revision"])) ?? null;
-  const states: Record<string, string> = {};
-  const rawStates = pick(raw, ["states", "readiness"]);
-  if (isRecord(rawStates)) {
-    for (const key of [
-      "reserve",
-      "deployment",
-      "authorization",
-      "origination",
-      "demo",
-    ]) {
-      const value = displayValue(pick(rawStates, [key]));
-      if (value !== undefined) states[key] = value;
+  if (hasUnsafeNumber(raw)) {
+    return {
+      ...base,
+      error:
+        "evidence contains an unsafe numeric value; financial quantities must be decimal strings",
+    };
+  }
+  for (const key of Object.keys(raw)) {
+    if (!TOP_LEVEL_KEYS.has(normalizedKey(key))) {
+      return { ...base, error: `evidence has unexpected field ${key}` };
     }
   }
+  if ("schemaVersion" in raw) {
+    if (raw.schemaVersion !== 1) {
+      return { ...base, error: "evidence schemaVersion must be 1" };
+    }
+  }
+  const rawNetwork = displayString(pick(raw, ["network"]));
+  if (!rawNetwork) {
+    return { ...base, error: "evidence must declare its network" };
+  }
+  const network = rawNetwork.toLowerCase();
+  if (network !== "testnet" && network !== "local") {
+    return {
+      ...base,
+      error: `evidence network must be testnet or local (got "${rawNetwork}")`,
+    };
+  }
+  const rawGeneratedAt = pick(raw, ["generatedAt", "recordedAt", "date"]);
+  let generatedAt: string | null = null;
+  if (rawGeneratedAt !== undefined) {
+    const text = displayString(rawGeneratedAt);
+    if (!text || !Number.isFinite(Date.parse(text))) {
+      return { ...base, error: "evidence generatedAt must be an ISO timestamp" };
+    }
+    generatedAt = text;
+  }
+  const rawRevision = pick(raw, ["sourceRevision", "commit", "revision"]);
+  let sourceRevision: string | null = null;
+  if (rawRevision !== undefined) {
+    const text = displayString(rawRevision);
+    if (!text) {
+      return { ...base, error: "evidence sourceRevision must be a non-empty string" };
+    }
+    sourceRevision = text;
+  }
+  const states: Record<string, string> = {};
+  const rawStates = pick(raw, ["states", "readiness"]);
+  if (rawStates !== undefined) {
+    if (!isRecord(rawStates)) {
+      return { ...base, error: "evidence states must be an object" };
+    }
+    for (const [key, value] of Object.entries(rawStates)) {
+      const normalized = normalizedKey(key);
+      if (!(STATE_KEYS as readonly string[]).includes(normalized)) {
+        return { ...base, error: `evidence states has unexpected field ${key}` };
+      }
+      if (typeof value !== "string" || value.trim() === "") {
+        return { ...base, error: `evidence state ${key} must be a non-empty string` };
+      }
+      states[normalized] = value.trim();
+    }
+  }
+  const rawLoans = pick(raw, ["loans"]);
+  if (!isRecord(rawLoans) && !Array.isArray(rawLoans)) {
+    return { ...base, error: "evidence must include a loans object or array" };
+  }
+  const loanA = parseLoan(pickLoan(raw, "A"), network, "A");
+  if (!loanA.ok) return { ...base, error: loanA.error };
+  const loanB = parseLoan(pickLoan(raw, "B"), network, "B");
+  if (!loanB.ok) return { ...base, error: loanB.error };
   return {
     loaded: true,
     error: null,
@@ -253,9 +591,15 @@ export function parseEvidence(raw: unknown): EvidenceView {
     sourceRevision,
     network,
     states,
-    loans: {
-      A: parseLoan(pickLoan(raw, "A"), network),
-      B: parseLoan(pickLoan(raw, "B"), network),
-    },
+    loans: { A: loanA.value, B: loanB.value },
   };
+}
+
+/** Read the build-time embedded evidence value without failing in tests. */
+export function embeddedEvidence(): unknown {
+  try {
+    return typeof __EVIDENCE__ === "undefined" ? null : __EVIDENCE__;
+  } catch {
+    return null;
+  }
 }

@@ -1,4 +1,8 @@
-import { EVIDENCE_CELLS, parseEvidence } from "../lib/evidence";
+import {
+  EVIDENCE_CELLS,
+  embeddedEvidence,
+  parseEvidence,
+} from "../lib/evidence";
 
 const transactions = [
   [
@@ -52,8 +56,14 @@ function shortHash(hash: string): string {
   return `${hash.slice(0, 10)}…${hash.slice(-8)}`;
 }
 
-export default function Status() {
-  const evidence = parseEvidence(__EVIDENCE__);
+export interface StatusProps {
+  rawEvidence?: unknown;
+}
+
+export default function Status({ rawEvidence }: StatusProps) {
+  const evidence = parseEvidence(
+    rawEvidence === undefined ? embeddedEvidence() : rawEvidence,
+  );
   const states = Object.fromEntries(
     STATE_LABELS.map(([key, label]) => [
       key,
@@ -156,9 +166,10 @@ export default function Status() {
         })}
         <p className="trace-foot">
           Evidence comes from <code>deployments/evidence.json</code>, read at
-          build time. Amounts are displayed exactly as recorded there and are
-          never inferred from a price difference. The independent verifier is{" "}
-          <code>make verify-demo</code>.
+          build time. Verified observations are displayed exactly as recorded
+          there and are never inferred from a price difference. The independent
+          verifier is <code>make verify-demo</code>, run from the repository
+          root.
         </p>
       </section>
 

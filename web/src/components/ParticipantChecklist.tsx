@@ -21,6 +21,11 @@ export function ParticipantChecklist({ ctx }: { ctx: ConsoleContext }) {
     borrowerKeyPresent: Boolean(ctx.wallet.signersByRole.borrower),
     loanStatus: loan?.status ?? null,
     escrowAuthorized: loan?.gatedAuthorized ?? null,
+    borrowed: loan ? loan.loan.borrowed : null,
+    collateralAmount: loan ? loan.loan.collateral_amount : null,
+    buyerClaimableGated: loan ? loan.claimableGated : null,
+    escrowUsdcCash: loan ? loan.usdcCash : null,
+    borrowerGatedOwed: loan ? loan.borrowerGated : null,
   });
   const done = steps.filter((step) => step.state === "done").length;
   return (

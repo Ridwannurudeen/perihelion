@@ -3,9 +3,11 @@ import { ROLES, ROLE_META, type Role } from "../lib/roles";
 export function RoleStrip({
   activeRole,
   onChange,
+  showConsoleJump = true,
 }: {
   activeRole: Role;
   onChange: (role: Role) => void;
+  showConsoleJump?: boolean;
 }) {
   return (
     <nav className="role-strip" id="role-switcher" aria-label="Demo role switcher">
@@ -28,9 +30,11 @@ export function RoleStrip({
           </button>
         );
       })}
-      <a className="console-jump" href="#role-console">
-        Go to {ROLE_META[activeRole].label} console
-      </a>
+      {showConsoleJump ? (
+        <a className="console-jump" href="#role-console">
+          Go to {ROLE_META[activeRole].label} console
+        </a>
+      ) : null}
     </nav>
   );
 }

@@ -28,9 +28,11 @@ function parseIsoSeconds(value: string | undefined): number | null {
 export function TestnetPreview({
   overview,
   deployment,
+  evidence,
 }: {
   overview: TestnetOverview;
   deployment: Deployment;
+  evidence?: import("../lib/evidence").EvidenceView | null;
 }) {
   const network = useNetwork();
   const queued = overview.noteReserve.queued;
@@ -49,6 +51,7 @@ export function TestnetPreview({
     deployment,
     overview,
     market: null,
+    evidence: evidence ?? null,
   });
   const open = overview.deployed.cover && overview.deployed.governor;
   const heroTitle = open

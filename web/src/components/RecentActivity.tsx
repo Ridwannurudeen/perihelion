@@ -1,12 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { StrKey } from "@stellar/stellar-sdk";
+import { ActivityFeed, type ActivityFeedState } from "../lib/activityFeed";
 import { rpcServer } from "../lib/chain";
 import type { Deployment } from "../lib/deployment";
-import { extractErrorMessage } from "../lib/errors";
 import {
   loadActivity,
   type ActivityEvent,
-  type ActivityResult,
 } from "../lib/events";
 import {
   formatAmount,
@@ -14,11 +13,6 @@ import {
   shortAddress,
 } from "../lib/format";
 import { Field, Notice, Spinner, TxLink } from "./ui";
-
-type FeedState =
-  | { status: "loading" }
-  | { status: "ready"; result: ActivityResult }
-  | { status: "error"; error: string };
 
 function eventTitle(event: ActivityEvent): string {
   switch (event.kind) {
@@ -80,8 +74,14 @@ export function RecentActivity({
   refreshKey: number;
 }) {
   const [holderInput, setHolderInput] = useState(defaultHolder ?? "");
-  const [state, setState] = useState<FeedState>({ status: "loading" });
+  const [state, setState] = useState<ActivityFeedState>({
+    queryKey: null,
+    result: null,
+    loading: true,
+    error: null,
+  });
   const [reloadTick, setReloadTick] = useState(0);
+  const feedRef = useRef<ActivityFeed | null>(null);
 
   useEffect(() => {
     setHolderInput(defaultHolder ?? "");
@@ -89,29 +89,46 @@ export function RecentActivity({
 
   const holder = holderInput.trim();
   const holderValid = StrKey.isValidEd25519PublicKey(holder);
+  const queryKey = [
+    deployment.rpcUrl,
+    deployment.networkPassphrase,
+    deployment.contracts.cover,
+    escrowId ?? "",
+    holderValid ? holder : "",
+  ].join("|");
 
   useEffect(() => {
-    let cancelled = false;
-    setState({ status: "loading" });
-    loadActivity(rpcServer(deployment), {
-      coverId: deployment.contracts.cover,
-      escrowId,
-      holder: holderValid ? holder : null,
-    })
-      .then((result) => {
-        if (!cancelled) setState({ status: "ready", result });
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) {
-          setState({ status: "error", error: extractErrorMessage(error) });
-        }
-      });
+    const feed = new ActivityFeed(
+      (query) => loadActivity(rpcServer(deployment), query),
+      setState,
+    );
+    feedRef.current = feed;
     return () => {
-      cancelled = true;
+      feed.dispose();
+      feedRef.current = null;
     };
-  }, [deployment, escrowId, holder, holderValid, refreshKey, reloadTick]);
+  }, [deployment]);
 
-  const result = state.status === "ready" ? state.result : null;
+  useEffect(() => {
+    feedRef.current?.request(
+      {
+        coverId: deployment.contracts.cover,
+        escrowId,
+        holder: holderValid ? holder : null,
+      },
+      queryKey,
+    );
+  }, [
+    deployment,
+    escrowId,
+    holder,
+    holderValid,
+    queryKey,
+    refreshKey,
+    reloadTick,
+  ]);
+
+  const result = state.result;
   const shown = result ? result.events.slice(0, 10) : [];
   const total = result ? result.events.length : 0;
 
@@ -200,13 +217,19 @@ export function RecentActivity({
         </p>
       ) : null}
 
-      {state.status === "loading" ? (
-        <Spinner label="Reading contract events…" />
-      ) : state.status === "error" ? (
+      {state.loading ? (
+        <Spinner
+          label={
+            result ? "Refreshing contract events…" : "Reading contract events…"
+          }
+        />
+      ) : null}
+      {state.error ? (
         <Notice tone="error" title="Could not read the event log">
           {state.error}
         </Notice>
-      ) : result ? (
+      ) : null}
+      {result ? (
         <>
           {!result.complete ? (
             <Notice tone="warn" title="Event history scan is incomplete">

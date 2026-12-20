@@ -9,6 +9,7 @@ import {
   repayWithBuffer,
   suggestedRepayMax,
   withdrawGatedHint,
+  zeroDebtExitPreview,
   zeroDebtResidualCollateral,
 } from "./repay";
 import { describeError } from "./errors";
@@ -85,6 +86,76 @@ describe("borrower's held GATED", () => {
   it("reserves the borrower's entitlement before quoting the buyer's claim", () => {
     expect(buyerClaimableGated(1_000n, 100n, 700n)).toBe(200n);
     expect(buyerClaimableGated(500n, 100n, 700n)).toBe(0n);
+  });
+
+  it("quotes zero-debt excess after NOTE retirement and orphan backing in synchronized and unsynchronized states", () => {
+    const ONE = STROOPS_PER_UNIT;
+    const base = {
+      debt: 0n,
+      noteCollateral: 500n * ONE,
+      noteCollateralRaw: 500n * ONE,
+      gatedHeld: 1_000n * ONE,
+      borrowerGated: 0n,
+    };
+    const unsynchronized = zeroDebtExitPreview({
+      ...base,
+      outstanding: 1_000n * ONE,
+    });
+    expect(unsynchronized).toMatchObject({
+      noteBurned: 500n * ONE,
+      orphanBacking: 500n * ONE,
+      distributable: 500n * ONE,
+    });
+
+    const synchronized = zeroDebtExitPreview({
+      ...base,
+      outstanding: 500n * ONE,
+    });
+    expect(synchronized).toMatchObject({
+      noteBurned: 500n * ONE,
+      orphanBacking: 0n,
+      distributable: 1_000n * ONE,
+    });
+
+    const reserved = zeroDebtExitPreview({
+      ...base,
+      outstanding: 1_000n * ONE,
+      borrowerGated: 200n * ONE,
+    });
+    expect(reserved?.reservedBorrower).toBe(200n * ONE);
+    expect(reserved?.distributable).toBe(300n * ONE);
+
+    const short = zeroDebtExitPreview({
+      ...base,
+      gatedHeld: 300n * ONE,
+      borrowerGated: 100n * ONE,
+      outstanding: 1_000n * ONE,
+    });
+    expect(short?.distributable).toBe(0n);
+  });
+
+  it("omits the zero-debt distributable amount when it cannot be established", () => {
+    const ONE = STROOPS_PER_UNIT;
+    const unknown = zeroDebtExitPreview({
+      debt: 0n,
+      noteCollateral: 500n * ONE,
+      noteCollateralRaw: 500n * ONE,
+      outstanding: 400n * ONE,
+      gatedHeld: 1_000n * ONE,
+      borrowerGated: 0n,
+    });
+    expect(unknown?.distributable).toBeNull();
+    expect(unknown?.unknownReason).toContain("exceeds");
+    expect(
+      zeroDebtExitPreview({
+        debt: 1n,
+        noteCollateral: 500n * ONE,
+        noteCollateralRaw: 500n * ONE,
+        outstanding: 1_000n * ONE,
+        gatedHeld: 1_000n * ONE,
+        borrowerGated: 0n,
+      }),
+    ).toBeNull();
   });
 
   it("explains an authorization failure and leaves other errors to their own labels", () => {

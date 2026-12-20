@@ -83,6 +83,7 @@ export function BuyerPanel({
         key: newLoanKey,
         role,
         action: "Open loan (cover.open_loan)",
+        actionType: "open_loan",
         sources: ["cover", "pool", "sac"],
         successSummary: `Buyer reserved ${formatAmount(reserveAmount, "USDC")} for ${shortAddress(borrower, 6, 5)} in a new Funded loan escrow. The issuer must authorize the escrow on GATED and the borrower must open it.`,
         successDetail: borrowerKeyHeld

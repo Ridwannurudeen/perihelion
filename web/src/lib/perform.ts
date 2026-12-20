@@ -1,14 +1,17 @@
-import type { TxOutcome } from "./actions";
+import type { RefusalStatus, TransactionCheck, TxOutcome } from "./actions";
+import type { NetworkName } from "./deployment";
 import type { DecodedError, ErrorSource } from "./errors";
 import type { Role } from "./roles";
-import type { ReceiptStatus } from "./types";
+import type { ActionReceipt, ActionType, ReceiptStatus } from "./types";
 
 export interface ActionSpec<T> {
-  /** Unique key while an action is in flight. */
+  /** Unique key while an action is in flight; also scopes retry blocking. */
   key: string;
   role: Role;
   /** Short action name shown in the action ledger. */
   action: string;
+  /** Structured action type persisted for reconciliation after reload. */
+  actionType?: ActionType;
   /** Contract sources in priority order for error-code attribution. */
   sources: ErrorSource[];
   /** Explicit source for codes shared by more than one contract. */
@@ -51,7 +54,23 @@ export function classifyActionFailure(
   decoded: DecodedError,
   onChain: OnChainFailure | null,
   hasSubmittedHash: boolean,
+  refusal: RefusalStatus | null = null,
 ): { status: ReceiptStatus; errorLabel: string; summary: string } {
+  if (refusal) {
+    return refusal === "ERROR"
+      ? {
+          status: "failed",
+          errorLabel: "Submission refused (ERROR)",
+          summary:
+            "The network refused the signed transaction (status ERROR); it was not accepted or applied. Nothing further was sent, so it is safe to fix the cause and retry.",
+        }
+      : {
+          status: "failed",
+          errorLabel: "Submission deferred (TRY_AGAIN_LATER)",
+          summary:
+            "The network was busy and did not accept the transaction (status TRY_AGAIN_LATER); it was not applied, so it is safe to retry.",
+        };
+  }
   if (onChain) {
     if (onChain.confirmed) {
       return {
@@ -91,5 +110,95 @@ export function classifyActionFailure(
     status: "failed",
     errorLabel: decoded.short,
     summary: decoded.explanation,
+  };
+}
+
+export interface PendingReceiptInput {
+  id: string;
+  time: number;
+  role: Role;
+  action: string;
+  actionKey?: string;
+  actionType?: ActionType;
+  summary: string;
+  txHash: string;
+  network: NetworkName;
+  scope: string;
+  testProof?: string;
+}
+
+/** Add an escrow id to tracked loans without duplicating it. */
+export function appendEscrowOnce(escrows: string[], escrow: string): string[] {
+  return escrows.includes(escrow) ? escrows : [...escrows, escrow];
+}
+
+export function buildPendingReceipt(input: PendingReceiptInput): ActionReceipt {
+  return {
+    id: input.id,
+    time: input.time,
+    role: input.role,
+    action: input.action,
+    status: "pending",
+    ok: false,
+    summary: input.summary,
+    txHash: input.txHash,
+    network: input.network,
+    scope: input.scope,
+    ...(input.actionKey ? { actionKey: input.actionKey } : {}),
+    ...(input.actionType ? { actionType: input.actionType } : {}),
+    ...(input.testProof ? { testProof: input.testProof } : {}),
+  };
+}
+
+/** A receipt with the same action key that still blocks a duplicate retry. */
+export function unresolvedReceiptForAction(
+  receipts: readonly ActionReceipt[],
+  actionKey: string,
+): ActionReceipt | null {
+  return (
+    receipts.find(
+      (receipt) =>
+        receipt.actionKey === actionKey &&
+        Boolean(receipt.txHash) &&
+        (receipt.status === "pending" || receipt.status === "unknown"),
+    ) ?? null
+  );
+}
+
+/**
+ * Apply a reconcile read to an unresolved receipt. The returned escrow is the
+ * validated address decoded from a confirmed open_loan response, or null.
+ */
+export function applyTransactionCheck(
+  current: ActionReceipt,
+  check: TransactionCheck,
+  openedEscrow: string | null,
+): ActionReceipt {
+  if (current.status !== "pending" && current.status !== "unknown") {
+    return current;
+  }
+  if (check.status === "unknown") return current;
+  if (check.status === "confirmed") {
+    const summary =
+      current.actionType === "open_loan"
+        ? openedEscrow
+          ? `Re-checked on chain: ${current.action} confirmed. New loan escrow ${openedEscrow} was added to tracked loans; the issuer must authorize it on GATED and the borrower must open it.`
+          : `Re-checked on chain: ${current.action} confirmed, but the returned escrow address could not be decoded; check the result before tracking a new loan.`
+        : `Re-checked on chain: ${current.action} confirmed. Refresh to read the updated state.`;
+    return {
+      ...current,
+      status: "confirmed",
+      ok: true,
+      ledger: check.ledger ?? current.ledger,
+      summary,
+    };
+  }
+  return {
+    ...current,
+    status: "failed",
+    ok: false,
+    ledger: check.ledger ?? current.ledger,
+    errorLabel: "Transaction failed on chain",
+    summary: `Re-checked on chain: ${current.action} failed on chain.`,
   };
 }

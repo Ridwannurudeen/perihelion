@@ -169,6 +169,11 @@ export type RedeemStateName =
   | "zero-payout"
   | "exceeds-outstanding";
 
+export type RedeemPredictedError =
+  | "ExceedsOutstanding"
+  | "PayoutBelowMin"
+  | "ZeroPayout";
+
 export interface RedeemState {
   state: RedeemStateName;
   ready: boolean;
@@ -180,6 +185,10 @@ export interface RedeemState {
   payoutNow: bigint | null;
   /** True only when anyone can complete the request right now. */
   completable: boolean;
+  /** Contract error completion would raise now, in complete_redeem order. */
+  predictedError: RedeemPredictedError | null;
+  /** True when the pool has no GATED backing to pay from. */
+  zeroBacking: boolean;
 }
 
 /**
@@ -212,6 +221,8 @@ export function redeemState(
       elapsedLedgers,
       payoutNow: null,
       completable: false,
+      predictedError: null,
+      zeroBacking: false,
     };
   }
   if (pooledNotes <= 0n || request.amount > pooledNotes) {
@@ -221,42 +232,35 @@ export function redeemState(
       elapsedLedgers,
       payoutNow: null,
       completable: false,
+      predictedError: "ExceedsOutstanding",
+      zeroBacking: pooledGated <= 0n,
     };
   }
-  if (pooledGated <= 0n) {
-    return {
-      state: "zero-backing",
-      ...countdown,
-      elapsedLedgers,
-      payoutNow: 0n,
-      completable: false,
-    };
-  }
-  const payoutNow = payoutFor(request.amount, pooledGated, pooledNotes);
-  if (payoutNow === null || payoutNow === 0n) {
-    return {
-      state: "zero-payout",
-      ...countdown,
-      elapsedLedgers,
-      payoutNow: 0n,
-      completable: false,
-    };
-  }
-  if (payoutNow < request.minPayout) {
-    return {
-      state: "below-minimum",
-      ...countdown,
-      elapsedLedgers,
-      payoutNow,
-      completable: false,
-    };
-  }
+  const payoutNow =
+    payoutFor(request.amount, pooledGated, pooledNotes) ?? 0n;
+  const zeroBacking = pooledGated <= 0n;
+  const state =
+    zeroBacking
+      ? "zero-backing"
+      : payoutNow === 0n
+        ? "zero-payout"
+        : payoutNow < request.minPayout
+          ? "below-minimum"
+          : "eligible";
+  const belowMinimum = payoutNow < request.minPayout;
+  const predictedError: RedeemPredictedError | null = belowMinimum
+    ? "PayoutBelowMin"
+    : payoutNow === 0n
+      ? "ZeroPayout"
+      : null;
   return {
-    state: "eligible",
+    state,
     ...countdown,
     elapsedLedgers,
     payoutNow,
-    completable: true,
+    completable: predictedError === null,
+    predictedError,
+    zeroBacking,
   };
 }
 

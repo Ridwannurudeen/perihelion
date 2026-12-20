@@ -10,8 +10,11 @@ import {
   deploymentFileFor,
   explorerContractUrl,
   explorerTxUrl,
+  marketKey,
   parseDeploymentJson,
   parseDeploymentText,
+  signerScope,
+  titleScope,
   type Deployment,
 } from "./deployment";
 
@@ -278,5 +281,58 @@ describe("deployment loader", () => {
     expect(explorerContractUrl("testnet", IDS.pool)).toContain(IDS.pool);
     expect(deploymentFileFor("testnet")).toBe(DEPLOYMENT_FILES.testnet);
     expect(deploymentFileFor("local")).toBe("/deployments/local.json");
+  });
+
+  it("scopes signers and title escrows to the actual deployment market and desk", () => {
+    const noDesk = { ...IDS, titleDesk: undefined };
+    const base = ready(
+      parseDeploymentJson({
+        network: "testnet",
+        contracts: IDS,
+      }),
+    );
+    const replacedMarket = ready(
+      parseDeploymentJson({
+        network: "testnet",
+        contracts: {
+          ...noDesk,
+          cover: "CBDCKAM7MNRFYRZTW744GW7452FEZ2WGG42WHESKEFQXZXAXVKPIJ3AW",
+        },
+      }),
+    );
+    const replacedDesk = ready(
+      parseDeploymentJson({
+        network: "testnet",
+        contracts: {
+          ...IDS,
+          titleDesk: "CDALYRYKU2FX7QLS7EMC27TRV4Y7CP3UCSNMAZS4TCP7LBZWHWYJJSQD",
+        },
+      }),
+    );
+    expect(signerScope(base)).toBe(marketKey(base));
+    expect(signerScope(base)).not.toBe("testnet");
+    expect(signerScope(replacedMarket)).toBe(marketKey(replacedMarket));
+    expect(signerScope(base)).not.toBe(signerScope(replacedMarket));
+
+    expect(titleScope(base)).not.toBe(titleScope(replacedMarket));
+    expect(titleScope(base)).not.toBe(titleScope(replacedDesk));
+    expect(titleScope(base)).toContain(IDS.titleDesk);
+
+    const localA = ready(
+      parseDeploymentJson({
+        network: "local",
+        contracts: IDS,
+        generation: "gen-a",
+      }),
+    );
+    const localB = ready(
+      parseDeploymentJson({
+        network: "local",
+        contracts: IDS,
+        generation: "gen-b",
+      }),
+    );
+    expect(signerScope(localA)).toBe(marketKey(localA));
+    expect(signerScope(localA)).not.toBe(signerScope(localB));
   });
 });

@@ -1,8 +1,53 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { createServer, type Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+
+async function serveDirectory(root: string): Promise<{ url: string; server: Server }> {
+  const types: Record<string, string> = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript",
+    ".css": "text/css",
+    ".svg": "image/svg+xml",
+    ".json": "application/json",
+    ".xml": "application/xml",
+    ".txt": "text/plain",
+  };
+  const server = createServer((req, res) => {
+    const urlPath = decodeURIComponent((req.url ?? "/").split("?")[0] ?? "/");
+    const relative = urlPath === "/" ? "index.html" : urlPath.replace(/^\//, "");
+    let file = path.join(root, relative);
+    if (!existsSync(file)) {
+      res.statusCode = 404;
+      res.end("not found");
+      return;
+    }
+    if (statSync(file).isDirectory()) file = path.join(file, "index.html");
+    if (!existsSync(file)) {
+      res.statusCode = 404;
+      res.end("not found");
+      return;
+    }
+    res.setHeader(
+      "Content-Type",
+      types[path.extname(file)] ?? "application/octet-stream",
+    );
+    res.end(readFileSync(file));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  return { url: `http://127.0.0.1:${port}`, server };
+}
 
 test("landing stays independent of the console and accepts legacy tab links", async ({
   page,
@@ -181,8 +226,10 @@ function runViteBuild(
   };
 }
 
-test("release build requires a public origin and emits canonical HTML, share images, sitemap and deployment JSON", () => {
-  test.setTimeout(180_000);
+test("release build requires a public origin and emits canonical HTML, share images, sitemap and deployment JSON", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), "perihelion-build-"));
   try {
     const origin = "https://release.example";
@@ -242,13 +289,50 @@ test("release build requires a public origin and emits canonical HTML, share ima
     expect(bundles).toContain("https://github.com/example/perihelion-shared");
     expect(bundles).not.toContain("127.0.0.1:4173");
 
-    const loopbackOut = path.join(tempRoot, "loopback");
-    const loopback = runViteBuild(loopbackOut, {
-      SITE_URL: "https://127.0.0.1:4173",
-      RELEASE_BUILD: "1",
-    });
-    expect(loopback.status).not.toBe(0);
-    expect(loopback.output).toContain("public https origin");
+    // Render the release build and assert the clickable source link plus the
+    // preserved configured canonical origin while visiting localhost.
+    const served = await serveDirectory(releaseOut);
+    try {
+      await page.goto(`${served.url}/`);
+      await expect(page.locator(".landing-stats")).toBeVisible();
+      const source = page.locator('footer a', { hasText: "Source" });
+      await expect(source).toBeVisible();
+      await expect(source).toHaveAttribute(
+        "href",
+        "https://github.com/example/perihelion-shared",
+      );
+      await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+        "href",
+        `${origin}/`,
+      );
+      await page.goto(`${served.url}/status`);
+      await expect(page.locator("#trace")).toBeVisible();
+      await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+        "href",
+        `${origin}/status`,
+      );
+    } finally {
+      await new Promise<void>((resolve) => served.server.close(() => resolve()));
+    }
+
+    for (const url of [
+      "https://127.0.0.1:4173",
+      "https://[::1]:4173",
+      "https://127.0.0.42:4173",
+      "https://localhost.:4173",
+      "http://localhost:4173",
+    ]) {
+      const loopbackOut = path.join(
+        tempRoot,
+        `loopback-${Buffer.from(url).toString("hex").slice(0, 12)}`,
+      );
+      const loopback = runViteBuild(loopbackOut, {
+        SITE_URL: url,
+        RELEASE_BUILD: "1",
+      });
+      expect(loopback.status, url).not.toBe(0);
+      expect(loopback.output, url).toContain("public https origin");
+    }
 
     const missingOut = path.join(tempRoot, "missing");
     const missing = runViteBuild(missingOut, { RELEASE_BUILD: "1" });

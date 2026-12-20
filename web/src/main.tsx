@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { metadata, resolveRoute } from "./routes";
+import { configuredOrigin } from "./lib/canonical";
 import "./fonts.css";
 import "./motion.css";
 import { installMotion } from "./motion";
@@ -62,17 +63,21 @@ if (route) {
   meta.name = "description";
   meta.content = description;
   document.head.append(meta);
-  const canonical =
-    document.querySelector<HTMLLinkElement>('link[rel="canonical"]') ??
-    document.createElement("link");
+  const existingCanonical =
+    document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  const origin = configuredOrigin(
+    existingCanonical?.getAttribute("href"),
+    location.origin,
+  );
+  const canonical = existingCanonical ?? document.createElement("link");
   canonical.rel = "canonical";
-  canonical.href = new URL(route === "/" ? "/" : route, location.origin).href;
-  document.head.append(canonical);
+  canonical.href = new URL(route === "/" ? "/" : route, origin).href;
+  if (!existingCanonical) document.head.append(canonical);
   for (const [name, value] of Object.entries({
     title,
     description,
     url: canonical.href,
-    image: new URL(image, location.origin).href,
+    image: new URL(image, origin).href,
   })) {
     const tag =
       document.querySelector<HTMLMetaElement>(
