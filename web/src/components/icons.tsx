@@ -4,37 +4,7 @@ interface IconProps {
 
 export function LogoMark({ size = 36 }: IconProps) {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 48 48"
-      role="img"
-      aria-label="Perihelion mark"
-      className="logo-mark"
-    >
-      <rect width="48" height="48" rx="9" fill="#0f6b62" />
-      <path
-        d="M9 30c4.5-5 9-5 13.5 0s9 5 13.5 0 9-5 13.5 0"
-        transform="translate(-4.5 0)"
-        fill="none"
-        stroke="#f4efe3"
-        strokeWidth="3.4"
-        strokeLinecap="round"
-      />
-      <path
-        d="M14 16h20"
-        stroke="#f4efe3"
-        strokeWidth="3.4"
-        strokeLinecap="round"
-      />
-      <circle cx="24" cy="24.5" r="4.2" fill="#c89b3c" />
-      <path
-        d="M24 26.5v6"
-        stroke="#c89b3c"
-        strokeWidth="3"
-        strokeLinecap="round"
-      />
-    </svg>
+    <img className="logo-mark" width={size} height={size} src="/favicon.svg" alt="" />
   );
 }
 

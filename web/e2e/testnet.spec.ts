@@ -85,7 +85,7 @@ test("testnet read-only preview shows the queued reserve and makes no testnet wr
     }
   });
 
-  await page.goto("/?network=testnet");
+  await page.goto("/app?network=testnet");
   await expect(page.locator(".prelaunch-hero")).toBeVisible({
     timeout: 90_000,
   });

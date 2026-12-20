@@ -171,7 +171,7 @@ export async function seedLocalSigners(page: Page): Promise<void> {
 }
 
 export async function openLocalApp(page: Page): Promise<void> {
-  await page.goto("/?network=local");
+  await page.goto("/app?network=local");
   await expect(page.locator(".deployment-card")).toBeVisible({
     timeout: 60_000,
   });

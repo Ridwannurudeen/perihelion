@@ -119,6 +119,16 @@ function PerihelionApp({
       ? "title"
       : "loans",
   );
+  useEffect(() => {
+    function syncTab() {
+      const { hash } = window.location;
+      if (hash === "#title") setTabState("title");
+      if (hash === "#loans" || !hash) setTabState("loans");
+    }
+    window.addEventListener("hashchange", syncTab);
+    return () => window.removeEventListener("hashchange", syncTab);
+  }, []);
+
   const setTab = (next: AppTab) => {
     setTabState(next);
     try {

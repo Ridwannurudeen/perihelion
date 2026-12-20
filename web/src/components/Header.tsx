@@ -23,13 +23,13 @@ export function Header({
   return (
     <header className="site-header">
       <div className="header-inner">
-        <div className="brand">
+        <a className="brand" href="/" aria-label="Perihelion home">
           <LogoMark />
           <div className="brand-copy">
-            <div className="brand-name">PERIHELION</div>
+            <div className="brand-name">Perihelion</div>
             <div className="brand-sub">Covered loans on Stellar</div>
           </div>
-        </div>
+        </a>
 
         {tab && onTab ? (
           <nav className="main-tabs" aria-label="Sections">

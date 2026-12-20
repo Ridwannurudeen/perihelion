@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { formatOraclePrice } from "./format";
 import {
-  formatOraclePrice,
   formatShortDate,
   oracleAssetKey,
   parseQueuedReserveNative,

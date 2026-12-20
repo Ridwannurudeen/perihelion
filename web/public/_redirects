@@ -1,0 +1,4 @@
+/deployments/* /deployments/:splat 200
+/assets/* /assets/:splat 200
+/favicon.svg /favicon.svg 200
+/* /index.html 200

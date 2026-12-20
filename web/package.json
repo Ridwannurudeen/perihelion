@@ -12,6 +12,8 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource-variable/dm-sans": "5.3.1",
+    "@fontsource/ibm-plex-mono": "5.3.2",
     "@stellar/freighter-api": "6.0.2",
     "@stellar/stellar-sdk": "16.4.1",
     "buffer": "6.0.3",

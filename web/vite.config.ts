@@ -1,7 +1,9 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, runnerImport, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { parseDeploymentText } from "./src/lib/deployment.ts";
+import type { LandingReads } from "./src/LandingStats";
 
 const DEPLOYMENT_ROUTES: Record<string, string> = {
   "/deployments/testnet.json": fileURLToPath(
@@ -84,6 +86,54 @@ function deploymentFilePlugin(): Plugin {
   };
 }
 
-export default defineConfig({
+// Pre-encode only unsigned getter calls. The browser simulates them against
+// the current ledger without downloading the SDK or a snapshot of prices.
+async function landingReads(): Promise<LandingReads | null> {
+  const state = parseDeploymentText(
+    readDeployment("/deployments/testnet.json")?.toString(),
+  );
+  if (state.status !== "ready" || state.deployment.network !== "testnet")
+    return null;
+  const {
+    module: { previewClients },
+  } = await runnerImport<typeof import("./src/lib/testnet")>(
+    "./src/lib/testnet.ts",
+  );
+  const { pool, oracle } = previewClients(state.deployment);
+  if (!oracle) return null;
+  const { contracts, rpcUrl } = state.deployment;
+  const options = { simulate: false, timeoutInSeconds: 0 };
+  const price = (id: string) =>
+    oracle.lastprice({ asset: { tag: "Stellar", values: [id] } }, options);
+  const calls = await Promise.all([
+    pool.get_reserve_list(options),
+    oracle.base(options),
+    oracle.decimals(options),
+    price(contracts.usdc),
+    price(contracts.gated),
+  ]);
+  return {
+    rpcUrl,
+    note: contracts.note,
+    queries: calls.map((call) => call.raw!.build().toXDR()),
+  };
+}
+
+export default defineConfig(async () => ({
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "xdr",
+              test: /node_modules[\\/](@stellar[\\/]js-xdr|bignumber\.js)[\\/]/,
+            },
+          ],
+        },
+      },
+    },
+  },
+  define: { __TESTNET_READS__: JSON.stringify(await landingReads()) },
   plugins: [react(), deploymentFilePlugin()],
-});
+}));

@@ -258,3 +258,23 @@ export function formatPercentFromScaled(value: number, digits = 5): string {
 export function formatInteger(value: number | bigint): string {
   return groupThousands(value.toString());
 }
+
+/** Price scaled by the oracle's decimals, e.g. `1.00`. */
+export function formatOraclePrice(
+  value: bigint | number,
+  decimals: number,
+): string {
+  let raw = typeof value === "bigint" ? value : BigInt(Math.trunc(value));
+  const digits = Math.min(Math.max(Math.trunc(decimals), 0), 18);
+  const negative = raw < 0n;
+  if (negative) raw = -raw;
+  const scale = 10n ** BigInt(digits);
+  const whole = raw / scale;
+  const fraction = (raw % scale)
+    .toString()
+    .padStart(digits, "0")
+    .replace(/0+$/, "");
+  const shown = fraction.length < 2 ? fraction.padEnd(2, "0") : fraction;
+  const wholeText = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${negative ? "-" : ""}${wholeText}.${shown}`;
+}

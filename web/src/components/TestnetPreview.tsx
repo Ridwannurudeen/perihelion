@@ -2,13 +2,13 @@ import { poolStatusLabel } from "../lib/auction";
 import type { Deployment } from "../lib/deployment";
 import {
   formatInteger,
+  formatOraclePrice,
   formatPercentFromScaled,
   formatTimestamp,
   formatUnits,
 } from "../lib/format";
 import { useNetwork } from "../lib/network";
 import {
-  formatOraclePrice,
   formatShortDate,
   oracleAssetKey,
   oracleAssetLabel,

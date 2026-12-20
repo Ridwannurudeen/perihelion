@@ -159,12 +159,20 @@ export interface TestnetOverview {
   rpcUrl: string;
 }
 
+export function previewClients(deployment: Deployment) {
+  const { pool, oracle } = deployment.contracts;
+  return {
+    pool: new PoolClient(clientOptions(deployment, pool)),
+    oracle: oracle ? new OracleClient(clientOptions(deployment, oracle)) : null,
+  };
+}
+
 /** Read-only testnet state; only read methods are simulated. */
 export async function loadTestnetOverview(
   deployment: Deployment,
 ): Promise<TestnetOverview> {
   const server = rpcServer(deployment);
-  const options = (contractId: string) => clientOptions(deployment, contractId);
+  const { pool, oracle } = previewClients(deployment);
   const { contracts } = deployment;
   const latest = await server.getLatestLedger();
 
@@ -214,7 +222,6 @@ export async function loadTestnetOverview(
         queued: null as QueuedReserveView | null,
       };
     }
-    const pool = new PoolClient(options(contracts.pool));
     const [config, list] = await Promise.all([
       readResult(pool.get_config()),
       readResult(pool.get_reserve_list()),
@@ -241,7 +248,7 @@ export async function loadTestnetOverview(
         decimals: null as number | null,
       };
     }
-    const note = new NoteClient(options(contracts.note));
+    const note = new NoteClient(clientOptions(deployment, contracts.note));
     const [name, symbol, decimals] = await Promise.all([
       readOptional(note.name()),
       readOptional(note.symbol()),
@@ -251,7 +258,7 @@ export async function loadTestnetOverview(
   };
 
   const loadOracle = async () => {
-    if (!deployed.oracle || !contracts.oracle) {
+    if (!deployed.oracle || !oracle) {
       return {
         base: null as Asset | null,
         decimals: null as number | null,
@@ -259,7 +266,6 @@ export async function loadTestnetOverview(
         prices: [] as OraclePriceView[],
       };
     }
-    const oracle = new OracleClient(options(contracts.oracle));
     const [baseResult, assetsResult, decimalsResult, resolutionResult] =
       await Promise.all([
         readOptional(oracle.base()),
@@ -301,26 +307,6 @@ export async function loadTestnetOverview(
     fetchedAt: Date.now(),
     rpcUrl: deployment.rpcUrl,
   };
-}
-
-/** Price scaled by the oracle's decimals, e.g. `1.00`. */
-export function formatOraclePrice(
-  value: bigint | number,
-  decimals: number,
-): string {
-  let raw = typeof value === "bigint" ? value : BigInt(Math.trunc(value));
-  const digits = Math.min(Math.max(Math.trunc(decimals), 0), 18);
-  const negative = raw < 0n;
-  if (negative) raw = -raw;
-  const scale = 10n ** BigInt(digits);
-  const whole = raw / scale;
-  const fraction = (raw % scale)
-    .toString()
-    .padStart(digits, "0")
-    .replace(/0+$/, "");
-  const shown = fraction.length < 2 ? fraction.padEnd(2, "0") : fraction;
-  const wholeText = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `${negative ? "-" : ""}${wholeText}.${shown}`;
 }
 
 /** Countdown phrasing for the queued reserve unlock. */

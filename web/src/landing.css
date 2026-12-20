@@ -1,0 +1,343 @@
+:root {
+  --paper: #faf9f5;
+  --ink: #201e1b;
+  --muted: #605b54;
+  --accent: #be3516;
+  --rule: #dcd8cf;
+  color: var(--ink);
+  background: var(--paper);
+  font:
+    100%/1.5 "DM Sans",
+    sans-serif;
+  scroll-padding-top: 90px;
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+h3,
+p,
+ol,
+ul,
+dl,
+dd {
+  margin: 0;
+}
+a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  min-height: 44px;
+}
+a:hover {
+  color: var(--accent);
+}
+a:focus-visible {
+  outline: 3px solid #275b94;
+  outline-offset: 4px;
+}
+a svg {
+  flex: none;
+}
+nav,
+main,
+footer {
+  width: min(86%, 1240px);
+  margin-inline: auto;
+}
+.mast {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  z-index: 1;
+}
+nav,
+footer {
+  display: flex;
+  align-items: center;
+  gap: clamp(20px, 3vw, 48px);
+  font-size: 0.95rem;
+  padding-block: 20px;
+}
+.wordmark {
+  margin-right: auto;
+  font-size: 1.65rem;
+  letter-spacing: -0.04em;
+  font-weight: 700;
+}
+.launch {
+  border-radius: 999px;
+  background: var(--ink);
+  color: white;
+  padding: 11px 22px;
+  gap: 12px;
+}
+.launch:hover {
+  background: #45403b;
+  color: white;
+}
+.intro {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 51% 49%;
+  padding-block: clamp(36px, 3.3vw, 52px);
+}
+.orbit {
+  width: 102%;
+  display: block;
+}
+h1,
+h2,
+h3 {
+  font-weight: 550;
+  text-wrap: balance;
+  letter-spacing: -0.04em;
+}
+h1 {
+  font-size: clamp(3rem, 5.45vw, 4.95rem);
+  line-height: 1.02;
+}
+.intro p {
+  margin-block: 28px 34px;
+  max-width: 41ch;
+  font-size: clamp(1.1rem, 1.45vw, 1.35rem);
+  line-height: 1.5;
+}
+p,
+dt {
+  color: var(--muted);
+}
+.intro .launch {
+  background: var(--accent);
+  padding: 16px 27px;
+  font-size: 1.1rem;
+}
+.intro .launch:hover {
+  background: #96270e;
+}
+.readings {
+  background: #f0eee8;
+  border-radius: 16px;
+  padding: 20px clamp(22px, 3vw, 48px) 28px;
+}
+.readings > a {
+  font-size: 1.1rem;
+}
+.landing-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin-block: 16px 22px;
+}
+.landing-stats > div + div {
+  border-inline-start: 1px solid #ccc6bc;
+  padding-left: 3vw;
+}
+dt {
+  font-size: 0.94rem;
+}
+dd {
+  overflow-wrap: anywhere;
+  font-size: clamp(1.4rem, 2.45vw, 2.2rem);
+  font-weight: 550;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+.readings p {
+  font-size: 0.9rem;
+}
+.chapter {
+  display: grid;
+  grid-template-columns: 40% 1fr;
+  gap: 8%;
+  padding-block: clamp(64px, 8vw, 132px);
+  font-size: clamp(1.05rem, 1.35vw, 1.25rem);
+}
+.chapter + .chapter,
+footer {
+  border-top: 1px solid var(--rule);
+}
+h2 {
+  font-size: clamp(2.4rem, 4.2vw, 4rem);
+  line-height: 1.07;
+}
+h3 {
+  font-size: 1.35em;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  margin-bottom: 10px;
+}
+ol {
+  padding-left: 2rem;
+}
+ol li {
+  padding-left: 1rem;
+}
+ol li::marker {
+  font:
+    1.1rem "IBM Plex Mono",
+    monospace;
+  color: var(--accent);
+}
+ol li + li {
+  margin-top: 40px;
+}
+ul {
+  padding: 0;
+  list-style: none;
+  font-weight: 550;
+}
+ul li + li {
+  border-top: 1px solid var(--rule);
+  padding-top: 24px;
+  margin-top: 20px;
+}
+.chapter a {
+  color: var(--accent);
+  margin-top: 8px;
+}
+ul a {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+}
+.chapter a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+code {
+  font:
+    0.9rem/1.6 "IBM Plex Mono",
+    monospace;
+  overflow-wrap: anywhere;
+}
+.chapter p + p {
+  margin-block: 1em;
+}
+footer {
+  flex-wrap: wrap;
+  padding-block: 40px;
+}
+@media (max-width: 900px) {
+  nav,
+  main,
+  footer {
+    width: 91%;
+  }
+  nav {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .chapter {
+    grid-template-columns: 35% 1fr;
+    gap: 6%;
+  }
+  .landing-stats > div + div {
+    padding-left: 1.5vw;
+  }
+}
+@media (max-width: 740px) {
+  nav,
+  main,
+  footer {
+    width: 89%;
+  }
+  nav {
+    padding-block: 10px 0;
+    gap: 0 8px;
+    justify-content: space-between;
+  }
+  nav > a:not(.launch, .wordmark) {
+    order: 1;
+    font-size: 0.85rem;
+  }
+  nav::after {
+    content: "";
+    flex-basis: 100%;
+  }
+  :root {
+    scroll-padding-top: 108px;
+  }
+  .wordmark {
+    font-size: 1.3rem;
+    gap: 3px;
+  }
+  .wordmark img {
+    width: 33px;
+    height: 33px;
+  }
+  nav .launch {
+    padding: 9px 14px;
+    gap: 5px;
+    font-size: 0.88rem;
+  }
+  .intro,
+  .chapter {
+    display: block;
+  }
+  .intro {
+    padding-block: 28px 26px;
+  }
+  h1 {
+    font-size: clamp(2.55rem, 11vw, 4.6rem);
+  }
+  .intro p {
+    margin-block: 20px 24px;
+    font-size: 1.05rem;
+  }
+  .intro .launch {
+    padding: 13px 22px;
+    font-size: 1rem;
+  }
+  .orbit {
+    margin: 18px auto 0;
+    width: min(100%, 460px);
+  }
+  .landing-stats {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 18px 8px;
+  }
+  .landing-stats > div + div {
+    padding: 0;
+    border: 0;
+  }
+  dt {
+    font-size: 0.85rem;
+  }
+  dd {
+    font-size: clamp(1.1rem, 5.4vw, 1.55rem);
+  }
+  h2 {
+    margin-bottom: 36px;
+  }
+  ol li {
+    padding-left: 0;
+  }
+  footer {
+    gap: 4px 20px;
+  }
+  footer .wordmark {
+    width: 100%;
+    margin-bottom: 14px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .transit {
+    animation: approach 1.8s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .launch {
+    transition: background-color 0.18s;
+  }
+  @keyframes approach {
+    from {
+      transform: translate(-110px, 13px);
+    }
+    50% {
+      transform: translate(-30px, 5px);
+    }
+  }
+}
