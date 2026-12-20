@@ -1,15 +1,16 @@
 //! Priority 44: cash exit for a permanently ineligible bidder. The bidder
 //! fills a covered-loan liquidation auction, then unwinds its Blend position
-//! into an issuer-approved, cover-registered dealer without ever holding NOTE
-//! or GATED.
+//! into a per-quote holder bound to an issuer-approved dealer without ever
+//! holding NOTE or GATED.
 
 use cover::CoverError;
 use covered_escrow::{CoveredEscrowClient, Status};
 use dealer_exit::{DealerError, DealerExit, DealerExitClient, QuoteStatus};
 use note::NoteError;
 use soroban_sdk::{
+    contractclient,
     testutils::{Address as _, MockAuth, MockAuthInvoke},
-    vec, Address, Env, Error, IntoVal, Vec,
+    vec, Address, Bytes, Env, Error, IntoVal, Vec,
 };
 
 use crate::blend::pool::Request;
@@ -23,6 +24,30 @@ const MIN_PROCEEDS: i128 = 400 * SCALAR_7;
 const SCALAR_12: i128 = 1_000_000_000_000;
 const REDEEM_DELAY: u32 = 17_280;
 const EXPIRY_DELAY: u64 = 3_600;
+/// dealer-holder built by `stellar contract build --package dealer-holder`.
+const DEALER_HOLDER_WASM: &[u8] =
+    include_bytes!("../../contracts/dealer-exit/testdata/dealer_holder.wasm");
+
+#[soroban_sdk::contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HolderConfig {
+    pub dealer_exit: Address,
+    pub dealer: Address,
+    pub cover: Address,
+    pub gated: Address,
+    pub quote_id: u64,
+}
+
+#[allow(dead_code)]
+#[contractclient(name = "HolderClient")]
+pub trait Holder {
+    fn config(e: Env) -> HolderConfig;
+    fn register(e: Env);
+    fn request_redemption(e: Env, amount: i128, min_payout: i128);
+    fn cancel_redemption(e: Env);
+    fn proceeds(e: Env) -> i128;
+    fn release(e: Env, amount: i128);
+}
 
 fn maturity(e: &Env) -> u64 {
     e.ledger().timestamp() + 30 * 24 * 3600
@@ -86,8 +111,12 @@ struct Position {
 /// enters the shared redemption pool, and let the buyer claim the untouched
 /// reserve.
 fn open_position(cf: &CoverFixture) -> Position {
+    open_position_with_collateral(cf, COLLATERAL)
+}
+
+fn open_position_with_collateral(cf: &CoverFixture, collateral: i128) -> Position {
     let f = &cf.f;
-    let borrower = f.approved_holder(COLLATERAL);
+    let borrower = f.approved_holder(collateral);
     let buyer = f.approved_holder(0);
     f.usdc.admin.mint(&buyer, &RESERVE);
     f.set_note_price(1_0000000);
@@ -95,7 +124,7 @@ fn open_position(cf: &CoverFixture) -> Position {
         cf,
         &borrower,
         &buyer,
-        COLLATERAL,
+        collateral,
         LOAN,
         RESERVE,
         maturity(&f.env),
@@ -177,6 +206,10 @@ fn setup_position() -> Setup {
 
 fn deploy_dealer_exit(cf: &CoverFixture) -> Address {
     let f = &cf.f;
+    let holder_wasm_hash = f
+        .env
+        .deployer()
+        .upload_contract_wasm(Bytes::from_slice(&f.env, DEALER_HOLDER_WASM));
     f.env.register(
         DealerExit,
         (
@@ -185,6 +218,7 @@ fn deploy_dealer_exit(cf: &CoverFixture) -> Address {
             f.usdc.id.clone(),
             f.gated.id.clone(),
             cf.cover_id.clone(),
+            holder_wasm_hash,
         ),
     )
 }
@@ -192,11 +226,21 @@ fn deploy_dealer_exit(cf: &CoverFixture) -> Address {
 fn setup_dealer(cf: &CoverFixture, start_usdc: i128) -> Address {
     let f = &cf.f;
     let dealer = f.approved_holder(0);
-    cf.cover.register_redeemer(&dealer);
     if start_usdc > 0 {
         f.usdc.admin.mint(&dealer, &start_usdc);
     }
     dealer
+}
+
+/// Authorize a quote's holder on GATED as the issuer does, then register it on
+/// the cover.
+fn authorize_holder(cf: &CoverFixture, exit_id: &Address, quote_id: u64) -> Address {
+    let f = &cf.f;
+    let exit = DealerExitClient::new(&f.env, exit_id);
+    let holder = exit.quote(&quote_id).holder;
+    f.gated.admin.set_authorized(&holder, &true);
+    exit.register_holder(&quote_id);
+    holder
 }
 
 fn sign_deposit(e: &Env, exit_id: &Address, usdc_id: &Address, dealer: &Address, amount: i128) {
@@ -309,14 +353,11 @@ fn execute_requests(cf: &CoverFixture, bidder: &Address) -> (Vec<Request>, Vec<R
     (first, second)
 }
 
-fn sign_execute_full(
-    cf: &CoverFixture,
-    exit_id: &Address,
-    quote_id: u64,
-    dealer: &Address,
-    bidder: &Address,
-) {
+fn sign_execute_full(cf: &CoverFixture, exit_id: &Address, quote_id: u64, bidder: &Address) {
     let f = &cf.f;
+    let holder = DealerExitClient::new(&f.env, exit_id)
+        .quote(&quote_id)
+        .holder;
     let (first, second) = execute_requests(cf, bidder);
     let sub_invokes = [
         MockAuthInvoke {
@@ -325,7 +366,7 @@ fn sign_execute_full(
             args: (
                 bidder.clone(),
                 exit_id.clone(),
-                dealer.clone(),
+                holder.clone(),
                 first.clone(),
             )
                 .into_val(&f.env),
@@ -358,10 +399,8 @@ fn sign_execute_full(
 fn sign_request_redemption(
     e: &Env,
     exit_id: &Address,
-    cover_id: &Address,
     dealer: &Address,
     quote_id: u64,
-    note_amount: i128,
     min_payout: i128,
 ) {
     e.mock_auths(&[MockAuth {
@@ -370,35 +409,31 @@ fn sign_request_redemption(
             contract: exit_id,
             fn_name: "request_redemption",
             args: (quote_id, min_payout).into_val(e),
-            sub_invokes: &[MockAuthInvoke {
-                contract: cover_id,
-                fn_name: "request_redeem",
-                args: (dealer.clone(), note_amount, min_payout).into_val(e),
-                sub_invokes: &[],
-            }],
+            sub_invokes: &[],
         },
     }]);
 }
 
-fn sign_cancel_redemption(
-    e: &Env,
-    exit_id: &Address,
-    cover_id: &Address,
-    dealer: &Address,
-    quote_id: u64,
-) {
+fn sign_cancel_redemption(e: &Env, exit_id: &Address, dealer: &Address, quote_id: u64) {
     e.mock_auths(&[MockAuth {
         address: dealer,
         invoke: &MockAuthInvoke {
             contract: exit_id,
             fn_name: "cancel_redemption",
             args: (quote_id,).into_val(e),
-            sub_invokes: &[MockAuthInvoke {
-                contract: cover_id,
-                fn_name: "cancel_redeem",
-                args: (dealer.clone(),).into_val(e),
-                sub_invokes: &[],
-            }],
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+fn sign_claim(e: &Env, exit_id: &Address, dealer: &Address, quote_id: u64) {
+    e.mock_auths(&[MockAuth {
+        address: dealer,
+        invoke: &MockAuthInvoke {
+            contract: exit_id,
+            fn_name: "claim",
+            args: (quote_id,).into_val(e),
+            sub_invokes: &[],
         },
     }]);
 }
@@ -436,7 +471,8 @@ fn create_and_execute_quote(
         &expires_at,
     );
     f.env.mock_all_auths();
-    sign_execute_full(cf, exit_id, quote_id, dealer, bidder);
+    authorize_holder(cf, exit_id, quote_id);
+    sign_execute_full(cf, exit_id, quote_id, bidder);
     exit.execute(&quote_id);
     f.env.mock_all_auths();
     quote_id
@@ -449,6 +485,7 @@ fn composition_bidder_position_unwinds_to_registered_dealer_under_real_auth() {
     let f = &cf.f;
     let bidder = &s.bidder;
     let dealer = setup_dealer(cf, 2 * RESERVE);
+    cf.cover.register_redeemer(&dealer);
     let debt = cf.usdc_debt(bidder);
     let note_underlying = underlying_of(f, &f.note.id, s.note_b);
     let cash_underlying = underlying_of(f, &f.usdc.id, s.usdc_b);
@@ -605,13 +642,25 @@ fn happy_path_quote_repays_debt_delivers_note_and_pays_bidder() {
         &expires_at,
     );
     f.env.mock_all_auths();
+    let holder = authorize_holder(cf, &exit_id, quote_id);
+    assert_eq!(exit.quote(&quote_id).holder, holder);
+    assert_eq!(
+        HolderClient::new(&f.env, &holder).config(),
+        HolderConfig {
+            dealer_exit: exit_id.clone(),
+            dealer: dealer.clone(),
+            cover: cf.cover_id.clone(),
+            gated: f.gated.id.clone(),
+            quote_id,
+        }
+    );
 
     let dealer_usdc_after_deposit = f.usdc.token.balance(&dealer);
     assert_eq!(dealer_usdc_after_deposit, 2_000 * SCALAR_7 - deposit);
     assert_eq!(exit.capacity(&dealer), deposit);
     assert_eq!(f.usdc.token.balance(&exit_id), deposit);
 
-    sign_execute_full(cf, &exit_id, quote_id, &dealer, &s.bidder);
+    sign_execute_full(cf, &exit_id, quote_id, &s.bidder);
     exit.execute(&quote_id);
     f.env.mock_all_auths();
 
@@ -620,12 +669,14 @@ fn happy_path_quote_repays_debt_delivers_note_and_pays_bidder() {
     assert_eq!(quote.note_amount, s.note_b);
     assert_eq!(quote.debt_repaid, debt);
     assert_eq!(quote.net_paid, net);
+    assert_eq!(quote.min_payout, 0);
     assert_eq!(quote.payout, 0);
     assert_eq!(exit.capacity(&dealer), deposit - PRICE);
     assert_eq!(f.usdc.token.balance(&exit_id), deposit - PRICE);
 
     assert_eq!(f.usdc.token.balance(&dealer), dealer_usdc_after_deposit);
-    assert_eq!(f.note.token.balance(&dealer), s.note_b);
+    assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&holder), s.note_b);
     assert_eq!(f.gated.token.balance(&dealer), 0);
     assert_eq!(
         f.usdc.token.balance(&s.bidder),
@@ -644,22 +695,16 @@ fn happy_path_quote_repays_debt_delivers_note_and_pays_bidder() {
     assert_eq!(cf.cover.pooled_gated(), s.note_b);
     assert_eq!(f.gated.token.balance(&cf.cover_id), s.note_b);
 
-    sign_request_redemption(
-        &f.env,
-        &exit_id,
-        &cf.cover_id,
-        &dealer,
-        quote_id,
-        s.note_b,
-        0,
-    );
+    sign_request_redemption(&f.env, &exit_id, &dealer, quote_id, 0);
     exit.request_redemption(&quote_id, &0);
     f.env.mock_all_auths();
     assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&holder), 0);
     assert_eq!(exit.quote(&quote_id).status, QuoteStatus::RedemptionPending);
     assert_eq!(cf.cover.pooled_notes(), s.note_b);
     assert_eq!(cf.cover.pooled_gated(), s.note_b);
     assert_eq!(f.gated.token.balance(&dealer), 0);
+    assert_eq!(f.gated.token.balance(&holder), 0);
     assert_eq!(f.gated.token.balance(&s.bidder), 0);
 
     // Delayed delivery: completion before the cover's ready ledger reverts and
@@ -674,6 +719,7 @@ fn happy_path_quote_repays_debt_delivers_note_and_pays_bidder() {
     assert_eq!(exit.quote(&quote_id).status, QuoteStatus::RedemptionPending);
     assert_eq!(f.note.token.balance(&dealer), 0);
     assert_eq!(f.gated.token.balance(&dealer), 0);
+    assert_eq!(f.gated.token.balance(&holder), 0);
     assert_eq!(cf.cover.pooled_notes(), s.note_b);
     assert_eq!(cf.cover.pooled_gated(), s.note_b);
 
@@ -682,9 +728,20 @@ fn happy_path_quote_repays_debt_delivers_note_and_pays_bidder() {
     exit.complete_redemption(&quote_id);
     f.env.mock_all_auths();
     let quote = exit.quote(&quote_id);
+    assert_eq!(quote.status, QuoteStatus::Claimable);
+    assert_eq!(quote.payout, s.note_b);
+    assert_eq!(f.gated.token.balance(&holder), s.note_b);
+    assert_eq!(f.gated.token.balance(&dealer), 0);
+    assert_eq!(f.gated.token.balance(&s.bidder), 0);
+
+    sign_claim(&f.env, &exit_id, &dealer, quote_id);
+    exit.claim(&quote_id);
+    f.env.mock_all_auths();
+    let quote = exit.quote(&quote_id);
     assert_eq!(quote.status, QuoteStatus::Completed);
     assert_eq!(quote.payout, s.note_b);
     assert_eq!(f.gated.token.balance(&dealer), s.note_b);
+    assert_eq!(f.gated.token.balance(&holder), 0);
     assert_eq!(f.gated.token.balance(&s.bidder), 0);
     assert_eq!(f.gated.token.balance(&cf.cover_id), 0);
     assert_eq!(cf.cover.pooled_notes(), 0);
@@ -850,14 +907,16 @@ fn proceeds_below_minimum_are_rejected_and_exact_minimum_executes() {
     );
     let accepted_id = exit.create_quote(&dealer, &s.bidder, &PRICE, &net, &s.note_b, &expires_at);
     f.env.mock_all_auths();
-    sign_execute_full(cf, &exit_id, accepted_id, &dealer, &s.bidder);
+    let holder = authorize_holder(cf, &exit_id, accepted_id);
+    sign_execute_full(cf, &exit_id, accepted_id, &s.bidder);
     exit.execute(&accepted_id);
     f.env.mock_all_auths();
     let quote = exit.quote(&accepted_id);
     assert_eq!(quote.status, QuoteStatus::Executed);
     assert_eq!(quote.net_paid, net);
     assert_eq!(quote.debt_repaid, debt);
-    assert_eq!(f.note.token.balance(&dealer), s.note_b);
+    assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&holder), s.note_b);
     assert_eq!(exit.capacity(&dealer), 0);
     assert_eq!(cf.usdc_debt(&s.bidder), 0);
 }
@@ -896,6 +955,7 @@ fn insufficient_dealer_capacity_is_rejected_and_topping_up_executes() {
         &expires_at,
     );
     f.env.mock_all_auths();
+    let holder = authorize_holder(cf, &exit_id, quote_id);
 
     sign_execute_root(&f.env, &exit_id, &s.bidder, quote_id);
     let short_capacity = exit.try_execute(&quote_id);
@@ -924,7 +984,7 @@ fn insufficient_dealer_capacity_is_rejected_and_topping_up_executes() {
     exit.deposit(&dealer, &1);
     f.env.mock_all_auths();
     assert_eq!(exit.capacity(&dealer), PRICE);
-    sign_execute_full(cf, &exit_id, quote_id, &dealer, &s.bidder);
+    sign_execute_full(cf, &exit_id, quote_id, &s.bidder);
     exit.execute(&quote_id);
     f.env.mock_all_auths();
 
@@ -932,7 +992,8 @@ fn insufficient_dealer_capacity_is_rejected_and_topping_up_executes() {
     assert_eq!(exit.capacity(&dealer), 0);
     assert_eq!(f.usdc.token.balance(&exit_id), 0);
     assert_eq!(f.usdc.token.balance(&dealer), 0);
-    assert_eq!(f.note.token.balance(&dealer), s.note_b);
+    assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&holder), s.note_b);
     assert_eq!(cf.usdc_debt(&s.bidder), 0);
     assert_eq!(
         f.usdc.token.balance(&s.bidder),
@@ -985,8 +1046,8 @@ fn unauthorized_dealer_is_rejected_at_quote_execution_and_withdrawal() {
     );
     f.env.mock_all_auths();
 
-    // An approved and registered dealer whose issuer authorization is revoked
-    // after quoting cannot execute.
+    // An approved dealer whose issuer authorization is revoked after quoting
+    // cannot execute.
     let dealer = setup_dealer(cf, PRICE);
     sign_deposit(&f.env, &exit_id, &f.usdc.id, &dealer, PRICE);
     exit.deposit(&dealer, &PRICE);
@@ -1034,18 +1095,20 @@ fn unauthorized_dealer_is_rejected_at_quote_execution_and_withdrawal() {
     assert_eq!(f.usdc.token.balance(&s.escrow_id), 0);
     assert_eq!(f.gated.token.balance(&s.escrow_id), 0);
 
-    // An authorized dealer that has not registered as a redeemer cannot
-    // receive NOTE: Blend's NOTE withdrawal reverts the whole execution.
-    let unregistered = f.approved_holder(0);
-    assert!(f.gated.admin.authorized(&unregistered));
-    f.usdc.admin.mint(&unregistered, &PRICE);
-    sign_deposit(&f.env, &exit_id, &f.usdc.id, &unregistered, PRICE);
-    exit.deposit(&unregistered, &PRICE);
+    // The quote holder must be authorized on GATED by the issuer and
+    // registered on the cover before execution. An authorized dealer alone is
+    // not enough: Blend's NOTE withdrawal to an unregistered holder reverts
+    // the whole execution.
+    let dealer2 = f.approved_holder(0);
+    assert!(f.gated.admin.authorized(&dealer2));
+    f.usdc.admin.mint(&dealer2, &PRICE);
+    sign_deposit(&f.env, &exit_id, &f.usdc.id, &dealer2, PRICE);
+    exit.deposit(&dealer2, &PRICE);
     f.env.mock_all_auths();
     sign_create_quote(
         &f.env,
         &exit_id,
-        &unregistered,
+        &dealer2,
         &s.bidder,
         PRICE,
         MIN_PROCEEDS,
@@ -1053,7 +1116,7 @@ fn unauthorized_dealer_is_rejected_at_quote_execution_and_withdrawal() {
         expires_at,
     );
     let unregistered_quote = exit.create_quote(
-        &unregistered,
+        &dealer2,
         &s.bidder,
         &PRICE,
         &MIN_PROCEEDS,
@@ -1061,8 +1124,10 @@ fn unauthorized_dealer_is_rejected_at_quote_execution_and_withdrawal() {
         &expires_at,
     );
     f.env.mock_all_auths();
+    let holder = exit.quote(&unregistered_quote).holder;
+    assert!(!f.gated.admin.authorized(&holder));
     let bidder_usdc_before = f.usdc.token.balance(&s.bidder);
-    sign_execute_full(cf, &exit_id, unregistered_quote, &unregistered, &s.bidder);
+    sign_execute_full(cf, &exit_id, unregistered_quote, &s.bidder);
     let blocked = exit.try_execute(&unregistered_quote);
     assert_eq!(
         blocked.err().unwrap().unwrap(),
@@ -1071,10 +1136,10 @@ fn unauthorized_dealer_is_rejected_at_quote_execution_and_withdrawal() {
     f.env.mock_all_auths();
     assert_eq!(exit.quote(&unregistered_quote).status, QuoteStatus::Open);
     assert_eq!(exit.capacity(&dealer), PRICE);
-    assert_eq!(exit.capacity(&unregistered), PRICE);
+    assert_eq!(exit.capacity(&dealer2), PRICE);
     assert_eq!(f.usdc.token.balance(&exit_id), 2 * PRICE);
-    assert_eq!(f.note.token.balance(&unregistered), 0);
-    assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&holder), 0);
+    assert_eq!(f.note.token.balance(&dealer2), 0);
     assert_eq!(f.usdc.token.balance(&s.bidder), bidder_usdc_before);
     assert_eq!(cf.usdc_debt(&s.bidder), debt);
     assert_eq!(position_collateral(f, &s.bidder, &f.note.id), s.note_b);
@@ -1087,6 +1152,33 @@ fn unauthorized_dealer_is_rejected_at_quote_execution_and_withdrawal() {
     assert_eq!(f.usdc.token.balance(&s.buyer), RESERVE);
     assert_eq!(f.usdc.token.balance(&s.escrow_id), 0);
     assert_eq!(f.gated.token.balance(&s.escrow_id), 0);
+
+    // Registration fails until the issuer authorizes the holder on GATED and
+    // leaves the quote and pool unchanged.
+    f.env.mock_all_auths();
+    let not_authorized = exit.try_register_holder(&unregistered_quote);
+    assert_eq!(
+        not_authorized.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::NotAuthorized as u32)
+    );
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&unregistered_quote).status, QuoteStatus::Open);
+    assert_eq!(exit.capacity(&dealer2), PRICE);
+    assert_eq!(cf.cover.pooled_notes(), s.note_b);
+    assert_eq!(cf.cover.pooled_gated(), s.note_b);
+
+    f.gated.admin.set_authorized(&holder, &true);
+    exit.register_holder(&unregistered_quote);
+    f.env.mock_all_auths();
+    sign_execute_full(cf, &exit_id, unregistered_quote, &s.bidder);
+    exit.execute(&unregistered_quote);
+    f.env.mock_all_auths();
+    assert_eq!(
+        exit.quote(&unregistered_quote).status,
+        QuoteStatus::Executed
+    );
+    assert_eq!(exit.capacity(&dealer2), 0);
+    assert_eq!(f.note.token.balance(&holder), s.note_b);
 }
 
 #[test]
@@ -1120,16 +1212,18 @@ fn executed_quote_cannot_be_replayed_and_redemption_cannot_repeat() {
         &expires_at,
     );
     f.env.mock_all_auths();
+    let holder = authorize_holder(cf, &exit_id, quote_id);
     let debt = cf.usdc_debt(&s.bidder);
     let net = PRICE - debt;
     let cash_returned = recovered_underlying(f, &f.usdc.id, s.usdc_b);
-    sign_execute_full(cf, &exit_id, quote_id, &dealer, &s.bidder);
+    sign_execute_full(cf, &exit_id, quote_id, &s.bidder);
     exit.execute(&quote_id);
     f.env.mock_all_auths();
 
     let bidder_usdc = RESERVE + cash_returned + net;
     assert_eq!(f.usdc.token.balance(&s.bidder), bidder_usdc);
-    assert_eq!(f.note.token.balance(&dealer), s.note_b);
+    assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&holder), s.note_b);
     assert_eq!(exit.capacity(&dealer), 0);
 
     // Replaying the executed quote changes nothing and fails before auth.
@@ -1141,7 +1235,8 @@ fn executed_quote_cannot_be_replayed_and_redemption_cannot_repeat() {
     );
     f.env.mock_all_auths();
     assert_eq!(f.usdc.token.balance(&s.bidder), bidder_usdc);
-    assert_eq!(f.note.token.balance(&dealer), s.note_b);
+    assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&holder), s.note_b);
     assert_eq!(exit.capacity(&dealer), 0);
     assert_eq!(f.usdc.token.balance(&exit_id), 0);
     assert_eq!(cf.cover.pooled_notes(), s.note_b);
@@ -1152,29 +1247,14 @@ fn executed_quote_cannot_be_replayed_and_redemption_cannot_repeat() {
     assert_eq!(f.usdc.token.balance(&s.escrow_id), 0);
     assert_eq!(f.gated.token.balance(&s.escrow_id), 0);
 
-    sign_request_redemption(
-        &f.env,
-        &exit_id,
-        &cf.cover_id,
-        &dealer,
-        quote_id,
-        s.note_b,
-        0,
-    );
+    sign_request_redemption(&f.env, &exit_id, &dealer, quote_id, 0);
     exit.request_redemption(&quote_id, &0);
     f.env.mock_all_auths();
     assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&holder), 0);
 
-    // A second request while one is pending is rejected by the cover.
-    sign_request_redemption(
-        &f.env,
-        &exit_id,
-        &cf.cover_id,
-        &dealer,
-        quote_id,
-        s.note_b,
-        0,
-    );
+    // A second request while one is pending is rejected.
+    sign_request_redemption(&f.env, &exit_id, &dealer, quote_id, 0);
     let pending = exit.try_request_redemption(&quote_id, &0);
     assert_eq!(
         pending.err().unwrap().unwrap(),
@@ -1182,7 +1262,7 @@ fn executed_quote_cannot_be_replayed_and_redemption_cannot_repeat() {
     );
     f.env.mock_all_auths();
     assert_eq!(exit.quote(&quote_id).status, QuoteStatus::RedemptionPending);
-    assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&holder), 0);
     assert_eq!(cf.cover.pooled_notes(), s.note_b);
     assert_eq!(cf.cover.pooled_gated(), s.note_b);
 
@@ -1190,12 +1270,21 @@ fn executed_quote_cannot_be_replayed_and_redemption_cannot_repeat() {
     f.env.mock_auths(&[]);
     exit.complete_redemption(&quote_id);
     f.env.mock_all_auths();
-    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Completed);
-    assert_eq!(f.gated.token.balance(&dealer), s.note_b);
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&quote_id).payout, s.note_b);
+    assert_eq!(f.gated.token.balance(&holder), s.note_b);
+    assert_eq!(f.gated.token.balance(&dealer), 0);
     assert_eq!(f.usdc.token.balance(&s.bidder), bidder_usdc);
     assert_eq!(f.gated.token.balance(&s.bidder), 0);
 
-    // Neither completion nor a fresh redemption request can replay.
+    sign_claim(&f.env, &exit_id, &dealer, quote_id);
+    exit.claim(&quote_id);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Completed);
+    assert_eq!(f.gated.token.balance(&dealer), s.note_b);
+    assert_eq!(f.gated.token.balance(&holder), 0);
+
+    // Neither completion, claim nor a fresh redemption request can replay.
     f.env.mock_auths(&[]);
     let complete_again = exit.try_complete_redemption(&quote_id);
     assert_eq!(
@@ -1207,8 +1296,14 @@ fn executed_quote_cannot_be_replayed_and_redemption_cannot_repeat() {
         request_again.err().unwrap().unwrap(),
         quote_error(DealerError::WrongStatus)
     );
+    let claim_again = exit.try_claim(&quote_id);
+    assert_eq!(
+        claim_again.err().unwrap().unwrap(),
+        quote_error(DealerError::WrongStatus)
+    );
     f.env.mock_all_auths();
     assert_eq!(f.gated.token.balance(&dealer), s.note_b);
+    assert_eq!(f.gated.token.balance(&holder), 0);
     assert_eq!(f.gated.token.balance(&s.bidder), 0);
     assert_eq!(f.gated.token.balance(&cf.cover_id), 0);
     assert_eq!(cf.cover.pooled_notes(), 0);
@@ -1246,28 +1341,22 @@ fn impaired_pool_reduces_dealer_redemption_but_not_bidder_proceeds() {
         &expires_at,
     );
     f.env.mock_all_auths();
+    let holder = authorize_holder(cf, &exit_id, quote_id);
     let debt = cf.usdc_debt(&s.bidder);
     let net = PRICE - debt;
     let cash_returned = recovered_underlying(f, &f.usdc.id, s.usdc_b);
-    sign_execute_full(cf, &exit_id, quote_id, &dealer, &s.bidder);
+    sign_execute_full(cf, &exit_id, quote_id, &s.bidder);
     exit.execute(&quote_id);
     f.env.mock_all_auths();
     let bidder_usdc = RESERVE + cash_returned + net;
     assert_eq!(f.usdc.token.balance(&s.bidder), bidder_usdc);
-    assert_eq!(f.note.token.balance(&dealer), s.note_b);
+    assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&holder), s.note_b);
 
-    sign_request_redemption(
-        &f.env,
-        &exit_id,
-        &cf.cover_id,
-        &dealer,
-        quote_id,
-        s.note_b,
-        0,
-    );
+    sign_request_redemption(&f.env, &exit_id, &dealer, quote_id, 0);
     exit.request_redemption(&quote_id, &0);
     f.env.mock_all_auths();
-    assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&holder), 0);
 
     // The issuer claws back 200 GATED from the shared pool during the delay.
     let impairment = 200 * SCALAR_7;
@@ -1294,10 +1383,19 @@ fn impaired_pool_reduces_dealer_redemption_but_not_bidder_proceeds() {
     exit.complete_redemption(&quote_id);
     f.env.mock_all_auths();
     let quote = exit.quote(&quote_id);
-    assert_eq!(quote.status, QuoteStatus::Completed);
+    assert_eq!(quote.status, QuoteStatus::Claimable);
     assert_eq!(quote.note_amount, s.note_b);
     assert_eq!(quote.payout, expected_payout);
+    assert_eq!(f.gated.token.balance(&holder), expected_payout);
+    assert_eq!(f.gated.token.balance(&dealer), 0);
+    sign_claim(&f.env, &exit_id, &dealer, quote_id);
+    exit.claim(&quote_id);
+    f.env.mock_all_auths();
+    let quote = exit.quote(&quote_id);
+    assert_eq!(quote.status, QuoteStatus::Completed);
+    assert_eq!(quote.payout, expected_payout);
     assert_eq!(f.gated.token.balance(&dealer), expected_payout);
+    assert_eq!(f.gated.token.balance(&holder), 0);
     assert_eq!(f.gated.token.balance(&s.bidder), 0);
     assert!(!f.gated.admin.authorized(&s.bidder));
     assert_eq!(f.gated.token.balance(&cf.cover_id), 0);
@@ -1354,9 +1452,10 @@ fn note_output_below_minimum_is_rejected_and_exact_minimum_executes() {
         &expires_at,
     );
     f.env.mock_all_auths();
+    let rejected_holder = authorize_holder(cf, &exit_id, rejected_id);
     assert_eq!(exit.quote(&rejected_id).min_note_out, below_floor);
 
-    sign_execute_full(cf, &exit_id, rejected_id, &dealer, &s.bidder);
+    sign_execute_full(cf, &exit_id, rejected_id, &s.bidder);
     let rejected = exit.try_execute(&rejected_id);
     assert_eq!(
         rejected.err().unwrap().unwrap(),
@@ -1368,6 +1467,7 @@ fn note_output_below_minimum_is_rejected_and_exact_minimum_executes() {
     assert_eq!(f.usdc.token.balance(&exit_id), PRICE);
     assert_eq!(f.usdc.token.balance(&dealer), 0);
     assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&rejected_holder), 0);
     assert_eq!(f.gated.token.balance(&dealer), 0);
     assert_eq!(f.usdc.token.balance(&s.bidder), RESERVE);
     assert_eq!(f.note.token.balance(&s.bidder), 0);
@@ -1401,8 +1501,9 @@ fn note_output_below_minimum_is_rejected_and_exact_minimum_executes() {
         &expires_at,
     );
     f.env.mock_all_auths();
+    let accepted_holder = authorize_holder(cf, &exit_id, accepted_id);
     assert_eq!(exit.quote(&accepted_id).min_note_out, s.note_b);
-    sign_execute_full(cf, &exit_id, accepted_id, &dealer, &s.bidder);
+    sign_execute_full(cf, &exit_id, accepted_id, &s.bidder);
     exit.execute(&accepted_id);
     f.env.mock_all_auths();
 
@@ -1413,7 +1514,8 @@ fn note_output_below_minimum_is_rejected_and_exact_minimum_executes() {
     assert_eq!(quote.net_paid, PRICE - debt);
     assert_eq!(exit.capacity(&dealer), 0);
     assert_eq!(f.usdc.token.balance(&exit_id), 0);
-    assert_eq!(f.note.token.balance(&dealer), s.note_b);
+    assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&accepted_holder), s.note_b);
     assert_eq!(
         f.usdc.token.balance(&s.bidder),
         RESERVE + recovered_underlying(f, &f.usdc.id, s.usdc_b) + (PRICE - debt)
@@ -1426,7 +1528,7 @@ fn note_output_below_minimum_is_rejected_and_exact_minimum_executes() {
 }
 
 #[test]
-fn two_executed_quotes_allow_one_outstanding_redemption_per_dealer() {
+fn two_executed_quotes_support_parallel_same_dealer_redemptions() {
     let cf = CoverFixture::new_without_snapshots();
     let p1 = open_position(&cf);
     let p2 = open_position(&cf);
@@ -1444,9 +1546,19 @@ fn two_executed_quotes_allow_one_outstanding_redemption_per_dealer() {
 
     let q1 = create_and_execute_quote(&cf, &exit_id, &dealer, &p1.bidder, p1.note_b);
     let q2 = create_and_execute_quote(&cf, &exit_id, &dealer, &p2.bidder, p2.note_b);
+    let h1 = exit.quote(&q1).holder;
+    let h2 = exit.quote(&q2).holder;
+    assert_ne!(h1, h2);
     assert_eq!(exit.quote(&q1).status, QuoteStatus::Executed);
     assert_eq!(exit.quote(&q2).status, QuoteStatus::Executed);
-    assert_eq!(f.note.token.balance(&dealer), 2 * COLLATERAL);
+    assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&h1), p1.note_b);
+    assert_eq!(f.note.token.balance(&h2), p2.note_b);
+    assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(
+        f.note.token.balance(&h1) + f.note.token.balance(&h2),
+        2 * COLLATERAL
+    );
     assert_eq!(exit.capacity(&dealer), 0);
     for bidder in [&p1.bidder, &p2.bidder] {
         let positions = f.pool.get_positions(bidder);
@@ -1456,49 +1568,60 @@ fn two_executed_quotes_allow_one_outstanding_redemption_per_dealer() {
         assert_eq!(cf.usdc_debt(bidder), 0);
     }
 
-    sign_request_redemption(&f.env, &exit_id, &cf.cover_id, &dealer, q1, p1.note_b, 0);
+    sign_request_redemption(&f.env, &exit_id, &dealer, q1, 0);
     exit.request_redemption(&q1, &0);
     f.env.mock_all_auths();
     assert_eq!(exit.quote(&q1).status, QuoteStatus::RedemptionPending);
-    assert_eq!(f.note.token.balance(&dealer), COLLATERAL);
+    assert_eq!(f.note.token.balance(&h1), 0);
+    assert_eq!(f.note.token.balance(&h2), p2.note_b);
 
-    sign_request_redemption(&f.env, &exit_id, &cf.cover_id, &dealer, q2, p2.note_b, 0);
-    let blocked = exit.try_request_redemption(&q2, &0);
-    assert_eq!(
-        blocked.err().unwrap().unwrap(),
-        quote_error(DealerError::RedemptionPending)
-    );
+    sign_request_redemption(&f.env, &exit_id, &dealer, q2, 0);
+    exit.request_redemption(&q2, &0);
     f.env.mock_all_auths();
-    assert_eq!(exit.quote(&q2).status, QuoteStatus::Executed);
-    assert_eq!(f.note.token.balance(&dealer), COLLATERAL);
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::RedemptionPending);
+    assert_eq!(f.note.token.balance(&h1), 0);
+    assert_eq!(f.note.token.balance(&h2), 0);
     assert_eq!(cf.cover.pooled_notes(), 2 * COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), 2 * COLLATERAL);
 
     f.jump_blocks(REDEEM_DELAY);
     f.env.mock_auths(&[]);
     exit.complete_redemption(&q1);
     f.env.mock_all_auths();
-    assert_eq!(exit.quote(&q1).status, QuoteStatus::Completed);
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::Claimable);
     assert_eq!(exit.quote(&q1).payout, p1.note_b);
-    assert_eq!(exit.quote(&q2).status, QuoteStatus::Executed);
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::RedemptionPending);
     assert_eq!(exit.quote(&q2).payout, 0);
-    assert_eq!(f.gated.token.balance(&dealer), p1.note_b);
+    assert_eq!(f.gated.token.balance(&h1), p1.note_b);
+    assert_eq!(f.gated.token.balance(&h2), 0);
+    assert_eq!(f.gated.token.balance(&dealer), 0);
     assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
     assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
 
-    sign_request_redemption(&f.env, &exit_id, &cf.cover_id, &dealer, q2, p2.note_b, 0);
-    exit.request_redemption(&q2, &0);
+    sign_claim(&f.env, &exit_id, &dealer, q1);
+    exit.claim(&q1);
     f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::Completed);
+    assert_eq!(f.gated.token.balance(&dealer), p1.note_b);
+    assert_eq!(f.gated.token.balance(&h1), 0);
+    assert_eq!(f.gated.token.balance(&h2), 0);
     assert_eq!(exit.quote(&q2).status, QuoteStatus::RedemptionPending);
-    assert_eq!(f.note.token.balance(&dealer), 0);
 
-    f.jump_blocks(REDEEM_DELAY);
     f.env.mock_auths(&[]);
     exit.complete_redemption(&q2);
     f.env.mock_all_auths();
-    assert_eq!(exit.quote(&q2).status, QuoteStatus::Completed);
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::Claimable);
     assert_eq!(exit.quote(&q2).payout, p2.note_b);
     assert_eq!(exit.quote(&q1).payout, p1.note_b);
+    assert_eq!(f.gated.token.balance(&h2), p2.note_b);
+    sign_claim(&f.env, &exit_id, &dealer, q2);
+    exit.claim(&q2);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::Completed);
     assert_eq!(f.gated.token.balance(&dealer), 2 * COLLATERAL);
+    assert_eq!(f.gated.token.balance(&h1), 0);
+    assert_eq!(f.gated.token.balance(&h2), 0);
     assert_eq!(cf.cover.pooled_notes(), 0);
     assert_eq!(cf.cover.pooled_gated(), 0);
     assert_eq!(f.gated.token.balance(&cf.cover_id), 0);
@@ -1556,28 +1679,25 @@ fn cancelled_redemption_restores_note_and_cannot_pay() {
     exit.deposit(&dealer, &PRICE);
     f.env.mock_all_auths();
     let quote_id = create_and_execute_quote(cf, &exit_id, &dealer, &s.bidder, s.note_b);
+    let holder = exit.quote(&quote_id).holder;
 
-    sign_request_redemption(
-        &f.env,
-        &exit_id,
-        &cf.cover_id,
-        &dealer,
-        quote_id,
-        s.note_b,
-        0,
-    );
+    sign_request_redemption(&f.env, &exit_id, &dealer, quote_id, 0);
     exit.request_redemption(&quote_id, &0);
     f.env.mock_all_auths();
     assert_eq!(exit.quote(&quote_id).status, QuoteStatus::RedemptionPending);
     assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&holder), 0);
 
-    sign_cancel_redemption(&f.env, &exit_id, &cf.cover_id, &dealer, quote_id);
+    sign_cancel_redemption(&f.env, &exit_id, &dealer, quote_id);
     exit.cancel_redemption(&quote_id);
     f.env.mock_all_auths();
     assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Executed);
+    assert_eq!(exit.quote(&quote_id).min_payout, 0);
     assert_eq!(exit.quote(&quote_id).payout, 0);
-    assert_eq!(f.note.token.balance(&dealer), s.note_b);
+    assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&holder), s.note_b);
     assert_eq!(f.gated.token.balance(&dealer), 0);
+    assert_eq!(f.gated.token.balance(&holder), 0);
     assert_eq!(cf.cover.pooled_notes(), s.note_b);
     assert_eq!(cf.cover.pooled_gated(), s.note_b);
 
@@ -1596,7 +1716,8 @@ fn cancelled_redemption_restores_note_and_cannot_pay() {
     f.env.mock_all_auths();
     assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Executed);
     assert_eq!(f.gated.token.balance(&dealer), 0);
-    assert_eq!(f.note.token.balance(&dealer), s.note_b);
+    assert_eq!(f.gated.token.balance(&holder), 0);
+    assert_eq!(f.note.token.balance(&holder), s.note_b);
     assert_eq!(f.gated.token.balance(&cf.cover_id), s.note_b);
     assert_eq!(cf.cover.pooled_notes(), s.note_b);
     assert_eq!(cf.cover.pooled_gated(), s.note_b);
@@ -1614,16 +1735,9 @@ fn completed_redemption_cannot_pay_twice() {
     exit.deposit(&dealer, &PRICE);
     f.env.mock_all_auths();
     let quote_id = create_and_execute_quote(cf, &exit_id, &dealer, &s.bidder, s.note_b);
+    let holder = exit.quote(&quote_id).holder;
 
-    sign_request_redemption(
-        &f.env,
-        &exit_id,
-        &cf.cover_id,
-        &dealer,
-        quote_id,
-        s.note_b,
-        0,
-    );
+    sign_request_redemption(&f.env, &exit_id, &dealer, quote_id, 0);
     exit.request_redemption(&quote_id, &0);
     f.env.mock_all_auths();
     assert_eq!(exit.quote(&quote_id).status, QuoteStatus::RedemptionPending);
@@ -1631,9 +1745,27 @@ fn completed_redemption_cannot_pay_twice() {
     f.env.mock_auths(&[]);
     exit.complete_redemption(&quote_id);
     f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&quote_id).payout, s.note_b);
+    assert_eq!(f.gated.token.balance(&holder), s.note_b);
+    assert_eq!(f.gated.token.balance(&dealer), 0);
+
+    let attacker = Address::generate(&f.env);
+    sign_claim(&f.env, &exit_id, &attacker, quote_id);
+    let denied_claim = exit.try_claim(&quote_id);
+    assert!(denied_claim.is_err());
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Claimable);
+    assert_eq!(f.gated.token.balance(&holder), s.note_b);
+    assert_eq!(f.gated.token.balance(&dealer), 0);
+
+    sign_claim(&f.env, &exit_id, &dealer, quote_id);
+    exit.claim(&quote_id);
+    f.env.mock_all_auths();
     assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Completed);
     assert_eq!(exit.quote(&quote_id).payout, s.note_b);
     assert_eq!(f.gated.token.balance(&dealer), s.note_b);
+    assert_eq!(f.gated.token.balance(&holder), 0);
 
     f.env.mock_auths(&[]);
     let complete_again = exit.try_complete_redemption(&quote_id);
@@ -1651,139 +1783,143 @@ fn completed_redemption_cannot_pay_twice() {
         request_again.err().unwrap().unwrap(),
         quote_error(DealerError::WrongStatus)
     );
+    let claim_again = exit.try_claim(&quote_id);
+    assert_eq!(
+        claim_again.err().unwrap().unwrap(),
+        quote_error(DealerError::WrongStatus)
+    );
     f.env.mock_all_auths();
     assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Completed);
     assert_eq!(exit.quote(&quote_id).payout, s.note_b);
     assert_eq!(f.gated.token.balance(&dealer), s.note_b);
+    assert_eq!(f.gated.token.balance(&holder), 0);
     assert_eq!(f.gated.token.balance(&cf.cover_id), 0);
     assert_eq!(cf.cover.pooled_notes(), 0);
     assert_eq!(cf.cover.pooled_gated(), 0);
 }
 
 #[test]
-fn request_opened_directly_on_cover_is_detected() {
-    let s = setup_position();
-    let cf = &s.cf;
+fn equal_value_cover_request_cannot_cancel_or_complete_quote() {
+    let cf = CoverFixture::new_without_snapshots();
+    let p1 = open_position(&cf);
+    let p2 = open_position(&cf);
     let f = &cf.f;
-    let exit_id = deploy_dealer_exit(cf);
+    let exit_id = deploy_dealer_exit(&cf);
     let exit = DealerExitClient::new(&f.env, &exit_id);
-    let dealer = setup_dealer(cf, PRICE);
-    sign_deposit(&f.env, &exit_id, &f.usdc.id, &dealer, PRICE);
-    exit.deposit(&dealer, &PRICE);
+    let dealer = setup_dealer(&cf, 2 * PRICE);
+    sign_deposit(&f.env, &exit_id, &f.usdc.id, &dealer, 2 * PRICE);
+    exit.deposit(&dealer, &(2 * PRICE));
     f.env.mock_all_auths();
-    let quote_id = create_and_execute_quote(cf, &exit_id, &dealer, &s.bidder, s.note_b);
+    let q1 = create_and_execute_quote(&cf, &exit_id, &dealer, &p1.bidder, p1.note_b);
+    let q2 = create_and_execute_quote(&cf, &exit_id, &dealer, &p2.bidder, p2.note_b);
+    let h1 = exit.quote(&q1).holder;
+    let h2 = exit.quote(&q2).holder;
+    assert_ne!(h1, h2);
+    assert_eq!(exit.quote(&q1).note_amount, p1.note_b);
+    assert_eq!(exit.quote(&q2).note_amount, p2.note_b);
 
-    // The dealer bypasses dealer-exit and opens the request on the cover.
+    // Both requests have the same NOTE amount. q2's request becomes ready
+    // earlier and is completed directly on Cover; q1 must remain pending.
+    sign_request_redemption(&f.env, &exit_id, &dealer, q2, 0);
+    exit.request_redemption(&q2, &0);
+    f.env.mock_all_auths();
+    f.jump_blocks(REDEEM_DELAY - 1);
+    sign_request_redemption(&f.env, &exit_id, &dealer, q1, 0);
+    exit.request_redemption(&q1, &0);
+    f.env.mock_all_auths();
+    f.jump_blocks(1);
+    f.env.mock_auths(&[]);
+    cf.cover.complete_redeem(&h2);
+    f.env.mock_all_auths();
+    assert_eq!(f.gated.token.balance(&h2), p2.note_b);
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&q2).payout, 0);
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&q1).payout, 0);
+    assert_eq!(cf.cover.pooled_notes(), p1.note_b);
+    assert_eq!(cf.cover.pooled_gated(), p1.note_b);
+
+    // q1 is not yet ready: an unrelated equal-value completion cannot complete
+    // it, and the rejection leaves the quote and pool balances unchanged.
+    let notes_before = cf.cover.pooled_notes();
+    let gated_before = cf.cover.pooled_gated();
+    f.env.mock_auths(&[]);
+    let early = exit.try_complete_redemption(&q1);
+    assert_eq!(
+        early.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::RedeemTooEarly as u32)
+    );
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&q1).payout, 0);
+    assert_eq!(f.gated.token.balance(&h1), 0);
+    assert_eq!(cf.cover.pooled_notes(), notes_before);
+    assert_eq!(cf.cover.pooled_gated(), gated_before);
+
+    // Even the dealer cannot cancel q1's Cover request for the holder.
     f.env.mock_auths(&[MockAuth {
         address: &dealer,
         invoke: &MockAuthInvoke {
             contract: &cf.cover_id,
-            fn_name: "request_redeem",
-            args: (dealer.clone(), s.note_b, 0_i128).into_val(&f.env),
+            fn_name: "cancel_redeem",
+            args: (h1.clone(),).into_val(&f.env),
             sub_invokes: &[],
         },
     }]);
-    cf.cover.request_redeem(&dealer, &s.note_b, &0);
+    let cancel_cover = cf.cover.try_cancel_redeem(&h1);
+    assert!(cancel_cover.is_err());
     f.env.mock_all_auths();
-    assert_eq!(f.note.token.balance(&dealer), 0);
-    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Executed);
+    assert_eq!(f.note.token.balance(&h1), 0);
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&q1).payout, 0);
+    assert_eq!(cf.cover.pooled_notes(), notes_before);
+    assert_eq!(cf.cover.pooled_gated(), gated_before);
 
-    // Dealer-exit cannot open a second request and does not mark the quote
-    // pending; the cover state mismatch reverts atomically.
-    sign_request_redemption(
-        &f.env,
-        &exit_id,
-        &cf.cover_id,
-        &dealer,
-        quote_id,
-        s.note_b,
-        0,
-    );
-    let blocked = exit.try_request_redemption(&quote_id, &0);
+    // Claim before completion is rejected and changes nothing.
+    let claim_early = exit.try_claim(&q1);
     assert_eq!(
-        blocked.err().unwrap().unwrap(),
-        Error::from_contract_error(CoverError::RedeemPending as u32)
-    );
-    f.env.mock_all_auths();
-    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Executed);
-    assert_eq!(f.note.token.balance(&dealer), 0);
-    assert_eq!(f.gated.token.balance(&dealer), 0);
-    assert_eq!(cf.cover.pooled_notes(), s.note_b);
-    assert_eq!(cf.cover.pooled_gated(), s.note_b);
-
-    // Completion through dealer-exit has no recorded pending request.
-    f.env.mock_auths(&[]);
-    let direct_complete = exit.try_complete_redemption(&quote_id);
-    assert_eq!(
-        direct_complete.err().unwrap().unwrap(),
+        claim_early.err().unwrap().unwrap(),
         quote_error(DealerError::WrongStatus)
     );
     f.env.mock_all_auths();
-    assert_eq!(f.gated.token.balance(&dealer), 0);
+    assert_eq!(cf.cover.pooled_notes(), notes_before);
+    assert_eq!(cf.cover.pooled_gated(), gated_before);
 
-    // Clear the direct request, then open one through dealer-exit.
-    f.env.mock_auths(&[MockAuth {
-        address: &dealer,
-        invoke: &MockAuthInvoke {
-            contract: &cf.cover_id,
-            fn_name: "cancel_redeem",
-            args: (dealer.clone(),).into_val(&f.env),
-            sub_invokes: &[],
-        },
-    }]);
-    cf.cover.cancel_redeem(&dealer);
-    f.env.mock_all_auths();
-    assert_eq!(f.note.token.balance(&dealer), s.note_b);
-
-    sign_request_redemption(
-        &f.env,
-        &exit_id,
-        &cf.cover_id,
-        &dealer,
-        quote_id,
-        s.note_b,
-        0,
-    );
-    exit.request_redemption(&quote_id, &0);
-    f.env.mock_all_auths();
-    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::RedemptionPending);
-
-    // The dealer cancels directly on the cover while dealer-exit still records
-    // the pending request. Completion and cancellation through dealer-exit
-    // both fail closed and leave the quote unchanged.
-    f.env.mock_auths(&[MockAuth {
-        address: &dealer,
-        invoke: &MockAuthInvoke {
-            contract: &cf.cover_id,
-            fn_name: "cancel_redeem",
-            args: (dealer.clone(),).into_val(&f.env),
-            sub_invokes: &[],
-        },
-    }]);
-    cf.cover.cancel_redeem(&dealer);
-    f.env.mock_all_auths();
-    assert_eq!(f.note.token.balance(&dealer), s.note_b);
-
+    // After q1's own delay it completes through its own holder only.
+    f.jump_blocks(REDEEM_DELAY - 1);
     f.env.mock_auths(&[]);
-    let mismatch = exit.try_complete_redemption(&quote_id);
-    assert_eq!(
-        mismatch.err().unwrap().unwrap(),
-        Error::from_contract_error(CoverError::NoRedeemRequest as u32)
-    );
+    exit.complete_redemption(&q1);
     f.env.mock_all_auths();
-    sign_cancel_redemption(&f.env, &exit_id, &cf.cover_id, &dealer, quote_id);
-    let cancel_mismatch = exit.try_cancel_redemption(&quote_id);
-    assert_eq!(
-        cancel_mismatch.err().unwrap().unwrap(),
-        Error::from_contract_error(CoverError::NoRedeemRequest as u32)
-    );
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&q1).payout, p1.note_b);
+    assert_eq!(f.gated.token.balance(&h1), p1.note_b);
+    assert_eq!(f.gated.token.balance(&h2), p2.note_b);
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&q2).payout, 0);
+    assert_eq!(cf.cover.pooled_notes(), 0);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+
+    // Recover q2's direct completion, then claim both independently.
+    f.env.mock_auths(&[]);
+    exit.complete_redemption(&q2);
     f.env.mock_all_auths();
-    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::RedemptionPending);
-    assert_eq!(exit.quote(&quote_id).payout, 0);
-    assert_eq!(f.note.token.balance(&dealer), s.note_b);
-    assert_eq!(f.gated.token.balance(&dealer), 0);
-    assert_eq!(cf.cover.pooled_notes(), s.note_b);
-    assert_eq!(cf.cover.pooled_gated(), s.note_b);
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&q2).payout, p2.note_b);
+    assert_eq!(f.gated.token.balance(&h2), p2.note_b);
+    sign_claim(&f.env, &exit_id, &dealer, q1);
+    exit.claim(&q1);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::Completed);
+    assert_eq!(f.gated.token.balance(&dealer), p1.note_b);
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::Claimable);
+    assert_eq!(f.gated.token.balance(&h2), p2.note_b);
+    sign_claim(&f.env, &exit_id, &dealer, q2);
+    exit.claim(&q2);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::Completed);
+    assert_eq!(f.gated.token.balance(&dealer), 2 * COLLATERAL);
+    assert_eq!(f.gated.token.balance(&h1), 0);
+    assert_eq!(f.gated.token.balance(&h2), 0);
 }
 
 #[test]
@@ -1923,6 +2059,8 @@ fn fractional_cover_payout_rounds_down_and_full_withdrawal_leaves_no_residue() {
 
     let q1 = create_and_execute_quote(&cf, &exit_id, &dealer, &p1.bidder, p1.note_b);
     let q2 = create_and_execute_quote(&cf, &exit_id, &dealer, &p2.bidder, p2.note_b);
+    let h1 = exit.quote(&q1).holder;
+    let h2 = exit.quote(&q2).holder;
     for bidder in [&p1.bidder, &p2.bidder] {
         let positions = f.pool.get_positions(bidder);
         assert!(positions.collateral.is_empty());
@@ -1930,9 +2068,11 @@ fn fractional_cover_payout_rounds_down_and_full_withdrawal_leaves_no_residue() {
         assert!(positions.supply.is_empty());
         assert_eq!(cf.usdc_debt(bidder), 0);
     }
-    assert_eq!(f.note.token.balance(&dealer), 2 * COLLATERAL);
+    assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&h1), p1.note_b);
+    assert_eq!(f.note.token.balance(&h2), p2.note_b);
 
-    sign_request_redemption(&f.env, &exit_id, &cf.cover_id, &dealer, q1, p1.note_b, 0);
+    sign_request_redemption(&f.env, &exit_id, &dealer, q1, 0);
     exit.request_redemption(&q1, &0);
     f.env.mock_all_auths();
     let impairment = 1;
@@ -1945,18 +2085,32 @@ fn fractional_cover_payout_rounds_down_and_full_withdrawal_leaves_no_residue() {
     exit.complete_redemption(&q1);
     f.env.mock_all_auths();
     let expected_payout = 9_999_999_999;
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&q1).payout, expected_payout);
+    assert_eq!(f.gated.token.balance(&h1), expected_payout);
+    assert_eq!(f.gated.token.balance(&dealer), 0);
+    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+    sign_claim(&f.env, &exit_id, &dealer, q1);
+    exit.claim(&q1);
+    f.env.mock_all_auths();
     assert_eq!(exit.quote(&q1).status, QuoteStatus::Completed);
     assert_eq!(exit.quote(&q1).payout, expected_payout);
     assert_eq!(f.gated.token.balance(&dealer), expected_payout);
-    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
-    assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&h1), 0);
 
-    sign_request_redemption(&f.env, &exit_id, &cf.cover_id, &dealer, q2, p2.note_b, 0);
+    sign_request_redemption(&f.env, &exit_id, &dealer, q2, 0);
     exit.request_redemption(&q2, &0);
     f.env.mock_all_auths();
     f.jump_blocks(REDEEM_DELAY);
     f.env.mock_auths(&[]);
     exit.complete_redemption(&q2);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&q2).payout, COLLATERAL);
+    assert_eq!(f.gated.token.balance(&h2), COLLATERAL);
+    sign_claim(&f.env, &exit_id, &dealer, q2);
+    exit.claim(&q2);
     f.env.mock_all_auths();
     assert_eq!(exit.quote(&q2).status, QuoteStatus::Completed);
     assert_eq!(exit.quote(&q2).payout, COLLATERAL);
@@ -1964,4 +2118,613 @@ fn fractional_cover_payout_rounds_down_and_full_withdrawal_leaves_no_residue() {
     assert_eq!(cf.cover.pooled_notes(), 0);
     assert_eq!(cf.cover.pooled_gated(), 0);
     assert_eq!(f.note.token.balance(&dealer), 0);
+    assert_eq!(f.note.token.balance(&h1), 0);
+    assert_eq!(f.note.token.balance(&h2), 0);
+}
+
+#[test]
+fn direct_cover_completion_is_recoverable_and_does_not_block_later_quotes() {
+    let cf = CoverFixture::new_without_snapshots();
+    let p1 = open_position(&cf);
+    let p2 = open_position(&cf);
+    let f = &cf.f;
+    let exit_id = deploy_dealer_exit(&cf);
+    let exit = DealerExitClient::new(&f.env, &exit_id);
+    let dealer = setup_dealer(&cf, 2 * PRICE);
+    sign_deposit(&f.env, &exit_id, &f.usdc.id, &dealer, 2 * PRICE);
+    exit.deposit(&dealer, &(2 * PRICE));
+    f.env.mock_all_auths();
+
+    let q1 = create_and_execute_quote(&cf, &exit_id, &dealer, &p1.bidder, p1.note_b);
+    let h1 = exit.quote(&q1).holder;
+    sign_request_redemption(&f.env, &exit_id, &dealer, q1, 0);
+    exit.request_redemption(&q1, &0);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::RedemptionPending);
+
+    f.jump_blocks(REDEEM_DELAY);
+    // A keeper completes the Cover request directly without going through
+    // DealerExit. The GATED sits in the quote's holder.
+    f.env.mock_auths(&[]);
+    cf.cover.complete_redeem(&h1);
+    f.env.mock_all_auths();
+    assert_eq!(f.gated.token.balance(&h1), p1.note_b);
+    assert_eq!(f.gated.token.balance(&dealer), 0);
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&q1).payout, 0);
+    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+
+    // The quote is not claimable until the direct completion is recorded.
+    f.env.mock_auths(&[]);
+    let early_claim = exit.try_claim(&q1);
+    assert_eq!(
+        early_claim.err().unwrap().unwrap(),
+        quote_error(DealerError::WrongStatus)
+    );
+    f.env.mock_all_auths();
+
+    // The same dealer can execute and request a later quote while q1 still has
+    // its pending status. The old per-dealer record would have blocked this.
+    let q2 = create_and_execute_quote(&cf, &exit_id, &dealer, &p2.bidder, p2.note_b);
+    let h2 = exit.quote(&q2).holder;
+    sign_request_redemption(&f.env, &exit_id, &dealer, q2, 0);
+    exit.request_redemption(&q2, &0);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::RedemptionPending);
+    assert_eq!(f.note.token.balance(&h2), 0);
+
+    // Recovery records the already-received GATED as claimable without
+    // requiring a second Cover completion.
+    f.env.mock_auths(&[]);
+    exit.complete_redemption(&q1);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&q1).payout, p1.note_b);
+    assert_eq!(f.gated.token.balance(&h1), p1.note_b);
+    assert_eq!(f.gated.token.balance(&dealer), 0);
+    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+
+    sign_claim(&f.env, &exit_id, &dealer, q1);
+    exit.claim(&q1);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::Completed);
+    assert_eq!(f.gated.token.balance(&dealer), p1.note_b);
+    assert_eq!(f.gated.token.balance(&h1), 0);
+
+    // The first quote cannot be claimed or completed a second time.
+    f.env.mock_auths(&[]);
+    let claim_again = exit.try_claim(&q1);
+    assert_eq!(
+        claim_again.err().unwrap().unwrap(),
+        quote_error(DealerError::WrongStatus)
+    );
+    let complete_again = exit.try_complete_redemption(&q1);
+    assert_eq!(
+        complete_again.err().unwrap().unwrap(),
+        quote_error(DealerError::WrongStatus)
+    );
+    f.env.mock_all_auths();
+    assert_eq!(f.gated.token.balance(&dealer), p1.note_b);
+    assert_eq!(f.gated.token.balance(&h1), 0);
+
+    // The second quote completes through DealerExit after its own delay.
+    f.jump_blocks(REDEEM_DELAY);
+    f.env.mock_auths(&[]);
+    exit.complete_redemption(&q2);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&q2).payout, p2.note_b);
+    assert_eq!(f.gated.token.balance(&h2), p2.note_b);
+    sign_claim(&f.env, &exit_id, &dealer, q2);
+    exit.claim(&q2);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::Completed);
+    assert_eq!(f.gated.token.balance(&dealer), 2 * COLLATERAL);
+    assert_eq!(f.gated.token.balance(&h1), 0);
+    assert_eq!(f.gated.token.balance(&h2), 0);
+    assert_eq!(cf.cover.pooled_notes(), 0);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+}
+
+#[test]
+fn unsolicited_gated_deposits_are_not_credited_as_cover_payout() {
+    let cf = CoverFixture::new_without_snapshots();
+    let p1 = open_position(&cf);
+    let p2 = open_position(&cf);
+    let f = &cf.f;
+    let exit_id = deploy_dealer_exit(&cf);
+    let exit = DealerExitClient::new(&f.env, &exit_id);
+    let dealer = setup_dealer(&cf, 2 * PRICE);
+    sign_deposit(&f.env, &exit_id, &f.usdc.id, &dealer, 2 * PRICE);
+    exit.deposit(&dealer, &(2 * PRICE));
+    f.env.mock_all_auths();
+
+    let q1 = create_and_execute_quote(&cf, &exit_id, &dealer, &p1.bidder, p1.note_b);
+    let h1 = exit.quote(&q1).holder;
+    let donation1 = 5 * SCALAR_7;
+    let donor1 = f.approved_holder(donation1);
+    f.gated.token.transfer(&donor1, &h1, &donation1);
+    assert_eq!(f.gated.token.balance(&h1), donation1);
+
+    sign_request_redemption(&f.env, &exit_id, &dealer, q1, 0);
+    exit.request_redemption(&q1, &0);
+    f.env.mock_all_auths();
+    let donation2 = 3 * SCALAR_7;
+    let donor2 = f.approved_holder(donation2);
+    f.gated.token.transfer(&donor2, &h1, &donation2);
+    let donations = donation1 + donation2;
+    assert_eq!(f.gated.token.balance(&h1), donations);
+
+    // A positive holder balance does not prove completion.
+    f.env.mock_auths(&[]);
+    let early = exit.try_complete_redemption(&q1);
+    assert_eq!(
+        early.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::RedeemTooEarly as u32)
+    );
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&q1).payout, 0);
+    assert_eq!(f.gated.token.balance(&h1), donations);
+    assert_eq!(cf.cover.pooled_notes(), 2 * COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), 2 * COLLATERAL);
+
+    // Normal completion records only the GATED delta from Cover.
+    f.jump_blocks(REDEEM_DELAY);
+    f.env.mock_auths(&[]);
+    exit.complete_redemption(&q1);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&q1).payout, p1.note_b);
+    assert_eq!(f.gated.token.balance(&h1), donations + p1.note_b);
+    assert_eq!(f.gated.token.balance(&dealer), 0);
+    sign_claim(&f.env, &exit_id, &dealer, q1);
+    exit.claim(&q1);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::Completed);
+    assert_eq!(f.gated.token.balance(&dealer), p1.note_b);
+    assert_eq!(f.gated.token.balance(&h1), donations);
+
+    // A pre-request donation is excluded from the recovered payout too: the
+    // holder snapshots it as baseline at request time.
+    let q2 = create_and_execute_quote(&cf, &exit_id, &dealer, &p2.bidder, p2.note_b);
+    let h2 = exit.quote(&q2).holder;
+    let donation3 = 7 * SCALAR_7;
+    let donor3 = f.approved_holder(donation3);
+    f.gated.token.transfer(&donor3, &h2, &donation3);
+    sign_request_redemption(&f.env, &exit_id, &dealer, q2, 0);
+    exit.request_redemption(&q2, &0);
+    f.env.mock_all_auths();
+    f.jump_blocks(REDEEM_DELAY);
+    f.env.mock_auths(&[]);
+    cf.cover.complete_redeem(&h2);
+    f.env.mock_all_auths();
+    assert_eq!(f.gated.token.balance(&h2), donation3 + p2.note_b);
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::RedemptionPending);
+    f.env.mock_auths(&[]);
+    exit.complete_redemption(&q2);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&q2).payout, p2.note_b);
+    assert_eq!(f.gated.token.balance(&h2), donation3 + p2.note_b);
+    sign_claim(&f.env, &exit_id, &dealer, q2);
+    exit.claim(&q2);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::Completed);
+    assert_eq!(f.gated.token.balance(&dealer), p1.note_b + p2.note_b);
+    assert_eq!(f.gated.token.balance(&h2), donation3);
+}
+
+#[test]
+fn unauthorized_cancellation_cannot_cancel_quote_or_cover_request() {
+    let s = setup_position();
+    let cf = &s.cf;
+    let f = &cf.f;
+    let exit_id = deploy_dealer_exit(cf);
+    let exit = DealerExitClient::new(&f.env, &exit_id);
+    let dealer = setup_dealer(cf, PRICE);
+    sign_deposit(&f.env, &exit_id, &f.usdc.id, &dealer, PRICE);
+    exit.deposit(&dealer, &PRICE);
+    f.env.mock_all_auths();
+    let quote_id = create_and_execute_quote(cf, &exit_id, &dealer, &s.bidder, s.note_b);
+    let holder = exit.quote(&quote_id).holder;
+
+    sign_request_redemption(&f.env, &exit_id, &dealer, quote_id, 0);
+    exit.request_redemption(&quote_id, &0);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::RedemptionPending);
+
+    let attacker = Address::generate(&f.env);
+    let notes_before = cf.cover.pooled_notes();
+    let gated_before = cf.cover.pooled_gated();
+
+    // A non-dealer cannot cancel the quote through DealerExit.
+    sign_cancel_redemption(&f.env, &exit_id, &attacker, quote_id);
+    let denied = exit.try_cancel_redemption(&quote_id);
+    assert!(denied.is_err());
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&quote_id).payout, 0);
+    assert_eq!(f.note.token.balance(&holder), 0);
+    assert_eq!(f.gated.token.balance(&holder), 0);
+    assert_eq!(cf.cover.pooled_notes(), notes_before);
+    assert_eq!(cf.cover.pooled_gated(), gated_before);
+
+    // Neither the dealer nor a stranger can cancel the holder's Cover request.
+    for signer in [&dealer, &attacker] {
+        f.env.mock_auths(&[MockAuth {
+            address: signer,
+            invoke: &MockAuthInvoke {
+                contract: &cf.cover_id,
+                fn_name: "cancel_redeem",
+                args: (holder.clone(),).into_val(&f.env),
+                sub_invokes: &[],
+            },
+        }]);
+        let cover_cancel = cf.cover.try_cancel_redeem(&holder);
+        assert!(cover_cancel.is_err());
+        f.env.mock_all_auths();
+        assert_eq!(exit.quote(&quote_id).status, QuoteStatus::RedemptionPending);
+        assert_eq!(f.note.token.balance(&holder), 0);
+        assert_eq!(cf.cover.pooled_notes(), notes_before);
+        assert_eq!(cf.cover.pooled_gated(), gated_before);
+    }
+
+    // A stranger cannot instruct the holder directly.
+    let holder_client = HolderClient::new(&f.env, &holder);
+    f.env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &holder,
+            fn_name: "cancel_redemption",
+            args: ().into_val(&f.env),
+            sub_invokes: &[],
+        },
+    }]);
+    let direct_cancel = holder_client.try_cancel_redemption();
+    assert!(direct_cancel.is_err());
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::RedemptionPending);
+    assert_eq!(f.note.token.balance(&holder), 0);
+    assert_eq!(cf.cover.pooled_notes(), notes_before);
+    assert_eq!(cf.cover.pooled_gated(), gated_before);
+
+    f.env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &holder,
+            fn_name: "release",
+            args: (1_i128,).into_val(&f.env),
+            sub_invokes: &[],
+        },
+    }]);
+    let direct_release = holder_client.try_release(&1_i128);
+    assert!(direct_release.is_err());
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::RedemptionPending);
+    assert_eq!(f.gated.token.balance(&holder), 0);
+    assert_eq!(cf.cover.pooled_notes(), notes_before);
+    assert_eq!(cf.cover.pooled_gated(), gated_before);
+
+    // The bound dealer can still cancel and receives the NOTE restoration.
+    sign_cancel_redemption(&f.env, &exit_id, &dealer, quote_id);
+    exit.cancel_redemption(&quote_id);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Executed);
+    assert_eq!(f.note.token.balance(&holder), s.note_b);
+    assert_eq!(f.gated.token.balance(&holder), 0);
+    assert_eq!(cf.cover.pooled_notes(), s.note_b);
+    assert_eq!(cf.cover.pooled_gated(), s.note_b);
+}
+
+#[test]
+fn failed_claim_transfer_preserves_claimability() {
+    let s = setup_position();
+    let cf = &s.cf;
+    let f = &cf.f;
+    let exit_id = deploy_dealer_exit(cf);
+    let exit = DealerExitClient::new(&f.env, &exit_id);
+    let dealer = setup_dealer(cf, PRICE);
+    sign_deposit(&f.env, &exit_id, &f.usdc.id, &dealer, PRICE);
+    exit.deposit(&dealer, &PRICE);
+    f.env.mock_all_auths();
+    let quote_id = create_and_execute_quote(cf, &exit_id, &dealer, &s.bidder, s.note_b);
+    let holder = exit.quote(&quote_id).holder;
+
+    sign_request_redemption(&f.env, &exit_id, &dealer, quote_id, 0);
+    exit.request_redemption(&quote_id, &0);
+    f.env.mock_all_auths();
+    f.jump_blocks(REDEEM_DELAY);
+    f.env.mock_auths(&[]);
+    exit.complete_redemption(&quote_id);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&quote_id).payout, s.note_b);
+    assert_eq!(f.gated.token.balance(&holder), s.note_b);
+
+    f.gated.admin.set_authorized(&dealer, &false);
+    sign_claim(&f.env, &exit_id, &dealer, quote_id);
+    let failed = exit.try_claim(&quote_id);
+    assert!(failed.is_err());
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&quote_id).payout, s.note_b);
+    assert_eq!(f.gated.token.balance(&holder), s.note_b);
+    assert_eq!(f.gated.token.balance(&dealer), 0);
+
+    f.gated.admin.set_authorized(&dealer, &true);
+    sign_claim(&f.env, &exit_id, &dealer, quote_id);
+    exit.claim(&quote_id);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Completed);
+    assert_eq!(f.gated.token.balance(&dealer), s.note_b);
+    assert_eq!(f.gated.token.balance(&holder), 0);
+}
+
+#[test]
+fn rounded_payout_collision_does_not_cross_quote_attribution() {
+    let cf = CoverFixture::new_without_snapshots();
+    let p1 = open_position(&cf);
+    let p2 = open_position_with_collateral(&cf, COLLATERAL + 1);
+    let f = &cf.f;
+    let exit_id = deploy_dealer_exit(&cf);
+    let exit = DealerExitClient::new(&f.env, &exit_id);
+    let dealer = setup_dealer(&cf, 2 * PRICE);
+    sign_deposit(&f.env, &exit_id, &f.usdc.id, &dealer, 2 * PRICE);
+    exit.deposit(&dealer, &(2 * PRICE));
+    f.env.mock_all_auths();
+
+    let q1 = create_and_execute_quote(&cf, &exit_id, &dealer, &p1.bidder, p1.note_b);
+    let q2 = create_and_execute_quote(&cf, &exit_id, &dealer, &p2.bidder, p2.note_b);
+    let a1 = exit.quote(&q1).note_amount;
+    let a2 = exit.quote(&q2).note_amount;
+    assert_ne!(a1, a2);
+    let n = a1 + a2;
+    assert_eq!(cf.cover.pooled_notes(), n);
+    assert_eq!(cf.cover.pooled_gated(), n);
+
+    let mut g = n / 2;
+    loop {
+        if a1 * g / n == a2 * g / n && a1 * g / n > 0 {
+            break;
+        }
+        g -= 1;
+        assert!(g > 0);
+    }
+    let collision = a1 * g / n;
+    assert_eq!(collision, a2 * g / n);
+    let impairment = n - g;
+    f.gated.admin.clawback(&cf.cover_id, &impairment);
+    assert_eq!(cf.cover.pooled_gated(), g);
+
+    let h1 = exit.quote(&q1).holder;
+    let h2 = exit.quote(&q2).holder;
+    assert_ne!(h1, h2);
+
+    // q2 is requested first so it becomes ready before q1.
+    sign_request_redemption(&f.env, &exit_id, &dealer, q2, 0);
+    exit.request_redemption(&q2, &0);
+    f.env.mock_all_auths();
+    f.jump_blocks(REDEEM_DELAY - 1);
+    sign_request_redemption(&f.env, &exit_id, &dealer, q1, 0);
+    exit.request_redemption(&q1, &0);
+    f.env.mock_all_auths();
+    f.jump_blocks(1);
+
+    // Completing the unrelated equal-rounded-payout request pays its holder.
+    f.env.mock_auths(&[]);
+    cf.cover.complete_redeem(&h2);
+    f.env.mock_all_auths();
+    assert_eq!(f.gated.token.balance(&h2), collision);
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&q2).payout, 0);
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&q1).payout, 0);
+
+    // q1 is not ready yet; the equal-payout completion cannot complete it.
+    let notes_before = cf.cover.pooled_notes();
+    let gated_before = cf.cover.pooled_gated();
+    f.env.mock_auths(&[]);
+    let early = exit.try_complete_redemption(&q1);
+    assert_eq!(
+        early.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::RedeemTooEarly as u32)
+    );
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&q1).payout, 0);
+    assert_eq!(f.gated.token.balance(&h1), 0);
+    assert_eq!(cf.cover.pooled_notes(), notes_before);
+    assert_eq!(cf.cover.pooled_gated(), gated_before);
+
+    // q1 completes after its own delay and records only its own payout.
+    f.jump_blocks(REDEEM_DELAY - 1);
+    f.env.mock_auths(&[]);
+    exit.complete_redemption(&q1);
+    f.env.mock_all_auths();
+    let q1_payout = g - collision;
+    assert!(q1_payout > 0);
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&q1).payout, q1_payout);
+    assert_eq!(f.gated.token.balance(&h1), q1_payout);
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&q2).payout, 0);
+
+    // Recover q2's direct completion and claim both quotes independently.
+    f.env.mock_auths(&[]);
+    exit.complete_redemption(&q2);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&q2).payout, collision);
+    sign_claim(&f.env, &exit_id, &dealer, q1);
+    exit.claim(&q1);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::Completed);
+    assert_eq!(f.gated.token.balance(&dealer), q1_payout);
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::Claimable);
+    assert_eq!(f.gated.token.balance(&h2), collision);
+    sign_claim(&f.env, &exit_id, &dealer, q2);
+    exit.claim(&q2);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::Completed);
+    assert_eq!(f.gated.token.balance(&dealer), g);
+    assert_eq!(f.gated.token.balance(&h1), 0);
+    assert_eq!(f.gated.token.balance(&h2), 0);
+    assert_eq!(cf.cover.pooled_notes(), 0);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+}
+
+#[test]
+fn demo_two_concurrent_quotes_complete_by_different_routes_and_claim_independently() {
+    let cf = CoverFixture::new_without_snapshots();
+    let p1 = open_position(&cf);
+    let p2 = open_position(&cf);
+    let f = &cf.f;
+    let exit_id = deploy_dealer_exit(&cf);
+    let exit = DealerExitClient::new(&f.env, &exit_id);
+    let dealer = setup_dealer(&cf, 2 * PRICE);
+    sign_deposit(&f.env, &exit_id, &f.usdc.id, &dealer, 2 * PRICE);
+    exit.deposit(&dealer, &(2 * PRICE));
+    f.env.mock_all_auths();
+
+    let q1 = create_and_execute_quote(&cf, &exit_id, &dealer, &p1.bidder, p1.note_b);
+    let q2 = create_and_execute_quote(&cf, &exit_id, &dealer, &p2.bidder, p2.note_b);
+    let h1 = exit.quote(&q1).holder;
+    let h2 = exit.quote(&q2).holder;
+    assert_ne!(h1, h2);
+
+    sign_request_redemption(&f.env, &exit_id, &dealer, q1, 0);
+    exit.request_redemption(&q1, &0);
+    f.env.mock_all_auths();
+    sign_request_redemption(&f.env, &exit_id, &dealer, q2, 0);
+    exit.request_redemption(&q2, &0);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::RedemptionPending);
+    assert_eq!(f.note.token.balance(&h1), 0);
+    assert_eq!(f.note.token.balance(&h2), 0);
+
+    f.jump_blocks(REDEEM_DELAY);
+    // Route 1: complete q1 through DealerExit.
+    f.env.mock_auths(&[]);
+    exit.complete_redemption(&q1);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&q1).payout, p1.note_b);
+    assert_eq!(f.gated.token.balance(&h1), p1.note_b);
+    // Route 2: a keeper completes q2 directly on Cover, then DealerExit
+    // records the proceeds.
+    f.env.mock_auths(&[]);
+    cf.cover.complete_redeem(&h2);
+    f.env.mock_all_auths();
+    assert_eq!(f.gated.token.balance(&h2), p2.note_b);
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::RedemptionPending);
+    f.env.mock_auths(&[]);
+    exit.complete_redemption(&q2);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&q2).payout, p2.note_b);
+    assert_eq!(f.gated.token.balance(&h2), p2.note_b);
+    assert_eq!(f.gated.token.balance(&dealer), 0);
+
+    // Claim both independently and exactly once.
+    sign_claim(&f.env, &exit_id, &dealer, q1);
+    exit.claim(&q1);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q1).status, QuoteStatus::Completed);
+    assert_eq!(f.gated.token.balance(&dealer), p1.note_b);
+    assert_eq!(f.gated.token.balance(&h2), p2.note_b);
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::Claimable);
+
+    sign_claim(&f.env, &exit_id, &dealer, q2);
+    exit.claim(&q2);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&q2).status, QuoteStatus::Completed);
+    assert_eq!(f.gated.token.balance(&dealer), p1.note_b + p2.note_b);
+    assert_eq!(f.gated.token.balance(&h1), 0);
+    assert_eq!(f.gated.token.balance(&h2), 0);
+
+    f.env.mock_auths(&[]);
+    let claim_again = exit.try_claim(&q1);
+    assert_eq!(
+        claim_again.err().unwrap().unwrap(),
+        quote_error(DealerError::WrongStatus)
+    );
+    f.env.mock_all_auths();
+    assert_eq!(f.gated.token.balance(&dealer), 2 * COLLATERAL);
+    assert_eq!(cf.cover.pooled_notes(), 0);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+}
+
+#[test]
+fn cover_errors_other_than_missing_request_propagate_atomically() {
+    let s = setup_position();
+    let cf = &s.cf;
+    let f = &cf.f;
+    let exit_id = deploy_dealer_exit(cf);
+    let exit = DealerExitClient::new(&f.env, &exit_id);
+    let dealer = setup_dealer(cf, PRICE);
+    sign_deposit(&f.env, &exit_id, &f.usdc.id, &dealer, PRICE);
+    exit.deposit(&dealer, &PRICE);
+    f.env.mock_all_auths();
+    let quote_id = create_and_execute_quote(cf, &exit_id, &dealer, &s.bidder, s.note_b);
+    let holder = exit.quote(&quote_id).holder;
+
+    sign_request_redemption(&f.env, &exit_id, &dealer, quote_id, s.note_b);
+    exit.request_redemption(&quote_id, &s.note_b);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&quote_id).min_payout, s.note_b);
+
+    // A one-stroop impairment puts the payout below min_payout: Cover's
+    // PayoutBelowMin propagates atomically and the quote stays pending.
+    f.gated.admin.clawback(&cf.cover_id, &1);
+    f.jump_blocks(REDEEM_DELAY);
+    let notes_before = cf.cover.pooled_notes();
+    let gated_before = cf.cover.pooled_gated();
+    f.env.mock_auths(&[]);
+    let below_min = exit.try_complete_redemption(&quote_id);
+    assert_eq!(
+        below_min.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::PayoutBelowMin as u32)
+    );
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&quote_id).payout, 0);
+    assert_eq!(f.gated.token.balance(&holder), 0);
+    assert_eq!(f.gated.token.balance(&dealer), 0);
+    assert_eq!(cf.cover.pooled_notes(), notes_before);
+    assert_eq!(cf.cover.pooled_gated(), gated_before);
+
+    // Cancel, remove the remaining backing and request again with min_payout
+    // zero: Cover's ZeroPayout propagates atomically as well.
+    sign_cancel_redemption(&f.env, &exit_id, &dealer, quote_id);
+    exit.cancel_redemption(&quote_id);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Executed);
+    f.gated
+        .admin
+        .clawback(&cf.cover_id, &f.gated.token.balance(&cf.cover_id));
+    assert_eq!(cf.cover.pooled_gated(), 0);
+    sign_request_redemption(&f.env, &exit_id, &dealer, quote_id, 0);
+    exit.request_redemption(&quote_id, &0);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&quote_id).min_payout, 0);
+    f.jump_blocks(REDEEM_DELAY);
+    f.env.mock_auths(&[]);
+    let zero = exit.try_complete_redemption(&quote_id);
+    assert_eq!(
+        zero.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::ZeroPayout as u32)
+    );
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::RedemptionPending);
+    assert_eq!(exit.quote(&quote_id).payout, 0);
+    assert_eq!(f.gated.token.balance(&holder), 0);
+    assert_eq!(f.gated.token.balance(&dealer), 0);
+    assert_eq!(cf.cover.pooled_notes(), notes_before);
+    assert_eq!(cf.cover.pooled_gated(), 0);
 }

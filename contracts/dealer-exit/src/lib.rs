@@ -4,22 +4,32 @@
 //! commits USDC capacity and quotes a finite price for the bidder's seized
 //! Blend position. When the bidder accepts before expiry, the contract repays
 //! the bidder's Blend USDC debt from the dealer's capacity, withdraws the
-//! seized NOTE directly from Blend to the dealer, returns the bidder's own
-//! USDC collateral to the bidder, and pays the bidder the quoted net proceeds.
-//! The bidder never holds NOTE or GATED. The dealer then requests redemption
-//! on the cover; delayed delivery and pooled impairment are borne by the
-//! dealer's redemption, not by the bidder's already-paid proceeds.
+//! seized NOTE directly from Blend to a dedicated per-quote holder, returns
+//! the bidder's own USDC collateral to the bidder, and pays the bidder the
+//! quoted net proceeds. The bidder never holds NOTE or GATED. The holder
+//! requests redemption on the cover; delayed delivery and pooled impairment
+//! are borne by the dealer's redemption, not by the bidder's already-paid
+//! proceeds.
+//!
+//! Each quote gets its own deterministic holder contract permanently bound to
+//! DealerExit, the dealer, the Cover and the quote id. Cover keys redemption
+//! requests by holder, so every request and payout is attributed to exactly
+//! one quote. Only DealerExit can instruct the holder. GATED proceeds received
+//! through either completion route stay claimable until the bound dealer
+//! claims them once.
 //!
 //! Blend's `submit(from, spender, to, requests)` lets the bidder's position be
 //! operated with the bidder's authorization, the contract's cash as `spender`
-//! for the repayment, and the dealer as the withdrawal destination. NOTE only
-//! allows transfers from the pool to a holder the cover has registered, so an
-//! unregistered dealer makes the withdrawal revert atomically.
+//! for the repayment, and the per-quote holder as the withdrawal destination.
+//! NOTE only allows transfers from the pool to a holder the cover has
+//! registered, so an unregistered holder makes the withdrawal revert
+//! atomically.
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
-    panic_with_error, token, vec, Address, Env, IntoVal, Symbol, Vec, U256,
+    panic_with_error, token, vec, Address, BytesN, ContractExecutable, Env, Error, IntoVal, Symbol,
+    Vec, U256,
 };
 
 mod blend {
@@ -35,9 +45,20 @@ pub trait Cover {
     fn pooled_gated(e: Env) -> i128;
 }
 
+#[contractclient(name = "HolderClient")]
+pub trait Holder {
+    fn register(e: Env);
+    fn request_redemption(e: Env, amount: i128, min_payout: i128);
+    fn cancel_redemption(e: Env);
+    fn proceeds(e: Env) -> i128;
+    fn release(e: Env, amount: i128);
+}
+
 const REQ_WITHDRAW_COLLATERAL: u32 = 3;
 const REQ_REPAY: u32 = 5;
 const SCALAR_12: i128 = 1_000_000_000_000;
+/// CoverError::NoRedeemRequest in the frozen cover contract.
+const COVER_NO_REDEEM_REQUEST: u32 = 11;
 
 const DAY_IN_LEDGERS: u32 = 17280;
 const TTL_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
@@ -71,6 +92,7 @@ pub struct Config {
     pub cash: Address,
     pub gated: Address,
     pub cover: Address,
+    pub holder_wasm_hash: BytesN<32>,
 }
 
 #[contracttype]
@@ -83,6 +105,7 @@ pub enum QuoteStatus {
     RedemptionPending = 3,
     Cancelled = 4,
     Expired = 5,
+    Claimable = 6,
 }
 
 #[contracttype]
@@ -95,17 +118,12 @@ pub struct Quote {
     pub min_note_out: i128,
     pub expires_at: u64,
     pub status: QuoteStatus,
+    pub holder: Address,
     pub note_amount: i128,
     pub debt_repaid: i128,
     pub net_paid: i128,
+    pub min_payout: i128,
     pub payout: i128,
-}
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PendingRedemption {
-    pub quote_id: u64,
-    pub amount: i128,
 }
 
 #[contracttype]
@@ -114,7 +132,6 @@ enum Key {
     QuoteCounter,
     Quote(u64),
     Capacity(Address),
-    PendingRedemption(Address),
 }
 
 #[contractevent(topics = ["quote_created"])]
@@ -124,6 +141,7 @@ pub struct QuoteCreated {
     pub dealer: Address,
     pub quote_id: u64,
     pub bidder: Address,
+    pub holder: Address,
     pub price: i128,
     pub min_proceeds: i128,
     pub min_note_out: i128,
@@ -149,6 +167,15 @@ pub struct RedemptionCompleted {
     pub dealer: Address,
     pub quote_id: u64,
     pub payout: i128,
+}
+
+#[contractevent(topics = ["proceeds_claimed"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProceedsClaimed {
+    #[topic]
+    pub dealer: Address,
+    pub quote_id: u64,
+    pub amount: i128,
 }
 
 #[contract]
@@ -205,30 +232,6 @@ fn store_quote(e: &Env, quote_id: u64, quote: &Quote) {
     e.storage()
         .persistent()
         .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
-}
-
-fn read_pending_redemption(e: &Env, dealer: &Address) -> Option<PendingRedemption> {
-    let key = Key::PendingRedemption(dealer.clone());
-    let pending = e.storage().persistent().get::<_, PendingRedemption>(&key);
-    if pending.is_some() {
-        e.storage()
-            .persistent()
-            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
-    }
-    pending
-}
-
-fn write_pending_redemption(e: &Env, dealer: &Address, pending: Option<&PendingRedemption>) {
-    let key = Key::PendingRedemption(dealer.clone());
-    match pending {
-        Some(value) => {
-            e.storage().persistent().set(&key, value);
-            e.storage()
-                .persistent()
-                .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
-        }
-        None => e.storage().persistent().remove(&key),
-    }
 }
 
 fn to_u256(e: &Env, value: i128) -> U256 {
@@ -322,6 +325,7 @@ impl DealerExit {
         cash: Address,
         gated: Address,
         cover: Address,
+        holder_wasm_hash: BytesN<32>,
     ) {
         e.storage().instance().set(
             &Key::Config,
@@ -331,6 +335,7 @@ impl DealerExit {
                 cash,
                 gated,
                 cover,
+                holder_wasm_hash,
             },
         );
         e.storage()
@@ -378,9 +383,10 @@ impl DealerExit {
         read_capacity(&e, &dealer)
     }
 
-    /// Create a finite dealer quote. The dealer must already be authorized on
-    /// GATED by the issuer and should be registered as a redeemer on the cover
-    /// so NOTE can be withdrawn to it.
+    /// Create a finite dealer quote and deploy its dedicated holder. The
+    /// dealer must already be authorized on GATED by the issuer. The holder
+    /// must then be authorized on GATED by the issuer and registered on the
+    /// cover with `register_holder` before execution.
     pub fn create_quote(
         e: Env,
         dealer: Address,
@@ -410,6 +416,35 @@ impl DealerExit {
             None => panic_with_error!(&e, DealerError::ArithmeticOverflow),
         };
         e.storage().instance().set(&Key::QuoteCounter, &quote_id);
+
+        let mut salt = [0u8; 32];
+        salt[24..].copy_from_slice(&quote_id.to_be_bytes());
+        let salt = BytesN::from_array(&e, &salt);
+        let deployer = e.deployer().with_current_contract(salt);
+        let holder = deployer.deployed_address();
+        let args = (
+            e.current_contract_address(),
+            dealer.clone(),
+            config.cover.clone(),
+            config.gated.clone(),
+            quote_id,
+        );
+        e.authorize_as_current_contract(vec![
+            &e,
+            InvokerContractAuthEntry::Contract(SubContractInvocation {
+                context: ContractContext {
+                    contract: holder.clone(),
+                    fn_name: Symbol::new(&e, "__constructor"),
+                    args: args.clone().into_val(&e),
+                },
+                sub_invocations: vec![&e],
+            }),
+        ]);
+        deployer.deploy_contract(
+            ContractExecutable::Wasm(config.holder_wasm_hash.clone()),
+            args,
+        );
+
         store_quote(
             &e,
             quote_id,
@@ -421,9 +456,11 @@ impl DealerExit {
                 min_note_out,
                 expires_at,
                 status: QuoteStatus::Open,
+                holder: holder.clone(),
                 note_amount: 0,
                 debt_repaid: 0,
                 net_paid: 0,
+                min_payout: 0,
                 payout: 0,
             },
         );
@@ -431,6 +468,7 @@ impl DealerExit {
             dealer,
             quote_id,
             bidder,
+            holder,
             price,
             min_proceeds,
             min_note_out,
@@ -438,6 +476,17 @@ impl DealerExit {
         }
         .publish(&e);
         quote_id
+    }
+
+    /// Register the quote's holder with the cover after the issuer authorized
+    /// the holder on GATED. Permissionless; the cover checks GATED
+    /// authorization.
+    pub fn register_holder(e: Env, quote_id: u64) {
+        let quote = load_quote(&e, quote_id);
+        if quote.status != QuoteStatus::Open {
+            panic_with_error!(&e, DealerError::WrongStatus);
+        }
+        HolderClient::new(&e, &quote.holder).register();
     }
 
     pub fn quote(e: Env, quote_id: u64) -> Quote {
@@ -463,11 +512,11 @@ impl DealerExit {
     }
 
     /// Accept a quote as the bidder. Repays the bidder's Blend USDC debt from
-    /// the dealer's capacity, withdraws the seized NOTE directly to the dealer,
-    /// withdraws the bidder's own USDC collateral to the bidder, and pays the
-    /// bidder the net proceeds above the debt. Fails atomically if the quote is
-    /// expired, the dealer is no longer authorized, proceeds fall below the
-    /// minimum, or the dealer lacks capacity.
+    /// the dealer's capacity, withdraws the seized NOTE directly to the quote's
+    /// holder, withdraws the bidder's own USDC collateral to the bidder, and
+    /// pays the bidder the net proceeds above the debt. Fails atomically if the
+    /// quote is expired, the dealer is no longer authorized, proceeds fall
+    /// below the minimum, or the dealer lacks capacity.
     pub fn execute(e: Env, quote_id: u64) {
         let mut quote = load_quote(&e, quote_id);
         if quote.status != QuoteStatus::Open {
@@ -522,8 +571,9 @@ impl DealerExit {
         write_capacity(&e, &quote.dealer, capacity - quote.price);
 
         let me = e.current_contract_address();
+        let holder = quote.holder.clone();
         let note = token::Client::new(&e, &config.note);
-        let note_before = note.balance(&quote.dealer);
+        let note_before = note.balance(&holder);
         let mut first: Vec<blend::Request> = Vec::new(&e);
         if debt > 0 {
             first.push_back(blend::Request {
@@ -538,7 +588,7 @@ impl DealerExit {
             address: config.note.clone(),
             amount: note_request,
         });
-        pool.submit(&quote.bidder, &me, &quote.dealer, &first);
+        pool.submit(&quote.bidder, &me, &holder, &first);
 
         if cash_b > 0 {
             let cash_request = full_withdrawal_amount(&e, cash_b, cash_reserve.data.b_rate);
@@ -553,7 +603,7 @@ impl DealerExit {
             pool.submit(&quote.bidder, &me, &quote.bidder, &second);
         }
 
-        let delivered = match note.balance(&quote.dealer).checked_sub(note_before) {
+        let delivered = match note.balance(&holder).checked_sub(note_before) {
             Some(value) => value,
             None => panic_with_error!(&e, DealerError::NothingToSell),
         };
@@ -579,8 +629,9 @@ impl DealerExit {
         .publish(&e);
     }
 
-    /// Dealer requests redemption of the NOTE delivered by the executed quote.
-    /// At most one redemption may be outstanding per dealer.
+    /// Dealer requests redemption of the NOTE delivered to the quote's holder.
+    /// Each quote has its own holder and redemption record, so one dealer may
+    /// have several redemptions pending at once.
     pub fn request_redemption(e: Env, quote_id: u64, min_payout: i128) {
         let mut quote = load_quote(&e, quote_id);
         if quote.status != QuoteStatus::Executed {
@@ -590,102 +641,127 @@ impl DealerExit {
         if min_payout < 0 {
             panic_with_error!(&e, DealerError::InvalidAmount);
         }
-        if read_pending_redemption(&e, &quote.dealer).is_some() {
-            panic_with_error!(&e, DealerError::RedemptionPending);
-        }
         let config = load_config(&e);
-        CoverClient::new(&e, &config.cover).request_redeem(
-            &quote.dealer,
-            &quote.note_amount,
-            &min_payout,
-        );
-        write_pending_redemption(
-            &e,
-            &quote.dealer,
-            Some(&PendingRedemption {
-                quote_id,
-                amount: quote.note_amount,
-            }),
-        );
+        let note = token::Client::new(&e, &config.note);
+        let holder = quote.holder.clone();
+        let before = note.balance(&holder);
+        HolderClient::new(&e, &holder).request_redemption(&quote.note_amount, &min_payout);
+        let after = note.balance(&holder);
+        if before.checked_sub(after) != Some(quote.note_amount) {
+            panic_with_error!(&e, DealerError::CoverStateMismatch);
+        }
+        quote.min_payout = min_payout;
+        quote.payout = 0;
         quote.status = QuoteStatus::RedemptionPending;
         store_quote(&e, quote_id, &quote);
     }
 
-    /// Cancel the recorded pending redemption and restore the burned NOTE.
+    /// Cancel the quote holder's pending redemption and restore the burned
+    /// NOTE. The restored amount must equal the quote's recorded NOTE amount.
     pub fn cancel_redemption(e: Env, quote_id: u64) {
         let mut quote = load_quote(&e, quote_id);
         if quote.status != QuoteStatus::RedemptionPending {
             panic_with_error!(&e, DealerError::WrongStatus);
         }
         quote.dealer.require_auth();
-        let pending = match read_pending_redemption(&e, &quote.dealer) {
-            Some(pending)
-                if pending.quote_id == quote_id && pending.amount == quote.note_amount =>
-            {
-                pending
-            }
-            _ => panic_with_error!(&e, DealerError::CoverStateMismatch),
-        };
         let config = load_config(&e);
         let note = token::Client::new(&e, &config.note);
-        let before = note.balance(&quote.dealer);
-        CoverClient::new(&e, &config.cover).cancel_redeem(&quote.dealer);
-        let restored = match note.balance(&quote.dealer).checked_sub(before) {
-            Some(value) => value,
-            None => panic_with_error!(&e, DealerError::CoverStateMismatch),
-        };
-        if restored != pending.amount {
+        let holder = quote.holder.clone();
+        let before = note.balance(&holder);
+        HolderClient::new(&e, &holder).cancel_redemption();
+        let after = note.balance(&holder);
+        if after.checked_sub(before) != Some(quote.note_amount) {
             panic_with_error!(&e, DealerError::CoverStateMismatch);
         }
-        write_pending_redemption(&e, &quote.dealer, None);
+        quote.min_payout = 0;
         quote.status = QuoteStatus::Executed;
         store_quote(&e, quote_id, &quote);
     }
 
-    /// Complete the dealer's redemption after the cover delay. The payout is
-    /// the GATED actually delivered to the dealer, which may be below the NOTE
-    /// amount when the shared pool is impaired. Acts only on the recorded
-    /// pending redemption and fails closed if the cover's payout disagrees
-    /// with that record.
+    /// Complete the quote holder's redemption after the cover delay. The
+    /// holder receives the GATED payout, which may be below the NOTE amount
+    /// when the shared pool is impaired. If Cover reports that the request no
+    /// longer exists, the quote records the holder's positive proceeds above
+    /// its request-time GATED baseline as claimable; any other Cover error
+    /// propagates atomically.
     pub fn complete_redemption(e: Env, quote_id: u64) {
         let mut quote = load_quote(&e, quote_id);
         if quote.status != QuoteStatus::RedemptionPending {
             panic_with_error!(&e, DealerError::WrongStatus);
         }
-        let pending = match read_pending_redemption(&e, &quote.dealer) {
-            Some(pending)
-                if pending.quote_id == quote_id && pending.amount == quote.note_amount =>
-            {
-                pending
-            }
-            _ => panic_with_error!(&e, DealerError::CoverStateMismatch),
-        };
         let config = load_config(&e);
         let cover = CoverClient::new(&e, &config.cover);
+        let holder = quote.holder.clone();
+        let gated = token::Client::new(&e, &config.gated);
+        let before = gated.balance(&holder);
         let pooled_notes = cover.pooled_notes();
-        if pending.amount > pooled_notes {
-            panic_with_error!(&e, DealerError::CoverStateMismatch);
-        }
         let pooled_gated = cover.pooled_gated();
-        let expected = expected_payout(&e, pending.amount, pooled_gated, pooled_notes);
+        match cover.try_complete_redeem(&holder) {
+            Ok(Ok(())) => {
+                if quote.note_amount > pooled_notes {
+                    panic_with_error!(&e, DealerError::CoverStateMismatch);
+                }
+                let expected = expected_payout(&e, quote.note_amount, pooled_gated, pooled_notes);
+                let payout = match gated.balance(&holder).checked_sub(before) {
+                    Some(value) => value,
+                    None => panic_with_error!(&e, DealerError::CoverStateMismatch),
+                };
+                if payout != expected || payout <= 0 {
+                    panic_with_error!(&e, DealerError::CoverStateMismatch);
+                }
+                quote.payout = payout;
+                quote.status = QuoteStatus::Claimable;
+                store_quote(&e, quote_id, &quote);
+                RedemptionCompleted {
+                    dealer: quote.dealer.clone(),
+                    quote_id,
+                    payout,
+                }
+                .publish(&e);
+            }
+            Err(Ok(error)) if error == Error::from_contract_error(COVER_NO_REDEEM_REQUEST) => {
+                let payout = HolderClient::new(&e, &holder).proceeds();
+                if payout <= 0 || payout < quote.min_payout {
+                    panic_with_error!(&e, DealerError::CoverStateMismatch);
+                }
+                quote.payout = payout;
+                quote.status = QuoteStatus::Claimable;
+                store_quote(&e, quote_id, &quote);
+                RedemptionCompleted {
+                    dealer: quote.dealer.clone(),
+                    quote_id,
+                    payout,
+                }
+                .publish(&e);
+            }
+            Err(Ok(error)) => panic_with_error!(&e, error),
+            Err(Err(_)) | Ok(Err(_)) => panic_with_error!(&e, DealerError::CoverStateMismatch),
+        }
+    }
+
+    /// Pay the quote's recorded GATED payout from its holder to the bound,
+    /// authenticated dealer exactly once. A failed transfer reverts atomically
+    /// and leaves the quote claimable.
+    pub fn claim(e: Env, quote_id: u64) {
+        let mut quote = load_quote(&e, quote_id);
+        if quote.status != QuoteStatus::Claimable {
+            panic_with_error!(&e, DealerError::WrongStatus);
+        }
+        quote.dealer.require_auth();
+        let config = load_config(&e);
         let gated = token::Client::new(&e, &config.gated);
         let before = gated.balance(&quote.dealer);
-        cover.complete_redeem(&quote.dealer);
-        let payout = match gated.balance(&quote.dealer).checked_sub(before) {
-            Some(value) => value,
-            None => panic_with_error!(&e, DealerError::CoverStateMismatch),
-        };
-        if payout != expected {
+        HolderClient::new(&e, &quote.holder).release(&quote.payout);
+        let after = gated.balance(&quote.dealer);
+        if after.checked_sub(before) != Some(quote.payout) {
             panic_with_error!(&e, DealerError::CoverStateMismatch);
         }
-        write_pending_redemption(&e, &quote.dealer, None);
         quote.status = QuoteStatus::Completed;
-        quote.payout = payout;
         store_quote(&e, quote_id, &quote);
-        RedemptionCompleted {
-            dealer: quote.dealer,
+        ProceedsClaimed {
+            dealer: quote.dealer.clone(),
             quote_id,
-            payout,
+            amount: quote.payout,
         }
         .publish(&e);
     }
