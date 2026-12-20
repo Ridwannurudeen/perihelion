@@ -9,10 +9,10 @@ use dealer_exit::{DealerError, DealerExit, DealerExitClient, QuoteStatus};
 use note::NoteError;
 use soroban_sdk::{
     contractclient,
-    testutils::{Address as _, MockAuth, MockAuthInvoke},
+    testutils::{Address as _, Events, MockAuth, MockAuthInvoke},
     vec,
     xdr::{ScErrorCode, ScErrorType},
-    Address, Bytes, Env, Error, IntoVal, Vec,
+    Address, Bytes, Env, Error, IntoVal, Symbol, Val, Vec,
 };
 
 use crate::blend::pool::Request;
@@ -3077,6 +3077,21 @@ fn sweep_moves_leftover_donation_to_dealer_once() {
     sign_claim(&f.env, &exit_id, &dealer, quote_id);
     exit.claim(&quote_id);
     f.env.mock_all_auths();
+    let claim_events = f.env.events().all().filter_by_contract(&exit_id);
+    let mut claim_data = soroban_sdk::Map::<Symbol, Val>::new(&f.env);
+    claim_data.set(Symbol::new(&f.env, "amount"), s.note_b.into_val(&f.env));
+    claim_data.set(Symbol::new(&f.env, "quote_id"), quote_id.into_val(&f.env));
+    assert_eq!(
+        claim_events,
+        vec![
+            &f.env,
+            (
+                exit_id.clone(),
+                (Symbol::new(&f.env, "proceeds_claimed"), dealer.clone()).into_val(&f.env),
+                claim_data.into_val(&f.env),
+            ),
+        ]
+    );
     assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Completed);
     assert_eq!(f.gated.token.balance(&dealer), s.note_b);
     assert_eq!(f.gated.token.balance(&holder), donation);
@@ -3092,6 +3107,21 @@ fn sweep_moves_leftover_donation_to_dealer_once() {
     sign_sweep(&f.env, &exit_id, &dealer, quote_id);
     exit.sweep(&quote_id);
     f.env.mock_all_auths();
+    let sweep_events = f.env.events().all().filter_by_contract(&exit_id);
+    let mut sweep_data = soroban_sdk::Map::<Symbol, Val>::new(&f.env);
+    sweep_data.set(Symbol::new(&f.env, "amount"), donation.into_val(&f.env));
+    sweep_data.set(Symbol::new(&f.env, "quote_id"), quote_id.into_val(&f.env));
+    assert_eq!(
+        sweep_events,
+        vec![
+            &f.env,
+            (
+                exit_id.clone(),
+                (Symbol::new(&f.env, "leftover_swept"), dealer.clone()).into_val(&f.env),
+                sweep_data.into_val(&f.env),
+            ),
+        ]
+    );
     assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Completed);
     assert_eq!(exit.quote(&quote_id).payout, s.note_b);
     assert_eq!(f.gated.token.balance(&dealer), s.note_b + donation);
@@ -3100,6 +3130,77 @@ fn sweep_moves_leftover_donation_to_dealer_once() {
     sign_sweep(&f.env, &exit_id, &dealer, quote_id);
     exit.sweep(&quote_id);
     f.env.mock_all_auths();
+    assert!(f
+        .env
+        .events()
+        .all()
+        .filter_by_contract(&exit_id)
+        .events()
+        .is_empty());
     assert_eq!(f.gated.token.balance(&dealer), s.note_b + donation);
+    assert_eq!(f.gated.token.balance(&holder), 0);
+}
+
+#[test]
+fn capped_claim_then_returned_gated_is_swept_to_dealer_once() {
+    let s = setup_position();
+    let cf = &s.cf;
+    let f = &cf.f;
+    let exit_id = deploy_dealer_exit(cf);
+    let exit = DealerExitClient::new(&f.env, &exit_id);
+    let dealer = setup_dealer(cf, PRICE);
+    sign_deposit(&f.env, &exit_id, &f.usdc.id, &dealer, PRICE);
+    exit.deposit(&dealer, &PRICE);
+    f.env.mock_all_auths();
+    let quote_id = create_and_execute_quote(cf, &exit_id, &dealer, &s.bidder, s.note_b);
+    let holder = exit.quote(&quote_id).holder;
+
+    sign_request_redemption(&f.env, &exit_id, &dealer, quote_id, 0);
+    exit.request_redemption(&quote_id, &0);
+    f.env.mock_all_auths();
+    f.jump_blocks(REDEEM_DELAY);
+    f.env.mock_auths(&[]);
+    exit.complete_redemption(&quote_id);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&quote_id).payout, s.note_b);
+    assert_eq!(f.gated.token.balance(&holder), s.note_b);
+
+    // Clawback below the recorded payout caps the claim to what remains.
+    f.gated.admin.clawback(&holder, &1);
+    assert_eq!(f.gated.token.balance(&holder), s.note_b - 1);
+    sign_claim(&f.env, &exit_id, &dealer, quote_id);
+    exit.claim(&quote_id);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Completed);
+    assert_eq!(exit.quote(&quote_id).payout, s.note_b - 1);
+    assert_eq!(f.gated.token.balance(&dealer), s.note_b - 1);
+    assert_eq!(f.gated.token.balance(&holder), 0);
+
+    // GATED returned to the holder after the capped claim is swept once.
+    f.gated.admin.mint(&holder, &1);
+    assert_eq!(f.gated.token.balance(&holder), 1);
+    sign_sweep(&f.env, &exit_id, &dealer, quote_id);
+    exit.sweep(&quote_id);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Completed);
+    assert_eq!(exit.quote(&quote_id).payout, s.note_b - 1);
+    assert_eq!(f.gated.token.balance(&dealer), s.note_b);
+    assert_eq!(f.gated.token.balance(&holder), 0);
+
+    // A second sweep with no holder balance succeeds as a no-op.
+    sign_sweep(&f.env, &exit_id, &dealer, quote_id);
+    exit.sweep(&quote_id);
+    f.env.mock_all_auths();
+    assert!(f
+        .env
+        .events()
+        .all()
+        .filter_by_contract(&exit_id)
+        .events()
+        .is_empty());
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Completed);
+    assert_eq!(exit.quote(&quote_id).payout, s.note_b - 1);
+    assert_eq!(f.gated.token.balance(&dealer), s.note_b);
     assert_eq!(f.gated.token.balance(&holder), 0);
 }

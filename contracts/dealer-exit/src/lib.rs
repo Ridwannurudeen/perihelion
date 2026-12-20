@@ -176,6 +176,15 @@ pub struct ProceedsClaimed {
     pub amount: i128,
 }
 
+#[contractevent(topics = ["leftover_swept"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LeftoverSwept {
+    #[topic]
+    pub dealer: Address,
+    pub quote_id: u64,
+    pub amount: i128,
+}
+
 #[contract]
 pub struct DealerExit;
 
@@ -804,7 +813,7 @@ impl DealerExit {
             if after.checked_sub(before) != Some(amount) {
                 panic_with_error!(&e, DealerError::CoverStateMismatch);
             }
-            ProceedsClaimed {
+            LeftoverSwept {
                 dealer: quote.dealer.clone(),
                 quote_id,
                 amount,
