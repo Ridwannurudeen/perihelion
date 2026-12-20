@@ -183,9 +183,73 @@ confirmed transaction and has no tx hash; the recorded runs below list only
 transactions whose receipts were checked on chain. The keeper is not deployed
 on testnet.
 
+## Reconciliation report (read-only)
+
+`reconcile` produces an issuer and transfer-agent reconciliation report for one
+covered market from on-chain state and contract events. It signs and sends
+nothing and does not need a keeper key.
+
+```bash
+cd keeper
+npm run reconcile -- \
+  --deployment ../deployments/local.json \
+  --out ../reports/reconciliation
+```
+
+It writes two files into `--out` (default `reconciliation-report` in the current
+directory):
+
+- `reconciliation.json`: the complete structured report. Big integers are
+  decimal strings.
+- `reconciliation.md`: a readable Markdown report with the legal ownership
+  notice in the header, the issuer decisions table, market and shared-pool
+  custody, one section for each loan and one section for each holder.
+
+Options are `--network <local|testnet>`, `--rpc-url <url>`,
+`--deployment <path>`, `--out <directory>` and repeatable `--holder <address>`
+for additional holder or counterparty candidates. Network, RPC URL,
+passphrase, contracts (`cover`, `pool`, `gated`, `note`, and `cash` or `usdc`),
+listed `loans`, `redeemers` and address values in `roles` are read from the
+same deployment file shape as the keeper. The command reads `cover.is_escrow`
+via the deterministic counter scan, escrow `loan()` state, Blend positions and
+reserves, cover `pooled_notes`/`pooled_gated` and escrow `BorrowerGated`/
+cover `PendingNotes` instance storage, GATED/NOTE/cash balances and GATED
+`authorized` checks, cover `Redeem(holder)` requests, and RPC contract events
+(`redeem_requested`, `redeem_completed`, `redeem_cancelled`, the escrow held
+and withdrawn events, and GATED/cash transfers). RPC event queries split
+contract IDs into filters of at most five, the protocol limit.
+
+For each loan or holder the report includes:
+
+- the original holder (borrower for GATED collateral, buyer for the cash
+  reserve) and the contract custody address (the loan escrow and the cover's
+  shared pool);
+- the time and quantity deposited, each escrow exit and its time in escrow,
+  the remaining GATED held in escrow, and transfers into and time in the
+  cover's shared pool;
+- recipient authorization status on GATED, and NOTE registration status read
+  from the note contract's `Registered(holder)` storage entry;
+- pending claims for the buyer, the borrower (`BorrowerGated`/`withdraw_gated`)
+  and each pending two-step redemption request, with `ready_ledger` and the
+  current pro-rata GATED estimate;
+- final delivery records (buyer claim delivery, borrower return, orphan
+  backing transfer to the shared pool, and completed redemption payouts);
+- open questions about dividend or income entitlement; and
+- indirect economic exposure through NOTE: NOTE balance, NOTE supplied as
+  Blend collateral, cash debt against it, and an estimated pro-rata payout.
+
+Every question that needs an issuer or transfer-agent decision is listed with
+an id and also referenced from the affected loans and holders. The report never
+infers legal ownership from contract balances and states that in its header.
+Coverage warnings record the RPC event window, incomplete flow reconciliation,
+missing deposit events, unsynchronized orphaned NOTE, and the fact that NOTE
+does not emit a standard token event stream, so passive NOTE holders may only
+be found through cover events, loan roles, deployment candidates and
+`--holder` addresses.
+
 ## Tests
 
-- `npm test` runs 99 Vitest unit tests across eight files: position/orphan/shortfall rounding,
+- `npm test` runs 111 Vitest unit tests across nine files: position/orphan/shortfall rounding,
   every decision rule and boundary (including pending redeem readiness, the
   payout-floor log, zero-bid live-auction settle simulation, degraded
   redemption skipping, action ordering, deferred redemption after failed or
@@ -193,7 +257,11 @@ on testnet.
   dispatch, config/key parsing (secrets never echoed), deterministic discovery
   including `redeem_requested` event decoding, redemption read isolation, and
   the simulate-before-send executor including `SyncBlocked` skips and
-  transport-error propagation.
+  transport-error propagation. `test/reconciliation.test.ts` decodes RPC event
+  fixtures recorded from the local network and covers repaid, liquidated with
+  orphans, deferred delivery, pending redemption, completed redemption and
+  cancelled redemption reports, the legal notice in JSON and Markdown, and the
+  `reconcile` CLI flags and deployment config parsing.
 - `npm run test:integration` runs the local-network test against state
   prepared by `test/local/setup.sh` and prints real transaction hashes.
 

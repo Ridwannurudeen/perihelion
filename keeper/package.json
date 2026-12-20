@@ -10,7 +10,8 @@
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "once": "npm run build --silent && node dist/cli.js once",
-    "watch": "npm run build --silent && node dist/cli.js watch"
+    "watch": "npm run build --silent && node dist/cli.js watch",
+    "reconcile": "npm run build --silent && node dist/cli.js reconcile"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "16.4.1"

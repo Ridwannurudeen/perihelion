@@ -2,14 +2,21 @@ import { pathToFileURL } from "node:url";
 import { describeConfig, resolveConfig, type ConfigOverrides } from "./config.js";
 import { loadKeeperKeypair } from "./key.js";
 import { consoleLogger, errorMessage, type Logger } from "./logger.js";
+import { runReconcileCli } from "./reconciliation.js";
 import { runCycle, runWatch, type CycleReport, type KeeperRuntime } from "./runner.js";
 
-export type RunMode = "once" | "watch";
+export type RunMode = "once" | "watch" | "reconcile";
+
+export interface ReconcileArgs {
+  outputDir: string | null;
+  holders: string[];
+}
 
 export interface ParsedArgs {
   mode: RunMode | null;
   overrides: ConfigOverrides;
   help: boolean;
+  reconcile?: ReconcileArgs;
 }
 
 const VALUE_FLAGS: Record<string, keyof ConfigOverrides> = {
@@ -21,21 +28,53 @@ const VALUE_FLAGS: Record<string, keyof ConfigOverrides> = {
   "--max-topup": "maxTopup",
 };
 
+const RECONCILE_VALUE_FLAGS: Record<string, keyof ConfigOverrides> = {
+  "--network": "network",
+  "--rpc-url": "rpcUrl",
+  "--deployment": "deploymentPath",
+};
+
 export function parseArgs(argv: readonly string[]): ParsedArgs {
   let mode: RunMode | null = null;
   if (argv.length > 0 && !argv[0].startsWith("-")) {
     const candidate = argv[0];
-    if (candidate !== "once" && candidate !== "watch") {
-      throw new Error(`unknown mode "${candidate}"; expected "once" or "watch"`);
+    if (candidate !== "once" && candidate !== "watch" && candidate !== "reconcile") {
+      throw new Error(
+        `unknown mode "${candidate}"; expected "once", "watch" or "reconcile"`,
+      );
     }
     mode = candidate;
   }
   const overrides: ConfigOverrides = {};
   let help = false;
+  let reconcile: ReconcileArgs | undefined;
+  if (mode === "reconcile") {
+    reconcile = { outputDir: null, holders: [] };
+  }
   for (let i = mode === null ? 0 : 1; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") {
       help = true;
+      continue;
+    }
+    if (mode === "reconcile") {
+      if (arg === "--out") {
+        if (i + 1 >= argv.length) throw new Error(`option "${arg}" needs a value`);
+        if (reconcile) reconcile.outputDir = argv[i + 1];
+        i += 1;
+        continue;
+      }
+      if (arg === "--holder") {
+        if (i + 1 >= argv.length) throw new Error(`option "${arg}" needs a value`);
+        if (reconcile) reconcile.holders.push(argv[i + 1]);
+        i += 1;
+        continue;
+      }
+      const reconcileKey = RECONCILE_VALUE_FLAGS[arg];
+      if (!reconcileKey) throw new Error(`unknown option "${arg}"`);
+      if (i + 1 >= argv.length) throw new Error(`option "${arg}" needs a value`);
+      overrides[reconcileKey] = argv[i + 1];
+      i += 1;
       continue;
     }
     const key = VALUE_FLAGS[arg];
@@ -44,6 +83,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     overrides[key] = argv[i + 1];
     i += 1;
   }
+  if (reconcile !== undefined) return { mode, overrides, help, reconcile };
   return { mode, overrides, help };
 }
 
@@ -58,7 +98,10 @@ Options:
   --max-topup <stroops>        max own USDC top-up for settle (default: 0)
 
 Keeper secret: KEEPER_SECRET (S...) or KEEPER_IDENTITY / --identity.
-Redeemer candidates: deployment redeemers/roles plus KEEPER_REDEEMERS (comma-separated).`;
+Redeemer candidates: deployment redeemers/roles plus KEEPER_REDEEMERS (comma-separated).
+
+Read-only reconciliation report:
+  perihelion-keeper reconcile --deployment <path> [--out <directory>] [--holder <address>]`;
 
 export async function runCli(
   argv: readonly string[],
@@ -67,10 +110,28 @@ export async function runCli(
   signal?: AbortSignal,
 ): Promise<CycleReport | null> {
   const parsed = parseArgs(argv);
+  if (parsed.mode === "reconcile") {
+    await runReconcileCli(
+      {
+        mode: "reconcile",
+        overrides: {
+          network: parsed.overrides.network,
+          rpcUrl: parsed.overrides.rpcUrl,
+          deploymentPath: parsed.overrides.deploymentPath,
+        },
+        outputDir: parsed.reconcile?.outputDir ?? null,
+        holders: parsed.reconcile?.holders ?? [],
+        help: parsed.help,
+      },
+      env,
+      logger,
+    );
+    return null;
+  }
   if (parsed.help || parsed.mode === null) {
     console.log(USAGE);
     if (parsed.help) return null;
-    throw new Error("choose a run mode: once or watch");
+    throw new Error("choose a run mode: once, watch or reconcile");
   }
   const config = resolveConfig(parsed.overrides, env);
   const keeper = loadKeeperKeypair(config.key);
