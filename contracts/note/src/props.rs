@@ -423,8 +423,10 @@ impl Model {
                 }
                 match self.balances[b].checked_add(amount) {
                     Some(balance) => {
-                        next.balances[a] = self.balances[a] - amount;
-                        next.balances[b] = balance;
+                        if a != b {
+                            next.balances[a] = self.balances[a] - amount;
+                            next.balances[b] = balance;
+                        }
                         (Expect::Ok, next)
                     }
                     None => (Expect::AnyError, self.clone()),
@@ -464,8 +466,10 @@ impl Model {
                                 expiration: allowance.expiration,
                             }
                         };
-                        next.balances[b] = self.balances[b] - amount;
-                        next.balances[c] = balance;
+                        if b != c {
+                            next.balances[b] = self.balances[b] - amount;
+                            next.balances[c] = balance;
+                        }
                         (Expect::Ok, next)
                     }
                     None => (Expect::AnyError, self.clone()),

@@ -2896,6 +2896,71 @@ fn pool_orphans_and_sync_orphans_auth() {
     assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL - orphans);
 }
 
+fn half_filled_loan() -> (CoverFixture<'static>, Address, i128) {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 500;
+    let (escrow_id, _borrower, _buyer, liquidator) = open_liquidation_loan(&cf, maturity);
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    fill_half_auction(&cf, &escrow_id, &liquidator);
+    let orphans = orphan_notes(&cf, &escrow_id);
+    assert!(orphans > 0 && orphans < COLLATERAL);
+    (cf, escrow_id, orphans)
+}
+
+/// F14: `cover.pool_orphans` accepts zero and an exact count, rejects one
+/// above the escrow's orphan count without moving accounting, and pools an
+/// impaired escrow with zero GATED backing after a clawback.
+#[test]
+fn pool_orphans_cap_boundaries_authorized() {
+    let (cf, escrow_id, orphans) = half_filled_loan();
+    let f = &cf.f;
+    let above = orphans + 1;
+    sign_cover(&f.env, &cf.cover_id, "pool_orphans", &escrow_id, above);
+    let rejected = cf.cover.try_pool_orphans(&escrow_id, &above);
+    f.env.mock_all_auths();
+    assert_eq!(
+        rejected.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::ExceedsOutstanding as u32)
+    );
+    assert_eq!(cf.cover.pooled_notes(), 0);
+    assert_eq!(cf.cover.pooled_gated(), 0);
+    assert_eq!(cf.cover.outstanding(&escrow_id), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), 0);
+
+    f.gated.token.transfer(&escrow_id, &cf.cover_id, &orphans);
+    sign_cover(&f.env, &cf.cover_id, "pool_orphans", &escrow_id, orphans);
+    let accepted = cf.cover.try_pool_orphans(&escrow_id, &orphans);
+    f.env.mock_all_auths();
+    assert!(accepted.is_ok());
+    assert_eq!(cf.cover.pooled_notes(), orphans);
+    assert_eq!(cf.cover.pooled_gated(), orphans);
+    assert_eq!(cf.cover.outstanding(&escrow_id), COLLATERAL - orphans);
+    assert_eq!(COLLATERAL - cf.cover.outstanding(&escrow_id), orphans);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL - orphans);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), orphans);
+
+    // Impaired backing: the issuer claws back every GATED the escrow held,
+    // so `sync_orphans` moves zero GATED and still pools the orphaned NOTE.
+    let (cf2, escrow2, orphans2) = half_filled_loan();
+    let f2 = &cf2.f;
+    f2.gated.admin.clawback(&escrow2, &COLLATERAL);
+    assert_eq!(f2.gated.token.balance(&escrow2), 0);
+    f2.env.mock_auths(&[]);
+    sync_orphans(&f2.env, &escrow2);
+    f2.env.mock_all_auths();
+    assert_eq!(cf2.cover.pooled_notes(), orphans2);
+    assert_eq!(cf2.cover.pooled_gated(), 0);
+    assert_eq!(cf2.cover.outstanding(&escrow2), COLLATERAL - orphans2);
+    assert_eq!(COLLATERAL - cf2.cover.outstanding(&escrow2), orphans2);
+    assert_eq!(f2.gated.token.balance(&escrow2), 0);
+    assert_eq!(f2.gated.token.balance(&cf2.cover_id), 0);
+}
+
 #[test]
 fn redeem_stranger_cannot_burn_holders_note() {
     let cf = CoverFixture::new();

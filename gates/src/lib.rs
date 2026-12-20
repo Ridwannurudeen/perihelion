@@ -3,6 +3,7 @@
 #![cfg(test)]
 
 mod attacks;
+mod audit;
 mod blend;
 mod controller;
 mod covered;

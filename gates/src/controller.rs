@@ -3,11 +3,12 @@
 //! one call, `set_admin(controller)`, before the market opens; nothing below
 //! calls the issuer again per loan.
 
+use cover::CoverError;
 use covered_escrow::{CoveredEscrowClient, Status};
 use issuer_controller::IssuerControllerClient;
 use soroban_sdk::{
-    testutils::{MockAuth, MockAuthInvoke},
-    Address, BytesN, Env, IntoVal,
+    testutils::{Address as _, MockAuth, MockAuthInvoke},
+    vec, Address, BytesN, Env, IntoVal, Symbol, Val, Vec,
 };
 
 use crate::fixture::*;
@@ -15,6 +16,7 @@ use crate::fixture::*;
 const COLLATERAL: i128 = 1_000 * SCALAR_7;
 const LOAN: i128 = 850 * SCALAR_7;
 const RESERVE: i128 = 1_000 * SCALAR_7;
+const REDEEM_DELAY: u32 = 17_280;
 
 struct Market<'a> {
     cf: CoverFixture<'a>,
@@ -22,6 +24,8 @@ struct Market<'a> {
     controller_id: Address,
     borrower: Address,
     buyer: Address,
+    borrower2: Address,
+    buyer2: Address,
     escrow_id: Address,
     maturity: u64,
 }
@@ -36,6 +40,9 @@ fn setup_market() -> Market<'static> {
     let borrower = cf.f.approved_holder(COLLATERAL);
     let buyer = cf.f.approved_holder(0);
     cf.f.usdc.admin.mint(&buyer, &RESERVE);
+    let borrower2 = cf.f.approved_holder(COLLATERAL);
+    let buyer2 = cf.f.approved_holder(0);
+    cf.f.usdc.admin.mint(&buyer2, &RESERVE);
     cf.f.gated.admin.set_authorized(&cf.cover_id, &false);
     assert!(!cf.f.gated.admin.authorized(&cf.cover_id));
 
@@ -80,6 +87,8 @@ fn setup_market() -> Market<'static> {
         controller_id,
         borrower,
         buyer,
+        borrower2,
+        buyer2,
         escrow_id,
         maturity,
     }
@@ -88,21 +97,31 @@ fn setup_market() -> Market<'static> {
 /// Borrower and buyer sign `open_loan`, which deploys the escrow with the
 /// zero salt and pulls the buyer's reserve into it.
 fn sign_open_loan(e: &Env, m: &Market) {
-    let root_args = (m.borrower.clone(), m.buyer.clone(), RESERVE, m.maturity);
+    sign_open_loan_for(e, m, &m.borrower, &m.buyer, &m.escrow_id);
+}
+
+fn sign_open_loan_for(
+    e: &Env,
+    m: &Market,
+    borrower: &Address,
+    buyer: &Address,
+    escrow_id: &Address,
+) {
+    let root_args = (borrower.clone(), buyer.clone(), RESERVE, m.maturity);
     let ctor_args = (
         m.cf.cover_id.clone(),
         m.cf.f.pool.address.clone(),
         m.cf.f.gated.id.clone(),
         m.cf.f.note.id.clone(),
         m.cf.f.usdc.id.clone(),
-        m.borrower.clone(),
-        m.buyer.clone(),
+        borrower.clone(),
+        buyer.clone(),
         RESERVE,
         m.maturity,
     );
     e.mock_auths(&[
         MockAuth {
-            address: &m.borrower,
+            address: borrower,
             invoke: &MockAuthInvoke {
                 contract: &m.cf.cover_id,
                 fn_name: "open_loan",
@@ -111,19 +130,19 @@ fn sign_open_loan(e: &Env, m: &Market) {
             },
         },
         MockAuth {
-            address: &m.buyer,
+            address: buyer,
             invoke: &MockAuthInvoke {
                 contract: &m.cf.cover_id,
                 fn_name: "open_loan",
                 args: root_args.into_val(e),
                 sub_invokes: &[MockAuthInvoke {
-                    contract: &m.escrow_id,
+                    contract: escrow_id,
                     fn_name: "__constructor",
                     args: ctor_args.into_val(e),
                     sub_invokes: &[MockAuthInvoke {
                         contract: &m.cf.f.usdc.id,
                         fn_name: "transfer",
-                        args: (m.buyer.clone(), m.escrow_id.clone(), RESERVE).into_val(e),
+                        args: (buyer.clone(), escrow_id.clone(), RESERVE).into_val(e),
                         sub_invokes: &[],
                     }],
                 }],
@@ -133,16 +152,34 @@ fn sign_open_loan(e: &Env, m: &Market) {
 }
 
 fn sign_escrow_open(e: &Env, m: &Market) {
+    sign_escrow_open_for(
+        e,
+        &m.cf.f.gated.id,
+        &m.escrow_id,
+        &m.borrower,
+        COLLATERAL,
+        LOAN,
+    );
+}
+
+fn sign_escrow_open_for(
+    e: &Env,
+    gated: &Address,
+    escrow_id: &Address,
+    borrower: &Address,
+    collateral: i128,
+    loan: i128,
+) {
     e.mock_auths(&[MockAuth {
-        address: &m.borrower,
+        address: borrower,
         invoke: &MockAuthInvoke {
-            contract: &m.escrow_id,
+            contract: escrow_id,
             fn_name: "open",
-            args: (COLLATERAL, LOAN).into_val(e),
+            args: (collateral, loan).into_val(e),
             sub_invokes: &[MockAuthInvoke {
-                contract: &m.cf.f.gated.id,
+                contract: gated,
                 fn_name: "transfer",
-                args: (m.borrower.clone(), m.escrow_id.clone(), COLLATERAL).into_val(e),
+                args: (borrower.clone(), escrow_id.clone(), collateral).into_val(e),
                 sub_invokes: &[],
             }],
         },
@@ -150,16 +187,26 @@ fn sign_escrow_open(e: &Env, m: &Market) {
 }
 
 fn sign_repay(e: &Env, m: &Market, max_amount: i128) {
+    sign_repay_for(e, &m.cf.f.usdc.id, &m.escrow_id, &m.borrower, max_amount);
+}
+
+fn sign_repay_for(
+    e: &Env,
+    usdc: &Address,
+    escrow_id: &Address,
+    borrower: &Address,
+    max_amount: i128,
+) {
     e.mock_auths(&[MockAuth {
-        address: &m.borrower,
+        address: borrower,
         invoke: &MockAuthInvoke {
-            contract: &m.escrow_id,
+            contract: escrow_id,
             fn_name: "repay",
             args: (max_amount,).into_val(e),
             sub_invokes: &[MockAuthInvoke {
-                contract: &m.cf.f.usdc.id,
+                contract: usdc,
                 fn_name: "transfer",
-                args: (m.borrower.clone(), m.escrow_id.clone(), max_amount).into_val(e),
+                args: (borrower.clone(), escrow_id.clone(), max_amount).into_val(e),
                 sub_invokes: &[],
             }],
         },
@@ -257,4 +304,290 @@ fn controller_authorized_escrow_settles_and_buyer_claims_without_per_loan_issuer
     assert_eq!(m.cf.f.usdc.token.balance(&m.escrow_id), 0);
     assert_eq!(m.cf.cover.outstanding(&m.escrow_id), 0);
     assert_eq!(m.cf.f.gated.admin.admin(), m.controller_id);
+}
+
+fn owner_auth(
+    e: &Env,
+    issuer: &Address,
+    controller_id: &Address,
+    fn_name: &str,
+    args: impl IntoVal<Env, Vec<Val>>,
+) {
+    e.mock_auths(&[MockAuth {
+        address: issuer,
+        invoke: &MockAuthInvoke {
+            contract: controller_id,
+            fn_name,
+            args: args.into_val(e),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+fn sign_register_redeemer(e: &Env, cover_id: &Address, holder: &Address) {
+    e.mock_auths(&[MockAuth {
+        address: holder,
+        invoke: &MockAuthInvoke {
+            contract: cover_id,
+            fn_name: "register_redeemer",
+            args: (holder.clone(),).into_val(e),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+fn sign_request_redeem(e: &Env, cover_id: &Address, holder: &Address, amount: i128, min: i128) {
+    e.mock_auths(&[MockAuth {
+        address: holder,
+        invoke: &MockAuthInvoke {
+            contract: cover_id,
+            fn_name: "request_redeem",
+            args: (holder.clone(), amount, min).into_val(e),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+fn pending_notes(cf: &CoverFixture) -> i128 {
+    cf.f.env.as_contract(&cf.cover_id, || {
+        cf.f.env
+            .storage()
+            .instance()
+            .get(&vec![&cf.f.env, Symbol::new(&cf.f.env, "PendingNotes")])
+            .unwrap_or(0)
+    })
+}
+
+/// One delegated market through liquidation, authorized redemption,
+/// revocation while an old escrow and a pending redemption exist, recovery and
+/// return of GATED administration. Issuer actions are counted explicitly.
+#[test]
+fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
+    let m = setup_market();
+    let e = &m.cf.f.env;
+    let f = &m.cf.f;
+    let controller = IssuerControllerClient::new(e, &m.controller_id);
+    // setup_market used two issuer actions: set_admin(controller) and
+    // approve_cover(cover).
+    let mut issuer_actions = 2u32;
+
+    let first_escrow = open_loan_and_escrow(&m);
+    e.mock_all_auths();
+    assert_eq!(issuer_actions, 2);
+
+    // A second loan is authorized before the cover is revoked and stays an
+    // existing obligation the issuer does not re-approve.
+    let mut salt = [0u8; 32];
+    salt[24..].copy_from_slice(&1u64.to_be_bytes());
+    let escrow2_id = e
+        .deployer()
+        .with_address(m.cf.cover_id.clone(), BytesN::from_array(e, &salt))
+        .deployed_address();
+    sign_open_loan_for(e, &m, &m.borrower2, &m.buyer2, &escrow2_id);
+    let returned =
+        m.cf.cover
+            .open_loan(&m.borrower2, &m.buyer2, &RESERVE, &m.maturity);
+    assert_eq!(returned, escrow2_id);
+    e.mock_auths(&[]);
+    controller.authorize_escrow(&m.cf.cover_id, &escrow2_id);
+    sign_escrow_open_for(e, &f.gated.id, &escrow2_id, &m.borrower2, COLLATERAL, LOAN);
+    let escrow2 = CoveredEscrowClient::new(e, &escrow2_id);
+    escrow2.open(&COLLATERAL, &LOAN);
+    e.mock_all_auths();
+    assert_eq!(issuer_actions, 2);
+
+    let liquidator = Address::generate(e);
+    f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![e, f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE)],
+    );
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&m.escrow_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![e, f.request(REQ_FILL_USER_LIQUIDATION, &m.escrow_id, 100)],
+    );
+    assert!(f.pool.get_positions(&m.escrow_id).liabilities.is_empty());
+
+    sign_settle(e, &m, &m.borrower, 0);
+    first_escrow.settle(&m.borrower, &0);
+    e.mock_all_auths();
+    assert_eq!(first_escrow.loan().status, Status::Settled);
+    assert_eq!(m.cf.cover.pooled_notes(), COLLATERAL);
+    assert_eq!(m.cf.cover.pooled_gated(), COLLATERAL);
+    sign_claim(e, &m);
+    first_escrow.claim();
+    e.mock_all_auths();
+    assert_eq!(f.usdc.token.balance(&m.buyer), RESERVE);
+
+    // Before the issuer approves this redeemer, registration and NOTE
+    // withdrawal both fail without any issuer action.
+    assert!(!f.gated.admin.authorized(&liquidator));
+    sign_register_redeemer(e, &m.cf.cover_id, &liquidator);
+    let unapproved = m.cf.cover.try_register_redeemer(&liquidator);
+    e.mock_all_auths();
+    assert_eq!(
+        unapproved.err().unwrap().unwrap(),
+        soroban_sdk::Error::from_contract_error(CoverError::NotAuthorized as u32)
+    );
+    let note_index = f.pool.get_reserve(&f.note.id).config.index;
+    let seized = f
+        .pool
+        .get_positions(&liquidator)
+        .collateral
+        .get(note_index)
+        .unwrap_or(0);
+    assert!(seized > 0);
+    let blocked_withdraw = f.pool.try_submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            e,
+            f.request(REQ_WITHDRAW_COLLATERAL, &f.note.id, 10 * SCALAR_7),
+        ],
+    );
+    assert_eq!(
+        blocked_withdraw.err().unwrap().unwrap(),
+        soroban_sdk::Error::from_contract_error(note::NoteError::NotAllowed as u32)
+    );
+
+    owner_auth(
+        e,
+        &m.issuer,
+        &m.controller_id,
+        "set_authorized",
+        (liquidator.clone(), true),
+    );
+    controller.set_authorized(&liquidator, &true);
+    issuer_actions += 1;
+    assert!(f.gated.admin.authorized(&liquidator));
+
+    sign_register_redeemer(e, &m.cf.cover_id, &liquidator);
+    m.cf.cover.register_redeemer(&liquidator);
+    e.mock_all_auths();
+    let debt = m.cf.usdc_debt(&liquidator);
+    let have = f.usdc.token.balance(&liquidator);
+    if have < debt {
+        f.usdc.admin.mint(&liquidator, &(debt - have));
+    }
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![e, f.request(REQ_REPAY, &f.usdc.id, debt)],
+    );
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            e,
+            f.request(REQ_WITHDRAW_COLLATERAL, &f.note.id, seized * 2),
+        ],
+    );
+    let held_note = f.note.token.balance(&liquidator);
+    assert_eq!(held_note, COLLATERAL);
+    sign_request_redeem(e, &m.cf.cover_id, &liquidator, held_note, held_note);
+    m.cf.cover
+        .request_redeem(&liquidator, &held_note, &held_note);
+    e.mock_all_auths();
+    assert_eq!(pending_notes(&m.cf), held_note);
+    assert_eq!(issuer_actions, 3);
+
+    owner_auth(
+        e,
+        &m.issuer,
+        &m.controller_id,
+        "revoke_cover",
+        (m.cf.cover_id.clone(),),
+    );
+    controller.revoke_cover(&m.cf.cover_id);
+    issuer_actions += 1;
+    assert!(!f.gated.admin.authorized(&m.cf.cover_id));
+    assert!(f.gated.admin.authorized(&m.escrow_id));
+    assert!(f.gated.admin.authorized(&escrow2_id));
+
+    e.mock_all_auths();
+    let new_loan =
+        m.cf.cover
+            .try_open_loan(&m.borrower2, &m.buyer2, &RESERVE, &m.maturity);
+    assert_eq!(
+        new_loan.err().unwrap().unwrap(),
+        soroban_sdk::Error::from_contract_error(CoverError::NotAuthorized as u32)
+    );
+
+    let debt2 = m.cf.usdc_debt(&escrow2_id);
+    let have2 = f.usdc.token.balance(&m.borrower2);
+    if have2 < debt2 {
+        f.usdc.admin.mint(&m.borrower2, &(debt2 - have2));
+    }
+    sign_repay_for(e, &f.usdc.id, &escrow2_id, &m.borrower2, debt2);
+    escrow2.repay(&debt2);
+    e.mock_all_auths();
+    assert_eq!(escrow2.loan().status, Status::Settled);
+    assert_eq!(f.gated.token.balance(&m.borrower2), COLLATERAL);
+    assert_eq!(f.usdc.token.balance(&m.buyer2), RESERVE);
+
+    m.cf.f.jump_blocks(REDEEM_DELAY);
+    e.mock_auths(&[]);
+    let blocked_complete = m.cf.cover.try_complete_redeem(&liquidator);
+    e.mock_all_auths();
+    assert!(blocked_complete.is_err());
+    assert_eq!(pending_notes(&m.cf), held_note);
+    assert_eq!(f.gated.token.balance(&liquidator), 0);
+    assert_eq!(f.gated.token.balance(&m.cf.cover_id), COLLATERAL);
+
+    owner_auth(
+        e,
+        &m.issuer,
+        &m.controller_id,
+        "set_admin",
+        (m.issuer.clone(),),
+    );
+    controller.set_admin(&m.issuer);
+    issuer_actions += 1;
+    assert_eq!(f.gated.admin.admin(), m.issuer);
+    assert!(!f.gated.admin.authorized(&m.cf.cover_id));
+
+    e.mock_auths(&[MockAuth {
+        address: &m.issuer,
+        invoke: &MockAuthInvoke {
+            contract: &f.gated.id,
+            fn_name: "set_admin",
+            args: (m.controller_id.clone(),).into_val(e),
+            sub_invokes: &[],
+        },
+    }]);
+    f.gated.admin.set_admin(&m.controller_id);
+    issuer_actions += 1;
+    assert_eq!(f.gated.admin.admin(), m.controller_id);
+    assert!(!f.gated.admin.authorized(&m.cf.cover_id));
+
+    owner_auth(
+        e,
+        &m.issuer,
+        &m.controller_id,
+        "approve_cover",
+        (m.cf.cover_id.clone(),),
+    );
+    controller.approve_cover(&m.cf.cover_id);
+    issuer_actions += 1;
+    assert!(f.gated.admin.authorized(&m.cf.cover_id));
+
+    e.mock_auths(&[]);
+    m.cf.cover.complete_redeem(&liquidator);
+    e.mock_all_auths();
+    assert_eq!(f.gated.token.balance(&liquidator), held_note);
+    assert_eq!(pending_notes(&m.cf), 0);
+    assert_eq!(m.cf.cover.pooled_notes(), 0);
+    assert_eq!(m.cf.cover.pooled_gated(), 0);
+    assert_eq!(issuer_actions, 7);
 }

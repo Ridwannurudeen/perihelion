@@ -55,6 +55,42 @@ fn sign_settle(env: &Env, escrow: &Address, who: &Address) {
     }]);
 }
 
+fn sign_settle_topup(
+    env: &Env,
+    escrow: &Address,
+    usdc: &Address,
+    who: &Address,
+    max_topup: i128,
+    pull: i128,
+) {
+    if pull > 0 {
+        env.mock_auths(&[MockAuth {
+            address: who,
+            invoke: &MockAuthInvoke {
+                contract: escrow,
+                fn_name: "settle",
+                args: (who.clone(), max_topup).into_val(env),
+                sub_invokes: &[MockAuthInvoke {
+                    contract: usdc,
+                    fn_name: "transfer",
+                    args: (who.clone(), escrow.clone(), pull).into_val(env),
+                    sub_invokes: &[],
+                }],
+            },
+        }]);
+    } else {
+        env.mock_auths(&[MockAuth {
+            address: who,
+            invoke: &MockAuthInvoke {
+                contract: escrow,
+                fn_name: "settle",
+                args: (who.clone(), max_topup).into_val(env),
+                sub_invokes: &[],
+            },
+        }]);
+    }
+}
+
 fn open_loan(cf: &CoverFixture, maturity: u64) -> Loan {
     let f = &cf.f;
     let borrower = f.approved_holder(COLLATERAL);
@@ -469,6 +505,33 @@ fn stale_partial_auction_deleted_then_new_auction_settles() {
 /// zero bid and the stranger settles.
 #[test]
 fn early_then_late_partial_fills_do_not_settle_over_live_debt() {
+    let (cf, loan, _liquidator) = early_then_late_filled_loan();
+    let f = &cf.f;
+    let stranger = Address::generate(&f.env);
+    let escrow = CoveredEscrowClient::new(&f.env, &loan.escrow);
+    sign_settle(&f.env, &loan.escrow, &stranger);
+    assert_eq!(
+        escrow.try_settle(&stranger, &0).err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::TopupTooLow as u32)
+    );
+    f.env.mock_all_auths();
+    assert_eq!(escrow.loan().status, Status::Open);
+
+    f.jump_blocks(141);
+    f.set_note_price(0_9000000);
+    f.pool.del_auction(&0, &loan.escrow);
+    f.start_note_liquidation(&loan.escrow);
+    f.jump_blocks(450);
+    f.set_note_price(0_9000000);
+    settle_and_check(&cf, &loan, &stranger);
+    assert!(backstop_debt(f) > 0);
+}
+
+const BOUNDARIES: [u32; 8] = [199, 200, 201, 399, 400, 401, 499, 500];
+
+/// The loan from `early_then_late_partial_fills_do_not_settle_over_live_debt`,
+/// after a 50% fill and a 99% late fill with the auction still live.
+fn early_then_late_filled_loan() -> (CoverFixture<'static>, Loan, Address) {
     let cf = CoverFixture::new();
     let f = &cf.f;
     let loan = open_loan(&cf, far_maturity(&f.env));
@@ -498,27 +561,155 @@ fn early_then_late_partial_fills_do_not_settle_over_live_debt() {
             ],
         );
     }
-    let stranger = Address::generate(&f.env);
-    let escrow = CoveredEscrowClient::new(&f.env, &loan.escrow);
-    sign_settle(&f.env, &loan.escrow, &stranger);
-    assert_eq!(
-        escrow.try_settle(&stranger, &0).err().unwrap().unwrap(),
-        Error::from_contract_error(EscrowError::TopupTooLow as u32)
-    );
-    f.env.mock_all_auths();
-    assert_eq!(escrow.loan().status, Status::Open);
-
-    f.jump_blocks(141);
-    f.set_note_price(0_9000000);
-    f.pool.del_auction(&0, &loan.escrow);
-    f.start_note_liquidation(&loan.escrow);
-    f.jump_blocks(450);
-    f.set_note_price(0_9000000);
-    settle_and_check(&cf, &loan, &stranger);
-    assert!(backstop_debt(f) > 0);
+    (cf, loan, liquidator)
 }
 
-const BOUNDARIES: [u32; 8] = [199, 200, 201, 399, 400, 401, 499, 500];
+fn note_backing(f: &Fixture, escrow: &Address) -> i128 {
+    let reserve = f.pool.get_reserve(&f.note.id);
+    let collateral = f
+        .pool
+        .get_positions(escrow)
+        .collateral
+        .get(reserve.config.index)
+        .unwrap_or(0);
+    if collateral == 0 {
+        0
+    } else {
+        (collateral * reserve.data.b_rate + 1_000_000_000_000 - 1) / 1_000_000_000_000
+    }
+}
+
+/// The funded mixed-fill regression: an ordinary settlement after a mixed
+/// early/late outside fill whose auction lot is smaller than the escrow's
+/// remaining NOTE. With zero or insufficient caller funding it fails
+/// `TopupTooLow`; funded for the exact shortfall it settles, the caller pays
+/// `debt - buyer_cap`, the buyer pays `buyer_cap` and receives the kept
+/// GATED, and every participant's cash reconciles.
+#[test]
+fn funded_mixed_fill_settles_and_reconciles_cash() {
+    let (cf, loan, liquidator) = early_then_late_filled_loan();
+    let f = &cf.f;
+    let escrow = CoveredEscrowClient::new(&f.env, &loan.escrow);
+    let stranger = Address::generate(&f.env);
+    let debt = cf.usdc_debt(&loan.escrow);
+    let kept = note_backing(f, &loan.escrow);
+    let buyer_cap = RESERVE * kept / COLLATERAL;
+    assert!(kept < COLLATERAL);
+    assert!(debt > buyer_cap, "debt {debt} <= buyer cap {buyer_cap}");
+    let shortfall = debt - buyer_cap;
+    assert!(shortfall > 0);
+
+    sign_settle(&f.env, &loan.escrow, &stranger);
+    let failed = escrow.try_settle(&stranger, &0);
+    f.env.mock_all_auths();
+    assert_eq!(
+        failed.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::TopupTooLow as u32)
+    );
+    assert_eq!(escrow.loan().status, Status::Open);
+    assert_eq!(f.usdc.token.balance(&loan.escrow), RESERVE);
+    assert!(f.pool.try_get_auction(&0, &loan.escrow).is_ok());
+
+    let under = shortfall - 1;
+    f.usdc.admin.mint(&stranger, &under);
+    sign_settle_topup(&f.env, &loan.escrow, &f.usdc.id, &stranger, under, 0);
+    let failed = escrow.try_settle(&stranger, &under);
+    f.env.mock_all_auths();
+    assert_eq!(
+        failed.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::TopupTooLow as u32)
+    );
+    assert_eq!(escrow.loan().status, Status::Open);
+    assert_eq!(f.usdc.token.balance(&loan.escrow), RESERVE);
+    assert_eq!(f.usdc.token.balance(&stranger), under);
+
+    f.usdc.admin.mint(&stranger, &1);
+    assert_eq!(f.usdc.token.balance(&stranger), shortfall);
+    let buyer_before = f.usdc.token.balance(&loan.buyer);
+    let borrower_before = f.usdc.token.balance(&loan.borrower);
+    let stranger_before = f.usdc.token.balance(&stranger);
+    let escrow_before = f.usdc.token.balance(&loan.escrow);
+    let pool_before = f.usdc.token.balance(&f.pool.address);
+    let cover_before = f.usdc.token.balance(&cf.cover_id);
+    let liquidator_before = f.usdc.token.balance(&liquidator);
+    let liquidator_debt_before = cf.usdc_debt(&liquidator);
+    let backstop_before = backstop_debt(f);
+    assert_eq!(escrow_before, RESERVE);
+    assert_eq!(buyer_before, 0);
+    assert_eq!(borrower_before, LOAN);
+
+    sign_settle_topup(
+        &f.env,
+        &loan.escrow,
+        &f.usdc.id,
+        &stranger,
+        shortfall,
+        shortfall,
+    );
+    escrow.settle(&stranger, &shortfall);
+    f.env.mock_all_auths();
+    assert_settled_clean(&cf, &loan.escrow, cover_before);
+
+    let pooled = cf.cover.pooled_notes();
+    assert_eq!(pooled, cf.cover.pooled_gated());
+    assert_eq!(pooled, COLLATERAL - kept);
+    assert_eq!(f.usdc.token.balance(&stranger), stranger_before - shortfall);
+    assert_eq!(f.usdc.token.balance(&loan.borrower), borrower_before);
+    assert_eq!(f.usdc.token.balance(&loan.buyer), buyer_before);
+    assert_eq!(f.usdc.token.balance(&loan.escrow), RESERVE - buyer_cap);
+    assert_eq!(
+        f.usdc.token.balance(&f.pool.address) - pool_before,
+        debt,
+        "the pool received the full debt"
+    );
+    assert_eq!(backstop_debt(f), backstop_before);
+    assert_eq!(f.usdc.token.balance(&liquidator), liquidator_before);
+    assert_eq!(cf.usdc_debt(&liquidator), liquidator_debt_before);
+
+    claim(f, &loan);
+    let buyer_returned = f.usdc.token.balance(&loan.buyer) - buyer_before;
+    assert_eq!(buyer_returned, RESERVE - buyer_cap);
+    assert_eq!(f.gated.token.balance(&loan.buyer), kept);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), pooled);
+    assert_eq!(f.usdc.token.balance(&loan.escrow), 0);
+    assert_eq!(f.gated.token.balance(&loan.escrow), 0);
+
+    let buyer_delta = buyer_returned;
+    let stranger_delta = f.usdc.token.balance(&stranger) - stranger_before;
+    let borrower_delta = f.usdc.token.balance(&loan.borrower) - borrower_before;
+    let escrow_delta = f.usdc.token.balance(&loan.escrow) - escrow_before;
+    let pool_delta = f.usdc.token.balance(&f.pool.address) - pool_before;
+    let cover_delta = f.usdc.token.balance(&cf.cover_id) - cover_before;
+    let liquidator_delta = f.usdc.token.balance(&liquidator) - liquidator_before;
+    assert_eq!(stranger_delta, -shortfall);
+    assert_eq!(escrow_delta, -RESERVE);
+    assert_eq!(pool_delta, debt);
+    assert_eq!(borrower_delta, 0);
+    assert_eq!(cover_delta, 0);
+    assert_eq!(liquidator_delta, 0);
+    assert_eq!(
+        buyer_delta
+            + stranger_delta
+            + borrower_delta
+            + escrow_delta
+            + pool_delta
+            + cover_delta
+            + liquidator_delta,
+        0,
+        "USDC is conserved across buyer, caller, borrower, escrow, pool, cover and liquidator"
+    );
+    assert_eq!(
+        f.gated.token.balance(&loan.buyer)
+            + f.gated.token.balance(&cf.cover_id)
+            + f.gated.token.balance(&loan.escrow),
+        COLLATERAL,
+        "GATED is conserved across buyer, shared pool and escrow"
+    );
+    println!(
+        "P16 funded mixed fill: debt={} kept={} buyer_cap={} shortfall={} buyer_returned={} pooled_notes={} pooled_gated={}",
+        debt, kept, buyer_cap, shortfall, buyer_returned, pooled, cf.cover.pooled_gated()
+    );
+}
 
 fn align_to_delta(f: &Fixture, auction_block: u32, delta: u32) {
     let target = auction_block + delta;

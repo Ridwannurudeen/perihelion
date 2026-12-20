@@ -5,7 +5,9 @@
 
 use std::vec::Vec;
 
+use cover::CoverError;
 use covered_escrow::{CoveredEscrowClient, EscrowError, Status};
+use note::NoteError;
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
 use soroban_sdk::{
@@ -31,6 +33,7 @@ const PRICES: [i128; 8] = [
     0_7500000, 0_8500000, 0_9000000, 0_9000000, 0_9000000, 1_0000000, 1_0000000, 1_0500000,
 ];
 const BLOCKS: [u32; 6] = [50, 150, 200, 300, 300, 500];
+const ADVANCE_BLOCKS: [u32; 5] = [1, 100, 17_279, 17_280, 17_300];
 
 fn pick_amount(balance: i128, pick: u8) -> i128 {
     if balance <= 0 {
@@ -83,9 +86,13 @@ struct Model {
     cumulative_payouts: i128,
     registered: Vec<bool>,
     pending_redeem: Vec<i128>,
+    pending_min: Vec<i128>,
+    pending_ready: Vec<u32>,
     pending_redeem_payout: i128,
     pending_cover_clawed: i128,
     queued_backstop: i128,
+    usdc_total: i128,
+    gated_total: i128,
     last_target: Option<usize>,
 }
 
@@ -108,7 +115,11 @@ enum Op {
     SetAuthorized { target: u8, authorized: bool },
     RegisterRedeemer { who: u8 },
     WithdrawNote { who: u8 },
-    Redeem { who: u8, pick: u8 },
+    RequestRedeem { who: u8, pick: u8, min_pick: u8 },
+    Advance { pick: u8 },
+    CompleteRedeem { who: u8 },
+    CancelRedeem { who: u8 },
+    WithdrawGated { slot: u8 },
 }
 
 fn op_strategy(loans: usize) -> impl Strategy<Value = Op> {
@@ -134,8 +145,12 @@ fn op_strategy(loans: usize) -> impl Strategy<Value = Op> {
             .prop_map(|(target, authorized)| Op::SetAuthorized { target, authorized }),
         5 => (0..LIQUIDATORS as u8).prop_map(|who| Op::RegisterRedeemer { who }),
         5 => (0..LIQUIDATORS as u8).prop_map(|who| Op::WithdrawNote { who }),
-        7 => (0..LIQUIDATORS as u8, any::<u8>())
-            .prop_map(|(who, pick)| Op::Redeem { who, pick }),
+        8 => (0..LIQUIDATORS as u8, any::<u8>(), any::<u8>())
+            .prop_map(|(who, pick, min_pick)| Op::RequestRedeem { who, pick, min_pick }),
+        4 => any::<u8>().prop_map(|pick| Op::Advance { pick }),
+        7 => (0..LIQUIDATORS as u8).prop_map(|who| Op::CompleteRedeem { who }),
+        3 => (0..LIQUIDATORS as u8).prop_map(|who| Op::CancelRedeem { who }),
+        4 => (0..loans as u8).prop_map(|slot| Op::WithdrawGated { slot }),
     ]
 }
 
@@ -184,6 +199,25 @@ fn new_model(cf: &CoverFixture, count: usize) -> Model {
     let stranger = Address::generate(e);
     f.usdc.admin.mint(&stranger, &(20 * RESERVE));
 
+    let mut usdc_total = usdc_balance(cf, &cf.cover_id)
+        + usdc_balance(cf, &cf.f.pool.address)
+        + usdc_balance(cf, &stranger);
+    for loan in &loans {
+        usdc_total += usdc_balance(cf, &loan.borrower) + usdc_balance(cf, &loan.buyer);
+    }
+    for liquidator in &liquidators {
+        usdc_total += usdc_balance(cf, liquidator);
+    }
+    let mut gated_total = gated_balance(cf, &cf.cover_id)
+        + gated_balance(cf, &cf.f.pool.address)
+        + gated_balance(cf, &stranger);
+    for loan in &loans {
+        gated_total += gated_balance(cf, &loan.borrower) + gated_balance(cf, &loan.buyer);
+    }
+    for liquidator in &liquidators {
+        gated_total += gated_balance(cf, liquidator);
+    }
+
     Model {
         loans,
         liquidators,
@@ -194,9 +228,13 @@ fn new_model(cf: &CoverFixture, count: usize) -> Model {
         cumulative_payouts: 0,
         registered: vec![false; LIQUIDATORS],
         pending_redeem: vec![0; LIQUIDATORS],
+        pending_min: vec![0; LIQUIDATORS],
+        pending_ready: vec![0; LIQUIDATORS],
         pending_redeem_payout: 0,
         pending_cover_clawed: 0,
         queued_backstop: 0,
+        usdc_total,
+        gated_total,
         last_target: None,
     }
 }
@@ -270,49 +308,59 @@ fn has_gated_held_event(
     events.filter_by_contract(escrow) == expected
 }
 
-enum RedeemOutcome {
-    RequestRejected,
-    CompletionFailed,
-    Completed(i128),
+fn stored_pending_notes(cf: &CoverFixture) -> i128 {
+    cf.f.env.as_contract(&cf.cover_id, || {
+        cf.f.env
+            .storage()
+            .instance()
+            .get(&soroban_sdk::vec![
+                &cf.f.env,
+                Symbol::new(&cf.f.env, "PendingNotes")
+            ])
+            .unwrap_or(0)
+    })
 }
 
-/// Every redeem call goes through this helper: request, advance past the
-/// ready ledger, then complete. A pending request retries completion only.
-fn redeem_note(
-    cf: &CoverFixture,
+fn sign_request_redeem(
+    e: &Env,
+    cover_id: &Address,
     holder: &Address,
     amount: i128,
-    has_pending: bool,
-) -> RedeemOutcome {
-    let e = &cf.f.env;
-    if !has_pending {
-        e.mock_auths(&[MockAuth {
-            address: holder,
-            invoke: &MockAuthInvoke {
-                contract: &cf.cover_id,
-                fn_name: "request_redeem",
-                args: (holder.clone(), amount, 0_i128).into_val(e),
-                sub_invokes: &[],
-            },
-        }]);
-        let requested = cf
-            .cover
-            .try_request_redeem(holder, &amount, &0_i128)
-            .is_ok();
-        e.mock_all_auths();
-        if !requested {
-            return RedeemOutcome::RequestRejected;
-        }
-        cf.f.jump_blocks(REDEEM_DELAY);
-    }
-    let before = gated_balance(cf, holder);
-    let completed = cf.cover.try_complete_redeem(holder).is_ok();
-    let payout = gated_balance(cf, holder) - before;
-    if completed {
-        RedeemOutcome::Completed(payout)
-    } else {
-        RedeemOutcome::CompletionFailed
-    }
+    min_payout: i128,
+) {
+    e.mock_auths(&[MockAuth {
+        address: holder,
+        invoke: &MockAuthInvoke {
+            contract: cover_id,
+            fn_name: "request_redeem",
+            args: (holder.clone(), amount, min_payout).into_val(e),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+fn sign_cancel_redeem(e: &Env, cover_id: &Address, holder: &Address) {
+    e.mock_auths(&[MockAuth {
+        address: holder,
+        invoke: &MockAuthInvoke {
+            contract: cover_id,
+            fn_name: "cancel_redeem",
+            args: (holder.clone(),).into_val(e),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+fn sign_withdraw_gated(e: &Env, escrow: &Address, borrower: &Address) {
+    e.mock_auths(&[MockAuth {
+        address: borrower,
+        invoke: &MockAuthInvoke {
+            contract: escrow,
+            fn_name: "withdraw_gated",
+            args: ().into_val(e),
+            sub_invokes: &[],
+        },
+    }]);
 }
 
 fn sign_claim(cf: &CoverFixture, escrow_id: &Address, buyer: &Address) {
@@ -396,13 +444,15 @@ fn claim_slot(cf: &CoverFixture, loan: &mut LoanSlot) -> bool {
     true
 }
 
-fn withdraw_liquidator_note(cf: &CoverFixture, liquidator: &Address) -> bool {
+fn withdraw_liquidator_note(cf: &CoverFixture, liquidator: &Address) -> (bool, i128) {
     let f = &cf.f;
     let debt = cf.usdc_debt(liquidator);
+    let mut minted = 0;
     if debt > 0 {
         let have = usdc_balance(cf, liquidator);
         if have < debt {
-            f.usdc.admin.mint(liquidator, &(debt - have));
+            minted = debt - have;
+            f.usdc.admin.mint(liquidator, &minted);
         }
         let request = soroban_sdk::vec![&f.env, f.request(REQ_REPAY, &f.usdc.id, debt)];
         let result = f
@@ -418,7 +468,7 @@ fn withdraw_liquidator_note(cf: &CoverFixture, liquidator: &Address) -> bool {
         .get(reserve.config.index)
         .unwrap_or(0);
     if seized <= 0 {
-        return false;
+        return (false, minted);
     }
     let note_before = note_balance(cf, liquidator);
     let request = soroban_sdk::vec![
@@ -433,7 +483,7 @@ fn withdraw_liquidator_note(cf: &CoverFixture, liquidator: &Address) -> bool {
         note_balance(cf, liquidator) > note_before,
         "withdraw delivered no NOTE"
     );
-    true
+    (true, minted)
 }
 
 fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
@@ -725,9 +775,10 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
             let debt = cf.usdc_debt(&escrow_id);
             let borrower = m.loans[index].borrower.clone();
             let max_amount = if debt > 0 {
-                let have = usdc_balance(cf, &borrower);
-                if have < debt {
-                    cf.f.usdc.admin.mint(&borrower, &(debt - have));
+                if usdc_balance(cf, &borrower) < debt {
+                    let minted = debt - usdc_balance(cf, &borrower);
+                    cf.f.usdc.admin.mint(&borrower, &minted);
+                    m.usdc_total += minted;
                 }
                 debt
             } else {
@@ -788,7 +839,9 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
             let max_topup = debt + SCALAR_7;
             let have = usdc_balance(cf, &caller);
             if have < max_topup {
-                cf.f.usdc.admin.mint(&caller, &(max_topup - have));
+                let minted = max_topup - have;
+                cf.f.usdc.admin.mint(&caller, &minted);
+                m.usdc_total += minted;
             }
             let result = escrow.try_settle(&caller, &max_topup);
             if let Err(e) = result {
@@ -898,14 +951,16 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
             }
         }
         Op::SetAuthorized { target, authorized } => {
-            let t = *target as usize % (count + 1);
+            let t = *target as usize % (count + 1 + LIQUIDATORS);
             if t == 0 && !*authorized && m.loans.iter().any(|loan| loan.escrow.is_none()) {
                 return;
             }
             let address = if t == 0 {
                 Some(cf.cover_id.clone())
-            } else {
+            } else if t <= count {
                 m.loans[t - 1].escrow.clone()
+            } else {
+                Some(m.liquidators[t - 1 - count].clone())
             };
             if let Some(address) = address {
                 cf.f.gated.admin.set_authorized(&address, authorized);
@@ -923,8 +978,15 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
             }
             let holder = m.liquidators[index].clone();
             let result = cf.cover.try_register_redeemer(&holder);
-            assert!(result.is_ok(), "register_redeemer failed");
-            m.registered[index] = true;
+            if cf.f.gated.admin.authorized(&holder) {
+                assert!(result.is_ok(), "register_redeemer failed");
+                m.registered[index] = true;
+            } else {
+                assert_eq!(
+                    result.err().unwrap().unwrap(),
+                    Error::from_contract_error(CoverError::NotAuthorized as u32)
+                );
+            }
         }
         Op::WithdrawNote { who } => {
             let start = *who as usize % LIQUIDATORS;
@@ -950,102 +1012,279 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                 return;
             };
             let liquidator = m.liquidators[index].clone();
-            let _ = withdraw_liquidator_note(cf, &liquidator);
+            let (_, minted) = withdraw_liquidator_note(cf, &liquidator);
+            m.usdc_total += minted;
         }
-        Op::Redeem { who, pick } => {
+        Op::RequestRedeem {
+            who,
+            pick,
+            min_pick,
+        } => {
             let start = *who as usize % LIQUIDATORS;
-            let mut chosen = None;
+            let mut index = start;
+            let mut found = false;
             for off in 0..LIQUIDATORS {
                 let i = (start + off) % LIQUIDATORS;
                 if m.pending_redeem[i] > 0 || note_balance(cf, &m.liquidators[i]) > 0 {
+                    index = i;
+                    found = true;
+                    break;
+                }
+            }
+            let holder = m.liquidators[index].clone();
+            let pending = m.pending_redeem[index];
+            let notes_before = cf.cover.pooled_notes();
+            let note_before = note_balance(cf, &holder);
+            let total_pending = pending_notes(m);
+            if pending > 0 {
+                sign_request_redeem(&cf.f.env, &cf.cover_id, &holder, 1, 0);
+                let res = cf.cover.try_request_redeem(&holder, &1, &0);
+                cf.f.env.mock_all_auths();
+                assert_eq!(
+                    res.err().unwrap().unwrap(),
+                    Error::from_contract_error(CoverError::RedeemPending as u32)
+                );
+                assert_eq!(note_balance(cf, &holder), note_before);
+                assert_eq!(cf.cover.pooled_notes(), notes_before);
+                return;
+            }
+            let unrequested = notes_before - total_pending;
+            if !found || note_before <= 0 {
+                let amount = 1;
+                sign_request_redeem(&cf.f.env, &cf.cover_id, &holder, amount, 0);
+                let res = cf.cover.try_request_redeem(&holder, &amount, &0);
+                cf.f.env.mock_all_auths();
+                let error = res.err().unwrap().unwrap();
+                if unrequested < amount {
+                    assert_eq!(
+                        error,
+                        Error::from_contract_error(CoverError::ExceedsOutstanding as u32)
+                    );
+                } else {
+                    assert_eq!(
+                        error,
+                        Error::from_contract_error(NoteError::InsufficientBalance as u32)
+                    );
+                }
+                assert_eq!(note_balance(cf, &holder), note_before);
+                assert_eq!(cf.cover.pooled_notes(), notes_before);
+                return;
+            }
+            let amount = if *pick % 6 == 5 {
+                unrequested + 1
+            } else {
+                pick_redeem_amount(note_before, *pick)
+            };
+            let min = match *min_pick % 5 {
+                0 => 0,
+                1 => 1,
+                2 => (amount / 2).max(1),
+                3 => amount,
+                _ => amount * 2,
+            };
+            sign_request_redeem(&cf.f.env, &cf.cover_id, &holder, amount, min);
+            let res = cf.cover.try_request_redeem(&holder, &amount, &min);
+            cf.f.env.mock_all_auths();
+            if amount > unrequested {
+                assert_eq!(
+                    res.err().unwrap().unwrap(),
+                    Error::from_contract_error(CoverError::ExceedsOutstanding as u32)
+                );
+                assert_eq!(note_balance(cf, &holder), note_before);
+                assert_eq!(cf.cover.pooled_notes(), notes_before);
+                return;
+            }
+            assert!(res.is_ok(), "request_redeem failed: {res:?}");
+            assert_eq!(note_balance(cf, &holder), note_before - amount);
+            assert_eq!(cf.cover.pooled_notes(), notes_before);
+            m.pending_redeem[index] = amount;
+            m.pending_min[index] = min;
+            m.pending_ready[index] = cf.f.env.ledger().sequence() + REDEEM_DELAY;
+        }
+        Op::Advance { pick } => {
+            cf.f.jump_blocks(ADVANCE_BLOCKS[*pick as usize % ADVANCE_BLOCKS.len()]);
+            cf.f.set_note_price(m.price);
+        }
+        Op::CompleteRedeem { who } => {
+            let start = *who as usize % LIQUIDATORS;
+            let mut index = start;
+            for off in 0..LIQUIDATORS {
+                let i = (start + off) % LIQUIDATORS;
+                if m.pending_redeem[i] > 0 {
+                    index = i;
+                    break;
+                }
+            }
+            let holder = m.liquidators[index].clone();
+            let pending = m.pending_redeem[index];
+            if pending == 0 {
+                cf.f.env.mock_auths(&[]);
+                let res = cf.cover.try_complete_redeem(&holder);
+                cf.f.env.mock_all_auths();
+                assert_eq!(
+                    res.err().unwrap().unwrap(),
+                    Error::from_contract_error(CoverError::NoRedeemRequest as u32)
+                );
+                return;
+            }
+            let notes_before = cf.cover.pooled_notes();
+            let gated_before = cf.cover.pooled_gated();
+            let holder_gated_before = gated_balance(cf, &holder);
+            let cover_gated_before = gated_balance(cf, &cf.cover_id);
+            if cf.f.env.ledger().sequence() < m.pending_ready[index] {
+                cf.f.env.mock_auths(&[]);
+                let res = cf.cover.try_complete_redeem(&holder);
+                cf.f.env.mock_all_auths();
+                assert_eq!(
+                    res.err().unwrap().unwrap(),
+                    Error::from_contract_error(CoverError::RedeemTooEarly as u32)
+                );
+                assert_eq!(cf.cover.pooled_notes(), notes_before);
+                assert_eq!(cf.cover.pooled_gated(), gated_before);
+                assert_eq!(gated_balance(cf, &holder), holder_gated_before);
+                assert_eq!(gated_balance(cf, &cf.cover_id), cover_gated_before);
+                return;
+            }
+            let expected = pending * gated_before / notes_before;
+            let min = m.pending_min[index];
+            if expected < min || expected == 0 {
+                cf.f.env.mock_auths(&[]);
+                let res = cf.cover.try_complete_redeem(&holder);
+                cf.f.env.mock_all_auths();
+                let want = if expected < min {
+                    CoverError::PayoutBelowMin
+                } else {
+                    CoverError::ZeroPayout
+                };
+                assert_eq!(
+                    res.err().unwrap().unwrap(),
+                    Error::from_contract_error(want as u32)
+                );
+                assert_eq!(cf.cover.pooled_notes(), notes_before);
+                assert_eq!(cf.cover.pooled_gated(), gated_before);
+                assert_eq!(gated_balance(cf, &holder), holder_gated_before);
+                assert_eq!(gated_balance(cf, &cf.cover_id), cover_gated_before);
+                return;
+            }
+            let cover_authorized = cf.f.gated.admin.authorized(&cf.cover_id);
+            let holder_authorized = cf.f.gated.admin.authorized(&holder);
+            cf.f.env.mock_auths(&[]);
+            let res = cf.cover.try_complete_redeem(&holder);
+            cf.f.env.mock_all_auths();
+            if !cover_authorized || !holder_authorized {
+                assert!(res.is_err(), "complete_redeem succeeded while deauthorized");
+                assert_eq!(cf.cover.pooled_notes(), notes_before);
+                assert_eq!(cf.cover.pooled_gated(), gated_before);
+                assert_eq!(gated_balance(cf, &holder), holder_gated_before);
+                assert_eq!(gated_balance(cf, &cf.cover_id), cover_gated_before);
+            } else {
+                assert!(res.is_ok(), "complete_redeem failed: {res:?}");
+                assert_eq!(
+                    gated_balance(cf, &holder) - holder_gated_before,
+                    expected,
+                    "redeem payout not pro rata"
+                );
+                assert_eq!(cf.cover.pooled_notes(), notes_before - pending);
+                assert_eq!(cf.cover.pooled_gated(), gated_before - expected);
+                assert_eq!(
+                    gated_balance(cf, &cf.cover_id),
+                    cover_gated_before - expected
+                );
+                m.pending_redeem[index] = 0;
+                m.pending_min[index] = 0;
+                m.pending_ready[index] = 0;
+                m.pending_redeem_payout = expected;
+            }
+        }
+        Op::CancelRedeem { who } => {
+            let start = *who as usize % LIQUIDATORS;
+            let mut index = start;
+            for off in 0..LIQUIDATORS {
+                let i = (start + off) % LIQUIDATORS;
+                if m.pending_redeem[i] > 0 {
+                    index = i;
+                    break;
+                }
+            }
+            let holder = m.liquidators[index].clone();
+            let pending = m.pending_redeem[index];
+            let notes_before = cf.cover.pooled_notes();
+            let gated_before = cf.cover.pooled_gated();
+            let note_before = note_balance(cf, &holder);
+            sign_cancel_redeem(&cf.f.env, &cf.cover_id, &holder);
+            let res = cf.cover.try_cancel_redeem(&holder);
+            cf.f.env.mock_all_auths();
+            if pending == 0 {
+                assert_eq!(
+                    res.err().unwrap().unwrap(),
+                    Error::from_contract_error(CoverError::NoRedeemRequest as u32)
+                );
+                assert_eq!(note_balance(cf, &holder), note_before);
+                assert_eq!(cf.cover.pooled_notes(), notes_before);
+                return;
+            }
+            assert!(res.is_ok(), "cancel_redeem failed: {res:?}");
+            assert_eq!(note_balance(cf, &holder), note_before + pending);
+            assert_eq!(cf.cover.pooled_notes(), notes_before);
+            assert_eq!(cf.cover.pooled_gated(), gated_before);
+            m.pending_redeem[index] = 0;
+            m.pending_min[index] = 0;
+            m.pending_ready[index] = 0;
+        }
+        Op::WithdrawGated { slot } => {
+            let start = *slot as usize % count;
+            let mut chosen = None;
+            for off in 0..count {
+                let i = (start + off) % count;
+                if m.loans[i].escrow.is_some() && m.loans[i].borrower_gated > 0 {
                     chosen = Some(i);
                     break;
                 }
             }
             if chosen.is_none() {
-                let reserve = cf.f.pool.get_reserve(&cf.f.note.id);
-                for off in 0..LIQUIDATORS {
-                    let i = (start + off) % LIQUIDATORS;
-                    if !m.registered[i] {
-                        continue;
-                    }
-                    let seized =
-                        cf.f.pool
-                            .get_positions(&m.liquidators[i])
-                            .collateral
-                            .get(reserve.config.index)
-                            .unwrap_or(0);
-                    if seized > 0 {
-                        let liquidator = m.liquidators[i].clone();
-                        if withdraw_liquidator_note(cf, &liquidator) {
+                for off in 0..count {
+                    let i = (start + off) % count;
+                    if let Some(escrow_id) = &m.loans[i].escrow {
+                        if loan_status(cf, escrow_id) == Status::Settled {
                             chosen = Some(i);
+                            break;
                         }
-                        break;
                     }
                 }
             }
             let Some(index) = chosen else {
                 return;
             };
-            let holder = m.liquidators[index].clone();
-            let pending_before = m.pending_redeem[index];
-            let has_pending = pending_before > 0;
-            let notes_before = cf.cover.pooled_notes();
-            let note_before = note_balance(cf, &holder);
-            let total_pending = pending_notes(m);
-            let amount = if has_pending {
-                pending_before
+            m.last_target = Some(index);
+            let escrow_id = m.loans[index].escrow.clone().unwrap();
+            let borrower = m.loans[index].borrower.clone();
+            let entitlement = m.loans[index].borrower_gated;
+            let escrow_before = gated_balance(cf, &escrow_id);
+            let expected = entitlement.min(escrow_before);
+            let borrower_before = gated_balance(cf, &borrower);
+            sign_withdraw_gated(&cf.f.env, &escrow_id, &borrower);
+            let res = CoveredEscrowClient::new(&cf.f.env, &escrow_id).try_withdraw_gated();
+            cf.f.env.mock_all_auths();
+            if expected == 0 {
+                assert_eq!(
+                    res.err().unwrap().unwrap(),
+                    Error::from_contract_error(EscrowError::NothingToClaim as u32)
+                );
+                assert_eq!(gated_balance(cf, &borrower), borrower_before);
+                assert_eq!(gated_balance(cf, &escrow_id), escrow_before);
+                return;
+            }
+            let escrow_authorized = cf.f.gated.admin.authorized(&escrow_id);
+            let borrower_authorized = cf.f.gated.admin.authorized(&borrower);
+            if !escrow_authorized || !borrower_authorized {
+                assert!(res.is_err(), "withdraw_gated succeeded while deauthorized");
+                assert_eq!(gated_balance(cf, &borrower), borrower_before);
+                assert_eq!(gated_balance(cf, &escrow_id), escrow_before);
             } else {
-                let max_amount = note_before.min(notes_before);
-                if max_amount <= 0 {
-                    return;
-                }
-                pick_redeem_amount(max_amount, *pick)
-            };
-            let gated_before = cf.cover.pooled_gated();
-            let holder_gated_before = gated_balance(cf, &holder);
-            let cover_gated_before = gated_balance(cf, &cf.cover_id);
-            let cover_authorized = cf.f.gated.admin.authorized(&cf.cover_id);
-            let holder_authorized = cf.f.gated.admin.authorized(&holder);
-
-            match redeem_note(cf, &holder, amount, has_pending) {
-                RedeemOutcome::RequestRejected => {
-                    assert!(
-                        !has_pending && total_pending > 0 && amount > notes_before - total_pending,
-                        "redeem request failed unexpectedly"
-                    );
-                    assert_eq!(note_balance(cf, &holder), note_before);
-                    assert_eq!(cf.cover.pooled_notes(), notes_before);
-                    assert_eq!(cf.cover.pooled_gated(), gated_before);
-                    assert_eq!(gated_balance(cf, &holder), holder_gated_before);
-                    assert_eq!(gated_balance(cf, &cf.cover_id), cover_gated_before);
-                }
-                RedeemOutcome::CompletionFailed => {
-                    let burned = if has_pending { 0 } else { amount };
-                    let expected = amount * gated_before / notes_before;
-                    assert!(
-                        expected == 0 || !cover_authorized || !holder_authorized,
-                        "redeem completion failed without deauthorization or zero payout"
-                    );
-                    assert_eq!(note_balance(cf, &holder), note_before - burned);
-                    assert_eq!(cf.cover.pooled_notes(), notes_before);
-                    assert_eq!(cf.cover.pooled_gated(), gated_before);
-                    assert_eq!(gated_balance(cf, &holder), holder_gated_before);
-                    assert_eq!(gated_balance(cf, &cf.cover_id), cover_gated_before);
-                    m.pending_redeem[index] = pending_before + burned;
-                }
-                RedeemOutcome::Completed(payout) => {
-                    let burned = if has_pending { 0 } else { amount };
-                    let expected = amount * gated_before / notes_before;
-                    assert_eq!(payout, expected, "redeem payout not pro rata");
-                    assert_eq!(note_balance(cf, &holder), note_before - burned);
-                    assert_eq!(cf.cover.pooled_notes(), notes_before - amount);
-                    assert_eq!(cf.cover.pooled_gated(), gated_before - payout);
-                    assert_eq!(gated_balance(cf, &holder), holder_gated_before + payout);
-                    assert_eq!(gated_balance(cf, &cf.cover_id), cover_gated_before - payout);
-                    m.pending_redeem[index] = 0;
-                    m.pending_redeem_payout = payout;
-                }
+                assert!(res.is_ok(), "withdraw_gated failed: {res:?}");
+                assert_eq!(gated_balance(cf, &borrower) - borrower_before, expected);
+                assert_eq!(gated_balance(cf, &escrow_id), escrow_before - expected);
+                m.loans[index].borrower_gated = entitlement - expected;
             }
         }
     }
@@ -1079,7 +1318,7 @@ fn step(cf: &CoverFixture, m: &mut Model, op: &Op, index: usize) {
     let cover_after = gated_balance(cf, &cf.cover_id);
 
     match op {
-        Op::Redeem { .. } => {
+        Op::CompleteRedeem { .. } => {
             let payout = m.pending_redeem_payout;
             assert_eq!(
                 cover_before - cover_after,
@@ -1129,9 +1368,10 @@ fn assert_invariants(cf: &CoverFixture, m: &Model, context: &str) {
             sum_outstanding += outstanding;
             let held = gated_balance(cf, escrow_id);
             assert!(
-                held + loan.escrow_clawed >= outstanding,
-                "{context}: escrow GATED {held} + clawed {} < outstanding {outstanding}",
-                loan.escrow_clawed
+                held + loan.escrow_clawed >= outstanding + loan.borrower_gated,
+                "{context}: escrow GATED {held} + clawed {} < outstanding {outstanding} + deferred {}",
+                loan.escrow_clawed,
+                loan.borrower_gated
             );
         }
     }
@@ -1140,9 +1380,46 @@ fn assert_invariants(cf: &CoverFixture, m: &Model, context: &str) {
     let pending = pending_notes(m);
     assert!(pending >= 0, "{context}: negative pending notes");
     assert_eq!(
+        stored_pending_notes(cf),
+        pending,
+        "{context}: stored PendingNotes {} != model pending {pending}",
+        stored_pending_notes(cf)
+    );
+    assert_eq!(
         total_note + pending,
         sum_outstanding + pooled_notes,
         "{context}: NOTE supply {total_note} + pending {pending} != outstanding {sum_outstanding} + pooled {pooled_notes}"
+    );
+
+    let mut total_usdc = usdc_balance(cf, &cf.cover_id)
+        + usdc_balance(cf, &cf.f.pool.address)
+        + usdc_balance(cf, &m.stranger);
+    let mut total_gated = gated_balance(cf, &cf.cover_id)
+        + gated_balance(cf, &cf.f.pool.address)
+        + gated_balance(cf, &m.stranger);
+    for loan in &m.loans {
+        total_usdc += usdc_balance(cf, &loan.borrower) + usdc_balance(cf, &loan.buyer);
+        total_gated += gated_balance(cf, &loan.borrower) + gated_balance(cf, &loan.buyer);
+        if let Some(escrow_id) = &loan.escrow {
+            total_usdc += usdc_balance(cf, escrow_id);
+            total_gated += gated_balance(cf, escrow_id);
+        }
+    }
+    for liquidator in &m.liquidators {
+        total_usdc += usdc_balance(cf, liquidator);
+        total_gated += gated_balance(cf, liquidator);
+    }
+    assert_eq!(
+        total_usdc, m.usdc_total,
+        "{context}: USDC {total_usdc} != tracked {}",
+        m.usdc_total
+    );
+    let clawed = m.cover_clawed_total + m.loans.iter().map(|loan| loan.escrow_clawed).sum::<i128>();
+    assert_eq!(
+        total_gated,
+        m.gated_total - clawed,
+        "{context}: GATED {total_gated} != tracked {} - clawed {clawed}",
+        m.gated_total
     );
 
     let cover_balance = gated_balance(cf, &cf.cover_id);
@@ -1178,6 +1455,19 @@ fn assert_invariants(cf: &CoverFixture, m: &Model, context: &str) {
             );
             continue;
         }
+        let positions = cf.f.pool.get_positions(escrow_id);
+        assert!(
+            positions.liabilities.is_empty(),
+            "{context}: settled loan {i} has Blend liabilities"
+        );
+        assert!(
+            positions.collateral.is_empty(),
+            "{context}: settled loan {i} has Blend collateral"
+        );
+        assert!(
+            cf.f.pool.try_get_auction(&0, escrow_id).is_err(),
+            "{context}: settled loan {i} still has a live auction"
+        );
         assert_eq!(
             state.buyer, loan.buyer,
             "{context}: settled loan {i} changed buyer"
@@ -1241,7 +1531,9 @@ fn drive_liveness(cf: &CoverFixture, m: &mut Model) {
                 let max_topup = debt + SCALAR_7;
                 let have = usdc_balance(cf, &caller);
                 if have < max_topup {
-                    cf.f.usdc.admin.mint(&caller, &(max_topup - have));
+                    let minted = max_topup - have;
+                    cf.f.usdc.admin.mint(&caller, &minted);
+                    m.usdc_total += minted;
                 }
                 let escrow = CoveredEscrowClient::new(&cf.f.env, &escrow_id);
                 let result = escrow.try_settle(&caller, &max_topup);
@@ -1329,17 +1621,12 @@ fn run_ops(ops: &[Op], loan_count: usize) {
         step(&cf, &mut model, op, index);
     }
     drive_liveness(&cf, &mut model);
-    // The fixture's Env clones are created before snapshot suppression can be
-    // applied; leaking the per-case host avoids 48 multi-hundred-KB snapshot
-    // files on the worktree's slow mount. Nothing else is retained.
-    std::mem::forget(cf);
 }
 
 proptest! {
     #![proptest_config(ProptestConfig {
         cases: 64,
         rng_seed: RngSeed::Fixed(0x7469_6465_0002),
-        failure_persistence: None,
         max_shrink_iters: 0,
         .. ProptestConfig::default()
     })]
@@ -1355,7 +1642,6 @@ proptest! {
     #![proptest_config(ProptestConfig {
         cases: 64,
         rng_seed: RngSeed::Fixed(0x7469_6465_0003),
-        failure_persistence: None,
         max_shrink_iters: 0,
         .. ProptestConfig::default()
     })]
@@ -1371,7 +1657,6 @@ proptest! {
     #![proptest_config(ProptestConfig {
         cases: 64,
         rng_seed: RngSeed::Fixed(0x7469_6465_0004),
-        failure_persistence: None,
         max_shrink_iters: 0,
         .. ProptestConfig::default()
     })]
@@ -1387,7 +1672,6 @@ proptest! {
     #![proptest_config(ProptestConfig {
         cases: 64,
         rng_seed: RngSeed::Fixed(0x7469_6465_0005),
-        failure_persistence: None,
         max_shrink_iters: 0,
         .. ProptestConfig::default()
     })]

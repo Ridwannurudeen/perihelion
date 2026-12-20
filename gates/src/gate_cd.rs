@@ -74,6 +74,18 @@ fn sign_settle(c: &Covered, who: &Address) {
     }]);
 }
 
+fn sign_claim(c: &Covered) {
+    c.f.env.mock_auths(&[MockAuth {
+        address: &c.buyer,
+        invoke: &MockAuthInvoke {
+            contract: &c.escrow.address,
+            fn_name: "claim",
+            args: ().into_val(&c.f.env),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
 /// Enforce real auth from here on, mocking only `who`'s signature on `cancel`.
 fn sign_cancel(c: &Covered, who: &Address) {
     c.f.env.mock_auths(&[MockAuth {
@@ -222,6 +234,54 @@ fn opened_loan_cannot_be_cancelled() {
     );
     assert_eq!(c.escrow.loan().status, Status::Open);
     assert_eq!(c.f.usdc.token.balance(&c.buyer), 0);
+}
+
+#[test]
+fn stranger_settles_intact_direct_escrow_at_exact_maturity_and_buyer_claims_both() {
+    let c = open_covered_loan();
+    let f = &c.f;
+    let maturity = c.escrow.loan().maturity;
+    let stranger = Address::generate(&f.env);
+    sign_settle(&c, &stranger);
+    f.env.ledger().with_mut(|li| li.timestamp = maturity - 1);
+    let early = c.escrow.try_settle(&stranger);
+    f.env.mock_all_auths();
+    assert_eq!(
+        early.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::NotSettleable as u32)
+    );
+    assert_eq!(c.escrow.loan().status, Status::Open);
+
+    f.env.ledger().with_mut(|li| li.timestamp = maturity);
+    sign_settle(&c, &stranger);
+    c.escrow.settle(&stranger);
+    assert_eq!(c.escrow.loan().status, Status::Settled);
+    assert_exited(&c);
+    let escrow_cash = f.usdc.token.balance(&c.escrow.address);
+    assert!(escrow_cash > 0 && escrow_cash < RESERVE);
+    let buyer_usdc_before = f.usdc.token.balance(&c.buyer);
+    let buyer_gated_before = f.gated.token.balance(&c.buyer);
+
+    sign_claim(&c);
+    c.escrow.claim();
+    assert_eq!(
+        f.usdc.token.balance(&c.buyer) - buyer_usdc_before,
+        escrow_cash
+    );
+    assert_eq!(
+        f.gated.token.balance(&c.buyer) - buyer_gated_before,
+        COLLATERAL
+    );
+    assert_eq!(f.usdc.token.balance(&c.escrow.address), 0);
+    assert_eq!(f.gated.token.balance(&c.escrow.address), 0);
+
+    sign_claim(&c);
+    let repeated = c.escrow.try_claim();
+    f.env.mock_all_auths();
+    assert_eq!(
+        repeated.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::NothingToClaim as u32)
+    );
 }
 
 #[test]
