@@ -1,107 +1,112 @@
 # Tidelock long redemption result
 
-- Mode: dry-run
-- Generated: 2026-12-19T20:25:07.942Z
+- Mode: success
+- Generated: 2026-12-20T01:05:39.300Z
 - Network container: `stellar-keeper-long` on port 8011 (protocol 30)
-- Pool: `CC54GKWCNML52V5QNUV4V6ERT2EESTYBV47ZD5USSYNNWCUAUYUHR475`
-- Cover: `CDODTCI2DP3M4HHIXYNAWDXM63DUL725EP2RKVRXN7EDS54F7PLUVSST`
-- NOTE: `CBKDLZ76EQ5J64Y5WNLSCZZAL752HSNV2PCIEKZEBNFO2ZM3LDH365ZU`
+- Pool: `CC2HPBZLULUADO2NKCUTBVAC3DFJXZEKURXMX6AZ5XUHNHBJN764S6FS`
+- Cover: `CB6QYGO4YZATLDJR3DLGHSNSBLQALMDKAWYXQKDGVPYMI7AGRTF5HEAB`
+- NOTE: `CABKNPT2WZUVFD3CUXN37CC6FVCOPVFNKNFWHFB6K3DFOXAWCIGVOUSU`
 - GATED: `CBB6QGGJPH3YGETGAQWW24AGPT4ZIUWH7PJXP354WN5C4GEZWUDXPG6O`
 - USDC: `CD5OIONOUCISXRURMRJ5MB6QQQ6SCELXLCBFCRQZGTTYY4RIH2H6QWKY`
-- Loan escrow: `CBJQEMOXWFG7WOFK4L2BDKC3ZOFCQJSKQSSZ3JFO3LHH6DTMNQ7GQSZX`
+- Loan escrow: `CBYUF46C2CBKZYEE5PZBDUMZ3FDJ4MXPUR7JCAYRE7ZCYTTZZCHUYMCQ`
 - Holder (liquidator): `GCOA5VYUV5XQXEPWCFS44IPD255NF2JCCXKN64ASOEHS77BA5QOV7SA3`
 - Request amount: `175000000` NOTE stroops
 - Request `min_payout`: `175000000` GATED stroops
 - Pool at request: `pooled_notes=175000000`, `pooled_gated=175000000`
 - Expected pro-rata payout (`floor(amount * pooled_gated / pooled_notes)`): `175000000` GATED stroops
-- Request ledger: `182`
-- `ready_ledger`: `17462`
+- Request ledger: `187`
+- `ready_ledger`: `17467`
 - Holder GATED balance before completion: `0` stroops
 
-## Outcome: delay check PASS
+## Outcome: complete_redeem mined PASS
 
-- Keeper log: `2026-12-19T20:24:55.443Z INFO decision market notes="complete_redeem skipped: holder GCOA5VYUV5XQXEPWCFS44IPD255NF2JCCXKN64ASOEHS77BA5QOV7SA3 not ready until ledger 17462 (current ledger 194, amount 175000000, min payout 175000000)"`
-- Ledger at check: `200` (`ready_ledger=17462`, remaining `17262`)
-- Cover `Redeem(holder)` entry still present: `true`
-- Holder GATED balance before/after check: `0` / `0`
-- `complete_redeem`: not sent (delay check mode stops before the ready ledger)
+- `complete_redeem` tx hash: `4deacd86a43ab4f26d2eee283e101148a7b5c4907dfaf883eba556afd11e369a`
+- Receipt status: `SUCCESS`
+- Ledger at completion: `17481` (`ready_ledger=17467`, request ledger `187`)
+- Cover `Redeem(holder)` entry removed: `true`
+- Holder GATED balance before: `0` stroops
+- Holder GATED balance after: `175000000` stroops
+- Payout received (after - before): `175000000` stroops
+- Expected pro-rata payout: `175000000` stroops
+- Payout matches expected pro-rata amount: `true`
+- Keeper log: `2026-12-20T01:05:20.220Z INFO result action=complete_redeem holder=GCOA5VYUV5XQXEPWCFS44IPD255NF2JCCXKN64ASOEHS77BA5QOV7SA3 tx=4deacd86a43ab4f26d2eee283e101148a7b5c4907dfaf883eba556afd11e369a ledger=17481 status=SUCCESS`
 
 ## Scenario and keeper transaction hashes
 
 | Step | Tx hash |
 |---|---|
-| loan1 open_loan | `0fde44802309b11d59faa4fabb5a44dc5393d059d4940d97defb3cd81f5944ef` |
-| loan1 authorize escrow on GATED | `1e78b2e15c8aebae791326fe56555a20ad2295787988685c7938ccbeabd132d0` |
-| loan1 open | `c54301284059231814f3052a084817bc42a595ba14ee870b1182d45fdcf9b5b5` |
-| liquidator supply collateral | `08c245c77cd8ccda45874da5996a0d43df1752b6e0d9373b6898dfcf3b3d6276` |
-| oracle price drop | `64dcf01495437d90ecac36cbfebe16990dbed275371d5ea44a561b0b012dc30c` |
-| new_auction | `9f53719cac12ebcfad859a9ccedf146c9b2cf7c335f055312e731ecb9525a41e` |
-| fill_partial_auction | `ed3e632d53d2e0649b79e03c7a86404a8bd854a0f294f2338fadc9ed518027d9` |
-| keeper sync_orphans | `7dfdc422ac08309cb714d4dbfc00e0f1c7008f5d20c2bc12ec34e4ef50184889` |
-| keeper settle | `27656aab5be468b167c1ec97aa1e89fa269417ae9768b3843b12161d127b3b26` |
-| liquidator repay debt | `0461c8dc9772525a9abb37a8f3b6fd4aa63e08c0c80638ffdd7b1f8d254b1f16` |
-| authorize liquidator on GATED | `d6df9f3ab4103e8b860555badec2fdf85f5e9cfe57c928387f32b2d0d6c4c77d` |
-| register_redeemer | `8ac73487f3779f69ea9f8a58282ba7c33fba9ef2bc0a86b02697c5c0083037cc` |
-| liquidator withdraw NOTE | `9df672b0e8e0f01084138ea8e5bfefdbbe6f85809f0e9942bd4851c0efff4878` |
-| request_redeem | `c808ba94653c7fa51694ae9c4b6abc219a8b9dcf8151e54b904a796bf53e0731` |
-| complete_redeem (keeper watch) | not sent: before ready_ledger |
+| loan1 open_loan | `267caacd8ef849baf388f313460eae9510d67ffaccdc212a0ba59f474a21352c` |
+| loan1 authorize escrow on GATED | `f9b7ecd693ee42132d81a4e112b09499b9fc714a941645163a66622a89e82497` |
+| loan1 open | `b7e42c36ec590a1467cfeb157ebc49a89f35de4df980595d1dc3ec342a57a0ec` |
+| liquidator supply collateral | `c5e833bc6b27d16a731ad535937d7c241b140265e3167601ddf8ad70e572afc8` |
+| oracle price drop | `d14beee5cace78e501e9e0c3ed6a26f38145ec5ef553aa39e9a271a80b0fe9b7` |
+| new_auction | `69ace6d129ee7e0b320cd9e33cdc9ac6295271f1a6c90011270972e92ab6fa82` |
+| fill_partial_auction | `9a03ecfd7fd8a5aa1c4051519a4951a6ee12536a06f9dcaa44916f189ac7c161` |
+| keeper sync_orphans | `0e5c12d337077635e4075c6bd97fe70d5208747d0afc5be99a54bf6d21219676` |
+| keeper settle | `f23f23720f60b2fba652ce2af1c0b5422cbfb89c0eb51007ee34756d5cecaea8` |
+| liquidator repay debt | `2779ef5c0da175b18c0b54ea35055089765eb6f3021b123f39ccd2587a6acedd` |
+| authorize liquidator on GATED | `c20612f5dfb4565abb2e125ebba4b21fb041d4d9fbc487eacd7ed5a2e440971a` |
+| register_redeemer | `504431ae8482c2fe89479fe0fadd69b2bb492518253ee94d92288d37d6dc99ed` |
+| liquidator withdraw NOTE | `94800a5094128ea25eddfefde03f154fda28ad7ee11fead5b375e2d0f1c17bae` |
+| request_redeem | `d2537f510aded15dfbb100e0f7b20d33f6e72db52b345463b01e44a94f32a20f` |
+| complete_redeem (keeper watch) | `4deacd86a43ab4f26d2eee283e101148a7b5c4907dfaf883eba556afd11e369a` |
 
 ## Deployment transaction hashes (from setup.sh log)
 
 | # | Tx hash |
 |---|---|
-| 1 | `3c0c87a6e9117ee8f9613c9e554093bc490622cec5995c7a38f5a39f05f90805` |
-| 2 | `3ccd0e05ac0af4393e57c908559d0767c740d1ceaef4854411b86bfa40e0479e` |
-| 3 | `7d150fe840092b5d80f3c7926ae2ee3cb4787684c0831bee3a55010f2f45e5f5` |
-| 4 | `51168db42cad4f5974106c87bb8593fa55285830dca991778119d001289b1a89` |
-| 5 | `b5fb8a7064e7850c1f55838c7c2aa08b41eabb02ee1aaba0e31cbb0954685e67` |
-| 6 | `877dbc3432f7bf9c6e3620653ebd3e24b745287ec69ffbd8655cee47ade0db17` |
-| 7 | `7cfe37013fc9100ab014559f17263a0783c2eac01fb1d383950b70308ba0f043` |
-| 8 | `e3d4ec3d275db1780c323f35b490bba6e45322232902ec0050402663c272cbd8` |
+| 1 | `3a12959a5311f2973e4cc3824fb9e15af1e20e5b6b93308e8537e9a18e6adde4` |
+| 2 | `835b9e329bf563a2efe0926e113cda2488ae6d8f3b231abc630d5e68aa460afd` |
+| 3 | `eaaba0d8b194f053ba5bc26c6af343d06269b18a67eee61acf16658e1c04e31b` |
+| 4 | `7b921c60b27ed125173f5208253d9b1c03846c8fdf5c50415779925c0da66ad3` |
+| 5 | `a185fc1a4acaad03ad525e044ffb764dd621984e09743def8c15d0489584733c` |
+| 6 | `662eadc385b23c4c868607b95705b9eb36781302e8eca6853900e1934176bde4` |
+| 7 | `2af914ed524ad6933c4b7c89a54f8320248aacf6e2993956b38a2966c78e7f7a` |
+| 8 | `83d49dec81ed1903fa1cd4b5afaedb8183eab9131c91ba7d46580a1f380626a0` |
 | 9 | `3bda6151eb8eacf508159216e6a465790db50bc81fec9e275c2e06961242d702` |
 | 10 | `f43445bd43efd97955a344c89bcdc9656adc1073a15007e301ba21327afb68e6` |
-| 11 | `dece5a94a98462e770abf6514691b38403075d2209fcdbd32f547b0c4761a6b4` |
-| 12 | `59a340d6531a1517d42a0aaef87d74a24d64956166ad2295f5cf90d8f501afda` |
-| 13 | `31403ade2955ecdc53a16fd6682adcc55151f7db8e790f1c4079ebc5c3a79fd7` |
-| 14 | `7047ccdbfe0ea9938fe719af8b05d6482fd34ba2c594bb25e0d0b0b836dbd218` |
-| 15 | `8295e19e767165aba9988dad2761ec5af67ef729fe064cf08db5a470cb840ff5` |
-| 16 | `4d9489d22bcf6fa817f6e03eff5eecc6549af417eab45ae5d8e4b98c468a142f` |
-| 17 | `242adaa9ff17739e44d530ee5b0dbcb19930596aea59c537a8f24c7dd187852a` |
-| 18 | `a57a82be7de8a12167c1a80e9c4f76a8ef85df43e8a2d630292c9f6f1be308e8` |
-| 19 | `2e6a8d359cb34cc868e1eaaafe61efd5383017792e6f9a7818514a860628a0ba` |
-| 20 | `4335be2887aad89c5569ecf9ac1b95e3ad50b2144f8119f2b3cd15154e3bbec6` |
-| 21 | `cf42be3d256e3f0250565877ee2ad5e17ec7944f9ced943b645d3ca1051be2c0` |
-| 22 | `4509452ed2d4d2bb125abec6c1e32d0303daf9b50e365c317c322f9decc9bd59` |
-| 23 | `7cf9902cbc275bd09cf2a57402e518fc8464117fe91bd0017f57970d3bd04f02` |
-| 24 | `8f99f577d15439eb4025340e0b6b13a0e7a6e12e745c4650959d58d0f2a7f01b` |
-| 25 | `ae3e1a7b3202630542d218e9b723dd0424d68b65352326c5dd5b5604c36af38b` |
-| 26 | `ad499906ef1f69d3ea32d531c8fe70ca2c571746070a2dbec7fc7c75f07ba532` |
-| 27 | `53a312ecbc088a0afc9c349c0e77d65370fab60d4821b41487c188fdcb69cdcc` |
-| 28 | `9abff270e5961c3fc740c899fbd2de44bd8319f45e0114ddcd7cd405d03009f8` |
-| 29 | `8857948fa7114e1b10a88685dc757c9ba63cad81355bcd6910b726ecdeb70c46` |
-| 30 | `80e933499ffcf61806c83a6167d08990e1e335009f572db7bc3023064d444c87` |
-| 31 | `1d4f8e88f21d234c3cb113aa34a899512b2dc0599d63f3bb6aa78262ddefde2c` |
-| 32 | `e7d2cf9f1a0ea9f7dac23575bc2cf780f348b2837214fbd32f4ead19db64c358` |
-| 33 | `a945b35e403a99268aaddb0bce4e72a71ef166e167aeacd9fe2ef5d85ebca4fa` |
-| 34 | `847202387090c8a6b185c322eea2ab45f07e6acc6727771de3eddc763b2cfebc` |
-| 35 | `a3ead3c05b5a07eee84fd366dbcc646ac6ae99831581ebec9ee7aba39c96a682` |
-| 36 | `74a6516ba5e91af79b1c23aded57aa16340e5266fb471aa2003adeecf3614db1` |
-| 37 | `e757037875a939bc604e39ed84fbb2025ba075c0f0ea711e521cd6a8f989cf90` |
-| 38 | `8f19d7b9cc352c3225de1c042ddd150ca98e1fb78a9fffe81a9c15b2d085d8d8` |
-| 39 | `85dac91a37f77688ebf5695e4207267af3030859b174df09a21a2bb8d8ecd748` |
-| 40 | `9fe7dc31059534dabeecc4f6e34e4f40a70ca29958c5559ad7c95a879914573e` |
-| 41 | `e56891ff5bb004060861405cc9bbdae104e787a03c2ea2d1abbe4712ecd9bc2a` |
-| 42 | `028796b3634af50edcdc1aaf19a2b808126a2ca63d8a25f39e1c462a3bdf9ead` |
-| 43 | `44b46b3dd24bca27a53e165986f2351118b07daed50184fdf7269d31fee06b07` |
-| 44 | `f826e3ee5f1e1b0cc8c48c0438558841138a02904c35db76be1033a7398caf30` |
-| 45 | `b11ea025a10bb48011d01731bf2a9e8dab9a49cb93cf037a170b0e84a130f544` |
-| 46 | `139cf18671ddd0a190e9a2bfbae1f8167947df20b8720e1e83bc1ee7756eb834` |
-| 47 | `51aa47dc60e449cfbbb5ba974b1fe40dc2df7e736911c8fc2ff45fcb00030690` |
-| 48 | `2fcb4a1661615c2c755e1babc5e0ab7ad99d6fc525a8e98f36eed16c080a9a86` |
-| 49 | `1b36045821017679d29f350a0d183d096562615fc7c1f7fa463b43544d850f31` |
-| 50 | `01da39b675da0a537e3f9f7cbcecf8c67b067e98be288be28c11bc5a0082f123` |
-| 51 | `560d9d9069df0e96757ef9e53c91b1a68977fd2a317bc767133ca6968ff0db13` |
-| 52 | `6091737bfb48a08dc812a2b5eacd038936bc2d674cbc06ddf2cb4e430c2ebee1` |
-| 53 | `af326969977d58b8a7d10c169e43803e417964aff941155d7b7b87556fa5c003` |
-| 54 | `24443c0ac1371d8b15aa9f41d3bd0f89aef079e82a3fdbb04c830ea7c0bba23b` |
-| 55 | `ee6bb3f1f3c8bc93345fbfa53ef093f674f8f03809cc50303f6d23ee6ce7be99` |
+| 11 | `4d6731858f71141708787cb910cb87b513b90b50d3a7e6ff3ec87e51b88e8d84` |
+| 12 | `62e0cf49e2ee90b5dce0848c33951f442b8d0922cdf00e8a11b897da0938f976` |
+| 13 | `12b404dbca5a65e248f6fd8cec4fe3ac7cd3675972218a1ed053a7a56d358094` |
+| 14 | `82770dbc7b86b287bd80e8d37cfbf948f42f589145f942d972a877c14716bcbd` |
+| 15 | `341e24c2c3b6f58e61e1d6e5260f6ccbfa5983ca7271f27302b434089c64d1de` |
+| 16 | `7b594f6b06d205db48e4ecc1c4666883ef401f9d00611272164467b0885d051c` |
+| 17 | `7ec5afa09ec8dc24790998cfd850502f5b4e747e4b57f8f40692ee9a9cc7b747` |
+| 18 | `fde67b5b7e560e6a96ccc1f1d94974c8468f4b7f77e0ce9bd62264eb9f21ed6a` |
+| 19 | `f6934d3bfc8296f635da8758c94fb4f44dce5b6994b8f6079a9b99824dc0e3f6` |
+| 20 | `8538e8a7773183859b40e1fa45ea52287797081ea13d0af5134398709f6d851a` |
+| 21 | `1c63ed0d5aee69bad0d75adf813168c6a70888084977146701be35b9e1ea41c2` |
+| 22 | `1478fe579da2de498dd6974b0e3b2cd3adee0e2da36faf4de0c5009ee3ab81b6` |
+| 23 | `4dddef98d565f4dfb28656816904897f6a6fc03fea50ee096fe76d6ced734946` |
+| 24 | `4f9c7c86b431453b8c9231ed676be4c062feb2e576a82774f56ae4844a357a06` |
+| 25 | `8ee725f261711083518354ae614b2cbf7e48998f3a60b4853d7be6e754af4186` |
+| 26 | `ed1729f4ed7eab21a2672c05cbad0331f4e1e20b1eeeb52f50e179e00039522b` |
+| 27 | `c717791c8a8abb81d4ac2c3836b9925ac8e5a80524a5d74e5bb8bd29be431db5` |
+| 28 | `74f346ff52b83e4d4b51c85e83703f43b7f6895c048eb1db99f0fd96ed1f566e` |
+| 29 | `87ed3b0c23a1bfab5e3715c3c61f6404198610d1d3d0c918ca61d8a7e0ad8f67` |
+| 30 | `108ab5d6e0c5a9bb52e1044cf96042bc87e6b2ed792fd40eeaf6a1c65d939f48` |
+| 31 | `7e5de9e37d37add6180498b4101a0d35f0a96bac73398b538a813c0636988bcb` |
+| 32 | `a0a0fad6ee6174e09e80740403a4cea02a4bf007f3d282e72d1da5c6a31adc96` |
+| 33 | `c00dfe4bba01fbd5bf6455626e10dc1a94e3f5e766c4623c41503418a2a07d19` |
+| 34 | `da6dde6826a26a4ba93c254eb37f2da91730bac4e316fbe0bd504eb3b8eda079` |
+| 35 | `d1cebc6e3a4437d3cce2099de7a828fce15d26efb39e095949b0c1caaa0741a6` |
+| 36 | `737556655f74d6c40c630c9a9319cef641760a04df5acac640a3c0406b5c50d8` |
+| 37 | `47aeb2a45b80a883a98cd73ab05c58ee229b35e1550bebfdd759378c9d8de873` |
+| 38 | `caf6607b81fcb8c313a30ef4b02d288b9b03dcf6e586c574b68faf1ee40d357d` |
+| 39 | `f6dad866dd9c980d98bb99a8b5bbb54cca4a18c016dd5aa4d831dd8a61cfdcfe` |
+| 40 | `ab8ed1aa8eb305eb075e01fb26b930adc50030a5a43ba859cb13a36e0638115e` |
+| 41 | `2b6113ba6167ba6d2cab2cdc77b83078b608ed30f5074025a779d3fedf4057a3` |
+| 42 | `b2cc8a51550ad2083267c366b381d19ac49d6c5c7bcf28d11096ba075195c438` |
+| 43 | `82ef24e80969c290c8321a85f90354b5e22e8f840566e22b94e727b0277a1f90` |
+| 44 | `d65a9f29423fc6fbaf19ad2179646a554232b4af831bf48a9e18e05989093580` |
+| 45 | `32335891eb1ea3a8f775fd42cadaf0e4f2bbff02902cf7198ce5fe80939e4863` |
+| 46 | `38c182268144e76fa49e52e3605428694f06201bf39b336c49aeeb473f852174` |
+| 47 | `1659064d0ae160eed3fc670a1f524372c67956800da6527947935fc166049419` |
+| 48 | `633104e6ee6c1869e75c8b6a06802178d704a718feb0f9c6229658a10e0a57d7` |
+| 49 | `f0add362372b7dd7b76a48d1b3b822af03c326da3a4833ad773c0aca7b26f6a8` |
+| 50 | `af89423c3e19745a9476a33d474ba84897da15c32f58c03abde768786b294e55` |
+| 51 | `e2b3e3677439dfc317202c5561b37ecd75dd4c4141e3cbd3f15002029e5b2d47` |
+| 52 | `3d532694f97c0a0d6240f52a395482bebd3ae4362b195abab5c355fd991102e5` |
+| 53 | `94088cf04eb9a74941b2327d89e674943a2cfb09b8bdcb6748c3e606068e4b45` |
+| 54 | `36881e8f626318359bd6ae410b44df1b754184ccc58fd1fa87a17364572283f0` |
+| 55 | `b268e685ad9d902e2ed84a01cf03aacc8df122d712a12b4118b8765b5865412d` |
