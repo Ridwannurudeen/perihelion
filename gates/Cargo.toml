@@ -11,6 +11,7 @@ doctest = false
 soroban-sdk = { workspace = true, features = ["testutils"] }
 cover = { path = "../contracts/cover", features = ["testutils"] }
 covered-escrow = { path = "../contracts/covered-escrow", features = ["testutils"] }
+dealer-exit = { path = "../contracts/dealer-exit", features = ["testutils"] }
 issuer-controller = { path = "../contracts/issuer-controller", features = ["testutils"] }
 loan-escrow = { path = "../contracts/loan-escrow", features = ["testutils"] }
 note = { path = "../contracts/note", features = ["testutils"] }

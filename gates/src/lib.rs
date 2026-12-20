@@ -7,6 +7,7 @@ mod audit;
 mod blend;
 mod controller;
 mod covered;
+mod dealer;
 mod fixture;
 mod gate_b;
 mod gate_cd;
