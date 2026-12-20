@@ -661,6 +661,19 @@ describe("reconciliation CLI collection pipeline", () => {
       return id === holder ? ONE * 500n : 0n;
     };
     wireServerMocks();
+    let healthReads = 0;
+    mocks.getHealth.mockImplementation(() => {
+      healthReads += 1;
+      if (healthReads > 1) mocks.ledger.tx = 25_001;
+      return {
+        status: "healthy",
+        oldestLedger: 1,
+        latestLedger: mocks.ledger.latest,
+        ledgerRetentionWindow: 25_000,
+        latestLedgerCloseTime: "1797693747",
+        oldestLedgerCloseTime: "1797690000",
+      };
+    });
     seedCoverInstance();
     const report = await reconcileConfiguredHolder(holder);
     const holderReport = report.holders.find((entry) => entry.address === holder);
@@ -669,6 +682,61 @@ describe("reconciliation CLI collection pipeline", () => {
     expect(report.coverage.consistent).toBe(true);
     expect(report.coverage.complete).toBe(true);
     expect(report.coverage.inconsistencies).toEqual([]);
+  });
+
+  it("rejects persistently stale mixed-ledger observations that double NOTE exposure", async () => {
+    const holder = account(3003);
+    mocks.ledger = { latest: 25_001, tx: 25_000 };
+    mocks.coverGatedBalance = 0n;
+    mocks.pooledNotes = 0n;
+    mocks.pooledGated = 0n;
+    let noteReads = 0;
+    mocks.noteBalance = (id) => {
+      if (id !== holder) return 0n;
+      noteReads += 1;
+      mocks.ledger.tx = 25_001;
+      return ONE * 500n;
+    };
+    mocks.positions = (address) =>
+      address === holder
+        ? { liabilities: [[0, 0n]], collateral: [[1, ONE * 500n]] }
+        : { liabilities: [[0, 0n]], collateral: [[1, 0n]] };
+    wireServerMocks();
+    mocks.getHealth.mockImplementation(() => {
+      mocks.ledger.tx = 25_000;
+      return {
+        status: "healthy",
+        oldestLedger: 1,
+        latestLedger: mocks.ledger.latest,
+        ledgerRetentionWindow: 25_000,
+        latestLedgerCloseTime: "1797693747",
+        oldestLedgerCloseTime: "1797690000",
+      };
+    });
+    seedCoverInstance();
+    const report = await reconcileConfiguredHolder(holder);
+    const holderReport = report.holders.find((entry) => entry.address === holder);
+    expect(holderReport?.balances.note.value).toBe(ONE * 500n);
+    expect(holderReport?.blendExposure).toMatchObject({
+      status: "ok",
+      noteCollateralTokens: ONE * 500n,
+      noteCollateral: ONE * 500n,
+    });
+    expect(holderReport?.indirectNoteExposure.totalNoteExposure).toBe(ONE * 1000n);
+    expect(report.coverage.collection).toMatchObject({
+      startLedger: 25_001,
+      cutoffLedger: 25_001,
+      endLedger: 25_001,
+    });
+    expect(report.coverage.consistent).toBe(false);
+    expect(report.coverage.complete).toBe(false);
+    expect(report.coverage.inconsistencies.join(" ")).toMatch(
+      /coherent snapshot could not be established/,
+    );
+    expect(
+      report.coverage.warnings.some((warning) => warning.startsWith("inconsistent:")),
+    ).toBe(true);
+    expect(noteReads).toBe(3);
   });
 
   it("marks coverage inconsistent when values keep changing across retries", async () => {

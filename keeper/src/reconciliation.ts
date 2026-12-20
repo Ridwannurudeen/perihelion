@@ -982,6 +982,45 @@ export function resolveReconciliationConfig(
 
 const MAX_COLLECTION_ATTEMPTS = 3;
 
+interface CollectionProvenanceEntry {
+  key: string;
+  ledger: number | null;
+}
+
+interface LedgerProbe {
+  observe: LedgerObserver;
+  ledger: () => number | null;
+}
+
+function createLedgerProbe(observe: LedgerObserver): LedgerProbe {
+  let earliest: number | null = null;
+  return {
+    observe: (ledger) => {
+      observe(ledger);
+      if (earliest === null || ledger < earliest) earliest = ledger;
+    },
+    ledger: () => earliest,
+  };
+}
+
+function combinedLedger(...ledgers: Array<number | null>): number | null {
+  let earliest: number | null = null;
+  for (const ledger of ledgers) {
+    if (ledger === null) return null;
+    if (earliest === null || ledger < earliest) earliest = ledger;
+  }
+  return earliest;
+}
+
+function staleProvenance(
+  provenance: readonly CollectionProvenanceEntry[],
+  boundary: number,
+): CollectionProvenanceEntry[] {
+  return provenance.filter(
+    (entry) => entry.ledger !== null && entry.ledger < boundary,
+  );
+}
+
 function collectionStateSignature(data: ReconciliationData): string {
   return JSON.stringify(
     {
@@ -996,9 +1035,18 @@ function collectionStateSignature(data: ReconciliationData): string {
 
 async function collectReconciliationOnce(
   params: ReconciliationReadParams,
-): Promise<{ data: ReconciliationData; observedLedgers: number[] }> {
+): Promise<{
+  data: ReconciliationData;
+  observedLedgers: number[];
+  maxObservedLedger: number;
+  provenance: CollectionProvenanceEntry[];
+}> {
   const observed = new Set<number>();
   const observe: LedgerObserver = (ledger) => observed.add(ledger);
+  const provenance = new Map<string, number | null>();
+  const recordProvenance = (key: string, ledger: number | null): void => {
+    provenance.set(key, ledger);
+  };
   const server = new Server(params.rpcUrl, {
     allowHttp: params.rpcUrl.startsWith("http://"),
   });
@@ -1044,24 +1092,32 @@ async function collectReconciliationOnce(
   );
   const reserveOf = createReserveCache(pool, observe);
   const sacClient = createSacClientCache(params.rpcUrl, params.networkPassphrase);
+  const coverGatedBalanceProbe = createLedgerProbe(observe);
   const coverGatedBalance = await readSacBalance(
     await sacClient(params.gated),
     params.cover,
-    observe,
+    coverGatedBalanceProbe.observe,
   );
+  recordProvenance("cover.gatedBalance", coverGatedBalanceProbe.ledger());
   if (coverGatedBalance.value === null) {
     throw new Error(`could not read cover GATED balance: ${coverGatedBalance.error}`);
   }
+  const coverGatedAuthorizedProbe = createLedgerProbe(observe);
   const coverGatedAuthorized = await readSacAuthorized(
     await sacClient(params.gated),
     params.cover,
-    observe,
+    coverGatedAuthorizedProbe.observe,
   );
+  recordProvenance("cover.gatedAuthorized", coverGatedAuthorizedProbe.ledger());
+  const pooledNotesProbe = createLedgerProbe(observe);
   const pooledNotesTx = await cover.pooled_notes();
-  recordSimulationLedger(pooledNotesTx, observe);
+  recordSimulationLedger(pooledNotesTx, pooledNotesProbe.observe);
+  recordProvenance("cover.pooledNotes", pooledNotesProbe.ledger());
   const pooledNotes = pooledNotesTx.result;
+  const pooledGatedProbe = createLedgerProbe(observe);
   const pooledGatedTx = await cover.pooled_gated();
-  recordSimulationLedger(pooledGatedTx, observe);
+  recordSimulationLedger(pooledGatedTx, pooledGatedProbe.observe);
+  recordProvenance("cover.pooledGated", pooledGatedProbe.ledger());
   const pooledGated = pooledGatedTx.result;
   const rawLoans: Array<{
     escrow: string;
@@ -1079,8 +1135,10 @@ async function collectReconciliationOnce(
     const escrow = new EscrowClient(
       readClientOptions(params.rpcUrl, params.networkPassphrase, escrowId),
     );
+    const loanProbe = createLedgerProbe(observe);
     const loanTx = await escrow.loan();
-    recordSimulationLedger(loanTx, observe);
+    recordSimulationLedger(loanTx, loanProbe.observe);
+    recordProvenance(`loans.${escrowId}.loan`, loanProbe.ledger());
     const loan = loanTx.result;
     if (loan.cover !== params.cover) {
       throw new Error(
@@ -1111,18 +1169,23 @@ async function collectReconciliationOnce(
     }
     const cashReserve = await reserveOf(loan.cash);
     const noteReserve = await reserveOf(loan.note);
+    const positionProbe = createLedgerProbe(observe);
+    const outstandingProbe = createLedgerProbe(observe);
+    const auctionProbe = createLedgerProbe(observe);
+    const gatedBalProbe = createLedgerProbe(observe);
+    const cashBalProbe = createLedgerProbe(observe);
     const [positions, outstanding, auctionBlock, gatedBal, cashBal] = await Promise.all([
       pool.get_positions({ address: escrowId }).then((tx) => {
-        recordSimulationLedger(tx, observe);
+        recordSimulationLedger(tx, positionProbe.observe);
         return tx.result;
       }),
       cover.outstanding({ escrow: escrowId }).then((tx) => {
-        recordSimulationLedger(tx, observe);
+        recordSimulationLedger(tx, outstandingProbe.observe);
         return tx.result;
       }),
-      readAuctionBlock(pool, escrowId, observe),
-      readSacBalance(await sacClient(loan.gated), escrowId, observe),
-      readSacBalance(await sacClient(loan.cash), escrowId, observe),
+      readAuctionBlock(pool, escrowId, auctionProbe.observe),
+      readSacBalance(await sacClient(loan.gated), escrowId, gatedBalProbe.observe),
+      readSacBalance(await sacClient(loan.cash), escrowId, cashBalProbe.observe),
     ]);
     if (gatedBal.value === null) {
       throw new Error(`could not read GATED balance for escrow ${escrowId}: ${gatedBal.error}`);
@@ -1130,6 +1193,18 @@ async function collectReconciliationOnce(
     if (cashBal.value === null) {
       throw new Error(`could not read cash balance for escrow ${escrowId}: ${cashBal.error}`);
     }
+    recordProvenance(
+      `loans.${escrowId}.positions`,
+      combinedLedger(
+        positionProbe.ledger(),
+        reserveOf.ledgerOf(loan.note),
+        reserveOf.ledgerOf(loan.cash),
+      ),
+    );
+    recordProvenance(`loans.${escrowId}.outstanding`, outstandingProbe.ledger());
+    recordProvenance(`loans.${escrowId}.auctionBlock`, auctionProbe.ledger());
+    recordProvenance(`loans.${escrowId}.gatedBalance`, gatedBalProbe.ledger());
+    recordProvenance(`loans.${escrowId}.cashBalance`, cashBalProbe.ledger());
     const amounts = poolPositionAmounts(positions, noteReserve, cashReserve);
     rawLoans.push({
       escrow: escrowId,
@@ -1172,11 +1247,13 @@ async function collectReconciliationOnce(
     escrowId,
     key: storageLedgerKey(escrowId, xdr.ScVal.scvLedgerKeyContractInstance()),
   }));
+  const instanceProbe = createLedgerProbe(observe);
   const instanceEntries = await readLedgerEntriesByKey(
     server,
     [coverInstanceKey, ...escrowInstanceKeys.map((entry) => entry.key)],
-    observe,
+    instanceProbe.observe,
   );
+  const instanceLedger = instanceProbe.ledger();
   const coverInstance = instanceEntries.get(keyId(coverInstanceKey));
   if (!coverInstance) {
     throw new Error(`cover contract instance ${params.cover} was not found`);
@@ -1184,6 +1261,7 @@ async function collectReconciliationOnce(
   const pendingNotes = parsePendingNotesStorage(
     coverInstance.val.contractData().val().instance().storage(),
   );
+  recordProvenance("cover.pendingNotes", instanceLedger);
   const borrowerGatedByEscrow = new Map<string, bigint>();
   for (const { escrowId, key } of escrowInstanceKeys) {
     const entry = instanceEntries.get(keyId(key));
@@ -1196,6 +1274,7 @@ async function collectReconciliationOnce(
         entry.val.contractData().val().instance().storage(),
       ),
     );
+    recordProvenance(`loans.${escrowId}.borrowerGated`, instanceLedger);
   }
   const coverEscrowEvents = await fetchEvents(
     server,
@@ -1279,28 +1358,41 @@ async function collectReconciliationOnce(
     }
   }
   const candidateHolders = [...sources.keys()];
+  const pendingRedeemRequestsProbe = createLedgerProbe(observe);
   const pendingRedeemRequests = await readRedeemRequests(
     server,
     params.cover,
     candidateHolders,
-    observe,
+    pendingRedeemRequestsProbe.observe,
   );
-  const registered = await readNoteRegistered(server, note, candidateHolders, observe);
+  recordProvenance("pendingRedeemRequests", pendingRedeemRequestsProbe.ledger());
+  const registeredProbe = createLedgerProbe(observe);
+  const registered = await readNoteRegistered(
+    server,
+    note,
+    candidateHolders,
+    registeredProbe.observe,
+  );
+  const registeredLedger = registeredProbe.ledger();
   const noteReserve = await reserveOf(note);
   const cashReserve = await reserveOf(cash);
   const gatedClient = await sacClient(params.gated);
   const noteClient = await sacClient(note);
   const rawHolders: RawHolderRead[] = [];
   for (const address of candidateHolders) {
+    const gatedBalanceProbe = createLedgerProbe(observe);
+    const gatedAuthorizedProbe = createLedgerProbe(observe);
+    const noteBalanceProbe = createLedgerProbe(observe);
+    const positionProbe = createLedgerProbe(observe);
     const [gatedBalance, gatedAuthorized, noteBalance, positionResult] =
       await Promise.all([
-        readSacBalance(gatedClient, address, observe),
-        readSacAuthorized(gatedClient, address, observe),
-        readSacBalance(noteClient, address, observe),
+        readSacBalance(gatedClient, address, gatedBalanceProbe.observe),
+        readSacAuthorized(gatedClient, address, gatedAuthorizedProbe.observe),
+        readSacBalance(noteClient, address, noteBalanceProbe.observe),
         pool
           .get_positions({ address })
           .then((tx) => {
-            recordSimulationLedger(tx, observe);
+            recordSimulationLedger(tx, positionProbe.observe);
             return { ok: true as const, positions: tx.result };
           })
           .catch((error: unknown) => {
@@ -1310,6 +1402,21 @@ async function collectReconciliationOnce(
             throw error;
           }),
       ]);
+    recordProvenance(`holders.${address}.gatedBalance`, gatedBalanceProbe.ledger());
+    recordProvenance(
+      `holders.${address}.gatedAuthorized`,
+      gatedAuthorizedProbe.ledger(),
+    );
+    recordProvenance(`holders.${address}.noteBalance`, noteBalanceProbe.ledger());
+    recordProvenance(
+      `holders.${address}.positions`,
+      combinedLedger(
+        positionProbe.ledger(),
+        reserveOf.ledgerOf(note),
+        reserveOf.ledgerOf(cash),
+      ),
+    );
+    recordProvenance(`holders.${address}.noteRegistered`, registeredLedger);
     let blend: RawHolderRead["blend"];
     if (positionResult.ok) {
       const amounts = poolPositionAmounts(
@@ -1343,18 +1450,22 @@ async function collectReconciliationOnce(
     });
   }
   const escrowAuthorizedEntries = await Promise.all(
-    escrowIds.map(async (escrowId) => ({
-      escrowId,
-      authorized: await readSacAuthorized(
+    escrowIds.map(async (escrowId) => {
+      const probe = createLedgerProbe(observe);
+      const authorized = await readSacAuthorized(
         await sacClient(params.gated),
         escrowId,
-        observe,
-      ),
-    })),
+        probe.observe,
+      );
+      return { escrowId, authorized, ledger: probe.ledger() };
+    }),
   );
   const escrowAuthorizedByEscrow = new Map(
     escrowAuthorizedEntries.map((entry) => [entry.escrowId, entry.authorized]),
   );
+  for (const entry of escrowAuthorizedEntries) {
+    recordProvenance(`loans.${entry.escrowId}.escrowAuthorized`, entry.ledger);
+  }
   const loans: RawLoanRead[] = rawLoans.map((loan) => ({
     ...loan,
     borrowerGated: borrowerGatedByEscrow.get(loan.escrow) ?? 0n,
@@ -1365,7 +1476,8 @@ async function collectReconciliationOnce(
   }));
   const latest = await server.getLatestLedger();
   observe(latest.sequence);
-  const endLedger = Math.max(...observed);
+  const endLedger = latest.sequence;
+  const maxObservedLedger = Math.max(...observed);
   const data: ReconciliationData = {
     generatedAt: params.generatedAt ?? new Date().toISOString(),
     network: params.network,
@@ -1393,25 +1505,45 @@ async function collectReconciliationOnce(
     },
     pendingRedeemRequests,
   };
-  return { data, observedLedgers: [...observed].sort((a, b) => a - b) };
+  return {
+    data,
+    observedLedgers: [...observed].sort((a, b) => a - b),
+    maxObservedLedger,
+    provenance: [...provenance.entries()].map(([key, ledger]) => ({ key, ledger })),
+  };
 }
 
 export async function collectReconciliationData(
   params: ReconciliationReadParams,
 ): Promise<ReconciliationData> {
   let previousSignature: string | null = null;
+  let previousBoundary: number | null = null;
   for (let attempt = 1; ; attempt += 1) {
-    const { data, observedLedgers } = await collectReconciliationOnce(params);
-    if (observedLedgers.length <= 1) return data;
+    const { data, observedLedgers, maxObservedLedger, provenance } =
+      await collectReconciliationOnce(params);
     const signature = collectionStateSignature(data);
-    if (previousSignature !== null && signature === previousSignature) return data;
+    const stale = staleProvenance(provenance, maxObservedLedger);
+    if (stale.length === 0) return data;
+    const revalidated =
+      previousSignature !== null &&
+      signature === previousSignature &&
+      previousBoundary !== null &&
+      staleProvenance(provenance, previousBoundary).length === 0;
+    if (revalidated) return data;
     if (attempt >= MAX_COLLECTION_ATTEMPTS) {
+      const staleSummary = stale
+        .map((entry) => `${entry.key}@${entry.ledger ?? "unknown"}`)
+        .join(", ");
       data.collectionInconsistencies = [
-        `collection read from ledgers ${observedLedgers.join(",")} and live state changed across ${attempt} attempts; a coherent snapshot could not be established`,
+        `collection read from ledgers ${observedLedgers.join(",")} and live state changed across ${attempt} attempts; a coherent snapshot could not be established (stale observations at ${staleSummary} behind ledger ${maxObservedLedger})`,
       ];
       return data;
     }
     previousSignature = signature;
+    previousBoundary =
+      previousBoundary === null
+        ? maxObservedLedger
+        : Math.max(previousBoundary, maxObservedLedger);
   }
 }
 

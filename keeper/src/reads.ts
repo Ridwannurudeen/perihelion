@@ -377,19 +377,33 @@ export function createSacClientCache(
   };
 }
 
+export interface ReserveCache {
+  (asset: string): Promise<Reserve>;
+  ledgerOf: (asset: string) => number | null;
+}
+
 export function createReserveCache(
   pool: PoolClient,
   observe?: LedgerObserver,
-): (asset: string) => Promise<Reserve> {
+): ReserveCache {
   const reserves = new Map<string, Reserve>();
-  return async (asset: string): Promise<Reserve> => {
+  const ledgers = new Map<string, number | null>();
+  const read = async (asset: string): Promise<Reserve> => {
     const cached = reserves.get(asset);
     if (cached) return cached;
+    let ledger: number | null = null;
     const tx = await pool.get_reserve({ asset });
-    recordSimulationLedger(tx, observe);
+    recordSimulationLedger(tx, (value) => {
+      observe?.(value);
+      if (ledger === null || value < ledger) ledger = value;
+    });
     reserves.set(asset, tx.result);
+    ledgers.set(asset, ledger);
     return tx.result;
   };
+  return Object.assign(read, {
+    ledgerOf: (asset: string): number | null => ledgers.get(asset) ?? null,
+  });
 }
 
 export async function readAuctionBlock(
