@@ -68,6 +68,8 @@ export const EscrowError = {
   8: {message:"AuctionDecaying"}
 }
 
+
+
 export interface Client {
   /**
    * Construct and simulate a loan transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
@@ -85,8 +87,8 @@ export interface Client {
   /**
    * Construct and simulate a claim transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
    * The buyer pulls all remaining GATED in the escrow (the excess above
-   * any orphaned NOTE's outstanding count, which is zero once settlement
-   * pooled the orphans) and any unused cash after settlement. Each asset
+   * any orphaned NOTE's outstanding count and the borrower's deferred
+   * collateral) and any unused cash after settlement. Each asset
    * moves only if its releasable amount is positive; it fails only when
    * both are zero. If the issuer has revoked the buyer, the GATED transfer
    * fails harmlessly and the cash is still delivered; the GATED stays
@@ -131,6 +133,13 @@ export interface Client {
    */
   sync_orphans: (options?: MethodOptions) => Promise<AssembledTransaction<null>>
 
+  /**
+   * Construct and simulate a withdraw_gated transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Pull the borrower's deferred GATED after repayment. If the transfer
+   * fails, the entitlement remains available for a later retry.
+   */
+  withdraw_gated: (options?: MethodOptions) => Promise<AssembledTransaction<null>>
+
 }
 export class Client extends ContractClient {
   static async deploy<T = Client>(
@@ -156,14 +165,17 @@ export class Client extends ContractClient {
         "AAAABQAAAAAAAAAAAAAACENhc2hIZWxkAAAAAQAAAAljYXNoX2hlbGQAAAAAAAACAAAAAAAAAAVidXllcgAAAAAAABMAAAABAAAAAAAAAAZhbW91bnQAAAAAAAsAAAAAAAAAAA==",
         "AAAABQAAAAAAAAAAAAAACUdhdGVkSGVsZAAAAAAAAAEAAAAKZ2F0ZWRfaGVsZAAAAAAAAgAAAAAAAAAFYnV5ZXIAAAAAAAATAAAAAQAAAAAAAAAGYW1vdW50AAAAAAALAAAAAAAAAAA=",
         "AAAABAAAAAAAAAAAAAAAC0VzY3Jvd0Vycm9yAAAAAAgAAAAAAAAACldyb25nU3RhdGUAAAAAAAEAAAAAAAAAEFJlc2VydmVCZWxvd0xvYW4AAAACAAAAAAAAAA1Ob3RTZXR0bGVhYmxlAAAAAAAAAwAAAAAAAAAOTm90aGluZ1RvQ2xhaW0AAAAAAAQAAAAAAAAAC1RvcHVwVG9vTG93AAAAAAUAAAAAAAAADE1heEJlbG93RGVidAAAAAYAAAAAAAAADk5vdGVCb3Jyb3dhYmxlAAAAAAAHAAAAAAAAAA9BdWN0aW9uRGVjYXlpbmcAAAAACA==",
+        "AAAABQAAAAAAAAAAAAAADkdhdGVkV2l0aGRyYXduAAAAAAABAAAAD2dhdGVkX3dpdGhkcmF3bgAAAAACAAAAAAAAAAhib3Jyb3dlcgAAABMAAAABAAAAAAAAAAZhbW91bnQAAAAAAAsAAAAAAAAAAA==",
+        "AAAABQAAAAAAAAAAAAAAEUJvcnJvd2VyR2F0ZWRIZWxkAAAAAAAAAQAAABNib3Jyb3dlcl9nYXRlZF9oZWxkAAAAAAIAAAAAAAAACGJvcnJvd2VyAAAAEwAAAAEAAAAAAAAABmFtb3VudAAAAAAACwAAAAAAAAAA",
         "AAAAAAAAAAAAAAAEbG9hbgAAAAAAAAABAAAH0AAAAARMb2Fu",
         "AAAAAAAAAJtUaGUgYm9ycm93ZXIgZGVwb3NpdHMgR0FURUQsIHRoZSBjb3ZlciBtaW50cyB0aGUgc2FtZSBhbW91bnQgb2YgTk9URQp0byB0aGUgZXNjcm93LCBhbmQgdGhlIGVzY3JvdyBzdXBwbGllcyBpdCBhbmQgYm9ycm93cyBVU0RDIGluIG9uZQpgc3VibWl0YC4gT25seSBvbmNlLgAAAAAEb3BlbgAAAAIAAAAAAAAAEWNvbGxhdGVyYWxfYW1vdW50AAAAAAAACwAAAAAAAAANYm9ycm93X2Ftb3VudAAAAAAAAAsAAAAA",
-        "AAAAAAAAAepUaGUgYnV5ZXIgcHVsbHMgYWxsIHJlbWFpbmluZyBHQVRFRCBpbiB0aGUgZXNjcm93ICh0aGUgZXhjZXNzIGFib3ZlCmFueSBvcnBoYW5lZCBOT1RFJ3Mgb3V0c3RhbmRpbmcgY291bnQsIHdoaWNoIGlzIHplcm8gb25jZSBzZXR0bGVtZW50CnBvb2xlZCB0aGUgb3JwaGFucykgYW5kIGFueSB1bnVzZWQgY2FzaCBhZnRlciBzZXR0bGVtZW50LiBFYWNoIGFzc2V0Cm1vdmVzIG9ubHkgaWYgaXRzIHJlbGVhc2FibGUgYW1vdW50IGlzIHBvc2l0aXZlOyBpdCBmYWlscyBvbmx5IHdoZW4KYm90aCBhcmUgemVyby4gSWYgdGhlIGlzc3VlciBoYXMgcmV2b2tlZCB0aGUgYnV5ZXIsIHRoZSBHQVRFRCB0cmFuc2ZlcgpmYWlscyBoYXJtbGVzc2x5IGFuZCB0aGUgY2FzaCBpcyBzdGlsbCBkZWxpdmVyZWQ7IHRoZSBHQVRFRCBzdGF5cwpsb2NrZWQgaW4gdGhlIGVzY3JvdyBhbmQgYSBgZ2F0ZWRfaGVsZGAgZXZlbnQgcmVwb3J0cyB0aGUgYnV5ZXIgYW5kCnRoZSBhbW91bnQuAAAAAAAFY2xhaW0AAAAAAAAAAAAAAA==",
+        "AAAAAAAAAd9UaGUgYnV5ZXIgcHVsbHMgYWxsIHJlbWFpbmluZyBHQVRFRCBpbiB0aGUgZXNjcm93ICh0aGUgZXhjZXNzIGFib3ZlCmFueSBvcnBoYW5lZCBOT1RFJ3Mgb3V0c3RhbmRpbmcgY291bnQgYW5kIHRoZSBib3Jyb3dlcidzIGRlZmVycmVkCmNvbGxhdGVyYWwpIGFuZCBhbnkgdW51c2VkIGNhc2ggYWZ0ZXIgc2V0dGxlbWVudC4gRWFjaCBhc3NldAptb3ZlcyBvbmx5IGlmIGl0cyByZWxlYXNhYmxlIGFtb3VudCBpcyBwb3NpdGl2ZTsgaXQgZmFpbHMgb25seSB3aGVuCmJvdGggYXJlIHplcm8uIElmIHRoZSBpc3N1ZXIgaGFzIHJldm9rZWQgdGhlIGJ1eWVyLCB0aGUgR0FURUQgdHJhbnNmZXIKZmFpbHMgaGFybWxlc3NseSBhbmQgdGhlIGNhc2ggaXMgc3RpbGwgZGVsaXZlcmVkOyB0aGUgR0FURUQgc3RheXMKbG9ja2VkIGluIHRoZSBlc2Nyb3cgYW5kIGEgYGdhdGVkX2hlbGRgIGV2ZW50IHJlcG9ydHMgdGhlIGJ1eWVyIGFuZAp0aGUgYW1vdW50LgAAAAAFY2xhaW0AAAAAAAAAAAAAAA==",
         "AAAAAAAAAVVUaGUgYm9ycm93ZXIgY2xvc2VzIHRoZSBsb2FuIG5vcm1hbGx5OiBwYXlzIHVwIHRvIGBtYXhfYW1vdW50YCBvZiBVU0RDCihCbGVuZCByZWZ1bmRzIGFueSBleGNlc3MgYWJvdmUgdGhlIGRlYnQgdG8gdGhlIGVzY3Jvdywgd2hpY2ggcmV0dXJucwppdCB0byB0aGUgYm9ycm93ZXIpLCB3aXRoZHJhd3MgYW5kIGJ1cm5zIHRoZSBOT1RFLCBkZWxldGluZyBhIGxpdmUKbGlxdWlkYXRpb24gYXVjdGlvbiBmaXJzdCBpZiB0aGVyZSBpcyBvbmUsIHRha2VzIGJhY2sgdGhlIEdBVEVEIGFib3ZlCmFueSBvcnBoYW5lZCBOT1RFLCBhbmQgcmV0dXJucyB0aGUgdW51c2VkIHJlc2VydmUgdG8gdGhlIGJ1eWVyLgAAAAAAAAVyZXBheQAAAAAAAAEAAAAAAAAACm1heF9hbW91bnQAAAAAAAsAAAAA",
         "AAAAAAAAAIhUaGUgYnV5ZXIgcmVjb3ZlcnMgdGhlIHJlc2VydmUgZnJvbSBhIGxvYW4gdGhhdCB3YXMgZnVuZGVkIGJ1dCBuZXZlcgpvcGVuZWQuIENhbmNlbGxpbmcgc2V0dGxlcyB0aGUgZXNjcm93IHNvIGl0IGNhbm5vdCBiZSBvcGVuZWQgbGF0ZXIuAAAABmNhbmNlbAAAAAAAAAAAAAA=",
         "AAAAAAAAAalSZXBheSB0aGUgd2hvbGUgZGVidCBhbmQgd2l0aGRyYXcgdGhlIE5PVEUgaW4gb25lIGBzdWJtaXRgLCBkZWxldGluZyBhCmxpdmUgbGlxdWlkYXRpb24gYXVjdGlvbiBmaXJzdCBpZiB0aGVyZSBpcyBvbmUsIHRoZW4gYnVybiB0aGUKd2l0aGRyYXduIE5PVEUuIElmIHRoZSBlc2Nyb3cncyBjYXNoIGlzIGJlbG93IHRoZSBkZWJ0LCB0aGUgY2FsbGVyCnRvcHMgdXAgdGhlIHNob3J0ZmFsbCwgd2hpY2ggbXVzdCBub3QgZXhjZWVkIGBtYXhfdG9wdXBgLiBHQVRFRCBzdGF5cwppbiB0aGUgZXNjcm93IGZvciB0aGUgYnV5ZXIncyBgY2xhaW1gLiBBbnlvbmUgbWF5IGNhbGwgaXQgb25jZSBhCmxpcXVpZGF0aW9uIGF1Y3Rpb24gaXMgbGl2ZSBvciB0aGUgbG9hbiBoYXMgbWF0dXJlZDsgdGhlIGJvcnJvd2VyIG1heQpjYWxsIGl0IGF0IGFueSB0aW1lLgAAAAAAAAZzZXR0bGUAAAAAAAIAAAAAAAAABmNhbGxlcgAAAAAAEwAAAAAAAAAJbWF4X3RvcHVwAAAAAAAACwAAAAA=",
         "AAAAAAAAAH5CcmluZyBhbnkgb3JwaGFuZWQgTk9URSBiYWNraW5nIGludG8gdGhlIGNvdmVyJ3Mgc2hhcmVkIHJlZGVtcHRpb24gcG9vbC4KQW55b25lIG1heSBjYWxsIGl0IHdoaWxlIHRoZSBsb2FuIGlzIE9wZW4gb3IgU2V0dGxlZC4AAAAAAAxzeW5jX29ycGhhbnMAAAAAAAAAAA==",
-        "AAAAAAAAADtUaGUgYnV5ZXIgcmVzZXJ2ZXMgYHJlc2VydmVgIG9mIGBjYXNoYCBmb3IgdGhpcyBsb2FuIGFsb25lLgAAAAANX19jb25zdHJ1Y3RvcgAAAAAAAAkAAAAAAAAABWNvdmVyAAAAAAAAEwAAAAAAAAAEcG9vbAAAABMAAAAAAAAABWdhdGVkAAAAAAAAEwAAAAAAAAAEbm90ZQAAABMAAAAAAAAABGNhc2gAAAATAAAAAAAAAAhib3Jyb3dlcgAAABMAAAAAAAAABWJ1eWVyAAAAAAAAEwAAAAAAAAAHcmVzZXJ2ZQAAAAALAAAAAAAAAAhtYXR1cml0eQAAAAYAAAAA" ]),
+        "AAAAAAAAADtUaGUgYnV5ZXIgcmVzZXJ2ZXMgYHJlc2VydmVgIG9mIGBjYXNoYCBmb3IgdGhpcyBsb2FuIGFsb25lLgAAAAANX19jb25zdHJ1Y3RvcgAAAAAAAAkAAAAAAAAABWNvdmVyAAAAAAAAEwAAAAAAAAAEcG9vbAAAABMAAAAAAAAABWdhdGVkAAAAAAAAEwAAAAAAAAAEbm90ZQAAABMAAAAAAAAABGNhc2gAAAATAAAAAAAAAAhib3Jyb3dlcgAAABMAAAAAAAAABWJ1eWVyAAAAAAAAEwAAAAAAAAAHcmVzZXJ2ZQAAAAALAAAAAAAAAAhtYXR1cml0eQAAAAYAAAAA",
+        "AAAAAAAAAH9QdWxsIHRoZSBib3Jyb3dlcidzIGRlZmVycmVkIEdBVEVEIGFmdGVyIHJlcGF5bWVudC4gSWYgdGhlIHRyYW5zZmVyCmZhaWxzLCB0aGUgZW50aXRsZW1lbnQgcmVtYWlucyBhdmFpbGFibGUgZm9yIGEgbGF0ZXIgcmV0cnkuAAAAAA53aXRoZHJhd19nYXRlZAAAAAAAAAAAAAA=" ]),
       options
     )
   }
@@ -174,6 +186,7 @@ export class Client extends ContractClient {
         repay: this.txFromJSON<null>,
         cancel: this.txFromJSON<null>,
         settle: this.txFromJSON<null>,
-        sync_orphans: this.txFromJSON<null>
+        sync_orphans: this.txFromJSON<null>,
+        withdraw_gated: this.txFromJSON<null>
   }
 }

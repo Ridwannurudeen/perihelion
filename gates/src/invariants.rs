@@ -13,7 +13,7 @@ use soroban_sdk::{
         Address as _, ContractEvents, EnvTestConfig, Events, Ledger, MockAuth, MockAuthInvoke,
     },
     xdr::{ScErrorCode, ScErrorType},
-    Address, Env, Error, IntoVal, Symbol, Val,
+    Address, Env, Error, FromVal, IntoVal, Symbol, Val,
 };
 
 use crate::fixture::*;
@@ -68,6 +68,7 @@ struct LoanSlot {
     maturity: u64,
     escrow: Option<Address>,
     escrow_clawed: i128,
+    borrower_gated: i128,
     claim_done: bool,
     gated_held_verified: bool,
 }
@@ -161,6 +162,7 @@ fn new_model(cf: &CoverFixture, count: usize) -> Model {
             maturity: now + 400 + 150 * i as u64,
             escrow: None,
             escrow_clawed: 0,
+            borrower_gated: 0,
             claim_done: false,
             gated_held_verified: false,
         });
@@ -340,11 +342,7 @@ fn claim_slot(cf: &CoverFixture, loan: &mut LoanSlot) -> bool {
     let cash_before = usdc_balance(cf, &escrow_id);
     let held_before = gated_balance(cf, &escrow_id);
     let outstanding = cf.cover.outstanding(&escrow_id);
-    let excess = if held_before > outstanding {
-        held_before - outstanding
-    } else {
-        0
-    };
+    let excess = (held_before - outstanding - loan.borrower_gated).max(0);
     if cash_before == 0 && excess == 0 {
         loan.claim_done = true;
         return false;
@@ -730,7 +728,27 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                 usdc_balance(cf, &borrower)
             };
             if max_amount > 0 {
-                let _ = escrow.try_repay(&max_amount);
+                let result = escrow.try_repay(&max_amount);
+                let events = cf.f.env.events().all();
+                if result.is_ok() {
+                    let retained =
+                        (gated_balance(cf, &escrow_id) - cf.cover.outstanding(&escrow_id)).max(0);
+                    if retained > 0 {
+                        let e = &cf.f.env;
+                        let topics: soroban_sdk::Vec<Val> =
+                            (Symbol::new(e, "borrower_gated_held"), borrower.clone()).into_val(e);
+                        let topics: soroban_sdk::xdr::VecM<_> = topics.into();
+                        let data: Val = retained.into_val(e);
+                        let data = soroban_sdk::xdr::ScVal::from_val(e, &data);
+                        assert!(events.filter_by_contract(&escrow_id).events().iter().any(
+                            |event| {
+                                let soroban_sdk::xdr::ContractEventBody::V0(body) = &event.body;
+                                body.topics == topics && body.data == data
+                            }
+                        ));
+                    }
+                    m.loans[index].borrower_gated = retained;
+                }
             }
         }
         Op::Settle { slot, stranger } => {
@@ -800,7 +818,7 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                 let cash = usdc_balance(cf, &escrow_id);
                 let held = gated_balance(cf, &escrow_id);
                 let outstanding = cf.cover.outstanding(&escrow_id);
-                if cash > 0 || held > outstanding {
+                if cash > 0 || held > outstanding + m.loans[i].borrower_gated {
                     chosen = Some(i);
                     break;
                 }
@@ -1161,11 +1179,7 @@ fn assert_invariants(cf: &CoverFixture, m: &Model, context: &str) {
         let cash = usdc_balance(cf, escrow_id);
         let held = gated_balance(cf, escrow_id);
         let outstanding = cf.cover.outstanding(escrow_id);
-        let excess = if held > outstanding {
-            held - outstanding
-        } else {
-            0
-        };
+        let excess = (held - outstanding - loan.borrower_gated).max(0);
         assert!(cash >= 0 && excess >= 0);
         if loan.claim_done {
             assert_eq!(
@@ -1264,7 +1278,7 @@ fn drive_liveness(cf: &CoverFixture, m: &mut Model) {
         );
         let held = gated_balance(cf, &escrow_id);
         let outstanding = cf.cover.outstanding(&escrow_id);
-        if held > outstanding {
+        if held > outstanding + m.loans[slot].borrower_gated {
             assert!(
                 !cf.f.gated.admin.authorized(&escrow_id),
                 "claim left releasable GATED in settled loan {slot}"
