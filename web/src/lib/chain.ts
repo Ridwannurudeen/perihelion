@@ -587,6 +587,57 @@ async function loadSigner(
   };
 }
 
+export interface WalletChainRead {
+  address: string;
+  xlmFunded: boolean | null;
+  gated: bigint | null;
+  gatedTrustline: boolean | null;
+  gatedAuthorized: boolean | null;
+  usdc: bigint | null;
+  usdcTrustline: boolean | null;
+  note: bigint | null;
+  noteTrustline: boolean | null;
+}
+
+/** Read-only balance and authorization state for one wallet address. */
+export async function readWalletChain(
+  deployment: Deployment,
+  address: string,
+): Promise<WalletChainRead> {
+  const server = rpcServer(deployment);
+  const [gatedClient, usdcClient] = await Promise.all([
+    getSacClient(deployment, deployment.contracts.gated),
+    getSacClient(deployment, deployment.contracts.usdc),
+  ]);
+  const note = new NoteClient(
+    clientOptions(deployment, deployment.contracts.note),
+  );
+  const [
+    gatedState,
+    usdcState,
+    noteBalance,
+    gatedAuthorized,
+    xlmFunded,
+  ] = await Promise.all([
+    readSacBalanceState(gatedClient, address),
+    readSacBalanceState(usdcClient, address),
+    readOptional(note.balance({ id: address })),
+    readGatedAuthorization(deployment, address),
+    readAccountFunded(server, address),
+  ]);
+  return {
+    address,
+    xlmFunded,
+    gated: gatedState.balance,
+    gatedTrustline: gatedState.trustline,
+    gatedAuthorized,
+    usdc: usdcState.balance,
+    usdcTrustline: usdcState.trustline,
+    note: noteBalance,
+    noteTrustline: noteBalance !== null ? true : null,
+  };
+}
+
 export interface DashboardLoadOptions {
   /** Load this escrow first and publish the partial dashboard as soon as it is ready. */
   selectedEscrow?: string | null;

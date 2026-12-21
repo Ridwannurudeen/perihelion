@@ -100,3 +100,22 @@ export function WaveIcon({ size = 16 }: IconProps) {
     </svg>
   );
 }
+
+export function WalletIcon({ size = 15 }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2.5 4.5a1.5 1.5 0 0 1 1.5-1.5h7.5A1.5 1.5 0 0 1 13 4.5V5" />
+      <path d="M2.5 4.5v7A1.5 1.5 0 0 0 4 13h8.5a1 1 0 0 0 1-1V6.5a1 1 0 0 0-1-1h-2.25a1.25 1.25 0 0 0 0 2.5H13.5" />
+    </svg>
+  );
+}

@@ -1,7 +1,15 @@
-import { NETWORK_LABEL, type NetworkName } from "../lib/deployment";
+import { NETWORK_LABEL, type Deployment, type NetworkName } from "../lib/deployment";
+import type { WalletApi } from "../lib/useWallet";
 import { LogoMark, RefreshIcon } from "./icons";
+import { WalletControl } from "./WalletControl";
 
 export type AppTab = "loans" | "title";
+
+export interface HeaderWalletProps {
+  wallet: WalletApi;
+  deployment: Deployment;
+  preview: boolean;
+}
 
 export function Header({
   tab,
@@ -11,6 +19,7 @@ export function Header({
   updatedLabel,
   network,
   onNetworkChange,
+  wallet,
 }: {
   tab?: AppTab;
   onTab?: (tab: AppTab) => void;
@@ -19,6 +28,7 @@ export function Header({
   updatedLabel?: string | null;
   network?: NetworkName | null;
   onNetworkChange?: (network: NetworkName) => void;
+  wallet?: HeaderWalletProps;
 }) {
   return (
     <header className="site-header">
@@ -87,6 +97,13 @@ export function Header({
           </span>
           {updatedLabel ? (
             <span className="updated-label">{updatedLabel}</span>
+          ) : null}
+          {wallet ? (
+            <WalletControl
+              wallet={wallet.wallet}
+              deployment={wallet.deployment}
+              preview={wallet.preview}
+            />
           ) : null}
           {onRefresh ? (
             <button

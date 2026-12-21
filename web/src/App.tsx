@@ -575,11 +575,11 @@ function PerihelionApp({
         }
       : null;
 
-  const showPrelaunch =
-    tab === "loans" &&
+  const previewMode =
     overview !== null &&
     (!overview.deployed.cover || !overview.deployed.governor) &&
     data === null;
+  const showPrelaunch = tab === "loans" && previewMode;
   const updatedLabel = data
     ? `Ledger ${formatInteger(data.market.ledger)} · updated ${formatAge(nowMs - data.fetchedAt)}`
     : overview
@@ -600,6 +600,7 @@ function PerihelionApp({
         updatedLabel={updatedLabel}
         network={deployment.network}
         onNetworkChange={onNetworkChange}
+        wallet={{ wallet, deployment, preview: previewMode }}
       />
       <LegacySignerNotice
         scope={storageKey}
