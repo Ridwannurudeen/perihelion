@@ -690,10 +690,15 @@ describe("verifyRunRecord", () => {
 
     simulate.mockClear();
     const offline = await runVerifyCli([...args, "--offline"], tempDir, fetchImpl);
-    expect(offline.exitCode).toBe(1);
+    expect(offline.exitCode).toBe(0);
     expect(offline.report?.checks.find((check) => check.id === "loan_b_stranger_settlement")).toMatchObject({
-      ok: false, source: "unavailable",
+      ok: true,
+      source: "unavailable",
+      notCheckedOffline: true,
     });
+    expect(
+      offline.report?.checks.find((check) => check.id === "loan_b_stranger_settlement")?.detail,
+    ).toContain("not checked offline");
     expect(simulate).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
@@ -1008,6 +1013,40 @@ describe("verifyRunRecord", () => {
     expect(report.checks.find((check) => check.id === "redemption_completion")?.ok).toBe(false);
   });
 
+  it("marks live-only checks as not checked offline and never reports a plain pass", async () => {
+    const record = baseRecord();
+    const deps = depsFor(record);
+    let liveCalls = 0;
+    deps.readLiveWasmHashes = async () => {
+      liveCalls += 1;
+      return liveHashesFor(record);
+    };
+    deps.readLiveSettlementState = async () => {
+      liveCalls += 1;
+      return {
+        escrow: ESCROW_B,
+        status: "Settled",
+        debt: 0n,
+        positionEmpty: true,
+        outstanding: 100n,
+      };
+    };
+    const report = await verifyRunRecord(record, deps, {
+      network: "local",
+      expectedRevision: record.sourceRevision,
+      offline: true,
+    });
+    expect(liveCalls).toBe(0);
+    expect(report.ok).toBe(true);
+    expect(report.offline).toBe(true);
+    for (const id of ["contract_wasm_live", "loan_b_stranger_settlement"]) {
+      const check = report.checks.find((entry) => entry.id === id);
+      expect(check?.ok).toBe(true);
+      expect(check?.notCheckedOffline).toBe(true);
+      expect(check?.detail).toContain("not checked offline");
+    }
+  });
+
   it("marks completion missing when the run is only paused", async () => {
     const record = baseRecord();
     record.status = "awaiting-request";
@@ -1192,6 +1231,52 @@ describe("workspace revision resolution", () => {
     });
   });
 
+  it("prefers the recorded demo source revision over the workspace and manifest sourceRevision", () => {
+    const base = makeTempDir();
+    const root = path.join(base, "repo");
+    const gitDir = path.join(root, ".git");
+    mkdirSync(path.join(gitDir, "refs", "heads"), { recursive: true });
+    const workspace = "d".repeat(40);
+    const demo = "e".repeat(40);
+    writeFileSync(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n", "utf8");
+    writeFileSync(path.join(gitDir, "refs", "heads", "main"), `${workspace}\n`, "utf8");
+    const manifestPath = path.join(base, "release.json");
+    writeFileSync(
+      manifestPath,
+      JSON.stringify({ sourceRevision: "f".repeat(40), demoSourceRevision: demo }),
+      "utf8",
+    );
+    expect(resolveExpectedRevision(root, manifestPath)).toEqual({
+      workspace: { revision: workspace, source: "loose-ref" },
+      expected: { revision: demo, source: "release-manifest-demo" },
+    });
+  });
+
+  it("falls back to the workspace when the demo source revision is null or absent", () => {
+    const base = makeTempDir();
+    const root = path.join(base, "repo");
+    const gitDir = path.join(root, ".git");
+    mkdirSync(path.join(gitDir, "refs", "heads"), { recursive: true });
+    const workspace = "d".repeat(40);
+    writeFileSync(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n", "utf8");
+    writeFileSync(path.join(gitDir, "refs", "heads", "main"), `${workspace}\n`, "utf8");
+    const manifestPath = path.join(base, "release.json");
+    writeFileSync(
+      manifestPath,
+      JSON.stringify({ sourceRevision: "e".repeat(40), demoSourceRevision: null }),
+      "utf8",
+    );
+    expect(resolveExpectedRevision(root, manifestPath)).toEqual({
+      workspace: { revision: workspace, source: "loose-ref" },
+      expected: { revision: workspace, source: "loose-ref" },
+    });
+    writeFileSync(manifestPath, JSON.stringify({ sourceRevision: "e".repeat(40) }), "utf8");
+    expect(resolveExpectedRevision(root, manifestPath).expected).toEqual({
+      revision: workspace,
+      source: "loose-ref",
+    });
+  });
+
   it("uses the CLI override as the expected revision", () => {
     const root = path.join(makeTempDir(), "plain");
     mkdirSync(root, { recursive: true });
@@ -1284,6 +1369,33 @@ describe("verify-demo CLI revision source", () => {
     expect(payload).toBeDefined();
     const report = JSON.parse(payload ?? "{}") as { expectedRevisionSource?: unknown };
     expect(report.expectedRevisionSource).toBe("cli");
+  });
+
+  it("labels an offline result and never prints a plain PASS", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "verify-cli-offline-"));
+    const record = baseRecord();
+    const runDir = path.join(tempDir, "offline-run");
+    const receiptDir = path.join(runDir, "receipts");
+    mkdirSync(receiptDir, { recursive: true });
+    writeFileSync(path.join(runDir, "run.json"), JSON.stringify(record), "utf8");
+    for (const [txHash, receipt] of receiptsFor(record)) {
+      writeFileSync(path.join(receiptDir, `${txHash}.json`), JSON.stringify(receipt), "utf8");
+    }
+    const logs: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    });
+    const result = await runVerifyCli(
+      ["--run", "test-run", "--expected-revision", record.sourceRevision!, "--offline"],
+      tempDir,
+    );
+    expect(result.exitCode).toBe(0);
+    expect(result.report?.offline).toBe(true);
+    const header = logs.find((line) => line.startsWith("run test-run"));
+    expect(header).toContain("OFFLINE PASS");
+    expect(header).not.toMatch(/\sPASS$/);
+    expect(logs.join("\n")).toContain("not checked offline");
+    expect(logs.join("\n")).toContain("NOT CHECKED OFFLINE");
   });
 });
 

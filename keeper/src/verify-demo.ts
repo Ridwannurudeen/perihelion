@@ -624,12 +624,15 @@ export interface VerificationCheck {
   ok: boolean;
   source: VerificationSource;
   detail: string;
+  /** True when a live-only check was deliberately not run in offline mode. */
+  notCheckedOffline?: boolean;
 }
 
 export interface VerificationReport {
   run: string;
   network: string;
   ok: boolean;
+  offline: boolean;
   expectedRevisionSource: RevisionSource | null;
   checks: VerificationCheck[];
 }
@@ -718,6 +721,7 @@ export interface VerifyRunOptions {
   workspaceRevision?: string | null;
   expectedRevision?: string | null;
   expectedRevisionSource?: RevisionSource | null;
+  offline?: boolean;
 }
 
 /**
@@ -730,13 +734,19 @@ export async function verifyRunRecord(
   options: VerifyRunOptions = {},
 ): Promise<VerificationReport> {
   const checks: VerificationCheck[] = [];
+  const offline = options.offline === true;
   const add = (
     id: string,
     ok: boolean,
     source: VerificationSource,
     detail: string,
+    notCheckedOffline = false,
   ): void => {
-    checks.push({ id, ok, source, detail });
+    checks.push(
+      notCheckedOffline
+        ? { id, ok, source, detail, notCheckedOffline: true }
+        : { id, ok, source, detail },
+    );
   };
 
   const networkPassphrase =
@@ -768,6 +778,10 @@ export async function verifyRunRecord(
   // 1. Source revision, network and contract identities.
   const revision = record.sourceRevision ?? "";
   const expectedRevision = options.expectedRevision ?? options.workspaceRevision ?? null;
+  const expectedSourceSuffix =
+    options.expectedRevisionSource === undefined || options.expectedRevisionSource === null
+      ? ""
+      : ` (source: ${options.expectedRevisionSource})`;
   const revisionFormatOk = /^[0-9a-f]{40}$/.test(revision);
   const revisionOk =
     revisionFormatOk &&
@@ -779,8 +793,8 @@ export async function verifyRunRecord(
     : expectedRevision === null
       ? `no independent release revision was provided to compare with record revision ${revision}`
       : revision !== expectedRevision
-        ? `record revision ${revision} differs from expected release revision ${expectedRevision}`
-        : `source revision ${revision} matches expected release revision ${expectedRevision}`;
+        ? `record revision ${revision} differs from expected release revision ${expectedRevision}${expectedSourceSuffix}`
+        : `source revision ${revision} matches expected release revision ${expectedRevision}${expectedSourceSuffix}`;
   add("source_revision", revisionOk, "archived", revisionDetail);
 
   const networkOk =
@@ -811,7 +825,15 @@ export async function verifyRunRecord(
   );
 
   const wasmTargets = expectedWasmIdentities(record);
-  if (deps.readLiveWasmHashes) {
+  if (offline) {
+    add(
+      "contract_wasm_live",
+      true,
+      "unavailable",
+      `not checked offline; ${wasmTargets.length} live contract identities require a live read`,
+      true,
+    );
+  } else if (deps.readLiveWasmHashes) {
     const live = await deps.readLiveWasmHashes(record).catch(() => null);
     if (!live) {
       add(
@@ -1226,9 +1248,20 @@ export async function verifyRunRecord(
       settleCaller !== borrowerAddress &&
       settleCaller !== buyerAddress &&
       settleCaller !== outsiderAddress;
+    const archivedSettlementOk =
+      settleMovements !== null &&
+      distinctCaller &&
+      settleSource === strangerAddress &&
+      settleArgsMatch &&
+      recordedContribution !== null &&
+      strangerContribution === recordedContribution &&
+      gatedOrphansMoved !== null &&
+      gatedOrphansMoved > 0n &&
+      settleReceipt !== undefined;
+    const settlementBaseDetail = `settle caller=${String(settleCaller)} txSource=${String(settleSource)} distinct=${distinctCaller}; invocation escrow=${String(settleInvocation?.contractId)} fn=${String(settleInvocation?.functionName)} args=${JSON.stringify(settleInvocation?.args.map((arg) => (typeof arg === "bigint" ? arg.toString() : arg)))} expectedMaxTopup=${String(loanB.settleMaxTopup)}; stranger USDC contribution=${String(strangerContribution)} (recorded ${String(recordedContribution)}); GATED escrow->cover=${String(gatedOrphansMoved)}`;
     let liveSettlement: LoanSettlementState | null = null;
     let settlementDetail = "live settlement state unavailable";
-    if (deps.readLiveSettlementState && networkOk && contractShapeOk &&
+    if (!offline && deps.readLiveSettlementState && networkOk && contractShapeOk &&
         isContractId(loanB.escrow) && loanB.escrow === record.escrows?.loan2) {
       try {
         liveSettlement = await deps.readLiveSettlementState(record, loanB.escrow);
@@ -1239,25 +1272,27 @@ export async function verifyRunRecord(
     if (liveSettlement) {
       settlementDetail = `live escrow=${liveSettlement.escrow} status=${liveSettlement.status} Blend position empty=${liveSettlement.positionEmpty} USDC debt=${liveSettlement.debt} cover NOTE outstanding=${liveSettlement.outstanding}`;
     }
-    add(
-      "loan_b_stranger_settlement",
-      settleMovements !== null &&
-        distinctCaller &&
-        settleSource === strangerAddress &&
-        settleArgsMatch &&
-        recordedContribution !== null &&
-        strangerContribution === recordedContribution &&
-        gatedOrphansMoved !== null &&
-        gatedOrphansMoved > 0n &&
-        settleReceipt !== undefined &&
-        liveSettlement !== null &&
-        liveSettlement.escrow === loanB.escrow &&
-        liveSettlement.status === "Settled" &&
-        liveSettlement.positionEmpty &&
-        liveSettlement.debt === 0n,
-      liveSettlement ? "live" : "unavailable",
-      `settle caller=${String(settleCaller)} txSource=${String(settleSource)} distinct=${distinctCaller}; invocation escrow=${String(settleInvocation?.contractId)} fn=${String(settleInvocation?.functionName)} args=${JSON.stringify(settleInvocation?.args.map((arg) => (typeof arg === "bigint" ? arg.toString() : arg)))} expectedMaxTopup=${String(loanB.settleMaxTopup)}; stranger USDC contribution=${String(strangerContribution)} (recorded ${String(recordedContribution)}); GATED escrow->cover=${String(gatedOrphansMoved)}; ${settlementDetail}`,
-    );
+    if (offline) {
+      add(
+        "loan_b_stranger_settlement",
+        archivedSettlementOk,
+        "unavailable",
+        `${settlementBaseDetail}; live settlement state not checked offline`,
+        archivedSettlementOk,
+      );
+    } else {
+      add(
+        "loan_b_stranger_settlement",
+        archivedSettlementOk &&
+          liveSettlement !== null &&
+          liveSettlement.escrow === loanB.escrow &&
+          liveSettlement.status === "Settled" &&
+          liveSettlement.positionEmpty &&
+          liveSettlement.debt === 0n,
+        liveSettlement ? "live" : "unavailable",
+        `${settlementBaseDetail}; ${settlementDetail}`,
+      );
+    }
 
     const backstopBefore = parseAmount(loanB.backstopDebtBefore);
     const backstopAfter = parseAmount(loanB.backstopDebtAfter);
@@ -1496,6 +1531,7 @@ export async function verifyRunRecord(
     run: record.run,
     network: record.network,
     ok: checks.every((check) => check.ok),
+    offline,
     expectedRevisionSource: options.expectedRevisionSource ?? null,
     checks,
   };
@@ -1705,6 +1741,7 @@ export type RevisionSource =
   | "loose-ref"
   | "packed-refs"
   | "release-manifest"
+  | "release-manifest-demo"
   | "cli";
 
 export interface ResolvedRevision {
@@ -1733,16 +1770,36 @@ export function workspaceRevision(root: string): ResolvedRevision | null {
   return revisionFromGitFiles(dirs);
 }
 
-export function releaseManifestRevision(manifestPath: string): string | null {
+function readReleaseManifest(manifestPath: string): Record<string, unknown> | null {
   const text = readTrimmedFile(manifestPath);
   if (!text) return null;
   try {
-    const parsed = JSON.parse(text) as { sourceRevision?: unknown };
-    if (typeof parsed.sourceRevision === "string" && COMMIT_HEX.test(parsed.sourceRevision)) {
-      return parsed.sourceRevision;
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
     }
   } catch {
     // A malformed release manifest does not provide a revision.
+  }
+  return null;
+}
+
+export function releaseManifestRevision(manifestPath: string): string | null {
+  const parsed = readReleaseManifest(manifestPath);
+  if (parsed && typeof parsed.sourceRevision === "string" && COMMIT_HEX.test(parsed.sourceRevision)) {
+    return parsed.sourceRevision;
+  }
+  return null;
+}
+
+export function releaseManifestDemoRevision(manifestPath: string): string | null {
+  const parsed = readReleaseManifest(manifestPath);
+  if (
+    parsed &&
+    typeof parsed.demoSourceRevision === "string" &&
+    COMMIT_HEX.test(parsed.demoSourceRevision)
+  ) {
+    return parsed.demoSourceRevision;
   }
   return null;
 }
@@ -1755,6 +1812,10 @@ export function resolveExpectedRevision(
   const workspace = workspaceRevision(root);
   if (override) {
     return { workspace, expected: { revision: override, source: "cli" } };
+  }
+  const demo = releaseManifestDemoRevision(manifestPath);
+  if (demo) {
+    return { workspace, expected: { revision: demo, source: "release-manifest-demo" } };
   }
   if (workspace) return { workspace, expected: workspace };
   const manifest = releaseManifestRevision(manifestPath);
@@ -1852,14 +1913,31 @@ export async function runVerifyCli(
     workspaceRevision: workspace?.revision ?? null,
     expectedRevision: expected?.revision ?? null,
     expectedRevisionSource: expected?.source ?? null,
+    offline: options.offline,
   });
   if (options.json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
-    console.log(`run ${report.run} network=${report.network} ${report.ok ? "PASS" : "FAIL"}`);
+    const skippedOffline = report.checks
+      .filter((check) => check.notCheckedOffline)
+      .map((check) => check.id);
+    const outcome = report.ok
+      ? report.offline
+        ? `OFFLINE PASS (not checked offline: ${skippedOffline.join(", ") || "none"})`
+        : "PASS"
+      : report.offline
+        ? `OFFLINE FAIL (not checked offline: ${skippedOffline.join(", ") || "none"})`
+        : "FAIL";
+    console.log(`run ${report.run} network=${report.network} ${outcome}`);
     for (const check of report.checks) {
       console.log(
-        `  ${check.ok ? "PASS" : "FAIL"} [${check.source}] ${check.id}: ${check.detail}`,
+        `  ${
+          check.notCheckedOffline
+            ? "NOT CHECKED OFFLINE"
+            : check.ok
+              ? "PASS"
+              : "FAIL"
+        } [${check.source}] ${check.id}: ${check.detail}`,
       );
     }
   }

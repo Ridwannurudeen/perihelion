@@ -49,6 +49,9 @@ def main():
         fail("schemaVersion must be 1")
     if not HEX40.match(str(release.get("contractSourceRevision", ""))):
         fail("contractSourceRevision must be a 40-hex commit")
+    demo_revision = release.get("demoSourceRevision")
+    if demo_revision is not None and not HEX40.match(str(demo_revision)):
+        fail("demoSourceRevision must be null or a 40-hex commit")
 
     templates = release.get("templates")
     if not isinstance(templates, dict) or not templates:

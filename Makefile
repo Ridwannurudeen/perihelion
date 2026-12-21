@@ -9,6 +9,7 @@ HOLDER ?=
 COVER ?=
 OFFLINE ?=
 JSON ?=
+EXPECTED_REVISION ?=
 OUT ?=
 DRY_RUN ?=
 
@@ -67,12 +68,14 @@ test-demo:
 verify-demo:
 	cd keeper && npm run build --silent
 	cd keeper && node dist/verify-demo.js $(if $(NETWORK),--network $(NETWORK),) \
-		$(if $(RUN),--run $(RUN),) $(if $(OFFLINE),--offline,) $(if $(JSON),--json,)
+		$(if $(RUN),--run $(RUN),) $(if $(EXPECTED_REVISION),--expected-revision $(EXPECTED_REVISION),) \
+		$(if $(OFFLINE),--offline,) $(if $(JSON),--json,)
 
 export-evidence:
 	cd keeper && npm run build --silent
 	cd keeper && node dist/export-evidence.js $(if $(NETWORK),--network $(NETWORK),) \
-		$(if $(RUN),--run $(RUN),) $(if $(OUT),--out $(abspath $(OUT)),) $(if $(DRY_RUN),--dry-run,)
+		$(if $(RUN),--run $(RUN),) $(if $(EXPECTED_REVISION),--expected-revision $(EXPECTED_REVISION),) \
+		$(if $(OUT),--out $(abspath $(OUT)),) $(if $(DRY_RUN),--dry-run,)
 
 health:
 	bash scripts/testnet/health.sh
