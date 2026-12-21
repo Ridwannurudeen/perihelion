@@ -151,7 +151,7 @@ test("deterministic RPC fixtures exercise the actual app routing and readiness s
     "Completed demo",
   );
   // Title tab keeps its role selector during the prelaunch state.
-  await page.getByRole("button", { name: "Title mode", exact: true }).click();
+  await page.getByRole("button", { name: "Who is at fault?", exact: true }).click();
   await expect(page.locator(".title-mode")).toBeVisible();
   await expect(page.locator(".role-strip")).toBeVisible();
   await expect(page.locator(".console-jump")).toHaveCount(0);
@@ -232,18 +232,18 @@ test("tracked title escrows load and save under the desk-scoped key wired in App
   });
   await page.goto("/app?network=testnet");
   await expect(page.locator(".market-strip")).toBeVisible({ timeout: 60_000 });
-  await page.getByRole("button", { name: "Title mode", exact: true }).click();
+  await page.getByRole("button", { name: "Who is at fault?", exact: true }).click();
   await expect(page.locator(".title-mode")).toBeVisible();
   const items = page.locator(".title-escrow-item");
-  await expect(items).toHaveCount(1);
-  await expect(items.first().locator(".code-chip").first()).toHaveAttribute(
-    "title",
-    preloaded,
-  );
+  const itemFor = (escrow: string) =>
+    items.filter({
+      has: page.locator(`.code-chip[title="${escrow}"]`),
+    });
+  await expect(itemFor(preloaded)).toBeVisible();
 
   await page.locator("#track-title-escrow").fill(second);
   await page.getByRole("button", { name: "Track", exact: true }).click();
-  await expect(items).toHaveCount(2);
+  await expect(itemFor(second)).toBeVisible();
   await expect
     .poll(() =>
       page.evaluate((key) => {
@@ -330,7 +330,7 @@ test("live testnet read-only preview makes no testnet writes", async ({
     await expect(page.locator(".readiness-strip")).toBeVisible();
   }
   // Exercise both tabs in the live read-only check.
-  await page.getByRole("button", { name: "Title mode", exact: true }).click();
+  await page.getByRole("button", { name: "Who is at fault?", exact: true }).click();
   await expect(page.locator(".title-mode")).toBeVisible();
   await expect(page.locator(".role-strip")).toBeVisible();
   await page.getByRole("button", { name: "Covered loans", exact: true }).click();

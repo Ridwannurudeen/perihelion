@@ -85,7 +85,7 @@ export function Header({
               onClick={() => onTab("title")}
               aria-current={tab === "title" ? "page" : undefined}
             >
-              Title mode
+              Who is at fault?
             </button>
           </nav>
         ) : null}

@@ -22,6 +22,7 @@ import {
   observationLedgerLabel,
   readinessLabel,
   recordedEventsForEscrow,
+  recordedFailingEscrows,
   toOutcomeRecord,
   toStoredDelivery,
   unknownHistoryForEscrow,
@@ -236,9 +237,14 @@ export function TitleHistoryPanel({
             />{" "}
             · historical escrow wasm{" "}
             <code>{history.run.escrowWasmHash.slice(0, 8)}</code> · desk wasm{" "}
-            <code>{history.run.deskWasmHash.slice(0, 8)}</code>.{" "}
-            {history.run.escrowWasmProvenance}
+            <code>{history.run.deskWasmHash.slice(0, 8)}</code>.
           </p>
+          <details className="title-provenance">
+            <summary>Build provenance</summary>
+            <p className="title-history-note">
+              {history.run.escrowWasmProvenance}
+            </p>
+          </details>
           <p className="title-history-note">
             The current desk source also rejects an issuer underwriter at
             opening with <code>DeskError.IssuerUnderwriter (#9103)</code>; case
@@ -562,6 +568,21 @@ export function TitleMode({
     );
   };
 
+  const recordedEscrowIds = new Set(titleRefs.map((ref) => ref.escrow));
+  const escrowEntries = [
+    ...recordedFailingEscrows(titleHistory, deskId)
+      .filter((entry) => !recordedEscrowIds.has(entry.escrow))
+      .map((entry) => ({
+        escrow: entry.escrow,
+        label: entry.label,
+        recordedCase: entry.caseId,
+      })),
+    ...titleRefs.map((ref) => ({
+      escrow: ref.escrow,
+      label: ref.label,
+      recordedCase: undefined,
+    })),
+  ];
   const legacyEntries = Object.entries(legacyDeliveries).flatMap(
     ([escrow, attempts]) =>
       attempts.map((delivery, index) => ({
@@ -575,19 +596,23 @@ export function TitleMode({
     <div className="title-mode">
       <section className="title-hero">
         <div className="title-hero-copy">
-          <div className="eyebrow">Title mode · second product</div>
+          <div className="eyebrow">Who is at fault? · title mode</div>
           <h1>One call. Pull, probe, and name the side that failed.</h1>
           <p className="title-lede">
-            <code>TitleDesk.deliver(escrow)</code> pulls the underwriter's
-            shares to the borrower's chosen recipient. If the pull fails on a
-            Stellar Asset Contract fault, the desk probes the escrow in the same
-            invocation, so nothing can change in between. The verdict is
+            The same error can mean the seller locked the shares or the buyer
+            cannot receive them. This contract tells the two apart in one call.
+          </p>
+          <p className="title-rule">
+            <code>TitleDesk.deliver(escrow)</code> pulls the underwriter&apos;s
+            shares to the borrower&apos;s chosen recipient. If the pull fails on
+            a Stellar Asset Contract fault, the desk probes the escrow in the
+            same invocation, so nothing can change in between. The verdict is
             returned by the transaction itself.
           </p>
           <p className="title-rule">
             Only allowlisted SAC codes <code>6, 9, 10, 11, 13</code> assign a
             side. Everything else is <strong>Inconclusive</strong> and never
-            blames a party. Only the desk admin's signature is accepted, and
+            blames a party. Only the desk admin&apos;s signature is accepted, and
             signing is bound to the recorded desk administrator{" "}
             {deployment.titleAdmin ? (
               <code>{shortAddress(deployment.titleAdmin, 6, 6)}</code>
@@ -650,7 +675,7 @@ export function TitleMode({
 
             <div className="title-escrow-head">
               <div className="eyebrow">Title escrows</div>
-              <span className="count-badge">{titleRefs.length}</span>
+              <span className="count-badge">{escrowEntries.length}</span>
               <button
                 type="button"
                 className="btn btn-small btn-ghost"
@@ -660,7 +685,7 @@ export function TitleMode({
               </button>
             </div>
 
-            {titleRefs.length === 0 ? (
+            {escrowEntries.length === 0 ? (
               <p className="rail-empty">
                 No title escrows are listed yet. A testnet demo run (
                 <code>make demo NETWORK=testnet</code>) can add them to{" "}
@@ -669,7 +694,7 @@ export function TitleMode({
               </p>
             ) : (
               <ul className="title-escrow-list">
-                {titleRefs.map((ref, index) => {
+                {escrowEntries.map((ref, index) => {
                   const attempts = deliveries[ref.escrow] ?? [];
                   const recorded = recordedEventsForEscrow(
                     titleHistory,
@@ -686,7 +711,9 @@ export function TitleMode({
                       <div className="title-escrow-top">
                         <div>
                           <div className="eyebrow">
-                            Title escrow {String(index + 1).padStart(2, "0")}
+                            {ref.recordedCase
+                              ? `Recorded failing case ${ref.recordedCase}`
+                              : `Title escrow ${String(index + 1).padStart(2, "0")}`}
                           </div>
                           <div className="title-escrow-name">
                             {ref.label ?? "Title-mode escrow"}

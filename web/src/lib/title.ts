@@ -603,7 +603,7 @@ export interface TitleReadinessReport {
   simulationError: string | null;
   horizonError: string | null;
   sacError: string | null;
-  status: "ready" | "blocked" | "unknown";
+  status: "ready" | "blocked" | "unknown" | "delivered";
 }
 
 /**
@@ -828,8 +828,12 @@ export function buildTitleReadiness(
     const verdict = verdictTag(inputs.simulated);
     const pull = toOutcomeRecord(inputs.simulated.pull);
     const probe = toOutcomeRecord(inputs.simulated.probe);
+    const alreadyDelivered =
+      verdict === "Inconclusive" &&
+      pull.tag === "Contract" &&
+      pull.code === 9003;
     const simulationStatus: ReadinessStatus =
-      verdict === "Delivered"
+      alreadyDelivered || verdict === "Delivered"
         ? "ok"
         : verdict === "Inconclusive"
           ? "unknown"
@@ -838,9 +842,10 @@ export function buildTitleReadiness(
       id: "simulated-delivery",
       label: "Simulated delivery",
       status: simulationStatus,
-      value: verdictLabel(verdict),
-      detail:
-        verdict === "Delivered"
+      value: alreadyDelivered ? "Already delivered" : verdictLabel(verdict),
+      detail: alreadyDelivered
+        ? `A read-only deliver simulation returned Inconclusive with pull ${describeOutcome(pull)} (AlreadyPulled). The shares were already delivered; no side is blamed.`
+        : verdict === "Delivered"
           ? `A read-only deliver simulation returned Delivered (pull ${describeOutcome(pull)}, probe ${describeOutcome(probe)}). The atomic transaction remains final.`
           : `${verdictExplanation(verdict)} Simulated pull ${describeOutcome(pull)}, probe ${describeOutcome(probe)}.`,
     });
@@ -856,9 +861,23 @@ export function buildTitleReadiness(
     });
   }
 
+  const simulatedPull = inputs.simulated
+    ? toOutcomeRecord(inputs.simulated.pull)
+    : null;
+  const alreadyDelivered =
+    inputs.simulated !== null &&
+    verdictTag(inputs.simulated) === "Inconclusive" &&
+    simulatedPull?.tag === "Contract" &&
+    simulatedPull.code === 9003;
   const hasBlocked = checks.some((check) => check.status === "blocked");
   const hasUnknown = checks.some((check) => check.status === "unknown");
-  const status = hasBlocked ? "blocked" : hasUnknown ? "unknown" : "ready";
+  const status = alreadyDelivered
+    ? "delivered"
+    : hasBlocked
+      ? "blocked"
+      : hasUnknown
+        ? "unknown"
+        : "ready";
 
   return {
     escrow: inputs.escrow,
@@ -882,12 +901,16 @@ export function buildTitleReadiness(
   };
 }
 
-export function readinessLabel(status: TitleReadinessReport["status"]): string {
+export function readinessLabel(
+  status: TitleReadinessReport["status"],
+): string {
   switch (status) {
     case "ready":
       return "Ready at this observation";
     case "blocked":
       return "Blocked at this observation";
+    case "delivered":
+      return "Already delivered";
     case "unknown":
       return "Unknown at this observation";
   }

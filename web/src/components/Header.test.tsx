@@ -24,6 +24,20 @@ describe("header network switch", () => {
     );
     expect(local).toContain(">Local<");
   });
+
+  it("names the tab Who is at fault?", () => {
+    const html = renderToStaticMarkup(
+      createElement(Header, {
+        tab: "title",
+        onTab: () => undefined,
+        network: "testnet",
+        onNetworkChange: () => undefined,
+        localAvailable: true,
+      }),
+    );
+    expect(html).toContain(">Who is at fault?<");
+    expect(html).not.toContain(">Title mode<");
+  });
 });
 
 const base = {
