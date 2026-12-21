@@ -880,6 +880,105 @@ EOF
   )
   expect wasm_upload_skips_already_live_code
 
+  contract_invokes_add_refundable_fee_headroom() (
+    dir=$(mktemp -d "$ROOT/.fee-margin-test.XXXXXX") || return 1
+    trap 'rm -rf "$dir"' EXIT
+    contact="C$(printf 'A%.0s' $(seq 1 55))"
+    cat >"$dir/stellar" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$CLI_LOG"
+if [ "$1 $2" = "contract invoke" ]; then
+  case " $* " in
+    *" --build-only "*) echo BARE; exit 0 ;;
+  esac
+  case " $* " in
+    *" --resource-fee "*) echo '{"tx_hash":"'$(printf 'b%.0s' $(seq 1 64))'","status":"SUCCESS"}'; exit 0 ;;
+  esac
+  echo "missing --resource-fee" >&2
+  exit 1
+fi
+if [ "$1 $2" = "tx simulate" ]; then echo SIM; exit 0; fi
+if [ "$1 $2" = "tx decode" ]; then
+  echo '{"tx":{"tx":{"fee":4950,"ext":{"v1":{"resource_fee":"4850"}}}}}'
+  exit 0
+fi
+exit 1
+EOF
+    chmod +x "$dir/stellar"
+    (
+      cd "$ROOT" || exit 1
+      export NETWORK=local LOCAL_STATE_DIR="$dir/state" STELLAR="$dir/stellar" \
+        CLI_LOG="$dir/cli.log" PERIHELION_JOURNAL="$dir/journal.jsonl" \
+        PERIHELION_RECEIPTS_DIR="$dir/receipts"
+      source scripts/testnet/gate_a.sh || exit 1
+      : >"$CLI_LOG"
+      out=$(invoke_with_fee_margin --network ops-local --source tidelock-admin --id "$contact" -- \
+        set_price_stable --prices '["10000000"]') || { echo "wrapper failed" >&2; exit 1; }
+      grep -q '"tx_hash"' <<<"$out" || { echo "wrapper output $out" >&2; exit 1; }
+      grep -q -- '--resource-fee 1004850' "$CLI_LOG" || { echo "wrapper margin missing" >&2; exit 1; }
+      printf '%s' '{"tx":{"tx":{"fee":211247352,"ext":{"v1":{"resource_fee":"211247252"}}}}}' >"$dir/sim.json"
+      bump_contract_tx_json "$dir/sim.json" "$dir/bumped.json" || exit 1
+      python3 - "$dir/bumped.json" <<'PY' || exit 1
+import json, sys
+t = json.load(open(sys.argv[1]))
+tx = t["tx"]["tx"]
+assert tx["ext"]["v1"]["resource_fee"] == "316870878", tx["ext"]["v1"]["resource_fee"]
+assert tx["fee"] == 211247352 + 105623626, tx["fee"]
+PY
+    ) || return 1
+    ! grep -nE '"\$S" contract invoke' "$ROOT/scripts/demo.sh" "$ROOT/scripts/demo-request.sh" \
+      "$ROOT/scripts/demo-complete.sh" | grep -vE -- '--send=no|--build-only' >/dev/null
+  )
+  expect contract_invokes_add_refundable_fee_headroom
+
+  oracle_restore_retries_once_after_onchain_failure() (
+    dir=$(mktemp -d "$ROOT/.oracle-retry-test.XXXXXX") || return 1
+    trap 'rm -rf "$dir"' EXIT
+    eval "$(sed -n '/^journal_tx_failed_confirmed() {$/,/^}$/p; /^on_exit() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+    hash=$(printf 'd%.0s' $(seq 1 64))
+    PERIHELION_JOURNAL="$dir/journal.jsonl"
+    IN_EXIT=0
+    ORACLE_MARKED_DOWN=1
+    ORACLE=ORACLE
+    WORK="$dir/work"
+    mkdir -p "$WORK"
+    PROGRESS_FILE="$dir/progress.env"
+    : >"$PROGRESS_FILE"
+    PERSIST_VARS=()
+    ORACLE_MARKDOWN_LABEL=loanB_price_drop
+    OUT="$dir/out"
+    : >"$OUT"
+    journal_tx_info() {
+      if [ "$1" = loanB_price_drop ]; then printf 'confirmed\x1f%s\n' "$hash"; fi
+    }
+    tx_ledger_fields() { return 0; }
+    save_progress() { :; }
+    journal() { printf '%s\n' "$*" >>"$OUT"; }
+    confirm_oracle_baseline() { [ -f "$dir/restored" ]; }
+    restore_oracle_baseline_tx() {
+      local label=$1
+      printf '%s\n' "$label" >>"$dir/calls"
+      if [ "$label" = oracle_failure_restore_loanB_price_drop ]; then
+        python3 - "$PERIHELION_JOURNAL" "$label" "$hash" <<'PY'
+import json, sys
+path, label, tx = sys.argv[1:4]
+with open(path, "a", encoding="utf-8") as f:
+    f.write(json.dumps({"action": "tx_failed", "label": label, "hash": tx, "status": "FAILED"}, sort_keys=True) + "\n")
+PY
+        return 1
+      fi
+      touch "$dir/restored"
+      return 0
+    }
+    ( on_exit ) >/dev/null 2>&1 || true
+    [ -f "$dir/calls" ] && [ "$(wc -l <"$dir/calls")" -eq 2 ] &&
+      grep -qx 'oracle_failure_restore_loanB_price_drop' "$dir/calls" &&
+      grep -qx 'oracle_failure_restore_loanB_price_drop_retry' "$dir/calls" &&
+      grep -q '^oracle_recovery_done ' "$OUT" &&
+      ! grep -q '^oracle_recovery_failed' "$OUT"
+  )
+  expect oracle_restore_retries_once_after_onchain_failure
+
   python3 - "$SCRIPTS/source_revision.py" <<'PY' || failures=$((failures + 1))
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("source_revision", sys.argv[1])
