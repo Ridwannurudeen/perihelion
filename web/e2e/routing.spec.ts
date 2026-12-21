@@ -283,6 +283,14 @@ test("release build requires a public origin and emits canonical HTML, share ima
       ).toBe(true);
       expect(html).not.toContain("127.0.0.1");
       expect(html).not.toContain("localhost");
+      if (route === "/") {
+        expect(html).toContain("<h1>Every loan starts with a buyer.</h1>");
+      } else {
+        expect(html).not.toContain(
+          "<h1>Every loan starts with a buyer.</h1>",
+        );
+        expect(html).toContain("data-boot");
+      }
     }
     const shareFiles = readdirSync(path.join(releaseOut, "share"));
     const pngFiles = shareFiles.filter((name) => name.endsWith(".png"));
