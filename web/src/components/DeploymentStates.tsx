@@ -127,7 +127,7 @@ export function NotDeployed({
               <li>
                 <strong>Five-role switcher</strong>: borrower, buyer, issuer,
                 outsider and stranger, each with a browser-local throwaway key
-                or Freighter.
+                or Varial (formerly Freighter).
               </li>
               <li>
                 <strong>Stranger panel</strong>: the attacks the test suite

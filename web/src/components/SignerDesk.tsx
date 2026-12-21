@@ -70,7 +70,7 @@ export function SignerDesk({
     const result = await wallet.connectFreighter(role);
     setBusy(null);
     if (!result.ok) {
-      setMessage({ tone: "error", text: result.error ?? "Freighter could not connect." });
+      setMessage({ tone: "error", text: result.error ?? "Varial could not connect." });
       return;
     }
     if (result.notice) {
@@ -82,8 +82,8 @@ export function SignerDesk({
       tone: "ok",
       text:
         expected?.mode === "freighter"
-          ? `Freighter connected for ${meta.label}: expected account ${expected.address}.`
-          : "Freighter connected for this role.",
+          ? `Varial connected for ${meta.label}: expected account ${expected.address}.`
+          : "Varial connected for this role.",
     });
   };
 
@@ -136,7 +136,7 @@ export function SignerDesk({
               <CopyButton text={signer.address} label="Copy signer address" />
               <span className="mode-badge">
                 {slot?.mode === "freighter"
-                  ? "Freighter"
+                  ? "Varial"
                   : slot?.mode === "imported"
                     ? "Imported key"
                     : "Local throwaway key"}
@@ -145,7 +145,7 @@ export function SignerDesk({
           ) : (
             <p className="signer-empty">
               No signer for this role yet. Create a local throwaway key, connect
-              Freighter, or import a secret key below.
+              Varial (formerly Freighter), or import a secret key below.
             </p>
           )}
         </div>
@@ -183,7 +183,7 @@ export function SignerDesk({
       {slot?.mode === "freighter" ? (
         <div className="signer-freighter-binding">
           <p className="signer-note">
-            Expected Freighter account for {meta.label}:{" "}
+            Expected Varial account for {meta.label}:{" "}
             <code>{slot.address}</code>. The extension reports{" "}
             <code>{freighterStatus.address ?? "no account"}</code>
             {freighterStatus.network ? (
@@ -195,7 +195,7 @@ export function SignerDesk({
             .
           </p>
           {signerIssue ? (
-            <Notice tone="error" title="Freighter signing is blocked">
+            <Notice tone="error" title="Varial signing is blocked">
               {signerIssue}
             </Notice>
           ) : null}
@@ -218,7 +218,7 @@ export function SignerDesk({
           onClick={() => void handleConnectFreighter()}
           disabled={busy !== null}
         >
-          {busy === "freighter" ? <Spinner label="Waiting for Freighter…" /> : slot?.mode === "freighter" ? "Reconnect Freighter" : "Use Freighter"}
+          {busy === "freighter" ? <Spinner label="Waiting for Varial…" /> : slot?.mode === "freighter" ? "Reconnect Varial" : "Use Varial"}
         </button>
         <button
           type="button"

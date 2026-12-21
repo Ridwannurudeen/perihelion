@@ -584,7 +584,7 @@ describe("header wallet control", () => {
     });
     let rendered = renderRoot(root, stores);
     rendered = await clickButton(root, stores, rendered, "Connect wallet");
-    expect(rendered.text).toContain("Approve in Freighter…");
+    expect(rendered.text).toContain("Approve in Varial…");
     expect(rendered.text).not.toContain("Connecting…");
     expect(rendered.text).not.toContain(SHORT);
   });
@@ -600,7 +600,7 @@ describe("header wallet control", () => {
     });
     let rendered = renderRoot(root, stores);
     rendered = await clickButton(root, stores, rendered, "Connect wallet");
-    expect(rendered.text).toContain("Freighter is not installed");
+    expect(rendered.text).toContain("Varial (formerly Freighter) is not installed");
     expect(
       rendered.anchors.some(
         (anchor) => anchor.href === FREIGHTER_INSTALL_URL,
@@ -627,7 +627,7 @@ describe("header wallet control", () => {
     rendered = await clickButton(root, stores, rendered, "Connect wallet");
     expect(rendered.alerts).toHaveLength(1);
     expect(rendered.alerts[0]?.text).toContain(
-      "Freighter is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
+      "Varial (formerly Freighter) is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
     );
     expect(rendered.alerts[0]?.title).toContain(TESTNET_PASSPHRASE);
     expect(rendered.alerts[0]?.title).toContain(PUBLIC_PASSPHRASE);
@@ -779,7 +779,7 @@ describe("header wallet control", () => {
   });
 
   it("keeps a console signer issue silent until Connect is clicked", async () => {
-    const issue = `Freighter network mismatch: this app is bound to "${TESTNET_PASSPHRASE}", but Freighter reports "${PUBLIC_PASSPHRASE}" (PUBLIC). Switch Freighter's network before signing.`;
+    const issue = `Varial (formerly Freighter) network mismatch: this app is bound to "${TESTNET_PASSPHRASE}", but Freighter reports "${PUBLIC_PASSPHRASE}" (PUBLIC). Switch Freighter's network before signing.`;
     const wallet = makeWallet({
       slots: { borrower: { mode: "freighter", address: ADDRESS } },
       activeSigner: freighterSigner(ADDRESS, TESTNET_PASSPHRASE),
@@ -801,16 +801,16 @@ describe("header wallet control", () => {
     expect(rendered.buttons.some((button) => button.label === SHORT)).toBe(false);
     expect(rendered.alerts).toHaveLength(0);
     const blocked = rendered.buttons.find(
-      (button) => button.label === "Freighter blocked",
+      (button) => button.label === "Varial blocked",
     );
     expect(blocked?.title).toBe(
-      "Freighter is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
+      "Varial (formerly Freighter) is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
     );
 
-    rendered = await clickButton(root, stores, rendered, "Freighter blocked");
+    rendered = await clickButton(root, stores, rendered, "Varial blocked");
     expect(rendered.alerts).toHaveLength(1);
     expect(rendered.alerts[0]?.text).toContain(
-      "Freighter is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
+      "Varial (formerly Freighter) is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
     );
     expect(rendered.alerts[0]?.title).toContain(TESTNET_PASSPHRASE);
     expect(rendered.text).not.toContain(TESTNET_PASSPHRASE);
@@ -823,7 +823,7 @@ describe("header wallet control", () => {
   });
 
   it("shows a console signer issue after the trigger has been opened", async () => {
-    const issue = `Freighter network mismatch: this app is bound to "${TESTNET_PASSPHRASE}", but Freighter reports "${PUBLIC_PASSPHRASE}" (PUBLIC). Switch Freighter's network before signing.`;
+    const issue = `Varial (formerly Freighter) network mismatch: this app is bound to "${TESTNET_PASSPHRASE}", but Freighter reports "${PUBLIC_PASSPHRASE}" (PUBLIC). Switch Freighter's network before signing.`;
     const wallet = makeWallet({
       slots: { borrower: { mode: "freighter", address: ADDRESS } },
       activeSigner: freighterSigner(ADDRESS, TESTNET_PASSPHRASE),
@@ -851,12 +851,12 @@ describe("header wallet control", () => {
     rendered = renderRoot(root, stores);
     expect(rendered.alerts).toHaveLength(1);
     expect(rendered.alerts[0]?.text).toContain(
-      "Freighter is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
+      "Varial (formerly Freighter) is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
     );
   });
 
   it("surfaces a notice returned by console connectFreighter without showing connected", async () => {
-    const issue = `Freighter network mismatch: this app is bound to "${TESTNET_PASSPHRASE}", but Freighter reports "${PUBLIC_PASSPHRASE}" (PUBLIC). Switch Freighter's network before signing.`;
+    const issue = `Varial (formerly Freighter) network mismatch: this app is bound to "${TESTNET_PASSPHRASE}", but Freighter reports "${PUBLIC_PASSPHRASE}" (PUBLIC). Switch Freighter's network before signing.`;
     const wallet = makeWallet({
       freighterStatus: {
         address: ADDRESS,
@@ -880,7 +880,7 @@ describe("header wallet control", () => {
     rendered = await clickButton(root, stores, rendered, "Connect wallet");
     expect(rendered.buttons.some((button) => button.label === SHORT)).toBe(false);
     expect(rendered.alerts[0]?.text).toContain(
-      "Freighter is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
+      "Varial (formerly Freighter) is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
     );
     expect(rendered.alerts[0]?.title).toContain(PUBLIC_PASSPHRASE);
     expect(rendered.text).not.toContain(PUBLIC_PASSPHRASE);
@@ -1118,7 +1118,7 @@ describe("header wallet control", () => {
       rendered.buttons.some((button) => button.label === "Connect wallet"),
     ).toBe(true);
     expect(rendered.alerts[0]?.text).toContain(
-      "Freighter is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
+      "Varial (formerly Freighter) is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
     );
     expect(rendered.text).not.toContain(PUBLIC_PASSPHRASE);
   });

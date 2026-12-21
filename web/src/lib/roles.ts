@@ -272,7 +272,7 @@ export function canAuthorizeGated(ctx: GateContext): GateDecision {
   }
   if (ctx.actor !== ctx.gatedAdmin) {
     return deny(
-      `Only the GATED admin (${shortAddress(ctx.gatedAdmin)}) can authorize accounts. Import that key or use Freighter with it.`,
+      `Only the GATED admin (${shortAddress(ctx.gatedAdmin)}) can authorize accounts. Import that key or use Varial (formerly Freighter) with it.`,
     );
   }
   return allow();
@@ -432,7 +432,7 @@ export function participantChecklist(
         owner: input.role,
         state: "blocked",
         detail:
-          "Generate a local key, import one, or connect Freighter for this role, then use Fund XLM.",
+          "Generate a local key, import one, or connect Varial (formerly Freighter) for this role, then use Fund XLM.",
       }
     : {
         id: "fund",
