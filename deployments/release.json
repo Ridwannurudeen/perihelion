@@ -1,0 +1,153 @@
+{
+  "schemaVersion": 1,
+  "product": "Perihelion",
+  "sourceRevision": "06fffc25a6d8f1fda2a63178b3f3a338b4a738c6",
+  "contractSourceRevision": "06fffc25a6d8f1fda2a63178b3f3a338b4a738c6",
+  "notes": "Template hashes are the deterministic current-source builds checked by `make verify`. A deployedWasmHash is recorded only where an on-chain executable or recorded evidence established it; null means not deployed or not established.",
+  "templates": {
+    "coveredEscrow": {
+      "package": "covered-escrow",
+      "wasm": "covered_escrow.wasm",
+      "sha256": "186305b75c0071b09ccbd134bba68a1062fa16eb187818eb4dc8ba6852b77c23",
+      "fixture": "gates/testdata/covered_escrow.wasm",
+      "matchingRevision": "06fffc25a6d8f1fda2a63178b3f3a338b4a738c6"
+    },
+    "titleEscrow": {
+      "package": "title-escrow",
+      "wasm": "title_escrow.wasm",
+      "sha256": "5d5b2b23fc0e2654cbef673cc2b10030e5bebed35dd4fb40564a3af5abdb611c",
+      "fixture": "contracts/title-desk/testdata/title_escrow.wasm",
+      "matchingRevision": "06fffc25a6d8f1fda2a63178b3f3a338b4a738c6"
+    },
+    "poolGovernor": {
+      "package": "pool-governor",
+      "wasm": "pool_governor.wasm",
+      "sha256": "80e5de83d9e796678548094426b30458b9374704d889330ca8e1241d8cd196fb",
+      "matchingRevision": "06fffc25a6d8f1fda2a63178b3f3a338b4a738c6",
+      "constructor": [
+        "owner",
+        "note",
+        "cash"
+      ]
+    },
+    "cover": {
+      "package": "cover",
+      "wasm": "cover.wasm",
+      "sha256": "837ac1c5498270e69c96271d5ecf9a09bd1b97c39f26a403eed98db33a186bb0",
+      "matchingRevision": "06fffc25a6d8f1fda2a63178b3f3a338b4a738c6"
+    },
+    "note": {
+      "package": "note",
+      "wasm": "note.wasm",
+      "sha256": "5763eafe00443c15db4904dd08e47a16ae1b5ee3d8c1ec0daf928c0761dfa2ea",
+      "matchingRevision": "06fffc25a6d8f1fda2a63178b3f3a338b4a738c6"
+    },
+    "titleDesk": {
+      "package": "title-desk",
+      "wasm": "title_desk.wasm",
+      "sha256": "df9d0ba3099d12cf398b45c9b3ab394a8dd75c9bf3be500e16f4e48936d1d920",
+      "matchingRevision": "06fffc25a6d8f1fda2a63178b3f3a338b4a738c6"
+    }
+  },
+  "instances": [
+    {
+      "network": "testnet",
+      "instance": "pool",
+      "address": "CCMOGYRS62B33N33PIJOHPUVVGEE4ZCLBFFRTRBJWGO7LN3KQY6OHZK2",
+      "deployedWasmHash": null,
+      "template": null,
+      "matchingRevision": null,
+      "notes": "Official-factory pool TidelockGateA (Gate A); reserve list and administration recorded in docs/testnet/gate-a.md."
+    },
+    {
+      "network": "testnet",
+      "instance": "oracle",
+      "address": "CDXAJLARN654GDOULJBIDXNSCPJRCWW2JNMKUA6R5WQUSMI74O2ID22B",
+      "deployedWasmHash": null,
+      "template": null,
+      "matchingRevision": null,
+      "notes": "Pinned Blend oracle_mock.wasm deployment; controlled 1.00 USD prices."
+    },
+    {
+      "network": "testnet",
+      "instance": "gated",
+      "address": "CBJPS6B7DWTFDLK6KJRXF6BJDFB6L7SZL7NVTCTYVQVVQPOF3BC4A7SB",
+      "deployedWasmHash": null,
+      "template": null,
+      "matchingRevision": null,
+      "notes": "Classic Stellar Asset Contract for TGATE (auth required, revocable, clawback); no Wasm template."
+    },
+    {
+      "network": "testnet",
+      "instance": "usdc",
+      "address": "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+      "deployedWasmHash": null,
+      "template": null,
+      "matchingRevision": null,
+      "notes": "Blend testnet USDC Stellar Asset Contract; no Wasm template."
+    },
+    {
+      "network": "testnet",
+      "instance": "note",
+      "address": "CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLAZXH2BVNE4CSMNDDD",
+      "deployedWasmHash": "7ced86fcf8dbbd1140d4e4a99d63266ab738addeac058582571ce4cdd3d5a26d",
+      "template": "note",
+      "matchingRevision": null,
+      "notes": "Immutable NOTE deployed from the lane/ops build before 66f94c5 (NOTE amount validation); exact source revision not recorded. Deploy tx 4af80239b0d1a2ffe4f158061f9d1ea8c601303a79ad8d09183a974e20edab4b."
+    },
+    {
+      "network": "testnet",
+      "instance": "cover",
+      "address": "CBDCKAM7MNRFYRZTW744GW7452FEZ2WGG42WHESKEFQXZXAXVKPIJ3AW",
+      "deployedWasmHash": null,
+      "template": "cover",
+      "matchingRevision": "06fffc25a6d8f1fda2a63178b3f3a338b4a738c6",
+      "notes": "Predicted deterministic address at COVER_SALT; deploy and authorize planned for 26 Dec 2026. Template hash is the current release build."
+    },
+    {
+      "network": "testnet",
+      "instance": "poolGovernor",
+      "address": "CAV65UVWOSUBTY3FOKTKTZD3AJ3XYCQXPCV32WRUSMILME3OVN3HV6OS",
+      "deployedWasmHash": null,
+      "template": "poolGovernor",
+      "matchingRevision": "06fffc25a6d8f1fda2a63178b3f3a338b4a738c6",
+      "notes": "Predicted deterministic address at GOVERNOR_SALT; deploy and admin handover planned for 26 Dec 2026 after live NOTE reserve verification. Template hash is the current release build with constructor (owner, note, cash)."
+    },
+    {
+      "network": "testnet",
+      "instance": "titleDesk",
+      "address": "CCPAXTFSD2RVCKYVGNY6BKFHY2D2AMB2F3IU44DIGKGLNYE4HMO6YKEQ",
+      "deployedWasmHash": null,
+      "template": "titleDesk",
+      "matchingRevision": null,
+      "notes": "Historical testnet title desk recorded in deployments/testnet.json; executable hash not established in this manifest."
+    }
+  ],
+  "historicalDifferences": [
+    {
+      "artifact": "title-escrow",
+      "historicalSha256": "c4e8da4c22d7e5d997576cc462d5ab9fa6b2dafcda73713830cdc6e5bf6b6aea",
+      "historicalRevision": "1d751e1dc63c6942170234c59bebc76a0a984e04",
+      "currentSha256": "5d5b2b23fc0e2654cbef673cc2b10030e5bebed35dd4fb40564a3af5abdb611c",
+      "currentRevision": "06fffc25a6d8f1fda2a63178b3f3a338b4a738c6",
+      "difference": "The fixture at 1d751e1 matches the historical testnet gate-f artifact c4e8da4c; the current fixture at 8bdd811/06fffc2 adds the zero-payment rejection and is 5d5b2b23. Do not equate the two artifacts."
+    },
+    {
+      "artifact": "note",
+      "historicalSha256": "7ced86fcf8dbbd1140d4e4a99d63266ab738addeac058582571ce4cdd3d5a26d",
+      "historicalRevision": null,
+      "currentSha256": "5763eafe00443c15db4904dd08e47a16ae1b5ee3d8c1ec0daf928c0761dfa2ea",
+      "currentRevision": "06fffc25a6d8f1fda2a63178b3f3a338b4a738c6",
+      "difference": "The immutable testnet NOTE (7ced86fc) was built before 66f94c5 and rejects negative amounts but not zero amounts; the current source adds ZeroAmount (#6) and validates amounts before direction/registration/allowance checks. The deployed contract cannot be upgraded."
+    }
+  ],
+  "blend": {
+    "wasmManifest": "blend-wasm/SHA256SUMS",
+    "pool": "a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e",
+    "poolFactory": "31328050548831f63d2b72e37bcfd0bb7371b7907135755dbe09ed434d755ca9",
+    "backstop": "c1f4502a757e25c611f5a159bc1ab0eef64085adac6c68123dca66e87faffbc2",
+    "comet": "8abc28913035c07411ed5d134e6bfeab4723d97ddd4d1a22a0605d35c94d1a36",
+    "emitter": "438a5528cff17ede6fe515f095c43c5f15727af17d006971485e52462e7e7b89",
+    "oracleMock": "66c0b87b5eb481be594175d59e66ec9a9ac8945be0fec4e09f6c28bf7a1708be"
+  }
+}

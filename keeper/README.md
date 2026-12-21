@@ -51,8 +51,13 @@ deployment lists its funded roles there), and the comma-separated
 supply holder candidates: the cover's persistent storage entry under
 `Key::Redeem(holder)` (`RedeemRequest { amount, min_payout, ready_ledger }`)
 stays the truth for whether a request is still pending, so the keeper reads
-that entry directly with `getLedgerEntries` in a single batched call and
-decodes the map. A holder found in an event whose storage entry is gone was
+that entry directly with `getLedgerEntries` in batches of at most 200 ledger
+keys per call (Stellar RPC's documented limit) and decodes the map. Pagination
+continues across short or empty pages until an empty page repeats the cursor;
+a stalled non-empty cursor, missing cursor or the page cap marks discovery
+`incomplete` (authoritative storage still drives completion for known holders)
+while a failed `getLedgerEntries` marks redemption `degraded` and skips
+completion. A holder found in an event whose storage entry is gone was
 already completed and is dropped; a configured holder is still checked
 regardless of event retention or an indexer. This also finds pending requests
 for holders that were never listed in the deployment file, within the RPC's
@@ -77,7 +82,12 @@ Derived values mirror the contracts:
 - `noteCollateral = ceil(collateral_b_tokens * b_rate / 1e12)` (the escrow's
   own NOTE in the pool, rounded up so orphans are never overstated)
 - `orphans = max(outstanding - noteCollateral, 0)`
-- `shortfall = max(debt - escrowCash, 0)`
+- `buyerCap = min(reserve, reserve * kept / collateral_amount)` matching
+  `covered-escrow.settle`'s proportional buyer cap (kept is the escrow's own
+  NOTE underlying), and `shortfall` mirrors the contract's usable-cash rule:
+  once kept collateral is below the committed amount, debt exceeds the buyer
+  cap and escrow cash exceeds the cap, usable cash is capped at `buyerCap`, so
+  the caller must fund `max(debt - usable, 0)`.
 - An auction is stale when `auction.block + 500 <= ledger.sequence`.
 
 Actions are pure functions of that state (`src/domain.ts`) and are emitted in
@@ -93,7 +103,11 @@ this order:
    transfer even when the escrow or cover is deauthorized.
 2. **settle** when the loan is `Open`, either a user-liquidation auction is
    live or `ledger.timestamp >= maturity`. Without a live auction the keeper
-   requires `shortfall <= maxTopup` and `shortfall <= keeperCash`. With a live
+   requires the proportional-cap `shortfall <= maxTopup` and
+   `shortfall <= keeperCash`, and schedules `settle` with `max_topup` equal to
+   that required top-up; if the cap makes the shortfall exceed the policy or
+   keeper cash the action is skipped without sending, and a pending ready
+   redemption is still eligible. With a live
    auction it simulates regardless of nominal debt versus escrow cash, so a
    decayed or zero-bid fill can settle; the escrow still enforces
    `max_topup` at simulation and a rejected simulation is never sent. The
@@ -145,7 +159,7 @@ and optionally `loans`.
 |---|---|---|---|
 | Network | `KEEPER_NETWORK` | `--network local\|testnet` | inferred from explicit deployment file, else `local` |
 | RPC URL | `KEEPER_RPC_URL` | `--rpc-url` | deployment file, else network default (`http://localhost:8000/soroban/rpc` local, `https://soroban-testnet.stellar.org` testnet) |
-| Deployment file | `KEEPER_DEPLOYMENT` | `--deployment` | repo-root `deployments/<network>.json` |
+| Deployment file | `KEEPER_DEPLOYMENT` | `--deployment` | repo-root `deployments/<network>.json` (resolved from the compiled module URL, so it works in ESM and from `keeper/dist`) |
 | Keeper key | `KEEPER_SECRET` (S...) or `KEEPER_IDENTITY` | `--identity` | none; one is required |
 | stellar-cli binary | `STELLAR_BIN` | | `stellar` |
 | Max own top-up | `KEEPER_MAX_TOPUP` | `--max-topup` | `0` (never top up) |
@@ -382,7 +396,7 @@ Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection w
 
 ## Tests
 
-- `npm test` runs 147 Vitest unit tests across 11 files: position/orphan/shortfall rounding,
+- `npm test` runs 185 Vitest unit tests across 13 files: position/orphan/shortfall rounding,
   every decision rule and boundary (including pending redeem readiness, the
   payout-floor log, zero-bid live-auction settle simulation, degraded
   redemption skipping, action ordering, deferred redemption after failed or
@@ -401,8 +415,30 @@ Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection w
   escrow discovery. `test/reads.test.ts` covers 200-key redemption batching,
   exclusive event windows, continuation cursors, cutoff stops and lagging
   terminal responses.
+  The same suite also covers the contract's proportional buyer-cap shortfall,
+  the ESM default `deployments/<network>.json` path, compiled CLI invocation
+  with and without `--deployment`, short/empty/stalled/dense event pagination,
+  and the read-only demo verifier (`verify-demo.ts`) including XDR token
+  movements and archived receipt checks.
 - `npm run test:integration` runs the local-network test against state
   prepared by `test/local/setup.sh` and prints real transaction hashes.
+
+## Verify a demo run (`make verify-demo`)
+
+`src/verify-demo.ts` (compiled to `dist/verify-demo.js`, invoked by
+`make verify-demo NETWORK=local|testnet [RUN=<id>] [OFFLINE=1] [JSON=1]`) is a
+read-only verifier for the per-run records under `deployments/runs/`. It
+validates the recorded source revision, network, contract identities, every
+transaction receipt (archived metadata or a live read-only RPC lookup),
+transaction-specific token movements (covered opening sends zero GATED to
+Blend, borrower USDC receipt, repayment flows, buyer cap and claim, bidder NOTE
+position while unauthorized, stranger settlement source, redemption request
+event/burn/ready ledger, completion event/payout/storage removal), and requires
+live RPC confirmation that loan B's escrow is settled, with zero USDC debt and
+empty Blend positions. It reports
+each check's evidence source: `live`, `archived`, `observed`, `simulated` or
+`unavailable`. `--offline` runs receipt checks from archived metadata and reports
+the required live checks as unavailable.
 
 ### Running the integration test
 

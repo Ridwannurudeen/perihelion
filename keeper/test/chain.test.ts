@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { readKeeperState } from "../src/chain";
+import { Address, Contract, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import {
+  discoverRedeemRequestHolders,
+  MAX_LEDGER_KEYS_PER_READ,
+  readKeeperState,
+  readRedeemRequests,
+} from "../src/chain";
 
 const IDS = vi.hoisted(() => ({
   cover: "CBDCKAM7MNRFYRZTW744GW7452FEZ2WGG42WHESKEFQXZXAXVKPIJ3AW",
@@ -68,6 +74,8 @@ vi.mock("../src/contracts/covered-escrow.js", () => ({
           cash: IDS.cash,
           status: 1,
           maturity: 123n,
+          reserve: 10_000n,
+          collateral_amount: 1_000n,
         },
       };
     }
@@ -129,51 +137,210 @@ describe("readKeeperState redemption isolation", () => {
     mocks.getLedgerEntries.mockReset();
   });
 
-  it("returns loans and a degraded redemption state when getEvents rejects", async () => {
+  it("keeps configured holders when event discovery fails and marks discovery incomplete", async () => {
     mocks.getHealth.mockResolvedValue({ oldestLedger: 1, latestLedger: 500 });
     mocks.getEvents.mockRejectedValue(new Error("getEvents unavailable"));
-
-    const state = await readKeeperState(options(), [IDS.escrow]);
-
-    expect(state.loans).toHaveLength(1);
-    expect(state.loans[0]).toMatchObject({
-      escrow: IDS.escrow,
-      debt: 850n,
-      noteCollateral: 1_000n,
-      auction: { block: 5 },
-    });
-    expect(state.redemption).toEqual({
-      status: "degraded",
-      error: "getEvents unavailable",
-    });
-    expect(state.redeemRequests).toEqual([]);
-  });
-
-  it("returns loans and a degraded redemption state when getHealth rejects", async () => {
-    mocks.getHealth.mockRejectedValue(new Error("getHealth unavailable"));
-
-    const state = await readKeeperState(options(), [IDS.escrow]);
-
-    expect(state.loans).toHaveLength(1);
-    expect(state.redemption).toEqual({
-      status: "degraded",
-      error: "getHealth unavailable",
-    });
-    expect(state.redeemRequests).toEqual([]);
-  });
-
-  it("returns loans and a degraded redemption state when redeem storage reads reject", async () => {
-    mocks.getHealth.mockResolvedValue({ oldestLedger: 1, latestLedger: 500 });
-    mocks.getEvents.mockResolvedValue({ events: [] });
-    mocks.getLedgerEntries.mockRejectedValue(new Error("getLedgerEntries unavailable"));
+    mocks.getLedgerEntries.mockResolvedValue({ entries: [] });
 
     const state = await readKeeperState(options([IDS.holder]), [IDS.escrow]);
 
     expect(state.loans).toHaveLength(1);
     expect(state.redemption).toEqual({
+      status: "incomplete",
+      error: "event discovery failed: getEvents unavailable",
+    });
+    expect(state.redeemRequests).toEqual([]);
+    expect(mocks.getLedgerEntries).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports incomplete discovery separately from a failed authoritative read", async () => {
+    mocks.getHealth.mockResolvedValue({ oldestLedger: 1, latestLedger: 500 });
+    mocks.getEvents.mockResolvedValue({ events: [], cursor: "cursor-a" });
+    mocks.getLedgerEntries.mockResolvedValue({ entries: [] });
+
+    const state = await readKeeperState(options(), [IDS.escrow]);
+
+    expect(state.redemption.status).toBe("ok");
+
+    mocks.getEvents.mockRejectedValue(new Error("getEvents unavailable"));
+    const incomplete = await readKeeperState(options(), [IDS.escrow]);
+    expect(incomplete.redemption).toEqual({
+      status: "incomplete",
+      error: "event discovery failed: getEvents unavailable",
+    });
+
+    mocks.getEvents.mockResolvedValue({ events: [], cursor: "cursor-a" });
+    mocks.getLedgerEntries.mockRejectedValue(new Error("getLedgerEntries unavailable"));
+    const degraded = await readKeeperState(options([IDS.holder]), [IDS.escrow]);
+    expect(degraded.redemption).toEqual({
       status: "degraded",
       error: "getLedgerEntries unavailable",
     });
-    expect(state.redeemRequests).toEqual([]);
+    expect(degraded.redeemRequests).toEqual([]);
+  });
+});
+
+describe("redeem_requested event discovery pagination", () => {
+  function redeemEvent(holder: string, amount: bigint = 1_000n) {
+    return {
+      contractId: new Contract(IDS.cover),
+      topic: [
+        xdr.ScVal.scvSymbol("redeem_requested"),
+        new Address(holder).toScVal(),
+      ],
+      value: xdr.ScVal.scvMap([
+        new xdr.ScMapEntry({
+          key: xdr.ScVal.scvSymbol("amount"),
+          val: nativeToScVal(amount, { type: "i128" }),
+        }),
+        new xdr.ScMapEntry({
+          key: xdr.ScVal.scvSymbol("min_payout"),
+          val: nativeToScVal(0n, { type: "i128" }),
+        }),
+        new xdr.ScMapEntry({
+          key: xdr.ScVal.scvSymbol("ready_ledger"),
+          val: nativeToScVal(17_468, { type: "u32" }),
+        }),
+      ]),
+    };
+  }
+
+  const serverWith = (getEvents: ReturnType<typeof vi.fn>, getHealth: ReturnType<typeof vi.fn>) =>
+    ({
+      getEvents,
+      getHealth,
+      getLedgerEntries: vi.fn(),
+      getLatestLedger: vi.fn(),
+    }) as unknown as import("@stellar/stellar-sdk/rpc").Server;
+
+  it("continues across short and empty pages until the cursor repeats", async () => {
+    const holderA = Keypair.random().publicKey();
+    const holderB = Keypair.random().publicKey();
+    const getHealth = vi.fn().mockResolvedValue({ oldestLedger: 10, latestLedger: 500 });
+    const pages: Record<string, { events: unknown[]; cursor: string }> = {
+      start: { events: [redeemEvent(holderA)], cursor: "c1" },
+      c1: { events: [], cursor: "c2" },
+      c2: { events: [redeemEvent(holderB), redeemEvent(holderA)], cursor: "c3" },
+      c3: { events: [], cursor: "c3" },
+    };
+    const getEvents = vi.fn().mockImplementation(async (request: { cursor?: string }) => {
+      const key = request.cursor ?? "start";
+      const page = pages[key];
+      if (!page) throw new Error(`unexpected cursor ${key}`);
+      return page;
+    });
+
+    const discovery = await discoverRedeemRequestHolders(
+      serverWith(getEvents, getHealth),
+      IDS.cover,
+    );
+
+    expect(discovery).toEqual({
+      holders: [holderA, holderB],
+      complete: true,
+      pages: 4,
+      reason: null,
+    });
+    expect(getEvents).toHaveBeenCalledTimes(4);
+    expect(getEvents.mock.calls[0][0]).toMatchObject({ startLedger: 10, limit: 100 });
+    expect(getEvents.mock.calls[1][0]).toMatchObject({ cursor: "c1", limit: 100 });
+    expect(getEvents.mock.calls[1][0].startLedger).toBeUndefined();
+  });
+
+  it("reports a stalled cursor as incomplete instead of looping or truncating silently", async () => {
+    const holder = Keypair.random().publicKey();
+    const getHealth = vi.fn().mockResolvedValue({ oldestLedger: 1, latestLedger: 500 });
+    const getEvents = vi.fn().mockImplementation(async (request: { cursor?: string }) => ({
+      events: [redeemEvent(holder)],
+      cursor: request.cursor ?? "c1",
+    }));
+
+    const discovery = await discoverRedeemRequestHolders(
+      serverWith(getEvents, getHealth),
+      IDS.cover,
+    );
+
+    expect(discovery.holders).toEqual([holder]);
+    expect(discovery.complete).toBe(false);
+    expect(discovery.pages).toBe(2);
+    expect(discovery.reason).toContain("stalled");
+  });
+
+  it("reports a missing cursor and an unreachable retained range", async () => {
+    const getHealth = vi.fn().mockResolvedValue({ oldestLedger: 1, latestLedger: 500 });
+    const missingCursor = vi.fn().mockResolvedValue({ events: [], cursor: "" });
+    const noCursor = await discoverRedeemRequestHolders(
+      serverWith(missingCursor, getHealth),
+      IDS.cover,
+    );
+    expect(noCursor.complete).toBe(false);
+    expect(noCursor.reason).toContain("no cursor");
+
+    const emptyHealth = vi.fn().mockResolvedValue({ oldestLedger: 900, latestLedger: 500 });
+    const getEvents = vi.fn();
+    const empty = await discoverRedeemRequestHolders(
+      serverWith(getEvents, emptyHealth),
+      IDS.cover,
+    );
+    expect(empty).toEqual({ holders: [], complete: true, pages: 0, reason: null });
+    expect(getEvents).not.toHaveBeenCalled();
+  });
+
+  it("completes dense histories beyond the old 50-page cap", async () => {
+    const holders = Array.from({ length: 60 }, () => Keypair.random().publicKey());
+    const getHealth = vi.fn().mockResolvedValue({ oldestLedger: 1, latestLedger: 5_000 });
+    const getEvents = vi.fn().mockImplementation(async (request: { cursor?: string }) => {
+      if (request.cursor === undefined) {
+        return { events: [redeemEvent(holders[0])], cursor: "c1" };
+      }
+      const page = Number(request.cursor.slice(1));
+      if (page < holders.length) {
+        return {
+          events: [redeemEvent(holders[page])],
+          cursor: `c${page + 1}`,
+        };
+      }
+      return { events: [], cursor: request.cursor };
+    });
+
+    const discovery = await discoverRedeemRequestHolders(
+      serverWith(getEvents, getHealth),
+      IDS.cover,
+    );
+
+    expect(discovery.complete).toBe(true);
+    expect(discovery.pages).toBe(61);
+    expect(discovery.holders).toHaveLength(60);
+    expect(new Set(discovery.holders)).toEqual(new Set(holders));
+  });
+});
+
+describe("readRedeemRequests batching", () => {
+  beforeEach(() => {
+    mocks.getLedgerEntries.mockReset();
+  });
+
+  it("batches ledger keys at most 200 per call and keeps configured holders in the request", async () => {
+    const holders = Array.from({ length: 450 }, () => Keypair.random().publicKey());
+    holders.push(holders[0]);
+    const batches: number[] = [];
+    mocks.getLedgerEntries.mockImplementation(async (...keys: unknown[]) => {
+      batches.push(keys.length);
+      expect(keys.length).toBeLessThanOrEqual(MAX_LEDGER_KEYS_PER_READ);
+      return { entries: [], latestLedger: 500 };
+    });
+
+    const server = { getLedgerEntries: mocks.getLedgerEntries } as unknown as import("@stellar/stellar-sdk/rpc").Server;
+    const requests = await readRedeemRequests(server, IDS.cover, holders);
+
+    expect(requests).toEqual([]);
+    expect(MAX_LEDGER_KEYS_PER_READ).toBe(200);
+    expect(batches).toEqual([200, 200, 50]);
+  });
+
+  it("handles an empty candidate list without calling RPC", async () => {
+    const server = { getLedgerEntries: mocks.getLedgerEntries } as unknown as import("@stellar/stellar-sdk/rpc").Server;
+    expect(await readRedeemRequests(server, IDS.cover, [])).toEqual([]);
+    expect(mocks.getLedgerEntries).not.toHaveBeenCalled();
   });
 });

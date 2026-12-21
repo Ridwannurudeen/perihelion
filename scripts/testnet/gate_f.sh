@@ -14,10 +14,25 @@
 set -euo pipefail
 shopt -s inherit_errexit
 
-NETWORK=${NETWORK:-testnet}
-S=${STELLAR:-$HOME/.local/bin/stellar}
+NETWORK=${NETWORK:-}
+case "$NETWORK" in
+  testnet|local) ;;
+  *) echo "NETWORK must be set explicitly to testnet or local (got '${NETWORK:-}')" >&2; exit 2 ;;
+esac
+S=${STELLAR:-}
+if [ -z "$S" ]; then
+  if [ -x "$HOME/.local/bin/stellar" ]; then S="$HOME/.local/bin/stellar"; else S=$(command -v stellar 2>/dev/null || true); fi
+fi
+[ -n "$S" ] || { echo "stellar CLI not found; set STELLAR or install stellar-cli 30.0.1" >&2; exit 1; }
 DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$DIR/../.." && pwd)
+case "${1:-all}" in
+  all | keys | asset | accounts | deploy | cases)
+    source "$DIR/gate_a.sh"
+    TITLE_BOOTSTRAP=1
+    ;;
+  *) TITLE_BOOTSTRAP=0 ;;
+esac
 case "$NETWORK" in
   testnet)
     NET=(--network testnet)
@@ -27,10 +42,12 @@ case "$NETWORK" in
     HORIZON=https://horizon-testnet.stellar.org
     ;;
   local)
+    local_fstate_dir=${LOCAL_STATE_DIR:-$DIR}
+    mkdir -p "$local_fstate_dir"
     NET=(--network "${LOCAL_NETWORK_NAME:-ops-local}")
-    STATE=$DIR/gate_f.local.env
-    TXS=$DIR/gate_f.local.txs
-    LOG=$DIR/gate_f.local.log
+    STATE=$local_fstate_dir/gate_f.local.env
+    TXS=$local_fstate_dir/gate_f.local.txs
+    LOG=$local_fstate_dir/gate_f.local.log
     HORIZON=${LOCAL_HORIZON:-http://localhost:8020}
     LOCAL_FRIENDBOT=${LOCAL_FRIENDBOT:-http://localhost:8020/friendbot}
     ;;
@@ -42,6 +59,10 @@ esac
 TARGET=${CARGO_TARGET_DIR:-$HOME/perihelion-target}
 ESCROW_WASM=$TARGET/wasm32v1-none/release/title_escrow.wasm
 DESK_WASM=$TARGET/wasm32v1-none/release/title_desk.wasm
+if [ "$TITLE_BOOTSTRAP" = 1 ]; then
+  exec {title_lock}>"$STATE.lock"
+  flock -x "$title_lock"
+fi
 touch "$STATE"
 # shellcheck disable=SC1090
 source "$STATE"
@@ -77,7 +98,6 @@ addr() {
   printf '%s\n' "$a"
 }
 num() { [[ $2 =~ ^[0-9]+$ ]] || { echo "$1 is '$2', not a number" >&2; return 1; }; }
-hashes() { grep -E 'Signing transaction:|Transaction hash is' "$1" | grep -oE '[0-9a-f]{64}' | awk '!seen[$0]++' || true; }
 # Log text without home paths or trace output.
 clean() { sed -e "s|$HOME|~|g" -e '/ TRACE \| DEBUG /d'; }
 
@@ -90,21 +110,6 @@ must() {
     { echo "## $label FAILED, not recorded"; clean <"$WORK/must.err"; } | tee -a "$LOG" >&2
     return 1
   fi
-}
-
-# run LABEL CMD...: run a command, log its output, record its tx hash, print stdout.
-run() {
-  local label=$1 out err=$WORK/run.err h
-  shift
-  if ! out=$("$@" 2>"$err"); then
-    { echo "## $label FAILED"; clean <"$err"; } | tee -a "$LOG" >&2
-    return 1
-  fi
-  { echo "## $label"; clean <"$err"; echo "$out"; } >>"$LOG"
-  for h in $(hashes "$err"); do
-    echo "$label $h" >>"$TXS"
-  done
-  echo "$out"
 }
 
 invoke() { local label=$1 src=$2 id=$3; shift 3; run "$label" $S contract invoke "${NET[@]}" --source "$src" --id "$id" -- "$@"; }
@@ -208,7 +213,10 @@ stage_keys() {
   fi
   for k in tidelock-admin tidelock-desk tidelock-pissuer tidelock-u1 tidelock-u2 tidelock-u3 tidelock-u5 \
     tidelock-bok tidelock-blim tidelock-bnone; do
-    addr "$k" >/dev/null 2>&1 || $S keys generate "$k" "${NET[@]}" --fund
+    if ! addr "$k" >/dev/null 2>&1; then
+      echo "testnet identity $k is missing from the stellar-cli keystore; restore the saved identity, never regenerate it" >&2
+      return 1
+    fi
   done
 }
 
@@ -460,7 +468,15 @@ stage_report() {
 }
 
 case "${1:-all}" in
-  all) stage_keys; stage_asset; stage_accounts; stage_deploy; stage_cases; stage_report ;;
-  keys | asset | accounts | deploy | cases | report) "stage_$1" ;;
+  all)
+    for s in keys asset accounts deploy; do
+      gate_stage "gate_f:all:$s" "stage_$s"
+    done
+    stage_cases
+    stage_report
+    ;;
+  keys | asset | accounts | deploy) gate_stage "gate_f:$1" "stage_$1" ;;
+  cases) gate_stage "gate_f:cases" stage_cases ;;
+  report) stage_report ;;
   *) echo "unknown stage $1" >&2; exit 2 ;;
 esac

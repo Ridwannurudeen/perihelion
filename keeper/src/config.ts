@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { StrKey } from "@stellar/stellar-sdk";
 import type { KeySource } from "./key.js";
 
@@ -194,7 +195,8 @@ function readDeploymentFile(filePath: string): DeploymentJson {
 }
 
 function defaultDeploymentPath(network: NetworkName): string {
-  return path.resolve(__dirname, "..", "..", "deployments", `${network}.json`);
+  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+  return path.resolve(moduleDir, "..", "..", "deployments", `${network}.json`);
 }
 
 function nonEmpty(value: string | undefined): string | undefined {

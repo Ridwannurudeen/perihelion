@@ -34,6 +34,16 @@ export interface ChainReadOptions {
   redeemers: readonly string[];
 }
 
+type MarketReadOptions = Pick<ChainReadOptions, "rpcUrl" | "networkPassphrase" | "cover" | "pool">;
+
+export interface LoanSettlementState {
+  escrow: string;
+  status: LoanStatus;
+  debt: bigint;
+  positionEmpty: boolean;
+  outstanding: bigint;
+}
+
 interface SacBalanceClient {
   balance: (
     args: { id: string },
@@ -225,22 +235,40 @@ export function decodeRedeemRequestedEvent(
 }
 
 const EVENT_PAGE_LIMIT = 100;
-const MAX_EVENT_PAGES = 50;
+const MAX_EVENT_PAGES = 1000;
+export const MAX_LEDGER_KEYS_PER_READ = 200;
+
+export interface RedeemDiscovery {
+  holders: string[];
+  /** True only when the event scan reached its natural end (empty page, same cursor). */
+  complete: boolean;
+  pages: number;
+  reason: string | null;
+}
 
 /**
  * List holders that emitted a cover `redeem_requested` event inside RPC's
  * retained ledger window. Events supply holder candidates only; the cover's
  * Redeem(holder) storage entry remains the truth for whether a request is
  * still pending.
+ *
+ * Stellar RPC may return short or empty pages while more events remain, so
+ * pagination continues until an empty page repeats the cursor. A non-empty
+ * page that does not advance the cursor, a missing cursor, or the page cap is
+ * reported as incomplete instead of silently truncating the history.
  */
 export async function discoverRedeemRequestHolders(
   server: Server,
   cover: string,
-): Promise<string[]> {
+): Promise<RedeemDiscovery> {
   const health = await server.getHealth();
-  if (health.latestLedger <= 0) return [];
+  if (health.latestLedger <= 0) {
+    return { holders: [], complete: true, pages: 0, reason: null };
+  }
   const startLedger = Math.max(health.oldestLedger, 1);
-  if (startLedger > health.latestLedger) return [];
+  if (startLedger > health.latestLedger) {
+    return { holders: [], complete: true, pages: 0, reason: null };
+  }
   const filters: Api.EventFilter[] = [
     {
       type: "contract",
@@ -250,7 +278,7 @@ export async function discoverRedeemRequestHolders(
   ];
   const holders: string[] = [];
   let cursor: string | undefined;
-  for (let page = 0; page < MAX_EVENT_PAGES; page += 1) {
+  for (let page = 1; page <= MAX_EVENT_PAGES; page += 1) {
     const response = cursor
       ? await server.getEvents({ filters, cursor, limit: EVENT_PAGE_LIMIT })
       : await server.getEvents({
@@ -264,22 +292,41 @@ export async function discoverRedeemRequestHolders(
         holders.push(decoded.holder);
       }
     }
-    if (
-      response.events.length < EVENT_PAGE_LIMIT ||
-      !response.cursor ||
-      response.cursor === cursor
-    ) {
-      break;
+    const next = response.cursor;
+    if (typeof next !== "string" || next.length === 0) {
+      return {
+        holders,
+        complete: false,
+        pages: page,
+        reason: `getEvents page ${page} returned no cursor`,
+      };
     }
-    cursor = response.cursor;
+    if (next === cursor) {
+      if (response.events.length === 0) {
+        return { holders, complete: true, pages: page, reason: null };
+      }
+      return {
+        holders,
+        complete: false,
+        pages: page,
+        reason: `getEvents cursor stalled at ${next} after ${response.events.length} event(s)`,
+      };
+    }
+    cursor = next;
   }
-  return holders;
+  return {
+    holders,
+    complete: false,
+    pages: MAX_EVENT_PAGES,
+    reason: `getEvents discovery reached the page cap of ${MAX_EVENT_PAGES}`,
+  };
 }
 
 /**
  * Read each candidate holder's cover Redeem(holder) entry directly. Holders
  * come from `redeem_requested` events plus the configured candidates, and the
- * storage entry decides whether the request is still pending.
+ * storage entry decides whether the request is still pending. Reads are
+ * batched at Stellar RPC's documented maximum of 200 ledger keys per call.
  */
 export async function readRedeemRequests(
   server: Server,
@@ -288,25 +335,88 @@ export async function readRedeemRequests(
 ): Promise<RedeemRequestState[]> {
   const unique = [...new Set(holders)];
   if (unique.length === 0) return [];
-  const keysByHolder = new Map<string, string>();
-  const ledgerKeys = unique.map((holder) => {
-    const ledgerKey = redeemRequestLedgerKey(cover, holder);
-    keysByHolder.set(holder, ledgerKey.toXDR("base64"));
-    return ledgerKey;
-  });
-  const response = await server.getLedgerEntries(...ledgerKeys);
-  const entriesByKey = new Map(
-    response.entries.map((entry) => [entry.key.toXDR("base64"), entry]),
-  );
   const requests: RedeemRequestState[] = [];
-  for (const holder of unique) {
-    const key = keysByHolder.get(holder);
-    if (key === undefined) continue;
-    const entry = entriesByKey.get(key);
-    if (!entry) continue;
-    requests.push(decodeRedeemRequest(holder, entry.val.contractData().val()));
+  for (let offset = 0; offset < unique.length; offset += MAX_LEDGER_KEYS_PER_READ) {
+    const batch = unique.slice(offset, offset + MAX_LEDGER_KEYS_PER_READ);
+    const keysByHolder = new Map<string, string>();
+    const ledgerKeys = batch.map((holder) => {
+      const ledgerKey = redeemRequestLedgerKey(cover, holder);
+      keysByHolder.set(holder, ledgerKey.toXDR("base64"));
+      return ledgerKey;
+    });
+    const response = await server.getLedgerEntries(...ledgerKeys);
+    const entriesByKey = new Map(
+      response.entries.map((entry) => [entry.key.toXDR("base64"), entry]),
+    );
+    for (const holder of batch) {
+      const key = keysByHolder.get(holder);
+      if (key === undefined) continue;
+      const entry = entriesByKey.get(key);
+      if (!entry) continue;
+      requests.push(decodeRedeemRequest(holder, entry.val.contractData().val()));
+    }
   }
   return requests;
+}
+
+async function readEscrowPosition(
+  options: MarketReadOptions,
+  escrowId: string,
+  cover: CoverClient,
+  pool: PoolClient,
+) {
+  const escrow = new EscrowClient(
+    readClientOptions(options.rpcUrl, options.networkPassphrase, escrowId),
+  );
+  const loan = (await escrow.loan()).result;
+  if (loan.cover !== options.cover) {
+    throw new Error(
+      `escrow ${escrowId} belongs to cover ${loan.cover}, but deployment cover is ${options.cover}`,
+    );
+  }
+  if (loan.pool !== options.pool) {
+    throw new Error(
+      `escrow ${escrowId} uses pool ${loan.pool}, but deployment pool is ${options.pool}`,
+    );
+  }
+  const [positions, outstanding] = await Promise.all([
+    pool.get_positions({ address: escrowId }).then((tx) => tx.result),
+    cover.outstanding({ escrow: escrowId }).then((tx) => tx.result),
+  ]);
+  return { loan, positions, outstanding };
+}
+
+export async function readLoanSettlementState(
+  options: MarketReadOptions,
+  escrowId: string,
+): Promise<LoanSettlementState> {
+  const cover = new CoverClient(
+    readClientOptions(options.rpcUrl, options.networkPassphrase, options.cover),
+  );
+  const pool = new PoolClient(
+    readClientOptions(options.rpcUrl, options.networkPassphrase, options.pool),
+  );
+  const { loan, positions, outstanding } = await readEscrowPosition(options, escrowId, cover, pool);
+  if (typeof outstanding !== "bigint" || outstanding < 0n) {
+    throw new Error(`cover returned invalid NOTE outstanding for escrow ${escrowId}`);
+  }
+  const positionMaps = [positions.liabilities, positions.collateral, positions.supply];
+  if (!positionMaps.every((map) => Array.isArray(map) || map instanceof Map)) {
+    throw new Error(`Blend returned invalid positions for escrow ${escrowId}`);
+  }
+  const cashReserve = (await pool.get_reserve({ asset: loan.cash })).result;
+  if (cashReserve.asset !== loan.cash || !Number.isInteger(cashReserve.config?.index) ||
+      typeof cashReserve.data?.d_rate !== "bigint" || cashReserve.data.d_rate <= 0n) {
+    throw new Error(`Blend returned invalid cash reserve for escrow ${escrowId}`);
+  }
+  const debt = debtFromPosition(
+    positionAmount(positions.liabilities, cashReserve.config.index),
+    cashReserve.data.d_rate,
+  );
+  const positionEmpty = positionMaps.every(
+    (map) => (Array.isArray(map) ? map.length === 0 : map.size === 0),
+  );
+  return { escrow: escrowId, status: statusName(loan.status), debt, positionEmpty, outstanding };
 }
 
 export async function readLoanStates(
@@ -368,25 +478,12 @@ export async function readLoanStates(
 
   const loans: LoanState[] = [];
   for (const escrowId of escrowIds) {
-    const escrow = new EscrowClient(
-      readClientOptions(options.rpcUrl, options.networkPassphrase, escrowId),
+    const { loan, positions, outstanding } = await readEscrowPosition(
+      options, escrowId, cover, pool,
     );
-    const loan = (await escrow.loan()).result;
-    if (loan.cover !== options.cover) {
-      throw new Error(
-        `escrow ${escrowId} belongs to cover ${loan.cover}, but deployment cover is ${options.cover}`,
-      );
-    }
-    if (loan.pool !== options.pool) {
-      throw new Error(
-        `escrow ${escrowId} uses pool ${loan.pool}, but deployment pool is ${options.pool}`,
-      );
-    }
     const cashReserve = await reserveOf(loan.cash);
     const noteReserve = await reserveOf(loan.note);
-    const [positions, outstanding, auction, cashBalance, keeperCashBalance] = await Promise.all([
-      pool.get_positions({ address: escrowId }).then((tx) => tx.result),
-      cover.outstanding({ escrow: escrowId }).then((tx) => tx.result),
+    const [auction, cashBalance, keeperCashBalance] = await Promise.all([
       readAuction(escrowId),
       tokenBalance(loan.cash, escrowId),
       options.maxTopup > 0n
@@ -409,6 +506,8 @@ export async function readLoanStates(
       debt,
       cashBalance,
       keeperCashBalance,
+      reserve: loan.reserve,
+      collateralAmount: loan.collateral_amount,
       outstanding,
       noteCollateral,
       auction,
@@ -432,10 +531,24 @@ export async function readKeeperState(
   const loans = await readLoanStates(options, escrowIds);
   let redeemRequests: RedeemRequestState[] = [];
   let redemption: RedemptionState = { status: "ok", error: null };
+  let eventHolders: string[] = [];
+  let discoveryError: string | null = null;
   try {
-    const eventHolders = await discoverRedeemRequestHolders(server, options.cover);
-    const holderCandidates = [...new Set([...options.redeemers, ...eventHolders])];
+    const discovery = await discoverRedeemRequestHolders(server, options.cover);
+    eventHolders = discovery.holders;
+    if (!discovery.complete) {
+      discoveryError = `event discovery incomplete after ${discovery.pages} page(s): ${discovery.reason ?? "unknown reason"}`;
+    }
+  } catch (error) {
+    discoveryError = `event discovery failed: ${errorMessage(error)}`;
+  }
+  const holderCandidates = [...new Set([...options.redeemers, ...eventHolders])];
+  try {
     redeemRequests = await readRedeemRequests(server, options.cover, holderCandidates);
+    redemption =
+      discoveryError === null
+        ? { status: "ok", error: null }
+        : { status: "incomplete", error: discoveryError };
   } catch (error) {
     redeemRequests = [];
     redemption = { status: "degraded", error: errorMessage(error) };

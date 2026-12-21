@@ -1,0 +1,45 @@
+name: long-redemption
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly unattended keeper long-redemption proof (separate from push CI).
+    - cron: "17 3 * * 0"
+
+jobs:
+  long-redeem:
+    runs-on: ubuntu-latest
+    timeout-minutes: 480
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: keeper/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+          targets: wasm32v1-none
+      - uses: Swatinem/rust-cache@v2
+      - name: Install stellar-cli 30.0.1 and Python cryptography
+        run: |
+          curl -sSfL -o /tmp/stellar-cli.tar.gz https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz
+          echo "48c70074020e09af0a3ebbd2bf62d53c9aec47935e49a112d3cd90fb4e37658f  /tmp/stellar-cli.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/stellar-cli.tar.gz -C /tmp stellar
+          sudo install -m 0755 /tmp/stellar /usr/local/bin/stellar
+          sudo apt-get update -qq && sudo apt-get install -y python3-cryptography
+      - name: Install keeper dependencies
+        working-directory: keeper
+        run: npm ci
+      - name: Keeper long-redemption proof with the real 17,280-ledger delay
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+        run: bash keeper/test/local/long-redeem.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: long-redeem-result
+          path: keeper/test/local/long-redeem.result.md
+      - if: always()
+        run: docker rm -f stellar-keeper-long || true

@@ -4,8 +4,11 @@ on:
   push:
   pull_request:
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  check:
+  rust:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,4 +29,181 @@ jobs:
           sudo install -m 0755 /tmp/stellar /usr/local/bin/stellar
           stellar --version
 
-      - run: make fmt verify test build
+      - name: Manifest fixture check
+        run: python3 scripts/verify-release.py --release deployments/release.json --wasm-dir target/wasm32v1-none/release --skip-built
+
+      - name: Format, verify (including governor artifacts and release manifest), tests and build
+        run: make fmt verify test build
+
+  keeper:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: keeper/package-lock.json
+      - run: cd keeper && npm ci
+      - run: cd keeper && npm run typecheck
+      - run: cd keeper && npm run build
+      - run: cd keeper && npm test
+      - name: Compiled keeper CLI invocation
+        run: |
+          cd keeper
+          node dist/cli.js --help
+          test -f dist/verify-demo.js
+
+  keeper-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: keeper/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+          targets: wasm32v1-none
+      - uses: Swatinem/rust-cache@v2
+      - name: Install stellar-cli 30.0.1
+        run: |
+          curl -sSfL -o /tmp/stellar-cli.tar.gz https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz
+          echo "48c70074020e09af0a3ebbd2bf62d53c9aec47935e49a112d3cd90fb4e37658f  /tmp/stellar-cli.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/stellar-cli.tar.gz -C /tmp stellar
+          sudo install -m 0755 /tmp/stellar /usr/local/bin/stellar
+      - name: Keeper local-network integration
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+        run: |
+          bash keeper/test/local/setup.sh
+          cd keeper && npm ci && npm run build && npm run test:integration
+      - if: always()
+        run: docker rm -f stellar-keeper-perihelion-local || true
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: cd web && npm ci
+      - run: cd web && npm run typecheck
+      - run: cd web && npm test
+      - run: cd web && npm run build
+
+  web-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+          targets: wasm32v1-none
+      - uses: Swatinem/rust-cache@v2
+      - name: Install stellar-cli 30.0.1 and Python cryptography
+        run: |
+          curl -sSfL -o /tmp/stellar-cli.tar.gz https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz
+          echo "48c70074020e09af0a3ebbd2bf62d53c9aec47935e49a112d3cd90fb4e37658f  /tmp/stellar-cli.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/stellar-cli.tar.gz -C /tmp stellar
+          sudo install -m 0755 /tmp/stellar /usr/local/bin/stellar
+          sudo apt-get update -qq && sudo apt-get install -y python3-cryptography
+      - name: Deploy local browser environment
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+        run: |
+          stellar network add local --rpc-url http://localhost:8000/soroban/rpc --network-passphrase "Standalone Network ; February 2017" --force
+          bash scripts/local/deploy.sh
+      - name: Isolated browser test
+        run: |
+          cd web
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run e2e -- e2e/local.spec.ts
+      - if: always()
+        run: docker rm -f stellar-perihelion-local || true
+
+  test-demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+          targets: wasm32v1-none
+      - uses: Swatinem/rust-cache@v2
+      - name: Install stellar-cli 30.0.1 and Python cryptography
+        run: |
+          curl -sSfL -o /tmp/stellar-cli.tar.gz https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz
+          echo "48c70074020e09af0a3ebbd2bf62d53c9aec47935e49a112d3cd90fb4e37658f  /tmp/stellar-cli.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/stellar-cli.tar.gz -C /tmp stellar
+          sudo install -m 0755 /tmp/stellar /usr/local/bin/stellar
+          sudo apt-get update -qq && sudo apt-get install -y python3-cryptography
+      - name: Demo failure-path harness on a local network
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+          PERIHELION_TEST_CARGO_TARGET: ${{ runner.temp }}/target
+        run: NETWORK=local bash scripts/test-demo.sh
+      - if: always()
+        run: docker rm -f stellar-ops-test || true
+
+  scripted-local-demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: keeper/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+          targets: wasm32v1-none
+      - uses: Swatinem/rust-cache@v2
+      - name: Install stellar-cli 30.0.1 and Python cryptography
+        run: |
+          curl -sSfL -o /tmp/stellar-cli.tar.gz https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz
+          echo "48c70074020e09af0a3ebbd2bf62d53c9aec47935e49a112d3cd90fb4e37658f  /tmp/stellar-cli.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/stellar-cli.tar.gz -C /tmp stellar
+          sudo install -m 0755 /tmp/stellar /usr/local/bin/stellar
+          sudo apt-get update -qq && sudo apt-get install -y python3-cryptography
+      - name: Scripted local demonstration through the durable pause
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+        run: |
+          make demo NETWORK=local
+          RUN=$(python3 -c 'import json; print(json.load(open("deployments/runs/active-local.json"))["run"])')
+          test -n "$RUN"
+          python3 - "$RUN" <<'PY'
+          import glob, json, sys
+          run = sys.argv[1]
+          record = None
+          for path in glob.glob("deployments/runs/local-*/run.json"):
+              data = json.load(open(path))
+              if data.get("run") == run:
+                  record = data
+          assert record is not None
+          assert record["status"] == "awaiting-request"
+          assert record["redeemRequest"] is None
+          assert record["loanA"]["escrowPositionEmpty"] is True
+          assert record["loanB"]["settleCaller"]["role"] == "stranger"
+          assert record["loanB"]["settleCaller"]["address"] != record["accounts"]["borrower"]["address"]
+          print("durable pause verified for run", run)
+          PY
+      - if: always()
+        run: docker rm -f stellar-ops-local || true

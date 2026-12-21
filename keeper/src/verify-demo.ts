@@ -1,0 +1,1752 @@
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  Address,
+  StrKey,
+  TransactionBuilder,
+  scValToNative,
+  xdr,
+} from "@stellar/stellar-sdk";
+import { readLoanSettlementState, type LoanSettlementState } from "./chain.js";
+import { errorMessage } from "./logger.js";
+
+export type NetworkName = "local" | "testnet";
+
+export const PASS_PHRASES: Record<NetworkName, string> = {
+  local: "Standalone Network ; February 2017",
+  testnet: "Test SDF Network ; September 2015",
+};
+
+export const DAY_IN_LEDGERS = 17_280;
+
+export interface RunAccount {
+  key?: string;
+  address: string;
+}
+
+export interface RunTx {
+  label: string;
+  hash: string;
+}
+
+export interface RedeemRequestRecord {
+  holder: string;
+  holderKey?: string;
+  amount: string;
+  minPayout: string;
+  expectedPayout: string | null;
+  pooledNotesAtRequest: string;
+  pooledGatedAtRequest: string;
+  requestLedger: number;
+  readyLedger: number;
+  delayLedgers: number;
+  requestTx: string;
+  requestedAt: string;
+  holderGatedBalanceAtRequest?: string;
+}
+
+export interface RedeemCompletionRecord {
+  holder: string;
+  tx: string;
+  payout: string;
+  amountBurned: string;
+  minPayout: string;
+  readyLedger: number;
+  completedLedger: number;
+  completedAt: string;
+  completedByKey?: string;
+  completedBy?: string;
+  verified?: boolean;
+  settledBy?: string;
+  pendingEntryRemoved?: boolean;
+}
+
+export interface LoanARecord {
+  escrow: string;
+  reserve: string;
+  collateral: string;
+  borrow: string;
+  openTx?: string;
+  authorizeEscrowTx?: string;
+  openBorrowTx?: string;
+  repayTx?: string;
+  borrowerDebtBeforeRepay?: string;
+  borrowerRepayMax?: string;
+  borrowerUsdcBalanceBefore?: string;
+  borrowerUsdcBalanceAfter?: string;
+  borrowerUsdcSpent?: string;
+  borrowerGatedBalanceBefore?: string;
+  borrowerGatedBalanceAfter?: string;
+  buyerUsdcBalanceBefore?: string;
+  buyerUsdcBalanceAfter?: string;
+  buyerReserveReturned?: string;
+  buyerCost?: string;
+  escrowPositionEmpty?: boolean;
+  escrowDebtAfter?: string;
+  noteOutstandingAfter?: string;
+  escrowNoteCollateralAfter?: string;
+}
+
+export interface LoanBRecord {
+  escrow: string;
+  reserve: string;
+  collateral: string;
+  borrow: string;
+  openTx?: string;
+  authorizeEscrowTx?: string;
+  openBorrowTx?: string;
+  priceDropTx?: string;
+  newAuctionTx?: string;
+  auctionLedger?: string | number;
+  bidderSupplyTx?: string;
+  bidderFillTx?: string;
+  fillPercent?: string | number;
+  escrowKept?: string;
+  escrowDebtBeforeSettle?: string;
+  buyerCap?: string;
+  settleCaller?: { role?: string; key?: string; address: string };
+  settleContribution?: string;
+  settleMaxTopup?: string;
+  settleTx?: string;
+  escrowPositionEmpty?: boolean;
+  escrowDebtAfter?: string;
+  backstopDebtBefore?: string;
+  backstopDebtAfter?: string;
+  backstopAbsorbed?: string;
+  buyerClaimTx?: string;
+  buyerClaimedUsdc?: string;
+  buyerClaimedGated?: string;
+  buyerCost?: string;
+  buyerUsdcBalanceBeforeClaim?: string;
+  buyerUsdcBalanceAfterClaim?: string;
+  bidder?: {
+    address?: string;
+    key?: string;
+    authorizeTx?: string;
+    registerTx?: string;
+    repayWithdrawTx?: string;
+    noteCollateralSeized?: string;
+    auctionDebt?: string;
+    debtRepaid?: string;
+    collateralWithdrawn?: string;
+    noteWithdrawn?: string;
+    gatedAuthorizedWhileHolding?: boolean;
+    gatedBalanceWhileHolding?: string;
+  };
+}
+
+export interface TitleRecord {
+  escrow?: string;
+  deliverTx?: string;
+  verdict?: string;
+}
+
+export interface RunRecord {
+  schemaVersion?: number;
+  run: string;
+  network: NetworkName;
+  status?: string;
+  sourceRevision?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  networkPassphrase?: string;
+  rpcUrl?: string;
+  horizonUrl?: string;
+  contracts: Record<string, string>;
+  contractWasmHashes?: Record<string, string>;
+  accounts?: Record<string, RunAccount>;
+  escrows?: Record<string, string>;
+  txs?: RunTx[];
+  loanA?: LoanARecord;
+  loanB?: LoanBRecord;
+  title?: TitleRecord;
+  redeemRequest?: RedeemRequestRecord | null;
+  redeemCompletion?: RedeemCompletionRecord | null;
+}
+
+export interface ArchivedReceipt {
+  hash: string;
+  source?: string;
+  fetchedAt?: string;
+  status: string;
+  ledger: number;
+  createdAt: string;
+  envelopeXdr?: string;
+  resultXdr?: string;
+  resultMetaXdr?: string;
+  raw?: unknown;
+}
+
+export interface TokenMovement {
+  contract: string;
+  kind: "transfer" | "mint" | "burn" | "clawback" | "other";
+  from: string | null;
+  to: string | null;
+  amount: bigint | null;
+}
+
+export interface DecodedEvent {
+  contract: string | null;
+  name: string;
+  topics: unknown[];
+  data: unknown;
+}
+
+export interface RemovedStorageEntry {
+  contract: string;
+  key: unknown;
+}
+
+export interface DecodedTransactionMeta {
+  movements: TokenMovement[];
+  events: DecodedEvent[];
+  storageRemovals: RemovedStorageEntry[];
+}
+
+function asString(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function decodeEvent(event: xdr.ContractEvent): DecodedEvent | null {
+  const type = event.type();
+  if (type === xdr.ContractEventType.diagnostic()) return null;
+  const contractId = event.contractId();
+  const body = event.body().v0();
+  const topics = body.topics().map((item) => scValToNative(item) as unknown);
+  const data = scValToNative(body.data()) as unknown;
+  const first = topics[0];
+  const name = typeof first === "string" ? first : String(first);
+  return {
+    contract: contractId
+      ? StrKey.encodeContract(Buffer.from(contractId as unknown as ArrayLike<number>))
+      : null,
+    name,
+    topics,
+    data,
+  };
+}
+
+function movementFromEvent(
+  event: DecodedEvent,
+  tokenContracts: ReadonlySet<string>,
+): TokenMovement | null {
+  if (!event.contract || !tokenContracts.has(event.contract)) return null;
+  const [name, second, third] = event.topics;
+  if (typeof name !== "string") return null;
+  const amount = typeof event.data === "bigint" ? event.data : null;
+  if (name === "transfer") {
+    return {
+      contract: event.contract,
+      kind: "transfer",
+      from: asString(second),
+      to: asString(third),
+      amount,
+    };
+  }
+  if (name === "mint") {
+    return { contract: event.contract, kind: "mint", from: null, to: asString(second), amount };
+  }
+  if (name === "burn") {
+    return { contract: event.contract, kind: "burn", from: asString(second), to: null, amount };
+  }
+  if (name === "clawback") {
+    return { contract: event.contract, kind: "clawback", from: asString(second), to: null, amount };
+  }
+  return {
+    contract: event.contract,
+    kind: "other",
+    from: null,
+    to: null,
+    amount,
+  };
+}
+
+/**
+ * Decode Soroban transaction meta (v3 or v4) into contract events and token
+ * movements for the known token contracts. Transfer/mint/burn/clawback events
+ * follow the SEP-41 token event topics; every event is kept for event checks
+ * such as redeem_requested and redeem_completed.
+ */
+export function decodeTransactionMeta(
+  resultMetaXdr: string,
+  tokenContracts: readonly string[],
+): DecodedTransactionMeta {
+  const meta = xdr.TransactionMeta.fromXDR(resultMetaXdr, "base64");
+  const rawEvents: xdr.ContractEvent[] = [];
+  const changes: xdr.LedgerEntryChange[] = [];
+  const version = meta.switch();
+  if (version === 4) {
+    const v4 = meta.v4();
+    changes.push(...v4.txChangesBefore());
+    for (const transactionEvent of v4.events()) {
+      rawEvents.push(transactionEvent.event());
+    }
+    for (const operation of v4.operations()) {
+      changes.push(...operation.changes());
+      for (const event of operation.events()) rawEvents.push(event);
+    }
+    changes.push(...v4.txChangesAfter());
+  } else if (version === 3) {
+    const v3 = meta.v3();
+    changes.push(...v3.txChangesBefore());
+    for (const operation of v3.operations()) changes.push(...operation.changes());
+    changes.push(...v3.txChangesAfter());
+    const soroban = v3.sorobanMeta();
+    if (soroban) {
+      for (const event of soroban.events()) rawEvents.push(event);
+    }
+  } else if (version === 1 || version === 2) {
+    throw new Error(`unsupported transaction meta version ${String(version)}`);
+  }
+  const tokenSet = new Set(tokenContracts);
+  const events: DecodedEvent[] = [];
+  const movements: TokenMovement[] = [];
+  const storageRemovals: RemovedStorageEntry[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawEvents) {
+    const key = raw.toXDR("base64");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const decoded = decodeEvent(raw);
+    if (!decoded) continue;
+    events.push(decoded);
+    const movement = movementFromEvent(decoded, tokenSet);
+    if (movement) movements.push(movement);
+  }
+  for (const change of changes) {
+    if (change.switch().name !== "ledgerEntryRemoved") continue;
+    const removed = change.removed();
+    if (removed.switch().name !== "contractData") continue;
+    const contractData = removed.contractData();
+    const contractAddress = contractData.contract();
+    if (contractAddress.switch().name !== "scAddressTypeContract") continue;
+    const contract = StrKey.encodeContract(
+      Buffer.from(contractAddress.contractId() as unknown as ArrayLike<number>),
+    );
+    storageRemovals.push({ contract, key: scValToNative(contractData.key()) as unknown });
+  }
+  return { movements, events, storageRemovals };
+}
+
+export function decodeEnvelopeSource(
+  envelopeXdr: string,
+  networkPassphrase: string,
+): string | null {
+  try {
+    const tx = TransactionBuilder.fromXDR(envelopeXdr, networkPassphrase);
+    if ("innerTransaction" in tx) return tx.innerTransaction.source;
+    return tx.source;
+  } catch {
+    return null;
+  }
+}
+
+function transactionResultSucceeded(result: xdr.TransactionResult): boolean {
+  const outcome = result.result();
+  if (outcome.switch().name === "txSuccess") return true;
+  if (outcome.switch().name === "txFeeBumpInnerSuccess") {
+    return outcome.innerResultPair().result().result().switch().name === "txSuccess";
+  }
+  return false;
+}
+
+export function validateReceiptEnvelope(
+  receipt: ArchivedReceipt,
+  networkPassphrase: string,
+  expectedHash: string,
+): string | null {
+  if (typeof receipt.envelopeXdr !== "string" || receipt.envelopeXdr.length === 0) {
+    return "missing envelopeXdr";
+  }
+  if (typeof receipt.resultXdr !== "string" || receipt.resultXdr.length === 0) {
+    return "missing resultXdr";
+  }
+  let tx: ReturnType<typeof TransactionBuilder.fromXDR>;
+  try {
+    tx = TransactionBuilder.fromXDR(receipt.envelopeXdr, networkPassphrase);
+  } catch (error) {
+    return `envelopeXdr cannot be decoded: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  const computedHash = tx.hash().toString("hex");
+  if (computedHash !== expectedHash) {
+    return `envelope hash ${computedHash} does not match recorded hash ${expectedHash}`;
+  }
+  try {
+    const result = xdr.TransactionResult.fromXDR(receipt.resultXdr, "base64");
+    if (!transactionResultSucceeded(result)) {
+      return `resultXdr does not represent a successful transaction (${result.result().switch().name})`;
+    }
+  } catch (error) {
+    return `resultXdr cannot be decoded: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  return null;
+}
+
+export interface ContractInvocation {
+  contractId: string;
+  functionName: string;
+  args: unknown[];
+}
+
+export function decodeContractInvocations(envelopeXdr: string): ContractInvocation[] | null {
+  let envelope: xdr.TransactionEnvelope;
+  try {
+    envelope = xdr.TransactionEnvelope.fromXDR(envelopeXdr, "base64");
+  } catch {
+    return null;
+  }
+  let rawTx: xdr.Transaction;
+  const kind = envelope.switch().name;
+  if (kind === "envelopeTypeTx") {
+    rawTx = envelope.v1().tx();
+  } else if (kind === "envelopeTypeTxFeeBump") {
+    const inner = envelope.feeBump().tx().innerTx().v1().tx();
+    rawTx = inner;
+  } else {
+    return null;
+  }
+  const invocations: ContractInvocation[] = [];
+  for (const op of rawTx.operations()) {
+    if (op.body().switch().name !== "invokeHostFunction") continue;
+    const hostFn = op.body().invokeHostFunctionOp().hostFunction();
+    if (hostFn.switch().name !== "hostFunctionTypeInvokeContract") continue;
+    const invoke = hostFn.invokeContract();
+    const address = invoke.contractAddress();
+    if (address.switch().name !== "scAddressTypeContract") continue;
+    const contractId = StrKey.encodeContract(
+      Buffer.from(address.contractId() as unknown as ArrayLike<number>),
+    );
+    invocations.push({
+      contractId,
+      functionName: invoke.functionName().toString(),
+      args: invoke.args().map((arg) => scValToNative(arg) as unknown),
+    });
+  }
+  return invocations;
+}
+
+export function receiptDir(runsDir: string, run: string): string {
+  return path.join(runsDir, run, "receipts");
+}
+
+export function readArchivedReceipt(
+  runsDir: string,
+  run: string,
+  hash: string,
+): ArchivedReceipt | null {
+  const file = path.join(receiptDir(runsDir, run), `${hash}.json`);
+  if (!existsSync(file)) return null;
+  const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const record = parsed as Partial<ArchivedReceipt>;
+  if (record.hash !== hash || typeof record.status !== "string") return null;
+  if (typeof record.ledger !== "number" || typeof record.createdAt !== "string") return null;
+  return record as ArchivedReceipt;
+}
+
+export interface RpcTransactionResult {
+  status?: unknown;
+  ledger?: unknown;
+  createdAt?: unknown;
+  envelopeXdr?: unknown;
+  resultXdr?: unknown;
+  resultMetaXdr?: unknown;
+}
+
+export async function fetchRpcTransaction(
+  rpcUrl: string,
+  hash: string,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 10_000,
+): Promise<ArchivedReceipt | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(rpcUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "getTransaction",
+        params: { hash },
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as {
+      result?: RpcTransactionResult;
+      error?: unknown;
+    };
+    const result = payload.result;
+    if (!result || typeof result.status !== "string") return null;
+    if (result.status !== "SUCCESS") return null;
+    if (typeof result.ledger !== "number" || typeof result.createdAt !== "string") return null;
+    if (typeof result.envelopeXdr !== "string" || typeof result.resultMetaXdr !== "string") {
+      return null;
+    }
+    return {
+      hash,
+      source: "rpc",
+      fetchedAt: new Date().toISOString(),
+      status: result.status,
+      ledger: result.ledger,
+      createdAt: result.createdAt,
+      envelopeXdr: result.envelopeXdr,
+      resultXdr: typeof result.resultXdr === "string" ? result.resultXdr : undefined,
+      resultMetaXdr: result.resultMetaXdr,
+      raw: payload.result,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface WasmIdentityTarget {
+  name: string;
+  address: string | null;
+  expected: string | null;
+}
+
+const REQUIRED_WASM_NAMES = ["note", "governor", "cover", "coveredEscrow"] as const;
+
+export function expectedWasmIdentities(record: RunRecord): WasmIdentityTarget[] {
+  const targets: WasmIdentityTarget[] = [];
+  const escrowA = record.escrows?.loan1;
+  const escrowB = record.escrows?.loan2;
+  const escrowAddresses = escrowA === escrowB
+    ? [null, null]
+    : [
+        escrowA === record.loanA?.escrow ? escrowA : null,
+        escrowB === record.loanB?.escrow ? escrowB : null,
+      ];
+  for (const name of REQUIRED_WASM_NAMES) {
+    const rawExpected = record.contractWasmHashes?.[name];
+    const expected =
+      typeof rawExpected === "string" && /^[0-9a-f]{64}$/.test(rawExpected)
+        ? rawExpected
+        : null;
+    const addresses = name === "coveredEscrow" ? escrowAddresses : [record.contracts[name]];
+    for (const address of addresses) {
+      targets.push({
+        name,
+        address: isContractId(address) ? address : null,
+        expected,
+      });
+    }
+  }
+  return targets;
+}
+
+export async function fetchLiveWasmHashes(
+  record: RunRecord,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Record<string, string> | null> {
+  if (!record.rpcUrl) return null;
+  const addresses = [
+    ...new Set(
+      expectedWasmIdentities(record)
+        .map((target) => target.address)
+        .filter((address): address is string => address !== null),
+    ),
+  ];
+  if (addresses.length === 0) return {};
+  const keys = addresses.map(
+    (address) =>
+      xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: new Address(address).toScAddress(),
+          key: xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: xdr.ContractDataDurability.persistent(),
+        }),
+      ).toXDR("base64"),
+  );
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const response = await fetchImpl(record.rpcUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "getLedgerEntries",
+        params: { keys },
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as {
+      result?: { entries?: Array<{ xdr?: string }> };
+    };
+    const entries = payload.result?.entries;
+    if (!Array.isArray(entries)) return null;
+    const byAddress: Record<string, string> = {};
+    for (const entry of entries) {
+      if (typeof entry.xdr !== "string") continue;
+      try {
+        const data = xdr.LedgerEntryData.fromXDR(entry.xdr, "base64");
+        if (data.switch().name !== "contractData") continue;
+        const contractData = data.contractData();
+        const value = contractData.val();
+        if (value.switch().name !== "scvContractInstance") continue;
+        const executable = value.instance().executable();
+        if (executable.switch() !== xdr.ContractExecutableType.contractExecutableWasm()) continue;
+        const address = StrKey.encodeContract(
+          Buffer.from(contractData.contract().contractId() as unknown as ArrayLike<number>),
+        );
+        byAddress[address] = Buffer.from(executable.wasmHash()).toString("hex");
+      } catch {
+        // Ignore an entry that is not a wasm contract instance.
+      }
+    }
+    return byAddress;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export type VerificationSource =
+  | "live"
+  | "archived"
+  | "observed"
+  | "simulated"
+  | "unavailable";
+
+export interface VerificationCheck {
+  id: string;
+  ok: boolean;
+  source: VerificationSource;
+  detail: string;
+}
+
+export interface VerificationReport {
+  run: string;
+  network: string;
+  ok: boolean;
+  checks: VerificationCheck[];
+}
+
+export interface VerifyDeps {
+  runsDir: string;
+  /** Load a receipt from archived metadata and/or a live RPC lookup. */
+  loadReceipt?: (hash: string) => Promise<ArchivedReceipt | null>;
+  /** Whether a loaded receipt came from the archive or a live lookup. */
+  receiptSource?: (hash: string) => Promise<VerificationSource>;
+  /** Optional live contract identity reader; returns wasm hashes by contract id. */
+  readLiveWasmHashes?: (
+    record: RunRecord,
+  ) => Promise<Record<string, string> | null>;
+  readLiveSettlementState?: (record: RunRecord, escrow: string) => Promise<LoanSettlementState | null>;
+}
+
+interface ParsedRedeemRequestEvent {
+  holder: string;
+  amount: bigint;
+  minPayout: bigint;
+  readyLedger: number;
+}
+
+function parseRedeemRequestedEvent(event: DecodedEvent): ParsedRedeemRequestEvent | null {
+  if (event.name !== "redeem_requested") return null;
+  const holder = asString(event.topics[1]);
+  if (!holder) return null;
+  const data = event.data;
+  if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
+  const record = data as Record<string, unknown>;
+  const amount = record.amount;
+  const minPayout = record.min_payout;
+  const readyLedger = record.ready_ledger;
+  if (
+    typeof amount !== "bigint" ||
+    typeof minPayout !== "bigint" ||
+    typeof readyLedger !== "number"
+  ) {
+    return null;
+  }
+  return { holder, amount, minPayout, readyLedger };
+}
+
+function parseRedeemCompletedEvent(
+  event: DecodedEvent,
+): { holder: string; payout: bigint } | null {
+  if (event.name !== "redeem_completed") return null;
+  const holder = asString(event.topics[1]);
+  if (!holder || typeof event.data !== "bigint") return null;
+  return { holder, payout: event.data };
+}
+
+function parseRedeemCancelledEvent(
+  event: DecodedEvent,
+): { holder: string; amount: bigint } | null {
+  if (event.name !== "redeem_cancelled") return null;
+  const holder = asString(event.topics[1]);
+  if (!holder || typeof event.data !== "bigint") return null;
+  return { holder, amount: event.data };
+}
+
+function isRedeemStorageKey(key: unknown, holder: string): boolean {
+  if (Array.isArray(key)) {
+    return key.length >= 2 && key[0] === "Redeem" && key[1] === holder;
+  }
+  return false;
+}
+
+function parseAmount(raw: string | undefined): bigint | null {
+  if (raw === undefined || !/^\d+$/.test(raw)) return null;
+  return BigInt(raw);
+}
+
+export function isValidTimestamp(value: string): boolean {
+  if (/^\d+$/.test(value)) return Number(value) > 0;
+  return !Number.isNaN(Date.parse(value));
+}
+
+function isContractId(value: unknown): value is string {
+  return typeof value === "string" && StrKey.isValidContract(value);
+}
+
+export interface VerifyRunOptions {
+  network?: NetworkName;
+  workspaceRevision?: string | null;
+  expectedRevision?: string | null;
+}
+
+/**
+ * Verify a run record read-only against receipt metadata and live contract state.
+ * Every check reports which source established it.
+ */
+export async function verifyRunRecord(
+  record: RunRecord,
+  deps: VerifyDeps,
+  options: VerifyRunOptions = {},
+): Promise<VerificationReport> {
+  const checks: VerificationCheck[] = [];
+  const add = (
+    id: string,
+    ok: boolean,
+    source: VerificationSource,
+    detail: string,
+  ): void => {
+    checks.push({ id, ok, source, detail });
+  };
+
+  const networkPassphrase =
+    record.networkPassphrase ?? PASS_PHRASES[record.network] ?? "";
+  const tokens = [
+    record.contracts.gated,
+    record.contracts.usdc,
+    record.contracts.note,
+  ].filter((value): value is string => typeof value === "string");
+
+  const receiptCache = new Map<string, ArchivedReceipt | null>();
+  const sourceCache = new Map<string, VerificationSource>();
+  const loadReceipt = async (hash: string): Promise<ArchivedReceipt | null> => {
+    if (receiptCache.has(hash)) return receiptCache.get(hash) ?? null;
+    let receipt: ArchivedReceipt | null = null;
+    let source: VerificationSource = "unavailable";
+    if (deps.loadReceipt) {
+      receipt = await deps.loadReceipt(hash);
+      if (receipt) source = (await deps.receiptSource?.(hash)) ?? "archived";
+    } else {
+      receipt = readArchivedReceipt(deps.runsDir, record.run, hash);
+      source = receipt ? "archived" : "unavailable";
+    }
+    receiptCache.set(hash, receipt);
+    sourceCache.set(hash, source);
+    return receipt;
+  };
+
+  // 1. Source revision, network and contract identities.
+  const revision = record.sourceRevision ?? "";
+  const expectedRevision = options.expectedRevision ?? options.workspaceRevision ?? null;
+  const revisionFormatOk = /^[0-9a-f]{40}$/.test(revision);
+  const revisionOk =
+    revisionFormatOk &&
+    expectedRevision !== null &&
+    /^[0-9a-f]{40}$/.test(expectedRevision) &&
+    revision === expectedRevision;
+  const revisionDetail = !revisionFormatOk
+    ? `sourceRevision "${revision}" is not a 40-hex commit`
+    : expectedRevision === null
+      ? `no independent release revision was provided to compare with record revision ${revision}`
+      : revision !== expectedRevision
+        ? `record revision ${revision} differs from expected release revision ${expectedRevision}`
+        : `source revision ${revision} matches expected release revision ${expectedRevision}`;
+  add("source_revision", revisionOk, "archived", revisionDetail);
+
+  const networkOk =
+    (record.network === "local" || record.network === "testnet") &&
+    record.networkPassphrase === PASS_PHRASES[record.network] &&
+    (options.network === undefined || options.network === record.network);
+  add(
+    "network",
+    networkOk,
+    "archived",
+    networkOk
+      ? `network=${record.network} passphrase matches ${record.network}`
+      : `unexpected network/passphrase/selector: network=${String(record.network)} expectedSelector=${String(options.network)}`,
+  );
+
+  const requiredContracts = ["pool", "cover", "gated", "usdc", "note"] as const;
+  const contractShapeOk =
+    typeof record.contracts === "object" &&
+    record.contracts !== null &&
+    requiredContracts.every((name) => isContractId(record.contracts[name]));
+  add(
+    "contract_identities",
+    contractShapeOk,
+    contractShapeOk ? "archived" : "unavailable",
+    contractShapeOk
+      ? `pool=${record.contracts.pool} cover=${record.contracts.cover} gated=${record.contracts.gated} usdc=${record.contracts.usdc} note=${record.contracts.note}`
+      : "missing or invalid contract id in run record",
+  );
+
+  const wasmTargets = expectedWasmIdentities(record);
+  if (deps.readLiveWasmHashes) {
+    const live = await deps.readLiveWasmHashes(record).catch(() => null);
+    if (!live) {
+      add(
+        "contract_wasm_live",
+        false,
+        "unavailable",
+        `0 of ${wasmTargets.length} expected contract identities checked; live lookup unavailable`,
+      );
+    } else {
+      const mismatches: string[] = [];
+      let checked = 0;
+      let matched = 0;
+      for (const target of wasmTargets) {
+        if (!target.address) {
+          mismatches.push(`${target.name}: missing, invalid or inconsistent contract address`);
+          continue;
+        }
+        if (!target.expected) {
+          mismatches.push(`${target.name}: missing archived wasm hash`);
+          continue;
+        }
+        const liveHash = live[target.address];
+        if (liveHash !== undefined) checked += 1;
+        if (liveHash === target.expected) {
+          matched += 1;
+        } else {
+          mismatches.push(
+            `${target.name}@${target.address} expected ${target.expected} got ${liveHash ?? "missing"}`,
+          );
+        }
+      }
+      const ok = mismatches.length === 0 && checked === wasmTargets.length && matched === wasmTargets.length;
+      add(
+        "contract_wasm_live",
+        ok,
+        checked === 0 ? "unavailable" : "live",
+        `matched ${matched} of ${wasmTargets.length} expected live identities (${checked} checked)` +
+          (mismatches.length === 0 ? "" : `; ${mismatches.join("; ")}`),
+      );
+    }
+  } else {
+    add(
+      "contract_wasm_live",
+      false,
+      "unavailable",
+      `0 of ${wasmTargets.length} expected contract identities checked; live lookup not available`,
+    );
+  }
+
+  // 2. Match every recorded transaction to a successful receipt.
+  const txList: RunTx[] = Array.isArray(record.txs) ? record.txs : [];
+  const receipts = new Map<string, ArchivedReceipt>();
+  const receiptProblems: string[] = [];
+  const seenHashes = new Set<string>();
+  for (const tx of txList) {
+    if (seenHashes.has(tx.hash)) continue;
+    seenHashes.add(tx.hash);
+    if (!/^[0-9a-f]{64}$/.test(tx.hash)) {
+      receiptProblems.push(`${tx.label}: bad hash ${tx.hash}`);
+      continue;
+    }
+    const receipt = await loadReceipt(tx.hash);
+    if (!receipt) {
+      receiptProblems.push(`${tx.label}: receipt unavailable for ${tx.hash}`);
+      continue;
+    }
+    if (receipt.status !== "SUCCESS") {
+      receiptProblems.push(`${tx.label}: status ${receipt.status}`);
+      continue;
+    }
+    if (!Number.isInteger(receipt.ledger) || receipt.ledger <= 0) {
+      receiptProblems.push(`${tx.label}: invalid ledger ${String(receipt.ledger)}`);
+      continue;
+    }
+    if (!isValidTimestamp(receipt.createdAt)) {
+      receiptProblems.push(`${tx.label}: invalid createdAt ${receipt.createdAt}`);
+      continue;
+    }
+    if (receipt.hash !== tx.hash) {
+      receiptProblems.push(`${tx.label}: receipt hash ${receipt.hash} != recorded ${tx.hash}`);
+      continue;
+    }
+    const envelopeProblem = validateReceiptEnvelope(receipt, networkPassphrase, tx.hash);
+    if (envelopeProblem) {
+      receiptProblems.push(`${tx.label}: ${envelopeProblem}`);
+      continue;
+    }
+    receipts.set(tx.hash, receipt);
+  }
+  const anyLiveReceipt = [...seenHashes].some((hash) => sourceCache.get(hash) === "live");
+  add(
+    "transaction_receipts",
+    txList.length > 0 && receiptProblems.length === 0,
+    receiptProblems.length === 0
+      ? anyLiveReceipt
+        ? "live"
+        : "archived"
+      : "unavailable",
+    txList.length === 0
+      ? "run record lists no transactions"
+      : receiptProblems.length === 0
+        ? `${seenHashes.size} recorded transactions have SUCCESS receipts with ledger and timestamp`
+        : receiptProblems.slice(0, 6).join("; "),
+  );
+
+  const decodedCache = new Map<string, DecodedTransactionMeta>();
+  const decodeReceipt = (hash: string): DecodedTransactionMeta | null => {
+    const cached = decodedCache.get(hash);
+    if (cached) return cached;
+    const receipt = receipts.get(hash);
+    if (!receipt?.resultMetaXdr) return null;
+    try {
+      const decoded = decodeTransactionMeta(receipt.resultMetaXdr, tokens);
+      decodedCache.set(hash, decoded);
+      return decoded;
+    } catch {
+      return null;
+    }
+  };
+  const movementsOf = (hash: string | undefined): TokenMovement[] | null => {
+    if (!hash) return null;
+    const decoded = decodeReceipt(hash);
+    return decoded ? decoded.movements : null;
+  };
+  const eventsOf = (hash: string | undefined): DecodedEvent[] | null => {
+    if (!hash) return null;
+    const decoded = decodeReceipt(hash);
+    return decoded ? decoded.events : null;
+  };
+  const sumTransfers = (
+    movements: readonly TokenMovement[],
+    token: string,
+    predicate: (movement: TokenMovement) => boolean,
+  ): bigint =>
+    movements
+      .filter((movement) => movement.contract === token && predicate(movement))
+      .reduce((total, movement) => total + (movement.amount ?? 0n), 0n);
+
+  const loanA = record.loanA;
+  const loanB = record.loanB;
+  const accounts = record.accounts ?? {};
+  const buyerAddress = accounts.buyer?.address;
+  const borrowerAddress = accounts.borrower?.address;
+  const outsiderAddress = accounts.outsider?.address;
+  const strangerAddress = accounts.stranger?.address;
+
+  // 3. Covered opening: zero TGATE into Blend, NOTE collateral, USDC receipt.
+  if (loanA) {
+    const openTxHash = loanA.openBorrowTx ?? loanA.openTx;
+    const openMovements = movementsOf(openTxHash);
+    if (!openMovements) {
+      add(
+        "loan_a_open_tx",
+        false,
+        "unavailable",
+        `loan A open tx ${String(openTxHash)} has no decodable archived metadata`,
+      );
+    } else {
+      const gatedToPool = openMovements.filter(
+        (movement) =>
+          movement.contract === record.contracts.gated &&
+          movement.kind === "transfer" &&
+          movement.to === record.contracts.pool &&
+          (movement.amount ?? 0n) > 0n,
+      );
+      const gatedToEscrow = sumTransfers(
+        openMovements,
+        record.contracts.gated,
+        (movement) =>
+          movement.kind === "transfer" && movement.to === loanA.escrow,
+      );
+      const usdcToBorrower = sumTransfers(
+        openMovements,
+        record.contracts.usdc,
+        (movement) =>
+          movement.kind === "transfer" &&
+          movement.to === borrowerAddress &&
+          movement.from === record.contracts.pool,
+      );
+      const openEvents = eventsOf(openTxHash) ?? [];
+      const noteSupply = openEvents.some(
+        (event) =>
+          event.contract === record.contracts.pool &&
+          event.name === "supply_collateral" &&
+          event.topics[1] === record.contracts.note &&
+          event.topics[2] === loanA.escrow,
+      );
+      const collateral = BigInt(loanA.collateral);
+      const borrow = BigInt(loanA.borrow);
+      const ok =
+        gatedToPool.length === 0 &&
+        gatedToEscrow === collateral &&
+        usdcToBorrower === borrow &&
+        noteSupply;
+      add(
+        "loan_a_covered_open",
+        ok,
+        "archived",
+        `GATED to pool=${gatedToPool.length} (0 required), GATED to escrow=${gatedToEscrow} (expected ${collateral}), USDC pool->borrower=${usdcToBorrower} (expected ${borrow}), Blend supply_collateral NOTE event=${noteSupply}`,
+      );
+      const snapshotOk =
+        loanA.escrowPositionEmpty === true &&
+        loanA.escrowDebtAfter === "0" &&
+        loanA.noteOutstandingAfter === "0" &&
+        loanA.escrowNoteCollateralAfter === "0";
+      add(
+        "loan_a_note_position",
+        snapshotOk,
+        "observed",
+        `after repayment escrow position empty=${String(loanA.escrowPositionEmpty)} debt=${String(loanA.escrowDebtAfter)} outstandingNOTE=${String(loanA.noteOutstandingAfter)} NOTE collateral=${String(loanA.escrowNoteCollateralAfter)}`,
+      );
+      const borrowerGatedBefore = parseAmount(loanA.borrowerGatedBalanceBefore);
+      const borrowerGatedAfter = parseAmount(loanA.borrowerGatedBalanceAfter);
+      const gatedReturn = sumTransfers(
+        movementsOf(loanA.repayTx) ?? [],
+        record.contracts.gated,
+        (movement) =>
+          movement.kind === "transfer" && movement.from === loanA.escrow && movement.to === borrowerAddress,
+      );
+      add(
+        "loan_a_borrower_collateral_return",
+        borrowerGatedBefore !== null &&
+          borrowerGatedAfter !== null &&
+          borrowerGatedAfter - borrowerGatedBefore === collateral &&
+          gatedReturn === collateral,
+        "observed",
+        `borrower GATED ${String(borrowerGatedBefore)} -> ${String(borrowerGatedAfter)}; repay GATED escrow->borrower=${gatedReturn} (expected ${collateral})`,
+      );
+      const repayMovements = movementsOf(loanA.repayTx) ?? [];
+      const usdcToBuyer = sumTransfers(
+        repayMovements,
+        record.contracts.usdc,
+        (movement) =>
+          movement.kind === "transfer" &&
+          movement.from === loanA.escrow &&
+          movement.to === buyerAddress,
+      );
+      const repayEvents = eventsOf(loanA.repayTx) ?? [];
+      const noteWithdrawEvent = repayEvents.some(
+        (event) =>
+          event.contract === record.contracts.pool &&
+          event.name === "withdraw_collateral" &&
+          event.topics[1] === record.contracts.note &&
+          event.topics[2] === loanA.escrow,
+      );
+      const buyerBefore = parseAmount(loanA.buyerUsdcBalanceBefore);
+      const buyerAfter = parseAmount(loanA.buyerUsdcBalanceAfter);
+      add(
+        "loan_a_repayment_flows",
+        usdcToBuyer === BigInt(loanA.reserve) &&
+          noteWithdrawEvent &&
+          buyerBefore !== null &&
+          buyerAfter !== null &&
+          buyerAfter - buyerBefore === BigInt(loanA.reserve) &&
+          loanA.buyerCost === "0",
+        "archived",
+        `repay USDC escrow->buyer=${usdcToBuyer} (reserve ${loanA.reserve}), Blend withdraw_collateral NOTE event=${noteWithdrawEvent}, buyer balance delta=${buyerBefore !== null && buyerAfter !== null ? buyerAfter - buyerBefore : "unknown"}`,
+      );
+      const borrowerUsdcBefore = parseAmount(loanA.borrowerUsdcBalanceBefore);
+      const borrowerUsdcAfter = parseAmount(loanA.borrowerUsdcBalanceAfter);
+      const borrowerDebtBefore = parseAmount(loanA.borrowerDebtBeforeRepay);
+      const borrowerSpent =
+        borrowerUsdcBefore !== null && borrowerUsdcAfter !== null
+          ? borrowerUsdcBefore - borrowerUsdcAfter
+          : null;
+      add(
+        "loan_a_borrower_usdc",
+        borrowerDebtBefore !== null &&
+          borrowerDebtBefore > 0n &&
+          borrowerSpent !== null &&
+          borrowerSpent >= borrowerDebtBefore &&
+          borrowerSpent <= BigInt(loanA.borrowerRepayMax ?? loanA.borrowerUsdcBalanceBefore ?? "0"),
+        "observed",
+        `borrower USDC spent=${String(borrowerSpent)} debt before repay=${String(borrowerDebtBefore)} max=${String(loanA.borrowerRepayMax)} (limit was balance before repay)`,
+      );
+    }
+  } else {
+    add("loan_a_covered_open", false, "unavailable", "run record has no loanA section");
+  }
+
+  // 4. Loan B liquidation, stranger settlement, buyer cap, bidder status.
+  if (loanB) {
+    const cap = parseAmount(loanB.buyerCap);
+    const reserve = BigInt(loanB.reserve);
+    const collateral = BigInt(loanB.collateral);
+    const kept = parseAmount(loanB.escrowKept);
+    const expectedCap =
+      kept !== null && collateral > 0n
+        ? (() => {
+            const raw = (reserve * kept) / collateral;
+            return raw > reserve ? reserve : raw;
+          })()
+        : null;
+    const buyerCost = parseAmount(loanB.buyerCost);
+    const buyerClaimedUsdc = parseAmount(loanB.buyerClaimedUsdc);
+    add(
+      "loan_b_buyer_cap",
+      cap !== null &&
+        expectedCap !== null &&
+        cap === expectedCap &&
+        buyerCost !== null &&
+        buyerCost > 0n &&
+        buyerCost <= cap &&
+        buyerClaimedUsdc !== null &&
+        reserve - buyerClaimedUsdc === buyerCost,
+      "observed",
+      `buyer cap=${String(cap)} (reserve ${loanB.reserve} * kept ${String(kept)} / collateral ${loanB.collateral} => ${String(expectedCap)}), buyer cost=${String(buyerCost)}, claimed USDC=${String(buyerClaimedUsdc)}`,
+    );
+
+    const openBMovements = movementsOf(loanB.openBorrowTx ?? loanB.openTx);
+    if (!openBMovements) {
+      add(
+        "loan_b_covered_open",
+        false,
+        "unavailable",
+        `loan B open tx ${String(loanB.openBorrowTx ?? loanB.openTx)} has no decodable archived metadata`,
+      );
+    } else {
+      const gatedToPoolB = openBMovements.filter(
+        (movement) =>
+          movement.contract === record.contracts.gated &&
+          movement.kind === "transfer" &&
+          movement.to === record.contracts.pool &&
+          (movement.amount ?? 0n) > 0n,
+      );
+      const gatedToEscrowB = sumTransfers(
+        openBMovements,
+        record.contracts.gated,
+        (movement) =>
+          movement.kind === "transfer" &&
+          movement.from === borrowerAddress &&
+          movement.to === loanB.escrow,
+      );
+      const usdcToBorrowerB = sumTransfers(
+        openBMovements,
+        record.contracts.usdc,
+        (movement) =>
+          movement.kind === "transfer" &&
+          movement.to === borrowerAddress &&
+          movement.from === record.contracts.pool,
+      );
+      const openBEvents = eventsOf(loanB.openBorrowTx ?? loanB.openTx) ?? [];
+      const noteSupplyB = openBEvents.some(
+        (event) =>
+          event.contract === record.contracts.pool &&
+          event.name === "supply_collateral" &&
+          event.topics[1] === record.contracts.note &&
+          event.topics[2] === loanB.escrow,
+      );
+      const okB =
+        gatedToPoolB.length === 0 &&
+        gatedToEscrowB === BigInt(loanB.collateral) &&
+        usdcToBorrowerB === BigInt(loanB.borrow) &&
+        noteSupplyB;
+      add(
+        "loan_b_covered_open",
+        okB,
+        "archived",
+        `GATED to pool=${gatedToPoolB.length} (0 required), GATED borrower->escrow=${gatedToEscrowB} (expected ${loanB.collateral}), USDC pool->borrower=${usdcToBorrowerB} (expected ${loanB.borrow}), Blend supply_collateral NOTE event=${noteSupplyB}`,
+      );
+    }
+
+    const settleMovements = movementsOf(loanB.settleTx);
+    const settleReceipt = loanB.settleTx ? receipts.get(loanB.settleTx) : undefined;
+    const settleCaller = loanB.settleCaller?.address;
+    const settleSource = settleReceipt?.envelopeXdr
+      ? decodeEnvelopeSource(settleReceipt.envelopeXdr, networkPassphrase)
+      : null;
+    const strangerContribution =
+      settleMovements && strangerAddress && loanB.escrow
+        ? sumTransfers(
+            settleMovements,
+            record.contracts.usdc,
+            (movement) =>
+              movement.kind === "transfer" &&
+              movement.from === strangerAddress &&
+              movement.to === loanB.escrow,
+          )
+        : null;
+    const recordedContribution = parseAmount(loanB.settleContribution);
+    const recordedMaxTopup = parseAmount(loanB.settleMaxTopup);
+    const invocations =
+      settleReceipt?.envelopeXdr !== undefined
+        ? decodeContractInvocations(settleReceipt.envelopeXdr)
+        : null;
+    const settleInvocation =
+      invocations !== null && invocations.length === 1 ? invocations[0] : null;
+    const settleArgsMatch =
+      settleInvocation !== null &&
+      loanB.escrow !== undefined &&
+      settleInvocation.contractId === loanB.escrow &&
+      settleInvocation.functionName === "settle" &&
+      settleInvocation.args.length === 2 &&
+      settleInvocation.args[0] === settleCaller &&
+      recordedMaxTopup !== null &&
+      typeof settleInvocation.args[1] === "bigint" &&
+      settleInvocation.args[1] === recordedMaxTopup;
+    const gatedOrphansMoved =
+      settleMovements && loanB.escrow
+        ? sumTransfers(
+            settleMovements,
+            record.contracts.gated,
+            (movement) =>
+              movement.kind === "transfer" &&
+              movement.from === loanB.escrow &&
+              movement.to === record.contracts.cover,
+          )
+        : null;
+    const distinctCaller =
+      typeof settleCaller === "string" &&
+      settleCaller === strangerAddress &&
+      settleCaller !== borrowerAddress &&
+      settleCaller !== buyerAddress &&
+      settleCaller !== outsiderAddress;
+    let liveSettlement: LoanSettlementState | null = null;
+    let settlementDetail = "live settlement state unavailable";
+    if (deps.readLiveSettlementState && networkOk && contractShapeOk &&
+        isContractId(loanB.escrow) && loanB.escrow === record.escrows?.loan2) {
+      try {
+        liveSettlement = await deps.readLiveSettlementState(record, loanB.escrow);
+      } catch (error) {
+        settlementDetail += `: ${errorMessage(error)}`;
+      }
+    }
+    if (liveSettlement) {
+      settlementDetail = `live escrow=${liveSettlement.escrow} status=${liveSettlement.status} Blend position empty=${liveSettlement.positionEmpty} USDC debt=${liveSettlement.debt} cover NOTE outstanding=${liveSettlement.outstanding}`;
+    }
+    add(
+      "loan_b_stranger_settlement",
+      settleMovements !== null &&
+        distinctCaller &&
+        settleSource === strangerAddress &&
+        settleArgsMatch &&
+        recordedContribution !== null &&
+        strangerContribution === recordedContribution &&
+        gatedOrphansMoved !== null &&
+        gatedOrphansMoved > 0n &&
+        settleReceipt !== undefined &&
+        liveSettlement !== null &&
+        liveSettlement.escrow === loanB.escrow &&
+        liveSettlement.status === "Settled" &&
+        liveSettlement.positionEmpty &&
+        liveSettlement.debt === 0n,
+      liveSettlement ? "live" : "unavailable",
+      `settle caller=${String(settleCaller)} txSource=${String(settleSource)} distinct=${distinctCaller}; invocation escrow=${String(settleInvocation?.contractId)} fn=${String(settleInvocation?.functionName)} args=${JSON.stringify(settleInvocation?.args.map((arg) => (typeof arg === "bigint" ? arg.toString() : arg)))} expectedMaxTopup=${String(loanB.settleMaxTopup)}; stranger USDC contribution=${String(strangerContribution)} (recorded ${String(recordedContribution)}); GATED escrow->cover=${String(gatedOrphansMoved)}; ${settlementDetail}`,
+    );
+
+    const backstopBefore = parseAmount(loanB.backstopDebtBefore);
+    const backstopAfter = parseAmount(loanB.backstopDebtAfter);
+    const absorbed = parseAmount(loanB.backstopAbsorbed);
+    add(
+      "loan_b_backstop",
+      backstopBefore !== null &&
+        backstopAfter !== null &&
+        absorbed !== null &&
+        backstopAfter - backstopBefore === absorbed,
+      "observed",
+      `backstop USDC debt ${String(backstopBefore)} -> ${String(backstopAfter)} (absorbed ${String(absorbed)})`,
+    );
+
+    const claimMovements = movementsOf(loanB.buyerClaimTx);
+    const claimedGated =
+      claimMovements && buyerAddress
+        ? sumTransfers(
+            claimMovements,
+            record.contracts.gated,
+            (movement) =>
+              movement.kind === "transfer" &&
+              movement.from === loanB.escrow &&
+              movement.to === buyerAddress,
+          )
+        : null;
+    const claimUsdc =
+      claimMovements && buyerAddress
+        ? sumTransfers(
+            claimMovements,
+            record.contracts.usdc,
+            (movement) =>
+              movement.kind === "transfer" &&
+              movement.from === loanB.escrow &&
+              movement.to === buyerAddress,
+          )
+        : null;
+    const recordedClaimedGated = parseAmount(loanB.buyerClaimedGated);
+    add(
+      "loan_b_buyer_claim",
+      claimMovements !== null &&
+        claimedGated !== null &&
+        claimUsdc !== null &&
+        claimedGated === recordedClaimedGated &&
+        claimUsdc === buyerClaimedUsdc,
+      claimMovements ? "archived" : "unavailable",
+      `claim GATED escrow->buyer=${String(claimedGated)} (recorded ${String(recordedClaimedGated)}), USDC escrow->buyer=${String(claimUsdc)} (recorded ${String(buyerClaimedUsdc)})`,
+    );
+
+    const bidder = loanB.bidder;
+    const bidderMovements = movementsOf(bidder?.repayWithdrawTx);
+    const withdrawEvents = eventsOf(bidder?.repayWithdrawTx) ?? [];
+    const noteWithdrawEvent = withdrawEvents.some(
+      (event) =>
+        event.contract === record.contracts.pool &&
+        event.name === "withdraw_collateral" &&
+        event.topics[1] === record.contracts.note &&
+        event.topics[2] === bidder?.address,
+    );
+    const recordedNoteWithdrawn = parseAmount(bidder?.noteWithdrawn);
+    add(
+      "loan_b_bidder_note_position",
+      bidderMovements !== null &&
+        noteWithdrawEvent &&
+        recordedNoteWithdrawn !== null &&
+        recordedNoteWithdrawn > 0n &&
+        bidder?.gatedAuthorizedWhileHolding === false &&
+        bidder?.gatedBalanceWhileHolding === "0",
+      bidderMovements ? "archived" : "unavailable",
+      `bidder withdrawal Blend withdraw_collateral NOTE event=${noteWithdrawEvent}; recorded NOTE withdrawn=${String(recordedNoteWithdrawn)}; GATED authorized while holding=${String(bidder?.gatedAuthorizedWhileHolding)}; GATED held=${String(bidder?.gatedBalanceWhileHolding)}`,
+    );
+
+    const fillMovements = movementsOf(loanB.bidderFillTx);
+    const fillEvents = eventsOf(loanB.bidderFillTx) ?? [];
+    const fillEvent = fillEvents.some(
+      (event) =>
+        event.contract === record.contracts.pool &&
+        event.name === "fill_auction" &&
+        String(event.topics[1]) === "0" &&
+        event.topics[2] === loanB.escrow,
+    );
+    const fillGatedToBidder =
+      fillMovements && bidder?.address
+        ? sumTransfers(
+            fillMovements,
+            record.contracts.gated,
+            (movement) => movement.kind === "transfer" && movement.to === bidder.address,
+          )
+        : null;
+    const seizedNote = parseAmount(bidder?.noteCollateralSeized);
+    add(
+      "loan_b_bidder_fill_unauthorized",
+      fillMovements !== null &&
+        fillEvent &&
+        fillGatedToBidder === 0n &&
+        seizedNote !== null &&
+        seizedNote > 0n &&
+        bidder?.gatedAuthorizedWhileHolding === false &&
+        bidder?.gatedBalanceWhileHolding === "0",
+      fillMovements ? "archived" : "unavailable",
+      `Blend fill_auction event=${fillEvent}; bidder seized NOTE collateral=${String(seizedNote)}; GATED received=${String(fillGatedToBidder)} (must be 0 before authorization)`,
+    );
+  } else {
+    add("loan_b_buyer_cap", false, "unavailable", "run record has no loanB section");
+  }
+
+  // 5. Redemption request: event from the selected cover, burn, holder, ready ledger.
+  const request = record.redeemRequest;
+  if (request) {
+    const requestReceipt = receipts.get(request.requestTx);
+    const requestEvents = eventsOf(request.requestTx)?.filter(
+      (event) => event.contract === record.contracts.cover,
+    );
+    const requestEvent =
+      requestEvents?.map(parseRedeemRequestedEvent).find((event) => event !== null) ?? null;
+    const expectedReady =
+      requestReceipt !== undefined ? requestReceipt.ledger + DAY_IN_LEDGERS : null;
+    const requestAmount = parseAmount(request.amount);
+    const requestMinimum = parseAmount(request.minPayout);
+    const ok =
+      requestReceipt !== undefined &&
+      requestEvents !== undefined &&
+      requestEvents.length > 0 &&
+      requestEvent !== null &&
+      requestEvent.holder === request.holder &&
+      requestAmount !== null &&
+      requestEvent.amount === requestAmount &&
+      requestMinimum !== null &&
+      requestEvent.minPayout === requestMinimum &&
+      requestEvent.readyLedger === request.readyLedger &&
+      request.readyLedger === expectedReady &&
+      request.requestLedger === requestReceipt.ledger &&
+      request.delayLedgers === DAY_IN_LEDGERS;
+    add(
+      "redemption_request",
+      ok,
+      requestEvent ? "archived" : "unavailable",
+      `request tx=${request.requestTx} cover=${record.contracts.cover} ledger=${String(requestReceipt?.ledger)} ready=${request.readyLedger} (expected request+17280=${String(expectedReady)}), holder=${request.holder}, event=${requestEvent ? `${requestEvent.holder} amount=${requestEvent.amount} min=${requestEvent.minPayout} ready=${requestEvent.readyLedger}` : "missing"} (NOTE has no standard token events; burn is verified by the request script's balance read)`,
+    );
+  } else {
+    add("redemption_request", false, "unavailable", "run record has no redemption request");
+  }
+
+  // 6. Completion: cover event, request binding, GATED transfer, pending-entry removal.
+  const completion = record.redeemCompletion;
+  if (completion) {
+    const completionReceipt = receipts.get(completion.tx);
+    const allCompletionEvents = eventsOf(completion.tx);
+    const completionEvents = allCompletionEvents?.filter(
+      (event) => event.contract === record.contracts.cover,
+    );
+    const completedEvent =
+      completionEvents
+        ?.map(parseRedeemCompletedEvent)
+        .find((event) => event !== null && event.holder === completion.holder) ?? null;
+    const cancelledEvent =
+      completionEvents?.map(parseRedeemCancelledEvent).find((event) => event !== null) ?? null;
+    const completionMovements = movementsOf(completion.tx);
+    const gatedTransfer =
+      completionMovements?.length
+        ? sumTransfers(
+            completionMovements,
+            record.contracts.gated,
+            (movement) =>
+              movement.kind === "transfer" &&
+              movement.from === record.contracts.cover &&
+              movement.to === completion.holder,
+          )
+        : null;
+    const completionMeta = decodeReceipt(completion.tx);
+    const pendingEntryRemoved =
+      completionMeta?.storageRemovals.some(
+        (entry) =>
+          entry.contract === record.contracts.cover &&
+          isRedeemStorageKey(entry.key, completion.holder),
+      ) ?? false;
+    const completionPayout = parseAmount(completion.payout);
+    const requestMinimum = request ? parseAmount(request.minPayout) : null;
+    const requestReady = request ? request.readyLedger : null;
+    const completionOk =
+      completionReceipt !== undefined &&
+      allCompletionEvents !== undefined &&
+      completionEvents !== undefined &&
+      completionEvents.length > 0 &&
+      completedEvent !== null &&
+      completedEvent.holder === completion.holder &&
+      completionPayout !== null &&
+      completedEvent.payout === completionPayout &&
+      request !== undefined &&
+      request !== null &&
+      completion.holder === request.holder &&
+      completion.amountBurned === request.amount &&
+      completion.minPayout === request.minPayout &&
+      completion.readyLedger === request.readyLedger &&
+      requestMinimum !== null &&
+      completionPayout >= requestMinimum &&
+      completionPayout > 0n &&
+      completion.completedLedger === completionReceipt.ledger &&
+      requestReady !== null &&
+      completion.completedLedger >= requestReady &&
+      cancelledEvent === null;
+    add(
+      "redemption_completion",
+      completionOk,
+      completedEvent ? "archived" : "unavailable",
+      `completion tx=${completion.tx} ledger=${String(completionReceipt?.ledger)} ready=${completion.readyLedger} (request ready ${String(request?.readyLedger)}) payout=${completion.payout} (request min ${String(request?.minPayout)}) cover=${record.contracts.cover} event=${completedEvent ? `${completedEvent.holder} payout=${completedEvent.payout}` : "missing"} cancelledEvent=${cancelledEvent !== null}`,
+    );
+    add(
+      "redemption_completion_transfer",
+      gatedTransfer !== null && completionPayout !== null && gatedTransfer === completionPayout && gatedTransfer > 0n,
+      completionMovements ? "archived" : "unavailable",
+      `GATED transfer cover->holder=${String(gatedTransfer)} (expected payout ${completion.payout})`,
+    );
+    add(
+      "redemption_pending_entry_removed",
+      pendingEntryRemoved,
+      completionMeta ? "archived" : "unavailable",
+      `cover Redeem(${completion.holder}) pending entry removed in transaction metadata=${pendingEntryRemoved}`,
+    );
+    add(
+      "redemption_recorded_observations",
+      true,
+      "observed",
+      `recorded verified=${String(completion.verified)} pendingEntryRemoved=${String(completion.pendingEntryRemoved)} are observations only and are not used as proof; metadata checks above establish the transfer and removal`,
+    );
+  } else {
+    add(
+      "redemption_completion",
+      false,
+      "unavailable",
+      `run has no verified redemption completion (status ${String(record.status ?? "unknown")})`,
+    );
+  }
+
+  return {
+    run: record.run,
+    network: record.network,
+    ok: checks.every((check) => check.ok),
+    checks,
+  };
+}
+
+export interface RunSummary {
+  run: string
+  record: RunRecord
+}
+
+export function listRuns(runsDir: string): RunSummary[] {
+  if (!existsSync(runsDir)) return [];
+  const entries = readdirSync(runsDir).filter((name) => {
+    const full = path.join(runsDir, name);
+    return statSync(full).isDirectory() && existsSync(path.join(full, "run.json"));
+  });
+  const runs: RunSummary[] = [];
+  for (const name of entries) {
+    try {
+      const record = JSON.parse(
+        readFileSync(path.join(runsDir, name, "run.json"), "utf8"),
+      ) as RunRecord;
+      if (typeof record.run !== "string") continue;
+      runs.push({ run: name, record });
+    } catch {
+      // Skip a partially written or malformed run directory.
+    }
+  }
+  return runs.sort((a, b) =>
+    (a.record.createdAt ?? "").localeCompare(b.record.createdAt ?? ""),
+  );
+}
+
+export function selectRun(
+  runs: readonly RunSummary[],
+  runId: string | undefined,
+  network: NetworkName | undefined,
+): RunSummary | null {
+  let candidates = [...runs];
+  if (runId !== undefined) {
+    candidates = candidates.filter(
+      (entry) => entry.run === runId || entry.record.run === runId,
+    );
+  }
+  if (network !== undefined) {
+    candidates = candidates.filter((entry) => entry.record.network === network);
+  }
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) =>
+    (b.record.updatedAt ?? b.record.createdAt ?? "").localeCompare(
+      a.record.updatedAt ?? a.record.createdAt ?? "",
+    ),
+  );
+  return candidates[0];
+}
+
+export interface CliOptions {
+  network?: NetworkName;
+  run?: string;
+  runsDir: string;
+  expectedRevision?: string;
+  offline: boolean;
+  json: boolean;
+}
+
+export function parseVerifyArgs(argv: readonly string[], defaultRunsDir: string): CliOptions {
+  const options: CliOptions = {
+    runsDir: defaultRunsDir,
+    offline: false,
+    json: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--network") {
+      const value = argv[i + 1];
+      if (value !== "local" && value !== "testnet") {
+        throw new Error(`--network must be local or testnet, got "${value ?? ""}"`);
+      }
+      options.network = value;
+      i += 1;
+    } else if (arg === "--run") {
+      const value = argv[i + 1];
+      if (!value) throw new Error("--run needs a run id");
+      options.run = value;
+      i += 1;
+    } else if (arg === "--expected-revision") {
+      const value = argv[i + 1];
+      if (!value || !/^[0-9a-f]{40}$/.test(value)) {
+        throw new Error("--expected-revision needs a 40-hex commit");
+      }
+      options.expectedRevision = value;
+      i += 1;
+    } else if (arg === "--runs-dir") {
+      const value = argv[i + 1];
+      if (!value) throw new Error("--runs-dir needs a path");
+      options.runsDir = value;
+      i += 1;
+    } else if (arg === "--offline") {
+      options.offline = true;
+    } else if (arg === "--json") {
+      options.json = true;
+    } else if (arg === "--help" || arg === "-h") {
+      throw new Error("help");
+    } else {
+      throw new Error(`unknown option "${arg}"`);
+    }
+  }
+  if (!options.network && !options.run) {
+    throw new Error("select a record with --network local|testnet or --run <id>");
+  }
+  return options;
+}
+
+const USAGE = `Usage: verify-demo [--network local|testnet] [--run <id>] [--runs-dir <path>] [--expected-revision <commit>] [--offline] [--json]
+
+Read-only verification of a Perihelion demo run record under deployments/runs.
+Checks source revision against an independently specified release revision,
+network, contract identities, every transaction receipt, covered opening token
+movements, buyer cap, stranger settlement, bidder status, redemption
+request/ready ledger, completion event and payout.
+Full verification uses the recorded Soroban RPC endpoint for executable
+identities and settlement state. With --offline, receipt checks use archives
+and live checks report unavailable.`;
+
+function releaseManifestRevision(): string | null {
+  try {
+    const text = readFileSync(
+      path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "..",
+        "..",
+        "deployments",
+        "release.json",
+      ),
+      "utf8",
+    );
+    const parsed = JSON.parse(text) as { sourceRevision?: unknown };
+    if (typeof parsed.sourceRevision === "string" && /^[0-9a-f]{40}$/.test(parsed.sourceRevision)) {
+      return parsed.sourceRevision;
+    }
+  } catch {
+    // A checkout without the release manifest still requires a workspace revision.
+  }
+  return null;
+}
+
+function currentWorkspaceRevision(): string | null {
+  try {
+    const head = readFileSync(
+      path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".git", "HEAD"),
+      "utf8",
+    ).trim();
+    if (/^[0-9a-f]{40}$/.test(head)) return head;
+    if (head.startsWith("ref: ")) {
+      const ref = head.slice(5);
+      const gitDir = path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "..",
+        "..",
+        ".git",
+      );
+      for (const root of [gitDir, path.resolve(gitDir, "..", "..", ".git")]) {
+        const packed = path.join(root, "packed-refs");
+        if (existsSync(packed)) {
+          for (const line of readFileSync(packed, "utf8").split("\n")) {
+            const parts = line.trim().split(" ");
+            if (parts[1] === ref && /^[0-9a-f]{40}$/.test(parts[0])) return parts[0];
+          }
+        }
+      }
+    }
+  } catch {
+    // Non-git checkouts (a clean clone without .git) simply report no revision.
+  }
+  return null;
+}
+
+export async function runVerifyCli(
+  argv: readonly string[],
+  defaultRunsDir: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ report: VerificationReport | null; exitCode: number }> {
+  let options: CliOptions;
+  try {
+    options = parseVerifyArgs(argv, defaultRunsDir);
+  } catch (error) {
+    if (error instanceof Error && error.message === "help") {
+      console.log(USAGE);
+      return { report: null, exitCode: 0 };
+    }
+    console.error(error instanceof Error ? error.message : String(error));
+    return { report: null, exitCode: 2 };
+  }
+  const selected = selectRun(listRuns(options.runsDir), options.run, options.network);
+  if (!selected) {
+    console.error(
+      `no run record found in ${options.runsDir} for ${options.run ? `run ${options.run}` : `network ${String(options.network)}`}`,
+    );
+    return { report: null, exitCode: 1 };
+  }
+  const record = selected.record;
+  const deps: VerifyDeps = {
+    runsDir: options.runsDir,
+    loadReceipt: async (hash) => {
+      const archived = readArchivedReceipt(options.runsDir, selected.run, hash);
+      if (archived) return archived;
+      if (options.offline || !record.rpcUrl) return null;
+      return fetchRpcTransaction(record.rpcUrl, hash, fetchImpl);
+    },
+    receiptSource: async (hash) =>
+      readArchivedReceipt(options.runsDir, selected.run, hash) ? "archived" : "live",
+    readLiveWasmHashes: options.offline
+      ? undefined
+      : (runRecord) => fetchLiveWasmHashes(runRecord, fetchImpl),
+    readLiveSettlementState: options.offline
+      ? undefined
+      : (runRecord, escrow) =>
+          runRecord.rpcUrl && runRecord.networkPassphrase
+            ? readLoanSettlementState({
+                rpcUrl: runRecord.rpcUrl,
+                networkPassphrase: runRecord.networkPassphrase,
+                cover: runRecord.contracts.cover,
+                pool: runRecord.contracts.pool,
+              }, escrow)
+            : Promise.resolve(null),
+  };
+  const expectedRevision =
+    options.expectedRevision ?? currentWorkspaceRevision() ?? releaseManifestRevision();
+  const report = await verifyRunRecord(record, deps, {
+    network: options.network,
+    workspaceRevision: currentWorkspaceRevision(),
+    expectedRevision,
+  });
+  if (options.json) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    console.log(`run ${report.run} network=${report.network} ${report.ok ? "PASS" : "FAIL"}`);
+    for (const check of report.checks) {
+      console.log(
+        `  ${check.ok ? "PASS" : "FAIL"} [${check.source}] ${check.id}: ${check.detail}`,
+      );
+    }
+  }
+  return { report, exitCode: report.ok ? 0 : 1 };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const defaultRunsDir = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "..",
+    "..",
+    "deployments",
+    "runs",
+  );
+  void runVerifyCli(process.argv.slice(2), defaultRunsDir).then(({ exitCode }) => {
+    process.exitCode = exitCode;
+  });
+}

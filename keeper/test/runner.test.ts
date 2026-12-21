@@ -82,6 +82,8 @@ function loan(overrides: Partial<LoanState> = {}): LoanState {
     debt: 0n,
     cashBalance: 0n,
     keeperCashBalance: 0n,
+    reserve: 10_000n,
+    collateralAmount: 1_000n,
     outstanding: 1_000n,
     noteCollateral: 975n,
     auction: null,
@@ -188,12 +190,52 @@ describe("keeper cycle", () => {
     expect(text).toContain("orphans remain");
   });
 
+  it("leaves a ready redemption eligible when a capped settle is skipped for insufficient top-up", async () => {
+    const cappedLoan = loan({
+      status: "Open",
+      maturity: 900_000n,
+      reserve: 1_000n,
+      collateralAmount: 1_000n,
+      noteCollateral: 500n,
+      debt: 600n,
+      cashBalance: 1_000n,
+      keeperCashBalance: 0n,
+      outstanding: 500n,
+      auction: null,
+    });
+    mocks.readKeeperState.mockResolvedValue(
+      keeperState({ loans: [cappedLoan], redeemRequests: [READY_REDEEM] }),
+    );
+    mocks.executeAction.mockImplementation(
+      async (action: KeeperAction): Promise<ActionOutcome> => ({
+        status: "sent",
+        action,
+        hash: "e".repeat(64),
+        ledger: 44,
+        simulationOk: true,
+      }),
+    );
+
+    const lines: string[] = [];
+    const report = await runCycle(runtime(lines));
+
+    expect(report.outcomes.map((outcome) => `${outcome.action.kind}:${outcome.status}`)).toEqual([
+      "complete_redeem:sent",
+    ]);
+    expect(report.outcomes[0].action).toMatchObject({ kind: "complete_redeem", holder: HOLDER });
+    const text = lines.join("\n");
+    expect(text).toContain("shortfall 100 exceeds configured max top-up 0");
+    expect(report.errors).toEqual([]);
+  });
+
   it("event_rpc_failure_does_not_block_matured_settlement", async () => {
     const maturedLoan = loan({
       status: "Open",
       maturity: 900_000n,
       debt: 850n,
       cashBalance: 850n,
+      reserve: 10_000n,
+      collateralAmount: 0n,
       outstanding: 0n,
       noteCollateral: 0n,
       auction: null,

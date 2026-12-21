@@ -74,6 +74,22 @@ describe("config primitives", () => {
 });
 
 describe("resolveConfig", () => {
+  it("resolves the default deployments/<network>.json path in ESM without --deployment", () => {
+    const testnet = resolveConfig(
+      { network: "testnet" },
+      { KEEPER_SECRET: "Sdefault-path-secret" },
+    );
+    expect(testnet.network).toBe("testnet");
+    expect(testnet.deploymentPath.replace(/\\/g, "/")).toMatch(/\/deployments\/testnet\.json$/);
+    expect(testnet.cover).toBe(COVER);
+    expect(testnet.pool).toBe(POOL);
+    expect(testnet.gated).toBe(GATED);
+
+    expect(() =>
+      resolveConfig({ network: "local" }, { KEEPER_SECRET: "Sdefault-path-secret" }),
+    ).toThrow(/deployments[\\/]local\.json/);
+  });
+
   it("reads contracts, RPC, passphrase, listed loans, and defaults from the deployment file", () => {
     const file = writeDeployment(
       deployment({ loans: [ESCROW, { escrow: COVER }] }),

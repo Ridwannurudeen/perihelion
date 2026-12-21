@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BLEND_AUCTION_STALE_BLOCKS,
+  buyerCapFrom,
   decide,
   debtFromPosition,
   DEFAULT_MARKET_RULES,
@@ -8,6 +9,7 @@ import {
   isAuctionStale,
   noteCollateralFromPosition,
   orphansFrom,
+  requiredTopupFrom,
   SCALAR_12,
   shortfallFrom,
   type AuctionState,
@@ -32,6 +34,8 @@ function loan(overrides: Partial<LoanState> = {}): LoanState {
     debt: 850n,
     cashBalance: 1_000n,
     keeperCashBalance: 0n,
+    reserve: 10_000n,
+    collateralAmount: 1_000n,
     outstanding: 1_000n,
     noteCollateral: 1_000n,
     auction: null,
@@ -95,6 +99,32 @@ describe("position and orphan math", () => {
     expect(shortfallFrom(850n, 1_000n)).toBe(0n);
     expect(shortfallFrom(850n, 850n)).toBe(0n);
     expect(shortfallFrom(851n, 850n)).toBe(1n);
+  });
+
+  it("matches the contract's proportional buyer cap and capped-cash shortfall", () => {
+    expect(buyerCapFrom(10_000n, 2_000n, 1_000n)).toBe(5_000n);
+    expect(buyerCapFrom(10_000n, 2_000n, 2_000n)).toBe(10_000n);
+    expect(buyerCapFrom(10_000n, 2_000n, 3_000n)).toBe(10_000n);
+    expect(buyerCapFrom(10_000n, 0n, 1_000n)).toBe(0n);
+    expect(buyerCapFrom(10_000n, 2_000n, 0n)).toBe(0n);
+    expect(buyerCapFrom(0n, 2_000n, 1_000n)).toBe(0n);
+    expect(buyerCapFrom(1_000n, 3n, 1n)).toBe(333n);
+  });
+
+  it("computes required caller top-up with the proportional cap, including the audit example", () => {
+    // 1,000 USDC reserve, 500 retained collateral of 1,000, 600 debt: buyer
+    // cap 500, escrow cash 1,000 is capped to 500, caller owes 100.
+    expect(requiredTopupFrom(600n, 1_000n, 1_000n, 1_000n, 500n)).toBe(100n);
+    // Exact fit: cap equals debt, no top-up.
+    expect(requiredTopupFrom(500n, 1_000n, 1_000n, 1_000n, 500n)).toBe(0n);
+    // Escrow cash below the cap: only available cash is usable.
+    expect(requiredTopupFrom(600n, 400n, 1_000n, 1_000n, 500n)).toBe(200n);
+    // Escrow cash below debt but above cap is still capped.
+    expect(requiredTopupFrom(600n, 900n, 1_000n, 1_000n, 250n)).toBe(350n);
+    // Full collateral keeps the cap equal to the reserve, so no cap.
+    expect(requiredTopupFrom(1_500n, 1_000n, 1_000n, 1_000n, 1_000n)).toBe(500n);
+    // Zero debt needs nothing.
+    expect(requiredTopupFrom(0n, 0n, 1_000n, 1_000n, 500n)).toBe(0n);
   });
 
   it("uses Blend's exact stale boundary: block + 500 <= ledger", () => {
@@ -244,6 +274,87 @@ describe("settle rule", () => {
     expect(evaluation.notes.join(" ")).toContain("exceeds configured max top-up 0");
   });
 
+  it("requires the proportional-cap caller funding for a matured impaired loan", () => {
+    const base = loan({
+      maturity: NOW,
+      reserve: 1_000n,
+      collateralAmount: 1_000n,
+      noteCollateral: 500n,
+      debt: 600n,
+      cashBalance: 1_000n,
+      keeperCashBalance: 100n,
+      outstanding: 500n,
+    });
+    const insufficient = evaluateLoan(base, context({ policy: { maxTopup: 99n } }));
+    expect(insufficient.actions).toEqual([]);
+    expect(insufficient.notes.join(" ")).toContain("shortfall 100 exceeds configured max top-up 99");
+    expect(insufficient.notes.join(" ")).toContain("buyer cap 500");
+
+    const exact = actionsOf(base, context({ policy: { maxTopup: 100n } }));
+    expect(exact).toMatchObject([{ kind: "settle", maxTopup: 100n }]);
+    expect(exact[0].reason).toContain("top-up 100 within configured ceiling 100");
+    expect(exact[0].reason).toContain("buyer cap 500");
+
+    const excess = actionsOf(
+      loan({ ...base, keeperCashBalance: 250n }),
+      context({ policy: { maxTopup: 200n } }),
+    );
+    expect(excess).toMatchObject([{ kind: "settle", maxTopup: 200n }]);
+    expect(excess[0].reason).toContain("top-up 100 within configured ceiling 200");
+  });
+
+  it("passes a spending ceiling that tolerates debt accrued between discovery and simulation", () => {
+    const observed = loan({
+      maturity: NOW,
+      reserve: 1_000n,
+      collateralAmount: 1_000n,
+      noteCollateral: 500n,
+      debt: 600n,
+      cashBalance: 1_000n,
+      keeperCashBalance: 250n,
+      outstanding: 500n,
+    });
+    const actions = actionsOf(observed, context({ policy: { maxTopup: 200n } }));
+    expect(actions).toMatchObject([{ kind: "settle", maxTopup: 200n }]);
+    // Debt accrues by 50 before simulation: the required top-up becomes 150,
+    // which still fits the configured ceiling and keeper funding passed.
+    const accruedDebt = observed.debt + 50n;
+    const accruedShortfall = requiredTopupFrom(
+      accruedDebt,
+      observed.cashBalance,
+      observed.reserve,
+      observed.collateralAmount,
+      observed.noteCollateral,
+    );
+    expect(accruedShortfall).toBe(150n);
+    expect(accruedShortfall <= actions[0].maxTopup).toBe(true);
+    expect(accruedShortfall <= observed.keeperCashBalance).toBe(true);
+
+    const cashBound = actionsOf(
+      loan({ ...observed, keeperCashBalance: 150n }),
+      context({ policy: { maxTopup: 200n } }),
+    );
+    expect(cashBound).toMatchObject([{ kind: "settle", maxTopup: 150n }]);
+  });
+
+  it("skips a capped settlement the keeper cannot fund from its own cash", () => {
+    const evaluation = evaluateLoan(
+      loan({
+        maturity: NOW,
+        reserve: 1_000n,
+        collateralAmount: 1_000n,
+        noteCollateral: 500n,
+        debt: 600n,
+        cashBalance: 1_000n,
+        keeperCashBalance: 99n,
+        outstanding: 500n,
+      }),
+      context({ policy: { maxTopup: 100n } }),
+    );
+    expect(evaluation.actions).toEqual([]);
+    expect(evaluation.notes.join(" ")).toContain("keeper USDC balance 99 is below shortfall 100");
+  });
+
   it("allows a configured top-up when the shortfall fits both maxTopup and keeper cash", () => {
     const actions = actionsOf(
       loan({
@@ -256,7 +367,7 @@ describe("settle rule", () => {
     );
     expect(actions).toHaveLength(1);
     expect(actions[0]).toMatchObject({ kind: "settle", maxTopup: 50n });
-    expect(actions[0].reason).toContain("top-up 50 within configured max 50");
+    expect(actions[0].reason).toContain("top-up 50 within configured ceiling 50");
   });
 
   it("refuses a configured top-up when the shortfall exceeds maxTopup", () => {

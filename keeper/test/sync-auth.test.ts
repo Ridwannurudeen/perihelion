@@ -123,6 +123,8 @@ const LOAN: LoanState = {
   debt: 0n,
   cashBalance: 0n,
   keeperCashBalance: 0n,
+  reserve: 10_000n,
+  collateralAmount: 1_000n,
   outstanding: 1_000n,
   noteCollateral: 975n,
   auction: null,

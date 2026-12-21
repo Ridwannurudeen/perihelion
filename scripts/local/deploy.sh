@@ -11,8 +11,41 @@
 # ignored by git).
 set -euo pipefail
 
-S=${STELLAR:-$HOME/.local/bin/stellar}
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+if [ -f "$HOME/.cargo/env" ]; then
+  # shellcheck disable=SC1091
+  source "$HOME/.cargo/env"
+fi
+S=${STELLAR:-}
+if [ -z "$S" ]; then
+  if [ -x "$HOME/.local/bin/stellar" ]; then S="$HOME/.local/bin/stellar"; else S=$(command -v stellar 2>/dev/null || true); fi
+fi
+[ -n "$S" ] || { echo "stellar CLI not found; set STELLAR=/path/to/stellar or put stellar on PATH" >&2; exit 1; }
+DIR=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$DIR/../.." && pwd)
+preflight() {
+  local missing=0
+  command -v python3 >/dev/null || { echo "preflight: python3 is required" >&2; missing=1; }
+  if command -v python3 >/dev/null; then
+    python3 -c 'import cryptography' 2>/dev/null || {
+      echo "preflight: Python cryptography is missing; run: python3 -m pip install -r scripts/requirements.txt" >&2
+      missing=1
+    }
+  fi
+  command -v docker >/dev/null || { echo "preflight: docker is required" >&2; missing=1; }
+  command -v cargo >/dev/null || { echo "preflight: cargo is required to build contract wasm" >&2; missing=1; }
+  if command -v rustup >/dev/null; then
+    rustup target list --installed 2>/dev/null | grep -qx wasm32v1-none || {
+      echo "preflight: Rust target wasm32v1-none is missing; run: rustup target add wasm32v1-none" >&2
+      missing=1
+    }
+  fi
+  "$S" --version >/dev/null 2>&1 || { echo "preflight: stellar CLI at '$S' is not executable" >&2; missing=1; }
+  [ "$missing" = 0 ] || exit 1
+}
+preflight
+echo "Interactive local browser deployment: port 8000, keeper deployment deployments/local.json"
+echo "For the scripted rehearsal (port 8020, separate state): make demo NETWORK=local"
 NET=(--network local)
 RPC=http://localhost:8000/soroban/rpc
 RPC_URL=$RPC

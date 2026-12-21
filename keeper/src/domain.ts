@@ -19,6 +19,10 @@ export interface LoanState {
   cashBalance: bigint;
   /** USDC cash held by the keeper; read only when a top-up is configured. */
   keeperCashBalance: bigint;
+  /** The loan's committed USDC reserve (escrow loan().reserve). */
+  reserve: bigint;
+  /** The loan's committed GATED collateral (escrow loan().collateral_amount). */
+  collateralAmount: bigint;
   /** cover.outstanding(escrow): NOTE minted for the escrow and not yet burned. */
   outstanding: bigint;
   /** The escrow's own NOTE collateral in the Blend pool, rounded up. */
@@ -48,7 +52,15 @@ export interface KeeperState {
 }
 
 export interface RedemptionState {
-  status: "ok" | "degraded";
+  /**
+   * "ok": discovery and authoritative storage reads completed.
+   * "incomplete": authoritative storage reads succeeded, but event discovery
+   * stopped early (stalled cursor, page cap or event read error), so holders
+   * outside the known candidates may be missing.
+   * "degraded": the authoritative Redeem(holder) storage read failed; no
+   * completion is scheduled.
+   */
+  status: "ok" | "incomplete" | "degraded";
   error: string | null;
 }
 
@@ -159,6 +171,41 @@ export function shortfallFrom(debt: bigint, cashBalance: bigint): bigint {
   return debt > cashBalance ? debt - cashBalance : 0n;
 }
 
+/**
+ * The buyer's fair-share cap on settlement spending, matching
+ * covered-escrow.settle: reserve * kept / collateral_amount, capped at the
+ * reserve (and zero when no collateral was committed).
+ */
+export function buyerCapFrom(
+  reserve: bigint,
+  collateralAmount: bigint,
+  kept: bigint,
+): bigint {
+  if (reserve <= 0n || collateralAmount <= 0n || kept <= 0n) return 0n;
+  const cap = (reserve * kept) / collateralAmount;
+  return cap > reserve ? reserve : cap;
+}
+
+/**
+ * Caller USDC needed to settle the loan, mirroring covered-escrow.settle's
+ * usable-cash calculation: once collateral is impaired below the committed
+ * amount and debt exceeds the buyer's proportional cap, the escrow may only
+ * spend up to that cap and the caller must cover the rest.
+ */
+export function requiredTopupFrom(
+  debt: bigint,
+  cashBalance: bigint,
+  reserve: bigint,
+  collateralAmount: bigint,
+  kept: bigint,
+): bigint {
+  if (debt <= 0n) return 0n;
+  const buyerCap = buyerCapFrom(reserve, collateralAmount, kept);
+  const capped = kept < collateralAmount && debt > buyerCap && cashBalance > buyerCap;
+  const usable = capped ? buyerCap : cashBalance;
+  return usable < debt ? debt - usable : 0n;
+}
+
 function syncOrphansRule(loan: LoanState, _context: DecisionContext): Evaluation {
   const orphans = orphansFrom(loan.outstanding, loan.noteCollateral);
   if (loan.status === "Funded") {
@@ -206,17 +253,24 @@ function settleRule(loan: LoanState, context: DecisionContext): Evaluation {
       ],
     };
   }
-  const shortfall = shortfallFrom(loan.debt, loan.cashBalance);
+  const buyerCap = buyerCapFrom(loan.reserve, loan.collateralAmount, loan.noteCollateral);
+  const shortfall = requiredTopupFrom(
+    loan.debt,
+    loan.cashBalance,
+    loan.reserve,
+    loan.collateralAmount,
+    loan.noteCollateral,
+  );
   // A live liquidation auction can settle through a decayed fill whose cash
   // requirement is below the nominal debt. Let simulation and the contract's
   // max_topup check decide; matured loans without a live auction keep the
-  // nominal shortfall gate.
+  // nominal proportional-cap shortfall gate.
   if (!auctionLive) {
     if (shortfall > context.policy.maxTopup) {
       return {
         actions: [],
         notes: [
-          `settle skipped: cash shortfall ${shortfall} exceeds configured max top-up ${context.policy.maxTopup} (debt ${loan.debt}, escrow cash ${loan.cashBalance})`,
+          `settle skipped: cash shortfall ${shortfall} exceeds configured max top-up ${context.policy.maxTopup} (debt ${loan.debt}, escrow cash ${loan.cashBalance}, buyer cap ${buyerCap}, reserve ${loan.reserve}, collateral ${loan.collateralAmount}, kept ${loan.noteCollateral})`,
         ],
       };
     }
@@ -224,7 +278,7 @@ function settleRule(loan: LoanState, context: DecisionContext): Evaluation {
       return {
         actions: [],
         notes: [
-          `settle skipped: keeper USDC balance ${loan.keeperCashBalance} is below shortfall ${shortfall}`,
+          `settle skipped: keeper USDC balance ${loan.keeperCashBalance} is below shortfall ${shortfall} (debt ${loan.debt}, escrow cash ${loan.cashBalance}, buyer cap ${buyerCap})`,
         ],
       };
     }
@@ -232,18 +286,22 @@ function settleRule(loan: LoanState, context: DecisionContext): Evaluation {
   const triggers: string[] = [];
   if (auctionLive) triggers.push("live liquidation auction");
   if (matured) triggers.push("matured");
+  const spendingCeiling =
+    context.policy.maxTopup < loan.keeperCashBalance
+      ? context.policy.maxTopup
+      : loan.keeperCashBalance;
   const funding =
     shortfall === 0n
       ? "escrow cash covers debt"
       : auctionLive
-        ? `simulate settlement with max top-up ${context.policy.maxTopup} (nominal shortfall ${shortfall}; contract enforces max_topup)`
-        : `top-up ${shortfall} within configured max ${context.policy.maxTopup}`;
+        ? `simulate settlement with max top-up ${context.policy.maxTopup} (nominal shortfall ${shortfall}; buyer cap ${buyerCap}; contract enforces max_topup)`
+        : `top-up ${shortfall} within configured ceiling ${spendingCeiling} (policy max ${context.policy.maxTopup}, buyer cap ${buyerCap})`;
   return {
     actions: [
       {
         kind: "settle",
         escrow: loan.escrow,
-        maxTopup: context.policy.maxTopup,
+        maxTopup: auctionLive ? context.policy.maxTopup : spendingCeiling,
         auctionBlock: loan.auction ? loan.auction.block : null,
         reason: `settle allowed: ${triggers.join(" and ")}; ${funding} (debt ${loan.debt}, escrow cash ${loan.cashBalance})`,
       },
@@ -296,6 +354,11 @@ function completeRedeemRule(state: KeeperState, context: DecisionContext): Evalu
   }
   const actions: KeeperAction[] = [];
   const notes: string[] = [];
+  if (state.redemption.status === "incomplete") {
+    notes.push(
+      `complete_redeem discovery incomplete (${state.redemption.error ?? "unknown reason"}); using authoritative storage for known holders`,
+    );
+  }
   for (const request of state.redeemRequests) {
     if (context.clock.ledgerSequence < request.readyLedger) {
       notes.push(

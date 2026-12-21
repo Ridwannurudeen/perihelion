@@ -1,6 +1,12 @@
 target/
 test_snapshots/
 scripts/testnet/gate_a.log
+scripts/testnet/gate_a.env.lock
+scripts/testnet/gate_a.log.journal.jsonl
+scripts/testnet/gate_f.env.lock
+scripts/testnet/gate_f.log.journal.jsonl
+scripts/testnet/gate_a.env.recovery.jsonl
+scripts/testnet/gate_f.env.recovery.jsonl
 scripts/testnet/gate_ctl.log
 scripts/testnet/gate_a.local.*
 scripts/testnet/gate_f.local.*

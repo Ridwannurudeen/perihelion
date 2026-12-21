@@ -1,0 +1,1053 @@
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
+import {
+  Account,
+  Address,
+  Asset,
+  Keypair,
+  Operation,
+  SorobanDataBuilder,
+  StrKey,
+  TransactionBuilder,
+  nativeToScVal,
+  xdr,
+} from "@stellar/stellar-sdk";
+import { Server } from "@stellar/stellar-sdk/rpc";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { LoanSettlementState } from "../src/chain";
+import { Client as EscrowClient, Status, type Loan } from "../src/contracts/covered-escrow";
+import { Client as PoolClient, type Reserve } from "../src/contracts/pool";
+import {
+  decodeContractInvocations,
+  decodeEnvelopeSource,
+  decodeTransactionMeta,
+  expectedWasmIdentities,
+  fetchLiveWasmHashes,
+  listRuns,
+  readArchivedReceipt,
+  runVerifyCli,
+  selectRun,
+  validateReceiptEnvelope,
+  verifyRunRecord,
+  type ArchivedReceipt,
+  type RunRecord,
+} from "../src/verify-demo";
+
+const PASS = "Standalone Network ; February 2017";
+const COVER = "CBLWHIFZLL7ZCVN2BKLGCBFH6MSV5NKOL2X43B65OLEJ67YIVZC4IWXR";
+const POOL = "CATFCKNXIRR7YRHXDT57BE2VXRJMK347VPC7BXVCASVBSGB67RUZEBLV";
+const GATED = "CACHZFBFYY4JKSPNBGTTJALX67YJR4ZI5AFAL2G3T7CF6WVDOKRALUQZ";
+const USDC = "CATT5ROWVIS62RRNLHS6GFVY6PQEM7T3VUMAC4WF5CUSHPPL3B7PC2FO";
+const NOTE = "CDJUFVTFRWLD3QS6UQS6757UEEHEEBHATBSWRU2PAZDAOL7CPHVHU6Y3";
+const GOVERNOR = "CCDNFH6D4LDO7K6F7NZGNTE4E5KB6QN2XDXJL4WKGNGBNVZAEDULFA3R";
+const ESCROW_A = "CD37KIHQOIQLUMCCVVDLYS4UPZORXUC4DRMN2ZA2GXV2R2HCUQRQZHXM";
+const ESCROW_B = "CC5P7JLO3U3UAXEI6CNL2PS44Y2CELB3CZR6HY6BOQFX336QVOOPEIXF";
+const BUYER = "GDWBP56M47Y6OGP4ADVV2CEEWL6NI6HYCHODTFYLT7W5KDNB5RJR5UOM";
+const BORROWER = "GCLTWEPR74E4MH7MVDITYRH3OCAQM544ZAPQFXY4OVQDC2PE6LJSWLPK";
+const OUTSIDER = "GA4DWZMPAHA2CIXY5EXAGTGKF256MQX6EPXH7TDPZVYWAA4R2Y6RLSSO";
+const STRANGER = "GAUKVLAG42DV2GUBSGJ3IKEB7QTNUR3ELKW54Q3UCJNHDIMT3LBKULFZ";
+const ADMIN = Keypair.random().publicKey();
+const REAL_SETTLE_RECEIPT = JSON.parse(
+  readFileSync(new URL("./fixtures/settle-receipt.json", import.meta.url), "utf8"),
+) as ArchivedReceipt;
+
+const USDC_UNIT = 10_000_000n;
+
+interface EventSpec {
+  contract: string;
+  topics: Array<string | number>;
+  data: xdr.ScVal;
+}
+
+interface RemovalSpec {
+  contract: string;
+  key: xdr.ScVal;
+}
+
+function tokenEvent(
+  contract: string,
+  kind: "transfer" | "mint" | "burn",
+  amount: bigint,
+  from: string | null,
+  to: string | null,
+): EventSpec {
+  const topics = [kind, ...(kind === "transfer" ? [from, to] : [kind === "mint" ? to : from])];
+  return {
+    contract,
+    topics: topics.filter((item): item is string => item !== null),
+    data: nativeToScVal(amount, { type: "i128" }),
+  };
+}
+
+function contractEvent(spec: EventSpec): xdr.ContractEvent {
+  const topics = spec.topics.map((topic, index) => {
+    if (index === 0) return xdr.ScVal.scvSymbol(String(topic));
+    if (typeof topic === "number") return nativeToScVal(topic, { type: "u32" });
+    return new Address(topic).toScVal();
+  });
+  return new xdr.ContractEvent({
+    ext: new xdr.ExtensionPoint(0),
+    contractId: StrKey.decodeContract(spec.contract),
+    type: xdr.ContractEventType.contract(),
+    body: new xdr.ContractEventBody(
+      0,
+      new xdr.ContractEventV0({ topics, data: spec.data }),
+    ),
+  });
+}
+
+function metaXdr(events: EventSpec[], removals: RemovalSpec[] = []): string {
+  const wrapped = events.map(
+    (spec) =>
+      new xdr.TransactionEvent({
+        stage: xdr.TransactionEventStage.transactionEventStageAfterTx(),
+        event: contractEvent(spec),
+      }),
+  );
+  const changes = removals.map((removal) =>
+    xdr.LedgerEntryChange.ledgerEntryRemoved(
+      xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: new Address(removal.contract).toScAddress(),
+          key: removal.key,
+          durability: xdr.ContractDataDurability.persistent(),
+        }),
+      ),
+    ),
+  );
+  const meta = new xdr.TransactionMeta(
+    4,
+    new xdr.TransactionMetaV4({
+      ext: new xdr.ExtensionPoint(0),
+      txChangesBefore: [],
+      operations: [],
+      txChangesAfter: changes,
+      sorobanMeta: null,
+      events: wrapped,
+      diagnosticEvents: [],
+    }),
+  );
+  return meta.toXDR("base64");
+}
+
+function successResultXdr(): string {
+  return new xdr.TransactionResult({
+    feeCharged: xdr.Int64.fromString("100"),
+    result: xdr.TransactionResultResult.txSuccess([]),
+    ext: new xdr.TransactionResultExt(0),
+  }).toXDR("base64");
+}
+
+function failedResultXdr(): string {
+  return new xdr.TransactionResult({
+    feeCharged: xdr.Int64.fromString("100"),
+    result: xdr.TransactionResultResult.txFailed([]),
+    ext: new xdr.TransactionResultExt(0),
+  }).toXDR("base64");
+}
+
+function sequenceFor(label: string): number {
+  let seq = 1;
+  for (const char of label) seq = (seq * 31 + char.charCodeAt(0)) % 1_000_000;
+  return seq + 1;
+}
+
+function paymentEnvelope(source: string, label: string): string {
+  const account = new Account(source, String(sequenceFor(label)));
+  return new TransactionBuilder(account, { fee: "100", networkPassphrase: PASS })
+    .addOperation(
+      Operation.payment({
+        destination: ADMIN,
+        asset: Asset.native(),
+        amount: "1",
+      }),
+    )
+    .setTimeout(0)
+    .build()
+    .toEnvelope()
+    .toXDR("base64");
+}
+
+function envelopeHash(envelopeXdr: string): string {
+  return TransactionBuilder.fromXDR(envelopeXdr, PASS).hash().toString("hex");
+}
+
+const TX_LABELS = [
+  "aOpen",
+  "aRepay",
+  "bOpen",
+  "bFill",
+  "bSettle",
+  "bClaim",
+  "bidderWithdraw",
+  "request",
+  "complete",
+] as const;
+
+type TxLabel = (typeof TX_LABELS)[number];
+
+const ENVELOPES: Record<TxLabel, string> = {
+  aOpen: paymentEnvelope(BUYER, "aOpen"),
+  aRepay: paymentEnvelope(BORROWER, "aRepay"),
+  bOpen: paymentEnvelope(BUYER, "bOpen"),
+  bFill: paymentEnvelope(OUTSIDER, "bFill"),
+  bSettle: REAL_SETTLE_RECEIPT.envelopeXdr ?? "",
+  bClaim: paymentEnvelope(BUYER, "bClaim"),
+  bidderWithdraw: paymentEnvelope(OUTSIDER, "bidderWithdraw"),
+  request: paymentEnvelope(OUTSIDER, "request"),
+  complete: paymentEnvelope(ADMIN, "complete"),
+};
+
+const HASHES: Record<TxLabel, string> = Object.fromEntries(
+  TX_LABELS.map((label) => [label, envelopeHash(ENVELOPES[label])]),
+) as Record<TxLabel, string>;
+
+function hash(label: string): string {
+  if (!(label in HASHES)) throw new Error(`unknown fixture tx ${label}`);
+  return HASHES[label as TxLabel];
+}
+
+function baseRecord(): RunRecord {
+  return {
+    schemaVersion: 1,
+    run: "test-run",
+    network: "local",
+    status: "completed",
+    sourceRevision: "0".repeat(40),
+    createdAt: "2026-12-26T00:00:00Z",
+    updatedAt: "2026-12-28T00:00:00Z",
+    networkPassphrase: PASS,
+    rpcUrl: "http://localhost:8020/soroban/rpc",
+    horizonUrl: "http://localhost:8020",
+    contracts: {
+      pool: POOL,
+      cover: COVER,
+      governor: GOVERNOR,
+      gated: GATED,
+      usdc: USDC,
+      note: NOTE,
+    },
+    contractWasmHashes: {
+      note: "a".repeat(64),
+      governor: "b".repeat(64),
+      cover: "c".repeat(64),
+      coveredEscrow: "d".repeat(64),
+    },
+    accounts: {
+      buyer: { address: BUYER },
+      borrower: { address: BORROWER },
+      outsider: { address: OUTSIDER },
+      stranger: { address: STRANGER },
+    },
+    escrows: { loan1: ESCROW_A, loan2: ESCROW_B },
+    txs: TX_LABELS.map((label) => ({ label, hash: hash(label) })),
+    loanA: {
+      escrow: ESCROW_A,
+      reserve: String(20n * USDC_UNIT),
+      collateral: String(20n * USDC_UNIT),
+      borrow: String(17n * USDC_UNIT),
+      openTx: hash("aOpen"),
+      repayTx: hash("aRepay"),
+      borrowerDebtBeforeRepay: String(17n * USDC_UNIT),
+      borrowerRepayMax: String(18n * USDC_UNIT),
+      borrowerUsdcBalanceBefore: String(18n * USDC_UNIT),
+      borrowerUsdcBalanceAfter: String(1n * USDC_UNIT),
+      borrowerUsdcSpent: String(17n * USDC_UNIT),
+      borrowerGatedBalanceBefore: "0",
+      borrowerGatedBalanceAfter: String(20n * USDC_UNIT),
+      buyerUsdcBalanceBefore: "0",
+      buyerUsdcBalanceAfter: String(20n * USDC_UNIT),
+      buyerReserveReturned: String(20n * USDC_UNIT),
+      buyerCost: "0",
+      escrowPositionEmpty: true,
+      escrowDebtAfter: "0",
+      noteOutstandingAfter: "0",
+      escrowNoteCollateralAfter: "0",
+    },
+    loanB: {
+      escrow: ESCROW_B,
+      reserve: String(20n * USDC_UNIT),
+      collateral: String(20n * USDC_UNIT),
+      borrow: String(17n * USDC_UNIT),
+      openTx: hash("bOpen"),
+      openBorrowTx: hash("bOpen"),
+      bidderFillTx: hash("bFill"),
+      escrowKept: String(10n * USDC_UNIT),
+      escrowDebtBeforeSettle: String(17n * USDC_UNIT),
+      buyerCap: String(10n * USDC_UNIT),
+      settleCaller: { role: "stranger", address: STRANGER },
+      settleContribution: "0",
+      settleMaxTopup: "0",
+      settleTx: hash("bSettle"),
+      escrowPositionEmpty: true,
+      escrowDebtAfter: "0",
+      backstopDebtBefore: "100",
+      backstopDebtAfter: "700",
+      backstopAbsorbed: "600",
+      buyerClaimTx: hash("bClaim"),
+      buyerClaimedUsdc: String(12n * USDC_UNIT),
+      buyerClaimedGated: String(12n * USDC_UNIT),
+      buyerCost: String(8n * USDC_UNIT),
+      bidder: {
+        address: OUTSIDER,
+        repayWithdrawTx: hash("bidderWithdraw"),
+        noteCollateralSeized: String(10n * USDC_UNIT),
+        noteWithdrawn: String(10n * USDC_UNIT),
+        gatedAuthorizedWhileHolding: false,
+        gatedBalanceWhileHolding: "0",
+      },
+    },
+    redeemRequest: {
+      holder: OUTSIDER,
+      amount: String(10n * USDC_UNIT),
+      minPayout: String(10n * USDC_UNIT),
+      expectedPayout: String(10n * USDC_UNIT),
+      pooledNotesAtRequest: String(10n * USDC_UNIT),
+      pooledGatedAtRequest: String(10n * USDC_UNIT),
+      requestLedger: 100,
+      readyLedger: 17_380,
+      delayLedgers: 17_280,
+      requestTx: hash("request"),
+      requestedAt: "2026-12-27T00:00:00Z",
+      holderGatedBalanceAtRequest: "0",
+    },
+    redeemCompletion: {
+      holder: OUTSIDER,
+      tx: hash("complete"),
+      payout: String(10n * USDC_UNIT),
+      amountBurned: String(10n * USDC_UNIT),
+      minPayout: String(10n * USDC_UNIT),
+      readyLedger: 17_380,
+      completedLedger: 17_400,
+      completedAt: "2026-12-28T00:00:00Z",
+      verified: true,
+      pendingEntryRemoved: true,
+      settledBy: "holder",
+    },
+  };
+}
+
+function receiptsFor(record: RunRecord): Map<string, ArchivedReceipt> {
+  const ledgers: Record<TxLabel, number> = {
+    aOpen: 10,
+    aRepay: 20,
+    bOpen: 30,
+    bFill: 40,
+    bSettle: 50,
+    bClaim: 60,
+    bidderWithdraw: 70,
+    request: 100,
+    complete: 17_400,
+  };
+  const events: Record<TxLabel, EventSpec[]> = {
+    aOpen: [
+      tokenEvent(GATED, "transfer", 20n * USDC_UNIT, BORROWER, ESCROW_A),
+      { contract: POOL, topics: ["supply_collateral", NOTE, ESCROW_A], data: nativeToScVal(1n, { type: "i128" }) },
+      tokenEvent(USDC, "transfer", 17n * USDC_UNIT, POOL, BORROWER),
+    ],
+    aRepay: [
+      tokenEvent(GATED, "transfer", 20n * USDC_UNIT, ESCROW_A, BORROWER),
+      { contract: POOL, topics: ["withdraw_collateral", NOTE, ESCROW_A], data: nativeToScVal(1n, { type: "i128" }) },
+      tokenEvent(USDC, "transfer", 20n * USDC_UNIT, ESCROW_A, BUYER),
+    ],
+    bOpen: [
+      tokenEvent(GATED, "transfer", 20n * USDC_UNIT, BORROWER, ESCROW_B),
+      { contract: POOL, topics: ["supply_collateral", NOTE, ESCROW_B], data: nativeToScVal(1n, { type: "i128" }) },
+      tokenEvent(USDC, "transfer", 17n * USDC_UNIT, POOL, BORROWER),
+    ],
+    bFill: [
+      { contract: POOL, topics: ["fill_auction", 0, ESCROW_B], data: nativeToScVal(1n, { type: "i128" }) },
+    ],
+    bSettle: [],
+    bClaim: [
+      tokenEvent(GATED, "transfer", 12n * USDC_UNIT, ESCROW_B, BUYER),
+      tokenEvent(USDC, "transfer", 12n * USDC_UNIT, ESCROW_B, BUYER),
+    ],
+    bidderWithdraw: [
+      { contract: POOL, topics: ["withdraw_collateral", NOTE, OUTSIDER], data: nativeToScVal(1n, { type: "i128" }) },
+    ],
+    request: [
+      {
+        contract: COVER,
+        topics: ["redeem_requested", OUTSIDER],
+        data: xdr.ScVal.scvMap([
+          new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("amount"), val: nativeToScVal(10n * USDC_UNIT, { type: "i128" }) }),
+          new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("min_payout"), val: nativeToScVal(10n * USDC_UNIT, { type: "i128" }) }),
+          new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("ready_ledger"), val: nativeToScVal(17_380, { type: "u32" }) }),
+        ]),
+      },
+    ],
+    complete: [
+      tokenEvent(GATED, "transfer", 10n * USDC_UNIT, COVER, OUTSIDER),
+      {
+        contract: COVER,
+        topics: ["redeem_completed", OUTSIDER],
+        data: nativeToScVal(10n * USDC_UNIT, { type: "i128" }),
+      },
+    ],
+  };
+  const removals: Partial<Record<TxLabel, RemovalSpec[]>> = {
+    complete: [
+      {
+        contract: COVER,
+        key: xdr.ScVal.scvVec([
+          xdr.ScVal.scvSymbol("Redeem"),
+          new Address(OUTSIDER).toScVal(),
+        ]),
+      },
+    ],
+  };
+  const receipts = new Map<string, ArchivedReceipt>();
+  for (const tx of record.txs ?? []) {
+    const name = TX_LABELS.find((label) => hash(label) === tx.hash);
+    if (!name) continue;
+    const receipt: ArchivedReceipt =
+      name === "bSettle"
+        ? { ...REAL_SETTLE_RECEIPT, hash: tx.hash }
+        : {
+            hash: tx.hash,
+            status: "SUCCESS",
+            ledger: ledgers[name],
+            createdAt: "2026-12-20T00:00:00Z",
+            envelopeXdr: ENVELOPES[name],
+            resultXdr: successResultXdr(),
+            resultMetaXdr: metaXdr(events[name] ?? [], removals[name] ?? []),
+          };
+    receipts.set(tx.hash, receipt);
+  }
+  return receipts;
+}
+
+function liveHashesFor(record: RunRecord): Record<string, string> {
+  const live: Record<string, string> = {};
+  for (const target of expectedWasmIdentities(record)) {
+    if (target.address && target.expected) live[target.address] = target.expected;
+  }
+  return live;
+}
+
+function wasmInstanceEntries(record: RunRecord) {
+  return expectedWasmIdentities(record).map((target) => {
+    if (!target.address || !target.expected) throw new Error("missing wasm target");
+    const val = xdr.ScVal.scvContractInstance(
+      new xdr.ScContractInstance({
+        executable: xdr.ContractExecutable.contractExecutableWasm(Buffer.from(target.expected, "hex")),
+        storage: null,
+      }),
+    );
+    const data = xdr.LedgerEntryData.contractData(
+      new xdr.ContractDataEntry({
+        ext: new xdr.ExtensionPoint(0),
+        contract: new Address(target.address).toScAddress(),
+        key: xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: xdr.ContractDataDurability.persistent(),
+        val,
+      }),
+    );
+    return { xdr: data.toXDR("base64") };
+  });
+}
+
+function depsFor(record: RunRecord) {
+  const receipts = receiptsFor(record);
+  return {
+    runsDir: "/unused",
+    loadReceipt: async (txHash: string) => receipts.get(txHash) ?? null,
+    receiptSource: async () => "archived" as const,
+    readLiveWasmHashes: async (runRecord: RunRecord) => liveHashesFor(runRecord),
+    readLiveSettlementState: async (): Promise<LoanSettlementState | null> => ({
+      escrow: ESCROW_B,
+      status: "Settled",
+      debt: 0n,
+      positionEmpty: true,
+      outstanding: 100n,
+    }),
+  };
+}
+
+describe("transaction meta and envelope decoding", () => {
+  it("decodes transfer, mint, burn events and pending-entry removals", () => {
+    const redeemKey = xdr.ScVal.scvVec([
+      xdr.ScVal.scvSymbol("Redeem"),
+      new Address(OUTSIDER).toScVal(),
+    ]);
+    const decoded = decodeTransactionMeta(
+      metaXdr(
+        [
+          tokenEvent(USDC, "transfer", 123n, POOL, BORROWER),
+          tokenEvent(GATED, "mint", 456n, null, BUYER),
+          tokenEvent(NOTE, "burn", 789n, OUTSIDER, null),
+          tokenEvent(ESCROW_B, "transfer", 1n, ESCROW_A, ESCROW_B),
+        ],
+        [{ contract: COVER, key: redeemKey }],
+      ),
+      [USDC, GATED, NOTE],
+    );
+    expect(decoded.movements).toEqual([
+      { contract: USDC, kind: "transfer", from: POOL, to: BORROWER, amount: 123n },
+      { contract: GATED, kind: "mint", from: null, to: BUYER, amount: 456n },
+      { contract: NOTE, kind: "burn", from: OUTSIDER, to: null, amount: 789n },
+    ]);
+    expect(decoded.events.some((event) => event.name === "transfer")).toBe(true);
+    expect(decoded.storageRemovals).toEqual([
+      { contract: COVER, key: ["Redeem", OUTSIDER] },
+    ]);
+  });
+
+  it("decodes the transaction envelope source account", () => {
+    expect(decodeEnvelopeSource(paymentEnvelope(STRANGER, "source-check"), PASS)).toBe(STRANGER);
+    expect(decodeEnvelopeSource("not-xdr", PASS)).toBeNull();
+  });
+
+  it("validates the envelope hash and transaction result XDR", () => {
+    const envelope = paymentEnvelope(STRANGER, "envelope-check");
+    const txHash = envelopeHash(envelope);
+    const base: ArchivedReceipt = {
+      hash: txHash,
+      status: "SUCCESS",
+      ledger: 10,
+      createdAt: "2026-12-20T00:00:00Z",
+      envelopeXdr: envelope,
+      resultXdr: successResultXdr(),
+    };
+    expect(validateReceiptEnvelope(base, PASS, txHash)).toBeNull();
+    expect(validateReceiptEnvelope({ ...base, resultXdr: failedResultXdr() }, PASS, txHash)).toContain(
+      "successful",
+    );
+    expect(
+      validateReceiptEnvelope(
+        { ...base, envelopeXdr: paymentEnvelope(ADMIN, "different-envelope") },
+        PASS,
+        txHash,
+      ),
+    ).toContain("does not match");
+  });
+
+  it("decodes contract invocations and rejects a plain payment envelope", () => {
+    const invocations = decodeContractInvocations(ENVELOPES.bSettle);
+    expect(invocations).not.toBeNull();
+    expect(invocations).toHaveLength(1);
+    expect(invocations?.[0].contractId).toBe(ESCROW_B);
+    expect(invocations?.[0].functionName).toBe("settle");
+    expect(invocations?.[0].args[0]).toBe(STRANGER);
+    expect(invocations?.[0].args[1]).toBe(0n);
+    expect(decodeContractInvocations(paymentEnvelope(STRANGER, "payment-settle"))).toEqual([]);
+  });
+
+  it("reads live contract instance wasm hashes for both loan escrows through RPC", async () => {
+    const record = baseRecord();
+    const targets = expectedWasmIdentities(record);
+    expect(targets.map((target) => target.name)).toEqual([
+      "note",
+      "governor",
+      "cover",
+      "coveredEscrow",
+      "coveredEscrow",
+    ]);
+    const entries = wasmInstanceEntries(record);
+    const result = JSON.stringify({ result: { entries } });
+    const fetchImpl = (async () =>
+      new Response(result, { status: 200 })) as unknown as typeof fetch;
+    const live = await fetchLiveWasmHashes(record, fetchImpl);
+    expect(live).toEqual(liveHashesFor(record));
+
+    const failing = (async () => {
+      throw new Error("rpc unavailable");
+    }) as unknown as typeof fetch;
+    expect(await fetchLiveWasmHashes(record, failing)).toBeNull();
+  });
+});
+
+describe("verifyRunRecord", () => {
+  let tempDir: string | null = null;
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (tempDir) {
+      rmSync(tempDir, { recursive: true, force: true });
+      tempDir = null;
+    }
+  });
+
+  it("verifies a complete two-loan paused-and-completed record", async () => {
+    const record = baseRecord();
+    record.loanB!.escrowPositionEmpty = false;
+    record.loanB!.escrowDebtAfter = "100";
+    const report = await verifyRunRecord(record, depsFor(record), {
+      network: "local",
+      workspaceRevision: record.sourceRevision,
+    });
+    expect(report.checks.filter((check) => !check.ok)).toEqual([]);
+    expect(report.ok).toBe(true);
+    expect(report.checks.map((check) => check.id)).toEqual(
+      expect.arrayContaining([
+        "source_revision",
+        "network",
+        "contract_identities",
+        "contract_wasm_live",
+        "transaction_receipts",
+        "loan_a_covered_open",
+        "loan_a_note_position",
+        "loan_a_borrower_collateral_return",
+        "loan_a_repayment_flows",
+        "loan_a_borrower_usdc",
+        "loan_b_buyer_cap",
+        "loan_b_covered_open",
+        "loan_b_stranger_settlement",
+        "loan_b_backstop",
+        "loan_b_buyer_claim",
+        "loan_b_bidder_note_position",
+        "loan_b_bidder_fill_unauthorized",
+        "redemption_request",
+        "redemption_completion",
+        "redemption_completion_transfer",
+        "redemption_pending_entry_removed",
+        "redemption_recorded_observations",
+      ]),
+    );
+    expect(report.checks.every((check) => check.ok)).toBe(true);
+    expect(report.checks.find((check) => check.id === "loan_b_stranger_settlement")?.source).toBe("live");
+  });
+
+  it("uses read-only RPC simulations for escrow, cover and Blend even with archived receipts", async () => {
+    const record = baseRecord();
+    tempDir = mkdtempSync(path.join(tmpdir(), "verify-live-"));
+    const runDir = path.join(tempDir, record.run);
+    const receiptDir = path.join(runDir, "receipts");
+    mkdirSync(receiptDir, { recursive: true });
+    writeFileSync(path.join(runDir, "run.json"), JSON.stringify(record), "utf8");
+    for (const [hash, receipt] of receiptsFor(record)) {
+      writeFileSync(path.join(receiptDir, `${hash}.json`), JSON.stringify(receipt), "utf8");
+    }
+
+    const opts = { rpcUrl: record.rpcUrl!, networkPassphrase: PASS, allowHttp: true };
+    const escrow = new EscrowClient({ ...opts, contractId: ESCROW_B });
+    const pool = new PoolClient({ ...opts, contractId: POOL });
+    const loan: Loan = {
+      borrower: BORROWER, buyer: BUYER, cash: USDC, cover: COVER, gated: GATED,
+      note: NOTE, pool: POOL, borrowed: 17n * USDC_UNIT, collateral_amount: 20n * USDC_UNIT,
+      reserve: 20n * USDC_UNIT, maturity: 100n, status: Status.Settled,
+    };
+    const reserve: Reserve = {
+      asset: USDC,
+      config: {
+        c_factor: 0, decimals: 7, enabled: true, index: 0, l_factor: 0, max_util: 0,
+        r_base: 0, r_one: 0, r_three: 0, r_two: 0, reactivity: 0, supply_cap: 0n, util: 0,
+      },
+      data: {
+        b_rate: 1_000_000_000_000n, b_supply: 0n, backstop_credit: 0n,
+        d_rate: 1_000_000_000_000n, d_supply: 0n, ir_mod: 0n, last_time: 0n,
+      },
+      scalar: USDC_UNIT,
+    };
+    const returndata = {
+      loan: escrow.spec.nativeToScVal(loan, escrow.spec.getFunc("loan").outputs()[0]),
+      get_positions: pool.spec.nativeToScVal(
+        { liabilities: new Map(), collateral: new Map(), supply: new Map() },
+        pool.spec.getFunc("get_positions").outputs()[0],
+      ),
+      outstanding: nativeToScVal(100n, { type: "i128" }),
+      get_reserve: pool.spec.nativeToScVal(reserve, pool.spec.getFunc("get_reserve").outputs()[0]),
+    };
+    const invocations: ReturnType<typeof decodeContractInvocations>[] = [];
+    const simulate = vi.spyOn(Server.prototype, "simulateTransaction").mockImplementation(async (tx) => {
+      const calls = decodeContractInvocations(tx.toXDR());
+      invocations.push(calls);
+      const fn = calls?.[0]?.functionName;
+      if (!fn || !Object.hasOwn(returndata, fn)) throw new Error(`unexpected simulation: ${fn}`);
+      return {
+        _parsed: true, id: "1", latestLedger: 20_000, events: [],
+        transactionData: new SorobanDataBuilder(), minResourceFee: "0",
+        result: { auth: [], retval: returndata[fn as keyof typeof returndata] },
+      };
+    });
+    const send = vi.spyOn(Server.prototype, "sendTransaction").mockRejectedValue(new Error("unexpected send"));
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const fetchImpl: typeof fetch = async () =>
+      new Response(JSON.stringify({ result: { entries: wasmInstanceEntries(record) } }));
+    const args = ["--run", record.run, "--expected-revision", record.sourceRevision!];
+    const result = await runVerifyCli(args, tempDir, fetchImpl);
+    expect(result.exitCode).toBe(0);
+    expect(result.report?.checks.find((check) => check.id === "loan_b_stranger_settlement")).toMatchObject({
+      ok: true, source: "live",
+    });
+    expect(invocations.flat()).toEqual([
+      { contractId: ESCROW_B, functionName: "loan", args: [] },
+      { contractId: POOL, functionName: "get_positions", args: [ESCROW_B] },
+      { contractId: COVER, functionName: "outstanding", args: [ESCROW_B] },
+      { contractId: POOL, functionName: "get_reserve", args: [USDC] },
+    ]);
+
+    returndata.outstanding = xdr.ScVal.scvVoid();
+    const invalidCover = await runVerifyCli(args, tempDir, fetchImpl);
+    expect(invalidCover.report?.checks.find((check) => check.id === "loan_b_stranger_settlement")).toMatchObject({
+      ok: false, source: "unavailable",
+    });
+
+    simulate.mockClear();
+    const offline = await runVerifyCli([...args, "--offline"], tempDir, fetchImpl);
+    expect(offline.exitCode).toBe(1);
+    expect(offline.report?.checks.find((check) => check.id === "loan_b_stranger_settlement")).toMatchObject({
+      ok: false, source: "unavailable",
+    });
+    expect(simulate).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["open escrow", { status: "Open" }],
+    ["nonempty Blend position", { positionEmpty: false }],
+    ["nonzero USDC debt", { debt: 1n }],
+    ["different escrow", { escrow: ESCROW_A }],
+    ["unavailable RPC state", null],
+  ] as const)("rejects an otherwise valid settlement receipt with %s", async (_label, change) => {
+    const record = baseRecord();
+    const deps = depsFor(record);
+    const live = await deps.readLiveSettlementState();
+    if (!live) throw new Error("missing settlement state fixture");
+    deps.readLiveSettlementState = async () => change === null ? null : { ...live, ...change };
+    const report = await verifyRunRecord(record, deps, { expectedRevision: record.sourceRevision });
+    expect(report.checks.find((check) => check.id === "transaction_receipts")?.ok).toBe(true);
+    expect(report.checks.find((check) => check.id === "loan_b_stranger_settlement")).toMatchObject({
+      ok: false,
+      source: change === null ? "unavailable" : "live",
+    });
+    expect(report.ok).toBe(false);
+  });
+
+  it.each(["loan1", "loan2"] as const)("rejects an inconsistent %s escrow identity", async (key) => {
+    const record = baseRecord();
+    const otherEscrow = StrKey.encodeContract(Buffer.alloc(32, 77));
+    record.escrows = { ...record.escrows, [key]: otherEscrow };
+    const deps = depsFor(record);
+    deps.readLiveWasmHashes = async () => ({
+      ...liveHashesFor(baseRecord()),
+      [otherEscrow]: record.contractWasmHashes!.coveredEscrow,
+    });
+    const report = await verifyRunRecord(record, deps, { expectedRevision: record.sourceRevision });
+    expect(report.checks.find((check) => check.id === "contract_wasm_live")?.ok).toBe(false);
+    expect(report.ok).toBe(false);
+  });
+
+  it("requires distinct loan escrow identities even when both record fields agree", async () => {
+    const record = baseRecord();
+    record.loanA!.escrow = ESCROW_B;
+    record.escrows!.loan1 = ESCROW_B;
+    const report = await verifyRunRecord(record, depsFor(record), {
+      expectedRevision: record.sourceRevision,
+    });
+    expect(report.checks.find((check) => check.id === "contract_wasm_live")?.ok).toBe(false);
+  });
+
+  it("requires an independent release revision match and reports live identity coverage", async () => {
+    const record = baseRecord();
+    const mismatched = await verifyRunRecord(record, depsFor(record), {
+      network: "local",
+      workspaceRevision: "1".repeat(40),
+    });
+    expect(mismatched.ok).toBe(false);
+    expect(mismatched.checks.find((check) => check.id === "source_revision")?.ok).toBe(false);
+
+    const noExpected = await verifyRunRecord(record, depsFor(record), { network: "local" });
+    expect(noExpected.ok).toBe(false);
+    expect(noExpected.checks.find((check) => check.id === "source_revision")?.ok).toBe(false);
+
+    const unavailableDeps = depsFor(record);
+    unavailableDeps.readLiveWasmHashes = async () => null;
+    const unavailable = await verifyRunRecord(record, unavailableDeps, {
+      network: "local",
+      expectedRevision: record.sourceRevision,
+    });
+    expect(unavailable.ok).toBe(false);
+    expect(unavailable.checks.find((check) => check.id === "contract_wasm_live")).toMatchObject({
+      ok: false,
+      source: "unavailable",
+    });
+
+    const partialDeps = depsFor(record);
+    partialDeps.readLiveWasmHashes = async (runRecord: RunRecord) => {
+      const live = liveHashesFor(runRecord);
+      delete live[ESCROW_B];
+      return live;
+    };
+    const partial = await verifyRunRecord(record, partialDeps, {
+      network: "local",
+      expectedRevision: record.sourceRevision,
+    });
+    const liveCheck = partial.checks.find((check) => check.id === "contract_wasm_live");
+    expect(liveCheck?.ok).toBe(false);
+    expect(liveCheck?.detail).toContain("4 checked");
+  });
+
+  it("fails when a receipt is missing, unsuccessful, mismatched, or a covered open sends GATED to Blend", async () => {
+    const record = baseRecord();
+    const deps = depsFor(record);
+    const settleHash = hash("bSettle");
+    const original = deps.loadReceipt;
+    deps.loadReceipt = async (txHash: string) =>
+      txHash === settleHash ? null : original(txHash);
+    const missing = await verifyRunRecord(record, deps);
+    expect(missing.ok).toBe(false);
+    expect(missing.checks.find((check) => check.id === "transaction_receipts")?.ok).toBe(false);
+
+    const forgedRecord = baseRecord();
+    const forgedDeps = depsFor(forgedRecord);
+    const openReceipt = await forgedDeps.loadReceipt(hash("aOpen"));
+    if (!openReceipt) throw new Error("missing fixture receipt");
+    forgedDeps.loadReceipt = async (txHash: string) =>
+      txHash === hash("aOpen")
+        ? {
+            ...openReceipt,
+            envelopeXdr: paymentEnvelope(ADMIN, "forged-aOpen"),
+          }
+        : receiptsFor(forgedRecord).get(txHash) ?? null;
+    const forged = await verifyRunRecord(forgedRecord, forgedDeps);
+    expect(forged.ok).toBe(false);
+    expect(forged.checks.find((check) => check.id === "transaction_receipts")?.ok).toBe(false);
+
+    const badResultRecord = baseRecord();
+    const badResultDeps = depsFor(badResultRecord);
+    badResultDeps.loadReceipt = async (txHash: string) => {
+      const receipt = receiptsFor(badResultRecord).get(txHash) ?? null;
+      if (txHash === hash("aOpen") && receipt) {
+        return { ...receipt, resultXdr: failedResultXdr() };
+      }
+      return receipt;
+    };
+    const badResult = await verifyRunRecord(badResultRecord, badResultDeps);
+    expect(badResult.ok).toBe(false);
+    expect(badResult.checks.find((check) => check.id === "transaction_receipts")?.ok).toBe(false);
+
+    const badRecord = baseRecord();
+    const badDeps = depsFor(badRecord);
+    const withGatedToPool = metaXdr([
+      tokenEvent(GATED, "transfer", 20n * USDC_UNIT, BORROWER, ESCROW_A),
+      tokenEvent(GATED, "transfer", 1n, ESCROW_A, POOL),
+      { contract: POOL, topics: ["supply_collateral", NOTE, ESCROW_A], data: nativeToScVal(1n, { type: "i128" }) },
+      tokenEvent(USDC, "transfer", 17n * USDC_UNIT, POOL, BORROWER),
+    ]);
+    badDeps.loadReceipt = async (txHash: string) =>
+      txHash === hash("aOpen")
+        ? { ...openReceipt, resultMetaXdr: withGatedToPool }
+        : receiptsFor(badRecord).get(txHash) ?? null;
+    const bad = await verifyRunRecord(badRecord, badDeps);
+    expect(bad.ok).toBe(false);
+    expect(bad.checks.find((check) => check.id === "loan_a_covered_open")?.ok).toBe(false);
+  });
+
+  it("rejects a settle caller that is not the distinct stranger, a wrong cap, and a plain payment settlement", async () => {
+    const record = baseRecord();
+    record.loanB = { ...record.loanB!, buyerCap: String(9n * USDC_UNIT) };
+    const deps = depsFor(record);
+    const settleReceipt = await deps.loadReceipt(hash("bSettle"));
+    if (!settleReceipt) throw new Error("missing settle receipt");
+    deps.loadReceipt = async (txHash: string) =>
+      txHash === hash("bSettle")
+        ? { ...settleReceipt, envelopeXdr: paymentEnvelope(BORROWER, "wrong-source") }
+        : receiptsFor(record).get(txHash) ?? null;
+    const report = await verifyRunRecord(record, deps);
+    expect(report.ok).toBe(false);
+    expect(report.checks.find((check) => check.id === "loan_b_buyer_cap")?.ok).toBe(false);
+    expect(report.checks.find((check) => check.id === "loan_b_stranger_settlement")?.ok).toBe(false);
+
+    const paymentRecord = baseRecord();
+    const paymentEnvelopeXdr = paymentEnvelope(STRANGER, "payment-settlement");
+    const paymentHash = envelopeHash(paymentEnvelopeXdr);
+    const settleFixture = receiptsFor(paymentRecord).get(hash("bSettle"));
+    if (!settleFixture) throw new Error("missing settle fixture receipt");
+    const replacement = JSON.parse(
+      JSON.stringify(paymentRecord).replaceAll(hash("bSettle"), paymentHash),
+    ) as RunRecord;
+    const paymentDeps = depsFor(replacement);
+    paymentDeps.loadReceipt = async (txHash: string) => {
+      if (txHash === paymentHash) {
+        return { ...settleFixture, hash: paymentHash, envelopeXdr: paymentEnvelopeXdr };
+      }
+      return receiptsFor(replacement).get(txHash) ?? null;
+    };
+    const paymentReport = await verifyRunRecord(replacement, paymentDeps);
+    expect(paymentReport.checks.find((check) => check.id === "transaction_receipts")?.ok).toBe(true);
+    expect(paymentReport.checks.find((check) => check.id === "loan_b_stranger_settlement")?.ok).toBe(
+      false,
+    );
+  });
+
+  it("rejects a request ready ledger mismatch and a payout below the minimum", async () => {
+    const record = baseRecord();
+    record.redeemRequest = { ...record.redeemRequest!, readyLedger: 17_381 };
+    record.redeemCompletion = {
+      ...record.redeemCompletion!,
+      payout: String(9n * USDC_UNIT),
+      minPayout: String(10n * USDC_UNIT),
+    };
+    const report = await verifyRunRecord(record, depsFor(record));
+    expect(report.ok).toBe(false);
+    expect(report.checks.find((check) => check.id === "redemption_request")?.ok).toBe(false);
+    expect(report.checks.find((check) => check.id === "redemption_completion")?.ok).toBe(false);
+  });
+
+  it("requires cover events, a GATED transfer and pending-entry removal for completion", async () => {
+    const missingTransfer = baseRecord();
+    const missingTransferDeps = depsFor(missingTransfer);
+    missingTransferDeps.loadReceipt = async (txHash: string) => {
+      const receipt = receiptsFor(missingTransfer).get(txHash) ?? null;
+      if (txHash === hash("complete") && receipt) {
+        return {
+          ...receipt,
+          resultMetaXdr: metaXdr([
+            {
+              contract: COVER,
+              topics: ["redeem_completed", OUTSIDER],
+              data: nativeToScVal(10n * USDC_UNIT, { type: "i128" }),
+            },
+          ], [
+            {
+              contract: COVER,
+              key: xdr.ScVal.scvVec([
+                xdr.ScVal.scvSymbol("Redeem"),
+                new Address(OUTSIDER).toScVal(),
+              ]),
+            },
+          ]),
+        };
+      }
+      return receipt;
+    };
+    const noTransfer = await verifyRunRecord(missingTransfer, missingTransferDeps, {
+      expectedRevision: missingTransfer.sourceRevision,
+    });
+    expect(noTransfer.checks.find((check) => check.id === "redemption_completion_transfer")?.ok).toBe(
+      false,
+    );
+    expect(noTransfer.ok).toBe(false);
+
+    const missingRemoval = baseRecord();
+    const missingRemovalDeps = depsFor(missingRemoval);
+    missingRemovalDeps.loadReceipt = async (txHash: string) => {
+      const receipt = receiptsFor(missingRemoval).get(txHash) ?? null;
+      if (txHash === hash("complete") && receipt) {
+        return {
+          ...receipt,
+          resultMetaXdr: metaXdr([
+            tokenEvent(GATED, "transfer", 10n * USDC_UNIT, COVER, OUTSIDER),
+            {
+              contract: COVER,
+              topics: ["redeem_completed", OUTSIDER],
+              data: nativeToScVal(10n * USDC_UNIT, { type: "i128" }),
+            },
+          ]),
+        };
+      }
+      return receipt;
+    };
+    const noRemoval = await verifyRunRecord(missingRemoval, missingRemovalDeps, {
+      expectedRevision: missingRemoval.sourceRevision,
+    });
+    expect(noRemoval.checks.find((check) => check.id === "redemption_pending_entry_removed")?.ok).toBe(
+      false,
+    );
+    expect(noRemoval.ok).toBe(false);
+
+    const wrongEmitter = baseRecord();
+    const wrongEmitterDeps = depsFor(wrongEmitter);
+    const completionReceipt = await wrongEmitterDeps.loadReceipt(hash("complete"));
+    if (!completionReceipt) throw new Error("missing completion receipt");
+    wrongEmitterDeps.loadReceipt = async (txHash: string) => {
+      if (txHash !== hash("complete")) return receiptsFor(wrongEmitter).get(txHash) ?? null;
+      return {
+        ...completionReceipt,
+        resultMetaXdr: metaXdr(
+          [
+            tokenEvent(GATED, "transfer", 10n * USDC_UNIT, COVER, OUTSIDER),
+            {
+              contract: POOL,
+              topics: ["redeem_completed", OUTSIDER],
+              data: nativeToScVal(10n * USDC_UNIT, { type: "i128" }),
+            },
+          ],
+          [
+            {
+              contract: COVER,
+              key: xdr.ScVal.scvVec([
+                xdr.ScVal.scvSymbol("Redeem"),
+                new Address(OUTSIDER).toScVal(),
+              ]),
+            },
+          ],
+        ),
+      };
+    };
+    const fromWrongCover = await verifyRunRecord(wrongEmitter, wrongEmitterDeps, {
+      expectedRevision: wrongEmitter.sourceRevision,
+    });
+    expect(fromWrongCover.checks.find((check) => check.id === "redemption_completion")?.ok).toBe(
+      false,
+    );
+    expect(fromWrongCover.ok).toBe(false);
+  });
+
+  it("binds completion minimum and ready ledger to the request rather than completion copies", async () => {
+    const record = baseRecord();
+    record.redeemRequest = {
+      ...record.redeemRequest!,
+      minPayout: String(11n * USDC_UNIT),
+      readyLedger: 17_500,
+    };
+    record.redeemCompletion = {
+      ...record.redeemCompletion!,
+      minPayout: String(10n * USDC_UNIT),
+      readyLedger: 17_380,
+    };
+    const report = await verifyRunRecord(record, depsFor(record), {
+      expectedRevision: record.sourceRevision,
+    });
+    expect(report.checks.find((check) => check.id === "redemption_completion")?.ok).toBe(false);
+  });
+
+  it("marks completion missing when the run is only paused", async () => {
+    const record = baseRecord();
+    record.status = "awaiting-request";
+    record.redeemRequest = null;
+    record.redeemCompletion = null;
+    record.txs = (record.txs ?? []).filter((tx) => tx.label !== "request" && tx.label !== "complete");
+    const report = await verifyRunRecord(record, depsFor(record), {
+      expectedRevision: record.sourceRevision,
+    });
+    expect(report.ok).toBe(false);
+    expect(report.checks.find((check) => check.id === "redemption_request")?.ok).toBe(false);
+    expect(report.checks.find((check) => check.id === "redemption_completion")?.ok).toBe(false);
+  });
+});
+
+describe("run record discovery", () => {
+  let tempDir: string | null = null;
+  afterEach(() => {
+    if (tempDir) {
+      rmSync(tempDir, { recursive: true, force: true });
+      tempDir = null;
+    }
+  });
+
+  it("lists run records, selects by run/network id, and reads archived receipts", () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "verify-demo-"));
+    const runsDir = path.join(tempDir, "runs");
+    const record = baseRecord();
+    const runDir = path.join(runsDir, "local-test-run");
+    mkdirSync(path.join(runDir, "receipts"), { recursive: true });
+    writeFileSync(path.join(runDir, "run.json"), JSON.stringify(record), "utf8");
+    const receipt = receiptsFor(record).get(hash("aOpen"));
+    if (!receipt) throw new Error("missing fixture receipt");
+    writeFileSync(
+      path.join(runDir, "receipts", `${hash("aOpen")}.json`),
+      JSON.stringify(receipt),
+      "utf8",
+    );
+    const runs = listRuns(runsDir);
+    expect(runs).toHaveLength(1);
+    expect(selectRun(runs, undefined, "local")?.record.run).toBe("test-run");
+    expect(selectRun(runs, undefined, "testnet")).toBeNull();
+    expect(selectRun(runs, "test-run", "local")?.run).toBe("local-test-run");
+    expect(readArchivedReceipt(runsDir, "local-test-run", hash("aOpen"))?.status).toBe("SUCCESS");
+    expect(readArchivedReceipt(runsDir, "local-test-run", hash("bSettle"))).toBeNull();
+  });
+});

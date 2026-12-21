@@ -2,12 +2,18 @@ STELLAR ?= stellar
 CARGO_TARGET_DIR ?= target
 WASM_DIR := $(CARGO_TARGET_DIR)/wasm32v1-none/release
 REF ?=
-NETWORK ?= testnet
+NETWORK ?=
+RUN ?=
+REQUEST_TX ?=
+HOLDER ?=
+COVER ?=
+OFFLINE ?=
+JSON ?=
 
 export CARGO_TARGET_DIR
 export NETWORK
 
-.PHONY: all fmt test build verify demo demo-complete health clean-clone
+.PHONY: all fmt test build verify verify-release verify-demo demo demo-request demo-complete test-demo health clean-clone
 
 all: fmt test build verify
 
@@ -21,24 +27,48 @@ test:
 build:
 	$(STELLAR) contract build --locked
 
+verify-release:
+	python3 scripts/verify-release.py --release deployments/release.json --wasm-dir $(WASM_DIR)
+
 verify:
 	cd blend-wasm && sha256sum -c SHA256SUMS
 	$(STELLAR) contract build --locked --package covered-escrow
 	$(STELLAR) contract build --locked --package title-escrow
 	$(STELLAR) contract build --locked --package pool-governor
 	$(STELLAR) contract build --locked --package dealer-holder
+	$(STELLAR) contract build --locked --package cover
+	$(STELLAR) contract build --locked --package note
+	$(STELLAR) contract build --locked --package title-desk
 	cmp $(WASM_DIR)/covered_escrow.wasm gates/testdata/covered_escrow.wasm
 	cmp $(WASM_DIR)/title_escrow.wasm contracts/title-desk/testdata/title_escrow.wasm
 	cmp $(WASM_DIR)/dealer_holder.wasm contracts/dealer-exit/testdata/dealer_holder.wasm
 	@if [ -f contracts/pool-governor/testdata/pool_governor.wasm ]; then \
 		cmp $(WASM_DIR)/pool_governor.wasm contracts/pool-governor/testdata/pool_governor.wasm; \
 	fi
+	python3 scripts/verify-release.py --release deployments/release.json --wasm-dir $(WASM_DIR)
 
-demo:
-	bash scripts/demo.sh
+require-network:
+	@if [ -z "$(NETWORK)" ]; then echo "set NETWORK=local or NETWORK=testnet explicitly" >&2; exit 2; fi
 
-demo-complete:
-	bash scripts/demo-complete.sh
+demo: require-network
+	NETWORK=$(NETWORK) bash scripts/demo.sh
+
+demo-request: require-network
+	NETWORK=$(NETWORK) RUN=$(RUN) REQUEST_TX=$(REQUEST_TX) HOLDER=$(HOLDER) \
+		bash scripts/demo-request.sh
+
+demo-complete: require-network
+	NETWORK=$(NETWORK) RUN=$(RUN) REQUEST_TX=$(REQUEST_TX) HOLDER=$(HOLDER) COVER=$(COVER) \
+		bash scripts/demo-complete.sh
+
+test-demo:
+	@if [ "$(NETWORK)" != local ]; then echo "set NETWORK=local for test-demo" >&2; exit 2; fi
+	NETWORK=local bash scripts/test-demo.sh
+
+verify-demo:
+	cd keeper && npm run build --silent
+	cd keeper && node dist/verify-demo.js $(if $(NETWORK),--network $(NETWORK),) \
+		$(if $(RUN),--run $(RUN),) $(if $(OFFLINE),--offline,) $(if $(JSON),--json,)
 
 health:
 	bash scripts/testnet/health.sh

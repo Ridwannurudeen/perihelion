@@ -103,6 +103,11 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
     logger.warn(
       `cycle degraded redemption="${detail}" complete_redeem=skipped`,
     );
+  } else if (state.redemption.status === "incomplete") {
+    const detail = state.redemption.error ?? "unknown reason";
+    logger.warn(
+      `cycle redemption discovery=incomplete detail="${detail}" holders=${state.redeemRequests.length} note="authoritative storage reads succeeded; completion limited to known holders"`,
+    );
   }
   for (const request of state.redeemRequests) {
     const ready = state.clock.ledgerSequence >= request.readyLedger;

@@ -144,6 +144,48 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 1b. Fresh-clone prerequisites pinned in the repository.
+# ---------------------------------------------------------------------------
+preflight_detail=""
+preflight_fail=0
+if [ -f "$CLONE/rust-toolchain.toml" ] && grep -q 'channel = "1.99.1"' "$CLONE/rust-toolchain.toml" &&
+  grep -q 'wasm32v1-none' "$CLONE/rust-toolchain.toml"; then
+  preflight_detail="rust-toolchain.toml pins 1.99.1 + wasm32v1-none"
+else
+  preflight_detail="rust-toolchain.toml missing or not pinned to 1.99.1 + wasm32v1-none"
+  preflight_fail=1
+fi
+if [ -f "$CLONE/scripts/requirements.txt" ] && grep -q 'cryptography' "$CLONE/scripts/requirements.txt"; then
+  preflight_detail="$preflight_detail; scripts/requirements.txt lists cryptography"
+else
+  preflight_detail="$preflight_detail; scripts/requirements.txt missing cryptography"
+  preflight_fail=1
+fi
+if [ -f "$CLONE/deployments/release.json" ]; then
+  preflight_detail="$preflight_detail; deployments/release.json present"
+else
+  preflight_detail="$preflight_detail; deployments/release.json missing"
+  preflight_fail=1
+fi
+if python3 -c 'import cryptography' >/dev/null 2>&1; then
+  preflight_detail="$preflight_detail; host python cryptography available"
+else
+  preflight_detail="$preflight_detail; host python cryptography missing (pip install -r scripts/requirements.txt)"
+  preflight_fail=1
+fi
+if command -v stellar >/dev/null 2>&1 || [ -x "$HOME/.local/bin/stellar" ]; then
+  preflight_detail="$preflight_detail; stellar CLI found"
+else
+  preflight_detail="$preflight_detail; stellar CLI not found"
+  preflight_fail=1
+fi
+if [ "$preflight_fail" -eq 0 ]; then
+  record "fresh-clone prerequisites" "PASS" "$preflight_detail"
+else
+  record_fail "fresh-clone prerequisites" "$preflight_detail" ""
+fi
+
+# ---------------------------------------------------------------------------
 # 2. make verify test build with a fresh CARGO_TARGET_DIR inside TMP.
 # ---------------------------------------------------------------------------
 if [ -f "$CLONE/Makefile" ]; then
