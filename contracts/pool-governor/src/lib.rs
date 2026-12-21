@@ -4,16 +4,20 @@
 //! position's health, raise its debt nor block its exit; the contract has no
 //! `propose_admin`, so it can never hand the role away.
 //!
+//! - Only NOTE and cash may be queued: any other asset fails `UnsafeReserve`.
 //! - NOTE never becomes borrowable: every queued NOTE config keeps
 //!   `l_factor == 0`, including its first listing. Once NOTE is listed, only
 //!   `supply_cap`, `enabled` and a higher `c_factor` may change.
-//! - Cash: `c_factor`, `l_factor` and `util` never drop; `max_util`, the rates
-//!   and `reactivity` never rise; `decimals` and `index` never change.
+//! - Cash: `c_factor` and `l_factor` never drop; `max_util` never rises;
+//!   `util`, the rates (`r_base`, `r_one`, `r_two`, `r_three`) and
+//!   `reactivity` never change, because Blend resets `ir_mod` when they do;
+//!   `decimals` and `index` never change.
 //! - `update_pool` never raises `min_collateral` or lowers `max_positions`.
 //! - `set_status` only allows the active status, because the other statuses
 //!   block borrowing, supplying or cancelling liquidation auctions.
-//! - `accept_admin` cancels every reserve update queued before the handover
-//!   and refuses a pool whose NOTE is already borrowable.
+//! - `accept_admin` cancels queued reserve updates for the listed assets,
+//!   NOTE and cash, and refuses a different pool or a pool whose NOTE is
+//!   already borrowable.
 //!
 //! Each check compares against the reserve's current config. Blend keeps one
 //! queued update per asset and only the governor can queue, so nothing else
@@ -36,6 +40,7 @@ pub enum GovernorError {
     NoPool = 3,
     UnsafeReserve = 4,
     UnsafePoolConfig = 5,
+    PoolAlreadySet = 6,
 }
 
 mod blend {
@@ -91,17 +96,18 @@ fn note_change_is_safe(current: &ReserveConfig, new: &ReserveConfig) -> bool {
 }
 
 /// A listed cash reserve may not lower any position's health or raise any
-/// debt's interest rate.
+/// debt's interest rate. Blend resets `ir_mod` when `util`, the rates or
+/// `reactivity` change, so those must stay equal.
 fn cash_change_is_safe(current: &ReserveConfig, new: &ReserveConfig) -> bool {
     new.c_factor >= current.c_factor
         && new.l_factor >= current.l_factor
-        && new.util >= current.util
+        && new.util == current.util
         && new.max_util <= current.max_util
-        && new.r_base <= current.r_base
-        && new.r_one <= current.r_one
-        && new.r_two <= current.r_two
-        && new.r_three <= current.r_three
-        && new.reactivity <= current.reactivity
+        && new.r_base == current.r_base
+        && new.r_one == current.r_one
+        && new.r_two == current.r_two
+        && new.r_three == current.r_three
+        && new.reactivity == current.reactivity
         && new.decimals == current.decimals
         && new.index == current.index
 }
@@ -128,14 +134,20 @@ impl PoolGovernor {
     }
 
     /// Take the pool admin role after the current admin proposed this
-    /// contract. Every reserve update queued before the handover, for any
-    /// listed asset, NOTE or cash, is cancelled. An update the old admin
-    /// already applied cannot be undone, so the handover reverts if NOTE is
-    /// listed with a nonzero `l_factor`: Blend never lets a listed reserve's
-    /// `l_factor` go back to zero.
+    /// contract. Accepting the same pool again is allowed; a pool that
+    /// differs from the stored one fails `PoolAlreadySet`. Every reserve
+    /// update queued before the handover for the listed assets, NOTE or cash,
+    /// is cancelled (a queued first listing of another asset survives). An
+    /// update the old admin already applied cannot be undone, so the handover
+    /// reverts if NOTE is listed with a nonzero `l_factor`: Blend never lets a
+    /// listed reserve's `l_factor` go back to zero.
     pub fn accept_admin(e: Env, pool: Address) {
         let config = load_config(&e);
         config.owner.require_auth();
+        let stored: Option<Address> = e.storage().instance().get(&Key::Pool);
+        if stored.is_some_and(|current| current != pool) {
+            panic_with_error!(&e, GovernorError::PoolAlreadySet);
+        }
         let client = blend::Client::new(&e, &pool);
         client.accept_admin();
         let listed = client.get_reserve_list();
@@ -154,12 +166,16 @@ impl PoolGovernor {
         e.storage().instance().set(&Key::Pool, &pool);
     }
 
-    /// Pass through a queued reserve config. NOTE's `l_factor` stays zero,
-    /// and a listed NOTE or cash reserve only takes changes that keep live
-    /// positions as healthy and their debt as cheap as before.
+    /// Queue a reserve config for NOTE or cash. Any other asset fails
+    /// `UnsafeReserve`. NOTE's `l_factor` stays zero, and a listed NOTE or
+    /// cash reserve only takes changes that keep live positions as healthy
+    /// and their debt as cheap as before.
     pub fn queue_set_reserve(e: Env, asset: Address, config: ReserveConfig) {
         let cfg = load_config(&e);
         cfg.owner.require_auth();
+        if asset != cfg.note && asset != cfg.cash {
+            panic_with_error!(&e, GovernorError::UnsafeReserve);
+        }
         if asset == cfg.note && config.l_factor != 0 {
             panic_with_error!(&e, GovernorError::NoteBorrowable);
         }
@@ -375,12 +391,42 @@ mod test {
         );
         assert!(!queued(&e, &pool, &note));
 
-        // NOTE's first listing passes with l_factor 0, and an asset that is
-        // neither NOTE nor cash passes through.
+        // NOTE's first listing passes with l_factor 0; any other asset is
+        // refused.
         governor.queue_set_reserve(&note, &reserve_config(0));
-        governor.queue_set_reserve(&other, &reserve_config(0_9000000));
+        let other_result = governor.try_queue_set_reserve(&other, &reserve_config(0));
+        assert_eq!(
+            other_result.err().unwrap().unwrap(),
+            Error::from_contract_error(GovernorError::UnsafeReserve as u32)
+        );
         assert!(queued(&e, &pool, &note));
-        assert!(queued(&e, &pool, &other));
+        assert!(!queued(&e, &pool, &other));
+    }
+
+    #[test]
+    fn accept_admin_refuses_another_pool() {
+        let e = Env::default();
+        e.mock_all_auths();
+        let owner = Address::generate(&e);
+        let pool = e.register(MockPool, ());
+        let other_pool = e.register(MockPool, ());
+        let governor_id = e.register(
+            PoolGovernor,
+            (owner, Address::generate(&e), Address::generate(&e)),
+        );
+        let governor = PoolGovernorClient::new(&e, &governor_id);
+        governor.accept_admin(&pool);
+        assert!(governor.try_accept_admin(&pool).is_ok());
+
+        let refused = governor.try_accept_admin(&other_pool);
+        assert_eq!(
+            refused.err().unwrap().unwrap(),
+            Error::from_contract_error(GovernorError::PoolAlreadySet as u32)
+        );
+        e.as_contract(&other_pool, || {
+            assert_eq!(e.storage().instance().get::<_, bool>(&MockKey::Admin), None);
+        });
+        assert!(governor.try_accept_admin(&pool).is_ok());
     }
 
     #[test]
