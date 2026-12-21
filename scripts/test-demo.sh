@@ -685,6 +685,99 @@ PY
   )
   expect horizon_account_json_uses_receipt_retries
 
+  python_rpc_requests_send_user_agent() (
+    dir=$(mktemp -d "$ROOT/.ua-proxy-test.XXXXXX") || return 1
+    trap 'kill "${proxy_pid:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
+    cat >"$dir/proxy.py" <<'PY'
+import http.server, json, sys
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        ua = self.headers.get("User-Agent", "")
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length) or b"{}")
+        if "Python-urllib" in ua:
+            data = b"error code: 1010"
+            self.send_response(403)
+        else:
+            method = body.get("method")
+            if method == "getLedgerEntries":
+                payload = {"jsonrpc": "2.0", "id": 1, "result": {"entries": [{"xdr": "AAAA"}]}}
+            elif method == "getEvents":
+                payload = {"jsonrpc": "2.0", "id": 1, "result": {"events": [], "cursor": "c1"}}
+            elif method == "getTransaction":
+                tx_hash = (body.get("params") or {}).get("hash", "")
+                payload = {"jsonrpc": "2.0", "id": 1, "result": {
+                    "status": "SUCCESS", "txHash": tx_hash, "ledger": 10, "createdAt": "1797783740",
+                    "envelopeXdr": "ENV", "resultXdr": "RES", "resultMetaXdr": "META"}}
+            else:
+                payload = {"jsonrpc": "2.0", "id": 1, "result": {}}
+            data = json.dumps(payload).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def log_message(self, *args):
+        pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+PY
+    python3 "$dir/proxy.py" 8037 >/dev/null 2>&1 &
+    proxy_pid=$!
+    sleep 0.5
+    hash=$(printf 'a%.0s' $(seq 1 64))
+    escrow=$(printf 'b%.0s' $(seq 1 64))
+    cat >"$dir/stellar" <<EOF
+#!/usr/bin/env bash
+case "\$1 \$2" in
+  "xdr encode") echo KEYXDR ;;
+  "tx hash") echo $hash ;;
+  "xdr decode")
+    case "\$*" in
+      *TransactionResult*) echo '{"result":{"tx_success":{}}}' ;;
+      *TransactionMeta*) echo '{}' ;;
+      *LedgerEntryData*) echo '{"map":[{"key":{"symbol":"pool"},"val":{"address":"CPOOL"}},{"key":{"symbol":"gated"},"val":{"address":"CGATED"}},{"key":{"symbol":"note"},"val":{"address":"CNOTE"}},{"key":{"symbol":"cash"},"val":{"address":"CUSDC"}},{"key":{"symbol":"governor"},"val":{"address":"CGOV"}},{"key":{"symbol":"escrow_wasm_hash"},"val":{"bytes":"$escrow"}}]}' ;;
+    esac ;;
+  "contract info") echo $hash ;;
+esac
+EOF
+    chmod +x "$dir/stellar"
+    (
+      cd "$ROOT" || exit 1
+      NETWORK=local LOCAL_STATE_DIR="$dir/state" STELLAR="$dir/stellar" \
+        PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts" \
+        source scripts/testnet/gate_a.sh || exit 1
+      RPC=http://127.0.0.1:8037
+      HORIZON=http://127.0.0.1:1
+      RECEIPT_RETRIES=1
+      RECEIPT_DELAY=0
+      post_wasm_live "$hash" || { echo "post_wasm_live failed" >&2; exit 1; }
+      horizon_tx_json "$hash" >/dev/null || { echo "horizon_tx_json failed" >&2; exit 1; }
+      archive_receipt "$hash" 10 || { echo "archive_receipt failed" >&2; exit 1; }
+      [ -f "$RECEIPTS_DIR/$hash.json" ] || { echo "archive_receipt missing file" >&2; exit 1; }
+      COVER="C$(printf 'A%.0s' $(seq 1 55))"
+      COVER_WASM_HASH=$hash
+      ESCROW_WASM_HASH=$escrow
+      POOL=CPOOL
+      GATED=CGATED
+      NOTE_ADDR=CNOTE
+      USDC=CUSDC
+      verify_cover_live CGOV >/dev/null || { echo "verify_cover_live failed" >&2; exit 1; }
+    ) || return 1
+    python3 "$SCRIPTS/redeem_events.py" --rpc http://127.0.0.1:8037 1 CCOVER >/dev/null || {
+      echo "redeem_events.py failed" >&2
+      return 1
+    }
+    (
+      eval "$(sed -n '/^account_exists() {$/,/^}$/p' "$SCRIPTS/local/deploy.sh")"
+      RPC=http://127.0.0.1:8037
+      account_exists "G$(printf 'A%.0s' $(seq 1 55))" || exit 1
+    ) || {
+      echo "deploy.sh account_exists failed" >&2
+      return 1
+    }
+  )
+  expect python_rpc_requests_send_user_agent
+
   python3 - "$SCRIPTS/source_revision.py" <<'PY' || failures=$((failures + 1))
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("source_revision", sys.argv[1])
@@ -2992,7 +3085,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
-        req = urllib.request.Request(real, data=raw, headers={"Content-Type": "application/json"})
+        req = urllib.request.Request(real, data=raw, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
         with urllib.request.urlopen(req, timeout=20) as response:
             data = response.read()
         self.send_response(200)
