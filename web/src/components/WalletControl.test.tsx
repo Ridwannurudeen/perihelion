@@ -626,7 +626,25 @@ describe("header wallet control", () => {
     expect(wallet.connectFreighter).not.toHaveBeenCalled();
   });
 
-  it("shows the preview notice, live reads and an exact action button set", async () => {
+  it("shows the read failure copy when preview mode came from a failed overview read", async () => {
+    const stores = new Map<string, HookStore>();
+    const root = createElement(WalletControl, {
+      wallet: makeWallet(),
+      deployment: DEPLOYMENT,
+      preview: "overview-read-failed",
+    });
+    let rendered = renderRoot(root, stores);
+    rendered = await clickButton(root, stores, rendered, "Connect wallet");
+    expect(rendered.text).toContain(
+      "The network read failed, so this page is read-only until it loads.",
+    );
+    expect(rendered.text).not.toContain(
+      "Signing opens when the covered market deploys",
+    );
+    expect(rendered.text).not.toContain("sends no transactions");
+  });
+
+  it("shows preview notice, live reads and an exact action button set", async () => {
     const wallet = makeWallet();
     const stores = new Map<string, HookStore>();
     const root = createElement(WalletControl, {
@@ -745,7 +763,7 @@ describe("header wallet control", () => {
     );
   });
 
-  it("uses activeSignerIssue in console mode and hides the address until the issue clears", () => {
+  it("keeps a console signer issue silent until Connect is clicked", async () => {
     const issue = `Freighter network mismatch: this app is bound to "${TESTNET_PASSPHRASE}", but Freighter reports "${PUBLIC_PASSPHRASE}" (PUBLIC). Switch Freighter's network before signing.`;
     const wallet = makeWallet({
       slots: { borrower: { mode: "freighter", address: ADDRESS } },
@@ -766,6 +784,15 @@ describe("header wallet control", () => {
     });
     let rendered = renderRoot(root, stores);
     expect(rendered.buttons.some((button) => button.label === SHORT)).toBe(false);
+    expect(rendered.alerts).toHaveLength(0);
+    const blocked = rendered.buttons.find(
+      (button) => button.label === "Freighter blocked",
+    );
+    expect(blocked?.title).toBe(
+      "Freighter is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
+    );
+
+    rendered = await clickButton(root, stores, rendered, "Freighter blocked");
     expect(rendered.alerts).toHaveLength(1);
     expect(rendered.alerts[0]?.text).toContain(
       "Freighter is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
@@ -778,6 +805,39 @@ describe("header wallet control", () => {
     rendered = renderRoot(root, stores);
     expect(rendered.alerts).toHaveLength(0);
     expect(rendered.buttons.some((button) => button.label === SHORT)).toBe(true);
+  });
+
+  it("shows a console signer issue after the trigger has been opened", async () => {
+    const issue = `Freighter network mismatch: this app is bound to "${TESTNET_PASSPHRASE}", but Freighter reports "${PUBLIC_PASSPHRASE}" (PUBLIC). Switch Freighter's network before signing.`;
+    const wallet = makeWallet({
+      slots: { borrower: { mode: "freighter", address: ADDRESS } },
+      activeSigner: freighterSigner(ADDRESS, TESTNET_PASSPHRASE),
+    });
+    const stores = new Map<string, HookStore>();
+    const root = createElement(WalletControl, {
+      wallet,
+      deployment: DEPLOYMENT,
+      preview: false,
+    });
+    let rendered = renderRoot(root, stores);
+    rendered = await clickButton(
+      root,
+      stores,
+      rendered,
+      (button) => button.title === ADDRESS,
+    );
+    wallet.activeSignerIssue = issue;
+    wallet.freighterStatus = {
+      address: ADDRESS,
+      networkPassphrase: PUBLIC_PASSPHRASE,
+      network: "PUBLIC",
+      error: null,
+    };
+    rendered = renderRoot(root, stores);
+    expect(rendered.alerts).toHaveLength(1);
+    expect(rendered.alerts[0]?.text).toContain(
+      "Freighter is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
+    );
   });
 
   it("surfaces a notice returned by console connectFreighter without showing connected", async () => {
@@ -1046,5 +1106,40 @@ describe("header wallet control", () => {
       "Freighter is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
     );
     expect(rendered.text).not.toContain(PUBLIC_PASSPHRASE);
+  });
+
+  it("does not recheck the preview address on focus outside preview mode", async () => {
+    const wallet = makeWallet();
+    const stores = new Map<string, HookStore>();
+    const previewRoot = createElement(WalletControl, {
+      wallet,
+      deployment: DEPLOYMENT,
+      preview: true,
+    });
+    let rendered = renderRoot(previewRoot, stores);
+    rendered = await clickButton(previewRoot, stores, rendered, "Connect wallet");
+    expect(rendered.text).toContain(SHORT);
+
+    wallet.slots = { borrower: { mode: "freighter", address: ADDRESS } };
+    wallet.activeSigner = freighterSigner(ADDRESS, TESTNET_PASSPHRASE);
+    const consoleRoot = createElement(WalletControl, {
+      wallet,
+      deployment: DEPLOYMENT,
+      preview: false,
+    });
+    rendered = renderRoot(consoleRoot, stores);
+    expect(rendered.text).toContain(SHORT);
+
+    freighter.getNetwork.mockResolvedValue({
+      networkPassphrase: PUBLIC_PASSPHRASE,
+      network: "PUBLIC",
+    });
+    await dispatchFocus();
+    rendered = renderRoot(consoleRoot, stores);
+    expect(rendered.alerts).toHaveLength(0);
+
+    rendered = renderRoot(previewRoot, stores);
+    expect(rendered.text).toContain(SHORT);
+    expect(rendered.alerts).toHaveLength(0);
   });
 });

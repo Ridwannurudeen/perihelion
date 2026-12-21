@@ -28,7 +28,7 @@ describe("header wallet preview mode", () => {
         loading: false,
         error: "rpc down",
       }),
-    ).toBe(true);
+    ).toBe("overview-read-failed");
   });
 
   it("uses preview only on the loans tab and only before the market deploys", () => {

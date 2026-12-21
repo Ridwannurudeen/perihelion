@@ -1,7 +1,7 @@
 import { NETWORK_LABEL, type Deployment, type NetworkName } from "../lib/deployment";
 import type { WalletApi } from "../lib/useWallet";
 import { LogoMark, RefreshIcon } from "./icons";
-import { WalletControl } from "./WalletControl";
+import { WalletControl, type WalletPreviewMode } from "./WalletControl";
 
 export type AppTab = "loans" | "title";
 
@@ -9,7 +9,7 @@ export interface HeaderWalletProps {
   wallet: WalletApi;
   deployment: Deployment;
   /** null while the testnet overview is still being read. */
-  preview: boolean | null;
+  preview: WalletPreviewMode;
 }
 
 export function headerWalletPreviewMode(input: {
@@ -19,7 +19,7 @@ export function headerWalletPreviewMode(input: {
   data: unknown | null;
   loading: boolean;
   error: string | null;
-}): boolean | null {
+}): WalletPreviewMode {
   if (input.tab !== "loans") return false;
   if (input.overview !== null) {
     return (
@@ -29,7 +29,7 @@ export function headerWalletPreviewMode(input: {
   }
   if (input.network !== "testnet" || input.data !== null) return false;
   if (input.loading && input.error === null) return null;
-  return true;
+  return "overview-read-failed";
 }
 
 export function Header({

@@ -126,6 +126,11 @@ function shortIssueCopy(
   return { text: issue, title: issue };
 }
 
+export type WalletPreviewMode =
+  | boolean
+  | "overview-read-failed"
+  | null;
+
 function looksMissingFreighter(message: string): boolean {
   return /not installed|extension.*not found|freighter.*not found/i.test(message);
 }
@@ -137,10 +142,11 @@ export function WalletControl({
 }: {
   wallet: WalletApi;
   deployment: Deployment;
-  preview: boolean | null;
+  preview: WalletPreviewMode;
 }) {
   const [previewAddress, setPreviewAddress] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const [noticeRevealed, setNoticeRevealed] = useState(false);
   const [busy, setBusy] = useState<"connect" | "fund" | null>(null);
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<PanelError | null>(null);
@@ -170,8 +176,11 @@ export function WalletControl({
         wallet.freighterStatus.network,
       )
     : null;
+  const pendingNotice = notice !== null && notice !== dismissedNotice;
   const visibleNotice =
-    notice && notice !== dismissedNotice ? noticeCopy : null;
+    pendingNotice && noticeRevealed ? noticeCopy : null;
+  const silentNotice =
+    pendingNotice && !noticeRevealed ? noticeCopy : null;
   const roleKey = activeAddress
     ? `${wallet.activeRole}:${activeAddress}`
     : null;
@@ -210,7 +219,7 @@ export function WalletControl({
   }, [notice]);
 
   useEffect(() => {
-    if (!previewAddress) return;
+    if (preview === false || preview === null || !previewAddress) return;
     let cancelled = false;
     const onFocus = () => {
       void readFreighterStatus().then((status) => {
@@ -238,7 +247,7 @@ export function WalletControl({
       cancelled = true;
       window.removeEventListener("focus", onFocus);
     };
-  }, [previewAddress, deployment]);
+  }, [previewAddress, deployment, preview]);
 
   useEffect(() => {
     if (!open) return;
@@ -274,6 +283,7 @@ export function WalletControl({
 
   const handleConnect = async () => {
     if (preview === null) return;
+    setNoticeRevealed(true);
     if (browserKey) {
       setError({
         text: "This role uses a browser key. Change or remove it in the role's signer panel.",
@@ -418,7 +428,10 @@ export function WalletControl({
           ref={triggerRef}
           type="button"
           className="btn btn-small btn-header wallet-trigger"
-          onClick={() => setOpen((value) => !value)}
+          onClick={() => {
+            setNoticeRevealed(true);
+            setOpen((value) => !value);
+          }}
           aria-expanded={open}
           aria-controls={open ? "wallet-panel" : undefined}
           aria-label={`${browserKey ? "Browser key" : "Wallet"} ${short} ${address}`}
@@ -446,13 +459,14 @@ export function WalletControl({
           className="btn btn-small btn-header wallet-trigger"
           onClick={() => void handleConnect()}
           disabled={busy !== null}
+          title={silentNotice?.text}
         >
           {busy === "connect" ? (
             <Spinner label="Connecting…" />
           ) : (
             <>
               <WalletIcon />
-              Connect wallet
+              {silentNotice ? "Freighter blocked" : "Connect wallet"}
             </>
           )}
         </button>
@@ -525,7 +539,9 @@ export function WalletControl({
 
           {preview ? (
             <p className="wallet-panel-note">
-              {"Signing opens when the covered market deploys on testnet after the 26 Dec reserve unlock. Until then this page reads chain state only and sends no transactions."}
+              {preview === "overview-read-failed"
+                ? "The network read failed, so this page is read-only until it loads."
+                : "Signing opens when the covered market deploys on testnet after the 26 Dec reserve unlock. Until then this page reads chain state only and sends no transactions."}
             </p>
           ) : null}
 
