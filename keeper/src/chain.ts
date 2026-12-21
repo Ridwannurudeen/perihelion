@@ -24,7 +24,7 @@ import {
 import { errorMessage } from "./logger.js";
 
 export interface LoanReadMemory {
-  /** Escrows observed non-Open with no outstanding NOTE, cached across cycles. */
+  /** Settled escrows with no outstanding NOTE, cached across cycles. */
   closed: Map<string, LoanState>;
 }
 
@@ -707,7 +707,7 @@ export async function readLoanStates(
       }
       const state = closedLoanState(header, 0n);
       results.set(header.escrow, state);
-      memory?.closed.set(header.escrow, state);
+      if (header.status === "Settled") memory?.closed.set(header.escrow, state);
     }
 
     const cover = new CoverClient(
@@ -804,7 +804,7 @@ export async function readLoanStates(
           auction,
         };
         results.set(header.escrow, loanState);
-        if (header.status !== "Open" && outstanding === 0n) {
+        if (header.status === "Settled" && outstanding === 0n) {
           memory?.closed.set(header.escrow, loanState);
         }
       } catch (error) {

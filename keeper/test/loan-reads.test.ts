@@ -240,6 +240,29 @@ beforeEach(() => {
 });
 
 describe("keeper loan reads", () => {
+  it("remembers only Settled loans, so a Funded loan that opens is read again", async () => {
+    const escrow = escrowId(150);
+    mocks.instanceStatus.set(escrow, 0);
+    mocks.loanStatus.set(escrow, 0);
+    const memory = { closed: new Map() };
+    const funded = await readLoanStates({ ...options(), loanMemory: memory }, [escrow]);
+    expect(funded.map((state) => state.status)).toEqual(["Funded"]);
+    expect(memory.closed.has(escrow)).toBe(false);
+
+    mocks.instanceStatus.set(escrow, 1);
+    mocks.loanStatus.set(escrow, 1);
+    const opened = await readLoanStates({ ...options(), loanMemory: memory }, [escrow]);
+    expect(opened.map((state) => state.status)).toEqual(["Open"]);
+    expect(opened[0]?.debt).toBeGreaterThan(0n);
+    expect(opened[0]?.auction).toEqual({ block: 5 });
+    expect(mocks.positionsCalls).toContain(escrow);
+    expect(memory.closed.has(escrow)).toBe(false);
+
+    const again = await readLoanStates({ ...options(), loanMemory: memory }, [escrow]);
+    expect(again.map((state) => state.status)).toEqual(["Open"]);
+    expect(mocks.positionsCalls.filter((call) => call === escrow)).toHaveLength(2);
+  });
+
   it("reads escrow instances in batches of 200 and remembers closed loans without full reads", async () => {
     const escrows = Array.from({ length: 401 }, (_, index) => escrowId(index + 1));
     for (const escrow of escrows) {
