@@ -970,6 +970,29 @@ describe("verifyRunRecord", () => {
     });
   });
 
+  it("tells the operator how to record or override a git-based revision mismatch", async () => {
+    const record = baseRecord();
+    const deps = depsFor(record);
+    const report = await verifyRunRecord(record, deps, {
+      network: "local",
+      expectedRevision: "1".repeat(40),
+      expectedRevisionSource: "git-rev-parse",
+    });
+    const check = report.checks.find((entry) => entry.id === "source_revision");
+    expect(check?.ok).toBe(false);
+    expect(check?.detail.endsWith(
+      `set demoSourceRevision in deployments/release.json to the run's commit, or pass EXPECTED_REVISION=${record.sourceRevision}`,
+    )).toBe(true);
+    const cliReport = await verifyRunRecord(record, deps, {
+      network: "local",
+      expectedRevision: "1".repeat(40),
+      expectedRevisionSource: "cli",
+    });
+    expect(
+      cliReport.checks.find((entry) => entry.id === "source_revision")?.detail,
+    ).not.toContain("demoSourceRevision");
+  });
+
   it("requires an independent release revision match and reports live identity coverage", async () => {
     const record = baseRecord();
     const mismatched = await verifyRunRecord(record, depsFor(record), {

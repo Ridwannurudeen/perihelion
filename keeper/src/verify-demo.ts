@@ -876,12 +876,27 @@ export async function verifyRunRecord(
     expectedRevision !== null &&
     /^[0-9a-f]{40}$/.test(expectedRevision) &&
     revision === expectedRevision;
+  const gitRevisionSources: ReadonlySet<RevisionSource> = new Set([
+    "git-rev-parse",
+    "head-file",
+    "loose-ref",
+    "packed-refs",
+  ]);
+  const revisionMismatchHint =
+    revisionFormatOk &&
+    expectedRevision !== null &&
+    revision !== expectedRevision &&
+    options.expectedRevisionSource !== undefined &&
+    options.expectedRevisionSource !== null &&
+    gitRevisionSources.has(options.expectedRevisionSource)
+      ? `; set demoSourceRevision in deployments/release.json to the run's commit, or pass EXPECTED_REVISION=${revision}`
+      : "";
   const revisionDetail = !revisionFormatOk
     ? `sourceRevision "${revision}" is not a 40-hex commit`
     : expectedRevision === null
       ? `no independent release revision was provided to compare with record revision ${revision}`
       : revision !== expectedRevision
-        ? `record revision ${revision} differs from expected release revision ${expectedRevision}${expectedSourceSuffix}`
+        ? `record revision ${revision} differs from expected release revision ${expectedRevision}${expectedSourceSuffix}${revisionMismatchHint}`
         : `source revision ${revision} matches expected release revision ${expectedRevision}${expectedSourceSuffix}`;
   add("source_revision", revisionOk, "archived", revisionDetail);
 
