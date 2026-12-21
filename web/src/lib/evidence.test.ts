@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { parseEvidence } from "./evidence";
 import Status from "../pages/Status";
-import realEvidence from "./fixtures/evidence-testnet-real.json";
+import realEvidence from "./fixtures/evidence-exporter-sample.json";
 
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
