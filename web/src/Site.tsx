@@ -10,7 +10,7 @@ function sourceRepoUrl(): string {
 
 export function Launch() {
   return (
-    <a className="launch" href="/app">
+    <a className="launch" href="/app?network=testnet">
       Open app
     </a>
   );

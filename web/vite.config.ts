@@ -216,7 +216,7 @@ async function testnetProofs(): Promise<LiveProofReads | null> {
 export default defineConfig(async ({ command }) => {
   const release =
     process.env.RELEASE_BUILD === "1" || process.env.CF_PAGES === "1";
-  localDeploymentForBuild(
+  const localDeployment = localDeploymentForBuild(
     existsSync(DEPLOYMENT_ROUTES["/deployments/local.json"]!),
     release,
   );
@@ -240,6 +240,7 @@ export default defineConfig(async ({ command }) => {
     __EVIDENCE__: JSON.stringify(readEvidence(release)),
     __TITLE_HISTORY__: JSON.stringify(readTitleHistory()),
     __SITE_REPO_URL__: JSON.stringify(sourceRepoUrl()),
+    __LOCAL_DEPLOYMENT__: JSON.stringify(localDeployment),
   },
   plugins: [
     react(),

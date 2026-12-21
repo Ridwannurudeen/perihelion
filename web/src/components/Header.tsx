@@ -1,4 +1,9 @@
-import { NETWORK_LABEL, type Deployment, type NetworkName } from "../lib/deployment";
+import {
+  NETWORK_LABEL,
+  localDeploymentAvailable,
+  type Deployment,
+  type NetworkName,
+} from "../lib/deployment";
 import type { WalletApi } from "../lib/useWallet";
 import { LogoMark, RefreshIcon } from "./icons";
 import { WalletControl, type WalletPreviewMode } from "./WalletControl";
@@ -40,6 +45,7 @@ export function Header({
   updatedLabel,
   network,
   onNetworkChange,
+  localAvailable = localDeploymentAvailable(),
   wallet,
 }: {
   tab?: AppTab;
@@ -49,6 +55,7 @@ export function Header({
   updatedLabel?: string | null;
   network?: NetworkName | null;
   onNetworkChange?: (network: NetworkName) => void;
+  localAvailable?: boolean;
   wallet?: HeaderWalletProps;
 }) {
   return (
@@ -100,16 +107,18 @@ export function Header({
               >
                 Testnet
               </button>
-              <button
-                type="button"
-                className={`network-switch-btn ${
-                  network === "local" ? "active" : ""
-                }`}
-                onClick={() => onNetworkChange("local")}
-                aria-pressed={network === "local"}
-              >
-                Local
-              </button>
+              {localAvailable ? (
+                <button
+                  type="button"
+                  className={`network-switch-btn ${
+                    network === "local" ? "active" : ""
+                  }`}
+                  onClick={() => onNetworkChange("local")}
+                  aria-pressed={network === "local"}
+                >
+                  Local
+                </button>
+              ) : null}
             </div>
           ) : null}
           <span className="network-pill">
