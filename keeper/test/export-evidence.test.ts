@@ -475,7 +475,9 @@ function verifyOverrides(): Partial<VerifyDeps> {
     releaseWasmHashes: { templates: { ...FAKE_RELEASE_HASHES }, instances: {} },
     readHorizonTransaction: async (txHash: string) => {
       const receipt = receipts.get(txHash);
-      return receipt ? { ledger: receipt.ledger, createdAt: receipt.createdAt } : null;
+      return receipt
+        ? { status: "found" as const, ledger: receipt.ledger, createdAt: receipt.createdAt }
+        : { status: "not_found" as const };
     },
     readLiveSettlementState: async (): Promise<LoanSettlementState | null> => ({
       escrow: ESCROW_B,

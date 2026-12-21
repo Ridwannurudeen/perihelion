@@ -506,9 +506,18 @@ export async function fetchRpcTransaction(
   }
 }
 
-export interface HorizonTransaction {
-  ledger: number;
-  createdAt: string;
+export type HorizonLookup =
+  | { status: "found"; ledger: number; createdAt: string }
+  | { status: "not_found" }
+  | { status: "failed" }
+  | { status: "unreachable"; error: string };
+
+export const HORIZON_MAX_ATTEMPTS = 3;
+const HORIZON_RETRY_DELAY_MS = 250;
+const HORIZON_UNREACHABLE_LIMIT = 3;
+
+function waitForRetry(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export async function fetchHorizonTransaction(
@@ -516,39 +525,62 @@ export async function fetchHorizonTransaction(
   hash: string,
   fetchImpl: typeof fetch = fetch,
   timeoutMs = 10_000,
-): Promise<HorizonTransaction | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const base = horizonUrl.replace(/\/+$/, "");
-    const response = await fetchImpl(`${base}/transactions/${hash}`, {
-      headers: { Accept: "application/json" },
-      signal: controller.signal,
-    });
-    if (!response.ok) return null;
-    const payload = (await response.json()) as {
-      ledger?: unknown;
-      created_at?: unknown;
-      successful?: unknown;
-    };
-    const rawLedger = payload.ledger;
-    const ledger =
-      typeof rawLedger === "number"
-        ? rawLedger
-        : typeof rawLedger === "string" && /^\d+$/.test(rawLedger)
-          ? Number(rawLedger)
-          : NaN;
-    if (!Number.isInteger(ledger) || ledger <= 0) return null;
-    if (typeof payload.created_at !== "string" || !isValidTimestamp(payload.created_at)) {
-      return null;
+  retryDelayMs = HORIZON_RETRY_DELAY_MS,
+): Promise<HorizonLookup> {
+  const base = horizonUrl.replace(/\/+$/, "");
+  let lastError = "no response";
+  for (let attempt = 1; attempt <= HORIZON_MAX_ATTEMPTS; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let retryable = false;
+    try {
+      const response = await fetchImpl(`${base}/transactions/${hash}`, {
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (response.status === 404) return { status: "not_found" };
+      if (!response.ok) {
+        lastError = `HTTP ${response.status}`;
+        if (response.status === 429 || response.status >= 500) {
+          retryable = true;
+        } else {
+          return { status: "unreachable", error: lastError };
+        }
+      } else {
+        const payload = (await response.json()) as {
+          ledger?: unknown;
+          created_at?: unknown;
+          successful?: unknown;
+        };
+        if (payload.successful === false) return { status: "failed" };
+        const rawLedger = payload.ledger;
+        const ledger =
+          typeof rawLedger === "number"
+            ? rawLedger
+            : typeof rawLedger === "string" && /^\d+$/.test(rawLedger)
+              ? Number(rawLedger)
+              : NaN;
+        if (
+          !Number.isInteger(ledger) ||
+          ledger <= 0 ||
+          typeof payload.created_at !== "string" ||
+          !isValidTimestamp(payload.created_at)
+        ) {
+          return { status: "unreachable", error: "invalid Horizon transaction response" };
+        }
+        return { status: "found", ledger, createdAt: payload.created_at };
+      }
+    } catch (error) {
+      lastError = errorMessage(error);
+      retryable = true;
+    } finally {
+      clearTimeout(timer);
     }
-    if (payload.successful === false) return null;
-    return { ledger, createdAt: payload.created_at };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+    if (retryable && attempt < HORIZON_MAX_ATTEMPTS) {
+      await waitForRetry(retryDelayMs);
+    }
   }
+  return { status: "unreachable", error: lastError };
 }
 
 export interface WasmIdentityTarget {
@@ -702,7 +734,7 @@ export interface VerifyDeps {
   /** Release manifest template hashes and recorded instance deployed hashes. */
   releaseWasmHashes?: ReleaseWasmHashes | null;
   /** Horizon transaction ledger and close time for a recorded transaction hash. */
-  readHorizonTransaction?: (hash: string) => Promise<HorizonTransaction | null>;
+  readHorizonTransaction?: (hash: string) => Promise<HorizonLookup>;
   readLiveSettlementState?: (record: RunRecord, escrow: string) => Promise<LoanSettlementState | null>;
 }
 
@@ -961,6 +993,7 @@ export async function verifyRunRecord(
     return Number.isFinite(parsed) ? parsed : null;
   };
   let horizonChecked = 0;
+  let horizonUnreachableInRow = 0;
   if (!offline && !deps.readHorizonTransaction) {
     receiptProblems.push("Horizon ledger and time comparison unavailable (live lookup not configured)");
   }
@@ -998,24 +1031,46 @@ export async function verifyRunRecord(
       continue;
     }
     if (!offline && deps.readHorizonTransaction) {
-      const horizon = await deps.readHorizonTransaction(tx.hash);
-      if (!horizon) {
-        receiptProblems.push(`${tx.label}: Horizon transaction unavailable for ${tx.hash}`);
-        continue;
+      let horizon: HorizonLookup;
+      if (horizonUnreachableInRow >= HORIZON_UNREACHABLE_LIMIT) {
+        horizon = {
+          status: "unreachable",
+          error: `lookup stopped after ${HORIZON_UNREACHABLE_LIMIT} consecutive unreachable results`,
+        };
+      } else {
+        try {
+          horizon = await deps.readHorizonTransaction(tx.hash);
+        } catch (error) {
+          horizon = { status: "unreachable", error: errorMessage(error) };
+        }
       }
-      horizonChecked += 1;
-      const horizonMillis = timestampMillis(horizon.createdAt);
-      const receiptMillis = timestampMillis(receipt.createdAt);
-      if (
-        horizon.ledger !== receipt.ledger ||
-        horizonMillis === null ||
-        receiptMillis === null ||
-        horizonMillis !== receiptMillis
-      ) {
+      if (horizon.status === "found") {
+        horizonUnreachableInRow = 0;
+        horizonChecked += 1;
+        const horizonMillis = timestampMillis(horizon.createdAt);
+        const receiptMillis = timestampMillis(receipt.createdAt);
+        if (
+          horizon.ledger !== receipt.ledger ||
+          horizonMillis === null ||
+          receiptMillis === null ||
+          horizonMillis !== receiptMillis
+        ) {
+          receiptProblems.push(
+            `${tx.label}: Horizon ledger ${horizon.ledger} at ${horizon.createdAt} differs from receipt ledger ${receipt.ledger} at ${receipt.createdAt}`,
+          );
+          continue;
+        }
+      } else if (horizon.status === "not_found") {
+        horizonUnreachableInRow = 0;
+        receiptProblems.push(`${tx.label}: transaction not found on Horizon for ${tx.hash}`);
+      } else if (horizon.status === "failed") {
+        horizonUnreachableInRow = 0;
+        receiptProblems.push(`${tx.label}: Horizon says the transaction failed for ${tx.hash}`);
+      } else {
+        horizonUnreachableInRow += 1;
         receiptProblems.push(
-          `${tx.label}: Horizon ledger ${horizon.ledger} at ${horizon.createdAt} differs from receipt ledger ${receipt.ledger} at ${receipt.createdAt}`,
+          `${tx.label}: Horizon unreachable for ${tx.hash}: ${horizon.error}`,
         );
-        continue;
       }
     }
     receipts.set(tx.hash, receipt);
@@ -2010,7 +2065,7 @@ export function createVerifyDeps(options: VerifyCliDepsOptions): VerifyDeps {
       ? undefined
       : record.horizonUrl
         ? (hash) => fetchHorizonTransaction(record.horizonUrl!, hash, fetchImpl)
-        : async () => null,
+        : async () => ({ status: "unreachable" as const, error: "Horizon URL not configured" }),
     readLiveWasmHashes: options.offline
       ? undefined
       : (runRecord) => fetchLiveWasmHashes(runRecord, fetchImpl),

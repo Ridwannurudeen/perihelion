@@ -472,7 +472,9 @@ function depsFor(record: RunRecord) {
     releaseWasmHashes: { templates: { ...RELEASE_HASHES }, instances: {} },
     readHorizonTransaction: async (txHash: string) => {
       const receipt = receipts.get(txHash);
-      return receipt ? { ledger: receipt.ledger, createdAt: receipt.createdAt } : null;
+      return receipt
+        ? { status: "found" as const, ledger: receipt.ledger, createdAt: receipt.createdAt }
+        : { status: "not_found" as const };
     },
     readLiveSettlementState: async (): Promise<LoanSettlementState | null> => ({
       escrow: ESCROW_B,
@@ -803,9 +805,11 @@ describe("verifyRunRecord", () => {
     const original = deps.readHorizonTransaction;
     deps.readHorizonTransaction = async (txHash: string) => {
       const horizon = await original(txHash);
-      if (txHash === hash("aOpen")) return horizon ? { ...horizon, ledger: horizon.ledger + 1 } : null;
-      if (txHash === hash("aRepay")) {
-        return horizon ? { ...horizon, createdAt: "2026-12-21T00:00:00Z" } : null;
+      if (txHash === hash("aOpen") && horizon.status === "found") {
+        return { ...horizon, ledger: horizon.ledger + 1 };
+      }
+      if (txHash === hash("aRepay") && horizon.status === "found") {
+        return { ...horizon, createdAt: "2026-12-21T00:00:00Z" };
       }
       return horizon;
     };
@@ -820,6 +824,122 @@ describe("verifyRunRecord", () => {
       offline: true,
     });
     expect(offline.checks.find((entry) => entry.id === "transaction_receipts")?.ok).toBe(true);
+  });
+
+  it("returns distinct Horizon outcomes and retries transient failures", async () => {
+    const hash = "a".repeat(64);
+    let calls = 0;
+    const transient = (async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("network down");
+      if (calls === 2) return new Response("busy", { status: 503 });
+      return new Response(
+        JSON.stringify({
+          ledger: 123,
+          created_at: "2026-12-20T00:00:00Z",
+          successful: true,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+    expect(
+      await fetchHorizonTransaction("https://horizon.example", hash, transient, 1000, 1),
+    ).toEqual({ status: "found", ledger: 123, createdAt: "2026-12-20T00:00:00Z" });
+    expect(calls).toBe(3);
+
+    let notFoundCalls = 0;
+    const notFound = (async () => {
+      notFoundCalls += 1;
+      return new Response("not found", { status: 404 });
+    }) as unknown as typeof fetch;
+    expect(
+      await fetchHorizonTransaction("https://horizon.example", hash, notFound, 1000, 1),
+    ).toEqual({ status: "not_found" });
+    expect(notFoundCalls).toBe(1);
+
+    let failedCalls = 0;
+    const failed = (async () => {
+      failedCalls += 1;
+      return new Response(
+        JSON.stringify({
+          ledger: 123,
+          created_at: "2026-12-20T00:00:00Z",
+          successful: false,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+    expect(
+      await fetchHorizonTransaction("https://horizon.example", hash, failed, 1000, 1),
+    ).toEqual({ status: "failed" });
+    expect(failedCalls).toBe(1);
+
+    let unreachableCalls = 0;
+    const unavailable = (async () => {
+      unreachableCalls += 1;
+      return new Response("unavailable", { status: 429 });
+    }) as unknown as typeof fetch;
+    expect(
+      await fetchHorizonTransaction("https://horizon.example", hash, unavailable, 1000, 1),
+    ).toEqual({ status: "unreachable", error: expect.stringContaining("429") });
+    expect(unreachableCalls).toBe(3);
+  });
+
+  it("records Horizon outages without dropping receipts or accusing dependent checks", async () => {
+    const record = baseRecord();
+    const deps = depsFor(record);
+    let calls = 0;
+    deps.readHorizonTransaction = async () => {
+      calls += 1;
+      return { status: "unreachable", error: "timed out" };
+    };
+    const report = await verifyRunRecord(record, deps, {
+      expectedRevision: record.sourceRevision,
+    });
+    const receiptsCheck = report.checks.find((check) => check.id === "transaction_receipts");
+    expect(receiptsCheck).toMatchObject({ ok: false, source: "unavailable" });
+    expect(receiptsCheck?.detail).toContain("Horizon unreachable");
+    expect(receiptsCheck?.detail).not.toContain("differs");
+    expect(calls).toBe(3);
+    expect(report.ok).toBe(false);
+    for (const id of [
+      "loan_a_covered_open",
+      "loan_b_bidder_fill_unauthorized",
+      "redemption_pending_entry_removed",
+      "redemption_completion_transfer",
+      "redemption_completion",
+    ]) {
+      expect(report.checks.find((check) => check.id === id)?.ok).toBe(true);
+    }
+    expect(
+      report.checks.find((check) => check.id === "loan_b_bidder_fill_unauthorized")?.detail,
+    ).toContain("event=true");
+  });
+
+  it("reports not found, failed and unreachable Horizon lookups distinctly", async () => {
+    const record = baseRecord();
+    const deps = depsFor(record);
+    const receipts = receiptsFor(record);
+    deps.readHorizonTransaction = async (txHash) => {
+      if (txHash === hash("aOpen")) return { status: "not_found" };
+      if (txHash === hash("aRepay")) return { status: "failed" };
+      if (txHash === hash("bOpen")) {
+        return { status: "unreachable", error: "503 Service Unavailable" };
+      }
+      const receipt = receipts.get(txHash);
+      return receipt
+        ? { status: "found", ledger: receipt.ledger, createdAt: receipt.createdAt }
+        : { status: "unreachable", error: "missing fixture" };
+    };
+    const report = await verifyRunRecord(record, deps, {
+      expectedRevision: record.sourceRevision,
+    });
+    const receiptsCheck = report.checks.find((check) => check.id === "transaction_receipts");
+    expect(receiptsCheck).toMatchObject({ ok: false, source: "unavailable" });
+    const detail = receiptsCheck?.detail ?? "";
+    expect(detail).toContain("not found on Horizon");
+    expect(detail).toContain("Horizon says the transaction failed");
+    expect(detail).toContain("Horizon unreachable");
   });
 
   it("reads release template hashes and a Horizon transaction ledger and time", async () => {
@@ -844,6 +964,7 @@ describe("verifyRunRecord", () => {
         { status: 200, headers: { "content-type": "application/json" } },
       )) as unknown as typeof fetch;
     expect(await fetchHorizonTransaction("https://horizon.example", "a".repeat(64), fetchImpl)).toEqual({
+      status: "found",
       ledger: 123,
       createdAt: "2026-12-20T00:00:00Z",
     });
@@ -978,10 +1099,16 @@ describe("verifyRunRecord", () => {
     };
     paymentDeps.readHorizonTransaction = async (txHash: string) => {
       if (txHash === paymentHash) {
-        return { ledger: settleFixture.ledger, createdAt: settleFixture.createdAt };
+        return {
+          status: "found" as const,
+          ledger: settleFixture.ledger,
+          createdAt: settleFixture.createdAt,
+        };
       }
       const receipt = replacementReceipts.get(txHash);
-      return receipt ? { ledger: receipt.ledger, createdAt: receipt.createdAt } : null;
+      return receipt
+        ? { status: "found" as const, ledger: receipt.ledger, createdAt: receipt.createdAt }
+        : { status: "not_found" as const };
     };
     const paymentReport = await verifyRunRecord(replacement, paymentDeps);
     expect(paymentReport.checks.find((check) => check.id === "transaction_receipts")?.ok).toBe(true);
