@@ -269,7 +269,32 @@ describe("deployment state copy", () => {
     expect(rendered).toContain("make demo NETWORK=testnet");
     expect(rendered).toContain("26 Dec NOTE reserve unlock");
     expect(rendered).toContain("Stellar Testnet");
+    expect(rendered).toContain("Varial (formerly Freighter)");
+    expect(rendered).not.toContain("or Freighter");
     expect(rendered).not.toContain("ops lane");
+  });
+
+  it("uses the Varial name in the title signer panel", () => {
+    const rendered = renderToStaticMarkup(
+      createElement(NetworkProvider, {
+        deployment: DEPLOYMENT,
+        children: createElement(TitleMode, {
+          deployment: DEPLOYMENT,
+          wallet: WALLET,
+          signerSnapshot: null,
+          titleRefs: [],
+          deliveries: {},
+          titleHistory: HISTORY,
+          onTrackTitleEscrow: () => null,
+          performAction: PERFORM_ACTION,
+          actionCtx: null,
+          pendingKey: null,
+          onRecordDelivery: () => undefined,
+          latestReceipt: null,
+        }),
+      }),
+    );
+    expect(rendered).toContain("Varial (formerly Freighter)");
   });
 
   it("does not call the title demo an ops demo", () => {

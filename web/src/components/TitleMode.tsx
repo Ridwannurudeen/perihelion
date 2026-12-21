@@ -528,7 +528,7 @@ export function TitleMode({
         sources: ["titleDesk"],
         hint: (decoded) =>
           decoded.kind === "host"
-            ? "TitleDesk.deliver requires the desk admin's signature. Set the admin's key on a role (local or imported) or use Freighter with it."
+            ? "TitleDesk.deliver requires the desk admin's signature. Set the admin's key on a role (local or imported) or use Varial (formerly Freighter) with it."
             : undefined,
         successSummary: (result) =>
           `TitleDesk returned ${verdictLabel(verdictTag(result.delivery))} (pull ${describeOutcome(toOutcomeRecord(result.delivery.pull))}, probe ${describeOutcome(toOutcomeRecord(result.delivery.probe))}).`,
