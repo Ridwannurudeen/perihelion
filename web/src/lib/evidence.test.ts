@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { parseEvidence } from "./evidence";
 import Status from "../pages/Status";
-import realEvidence from "./fixtures/evidence-exporter-sample.json";
+import sampleEvidence from "./fixtures/evidence-exporter-sample.json";
 import localEvidence from "./fixtures/evidence-local.json";
 import testnetComplete from "./fixtures/evidence-testnet-complete.json";
 import testnetPendingRedemption from "./fixtures/evidence-testnet-redemption-pending.json";
@@ -653,6 +653,9 @@ describe("generated evidence parser", () => {
     );
     expect(rendered).toContain("make verify-demo");
     expect(rendered).toContain(
+      "receipts, token movements and on-chain state have been checked by the read-only verifier.",
+    );
+    expect(rendered).not.toContain(
       "not yet on a recorded testnet covered-market run",
     );
     expect(rendered).not.toContain("verifier is");
@@ -669,6 +672,9 @@ describe("generated evidence parser", () => {
     );
     expect(pendingRendered).not.toContain("Pending · runs 26–27 Dec</td>");
     expect(pendingRendered).not.toContain("Repaid and GATED returned");
+    expect(pendingRendered).toContain(
+      "not yet on a recorded testnet covered-market run",
+    );
 
     const invalid = renderToStaticMarkup(
       createElement(Status, {
@@ -680,7 +686,7 @@ describe("generated evidence parser", () => {
   });
 
   it("renders real exporter output with all four states and no contradiction of a completed run", () => {
-    const raw = realEvidence as unknown;
+    const raw = sampleEvidence as unknown;
     const view = parseEvidence(raw);
     expect(view.loaded).toBe(true);
     expect(view.error).toBeNull();
