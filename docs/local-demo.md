@@ -1,12 +1,14 @@
 # Local demo rehearsal
 
 `NETWORK=local make demo` (or `bash scripts/demo-local.sh`) rehearses the
-testnet demo through redemption request and title delivery on a local Stellar
-network, with no testnet transactions (`docs/testnet/runbook-dec26.md:172`).
-Redemption completion was separately demonstrated in the keeper's local
-long-redemption run (`keeper/test/local/long-redeem.result.md:23-32`). Local
-runs are local evidence, not testnet evidence, and simulations are labelled
-separately from confirmed transactions.
+testnet demo through the durable pause, the redemption request and completion
+(with `make demo-request` / `make demo-complete`) and title delivery on a local
+Stellar network, with no testnet transactions
+(`docs/testnet/runbook-dec26.md:49`). Redemption completion was also
+demonstrated earlier in the keeper's local long-redemption run
+(`keeper/test/local/long-redeem.result.md:23-32`). Local runs are local
+evidence, not testnet evidence, and simulations are labelled separately from
+confirmed transactions.
 
 ## Network and state files
 
@@ -96,6 +98,10 @@ reserve is applied in setup at ledger 462 with no wait.
 **This is LOCAL evidence, not testnet evidence.** The proof-4 console log
 records a full local run on commit `9056776`
 (`9056776732a0f8e476905c5ba9704a74031106bc`), run `20261221010632-2da137`.
+Main has since moved to `aa2cd06`: `6132bdd` and `aa2cd06` changed
+`scripts/demo.sh`, `keeper/src/verify-demo.ts` and source-revision resolution
+(`scripts/source_revision.py`), and this rehearsal was not repeated on those
+commits.
 
 - The demo exited 0 and saved the durable-pause record under
   `/tmp/ops-final/runs/local-20261221010632-2da137/run.json`. Loan B was
@@ -109,12 +115,13 @@ records a full local run on commit `9056776`
 - The completion transaction
   `4262d04a6e66df939da00916c2e25f74ff6fc76de16c012554398b1bc72f6b26`
   landed at ledger 17982, signed by `tdemo-20261221010632-2da137-outsider`.
-  It burned 198000000 NOTE and paid 198000000 GATED (19.8 GATED, meeting the
-  198000000 minimum).
-- `make verify-demo NETWORK=local RUN=20261221010632-2da137` exited 0 with
-  every check PASS, including `source_revision` (the source revision matches
-  the expected release revision), `contract_wasm_live` (5 of 5 expected live
-  identities matched), `loan_b_stranger_settlement`, `redemption_request` and
+  It paid 198000000 GATED stroops (19.8 GATED), meeting the 198000000 minimum,
+  for the 198000000 NOTE stroops burned by the request.
+- The verify-demo step exited 0 (`verify rc=0`) and reported
+  `run 20261221010632-2da137 network=local PASS`, with every check PASS, including
+  `source_revision` (the source revision matches the expected release
+  revision), `contract_wasm_live` (5 of 5 expected live identities matched),
+  `loan_b_stranger_settlement`, `redemption_request` and
   `redemption_completion`. `transaction_receipts` reports 117 recorded
   transactions with SUCCESS receipts.
 

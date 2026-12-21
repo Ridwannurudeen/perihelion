@@ -35,6 +35,8 @@ npm run typecheck  # tsc --noEmit
 npm run build      # tsc --noEmit && vite build
 ```
 
+The live site is https://perihelion.gudman.xyz.
+
 Release builds require the approved public origin:
 
 ```bash
