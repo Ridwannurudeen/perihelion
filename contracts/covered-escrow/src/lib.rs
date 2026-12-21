@@ -169,6 +169,14 @@ pub struct GatedWithdrawn {
     pub amount: i128,
 }
 
+#[contractevent(topics = ["loan_settled"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LoanSettled {
+    #[topic]
+    pub borrower: Address,
+    pub buyer: Address,
+}
+
 #[contract]
 pub struct CoveredEscrow;
 
@@ -475,6 +483,11 @@ impl CoveredEscrow {
         token::Client::new(&e, &loan.cash).transfer(&me, &loan.buyer, &loan.reserve);
         loan.status = Status::Settled;
         store(&e, &loan);
+        LoanSettled {
+            borrower: loan.borrower,
+            buyer: loan.buyer,
+        }
+        .publish(&e);
     }
 
     /// Bring any orphaned NOTE backing into the cover's shared redemption pool.
@@ -581,6 +594,11 @@ impl CoveredEscrow {
 
         loan.status = Status::Settled;
         store(&e, &loan);
+        LoanSettled {
+            borrower: loan.borrower,
+            buyer: loan.buyer,
+        }
+        .publish(&e);
     }
 
     /// Pull the borrower's deferred GATED after repayment. If the transfer
@@ -761,6 +779,11 @@ impl CoveredEscrow {
         require_empty_position(&e, &pool, &me);
         loan.status = Status::Settled;
         store(&e, &loan);
+        LoanSettled {
+            borrower: loan.borrower,
+            buyer: loan.buyer,
+        }
+        .publish(&e);
     }
 
     /// The buyer pulls all remaining GATED in the escrow (the excess above

@@ -3500,6 +3500,8 @@ fn buyer_cannot_block_repay_by_refusing_reserve() {
     assert_eq!(escrow.loan().status, Status::Settled);
     assert_eq!(f.usdc.token.balance(&buyer), 0);
     assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
+    let mut settled = soroban_sdk::Map::<Symbol, Val>::new(&f.env);
+    settled.set(Symbol::new(&f.env, "buyer"), buyer.clone().into_val(&f.env));
     assert_eq!(
         events,
         vec![
@@ -3508,6 +3510,11 @@ fn buyer_cannot_block_repay_by_refusing_reserve() {
                 escrow_id.clone(),
                 (Symbol::new(&f.env, "cash_held"), buyer.clone()).into_val(&f.env),
                 RESERVE.into_val(&f.env),
+            ),
+            (
+                escrow_id.clone(),
+                (Symbol::new(&f.env, "loan_settled"), borrower.clone()).into_val(&f.env),
+                settled.into_val(&f.env),
             ),
         ]
     );

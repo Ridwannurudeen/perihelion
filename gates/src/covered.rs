@@ -6,7 +6,7 @@ use soroban_sdk::{
     testutils::{Address as _, Events, MockAuth, MockAuthInvoke},
     vec,
     xdr::{ScErrorCode, ScErrorType},
-    Address, BytesN, Error, IntoVal, Symbol, Val, Vec,
+    Address, BytesN, Error, IntoVal, Map, Symbol, Val, Vec,
 };
 
 use crate::fixture::*;
@@ -332,9 +332,32 @@ fn repay_with_escrow_deauthorized(c: &Covered, deferred: i128) {
     let debt = c.cf.usdc_debt(&c.escrow.address);
     sign_repay(c, debt);
     let repaid = c.escrow.try_repay(&debt);
+    let events = f.env.events().all().filter_by_contract(&c.escrow.address);
     f.env.mock_all_auths();
     assert_eq!(repaid, Ok(Ok(())));
-    assert_gated_event(c, "borrower_gated_held", deferred);
+    let mut settled = Map::<Symbol, Val>::new(&f.env);
+    settled.set(
+        Symbol::new(&f.env, "buyer"),
+        c.buyer.clone().into_val(&f.env),
+    );
+    let expected: Vec<(Address, Vec<Val>, Val)> = vec![
+        &f.env,
+        (
+            c.escrow.address.clone(),
+            (
+                Symbol::new(&f.env, "borrower_gated_held"),
+                c.borrower.clone(),
+            )
+                .into_val(&f.env),
+            deferred.into_val(&f.env),
+        ),
+        (
+            c.escrow.address.clone(),
+            (Symbol::new(&f.env, "loan_settled"), c.borrower.clone()).into_val(&f.env),
+            settled.into_val(&f.env),
+        ),
+    ];
+    assert_eq!(events, expected);
 }
 
 fn assert_gated_event(c: &Covered, topic: &str, amount: i128) {
@@ -1089,4 +1112,87 @@ fn stranger_cannot_settle_zero_debt_with_collateral_left_before_maturity() {
     );
     assert_eq!(c.escrow.loan().status, Status::Open);
     assert!(!f.pool.get_positions(&escrow_id).collateral.is_empty());
+}
+#[test]
+fn loan_lifecycle_emits_events() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let e = &f.env;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    let reserve = 850 * SCALAR_7;
+    f.usdc.admin.mint(&buyer, &reserve);
+    let maturity = e.ledger().timestamp() + 30 * 24 * 3600;
+    let escrow_id = cf.cover.open_loan(&borrower, &buyer, &reserve, &maturity);
+    let mut opened = Map::<Symbol, Val>::new(e);
+    opened.set(Symbol::new(e, "borrower"), borrower.clone().into_val(e));
+    opened.set(Symbol::new(e, "buyer"), buyer.clone().into_val(e));
+    opened.set(Symbol::new(e, "reserve"), reserve.into_val(e));
+    opened.set(Symbol::new(e, "maturity"), maturity.into_val(e));
+    assert_eq!(
+        e.events().all().filter_by_contract(&cf.cover_id),
+        vec![
+            e,
+            (
+                cf.cover_id.clone(),
+                (Symbol::new(e, "loan_opened"), escrow_id.clone()).into_val(e),
+                opened.into_val(e),
+            ),
+        ]
+    );
+    f.gated.admin.set_authorized(&escrow_id, &true);
+    let escrow = CoveredEscrowClient::new(e, &escrow_id);
+    escrow.open(&COLLATERAL, &reserve);
+    f.jump_blocks(300_000);
+    f.set_note_price(0_9000000);
+    let auction = f.start_note_liquidation(&escrow_id);
+    align_to_elapsed(f, auction.block, 200);
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * reserve));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![&e, f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, reserve)],
+    );
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![&e, f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 1)],
+    );
+    let orphans = cf.cover.outstanding(&escrow_id) - note_backing(f, &escrow_id);
+    assert_eq!(orphans, 10 * SCALAR_7);
+    f.jump_blocks(1);
+    f.set_note_price(0_9000000);
+    e.mock_all_auths();
+    escrow.settle(&borrower, &0);
+    let events = e.events().all();
+    let mut settled = Map::<Symbol, Val>::new(e);
+    settled.set(Symbol::new(e, "buyer"), buyer.clone().into_val(e));
+    assert_eq!(
+        events.clone().filter_by_contract(&escrow_id),
+        vec![
+            e,
+            (
+                escrow_id.clone(),
+                (Symbol::new(e, "loan_settled"), borrower.clone()).into_val(e),
+                settled.into_val(e),
+            ),
+        ]
+    );
+    let mut pooled = Map::<Symbol, Val>::new(e);
+    pooled.set(Symbol::new(e, "notes"), orphans.into_val(e));
+    pooled.set(Symbol::new(e, "gated"), orphans.into_val(e));
+    assert_eq!(
+        events.filter_by_contract(&cf.cover_id),
+        vec![
+            e,
+            (
+                cf.cover_id.clone(),
+                (Symbol::new(e, "orphans_pooled"), escrow_id.clone()).into_val(e),
+                pooled.into_val(e),
+            ),
+        ]
+    );
 }

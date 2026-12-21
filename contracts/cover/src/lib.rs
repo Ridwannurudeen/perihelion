@@ -130,6 +130,26 @@ pub struct RedeemCancelled {
     pub amount: i128,
 }
 
+#[contractevent(topics = ["loan_opened"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LoanOpened {
+    #[topic]
+    pub escrow: Address,
+    pub borrower: Address,
+    pub buyer: Address,
+    pub reserve: i128,
+    pub maturity: u64,
+}
+
+#[contractevent(topics = ["orphans_pooled"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OrphansPooled {
+    #[topic]
+    pub escrow: Address,
+    pub notes: i128,
+    pub gated: i128,
+}
+
 #[contracttype]
 enum Key {
     Config,
@@ -330,8 +350,8 @@ impl Cover {
             config.gated.clone(),
             config.note.clone(),
             config.cash.clone(),
-            borrower,
-            buyer,
+            borrower.clone(),
+            buyer.clone(),
             reserve,
             maturity,
         );
@@ -357,6 +377,14 @@ impl Cover {
             .persistent()
             .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
         NoteClient::new(&e, &config.note).register(&escrow);
+        LoanOpened {
+            escrow: escrow.clone(),
+            borrower,
+            buyer,
+            reserve,
+            maturity,
+        }
+        .publish(&e);
         escrow
     }
 
@@ -430,6 +458,12 @@ impl Cover {
         let gated_key = Key::PooledGated;
         write_pooled(&e, &gated_key, read_pooled(&e, &gated_key) + gated_amount);
         write_outstanding(&e, &escrow, outstanding - orphans);
+        OrphansPooled {
+            escrow,
+            notes: orphans,
+            gated: gated_amount,
+        }
+        .publish(&e);
     }
 
     /// Fill all of a registered escrow's live liquidation auction from the
