@@ -79,6 +79,23 @@ function tokenEvent(
   };
 }
 
+function structEvent(entries: Array<[string, xdr.ScVal]>): xdr.ScVal {
+  return xdr.ScVal.scvMap(
+    entries.map(
+      ([key, value]) => new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(key), val: value }),
+    ),
+  );
+}
+
+function assetAmountMap(asset: string, amount: bigint): xdr.ScVal {
+  return xdr.ScVal.scvMap([
+    new xdr.ScMapEntry({
+      key: new Address(asset).toScVal(),
+      val: nativeToScVal(amount, { type: "i128" }),
+    }),
+  ]);
+}
+
 function contractEvent(spec: EventSpec): xdr.ContractEvent {
   const topics = spec.topics.map((topic, index) => {
     if (index === 0) return xdr.ScVal.scvSymbol(String(topic));
@@ -319,7 +336,10 @@ function baseRecord(): RunRecord {
 
 function receiptsFor(
   record: RunRecord,
-  options: { omitRedeemRemoval?: boolean } = {},
+  options: {
+    omitRedeemRemoval?: boolean;
+    events?: Partial<Record<TxLabel, EventSpec[]>>;
+  } = {},
 ): Map<string, ArchivedReceipt> {
   const ledgers: Record<TxLabel, number> = {
     aOpen: 10,
@@ -349,7 +369,19 @@ function receiptsFor(
       tokenEvent(USDC, "transfer", 17n * USDC_UNIT, POOL, BORROWER),
     ],
     bFill: [
-      { contract: POOL, topics: ["fill_auction", 0, ESCROW_B], data: nativeToScVal(1n, { type: "i128" }) },
+      {
+        contract: POOL,
+        topics: ["fill_auction", 0, ESCROW_B],
+        data: xdr.ScVal.scvVec([
+          new Address(OUTSIDER).toScVal(),
+          nativeToScVal(99n, { type: "i128" }),
+          structEvent([
+            ["bid", assetAmountMap(USDC, 17n * USDC_UNIT)],
+            ["block", nativeToScVal(255, { type: "u32" })],
+            ["lot", assetAmountMap(NOTE, 10n * USDC_UNIT)],
+          ]),
+        ]),
+      },
     ],
     bSettle: [],
     bClaim: [
@@ -357,7 +389,14 @@ function receiptsFor(
       tokenEvent(USDC, "transfer", 12n * USDC_UNIT, ESCROW_B, BUYER),
     ],
     bidderWithdraw: [
-      { contract: POOL, topics: ["withdraw_collateral", NOTE, OUTSIDER], data: nativeToScVal(1n, { type: "i128" }) },
+      {
+        contract: POOL,
+        topics: ["withdraw_collateral", NOTE, OUTSIDER],
+        data: xdr.ScVal.scvVec([
+          nativeToScVal(10n * USDC_UNIT, { type: "i128" }),
+          nativeToScVal(10n * USDC_UNIT, { type: "i128" }),
+        ]),
+      },
     ],
     request: [
       {
@@ -405,7 +444,7 @@ function receiptsFor(
             envelopeXdr: ENVELOPES[name],
             resultXdr: successResultXdr(),
             resultMetaXdr: metaXdr(
-              events[name] ?? [],
+              options.events?.[name] ?? events[name] ?? [],
               options.omitRedeemRemoval && name === "complete" ? [] : (removals[name] ?? []),
             ),
           };
@@ -443,6 +482,7 @@ interface FixtureOptions {
   completionConfirmation?: "confirmed" | "recorded-only";
   omitRedeemRemoval?: boolean;
   journalEntries?: JournalEntry[];
+  events?: Partial<Record<TxLabel, EventSpec[]>>;
 }
 
 function realJournalEntries(record: RunRecord, options: FixtureOptions): JournalEntry[] {
@@ -799,7 +839,7 @@ describe("verify-demo evidence export", () => {
     });
   });
 
-  it("accepts a sanitised real local journal line set", async () => {
+  it("accepts a byte-for-byte copy of the real local journal", async () => {
     tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-realjournal-"));
     const runsDir = path.join(tempDir, "runs");
     const out = path.join(tempDir, "evidence.json");
@@ -907,6 +947,105 @@ describe("verify-demo evidence export", () => {
     expect(errors.join("\n")).toContain("buyerReserveReturned");
   });
 
+  it("exports the bidder NOTE amounts when they match the archived receipt events", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-bidder-match-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    writeRunFixture(runsDir, baseRecord());
+
+    const result = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
+    expect(result.exitCode).toBe(0);
+    expect(result.evidence?.loans.B.cells.bidderPosition).toEqual({
+      display:
+        "10 NOTE seized; 10 NOTE withdrawn; GATED authorized while holding=false; GATED held 0 GATED",
+      verification: "archived",
+    });
+  });
+
+  it("refuses an edited noteCollateralSeized that disagrees with the archived fill_auction lot", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-seized-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    const record = baseRecord();
+    record.loanB = {
+      ...record.loanB!,
+      bidder: {
+        ...record.loanB!.bidder!,
+        noteCollateralSeized: String(11n * USDC_UNIT),
+      },
+    };
+    writeRunFixture(runsDir, record);
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+
+    const result = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
+    expect(result.exitCode).toBe(1);
+    expect(result.evidence).toBeNull();
+    expect(existsSync(out)).toBe(false);
+    expect(errors.join("\n")).toContain("noteCollateralSeized");
+  });
+
+  it("refuses an edited noteWithdrawn that disagrees with the archived withdraw_collateral amount", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-withdrawn-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    const record = baseRecord();
+    record.loanB = {
+      ...record.loanB!,
+      bidder: {
+        ...record.loanB!.bidder!,
+        noteWithdrawn: String(11n * USDC_UNIT),
+      },
+    };
+    writeRunFixture(runsDir, record);
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+
+    const result = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
+    expect(result.exitCode).toBe(1);
+    expect(result.evidence).toBeNull();
+    expect(existsSync(out)).toBe(false);
+    expect(errors.join("\n")).toContain("noteWithdrawn");
+  });
+
+  it("refuses when the archived fill_auction NOTE lot event is missing", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-nofill-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    writeRunFixture(runsDir, baseRecord(), { events: { bFill: [] } });
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+
+    const result = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
+    expect(result.exitCode).toBe(1);
+    expect(result.evidence).toBeNull();
+    expect(existsSync(out)).toBe(false);
+    expect(errors.join("\n")).toContain("loan_b_bidder_fill_unauthorized");
+  });
+
+  it("refuses when the archived withdraw_collateral NOTE event is missing", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-nowithdraw-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    writeRunFixture(runsDir, baseRecord(), { events: { bidderWithdraw: [] } });
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+
+    const result = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
+    expect(result.exitCode).toBe(1);
+    expect(result.evidence).toBeNull();
+    expect(existsSync(out)).toBe(false);
+    expect(errors.join("\n")).toContain("loan_b_bidder_note_position");
+  });
+
   it("omits the B borrowerPosition cell when the recorded escrow state is not the checked zero state", async () => {
     tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-bdebt-"));
     const runsDir = path.join(tempDir, "runs");
@@ -950,7 +1089,11 @@ describe("verify-demo evidence export", () => {
       checks: report.checks.filter((check) => check.id !== "loan_a_repayment_flows"),
     };
     expect(() =>
-      buildEvidence(record, missing, { journal: journal!, transactionSource: () => "archived" }),
+      buildEvidence(record, missing, {
+        journal: journal!,
+        transactionSource: () => "archived",
+        receiptEvents: () => null,
+      }),
     ).toThrow("check loan_a_repayment_flows missing");
     const unsupported = {
       ...report,
@@ -964,8 +1107,42 @@ describe("verify-demo evidence export", () => {
       buildEvidence(record, unsupported, {
         journal: journal!,
         transactionSource: () => "archived",
+        receiptEvents: () => null,
       }),
     ).toThrow("unsupported source unavailable");
+    expect(() =>
+      buildEvidence(record, report, {
+        journal: journal!,
+        transactionSource: () => "archived",
+        receiptEvents: () => null,
+      }),
+    ).toThrow("archived receipt for bidder fill transaction");
+    expect(() =>
+      buildEvidence(record, report, {
+        journal: journal!,
+        transactionSource: () => "archived",
+        receiptEvents: () => [],
+      }),
+    ).toThrow("fill_auction NOTE lot event missing");
+    const fillEvents = [
+      {
+        contract: record.contracts.pool,
+        name: "fill_auction",
+        topics: ["fill_auction", 0, ESCROW_B],
+        data: [
+          OUTSIDER,
+          99n,
+          { bid: { [USDC]: 17n * USDC_UNIT }, block: 255, lot: { [NOTE]: 10n * USDC_UNIT } },
+        ],
+      },
+    ];
+    expect(() =>
+      buildEvidence(record, report, {
+        journal: journal!,
+        transactionSource: () => "archived",
+        receiptEvents: (txHash) => (txHash.toLowerCase() === hash("bFill") ? fillEvents : []),
+      }),
+    ).toThrow("withdraw_collateral NOTE event missing");
   });
 
   it("refuses a run with an invalid updatedAt timestamp", async () => {

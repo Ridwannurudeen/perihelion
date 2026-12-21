@@ -11,11 +11,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { errorMessage } from "./logger.js";
 import {
   createVerifyDeps,
+  decodeTransactionMeta,
   listRuns,
   readArchivedReceipt,
   resolveExpectedRevision,
   selectRun,
   verifyRunRecord,
+  type DecodedEvent,
   type NetworkName,
   type RunRecord,
   type VerificationCheck,
@@ -122,6 +124,43 @@ function parseStroops(raw: string | undefined): bigint | null {
   return typeof raw === "string" && /^\d+$/.test(raw) ? BigInt(raw) : null;
 }
 
+function archivedFillLotAmount(
+  events: readonly DecodedEvent[],
+  pool: string,
+  escrow: string,
+  note: string,
+): bigint | null {
+  for (const event of events) {
+    if (event.contract !== pool || event.name !== "fill_auction") continue;
+    if (String(event.topics[1]) !== "0" || event.topics[2] !== escrow) continue;
+    const data = event.data;
+    if (!Array.isArray(data) || data.length < 3) continue;
+    const details = data[2];
+    if (!isRecord(details)) continue;
+    const lot = details.lot;
+    if (!isRecord(lot)) continue;
+    const amount = lot[note];
+    if (typeof amount === "bigint") return amount;
+  }
+  return null;
+}
+
+function archivedWithdrawNoteAmount(
+  events: readonly DecodedEvent[],
+  pool: string,
+  note: string,
+  holder: string,
+): bigint | null {
+  for (const event of events) {
+    if (event.contract !== pool || event.name !== "withdraw_collateral") continue;
+    if (event.topics[1] !== note || event.topics[2] !== holder) continue;
+    const data = event.data;
+    if (!Array.isArray(data) || typeof data[0] !== "bigint") continue;
+    return data[0];
+  }
+  return null;
+}
+
 function sourceOf(report: VerificationReport, checkId: string): EvidenceSource {
   const check = report.checks.find((entry) => entry.id === checkId);
   if (!check) {
@@ -163,6 +202,7 @@ export function readRunJournal(runsDir: string, runDirName: string): JournalEntr
 export interface EvidenceBuildContext {
   journal: readonly JournalEntry[];
   transactionSource: (hash: string) => EvidenceSource;
+  receiptEvents: (hash: string) => readonly DecodedEvent[] | null;
 }
 
 export function requiredChecks(record: RunRecord, report: VerificationReport): VerificationCheck[] {
@@ -408,12 +448,66 @@ export function buildEvidence(
   const bWithdrawn = formatAmount(bidder?.noteWithdrawn, "NOTE");
   const bBidderGated = formatAmount(bidder?.gatedBalanceWhileHolding, "GATED");
   if (bSeized && bWithdrawn && bBidderGated) {
+    const bidderCellSource = sourceOf(report, "loan_b_bidder_note_position");
+    sourceOf(report, "loan_b_bidder_fill_unauthorized");
+    if (!isTxHash(loanB.bidderFillTx)) {
+      throw new Error("cannot build verified evidence: loanB.bidderFillTx missing or invalid");
+    }
+    if (!isTxHash(bidder?.repayWithdrawTx)) {
+      throw new Error("cannot build verified evidence: loanB.bidder.repayWithdrawTx missing or invalid");
+    }
+    const fillEvents = context.receiptEvents(loanB.bidderFillTx.toLowerCase());
+    if (fillEvents === null) {
+      throw new Error(
+        `cannot build verified evidence: archived receipt for bidder fill transaction ${loanB.bidderFillTx} missing`,
+      );
+    }
+    const withdrawEvents = context.receiptEvents(bidder.repayWithdrawTx.toLowerCase());
+    if (withdrawEvents === null) {
+      throw new Error(
+        `cannot build verified evidence: archived receipt for bidder withdrawal transaction ${bidder.repayWithdrawTx} missing`,
+      );
+    }
+    const fillLot = archivedFillLotAmount(
+      fillEvents,
+      record.contracts.pool,
+      loanB.escrow,
+      record.contracts.note,
+    );
+    if (fillLot === null) {
+      throw new Error(
+        `cannot build verified evidence: archived fill_auction NOTE lot event missing for ${loanB.bidderFillTx}`,
+      );
+    }
+    const withdrawnNote = archivedWithdrawNoteAmount(
+      withdrawEvents,
+      record.contracts.pool,
+      record.contracts.note,
+      String(bidder?.address ?? ""),
+    );
+    if (withdrawnNote === null) {
+      throw new Error(
+        `cannot build verified evidence: archived withdraw_collateral NOTE event missing for bidder ${String(bidder?.address)}`,
+      );
+    }
+    const seizedStroops = parseStroops(bidder?.noteCollateralSeized);
+    if (seizedStroops !== fillLot) {
+      throw new Error(
+        `cannot build verified evidence: loanB.bidder.noteCollateralSeized ${String(bidder?.noteCollateralSeized)} does not match archived fill_auction NOTE lot ${fillLot.toString()}`,
+      );
+    }
+    const withdrawnStroops = parseStroops(bidder?.noteWithdrawn);
+    if (withdrawnStroops !== withdrawnNote) {
+      throw new Error(
+        `cannot build verified evidence: loanB.bidder.noteWithdrawn ${String(bidder?.noteWithdrawn)} does not match archived withdraw_collateral NOTE amount ${withdrawnNote.toString()}`,
+      );
+    }
     addCell(
       cellsB,
       "bidderPosition",
       observation(
         `${bSeized} seized; ${bWithdrawn} withdrawn; GATED authorized while holding=${String(bidder?.gatedAuthorizedWhileHolding)}; GATED held ${bBidderGated}`,
-        sourceOf(report, "loan_b_bidder_note_position"),
+        bidderCellSource,
       ),
     );
   }
@@ -693,6 +787,11 @@ export async function runExportCli(
       journal,
       transactionSource: (hash) =>
         readArchivedReceipt(options.runsDir, selected.run, hash) ? "archived" : "live",
+      receiptEvents: (hash) => {
+        const receipt = readArchivedReceipt(options.runsDir, selected.run, hash);
+        if (typeof receipt?.resultMetaXdr !== "string") return null;
+        return decodeTransactionMeta(receipt.resultMetaXdr, []).events;
+      },
     });
   } catch (error) {
     console.error(`cannot build verified evidence: ${errorMessage(error)}`);

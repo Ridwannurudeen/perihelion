@@ -396,7 +396,7 @@ Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection w
 
 ## Tests
 
-- `npm test` runs 218 Vitest unit tests across 14 files: position/orphan/shortfall rounding,
+- `npm test` runs 223 Vitest unit tests across 14 files: position/orphan/shortfall rounding,
   every decision rule and boundary (including pending redeem readiness, the
   payout-floor log, zero-bid live-auction settle simulation, degraded
   redemption skipping, action ordering, deferred redemption after failed or
@@ -426,8 +426,8 @@ Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection w
   complete verified run, a failed check writing nothing, a request-only run
   with pending redemption, `--dry-run`, missing or unconfirmed journal entries,
   real script journal shapes (`request_confirmed`/`request_recorded`,
-  `completion_recorded`, `tx_confirmed label=complete_redeem`, a sanitised real
-  local journal fixture), rejection of a `tx_signed`-only request, edited
+  `completion_recorded`, `tx_confirmed label=complete_redeem`, a byte-for-byte
+  copy of the real local journal with no secrets), rejection of a `tx_signed`-only request, edited
   unverified cell fields, missing or unsupported check sources, invalid
   `updatedAt`, `simulated`/`unavailable` source blocking, live wasm/settlement
   check failures, missing completion storage removal, nested `--out`
@@ -470,7 +470,10 @@ transactions, `request_confirmed` or `request_recorded` tied to the recorded
 request hash, and `completion_recorded` or `tx_confirmed` (`label=complete_redeem`)
 tied to the recorded completion hash. Cells show only values checked by a
 passing verification check (recorded amounts are cross-checked against checked
-inputs, otherwise the cell is omitted), labelled with that check's source.
+inputs, otherwise the cell is omitted), labelled with that check's source. The
+Loan B bidder cell's seized and withdrawn NOTE amounts must match the archived
+`fill_auction` NOTE lot and `withdraw_collateral` NOTE event amounts or the
+export refuses.
 
 The output is written atomically (temp file plus rename) to `--out`, defaulting
 to repo-root `deployments/evidence.json`; `--dry-run` prints the JSON to stdout
