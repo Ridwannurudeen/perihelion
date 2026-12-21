@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ms, position, track } from "./motion";
-import { ExternalIcon } from "./components/icons";
 import { Launch } from "./Site";
 import LiveProof from "./LiveProof";
 
@@ -254,7 +253,6 @@ export default function Landing() {
               {claim}
               <a href={`/security#${test}`}>
                 <code>{test}</code>
-                <ExternalIcon size={17} />
               </a>
             </li>
           ))}
@@ -275,9 +273,7 @@ export default function Landing() {
             reserve, deploy the rest of the market and run a loan through
             redemption.
           </p>
-          <a href="/status#schedule">
-            Deployment steps <ExternalIcon />
-          </a>
+          <a href="/status#schedule">Deployment steps</a>
         </div>
       </section>
     </main>

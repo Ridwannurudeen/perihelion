@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { pages, type Article } from "./routes";
-import { ExternalIcon, LogoMark } from "./components/icons";
+import { LogoMark } from "./components/icons";
 import { Inline } from "./Inline";
 import "./landing.css";
 
@@ -11,7 +11,7 @@ function sourceRepoUrl(): string {
 export function Launch() {
   return (
     <a className="launch" href="/app">
-      Open app <ExternalIcon size={18} />
+      Open app
     </a>
   );
 }
