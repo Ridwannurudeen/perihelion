@@ -348,6 +348,7 @@ PY
   expect journal_locks_shared_target
 
   identity_attempt_prefers_newest_timestamp() (
+    local layout=${1:-journal-newer}
     dir=$(mktemp -d "$ROOT/.identity-attempt-test.XXXXXX") || exit 1
     trap 'rm -rf "$dir"' EXIT
     mkdir -p "$dir/receipts"
@@ -361,27 +362,31 @@ PY
     : >"$STATE"; : >"$TXS"; : >"$LOG"; : >"$JOURNAL"
     identity=$(gate_identity_key pool_supply_usdc) || return 1
     confirmed=$(printf '%064d' 42)
-    python3 - "$LOG.journal.jsonl" "$JOURNAL" "$identity" "$confirmed" <<'PY'
+    python3 - "$LOG.journal.jsonl" "$JOURNAL" "$identity" "$confirmed" "$layout" <<'PY'
 import json, sys
-log_journal, journal, identity, confirmed = sys.argv[1:]
+log_journal, journal, identity, confirmed, layout = sys.argv[1:]
 old = "2026-12-20T00:00:00Z"
 new = "2026-12-20T00:00:01Z"
-with open(log_journal, "w", encoding="utf-8") as f:
-    for entry in (
-        {"ts": old, "action": "action_start", "label": "pool_supply_usdc", "identity": identity,
-         "opKey": "pool_supply_usdc", "attempt": "attempt-old"},
-        {"ts": old, "action": "tx_failed", "label": "pool_supply_usdc", "identity": identity,
-         "opKey": "pool_supply_usdc", "attempt": "attempt-old"},
-    ):
-        f.write(json.dumps(entry) + "\n")
-with open(journal, "w", encoding="utf-8") as f:
-    for entry in (
-        {"ts": new, "action": "action_start", "label": "pool_supply_usdc", "identity": identity,
-         "opKey": "pool_supply_usdc", "attempt": "attempt-new"},
-        {"ts": new, "action": "tx", "label": "pool_supply_usdc", "identity": identity,
-         "opKey": "pool_supply_usdc", "attempt": "attempt-new", "hash": confirmed},
-    ):
-        f.write(json.dumps(entry) + "\n")
+older = (
+    {"ts": old, "action": "action_start", "label": "pool_supply_usdc", "identity": identity,
+     "opKey": "pool_supply_usdc", "attempt": "attempt-old"},
+    {"ts": old, "action": "tx_failed", "label": "pool_supply_usdc", "identity": identity,
+     "opKey": "pool_supply_usdc", "attempt": "attempt-old"},
+)
+newer = (
+    {"ts": new, "action": "action_start", "label": "pool_supply_usdc", "identity": identity,
+     "opKey": "pool_supply_usdc", "attempt": "attempt-new"},
+    {"ts": new, "action": "tx", "label": "pool_supply_usdc", "identity": identity,
+     "opKey": "pool_supply_usdc", "attempt": "attempt-new", "hash": confirmed},
+)
+if layout == "swapped":
+    files = ((journal, older), (log_journal, newer))
+else:
+    files = ((journal, newer), (log_journal, older))
+for path, entries in files:
+    with open(path, "w", encoding="utf-8") as f:
+        for entry in entries:
+            f.write(json.dumps(entry) + "\n")
 PY
     post_pool_supply() { return 0; }
     horizon_tx_json() { echo '{"ledger":10}'; }
@@ -407,6 +412,7 @@ if len(done) != 1:
 PY
   )
   expect identity_attempt_prefers_newest_timestamp
+  expect identity_attempt_prefers_newest_timestamp swapped
 
   redemption_scripts_take_state_lock() (
     base=$(mktemp -d "$ROOT/.state-lock-test.XXXXXX") || exit 1
