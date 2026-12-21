@@ -630,6 +630,7 @@ export interface VerificationReport {
   run: string;
   network: string;
   ok: boolean;
+  expectedRevisionSource: RevisionSource | null;
   checks: VerificationCheck[];
 }
 
@@ -716,6 +717,7 @@ export interface VerifyRunOptions {
   network?: NetworkName;
   workspaceRevision?: string | null;
   expectedRevision?: string | null;
+  expectedRevisionSource?: RevisionSource | null;
 }
 
 /**
@@ -1494,6 +1496,7 @@ export async function verifyRunRecord(
     run: record.run,
     network: record.network,
     ok: checks.every((check) => check.ok),
+    expectedRevisionSource: options.expectedRevisionSource ?? null,
     checks,
   };
 }
@@ -1628,9 +1631,13 @@ function readTrimmedFile(file: string): string | null {
   }
 }
 
+export function mapWindowsDrivePath(location: string): string {
+  return `/mnt/${location[0].toLowerCase()}/${location.slice(3).replace(/\\/g, "/")}`;
+}
+
 function resolveGitPath(root: string, location: string): string {
   if (process.platform !== "win32" && /^[A-Za-z]:[/\\]/.test(location)) {
-    return `/mnt/${location[0].toLowerCase()}/${location.slice(3).replace(/\\/g, "/")}`;
+    return mapWindowsDrivePath(location);
   }
   return path.resolve(root, location.replace(/\\/g, path.sep));
 }
@@ -1824,6 +1831,7 @@ export async function runVerifyCli(
     network: options.network,
     workspaceRevision: workspace?.revision ?? null,
     expectedRevision: expected?.revision ?? null,
+    expectedRevisionSource: expected?.source ?? null,
   });
   if (options.json) {
     console.log(JSON.stringify(report, null, 2));

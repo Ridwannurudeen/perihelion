@@ -33,7 +33,7 @@ fi
 if [ "${1:-}" = --recovery-unit ]; then
   set -e
   # Exercise the production shell functions with deterministic network replies.
-  eval "$(sed -n '/^holder_xlm_stroops() {$/,/^}$/p; /^preflight_demo_funding() {$/,/^}$/p; /^fmt_amt() {$/,/^}$/p; /^append_demo_tx_record() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+  eval "$(sed -n '/^holder_xlm_stroops() {$/,/^}$/p; /^preflight_demo_funding() {$/,/^}$/p; /^fmt_amt() {$/,/^}$/p; /^append_demo_tx_record() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p; /^resolve_source_revision() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
   eval "$(sed -n '/^invalidate_active_pointer() {$/,/^}$/p' "$SCRIPTS/demo-local.sh")"
   eval "$(sed -n '/^abort_lookup() {$/,/^}$/p; /^remove_local_deployment_file() {$/,/^}$/p; /^clear_local_deployment_state() {$/,/^}$/p' "$SCRIPTS/demo-local.sh")"
   tmp=$(mktemp -d)
@@ -481,6 +481,104 @@ PY
     }
     expect harness_refuses_concurrent_container
   fi
+
+  rev_loose=$(printf 'a%.0s' {1..40})
+  rev_tag=$(printf 'b%.0s' {1..40})
+  rev_peel=$(printf 'c%.0s' {1..40})
+  rev_packed=$(printf 'd%.0s' {1..40})
+  rev_detached=$(printf 'e%.0s' {1..40})
+  rev_worktree=$(printf 'f%.0s' {1..40})
+  rev_common_packed=$(printf '0%.0s' {1..40})
+  rev_win=$(printf '9%.0s' {1..40})
+  rev_root="$tmp/revision"
+  mkdir -p "$rev_root/loose/.git/refs/heads" "$rev_root/packed/.git" "$rev_root/detached/.git"
+  printf 'ref: refs/heads/main\n' >"$rev_root/loose/.git/HEAD"
+  printf '%s\n' "$rev_loose" >"$rev_root/loose/.git/refs/heads/main"
+  printf 'ref: refs/heads/packed\n' >"$rev_root/packed/.git/HEAD"
+  {
+    printf '# pack-refs with: peeled fully-peeled sorted\n'
+    printf '%s refs/tags/v1\n' "$rev_tag"
+    printf '^%s\n' "$rev_peel"
+    printf '%s refs/heads/packed\n' "$rev_packed"
+  } >"$rev_root/packed/.git/packed-refs"
+  printf '%s\n' "$rev_detached" >"$rev_root/detached/.git/HEAD"
+  mkdir -p "$rev_root/main/.git/refs/heads/audit" "$rev_root/main/.git/worktrees/lane" "$rev_root/lane"
+  printf 'gitdir: ../main/.git/worktrees/lane\n' >"$rev_root/lane/.git"
+  printf '../..\n' >"$rev_root/main/.git/worktrees/lane/commondir"
+  printf 'ref: refs/heads/audit/lane\n' >"$rev_root/main/.git/worktrees/lane/HEAD"
+  printf '%s\n' "$rev_worktree" >"$rev_root/main/.git/refs/heads/audit/lane"
+  mkdir -p "$rev_root/wtmain/.git/worktrees/wt" "$rev_root/wtlane"
+  printf 'gitdir: %s\n' "$rev_root/wtmain/.git/worktrees/wt" >"$rev_root/wtlane/.git"
+  printf '../..\n' >"$rev_root/wtmain/.git/worktrees/wt/commondir"
+  printf 'ref: refs/heads/audit/packed\n' >"$rev_root/wtmain/.git/worktrees/wt/HEAD"
+  {
+    printf '# pack-refs with: peeled fully-peeled sorted\n'
+    printf '%s refs/tags/v1\n' "$rev_tag"
+    printf '^%s\n' "$rev_peel"
+    printf '%s refs/heads/audit/packed\n' "$rev_common_packed"
+  } >"$rev_root/wtmain/.git/packed-refs"
+  mkdir -p "$tmp/no-git-bin" "$tmp/no-repo"
+  ln -s "${PERIHELION_TEST_PYTHON:-$(command -v python3)}" "$tmp/no-git-bin/python3"
+  resolves_without_git() (
+    local root=$1 expected=$2
+    PATH="$tmp/no-git-bin" ROOT="$root" RESUME=0 RUN_DIR="$tmp/absent-run" SCRIPTS="$SCRIPTS"
+    [ "$(resolve_source_revision)" = "$expected" ]
+  )
+  expect resolves_without_git "$rev_root/loose" "$rev_loose"
+  expect resolves_without_git "$rev_root/packed" "$rev_packed"
+  expect resolves_without_git "$rev_root/detached" "$rev_detached"
+  expect resolves_without_git "$rev_root/lane" "$rev_worktree"
+  expect resolves_without_git "$rev_root/wtlane" "$rev_common_packed"
+  resumes_recorded_revision() (
+    mkdir -p "$tmp/resumed-run"
+    printf '{"run":"fixture","sourceRevision":"%s"}\n' "$rev_detached" >"$tmp/resumed-run/run.json"
+    PATH="$tmp/no-git-bin" ROOT="$tmp/no-repo" RESUME=1 RUN_DIR="$tmp/resumed-run" SCRIPTS="$SCRIPTS"
+    [ "$(resolve_source_revision)" = "$rev_detached" ]
+  )
+  expect resumes_recorded_revision
+  prefers_recorded_revision_over_current_head() (
+    mkdir -p "$tmp/resumed-run-head"
+    printf '{"run":"fixture","sourceRevision":"%s"}\n' "$rev_detached" >"$tmp/resumed-run-head/run.json"
+    PATH="$tmp/no-git-bin" ROOT="$rev_root/loose" RESUME=1 RUN_DIR="$tmp/resumed-run-head" SCRIPTS="$SCRIPTS"
+    [ "$(resolve_source_revision)" = "$rev_detached" ]
+  )
+  expect prefers_recorded_revision_over_current_head
+  fresh_run_requires_revision() (
+    PATH="$tmp/no-git-bin" ROOT="$tmp/no-repo" RESUME=0 RUN_DIR="$tmp/absent-run" SCRIPTS="$SCRIPTS"
+    ! resolve_source_revision
+  )
+  expect fresh_run_requires_revision
+  resolves_windows_form_gitdir() (
+    local dir drive rest win rc=1
+    dir=$(mktemp -d "$ROOT/.revision-win.XXXXXX") || return 1
+    trap '/bin/rm -rf "$dir"' EXIT
+    [[ "$dir" =~ ^/mnt/([a-z])/(.*)$ ]] || return 0
+    drive=${BASH_REMATCH[1]}
+    rest=${BASH_REMATCH[2]}
+    win="${drive^^}:/$rest/gitdir"
+    mkdir -p "$dir/gitdir/refs/heads" "$dir/repo"
+    printf 'ref: refs/heads/main\n' >"$dir/gitdir/HEAD"
+    printf '%s\n' "$rev_win" >"$dir/gitdir/refs/heads/main"
+    printf 'gitdir: %s\n' "$win" >"$dir/repo/.git"
+    if PATH="$tmp/no-git-bin" ROOT="$dir/repo" RESUME=0 RUN_DIR="$tmp/absent-run" SCRIPTS="$SCRIPTS" &&
+      [ "$(resolve_source_revision)" = "$rev_win" ]; then
+      rc=0
+    fi
+    return "$rc"
+  )
+  expect resolves_windows_form_gitdir
+
+  python3 - "$SCRIPTS/source_revision.py" <<'PY' || failures=$((failures + 1))
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("source_revision", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+spec.loader.exec_module(module)
+assert module.map_windows_drive("C:/repo/.git") == "/mnt/c/repo/.git"
+assert module.map_windows_drive("D:\\work\\lane\\.git") == "/mnt/d/work/lane/.git"
+assert module.map_windows_drive("e:/tmp/x") == "/mnt/e/tmp/x"
+print("PASS windows drive mapping for any drive letter")
+PY
   [ "$failures" -eq 0 ]
   exit
 fi

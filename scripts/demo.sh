@@ -121,79 +121,36 @@ if [ "$RESUME" != 1 ]; then
   : >"$PERIHELION_JOURNAL"
 fi
 
-SOURCE_REVISION=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
-if [[ ! $SOURCE_REVISION =~ ^[0-9a-f]{40}$ ]] && [ -e "$ROOT/.git" ]; then
-  SOURCE_REVISION=$(python3 - "$ROOT/.git" <<'PY' || true
-import pathlib, re, sys
-
-commit = re.compile(r"^[0-9a-f]{40}$")
-
-def to_wsl(value: str) -> str:
-    if re.match(r"^[A-Za-z]:[/\\]", value):
-        return "/mnt/" + value[0].lower() + "/" + value[3:].replace("\\", "/")
-    return value.replace("\\", "/")
-
-def read_text(path: pathlib.Path) -> str:
-    return path.read_text(encoding="utf-8").strip()
-
-git_path = pathlib.Path(sys.argv[1])
-if git_path.is_file():
-    pointer = read_text(git_path)
-    if not pointer.startswith("gitdir:"):
-        raise SystemExit(1)
-    location = to_wsl(pointer[len("gitdir:"):].strip())
-    if not location:
-        raise SystemExit(1)
-    gitdir = pathlib.Path(location)
-    if not gitdir.is_absolute():
-        gitdir = (git_path.parent / gitdir).resolve()
-elif git_path.is_dir():
-    gitdir = git_path.resolve()
-else:
-    raise SystemExit(1)
-
-common = gitdir
-common_file = gitdir / "commondir"
-if common_file.exists():
-    common_location = to_wsl(read_text(common_file))
-    if not common_location:
-        raise SystemExit(1)
-    common_path = pathlib.Path(common_location)
-    common = common_path if common_path.is_absolute() else (gitdir / common_path).resolve()
-
-head = read_text(gitdir / "HEAD")
-if commit.match(head):
-    print(head)
-    raise SystemExit(0)
-if not head.startswith("ref:"):
-    raise SystemExit(1)
-ref = head[len("ref:"):].strip()
-if not ref:
-    raise SystemExit(1)
-for base in (gitdir, common):
-    ref_file = base / ref
-    if ref_file.is_file():
-        value = read_text(ref_file)
-        if commit.match(value):
-            print(value)
-            raise SystemExit(0)
-for base in (gitdir, common):
-    packed = base / "packed-refs"
-    if not packed.is_file():
-        continue
-    for line in packed.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith(("#", "^")):
-            continue
-        parts = line.split()
-        if len(parts) == 2 and parts[1] == ref and commit.match(parts[0]):
-            print(parts[0])
-            raise SystemExit(0)
-raise SystemExit(1)
+resolve_source_revision() {
+  if [ "$RESUME" = 1 ] && [ -f "$RUN_DIR/run.json" ]; then
+    local recorded
+    recorded=$(python3 - "$RUN_DIR/run.json" <<'PY'
+import json, re, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        value = json.load(f).get("sourceRevision")
+except (OSError, ValueError, AttributeError):
+    value = None
+print(value if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) else "")
 PY
 )
-fi
-if [[ ! $SOURCE_REVISION =~ ^[0-9a-f]{40}$ ]]; then
+    if [[ $recorded =~ ^[0-9a-f]{40}$ ]]; then
+      printf '%s\n' "$recorded"
+      return 0
+    fi
+  fi
+  local revision
+  revision=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
+  if [[ ! $revision =~ ^[0-9a-f]{40}$ ]] && [ -e "$ROOT/.git" ]; then
+    revision=$(python3 "$SCRIPTS/source_revision.py" "$ROOT/.git" 2>/dev/null || true)
+  fi
+  if [[ ! $revision =~ ^[0-9a-f]{40}$ ]]; then
+    return 1
+  fi
+  printf '%s\n' "$revision"
+}
+
+if ! SOURCE_REVISION=$(resolve_source_revision); then
   echo "demo: cannot resolve source revision from $ROOT" >&2
   exit 1
 fi
@@ -485,7 +442,7 @@ if [ "$RESUME" = 1 ]; then
   journal run_resume run="$RUN_ID" runDir="$RUN_DIR"
   echo "Resuming active demonstration run $RUN_ID from $RUN_DIR"
 else
-  journal run_start run="$RUN_ID" runDir="$RUN_DIR" sourceRevision="${SOURCE_REVISION:-unknown}"
+  journal run_start run="$RUN_ID" runDir="$RUN_DIR" sourceRevision="$SOURCE_REVISION"
   sync_run_json
   write_active_file running
 fi
@@ -814,7 +771,7 @@ write_run_record() {
   done <"$DEMO_TX_RECORDS"
   holder_address=$(addr tidelock-holder)
   title_admin=$(addr tidelock-desk 2>/dev/null || true)
-  python3 - "$RUN_DIR" "$RUN_ID" "$NETWORK" "${SOURCE_REVISION:-}" \
+  python3 - "$RUN_DIR" "$RUN_ID" "$NETWORK" "$SOURCE_REVISION" \
     "$DEMO_TX_RECORDS" "$STATE_JSON" "$RUNS_DIR" "$ACTIVE_FILE" "$PAUSED_AT" \
     "$BUYER_KEY" "$BUYER" "$BORROWER_KEY" "$BORROWER" \
     "$OUTSIDER_KEY" "$OUTSIDER" "$STRANGER_KEY" "$STRANGER" \
