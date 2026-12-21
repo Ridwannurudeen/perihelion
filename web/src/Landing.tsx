@@ -213,7 +213,7 @@ function Orbit() {
 
 export default function Landing() {
   return (
-    <main>
+    <main id="content" tabIndex={-1}>
       <section className="intro">
         <div>
           <h1>Every loan starts with a buyer.</h1>
