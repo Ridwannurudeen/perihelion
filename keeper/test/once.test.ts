@@ -228,9 +228,13 @@ describe("once mode outcome reporting", () => {
       loans: [ORPHANED_LOAN],
       redeemRequests: [READY_REDEEM],
     });
-    mocks.readLoanStates.mockRejectedValue(
-      new Error("connect ETIMEDOUT 127.0.0.1:8010"),
-    );
+    mocks.readLoanStates.mockImplementation(async (...args: unknown[]) => {
+      const options = args[0] as
+        | { onLoanError?: (escrow: string, error: string) => void }
+        | undefined;
+      options?.onLoanError?.(ESCROW, "connect ETIMEDOUT 127.0.0.1:8010");
+      return [];
+    });
     const lines: string[] = [];
 
     await expect(runCli(["once"], env, loggerInto(lines))).rejects.toThrow(

@@ -205,16 +205,25 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
       const escrowIds = [...new Set(orphanSensitive.map(({ action }) => action.escrow))];
       try {
         const afterLoans = await readLoanStates(readOptions, escrowIds);
-        const remaining = afterLoans
-          .map((loan) => ({
-            escrow: loan.escrow,
-            orphans: orphansFrom(loan.outstanding, loan.noteCollateral),
-          }))
-          .filter((entry) => entry.orphans > 0n);
-        if (remaining.length > 0) {
-          deferReason = `orphans remain outstanding: ${remaining
-            .map((entry) => `${entry.escrow} orphans=${entry.orphans}`)
-            .join("; ")}`;
+        const returned = new Set(afterLoans.map((loan) => loan.escrow));
+        const missing = escrowIds.filter((escrow) => !returned.has(escrow));
+        if (missing.length > 0) {
+          const detail = missing.join(", ");
+          logger.error(`post-action orphan read incomplete: missing ${detail}`);
+          errors.push(`could not verify orphans after loan actions: ${detail}`);
+          deferReason = `could not verify orphans after loan actions: ${detail}`;
+        } else {
+          const remaining = afterLoans
+            .map((loan) => ({
+              escrow: loan.escrow,
+              orphans: orphansFrom(loan.outstanding, loan.noteCollateral),
+            }))
+            .filter((entry) => entry.orphans > 0n);
+          if (remaining.length > 0) {
+            deferReason = `orphans remain outstanding: ${remaining
+              .map((entry) => `${entry.escrow} orphans=${entry.orphans}`)
+              .join("; ")}`;
+          }
         }
       } catch (error) {
         const detail = errorMessage(error);
