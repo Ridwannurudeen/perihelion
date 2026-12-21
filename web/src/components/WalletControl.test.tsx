@@ -574,6 +574,21 @@ describe("header wallet control", () => {
     expect(freighter.requestAccess).toHaveBeenCalledTimes(1);
   });
 
+  it("tells the user to approve in Freighter while the access request is pending", async () => {
+    freighter.requestAccess.mockReturnValue(new Promise(() => undefined));
+    const stores = new Map<string, HookStore>();
+    const root = createElement(WalletControl, {
+      wallet: makeWallet(),
+      deployment: DEPLOYMENT,
+      preview: true,
+    });
+    let rendered = renderRoot(root, stores);
+    rendered = await clickButton(root, stores, rendered, "Connect wallet");
+    expect(rendered.text).toContain("Approve in Freighter…");
+    expect(rendered.text).not.toContain("Connecting…");
+    expect(rendered.text).not.toContain(SHORT);
+  });
+
   it("says Freighter is missing and links to the install page", async () => {
     freighter.isConnected.mockResolvedValue({ isConnected: false });
     const wallet = makeWallet();

@@ -147,7 +147,7 @@ export function WalletControl({
   const [previewAddress, setPreviewAddress] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [noticeRevealed, setNoticeRevealed] = useState(false);
-  const [busy, setBusy] = useState<"connect" | "fund" | null>(null);
+  const [busy, setBusy] = useState<"connect" | "approve" | "fund" | null>(null);
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<PanelError | null>(null);
   const [dismissedNotice, setDismissedNotice] = useState<string | null>(null);
@@ -301,6 +301,7 @@ export function WalletControl({
         setMissing(true);
         return;
       }
+      setBusy("approve");
       if (preview) {
         const result = await connectFreighterAddress(
           deployment.networkPassphrase,
@@ -461,8 +462,12 @@ export function WalletControl({
           disabled={busy !== null}
           title={silentNotice?.text}
         >
-          {busy === "connect" ? (
-            <Spinner label="Connecting…" />
+          {busy === "connect" || busy === "approve" ? (
+            <Spinner
+              label={
+                busy === "approve" ? "Approve in Freighter…" : "Connecting…"
+              }
+            />
           ) : (
             <>
               <WalletIcon />
