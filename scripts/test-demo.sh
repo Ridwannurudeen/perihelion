@@ -347,6 +347,67 @@ PY
   )
   expect journal_locks_shared_target
 
+  identity_attempt_prefers_newest_timestamp() (
+    dir=$(mktemp -d "$ROOT/.identity-attempt-test.XXXXXX") || exit 1
+    trap 'rm -rf "$dir"' EXIT
+    mkdir -p "$dir/receipts"
+    NETWORK=local LOCAL_STATE_DIR="$dir" STELLAR=/bin/true \
+      PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts" \
+      source "$SCRIPTS/testnet/gate_a.sh" || return 1
+    STATE="$dir/gate_a.local.env"
+    TXS="$dir/gate_a.local.txs"
+    LOG="$dir/gate_a.local.log"
+    JOURNAL="$dir/journal.jsonl"
+    : >"$STATE"; : >"$TXS"; : >"$LOG"; : >"$JOURNAL"
+    identity=$(gate_identity_key pool_supply_usdc) || return 1
+    confirmed=$(printf '%064d' 42)
+    python3 - "$LOG.journal.jsonl" "$JOURNAL" "$identity" "$confirmed" <<'PY'
+import json, sys
+log_journal, journal, identity, confirmed = sys.argv[1:]
+old = "2026-12-20T00:00:00Z"
+new = "2026-12-20T00:00:01Z"
+with open(log_journal, "w", encoding="utf-8") as f:
+    for entry in (
+        {"ts": old, "action": "action_start", "label": "pool_supply_usdc", "identity": identity,
+         "opKey": "pool_supply_usdc", "attempt": "attempt-old"},
+        {"ts": old, "action": "tx_failed", "label": "pool_supply_usdc", "identity": identity,
+         "opKey": "pool_supply_usdc", "attempt": "attempt-old"},
+    ):
+        f.write(json.dumps(entry) + "\n")
+with open(journal, "w", encoding="utf-8") as f:
+    for entry in (
+        {"ts": new, "action": "action_start", "label": "pool_supply_usdc", "identity": identity,
+         "opKey": "pool_supply_usdc", "attempt": "attempt-new"},
+        {"ts": new, "action": "tx", "label": "pool_supply_usdc", "identity": identity,
+         "opKey": "pool_supply_usdc", "attempt": "attempt-new", "hash": confirmed},
+    ):
+        f.write(json.dumps(entry) + "\n")
+PY
+    post_pool_supply() { return 0; }
+    horizon_tx_json() { echo '{"ledger":10}'; }
+    tx_ledger_fields() { TX_LEDGER=10; TX_AT=2026-12-20T00:00:00Z; }
+    archive_receipt() { :; }
+    sends="$dir/sends"
+    : >"$sends"
+    fake_supply_cli() {
+      printf 'send\n' >>"$sends"
+      return 1
+    }
+    run pool_supply_usdc fake_supply_cli >"$dir/run.log" 2>&1 || { cat "$dir/run.log" >&2; return 1; }
+    [ ! -s "$sends" ] &&
+      grep -qxF "pool_supply_usdc $confirmed" "$TXS" &&
+      python3 - "$STATE.recovery.jsonl" <<'PY'
+import json, sys
+ledger = sys.argv[1]
+done = [e for e in map(json.loads, open(ledger, encoding="utf-8"))
+        if e.get("action") == "action_done" and e.get("attempt") == "attempt-new"
+        and e.get("label") == "pool_supply_usdc"]
+if len(done) != 1:
+    raise SystemExit("expected attempt-new adoption, got %r" % (done,))
+PY
+  )
+  expect identity_attempt_prefers_newest_timestamp
+
   redemption_scripts_take_state_lock() (
     base=$(mktemp -d "$ROOT/.state-lock-test.XXXXXX") || exit 1
     trap 'rm -rf "$base"' EXIT

@@ -508,25 +508,46 @@ paths = []
 for path in (journal, log_journal, recovery):
     if path and path not in paths:
         paths.append(path)
+sources = []
 for path in paths:
+    items = []
     try:
         with open(path, encoding="utf-8") as f:
-            lines = list(f)
+            for line in f:
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(entry, dict):
+                    items.append(entry)
     except FileNotFoundError:
+        pass
+    sources.append((path, items))
+best_ts = None
+for path, items in sources:
+    if path == recovery:
         continue
-    for line in lines:
-        try:
-            entry = json.loads(line)
-        except json.JSONDecodeError:
+    for entry in items:
+        if entry.get("identity") != identity or entry.get("action") != "action_start":
             continue
-        if not isinstance(entry, dict) or entry.get("identity") != identity:
-            continue
-        action = entry.get("action")
-        if action == "action_start":
+        ts = str(entry.get("ts", ""))
+        if best_ts is None or ts >= best_ts:
+            best_ts = ts
             latest = str(entry.get("attempt", ""))
-            signed = ""
-            failed = False
-        elif latest and str(entry.get("attempt", "")) == latest:
+for path, items in sources:
+    if path != recovery:
+        continue
+    for entry in items:
+        if entry.get("identity") == identity and entry.get("action") == "action_start":
+            latest = str(entry.get("attempt", ""))
+if latest:
+    for path, items in sources:
+        for entry in items:
+            if entry.get("identity") != identity:
+                continue
+            if str(entry.get("attempt", "")) != latest:
+                continue
+            action = entry.get("action")
             if action in ("tx", "tx_confirmed"):
                 candidate = str(entry.get("hash", ""))
                 if re.fullmatch(r"[0-9a-f]{64}", candidate) and candidate != "0" * 64:
