@@ -33,7 +33,7 @@ fi
 if [ "${1:-}" = --recovery-unit ]; then
   set -e
   # Exercise the production shell functions with deterministic network replies.
-  eval "$(sed -n '/^holder_xlm_stroops() {$/,/^}$/p; /^preflight_demo_funding() {$/,/^}$/p; /^fmt_amt() {$/,/^}$/p; /^append_demo_tx_record() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p; /^resolve_source_revision() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+  eval "$(sed -n '/^holder_xlm_stroops() {$/,/^}$/p; /^holder_usdc_units() {$/,/^}$/p; /^preflight_demo_funding() {$/,/^}$/p; /^fmt_amt() {$/,/^}$/p; /^append_demo_tx_record() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p; /^resolve_source_revision() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
   eval "$(sed -n '/^invalidate_active_pointer() {$/,/^}$/p' "$SCRIPTS/demo-local.sh")"
   eval "$(sed -n '/^abort_lookup() {$/,/^}$/p; /^remove_local_deployment_file() {$/,/^}$/p; /^clear_local_deployment_state() {$/,/^}$/p' "$SCRIPTS/demo-local.sh")"
   tmp=$(mktemp -d)
@@ -43,17 +43,25 @@ if [ "${1:-}" = --recovery-unit ]; then
     if "$@"; then printf 'PASS %s\n' "$*"; else printf 'FAIL %s\n' "$*"; failures=$((failures + 1)); fi
   }
   HORIZON=http://fixture
+  BLEND_ISSUER=GBLENDISSUER
+  xlm_fixture_balance=404.0000000
+  usdc_fixture_balance=100.0000000
   curl() {
     case "${*: -1}" in
-      */accounts/*) echo '{"subentry_count":3,"num_sponsoring":2,"num_sponsored":1,"balances":[{"asset_type":"native","balance":"404.0000000","selling_liabilities":"0.5000000"}]}' ;;
+      */accounts/*) echo '{"subentry_count":3,"num_sponsoring":2,"num_sponsored":1,"sequence":"10","balances":[{"asset_type":"native","balance":"'"$xlm_fixture_balance"'","selling_liabilities":"0.5000000"},{"asset_type":"credit_alphanum4","asset_code":"USDC","asset_issuer":"GBLENDISSUER","balance":"'"$usdc_fixture_balance"'","selling_liabilities":"0.0000000"}]}' ;;
       */ledgers\?*) echo '{"_embedded":{"records":[{"base_reserve_in_stroops":5000000}]}}' ;;
       *) return 1 ;;
     esac
   }
+  horizon_account_json() { curl -sf -m 10 "$HORIZON/accounts/$1" 2>/dev/null; }
+  journal_tx_info() { :; }
   holder_balance_is_400_5() { [ "$(holder_xlm_stroops holder)" = 4005000000 ]; }
   expect holder_balance_is_400_5
   ACCOUNT_FUNDING_STROOPS=1000000000
   HOLDER_FEE_BUDGET_STROOPS=10000000
+  RESERVE=$((20 * 10000000))
+  BUFFER=$((1 * 10000000))
+  OUTSIDER_FUNDS=$((40 * 10000000))
   addr() { echo holder; }
   rejects_insufficient_spendable() {
     local result
@@ -61,6 +69,68 @@ if [ "${1:-}" = --recovery-unit ]; then
     grep -q 'deficit 0.5000000 XLM' <<<"$result"
   }
   expect rejects_insufficient_spendable
+  rejects_insufficient_usdc() {
+    local result rc
+    xlm_fixture_balance=410.0000000
+    usdc_fixture_balance=59.0000000
+    result=$(preflight_demo_funding 4 2>&1)
+    rc=$?
+    xlm_fixture_balance=404.0000000
+    usdc_fixture_balance=100.0000000
+    [ "$rc" -ne 0 ] && grep -q 'deficit 2.0000000 USDC' <<<"$result"
+  }
+  expect rejects_insufficient_usdc
+  journal_tx_info_clears_tx_failed() (
+    dir=$(mktemp -d "$ROOT/.journal-clear-test.XXXXXX") || return 1
+    trap 'rm -rf "$dir"' EXIT
+    eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+    hash=$(printf 'e%.0s' $(seq 1 64))
+    printf '%s\n' \
+      "{\"action\":\"tx_signed\",\"label\":\"fixture\",\"hash\":\"$hash\"}" \
+      "{\"action\":\"tx_failed\",\"label\":\"fixture\",\"hash\":\"$hash\",\"status\":\"FAILED\"}" \
+      >"$dir/journal.jsonl"
+    mkdir -p "$dir/submissions"
+    [ -z "$(PERIHELION_JOURNAL="$dir/journal.jsonl" RUN_DIR="$dir" journal_tx_info fixture)" ]
+  )
+  expect journal_tx_info_clears_tx_failed
+  resume_prior_tx_clears_failed_and_dead_txs() (
+    dir=$(mktemp -d "$ROOT/.resume-tx-test.XXXXXX") || return 1
+    trap 'rm -rf "$dir"' EXIT
+    mkdir -p "$dir/submissions" "$dir/receipts"
+    eval "$(sed -n '/^resume_prior_tx() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+    hash=$(printf 'f%.0s' $(seq 1 64))
+    RUN_DIR="$dir"
+    DEMO_TX_RECORDS="$dir/tx-records.tsv"
+    DEMO_TXS="$dir/txs"
+    WORK="$dir"
+    PERIHELION_RECEIPTS_DIR="$dir/receipts"
+    journal() { printf '%s\n' "$*" >>"$dir/journal.log"; }
+    append_demo_tx_record() { printf '%s\t%s\n' "$1" "$2" >>"$DEMO_TX_RECORDS"; }
+    save_progress() { :; }
+    archive_receipt() { :; }
+    journal_tx_info() { printf 'signed\x1f%s\n' "$hash"; }
+    tx_provably_dead() { return 1; }
+    tx_ledger_fields() { return 2; }
+    rc=0
+    resume_prior_tx fixture || rc=$?
+    [ "$rc" -eq 1 ] &&
+      grep -q "tx_failed label=fixture hash=$hash" "$dir/journal.log" &&
+      ! grep -q tx_receipt_unavailable "$dir/journal.log" || return 1
+    : >"$dir/journal.log"
+    tx_ledger_fields() { return 1; }
+    tx_provably_dead() { [ "$1" = fixture ] && [ "$2" = "$hash" ]; }
+    rc=0
+    resume_prior_tx fixture || rc=$?
+    [ "$rc" -eq 1 ] && grep -q "tx_failed label=fixture hash=$hash" "$dir/journal.log" || return 1
+    : >"$dir/journal.log"
+    tx_provably_dead() { return 1; }
+    rc=0
+    resume_prior_tx fixture || rc=$?
+    [ "$rc" -eq 2 ] &&
+      grep -q "tx_receipt_unavailable label=fixture hash=$hash" "$dir/journal.log" &&
+      ! grep -q tx_failed "$dir/journal.log"
+  )
+  expect resume_prior_tx_clears_failed_and_dead_txs
 
   DEMO_TX_RECORDS="$tmp/tx-records.tsv"
   DEMO_TXS="$tmp/demo.txs"
@@ -887,38 +957,66 @@ EOF
     cat >"$dir/stellar" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$CLI_LOG"
-if [ "$1 $2" = "contract invoke" ]; then
-  case " $* " in
-    *" --build-only "*) echo BARE; exit 0 ;;
-  esac
-  case " $* " in
-    *" --resource-fee "*) echo '{"tx_hash":"'$(printf 'b%.0s' $(seq 1 64))'","status":"SUCCESS"}'; exit 0 ;;
-  esac
-  echo "missing --resource-fee" >&2
-  exit 1
-fi
-if [ "$1 $2" = "tx simulate" ]; then echo SIM; exit 0; fi
-if [ "$1 $2" = "tx decode" ]; then
-  echo '{"tx":{"tx":{"fee":4950,"ext":{"v1":{"resource_fee":"4850"}}}}}'
-  exit 0
-fi
+case "$1 $2" in
+  "contract invoke")
+    echo BARE
+    exit 0
+    ;;
+  "tx simulate")
+    echo SIM
+    exit 0
+    ;;
+  "tx decode")
+    echo '{"tx":{"tx":{"fee":4950,"ext":{"v1":{"resource_fee":"4850"}}}}}'
+    exit 0
+    ;;
+  "tx encode")
+    cp "$5" "$BUMPED_COPY"
+    echo BUMPED
+    exit 0
+    ;;
+  "tx sign")
+    cat >/dev/null
+    echo SIGNED
+    exit 0
+    ;;
+  "tx hash")
+    cat >/dev/null
+    printf 'b%.0s' $(seq 1 64)
+    echo
+    exit 0
+    ;;
+  "tx send")
+    cat >/dev/null
+    echo '{"tx_hash":"'$(printf 'b%.0s' $(seq 1 64))'","status":"SUCCESS"}'
+    exit 0
+    ;;
+esac
 exit 1
 EOF
     chmod +x "$dir/stellar"
     (
       cd "$ROOT" || exit 1
       export NETWORK=local LOCAL_STATE_DIR="$dir/state" STELLAR="$dir/stellar" \
-        CLI_LOG="$dir/cli.log" PERIHELION_JOURNAL="$dir/journal.jsonl" \
-        PERIHELION_RECEIPTS_DIR="$dir/receipts"
+        CLI_LOG="$dir/cli.log" BUMPED_COPY="$dir/bumped.json" \
+        PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts"
       source scripts/testnet/gate_a.sh || exit 1
       : >"$CLI_LOG"
+      TX_ENVELOPE_PATH="$dir/fixture.signed"
       out=$(invoke_with_fee_margin --network ops-local --source tidelock-admin --id "$contact" -- \
         set_price_stable --prices '["10000000"]') || { echo "wrapper failed" >&2; exit 1; }
       grep -q '"tx_hash"' <<<"$out" || { echo "wrapper output $out" >&2; exit 1; }
-      grep -q -- '--resource-fee 1004850' "$CLI_LOG" || { echo "wrapper margin missing" >&2; exit 1; }
-      printf '%s' '{"tx":{"tx":{"fee":211247352,"ext":{"v1":{"resource_fee":"211247252"}}}}}' >"$dir/sim.json"
-      bump_contract_tx_json "$dir/sim.json" "$dir/bumped.json" || exit 1
+      grep -q 'SIGNED' "$dir/fixture.signed" || { echo "signed envelope not saved" >&2; exit 1; }
       python3 - "$dir/bumped.json" <<'PY' || exit 1
+import json, sys
+t = json.load(open(sys.argv[1]))
+tx = t["tx"]["tx"]
+assert tx["ext"]["v1"]["resource_fee"] == "1004850", tx["ext"]["v1"]["resource_fee"]
+assert tx["fee"] == 1004950, tx["fee"]
+PY
+      printf '%s' '{"tx":{"tx":{"fee":211247352,"ext":{"v1":{"resource_fee":"211247252"}}}}}' >"$dir/sim.json"
+      bump_contract_tx_json "$dir/sim.json" "$dir/bumped-large.json" || exit 1
+      python3 - "$dir/bumped-large.json" <<'PY' || exit 1
 import json, sys
 t = json.load(open(sys.argv[1]))
 tx = t["tx"]["tx"]
@@ -978,6 +1076,57 @@ PY
       ! grep -q '^oracle_recovery_failed' "$OUT"
   )
   expect oracle_restore_retries_once_after_onchain_failure
+
+  tx_provably_dead_requires_absence_and_sequence_or_time() (
+    dir=$(mktemp -d "$ROOT/.provably-dead-test.XXXXXX") || return 1
+    trap 'rm -rf "$dir"' EXIT
+    mkdir -p "$dir/submissions"
+    eval "$(sed -n '/^tx_provably_dead() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+    hash=$(printf 'a%.0s' $(seq 1 64))
+    printf '%s\n' "$hash" >"$dir/hash"
+    cat >"$dir/stellar" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "tx hash") cat "$HASH_FILE" ;;
+  "tx decode") cat "$DECODE_FILE" ;;
+  *) exit 1 ;;
+esac
+EOF
+    chmod +x "$dir/stellar"
+    S="$dir/stellar"
+    NET=(--network fixture)
+    RUN_DIR="$dir"
+    HORIZON=http://fixture
+    export HASH_FILE="$dir/hash" DECODE_FILE="$dir/decode.json"
+    ACCOUNT_SEQ="$dir/seq"
+    ABSENT="$dir/absent"
+    tx_missing_everywhere() { [ "$(cat "$ABSENT")" = 1 ]; }
+    curl() { echo '{"_embedded":{"records":[{"closed_at":"2026-12-20T00:00:00Z","sequence":1000}]}}'; }
+    horizon_account_json() { echo '{"sequence":"'"$(cat "$ACCOUNT_SEQ")"'"}'; }
+    envelope() {
+      printf '{"tx":{"tx":{"source_account":"G%s","seq_num":"%s","cond":%s}}}' \
+        "$(printf 'A%.0s' $(seq 1 55))" "$1" "$2" >"$dir/decode.json"
+      printf 'signed' >"$dir/submissions/fixture.signed"
+    }
+    # absent on both Horizon and RPC is required
+    printf '0\n' >"$ABSENT"; echo 499 >"$ACCOUNT_SEQ"
+    envelope 500 '"none"'
+    tx_provably_dead fixture "$hash" && return 1
+    # absent, same sequence, no time bounds: could still land
+    printf '1\n' >"$ABSENT"
+    tx_provably_dead fixture "$hash" && return 1
+    # sequence reached the signed transaction sequence
+    echo 500 >"$ACCOUNT_SEQ"
+    tx_provably_dead fixture "$hash" || return 1
+    # time bound expired even when the sequence has not moved
+    echo 499 >"$ACCOUNT_SEQ"
+    envelope 500 '{"time":{"min_time":"0","max_time":"1"}}'
+    tx_provably_dead fixture "$hash" || return 1
+    # future time bound and sequence not moved: could still land
+    envelope 500 '{"time":{"min_time":"0","max_time":"9999999999"}}'
+    ! tx_provably_dead fixture "$hash"
+  )
+  expect tx_provably_dead_requires_absence_and_sequence_or_time
 
   python3 - "$SCRIPTS/source_revision.py" <<'PY' || failures=$((failures + 1))
 import importlib.util, sys

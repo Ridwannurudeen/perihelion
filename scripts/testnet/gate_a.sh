@@ -1304,19 +1304,30 @@ with open(sys.argv[2], "w", encoding="utf-8") as f:
 PY
 }
 
+command_source_value() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --source|--source-account)
+        [ $# -ge 2 ] || return 1
+        printf '%s\n' "$2"
+        return 0
+        ;;
+      --source=*|--source-account=*)
+        printf '%s\n' "${1#*=}"
+        return 0
+        ;;
+    esac
+    shift
+  done
+  return 1
+}
+
 # invoke_with_fee_margin ARGS: contract invoke with a resource fee margin from
 # a fresh simulation. The unused refundable part is returned on commit.
 invoke_with_fee_margin() {
-  local source="" arg sep=0 bumped rc=0
-  local -a args=("$@") final=()
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --source|--source-account) source=${2:-}; shift 2 ;;
-      --source=*|--source-account=*) source=${1#*=}; shift ;;
-      *) shift ;;
-    esac
-  done
-  [ -n "$source" ] || { echo "invoke_with_fee_margin: --source is required" >&2; return 1; }
+  local source="" h rc=0
+  local -a args=("$@")
+  source=$(command_source_value "$@") || { echo "invoke_with_fee_margin: --source is required" >&2; return 1; }
   local tmp
   tmp=$(mktemp -d) || return 1
   if ! "$S" contract invoke --build-only "${args[@]}" >"$tmp/bare" 2>"$tmp/build.err"; then
@@ -1330,30 +1341,90 @@ invoke_with_fee_margin() {
     rm -rf "$tmp"
     return 1
   fi
-  if ! bumped=$(tr -d '\r\n' <"$tmp/sim" | "$S" tx decode --output json 2>"$tmp/decode.err" |
-    python3 -c '
-import json, sys
-tx = json.load(sys.stdin)["tx"]["tx"]
-base = int(tx["ext"]["v1"]["resource_fee"])
-print(base + max(base // 2, 1000000))'); then
+  if ! tr -d '\r\n' <"$tmp/sim" | "$S" tx decode --output json >"$tmp/sim.json" 2>"$tmp/decode.err"; then
     cat "$tmp/decode.err" >&2
     rm -rf "$tmp"
     return 1
   fi
-  for arg in "${args[@]}"; do
-    if [ "$sep" = 0 ] && [ "$arg" = "--" ]; then
-      final+=(--resource-fee "$bumped")
-      sep=1
+  if ! bump_contract_tx_json "$tmp/sim.json" "$tmp/bumped.json" 2>"$tmp/bump.err"; then
+    cat "$tmp/bump.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! "$S" tx encode --input json "$tmp/bumped.json" >"$tmp/bumped" 2>"$tmp/encode.err"; then
+    cat "$tmp/encode.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! tr -d '\r\n' <"$tmp/bumped" | "$S" tx sign "${NET[@]}" --sign-with-key "$source" \
+    >"$tmp/signed" 2>"$tmp/sign.err"; then
+    cat "$tmp/sign.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! h=$("$S" tx hash "${NET[@]}" <"$tmp/signed" 2>"$tmp/hash.err" | tr -d '\r\n'); then
+    cat "$tmp/hash.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if [[ ! $h =~ ^[0-9a-f]{64}$ ]]; then
+    echo "invoke_with_fee_margin: invalid transaction hash '$h'" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if [ -n "${TX_ENVELOPE_PATH:-}" ]; then
+    if ! cp "$tmp/signed" "$TX_ENVELOPE_PATH"; then
+      rm -rf "$tmp"
+      return 1
     fi
-    final+=("$arg")
-  done
-  [ "$sep" = 1 ] || final+=(--resource-fee "$bumped")
-  "$S" contract invoke "${final[@]}" || rc=$?
+  fi
+  printf 'Signing transaction: %s\n' "$h" >&2
+  "$S" tx send "${NET[@]}" <"$tmp/signed" || rc=$?
   rm -rf "$tmp"
   return "$rc"
 }
 
-invoke() { local label=$1 src=$2 id=$3; shift 3; run "$label" invoke_with_fee_margin "${NET[@]}" --source "$src" --id "$id" -- "$@"; }
+invoke() {
+  local label=$1 src=$2 id=$3 out
+  shift 3
+  out=$(run "$label" invoke_with_fee_margin "${NET[@]}" --source "$src" --id "$id" -- "$@") || return 1
+  case "$out" in
+    '{'*)
+      printf '%s' "$out" | python3 -c '
+import json, sys
+def scalar(value):
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        return int(value) if value.lstrip("-").isdigit() else value
+    if isinstance(value, dict):
+        for key in ("i128", "u128", "i64", "u64", "u32", "i32"):
+            if key in value:
+                return int(value[key])
+        for key in ("string", "symbol", "address", "bytes"):
+            if key in value:
+                return value[key]
+        if "vec" in value:
+            return [scalar(x) for x in value["vec"]]
+        if "map" in value:
+            return {str(scalar(e.get("key"))): scalar(e.get("val")) for e in value["map"]}
+    return value
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+meta = data.get("result_meta") or {}
+version = meta.get("v4") or meta.get("v3") or {}
+soroban = version.get("soroban_meta") or {}
+if "return_value" in soroban:
+    print(json.dumps(scalar(soroban["return_value"])))
+'
+      ;;
+    *)
+      printf '%s\n' "$out"
+      ;;
+  esac
+}
 view() { local id=$1; shift; "$S" contract invoke "${NET[@]}" --source tidelock-admin --send=no --id "$id" -- "$@" 2>/dev/null; }
 num() { view "$@" | tr -d '"'; }
 
