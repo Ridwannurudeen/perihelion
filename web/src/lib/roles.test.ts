@@ -36,6 +36,8 @@ function loan(overrides: Partial<LoanGateState> = {}): LoanGateState {
     borrower: BORROWER,
     buyer: BUYER,
     maturity: NOW + 86_400,
+    debt: 850n,
+    collateral: 1_000n,
     auctionState: "absent",
     borrowerGated: 0n,
     gatedHeld: 900n,
@@ -230,6 +232,50 @@ describe("anyone can settle once allowed", () => {
           actor: OTHER,
           now: NOW + 100,
           loan: loan({ maturity: NOW }),
+        }),
+      ).allowed,
+    ).toBe(true);
+  });
+
+  it("lets anyone settle an emptied Open loan before maturity and leaves collateral to the borrower", () => {
+    expect(
+      canSettle(
+        ctx({
+          role: "stranger",
+          actor: OTHER,
+          loan: loan({ maturity: NOW + 100, debt: 0n, collateral: 0n }),
+        }),
+      ).allowed,
+    ).toBe(true);
+    expect(
+      canSettle(
+        ctx({
+          role: "stranger",
+          actor: OTHER,
+          loan: loan({
+            maturity: NOW + 100,
+            debt: 0n,
+            collateral: 1n,
+            auctionState: "unknown",
+          }),
+        }),
+      ).allowed,
+    ).toBe(false);
+    expect(
+      canSettle(
+        ctx({
+          role: "stranger",
+          actor: OTHER,
+          loan: loan({ maturity: NOW + 100, debt: 1n, collateral: 0n }),
+        }),
+      ).allowed,
+    ).toBe(false);
+    expect(
+      canSettle(
+        ctx({
+          role: "borrower",
+          actor: BORROWER,
+          loan: loan({ maturity: NOW + 100, debt: 0n, collateral: 1n }),
         }),
       ).allowed,
     ).toBe(true);

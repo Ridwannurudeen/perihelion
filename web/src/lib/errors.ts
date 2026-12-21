@@ -93,7 +93,7 @@ const EXPLANATIONS: Record<string, string> = {
   "escrow.ReserveBelowLoan":
     "The borrow amount is higher than the buyer's reserved USDC.",
   "escrow.NotSettleable":
-    "A non-borrower can settle only while a liquidation auction is live or after maturity.",
+    "A non-borrower can settle only while a liquidation auction is live, after maturity, or when the escrow has no debt and no collateral.",
   "escrow.NothingToClaim":
     "There is no releasable GATED or unused USDC left in this escrow.",
   "escrow.TopupTooLow":

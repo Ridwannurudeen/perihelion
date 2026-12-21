@@ -217,6 +217,50 @@ describe("settle rule", () => {
     expect(actions[0].reason).toContain("live liquidation auction and matured");
   });
 
+  it("settles an emptied Open loan before maturity without an auction", () => {
+    const actions = actionsOf(
+      loan({
+        maturity: NOW + 1_000n,
+        debt: 0n,
+        noteCollateral: 0n,
+        cashBalance: 0n,
+        outstanding: 0n,
+        auction: null,
+      }),
+    );
+    expect(actions).toMatchObject([
+      { kind: "settle", maxTopup: 0n, auctionBlock: null },
+    ]);
+    expect(actions[0].reason).toContain("no debt and no collateral");
+  });
+
+  it("leaves debt or collateral before maturity to the borrower", () => {
+    const withCollateral = evaluateLoan(
+      loan({
+        maturity: NOW + 1_000n,
+        debt: 0n,
+        noteCollateral: 1n,
+        outstanding: 0n,
+        auction: null,
+      }),
+      context(),
+    );
+    expect(withCollateral.actions).toEqual([]);
+    expect(withCollateral.notes.join(" ")).toContain("no live auction");
+    const withDebt = evaluateLoan(
+      loan({
+        maturity: NOW + 1_000n,
+        debt: 1n,
+        noteCollateral: 0n,
+        outstanding: 0n,
+        auction: null,
+      }),
+      context({ policy: { maxTopup: 1_000n } }),
+    );
+    expect(withDebt.actions).toEqual([]);
+    expect(withDebt.notes.join(" ")).toContain("no live auction");
+  });
+
   it("refuses to settle when escrow cash is below debt and no top-up is configured", () => {
     const evaluation = evaluateLoan(
       loan({ maturity: NOW, debt: 850n, cashBalance: 849n }),

@@ -245,7 +245,8 @@ function settleRule(loan: LoanState, context: DecisionContext): Evaluation {
   }
   const auctionLive = loan.auction !== null;
   const matured = context.clock.ledgerTimestamp >= loan.maturity;
-  if (!auctionLive && !matured) {
+  const emptied = loan.debt === 0n && loan.noteCollateral === 0n;
+  if (!auctionLive && !matured && !emptied) {
     return {
       actions: [],
       notes: [
@@ -286,6 +287,7 @@ function settleRule(loan: LoanState, context: DecisionContext): Evaluation {
   const triggers: string[] = [];
   if (auctionLive) triggers.push("live liquidation auction");
   if (matured) triggers.push("matured");
+  if (emptied) triggers.push("no debt and no collateral");
   const spendingCeiling =
     context.policy.maxTopup < loan.keeperCashBalance
       ? context.policy.maxTopup
