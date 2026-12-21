@@ -265,7 +265,7 @@ deadline = time.time() + 20
 result = None
 while time.time() < deadline:
     try:
-        req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json"})
+        req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
         with urllib.request.urlopen(req, timeout=8) as response:
             payload = json.load(response)
         candidate = payload.get("result") or {}
@@ -668,7 +668,7 @@ import json, sys, urllib.request
 rpc, key_xdr = sys.argv[1:]
 body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getLedgerEntries", "params": {"keys": [key_xdr]}}).encode()
 try:
-    req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
     with urllib.request.urlopen(req, timeout=20) as response:
         payload = json.load(response)
 except Exception:
@@ -1656,7 +1656,7 @@ import datetime, json, sys, urllib.request
 rpc, tx_hash = sys.argv[1:]
 body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getTransaction", "params": {"hash": tx_hash}}).encode()
 try:
-    req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
     with urllib.request.urlopen(req, timeout=5) as response:
         payload = json.load(response)
 except Exception:
@@ -2536,7 +2536,7 @@ body = json.dumps({
     "method": "getLedgerEntries",
     "params": {"keys": [key_xdr]},
 }).encode()
-req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json"})
+req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
 with urllib.request.urlopen(req, timeout=20) as response:
     payload = json.load(response)
 if payload.get("error"):

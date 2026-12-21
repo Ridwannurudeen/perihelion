@@ -27,6 +27,7 @@ COMET=CA5UTUUPHYL5K22UBRUVC37EARZUGYOSGK3IKIXG2JLCC5ZZLI4BDWDM
 BLND=CB22KRA3YZVCNCQI64JQ5WE7UY2VAV7WFLK6A2JN3HEX56T2EDAFO7QF
 USDC=CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU
 HORIZON=https://horizon-testnet.stellar.org
+RPC=${PERIHELION_RPC:-https://soroban-testnet.stellar.org}
 SCALAR_7=10000000
 Q4W_LOCK_SECONDS=$((17 * 24 * 60 * 60))
 
@@ -79,6 +80,38 @@ printf '=== Perihelion testnet pool health (read-only) ===\n'
 printf 'checked at     %s UTC (ledger %s)\n' "$ledger_iso" "$ledger_seq"
 printf 'pool           %s\n' "$POOL"
 printf 'oracle         %s\n' "$ORACLE"
+
+# ---------------------------------------------------------------------------
+# Python access to the Soroban RPC (a direct urllib call with our User-Agent)
+# ---------------------------------------------------------------------------
+section "RPC access"
+rpc_probe=$(python3 - "$RPC" <<'PY'
+import json
+import sys
+import urllib.request
+
+rpc = sys.argv[1]
+body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getHealth"}).encode()
+try:
+    req = urllib.request.Request(
+        rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"}
+    )
+    with urllib.request.urlopen(req, timeout=20) as response:
+        payload = json.load(response)
+except Exception as exc:
+    print(f"FAIL {exc}")
+    raise SystemExit
+status = (payload.get("result") or {}).get("status")
+if status == "healthy":
+    print("PASS healthy")
+else:
+    print(f"FAIL {status or payload.get('error')}")
+PY
+)
+case "$rpc_probe" in
+  PASS*) info "Python RPC getHealth: ${rpc_probe#* }" ;;
+  *) fail "Python RPC getHealth failed: ${rpc_probe#* }" ;;
+esac
 
 # ---------------------------------------------------------------------------
 # 1. Pool config / status
