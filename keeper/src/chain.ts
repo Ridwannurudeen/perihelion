@@ -23,6 +23,15 @@ import {
 } from "./domain.js";
 import { errorMessage } from "./logger.js";
 
+export interface LoanReadMemory {
+  /** Escrows observed non-Open with no outstanding NOTE, cached across cycles. */
+  closed: Map<string, LoanState>;
+}
+
+export function createLoanReadMemory(): LoanReadMemory {
+  return { closed: new Map() };
+}
+
 export interface ChainReadOptions {
   rpcUrl: string;
   networkPassphrase: string;
@@ -32,6 +41,10 @@ export interface ChainReadOptions {
   maxTopup: bigint;
   /** Holder candidates to check for pending cover redeem requests. */
   redeemers: readonly string[];
+  /** Cross-cycle memory of closed loans that no longer need full reads. */
+  loanMemory?: LoanReadMemory;
+  /** Per-loan read failure callback so one bad loan does not stop the cycle. */
+  onLoanError?: (escrow: string, error: string) => void;
 }
 
 type MarketReadOptions = Pick<ChainReadOptions, "rpcUrl" | "networkPassphrase" | "cover" | "pool">;
@@ -419,101 +432,389 @@ export async function readLoanSettlementState(
   return { escrow: escrowId, status: statusName(loan.status), debt, positionEmpty, outstanding };
 }
 
+export function createEscrowInstanceReader(
+  rpcUrl: string,
+): (escrows: readonly string[]) => Promise<Set<string>> {
+  const server = new Server(rpcUrl, { allowHttp: rpcUrl.startsWith("http://") });
+  return async (escrows) => {
+    const unique = [...new Set(escrows)];
+    const existing = new Set<string>();
+    for (let offset = 0; offset < unique.length; offset += MAX_LEDGER_KEYS_PER_READ) {
+      const batch = unique
+        .slice(offset, offset + MAX_LEDGER_KEYS_PER_READ)
+        .map((escrow) => ({ escrow, key: escrowInstanceLedgerKey(escrow) }));
+      const byKey = new Map(batch.map((entry) => [entry.key.toXDR("base64"), entry.escrow]));
+      const response = await server.getLedgerEntries(...batch.map((entry) => entry.key));
+      for (const entry of response.entries) {
+        const escrow = byKey.get(entry.key.toXDR("base64"));
+        if (!escrow) continue;
+        if (entry.val.switch().name !== "contractData") continue;
+        if (entry.val.contractData().val().switch().name !== "scvContractInstance") continue;
+        existing.add(escrow);
+      }
+    }
+    return existing;
+  };
+}
+
+export function escrowInstanceLedgerKey(escrow: string): xdr.LedgerKey {
+  return xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(escrow).toScAddress(),
+      key: xdr.ScVal.scvLedgerKeyContractInstance(),
+      durability: xdr.ContractDataDurability.persistent(),
+    }),
+  );
+}
+
+export function coverOutstandingLedgerKey(cover: string, escrow: string): xdr.LedgerKey {
+  return xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(cover).toScAddress(),
+      key: xdr.ScVal.scvVec([
+        xdr.ScVal.scvSymbol("Outstanding"),
+        new Address(escrow).toScVal(),
+      ]),
+      durability: xdr.ContractDataDurability.persistent(),
+    }),
+  );
+}
+
+interface EscrowLoanHeader {
+  escrow: string;
+  cover: string;
+  pool: string;
+  gated: string;
+  note: string;
+  cash: string;
+  borrower: string;
+  buyer: string;
+  status: LoanStatus;
+  maturity: bigint;
+  reserve: bigint;
+  collateralAmount: bigint;
+  borrowed: bigint;
+}
+
+const ESCROW_LOAN_STORAGE_KEY = xdr.ScVal
+  .scvVec([xdr.ScVal.scvSymbol("Loan")])
+  .toXDR("base64");
+
+function statusFromNumber(value: unknown): LoanStatus {
+  if (value === 0) return "Funded";
+  if (value === 1) return "Open";
+  if (value === 2) return "Settled";
+  throw new Error(`unknown escrow status value ${String(value)}`);
+}
+
+function requireContractField(record: Record<string, unknown>, name: string): string {
+  const value = record[name];
+  if (typeof value !== "string" || !StrKey.isValidContract(value)) {
+    throw new Error(`escrow loan ${name} is not a valid contract id`);
+  }
+  return value;
+}
+
+function requireAccountField(record: Record<string, unknown>, name: string): string {
+  const value = record[name];
+  if (typeof value !== "string" || !StrKey.isValidEd25519PublicKey(value)) {
+    throw new Error(`escrow loan ${name} is not a valid account address`);
+  }
+  return value;
+}
+
+function requireBigIntField(record: Record<string, unknown>, name: string): bigint {
+  const value = record[name];
+  if (typeof value !== "bigint") {
+    throw new Error(`escrow loan ${name} is not an integer`);
+  }
+  return value;
+}
+
+function parseEscrowLoanHeader(escrow: string, val: xdr.ScVal): EscrowLoanHeader {
+  if (val.switch().name !== "scvContractInstance") {
+    throw new Error(`escrow ${escrow} instance entry is not a contract instance`);
+  }
+  const storage = val.instance().storage();
+  if (!storage) {
+    throw new Error(`escrow ${escrow} instance has no storage`);
+  }
+  const loanEntry = storage.find(
+    (entry) => entry.key().toXDR("base64") === ESCROW_LOAN_STORAGE_KEY,
+  );
+  if (!loanEntry) {
+    throw new Error(`escrow ${escrow} instance has no Loan storage entry`);
+  }
+  const native: unknown = scValToNative(loanEntry.val());
+  if (typeof native !== "object" || native === null || Array.isArray(native)) {
+    throw new Error(`escrow ${escrow} Loan storage entry is not a map`);
+  }
+  const record = native as Record<string, unknown>;
+  return {
+    escrow,
+    cover: requireContractField(record, "cover"),
+    pool: requireContractField(record, "pool"),
+    gated: requireContractField(record, "gated"),
+    note: requireContractField(record, "note"),
+    cash: requireContractField(record, "cash"),
+    borrower: requireAccountField(record, "borrower"),
+    buyer: requireAccountField(record, "buyer"),
+    status: statusFromNumber(record.status),
+    maturity: requireBigIntField(record, "maturity"),
+    reserve: requireBigIntField(record, "reserve"),
+    collateralAmount: requireBigIntField(record, "collateral_amount"),
+    borrowed: requireBigIntField(record, "borrowed"),
+  };
+}
+
+function closedLoanState(header: EscrowLoanHeader, outstanding: bigint): LoanState {
+  return {
+    escrow: header.escrow,
+    pool: header.pool,
+    status: header.status,
+    maturity: header.maturity,
+    debt: 0n,
+    cashBalance: 0n,
+    keeperCashBalance: 0n,
+    reserve: header.reserve,
+    collateralAmount: header.collateralAmount,
+    outstanding,
+    noteCollateral: 0n,
+    auction: null,
+  };
+}
+
 export async function readLoanStates(
   options: ChainReadOptions,
   escrowIds: readonly string[],
 ): Promise<LoanState[]> {
-  const cover = new CoverClient(
-    readClientOptions(options.rpcUrl, options.networkPassphrase, options.cover),
-  );
-  const pool = new PoolClient(
-    readClientOptions(options.rpcUrl, options.networkPassphrase, options.pool),
-  );
-  const reserveCache = new Map<string, Reserve>();
-  const reserveOf = async (asset: string): Promise<Reserve> => {
-    const cached = reserveCache.get(asset);
-    if (cached) return cached;
-    const reserve = (await pool.get_reserve({ asset })).result;
-    reserveCache.set(asset, reserve);
-    return reserve;
+  const memory = options.loanMemory;
+  const reportError = (escrow: string, error: unknown): void => {
+    options.onLoanError?.(escrow, errorMessage(error));
   };
-
-  const sacClients = new Map<string, Promise<SacBalanceClient>>();
-  const sacClient = (asset: string): Promise<SacBalanceClient> => {
-    const cached = sacClients.get(asset);
-    if (cached) return cached;
-    const created = ContractClient.from<SacBalanceClient>(
-      readClientOptions(options.rpcUrl, options.networkPassphrase, asset),
-    );
-    sacClients.set(asset, created);
-    return created;
-  };
-  const tokenBalance = async (asset: string, holder: string): Promise<bigint> => {
-    const client = await sacClient(asset);
-    const tx = await client.balance({ id: holder });
-    return tx.result;
-  };
-  const optionalTokenBalance = async (asset: string, holder: string): Promise<bigint> => {
-    try {
-      return await tokenBalance(asset, holder);
-    } catch (error) {
-      if (isSimulationError(error)) return 0n;
-      throw error;
-    }
-  };
-
-  const readAuction = async (escrowId: string): Promise<AuctionState | null> => {
-    try {
-      const tx = await pool.get_auction({
-        auction_type: AUCTION_USER_LIQUIDATION,
-        user: escrowId,
-      });
-      if (tx.simulation && Api.isSimulationError(tx.simulation)) return null;
-      return { block: tx.result.block };
-    } catch (error) {
-      if (isSimulationError(error)) return null;
-      throw error;
-    }
-  };
-
-  const loans: LoanState[] = [];
-  for (const escrowId of escrowIds) {
-    const { loan, positions, outstanding } = await readEscrowPosition(
-      options, escrowId, cover, pool,
-    );
-    const cashReserve = await reserveOf(loan.cash);
-    const noteReserve = await reserveOf(loan.note);
-    const [auction, cashBalance, keeperCashBalance] = await Promise.all([
-      readAuction(escrowId),
-      tokenBalance(loan.cash, escrowId),
-      options.maxTopup > 0n
-        ? optionalTokenBalance(loan.cash, options.keeperAddress)
-        : Promise.resolve(0n),
-    ]);
-    const debt = debtFromPosition(
-      positionAmount(positions.liabilities, cashReserve.config.index),
-      cashReserve.data.d_rate,
-    );
-    const noteCollateral = noteCollateralFromPosition(
-      positionAmount(positions.collateral, noteReserve.config.index),
-      noteReserve.data.b_rate,
-    );
-    loans.push({
-      escrow: escrowId,
-      pool: loan.pool,
-      status: statusName(loan.status),
-      maturity: loan.maturity,
-      debt,
-      cashBalance,
-      keeperCashBalance,
-      reserve: loan.reserve,
-      collateralAmount: loan.collateral_amount,
-      outstanding,
-      noteCollateral,
-      auction,
-    });
+  const uniqueIds = [...new Set(escrowIds)];
+  const results = new Map<string, LoanState>();
+  const pendingIds: string[] = [];
+  for (const escrowId of uniqueIds) {
+    const cached = memory?.closed.get(escrowId);
+    if (cached) results.set(escrowId, cached);
+    else pendingIds.push(escrowId);
   }
-  return loans;
+  if (pendingIds.length > 0) {
+    const server = new Server(options.rpcUrl, {
+      allowHttp: options.rpcUrl.startsWith("http://"),
+    });
+    const headers = new Map<string, EscrowLoanHeader>();
+    for (let offset = 0; offset < pendingIds.length; offset += MAX_LEDGER_KEYS_PER_READ) {
+      const batch = pendingIds
+        .slice(offset, offset + MAX_LEDGER_KEYS_PER_READ)
+        .map((escrow) => ({ escrow, key: escrowInstanceLedgerKey(escrow) }));
+      let entries: Map<string, Api.LedgerEntryResult>;
+      try {
+        const response = await server.getLedgerEntries(...batch.map((entry) => entry.key));
+        entries = new Map(
+          response.entries.map((entry) => [entry.key.toXDR("base64"), entry]),
+        );
+      } catch (error) {
+        for (const { escrow } of batch) reportError(escrow, error);
+        continue;
+      }
+      for (const { escrow, key } of batch) {
+        const entry = entries.get(key.toXDR("base64"));
+        if (!entry) {
+          reportError(escrow, new Error(`escrow contract instance ${escrow} was not found`));
+          continue;
+        }
+        try {
+          if (entry.val.switch().name !== "contractData") {
+            throw new Error(`escrow ${escrow} entry is not contract data`);
+          }
+          const header = parseEscrowLoanHeader(escrow, entry.val.contractData().val());
+          if (header.cover !== options.cover) {
+            throw new Error(
+              `escrow ${escrow} belongs to cover ${header.cover}, but deployment cover is ${options.cover}`,
+            );
+          }
+          if (header.pool !== options.pool) {
+            throw new Error(
+              `escrow ${escrow} uses pool ${header.pool}, but deployment pool is ${options.pool}`,
+            );
+          }
+          headers.set(escrow, header);
+        } catch (error) {
+          reportError(escrow, error);
+        }
+      }
+    }
+
+    const outstandingByEscrow = new Map<string, bigint>();
+    const nonOpen = [...headers.values()].filter((header) => header.status !== "Open");
+    for (let offset = 0; offset < nonOpen.length; offset += MAX_LEDGER_KEYS_PER_READ) {
+      const batch = nonOpen
+        .slice(offset, offset + MAX_LEDGER_KEYS_PER_READ)
+        .map((header) => ({
+          header,
+          key: coverOutstandingLedgerKey(options.cover, header.escrow),
+        }));
+      let entries: Map<string, Api.LedgerEntryResult>;
+      try {
+        const response = await server.getLedgerEntries(...batch.map((entry) => entry.key));
+        entries = new Map(
+          response.entries.map((entry) => [entry.key.toXDR("base64"), entry]),
+        );
+      } catch (error) {
+        for (const { header } of batch) {
+          reportError(header.escrow, error);
+          headers.delete(header.escrow);
+        }
+        continue;
+      }
+      for (const { header, key } of batch) {
+        const entry = entries.get(key.toXDR("base64"));
+        if (!entry) {
+          outstandingByEscrow.set(header.escrow, 0n);
+          continue;
+        }
+        try {
+          if (entry.val.switch().name !== "contractData") {
+            throw new Error(`cover outstanding entry for ${header.escrow} is not contract data`);
+          }
+          const native: unknown = scValToNative(entry.val.contractData().val());
+          if (typeof native !== "bigint" || native < 0n) {
+            throw new Error(
+              `cover outstanding for ${header.escrow} is not a non-negative i128`,
+            );
+          }
+          outstandingByEscrow.set(header.escrow, native);
+        } catch (error) {
+          reportError(header.escrow, error);
+          headers.delete(header.escrow);
+        }
+      }
+    }
+
+    const fullTargets: EscrowLoanHeader[] = [];
+    for (const header of headers.values()) {
+      if (header.status === "Open") {
+        fullTargets.push(header);
+        continue;
+      }
+      const outstanding = outstandingByEscrow.get(header.escrow);
+      if (outstanding === undefined) continue;
+      if (outstanding > 0n) {
+        fullTargets.push(header);
+        continue;
+      }
+      const state = closedLoanState(header, 0n);
+      results.set(header.escrow, state);
+      memory?.closed.set(header.escrow, state);
+    }
+
+    const cover = new CoverClient(
+      readClientOptions(options.rpcUrl, options.networkPassphrase, options.cover),
+    );
+    const pool = new PoolClient(
+      readClientOptions(options.rpcUrl, options.networkPassphrase, options.pool),
+    );
+    const reserveCache = new Map<string, Reserve>();
+    const reserveOf = async (asset: string): Promise<Reserve> => {
+      const cached = reserveCache.get(asset);
+      if (cached) return cached;
+      const reserve = (await pool.get_reserve({ asset })).result;
+      reserveCache.set(asset, reserve);
+      return reserve;
+    };
+    const sacClients = new Map<string, Promise<SacBalanceClient>>();
+    const sacClient = (asset: string): Promise<SacBalanceClient> => {
+      const cached = sacClients.get(asset);
+      if (cached) return cached;
+      const created = ContractClient.from<SacBalanceClient>(
+        readClientOptions(options.rpcUrl, options.networkPassphrase, asset),
+      );
+      sacClients.set(asset, created);
+      return created;
+    };
+    const tokenBalance = async (asset: string, holder: string): Promise<bigint> => {
+      const client = await sacClient(asset);
+      const tx = await client.balance({ id: holder });
+      return tx.result;
+    };
+    const optionalTokenBalance = async (
+      asset: string,
+      holder: string,
+    ): Promise<bigint> => {
+      try {
+        return await tokenBalance(asset, holder);
+      } catch (error) {
+        if (isSimulationError(error)) return 0n;
+        throw error;
+      }
+    };
+    const readAuction = async (escrowId: string): Promise<AuctionState | null> => {
+      try {
+        const tx = await pool.get_auction({
+          auction_type: AUCTION_USER_LIQUIDATION,
+          user: escrowId,
+        });
+        if (tx.simulation && Api.isSimulationError(tx.simulation)) return null;
+        return { block: tx.result.block };
+      } catch (error) {
+        if (isSimulationError(error)) return null;
+        throw error;
+      }
+    };
+
+    for (const header of fullTargets) {
+      try {
+        const cashReserve = await reserveOf(header.cash);
+        const noteReserve = await reserveOf(header.note);
+        const [positions, outstanding, auction, cashBalance, keeperCashBalance] =
+          await Promise.all([
+            pool.get_positions({ address: header.escrow }).then((tx) => tx.result),
+            cover.outstanding({ escrow: header.escrow }).then((tx) => tx.result),
+            readAuction(header.escrow),
+            tokenBalance(header.cash, header.escrow),
+            options.maxTopup > 0n
+              ? optionalTokenBalance(header.cash, options.keeperAddress)
+              : Promise.resolve(0n),
+          ]);
+        if (typeof outstanding !== "bigint" || outstanding < 0n) {
+          throw new Error(`cover returned invalid NOTE outstanding for escrow ${header.escrow}`);
+        }
+        const debt = debtFromPosition(
+          positionAmount(positions.liabilities, cashReserve.config.index),
+          cashReserve.data.d_rate,
+        );
+        const noteCollateral = noteCollateralFromPosition(
+          positionAmount(positions.collateral, noteReserve.config.index),
+          noteReserve.data.b_rate,
+        );
+        const loanState: LoanState = {
+          escrow: header.escrow,
+          pool: header.pool,
+          status: header.status,
+          maturity: header.maturity,
+          debt,
+          cashBalance,
+          keeperCashBalance,
+          reserve: header.reserve,
+          collateralAmount: header.collateralAmount,
+          outstanding,
+          noteCollateral,
+          auction,
+        };
+        results.set(header.escrow, loanState);
+        if (header.status !== "Open" && outstanding === 0n) {
+          memory?.closed.set(header.escrow, loanState);
+        }
+      } catch (error) {
+        reportError(header.escrow, error);
+      }
+    }
+  }
+  return uniqueIds
+    .map((escrowId) => results.get(escrowId))
+    .filter((state): state is LoanState => state !== undefined);
 }
 
 export async function readKeeperState(

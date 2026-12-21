@@ -22,6 +22,7 @@ vi.mock("../src/chain.js", async (importOriginal) => {
   return {
     ...actual,
     createIsEscrowReader: () => async () => false,
+    createEscrowInstanceReader: () => async () => new Set<string>(),
     readKeeperState: (...args: Parameters<typeof actual.readKeeperState>) =>
       mocks.readKeeperState(...args),
     readLoanStates: (...args: Parameters<typeof actual.readLoanStates>) =>

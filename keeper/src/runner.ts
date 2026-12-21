@@ -1,5 +1,12 @@
 import type { Keypair } from "@stellar/stellar-sdk";
-import { createIsEscrowReader, readKeeperState, readLoanStates } from "./chain.js";
+import {
+  createEscrowInstanceReader,
+  createIsEscrowReader,
+  createLoanReadMemory,
+  readKeeperState,
+  readLoanStates,
+  type LoanReadMemory,
+} from "./chain.js";
 import type { ResolvedConfig } from "./config.js";
 import { discoverLoans, type DiscoveryResult } from "./discovery.js";
 import {
@@ -26,6 +33,7 @@ export interface KeeperRuntime {
   logger: Logger;
   rules?: RuleSet;
   timeoutInSeconds?: number;
+  loanMemory?: LoanReadMemory;
 }
 
 export interface CycleReport {
@@ -70,11 +78,13 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
     config.networkPassphrase,
     config.cover,
   );
+  const readEscrowInstances = createEscrowInstanceReader(config.rpcUrl);
   const discovery = await discoverLoans({
     cover: config.cover,
     networkPassphrase: config.networkPassphrase,
     listedLoans: config.listedLoans,
     isEscrow,
+    readEscrowInstances,
   });
   logger.info(
     `discovery loans=${discovery.escrows.length} counter=${discovery.counterEscrows.length} listed=${discovery.listedEscrows.length} ignored=${discovery.ignoredListed.length} probes=${discovery.probes} escrows=${discovery.escrows.join(",") || "none"}`,
@@ -83,6 +93,8 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
     logger.warn(`discovery ignored listed loan ${ignored}: cover.is_escrow returned false`);
   }
 
+  const loanMemory = runtime.loanMemory ?? (runtime.loanMemory = createLoanReadMemory());
+  const errors: string[] = [];
   const readOptions = {
     rpcUrl: config.rpcUrl,
     networkPassphrase: config.networkPassphrase,
@@ -91,12 +103,17 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
     keeperAddress: address,
     maxTopup: config.maxTopup,
     redeemers: config.redeemers,
+    loanMemory,
+    onLoanError: (escrow: string, error: string): void => {
+      const detail = `loan ${escrow} read failed: ${error}`;
+      errors.push(detail);
+      logger.error(detail);
+    },
   };
   const state = await readKeeperState(readOptions, discovery.escrows);
   logger.info(
     `cycle start ledger=${state.clock.ledgerSequence} time=${state.clock.ledgerTimestamp} loans=${state.loans.length} redeemRequests=${state.redeemRequests.length} redemption=${state.redemption.status}`,
   );
-  const errors: string[] = [];
   if (state.redemption.status === "degraded") {
     const detail = state.redemption.error ?? "unknown error";
     errors.push(`redemption reads degraded: ${detail}`);

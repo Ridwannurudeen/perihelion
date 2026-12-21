@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Address, Contract, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { Address, Contract, Keypair, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import {
   discoverRedeemRequestHolders,
   MAX_LEDGER_KEYS_PER_READ,
@@ -126,6 +126,59 @@ function options(redeemers: readonly string[] = []) {
   };
 }
 
+const LOAN_KEY = xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Loan")]).toXDR("base64");
+
+function escrowInstanceEntry() {
+  const field = (key: string, value: xdr.ScVal) =>
+    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(key), val: value });
+  const loan = xdr.ScVal.scvMap([
+    field("cover", new Address(IDS.cover).toScVal()),
+    field("pool", new Address(IDS.pool).toScVal()),
+    field("gated", new Address(IDS.gated).toScVal()),
+    field("note", new Address(IDS.note).toScVal()),
+    field("cash", new Address(IDS.cash).toScVal()),
+    field("borrower", new Address(IDS.holder).toScVal()),
+    field("buyer", new Address(IDS.holder).toScVal()),
+    field("reserve", nativeToScVal(10_000n, { type: "i128" })),
+    field("collateral_amount", nativeToScVal(1_000n, { type: "i128" })),
+    field("borrowed", nativeToScVal(500n, { type: "i128" })),
+    field("maturity", nativeToScVal(123n, { type: "u64" })),
+    field("status", nativeToScVal(1, { type: "u32" })),
+  ]);
+  const key = xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(IDS.escrow).toScAddress(),
+      key: xdr.ScVal.scvLedgerKeyContractInstance(),
+      durability: xdr.ContractDataDurability.persistent(),
+    }),
+  );
+  const val = xdr.LedgerEntryData.contractData(
+    new xdr.ContractDataEntry({
+      ext: new xdr.ExtensionPoint(0),
+      contract: new Address(IDS.escrow).toScAddress(),
+      key: xdr.ScVal.scvLedgerKeyContractInstance(),
+      durability: xdr.ContractDataDurability.persistent(),
+      val: xdr.ScVal.scvContractInstance(
+        new xdr.ScContractInstance({
+          executable: xdr.ContractExecutable.contractExecutableWasm(Buffer.alloc(32, 1)),
+          storage: [new xdr.ScMapEntry({ key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Loan")]), val: loan })],
+        }),
+      ),
+    }),
+  );
+  return { key, val, keyBase64: key.toXDR("base64"), loanKey: LOAN_KEY };
+}
+
+function mockEscrowInstanceEntries() {
+  mocks.getLedgerEntries.mockImplementation(async (...keys: xdr.LedgerKey[]) => {
+    const instance = escrowInstanceEntry();
+    const entries = keys
+      .filter((key) => key.toXDR("base64") === instance.keyBase64)
+      .map(() => ({ key: instance.key, val: instance.val }));
+    return { entries, latestLedger: 500 };
+  });
+}
+
 describe("readKeeperState redemption isolation", () => {
   beforeEach(() => {
     mocks.getLatestLedger.mockReset().mockResolvedValue({
@@ -135,12 +188,12 @@ describe("readKeeperState redemption isolation", () => {
     mocks.getHealth.mockReset();
     mocks.getEvents.mockReset();
     mocks.getLedgerEntries.mockReset();
+    mockEscrowInstanceEntries();
   });
 
   it("keeps configured holders when event discovery fails and marks discovery incomplete", async () => {
     mocks.getHealth.mockResolvedValue({ oldestLedger: 1, latestLedger: 500 });
     mocks.getEvents.mockRejectedValue(new Error("getEvents unavailable"));
-    mocks.getLedgerEntries.mockResolvedValue({ entries: [] });
 
     const state = await readKeeperState(options([IDS.holder]), [IDS.escrow]);
 
@@ -150,13 +203,12 @@ describe("readKeeperState redemption isolation", () => {
       error: "event discovery failed: getEvents unavailable",
     });
     expect(state.redeemRequests).toEqual([]);
-    expect(mocks.getLedgerEntries).toHaveBeenCalledTimes(1);
+    expect(mocks.getLedgerEntries).toHaveBeenCalledTimes(2);
   });
 
   it("reports incomplete discovery separately from a failed authoritative read", async () => {
     mocks.getHealth.mockResolvedValue({ oldestLedger: 1, latestLedger: 500 });
     mocks.getEvents.mockResolvedValue({ events: [], cursor: "cursor-a" });
-    mocks.getLedgerEntries.mockResolvedValue({ entries: [] });
 
     const state = await readKeeperState(options(), [IDS.escrow]);
 

@@ -27,6 +27,7 @@ vi.mock("../src/chain.js", async (importOriginal) => {
   return {
     ...actual,
     createIsEscrowReader: () => async () => false,
+    createEscrowInstanceReader: () => async () => new Set<string>(),
     readKeeperState: async () => {
       if (!mocks.state) throw new Error("test state not set");
       return mocks.state;

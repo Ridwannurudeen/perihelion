@@ -1,7 +1,5 @@
 import { Address, StrKey, hash, xdr } from "@stellar/stellar-sdk";
 
-export const MAX_DISCOVERED_LOANS = 10_000;
-
 export interface DiscoveryResult {
   /** Every discovered escrow, deterministic counter order first. */
   escrows: string[];
@@ -19,9 +17,13 @@ export interface DiscoveryParams {
   cover: string;
   networkPassphrase: string;
   listedLoans?: readonly string[];
-  isEscrow: (escrow: string) => Promise<boolean>;
+  isEscrow?: (escrow: string) => Promise<boolean>;
+  /** Batched existence check over derived candidate escrow contract ids. */
+  readEscrowInstances?: (escrows: readonly string[]) => Promise<Set<string>>;
   maxScan?: number;
 }
+
+const INSTANCE_SCAN_BATCH = 200;
 
 /**
  * The cover deploys loan escrows with `deployer().with_current_contract(salt)`
@@ -61,18 +63,65 @@ export function escrowAddressForCounter(
  * with `is_escrow` and merged in so a future cover change cannot hide loans.
  */
 export async function discoverLoans(params: DiscoveryParams): Promise<DiscoveryResult> {
-  const maxScan = params.maxScan ?? MAX_DISCOVERED_LOANS;
+  const maxScan = params.maxScan;
+  const checkEscrow = async (escrow: string): Promise<boolean> => {
+    if (params.isEscrow) return params.isEscrow(escrow);
+    if (params.readEscrowInstances) {
+      const existing = await params.readEscrowInstances([escrow]);
+      return existing.has(escrow);
+    }
+    throw new Error("discoverLoans requires isEscrow or readEscrowInstances");
+  };
   const scanned: string[] = [];
   let probes = 0;
-  for (let counter = 0; counter < maxScan; counter += 1) {
-    const candidate = escrowAddressForCounter(params.cover, counter, params.networkPassphrase);
-    probes += 1;
-    if (!(await params.isEscrow(candidate))) break;
-    scanned.push(candidate);
-    if (counter === maxScan - 1) {
-      throw new Error(
-        `loan discovery reached the scan cap of ${maxScan}; refusing to truncate loans silently`,
+  if (params.readEscrowInstances) {
+    let counter = 0;
+    while (maxScan === undefined || counter < maxScan) {
+      const remaining = maxScan === undefined ? INSTANCE_SCAN_BATCH : maxScan - counter;
+      const size = Math.min(INSTANCE_SCAN_BATCH, remaining);
+      if (size <= 0) break;
+      const candidates = Array.from({ length: size }, (_, index) =>
+        escrowAddressForCounter(params.cover, counter + index, params.networkPassphrase),
       );
+      const existing = await params.readEscrowInstances(candidates);
+      const firstMissing = candidates.findIndex((candidate) => !existing.has(candidate));
+      if (firstMissing === -1) {
+        scanned.push(...candidates);
+        probes += candidates.length;
+        counter += candidates.length;
+        if (maxScan !== undefined && scanned.length >= maxScan) {
+          throw new Error(
+            `loan discovery reached the scan cap of ${maxScan}; refusing to truncate loans silently`,
+          );
+        }
+        continue;
+      }
+      scanned.push(...candidates.slice(0, firstMissing));
+      probes += firstMissing + 1;
+      if (maxScan !== undefined && scanned.length >= maxScan) {
+        throw new Error(
+          `loan discovery reached the scan cap of ${maxScan}; refusing to truncate loans silently`,
+        );
+      }
+      break;
+    }
+  } else {
+    const isEscrow = params.isEscrow;
+    if (!isEscrow) throw new Error("discoverLoans requires isEscrow or readEscrowInstances");
+    for (let counter = 0; ; counter += 1) {
+      const candidate = escrowAddressForCounter(
+        params.cover,
+        counter,
+        params.networkPassphrase,
+      );
+      probes += 1;
+      if (!(await isEscrow(candidate))) break;
+      scanned.push(candidate);
+      if (maxScan !== undefined && counter === maxScan - 1) {
+        throw new Error(
+          `loan discovery reached the scan cap of ${maxScan}; refusing to truncate loans silently`,
+        );
+      }
     }
   }
 
@@ -82,7 +131,7 @@ export async function discoverLoans(params: DiscoveryParams): Promise<DiscoveryR
   const seen = new Set(escrows);
   for (const listed of params.listedLoans ?? []) {
     if (seen.has(listed)) continue;
-    if (await params.isEscrow(listed)) {
+    if (await checkEscrow(listed)) {
       seen.add(listed);
       escrows.push(listed);
       listedEscrows.push(listed);

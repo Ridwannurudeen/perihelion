@@ -8,7 +8,6 @@ import {
 import {
   discoverLoans,
   escrowAddressForCounter,
-  MAX_DISCOVERED_LOANS,
 } from "../src/discovery";
 
 const COVER = "CBDCKAM7MNRFYRZTW744GW7452FEZ2WGG42WHESKEFQXZXAXVKPIJ3AW";
@@ -122,7 +121,39 @@ describe("discoverLoans", () => {
         maxScan: 3,
       }),
     ).rejects.toThrow(/scan cap of 3/);
-    expect(MAX_DISCOVERED_LOANS).toBe(10_000);
+  });
+
+  it("discovers more than 10,000 loans without a hard stop", async () => {
+    let calls = 0;
+    const result = await discoverLoans({
+      cover: COVER,
+      networkPassphrase: PASSPHRASE,
+      isEscrow: async () => {
+        calls += 1;
+        return calls <= 10_001;
+      },
+    });
+    expect(result.counterEscrows).toHaveLength(10_001);
+    expect(result.probes).toBe(10_002);
+  });
+
+  it("uses batched escrow instance reads when provided", async () => {
+    const existing = derivedMap(Array.from({ length: 250 }, (_, index) => index));
+    const batches: number[] = [];
+    const result = await discoverLoans({
+      cover: COVER,
+      networkPassphrase: PASSPHRASE,
+      readEscrowInstances: async (candidates) => {
+        batches.push(candidates.length);
+        return new Set(candidates.filter((candidate) => existing.has(candidate)));
+      },
+      isEscrow: async () => {
+        throw new Error("unbatched probe should not be used for the counter scan");
+      },
+    });
+    expect(result.counterEscrows).toHaveLength(250);
+    expect(result.probes).toBe(251);
+    expect(batches).toEqual([200, 200]);
   });
 
   it("deduplicates listed loans that the counter scan already found", async () => {
