@@ -1039,6 +1039,13 @@ export async function verifyRunRecord(
   const txList: RunTx[] = Array.isArray(record.txs) ? record.txs : [];
   const receipts = new Map<string, ArchivedReceipt>();
   const receiptProblems: string[] = [];
+  const receiptOutages: string[] = [];
+  const noteReceiptProblem = (problem: string): void => {
+    receiptProblems.push(problem);
+  };
+  const noteReceiptOutage = (problem: string): void => {
+    receiptOutages.push(problem);
+  };
   const seenHashes = new Set<string>();
   const timestampMillis = (value: string): number | null => {
     const parsed = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value);
@@ -1047,39 +1054,39 @@ export async function verifyRunRecord(
   let horizonChecked = 0;
   let horizonUnreachableInRow = 0;
   if (!offline && !deps.readHorizonTransaction) {
-    receiptProblems.push("Horizon ledger and time comparison unavailable (live lookup not configured)");
+    noteReceiptOutage("Horizon ledger and time comparison unavailable (live lookup not configured)");
   }
   for (const tx of txList) {
     if (seenHashes.has(tx.hash)) continue;
     seenHashes.add(tx.hash);
     if (!/^[0-9a-f]{64}$/.test(tx.hash)) {
-      receiptProblems.push(`${tx.label}: bad hash ${tx.hash}`);
+      noteReceiptProblem(`${tx.label}: bad hash ${tx.hash}`);
       continue;
     }
     const receipt = await loadReceipt(tx.hash);
     if (!receipt) {
-      receiptProblems.push(`${tx.label}: receipt unavailable for ${tx.hash}`);
+      noteReceiptOutage(`${tx.label}: receipt unavailable for ${tx.hash}`);
       continue;
     }
     if (receipt.status !== "SUCCESS") {
-      receiptProblems.push(`${tx.label}: status ${receipt.status}`);
+      noteReceiptProblem(`${tx.label}: status ${receipt.status}`);
       continue;
     }
     if (!Number.isInteger(receipt.ledger) || receipt.ledger <= 0) {
-      receiptProblems.push(`${tx.label}: invalid ledger ${String(receipt.ledger)}`);
+      noteReceiptProblem(`${tx.label}: invalid ledger ${String(receipt.ledger)}`);
       continue;
     }
     if (!isValidTimestamp(receipt.createdAt)) {
-      receiptProblems.push(`${tx.label}: invalid createdAt ${receipt.createdAt}`);
+      noteReceiptProblem(`${tx.label}: invalid createdAt ${receipt.createdAt}`);
       continue;
     }
     if (receipt.hash !== tx.hash) {
-      receiptProblems.push(`${tx.label}: receipt hash ${receipt.hash} != recorded ${tx.hash}`);
+      noteReceiptProblem(`${tx.label}: receipt hash ${receipt.hash} != recorded ${tx.hash}`);
       continue;
     }
     const envelopeProblem = validateReceiptEnvelope(receipt, networkPassphrase, tx.hash);
     if (envelopeProblem) {
-      receiptProblems.push(`${tx.label}: ${envelopeProblem}`);
+      noteReceiptProblem(`${tx.label}: ${envelopeProblem}`);
       continue;
     }
     if (!offline && deps.readHorizonTransaction) {
@@ -1107,20 +1114,20 @@ export async function verifyRunRecord(
           receiptMillis === null ||
           horizonMillis !== receiptMillis
         ) {
-          receiptProblems.push(
+          noteReceiptProblem(
             `${tx.label}: Horizon ledger ${horizon.ledger} at ${horizon.createdAt} differs from receipt ledger ${receipt.ledger} at ${receipt.createdAt}`,
           );
           continue;
         }
       } else if (horizon.status === "not_found") {
         horizonUnreachableInRow = 0;
-        receiptProblems.push(`${tx.label}: transaction not found on Horizon for ${tx.hash}`);
+        noteReceiptProblem(`${tx.label}: transaction not found on Horizon for ${tx.hash}`);
       } else if (horizon.status === "failed") {
         horizonUnreachableInRow = 0;
-        receiptProblems.push(`${tx.label}: Horizon says the transaction failed for ${tx.hash}`);
+        noteReceiptProblem(`${tx.label}: Horizon says the transaction failed for ${tx.hash}`);
       } else {
         horizonUnreachableInRow += 1;
-        receiptProblems.push(
+        noteReceiptOutage(
           `${tx.label}: Horizon unreachable for ${tx.hash}: ${horizon.error}`,
         );
       }
@@ -1128,21 +1135,22 @@ export async function verifyRunRecord(
     receipts.set(tx.hash, receipt);
   }
   const anyLiveReceipt = [...seenHashes].some((hash) => sourceCache.get(hash) === "live");
+  const allReceiptProblems = [...receiptProblems, ...receiptOutages];
   add(
     "transaction_receipts",
-    txList.length > 0 && receiptProblems.length === 0,
-    receiptProblems.length === 0
+    txList.length > 0 && allReceiptProblems.length === 0,
+    allReceiptProblems.length === 0
       ? anyLiveReceipt
         ? "live"
         : "archived"
       : "unavailable",
     txList.length === 0
       ? "run record lists no transactions"
-      : receiptProblems.length === 0
+      : allReceiptProblems.length === 0
         ? `${seenHashes.size} recorded transactions have SUCCESS receipts with ledger and timestamp${
             offline ? "" : `; Horizon ledger and time match for ${horizonChecked}`
           }`
-        : receiptProblems.slice(0, 6).join("; "),
+        : allReceiptProblems.slice(0, 6).join("; "),
   );
 
   const decodedCache = new Map<string, DecodedTransactionMeta>();

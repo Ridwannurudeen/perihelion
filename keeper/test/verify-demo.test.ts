@@ -1034,6 +1034,41 @@ describe("verifyRunRecord", () => {
     expect(detail).toContain("Horizon unreachable");
   });
 
+  it("lists receipt mismatches before outages when reporting more than six problems", async () => {
+    const record = baseRecord();
+    const deps = depsFor(record);
+    const receipts = receiptsFor(record);
+    const hashes = (record.txs ?? []).map((tx) => tx.hash);
+    const missing = new Set(hashes.slice(0, 7));
+    deps.loadReceipt = async (txHash) =>
+      missing.has(txHash) ? null : (receipts.get(txHash) ?? null);
+    const mismatchHash = hashes[7]!;
+    const mismatchReceipt = receipts.get(mismatchHash)!;
+    deps.readHorizonTransaction = async (txHash) => {
+      if (txHash === mismatchHash) {
+        return {
+          status: "found" as const,
+          ledger: mismatchReceipt.ledger + 1,
+          createdAt: mismatchReceipt.createdAt,
+        };
+      }
+      const receipt = receipts.get(txHash);
+      return receipt
+        ? { status: "found" as const, ledger: receipt.ledger, createdAt: receipt.createdAt }
+        : { status: "not_found" as const };
+    };
+    const report = await verifyRunRecord(record, deps, {
+      expectedRevision: record.sourceRevision,
+    });
+    const check = report.checks.find((entry) => entry.id === "transaction_receipts");
+    expect(check?.ok).toBe(false);
+    const detail = check?.detail ?? "";
+    expect(detail).toContain("differs from receipt ledger");
+    expect(detail.indexOf("differs from receipt ledger")).toBeLessThan(
+      detail.indexOf("receipt unavailable"),
+    );
+  });
+
   it("reads release template hashes and a Horizon transaction ledger and time", async () => {
     const release = JSON.parse(
       readFileSync(new URL("../../deployments/release.json", import.meta.url), "utf8"),
