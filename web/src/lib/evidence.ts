@@ -33,6 +33,7 @@ export const EVIDENCE_CELLS: ReadonlyArray<{
   {
     key: "backstopLiabilityChange",
     label: "Backstop liability change",
+    notApplicableForA: true,
   },
   { key: "redemption", label: "Redemption", notApplicableForA: true },
 ];

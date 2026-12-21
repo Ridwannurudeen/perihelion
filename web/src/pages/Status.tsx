@@ -65,6 +65,7 @@ export default function Status({ rawEvidence }: StatusProps) {
     rawEvidence === undefined ? embeddedEvidence() : rawEvidence,
   );
   const derivedDemo = demoCompletionFromEvidence(evidence, "testnet");
+  const demoRecorded = derivedDemo.status === "recorded";
   const states = Object.fromEntries(
     STATE_LABELS.map(([key, label]) => [
       key,
@@ -173,8 +174,10 @@ export default function Status({ rawEvidence }: StatusProps) {
           there and are never inferred from a price difference. The read-only
           command <code>make verify-demo NETWORK=testnet RUN=&lt;run&gt;</code>{" "}
           (<code>keeper/src/verify-demo.ts</code>) checks a recorded run's
-          receipts, token movements and on-chain state. It has been exercised
-          on a local run, not yet on a recorded testnet covered-market run.
+          receipts, token movements and on-chain state.{" "}
+          {demoRecorded
+            ? "This recorded testnet run's receipts, token movements and on-chain state have been checked by the read-only verifier."
+            : "It has been exercised on a local run, not yet on a recorded testnet covered-market run."}
         </p>
       </section>
 
@@ -205,21 +208,36 @@ export default function Status({ rawEvidence }: StatusProps) {
 
       <section id="reserve">
         <h2>Reserve unlock</h2>
-        <p>
-          Blend’s seven-day wait ends on{" "}
-          <strong>
-            <time dateTime="2026-12-26T13:47:55Z">
-              26 Dec 2026 at 13:47:55 UTC
-            </time>
-          </strong>
-          . The team must then apply the reserve, upload the escrow code and
-          deploy the governor and cover. The cover creates an escrow for each
-          new loan.
-        </p>
-        <p>
-          The covered loan flow and keeper have run on a local network only
-          until the public two-loan demonstration records its transactions.
-        </p>
+        {demoRecorded ? (
+          <>
+            <p>
+              The reserve is applied, the escrow code, governor and cover are
+              deployed, and this page shows the verified two-loan run above.
+            </p>
+            <p>
+              The covered loan flow and keeper are recorded in the verified
+              testnet evidence above.
+            </p>
+          </>
+        ) : (
+          <>
+            <p>
+              Blend’s seven-day wait ends on{" "}
+              <strong>
+                <time dateTime="2026-12-26T13:47:55Z">
+                  26 Dec 2026 at 13:47:55 UTC
+                </time>
+              </strong>
+              . The team must then apply the reserve, upload the escrow code and
+              deploy the governor and cover. The cover creates an escrow for
+              each new loan.
+            </p>
+            <p>
+              The covered loan flow and keeper have run on a local network only
+              until the public two-loan demonstration records its transactions.
+            </p>
+          </>
+        )}
       </section>
 
       <section id="transactions">

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { parseEvidence } from "./evidence";
 import Status from "../pages/Status";
+import realEvidence from "./fixtures/evidence-testnet-real.json";
 
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
@@ -673,6 +674,44 @@ describe("generated evidence parser", () => {
     );
     expect(invalid).toContain("Evidence could not be read");
     expect(invalid).not.toContain('class="trace-recorded"');
+  });
+
+  it("renders real exporter output with all four states and no contradiction of a completed run", () => {
+    const raw = realEvidence as unknown;
+    const view = parseEvidence(raw);
+    expect(view.loaded).toBe(true);
+    expect(view.error).toBeNull();
+    expect(view.network).toBe("testnet");
+    expect(Object.keys(view.states).sort()).toEqual([
+      "authorization",
+      "deployment",
+      "origination",
+      "reserve",
+    ]);
+    for (const state of Object.values(view.states)) {
+      expect(state).not.toMatch(/queued|deploy after|waits on|must authorize/i);
+    }
+    const rendered = renderToStaticMarkup(
+      createElement(Status, { rawEvidence: raw }),
+    );
+    expect(rendered).toContain("Applied. NOTE");
+    expect(rendered).toContain("Deployed live.");
+    expect(rendered).toContain("Authorized.");
+    expect(rendered).toContain("Originated.");
+    expect(rendered).toContain(
+      "Validated, matching-network evidence records Loan A repayment",
+    );
+    expect(rendered).toContain(
+      "The loan against 20 GATED was liquidated and settled",
+    );
+    expect(rendered).toMatch(
+      /Backstop liability change<\/th><td[^>]*>Not applicable<\/td><td[^>]*>\+/,
+    );
+    expect(rendered).not.toContain(">Pending<");
+    expect(rendered).not.toContain("Pending · runs 26–27 Dec");
+    expect(rendered).not.toContain("not yet on a recorded testnet covered-market run");
+    expect(rendered).not.toContain("The team must then apply the reserve");
+    expect(rendered).not.toContain("have run on a local network only");
   });
 
   it("keeps the public Status demonstration pending for complete local evidence", () => {
