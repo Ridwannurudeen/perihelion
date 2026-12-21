@@ -734,10 +734,14 @@ export interface VerificationCheck {
   notCheckedOffline?: boolean;
 }
 
+export type VerificationResult = "PASS" | "FAIL" | "OFFLINE PASS" | "OFFLINE FAIL";
+
 export interface VerificationReport {
   run: string;
   network: string;
+  /** True only for a full online PASS. An offline pass has ok false. */
   ok: boolean;
+  result: VerificationResult;
   offline: boolean;
   expectedRevisionSource: RevisionSource | null;
   checks: VerificationCheck[];
@@ -861,7 +865,7 @@ export async function verifyRunRecord(
   ): void => {
     checks.push(
       notCheckedOffline
-        ? { id, ok, source, detail, notCheckedOffline: true }
+        ? { id, ok: false, source, detail, notCheckedOffline: true }
         : { id, ok, source, detail },
     );
   };
@@ -1725,10 +1729,19 @@ export async function verifyRunRecord(
     );
   }
 
+  const checkedOk = checks.every((check) => check.notCheckedOffline || check.ok);
+  const result: VerificationResult = offline
+    ? checkedOk
+      ? "OFFLINE PASS"
+      : "OFFLINE FAIL"
+    : checks.every((check) => check.ok)
+      ? "PASS"
+      : "FAIL";
   return {
     run: record.run,
     network: record.network,
-    ok: checks.every((check) => check.ok),
+    ok: result === "PASS",
+    result,
     offline,
     expectedRevisionSource: options.expectedRevisionSource ?? null,
     checks,
@@ -2207,13 +2220,12 @@ export async function runVerifyCli(
     const skippedOffline = report.checks
       .filter((check) => check.notCheckedOffline)
       .map((check) => check.id);
-    const outcome = report.ok
-      ? report.offline
+    const outcome =
+      report.result === "OFFLINE PASS"
         ? `OFFLINE PASS (not checked offline: ${skippedOffline.join(", ") || "none"})`
-        : "PASS"
-      : report.offline
-        ? `OFFLINE FAIL (not checked offline: ${skippedOffline.join(", ") || "none"})`
-        : "FAIL";
+        : report.result === "OFFLINE FAIL"
+          ? `OFFLINE FAIL (not checked offline: ${skippedOffline.join(", ") || "none"})`
+          : report.result;
     console.log(`run ${report.run} network=${report.network} ${outcome}`);
     for (const check of report.checks) {
       console.log(
@@ -2227,7 +2239,10 @@ export async function runVerifyCli(
       );
     }
   }
-  return { report, exitCode: report.ok ? 0 : 1 };
+  return {
+    report,
+    exitCode: report.result === "PASS" || report.result === "OFFLINE PASS" ? 0 : 1,
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

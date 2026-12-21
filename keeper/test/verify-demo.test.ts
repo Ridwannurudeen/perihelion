@@ -726,7 +726,7 @@ describe("verifyRunRecord", () => {
     const offline = await runVerifyCli([...args, "--offline"], tempDir, fetchImpl);
     expect(offline.exitCode).toBe(0);
     expect(offline.report?.checks.find((check) => check.id === "loan_b_stranger_settlement")).toMatchObject({
-      ok: true,
+      ok: false,
       source: "unavailable",
       notCheckedOffline: true,
     });
@@ -1388,11 +1388,12 @@ describe("verifyRunRecord", () => {
       offline: true,
     });
     expect(liveCalls).toBe(0);
-    expect(report.ok).toBe(true);
+    expect(report.ok).toBe(false);
+    expect(report.result).toBe("OFFLINE PASS");
     expect(report.offline).toBe(true);
     for (const id of ["contract_wasm_live", "loan_b_stranger_settlement"]) {
       const check = report.checks.find((entry) => entry.id === id);
-      expect(check?.ok).toBe(true);
+      expect(check?.ok).toBe(false);
       expect(check?.notCheckedOffline).toBe(true);
       expect(check?.detail).toContain("not checked offline");
     }
@@ -1833,6 +1834,48 @@ describe("verify-demo CLI revision source", () => {
     expect(header).not.toMatch(/\sPASS$/);
     expect(logs.join("\n")).toContain("not checked offline");
     expect(logs.join("\n")).toContain("NOT CHECKED OFFLINE");
+  });
+
+  it("labels offline JSON with an OFFLINE PASS result and a false top-level ok", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "verify-cli-offline-json-"));
+    const record = baseRecord();
+    const runDir = path.join(tempDir, "offline-run");
+    const receiptDir = path.join(runDir, "receipts");
+    mkdirSync(receiptDir, { recursive: true });
+    writeFileSync(path.join(runDir, "run.json"), JSON.stringify(record), "utf8");
+    for (const [txHash, receipt] of receiptsFor(record)) {
+      writeFileSync(path.join(receiptDir, `${txHash}.json`), JSON.stringify(receipt), "utf8");
+    }
+    const logs: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    });
+    const result = await runVerifyCli(
+      [
+        "--run",
+        "test-run",
+        "--expected-revision",
+        record.sourceRevision!,
+        "--offline",
+        "--json",
+      ],
+      tempDir,
+    );
+    expect(result.exitCode).toBe(0);
+    const payload = JSON.parse(logs.find((line) => line.startsWith("{")) ?? "{}") as {
+      ok?: unknown;
+      result?: unknown;
+      offline?: unknown;
+      checks?: Array<{ id?: unknown; ok?: unknown; notCheckedOffline?: unknown }>;
+    };
+    expect(payload.result).toBe("OFFLINE PASS");
+    expect(payload.ok).toBe(false);
+    expect(payload.offline).toBe(true);
+    for (const id of ["contract_wasm_live", "loan_b_stranger_settlement"]) {
+      const check = payload.checks?.find((entry) => entry.id === id);
+      expect(check?.ok).toBe(false);
+      expect(check?.notCheckedOffline).toBe(true);
+    }
   });
 });
 
