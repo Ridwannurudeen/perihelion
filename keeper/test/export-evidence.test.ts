@@ -472,7 +472,7 @@ function verifyOverrides(): Partial<VerifyDeps> {
   const receipts = receiptsFor(baseRecord());
   return {
     readLiveWasmHashes: async (runRecord: RunRecord) => liveHashesFor(runRecord),
-    releaseWasmHashes: { ...FAKE_RELEASE_HASHES },
+    releaseWasmHashes: { templates: { ...FAKE_RELEASE_HASHES }, instances: {} },
     readHorizonTransaction: async (txHash: string) => {
       const receipt = receipts.get(txHash);
       return receipt ? { ledger: receipt.ledger, createdAt: receipt.createdAt } : null;

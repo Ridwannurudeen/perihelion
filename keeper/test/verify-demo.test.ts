@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   Account,
   Address,
@@ -468,7 +469,7 @@ function depsFor(record: RunRecord) {
     loadReceipt: async (txHash: string) => receipts.get(txHash) ?? null,
     receiptSource: async () => "archived" as const,
     readLiveWasmHashes: async (runRecord: RunRecord) => liveHashesFor(runRecord),
-    releaseWasmHashes: { ...RELEASE_HASHES } as Record<string, string>,
+    releaseWasmHashes: { templates: { ...RELEASE_HASHES }, instances: {} },
     readHorizonTransaction: async (txHash: string) => {
       const receipt = receipts.get(txHash);
       return receipt ? { ledger: receipt.ledger, createdAt: receipt.createdAt } : null;
@@ -781,8 +782,11 @@ describe("verifyRunRecord", () => {
     const record = baseRecord();
     const deps = depsFor(record);
     deps.releaseWasmHashes = {
-      ...RELEASE_HASHES,
-      cover: "f".repeat(64),
+      templates: {
+        ...RELEASE_HASHES,
+        cover: "f".repeat(64),
+      },
+      instances: {},
     };
     const report = await verifyRunRecord(record, deps, {
       expectedRevision: record.sourceRevision,
@@ -827,7 +831,13 @@ describe("verifyRunRecord", () => {
       "release.json",
     );
     writeFileSync(manifestPath, JSON.stringify(release), "utf8");
-    expect(readReleaseWasmHashes(manifestPath)).toEqual(RELEASE_HASHES);
+    expect(readReleaseWasmHashes(manifestPath)).toEqual({
+      templates: RELEASE_HASHES,
+      instances: {
+        "testnet:CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLAZXH2BVNE4CSMNDDD":
+          "7ced86fcf8dbbd1140d4e4a99d63266ab738addeac058582571ce4cdd3d5a26d",
+      },
+    });
     const fetchImpl = (async (url: string) =>
       new Response(
         JSON.stringify({ ledger: 123, created_at: "2026-12-20T00:00:00Z", successful: true }),
@@ -1328,6 +1338,50 @@ describe("workspace revision resolution", () => {
       workspace: { revision, source: "loose-ref" },
       expected: { revision, source: "loose-ref" },
     });
+  });
+
+  it("resolves release hashes per target network and address, with recorded instances winning", async () => {
+    const releasePath = fileURLToPath(
+      new URL("../../deployments/release.json", import.meta.url),
+    );
+    const release = readReleaseWasmHashes(releasePath);
+    expect(release).not.toBeNull();
+    const testnetNote = "CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLAZXH2BVNE4CSMNDDD";
+    const historicalNote = "7ced86fcf8dbbd1140d4e4a99d63266ab738addeac058582571ce4cdd3d5a26d";
+    const templateNote = RELEASE_HASHES.note;
+    const withNote = (
+      network: "local" | "testnet",
+      noteHash: string,
+    ): RunRecord => {
+      const record = baseRecord();
+      record.network = network;
+      record.networkPassphrase =
+        network === "testnet" ? "Test SDF Network ; September 2015" : PASS;
+      record.contracts = { ...record.contracts, note: testnetNote };
+      record.contractWasmHashes = { ...record.contractWasmHashes!, note: noteHash };
+      return record;
+    };
+    const checkFor = async (
+      record: RunRecord,
+      manifest: ReturnType<typeof readReleaseWasmHashes>,
+    ) =>
+      verifyRunRecord(
+        record,
+        { ...depsFor(record), releaseWasmHashes: manifest },
+        { network: record.network, expectedRevision: record.sourceRevision },
+      );
+    const historical = await checkFor(withNote("testnet", historicalNote), release);
+    expect(
+      historical.checks.find((check) => check.id === "contract_wasm_live")?.ok,
+    ).toBe(true);
+    const wrongAtNoteAddress = await checkFor(withNote("testnet", templateNote), release);
+    expect(
+      wrongAtNoteAddress.checks.find((check) => check.id === "contract_wasm_live")?.ok,
+    ).toBe(false);
+    const localTemplate = await checkFor(withNote("local", templateNote), release);
+    expect(
+      localTemplate.checks.find((check) => check.id === "contract_wasm_live")?.ok,
+    ).toBe(true);
   });
 
   it("prefers the recorded demo source revision over the workspace and manifest sourceRevision", () => {

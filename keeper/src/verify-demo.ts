@@ -682,6 +682,13 @@ export interface VerificationReport {
   checks: VerificationCheck[];
 }
 
+export interface ReleaseWasmHashes {
+  /** Template hashes by target name (note, governor, cover, coveredEscrow). */
+  templates: Record<string, string>;
+  /** Recorded deployed wasm hashes keyed by `${network}:${address}`. */
+  instances: Record<string, string>;
+}
+
 export interface VerifyDeps {
   runsDir: string;
   /** Load a receipt from archived metadata and/or a live RPC lookup. */
@@ -692,8 +699,8 @@ export interface VerifyDeps {
   readLiveWasmHashes?: (
     record: RunRecord,
   ) => Promise<Record<string, string> | null>;
-  /** Release manifest template hashes by target name (note, governor, cover, coveredEscrow). */
-  releaseWasmHashes?: Record<string, string> | null;
+  /** Release manifest template hashes and recorded instance deployed hashes. */
+  releaseWasmHashes?: ReleaseWasmHashes | null;
   /** Horizon transaction ledger and close time for a recorded transaction hash. */
   readHorizonTransaction?: (hash: string) => Promise<HorizonTransaction | null>;
   readLiveSettlementState?: (record: RunRecord, escrow: string) => Promise<LoanSettlementState | null>;
@@ -895,9 +902,12 @@ export async function verifyRunRecord(
       const mismatches: string[] = [];
       let checked = 0;
       let matched = 0;
-      const releaseHashes = deps.releaseWasmHashes ?? {};
       for (const target of wasmTargets) {
-        const releaseExpected = releaseHashes[target.name] ?? null;
+        const releaseExpected = releaseHashForTarget(
+          deps.releaseWasmHashes ?? null,
+          record,
+          target,
+        );
         if (!target.address) {
           mismatches.push(`${target.name}: missing, invalid or inconsistent contract address`);
           continue;
@@ -1873,7 +1883,7 @@ function readReleaseManifest(manifestPath: string): Record<string, unknown> | nu
   return null;
 }
 
-export function readReleaseWasmHashes(manifestPath: string): Record<string, string> | null {
+export function readReleaseWasmHashes(manifestPath: string): ReleaseWasmHashes | null {
   const parsed = readReleaseManifest(manifestPath);
   if (!parsed) return null;
   const templates = parsed.templates;
@@ -1886,16 +1896,49 @@ export function readReleaseWasmHashes(manifestPath: string): Record<string, stri
     ["cover", "cover"],
     ["coveredEscrow", "coveredEscrow"],
   ];
-  const hashes: Record<string, string> = {};
+  const templateHashes: Record<string, string> = {};
   for (const [templateName, targetName] of mapping) {
     const entry = (templates as Record<string, unknown>)[templateName];
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
     const sha256 = (entry as Record<string, unknown>).sha256;
     if (typeof sha256 === "string" && /^[0-9a-f]{64}$/.test(sha256)) {
-      hashes[targetName] = sha256;
+      templateHashes[targetName] = sha256;
     }
   }
-  return hashes;
+  const instanceHashes: Record<string, string> = {};
+  const instances = parsed.instances;
+  if (Array.isArray(instances)) {
+    for (const entry of instances) {
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+      const record = entry as Record<string, unknown>;
+      const network = record.network;
+      const address = record.address;
+      const deployedWasmHash = record.deployedWasmHash;
+      if (
+        typeof network !== "string" ||
+        typeof address !== "string" ||
+        typeof deployedWasmHash !== "string" ||
+        !/^[0-9a-f]{64}$/.test(deployedWasmHash)
+      ) {
+        continue;
+      }
+      instanceHashes[`${network}:${address}`] = deployedWasmHash;
+    }
+  }
+  return { templates: templateHashes, instances: instanceHashes };
+}
+
+function releaseHashForTarget(
+  release: ReleaseWasmHashes | null,
+  record: RunRecord,
+  target: WasmIdentityTarget,
+): string | null {
+  if (!release) return null;
+  if (target.address) {
+    const recorded = release.instances[`${record.network}:${target.address}`];
+    if (recorded !== undefined) return recorded;
+  }
+  return release.templates[target.name] ?? null;
 }
 
 export function releaseManifestRevision(manifestPath: string): string | null {
