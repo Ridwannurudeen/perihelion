@@ -3,7 +3,8 @@
  * call, which path the contract will take and how much top-up it can pull.
  *
  * - `coverFill`: the auction's lot is all the NOTE the escrow has left, part
- *   of the NOTE collateral was already seized, and the debt is above the
+ *   of the NOTE collateral was already seized, the auction has run at least
+ *   200 ledgers (`FULL_BID_BLOCKS`), and the debt is above the
  *   buyer's fair share (`reserve × kept ÷ collateral_amount`). The contract
  *   estimates the decayed cover bid (`auction_bid`), pulls the caller's
  *   shortfall above the usable reserve before the fill, bounded by
@@ -116,12 +117,14 @@ export function settlePlan(input: SettleInputs): SettlePlan {
         )
       : 0n;
   // lot_is_all && has_collateral && kept < collateral_amount && debt > buyer_cap
+  // and the auction has run at least FULL_BID_BLOCKS ledgers.
   const coverFill =
     input.auctionLive &&
     input.lotIsAll &&
     input.hasCollateral &&
     input.kept < input.collateralAmount &&
-    input.debt > buyerCap;
+    input.debt > buyerCap &&
+    input.ledger >= input.auctionBlock + FULL_BID_BLOCKS;
   if (coverFill) {
     const usable = min(input.cash, buyerCap);
     const auctionBidUsdc = auctionCashBid(

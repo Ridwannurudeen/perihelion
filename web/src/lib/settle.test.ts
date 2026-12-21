@@ -87,11 +87,29 @@ describe("settlePlan mirrors covered-escrow::settle", () => {
       auctionLive: true,
       lotIsAll: true,
       auctionBid: 425n * ONE,
+      ledger: 300,
     });
     expect(plan.branch).toBe("coverFill");
     expect(plan.usable).toBe(500n * ONE);
     expect(plan.auctionBidUsdc).toBe(425n * ONE);
     expect(plan.topupNeeded).toBe(0n);
+  });
+
+  it("allows the cover fill only from 200 ledgers after the auction started", () => {
+    const at = (ledger: number) =>
+      settlePlan({
+        ...base,
+        debt: 640n * ONE,
+        kept: 500n * ONE,
+        auctionLive: true,
+        lotIsAll: true,
+        auctionBid: 425n * ONE,
+        auctionBlock: 100,
+        ledger,
+      });
+    expect(at(299).branch).toBe("reserve");
+    expect(at(300).branch).toBe("coverFill");
+    expect(at(301).branch).toBe("coverFill");
   });
 
   it("stays on the reserve path when the live auction's lot is not all the escrow's NOTE", () => {
