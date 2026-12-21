@@ -16,3 +16,4 @@ scripts/local/local.env
 scripts/local/local.log
 scripts/local/local.txs
 deployments/local.json
+__pycache__/
