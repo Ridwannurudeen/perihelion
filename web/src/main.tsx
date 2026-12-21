@@ -109,15 +109,14 @@ async function loadPage() {
     return <App />;
   }
   const { Site } = await import("./Site");
-  if (!route)
+  if (!route) {
+    const { default: NotFound } = await import("./pages/NotFound");
     return (
       <Site route={null}>
-        <main>
-          <h1>Page not found</h1>
-          <a href="/">Return home</a>
-        </main>
+        <NotFound />
       </Site>
     );
+  }
   const { default: Page } = await loaders[route]();
   return (
     <Site route={route}>

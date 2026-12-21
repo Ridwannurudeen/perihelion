@@ -52,6 +52,19 @@ share SVGs, `sitemap.xml`, `robots.txt` and the deployment JSON. A plain
 metadata with a warning. Set `SITE_REPO_URL` to a public https repository URL
 to turn on the footer source link.
 
+## Deploy and server requirements
+
+The build emits one `index.html` per route and a `404.html` page. `_redirects`
+lists every route explicitly and has no catch-all rewrite. The web server must:
+
+- serve `404.html` with HTTP status 404 for any path that is not a built route,
+  never a 200 fallback to `/index.html`;
+- treat `_redirects` and `_headers` as deployment configuration, not public
+  files (Cloudflare Pages consumes them; on nginx deny them explicitly, for
+  example `location = /_redirects { return 404; }`);
+- serve `/deployments/testnet.json`, `/deployments/title-history.json` and the
+  `/share/*` images as static files.
+
 ### Tests
 
 `npm test` runs the Vitest suite. The Playwright config uses
