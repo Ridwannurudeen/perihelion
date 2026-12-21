@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 import { parseEvidence } from "./evidence";
 import Status from "../pages/Status";
 import sampleEvidence from "./fixtures/evidence-exporter-sample.json";
-import localEvidence from "./fixtures/evidence-local.json";
-import testnetComplete from "./fixtures/evidence-testnet-complete.json";
-import testnetPendingRedemption from "./fixtures/evidence-testnet-redemption-pending.json";
+import localEvidence from "./fixtures/sample-evidence-local.json";
+import testnetComplete from "./fixtures/sample-evidence-testnet-complete.json";
+import testnetPendingRedemption from "./fixtures/sample-evidence-testnet-redemption-pending.json";
 
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
