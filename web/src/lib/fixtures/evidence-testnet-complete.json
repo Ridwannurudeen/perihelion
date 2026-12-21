@@ -1,0 +1,193 @@
+{
+  "schemaVersion": 1,
+  "network": "testnet",
+  "generatedAt": "2026-12-28T00:00:00Z",
+  "sourceRevision": "0000000000000000000000000000000000000000",
+  "states": {
+    "reserve": "Applied. NOTE CDJUFVTFRWLD3QS6UQS6757UEEHEEBHATBSWRU2PAZDAOL7CPHVHU6Y3 is listed in Blend pool CATFCKNXIRR7YRHXDT57BE2VXRJMK347VPC7BXVCASVBSGB67RUZEBLV, and both covered loans borrowed against the reserve.",
+    "deployment": "Deployed live. Cover CBLWHIFZLL7ZCVN2BKLGCBFH6MSV5NKOL2X43B65OLEJ67YIVZC4IWXR and governor CCDNFH6D4LDO7K6F7NZGNTE4E5KB6QN2XDXJL4WKGNGBNVZAEDULFA3R are deployed, and every recorded wasm hash matches the live contracts.",
+    "authorization": "Authorized. The issuer authorized the cover and both loan escrows on GATED before origination.",
+    "origination": "Originated. Loan A opened and repaid in USDC; Loan B opened, was liquidated and settled, and its redemption completed."
+  },
+  "loans": {
+    "A": {
+      "status": "recorded",
+      "verified": true,
+      "cells": {
+        "startingCollateral": {
+          "display": "20 GATED",
+          "verification": "archived"
+        },
+        "reservedCash": {
+          "display": "20 USDC",
+          "verification": "archived"
+        },
+        "borrowed": {
+          "display": "17 USDC",
+          "verification": "archived"
+        },
+        "exit": {
+          "display": "Repayment",
+          "verification": "archived"
+        },
+        "borrowerPosition": {
+          "display": "Borrower spent 17 USDC and repaid 17 USDC; 20 GATED was returned to the borrower, and the escrow's debt after repayment was 0 USDC.",
+          "verification": "observed"
+        },
+        "buyerExpenditure": {
+          "display": "0 USDC net cost, with the 20 USDC reserve returned.",
+          "verification": "archived"
+        }
+      },
+      "transactions": [
+        {
+          "label": "Open loan A",
+          "txHash": "205ff4f0074b2ac97652b3a6313a62a4560b8820e67f4853e49ad755e81050ac",
+          "kind": "open",
+          "network": "testnet",
+          "verification": "archived"
+        },
+        {
+          "label": "Repay loan A",
+          "txHash": "187b97831e70821159b36f27974252650bb2834e0c67bec2451e781a9dde0cdf",
+          "kind": "repayment",
+          "network": "testnet",
+          "verification": "archived"
+        }
+      ],
+      "outcomes": {
+        "repayment": {
+          "status": "completed",
+          "txHash": "187b97831e70821159b36f27974252650bb2834e0c67bec2451e781a9dde0cdf",
+          "verification": "archived"
+        },
+        "liquidation": {
+          "status": "pending",
+          "verification": "observed"
+        },
+        "settlement": {
+          "status": "pending",
+          "verification": "observed"
+        },
+        "redemption": {
+          "status": "pending",
+          "verification": "observed"
+        }
+      }
+    },
+    "B": {
+      "status": "recorded",
+      "verified": true,
+      "cells": {
+        "startingCollateral": {
+          "display": "20 GATED",
+          "verification": "archived"
+        },
+        "reservedCash": {
+          "display": "20 USDC",
+          "verification": "observed"
+        },
+        "borrowed": {
+          "display": "17 USDC",
+          "verification": "archived"
+        },
+        "exit": {
+          "display": "Liquidation and settlement",
+          "verification": "live"
+        },
+        "borrowerPosition": {
+          "display": "The loan against 20 GATED was liquidated and settled; the escrow's Blend position is empty and its debt is 0 USDC.",
+          "verification": "live"
+        },
+        "buyerExpenditure": {
+          "display": "8 USDC net cost, with 12 GATED claimed and 12 USDC recovered.",
+          "verification": "archived"
+        },
+        "bidderPosition": {
+          "display": "The bidder seized 10 NOTE of collateral and withdrew 10 NOTE while not authorized for GATED and holding 0 GATED.",
+          "verification": "archived"
+        },
+        "backstopLiabilityChange": {
+          "display": "+0.00006 USDC absorbed, moving the backstop debt from 0.00001 USDC to 0.00007 USDC.",
+          "verification": "observed"
+        },
+        "redemption": {
+          "display": "Redemption completed: 10 GATED paid to the holder.",
+          "verification": "archived"
+        }
+      },
+      "transactions": [
+        {
+          "label": "Open loan B",
+          "txHash": "c0d8ea1fb4f444a74535c13e88027500192deeada4b4587d48e7ae2b527c0f49",
+          "kind": "open",
+          "network": "testnet",
+          "verification": "archived"
+        },
+        {
+          "label": "Fill liquidation auction",
+          "txHash": "04a3f27de781e6fcc28fafe32e9cf4d18901efa54136fe3db12372f09fffe39e",
+          "kind": "liquidation",
+          "network": "testnet",
+          "verification": "archived"
+        },
+        {
+          "label": "Settle escrow",
+          "txHash": "a9363698d1f591b9d6cda170ba4f2e9fd36cd7aae9d15c28bee88b92c390816d",
+          "kind": "settlement",
+          "network": "testnet",
+          "verification": "archived"
+        },
+        {
+          "label": "Buyer claim",
+          "txHash": "35964be1fd5ed52e4ccc39e8ea7eb0d06cf5287575db1f6b47c7bc4370e4f1bc",
+          "kind": "other",
+          "network": "testnet",
+          "verification": "archived"
+        },
+        {
+          "label": "Bidder repays debt and withdraws NOTE",
+          "txHash": "8d0ff046e50eafba2fd33fa15d9ea7912a5890f046b720934f007e8840cc80c7",
+          "kind": "other",
+          "network": "testnet",
+          "verification": "archived"
+        },
+        {
+          "label": "Request redemption",
+          "txHash": "8bb64d19d0ccaf10c2aa653f6bf15ec0e3efdca87186c14b5da7b8354fdaf776",
+          "kind": "redemption",
+          "network": "testnet",
+          "verification": "archived"
+        },
+        {
+          "label": "Complete redemption",
+          "txHash": "d8e51a5523ef7aedae3bbd1ecb185af80ad94f24904e857717ff28e9eccbdd6f",
+          "kind": "redemption",
+          "network": "testnet",
+          "verification": "archived"
+        }
+      ],
+      "outcomes": {
+        "repayment": {
+          "status": "pending",
+          "verification": "observed"
+        },
+        "liquidation": {
+          "status": "completed",
+          "txHash": "04a3f27de781e6fcc28fafe32e9cf4d18901efa54136fe3db12372f09fffe39e",
+          "verification": "archived"
+        },
+        "settlement": {
+          "status": "completed",
+          "txHash": "a9363698d1f591b9d6cda170ba4f2e9fd36cd7aae9d15c28bee88b92c390816d",
+          "verification": "live"
+        },
+        "redemption": {
+          "status": "completed",
+          "txHash": "d8e51a5523ef7aedae3bbd1ecb185af80ad94f24904e857717ff28e9eccbdd6f",
+          "verification": "archived"
+        }
+      }
+    }
+  }
+}

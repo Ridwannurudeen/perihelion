@@ -4,6 +4,9 @@ import { describe, expect, it } from "vitest";
 import { parseEvidence } from "./evidence";
 import Status from "../pages/Status";
 import realEvidence from "./fixtures/evidence-exporter-sample.json";
+import localEvidence from "./fixtures/evidence-local.json";
+import testnetComplete from "./fixtures/evidence-testnet-complete.json";
+import testnetPendingRedemption from "./fixtures/evidence-testnet-redemption-pending.json";
 
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
@@ -712,6 +715,127 @@ describe("generated evidence parser", () => {
     expect(rendered).not.toContain("not yet on a recorded testnet covered-market run");
     expect(rendered).not.toContain("The team must then apply the reserve");
     expect(rendered).not.toContain("have run on a local network only");
+  });
+
+  it("renders complete testnet exporter output without a contradiction or a keeper evidence claim", () => {
+    const raw = testnetComplete as unknown;
+    const view = parseEvidence(raw);
+    expect(view.loaded).toBe(true);
+    expect(view.network).toBe("testnet");
+    const rendered = renderToStaticMarkup(
+      createElement(Status, { rawEvidence: raw }),
+    );
+    expect(rendered).toContain("Applied. NOTE");
+    expect(rendered).toContain("Deployed live.");
+    expect(rendered).toContain("Authorized.");
+    expect(rendered).toContain("Originated.");
+    expect(rendered).toContain(
+      "Validated, matching-network evidence records Loan A repayment",
+    );
+    expect(rendered).toContain(
+      "The reserve is applied, the escrow code, governor and cover are deployed",
+    );
+    expect(rendered).toContain(
+      "The covered loan flow is recorded in the verified testnet evidence above.",
+    );
+    expect(rendered).toContain("The keeper has run on a local network only.");
+    expect(rendered).not.toContain(
+      "The covered loan flow and keeper are recorded",
+    );
+    expect(rendered).not.toContain("The team must then apply the reserve");
+    expect(rendered).not.toContain("have run on a local network only");
+    expect(rendered).not.toContain(
+      "not yet on a recorded testnet covered-market run",
+    );
+    expect(rendered).not.toContain("The two-loan demonstration is pending");
+  });
+
+  it("renders a verified testnet run with pending redemption without contradicting its states", () => {
+    const raw = testnetPendingRedemption as unknown;
+    const view = parseEvidence(raw);
+    expect(view.loaded).toBe(true);
+    expect(view.network).toBe("testnet");
+    expect(view.states.origination).toContain("is pending");
+    const rendered = renderToStaticMarkup(
+      createElement(Status, { rawEvidence: raw }),
+    );
+    expect(rendered).toContain("Applied. NOTE");
+    expect(rendered).toContain("Deployed live.");
+    expect(rendered).toContain("Authorized.");
+    expect(rendered).toContain("Originated.");
+    expect(rendered).toContain("The two-loan demonstration is pending");
+    expect(rendered).not.toContain(
+      "Validated, matching-network evidence records",
+    );
+    expect(rendered).toContain(
+      "The reserve is applied, the escrow code, governor and cover are deployed",
+    );
+    expect(rendered).toContain(
+      "The covered loan flow is recorded in the verified testnet evidence above.",
+    );
+    expect(rendered).toContain(
+      "receipts, token movements and on-chain state have been checked by the read-only verifier.",
+    );
+    expect(rendered).not.toContain("The team must then apply the reserve");
+    expect(rendered).not.toContain("have run on a local network only");
+    expect(rendered).not.toContain(
+      "not yet on a recorded testnet covered-market run",
+    );
+    expect(rendered).not.toContain(
+      "The covered loan flow and keeper are recorded",
+    );
+  });
+
+  it("renders local exporter evidence as pending states, never as testnet states", () => {
+    const raw = localEvidence as unknown;
+    const view = parseEvidence(raw);
+    expect(view.loaded).toBe(true);
+    expect(view.network).toBe("local");
+    expect(Object.values(view.states).some((state) => state.startsWith("Applied. NOTE"))).toBe(
+      true,
+    );
+    const rendered = renderToStaticMarkup(
+      createElement(Status, { rawEvidence: raw }),
+    );
+    expect(rendered).toContain(
+      "Queued; the seven-day Blend timelock ends 26 Dec 2026 at 13:47:55 UTC.",
+    );
+    expect(rendered).toContain(
+      "Cover and governor deploy after the reserve unlocks.",
+    );
+    expect(rendered).toContain(
+      "Issuer must authorize the cover on GATED before origination.",
+    );
+    expect(rendered).toContain("Waits on the applied NOTE reserve");
+    expect(rendered).toContain("The demonstration is pending");
+    expect(rendered).toContain("evidence is for local, not testnet");
+    expect(rendered).not.toContain("Applied. NOTE");
+    expect(rendered).not.toContain("Deployed live.");
+    expect(rendered).not.toContain("Authorized. The issuer authorized");
+    expect(rendered).not.toContain("Originated. Loan A");
+    expect(rendered).toContain("The team must then apply the reserve");
+    expect(rendered).toContain(
+      "The covered loan flow and keeper have run on a local network only",
+    );
+    expect(rendered).not.toContain("The reserve is applied");
+    expect(rendered).not.toContain(
+      "This recorded testnet run's receipts",
+    );
+    expect(rendered).toContain(
+      "not yet on a recorded testnet covered-market run",
+    );
+  });
+
+  it("names the issuer controller contract in the mocks note", () => {
+    const rendered = renderToStaticMarkup(
+      createElement(Status, { rawEvidence: testnetComplete as unknown }),
+    );
+    expect(rendered).toContain(
+      "Testing the issuer controller contract with GATED and the actual cover on testnet remains open.",
+    );
+    expect(rendered).not.toContain(
+      "Testing issuer authorization with GATED and the actual cover on testnet remains open.",
+    );
   });
 
   it("keeps the public Status demonstration pending for complete local evidence", () => {

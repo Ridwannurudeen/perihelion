@@ -65,14 +65,18 @@ export default function Status({ rawEvidence }: StatusProps) {
     rawEvidence === undefined ? embeddedEvidence() : rawEvidence,
   );
   const derivedDemo = demoCompletionFromEvidence(evidence, "testnet");
-  const demoRecorded = derivedDemo.status === "recorded";
+  const testnetRunRecorded =
+    evidence.loaded &&
+    evidence.network === "testnet" &&
+    evidence.loans.A.status === "recorded" &&
+    evidence.loans.B.status === "recorded";
   const states = Object.fromEntries(
-    STATE_LABELS.map(([key, label]) => [
-      key,
-      key === "demo"
-        ? derivedDemo.detail
-        : (evidence.states[key] ?? PENDING_STATES[key] ?? `${label}: pending`),
-    ]),
+    STATE_LABELS.map(([key, label]) => {
+      if (key === "demo") return [key, derivedDemo.detail];
+      const exported =
+        evidence.network === "testnet" ? evidence.states[key] : undefined;
+      return [key, exported ?? PENDING_STATES[key] ?? `${label}: pending`];
+    }),
   ) as Record<string, string>;
 
   return (
@@ -175,7 +179,7 @@ export default function Status({ rawEvidence }: StatusProps) {
           command <code>make verify-demo NETWORK=testnet RUN=&lt;run&gt;</code>{" "}
           (<code>keeper/src/verify-demo.ts</code>) checks a recorded run's
           receipts, token movements and on-chain state.{" "}
-          {demoRecorded
+          {testnetRunRecorded
             ? "This recorded testnet run's receipts, token movements and on-chain state have been checked by the read-only verifier."
             : "It has been exercised on a local run, not yet on a recorded testnet covered-market run."}
         </p>
@@ -208,15 +212,15 @@ export default function Status({ rawEvidence }: StatusProps) {
 
       <section id="reserve">
         <h2>Reserve unlock</h2>
-        {demoRecorded ? (
+        {testnetRunRecorded ? (
           <>
             <p>
               The reserve is applied, the escrow code, governor and cover are
               deployed, and this page shows the verified two-loan run above.
             </p>
             <p>
-              The covered loan flow and keeper are recorded in the verified
-              testnet evidence above.
+              The covered loan flow is recorded in the verified testnet evidence
+              above. The keeper has run on a local network only.
             </p>
           </>
         ) : (
@@ -312,9 +316,9 @@ export default function Status({ rawEvidence }: StatusProps) {
           test assets with no real value.
         </p>
         <p>
-          The controller test used a stand-in registry for TCTL. Testing issuer
-          authorization with GATED and the actual cover on testnet remains
-          open.
+          The controller test used a stand-in registry for TCTL. Testing the
+          issuer controller contract with GATED and the actual cover on testnet
+          remains open.
         </p>
       </section>
     </>
