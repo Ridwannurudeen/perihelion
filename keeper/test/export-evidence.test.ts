@@ -680,8 +680,9 @@ describe("verify-demo evidence export", () => {
     expect(view.loans.A.cells.borrowerPosition).toContain("Borrower spent 17 USDC");
     expect(view.loans.A.cells.buyerExpenditure).toContain("0 USDC");
     expect(view.loans.B.cells.startingCollateral).toBe("20 GATED");
-    expect(view.loans.B.cells.borrowerPosition).toContain("Blend position is empty");
-    expect(view.loans.B.cells.borrowerPosition).toContain("debt is 0 USDC");
+    expect(view.loans.B.cells.borrowerPosition).toBe(
+      "The loan against 20 GATED was liquidated and settled; the escrow's Blend position is empty and its debt is 0 USDC.",
+    );
     expect(view.loans.B.cells.bidderPosition).toBeDefined();
     expect(view.loans.B.cells.backstopLiabilityChange).toContain("+0.00006 USDC");
     expect(view.loans.B.cells.redemption).toContain("Redemption completed: 10 GATED");

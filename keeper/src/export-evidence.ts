@@ -432,7 +432,7 @@ export function buildEvidence(
       cellsB,
       "borrowerPosition",
       observation(
-        `The escrow's ${bCollateral} collateral was liquidated, its Blend position is empty, and its debt is 0 USDC.`,
+        `The loan against ${bCollateral} was liquidated and settled; the escrow's Blend position is empty and its debt is 0 USDC.`,
         sourceOf(report, "loan_b_stranger_settlement"),
       ),
     );
