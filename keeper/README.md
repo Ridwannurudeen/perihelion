@@ -597,7 +597,7 @@ Deployment transaction hashes (from `setup.sh` log; 55 steps):
 ## Integration run: 2026-12-19
 
 Run in WSL Ubuntu against a dedicated local Stellar network on port 8010
-(protocol 30, standalone passphrase), using contract builds from this branch.
+(protocol 30, standalone passphrase), using contract builds from this checkout.
 
 Keeper transaction hashes (all verified `SUCCESS` on chain):
 

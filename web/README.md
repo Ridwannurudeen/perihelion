@@ -708,8 +708,32 @@ yet, and distinguishes current source behavior from the historical desk.
 
 ## Tests and files
 
-`npm test` runs the Vitest suite.
+`npm test` runs the Vitest suite (30 test files, 332 tests in this checkout).
 
+- `src/components/LegacySignerNotice.test.tsx` — legacy signer recovery notice
+  deletion: retains the notice on a failed delete and dismisses it only after
+  the old record is verified absent.
+- `src/lib/activityFeed.test.ts` — activity feed coordinator: coalesces
+  identical queries, invalidates only on a query-identity change, and retains
+  the last successful result on empty windows or failed refreshes.
+- `src/lib/canonical.test.ts` — release origin guard: rejects loopback host
+  forms including bracketed IPv6 and trailing dots, and keeps the configured
+  canonical origin at runtime.
+- `src/lib/fills.test.ts` — fill account totals and history: whole-account
+  position totals, liquidation receipt summary/detail, and history keyed by
+  loan and signer across rate refreshes.
+- `src/lib/preview.test.ts` — draw preview identity and availability: keys by
+  deployment, escrow, amounts and observation ledger, removes stale stored
+  results, and distinguishes an unavailable RPC read from a simulation
+  rejection.
+- `src/lib/receipts.test.tsx` — receipt expiry presentation retains an expired
+  transaction's hash without labelling an on-chain failure.
+- `src/lib/repayPreview.test.tsx` — unknown zero-debt residual collateral
+  previews show the qualitative borrower and settlement explanations before
+  unknown figures.
+- `src/lib/useWallet.test.ts` — wallet signer hydration: preserves an existing
+  destination after a one-shot initial read failure and preserves invalid JSON
+  instead of overwriting it with empty slots.
 - `src/lib/title.test.ts` — recorded Gate F history chronology, malformed-input
   rejection, recorded transaction provenance with swapped hashes and retry or
   unknown separation, desk-admin restriction, and readiness diagnostics for

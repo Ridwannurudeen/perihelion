@@ -179,6 +179,10 @@ const guarantees = [
         "Anyone may trigger a sync, but only a registered escrow can authorize pooling its orphans.",
       ],
       [
+        "pool_orphans_cap_boundaries_authorized",
+        "One orphan above the escrow’s count is rejected without moving accounting. The exact count is accepted, and an impaired escrow pools its orphans with zero GATED backing.",
+      ],
+      [
         "clawback_loss_is_shared_pro_rata",
         "After a clawback on one of two equal full fills, both holders share the loss equally.",
       ],
@@ -244,8 +248,10 @@ export default function Security() {
           and cannot establish how every market or issuer will behave.
         </p>
         <p>
-          The cases below pair all 50 attack tests with the behavior they check.
-          A separate repayment test covers GATED owed to the borrower. The{" "}
+          The cases below pair all 51 attack tests with the behavior they check,
+          plus one separate covered-loan repayment test (
+          <code>buyer_claim_excludes_deferred_borrower_gated</code>) for GATED
+          owed to the borrower. The{" "}
           <a href="/status">testnet record</a> covers an earlier NOTE build and
           only part of the market.
         </p>

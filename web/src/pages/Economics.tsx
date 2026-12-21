@@ -79,13 +79,14 @@ export default function Economics() {
       <section id="quoted-reserve">
         <h2>Quoted reserve (experimental)</h2>
         <p>
-          A separate contract, <code>reserve-quote</code>, is on branch{" "}
-          <code>audit/quotes</code> only. It is experimental and is not part of
-          the 26 December testnet deployment. It holds a reserve provider’s
-          USDC and lets a quoted borrower draw it in one atomic call that opens
-          the covered loan and then pays a stated premium from the borrower to
-          the provider. The premium is paid only if the draw succeeds, and the
-          whole reserve stays in the loan’s escrow.
+          A separate contract, <code>reserve-quote</code>, is an experimental
+          local-only contract in this checkout and is not part of the 26
+          December testnet deployment. It has no testnet or mainnet deployment.
+          It holds a reserve provider’s USDC and lets a quoted borrower draw it
+          in one atomic call that opens the covered loan and then pays a stated
+          premium from the borrower to the provider. The premium is paid only
+          if the draw succeeds, and the whole reserve stays in the loan’s
+          escrow.
         </p>
         <table>
           <thead>
