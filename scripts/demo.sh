@@ -122,41 +122,82 @@ if [ "$RESUME" != 1 ]; then
 fi
 
 SOURCE_REVISION=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
-if [[ ! $SOURCE_REVISION =~ ^[0-9a-f]{40}$ ]] && [ -f "$ROOT/.git" ]; then
-  SOURCE_REVISION=$(python3 - "$ROOT/.git" <<'PY'
+if [[ ! $SOURCE_REVISION =~ ^[0-9a-f]{40}$ ]] && [ -e "$ROOT/.git" ]; then
+  SOURCE_REVISION=$(python3 - "$ROOT/.git" <<'PY' || true
 import pathlib, re, sys
-text = pathlib.Path(sys.argv[1]).read_text().strip()
-if text.startswith("gitdir: "):
-    location = text[len("gitdir: "):].strip()
-    if re.match(r"^[A-Za-z]:[/\\]", location):
-        location = "/mnt/" + location[0].lower() + "/" + location[3:].replace("\\", "/")
+
+commit = re.compile(r"^[0-9a-f]{40}$")
+
+def to_wsl(value: str) -> str:
+    if re.match(r"^[A-Za-z]:[/\\]", value):
+        return "/mnt/" + value[0].lower() + "/" + value[3:].replace("\\", "/")
+    return value.replace("\\", "/")
+
+def read_text(path: pathlib.Path) -> str:
+    return path.read_text(encoding="utf-8").strip()
+
+git_path = pathlib.Path(sys.argv[1])
+if git_path.is_file():
+    pointer = read_text(git_path)
+    if not pointer.startswith("gitdir:"):
+        raise SystemExit(1)
+    location = to_wsl(pointer[len("gitdir:"):].strip())
+    if not location:
+        raise SystemExit(1)
     gitdir = pathlib.Path(location)
     if not gitdir.is_absolute():
-        gitdir = (pathlib.Path(sys.argv[1]).parent / gitdir).resolve()
-    common_file = gitdir / "commondir"
-    common = (gitdir / common_file.read_text().strip()).resolve() if common_file.exists() else gitdir
-    head = (gitdir / "HEAD").read_text().strip()
+        gitdir = (git_path.parent / gitdir).resolve()
+elif git_path.is_dir():
+    gitdir = git_path.resolve()
 else:
-    common = pathlib.Path(sys.argv[1]).resolve()
-    head = (common / "HEAD").read_text().strip()
-if head.startswith("ref: "):
-    ref = head[5:]
-    for base in (gitdir if "gitdir" in dir() else common, common):
-        ref_file = base / ref
-        if ref_file.exists():
-            print(ref_file.read_text().strip())
-            raise SystemExit(0)
-    packed = common / "packed-refs"
-    if packed.exists():
-        for line in packed.read_text().splitlines():
-            if line.strip().endswith(" " + ref):
-                print(line.split()[0])
-                break
-else:
+    raise SystemExit(1)
+
+common = gitdir
+common_file = gitdir / "commondir"
+if common_file.exists():
+    common_location = to_wsl(read_text(common_file))
+    if not common_location:
+        raise SystemExit(1)
+    common_path = pathlib.Path(common_location)
+    common = common_path if common_path.is_absolute() else (gitdir / common_path).resolve()
+
+head = read_text(gitdir / "HEAD")
+if commit.match(head):
     print(head)
+    raise SystemExit(0)
+if not head.startswith("ref:"):
+    raise SystemExit(1)
+ref = head[len("ref:"):].strip()
+if not ref:
+    raise SystemExit(1)
+for base in (gitdir, common):
+    ref_file = base / ref
+    if ref_file.is_file():
+        value = read_text(ref_file)
+        if commit.match(value):
+            print(value)
+            raise SystemExit(0)
+for base in (gitdir, common):
+    packed = base / "packed-refs"
+    if not packed.is_file():
+        continue
+    for line in packed.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith(("#", "^")):
+            continue
+        parts = line.split()
+        if len(parts) == 2 and parts[1] == ref and commit.match(parts[0]):
+            print(parts[0])
+            raise SystemExit(0)
+raise SystemExit(1)
 PY
 )
 fi
+if [[ ! $SOURCE_REVISION =~ ^[0-9a-f]{40}$ ]]; then
+  echo "demo: cannot resolve source revision from $ROOT" >&2
+  exit 1
+fi
+echo "demo: source revision $SOURCE_REVISION"
 
 # gate_a.sh loads the selected contract state, governor handover helpers and
 # the reserve/oracle helpers reused by the demo setup.

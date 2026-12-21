@@ -26,10 +26,12 @@ import {
   fetchLiveWasmHashes,
   listRuns,
   readArchivedReceipt,
+  resolveExpectedRevision,
   runVerifyCli,
   selectRun,
   validateReceiptEnvelope,
   verifyRunRecord,
+  workspaceRevision,
   type ArchivedReceipt,
   type RunRecord,
 } from "../src/verify-demo";
@@ -1016,6 +1018,83 @@ describe("verifyRunRecord", () => {
     expect(report.ok).toBe(false);
     expect(report.checks.find((check) => check.id === "redemption_request")?.ok).toBe(false);
     expect(report.checks.find((check) => check.id === "redemption_completion")?.ok).toBe(false);
+  });
+});
+
+describe("workspace revision resolution", () => {
+  let tempDir: string | null = null;
+  const originalPath = process.env.PATH;
+
+  afterEach(() => {
+    process.env.PATH = originalPath;
+    if (tempDir) {
+      rmSync(tempDir, { recursive: true, force: true });
+      tempDir = null;
+    }
+  });
+
+  function makeTempDir(): string {
+    tempDir = mkdtempSync(path.join(tmpdir(), "verify-revision-"));
+    // Hide git so the git-metadata file parser is exercised deterministically.
+    process.env.PATH = path.join(tempDir, "empty-bin");
+    mkdirSync(process.env.PATH, { recursive: true });
+    return tempDir;
+  }
+
+  it("resolves a loose ref in a normal checkout", () => {
+    const root = path.join(makeTempDir(), "repo");
+    const gitDir = path.join(root, ".git");
+    mkdirSync(path.join(gitDir, "refs", "heads"), { recursive: true });
+    const revision = "1".repeat(40);
+    writeFileSync(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n", "utf8");
+    writeFileSync(path.join(gitDir, "refs", "heads", "main"), `${revision}\n`, "utf8");
+    expect(workspaceRevision(root)).toEqual({ revision, source: "loose-ref" });
+  });
+
+  it("resolves a ref from packed-refs", () => {
+    const root = path.join(makeTempDir(), "repo");
+    const gitDir = path.join(root, ".git");
+    mkdirSync(gitDir, { recursive: true });
+    const revision = "2".repeat(40);
+    writeFileSync(path.join(gitDir, "HEAD"), "ref: refs/heads/packed\n", "utf8");
+    writeFileSync(
+      path.join(gitDir, "packed-refs"),
+      `# pack-refs with: peeled fully-peeled sorted\n${revision} refs/heads/packed\n`,
+      "utf8",
+    );
+    expect(workspaceRevision(root)).toEqual({ revision, source: "packed-refs" });
+  });
+
+  it("resolves HEAD through a linked worktree gitdir and commondir", () => {
+    const base = makeTempDir();
+    const commonGitDir = path.join(base, "main", ".git");
+    const worktreeRoot = path.join(base, "lane");
+    const worktreeGitDir = path.join(commonGitDir, "worktrees", "lane");
+    mkdirSync(path.join(commonGitDir, "refs", "heads", "audit"), { recursive: true });
+    mkdirSync(worktreeGitDir, { recursive: true });
+    mkdirSync(worktreeRoot, { recursive: true });
+    const revision = "3".repeat(40);
+    writeFileSync(
+      path.join(worktreeRoot, ".git"),
+      `gitdir: ${worktreeGitDir.replace(/\\/g, "/")}\n`,
+      "utf8",
+    );
+    writeFileSync(path.join(worktreeGitDir, "commondir"), "../..\n", "utf8");
+    writeFileSync(path.join(worktreeGitDir, "HEAD"), "ref: refs/heads/audit/lane\n", "utf8");
+    writeFileSync(path.join(commonGitDir, "refs", "heads", "audit", "lane"), `${revision}\n`, "utf8");
+    expect(workspaceRevision(worktreeRoot)).toEqual({ revision, source: "loose-ref" });
+  });
+
+  it("falls back to the release manifest when no repository exists", () => {
+    const root = path.join(makeTempDir(), "plain");
+    mkdirSync(root, { recursive: true });
+    const manifestPath = path.join(tempDir as string, "release.json");
+    const revision = "4".repeat(40);
+    writeFileSync(manifestPath, JSON.stringify({ sourceRevision: revision }), "utf8");
+    expect(resolveExpectedRevision(root, manifestPath)).toEqual({
+      workspace: null,
+      expected: { revision, source: "release-manifest" },
+    });
   });
 });
 

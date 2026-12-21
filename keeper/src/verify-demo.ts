@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -1616,57 +1617,144 @@ Full verification uses the recorded Soroban RPC endpoint for executable
 identities and settlement state. With --offline, receipt checks use archives
 and live checks report unavailable.`;
 
-function releaseManifestRevision(): string | null {
+const COMMIT_HEX = /^[0-9a-f]{40}$/;
+
+function readTrimmedFile(file: string): string | null {
   try {
-    const text = readFileSync(
-      path.resolve(
-        path.dirname(fileURLToPath(import.meta.url)),
-        "..",
-        "..",
-        "deployments",
-        "release.json",
-      ),
-      "utf8",
-    );
-    const parsed = JSON.parse(text) as { sourceRevision?: unknown };
-    if (typeof parsed.sourceRevision === "string" && /^[0-9a-f]{40}$/.test(parsed.sourceRevision)) {
-      return parsed.sourceRevision;
-    }
+    const text = readFileSync(file, "utf8").trim();
+    return text || null;
   } catch {
-    // A checkout without the release manifest still requires a workspace revision.
+    return null;
+  }
+}
+
+function resolveGitPath(root: string, location: string): string {
+  if (process.platform !== "win32" && /^[A-Za-z]:[/\\]/.test(location)) {
+    return `/mnt/${location[0].toLowerCase()}/${location.slice(3).replace(/\\/g, "/")}`;
+  }
+  return path.resolve(root, location.replace(/\\/g, path.sep));
+}
+
+interface GitDirs {
+  gitDir: string;
+  commonDir: string;
+}
+
+function locateGitDirs(root: string): GitDirs | null {
+  const dotGit = path.join(root, ".git");
+  let stats;
+  try {
+    stats = statSync(dotGit);
+  } catch {
+    return null;
+  }
+  let gitDir: string;
+  if (stats.isDirectory()) {
+    gitDir = dotGit;
+  } else if (stats.isFile()) {
+    const pointer = readTrimmedFile(dotGit);
+    if (!pointer || !pointer.startsWith("gitdir:")) return null;
+    const location = pointer.slice("gitdir:".length).trim();
+    if (!location) return null;
+    gitDir = resolveGitPath(root, location);
+  } else {
+    return null;
+  }
+  const commonPointer = readTrimmedFile(path.join(gitDir, "commondir"));
+  const commonDir = commonPointer ? resolveGitPath(gitDir, commonPointer) : gitDir;
+  return { gitDir, commonDir };
+}
+
+function revisionFromGitFiles({ gitDir, commonDir }: GitDirs): ResolvedRevision | null {
+  const head = readTrimmedFile(path.join(gitDir, "HEAD"));
+  if (!head) return null;
+  if (COMMIT_HEX.test(head)) return { revision: head, source: "head-file" };
+  if (!head.startsWith("ref:")) return null;
+  const ref = head.slice("ref:".length).trim();
+  if (!ref) return null;
+  const bases = gitDir === commonDir ? [gitDir] : [gitDir, commonDir];
+  for (const base of bases) {
+    const value = readTrimmedFile(path.join(base, ref));
+    if (value && COMMIT_HEX.test(value)) return { revision: value, source: "loose-ref" };
+  }
+  for (const base of bases) {
+    const packed = readTrimmedFile(path.join(base, "packed-refs"));
+    if (!packed) continue;
+    for (const line of packed.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("^")) continue;
+      const parts = trimmed.split(/\s+/);
+      if (parts.length === 2 && parts[1] === ref && COMMIT_HEX.test(parts[0])) {
+        return { revision: parts[0], source: "packed-refs" };
+      }
+    }
   }
   return null;
 }
 
-function currentWorkspaceRevision(): string | null {
+export type RevisionSource =
+  | "git-rev-parse"
+  | "head-file"
+  | "loose-ref"
+  | "packed-refs"
+  | "release-manifest"
+  | "cli";
+
+export interface ResolvedRevision {
+  revision: string;
+  source: RevisionSource;
+}
+
+export interface RevisionResolution {
+  workspace: ResolvedRevision | null;
+  expected: ResolvedRevision | null;
+}
+
+export function workspaceRevision(root: string): ResolvedRevision | null {
+  const dirs = locateGitDirs(root);
+  if (!dirs) return null;
   try {
-    const head = readFileSync(
-      path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".git", "HEAD"),
-      "utf8",
-    ).trim();
-    if (/^[0-9a-f]{40}$/.test(head)) return head;
-    if (head.startsWith("ref: ")) {
-      const ref = head.slice(5);
-      const gitDir = path.resolve(
-        path.dirname(fileURLToPath(import.meta.url)),
-        "..",
-        "..",
-        ".git",
-      );
-      for (const root of [gitDir, path.resolve(gitDir, "..", "..", ".git")]) {
-        const packed = path.join(root, "packed-refs");
-        if (existsSync(packed)) {
-          for (const line of readFileSync(packed, "utf8").split("\n")) {
-            const parts = line.trim().split(" ");
-            if (parts[1] === ref && /^[0-9a-f]{40}$/.test(parts[0])) return parts[0];
-          }
-        }
-      }
+    const value = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5000,
+    }).trim();
+    if (COMMIT_HEX.test(value)) return { revision: value, source: "git-rev-parse" };
+  } catch {
+    // Fall back to reading the git metadata files when git is missing or refuses the checkout.
+  }
+  return revisionFromGitFiles(dirs);
+}
+
+export function releaseManifestRevision(manifestPath: string): string | null {
+  const text = readTrimmedFile(manifestPath);
+  if (!text) return null;
+  try {
+    const parsed = JSON.parse(text) as { sourceRevision?: unknown };
+    if (typeof parsed.sourceRevision === "string" && COMMIT_HEX.test(parsed.sourceRevision)) {
+      return parsed.sourceRevision;
     }
   } catch {
-    // Non-git checkouts (a clean clone without .git) simply report no revision.
+    // A malformed release manifest does not provide a revision.
   }
   return null;
+}
+
+export function resolveExpectedRevision(
+  root: string,
+  manifestPath: string,
+  override?: string,
+): RevisionResolution {
+  const workspace = workspaceRevision(root);
+  if (override) {
+    return { workspace, expected: { revision: override, source: "cli" } };
+  }
+  if (workspace) return { workspace, expected: workspace };
+  const manifest = releaseManifestRevision(manifestPath);
+  return {
+    workspace,
+    expected: manifest ? { revision: manifest, source: "release-manifest" } : null,
+  };
 }
 
 export async function runVerifyCli(
@@ -1718,12 +1806,24 @@ export async function runVerifyCli(
               }, escrow)
             : Promise.resolve(null),
   };
-  const expectedRevision =
-    options.expectedRevision ?? currentWorkspaceRevision() ?? releaseManifestRevision();
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const manifestPath = path.join(repoRoot, "deployments", "release.json");
+  const { workspace, expected } = resolveExpectedRevision(
+    repoRoot,
+    manifestPath,
+    options.expectedRevision,
+  );
+  if (!options.json) {
+    console.log(
+      expected
+        ? `expected revision ${expected.revision} (source: ${expected.source})`
+        : "expected revision none (no workspace revision or release manifest)",
+    );
+  }
   const report = await verifyRunRecord(record, deps, {
     network: options.network,
-    workspaceRevision: currentWorkspaceRevision(),
-    expectedRevision,
+    workspaceRevision: workspace?.revision ?? null,
+    expectedRevision: expected?.revision ?? null,
   });
   if (options.json) {
     console.log(JSON.stringify(report, null, 2));
