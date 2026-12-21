@@ -795,7 +795,7 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
     const tprobe = tprobeContract();
     const before = await sacBalance(tprobe, recipient);
 
-    await page.getByRole("button", { name: "Title mode", exact: true }).click();
+    await page.getByRole("button", { name: "Who is at fault?", exact: true }).click();
     await expect(page.locator(".title-mode")).toBeVisible();
     await switchRole(page, "issuer");
     await page.locator("#track-title-escrow").fill(titleEscrow);
@@ -1216,7 +1216,7 @@ test("title history, admin restriction, readiness diagnostics and measured deliv
   const unlockedUnderwriter = addressFor("perihelion-local-underwriter");
   const defaultRecipient = addressFor("perihelion-local-recipient");
 
-  await page.getByRole("button", { name: "Title mode", exact: true }).click();
+  await page.getByRole("button", { name: "Who is at fault?", exact: true }).click();
   await expect(page.locator(".title-mode")).toBeVisible();
 
   await test.step("recorded Gate F history is published chronologically", async () => {

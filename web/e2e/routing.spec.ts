@@ -73,7 +73,7 @@ test("landing stays independent of the console and accepts legacy tab links", as
 
   await page.goto("/#title");
   const current = page.locator('.main-tab[aria-current="page"]');
-  await expect(current).toHaveText("Title mode");
+  await expect(current).toHaveText("Who is at fault?");
   await page.evaluate(() => {
     window.location.hash = "loans";
   });

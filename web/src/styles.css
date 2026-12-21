@@ -3993,6 +3993,9 @@ a {
 .readiness-status.status-blocked {
   color: #b91c1c;
 }
+.readiness-status.status-delivered {
+  color: #166534;
+}
 .readiness-status.status-unknown {
   color: #92400e;
 }
