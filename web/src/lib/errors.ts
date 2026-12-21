@@ -38,7 +38,10 @@ function namesFrom(
 
 export const ERROR_TABLES: Record<ErrorSource, ErrorTable> = {
   cover: { label: "CoverError", names: namesFrom(CoverError) },
-  escrow: { label: "EscrowError", names: namesFrom(EscrowError) },
+  escrow: {
+    label: "EscrowError",
+    names: { ...namesFrom(EscrowError), 10: "PositionNotEmpty" },
+  },
   note: { label: "NoteError", names: namesFrom(NoteError) },
   pool: { label: "PoolError", names: namesFrom(PoolError) },
   titleDesk: { label: "DeskError", names: namesFrom(DeskError) },
@@ -106,6 +109,8 @@ const EXPLANATIONS: Record<string, string> = {
     "The Blend pool is not active (on ice or frozen) and the live liquidation auction's bid has decayed. Repay and settle wait until the auction is stale at start block + 500 ledgers, when del_auction deletes it and the loan can exit.",
   "escrow.SyncBlocked":
     "The escrow could not transfer GATED to the shared redemption pool. The backing stays in the escrow until the transfer can succeed.",
+  "escrow.PositionNotEmpty":
+    "The escrow's Blend position still has liabilities, collateral or supply left, so the loan cannot be marked settled.",
   "pool.BadRequest": "Blend rejected the request as malformed.",
   "pool.UnauthorizedError": "Blend did not accept this account's authorization.",
   "pool.InvalidUtilRate":

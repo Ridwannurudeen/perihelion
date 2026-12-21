@@ -53,6 +53,15 @@ describe("describeError: contract errors from generated bindings", () => {
     expect(coverInvalidAmount.errorName).toBe("InvalidAmount");
   });
 
+  it("maps the new escrow PositionNotEmpty code (#10) with readable text", () => {
+    const decoded = describeError("Error(Contract, #10)", {
+      sources: ["escrow"],
+    });
+    expect(decoded.short).toBe("EscrowError.PositionNotEmpty (#10)");
+    expect(decoded.errorName).toBe("PositionNotEmpty");
+    expect(decoded.explanation).toContain("Blend position");
+  });
+
   it("maps escrow, pool and title-desk codes", () => {
     const notSettleable = describeError("Error(Contract, #3)", {
       sources: ["escrow"],

@@ -11,6 +11,7 @@ import {
   BLEND_AUCTION_STALE_BLOCKS,
   type KeeperAction,
 } from "./domain.js";
+import { escrowErrorName } from "./errors.js";
 import { errorMessage, type Logger } from "./logger.js";
 
 export interface ExecutorContext {
@@ -128,8 +129,12 @@ function logRejected(action: KeeperAction, logger: Logger, detail: string): void
   } else if (action.kind === "sync_orphans" && isSyncBlocked(detail)) {
     skipNote = ` skipped=SyncBlocked note="GATED authorization blocked the transfer; retry after the escrow and cover are authorized"`;
   }
+  const escrowError =
+    action.kind === "settle" || action.kind === "sync_orphans"
+      ? escrowErrorName(detail)
+      : undefined;
   logger.warn(
-    `decision action=${action.kind} ${actionSubject(action)} simulation=rejected${skipNote} reason="${detail}"`,
+    `decision action=${action.kind} ${actionSubject(action)} simulation=rejected${skipNote} reason="${detail}"${escrowError ? ` errorName=${escrowError}` : ""}`,
   );
 }
 
