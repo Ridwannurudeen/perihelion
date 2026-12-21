@@ -1287,7 +1287,73 @@ lookup_contract_wasm_hash() {
   return 1
 }
 
-invoke() { local label=$1 src=$2 id=$3; shift 3; run "$label" "$S" contract invoke "${NET[@]}" --source "$src" --id "$id" -- "$@"; }
+# bump_contract_tx_json IN OUT: raise the refundable resource fee by half (at
+# least 1,000,000 stroops) so state changes after simulation fit the budget.
+bump_contract_tx_json() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    envelope = json.load(f)
+tx = envelope["tx"]["tx"]
+base = int(tx["ext"]["v1"]["resource_fee"])
+margin = max(base // 2, 1000000)
+tx["ext"]["v1"]["resource_fee"] = str(base + margin)
+tx["fee"] += margin
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump(envelope, f)
+PY
+}
+
+# invoke_with_fee_margin ARGS: contract invoke with a resource fee margin from
+# a fresh simulation. The unused refundable part is returned on commit.
+invoke_with_fee_margin() {
+  local source="" arg sep=0 bumped rc=0
+  local -a args=("$@") final=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --source|--source-account) source=${2:-}; shift 2 ;;
+      --source=*|--source-account=*) source=${1#*=}; shift ;;
+      *) shift ;;
+    esac
+  done
+  [ -n "$source" ] || { echo "invoke_with_fee_margin: --source is required" >&2; return 1; }
+  local tmp
+  tmp=$(mktemp -d) || return 1
+  if ! "$S" contract invoke --build-only "${args[@]}" >"$tmp/bare" 2>"$tmp/build.err"; then
+    cat "$tmp/build.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! tr -d '\r\n' <"$tmp/bare" | "$S" tx simulate "${NET[@]}" --source-account "$source" \
+    >"$tmp/sim" 2>"$tmp/sim.err"; then
+    cat "$tmp/sim.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! bumped=$(tr -d '\r\n' <"$tmp/sim" | "$S" tx decode --output json 2>"$tmp/decode.err" |
+    python3 -c '
+import json, sys
+tx = json.load(sys.stdin)["tx"]["tx"]
+base = int(tx["ext"]["v1"]["resource_fee"])
+print(base + max(base // 2, 1000000))'); then
+    cat "$tmp/decode.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  for arg in "${args[@]}"; do
+    if [ "$sep" = 0 ] && [ "$arg" = "--" ]; then
+      final+=(--resource-fee "$bumped")
+      sep=1
+    fi
+    final+=("$arg")
+  done
+  [ "$sep" = 1 ] || final+=(--resource-fee "$bumped")
+  "$S" contract invoke "${final[@]}" || rc=$?
+  rm -rf "$tmp"
+  return "$rc"
+}
+
+invoke() { local label=$1 src=$2 id=$3; shift 3; run "$label" invoke_with_fee_margin "${NET[@]}" --source "$src" --id "$id" -- "$@"; }
 view() { local id=$1; shift; "$S" contract invoke "${NET[@]}" --source tidelock-admin --send=no --id "$id" -- "$@" 2>/dev/null; }
 num() { view "$@" | tr -d '"'; }
 

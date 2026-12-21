@@ -381,6 +381,29 @@ elif signed:
 PY
 }
 
+journal_tx_failed_confirmed() {
+  local label=$1
+  python3 - "$PERIHELION_JOURNAL" "$label" <<'PY'
+import json, re, sys
+path, label = sys.argv[1:3]
+try:
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if entry.get("label") != label or entry.get("action") != "tx_failed":
+                continue
+            h = str(entry.get("hash", ""))
+            if re.fullmatch(r"[0-9a-f]{64}", h) and h != "0" * 64:
+                sys.exit(0)
+except FileNotFoundError:
+    pass
+sys.exit(1)
+PY
+}
+
 append_demo_tx_record() {
   local label=$1 hash=$2
   if ! grep -qxF "$label	$hash" "$DEMO_TX_RECORDS" 2>/dev/null; then
@@ -721,7 +744,7 @@ confirm_oracle_baseline() {
 
 restore_oracle_baseline_tx() {
   local label=$1
-  tx_run "$label" "$S" contract invoke "${NET[@]}" --source tidelock-admin --id "$ORACLE" -- \
+  tx_run "$label" invoke_with_fee_margin "${NET[@]}" --source tidelock-admin --id "$ORACLE" -- \
     set_price_stable --prices "[\"$ONE\",\"$ONE\",\"$ONE\"]" >/dev/null
 }
 
@@ -738,12 +761,23 @@ on_exit() {
     source "$PROGRESS_FILE"
     echo "Oracle markdown checkpoint is active; restoring the 1.00 USD baseline after failure" >&2
     journal oracle_recovery_start reason="exit_rc_${rc}"
-    local markdown=${ORACLE_MARKDOWN_LABEL:-loanB_price_drop} prior restore_label
+    local markdown=${ORACLE_MARKDOWN_LABEL:-loanB_price_drop} prior restore_label restore_ok=0
     prior=$(journal_tx_info "$markdown")
     restore_label="oracle_failure_restore_$markdown"
     if [ -n "$(journal_tx_info oracle_restore)" ]; then restore_label=oracle_restore; fi
-    if { [ -z "$prior" ] || [ "${prior%%$'\x1f'*}" = confirmed ] || tx_ledger_fields "${prior#*$'\x1f'}"; } &&
-      { confirm_oracle_baseline || { restore_oracle_baseline_tx "$restore_label" && confirm_oracle_baseline; }; }; then
+    if [ -z "$prior" ] || [ "${prior%%$'\x1f'*}" = confirmed ] || tx_ledger_fields "${prior#*$'\x1f'}"; then
+      if confirm_oracle_baseline; then
+        restore_ok=1
+      elif restore_oracle_baseline_tx "$restore_label" && confirm_oracle_baseline; then
+        restore_ok=1
+      elif journal_tx_failed_confirmed "$restore_label"; then
+        echo "Oracle restore failed on chain; retrying once with a fresh simulation" >&2
+        if restore_oracle_baseline_tx "${restore_label}_retry" && confirm_oracle_baseline; then
+          restore_ok=1
+        fi
+      fi
+    fi
+    if [ "$restore_ok" = 1 ]; then
       ORACLE_MARKED_DOWN=0
       ORACLE_MARKDOWN_LABEL=
       save_progress
@@ -1162,8 +1196,12 @@ send_open_loan() {
     { echo "$label: tx decode failed"; cat "$w/decode.err"; } >&2
     return 1
   fi
+  if ! bump_contract_tx_json "$w/sim.json" "$w/bumped.json" 2>"$w/bump.err"; then
+    { echo "$label: fee margin failed"; cat "$w/bump.err"; } >&2
+    return 1
+  fi
   if ! STELLAR="$S" python3 "$SCRIPTS/soroban_auth.py" "$borrower_key" \
-    "$w/sim.json" --network "$CHAIN_NETWORK" \
+    "$w/bumped.json" --network "$CHAIN_NETWORK" \
     --network-passphrase "$NETWORK_PASSPHRASE" >"$w/signed.json" 2>"$w/auth.err"; then
     { echo "$label: auth signing failed"; cat "$w/auth.err"; } >&2
     return 1
@@ -1355,7 +1393,7 @@ fi
 
 if [ -z "${LOAN_A_AUTH_TX:-}" ]; then
   row_tx "Loan A: issuer authorized escrow $ESCROW1 to hold GATED" loanA_authorize_escrow \
-    "$S" contract invoke "${NET[@]}" --source tidelock-gissuer --id "$GATED" -- \
+    invoke_with_fee_margin "${NET[@]}" --source tidelock-gissuer --id "$GATED" -- \
     set_authorized --id "$ESCROW1" --authorize true
   LOAN_A_AUTH_TX=$LAST_TX
   save_progress
@@ -1363,7 +1401,7 @@ fi
 
 if [ -z "${LOAN_A_BORROW_TX:-}" ]; then
   row_tx "Loan A: borrower $BORROWER posted $(fmt_amt "$COLLATERAL") GATED, received $(fmt_amt "$LOAN") USDC, and the escrow supplied $(fmt_amt "$COLLATERAL") NOTE as Blend collateral" \
-    loanA_open_borrow "$S" contract invoke "${NET[@]}" --source "$BORROWER_KEY" --id "$ESCROW1" -- \
+    loanA_open_borrow invoke_with_fee_margin "${NET[@]}" --source "$BORROWER_KEY" --id "$ESCROW1" -- \
     open --collateral_amount "$COLLATERAL" --borrow_amount "$LOAN"
   LOAN_A_BORROW_TX=$LAST_TX
   save_progress
@@ -1388,7 +1426,7 @@ if [ -z "${LOAN_A_BORROWER_USDC_BEFORE_REPAY:-}" ]; then
 fi
 if [ -z "${LOAN_A_REPAY_TX:-}" ]; then
   row_tx "Loan A exit: borrower repaid the full debt using their $(fmt_amt "$LOAN_A_BORROWER_USDC_BEFORE_REPAY") USDC balance (debt $(fmt_amt "$LOAN_A_DEBT_BEFORE_REPAY")); Blend refunded the excess to the escrow, the cover burned the withdrawn NOTE, the escrow returned the $(fmt_amt "$COLLATERAL") GATED to the borrower and the $(fmt_amt "$RESERVE") USDC reserve to the buyer" \
-    loanA_repay "$S" contract invoke "${NET[@]}" --source "$BORROWER_KEY" --id "$ESCROW1" -- \
+    loanA_repay invoke_with_fee_margin "${NET[@]}" --source "$BORROWER_KEY" --id "$ESCROW1" -- \
     repay --max_amount "$LOAN_A_BORROWER_USDC_BEFORE_REPAY"
   LOAN_A_REPAY_TX=$LAST_TX
   save_progress
@@ -1435,7 +1473,7 @@ fi
 
 if [ -z "${LOAN_B_AUTH_TX:-}" ]; then
   row_tx "Loan B: issuer authorized escrow $ESCROW2 to hold GATED" loanB_authorize_escrow \
-    "$S" contract invoke "${NET[@]}" --source tidelock-gissuer --id "$GATED" -- \
+    invoke_with_fee_margin "${NET[@]}" --source tidelock-gissuer --id "$GATED" -- \
     set_authorized --id "$ESCROW2" --authorize true
   LOAN_B_AUTH_TX=$LAST_TX
   save_progress
@@ -1443,7 +1481,7 @@ fi
 
 if [ -z "${LOAN_B_BORROW_TX:-}" ]; then
   row_tx "Loan B: borrower $BORROWER posted $(fmt_amt "$COLLATERAL") GATED and borrowed $(fmt_amt "$LOAN") USDC against $(fmt_amt "$COLLATERAL") NOTE collateral" \
-    loanB_open_borrow "$S" contract invoke "${NET[@]}" --source "$BORROWER_KEY" --id "$ESCROW2" -- \
+    loanB_open_borrow invoke_with_fee_margin "${NET[@]}" --source "$BORROWER_KEY" --id "$ESCROW2" -- \
     open --collateral_amount "$COLLATERAL" --borrow_amount "$LOAN"
   LOAN_B_BORROW_TX=$LAST_TX
   save_progress
@@ -1457,7 +1495,7 @@ if [ -z "${LOAN_B_SETTLE_TX:-}" ] && [ -z "$settlement_attempt" ] && [ -z "${ORA
     ORACLE_MARKED_DOWN=1
     save_progress
     row_tx "Loan B: oracle dropped the NOTE price from 1.00 to 0.90 USD, making the loan unhealthy" \
-      "$ORACLE_MARKDOWN_LABEL" "$S" contract invoke "${NET[@]}" --source tidelock-admin --id "$ORACLE" -- \
+      "$ORACLE_MARKDOWN_LABEL" invoke_with_fee_margin "${NET[@]}" --source tidelock-admin --id "$ORACLE" -- \
       set_price_stable --prices "[\"$ONE\",\"$ONE\",\"$NOTE_DROP_PRICE\"]"
     LOAN_B_PRICE_DROP_TX=$LAST_TX
     save_progress
@@ -1471,7 +1509,7 @@ if [ -z "${LOAN_B_SETTLE_TX:-}" ] && [ -z "$settlement_attempt" ] && [ -z "${ORA
     ORACLE_MARKED_DOWN=1
     save_progress
     row_tx "Loan B: re-applied the NOTE 0.90 USD markdown" "$ORACLE_MARKDOWN_LABEL" \
-      "$S" contract invoke "${NET[@]}" --source tidelock-admin --id "$ORACLE" -- \
+      invoke_with_fee_margin "${NET[@]}" --source tidelock-admin --id "$ORACLE" -- \
       set_price_stable --prices "[\"$ONE\",\"$ONE\",\"$NOTE_DROP_PRICE\"]"
     live_note_price=$(oracle_price_for "$NOTE_ADDR")
   fi
@@ -1483,7 +1521,7 @@ fi
 
 if [ -z "${LOAN_B_NEW_AUCTION_TX:-}" ]; then
   row_tx "Loan B: started a 100% liquidation auction for escrow $ESCROW2" loanB_new_auction \
-    "$S" contract invoke "${NET[@]}" --source tidelock-admin --id "$POOL" -- \
+    invoke_with_fee_margin "${NET[@]}" --source tidelock-admin --id "$POOL" -- \
     new_auction --auction_type 0 --user "$ESCROW2" --bid "[\"$USDC\"]" --lot "[\"$NOTE_ADDR\"]" --percent 100
   LOAN_B_NEW_AUCTION_TX=$LAST_TX
   tx_ledger_fields "$LOAN_B_NEW_AUCTION_TX" || exit 1
@@ -1493,7 +1531,7 @@ fi
 
 if [ -z "${OUTSIDER_SUPPLY_TX:-}" ]; then
   row_tx "Loan B: outsider $OUTSIDER supplied $(fmt_amt "$OUTSIDER_COLLATERAL") USDC as Blend collateral so the decayed auction fill position is healthy" \
-    outsider_supply_collateral "$S" contract invoke "${NET[@]}" --source "$OUTSIDER_KEY" --id "$POOL" -- \
+    outsider_supply_collateral invoke_with_fee_margin "${NET[@]}" --source "$OUTSIDER_KEY" --id "$POOL" -- \
     submit --from "$OUTSIDER" --spender "$OUTSIDER" --to "$OUTSIDER" \
     --requests "[{\"request_type\":2,\"address\":\"$USDC\",\"amount\":\"$OUTSIDER_COLLATERAL\"}]"
   OUTSIDER_SUPPLY_TX=$LAST_TX
@@ -1523,7 +1561,7 @@ if [ -z "${OUTSIDER_GATED_AUTH_BEFORE_FILL:-}" ]; then
 fi
 if [ -z "${LOAN_B_FILL_TX:-}" ]; then
   row_tx "Loan B: outsider (bidder) $OUTSIDER, not authorized on GATED, filled ${FILL_PERCENT}% of the decayed liquidation auction, taking seized NOTE collateral and its matching USDC debt" \
-    loanB_fill "$S" contract invoke "${NET[@]}" --source "$OUTSIDER_KEY" --id "$POOL" -- \
+    loanB_fill invoke_with_fee_margin "${NET[@]}" --source "$OUTSIDER_KEY" --id "$POOL" -- \
     submit --from "$OUTSIDER" --spender "$OUTSIDER" --to "$OUTSIDER" \
     --requests "[{\"request_type\":6,\"address\":\"$ESCROW2\",\"amount\":\"$FILL_PERCENT\"}]"
   LOAN_B_FILL_TX=$LAST_TX
@@ -1590,7 +1628,7 @@ if [ -z "${STRANGER_USDC_BEFORE_SETTLE:-}" ]; then
 fi
 if [ -z "${LOAN_B_SETTLE_TX:-}" ]; then
   row_tx "Loan B: distinct stranger $STRANGER (not the borrower $BORROWER) settled the distressed escrow $ESCROW2 on the decayed-bid bad-debt path; the cover filled the remaining auction from its own Blend position, the buyer's reserve was capped at its $(fmt_amt "$BUYER_CAP") fair share, Blend moved the residual debt to the backstop, and the escrow's NOTE was burned" \
-    loanB_settle "$S" contract invoke "${NET[@]}" --source "$STRANGER_KEY" --id "$ESCROW2" -- \
+    loanB_settle invoke_with_fee_margin "${NET[@]}" --source "$STRANGER_KEY" --id "$ESCROW2" -- \
     settle --caller "$STRANGER" --max_topup "$SETTLE_MAX_TOPUP"
   LOAN_B_SETTLE_TX=$LAST_TX
   save_progress
@@ -1633,7 +1671,7 @@ if [ -z "${BUYER_USDC_BEFORE:-}" ]; then
 fi
 if [ -z "${LOAN_B_CLAIM_TX:-}" ]; then
   row_tx "Loan B: buyer claimed the $(fmt_amt "$CLAIM_GATED") GATED left after backing the orphaned NOTE and the $(fmt_amt "$CLAIM_USDC") USDC reserve returned after paying only the decayed auction bid within its fair share" \
-    loanB_claim "$S" contract invoke "${NET[@]}" --source "$BUYER_KEY" --id "$ESCROW2" -- claim
+    loanB_claim invoke_with_fee_margin "${NET[@]}" --source "$BUYER_KEY" --id "$ESCROW2" -- claim
   LOAN_B_CLAIM_TX=$LAST_TX
   save_progress
 fi
@@ -1669,7 +1707,7 @@ fi
 
 if [ -z "${OUTSIDER_REGISTER_TX:-}" ]; then
   row_tx "Loan B: outsider registered with the cover as a NOTE redeemer" \
-    outsider_register_redeemer "$S" contract invoke "${NET[@]}" --source "$OUTSIDER_KEY" --id "$COVER" -- \
+    outsider_register_redeemer invoke_with_fee_margin "${NET[@]}" --source "$OUTSIDER_KEY" --id "$COVER" -- \
     register_redeemer --holder "$OUTSIDER"
   OUTSIDER_REGISTER_TX=$LAST_TX
   save_progress
@@ -1681,7 +1719,7 @@ if [ -z "${OUTSIDER_USDC_BEFORE_REPAY:-}" ]; then
   save_progress
 fi
 if [ -z "${OUTSIDER_REPAY_WITHDRAW_TX:-}" ]; then
-  tx_run outsider_repay_withdraw "$S" contract invoke "${NET[@]}" --source "$OUTSIDER_KEY" --id "$POOL" -- \
+  tx_run outsider_repay_withdraw invoke_with_fee_margin "${NET[@]}" --source "$OUTSIDER_KEY" --id "$POOL" -- \
     submit --from "$OUTSIDER" --spender "$OUTSIDER" --to "$OUTSIDER" \
     --requests "[{\"request_type\":5,\"address\":\"$USDC\",\"amount\":\"$REPAY_PLUS_BUFFER\"},{\"request_type\":3,\"address\":\"$USDC\",\"amount\":\"$OUTSIDER_COLLATERAL\"},{\"request_type\":3,\"address\":\"$NOTE_ADDR\",\"amount\":\"$((SEIZED_NOTE * 2))\"}]" >/dev/null
   OUTSIDER_REPAY_WITHDRAW_TX=$LAST_TX
@@ -1747,7 +1785,7 @@ fi
 # work, so a later failure never loses the selectable redemption run.
 if [ -z "${ORACLE_RESTORE_TX:-}" ]; then
   row_tx "Cleanup: restored the NOTE oracle price to 1.00 USD for the next run" oracle_restore \
-    "$S" contract invoke "${NET[@]}" --source tidelock-admin --id "$ORACLE" -- \
+    invoke_with_fee_margin "${NET[@]}" --source tidelock-admin --id "$ORACLE" -- \
     set_price_stable --prices "[\"$ONE\",\"$ONE\",\"$ONE\"]"
   ORACLE_RESTORE_TX=$LAST_TX
   save_progress
@@ -1825,7 +1863,7 @@ fi
 
 if [ -z "${TITLE_OPEN_TX:-}" ]; then
   TITLE_SALT=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
-  tx_run title_open_escrow "$S" contract invoke "${NET[@]}" --source tidelock-desk --id "$DESK" -- \
+  tx_run title_open_escrow invoke_with_fee_margin "${NET[@]}" --source tidelock-desk --id "$DESK" -- \
     open_escrow --salt "$TITLE_SALT" --asset "$PROBE" --cash "$CASH" \
     --underwriter "$U5" --recipient "$BOK" --shares "$TITLE_SHARES" >/dev/null
   TITLE_ESCROW=$(demo_return_value "$LAST_TX" | tr -d '"\r\n')
@@ -1838,7 +1876,7 @@ fi
 if [ -z "${TITLE_APPROVE_TX:-}" ]; then
   title_latest=$(latest_ledger_seq)
   row_tx "Title mode: underwriter approved escrow $TITLE_ESCROW to pull $(fmt_amt "$TITLE_SHARES") TPROBE" title_approve \
-    "$S" contract invoke "${NET[@]}" --source tidelock-u5 --id "$PROBE" -- \
+    invoke_with_fee_margin "${NET[@]}" --source tidelock-u5 --id "$PROBE" -- \
     approve --from "$U5" --spender "$TITLE_ESCROW" --amount "$TITLE_SHARES" \
     --live_until_ledger "$((title_latest + TITLE_ALLOWANCE_LEDGERS))"
   TITLE_APPROVE_TX=$LAST_TX
@@ -1846,7 +1884,7 @@ if [ -z "${TITLE_APPROVE_TX:-}" ]; then
 fi
 
 if [ -z "${TITLE_DELIVER_TX:-}" ]; then
-  tx_run title_deliver "$S" contract invoke "${NET[@]}" --source tidelock-desk --id "$DESK" -- \
+  tx_run title_deliver invoke_with_fee_margin "${NET[@]}" --source tidelock-desk --id "$DESK" -- \
     deliver --escrow "$TITLE_ESCROW" >/dev/null
   title_result=$(demo_return_value "$LAST_TX")
   if ! python3 -c 'import json, sys; d = json.loads(sys.argv[1]); sys.exit(0 if d.get("verdict") == ["Delivered"] else "verdict=%r" % (d,))' "$title_result" 2>"$WORK/title_verdict.err"; then
