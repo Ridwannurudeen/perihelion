@@ -660,6 +660,10 @@ describe("generated evidence parser", () => {
       createElement(Status, { rawEvidence: pendingData }),
     );
     expect(pendingRendered).toContain("Pending · runs 26–27 Dec");
+    expect(pendingRendered).toContain(
+      '<td class="trace-pending-cell">Pending</td>',
+    );
+    expect(pendingRendered).not.toContain("Pending · runs 26–27 Dec</td>");
     expect(pendingRendered).not.toContain("Repaid and GATED returned");
 
     const invalid = renderToStaticMarkup(

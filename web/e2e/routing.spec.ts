@@ -18,6 +18,7 @@ async function serveDirectory(root: string): Promise<{ url: string; server: Serv
     ".js": "text/javascript",
     ".css": "text/css",
     ".svg": "image/svg+xml",
+    ".png": "image/png",
     ".json": "application/json",
     ".xml": "application/xml",
     ".txt": "text/plain",
@@ -127,11 +128,16 @@ test("public navigation reaches real routes, sections and deployment files", asy
         .locator('meta[property="og:image"]')
         .getAttribute("content");
       expect(ogImage).toContain("/share/");
+      expect(ogImage).toMatch(/\.png$/);
       const imageResponse = await page.request.get(ogImage ?? "");
       expect(imageResponse.ok()).toBe(true);
-      expect(imageResponse.headers()["content-type"]).toContain(
-        "image/svg+xml",
-      );
+      expect(imageResponse.headers()["content-type"]).toContain("image/png");
+      await expect(
+        page.locator('meta[name="twitter:card"]'),
+      ).toHaveAttribute("content", "summary_large_image");
+      await expect(
+        page.locator('meta[name="twitter:image"]'),
+      ).toHaveAttribute("content", ogImage ?? "");
       expect(
         await page.evaluate(() =>
           performance
@@ -260,13 +266,39 @@ test("release build requires a public origin and emits canonical HTML, share ima
       const url = `${origin}${route === "/" ? "/" : route}`;
       expect(html).toContain(`<link rel="canonical" href="${url}" />`);
       expect(html).toContain(`<meta property="og:url" content="${url}" />`);
-      expect(html).toContain(`<meta property="og:image" content="${origin}/share/`);
+      const shareImage =
+        route === "/" ? "home.png" : `${route.slice(1)}.png`;
+      expect(html).toContain(
+        `<meta property="og:image" content="${origin}/share/${shareImage}" />`,
+      );
+      expect(html).toContain(
+        '<meta name="twitter:card" content="summary_large_image" />',
+      );
+      expect(html).toContain(
+        `<meta name="twitter:image" content="${origin}/share/${shareImage}" />`,
+      );
+      expect(
+        existsSync(path.join(releaseOut, "share", shareImage)),
+        shareImage,
+      ).toBe(true);
       expect(html).not.toContain("127.0.0.1");
       expect(html).not.toContain("localhost");
     }
     const shareFiles = readdirSync(path.join(releaseOut, "share"));
-    expect(shareFiles.length).toBeGreaterThanOrEqual(8);
-    for (const name of shareFiles) {
+    const pngFiles = shareFiles.filter((name) => name.endsWith(".png"));
+    const svgFiles = shareFiles.filter((name) => name.endsWith(".svg"));
+    expect(pngFiles.length).toBeGreaterThanOrEqual(8);
+    expect(svgFiles.length).toBeGreaterThanOrEqual(8);
+    for (const name of pngFiles) {
+      const png = readFileSync(path.join(releaseOut, "share", name));
+      expect(
+        png.subarray(0, 8),
+        name,
+      ).toEqual(
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      );
+    }
+    for (const name of svgFiles) {
       const svg = readFileSync(path.join(releaseOut, "share", name), "utf8");
       expect(svg.startsWith("<svg")).toBe(true);
     }

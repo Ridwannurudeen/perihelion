@@ -1,18 +1,12 @@
 import type { Plugin } from "vite";
-import { metadata, routes, type Route } from "./src/routes.ts";
+import {
+  metadata,
+  routes,
+  shareImagePath,
+  type Route,
+} from "./src/routes.ts";
+import { shareCard } from "./src/share.ts";
 import { isLoopbackHost } from "./src/lib/loopback.ts";
-
-function shareCard(label: string) {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
- <rect width="1200" height="630" fill="#faf9f5"/>
- <defs><linearGradient id="sun" x2=".35" y2="1"><stop stop-color="#ffba52"/><stop offset=".48" stop-color="#ff6126"/><stop offset="1" stop-color="#d2280c"/></linearGradient></defs>
- <g transform="translate(890 315) rotate(-32)">
- <circle r="193" fill="url(#sun)"/>
- ${[88, 128, 168, 208].map((r) => `<ellipse rx="330" ry="${r}" fill="none" stroke="#675948" stroke-width="2"/>`).join("")}
- <circle cx="268" cy="98" r="44" fill="#201e1b"/>
- </g>
- <g font-family="sans-serif" fill="#201e1b"><text x="64" y="302" font-size="90" font-weight="bold">Perihelion</text><text x="70" y="378" font-size="46">${label}</text></g></svg>`;
-}
 
 export interface SiteMetaOptions {
   /** True for a release build: a public SITE_URL/CF_PAGES_URL is required. */
@@ -62,7 +56,7 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
   const assets = new Map<string, [string, string]>();
   for (const path of paths) {
     const label = path === "/" ? "Covered loans on Stellar" : routes[path][0];
-    assets.set(metadata(path).image, ["image/svg+xml", shareCard(label)]);
+    assets.set(shareImagePath(path, "svg"), ["image/svg+xml", shareCard(label)]);
   }
   if (origin) {
     assets.set("/robots.txt", [
@@ -111,7 +105,9 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
  <meta property="og:title" content="${title}" />
  <meta property="og:description" content="${description}" />
  ${origin ? `<meta property="og:url" content="${canonical}" />` : ""}
- <meta property="og:image" content="${origin ? `${origin}${image}` : image}" />`;
+ <meta property="og:image" content="${origin ? `${origin}${image}` : image}" />
+ <meta name="twitter:card" content="summary_large_image" />
+ <meta name="twitter:image" content="${origin ? `${origin}${image}` : image}" />`;
           const html = template.replace(/<title>.*?<\/title>/, head);
           if (path === "/") index.source = html;
           else emit(path.slice(1) + "/index.html", html);

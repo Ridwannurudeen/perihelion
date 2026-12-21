@@ -17,4 +17,6 @@ it("states the experimental quoted-reserve terms and caveats", () => {
   expect(html).toContain("not an annual or 30-day yield");
   expect(html).toContain("4.1095890 USDC");
   expect(html).toContain("4.14×");
+  expect(html).toContain("50 USDC paper gain");
+  expect(html).not.toContain("50 USDC paper valuation");
 });

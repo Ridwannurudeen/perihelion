@@ -37,7 +37,7 @@ export default function Economics() {
         </table>
         <p>
           At the mock price of 0.90 USDC, 1,000 GATED is valued at 900 USDC.
-          Spending 850 USDC leaves a <strong>50 USDC paper valuation</strong>{" "}
+          Spending 850 USDC leaves a <strong>50 USDC paper gain</strong>{" "}
           before risk, expenses and the borrower’s choice to repay. Spending
           the full reserve instead leaves a 100 USDC paper loss. Both examples
           exclude the cost of tying up capital, and the actual sale price could

@@ -64,11 +64,22 @@ export function resolveRoute({
   return Object.hasOwn(routes, path) ? (path as Route) : null;
 }
 
+export function shareImagePath(
+  route: Route,
+  extension: "svg" | "png" = "png",
+): string {
+  return "/share" + (route === "/" ? "/home" : route) + "." + extension;
+}
+
 export function metadata(route: Route) {
   const [, heading, summary] = routes[route];
   return {
     title: heading + " · Perihelion",
     description: summary.replace(/\*\*|`/g, ""),
-    image: "/share" + (route === "/" ? "/home" : route) + ".svg",
+    image: shareImagePath(route, "png"),
   };
+}
+
+export function documentTitle(route: Route | null): string {
+  return route ? metadata(route).title : "Page not found · Perihelion";
 }

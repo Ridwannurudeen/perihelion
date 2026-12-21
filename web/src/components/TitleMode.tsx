@@ -223,13 +223,12 @@ export function TitleHistoryPanel({
         <>
           <p className="title-history-note">
             From <code>{history.source.document ?? "docs/testnet/gate-f.md"}</code>{" "}
-            and the recorded gate files. Desk{" "}
+            and the recorded gate files:{" "}
             <CodeChip
               value={history.run.desk}
               prefix="Desk"
               display={shortAddress(history.run.desk, 10, 8)}
             />{" "}
-            admin{" "}
             <CodeChip
               value={history.run.deskAdmin}
               prefix="Admin"
@@ -623,7 +622,7 @@ export function TitleMode({
               </div>
               {deskId ? (
                 <span className="mode-badge">
-                  on {network.label.toLowerCase()}
+                  on {network.label}
                 </span>
               ) : (
                 <span className="mode-badge muted">not in file</span>

@@ -76,4 +76,25 @@ describe("receipt expiry presentation", () => {
     expect(failedCard).toContain("Failed on chain");
     expect(failedCard).not.toContain("Expired before inclusion");
   });
+
+  it("uses preview wording in the action ledger empty state and proper network casing", () => {
+    const preview = wrapped(
+      createElement(ReceiptFeed, { receipts: [], preview: true }),
+    );
+    expect(preview).toContain(
+      "Signing opens when the covered market deploys after the 26 Dec reserve unlock. Receipts will appear here.",
+    );
+    expect(preview).not.toContain("Use a role console");
+    expect(preview).toContain(
+      "Stored in this browser for this Local network deployment.",
+    );
+
+    const consoleMode = wrapped(createElement(ReceiptFeed, { receipts: [] }));
+    expect(consoleMode).toContain(
+      "No actions yet in this deployment. Use a role console and the receipt will appear here.",
+    );
+    expect(consoleMode).not.toContain(
+      "Signing opens when the covered market deploys",
+    );
+  });
 });

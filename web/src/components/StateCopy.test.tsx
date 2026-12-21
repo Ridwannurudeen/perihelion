@@ -1,7 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { NotDeployed } from "./DeploymentStates";
+import { DeploymentCard } from "./DeploymentCard";
+import { DeploymentLoading, NotDeployed } from "./DeploymentStates";
 import { TitleMode } from "./TitleMode";
 import type { Deployment } from "../lib/deployment";
 import { NetworkProvider } from "../lib/network";
@@ -67,6 +68,110 @@ const WALLET = {
 } satisfies WalletApi;
 
 describe("deployment state copy", () => {
+  it("names the network being resolved in the loading state", () => {
+    const testnet = renderToStaticMarkup(
+      createElement(DeploymentLoading, {
+        network: "testnet",
+        onNetworkChange: () => undefined,
+      }),
+    );
+    expect(testnet).toContain("Stellar Testnet");
+    expect(testnet).toContain("/deployments/testnet.json");
+    expect(testnet).not.toContain("local.json");
+
+    const resolving = renderToStaticMarkup(
+      createElement(DeploymentLoading, {
+        network: null,
+        onNetworkChange: () => undefined,
+      }),
+    );
+    expect(resolving).toContain("Stellar Testnet");
+    expect(resolving).not.toContain("local.json");
+
+    const local = renderToStaticMarkup(
+      createElement(DeploymentLoading, {
+        network: "local",
+        onNetworkChange: () => undefined,
+      }),
+    );
+    expect(local).toContain("Local network");
+    expect(local).toContain("/deployments/local.json");
+  });
+
+  it("labels planned contracts without explorer links until they deploy", () => {
+    const deployment: Deployment = {
+      ...DEPLOYMENT,
+      contracts: {
+        ...DEPLOYMENT.contracts,
+        governor: "CAV65UVWOSUBTY3FOKTKTZD3AJ3XYCQXPCV32WRUSMILME3OVN3HV6OS",
+      },
+    };
+    const rendered = renderToStaticMarkup(
+      createElement(NetworkProvider, {
+        deployment,
+        children: createElement(DeploymentCard, {
+          deployment,
+          overview: {
+            deployed: {
+              pool: true,
+              note: true,
+              cover: false,
+              governor: false,
+              oracle: true,
+              titleDesk: true,
+            },
+          },
+          onReloadDeployment: () => undefined,
+        }),
+      }),
+    );
+    expect(rendered).toContain(
+      "planned address · deploys after 26 Dec unlock",
+    );
+    expect(rendered).toContain("Planned addresses are not on chain yet.");
+    expect(rendered).not.toContain(
+      `https://stellar.expert/explorer/testnet/contract/${deployment.contracts.cover}`,
+    );
+    expect(rendered).not.toContain(
+      `https://stellar.expert/explorer/testnet/contract/${deployment.contracts.governor}`,
+    );
+    expect(rendered).toContain(
+      `https://stellar.expert/explorer/testnet/contract/${deployment.contracts.pool}`,
+    );
+  });
+
+  it("explains local setup on a hosted site and keeps localhost instructions", () => {
+    const hosted = renderToStaticMarkup(
+      createElement(NotDeployed, {
+        network: "local",
+        hosted: true,
+        onNetworkChange: () => undefined,
+        onReload: () => undefined,
+      }),
+    );
+    expect(hosted).toContain("The local network runs on your own machine");
+    expect(hosted).toContain("Clone the repository on your machine.");
+    expect(hosted).toContain("bash scripts/local/deploy.sh");
+    expect(hosted).toContain("cd web &amp;&amp; npm ci &amp;&amp; npm run dev");
+    expect(hosted).toContain("http://localhost:5173/app?network=local");
+    expect(hosted).toContain('href="/docs#local"');
+    expect(hosted).not.toContain("Not deployed yet");
+    expect(hosted).not.toContain("—");
+
+    const localhost = renderToStaticMarkup(
+      createElement(NotDeployed, {
+        network: "local",
+        hosted: false,
+        onNetworkChange: () => undefined,
+        onReload: () => undefined,
+      }),
+    );
+    expect(localhost).toContain("Not deployed yet");
+    expect(localhost).toContain("Run scripts/local/deploy.sh");
+    expect(localhost).toContain("Covered-loan ledger</strong>: status");
+    expect(localhost).not.toContain("—");
+  });
+
   it("names make demo NETWORK=testnet as the testnet deployment file writer", () => {
     const rendered = renderToStaticMarkup(
       createElement(NotDeployed, {
@@ -77,6 +182,7 @@ describe("deployment state copy", () => {
     );
     expect(rendered).toContain("make demo NETWORK=testnet");
     expect(rendered).toContain("26 Dec NOTE reserve unlock");
+    expect(rendered).toContain("Stellar Testnet");
     expect(rendered).not.toContain("ops lane");
   });
 

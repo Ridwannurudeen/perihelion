@@ -593,7 +593,7 @@ function PerihelionApp({
     : overview
       ? `Ledger ${formatInteger(overview.ledger)}`
       : null;
-  const networkLabel = activeNetwork.label.toLowerCase();
+  const networkLabel = activeNetwork.label;
 
   return (
     <div className="app-shell">
@@ -750,6 +750,7 @@ function PerihelionApp({
         <ReceiptFeed
           receipts={receipts}
           legacyReceipts={legacyReceipts}
+          preview={previewMode}
           onRecheck={(receipt) => {
             if (!receipt.txHash) return;
             const fresh = receipts.find((item) => item.id === receipt.id);
@@ -758,6 +759,7 @@ function PerihelionApp({
         />
         <DeploymentCard
           deployment={deployment}
+          overview={overview}
           onReloadDeployment={onReloadDeployment}
         />
         <footer className="site-footer">

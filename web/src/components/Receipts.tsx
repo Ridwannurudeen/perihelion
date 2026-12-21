@@ -168,10 +168,12 @@ export function ReceiptCard({
 export function ReceiptFeed({
   receipts,
   legacyReceipts = [],
+  preview = false,
   onRecheck,
 }: {
   receipts: ActionReceipt[];
   legacyReceipts?: ActionReceipt[];
+  preview?: boolean;
   onRecheck?: (receipt: ActionReceipt) => void;
 }) {
   const network = useNetwork();
@@ -184,7 +186,7 @@ export function ReceiptFeed({
           <h2>Action ledger</h2>
         </div>
         <p className="feed-sub">
-          Stored in this browser for this {network.label.toLowerCase()}{" "}
+          Stored in this browser for this {network.label}{" "}
           deployment. Each record keeps its origin network; confirmed calls{" "}
           {network.network === "testnet"
             ? "on testnet link to the testnet explorer, and local calls show the tx hash with a local network label."
@@ -193,8 +195,9 @@ export function ReceiptFeed({
       </div>
       {items.length === 0 ? (
         <p className="feed-empty">
-          No actions yet in this deployment. Use a role console and the receipt
-          will appear here.
+          {preview
+            ? "Signing opens when the covered market deploys after the 26 Dec reserve unlock. Receipts will appear here."
+            : "No actions yet in this deployment. Use a role console and the receipt will appear here."}
         </p>
       ) : (
         <ol className="feed-list">

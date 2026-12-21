@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { metadata, resolveRoute } from "./routes";
+import { documentTitle, metadata, resolveRoute } from "./routes";
 import { configuredOrigin } from "./lib/canonical";
 import "./fonts.css";
 import "./motion.css";
@@ -54,9 +54,10 @@ if (location.pathname === "/") {
     });
 }
 
+document.title = documentTitle(route);
+
 if (route) {
-  const { title, description, image } = metadata(route);
-  document.title = title;
+  const { description, image } = metadata(route);
   const meta =
     document.querySelector<HTMLMetaElement>('meta[name="description"]') ??
     document.createElement("meta");
@@ -73,17 +74,30 @@ if (route) {
   canonical.rel = "canonical";
   canonical.href = new URL(route === "/" ? "/" : route, origin).href;
   if (!existingCanonical) document.head.append(canonical);
+  const imageUrl = new URL(image, origin).href;
   for (const [name, value] of Object.entries({
-    title,
+    title: documentTitle(route),
     description,
     url: canonical.href,
-    image: new URL(image, origin).href,
+    image: imageUrl,
   })) {
     const tag =
       document.querySelector<HTMLMetaElement>(
         'meta[property="og:' + name + '"]',
       ) ?? document.createElement("meta");
     tag.setAttribute("property", "og:" + name);
+    tag.content = value;
+    document.head.append(tag);
+  }
+  for (const [name, value] of Object.entries({
+    card: "summary_large_image",
+    image: imageUrl,
+  })) {
+    const tag =
+      document.querySelector<HTMLMetaElement>(
+        'meta[name="twitter:' + name + '"]',
+      ) ?? document.createElement("meta");
+    tag.setAttribute("name", "twitter:" + name);
     tag.content = value;
     document.head.append(tag);
   }

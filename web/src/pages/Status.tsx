@@ -8,7 +8,7 @@ import {
 const transactions = [
   [
     "Pool borrow",
-    "An approved holder posted 1,000 TGATE directly to Blend and borrowed 100 USDC.",
+    "An approved holder posted 1,000 TGATE (the testnet GATED asset) directly to Blend and borrowed 100 USDC.",
     "896f86939ad51ea1c8a73d6da63b35e1fb7c2905ba31457d74f35e56e4275405",
   ],
   [
@@ -123,10 +123,10 @@ export default function Status({ rawEvidence }: StatusProps) {
                       {a ??
                         (notApplicableForA
                           ? "Not applicable"
-                          : "Pending · runs 26–27 Dec")}
+                          : "Pending")}
                     </td>
                     <td className={b ? "trace-recorded" : "trace-pending-cell"}>
-                      {b ?? "Pending · runs 26–27 Dec"}
+                      {b ?? "Pending"}
                     </td>
                   </tr>
                 );

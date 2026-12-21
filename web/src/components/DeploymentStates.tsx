@@ -1,4 +1,9 @@
-import { deploymentFileFor, type NetworkName } from "../lib/deployment";
+import {
+  NETWORK_LABEL,
+  deploymentFileFor,
+  type NetworkName,
+} from "../lib/deployment";
+import { isLoopbackHost } from "../lib/loopback";
 import type { MarketReadiness } from "../lib/testnet";
 import { Header } from "./Header";
 import { RefreshIcon } from "./icons";
@@ -9,8 +14,15 @@ type NetworkProps = {
   onNetworkChange: (network: NetworkName) => void;
 };
 
+function isHostedSite(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    !isLoopbackHost(window.location.hostname)
+  );
+}
+
 export function DeploymentLoading({ network, onNetworkChange }: NetworkProps) {
-  const file = deploymentFileFor(network ?? "local");
+  const file = network ? deploymentFileFor(network) : null;
   return (
     <div className="app-shell">
       <Header network={network} onNetworkChange={onNetworkChange} />
@@ -18,9 +30,13 @@ export function DeploymentLoading({ network, onNetworkChange }: NetworkProps) {
         <div className="state-card">
           <div className="eyebrow">Deployment</div>
           <h1>Reading the deployment file</h1>
-          <p>
-            Looking for <code>{file}</code> at the repo root.
-          </p>
+          {file && network ? (
+            <p>
+              Looking for <code>{file}</code> for {NETWORK_LABEL[network]}.
+            </p>
+          ) : (
+            <p>Checking the Stellar Testnet deployment file first.</p>
+          )}
           <Spinner label="Loading…" />
         </div>
       </main>
@@ -32,9 +48,46 @@ export function NotDeployed({
   network,
   onNetworkChange,
   onReload,
-}: NetworkProps & { onReload: () => void }) {
+  hosted = isHostedSite(),
+}: NetworkProps & { onReload: () => void; hosted?: boolean }) {
   const resolved = network ?? "local";
   const file = deploymentFileFor(resolved);
+  if (resolved === "local" && hosted) {
+    return (
+      <div className="app-shell">
+        <Header network={network} onNetworkChange={onNetworkChange} />
+        <main className="center-stage">
+          <div className="state-card">
+            <div className="eyebrow">Local network</div>
+            <h1>The local network runs on your own machine</h1>
+            <p className="state-lede">
+              The local network starts a Stellar standalone network on your
+              computer. It is not deployed on this hosted site.
+            </p>
+            <ol className="state-list">
+              <li>Clone the repository on your machine.</li>
+              <li>
+                From the repository root, run{" "}
+                <code>bash scripts/local/deploy.sh</code>.
+              </li>
+              <li>
+                In the web app, run{" "}
+                <code>cd web && npm ci && npm run dev</code>.
+              </li>
+              <li>
+                Open <code>http://localhost:5173/app?network=local</code> in
+                your browser.
+              </li>
+            </ol>
+            <p>
+              The <a href="/docs#local">Local deployment section</a> in the
+              docs has the full setup.
+            </p>
+          </div>
+        </main>
+      </div>
+    );
+  }
   return (
     <div className="app-shell">
       <Header network={network} onNetworkChange={onNetworkChange} />
@@ -46,7 +99,7 @@ export function NotDeployed({
             This app reads every contract id from <code>{file}</code> at the
             repo root.
             {resolved === "testnet"
-              ? " The team writes that file with make demo NETWORK=testnet when it runs the covered-market demo on Stellar testnet, scheduled after the 26 Dec NOTE reserve unlock."
+              ? " The team writes that file with make demo NETWORK=testnet when it runs the covered-market demo on Stellar Testnet, scheduled after the 26 Dec NOTE reserve unlock."
               : " Run scripts/local/deploy.sh to start the local network and write that file."}
           </p>
           <p>
@@ -67,21 +120,21 @@ export function NotDeployed({
             <div className="eyebrow">Ready when the file lands</div>
             <ul className="state-list">
               <li>
-                <strong>Covered-loan ledger</strong> — status, reserve, GATED
+                <strong>Covered-loan ledger</strong>: status, reserve, GATED
                 collateral, Blend debt, live auction, maturities and the shared
                 redemption pool.
               </li>
               <li>
-                <strong>Five-role switcher</strong> — borrower, buyer, issuer,
+                <strong>Five-role switcher</strong>: borrower, buyer, issuer,
                 outsider and stranger, each with a browser-local throwaway key
                 or Freighter.
               </li>
               <li>
-                <strong>Stranger panel</strong> — the attacks the test suite
+                <strong>Stranger panel</strong>: the attacks the test suite
                 proves fail, with the chain's actual error names.
               </li>
               <li>
-                <strong>Title mode</strong> — <code>TitleDesk.deliver</code> and
+                <strong>Title mode</strong>: <code>TitleDesk.deliver</code> and
                 its verdict: Delivered, BorrowerSide, UnderwriterSide or
                 Inconclusive.
               </li>

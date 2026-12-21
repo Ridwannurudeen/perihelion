@@ -164,9 +164,10 @@ dt {
 dt {
   font-size: 0.94rem;
 }
-dd {
-  overflow-wrap: anywhere;
-  font-size: clamp(1.4rem, 2.45vw, 2.2rem);
+.landing-stats dd {
+  overflow-wrap: normal;
+  word-break: keep-all;
+  font-size: clamp(1.25rem, 2.1vw, 1.85rem);
   font-weight: 550;
   letter-spacing: -0.035em;
   font-variant-numeric: tabular-nums;
@@ -321,7 +322,7 @@ footer {
   dt {
     font-size: 0.85rem;
   }
-  dd {
+  .landing-stats dd {
     font-size: clamp(1.1rem, 5.4vw, 1.55rem);
   }
   h2 {

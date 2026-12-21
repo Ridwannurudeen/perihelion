@@ -396,7 +396,7 @@ export class ActionRunner {
           ...(spec.operationMaturity !== undefined
             ? { operationMaturity: spec.operationMaturity }
             : {}),
-          summary: `Submitted to ${NETWORK_LABEL[this.deps.deployment.network].toLowerCase()}; waiting for confirmation.`,
+          summary: `Submitted to ${NETWORK_LABEL[this.deps.deployment.network]}; waiting for confirmation.`,
           txHash: hash,
           ...(window?.validFrom !== undefined
             ? { validFrom: window.validFrom }
@@ -498,7 +498,7 @@ export class ActionRunner {
         refusal?.status ?? null,
       );
       const summary = onChain?.confirmed
-        ? `The transaction reached ${NETWORK_LABEL[this.deps.deployment.network].toLowerCase()} but failed on chain: ${onChain.message}`
+        ? `The transaction reached ${NETWORK_LABEL[this.deps.deployment.network]} but failed on chain: ${onChain.message}`
         : classification.summary;
       const receipt: ActionReceipt = {
         id: receiptId,

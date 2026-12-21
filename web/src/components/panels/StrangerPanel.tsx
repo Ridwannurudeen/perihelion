@@ -175,7 +175,7 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
         <p className="action-copy">
           Perihelion's claim is that an unapproved outsider cannot take the
           collateral or borrow NOTE. Press an attack to send the real call to{" "}
-          {network.label.toLowerCase()}. A rejection is reported with the
+          {network.label}. A rejection is reported with the
           chain's own error name; if any call is accepted, it is shown as a
           confirmed transaction with its hash and a plain account of what
           happened.

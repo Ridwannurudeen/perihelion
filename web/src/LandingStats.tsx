@@ -39,12 +39,16 @@ function fieldValue(value: ReadValue | null, field: string): string | null {
   return raw;
 }
 
-async function loadStats(
+type QueryResult =
+  | { ok: true; value: ReadValue | null }
+  | { ok: false };
+
+export async function loadStats(
   { rpcUrl, note, queries }: LandingReads,
   signal: AbortSignal,
 ): Promise<ReadCell[]> {
   const results = await Promise.allSettled(
-    queries.map(async (transaction, id): Promise<ReadValue> => {
+    queries.map(async (transaction, id): Promise<ReadValue | null> => {
       const response = await fetch(rpcUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -57,19 +61,28 @@ async function loadStats(
         }),
       });
       if (!response.ok) throw new Error(response.statusText);
-      const { result } = await response.json();
-      return result?.results?.[0]?.returnValueJson;
+      const body = await response.json();
+      if (body?.error) throw new Error("RPC error");
+      const result = body?.result;
+      if (!result) throw new Error("Missing RPC result");
+      if (result.error) return null;
+      return result.results?.[0]?.returnValueJson ?? null;
     }),
   );
-  const [list, base, scale, usdc, gated, notePrice] = results.map((r) =>
-    r.status === "fulfilled" ? r.value : null,
+  const [list, base, scale, usdc, gated, notePrice] = results.map(
+    (r): QueryResult =>
+      r.status === "fulfilled"
+        ? { ok: true, value: r.value }
+        : { ok: false },
   );
-  const reserves = list?.vec;
+  const value = (result: QueryResult): ReadValue | null =>
+    result.ok ? result.value : null;
+  const reserves = value(list)?.vec;
   const listed =
     Array.isArray(reserves) &&
     reserves.every((item) => typeof item?.address === "string");
-  const unit = base?.vec?.[1]?.symbol;
-  const decimals = scale?.u32;
+  const unit = value(base)?.vec?.[1]?.symbol;
+  const decimals = value(scale)?.u32;
   function price(data: ReadValue | null): ReadCell {
     const raw = fieldValue(data, "price");
     if (
@@ -92,13 +105,20 @@ async function loadStats(
         : "observation time unavailable",
     };
   }
+  function notePriceCell(result: QueryResult): ReadCell {
+    if (!result.ok) return { value: "Unavailable" };
+    if (fieldValue(result.value, "price") === null) {
+      return { value: "Not listed" };
+    }
+    return price(result.value);
+  }
   return [
     {
       value: listed ? String(reserves.length) : "Unavailable",
     },
-    price(usdc),
-    price(gated),
-    price(notePrice),
+    price(value(usdc)),
+    price(value(gated)),
+    notePriceCell(notePrice),
     {
       value: listed
         ? reserves.some(({ address }) => address === note)

@@ -1,6 +1,6 @@
 import { it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { resolveRoute, routes, metadata } from "./routes";
+import { documentTitle, resolveRoute, routes, metadata } from "./routes";
 import { Inline } from "./Inline";
 
 it("keeps console aliases on home and isolates public routes", () => {
@@ -11,7 +11,10 @@ it("keeps console aliases on home and isolates public routes", () => {
     expect(route(path)).toBe("/app");
   expect(route("/docs/?network=testnet#title")).toBe("/docs");
   expect(route("/missing")).toBeNull();
+  expect(documentTitle(null)).toBe("Page not found · Perihelion");
+  expect(documentTitle("/")).toBe(metadata("/").title);
   expect(metadata("/status").description).not.toContain("**");
+  expect(metadata("/").image).toBe("/share/home.png");
 });
 it("renders only inline markdown emphasis and code, escaping markup", () => {
   expect(
