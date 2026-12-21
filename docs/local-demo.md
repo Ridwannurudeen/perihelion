@@ -90,3 +90,33 @@ reserve is applied in setup at ledger 462 with no wait.
 - Title mode runs `gate_f.sh` against `gate_f.local.env` / `gate_f.local.txs` /
   `gate_f.local.log`; TPROBE and TCASH are deployed locally from the same
   issuer keys.
+
+## Final-code local rehearsal, 21 Dec 2026
+
+**This is LOCAL evidence, not testnet evidence.** The proof-4 console log
+records a full local run on commit `9056776`
+(`9056776732a0f8e476905c5ba9704a74031106bc`), run `20261221010632-2da137`.
+
+- The demo exited 0 and saved the durable-pause record under
+  `/tmp/ops-final/runs/local-20261221010632-2da137/run.json`. Loan B was
+  settled by the distinct stranger account. The bidder held 19.8000000 NOTE,
+  and the pooled backing was 19.8000000 NOTE / 19.8000000 GATED with expected
+  payout 19.8000000 GATED.
+- The request transaction
+  `16d3c9afb019838302780c473f3ddd0a4a6f58c7cd2842c0e5d2c78c3a362f4c`
+  landed at ledger 656 and recorded ready ledger 17936 (17,280 ledgers
+  later).
+- The completion transaction
+  `4262d04a6e66df939da00916c2e25f74ff6fc76de16c012554398b1bc72f6b26`
+  landed at ledger 17982, signed by `tdemo-20261221010632-2da137-outsider`.
+  It burned 198000000 NOTE and paid 198000000 GATED (19.8 GATED, meeting the
+  198000000 minimum).
+- `make verify-demo NETWORK=local RUN=20261221010632-2da137` exited 0 with
+  every check PASS, including `source_revision` (the source revision matches
+  the expected release revision), `contract_wasm_live` (5 of 5 expected live
+  identities matched), `loan_b_stranger_settlement`, `redemption_request` and
+  `redemption_completion`. `transaction_receipts` reports 117 recorded
+  transactions with SUCCESS receipts.
+
+The run directory was on ephemeral WSL `/tmp` and was not kept; these details
+come only from the console log.
