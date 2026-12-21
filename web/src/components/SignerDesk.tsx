@@ -258,7 +258,20 @@ export function SignerDesk({
             {signer ? "New local key" : "Generate local key"}
           </button>
         ) : (
-          <button type="button" className="btn btn-small btn-ghost" onClick={handleGenerate}>
+          <button
+            type="button"
+            className="btn btn-small btn-ghost"
+            onClick={() => {
+              if (
+                !window.confirm(
+                  "Replace the local key for this role? The old key is deleted from this browser and cannot be recovered.",
+                )
+              ) {
+                return;
+              }
+              handleGenerate();
+            }}
+          >
             Rotate local key
           </button>
         )}
@@ -293,6 +306,13 @@ export function SignerDesk({
               type="button"
               className="btn btn-small btn-quiet"
               onClick={() => {
+                if (
+                  !window.confirm(
+                    "Remove this role's signer from this browser? Its key is deleted and cannot be recovered.",
+                  )
+                ) {
+                  return;
+                }
                 wallet.clearSigner(role);
                 setMessage(null);
               }}
