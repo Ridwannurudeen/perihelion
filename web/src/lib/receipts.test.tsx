@@ -24,9 +24,12 @@ const DEPLOYMENT: Deployment = {
   titleEscrows: [],
 };
 
-function wrapped(child: ReturnType<typeof createElement>): string {
+function wrapped(
+  child: ReturnType<typeof createElement>,
+  deployment: Deployment = DEPLOYMENT,
+): string {
   return renderToStaticMarkup(
-    createElement(NetworkProvider, { deployment: DEPLOYMENT, children: child }),
+    createElement(NetworkProvider, { deployment, children: child }),
   );
 }
 
@@ -96,5 +99,21 @@ describe("receipt expiry presentation", () => {
     expect(consoleMode).not.toContain(
       "Signing opens when the covered market deploys",
     );
+  });
+
+  it("says the testnet is not answering instead of claiming the market is undeployed", () => {
+    const unavailable = wrapped(
+      createElement(ReceiptFeed, {
+        receipts: [],
+        preview: true,
+        unavailable: true,
+      }),
+      { ...DEPLOYMENT, network: "testnet" },
+    );
+    expect(unavailable).toContain(
+      "Testnet is not answering. Nothing was signed or sent.",
+    );
+    expect(unavailable).not.toContain("Signing opens");
+    expect(unavailable).not.toContain("deploys after the 26 Dec");
   });
 });

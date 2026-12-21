@@ -651,7 +651,7 @@ describe("header wallet control", () => {
     let rendered = renderRoot(root, stores);
     rendered = await clickButton(root, stores, rendered, "Connect wallet");
     expect(rendered.text).toContain(
-      "The network read failed, so this page is read-only until it loads.",
+      "Testnet is not answering, so this page is read-only until it loads.",
     );
     expect(rendered.text).not.toContain(
       "Signing opens when the covered market deploys",

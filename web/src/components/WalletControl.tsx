@@ -545,7 +545,7 @@ export function WalletControl({
           {preview ? (
             <p className="wallet-panel-note">
               {preview === "overview-read-failed"
-                ? "The network read failed, so this page is read-only until it loads."
+                ? "Testnet is not answering, so this page is read-only until it loads."
                 : "Signing opens when the covered market deploys on testnet after the 26 Dec reserve unlock. Until then this page reads chain state only and sends no transactions."}
             </p>
           ) : null}

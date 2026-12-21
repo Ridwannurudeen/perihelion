@@ -169,11 +169,13 @@ export function ReceiptFeed({
   receipts,
   legacyReceipts = [],
   preview = false,
+  unavailable = false,
   onRecheck,
 }: {
   receipts: ActionReceipt[];
   legacyReceipts?: ActionReceipt[];
   preview?: boolean;
+  unavailable?: boolean;
   onRecheck?: (receipt: ActionReceipt) => void;
 }) {
   const network = useNetwork();
@@ -195,9 +197,11 @@ export function ReceiptFeed({
       </div>
       {items.length === 0 ? (
         <p className="feed-empty">
-          {preview
-            ? "Signing opens when the covered market deploys after the 26 Dec reserve unlock. Receipts will appear here."
-            : "No actions yet in this deployment. Use a role console and the receipt will appear here."}
+          {unavailable
+            ? `${network.network === "testnet" ? "Testnet" : "The local network"} is not answering. Nothing was signed or sent.`
+            : preview
+              ? "Signing opens when the covered market deploys after the 26 Dec reserve unlock. Receipts will appear here."
+              : "No actions yet in this deployment. Use a role console and the receipt will appear here."}
         </p>
       ) : (
         <ol className="feed-list">
