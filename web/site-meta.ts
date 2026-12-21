@@ -7,6 +7,7 @@ import {
 } from "./src/routes.ts";
 import { shareCard } from "./src/share.ts";
 import { isLoopbackHost } from "./src/lib/loopback.ts";
+import { LANDING_HEADLINE, bootShellHtml } from "./src/boot.ts";
 
 export interface SiteMetaOptions {
   /** True for a release build: a public SITE_URL/CF_PAGES_URL is required. */
@@ -99,6 +100,15 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
           const { title, description, image } = metadata(path);
           const canonical =
             path === "/" ? `${origin ?? ""}/` : `${origin ?? ""}${path}`;
+          const headline = path === "/" ? LANDING_HEADLINE : routes[path][1];
+          const shell = bootShellHtml(headline);
+          if (!template.includes('data-boot')) {
+            throw new Error("Built index.html is missing the boot shell");
+          }
+          const booted = template.replace(
+            /<div class="boot-shell" data-boot>[\s\S]*?<\/div>/,
+            shell,
+          );
           const head = `<title>${title}</title>
  <meta name="description" content="${description}" />
  ${origin ? `<link rel="canonical" href="${canonical}" />` : ""}
@@ -108,7 +118,7 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
  <meta property="og:image" content="${origin ? `${origin}${image}` : image}" />
  <meta name="twitter:card" content="summary_large_image" />
  <meta name="twitter:image" content="${origin ? `${origin}${image}` : image}" />`;
-          const html = template.replace(/<title>.*?<\/title>/, head);
+          const html = booted.replace(/<title>.*?<\/title>/, head);
           if (path === "/") index.source = html;
           else emit(path.slice(1) + "/index.html", html);
         }
