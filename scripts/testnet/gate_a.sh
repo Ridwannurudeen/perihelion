@@ -39,6 +39,8 @@ DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$DIR/../.." && pwd)
 RECEIPT_RETRIES=${PERIHELION_RECEIPT_RETRIES:-${PERIHELION_HORIZON_RETRIES:-15}}
 RECEIPT_DELAY=${PERIHELION_RECEIPT_DELAY:-1}
+POST_CHECK_RETRIES=${PERIHELION_POST_CHECK_RETRIES:-5}
+POST_CHECK_DELAY=${PERIHELION_POST_CHECK_DELAY:-2}
 case "$NETWORK" in
   testnet)
     NET=(--network testnet)
@@ -1095,6 +1097,17 @@ post_backstop_deposit() {
   return 2
 }
 
+post_check() {
+  local label=$1 hash=$2 fn=$3 attempt rc=0
+  for attempt in $(seq 1 "$POST_CHECK_RETRIES"); do
+    rc=0
+    "$fn" "$label" "$hash" || rc=$?
+    if [ "$rc" -eq 0 ]; then return 0; fi
+    if [ "$attempt" -lt "$POST_CHECK_RETRIES" ]; then sleep "$POST_CHECK_DELAY"; fi
+  done
+  return "$rc"
+}
+
 # run LABEL CMD...: reconcile a previous attempt before the CLI can submit.
 # The CLI's stderr reaches the durable log before broadcast, and receipt and
 # output recovery use the signed hash rather than retrying the submission.
@@ -1156,14 +1169,15 @@ run() {
         # A legacy log has no persisted intent, so it is evidence of an earlier
         # repeatable operation, not the current invocation's attempt.
         h=""
-      elif "$fn" "$label" "$h"; then
-        journal action_done label="$label" status=ok \
-          identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
-        recover_gate_output "$label" "$h"
-        return $?
       else
-        post_rc=$?
-        if [ "$post_rc" -eq 2 ]; then
+        post_rc=0
+        post_check "$label" "$h" "$fn" || post_rc=$?
+        if [ "$post_rc" -eq 0 ]; then
+          journal action_done label="$label" status=ok \
+            identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
+          recover_gate_output "$label" "$h"
+          return $?
+        elif [ "$post_rc" -eq 2 ]; then
           if [ "$kind" = repeat ]; then
             echo "## $label live postcondition $fn no longer holds for tx $h; clearing intent and renewing repeatable operation" >&2
             clear_gate_intent "$label" || return 1
@@ -1233,7 +1247,7 @@ run() {
     return 1
   fi
   post_rc=0
-  "$fn" "$label" "$new_hash" || post_rc=$?
+  post_check "$label" "$new_hash" "$fn" || post_rc=$?
   if [ "$post_rc" -ne 0 ]; then
     rm -f "$out"
     if [ "$post_rc" -eq 2 ]; then
@@ -1425,8 +1439,22 @@ if "return_value" in soroban:
       ;;
   esac
 }
-view() { local id=$1; shift; "$S" contract invoke "${NET[@]}" --source tidelock-admin --send=no --id "$id" -- "$@" 2>/dev/null; }
-num() { view "$@" | tr -d '"'; }
+view() {
+  local id=$1 attempt out
+  shift
+  for attempt in $(seq 1 "$RECEIPT_RETRIES"); do
+    if out=$("$S" contract invoke "${NET[@]}" --source tidelock-admin --send=no --id "$id" -- "$@" 2>/dev/null); then
+      printf '%s\n' "$out"
+      return 0
+    fi
+    if [ "$attempt" -lt "$RECEIPT_RETRIES" ]; then sleep "$RECEIPT_DELAY"; fi
+  done
+  echo "view $* on $id failed after $RECEIPT_RETRIES attempts" >&2
+  return 1
+}
+num() {
+  view "$@" | tr -d '"'
+}
 
 reserve_config() {
   printf '{"decimals":7,"c_factor":%s,"l_factor":%s,"util":8000000,"max_util":9500000,"r_base":100000,"r_one":500000,"r_two":5000000,"r_three":15000000,"reactivity":20,"index":%s,"supply_cap":"170141183460469231731687303715884105727","enabled":true}' "$2" "$2" "$1"

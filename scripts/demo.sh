@@ -461,8 +461,18 @@ PY
 }
 
 latest_ledger_seq() {
-  "$S" ledger latest "${NET[@]}" --output json 2>/dev/null |
-    python3 -c 'import json,sys; print(json.load(sys.stdin)["sequence"])' | tr -d '\r'
+  local attempt value
+  for attempt in $(seq 1 "$RECEIPT_RETRIES"); do
+    value=$("$S" ledger latest "${NET[@]}" --output json 2>/dev/null |
+      python3 -c 'import json,sys; print(json.load(sys.stdin)["sequence"])' 2>/dev/null | tr -d '\r')
+    if [[ $value =~ ^[0-9]+$ ]]; then
+      printf '%s\n' "$value"
+      return 0
+    fi
+    if [ "$attempt" -lt "$RECEIPT_RETRIES" ]; then sleep "$RECEIPT_DELAY"; fi
+  done
+  echo "could not read the latest ledger sequence after $RECEIPT_RETRIES attempts" >&2
+  return 1
 }
 
 if [ "$RESUME" = 1 ]; then
