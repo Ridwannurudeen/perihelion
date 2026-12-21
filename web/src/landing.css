@@ -41,6 +41,23 @@ a:hover {
   outline: 3px solid #275b94;
   outline-offset: 4px;
 }
+.skip-link {
+  position: fixed;
+  left: 12px;
+  top: -100px;
+  z-index: 100;
+  padding: 9px 14px;
+  background: #fff;
+  color: var(--ink);
+  border: 2px solid var(--accent);
+  border-radius: 10px;
+  font-size: 13px;
+  text-decoration: none;
+  box-shadow: 0 4px 14px rgb(65 47 28 / 6%);
+}
+.skip-link:focus {
+  top: 12px;
+}
 a svg {
   flex: none;
 }

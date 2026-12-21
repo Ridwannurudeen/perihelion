@@ -30,7 +30,7 @@ function Reader({ route, children }: { route: Article; children: ReactNode }) {
     );
   }, []);
   return (
-    <main className="reader">
+    <main className="reader" id="content" tabIndex={-1}>
       <header>
         <svg className="reader-orbit" viewBox="0 0 360 220" aria-hidden="true">
           <g transform="translate(180 110) rotate(-23)">
@@ -136,6 +136,9 @@ export function Site({
   ));
   return (
     <>
+      <a className="skip-link" href="#content">
+        Skip to content
+      </a>
       <header className="mast">
         <nav
           aria-label="Main"
