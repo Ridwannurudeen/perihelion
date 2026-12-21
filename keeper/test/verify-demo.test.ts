@@ -1062,7 +1062,7 @@ describe("verifyRunRecord", () => {
     });
   });
 
-  it("tells the operator how to record or override a git-based revision mismatch", async () => {
+  it("tells the operator how to record or override a git-based revision mismatch without copying the record commit", async () => {
     const record = baseRecord();
     const deps = depsFor(record);
     const report = await verifyRunRecord(record, deps, {
@@ -1072,9 +1072,30 @@ describe("verifyRunRecord", () => {
     });
     const check = report.checks.find((entry) => entry.id === "source_revision");
     expect(check?.ok).toBe(false);
-    expect(check?.detail.endsWith(
-      `set demoSourceRevision in deployments/release.json to the run's commit, or pass EXPECTED_REVISION=${record.sourceRevision}`,
+    const localDetail = check?.detail ?? "";
+    expect(localDetail.endsWith(
+      "pass EXPECTED_REVISION=<the commit you ran the demo from, as recorded in the release or tag you trust>",
     )).toBe(true);
+    expect(localDetail).not.toContain(`EXPECTED_REVISION=${record.sourceRevision}`);
+    expect(localDetail).not.toContain("demoSourceRevision");
+
+    const testnetRecord = {
+      ...record,
+      network: "testnet" as const,
+      networkPassphrase: "Test SDF Network ; September 2015",
+    };
+    const testnetReport = await verifyRunRecord(testnetRecord, depsFor(testnetRecord), {
+      network: "testnet",
+      expectedRevision: "1".repeat(40),
+      expectedRevisionSource: "git-rev-parse",
+    });
+    const testnetDetail =
+      testnetReport.checks.find((entry) => entry.id === "source_revision")?.detail ?? "";
+    expect(testnetDetail.endsWith(
+      "set demoSourceRevision in deployments/release.json to the run's commit, or pass EXPECTED_REVISION=<the commit you ran the demo from, as recorded in the release or tag you trust>",
+    )).toBe(true);
+    expect(testnetDetail).not.toContain(`EXPECTED_REVISION=${record.sourceRevision}`);
+
     const cliReport = await verifyRunRecord(record, deps, {
       network: "local",
       expectedRevision: "1".repeat(40),

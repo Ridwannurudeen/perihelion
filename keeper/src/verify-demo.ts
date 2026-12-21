@@ -915,6 +915,8 @@ export async function verifyRunRecord(
     "loose-ref",
     "packed-refs",
   ]);
+  const expectedOverrideHint =
+    "<the commit you ran the demo from, as recorded in the release or tag you trust>";
   const revisionMismatchHint =
     revisionFormatOk &&
     expectedRevision !== null &&
@@ -922,7 +924,9 @@ export async function verifyRunRecord(
     options.expectedRevisionSource !== undefined &&
     options.expectedRevisionSource !== null &&
     gitRevisionSources.has(options.expectedRevisionSource)
-      ? `; set demoSourceRevision in deployments/release.json to the run's commit, or pass EXPECTED_REVISION=${revision}`
+      ? record.network === "testnet"
+        ? `; set demoSourceRevision in deployments/release.json to the run's commit, or pass EXPECTED_REVISION=${expectedOverrideHint}`
+        : `; pass EXPECTED_REVISION=${expectedOverrideHint}`
       : "";
   const revisionDetail = !revisionFormatOk
     ? `sourceRevision "${revision}" is not a 40-hex commit`
