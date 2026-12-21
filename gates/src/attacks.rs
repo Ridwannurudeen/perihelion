@@ -2095,7 +2095,7 @@ fn governor_rejects_borrowable_note_reserve() {
     assert_eq!(f.pool.get_reserve(&f.note.id).config.l_factor, 0);
     assert!(f.pool.try_set_reserve(&f.note.id).is_err());
 
-    // A zero-l_factor NOTE update passes through, as does another asset.
+    // A zero-l_factor NOTE update passes through, as does a permitted cash update.
     let mut ok_note = note.clone();
     ok_note.l_factor = 0;
     ok_note.c_factor = 0_9500000;
