@@ -689,6 +689,30 @@ post_wasm_upload() {
   post_wasm_live "$wasm"
 }
 
+# upload_wasm_once LABEL WASM: print the wasm hash, skipping the CLI upload
+# when that code is already live; an unreadable RPC stops the run.
+upload_wasm_once() {
+  local label=$1 wasm=$2 built rc h
+  built=$(sha256sum "$wasm" | awk '{print $1}') || return 1
+  [[ $built =~ ^[0-9a-f]{64}$ ]] || { echo "$label: cannot hash wasm $wasm" >&2; return 1; }
+  rc=0
+  post_wasm_live "$built" || rc=$?
+  case "$rc" in
+    0)
+      echo "## $label wasm $built is already live; skipping upload" >&2
+      printf '%s\n' "$built"
+      ;;
+    2)
+      h=$(run "$label" "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm") || return 1
+      printf '%s\n' "$h"
+      ;;
+    *)
+      echo "## $label cannot read RPC to check whether wasm $built is live; stopping" >&2
+      return 1
+      ;;
+  esac
+}
+
 post_contract_deploy() {
   local label=$1 hash=$2 id live rc
   id=$(recover_gate_output "$label" "$hash") || return 1
@@ -1794,7 +1818,7 @@ stage_local_blend() {
   fi
 
   if [ -z "${COMET:-}" ]; then
-    h=$(run comet_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/comet.wasm") || return 1
+    h=$(upload_wasm_once comet_upload "$ROOT/blend-wasm/comet.wasm") || return 1
     id=$(run comet_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin --wasm-hash "$h" | tr -d '"\r\n ') || return 1
     save_contract COMET "$id"
   fi
@@ -1807,7 +1831,7 @@ stage_local_blend() {
   fi
 
   if [ -z "${EMITTER:-}" ]; then
-    h=$(run emitter_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/emitter.wasm") || return 1
+    h=$(upload_wasm_once emitter_upload "$ROOT/blend-wasm/emitter.wasm") || return 1
     id=$(run emitter_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin --wasm-hash "$h" | tr -d '"\r\n ') || return 1
     save_contract EMITTER "$id"
   fi
@@ -1827,7 +1851,7 @@ stage_local_blend() {
     save EMITTER_INIT 1
   fi
   if [ -z "${BACKSTOP:-}" ]; then
-    h=$(run backstop_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/backstop.wasm") || return 1
+    h=$(upload_wasm_once backstop_upload "$ROOT/blend-wasm/backstop.wasm") || return 1
     id=$(run backstop_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
       --wasm-hash "$h" --salt "$backstop_salt" \
       -- --backstop_token "$COMET" --emitter "$EMITTER" --blnd_token "$BLND" \
@@ -1836,12 +1860,12 @@ stage_local_blend() {
     save_contract BACKSTOP "$id"
   fi
   if [ -z "${POOL_WASM_HASH:-}" ]; then
-    h=$(run pool_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/pool.wasm")
+    h=$(upload_wasm_once pool_upload "$ROOT/blend-wasm/pool.wasm")
     [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "pool upload returned '$h', not a wasm hash" >&2; return 1; }
     save POOL_WASM_HASH "$h"
   fi
   if [ -z "${FACTORY:-}" ]; then
-    h=$(run factory_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/pool_factory.wasm") || return 1
+    h=$(upload_wasm_once factory_upload "$ROOT/blend-wasm/pool_factory.wasm") || return 1
     id=$(run factory_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
       --wasm-hash "$h" --salt "$factory_salt" \
       -- --pool_init_meta "{\"backstop\":\"$BACKSTOP\",\"blnd_id\":\"$BLND\",\"pool_hash\":\"$POOL_WASM_HASH\"}" | tr -d '"\r\n ')
@@ -1884,7 +1908,7 @@ stage_oracle() {
   local id h admin with_note=0 assets prices data_label=oracle_set_data price_label=oracle_set_price
   admin=$(addr tidelock-admin)
   if [ -z "${ORACLE:-}" ]; then
-    h=$(run oracle_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/oracle_mock.wasm") || return 1
+    h=$(upload_wasm_once oracle_upload "$ROOT/blend-wasm/oracle_mock.wasm") || return 1
     id=$(run oracle_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin --wasm-hash "$h") || return 1
     save_contract ORACLE "$id"
   fi
@@ -2405,7 +2429,7 @@ stage_governor() {
     return 1
   fi
   if [ -z "${GOVERNOR_WASM_HASH:-}" ]; then
-    h=$(run governor_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm") || return 1
+    h=$(upload_wasm_once governor_upload "$wasm") || return 1
     [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "governor upload returned '$h', not a wasm hash" >&2; return 1; }
     if [ "$h" != "$built" ]; then
       echo "governor upload hash $h does not match local artifact digest $built" >&2
@@ -2663,7 +2687,7 @@ stage_cover() {
         return 1
       fi
     fi
-    h=$(run covered_escrow_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm") || return 1
+    h=$(upload_wasm_once covered_escrow_upload "$wasm") || return 1
     [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "covered-escrow upload returned '$h', not a wasm hash" >&2; return 1; }
     if [ "$NETWORK" = testnet ] && [ "$h" != "$manifest_escrow" ]; then
       echo "covered-escrow upload hash $h does not match release manifest $manifest_escrow" >&2
@@ -2681,7 +2705,7 @@ stage_cover() {
       return 1
     fi
     if [ -z "${COVER_WASM_HASH:-}" ]; then
-      h=$(run cover_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm") || return 1
+      h=$(upload_wasm_once cover_upload "$wasm") || return 1
       [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "cover upload returned '$h', not a wasm hash" >&2; return 1; }
       save COVER_WASM_HASH "$h"
     fi
@@ -2696,7 +2720,7 @@ stage_cover() {
           return 1
         fi
       fi
-      h=$(run cover_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm") || return 1
+      h=$(upload_wasm_once cover_upload "$wasm") || return 1
       [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "cover upload returned '$h', not a wasm hash" >&2; return 1; }
       if [ "$NETWORK" = testnet ] && [ "$h" != "$manifest_cover" ]; then
         echo "cover upload hash $h does not match release manifest $manifest_cover" >&2
@@ -2755,7 +2779,7 @@ stage_note_deploy() {
   if [ -z "${NOTE_WASM_HASH:-}" ]; then
     (cd "$ROOT" && CARGO_TARGET_DIR=$target "$S" contract build --package note) || return 1
     wasm=$target/wasm32v1-none/release/note.wasm
-    h=$(run note_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm") || return 1
+    h=$(upload_wasm_once note_upload "$wasm") || return 1
     [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "note upload returned '$h', not a wasm hash" >&2; return 1; }
     save NOTE_WASM_HASH "$h"
   fi

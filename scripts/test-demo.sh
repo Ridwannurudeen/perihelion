@@ -778,6 +778,108 @@ EOF
   )
   expect python_rpc_requests_send_user_agent
 
+  wasm_upload_skips_already_live_code() (
+    dir=$(mktemp -d "$ROOT/.wasm-upload-test.XXXXXX") || return 1
+    trap 'kill "${proxy_pid:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
+    cat >"$dir/proxy.py" <<'PY'
+import http.server, json, pathlib, sys
+mode_file = pathlib.Path(sys.argv[2])
+checks = 0
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        tx_hash = self.path.rsplit("/", 1)[-1]
+        data = json.dumps({"hash": tx_hash, "successful": True, "ledger": 10,
+                           "created_at": "2026-12-20T00:00:00Z"}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length) or b"{}")
+        mode = mode_file.read_text().strip()
+        if mode == "down":
+            data = b"unavailable"
+            self.send_response(500)
+        else:
+            if body.get("method") == "getTransaction":
+                tx_hash = (body.get("params") or {}).get("hash", "")
+                payload = {"jsonrpc": "2.0", "id": 1, "result": {
+                    "status": "SUCCESS", "txHash": tx_hash, "ledger": 10, "createdAt": "1797783740",
+                    "envelopeXdr": "ENV", "resultXdr": "RES", "resultMetaXdr": "META"}}
+            else:
+                global checks
+                entries = [{"xdr": "AAAA"}] if mode == "live" else []
+                if mode == "not_live":
+                    checks += 1
+                    entries = [] if checks == 1 else [{"xdr": "AAAA"}]
+                payload = {"jsonrpc": "2.0", "id": 1, "result": {"entries": entries}}
+            data = json.dumps(payload).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def log_message(self, *args):
+        pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+PY
+    printf 'live\n' >"$dir/mode"
+    python3 "$dir/proxy.py" 8038 "$dir/mode" >/dev/null 2>&1 &
+    proxy_pid=$!
+    sleep 0.5
+    hash=$(printf 'a%.0s' $(seq 1 64))
+    cat >"$dir/stellar" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"\$CLI_LOG"
+if [ "\$1 \$2" = "xdr encode" ]; then echo KEYXDR; exit 0; fi
+if [ "\$1 \$2" = "contract upload" ]; then echo "$hash"; echo "Transaction hash is $hash" >&2; exit 0; fi
+if [ "\$1 \$2" = "tx fetch" ]; then echo '{"result_meta":{"v4":{"soroban_meta":{"return_value":{"bytes":"$hash"}}}}}'; exit 0; fi
+if [ "\$1 \$2" = "tx hash" ]; then echo $hash; exit 0; fi
+if [ "\$1 \$2" = "xdr decode" ]; then
+  case "\$*" in
+    *TransactionResult*) echo '{"result":{"tx_success":{}}}' ;;
+    *TransactionMeta*) echo '{}' ;;
+  esac
+  exit 0
+fi
+exit 1
+EOF
+    chmod +x "$dir/stellar"
+    printf 'wasm-bytes\n' >"$dir/code.wasm"
+    built=$(sha256sum "$dir/code.wasm" | awk '{print $1}')
+    (
+      cd "$ROOT" || exit 1
+      export NETWORK=local LOCAL_STATE_DIR="$dir/state" STELLAR="$dir/stellar" \
+        CLI_LOG="$dir/cli.log" PERIHELION_JOURNAL="$dir/journal.jsonl" \
+        PERIHELION_RECEIPTS_DIR="$dir/receipts"
+      source scripts/testnet/gate_a.sh || exit 1
+      RPC=http://127.0.0.1:8038
+      HORIZON=http://127.0.0.1:8038
+      RECEIPT_RETRIES=1
+      RECEIPT_DELAY=0
+      : >"$CLI_LOG"
+      h=$(upload_wasm_once governor_upload "$dir/code.wasm") || { echo "live upload failed" >&2; exit 1; }
+      [ "$h" = "$built" ] || { echo "live upload hash $h != $built" >&2; exit 1; }
+      if grep -q 'contract upload' "$CLI_LOG"; then echo "live wasm was uploaded" >&2; exit 1; fi
+      printf 'not_live\n' >"$dir/mode"
+      : >"$CLI_LOG"
+      h=$(upload_wasm_once governor_upload "$dir/code.wasm") || { echo "new upload failed" >&2; exit 1; }
+      [ "$h" = "$hash" ] || { echo "new upload hash $h" >&2; exit 1; }
+      grep -q 'contract upload' "$CLI_LOG" || { echo "new wasm was not uploaded" >&2; exit 1; }
+      printf 'down\n' >"$dir/mode"
+      : >"$CLI_LOG"
+      if upload_wasm_once governor_upload "$dir/code.wasm" >/dev/null 2>&1; then
+        echo "unreadable RPC counted as not live" >&2
+        exit 1
+      fi
+      if grep -q 'contract upload' "$CLI_LOG"; then echo "uploaded while RPC was unreadable" >&2; exit 1; fi
+    ) || return 1
+    ! grep -qE 'run [a-z_]+_upload ' "$ROOT/scripts/testnet/gate_a.sh"
+  )
+  expect wasm_upload_skips_already_live_code
+
   python3 - "$SCRIPTS/source_revision.py" <<'PY' || failures=$((failures + 1))
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("source_revision", sys.argv[1])
