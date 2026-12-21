@@ -118,12 +118,24 @@ function formatAmount(raw: string | undefined, unit: "USDC" | "GATED" | "NOTE"):
   return `${negative ? "-" : ""}${whole}${fraction ? `.${fraction}` : ""} ${unit}`;
 }
 
+function parseStroops(raw: string | undefined): bigint | null {
+  return typeof raw === "string" && /^\d+$/.test(raw) ? BigInt(raw) : null;
+}
+
 function sourceOf(report: VerificationReport, checkId: string): EvidenceSource {
   const check = report.checks.find((entry) => entry.id === checkId);
-  const source = check?.source;
-  return source === "live" || source === "archived" || source === "observed"
-    ? source
-    : "observed";
+  if (!check) {
+    throw new Error(`cannot build verified evidence: check ${checkId} missing`);
+  }
+  if (!check.ok) {
+    throw new Error(`cannot build verified evidence: check ${checkId} did not pass`);
+  }
+  if (check.source !== "live" && check.source !== "archived" && check.source !== "observed") {
+    throw new Error(
+      `cannot build verified evidence: check ${checkId} has unsupported source ${check.source}`,
+    );
+  }
+  return check.source;
 }
 
 function observation(display: string | null, source: EvidenceSource): EvidenceObservation | null {
@@ -151,7 +163,6 @@ export function readRunJournal(runsDir: string, runDirName: string): JournalEntr
 export interface EvidenceBuildContext {
   journal: readonly JournalEntry[];
   transactionSource: (hash: string) => EvidenceSource;
-  generatedAt?: string;
 }
 
 export function requiredChecks(record: RunRecord, report: VerificationReport): VerificationCheck[] {
@@ -163,6 +174,14 @@ export function requiredChecks(record: RunRecord, report: VerificationReport): V
     waiting.add("redemption_recorded_observations");
   }
   return report.checks.filter((check) => !waiting.has(check.id));
+}
+
+export function failingRequiredChecks(
+  checks: readonly VerificationCheck[],
+): VerificationCheck[] {
+  return checks.filter(
+    (check) => !check.ok || check.source === "simulated" || check.source === "unavailable",
+  );
 }
 
 export function buildEvidence(
@@ -182,10 +201,26 @@ export function buildEvidence(
       .map((hash) => hash.toLowerCase()),
   );
   const confirmed = new Set<string>();
+  const requestConfirmed = new Set<string>();
+  const completionConfirmed = new Set<string>();
+  const requestHash =
+    isTxHash(record.redeemRequest?.requestTx) ? record.redeemRequest.requestTx.toLowerCase() : null;
+  const completionHash =
+    isTxHash(record.redeemCompletion?.tx) ? record.redeemCompletion.tx.toLowerCase() : null;
   for (const entry of context.journal) {
-    if (entry.action !== "tx_confirmed" || entry.network !== record.network) continue;
+    if (entry.network !== record.network) continue;
     if (!isTxHash(entry.hash) || entry.hash === "0".repeat(64)) continue;
-    confirmed.add(entry.hash.toLowerCase());
+    const hash = entry.hash.toLowerCase();
+    if (entry.action === "tx_confirmed") {
+      confirmed.add(hash);
+    } else if (
+      (entry.action === "request_confirmed" || entry.action === "request_recorded") &&
+      requestHash === hash
+    ) {
+      requestConfirmed.add(hash);
+    } else if (entry.action === "completion_recorded" && completionHash === hash) {
+      completionConfirmed.add(hash);
+    }
   }
 
   const makeLoan = (): {
@@ -195,6 +230,7 @@ export function buildEvidence(
       raw: string | undefined,
       label: string,
       kind: EvidenceTransactionKind,
+      extraConfirmed?: ReadonlySet<string>,
     ) => string | null;
   } => {
     const transactions: EvidenceTransactionRecord[] = [];
@@ -202,7 +238,7 @@ export function buildEvidence(
     return {
       transactions,
       seen,
-      addTx: (raw, label, kind) => {
+      addTx: (raw, label, kind, extraConfirmed) => {
         if (raw === undefined || raw === "") return null;
         if (!isTxHash(raw)) {
           throw new Error(`${label} transaction hash must be 64 hex characters`);
@@ -211,7 +247,7 @@ export function buildEvidence(
         if (!runTxHashes.has(hash)) {
           throw new Error(`${label} transaction ${hash} is not listed in the run record`);
         }
-        if (!confirmed.has(hash)) {
+        if (!confirmed.has(hash) && !(extraConfirmed?.has(hash) ?? false)) {
           throw new Error(`${label} transaction ${hash} is not confirmed in journal.jsonl`);
         }
         if (seen.has(hash)) return hash;
@@ -249,8 +285,26 @@ export function buildEvidence(
   bTx.addTx(loanB.bidder?.repayWithdrawTx, "Bidder repays debt and withdraws NOTE", "other");
   const request = record.redeemRequest ?? null;
   const completion = record.redeemCompletion ?? null;
-  bTx.addTx(request?.requestTx, "Request redemption", "redemption");
-  const bCompleteHash = bTx.addTx(completion?.tx, "Complete redemption", "redemption");
+  bTx.addTx(request?.requestTx, "Request redemption", "redemption", requestConfirmed);
+  const bCompleteHash = bTx.addTx(
+    completion?.tx,
+    "Complete redemption",
+    "redemption",
+    completionConfirmed,
+  );
+
+  const checkOk = (id: string): boolean =>
+    report.checks.some((check) => check.id === id && check.ok);
+  const liquidationOk = bFillHash !== null && checkOk("loan_b_bidder_fill_unauthorized");
+  const settlementOk = bSettleHash !== null && checkOk("loan_b_stranger_settlement");
+  const completedOutcome =
+    completion !== null &&
+    bCompleteHash !== null &&
+    [
+      "redemption_completion",
+      "redemption_completion_transfer",
+      "redemption_pending_entry_removed",
+    ].every(checkOk);
 
   const cellsA: Partial<Record<EvidenceCellKey, EvidenceObservation>> = {};
   const addCell = (
@@ -266,27 +320,52 @@ export function buildEvidence(
   addCell(cellsA, "reservedCash", observation(formatAmount(loanA.reserve, "USDC"), archivedRepay));
   addCell(cellsA, "borrowed", observation(formatAmount(loanA.borrow, "USDC"), archivedOpen));
   addCell(cellsA, "exit", observation("Repayment", archivedRepay));
-  const aSpent = formatAmount(loanA.borrowerUsdcSpent, "USDC");
+  const aUsdcBefore = parseStroops(loanA.borrowerUsdcBalanceBefore);
+  const aUsdcAfter = parseStroops(loanA.borrowerUsdcBalanceAfter);
+  const aSpent =
+    aUsdcBefore !== null && aUsdcAfter !== null
+      ? formatAmount((aUsdcBefore - aUsdcAfter).toString(), "USDC")
+      : null;
+  if (aSpent !== null && formatAmount(loanA.borrowerUsdcSpent, "USDC") !== aSpent) {
+    throw new Error(
+      `cannot build verified evidence: loanA.borrowerUsdcSpent ${String(loanA.borrowerUsdcSpent)} does not match borrower USDC balance delta ${aSpent}`,
+    );
+  }
   const aGatedAfter = formatAmount(loanA.borrowerGatedBalanceAfter, "GATED");
   const aDebtBefore = formatAmount(loanA.borrowerDebtBeforeRepay, "USDC");
   if (aSpent && aGatedAfter && aDebtBefore) {
+    const aEscrowDebtAfter = formatAmount(loanA.escrowDebtAfter, "USDC");
+    if (aEscrowDebtAfter === null) {
+      throw new Error("cannot build verified evidence: loanA.escrowDebtAfter missing");
+    }
+    const borrowerPositionSource = sourceOf(report, "loan_a_borrower_collateral_return");
+    sourceOf(report, "loan_a_borrower_usdc");
+    sourceOf(report, "loan_a_note_position");
     addCell(
       cellsA,
       "borrowerPosition",
       observation(
-        `Borrower spent ${aSpent}; repaid debt ${aDebtBefore}; GATED returned ${aGatedAfter}; escrow debt after ${formatAmount(loanA.escrowDebtAfter, "USDC") ?? "unknown"}`,
-        sourceOf(report, "loan_a_borrower_collateral_return"),
+        `Borrower spent ${aSpent}; repaid debt ${aDebtBefore}; GATED returned ${aGatedAfter}; escrow debt after ${aEscrowDebtAfter}`,
+        borrowerPositionSource,
       ),
     );
   }
   const aBuyerCost = formatAmount(loanA.buyerCost, "USDC");
-  const aReserveReturned = formatAmount(loanA.buyerReserveReturned, "USDC");
-  if (aBuyerCost && aReserveReturned) {
+  const aReserveVerified = formatAmount(loanA.reserve, "USDC");
+  if (
+    aReserveVerified !== null &&
+    formatAmount(loanA.buyerReserveReturned, "USDC") !== aReserveVerified
+  ) {
+    throw new Error(
+      `cannot build verified evidence: loanA.buyerReserveReturned ${String(loanA.buyerReserveReturned)} does not match reserve ${aReserveVerified}`,
+    );
+  }
+  if (aBuyerCost && aReserveVerified) {
     addCell(
       cellsA,
       "buyerExpenditure",
       observation(
-        `${aBuyerCost} net cost; reserve returned ${aReserveReturned}`,
+        `${aBuyerCost} net cost; reserve returned ${aReserveVerified}`,
         archivedRepay,
       ),
     );
@@ -297,14 +376,17 @@ export function buildEvidence(
   addCell(cellsB, "reservedCash", observation(formatAmount(loanB.reserve, "USDC"), sourceOf(report, "loan_b_buyer_cap")));
   addCell(cellsB, "borrowed", observation(formatAmount(loanB.borrow, "USDC"), sourceOf(report, "loan_b_covered_open")));
   addCell(cellsB, "exit", observation("Liquidation and settlement", sourceOf(report, "loan_b_stranger_settlement")));
-  const bDebtAfter = formatAmount(loanB.escrowDebtAfter, "USDC");
-  if (bDebtAfter) {
+  if (loanB.escrowDebtAfter === "0" && loanB.escrowPositionEmpty === true && settlementOk) {
+    const bCollateral = formatAmount(loanB.collateral, "GATED");
+    if (bCollateral === null) {
+      throw new Error("cannot build verified evidence: loanB.collateral missing");
+    }
     addCell(
       cellsB,
       "borrowerPosition",
       observation(
-        `Collateral ${formatAmount(loanB.collateral, "GATED") ?? "unknown"} liquidated; escrow debt after ${bDebtAfter}; position empty=${String(loanB.escrowPositionEmpty)}`,
-        sourceOf(report, "loan_b_backstop"),
+        `Collateral ${bCollateral} liquidated; escrow debt after 0 USDC; position empty=true`,
+        sourceOf(report, "loan_b_stranger_settlement"),
       ),
     );
   }
@@ -349,35 +431,29 @@ export function buildEvidence(
       ),
     );
   }
-  const completedOutcome =
-    completion !== null &&
-    bCompleteHash !== null &&
-    report.checks
-      .filter((check) =>
-        [
-          "redemption_completion",
-          "redemption_completion_transfer",
-          "redemption_pending_entry_removed",
-        ].includes(check.id),
-      )
-      .every((check) => check.ok);
   if (completedOutcome && completion) {
     const payout = formatAmount(completion.payout, "GATED");
+    if (payout === null) {
+      throw new Error("cannot build verified evidence: redeemCompletion.payout missing");
+    }
     addCell(
       cellsB,
       "redemption",
       observation(
-        `Completed: ${payout ?? "unknown GATED"} paid`,
+        `Completed: ${payout} paid`,
         sourceOf(report, "redemption_completion"),
       ),
     );
   } else if (request) {
     const burned = formatAmount(request.amount, "NOTE");
+    if (burned === null) {
+      throw new Error("cannot build verified evidence: redeemRequest.amount missing");
+    }
     addCell(
       cellsB,
       "redemption",
       observation(
-        `Pending: ${burned ?? "unknown NOTE"} burned; ready ledger ${String(request.readyLedger)}; ${String(request.delayLedgers)} ledger delay`,
+        `Pending: ${burned} burned; ready ledger ${String(request.readyLedger)}; ${String(request.delayLedgers)} ledger delay`,
         sourceOf(report, "redemption_request"),
       ),
     );
@@ -388,19 +464,13 @@ export function buildEvidence(
   const pending: EvidenceOutcomeRecord = { status: "pending", verification: "observed" };
   const outcomesA: Record<EvidenceOutcomeKind, EvidenceOutcomeRecord> = {
     repayment:
-      aRepayHash !== null && report.checks.find((check) => check.id === "loan_a_repayment_flows")?.ok
+      aRepayHash !== null && checkOk("loan_a_repayment_flows")
         ? { status: "completed", txHash: aRepayHash, verification: archivedRepay }
         : { ...pending },
     liquidation: { ...pending },
     settlement: { ...pending },
     redemption: { ...pending },
   };
-  const liquidationOk =
-    bFillHash !== null &&
-    report.checks.find((check) => check.id === "loan_b_bidder_fill_unauthorized")?.ok === true;
-  const settlementOk =
-    bSettleHash !== null &&
-    report.checks.find((check) => check.id === "loan_b_stranger_settlement")?.ok === true;
   const outcomesB: Record<EvidenceOutcomeKind, EvidenceOutcomeRecord> = {
     repayment: { ...pending },
     liquidation: liquidationOk
@@ -431,16 +501,20 @@ export function buildEvidence(
         : { ...pending },
   };
 
-  const generatedAtCandidate = context.generatedAt ?? record.updatedAt ?? record.createdAt;
-  const generatedAt =
-    generatedAtCandidate && Number.isFinite(Date.parse(generatedAtCandidate))
-      ? generatedAtCandidate
-      : new Date().toISOString();
+  if (typeof record.updatedAt !== "string" || !Number.isFinite(Date.parse(record.updatedAt))) {
+    throw new Error("cannot build verified evidence: run updatedAt is missing or invalid");
+  }
+  if (
+    typeof record.sourceRevision !== "string" ||
+    !/^[0-9a-f]{40}$/.test(record.sourceRevision)
+  ) {
+    throw new Error("cannot build verified evidence: run sourceRevision is missing or invalid");
+  }
   return {
     schemaVersion: 1,
     network: record.network,
-    generatedAt,
-    sourceRevision: record.sourceRevision ?? "",
+    generatedAt: record.updatedAt,
+    sourceRevision: record.sourceRevision,
     loans: {
       A: {
         status: "recorded",
@@ -603,7 +677,7 @@ export async function runExportCli(
     expectedRevisionSource: expected?.source ?? null,
   });
   const required = requiredChecks(record, report);
-  const failing = required.filter((check) => !check.ok);
+  const failing = failingRequiredChecks(required);
   if (failing.length > 0) {
     console.error(
       `run ${report.run} network=${report.network} FAIL: ${failing.length} required check(s) failed; no evidence written`,

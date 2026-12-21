@@ -72,7 +72,7 @@ verify-demo:
 export-evidence:
 	cd keeper && npm run build --silent
 	cd keeper && node dist/export-evidence.js $(if $(NETWORK),--network $(NETWORK),) \
-		$(if $(RUN),--run $(RUN),) $(if $(OUT),--out $(OUT),) $(if $(DRY_RUN),--dry-run,)
+		$(if $(RUN),--run $(RUN),) $(if $(OUT),--out $(abspath $(OUT)),) $(if $(DRY_RUN),--dry-run,)
 
 health:
 	bash scripts/testnet/health.sh

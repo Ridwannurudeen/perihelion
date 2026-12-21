@@ -396,7 +396,7 @@ Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection w
 
 ## Tests
 
-- `npm test` runs 205 Vitest unit tests across 14 files: position/orphan/shortfall rounding,
+- `npm test` runs 218 Vitest unit tests across 14 files: position/orphan/shortfall rounding,
   every decision rule and boundary (including pending redeem readiness, the
   payout-floor log, zero-bid live-auction settle simulation, degraded
   redemption skipping, action ordering, deferred redemption after failed or
@@ -425,8 +425,14 @@ Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection w
   the verified evidence export through the web `parseEvidence` parser: a
   complete verified run, a failed check writing nothing, a request-only run
   with pending redemption, `--dry-run`, missing or unconfirmed journal entries,
-  decimal-string-only values and local evidence staying pending on the public
-  Status page.
+  real script journal shapes (`request_confirmed`/`request_recorded`,
+  `completion_recorded`, `tx_confirmed label=complete_redeem`, a sanitised real
+  local journal fixture), rejection of a `tx_signed`-only request, edited
+  unverified cell fields, missing or unsupported check sources, invalid
+  `updatedAt`, `simulated`/`unavailable` source blocking, live wasm/settlement
+  check failures, missing completion storage removal, nested `--out`
+  directories, decimal-string-only values and local evidence staying pending on
+  the public Status page.
 - `npm run test:integration` runs the local-network test against state
   prepared by `test/local/setup.sh` and prints real transaction hashes.
 
@@ -459,17 +465,24 @@ exiting non-zero) unless every required check passes. Completion checks are
 required only when the run records a completion, so a request-only run exports
 with redemption still `pending`; the redemption outcome is `completed` only
 when the run has a verified completion. Every emitted transaction hash must be
-listed in the run record and confirmed in the journal.
+listed in the run record and confirmed in the journal: `tx_confirmed` for loan
+transactions, `request_confirmed` or `request_recorded` tied to the recorded
+request hash, and `completion_recorded` or `tx_confirmed` (`label=complete_redeem`)
+tied to the recorded completion hash. Cells show only values checked by a
+passing verification check (recorded amounts are cross-checked against checked
+inputs, otherwise the cell is omitted), labelled with that check's source.
 
 The output is written atomically (temp file plus rename) to `--out`, defaulting
 to repo-root `deployments/evidence.json`; `--dry-run` prints the JSON to stdout
-without writing. Loan A and Loan B are both `recorded` with explicit
-`outcomes.repayment`, `outcomes.liquidation`, `outcomes.settlement` and
-`outcomes.redemption`; every cell, outcome and transaction carries its
-verification source (`live`, `archived` or `observed`); financial values are
-decimal strings with units, never JSON numbers; and no URLs are stored. The
-file passes `web/src/lib/evidence.ts`'s `parseEvidence`; evidence with network
-`local` stays pending on the public Status page, which requires `testnet`.
+without writing. `generatedAt` is the run's `updatedAt` (the time of the last
+recorded run update), so re-exports are reproducible. Loan A and Loan B are
+both `recorded` with explicit `outcomes.repayment`, `outcomes.liquidation`,
+`outcomes.settlement` and `outcomes.redemption`; every cell, outcome and
+transaction carries its verification source (`live`, `archived` or `observed`);
+financial values are decimal strings with units, never JSON numbers; and no
+URLs are stored. The file passes `web/src/lib/evidence.ts`'s `parseEvidence`;
+evidence with network `local` stays pending on the public Status page, which
+requires `testnet`.
 
 ### Running the integration test
 

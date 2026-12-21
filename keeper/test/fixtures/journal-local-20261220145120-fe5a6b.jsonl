@@ -1,0 +1,396 @@
+{"action": "run_start", "network": "local", "run": "20261220145120-fe5a6b", "runDir": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b", "sourceRevision": "c194e9892a66e4d5734c9c46e9350a1d56d55863", "ts": "2026-12-20T14:51:20Z"}
+{"action": "stage_start", "description": "generated/funded the local operator accounts", "network": "local", "stage": "stage_keys", "ts": "2026-12-20T14:51:20Z"}
+{"action": "stage_done", "description": "generated/funded the local operator accounts", "network": "local", "stage": "stage_keys", "ts": "2026-12-20T14:51:27Z"}
+{"action": "stage_start", "description": "deployed the pinned Blend stack and local USDC/BLND SACs", "network": "local", "stage": "stage_local_blend", "ts": "2026-12-20T14:51:27Z"}
+{"action": "action_start", "label": "usdc_sac_deploy", "network": "local", "ts": "2026-12-20T14:51:28Z"}
+{"action": "tx", "hash": "0bfbfd73ca8824eeda714d3526c614366a91fb82c67e9046a454c70d0c60e488", "label": "usdc_sac_deploy", "network": "local", "ts": "2026-12-20T14:51:31Z"}
+{"action": "receipt_archived", "hash": "0bfbfd73ca8824eeda714d3526c614366a91fb82c67e9046a454c70d0c60e488", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/0bfbfd73ca8824eeda714d3526c614366a91fb82c67e9046a454c70d0c60e488.json", "ts": "2026-12-20T14:51:30Z"}
+{"action": "action_done", "label": "usdc_sac_deploy", "network": "local", "status": "ok", "ts": "2026-12-20T14:51:30Z"}
+{"action": "action_start", "label": "blnd_sac_deploy", "network": "local", "ts": "2026-12-20T14:51:31Z"}
+{"action": "tx", "hash": "47c331b35d5466d2172c15d5bdf62726cefe3248f5256fb640892991be37a93f", "label": "blnd_sac_deploy", "network": "local", "ts": "2026-12-20T14:51:41Z"}
+{"action": "receipt_archived", "hash": "47c331b35d5466d2172c15d5bdf62726cefe3248f5256fb640892991be37a93f", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/47c331b35d5466d2172c15d5bdf62726cefe3248f5256fb640892991be37a93f.json", "ts": "2026-12-20T14:51:41Z"}
+{"action": "action_done", "label": "blnd_sac_deploy", "network": "local", "status": "ok", "ts": "2026-12-20T14:51:41Z"}
+{"action": "action_start", "label": "whale_trust_usdc", "network": "local", "ts": "2026-12-20T14:51:42Z"}
+{"action": "tx", "hash": "8f8880b8df2898c7d641eea1aff305313cc9d4722e36f1382bc88a2ce503042e", "label": "whale_trust_usdc", "network": "local", "ts": "2026-12-20T14:51:45Z"}
+{"action": "receipt_archived", "hash": "8f8880b8df2898c7d641eea1aff305313cc9d4722e36f1382bc88a2ce503042e", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/8f8880b8df2898c7d641eea1aff305313cc9d4722e36f1382bc88a2ce503042e.json", "ts": "2026-12-20T14:51:46Z"}
+{"action": "action_done", "label": "whale_trust_usdc", "network": "local", "status": "ok", "ts": "2026-12-20T14:51:46Z"}
+{"action": "action_start", "label": "whale_trust_blnd", "network": "local", "ts": "2026-12-20T14:51:46Z"}
+{"action": "tx", "hash": "f0d0dc0f715e680c99207d55d75277ca7b41f5d9604374e61fa84deaf5197569", "label": "whale_trust_blnd", "network": "local", "ts": "2026-12-20T14:51:47Z"}
+{"action": "receipt_archived", "hash": "f0d0dc0f715e680c99207d55d75277ca7b41f5d9604374e61fa84deaf5197569", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/f0d0dc0f715e680c99207d55d75277ca7b41f5d9604374e61fa84deaf5197569.json", "ts": "2026-12-20T14:51:47Z"}
+{"action": "action_done", "label": "whale_trust_blnd", "network": "local", "status": "ok", "ts": "2026-12-20T14:51:48Z"}
+{"action": "action_start", "label": "whale_blnd_mint", "network": "local", "ts": "2026-12-20T14:51:48Z"}
+{"action": "tx", "hash": "45e188fcc2011baee12bd97f8480225c615b64f8b536d108b63db35742ee56bd", "label": "whale_blnd_mint", "network": "local", "ts": "2026-12-20T14:51:51Z"}
+{"action": "receipt_archived", "hash": "45e188fcc2011baee12bd97f8480225c615b64f8b536d108b63db35742ee56bd", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/45e188fcc2011baee12bd97f8480225c615b64f8b536d108b63db35742ee56bd.json", "ts": "2026-12-20T14:51:52Z"}
+{"action": "action_done", "label": "whale_blnd_mint", "network": "local", "status": "ok", "ts": "2026-12-20T14:51:52Z"}
+{"action": "action_start", "label": "whale_usdc_mint", "network": "local", "ts": "2026-12-20T14:51:52Z"}
+{"action": "tx", "hash": "953d794c8a92ab71e004aa83a7069645846cdc9e583a7d63c478f8419920244e", "label": "whale_usdc_mint", "network": "local", "ts": "2026-12-20T14:51:56Z"}
+{"action": "receipt_archived", "hash": "953d794c8a92ab71e004aa83a7069645846cdc9e583a7d63c478f8419920244e", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/953d794c8a92ab71e004aa83a7069645846cdc9e583a7d63c478f8419920244e.json", "ts": "2026-12-20T14:51:56Z"}
+{"action": "action_done", "label": "whale_usdc_mint", "network": "local", "status": "ok", "ts": "2026-12-20T14:51:56Z"}
+{"action": "action_start", "label": "comet_deploy", "network": "local", "ts": "2026-12-20T14:51:56Z"}
+{"action": "tx", "hash": "b845535fc856d45c05d5df40f007d9799598d9ebe28714c3d7baf2ff422a65ad", "label": "comet_deploy", "network": "local", "ts": "2026-12-20T14:51:58Z"}
+{"action": "receipt_archived", "hash": "b845535fc856d45c05d5df40f007d9799598d9ebe28714c3d7baf2ff422a65ad", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/b845535fc856d45c05d5df40f007d9799598d9ebe28714c3d7baf2ff422a65ad.json", "ts": "2026-12-20T14:51:59Z"}
+{"action": "tx", "hash": "286ce1463a770e6b88a0ae88d4eb94206b845d55f6f6cceb4a28524f251fc665", "label": "comet_deploy", "network": "local", "ts": "2026-12-20T14:51:59Z"}
+{"action": "receipt_archived", "hash": "286ce1463a770e6b88a0ae88d4eb94206b845d55f6f6cceb4a28524f251fc665", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/286ce1463a770e6b88a0ae88d4eb94206b845d55f6f6cceb4a28524f251fc665.json", "ts": "2026-12-20T14:51:59Z"}
+{"action": "action_done", "label": "comet_deploy", "network": "local", "status": "ok", "ts": "2026-12-20T14:51:59Z"}
+{"action": "action_start", "label": "comet_init", "network": "local", "ts": "2026-12-20T14:51:59Z"}
+{"action": "tx", "hash": "c8c6fcf0ca561752c3871e7147b86760fb5d7eb50f09d139c45ceaf25f52782e", "label": "comet_init", "network": "local", "ts": "2026-12-20T14:52:02Z"}
+{"action": "receipt_archived", "hash": "c8c6fcf0ca561752c3871e7147b86760fb5d7eb50f09d139c45ceaf25f52782e", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/c8c6fcf0ca561752c3871e7147b86760fb5d7eb50f09d139c45ceaf25f52782e.json", "ts": "2026-12-20T14:52:02Z"}
+{"action": "action_done", "label": "comet_init", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:02Z"}
+{"action": "action_start", "label": "emitter_deploy", "network": "local", "ts": "2026-12-20T14:52:02Z"}
+{"action": "tx", "hash": "8f368e3488fb603808af8d5ec4df07e8957ecf01f56912f945dd84750a6d359d", "label": "emitter_deploy", "network": "local", "ts": "2026-12-20T14:52:04Z"}
+{"action": "receipt_archived", "hash": "8f368e3488fb603808af8d5ec4df07e8957ecf01f56912f945dd84750a6d359d", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/8f368e3488fb603808af8d5ec4df07e8957ecf01f56912f945dd84750a6d359d.json", "ts": "2026-12-20T14:52:05Z"}
+{"action": "tx", "hash": "82280b6a6888781d936ec310236d046c7926374ab10361aa9db6f93c17706f49", "label": "emitter_deploy", "network": "local", "ts": "2026-12-20T14:52:05Z"}
+{"action": "receipt_archived", "hash": "82280b6a6888781d936ec310236d046c7926374ab10361aa9db6f93c17706f49", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/82280b6a6888781d936ec310236d046c7926374ab10361aa9db6f93c17706f49.json", "ts": "2026-12-20T14:52:05Z"}
+{"action": "action_done", "label": "emitter_deploy", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:05Z"}
+{"action": "action_start", "label": "blnd_set_admin", "network": "local", "ts": "2026-12-20T14:52:05Z"}
+{"action": "tx", "hash": "b3b60547b609c2963e38645e826208e98bdef2c5a15e42c9ba06d502b30538d6", "label": "blnd_set_admin", "network": "local", "ts": "2026-12-20T14:52:08Z"}
+{"action": "receipt_archived", "hash": "b3b60547b609c2963e38645e826208e98bdef2c5a15e42c9ba06d502b30538d6", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/b3b60547b609c2963e38645e826208e98bdef2c5a15e42c9ba06d502b30538d6.json", "ts": "2026-12-20T14:52:08Z"}
+{"action": "action_done", "label": "blnd_set_admin", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:08Z"}
+{"action": "action_start", "label": "emitter_initialize", "network": "local", "ts": "2026-12-20T14:52:08Z"}
+{"action": "tx", "hash": "4a2148d8c094cc530265f89aa4b7a52505a326ecbc303b97da9058be992ec019", "label": "emitter_initialize", "network": "local", "ts": "2026-12-20T14:52:09Z"}
+{"action": "receipt_archived", "hash": "4a2148d8c094cc530265f89aa4b7a52505a326ecbc303b97da9058be992ec019", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/4a2148d8c094cc530265f89aa4b7a52505a326ecbc303b97da9058be992ec019.json", "ts": "2026-12-20T14:52:09Z"}
+{"action": "action_done", "label": "emitter_initialize", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:10Z"}
+{"action": "action_start", "label": "backstop_deploy", "network": "local", "ts": "2026-12-20T14:52:10Z"}
+{"action": "tx", "hash": "edb8e393457d5297293055b4a06de346ea927edbb63a8b81e78d0c0613a6e6ce", "label": "backstop_deploy", "network": "local", "ts": "2026-12-20T14:52:12Z"}
+{"action": "receipt_archived", "hash": "edb8e393457d5297293055b4a06de346ea927edbb63a8b81e78d0c0613a6e6ce", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/edb8e393457d5297293055b4a06de346ea927edbb63a8b81e78d0c0613a6e6ce.json", "ts": "2026-12-20T14:52:12Z"}
+{"action": "tx", "hash": "ea84040f7bba035ba242d5c264f3e04426837ea2dedef51493b1e9755bdf596e", "label": "backstop_deploy", "network": "local", "ts": "2026-12-20T14:52:12Z"}
+{"action": "receipt_archived", "hash": "ea84040f7bba035ba242d5c264f3e04426837ea2dedef51493b1e9755bdf596e", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/ea84040f7bba035ba242d5c264f3e04426837ea2dedef51493b1e9755bdf596e.json", "ts": "2026-12-20T14:52:12Z"}
+{"action": "action_done", "label": "backstop_deploy", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:13Z"}
+{"action": "action_start", "label": "pool_upload", "network": "local", "ts": "2026-12-20T14:52:13Z"}
+{"action": "tx", "hash": "cfb361db6c3666659df91865b9befca1a4b0abe3c04fbb21a419450e857e2480", "label": "pool_upload", "network": "local", "ts": "2026-12-20T14:52:15Z"}
+{"action": "receipt_archived", "hash": "cfb361db6c3666659df91865b9befca1a4b0abe3c04fbb21a419450e857e2480", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/cfb361db6c3666659df91865b9befca1a4b0abe3c04fbb21a419450e857e2480.json", "ts": "2026-12-20T14:52:16Z"}
+{"action": "action_done", "label": "pool_upload", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:16Z"}
+{"action": "action_start", "label": "factory_deploy", "network": "local", "ts": "2026-12-20T14:52:16Z"}
+{"action": "tx", "hash": "3e37afbd65c2f056f9f28cfb3924280379e42b9bafb251ce2de048dc11fc7123", "label": "factory_deploy", "network": "local", "ts": "2026-12-20T14:52:20Z"}
+{"action": "receipt_archived", "hash": "3e37afbd65c2f056f9f28cfb3924280379e42b9bafb251ce2de048dc11fc7123", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/3e37afbd65c2f056f9f28cfb3924280379e42b9bafb251ce2de048dc11fc7123.json", "ts": "2026-12-20T14:52:20Z"}
+{"action": "tx", "hash": "a8181eed73f30336a3836ea49f93160ba1fd80ff07538a85be0f5aec01aa5a0b", "label": "factory_deploy", "network": "local", "ts": "2026-12-20T14:52:20Z"}
+{"action": "receipt_archived", "hash": "a8181eed73f30336a3836ea49f93160ba1fd80ff07538a85be0f5aec01aa5a0b", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/a8181eed73f30336a3836ea49f93160ba1fd80ff07538a85be0f5aec01aa5a0b.json", "ts": "2026-12-20T14:52:20Z"}
+{"action": "action_done", "label": "factory_deploy", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:20Z"}
+{"action": "stage_done", "description": "deployed the pinned Blend stack and local USDC/BLND SACs", "network": "local", "stage": "stage_local_blend", "ts": "2026-12-20T14:52:20Z"}
+{"action": "stage_start", "description": "deployed GATED and funded the holder", "network": "local", "stage": "stage_gated", "ts": "2026-12-20T14:52:21Z"}
+{"action": "action_start", "label": "gated_issuer_flags", "network": "local", "ts": "2026-12-20T14:52:21Z"}
+{"action": "tx", "hash": "7d001ec7fabac4b1e486b13dcbd3fd00479cd143dfbc9099d54913150a338ebb", "label": "gated_issuer_flags", "network": "local", "ts": "2026-12-20T14:52:24Z"}
+{"action": "receipt_archived", "hash": "7d001ec7fabac4b1e486b13dcbd3fd00479cd143dfbc9099d54913150a338ebb", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/7d001ec7fabac4b1e486b13dcbd3fd00479cd143dfbc9099d54913150a338ebb.json", "ts": "2026-12-20T14:52:24Z"}
+{"action": "action_done", "label": "gated_issuer_flags", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:24Z"}
+{"action": "action_start", "label": "gated_sac_deploy", "network": "local", "ts": "2026-12-20T14:52:24Z"}
+{"action": "tx", "hash": "9af45665bf13190182e0b733adee1b54e6fd0202f39b3092d8150c4212359bb7", "label": "gated_sac_deploy", "network": "local", "ts": "2026-12-20T14:52:26Z"}
+{"action": "receipt_archived", "hash": "9af45665bf13190182e0b733adee1b54e6fd0202f39b3092d8150c4212359bb7", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/9af45665bf13190182e0b733adee1b54e6fd0202f39b3092d8150c4212359bb7.json", "ts": "2026-12-20T14:52:27Z"}
+{"action": "action_done", "label": "gated_sac_deploy", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:27Z"}
+{"action": "action_start", "label": "holder_trust_tgate", "network": "local", "ts": "2026-12-20T14:52:27Z"}
+{"action": "tx", "hash": "ae826f07679662701e0691b07173a31e8de92dd4582a654f5afba5ce3644ad03", "label": "holder_trust_tgate", "network": "local", "ts": "2026-12-20T14:52:29Z"}
+{"action": "receipt_archived", "hash": "ae826f07679662701e0691b07173a31e8de92dd4582a654f5afba5ce3644ad03", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/ae826f07679662701e0691b07173a31e8de92dd4582a654f5afba5ce3644ad03.json", "ts": "2026-12-20T14:52:30Z"}
+{"action": "action_done", "label": "holder_trust_tgate", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:30Z"}
+{"action": "action_start", "label": "holder_trust_usdc", "network": "local", "ts": "2026-12-20T14:52:30Z"}
+{"action": "tx", "hash": "ebbf7456175abfcd445ebb71533255ca3a9038a061b9bb99d8649a9370736662", "label": "holder_trust_usdc", "network": "local", "ts": "2026-12-20T14:52:31Z"}
+{"action": "receipt_archived", "hash": "ebbf7456175abfcd445ebb71533255ca3a9038a061b9bb99d8649a9370736662", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/ebbf7456175abfcd445ebb71533255ca3a9038a061b9bb99d8649a9370736662.json", "ts": "2026-12-20T14:52:31Z"}
+{"action": "action_done", "label": "holder_trust_usdc", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:31Z"}
+{"action": "action_start", "label": "holder_authorize", "network": "local", "ts": "2026-12-20T14:52:31Z"}
+{"action": "tx", "hash": "f09ca78eb4c56fcffe89987441a7932be52d37ff6a95bd35adff3d434c262032", "label": "holder_authorize", "network": "local", "ts": "2026-12-20T14:52:32Z"}
+{"action": "receipt_archived", "hash": "f09ca78eb4c56fcffe89987441a7932be52d37ff6a95bd35adff3d434c262032", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/f09ca78eb4c56fcffe89987441a7932be52d37ff6a95bd35adff3d434c262032.json", "ts": "2026-12-20T14:52:32Z"}
+{"action": "action_done", "label": "holder_authorize", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:32Z"}
+{"action": "action_start", "label": "holder_mint_tgate", "network": "local", "ts": "2026-12-20T14:52:32Z"}
+{"action": "tx", "hash": "a334e3c144f2cb33b929c45912799a51ff2a5ea503d4b69225b959467bfa6d41", "label": "holder_mint_tgate", "network": "local", "ts": "2026-12-20T14:52:35Z"}
+{"action": "receipt_archived", "hash": "a334e3c144f2cb33b929c45912799a51ff2a5ea503d4b69225b959467bfa6d41", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/a334e3c144f2cb33b929c45912799a51ff2a5ea503d4b69225b959467bfa6d41.json", "ts": "2026-12-20T14:52:35Z"}
+{"action": "action_done", "label": "holder_mint_tgate", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:35Z"}
+{"action": "stage_done", "description": "deployed GATED and funded the holder", "network": "local", "stage": "stage_gated", "ts": "2026-12-20T14:52:35Z"}
+{"action": "stage_start", "description": "deployed the mock oracle", "network": "local", "stage": "stage_oracle", "ts": "2026-12-20T14:52:35Z"}
+{"action": "action_start", "label": "oracle_deploy", "network": "local", "ts": "2026-12-20T14:52:35Z"}
+{"action": "tx", "hash": "38e852e910cb60852314867b94d3e4295efba55ff1492c6776b50574dbd50efa", "label": "oracle_deploy", "network": "local", "ts": "2026-12-20T14:52:39Z"}
+{"action": "receipt_archived", "hash": "38e852e910cb60852314867b94d3e4295efba55ff1492c6776b50574dbd50efa", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/38e852e910cb60852314867b94d3e4295efba55ff1492c6776b50574dbd50efa.json", "ts": "2026-12-20T14:52:39Z"}
+{"action": "tx", "hash": "47b74feb91b24c9bc43175a8ec61ddb015aa456736e82fcf84305635caf9e39f", "label": "oracle_deploy", "network": "local", "ts": "2026-12-20T14:52:39Z"}
+{"action": "receipt_archived", "hash": "47b74feb91b24c9bc43175a8ec61ddb015aa456736e82fcf84305635caf9e39f", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/47b74feb91b24c9bc43175a8ec61ddb015aa456736e82fcf84305635caf9e39f.json", "ts": "2026-12-20T14:52:39Z"}
+{"action": "action_done", "label": "oracle_deploy", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:39Z"}
+{"action": "action_start", "label": "oracle_set_data", "network": "local", "ts": "2026-12-20T14:52:39Z"}
+{"action": "tx", "hash": "921fe1868b016de1c2a52c48ced067cda9fd8064d78acd4d9e31c2f69b2d6ec7", "label": "oracle_set_data", "network": "local", "ts": "2026-12-20T14:52:41Z"}
+{"action": "receipt_archived", "hash": "921fe1868b016de1c2a52c48ced067cda9fd8064d78acd4d9e31c2f69b2d6ec7", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/921fe1868b016de1c2a52c48ced067cda9fd8064d78acd4d9e31c2f69b2d6ec7.json", "ts": "2026-12-20T14:52:41Z"}
+{"action": "action_done", "label": "oracle_set_data", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:41Z"}
+{"action": "action_start", "label": "oracle_set_price", "network": "local", "ts": "2026-12-20T14:52:41Z"}
+{"action": "tx", "hash": "3a0f0dd92b61bdc9ae7bfa5e6ab95fe25f2a11e09471bf4ae5f78f322273dc46", "label": "oracle_set_price", "network": "local", "ts": "2026-12-20T14:52:44Z"}
+{"action": "receipt_archived", "hash": "3a0f0dd92b61bdc9ae7bfa5e6ab95fe25f2a11e09471bf4ae5f78f322273dc46", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/3a0f0dd92b61bdc9ae7bfa5e6ab95fe25f2a11e09471bf4ae5f78f322273dc46.json", "ts": "2026-12-20T14:52:44Z"}
+{"action": "action_done", "label": "oracle_set_price", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:44Z"}
+{"action": "stage_done", "description": "deployed the mock oracle", "network": "local", "stage": "stage_oracle", "ts": "2026-12-20T14:52:44Z"}
+{"action": "stage_start", "description": "deployed the Blend pool with USDC and GATED reserves", "network": "local", "stage": "stage_pool", "ts": "2026-12-20T14:52:44Z"}
+{"action": "action_start", "label": "pool_deploy", "network": "local", "ts": "2026-12-20T14:52:44Z"}
+{"action": "tx", "hash": "ba8c97ca3b586de9fdba0ac0af38bb1d94c0100799248f724eda4a9ea329088a", "label": "pool_deploy", "network": "local", "ts": "2026-12-20T14:52:46Z"}
+{"action": "receipt_archived", "hash": "ba8c97ca3b586de9fdba0ac0af38bb1d94c0100799248f724eda4a9ea329088a", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/ba8c97ca3b586de9fdba0ac0af38bb1d94c0100799248f724eda4a9ea329088a.json", "ts": "2026-12-20T14:52:46Z"}
+{"action": "action_done", "label": "pool_deploy", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:46Z"}
+{"action": "action_start", "label": "pool_queue_usdc", "network": "local", "ts": "2026-12-20T14:52:46Z"}
+{"action": "tx", "hash": "ad190aff0925abd69ead76cd4eee13f0233348eaee28d7ce7cfaa62018516f06", "label": "pool_queue_usdc", "network": "local", "ts": "2026-12-20T14:52:49Z"}
+{"action": "receipt_archived", "hash": "ad190aff0925abd69ead76cd4eee13f0233348eaee28d7ce7cfaa62018516f06", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/ad190aff0925abd69ead76cd4eee13f0233348eaee28d7ce7cfaa62018516f06.json", "ts": "2026-12-20T14:52:49Z"}
+{"action": "action_done", "label": "pool_queue_usdc", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:49Z"}
+{"action": "action_start", "label": "pool_set_usdc", "network": "local", "ts": "2026-12-20T14:52:49Z"}
+{"action": "tx", "hash": "24e9b6022fd68c1acf1abeddb21d459346b7a2bf68688f17b4fd1458d2c16e62", "label": "pool_set_usdc", "network": "local", "ts": "2026-12-20T14:52:52Z"}
+{"action": "receipt_archived", "hash": "24e9b6022fd68c1acf1abeddb21d459346b7a2bf68688f17b4fd1458d2c16e62", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/24e9b6022fd68c1acf1abeddb21d459346b7a2bf68688f17b4fd1458d2c16e62.json", "ts": "2026-12-20T14:52:52Z"}
+{"action": "action_done", "label": "pool_set_usdc", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:52Z"}
+{"action": "action_start", "label": "pool_queue_gated", "network": "local", "ts": "2026-12-20T14:52:52Z"}
+{"action": "tx", "hash": "10c19814c8df30ac3bff071bd50a9c254dfefa297b2c1175b31debac5c2ece72", "label": "pool_queue_gated", "network": "local", "ts": "2026-12-20T14:52:55Z"}
+{"action": "receipt_archived", "hash": "10c19814c8df30ac3bff071bd50a9c254dfefa297b2c1175b31debac5c2ece72", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/10c19814c8df30ac3bff071bd50a9c254dfefa297b2c1175b31debac5c2ece72.json", "ts": "2026-12-20T14:52:55Z"}
+{"action": "action_done", "label": "pool_queue_gated", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:55Z"}
+{"action": "action_start", "label": "pool_set_gated", "network": "local", "ts": "2026-12-20T14:52:55Z"}
+{"action": "tx", "hash": "bc4bb082b34ab440ecff5c4af4e0578984294ac175f4f12830cc4249a078ffef", "label": "pool_set_gated", "network": "local", "ts": "2026-12-20T14:52:56Z"}
+{"action": "receipt_archived", "hash": "bc4bb082b34ab440ecff5c4af4e0578984294ac175f4f12830cc4249a078ffef", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/bc4bb082b34ab440ecff5c4af4e0578984294ac175f4f12830cc4249a078ffef.json", "ts": "2026-12-20T14:52:56Z"}
+{"action": "action_done", "label": "pool_set_gated", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:56Z"}
+{"action": "action_start", "label": "gated_authorize_pool", "network": "local", "ts": "2026-12-20T14:52:56Z"}
+{"action": "tx", "hash": "e279eaf79982d37c4f47160f0edd78374863ed0af8fe01d0fa3e0fe659c97e44", "label": "gated_authorize_pool", "network": "local", "ts": "2026-12-20T14:52:59Z"}
+{"action": "receipt_archived", "hash": "e279eaf79982d37c4f47160f0edd78374863ed0af8fe01d0fa3e0fe659c97e44", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/e279eaf79982d37c4f47160f0edd78374863ed0af8fe01d0fa3e0fe659c97e44.json", "ts": "2026-12-20T14:52:59Z"}
+{"action": "action_done", "label": "gated_authorize_pool", "network": "local", "status": "ok", "ts": "2026-12-20T14:52:59Z"}
+{"action": "stage_done", "description": "deployed the Blend pool with USDC and GATED reserves", "network": "local", "stage": "stage_pool", "ts": "2026-12-20T14:52:59Z"}
+{"action": "stage_start", "description": "queued the NOTE reserve at index 2", "network": "local", "stage": "stage_note_queue", "ts": "2026-12-20T14:52:59Z"}
+{"action": "action_start", "label": "pool_queue_note", "network": "local", "ts": "2026-12-20T14:52:59Z"}
+{"action": "tx", "hash": "27f3441847083686feb0217ad95bbfe725d4e25b50d12c070e6897f2a4b10230", "label": "pool_queue_note", "network": "local", "ts": "2026-12-20T14:53:02Z"}
+{"action": "receipt_archived", "hash": "27f3441847083686feb0217ad95bbfe725d4e25b50d12c070e6897f2a4b10230", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/27f3441847083686feb0217ad95bbfe725d4e25b50d12c070e6897f2a4b10230.json", "ts": "2026-12-20T14:53:02Z"}
+{"action": "action_done", "label": "pool_queue_note", "network": "local", "status": "ok", "ts": "2026-12-20T14:53:02Z"}
+{"action": "stage_done", "description": "queued the NOTE reserve at index 2", "network": "local", "stage": "stage_note_queue", "ts": "2026-12-20T14:53:02Z"}
+{"action": "stage_start", "description": "applied the NOTE reserve while the pool was in setup", "network": "local", "stage": "stage_note_apply", "ts": "2026-12-20T14:53:02Z"}
+{"action": "action_start", "label": "pool_set_note", "network": "local", "ts": "2026-12-20T14:53:02Z"}
+{"action": "tx", "hash": "cf1682fa7467945ea7f6f8ea79f8f33a76ce240814ad80508356426386c4faf7", "label": "pool_set_note", "network": "local", "ts": "2026-12-20T14:53:02Z"}
+{"action": "receipt_archived", "hash": "cf1682fa7467945ea7f6f8ea79f8f33a76ce240814ad80508356426386c4faf7", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/cf1682fa7467945ea7f6f8ea79f8f33a76ce240814ad80508356426386c4faf7.json", "ts": "2026-12-20T14:53:02Z"}
+{"action": "action_done", "label": "pool_set_note", "network": "local", "status": "ok", "ts": "2026-12-20T14:53:02Z"}
+{"action": "stage_done", "description": "applied the NOTE reserve while the pool was in setup", "network": "local", "stage": "stage_note_apply", "ts": "2026-12-20T14:53:02Z"}
+{"action": "stage_start", "description": "listed NOTE on the oracle at 1.00 USD", "network": "local", "stage": "stage_note_oracle", "ts": "2026-12-20T14:53:02Z"}
+{"action": "action_start", "label": "oracle_set_data", "network": "local", "ts": "2026-12-20T14:53:02Z"}
+{"action": "tx", "hash": "75660990d4cba168a9ec47214e86b2ffa07d31deb005cc296623d8324fa0a3f8", "label": "oracle_set_data", "network": "local", "ts": "2026-12-20T14:53:04Z"}
+{"action": "receipt_archived", "hash": "75660990d4cba168a9ec47214e86b2ffa07d31deb005cc296623d8324fa0a3f8", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/75660990d4cba168a9ec47214e86b2ffa07d31deb005cc296623d8324fa0a3f8.json", "ts": "2026-12-20T14:53:04Z"}
+{"action": "action_done", "label": "oracle_set_data", "network": "local", "status": "ok", "ts": "2026-12-20T14:53:04Z"}
+{"action": "action_start", "label": "oracle_set_price", "network": "local", "ts": "2026-12-20T14:53:04Z"}
+{"action": "tx", "hash": "c933d693f16e258db3fbbfa76e42b25cc5d0be2495d24e5a325ce4fec25186e5", "label": "oracle_set_price", "network": "local", "ts": "2026-12-20T14:53:05Z"}
+{"action": "receipt_archived", "hash": "c933d693f16e258db3fbbfa76e42b25cc5d0be2495d24e5a325ce4fec25186e5", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/c933d693f16e258db3fbbfa76e42b25cc5d0be2495d24e5a325ce4fec25186e5.json", "ts": "2026-12-20T14:53:05Z"}
+{"action": "action_done", "label": "oracle_set_price", "network": "local", "status": "ok", "ts": "2026-12-20T14:53:05Z"}
+{"action": "stage_done", "description": "listed NOTE on the oracle at 1.00 USD", "network": "local", "stage": "stage_note_oracle", "ts": "2026-12-20T14:53:05Z"}
+{"action": "stage_start", "description": "deployed NOTE at NOTE_SALT 000000000000000000000000000000000000000000000000000000000000000a with minter CBLWHIFZLL7ZCVN2BKLGCBFH6MSV5NKOL2X43B65OLEJ67YIVZC4IWXR", "network": "local", "stage": "stage_note_deploy", "ts": "2026-12-20T14:53:05Z"}
+{"action": "action_start", "label": "note_upload", "network": "local", "ts": "2026-12-20T14:53:07Z"}
+{"action": "tx", "hash": "fd0d73dad92b6343cc459227bc7edc80922ba92f85cb03f26a247ea241569e9e", "label": "note_upload", "network": "local", "ts": "2026-12-20T14:53:10Z"}
+{"action": "receipt_archived", "hash": "fd0d73dad92b6343cc459227bc7edc80922ba92f85cb03f26a247ea241569e9e", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/fd0d73dad92b6343cc459227bc7edc80922ba92f85cb03f26a247ea241569e9e.json", "ts": "2026-12-20T14:53:10Z"}
+{"action": "action_done", "label": "note_upload", "network": "local", "status": "ok", "ts": "2026-12-20T14:53:10Z"}
+{"action": "action_start", "label": "note_deploy", "network": "local", "ts": "2026-12-20T14:53:10Z"}
+{"action": "tx", "hash": "9abc3c035f514e1a31358816c2fa13878ab79d1ef1b3281ebaf9d1e01d8522d5", "label": "note_deploy", "network": "local", "ts": "2026-12-20T14:53:11Z"}
+{"action": "receipt_archived", "hash": "9abc3c035f514e1a31358816c2fa13878ab79d1ef1b3281ebaf9d1e01d8522d5", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/9abc3c035f514e1a31358816c2fa13878ab79d1ef1b3281ebaf9d1e01d8522d5.json", "ts": "2026-12-20T14:53:11Z"}
+{"action": "action_done", "label": "note_deploy", "network": "local", "status": "ok", "ts": "2026-12-20T14:53:11Z"}
+{"action": "stage_done", "description": "deployed NOTE at NOTE_SALT 000000000000000000000000000000000000000000000000000000000000000a with minter CBLWHIFZLL7ZCVN2BKLGCBFH6MSV5NKOL2X43B65OLEJ67YIVZC4IWXR", "network": "local", "stage": "stage_note_deploy", "ts": "2026-12-20T14:53:11Z"}
+{"action": "stage_start", "description": "funded the backstop above Blend's threshold", "network": "local", "stage": "stage_fund", "ts": "2026-12-20T14:53:11Z"}
+{"action": "action_start", "label": "local_comet_join", "network": "local", "ts": "2026-12-20T14:53:12Z"}
+{"action": "tx", "hash": "4553615999a1a57e85470ccfb38fda4d6eb7a30d5f00860e527b947a53dcc545", "label": "local_comet_join", "network": "local", "ts": "2026-12-20T14:53:15Z"}
+{"action": "receipt_archived", "hash": "4553615999a1a57e85470ccfb38fda4d6eb7a30d5f00860e527b947a53dcc545", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/4553615999a1a57e85470ccfb38fda4d6eb7a30d5f00860e527b947a53dcc545.json", "ts": "2026-12-20T14:53:15Z"}
+{"action": "action_done", "label": "local_comet_join", "network": "local", "status": "ok", "ts": "2026-12-20T14:53:15Z"}
+{"action": "action_start", "label": "local_backstop_deposit", "network": "local", "ts": "2026-12-20T14:53:15Z"}
+{"action": "tx", "hash": "3d6e7bea0378f9773cc3b2e97527241b23dbbd7050d30afdee9bdce95577b085", "label": "local_backstop_deposit", "network": "local", "ts": "2026-12-20T14:53:17Z"}
+{"action": "receipt_archived", "hash": "3d6e7bea0378f9773cc3b2e97527241b23dbbd7050d30afdee9bdce95577b085", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/3d6e7bea0378f9773cc3b2e97527241b23dbbd7050d30afdee9bdce95577b085.json", "ts": "2026-12-20T14:53:17Z"}
+{"action": "action_done", "label": "local_backstop_deposit", "network": "local", "status": "ok", "ts": "2026-12-20T14:53:17Z"}
+{"action": "stage_done", "description": "funded the backstop above Blend's threshold", "network": "local", "stage": "stage_fund", "ts": "2026-12-20T14:53:17Z"}
+{"action": "stage_start", "description": "activated the pool", "network": "local", "stage": "stage_activate", "ts": "2026-12-20T14:53:17Z"}
+{"action": "action_start", "label": "pool_set_status_0", "network": "local", "ts": "2026-12-20T14:53:18Z"}
+{"action": "tx", "hash": "167fa51d9fca3a80410e248de8ffab2cf47d47b203af1e4cc9333968c3b4c589", "label": "pool_set_status_0", "network": "local", "ts": "2026-12-20T14:53:19Z"}
+{"action": "receipt_archived", "hash": "167fa51d9fca3a80410e248de8ffab2cf47d47b203af1e4cc9333968c3b4c589", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/167fa51d9fca3a80410e248de8ffab2cf47d47b203af1e4cc9333968c3b4c589.json", "ts": "2026-12-20T14:53:19Z"}
+{"action": "action_done", "label": "pool_set_status_0", "network": "local", "status": "ok", "ts": "2026-12-20T14:53:19Z"}
+{"action": "stage_done", "description": "activated the pool", "network": "local", "stage": "stage_activate", "ts": "2026-12-20T14:53:19Z"}
+{"action": "stage_start", "description": "supplied lending USDC and opened the holder's Gate A borrow", "network": "local", "stage": "stage_borrow", "ts": "2026-12-20T14:53:19Z"}
+{"action": "action_start", "label": "pool_supply_usdc", "network": "local", "ts": "2026-12-20T14:53:19Z"}
+{"action": "tx", "hash": "a1de4305489aaa99beede61d90639b9fdfaf0591a28ffd4e9b7a9c338ee60756", "label": "pool_supply_usdc", "network": "local", "ts": "2026-12-20T14:53:24Z"}
+{"action": "receipt_archived", "hash": "a1de4305489aaa99beede61d90639b9fdfaf0591a28ffd4e9b7a9c338ee60756", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/a1de4305489aaa99beede61d90639b9fdfaf0591a28ffd4e9b7a9c338ee60756.json", "ts": "2026-12-20T14:53:24Z"}
+{"action": "action_done", "label": "pool_supply_usdc", "network": "local", "status": "ok", "ts": "2026-12-20T14:53:24Z"}
+{"action": "action_start", "label": "pool_collateral_and_borrow", "network": "local", "ts": "2026-12-20T14:53:24Z"}
+{"action": "tx", "hash": "93b61c308a7d77ca094abbd2726d16019c3e1997bf048ff5725186697da836ad", "label": "pool_collateral_and_borrow", "network": "local", "ts": "2026-12-20T14:53:29Z"}
+{"action": "receipt_archived", "hash": "93b61c308a7d77ca094abbd2726d16019c3e1997bf048ff5725186697da836ad", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/93b61c308a7d77ca094abbd2726d16019c3e1997bf048ff5725186697da836ad.json", "ts": "2026-12-20T14:53:29Z"}
+{"action": "action_done", "label": "pool_collateral_and_borrow", "network": "local", "status": "ok", "ts": "2026-12-20T14:53:29Z"}
+{"action": "action_start", "label": "local_holder_usdc_mint", "network": "local", "ts": "2026-12-20T14:53:30Z"}
+{"action": "tx", "hash": "a75281928733880a5d1c38b57e2c3d5457ccb50112fb2f7e9f5d2a716ac58461", "label": "local_holder_usdc_mint", "network": "local", "ts": "2026-12-20T14:53:33Z"}
+{"action": "receipt_archived", "hash": "a75281928733880a5d1c38b57e2c3d5457ccb50112fb2f7e9f5d2a716ac58461", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/a75281928733880a5d1c38b57e2c3d5457ccb50112fb2f7e9f5d2a716ac58461.json", "ts": "2026-12-20T14:53:33Z"}
+{"action": "action_done", "label": "local_holder_usdc_mint", "network": "local", "status": "ok", "ts": "2026-12-20T14:53:33Z"}
+{"action": "stage_done", "description": "supplied lending USDC and opened the holder's Gate A borrow", "network": "local", "stage": "stage_borrow", "ts": "2026-12-20T14:53:33Z"}
+{"action": "stage_start", "description": "deployed pool-governor and handed over the pool admin role", "network": "local", "stage": "stage_governor", "ts": "2026-12-20T14:53:33Z"}
+{"action": "action_start", "label": "governor_upload", "network": "local", "ts": "2026-12-20T14:53:33Z"}
+{"action": "tx", "hash": "2c99872ce5b5d094d982c086a5fe33cb17cae9ed911031e36d9391ac1c175099", "label": "governor_upload", "network": "local", "ts": "2026-12-20T14:53:34Z"}
+{"action": "receipt_archived", "hash": "2c99872ce5b5d094d982c086a5fe33cb17cae9ed911031e36d9391ac1c175099", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/2c99872ce5b5d094d982c086a5fe33cb17cae9ed911031e36d9391ac1c175099.json", "ts": "2026-12-20T14:53:34Z"}
+{"action": "action_done", "label": "governor_upload", "network": "local", "status": "ok", "ts": "2026-12-20T14:53:34Z"}
+{"action": "action_start", "label": "governor_deploy", "network": "local", "ts": "2026-12-20T14:53:35Z"}
+{"action": "tx", "hash": "6dcee9ee866d102efcea773fdee40885f5f7031a36f15a9ed4efd25b6efa353c", "label": "governor_deploy", "network": "local", "ts": "2026-12-20T14:53:36Z"}
+{"action": "receipt_archived", "hash": "6dcee9ee866d102efcea773fdee40885f5f7031a36f15a9ed4efd25b6efa353c", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/6dcee9ee866d102efcea773fdee40885f5f7031a36f15a9ed4efd25b6efa353c.json", "ts": "2026-12-20T14:53:36Z"}
+{"action": "action_done", "label": "governor_deploy", "network": "local", "status": "ok", "ts": "2026-12-20T14:53:36Z"}
+{"action": "action_start", "label": "pool_propose_governor", "network": "local", "ts": "2026-12-20T14:53:36Z"}
+{"action": "tx", "hash": "c603014d68c027c13f8bfc83c7d58dbdbd239fdee5ad7751a93bbd00827f8d1b", "label": "pool_propose_governor", "network": "local", "ts": "2026-12-20T14:53:39Z"}
+{"action": "receipt_archived", "hash": "c603014d68c027c13f8bfc83c7d58dbdbd239fdee5ad7751a93bbd00827f8d1b", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/c603014d68c027c13f8bfc83c7d58dbdbd239fdee5ad7751a93bbd00827f8d1b.json", "ts": "2026-12-20T14:53:40Z"}
+{"action": "action_done", "label": "pool_propose_governor", "network": "local", "status": "ok", "ts": "2026-12-20T14:53:40Z"}
+{"action": "action_start", "label": "governor_accept_admin", "network": "local", "ts": "2026-12-20T14:53:40Z"}
+{"action": "tx", "hash": "253a2f2da49f5d59858f004ad4e63370d4a6003052a01eeda5b8f883a8df5bba", "label": "governor_accept_admin", "network": "local", "ts": "2026-12-20T14:53:50Z"}
+{"action": "receipt_archived", "hash": "253a2f2da49f5d59858f004ad4e63370d4a6003052a01eeda5b8f883a8df5bba", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/253a2f2da49f5d59858f004ad4e63370d4a6003052a01eeda5b8f883a8df5bba.json", "ts": "2026-12-20T14:53:51Z"}
+{"action": "action_done", "label": "governor_accept_admin", "network": "local", "status": "ok", "ts": "2026-12-20T14:53:51Z"}
+{"action": "stage_done", "description": "deployed pool-governor and handed over the pool admin role", "network": "local", "stage": "stage_governor", "ts": "2026-12-20T14:53:52Z"}
+{"action": "stage_start", "description": "deployed the cover at COVER_SALT 000000000000000000000000000000000000000000000000000000000000000c", "network": "local", "stage": "stage_cover", "ts": "2026-12-20T14:53:52Z"}
+{"action": "action_start", "label": "covered_escrow_upload", "network": "local", "ts": "2026-12-20T14:53:59Z"}
+{"action": "tx", "hash": "f052a400d31dcd21247e734cab9f74103592f365569f7e52436f588ab347c93e", "label": "covered_escrow_upload", "network": "local", "ts": "2026-12-20T14:54:02Z"}
+{"action": "receipt_archived", "hash": "f052a400d31dcd21247e734cab9f74103592f365569f7e52436f588ab347c93e", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/f052a400d31dcd21247e734cab9f74103592f365569f7e52436f588ab347c93e.json", "ts": "2026-12-20T14:54:02Z"}
+{"action": "action_done", "label": "covered_escrow_upload", "network": "local", "status": "ok", "ts": "2026-12-20T14:54:03Z"}
+{"action": "action_start", "label": "cover_upload", "network": "local", "ts": "2026-12-20T14:54:02Z"}
+{"action": "tx", "hash": "7cef7f6b8d308f4a4b6e8a51430ae9863006676abd551eb42f6670dd49690d05", "label": "cover_upload", "network": "local", "ts": "2026-12-20T14:54:04Z"}
+{"action": "receipt_archived", "hash": "7cef7f6b8d308f4a4b6e8a51430ae9863006676abd551eb42f6670dd49690d05", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/7cef7f6b8d308f4a4b6e8a51430ae9863006676abd551eb42f6670dd49690d05.json", "ts": "2026-12-20T14:54:04Z"}
+{"action": "action_done", "label": "cover_upload", "network": "local", "status": "ok", "ts": "2026-12-20T14:54:04Z"}
+{"action": "action_start", "label": "cover_deploy", "network": "local", "ts": "2026-12-20T14:54:04Z"}
+{"action": "tx", "hash": "956f532cdd98a34ab6ea21908a3b336dc77a3c537b970edbdee2cfa5d5009112", "label": "cover_deploy", "network": "local", "ts": "2026-12-20T14:54:07Z"}
+{"action": "receipt_archived", "hash": "956f532cdd98a34ab6ea21908a3b336dc77a3c537b970edbdee2cfa5d5009112", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/956f532cdd98a34ab6ea21908a3b336dc77a3c537b970edbdee2cfa5d5009112.json", "ts": "2026-12-20T14:54:07Z"}
+{"action": "action_done", "label": "cover_deploy", "network": "local", "status": "ok", "ts": "2026-12-20T14:54:07Z"}
+{"action": "stage_done", "description": "deployed the cover at COVER_SALT 000000000000000000000000000000000000000000000000000000000000000c", "network": "local", "stage": "stage_cover", "ts": "2026-12-20T14:54:07Z"}
+{"action": "stage_start", "description": "issuer authorized cover CBLWHIFZLL7ZCVN2BKLGCBFH6MSV5NKOL2X43B65OLEJ67YIVZC4IWXR on GATED", "network": "local", "stage": "stage_cover_authorize", "ts": "2026-12-20T14:54:07Z"}
+{"action": "action_start", "label": "gated_authorize_cover", "network": "local", "ts": "2026-12-20T14:54:07Z"}
+{"action": "tx", "hash": "a8d43034241926599249b6475cfd714baf4ef2b059cb5e3c8dea758cd8a0d49f", "label": "gated_authorize_cover", "network": "local", "ts": "2026-12-20T14:54:08Z"}
+{"action": "receipt_archived", "hash": "a8d43034241926599249b6475cfd714baf4ef2b059cb5e3c8dea758cd8a0d49f", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/a8d43034241926599249b6475cfd714baf4ef2b059cb5e3c8dea758cd8a0d49f.json", "ts": "2026-12-20T14:54:08Z"}
+{"action": "action_done", "label": "gated_authorize_cover", "network": "local", "status": "ok", "ts": "2026-12-20T14:54:08Z"}
+{"action": "stage_done", "description": "issuer authorized cover CBLWHIFZLL7ZCVN2BKLGCBFH6MSV5NKOL2X43B65OLEJ67YIVZC4IWXR on GATED", "network": "local", "stage": "stage_cover_authorize", "ts": "2026-12-20T14:54:09Z"}
+{"action": "stage_start", "description": "applied the NOTE reserve for CDJUFVTFRWLD3QS6UQS6757UEEHEEBHATBSWRU2PAZDAOL7CPHVHU6Y3", "network": "local", "stage": "stage_note_apply", "ts": "2026-12-20T14:54:09Z"}
+{"action": "stage_done", "description": "applied the NOTE reserve for CDJUFVTFRWLD3QS6UQS6757UEEHEEBHATBSWRU2PAZDAOL7CPHVHU6Y3", "network": "local", "stage": "stage_note_apply", "ts": "2026-12-20T14:54:09Z"}
+{"action": "stage_start", "description": "listed NOTE on the oracle at 1.00 USD", "network": "local", "stage": "stage_note_oracle", "ts": "2026-12-20T14:54:09Z"}
+{"action": "action_start", "label": "oracle_set_price", "network": "local", "ts": "2026-12-20T14:54:09Z"}
+{"action": "tx", "hash": "9e6db0b308bc58a1f7bc09174ca1e939282802275e644c138d82d3aa680fed3b", "label": "oracle_set_price", "network": "local", "ts": "2026-12-20T14:54:10Z"}
+{"action": "receipt_archived", "hash": "9e6db0b308bc58a1f7bc09174ca1e939282802275e644c138d82d3aa680fed3b", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/9e6db0b308bc58a1f7bc09174ca1e939282802275e644c138d82d3aa680fed3b.json", "ts": "2026-12-20T14:54:11Z"}
+{"action": "action_done", "label": "oracle_set_price", "network": "local", "status": "ok", "ts": "2026-12-20T14:54:11Z"}
+{"action": "stage_done", "description": "listed NOTE on the oracle at 1.00 USD", "network": "local", "stage": "stage_note_oracle", "ts": "2026-12-20T14:54:11Z"}
+{"action": "stage_start", "description": "deployed NOTE at NOTE_SALT 000000000000000000000000000000000000000000000000000000000000000a with minter CBLWHIFZLL7ZCVN2BKLGCBFH6MSV5NKOL2X43B65OLEJ67YIVZC4IWXR", "network": "local", "stage": "stage_note_deploy", "ts": "2026-12-20T14:54:11Z"}
+{"action": "stage_done", "description": "deployed NOTE at NOTE_SALT 000000000000000000000000000000000000000000000000000000000000000a with minter CBLWHIFZLL7ZCVN2BKLGCBFH6MSV5NKOL2X43B65OLEJ67YIVZC4IWXR", "network": "local", "stage": "stage_note_deploy", "ts": "2026-12-20T14:54:11Z"}
+{"action": "stage_start", "description": "deployed pool-governor and handed over the pool admin role", "network": "local", "stage": "stage_governor", "ts": "2026-12-20T14:54:11Z"}
+{"action": "stage_done", "description": "deployed pool-governor and handed over the pool admin role", "network": "local", "stage": "stage_governor", "ts": "2026-12-20T14:54:11Z"}
+{"action": "stage_start", "description": "deployed the cover at COVER_SALT 000000000000000000000000000000000000000000000000000000000000000c", "network": "local", "stage": "stage_cover", "ts": "2026-12-20T14:54:11Z"}
+{"action": "stage_done", "description": "deployed the cover at COVER_SALT 000000000000000000000000000000000000000000000000000000000000000c", "network": "local", "stage": "stage_cover", "ts": "2026-12-20T14:54:12Z"}
+{"action": "stage_start", "description": "issuer authorized cover CBLWHIFZLL7ZCVN2BKLGCBFH6MSV5NKOL2X43B65OLEJ67YIVZC4IWXR on GATED", "network": "local", "stage": "stage_cover_authorize", "ts": "2026-12-20T14:54:12Z"}
+{"action": "stage_done", "description": "issuer authorized cover CBLWHIFZLL7ZCVN2BKLGCBFH6MSV5NKOL2X43B65OLEJ67YIVZC4IWXR on GATED", "network": "local", "stage": "stage_cover_authorize", "ts": "2026-12-20T14:54:12Z"}
+{"action": "accounts_created", "borrower": "GAEPFXGUHLJW3DVY2KCCQRWBTSNHKNLE3WCETEI6ILWJTU2INS4YN7QR", "buyer": "GDRJRQ3VNMXOXL75GBWAET47MX4YAY66QGTWY56TBH7LJWQBWYU57OGO", "network": "local", "outsider": "GB6SCDDQL2GXBDSHDQCK6BRVXRMXOPCW2CC3W5MUA3AW5ES7NWJEPNKH", "stranger": "GARXZQ3U5VGA2MX47AW7Q6QDQW4S7SPHGSFRYOQOOALUBDVTFFUTCDY7", "ts": "2026-12-20T14:54:22Z"}
+{"action": "tx_signed", "hash": "bda2dcea78a9f117bbf7a11ea35309bfa8ce9d30dc0f1011de4bfc38dab0b87b", "label": "buyer_usdc_trust", "network": "local", "ts": "2026-12-20T14:54:22Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:54:23Z", "hash": "bda2dcea78a9f117bbf7a11ea35309bfa8ce9d30dc0f1011de4bfc38dab0b87b", "label": "buyer_usdc_trust", "ledger": "197", "network": "local", "ts": "2026-12-20T14:54:25Z"}
+{"action": "receipt_archived", "hash": "bda2dcea78a9f117bbf7a11ea35309bfa8ce9d30dc0f1011de4bfc38dab0b87b", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/bda2dcea78a9f117bbf7a11ea35309bfa8ce9d30dc0f1011de4bfc38dab0b87b.json", "ts": "2026-12-20T14:54:25Z"}
+{"action": "tx_signed", "hash": "f123cf3c507c5f34c7fb7d05678dc2b60618826e8e3e32a832b1020586f45a39", "label": "borrower_usdc_trust", "network": "local", "ts": "2026-12-20T14:54:25Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:54:26Z", "hash": "f123cf3c507c5f34c7fb7d05678dc2b60618826e8e3e32a832b1020586f45a39", "label": "borrower_usdc_trust", "ledger": "200", "network": "local", "ts": "2026-12-20T14:54:28Z"}
+{"action": "receipt_archived", "hash": "f123cf3c507c5f34c7fb7d05678dc2b60618826e8e3e32a832b1020586f45a39", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/f123cf3c507c5f34c7fb7d05678dc2b60618826e8e3e32a832b1020586f45a39.json", "ts": "2026-12-20T14:54:28Z"}
+{"action": "tx_signed", "hash": "f4b184b163f244f7c3b12a093d7553dffe723071baa45c67f1e1545464b7cfdc", "label": "outsider_usdc_trust", "network": "local", "ts": "2026-12-20T14:54:28Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:54:29Z", "hash": "f4b184b163f244f7c3b12a093d7553dffe723071baa45c67f1e1545464b7cfdc", "label": "outsider_usdc_trust", "ledger": "203", "network": "local", "ts": "2026-12-20T14:54:31Z"}
+{"action": "receipt_archived", "hash": "f4b184b163f244f7c3b12a093d7553dffe723071baa45c67f1e1545464b7cfdc", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/f4b184b163f244f7c3b12a093d7553dffe723071baa45c67f1e1545464b7cfdc.json", "ts": "2026-12-20T14:54:31Z"}
+{"action": "tx_signed", "hash": "b3c01f4638a57f148e4e16697b8f2f03f4ef15921b0c41a4d830826ca0ac5095", "label": "stranger_usdc_trust", "network": "local", "ts": "2026-12-20T14:54:31Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:54:32Z", "hash": "b3c01f4638a57f148e4e16697b8f2f03f4ef15921b0c41a4d830826ca0ac5095", "label": "stranger_usdc_trust", "ledger": "206", "network": "local", "ts": "2026-12-20T14:54:34Z"}
+{"action": "receipt_archived", "hash": "b3c01f4638a57f148e4e16697b8f2f03f4ef15921b0c41a4d830826ca0ac5095", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/b3c01f4638a57f148e4e16697b8f2f03f4ef15921b0c41a4d830826ca0ac5095.json", "ts": "2026-12-20T14:54:34Z"}
+{"action": "tx_signed", "hash": "ec4c0e43963e29bfde576525d9f2c44bd780b50596345299e68935e5550c52a4", "label": "buyer_gated_trust", "network": "local", "ts": "2026-12-20T14:54:34Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:54:34Z", "hash": "ec4c0e43963e29bfde576525d9f2c44bd780b50596345299e68935e5550c52a4", "label": "buyer_gated_trust", "ledger": "209", "network": "local", "ts": "2026-12-20T14:54:35Z"}
+{"action": "receipt_archived", "hash": "ec4c0e43963e29bfde576525d9f2c44bd780b50596345299e68935e5550c52a4", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/ec4c0e43963e29bfde576525d9f2c44bd780b50596345299e68935e5550c52a4.json", "ts": "2026-12-20T14:54:35Z"}
+{"action": "tx_signed", "hash": "4636f5a6a758ead0051fddffe9ae1a1c625f61a5cb25d7b96ae53640d20347a3", "label": "borrower_gated_trust", "network": "local", "ts": "2026-12-20T14:54:35Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:54:36Z", "hash": "4636f5a6a758ead0051fddffe9ae1a1c625f61a5cb25d7b96ae53640d20347a3", "label": "borrower_gated_trust", "ledger": "212", "network": "local", "ts": "2026-12-20T14:54:38Z"}
+{"action": "receipt_archived", "hash": "4636f5a6a758ead0051fddffe9ae1a1c625f61a5cb25d7b96ae53640d20347a3", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/4636f5a6a758ead0051fddffe9ae1a1c625f61a5cb25d7b96ae53640d20347a3.json", "ts": "2026-12-20T14:54:38Z"}
+{"action": "tx_signed", "hash": "d1301000232ca0e4d6bd63f3e081b5c0beceebf09c26e1d5e372c4ae0bf02f72", "label": "outsider_gated_trust", "network": "local", "ts": "2026-12-20T14:54:38Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:54:39Z", "hash": "d1301000232ca0e4d6bd63f3e081b5c0beceebf09c26e1d5e372c4ae0bf02f72", "label": "outsider_gated_trust", "ledger": "215", "network": "local", "ts": "2026-12-20T14:54:41Z"}
+{"action": "receipt_archived", "hash": "d1301000232ca0e4d6bd63f3e081b5c0beceebf09c26e1d5e372c4ae0bf02f72", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/d1301000232ca0e4d6bd63f3e081b5c0beceebf09c26e1d5e372c4ae0bf02f72.json", "ts": "2026-12-20T14:54:41Z"}
+{"action": "tx_signed", "hash": "8181df5a6fad61077863c6363fee220420d58740ca995b3b51e10f1e1641f2f8", "label": "buyer_gated_auth", "network": "local", "ts": "2026-12-20T14:54:41Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:54:41Z", "hash": "8181df5a6fad61077863c6363fee220420d58740ca995b3b51e10f1e1641f2f8", "label": "buyer_gated_auth", "ledger": "217", "network": "local", "ts": "2026-12-20T14:54:42Z"}
+{"action": "receipt_archived", "hash": "8181df5a6fad61077863c6363fee220420d58740ca995b3b51e10f1e1641f2f8", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/8181df5a6fad61077863c6363fee220420d58740ca995b3b51e10f1e1641f2f8.json", "ts": "2026-12-20T14:54:42Z"}
+{"action": "tx_signed", "hash": "8a6e06569bfc676d15298914f30e72bb3c6af9e3a203308112fbdbe7db623bc6", "label": "borrower_gated_auth", "network": "local", "ts": "2026-12-20T14:54:42Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:54:43Z", "hash": "8a6e06569bfc676d15298914f30e72bb3c6af9e3a203308112fbdbe7db623bc6", "label": "borrower_gated_auth", "ledger": "219", "network": "local", "ts": "2026-12-20T14:54:45Z"}
+{"action": "receipt_archived", "hash": "8a6e06569bfc676d15298914f30e72bb3c6af9e3a203308112fbdbe7db623bc6", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/8a6e06569bfc676d15298914f30e72bb3c6af9e3a203308112fbdbe7db623bc6.json", "ts": "2026-12-20T14:54:45Z"}
+{"action": "tx_signed", "hash": "d2d1bcf6da31deee2c83140cd891b203c899b940160219bf89aadebe3c4a051b", "label": "borrower_gated_mint", "network": "local", "ts": "2026-12-20T14:54:45Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:54:46Z", "hash": "d2d1bcf6da31deee2c83140cd891b203c899b940160219bf89aadebe3c4a051b", "label": "borrower_gated_mint", "ledger": "222", "network": "local", "ts": "2026-12-20T14:54:48Z"}
+{"action": "receipt_archived", "hash": "d2d1bcf6da31deee2c83140cd891b203c899b940160219bf89aadebe3c4a051b", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/d2d1bcf6da31deee2c83140cd891b203c899b940160219bf89aadebe3c4a051b.json", "ts": "2026-12-20T14:54:48Z"}
+{"action": "tx_signed", "hash": "9c8f9264619b58dad8fd45ff6b5430d8dbfe21416e2af3bcdbdfd2ec3c204af2", "label": "buyer_usdc_fund", "network": "local", "ts": "2026-12-20T14:54:48Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:54:49Z", "hash": "9c8f9264619b58dad8fd45ff6b5430d8dbfe21416e2af3bcdbdfd2ec3c204af2", "label": "buyer_usdc_fund", "ledger": "225", "network": "local", "ts": "2026-12-20T14:54:51Z"}
+{"action": "receipt_archived", "hash": "9c8f9264619b58dad8fd45ff6b5430d8dbfe21416e2af3bcdbdfd2ec3c204af2", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/9c8f9264619b58dad8fd45ff6b5430d8dbfe21416e2af3bcdbdfd2ec3c204af2.json", "ts": "2026-12-20T14:54:51Z"}
+{"action": "tx_signed", "hash": "82aeb04e448c8d3d65aba60bb14346e2cf41c068b472f8dd3b45d60be8e18fa2", "label": "borrower_usdc_buffer", "network": "local", "ts": "2026-12-20T14:54:51Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:54:51Z", "hash": "82aeb04e448c8d3d65aba60bb14346e2cf41c068b472f8dd3b45d60be8e18fa2", "label": "borrower_usdc_buffer", "ledger": "227", "network": "local", "ts": "2026-12-20T14:54:52Z"}
+{"action": "receipt_archived", "hash": "82aeb04e448c8d3d65aba60bb14346e2cf41c068b472f8dd3b45d60be8e18fa2", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/82aeb04e448c8d3d65aba60bb14346e2cf41c068b472f8dd3b45d60be8e18fa2.json", "ts": "2026-12-20T14:54:52Z"}
+{"action": "tx_signed", "hash": "49ad0ea6a43edaba29f0ce523e49c800d4aca465175c423fef67f6588471c77d", "label": "outsider_usdc_fund", "network": "local", "ts": "2026-12-20T14:54:52Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:54:53Z", "hash": "49ad0ea6a43edaba29f0ce523e49c800d4aca465175c423fef67f6588471c77d", "label": "outsider_usdc_fund", "ledger": "229", "network": "local", "ts": "2026-12-20T14:54:55Z"}
+{"action": "receipt_archived", "hash": "49ad0ea6a43edaba29f0ce523e49c800d4aca465175c423fef67f6588471c77d", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/49ad0ea6a43edaba29f0ce523e49c800d4aca465175c423fef67f6588471c77d.json", "ts": "2026-12-20T14:54:55Z"}
+{"action": "tx_signed", "hash": "56181f00c16627246a12afaa4fd61b14be3b58d19e4984aaecba1c41bbce3a76", "label": "loanA_open", "network": "local", "ts": "2026-12-20T14:54:56Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:54:57Z", "hash": "56181f00c16627246a12afaa4fd61b14be3b58d19e4984aaecba1c41bbce3a76", "label": "loanA_open", "ledger": "233", "network": "local", "ts": "2026-12-20T14:54:59Z"}
+{"action": "receipt_archived", "hash": "56181f00c16627246a12afaa4fd61b14be3b58d19e4984aaecba1c41bbce3a76", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/56181f00c16627246a12afaa4fd61b14be3b58d19e4984aaecba1c41bbce3a76.json", "ts": "2026-12-20T14:54:59Z"}
+{"action": "tx_signed", "hash": "5e01cb6d4cb91f45d20e04f9cf916944ad402c4f087bfd2fa437524a054d946e", "label": "loanA_authorize_escrow", "network": "local", "ts": "2026-12-20T14:54:59Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:55:00Z", "hash": "5e01cb6d4cb91f45d20e04f9cf916944ad402c4f087bfd2fa437524a054d946e", "label": "loanA_authorize_escrow", "ledger": "236", "network": "local", "ts": "2026-12-20T14:55:02Z"}
+{"action": "receipt_archived", "hash": "5e01cb6d4cb91f45d20e04f9cf916944ad402c4f087bfd2fa437524a054d946e", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/5e01cb6d4cb91f45d20e04f9cf916944ad402c4f087bfd2fa437524a054d946e.json", "ts": "2026-12-20T14:55:02Z"}
+{"action": "tx_signed", "hash": "adfbed089f6367436f8fdb9af6fd97f040aba9aa10181d03bd5ce56c3635001d", "label": "loanA_open_borrow", "network": "local", "ts": "2026-12-20T14:55:02Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:55:03Z", "hash": "adfbed089f6367436f8fdb9af6fd97f040aba9aa10181d03bd5ce56c3635001d", "label": "loanA_open_borrow", "ledger": "239", "network": "local", "ts": "2026-12-20T14:55:04Z"}
+{"action": "receipt_archived", "hash": "adfbed089f6367436f8fdb9af6fd97f040aba9aa10181d03bd5ce56c3635001d", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/adfbed089f6367436f8fdb9af6fd97f040aba9aa10181d03bd5ce56c3635001d.json", "ts": "2026-12-20T14:55:04Z"}
+{"action": "simulation_start", "label": "Loan A: stranger GARXZQ3U5VGA2MX47AW7Q6QDQW4S7SPHGSFRYOQOOALUBDVTFFUTCDY7 tried to call claim() on the open escrow to take its 200000000 GATED; rejected in simulation", "network": "local", "ts": "2026-12-20T14:55:04Z"}
+{"action": "simulation_rejected", "label": "Loan A: stranger GARXZQ3U5VGA2MX47AW7Q6QDQW4S7SPHGSFRYOQOOALUBDVTFFUTCDY7 tried to call claim() on the open escrow to take its 200000000 GATED; rejected in simulation", "network": "local", "reason": "\u274c error: transaction simulation failed: HostError: Error(Contract, #1)", "ts": "2026-12-20T14:55:04Z"}
+{"action": "tx_signed", "hash": "2dba54bef2c96618871ad36cb45314d1c95df91b18ee0ec939f0db1c4db579ed", "label": "loanA_repay", "network": "local", "ts": "2026-12-20T14:55:04Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:55:05Z", "hash": "2dba54bef2c96618871ad36cb45314d1c95df91b18ee0ec939f0db1c4db579ed", "label": "loanA_repay", "ledger": "242", "network": "local", "ts": "2026-12-20T14:55:05Z"}
+{"action": "receipt_archived", "hash": "2dba54bef2c96618871ad36cb45314d1c95df91b18ee0ec939f0db1c4db579ed", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/2dba54bef2c96618871ad36cb45314d1c95df91b18ee0ec939f0db1c4db579ed.json", "ts": "2026-12-20T14:55:05Z"}
+{"action": "simulation_start", "label": "Loan A exit: buyer's claim() check has nothing left to pay because repay already returned the 200000000 USDC reserve automatically; rejected in simulation", "network": "local", "ts": "2026-12-20T14:55:07Z"}
+{"action": "simulation_rejected", "label": "Loan A exit: buyer's claim() check has nothing left to pay because repay already returned the 200000000 USDC reserve automatically; rejected in simulation", "network": "local", "reason": "\u274c error: transaction simulation failed: HostError: Error(Contract, #4)", "ts": "2026-12-20T14:55:07Z"}
+{"action": "tx_signed", "hash": "2d27d14764aa7864440b0236cc90186f35612c2a4d46dc0510a57af513c8a54c", "label": "loanB_open", "network": "local", "ts": "2026-12-20T14:55:08Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:55:09Z", "hash": "2d27d14764aa7864440b0236cc90186f35612c2a4d46dc0510a57af513c8a54c", "label": "loanB_open", "ledger": "246", "network": "local", "ts": "2026-12-20T14:55:09Z"}
+{"action": "receipt_archived", "hash": "2d27d14764aa7864440b0236cc90186f35612c2a4d46dc0510a57af513c8a54c", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/2d27d14764aa7864440b0236cc90186f35612c2a4d46dc0510a57af513c8a54c.json", "ts": "2026-12-20T14:55:09Z"}
+{"action": "tx_signed", "hash": "ff3512d368f607b0045619e56fa423ce1585236d240d5b83e1a8f54e27abf8b2", "label": "loanB_authorize_escrow", "network": "local", "ts": "2026-12-20T14:55:10Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:55:11Z", "hash": "ff3512d368f607b0045619e56fa423ce1585236d240d5b83e1a8f54e27abf8b2", "label": "loanB_authorize_escrow", "ledger": "248", "network": "local", "ts": "2026-12-20T14:55:11Z"}
+{"action": "receipt_archived", "hash": "ff3512d368f607b0045619e56fa423ce1585236d240d5b83e1a8f54e27abf8b2", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/ff3512d368f607b0045619e56fa423ce1585236d240d5b83e1a8f54e27abf8b2.json", "ts": "2026-12-20T14:55:11Z"}
+{"action": "tx_signed", "hash": "c557d3f5124ecdbc5c4abdafe448fdd748324beeecbd584671aa24d631daa432", "label": "loanB_open_borrow", "network": "local", "ts": "2026-12-20T14:55:11Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:55:12Z", "hash": "c557d3f5124ecdbc5c4abdafe448fdd748324beeecbd584671aa24d631daa432", "label": "loanB_open_borrow", "ledger": "249", "network": "local", "ts": "2026-12-20T14:55:12Z"}
+{"action": "receipt_archived", "hash": "c557d3f5124ecdbc5c4abdafe448fdd748324beeecbd584671aa24d631daa432", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/c557d3f5124ecdbc5c4abdafe448fdd748324beeecbd584671aa24d631daa432.json", "ts": "2026-12-20T14:55:12Z"}
+{"action": "tx_signed", "hash": "d8a851b373efc566c5fc237fcb3a3094e437ddabcd66a41402469406989f0b12", "label": "loanB_price_drop", "network": "local", "ts": "2026-12-20T14:55:13Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:55:14Z", "hash": "d8a851b373efc566c5fc237fcb3a3094e437ddabcd66a41402469406989f0b12", "label": "loanB_price_drop", "ledger": "251", "network": "local", "ts": "2026-12-20T14:55:15Z"}
+{"action": "receipt_archived", "hash": "d8a851b373efc566c5fc237fcb3a3094e437ddabcd66a41402469406989f0b12", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/d8a851b373efc566c5fc237fcb3a3094e437ddabcd66a41402469406989f0b12.json", "ts": "2026-12-20T14:55:15Z"}
+{"action": "tx_signed", "hash": "380f81f70d93ded7d352b33a9f9252d2f8b18bb7da31544195c83f5bc99cc64c", "label": "loanB_new_auction", "network": "local", "ts": "2026-12-20T14:55:16Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:55:17Z", "hash": "380f81f70d93ded7d352b33a9f9252d2f8b18bb7da31544195c83f5bc99cc64c", "label": "loanB_new_auction", "ledger": "254", "network": "local", "ts": "2026-12-20T14:55:18Z"}
+{"action": "receipt_archived", "hash": "380f81f70d93ded7d352b33a9f9252d2f8b18bb7da31544195c83f5bc99cc64c", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/380f81f70d93ded7d352b33a9f9252d2f8b18bb7da31544195c83f5bc99cc64c.json", "ts": "2026-12-20T14:55:18Z"}
+{"action": "tx_signed", "hash": "8b1a765e069afd65391a0fd1939016814b52cc1a324f05b69402157a38fa43b3", "label": "outsider_supply_collateral", "network": "local", "ts": "2026-12-20T14:55:20Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:55:21Z", "hash": "8b1a765e069afd65391a0fd1939016814b52cc1a324f05b69402157a38fa43b3", "label": "outsider_supply_collateral", "ledger": "258", "network": "local", "ts": "2026-12-20T14:55:21Z"}
+{"action": "receipt_archived", "hash": "8b1a765e069afd65391a0fd1939016814b52cc1a324f05b69402157a38fa43b3", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/8b1a765e069afd65391a0fd1939016814b52cc1a324f05b69402157a38fa43b3.json", "ts": "2026-12-20T14:55:21Z"}
+{"action": "auction_wait_start", "network": "local", "targetLedger": "460", "ts": "2026-12-20T14:55:21Z"}
+{"action": "auction_wait_done", "ledger": "460", "network": "local", "ts": "2026-12-20T14:58:37Z"}
+{"action": "tx_signed", "hash": "af40969742a7a82f1b45a6e378aac11b7a02d4b42355c39c1d8f23b77f4fbe12", "label": "loanB_fill", "network": "local", "ts": "2026-12-20T14:58:37Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:58:37Z", "hash": "af40969742a7a82f1b45a6e378aac11b7a02d4b42355c39c1d8f23b77f4fbe12", "label": "loanB_fill", "ledger": "463", "network": "local", "ts": "2026-12-20T14:58:38Z"}
+{"action": "receipt_archived", "hash": "af40969742a7a82f1b45a6e378aac11b7a02d4b42355c39c1d8f23b77f4fbe12", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/af40969742a7a82f1b45a6e378aac11b7a02d4b42355c39c1d8f23b77f4fbe12.json", "ts": "2026-12-20T14:58:38Z"}
+{"action": "settle_caller", "address": "GARXZQ3U5VGA2MX47AW7Q6QDQW4S7SPHGSFRYOQOOALUBDVTFFUTCDY7", "borrower": "GAEPFXGUHLJW3DVY2KCCQRWBTSNHKNLE3WCETEI6ILWJTU2INS4YN7QR", "key": "tdemo-20261220145120-fe5a6b-stranger", "network": "local", "role": "stranger", "ts": "2026-12-20T14:58:40Z", "usdcBefore": "0"}
+{"action": "tx_signed", "hash": "b47d13152b74065b06e065b84b40bee695b437e8e907ca130e98bf597fd2da91", "label": "loanB_settle", "network": "local", "ts": "2026-12-20T14:58:41Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:58:41Z", "hash": "b47d13152b74065b06e065b84b40bee695b437e8e907ca130e98bf597fd2da91", "label": "loanB_settle", "ledger": "467", "network": "local", "ts": "2026-12-20T14:58:42Z"}
+{"action": "receipt_archived", "hash": "b47d13152b74065b06e065b84b40bee695b437e8e907ca130e98bf597fd2da91", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/b47d13152b74065b06e065b84b40bee695b437e8e907ca130e98bf597fd2da91.json", "ts": "2026-12-20T14:58:42Z"}
+{"action": "tx_signed", "hash": "4236d20676421c7ccb28822cd710694e3057e550fce43c18ecdf5e9751ba90b5", "label": "loanB_claim", "network": "local", "ts": "2026-12-20T14:58:44Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:58:44Z", "hash": "4236d20676421c7ccb28822cd710694e3057e550fce43c18ecdf5e9751ba90b5", "label": "loanB_claim", "ledger": "470", "network": "local", "ts": "2026-12-20T14:58:45Z"}
+{"action": "receipt_archived", "hash": "4236d20676421c7ccb28822cd710694e3057e550fce43c18ecdf5e9751ba90b5", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/4236d20676421c7ccb28822cd710694e3057e550fce43c18ecdf5e9751ba90b5.json", "ts": "2026-12-20T14:58:45Z"}
+{"action": "tx_signed", "hash": "00cf067c392d370a86719bb39c64d0c4b75aab3597635d3a686866802e7089eb", "label": "outsider_authorize_gated", "network": "local", "ts": "2026-12-20T14:58:46Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:58:46Z", "hash": "00cf067c392d370a86719bb39c64d0c4b75aab3597635d3a686866802e7089eb", "label": "outsider_authorize_gated", "ledger": "472", "network": "local", "ts": "2026-12-20T14:58:47Z"}
+{"action": "receipt_archived", "hash": "00cf067c392d370a86719bb39c64d0c4b75aab3597635d3a686866802e7089eb", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/00cf067c392d370a86719bb39c64d0c4b75aab3597635d3a686866802e7089eb.json", "ts": "2026-12-20T14:58:47Z"}
+{"action": "tx_signed", "hash": "0b813513209d3e24f21d4021cbb81a4f7fb4b86c639d1917eb164538230e1db8", "label": "outsider_register_redeemer", "network": "local", "ts": "2026-12-20T14:58:48Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:58:48Z", "hash": "0b813513209d3e24f21d4021cbb81a4f7fb4b86c639d1917eb164538230e1db8", "label": "outsider_register_redeemer", "ledger": "474", "network": "local", "ts": "2026-12-20T14:58:49Z"}
+{"action": "receipt_archived", "hash": "0b813513209d3e24f21d4021cbb81a4f7fb4b86c639d1917eb164538230e1db8", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/0b813513209d3e24f21d4021cbb81a4f7fb4b86c639d1917eb164538230e1db8.json", "ts": "2026-12-20T14:58:49Z"}
+{"action": "tx_signed", "hash": "d23c0e1a1f45ffb17eddd53b3ced98ee74874da4349f2f109fa1e2781a7a3aee", "label": "outsider_repay_withdraw", "network": "local", "ts": "2026-12-20T14:58:52Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:58:52Z", "hash": "d23c0e1a1f45ffb17eddd53b3ced98ee74874da4349f2f109fa1e2781a7a3aee", "label": "outsider_repay_withdraw", "ledger": "478", "network": "local", "ts": "2026-12-20T14:58:54Z"}
+{"action": "receipt_archived", "hash": "d23c0e1a1f45ffb17eddd53b3ced98ee74874da4349f2f109fa1e2781a7a3aee", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/d23c0e1a1f45ffb17eddd53b3ced98ee74874da4349f2f109fa1e2781a7a3aee.json", "ts": "2026-12-20T14:58:54Z"}
+{"action": "tx_signed", "hash": "7e0db8271942210c962d2be555fe1465c0002b5f097217cc11604060a91aa8b4", "label": "oracle_restore", "network": "local", "ts": "2026-12-20T14:58:56Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:58:56Z", "hash": "7e0db8271942210c962d2be555fe1465c0002b5f097217cc11604060a91aa8b4", "label": "oracle_restore", "ledger": "482", "network": "local", "ts": "2026-12-20T14:58:57Z"}
+{"action": "receipt_archived", "hash": "7e0db8271942210c962d2be555fe1465c0002b5f097217cc11604060a91aa8b4", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/7e0db8271942210c962d2be555fe1465c0002b5f097217cc11604060a91aa8b4.json", "ts": "2026-12-20T14:58:57Z"}
+{"action": "tx_signed", "hash": "413db4c3f0479361cd231da9d74e446b0ec000008b2680138df7ae949e864787", "label": "sweep_buyer", "network": "local", "ts": "2026-12-20T14:58:58Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:58:58Z", "hash": "413db4c3f0479361cd231da9d74e446b0ec000008b2680138df7ae949e864787", "label": "sweep_buyer", "ledger": "484", "network": "local", "ts": "2026-12-20T14:58:59Z"}
+{"action": "receipt_archived", "hash": "413db4c3f0479361cd231da9d74e446b0ec000008b2680138df7ae949e864787", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/413db4c3f0479361cd231da9d74e446b0ec000008b2680138df7ae949e864787.json", "ts": "2026-12-20T14:58:59Z"}
+{"action": "tx_signed", "hash": "03a963af332504ea041e7ec7b9bd4393198109aae029846d28ea576b903351bc", "label": "sweep_borrower", "network": "local", "ts": "2026-12-20T14:58:59Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:59:00Z", "hash": "03a963af332504ea041e7ec7b9bd4393198109aae029846d28ea576b903351bc", "label": "sweep_borrower", "ledger": "486", "network": "local", "ts": "2026-12-20T14:59:02Z"}
+{"action": "receipt_archived", "hash": "03a963af332504ea041e7ec7b9bd4393198109aae029846d28ea576b903351bc", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/03a963af332504ea041e7ec7b9bd4393198109aae029846d28ea576b903351bc.json", "ts": "2026-12-20T14:59:02Z"}
+{"action": "tx_signed", "hash": "910f2c23d3587c1ad4ee6df6f087de049a1cc2729f382a0bf1b81091aba59fcd", "label": "sweep_outsider", "network": "local", "ts": "2026-12-20T14:59:03Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:59:03Z", "hash": "910f2c23d3587c1ad4ee6df6f087de049a1cc2729f382a0bf1b81091aba59fcd", "label": "sweep_outsider", "ledger": "489", "network": "local", "ts": "2026-12-20T14:59:04Z"}
+{"action": "receipt_archived", "hash": "910f2c23d3587c1ad4ee6df6f087de049a1cc2729f382a0bf1b81091aba59fcd", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/910f2c23d3587c1ad4ee6df6f087de049a1cc2729f382a0bf1b81091aba59fcd.json", "ts": "2026-12-20T14:59:04Z"}
+{"action": "title_stage", "network": "local", "stage": "keys", "ts": "2026-12-20T14:59:04Z"}
+{"action": "title_stage", "network": "local", "stage": "asset", "ts": "2026-12-20T14:59:15Z"}
+{"action": "title_stage", "network": "local", "stage": "accounts", "ts": "2026-12-20T14:59:20Z"}
+{"action": "title_stage", "network": "local", "stage": "deploy", "ts": "2026-12-20T14:59:39Z"}
+{"action": "tx_signed", "hash": "81250cedea0c040fa0d4e81f1675c23a6596b56924cf91fc5f5276b75b416f62", "label": "title_topup", "network": "local", "ts": "2026-12-20T14:59:46Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:59:47Z", "hash": "81250cedea0c040fa0d4e81f1675c23a6596b56924cf91fc5f5276b75b416f62", "label": "title_topup", "ledger": "536", "network": "local", "ts": "2026-12-20T14:59:47Z"}
+{"action": "receipt_archived", "hash": "81250cedea0c040fa0d4e81f1675c23a6596b56924cf91fc5f5276b75b416f62", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/81250cedea0c040fa0d4e81f1675c23a6596b56924cf91fc5f5276b75b416f62.json", "ts": "2026-12-20T14:59:47Z"}
+{"action": "tx_signed", "hash": "b468c676b2180222c82255d39ec59f2316b620cc73acd6a2df8ec3ccf26eed26", "label": "title_open_escrow", "network": "local", "ts": "2026-12-20T14:59:49Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:59:50Z", "hash": "b468c676b2180222c82255d39ec59f2316b620cc73acd6a2df8ec3ccf26eed26", "label": "title_open_escrow", "ledger": "539", "network": "local", "ts": "2026-12-20T14:59:51Z"}
+{"action": "receipt_archived", "hash": "b468c676b2180222c82255d39ec59f2316b620cc73acd6a2df8ec3ccf26eed26", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/b468c676b2180222c82255d39ec59f2316b620cc73acd6a2df8ec3ccf26eed26.json", "ts": "2026-12-20T14:59:51Z"}
+{"action": "tx_signed", "hash": "4a3eea7b999feddfc4928a1bdac26e4ccb00df87fc3b30e5d61d21b43d2453d9", "label": "title_approve", "network": "local", "ts": "2026-12-20T14:59:52Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:59:53Z", "hash": "4a3eea7b999feddfc4928a1bdac26e4ccb00df87fc3b30e5d61d21b43d2453d9", "label": "title_approve", "ledger": "542", "network": "local", "ts": "2026-12-20T14:59:54Z"}
+{"action": "receipt_archived", "hash": "4a3eea7b999feddfc4928a1bdac26e4ccb00df87fc3b30e5d61d21b43d2453d9", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/4a3eea7b999feddfc4928a1bdac26e4ccb00df87fc3b30e5d61d21b43d2453d9.json", "ts": "2026-12-20T14:59:54Z"}
+{"action": "tx_signed", "hash": "38290a1a75b9e0cd21985d3c94b9307371b7ceeb375b14ce7ac5ea8dffa14303", "label": "title_deliver", "network": "local", "ts": "2026-12-20T14:59:54Z"}
+{"action": "tx_confirmed", "at": "2026-12-20T14:59:55Z", "hash": "38290a1a75b9e0cd21985d3c94b9307371b7ceeb375b14ce7ac5ea8dffa14303", "label": "title_deliver", "ledger": "544", "network": "local", "ts": "2026-12-20T14:59:57Z"}
+{"action": "receipt_archived", "hash": "38290a1a75b9e0cd21985d3c94b9307371b7ceeb375b14ce7ac5ea8dffa14303", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/38290a1a75b9e0cd21985d3c94b9307371b7ceeb375b14ce7ac5ea8dffa14303.json", "ts": "2026-12-20T14:59:57Z"}
+{"action": "durable_pause", "expectedPayout": "198000000", "holder": "GB6SCDDQL2GXBDSHDQCK6BRVXRMXOPCW2CC3W5MUA3AW5ES7NWJEPNKH", "network": "local", "noteBalance": "198000000", "pooledGated": "198000000", "pooledNotes": "198000000", "run": "20261220145120-fe5a6b", "ts": "2026-12-20T14:59:57Z"}
+{"action": "request_start", "holder": "GB6SCDDQL2GXBDSHDQCK6BRVXRMXOPCW2CC3W5MUA3AW5ES7NWJEPNKH", "network": "local", "run": "20261220145120-fe5a6b", "ts": "2026-12-20T14:59:57Z"}
+{"action": "simulation_start", "amount": "198000000", "label": "request_redeem", "minPayout": "198000000", "network": "local", "ts": "2026-12-20T14:59:58Z"}
+{"action": "simulation_ok", "label": "request_redeem", "network": "local", "ts": "2026-12-20T14:59:59Z"}
+{"action": "submit_started", "amount": "198000000", "holder": "GB6SCDDQL2GXBDSHDQCK6BRVXRMXOPCW2CC3W5MUA3AW5ES7NWJEPNKH", "label": "request_redeem", "minPayout": "198000000", "network": "local", "ts": "2026-12-20T14:59:59Z"}
+{"action": "tx_signed", "hash": "649a4ed7bbd442db9618dcd25f2e679a2ac54c46af0e27692b0c813f44752854", "label": "request_redeem", "network": "local", "ts": "2026-12-20T14:59:59Z"}
+{"action": "receipt_archived", "hash": "649a4ed7bbd442db9618dcd25f2e679a2ac54c46af0e27692b0c813f44752854", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/649a4ed7bbd442db9618dcd25f2e679a2ac54c46af0e27692b0c813f44752854.json", "ts": "2026-12-20T15:00:00Z"}
+{"action": "request_event", "amount": "198000000", "holder": "GB6SCDDQL2GXBDSHDQCK6BRVXRMXOPCW2CC3W5MUA3AW5ES7NWJEPNKH", "label": "redeem_requested", "minPayout": "198000000", "network": "local", "readyLedger": "17829", "ts": "2026-12-20T15:00:01Z"}
+{"action": "premature_complete_simulation", "error": "RedeemTooEarly", "holder": "GB6SCDDQL2GXBDSHDQCK6BRVXRMXOPCW2CC3W5MUA3AW5ES7NWJEPNKH", "network": "local", "result": "rejected", "ts": "2026-12-20T15:00:02Z"}
+{"action": "request_recorded", "amount": "198000000", "hash": "649a4ed7bbd442db9618dcd25f2e679a2ac54c46af0e27692b0c813f44752854", "minPayout": "198000000", "network": "local", "readyLedger": "17829", "requestLedger": "549", "run": "20261220145120-fe5a6b", "ts": "2026-12-20T15:00:03Z"}
+{"action": "simulation_start", "holder": "GB6SCDDQL2GXBDSHDQCK6BRVXRMXOPCW2CC3W5MUA3AW5ES7NWJEPNKH", "label": "complete_redeem_precheck", "network": "local", "ts": "2026-12-20T19:42:59Z"}
+{"action": "simulation_rejected", "label": "complete_redeem_precheck", "network": "local", "reason": "\u274c error: ErrorObject { code: InternalError, message: \"could not query captive core: http request errored: Post \\\"http://localhost:11628/getledgerentry\\\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)\", data: None }", "ts": "2026-12-20T19:43:04Z"}
+{"action": "submit_started", "caller": "tdemo-20261220145120-fe5a6b-outsider", "holder": "GB6SCDDQL2GXBDSHDQCK6BRVXRMXOPCW2CC3W5MUA3AW5ES7NWJEPNKH", "label": "complete_redeem", "ledger": "17836", "network": "local", "readyLedger": "17829", "ts": "2026-12-20T19:43:11Z"}
+{"action": "simulation_start", "holder": "GB6SCDDQL2GXBDSHDQCK6BRVXRMXOPCW2CC3W5MUA3AW5ES7NWJEPNKH", "label": "complete_redeem_precheck", "network": "local", "ts": "2026-12-20T19:43:12Z"}
+{"action": "simulation_ok", "label": "complete_redeem_precheck", "network": "local", "ts": "2026-12-20T19:43:15Z"}
+{"action": "tx_signed", "hash": "86c9357234a9987b43b1cbfe7eaa622a9179002106bcbb2386c4b4d923faf974", "holder": "GB6SCDDQL2GXBDSHDQCK6BRVXRMXOPCW2CC3W5MUA3AW5ES7NWJEPNKH", "label": "complete_redeem", "network": "local", "ts": "2026-12-20T19:43:16Z"}
+{"action": "submit_started", "caller": "tdemo-20261220145120-fe5a6b-outsider", "holder": "GB6SCDDQL2GXBDSHDQCK6BRVXRMXOPCW2CC3W5MUA3AW5ES7NWJEPNKH", "label": "complete_redeem", "ledger": "17842", "network": "local", "readyLedger": "17829", "ts": "2026-12-20T19:43:18Z"}
+{"action": "action_failed", "label": "complete_redeem", "network": "local", "status": "cli_failed", "ts": "2026-12-20T19:43:20Z"}
+{"action": "receipt_archived", "hash": "86c9357234a9987b43b1cbfe7eaa622a9179002106bcbb2386c4b4d923faf974", "network": "local", "path": "/tmp/ops-proof2/runs/local-20261220145120-fe5a6b/receipts/86c9357234a9987b43b1cbfe7eaa622a9179002106bcbb2386c4b4d923faf974.json", "ts": "2026-12-20T19:44:37Z"}
+{"action": "completion_recorded", "hash": "86c9357234a9987b43b1cbfe7eaa622a9179002106bcbb2386c4b4d923faf974", "ledger": "17852", "network": "local", "payout": "198000000", "run": "20261220145120-fe5a6b", "ts": "2026-12-20T19:44:39Z"}

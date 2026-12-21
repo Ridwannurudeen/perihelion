@@ -16,13 +16,20 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { demoCompletionFromEvidence, parseEvidence } from "../../web/src/lib/evidence";
 import type { LoanSettlementState } from "../src/chain";
 import {
+  buildEvidence,
+  failingRequiredChecks,
+  readRunJournal,
   runExportCli,
   type EvidenceFile,
+  type JournalEntry,
 } from "../src/export-evidence";
 import {
   expectedWasmIdentities,
+  readArchivedReceipt,
+  verifyRunRecord,
   type ArchivedReceipt,
   type RunRecord,
+  type VerificationCheck,
   type VerificationSource,
   type VerifyDeps,
 } from "../src/verify-demo";
@@ -310,7 +317,10 @@ function baseRecord(): RunRecord {
   };
 }
 
-function receiptsFor(record: RunRecord): Map<string, ArchivedReceipt> {
+function receiptsFor(
+  record: RunRecord,
+  options: { omitRedeemRemoval?: boolean } = {},
+): Map<string, ArchivedReceipt> {
   const ledgers: Record<TxLabel, number> = {
     aOpen: 10,
     aRepay: 20,
@@ -394,7 +404,10 @@ function receiptsFor(record: RunRecord): Map<string, ArchivedReceipt> {
             createdAt: "2026-12-20T00:00:00Z",
             envelopeXdr: ENVELOPES[name],
             resultXdr: successResultXdr(),
-            resultMetaXdr: metaXdr(events[name] ?? [], removals[name] ?? []),
+            resultMetaXdr: metaXdr(
+              events[name] ?? [],
+              options.omitRedeemRemoval && name === "complete" ? [] : (removals[name] ?? []),
+            ),
           };
     receipts.set(tx.hash, receipt);
   }
@@ -424,29 +437,106 @@ function verifyOverrides(): Partial<VerifyDeps> {
 
 const RUN_DIR = "local-test-run";
 
+interface FixtureOptions {
+  receiptSource?: VerificationSource;
+  requestConfirmation?: "confirmed" | "recorded-only" | "signed-only";
+  completionConfirmation?: "confirmed" | "recorded-only";
+  omitRedeemRemoval?: boolean;
+  journalEntries?: JournalEntry[];
+}
+
+function realJournalEntries(record: RunRecord, options: FixtureOptions): JournalEntry[] {
+  if (options.journalEntries) return options.journalEntries;
+  const ts = "2026-12-20T00:00:00Z";
+  const entries: JournalEntry[] = [];
+  for (const tx of record.txs ?? []) {
+    if (tx.label === "request" || tx.label === "complete") continue;
+    entries.push({
+      ts,
+      network: record.network,
+      action: "tx_confirmed",
+      label: tx.label,
+      hash: tx.hash,
+      ledger: "1",
+    });
+  }
+  const request = record.redeemRequest;
+  if (request?.requestTx) {
+    entries.push({
+      ts,
+      network: record.network,
+      action: "tx_signed",
+      label: "request_redeem",
+      hash: request.requestTx,
+    });
+    if (options.requestConfirmation !== "signed-only") {
+      if (options.requestConfirmation !== "recorded-only") {
+        entries.push({
+          ts,
+          network: record.network,
+          action: "request_confirmed",
+          run: record.run,
+          holder: request.holder,
+          hash: request.requestTx,
+          requestLedger: String(request.requestLedger),
+          readyLedger: String(request.readyLedger),
+          amount: request.amount,
+          minPayout: request.minPayout,
+        });
+      }
+      entries.push({
+        ts,
+        network: record.network,
+        action: "request_recorded",
+        run: record.run,
+        hash: request.requestTx,
+        requestLedger: String(request.requestLedger),
+        readyLedger: String(request.readyLedger),
+        amount: request.amount,
+        minPayout: request.minPayout,
+      });
+    }
+  }
+  const completion = record.redeemCompletion;
+  if (completion?.tx) {
+    if (options.completionConfirmation !== "recorded-only") {
+      entries.push({
+        ts,
+        network: record.network,
+        action: "tx_confirmed",
+        label: "complete_redeem",
+        hash: completion.tx,
+        ledger: String(completion.completedLedger),
+        at: completion.completedAt,
+      });
+    }
+    entries.push({
+      ts,
+      network: record.network,
+      action: "completion_recorded",
+      run: record.run,
+      hash: completion.tx,
+      ledger: String(completion.completedLedger),
+      payout: completion.payout,
+    });
+  }
+  return entries;
+}
+
 function writeRunFixture(
   runsDir: string,
   record: RunRecord,
-  options: { receiptSource?: VerificationSource } = {},
+  options: FixtureOptions = {},
 ): void {
   const runDir = path.join(runsDir, RUN_DIR);
   const receiptDir = path.join(runDir, "receipts");
   mkdirSync(receiptDir, { recursive: true });
   writeFileSync(path.join(runDir, "run.json"), JSON.stringify(record), "utf8");
-  const journal = (record.txs ?? [])
-    .map((tx) =>
-      JSON.stringify({
-        ts: "2026-12-20T00:00:00Z",
-        network: record.network,
-        action: "tx_confirmed",
-        label: tx.label,
-        hash: tx.hash,
-        ledger: "1",
-      }),
-    )
+  const journal = realJournalEntries(record, options)
+    .map((entry) => JSON.stringify(entry))
     .join("\n");
   writeFileSync(path.join(runDir, "journal.jsonl"), `${journal}\n`, "utf8");
-  for (const [txHash, receipt] of receiptsFor(record)) {
+  for (const [txHash, receipt] of receiptsFor(record, options)) {
     if (options.receiptSource === "live") continue;
     writeFileSync(path.join(receiptDir, `${txHash}.json`), JSON.stringify(receipt), "utf8");
   }
@@ -532,8 +622,11 @@ describe("verify-demo evidence export", () => {
     expect(view.loans.A.cells.reservedCash).toBe("20 USDC");
     expect(view.loans.A.cells.borrowed).toBe("17 USDC");
     expect(view.loans.A.cells.exit).toBe("Repayment");
+    expect(view.loans.A.cells.borrowerPosition).toContain("Borrower spent 17 USDC");
     expect(view.loans.A.cells.buyerExpenditure).toContain("0 USDC");
     expect(view.loans.B.cells.startingCollateral).toBe("20 GATED");
+    expect(view.loans.B.cells.borrowerPosition).toContain("escrow debt after 0 USDC");
+    expect(view.loans.B.cells.bidderPosition).toBeDefined();
     expect(view.loans.B.cells.backstopLiabilityChange).toMatch(/^\+0\.00006 USDC/);
     expect(view.loans.B.cells.redemption).toContain("Completed: 10 GATED");
     expect(view.loans.A.cells.bidderPosition).toBeUndefined();
@@ -561,6 +654,7 @@ describe("verify-demo evidence export", () => {
     });
 
     const evidence = JSON.parse(written) as EvidenceFile;
+    expect(evidence.generatedAt).toBe(baseRecord().updatedAt);
     for (const loan of ["A", "B"] as const) {
       for (const outcome of ["repayment", "liquidation", "settlement", "redemption"] as const) {
         expect(evidence.loans[loan].outcomes[outcome]).toBeDefined();
@@ -686,5 +780,296 @@ describe("verify-demo evidence export", () => {
     const missing = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
     expect(missing.exitCode).toBe(1);
     expect(existsSync(out)).toBe(false);
+  });
+
+  it("exports a third-party completion journaled only with completion_recorded", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-thirdparty-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    writeRunFixture(runsDir, baseRecord(), { completionConfirmation: "recorded-only" });
+
+    const result = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
+    expect(result.exitCode).toBe(0);
+    const view = parseEvidence(JSON.parse(readFileSync(out, "utf8")));
+    expect(view.loaded).toBe(true);
+    expect(view.error).toBeNull();
+    expect(view.loans.B.outcomes.redemption).toEqual({
+      status: "completed",
+      txHash: hash("complete"),
+    });
+  });
+
+  it("accepts a sanitised real local journal line set", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-realjournal-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    const raw = readFileSync(
+      new URL("./fixtures/journal-local-20261220145120-fe5a6b.jsonl", import.meta.url),
+      "utf8",
+    );
+    expect(raw).not.toMatch(/\bS[A-Z2-7]{55}\b/);
+    const realEntries = raw
+      .split(/\r?\n/)
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line) as JournalEntry);
+    const realConfirmed = realEntries.find((entry) => entry.action === "tx_confirmed");
+    const realRequestSigned = realEntries.find(
+      (entry) => entry.action === "tx_signed" && entry.label === "request_redeem",
+    );
+    const realRequestRecorded = realEntries.find((entry) => entry.action === "request_recorded");
+    const realCompletionRecorded = realEntries.find(
+      (entry) => entry.action === "completion_recorded",
+    );
+    expect(realConfirmed).toBeDefined();
+    expect(realRequestSigned).toBeDefined();
+    expect(realRequestRecorded).toBeDefined();
+    expect(realCompletionRecorded).toBeDefined();
+
+    const record = baseRecord();
+    const entries: JournalEntry[] = [];
+    for (const tx of record.txs ?? []) {
+      if (tx.label === "request" || tx.label === "complete") continue;
+      entries.push({ ...realConfirmed!, label: tx.label, hash: tx.hash });
+    }
+    entries.push({ ...realRequestSigned!, hash: hash("request") });
+    entries.push({ ...realRequestRecorded!, hash: hash("request") });
+    entries.push({ ...realCompletionRecorded!, hash: hash("complete") });
+    writeRunFixture(runsDir, record, { journalEntries: entries });
+
+    const result = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
+    expect(result.exitCode).toBe(0);
+    const view = parseEvidence(JSON.parse(readFileSync(out, "utf8")));
+    expect(view.loaded).toBe(true);
+    expect(view.error).toBeNull();
+    expect(view.loans.B.transactions.some((tx) => tx.txHash === hash("request"))).toBe(true);
+    expect(view.loans.B.outcomes.redemption).toEqual({
+      status: "completed",
+      txHash: hash("complete"),
+    });
+  });
+
+  it("refuses a request transaction journaled only as tx_signed", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-signedonly-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    writeRunFixture(runsDir, baseRecord(), { requestConfirmation: "signed-only" });
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+
+    const result = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
+    expect(result.exitCode).toBe(1);
+    expect(result.evidence).toBeNull();
+    expect(existsSync(out)).toBe(false);
+    expect(errors.join("\n")).toContain("Request redemption transaction");
+    expect(errors.join("\n")).toContain("not confirmed in journal.jsonl");
+  });
+
+  it("refuses an edited borrowerUsdcSpent that disagrees with the checked balance delta", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-spent-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    const record = baseRecord();
+    record.loanA = { ...record.loanA!, borrowerUsdcSpent: String(16n * USDC_UNIT) };
+    writeRunFixture(runsDir, record);
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+
+    const result = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
+    expect(result.exitCode).toBe(1);
+    expect(result.evidence).toBeNull();
+    expect(existsSync(out)).toBe(false);
+    expect(errors.join("\n")).toContain("borrowerUsdcSpent");
+  });
+
+  it("refuses an edited buyerReserveReturned that disagrees with the checked reserve", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-reserve-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    const record = baseRecord();
+    record.loanA = {
+      ...record.loanA!,
+      buyerReserveReturned: String(19n * USDC_UNIT),
+    };
+    writeRunFixture(runsDir, record);
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+
+    const result = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
+    expect(result.exitCode).toBe(1);
+    expect(result.evidence).toBeNull();
+    expect(existsSync(out)).toBe(false);
+    expect(errors.join("\n")).toContain("buyerReserveReturned");
+  });
+
+  it("omits the B borrowerPosition cell when the recorded escrow state is not the checked zero state", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-bdebt-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    const record = baseRecord();
+    record.loanB = { ...record.loanB!, escrowDebtAfter: "5" };
+    writeRunFixture(runsDir, record);
+
+    const result = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
+    expect(result.exitCode).toBe(0);
+    const view = parseEvidence(JSON.parse(readFileSync(out, "utf8")));
+    expect(view.error).toBeNull();
+    expect(view.loans.B.cells.borrowerPosition).toBeUndefined();
+  });
+
+  it("refuses to build evidence from a report with a missing or unsupported check", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-build-"));
+    const runsDir = path.join(tempDir, "runs");
+    const record = baseRecord();
+    writeRunFixture(runsDir, record);
+    const report = await verifyRunRecord(
+      record,
+      {
+        runsDir,
+        loadReceipt: async (hash) => readArchivedReceipt(runsDir, RUN_DIR, hash),
+        receiptSource: async () => "archived",
+        ...verifyOverrides(),
+      },
+      {
+        network: "local",
+        workspaceRevision: "0".repeat(40),
+        expectedRevision: "0".repeat(40),
+        expectedRevisionSource: "cli",
+      },
+    );
+    expect(report.ok).toBe(true);
+    const journal = readRunJournal(runsDir, RUN_DIR);
+    expect(journal).not.toBeNull();
+    const missing = {
+      ...report,
+      checks: report.checks.filter((check) => check.id !== "loan_a_repayment_flows"),
+    };
+    expect(() =>
+      buildEvidence(record, missing, { journal: journal!, transactionSource: () => "archived" }),
+    ).toThrow("check loan_a_repayment_flows missing");
+    const unsupported = {
+      ...report,
+      checks: report.checks.map((check) =>
+        check.id === "loan_a_covered_open"
+          ? { ...check, source: "unavailable" as VerificationSource }
+          : check,
+      ),
+    };
+    expect(() =>
+      buildEvidence(record, unsupported, {
+        journal: journal!,
+        transactionSource: () => "archived",
+      }),
+    ).toThrow("unsupported source unavailable");
+  });
+
+  it("refuses a run with an invalid updatedAt timestamp", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-updated-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    const record = baseRecord();
+    record.updatedAt = "not-a-date";
+    writeRunFixture(runsDir, record);
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+
+    const result = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
+    expect(result.exitCode).toBe(1);
+    expect(result.evidence).toBeNull();
+    expect(existsSync(out)).toBe(false);
+    expect(errors.join("\n")).toContain("updatedAt");
+  });
+
+  it("blocks passing checks whose source is simulated or unavailable", () => {
+    const checks: VerificationCheck[] = [
+      { id: "live_ok", ok: true, source: "live", detail: "" },
+      { id: "archived_ok", ok: true, source: "archived", detail: "" },
+      { id: "observed_ok", ok: true, source: "observed", detail: "" },
+      { id: "passing_unavailable", ok: true, source: "unavailable", detail: "" },
+      { id: "passing_simulated", ok: true, source: "simulated", detail: "" },
+      { id: "failed_live", ok: false, source: "live", detail: "" },
+    ];
+    expect(failingRequiredChecks(checks).map((check) => check.id)).toEqual([
+      "passing_unavailable",
+      "passing_simulated",
+      "failed_live",
+    ]);
+  });
+
+  it("writes nothing when the live settlement check is unavailable", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-settlement-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    writeRunFixture(runsDir, baseRecord());
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+
+    const result = await runExportCli(exportArgs(runsDir, out), {
+      defaultRunsDir: runsDir,
+      defaultOut: out,
+      verify: { ...verifyOverrides(), readLiveSettlementState: async () => null },
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.evidence).toBeNull();
+    expect(existsSync(out)).toBe(false);
+    expect(errors.join("\n")).toContain("[unavailable] loan_b_stranger_settlement");
+  });
+
+  it("writes nothing when the live wasm identity check is unavailable", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-wasm-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    writeRunFixture(runsDir, baseRecord());
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+
+    const result = await runExportCli(exportArgs(runsDir, out), {
+      defaultRunsDir: runsDir,
+      defaultOut: out,
+      verify: { ...verifyOverrides(), readLiveWasmHashes: async () => null },
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.evidence).toBeNull();
+    expect(existsSync(out)).toBe(false);
+    expect(errors.join("\n")).toContain("contract_wasm_live");
+  });
+
+  it("blocks export when a recorded completion receipt lacks the Redeem removal", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-removal-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    writeRunFixture(runsDir, baseRecord(), { omitRedeemRemoval: true });
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+
+    const result = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
+    expect(result.exitCode).toBe(1);
+    expect(result.evidence).toBeNull();
+    expect(existsSync(out)).toBe(false);
+    expect(errors.join("\n")).toContain("redemption_pending_entry_removed");
+  });
+
+  it("creates missing parent directories for --out", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-outdir-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "new", "dir", "evidence.json");
+    writeRunFixture(runsDir, baseRecord());
+
+    const result = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
+    expect(result.exitCode).toBe(0);
+    expect(existsSync(out)).toBe(true);
   });
 });
