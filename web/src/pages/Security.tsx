@@ -281,7 +281,7 @@ export default function Security() {
           operations without the standard Stellar token event stream. We do not
           have a regulated issuer integration; we demonstrate an issuer-controlled
           test asset and publish integration assessments. The testnet deployment
-          does not match the latest source everywhere: NOTE is the earlier
+          does not match the latest source everywhere: NOTE is the earlier{" "}
           <code>7ced86fc</code> build, the recorded title-escrow artifact{" "}
           <code>c4e8da4c</code> matched the fixture at <code>1d751e1</code>{" "}
           while the current fixture is <code>5d5b2b23</code>, and cover,
