@@ -1479,6 +1479,7 @@ say "Gate A read-only recovery regressions"
   mkdir -p "$PERIHELION_RECEIPTS_DIR" "$TMPDIR"
   # shellcheck disable=SC1091
   source scripts/testnet/gate_a.sh
+  invoke_with_fee_margin() { "$S" contract invoke "$@"; }
   post_unit_ok() { return 0; }
   GATE_OPERATIONS=(
     "legacy_probe|one|post_unit_ok"
