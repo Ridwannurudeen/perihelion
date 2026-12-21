@@ -8,7 +8,28 @@ export type AppTab = "loans" | "title";
 export interface HeaderWalletProps {
   wallet: WalletApi;
   deployment: Deployment;
-  preview: boolean;
+  /** null while the testnet overview is still being read. */
+  preview: boolean | null;
+}
+
+export function headerWalletPreviewMode(input: {
+  tab: AppTab;
+  network: NetworkName;
+  overview: { deployed: { cover: boolean; governor: boolean } } | null;
+  data: unknown | null;
+  loading: boolean;
+  error: string | null;
+}): boolean | null {
+  if (input.tab !== "loans") return false;
+  if (input.overview !== null) {
+    return (
+      (!input.overview.deployed.cover || !input.overview.deployed.governor) &&
+      input.data === null
+    );
+  }
+  if (input.network !== "testnet" || input.data !== null) return false;
+  if (input.loading && input.error === null) return null;
+  return true;
 }
 
 export function Header({

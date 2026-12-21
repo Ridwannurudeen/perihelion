@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { headerWalletPreviewMode } from "./Header";
+
+const base = {
+  tab: "loans" as const,
+  network: "testnet" as const,
+  overview: null,
+  data: null,
+  loading: true,
+  error: null,
+};
+
+describe("header wallet preview mode", () => {
+  it("waits for the testnet overview before choosing a mode", () => {
+    expect(headerWalletPreviewMode(base)).toBeNull();
+    expect(
+      headerWalletPreviewMode({ ...base, network: "local", loading: false }),
+    ).toBe(false);
+    expect(headerWalletPreviewMode({ ...base, data: { ledger: 1 } })).toBe(
+      false,
+    );
+  });
+
+  it("falls back to preview when the testnet overview read fails", () => {
+    expect(
+      headerWalletPreviewMode({
+        ...base,
+        loading: false,
+        error: "rpc down",
+      }),
+    ).toBe(true);
+  });
+
+  it("uses preview only on the loans tab and only before the market deploys", () => {
+    const undeployed = { deployed: { cover: false, governor: false } };
+    const deployed = { deployed: { cover: true, governor: true } };
+    expect(headerWalletPreviewMode({ ...base, overview: undeployed })).toBe(
+      true,
+    );
+    expect(
+      headerWalletPreviewMode({ ...base, tab: "title", overview: undeployed }),
+    ).toBe(false);
+    expect(headerWalletPreviewMode({ ...base, overview: deployed })).toBe(
+      false,
+    );
+    expect(
+      headerWalletPreviewMode({
+        ...base,
+        tab: "title",
+        loading: true,
+        overview: null,
+      }),
+    ).toBe(false);
+  });
+});

@@ -4034,6 +4034,12 @@ a {
   white-space: nowrap;
 }
 
+.wallet-key-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
 .wallet-panel {
   position: absolute;
   top: calc(100% + 8px);
@@ -4122,6 +4128,9 @@ a {
   top: calc(100% + 8px);
   right: 0;
   z-index: 31;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
   width: min(320px, calc(100vw - 28px));
   padding: 10px 12px;
   background: var(--rust-soft);
@@ -4133,9 +4142,27 @@ a {
   line-height: 1.45;
 }
 
+.wallet-error > span {
+  flex: 1;
+  min-width: 0;
+}
+
 .wallet-error a {
   color: inherit;
   font-weight: 700;
+}
+
+.wallet-dismiss {
+  flex: none;
+  appearance: none;
+  padding: 2px 7px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 @media (max-width: 760px) {

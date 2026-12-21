@@ -270,6 +270,15 @@ export async function freighterInstalled(): Promise<boolean> {
 
 export const FREIGHTER_INSTALL_URL = "https://www.freighter.app/";
 
+export interface ConnectFreighterAddressResult {
+  ok: boolean;
+  address?: string;
+  error?: string;
+  issue?: string;
+  network?: string | null;
+  networkPassphrase?: string | null;
+}
+
 /**
  * Header connection path for a read-only wallet: request the Freighter account,
  * then recheck the reported account and network against the selected app
@@ -277,12 +286,26 @@ export const FREIGHTER_INSTALL_URL = "https://www.freighter.app/";
  */
 export async function connectFreighterAddress(
   expectedPassphrase: string,
-): Promise<string> {
-  const address = await requestFreighterAddress();
-  const status = await readFreighterStatus();
-  const issue = freighterSlotIssue(address, expectedPassphrase, status);
-  if (issue) throw new Error(issue);
-  return address;
+): Promise<ConnectFreighterAddressResult> {
+  try {
+    const address = await requestFreighterAddress();
+    const status = await readFreighterStatus();
+    const issue = freighterSlotIssue(address, expectedPassphrase, status);
+    if (issue) {
+      return {
+        ok: false,
+        issue,
+        network: status.network,
+        networkPassphrase: status.networkPassphrase,
+      };
+    }
+    return { ok: true, address };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 export interface FriendbotResult {

@@ -7,7 +7,7 @@ import {
   NotDeployed,
   ReadinessStrip,
 } from "./components/DeploymentStates";
-import { Header, type AppTab } from "./components/Header";
+import { Header, headerWalletPreviewMode, type AppTab } from "./components/Header";
 import { LandingIntro } from "./components/LandingIntro";
 import { LegacySignerNotice } from "./components/LegacySignerNotice";
 import { LoanBoard } from "./components/LoanBoard";
@@ -580,6 +580,14 @@ function PerihelionApp({
     (!overview.deployed.cover || !overview.deployed.governor) &&
     data === null;
   const showPrelaunch = tab === "loans" && previewMode;
+  const headerPreview = headerWalletPreviewMode({
+    tab,
+    network: deployment.network,
+    overview,
+    data,
+    loading: dashboard.loading,
+    error: dashboard.error,
+  });
   const updatedLabel = data
     ? `Ledger ${formatInteger(data.market.ledger)} · updated ${formatAge(nowMs - data.fetchedAt)}`
     : overview
@@ -600,7 +608,7 @@ function PerihelionApp({
         updatedLabel={updatedLabel}
         network={deployment.network}
         onNetworkChange={onNetworkChange}
-        wallet={{ wallet, deployment, preview: previewMode }}
+        wallet={{ wallet, deployment, preview: headerPreview }}
       />
       <LegacySignerNotice
         scope={storageKey}

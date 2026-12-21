@@ -1,3 +1,10 @@
+/**
+ * Header wallet control tests. No DOM environment or Testing Library is in
+ * devDependencies, so this file keeps the repository's local hook harness:
+ * a small element walker renders the component, runs effects after host refs
+ * are attached, and drives re-renders through the fake React hooks.
+ */
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hookRuntime = vi.hoisted(() => {
@@ -83,6 +90,7 @@ const chain = vi.hoisted(() => ({
 
 vi.mock("../lib/chain", () => chain);
 
+import { Keypair } from "@stellar/stellar-sdk";
 import {
   createElement,
   type ReactElement,
@@ -91,7 +99,11 @@ import {
 import { shortAddress } from "../lib/format";
 import type { Deployment } from "../lib/deployment";
 import type { WalletApi } from "../lib/useWallet";
-import { freighterSigner, FREIGHTER_INSTALL_URL } from "../lib/wallet";
+import {
+  freighterSigner,
+  FREIGHTER_INSTALL_URL,
+  localSigner,
+} from "../lib/wallet";
 import { WalletControl } from "./WalletControl";
 
 const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
@@ -165,6 +177,7 @@ function createStore(): HookStore {
 
 interface FakeElement {
   focus: ReturnType<typeof vi.fn>;
+  contains: ReturnType<typeof vi.fn>;
 }
 
 interface ButtonRecord {
@@ -174,6 +187,7 @@ interface ButtonRecord {
   title?: string;
   ariaLabel?: string;
   ariaExpanded?: boolean;
+  ariaControls?: string;
   element: FakeElement;
 }
 
@@ -182,10 +196,29 @@ interface AnchorRecord {
   text: string;
 }
 
+interface AlertRecord {
+  text: string;
+  title?: string;
+}
+
+interface PanelRecord {
+  id: string;
+  role?: string;
+  ariaLabelledBy?: string;
+}
+
+type KeyDownHandler = (event: {
+  key: string;
+  stopPropagation: () => void;
+}) => void;
+
 interface Rendered {
   text: string;
   buttons: ButtonRecord[];
   anchors: AnchorRecord[];
+  alerts: AlertRecord[];
+  panel?: PanelRecord;
+  keyDown?: KeyDownHandler;
 }
 
 function isElement(
@@ -262,6 +295,7 @@ function renderTree(
     } finally {
       hookRuntime.runtime.current = previous;
     }
+    renderTree(output, `${path}.out`, stores, rendered);
     store.pendingEffects.forEach((effect, index) => {
       const last = store.effects[index];
       const next: EffectRecord = {
@@ -279,7 +313,6 @@ function renderTree(
           typeof cleanup === "function" ? cleanup : undefined;
       }
     });
-    renderTree(output, `${path}.out`, stores, rendered);
     return;
   }
   if (typeof node.type === "symbol") {
@@ -292,7 +325,10 @@ function renderTree(
     return;
   }
   const props = node.props;
-  const element: FakeElement = { focus: vi.fn() };
+  const element: FakeElement = {
+    focus: vi.fn(),
+    contains: vi.fn(() => false),
+  };
   const ref = props.ref;
   if (
     ref &&
@@ -300,6 +336,29 @@ function renderTree(
     "current" in ref
   ) {
     (ref as { current: unknown }).current = element;
+  }
+  const className =
+    typeof props.className === "string" ? props.className : "";
+  const classList = className.split(/\s+/);
+  if (node.type === "div" && typeof props.onKeyDown === "function") {
+    rendered.keyDown = props.onKeyDown as KeyDownHandler;
+  }
+  if (node.type === "div" && classList.includes("wallet-error")) {
+    rendered.alerts.push({
+      text: plainText(props.children as ReactNode),
+      title:
+        typeof props.title === "string" ? props.title : undefined,
+    });
+  }
+  if (node.type === "section" && props.id === "wallet-panel") {
+    rendered.panel = {
+      id: "wallet-panel",
+      role: typeof props.role === "string" ? props.role : undefined,
+      ariaLabelledBy:
+        typeof props["aria-labelledby"] === "string"
+          ? props["aria-labelledby"]
+          : undefined,
+    };
   }
   if (node.type === "button") {
     const onClick = props.onClick;
@@ -319,6 +378,10 @@ function renderTree(
       ariaExpanded:
         typeof props["aria-expanded"] === "boolean"
           ? props["aria-expanded"]
+          : undefined,
+      ariaControls:
+        typeof props["aria-controls"] === "string"
+          ? props["aria-controls"]
           : undefined,
       element,
     });
@@ -341,7 +404,12 @@ function renderRoot(
   root: ReactElement,
   stores: Map<string, HookStore>,
 ): Rendered {
-  const rendered: Rendered = { text: "", buttons: [], anchors: [] };
+  const rendered: Rendered = {
+    text: "",
+    buttons: [],
+    anchors: [],
+    alerts: [],
+  };
   renderTree(root, "root", stores, rendered);
   return rendered;
 }
@@ -368,37 +436,55 @@ async function clickButton(
   }
   button.onClick();
   await settle();
-  const first = renderRoot(root, stores);
+  renderRoot(root, stores);
   await settle();
   return renderRoot(root, stores);
 }
 
 let documentListeners: Map<string, Set<(event: unknown) => void>>;
+let windowListeners: Map<string, Set<(event: unknown) => void>>;
 
-function dispatchEscape(): void {
-  for (const listener of [...(documentListeners.get("keydown") ?? [])]) {
-    listener({ key: "Escape", stopPropagation: () => undefined });
+function dispatchEscape(rendered: Rendered): void {
+  if (!rendered.keyDown) throw new Error("Keydown handler not found");
+  rendered.keyDown({ key: "Escape", stopPropagation: () => undefined });
+}
+
+function dispatchPointerDown(): void {
+  for (const listener of [...(documentListeners.get("pointerdown") ?? [])]) {
+    listener({ target: {} });
   }
+}
+
+async function dispatchFocus(): Promise<void> {
+  for (const listener of [...(windowListeners.get("focus") ?? [])]) {
+    listener({});
+  }
+  await settle();
+}
+
+function stubEventTarget(
+  map: Map<string, Set<(event: unknown) => void>>,
+): {
+  addEventListener: (type: string, listener: (event: unknown) => void) => void;
+  removeEventListener: (type: string, listener: (event: unknown) => void) => void;
+} {
+  return {
+    addEventListener: (type, listener) => {
+      const listeners = map.get(type) ?? new Set();
+      listeners.add(listener);
+      map.set(type, listeners);
+    },
+    removeEventListener: (type, listener) => {
+      map.get(type)?.delete(listener);
+    },
+  };
 }
 
 beforeEach(() => {
   documentListeners = new Map();
-  vi.stubGlobal("document", {
-    addEventListener: (
-      type: string,
-      listener: (event: unknown) => void,
-    ) => {
-      const listeners = documentListeners.get(type) ?? new Set();
-      listeners.add(listener);
-      documentListeners.set(type, listeners);
-    },
-    removeEventListener: (
-      type: string,
-      listener: (event: unknown) => void,
-    ) => {
-      documentListeners.get(type)?.delete(listener);
-    },
-  });
+  windowListeners = new Map();
+  vi.stubGlobal("document", stubEventTarget(documentListeners));
+  vi.stubGlobal("window", stubEventTarget(windowListeners));
   for (const mock of Object.values(freighter)) mock.mockReset();
   freighter.isConnected.mockResolvedValue({ isConnected: true });
   freighter.requestAccess.mockResolvedValue({ address: ADDRESS });
@@ -426,7 +512,7 @@ afterEach(() => {
 });
 
 describe("header wallet control", () => {
-  it("renders a Connected wallet button while disconnected", () => {
+  it("renders a Connect wallet button while disconnected", () => {
     const stores = new Map<string, HookStore>();
     const root = createElement(WalletControl, {
       wallet: makeWallet(),
@@ -439,10 +525,39 @@ describe("header wallet control", () => {
     expect(chain.readWalletChain).not.toHaveBeenCalled();
   });
 
-  it("shows the short address with the full address in title and accessible name after connecting", async () => {
+  it("disables the button with Reading network… until the mode is known", () => {
+    const wallet = makeWallet();
     const stores = new Map<string, HookStore>();
     const root = createElement(WalletControl, {
-      wallet: makeWallet(),
+      wallet,
+      deployment: DEPLOYMENT,
+      preview: null,
+    });
+    let rendered = renderRoot(root, stores);
+    expect(rendered.text).toContain("Reading network…");
+    expect(rendered.buttons).toHaveLength(1);
+    expect(rendered.buttons[0]?.disabled).toBe(true);
+    expect(rendered.buttons[0]?.onClick).toBeUndefined();
+    expect(wallet.connectFreighter).not.toHaveBeenCalled();
+    expect(freighter.isConnected).not.toHaveBeenCalled();
+    expect(chain.readWalletChain).not.toHaveBeenCalled();
+
+    rendered = renderRoot(
+      createElement(WalletControl, {
+        wallet,
+        deployment: DEPLOYMENT,
+        preview: true,
+      }),
+      stores,
+    );
+    expect(rendered.text).toContain("Connect wallet");
+  });
+
+  it("shows the short address with the full address in title and accessible name after connecting", async () => {
+    const wallet = makeWallet();
+    const stores = new Map<string, HookStore>();
+    const root = createElement(WalletControl, {
+      wallet,
       deployment: DEPLOYMENT,
       preview: true,
     });
@@ -455,13 +570,16 @@ describe("header wallet control", () => {
     expect(trigger?.title).toBe(ADDRESS);
     expect(trigger?.ariaLabel).toContain(ADDRESS);
     expect(trigger?.ariaExpanded).toBe(true);
+    expect(wallet.connectFreighter).not.toHaveBeenCalled();
+    expect(freighter.requestAccess).toHaveBeenCalledTimes(1);
   });
 
   it("says Freighter is missing and links to the install page", async () => {
     freighter.isConnected.mockResolvedValue({ isConnected: false });
+    const wallet = makeWallet();
     const stores = new Map<string, HookStore>();
     const root = createElement(WalletControl, {
-      wallet: makeWallet(),
+      wallet,
       deployment: DEPLOYMENT,
       preview: true,
     });
@@ -474,33 +592,45 @@ describe("header wallet control", () => {
       ),
     ).toBe(true);
     expect(freighter.requestAccess).not.toHaveBeenCalled();
+    expect(wallet.connectFreighter).not.toHaveBeenCalled();
     expect(rendered.text).not.toContain(SHORT);
   });
 
-  it("refuses a Freighter network mismatch and names both networks", async () => {
+  it("refuses a Freighter network mismatch with short copy and passphrases only in the title", async () => {
     freighter.getNetwork.mockResolvedValue({
       networkPassphrase: PUBLIC_PASSPHRASE,
       network: "PUBLIC",
     });
+    const wallet = makeWallet();
     const stores = new Map<string, HookStore>();
     const root = createElement(WalletControl, {
-      wallet: makeWallet(),
+      wallet,
       deployment: DEPLOYMENT,
       preview: true,
     });
     let rendered = renderRoot(root, stores);
     rendered = await clickButton(root, stores, rendered, "Connect wallet");
-    expect(rendered.text).toContain(TESTNET_PASSPHRASE);
-    expect(rendered.text).toContain(PUBLIC_PASSPHRASE);
-    expect(rendered.buttons.some((button) => button.label === "Connect wallet")).toBe(true);
+    expect(rendered.alerts).toHaveLength(1);
+    expect(rendered.alerts[0]?.text).toContain(
+      "Freighter is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
+    );
+    expect(rendered.alerts[0]?.title).toContain(TESTNET_PASSPHRASE);
+    expect(rendered.alerts[0]?.title).toContain(PUBLIC_PASSPHRASE);
+    expect(rendered.text).not.toContain(TESTNET_PASSPHRASE);
+    expect(rendered.text).not.toContain(PUBLIC_PASSPHRASE);
+    expect(
+      rendered.buttons.some((button) => button.label === "Connect wallet"),
+    ).toBe(true);
     expect(rendered.buttons.some((button) => button.label === SHORT)).toBe(false);
     expect(rendered.text).not.toContain("Signing opens when the covered market deploys");
+    expect(wallet.connectFreighter).not.toHaveBeenCalled();
   });
 
-  it("shows the preview notice, live reads and no contract transaction action", async () => {
+  it("shows the preview notice, live reads and an exact action button set", async () => {
+    const wallet = makeWallet();
     const stores = new Map<string, HookStore>();
     const root = createElement(WalletControl, {
-      wallet: makeWallet(),
+      wallet,
       deployment: DEPLOYMENT,
       preview: true,
     });
@@ -515,15 +645,33 @@ describe("header wallet control", () => {
     expect(rendered.text).toContain("authorized");
     expect(rendered.text).toContain("20.00");
     expect(rendered.text).toContain("5.00");
-    expect(rendered.buttons.some((button) => button.label === "Fund XLM (Friendbot)")).toBe(true);
-    expect(rendered.buttons.some((button) => button.label === "Disconnect")).toBe(true);
-    expect(
-      rendered.buttons.some((button) =>
-        /borrow|repay|supply|withdraw|mint|settle|redeem|open loan/i.test(
-          button.label,
-        ),
-      ),
-    ).toBe(false);
+    expect(wallet.connectFreighter).not.toHaveBeenCalled();
+    expect(rendered.buttons.map((button) => button.label)).toEqual([
+      SHORT,
+      "Fund XLM (Friendbot)",
+      "Disconnect",
+    ]);
+    expect(rendered.panel).toEqual({
+      id: "wallet-panel",
+      role: undefined,
+      ariaLabelledBy: "wallet-panel-title",
+    });
+    const trigger = rendered.buttons.find((button) => button.label === SHORT);
+    expect(trigger?.ariaControls).toBe("wallet-panel");
+  });
+
+  it("shows reading… while chain reads load and unknown only after settled nulls", async () => {
+    chain.readWalletChain.mockReturnValue(new Promise(() => undefined));
+    const stores = new Map<string, HookStore>();
+    const root = createElement(WalletControl, {
+      wallet: makeWallet(),
+      deployment: DEPLOYMENT,
+      preview: true,
+    });
+    let rendered = renderRoot(root, stores);
+    rendered = await clickButton(root, stores, rendered, "Connect wallet");
+    expect(rendered.text).toContain("reading…");
+    expect(rendered.text).not.toContain("unknown");
   });
 
   it("shows unknown instead of guessed values when chain reads are unavailable", async () => {
@@ -547,6 +695,32 @@ describe("header wallet control", () => {
     let rendered = renderRoot(root, stores);
     rendered = await clickButton(root, stores, rendered, "Connect wallet");
     expect(rendered.text).toContain("unknown");
+    expect(rendered.text).not.toContain("reading…");
+    expect(rendered.text).not.toContain("0.00");
+  });
+
+  it("labels a deauthorized GATED balance as deauthorized", async () => {
+    chain.readWalletChain.mockResolvedValue({
+      address: ADDRESS,
+      xlmFunded: true,
+      gated: null,
+      gatedTrustline: true,
+      gatedAuthorized: false,
+      usdc: null,
+      usdcTrustline: false,
+      note: null,
+      noteTrustline: null,
+    });
+    const stores = new Map<string, HookStore>();
+    const root = createElement(WalletControl, {
+      wallet: makeWallet(),
+      deployment: DEPLOYMENT,
+      preview: true,
+    });
+    let rendered = renderRoot(root, stores);
+    rendered = await clickButton(root, stores, rendered, "Connect wallet");
+    expect(rendered.text).toContain("deauthorized");
+    expect(rendered.text).toContain("no trustline");
     expect(rendered.text).not.toContain("0.00");
   });
 
@@ -571,6 +745,211 @@ describe("header wallet control", () => {
     );
   });
 
+  it("uses activeSignerIssue in console mode and hides the address until the issue clears", () => {
+    const issue = `Freighter network mismatch: this app is bound to "${TESTNET_PASSPHRASE}", but Freighter reports "${PUBLIC_PASSPHRASE}" (PUBLIC). Switch Freighter's network before signing.`;
+    const wallet = makeWallet({
+      slots: { borrower: { mode: "freighter", address: ADDRESS } },
+      activeSigner: freighterSigner(ADDRESS, TESTNET_PASSPHRASE),
+      activeSignerIssue: issue,
+      freighterStatus: {
+        address: ADDRESS,
+        networkPassphrase: PUBLIC_PASSPHRASE,
+        network: "PUBLIC",
+        error: null,
+      },
+    });
+    const stores = new Map<string, HookStore>();
+    const root = createElement(WalletControl, {
+      wallet,
+      deployment: DEPLOYMENT,
+      preview: false,
+    });
+    let rendered = renderRoot(root, stores);
+    expect(rendered.buttons.some((button) => button.label === SHORT)).toBe(false);
+    expect(rendered.alerts).toHaveLength(1);
+    expect(rendered.alerts[0]?.text).toContain(
+      "Freighter is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
+    );
+    expect(rendered.alerts[0]?.title).toContain(TESTNET_PASSPHRASE);
+    expect(rendered.text).not.toContain(TESTNET_PASSPHRASE);
+    expect(rendered.text).not.toContain(PUBLIC_PASSPHRASE);
+
+    wallet.activeSignerIssue = null;
+    rendered = renderRoot(root, stores);
+    expect(rendered.alerts).toHaveLength(0);
+    expect(rendered.buttons.some((button) => button.label === SHORT)).toBe(true);
+  });
+
+  it("surfaces a notice returned by console connectFreighter without showing connected", async () => {
+    const issue = `Freighter network mismatch: this app is bound to "${TESTNET_PASSPHRASE}", but Freighter reports "${PUBLIC_PASSPHRASE}" (PUBLIC). Switch Freighter's network before signing.`;
+    const wallet = makeWallet({
+      freighterStatus: {
+        address: ADDRESS,
+        networkPassphrase: PUBLIC_PASSPHRASE,
+        network: "PUBLIC",
+        error: null,
+      },
+    });
+    wallet.connectFreighter = vi.fn(async () => {
+      wallet.activeSigner = freighterSigner(ADDRESS, TESTNET_PASSPHRASE);
+      wallet.activeSignerIssue = issue;
+      return { ok: true, notice: issue };
+    });
+    const stores = new Map<string, HookStore>();
+    const root = createElement(WalletControl, {
+      wallet,
+      deployment: DEPLOYMENT,
+      preview: false,
+    });
+    let rendered = renderRoot(root, stores);
+    rendered = await clickButton(root, stores, rendered, "Connect wallet");
+    expect(rendered.buttons.some((button) => button.label === SHORT)).toBe(false);
+    expect(rendered.alerts[0]?.text).toContain(
+      "Freighter is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
+    );
+    expect(rendered.alerts[0]?.title).toContain(PUBLIC_PASSPHRASE);
+    expect(rendered.text).not.toContain(PUBLIC_PASSPHRASE);
+  });
+
+  it("does not carry a previous address's balances over to a new signer", async () => {
+    const other = Keypair.random().publicKey();
+    const wallet = makeWallet({
+      slots: { borrower: { mode: "freighter", address: ADDRESS } },
+      activeSigner: freighterSigner(ADDRESS, TESTNET_PASSPHRASE),
+    });
+    const stores = new Map<string, HookStore>();
+    const root = createElement(WalletControl, {
+      wallet,
+      deployment: DEPLOYMENT,
+      preview: false,
+    });
+    let rendered = renderRoot(root, stores);
+    rendered = await clickButton(
+      root,
+      stores,
+      rendered,
+      (button) => button.title === ADDRESS,
+    );
+    expect(rendered.text).toContain("100.00");
+    wallet.activeSigner = freighterSigner(other, TESTNET_PASSPHRASE);
+    rendered = renderRoot(root, stores);
+    expect(rendered.text).not.toContain("100.00");
+    expect(rendered.text).toContain("reading…");
+  });
+
+  it("labels a local or imported console slot as Browser key and omits Disconnect", async () => {
+    const keypair = Keypair.random();
+    const signer = localSigner(
+      keypair.secret(),
+      TESTNET_PASSPHRASE,
+      "local",
+    );
+    const wallet = makeWallet({
+      slots: {
+        borrower: { mode: "local", secret: keypair.secret() },
+      },
+      activeSigner: signer,
+    });
+    const stores = new Map<string, HookStore>();
+    const root = createElement(WalletControl, {
+      wallet,
+      deployment: DEPLOYMENT,
+      preview: false,
+    });
+    let rendered = renderRoot(root, stores);
+    expect(rendered.text).toContain(shortAddress(signer.address));
+    expect(rendered.text).toContain("Browser key");
+    const trigger = rendered.buttons.find(
+      (button) => button.title === signer.address,
+    );
+    expect(trigger?.ariaLabel).toContain("Browser key");
+    rendered = await clickButton(
+      root,
+      stores,
+      rendered,
+      (button) => button.title === signer.address,
+    );
+    expect(rendered.text).toContain("Browser key");
+    expect(rendered.buttons.some((button) => button.label === "Disconnect")).toBe(
+      false,
+    );
+    expect(
+      rendered.buttons.some((button) => button.label === "Fund XLM (Friendbot)"),
+    ).toBe(true);
+    expect(wallet.connectFreighter).not.toHaveBeenCalled();
+  });
+
+  it("refuses a header Connect that would replace a browser key slot", async () => {
+    const wallet = makeWallet({
+      slots: {
+        borrower: { mode: "imported", secret: "S-not-read-by-the-header" },
+      },
+    });
+    const stores = new Map<string, HookStore>();
+    const root = createElement(WalletControl, {
+      wallet,
+      deployment: DEPLOYMENT,
+      preview: false,
+    });
+    let rendered = renderRoot(root, stores);
+    rendered = await clickButton(root, stores, rendered, "Connect wallet");
+    expect(rendered.alerts[0]?.text).toContain(
+      "Change or remove it in the role's signer panel.",
+    );
+    expect(wallet.connectFreighter).not.toHaveBeenCalled();
+    expect(freighter.isConnected).not.toHaveBeenCalled();
+  });
+
+  it("funds the connected testnet account through Friendbot", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const stores = new Map<string, HookStore>();
+    const root = createElement(WalletControl, {
+      wallet: makeWallet(),
+      deployment: DEPLOYMENT,
+      preview: true,
+    });
+    let rendered = renderRoot(root, stores);
+    rendered = await clickButton(root, stores, rendered, "Connect wallet");
+    rendered = await clickButton(
+      root,
+      stores,
+      rendered,
+      "Fund XLM (Friendbot)",
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      `https://friendbot.stellar.org?addr=${ADDRESS}`,
+    );
+    expect(rendered.text).toContain(
+      "Friendbot funded this account with Stellar Testnet XLM for fees.",
+    );
+    expect(chain.readWalletChain).toHaveBeenCalledTimes(2);
+  });
+
+  it("disconnects preview mode and focuses the Connect wallet button", async () => {
+    const stores = new Map<string, HookStore>();
+    const root = createElement(WalletControl, {
+      wallet: makeWallet(),
+      deployment: DEPLOYMENT,
+      preview: true,
+    });
+    let rendered = renderRoot(root, stores);
+    rendered = await clickButton(root, stores, rendered, "Connect wallet");
+    const disconnect = rendered.buttons.find(
+      (button) => button.label === "Disconnect",
+    );
+    if (!disconnect?.onClick) throw new Error("Disconnect button not found");
+    disconnect.onClick();
+    await settle();
+    rendered = renderRoot(root, stores);
+    expect(rendered.text).not.toContain(SHORT);
+    expect(rendered.panel).toBeUndefined();
+    const connect = rendered.buttons.find(
+      (button) => button.label === "Connect wallet",
+    );
+    expect(connect?.element.focus).toHaveBeenCalledTimes(1);
+  });
+
   it("closes the panel on Escape and returns focus to the trigger", async () => {
     const stores = new Map<string, HookStore>();
     const root = createElement(WalletControl, {
@@ -586,8 +965,9 @@ describe("header wallet control", () => {
     );
     if (!trigger) throw new Error("connected trigger not found");
     expect(trigger.ariaExpanded).toBe(true);
+    expect(trigger.ariaControls).toBe("wallet-panel");
 
-    dispatchEscape();
+    dispatchEscape(rendered);
     await settle();
     rendered = renderRoot(root, stores);
     expect(rendered.text).not.toContain("Signing opens when the covered market deploys");
@@ -596,5 +976,75 @@ describe("header wallet control", () => {
       (button) => button.label === SHORT,
     );
     expect(closedTrigger?.ariaExpanded).toBe(false);
+    expect(closedTrigger?.ariaControls).toBeUndefined();
+  });
+
+  it("clears a mismatched network error with Dismiss or Escape", async () => {
+    freighter.getNetwork.mockResolvedValue({
+      networkPassphrase: PUBLIC_PASSPHRASE,
+      network: "PUBLIC",
+    });
+    const stores = new Map<string, HookStore>();
+    const root = createElement(WalletControl, {
+      wallet: makeWallet(),
+      deployment: DEPLOYMENT,
+      preview: true,
+    });
+    let rendered = renderRoot(root, stores);
+    rendered = await clickButton(root, stores, rendered, "Connect wallet");
+    expect(rendered.alerts).toHaveLength(1);
+    rendered = await clickButton(root, stores, rendered, "Dismiss");
+    expect(rendered.alerts).toHaveLength(0);
+
+    rendered = await clickButton(root, stores, rendered, "Connect wallet");
+    expect(rendered.alerts).toHaveLength(1);
+    dispatchEscape(rendered);
+    await settle();
+    rendered = renderRoot(root, stores);
+    expect(rendered.alerts).toHaveLength(0);
+  });
+
+  it("closes the panel on an outside pointerdown", async () => {
+    const stores = new Map<string, HookStore>();
+    const root = createElement(WalletControl, {
+      wallet: makeWallet(),
+      deployment: DEPLOYMENT,
+      preview: true,
+    });
+    let rendered = renderRoot(root, stores);
+    rendered = await clickButton(root, stores, rendered, "Connect wallet");
+    expect(rendered.panel).toBeDefined();
+    dispatchPointerDown();
+    await settle();
+    rendered = renderRoot(root, stores);
+    expect(rendered.panel).toBeUndefined();
+    const trigger = rendered.buttons.find((button) => button.label === SHORT);
+    expect(trigger?.ariaExpanded).toBe(false);
+  });
+
+  it("rechecks the preview address on window focus", async () => {
+    const stores = new Map<string, HookStore>();
+    const root = createElement(WalletControl, {
+      wallet: makeWallet(),
+      deployment: DEPLOYMENT,
+      preview: true,
+    });
+    let rendered = renderRoot(root, stores);
+    rendered = await clickButton(root, stores, rendered, "Connect wallet");
+    expect(rendered.text).toContain(SHORT);
+    freighter.getNetwork.mockResolvedValue({
+      networkPassphrase: PUBLIC_PASSPHRASE,
+      network: "PUBLIC",
+    });
+    await dispatchFocus();
+    rendered = renderRoot(root, stores);
+    expect(rendered.text).not.toContain(SHORT);
+    expect(
+      rendered.buttons.some((button) => button.label === "Connect wallet"),
+    ).toBe(true);
+    expect(rendered.alerts[0]?.text).toContain(
+      "Freighter is on Stellar Mainnet. Switch it to Stellar Testnet and connect again.",
+    );
+    expect(rendered.text).not.toContain(PUBLIC_PASSPHRASE);
   });
 });

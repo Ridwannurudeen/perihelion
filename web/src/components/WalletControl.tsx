@@ -1,27 +1,56 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   readWalletChain,
   type WalletChainRead,
 } from "../lib/chain";
-import { NETWORK_LABEL, type Deployment } from "../lib/deployment";
+import {
+  LOCAL_PASSPHRASE,
+  NETWORK_LABEL,
+  TESTNET_PASSPHRASE,
+  type Deployment,
+} from "../lib/deployment";
 import { formatUnits, shortAddress } from "../lib/format";
 import type { WalletApi } from "../lib/useWallet";
 import {
   connectFreighterAddress,
   FREIGHTER_INSTALL_URL,
   freighterInstalled,
+  freighterSlotIssue,
   fundWithFriendbot,
+  readFreighterStatus,
 } from "../lib/wallet";
 import { WalletIcon } from "./icons";
 import { Spinner } from "./ui";
 
 interface ReadState {
   loading: boolean;
+  address: string | null;
   data: WalletChainRead | null;
   error: string | null;
 }
 
-const EMPTY_READ: ReadState = { loading: false, data: null, error: null };
+interface PanelError {
+  text: string;
+  title?: string;
+}
+
+const EMPTY_READ: ReadState = {
+  loading: false,
+  address: null,
+  data: null,
+  error: null,
+};
+
+const KNOWN_NETWORK_LABELS: Record<string, string> = {
+  [TESTNET_PASSPHRASE]: NETWORK_LABEL.testnet,
+  [LOCAL_PASSPHRASE]: NETWORK_LABEL.local,
+  "Public Global Stellar Network ; September 2015": "Stellar Mainnet",
+};
 
 function balanceLabel(
   value: bigint | null | undefined,
@@ -32,6 +61,69 @@ function balanceLabel(
   }
   if (trustline === false) return "no trustline";
   return "unknown";
+}
+
+function gatedBalanceLabel(read: WalletChainRead | null): string {
+  if (
+    read &&
+    read.gated === null &&
+    read.gatedTrustline === true &&
+    read.gatedAuthorized === false
+  ) {
+    return "deauthorized";
+  }
+  return balanceLabel(read?.gated, read?.gatedTrustline);
+}
+
+function freighterNetworkLabel(
+  passphrase: string | null,
+  network: string | null,
+): string {
+  if (passphrase && Object.hasOwn(KNOWN_NETWORK_LABELS, passphrase)) {
+    return KNOWN_NETWORK_LABELS[passphrase]!;
+  }
+  return network ?? "another network";
+}
+
+function shortIssueCopy(
+  deployment: Deployment,
+  issue: string,
+  networkPassphrase: string | null,
+  network: string | null,
+): PanelError {
+  const expected = NETWORK_LABEL[deployment.network];
+  if (/network mismatch/i.test(issue)) {
+    const actual = freighterNetworkLabel(networkPassphrase, network);
+    return {
+      text: `Freighter is on ${actual}. Switch it to ${expected} and connect again.`,
+      title: issue,
+    };
+  }
+  if (/account mismatch/i.test(issue)) {
+    return {
+      text: `Freighter switched accounts. Open the account you approved on ${expected} and connect again.`,
+      title: issue,
+    };
+  }
+  if (/did not report its network/i.test(issue)) {
+    return {
+      text: `Freighter did not report its network. Set it to ${expected} and connect again.`,
+      title: issue,
+    };
+  }
+  if (/did not report an account|Unlock the extension/i.test(issue)) {
+    return {
+      text: `Unlock Freighter with an account on ${expected} and connect again.`,
+      title: issue,
+    };
+  }
+  if (/account check failed/i.test(issue)) {
+    return {
+      text: `Could not read the Freighter account on ${expected}. Check the extension and try again.`,
+      title: issue,
+    };
+  }
+  return { text: issue, title: issue };
 }
 
 function looksMissingFreighter(message: string): boolean {
@@ -45,17 +137,14 @@ export function WalletControl({
 }: {
   wallet: WalletApi;
   deployment: Deployment;
-  preview: boolean;
+  preview: boolean | null;
 }) {
   const [previewAddress, setPreviewAddress] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<"connect" | "fund" | null>(null);
   const [missing, setMissing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [consoleIssue, setConsoleIssue] = useState<{
-    role: string;
-    message: string;
-  } | null>(null);
+  const [error, setError] = useState<PanelError | null>(null);
+  const [dismissedNotice, setDismissedNotice] = useState<string | null>(null);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const [readState, setReadState] = useState<ReadState>(EMPTY_READ);
   const [readTick, setReadTick] = useState(0);
@@ -64,33 +153,48 @@ export function WalletControl({
     text: string;
   } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const focusConnectRef = useRef(false);
 
+  const activeSlot = wallet.slots[wallet.activeRole];
+  const browserKey =
+    preview === false &&
+    (activeSlot?.mode === "local" || activeSlot?.mode === "imported");
   const activeAddress = wallet.activeSigner?.address ?? null;
-  const consoleBlocked =
-    consoleIssue !== null && consoleIssue.role === wallet.activeRole;
+  const notice = preview === false ? wallet.activeSignerIssue : null;
+  const noticeCopy = notice
+    ? shortIssueCopy(
+        deployment,
+        notice,
+        wallet.freighterStatus.networkPassphrase,
+        wallet.freighterStatus.network,
+      )
+    : null;
+  const visibleNotice =
+    notice && notice !== dismissedNotice ? noticeCopy : null;
   const roleKey = activeAddress
     ? `${wallet.activeRole}:${activeAddress}`
     : null;
   const visibleConsoleAddress =
-    !preview && !consoleBlocked && roleKey !== dismissedKey
-      ? activeAddress
-      : null;
-  const address = preview ? previewAddress : visibleConsoleAddress;
+    !notice && roleKey !== dismissedKey ? activeAddress : null;
+  const address =
+    preview === null ? null : preview ? previewAddress : visibleConsoleAddress;
 
   useEffect(() => {
     if (!open || !address) return;
     let cancelled = false;
-    setReadState({ loading: true, data: null, error: null });
+    setReadState({ loading: true, address, data: null, error: null });
     void readWalletChain(deployment, address)
       .then((data) => {
         if (!cancelled) {
-          setReadState({ loading: false, data, error: null });
+          setReadState({ loading: false, address, data, error: null });
         }
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
           setReadState({
             loading: false,
+            address,
             data: null,
             error: cause instanceof Error ? cause.message : String(cause),
           });
@@ -102,21 +206,84 @@ export function WalletControl({
   }, [open, address, deployment, readTick]);
 
   useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      setOpen(false);
-      triggerRef.current?.focus();
+    if (notice === null) setDismissedNotice(null);
+  }, [notice]);
+
+  useEffect(() => {
+    if (!previewAddress) return;
+    let cancelled = false;
+    const onFocus = () => {
+      void readFreighterStatus().then((status) => {
+        if (cancelled) return;
+        const issue = freighterSlotIssue(
+          previewAddress,
+          deployment.networkPassphrase,
+          status,
+        );
+        if (!issue) return;
+        setPreviewAddress(null);
+        setOpen(false);
+        setError(
+          shortIssueCopy(
+            deployment,
+            issue,
+            status.networkPassphrase,
+            status.network,
+          ),
+        );
+      });
     };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [previewAddress, deployment]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const root = rootRef.current;
+      if (root && event.target && !root.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [open]);
 
+  useEffect(() => {
+    if (address !== null || !focusConnectRef.current) return;
+    focusConnectRef.current = false;
+    triggerRef.current?.focus();
+  }, [address]);
+
+  const dismissMessages = () => {
+    setError(null);
+    setMissing(false);
+    if (notice) setDismissedNotice(notice);
+  };
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    setOpen(false);
+    dismissMessages();
+    triggerRef.current?.focus();
+  };
+
   const handleConnect = async () => {
+    if (preview === null) return;
+    if (browserKey) {
+      setError({
+        text: "This role uses a browser key. Change or remove it in the role's signer panel.",
+      });
+      return;
+    }
     setBusy("connect");
     setError(null);
     setMissing(false);
+    setDismissedNotice(null);
     setFundMessage(null);
     try {
       const installed = await freighterInstalled();
@@ -125,24 +292,45 @@ export function WalletControl({
         return;
       }
       if (preview) {
-        const connected = await connectFreighterAddress(
+        const result = await connectFreighterAddress(
           deployment.networkPassphrase,
         );
-        setPreviewAddress(connected);
+        if (!result.ok) {
+          if (result.issue) {
+            setError(
+              shortIssueCopy(
+                deployment,
+                result.issue,
+                result.networkPassphrase ?? null,
+                result.network ?? null,
+              ),
+            );
+          } else if (result.error && looksMissingFreighter(result.error)) {
+            setMissing(true);
+          } else {
+            setError({
+              text: result.error ?? "Freighter could not connect.",
+            });
+          }
+          return;
+        }
+        if (!result.address) {
+          setError({ text: "Freighter did not return an account." });
+          return;
+        }
+        setPreviewAddress(result.address);
         setOpen(true);
         return;
       }
       const result = await wallet.connectFreighter(wallet.activeRole);
       if (!result.ok) {
-        setError(result.error ?? "Freighter could not connect.");
+        setError({ text: result.error ?? "Freighter could not connect." });
         return;
       }
       if (result.notice) {
-        setConsoleIssue({ role: wallet.activeRole, message: result.notice });
         setOpen(false);
         return;
       }
-      setConsoleIssue(null);
       setDismissedKey(null);
       setOpen(true);
     } catch (cause) {
@@ -150,7 +338,7 @@ export function WalletControl({
       if (looksMissingFreighter(message)) {
         setMissing(true);
       } else {
-        setError(message);
+        setError({ text: message });
       }
     } finally {
       setBusy(null);
@@ -176,6 +364,7 @@ export function WalletControl({
     setError(null);
     setMissing(false);
     setFundMessage(null);
+    focusConnectRef.current = true;
     if (preview) {
       setPreviewAddress(null);
     } else if (roleKey) {
@@ -183,29 +372,76 @@ export function WalletControl({
     }
   };
 
-  const snapshot = readState.data;
-  const notice = consoleBlocked ? consoleIssue.message : null;
+  const currentRead =
+    address !== null && readState.address === address ? readState : null;
+  const readsLoading = currentRead === null || currentRead.loading;
+  const snapshot =
+    currentRead !== null && !currentRead.loading ? currentRead.data : null;
+  const readError =
+    currentRead !== null && !currentRead.loading ? currentRead.error : null;
   const short = address ? shortAddress(address) : null;
 
+  const xlmLabel = readsLoading
+    ? "reading…"
+    : snapshot === null
+      ? "unknown"
+      : snapshot.xlmFunded === true
+        ? "funded"
+        : snapshot.xlmFunded === false
+          ? "not funded yet"
+          : "unknown";
+  const gatedLabel = readsLoading
+    ? "reading…"
+    : gatedBalanceLabel(snapshot);
+  const gatedAuthLabel = readsLoading
+    ? "reading…"
+    : snapshot === null || snapshot.gatedAuthorized === null
+      ? "unknown"
+      : snapshot.gatedAuthorized
+        ? "authorized"
+        : "not authorized";
+  const usdcLabel = readsLoading
+    ? "reading…"
+    : balanceLabel(snapshot?.usdc, snapshot?.usdcTrustline);
+  const noteLabel = readsLoading
+    ? "reading…"
+    : balanceLabel(snapshot?.note, snapshot?.noteTrustline);
+
   return (
-    <div className="wallet-control">
+    <div
+      className="wallet-control"
+      ref={rootRef}
+      onKeyDown={handleKeyDown}
+    >
       {address && short ? (
         <button
           ref={triggerRef}
           type="button"
           className="btn btn-small btn-header wallet-trigger"
           onClick={() => setOpen((value) => !value)}
-          aria-haspopup="dialog"
           aria-expanded={open}
-          aria-controls="wallet-panel"
-          aria-label={`Wallet ${short} ${address}`}
+          aria-controls={open ? "wallet-panel" : undefined}
+          aria-label={`${browserKey ? "Browser key" : "Wallet"} ${short} ${address}`}
           title={address}
         >
           <WalletIcon />
           <span className="wallet-short">{short}</span>
+          {browserKey ? (
+            <span className="wallet-key-label">Browser key</span>
+          ) : null}
+        </button>
+      ) : preview === null ? (
+        <button
+          type="button"
+          className="btn btn-small btn-header wallet-trigger"
+          disabled
+        >
+          <WalletIcon />
+          Reading network…
         </button>
       ) : (
         <button
+          ref={triggerRef}
           type="button"
           className="btn btn-small btn-header wallet-trigger"
           onClick={() => void handleConnect()}
@@ -224,21 +460,48 @@ export function WalletControl({
 
       {missing ? (
         <div className="wallet-error" role="alert">
-          Freighter is not installed in this browser.{" "}
-          <a href={FREIGHTER_INSTALL_URL} target="_blank" rel="noreferrer">
-            Get Freighter
-          </a>{" "}
-          and reload this page.
+          <span>
+            Freighter is not installed in this browser.{" "}
+            <a href={FREIGHTER_INSTALL_URL} target="_blank" rel="noreferrer">
+              Get Freighter
+            </a>{" "}
+            and reload this page.
+          </span>
+          <button
+            type="button"
+            className="wallet-dismiss"
+            onClick={dismissMessages}
+          >
+            Dismiss
+          </button>
         </div>
       ) : null}
       {error ? (
-        <div className="wallet-error" role="alert">
-          {error}
+        <div className="wallet-error" role="alert" title={error.title}>
+          <span>{error.text}</span>
+          <button
+            type="button"
+            className="wallet-dismiss"
+            onClick={dismissMessages}
+          >
+            Dismiss
+          </button>
         </div>
       ) : null}
-      {notice ? (
-        <div className="wallet-error" role="alert">
-          {notice}
+      {visibleNotice ? (
+        <div
+          className="wallet-error"
+          role="alert"
+          title={visibleNotice.title}
+        >
+          <span>{visibleNotice.text}</span>
+          <button
+            type="button"
+            className="wallet-dismiss"
+            onClick={dismissMessages}
+          >
+            Dismiss
+          </button>
         </div>
       ) : null}
 
@@ -246,17 +509,18 @@ export function WalletControl({
         <section
           id="wallet-panel"
           className="wallet-panel"
-          role="dialog"
-          aria-label="Wallet details"
+          aria-labelledby="wallet-panel-title"
         >
           <div className="wallet-panel-head">
             <div>
-              <div className="eyebrow">Connected wallet</div>
+              <div className="eyebrow" id="wallet-panel-title">
+                {browserKey ? "Browser key" : "Connected wallet"}
+              </div>
               <code className="wallet-full-address" title={address}>
                 {address}
               </code>
             </div>
-            {readState.loading ? <Spinner label="Reading…" /> : null}
+            {readsLoading ? <Spinner label="Reading…" /> : null}
           </div>
 
           {preview ? (
@@ -268,47 +532,29 @@ export function WalletControl({
           <dl className="wallet-reads">
             <div>
               <dt>XLM</dt>
-              <dd>
-                {snapshot === null
-                  ? "unknown"
-                  : snapshot.xlmFunded === true
-                    ? "funded"
-                    : snapshot.xlmFunded === false
-                      ? "not funded yet"
-                      : "unknown"}
-              </dd>
+              <dd>{xlmLabel}</dd>
             </div>
             <div>
               <dt>GATED balance</dt>
-              <dd>
-                {balanceLabel(snapshot?.gated, snapshot?.gatedTrustline)}
-              </dd>
+              <dd>{gatedLabel}</dd>
             </div>
             <div>
               <dt>GATED authorization</dt>
-              <dd>
-                {snapshot === null || snapshot.gatedAuthorized === null
-                  ? "unknown"
-                  : snapshot.gatedAuthorized
-                    ? "authorized"
-                    : "not authorized"}
-              </dd>
+              <dd>{gatedAuthLabel}</dd>
             </div>
             <div>
               <dt>USDC balance</dt>
-              <dd>
-                {balanceLabel(snapshot?.usdc, snapshot?.usdcTrustline)}
-              </dd>
+              <dd>{usdcLabel}</dd>
             </div>
             <div>
               <dt>NOTE balance</dt>
-              <dd>{balanceLabel(snapshot?.note, snapshot?.noteTrustline)}</dd>
+              <dd>{noteLabel}</dd>
             </div>
           </dl>
 
-          {readState.error ? (
+          {readError ? (
             <p className="wallet-panel-error">
-              Some chain reads failed: {readState.error}
+              Some chain reads failed: {readError}
             </p>
           ) : null}
 
@@ -328,13 +574,15 @@ export function WalletControl({
                 )}
               </button>
             ) : null}
-            <button
-              type="button"
-              className="btn btn-small btn-quiet"
-              onClick={handleDisconnect}
-            >
-              Disconnect
-            </button>
+            {!browserKey ? (
+              <button
+                type="button"
+                className="btn btn-small btn-quiet"
+                onClick={handleDisconnect}
+              >
+                Disconnect
+              </button>
+            ) : null}
           </div>
           {fundMessage ? (
             <p

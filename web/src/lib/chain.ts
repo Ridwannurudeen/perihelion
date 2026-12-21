@@ -605,13 +605,17 @@ export async function readWalletChain(
   address: string,
 ): Promise<WalletChainRead> {
   const server = rpcServer(deployment);
-  const [gatedClient, usdcClient] = await Promise.all([
-    getSacClient(deployment, deployment.contracts.gated),
-    getSacClient(deployment, deployment.contracts.usdc),
-  ]);
   const note = new NoteClient(
     clientOptions(deployment, deployment.contracts.note),
   );
+  const readAsset = async (contractId: string): Promise<BalanceRead> => {
+    try {
+      const client = await getSacClient(deployment, contractId);
+      return await readSacBalanceState(client, address);
+    } catch {
+      return { balance: null, trustline: null };
+    }
+  };
   const [
     gatedState,
     usdcState,
@@ -619,8 +623,8 @@ export async function readWalletChain(
     gatedAuthorized,
     xlmFunded,
   ] = await Promise.all([
-    readSacBalanceState(gatedClient, address),
-    readSacBalanceState(usdcClient, address),
+    readAsset(deployment.contracts.gated),
+    readAsset(deployment.contracts.usdc),
     readOptional(note.balance({ id: address })),
     readGatedAuthorization(deployment, address),
     readAccountFunded(server, address),
