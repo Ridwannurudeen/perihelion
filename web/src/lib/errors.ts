@@ -100,7 +100,7 @@ const EXPLANATIONS: Record<string, string> = {
   "escrow.NothingToClaim":
     "There is no releasable GATED or unused USDC left in this escrow.",
   "escrow.TopupTooLow":
-    "Max top-up is below the shortfall. On the reserve path it must cover the Blend debt above the escrow's usable cash; on the cover-fill path it must cover the cover's decayed bid above that cash, which is pulled before the fill.",
+    "Max top-up is below the shortfall. On the reserve path it must cover the Blend debt above the escrow's usable cash; on the cover-fill path it must cover the cover's decayed bid above that cash. The contract pulls the whole max top-up first and refunds the unused part after the call.",
   "escrow.MaxBelowDebt":
     "The max repay is below the current Blend debt. Use at least the displayed debt; a partial liquidation auction filled from the cover can need 1 stroop more.",
   "escrow.NoteBorrowable":

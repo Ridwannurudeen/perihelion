@@ -131,6 +131,7 @@ function context(
     loan?: LoanSnapshot;
     signerUsdc?: bigint | null;
     active?: boolean;
+    market?: MarketSnapshot;
   } = {},
 ): ConsoleContext {
   const signer = {
@@ -153,7 +154,7 @@ function context(
     : null;
   return {
     deployment: DEPLOYMENT,
-    market: MARKET,
+    market: overrides.market ?? MARKET,
     loanRefs: [{ escrow: ESCROW }],
     selectedEscrow: ESCROW,
     selectedLoan: overrides.loan ?? LOAN,
@@ -237,5 +238,53 @@ describe("unknown zero-debt residual collateral previews", () => {
     expect(rendered).toContain("the unused part comes back");
     expect(rendered).not.toContain("below the whole max top-up");
     expect(rendered).not.toMatch(/<button[^>]*disabled[^>]*>Settle loan<\/button>/);
+  });
+
+  it("explains that settle pulls the whole max top-up and refunds the unused part without an auction estimate", () => {
+    const rendered = renderToStaticMarkup(
+      createElement(SettleCard, {
+        ctx: context({
+          loan: { ...SETTLE_LOAN, auctionState: "unknown" },
+          active: true,
+        }),
+      }),
+    );
+    expect(rendered).toContain(
+      "the contract pulls that whole amount first and refunds the unused part after the call",
+    );
+    expect(rendered).not.toContain("caps its pull at this amount");
+  });
+
+  it("explains the whole max top-up pull and refund on the cover-fill path", () => {
+    const coverFillLoan: LoanSnapshot = {
+      ...SETTLE_LOAN,
+      noteCollateralRaw: 100n * ONE,
+      noteBacking: 100n * ONE,
+      debt: 20n * ONE,
+      usdcCash: 0n,
+      auctionState: "present",
+      auction: {
+        block: 100,
+        bid: [{ asset: MARKET.usdcReserve.asset, amount: 10n * ONE }],
+        lot: [{ asset: MARKET.noteReserve.asset, amount: 100n * ONE }],
+        usdcDRate: 1_000_000_000_000n,
+        noteBRate: 1_000_000_000_000n,
+      },
+    };
+    const rendered = renderToStaticMarkup(
+      createElement(SettleCard, {
+        ctx: context({
+          loan: coverFillLoan,
+          market: { ...MARKET, ledger: 300 },
+          active: true,
+        }),
+      }),
+    );
+    expect(rendered).toContain(
+      "whole max top-up is pulled before the fill and any unused part is refunded after it",
+    );
+    expect(rendered).not.toContain(
+      "top-up covers any bid above that and is pulled before the fill",
+    );
   });
 });

@@ -167,7 +167,7 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
               : loan.debt === 0n
                 ? "Expected path: Blend holds no debt for this escrow (a full liquidation fill clears it), so settle only burns any NOTE left and pools any orphaned NOTE; the reserve stays for the buyer's claim."
                 : plan.branch === "coverFill"
-                  ? `Expected path: the auction is live with all remaining NOTE in its lot and the debt is above the buyer's share, so the cover fills the decayed auction and the backstop absorbs the residual debt. The escrow pays the cover's bid from up to ${formatUnits(plan.usable)} USDC of reserve; the caller's top-up covers any bid above that and is pulled before the fill.`
+                  ? `Expected path: the auction is live with all remaining NOTE in its lot and the debt is above the buyer's share, so the cover fills the decayed auction and the backstop absorbs the residual debt. The escrow pays the cover's bid from up to ${formatUnits(plan.usable)} USDC of reserve; the caller's whole max top-up is pulled before the fill and any unused part is refunded after it.`
                   : plan.usable < loan.usdcCash
                     ? `Expected path: repay from the reserve, capped at the buyer's share (${formatUnits(plan.usable)} USDC); the caller tops up the rest of the debt.`
                     : "Expected path: repay the debt from the escrow's cash; the caller tops up any shortfall."}
@@ -188,7 +188,7 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
         htmlFor={`settle-topup-${role}`}
         hint={
           loan && loanPlan && !loanPlan.supported
-            ? "No estimate is shown while the auction state is unknown. Enter the maximum USDC you are willing to contribute; the contract caps its pull at this amount."
+            ? "No estimate is shown while the auction state is unknown. Enter the maximum USDC you are willing to contribute; the contract pulls that whole amount first and refunds the unused part after the call."
             : "Prefilled with 0.1% on top of the debt (or the cover's decayed bid) for interest accrued since the last read, minus the escrow cash the contract will use. Settle pulls the whole max top-up from your USDC balance and the unused part comes back after the call, so you must hold at least this amount before signing."
         }
         error={

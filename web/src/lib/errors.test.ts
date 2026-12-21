@@ -192,6 +192,16 @@ describe("every Perihelion contract error has a readable explanation", () => {
     expect(decoded.explanation).toContain("500");
   });
 
+  it("explains TopupTooLow with the whole max top-up pull and refund", () => {
+    const decoded = describeError("Error(Contract, #5)", {
+      sources: ["escrow"],
+    });
+    expect(decoded.short).toBe("EscrowError.TopupTooLow (#5)");
+    expect(decoded.explanation).toContain("pulls the whole max top-up first");
+    expect(decoded.explanation).toContain("refunds the unused part after the call");
+    expect(decoded.explanation).not.toContain("which is pulled before the fill");
+  });
+
   it("names the two-step redemption errors", () => {
     expect(
       describeError("Error(Contract, #12)", { sources: ["cover"] }).short,

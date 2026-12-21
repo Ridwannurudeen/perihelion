@@ -1,16 +1,16 @@
 /**
  * Mirrors `covered-escrow::settle` so the settle card can say, before the
- * call, which path the contract will take and how much top-up it can pull.
+ * call, which path the contract will take and how much max top-up the caller
+ * must hold.
  *
  * - `coverFill`: the auction's lot is all the NOTE the escrow has left, part
  *   of the NOTE collateral was already seized, the auction has run at least
  *   200 ledgers (`FULL_BID_BLOCKS`), and the debt is above the
  *   buyer's fair share (`reserve × kept ÷ collateral_amount`). The contract
- *   estimates the decayed cover bid (`auction_bid`), pulls the caller's
- *   shortfall above the usable reserve before the fill, bounded by
- *   `max_topup`, then has the cover fill the auction, reconciles the exact
- *   difference and refunds any excess. Blend moves the residual debt to the
- *   backstop.
+ *   estimates the decayed cover bid (`auction_bid`), pulls the caller's whole
+ *   max top-up before the fill, then has the cover fill the auction,
+ *   reconciles the exact difference and refunds the unused part after the
+ *   fill. Blend moves the residual debt to the backstop.
  * - `reserve`: the escrow repays the debt from its cash (capped at the buyer's
  *   share when collateral was seized and the debt exceeds that share) and the
  *   caller tops up the rest.
@@ -160,8 +160,8 @@ export function settlePlan(input: SettleInputs): SettlePlan {
  * Top-up to prefill. The snapshot's debt (or decayed cover bid) uses the
  * current ledger and stored d_rate, and interest accrues until the call
  * lands, so the margin goes on the whole owed amount before the escrow's
- * usable cash is subtracted. The contract pulls only its estimated shortfall
- * (bounded by max top-up) and refunds any excess after the fill.
+ * usable cash is subtracted. The contract pulls the whole max top-up and
+ * refunds the unused part after the fill.
  */
 export function suggestedTopup(input: SettleInputs, plan: SettlePlan): bigint {
   const owed = plan.branch === "coverFill" ? plan.auctionBidUsdc : input.debt;
