@@ -648,8 +648,9 @@ describe("generated evidence parser", () => {
       `href="https://stellar.expert/explorer/testnet/tx/${HASH_A}"`,
     );
     expect(rendered).toContain("make verify-demo");
-    expect(rendered).toContain("is planned");
-    expect(rendered).toContain("does not exist yet");
+    expect(rendered).toContain(
+      "not yet on a recorded testnet covered-market run",
+    );
     expect(rendered).not.toContain("verifier is");
 
     const pendingData = validEvidence();

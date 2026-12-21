@@ -52,7 +52,7 @@ function readTitleHistory(): unknown {
 }
 
 /**
- * Serve `../deployments/testnet.json` (written by the ops lane) and
+ * Serve `../deployments/testnet.json` (written by `make demo NETWORK=testnet`) and
  * `../deployments/local.json` (written by `scripts/local/deploy.sh`) in dev
  * and preview, and copy each into the build when it exists. A missing file
  * answers 404 so the app can show its honest "not deployed yet" screen.

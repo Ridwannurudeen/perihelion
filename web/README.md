@@ -710,7 +710,7 @@ yet, and distinguishes current source behavior from the historical desk.
 
 ## Tests and files
 
-`npm test` runs the Vitest suite (30 test files, 332 tests in this checkout).
+`npm test` runs the Vitest suite (31 test files, 334 tests in this checkout).
 
 - `src/components/LegacySignerNotice.test.tsx` — legacy signer recovery notice
   deletion: retains the notice on a failed delete and dismisses it only after

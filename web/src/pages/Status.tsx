@@ -81,10 +81,10 @@ export default function Status({ rawEvidence }: StatusProps) {
         <p>
           Two covered loans exercise both exits on Stellar testnet. Loan A is
           repaid in USDC; Loan B is liquidated and its NOTE redeemed after the
-          holder is authorized. The planned preset is 20 GATED collateral, a 20
-          USDC buyer reserve and a 17 USDC draw. Observed values below come
-          only from the generated evidence file; until that file exists every
-          result stays pending.
+          holder is authorized. The demonstration preset is 20 GATED
+          collateral, a 20 USDC buyer reserve and a 17 USDC draw. Observed
+          values below come only from the generated evidence file; until that
+          file exists every result stays pending.
         </p>
         {!evidence.loaded ? (
           <p className="trace-pending" role="status">
@@ -170,10 +170,11 @@ export default function Status({ rawEvidence }: StatusProps) {
         <p className="trace-foot">
           Evidence comes from <code>deployments/evidence.json</code>, read at
           build time. Verified observations are displayed exactly as recorded
-          there and are never inferred from a price difference. An independent
-          verifier command, <code>make verify-demo</code>, is planned; that
-          Makefile target does not exist yet, so today verification relies on
-          the repository tests and recorded transactions.
+          there and are never inferred from a price difference. The read-only
+          command <code>make verify-demo NETWORK=testnet RUN=&lt;run&gt;</code>{" "}
+          (<code>keeper/src/verify-demo.ts</code>) checks a recorded run's
+          receipts, token movements and on-chain state. It has been exercised
+          on a local run, not yet on a recorded testnet covered-market run.
         </p>
       </section>
 
