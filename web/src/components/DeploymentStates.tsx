@@ -152,7 +152,7 @@ export function ReadinessStrip({ readiness }: { readiness: MarketReadiness }) {
           {readiness.demo.status === "recorded"
             ? "recorded"
             : readiness.demo.status === "pending"
-              ? "pending · runs 26–28 Dec"
+              ? "pending · runs 26–27 Dec"
               : "unknown"}
         </strong>
       </div>

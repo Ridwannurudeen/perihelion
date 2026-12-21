@@ -19,7 +19,7 @@ deployment file exists the app shows a clear **not deployed yet** state.
 The public site keeps `/status#trace` as **Trace a loan**: Loan A and Loan B
 side by side, driven only by the generated `deployments/evidence.json` read at
 build time. Until that file exists every observed result says
-“Pending · runs 26–28 Dec”; no values or transaction links are invented.
+“Pending · runs 26–27 Dec”; no values or transaction links are invented.
 `/app` adds a guided participant checklist (funding, trustlines, issuer
 approvals, buyer and borrower signatures, escrow approval, draw and exit) and
 the 20/20/17 demonstration preset.
@@ -187,7 +187,7 @@ likely to write:
 
 `/status#trace` reads this file at build time (`__EVIDENCE__`), and
 `/deployments/evidence.json` is served/copied when present. If the file is
-missing or fails schema validation the page says “Pending · runs 26–28 Dec”
+missing or fails schema validation the page says “Pending · runs 26–27 Dec”
 and shows no invented values.
 
 The parser validates the schema strictly:

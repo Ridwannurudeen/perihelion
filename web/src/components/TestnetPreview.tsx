@@ -193,7 +193,7 @@ export function TestnetPreview({
               <span>Completed demo</span>
               <strong className={`state-demo-${readiness.demo.status}`}>
                 {readiness.demo.status === "pending"
-                  ? "pending · runs 26–28 Dec"
+                  ? "pending · runs 26–27 Dec"
                   : readiness.demo.status}
               </strong>
             </li>

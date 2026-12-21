@@ -88,7 +88,7 @@ export default function Status({ rawEvidence }: StatusProps) {
         </p>
         {!evidence.loaded ? (
           <p className="trace-pending" role="status">
-            <strong>Pending · runs 26–28 Dec.</strong>{" "}
+            <strong>Pending · runs 26–27 Dec.</strong>{" "}
             {evidence.error
               ? `Evidence could not be read (${evidence.error}); no values are shown.`
               : "No generated evidence is published yet, so no result values or transaction links are shown."}
@@ -123,10 +123,10 @@ export default function Status({ rawEvidence }: StatusProps) {
                       {a ??
                         (notApplicableForA
                           ? "Not applicable"
-                          : "Pending · runs 26–28 Dec")}
+                          : "Pending · runs 26–27 Dec")}
                     </td>
                     <td className={b ? "trace-recorded" : "trace-pending-cell"}>
-                      {b ?? "Pending · runs 26–28 Dec"}
+                      {b ?? "Pending · runs 26–27 Dec"}
                     </td>
                   </tr>
                 );
@@ -141,7 +141,7 @@ export default function Status({ rawEvidence }: StatusProps) {
               <h3>Loan {loan} observed transactions</h3>
               {record.transactions.length === 0 ? (
                 <p className="trace-pending-cell">
-                  Pending · runs 26–28 Dec. No transaction is listed for Loan{" "}
+                  Pending · runs 26–27 Dec. No transaction is listed for Loan{" "}
                   {loan} yet.
                 </p>
               ) : (
@@ -264,22 +264,19 @@ export default function Status({ rawEvidence }: StatusProps) {
             <tr>
               <th scope="row">26 Dec</th>
               <td>
-                Apply the reserve after unlock, deploy the remaining contracts
-                and run Loan A (repayment) and Loan B (liquidation).
+                Apply the reserve after unlock, deploy the remaining
+                contracts and run Loan A (repayment) and Loan B
+                (liquidation), then request redemption straight after. The
+                cover burns the holder’s NOTE and records the earliest ledger
+                for payout.
               </td>
             </tr>
             <tr>
               <th scope="row">27 Dec</th>
               <td>
-                Request redemption. The cover burns the holder’s NOTE and
-                records the earliest ledger for payout.
-              </td>
-            </tr>
-            <tr>
-              <th scope="row">28 Dec</th>
-              <td>
-                Complete redemption once 17,280 ledgers have passed. The ledger
-                count determines readiness, so the exact time can change.
+                Complete redemption once 17,280 ledgers have passed, about 24
+                hours after the request. The ledger count determines
+                readiness, so the exact time can change.
               </td>
             </tr>
           </tbody>

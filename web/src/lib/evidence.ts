@@ -1017,13 +1017,13 @@ export function demoCompletionFromEvidence(
     return {
       status: "pending",
       detail:
-        "The two-loan demonstration is pending, runs 26–28 Dec: no validated evidence is loaded.",
+        "The two-loan demonstration is pending, runs 26–27 Dec: no validated evidence is loaded.",
     };
   }
   if (evidence.network !== network) {
     return {
       status: "pending",
-      detail: `The demonstration is pending, runs 26–28 Dec: evidence is for ${evidence.network ?? "an unknown network"}, not ${network}.`,
+      detail: `The demonstration is pending, runs 26–27 Dec: evidence is for ${evidence.network ?? "an unknown network"}, not ${network}.`,
     };
   }
   const a = evidence.loans.A;

@@ -10,7 +10,7 @@
 # threshold with less than 50% queued for withdrawal, the NOTE reserve is
 # applied or still queued (or its unlock has passed and it can be applied), and
 # every pool reserve has a fresh oracle price. A future NOTE unlock is reported
-# as PENDING; it does not fail the check for the planned 26-28 Dec demo.
+# as PENDING; it does not fail the check for the planned 26-27 Dec demo.
 set -uo pipefail
 
 S=${STELLAR:-$HOME/.local/bin/stellar}
@@ -519,7 +519,7 @@ done
 printf '\n'
 if [ "$FAILS" -eq 0 ]; then
   if [ "$WARNINGS" -gt 0 ]; then
-    printf 'HEALTH: PASS with %d warning(s); nothing blocks the 26-28 Dec demo window (read-only, no transactions sent)\n' "$WARNINGS"
+    printf 'HEALTH: PASS with %d warning(s); nothing blocks the 26-27 Dec demo window (read-only, no transactions sent)\n' "$WARNINGS"
   else
     printf 'HEALTH: PASS; pool active and funded for the demo (read-only, no transactions sent)\n'
   fi

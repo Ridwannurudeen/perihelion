@@ -659,7 +659,7 @@ describe("generated evidence parser", () => {
     const pendingRendered = renderToStaticMarkup(
       createElement(Status, { rawEvidence: pendingData }),
     );
-    expect(pendingRendered).toContain("Pending · runs 26–28 Dec");
+    expect(pendingRendered).toContain("Pending · runs 26–27 Dec");
     expect(pendingRendered).not.toContain("Repaid and GATED returned");
 
     const invalid = renderToStaticMarkup(

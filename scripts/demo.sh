@@ -1875,9 +1875,9 @@ if [ "$NETWORK" = local ]; then
   echo "Keeper deployment file for this scripted run: KEEPER_DEPLOYMENT=deployments/local-demo.json (RPC $RPC)"
 fi
 cat <<EOF
-Next command (request day, 27 Dec):
+Next command (request on 26 Dec, right after this run):
   make demo-request NETWORK=$NETWORK RUN=$RUN
 
-After 17,280 ledgers (completion day, 28 Dec):
+After 17,280 ledgers (completion day, 27 Dec):
   make demo-complete NETWORK=$NETWORK RUN=$RUN
 EOF
