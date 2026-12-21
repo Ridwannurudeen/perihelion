@@ -1191,6 +1191,191 @@ EOF
   )
   expect gate_post_check_retries_then_succeeds
 
+  health_checks_expiry_balances_and_holder_usdc() (
+    dir=$(mktemp -d "$ROOT/.health-check-test.XXXXXX") || return 1
+    trap 'kill "${rpc_pid:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
+    cp "$SCRIPTS/testnet/health.sh" "$dir/health.sh"
+    ledger_at="2026-12-22T12:00:00Z"
+    ledger_epoch=$(python3 -c 'import datetime,sys; print(int(datetime.datetime.strptime(sys.argv[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()))' "$ledger_at")
+    cat >"$dir/gate_a.env" <<EOF
+POOL=CPOOLHEALTH
+ORACLE=CORACLEHEALTH
+NOTE_ADDR=CNOTEHEALTH
+GATED=CGATEDHEALTH
+NOTE_INDEX=2
+NOTE_UNLOCK_AT=2026-12-26T13:47:55Z
+EOF
+    cat >"$dir/gate_f.env" <<'EOF'
+PROBE=CPROBEHEALTH
+CASH=CCASHHEALTH
+DESK=CDESKHEALTH
+EOF
+    python3 - "$dir/keys.map" tidelock-admin tidelock-gissuer tidelock-whale tidelock-holder \
+      tidelock-desk tidelock-pissuer tidelock-u1 tidelock-u2 tidelock-u3 tidelock-u5 \
+      tidelock-bok tidelock-blim tidelock-bnone <<'PY'
+import sys
+path, *names = sys.argv[1:]
+alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+lines = []
+for i, name in enumerate(names):
+    addr = "G" + "".join(alphabet[(i * 37 + j * 11) % 32] for j in range(55))
+    lines.append(f"{name} {addr}")
+open(path, "w").write("\n".join(lines) + "\n")
+PY
+    mkdir -p "$dir/accounts"
+    python3 - "$dir/keys.map" "$dir/accounts" <<'PY'
+import json, os, sys
+keys, out = sys.argv[1:3]
+for line in open(keys):
+    name, addr = line.split()
+    balances = [
+        {"asset_type": "native", "balance": "1000.0000000", "selling_liabilities": "0.0000000"},
+    ]
+    if name == "tidelock-holder":
+        balances.append({"asset_type": "credit_alphanum4", "asset_code": "USDC",
+                         "asset_issuer": "GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56",
+                         "balance": "100.0000000", "selling_liabilities": "0.0000000"})
+    json.dump({"subentry_count": 0, "num_sponsoring": 0, "num_sponsored": 0,
+               "sequence": "100", "balances": balances},
+              open(os.path.join(out, addr + ".json"), "w"))
+PY
+    cat >"$dir/stellar" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-} ${2:-}" = "keys address" ]; then
+  awk -v k="$3" '$1 == k { print $2 }' "$KEYS_MAP"
+  exit 0
+fi
+if [ "${1:-} ${2:-}" = "xdr encode" ]; then
+  echo XDRKEY
+  exit 0
+fi
+if [ "${1:-} ${2:-}" = "contract read" ]; then
+  exit 1
+fi
+if [ "${1:-} ${2:-}" = "contract invoke" ]; then
+  all="$*"
+  case "$all" in
+    *"get_config"*) echo '{"status":1}' ;;
+    *"is_pool"*) echo 'true' ;;
+    *"pool_data"*) echo '{"blnd":"10000000000000","usdc":"1000000000","shares":"1000000000","tokens":"1000000000","q4w_pct":0,"token_spot_price":"10000000"}' ;;
+    *"user_balance"*) echo '{"q4w":[]}' ;;
+    *"get_total_supply"*) echo '"1000000000"' ;;
+    *"get_balance"*) echo '"1000000000"' ;;
+    *"get_reserve_list"*) echo '["CUSDCHEALTH","CGATEDHEALTH","CNOTEHEALTH"]' ;;
+    *" assets"*) echo '[{"Stellar":"CUSDCHEALTH"},{"Stellar":"CGATEDHEALTH"},{"Stellar":"CNOTEHEALTH"}]' ;;
+    *" decimals"*) echo '7' ;;
+    *" resolution"*) echo '300' ;;
+    *" last_timestamp"*) echo "$HEALTH_EPOCH" ;;
+    *" lastprice"*) printf '{"price":"10000000","timestamp":"%s"}\n' "$HEALTH_EPOCH" ;;
+    *) exit 1 ;;
+  esac
+  exit 0
+fi
+exit 1
+EOF
+    chmod +x "$dir/stellar"
+    cat >"$dir/rpc.py" <<'PY'
+import http.server, json, pathlib, sys
+spec_file = pathlib.Path(sys.argv[1])
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length) or b"{}")
+        method = body.get("method")
+        if method == "getHealth":
+            payload = {"jsonrpc": "2.0", "id": 1, "result": {"status": "healthy"}}
+        elif method == "getLedgerEntries":
+            spec = json.loads(spec_file.read_text())
+            keys = (body.get("params") or {}).get("keys") or []
+            entries = [{"key": k, "xdr": "AAAA", "liveUntilLedgerSeq": spec["liveUntilLedgerSeq"],
+                        "lastModifiedLedgerSeq": 6400000} for k in keys]
+            payload = {"jsonrpc": "2.0", "id": 1, "result": {"entries": entries}}
+        else:
+            payload = {"jsonrpc": "2.0", "id": 1, "result": {}}
+        data = json.dumps(payload).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def log_message(self, *args):
+        pass
+http.server.HTTPServer(("127.0.0.1", 8039), Handler).serve_forever()
+PY
+    printf '{"liveUntilLedgerSeq":6700000}\n' >"$dir/ledger.json"
+    python3 "$dir/rpc.py" "$dir/ledger.json" >/dev/null 2>&1 &
+    rpc_pid=$!
+    sleep 0.5
+    export KEYS_MAP="$dir/keys.map" ACCOUNT_DIR="$dir/accounts" HEALTH_EPOCH="$ledger_epoch"
+    export HEALTH_LEDGER_AT="$ledger_at"
+    curl() {
+      local url=${*: -1}
+      case "$url" in
+        */accounts/*) cat "$ACCOUNT_DIR/${url##*/}.json" ;;
+        */ledgers\?*)
+          printf '{"_embedded":{"records":[{"closed_at":"%s","sequence":6400000,"base_reserve_in_stroops":5000000}]}}\n' "$HEALTH_LEDGER_AT"
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    export -f curl
+    run_health() {
+      STELLAR="$dir/stellar" PERIHELION_RPC="http://127.0.0.1:8039" bash "$dir/health.sh" >"$dir/out.log" 2>&1
+    }
+    reset_health() {
+      python3 - "$dir/keys.map" "$dir/accounts" <<'PY'
+import json, os, sys
+keys, out = sys.argv[1:3]
+for line in open(keys):
+    name, addr = line.split()
+    balances = [{"asset_type": "native", "balance": "1000.0000000", "selling_liabilities": "0.0000000"}]
+    if name == "tidelock-holder":
+        balances.append({"asset_type": "credit_alphanum4", "asset_code": "USDC",
+                         "asset_issuer": "GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56",
+                         "balance": "100.0000000", "selling_liabilities": "0.0000000"})
+    json.dump({"subentry_count": 0, "num_sponsoring": 0, "num_sponsored": 0,
+               "sequence": "100", "balances": balances},
+              open(os.path.join(out, addr + ".json"), "w"))
+PY
+      printf '{"liveUntilLedgerSeq":6700000}\n' >"$dir/ledger.json"
+    }
+    reset_health
+    run_health || { cat "$dir/out.log" >&2; return 1; }
+    grep -q '^HEALTH: PASS' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
+    printf '{"liveUntilLedgerSeq":6401000}\n' >"$dir/ledger.json"
+    if run_health; then cat "$dir/out.log" >&2; return 1; fi
+    grep -q 'expires' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
+    reset_health
+    python3 - "$dir/keys.map" "$dir/accounts" <<'PY'
+import json, os, sys
+for line in open(sys.argv[1]):
+    name, addr = line.split()
+    if name == "tidelock-admin":
+        path = os.path.join(sys.argv[2], addr + ".json")
+        data = json.load(open(path))
+        data["balances"][0]["balance"] = "5.0000000"
+        json.dump(data, open(path, "w"))
+PY
+    if run_health; then cat "$dir/out.log" >&2; return 1; fi
+    grep -q 'spendable XLM' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
+    reset_health
+    python3 - "$dir/keys.map" "$dir/accounts" <<'PY'
+import json, os, sys
+for line in open(sys.argv[1]):
+    name, addr = line.split()
+    if name == "tidelock-holder":
+        path = os.path.join(sys.argv[2], addr + ".json")
+        data = json.load(open(path))
+        for b in data["balances"]:
+            if b.get("asset_code") == "USDC":
+                b["balance"] = "10.0000000"
+        json.dump(data, open(path, "w"))
+PY
+    if run_health; then cat "$dir/out.log" >&2; return 1; fi
+    grep -q 'USDC' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
+  )
+  expect health_checks_expiry_balances_and_holder_usdc
+
   python3 - "$SCRIPTS/source_revision.py" <<'PY' || failures=$((failures + 1))
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("source_revision", sys.argv[1])

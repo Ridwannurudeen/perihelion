@@ -28,6 +28,8 @@ BLND=CB22KRA3YZVCNCQI64JQ5WE7UY2VAV7WFLK6A2JN3HEX56T2EDAFO7QF
 USDC=CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU
 HORIZON=https://horizon-testnet.stellar.org
 RPC=${PERIHELION_RPC:-https://soroban-testnet.stellar.org}
+USDC_ISSUER=GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56
+EXPIRY_DEADLINE=2026-12-29T23:59:59Z
 SCALAR_7=10000000
 Q4W_LOCK_SECONDS=$((17 * 24 * 60 * 60))
 
@@ -49,12 +51,64 @@ addr_of() {
   "$S" keys address "$1" 2>/dev/null || true
 }
 
+fmt_amt() {
+  python3 -c 'import sys; print("%.7f" % (int(sys.argv[1]) / 10000000))' "$1"
+}
+
+spendable_xlm_stroops() {
+  local address=$1 account
+  account=$(curl -sf -m 30 "$HORIZON/accounts/$address" 2>/dev/null) || return 1
+  printf '%s' "$account" | LEDGER_JSON="$ledger_json" python3 -c '
+import json, os, sys
+from decimal import Decimal
+d = json.load(sys.stdin)
+records = json.loads(os.environ["LEDGER_JSON"])["_embedded"]["records"]
+base_reserve = records[0].get("base_reserve_in_stroops")
+counts = [d.get(key) for key in ("subentry_count", "num_sponsoring", "num_sponsored")]
+if type(base_reserve) is not int or base_reserve <= 0 or any(type(n) is not int or n < 0 for n in counts):
+    raise SystemExit("invalid Horizon reserve fields")
+subentries, sponsoring, sponsored = counts
+reserve_units = 2 + subentries + sponsoring - sponsored
+if reserve_units < 0:
+    raise SystemExit("invalid Horizon reserve units")
+native, = [b for b in d.get("balances") or [] if b.get("asset_type") == "native"]
+available = (Decimal(str(native["balance"])) - Decimal(str(native.get("selling_liabilities", "0")))) * 10000000
+if not available.is_finite() or available != available.to_integral_value():
+    raise SystemExit("invalid Horizon native balance")
+print(int(available) - reserve_units * base_reserve)
+'
+}
+
+holder_usdc_units() {
+  local address=$1 account
+  account=$(curl -sf -m 30 "$HORIZON/accounts/$address" 2>/dev/null) || return 1
+  printf '%s' "$account" | python3 -c '
+import json, sys
+from decimal import Decimal
+d = json.load(sys.stdin)
+for b in d.get("balances") or []:
+    if b.get("asset_type") == "credit_alphanum4" and b.get("asset_code") == "USDC" and b.get("asset_issuer") == sys.argv[1]:
+        available = (Decimal(str(b["balance"])) - Decimal(str(b.get("selling_liabilities", "0")))) * 10000000
+        if not available.is_finite() or available != available.to_integral_value():
+            raise SystemExit("invalid Horizon USDC balance")
+        print(int(available))
+        break
+else:
+    print(0)
+' "$USDC_ISSUER"
+}
+
 if [ ! -f "$STATE" ]; then
   echo "gate_a.env not found at $STATE" >&2
   exit 1
 fi
 # shellcheck disable=SC1090
 source "$STATE"
+GATE_F_STATE=$DIR/gate_f.env
+if [ -f "$GATE_F_STATE" ]; then
+  # shellcheck disable=SC1090
+  source "$GATE_F_STATE"
+fi
 
 if [ -z "${POOL:-}" ] || [ -z "${NOTE_ADDR:-}" ] || [ -z "${ORACLE:-}" ]; then
   echo "gate_a.env is missing POOL, ORACLE or NOTE_ADDR" >&2
@@ -545,6 +599,142 @@ PY
     *) warn "unexpected oracle check output: $row" ;;
   esac
 done
+
+# ---------------------------------------------------------------------------
+# 5. Contract expiry
+# ---------------------------------------------------------------------------
+section "Contract expiry"
+contract_entries=("POOL:$POOL" "ORACLE:$ORACLE" "NOTE:$NOTE_ADDR")
+[ -z "${GATED:-}" ] || contract_entries+=("GATED:$GATED")
+[ -z "${USDC:-}" ] || contract_entries+=("USDC:$USDC")
+[ -z "${PROBE:-}" ] || contract_entries+=("TPROBE:$PROBE")
+[ -z "${CASH:-}" ] || contract_entries+=("TCASH:$CASH")
+[ -z "${DESK:-}" ] || contract_entries+=("titleDesk:$DESK")
+expiry_out=$(python3 - "$RPC" "$ledger_seq" "$ledger_epoch" "$EXPIRY_DEADLINE" "$S" "${contract_entries[@]}" <<'PY'
+import datetime
+import json
+import subprocess
+import sys
+import urllib.request
+
+rpc, ledger_seq, ledger_epoch, deadline_iso, stellar = sys.argv[1:6]
+pairs = [item.split(":", 1) for item in sys.argv[6:]]
+
+def key_for(contract):
+    key = json.dumps({
+        "contract_data": {
+            "contract": contract,
+            "key": {"ledger_key_contract_instance": None},
+            "durability": "persistent",
+        }
+    })
+    return subprocess.check_output(
+        [stellar, "xdr", "encode", "--type", "LedgerKey", key], text=True, stderr=subprocess.DEVNULL
+    ).strip()
+
+try:
+    keys = [key_for(contract) for _, contract in pairs]
+    body = json.dumps({
+        "jsonrpc": "2.0", "id": 1, "method": "getLedgerEntries", "params": {"keys": keys}
+    }).encode()
+    req = urllib.request.Request(
+        rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"}
+    )
+    with urllib.request.urlopen(req, timeout=20) as response:
+        payload = json.load(response)
+    if payload.get("error"):
+        raise SystemExit(str(payload["error"]))
+    entries = (payload.get("result") or {}).get("entries") or []
+except Exception as exc:
+    print("FAIL\tcould not read contract expiry from RPC: " + str(exc).replace("\n", " "))
+    raise SystemExit
+
+by_key = {entry.get("key"): entry for entry in entries if isinstance(entry, dict)}
+ledger_seq = int(ledger_seq)
+ledger_epoch = int(ledger_epoch)
+deadline = int(datetime.datetime.strptime(deadline_iso, "%Y-%m-%dT%H:%M:%SZ").replace(
+    tzinfo=datetime.timezone.utc).timestamp())
+for (name, address), key in zip(pairs, keys):
+    entry = by_key.get(key)
+    live = entry.get("liveUntilLedgerSeq") if isinstance(entry, dict) else None
+    if type(live) is not int or live <= 0:
+        print(f"FAIL\t{name} {address[:8]}...: contract instance entry or liveUntilLedgerSeq missing")
+        continue
+    expiry_epoch = ledger_epoch + (live - ledger_seq) * 5
+    expires = datetime.datetime.fromtimestamp(expiry_epoch, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    days = (expiry_epoch - ledger_epoch) / 86400.0
+    if live <= ledger_seq:
+        print(f"FAIL\t{name} {address[:8]}...: expired at ledger {live} ({expires})")
+    elif expiry_epoch < deadline:
+        print(f"FAIL\t{name} {address[:8]}...: expires at ledger {live} ({expires}, {days:.2f} days), before {deadline_iso}")
+    else:
+        print(f"PASS\t{name} {address[:8]}...: live until ledger {live} ({expires}, {days:.2f} days)")
+PY
+)
+if [ -z "$expiry_out" ]; then
+  fail "could not read contract expiry from RPC $RPC"
+else
+  while IFS=$'\t' read -r expiry_status expiry_line; do
+    [ -n "$expiry_status" ] || continue
+    case "$expiry_status" in
+      PASS) info "$expiry_line" ;;
+      FAIL) fail "$expiry_line" ;;
+      *) warn "unexpected contract expiry result: $expiry_line" ;;
+    esac
+  done <<<"$expiry_out"
+fi
+
+# ---------------------------------------------------------------------------
+# 6. Operator balances
+# ---------------------------------------------------------------------------
+section "Operator balances"
+OPERATORS=(
+  tidelock-admin tidelock-gissuer tidelock-whale tidelock-desk tidelock-pissuer
+  tidelock-u1 tidelock-u2 tidelock-u3 tidelock-u5 tidelock-bok tidelock-blim tidelock-bnone
+)
+MIN_OPERATOR_XLM=$((100 * SCALAR_7))
+for key in "${OPERATORS[@]}"; do
+  address=$(addr_of "$key")
+  if [ -z "$address" ]; then
+    fail "operator key $key is missing from the keystore"
+    continue
+  fi
+  if ! bal=$(spendable_xlm_stroops "$address"); then
+    fail "could not read Horizon XLM balance for operator $key ($address)"
+    continue
+  fi
+  if [ "$bal" -lt "$MIN_OPERATOR_XLM" ]; then
+    fail "operator $key ($address) has $(fmt_amt "$bal") XLM spendable, below $(fmt_amt "$MIN_OPERATOR_XLM") XLM minimum for contract fees"
+  else
+    info "$key $address spendable XLM $(fmt_amt "$bal")"
+  fi
+done
+
+# ---------------------------------------------------------------------------
+# 7. Holder funding
+# ---------------------------------------------------------------------------
+section "Holder funding"
+holder_address=$(addr_of tidelock-holder)
+HOLDER_MIN_XLM=$((401 * SCALAR_7))
+HOLDER_MIN_USDC=$((61 * SCALAR_7))
+if [ -z "$holder_address" ]; then
+  fail "tidelock-holder key is missing from the keystore"
+else
+  if ! holder_xlm=$(spendable_xlm_stroops "$holder_address"); then
+    fail "could not read Horizon XLM balance for tidelock-holder ($holder_address)"
+  elif [ "$holder_xlm" -lt "$HOLDER_MIN_XLM" ]; then
+    fail "tidelock-holder ($holder_address) has $(fmt_amt "$holder_xlm") XLM spendable, below $(fmt_amt "$HOLDER_MIN_XLM") XLM required for four demo accounts and fees"
+  else
+    info "tidelock-holder XLM spendable $(fmt_amt "$holder_xlm") (minimum $(fmt_amt "$HOLDER_MIN_XLM"))"
+  fi
+  if ! holder_usdc=$(holder_usdc_units "$holder_address"); then
+    fail "could not read Horizon USDC balance for tidelock-holder ($holder_address)"
+  elif [ "$holder_usdc" -lt "$HOLDER_MIN_USDC" ]; then
+    fail "tidelock-holder ($holder_address) has $(fmt_amt "$holder_usdc") USDC, below $(fmt_amt "$HOLDER_MIN_USDC") USDC required for demo reserves and funding"
+  else
+    info "tidelock-holder USDC $(fmt_amt "$holder_usdc") (minimum $(fmt_amt "$HOLDER_MIN_USDC"))"
+  fi
+fi
 
 # ---------------------------------------------------------------------------
 # Summary
