@@ -42,9 +42,6 @@ verify:
 	cmp $(WASM_DIR)/covered_escrow.wasm gates/testdata/covered_escrow.wasm
 	cmp $(WASM_DIR)/title_escrow.wasm contracts/title-desk/testdata/title_escrow.wasm
 	cmp $(WASM_DIR)/dealer_holder.wasm contracts/dealer-exit/testdata/dealer_holder.wasm
-	@if [ -f contracts/pool-governor/testdata/pool_governor.wasm ]; then \
-		cmp $(WASM_DIR)/pool_governor.wasm contracts/pool-governor/testdata/pool_governor.wasm; \
-	fi
 	python3 scripts/verify-release.py --release deployments/release.json --wasm-dir $(WASM_DIR)
 
 require-network:

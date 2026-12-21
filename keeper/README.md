@@ -396,7 +396,7 @@ Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection w
 
 ## Tests
 
-- `npm test` runs 185 Vitest unit tests across 13 files: position/orphan/shortfall rounding,
+- `npm test` runs 186 Vitest unit tests across 13 files: position/orphan/shortfall rounding,
   every decision rule and boundary (including pending redeem readiness, the
   payout-floor log, zero-bid live-auction settle simulation, degraded
   redemption skipping, action ordering, deferred redemption after failed or
@@ -416,8 +416,10 @@ Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection w
   exclusive event windows, continuation cursors, cutoff stops and lagging
   terminal responses.
   The same suite also covers the contract's proportional buyer-cap shortfall,
-  the ESM default `deployments/<network>.json` path, compiled CLI invocation
-  with and without `--deployment`, short/empty/stalled/dense event pagination,
+  degraded versus incomplete redemption state, the ESM default
+  `deployments/<network>.json` path, compiled CLI invocation with and without
+  `--deployment` (including `reconcile`), short/empty/stalled/dense event
+  pagination, 200-key ledger-entry batching in `chain.ts`,
   and the read-only demo verifier (`verify-demo.ts`) including XDR token
   movements and archived receipt checks.
 - `npm run test:integration` runs the local-network test against state

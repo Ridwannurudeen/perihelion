@@ -55,6 +55,15 @@ describe("compiled keeper CLI", () => {
     expect(output).not.toContain("not defined");
   });
 
+  it("reconcile uses the default deployments/testnet.json path without --deployment", () => {
+    const result = runCli(["reconcile", "--network", "testnet"], {
+      KEEPER_RPC_URL: "http://127.0.0.1:9/soroban/rpc",
+    });
+    const output = `${result.stdout}\n${result.stderr}`;
+    expect(output).not.toContain("__dirname");
+    expect(output).not.toContain("not defined");
+  });
+
   it("uses an explicit deployment file when --deployment is passed", () => {
     tempDir = mkdtempSync(path.join(tmpdir(), "keeper-cli-"));
     const deploymentPath = path.join(tempDir, "deployment.json");

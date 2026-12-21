@@ -373,11 +373,12 @@ This runs `bash scripts/demo-local.sh` against an isolated protocol-30 Stellar q
 
 ```bash
 make health
-make demo
-make demo-complete
+make demo NETWORK=testnet
+make demo-request NETWORK=testnet RUN=<run>
+make demo-complete NETWORK=testnet RUN=<run> REQUEST_TX=<hash>
 ```
 
-`make health` runs the read-only `scripts/testnet/health.sh` check. `make demo` runs `scripts/demo.sh` on testnet by default, using the saved market state and the `tidelock-*` Stellar CLI identities. The queued NOTE reserve was recorded with unlock time `2026-12-26T13:47:55Z`. The demo sends transactions only after the reserve is applied or the timelock has elapsed. It records the redemption request in `deployments/testnet.json` and the story transaction hashes in `scripts/testnet/demo.txs`. Run `make demo-complete` once the request is ready. It runs `scripts/demo-complete.sh` to complete that request. See the [testnet runbook](docs/testnet/runbook-dec26.md).
+`make health` runs the read-only `scripts/testnet/health.sh` check. Every demo target requires an explicit `NETWORK`. `make demo NETWORK=testnet` runs `scripts/demo.sh` using the saved market state and the `tidelock-*` Stellar CLI identities. The queued NOTE reserve was recorded with unlock time `2026-12-26T13:47:55Z`. The demo sends transactions only after the reserve is applied or the timelock has elapsed. It runs both loans, stops at a durable pause after the bidder withdraws NOTE, and writes `deployments/runs/testnet-<run>/` (`run.json`, `journal.jsonl`, archived receipts) and the story hashes in `scripts/testnet/demo.txs`. `make demo-request` sends the redemption request for that run, and `make demo-complete` completes it once the 17,280-ledger delay has passed. `make verify-demo NETWORK=testnet RUN=<run>` checks the recorded run read-only. See the [testnet runbook](docs/testnet/runbook-dec26.md).
 
 ### Web app
 
