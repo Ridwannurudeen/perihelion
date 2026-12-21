@@ -60,6 +60,22 @@ function timeoutOptions(context: ExecutorContext) {
   return { timeoutInSeconds: context.timeoutInSeconds };
 }
 
+export const FEE_HEADROOM_STROOPS = 1_000_000n;
+
+interface FeeResourceData {
+  build: () => { resourceFee: () => { toString: () => string } };
+  setResourceFee: (fee: bigint) => unknown;
+}
+
+function applyFeeHeadroom(simulation: SimulationView | undefined): void {
+  const data = simulation?.transactionData as Partial<FeeResourceData> | undefined;
+  if (!data || typeof data.build !== "function" || typeof data.setResourceFee !== "function") {
+    throw new Error("simulation transaction data cannot accept resource fee headroom");
+  }
+  const simulatedFee = BigInt(data.build().resourceFee().toString());
+  data.setResourceFee(simulatedFee + FEE_HEADROOM_STROOPS);
+}
+
 export interface SimulationView {
   error?: string;
   transactionData?: unknown;
@@ -150,6 +166,7 @@ export async function simulateThenSend(
     logRejected(action, logger, rejected);
     return { status: "simulation_rejected", action, error: rejected };
   }
+  applyFeeHeadroom(tx.simulation);
   logger.info(
     `decision action=${action.kind} ${subject} simulation=ok sending=true reason="${action.reason}"`,
   );

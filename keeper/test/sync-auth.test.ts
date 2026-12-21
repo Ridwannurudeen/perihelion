@@ -30,50 +30,66 @@ vi.mock("../src/chain.js", async (importOriginal) => {
   };
 });
 
-vi.mock("../src/contracts/covered-escrow.js", () => ({
-  Status: { Funded: 0, Open: 1, Settled: 2 },
-  Client: class {
-    async sync_orphans() {
-      mocks.syncBuilds += 1;
-      if (
-        mocks.positiveBacking &&
-        (!mocks.escrowAuthorized || !mocks.coverAuthorized)
-      ) {
-        throw new Error(
-          "Transaction simulation failed: HostError: Error(Contract, #9) SyncBlocked",
-        );
+vi.mock("../src/contracts/covered-escrow.js", () => {
+  const simulation = () => ({
+    transactionData: {
+      build: () => ({ resourceFee: () => ({ toString: () => "100" }) }),
+      setResourceFee: () => undefined,
+    },
+  });
+  return {
+    Status: { Funded: 0, Open: 1, Settled: 2 },
+    Client: class {
+      async sync_orphans() {
+        mocks.syncBuilds += 1;
+        if (
+          mocks.positiveBacking &&
+          (!mocks.escrowAuthorized || !mocks.coverAuthorized)
+        ) {
+          throw new Error(
+            "Transaction simulation failed: HostError: Error(Contract, #9) SyncBlocked",
+          );
+        }
+        return {
+          simulation: simulation(),
+          signAndSend: async () => {
+            mocks.syncSends += 1;
+            return {
+              sendTransactionResponse: { hash: "c".repeat(64) },
+              getTransactionResponse: { status: "SUCCESS", ledger: 44 },
+            };
+          },
+        };
       }
-      return {
-        simulation: { transactionData: { resourceFee: 100 } },
-        signAndSend: async () => {
-          mocks.syncSends += 1;
-          return {
-            sendTransactionResponse: { hash: "c".repeat(64) },
-            getTransactionResponse: { status: "SUCCESS", ledger: 44 },
-          };
-        },
-      };
-    }
-  },
-}));
+    },
+  };
+});
 
-vi.mock("../src/contracts/cover.js", () => ({
-  Client: class {
-    async complete_redeem() {
-      mocks.redeemBuilds += 1;
-      return {
-        simulation: { transactionData: { resourceFee: 100 } },
-        signAndSend: async () => {
-          mocks.redeemSends += 1;
-          return {
-            sendTransactionResponse: { hash: "d".repeat(64) },
-            getTransactionResponse: { status: "SUCCESS", ledger: 45 },
-          };
-        },
-      };
-    }
-  },
-}));
+vi.mock("../src/contracts/cover.js", () => {
+  const simulation = () => ({
+    transactionData: {
+      build: () => ({ resourceFee: () => ({ toString: () => "100" }) }),
+      setResourceFee: () => undefined,
+    },
+  });
+  return {
+    Client: class {
+      async complete_redeem() {
+        mocks.redeemBuilds += 1;
+        return {
+          simulation: simulation(),
+          signAndSend: async () => {
+            mocks.redeemSends += 1;
+            return {
+              sendTransactionResponse: { hash: "d".repeat(64) },
+              getTransactionResponse: { status: "SUCCESS", ledger: 45 },
+            };
+          },
+        };
+      }
+    },
+  };
+});
 
 import { runCycle, type KeeperRuntime } from "../src/runner";
 

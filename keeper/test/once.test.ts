@@ -35,39 +35,47 @@ vi.mock("../src/chain.js", async (importOriginal) => {
   };
 });
 
-vi.mock("../src/contracts/covered-escrow.js", () => ({
-  Status: { Funded: 0, Open: 1, Settled: 2 },
-  Client: class {
-    async settle() {
-      mocks.settleBuilds += 1;
-      if (mocks.escrowBuildError) throw mocks.escrowBuildError;
-      return {
-        simulation: { transactionData: { resourceFee: 100 } },
-        signAndSend: async () => {
-          mocks.settleSends += 1;
-          return {
-            sendTransactionResponse: { hash: "a".repeat(64) },
-            getTransactionResponse: { status: "SUCCESS", ledger: 43 },
-          };
-        },
-      };
-    }
+vi.mock("../src/contracts/covered-escrow.js", () => {
+  const simulation = () => ({
+    transactionData: {
+      build: () => ({ resourceFee: () => ({ toString: () => "100" }) }),
+      setResourceFee: () => undefined,
+    },
+  });
+  return {
+    Status: { Funded: 0, Open: 1, Settled: 2 },
+    Client: class {
+      async settle() {
+        mocks.settleBuilds += 1;
+        if (mocks.escrowBuildError) throw mocks.escrowBuildError;
+        return {
+          simulation: simulation(),
+          signAndSend: async () => {
+            mocks.settleSends += 1;
+            return {
+              sendTransactionResponse: { hash: "a".repeat(64) },
+              getTransactionResponse: { status: "SUCCESS", ledger: 43 },
+            };
+          },
+        };
+      }
 
-    async sync_orphans() {
-      mocks.syncBuilds += 1;
-      return {
-        simulation: { transactionData: { resourceFee: 100 } },
-        signAndSend: async () => {
-          mocks.syncSends += 1;
-          return {
-            sendTransactionResponse: { hash: "c".repeat(64) },
-            getTransactionResponse: { status: "SUCCESS", ledger: 44 },
-          };
-        },
-      };
-    }
-  },
-}));
+      async sync_orphans() {
+        mocks.syncBuilds += 1;
+        return {
+          simulation: simulation(),
+          signAndSend: async () => {
+            mocks.syncSends += 1;
+            return {
+              sendTransactionResponse: { hash: "c".repeat(64) },
+              getTransactionResponse: { status: "SUCCESS", ledger: 44 },
+            };
+          },
+        };
+      }
+    },
+  };
+});
 
 vi.mock("../src/contracts/cover.js", () => ({
   Client: class {

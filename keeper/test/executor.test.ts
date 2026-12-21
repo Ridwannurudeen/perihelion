@@ -1,3 +1,4 @@
+import { SorobanDataBuilder } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import type {
   CompleteRedeemAction,
@@ -5,8 +6,16 @@ import type {
   SettleAction,
   SyncOrphansAction,
 } from "../src/domain";
-import { simulateThenSend, type SimulatedCall } from "../src/executor";
+import {
+  FEE_HEADROOM_STROOPS,
+  simulateThenSend,
+  type SimulatedCall,
+} from "../src/executor";
 import type { Logger } from "../src/logger";
+
+function simulationData(resourceFee = 100n) {
+  return new SorobanDataBuilder().setResourceFee(resourceFee);
+}
 
 const ACTION: SyncOrphansAction = {
   kind: "sync_orphans",
@@ -37,7 +46,7 @@ function call(overrides: Partial<SimulatedCall> = {}): SimulatedCall & {
 } {
   const record: SimulatedCall & { sends: number } = {
     sends: 0,
-    simulation: { transactionData: { resourceFee: 100 } },
+    simulation: { transactionData: simulationData() },
     signAndSend: async () => {
       record.sends += 1;
       return {
@@ -65,6 +74,17 @@ describe("simulate before send", () => {
     expect(tx.sends).toBe(1);
     expect(lines.join("\n")).toContain("simulation=ok sending=true");
     expect(lines.join("\n")).toContain(`tx=${"a".repeat(64)}`);
+  });
+
+  it("adds resource fee headroom before signing every transaction", async () => {
+    const lines: string[] = [];
+    const data = simulationData(100n);
+    const tx = call({ simulation: { transactionData: data } });
+    const outcome = await simulateThenSend(ACTION, loggerInto(lines), async () => tx);
+    expect(outcome.status).toBe("sent");
+    expect(tx.sends).toBe(1);
+    expect(FEE_HEADROOM_STROOPS).toBe(1_000_000n);
+    expect(data.build().resourceFee().toString()).toBe((100n + FEE_HEADROOM_STROOPS).toString());
   });
 
   it("never sends when simulation reports a contract or host error", async () => {
