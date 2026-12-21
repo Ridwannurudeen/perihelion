@@ -808,6 +808,7 @@ export async function runExportCli(
   const { workspace, expected } = resolveExpectedRevision(
     repoRoot,
     manifestPath,
+    record.network,
     options.expectedRevision,
   );
   const deps: VerifyDeps = {

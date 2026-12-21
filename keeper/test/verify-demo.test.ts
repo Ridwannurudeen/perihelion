@@ -1241,7 +1241,7 @@ describe("workspace revision resolution", () => {
     const manifestPath = path.join(tempDir as string, "release.json");
     const revision = "4".repeat(40);
     writeFileSync(manifestPath, JSON.stringify({ sourceRevision: revision }), "utf8");
-    expect(resolveExpectedRevision(root, manifestPath)).toEqual({
+    expect(resolveExpectedRevision(root, manifestPath, "testnet")).toEqual({
       workspace: null,
       expected: { revision, source: "release-manifest" },
     });
@@ -1334,7 +1334,7 @@ describe("workspace revision resolution", () => {
     writeFileSync(path.join(gitDir, "refs", "heads", "main"), `${revision}\n`, "utf8");
     const manifestPath = path.join(base, "release.json");
     writeFileSync(manifestPath, JSON.stringify({ sourceRevision: "e".repeat(40) }), "utf8");
-    expect(resolveExpectedRevision(root, manifestPath)).toEqual({
+    expect(resolveExpectedRevision(root, manifestPath, "local")).toEqual({
       workspace: { revision, source: "loose-ref" },
       expected: { revision, source: "loose-ref" },
     });
@@ -1399,10 +1399,52 @@ describe("workspace revision resolution", () => {
       JSON.stringify({ sourceRevision: "f".repeat(40), demoSourceRevision: demo }),
       "utf8",
     );
-    expect(resolveExpectedRevision(root, manifestPath)).toEqual({
+    expect(resolveExpectedRevision(root, manifestPath, "testnet")).toEqual({
       workspace: { revision: workspace, source: "loose-ref" },
       expected: { revision: demo, source: "release-manifest-demo" },
     });
+  });
+
+  it("applies demoSourceRevision only to testnet runs and keeps local on the workspace commit", async () => {
+    const base = makeTempDir();
+    const root = path.join(base, "repo");
+    const gitDir = path.join(root, ".git");
+    mkdirSync(path.join(gitDir, "refs", "heads"), { recursive: true });
+    const workspace = "d".repeat(40);
+    const demo = "e".repeat(40);
+    writeFileSync(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n", "utf8");
+    writeFileSync(path.join(gitDir, "refs", "heads", "main"), `${workspace}\n`, "utf8");
+    const manifestPath = path.join(base, "release.json");
+    writeFileSync(
+      manifestPath,
+      JSON.stringify({ sourceRevision: "f".repeat(40), demoSourceRevision: demo }),
+      "utf8",
+    );
+    const local = resolveExpectedRevision(root, manifestPath, "local");
+    expect(local.expected).toEqual({ revision: workspace, source: "loose-ref" });
+    const localRecord = baseRecord();
+    localRecord.sourceRevision = workspace;
+    const localReport = await verifyRunRecord(localRecord, depsFor(localRecord), {
+      network: "local",
+      expectedRevision: local.expected?.revision ?? null,
+      expectedRevisionSource: local.expected?.source ?? null,
+    });
+    expect(
+      localReport.checks.find((check) => check.id === "source_revision")?.ok,
+    ).toBe(true);
+
+    const testnet = resolveExpectedRevision(root, manifestPath, "testnet");
+    expect(testnet.expected).toEqual({ revision: demo, source: "release-manifest-demo" });
+    const testnetRecord = baseRecord();
+    testnetRecord.sourceRevision = workspace;
+    const testnetReport = await verifyRunRecord(testnetRecord, depsFor(testnetRecord), {
+      network: "testnet",
+      expectedRevision: testnet.expected?.revision ?? null,
+      expectedRevisionSource: testnet.expected?.source ?? null,
+    });
+    expect(
+      testnetReport.checks.find((check) => check.id === "source_revision")?.ok,
+    ).toBe(false);
   });
 
   it("falls back to the workspace when the demo source revision is null or absent", () => {
@@ -1419,12 +1461,12 @@ describe("workspace revision resolution", () => {
       JSON.stringify({ sourceRevision: "e".repeat(40), demoSourceRevision: null }),
       "utf8",
     );
-    expect(resolveExpectedRevision(root, manifestPath)).toEqual({
+    expect(resolveExpectedRevision(root, manifestPath, "testnet")).toEqual({
       workspace: { revision: workspace, source: "loose-ref" },
       expected: { revision: workspace, source: "loose-ref" },
     });
     writeFileSync(manifestPath, JSON.stringify({ sourceRevision: "e".repeat(40) }), "utf8");
-    expect(resolveExpectedRevision(root, manifestPath).expected).toEqual({
+    expect(resolveExpectedRevision(root, manifestPath, "testnet").expected).toEqual({
       revision: workspace,
       source: "loose-ref",
     });
@@ -1436,7 +1478,7 @@ describe("workspace revision resolution", () => {
     const manifestPath = path.join(tempDir as string, "release.json");
     writeFileSync(manifestPath, JSON.stringify({ sourceRevision: "1".repeat(40) }), "utf8");
     const override = "f".repeat(40);
-    expect(resolveExpectedRevision(root, manifestPath, override)).toEqual({
+    expect(resolveExpectedRevision(root, manifestPath, "local", override)).toEqual({
       workspace: null,
       expected: { revision: override, source: "cli" },
     });

@@ -1964,15 +1964,18 @@ export function releaseManifestDemoRevision(manifestPath: string): string | null
 export function resolveExpectedRevision(
   root: string,
   manifestPath: string,
+  network: NetworkName,
   override?: string,
 ): RevisionResolution {
   const workspace = workspaceRevision(root);
   if (override) {
     return { workspace, expected: { revision: override, source: "cli" } };
   }
-  const demo = releaseManifestDemoRevision(manifestPath);
-  if (demo) {
-    return { workspace, expected: { revision: demo, source: "release-manifest-demo" } };
+  if (network === "testnet") {
+    const demo = releaseManifestDemoRevision(manifestPath);
+    if (demo) {
+      return { workspace, expected: { revision: demo, source: "release-manifest-demo" } };
+    }
   }
   if (workspace) return { workspace, expected: workspace };
   const manifest = releaseManifestRevision(manifestPath);
@@ -2062,6 +2065,7 @@ export async function runVerifyCli(
   const { workspace, expected } = resolveExpectedRevision(
     repoRoot,
     manifestPath,
+    record.network,
     options.expectedRevision,
   );
   if (!options.json) {
