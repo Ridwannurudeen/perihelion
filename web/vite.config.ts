@@ -15,6 +15,10 @@ import {
 } from "@stellar/stellar-sdk";
 import { parseDeploymentText } from "./src/lib/deployment.ts";
 import type { LiveProofReads, ProofQuery } from "./src/lib/liveProof.ts";
+import {
+  localDeploymentForBuild,
+  parseEvidenceForBuild,
+} from "./src/lib/site-build.ts";
 
 const DEPLOYMENT_ROUTES: Record<string, string> = {
   "/deployments/testnet.json": fileURLToPath(
@@ -38,17 +42,14 @@ function readDeployment(route: string): Buffer | null {
 }
 
 /**
- * Read the generated two-loan evidence file at build time. Missing or
- * unreadable evidence stays `null`, which renders the honest pending state.
+ * Read the generated two-loan evidence file at build time. A missing file
+ * stays `null` (the honest pending state); a malformed file fails a release
+ * build instead of silently shipping as pending.
  */
-function readEvidence(): unknown {
+function readEvidence(release: boolean): unknown {
   const file = DEPLOYMENT_ROUTES["/deployments/evidence.json"];
-  if (!file || !existsSync(file)) return null;
-  try {
-    return JSON.parse(readFileSync(file, "utf8")) as unknown;
-  } catch {
-    return null;
-  }
+  const raw = file && existsSync(file) ? readFileSync(file, "utf8") : null;
+  return parseEvidenceForBuild(raw, release);
 }
 
 function readTitleHistory(): unknown {
@@ -212,7 +213,14 @@ async function testnetProofs(): Promise<LiveProofReads | null> {
   return { rpcUrl, queries };
 }
 
-export default defineConfig(async ({ command }) => ({
+export default defineConfig(async ({ command }) => {
+  const release =
+    process.env.RELEASE_BUILD === "1" || process.env.CF_PAGES === "1";
+  localDeploymentForBuild(
+    existsSync(DEPLOYMENT_ROUTES["/deployments/local.json"]!),
+    release,
+  );
+  return {
   build: {
     rolldownOptions: {
       output: {
@@ -229,7 +237,7 @@ export default defineConfig(async ({ command }) => ({
   },
   define: {
     __TESTNET_PROOFS__: JSON.stringify(await testnetProofs()),
-    __EVIDENCE__: JSON.stringify(readEvidence()),
+    __EVIDENCE__: JSON.stringify(readEvidence(release)),
     __TITLE_HISTORY__: JSON.stringify(readTitleHistory()),
     __SITE_REPO_URL__: JSON.stringify(sourceRepoUrl()),
   },
@@ -238,7 +246,8 @@ export default defineConfig(async ({ command }) => ({
     deploymentFilePlugin(),
     siteMeta({
       command,
-      release: process.env.RELEASE_BUILD === "1" || process.env.CF_PAGES === "1",
+      release,
     }),
   ],
-}));
+  };
+});
