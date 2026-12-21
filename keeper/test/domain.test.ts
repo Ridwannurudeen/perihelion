@@ -226,6 +226,33 @@ describe("settle rule", () => {
     expect(evaluation.notes.join(" ")).toContain("shortfall 1 exceeds configured max top-up 0");
   });
 
+  it("caps a live-auction max_topup by the keeper balance as well as the policy maximum", () => {
+    const live = loan({
+      maturity: NOW + 10_000n,
+      auction: { block: LEDGER - 1 },
+      debt: 850n,
+      cashBalance: 800n,
+      keeperCashBalance: 150n,
+    });
+    const capped = actionsOf(live, context({ policy: { maxTopup: 200n } }));
+    expect(capped).toMatchObject([{ kind: "settle", maxTopup: 150n }]);
+    expect(capped[0].reason).toContain("max top-up 150");
+    expect(capped[0].reason).toContain("policy max 200");
+    expect(capped[0].reason).toContain("keeper balance 150");
+
+    const policyBound = actionsOf(
+      loan({ ...live, keeperCashBalance: 250n }),
+      context({ policy: { maxTopup: 200n } }),
+    );
+    expect(policyBound).toMatchObject([{ kind: "settle", maxTopup: 200n }]);
+
+    const noBalance = actionsOf(
+      loan({ ...live, cashBalance: 1_000n, keeperCashBalance: 0n }),
+      context({ policy: { maxTopup: 200n } }),
+    );
+    expect(noBalance).toMatchObject([{ kind: "settle", maxTopup: 0n }]);
+  });
+
   it("simulates a live-auction settle when escrow cash is short and no top-up is configured", () => {
     const evaluation = evaluateLoan(
       loan({

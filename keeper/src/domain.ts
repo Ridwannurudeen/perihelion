@@ -294,14 +294,14 @@ function settleRule(loan: LoanState, context: DecisionContext): Evaluation {
     shortfall === 0n
       ? "escrow cash covers debt"
       : auctionLive
-        ? `simulate settlement with max top-up ${context.policy.maxTopup} (nominal shortfall ${shortfall}; buyer cap ${buyerCap}; contract enforces max_topup)`
+        ? `simulate settlement with max top-up ${spendingCeiling} (policy max ${context.policy.maxTopup}, keeper balance ${loan.keeperCashBalance}; nominal shortfall ${shortfall}; buyer cap ${buyerCap}; contract enforces max_topup)`
         : `top-up ${shortfall} within configured ceiling ${spendingCeiling} (policy max ${context.policy.maxTopup}, buyer cap ${buyerCap})`;
   return {
     actions: [
       {
         kind: "settle",
         escrow: loan.escrow,
-        maxTopup: auctionLive ? context.policy.maxTopup : spendingCeiling,
+        maxTopup: spendingCeiling,
         auctionBlock: loan.auction ? loan.auction.block : null,
         reason: `settle allowed: ${triggers.join(" and ")}; ${funding} (debt ${loan.debt}, escrow cash ${loan.cashBalance})`,
       },
