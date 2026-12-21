@@ -1128,6 +1128,69 @@ EOF
   )
   expect tx_provably_dead_requires_absence_and_sequence_or_time
 
+  read_retries_succeed_and_fail_loudly() (
+    dir=$(mktemp -d "$ROOT/.read-retry-test.XXXXXX") || return 1
+    trap 'rm -rf "$dir"' EXIT
+    cat >"$dir/stellar" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$CALL_LOG"
+n=$(wc -l <"$CALL_LOG")
+[ "$n" -ge "${SUCCEED_AT:-0}" ] || exit 1
+if [ "${1:-} ${2:-}" = "ledger latest" ]; then
+  echo '{"sequence":123}'
+else
+  echo '"42"'
+fi
+EOF
+    chmod +x "$dir/stellar"
+    eval "$(sed -n '/^latest_ledger_seq() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+    eval "$(sed -n '/^view() {$/,/^}$/p; /^num() {$/,/^}$/p' "$SCRIPTS/testnet/gate_a.sh")"
+    export CALL_LOG="$dir/calls" SUCCEED_AT
+    S="$dir/stellar"
+    NET=(--network fixture)
+    RECEIPT_RETRIES=3
+    RECEIPT_DELAY=0
+    : >"$CALL_LOG"
+    SUCCEED_AT=2
+    [ "$(latest_ledger_seq)" = 123 ] && [ "$(wc -l <"$CALL_LOG")" -eq 2 ] || return 1
+    : >"$CALL_LOG"
+    [ "$(view CCOVER balance --id CWHO)" = '"42"' ] && [ "$(wc -l <"$CALL_LOG")" -eq 2 ] || return 1
+    : >"$CALL_LOG"
+    [ "$(num CCOVER balance --id CWHO)" = 42 ] && [ "$(wc -l <"$CALL_LOG")" -eq 2 ] || return 1
+    : >"$CALL_LOG"
+    SUCCEED_AT=99
+    if latest_ledger_seq >/dev/null 2>"$dir/latest.err"; then return 1; fi
+    [ "$(wc -l <"$CALL_LOG")" -eq 3 ] && grep -q "could not read the latest ledger sequence" "$dir/latest.err" || return 1
+    : >"$CALL_LOG"
+    if view CCOVER balance --id CWHO >/dev/null 2>"$dir/view.err"; then return 1; fi
+    [ "$(wc -l <"$CALL_LOG")" -eq 3 ] && grep -q "view .* failed after 3 attempts" "$dir/view.err" || return 1
+    : >"$CALL_LOG"
+    if num CCOVER balance --id CWHO >/dev/null 2>"$dir/num.err"; then return 1; fi
+    [ "$(wc -l <"$CALL_LOG")" -eq 3 ]
+  )
+  expect read_retries_succeed_and_fail_loudly
+
+  gate_post_check_retries_then_succeeds() (
+    dir=$(mktemp -d "$ROOT/.post-check-test.XXXXXX") || return 1
+    trap 'rm -rf "$dir"' EXIT
+    eval "$(sed -n '/^post_check() {$/,/^}$/p' "$SCRIPTS/testnet/gate_a.sh")"
+    POST_CHECK_RETRIES=3
+    POST_CHECK_DELAY=0
+    OUT="$dir/calls"
+    : >"$OUT"
+    check_me() {
+      printf '%s %s\n' "$1" "$2" >>"$OUT"
+      [ "$(wc -l <"$OUT")" -ge 2 ]
+    }
+    post_check label hash check_me && [ "$(wc -l <"$OUT")" -eq 2 ] || return 1
+    : >"$OUT"
+    always_fail() { printf 'x\n' >>"$OUT"; return 2; }
+    rc=0
+    post_check label hash always_fail || rc=$?
+    [ "$rc" -eq 2 ] && [ "$(wc -l <"$OUT")" -eq 3 ]
+  )
+  expect gate_post_check_retries_then_succeeds
+
   python3 - "$SCRIPTS/source_revision.py" <<'PY' || failures=$((failures + 1))
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("source_revision", sys.argv[1])
