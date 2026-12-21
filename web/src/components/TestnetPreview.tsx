@@ -162,6 +162,7 @@ export function TestnetPreview({
               </li>
             ) : null}
           </ul>
+          <div className="eyebrow readiness-eyebrow">Market readiness</div>
           <ul className="readiness-list" aria-label="Market readiness">
             <li>
               <span>Reserve</span>
