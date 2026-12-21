@@ -140,6 +140,92 @@ describe("deployment state copy", () => {
     );
   });
 
+  it("omits the planned-address sentence when every contract is deployed", () => {
+    const deployment: Deployment = {
+      ...DEPLOYMENT,
+      contracts: {
+        ...DEPLOYMENT.contracts,
+        governor: "CAV65UVWOSUBTY3FOKTKTZD3AJ3XYCQXPCV32WRUSMILME3OVN3HV6OS",
+      },
+    };
+    const rendered = renderToStaticMarkup(
+      createElement(NetworkProvider, {
+        deployment,
+        children: createElement(DeploymentCard, {
+          deployment,
+          overview: {
+            deployed: {
+              pool: true,
+              note: true,
+              cover: true,
+              governor: true,
+              oracle: true,
+              titleDesk: true,
+            },
+          },
+          onReloadDeployment: () => undefined,
+        }),
+      }),
+    );
+    expect(rendered).not.toContain(
+      "Planned addresses are not on chain yet.",
+    );
+    expect(rendered).not.toContain("deploys after 26 Dec unlock");
+    expect(rendered).toContain(
+      `https://stellar.expert/explorer/testnet/contract/${deployment.contracts.cover}`,
+    );
+    expect(rendered).toContain(
+      `https://stellar.expert/explorer/testnet/contract/${deployment.contracts.governor}`,
+    );
+  });
+
+  it("renders no testnet links for cover and governor before the overview loads", () => {
+    const deployment: Deployment = {
+      ...DEPLOYMENT,
+      contracts: {
+        ...DEPLOYMENT.contracts,
+        governor: "CAV65UVWOSUBTY3FOKTKTZD3AJ3XYCQXPCV32WRUSMILME3OVN3HV6OS",
+      },
+    };
+    const rendered = renderToStaticMarkup(
+      createElement(NetworkProvider, {
+        deployment,
+        children: createElement(DeploymentCard, {
+          deployment,
+          overview: null,
+          onReloadDeployment: () => undefined,
+        }),
+      }),
+    );
+    expect(rendered).not.toContain(
+      `https://stellar.expert/explorer/testnet/contract/${deployment.contracts.cover}`,
+    );
+    expect(rendered).not.toContain(
+      `https://stellar.expert/explorer/testnet/contract/${deployment.contracts.governor}`,
+    );
+    expect(rendered).toContain(
+      `https://stellar.expert/explorer/testnet/contract/${deployment.contracts.pool}`,
+    );
+    expect(rendered).not.toContain(
+      "Planned addresses are not on chain yet.",
+    );
+  });
+
+  it("runs the web dev server from the repository root", () => {
+    const rendered = renderToStaticMarkup(
+      createElement(NotDeployed, {
+        network: "local",
+        hosted: true,
+        onNetworkChange: () => undefined,
+        onReload: () => undefined,
+      }),
+    );
+    expect(rendered).toContain(
+      "From the repository root, run <code>cd web &amp;&amp; npm ci &amp;&amp; npm run dev</code>",
+    );
+    expect(rendered).not.toContain("In the web app");
+  });
+
   it("explains local setup on a hosted site and keeps localhost instructions", () => {
     const hosted = renderToStaticMarkup(
       createElement(NotDeployed, {

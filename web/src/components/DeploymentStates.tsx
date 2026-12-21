@@ -71,7 +71,7 @@ export function NotDeployed({
                 <code>bash scripts/local/deploy.sh</code>.
               </li>
               <li>
-                In the web app, run{" "}
+                From the repository root, run{" "}
                 <code>cd web && npm ci && npm run dev</code>.
               </li>
               <li>

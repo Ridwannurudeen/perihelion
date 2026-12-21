@@ -14,12 +14,19 @@ export function DeploymentCard({
   onReloadDeployment: () => void;
 }) {
   const network = useNetwork();
-  const rows: Array<{ label: string; id: string; planned?: boolean }> = [
+  const unknown = deployment.network === "testnet" && !overview;
+  const rows: Array<{
+    label: string;
+    id: string;
+    planned?: boolean;
+    unknown?: boolean;
+  }> = [
     { label: "Pool", id: deployment.contracts.pool },
     {
       label: "Cover",
       id: deployment.contracts.cover,
       planned: overview ? !overview.deployed.cover : false,
+      unknown,
     },
     { label: "NOTE", id: deployment.contracts.note },
     { label: "GATED", id: deployment.contracts.gated },
@@ -33,6 +40,7 @@ export function DeploymentCard({
       label: "Governor",
       id: deployment.contracts.governor,
       planned: overview ? !overview.deployed.governor : false,
+      unknown,
     });
   }
   if (deployment.contracts.oracle) {
@@ -49,7 +57,10 @@ export function DeploymentCard({
           <h2>Contract registry</h2>
           <p className="deployment-sub">
             Every address below was read from the repo-root deployment file and
-            validated with StrKey. Planned addresses are not on chain yet.
+            validated with StrKey.
+            {rows.some((row) => row.planned)
+              ? " Planned addresses are not on chain yet."
+              : ""}{" "}
             Network: {network.label}
             {deployment.protocolVersion
               ? ` · protocol ${deployment.protocolVersion}`
@@ -68,7 +79,8 @@ export function DeploymentCard({
       </div>
       <div className="deployment-grid">
         {rows.map((row) => {
-          const href = row.planned ? null : network.contractUrl(row.id);
+          const href =
+            row.planned || row.unknown ? null : network.contractUrl(row.id);
           return (
             <div key={row.label} className="deployment-row">
               <div className="deployment-row-label">

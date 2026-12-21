@@ -39,6 +39,16 @@ function httpFailure(): Response {
   } as Response;
 }
 
+function missingReturnValue(): Response {
+  return {
+    ok: true,
+    statusText: "OK",
+    json: async () => ({
+      result: { results: [{}] },
+    }),
+  } as Response;
+}
+
 function priceValue(raw = "10000000") {
   return {
     map: [
@@ -94,6 +104,18 @@ describe("landing stats", () => {
 
   it("keeps Unavailable for a real NOTE read failure", async () => {
     mockFetch(httpFailure);
+    const values = await loadStats(READS, new AbortController().signal);
+    expect(values[3]).toEqual({ value: "Unavailable" });
+  });
+
+  it("keeps Unavailable when returnValueJson is missing", async () => {
+    mockFetch(missingReturnValue);
+    const values = await loadStats(READS, new AbortController().signal);
+    expect(values[3]).toEqual({ value: "Unavailable" });
+  });
+
+  it("keeps Unavailable when a fulfilled return value has no price", async () => {
+    mockFetch(() => ok({ map: [] }));
     const values = await loadStats(READS, new AbortController().signal);
     expect(values[3]).toEqual({ value: "Unavailable" });
   });

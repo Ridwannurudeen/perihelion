@@ -88,6 +88,18 @@ interface DashboardState {
   error: string | null;
 }
 
+export function previewModeFor(input: {
+  network: NetworkName;
+  overview: { deployed: { cover: boolean; governor: boolean } } | null;
+  data: unknown | null;
+}): boolean {
+  if (input.data !== null) return false;
+  if (input.overview !== null) {
+    return !input.overview.deployed.cover || !input.overview.deployed.governor;
+  }
+  return input.network === "testnet";
+}
+
 export default function App() {
   const { network, setNetwork, state, reload } = useDeployment();
   if (state.status === "loading") {
@@ -575,10 +587,11 @@ function PerihelionApp({
         }
       : null;
 
-  const previewMode =
-    overview !== null &&
-    (!overview.deployed.cover || !overview.deployed.governor) &&
-    data === null;
+  const previewMode = previewModeFor({
+    network: deployment.network,
+    overview,
+    data,
+  });
   const showPrelaunch = tab === "loans" && previewMode;
   const headerPreview = headerWalletPreviewMode({
     tab,

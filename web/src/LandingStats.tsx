@@ -40,15 +40,16 @@ function fieldValue(value: ReadValue | null, field: string): string | null {
 }
 
 type QueryResult =
-  | { ok: true; value: ReadValue | null }
-  | { ok: false };
+  | { status: "value"; value: ReadValue }
+  | { status: "not-listed" }
+  | { status: "unavailable" };
 
 export async function loadStats(
   { rpcUrl, note, queries }: LandingReads,
   signal: AbortSignal,
 ): Promise<ReadCell[]> {
   const results = await Promise.allSettled(
-    queries.map(async (transaction, id): Promise<ReadValue | null> => {
+    queries.map(async (transaction, id): Promise<QueryResult> => {
       const response = await fetch(rpcUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -65,18 +66,25 @@ export async function loadStats(
       if (body?.error) throw new Error("RPC error");
       const result = body?.result;
       if (!result) throw new Error("Missing RPC result");
-      if (result.error) return null;
-      return result.results?.[0]?.returnValueJson ?? null;
+      if (result.error) return { status: "not-listed" };
+      const first = result.results?.[0];
+      if (
+        first === null ||
+        typeof first !== "object" ||
+        !("returnValueJson" in first)
+      ) {
+        throw new Error("Missing return value");
+      }
+      if (first.returnValueJson === null) return { status: "not-listed" };
+      return { status: "value", value: first.returnValueJson as ReadValue };
     }),
   );
   const [list, base, scale, usdc, gated, notePrice] = results.map(
     (r): QueryResult =>
-      r.status === "fulfilled"
-        ? { ok: true, value: r.value }
-        : { ok: false },
+      r.status === "fulfilled" ? r.value : { status: "unavailable" },
   );
   const value = (result: QueryResult): ReadValue | null =>
-    result.ok ? result.value : null;
+    result.status === "value" ? result.value : null;
   const reserves = value(list)?.vec;
   const listed =
     Array.isArray(reserves) &&
@@ -106,10 +114,8 @@ export async function loadStats(
     };
   }
   function notePriceCell(result: QueryResult): ReadCell {
-    if (!result.ok) return { value: "Unavailable" };
-    if (fieldValue(result.value, "price") === null) {
-      return { value: "Not listed" };
-    }
+    if (result.status === "not-listed") return { value: "Not listed" };
+    if (result.status !== "value") return { value: "Unavailable" };
     return price(result.value);
   }
   return [
