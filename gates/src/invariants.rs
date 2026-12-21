@@ -1958,6 +1958,45 @@ fn deterministic_deferred_withdrawal_succeeds_after_reauthorization() {
     assert_eq!(f.gated.token.balance(&escrow_id), 0);
 }
 
+/// The fixed sequence from the final contracts audit: a 50% fill at auction
+/// elapsed 300, a stale del_auction at +300, a fresh whole-lot auction, then
+/// settle at elapsed 50. The bad-debt fill used to clear the debt while
+/// leaving 375 of the 500 remaining NOTE locked in Blend, and settle still
+/// stored Settled.
+#[test]
+fn deterministic_young_second_auction_never_settles_over_locked_note() {
+    let cf = CoverFixture::new_without_snapshots();
+    cf.f.env.mock_all_auths();
+    let mut model = new_model(&cf, 1);
+    let ops = [
+        Op::Open {
+            slot: 0,
+            activate: true,
+        },
+        Op::Price { pick: 2 },
+        Op::Auction { slot: 0 },
+        Op::Fill {
+            slot: 0,
+            who: 0,
+            percent: 0,
+        },
+        Op::Jump { pick: 3 },
+        Op::DelAuction { slot: 0 },
+        Op::Auction { slot: 0 },
+        Op::Jump { pick: 0 },
+        Op::Settle {
+            slot: 0,
+            stranger: false,
+        },
+    ];
+    for (index, op) in ops.iter().enumerate() {
+        step(&cf, &mut model, op, index);
+    }
+    let escrow_id = model.loans[0].escrow.clone().unwrap();
+    assert_eq!(loan_status(&cf, &escrow_id), Status::Settled);
+    assert_settled_positions(&cf, &escrow_id, "young second auction settle");
+}
+
 proptest! {
     #![proptest_config(ProptestConfig {
         cases: 64,

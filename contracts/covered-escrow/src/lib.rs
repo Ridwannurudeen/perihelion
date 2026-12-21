@@ -31,13 +31,21 @@
 //! cover's shared pool pro rata.
 //!
 //! If a decayed liquidation auction was partially filled so the remaining
-//! collateral is worth less than the buyer's share of the debt, and the
-//! auction's lot is all the NOTE left, `settle` has the cover fill the rest
-//! of the auction from the cover's own Blend position
-//! (`fill_auction`). Blend then moves the escrow's residual debt to the
-//! backstop; in the same `submit` the cover repays its scaled bid from cash
-//! the escrow sent, then it withdraws the lot to the escrow, and normal
-//! orphan pooling and settlement finish.
+//! collateral is worth less than the buyer's share of the debt, the
+//! auction's lot is all the NOTE left, and the auction is at least
+//! FULL_BID_BLOCKS old, `settle` has the cover fill the rest of the auction
+//! from the cover's own Blend position (`fill_auction`). Blend then moves the
+//! escrow's residual debt to the backstop; in the same `submit` the cover
+//! repays its scaled bid from cash the escrow sent, then it withdraws the lot
+//! to the escrow, and normal orphan pooling and settlement finish. A younger
+//! auction takes the normal path. `settle` never stores `Settled` unless the
+//! escrow's Blend position is empty afterwards.
+//!
+//! The caller's top-up is a constant signed `max_topup`: `settle` checks the
+//! expected shortfall against it before pulling it once, and refunds the
+//! unused part. Anyone may `settle` while a liquidation auction is live,
+//! after maturity, or when the escrow has no debt and no collateral; the
+//! borrower may call it at any time.
 //!
 //! While the pool is on ice or frozen, Blend refuses to delete a live
 //! auction, and the auction blocks repaying and withdrawing. `repay` and
@@ -94,6 +102,7 @@ pub enum EscrowError {
     NoteBorrowable = 7,
     AuctionDecaying = 8,
     SyncBlocked = 9,
+    PositionNotEmpty = 10,
 }
 
 #[contracttype]
@@ -258,6 +267,21 @@ fn fill_from_cover(e: &Env, loan: &Loan, me: &Address, offer: i128) -> i128 {
     before - cash.balance(me)
 }
 
+/// Fill the whole remaining auction lot from the cover for the bad-debt path,
+/// burn the NOTE withdrawn, and pool any orphaned NOTE backing. The caller's
+/// top-up is already in the escrow; the caller checks the total spend after.
+fn settle_bad_debt(e: &Env, loan: &Loan, me: &Address, cash: &token::Client) {
+    let note = token::Client::new(e, &loan.note);
+    let note_before = note.balance(me);
+    let offer = cash.balance(me);
+    fill_from_cover(e, loan, me, offer);
+    let withdrawn = note.balance(me) - note_before;
+    if withdrawn > 0 {
+        CoverClient::new(e, &loan.cover).burn_for(me, &withdrawn);
+    }
+    let _ = pool_orphans(e, loan, me);
+}
+
 /// Clear a live auction the pool's status forbids deleting (on ice or
 /// frozen): delete a stale one through `del_auction`, or fill one whose bid
 /// is still whole from the cover with up to `offer` cash. While the bid
@@ -285,6 +309,18 @@ fn clear_auction(
         panic_with_error!(e, EscrowError::AuctionDecaying);
     }
     (false, fill_from_cover(e, loan, me, offer))
+}
+
+/// Fail unless the escrow's Blend position has no liabilities, collateral or
+/// supply left.
+fn require_empty_position(e: &Env, pool: &PoolClient, me: &Address) {
+    let positions = pool.get_positions(me);
+    if !positions.liabilities.is_empty()
+        || !positions.collateral.is_empty()
+        || !positions.supply.is_empty()
+    {
+        panic_with_error!(e, EscrowError::PositionNotEmpty);
+    }
 }
 
 fn borrower_gated(e: &Env) -> i128 {
@@ -459,7 +495,9 @@ impl CoveredEscrow {
     /// (Blend refunds any excess above the debt to the escrow, which returns
     /// it to the borrower), withdraws and burns the NOTE, deleting a live
     /// liquidation auction first if there is one, takes back the GATED above
-    /// any orphaned NOTE, and returns the unused reserve to the buyer.
+    /// any orphaned NOTE, and returns the unused reserve to the buyer. Only
+    /// the borrower may call it; anyone may close an emptied escrow through
+    /// `settle`.
     pub fn repay(e: Env, max_amount: i128) {
         let mut loan = load(&e);
         if loan.status != Status::Open {
@@ -574,11 +612,15 @@ impl CoveredEscrow {
 
     /// Repay the whole debt and withdraw the NOTE in one `submit`, deleting a
     /// live liquidation auction first if there is one, then burn the
-    /// withdrawn NOTE. If the escrow's cash is below the debt, the caller
-    /// tops up the shortfall, which must not exceed `max_topup`. GATED stays
-    /// in the escrow for the buyer's `claim`. Anyone may call it once a
-    /// liquidation auction is live or the loan has matured; the borrower may
-    /// call it at any time.
+    /// withdrawn NOTE. The caller's signed top-up is the constant `max_topup`.
+    /// The expected shortfall (the debt, or the scaled bid on the bad-debt
+    /// path, minus `usable`) is checked against `max_topup` first; only then
+    /// is `max_topup` pulled once, and the unused part is refunded after the
+    /// exit. GATED stays in the escrow for the buyer's `claim`. Anyone may
+    /// call it once a liquidation auction is live, the loan has matured, or
+    /// the escrow has no Blend debt and no collateral; the borrower may call
+    /// it at any time. The Blend position must be empty before `Settled` is
+    /// stored.
     pub fn settle(e: Env, caller: Address, max_topup: i128) {
         let mut loan = load(&e);
         if loan.status != Status::Open {
@@ -587,9 +629,18 @@ impl CoveredEscrow {
         let me = e.current_contract_address();
         let pool = PoolClient::new(&e, &loan.pool);
         let positions = pool.get_positions(&me);
-        let (debt, _, has_collateral) = position_state(&loan, &pool, &positions);
-        let auction_live = pool.try_get_auction(&AUCTION_USER_LIQUIDATION, &me).is_ok();
-        if caller != loan.borrower && !auction_live && e.ledger().timestamp() < loan.maturity {
+        let (debt, has_debt, has_collateral) = position_state(&loan, &pool, &positions);
+        let auction = pool
+            .try_get_auction(&AUCTION_USER_LIQUIDATION, &me)
+            .ok()
+            .and_then(|auction| auction.ok());
+        let auction_live = auction.is_some();
+        let emptied = !has_debt && !has_collateral;
+        if caller != loan.borrower
+            && !auction_live
+            && !emptied
+            && e.ledger().timestamp() < loan.maturity
+        {
             panic_with_error!(&e, EscrowError::NotSettleable);
         }
         caller.require_auth();
@@ -605,12 +656,6 @@ impl CoveredEscrow {
         } else {
             0
         };
-        // Fill for bad debt only when the auction's lot is all the NOTE left,
-        // so the fill clears the escrow's position.
-        let auction = pool
-            .try_get_auction(&AUCTION_USER_LIQUIDATION, &me)
-            .ok()
-            .and_then(|auction| auction.ok());
         let lot_is_all = match &auction {
             Some(auction) => {
                 let index = pool.get_reserve(&loan.note).config.index;
@@ -619,119 +664,101 @@ impl CoveredEscrow {
             }
             None => false,
         };
-        let bad_debt_fill =
-            lot_is_all && has_collateral && kept < loan.collateral_amount && debt > buyer_cap;
-        if bad_debt_fill {
-            let cash = token::Client::new(&e, &loan.cash);
-            let note = token::Client::new(&e, &loan.note);
-            let note_before = note.balance(&me);
-            let available = cash.balance(&me);
-            let usable = if available < buyer_cap {
-                available
+        let auction_mature = match &auction {
+            Some(auction) => e.ledger().sequence() >= auction.block + FULL_BID_BLOCKS,
+            None => false,
+        };
+        // Fill for bad debt only when the auction is past its whole-bid phase
+        // and its lot is all the NOTE left, so the fill clears the position.
+        let bad_debt_fill = auction_mature
+            && lot_is_all
+            && has_collateral
+            && kept < loan.collateral_amount
+            && debt > buyer_cap;
+
+        let cash = token::Client::new(&e, &loan.cash);
+        let own_cash = cash.balance(&me);
+        let usable = if bad_debt_fill {
+            if own_cash < buyer_cap {
+                own_cash
             } else {
                 buyer_cap
-            };
-            let estimated_bid = auction_bid(&e, &loan, &pool, &auction.unwrap());
-            let estimated_shortfall = if estimated_bid > usable {
-                estimated_bid - usable
-            } else {
-                0
-            };
-            let topup = if estimated_shortfall > max_topup {
-                max_topup
-            } else {
-                estimated_shortfall
-            };
-            if topup > 0 {
-                cash.transfer(&caller, &me, &topup);
             }
-            let offer = cash.balance(&me);
-            let cover_bid = fill_from_cover(&e, &loan, &me, offer);
-            let shortfall = if cover_bid > usable {
-                cover_bid - usable
-            } else {
-                0
-            };
-            if shortfall > max_topup {
+        } else if kept < loan.collateral_amount && debt > buyer_cap && own_cash > buyer_cap {
+            buyer_cap
+        } else {
+            own_cash
+        };
+        let cost = if bad_debt_fill {
+            auction_bid(&e, &loan, &pool, auction.as_ref().unwrap())
+        } else {
+            debt
+        };
+        if cost - usable > max_topup {
+            panic_with_error!(&e, EscrowError::TopupTooLow);
+        }
+        if max_topup > 0 {
+            cash.transfer(&caller, &me, &max_topup);
+        }
+
+        if bad_debt_fill {
+            settle_bad_debt(&e, &loan, &me, &cash);
+        } else {
+            let note = token::Client::new(&e, &loan.note);
+            let note_before = note.balance(&me);
+            let (auction_live, _) = clear_auction(&e, &loan, &pool, &me, debt);
+            let (debt, has_debt, has_collateral) =
+                position_state(&loan, &pool, &pool.get_positions(&me));
+            let spent = own_cash + max_topup - cash.balance(&me);
+            if spent + debt - usable > max_topup {
                 panic_with_error!(&e, EscrowError::TopupTooLow);
             }
-            if topup > shortfall {
-                cash.transfer(&me, &caller, &(topup - shortfall));
-            } else if shortfall > topup {
-                cash.transfer(&caller, &me, &(shortfall - topup));
+            let mut requests: Vec<Request> = Vec::new(&e);
+            if has_debt {
+                requests.push_back(Request {
+                    request_type: REQ_REPAY,
+                    address: loan.cash.clone(),
+                    amount: debt,
+                });
             }
+            if auction_live {
+                requests.push_back(Request {
+                    request_type: REQ_DELETE_LIQUIDATION_AUCTION,
+                    address: loan.cash.clone(),
+                    amount: 0,
+                });
+            }
+            if has_collateral {
+                requests.push_back(Request {
+                    request_type: REQ_WITHDRAW_COLLATERAL,
+                    address: loan.note.clone(),
+                    amount: loan.collateral_amount * 2,
+                });
+            }
+
+            if has_debt {
+                authorize_pool_pull(&e, &loan.pool, &loan.cash, debt);
+            }
+            if !requests.is_empty() {
+                pool.submit(&me, &me, &me, &requests);
+            }
+
             let withdrawn = note.balance(&me) - note_before;
             if withdrawn > 0 {
                 CoverClient::new(&e, &loan.cover).burn_for(&me, &withdrawn);
             }
             let _ = pool_orphans(&e, &loan, &me);
-            loan.status = Status::Settled;
-            store(&e, &loan);
-            return;
         }
 
-        let cash = token::Client::new(&e, &loan.cash);
-        let available = cash.balance(&me);
-        let usable = if kept < loan.collateral_amount && debt > buyer_cap && available > buyer_cap {
-            buyer_cap
-        } else {
-            available
-        };
-        let shortfall = if usable < debt { debt - usable } else { 0 };
-        if shortfall > max_topup {
+        let spent = own_cash + max_topup - cash.balance(&me);
+        let used = (spent - usable).max(0);
+        if used > max_topup {
             panic_with_error!(&e, EscrowError::TopupTooLow);
         }
-        if shortfall > 0 {
-            cash.transfer(&caller, &me, &shortfall);
+        if max_topup > used {
+            cash.transfer(&me, &caller, &(max_topup - used));
         }
-        let note = token::Client::new(&e, &loan.note);
-        let note_before = note.balance(&me);
-        let (auction_live, _) = clear_auction(&e, &loan, &pool, &me, debt);
-        let (debt, has_debt, has_collateral) =
-            position_state(&loan, &pool, &pool.get_positions(&me));
-        let unpaid = debt - cash.balance(&me);
-        if unpaid > 0 {
-            if shortfall + unpaid > max_topup {
-                panic_with_error!(&e, EscrowError::TopupTooLow);
-            }
-            cash.transfer(&caller, &me, &unpaid);
-        }
-        let mut requests: Vec<Request> = Vec::new(&e);
-        if has_debt {
-            requests.push_back(Request {
-                request_type: REQ_REPAY,
-                address: loan.cash.clone(),
-                amount: debt,
-            });
-        }
-        if auction_live {
-            requests.push_back(Request {
-                request_type: REQ_DELETE_LIQUIDATION_AUCTION,
-                address: loan.cash.clone(),
-                amount: 0,
-            });
-        }
-        if has_collateral {
-            requests.push_back(Request {
-                request_type: REQ_WITHDRAW_COLLATERAL,
-                address: loan.note.clone(),
-                amount: loan.collateral_amount * 2,
-            });
-        }
-
-        if has_debt {
-            authorize_pool_pull(&e, &loan.pool, &loan.cash, debt);
-        }
-        if !requests.is_empty() {
-            pool.submit(&me, &me, &me, &requests);
-        }
-
-        let withdrawn = note.balance(&me) - note_before;
-        if withdrawn > 0 {
-            CoverClient::new(&e, &loan.cover).burn_for(&me, &withdrawn);
-        }
-        let _ = pool_orphans(&e, &loan, &me);
-
+        require_empty_position(&e, &pool, &me);
         loan.status = Status::Settled;
         store(&e, &loan);
     }
