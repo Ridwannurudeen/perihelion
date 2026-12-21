@@ -144,23 +144,6 @@ dt {
 .intro .launch:hover {
   background: #96270e;
 }
-.readings {
-  background: #f0eee8;
-  border-radius: 16px;
-  padding: 20px clamp(22px, 3vw, 48px) 28px;
-}
-.readings > a {
-  font-size: 1.1rem;
-}
-.landing-stats {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  margin-block: 16px 22px;
-}
-.landing-stats > div + div {
-  border-inline-start: 1px solid #ccc6bc;
-  padding-left: 3vw;
-}
 dt {
   font-size: 0.94rem;
 }
@@ -261,9 +244,6 @@ footer {
     grid-template-columns: 35% 1fr;
     gap: 6%;
   }
-  .landing-stats > div + div {
-    padding-left: 1.5vw;
-  }
 }
 @media (max-width: 740px) {
   nav,
@@ -310,14 +290,6 @@ footer {
   .orrery {
     margin: 18px auto 0;
     width: min(100%, 460px);
-  }
-  .landing-stats {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 18px 8px;
-  }
-  .landing-stats > div + div {
-    padding: 0;
-    border: 0;
   }
   dt {
     font-size: 0.85rem;
@@ -377,23 +349,6 @@ footer {
   }
   to {
     stroke-dashoffset: 0;
-  }
-}
-.resolved {
-  animation: resolve var(--receipt) var(--enter) backwards;
-}
-.landing-stats div:nth-child(2) dd {
-  animation-delay: var(--reading);
-}
-.landing-stats div:nth-child(3) dd {
-  animation-delay: calc(2 * var(--reading));
-}
-.landing-stats div:nth-child(4) dd {
-  animation-delay: calc(3 * var(--reading));
-}
-@keyframes resolve {
-  from {
-    opacity: 0.56;
   }
 }
 
@@ -817,20 +772,6 @@ footer [aria-current] {
   border-color: var(--accent);
   color: var(--accent);
 }
-.landing-stats {
-  grid-template-columns: repeat(5, 1fr);
-}
-.landing-stat-time {
-  display: block;
-  margin-top: 3px;
-  font-size: 0.44em;
-  font-weight: 400;
-  letter-spacing: 0;
-  color: var(--muted);
-}
-.landing-stats div:nth-child(5) dd {
-  animation-delay: calc(4 * var(--reading));
-}
 .trace-pending,
 .trace-meta {
   margin-top: 14px;
@@ -870,15 +811,7 @@ footer [aria-current] {
   margin-top: 18px;
   font-size: 0.95rem;
 }
-@media (max-width: 900px) {
-  .landing-stats {
-    grid-template-columns: repeat(3, 1fr);
-  }
-}
 @media (max-width: 740px) {
-  .landing-stats {
-    grid-template-columns: repeat(2, 1fr);
-  }
   .trace-table th:first-child {
     width: 36%;
   }

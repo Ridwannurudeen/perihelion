@@ -122,7 +122,7 @@ export function Site({
     const steps = ".lifecycle, #mechanism li + li h3";
     document.querySelectorAll(steps).forEach((item) => reveal.observe(item));
     document
-      .querySelectorAll(steps + ", .reader-orbit, .landing-stats")
+      .querySelectorAll(steps + ", .reader-orbit")
       .forEach((item) => visibility.observe(item));
     return () => {
       reveal.disconnect();

@@ -3,3 +3,4 @@
 declare const __EVIDENCE__: unknown;
 declare const __TITLE_HISTORY__: unknown;
 declare const __SITE_REPO_URL__: string;
+declare const __TESTNET_PROOFS__: import("./lib/liveProof").LiveProofReads | null;

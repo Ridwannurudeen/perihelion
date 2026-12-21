@@ -9,6 +9,7 @@ import {
 } from "./components/DeploymentStates";
 import { Header, headerWalletPreviewMode, type AppTab } from "./components/Header";
 import { LandingIntro } from "./components/LandingIntro";
+import LiveProof from "./LiveProof";
 import { LegacySignerNotice } from "./components/LegacySignerNotice";
 import { LoanBoard } from "./components/LoanBoard";
 import { MarketStrip } from "./components/MarketStrip";
@@ -647,6 +648,7 @@ function PerihelionApp({
       ) : null}
 
       <main className="workspace" id="main-workspace" tabIndex={-1}>
+        <LiveProof />
         {tab === "loans" ? (
           showPrelaunch && overview ? (
             <>
