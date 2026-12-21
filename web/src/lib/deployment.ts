@@ -78,6 +78,27 @@ export function isNetworkName(value: unknown): value is NetworkName {
   return value === "testnet" || value === "local";
 }
 
+export function localDeploymentAvailable(): boolean {
+  try {
+    return typeof __LOCAL_DEPLOYMENT__ === "boolean"
+      ? __LOCAL_DEPLOYMENT__
+      : false;
+  } catch {
+    return false;
+  }
+}
+
+export function preferredNetwork(input: {
+  query: string | null;
+  stored: string | null;
+  localAvailable: boolean;
+}): NetworkName | null {
+  if (isNetworkName(input.query)) return input.query;
+  if (!isNetworkName(input.stored)) return null;
+  if (input.stored === "local" && !input.localAvailable) return null;
+  return input.stored;
+}
+
 export function networkLabel(network: NetworkName): string {
   return NETWORK_LABEL[network];
 }

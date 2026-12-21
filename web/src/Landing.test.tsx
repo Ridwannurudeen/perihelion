@@ -16,4 +16,10 @@ describe("landing links", () => {
       expect(link).not.toContain("<svg");
     }
   });
+
+  it("sends the home app button to the testnet app route", () => {
+    const html = renderToStaticMarkup(createElement(Landing));
+    expect(html).toContain('href="/app?network=testnet"');
+    expect(html).not.toMatch(/class="launch" href="\/app"/);
+  });
 });
