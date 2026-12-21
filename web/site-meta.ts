@@ -122,6 +122,17 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
           if (path === "/") index.source = html;
           else emit(path.slice(1) + "/index.html", html);
         }
+        const notFoundShell = template.replace(
+          /<div class="boot-shell" data-boot>[\s\S]*?<\/div>/,
+          bootShellHtml("Page not found"),
+        );
+        const notFoundHead = `<title>Page not found · Perihelion</title>
+ <meta name="description" content="The requested page was not found on Perihelion." />
+ <meta name="robots" content="noindex" />`;
+        emit(
+          "404.html",
+          notFoundShell.replace(/<title>.*?<\/title>/, notFoundHead),
+        );
         for (const [url, [, source]] of assets) emit(url.slice(1), source);
       },
     },

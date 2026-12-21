@@ -317,6 +317,7 @@ test("release build requires a public origin and emits canonical HTML, share ima
     expect(readFileSync(path.join(releaseOut, "robots.txt"), "utf8")).toContain(
       `Sitemap: ${origin}/sitemap.xml`,
     );
+    expect(existsSync(path.join(releaseOut, "404.html"))).toBe(true);
     const deployment = JSON.parse(
       readFileSync(path.join(releaseOut, "deployments", "testnet.json"), "utf8"),
     ) as { network?: string };

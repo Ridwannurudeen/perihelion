@@ -8,5 +8,4 @@
 /market /market/index.html 200
 /docs /docs/index.html 200
 /status /status/index.html 200
-/app /index.html 200
-/* /index.html 200
+/app /app/index.html 200
