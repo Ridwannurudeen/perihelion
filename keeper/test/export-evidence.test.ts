@@ -461,9 +461,22 @@ function liveHashesFor(record: RunRecord): Record<string, string> {
   return live;
 }
 
+const FAKE_RELEASE_HASHES = {
+  note: "a".repeat(64),
+  governor: "b".repeat(64),
+  cover: "c".repeat(64),
+  coveredEscrow: "d".repeat(64),
+};
+
 function verifyOverrides(): Partial<VerifyDeps> {
+  const receipts = receiptsFor(baseRecord());
   return {
     readLiveWasmHashes: async (runRecord: RunRecord) => liveHashesFor(runRecord),
+    releaseWasmHashes: { ...FAKE_RELEASE_HASHES },
+    readHorizonTransaction: async (txHash: string) => {
+      const receipt = receipts.get(txHash);
+      return receipt ? { ledger: receipt.ledger, createdAt: receipt.createdAt } : null;
+    },
     readLiveSettlementState: async (): Promise<LoanSettlementState | null> => ({
       escrow: ESCROW_B,
       status: "Settled",

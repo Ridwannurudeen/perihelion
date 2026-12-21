@@ -24,10 +24,12 @@ import {
   decodeEnvelopeSource,
   decodeTransactionMeta,
   expectedWasmIdentities,
+  fetchHorizonTransaction,
   fetchLiveWasmHashes,
   listRuns,
   mapWindowsDrivePath,
   readArchivedReceipt,
+  readReleaseWasmHashes,
   resolveExpectedRevision,
   runVerifyCli,
   selectRun,
@@ -55,6 +57,15 @@ const ADMIN = Keypair.random().publicKey();
 const REAL_SETTLE_RECEIPT = JSON.parse(
   readFileSync(new URL("./fixtures/settle-receipt.json", import.meta.url), "utf8"),
 ) as ArchivedReceipt;
+const RELEASE_MANIFEST = JSON.parse(
+  readFileSync(new URL("../../deployments/release.json", import.meta.url), "utf8"),
+) as { templates: Record<string, { sha256: string }> };
+const RELEASE_HASHES = {
+  note: RELEASE_MANIFEST.templates.note.sha256,
+  governor: RELEASE_MANIFEST.templates.poolGovernor.sha256,
+  cover: RELEASE_MANIFEST.templates.cover.sha256,
+  coveredEscrow: RELEASE_MANIFEST.templates.coveredEscrow.sha256,
+};
 
 const USDC_UNIT = 10_000_000n;
 
@@ -233,10 +244,7 @@ function baseRecord(): RunRecord {
       note: NOTE,
     },
     contractWasmHashes: {
-      note: "a".repeat(64),
-      governor: "b".repeat(64),
-      cover: "c".repeat(64),
-      coveredEscrow: "d".repeat(64),
+      ...RELEASE_HASHES,
     },
     accounts: {
       buyer: { address: BUYER },
@@ -460,6 +468,11 @@ function depsFor(record: RunRecord) {
     loadReceipt: async (txHash: string) => receipts.get(txHash) ?? null,
     receiptSource: async () => "archived" as const,
     readLiveWasmHashes: async (runRecord: RunRecord) => liveHashesFor(runRecord),
+    releaseWasmHashes: { ...RELEASE_HASHES } as Record<string, string>,
+    readHorizonTransaction: async (txHash: string) => {
+      const receipt = receipts.get(txHash);
+      return receipt ? { ledger: receipt.ledger, createdAt: receipt.createdAt } : null;
+    },
     readLiveSettlementState: async (): Promise<LoanSettlementState | null> => ({
       escrow: ESCROW_B,
       status: "Settled",
@@ -667,8 +680,24 @@ describe("verifyRunRecord", () => {
     });
     const send = vi.spyOn(Server.prototype, "sendTransaction").mockRejectedValue(new Error("unexpected send"));
     vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const fetchImpl: typeof fetch = async () =>
-      new Response(JSON.stringify({ result: { entries: wasmInstanceEntries(record) } }));
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const transactionMarker = "/transactions/";
+      if (url.includes(transactionMarker)) {
+        const txHash = url.slice(url.lastIndexOf(transactionMarker) + transactionMarker.length);
+        const receipt = receiptsFor(record).get(txHash);
+        if (!receipt) return new Response("not found", { status: 404 });
+        return new Response(
+          JSON.stringify({
+            ledger: receipt.ledger,
+            created_at: receipt.createdAt,
+            successful: true,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ result: { entries: wasmInstanceEntries(record) } }));
+    };
     const args = ["--run", record.run, "--expected-revision", record.sourceRevision!];
     const result = await runVerifyCli(args, tempDir, fetchImpl);
     expect(result.exitCode).toBe(0);
@@ -746,6 +775,68 @@ describe("verifyRunRecord", () => {
       expectedRevision: record.sourceRevision,
     });
     expect(report.checks.find((check) => check.id === "contract_wasm_live")?.ok).toBe(false);
+  });
+
+  it("rejects live wasm hashes that match the run record but differ from release.json", async () => {
+    const record = baseRecord();
+    const deps = depsFor(record);
+    deps.releaseWasmHashes = {
+      ...RELEASE_HASHES,
+      cover: "f".repeat(64),
+    };
+    const report = await verifyRunRecord(record, deps, {
+      expectedRevision: record.sourceRevision,
+    });
+    const check = report.checks.find((entry) => entry.id === "contract_wasm_live");
+    expect(check?.ok).toBe(false);
+    expect(check?.detail).toContain("release");
+    expect(report.ok).toBe(false);
+  });
+
+  it("rejects a receipt whose ledger or time differs from Horizon when online", async () => {
+    const record = baseRecord();
+    const deps = depsFor(record);
+    const original = deps.readHorizonTransaction;
+    deps.readHorizonTransaction = async (txHash: string) => {
+      const horizon = await original(txHash);
+      if (txHash === hash("aOpen")) return horizon ? { ...horizon, ledger: horizon.ledger + 1 } : null;
+      if (txHash === hash("aRepay")) {
+        return horizon ? { ...horizon, createdAt: "2026-12-21T00:00:00Z" } : null;
+      }
+      return horizon;
+    };
+    const report = await verifyRunRecord(record, deps, {
+      expectedRevision: record.sourceRevision,
+    });
+    const receiptsCheck = report.checks.find((entry) => entry.id === "transaction_receipts");
+    expect(receiptsCheck?.ok).toBe(false);
+    expect(receiptsCheck?.detail).toContain("Horizon");
+    const offline = await verifyRunRecord(record, deps, {
+      expectedRevision: record.sourceRevision,
+      offline: true,
+    });
+    expect(offline.checks.find((entry) => entry.id === "transaction_receipts")?.ok).toBe(true);
+  });
+
+  it("reads release template hashes and a Horizon transaction ledger and time", async () => {
+    const release = JSON.parse(
+      readFileSync(new URL("../../deployments/release.json", import.meta.url), "utf8"),
+    ) as { templates: Record<string, { sha256: string }> };
+    const manifestPath = path.join(
+      mkdtempSync(path.join(tmpdir(), "release-hashes-")),
+      "release.json",
+    );
+    writeFileSync(manifestPath, JSON.stringify(release), "utf8");
+    expect(readReleaseWasmHashes(manifestPath)).toEqual(RELEASE_HASHES);
+    const fetchImpl = (async (url: string) =>
+      new Response(
+        JSON.stringify({ ledger: 123, created_at: "2026-12-20T00:00:00Z", successful: true }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )) as unknown as typeof fetch;
+    expect(await fetchHorizonTransaction("https://horizon.example", "a".repeat(64), fetchImpl)).toEqual({
+      ledger: 123,
+      createdAt: "2026-12-20T00:00:00Z",
+    });
   });
 
   it("requires an independent release revision match and reports live identity coverage", async () => {
@@ -868,11 +959,19 @@ describe("verifyRunRecord", () => {
       JSON.stringify(paymentRecord).replaceAll(hash("bSettle"), paymentHash),
     ) as RunRecord;
     const paymentDeps = depsFor(replacement);
+    const replacementReceipts = receiptsFor(replacement);
     paymentDeps.loadReceipt = async (txHash: string) => {
       if (txHash === paymentHash) {
         return { ...settleFixture, hash: paymentHash, envelopeXdr: paymentEnvelopeXdr };
       }
-      return receiptsFor(replacement).get(txHash) ?? null;
+      return replacementReceipts.get(txHash) ?? null;
+    };
+    paymentDeps.readHorizonTransaction = async (txHash: string) => {
+      if (txHash === paymentHash) {
+        return { ledger: settleFixture.ledger, createdAt: settleFixture.createdAt };
+      }
+      const receipt = replacementReceipts.get(txHash);
+      return receipt ? { ledger: receipt.ledger, createdAt: receipt.createdAt } : null;
     };
     const paymentReport = await verifyRunRecord(replacement, paymentDeps);
     expect(paymentReport.checks.find((check) => check.id === "transaction_receipts")?.ok).toBe(true);

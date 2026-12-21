@@ -506,6 +506,51 @@ export async function fetchRpcTransaction(
   }
 }
 
+export interface HorizonTransaction {
+  ledger: number;
+  createdAt: string;
+}
+
+export async function fetchHorizonTransaction(
+  horizonUrl: string,
+  hash: string,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 10_000,
+): Promise<HorizonTransaction | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const base = horizonUrl.replace(/\/+$/, "");
+    const response = await fetchImpl(`${base}/transactions/${hash}`, {
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as {
+      ledger?: unknown;
+      created_at?: unknown;
+      successful?: unknown;
+    };
+    const rawLedger = payload.ledger;
+    const ledger =
+      typeof rawLedger === "number"
+        ? rawLedger
+        : typeof rawLedger === "string" && /^\d+$/.test(rawLedger)
+          ? Number(rawLedger)
+          : NaN;
+    if (!Number.isInteger(ledger) || ledger <= 0) return null;
+    if (typeof payload.created_at !== "string" || !isValidTimestamp(payload.created_at)) {
+      return null;
+    }
+    if (payload.successful === false) return null;
+    return { ledger, createdAt: payload.created_at };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface WasmIdentityTarget {
   name: string;
   address: string | null;
@@ -647,6 +692,10 @@ export interface VerifyDeps {
   readLiveWasmHashes?: (
     record: RunRecord,
   ) => Promise<Record<string, string> | null>;
+  /** Release manifest template hashes by target name (note, governor, cover, coveredEscrow). */
+  releaseWasmHashes?: Record<string, string> | null;
+  /** Horizon transaction ledger and close time for a recorded transaction hash. */
+  readHorizonTransaction?: (hash: string) => Promise<HorizonTransaction | null>;
   readLiveSettlementState?: (record: RunRecord, escrow: string) => Promise<LoanSettlementState | null>;
 }
 
@@ -846,22 +895,31 @@ export async function verifyRunRecord(
       const mismatches: string[] = [];
       let checked = 0;
       let matched = 0;
+      const releaseHashes = deps.releaseWasmHashes ?? {};
       for (const target of wasmTargets) {
+        const releaseExpected = releaseHashes[target.name] ?? null;
         if (!target.address) {
           mismatches.push(`${target.name}: missing, invalid or inconsistent contract address`);
           continue;
         }
         if (!target.expected) {
           mismatches.push(`${target.name}: missing archived wasm hash`);
-          continue;
+        }
+        if (!releaseExpected) {
+          mismatches.push(`${target.name}: missing release manifest wasm hash`);
         }
         const liveHash = live[target.address];
         if (liveHash !== undefined) checked += 1;
-        if (liveHash === target.expected) {
+        if (
+          target.expected !== null &&
+          releaseExpected !== null &&
+          liveHash === target.expected &&
+          liveHash === releaseExpected
+        ) {
           matched += 1;
         } else {
           mismatches.push(
-            `${target.name}@${target.address} expected ${target.expected} got ${liveHash ?? "missing"}`,
+            `${target.name}@${target.address} run record ${target.expected ?? "missing"}, release ${releaseExpected ?? "missing"}, live ${liveHash ?? "missing"}`,
           );
         }
       }
@@ -870,7 +928,7 @@ export async function verifyRunRecord(
         "contract_wasm_live",
         ok,
         checked === 0 ? "unavailable" : "live",
-        `matched ${matched} of ${wasmTargets.length} expected live identities (${checked} checked)` +
+        `matched ${matched} of ${wasmTargets.length} expected live identities against run record and release manifest (${checked} checked)` +
           (mismatches.length === 0 ? "" : `; ${mismatches.join("; ")}`),
       );
     }
@@ -888,6 +946,14 @@ export async function verifyRunRecord(
   const receipts = new Map<string, ArchivedReceipt>();
   const receiptProblems: string[] = [];
   const seenHashes = new Set<string>();
+  const timestampMillis = (value: string): number | null => {
+    const parsed = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+  let horizonChecked = 0;
+  if (!offline && !deps.readHorizonTransaction) {
+    receiptProblems.push("Horizon ledger and time comparison unavailable (live lookup not configured)");
+  }
   for (const tx of txList) {
     if (seenHashes.has(tx.hash)) continue;
     seenHashes.add(tx.hash);
@@ -921,6 +987,27 @@ export async function verifyRunRecord(
       receiptProblems.push(`${tx.label}: ${envelopeProblem}`);
       continue;
     }
+    if (!offline && deps.readHorizonTransaction) {
+      const horizon = await deps.readHorizonTransaction(tx.hash);
+      if (!horizon) {
+        receiptProblems.push(`${tx.label}: Horizon transaction unavailable for ${tx.hash}`);
+        continue;
+      }
+      horizonChecked += 1;
+      const horizonMillis = timestampMillis(horizon.createdAt);
+      const receiptMillis = timestampMillis(receipt.createdAt);
+      if (
+        horizon.ledger !== receipt.ledger ||
+        horizonMillis === null ||
+        receiptMillis === null ||
+        horizonMillis !== receiptMillis
+      ) {
+        receiptProblems.push(
+          `${tx.label}: Horizon ledger ${horizon.ledger} at ${horizon.createdAt} differs from receipt ledger ${receipt.ledger} at ${receipt.createdAt}`,
+        );
+        continue;
+      }
+    }
     receipts.set(tx.hash, receipt);
   }
   const anyLiveReceipt = [...seenHashes].some((hash) => sourceCache.get(hash) === "live");
@@ -935,7 +1022,9 @@ export async function verifyRunRecord(
     txList.length === 0
       ? "run record lists no transactions"
       : receiptProblems.length === 0
-        ? `${seenHashes.size} recorded transactions have SUCCESS receipts with ledger and timestamp`
+        ? `${seenHashes.size} recorded transactions have SUCCESS receipts with ledger and timestamp${
+            offline ? "" : `; Horizon ledger and time match for ${horizonChecked}`
+          }`
         : receiptProblems.slice(0, 6).join("; "),
   );
 
@@ -1784,6 +1873,31 @@ function readReleaseManifest(manifestPath: string): Record<string, unknown> | nu
   return null;
 }
 
+export function readReleaseWasmHashes(manifestPath: string): Record<string, string> | null {
+  const parsed = readReleaseManifest(manifestPath);
+  if (!parsed) return null;
+  const templates = parsed.templates;
+  if (typeof templates !== "object" || templates === null || Array.isArray(templates)) {
+    return null;
+  }
+  const mapping: ReadonlyArray<readonly [string, string]> = [
+    ["note", "note"],
+    ["poolGovernor", "governor"],
+    ["cover", "cover"],
+    ["coveredEscrow", "coveredEscrow"],
+  ];
+  const hashes: Record<string, string> = {};
+  for (const [templateName, targetName] of mapping) {
+    const entry = (templates as Record<string, unknown>)[templateName];
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+    const sha256 = (entry as Record<string, unknown>).sha256;
+    if (typeof sha256 === "string" && /^[0-9a-f]{64}$/.test(sha256)) {
+      hashes[targetName] = sha256;
+    }
+  }
+  return hashes;
+}
+
 export function releaseManifestRevision(manifestPath: string): string | null {
   const parsed = readReleaseManifest(manifestPath);
   if (parsed && typeof parsed.sourceRevision === "string" && COMMIT_HEX.test(parsed.sourceRevision)) {
@@ -1846,6 +1960,11 @@ export function createVerifyDeps(options: VerifyCliDepsOptions): VerifyDeps {
     },
     receiptSource: async (hash) =>
       readArchivedReceipt(options.runsDir, options.run, hash) ? "archived" : "live",
+    readHorizonTransaction: options.offline
+      ? undefined
+      : record.horizonUrl
+        ? (hash) => fetchHorizonTransaction(record.horizonUrl!, hash, fetchImpl)
+        : async () => null,
     readLiveWasmHashes: options.offline
       ? undefined
       : (runRecord) => fetchLiveWasmHashes(runRecord, fetchImpl),
@@ -1887,6 +2006,8 @@ export async function runVerifyCli(
     return { report: null, exitCode: 1 };
   }
   const record = selected.record;
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const manifestPath = path.join(repoRoot, "deployments", "release.json");
   const deps = createVerifyDeps({
     run: selected.run,
     runsDir: options.runsDir,
@@ -1894,8 +2015,7 @@ export async function runVerifyCli(
     offline: options.offline,
     fetchImpl,
   });
-  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-  const manifestPath = path.join(repoRoot, "deployments", "release.json");
+  deps.releaseWasmHashes = readReleaseWasmHashes(manifestPath);
   const { workspace, expected } = resolveExpectedRevision(
     repoRoot,
     manifestPath,

@@ -14,6 +14,7 @@ import {
   decodeTransactionMeta,
   listRuns,
   readArchivedReceipt,
+  readReleaseWasmHashes,
   resolveExpectedRevision,
   selectRun,
   verifyRunRecord,
@@ -816,6 +817,7 @@ export async function runExportCli(
       record,
       offline: false,
     }),
+    releaseWasmHashes: readReleaseWasmHashes(manifestPath),
     ...context.verify,
   };
   const report = await verifyRunRecord(record, deps, {
