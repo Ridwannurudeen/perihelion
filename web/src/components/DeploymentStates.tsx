@@ -46,7 +46,7 @@ export function NotDeployed({
             This app reads every contract id from <code>{file}</code> at the
             repo root.
             {resolved === "testnet"
-              ? " Run make demo NETWORK=testnet to write that file during the covered-market demo on Stellar testnet (scheduled after the 26 Dec NOTE reserve unlock)."
+              ? " The team writes that file with make demo NETWORK=testnet when it runs the covered-market demo on Stellar testnet, scheduled after the 26 Dec NOTE reserve unlock."
               : " Run scripts/local/deploy.sh to start the local network and write that file."}
           </p>
           <p>
