@@ -89,6 +89,12 @@ export interface EvidenceFile {
   network: NetworkName;
   generatedAt: string;
   sourceRevision: string;
+  states: {
+    reserve: string;
+    deployment: string;
+    authorization: string;
+    origination: string;
+  };
   loans: { A: EvidenceLoanRecord; B: EvidenceLoanRecord };
 }
 
@@ -385,7 +391,7 @@ export function buildEvidence(
       cellsA,
       "borrowerPosition",
       observation(
-        `Borrower spent ${aSpent}; repaid debt ${aDebtBefore}; GATED returned ${aGatedAfter}; escrow debt after ${aEscrowDebtAfter}`,
+        `Borrower spent ${aSpent} and repaid ${aDebtBefore}; ${aGatedAfter} was returned to the borrower, and the escrow's debt after repayment was ${aEscrowDebtAfter}.`,
         borrowerPositionSource,
       ),
     );
@@ -405,7 +411,7 @@ export function buildEvidence(
       cellsA,
       "buyerExpenditure",
       observation(
-        `${aBuyerCost} net cost; reserve returned ${aReserveVerified}`,
+        `${aBuyerCost} net cost, with the ${aReserveVerified} reserve returned.`,
         archivedRepay,
       ),
     );
@@ -425,7 +431,7 @@ export function buildEvidence(
       cellsB,
       "borrowerPosition",
       observation(
-        `Collateral ${bCollateral} liquidated; escrow debt after 0 USDC; position empty=true`,
+        `The escrow's ${bCollateral} collateral was liquidated, its Blend position is empty, and its debt is 0 USDC.`,
         sourceOf(report, "loan_b_stranger_settlement"),
       ),
     );
@@ -438,7 +444,7 @@ export function buildEvidence(
       cellsB,
       "buyerExpenditure",
       observation(
-        `${bBuyerCost} net cost; ${bClaimedGated} claimed; ${bClaimedUsdc} claimed`,
+        `${bBuyerCost} net cost, with ${bClaimedGated} claimed and ${bClaimedUsdc} recovered.`,
         sourceOf(report, "loan_b_buyer_claim"),
       ),
     );
@@ -502,11 +508,15 @@ export function buildEvidence(
         `cannot build verified evidence: loanB.bidder.noteWithdrawn ${String(bidder?.noteWithdrawn)} does not match archived withdraw_collateral NOTE amount ${withdrawnNote.toString()}`,
       );
     }
+    const bidderGatedPhrase =
+      bidder?.gatedAuthorizedWhileHolding === false
+        ? "while not authorized for GATED"
+        : "while authorized for GATED";
     addCell(
       cellsB,
       "bidderPosition",
       observation(
-        `${bSeized} seized; ${bWithdrawn} withdrawn; GATED authorized while holding=${String(bidder?.gatedAuthorizedWhileHolding)}; GATED held ${bBidderGated}`,
+        `The bidder seized ${bSeized} of collateral and withdrew ${bWithdrawn} ${bidderGatedPhrase} and holding ${bBidderGated}.`,
         bidderCellSource,
       ),
     );
@@ -520,7 +530,7 @@ export function buildEvidence(
       cellsB,
       "backstopLiabilityChange",
       observation(
-        `${signed} absorbed (debt ${bBackstopBefore} to ${bBackstopAfter})`,
+        `${signed} absorbed, moving the backstop debt from ${bBackstopBefore} to ${bBackstopAfter}.`,
         sourceOf(report, "loan_b_backstop"),
       ),
     );
@@ -534,7 +544,7 @@ export function buildEvidence(
       cellsB,
       "redemption",
       observation(
-        `Completed: ${payout} paid`,
+        `Redemption completed: ${payout} paid to the holder.`,
         sourceOf(report, "redemption_completion"),
       ),
     );
@@ -547,12 +557,12 @@ export function buildEvidence(
       cellsB,
       "redemption",
       observation(
-        `Pending: ${burned} burned; ready ledger ${String(request.readyLedger)}; ${String(request.delayLedgers)} ledger delay`,
+        `Pending. ${burned} was burned; the payout becomes ready at ledger ${String(request.readyLedger)}, ${String(request.delayLedgers)} ledgers after the request.`,
         sourceOf(report, "redemption_request"),
       ),
     );
   } else {
-    addCell(cellsB, "redemption", observation("Pending: no redemption request recorded yet", "observed"));
+    addCell(cellsB, "redemption", observation("Pending. No redemption request is recorded yet.", "observed"));
   }
 
   const pending: EvidenceOutcomeRecord = { status: "pending", verification: "observed" };
@@ -604,11 +614,55 @@ export function buildEvidence(
   ) {
     throw new Error("cannot build verified evidence: run sourceRevision is missing or invalid");
   }
+  const liveWasmCheck = report.checks.find((check) => check.id === "contract_wasm_live");
+  const loanAOpened = checkOk("loan_a_covered_open");
+  const loanBOpened = checkOk("loan_b_covered_open");
+  const reserveState =
+    loanAOpened && loanBOpened && checkOk("contract_identities")
+      ? `Applied. NOTE ${record.contracts.note} is listed in Blend pool ${record.contracts.pool}, and both covered loans borrowed against the reserve.`
+      : null;
+  const deploymentState =
+    liveWasmCheck?.ok === true &&
+    liveWasmCheck.source === "live" &&
+    checkOk("contract_identities")
+      ? `Deployed live. Cover ${record.contracts.cover} and governor ${record.contracts.governor} are deployed, and every recorded wasm hash matches the live contracts.`
+      : null;
+  const authorizationTxCount = [loanA.authorizeEscrowTx, loanB.authorizeEscrowTx].filter(
+    (tx): tx is string => typeof tx === "string" && TX_HASH.test(tx),
+  ).length;
+  const authorizationState =
+    loanAOpened && loanBOpened
+      ? `Authorized. The issuer authorized the cover and both loan escrows on GATED before origination${
+          authorizationTxCount > 0
+            ? `, with ${authorizationTxCount} authorization transactions recorded`
+            : ""
+        }.`
+      : null;
+  const loanBExit = liquidationOk || settlementOk;
+  const originationState =
+    aRepayHash !== null && checkOk("loan_a_repayment_flows") && loanBExit
+      ? `Originated. Loan A opened and repaid in USDC; Loan B opened, ${
+          liquidationOk && settlementOk
+            ? "was liquidated and settled"
+            : liquidationOk
+              ? "was liquidated"
+              : "was settled"
+        }, and its redemption ${completedOutcome ? "completed" : "is pending"}.`
+      : null;
+  if (!reserveState || !deploymentState || !authorizationState || !originationState) {
+    throw new Error("cannot build verified evidence: verified market states could not be derived");
+  }
   return {
     schemaVersion: 1,
     network: record.network,
     generatedAt: record.updatedAt,
     sourceRevision: record.sourceRevision,
+    states: {
+      reserve: reserveState,
+      deployment: deploymentState,
+      authorization: authorizationState,
+      origination: originationState,
+    },
     loans: {
       A: {
         status: "recorded",

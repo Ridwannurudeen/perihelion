@@ -665,12 +665,20 @@ describe("verify-demo evidence export", () => {
     expect(view.loans.A.cells.borrowerPosition).toContain("Borrower spent 17 USDC");
     expect(view.loans.A.cells.buyerExpenditure).toContain("0 USDC");
     expect(view.loans.B.cells.startingCollateral).toBe("20 GATED");
-    expect(view.loans.B.cells.borrowerPosition).toContain("escrow debt after 0 USDC");
+    expect(view.loans.B.cells.borrowerPosition).toContain("Blend position is empty");
+    expect(view.loans.B.cells.borrowerPosition).toContain("debt is 0 USDC");
     expect(view.loans.B.cells.bidderPosition).toBeDefined();
-    expect(view.loans.B.cells.backstopLiabilityChange).toMatch(/^\+0\.00006 USDC/);
-    expect(view.loans.B.cells.redemption).toContain("Completed: 10 GATED");
+    expect(view.loans.B.cells.backstopLiabilityChange).toContain("+0.00006 USDC");
+    expect(view.loans.B.cells.redemption).toContain("Redemption completed: 10 GATED");
     expect(view.loans.A.cells.bidderPosition).toBeUndefined();
     expect(view.loans.A.cells.redemption).toBeUndefined();
+    expect(view.states.reserve).toMatch(/^Applied\./);
+    expect(view.states.deployment).toMatch(/^Deployed/);
+    expect(view.states.authorization).toMatch(/^Authorized/);
+    expect(view.states.origination).toMatch(/^Originated/);
+    for (const state of Object.values(view.states)) {
+      expect(state).not.toMatch(/queued|deploy after|waits on/i);
+    }
 
     expect(view.loans.A.outcomes.repayment).toEqual({
       status: "completed",
@@ -704,6 +712,7 @@ describe("verify-demo evidence export", () => {
       }
       for (const cell of Object.values(evidence.loans[loan].cells)) {
         expect(["live", "archived", "observed"]).toContain(cell?.verification);
+        expect(cell?.display ?? "").not.toMatch(/=\s*(true|false)/i);
       }
       for (const tx of evidence.loans[loan].transactions) {
         expect(["live", "archived", "observed"]).toContain(tx.verification);
@@ -763,6 +772,7 @@ describe("verify-demo evidence export", () => {
       txHash: null,
     });
     expect(view.loans.B.cells.redemption).toContain("Pending");
+    expect(view.states.origination).toContain("pending");
     expect(view.loans.B.transactions.some((tx) => tx.kind === "redemption" && tx.txHash === hash("request"))).toBe(true);
     expect(view.loans.B.transactions.some((tx) => tx.txHash === hash("complete"))).toBe(false);
     expect(demoCompletionFromEvidence(view, "local").status).toBe("pending");
@@ -957,7 +967,7 @@ describe("verify-demo evidence export", () => {
     expect(result.exitCode).toBe(0);
     expect(result.evidence?.loans.B.cells.bidderPosition).toEqual({
       display:
-        "10 NOTE seized; 10 NOTE withdrawn; GATED authorized while holding=false; GATED held 0 GATED",
+        "The bidder seized 10 NOTE of collateral and withdrew 10 NOTE while not authorized for GATED and holding 0 GATED.",
       verification: "archived",
     });
   });
