@@ -120,11 +120,23 @@ const LOAN: LoanSnapshot = {
   auctionState: "absent",
 };
 
-function context(): ConsoleContext {
+const SETTLE_LOAN: LoanSnapshot = {
+  ...LOAN,
+  debt: 10n * ONE,
+  usdcCash: 0n,
+};
+
+function context(
+  overrides: {
+    loan?: LoanSnapshot;
+    signerUsdc?: bigint | null;
+    active?: boolean;
+  } = {},
+): ConsoleContext {
   const signer = {
     address: ADDRESS,
     gated: 1_000n * ONE,
-    usdc: 20n * ONE,
+    usdc: overrides.signerUsdc === undefined ? 20n * ONE : overrides.signerUsdc,
     note: 0n,
     gatedAuthorized: true,
     blendDebt: 0n,
@@ -136,12 +148,15 @@ function context(): ConsoleContext {
     usdcTrustline: true,
     noteTrustline: true,
   };
+  const activeSigner = overrides.active
+    ? ({ address: ADDRESS } as unknown as ConsoleContext["wallet"]["activeSigner"])
+    : null;
   return {
     deployment: DEPLOYMENT,
     market: MARKET,
     loanRefs: [{ escrow: ESCROW }],
     selectedEscrow: ESCROW,
-    selectedLoan: LOAN,
+    selectedLoan: overrides.loan ?? LOAN,
     wallet: {
       slots: {},
       activeRole: "borrower",
@@ -149,7 +164,7 @@ function context(): ConsoleContext {
       signersByRole: Object.fromEntries(
         ROLES.map((role) => [role, null]),
       ) as ConsoleContext["wallet"]["signersByRole"],
-      activeSigner: null,
+      activeSigner,
       freighterStatus: {
         address: null,
         networkPassphrase: null,
@@ -165,7 +180,9 @@ function context(): ConsoleContext {
       clearSigner: () => {},
       resolveSigner: () => null,
     },
-    actionCtx: null,
+    actionCtx: overrides.active
+      ? ({ deployment: DEPLOYMENT, signer: activeSigner } as ConsoleContext["actionCtx"])
+      : null,
     signerSnapshot: signer,
     signerError: null,
     performAction: async () => null,
@@ -197,5 +214,28 @@ describe("unknown zero-debt residual collateral previews", () => {
     );
     expect(rendered).toContain("Settle withdraws and burns the NOTE it can establish");
     expect(rendered).not.toContain("burns 500.00 NOTE, reserves 0.00 GATED");
+  });
+
+  it("blocks settle signing when the caller holds less than the whole max top-up", () => {
+    const rendered = renderToStaticMarkup(
+      createElement(SettleCard, {
+        ctx: context({ loan: SETTLE_LOAN, signerUsdc: 1n * ONE, active: true }),
+      }),
+    );
+    expect(rendered).toContain("below the whole max top-up");
+    expect(rendered).toContain("the unused part comes back");
+    expect(rendered).toMatch(/<button[^>]*disabled[^>]*>Settle loan<\/button>/);
+  });
+
+  it("allows settle signing when the caller holds the whole max top-up and explains the refund", () => {
+    const rendered = renderToStaticMarkup(
+      createElement(SettleCard, {
+        ctx: context({ loan: SETTLE_LOAN, signerUsdc: 20n * ONE, active: true }),
+      }),
+    );
+    expect(rendered).toContain("pulls the whole max top-up");
+    expect(rendered).toContain("the unused part comes back");
+    expect(rendered).not.toContain("below the whole max top-up");
+    expect(rendered).not.toMatch(/<button[^>]*disabled[^>]*>Settle loan<\/button>/);
   });
 });

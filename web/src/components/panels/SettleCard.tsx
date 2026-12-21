@@ -56,18 +56,28 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
     topupEstimateChanged(topupOverride, suggestedValue);
   const key = ctx.selectedEscrow ? `settle:${ctx.selectedEscrow}` : "settle";
   const pending = ctx.pendingKey === key;
+  const callerUsdc = ctx.signerSnapshot?.usdc ?? null;
+  const topupBalanceReason =
+    parsed.ok && parsed.value > 0n
+      ? callerUsdc === null
+        ? `The caller's USDC balance could not be read. Settle pulls the whole max top-up of ${formatUnits(parsed.value)} USDC, and the unused part comes back after the call.`
+        : callerUsdc < parsed.value
+          ? `The caller holds ${formatUnits(callerUsdc)} USDC, below the whole max top-up of ${formatUnits(parsed.value)} USDC. Settle pulls the whole max top-up, and the unused part comes back after the call.`
+          : null
+      : null;
   const disabled =
     !decision.allowed ||
     !ctx.actionCtx ||
     !ctx.selectedEscrow ||
     !parsed.ok ||
+    topupBalanceReason !== null ||
     ctx.pendingKey !== null;
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     const actionCtx = ctx.actionCtx;
     const escrow = ctx.selectedEscrow;
-    if (!actionCtx || !escrow || !parsed.ok) return;
+    if (!actionCtx || !escrow || !parsed.ok || topupBalanceReason !== null) return;
     const topup = parsed.value;
     const auction = loan?.auction ?? null;
     const window = auction
@@ -104,8 +114,11 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
       <p className="action-copy">
         One call repays the debt, withdraws and burns NOTE and deletes any live
         auction. The borrower can settle any time; anyone can settle once an
-        auction is live or the loan has matured. Once liquidation took part of
-        the NOTE, the reserve pays at most the buyer&apos;s share of the debt.
+        auction is live, the loan matures, or the escrow has no debt and no
+        collateral. Settle pulls the whole max top-up first, and the unused
+        part comes back to the caller after the call. Once liquidation took
+        part of the NOTE, the reserve pays at most the buyer&apos;s share of
+        the debt.
       </p>
       {loan && plan && loanPlan && forecastSupported ? (
         <>
@@ -176,7 +189,7 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
         hint={
           loan && loanPlan && !loanPlan.supported
             ? "No estimate is shown while the auction state is unknown. Enter the maximum USDC you are willing to contribute; the contract caps its pull at this amount."
-            : "Prefilled with 0.1% on top of the debt (or the cover's decayed bid) for interest accrued since the last read, minus the escrow cash the contract will use. On the cover-fill path the contract pulls its estimated shortfall before the fill, bounded by this max top-up, then refunds any excess after the fill."
+            : "Prefilled with 0.1% on top of the debt (or the cover's decayed bid) for interest accrued since the last read, minus the escrow cash the contract will use. Settle pulls the whole max top-up from your USDC balance and the unused part comes back after the call, so you must hold at least this amount before signing."
         }
         error={
           !parsed.ok && (topupOverride !== null || forecastSupported)
@@ -206,7 +219,7 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
           </button>
         </p>
       ) : null}
-      <ActionGate reason={decision.reason} />
+      <ActionGate reason={decision.reason ?? topupBalanceReason} />
       <button type="submit" className="btn btn-primary btn-block" disabled={disabled}>
         {pending ? <Spinner label="Settling…" /> : "Settle loan"}
       </button>
