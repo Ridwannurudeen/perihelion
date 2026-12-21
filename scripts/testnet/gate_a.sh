@@ -38,6 +38,7 @@ fi
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$DIR/../.." && pwd)
 RECEIPT_RETRIES=${PERIHELION_RECEIPT_RETRIES:-${PERIHELION_HORIZON_RETRIES:-15}}
+RECEIPT_DELAY=${PERIHELION_RECEIPT_DELAY:-1}
 case "$NETWORK" in
   testnet)
     NET=(--network testnet)
@@ -629,9 +630,9 @@ gate_operation() {
 
 horizon_account_json() {
   local address=$1 attempt
-  for attempt in 1 2 3 4 5; do
+  for attempt in $(seq 1 "$RECEIPT_RETRIES"); do
     if curl -sf -m 10 "$HORIZON/accounts/$address" 2>/dev/null; then return 0; fi
-    [ "$attempt" -eq 5 ] || sleep 1
+    [ "$attempt" -eq "$RECEIPT_RETRIES" ] || sleep "$RECEIPT_DELAY"
   done
   return 1
 }
@@ -1698,7 +1699,7 @@ PY
       rc=$?
       if [ "$rc" -eq 2 ]; then return 2; fi
     fi
-    if [ "$attempt" -lt "$RECEIPT_RETRIES" ]; then sleep 1; fi
+    if [ "$attempt" -lt "$RECEIPT_RETRIES" ]; then sleep "$RECEIPT_DELAY"; fi
   done
   echo "Horizon request for tx $h failed or returned no successful receipt" >&2
   return 1

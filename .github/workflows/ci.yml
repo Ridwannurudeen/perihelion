@@ -124,7 +124,7 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/target
         run: |
-          stellar network add local --rpc-url http://localhost:8000/soroban/rpc --network-passphrase "Standalone Network ; February 2017" --force
+          stellar network add local --rpc-url http://localhost:8000/soroban/rpc --network-passphrase "Standalone Network ; February 2017"
           bash scripts/local/deploy.sh
       - name: Isolated browser test
         run: |

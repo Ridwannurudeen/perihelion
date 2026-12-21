@@ -371,12 +371,11 @@ with open(os.path.join(local_dir, "deployment.json"), "w", encoding="utf-8") as 
     f.write("\n")
 PY
 
-python3 - "$LOCAL_DIR" \
+python3 - "$LOCAL_DIR" "$S" \
   "$ADMIN_KEY" "$GISS_KEY" "$WHALE_KEY" "$BORROWER_KEY" "$BUYER_KEY" "$LIQUIDATOR_KEY" "$KEEPER_KEY" <<'PY'
 import json, os, subprocess, sys
-local_dir = sys.argv[1]
-stellar = os.environ.get("STELLAR", os.path.expanduser("~/.local/bin/stellar"))
-names = sys.argv[2:]
+local_dir, stellar = sys.argv[1:3]
+names = sys.argv[3:]
 keys = {}
 for name in names:
     role = "issuer" if name.endswith("-gissuer") else name.replace("perihelion-kpr-", "")

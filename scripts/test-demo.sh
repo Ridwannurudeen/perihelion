@@ -635,6 +635,56 @@ PY
   )
   expect resolves_windows_form_gitdir
 
+  ci_and_keeper_setup_use_installed_cli() {
+    python3 - "$ROOT/.github/workflows/ci.yml" "$ROOT/keeper/test/local/setup.sh" <<'PY'
+import pathlib, sys
+ci = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+setup = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
+for line in ci.splitlines():
+    if "stellar network add" in line and "--force" in line:
+        raise SystemExit("ci.yml passes unsupported --force to stellar network add")
+invocation, block = setup.rsplit("<<'PY'", 1)
+if '"$S"' not in invocation.rsplit("python3", 1)[1]:
+    raise SystemExit("setup.sh final Python block does not receive the resolved CLI path")
+if ".local/bin/stellar" in block:
+    raise SystemExit("setup.sh final Python block uses the ~/.local/bin default")
+PY
+  }
+  expect ci_and_keeper_setup_use_installed_cli
+
+  horizon_account_json_uses_receipt_retries() (
+    dir=$(mktemp -d "$ROOT/.horizon-retry-test.XXXXXX") || return 1
+    trap 'rm -rf "$dir"' EXIT
+    NETWORK=local LOCAL_STATE_DIR="$dir" STELLAR=/bin/true \
+      PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts" \
+      source "$SCRIPTS/testnet/gate_a.sh" || return 1
+    HORIZON=http://fixture
+    attempts="$dir/attempts"
+    RECEIPT_RETRIES=7
+    RECEIPT_DELAY=0
+    : >"$attempts"
+    curl() {
+      echo call >>"$attempts"
+      [ "$(wc -l <"$attempts")" -ge 6 ] || return 1
+      echo '{"ok":true}'
+    }
+    body=$(horizon_account_json GFIXTURE) || return 1
+    [ "$body" = '{"ok":true}' ] && [ "$(wc -l <"$attempts")" -eq 6 ] || return 1
+    RECEIPT_RETRIES=3
+    : >"$attempts"
+    curl() { echo call >>"$attempts"; return 1; }
+    if horizon_account_json GFIXTURE >/dev/null 2>&1; then return 1; fi
+    [ "$(wc -l <"$attempts")" -eq 3 ] || return 1
+    sleep() { printf '%s\n' "$*" >>"$dir/sleeps"; }
+    RECEIPT_RETRIES=2
+    RECEIPT_DELAY=0.05
+    : >"$attempts"
+    : >"$dir/sleeps"
+    if horizon_account_json GFIXTURE >/dev/null 2>&1; then return 1; fi
+    [ "$(cat "$dir/sleeps")" = "0.05" ]
+  )
+  expect horizon_account_json_uses_receipt_retries
+
   python3 - "$SCRIPTS/source_revision.py" <<'PY' || failures=$((failures + 1))
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("source_revision", sys.argv[1])
