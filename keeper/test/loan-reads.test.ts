@@ -128,7 +128,10 @@ function instanceLedgerKey(escrow: string): xdr.LedgerKey {
   );
 }
 
-function loanStorageEntry(status: number): xdr.ScMapEntry {
+function loanStorageEntry(
+  status: number,
+  parties: { borrower?: string; buyer?: string } = {},
+): xdr.ScMapEntry {
   const entry = (key: string, value: xdr.ScVal) =>
     new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(key), val: value });
   const loanValue = xdr.ScVal.scvMap([
@@ -137,8 +140,8 @@ function loanStorageEntry(status: number): xdr.ScMapEntry {
     entry("gated", new Address(IDS.gated).toScVal()),
     entry("note", new Address(IDS.note).toScVal()),
     entry("cash", new Address(IDS.cash).toScVal()),
-    entry("borrower", new Address(IDS.borrower).toScVal()),
-    entry("buyer", new Address(IDS.buyer).toScVal()),
+    entry("borrower", new Address(parties.borrower ?? IDS.borrower).toScVal()),
+    entry("buyer", new Address(parties.buyer ?? IDS.buyer).toScVal()),
     entry("reserve", nativeToScVal(1_000n, { type: "i128" })),
     entry("collateral_amount", nativeToScVal(1_000n, { type: "i128" })),
     entry("borrowed", nativeToScVal(500n, { type: "i128" })),
@@ -151,7 +154,11 @@ function loanStorageEntry(status: number): xdr.ScMapEntry {
   });
 }
 
-function instanceEntry(escrow: string, status: number) {
+function instanceEntry(
+  escrow: string,
+  status: number,
+  parties: { borrower?: string; buyer?: string } = {},
+) {
   const key = instanceLedgerKey(escrow);
   const val = xdr.LedgerEntryData.contractData(
     new xdr.ContractDataEntry({
@@ -162,7 +169,7 @@ function instanceEntry(escrow: string, status: number) {
       val: xdr.ScVal.scvContractInstance(
         new xdr.ScContractInstance({
           executable: xdr.ContractExecutable.contractExecutableWasm(Buffer.alloc(32, 1)),
-          storage: [loanStorageEntry(status)],
+          storage: [loanStorageEntry(status, parties)],
         }),
       ),
     }),
@@ -311,6 +318,47 @@ describe("keeper loan reads", () => {
     expect(memory.closed.has(open)).toBe(false);
     const withNote = states.find((state) => state.escrow === settledWithNote);
     expect(withNote?.outstanding).toBe(5n);
+  });
+
+  it("reads a loan whose borrower and buyer are contract accounts", async () => {
+    const escrow = escrowId(251);
+    const contractBorrower = escrowId(252);
+    const contractBuyer = escrowId(253);
+    mocks.instanceStatus.set(escrow, 1);
+    mocks.loanStatus.set(escrow, 1);
+    mocks.getLedgerEntries.mockImplementation(async (...keys: xdr.LedgerKey[]) => {
+      const entries: Array<{ key: xdr.LedgerKey; val: xdr.LedgerEntryData }> = [];
+      for (const key of keys) {
+        const contractData = key.contractData();
+        const contract = StrKey.encodeContract(
+          Buffer.from(contractData.contract().contractId() as unknown as ArrayLike<number>),
+        );
+        if (
+          contract === escrow &&
+          contractData.key().switch().name === "scvLedgerKeyContractInstance"
+        ) {
+          entries.push(
+            instanceEntry(escrow, 1, {
+              borrower: contractBorrower,
+              buyer: contractBuyer,
+            }),
+          );
+        }
+      }
+      return { entries, latestLedger: 500 };
+    });
+    const errors: Array<{ escrow: string; error: string }> = [];
+    const states = await readLoanStates(
+      {
+        ...options(),
+        onLoanError: (errorEscrow, error) =>
+          errors.push({ escrow: errorEscrow, error }),
+      },
+      [escrow],
+    );
+    expect(errors).toEqual([]);
+    expect(states.map((state) => state.escrow)).toEqual([escrow]);
+    expect(states[0]?.status).toBe("Open");
   });
 
   it("isolates per-loan errors and still reads the other loans", async () => {

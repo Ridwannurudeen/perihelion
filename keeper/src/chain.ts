@@ -487,8 +487,6 @@ interface EscrowLoanHeader {
   gated: string;
   note: string;
   cash: string;
-  borrower: string;
-  buyer: string;
   status: LoanStatus;
   maturity: bigint;
   reserve: bigint;
@@ -511,14 +509,6 @@ function requireContractField(record: Record<string, unknown>, name: string): st
   const value = record[name];
   if (typeof value !== "string" || !StrKey.isValidContract(value)) {
     throw new Error(`escrow loan ${name} is not a valid contract id`);
-  }
-  return value;
-}
-
-function requireAccountField(record: Record<string, unknown>, name: string): string {
-  const value = record[name];
-  if (typeof value !== "string" || !StrKey.isValidEd25519PublicKey(value)) {
-    throw new Error(`escrow loan ${name} is not a valid account address`);
   }
   return value;
 }
@@ -557,8 +547,6 @@ function parseEscrowLoanHeader(escrow: string, val: xdr.ScVal): EscrowLoanHeader
     gated: requireContractField(record, "gated"),
     note: requireContractField(record, "note"),
     cash: requireContractField(record, "cash"),
-    borrower: requireAccountField(record, "borrower"),
-    buyer: requireAccountField(record, "buyer"),
     status: statusFromNumber(record.status),
     maturity: requireBigIntField(record, "maturity"),
     reserve: requireBigIntField(record, "reserve"),
