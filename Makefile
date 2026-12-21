@@ -10,6 +10,8 @@ COVER ?=
 OFFLINE ?=
 JSON ?=
 EXPECTED_REVISION ?=
+RPC_URL ?=
+HORIZON_URL ?=
 OUT ?=
 DRY_RUN ?=
 
@@ -69,12 +71,14 @@ verify-demo:
 	cd keeper && npm run build --silent
 	cd keeper && node dist/verify-demo.js $(if $(NETWORK),--network $(NETWORK),) \
 		$(if $(RUN),--run $(RUN),) $(if $(EXPECTED_REVISION),--expected-revision $(EXPECTED_REVISION),) \
+		$(if $(RPC_URL),--rpc-url $(RPC_URL),) $(if $(HORIZON_URL),--horizon-url $(HORIZON_URL),) \
 		$(if $(OFFLINE),--offline,) $(if $(JSON),--json,)
 
 export-evidence:
 	cd keeper && npm run build --silent
 	cd keeper && node dist/export-evidence.js $(if $(NETWORK),--network $(NETWORK),) \
 		$(if $(RUN),--run $(RUN),) $(if $(EXPECTED_REVISION),--expected-revision $(EXPECTED_REVISION),) \
+		$(if $(RPC_URL),--rpc-url $(RPC_URL),) $(if $(HORIZON_URL),--horizon-url $(HORIZON_URL),) \
 		$(if $(OUT),--out $(abspath $(OUT)),) $(if $(DRY_RUN),--dry-run,)
 
 health:

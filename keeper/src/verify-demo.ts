@@ -19,6 +19,34 @@ export const PASS_PHRASES: Record<NetworkName, string> = {
   testnet: "Test SDF Network ; September 2015",
 };
 
+export interface NetworkEndpoints {
+  rpcUrl: string;
+  horizonUrl: string;
+}
+
+/** Verifier-owned endpoints, independent of any run record being checked. */
+export const VERIFY_NETWORK_ENDPOINTS: Record<NetworkName, NetworkEndpoints> = {
+  local: {
+    rpcUrl: "http://localhost:8020/soroban/rpc",
+    horizonUrl: "http://localhost:8020",
+  },
+  testnet: {
+    rpcUrl: "https://soroban-testnet.stellar.org",
+    horizonUrl: "https://horizon-testnet.stellar.org",
+  },
+};
+
+export function resolveVerifyEndpoints(
+  network: NetworkName,
+  overrides: { rpcUrl?: string; horizonUrl?: string } = {},
+): NetworkEndpoints {
+  const defaults = VERIFY_NETWORK_ENDPOINTS[network];
+  return {
+    rpcUrl: overrides.rpcUrl ?? defaults.rpcUrl,
+    horizonUrl: overrides.horizonUrl ?? defaults.horizonUrl,
+  };
+}
+
 export const DAY_IN_LEDGERS = 17_280;
 
 export interface RunAccount {
@@ -622,8 +650,9 @@ export function expectedWasmIdentities(record: RunRecord): WasmIdentityTarget[] 
 export async function fetchLiveWasmHashes(
   record: RunRecord,
   fetchImpl: typeof fetch = fetch,
+  rpcUrl: string | undefined = VERIFY_NETWORK_ENDPOINTS[record.network]?.rpcUrl,
 ): Promise<Record<string, string> | null> {
-  if (!record.rpcUrl) return null;
+  if (!rpcUrl) return null;
   const addresses = [
     ...new Set(
       expectedWasmIdentities(record)
@@ -645,7 +674,7 @@ export async function fetchLiveWasmHashes(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
   try {
-    const response = await fetchImpl(record.rpcUrl, {
+    const response = await fetchImpl(rpcUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1762,6 +1791,8 @@ export interface CliOptions {
   run?: string;
   runsDir: string;
   expectedRevision?: string;
+  rpcUrl?: string;
+  horizonUrl?: string;
   offline: boolean;
   json: boolean;
 }
@@ -1798,6 +1829,20 @@ export function parseVerifyArgs(argv: readonly string[], defaultRunsDir: string)
       if (!value) throw new Error("--runs-dir needs a path");
       options.runsDir = value;
       i += 1;
+    } else if (arg === "--rpc-url") {
+      const value = argv[i + 1];
+      if (!value || !/^https?:\/\//i.test(value)) {
+        throw new Error("--rpc-url needs an http(s) URL");
+      }
+      options.rpcUrl = value;
+      i += 1;
+    } else if (arg === "--horizon-url") {
+      const value = argv[i + 1];
+      if (!value || !/^https?:\/\//i.test(value)) {
+        throw new Error("--horizon-url needs an http(s) URL");
+      }
+      options.horizonUrl = value;
+      i += 1;
     } else if (arg === "--offline") {
       options.offline = true;
     } else if (arg === "--json") {
@@ -1814,16 +1859,16 @@ export function parseVerifyArgs(argv: readonly string[], defaultRunsDir: string)
   return options;
 }
 
-const USAGE = `Usage: verify-demo [--network local|testnet] [--run <id>] [--runs-dir <path>] [--expected-revision <commit>] [--offline] [--json]
+const USAGE = `Usage: verify-demo [--network local|testnet] [--run <id>] [--runs-dir <path>] [--expected-revision <commit>] [--rpc-url <url>] [--horizon-url <url>] [--offline] [--json]
 
 Read-only verification of a Perihelion demo run record under deployments/runs.
 Checks source revision against an independently specified release revision,
 network, contract identities, every transaction receipt, covered opening token
 movements, buyer cap, stranger settlement, bidder status, redemption
 request/ready ledger, completion event and payout.
-Full verification uses the recorded Soroban RPC endpoint for executable
-identities and settlement state. With --offline, receipt checks use archives
-and live checks report unavailable.`;
+Full verification uses the verifier's network RPC and Horizon endpoints (or
+--rpc-url and --horizon-url), never the URLs recorded in the run. With
+--offline, receipt checks use archives and live checks report unavailable.`;
 
 const COMMIT_HEX = /^[0-9a-f]{40}$/;
 
@@ -2061,40 +2106,42 @@ export interface VerifyCliDepsOptions {
   record: RunRecord;
   offline: boolean;
   fetchImpl?: typeof fetch;
+  rpcUrl?: string;
+  horizonUrl?: string;
 }
 
 export function createVerifyDeps(options: VerifyCliDepsOptions): VerifyDeps {
   const fetchImpl = options.fetchImpl ?? fetch;
   const record = options.record;
+  const endpoints = resolveVerifyEndpoints(record.network, {
+    rpcUrl: options.rpcUrl,
+    horizonUrl: options.horizonUrl,
+  });
   return {
     runsDir: options.runsDir,
     loadReceipt: async (hash) => {
       const archived = readArchivedReceipt(options.runsDir, options.run, hash);
       if (archived) return archived;
-      if (options.offline || !record.rpcUrl) return null;
-      return fetchRpcTransaction(record.rpcUrl, hash, fetchImpl);
+      if (options.offline) return null;
+      return fetchRpcTransaction(endpoints.rpcUrl, hash, fetchImpl);
     },
     receiptSource: async (hash) =>
       readArchivedReceipt(options.runsDir, options.run, hash) ? "archived" : "live",
     readHorizonTransaction: options.offline
       ? undefined
-      : record.horizonUrl
-        ? (hash) => fetchHorizonTransaction(record.horizonUrl!, hash, fetchImpl)
-        : async () => ({ status: "unreachable" as const, error: "Horizon URL not configured" }),
+      : (hash) => fetchHorizonTransaction(endpoints.horizonUrl, hash, fetchImpl),
     readLiveWasmHashes: options.offline
       ? undefined
-      : (runRecord) => fetchLiveWasmHashes(runRecord, fetchImpl),
+      : (runRecord) => fetchLiveWasmHashes(runRecord, fetchImpl, endpoints.rpcUrl),
     readLiveSettlementState: options.offline
       ? undefined
       : (runRecord, escrow) =>
-          runRecord.rpcUrl && runRecord.networkPassphrase
-            ? readLoanSettlementState({
-                rpcUrl: runRecord.rpcUrl,
-                networkPassphrase: runRecord.networkPassphrase,
-                cover: runRecord.contracts.cover,
-                pool: runRecord.contracts.pool,
-              }, escrow)
-            : Promise.resolve(null),
+          readLoanSettlementState({
+            rpcUrl: endpoints.rpcUrl,
+            networkPassphrase: PASS_PHRASES[runRecord.network],
+            cover: runRecord.contracts.cover,
+            pool: runRecord.contracts.pool,
+          }, escrow),
   };
 }
 
@@ -2130,6 +2177,8 @@ export async function runVerifyCli(
     record,
     offline: options.offline,
     fetchImpl,
+    rpcUrl: options.rpcUrl,
+    horizonUrl: options.horizonUrl,
   });
   deps.releaseWasmHashes = readReleaseWasmHashes(manifestPath);
   const { workspace, expected } = resolveExpectedRevision(

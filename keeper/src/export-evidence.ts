@@ -688,6 +688,8 @@ export interface ExportCliOptions {
   run?: string;
   runsDir: string;
   expectedRevision?: string;
+  rpcUrl?: string;
+  horizonUrl?: string;
   out: string;
   dryRun: boolean;
 }
@@ -728,6 +730,20 @@ export function parseExportArgs(
       if (!value) throw new Error("--runs-dir needs a path");
       options.runsDir = value;
       i += 1;
+    } else if (arg === "--rpc-url") {
+      const value = argv[i + 1];
+      if (!value || !/^https?:\/\//i.test(value)) {
+        throw new Error("--rpc-url needs an http(s) URL");
+      }
+      options.rpcUrl = value;
+      i += 1;
+    } else if (arg === "--horizon-url") {
+      const value = argv[i + 1];
+      if (!value || !/^https?:\/\//i.test(value)) {
+        throw new Error("--horizon-url needs an http(s) URL");
+      }
+      options.horizonUrl = value;
+      i += 1;
     } else if (arg === "--out") {
       const value = argv[i + 1];
       if (!value) throw new Error("--out needs a path");
@@ -747,11 +763,13 @@ export function parseExportArgs(
   return options;
 }
 
-const USAGE = `Usage: export-evidence [--network local|testnet] [--run <id>] [--runs-dir <path>] [--expected-revision <commit>] [--out <path>] [--dry-run]
+const USAGE = `Usage: export-evidence [--network local|testnet] [--run <id>] [--runs-dir <path>] [--expected-revision <commit>] [--rpc-url <url>] [--horizon-url <url>] [--out <path>] [--dry-run]
 
-Runs the verify-demo checks in-process and, only when every required check
-passes, writes deployments/evidence.json for the web Status page atomically.
-With --dry-run it prints the evidence JSON to stdout and writes nothing.`;
+Runs the verify-demo checks in-process with the verifier's own network
+endpoints (or --rpc-url and --horizon-url), never the run's recorded URLs, and,
+only when every required check passes, writes deployments/evidence.json for
+the web Status page atomically. With --dry-run it prints the evidence JSON to
+stdout and writes nothing.`;
 
 export interface ExportCliContext {
   defaultRunsDir: string;
@@ -817,6 +835,8 @@ export async function runExportCli(
       runsDir: options.runsDir,
       record,
       offline: false,
+      rpcUrl: options.rpcUrl,
+      horizonUrl: options.horizonUrl,
     }),
     releaseWasmHashes: readReleaseWasmHashes(manifestPath),
     ...context.verify,

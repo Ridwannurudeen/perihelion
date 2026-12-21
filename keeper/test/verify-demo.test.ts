@@ -21,6 +21,7 @@ import type { LoanSettlementState } from "../src/chain";
 import { Client as EscrowClient, Status, type Loan } from "../src/contracts/covered-escrow";
 import { Client as PoolClient, type Reserve } from "../src/contracts/pool";
 import {
+  createVerifyDeps,
   decodeContractInvocations,
   decodeEnvelopeSource,
   decodeTransactionMeta,
@@ -29,6 +30,7 @@ import {
   fetchLiveWasmHashes,
   listRuns,
   mapWindowsDrivePath,
+  parseVerifyArgs,
   readArchivedReceipt,
   readReleaseWasmHashes,
   resolveExpectedRevision,
@@ -824,6 +826,96 @@ describe("verifyRunRecord", () => {
       offline: true,
     });
     expect(offline.checks.find((entry) => entry.id === "transaction_receipts")?.ok).toBe(true);
+  });
+
+  it("takes RPC and Horizon URLs from network settings or the CLI, never the record", async () => {
+    const record = baseRecord();
+    record.network = "testnet";
+    record.networkPassphrase = "Test SDF Network ; September 2015";
+    record.rpcUrl = "https://evil.example/rpc";
+    record.horizonUrl = "https://evil.example";
+    const requested: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      requested.push(url);
+      if (url.includes("/transactions/")) {
+        return new Response(
+          JSON.stringify({
+            ledger: 1,
+            created_at: "2026-12-20T00:00:00Z",
+            successful: true,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: 1, result: { entries: [] } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+    const deps = createVerifyDeps({
+      run: record.run,
+      runsDir: path.join(tmpdir(), "missing-verify-runs"),
+      record,
+      offline: false,
+      fetchImpl,
+    });
+    await deps.readHorizonTransaction?.("a".repeat(64));
+    await deps.loadReceipt?.("b".repeat(64));
+    await deps.readLiveWasmHashes?.(record);
+    const urls = requested.join("\n");
+    expect(urls).toContain("https://horizon-testnet.stellar.org/transactions/");
+    expect(urls).toContain("https://soroban-testnet.stellar.org");
+    expect(urls).not.toContain("evil.example");
+
+    const localRecord = baseRecord();
+    localRecord.rpcUrl = "https://evil.example/local-rpc";
+    localRecord.horizonUrl = "https://evil.example/local-horizon";
+    requested.length = 0;
+    const localDeps = createVerifyDeps({
+      run: localRecord.run,
+      runsDir: path.join(tmpdir(), "missing-verify-runs"),
+      record: localRecord,
+      offline: false,
+      fetchImpl,
+    });
+    await localDeps.readHorizonTransaction?.("c".repeat(64));
+    await localDeps.loadReceipt?.("d".repeat(64));
+    const localUrls = requested.join("\n");
+    expect(localUrls).toContain("http://localhost:8020/transactions/");
+    expect(localUrls).toContain("http://localhost:8020/soroban/rpc");
+    expect(localUrls).not.toContain("evil.example");
+
+    requested.length = 0;
+    const overridden = createVerifyDeps({
+      run: record.run,
+      runsDir: path.join(tmpdir(), "missing-verify-runs"),
+      record,
+      offline: false,
+      fetchImpl,
+      rpcUrl: "https://rpc.example/rpc",
+      horizonUrl: "https://horizon.example",
+    });
+    await overridden.readHorizonTransaction?.("e".repeat(64));
+    await overridden.loadReceipt?.("f".repeat(64));
+    const overriddenUrls = requested.join("\n");
+    expect(overriddenUrls).toContain("https://horizon.example/transactions/");
+    expect(overriddenUrls).toContain("https://rpc.example/rpc");
+
+    const parsed = parseVerifyArgs(
+      [
+        "--network",
+        "testnet",
+        "--rpc-url",
+        "https://rpc.example/rpc",
+        "--horizon-url",
+        "https://horizon.example",
+      ],
+      "/unused",
+    );
+    expect(parsed.rpcUrl).toBe("https://rpc.example/rpc");
+    expect(parsed.horizonUrl).toBe("https://horizon.example");
   });
 
   it("returns distinct Horizon outcomes and retries transient failures", async () => {
