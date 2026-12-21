@@ -89,6 +89,12 @@ interface DashboardState {
   error: string | null;
 }
 
+export function readFailureTitle(network: NetworkName): string {
+  return network === "testnet"
+    ? "Testnet is not answering"
+    : "The local network is not answering";
+}
+
 export function previewModeFor(input: {
   network: NetworkName;
   overview: { deployed: { cover: boolean; governor: boolean } } | null;
@@ -709,20 +715,21 @@ function PerihelionApp({
             <div className="panel loading-panel">
               <Notice
                 tone="error"
-                title={`Could not read the ${networkLabel} contracts`}
+                title={readFailureTitle(activeNetwork.network)}
               >
                 {dashboard.error}
               </Notice>
               <p>
-                The app only displays what it reads from the chain. Check the
-                RPC URL in <code>{activeNetwork.file}</code> and try again.
+                The browser could not read the {networkLabel} contracts. Nothing
+                was signed or sent.{" "}
+                <a href="/status#trace">See the recorded run</a>.
               </p>
               <button
                 type="button"
                 className="btn btn-primary"
                 onClick={() => void refresh()}
               >
-                Retry read
+                Retry
               </button>
             </div>
           ) : (
@@ -766,6 +773,7 @@ function PerihelionApp({
           receipts={receipts}
           legacyReceipts={legacyReceipts}
           preview={previewMode}
+          unavailable={Boolean(dashboard.error) && data === null}
           onRecheck={(receipt) => {
             if (!receipt.txHash) return;
             const fresh = receipts.find((item) => item.id === receipt.id);

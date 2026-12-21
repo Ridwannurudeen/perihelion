@@ -104,10 +104,10 @@ test("testnet unavailable reads and malformed deployment files stay explicit", a
   );
   await page.reload();
   await expect(page.getByRole("alert")).toContainText(
-    /Could not read the .*contracts/,
+    /Testnet is not answering/,
     { timeout: 30_000 },
   );
-  await expect(page.getByRole("button", { name: "Retry read" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
 });
 
 test("deterministic RPC fixtures exercise the actual app routing and readiness states", async ({
@@ -188,7 +188,7 @@ test("deterministic RPC fixtures exercise the actual app routing and readiness s
 
   await open("unavailable");
   await expect(page.getByRole("alert")).toContainText(
-    /Could not read the .*contracts/,
+    /Testnet is not answering/,
     { timeout: 30_000 },
   );
 });
