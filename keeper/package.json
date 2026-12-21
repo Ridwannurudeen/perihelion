@@ -12,7 +12,8 @@
     "once": "npm run build --silent && node dist/cli.js once",
     "watch": "npm run build --silent && node dist/cli.js watch",
     "reconcile": "npm run build --silent && node dist/cli.js reconcile",
-    "verify-demo": "npm run build --silent && node dist/verify-demo.js"
+    "verify-demo": "npm run build --silent && node dist/verify-demo.js",
+    "export-evidence": "npm run build --silent && node dist/export-evidence.js"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "16.4.1"

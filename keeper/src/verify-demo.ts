@@ -1764,6 +1764,44 @@ export function resolveExpectedRevision(
   };
 }
 
+export interface VerifyCliDepsOptions {
+  run: string;
+  runsDir: string;
+  record: RunRecord;
+  offline: boolean;
+  fetchImpl?: typeof fetch;
+}
+
+export function createVerifyDeps(options: VerifyCliDepsOptions): VerifyDeps {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const record = options.record;
+  return {
+    runsDir: options.runsDir,
+    loadReceipt: async (hash) => {
+      const archived = readArchivedReceipt(options.runsDir, options.run, hash);
+      if (archived) return archived;
+      if (options.offline || !record.rpcUrl) return null;
+      return fetchRpcTransaction(record.rpcUrl, hash, fetchImpl);
+    },
+    receiptSource: async (hash) =>
+      readArchivedReceipt(options.runsDir, options.run, hash) ? "archived" : "live",
+    readLiveWasmHashes: options.offline
+      ? undefined
+      : (runRecord) => fetchLiveWasmHashes(runRecord, fetchImpl),
+    readLiveSettlementState: options.offline
+      ? undefined
+      : (runRecord, escrow) =>
+          runRecord.rpcUrl && runRecord.networkPassphrase
+            ? readLoanSettlementState({
+                rpcUrl: runRecord.rpcUrl,
+                networkPassphrase: runRecord.networkPassphrase,
+                cover: runRecord.contracts.cover,
+                pool: runRecord.contracts.pool,
+              }, escrow)
+            : Promise.resolve(null),
+  };
+}
+
 export async function runVerifyCli(
   argv: readonly string[],
   defaultRunsDir: string,
@@ -1788,31 +1826,13 @@ export async function runVerifyCli(
     return { report: null, exitCode: 1 };
   }
   const record = selected.record;
-  const deps: VerifyDeps = {
+  const deps = createVerifyDeps({
+    run: selected.run,
     runsDir: options.runsDir,
-    loadReceipt: async (hash) => {
-      const archived = readArchivedReceipt(options.runsDir, selected.run, hash);
-      if (archived) return archived;
-      if (options.offline || !record.rpcUrl) return null;
-      return fetchRpcTransaction(record.rpcUrl, hash, fetchImpl);
-    },
-    receiptSource: async (hash) =>
-      readArchivedReceipt(options.runsDir, selected.run, hash) ? "archived" : "live",
-    readLiveWasmHashes: options.offline
-      ? undefined
-      : (runRecord) => fetchLiveWasmHashes(runRecord, fetchImpl),
-    readLiveSettlementState: options.offline
-      ? undefined
-      : (runRecord, escrow) =>
-          runRecord.rpcUrl && runRecord.networkPassphrase
-            ? readLoanSettlementState({
-                rpcUrl: runRecord.rpcUrl,
-                networkPassphrase: runRecord.networkPassphrase,
-                cover: runRecord.contracts.cover,
-                pool: runRecord.contracts.pool,
-              }, escrow)
-            : Promise.resolve(null),
-  };
+    record,
+    offline: options.offline,
+    fetchImpl,
+  });
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
   const manifestPath = path.join(repoRoot, "deployments", "release.json");
   const { workspace, expected } = resolveExpectedRevision(

@@ -9,11 +9,13 @@ HOLDER ?=
 COVER ?=
 OFFLINE ?=
 JSON ?=
+OUT ?=
+DRY_RUN ?=
 
 export CARGO_TARGET_DIR
 export NETWORK
 
-.PHONY: all fmt test build verify verify-release verify-demo demo demo-request demo-complete test-demo health clean-clone
+.PHONY: all fmt test build verify verify-release verify-demo export-evidence demo demo-request demo-complete test-demo health clean-clone
 
 all: fmt test build verify
 
@@ -66,6 +68,11 @@ verify-demo:
 	cd keeper && npm run build --silent
 	cd keeper && node dist/verify-demo.js $(if $(NETWORK),--network $(NETWORK),) \
 		$(if $(RUN),--run $(RUN),) $(if $(OFFLINE),--offline,) $(if $(JSON),--json,)
+
+export-evidence:
+	cd keeper && npm run build --silent
+	cd keeper && node dist/export-evidence.js $(if $(NETWORK),--network $(NETWORK),) \
+		$(if $(RUN),--run $(RUN),) $(if $(OUT),--out $(OUT),) $(if $(DRY_RUN),--dry-run,)
 
 health:
 	bash scripts/testnet/health.sh

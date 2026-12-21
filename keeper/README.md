@@ -396,7 +396,7 @@ Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection w
 
 ## Tests
 
-- `npm test` runs 200 Vitest unit tests across 13 files: position/orphan/shortfall rounding,
+- `npm test` runs 205 Vitest unit tests across 14 files: position/orphan/shortfall rounding,
   every decision rule and boundary (including pending redeem readiness, the
   payout-floor log, zero-bid live-auction settle simulation, degraded
   redemption skipping, action ordering, deferred redemption after failed or
@@ -421,7 +421,12 @@ Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection w
   `--deployment` (including `reconcile`), short/empty/stalled/dense event
   pagination, 200-key ledger-entry batching in `chain.ts`,
   and the read-only demo verifier (`verify-demo.ts`) including XDR token
-  movements and archived receipt checks.
+  movements and archived receipt checks. `test/export-evidence.test.ts` covers
+  the verified evidence export through the web `parseEvidence` parser: a
+  complete verified run, a failed check writing nothing, a request-only run
+  with pending redemption, `--dry-run`, missing or unconfirmed journal entries,
+  decimal-string-only values and local evidence staying pending on the public
+  Status page.
 - `npm run test:integration` runs the local-network test against state
   prepared by `test/local/setup.sh` and prints real transaction hashes.
 
@@ -441,6 +446,30 @@ empty Blend positions. It reports
 each check's evidence source: `live`, `archived`, `observed`, `simulated` or
 `unavailable`. `--offline` runs receipt checks from archived metadata and reports
 the required live checks as unavailable.
+
+## Export verified evidence (`make export-evidence`)
+
+`src/export-evidence.ts` (compiled to `dist/export-evidence.js`, invoked by
+`make export-evidence NETWORK=local|testnet RUN=<id> [OUT=<path>] [DRY_RUN=1]`
+or `npm run export-evidence -- --network ... --run ...`) turns a verified demo
+run into `deployments/evidence.json` for the web Status page. It reads the run's
+`run.json`, `journal.jsonl` and archived receipts, runs the `verify-demo` checks
+in-process and refuses to write anything (printing the failing checks and
+exiting non-zero) unless every required check passes. Completion checks are
+required only when the run records a completion, so a request-only run exports
+with redemption still `pending`; the redemption outcome is `completed` only
+when the run has a verified completion. Every emitted transaction hash must be
+listed in the run record and confirmed in the journal.
+
+The output is written atomically (temp file plus rename) to `--out`, defaulting
+to repo-root `deployments/evidence.json`; `--dry-run` prints the JSON to stdout
+without writing. Loan A and Loan B are both `recorded` with explicit
+`outcomes.repayment`, `outcomes.liquidation`, `outcomes.settlement` and
+`outcomes.redemption`; every cell, outcome and transaction carries its
+verification source (`live`, `archived` or `observed`); financial values are
+decimal strings with units, never JSON numbers; and no URLs are stored. The
+file passes `web/src/lib/evidence.ts`'s `parseEvidence`; evidence with network
+`local` stays pending on the public Status page, which requires `testnet`.
 
 ### Running the integration test
 
