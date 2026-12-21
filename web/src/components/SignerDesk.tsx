@@ -36,6 +36,56 @@ function BalancePill({
   );
 }
 
+export function ImportKeyForm({
+  role,
+  secretInput,
+  importError,
+  onSecretChange,
+  onSubmit,
+}: {
+  role: Role;
+  secretInput: string;
+  importError: string | null;
+  onSecretChange: (value: string) => void;
+  onSubmit: (event: FormEvent) => void;
+}) {
+  return (
+    <form className="import-form" onSubmit={onSubmit}>
+      <p className="signer-note signer-import-warning">
+        Testnet only. Never paste a mainnet key. A pasted secret stays in this
+        browser&apos;s localStorage unencrypted and is used only to sign
+        transactions here.
+      </p>
+      <label className="field-label" htmlFor={`import-secret-${role}`}>
+        Stellar secret key (starts with S)
+      </label>
+      <div className="import-row">
+        <input
+          id={`import-secret-${role}`}
+          className="input mono"
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="S…"
+          value={secretInput}
+          onChange={(event) => onSecretChange(event.target.value)}
+        />
+        <button type="submit" className="btn btn-small">
+          Use key
+        </button>
+      </div>
+      {secretInput.trim() ? (
+        <p className="field-hint">
+          {addressFromSecret(secretInput)
+            ? "Valid Stellar secret key."
+            : "Not a valid Stellar secret key."}
+        </p>
+      ) : null}
+      {importError ? <p className="field-error">{importError}</p> : null}
+    </form>
+  );
+}
+
 export function SignerDesk({
   role,
   wallet,
@@ -254,35 +304,16 @@ export function SignerDesk({
       </div>
 
       {importOpen ? (
-        <form className="import-form" onSubmit={handleImport}>
-          <label className="field-label" htmlFor={`import-secret-${role}`}>
-            Stellar secret key (starts with S)
-          </label>
-          <div className="import-row">
-            <input
-              id={`import-secret-${role}`}
-              className="input mono"
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="S…"
-              value={secretInput}
-              onChange={(event) => {
-                setSecretInput(event.target.value);
-                setImportError(null);
-              }}
-            />
-            <button type="submit" className="btn btn-small">
-              Use key
-            </button>
-          </div>
-          {secretInput.trim() ? (
-            <p className="field-hint">
-              {addressFromSecret(secretInput) ? "Valid Stellar secret key." : "Not a valid Stellar secret key."}
-            </p>
-          ) : null}
-          {importError ? <p className="field-error">{importError}</p> : null}
-        </form>
+        <ImportKeyForm
+          role={role}
+          secretInput={secretInput}
+          importError={importError}
+          onSecretChange={(value) => {
+            setSecretInput(value);
+            setImportError(null);
+          }}
+          onSubmit={handleImport}
+        />
       ) : null}
 
       {slot?.mode !== "freighter" && signer ? (
