@@ -58,7 +58,7 @@ test("landing stays independent of the console and accepts legacy tab links", as
     if (request.resourceType() === "script") scripts.push(request.url());
   });
   await page.goto("/");
-  await expect(page.locator(".landing-stats")).toBeVisible();
+  await expect(page.locator(".live-proof")).toBeVisible();
   await page.locator("#tests a").first().click();
   await expect(page.locator("article p:target code")).toHaveText(
     "revoked_buyer_cannot_block_settlement",
@@ -66,7 +66,7 @@ test("landing stays independent of the console and accepts legacy tab links", as
   );
   await expect(page.locator("article p:target")).toBeInViewport();
   await page.goBack();
-  await expect(page.locator(".landing-stats")).toBeVisible();
+  await expect(page.locator(".live-proof")).toBeVisible();
   expect(
     scripts.filter((url) => /\/App[.-]|stellar-sdk|\/contracts\//.test(url)),
   ).toEqual([]);
@@ -79,7 +79,7 @@ test("landing stays independent of the console and accepts legacy tab links", as
   });
   await expect(current).toHaveText("Covered loans");
   await page.getByRole("link", { name: "Perihelion home" }).click();
-  await expect(page.locator(".landing-stats")).toBeVisible();
+  await expect(page.locator(".live-proof")).toBeVisible();
 });
 
 test("public navigation reaches real routes, sections and deployment files", async ({
@@ -326,7 +326,7 @@ test("release build requires a public origin and emits canonical HTML, share ima
     const served = await serveDirectory(releaseOut);
     try {
       await page.goto(`${served.url}/`);
-      await expect(page.locator(".landing-stats")).toBeVisible();
+      await expect(page.locator(".live-proof")).toBeVisible();
       const source = page.locator('footer a', { hasText: "Source" });
       await expect(source).toBeVisible();
       await expect(source).toHaveAttribute(

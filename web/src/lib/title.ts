@@ -462,6 +462,50 @@ export function recordedEventsForEscrow(
   return history.events.filter((event) => event.escrow === escrow);
 }
 
+const FAILING_CASE_LABELS: Record<string, string> = {
+  "1": "Seller's shares are locked by a sell offer",
+  "2": "Buyer's trustline limit is too low",
+  "3": "Buyer has no trustline",
+};
+
+export interface RecordedFailingEscrow {
+  caseId: string;
+  escrow: string;
+  label: string;
+}
+
+/**
+ * Recorded delivery cases that name a side and belong to the desk currently in
+ * the deployment file. The recorded answer is never returned here.
+ */
+export function recordedFailingEscrows(
+  history: TitleHistoryView,
+  deskId: string | undefined,
+): RecordedFailingEscrow[] {
+  if (!history.loaded || !deskId || history.run?.desk !== deskId) return [];
+  const seen = new Set<string>();
+  const cases: RecordedFailingEscrow[] = [];
+  for (const event of history.events) {
+    if (event.kind !== "delivery") continue;
+    if (
+      event.verdict !== "UnderwriterSide" &&
+      event.verdict !== "BorrowerSide"
+    ) {
+      continue;
+    }
+    if (seen.has(event.escrow)) continue;
+    seen.add(event.escrow);
+    cases.push({
+      caseId: event.caseId,
+      escrow: event.escrow,
+      label: FAILING_CASE_LABELS[event.caseId] ?? event.caseLabel,
+    });
+  }
+  return cases.sort(
+    (a, b) => Number(a.caseId) - Number(b.caseId) || a.caseId.localeCompare(b.caseId),
+  );
+}
+
 export function unknownHistoryForEscrow(
   history: TitleHistoryView,
   escrow: string,

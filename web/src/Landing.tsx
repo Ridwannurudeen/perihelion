@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { ms, position, track } from "./motion";
 import { ExternalIcon } from "./components/icons";
 import { Launch } from "./Site";
-import LandingStats from "./LandingStats";
+import LiveProof from "./LiveProof";
 
 const steps = [
   [
@@ -232,19 +232,7 @@ export default function Landing() {
         <Orbit />
       </section>
 
-      <section className="readings" aria-label="Stellar testnet">
-        <a href="/app?network=testnet">
-          Stellar testnet <ExternalIcon size={16} />
-        </a>
-        <LandingStats />
-        <p>
-          Prices come from a team-controlled mock oracle (test assets, no real
-          value), with NOTE&apos;s price shown when listed. The NOTE reserve
-          unlocks on 26 Dec 2026 at 13:47:55 UTC. Loan figures follow once the
-          market is deployed;{" "}
-          <a href="/status#trace">trace Loan A and Loan B</a>.
-        </p>
-      </section>
+      <LiveProof />
 
       <section className="chapter" id="mechanism">
         <h2>How a covered loan works</h2>

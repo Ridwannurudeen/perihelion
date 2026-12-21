@@ -3,8 +3,18 @@ import { defineConfig, runnerImport, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import {
+  Account,
+  Address,
+  BASE_FEE,
+  Contract,
+  Keypair,
+  TransactionBuilder,
+  nativeToScVal,
+  xdr,
+} from "@stellar/stellar-sdk";
 import { parseDeploymentText } from "./src/lib/deployment.ts";
-import type { LandingReads } from "./src/LandingStats";
+import type { LiveProofReads, ProofQuery } from "./src/lib/liveProof.ts";
 
 const DEPLOYMENT_ROUTES: Record<string, string> = {
   "/deployments/testnet.json": fileURLToPath(
@@ -128,40 +138,78 @@ function sourceRepoUrl(): string {
   }
 }
 
-// Pre-encode only unsigned getter calls. The browser simulates them against
-// the current ledger without downloading the SDK or a snapshot of prices.
-async function landingReads(): Promise<LandingReads | null> {
+// Pre-encode unsigned simulations for the live proof. The browser posts each
+// transaction to simulateTransaction without downloading the SDK.
+function proofTransaction(
+  contractId: string,
+  method: string,
+  args: xdr.ScVal[],
+  networkPassphrase: string,
+): string {
+  const source = Keypair.random().publicKey();
+  return new TransactionBuilder(new Account(source, "0"), {
+    fee: BASE_FEE,
+    networkPassphrase,
+  })
+    .addOperation(new Contract(contractId).call(method, ...args))
+    .setTimeout(0)
+    .build()
+    .toXDR();
+}
+
+async function testnetProofs(): Promise<LiveProofReads | null> {
   const state = parseDeploymentText(
     readDeployment("/deployments/testnet.json")?.toString(),
   );
   if (state.status !== "ready" || state.deployment.network !== "testnet")
     return null;
-  const {
-    module: { previewClients },
-  } = await runnerImport<typeof import("./src/lib/testnet")>(
-    "./src/lib/testnet.ts",
-  );
-  const { pool, oracle } = previewClients(state.deployment);
-  if (!oracle) return null;
-  const { contracts, rpcUrl } = state.deployment;
-  const options = { simulate: false, timeoutInSeconds: 0 };
-  const price = (id: string) =>
-    oracle.lastprice({ asset: { tag: "Stellar", values: [id] } }, options);
-  const [list, base, scale, usdc, gated, notePrice] = await Promise.all([
-    pool.get_reserve_list(options),
-    oracle.base(options),
-    oracle.decimals(options),
-    price(contracts.usdc),
-    price(contracts.gated),
-    price(contracts.note),
-  ]);
-  return {
-    rpcUrl,
-    note: contracts.note,
-    queries: [list, base, scale, usdc, gated, notePrice].map((call) =>
-      call.raw!.build().toXDR(),
-    ),
-  };
+  const { contracts, rpcUrl, networkPassphrase } = state.deployment;
+  const stranger = Keypair.random().publicKey();
+  const queries: ProofQuery[] = [
+    {
+      id: "note-transfer",
+      kind: "note-transfer",
+      label: "Try to take the collateral receipt",
+      contractName: "NOTE",
+      contractId: contracts.note,
+      transaction: proofTransaction(
+        contracts.note,
+        "transfer",
+        [
+          new Address(contracts.pool).toScVal(),
+          new Address(stranger).toScVal(),
+          nativeToScVal(1n, { type: "i128" }),
+        ],
+        networkPassphrase,
+      ),
+    },
+  ];
+  const deskId = contracts.titleDesk;
+  if (deskId) {
+    const {
+      module: { parseTitleHistory, recordedFailingEscrows },
+    } = await runnerImport<typeof import("./src/lib/title.ts")>(
+      "./src/lib/title.ts",
+    );
+    const history = parseTitleHistory(readTitleHistory());
+    for (const item of recordedFailingEscrows(history, deskId)) {
+      queries.push({
+        id: `title-case-${item.caseId}`,
+        kind: "title-deliver",
+        label: item.label,
+        contractName: "TitleDesk",
+        contractId: deskId,
+        escrow: item.escrow,
+        transaction: proofTransaction(
+          deskId,
+          "deliver",
+          [new Address(item.escrow).toScVal()],
+          networkPassphrase,
+        ),
+      });
+    }
+  }
+  return { rpcUrl, queries };
 }
 
 export default defineConfig(async ({ command }) => ({
@@ -180,7 +228,7 @@ export default defineConfig(async ({ command }) => ({
     },
   },
   define: {
-    __TESTNET_READS__: JSON.stringify(await landingReads()),
+    __TESTNET_PROOFS__: JSON.stringify(await testnetProofs()),
     __EVIDENCE__: JSON.stringify(readEvidence()),
     __TITLE_HISTORY__: JSON.stringify(readTitleHistory()),
     __SITE_REPO_URL__: JSON.stringify(sourceRepoUrl()),
