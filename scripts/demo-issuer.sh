@@ -2244,7 +2244,7 @@ execute_loan_open() {
       continue
     fi
     open_rc=0
-    export CONTRACT_EXTRA_AUTH_KEY="$BUYER_KEY"
+    export CONTRACT_EXTRA_AUTH_KEY="$buyer_key"
     tx_run "$borrow_label" contract_invoke "${NET[@]}" --source "$borrower_key" --id "$escrow" -- \
       open --collateral_amount "$COLLATERAL" --borrow_amount "$LOAN_AMOUNT" >/dev/null || open_rc=$?
     unset CONTRACT_EXTRA_AUTH_KEY
