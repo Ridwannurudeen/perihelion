@@ -33,7 +33,8 @@ fi
 if [ "${1:-}" = --recovery-unit ]; then
   set -e
   # Exercise the production shell functions with deterministic network replies.
-  eval "$(sed -n '/^holder_xlm_stroops() {$/,/^}$/p; /^holder_usdc_units() {$/,/^}$/p; /^preflight_demo_funding() {$/,/^}$/p; /^fmt_amt() {$/,/^}$/p; /^append_demo_tx_record() {$/,/^}$/p; /^journal_tx_info() {$/,/^}$/p; /^tx_signed_time() {$/,/^}$/p; /^tx_missing_everywhere() {$/,/^}$/p; /^tx_provably_dead() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p; /^resolve_source_revision() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+  eval "$(sed -n '/^holder_xlm_stroops() {$/,/^}$/p; /^holder_usdc_units() {$/,/^}$/p; /^preflight_demo_funding() {$/,/^}$/p; /^fmt_amt() {$/,/^}$/p; /^append_demo_tx_record() {$/,/^}$/p; /^journal_tx_info() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p; /^resolve_source_revision() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+  source "$SCRIPTS/tx-recovery.sh"
   eval "$(sed -n '/^invalidate_active_pointer() {$/,/^}$/p' "$SCRIPTS/demo-local.sh")"
   eval "$(sed -n '/^abort_lookup() {$/,/^}$/p; /^remove_local_deployment_file() {$/,/^}$/p; /^clear_local_deployment_state() {$/,/^}$/p' "$SCRIPTS/demo-local.sh")"
   tmp=$(mktemp -d)
@@ -1627,6 +1628,134 @@ PY
     ! tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"
   )
   expect tx_provably_dead_requires_absence_and_sequence_or_time
+
+  shared_tx_recovery_module_is_sourced() {
+    python3 - "$ROOT" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+module = root / "scripts" / "tx-recovery.sh"
+if not module.is_file():
+    raise SystemExit("scripts/tx-recovery.sh is missing")
+text = module.read_text(encoding="utf-8")
+if "tx_missing_everywhere()" not in text or "tx_provably_dead()" not in text:
+    raise SystemExit("shared module does not define the dead-transaction check")
+for script in ("scripts/demo.sh", "scripts/demo-request.sh", "scripts/demo-complete.sh", "scripts/testnet/gate_a.sh"):
+    body = (root / script).read_text(encoding="utf-8")
+    if "tx-recovery.sh" not in body:
+        raise SystemExit(f"{script} does not source tx-recovery.sh")
+    if "tx_missing_everywhere() {" in body or "tx_provably_dead() {" in body:
+        raise SystemExit(f"{script} still defines a private dead-transaction check")
+PY
+  }
+  expect shared_tx_recovery_module_is_sourced
+
+  gate_a_run_clears_provably_dead_attempt_with_saved_envelope() (
+    unset -f curl
+    dir="$tmp/f5"
+    mkdir -p "$dir/state" "$dir/receipts"
+    port=8046
+    python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
+    server=$!
+    trap 'kill "$server" 2>/dev/null || true' EXIT
+    sleep 0.5
+    dead_hash=$(printf '6%.0s' $(seq 1 64))
+    fresh_hash=$(printf '7%.0s' $(seq 1 64))
+    account="G$(printf 'A%.0s' $(seq 1 55))"
+    write_state() {
+      python3 - "$dir/state.json" "$dead_hash" "$fresh_hash" "$1" <<'PY'
+import json, sys
+path, dead_hash, fresh_hash, latest = sys.argv[1:5]
+ledger = {"_embedded": {"records": [{"closed_at": "2026-12-20T00:00:00Z", "sequence": 1000,
+                                     "base_reserve_in_stroops": 5000000}]}}
+state = {
+    "transactions": {fresh_hash: {"hash": fresh_hash, "successful": True, "ledger": 1000,
+                                "created_at": "2026-12-20T00:00:00Z"}},
+    "account_sequence": 500, "ledger": ledger,
+    "rpc_result": {"status": "NOT_FOUND", "latestLedger": int(latest),
+                   "latestLedgerCloseTime": 1797724800, "oldestLedger": 900,
+                   "oldestLedgerCloseTime": 1797720000},
+}
+json.dump(state, open(path, "w", encoding="utf-8"))
+PY
+    }
+    write_state 1000
+    cat >"$dir/stellar" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "tx hash")
+    tr -d '\r\n'
+    exit 0
+    ;;
+  "tx decode")
+    printf '{"tx":{"tx":{"source_account":"%s","seq_num":"500","cond":{"none":null}}}}' "$SOURCE_ACCOUNT"
+    exit 0
+    ;;
+esac
+exit 1
+EOF
+    chmod +x "$dir/stellar"
+    (
+      cd "$ROOT" || exit 1
+      export NETWORK=local LOCAL_STATE_DIR="$dir/state" STELLAR="$dir/stellar" \
+        PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts" \
+        SOURCE_ACCOUNT="$account"
+      source scripts/testnet/gate_a.sh || exit 1
+      NETWORK=testnet
+      S="$dir/stellar"
+      NET=(--network fixture)
+      HORIZON="http://127.0.0.1:$port"
+      RPC="$HORIZON"
+      RECEIPT_RETRIES=1
+      RECEIPT_DELAY=0
+      POST_CHECK_RETRIES=1
+      POST_CHECK_DELAY=0
+      : >"$STATE"
+      : >"$TXS"
+      : >"$LOG"
+      : >"$JOURNAL"
+      GATE_OPERATIONS+=("f5_probe|one|post_unit_ok")
+      post_unit_ok() { return 0; }
+      archive_receipt() { :; }
+      send_probe() {
+        if [ ! -f "$dir/first.done" ]; then
+          journal tx_signed label="f5_probe" hash="$dead_hash"
+          printf 'Signing transaction: %s\n' "$dead_hash" >&2
+          printf '%s\n' "$dead_hash" >"$TX_ENVELOPE_PATH"
+          touch "$dir/first.done"
+          return 91
+        fi
+        touch "$dir/second.done"
+        printf 'Signing transaction: %s\n' "$fresh_hash" >&2
+        printf 'probe output\n'
+        return 0
+      }
+      if run f5_probe send_probe >"$dir/first.log" 2>&1; then exit 1; fi
+      [ -f "$dir/first.done" ] || exit 1
+      [ -f "$(dirname "$STATE")/submissions/f5_probe.signed" ] || exit 1
+      write_state 1
+      if run f5_probe send_probe >"$dir/ambiguous.log" 2>&1; then exit 1; fi
+      [ ! -e "$dir/second.done" ] || exit 1
+      grep -q "has an unresolved transaction $dead_hash" "$dir/ambiguous.log" || exit 1
+      write_state 1000
+      run f5_probe send_probe >"$dir/second.log" 2>&1 || { cat "$dir/second.log" >&2; exit 1; }
+      [ -f "$dir/second.done" ] || exit 1
+      grep -q "^f5_probe $dead_hash$" "$TXS" || exit 1
+      grep -q "^f5_probe $fresh_hash$" "$TXS" || exit 1
+      python3 - "$JOURNAL" "$dead_hash" "$fresh_hash" <<'PY'
+import json, sys
+path, dead_hash, fresh_hash = sys.argv[1:4]
+entries = [json.loads(line) for line in open(path, encoding="utf-8") if line.strip()]
+failed = [e for e in entries if e.get("action") == "tx_failed"
+          and e.get("label") == "f5_probe" and e.get("hash") == dead_hash]
+confirmed = [e for e in entries if e.get("action") == "tx_confirmed"
+             and e.get("label") == "f5_probe" and e.get("hash") == fresh_hash]
+done = [e for e in entries if e.get("action") == "action_done" and e.get("label") == "f5_probe"]
+if len(failed) != 1 or len(confirmed) != 1 or len(done) != 1:
+    raise SystemExit(f"unexpected journal entries: failed={len(failed)} confirmed={len(confirmed)} done={len(done)}")
+PY
+    )
+  )
+  expect gate_a_run_clears_provably_dead_attempt_with_saved_envelope
 
   read_retries_succeed_and_fail_loudly() (
     dir=$(mktemp -d "$ROOT/.read-retry-test.XXXXXX") || return 1
