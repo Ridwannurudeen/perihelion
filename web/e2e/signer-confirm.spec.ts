@@ -24,6 +24,8 @@ async function prepare(page: Page) {
     };
   });
   await page.goto("/app?network=testnet#title");
+  await expect(page.locator(".title-mode")).toBeVisible();
+  await page.locator(".title-mode > .contract-details > summary").click();
   await expect(page.locator(".signer-desk")).toBeVisible();
 }
 

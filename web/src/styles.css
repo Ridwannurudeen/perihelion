@@ -717,7 +717,9 @@ a {
   margin-top: 4px;
 }
 
-.prelaunch-actions a {
+.prelaunch-actions a,
+.prelaunch-actions button.launch {
+  appearance: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -727,9 +729,12 @@ a {
   border-radius: 999px;
   background: var(--accent);
   color: #fff;
+  font: inherit;
   font-size: 15px;
   font-weight: 600;
+  line-height: 1.2;
   text-decoration: none;
+  cursor: pointer;
 }
 
 .prelaunch-actions .trace-link {
@@ -738,7 +743,8 @@ a {
   color: var(--ink);
 }
 
-.prelaunch-actions a:hover {
+.prelaunch-actions a:hover,
+.prelaunch-actions button.launch:hover {
   background: #96270e;
   border-color: #96270e;
   color: #fff;
@@ -3265,7 +3271,11 @@ a {
 
 @media (max-width: 1120px) {
   html {
-    scroll-padding-top: 144px;
+    scroll-padding-top: 16px;
+  }
+
+  .site-header {
+    position: static;
   }
 
   .header-inner {
@@ -3333,14 +3343,6 @@ a {
 }
 
 @media (max-width: 760px) {
-  html {
-    scroll-padding-top: 16px;
-  }
-
-  .site-header {
-    position: static;
-  }
-
   .header-inner {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;

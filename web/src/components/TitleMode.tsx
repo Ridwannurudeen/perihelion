@@ -42,6 +42,7 @@ import type {
 } from "../lib/types";
 import type { WalletApi } from "../lib/useWallet";
 import { ReceiptCard } from "./Receipts";
+import { RoleStrip } from "./RoleStrip";
 import { SignerDesk } from "./SignerDesk";
 import { TxLink, CodeChip, Field, Notice, Spinner } from "./ui";
 
@@ -77,6 +78,24 @@ function verdictTone(verdict: TitleVerdict): string {
   }
 }
 
+function pairedVerdictLabel(verdict: TitleVerdict): string {
+  if (verdict === "UnderwriterSide") return "Sender's side (UnderwriterSide)";
+  if (verdict === "BorrowerSide") return "Receiver's side (BorrowerSide)";
+  return verdictLabel(verdict);
+}
+
+function recordedCaseTx(
+  history: TitleHistoryView,
+  escrow: string,
+): { txHash: string; ledger: number } | null {
+  const event = history.events.find(
+    (item) => item.escrow === escrow && item.kind === "delivery" && item.txHash,
+  );
+  return event?.txHash
+    ? { txHash: event.txHash, ledger: event.ledger }
+    : null;
+}
+
 function ResourceLine({ resources }: { resources?: TitleResourceUse }) {
   if (!resources) return null;
   return (
@@ -105,7 +124,7 @@ function DeliveryResult({
     <div className={`verdict-result tone-${verdictTone(delivery.verdict)}`}>
       {label ? <div className="eyebrow">{label}</div> : null}
       <div className="verdict-result-head">
-        <span className="verdict-stamp">{verdictLabel(delivery.verdict)}</span>
+        <span className="verdict-stamp">{pairedVerdictLabel(delivery.verdict)}</span>
         <span className="verdict-outcomes">
           pull {describeOutcome(delivery.pull)} · probe{" "}
           {describeOutcome(delivery.probe)}
@@ -161,7 +180,7 @@ function RecordedEventResult({
           : `Recorded delivery attempt · case ${event.caseId}`}
       </div>
       <div className="verdict-result-head">
-        <span className="verdict-stamp">{verdictLabel(event.verdict)}</span>
+        <span className="verdict-stamp">{pairedVerdictLabel(event.verdict)}</span>
         <span className="verdict-outcomes">
           pull {event.pull ? describeOutcome(event.pull) : "unknown"} · probe{" "}
           {event.probe ? describeOutcome(event.probe) : "unknown"}
@@ -242,9 +261,10 @@ export function TitleHistoryPanel({
           <p className="title-history-note">
             The current desk source also rejects an issuer as the sender at
             opening with <code>DeskError.IssuerUnderwriter (#9103)</code>; case
-            4 ran on the historical desk wasm before that check existed. Cases
-            1, 2 and 3 returned the same pull code #10 or #13 with different
-            probe results, which is what assigns the side.
+            4 ran on the historical desk wasm before that check existed. Cases 1
+            and 2 returned the same pull code, #10. Only the probe told them
+            apart: #10 for the sender&apos;s side, #9001 for the receiver&apos;s
+            side.
           </p>
           {faultPair.length >= 2 ? (
             <div className="title-fault-pair" aria-label="Identical pull error, different probe">
@@ -262,7 +282,7 @@ export function TitleHistoryPanel({
                       pull {event.pull ? describeOutcome(event.pull) : "unknown"}{" "}
                       · probe {event.probe ? describeOutcome(event.probe) : "unknown"}
                     </span>
-                    <span>Verdict {event.verdict}</span>
+                    <span>Verdict {pairedVerdictLabel(event.verdict ?? "Inconclusive")}</span>
                     <p>{event.observation}</p>
                   </div>
                 ))}
@@ -566,6 +586,7 @@ export function TitleMode({
   };
 
   const recordedEscrowIds = new Set(titleRefs.map((ref) => ref.escrow));
+  const deliveryCases = recordedFailingEscrows(titleHistory, deskId);
   const escrowEntries = [
     ...recordedFailingEscrows(titleHistory, deskId)
       .filter((entry) => !recordedEscrowIds.has(entry.escrow))
@@ -582,48 +603,87 @@ export function TitleMode({
   ];
   return (
     <div className="title-mode">
-      <section className="title-hero">
+      <section className="title-hero title-delivery-card">
         <div className="title-hero-copy">
-          <div className="eyebrow">Who is at fault? · title mode</div>
-          <h1>One call. Pull, probe, and name the side that failed.</h1>
+          <div className="eyebrow">Share delivery</div>
+          <h1>A delivery failed. Whose side was it?</h1>
           <p className="title-lede">
             The same error can mean the sender locked the shares or the receiver
             cannot receive them. This contract tells the two apart in one call.
           </p>
-          <p className="title-rule">
-            <code>TitleDesk.deliver(escrow)</code> pulls the sender&apos;s shares
-            to the receiver. If the pull fails on
-            a Stellar Asset Contract fault, the desk probes the escrow in the
-            same invocation, so nothing can change in between. The verdict is
-            returned by the transaction itself.
-          </p>
-          <p className="title-rule">
-            Only allowlisted SAC codes <code>6, 9, 10, 11, 13</code> assign a
-            side. Everything else is <strong>Inconclusive</strong> and never
-            blames a party. Only the desk admin&apos;s signature is accepted, and
-            signing is bound to the recorded desk administrator{" "}
-            {deployment.titleAdmin ? (
-              <code>{shortAddress(deployment.titleAdmin, 6, 6)}</code>
-            ) : (
-              "once the deployment file records it"
-            )}
-            .
-          </p>
-        </div>
-        <div className="verdict-legend" aria-label="Title-mode verdicts">
-          {VERDICT_LEGEND.map(({ verdict, rule }) => (
-            <div
-              key={verdict}
-              className={`legend-card tone-${verdictTone(verdict)}`}
-            >
-              <div className="legend-title">{verdictLabel(verdict)}</div>
-              <p>{rule}</p>
-            </div>
-          ))}
+          {deliveryCases.length > 0 ? (
+            <ul className="title-delivery-cases">
+              {deliveryCases.map((item) => {
+                const tx = recordedCaseTx(titleHistory, item.escrow);
+                return (
+                  <li key={item.caseId}>
+                    <span>
+                      {item.label}:{" "}
+                      {item.verdict === "UnderwriterSide"
+                        ? "sender's side"
+                        : "receiver's side"}
+                    </span>{" "}
+                    {tx ? (
+                      <TxLink
+                        hash={tx.txHash}
+                        ledger={tx.ledger}
+                        network={titleHistory.network ?? "testnet"}
+                      />
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
         </div>
       </section>
 
-      <TitleHistoryPanel history={titleHistory} />
+      <details className="contract-details panel">
+        <summary>Contract details</summary>
+        <div className="contract-details-body">
+          <RoleStrip
+            activeRole={activeRole}
+            onChange={wallet.setActiveRole}
+            showConsoleJump={false}
+          />
+          <div className="title-hero">
+            <div className="title-hero-copy">
+              <p className="title-rule">
+                <code>TitleDesk.deliver(escrow)</code> pulls the sender&apos;s
+                shares to the receiver. If the pull fails on a Stellar Asset
+                Contract fault, the desk probes the escrow in the same
+                invocation, so nothing can change in between. The verdict is
+                returned by the transaction itself.
+              </p>
+              <p className="title-rule">
+                Only allowlisted SAC codes <code>6, 9, 10, 11, 13</code> assign a
+                side. Everything else is <strong>Inconclusive</strong> and never
+                blames a party. Only the desk admin&apos;s signature is accepted,
+                and signing is bound to the recorded desk administrator{" "}
+                {deployment.titleAdmin ? (
+                  <code>{shortAddress(deployment.titleAdmin, 6, 6)}</code>
+                ) : (
+                  "once the deployment file records it"
+                )}
+                .
+              </p>
+            </div>
+            <div className="verdict-legend" aria-label="Title-mode verdicts">
+              {VERDICT_LEGEND.map(({ verdict, rule }) => (
+                <div
+                  key={verdict}
+                  className={`legend-card tone-${verdictTone(verdict)}`}
+                >
+                  <div className="legend-title">
+                    {pairedVerdictLabel(verdict)}
+                  </div>
+                  <p>{rule}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <TitleHistoryPanel history={titleHistory} />
 
       <div className="title-grid">
         <div className="title-main">
@@ -894,6 +954,8 @@ export function TitleMode({
           />
         </aside>
       </div>
+        </div>
+      </details>
     </div>
   );
 }

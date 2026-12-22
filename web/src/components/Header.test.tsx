@@ -25,7 +25,7 @@ describe("header network switch", () => {
     expect(local).toContain(">Local<");
   });
 
-  it("names the tab Who is at fault?", () => {
+  it("names the tab Share delivery", () => {
     const html = renderToStaticMarkup(
       createElement(Header, {
         tab: "title",
@@ -35,7 +35,8 @@ describe("header network switch", () => {
         localAvailable: true,
       }),
     );
-    expect(html).toContain(">Who is at fault?<");
+    expect(html).toContain(">Share delivery<");
+    expect(html).not.toContain(">Who is at fault?<");
     expect(html).not.toContain(">Title mode<");
   });
 });

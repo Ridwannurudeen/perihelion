@@ -67,7 +67,11 @@ const RECORDED = {
   },
 };
 
-function render(deployment = DEPLOYMENT, overview = OVERVIEW): string {
+function render(
+  deployment = DEPLOYMENT,
+  overview: TestnetOverview | null = OVERVIEW,
+  failure: { onRetry: () => void } | null = null,
+): string {
   return renderToStaticMarkup(
     createElement(NetworkProvider, {
       deployment,
@@ -75,6 +79,7 @@ function render(deployment = DEPLOYMENT, overview = OVERVIEW): string {
         overview,
         deployment,
         evidence: null,
+        failure,
       }),
     }),
   );
@@ -85,7 +90,7 @@ describe("prelaunch panel", () => {
     const html = render();
     expect(html).toContain("The four loans have not run yet.");
     expect(html).toContain(
-      "The lending pool, the test price feed and the receipt contract are on Stellar testnet. The contracts that open covered loans are not. Until they are, you can test the rules of the contracts already there.",
+      "The lending pool, the test price feed and the receipt contract are on Stellar testnet. The contracts that open covered loans are not. Next, we will run four covered loans there: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back. Until then, you can test the rules of the contracts already there.",
     );
     expect(html).toContain('href="#live-proof"');
     expect(html).toContain("Try the live contracts");
@@ -94,6 +99,34 @@ describe("prelaunch panel", () => {
     expect(html).toContain("Read from testnet at ledger 6,374,173");
     expect(html).not.toContain("prelaunch-chip");
     expect(html).not.toContain("Market readiness");
+  });
+
+  it("shows the static heading at once while testnet is loading", () => {
+    const html = render(DEPLOYMENT, null);
+    expect(html).toContain("The four loans have not run yet.");
+    expect(html).toContain("Reading the contracts from Stellar testnet.");
+    expect(html).not.toContain("Read from testnet at ledger");
+    expect(html).not.toContain(
+      "The lending pool, the test price feed and the receipt contract are on Stellar testnet.",
+    );
+    expect(html).toContain('href="/status#schedule"');
+    expect(html).toContain(">Contract details</summary>");
+    expect(html).not.toMatch(/<details[^>]*open/);
+    expect(html).toContain("Reading the live contracts");
+  });
+
+  it("shows the failure text, retry and recorded transactions link", () => {
+    const html = render(DEPLOYMENT, null, {
+      onRetry: () => undefined,
+    });
+    expect(html).toContain(
+      "Testnet did not answer. Live contract details are not shown.",
+    );
+    expect(html).toContain("Testnet is not answering");
+    expect(html).toContain("Try again");
+    expect(html).toContain('href="/status#transactions"');
+    expect(html).toContain("See the recorded testnet transactions");
+    expect(html).not.toContain("The lending pool, the test price feed");
   });
 
   it("keeps every detail card inside one closed Contract details section", () => {

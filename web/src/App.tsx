@@ -105,6 +105,30 @@ export function previewModeFor(input: {
   return input.network === "testnet";
 }
 
+export const OVERVIEW_READ_TIMEOUT_MS = 15_000;
+
+async function loadTestnetOverviewWithin(
+  deployment: Deployment,
+): Promise<TestnetOverview> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      loadTestnetOverview(deployment),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error("The testnet overview read timed out after 15 seconds."),
+            ),
+          OVERVIEW_READ_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export default function App() {
   const { network, setNetwork, state, reload } = useDeployment();
   if (state.status === "loading") {
@@ -271,10 +295,11 @@ function PerihelionApp({
     setDashboard((previous) => ({
       ...previous,
       loading: true,
+      error: previous.data ? previous.error : null,
     }));
     try {
       if (deployment.network === "testnet" && !deployedKnownRef.current) {
-        const nextOverview = await loadTestnetOverview(deployment);
+        const nextOverview = await loadTestnetOverviewWithin(deployment);
         if (!coordinatorRef.current.isCurrent(gen)) return;
         setOverview(nextOverview);
         if (!nextOverview.deployed.cover || !nextOverview.deployed.governor) {
@@ -632,11 +657,11 @@ function PerihelionApp({
           {blockedMessage}
         </Notice>
       ) : null}
-      {tab === "title" || data !== null ? (
+      {tab === "loans" && data !== null ? (
         <RoleStrip
           activeRole={wallet.activeRole}
           onChange={wallet.setActiveRole}
-          showConsoleJump={tab !== "title"}
+          showConsoleJump
         />
       ) : null}
 
@@ -685,9 +710,9 @@ function PerihelionApp({
         </div>
         <LiveProof />
         {tab === "loans" ? (
-          showPrelaunch && overview ? (
+          showPrelaunch ? (
             <>
-              {dashboard.error ? (
+              {overview && dashboard.error ? (
                 <Notice tone="warn" title="Refresh failed" className="refresh-warning">
                   Showing the last successful read. The latest refresh failed:{" "}
                   {dashboard.error}
@@ -697,11 +722,26 @@ function PerihelionApp({
                 overview={overview}
                 deployment={deployment}
                 evidence={evidence}
+                failure={
+                  !overview && dashboard.error
+                    ? { onRetry: () => void refresh() }
+                    : null
+                }
               >
                 <DeploymentCard
                   deployment={deployment}
                   overview={overview}
                   onReloadDeployment={onReloadDeployment}
+                />
+                <ReceiptFeed
+                  receipts={receipts}
+                  preview={previewMode}
+                  unavailable={Boolean(dashboard.error) && data === null}
+                  onRecheck={(receipt) => {
+                    if (!receipt.txHash) return;
+                    const fresh = receipts.find((item) => item.id === receipt.id);
+                    if (fresh) recheckReceipt(fresh);
+                  }}
                 />
               </TestnetPreview>
             </>
@@ -757,7 +797,10 @@ function PerihelionApp({
               <p>
                 The browser could not read the {networkLabel} contracts. Nothing
                 was signed or sent.{" "}
-                <a href="/status#trace">See the recorded run</a>.
+                <a href="/status#transactions">
+                  See the recorded testnet transactions
+                </a>
+                .
               </p>
               <button
                 type="button"
@@ -803,7 +846,7 @@ function PerihelionApp({
           />
         )}
 
-        {showPrelaunch && overview ? null : (
+        {showPrelaunch ? null : (
           <>
             <ReceiptFeed
               receipts={receipts}
