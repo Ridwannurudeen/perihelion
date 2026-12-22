@@ -611,6 +611,63 @@ fn cover_open_loan_with_real_auth() {
 }
 
 #[test]
+fn open_one_second_before_maturity_succeeds() {
+    let cf = CoverFixture::new_without_snapshots();
+    let f = &cf.f;
+    let e = &f.env;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let maturity = e.ledger().timestamp() + 100;
+    let escrow_id = cf.open_loan(&borrower, &buyer, RESERVE, maturity);
+    let escrow = CoveredEscrowClient::new(e, &escrow_id);
+    e.ledger().with_mut(|li| li.timestamp = maturity - 1);
+    escrow.open(&COLLATERAL, &LOAN);
+    assert_eq!(escrow.loan().status, Status::Open);
+    assert_eq!(f.usdc.token.balance(&borrower), LOAN);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+}
+
+#[test]
+fn open_refuses_at_and_after_maturity_and_buyer_cancels() {
+    for offset in [0u64, 1] {
+        let cf = CoverFixture::new_without_snapshots();
+        let f = &cf.f;
+        let e = &f.env;
+        let borrower = f.approved_holder(COLLATERAL);
+        let buyer = f.approved_holder(0);
+        f.usdc.admin.mint(&buyer, &RESERVE);
+        let maturity = e.ledger().timestamp() + 100;
+        let escrow_id = cf.open_loan(&borrower, &buyer, RESERVE, maturity);
+        let escrow = CoveredEscrowClient::new(e, &escrow_id);
+        e.ledger().with_mut(|li| li.timestamp = maturity + offset);
+
+        let result = escrow.try_open(&COLLATERAL, &LOAN);
+        assert_eq!(
+            result.err().unwrap().unwrap(),
+            Error::from_contract_error(EscrowError::LoanMatured as u32)
+        );
+        assert_eq!(escrow.loan().status, Status::Funded);
+        assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
+        assert_eq!(f.usdc.token.balance(&borrower), 0);
+        assert_eq!(f.usdc.token.balance(&buyer), 0);
+        assert_eq!(f.gated.token.balance(&borrower), COLLATERAL);
+        assert_eq!(f.gated.token.balance(&escrow_id), 0);
+        assert_eq!(f.note.token.balance(&f.pool.address), 0);
+        assert_eq!(cf.cover.outstanding(&escrow_id), 0);
+        let positions = f.pool.get_positions(&escrow_id);
+        assert!(positions.liabilities.is_empty());
+        assert!(positions.collateral.is_empty());
+        assert!(positions.supply.is_empty());
+
+        escrow.cancel();
+        assert_eq!(escrow.loan().status, Status::Settled);
+        assert_eq!(f.usdc.token.balance(&escrow_id), 0);
+        assert_eq!(f.usdc.token.balance(&buyer), RESERVE);
+    }
+}
+
+#[test]
 fn open_escrow_with_real_auth() {
     let cf = CoverFixture::new();
     let f = &cf.f;

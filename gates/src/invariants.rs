@@ -605,7 +605,14 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                         let collateral = m.loans[index].collateral;
                         let borrow = m.loans[index].borrow;
                         let result = escrow.try_open(&collateral, &borrow);
-                        if !cf.f.gated.admin.authorized(&escrow_id) {
+                        if cf.f.env.ledger().timestamp() >= m.loans[index].maturity {
+                            assert_eq!(
+                                result.err().unwrap().unwrap(),
+                                Error::from_contract_error(EscrowError::LoanMatured as u32),
+                                "matured escrow open on {escrow_id:?}"
+                            );
+                            assert_eq!(escrow.loan().status, Status::Funded);
+                        } else if !cf.f.gated.admin.authorized(&escrow_id) {
                             assert_eq!(
                                 result.err().unwrap().unwrap(),
                                 Error::from_contract_error(11),

@@ -105,6 +105,7 @@ pub enum EscrowError {
     AuctionDecaying = 8,
     SyncBlocked = 9,
     PositionNotEmpty = 10,
+    LoanMatured = 11,
 }
 
 #[contracttype]
@@ -446,11 +447,15 @@ impl CoveredEscrow {
 
     /// The borrower deposits GATED, the cover mints the same amount of NOTE
     /// to the escrow, and the escrow supplies it and borrows USDC in one
-    /// `submit`. Only once.
+    /// `submit`. Only once, and only before maturity: at or after the loan's
+    /// maturity time a funded loan cannot be opened, only cancelled.
     pub fn open(e: Env, collateral_amount: i128, borrow_amount: i128) {
         let mut loan = load(&e);
         if loan.status != Status::Funded {
             panic_with_error!(&e, EscrowError::WrongState);
+        }
+        if e.ledger().timestamp() >= loan.maturity {
+            panic_with_error!(&e, EscrowError::LoanMatured);
         }
         if borrow_amount > loan.reserve {
             panic_with_error!(&e, EscrowError::ReserveBelowLoan);
