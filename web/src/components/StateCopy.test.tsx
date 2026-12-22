@@ -60,10 +60,10 @@ const WALLET = {
   },
   activeSignerIssue: null,
   issueForRole: () => null,
-  generateLocalKey: () => undefined,
+  generateLocalKey: () => ({ ok: true }),
   importSecret: () => ({ ok: false, error: "not used" }),
   connectFreighter: async () => ({ ok: false, error: "not used" }),
-  clearSigner: () => undefined,
+  clearSigner: () => ({ ok: true }),
   resolveSigner: () => null,
 } satisfies WalletApi;
 
@@ -207,6 +207,8 @@ describe("deployment state copy", () => {
     expect(rendered).not.toContain(
       "Planned addresses are not on chain yet.",
     );
+    expect(rendered).toContain("not checked");
+    expect(rendered.match(/not checked/g)?.length).toBe(2);
   });
 
   it("runs the web dev server from the repository root", () => {

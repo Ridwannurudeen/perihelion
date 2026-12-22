@@ -50,10 +50,10 @@ const WALLET = {
   },
   activeSignerIssue: null,
   issueForRole: () => null,
-  generateLocalKey: () => undefined,
+  generateLocalKey: () => ({ ok: true }),
   importSecret: () => ({ ok: false, error: "not used" }),
   connectFreighter: async () => ({ ok: false, error: "not used" }),
-  clearSigner: () => undefined,
+  clearSigner: () => ({ ok: true }),
   resolveSigner: () => null,
 } satisfies WalletApi;
 
@@ -84,9 +84,23 @@ function render(history = parseTitleHistory(titleHistoryJson)): string {
 describe("title mode page", () => {
   it("opens with the plain explanation of the two sides", () => {
     const html = render();
+    expect(html).toContain("A delivery failed. Whose side was it?");
     expect(html).toContain(
       "The same error can mean the sender locked the shares or the receiver cannot receive them. This contract tells the two apart in one call.",
     );
+  });
+
+  it("leads with three plain delivery rows and keeps the tools inside closed contract details", () => {
+    const html = render();
+    expect(html).toContain("Shares tied up in a sell order: sender&#x27;s side");
+    expect(html).toContain("Receiver&#x27;s limit too low: receiver&#x27;s side");
+    expect(html).toContain("Receiver not set up: receiver&#x27;s side");
+    expect(html).toContain("Sender&#x27;s side (UnderwriterSide)");
+    expect(html).toContain("Receiver&#x27;s side (BorrowerSide)");
+    expect(html).toMatch(
+      /<details class="contract-details panel"><summary>Contract details<\/summary>[\s\S]*class="role-strip"[\s\S]*Historical deliveries, chronologically[\s\S]*Uncommitted working tree|uncommitted working tree[\s\S]*<\/details>/,
+    );
+    expect(html).not.toContain("<details class=\"contract-details panel\" open");
   });
 
   it("lists the three recorded failing escrows with plain labels", () => {

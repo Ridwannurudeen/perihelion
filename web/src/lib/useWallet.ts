@@ -6,9 +6,10 @@ import {
   readRoleSlots,
   saveActiveRole,
   saveRoleSlots,
+  signersStorageKey,
   type RoleSlotsRead,
 } from "./storage";
-import type { RoleSlots } from "./types";
+import type { RoleSlots, StoredSigner } from "./types";
 import {
   freighterSlotIssue,
   generateLocalKeypair,
@@ -25,10 +26,12 @@ export interface ConnectFreighterResult {
   notice?: string | null;
 }
 
-export interface ImportSecretResult {
+export interface SignerChangeResult {
   ok: boolean;
   error?: string;
 }
+
+export type ImportSecretResult = SignerChangeResult;
 
 export interface WalletApi {
   slots: RoleSlots;
@@ -41,10 +44,10 @@ export interface WalletApi {
   freighterStatus: FreighterStatus;
   activeSignerIssue: string | null;
   issueForRole: (role: Role) => string | null;
-  generateLocalKey: (role: Role) => void;
+  generateLocalKey: (role: Role) => SignerChangeResult;
   importSecret: (role: Role, secret: string) => ImportSecretResult;
   connectFreighter: (role: Role) => Promise<ConnectFreighterResult>;
-  clearSigner: (role: Role) => void;
+  clearSigner: (role: Role) => SignerChangeResult;
   resolveSigner: (address: string) => FullSigner | null;
 }
 
@@ -55,9 +58,26 @@ const EMPTY_FREIGHTER_STATUS: FreighterStatus = {
   error: null,
 };
 
+function sameStoredSigner(
+  a: StoredSigner | undefined,
+  b: StoredSigner | undefined,
+): boolean {
+  if (!a || !b) return a === b;
+  if (a.mode !== b.mode) return false;
+  if (a.mode === "freighter" && b.mode === "freighter") {
+    return a.address === b.address;
+  }
+  if (a.mode !== "freighter" && b.mode !== "freighter") {
+    return a.secret === b.secret;
+  }
+  return false;
+}
+
 /**
  * One signer slot per role. Local/imported secrets live only in localStorage
- * under the network/deployment scope. Each Freighter slot stores the public
+ * under the network/deployment scope. Each change re-reads the stored slots,
+ * changes only its own role and writes the merged record back, so two open
+ * tabs cannot erase each other's keys. Each Freighter slot stores the public
  * address that role is expected to sign with: switching the extension account
  * leaves the other slots' expected addresses intact and raises a blocking
  * mismatch until the account is switched back or the role is reconnected.
@@ -77,13 +97,22 @@ export function useWallet(networkPassphrase: string, scope: string): WalletApi {
 
   useEffect(() => {
     if (!hydration.ok) return;
-    saveRoleSlots(scope, slots);
-  }, [scope, slots, hydration]);
+    saveActiveRole(scope, activeRole);
+  }, [scope, activeRole, hydration]);
 
   useEffect(() => {
     if (!hydration.ok) return;
-    saveActiveRole(scope, activeRole);
-  }, [scope, activeRole, hydration]);
+    const key = signersStorageKey(scope);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== key) return;
+      const fresh = readRoleSlots(scope);
+      if (fresh.ok) setSlots(fresh.slots);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [hydration, scope]);
 
   useEffect(() => {
     let cancelled = false;
@@ -119,13 +148,42 @@ export function useWallet(networkPassphrase: string, scope: string): WalletApi {
     [slots, networkPassphrase, freighterStatus],
   );
 
-  const generateLocalKey = useCallback(
-    (role: Role) => {
-      if (!hydration.ok) return;
-      const { secret } = generateLocalKeypair();
-      setSlots((current) => ({ ...current, [role]: { mode: "local", secret } }));
+  const writeRole = useCallback(
+    (role: Role, next: StoredSigner | null): SignerChangeResult => {
+      if (!hydration.ok) {
+        return {
+          ok: false,
+          error: `Stored signer slots could not be read (${hydration.error}); nothing was changed.`,
+        };
+      }
+      const fresh = readRoleSlots(scope);
+      if (!fresh.ok) {
+        return {
+          ok: false,
+          error: `Stored signer slots could not be read (${fresh.error}); nothing was changed.`,
+        };
+      }
+      const updated: RoleSlots = { ...fresh.slots };
+      if (next === null) delete updated[role];
+      else updated[role] = next;
+      if (!saveRoleSlots(scope, updated)) {
+        return {
+          ok: false,
+          error: "Browser storage refused to save this signer key. The key was not changed.",
+        };
+      }
+      setSlots(updated);
+      return { ok: true };
     },
-    [hydration],
+    [hydration, scope],
+  );
+
+  const generateLocalKey = useCallback(
+    (role: Role): SignerChangeResult => {
+      const { secret } = generateLocalKeypair();
+      return writeRole(role, { mode: "local", secret });
+    },
+    [writeRole],
   );
 
   const importSecret = useCallback(
@@ -146,10 +204,9 @@ export function useWallet(networkPassphrase: string, scope: string): WalletApi {
           error: "That is not a valid Stellar secret key (it starts with S...).",
         };
       }
-      setSlots((current) => ({ ...current, [role]: { mode: "imported", secret: trimmed } }));
-      return { ok: true };
+      return writeRole(role, { mode: "imported", secret: trimmed });
     },
-    [hydration],
+    [hydration, writeRole],
   );
 
   const connectFreighter = useCallback(
@@ -160,12 +217,44 @@ export function useWallet(networkPassphrase: string, scope: string): WalletApi {
           error: `Stored signer slots could not be read (${hydration.error}); nothing was changed.`,
         };
       }
+      const beforeRead = readRoleSlots(scope);
+      if (!beforeRead.ok) {
+        return {
+          ok: false,
+          error: `Stored signer slots could not be read (${beforeRead.error}); nothing was changed.`,
+        };
+      }
+      const before = beforeRead.slots[role];
       try {
         const address = await requestFreighterAddress();
-        setSlots((current) => ({
-          ...current,
+        const currentRead = readRoleSlots(scope);
+        if (!currentRead.ok) {
+          return {
+            ok: false,
+            error: `Stored signer slots could not be read (${currentRead.error}); nothing was changed.`,
+          };
+        }
+        const current = currentRead.slots[role];
+        if (!sameStoredSigner(before, current)) {
+          setSlots(currentRead.slots);
+          return {
+            ok: false,
+            error:
+              "This role's key changed while Varial was open. Connect again to replace it.",
+          };
+        }
+        const nextSlots: RoleSlots = {
+          ...currentRead.slots,
           [role]: { mode: "freighter", address },
-        }));
+        };
+        if (!saveRoleSlots(scope, nextSlots)) {
+          return {
+            ok: false,
+            error:
+              "Browser storage refused to save this signer key. The key was not changed.",
+          };
+        }
+        setSlots(nextSlots);
         const status = await readFreighterStatus();
         setFreighterStatus(status);
         const notice = freighterSlotIssue(address, networkPassphrase, status);
@@ -177,20 +266,12 @@ export function useWallet(networkPassphrase: string, scope: string): WalletApi {
         };
       }
     },
-    [hydration, networkPassphrase],
+    [hydration, networkPassphrase, scope],
   );
 
   const clearSigner = useCallback(
-    (role: Role) => {
-      if (!hydration.ok) return;
-      setSlots((current) => {
-        if (!(role in current)) return current;
-        const next = { ...current };
-        delete next[role];
-        return next;
-      });
-    },
-    [hydration],
+    (role: Role): SignerChangeResult => writeRole(role, null),
+    [writeRole],
   );
 
   const resolveSigner = useCallback(

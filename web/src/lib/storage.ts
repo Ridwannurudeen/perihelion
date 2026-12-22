@@ -145,6 +145,10 @@ export type RoleSlotsRead =
  * Signer slots are scoped to a network market so a local throwaway key never
  * appears on another deployment or network.
  */
+export function signersStorageKey(scope: string): string {
+  return storedKey(`signers.${scope}`);
+}
+
 export function readRoleSlots(scope: string): RoleSlotsRead {
   const state = readJsonState(`signers.${scope}`);
   if (!state.ok) return state;

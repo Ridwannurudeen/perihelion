@@ -42,12 +42,14 @@ export function ImportKeyForm({
   importError,
   onSecretChange,
   onSubmit,
+  disabled = false,
 }: {
   role: Role;
   secretInput: string;
   importError: string | null;
   onSecretChange: (value: string) => void;
   onSubmit: (event: FormEvent) => void;
+  disabled?: boolean;
 }) {
   return (
     <form className="import-form" onSubmit={onSubmit}>
@@ -69,8 +71,9 @@ export function ImportKeyForm({
           placeholder="S…"
           value={secretInput}
           onChange={(event) => onSecretChange(event.target.value)}
+          disabled={disabled}
         />
-        <button type="submit" className="btn btn-small">
+        <button type="submit" className="btn btn-small" disabled={disabled}>
           Use key
         </button>
       </div>
@@ -152,7 +155,14 @@ export function SignerDesk({
       return;
     }
     if (!confirmReplaceSecret()) return;
-    wallet.generateLocalKey(role);
+    const result = wallet.generateLocalKey(role);
+    if (!result.ok) {
+      setMessage({
+        tone: "error",
+        text: result.error ?? "The local key could not be saved in this browser.",
+      });
+      return;
+    }
     setMessage({
       tone: "ok",
       text: "Created a throwaway keypair in this browser for this role. Next: Fund XLM, then make sure the account has its GATED/USDC trustlines (the local deploy seeds trustlines for the named role keys).",
@@ -265,7 +275,12 @@ export function SignerDesk({
 
       <div className="signer-actions">
         {slot?.mode !== "local" || !signer ? (
-          <button type="button" className="btn btn-small" onClick={handleGenerate}>
+          <button
+            type="button"
+            className="btn btn-small"
+            onClick={handleGenerate}
+            disabled={busy !== null}
+          >
             {signer ? "New local key" : "Generate local key"}
           </button>
         ) : (
@@ -273,6 +288,7 @@ export function SignerDesk({
             type="button"
             className="btn btn-small btn-ghost"
             onClick={handleGenerate}
+            disabled={busy !== null}
           >
             Rotate local key
           </button>
@@ -289,6 +305,7 @@ export function SignerDesk({
           type="button"
           className="btn btn-small btn-ghost"
           onClick={() => setImportOpen((open) => !open)}
+          disabled={busy !== null}
           aria-expanded={importOpen}
         >
           {importOpen ? "Close import" : "Import key"}
@@ -307,6 +324,7 @@ export function SignerDesk({
             <button
               type="button"
               className="btn btn-small btn-quiet"
+              disabled={busy !== null}
               onClick={() => {
                 if (
                   !window.confirm(
@@ -315,7 +333,14 @@ export function SignerDesk({
                 ) {
                   return;
                 }
-                wallet.clearSigner(role);
+                const result = wallet.clearSigner(role);
+                if (!result.ok) {
+                  setMessage({
+                    tone: "error",
+                    text: result.error ?? "The signer could not be removed from this browser.",
+                  });
+                  return;
+                }
                 setMessage(null);
               }}
             >
@@ -335,6 +360,7 @@ export function SignerDesk({
             setImportError(null);
           }}
           onSubmit={handleImport}
+          disabled={busy !== null}
         />
       ) : null}
 
