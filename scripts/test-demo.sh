@@ -180,15 +180,20 @@ PY
   }
   expect rejects_insufficient_usdc
   journal_tx_info_clears_tx_failed() (
-    dir=$(mktemp -d "$ROOT/.journal-clear-test.XXXXXX") || return 1
-    trap 'rm -rf "$dir"' EXIT
+    dir="$tmp/f4-journal"
+    mkdir -p "$dir/submissions" || return 1
     eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
     hash=$(printf 'e%.0s' $(seq 1 64))
+    newer=$(printf 'f%.0s' $(seq 1 64))
     printf '%s\n' \
       "{\"action\":\"tx_signed\",\"label\":\"fixture\",\"hash\":\"$hash\"}" \
       "{\"action\":\"tx_failed\",\"label\":\"fixture\",\"hash\":\"$hash\",\"status\":\"FAILED\"}" \
       >"$dir/journal.jsonl"
-    mkdir -p "$dir/submissions"
+    [ -z "$(PERIHELION_JOURNAL="$dir/journal.jsonl" RUN_DIR="$dir" journal_tx_info fixture)" ] || return 1
+    printf 'Signing transaction: %s\n' "$newer" >"$dir/submissions/fixture.err"
+    [ "$(PERIHELION_JOURNAL="$dir/journal.jsonl" RUN_DIR="$dir" journal_tx_info fixture)" = $'signed\x1f'"$newer" ] || return 1
+    printf '%s\n' "{\"action\":\"tx_failed\",\"label\":\"fixture\",\"hash\":\"$newer\",\"status\":\"FAILED\"}" \
+      >>"$dir/journal.jsonl"
     [ -z "$(PERIHELION_JOURNAL="$dir/journal.jsonl" RUN_DIR="$dir" journal_tx_info fixture)" ]
   )
   expect journal_tx_info_clears_tx_failed
@@ -1146,6 +1151,9 @@ case "$1 $2" in
     ;;
   "tx send")
     cat >/dev/null
+    grep -q '"action": "tx_signed"' "$PERIHELION_JOURNAL" || { echo "tx_signed missing before send" >&2; exit 1; }
+    grep -q '"label": "fixture_invoke"' "$PERIHELION_JOURNAL" || { echo "invoke label missing before send" >&2; exit 1; }
+    grep -q 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' "$PERIHELION_JOURNAL" || { echo "invoke hash missing before send" >&2; exit 1; }
     echo '{"tx_hash":"'$(printf 'b%.0s' $(seq 1 64))'","status":"SUCCESS"}'
     exit 0
     ;;
@@ -1157,7 +1165,8 @@ EOF
       cd "$ROOT" || exit 1
       export NETWORK=local LOCAL_STATE_DIR="$dir/state" STELLAR="$dir/stellar" \
         CLI_LOG="$dir/cli.log" BUMPED_COPY="$dir/bumped.json" \
-        PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts"
+        PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts" \
+        PERIHELION_TX_LABEL=fixture_invoke
       source scripts/testnet/gate_a.sh || exit 1
       : >"$CLI_LOG"
       TX_ENVELOPE_PATH="$dir/fixture.signed"
@@ -1186,6 +1195,59 @@ PY
       "$ROOT/scripts/demo-complete.sh" | grep -vE -- '--send=no|--build-only' >/dev/null
   )
   expect contract_invokes_add_refundable_fee_headroom
+
+  tx_new_send_journals_signed_hash_before_sending() (
+    dir="$tmp/f4-new"
+    mkdir -p "$dir/state"
+    hash=$(printf 'c%.0s' $(seq 1 64))
+    printf '%s\n' "$hash" >"$dir/hash"
+    : >"$dir/journal.jsonl"
+    cat >"$dir/stellar" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "tx new")
+    echo BARE
+    exit 0
+    ;;
+  "tx sign")
+    cat >/dev/null
+    echo SIGNED
+    exit 0
+    ;;
+  "tx hash")
+    cat >/dev/null
+    cat "$HASH_FILE"
+    exit 0
+    ;;
+  "tx send")
+    cat >/dev/null
+    grep -q '"action": "tx_signed"' "$PERIHELION_JOURNAL" || { echo "tx_signed missing before send" >&2; exit 1; }
+    grep -q '"label": "fixture_new"' "$PERIHELION_JOURNAL" || { echo "new label missing before send" >&2; exit 1; }
+    grep -q "$(cat "$HASH_FILE")" "$PERIHELION_JOURNAL" || { echo "new hash missing before send" >&2; exit 1; }
+    printf '{"tx_hash":"%s","status":"SUCCESS"}\n' "$(cat "$HASH_FILE")"
+    exit 0
+    ;;
+esac
+exit 1
+EOF
+    chmod +x "$dir/stellar"
+    (
+      cd "$ROOT" || exit 1
+      export NETWORK=local LOCAL_STATE_DIR="$dir/state" STELLAR="$dir/stellar" \
+        PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts" \
+        HASH_FILE="$dir/hash" PERIHELION_TX_LABEL=fixture_new
+      source scripts/testnet/gate_a.sh || exit 1
+      eval "$(sed -n '/^tx_new_send() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+      S="$dir/stellar"
+      NET=(--network fixture)
+      TX_ENVELOPE_PATH="$dir/fixture.signed"
+      out=$(tx_new_send create-account "${NET[@]}" --source tidelock-admin \
+        --destination "G$(printf 'A%.0s' $(seq 1 55))" --starting-balance 100 2>"$dir/err") || exit 1
+      grep -q '"tx_hash"' <<<"$out" || exit 1
+      grep -q SIGNED "$dir/fixture.signed" || exit 1
+    )
+  )
+  expect tx_new_send_journals_signed_hash_before_sending
 
   oracle_restore_retries_once_after_onchain_failure() (
     unset -f curl
