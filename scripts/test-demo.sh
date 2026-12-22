@@ -107,9 +107,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                            "base_reserve_in_stroops": 5000000}]}})
             return
         if path.startswith("/accounts/"):
-            self.respond(200, {"sequence": str(state.get("account_sequence", 0)),
-                               "subentry_count": 0, "num_sponsoring": 0, "num_sponsored": 0,
-                               "balances": []})
+            account = {"sequence": str(state.get("account_sequence", 0)),
+                       "subentry_count": 0, "num_sponsoring": 0, "num_sponsored": 0,
+                       "balances": []}
+            if not state.get("omit_account_ledger"):
+                if not state.get("omit_sequence_ledger"):
+                    account["sequence_ledger"] = state.get("account_ledger", 1000)
+                account["last_modified_ledger"] = state.get("account_last_modified_ledger", state.get("account_ledger", 1000))
+            self.respond(200, account)
             return
         self.respond(404, {"status": 404})
 
@@ -128,6 +133,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if result.get("status") == "NOT_FOUND" and state.get("land_on") == "rpc_not_found":
                 state = land(state, tx_hash)
                 save_state(state)
+            self.respond(200, {"jsonrpc": "2.0", "id": body.get("id", 1), "result": result})
+            return
+        if method == "getEvents":
+            params = body.get("params") or {}
+            pagination = params.get("pagination") or {}
+            cursor = pagination.get("cursor")
+            if not cursor:
+                result = {"events": state.get("events") or [], "cursor": "c1"}
+            else:
+                result = {"events": [], "cursor": cursor}
             self.respond(200, {"jsonrpc": "2.0", "id": body.get("id", 1), "result": result})
             return
         self.respond(200, {"jsonrpc": "2.0", "id": body.get("id", 1), "result": {}})
@@ -1082,9 +1097,14 @@ PY
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"\$CLI_LOG"
 if [ "\$1 \$2" = "xdr encode" ]; then echo KEYXDR; exit 0; fi
-if [ "\$1 \$2" = "contract upload" ]; then echo "$hash"; echo "Transaction hash is $hash" >&2; exit 0; fi
+if [ "\$1 \$2" = "contract upload" ]; then echo BARE; exit 0; fi
+if [ "\$1 \$2" = "tx simulate" ]; then cat >/dev/null; echo SIM; exit 0; fi
+if [ "\$1 \$2" = "tx decode" ]; then echo '{"tx":{"tx":{"fee":4950,"ext":{"v1":{"resource_fee":"4850"}}}}}'; exit 0; fi
+if [ "\$1 \$2" = "tx encode" ]; then echo BUMPED; exit 0; fi
+if [ "\$1 \$2" = "tx sign" ]; then cat >/dev/null; echo SIGNED; exit 0; fi
 if [ "\$1 \$2" = "tx fetch" ]; then echo '{"result_meta":{"v4":{"soroban_meta":{"return_value":{"bytes":"$hash"}}}}}'; exit 0; fi
-if [ "\$1 \$2" = "tx hash" ]; then echo $hash; exit 0; fi
+if [ "\$1 \$2" = "tx hash" ]; then cat >/dev/null; echo $hash; exit 0; fi
+if [ "\$1 \$2" = "tx send" ]; then cat >/dev/null; echo '{"tx_hash":"'$hash'","status":"SUCCESS"}'; exit 0; fi
 if [ "\$1 \$2" = "xdr decode" ]; then
   case "\$*" in
     *TransactionResult*) echo '{"result":{"tx_success":{}}}' ;;
@@ -1486,11 +1506,18 @@ EOF
       RUN_DIR="$dir/run"
       WORK="$dir/work"
       STATE="$LOCAL_STATE_DIR/gate_a.local.env"
-      journal() { printf '%s\n' "$*" >>"$PERIHELION_JOURNAL"; }
+      journal() {
+        if [ "$1" = tx_signed ] && [ ! -f "$RUN_DIR/submissions/fixture.signed" ]; then
+          touch "$dir/tx_signed-before-envelope"
+        fi
+        printf '%s\n' "$*" >>"$PERIHELION_JOURNAL"
+      }
       : >"$PERIHELION_JOURNAL"
       rc=0
       tx_run_input fixture "$dir/envelope.b64" "$S" tx send --network fixture || rc=$?
       [ "$rc" -eq 1 ] || exit 1
+      [ ! -e "$dir/tx_signed-before-envelope" ] || exit 1
+      [ -f "$RUN_DIR/submissions/fixture.signed" ] || exit 1
       python3 - "$PERIHELION_JOURNAL" "$hash" <<'PY'
 import json, sys
 path, tx_hash = sys.argv[1:3]
@@ -1580,8 +1607,8 @@ PY
       eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
       rc=0
       resume_prior_tx fixture || rc=$?
-      [ "$rc" -eq 2 ] || exit 1
-      grep -q "tx_receipt_unavailable label=fixture hash=$hash" "$dir/journal.log" || exit 1
+      [ "$rc" -eq 0 ] || exit 1
+      grep -q "tx_confirmed label=fixture hash=$hash ledger=1000" "$dir/journal.log" || exit 1
       ! grep -q tx_failed "$dir/journal.log" || exit 1
       write_state not_found:1000:1797724799
       tx_missing_everywhere "$hash" 1000 || exit 1
@@ -1622,9 +1649,9 @@ EOF
     RPC="$HORIZON"
     export TX_HASH="$hash" DECODE_FILE="$dir/decode.json"
     write_state() {
-      python3 - "$dir/state.json" "$1" "$2" <<'PY'
+      python3 - "$dir/state.json" "$1" "$2" "${3:-}" <<'PY'
 import json, sys
-path, sequence, present = sys.argv[1:4]
+path, sequence, present, extra = sys.argv[1:5]
 ledger = {"_embedded": {"records": [{"closed_at": "2026-12-20T00:00:00Z", "sequence": 1000,
                                      "base_reserve_in_stroops": 5000000}]}}
 state = {
@@ -1634,6 +1661,13 @@ state = {
     "rpc_result": {"status": "NOT_FOUND", "latestLedger": 1000, "latestLedgerCloseTime": 1797724800,
                    "oldestLedger": 900, "oldestLedgerCloseTime": 1797720000},
 }
+if extra == "ledger1001":
+    state["account_ledger"] = 1001
+elif extra == "fallback1001":
+    state["account_ledger"] = 1001
+    state["omit_sequence_ledger"] = True
+elif extra == "omit_ledger":
+    state["omit_account_ledger"] = True
 json.dump(state, open(path, "w", encoding="utf-8"))
 PY
     }
@@ -1645,21 +1679,33 @@ PY
     # sequence not moved and no time bounds: could still land
     write_state 499 absent
     envelope 500 '"none"'
-    ! tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"
+    if tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"; then return 1; fi
     # sequence reached the signed transaction sequence and the hash is absent everywhere
     write_state 500 absent
-    tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"
+    tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed" || return 1
     # time bound expired even when the sequence has not moved
     write_state 499 absent
     envelope 500 '{"time":{"min_time":"0","max_time":"1"}}'
-    tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"
+    tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed" || return 1
     # future time bound and sequence not moved: could still land
     envelope 500 '{"time":{"min_time":"0","max_time":"9999999999"}}'
-    ! tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"
+    if tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"; then return 1; fi
     # landed transaction is not dead even when the sequence has moved
     write_state 500 present
     envelope 500 '"none"'
-    ! tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"
+    if tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"; then return 1; fi
+    # sequence moved at ledger 1001 while Horizon and RPC still report 1000
+    write_state 500 absent ledger1001
+    envelope 500 '"none"'
+    if tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"; then return 1; fi
+    # last_modified_ledger is used when sequence_ledger is missing
+    write_state 500 absent fallback1001
+    envelope 500 '"none"'
+    if tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"; then return 1; fi
+    # both account ledger fields missing: refuse to clear the signed hash
+    write_state 500 absent omit_ledger
+    envelope 500 '"none"'
+    if tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"; then return 1; fi
   )
   expect tx_provably_dead_requires_absence_and_sequence_or_time
 
@@ -1790,6 +1836,831 @@ PY
     )
   )
   expect gate_a_run_clears_provably_dead_attempt_with_saved_envelope
+
+  saved_envelope_resend_after_503_recovers_single_hash() (
+    unset -f curl
+    dir=$(mktemp -d "$tmp/r1-resend.XXXXXX") || return 1
+    trap 'kill "${server:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
+    mkdir -p "$dir/submissions" "$dir/receipts" "$dir/state"
+    port=8051
+    python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
+    server=$!
+    sleep 0.5
+    hash=$(printf '5%.0s' $(seq 1 64))
+    account="G$(printf 'A%.0s' $(seq 1 55))"
+    python3 - "$dir/state.json" <<'PY'
+import json, sys
+ledger = {"_embedded": {"records": [{"closed_at": "2026-12-20T00:00:00Z", "sequence": 1000,
+                                     "base_reserve_in_stroops": 5000000}]}}
+rpc = {"status": "NOT_FOUND", "latestLedger": 1000, "latestLedgerCloseTime": 1797724800,
+       "oldestLedger": 900, "oldestLedgerCloseTime": 1797720000}
+json.dump({"transactions": {}, "account_sequence": 499, "ledger": ledger, "rpc_result": rpc},
+          open(sys.argv[1], "w", encoding="utf-8"))
+PY
+    printf 'SIGNED-ENVELOPE\n' >"$dir/submissions/fixture.signed"
+    printf '{"ts":"2026-12-20T00:00:00Z","action":"tx_signed","label":"fixture","hash":"%s"}\n' "$hash" >"$dir/journal.jsonl"
+    : >"$dir/sends.log"
+    cat >"$dir/stellar" <<EOF
+#!/usr/bin/env bash
+case "\$1 \$2" in
+  "tx hash")
+    content=\$(cat)
+    [ "\$content" = "SIGNED-ENVELOPE" ] || exit 1
+    echo "$hash"
+    ;;
+  "tx decode")
+    cat >/dev/null
+    printf '{"tx":{"tx":{"source_account":"$account","seq_num":"500","cond":{"none":null}}}}'
+    ;;
+  "tx send")
+    cat >/dev/null
+    printf 'SEND $hash\n' >>"$dir/sends.log"
+    n=\$(wc -l <"$dir/sends.log")
+    if [ "\$n" -eq 1 ]; then exit 1; fi
+    python3 - "$dir/state.json" "$hash" <<'PY2'
+import json, sys
+path, h = sys.argv[1:]
+state = json.load(open(path))
+state.setdefault("transactions", {})[h] = {"hash": h, "successful": True, "ledger": 1000,
+                                          "created_at": "2026-12-20T00:00:00Z"}
+state["account_sequence"] = 500
+json.dump(state, open(path, "w"))
+PY2
+    echo '{"tx_hash":"'$hash'","status":"SUCCESS"}'
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+    chmod +x "$dir/stellar"
+    (
+      cd "$ROOT" || exit 1
+      export NETWORK=local LOCAL_STATE_DIR="$dir/state" STELLAR="$dir/stellar" \
+        PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts"
+      source scripts/testnet/gate_a.sh || exit 1
+      NETWORK=testnet
+      S="$dir/stellar"
+      NET=(--network fixture)
+      HORIZON="http://127.0.0.1:$port"
+      RPC="$HORIZON"
+      RECEIPT_RETRIES=1
+      RECEIPT_DELAY=0
+      RUN_DIR="$dir"
+      WORK="$dir"
+      STATE="$dir/state/gate_a.local.env"
+      DEMO_TX_RECORDS="$dir/tx-records.tsv"
+      DEMO_TXS="$dir/txs"
+      save_progress() { :; }
+      archive_receipt() { :; }
+      append_demo_tx_record() { :; }
+      eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+      rc=0
+      resume_prior_tx fixture || rc=$?
+      [ "$rc" -eq 2 ] || exit 1
+      [ "$(wc -l <"$dir/sends.log")" -eq 1 ] || exit 1
+      ! grep -q '"action": "tx_confirmed"' "$dir/journal.jsonl" || exit 1
+      rc=0
+      resume_prior_tx fixture || rc=$?
+      [ "$rc" -eq 0 ] || exit 1
+      [ "$(wc -l <"$dir/sends.log")" -eq 2 ] || exit 1
+      [ "$(sort -u "$dir/sends.log" | wc -l)" -eq 1 ] || exit 1
+      python3 - "$dir/journal.jsonl" "$hash" <<'PY'
+import json, sys
+path, h = sys.argv[1:3]
+entries = [json.loads(line) for line in open(path, encoding="utf-8") if line.strip()]
+confirmed = [e for e in entries if e.get("action") == "tx_confirmed" and e.get("label") == "fixture" and e.get("hash") == h]
+if len(confirmed) != 1:
+    raise SystemExit(f"expected one tx_confirmed, got {len(confirmed)}")
+PY
+      rc=0
+      resume_prior_tx fixture || rc=$?
+      [ "$rc" -eq 0 ] || exit 1
+      [ "$(wc -l <"$dir/sends.log")" -eq 2 ] || exit 1
+    )
+  )
+  expect saved_envelope_resend_after_503_recovers_single_hash
+
+  killed_between_tx_signed_and_send_lands_saved_envelope() (
+    unset -f curl
+    dir=$(mktemp -d "$tmp/r1-killed.XXXXXX") || return 1
+    trap 'kill "${server:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
+    mkdir -p "$dir/submissions" "$dir/receipts" "$dir/state"
+    port=8052
+    python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
+    server=$!
+    sleep 0.5
+    hash=$(printf '6%.0s' $(seq 1 64))
+    account="G$(printf 'A%.0s' $(seq 1 55))"
+    python3 - "$dir/state.json" <<'PY'
+import json, sys
+ledger = {"_embedded": {"records": [{"closed_at": "2026-12-20T00:00:00Z", "sequence": 1000,
+                                     "base_reserve_in_stroops": 5000000}]}}
+rpc = {"status": "NOT_FOUND", "latestLedger": 1000, "latestLedgerCloseTime": 1797724800,
+       "oldestLedger": 900, "oldestLedgerCloseTime": 1797720000}
+json.dump({"transactions": {}, "account_sequence": 499, "ledger": ledger, "rpc_result": rpc},
+          open(sys.argv[1], "w", encoding="utf-8"))
+PY
+    printf 'SIGNED-ENVELOPE\n' >"$dir/submissions/fixture.signed"
+    printf '{"ts":"2026-12-20T00:00:00Z","action":"tx_signed","label":"fixture","hash":"%s"}\n' "$hash" >"$dir/journal.jsonl"
+    : >"$dir/sends.log"
+    cat >"$dir/stellar" <<EOF
+#!/usr/bin/env bash
+case "\$1 \$2" in
+  "tx hash")
+    content=\$(cat)
+    [ "\$content" = "SIGNED-ENVELOPE" ] || exit 1
+    echo "$hash"
+    ;;
+  "tx decode")
+    cat >/dev/null
+    printf '{"tx":{"tx":{"source_account":"$account","seq_num":"500","cond":{"none":null}}}}'
+    ;;
+  "tx send")
+    cat >/dev/null
+    printf 'SEND $hash\n' >>"$dir/sends.log"
+    python3 - "$dir/state.json" "$hash" <<'PY2'
+import json, sys
+path, h = sys.argv[1:]
+state = json.load(open(path))
+state.setdefault("transactions", {})[h] = {"hash": h, "successful": True, "ledger": 1000,
+                                          "created_at": "2026-12-20T00:00:00Z"}
+state["account_sequence"] = 500
+json.dump(state, open(path, "w"))
+PY2
+    echo '{"tx_hash":"'$hash'","status":"SUCCESS"}'
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+    chmod +x "$dir/stellar"
+    (
+      cd "$ROOT" || exit 1
+      export NETWORK=local LOCAL_STATE_DIR="$dir/state" STELLAR="$dir/stellar" \
+        PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts"
+      source scripts/testnet/gate_a.sh || exit 1
+      NETWORK=testnet
+      S="$dir/stellar"
+      NET=(--network fixture)
+      HORIZON="http://127.0.0.1:$port"
+      RPC="$HORIZON"
+      RECEIPT_RETRIES=1
+      RECEIPT_DELAY=0
+      RUN_DIR="$dir"
+      WORK="$dir"
+      STATE="$dir/state/gate_a.local.env"
+      DEMO_TX_RECORDS="$dir/tx-records.tsv"
+      DEMO_TXS="$dir/txs"
+      save_progress() { :; }
+      archive_receipt() { :; }
+      append_demo_tx_record() { :; }
+      eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+      resume_prior_tx fixture || exit 1
+      [ "$(wc -l <"$dir/sends.log")" -eq 1 ] || exit 1
+      grep -q "SEND $hash" "$dir/sends.log" || exit 1
+      ! grep -q '"action": "tx_receipt_unavailable"' "$dir/journal.jsonl" || exit 1
+    )
+  )
+  expect killed_between_tx_signed_and_send_lands_saved_envelope
+
+  plain_deploy_uses_build_sign_send_wrapper() (
+    unset -f curl
+    dir=$(mktemp -d "$tmp/deploy-wrapper.XXXXXX") || return 1
+    trap 'kill "${server:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
+    mkdir -p "$dir/state" "$dir/receipts"
+    port=8053
+    python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
+    server=$!
+    sleep 0.5
+    deploy_hash=$(printf '7%.0s' $(seq 1 64))
+    wasm_hash=$(printf '8%.0s' $(seq 1 64))
+    contract="C$(printf 'A%.0s' $(seq 1 55))"
+    python3 - "$dir/state.json" "$deploy_hash" <<'PY'
+import json, sys
+ledger = {"_embedded": {"records": [{"closed_at": "2026-12-20T00:00:00Z", "sequence": 1000,
+                                     "base_reserve_in_stroops": 5000000}]}}
+rpc = {"status": "NOT_FOUND", "latestLedger": 1000, "latestLedgerCloseTime": 1797724800,
+       "oldestLedger": 900, "oldestLedgerCloseTime": 1797720000}
+state = {
+    "transactions": {sys.argv[2]: {"hash": sys.argv[2], "successful": True, "ledger": 1000,
+                                   "created_at": "2026-12-20T00:00:00Z"}},
+    "account_sequence": 500, "ledger": ledger, "rpc_result": rpc,
+}
+json.dump(state, open(sys.argv[1], "w", encoding="utf-8"))
+PY
+    cat >"$dir/stellar" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$dir/cli.log"
+case "\$1 \$2" in
+  "contract deploy")
+    case "\$*" in
+      *--build-only*) echo BARE; exit 0 ;;
+      *) echo "direct deploy bypassed the wrapper" >&2; exit 2 ;;
+    esac
+    ;;
+  "tx simulate") cat >/dev/null; echo SIM; exit 0 ;;
+  "tx decode") cat >/dev/null; echo '{"tx":{"tx":{"fee":4950,"ext":{"v1":{"resource_fee":"4850"}}}}}'; exit 0 ;;
+  "tx encode") cat >/dev/null; echo BUMPED; exit 0 ;;
+  "tx sign") cat >/dev/null; echo SIGNED; exit 0 ;;
+  "tx hash") cat >/dev/null; echo "$deploy_hash"; exit 0 ;;
+  "tx send")
+    cat >/dev/null
+    [ -f "$dir/state/submissions/plain_deploy.signed" ] || { echo "envelope missing before send" >&2; exit 1; }
+    [ "\$(cat "$dir/state/submissions/plain_deploy.signed")" = SIGNED ] || { echo "envelope was not signed" >&2; exit 1; }
+    grep -q '"action": "tx_signed"' "\$PERIHELION_JOURNAL" || { echo "tx_signed missing before send" >&2; exit 1; }
+    echo '{"tx_hash":"'$deploy_hash'","status":"SUCCESS"}'
+    exit 0
+    ;;
+  "tx fetch")
+    echo '{"result_meta":{"v4":{"soroban_meta":{"return_value":{"address":"'$contract'"}}}}}'
+    exit 0
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+    chmod +x "$dir/stellar"
+    (
+      cd "$ROOT" || exit 1
+      export NETWORK=local LOCAL_STATE_DIR="$dir/state" STELLAR="$dir/stellar" \
+        PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts"
+      source scripts/testnet/gate_a.sh || exit 1
+      NETWORK=testnet
+      S="$dir/stellar"
+      NET=(--network fixture)
+      HORIZON="http://127.0.0.1:$port"
+      RPC="$HORIZON"
+      RECEIPT_RETRIES=1
+      RECEIPT_DELAY=0
+      POST_CHECK_RETRIES=1
+      POST_CHECK_DELAY=0
+      : >"$STATE"
+      : >"$TXS"
+      : >"$LOG"
+      : >"$JOURNAL"
+      GATE_OPERATIONS=("plain_deploy|one|post_unit_ok" "${GATE_OPERATIONS[@]}")
+      post_unit_ok() { return 0; }
+      archive_receipt() { :; }
+      out=$(run plain_deploy deploy_with_fee_margin "${NET[@]}" --source tidelock-admin \
+        --wasm-hash "$wasm_hash" --salt "$(printf '1%.0s' $(seq 1 64))") || { cat "$LOG" >&2; exit 1; }
+      [ "$out" = "$contract" ] || { echo "run output '$out' does not match $contract" >&2; exit 1; }
+      python3 - "$dir/cli.log" "$dir/journal.jsonl" "$deploy_hash" "$wasm_hash" <<'PY'
+import json, sys
+log, journal_path, deploy_hash, wasm_hash = sys.argv[1:5]
+lines = [line.strip() for line in open(log, encoding="utf-8") if line.strip()]
+def first(prefix):
+    return next(i for i, line in enumerate(lines) if line.startswith(prefix))
+assert first("contract deploy --build-only") < first("tx simulate") < first("tx sign") < first("tx send"), lines
+assert all("--build-only" in line for line in lines if line.startswith("contract deploy ")), lines
+entries = [json.loads(line) for line in open(journal_path, encoding="utf-8") if line.strip()]
+signed = [e for e in entries if e.get("action") == "tx_signed" and e.get("label") == "plain_deploy"
+          and e.get("hash") == deploy_hash]
+assert len(signed) == 1, signed
+assert signed[0].get("identity") and signed[0].get("opKey") == "plain_deploy" and signed[0].get("attempt"), signed[0]
+PY
+      [ -f "$(dirname "$STATE")/submissions/plain_deploy.signed" ] || exit 1
+      grep -qxF "plain_deploy $deploy_hash" "$TXS" || exit 1
+    )
+  )
+  expect plain_deploy_uses_build_sign_send_wrapper
+
+  gate_identity_attempt_accepts_tx_signed() (
+    dir=$(mktemp -d "$tmp/identity-signed.XXXXXX") || return 1
+    trap 'rm -rf "$dir"' EXIT
+    mkdir -p "$dir/receipts"
+    NETWORK=local LOCAL_STATE_DIR="$dir" STELLAR=/bin/true \
+      PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts" \
+      source "$SCRIPTS/testnet/gate_a.sh" || return 1
+    STATE="$dir/gate_a.local.env"
+    TXS="$dir/gate_a.local.txs"
+    LOG="$dir/gate_a.local.log"
+    JOURNAL="$dir/journal.jsonl"
+    : >"$STATE"; : >"$TXS"; : >"$LOG"; : >"$JOURNAL"
+    identity=$(gate_identity_key pool_supply_usdc) || return 1
+    signed=$(printf '%064d' 77)
+    python3 - "$JOURNAL" "$identity" "$signed" <<'PY'
+import json, sys
+path, identity, signed = sys.argv[1:]
+with open(path, "w", encoding="utf-8") as f:
+    for entry in (
+        {"ts": "2026-12-20T00:00:00Z", "action": "action_start", "label": "pool_supply_usdc",
+         "identity": identity, "opKey": "pool_supply_usdc", "attempt": "attempt-signed"},
+        {"ts": "2026-12-20T00:00:01Z", "action": "tx_signed", "label": "pool_supply_usdc",
+         "identity": identity, "opKey": "pool_supply_usdc", "attempt": "attempt-signed", "hash": signed},
+    ):
+        f.write(json.dumps(entry) + "\n")
+PY
+    result=$(gate_identity_attempt "$identity") || return 1
+    [ "$result" = "attempt-signed"$'\x1f'"$signed"$'\x1f'"0" ] || return 1
+  )
+  expect gate_identity_attempt_accepts_tx_signed
+
+  sigterm_during_simulate_waits_child_and_restores_oracle() (
+    dir=$(mktemp -d "$tmp/r3-sigterm.XXXXXX") || return 1
+    trap 'kill "${driver:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
+    mkdir -p "$dir/state" "$dir/run/submissions" "$dir/work" "$dir/receipts"
+    printf '10000000\n' >"$dir/price"
+    cat >"$dir/stellar" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$dir/cli.log"
+case "\$1 \$2" in
+  "contract invoke")
+    case "\$*" in
+      *--send=no*)
+        printf '{"price":"%s","timestamp":"1797724800"}\n' "\$(cat "$dir/price")"
+        exit 0
+        ;;
+    esac
+    echo BARE
+    exit 0
+    ;;
+  "tx simulate")
+    touch "$dir/simulate.started"
+    sleep 2
+    echo SIM
+    exit 0
+    ;;
+  "tx decode") cat >/dev/null; echo '{"tx":{"tx":{"fee":4950,"ext":{"v1":{"resource_fee":"4850"}}}}}'; exit 0 ;;
+  "tx encode") cat >/dev/null; echo BUMPED; exit 0 ;;
+  "tx sign") cat >/dev/null; echo SIGNED; exit 0 ;;
+  "tx hash")
+    cat >/dev/null
+    n=\$(cat "$dir/hash.counter" 2>/dev/null || echo 0)
+    n=\$((n + 1))
+    echo "\$n" >"$dir/hash.counter"
+    if [ "\$n" -eq 1 ]; then printf '1%.0s' \$(seq 1 64); echo; else printf '2%.0s' \$(seq 1 64); echo; fi
+    exit 0
+    ;;
+  "tx send")
+    cat >/dev/null
+    s=\$(cat "$dir/send.counter" 2>/dev/null || echo 0)
+    s=\$((s + 1))
+    echo "\$s" >"$dir/send.counter"
+    if [ "\$s" -eq 1 ]; then echo 9000000 >"$dir/price"; else echo 10000000 >"$dir/price"; fi
+    echo '{"tx_hash":"sent","status":"SUCCESS"}'
+    exit 0
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+    chmod +x "$dir/stellar"
+    cat >"$dir/driver.sh" <<'DRIVER'
+set -uo pipefail
+SCRIPTS=$1
+dir=$2
+cd "$(dirname "$SCRIPTS")" || exit 1
+export NETWORK=local LOCAL_STATE_DIR="$dir/state" STELLAR="$dir/stellar" \
+  PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts"
+source scripts/testnet/gate_a.sh || exit 1
+NETWORK=testnet
+S="$dir/stellar"
+NET=(--network fixture)
+HORIZON="http://127.0.0.1:1"
+RPC="$HORIZON"
+RECEIPT_RETRIES=1
+RECEIPT_DELAY=0
+ONE=10000000
+ORACLE=ORACLE
+USDC=USDC
+GATED=GATED
+NOTE_ADDR=NOTE
+RUN_DIR="$dir/run"
+WORK="$dir/work"
+DEMO_TX_RECORDS="$dir/tx-records.tsv"
+DEMO_TXS="$dir/txs"
+STATE="$dir/state/gate_a.local.env"
+IN_EXIT=0
+ORACLE_MARKED_DOWN=1
+ORACLE_MARKDOWN_LABEL=loanB_price_drop
+PROGRESS_FILE="$dir/progress.env"
+PERSIST_VARS=(ORACLE_MARKED_DOWN ORACLE_MARKDOWN_LABEL)
+eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p; /^journal_tx_failed_confirmed() {$/,/^}$/p; /^journal_tx_cli_failure() {$/,/^}$/p; /^journal_tx_hash_now() {$/,/^}$/p; /^tx_exec() {$/,/^}$/p; /^tx_finish() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p; /^tx_run() {$/,/^}$/p; /^oracle_price_for() {$/,/^}$/p; /^confirm_oracle_baseline() {$/,/^}$/p; /^restore_oracle_baseline_tx() {$/,/^}$/p; /^on_exit() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+save_progress() { printf 'ORACLE_MARKED_DOWN=%s\nORACLE_MARKDOWN_LABEL=%s\n' "${ORACLE_MARKED_DOWN:-0}" "${ORACLE_MARKDOWN_LABEL:-}" >"$PROGRESS_FILE"; }
+archive_receipt() { :; }
+append_demo_tx_record() { :; }
+tx_ledger_fields() { TX_LEDGER=10; TX_AT=2026-12-20T00:00:00Z; }
+save_progress
+: >"$dir/journal.jsonl"
+trap on_exit EXIT
+tx_run loanB_price_drop invoke_with_fee_margin "${NET[@]}" --source tidelock-admin --id "$ORACLE" -- \
+  set_price_stable --prices "[\"$ONE\",\"$ONE\",\"$ONE\"]" >/dev/null
+DRIVER
+    bash "$dir/driver.sh" "$SCRIPTS" "$dir" >"$dir/driver.log" 2>&1 &
+    driver=$!
+    i=0
+    while [ ! -f "$dir/simulate.started" ] && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
+    [ -f "$dir/simulate.started" ] || { kill "$driver" 2>/dev/null || true; wait "$driver" 2>/dev/null || true; exit 1; }
+    kill -TERM "$driver" 2>/dev/null || true
+    wait "$driver" 2>/dev/null || true
+    [ "$(cat "$dir/price")" = 10000000 ] || { cat "$dir/driver.log" >&2; exit 1; }
+    grep -q 'Oracle baseline restored after failure.' "$dir/driver.log" || { cat "$dir/driver.log" >&2; exit 1; }
+    grep -qx 'ORACLE_MARKED_DOWN=0' "$dir/progress.env" || { cat "$dir/progress.env" >&2; exit 1; }
+    [ "$(cat "$dir/send.counter")" -eq 2 ] || exit 1
+  )
+  expect sigterm_during_simulate_waits_child_and_restores_oracle
+
+  request_recovery_failed_dead_unavailable_and_resend() (
+    unset -f curl
+    dir=$(mktemp -d "$tmp/r4-request.XXXXXX") || exit 1
+    trap 'kill "${server:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
+    mkdir -p "$dir/runs" "$dir/state"
+    port=8054
+    python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
+    server=$!
+    sleep 0.5
+    holder="G$(printf 'A%.0s' $(seq 1 55))"
+    cover="C$(printf 'B%.0s' $(seq 1 55))"
+    note="C$(printf 'C%.0s' $(seq 1 55))"
+    gated="C$(printf 'D%.0s' $(seq 1 55))"
+    usdc="C$(printf 'E%.0s' $(seq 1 55))"
+    pool="C$(printf 'F%.0s' $(seq 1 55))"
+    account="G$(printf 'A%.0s' $(seq 1 55))"
+    hash=$(printf '9%.0s' $(seq 1 64))
+    cat >"$dir/stellar" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$dir/cli.log"
+case "\$1 \$2" in
+  "keys address") echo "$holder"; exit 0 ;;
+  "tx hash")
+    if [ "\$3" = "--rpc-url" ]; then echo "$hash"; exit 0; fi
+    content=\$(cat)
+    [ "\$content" = "SIGNED-ENVELOPE" ] || exit 1
+    echo "$hash"
+    exit 0
+    ;;
+  "tx decode")
+    cat >/dev/null
+    printf '{"tx":{"tx":{"source_account":"$account","seq_num":"500","cond":{"none":null}}}}'
+    exit 0
+    ;;
+  "tx send")
+    cat >/dev/null
+    printf 'SEND %s\n' "$hash" >>"$dir/sends.log"
+    if [ "\$SCENARIO" = resend ]; then
+      python3 - "$dir/state.json" "$hash" <<'PY2'
+import json, sys
+path, h = sys.argv[1:]
+state = json.load(open(path))
+state.setdefault("transactions", {})[h] = {"hash": h, "successful": True, "ledger": 10,
+                                          "created_at": "2026-12-20T00:00:00Z"}
+state["account_sequence"] = 500
+state["rpc_result"] = {"status": "SUCCESS", "txHash": h, "ledger": 10, "createdAt": 1797724800,
+                       "envelopeXdr": "ENV", "resultXdr": "RES", "resultMetaXdr": "META"}
+json.dump(state, open(path, "w"))
+PY2
+      echo '{"tx_hash":"'$hash'","status":"SUCCESS"}'
+      exit 0
+    fi
+    exit 1
+    ;;
+  "ledger latest") echo '{"sequence":20}'; exit 0 ;;
+  "xdr decode")
+    if [[ "\$*" == *TransactionResult* ]]; then echo '{"result":{"tx_success":{}}}'; exit 0; fi
+    if [[ "\$*" == *TransactionMeta* ]]; then echo '{}'; exit 0; fi
+    case "\$*" in
+      *REQ_TOPIC*) echo '{"symbol":"redeem_requested"}' ;;
+      *HOLDER_TOPIC*) echo '{"address":"'$holder'"}' ;;
+      *VALUE_TOPIC*) echo '{"map":[{"key":{"symbol":"amount"},"val":{"i128":"100"}},{"key":{"symbol":"min_payout"},"val":{"i128":"1"}},{"key":{"symbol":"ready_ledger"},"val":{"u32":"11"}}]}' ;;
+      *) exit 1 ;;
+    esac
+    exit 0
+    ;;
+  "contract invoke")
+    case "\$*" in
+      *--build-only*) touch "$dir/build-only.marker"; exit 1 ;;
+      *" balance "*) echo '"100"'; exit 0 ;;
+      *" authorized "*) echo '"true"'; exit 0 ;;
+      *" pooled_notes"*) echo '"1000"'; exit 0 ;;
+      *" pooled_gated"*) echo '"1000"'; exit 0 ;;
+      *"complete_redeem"*) exit 0 ;;
+      *"request_redeem"*)
+        if [ "\$SCENARIO" = resend ]; then
+          echo "Error(Contract, #10)" >&2
+          echo "RedeemPending" >&2
+          exit 1
+        fi
+        touch "$dir/fresh-simulation.marker"
+        echo "Error(Contract, #99)" >&2
+        exit 1
+        ;;
+      *) exit 1 ;;
+    esac
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+    chmod +x "$dir/stellar"
+    write_scenario() {
+      local scenario=$1
+      rm -rf "$dir/runs/rq" "$dir/state"
+      mkdir -p "$dir/runs/rq/receipts" "$dir/state"
+      printf 'SIGNED-ENVELOPE\n' >"$dir/runs/rq/receipts/request_redeem.signed"
+      python3 - "$dir/runs/rq/run.json" "$holder" "$cover" "$note" "$gated" "$usdc" "$pool" "$port" <<'PY'
+import json, sys
+path, holder, cover, note, gated, usdc, pool, port = sys.argv[1:9]
+record = {
+    "run": "rq", "network": "local", "status": "awaiting-request",
+    "contracts": {"cover": cover, "note": note, "gated": gated, "usdc": usdc, "pool": pool},
+    "pause": {"holder": holder, "holderKey": "tidelock-holder", "minPayoutProposal": "1"},
+    "accounts": {"outsider": {"address": holder, "key": "tidelock-holder"}},
+    "rpcUrl": f"http://127.0.0.1:{port}/soroban/rpc", "horizonUrl": f"http://127.0.0.1:{port}",
+    "chainNetwork": "ops-test", "redeemRequest": {}, "txs": [],
+}
+json.dump(record, open(path, "w"))
+PY
+      printf '{"ts":"2026-12-20T00:00:00Z","action":"tx_signed","label":"request_redeem","network":"local","holder":"%s","cover":"%s","holderGatedBalanceAtRequest":"1000","amount":"100","minPayout":"1","pooledNotes":"1000","pooledGated":"1000","hash":"%s"}\n' \
+        "$holder" "$cover" "$hash" >"$dir/runs/rq/journal.jsonl"
+      : >"$dir/cli.log"
+      rm -f "$dir/sends.log" "$dir/fresh-simulation.marker" "$dir/build-only.marker"
+      python3 - "$dir/state.json" "$scenario" "$hash" "$cover" "$holder" <<'PY'
+import json, sys
+path, scenario, h, cover, holder = sys.argv[1:6]
+ledger = {"_embedded": {"records": [{"closed_at": "2026-12-20T00:00:00Z", "sequence": 1000,
+                                     "base_reserve_in_stroops": 5000000}]}}
+rpc = {"status": "NOT_FOUND", "latestLedger": 1000, "latestLedgerCloseTime": 1797724800,
+       "oldestLedger": 900, "oldestLedgerCloseTime": 1797720000}
+transactions = {}
+sequence = 499
+events = []
+if scenario == "failed":
+    transactions[h] = {"hash": h, "successful": False, "ledger": 10,
+                       "created_at": "2026-12-20T00:00:00Z"}
+elif scenario == "dead":
+    sequence = 500
+elif scenario == "resend":
+    events = [{"contractId": cover, "ledger": 10, "txHash": h,
+               "topic": ["REQ_TOPIC", "HOLDER_TOPIC"], "value": "VALUE_TOPIC"}]
+elif scenario != "unavailable":
+    raise SystemExit("unknown scenario")
+json.dump({"transactions": transactions, "account_sequence": sequence, "account_ledger": 1000,
+           "ledger": ledger, "rpc_result": rpc, "events": events}, open(path, "w"))
+PY
+    }
+    run_case() {
+      local scenario=$1
+      CASE_RC=0
+      write_scenario "$scenario"
+      (
+        cd "$dir" || exit 1
+        SCENARIO="$scenario" NETWORK=local RUN=rq PERIHELION_RUNS_DIR="$dir/runs" \
+          LOCAL_STATE_DIR="$dir/state" LOCAL_NETWORK_NAME=ops-test \
+          LOCAL_HORIZON="http://127.0.0.1:$port" LOCAL_RPC="http://127.0.0.1:$port/soroban/rpc" \
+          LOCAL_FRIENDBOT="http://127.0.0.1:$port/friendbot" \
+          PERIHELION_REDEEM_DELAY_LEDGERS=1 PERIHELION_RECEIPT_RETRIES=1 PERIHELION_RECEIPT_DELAY=0 \
+          STELLAR="$dir/stellar" \
+          bash "$SCRIPTS/demo-request.sh" >"$dir/$scenario.log" 2>&1
+      ) || CASE_RC=$?
+    }
+    check_journal() {
+      local action=$1 status=$2
+      python3 - "$dir/runs/rq/journal.jsonl" "$hash" "$action" "$status" <<'PY'
+import json, sys
+path, h, action, status = sys.argv[1:5]
+entries = [json.loads(line) for line in open(path, encoding="utf-8") if line.strip()]
+found = [e for e in entries if e.get("action") == action and e.get("label") == "request_redeem"
+         and e.get("hash") == h and (not status or e.get("status") == status)]
+if not found:
+    raise SystemExit(f"missing journal entry {action} status={status}: {entries}")
+PY
+    }
+    run_case failed
+    [ "$CASE_RC" -eq 1 ] || exit 1
+    check_journal tx_failed FAILED || exit 1
+    [ -f "$dir/fresh-simulation.marker" ] || exit 1
+    [ ! -e "$dir/sends.log" ] || [ ! -s "$dir/sends.log" ] || exit 1
+    [ ! -e "$dir/build-only.marker" ] || exit 1
+    ! grep -q '^tx sign' "$dir/cli.log" || exit 1
+    run_case dead
+    [ "$CASE_RC" -eq 1 ] || exit 1
+    check_journal tx_failed never_landed || exit 1
+    [ -f "$dir/fresh-simulation.marker" ] || exit 1
+    [ ! -e "$dir/sends.log" ] || [ ! -s "$dir/sends.log" ] || exit 1
+    [ ! -e "$dir/build-only.marker" ] || exit 1
+    run_case unavailable
+    [ "$CASE_RC" -eq 1 ] || exit 1
+    check_journal tx_receipt_unavailable "" || exit 1
+    [ ! -e "$dir/fresh-simulation.marker" ] || exit 1
+    [ ! -e "$dir/build-only.marker" ] || exit 1
+    [ ! -e "$dir/sends.log" ] || [ "$(wc -l <"$dir/sends.log")" -eq 1 ] || exit 1
+    ! grep -q '^contract invoke' "$dir/cli.log" || exit 1
+    ! grep -q '^tx sign' "$dir/cli.log" || exit 1
+    grep -q 'already signed but its receipt is unavailable' "$dir/unavailable.log" || exit 1
+    run_case resend
+    [ "$CASE_RC" -eq 0 ] || { cat "$dir/resend.log" >&2; exit 1; }
+    [ "$(wc -l <"$dir/sends.log")" -eq 1 ] || exit 1
+    [ ! -e "$dir/build-only.marker" ] || exit 1
+    ! grep -q '^tx sign' "$dir/cli.log" || exit 1
+    python3 - "$dir/runs/rq/run.json" "$dir/runs/rq/journal.jsonl" "$hash" <<'PY'
+import json, sys
+record = json.load(open(sys.argv[1], encoding="utf-8"))
+if record.get("status") != "awaiting-completion" or (record.get("redeemRequest") or {}).get("requestTx") != sys.argv[3]:
+    raise SystemExit(f"request state not recorded: {record.get('status')} {record.get('redeemRequest')}")
+entries = [json.loads(line) for line in open(sys.argv[2], encoding="utf-8") if line.strip()]
+confirmed = [e for e in entries if e.get("action") == "request_confirmed" and e.get("hash") == sys.argv[3]]
+if not confirmed:
+    raise SystemExit("missing request_confirmed journal entry")
+PY
+  )
+  expect request_recovery_failed_dead_unavailable_and_resend
+
+  completion_recovery_failed_dead_unavailable_and_resend() (
+    unset -f curl
+    dir=$(mktemp -d "$tmp/r4-complete.XXXXXX") || exit 1
+    trap 'kill "${server:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
+    mkdir -p "$dir/runs" "$dir/state"
+    port=8055
+    python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
+    server=$!
+    sleep 0.5
+    holder="G$(printf 'A%.0s' $(seq 1 55))"
+    cover="C$(printf 'B%.0s' $(seq 1 55))"
+    gated="C$(printf 'D%.0s' $(seq 1 55))"
+    note="C$(printf 'C%.0s' $(seq 1 55))"
+    usdc="C$(printf 'E%.0s' $(seq 1 55))"
+    pool="C$(printf 'F%.0s' $(seq 1 55))"
+    account="G$(printf 'A%.0s' $(seq 1 55))"
+    complete_hash=$(printf '1%.0s' $(seq 1 64))
+    request_hash=$(printf '2%.0s' $(seq 1 64))
+    cat >"$dir/stellar" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$dir/cli.log"
+case "\$1 \$2" in
+  "keys address") echo "$holder"; exit 0 ;;
+  "tx hash")
+    if [ "\$3" = "--rpc-url" ]; then echo "$complete_hash"; exit 0; fi
+    content=\$(cat)
+    [ "\$content" = "SIGNED-ENVELOPE" ] || exit 1
+    echo "$complete_hash"
+    exit 0
+    ;;
+  "tx decode")
+    cat >/dev/null
+    printf '{"tx":{"tx":{"source_account":"$account","seq_num":"500","cond":{"none":null}}}}'
+    exit 0
+    ;;
+  "tx send")
+    cat >/dev/null
+    printf 'SEND %s\n' "$complete_hash" >>"$dir/sends.log"
+    if [ "\$SCENARIO" = resend ]; then
+      python3 - "$dir/state.json" "$complete_hash" <<'PY2'
+import json, sys
+path, h = sys.argv[1:]
+state = json.load(open(path))
+state.setdefault("transactions", {})[h] = {"hash": h, "successful": True, "ledger": 10,
+                                          "created_at": "2026-12-20T00:00:00Z"}
+state["account_sequence"] = 500
+state["rpc_result"] = {"status": "SUCCESS", "txHash": h, "ledger": 10, "createdAt": 1797724800,
+                       "envelopeXdr": "ENV", "resultXdr": "RES", "resultMetaXdr": "META"}
+json.dump(state, open(path, "w"))
+PY2
+      echo '{"tx_hash":"'$complete_hash'","status":"SUCCESS"}'
+      exit 0
+    fi
+    exit 1
+    ;;
+  "ledger latest") echo '{"sequence":20}'; exit 0 ;;
+  "xdr decode")
+    if [[ "\$*" == *TransactionResult* ]]; then echo '{"result":{"tx_success":{}}}'; exit 0; fi
+    if [[ "\$*" == *TransactionMeta* ]]; then echo '{}'; exit 0; fi
+    case "\$*" in
+      *REQ_TOPIC*) echo '{"symbol":"redeem_requested"}' ;;
+      *HOLDER_TOPIC*) echo '{"address":"'$holder'"}' ;;
+      *VALUE_TOPIC*) echo '{"map":[{"key":{"symbol":"amount"},"val":{"i128":"100"}},{"key":{"symbol":"min_payout"},"val":{"i128":"1"}},{"key":{"symbol":"ready_ledger"},"val":{"u32":"9"}}]}' ;;
+      *) exit 1 ;;
+    esac
+    exit 0
+    ;;
+  "contract invoke")
+    case "\$*" in
+      *--build-only*) touch "$dir/build-only.marker"; exit 1 ;;
+      *"complete_redeem"*)
+        if [ "\$SCENARIO" = resend ]; then
+          echo "Error(Contract, #11)" >&2
+          echo "NoRedeemRequest" >&2
+          exit 1
+        fi
+        touch "$dir/fresh-precheck.marker"
+        echo "unexpected simulation failure" >&2
+        exit 1
+        ;;
+      *) exit 1 ;;
+    esac
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+    chmod +x "$dir/stellar"
+    write_scenario() {
+      local scenario=$1
+      rm -rf "$dir/runs/rc" "$dir/state"
+      mkdir -p "$dir/runs/rc/receipts" "$dir/state"
+      printf 'SIGNED-ENVELOPE\n' >"$dir/runs/rc/receipts/complete_redeem.signed"
+      python3 - "$dir/runs/rc/run.json" "$holder" "$cover" "$note" "$gated" "$usdc" "$pool" "$port" "$request_hash" <<'PY'
+import json, sys
+path, holder, cover, note, gated, usdc, pool, port, request_hash = sys.argv[1:10]
+record = {
+    "run": "rc", "network": "local", "status": "awaiting-completion",
+    "contracts": {"cover": cover, "note": note, "gated": gated, "usdc": usdc, "pool": pool},
+    "accounts": {"outsider": {"address": holder, "key": "tidelock-holder"}},
+    "rpcUrl": f"http://127.0.0.1:{port}/soroban/rpc", "horizonUrl": f"http://127.0.0.1:{port}",
+    "chainNetwork": "ops-test", "redeemRequest": {
+        "holder": holder, "holderKey": "tidelock-holder", "amount": "100", "minPayout": "1",
+        "readyLedger": 9, "requestLedger": 8, "requestTx": request_hash,
+        "holderGatedBalanceAtRequest": "1000",
+    }, "txs": [],
+}
+json.dump(record, open(path, "w"))
+PY
+      printf '{"ts":"2026-12-20T00:00:00Z","action":"tx_signed","label":"complete_redeem","network":"local","holder":"%s","cover":"%s","requestTx":"%s","hash":"%s","beforeBalance":"1000","caller":"tidelock-holder","callerAddress":"%s","settledBy":"holder"}\n' \
+        "$holder" "$cover" "$request_hash" "$complete_hash" "$holder" >"$dir/runs/rc/journal.jsonl"
+      : >"$dir/cli.log"
+      rm -f "$dir/sends.log" "$dir/fresh-precheck.marker" "$dir/build-only.marker"
+      python3 - "$dir/state.json" "$scenario" "$complete_hash" "$request_hash" "$cover" "$holder" <<'PY'
+import json, sys
+path, scenario, complete_hash, request_hash, cover, holder = sys.argv[1:7]
+ledger = {"_embedded": {"records": [{"closed_at": "2026-12-20T00:00:00Z", "sequence": 1000,
+                                     "base_reserve_in_stroops": 5000000}]}}
+rpc = {"status": "NOT_FOUND", "latestLedger": 1000, "latestLedgerCloseTime": 1797724800,
+       "oldestLedger": 900, "oldestLedgerCloseTime": 1797720000}
+transactions = {}
+sequence = 499
+events = [{"contractId": cover, "ledger": 8, "txHash": request_hash,
+           "topic": ["REQ_TOPIC", "HOLDER_TOPIC"], "value": "VALUE_TOPIC"}]
+if scenario == "failed":
+    transactions[complete_hash] = {"hash": complete_hash, "successful": False, "ledger": 10,
+                                   "created_at": "2026-12-20T00:00:00Z"}
+elif scenario == "dead":
+    sequence = 500
+elif scenario == "unavailable":
+    pass
+elif scenario == "resend":
+    pass
+else:
+    raise SystemExit("unknown scenario")
+json.dump({"transactions": transactions, "account_sequence": sequence, "account_ledger": 1000,
+           "ledger": ledger, "rpc_result": rpc, "events": events}, open(path, "w"))
+PY
+    }
+    run_case() {
+      local scenario=$1
+      CASE_RC=0
+      write_scenario "$scenario"
+      (
+        cd "$dir" || exit 1
+        SCENARIO="$scenario" NETWORK=local RUN=rc REQUEST_TX="$request_hash" \
+          PERIHELION_RUNS_DIR="$dir/runs" LOCAL_STATE_DIR="$dir/state" \
+          LOCAL_NETWORK_NAME=ops-test LOCAL_HORIZON="http://127.0.0.1:$port" \
+          LOCAL_RPC="http://127.0.0.1:$port/soroban/rpc" \
+          LOCAL_FRIENDBOT="http://127.0.0.1:$port/friendbot" STELLAR="$dir/stellar" \
+          PERIHELION_RECEIPT_RETRIES=1 PERIHELION_RECEIPT_DELAY=0 \
+          bash "$SCRIPTS/demo-complete.sh" >"$dir/$scenario.log" 2>&1
+      ) || CASE_RC=$?
+    }
+    check_journal() {
+      local action=$1 status=$2
+      python3 - "$dir/runs/rc/journal.jsonl" "$complete_hash" "$action" "$status" <<'PY'
+import json, sys
+path, h, action, status = sys.argv[1:5]
+entries = [json.loads(line) for line in open(path, encoding="utf-8") if line.strip()]
+found = [e for e in entries if e.get("action") == action and e.get("label") == "complete_redeem"
+         and e.get("hash") == h and (not status or e.get("status") == status)]
+if not found:
+    raise SystemExit(f"missing journal entry {action} status={status}: {entries}")
+PY
+    }
+    run_case failed
+    [ "$CASE_RC" -eq 1 ] || exit 1
+    check_journal tx_failed FAILED || exit 1
+    [ -f "$dir/fresh-precheck.marker" ] || exit 1
+    [ ! -e "$dir/sends.log" ] || [ ! -s "$dir/sends.log" ] || exit 1
+    [ ! -e "$dir/build-only.marker" ] || exit 1
+    ! grep -q '^tx sign' "$dir/cli.log" || exit 1
+    run_case dead
+    [ "$CASE_RC" -eq 1 ] || exit 1
+    check_journal tx_failed never_landed || exit 1
+    [ -f "$dir/fresh-precheck.marker" ] || exit 1
+    [ ! -e "$dir/sends.log" ] || [ ! -s "$dir/sends.log" ] || exit 1
+    [ ! -e "$dir/build-only.marker" ] || exit 1
+    run_case unavailable
+    [ "$CASE_RC" -eq 1 ] || exit 1
+    check_journal tx_receipt_unavailable "" || exit 1
+    [ ! -e "$dir/fresh-precheck.marker" ] || exit 1
+    [ ! -e "$dir/build-only.marker" ] || exit 1
+    [ ! -e "$dir/sends.log" ] || [ "$(wc -l <"$dir/sends.log")" -eq 1 ] || exit 1
+    ! grep -q '^tx sign' "$dir/cli.log" || exit 1
+    grep -q 'already signed but its receipt is unavailable' "$dir/unavailable.log" || exit 1
+    run_case resend
+    [ "$CASE_RC" -eq 1 ] || exit 1
+    [ "$(wc -l <"$dir/sends.log")" -eq 1 ] || exit 1
+    [ ! -e "$dir/build-only.marker" ] || exit 1
+    ! grep -q '^tx sign' "$dir/cli.log" || exit 1
+    python3 - "$dir/runs/rc/journal.jsonl" "$complete_hash" <<'PY'
+import json, sys
+entries = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
+failed = [e for e in entries if e.get("action") == "completion_verification_failed"
+          and e.get("hash") == sys.argv[2]]
+if not failed:
+    raise SystemExit("resend did not reach completion verification")
+PY
+  )
+  expect completion_recovery_failed_dead_unavailable_and_resend
 
   read_retries_succeed_and_fail_loudly() (
     dir=$(mktemp -d "$tmp/read-retry-test.XXXXXX") || return 1
@@ -1932,15 +2803,22 @@ if [ "${1:-} ${2:-}" = "xdr encode" ]; then
   exit 0
 fi
 if [ "${1:-} ${2:-} ${3:-}" = "contract info hash" ]; then
+  [ "${HEALTH_FAIL:-}" != code_hash ] || exit 1
   printf 'b%.0s' $(seq 1 64)
   echo
   exit 0
 fi
 if [ "${1:-} ${2:-}" = "contract read" ]; then
-  exit 1
+  [ "${HEALTH_FAIL:-}" != reserve_read ] || exit 1
+  exit 0
 fi
 if [ "${1:-} ${2:-}" = "contract invoke" ]; then
   all="$*"
+  if [ "${HEALTH_FAIL:-}" = reserve ]; then
+    case "$all" in
+      *"get_reserve_list"*) exit 1 ;;
+    esac
+  fi
   case "$all" in
     *"get_config"*) echo '{"status":1}' ;;
     *"is_pool"*) echo 'true' ;;
@@ -2012,7 +2890,8 @@ PY
     }
     export -f curl
     run_health() {
-      STELLAR="$dir/stellar" PERIHELION_RPC="http://127.0.0.1:8039" bash "$dir/health.sh" >"$dir/out.log" 2>&1
+      HEALTH_FAIL="${HEALTH_FAIL:-}" PERIHELION_RECEIPT_RETRIES=2 PERIHELION_RECEIPT_DELAY=0 \
+        STELLAR="$dir/stellar" PERIHELION_RPC="http://127.0.0.1:8039" bash "$dir/health.sh" >"$dir/out.log" 2>&1
     }
     reset_health() {
       python3 - "$dir/keys.map" "$dir/accounts" <<'PY'
@@ -2073,6 +2952,16 @@ for line in open(sys.argv[1]):
 PY
     if run_health; then cat "$dir/out.log" >&2; return 1; fi
     grep -q 'USDC' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
+    reset_health
+    if HEALTH_FAIL=code_hash run_health; then cat "$dir/out.log" >&2; return 1; fi
+    grep -q 'could not read code hash for POOL' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
+    grep -q 'could not read code hash for titleDesk' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
+    reset_health
+    if HEALTH_FAIL=reserve run_health; then cat "$dir/out.log" >&2; return 1; fi
+    grep -q 'could not read the NOTE reserve state' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
+    reset_health
+    if HEALTH_FAIL=reserve_read run_health; then cat "$dir/out.log" >&2; return 1; fi
+    grep -q 'could not read the NOTE reserve state' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
   )
   expect health_checks_expiry_balances_and_holder_usdc
 
@@ -2264,7 +3153,7 @@ say "Gate A read-only recovery regressions"
 
   ( interrupted=1; gate_stage unit:recover run recovered_deploy interrupted_send ) ||
     [ "$?" -eq 91 ] || exit 1
-  horizon_tx_json() { echo '{"ledger":10}'; }
+  horizon_tx_json() { echo '{"ledger":10,"created_at":"2026-12-20T00:00:00Z"}'; }
   archive_receipt() { [ "$1" = "$h" ] && [ "$2" = 10 ]; }
   recovered_deploy_cli() {
     if [ "$1 $2 $3" = "tx fetch meta" ]; then
@@ -2835,6 +3724,7 @@ PY
     }
     ( gate_stage unit:unknown run pool_supply_usdc interrupted_supply ) || [ "$?" -eq 91 ] || exit 1
     horizon_tx_json() { return 1; }
+    tx_ledger_fields() { return 1; }
     if run pool_supply_usdc fake_borrow_cli '{"request_type":0}' >"$CASE_DIR/unknown.log" 2>&1; then
       exit 1
     fi
