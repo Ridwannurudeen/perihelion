@@ -2422,7 +2422,7 @@ fn settle_succeeds_with_cover_deauthorized() {
     f.env.mock_all_auths();
     assert_eq!(f.gated.token.balance(&buyer), COLLATERAL - orphans);
     assert_eq!(f.gated.token.balance(&escrow_id), orphans);
-    // The buyer pays only the decayed remaining auction bid (2.146251075
+    // The buyer pays only the decayed remaining auction bid (214.6251075
     // USDC); Blend moves the rest of the debt to the backstop.
     assert_eq!(f.usdc.token.balance(&buyer), 7_853_748_925);
     assert!(RESERVE - 7_853_748_925 < debt);

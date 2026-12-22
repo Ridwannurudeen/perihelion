@@ -2639,7 +2639,9 @@ fn open_loan_accepts_fourteen_or_more_oracle_decimals() {
         f.usdc.admin.mint(&buyer, &RESERVE);
         f.set_oracle_decimals(decimals);
         let maturity = f.env.ledger().timestamp() + 1000;
-        let r = cf.cover.try_open_loan(&borrower, &buyer, &RESERVE, &maturity);
+        let r = cf
+            .cover
+            .try_open_loan(&borrower, &buyer, &RESERVE, &maturity);
         assert_eq!(r.is_ok(), decimals >= 14, "decimals {decimals}");
     }
 }
@@ -2656,10 +2658,12 @@ fn assert_cover_refuses_mismatched_governor(other_note: bool) {
     let f = &cf.f;
     let e = &f.env;
     let real = cf.cover.address.clone();
-    let hash = e.deployer().upload_contract_wasm(soroban_sdk::Bytes::from_slice(
-        e,
-        include_bytes!("../testdata/covered_escrow.wasm"),
-    ));
+    let hash = e
+        .deployer()
+        .upload_contract_wasm(soroban_sdk::Bytes::from_slice(
+            e,
+            include_bytes!("../testdata/covered_escrow.wasm"),
+        ));
     let (note, cash) = if other_note {
         (f.usdc.id.clone(), f.usdc.id.clone())
     } else {
@@ -2701,4 +2705,67 @@ fn cover_refuses_governor_for_other_note() {
 #[test]
 fn cover_refuses_governor_for_other_cash() {
     assert_cover_refuses_mismatched_governor(false);
+}
+
+/// The documented issuer procedure for a frozen escrow with unsynced orphans:
+/// deauthorize the cover, claw back, sync, reauthorize the cover. It clears the
+/// orphans after a full clawback. A partial clawback leaves GATED that a frozen
+/// escrow cannot move, so the sync stays blocked until both are authorized.
+#[test]
+fn frozen_escrow_clawback_procedure_needs_a_full_clawback() {
+    for left in [0, SCALAR_7] {
+        let c = open_covered_fast(COLLATERAL, LOAN, RESERVE);
+        let f = &c.cf.f;
+        let e = &f.env;
+        let escrow_id = c.escrow.address.clone();
+        f.set_note_price(0_9000000);
+        let auction = f.start_note_liquidation(&escrow_id);
+        align_to_elapsed(f, auction.block, 200);
+        let liquidator = f.approved_holder(0);
+        f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+        f.pool.submit(
+            &liquidator,
+            &liquidator,
+            &liquidator,
+            &vec![e, f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE)],
+        );
+        f.pool.submit(
+            &liquidator,
+            &liquidator,
+            &liquidator,
+            &vec![e, f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 1)],
+        );
+        let orphans = 10 * SCALAR_7;
+        let borrower = f.approved_holder(0);
+        let buyer = f.approved_holder(0);
+        f.usdc.admin.mint(&buyer, &RESERVE);
+        let maturity = e.ledger().timestamp() + 1000;
+
+        f.gated.admin.set_authorized(&escrow_id, &false);
+        f.gated.admin.set_authorized(&c.cf.cover_id, &false);
+        f.gated.admin.clawback(&escrow_id, &(COLLATERAL - left));
+        assert!(c
+            .cf
+            .cover
+            .try_open_loan(&borrower, &buyer, &RESERVE, &maturity)
+            .is_err());
+        let synced = c.escrow.try_sync_orphans();
+        if left == 0 {
+            assert!(synced.is_ok());
+            assert_eq!(c.cf.cover.pooled_notes(), orphans);
+            assert_eq!(c.cf.cover.outstanding(&escrow_id), COLLATERAL - orphans);
+        } else {
+            let blocked = Error::from_contract_error(EscrowError::SyncBlocked as u32);
+            assert_eq!(synced.err().unwrap().unwrap(), blocked);
+            f.gated.admin.set_authorized(&c.cf.cover_id, &true);
+            assert_eq!(c.escrow.try_sync_orphans().err().unwrap().unwrap(), blocked);
+            assert_eq!(c.cf.cover.pooled_notes(), 0);
+            f.gated.admin.set_authorized(&escrow_id, &true);
+            c.escrow.sync_orphans();
+            assert_eq!(c.cf.cover.pooled_notes(), orphans);
+        }
+        assert_eq!(c.cf.cover.pooled_gated(), left);
+        f.gated.admin.set_authorized(&c.cf.cover_id, &true);
+        c.cf.cover.open_loan(&borrower, &buyer, &RESERVE, &maturity);
+    }
 }
