@@ -2170,6 +2170,21 @@ a {
   display: none;
 }
 
+.title-hero .tx-link {
+  color: var(--gold);
+  border-bottom-color: currentColor;
+}
+
+.title-hero .tx-link:hover {
+  color: var(--paper-bright);
+}
+
+.title-hero .tx-label,
+.title-hero .tx-ledger {
+  color: inherit;
+  opacity: 0.8;
+}
+
 .tx-ledger {
   font-family: var(--font-mono);
   font-size: 12px;
