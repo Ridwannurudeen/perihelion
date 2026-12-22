@@ -135,7 +135,7 @@
   },
   "calculationMethod": [
     "Horizon holder scan on 2026-12-22 used scripts/market/holder_scan.py against https://horizon.stellar.org for WTGX and BENJI; the full output is scripts/market/holder-scan-2026-12-22.json. Horizon /accounts?asset=CODE:ISSUER lists every account with a trustline, including unauthorized ones; authorized, funded and signing counts are computed per account.",
-    "Issuer flags for WTGX and BENJI were read from Horizon /accounts/{issuer} on 2026-12-22 and matched to the issuer home domain. Flags for the other issuer rows (WTSY, Ondo, Etherfuse, Paxos, Circle, Matrixdock) were read on 2026-12-19 and are not re-fetched here.",
+    "Issuer flags for WTGX and BENJI were read from Horizon /accounts/{issuer} on 2026-12-22 and matched to the issuer home domain; WTSY flags, trustlines and balances were also read from Horizon on 2026-12-22. Flags for the other issuer rows (Ondo, Etherfuse, Paxos, Circle, Matrixdock) were read on 2026-12-19 and are not re-fetched here.",
     "Horizon fields used: auth_required, auth_revocable, auth_clawback_enabled (displayed here as authRequired, authRevocable, clawback).",
     "Signing rule: a funded holder can sign alone if its own master key (the account_id signer) has positive weight at least the account med_threshold. External signers are other signer keys on the holder account; shared lists keep keys present on at least five funded accounts.",
     "Blend reserve membership is inferred from the DefiLlama blend-pools-v2 tokensInUsd breakdown for all factory pools (21 Dec 2026). DefiLlama can omit tokens it cannot price; this is not a per-pool reserve check and the Blend app pool list was not obtained.",
@@ -682,15 +682,25 @@
         "assetPriceObservation": "not fetched; no live Stellar market price recorded"
       },
       "observedValue": {
-        "figures": [],
-        "note": "WisdomTree is not in the top five rwa.xyz Stellar platforms table; no value recorded for WTSY in docs/market.md."
+        "figures": [
+          {
+            "value": "1,020,049.14 units, of which one account holds 1,000,000",
+            "source": "Horizon scan, 22 Dec 2026",
+            "confidence": "P",
+            "date": "2026-12-22"
+          }
+        ],
+        "note": "Units are summed from Horizon trustline balances on 2026-12-22; no live market price fetched."
       },
       "trustlines": {
-        "total": 31194,
+        "total": 31198,
         "authorized": 320,
+        "authorizedToMaintainLiabilities": 107,
+        "unauthorized": 30771,
         "funded": 64,
-        "source": "stellar.expert live API",
-        "date": "2026-12-19"
+        "fundedAuthorized": 47,
+        "source": "Horizon scan, 22 Dec 2026; rerun with scripts/market/holder_scan.py --asset WTSY:GB3ZUC7FGDEEBXY3BDEJWMPNGBFA66YRI4QQT6PBO3ZT6F33S7RL36VF",
+        "date": "2026-12-22"
       },
       "relatedAssets": [
         {
@@ -705,7 +715,7 @@
         "No per-pool Blend reserve list.",
         "No issuer commitment to authorize a contract or pool address."
       ],
-      "flagsChecked": "2026-12-19"
+      "flagsChecked": "2026-12-22"
     },
     {
       "issuer": "Ondo",
@@ -1059,6 +1069,8 @@
       "lendingUtilization": "about 0.1% (0.118% if $4.2M is divided by $3.56B)",
       "rwaWithoutOnchainTradingMarket": "83%",
       "cetesInBlendPools": "about $10K of CETES in two Blend pools (October 2026)",
+      "gatedAssetsInSmartContracts": "none found; RedStone checked every holder of the gated assets onchain, including BENJI, Spiko's funds and WisdomTree's funds (16 October 2026)",
+      "sourceNote": "RedStone reported that none of the gated funds from Spiko, Franklin Templeton, Realiz or WisdomTree sits in a smart contract yet.",
       "note": "Separate observation date and definitions from the rwa.xyz live figure; keep separate."
     },
     "missingCoverage": [
