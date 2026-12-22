@@ -70,13 +70,43 @@ test("landing stays independent of the console and accepts legacy tab links", as
 
   await page.goto("/#title");
   const current = page.locator('.main-tab[aria-current="page"]');
-  await expect(current).toHaveText("Who is at fault?");
+  await expect(current).toHaveText("Share delivery");
   await page.evaluate(() => {
     window.location.hash = "loans";
   });
   await expect(current).toHaveText("Covered loans");
   await page.getByRole("link", { name: "Perihelion home" }).click();
   await expect(page.locator(".live-proof")).toBeVisible();
+});
+
+test("proof buttons keep focus with aria-disabled and Try again returns focus", async ({
+  page,
+}) => {
+  await page.route("https://soroban-testnet.stellar.org/**", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await route.fulfill({ status: 502, body: "bad gateway" }).catch(() => undefined);
+  });
+  await page.goto("/");
+  const question = page.locator(".proof-card").first().locator(".proof-btn").first();
+  await expect(question).toHaveText("Send one to a stranger");
+  await question.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".proof-pending")).toHaveText("Asking testnet…");
+  await expect(question).toHaveText("Simulating…");
+  await expect(question).toHaveAttribute("aria-disabled", "true");
+  await expect(question).toHaveCSS("cursor", "wait");
+  expect(
+    await page.evaluate(() => document.activeElement?.textContent),
+  ).toBe("Simulating…");
+  const retry = page.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  await retry.focus();
+  await page.keyboard.press("Enter");
+  await expect(question).toHaveText("Simulating…");
+  expect(
+    await page.evaluate(() => document.activeElement?.textContent),
+  ).toBe("Simulating…");
+  await expect(question).toHaveAttribute("aria-disabled", "true");
 });
 
 test("public navigation reaches real routes, sections and deployment files", async ({

@@ -107,7 +107,7 @@ test("testnet unavailable reads and malformed deployment files stay explicit", a
     /Testnet is not answering/,
     { timeout: 30_000 },
   );
-  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
 });
 
 test("deterministic RPC fixtures exercise the actual app routing and readiness states", async ({
@@ -159,9 +159,9 @@ test("deterministic RPC fixtures exercise the actual app routing and readiness s
   );
   await expect(page.locator(".deployment-card")).toBeVisible();
   // Title tab keeps its role selector during the prelaunch state.
-  await page.getByRole("button", { name: "Who is at fault?", exact: true }).click();
+  await page.getByRole("button", { name: "Share delivery", exact: true }).click();
   await expect(page.locator(".title-mode")).toBeVisible();
-  await expect(page.locator(".role-strip")).toBeVisible();
+  await expect(page.locator(".title-mode .contract-details .role-strip")).toHaveCount(1);
   await expect(page.locator(".console-jump")).toHaveCount(0);
 
   await open("unlocked");
@@ -179,7 +179,7 @@ test("deterministic RPC fixtures exercise the actual app routing and readiness s
   await open("partial");
   await page.locator(".contract-details summary").click();
   await expect(page.locator(".deployment-readiness-card")).toContainText(
-    "waiting · after 26 Dec unlock",
+    "not deployed yet",
   );
 
   await open("operational");
@@ -238,8 +238,9 @@ test("tracked title escrows load and save under the desk-scoped key wired in App
   });
   await page.goto("/app?network=testnet");
   await expect(page.locator(".market-strip")).toBeVisible({ timeout: 60_000 });
-  await page.getByRole("button", { name: "Who is at fault?", exact: true }).click();
+  await page.getByRole("button", { name: "Share delivery", exact: true }).click();
   await expect(page.locator(".title-mode")).toBeVisible();
+  await page.locator(".title-mode > .contract-details > summary").click();
   const items = page.locator(".title-escrow-item");
   const itemFor = (escrow: string) =>
     items.filter({
@@ -326,9 +327,9 @@ test("live testnet read-only preview makes no testnet writes", async ({
     await expect(page.locator(".readiness-strip")).toBeVisible();
   }
   // Exercise both tabs in the live read-only check.
-  await page.getByRole("button", { name: "Who is at fault?", exact: true }).click();
+  await page.getByRole("button", { name: "Share delivery", exact: true }).click();
   await expect(page.locator(".title-mode")).toBeVisible();
-  await expect(page.locator(".role-strip")).toBeVisible();
+  await expect(page.locator(".title-mode .contract-details .role-strip")).toHaveCount(1);
   await page.getByRole("button", { name: "Covered loans", exact: true }).click();
   await expect(
     page.locator(".prelaunch-panel, .market-strip").first(),

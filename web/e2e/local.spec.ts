@@ -795,8 +795,9 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
     const tprobe = tprobeContract();
     const before = await sacBalance(tprobe, recipient);
 
-    await page.getByRole("button", { name: "Who is at fault?", exact: true }).click();
+    await page.getByRole("button", { name: "Share delivery", exact: true }).click();
     await expect(page.locator(".title-mode")).toBeVisible();
+    await page.locator(".title-mode > .contract-details > summary").click();
     await switchRole(page, "issuer");
     await page.locator("#track-title-escrow").fill(titleEscrow);
     await page.getByRole("button", { name: "Track", exact: true }).click();
@@ -1132,13 +1133,13 @@ test("two classic-account signing sessions require renewed approval when loan te
 
   await card.locator("#loan-reserve").fill("21");
   await expect(card).toContainText(
-    "Terms changed — renewed borrower approval required",
+    "Terms changed: renewed borrower approval required",
   );
   await expect(openButton).toBeDisabled();
 
   await card.locator("#loan-reserve").fill("20");
   await expect(card).toContainText(
-    "Terms changed — renewed borrower approval required",
+    "Terms changed: renewed borrower approval required",
   );
   await expect(
     card.getByRole("button", { name: "Borrower approves terms" }),
@@ -1216,8 +1217,9 @@ test("title history, admin restriction, readiness diagnostics and measured deliv
   const unlockedUnderwriter = addressFor("perihelion-local-underwriter");
   const defaultRecipient = addressFor("perihelion-local-recipient");
 
-  await page.getByRole("button", { name: "Who is at fault?", exact: true }).click();
+  await page.getByRole("button", { name: "Share delivery", exact: true }).click();
   await expect(page.locator(".title-mode")).toBeVisible();
+  await page.locator(".title-mode > .contract-details > summary").click();
 
   await test.step("recorded Gate F history is published chronologically", async () => {
     const history = page.locator(".title-history");
@@ -1392,7 +1394,7 @@ test("title history, admin restriction, readiness diagnostics and measured deliv
     const limitReceipt = await deliverViaUi(limitEscrow);
     await assertConfirmedLocalTx(limitReceipt);
     await expect(itemFor(limitEscrow).locator(".verdict-stamp")).toHaveText(
-      "BorrowerSide",
+      "Receiver's side (BorrowerSide)",
     );
     await expect(
       itemFor(limitEscrow).locator(".verdict-outcomes"),
@@ -1422,7 +1424,7 @@ test("title history, admin restriction, readiness diagnostics and measured deliv
     const missingReceipt = await deliverViaUi(missingEscrow);
     await assertConfirmedLocalTx(missingReceipt);
     await expect(itemFor(missingEscrow).locator(".verdict-stamp")).toHaveText(
-      "BorrowerSide",
+      "Receiver's side (BorrowerSide)",
     );
     await expect(
       itemFor(missingEscrow).locator(".verdict-outcomes"),
@@ -1453,7 +1455,7 @@ test("title history, admin restriction, readiness diagnostics and measured deliv
     const lockedReceipt = await deliverViaUi(lockedEscrow);
     await assertConfirmedLocalTx(lockedReceipt);
     await expect(itemFor(lockedEscrow).locator(".verdict-stamp")).toHaveText(
-      "UnderwriterSide",
+      "Sender's side (UnderwriterSide)",
     );
     await expect(
       itemFor(lockedEscrow).locator(".verdict-outcomes"),

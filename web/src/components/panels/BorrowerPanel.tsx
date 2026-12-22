@@ -319,8 +319,8 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
                   : shownPreview.status === "ok"
                     ? "Simulated draw: accepted at current chain state."
                     : shownPreview.status === "rejected"
-                      ? `Simulated draw: rejected — ${shownPreview.explanation}`
-                      : `Simulated draw unavailable: the RPC read failed before simulation — ${shownPreview.explanation}`}
+                      ? `Simulated draw: rejected, ${shownPreview.explanation}`
+                      : `Simulated draw unavailable: the RPC read failed before simulation, ${shownPreview.explanation}`}
               </span>
             ) : null}
           </p>

@@ -512,7 +512,7 @@ export function BuyerPanel({
           </Notice>
         ) : null}
         {approvalStale && discardedApproval ? (
-          <Notice tone="warn" title="Terms changed — renewed borrower approval required">
+          <Notice tone="warn" title="Terms changed: renewed borrower approval required">
             The borrower approved {formatAmount(discardedApproval.approval.terms.reserve, "USDC")}{" "}
             for {shortAddress(discardedApproval.approval.terms.borrower, 6, 5)} with term{" "}
             {discardedApproval.days} days at maturity{" "}

@@ -34,6 +34,12 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
+export function prelaunchTitle(evidence?: EvidenceView | null): string {
+  return verifiedTestnetLoanCount(evidence) > 0
+    ? "Covered loans have run on Stellar testnet."
+    : "The four loans have not run yet.";
+}
+
 export function prelaunchMessage(input: {
   overview: TestnetOverview;
   evidence?: EvidenceView | null;
@@ -47,9 +53,7 @@ export function prelaunchMessage(input: {
     deployed.note ? "the receipt contract" : null,
   ].filter((name): name is string => name !== null);
   const coverReady = deployed.cover && deployed.governor;
-  const title = loansHaveRun
-    ? "Covered loans have run on Stellar testnet."
-    : "The four loans have not run yet.";
+  const title = prelaunchTitle(evidence);
   const presentNames = joinNames(present);
   const presentSentence =
     present.length > 0
@@ -61,8 +65,8 @@ export function prelaunchMessage(input: {
   const closing = loansHaveRun
     ? " You can test the rules of the contracts already there."
     : coverReady
-      ? " The four covered loans have not run yet."
-      : " Until they are, you can test the rules of the contracts already there.";
+      ? " Next, we will run four covered loans there: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back."
+      : " Next, we will run four covered loans there: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back. Until then, you can test the rules of the contracts already there.";
   return { title, body: `${presentSentence}${missingSentence}${closing}` };
 }
 
@@ -70,14 +74,79 @@ export function TestnetPreview({
   overview,
   deployment,
   evidence,
+  failure,
   children,
 }: {
-  overview: TestnetOverview;
+  overview: TestnetOverview | null;
   deployment: Deployment;
   evidence?: EvidenceView | null;
+  failure?: { onRetry: () => void } | null;
   children?: ReactNode;
 }) {
   const network = useNetwork();
+  if (!overview) {
+    return (
+      <div className="testnet-preview">
+        <section className="prelaunch-panel panel" aria-label="Testnet market status">
+          <div className="eyebrow">Stellar Testnet</div>
+          <h1>{prelaunchTitle(evidence)}</h1>
+          {failure ? (
+            <>
+              <Notice tone="error" title="Testnet is not answering">
+                Testnet did not answer. Live contract details are not shown.
+              </Notice>
+              <div className="prelaunch-actions">
+                <button
+                  type="button"
+                  className="launch"
+                  onClick={failure.onRetry}
+                >
+                  Try again
+                </button>
+                <a className="trace-link" href="/status#transactions">
+                  See the recorded testnet transactions
+                </a>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="prelaunch-body">
+                Reading the contracts from Stellar testnet. The live ledger line
+                will appear when the read finishes.
+              </p>
+              <div className="prelaunch-actions">
+                <a className="launch" href="#live-proof">
+                  Try the live contracts
+                </a>
+                <a className="trace-link" href="/status#schedule">
+                  See the plan
+                </a>
+              </div>
+            </>
+          )}
+        </section>
+
+        <details className="contract-details panel">
+          <summary>Contract details</summary>
+          <div className="contract-details-body">
+            <section
+              className="panel testnet-card"
+              aria-label="Live contract read"
+            >
+              <div className="eyebrow">Live read</div>
+              <h2>Contract details</h2>
+              <p className="testnet-note">
+                {failure
+                  ? "Live contract details are not shown because testnet did not answer."
+                  : "Reading the live contracts and reserves from Stellar testnet."}
+              </p>
+            </section>
+            {children}
+          </div>
+        </details>
+      </div>
+    );
+  }
   const queued = overview.noteReserve.queued;
   const applied = overview.noteReserve.applied;
   const fileUnlock = parseIsoSeconds(deployment.noteReserve?.unlockAt);
@@ -91,9 +160,12 @@ export function TestnetPreview({
     : "USD";
   const oracleDecimals = overview.oracle.decimals ?? 7;
   const panel = prelaunchMessage({ overview, evidence });
-  const waitingForUnlock = unlockDay
-    ? `waiting · after ${unlockDay} unlock`
-    : "waiting for the reserve unlock";
+  const waitingForUnlock =
+    applied || countdown?.unlocked
+      ? "not deployed yet"
+      : unlockDay
+        ? `waiting · after ${unlockDay} unlock`
+        : "waiting for the reserve unlock";
 
   return (
     <div className="testnet-preview">
@@ -407,7 +479,7 @@ export function TestnetPreview({
                       <dt>State</dt>
                       <dd className="note-reserve-state">
                         {countdown?.unlocked
-                          ? "timelock passed — ready for set_reserve"
+                          ? "timelock passed, ready for set_reserve"
                           : "queued · waiting for timelock"}
                       </dd>
                     </div>

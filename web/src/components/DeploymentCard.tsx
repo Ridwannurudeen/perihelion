@@ -89,7 +89,9 @@ export function DeploymentCard({
             <div key={row.label} className="deployment-row">
               <div className="deployment-row-label">
                 <span className="deployment-label">{row.label}</span>
-                {row.planned ? (
+                {row.unknown ? (
+                  <span className="deployment-planned">not checked</span>
+                ) : row.planned ? (
                   <span className="deployment-planned">{plannedLabel}</span>
                 ) : null}
               </div>
