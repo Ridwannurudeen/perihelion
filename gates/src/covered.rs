@@ -643,6 +643,12 @@ fn cover_open_loan_salt_is_per_buyer_and_persists() {
     let a1 = cf.cover.open_loan(&borrower, &buyer_a, &RESERVE, &maturity);
     assert_eq!(a1, expected_a1);
     assert_ne!(a1, a0);
+
+    let listed: std::vec::Vec<_> = (0..5).map(|index| cf.cover.loan_at(&index)).collect();
+    assert_eq!(
+        listed,
+        [Some(stranger_loan), Some(a0), Some(b0), Some(a1), None]
+    );
 }
 
 #[test]

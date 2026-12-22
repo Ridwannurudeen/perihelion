@@ -164,6 +164,7 @@ enum Key {
     LoanCounter,
     BuyerLoanCounter(Address),
     Escrow(Address),
+    Loan(u64),
     Outstanding(Address),
     PooledNotes,
     PooledGated,
@@ -397,6 +398,11 @@ impl Cover {
         e.storage()
             .persistent()
             .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        let loan_key = Key::Loan(global);
+        e.storage().persistent().set(&loan_key, &escrow);
+        e.storage()
+            .persistent()
+            .extend_ttl(&loan_key, TTL_THRESHOLD, TTL_EXTEND_TO);
         NoteClient::new(&e, &config.note).register(&escrow);
         LoanFunded {
             escrow: escrow.clone(),
@@ -430,6 +436,12 @@ impl Cover {
     /// Whether `escrow` was deployed and registered by this cover.
     pub fn is_escrow(e: Env, escrow: Address) -> bool {
         is_escrow(&e, &escrow)
+    }
+
+    /// The escrow of the market's `index`-th loan, counted from 0 in opening
+    /// order, or `None` past the last one. Lets anyone list every loan.
+    pub fn loan_at(e: Env, index: u64) -> Option<Address> {
+        e.storage().persistent().get(&Key::Loan(index))
     }
 
     /// The NOTE minted for `escrow` and not yet burned.

@@ -104,8 +104,8 @@ pub enum EscrowError {
     NoteBorrowable = 7,
     AuctionDecaying = 8,
     SyncBlocked = 9,
-    PositionNotEmpty = 10,
-    LoanMatured = 11,
+    PositionNotEmpty = 20,
+    LoanMatured = 21,
 }
 
 #[contracttype]
