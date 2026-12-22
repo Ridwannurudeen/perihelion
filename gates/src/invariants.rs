@@ -157,6 +157,7 @@ fn op_strategy(loans: usize) -> impl Strategy<Value = Op> {
 fn new_model(cf: &CoverFixture, count: usize) -> Model {
     let f = &cf.f;
     let e = &f.env;
+    assert_eq!(f.oracle.decimals(), 14);
     let now = e.ledger().timestamp();
     let mut loans = Vec::new();
     for i in 0..count {
@@ -2020,6 +2021,38 @@ fn deterministic_deferred_withdrawal_succeeds_after_reauthorization() {
 /// settle at elapsed 50. The bad-debt fill used to clear the debt while
 /// leaving 375 of the 500 remaining NOTE locked in Blend, and settle still
 /// stored Settled.
+#[test]
+fn deterministic_issuer_clawback_before_settlement_still_settles() {
+    let cf = CoverFixture::new_without_snapshots();
+    cf.f.env.mock_all_auths();
+    let mut model = new_model(&cf, 1);
+    let ops = [
+        Op::Open {
+            slot: 0,
+            activate: true,
+        },
+        Op::Price { pick: 2 },
+        Op::Auction { slot: 0 },
+        Op::Fill {
+            slot: 0,
+            who: 0,
+            percent: 1,
+        },
+        Op::ClawbackEscrow { slot: 0, pick: 3 },
+        Op::Settle {
+            slot: 0,
+            stranger: false,
+        },
+        Op::Claim { slot: 0 },
+    ];
+    for (index, op) in ops.iter().enumerate() {
+        step(&cf, &mut model, op, index);
+    }
+    let escrow_id = model.loans[0].escrow.clone().unwrap();
+    assert_eq!(loan_status(&cf, &escrow_id), Status::Settled);
+    assert_settled_positions(&cf, &escrow_id, "clawback before settlement");
+}
+
 #[test]
 fn deterministic_young_second_auction_never_settles_over_locked_note() {
     let cf = CoverFixture::new_without_snapshots();
