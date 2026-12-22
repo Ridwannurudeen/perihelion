@@ -609,8 +609,7 @@ from the action ledger. On testnet a testnet-origin hash links to
 `https://stellar.expert/explorer/testnet/tx/<hash>`; a local-origin receipt
 always shows the full hash with a **local network** label even while viewing
 testnet, and the reverse holds too. Receipts, signer slots and title history
-are scoped to the network/market/desk/local generation; unscoped legacy
-records appear separately with no explorer links.
+are scoped to the network/market/desk/local generation.
 
 The shared monetary parser rejects ambiguous comma decimals (`1,50`),
 malformed grouping and values above i128, while accepting grouped thousands
@@ -792,11 +791,10 @@ yet, and distinguishes current source behavior from the historical desk.
   buyer claim preview, partial withdrawal amounts and the withdrawal error label.
 - `src/lib/events.test.ts` — redemption and escrow event decoding and
   filtering, the confirmed withdrawal amount, unknown events, tx hashes and ledger ordering.
-- `src/lib/storage.test.ts` — legacy browser storage migration, existing-value
-  preservation, failed copies, provenance scoping per network/market/desk,
-  per-role Freighter expected addresses and ambiguous legacy Freighter slots,
-  preserved title attempt history across retries, and unlinked legacy
-  receipts/title results.
+- `src/lib/storage.test.ts` — scoped signers, active role, receipts and title
+  history per network/market/desk, existing-value preservation, failed
+  persistence, per-role extension expected addresses and unreadable slots,
+  unresolved receipt retention and preserved title attempt history across retries.
 - `src/lib/auction.test.ts` — the live-auction phases around the decaying
   window and stale `del_auction` threshold.
 - `src/lib/testnet.test.ts` — queued reserve decoding, oracle price

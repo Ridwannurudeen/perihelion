@@ -164,17 +164,6 @@ dt {
 dt {
   font-size: 0.94rem;
 }
-.landing-stats dd {
-  overflow-wrap: normal;
-  word-break: keep-all;
-  font-size: clamp(1.25rem, 2.1vw, 1.85rem);
-  font-weight: 550;
-  letter-spacing: -0.035em;
-  font-variant-numeric: tabular-nums;
-}
-.readings p {
-  font-size: 0.9rem;
-}
 .not-found {
   padding-block: clamp(56px, 9vw, 128px);
   max-width: 780px;
@@ -371,9 +360,6 @@ footer {
   dt {
     font-size: 0.85rem;
   }
-  .landing-stats dd {
-    font-size: clamp(1.1rem, 5.4vw, 1.55rem);
-  }
   h2 {
     margin-bottom: 36px;
   }
@@ -496,6 +482,11 @@ footer {
   from {
     transform: scale(0.8);
     opacity: 0.65;
+  }
+}
+@keyframes resolve {
+  from {
+    opacity: 0.56;
   }
 }
 
