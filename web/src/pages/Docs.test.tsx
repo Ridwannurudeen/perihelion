@@ -48,6 +48,45 @@ describe("docs addresses", () => {
     expect(html).toMatch(/fixed\s+receiver/);
   });
 
+  it("labels an undeployed cover and governor as planned plain text", () => {
+    const withGovernor = {
+      ...raw,
+      contracts: {
+        ...raw.contracts,
+        governor: "CAV65UVWOSUBTY3FOKTKTZD3AJ3XYCQXPCV32WRUSMILME3OVN3HV6OS",
+      },
+    };
+    const html = renderToStaticMarkup(
+      createElement(Docs, {
+        rawDeployment: withGovernor,
+        deployed: { cover: false, governor: false },
+      }),
+    );
+    expect(html).toContain("planned address, not deployed yet");
+    expect(html).not.toContain(
+      `href="https://stellar.expert/explorer/testnet/contract/${withGovernor.contracts.cover}"`,
+    );
+    expect(html).not.toContain(
+      `href="https://stellar.expert/explorer/testnet/contract/${withGovernor.contracts.governor}"`,
+    );
+    expect(html).toContain(
+      `href="https://stellar.expert/explorer/testnet/contract/${NEW_POOL}"`,
+    );
+    const live = renderToStaticMarkup(
+      createElement(Docs, {
+        rawDeployment: withGovernor,
+        deployed: { cover: true, governor: true },
+      }),
+    );
+    expect(live).not.toContain("planned address, not deployed yet");
+    expect(live).toContain(
+      `href="https://stellar.expert/explorer/testnet/contract/${withGovernor.contracts.cover}"`,
+    );
+    expect(live).toContain(
+      `href="https://stellar.expert/explorer/testnet/contract/${withGovernor.contracts.governor}"`,
+    );
+  });
+
   it("shows no invented ids when the deployment file has no addresses", () => {
     const html = renderToStaticMarkup(createElement(Docs, { rawDeployment: {} }));
     expect(html).toContain("The deployment file has no contract addresses yet.");

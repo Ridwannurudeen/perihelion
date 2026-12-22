@@ -419,7 +419,7 @@ describe("generated evidence parser", () => {
       expect(rendered).not.toContain(
         "Validated, matching-network evidence records",
       );
-      expect(rendered).toContain("The two-loan demonstration is pending");
+      expect(rendered).toContain("The covered-loan demonstration is pending");
     }
   });
 
@@ -456,7 +456,7 @@ describe("generated evidence parser", () => {
     expect({
       loaded: view.loaded,
       borrowed: view.loans.A.cells.borrowed,
-      pending: rendered.includes("The two-loan demonstration is pending"),
+      pending: rendered.includes("The covered-loan demonstration is pending"),
       recorded: rendered.includes("Validated, matching-network evidence records"),
     }).toEqual({ loaded: false, borrowed: undefined, pending: true, recorded: false });
     expect(view.error).toContain("duplicate");
@@ -771,7 +771,7 @@ describe("generated evidence parser", () => {
     expect(rendered).not.toContain(
       "not yet on a recorded testnet covered-market run",
     );
-    expect(rendered).not.toContain("The two-loan demonstration is pending");
+    expect(rendered).not.toContain("The covered-loan demonstration is pending");
   });
 
   it("renders a verified testnet run with pending redemption without contradicting its states", () => {
@@ -787,7 +787,7 @@ describe("generated evidence parser", () => {
     expect(rendered).toContain("Deployed live.");
     expect(rendered).toContain("Authorized.");
     expect(rendered).toContain("Originated.");
-    expect(rendered).toContain("The two-loan demonstration is pending");
+    expect(rendered).toContain("The covered-loan demonstration is pending");
     expect(rendered).not.toContain(
       "Validated, matching-network evidence records",
     );
@@ -934,7 +934,7 @@ describe("generated evidence parser", () => {
     const failed = renderToStaticMarkup(
       createElement(Status, { rawEvidence: data }),
     );
-    expect(failed).toContain("The two-loan demonstration is pending");
+    expect(failed).toContain("The covered-loan demonstration is pending");
     expect(failed).not.toContain("FAKE-COMPLETED-TEXT");
 
     const completed = validEvidence();

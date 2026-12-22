@@ -6,6 +6,7 @@ import {
   parseTitleHistoryForBuild,
   testnetDeploymentForBuild,
 } from "./site-build";
+import { parseEvidence } from "./evidence";
 
 const VALID_DEPLOYMENT = JSON.stringify({
   network: "testnet",
@@ -36,6 +37,58 @@ describe("release build inputs", () => {
     expect(() => parseEvidenceForBuild('{"schemaVersion":1}', true)).toThrow(
       /evidence\.json fails the evidence schema/,
     );
+  });
+
+  const RECORDED = JSON.stringify({
+    schemaVersion: 1,
+    network: "testnet",
+    loans: {
+      A: {
+        status: "recorded",
+        verified: true,
+        cells: { borrowed: "17 USDC" },
+      },
+    },
+  });
+
+  it("rejects unknown or malformed loan names in evidence", () => {
+    for (const loans of [
+      { frozen: { status: "pending" } },
+      { repaid: { status: "recorded" }, C: { status: "pending" } },
+      [{ id: "frozen", status: "pending" }],
+      [{ status: "pending" }],
+      ["not an object"],
+    ]) {
+      const view = parseEvidence({ schemaVersion: 1, network: "testnet", loans });
+      expect(view.loaded).toBe(false);
+      expect(view.error).toMatch(/unknown loan|missing a loan name|must be an object/);
+    }
+  });
+
+  it("fails a release build for local evidence or evidence with no recorded loan", () => {
+    expect(() =>
+      parseEvidenceForBuild(
+        JSON.stringify({
+          schemaVersion: 1,
+          network: "local",
+          loans: {
+            A: { status: "recorded", verified: true, cells: { borrowed: "17 USDC" } },
+          },
+        }),
+        true,
+      ),
+    ).toThrow(/not testnet/);
+    expect(() =>
+      parseEvidenceForBuild(
+        JSON.stringify({
+          schemaVersion: 1,
+          network: "testnet",
+          loans: { A: { status: "pending" }, B: { status: "pending" } },
+        }),
+        true,
+      ),
+    ).toThrow(/records no covered loan/);
+    expect(parseEvidenceForBuild(RECORDED, true)).not.toBeNull();
   });
 
   it("keeps a missing or malformed evidence file as pending outside release builds", () => {

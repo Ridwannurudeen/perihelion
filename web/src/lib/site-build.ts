@@ -42,6 +42,16 @@ export function parseEvidenceForBuild(
         `deployments/evidence.json fails the evidence schema: ${view.error ?? "unknown error"}. Fix or remove it before a release build.`,
       );
     }
+    if (view.network !== "testnet") {
+      throw new Error(
+        `deployments/evidence.json is for ${view.network ?? "an unknown network"}, not testnet. A release build only publishes testnet evidence.`,
+      );
+    }
+    if (![view.loans.A, view.loans.B].some((loan) => loan.status === "recorded")) {
+      throw new Error(
+        "deployments/evidence.json records no covered loan. Fix or remove it before a release build.",
+      );
+    }
   }
   return parsed;
 }

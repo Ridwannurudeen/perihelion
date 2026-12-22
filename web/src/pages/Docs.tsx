@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { readContractPresence } from "../lib/contractPresence";
 
 const CONTRACT_LABELS: Array<[string, string]> = [
   ["note", "NOTE"],
@@ -63,12 +64,42 @@ export function deploymentAddressRows(raw: unknown): Array<[string, string]> {
   return rows;
 }
 
-export default function Docs({ rawDeployment }: { rawDeployment?: unknown }) {
+export interface DeploymentAddressEntry {
+  label: string;
+  id: string;
+  planned: boolean;
+}
+
+const PLANNED_LABELS = new Set(["Cover", "Pool governor"]);
+
+export function deploymentAddressEntries(
+  raw: unknown,
+  deployed?: { cover: boolean; governor: boolean },
+): DeploymentAddressEntry[] {
+  return deploymentAddressRows(raw).map(([label, id]) => ({
+    label,
+    id,
+    planned:
+      PLANNED_LABELS.has(label) &&
+      !(label === "Cover" ? deployed?.cover : deployed?.governor),
+  }));
+}
+
+export default function Docs({
+  rawDeployment,
+  deployed,
+}: {
+  rawDeployment?: unknown;
+  deployed?: { cover: boolean; governor: boolean };
+}) {
   const [raw, setRaw] = useState<unknown>(
     rawDeployment === undefined ? null : rawDeployment,
   );
   const [loading, setLoading] = useState(rawDeployment === undefined);
   const [readError, setReadError] = useState<string | null>(null);
+  const [liveDeployed, setLiveDeployed] = useState<
+    { cover: boolean; governor: boolean } | undefined
+  >(deployed);
 
   useEffect(() => {
     if (rawDeployment !== undefined) return;
@@ -84,6 +115,35 @@ export default function Docs({ rawDeployment }: { rawDeployment?: unknown }) {
         if (cancelled) return;
         setRaw(value);
         setLoading(false);
+        const record = isRecord(value) ? value : null;
+        const contracts = record && isRecord(record.contracts) ? record.contracts : null;
+        const cover = contracts && typeof contracts.cover === "string" ? contracts.cover : null;
+        const governor =
+          contracts && typeof contracts.governor === "string"
+            ? contracts.governor
+            : null;
+        const rpcUrl =
+          record && typeof record.rpcUrl === "string" && record.rpcUrl.trim() !== ""
+            ? record.rpcUrl.trim()
+            : "https://soroban-testnet.stellar.org";
+        if (!cover) return;
+        const ids = [cover, ...(governor ? [governor] : [])];
+        void Promise.race([
+          readContractPresence(rpcUrl, ids),
+          new Promise<null>((resolve) => {
+            setTimeout(() => resolve(null), 15_000);
+          }),
+        ])
+          .then((presence) => {
+            if (cancelled || !presence) return;
+            setLiveDeployed({
+              cover: presence[cover] === true,
+              governor: governor ? presence[governor] === true : false,
+            });
+          })
+          .catch(() => {
+            // Keep the safe planned labels when the live read is unavailable.
+          });
       })
       .catch(() => {
         if (cancelled) return;
@@ -97,7 +157,7 @@ export default function Docs({ rawDeployment }: { rawDeployment?: unknown }) {
     };
   }, [rawDeployment]);
 
-  const rows = deploymentAddressRows(raw);
+  const rows = deploymentAddressEntries(raw, liveDeployed);
 
   let addressBody: ReactNode;
   if (loading) {
@@ -117,19 +177,28 @@ export default function Docs({ rawDeployment }: { rawDeployment?: unknown }) {
         <thead>
           <tr>
             <th>Contract or account</th>
-            <th>Address on Stellar Expert</th>
+            <th>Address</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map(([name, id]) => (
-            <tr key={`${name}-${id}`}>
-              <th scope="row">{name}</th>
+          {rows.map(({ label, id, planned }) => (
+            <tr key={`${label}-${id}`}>
+              <th scope="row">{label}</th>
               <td>
-                <a
-                  href={`https://stellar.expert/explorer/testnet/${id.startsWith("C") ? "contract" : "account"}/${id}`}
-                >
-                  <code>{id}</code>
-                </a>
+                {planned ? (
+                  <>
+                    <code>{id}</code>{" "}
+                    <span className="deployment-planned">
+                      planned address, not deployed yet
+                    </span>
+                  </>
+                ) : (
+                  <a
+                    href={`https://stellar.expert/explorer/testnet/${id.startsWith("C") ? "contract" : "account"}/${id}`}
+                  >
+                    <code>{id}</code>
+                  </a>
+                )}
               </td>
             </tr>
           ))}
@@ -172,8 +241,9 @@ export default function Docs({ rawDeployment }: { rawDeployment?: unknown }) {
             <tr>
               <th scope="row">NOTE</th>
               <td>
-                Implements SEP-41. Transfers can only move between the pool and
-                a registered holder.
+                Implements the SEP-41 token functions, without the standard
+                token events. Transfers can only move between the pool and a
+                registered holder.
               </td>
             </tr>
             <tr>
