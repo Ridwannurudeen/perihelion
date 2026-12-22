@@ -362,13 +362,16 @@ export function mergeSignedAuthEntries<T, U>(
     if (info.address !== null && info.signed) signed.set(info.address, entry);
   }
   let merged = 0;
-  targetOperation.auth = targetOperation.auth.map((entry) => {
+  const targetAuth = targetOperation.auth;
+  for (let index = 0; index < targetAuth.length; index += 1) {
+    const entry = targetAuth[index];
+    if (!entry) continue;
     const info = inspectAuthEntry(entry);
     const replacement = info.address === null ? undefined : signed.get(info.address);
-    if (!replacement) return entry;
+    if (!replacement) continue;
+    targetAuth[index] = replacement;
     merged += 1;
-    return replacement;
-  });
+  }
   return merged;
 }
 
