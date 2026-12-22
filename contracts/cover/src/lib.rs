@@ -130,9 +130,9 @@ pub struct RedeemCancelled {
     pub amount: i128,
 }
 
-#[contractevent(topics = ["loan_opened"])]
+#[contractevent(topics = ["loan_funded"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LoanOpened {
+pub struct LoanFunded {
     #[topic]
     pub escrow: Address,
     pub borrower: Address,
@@ -377,7 +377,7 @@ impl Cover {
             .persistent()
             .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
         NoteClient::new(&e, &config.note).register(&escrow);
-        LoanOpened {
+        LoanFunded {
             escrow: escrow.clone(),
             borrower,
             buyer,

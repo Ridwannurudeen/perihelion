@@ -1579,8 +1579,36 @@ fn contract_account_calling_settle_itself_is_refused() {
 }
 
 #[test]
+fn cancel_emits_loan_cancelled_not_loan_settled() {
+    let cf = CoverFixture::new_without_snapshots();
+    let f = &cf.f;
+    let e = &f.env;
+    let borrower = f.approved_holder(0);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let maturity = e.ledger().timestamp() + 30 * 24 * 3600;
+    let escrow_id = cf.open_loan(&borrower, &buyer, RESERVE, maturity);
+    let escrow = CoveredEscrowClient::new(e, &escrow_id);
+    e.mock_all_auths();
+    escrow.cancel();
+    assert_eq!(
+        e.events().all().filter_by_contract(&escrow_id),
+        vec![
+            e,
+            (
+                escrow_id.clone(),
+                (Symbol::new(e, "loan_cancelled"), buyer.clone()).into_val(e),
+                RESERVE.into_val(e),
+            ),
+        ]
+    );
+    assert_eq!(escrow.loan().status, Status::Settled);
+    assert_eq!(f.usdc.token.balance(&buyer), RESERVE);
+}
+
+#[test]
 fn loan_lifecycle_emits_events() {
-    let cf = CoverFixture::new();
+    let cf = CoverFixture::new_without_snapshots();
     let f = &cf.f;
     let e = &f.env;
     let borrower = f.approved_holder(COLLATERAL);
@@ -1589,25 +1617,40 @@ fn loan_lifecycle_emits_events() {
     f.usdc.admin.mint(&buyer, &reserve);
     let maturity = e.ledger().timestamp() + 30 * 24 * 3600;
     let escrow_id = cf.cover.open_loan(&borrower, &buyer, &reserve, &maturity);
-    let mut opened = Map::<Symbol, Val>::new(e);
-    opened.set(Symbol::new(e, "borrower"), borrower.clone().into_val(e));
-    opened.set(Symbol::new(e, "buyer"), buyer.clone().into_val(e));
-    opened.set(Symbol::new(e, "reserve"), reserve.into_val(e));
-    opened.set(Symbol::new(e, "maturity"), maturity.into_val(e));
+    let mut funded = Map::<Symbol, Val>::new(e);
+    funded.set(Symbol::new(e, "borrower"), borrower.clone().into_val(e));
+    funded.set(Symbol::new(e, "buyer"), buyer.clone().into_val(e));
+    funded.set(Symbol::new(e, "reserve"), reserve.into_val(e));
+    funded.set(Symbol::new(e, "maturity"), maturity.into_val(e));
     assert_eq!(
         e.events().all().filter_by_contract(&cf.cover_id),
         vec![
             e,
             (
                 cf.cover_id.clone(),
-                (Symbol::new(e, "loan_opened"), escrow_id.clone()).into_val(e),
-                opened.into_val(e),
+                (Symbol::new(e, "loan_funded"), escrow_id.clone()).into_val(e),
+                funded.into_val(e),
             ),
         ]
     );
     f.gated.admin.set_authorized(&escrow_id, &true);
     let escrow = CoveredEscrowClient::new(e, &escrow_id);
     escrow.open(&COLLATERAL, &reserve);
+    let mut drawn = Map::<Symbol, Val>::new(e);
+    drawn.set(Symbol::new(e, "buyer"), buyer.clone().into_val(e));
+    drawn.set(Symbol::new(e, "collateral"), COLLATERAL.into_val(e));
+    drawn.set(Symbol::new(e, "borrowed"), reserve.into_val(e));
+    assert_eq!(
+        e.events().all().filter_by_contract(&escrow_id),
+        vec![
+            e,
+            (
+                escrow_id.clone(),
+                (Symbol::new(e, "loan_opened"), borrower.clone()).into_val(e),
+                drawn.into_val(e),
+            ),
+        ]
+    );
     f.jump_blocks(300_000);
     f.set_note_price(0_9000000);
     let auction = f.start_note_liquidation(&escrow_id);

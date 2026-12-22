@@ -171,6 +171,24 @@ pub struct GatedWithdrawn {
     pub amount: i128,
 }
 
+#[contractevent(topics = ["loan_opened"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LoanOpened {
+    #[topic]
+    pub borrower: Address,
+    pub buyer: Address,
+    pub collateral: i128,
+    pub borrowed: i128,
+}
+
+#[contractevent(topics = ["loan_cancelled"], data_format = "single-value")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LoanCancelled {
+    #[topic]
+    pub buyer: Address,
+    pub reserve: i128,
+}
+
 #[contractevent(topics = ["loan_settled"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LoanSettled {
@@ -471,6 +489,13 @@ impl CoveredEscrow {
         loan.borrowed = borrow_amount;
         loan.status = Status::Open;
         store(&e, &loan);
+        LoanOpened {
+            borrower: loan.borrower,
+            buyer: loan.buyer,
+            collateral: collateral_amount,
+            borrowed: borrow_amount,
+        }
+        .publish(&e);
     }
 
     /// The buyer recovers the reserve from a loan that was funded but never
@@ -485,9 +510,9 @@ impl CoveredEscrow {
         token::Client::new(&e, &loan.cash).transfer(&me, &loan.buyer, &loan.reserve);
         loan.status = Status::Settled;
         store(&e, &loan);
-        LoanSettled {
-            borrower: loan.borrower,
+        LoanCancelled {
             buyer: loan.buyer,
+            reserve: loan.reserve,
         }
         .publish(&e);
     }
