@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  loadNoteBalance,
   loadProofAnswer,
+  parseNoteBalanceResponse,
   parseProofResponse,
   type LiveProofReads,
   type ProofQuery,
+  type RecordedProofCase,
 } from "./liveProof";
 import { parseTitleHistory, recordedFailingEscrows } from "./title";
 import titleHistoryJson from "../../../deployments/title-history.json";
@@ -16,22 +19,31 @@ function noteQuery(): ProofQuery {
   return {
     id: "note-transfer",
     kind: "note-transfer",
-    label: "Try to take the collateral receipt",
+    label: "Send one to a stranger",
     contractName: "NOTE",
     contractId: NOTE,
     transaction: "not-a-query",
   };
 }
 
-function titleQuery(escrow = ESCROW): ProofQuery {
+function titleQuery(
+  escrow = ESCROW,
+  recorded: RecordedProofCase = {
+    verdict: "UnderwriterSide",
+    pull: { tag: "Contract", code: 10 },
+    probe: { tag: "Contract", code: 10 },
+    date: "18 Dec",
+  },
+): ProofQuery {
   return {
     id: "title-case-1",
     kind: "title-deliver",
-    label: "Seller's shares are locked by a sell offer",
+    label: "Shares tied up in a sell order",
     contractName: "TitleDesk",
     contractId: DESK,
     escrow,
     transaction: "not-a-query",
+    recorded,
   };
 }
 
@@ -69,10 +81,12 @@ describe("live proof parsing", () => {
       ledger: 6374173,
       contractId: NOTE,
       contractName: "NOTE",
+      tag: "Refused",
     });
     if (answer.status !== "answered") throw new Error("expected an answer");
-    expect(answer.plain).toContain("Refused");
-    expect(answer.plain).toContain("outsider");
+    expect(answer.plain).toBe(
+      "Refused. NOTE will not move from the pool to an address the cover has not registered, even if the pool approves.",
+    );
     expect(answer.detail).toContain("NotAllowed (#1)");
   });
 
@@ -97,16 +111,26 @@ describe("live proof parsing", () => {
       ledger: 6374173,
       contractId: DESK,
       contractName: "TitleDesk",
+      tag: "Sender's side",
     });
     if (answer.status !== "answered") throw new Error("expected an answer");
-    expect(answer.plain).toBe("The seller is at fault.");
+    expect(answer.plain).toBe("The sender's side.");
+    expect(answer.reason).toBe(
+      "The shares were promised to an open sell order, so they could not move.",
+    );
+    expect(answer.changedNotice).toBeUndefined();
     expect(answer.detail).toContain("UnderwriterSide");
     expect(answer.detail).toContain("Contract #10");
   });
 
-  it("names the buyer side and keeps the probe code separate", () => {
+  it("names the receiver side and keeps the probe code separate", () => {
     const answer = parseProofResponse(
-      titleQuery(),
+      titleQuery(ESCROW, {
+        verdict: "BorrowerSide",
+        pull: { tag: "Contract", code: 10 },
+        probe: { tag: "Contract", code: 9001 },
+        date: "18 Dec",
+      }),
       rpcBody({
         latestLedger: 6374180,
         results: [
@@ -121,10 +145,49 @@ describe("live proof parsing", () => {
       }),
     );
     if (answer.status !== "answered") throw new Error("expected an answer");
-    expect(answer.plain).toBe("The buyer is at fault.");
+    expect(answer.tag).toBe("Receiver's side");
+    expect(answer.plain).toBe("The receiver's side.");
+    expect(answer.reason).toBe(
+      "The receiver's account is set to hold fewer shares than were sent.",
+    );
     expect(answer.detail).toContain("BorrowerSide");
     expect(answer.detail).toContain("pull Contract #10");
     expect(answer.detail).toContain("probe Contract #9001 (ProbeOk)");
+  });
+
+  it("flags a changed escrow and explains an expired approval (case 3, pull #9)", () => {
+    const answer = parseProofResponse(
+      titleQuery(
+        "CB2JWLSAUJZXQ77QKDRNZBPHPY5C7WWOTK2IIG2HRVVRZPU74DJPWLRY",
+        {
+          verdict: "BorrowerSide",
+          pull: { tag: "Contract", code: 13 },
+          probe: { tag: "Contract", code: 9001 },
+          date: "18 Dec",
+        },
+      ),
+      rpcBody({
+        latestLedger: 6443150,
+        results: [
+          {
+            returnValueJson: delivery(
+              "UnderwriterSide",
+              outcome("Contract", 9),
+              outcome("Contract", 9),
+            ),
+          },
+        ],
+      }),
+    );
+    if (answer.status !== "answered") throw new Error("expected an answer");
+    expect(answer.changedNotice).toBe(
+      "This escrow has changed since it was recorded on 18 Dec, so it no longer shows this case.",
+    );
+    expect(answer.tag).toBe("Sender's side");
+    expect(answer.plain).toBe("The sender's side.");
+    expect(answer.reason).toBe("The sender's approval is missing or expired.");
+    expect(answer.detail).toContain("pull Contract #9 (allowance missing or expired)");
+    expect(answer.detail).toContain("probe Contract #9 (allowance missing or expired)");
   });
 
   it("shows Already delivered for a retry error 9003", () => {
@@ -146,6 +209,7 @@ describe("live proof parsing", () => {
     if (answer.status !== "answered") throw new Error("expected an answer");
     expect(answer.plain).toContain("Already delivered");
     expect(answer.detail).toContain("AlreadyPulled");
+    expect(answer.changedNotice).toContain("This escrow has changed");
   });
 
   it("shows a desk rejection from the contract error", () => {
@@ -159,6 +223,7 @@ describe("live proof parsing", () => {
     if (answer.status !== "answered") throw new Error("expected an answer");
     expect(answer.plain).toContain("not opened by the desk");
     expect(answer.detail).toContain("UnknownEscrow (#9101)");
+    expect(answer.tag).toBe("Refused");
   });
 
   it("never treats a successful simulation as proof of refusal", () => {
@@ -172,17 +237,42 @@ describe("live proof parsing", () => {
     expect(answer.status).toBe("unavailable");
   });
 
-  it("reports unavailable when the answer is incomplete or the RPC errors", () => {
-    expect(
-      parseProofResponse(noteQuery(), {
-        jsonrpc: "2.0",
-        id: 0,
-        error: { code: -32603, message: "boom" },
-      }).status,
-    ).toBe("unavailable");
+  it("separates JSON-RPC errors from an unreachable testnet", () => {
+    const rpcError = parseProofResponse(noteQuery(), {
+      jsonrpc: "2.0",
+      id: 0,
+      error: { code: -32603, message: "invalid parameters" },
+    });
+    expect(rpcError).toMatchObject({
+      status: "unavailable",
+      message: "Stellar testnet returned an error. No result is shown.",
+    });
+    const missing = parseProofResponse(noteQuery(), {});
+    expect(missing).toMatchObject({
+      status: "unavailable",
+      message: "Testnet did not answer. No result is shown.",
+    });
+  });
+
+  it("only accepts the exact contract host error format", () => {
     expect(
       parseProofResponse(noteQuery(), rpcBody({ error: "#1" })).status,
     ).toBe("unavailable");
+    expect(
+      parseProofResponse(
+        noteQuery(),
+        rpcBody({ error: "other text mentions #1", latestLedger: 1 }),
+      ).status,
+    ).toBe("unavailable");
+    expect(
+      parseProofResponse(
+        noteQuery(),
+        rpcBody({
+          error: "HostError: Error(Contract, #1)",
+          latestLedger: 1,
+        }),
+      ).status,
+    ).toBe("answered");
     expect(
       parseProofResponse(
         titleQuery(),
@@ -243,7 +333,10 @@ describe("loadProofAnswer", () => {
     };
     expect(
       await loadProofAnswer(reads, noteQuery(), new AbortController().signal),
-    ).toMatchObject({ status: "unavailable" });
+    ).toMatchObject({
+      status: "unavailable",
+      message: "Testnet did not answer. No result is shown.",
+    });
 
     vi.stubGlobal(
       "fetch",
@@ -255,16 +348,85 @@ describe("loadProofAnswer", () => {
   });
 });
 
+describe("live NOTE balance", () => {
+  it("parses an i128 balance reply and rejects incomplete replies", () => {
+    expect(
+      parseNoteBalanceResponse(
+        rpcBody({ latestLedger: 1, results: [{ returnValueJson: { i128: "0" } }] }),
+      ),
+    ).toBe(0n);
+    expect(
+      parseNoteBalanceResponse(
+        rpcBody({ latestLedger: 1, results: [{ returnValueJson: { i128: "10000000" } }] }),
+      ),
+    ).toBe(10_000_000n);
+    expect(parseNoteBalanceResponse(rpcBody({ error: "HostError" }))).toBeNull();
+    expect(parseNoteBalanceResponse({ error: { code: -32603 } })).toBeNull();
+    expect(
+      parseNoteBalanceResponse(rpcBody({ results: [{ returnValueJson: {} }] })),
+    ).toBeNull();
+  });
+
+  it("asks the RPC for the pool balance and returns null on failure", async () => {
+    const fetchMock = vi.fn(
+      async (_url: string | URL | Request, _init?: RequestInit) =>
+        ({
+          ok: true,
+          status: 200,
+          json: async () =>
+            rpcBody({
+              latestLedger: 6379875,
+              results: [{ returnValueJson: { i128: "0" } }],
+            }),
+        }) as Response,
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const reads: LiveProofReads = {
+      rpcUrl: "https://rpc.example",
+      queries: [],
+      noteBalance: {
+        contractId: NOTE,
+        pool: ESCROW,
+        transaction: "balance-call",
+      },
+    };
+    expect(await loadNoteBalance(reads, new AbortController().signal)).toBe(0n);
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
+    const body = JSON.parse(String(init?.body ?? "{}")) as {
+      params: { transaction: string };
+    };
+    expect(body.params.transaction).toBe("balance-call");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("offline");
+      }),
+    );
+    expect(await loadNoteBalance(reads, new AbortController().signal)).toBeNull();
+  });
+});
+
 describe("recorded title proof cases", () => {
-  it("lists the three failing recorded cases for the deployed desk without answers", () => {
+  it("lists the three failing recorded cases with recorded verdicts and pull codes", () => {
     const history = parseTitleHistory(titleHistoryJson);
     const cases = recordedFailingEscrows(history, DESK);
     expect(cases.map((item) => item.caseId)).toEqual(["1", "2", "3"]);
     expect(cases.map((item) => item.label)).toEqual([
-      "Seller's shares are locked by a sell offer",
-      "Buyer's trustline limit is too low",
-      "Buyer has no trustline",
+      "Shares tied up in a sell order",
+      "Receiver's limit too low",
+      "Receiver not set up",
     ]);
+    expect(cases.map((item) => item.verdict)).toEqual([
+      "UnderwriterSide",
+      "BorrowerSide",
+      "BorrowerSide",
+    ]);
+    expect(cases.map((item) => item.pull)).toEqual([
+      { tag: "Contract", code: 10 },
+      { tag: "Contract", code: 10 },
+      { tag: "Contract", code: 13 },
+    ]);
+    expect(cases.map((item) => item.date)).toEqual(["18 Dec", "18 Dec", "18 Dec"]);
     expect(cases.map((item) => item.escrow)).toEqual([
       "CA7U5XLM5BI2W2NVB7JM2IFGSYRTUKHCRRSYWIJQFAKHDMAXOTDR2PVO",
       "CADU7A3NYPLRTGPX7ZNLSENGG6SGXASQGCRWTGRSQ5XUG2SIE3QUIWZW",

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { formatInteger } from "./lib/format";
 import {
+  loadNoteBalance,
   loadProofAnswer,
   testnetContractUrl,
   type LiveProofReads,
@@ -39,16 +40,36 @@ export default function LiveProof({
   reads?: LiveProofReads | null;
 }) {
   const [answers, setAnswers] = useState<Partial<Record<ProofGroup, AnswerState>>>({});
+  const [noteBalance, setNoteBalance] = useState<bigint | null>(null);
   const controllers = useRef<Partial<Record<ProofGroup, AbortController>>>({});
+  const balanceController = useRef<AbortController | null>(null);
+  const balanceTransaction = reads?.noteBalance?.transaction ?? null;
 
   useEffect(
     () => () => {
       for (const controller of Object.values(controllers.current)) {
         controller?.abort();
       }
+      balanceController.current?.abort();
     },
     [],
   );
+
+  useEffect(() => {
+    if (!reads || !balanceTransaction) return;
+    const controller = new AbortController();
+    balanceController.current = controller;
+    const signal = AbortSignal.any([
+      controller.signal,
+      AbortSignal.timeout(15_000),
+    ]);
+    void loadNoteBalance(reads, signal).then((balance) => {
+      if (!controller.signal.aborted) setNoteBalance(balance);
+    });
+    return () => controller.abort();
+    // Only the encoded balance query changes the live read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [balanceTransaction]);
 
   if (!reads) {
     return (
@@ -111,7 +132,7 @@ export default function LiveProof({
               className="proof-btn proof-retry"
               onClick={() => void runQuery(query, group)}
             >
-              Retry
+              Try again
             </button>
           </div>
         </div>
@@ -120,22 +141,29 @@ export default function LiveProof({
     const href = testnetContractUrl(outcome.contractId);
     return (
       <div className="proof-answer" role="status" aria-live="polite">
+        {outcome.changedNotice ? (
+          <p className="proof-changed">{outcome.changedNotice}</p>
+        ) : null}
+        <span className="proof-tag">{outcome.tag}</span>
         <p className="proof-plain">{outcome.plain}</p>
-        <p className="proof-detail">
-          <code>{outcome.detail}</code>
-        </p>
-        <div className="proof-meta">
-          <span>Ledger {formatInteger(outcome.ledger)}</span>
-          <span>
-            {outcome.contractName}{" "}
-            <a href={href} target="_blank" rel="noreferrer">
-              <code>{outcome.contractId}</code>
-            </a>
-          </span>
-        </div>
-        <p className="proof-stamp">
-          Simulated on Stellar testnet. Nothing was signed or sent.
-        </p>
+        {outcome.reason ? (
+          <p className="proof-reason">{outcome.reason}</p>
+        ) : null}
+        <details className="proof-detail-box">
+          <summary>Show the contract&apos;s answer</summary>
+          <p className="proof-detail">
+            <code>{outcome.detail}</code>
+          </p>
+          <div className="proof-meta">
+            <span>Ledger {formatInteger(outcome.ledger)}</span>
+            <span>
+              {outcome.contractName}{" "}
+              <a href={href} target="_blank" rel="noreferrer">
+                <code>{outcome.contractId}</code>
+              </a>
+            </span>
+          </div>
+        </details>
       </div>
     );
   };
@@ -143,6 +171,7 @@ export default function LiveProof({
   const renderButtons = (queries: ProofQuery[], group: ProofGroup) => {
     const loadingId =
       answers[group]?.status === "loading" ? answers[group].queryId : null;
+    const selectedId = answers[group]?.queryId ?? null;
     return (
       <div className="proof-buttons">
         {queries.map((query) => (
@@ -152,6 +181,7 @@ export default function LiveProof({
             className="proof-btn"
             onClick={() => void runQuery(query, group)}
             disabled={loadingId === query.id}
+            aria-pressed={selectedId === query.id}
           >
             {loadingId === query.id ? "Simulating…" : query.label}
           </button>
@@ -161,55 +191,68 @@ export default function LiveProof({
   };
 
   return (
-    <section className="live-proof" aria-labelledby="live-proof-title">
+    <section
+      className="live-proof"
+      id="live-proof"
+      aria-labelledby="live-proof-title"
+    >
       <div className="live-proof-head">
         <div>
           <div className="eyebrow">
-            Live proof · Stellar testnet · no wallet needed
+            Live questions · Stellar testnet · no wallet needed
           </div>
-          <h2 id="live-proof-title">Prove it on the live chain.</h2>
+          <h2 id="live-proof-title">Ask the live contracts.</h2>
         </div>
         <p className="live-proof-lede">
-          Each button asks the deployed contracts to simulate one call.
-          Simulation does not check signatures, so these controls only show
-          answers the contracts&apos; own rules return.
+          Press a button to ask a Stellar testnet server to simulate one call to
+          the deployed contracts; these are test runs, so nothing is signed,
+          sent or changed.
         </p>
       </div>
-      <div className="proof-grid">
-        <article className="proof-card" aria-label="Try to take the collateral receipt">
-          <div className="eyebrow">Control 01</div>
-          <h3>Try to take the collateral receipt</h3>
+      <div
+        className={`proof-grid${titleQueries.length > 0 ? "" : " single"}`}
+      >
+        <article
+          className="proof-card"
+          aria-label="Can a stranger receive the loan receipt?"
+        >
+          <h3>Can a stranger receive the loan receipt?</h3>
           <p>
-            NOTE is the restricted receipt that backs a loan. Only the pool and
-            registered holders can move it; ask the live NOTE contract to send
-            one from the pool to an outsider.
+            NOTE is the restricted receipt used as loan collateral. It can only
+            move between the pool and holders the cover has registered. This
+            asks the live contract to send one to a new, unregistered address.
           </p>
           {receiptQueries.length > 0 ? (
             renderButtons(receiptQueries, GROUP_FOR_KIND["note-transfer"])
           ) : (
             <p>No receipt refusal is embedded in this build.</p>
           )}
+          {noteBalance === 0n ? (
+            <p className="proof-balance">
+              The pool holds no NOTE yet. The contract checks the recipient
+              before the balance.
+            </p>
+          ) : null}
           {renderAnswer("receipt")}
         </article>
-        <article className="proof-card" aria-label="Who broke this delivery?">
-          <div className="eyebrow">Control 02</div>
-          <h3>Who broke this delivery?</h3>
-          <p>
-            The same error can mean the seller locked the shares or the buyer
-            cannot receive them. TitleDesk.deliver tells the two apart in one
-            call. Pick a recorded escrow.
-          </p>
-          {titleQueries.length > 0 ? (
-            renderButtons(titleQueries, GROUP_FOR_KIND["title-deliver"])
-          ) : (
-            <p>No recorded title case is embedded in this build.</p>
-          )}
-          {renderAnswer("delivery")}
-        </article>
+        {titleQueries.length > 0 ? (
+          <article
+            className="proof-card"
+            aria-label="A share delivery failed. Whose side was it?"
+          >
+            <div className="eyebrow">A separate tool: share delivery</div>
+            <h3>A share delivery failed. Whose side was it?</h3>
+            <p>
+              The network can give the same error for two different causes.
+              This contract checks both sides and names one. Pick a failed
+              delivery from our testnet run. Only the desk&apos;s admin can send
+              this call for real.
+            </p>
+            {renderButtons(titleQueries, GROUP_FOR_KIND["title-deliver"])}
+            {renderAnswer("delivery")}
+          </article>
+        ) : null}
       </div>
-      <p className="proof-disclaimer">
-        Simulated on Stellar testnet. Nothing was signed or sent.
-      </p>
     </section>
   );
 }

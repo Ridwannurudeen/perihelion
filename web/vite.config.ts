@@ -167,7 +167,7 @@ async function testnetProofs(
     {
       id: "note-transfer",
       kind: "note-transfer",
-      label: "Try to take the collateral receipt",
+      label: "Send one to a stranger",
       contractName: "NOTE",
       contractId: contracts.note,
       transaction: proofTransaction(
@@ -189,7 +189,7 @@ async function testnetProofs(
     } = await runnerImport<typeof import("./src/lib/title.ts")>(
       "./src/lib/title.ts",
     );
-    const history = parseTitleHistory(readTitleHistory());
+    const history = parseTitleHistory(readTitleHistory(release));
     for (const item of recordedFailingEscrows(history, deskId)) {
       queries.push({
         id: `title-case-${item.caseId}`,
@@ -204,10 +204,29 @@ async function testnetProofs(
           [new Address(item.escrow).toScVal()],
           networkPassphrase,
         ),
+        recorded: {
+          verdict: item.verdict,
+          pull: item.pull,
+          probe: item.probe,
+          ...(item.date ? { date: item.date } : {}),
+        },
       });
     }
   }
-  return { rpcUrl, queries };
+  return {
+    rpcUrl,
+    queries,
+    noteBalance: {
+      contractId: contracts.note,
+      pool: contracts.pool,
+      transaction: proofTransaction(
+        contracts.note,
+        "balance",
+        [new Address(contracts.pool).toScVal()],
+        networkPassphrase,
+      ),
+    },
+  };
 }
 
 export default defineConfig(async ({ command }) => {

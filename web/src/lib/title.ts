@@ -92,14 +92,25 @@ export function verdictLabel(verdict: TitleVerdict): string {
 export function verdictExplanation(verdict: TitleVerdict): string {
   switch (verdict) {
     case "Delivered":
-      return "The pull succeeded; the underwriter's shares reached the recipient.";
+      return "The pull succeeded; the sender's shares reached the receiver.";
     case "BorrowerSide":
-      return "The pull hit an asset fault and the probe then returned ProbeOk (#9001): the fault is on the borrower's side.";
+      return "The pull hit an asset fault and the probe then returned ProbeOk (#9001): the fault is on the receiver's side.";
     case "UnderwriterSide":
-      return "Both the pull and the probe hit an allowlisted Stellar Asset Contract fault: the fault is on the underwriter's side.";
+      return "Both the pull and the probe hit an allowlisted Stellar Asset Contract fault: the fault is on the sender's side.";
     case "Inconclusive":
       return "The failure is outside the allowlist (for example AlreadyPulled #9003 or a host error). No side is blamed.";
   }
+}
+
+export function isAlreadyDelivered(
+  verdict: TitleVerdict | null,
+  pull: OutcomeRecord | null,
+): boolean {
+  return (
+    verdict === "Inconclusive" &&
+    pull?.tag === "Contract" &&
+    pull.code === 9003
+  );
 }
 
 /**
@@ -463,20 +474,48 @@ export function recordedEventsForEscrow(
 }
 
 const FAILING_CASE_LABELS: Record<string, string> = {
-  "1": "Seller's shares are locked by a sell offer",
-  "2": "Buyer's trustline limit is too low",
-  "3": "Buyer has no trustline",
+  "1": "Shares tied up in a sell order",
+  "2": "Receiver's limit too low",
+  "3": "Receiver not set up",
 };
+
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+function recordedDateLabel(history: TitleHistoryView): string | undefined {
+  const raw = history.run?.date ?? history.recordedAt;
+  if (!raw) return undefined;
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) return undefined;
+  const date = new Date(parsed);
+  return `${date.getUTCDate()} ${SHORT_MONTHS[date.getUTCMonth()] ?? ""}`.trim();
+}
 
 export interface RecordedFailingEscrow {
   caseId: string;
   escrow: string;
   label: string;
+  verdict: "UnderwriterSide" | "BorrowerSide";
+  pull: OutcomeRecord;
+  probe: OutcomeRecord | null;
+  date?: string;
 }
 
 /**
  * Recorded delivery cases that name a side and belong to the desk currently in
- * the deployment file. The recorded answer is never returned here.
+ * the deployment file. The live answer is never returned here.
  */
 export function recordedFailingEscrows(
   history: TitleHistoryView,
@@ -493,12 +532,18 @@ export function recordedFailingEscrows(
     ) {
       continue;
     }
+    if (!event.pull) continue;
     if (seen.has(event.escrow)) continue;
     seen.add(event.escrow);
+    const date = recordedDateLabel(history);
     cases.push({
       caseId: event.caseId,
       escrow: event.escrow,
       label: FAILING_CASE_LABELS[event.caseId] ?? event.caseLabel,
+      verdict: event.verdict,
+      pull: event.pull,
+      probe: event.probe,
+      ...(date ? { date } : {}),
     });
   }
   return cases.sort(
@@ -625,50 +670,50 @@ export function buildTitleReadiness(
   if (inputs.sellerTrustline === false) {
     checks.push({
       id: "seller-authorization",
-      label: "Underwriter authorization",
+      label: "Sender authorization",
       status: "blocked",
       value: "no trustline",
-      detail: "The underwriter has no trustline for this asset (SAC #13).",
+      detail: "The sender has no trustline for this asset (SAC #13).",
     });
   } else if (inputs.sellerAuthorized === true) {
     checks.push({
       id: "seller-authorization",
-      label: "Underwriter authorization",
+      label: "Sender authorization",
       status: "ok",
       value: "authorized",
-      detail: "The asset issuer has authorized the underwriter's trustline.",
+      detail: "The asset issuer has authorized the sender's trustline.",
     });
   } else if (inputs.sellerAuthorized === false) {
     checks.push({
       id: "seller-authorization",
-      label: "Underwriter authorization",
+      label: "Sender authorization",
       status: "blocked",
       value: "not authorized",
       detail:
-        "The underwriter's trustline is not authorized (SAC #11); the issuer must authorize it.",
+        "The sender's trustline is not authorized (SAC #11); the issuer must authorize it.",
     });
   } else {
     checks.push({
       id: "seller-authorization",
-      label: "Underwriter authorization",
+      label: "Sender authorization",
       status: "unknown",
       value: "unknown",
-      detail: "The underwriter's authorization could not be read.",
+      detail: "The sender's authorization could not be read.",
     });
   }
 
   if (inputs.sellerTrustline === false) {
     checks.push({
       id: "seller-shares",
-      label: "Available seller shares",
+      label: "Available sender shares",
       status: "blocked",
       value: "no trustline",
-      detail: "The underwriter has no trustline for this asset (SAC #13).",
+      detail: "The sender has no trustline for this asset (SAC #13).",
     });
   } else if (available !== null && inputs.sellerTrustlineInfo) {
     checks.push({
       id: "seller-shares",
-      label: "Available seller shares",
+      label: "Available sender shares",
       status: available >= shares ? "ok" : "blocked",
       value: sharesText(available),
       detail: `Trustline balance ${sharesText(inputs.sellerTrustlineInfo.balance)} minus selling liabilities ${sharesText(inputs.sellerTrustlineInfo.sellingLiabilities)} leaves ${sharesText(available)} available for the ${sharesText(shares)} delivery.`,
@@ -676,7 +721,7 @@ export function buildTitleReadiness(
   } else if (inputs.sellerBalance !== null) {
     checks.push({
       id: "seller-shares",
-      label: "Available seller shares",
+      label: "Available sender shares",
       status: "unknown",
       value: sharesText(inputs.sellerBalance),
       detail:
@@ -685,10 +730,10 @@ export function buildTitleReadiness(
   } else {
     checks.push({
       id: "seller-shares",
-      label: "Available seller shares",
+      label: "Available sender shares",
       status: "unknown",
       value: "unknown",
-      detail: "The underwriter's share balance could not be read.",
+      detail: "The sender's share balance could not be read.",
     });
   }
 
@@ -705,7 +750,7 @@ export function buildTitleReadiness(
       value: sharesText(sellingLiabilities ?? 0n),
       detail:
         sellingLiabilities === 0n
-          ? "The underwriter has no selling liabilities on this asset."
+          ? "The sender has no selling liabilities on this asset."
           : `A resting SDEX sell offer locks ${sharesText(sellingLiabilities ?? 0n)}. The SAC balance still reports the full balance, so balance alone does not prove deliverability.`,
     });
   } else {
@@ -716,7 +761,7 @@ export function buildTitleReadiness(
       value: "unknown",
       detail:
         inputs.horizonError ??
-        "Horizon trustline data for the underwriter could not be read.",
+        "Horizon trustline data for the sender could not be read.",
     });
   }
 
@@ -729,7 +774,7 @@ export function buildTitleReadiness(
       detail:
         inputs.allowance >= shares
           ? `The escrow is approved to spend the ${sharesText(shares)} delivery.`
-          : `The allowance is below ${sharesText(shares)}; an expired allowance reads as 0. The underwriter must approve the escrow.`,
+          : `The allowance is below ${sharesText(shares)}; an expired allowance reads as 0. The sender must approve the escrow.`,
     });
   } else {
     checks.push({
@@ -828,10 +873,7 @@ export function buildTitleReadiness(
     const verdict = verdictTag(inputs.simulated);
     const pull = toOutcomeRecord(inputs.simulated.pull);
     const probe = toOutcomeRecord(inputs.simulated.probe);
-    const alreadyDelivered =
-      verdict === "Inconclusive" &&
-      pull.tag === "Contract" &&
-      pull.code === 9003;
+    const alreadyDelivered = isAlreadyDelivered(verdict, pull);
     const simulationStatus: ReadinessStatus =
       alreadyDelivered || verdict === "Delivered"
         ? "ok"
@@ -864,11 +906,10 @@ export function buildTitleReadiness(
   const simulatedPull = inputs.simulated
     ? toOutcomeRecord(inputs.simulated.pull)
     : null;
-  const alreadyDelivered =
-    inputs.simulated !== null &&
-    verdictTag(inputs.simulated) === "Inconclusive" &&
-    simulatedPull?.tag === "Contract" &&
-    simulatedPull.code === 9003;
+  const alreadyDelivered = isAlreadyDelivered(
+    inputs.simulated ? verdictTag(inputs.simulated) : null,
+    simulatedPull,
+  );
   const hasBlocked = checks.some((check) => check.status === "blocked");
   const hasUnknown = checks.some((check) => check.status === "unknown");
   const status = alreadyDelivered
