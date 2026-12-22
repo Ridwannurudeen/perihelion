@@ -39,9 +39,9 @@
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
-    panic_with_error, token,
+    panic_with_error, token, vec,
     xdr::ToXdr,
-    vec, Address, BytesN, ContractExecutable, Env, IntoVal, Symbol,
+    Address, BytesN, ContractExecutable, Env, IntoVal, Symbol,
 };
 
 const DAY_IN_LEDGERS: u32 = 17280;
@@ -68,6 +68,7 @@ pub enum CoverError {
     RedeemTooEarly = 12,
     PayoutBelowMin = 13,
     ZeroPayout = 14,
+    OracleDecimalsTooLow = 15,
 }
 
 mod blend {
@@ -85,6 +86,11 @@ pub trait Note {
 pub trait Governor {
     fn note(e: Env) -> Address;
     fn cash(e: Env) -> Address;
+}
+
+#[contractclient(name = "OracleClient")]
+pub trait Oracle {
+    fn decimals(e: Env) -> u32;
 }
 
 #[contracttype]
@@ -340,10 +346,12 @@ impl Cover {
         if pool.get_reserve(&config.note).config.l_factor != 0 {
             panic_with_error!(&e, CoverError::NoteBorrowable);
         }
+        let oracle = OracleClient::new(&e, &pool.get_config().oracle);
+        if oracle.decimals() < 14 {
+            panic_with_error!(&e, CoverError::OracleDecimalsTooLow);
+        }
         let global: u64 = e.storage().instance().get(&Key::LoanCounter).unwrap_or(0);
-        e.storage()
-            .instance()
-            .set(&Key::LoanCounter, &(global + 1));
+        e.storage().instance().set(&Key::LoanCounter, &(global + 1));
         let buyer_key = Key::BuyerLoanCounter(buyer.clone());
         let counter: u64 = e.storage().persistent().get(&buyer_key).unwrap_or(0);
         e.storage().persistent().set(&buyer_key, &(counter + 1));

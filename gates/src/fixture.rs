@@ -18,6 +18,7 @@ use soroban_sdk::{
 use crate::blend::{backstop, comet, emitter, oracle, pool, pool_factory};
 
 pub const SCALAR_7: i128 = 1_000_0000;
+pub const SCALAR_14: i128 = 100_000_000_000_000;
 
 /// The deterministic escrow address the cover derives for `buyer`'s
 /// `counter`-th loan: the SHA-256 of the XDR of `(buyer, counter)`.
@@ -75,6 +76,7 @@ pub struct Fixture<'a> {
     pub backstop: backstop::Client<'a>,
     pub pool: pool::Client<'a>,
     pub factory_id: Address,
+    pub oracle_decimals: std::cell::Cell<u32>,
 }
 
 fn reserve_config(index: u32, c_factor: u32, l_factor: u32, max_util: u32) -> pool::ReserveConfig {
@@ -197,10 +199,10 @@ impl<'a> Fixture<'a> {
                     oracle::Asset::Stellar(usdc.id.clone()),
                     oracle::Asset::Stellar(gated.id.clone()),
                 ],
-                &7,
+                &14,
                 &300,
             );
-            oracle.set_price_stable(&vec![&e, SCALAR_7, SCALAR_7]);
+            oracle.set_price_stable(&vec![&e, SCALAR_14, SCALAR_14]);
         }
 
         let pool_id = factory.deploy(
@@ -210,7 +212,7 @@ impl<'a> Fixture<'a> {
             &oracle_id,
             &0_1000000,
             &4,
-            &(1 * SCALAR_7),
+            &SCALAR_14,
         );
         let pool = pool::Client::new(&e, &pool_id);
 
@@ -239,10 +241,10 @@ impl<'a> Fixture<'a> {
                     oracle::Asset::Stellar(usdc.id.clone()),
                     oracle::Asset::Stellar(note.id.clone()),
                 ],
-                &7,
+                &14,
                 &300,
             );
-            oracle.set_price_stable(&vec![&e, SCALAR_7, SCALAR_7]);
+            oracle.set_price_stable(&vec![&e, SCALAR_14, SCALAR_14]);
         }
 
         // Reserves are set while the pool is in setup, when changes apply at once.
@@ -300,7 +302,38 @@ impl<'a> Fixture<'a> {
             backstop,
             pool,
             factory_id,
+            oracle_decimals: std::cell::Cell::new(14),
         }
+    }
+
+    fn oracle_price(&self, price_7: i128) -> i128 {
+        let decimals = self.oracle_decimals.get();
+        if decimals >= 7 {
+            price_7 * 10i128.pow(decimals - 7)
+        } else {
+            price_7 / 10i128.pow(7 - decimals)
+        }
+    }
+
+    /// Reconfigure the market oracle at `decimals` and reset both prices to
+    /// 1.00. Tests use 7 to exercise the old coarse-price behaviour directly.
+    pub fn set_oracle_decimals(&self, decimals: u32) {
+        let e = &self.env;
+        let listed = self.pool.get_reserve_list();
+        let collateral = if listed.contains(&self.note.id) {
+            oracle::Asset::Stellar(self.note.id.clone())
+        } else {
+            oracle::Asset::Stellar(self.gated.id.clone())
+        };
+        self.oracle.set_data(
+            &self.admin,
+            &oracle::Asset::Other(Symbol::new(e, "USD")),
+            &vec![e, oracle::Asset::Stellar(self.usdc.id.clone()), collateral],
+            &decimals,
+            &300,
+        );
+        self.oracle_decimals.set(decimals);
+        self.set_note_price(SCALAR_7);
     }
 
     /// An investor the issuer has approved, holding `amount` GATED.
@@ -320,13 +353,15 @@ impl<'a> Fixture<'a> {
     }
 
     pub fn set_gated_price(&self, price: i128) {
-        self.oracle
-            .set_price_stable(&vec![&self.env, SCALAR_7, price]);
+        let unit = self.oracle_price(SCALAR_7);
+        let scaled = self.oracle_price(price);
+        self.oracle.set_price_stable(&vec![&self.env, unit, scaled]);
     }
 
     pub fn set_note_price(&self, price: i128) {
-        self.oracle
-            .set_price_stable(&vec![&self.env, SCALAR_7, price]);
+        let unit = self.oracle_price(SCALAR_7);
+        let scaled = self.oracle_price(price);
+        self.oracle.set_price_stable(&vec![&self.env, unit, scaled]);
     }
 
     /// Advance `blocks` ledgers at 5 seconds each.
@@ -631,7 +666,7 @@ impl<'a> CoverFixture<'a> {
             &oracle_id,
             &0_1000000,
             &4,
-            &(1 * SCALAR_7),
+            &SCALAR_14,
         );
         let pool = pool::Client::new(&e, &pool_id);
 
@@ -659,10 +694,10 @@ impl<'a> CoverFixture<'a> {
                 oracle::Asset::Stellar(usdc.id.clone()),
                 oracle::Asset::Stellar(note.id.clone()),
             ],
-            &7,
+            &14,
             &300,
         );
-        oracle.set_price_stable(&vec![&e, SCALAR_7, SCALAR_7]);
+        oracle.set_price_stable(&vec![&e, SCALAR_14, SCALAR_14]);
 
         pool.queue_set_reserve(
             &usdc.id,
@@ -770,6 +805,7 @@ impl<'a> CoverFixture<'a> {
                 backstop,
                 pool,
                 factory_id,
+                oracle_decimals: std::cell::Cell::new(14),
             },
             cover_id,
             cover,

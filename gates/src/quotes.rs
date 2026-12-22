@@ -10,7 +10,7 @@ use reserve_quote::{
 use soroban_sdk::{
     testutils::{storage::Instance as _, Address as _, Ledger as _, MockAuth, MockAuthInvoke},
     xdr::{LedgerKey, ScAddress, ScErrorCode, ScErrorType, ScVal},
-    Address, BytesN, Env, Error, IntoVal,
+    Address, Env, Error, IntoVal,
 };
 
 use crate::fixture::*;
@@ -938,7 +938,10 @@ fn wrong_escrow_hint_reverts_atomically_and_quote_stays_usable() {
     assert_eq!(quote.status(), QuoteStatus::Drawn);
     assert_eq!(quote.escrow(), good_escrow);
     assert_eq!(usdc(&m, &provider), PREMIUM);
-    assert_eq!(usdc(&m, &quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0)), RESERVE);
+    assert_eq!(
+        usdc(&m, &quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0)),
+        RESERVE
+    );
 }
 
 #[test]

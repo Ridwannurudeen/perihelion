@@ -8,7 +8,7 @@ use covered_escrow::{CoveredEscrowClient, Status};
 use issuer_controller::IssuerControllerClient;
 use soroban_sdk::{
     testutils::{Address as _, AuthorizedFunction, MockAuth, MockAuthInvoke},
-    vec, Address, BytesN, Env, IntoVal, Symbol, Val, Vec,
+    vec, Address, Env, IntoVal, Symbol, Val, Vec,
 };
 
 use crate::fixture::*;
@@ -72,7 +72,7 @@ fn setup_market() -> Market<'static> {
             crate::blend::oracle::Asset::Stellar(cf.f.usdc.id.clone()),
             crate::blend::oracle::Asset::Stellar(cf.f.note.id.clone()),
         ],
-        &7,
+        &14,
         &300,
     );
     cf.f.set_note_price(SCALAR_7);
@@ -439,7 +439,15 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
         e.auths().is_empty(),
         "second authorize_escrow is permissionless"
     );
-    sign_escrow_open_for(e, &f.gated.id, &escrow2_id, &m.borrower2, &m.buyer2, COLLATERAL, LOAN);
+    sign_escrow_open_for(
+        e,
+        &f.gated.id,
+        &escrow2_id,
+        &m.borrower2,
+        &m.buyer2,
+        COLLATERAL,
+        LOAN,
+    );
     let escrow2 = CoveredEscrowClient::new(e, &escrow2_id);
     escrow2.open(&COLLATERAL, &LOAN);
     e.mock_all_auths();

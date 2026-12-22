@@ -1,6 +1,7 @@
 //! Happy paths for variant B: the covered loan over a NOTE reserve. GATED
 //! stays in the per-loan escrow; the cover mints NOTE 1:1 against it.
 
+use cover::CoverError;
 use covered_escrow::{CoveredEscrowClient, EscrowError, Status};
 use soroban_sdk::{
     auth::{Context, CustomAccountInterface},
@@ -9,7 +10,7 @@ use soroban_sdk::{
     testutils::{Address as _, Events, Ledger as _, MockAuth, MockAuthInvoke},
     vec,
     xdr::{ScErrorCode, ScErrorType},
-    Address, BytesN, Env, Error, IntoVal, Map, Symbol, Val, Vec,
+    Address, Env, Error, IntoVal, Map, Symbol, Val, Vec,
 };
 
 use crate::blend::pool;
@@ -2023,6 +2024,126 @@ fn settle_rejects_negative_topup_and_refunds_unused_large_topup() {
     assert_eq!(f.usdc.token.balance(&c.buyer), RESERVE - debt);
     assert_eq!(f.gated.token.balance(&c.buyer), COLLATERAL);
     assert_eq!(f.usdc.token.balance(&escrow_id), 0);
+}
+
+#[test]
+fn open_loan_refuses_coarse_oracle() {
+    let cf = CoverFixture::new_without_snapshots();
+    let f = &cf.f;
+    let e = &f.env;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    f.set_oracle_decimals(7);
+    assert_eq!(f.oracle.decimals(), 7);
+    let maturity = e.ledger().timestamp() + 30 * 24 * 3600;
+
+    let result = cf
+        .cover
+        .try_open_loan(&borrower, &buyer, &RESERVE, &maturity);
+    assert_eq!(
+        result.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::OracleDecimalsTooLow as u32)
+    );
+    assert_eq!(f.usdc.token.balance(&buyer), RESERVE);
+    assert_eq!(f.gated.token.balance(&borrower), COLLATERAL);
+    assert_eq!(cf.cover.pooled_notes(), 0);
+}
+
+fn dust_then_del_auction(c: &Covered) {
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = c.escrow.address.clone();
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_id);
+    f.jump_blocks(501);
+    f.set_note_price(0_9000000);
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![e, f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE)],
+    );
+    let fills = vec![
+        e,
+        f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99),
+        f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99),
+        f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99),
+        f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99),
+        f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99),
+    ];
+    f.pool.submit(&liquidator, &liquidator, &liquidator, &fills);
+    let auction = f.pool.get_auction(&0, &escrow_id);
+    assert!(auction.bid.is_empty());
+    let kept = note_backing(f, &escrow_id);
+    assert_eq!(kept, 1, "repeated free fills leave one stroop of NOTE");
+    e.mock_auths(&[]);
+    f.pool.del_auction(&0, &escrow_id);
+    e.mock_all_auths();
+    assert!(f.pool.try_get_auction(&0, &escrow_id).is_err());
+}
+
+#[test]
+fn fourteen_decimal_oracle_lets_dust_auction_restart_and_settle() {
+    for status in [0, ON_ICE, FROZEN] {
+        let c = open_covered_fast(COLLATERAL, 850 * SCALAR_7, RESERVE);
+        let f = &c.cf.f;
+        let e = &f.env;
+        let escrow_id = c.escrow.address.clone();
+        dust_then_del_auction(&c);
+        let auction = f.start_note_liquidation(&escrow_id);
+        if status != 0 {
+            set_backstop_status(&c.cf, status);
+        }
+        align_to_elapsed(f, auction.block, 400);
+        f.set_note_price(0_9000000);
+        let stranger = Address::generate(e);
+        sign_settle(&c, &stranger, 0);
+        let result = c.escrow.try_settle(&stranger, &0);
+        e.mock_all_auths();
+        assert_eq!(result, Ok(Ok(())), "status {status}");
+        settled_empty(&c);
+        claim_final(&c);
+        assert_eq!(f.usdc.token.balance(&c.buyer), RESERVE, "status {status}");
+        assert_eq!(f.gated.token.balance(&c.buyer), 1, "status {status}");
+        assert!(backstop_debt(f) > 0, "status {status}");
+    }
+}
+
+#[test]
+fn coarse_oracle_dust_lock_still_present_on_escrow_directly() {
+    let c = open_covered_fast(COLLATERAL, 850 * SCALAR_7, RESERVE);
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = c.escrow.address.clone();
+    f.set_oracle_decimals(7);
+    dust_then_del_auction(&c);
+
+    let usdc = soroban_sdk::vec![e, f.usdc.id.clone()];
+    let note = soroban_sdk::vec![e, f.note.id.clone()];
+    for percent in (1..=100u32).rev() {
+        assert!(
+            !matches!(
+                f.pool
+                    .try_new_auction(&0, &escrow_id, &usdc, &note, &percent),
+                Ok(Ok(_))
+            ),
+            "7-decimal oracle accepted a new {percent}% auction"
+        );
+    }
+    let stranger = Address::generate(e);
+    sign_settle(&c, &stranger, 0);
+    let result = c.escrow.try_settle(&stranger, &0);
+    e.mock_all_auths();
+    assert_eq!(
+        result.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::NotSettleable as u32)
+    );
+    assert_eq!(c.escrow.loan().status, Status::Open);
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
+    assert_eq!(f.usdc.token.balance(&c.buyer), 0);
 }
 
 #[test]

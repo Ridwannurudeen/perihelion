@@ -13,7 +13,7 @@ use soroban_sdk::{
     testutils::{Address as _, Ledger as _, MockAuth, MockAuthInvoke},
     vec,
     xdr::{ScErrorCode, ScErrorType},
-    Address, BytesN, Env, Error, IntoVal, Symbol,
+    Address, Env, Error, IntoVal, Symbol,
 };
 use valuation_guard::{
     Admission, DealerQuote, GuardError, Policy, PriceObservation, ValuationGuard,
@@ -1280,7 +1280,14 @@ fn direct_cover_admits_while_guard_rejects_impaired_backing() {
     let direct_escrow = CoveredEscrowClient::new(e, &direct_escrow_id);
     assert_eq!(direct_escrow.loan().status, Status::Funded);
     f.usdc.admin.mint(&new_borrower, &(10 * SCALAR_7));
-    sign_open_escrow(e, &direct_escrow_id, &f.gated.id, &new_borrower, &new_buyer, COLLATERAL);
+    sign_open_escrow(
+        e,
+        &direct_escrow_id,
+        &f.gated.id,
+        &new_borrower,
+        &new_buyer,
+        COLLATERAL,
+    );
     direct_escrow.open(&COLLATERAL, &LOAN);
     e.mock_all_auths();
     assert_eq!(direct_escrow.loan().status, Status::Open);
