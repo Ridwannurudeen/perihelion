@@ -396,7 +396,12 @@ function ReadinessChecks({ report }: { report: TitleReadinessReport }) {
       </ul>
       {report.simulated ? (
         <p className="title-readiness-sim">
-          Simulated deliver: <strong>{verdictLabel(verdictTag(report.simulated))}</strong>{" "}
+          Simulated deliver:{" "}
+          <strong>
+            {report.status === "delivered"
+              ? "Already delivered"
+              : verdictLabel(verdictTag(report.simulated))}
+          </strong>{" "}
           · pull {describeOutcome(toOutcomeRecord(report.simulated.pull))} ·
           probe {describeOutcome(toOutcomeRecord(report.simulated.probe))}
         </p>
@@ -651,7 +656,7 @@ export function TitleMode({
                 title={`TitleDesk is not in ${network.file.replace(/^\//, "")}`}
               >
                 The covered-loan ids loaded, but this file has no{" "}
-                <code>titleDesk</code> contract id. Title mode stays empty until
+                <code>titleDesk</code> contract id. This page stays empty until
                 the deployment adds it. No placeholder desk is used.
               </Notice>
             )}
