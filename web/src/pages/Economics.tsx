@@ -69,11 +69,18 @@ export default function Economics() {
           buyer’s reserve pays at most 500 USDC and the caller must provide the
           other 100 USDC. When a qualifying cover fill runs, the caller’s
           shortfall is calculated against the cover’s actual auction bid instead:
-          a 425 USDC bid against a 500 USDC buyer share needs no top-up. Only the
-          buyer can cancel before the borrower draws funds. After that, the buyer can call for settlement during a live
-          auction or after maturity. If the shortfall exceeds the caller’s{" "}
-          <code>max_topup</code>, settlement fails. The reserve can stay locked
-          until someone covers the difference or the borrower repays.
+          a 425 USDC bid against a 500 USDC buyer share needs no top-up. The
+          auction must be at least 200 ledgers old and its lot must be all the
+          remaining NOTE. The caller signs a constant <code>max_topup</code>;
+          the contract checks the expected shortfall against it, pulls the whole
+          max_topup once and refunds the unused part after the call. If the
+          shortfall exceeds <code>max_topup</code>, settlement fails. Only the
+          buyer can cancel before the borrower draws funds. After that, anyone
+          can settle once a liquidation auction is live, the loan matures, or
+          the loan has no debt left. After a debt-free settlement, leftover
+          GATED above orphaned NOTE backing is reserved for the borrower, not
+          the buyer. The reserve can stay locked until someone covers the
+          difference or the borrower repays.
         </p>
       </section>
       <section id="quoted-reserve">
@@ -237,9 +244,17 @@ export default function Economics() {
           full-reserve loan, zero and 4,271-stroop top-ups fail{" "}
           <code>TopupTooLow</code> against the 4,272-stroop (0.0004272 USDC)
           shortfall, while 4,272 stroops succeeds with the buyer spending
-          850.0000000 USDC and receiving 1,000 GATED. On ice or frozen, age 300
-          fails <code>AuctionDecaying</code> and age 500 succeeds with the
-          buyer spending 850.0007111 USDC and backstop change 0.
+          850.0000000 USDC and receiving 1,000 GATED; settle pulls the whole
+          signed <code>max_topup</code> once and refunds the unused part. On ice
+          or frozen, age 300 fails <code>AuctionDecaying</code> and age 500
+          succeeds with the buyer spending 850.0007111 USDC and backstop change
+          0.{" "}
+          <code>stranger_settles_zero_debt_with_collateral_left_before_maturity</code>{" "}
+          and{" "}
+          <code>debt_free_leftover_gated_belongs_to_borrower_after_maturity</code>{" "}
+          show the debt-free trigger and the borrower leftover, and{" "}
+          <code>fourteen_decimal_oracle_lets_dust_auction_restart_and_settle</code>{" "}
+          shows a new 100% auction after a stale delete settling once decayed.
         </p>
         <p>
           The pool is never authorized for GATED and holds 0 raw GATED at every

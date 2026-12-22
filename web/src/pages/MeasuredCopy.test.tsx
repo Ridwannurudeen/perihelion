@@ -42,3 +42,44 @@ describe("freeze comparison copy", () => {
     );
   });
 });
+
+describe("settle rule copy matches the frozen contracts", () => {
+  const settleRule = "a liquidation auction is live, the loan matures, or the loan has no debt left";
+
+  it("names the settle rule on How, Security and Market", () => {
+    const how = renderToStaticMarkup(createElement(How));
+    expect(how).toContain(settleRule);
+    const security = renderToStaticMarkup(createElement(Security));
+    expect(security).toContain(`once ${settleRule}`);
+    const market = renderToStaticMarkup(createElement(Market));
+    expect(market).toContain(settleRule);
+  });
+
+  it("explains the whole max top-up pull, the 200-ledger fill age and the borrower leftover", () => {
+    const how = renderToStaticMarkup(createElement(How));
+    expect(how).toContain("pulls the whole max top-up once");
+    expect(how).toContain("refunds the unused part");
+    expect(how).toContain("at least 200 ledgers old");
+    expect(how).toContain("reserved for the borrower");
+    expect(how).not.toContain("no debt and no collateral");
+
+    const economics = renderToStaticMarkup(createElement(Economics));
+    expect(economics).toContain("pulls the whole max_topup once");
+    expect(economics).toContain("refunds the unused part");
+    expect(economics).toContain("at least 200 ledgers old");
+    expect(economics).toContain("reserved for the borrower");
+    expect(economics).not.toContain("no debt and no collateral");
+
+    const security = renderToStaticMarkup(createElement(Security));
+    expect(security).not.toContain("change the backstop take rate");
+    expect(security).toContain("keep or lower the backstop take rate");
+    for (const gateTest of [
+      "stranger_settles_zero_debt_with_collateral_left_before_maturity",
+      "debt_free_leftover_gated_belongs_to_borrower_after_maturity",
+      "fourteen_decimal_oracle_lets_dust_auction_restart_and_settle",
+    ]) {
+      expect(security).toContain(gateTest);
+      expect(economics).toContain(gateTest);
+    }
+  });
+});

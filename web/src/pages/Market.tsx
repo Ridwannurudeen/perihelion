@@ -351,12 +351,13 @@ export default function Market() {
           Perihelion asks a buyer to commit USDC to a specific loan before the
           borrower draws funds. That is reserve cash for conditional settlement
           and recovery, not a guaranteed exit price. The borrower can repay at
-          any time; anyone else can call <code>settle</code> only after
-          maturity or while a liquidation auction is live, subject to funding
-          and pool state. On an on-ice or frozen pool, ordinary exits with a
-          live auction wait during elapsed ledgers 201–499. The caller must
-          cover any shortfall above the usable reserve and has no on-chain
-          right to reimbursement.
+          any time; anyone else can call <code>settle</code> once a liquidation
+          auction is live, the loan matures, or the loan has no debt left,
+          subject to funding and pool state. On an on-ice or frozen pool,
+          ordinary exits with a live auction wait during elapsed ledgers
+          201–499. The caller signs a constant max top-up; the contract pulls
+          the whole limit and refunds the unused part, and the caller has no
+          on-chain right to reimbursement.
         </p>
         <p>
           GATED stays in escrow. Blend sees only NOTE, a restricted receipt.

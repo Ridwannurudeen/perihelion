@@ -54,7 +54,7 @@ export interface ZeroDebtExitPreview {
   orphanBacking: bigint | null;
   /** GATED already reserved for the borrower's deferred withdrawal. */
   reservedBorrower: bigint;
-  /** GATED distributable to the borrower on repay or buyer claim on settle. */
+  /** GATED above orphan backing, reserved for the borrower on repay and settle. */
   distributable: bigint | null;
   unknownReason: string | null;
 }
@@ -62,9 +62,9 @@ export interface ZeroDebtExitPreview {
 /**
  * Expected distributable GATED in the zero-debt residual-collateral state.
  * Repay/settle withdraw and burn the escrow's NOTE, move one GATED per
- * orphaned NOTE to the cover, keep the borrower's reserved balance, and only
- * the excess reaches the borrower (repay) or buyer claim (settle). Returns
- * null when the loan is not in that state.
+ * orphaned NOTE to the cover, and reserve the excess above orphan backing
+ * for the borrower through BorrowerGated. Returns null when the loan is not
+ * in that state.
  */
 export function zeroDebtExitPreview(
   input: ZeroDebtExitInput,

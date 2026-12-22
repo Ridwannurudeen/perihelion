@@ -142,21 +142,25 @@ export default function How() {
         <h2>Settle and claim</h2>
         <p>
           The borrower can call <code>settle(caller, max_topup)</code> at any
-          time while the loan is open. Anyone else can do so only at maturity or
-          later, or during a live liquidation auction. The caller signs and pays
-          any shortfall up to the limit they set, with no on-chain right to
-          reimbursement.
+          time while the loan is open. Anyone else can call it once a
+          liquidation auction is live, the loan matures, or the loan has no debt
+          left. The caller signs a constant <code>max_topup</code>. The
+          contract checks the expected shortfall against it first, pulls the
+          whole max top-up once, and refunds the unused part after the call; the
+          caller has no on-chain right to reimbursement.
         </p>
         <p>
           Normally, the escrow uses the buyer’s reserve and any top-up to clear
           the debt, closes the auction and burns the NOTE it recovers. After a
           partial fill, the buyer’s cash is capped at{" "}
           <code>min(reserve, reserve × kept ÷ collateral)</code>; if the
-          remaining auction covers all remaining collateral and debt exceeds
-          that share, the cover can fill the discounted bid. Blend moves
-          residual debt to its backstop. A liquidation fill does not eliminate
-          the debt: matching debt moves to the bidder and residual debt can move
-          to the backstop.
+          remaining auction covers all remaining collateral, the debt exceeds
+          that share and the auction is at least 200 ledgers old, the cover can
+          fill the discounted bid. Blend moves residual debt to its backstop. A
+          liquidation fill does not eliminate the debt: matching debt moves to
+          the bidder and residual debt can move to the backstop. After a
+          debt-free settlement, any GATED left above orphaned NOTE backing is
+          reserved for the borrower, not paid to the buyer.
         </p>
         <p>
           For ordinary exits on an on-ice or frozen pool with a live auction, the
@@ -164,8 +168,8 @@ export default function How() {
           201–499 wait with <code>AuctionDecaying</code>; from 500 the escrow
           deletes the stale auction and exits at the full debt. On an active
           pool the normal auction deletion path applies. A qualifying bad-debt
-          fill executes before ordinary auction clearing and can have a zero bid
-          from elapsed ledger 400.
+          fill needs the auction to be at least 200 ledgers old and can have a
+          zero bid from elapsed ledger 400.
         </p>
         <p>
           Once the loan is <strong>Settled</strong>, only the buyer can call{" "}

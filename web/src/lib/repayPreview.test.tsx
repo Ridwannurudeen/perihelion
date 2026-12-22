@@ -214,7 +214,9 @@ describe("unknown zero-debt residual collateral previews", () => {
       "the burn and backing amounts cannot be established from this snapshot",
     );
     expect(rendered).toContain("Settle withdraws and burns the NOTE it can establish");
+    expect(rendered).toContain("for the borrower&#x27;s withdrawal");
     expect(rendered).not.toContain("burns 500.00 NOTE, reserves 0.00 GATED");
+    expect(rendered).not.toContain("no debt and no collateral");
   });
 
   it("blocks settle signing when the caller holds less than the whole max top-up", () => {

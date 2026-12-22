@@ -268,9 +268,9 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
           <span className="action-tag">escrow.open</span>
         </div>
         <p className="action-copy">
-          The borrower posts GATED. The cover mints NOTE 1:1 to the escrow,
-          Blend accepts that NOTE as collateral, and the escrow borrows USDC to
-          the borrower.
+          The borrower posts GATED and the buyer co-signs this exact draw. The
+          cover mints NOTE 1:1 to the escrow, Blend accepts that NOTE as
+          collateral, and the escrow borrows USDC to the borrower.
         </p>
         {snapshot ? (
           <div className="inline-figures">
@@ -444,8 +444,8 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
                   ? `${formatAmount(zeroDebtExit.reservedBorrower, "GATED")} is already reserved for your deferred withdrawal and stays yours. `
                   : ""}
                 {zeroDebtExit.distributable !== null
-                  ? `Repay returns the remaining ${formatAmount(zeroDebtExit.distributable, "GATED")} to you as borrower and the reserve to the buyer. Settling instead leaves that remaining ${formatAmount(zeroDebtExit.distributable, "GATED")} for the buyer's claim.`
-                  : `The exact remaining GATED cannot be established from this snapshot: ${zeroDebtExit.unknownReason ?? "the NOTE backing is unknown"}. On repay the excess above orphan backing and reserved borrower GATED goes to you as borrower; on settle it goes to the buyer's claim.`}
+                  ? `Repay returns the remaining ${formatAmount(zeroDebtExit.distributable, "GATED")} to you as borrower and the reserve to the buyer. Settling instead reserves that remaining ${formatAmount(zeroDebtExit.distributable, "GATED")} for your deferred withdrawal too; the reserve stays for the buyer's claim.`
+                  : `The exact remaining GATED cannot be established from this snapshot: ${zeroDebtExit.unknownReason ?? "the NOTE backing is unknown"}. On repay the excess above orphan backing and reserved borrower GATED goes to you as borrower; on settle it is reserved for your deferred withdrawal.`}
               </>
             ) : (
               <>
@@ -454,9 +454,10 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
                 in Blend. On repay the escrow takes a refundable max, repays
                 nothing, refunds the unused amount, withdraws and burns the NOTE
                 it can establish, and keeps any orphaned NOTE backing reserved
-                for the cover; on settle the excess goes to the buyer&apos;s
-                claim instead. The exact NOTE burn, orphan backing and
-                remaining GATED cannot be established from this snapshot:{" "}
+                for the cover; on settle the excess above orphan backing is
+                reserved for your deferred withdrawal too. The exact NOTE burn,
+                orphan backing and remaining GATED cannot be established from
+                this snapshot:{" "}
                 {zeroDebtExit?.unknownReason ?? "the NOTE backing is unknown"}.
                 {zeroDebtExit && zeroDebtExit.reservedBorrower > 0n
                   ? ` ${formatAmount(zeroDebtExit.reservedBorrower, "GATED")} is still reserved for your deferred withdrawal and stays yours.`

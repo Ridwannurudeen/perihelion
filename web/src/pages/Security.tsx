@@ -265,8 +265,9 @@ export default function Security() {
           recovery; delivery can remain pending until the issuer authorizes the
           recipient and backing conditions permit it. Anyone cannot settle any
           loan immediately: the borrower may call <code>settle</code> at any
-          time, while anyone else is eligible only after maturity or during a
-          live liquidation auction, subject to funding and pool state.
+          time, while anyone else is eligible once a liquidation auction is
+          live, the loan matures, or the loan has no debt left, subject to
+          funding and pool state.
         </p>
         <p>
           Liquidation does not eliminate debt. The escrow can close while
@@ -357,7 +358,15 @@ export default function Security() {
           (<code>gates/src/pool_status.rs</code>) asserts zero and{" "}
           <code>shortfall - 1</code> top-ups fail <code>TopupTooLow</code>,
           exact funding succeeds, USDC nets to 0 and GATED is conserved at
-          1,000. The public testnet four-loan lifecycle stays pending.
+          1,000.{" "}
+          <code>stranger_settles_zero_debt_with_collateral_left_before_maturity</code>{" "}
+          and{" "}
+          <code>debt_free_leftover_gated_belongs_to_borrower_after_maturity</code>{" "}
+          show that a debt-free loan can settle before maturity and leftover
+          GATED is reserved for the borrower.{" "}
+          <code>fourteen_decimal_oracle_lets_dust_auction_restart_and_settle</code>{" "}
+          shows a new 100% auction after a stale delete settles once it decays.
+          The public testnet four-loan lifecycle stays pending.
         </p>
       </section>
       {guarantees.map(({ id, title, tests }) => (
@@ -409,8 +418,9 @@ export default function Security() {
             proceed without transferring GATED.
           </li>
           <li>
-            Settle during a live auction or at maturity and cover any required
-            top-up. Delete stale auctions at 500 ledgers.
+            Settle during a live auction, at maturity, or when the loan has no
+            debt left, and cover any required top-up. Delete stale auctions at
+            500 ledgers and restart a new 100% auction where configured.
           </li>
           <li>
             Complete ready redemptions for holders. The keeper defers them for
@@ -441,10 +451,10 @@ export default function Security() {
         <p>
           A liquidator can borrow other assets against seized NOTE until
           redemption. Its collateral factor starts at 0.90. The governor can
-          raise it, change the supply cap, enable or disable NOTE, adjust
-          emissions and change the backstop take rate. It can only set pool
-          status to active and can only lower minimum collateral or raise the
-          maximum position count.
+          raise it, change the supply cap, enable or disable NOTE and adjust
+          emissions, but it can only keep or lower the backstop take rate. It
+          can only set pool status to active and can only lower minimum
+          collateral or raise the maximum position count.
         </p>
         <h3>Backstop and frozen auctions</h3>
         <p>
