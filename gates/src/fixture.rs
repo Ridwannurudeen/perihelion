@@ -707,15 +707,20 @@ impl<'a> CoverFixture<'a> {
         let governor = pool_governor::PoolGovernorClient::new(&e, &governor_id);
         if handover {
             pool.propose_admin(&governor_id);
+            let matching_guard = matches!(guard, Guard::Market);
             if note_config.l_factor == 0 {
-                governor.accept_admin(&pool_id);
+                if matching_guard {
+                    governor.accept_admin(&pool_id);
+                }
             } else {
                 // The governor refuses a pool whose NOTE is already
                 // borrowable. The borrowable-NOTE controls still need it as
                 // admin, so the pool accepts on its behalf under mocked auth.
                 pool.accept_admin();
             }
-            assert_eq!(pool.get_admin(), governor_id);
+            if matching_guard || note_config.l_factor != 0 {
+                assert_eq!(pool.get_admin(), governor_id);
+            }
         }
 
         // The cover holds the shared redemption pool's GATED, so the issuer

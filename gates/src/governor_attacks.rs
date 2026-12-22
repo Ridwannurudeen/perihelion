@@ -2,7 +2,6 @@
 //! open must keep live covered loans healthy, repayable and settleable, and
 //! every path that could hurt them must fail with a named governor error.
 
-use cover::CoverError;
 use covered_escrow::{CoveredEscrowClient, Status};
 use pool_governor::GovernorError;
 use soroban_sdk::{
@@ -464,6 +463,33 @@ fn allowed_pool_and_emission_changes_keep_loans_live() {
 }
 
 #[test]
+fn accept_admin_refuses_pool_with_third_listed_asset() {
+    let cf = CoverFixture::without_governor_handover();
+    let f = &cf.f;
+    let third = f.gated.id.clone();
+    f.gated.admin.set_authorized(&f.pool.address, &true);
+    let mut config = f.pool.get_reserve(&f.note.id).config;
+    config.index = 2;
+    config.l_factor = 0;
+    config.util = 0;
+    f.pool.queue_set_reserve(&third, &config);
+    f.jump_blocks(PAST_TIMELOCK);
+    f.set_note_price(SCALAR_7);
+    f.pool.set_reserve(&third);
+    assert!(f.pool.get_reserve_list().contains(&third));
+
+    f.pool.propose_admin(&cf.governor_id);
+    let old_admin = f.pool.get_admin();
+    let refused = cf.governor.try_accept_admin(&f.pool.address);
+    assert_eq!(
+        refused.err().unwrap().unwrap(),
+        governor_error(GovernorError::UnsafeReserve)
+    );
+    assert_eq!(f.pool.get_admin(), old_admin);
+    assert_ne!(old_admin, cf.governor_id);
+}
+
+#[test]
 fn pre_handover_applied_note_update_blocks_handover() {
     let cf = CoverFixture::without_governor_handover();
     let f = &cf.f;
@@ -536,35 +562,32 @@ fn unlisted_note_first_listing_keeps_l_factor_zero() {
     loans_survive(&cf, |_| {});
 }
 
-fn open_loan_rejected(cf: &CoverFixture) {
-    let f = &cf.f;
-    assert_eq!(f.pool.get_admin(), cf.governor_id);
-    let borrower = f.approved_holder(COLLATERAL);
-    let buyer = f.approved_holder(0);
-    f.usdc.admin.mint(&buyer, &RESERVE);
-    let rejected = cf
-        .cover
-        .try_open_loan(&borrower, &buyer, &RESERVE, &maturity(&f.env));
-    assert_eq!(
-        rejected.err().unwrap().unwrap(),
-        Error::from_contract_error(CoverError::NotGovernor as u32)
-    );
-    assert_eq!(f.usdc.token.balance(&buyer), RESERVE);
-    assert_eq!(f.gated.token.balance(&borrower), COLLATERAL);
-}
-
 #[test]
-fn open_loan_rejects_governor_for_other_note() {
+fn accept_admin_refuses_governor_for_other_note() {
     let cf = CoverFixture::with_governor_for_other_note();
-    assert_ne!(cf.governor.note(), cf.f.note.id);
-    open_loan_rejected(&cf);
+    let f = &cf.f;
+    assert_ne!(cf.governor.note(), f.note.id);
+    let old_admin = f.pool.get_admin();
+    let refused = cf.governor.try_accept_admin(&f.pool.address);
+    assert_eq!(
+        refused.err().unwrap().unwrap(),
+        governor_error(GovernorError::UnsafeReserve)
+    );
+    assert_eq!(f.pool.get_admin(), old_admin);
 }
 
 #[test]
-fn open_loan_rejects_governor_for_other_cash() {
+fn accept_admin_refuses_governor_for_other_cash() {
     let cf = CoverFixture::with_governor_for_other_cash();
-    assert_ne!(cf.governor.cash(), cf.f.usdc.id);
-    open_loan_rejected(&cf);
+    let f = &cf.f;
+    assert_ne!(cf.governor.cash(), f.usdc.id);
+    let old_admin = f.pool.get_admin();
+    let refused = cf.governor.try_accept_admin(&f.pool.address);
+    assert_eq!(
+        refused.err().unwrap().unwrap(),
+        governor_error(GovernorError::UnsafeReserve)
+    );
+    assert_eq!(f.pool.get_admin(), old_admin);
 }
 
 /// `call` fails with an auth error both when a stranger signs it and when

@@ -16,8 +16,8 @@
 //! - `set_status` only allows the active status, because the other statuses
 //!   block borrowing, supplying or cancelling liquidation auctions.
 //! - `accept_admin` cancels queued reserve updates for the listed assets,
-//!   NOTE and cash, and refuses a different pool or a pool whose NOTE is
-//!   already borrowable.
+//!   NOTE and cash, and refuses a different pool, a pool that lists any asset
+//!   other than NOTE or cash, or a pool whose NOTE is already borrowable.
 //!
 //! Each check compares against the reserve's current config. Blend keeps one
 //! queued update per asset and only the governor can queue, so nothing else
@@ -135,12 +135,13 @@ impl PoolGovernor {
 
     /// Take the pool admin role after the current admin proposed this
     /// contract. Accepting the same pool again is allowed; a pool that
-    /// differs from the stored one fails `PoolAlreadySet`. Every reserve
-    /// update queued before the handover for the listed assets, NOTE or cash,
-    /// is cancelled (a queued first listing of another asset survives). An
-    /// update the old admin already applied cannot be undone, so the handover
-    /// reverts if NOTE is listed with a nonzero `l_factor`: Blend never lets a
-    /// listed reserve's `l_factor` go back to zero.
+    /// differs from the stored one fails `PoolAlreadySet`. A pool that
+    /// already lists any asset other than NOTE or cash fails `UnsafeReserve`.
+    /// Every reserve update queued before the handover for the listed assets,
+    /// NOTE or cash, is cancelled (a queued first listing of another asset
+    /// survives). An update the old admin already applied cannot be undone,
+    /// so the handover reverts if NOTE is listed with a nonzero `l_factor`:
+    /// Blend never lets a listed reserve's `l_factor` go back to zero.
     pub fn accept_admin(e: Env, pool: Address) {
         let config = load_config(&e);
         config.owner.require_auth();
@@ -149,8 +150,13 @@ impl PoolGovernor {
             panic_with_error!(&e, GovernorError::PoolAlreadySet);
         }
         let client = blend::Client::new(&e, &pool);
-        client.accept_admin();
         let listed = client.get_reserve_list();
+        for asset in listed.iter() {
+            if asset != config.note && asset != config.cash {
+                panic_with_error!(&e, GovernorError::UnsafeReserve);
+            }
+        }
+        client.accept_admin();
         let mut assets = listed.clone();
         for asset in [&config.note, &config.cash] {
             if !assets.contains(asset) {
