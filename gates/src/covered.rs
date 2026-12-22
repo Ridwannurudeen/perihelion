@@ -794,6 +794,24 @@ fn repay_below_debt_fails_cleanly() {
 const ON_ICE: u32 = 3;
 const FROZEN: u32 = 5;
 
+fn open_covered_fast<'a>(collateral: i128, borrow: i128, reserve: i128) -> Covered<'a> {
+    let cf = CoverFixture::new_without_snapshots();
+    let e = &cf.f.env;
+    let borrower = cf.f.approved_holder(collateral);
+    let buyer = cf.f.approved_holder(0);
+    cf.f.usdc.admin.mint(&buyer, &reserve);
+    let maturity = e.ledger().timestamp() + 30 * 24 * 3600;
+    let escrow_id = cf.open_loan(&borrower, &buyer, reserve, maturity);
+    let escrow = CoveredEscrowClient::new(e, &escrow_id);
+    escrow.open(&collateral, &borrow);
+    Covered {
+        cf,
+        escrow,
+        borrower,
+        buyer,
+    }
+}
+
 fn open_covered_with<'a>(collateral: i128, borrow: i128, reserve: i128) -> Covered<'a> {
     let cf = CoverFixture::new();
     let e = &cf.f.env;
@@ -1320,6 +1338,59 @@ fn deauthorized_escrow_still_reserves_leftover_gated_for_borrower() {
 #[test]
 fn debt_free_leftover_gated_belongs_to_borrower_after_maturity() {
     run_full_fill_at_199(|c| assert_full_fill_199_pays_borrower(c, false, true));
+}
+
+fn run_dust_auction(status: u32, elapsed: u32, check: impl FnOnce(&Covered)) {
+    let c = open_covered_fast(COLLATERAL, 850 * SCALAR_7, RESERVE);
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = c.escrow.address.clone();
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![e, f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE)],
+    );
+    f.set_note_price(0_9000000);
+    let auction = f.start_note_liquidation(&escrow_id);
+    align_to_elapsed(f, auction.block, elapsed);
+    let fills = vec![
+        e,
+        f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99),
+        f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99),
+        f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99),
+        f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99),
+        f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99),
+    ];
+    f.pool.submit(&liquidator, &liquidator, &liquidator, &fills);
+    let auction = f.pool.get_auction(&0, &escrow_id);
+    assert!(auction.bid.is_empty(), "status {status} elapsed {elapsed}");
+    let positions = f.pool.get_positions(&escrow_id);
+    assert!(positions.collateral.len() > 0);
+    if status != 0 {
+        set_backstop_status(&c.cf, status);
+    }
+    check(&c);
+}
+
+#[test]
+fn dust_auction_settles_across_pool_statuses_and_ages() {
+    for status in [0, ON_ICE, FROZEN] {
+        for elapsed in [100, 210] {
+            run_dust_auction(status, elapsed, |c| {
+                let f = &c.cf.f;
+                let e = &f.env;
+                let stranger = Address::generate(e);
+                sign_settle(c, &stranger, 0);
+                let result = c.escrow.try_settle(&stranger, &0);
+                e.mock_all_auths();
+                assert_eq!(result, Ok(Ok(())), "status {status} elapsed {elapsed}");
+                assert_eq!(c.escrow.loan().status, Status::Settled);
+            });
+        }
+    }
 }
 
 #[test]

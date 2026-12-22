@@ -490,8 +490,9 @@ impl Cover {
                 amount: 100,
             },
         ];
+        let auction = pool.get_auction(&0, &escrow);
         let bid_left =
-            e.ledger().sequence() < pool.get_auction(&0, &escrow).block + ZERO_BID_BLOCKS;
+            !auction.bid.is_empty() && e.ledger().sequence() < auction.block + ZERO_BID_BLOCKS;
         if bid_left {
             fill.push_back(blend::Request {
                 request_type: 5,
