@@ -644,6 +644,7 @@ impl CoveredEscrow {
         if loan.status != Status::Open {
             panic_with_error!(&e, EscrowError::WrongState);
         }
+        caller.require_auth();
         let me = e.current_contract_address();
         let pool = PoolClient::new(&e, &loan.pool);
         let positions = pool.get_positions(&me);
@@ -661,7 +662,6 @@ impl CoveredEscrow {
         {
             panic_with_error!(&e, EscrowError::NotSettleable);
         }
-        caller.require_auth();
 
         let kept = note_backing(&loan, &pool, &positions);
         let buyer_cap = if loan.collateral_amount > 0 {

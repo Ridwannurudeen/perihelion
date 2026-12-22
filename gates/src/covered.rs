@@ -3,13 +3,93 @@
 
 use covered_escrow::{CoveredEscrowClient, EscrowError, Status};
 use soroban_sdk::{
+    auth::{Context, CustomAccountInterface},
+    contract, contracterror, contractimpl, contracttype,
+    crypto::Hash,
     testutils::{Address as _, Events, MockAuth, MockAuthInvoke},
     vec,
     xdr::{ScErrorCode, ScErrorType},
-    Address, BytesN, Error, IntoVal, Map, Symbol, Val, Vec,
+    Address, BytesN, Env, Error, IntoVal, Map, Symbol, Val, Vec,
 };
 
+use crate::blend::pool;
 use crate::fixture::*;
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum ProbeError {
+    Rejected = 1,
+}
+
+#[contracttype]
+enum ProbeKey {
+    Escrow,
+    Pool,
+    Filled,
+}
+
+/// A contract account whose signature check fills 99% of its loan's live
+/// liquidation auction before approving.
+#[contract]
+pub struct FillOnAuth;
+
+fn fill_on_auth(e: &Env) {
+    if e.storage()
+        .instance()
+        .get::<_, bool>(&ProbeKey::Filled)
+        .unwrap_or(false)
+    {
+        return;
+    }
+    e.storage().instance().set(&ProbeKey::Filled, &true);
+    let escrow: Address = e.storage().instance().get(&ProbeKey::Escrow).unwrap();
+    let pool_id: Address = e.storage().instance().get(&ProbeKey::Pool).unwrap();
+    let me = e.current_contract_address();
+    pool::Client::new(e, &pool_id).submit(
+        &me,
+        &me,
+        &me,
+        &vec![
+            e,
+            pool::Request {
+                request_type: 6,
+                address: escrow,
+                amount: 99,
+            },
+        ],
+    );
+}
+
+#[contractimpl]
+impl FillOnAuth {
+    pub fn __constructor(e: Env, escrow: Address, pool: Address) {
+        e.storage().instance().set(&ProbeKey::Escrow, &escrow);
+        e.storage().instance().set(&ProbeKey::Pool, &pool);
+    }
+
+    pub fn call_settle(e: Env, max_topup: i128) {
+        let escrow: Address = e.storage().instance().get(&ProbeKey::Escrow).unwrap();
+        let me = e.current_contract_address();
+        CoveredEscrowClient::new(&e, &escrow).settle(&me, &max_topup);
+    }
+}
+
+#[contractimpl]
+impl CustomAccountInterface for FillOnAuth {
+    type Signature = ();
+    type Error = ProbeError;
+
+    fn __check_auth(
+        e: Env,
+        _signature_payload: Hash<32>,
+        _signatures: (),
+        _auth_contexts: Vec<Context>,
+    ) -> Result<(), ProbeError> {
+        fill_on_auth(&e);
+        Ok(())
+    }
+}
 
 const COLLATERAL: i128 = 1_000 * SCALAR_7;
 const LOAN: i128 = 850 * SCALAR_7;
@@ -1113,6 +1193,134 @@ fn stranger_cannot_settle_zero_debt_with_collateral_left_before_maturity() {
     assert_eq!(c.escrow.loan().status, Status::Open);
     assert!(!f.pool.get_positions(&escrow_id).collateral.is_empty());
 }
+fn set_mock_auth(e: &Env, auth: MockAuth) {
+    let entry: soroban_sdk::xdr::SorobanAuthorizationEntry = (&auth).into();
+    e.set_auths(&[entry]);
+}
+
+fn quick_fill_settle_outcome(elapsed: u32, fill_during_auth: bool) -> (i128, i128) {
+    let c = open_covered_with(COLLATERAL, 850 * SCALAR_7, 850 * SCALAR_7);
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = c.escrow.address.clone();
+    f.jump_blocks(300_000);
+    f.set_note_price(0_9000000);
+    let auction = f.start_note_liquidation(&escrow_id);
+    align_to_elapsed(f, auction.block, elapsed);
+    let max_topup = 100 * SCALAR_7;
+    let filler = if fill_during_auth {
+        e.register(FillOnAuth, (escrow_id.clone(), f.pool.address.clone()))
+    } else {
+        f.approved_holder(0)
+    };
+    f.usdc.admin.mint(&filler, &(4_000 * SCALAR_7));
+    f.pool.submit(
+        &filler,
+        &filler,
+        &filler,
+        &vec![
+            e,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, 2 * 850 * SCALAR_7),
+        ],
+    );
+    if fill_during_auth {
+        set_mock_auth(
+            e,
+            MockAuth {
+                address: &filler,
+                invoke: &MockAuthInvoke {
+                    contract: &escrow_id,
+                    fn_name: "settle",
+                    args: (filler.clone(), max_topup).into_val(e),
+                    sub_invokes: &[MockAuthInvoke {
+                        contract: &f.usdc.id,
+                        fn_name: "transfer",
+                        args: (filler.clone(), escrow_id.clone(), max_topup).into_val(e),
+                        sub_invokes: &[],
+                    }],
+                },
+            },
+        );
+        c.escrow.settle(&filler, &max_topup);
+        e.mock_all_auths();
+    } else {
+        f.pool.submit(
+            &filler,
+            &filler,
+            &filler,
+            &vec![&e, f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99)],
+        );
+        let caller = Address::generate(e);
+        f.usdc.admin.mint(&caller, &max_topup);
+        e.mock_all_auths();
+        c.escrow.settle(&caller, &max_topup);
+    }
+    settled_empty(&c);
+    sign_claim(&c);
+    c.escrow.claim();
+    e.mock_all_auths();
+    (
+        f.usdc.token.balance(&c.buyer),
+        f.gated.token.balance(&c.buyer),
+    )
+}
+
+#[test]
+fn contract_account_fill_during_settle_auth_matches_fill_before_settle() {
+    for elapsed in [100, 300, 390] {
+        let baseline = quick_fill_settle_outcome(elapsed, false);
+        let attack = quick_fill_settle_outcome(elapsed, true);
+        assert_eq!(
+            attack, baseline,
+            "buyer outcome differs from a fill before settle at elapsed {elapsed}"
+        );
+    }
+}
+
+#[test]
+fn contract_account_calling_settle_itself_is_refused() {
+    let c = open_covered_with(COLLATERAL, 850 * SCALAR_7, 850 * SCALAR_7);
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = c.escrow.address.clone();
+    f.jump_blocks(300_000);
+    f.set_note_price(0_9000000);
+    let auction = f.start_note_liquidation(&escrow_id);
+    align_to_elapsed(f, auction.block, 300);
+    let max_topup = 100 * SCALAR_7;
+    let attacker = e.register(FillOnAuth, (escrow_id.clone(), f.pool.address.clone()));
+    f.usdc.admin.mint(&attacker, &(4_000 * SCALAR_7));
+    f.pool.submit(
+        &attacker,
+        &attacker,
+        &attacker,
+        &vec![
+            e,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, 2 * 850 * SCALAR_7),
+        ],
+    );
+    set_mock_auth(
+        e,
+        MockAuth {
+            address: &attacker,
+            invoke: &MockAuthInvoke {
+                contract: &f.usdc.id,
+                fn_name: "transfer",
+                args: (attacker.clone(), escrow_id.clone(), max_topup).into_val(e),
+                sub_invokes: &[],
+            },
+        },
+    );
+    let result = FillOnAuthClient::new(e, &attacker).try_call_settle(&max_topup);
+    e.mock_all_auths();
+    assert_eq!(
+        result.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction)
+    );
+    assert_eq!(c.escrow.loan().status, Status::Open);
+    assert!(f.pool.try_get_auction(&0, &escrow_id).is_ok());
+}
+
 #[test]
 fn loan_lifecycle_emits_events() {
     let cf = CoverFixture::new();
