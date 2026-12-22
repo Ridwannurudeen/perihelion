@@ -9,17 +9,21 @@ proves fail, and has a second tab for `TitleDesk.deliver` verdicts.
 
 On testnet today the NOTE reserve is still queued until the 26 Dec 2026
 reserve unlock and the governor and cover are not deployed yet, so testnet mode
-shows a **read-only preview** instead of the market: pool status and reserves,
-NOTE metadata, the queued reserve state and unlock countdown, and oracle
-prices. It reads only and sends no testnet transactions.
+shows a **read-only preview**: a short panel that says the four loans have not
+run yet, with every deployment, reserve, NOTE metadata and oracle detail inside
+one closed **Contract details** section. It reads only and sends no testnet
+transactions.
 
 No mock balances or placeholder contract ids ship in the app. Until a
 deployment file exists the app shows a clear **not deployed yet** state.
 
-The public site keeps `/status#trace` as **Trace a loan**: Loan A and Loan B
-side by side, driven only by the generated `deployments/evidence.json` read at
-build time. Until that file exists every observed result says
-“Pending · runs 26–27 Dec”; no values or transaction links are invented.
+The public home page tells the covered-loan story, checks the market numbers,
+and asks the live testnet contracts two no-wallet questions (a NOTE transfer
+refusal and a share-delivery verdict). The `/status#trace` **Trace a loan**
+table shows Loan A and Loan B side by side, driven only by the generated
+`deployments/evidence.json` read at build time. Until that file exists every
+observed result is pending; no dates, values or transaction links are invented.
+The home page switches its “What is real today” text from the same evidence.
 `/app` adds a guided participant checklist (funding, trustlines, issuer
 approvals, buyer and borrower signatures, escrow approval, draw and exit) and
 the 20/20/17 demonstration preset.
@@ -73,6 +77,34 @@ Content-Security-Policy "…" always;` on nginx):
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://soroban-testnet.stellar.org https://horizon-testnet.stellar.org https://friendbot.stellar.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 ```
 
+### nginx setup
+
+`_headers` and `_redirects` are Cloudflare Pages files; nginx ignores them.
+Add the policy beside the existing four `add_header` lines at the same level
+(an `add_header` inside a `location` drops all inherited headers), serve the
+real 404 page and deny the config files:
+
+```nginx
+add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://soroban-testnet.stellar.org https://horizon-testnet.stellar.org https://friendbot.stellar.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+error_page 404 /404.html;
+location = /404.html   { internal; }
+location = /_headers   { return 404; }
+location = /_redirects { return 404; }
+location / { try_files $uri $uri/index.html =404; }
+```
+
+After applying it, check `/`, `/app`, `/app?network=testnet`, and `/nope`
+(404), and confirm all five security headers with `curl -I`.
+
+### Rebuild after changing deployment files
+
+Always rebuild the site after changing `deployments/testnet.json`,
+`deployments/evidence.json` or `deployments/title-history.json`. `/app` and
+`/docs` read the deployment JSON at run time, but the live proof transactions,
+the home page evidence state and the embedded title history are fixed at build
+time. Replacing only the JSON on the server leaves the proof and home page on
+the old build.
+
 ### Tests
 
 `npm test` runs the Vitest suite. The Playwright config uses
@@ -98,11 +130,18 @@ label and no explorer link.
 
 The dev server serves `../deployments/testnet.json`,
 `../deployments/local.json`, `../deployments/evidence.json` (when present) and
-`../deployments/title-history.json` on every request, so reload after any of
-those files changes.
-`npm run preview` does the same from the root files. `npm run build` copies
-whichever files exist into `dist/deployments/`; if neither exists the build
-prints a warning and the built app shows the not-deployed state.
+`../deployments/title-history.json` on every request, and the Local network
+switch is available in dev even before `local.json` exists; reload after the
+deployment file changes. The live proof queries, evidence state and title
+history are embedded when Vite starts, so restart the dev server after changing
+those files. `npm run preview` serves the root files the same way. `npm run
+build` copies whichever files exist into `dist/deployments/`; if neither exists
+the build prints a warning and the built app shows the not-deployed state.
+
+A release build (`RELEASE_BUILD=1` or `CF_PAGES=1`) also fails on evidence that
+does not pass the schema, a missing or invalid `testnet.json`, a
+`title-history.json` that exists but does not parse, or any non-empty
+`RELEASE_BUILD` value other than `1`.
 
 ### End-to-end run against the local network
 
@@ -210,10 +249,8 @@ likely to write:
 
 `/status#trace` reads this file at build time (`__EVIDENCE__`), and
 `/deployments/evidence.json` is served/copied when present. If the file is
-missing or fails schema validation the page says “Pending · runs 26–27 Dec”
-and shows no invented values.
-
-The parser validates the schema strictly:
+missing or fails schema validation the page shows no values and says pending
+without inventing dates. The parser validates the schema strictly:
 
 - `network` is required and must be `testnet` or `local`.
 - `loans` is required and contains Loan `A` and Loan `B` records.
@@ -672,7 +709,7 @@ A second tab calls `TitleDesk.deliver(escrow)` and renders the returned
 Rejected calls are not verdicts: `deliver` on an escrow the desk did not open
 fails simulation with `DeskError.UnknownEscrow (#9101)`, and `open_escrow`
 rejects a non-SAC asset with `NotStellarAsset (#9102)` and an issuer
-underwriter with `IssuerUnderwriter (#9103)`.
+as the sender with `IssuerUnderwriter (#9103)`.
 
 The verdict is shown in the escrow row, with `pull` and `probe` outcome labels
 and the tx hash. Browser-local attempts are stored per escrow as a
@@ -695,7 +732,7 @@ ledger order: case 5 Delivered (ledger 6322177), case 1 UnderwriterSide
 side by side because both pull faults are SAC #10 and only the probe separates
 them. The historical escrow wasm `c4e8da4c…` and desk wasm `7ecdc6fd…` are
 labelled with their provenance; the current fixture differs and the current
-desk source adds the issuer-underwriter opening rejection. Unrecorded history
+desk source adds the issuer-as-sender opening rejection. Unrecorded history
 stays explicitly unknown: the 13 `run1_` and 21 `run2_` transactions from two
 superseded gate versions have no retained per-case verdicts, and the second
 manifest escrow's "title mode dry run (delivered happy path)" label has no
@@ -704,11 +741,11 @@ matching transaction or ledger in the recorded files.
 ### Title readiness report and measured delivery resources
 
 Each title escrow gets a readiness report read from chain and Horizon data at
-an observation ledger: available seller shares (SAC balance minus Horizon
+an observation ledger: available sender shares (SAC balance minus Horizon
 selling liabilities), exchange selling liabilities, receiver capacity
 (trustline limit minus balance and buying liabilities), allowance to the
 escrow, and both trustline authorizations. Missing trustlines (#13),
-deauthorization (#11), insufficient capacity, locked seller shares, revoked or
+deauthorization (#11), insufficient capacity, locked sender shares, revoked or
 expired allowances and unreadable Horizon/SAC reads each show their own
 blocked or unknown state. An issuer recipient is reported as issuer redemption
 with ordinary receiver trustline capacity marked not applicable. The report
@@ -759,7 +796,7 @@ yet, and distinguishes current source behavior from the historical desk.
 - `src/lib/title.test.ts` — recorded Gate F history chronology, malformed-input
   rejection, recorded transaction provenance with swapped hashes and retry or
   unknown separation, desk-admin restriction, and readiness diagnostics for
-  ready, locked seller, receiver limit, missing trustline, issuer redemption,
+  ready, locked sender, receiver limit, missing trustline, issuer redemption,
   allowance, deauthorized, unreadable-Horizon and simulated-verdict inputs.
 - `src/lib/chain.test.ts` — dashboard merge timestamps and Horizon trustline
   parsing that rejects incomplete balance or liability responses.
