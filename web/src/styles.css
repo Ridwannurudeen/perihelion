@@ -347,13 +347,15 @@ a {
   color: var(--rust);
 }
 
-.btn-header {
+.btn-header,
+.wallet-trigger {
   background: var(--paper-bright);
   color: var(--ink);
   border-color: var(--rule-strong);
 }
 
-.btn-header:hover:not(:disabled) {
+.btn-header:hover:not(:disabled),
+.wallet-trigger:hover:not(:disabled) {
   background: var(--paper);
   border-color: var(--ink-soft);
 }
@@ -715,11 +717,37 @@ a {
   margin-top: 4px;
 }
 
-.prelaunch-actions .launch,
-.prelaunch-actions .trace-link {
+.prelaunch-actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 44px;
   padding: 11px 20px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
   font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.prelaunch-actions .trace-link {
+  border-color: var(--rule-strong);
+  background: var(--paper-bright);
+  color: var(--ink);
+}
+
+.prelaunch-actions a:hover {
+  background: #96270e;
+  border-color: #96270e;
+  color: #fff;
+}
+
+.prelaunch-actions .trace-link:hover {
+  border-color: var(--ink);
+  background: var(--paper);
+  color: var(--ink);
 }
 
 .prelaunch-ledger {
@@ -3576,7 +3604,8 @@ a {
 }
 
 @media (max-width: 460px) {
-  .btn-header {
+  .btn-header,
+  .wallet-trigger {
     padding: 7px;
     gap: 4px;
   }

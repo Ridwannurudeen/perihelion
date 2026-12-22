@@ -144,7 +144,7 @@ test("deterministic RPC fixtures exercise the actual app routing and readiness s
     "The four loans have not run yet.",
   );
   await expect(page.locator(".prelaunch-panel")).toContainText(
-    "The lending pool, the test price feed and the receipt contract are on Stellar testnet.",
+    "The lending pool and the receipt contract are on Stellar testnet.",
   );
   await expect(page.locator(".prelaunch-ledger")).toContainText(
     /Read from testnet at ledger [\d,]+/,
@@ -191,7 +191,8 @@ test("deterministic RPC fixtures exercise the actual app routing and readiness s
   );
   await expect(page.locator(".prelaunch-panel")).toHaveCount(0);
 
-  await open("unavailable");
+  kind = "unavailable";
+  await page.goto("/app?network=testnet");
   await expect(page.getByRole("alert")).toContainText(
     /Testnet is not answering/,
     { timeout: 30_000 },
