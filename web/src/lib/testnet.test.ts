@@ -63,6 +63,7 @@ describe("queued reserve decoding", () => {
 describe("testnet read-only formatting", () => {
   it("formats oracle prices by decimals", () => {
     expect(formatOraclePrice(10_000_000n, 7)).toBe("1.00");
+    expect(formatOraclePrice(100_000_000_000_000n, 14)).toBe("1.00");
     expect(formatOraclePrice(12_345_670n, 7)).toBe("1.234567");
     expect(formatOraclePrice(1_500_000n, 6)).toBe("1.50");
     expect(formatOraclePrice(0n, 7)).toBe("0.00");
@@ -148,7 +149,7 @@ function overview(overrides: Partial<TestnetOverview> = {}): TestnetOverview {
     },
     note: { name: "Note", symbol: "NOTE", decimals: 7 },
     noteReserve: { applied: null, queued },
-    oracle: { base: null, decimals: 7, resolution: 300, prices: [] },
+    oracle: { base: null, decimals: 14, resolution: 300, prices: [] },
     coverAuthorized: null,
     coverConfig: {
       pool: DEPLOYMENT.contracts.pool,

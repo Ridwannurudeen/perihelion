@@ -38,7 +38,7 @@ const OVERVIEW: TestnetOverview = {
   governor: { note: null, cash: null },
   note: { name: "NOTE", symbol: "NOTE", decimals: 7 },
   noteReserve: { applied: null, queued: null },
-  oracle: { base: null, decimals: 7, resolution: 60, prices: [] },
+  oracle: { base: null, decimals: 14, resolution: 60, prices: [] },
   coverAuthorized: null,
   coverConfig: null,
   fetchedAt: 0,
@@ -139,6 +139,58 @@ describe("prelaunch panel", () => {
     expect(html).toContain("Metadata");
     expect(html).toContain("NOTE reserve");
     expect(html).toContain("Oracle prices");
+  });
+
+  it("formats oracle prices with the decimals read from the oracle, never an assumed 7", () => {
+    const html = render(
+      DEPLOYMENT,
+      {
+        ...OVERVIEW,
+        oracle: {
+          base: { tag: "Other", values: ["USD"] },
+          decimals: 14,
+          resolution: 60,
+          prices: [
+            {
+              asset: {
+                tag: "Stellar",
+                values: [
+                  "CBJPS6B7DWTFDLK6KJRXF6BJDFB6L7SZL7NVTCTYVQVVQPOF3BC4A7SB",
+                ],
+              },
+              price: { price: 100_000_000_000_000n, timestamp: 1 },
+            },
+          ],
+        },
+      } as TestnetOverview,
+    );
+    expect(html).toContain("<strong>1.00</strong>");
+    expect(html).not.toContain("10,000,000.00");
+
+    const unknown = render(
+      DEPLOYMENT,
+      {
+        ...OVERVIEW,
+        oracle: {
+          base: null,
+          decimals: null,
+          resolution: 60,
+          prices: [
+            {
+              asset: {
+                tag: "Stellar",
+                values: [
+                  "CBJPS6B7DWTFDLK6KJRXF6BJDFB6L7SZL7NVTCTYVQVVQPOF3BC4A7SB",
+                ],
+              },
+              price: { price: 10_000_000n, timestamp: 1 },
+            },
+          ],
+        },
+      } as TestnetOverview,
+    );
+    expect(unknown).toContain("<strong>10000000</strong> raw (decimals unknown)");
+    expect(unknown).not.toContain("<strong>1.00</strong>");
   });
 
   it("does not invent a date when the reserve unlock field is missing", () => {

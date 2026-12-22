@@ -158,7 +158,7 @@ export function TestnetPreview({
   const oracleBase = overview.oracle.base
     ? oracleAssetKey(overview.oracle.base).replace(/^Other:/, "")
     : "USD";
-  const oracleDecimals = overview.oracle.decimals ?? 7;
+  const oracleDecimals = overview.oracle.decimals;
   const panel = prelaunchMessage({ overview, evidence });
   const waitingForUnlock =
     applied || countdown?.unlocked
@@ -591,10 +591,22 @@ export function TestnetPreview({
                           </span>
                           {price ? (
                             <span className="oracle-price">
-                              <strong>
-                                {formatOraclePrice(price.price, oracleDecimals)}
-                              </strong>{" "}
-                              {oracleBase}
+                              {oracleDecimals === null ? (
+                                <>
+                                  <strong>{price.price.toString()}</strong> raw
+                                  (decimals unknown)
+                                </>
+                              ) : (
+                                <>
+                                  <strong>
+                                    {formatOraclePrice(
+                                      price.price,
+                                      oracleDecimals,
+                                    )}
+                                  </strong>{" "}
+                                  {oracleBase}
+                                </>
+                              )}
                               <span className="oracle-time">
                                 {" "}
                                 · observed {formatTimestamp(Number(price.timestamp))}
