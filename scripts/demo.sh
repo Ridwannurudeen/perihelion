@@ -745,8 +745,47 @@ print(d.get("tx_hash", ""), d.get("status", "SUCCESS"))' | tr -d '\r')
   echo "$out"
 }
 
+tx_signed_time() {
+  local h=$1
+  python3 - "$h" "${PERIHELION_JOURNAL:-}" "${JOURNAL:-}" "${STATE:-}" <<'PY'
+import json, os, sys
+tx_hash, journal, journal2, state = sys.argv[1:5]
+paths = []
+for path in (journal, journal2):
+    if path and path not in paths:
+        paths.append(path)
+if state:
+    recovery = os.path.realpath(state) + ".recovery.jsonl"
+    if recovery not in paths:
+        paths.append(recovery)
+found = []
+for path in paths:
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(entry, dict) or entry.get("action") != "tx_signed":
+                    continue
+                if entry.get("hash") != tx_hash:
+                    continue
+                ts = entry.get("ts")
+                if isinstance(ts, str) and ts:
+                    found.append(ts)
+    except FileNotFoundError:
+        pass
+if not found:
+    sys.exit(1)
+print(min(found))
+PY
+}
+
 tx_missing_everywhere() {
-  local h=$1 code body
+  local h=$1 ledger=$2 ts body code
+  [[ $h =~ ^[0-9a-f]{64}$ && $ledger =~ ^[0-9]+$ ]] || return 1
+  ts=$(tx_signed_time "$h") || return 1
   body=$(mktemp) || return 1
   code=$(curl -s -m 15 -o "$body" -w '%{http_code}' "$HORIZON/transactions/$h" 2>/dev/null) || {
     rm -f "$body"
@@ -754,9 +793,9 @@ tx_missing_everywhere() {
   }
   rm -f "$body"
   [ "$code" = 404 ] || return 1
-  python3 - "$RPC" "$h" <<'PY'
-import json, sys, urllib.request
-rpc, tx_hash = sys.argv[1:]
+  python3 - "$RPC" "$h" "$ledger" "$ts" <<'PY'
+import datetime, json, sys, urllib.request
+rpc, tx_hash, horizon_ledger, signed_at = sys.argv[1:5]
 body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getTransaction", "params": {"hash": tx_hash}}).encode()
 try:
     req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
@@ -765,18 +804,36 @@ try:
 except Exception:
     sys.exit(1)
 result = payload.get("result")
-if not isinstance(result, dict):
+if not isinstance(result, dict) or result.get("status") != "NOT_FOUND":
     sys.exit(1)
-sys.exit(0 if result.get("status") == "NOT_FOUND" else 1)
+latest = result.get("latestLedger")
+oldest = result.get("oldestLedgerCloseTime")
+if type(latest) is not int or latest < int(horizon_ledger):
+    sys.exit(1)
+def epoch(value):
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.isdigit():
+        return int(value)
+    if isinstance(value, str):
+        return int(datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp())
+    raise ValueError
+try:
+    oldest_epoch = epoch(oldest)
+    signed_epoch = int(datetime.datetime.strptime(signed_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp())
+except Exception:
+    sys.exit(1)
+if oldest_epoch > signed_epoch:
+    sys.exit(1)
 PY
 }
 
 tx_provably_dead() {
-  local label=$1 h=$2 env_file env_hash decoded source seq min_time max_time min_ledger max_ledger
-  local ledger_json now current_ledger acct current_seq
+  local h=$2 env_file=${3:-${RUN_DIR:-}/submissions/$1.signed}
+  local env_hash decoded source seq min_time max_time min_ledger max_ledger
+  local ledger_json now current_ledger acct current_seq dead=0
   local -a fields=()
-  tx_missing_everywhere "$h" || return 1
-  env_file="$RUN_DIR/submissions/$label.signed"
+  [[ -n "$env_file" ]] || return 1
   [ -f "$env_file" ] || return 1
   env_hash=$("$S" tx hash "${NET[@]}" <"$env_file" 2>/dev/null | tr -d '\r\n') || return 1
   [ "$env_hash" = "$h" ] || return 1
@@ -817,8 +874,7 @@ r = json.load(sys.stdin)["_embedded"]["records"][0]
 t = datetime.datetime.strptime(r["closed_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
 print(int(t.timestamp()), r["sequence"])
 ')" || return 1
-  if [ "$max_time" -gt 0 ] && [ "$now" -ge "$max_time" ]; then return 0; fi
-  if [ "$max_ledger" -gt 0 ] && [ "$current_ledger" -gt "$max_ledger" ]; then return 0; fi
+  current_seq=0
   if [ -n "$source" ] && [ "$seq" -gt 0 ]; then
     acct=$(horizon_account_json "$source") || return 1
     current_seq=$(printf '%s' "$acct" | python3 -c '
@@ -827,9 +883,13 @@ d = json.load(sys.stdin)
 s = d.get("sequence")
 print(int(s) if isinstance(s, str) and s.isdigit() else 0)
 ') || return 1
-    if [ "$current_seq" -ge "$seq" ]; then return 0; fi
   fi
-  return 1
+  if [ "$max_time" -gt 0 ] && [ "$now" -ge "$max_time" ]; then dead=1; fi
+  if [ "$max_ledger" -gt 0 ] && [ "$current_ledger" -gt "$max_ledger" ]; then dead=1; fi
+  if [ -n "$source" ] && [ "$seq" -gt 0 ] && [ "$current_seq" -ge "$seq" ]; then dead=1; fi
+  [ "$dead" = 1 ] || return 1
+  tx_missing_everywhere "$h" "$current_ledger" || return 1
+  return 0
 }
 
 # Check the journal for this run: recover a previously confirmed transaction
@@ -847,7 +907,7 @@ resume_prior_tx() {
       echo "$label tx $h failed on chain; clearing the signed hash for a fresh simulation" >&2
       return 1
     elif [ "$trc" -ne 0 ]; then
-      if tx_provably_dead "$label" "$h"; then
+      if tx_provably_dead "$label" "$h" "$RUN_DIR/submissions/$label.signed"; then
         journal tx_failed label="$label" hash="$h" status=never_landed
         echo "$label tx $h is absent from Horizon and RPC and cannot land; clearing the signed hash" >&2
         return 1

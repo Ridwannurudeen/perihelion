@@ -33,11 +33,110 @@ fi
 if [ "${1:-}" = --recovery-unit ]; then
   set -e
   # Exercise the production shell functions with deterministic network replies.
-  eval "$(sed -n '/^holder_xlm_stroops() {$/,/^}$/p; /^holder_usdc_units() {$/,/^}$/p; /^preflight_demo_funding() {$/,/^}$/p; /^fmt_amt() {$/,/^}$/p; /^append_demo_tx_record() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p; /^resolve_source_revision() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+  eval "$(sed -n '/^holder_xlm_stroops() {$/,/^}$/p; /^holder_usdc_units() {$/,/^}$/p; /^preflight_demo_funding() {$/,/^}$/p; /^fmt_amt() {$/,/^}$/p; /^append_demo_tx_record() {$/,/^}$/p; /^journal_tx_info() {$/,/^}$/p; /^tx_signed_time() {$/,/^}$/p; /^tx_missing_everywhere() {$/,/^}$/p; /^tx_provably_dead() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p; /^resolve_source_revision() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
   eval "$(sed -n '/^invalidate_active_pointer() {$/,/^}$/p' "$SCRIPTS/demo-local.sh")"
   eval "$(sed -n '/^abort_lookup() {$/,/^}$/p; /^remove_local_deployment_file() {$/,/^}$/p; /^clear_local_deployment_state() {$/,/^}$/p' "$SCRIPTS/demo-local.sh")"
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
+  cat >"$tmp/mock-server.py" <<'PY'
+import http.server, json, os, pathlib, sys, tempfile
+
+port = int(sys.argv[1])
+directory = pathlib.Path(sys.argv[2])
+state_path = directory / "state.json"
+log_path = directory / "requests.log"
+
+
+def load_state():
+    return json.loads(state_path.read_text(encoding="utf-8"))
+
+
+def save_state(state):
+    fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(state, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, state_path)
+
+
+def land(state, tx_hash):
+    landing = state.pop("landing", None)
+    if not landing:
+        return state
+    state.setdefault("transactions", {})[tx_hash] = landing["receipt"]
+    state["rpc_result"] = {"status": "SUCCESS", "txHash": tx_hash, **landing.get("rpc", {})}
+    state["account_sequence"] = landing.get("account_sequence", state.get("account_sequence", 0))
+    return state
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def respond(self, code, payload):
+        data = json.dumps(payload).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def record(self, line):
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+    def do_GET(self):
+        state = load_state()
+        path = self.path
+        self.record("GET " + path)
+        if path.startswith("/transactions/"):
+            tx_hash = path.rsplit("/", 1)[-1]
+            tx = (state.get("transactions") or {}).get(tx_hash)
+            if tx is None:
+                self.respond(404, {"type": "https://stellar.org/horizon-errors/not_found",
+                                   "title": "Resource Missing", "status": 404,
+                                   "detail": "The resource at the url requested was not found."})
+            else:
+                self.respond(200, tx)
+            return
+        if path.startswith("/ledgers"):
+            if state.get("land_on") == "ledger":
+                state = land(state, state.get("landing_hash", ""))
+                save_state(state)
+            self.respond(200, state.get("ledger") or {
+                "_embedded": {"records": [{"closed_at": "2026-12-20T00:00:00Z", "sequence": 1000,
+                                           "base_reserve_in_stroops": 5000000}]}})
+            return
+        if path.startswith("/accounts/"):
+            self.respond(200, {"sequence": str(state.get("account_sequence", 0)),
+                               "subentry_count": 0, "num_sponsoring": 0, "num_sponsored": 0,
+                               "balances": []})
+            return
+        self.respond(404, {"status": 404})
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length) or b"{}")
+        state = load_state()
+        method = body.get("method")
+        self.record("POST " + str(method))
+        if method == "getTransaction":
+            params = body.get("params") or {}
+            tx_hash = params.get("hash", "")
+            result = dict(state.get("rpc_result") or {
+                "status": "NOT_FOUND", "latestLedger": 1000, "latestLedgerCloseTime": 1797724800,
+                "oldestLedger": 900, "oldestLedgerCloseTime": 1797720000})
+            if result.get("status") == "NOT_FOUND" and state.get("land_on") == "rpc_not_found":
+                state = land(state, tx_hash)
+                save_state(state)
+            self.respond(200, {"jsonrpc": "2.0", "id": body.get("id", 1), "result": result})
+            return
+        self.respond(200, {"jsonrpc": "2.0", "id": body.get("id", 1), "result": {}})
+
+    def log_message(self, *args):
+        pass
+
+
+http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+PY
   failures=0
   expect() {
     if "$@"; then printf 'PASS %s\n' "$*"; else printf 'FAIL %s\n' "$*"; failures=$((failures + 1)); fi
@@ -1077,17 +1176,112 @@ PY
   )
   expect oracle_restore_retries_once_after_onchain_failure
 
-  tx_provably_dead_requires_absence_and_sequence_or_time() (
-    dir=$(mktemp -d "$ROOT/.provably-dead-test.XXXXXX") || return 1
-    trap 'rm -rf "$dir"' EXIT
-    mkdir -p "$dir/submissions"
-    eval "$(sed -n '/^tx_provably_dead() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+  tx_recovery_orders_dead_check_and_bounds_rpc_evidence() (
+    unset -f curl
+    dir="$tmp/f1"
+    mkdir -p "$dir/submissions" "$dir/receipts" "$dir/state"
+    port=8041
+    python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
+    server=$!
+    trap 'kill "$server" 2>/dev/null || true' EXIT
+    sleep 0.5
     hash=$(printf 'a%.0s' $(seq 1 64))
+    account="G$(printf 'A%.0s' $(seq 1 55))"
     printf '%s\n' "$hash" >"$dir/hash"
     cat >"$dir/stellar" <<'EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
   "tx hash") cat "$HASH_FILE" ;;
+  "tx decode") printf '{"tx":{"tx":{"source_account":"%s","seq_num":"500","cond":{"none":null}}}}' "$SOURCE_ACCOUNT" ;;
+  *) exit 1 ;;
+esac
+EOF
+    chmod +x "$dir/stellar"
+    export HASH_FILE="$dir/hash" SOURCE_ACCOUNT="$account"
+    printf 'signed' >"$dir/submissions/fixture.signed"
+    printf '%s\n' "{\"ts\":\"2026-12-20T00:00:00Z\",\"action\":\"tx_signed\",\"label\":\"fixture\",\"hash\":\"$hash\"}" >"$dir/journal.jsonl"
+    write_state() {
+      python3 - "$dir/state.json" "$hash" "$1" <<'PY'
+import json, sys
+path, tx_hash, scenario = sys.argv[1:4]
+ledger = {"_embedded": {"records": [{"closed_at": "2026-12-20T00:00:00Z", "sequence": 1000, "base_reserve_in_stroops": 5000000}]}}
+not_found = {"status": "NOT_FOUND", "latestLedger": 1000, "latestLedgerCloseTime": 1797724800,
+             "oldestLedger": 900, "oldestLedgerCloseTime": 1797720000}
+if scenario == "land_on_ledger":
+    state = {
+        "transactions": {}, "account_sequence": 499, "ledger": ledger, "rpc_result": not_found,
+        "land_on": "ledger", "landing_hash": tx_hash,
+        "landing": {
+            "receipt": {"hash": tx_hash, "successful": True, "ledger": 1000, "created_at": "2026-12-20T00:00:00Z"},
+            "rpc": {"ledger": 1000, "createdAt": 1797724800},
+            "account_sequence": 500,
+        },
+    }
+elif scenario.startswith("not_found:"):
+    _, latest, oldest = scenario.split(":")
+    rpc = dict(not_found, latestLedger=int(latest), oldestLedgerCloseTime=int(oldest))
+    state = {"transactions": {}, "account_sequence": 499, "ledger": ledger, "rpc_result": rpc}
+else:
+    raise SystemExit("unknown scenario " + scenario)
+json.dump(state, open(path, "w", encoding="utf-8"))
+PY
+    }
+    write_state land_on_ledger
+    (
+      cd "$ROOT" || exit 1
+      export NETWORK=local LOCAL_STATE_DIR="$dir/state" STELLAR="$dir/stellar" \
+        PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts"
+      source scripts/testnet/gate_a.sh
+      NETWORK=testnet
+      S="$dir/stellar"
+      NET=(--network fixture)
+      HORIZON="http://127.0.0.1:$port"
+      RPC="$HORIZON"
+      RECEIPT_RETRIES=1
+      RECEIPT_DELAY=0
+      RUN_DIR="$dir"
+      WORK="$dir"
+      DEMO_TX_RECORDS="$dir/tx-records.tsv"
+      DEMO_TXS="$dir/txs"
+      STATE="$LOCAL_STATE_DIR/gate_a.local.env"
+      JOURNAL="$dir/journal.jsonl"
+      journal() { printf '%s\n' "$*" >>"$dir/journal.log"; }
+      save_progress() { :; }
+      append_demo_tx_record() { printf '%s\t%s\n' "$1" "$2" >>"$DEMO_TX_RECORDS"; }
+      archive_receipt() { :; }
+      eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+      rc=0
+      resume_prior_tx fixture || rc=$?
+      [ "$rc" -eq 2 ] || exit 1
+      grep -q "tx_receipt_unavailable label=fixture hash=$hash" "$dir/journal.log" || exit 1
+      ! grep -q tx_failed "$dir/journal.log" || exit 1
+      write_state not_found:1000:1797724799
+      tx_missing_everywhere "$hash" 1000 || exit 1
+      write_state not_found:999:1797724799
+      if tx_missing_everywhere "$hash" 1000; then exit 1; fi
+      write_state not_found:1000:1797724801
+      if tx_missing_everywhere "$hash" 1000; then exit 1; fi
+    )
+  )
+  expect tx_recovery_orders_dead_check_and_bounds_rpc_evidence
+
+  tx_provably_dead_requires_absence_and_sequence_or_time() (
+    unset -f curl
+    dir="$tmp/f1-dead"
+    mkdir -p "$dir/submissions"
+    port=8042
+    python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
+    server=$!
+    trap 'kill "$server" 2>/dev/null || true' EXIT
+    sleep 0.5
+    hash=$(printf 'a%.0s' $(seq 1 64))
+    printf '%s\n' "{\"ts\":\"2026-12-20T00:00:00Z\",\"action\":\"tx_signed\",\"label\":\"fixture\",\"hash\":\"$hash\"}" >"$dir/journal.jsonl"
+    PERIHELION_JOURNAL="$dir/journal.jsonl"
+    export PERIHELION_JOURNAL
+    cat >"$dir/stellar" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "tx hash") echo "$TX_HASH" ;;
   "tx decode") cat "$DECODE_FILE" ;;
   *) exit 1 ;;
 esac
@@ -1096,35 +1290,48 @@ EOF
     S="$dir/stellar"
     NET=(--network fixture)
     RUN_DIR="$dir"
-    HORIZON=http://fixture
-    export HASH_FILE="$dir/hash" DECODE_FILE="$dir/decode.json"
-    ACCOUNT_SEQ="$dir/seq"
-    ABSENT="$dir/absent"
-    tx_missing_everywhere() { [ "$(cat "$ABSENT")" = 1 ]; }
-    curl() { echo '{"_embedded":{"records":[{"closed_at":"2026-12-20T00:00:00Z","sequence":1000}]}}'; }
-    horizon_account_json() { echo '{"sequence":"'"$(cat "$ACCOUNT_SEQ")"'"}'; }
+    HORIZON="http://127.0.0.1:$port"
+    RPC="$HORIZON"
+    export TX_HASH="$hash" DECODE_FILE="$dir/decode.json"
+    write_state() {
+      python3 - "$dir/state.json" "$1" "$2" <<'PY'
+import json, sys
+path, sequence, present = sys.argv[1:4]
+ledger = {"_embedded": {"records": [{"closed_at": "2026-12-20T00:00:00Z", "sequence": 1000,
+                                     "base_reserve_in_stroops": 5000000}]}}
+state = {
+    "transactions": {"a" * 64: {"hash": "a" * 64, "successful": True, "ledger": 1000,
+                                "created_at": "2026-12-20T00:00:00Z"}} if present == "present" else {},
+    "account_sequence": int(sequence), "ledger": ledger,
+    "rpc_result": {"status": "NOT_FOUND", "latestLedger": 1000, "latestLedgerCloseTime": 1797724800,
+                   "oldestLedger": 900, "oldestLedgerCloseTime": 1797720000},
+}
+json.dump(state, open(path, "w", encoding="utf-8"))
+PY
+    }
     envelope() {
       printf '{"tx":{"tx":{"source_account":"G%s","seq_num":"%s","cond":%s}}}' \
         "$(printf 'A%.0s' $(seq 1 55))" "$1" "$2" >"$dir/decode.json"
       printf 'signed' >"$dir/submissions/fixture.signed"
     }
-    # absent on both Horizon and RPC is required
-    printf '0\n' >"$ABSENT"; echo 499 >"$ACCOUNT_SEQ"
+    # sequence not moved and no time bounds: could still land
+    write_state 499 absent
     envelope 500 '"none"'
-    tx_provably_dead fixture "$hash" && return 1
-    # absent, same sequence, no time bounds: could still land
-    printf '1\n' >"$ABSENT"
-    tx_provably_dead fixture "$hash" && return 1
-    # sequence reached the signed transaction sequence
-    echo 500 >"$ACCOUNT_SEQ"
-    tx_provably_dead fixture "$hash" || return 1
+    ! tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"
+    # sequence reached the signed transaction sequence and the hash is absent everywhere
+    write_state 500 absent
+    tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"
     # time bound expired even when the sequence has not moved
-    echo 499 >"$ACCOUNT_SEQ"
+    write_state 499 absent
     envelope 500 '{"time":{"min_time":"0","max_time":"1"}}'
-    tx_provably_dead fixture "$hash" || return 1
+    tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"
     # future time bound and sequence not moved: could still land
     envelope 500 '{"time":{"min_time":"0","max_time":"9999999999"}}'
-    ! tx_provably_dead fixture "$hash"
+    ! tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"
+    # landed transaction is not dead even when the sequence has moved
+    write_state 500 present
+    envelope 500 '"none"'
+    ! tx_provably_dead fixture "$hash" "$dir/submissions/fixture.signed"
   )
   expect tx_provably_dead_requires_absence_and_sequence_or_time
 
