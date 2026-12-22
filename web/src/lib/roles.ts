@@ -72,7 +72,7 @@ export interface LoanGateState {
   borrower: string;
   buyer: string;
   maturity: number;
-  /** USDC debt in Blend, used to recognize an emptied escrow. */
+  /** USDC debt in Blend; zero means the loan has no Blend debt left. */
   debt: bigint;
   /** Remaining Blend collateral position (NOTE); zero means fully seized. */
   collateral: bigint;
@@ -160,6 +160,9 @@ export function canOpen(ctx: GateContext): GateDecision {
   if (loan.status !== "Funded") {
     return deny(`Open is only available while Funded (this loan is ${loan.status}).`);
   }
+  if (ctx.now >= loan.maturity) {
+    return deny("This loan is past its due date. The buyer can cancel it.");
+  }
   if (ctx.actor !== loan.borrower) {
     return deny(
       `Connected signer is not this loan's borrower (${shortAddress(loan.borrower)}).`,
@@ -203,8 +206,8 @@ export function canWithdrawGated(ctx: GateContext): GateDecision {
 
 /**
  * Anyone may settle once a liquidation auction is live, the loan has matured,
- * or the escrow has no debt and no collateral. With collateral left before
- * maturity only the borrower may settle. Mirrors `covered-escrow::settle`.
+ * or the loan has no Blend debt left, even with collateral left. The borrower
+ * may settle at any time. Mirrors `covered-escrow::settle`.
  */
 export function canSettle(ctx: GateContext): GateDecision {
   if (!ctx.actor) return actorMissing();
@@ -216,14 +219,14 @@ export function canSettle(ctx: GateContext): GateDecision {
   if (ctx.actor === loan.borrower) return allow();
   if (loan.auctionState === "present") return allow();
   if (ctx.now >= loan.maturity) return allow();
-  if (loan.debt === 0n && loan.collateral === 0n) return allow();
+  if (loan.debt === 0n) return allow();
   if (loan.auctionState === "unknown") {
     return deny(
-      "Auction state is unknown; settle unlocks for non-borrowers once the auction read succeeds, the loan matures, or the escrow has no debt and no collateral.",
+      "Auction state is unknown; settle unlocks for non-borrowers once the auction read succeeds, the loan matures, or the loan has no debt left.",
     );
   }
   return deny(
-    "Settle unlocks for non-borrowers when a liquidation auction is live, the loan matures, or the escrow has no debt and no collateral.",
+    "Settle unlocks for non-borrowers when a liquidation auction is live, the loan matures, or the loan has no debt left.",
   );
 }
 
@@ -618,7 +621,7 @@ export function participantChecklist(
             owner: "borrower",
             state: "todo",
             detail:
-              "The borrower can repay in USDC; anyone may settle once an auction is live, the loan matures, or the escrow has no debt and no collateral.",
+              "The borrower can repay in USDC; anyone may settle once a liquidation auction is live, the loan matures, or the loan has no debt left.",
           }
         : {
             id: "exit",
