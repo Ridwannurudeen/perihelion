@@ -31,6 +31,7 @@ import {
 import { loadDashboard, type DashboardData } from "./lib/chain";
 import {
   NETWORK_LABEL,
+  localDeploymentAvailable,
   marketKey,
   signerScope,
   titleScope,
@@ -605,6 +606,7 @@ function PerihelionApp({
       ? `Ledger ${formatInteger(overview.ledger)}`
       : null;
   const networkLabel = activeNetwork.label;
+  const localAvailable = localDeploymentAvailable();
 
   return (
     <div className="app-shell">
@@ -639,6 +641,48 @@ function PerihelionApp({
       ) : null}
 
       <main className="workspace" id="main-workspace" tabIndex={-1}>
+        <div className="mobile-status" aria-label="Network and refresh">
+          <div
+            className="mobile-network-switch"
+            role="group"
+            aria-label="Network"
+          >
+            <button
+              type="button"
+              className={`mobile-switch-btn ${
+                deployment.network === "testnet" ? "active" : ""
+              }`}
+              onClick={() => onNetworkChange("testnet")}
+              aria-pressed={deployment.network === "testnet"}
+            >
+              Testnet
+            </button>
+            {localAvailable ? (
+              <button
+                type="button"
+                className={`mobile-switch-btn ${
+                  deployment.network === "local" ? "active" : ""
+                }`}
+                onClick={() => onNetworkChange("local")}
+                aria-pressed={deployment.network === "local"}
+              >
+                Local
+              </button>
+            ) : null}
+          </div>
+          <span className="mobile-network-pill">{networkLabel}</span>
+          {updatedLabel ? (
+            <span className="mobile-updated">{updatedLabel}</span>
+          ) : null}
+          <button
+            type="button"
+            className="btn btn-small mobile-refresh"
+            onClick={() => void refresh()}
+            disabled={dashboard.loading}
+          >
+            {dashboard.loading ? "Reading…" : "Refresh"}
+          </button>
+        </div>
         <LiveProof />
         {tab === "loans" ? (
           showPrelaunch && overview ? (
@@ -653,7 +697,13 @@ function PerihelionApp({
                 overview={overview}
                 deployment={deployment}
                 evidence={evidence}
-              />
+              >
+                <DeploymentCard
+                  deployment={deployment}
+                  overview={overview}
+                  onReloadDeployment={onReloadDeployment}
+                />
+              </TestnetPreview>
             </>
           ) : data && market && consoleCtx ? (
             <>
@@ -753,21 +803,25 @@ function PerihelionApp({
           />
         )}
 
-        <ReceiptFeed
-          receipts={receipts}
-          preview={previewMode}
-          unavailable={Boolean(dashboard.error) && data === null}
-          onRecheck={(receipt) => {
-            if (!receipt.txHash) return;
-            const fresh = receipts.find((item) => item.id === receipt.id);
-            if (fresh) recheckReceipt(fresh);
-          }}
-        />
-        <DeploymentCard
-          deployment={deployment}
-          overview={overview}
-          onReloadDeployment={onReloadDeployment}
-        />
+        {showPrelaunch && overview ? null : (
+          <>
+            <ReceiptFeed
+              receipts={receipts}
+              preview={previewMode}
+              unavailable={Boolean(dashboard.error) && data === null}
+              onRecheck={(receipt) => {
+                if (!receipt.txHash) return;
+                const fresh = receipts.find((item) => item.id === receipt.id);
+                if (fresh) recheckReceipt(fresh);
+              }}
+            />
+            <DeploymentCard
+              deployment={deployment}
+              overview={overview}
+              onReloadDeployment={onReloadDeployment}
+            />
+          </>
+        )}
         <footer className="site-footer">
           <span>
             Perihelion demo on {networkLabel}. Ledger figures are read from the

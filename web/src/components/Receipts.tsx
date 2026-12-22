@@ -198,7 +198,7 @@ export function ReceiptFeed({
           {unavailable
             ? `${network.network === "testnet" ? "Testnet" : "The local network"} is not answering. Nothing was signed or sent.`
             : preview
-              ? "Signing opens when the covered market deploys after the 26 Dec reserve unlock. Receipts will appear here."
+              ? "Signing opens when the covered market deploys. Receipts will appear here."
               : "No actions yet in this deployment. Use a role console and the receipt will appear here."}
         </p>
       ) : (

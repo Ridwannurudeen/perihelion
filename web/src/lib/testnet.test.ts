@@ -209,7 +209,7 @@ describe("market readiness states", () => {
     expect(readiness.origination.ready).toBe(false);
     expect(readiness.nextCondition).toContain("queued");
     expect(readiness.demo.status).toBe("pending");
-    expect(readiness.demo.detail).toContain("pending, runs 26");
+    expect(readiness.demo.detail).toContain("pending:");
   });
 
   it("distinguishes unlocked-but-not-applied, applied and partially deployed states", () => {

@@ -1,7 +1,7 @@
 import type { Deployment } from "../lib/deployment";
 import { shortAddress } from "../lib/format";
 import { useNetwork } from "../lib/network";
-import type { TestnetOverview } from "../lib/testnet";
+import { unlockDayLabel, type TestnetOverview } from "../lib/testnet";
 import { CodeChip } from "./ui";
 
 export function DeploymentCard({
@@ -15,6 +15,10 @@ export function DeploymentCard({
 }) {
   const network = useNetwork();
   const unknown = deployment.network === "testnet" && !overview;
+  const unlockDay = unlockDayLabel(deployment.noteReserve?.unlockAt);
+  const plannedLabel = unlockDay
+    ? `planned address · deploys after ${unlockDay} unlock`
+    : "planned address · not deployed yet";
   const rows: Array<{
     label: string;
     id: string;
@@ -86,9 +90,7 @@ export function DeploymentCard({
               <div className="deployment-row-label">
                 <span className="deployment-label">{row.label}</span>
                 {row.planned ? (
-                  <span className="deployment-planned">
-                    planned address · deploys after 26 Dec unlock
-                  </span>
+                  <span className="deployment-planned">{plannedLabel}</span>
                 ) : null}
               </div>
               <CodeChip
