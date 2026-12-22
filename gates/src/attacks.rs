@@ -1287,7 +1287,7 @@ fn full_liquidation_fill_still_settles() {
 
 #[test]
 fn zero_debt_with_collateral_still_settles() {
-    let cf = CoverFixture::new();
+    let cf = CoverFixture::new_without_snapshots();
     let f = &cf.f;
     let maturity = f.env.ledger().timestamp() + 500;
     let (settle_id, settle_borrower, settle_buyer, settle_liquidator) =

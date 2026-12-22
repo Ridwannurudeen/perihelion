@@ -1224,7 +1224,7 @@ fn full_outside_fill_before_maturity_stranger_settles_and_buyer_claims_reserve()
 
 #[test]
 fn stranger_settles_zero_debt_with_collateral_left_before_maturity() {
-    let c = open_covered_loan();
+    let c = open_covered_fast(COLLATERAL, LOAN, RESERVE);
     let f = &c.cf.f;
     let escrow_id = c.escrow.address.clone();
     let maturity = c.escrow.loan().maturity;
@@ -1284,7 +1284,7 @@ fn stranger_settles_zero_debt_with_collateral_left_before_maturity() {
 }
 
 fn run_full_fill_at_199(check: impl FnOnce(&Covered)) {
-    let c = open_covered_loan();
+    let c = open_covered_fast(COLLATERAL, LOAN, RESERVE);
     let f = &c.cf.f;
     let escrow_id = c.escrow.address.clone();
     let liquidator = f.approved_holder(0);
@@ -1452,7 +1452,7 @@ fn dust_auction_settles_across_pool_statuses_and_ages() {
 
 #[test]
 fn dust_left_by_repeated_fills_belongs_to_borrower() {
-    let c = open_covered_loan();
+    let c = open_covered_fast(COLLATERAL, LOAN, RESERVE);
     let f = &c.cf.f;
     let e = &f.env;
     let escrow_id = c.escrow.address.clone();
@@ -1513,7 +1513,7 @@ fn set_mock_auth(e: &Env, auth: MockAuth) {
 }
 
 fn quick_fill_settle_outcome(elapsed: u32, fill_during_auth: bool) -> (i128, i128) {
-    let c = open_covered_with(COLLATERAL, 850 * SCALAR_7, 850 * SCALAR_7);
+    let c = open_covered_fast(COLLATERAL, 850 * SCALAR_7, 850 * SCALAR_7);
     let f = &c.cf.f;
     let e = &f.env;
     let escrow_id = c.escrow.address.clone();
