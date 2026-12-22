@@ -26,7 +26,7 @@ Name every status in text. Keep colored asset amounts next to their units. Reser
 Self-host the Latin WOFF2 faces from Fontsource. DM Sans carries the wordmark, variable-weight headings, controls and tabular figures. IBM Plex Mono is for addresses, contract methods, test names and measured data. Both licenses ship in `/assets/font-licenses.txt`.
 
 - Landing headings use 550 weight with up to 0.04 em of negative tracking. The opening heading caps at 4.95 rem. Keep the introduction at 41 ch or less.
-- The landing column tops out at 1240 px. Use broad section breaks of 64 to 132 px, one band for all four readings and thin rules between proof rows. At 740 px the illustration follows the copy and the readings form two columns.
+- The landing column tops out at 1240 px. Use broad section breaks of 64 to 132 px and thin rules between proof rows. At 740 px the illustration follows the copy.
 - The console fits a 1376 px shell with 32 px desktop gutters, 18 px gaps and a 14 px base size. Below 761 px the gutters and gaps are 14 px. Panels use 14 or 16 px corners. Controls use smaller corners.
 - In the loan detail panel, switch from four figures across to two when the content width is at most 700 px. Size numbers against their cells so accrued interest stays readable. Preserve the precision returned by the existing amount formatter.
 
