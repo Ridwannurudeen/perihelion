@@ -18,7 +18,8 @@
 //! reserve stays in the escrow as the loan's settlement reserve.
 //!
 //! The frozen escrow requires the issuer's GATED authorization before it can
-//! receive collateral, and the frozen cover keeps its loan counter private.
+//! receive collateral, and the frozen cover has no view for a buyer's next
+//! escrow address, which depends only on that buyer's own loan count.
 //! That is why `draw` takes the expected escrow address as a hint and why the
 //! market must hold GATED's admin in `issuer-controller` with the cover
 //! approved. The quote pre-authorizes the escrow constructor and the reserve

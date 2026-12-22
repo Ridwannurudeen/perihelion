@@ -960,7 +960,7 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
             let caller = if *stranger {
                 let live = cf.f.pool.try_get_auction(&0, &escrow_id).is_ok();
                 let now = cf.f.env.ledger().timestamp();
-                if !live && now < m.loans[index].maturity {
+                if !live && debt > 0 && now < m.loans[index].maturity {
                     return;
                 }
                 m.stranger.clone()

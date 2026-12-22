@@ -2600,3 +2600,105 @@ fn stranger_settles_covered_escrow_at_exact_maturity() {
     e.mock_all_auths();
     settled_empty(&c);
 }
+
+#[test]
+fn debt_free_settle_events_name_borrower_and_kept_gated() {
+    run_full_fill_at_199(|c| {
+        let e = &c.cf.f.env;
+        let kept = note_backing(&c.cf.f, &c.escrow.address);
+        let stranger = Address::generate(e);
+        sign_settle(c, &stranger, 0);
+        c.escrow.settle(&stranger, &0);
+        let events = e.events().all().filter_by_contract(&c.escrow.address);
+        let mut settled = Map::<Symbol, Val>::new(e);
+        settled.set(Symbol::new(e, "buyer"), c.buyer.clone().into_val(e));
+        let expected: Vec<(Address, Vec<Val>, Val)> = vec![
+            e,
+            (
+                c.escrow.address.clone(),
+                (Symbol::new(e, "borrower_gated_held"), c.borrower.clone()).into_val(e),
+                kept.into_val(e),
+            ),
+            (
+                c.escrow.address.clone(),
+                (Symbol::new(e, "loan_settled"), c.borrower.clone()).into_val(e),
+                settled.into_val(e),
+            ),
+        ];
+        assert_eq!(events, expected);
+    });
+}
+
+#[test]
+fn open_loan_accepts_fourteen_or_more_oracle_decimals() {
+    for decimals in [13u32, 14, 15] {
+        let cf = CoverFixture::new_without_snapshots();
+        let f = &cf.f;
+        let borrower = f.approved_holder(COLLATERAL);
+        let buyer = f.approved_holder(0);
+        f.usdc.admin.mint(&buyer, &RESERVE);
+        f.set_oracle_decimals(decimals);
+        let maturity = f.env.ledger().timestamp() + 1000;
+        let r = cf.cover.try_open_loan(&borrower, &buyer, &RESERVE, &maturity);
+        assert_eq!(r.is_ok(), decimals >= 14, "decimals {decimals}");
+    }
+}
+
+#[test]
+fn client_visible_error_numbers_are_fixed() {
+    assert_eq!(EscrowError::PositionNotEmpty as u32, 20);
+    assert_eq!(EscrowError::LoanMatured as u32, 21);
+    assert_eq!(CoverError::OracleDecimalsTooLow as u32, 15);
+}
+
+fn assert_cover_refuses_mismatched_governor(other_note: bool) {
+    let cf = CoverFixture::new_without_snapshots();
+    let f = &cf.f;
+    let e = &f.env;
+    let real = cf.cover.address.clone();
+    let hash = e.deployer().upload_contract_wasm(soroban_sdk::Bytes::from_slice(
+        e,
+        include_bytes!("../testdata/covered_escrow.wasm"),
+    ));
+    let (note, cash) = if other_note {
+        (f.usdc.id.clone(), f.usdc.id.clone())
+    } else {
+        (f.note.id.clone(), f.gated.id.clone())
+    };
+    let id = e.register(
+        cover::Cover,
+        (
+            f.pool.address.clone(),
+            f.gated.id.clone(),
+            note,
+            cash,
+            cf.governor_id.clone(),
+            hash,
+        ),
+    );
+    assert_ne!(id, real);
+    f.gated.admin.set_authorized(&id, &true);
+    let borrower = f.approved_holder(0);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let r = cover::CoverClient::new(e, &id).try_open_loan(
+        &borrower,
+        &buyer,
+        &RESERVE,
+        &(e.ledger().timestamp() + 1000),
+    );
+    assert_eq!(
+        r.err().unwrap().unwrap(),
+        Error::from_contract_error(CoverError::NotGovernor as u32)
+    );
+}
+
+#[test]
+fn cover_refuses_governor_for_other_note() {
+    assert_cover_refuses_mismatched_governor(true);
+}
+
+#[test]
+fn cover_refuses_governor_for_other_cash() {
+    assert_cover_refuses_mismatched_governor(false);
+}
