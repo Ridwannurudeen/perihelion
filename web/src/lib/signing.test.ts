@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { SorobanDataBuilder } from "@stellar/stellar-sdk";
+import { Address, SorobanDataBuilder, xdr } from "@stellar/stellar-sdk";
 import type { AssembledTransaction } from "@stellar/stellar-sdk/contract";
 import {
   TITLE_DELIVERY_FEE_MARGIN,
@@ -9,8 +9,11 @@ import {
   deliverTitleAction,
   invalidateApprovalOnTermsChange,
   openLoanTermsKey,
+  isFootprintMissError,
+  mergeSignedAuthEntries,
   readSimulationResources,
   revalidateSigner,
+  signCoSignerEntries,
   submitApprovedOpenLoan,
   type ActionContext,
   type BorrowerOpenLoanApproval,
@@ -19,6 +22,7 @@ import {
 } from "./actions";
 import { parseDeploymentJson } from "./deployment";
 import type { Delivery } from "../contracts/title-desk";
+import type { Option } from "@stellar/stellar-sdk/contract";
 import type { FullSigner } from "./wallet";
 
 const PASSPHRASE = "Standalone Network ; February 2017";
@@ -232,5 +236,111 @@ describe("two-session open loan terms", () => {
       expect(restored.current).toBeNull();
       expect(restored.discarded).toBe(record);
     }
+  });
+});
+
+function authEntry(address: string, signed: boolean): xdr.SorobanAuthorizationEntry {
+  return new xdr.SorobanAuthorizationEntry({
+    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+      new xdr.SorobanAddressCredentials({
+        address: new Address(address).toScAddress(),
+        nonce: xdr.Int64.fromString("7"),
+        signatureExpirationLedger: 1000,
+        signature: signed
+          ? xdr.ScVal.scvBytes(Buffer.from([1, 2, 3]))
+          : xdr.ScVal.scvVoid(),
+      }),
+    ),
+    rootInvocation: new xdr.SorobanAuthorizedInvocation({
+      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+        new xdr.InvokeContractArgs({
+          contractAddress: new Address(state.deployment.contracts.cover).toScAddress(),
+          functionName: "open_loan",
+          args: [],
+        }),
+      ),
+      subInvocations: [],
+    }),
+  });
+}
+
+function assembledWithAuth(
+  auth: xdr.SorobanAuthorizationEntry[],
+): AssembledTransaction<Option<string>> {
+  return {
+    built: {
+      operations: [{ type: "invokeHostFunction", auth }],
+    },
+  } as unknown as AssembledTransaction<Option<string>>;
+}
+
+describe("open escrow co-signature and open loan footprint refresh", () => {
+  it("signs the buyer auth entry through the existing co-signer path", async () => {
+    const borrower = fakeSigner({ address: BORROWER });
+    const buyer = fakeSigner({
+      address: BUYER,
+      signAuthEntry: vi.fn(async () => ({
+        signedAuthEntry: "buyer-signed-entry",
+        signerAddress: BUYER,
+      })),
+    });
+    const ctx: Pick<ActionContext, "signer" | "resolveSigner" | "deployment"> = {
+      deployment: state.deployment,
+      signer: borrower,
+      resolveSigner: (address) => (address === BUYER ? buyer : null),
+    };
+    const signAuthEntries = vi.fn(async () => undefined);
+    const tx = {
+      needsNonInvokerSigningBy: () => [BUYER, state.deployment.contracts.pool],
+      signAuthEntries,
+    };
+    await signCoSignerEntries(tx, ctx);
+    expect(signAuthEntries).toHaveBeenCalledTimes(1);
+    expect(signAuthEntries).toHaveBeenCalledWith({
+      address: BUYER,
+      signAuthEntry: buyer.signAuthEntry,
+    });
+    expect(borrower.signAuthEntry).not.toHaveBeenCalled();
+  });
+
+  it("refuses to open the escrow when the buyer co-signer key is missing", async () => {
+    const borrower = fakeSigner({ address: BORROWER });
+    const ctx: Pick<ActionContext, "signer" | "resolveSigner" | "deployment"> = {
+      deployment: state.deployment,
+      signer: borrower,
+      resolveSigner: () => null,
+    };
+    const tx = {
+      needsNonInvokerSigningBy: () => [BUYER],
+      signAuthEntries: vi.fn(async () => undefined),
+    };
+    await expect(signCoSignerEntries(tx, ctx)).rejects.toThrow(
+      `Missing co-signer: ${BUYER} needs to sign this transaction.`,
+    );
+    expect(tx.signAuthEntries).not.toHaveBeenCalled();
+  });
+
+  it("keeps the borrower's signed auth entry on a re-simulated open_loan", () => {
+    const signed = authEntry(BORROWER, true);
+    const unsigned = authEntry(BORROWER, false);
+    const otherUnsigned = authEntry(BUYER, false);
+    const source = assembledWithAuth([signed]);
+    const target = assembledWithAuth([unsigned, otherUnsigned]);
+    expect(mergeSignedAuthEntries(source, target)).toBe(1);
+    const targetOp = target.built?.operations[0] as {
+      auth?: xdr.SorobanAuthorizationEntry[];
+    };
+    expect(targetOp.auth?.[0]).toBe(signed);
+    expect(targetOp.auth?.[1]).toBe(otherUnsigned);
+  });
+
+  it("recognises a footprint miss separately from contract errors", () => {
+    expect(
+      isFootprintMissError(
+        'Transaction simulation failed: "HostError: Error(Storage, MissingValue)"',
+      ),
+    ).toBe(true);
+    expect(isFootprintMissError("transaction failed: footprint miss")).toBe(true);
+    expect(isFootprintMissError("HostError: Error(Contract, #3)")).toBe(false);
   });
 });

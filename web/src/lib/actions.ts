@@ -7,6 +7,7 @@
 import {
   SorobanDataBuilder,
   StrKey,
+  inspectAuthEntry,
   type Transaction,
   type xdr,
 } from "@stellar/stellar-sdk";
@@ -301,19 +302,15 @@ export interface SubmitOptions<T> {
   afterSign?: (tx: AssembledTransaction<T>) => void;
 }
 
-async function submitAssembled<T>(
-  call: Promise<AssembledTransaction<T>>,
-  ctx: ActionContext,
-  options: SubmitOptions<T> = {},
-): Promise<TxOutcome<T> & { response: Api.GetSuccessfulTransactionResponse }> {
-  const tx = await call;
-  if (tx.simulation && Api.isSimulationError(tx.simulation)) {
-    throw new Error(`Transaction simulation failed: "${tx.simulation.error}"`);
-  }
-  await revalidateSigner(ctx.signer, ctx.deployment.networkPassphrase);
-
-  // Multi-party flows (open_loan needs the borrower as well as the buyer)
-  // sign every G-address auth entry we hold a key for in this browser.
+/**
+ * Multi-party flows (open_loan needs the borrower as well as the buyer, and
+ * escrow.open now needs both the borrower and the buyer) sign every G-address
+ * auth entry we hold a key for in this browser.
+ */
+export async function signCoSignerEntries<T>(
+  tx: Pick<AssembledTransaction<T>, "needsNonInvokerSigningBy" | "signAuthEntries">,
+  ctx: Pick<ActionContext, "signer" | "resolveSigner" | "deployment">,
+): Promise<void> {
   for (const address of tx.needsNonInvokerSigningBy()) {
     if (!address.startsWith("G")) continue;
     const coSigner =
@@ -331,6 +328,104 @@ async function submitAssembled<T>(
       signAuthEntry: coSigner.signAuthEntry,
     });
   }
+}
+
+function invokeAuthOperation(
+  tx: AssembledTransaction<unknown>,
+): { auth?: xdr.SorobanAuthorizationEntry[] } | null {
+  const built = tx.built;
+  if (!built) return null;
+  const operation = built.operations[0];
+  if (!operation || operation.type !== "invokeHostFunction") return null;
+  return operation as unknown as { auth?: xdr.SorobanAuthorizationEntry[] };
+}
+
+/**
+ * Copy already signed auth entries (for example the borrower's open_loan
+ * approval) from an older simulation into a fresh one with the same terms.
+ * The invocation is unchanged; only the footprint and resource data moved.
+ */
+export function mergeSignedAuthEntries<T, U>(
+  source: AssembledTransaction<T>,
+  target: AssembledTransaction<U>,
+): number {
+  const sourceAuth = invokeAuthOperation(
+    source as unknown as AssembledTransaction<unknown>,
+  )?.auth;
+  const targetOperation = invokeAuthOperation(
+    target as unknown as AssembledTransaction<unknown>,
+  );
+  if (!sourceAuth || !targetOperation?.auth) return 0;
+  const signed = new Map<string, xdr.SorobanAuthorizationEntry>();
+  for (const entry of sourceAuth) {
+    const info = inspectAuthEntry(entry);
+    if (info.address !== null && info.signed) signed.set(info.address, entry);
+  }
+  let merged = 0;
+  targetOperation.auth = targetOperation.auth.map((entry) => {
+    const info = inspectAuthEntry(entry);
+    const replacement = info.address === null ? undefined : signed.get(info.address);
+    if (!replacement) return entry;
+    merged += 1;
+    return replacement;
+  });
+  return merged;
+}
+
+/** A failed simulation or transaction caused by a missing storage footprint. */
+export function isFootprintMissError(message: string): boolean {
+  return (
+    /Error\(Storage,\s*MissingValue\)/i.test(message) ||
+    /footprint/i.test(message) ||
+    /read.?write.*missing/i.test(message)
+  );
+}
+
+async function resimulateApprovedOpenLoan(
+  ctx: ActionContext,
+  approval: BorrowerOpenLoanApproval,
+  client: CoverClient,
+): Promise<AssembledTransaction<string>> {
+  const fresh = await client.open_loan(
+    {
+      borrower: approval.terms.borrower,
+      buyer: approval.terms.buyer,
+      reserve: approval.terms.reserve,
+      maturity: approval.terms.maturity,
+    },
+    TX_OPTIONS,
+  );
+  if (fresh.simulation && Api.isSimulationError(fresh.simulation)) {
+    throw new Error(`Transaction simulation failed: "${fresh.simulation.error}"`);
+  }
+  const prepared = client.fromJSON.open_loan(approval.txJson);
+  if (mergeSignedAuthEntries(prepared, fresh) === 0) {
+    throw new Error(
+      "The borrower approval did not match the re-simulated open_loan transaction.",
+    );
+  }
+  const remaining = fresh
+    .needsNonInvokerSigningBy()
+    .filter((address) => address.startsWith("G"));
+  if (remaining.length > 0) {
+    throw new Error(
+      `Borrower approval is missing or no longer covers this transaction. Missing signer(s): ${remaining.join(", ")}.`,
+    );
+  }
+  return fresh;
+}
+
+async function submitAssembled<T>(
+  call: Promise<AssembledTransaction<T>>,
+  ctx: ActionContext,
+  options: SubmitOptions<T> = {},
+): Promise<TxOutcome<T> & { response: Api.GetSuccessfulTransactionResponse }> {
+  const tx = await call;
+  if (tx.simulation && Api.isSimulationError(tx.simulation)) {
+    throw new Error(`Transaction simulation failed: "${tx.simulation.error}"`);
+  }
+  await revalidateSigner(ctx.signer, ctx.deployment.networkPassphrase);
+  await signCoSignerEntries(tx, ctx);
 
   if (options.beforeSign) await options.beforeSign(tx);
   await revalidateSigner(ctx.signer, ctx.deployment.networkPassphrase);
@@ -592,7 +687,7 @@ export async function approveOpenLoanAsBorrower(
  * authorization and the buyer's envelope signature. The approval must match
  * the exact terms prepared for this deployment.
  */
-export function submitApprovedOpenLoan(
+export async function submitApprovedOpenLoan(
   ctx: ActionContext,
   approval: BorrowerOpenLoanApproval,
   expectedTermsKey: string,
@@ -602,42 +697,44 @@ export function submitApprovedOpenLoan(
     approval.termsKey !== recordedTermsKey ||
     expectedTermsKey !== recordedTermsKey
   ) {
-    return Promise.reject(
-      new Error(
-        "Loan terms changed after the borrower approved them. Ask the borrower to approve the new terms before opening the loan.",
-      ),
+    throw new Error(
+      "Loan terms changed after the borrower approved them. Ask the borrower to approve the new terms before opening the loan.",
     );
   }
   if (approval.terms.buyer !== ctx.signer.address) {
-    return Promise.reject(
-      new Error(
-        `The active signer ${ctx.signer.address} is not the buyer ${approval.terms.buyer} who prepared these terms.`,
-      ),
+    throw new Error(
+      `The active signer ${ctx.signer.address} is not the buyer ${approval.terms.buyer} who prepared these terms.`,
     );
   }
   if (
     approval.borrower !== approval.terms.borrower ||
     approval.authEntries.length === 0
   ) {
-    return Promise.reject(
-      new Error(
-        "The borrower approval does not match these terms or contains no signed authorization entry.",
-      ),
+    throw new Error(
+      "The borrower approval does not match these terms or contains no signed authorization entry.",
     );
   }
   const client = coverClient(ctx);
-  const tx = client.fromJSON.open_loan(approval.txJson);
-  const remaining = tx
+  const prepared = client.fromJSON.open_loan(approval.txJson);
+  const remaining = prepared
     .needsNonInvokerSigningBy()
     .filter((address) => address.startsWith("G"));
   if (remaining.length > 0) {
-    return Promise.reject(
-      new Error(
-        `Borrower approval is missing or no longer covers this transaction. Missing signer(s): ${remaining.join(", ")}.`,
-      ),
+    throw new Error(
+      `Borrower approval is missing or no longer covers this transaction. Missing signer(s): ${remaining.join(", ")}.`,
     );
   }
-  return submitAssembled(Promise.resolve(tx), ctx);
+  // Re-simulate with the same terms so a new loan landing first, which moves
+  // the global loan_at index, gets a fresh footprint. The per-buyer escrow
+  // address in the borrower's approval is unchanged.
+  const fresh = await resimulateApprovedOpenLoan(ctx, approval, client);
+  try {
+    return await submitAssembled(Promise.resolve(fresh), ctx);
+  } catch (error) {
+    if (!isFootprintMissError(extractErrorMessage(error))) throw error;
+    const retry = await resimulateApprovedOpenLoan(ctx, approval, client);
+    return submitAssembled(Promise.resolve(retry), ctx);
+  }
 }
 
 export function cancelLoanAction(
