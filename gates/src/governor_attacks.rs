@@ -420,7 +420,10 @@ fn cash_rate_parameters_cannot_move_because_a_change_resets_ir_mod() {
         f.jump_blocks(200_000);
         f.set_note_price(SCALAR_7);
         let decayed = f.pool.get_reserve(&usdc).data;
-        assert!(decayed.ir_mod < reset.ir_mod, "ir_mod decays before {field} test");
+        assert!(
+            decayed.ir_mod < reset.ir_mod,
+            "ir_mod decays before {field} test"
+        );
     }
 }
 
