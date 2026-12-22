@@ -447,8 +447,10 @@ impl CoveredEscrow {
 
     /// The borrower deposits GATED, the cover mints the same amount of NOTE
     /// to the escrow, and the escrow supplies it and borrows USDC in one
-    /// `submit`. Only once, and only before maturity: at or after the loan's
-    /// maturity time a funded loan cannot be opened, only cancelled.
+    /// `submit`. Both the borrower and the buyer authorize this exact
+    /// collateral and draw. Only once, and only before maturity: at or after
+    /// the loan's maturity time a funded loan cannot be opened, only
+    /// cancelled.
     pub fn open(e: Env, collateral_amount: i128, borrow_amount: i128) {
         let mut loan = load(&e);
         if loan.status != Status::Funded {
@@ -466,6 +468,7 @@ impl CoveredEscrow {
             panic_with_error!(&e, EscrowError::NoteBorrowable);
         }
         loan.borrower.require_auth();
+        loan.buyer.require_auth();
         let me = e.current_contract_address();
         token::Client::new(&e, &loan.gated).transfer(&loan.borrower, &me, &collateral_amount);
         CoverClient::new(&e, &loan.cover).mint_for(&me, &collateral_amount);

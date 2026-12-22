@@ -678,20 +678,31 @@ fn open_escrow_with_real_auth() {
     let escrow_id = cf.open_loan(&borrower, &buyer, RESERVE, maturity);
     let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
 
-    f.env.mock_auths(&[MockAuth {
-        address: &borrower,
-        invoke: &MockAuthInvoke {
-            contract: &escrow_id,
-            fn_name: "open",
-            args: (COLLATERAL, LOAN).into_val(&f.env),
-            sub_invokes: &[MockAuthInvoke {
-                contract: &f.gated.id,
-                fn_name: "transfer",
-                args: (borrower.clone(), escrow_id.clone(), COLLATERAL).into_val(&f.env),
-                sub_invokes: &[],
-            }],
+    f.env.mock_auths(&[
+        MockAuth {
+            address: &borrower,
+            invoke: &MockAuthInvoke {
+                contract: &escrow_id,
+                fn_name: "open",
+                args: (COLLATERAL, LOAN).into_val(&f.env),
+                sub_invokes: &[MockAuthInvoke {
+                    contract: &f.gated.id,
+                    fn_name: "transfer",
+                    args: (borrower.clone(), escrow_id.clone(), COLLATERAL).into_val(&f.env),
+                    sub_invokes: &[],
+                }],
+            },
         },
-    }]);
+        MockAuth {
+            address: &buyer,
+            invoke: &MockAuthInvoke {
+                contract: &escrow_id,
+                fn_name: "open",
+                args: (COLLATERAL, LOAN).into_val(&f.env),
+                sub_invokes: &[],
+            },
+        },
+    ]);
     escrow.open(&COLLATERAL, &LOAN);
     f.env.mock_all_auths();
 
@@ -699,6 +710,156 @@ fn open_escrow_with_real_auth() {
     assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
     assert_eq!(f.note.token.balance(&f.pool.address), COLLATERAL);
     assert_eq!(cf.cover.outstanding(&escrow_id), COLLATERAL);
+}
+
+fn sign_open_auth(
+    e: &Env,
+    escrow_id: &Address,
+    borrower: &Address,
+    buyer: &Address,
+    gated: &Address,
+    args: (i128, i128),
+    buyer_args: Option<(i128, i128)>,
+) {
+    let transfer = [MockAuthInvoke {
+        contract: gated,
+        fn_name: "transfer",
+        args: (borrower.clone(), escrow_id.clone(), args.0).into_val(e),
+        sub_invokes: &[],
+    }];
+    let borrower_auth = MockAuth {
+        address: borrower,
+        invoke: &MockAuthInvoke {
+            contract: escrow_id,
+            fn_name: "open",
+            args: args.into_val(e),
+            sub_invokes: &transfer,
+        },
+    };
+    if let Some(buyer_args) = buyer_args {
+        e.mock_auths(&[
+            borrower_auth,
+            MockAuth {
+                address: buyer,
+                invoke: &MockAuthInvoke {
+                    contract: escrow_id,
+                    fn_name: "open",
+                    args: buyer_args.into_val(e),
+                    sub_invokes: &[],
+                },
+            },
+        ]);
+    } else {
+        e.mock_auths(&[borrower_auth]);
+    }
+}
+
+#[test]
+fn open_requires_exact_buyer_signature() {
+    let cf = CoverFixture::new_without_snapshots();
+    let f = &cf.f;
+    let e = &f.env;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let maturity = e.ledger().timestamp() + 30 * 24 * 3600;
+    let escrow_id = cf.open_loan(&borrower, &buyer, RESERVE, maturity);
+    let escrow = CoveredEscrowClient::new(e, &escrow_id);
+    let invalid = Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction);
+
+    sign_open_auth(
+        e,
+        &escrow_id,
+        &borrower,
+        &buyer,
+        &f.gated.id,
+        (COLLATERAL, LOAN),
+        None,
+    );
+    let borrower_only = escrow.try_open(&COLLATERAL, &LOAN);
+    e.mock_all_auths();
+    assert_eq!(borrower_only.err().unwrap().unwrap(), invalid);
+    assert_eq!(escrow.loan().status, Status::Funded);
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
+    assert_eq!(f.gated.token.balance(&borrower), COLLATERAL);
+    assert_eq!(f.note.token.balance(&f.pool.address), 0);
+    assert!(f.pool.get_positions(&escrow_id).liabilities.is_empty());
+
+    sign_open_auth(
+        e,
+        &escrow_id,
+        &borrower,
+        &buyer,
+        &f.gated.id,
+        (COLLATERAL, LOAN),
+        Some((COLLATERAL, LOAN - 1)),
+    );
+    let other_amounts = escrow.try_open(&COLLATERAL, &LOAN);
+    e.mock_all_auths();
+    assert_eq!(other_amounts.err().unwrap().unwrap(), invalid);
+    assert_eq!(escrow.loan().status, Status::Funded);
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
+    assert_eq!(f.gated.token.balance(&borrower), COLLATERAL);
+
+    sign_open_auth(
+        e,
+        &escrow_id,
+        &borrower,
+        &buyer,
+        &f.gated.id,
+        (COLLATERAL, LOAN),
+        Some((COLLATERAL, LOAN)),
+    );
+    escrow.open(&COLLATERAL, &LOAN);
+    e.mock_all_auths();
+    assert_eq!(escrow.loan().status, Status::Open);
+    assert_eq!(f.usdc.token.balance(&borrower), LOAN);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+    assert_eq!(f.note.token.balance(&f.pool.address), COLLATERAL);
+    assert_eq!(cf.cover.outstanding(&escrow_id), COLLATERAL);
+}
+
+#[test]
+fn one_stroop_draw_cannot_lock_reserve_without_buyer() {
+    let cf = CoverFixture::new_without_snapshots();
+    let f = &cf.f;
+    let e = &f.env;
+    let borrower = f.approved_holder(COLLATERAL);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    let maturity = e.ledger().timestamp() + 30 * 24 * 3600;
+    let escrow_id = cf.open_loan(&borrower, &buyer, RESERVE, maturity);
+    let escrow = CoveredEscrowClient::new(e, &escrow_id);
+
+    sign_open_auth(
+        e,
+        &escrow_id,
+        &borrower,
+        &buyer,
+        &f.gated.id,
+        (COLLATERAL, 1),
+        None,
+    );
+    let result = escrow.try_open(&COLLATERAL, &1);
+    e.mock_all_auths();
+    assert_eq!(
+        result.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction)
+    );
+    assert_eq!(escrow.loan().status, Status::Funded);
+    assert_eq!(escrow.loan().borrowed, 0);
+    assert_eq!(escrow.loan().collateral_amount, 0);
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
+    assert_eq!(f.usdc.token.balance(&borrower), 0);
+    assert_eq!(f.gated.token.balance(&borrower), COLLATERAL);
+    assert!(f.pool.get_positions(&escrow_id).liabilities.is_empty());
+    assert!(f.pool.get_positions(&escrow_id).collateral.is_empty());
+
+    escrow.cancel();
+    assert_eq!(escrow.loan().status, Status::Settled);
+    assert_eq!(f.usdc.token.balance(&escrow_id), 0);
+    assert_eq!(f.usdc.token.balance(&buyer), RESERVE);
+    assert_eq!(f.gated.token.balance(&borrower), COLLATERAL);
 }
 
 #[test]
