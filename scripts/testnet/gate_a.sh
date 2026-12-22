@@ -1224,7 +1224,7 @@ run() {
   local start out new_hash
   start=$(wc -l <"$LOG")
   out=$(mktemp) || return 1
-  if "$@" >"$out" 2>>"$LOG"; then rc=0; else rc=$?; fi
+  if PERIHELION_TX_LABEL="$label" "$@" >"$out" 2>>"$LOG"; then rc=0; else rc=$?; fi
   new_hash=$(gate_log_hash "$label" "$attempt")
   if [ -n "$new_hash" ]; then record_gate_hash "$label" "$new_hash" || return 1; fi
   if [ "$rc" -ne 0 ]; then
@@ -1391,6 +1391,10 @@ invoke_with_fee_margin() {
       rm -rf "$tmp"
       return 1
     fi
+  fi
+  if ! journal tx_signed label="${PERIHELION_TX_LABEL:-}" hash="$h"; then
+    rm -rf "$tmp"
+    return 1
   fi
   printf 'Signing transaction: %s\n' "$h" >&2
   "$S" tx send "${NET[@]}" <"$tmp/signed" || rc=$?

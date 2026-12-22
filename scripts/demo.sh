@@ -349,7 +349,7 @@ from pathlib import Path
 path, label, stderr = sys.argv[1:4]
 confirmed = ""
 signed = ""
-cleared = False
+failed = set()
 try:
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -367,18 +367,20 @@ try:
                 confirmed = h
             elif action in ("tx_signed", "tx"):
                 signed = h
-                cleared = False
             elif action == "tx_failed":
-                signed = ""
-                cleared = True
+                failed.add(h)
+                if signed == h:
+                    signed = ""
 except FileNotFoundError:
     pass
-if not signed and not cleared and Path(stderr).is_file():
+if signed in failed:
+    signed = ""
+if not signed and Path(stderr).is_file():
     match = re.search(
         r"(?:Signing transaction:|Transaction hash is)[^\n]*?\b(?!0{64}\b)([0-9a-f]{64})\b",
         Path(stderr).read_text(encoding="utf-8", errors="replace"),
     )
-    if match:
+    if match and match[1] not in failed:
         signed = match[1]
 if confirmed:
     print("confirmed\x1f" + confirmed)
@@ -664,6 +666,10 @@ tx_new_send() {
       return 1
     fi
   fi
+  if ! journal tx_signed label="${PERIHELION_TX_LABEL:-}" hash="$h"; then
+    rm -rf "$tmp"
+    return 1
+  fi
   printf 'Signing transaction: %s\n' "$h" >&2
   "$S" tx send "${NET[@]}" <"$tmp/signed" || rc=$?
   rm -rf "$tmp"
@@ -688,6 +694,7 @@ tx_exec() {
     TX_ENVELOPE_PATH="$envelope_path"
     export TX_ENVELOPE_PATH
   fi
+  export PERIHELION_TX_LABEL="$label"
   if [ -n "$stdin_file" ]; then
     "$@" <"$stdin_file" >"$outfile" 2>"$errfile" &
   else
@@ -700,7 +707,7 @@ tx_exec() {
   done
   wait "$pid" || rc=$?
   journal_tx_hash_now "$label" "$errfile"
-  unset TX_ENVELOPE_PATH
+  unset TX_ENVELOPE_PATH PERIHELION_TX_LABEL
   return "$rc"
 }
 
