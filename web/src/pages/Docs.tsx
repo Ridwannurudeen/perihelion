@@ -1,47 +1,143 @@
-const addresses = [
-  ["NOTE", "CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLAZXH2BVNE4CSMNDDD"],
-  ["Blend pool", "CCMOGYRS62B33N33PIJOHPUVVGEE4ZCLBFFRTRBJWGO7LN3KQY6OHZK2"],
-  ["Mock oracle", "CDXAJLARN654GDOULJBIDXNSCPJRCWW2JNMKUA6R5WQUSMI74O2ID22B"],
-  ["GATED (testnet asset code TGATE)", "CBJPS6B7DWTFDLK6KJRXF6BJDFB6L7SZL7NVTCTYVQVVQPOF3BC4A7SB"],
-  ["USDC", "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU"],
-  [
-    "Pool factory v2",
-    "CDV6RX4CGPCOKGTBFS52V3LMWQGZN3LCQTXF5RVPOOCG4XVMHXQ4NTF6",
-  ],
-  ["Backstop v2", "CBDVWXT433PRVTUNM56C3JREF3HIZHRBA64NB2C3B2UNCKIS65ZYCLZA"],
-  ["Comet LP", "CA5UTUUPHYL5K22UBRUVC37EARZUGYOSGK3IKIXG2JLCC5ZZLI4BDWDM"],
-  ["BLND", "CB22KRA3YZVCNCQI64JQ5WE7UY2VAV7WFLK6A2JN3HEX56T2EDAFO7QF"],
-  ["TGATE issuer", "GDQQYR2ESI3I3Q2RNEGXLWVTBZDKTM3T675ENNYFYSEDAOSIFJEJWER6"],
-  [
-    "Pool and oracle admin",
-    "GCD27DD7TVOCMRUOKJMEXXL26YI2CTW2TVV2MMYGUSF2TFOB6G2FDMIA",
-  ],
-  ["USDC lender", "GAKV4AOPD3YKIHGYW2BCMBNCRWH4HEOM3JNTCDDO2WXRY5B2KIG2H7EH"],
-  [
-    "TGATE borrower",
-    "GCJNU3U2OEHBHFE3NOEYWNOLQGVFD3A32KJ3XVMZSDISULND6WYR5M4F",
-  ],
-  ["Title desk", "CCPAXTFSD2RVCKYVGNY6BKFHY2D2AMB2F3IU44DIGKGLNYE4HMO6YKEQ"],
-  ["Desk admin", "GCIDICGQ7STMXYFRRLKDEEPFHXHLSCNZRR6G2DPF37VFRPUMJHTMGUZ6"],
-  [
-    "Title escrow (case 5)",
-    "CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAXKJRRAJ5MMQKTBW5ZJY3ICX",
-  ],
-  ["TPROBE issuer", "GC4GH7OFK6YHRVY7CVE74QPGIKPDP7JB6P22H5OFZZAOUQ77I6CGNPJ6"],
-  ["TPROBE", "CD2QASF7HE76GV55SNYS2VJH5S4HKXT2SGGERAJWUEK5I6MA2BHADOMR"],
-  ["TCASH", "CBS7VFVVGF4MRHEF6FNBUNG6ZARMWRI5FA3BVOL5KPWE3AWMKLCKRLHU"],
-  ["TCTL", "CAAJNNZCO5UG24HTILVSZKGQD7MIC5FANZ7NDMMVNIUDAXDI6FUGNPFW"],
-  [
-    "TCTL controller",
-    "CAGVAEIUQMZVMNB4RHIZWHX4JGAUOHIUPRRRSOGK5545CY4NLDJBJMXD",
-  ],
-  [
-    "Stand-in cover",
-    "CCBMTB7YRQAM44XHI2NCHGDMGS3NADZJT6XUON3CAOWRYQVSUTHUURGC",
-  ],
+import { useEffect, useState, type ReactNode } from "react";
+
+const CONTRACT_LABELS: Array<[string, string]> = [
+  ["note", "NOTE"],
+  ["pool", "Blend pool"],
+  ["oracle", "Mock oracle"],
+  ["gated", "GATED (testnet asset code TGATE)"],
+  ["usdc", "USDC"],
+  ["cover", "Cover"],
+  ["governor", "Pool governor"],
+  ["titleDesk", "Title desk"],
+  ["titleProbe", "TPROBE"],
+  ["titleCash", "TCASH"],
+  ["factory", "Pool factory v2"],
+  ["backstop", "Backstop v2"],
+  ["comet", "Comet LP"],
+  ["blnd", "BLND"],
 ];
 
-export default function Docs() {
+const LOCAL_ACCOUNT_LABELS: Array<[string, string]> = [
+  ["issuer", "TGATE issuer"],
+  ["admin", "Pool and oracle admin"],
+  ["titleAdmin", "Desk admin"],
+];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function deploymentAddressRows(raw: unknown): Array<[string, string]> {
+  if (!isRecord(raw)) return [];
+  const contracts = isRecord(raw.contracts) ? raw.contracts : raw;
+  const rows: Array<[string, string]> = [];
+  const seen = new Set<string>();
+  const push = (name: string, value: unknown, prefix: string) => {
+    if (typeof value !== "string") return;
+    const id = value.trim();
+    if (!id.match(new RegExp(`^${prefix}[A-Z2-7]{55}$`))) return;
+    if (seen.has(name)) return;
+    seen.add(name);
+    rows.push([name, id]);
+  };
+  for (const [key, label] of CONTRACT_LABELS) {
+    push(label, contracts[key], "C");
+  }
+  for (const [key, label] of LOCAL_ACCOUNT_LABELS) {
+    push(label, raw[key], "G");
+  }
+  const escrows = Array.isArray(raw.titleEscrows)
+    ? raw.titleEscrows
+    : [];
+  for (const entry of escrows) {
+    if (typeof entry === "string") {
+      push("Title escrow", entry, "C");
+    } else if (isRecord(entry)) {
+      const label =
+        typeof entry.label === "string" && entry.label.trim() !== ""
+          ? entry.label.trim()
+          : "title escrow";
+      push(`Title escrow (${label})`, entry.escrow, "C");
+    }
+  }
+  return rows;
+}
+
+export default function Docs({ rawDeployment }: { rawDeployment?: unknown }) {
+  const [raw, setRaw] = useState<unknown>(
+    rawDeployment === undefined ? null : rawDeployment,
+  );
+  const [loading, setLoading] = useState(rawDeployment === undefined);
+  const [readError, setReadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (rawDeployment !== undefined) return;
+    let cancelled = false;
+    fetch("/deployments/testnet.json", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error(`the deployment file returned ${response.status}`);
+        }
+        return (await response.json()) as unknown;
+      })
+      .then((value) => {
+        if (cancelled) return;
+        setRaw(value);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setReadError(
+          "The testnet deployment file could not be read, so no contract addresses are shown.",
+        );
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rawDeployment]);
+
+  const rows = deploymentAddressRows(raw);
+
+  let addressBody: ReactNode;
+  if (loading) {
+    addressBody = <p>Reading the deployment file…</p>;
+  } else if (readError) {
+    addressBody = <p>{readError}</p>;
+  } else if (rows.length === 0) {
+    addressBody = (
+      <p>
+        The deployment file has no contract addresses yet. No placeholder ids
+        are shown.
+      </p>
+    );
+  } else {
+    addressBody = (
+      <table>
+        <thead>
+          <tr>
+            <th>Contract or account</th>
+            <th>Address on Stellar Expert</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([name, id]) => (
+            <tr key={`${name}-${id}`}>
+              <th scope="row">{name}</th>
+              <td>
+                <a
+                  href={`https://stellar.expert/explorer/testnet/${id.startsWith("C") ? "contract" : "account"}/${id}`}
+                >
+                  <code>{id}</code>
+                </a>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+
   return (
     <>
       <section id="architecture">
@@ -104,8 +200,8 @@ export default function Docs() {
             <tr>
               <th scope="row">Title escrow</th>
               <td>
-                Uses the underwriter’s allowance to send shares directly to a
-                fixed recipient.
+                Uses the sender’s allowance to send shares directly to a fixed
+                receiver.
               </td>
             </tr>
           </tbody>
@@ -119,33 +215,12 @@ export default function Docs() {
       <section id="addresses">
         <h2>Testnet addresses</h2>
         <p>
-          Recorded through 20 December 2026. The{" "}
-          <a href="/deployments/testnet.json">deployment file</a> also lists
-          precomputed cover and governor addresses. Both deployments are{" "}
-          <a href="/status">still pending</a>.
+          Read from the{" "}
+          <a href="/deployments/testnet.json">deployment file</a> when this page
+          loads. The <a href="/status">testnet status page</a> keeps the
+          recorded run history.
         </p>
-        <table>
-          <thead>
-            <tr>
-              <th>Contract or account</th>
-              <th>Address on Stellar Expert</th>
-            </tr>
-          </thead>
-          <tbody>
-            {addresses.map(([name, id]) => (
-              <tr key={id}>
-                <th scope="row">{name}</th>
-                <td>
-                  <a
-                    href={`https://stellar.expert/explorer/testnet/${id.startsWith("C") ? "contract" : "account"}/${id}`}
-                  >
-                    <code>{id}</code>
-                  </a>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {addressBody}
       </section>
       <section id="toolchain">
         <h2>Toolchain</h2>
