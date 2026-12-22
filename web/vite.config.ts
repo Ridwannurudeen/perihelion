@@ -159,6 +159,7 @@ function proofTransaction(
 
 async function testnetProofs(
   deployment: Deployment | null,
+  release: boolean,
 ): Promise<LiveProofReads | null> {
   if (!deployment || deployment.network !== "testnet") return null;
   const { contracts, rpcUrl, networkPassphrase } = deployment;
@@ -257,7 +258,9 @@ export default defineConfig(async ({ command }) => {
     },
   },
   define: {
-    __TESTNET_PROOFS__: JSON.stringify(await testnetProofs(testnetDeployment)),
+    __TESTNET_PROOFS__: JSON.stringify(
+      await testnetProofs(testnetDeployment, release),
+    ),
     __EVIDENCE__: JSON.stringify(readEvidence(release)),
     __TITLE_HISTORY__: JSON.stringify(readTitleHistory(release)),
     __SITE_REPO_URL__: JSON.stringify(sourceRepoUrl()),
