@@ -57,6 +57,11 @@ export type ProofOutcome =
 
 const NOTE_ERROR_NAMES: Record<number, string> = {
   1: "NotAllowed",
+  2: "InsufficientBalance",
+  3: "InsufficientAllowance",
+  4: "InvalidExpiration",
+  5: "NegativeAmount",
+  6: "ZeroAmount",
 };
 
 const DESK_ERROR_NAMES: Record<number, string> = {
@@ -143,25 +148,30 @@ function mapField(value: unknown, field: string): unknown {
   return isRecord(entry) ? entry.val : undefined;
 }
 
-function refusedNoteError(code: number): {
-  tag: string;
-  plain: string;
-  detail: string;
-} {
+function refusedNoteError(
+  code: number,
+):
+  | {
+      tag: string;
+      plain: string;
+      reason?: string;
+      detail: string;
+    }
+  | { error: string } {
   const name = NOTE_ERROR_NAMES[code];
   const label = name ? `${name} (#${code})` : `contract error #${code}`;
   if (code === 1) {
     return {
       tag: "Refused",
-      plain:
-        "Refused. NOTE will not move from the pool to an address the cover has not registered, even if the pool approves.",
+      plain: "No. The receipt cannot go to an account that is not registered.",
+      reason:
+        "This holds even if the lending pool approves the transfer. It keeps the receipt with registered accounts.",
       detail: `NOTE.transfer refused with ${label}.`,
     };
   }
+  const plainLabel = name ? `${name} #${code}` : `contract error #${code}`;
   return {
-    tag: "Refused",
-    plain: "The NOTE contract refused this call.",
-    detail: `NOTE.transfer refused with ${label}.`,
+    error: `The NOTE contract stopped for a different reason (${plainLabel}), so this does not answer the question.`,
   };
 }
 
@@ -309,6 +319,9 @@ export function parseProofResponse(
       query.kind === "note-transfer"
         ? refusedNoteError(code)
         : refusedDeskError(code);
+    if ("error" in answer) {
+      return { status: "unavailable", message: answer.error };
+    }
     return {
       status: "answered",
       ...answer,

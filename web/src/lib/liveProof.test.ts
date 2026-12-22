@@ -85,9 +85,32 @@ describe("live proof parsing", () => {
     });
     if (answer.status !== "answered") throw new Error("expected an answer");
     expect(answer.plain).toBe(
-      "Refused. NOTE will not move from the pool to an address the cover has not registered, even if the pool approves.",
+      "No. The receipt cannot go to an account that is not registered.",
+    );
+    expect(answer.reason).toBe(
+      "This holds even if the lending pool approves the transfer. It keeps the receipt with registered accounts.",
     );
     expect(answer.detail).toContain("NotAllowed (#1)");
+  });
+
+  it("never tags a non-NotAllowed NOTE error as Refused", () => {
+    for (const [code, name] of [
+      [2, "InsufficientBalance"],
+      [3, "InsufficientAllowance"],
+      [6, "ZeroAmount"],
+    ] as const) {
+      const answer = parseProofResponse(
+        noteQuery(),
+        rpcBody({
+          error: `HostError: Error(Contract, #${code})`,
+          latestLedger: 6374174,
+        }),
+      );
+      expect(answer).toEqual({
+        status: "unavailable",
+        message: `The NOTE contract stopped for a different reason (${name} #${code}), so this does not answer the question.`,
+      });
+    }
   });
 
   it("answers a delivery verdict with the contract outcome codes", () => {

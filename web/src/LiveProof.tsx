@@ -43,6 +43,7 @@ export default function LiveProof({
   const [noteBalance, setNoteBalance] = useState<bigint | null>(null);
   const controllers = useRef<Partial<Record<ProofGroup, AbortController>>>({});
   const balanceController = useRef<AbortController | null>(null);
+  const questionButtons = useRef<Record<string, HTMLButtonElement | null>>({});
   const balanceTransaction = reads?.noteBalance?.transaction ?? null;
 
   useEffect(
@@ -116,7 +117,7 @@ export default function LiveProof({
     if (state.status === "loading") {
       return (
         <p className="proof-pending" role="status" aria-live="polite">
-          Simulating {query.label} on Stellar testnet…
+          Asking testnet…
         </p>
       );
     }
@@ -130,7 +131,10 @@ export default function LiveProof({
             <button
               type="button"
               className="proof-btn proof-retry"
-              onClick={() => void runQuery(query, group)}
+              onClick={() => {
+                questionButtons.current[`${group}:${query.id}`]?.focus();
+                void runQuery(query, group);
+              }}
             >
               Try again
             </button>
@@ -177,10 +181,16 @@ export default function LiveProof({
         {queries.map((query) => (
           <button
             key={query.id}
+            ref={(element) => {
+              questionButtons.current[`${group}:${query.id}`] = element;
+            }}
             type="button"
             className="proof-btn"
-            onClick={() => void runQuery(query, group)}
-            disabled={loadingId === query.id}
+            onClick={() => {
+              if (loadingId === query.id) return;
+              void runQuery(query, group);
+            }}
+            aria-disabled={loadingId === query.id}
             aria-pressed={selectedId === query.id}
           >
             {loadingId === query.id ? "Simulating…" : query.label}
@@ -218,9 +228,10 @@ export default function LiveProof({
         >
           <h3>Can a stranger receive the loan receipt?</h3>
           <p>
-            NOTE is the restricted receipt used as loan collateral. It can only
-            move between the pool and holders the cover has registered. This
-            asks the live contract to send one to a new, unregistered address.
+            When a covered loan opens, Blend holds a receipt for the shares,
+            called NOTE. Only the lending pool and registered accounts may hold
+            one. This asks the live contract to send one to an account that is
+            not registered.
           </p>
           {receiptQueries.length > 0 ? (
             renderButtons(receiptQueries, GROUP_FOR_KIND["note-transfer"])
@@ -229,8 +240,8 @@ export default function LiveProof({
           )}
           {noteBalance === 0n ? (
             <p className="proof-balance">
-              The pool holds no NOTE yet. The contract checks the recipient
-              before the balance.
+              No loan is open, so the pool holds no receipts yet. The contract
+              checks the account before the balance.
             </p>
           ) : null}
           {renderAnswer("receipt")}
