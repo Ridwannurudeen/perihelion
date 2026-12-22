@@ -9,10 +9,12 @@
 //!   `l_factor == 0`, including its first listing. Once NOTE is listed, only
 //!   `supply_cap`, `enabled` and a higher `c_factor` may change.
 //! - Cash: `c_factor` and `l_factor` never drop; `max_util` never rises;
-//!   `util`, the rates (`r_base`, `r_one`, `r_two`, `r_three`) and
-//!   `reactivity` never change, because Blend resets `ir_mod` when they do;
-//!   `decimals` and `index` never change.
-//! - `update_pool` never raises `min_collateral` or lowers `max_positions`.
+//!   `util` and the rates (`r_base`, `r_one`, `r_two`, `r_three`) never
+//!   change, because Blend resets `ir_mod` when they do; `reactivity` never
+//!   changes, because it controls how fast a high `ir_mod` falls; `decimals`
+//!   and `index` never change.
+//! - `update_pool` never raises `min_collateral` or `backstop_take_rate` and
+//!   never lowers `max_positions`.
 //! - `set_status` only allows the active status, because the other statuses
 //!   block borrowing, supplying or cancelling liquidation auctions.
 //! - `accept_admin` cancels queued reserve updates for the listed assets,
@@ -96,8 +98,9 @@ fn note_change_is_safe(current: &ReserveConfig, new: &ReserveConfig) -> bool {
 }
 
 /// A listed cash reserve may not lower any position's health or raise any
-/// debt's interest rate. Blend resets `ir_mod` when `util`, the rates or
-/// `reactivity` change, so those must stay equal.
+/// debt's interest rate. Blend resets `ir_mod` when `util` or the rates
+/// change, so they must stay equal; `reactivity` must stay equal because it
+/// controls how fast a high `ir_mod` falls.
 fn cash_change_is_safe(current: &ReserveConfig, new: &ReserveConfig) -> bool {
     new.c_factor >= current.c_factor
         && new.l_factor >= current.l_factor
@@ -186,7 +189,7 @@ impl PoolGovernor {
             panic_with_error!(&e, GovernorError::NoteBorrowable);
         }
         let pool = load_pool(&e);
-        if (asset == cfg.note || asset == cfg.cash) && pool.get_reserve_list().contains(&asset) {
+        if pool.get_reserve_list().contains(&asset) {
             let current = pool.get_reserve(&asset).config;
             let safe = if asset == cfg.note {
                 note_change_is_safe(&current, &config)
