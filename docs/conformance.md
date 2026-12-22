@@ -80,6 +80,6 @@ cargo test -p gates happy_path_quote_repays_debt_delivers_note_and_pays_bidder
 cargo test -p gates direct_cover_admits_while_guard_rejects_impaired_backing
 ```
 
-`cargo test -p gates` runs all 263 gate tests; `cargo test -p gates <test-name>` runs one.
+`cargo test -p gates` runs all 264 gate tests; `cargo test -p gates <test-name>` runs one.
 
 The gate suite imports the pinned Blend v2 wasm from `blend-wasm/`; `make verify` checks the pinned hashes and rebuilds the test wasm fixtures without running the gate suite. The public testnet covered-market lifecycle must be recorded separately on its own network and contract identifiers before any row can be labelled public testnet evidence. For the issuer-facing lifecycle and revocation details, see [docs/issuer-integration.md](issuer-integration.md); for the component guarantees and the direct-collateral control setup, see [docs/reference-architecture.md](reference-architecture.md).

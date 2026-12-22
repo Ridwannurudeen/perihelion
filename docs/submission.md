@@ -20,7 +20,7 @@ A plain Blend borrower can already repay during a freeze. Perihelion's differenc
 
 ## What works today, and where
 
-- **Local tests against pinned Blend v2 wasm:** 263 gate tests and 89 contract unit tests show the covered loan opening, borrowing and repaying; the buyer's reserve settling while the escrow is deauthorized or shares are clawed back; a clawback on one loan leaving others untouched; and the issuer never authorizing the pool for the gated shares.
+- **Local tests against pinned Blend v2 wasm:** 264 gate tests and 91 contract unit tests show the covered loan opening, borrowing and repaying; the buyer's reserve settling while the escrow is deauthorized or shares are clawed back; a clawback on one loan leaving others untouched; and the issuer never authorizing the pool for the gated shares.
 - **Local Stellar network:** the two-loan demo ran end to end on 21 December (stranger settlement, buyer claim, redemption request and completion, title delivery; `docs/local-demo.md`). The run directory was not kept and it has not been repeated at the current commit.
 - **Public Stellar testnet, recorded:** a direct loan on a pool from Blend's official test factory borrowed 100 USDC against raw TGATE, not through the cover; share delivery checks recorded title-mode verdicts; and issuer controls, tested with a stand-in contract, passed on a fresh test asset. NOTE is deployed and its Blend reserve unlocks at `2026-12-26T13:47:55Z` (`docs/GATES.md`, `docs/testnet/`). No covered loan exists on a public network yet. The cover, covered escrow and governor are not on testnet.
 - **Local-only experiments:** reserve-quote, dealer-exit and an advisory valuation guard are not deployed. The live app is a read-only preview.

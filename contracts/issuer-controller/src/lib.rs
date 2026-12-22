@@ -6,6 +6,10 @@
 //! approves a cover, and anyone may authorize an escrow that the approved
 //! cover deployed and registered, so a loan needs no issuer action.
 //!
+//! That open call authorizes an escrow once. After it, or after any
+//! `set_authorized` on that address, only the owner can change the escrow's
+//! authorization, so nobody else can undo an issuer's freeze.
+//!
 //! Redeemers stay an explicit owner decision: the cover registers a redeemer
 //! only after the issuer has authorized that holder on GATED, and the owner
 //! does that through `set_authorized`. Owner-only passthroughs also keep
@@ -33,6 +37,7 @@ const TTL_EXTEND_TO: u32 = 90 * DAY_IN_LEDGERS;
 pub enum ControllerError {
     CoverNotApproved = 1,
     NotEscrow = 2,
+    IssuerDecides = 3,
 }
 
 #[contractclient(name = "CoverClient")]
@@ -51,6 +56,7 @@ pub struct Config {
 enum Key {
     Config,
     Approved(Address),
+    Decided(Address),
 }
 
 #[contract]
@@ -72,6 +78,14 @@ fn is_approved(e: &Env, cover: &Address) -> bool {
             .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
     }
     approved
+}
+
+fn mark_decided(e: &Env, addr: &Address) {
+    let key = Key::Decided(addr.clone());
+    e.storage().persistent().set(&key, &true);
+    e.storage()
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
 }
 
 #[contractimpl]
@@ -113,7 +127,9 @@ impl IssuerController {
     }
 
     /// Authorize `escrow` on GATED if its `cover` is approved and the cover's
-    /// registry contains `escrow`. Callable by anyone.
+    /// registry contains `escrow`. Callable by anyone, and does nothing if
+    /// `escrow` is already authorized. It works once per escrow: after that, or
+    /// after the owner's `set_authorized` on it, only the owner can authorize it.
     pub fn authorize_escrow(e: Env, cover: Address, escrow: Address) {
         if !is_approved(&e, &cover) {
             panic_with_error!(&e, ControllerError::CoverNotApproved);
@@ -122,7 +138,15 @@ impl IssuerController {
             panic_with_error!(&e, ControllerError::NotEscrow);
         }
         let config = load(&e);
-        token::StellarAssetClient::new(&e, &config.gated).set_authorized(&escrow, &true);
+        let gated = token::StellarAssetClient::new(&e, &config.gated);
+        if gated.authorized(&escrow) {
+            return;
+        }
+        if e.storage().persistent().has(&Key::Decided(escrow.clone())) {
+            panic_with_error!(&e, ControllerError::IssuerDecides);
+        }
+        mark_decided(&e, &escrow);
+        gated.set_authorized(&escrow, &true);
     }
 
     /// Authorize or deauthorize `addr` on GATED. Owner only. A redeemer is an
@@ -131,6 +155,7 @@ impl IssuerController {
     pub fn set_authorized(e: Env, addr: Address, authorize: bool) {
         let config = load(&e);
         config.owner.require_auth();
+        mark_decided(&e, &addr);
         token::StellarAssetClient::new(&e, &config.gated).set_authorized(&addr, &authorize);
     }
 
@@ -487,6 +512,62 @@ mod test {
                 .unwrap()
                 .unwrap(),
             not_approved
+        );
+        assert!(!gated.authorized(&escrow));
+    }
+
+    #[test]
+    fn issuer_freeze_cannot_be_undone_by_a_stranger() {
+        let e = Env::default();
+        let c = setup(&e);
+        let controller = IssuerControllerClient::new(&e, &c.controller);
+        let gated = StellarAssetClient::new(&e, &c.gated);
+        let escrow = Address::generate(&e);
+        register_escrow(&e, &c.cover, &escrow);
+        approve_cover(&e, &c, &controller);
+        e.mock_auths(&[]);
+        controller.authorize_escrow(&c.cover, &escrow);
+        controller.authorize_escrow(&c.cover, &escrow);
+        assert!(gated.authorized(&escrow));
+
+        owner_auth(&e, &c, "set_authorized", (escrow.clone(), false));
+        controller.set_authorized(&escrow, &false);
+        e.mock_auths(&[]);
+        assert_eq!(
+            controller
+                .try_authorize_escrow(&c.cover, &escrow)
+                .err()
+                .unwrap()
+                .unwrap(),
+            Error::from_contract_error(ControllerError::IssuerDecides as u32)
+        );
+        assert!(!gated.authorized(&escrow));
+
+        owner_auth(&e, &c, "set_authorized", (escrow.clone(), true));
+        controller.set_authorized(&escrow, &true);
+        assert!(gated.authorized(&escrow));
+    }
+
+    #[test]
+    fn escrow_refused_before_first_authorization_stays_refused() {
+        let e = Env::default();
+        let c = setup(&e);
+        let controller = IssuerControllerClient::new(&e, &c.controller);
+        let gated = StellarAssetClient::new(&e, &c.gated);
+        let escrow = Address::generate(&e);
+        register_escrow(&e, &c.cover, &escrow);
+        approve_cover(&e, &c, &controller);
+
+        owner_auth(&e, &c, "set_authorized", (escrow.clone(), false));
+        controller.set_authorized(&escrow, &false);
+        e.mock_auths(&[]);
+        assert_eq!(
+            controller
+                .try_authorize_escrow(&c.cover, &escrow)
+                .err()
+                .unwrap()
+                .unwrap(),
+            Error::from_contract_error(ControllerError::IssuerDecides as u32)
         );
         assert!(!gated.authorized(&escrow));
     }

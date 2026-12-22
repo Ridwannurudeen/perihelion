@@ -5,10 +5,10 @@
 
 use cover::CoverError;
 use covered_escrow::{CoveredEscrowClient, Status};
-use issuer_controller::IssuerControllerClient;
+use issuer_controller::{ControllerError, IssuerControllerClient};
 use soroban_sdk::{
     testutils::{Address as _, AuthorizedFunction, MockAuth, MockAuthInvoke},
-    vec, Address, Env, IntoVal, Symbol, Val, Vec,
+    vec, Address, Env, Error, IntoVal, Symbol, Val, Vec,
 };
 
 use crate::fixture::*;
@@ -371,6 +371,62 @@ fn owner_auth(
             sub_invokes: &[],
         },
     }]);
+}
+
+/// The issuer freezes one escrow while its cover stays approved. A stranger
+/// cannot lift the freeze, but can still close the loan at maturity, and the
+/// buyer receives the shares once the issuer lifts it.
+#[test]
+fn issuer_freeze_holds_against_strangers_while_the_loan_still_settles() {
+    let m = setup_market();
+    let e = &m.cf.f.env;
+    let gated = &m.cf.f.gated;
+    let controller = IssuerControllerClient::new(e, &m.controller_id);
+    let escrow = open_loan_and_escrow(&m);
+
+    owner_auth(
+        e,
+        &m.issuer,
+        &m.controller_id,
+        "set_authorized",
+        (m.escrow_id.clone(), false),
+    );
+    controller.set_authorized(&m.escrow_id, &false);
+    e.mock_auths(&[]);
+    assert_eq!(
+        controller
+            .try_authorize_escrow(&m.cf.cover_id, &m.escrow_id)
+            .err()
+            .unwrap()
+            .unwrap(),
+        Error::from_contract_error(ControllerError::IssuerDecides as u32)
+    );
+    assert!(!gated.admin.authorized(&m.escrow_id));
+    assert!(gated.admin.authorized(&m.cf.cover_id));
+
+    m.cf.f
+        .jump_blocks(((m.maturity - e.ledger().timestamp()) / 5 + 1) as u32);
+    let debt = m.cf.usdc_debt(&m.escrow_id);
+    let stranger = Address::generate(e);
+    sign_settle(e, &m, &stranger, 0);
+    escrow.settle(&stranger, &0);
+    assert_eq!(escrow.loan().status, Status::Settled);
+    assert_eq!(m.cf.usdc_debt(&m.escrow_id), 0);
+    assert!(!gated.admin.authorized(&m.escrow_id));
+    assert_eq!(gated.token.balance(&m.escrow_id), COLLATERAL);
+
+    owner_auth(
+        e,
+        &m.issuer,
+        &m.controller_id,
+        "set_authorized",
+        (m.escrow_id.clone(), true),
+    );
+    controller.set_authorized(&m.escrow_id, &true);
+    sign_claim(e, &m);
+    escrow.claim();
+    assert_eq!(gated.token.balance(&m.buyer), COLLATERAL);
+    assert_eq!(m.cf.f.usdc.token.balance(&m.buyer), RESERVE - debt);
 }
 
 fn sign_register_redeemer(e: &Env, cover_id: &Address, holder: &Address) {
