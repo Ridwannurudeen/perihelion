@@ -1635,6 +1635,175 @@ fn contract_account_calling_settle_itself_is_refused() {
     assert!(f.pool.try_get_auction(&0, &escrow_id).is_ok());
 }
 
+fn assert_young_second_auction_on_status(status: u32, elapsed: u32) {
+    let c = open_covered_fast(COLLATERAL, 850 * SCALAR_7, 850 * SCALAR_7);
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = c.escrow.address.clone();
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * 850 * SCALAR_7));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            e,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, 850 * SCALAR_7),
+        ],
+    );
+    f.set_note_price(0_9000000);
+    let auction = f.start_note_liquidation(&escrow_id);
+    align_to_elapsed(f, auction.block, 200);
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![e, f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 1)],
+    );
+    let kept = 990 * SCALAR_7;
+    assert_eq!(note_backing(f, &escrow_id), kept);
+    f.jump_blocks(500);
+    f.set_note_price(0_9000000);
+    f.pool.del_auction(&0, &escrow_id);
+    f.set_note_price(0_9000000);
+    let second = f.start_note_liquidation(&escrow_id);
+    assert_eq!(second.lot.get(f.note.id.clone()), Some(kept));
+    set_backstop_status(&c.cf, status);
+    align_to_elapsed(f, second.block, elapsed);
+
+    let stranger = Address::generate(e);
+    let max_topup = 100 * SCALAR_7;
+    f.usdc.admin.mint(&stranger, &max_topup);
+    let pool_before = f.usdc.token.balance(&f.pool.address);
+    let buyer_before = f.usdc.token.balance(&c.buyer);
+    let caller_before = f.usdc.token.balance(&stranger);
+    sign_settle(&c, &stranger, max_topup);
+    c.escrow.settle(&stranger, &max_topup);
+    e.mock_all_auths();
+    settled_empty(&c);
+    let paid = f.usdc.token.balance(&f.pool.address) - pool_before;
+    let caller_spent = caller_before - f.usdc.token.balance(&stranger);
+    claim_final(&c);
+    assert_eq!(f.gated.token.balance(&c.buyer), kept);
+    assert_eq!(f.gated.token.balance(&escrow_id), 0);
+    let buyer_spent = 850 * SCALAR_7 - (f.usdc.token.balance(&c.buyer) - buyer_before);
+    assert_eq!(caller_spent + buyer_spent, paid);
+}
+
+#[test]
+fn young_second_auction_settles_on_ice_and_frozen() {
+    for status in [ON_ICE, FROZEN] {
+        for elapsed in [1, 50, 199, 200] {
+            assert_young_second_auction_on_status(status, elapsed);
+        }
+    }
+}
+
+#[test]
+fn settle_reports_position_not_empty_for_supply_position() {
+    let c = open_covered_fast(COLLATERAL, LOAN, RESERVE);
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = c.escrow.address.clone();
+    f.pool.submit(
+        &escrow_id,
+        &escrow_id,
+        &escrow_id,
+        &vec![&e, f.request(REQ_SUPPLY, &f.usdc.id, SCALAR_7)],
+    );
+    assert!(!f.pool.get_positions(&escrow_id).supply.is_empty());
+    let result = c.escrow.try_settle(&c.borrower, &0);
+    assert_eq!(
+        result.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::PositionNotEmpty as u32)
+    );
+    assert_eq!(c.escrow.loan().status, Status::Open);
+    assert!(!f.pool.get_positions(&escrow_id).supply.is_empty());
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE - SCALAR_7);
+}
+
+#[test]
+fn settle_rejects_negative_topup_and_refunds_unused_large_topup() {
+    let c = open_covered_fast(COLLATERAL, LOAN, RESERVE);
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = c.escrow.address.clone();
+    let debt = c.cf.usdc_debt(&escrow_id);
+    assert!(debt <= RESERVE);
+
+    let negative = c.escrow.try_settle(&c.borrower, &-1);
+    assert_eq!(
+        negative.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::TopupTooLow as u32)
+    );
+    assert_eq!(c.escrow.loan().status, Status::Open);
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
+
+    let max_topup = 500 * SCALAR_7;
+    let poor = Address::generate(e);
+    f.usdc.admin.mint(&poor, &(max_topup - 1));
+    let failed = c.escrow.try_settle(&poor, &max_topup);
+    assert!(failed.is_err(), "the unused top-up is still pulled");
+    assert_eq!(c.escrow.loan().status, Status::Open);
+    assert_eq!(f.usdc.token.balance(&poor), max_topup - 1);
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
+
+    let before = f.usdc.token.balance(&c.borrower);
+    c.escrow.settle(&c.borrower, &max_topup);
+    assert_eq!(c.escrow.loan().status, Status::Settled);
+    assert_eq!(f.usdc.token.balance(&c.borrower), before);
+    sign_claim(&c);
+    c.escrow.claim();
+    f.env.mock_all_auths();
+    assert_eq!(f.usdc.token.balance(&c.buyer), RESERVE - debt);
+    assert_eq!(f.gated.token.balance(&c.buyer), COLLATERAL);
+    assert_eq!(f.usdc.token.balance(&escrow_id), 0);
+}
+
+#[test]
+fn usdc_donation_on_bad_debt_path_benefits_buyer() {
+    let c = open_covered_fast(COLLATERAL, 850 * SCALAR_7, RESERVE);
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = c.escrow.address.clone();
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![&e, f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE)],
+    );
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![&e, f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99)],
+    );
+    let donation = 20 * SCALAR_7;
+    let donor = f.approved_holder(0);
+    f.usdc.admin.mint(&donor, &donation);
+    f.usdc.token.transfer(&donor, &escrow_id, &donation);
+
+    let stranger = Address::generate(e);
+    sign_settle(&c, &stranger, 0);
+    let result = c.escrow.try_settle(&stranger, &0);
+    e.mock_all_auths();
+    assert_eq!(result, Ok(Ok(())));
+    settled_empty(&c);
+    claim_final(&c);
+    assert_eq!(f.gated.token.balance(&c.buyer), 10 * SCALAR_7);
+    assert_eq!(
+        f.usdc.token.balance(&c.buyer),
+        RESERVE + donation - 42_925_022
+    );
+    assert_eq!(f.usdc.token.balance(&escrow_id), 0);
+}
+
 #[test]
 fn cancel_emits_loan_cancelled_not_loan_settled() {
     let cf = CoverFixture::new_without_snapshots();

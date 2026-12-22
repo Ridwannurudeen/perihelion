@@ -60,6 +60,7 @@ pub struct Fixture<'a> {
     pub oracle: oracle::Client<'a>,
     pub backstop: backstop::Client<'a>,
     pub pool: pool::Client<'a>,
+    pub factory_id: Address,
 }
 
 fn reserve_config(index: u32, c_factor: u32, l_factor: u32, max_util: u32) -> pool::ReserveConfig {
@@ -284,6 +285,7 @@ impl<'a> Fixture<'a> {
             oracle,
             backstop,
             pool,
+            factory_id,
         }
     }
 
@@ -753,6 +755,7 @@ impl<'a> CoverFixture<'a> {
                 oracle,
                 backstop,
                 pool,
+                factory_id,
             },
             cover_id,
             cover,

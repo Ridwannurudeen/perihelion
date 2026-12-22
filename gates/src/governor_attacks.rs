@@ -8,10 +8,10 @@ use soroban_sdk::{
     testutils::{Address as _, MockAuth, MockAuthInvoke},
     vec,
     xdr::{ScErrorCode, ScErrorType},
-    Address, Env, Error, IntoVal, Val, Vec,
+    Address, BytesN, Env, Error, IntoVal, String, Val, Vec,
 };
 
-use crate::blend::pool;
+use crate::blend::{pool, pool_factory};
 use crate::fixture::*;
 
 const COLLATERAL: i128 = 1_000 * SCALAR_7;
@@ -493,6 +493,41 @@ fn allowed_pool_and_emission_changes_keep_loans_live() {
         ]);
         cf.f.jump_blocks(PAST_TIMELOCK);
     });
+}
+
+#[test]
+fn accept_admin_queue_and_list_on_setup_pool_with_no_reserves() {
+    let cf = CoverFixture::without_governor_handover();
+    let f = &cf.f;
+    let factory = pool_factory::Client::new(&f.env, &f.factory_id);
+    let pool_id = factory.deploy(
+        &f.admin,
+        &String::from_str(&f.env, "Setup"),
+        &BytesN::from_array(&f.env, &[7u8; 32]),
+        &f.oracle.address,
+        &0_1000000,
+        &4,
+        &(1 * SCALAR_7),
+    );
+    let pool = pool::Client::new(&f.env, &pool_id);
+    assert_eq!(pool.get_config().status, 6);
+    assert_eq!(pool.get_reserve_list().len(), 0);
+
+    pool.propose_admin(&cf.governor_id);
+    cf.governor.accept_admin(&pool_id);
+    assert_eq!(pool.get_admin(), cf.governor_id);
+    assert_eq!(pool.get_reserve_list().len(), 0);
+
+    let usdc_config = governor_config(&f.pool.get_reserve(&f.usdc.id).config);
+    let note_config = governor_config(&f.pool.get_reserve(&f.note.id).config);
+    cf.governor.queue_set_reserve(&f.usdc.id, &usdc_config);
+    cf.governor.queue_set_reserve(&f.note.id, &note_config);
+    pool.set_reserve(&f.usdc.id);
+    pool.set_reserve(&f.note.id);
+    let listed = pool.get_reserve_list();
+    assert_eq!(listed.len(), 2);
+    assert!(listed.contains(&f.usdc.id));
+    assert!(listed.contains(&f.note.id));
 }
 
 #[test]
