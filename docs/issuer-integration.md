@@ -71,7 +71,7 @@ These assessments state public-source observations and what would have to be tes
 
 ### What works today (any issuer)
 
-Perihelion currently checks authorization through classic Stellar Asset Contract operations: `cover.register_redeemer` calls `StellarAssetClient::authorized(holder)` (`contracts/cover/src/lib.rs:574-581`), `cover.open_loan` checks the cover's GATED authorization (`contracts/cover/src/lib.rs:334-338`), and the optional issuer controller calls SAC `set_authorized`, `set_admin`, `mint` and `clawback` (`contracts/issuer-controller/src/lib.rs:??90-156`). This is exercised locally with the team-controlled `GATED` test asset (auth required, revocable, clawback) and with a stand-in cover on a fresh `TCTL` test asset on testnet. It has not been tested against any production issuer token. The covered market itself is not deployed on testnet; the NOTE reserve is queued for `2026-12-26T13:47:55Z`.
+Perihelion currently checks authorization through classic Stellar Asset Contract operations: `cover.register_redeemer` calls `StellarAssetClient::authorized(holder)` (`contracts/cover/src/lib.rs:574-581`), `cover.open_loan` checks the cover's GATED authorization (`contracts/cover/src/lib.rs:334-338`), and the optional issuer controller calls SAC `set_authorized`, `set_admin`, `mint` and `clawback` (`contracts/issuer-controller/src/lib.rs:104-181`). This is exercised locally with the team-controlled `GATED` test asset (auth required, revocable, clawback) and with a stand-in cover on a fresh `TCTL` test asset on testnet. It has not been tested against any production issuer token. The covered market itself is not deployed on testnet; the NOTE reserve is queued for `2026-12-26T13:47:55Z`.
 
 ### WisdomTree — recommended first assessment
 
