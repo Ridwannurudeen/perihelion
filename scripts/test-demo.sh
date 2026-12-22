@@ -3522,6 +3522,7 @@ PY
 gate_f_copy_root="$TEST_ROOT/gate-f-testnet-copy"
 mkdir -p "$gate_f_copy_root/scripts/testnet"
 cp "$SCRIPTS/testnet/gate_f.sh" "$SCRIPTS/testnet/gate_a.sh" "$gate_f_copy_root/scripts/testnet/"
+cp "$SCRIPTS/tx-recovery.sh" "$gate_f_copy_root/scripts/"
 real_gate_f_before=$(gate_f_real_meta)
 : >"$TEST_ROOT/gate-f-keys.log"
 if NETWORK=testnet STELLAR="$TEST_ROOT/stellar-gate-f-keys" FAKE_LOG="$TEST_ROOT/gate-f-keys.log" \
@@ -3759,10 +3760,19 @@ if [ "${REJECT_REPEAT_PROPOSAL:-0}" = 1 ] && printf '%s\n' "$*" | grep -q 'propo
   echo "unexpected duplicate governor proposal" >&2
   exit 1
 fi
-if printf '%s\n' "$*" | grep -q 'accept_admin --pool' &&
-  ! printf '%s\n' "$*" | grep -q -- '--send=no'; then
-  if [ "${ACCEPT_WITHOUT_SUBMITTING:-0}" != 1 ]; then "$real" "$@"; fi
-  exit 1
+if [ "${PERIHELION_TX_LABEL:-}" = "governor_accept_admin" ]; then
+  if [ "${ACCEPT_WITHOUT_SUBMITTING:-0}" = 1 ]; then
+    case "$1 $2" in
+      "tx sign"|"tx send")
+        echo "simulated acceptance failure before submitting" >&2
+        exit 1
+        ;;
+    esac
+  elif [ "$1 $2" = "tx send" ]; then
+    "$real" "$@" || exit $?
+    echo "simulated CLI failure after acceptance" >&2
+    exit 1
+  fi
 fi
 exec "$real" "$@"
 EOF
@@ -4712,7 +4722,7 @@ csv.writer(sys.stdout).writerow([json.dumps(key), json.dumps({"map": fields})])'
   exit
 fi
 if { [ "$1" = tx ] && [ "$2" = send ]; } ||
-  { printf '%s\n' "$*" | grep -q 'complete_redeem' && ! printf '%s\n' "$*" | grep -Eq -- '--send=no|--build-only'; }; then
+  { [ "$1" = contract ] && printf '%s\n' "$*" | grep -q 'complete_redeem' && ! printf '%s\n' "$*" | grep -Eq -- '--send=no|--build-only'; }; then
   touch "$REPLACEMENT_SENT"
   exit 1
 fi
