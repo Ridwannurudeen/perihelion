@@ -13,11 +13,14 @@ import {
   nativeToScVal,
   xdr,
 } from "@stellar/stellar-sdk";
-import { parseDeploymentText } from "./src/lib/deployment.ts";
+import type { Deployment } from "./src/lib/deployment.ts";
 import type { LiveProofReads, ProofQuery } from "./src/lib/liveProof.ts";
 import {
   localDeploymentForBuild,
   parseEvidenceForBuild,
+  parseReleaseBuildFlag,
+  parseTitleHistoryForBuild,
+  testnetDeploymentForBuild,
 } from "./src/lib/site-build.ts";
 
 const DEPLOYMENT_ROUTES: Record<string, string> = {
@@ -52,14 +55,10 @@ function readEvidence(release: boolean): unknown {
   return parseEvidenceForBuild(raw, release);
 }
 
-function readTitleHistory(): unknown {
+function readTitleHistory(release: boolean): unknown {
   const file = DEPLOYMENT_ROUTES["/deployments/title-history.json"];
-  if (!file || !existsSync(file)) return null;
-  try {
-    return JSON.parse(readFileSync(file, "utf8")) as unknown;
-  } catch {
-    return null;
-  }
+  const raw = file && existsSync(file) ? readFileSync(file, "utf8") : null;
+  return parseTitleHistoryForBuild(raw, release);
 }
 
 /**
@@ -158,13 +157,11 @@ function proofTransaction(
     .toXDR();
 }
 
-async function testnetProofs(): Promise<LiveProofReads | null> {
-  const state = parseDeploymentText(
-    readDeployment("/deployments/testnet.json")?.toString(),
-  );
-  if (state.status !== "ready" || state.deployment.network !== "testnet")
-    return null;
-  const { contracts, rpcUrl, networkPassphrase } = state.deployment;
+async function testnetProofs(
+  deployment: Deployment | null,
+): Promise<LiveProofReads | null> {
+  if (!deployment || deployment.network !== "testnet") return null;
+  const { contracts, rpcUrl, networkPassphrase } = deployment;
   const stranger = Keypair.random().publicKey();
   const queries: ProofQuery[] = [
     {
@@ -215,9 +212,14 @@ async function testnetProofs(): Promise<LiveProofReads | null> {
 
 export default defineConfig(async ({ command }) => {
   const release =
-    process.env.RELEASE_BUILD === "1" || process.env.CF_PAGES === "1";
+    parseReleaseBuildFlag(process.env.RELEASE_BUILD) ||
+    process.env.CF_PAGES === "1";
   const localDeployment = localDeploymentForBuild(
     existsSync(DEPLOYMENT_ROUTES["/deployments/local.json"]!),
+    release,
+  );
+  const testnetDeployment = testnetDeploymentForBuild(
+    readDeployment("/deployments/testnet.json")?.toString() ?? null,
     release,
   );
   return {
@@ -236,11 +238,13 @@ export default defineConfig(async ({ command }) => {
     },
   },
   define: {
-    __TESTNET_PROOFS__: JSON.stringify(await testnetProofs()),
+    __TESTNET_PROOFS__: JSON.stringify(await testnetProofs(testnetDeployment)),
     __EVIDENCE__: JSON.stringify(readEvidence(release)),
-    __TITLE_HISTORY__: JSON.stringify(readTitleHistory()),
+    __TITLE_HISTORY__: JSON.stringify(readTitleHistory(release)),
     __SITE_REPO_URL__: JSON.stringify(sourceRepoUrl()),
-    __LOCAL_DEPLOYMENT__: JSON.stringify(localDeployment),
+    __LOCAL_DEPLOYMENT__: JSON.stringify(
+      command === "serve" || localDeployment,
+    ),
   },
   plugins: [
     react(),

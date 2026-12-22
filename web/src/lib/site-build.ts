@@ -3,13 +3,29 @@
  * tested without writing deployment files.
  */
 
+import { parseDeploymentText, type Deployment } from "./deployment";
+import { parseEvidence } from "./evidence";
+import { parseTitleHistory } from "./title";
+
+export function parseReleaseBuildFlag(value: string | undefined): boolean {
+  const trimmed = value?.trim() ?? "";
+  if (trimmed === "") return false;
+  if (trimmed !== "1") {
+    throw new Error(
+      `RELEASE_BUILD must be empty or 1; got "${value}".`,
+    );
+  }
+  return true;
+}
+
 export function parseEvidenceForBuild(
   raw: string | null,
   release: boolean,
 ): unknown {
   if (raw === null) return null;
+  let parsed: unknown;
   try {
-    return JSON.parse(raw) as unknown;
+    parsed = JSON.parse(raw) as unknown;
   } catch (error) {
     if (release) {
       const message = error instanceof Error ? error.message : String(error);
@@ -19,6 +35,65 @@ export function parseEvidenceForBuild(
     }
     return null;
   }
+  if (release) {
+    const view = parseEvidence(parsed);
+    if (!view.loaded || view.error) {
+      throw new Error(
+        `deployments/evidence.json fails the evidence schema: ${view.error ?? "unknown error"}. Fix or remove it before a release build.`,
+      );
+    }
+  }
+  return parsed;
+}
+
+export function testnetDeploymentForBuild(
+  raw: string | null,
+  release: boolean,
+): Deployment | null {
+  const state = parseDeploymentText(raw);
+  if (state.status !== "ready" || state.deployment.network !== "testnet") {
+    if (release) {
+      const reason =
+        state.status === "invalid"
+          ? state.error
+          : state.status === "missing"
+            ? "the file is missing"
+            : "the file does not describe the testnet";
+      throw new Error(
+        `deployments/testnet.json is not ready for a release build: ${reason}.`,
+      );
+    }
+    return null;
+  }
+  return state.deployment;
+}
+
+export function parseTitleHistoryForBuild(
+  raw: string | null,
+  release: boolean,
+): unknown {
+  if (raw === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch (error) {
+    if (release) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `deployments/title-history.json is not valid JSON: ${message}. Fix or remove it before a release build.`,
+      );
+    }
+    return null;
+  }
+  if (release) {
+    const view = parseTitleHistory(parsed);
+    if (!view.loaded || view.error) {
+      throw new Error(
+        `deployments/title-history.json fails the title-history schema: ${view.error ?? "unknown error"}. Fix or remove it before a release build.`,
+      );
+    }
+  }
+  return parsed;
 }
 
 export function localDeploymentForBuild(
