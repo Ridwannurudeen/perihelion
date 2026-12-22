@@ -2316,3 +2316,281 @@ fn loan_lifecycle_emits_events() {
         ]
     );
 }
+
+#[test]
+fn settle_as_borrower_needs_signature_even_with_zero_topup() {
+    let c = open_covered_fast(COLLATERAL, LOAN, RESERVE);
+    let f = &c.cf.f;
+    let e = &f.env;
+    e.mock_auths(&[]);
+    let rejected = c.escrow.try_settle(&c.borrower, &0);
+    e.mock_all_auths();
+    assert_eq!(
+        rejected.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction)
+    );
+    assert_eq!(c.escrow.loan().status, Status::Open);
+    assert_eq!(f.gated.token.balance(&c.escrow.address), COLLATERAL);
+    assert_eq!(f.usdc.token.balance(&c.buyer), 0);
+
+    sign_settle(&c, &c.borrower, 0);
+    c.escrow.settle(&c.borrower, &0);
+    e.mock_all_auths();
+    settled_empty(&c);
+}
+
+#[test]
+fn mint_for_rejects_stranger_without_escrow_auth() {
+    let c = open_covered_fast(COLLATERAL, LOAN, RESERVE);
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = c.escrow.address.clone();
+    sign_settle(&c, &c.borrower, 0);
+    c.escrow.settle(&c.borrower, &0);
+    e.mock_all_auths();
+    assert_eq!(c.escrow.loan().status, Status::Settled);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+    assert_eq!(c.cf.cover.outstanding(&escrow_id), 0);
+    assert_eq!(f.note.token.balance(&escrow_id), 0);
+
+    e.mock_auths(&[]);
+    let rejected = c.cf.cover.try_mint_for(&escrow_id, &COLLATERAL);
+    e.mock_all_auths();
+    assert_eq!(
+        rejected.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction)
+    );
+    assert_eq!(c.cf.cover.outstanding(&escrow_id), 0);
+    assert_eq!(f.note.token.balance(&escrow_id), 0);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+}
+
+#[test]
+fn burn_for_rejects_stranger_without_escrow_auth() {
+    let c = open_covered_fast(COLLATERAL, LOAN, RESERVE);
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = c.escrow.address.clone();
+    e.mock_auths(&[]);
+    let rejected = c.cf.cover.try_burn_for(&escrow_id, &1);
+    e.mock_all_auths();
+    assert_eq!(
+        rejected.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction)
+    );
+    assert_eq!(c.cf.cover.outstanding(&escrow_id), COLLATERAL);
+    assert_eq!(f.note.token.balance(&f.pool.address), COLLATERAL);
+    assert_eq!(f.note.token.balance(&escrow_id), 0);
+}
+
+#[test]
+fn fill_auction_rejects_stranger_without_escrow_auth() {
+    let c = open_covered_fast(COLLATERAL, LOAN, RESERVE);
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = c.escrow.address.clone();
+    f.set_note_price(0_9000000);
+    let auction = f.start_note_liquidation(&escrow_id);
+    align_to_elapsed(f, auction.block, 400);
+    e.mock_auths(&[]);
+    let rejected = c.cf.cover.try_fill_auction(&escrow_id, &0);
+    e.mock_all_auths();
+    assert_eq!(
+        rejected.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction)
+    );
+    assert!(f.pool.try_get_auction(&0, &escrow_id).is_ok());
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+}
+
+#[test]
+fn register_redeemer_rejects_stranger_without_holder_auth() {
+    let cf = CoverFixture::new_without_snapshots();
+    let f = &cf.f;
+    let holder = f.approved_holder(0);
+    f.env.mock_auths(&[]);
+    let rejected = cf.cover.try_register_redeemer(&holder);
+    f.env.mock_all_auths();
+    assert_eq!(
+        rejected.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction)
+    );
+    assert_eq!(f.note.token.balance(&holder), 0);
+}
+
+#[test]
+fn claim_rejects_stranger_without_buyer_auth() {
+    let c = open_covered_fast(COLLATERAL, LOAN, RESERVE);
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = c.escrow.address.clone();
+    sign_settle(&c, &c.borrower, 0);
+    c.escrow.settle(&c.borrower, &0);
+    e.mock_all_auths();
+    assert_eq!(c.escrow.loan().status, Status::Settled);
+
+    e.mock_auths(&[]);
+    let rejected = c.escrow.try_claim();
+    e.mock_all_auths();
+    assert_eq!(
+        rejected.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction)
+    );
+    assert_eq!(f.gated.token.balance(&c.buyer), 0);
+    assert_eq!(f.usdc.token.balance(&c.buyer), 0);
+    assert_eq!(f.gated.token.balance(&escrow_id), COLLATERAL);
+    assert!(f.usdc.token.balance(&escrow_id) > 0);
+}
+
+#[test]
+fn decayed_auction_with_debt_within_buyer_cap_pays_in_full() {
+    let c = open_covered_fast(COLLATERAL, LOAN, RESERVE);
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = c.escrow.address.clone();
+    f.set_note_price(0_9000000);
+    let auction = f.start_note_liquidation(&escrow_id);
+    align_to_elapsed(f, auction.block, 200);
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![e, f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE)],
+    );
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![e, f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 1)],
+    );
+    align_to_elapsed(f, auction.block, 300);
+    let kept = note_backing(f, &escrow_id);
+    let debt = c.cf.usdc_debt(&escrow_id);
+    assert!(kept < c.escrow.loan().collateral_amount);
+    assert!(debt <= RESERVE * kept / c.escrow.loan().collateral_amount);
+    let stranger = Address::generate(e);
+    let pool_before = f.usdc.token.balance(&f.pool.address);
+    sign_settle(&c, &stranger, 0);
+    let result = c.escrow.try_settle(&stranger, &0);
+    e.mock_all_auths();
+    assert_eq!(result, Ok(Ok(())));
+    assert_eq!(f.usdc.token.balance(&f.pool.address) - pool_before, debt);
+    assert_eq!(backstop_debt(f), 0);
+    settled_empty(&c);
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE - debt);
+}
+
+#[test]
+fn orphans_pooled_event_reports_unequal_notes_and_gated_after_clawback() {
+    let c = open_covered_fast(COLLATERAL, LOAN, RESERVE);
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = c.escrow.address.clone();
+    f.set_note_price(0_9000000);
+    let auction = f.start_note_liquidation(&escrow_id);
+    align_to_elapsed(f, auction.block, 200);
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![e, f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE)],
+    );
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![e, f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 1)],
+    );
+    f.gated.admin.clawback(&escrow_id, &(996 * SCALAR_7));
+    assert_eq!(f.gated.token.balance(&escrow_id), 4 * SCALAR_7);
+    c.escrow.sync_orphans();
+    let events = e.events().all().filter_by_contract(&c.cf.cover_id);
+    let mut pooled = Map::<Symbol, Val>::new(e);
+    pooled.set(Symbol::new(e, "notes"), (10 * SCALAR_7).into_val(e));
+    pooled.set(Symbol::new(e, "gated"), (4 * SCALAR_7).into_val(e));
+    assert_eq!(
+        events,
+        vec![
+            e,
+            (
+                c.cf.cover_id.clone(),
+                (Symbol::new(e, "orphans_pooled"), escrow_id.clone()).into_val(e),
+                pooled.into_val(e),
+            ),
+        ]
+    );
+}
+
+#[test]
+fn partial_percent_settle_needs_a_one_stroop_margin() {
+    for status in [ON_ICE, FROZEN] {
+        let c = open_covered_fast(COLLATERAL, LOAN, LOAN);
+        let f = &c.cf.f;
+        let e = &f.env;
+        let escrow_id = c.escrow.address.clone();
+        f.jump_blocks(300_000);
+        f.set_note_price(0_9900000);
+        f.usdc.admin.mint(&c.cf.whale, &SCALAR_7);
+        f.pool.submit(
+            &c.cf.whale,
+            &c.cf.whale,
+            &c.cf.whale,
+            &vec![e, f.request(REQ_SUPPLY, &f.usdc.id, SCALAR_7)],
+        );
+        f.pool.new_auction(
+            &0,
+            &escrow_id,
+            &vec![e, f.usdc.id.clone()],
+            &vec![e, f.note.id.clone()],
+            &50,
+        );
+        set_backstop_status(&c.cf, status);
+        f.jump_blocks(1);
+        f.set_note_price(0_9900000);
+        let debt = c.cf.usdc_debt(&escrow_id);
+        let exact = debt - LOAN;
+        let caller = Address::generate(e);
+        f.usdc.admin.mint(&caller, &(exact + 1));
+        sign_settle(&c, &caller, exact);
+        let rejected = c.escrow.try_settle(&caller, &exact);
+        e.mock_all_auths();
+        assert_eq!(
+            rejected.err().unwrap().unwrap(),
+            Error::from_contract_error(EscrowError::TopupTooLow as u32),
+            "status {status}"
+        );
+        sign_settle(&c, &caller, exact + 1);
+        c.escrow.settle(&caller, &(exact + 1));
+        e.mock_all_auths();
+        assert_eq!(f.usdc.token.balance(&caller), 0);
+        settled_empty(&c);
+        assert_eq!(f.usdc.token.balance(&escrow_id), 0);
+        assert_eq!(backstop_debt(f), 0);
+    }
+}
+
+#[test]
+fn stranger_settles_covered_escrow_at_exact_maturity() {
+    let c = open_covered_fast(COLLATERAL, LOAN, RESERVE);
+    let f = &c.cf.f;
+    let e = &f.env;
+    let maturity = c.escrow.loan().maturity;
+    let stranger = Address::generate(e);
+    e.ledger().with_mut(|li| li.timestamp = maturity - 1);
+    f.set_note_price(SCALAR_7);
+    let early = c.escrow.try_settle(&stranger, &0);
+    assert_eq!(
+        early.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::NotSettleable as u32)
+    );
+    e.ledger().with_mut(|li| li.timestamp = maturity);
+    f.set_note_price(SCALAR_7);
+    sign_settle(&c, &stranger, 0);
+    c.escrow.settle(&stranger, &0);
+    e.mock_all_auths();
+    settled_empty(&c);
+}
