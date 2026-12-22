@@ -380,8 +380,8 @@ fn allowed_cash_changes_keep_loans_live() {
 }
 
 #[test]
-fn cash_rate_parameters_cannot_move_and_a_cut_does_not_reset_ir_mod() {
-    let cf = CoverFixture::new();
+fn cash_rate_parameters_cannot_move_because_a_change_resets_ir_mod() {
+    let cf = CoverFixture::new_without_snapshots();
     let loan = open_loan(&cf);
     let f = &cf.f;
     let usdc = f.usdc.id.clone();
@@ -391,25 +391,37 @@ fn cash_rate_parameters_cannot_move_and_a_cut_does_not_reset_ir_mod() {
     let after = f.pool.get_reserve(&usdc).data;
     assert!(after.ir_mod < before.ir_mod, "ir_mod decayed over time");
 
-    let mut cut = f.pool.get_reserve(&usdc).config;
-    cut.r_base -= 1;
-    let refused = cf
-        .governor
-        .try_queue_set_reserve(&usdc, &governor_config(&cut));
-    assert_eq!(
-        refused.err().unwrap().unwrap(),
-        governor_error(GovernorError::UnsafeReserve)
-    );
+    for field in ["r_base", "r_one", "r_two", "r_three", "util"] {
+        let mut cut = f.pool.get_reserve(&usdc).config;
+        match field {
+            "r_base" => cut.r_base -= 1,
+            "r_one" => cut.r_one += 1,
+            "r_two" => cut.r_two += 1,
+            "r_three" => cut.r_three += 1,
+            "util" => cut.util -= 1,
+            _ => unreachable!(),
+        }
+        let refused = cf
+            .governor
+            .try_queue_set_reserve(&usdc, &governor_config(&cut));
+        assert_eq!(
+            refused.err().unwrap().unwrap(),
+            governor_error(GovernorError::UnsafeReserve),
+            "governor refuses {field}"
+        );
 
-    f.pool.queue_set_reserve(&usdc, &cut);
-    f.jump_blocks(PAST_TIMELOCK);
-    f.set_note_price(SCALAR_7);
-    f.pool.set_reserve(&usdc);
-    let reset = f.pool.get_reserve(&usdc).data;
-    assert_eq!(
-        reset.ir_mod, SCALAR_7,
-        "Blend reset ir_mod on r_base change"
-    );
+        f.pool.queue_set_reserve(&usdc, &cut);
+        f.jump_blocks(PAST_TIMELOCK);
+        f.set_note_price(SCALAR_7);
+        f.pool.set_reserve(&usdc);
+        let reset = f.pool.get_reserve(&usdc).data;
+        assert_eq!(reset.ir_mod, SCALAR_7, "Blend reset ir_mod on {field}");
+
+        f.jump_blocks(200_000);
+        f.set_note_price(SCALAR_7);
+        let decayed = f.pool.get_reserve(&usdc).data;
+        assert!(decayed.ir_mod < reset.ir_mod, "ir_mod decays before {field} test");
+    }
 }
 
 #[test]
