@@ -790,45 +790,45 @@ export function buildTitleReadiness(
   if (issuerRecipient) {
     checks.push({
       id: "receiver-authorization",
-      label: "Recipient authorization",
+      label: "Receiver authorization",
       status: "ok",
       value: "issuer redemption",
       detail:
-        "The recipient is the asset issuer. The desk permits an issuer recipient because delivered shares are redeemed to the issuer account, so no recipient trustline or trustline authorization is required.",
+        "The receiver is the asset issuer. The desk permits an issuer receiver because delivered shares are redeemed to the issuer account, so no receiver trustline or trustline authorization is required.",
     });
   } else if (inputs.recipientTrustline === false) {
     checks.push({
       id: "receiver-authorization",
-      label: "Recipient authorization",
+      label: "Receiver authorization",
       status: "blocked",
       value: "no trustline",
       detail:
-        "The recipient has no trustline for this asset (SAC #13). Creating a trustline always comes first; separate issuer authorization is required only when the asset has the AUTH_REQUIRED_FLAG set.",
+        "The receiver has no trustline for this asset (SAC #13). Creating a trustline always comes first; separate issuer authorization is required only when the asset has the AUTH_REQUIRED_FLAG set.",
     });
   } else if (inputs.recipientAuthorized === true) {
     checks.push({
       id: "receiver-authorization",
-      label: "Recipient authorization",
+      label: "Receiver authorization",
       status: "ok",
       value: "authorized",
-      detail: "The asset issuer has authorized the recipient's trustline.",
+      detail: "The asset issuer has authorized the receiver's trustline.",
     });
   } else if (inputs.recipientAuthorized === false) {
     checks.push({
       id: "receiver-authorization",
-      label: "Recipient authorization",
+      label: "Receiver authorization",
       status: "blocked",
       value: "not authorized",
       detail:
-        "The recipient's trustline is not authorized (SAC #11); the issuer must authorize it.",
+        "The receiver's trustline is not authorized (SAC #11); the issuer must authorize it.",
     });
   } else {
     checks.push({
       id: "receiver-authorization",
-      label: "Recipient authorization",
+      label: "Receiver authorization",
       status: "unknown",
       value: "unknown",
-      detail: "The recipient's authorization could not be read.",
+      detail: "The receiver's authorization could not be read.",
     });
   }
 
@@ -839,7 +839,7 @@ export function buildTitleReadiness(
       status: "ok",
       value: "not applicable",
       detail:
-        "The recipient is the asset issuer; ordinary trustline limit and buying-liability capacity do not apply to issuer redemption.",
+        "The receiver is the asset issuer; ordinary trustline limit and buying-liability capacity do not apply to issuer redemption.",
     });
   } else if (inputs.recipientTrustline === false) {
     checks.push({
@@ -847,7 +847,7 @@ export function buildTitleReadiness(
       label: "Receiver capacity",
       status: "blocked",
       value: "no trustline",
-      detail: "The recipient has no trustline for this asset.",
+      detail: "The receiver has no trustline for this asset.",
     });
   } else if (capacity !== null && inputs.recipientTrustlineInfo) {
     checks.push({
@@ -865,7 +865,7 @@ export function buildTitleReadiness(
       value: "unknown",
       detail:
         inputs.horizonError ??
-        "Horizon trustline data for the recipient could not be read.",
+        "Horizon trustline data for the receiver could not be read.",
     });
   }
 
