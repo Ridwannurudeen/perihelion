@@ -149,7 +149,7 @@ The script runs the whole sequence in one command; the individual calls are list
 
 **Alternative: issuer controller (on this branch in `contracts/issuer-controller`), only if the team decides to use it before 26 Dec.** The controller and the cover's `is_escrow` view are merged on `fix/core-holes` (`305bdfb`, `ec65bc6`, `8850b9b`, in `fa2cf91`), and `docs/testnet/gate-ctl.md` records the testnet pass with `cover-standin` on a fresh `TCTL` asset; `gates/src/controller.rs` covers it with the real cover locally. It is still not scripted in `scripts/testnet/gate_a.sh` or the demo, and GATED + the real cover has not been exercised on testnet, so the default remains direct `cover_authorize`. If adopted:
 
-1. Build `issuer-controller` and the cover from the same checkout; the cover exposes `is_escrow(escrow)` (`contracts/cover/src/lib.rs:381-384`) so `authorize_escrow` can check registered escrows.
+1. Build `issuer-controller` and the cover from the same checkout; the cover exposes `is_escrow(escrow)` (`contracts/cover/src/lib.rs:436-439`) so `authorize_escrow` can check registered escrows.
 2. Deploy the controller with `--owner <owner key> --gated $GATED` from its owner.
 3. Issuer (`tidelock-gissuer`) calls GATED SAC `set_admin --new_admin <CONTROLLER>` once. **This removes `tidelock-gissuer` as SAC admin**, so `NETWORK=testnet scripts/testnet/gate_a.sh cover_authorize` no longer works; skip it.
 4. Controller owner calls `approve_cover --cover $COVER`; this approves the cover and authorizes it on GATED in the same call.

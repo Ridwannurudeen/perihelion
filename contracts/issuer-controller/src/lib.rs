@@ -7,8 +7,8 @@
 //! cover deployed and registered, so a loan needs no issuer action.
 //!
 //! That open call authorizes an escrow once. After it, or after any
-//! `set_authorized` on that address, only the owner can change the escrow's
-//! authorization, so nobody else can undo an issuer's freeze.
+//! `set_authorized` or `revoke_cover` on that address, only the owner can
+//! change its authorization, so nobody else can undo an issuer's freeze.
 //!
 //! Redeemers stay an explicit owner decision: the cover registers a redeemer
 //! only after the issuer has authorized that holder on GATED, and the owner
@@ -123,6 +123,7 @@ impl IssuerController {
         e.storage()
             .persistent()
             .remove(&Key::Approved(cover.clone()));
+        mark_decided(&e, &cover);
         token::StellarAssetClient::new(&e, &config.gated).set_authorized(&cover, &false);
     }
 
@@ -546,6 +547,35 @@ mod test {
         owner_auth(&e, &c, "set_authorized", (escrow.clone(), true));
         controller.set_authorized(&escrow, &true);
         assert!(gated.authorized(&escrow));
+    }
+
+    #[test]
+    fn revoked_cover_cannot_be_authorized_through_another_cover() {
+        let e = Env::default();
+        let c = setup(&e);
+        let controller = IssuerControllerClient::new(&e, &c.controller);
+        let gated = StellarAssetClient::new(&e, &c.gated);
+        let other_cover = e.register(FakeCover, ());
+        register_escrow(&e, &other_cover, &c.cover);
+        approve_cover(&e, &c, &controller);
+        owner_auth(&e, &c, "approve_cover", (other_cover.clone(),));
+        controller.approve_cover(&other_cover);
+
+        owner_auth(&e, &c, "revoke_cover", (c.cover.clone(),));
+        controller.revoke_cover(&c.cover);
+        e.mock_auths(&[]);
+        assert_eq!(
+            controller
+                .try_authorize_escrow(&other_cover, &c.cover)
+                .err()
+                .unwrap()
+                .unwrap(),
+            Error::from_contract_error(ControllerError::IssuerDecides as u32)
+        );
+        assert!(!gated.authorized(&c.cover));
+
+        approve_cover(&e, &c, &controller);
+        assert!(gated.authorized(&c.cover));
     }
 
     #[test]
