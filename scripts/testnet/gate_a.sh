@@ -683,8 +683,21 @@ if payload.get("error"):
 result = payload.get("result")
 if not isinstance(result, dict):
     sys.exit(1)
-entries = result.get("entries") or []
-sys.exit(0 if entries and entries[0].get("xdr") else 2)
+latest = result.get("latestLedger")
+if type(latest) is not int or latest <= 0:
+    sys.exit(1)
+entries = result.get("entries")
+if not isinstance(entries, list):
+    sys.exit(1)
+if not entries:
+    sys.exit(2)
+entry = entries[0]
+if not isinstance(entry, dict) or not entry.get("xdr"):
+    sys.exit(1)
+live = entry.get("liveUntilLedgerSeq")
+if type(live) is not int:
+    sys.exit(1)
+sys.exit(0 if live > latest else 2)
 PY
 }
 
@@ -1320,11 +1333,14 @@ lookup_contract_wasm_hash() {
 bump_contract_tx_json() {
   python3 - "$1" "$2" <<'PY'
 import json, sys
+MAX_MARGIN = 500_000_000
 with open(sys.argv[1], encoding="utf-8") as f:
     envelope = json.load(f)
 tx = envelope["tx"]["tx"]
 base = int(tx["ext"]["v1"]["resource_fee"])
 margin = max(base // 2, 1000000)
+if margin > MAX_MARGIN:
+    raise SystemExit(f"fee margin {margin} stroops for resource fee {base} exceeds cap {MAX_MARGIN} stroops; refusing to sign")
 tx["ext"]["v1"]["resource_fee"] = str(base + margin)
 tx["fee"] += margin
 with open(sys.argv[2], "w", encoding="utf-8") as f:
@@ -1458,16 +1474,25 @@ if "return_value" in soroban:
   esac
 }
 view() {
-  local id=$1 attempt out
+  local id=$1 attempt out err last
   shift
+  err=$(mktemp) || return 1
   for attempt in $(seq 1 "$RECEIPT_RETRIES"); do
-    if out=$("$S" contract invoke "${NET[@]}" --source tidelock-admin --send=no --id "$id" -- "$@" 2>/dev/null); then
+    if out=$("$S" contract invoke "${NET[@]}" --source tidelock-admin --send=no --id "$id" -- "$@" 2>"$err"); then
+      rm -f "$err"
       printf '%s\n' "$out"
       return 0
     fi
+    last=$(tr '\n' ' ' <"$err")
+    if grep -Eq 'Contract not found|Error\(Contract|Error\(Storage|Error\(WasmVm|Error\(Auth|MissingValue|Invalid' "$err"; then
+      rm -f "$err"
+      echo "view $* on $id failed permanently: $last" >&2
+      return 1
+    fi
     if [ "$attempt" -lt "$RECEIPT_RETRIES" ]; then sleep "$RECEIPT_DELAY"; fi
   done
-  echo "view $* on $id failed after $RECEIPT_RETRIES attempts" >&2
+  rm -f "$err"
+  echo "view $* on $id failed after $RECEIPT_RETRIES attempts: $last" >&2
   return 1
 }
 num() {

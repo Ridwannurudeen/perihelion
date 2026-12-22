@@ -604,13 +604,23 @@ done
 # 5. Contract expiry
 # ---------------------------------------------------------------------------
 section "Contract expiry"
-contract_entries=("POOL:$POOL" "ORACLE:$ORACLE" "NOTE:$NOTE_ADDR")
+contract_entries=("POOL:$POOL" "ORACLE:$ORACLE" "NOTE:$NOTE_ADDR" "BACKSTOP:$BACKSTOP")
 [ -z "${GATED:-}" ] || contract_entries+=("GATED:$GATED")
 [ -z "${USDC:-}" ] || contract_entries+=("USDC:$USDC")
 [ -z "${PROBE:-}" ] || contract_entries+=("TPROBE:$PROBE")
 [ -z "${CASH:-}" ] || contract_entries+=("TCASH:$CASH")
 [ -z "${DESK:-}" ] || contract_entries+=("titleDesk:$DESK")
-expiry_out=$(python3 - "$RPC" "$ledger_seq" "$ledger_epoch" "$EXPIRY_DEADLINE" "$S" "${contract_entries[@]}" <<'PY'
+expiry_entries=()
+for entry in "${contract_entries[@]}"; do
+  entry_name=${entry%%:*}
+  entry_address=${entry#*:}
+  expiry_entries+=("instance|$entry_name|$entry_address")
+  code_hash=$("$S" contract info hash "${NET[@]}" --id "$entry_address" 2>/dev/null | grep -oE '[0-9a-f]{64}' | head -n1 || true)
+  if [[ $code_hash =~ ^[0-9a-f]{64}$ ]]; then
+    expiry_entries+=("code|$entry_name code|$code_hash")
+  fi
+done
+expiry_out=$(python3 - "$RPC" "$ledger_seq" "$ledger_epoch" "$EXPIRY_DEADLINE" "$S" "${expiry_entries[@]}" <<'PY'
 import datetime
 import json
 import subprocess
@@ -618,22 +628,26 @@ import sys
 import urllib.request
 
 rpc, ledger_seq, ledger_epoch, deadline_iso, stellar = sys.argv[1:6]
-pairs = [item.split(":", 1) for item in sys.argv[6:]]
+pairs = [item.split("|", 2) for item in sys.argv[6:]]
 
-def key_for(contract):
-    key = json.dumps({
-        "contract_data": {
-            "contract": contract,
-            "key": {"ledger_key_contract_instance": None},
-            "durability": "persistent",
+def key_for(kind, value):
+    if kind == "code":
+        spec = {"contract_code": {"hash": value}}
+    else:
+        spec = {
+            "contract_data": {
+                "contract": value,
+                "key": {"ledger_key_contract_instance": None},
+                "durability": "persistent",
+            }
         }
-    })
+    key = json.dumps(spec)
     return subprocess.check_output(
         [stellar, "xdr", "encode", "--type", "LedgerKey", key], text=True, stderr=subprocess.DEVNULL
     ).strip()
 
 try:
-    keys = [key_for(contract) for _, contract in pairs]
+    keys = [key_for(kind, value) for kind, _, value in pairs]
     body = json.dumps({
         "jsonrpc": "2.0", "id": 1, "method": "getLedgerEntries", "params": {"keys": keys}
     }).encode()
@@ -654,21 +668,22 @@ ledger_seq = int(ledger_seq)
 ledger_epoch = int(ledger_epoch)
 deadline = int(datetime.datetime.strptime(deadline_iso, "%Y-%m-%dT%H:%M:%SZ").replace(
     tzinfo=datetime.timezone.utc).timestamp())
-for (name, address), key in zip(pairs, keys):
+for (kind, name, value), key in zip(pairs, keys):
     entry = by_key.get(key)
     live = entry.get("liveUntilLedgerSeq") if isinstance(entry, dict) else None
+    entry_kind = "code entry" if kind == "code" else "contract instance entry"
     if type(live) is not int or live <= 0:
-        print(f"FAIL\t{name} {address[:8]}...: contract instance entry or liveUntilLedgerSeq missing")
+        print(f"FAIL\t{name} {value[:8]}...: {entry_kind} or liveUntilLedgerSeq missing")
         continue
     expiry_epoch = ledger_epoch + (live - ledger_seq) * 5
     expires = datetime.datetime.fromtimestamp(expiry_epoch, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     days = (expiry_epoch - ledger_epoch) / 86400.0
     if live <= ledger_seq:
-        print(f"FAIL\t{name} {address[:8]}...: expired at ledger {live} ({expires})")
+        print(f"FAIL\t{name} {value[:8]}...: expired at ledger {live} ({expires})")
     elif expiry_epoch < deadline:
-        print(f"FAIL\t{name} {address[:8]}...: expires at ledger {live} ({expires}, {days:.2f} days), before {deadline_iso}")
+        print(f"FAIL\t{name} {value[:8]}...: expires at ledger {live} ({expires}, {days:.2f} days), before {deadline_iso}")
     else:
-        print(f"PASS\t{name} {address[:8]}...: live until ledger {live} ({expires}, {days:.2f} days)")
+        print(f"PASS\t{name} {value[:8]}...: live until ledger {live} ({expires}, {days:.2f} days)")
 PY
 )
 if [ -z "$expiry_out" ]; then

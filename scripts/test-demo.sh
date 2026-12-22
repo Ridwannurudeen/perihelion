@@ -487,7 +487,7 @@ PY
   }
   expect redemption_views_repair_preserving_cleanup
   journal_appends_serialize() (
-    dir=$(mktemp -d "$ROOT/.recovery-lock-test.XXXXXX") || exit 1
+    dir=$(mktemp -d "$tmp/recovery-lock-test.XXXXXX") || exit 1
     trap 'rm -rf "$dir"' EXIT
     ledger="$dir/state.env.recovery.jsonl"
     append_side() {
@@ -528,7 +528,7 @@ PY
   expect journal_appends_serialize
 
   journal_locks_shared_target() (
-    dir=$(mktemp -d "$ROOT/.recovery-lock-hold.XXXXXX") || exit 1
+    dir=$(mktemp -d "$tmp/recovery-lock-hold.XXXXXX") || exit 1
     trap 'rm -rf "$dir"' EXIT
     : >"$dir/state.env.recovery.jsonl"
     : >"$dir/run.jsonl"
@@ -583,7 +583,7 @@ PY
 
   identity_attempt_prefers_newest_timestamp() (
     local layout=${1:-journal-newer}
-    dir=$(mktemp -d "$ROOT/.identity-attempt-test.XXXXXX") || exit 1
+    dir=$(mktemp -d "$tmp/identity-attempt-test.XXXXXX") || exit 1
     trap 'rm -rf "$dir"' EXIT
     mkdir -p "$dir/receipts"
     NETWORK=local LOCAL_STATE_DIR="$dir" STELLAR=/bin/true \
@@ -649,7 +649,7 @@ PY
   expect identity_attempt_prefers_newest_timestamp swapped
 
   redemption_scripts_take_state_lock() (
-    base=$(mktemp -d "$ROOT/.state-lock-test.XXXXXX") || exit 1
+    base=$(mktemp -d "$tmp/state-lock-test.XXXXXX") || exit 1
     trap 'rm -rf "$base"' EXIT
     mkdir -p "$base/state" "$base/runs/local-ops-lock"
     cat >"$base/stellar-fail" <<'EOF'
@@ -851,7 +851,7 @@ PY
   expect fresh_run_requires_revision
   resolves_windows_form_gitdir() (
     local dir drive rest win rc=1
-    dir=$(mktemp -d "$ROOT/.revision-win.XXXXXX") || return 1
+    dir=$(mktemp -d "$tmp/revision-win.XXXXXX") || return 1
     trap '/bin/rm -rf "$dir"' EXIT
     [[ "$dir" =~ ^/mnt/([a-z])/(.*)$ ]] || return 0
     drive=${BASH_REMATCH[1]}
@@ -887,7 +887,7 @@ PY
   expect ci_and_keeper_setup_use_installed_cli
 
   horizon_account_json_uses_receipt_retries() (
-    dir=$(mktemp -d "$ROOT/.horizon-retry-test.XXXXXX") || return 1
+    dir=$(mktemp -d "$tmp/horizon-retry-test.XXXXXX") || return 1
     trap 'rm -rf "$dir"' EXIT
     NETWORK=local LOCAL_STATE_DIR="$dir" STELLAR=/bin/true \
       PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts" \
@@ -920,7 +920,7 @@ PY
   expect horizon_account_json_uses_receipt_retries
 
   python_rpc_requests_send_user_agent() (
-    dir=$(mktemp -d "$ROOT/.ua-proxy-test.XXXXXX") || return 1
+    dir=$(mktemp -d "$tmp/ua-proxy-test.XXXXXX") || return 1
     trap 'kill "${proxy_pid:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
     cat >"$dir/proxy.py" <<'PY'
 import http.server, json, sys
@@ -935,7 +935,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             method = body.get("method")
             if method == "getLedgerEntries":
-                payload = {"jsonrpc": "2.0", "id": 1, "result": {"entries": [{"xdr": "AAAA"}]}}
+                payload = {"jsonrpc": "2.0", "id": 1, "result": {
+                    "entries": [{"xdr": "AAAA", "liveUntilLedgerSeq": 200}], "latestLedger": 100}}
             elif method == "getEvents":
                 payload = {"jsonrpc": "2.0", "id": 1, "result": {"events": [], "cursor": "c1"}}
             elif method == "getTransaction":
@@ -1013,12 +1014,13 @@ EOF
   expect python_rpc_requests_send_user_agent
 
   wasm_upload_skips_already_live_code() (
-    dir=$(mktemp -d "$ROOT/.wasm-upload-test.XXXXXX") || return 1
+    dir=$(mktemp -d "$tmp/wasm-upload-test.XXXXXX") || return 1
     trap 'kill "${proxy_pid:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
     cat >"$dir/proxy.py" <<'PY'
 import http.server, json, pathlib, sys
 mode_file = pathlib.Path(sys.argv[2])
 checks = 0
+last_mode = ""
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         tx_hash = self.path.rsplit("/", 1)[-1]
@@ -1043,12 +1045,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "status": "SUCCESS", "txHash": tx_hash, "ledger": 10, "createdAt": "1797783740",
                     "envelopeXdr": "ENV", "resultXdr": "RES", "resultMetaXdr": "META"}}
             else:
-                global checks
-                entries = [{"xdr": "AAAA"}] if mode == "live" else []
-                if mode == "not_live":
+                global checks, last_mode
+                if mode != last_mode:
+                    checks = 0
+                    last_mode = mode
+                if mode == "live":
+                    entries = [{"xdr": "AAAA", "liveUntilLedgerSeq": 200}]
+                elif mode == "not_live":
                     checks += 1
-                    entries = [] if checks == 1 else [{"xdr": "AAAA"}]
-                payload = {"jsonrpc": "2.0", "id": 1, "result": {"entries": entries}}
+                    entries = [] if checks == 1 else [{"xdr": "AAAA", "liveUntilLedgerSeq": 200}]
+                elif mode == "archived":
+                    checks += 1
+                    live_until = 100 if checks == 1 else 200
+                    entries = [{"xdr": "AAAA", "liveUntilLedgerSeq": live_until}]
+                elif mode == "malformed":
+                    entries = [{"xdr": "AAAA"}]
+                else:
+                    entries = []
+                payload = {"jsonrpc": "2.0", "id": 1, "result": {"entries": entries, "latestLedger": 100}}
             data = json.dumps(payload).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -1109,13 +1123,25 @@ EOF
         exit 1
       fi
       if grep -q 'contract upload' "$CLI_LOG"; then echo "uploaded while RPC was unreadable" >&2; exit 1; fi
+      printf 'archived\n' >"$dir/mode"
+      : >"$CLI_LOG"
+      h=$(upload_wasm_once archived_upload "$dir/code.wasm") || { echo "archived upload failed" >&2; exit 1; }
+      [ "$h" = "$hash" ] || { echo "archived upload hash $h" >&2; exit 1; }
+      grep -q 'contract upload' "$CLI_LOG" || { echo "archived wasm was not uploaded" >&2; exit 1; }
+      printf 'malformed\n' >"$dir/mode"
+      : >"$CLI_LOG"
+      if upload_wasm_once malformed_upload "$dir/code.wasm" >/dev/null 2>&1; then
+        echo "malformed live check counted as live or archived" >&2
+        exit 1
+      fi
+      if grep -q 'contract upload' "$CLI_LOG"; then echo "uploaded while live status was unreadable" >&2; exit 1; fi
     ) || return 1
     ! grep -qE 'run [a-z_]+_upload ' "$ROOT/scripts/testnet/gate_a.sh"
   )
   expect wasm_upload_skips_already_live_code
 
   contract_invokes_add_refundable_fee_headroom() (
-    dir=$(mktemp -d "$ROOT/.fee-margin-test.XXXXXX") || return 1
+    dir=$(mktemp -d "$tmp/fee-margin-test.XXXXXX") || return 1
     trap 'rm -rf "$dir"' EXIT
     contact="C$(printf 'A%.0s' $(seq 1 55))"
     cat >"$dir/stellar" <<'EOF'
@@ -1191,6 +1217,14 @@ tx = t["tx"]["tx"]
 assert tx["ext"]["v1"]["resource_fee"] == "316870878", tx["ext"]["v1"]["resource_fee"]
 assert tx["fee"] == 211247352 + 105623626, tx["fee"]
 PY
+      printf '%s' '{"tx":{"tx":{"fee":2100000000,"ext":{"v1":{"resource_fee":"2000000000"}}}}}' >"$dir/sim-huge.json"
+      rm -f "$dir/bumped-huge.json"
+      if bump_contract_tx_json "$dir/sim-huge.json" "$dir/bumped-huge.json" 2>"$dir/bump-huge.err"; then
+        echo "oversized fee margin was accepted" >&2
+        exit 1
+      fi
+      grep -qi 'cap' "$dir/bump-huge.err" || { echo "fee cap message missing" >&2; exit 1; }
+      [ ! -e "$dir/bumped-huge.json" ] || exit 1
     ) || return 1
     ! grep -nE '"\$S" contract invoke' "$ROOT/scripts/demo.sh" "$ROOT/scripts/demo-request.sh" \
       "$ROOT/scripts/demo-complete.sh" | grep -vE -- '--send=no|--build-only' >/dev/null
@@ -1758,13 +1792,20 @@ PY
   expect gate_a_run_clears_provably_dead_attempt_with_saved_envelope
 
   read_retries_succeed_and_fail_loudly() (
-    dir=$(mktemp -d "$ROOT/.read-retry-test.XXXXXX") || return 1
+    dir=$(mktemp -d "$tmp/read-retry-test.XXXXXX") || return 1
     trap 'rm -rf "$dir"' EXIT
     cat >"$dir/stellar" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$CALL_LOG"
+if [ "${PERMANENT_ERROR:-0}" = 1 ]; then
+  echo "Error: Contract not found: ${4:-contract}" >&2
+  exit 1
+fi
 n=$(wc -l <"$CALL_LOG")
-[ "$n" -ge "${SUCCEED_AT:-0}" ] || exit 1
+if [ "$n" -lt "${SUCCEED_AT:-0}" ]; then
+  [ -z "${FAIL_MESSAGE:-}" ] || echo "$FAIL_MESSAGE" >&2
+  exit 1
+fi
 if [ "${1:-} ${2:-}" = "ledger latest" ]; then
   echo '{"sequence":123}'
 else
@@ -1795,12 +1836,24 @@ EOF
     [ "$(wc -l <"$CALL_LOG")" -eq 3 ] && grep -q "view .* failed after 3 attempts" "$dir/view.err" || return 1
     : >"$CALL_LOG"
     if num CCOVER balance --id CWHO >/dev/null 2>"$dir/num.err"; then return 1; fi
-    [ "$(wc -l <"$CALL_LOG")" -eq 3 ]
+    [ "$(wc -l <"$CALL_LOG")" -eq 3 ] || return 1
+    : >"$CALL_LOG"
+    export FAIL_MESSAGE="RPC upstream timeout while reading contract"
+    if view CCOVER balance --id CWHO >/dev/null 2>"$dir/last.err"; then return 1; fi
+    unset FAIL_MESSAGE
+    [ "$(wc -l <"$CALL_LOG")" -eq 3 ] &&
+      grep -q "RPC upstream timeout while reading contract" "$dir/last.err" || return 1
+    : >"$CALL_LOG"
+    export PERMANENT_ERROR=1
+    if view CCOVER balance --id CWHO >/dev/null 2>"$dir/permanent.err"; then return 1; fi
+    unset PERMANENT_ERROR
+    [ "$(wc -l <"$CALL_LOG")" -eq 1 ] &&
+      grep -q "Contract not found" "$dir/permanent.err" || return 1
   )
   expect read_retries_succeed_and_fail_loudly
 
   gate_post_check_retries_then_succeeds() (
-    dir=$(mktemp -d "$ROOT/.post-check-test.XXXXXX") || return 1
+    dir=$(mktemp -d "$tmp/post-check-test.XXXXXX") || return 1
     trap 'rm -rf "$dir"' EXIT
     eval "$(sed -n '/^post_check() {$/,/^}$/p' "$SCRIPTS/testnet/gate_a.sh")"
     POST_CHECK_RETRIES=3
@@ -1821,7 +1874,7 @@ EOF
   expect gate_post_check_retries_then_succeeds
 
   health_checks_expiry_balances_and_holder_usdc() (
-    dir=$(mktemp -d "$ROOT/.health-check-test.XXXXXX") || return 1
+    dir=$(mktemp -d "$tmp/health-check-test.XXXXXX") || return 1
     trap 'kill "${rpc_pid:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
     cp "$SCRIPTS/testnet/health.sh" "$dir/health.sh"
     ledger_at="2026-12-22T12:00:00Z"
@@ -1875,7 +1928,12 @@ if [ "${1:-} ${2:-}" = "keys address" ]; then
   exit 0
 fi
 if [ "${1:-} ${2:-}" = "xdr encode" ]; then
-  echo XDRKEY
+  echo "${5:-XDRKEY}"
+  exit 0
+fi
+if [ "${1:-} ${2:-} ${3:-}" = "contract info hash" ]; then
+  printf 'b%.0s' $(seq 1 64)
+  echo
   exit 0
 fi
 if [ "${1:-} ${2:-}" = "contract read" ]; then
@@ -1916,8 +1974,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif method == "getLedgerEntries":
             spec = json.loads(spec_file.read_text())
             keys = (body.get("params") or {}).get("keys") or []
-            entries = [{"key": k, "xdr": "AAAA", "liveUntilLedgerSeq": spec["liveUntilLedgerSeq"],
-                        "lastModifiedLedgerSeq": 6400000} for k in keys]
+            entries = []
+            for k in keys:
+                live_until = spec["liveUntilLedgerSeq"]
+                if "contract_code" in k:
+                    live_until = spec.get("codeLiveUntilLedgerSeq", live_until)
+                entries.append({"key": k, "xdr": "AAAA", "liveUntilLedgerSeq": live_until,
+                                "lastModifiedLedgerSeq": 6400000})
             payload = {"jsonrpc": "2.0", "id": 1, "result": {"entries": entries}}
         else:
             payload = {"jsonrpc": "2.0", "id": 1, "result": {}}
@@ -1931,7 +1994,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 http.server.HTTPServer(("127.0.0.1", 8039), Handler).serve_forever()
 PY
-    printf '{"liveUntilLedgerSeq":6700000}\n' >"$dir/ledger.json"
+    printf '{"liveUntilLedgerSeq":6700000,"codeLiveUntilLedgerSeq":6700000}\n' >"$dir/ledger.json"
     python3 "$dir/rpc.py" "$dir/ledger.json" >/dev/null 2>&1 &
     rpc_pid=$!
     sleep 0.5
@@ -1966,14 +2029,22 @@ for line in open(keys):
                "sequence": "100", "balances": balances},
               open(os.path.join(out, addr + ".json"), "w"))
 PY
-      printf '{"liveUntilLedgerSeq":6700000}\n' >"$dir/ledger.json"
+      printf '{"liveUntilLedgerSeq":6700000,"codeLiveUntilLedgerSeq":6700000}\n' >"$dir/ledger.json"
     }
     reset_health
     run_health || { cat "$dir/out.log" >&2; return 1; }
     grep -q '^HEALTH: PASS' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
-    printf '{"liveUntilLedgerSeq":6401000}\n' >"$dir/ledger.json"
+    grep -q 'BACKSTOP' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
+    grep -q 'POOL code' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
+    grep -q 'ORACLE code' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
+    printf '{"liveUntilLedgerSeq":6401000,"codeLiveUntilLedgerSeq":6401000}\n' >"$dir/ledger.json"
     if run_health; then cat "$dir/out.log" >&2; return 1; fi
     grep -q 'expires' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
+    grep -q 'BACKSTOP.*expires' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
+    reset_health
+    printf '{"liveUntilLedgerSeq":6700000,"codeLiveUntilLedgerSeq":6401000}\n' >"$dir/ledger.json"
+    if run_health; then cat "$dir/out.log" >&2; return 1; fi
+    grep -q 'POOL code.*expires' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
     reset_health
     python3 - "$dir/keys.map" "$dir/accounts" <<'PY'
 import json, os, sys
