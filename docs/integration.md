@@ -106,7 +106,7 @@ An issuer or lending protocol can use the existing tests to answer these questio
 4. Keep an operator or keeper for permissionless calls (`sync_orphans`, eligible `settle`, stale `del_auction`, ready `complete_redeem`). No fee pays for these calls. Hold more than half the backstop without queueing it, settle live auctions within 200 ledgers, keep one issuer-approved registered redeemer ready to fill a NOTE interest auction, and keep emissions off for USDC borrowers and NOTE suppliers.
 5. For each redeemer, authorize the holder on GATED before `register_redeemer`; authorize it again before payout if approval was revoked.
 6. Publish the actual artifact hashes, network, deployment status and differences from current source.
-7. Disclose mocked inputs: test issuer keys, mock oracle prices, test liquidity, testnet assets and controlled participants. No human audit has been completed; AI agents ran the internal reviews.
+7. Disclose mocked inputs: test issuer keys, mock oracle prices, test liquidity, testnet assets and controlled participants. AI agents ran two automated reviews on 19 December 2026. No human audit and no external audit has been done.
 
 ## 6. Known limitations and missing pieces
 

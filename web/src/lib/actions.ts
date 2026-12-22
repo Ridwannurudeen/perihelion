@@ -7,7 +7,6 @@
 import {
   SorobanDataBuilder,
   StrKey,
-  inspectAuthEntry,
   type Transaction,
   type xdr,
 } from "@stellar/stellar-sdk";
@@ -330,51 +329,6 @@ export async function signCoSignerEntries<T>(
   }
 }
 
-function invokeAuthOperation(
-  tx: AssembledTransaction<unknown>,
-): { auth?: xdr.SorobanAuthorizationEntry[] } | null {
-  const built = tx.built;
-  if (!built) return null;
-  const operation = built.operations[0];
-  if (!operation || operation.type !== "invokeHostFunction") return null;
-  return operation as unknown as { auth?: xdr.SorobanAuthorizationEntry[] };
-}
-
-/**
- * Copy already signed auth entries (for example the borrower's open_loan
- * approval) from an older simulation into a fresh one with the same terms.
- * The invocation is unchanged; only the footprint and resource data moved.
- */
-export function mergeSignedAuthEntries<T, U>(
-  source: AssembledTransaction<T>,
-  target: AssembledTransaction<U>,
-): number {
-  const sourceAuth = invokeAuthOperation(
-    source as unknown as AssembledTransaction<unknown>,
-  )?.auth;
-  const targetOperation = invokeAuthOperation(
-    target as unknown as AssembledTransaction<unknown>,
-  );
-  if (!sourceAuth || !targetOperation?.auth) return 0;
-  const signed = new Map<string, xdr.SorobanAuthorizationEntry>();
-  for (const entry of sourceAuth) {
-    const info = inspectAuthEntry(entry);
-    if (info.address !== null && info.signed) signed.set(info.address, entry);
-  }
-  let merged = 0;
-  const targetAuth = targetOperation.auth;
-  for (let index = 0; index < targetAuth.length; index += 1) {
-    const entry = targetAuth[index];
-    if (!entry) continue;
-    const info = inspectAuthEntry(entry);
-    const replacement = info.address === null ? undefined : signed.get(info.address);
-    if (!replacement) continue;
-    targetAuth[index] = replacement;
-    merged += 1;
-  }
-  return merged;
-}
-
 /** A failed simulation or transaction caused by a missing storage footprint. */
 export function isFootprintMissError(message: string): boolean {
   return (
@@ -385,29 +339,15 @@ export function isFootprintMissError(message: string): boolean {
 }
 
 async function resimulateApprovedOpenLoan(
-  ctx: ActionContext,
   approval: BorrowerOpenLoanApproval,
   client: CoverClient,
 ): Promise<AssembledTransaction<string>> {
-  const fresh = await client.open_loan(
-    {
-      borrower: approval.terms.borrower,
-      buyer: approval.terms.buyer,
-      reserve: approval.terms.reserve,
-      maturity: approval.terms.maturity,
-    },
-    TX_OPTIONS,
-  );
-  if (fresh.simulation && Api.isSimulationError(fresh.simulation)) {
-    throw new Error(`Transaction simulation failed: "${fresh.simulation.error}"`);
+  const tx = client.fromJSON.open_loan(approval.txJson);
+  await tx.simulate();
+  if (tx.simulation && Api.isSimulationError(tx.simulation)) {
+    throw new Error(`Transaction simulation failed: "${tx.simulation.error}"`);
   }
-  const prepared = client.fromJSON.open_loan(approval.txJson);
-  if (mergeSignedAuthEntries(prepared, fresh) === 0) {
-    throw new Error(
-      "The borrower approval did not match the re-simulated open_loan transaction.",
-    );
-  }
-  const remaining = fresh
+  const remaining = tx
     .needsNonInvokerSigningBy()
     .filter((address) => address.startsWith("G"));
   if (remaining.length > 0) {
@@ -415,7 +355,7 @@ async function resimulateApprovedOpenLoan(
       `Borrower approval is missing or no longer covers this transaction. Missing signer(s): ${remaining.join(", ")}.`,
     );
   }
-  return fresh;
+  return tx;
 }
 
 async function submitAssembled<T>(
@@ -727,16 +667,18 @@ export async function submitApprovedOpenLoan(
       `Borrower approval is missing or no longer covers this transaction. Missing signer(s): ${remaining.join(", ")}.`,
     );
   }
-  // Re-simulate with the same terms so a new loan landing first, which moves
-  // the global loan_at index, gets a fresh footprint. The per-buyer escrow
-  // address in the borrower's approval is unchanged.
-  const fresh = await resimulateApprovedOpenLoan(ctx, approval, client);
+  // Re-simulate the signed approval before sending so a new loan landing
+  // first, which moves the global loan_at index, gets a fresh footprint. The
+  // per-buyer escrow address and the borrower's signed auth entry stay valid.
+  const sendFresh = async (): Promise<TxOutcome<string>> => {
+    const fresh = await resimulateApprovedOpenLoan(approval, client);
+    return submitAssembled(Promise.resolve(fresh), ctx);
+  };
   try {
-    return await submitAssembled(Promise.resolve(fresh), ctx);
+    return await sendFresh();
   } catch (error) {
     if (!isFootprintMissError(extractErrorMessage(error))) throw error;
-    const retry = await resimulateApprovedOpenLoan(ctx, approval, client);
-    return submitAssembled(Promise.resolve(retry), ctx);
+    return sendFresh();
   }
 }
 

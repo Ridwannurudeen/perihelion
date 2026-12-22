@@ -65,6 +65,11 @@ export function deployment(): LocalDeployment {
   return parsed as LocalDeployment;
 }
 
+function localNetworkArgs(): string[] {
+  const dep = deployment();
+  return ["--rpc-url", dep.rpcUrl, "--network-passphrase", dep.networkPassphrase];
+}
+
 export function stellarBin(): string {
   if (process.env.STELLAR_BIN) return process.env.STELLAR_BIN;
   const local = path.join(os.homedir(), ".local", "bin", "stellar");
@@ -124,8 +129,7 @@ export function latestLedger(): number {
   const run = stellar([
     "ledger",
     "latest",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--output",
     "json",
   ]);
@@ -224,9 +228,8 @@ export function createTrustlines(
       "tx",
       "new",
       "change-trust",
-      "--network",
-      "local",
-      "--source-account",
+      ...localNetworkArgs(),
+    "--source-account",
       secret,
       "--line",
       line,
@@ -244,8 +247,7 @@ export function transferUsdcFromWhale(to: string, amount: bigint): string {
   const run = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-whale",
     "--id",
@@ -514,8 +516,7 @@ export function readOracleDecimals(oracle: string): number {
   const run = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-admin",
     "--send=no",
@@ -545,8 +546,7 @@ export async function setOraclePrice(notePrice: bigint): Promise<string> {
   const run = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-admin",
     "--id",
@@ -569,9 +569,8 @@ export async function startAuction(escrow: string): Promise<string> {
     const args = [
       "contract",
       "invoke",
-      "--network",
-      "local",
-      "--source",
+      ...localNetworkArgs(),
+    "--source",
       "perihelion-local-admin",
       "--id",
       dep.contracts.pool,
@@ -623,8 +622,7 @@ export async function waitForAuctionWindow(
   const run = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-admin",
     "--send=no",
@@ -680,8 +678,7 @@ function strangerPoolSubmit(
   const run = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     IDENTITIES.stranger,
     "--id",
@@ -734,8 +731,7 @@ export function tprobeContract(): string {
     "contract",
     "id",
     "asset",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--asset",
     `TPROBE:${addressFor("perihelion-local-gissuer")}`,
   ])
@@ -767,8 +763,7 @@ export async function openTitleEscrowViaCli(
   const opened = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-gissuer",
     "--id",
@@ -799,9 +794,8 @@ export async function openTitleEscrowViaCli(
     stellar([
       "contract",
       "invoke",
-      "--network",
-      "local",
-      "--source-account",
+      ...localNetworkArgs(),
+    "--source-account",
       approveSecret,
       "--id",
       tprobe,
@@ -853,8 +847,7 @@ export function createTrustlineWithLimit(
     "tx",
     "new",
     "change-trust",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source-account",
     secret,
     "--line",
@@ -874,8 +867,7 @@ export function authorizeTprobeTrustline(trustor: string): string {
     "tx",
     "new",
     "set-trustline-flags",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-gissuer",
     "--trustor",
@@ -894,8 +886,7 @@ export function mintTprobe(to: string, amount: bigint): string {
   const run = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-gissuer",
     "--id",
@@ -918,8 +909,7 @@ export function sellAllTprobe(secret: string, amount: bigint): string {
     "tx",
     "new",
     "manage-sell-offer",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source-account",
     secret,
     "--selling",
@@ -1079,8 +1069,7 @@ export async function viewI128(
   const run = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-admin",
     "--send=no",
@@ -1116,8 +1105,7 @@ export async function setBuyerUsdcLimit(limit: bigint | null): Promise<string> {
     "tx",
     "new",
     "change-trust",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     IDENTITIES.buyer,
     "--line",
@@ -1136,8 +1124,7 @@ export async function escrowLiabilities(escrow: string): Promise<bigint> {
   const run = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-admin",
     "--send=no",

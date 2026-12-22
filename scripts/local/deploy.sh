@@ -23,6 +23,8 @@ fi
 [ -n "$S" ] || { echo "stellar CLI not found; set STELLAR=/path/to/stellar or put stellar on PATH" >&2; exit 1; }
 DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$DIR/../.." && pwd)
+CONTAINER=${LOCAL_CONTAINER:-perihelion-local}
+PORT=${LOCAL_PORT:-8000}
 preflight() {
   local missing=0
   command -v python3 >/dev/null || { echo "preflight: python3 is required" >&2; missing=1; }
@@ -44,13 +46,13 @@ preflight() {
   [ "$missing" = 0 ] || exit 1
 }
 preflight
-echo "Interactive local browser deployment: port 8000, keeper deployment deployments/local.json"
+echo "Interactive local browser deployment: port $PORT, keeper deployment deployments/local.json"
 echo "For the scripted rehearsal (port 8020, separate state): make demo NETWORK=local"
-NET=(--network local)
-RPC=http://localhost:8000/soroban/rpc
+RPC=http://localhost:$PORT/soroban/rpc
 RPC_URL=$RPC
 PASS="Standalone Network ; February 2017"
-FRIENDBOT=http://localhost:8000/friendbot
+FRIENDBOT=http://localhost:$PORT/friendbot
+NET=(--rpc-url "$RPC" --network-passphrase "$PASS")
 DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$DIR/../.." && pwd)
 OUT=$ROOT/deployments/local.json
@@ -186,15 +188,17 @@ rpc_up() {
 }
 
 ensure_network() {
-  bash "$DIR/legacy-container.sh" 8000
+  bash "$DIR/legacy-container.sh" "$PORT"
   if ! rpc_up; then
     echo "starting local Stellar network (protocol 30)"
-    if ! $S container start local --protocol-version 30 --name perihelion-local >/dev/null 2>&1; then
+    local -a start_args=(container start local --protocol-version 30 --name "$CONTAINER")
+    if [ "$PORT" != 8000 ]; then start_args+=(--ports-mapping "$PORT:8000"); fi
+    if ! $S "${start_args[@]}" >/dev/null 2>&1; then
       # A stopped container with the same name can linger; restart it cleanly.
-      if docker ps -a --format '{{.Names}}' | grep -qx 'stellar-perihelion-local'; then
-        docker rm -f stellar-perihelion-local >/dev/null
+      if docker ps -a --format '{{.Names}}' | grep -qx "stellar-$CONTAINER"; then
+        docker rm -f "stellar-$CONTAINER" >/dev/null
       fi
-      $S container start local --protocol-version 30 --name perihelion-local >/dev/null
+      $S "${start_args[@]}" >/dev/null
     fi
     for _ in $(seq 1 90); do
       rpc_up && break
@@ -681,14 +685,15 @@ write_deployment() {
   mkdir -p "$(dirname "$OUT")"
   python3 - "$OUT" "$POOL" "$COVER" "$NOTE" "$GATED" "$USDC" \
     "$TITLE_DESK" "$GOVERNOR" "$ORACLE" "$TITLE_ESCROW" \
-    "$GISS_ADDR" "$BORROWER_ADDR" "$BUYER_ADDR" "$LIQUIDATOR_ADDR" "$STRANGER_ADDR" <<'PY'
+    "$GISS_ADDR" "$BORROWER_ADDR" "$BUYER_ADDR" "$LIQUIDATOR_ADDR" "$STRANGER_ADDR" "$PORT" <<'PY'
 import json, sys
-out, pool, cover, note, gated, usdc, title, gov, oracle, title_escrow, issuer, borrower, buyer, liquidator, stranger = sys.argv[1:]
+out, pool, cover, note, gated, usdc, title, gov, oracle, title_escrow, issuer, borrower, buyer, liquidator, stranger, port = sys.argv[1:]
 data = {
     "network": "local",
-    "rpcUrl": "http://localhost:8000/soroban/rpc",
+    "rpcUrl": f"http://localhost:{port}/soroban/rpc",
     "networkPassphrase": "Standalone Network ; February 2017",
-    "friendbotUrl": "http://localhost:8000/friendbot",
+    "friendbotUrl": f"http://localhost:{port}/friendbot",
+    "horizonUrl": f"http://localhost:{port}",
     "protocolVersion": 30,
     "contracts": {
         "pool": pool,
