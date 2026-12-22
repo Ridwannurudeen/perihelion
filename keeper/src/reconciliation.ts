@@ -25,6 +25,7 @@ import { errorMessage, type Logger } from "./logger.js";
 import {
   chunks,
   createIsEscrowReader,
+  createLoanAtIndexReader,
   createReserveCache,
   createSacClientCache,
   decodeRedeemRequestedEvent,
@@ -1073,11 +1074,17 @@ async function collectReconciliationOnce(
     params.cover,
     discoveryProbe.observe,
   );
+  const loanAt = createLoanAtIndexReader(
+    params.rpcUrl,
+    params.networkPassphrase,
+    params.cover,
+    discoveryProbe.observe,
+  );
   const discovery = await discoverLoans({
     cover: params.cover,
-    networkPassphrase: params.networkPassphrase,
     listedLoans: params.listedLoans,
     isEscrow,
+    loanAt,
   });
   recordProvenance("discovery.isEscrow", discoveryProbe.ledger());
   if (discovery.ignoredListed.length > 0) {

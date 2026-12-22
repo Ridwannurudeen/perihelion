@@ -32,6 +32,7 @@ export interface ConfigOverrides {
   identity?: string;
   intervalMs?: string;
   maxTopup?: string;
+  restartAuctions?: string;
 }
 
 export interface ResolvedConfig {
@@ -47,6 +48,8 @@ export interface ResolvedConfig {
   redeemers: string[];
   key: KeySource;
   maxTopup: bigint;
+  /** Opt-in to starting a new 100% auction after a stale delete. Default off. */
+  restartAuctions: boolean;
   intervalMs: number;
 }
 
@@ -78,6 +81,13 @@ export function parseNonNegativeBigInt(raw: string, label: string): bigint {
   const value = BigInt(raw.trim());
   if (value > MAX_I128) throw new Error(`${label} exceeds i128 range`);
   return value;
+}
+
+export function parseBooleanOption(raw: string, label: string): boolean {
+  const value = raw.trim().toLowerCase();
+  if (value === "true") return true;
+  if (value === "false") return false;
+  throw new Error(`${label} must be "true" or "false", got "${raw}"`);
 }
 
 export function parseIntervalMs(raw: string): number {
@@ -280,6 +290,10 @@ export function resolveConfig(
     overrides.maxTopup ?? env.KEEPER_MAX_TOPUP ?? "0",
     "max top-up",
   );
+  const restartAuctions = parseBooleanOption(
+    overrides.restartAuctions ?? env.KEEPER_RESTART_AUCTIONS ?? "false",
+    "restart auctions",
+  );
   const intervalMs = parseIntervalMs(
     overrides.intervalMs ?? env.KEEPER_INTERVAL_MS ?? String(DEFAULT_INTERVAL_MS),
   );
@@ -296,6 +310,7 @@ export function resolveConfig(
     redeemers,
     key,
     maxTopup,
+    restartAuctions,
     intervalMs,
   };
 }
@@ -313,6 +328,7 @@ export function describeConfig(config: ResolvedConfig): string {
     `redeemers=${config.redeemers.length}`,
     `key=${keyDescription}`,
     `maxTopup=${config.maxTopup}`,
+    `restartAuctions=${config.restartAuctions}`,
     `intervalMs=${config.intervalMs}`,
   ].join(" ");
 }

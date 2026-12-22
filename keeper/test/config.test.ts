@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   describeConfig,
   NETWORK_DEFAULTS,
+  parseBooleanOption,
   parseIntervalMs,
   parseListedLoans,
   parseNetworkName,
@@ -55,6 +56,9 @@ describe("config primitives", () => {
     expect(() => parseIntervalMs("0")).toThrow();
     expect(() => parseIntervalMs("1.5")).toThrow();
     expect(parseNonNegativeBigInt("0", "x")).toBe(0n);
+    expect(parseBooleanOption("true", "x")).toBe(true);
+    expect(parseBooleanOption(" FALSE ", "x")).toBe(false);
+    expect(() => parseBooleanOption("yes", "x")).toThrow(/true.*false/);
     expect(parseNonNegativeBigInt("170141183460469231731687303715884105727", "x")).toBe(
       (1n << 127n) - 1n,
     );
@@ -106,6 +110,7 @@ describe("resolveConfig", () => {
     expect(config.gated).toBe(GATED);
     expect(config.listedLoans).toEqual([ESCROW, COVER]);
     expect(config.maxTopup).toBe(0n);
+    expect(config.restartAuctions).toBe(false);
     expect(config.intervalMs).toBe(15_000);
     expect(config.key).toEqual({ kind: "secret", secret: "Ssecret-value-not-real" });
   });
@@ -152,6 +157,28 @@ describe("resolveConfig", () => {
       identity: "flag-id",
       stellarBin: "/opt/stellar",
     });
+  });
+
+  it("defaults restart auctions off and accepts only an explicit opt-in", () => {
+    const file = writeDeployment(deployment());
+    const off = resolveConfig({ deploymentPath: file }, { KEEPER_SECRET: "Sx" });
+    expect(off.restartAuctions).toBe(false);
+    const envOn = resolveConfig(
+      { deploymentPath: file },
+      { KEEPER_SECRET: "Sx", KEEPER_RESTART_AUCTIONS: "true" },
+    );
+    expect(envOn.restartAuctions).toBe(true);
+    const flagOff = resolveConfig(
+      { deploymentPath: file, restartAuctions: "false" },
+      { KEEPER_SECRET: "Sx", KEEPER_RESTART_AUCTIONS: "true" },
+    );
+    expect(flagOff.restartAuctions).toBe(false);
+    expect(() =>
+      resolveConfig(
+        { deploymentPath: file },
+        { KEEPER_SECRET: "Sx", KEEPER_RESTART_AUCTIONS: "sometimes" },
+      ),
+    ).toThrow(/restart auctions must be/);
   });
 
   it("prefers KEEPER_SECRET over KEEPER_IDENTITY", () => {
@@ -327,6 +354,8 @@ describe("CLI argument parsing", () => {
         "1000",
         "--max-topup",
         "5",
+        "--restart-auctions",
+        "true",
       ]),
     ).toEqual({
       mode: "once",
@@ -337,6 +366,7 @@ describe("CLI argument parsing", () => {
         identity: "id",
         intervalMs: "1000",
         maxTopup: "5",
+        restartAuctions: "true",
       },
       help: false,
     });

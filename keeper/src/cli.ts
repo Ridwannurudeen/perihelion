@@ -26,6 +26,7 @@ const VALUE_FLAGS: Record<string, keyof ConfigOverrides> = {
   "--identity": "identity",
   "--interval-ms": "intervalMs",
   "--max-topup": "maxTopup",
+  "--restart-auctions": "restartAuctions",
 };
 
 const RECONCILE_VALUE_FLAGS: Record<string, keyof ConfigOverrides> = {
@@ -96,6 +97,7 @@ Options:
   --identity <name>            stellar-cli identity (default: KEEPER_IDENTITY)
   --interval-ms <ms>           watch interval (default: KEEPER_INTERVAL_MS or 15000)
   --max-topup <stroops>        max own USDC top-up for settle (default: 0)
+  --restart-auctions <bool>    start a new 100% auction after a stale delete (default: false)
 
 Keeper secret: KEEPER_SECRET (S...) or KEEPER_IDENTITY / --identity.
 Redeemer candidates: deployment redeemers/roles plus KEEPER_REDEEMERS (comma-separated).

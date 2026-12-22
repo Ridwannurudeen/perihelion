@@ -363,6 +363,27 @@ export function createIsEscrowReader(
   };
 }
 
+export function createLoanAtIndexReader(
+  rpcUrl: string,
+  networkPassphrase: string,
+  cover: string,
+  observe?: LedgerObserver,
+): (index: number) => Promise<string | null> {
+  const client = new CoverClient(readClientOptions(rpcUrl, networkPassphrase, cover));
+  return async (index: number): Promise<string | null> => {
+    const tx = await client.loan_at({ index: BigInt(index) });
+    recordSimulationLedger(tx, observe);
+    const escrow: unknown = tx.result;
+    if (escrow === null || escrow === undefined) return null;
+    if (typeof escrow !== "string" || !StrKey.isValidContract(escrow)) {
+      throw new Error(
+        `cover.loan_at(${index}) returned an invalid escrow address: ${String(escrow)}`,
+      );
+    }
+    return escrow;
+  };
+}
+
 export function createSacClientCache(
   rpcUrl: string,
   networkPassphrase: string,

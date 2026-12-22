@@ -5,7 +5,6 @@ import { Address, Contract, Keypair, nativeToScVal, xdr } from "@stellar/stellar
 import type { Api } from "@stellar/stellar-sdk/rpc";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseArgs } from "../src/cli";
-import { escrowAddressForCounter } from "../src/discovery";
 import {
   buildReconciliationReport,
   decodeCoverEvent,
@@ -122,6 +121,10 @@ const RECORDED_ESCROW_EVENTS = decodeRecordedEscrow(RECORDED.escrow);
 
 function account(seed: number): string {
   return Keypair.fromRawEd25519Seed(Buffer.alloc(32, seed)).publicKey();
+}
+
+function escrowAddressForCounter(_cover: string, index: number, _passphrase: string): string {
+  return Address.contract(Buffer.alloc(32, index + 1)).toString();
 }
 
 function point(ledger: number, closedAt: string): ChainPoint {

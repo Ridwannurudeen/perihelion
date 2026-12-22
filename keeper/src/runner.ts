@@ -2,6 +2,7 @@ import type { Keypair } from "@stellar/stellar-sdk";
 import {
   createEscrowInstanceReader,
   createIsEscrowReader,
+  createLoanAtIndexReader,
   createLoanReadMemory,
   readKeeperState,
   readLoanStates,
@@ -78,16 +79,21 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
     config.networkPassphrase,
     config.cover,
   );
+  const loanAt = createLoanAtIndexReader(
+    config.rpcUrl,
+    config.networkPassphrase,
+    config.cover,
+  );
   const readEscrowInstances = createEscrowInstanceReader(config.rpcUrl);
   const discovery = await discoverLoans({
     cover: config.cover,
-    networkPassphrase: config.networkPassphrase,
     listedLoans: config.listedLoans,
     isEscrow,
     readEscrowInstances,
+    loanAt,
   });
   logger.info(
-    `discovery loans=${discovery.escrows.length} counter=${discovery.counterEscrows.length} listed=${discovery.listedEscrows.length} ignored=${discovery.ignoredListed.length} probes=${discovery.probes} escrows=${discovery.escrows.join(",") || "none"}`,
+    `discovery loans=${discovery.escrows.length} indexed=${discovery.indexedEscrows.length} listed=${discovery.listedEscrows.length} ignored=${discovery.ignoredListed.length} probes=${discovery.probes} escrows=${discovery.escrows.join(",") || "none"}`,
   );
   for (const ignored of discovery.ignoredListed) {
     logger.warn(`discovery ignored listed loan ${ignored}: cover.is_escrow returned false`);
@@ -132,7 +138,11 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
       `redeem holder=${request.holder} amount=${request.amount} minPayout=${request.minPayout} readyLedger=${request.readyLedger} ready=${ready}`,
     );
   }
-  const decision = decide(state, { maxTopup: config.maxTopup }, runtime.rules ?? DEFAULT_RULES);
+  const decision = decide(
+    state,
+    { maxTopup: config.maxTopup, restartAuctions: config.restartAuctions },
+    runtime.rules ?? DEFAULT_RULES,
+  );
 
   const notesByEscrow = new Map(decision.loans.map((entry) => [entry.escrow, entry.notes]));
   for (const loan of state.loans) {

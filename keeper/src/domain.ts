@@ -1,5 +1,6 @@
 export const SCALAR_12 = 1_000_000_000_000n;
 export const AUCTION_USER_LIQUIDATION = 0;
+export const AUCTION_FULL_BID_BLOCKS = 200;
 export const BLEND_AUCTION_STALE_BLOCKS = 500;
 
 export type LoanStatus = "Funded" | "Open" | "Settled";
@@ -11,6 +12,10 @@ export interface AuctionState {
 export interface LoanState {
   escrow: string;
   pool: string;
+  /** GATED token contract used as the loan's collateral. */
+  note: string;
+  /** USDC cash token contract used for the reserve and debt. */
+  cash: string;
   status: LoanStatus;
   maturity: bigint;
   /** USDC debt from Blend's dTokens and d_rate, rounded up like the escrow. */
@@ -39,6 +44,11 @@ export interface KeeperClock {
 export interface KeeperPolicy {
   /** Maximum shortfall the keeper may pay from its own USDC; zero by default. */
   maxTopup: bigint;
+  /**
+   * Whether the keeper may start a new 100% liquidation auction after deleting
+   * a stale one (gaps-4). Off by default; requires an explicit opt-in.
+   */
+  restartAuctions?: boolean;
 }
 
 export interface KeeperState {
@@ -101,6 +111,16 @@ export interface DelAuctionAction {
   reason: string;
 }
 
+export interface StartAuctionAction {
+  kind: "start_auction";
+  escrow: string;
+  pool: string;
+  cash: string;
+  note: string;
+  percent: number;
+  reason: string;
+}
+
 export interface CompleteRedeemAction {
   kind: "complete_redeem";
   holder: string;
@@ -114,6 +134,7 @@ export type KeeperAction =
   | SyncOrphansAction
   | SettleAction
   | DelAuctionAction
+  | StartAuctionAction
   | CompleteRedeemAction;
 
 export function actionSubject(action: KeeperAction): string {
@@ -245,8 +266,8 @@ function settleRule(loan: LoanState, context: DecisionContext): Evaluation {
   }
   const auctionLive = loan.auction !== null;
   const matured = context.clock.ledgerTimestamp >= loan.maturity;
-  const emptied = loan.debt === 0n && loan.noteCollateral === 0n;
-  if (!auctionLive && !matured && !emptied) {
+  const debtFree = loan.debt === 0n;
+  if (!auctionLive && !matured && !debtFree) {
     return {
       actions: [],
       notes: [
@@ -287,7 +308,7 @@ function settleRule(loan: LoanState, context: DecisionContext): Evaluation {
   const triggers: string[] = [];
   if (auctionLive) triggers.push("live liquidation auction");
   if (matured) triggers.push("matured");
-  if (emptied) triggers.push("no debt and no collateral");
+  if (debtFree) triggers.push("no Blend debt");
   const spendingCeiling =
     context.policy.maxTopup < loan.keeperCashBalance
       ? context.policy.maxTopup
@@ -306,6 +327,59 @@ function settleRule(loan: LoanState, context: DecisionContext): Evaluation {
         maxTopup: spendingCeiling,
         auctionBlock: loan.auction ? loan.auction.block : null,
         reason: `settle allowed: ${triggers.join(" and ")}; ${funding} (debt ${loan.debt}, escrow cash ${loan.cashBalance})`,
+      },
+    ],
+    notes: [],
+  };
+}
+
+function startAuctionRule(loan: LoanState, context: DecisionContext): Evaluation {
+  if (
+    loan.status !== "Open" ||
+    loan.auction !== null ||
+    loan.debt === 0n ||
+    loan.noteCollateral >= loan.collateralAmount ||
+    context.clock.ledgerTimestamp >= loan.maturity
+  ) {
+    return { actions: [], notes: [] };
+  }
+  const shortfall = requiredTopupFrom(
+    loan.debt,
+    loan.cashBalance,
+    loan.reserve,
+    loan.collateralAmount,
+    loan.noteCollateral,
+  );
+  const spendingCeiling =
+    context.policy.maxTopup < loan.keeperCashBalance
+      ? context.policy.maxTopup
+      : loan.keeperCashBalance;
+  if (context.policy.restartAuctions !== true) {
+    return {
+      actions: [],
+      notes: [
+        `start_auction skipped: restart auctions is disabled (set KEEPER_RESTART_AUCTIONS=true to allow a new 100% auction after a stale delete)`,
+      ],
+    };
+  }
+  if (shortfall <= spendingCeiling) {
+    return {
+      actions: [],
+      notes: [
+        `start_auction skipped: shortfall ${shortfall} fits the configured ceiling ${spendingCeiling}`,
+      ],
+    };
+  }
+  return {
+    actions: [
+      {
+        kind: "start_auction",
+        escrow: loan.escrow,
+        pool: loan.pool,
+        cash: loan.cash,
+        note: loan.note,
+        percent: 100,
+        reason: `start_auction: no live auction after a partial liquidation, shortfall ${shortfall} exceeds configured ceiling ${spendingCeiling} (debt ${loan.debt}, escrow cash ${loan.cashBalance}, kept ${loan.noteCollateral} of ${loan.collateralAmount}); start a new 100% auction and settle once it decays`,
       },
     ],
     notes: [],
@@ -383,6 +457,7 @@ function completeRedeemRule(state: KeeperState, context: DecisionContext): Evalu
 export const DEFAULT_LOAN_RULES: readonly LoanRule[] = [
   syncOrphansRule,
   settleRule,
+  startAuctionRule,
   delAuctionRule,
 ];
 
