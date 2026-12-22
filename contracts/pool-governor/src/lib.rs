@@ -206,14 +206,17 @@ impl PoolGovernor {
     }
 
     /// `min_collateral` may only fall and `max_positions` may only rise, so
-    /// no live position can become unable to act. The backstop take rate only
-    /// splits interest between lenders and the backstop and never touches a
-    /// borrower's debt.
+    /// no live position can become unable to act. `backstop_take_rate` may
+    /// only stay equal or fall, so the owner cannot redirect more lender
+    /// interest to the backstop with no delay.
     pub fn update_pool(e: Env, backstop_take_rate: u32, max_positions: u32, min_collateral: i128) {
         load_config(&e).owner.require_auth();
         let pool = load_pool(&e);
         let current = pool.get_config();
-        if min_collateral > current.min_collateral || max_positions < current.max_positions {
+        if backstop_take_rate > current.bstop_rate
+            || min_collateral > current.min_collateral
+            || max_positions < current.max_positions
+        {
             panic_with_error!(&e, GovernorError::UnsafePoolConfig);
         }
         pool.update_pool(&backstop_take_rate, &max_positions, &min_collateral);
@@ -273,7 +276,7 @@ mod test {
 
         pub fn get_config(e: Env) -> blend::PoolConfig {
             blend::PoolConfig {
-                bstop_rate: 0,
+                bstop_rate: 0_1000000,
                 max_positions: 4,
                 min_collateral: 1,
                 oracle: e.current_contract_address(),

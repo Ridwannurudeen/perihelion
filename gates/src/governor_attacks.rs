@@ -436,13 +436,46 @@ fn update_pool_cannot_raise_min_collateral_or_cut_positions() {
 }
 
 #[test]
+fn update_pool_backstop_take_rate_only_stays_equal_or_falls() {
+    let cf = CoverFixture::new();
+    loans_survive(&cf, |cf| {
+        let before = cf.f.pool.get_config();
+        assert_eq!(before.bstop_rate, 0_1000000);
+        let above = cf.governor.try_update_pool(
+            &(before.bstop_rate + 1),
+            &before.max_positions,
+            &before.min_collateral,
+        );
+        assert_eq!(
+            above.err().unwrap().unwrap(),
+            governor_error(GovernorError::UnsafePoolConfig)
+        );
+        assert_eq!(cf.f.pool.get_config(), before);
+
+        cf.governor.update_pool(
+            &before.bstop_rate,
+            &before.max_positions,
+            &before.min_collateral,
+        );
+        assert_eq!(cf.f.pool.get_config().bstop_rate, before.bstop_rate);
+
+        cf.governor.update_pool(
+            &(before.bstop_rate - 1),
+            &before.max_positions,
+            &before.min_collateral,
+        );
+        assert_eq!(cf.f.pool.get_config().bstop_rate, before.bstop_rate - 1);
+    });
+}
+
+#[test]
 fn allowed_pool_and_emission_changes_keep_loans_live() {
     let cf = CoverFixture::new();
     loans_survive(&cf, |cf| {
         let e = &cf.f.env;
-        cf.governor.update_pool(&0_9999999, &10, &0);
+        cf.governor.update_pool(&0_0500000, &10, &0);
         let config = cf.f.pool.get_config();
-        assert_eq!(config.bstop_rate, 0_9999999);
+        assert_eq!(config.bstop_rate, 0_0500000);
         assert_eq!(config.max_positions, 10);
         assert_eq!(config.min_collateral, 0);
         cf.governor.set_emissions_config(&vec![
@@ -692,16 +725,16 @@ fn stranger_cannot_update_pool() {
     stranger_rejected(
         &cf,
         "update_pool",
-        (0_2000000u32, 6u32, 0_i128).into_val(&f.env),
+        (0_0500000u32, 6u32, 0_i128).into_val(&f.env),
         || {
             cf.governor
-                .try_update_pool(&0_2000000, &6, &0)
+                .try_update_pool(&0_0500000, &6, &0)
                 .err()
                 .map(|e| e.unwrap())
         },
     );
     assert_eq!(f.pool.get_config(), before);
-    cf.governor.update_pool(&0_2000000, &6, &0);
+    cf.governor.update_pool(&0_0500000, &6, &0);
     assert_eq!(f.pool.get_config().max_positions, 6);
 }
 
