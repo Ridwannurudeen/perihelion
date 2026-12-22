@@ -1,0 +1,543 @@
+{
+  "title": "Horizon holder scan for classic Stellar assets",
+  "asOf": "2026-12-22T06:48:11Z",
+  "source": "https://horizon.stellar.org",
+  "userAgent": "PerihelionDocsAudit/1.0 (read-only holder scan; no writes)",
+  "method": [
+    "GET /accounts/{issuer} for issuer home_domain and flags.",
+    "GET /assets?asset_code=CODE&asset_issuer=ISSUER for Horizon's own asset statistics.",
+    "GET /accounts?asset=CODE:ISSUER with order=asc and limit=page_limit, following Horizon next links until exhausted.",
+    "Balances are summed from the trustline entries returned for each account; issuer balance is not added. Funded means a positive trustline balance; authorized, authorized-to-maintain-liabilities and unauthorized are counted separately.",
+    "A funded holder counts as able to sign alone when its own master key (the account_id signer) has positive weight at least the account med_threshold. Thresholds of zero still require a positive-weight signature.",
+    "External signers are signer keys on a holder account other than that account's own master key. Shared lists keep keys present on at least five accounts.",
+    "Read-only GET requests with a generic User-Agent; no POST, no key and no wallet."
+  ],
+  "assets": [
+    {
+      "assetCode": "WTGX",
+      "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      "issuerHomeDomain": "stellar.wisdomtree.com",
+      "issuerFlags": {
+        "authRequired": true,
+        "authRevocable": true,
+        "clawback": true
+      },
+      "horizonAssetStats": {
+        "_links": {
+          "toml": {
+            "href": "https://stellar.wisdomtree.com/.well-known/stellar.toml"
+          }
+        },
+        "asset_type": "credit_alphanum4",
+        "asset_code": "WTGX",
+        "asset_issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+        "paging_token": "WTGX_GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6_credit_alphanum4",
+        "contract_id": "CCDI4CNUSRI2UYQ2F44VVUB47WNYQL552SQLL5KT6JQHDTTOS4PAWQ5G",
+        "num_claimable_balances": 0,
+        "num_liquidity_pools": 0,
+        "num_contracts": 0,
+        "accounts": {
+          "authorized": 1225,
+          "authorized_to_maintain_liabilities": 431,
+          "unauthorized": 28788
+        },
+        "claimable_balances_amount": "0.0000000",
+        "liquidity_pools_amount": "0.0000000",
+        "contracts_amount": "0.0000000",
+        "balances": {
+          "authorized": "1453508.0944381",
+          "authorized_to_maintain_liabilities": "0.0000000",
+          "unauthorized": "0.0000000"
+        },
+        "flags": {
+          "auth_required": true,
+          "auth_revocable": true,
+          "auth_immutable": false,
+          "auth_clawback_enabled": true
+        }
+      },
+      "accountsWithTrustline": 30444,
+      "authorizedAccounts": 1225,
+      "authorizedToMaintainLiabilitiesAccounts": 431,
+      "unauthorizedAccounts": 28788,
+      "fundedAccounts": 594,
+      "fundedAuthorizedAccounts": 594,
+      "fundedAuthorizedToMaintainLiabilitiesAccounts": 0,
+      "fundedUnauthorizedAccounts": 0,
+      "sumOfTrustlineBalances": "1453508.0944381",
+      "largestHolderBalance": "151028.538142",
+      "signing": {
+        "thresholdsDistribution": [
+          {
+            "low": 2,
+            "med": 2,
+            "high": 4,
+            "accounts": 28535
+          },
+          {
+            "low": 0,
+            "med": 0,
+            "high": 0,
+            "accounts": 1885
+          },
+          {
+            "low": 1,
+            "med": 2,
+            "high": 3,
+            "accounts": 21
+          },
+          {
+            "low": 25,
+            "med": 50,
+            "high": 150,
+            "accounts": 3
+          }
+        ],
+        "masterKeyWeightDistribution": [
+          {
+            "weight": 2,
+            "accounts": 28535
+          },
+          {
+            "weight": 1,
+            "accounts": 1885
+          },
+          {
+            "weight": 0,
+            "accounts": 21
+          },
+          {
+            "weight": 255,
+            "accounts": 2
+          },
+          {
+            "weight": 50,
+            "accounts": 1
+          }
+        ],
+        "ownMasterKeyCanSignAloneAllAccounts": 30423,
+        "ownMasterKeyCanSignAloneFundedAccounts": 592,
+        "ownMasterKeyCanSignAloneFundedAuthorizedAccounts": 592,
+        "masterKeyWeightZeroAllAccounts": 21,
+        "masterKeyWeightZeroFundedAccounts": 2,
+        "masterKeyWeightZeroFundedAuthorizedAccounts": 2,
+        "anySingleSignerMeetsMedThresholdFundedAccounts": 592,
+        "sharedExternalSignersAllAccounts": [
+          {
+            "signer": "GD5LAYTXJL3ELRSKF3SHK3VKFVB7HLLP4PAJ7E3H3EETCLPIR55FMWM3",
+            "accounts": 28535,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GDDGOX22UXUKRBP26ZFHUYM35543Z5EXKIFSOX6OMT5JJEWMENPEPTYX",
+            "accounts": 28535,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GBDYM6GAFO33ABPIEDOBRGWCCPY6OH62ALQUBJSGQBTRZWN7BSOCU2JV",
+            "accounts": 21,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GBNMWRSVESSXMTNHXWPLPSVSJ2STZV2J2J7JOGWKLD4DS6UDHA62F4UH",
+            "accounts": 21,
+            "weights": [
+              1
+            ]
+          }
+        ],
+        "sharedExternalSignersFundedAccounts": [
+          {
+            "signer": "GD5LAYTXJL3ELRSKF3SHK3VKFVB7HLLP4PAJ7E3H3EETCLPIR55FMWM3",
+            "accounts": 457,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GDDGOX22UXUKRBP26ZFHUYM35543Z5EXKIFSOX6OMT5JJEWMENPEPTYX",
+            "accounts": 457,
+            "weights": [
+              1
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "assetCode": "BENJI",
+      "issuer": "GBHNGLLIE3KWGKCHIKMHJ5HVZHYIK7WTBE4QF5PLAKL4CJGSEU7HZIW5",
+      "issuerHomeDomain": "www.franklintempleton.com",
+      "issuerFlags": {
+        "authRequired": true,
+        "authRevocable": true,
+        "clawback": true
+      },
+      "horizonAssetStats": {
+        "_links": {
+          "toml": {
+            "href": "https://www.franklintempleton.com/.well-known/stellar.toml"
+          }
+        },
+        "asset_type": "credit_alphanum12",
+        "asset_code": "BENJI",
+        "asset_issuer": "GBHNGLLIE3KWGKCHIKMHJ5HVZHYIK7WTBE4QF5PLAKL4CJGSEU7HZIW5",
+        "paging_token": "BENJI_GBHNGLLIE3KWGKCHIKMHJ5HVZHYIK7WTBE4QF5PLAKL4CJGSEU7HZIW5_credit_alphanum12",
+        "contract_id": "CCDSDPD7FXB74PFB2SYCHGQRWLXQRYRTQSPCVSRJ7FAOLOUGWEYAXQ7A",
+        "num_claimable_balances": 0,
+        "num_liquidity_pools": 0,
+        "num_contracts": 0,
+        "accounts": {
+          "authorized": 1414,
+          "authorized_to_maintain_liabilities": 0,
+          "unauthorized": 1195
+        },
+        "claimable_balances_amount": "0.0000000",
+        "liquidity_pools_amount": "0.0000000",
+        "contracts_amount": "0.0000000",
+        "balances": {
+          "authorized": "1048469866.7008174",
+          "authorized_to_maintain_liabilities": "0.0000000",
+          "unauthorized": "25.1987083"
+        },
+        "flags": {
+          "auth_required": true,
+          "auth_revocable": true,
+          "auth_immutable": false,
+          "auth_clawback_enabled": true
+        }
+      },
+      "accountsWithTrustline": 2609,
+      "authorizedAccounts": 1414,
+      "authorizedToMaintainLiabilitiesAccounts": 0,
+      "unauthorizedAccounts": 1195,
+      "fundedAccounts": 1020,
+      "fundedAuthorizedAccounts": 1019,
+      "fundedAuthorizedToMaintainLiabilitiesAccounts": 0,
+      "fundedUnauthorizedAccounts": 1,
+      "sumOfTrustlineBalances": "1048469891.8995257",
+      "largestHolderBalance": "310373832.9885201",
+      "signing": {
+        "thresholdsDistribution": [
+          {
+            "low": 2,
+            "med": 2,
+            "high": 6,
+            "accounts": 1449
+          },
+          {
+            "low": 0,
+            "med": 0,
+            "high": 0,
+            "accounts": 1056
+          },
+          {
+            "low": 20,
+            "med": 20,
+            "high": 20,
+            "accounts": 99
+          },
+          {
+            "low": 0,
+            "med": 1,
+            "high": 2,
+            "accounts": 1
+          },
+          {
+            "low": 0,
+            "med": 3,
+            "high": 3,
+            "accounts": 1
+          },
+          {
+            "low": 1,
+            "med": 2,
+            "high": 3,
+            "accounts": 1
+          },
+          {
+            "low": 9,
+            "med": 9,
+            "high": 9,
+            "accounts": 1
+          },
+          {
+            "low": 1,
+            "med": 2,
+            "high": 6,
+            "accounts": 1
+          }
+        ],
+        "masterKeyWeightDistribution": [
+          {
+            "weight": 0,
+            "accounts": 1455
+          },
+          {
+            "weight": 1,
+            "accounts": 1055
+          },
+          {
+            "weight": 10,
+            "accounts": 99
+          }
+        ],
+        "ownMasterKeyCanSignAloneAllAccounts": 1055,
+        "ownMasterKeyCanSignAloneFundedAccounts": 0,
+        "ownMasterKeyCanSignAloneFundedAuthorizedAccounts": 0,
+        "masterKeyWeightZeroAllAccounts": 1455,
+        "masterKeyWeightZeroFundedAccounts": 1020,
+        "masterKeyWeightZeroFundedAuthorizedAccounts": 1019,
+        "anySingleSignerMeetsMedThresholdFundedAccounts": 1020,
+        "sharedExternalSignersAllAccounts": [
+          {
+            "signer": "GAX37NAA2HDCGIZIXXA23CZBVBNGEANBNNW65YUI3MRGB7RT3H4YL6RA",
+            "accounts": 1450,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GBG4BPER44KLTO3GM3J752NGGYKFF6TJAVATJMILBXDNBUVUREXLCM2Z",
+            "accounts": 1450,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GBXMLRVSRGWTCOEZYCYODDB2IHT2GLYBW3MKOSVYZXR334XJKGQXIFM5",
+            "accounts": 1450,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GCRTPEI6XF6WUZTCIG7TAOC3C3RSA2YXT3BRPA43DYDIADNRWHZQKYEC",
+            "accounts": 1450,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GDV2QFUSUILDOUMXM2Y5JJVH6MG6FCOVELRQTTXFD3XGPIJFPYPBE4HD",
+            "accounts": 1450,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GAALZGYUXWJU6K6Y7TS62SAF5OMHFIJ7K7Y5BMXUUTQB4UQXOIJTIDGE",
+            "accounts": 1449,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GBCJ4OTK567NQA6YGUS7RNFLFKESS2YGKSD4WZFCNTSTKH7HTU6FDVN5",
+            "accounts": 1420,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GD5VI4WXQ6C2DTTACE3MO5HCCTISQ73LHN6AXHKNX5HZHH57YVVLWENI",
+            "accounts": 1420,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GA2FMHCSP4W6ULNWS2NTQBA4UUTZDKBGP4K4RTUEKOK47SAEUWZPXWI2",
+            "accounts": 1419,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GDZEZL43IG5L6PZKLSQLRVCWYIJ7PHJ3M3OMYCJ2ZHTT5RL5ILBGJGEE",
+            "accounts": 1417,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GBUQMWB7ZKKHF254UT25NDLA6Q3U3CUMDQRFWJRD2ST4QCKHB36FVIOO",
+            "accounts": 1415,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GD5PQXLL63XERUEC3JZEKZWNPOVPV4BSC7IZ6SIRZRWMZC5W2QCKMCYU",
+            "accounts": 1415,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GDVJGGZZKYISU5N67WZORTFWTIB52RRFWKYSJQ7I2UHBXVZMWDEOENDC",
+            "accounts": 1415,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GBOPELTE4ZXOCJZCG76LSDD7MDYUVA65DPJ2EGEHXN5SDA36BG3WYOZ2",
+            "accounts": 1414,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GA2T6GR7VXXXBETTERSAFETHANSORRYXXXPROTECTEDBYLOBSTRVAULT",
+            "accounts": 95,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GAGS67GQJ764N3GYRPZFA76GVIBW55TSXDN2F3JHIDNWAEJIUEKSL4SW",
+            "accounts": 23,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GAMSFFDC72QZGHABKI44F5THK2XWHUEVWRCA5PMLTEPHNYVMBG56AMRD",
+            "accounts": 23,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GB4T7A3O3XGQXCLPF3LSPCBQDAQM4RD3WXBX5OEHQMGG33BBZ6MAKJND",
+            "accounts": 23,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GBPLZUFSBT4ZW7Y242NWC4PFXF2AR5KMWPU5LEJQMIBOM2CENOFTCFGO",
+            "accounts": 23,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GCVHEKSRASJBD6O2Z532LWH4N2ZLCBVDLLTLKSYCSMBLOYTNMEEGUARD",
+            "accounts": 6,
+            "weights": [
+              1
+            ]
+          }
+        ],
+        "sharedExternalSignersFundedAccounts": [
+          {
+            "signer": "GA2FMHCSP4W6ULNWS2NTQBA4UUTZDKBGP4K4RTUEKOK47SAEUWZPXWI2",
+            "accounts": 1020,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GAALZGYUXWJU6K6Y7TS62SAF5OMHFIJ7K7Y5BMXUUTQB4UQXOIJTIDGE",
+            "accounts": 1020,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GAX37NAA2HDCGIZIXXA23CZBVBNGEANBNNW65YUI3MRGB7RT3H4YL6RA",
+            "accounts": 1020,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GBCJ4OTK567NQA6YGUS7RNFLFKESS2YGKSD4WZFCNTSTKH7HTU6FDVN5",
+            "accounts": 1020,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GBG4BPER44KLTO3GM3J752NGGYKFF6TJAVATJMILBXDNBUVUREXLCM2Z",
+            "accounts": 1020,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GBOPELTE4ZXOCJZCG76LSDD7MDYUVA65DPJ2EGEHXN5SDA36BG3WYOZ2",
+            "accounts": 1020,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GBUQMWB7ZKKHF254UT25NDLA6Q3U3CUMDQRFWJRD2ST4QCKHB36FVIOO",
+            "accounts": 1020,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GBXMLRVSRGWTCOEZYCYODDB2IHT2GLYBW3MKOSVYZXR334XJKGQXIFM5",
+            "accounts": 1020,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GCRTPEI6XF6WUZTCIG7TAOC3C3RSA2YXT3BRPA43DYDIADNRWHZQKYEC",
+            "accounts": 1020,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GD5PQXLL63XERUEC3JZEKZWNPOVPV4BSC7IZ6SIRZRWMZC5W2QCKMCYU",
+            "accounts": 1020,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GD5VI4WXQ6C2DTTACE3MO5HCCTISQ73LHN6AXHKNX5HZHH57YVVLWENI",
+            "accounts": 1020,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GDV2QFUSUILDOUMXM2Y5JJVH6MG6FCOVELRQTTXFD3XGPIJFPYPBE4HD",
+            "accounts": 1020,
+            "weights": [
+              3
+            ]
+          },
+          {
+            "signer": "GDVJGGZZKYISU5N67WZORTFWTIB52RRFWKYSJQ7I2UHBXVZMWDEOENDC",
+            "accounts": 1020,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GDZEZL43IG5L6PZKLSQLRVCWYIJ7PHJ3M3OMYCJ2ZHTT5RL5ILBGJGEE",
+            "accounts": 1020,
+            "weights": [
+              3
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
