@@ -37,6 +37,9 @@ fi
 }
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$DIR/../.." && pwd)
+# shellcheck source=../tx-recovery.sh
+# shellcheck disable=SC1091
+source "$DIR/../tx-recovery.sh"
 RECEIPT_RETRIES=${PERIHELION_RECEIPT_RETRIES:-${PERIHELION_HORIZON_RETRIES:-15}}
 RECEIPT_DELAY=${PERIHELION_RECEIPT_DELAY:-1}
 POST_CHECK_RETRIES=${PERIHELION_POST_CHECK_RETRIES:-5}
@@ -1117,6 +1120,8 @@ run() {
   local op kind fn JOURNAL=${JOURNAL:-$LOG.journal.jsonl}
   local var="" intent="" opkey="" identity="" attempt="" h="" failed=0 legacy=0 pending rc receipt ledger post_rc=0
   local operation_identity="" operation_opkey="" operation_attempt=""
+  local envelope_path
+  envelope_path="$(dirname "$STATE")/submissions/$label.signed"
   op=$(gate_operation "$label") || {
     echo "run: operation label '$label' has no postcondition in GATE_OPERATIONS" >&2
     return 1
@@ -1197,12 +1202,19 @@ run() {
         identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
       h=""
     else
-      if [ "$legacy" = 1 ]; then
-        echo "## $label has an unresolved legacy transaction $h; refusing another submission" >&2
+      if [ "$legacy" = 0 ] && tx_provably_dead "$label" "$h" "$envelope_path"; then
+        journal tx_failed label="$label" hash="$h" \
+          identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
+        echo "## $label tx $h is absent from Horizon and RPC and cannot land; clearing the signed hash" >&2
+        h=""
       else
-        echo "## $label has an unresolved transaction $h; refusing another submission" >&2
+        if [ "$legacy" = 1 ]; then
+          echo "## $label has an unresolved legacy transaction $h; refusing another submission" >&2
+        else
+          echo "## $label has an unresolved transaction $h; refusing another submission" >&2
+        fi
+        return 1
       fi
-      return 1
     fi
   fi
   if [ "$kind" = repeat ]; then
@@ -1222,9 +1234,11 @@ run() {
   journal action_start label="$label" identity="$identity" opKey="$opkey" attempt="$attempt" || return 1
   printf '\n## %s transmitting attempt=%s\n' "$label" "$attempt" >>"$LOG" || return 1
   local start out new_hash
+  mkdir -p "$(dirname "$envelope_path")" || return 1
+  rm -f "$envelope_path"
   start=$(wc -l <"$LOG")
   out=$(mktemp) || return 1
-  if PERIHELION_TX_LABEL="$label" "$@" >"$out" 2>>"$LOG"; then rc=0; else rc=$?; fi
+  if PERIHELION_TX_LABEL="$label" TX_ENVELOPE_PATH="$envelope_path" "$@" >"$out" 2>>"$LOG"; then rc=0; else rc=$?; fi
   new_hash=$(gate_log_hash "$label" "$attempt")
   if [ -n "$new_hash" ]; then record_gate_hash "$label" "$new_hash" || return 1; fi
   if [ "$rc" -ne 0 ]; then

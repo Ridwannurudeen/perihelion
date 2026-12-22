@@ -38,6 +38,9 @@ case "$NETWORK" in
 esac
 SCRIPTS=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPTS/.." && pwd)
+# shellcheck source=tx-recovery.sh
+# shellcheck disable=SC1091
+source "$SCRIPTS/tx-recovery.sh"
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 if [ -f "$HOME/.cargo/env" ]; then
   # shellcheck disable=SC1091
@@ -434,6 +437,7 @@ PREVIOUS=$(python3 - "$PERIHELION_JOURNAL" "$NETWORK" "$COVER_TARGET" "$HOLDER" 
 import json, re, sys
 path, network, cover, holder, request_tx = sys.argv[1:6]
 attempts = {}
+failed_txs = set()
 try:
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -443,11 +447,21 @@ try:
                 # The journal separates a torn append before writing
                 # new entries. Only complete records authorize submission.
                 continue
-            if entry.get("label") != "complete_redeem" or entry.get("action") not in ("tx_signed", "tx_confirmed", "tx"):
+            if entry.get("label") != "complete_redeem":
+                continue
+            action = entry.get("action")
+            if action == "tx_failed":
+                failed_tx = str(entry.get("hash", ""))
+                if re.fullmatch(r"[0-9a-f]{64}", failed_tx):
+                    failed_txs.add(failed_tx)
+                continue
+            if action not in ("tx_signed", "tx_confirmed", "tx"):
                 continue
             h = str(entry.get("hash", ""))
             if not re.fullmatch(r"[0-9a-f]{64}", h):
                 continue
+            if action == "tx_confirmed":
+                failed_txs.discard(h)
             if not entry.get("holder") or not entry.get("requestTx"):
                 sys.exit(f"completion tx {h} is missing holder or request identity in {path}")
             if entry.get("requestTx") != request_tx:
@@ -462,6 +476,7 @@ try:
                     observed[name] = entry[name]
 except FileNotFoundError:
     pass
+attempts = {h: evidence for h, evidence in attempts.items() if h not in failed_txs}
 if len(attempts) > 1:
     sys.exit(f"multiple completion transactions for request {request_tx} in {path}; reconcile manually")
 if attempts:
@@ -479,11 +494,24 @@ terminal=$(request_terminal_event) || {
 
 if [ -n "$PREV_HASH" ]; then
   echo "Recovering previously signed completion tx $PREV_HASH from the run journal"
-  if ! tx_ledger_fields "$PREV_HASH"; then
-    journal tx_receipt_unavailable label=complete_redeem hash="$PREV_HASH"
-    echo "completion tx $PREV_HASH was already signed but its receipt is unavailable; not resubmitting" >&2
-    exit 1
+  trc=0
+  tx_ledger_fields "$PREV_HASH" || trc=$?
+  if [ "$trc" -ne 0 ]; then
+    if [ "$trc" -eq 2 ]; then
+      journal tx_failed label=complete_redeem hash="$PREV_HASH" status=FAILED
+      echo "completion tx $PREV_HASH failed on chain; clearing the signed hash for a fresh simulation" >&2
+    elif tx_provably_dead complete_redeem "$PREV_HASH" "$PERIHELION_RECEIPTS_DIR/complete_redeem.signed"; then
+      journal tx_failed label=complete_redeem hash="$PREV_HASH" status=never_landed
+      echo "completion tx $PREV_HASH is absent from Horizon and RPC and cannot land; clearing the signed hash" >&2
+    else
+      journal tx_receipt_unavailable label=complete_redeem hash="$PREV_HASH"
+      echo "completion tx $PREV_HASH was already signed but its receipt is unavailable; not resubmitting" >&2
+      exit 1
+    fi
+    PREV_HASH=""
   fi
+fi
+if [ -n "$PREV_HASH" ]; then
   PREV_LEDGER=$TX_LEDGER; PREV_AT=$TX_AT
   archive_receipt "$PREV_HASH" || true
   refresh_redeem_events || exit 1
@@ -614,7 +642,13 @@ journal tx_signed label=complete_redeem cover="$COVER_TARGET" holder="$HOLDER" r
 if ! "$S" tx send "${NET[@]}" <"$REDEEM_ENVELOPE" >"$PERIHELION_RECEIPTS_DIR/complete.out" 2>"$PERIHELION_RECEIPTS_DIR/complete.err"; then
   cat "$PERIHELION_RECEIPTS_DIR/complete.err" >&2
 fi
-if ! tx_ledger_fields "$signed_hash"; then
+trc=0
+tx_ledger_fields "$signed_hash" || trc=$?
+if [ "$trc" -eq 2 ]; then
+  journal tx_failed label=complete_redeem holder="$HOLDER" requestTx="$REQUEST_TX" hash="$signed_hash" status=FAILED
+  echo "completion tx $signed_hash failed on chain; not resubmitting automatically" >&2
+  exit 1
+elif [ "$trc" -ne 0 ]; then
   journal tx_receipt_unavailable label=complete_redeem hash="$signed_hash"
   echo "completion tx $signed_hash was signed but its receipt is unavailable; not resubmitting" >&2
   exit 1

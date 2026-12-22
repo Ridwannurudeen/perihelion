@@ -45,6 +45,9 @@ while [ $# -gt 0 ]; do
 done
 SCRIPTS=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPTS/.." && pwd)
+# shellcheck source=tx-recovery.sh
+# shellcheck disable=SC1091
+source "$SCRIPTS/tx-recovery.sh"
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 if [ -f "$HOME/.cargo/env" ]; then
   # shellcheck disable=SC1091
@@ -99,6 +102,7 @@ for path in sorted(glob.glob(os.path.join(runs_dir, "*", "run.json"))):
     cover = (record.get("contracts") or {}).get("cover")
     cancelled = {item["requestTx"] for item in record.get("cancellations") or [] if item.get("requestTx")}
     attempts = {}
+    failed_txs = set()
     journal_path = os.path.join(os.path.dirname(path), "journal.jsonl")
     if os.path.exists(journal_path):
         with open(journal_path, encoding="utf-8") as f:
@@ -109,11 +113,21 @@ for path in sorted(glob.glob(os.path.join(runs_dir, "*", "run.json"))):
                     # The journal separates a torn append before writing
                     # new entries. Only complete records authorize submission.
                     continue
-                if entry.get("label") != "request_redeem" or entry.get("action") not in ("tx_signed", "tx", "tx_confirmed"):
+                if entry.get("label") != "request_redeem":
+                    continue
+                action = entry.get("action")
+                if action == "tx_failed":
+                    failed_tx = str(entry.get("hash", ""))
+                    if re.fullmatch(r"[0-9a-f]{64}", failed_tx):
+                        failed_txs.add(failed_tx)
+                    continue
+                if action not in ("tx_signed", "tx", "tx_confirmed"):
                     continue
                 tx = entry.get("hash", "")
                 if not re.fullmatch(r"[0-9a-f]{64}", tx) or tx in cancelled:
                     continue
+                if action == "tx_confirmed":
+                    failed_txs.discard(tx)
                 if entry.get("network") != network or entry.get("holder") != holder or entry.get("cover", cover) != cover:
                     sys.exit(f"request tx {tx} has no matching network, holder and cover identity in {journal_path}")
                 attempt = attempts.setdefault(tx, {})
@@ -123,6 +137,7 @@ for path in sorted(glob.glob(os.path.join(runs_dir, "*", "run.json"))):
                     if key in attempt and attempt[key] != entry[key]:
                         sys.exit(f"conflicting {key} evidence for request tx {tx} in {journal_path}")
                     attempt[key] = entry[key]
+    attempts = {tx: evidence for tx, evidence in attempts.items() if tx not in failed_txs}
     if len(attempts) > 1:
         sys.exit(f"multiple uncancelled request transactions in {journal_path}; reconcile manually")
     previous_tx = next(iter(attempts), "")
@@ -233,13 +248,24 @@ REQUEST_LEDGER=""
 REQUEST_AT=""
 
 recover_receipt() {
-  local h=$1
-  if tx_ledger_fields "$h"; then
+  local h=$1 trc=0
+  tx_ledger_fields "$h" || trc=$?
+  if [ "$trc" -eq 0 ]; then
     REQUEST_LEDGER=$TX_LEDGER
     REQUEST_AT=$TX_AT
     REQUEST_HASH=$h
     archive_receipt "$h" || true
     return 0
+  fi
+  if [ "$trc" -eq 2 ]; then
+    journal tx_failed label=request_redeem hash="$h" status=FAILED
+    echo "request tx $h failed on chain; clearing the signed hash for a fresh simulation" >&2
+    return 2
+  fi
+  if tx_provably_dead request_redeem "$h" "$PERIHELION_RECEIPTS_DIR/request_redeem.signed"; then
+    journal tx_failed label=request_redeem hash="$h" status=never_landed
+    echo "request tx $h is absent from Horizon and RPC and cannot land; clearing the signed hash" >&2
+    return 2
   fi
   journal tx_receipt_unavailable label=request_redeem hash="$h"
   echo "request tx $h was already signed but its receipt is unavailable; not resubmitting" >&2
@@ -252,8 +278,15 @@ if [ -n "$PREV_HASH" ]; then
     exit 1
   fi
   echo "Recovering previously signed request tx $PREV_HASH from the run journal"
-  recover_receipt "$PREV_HASH" || exit 1
-else
+  rc=0
+  recover_receipt "$PREV_HASH" || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    PREV_HASH=""
+  elif [ "$rc" -ne 0 ]; then
+    exit 1
+  fi
+fi
+if [ -z "$PREV_HASH" ]; then
   # Revalidate holder, authorization and backing immediately before requesting.
   AMOUNT=$(num "$NOTE_TARGET" balance --id "$HOLDER" 2>/dev/null | tr -d '"\r\n' || true)
   if [[ ! $AMOUNT =~ ^[0-9]+$ ]] || [ "$AMOUNT" -le 0 ]; then
