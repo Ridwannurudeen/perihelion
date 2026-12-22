@@ -4,7 +4,7 @@
 Fetches every account that has a trustline for the requested assets from the
 public Horizon API, then reports issuer flags, holder counts, summed balances
 and whether funded holders can sign alone with their own master key.  It sends
-only GET requests with a generic User-Agent. No key, wallet or write endpoint
+only GET requests with a descriptive User-Agent. No key, wallet or write endpoint
 is used.
 
 Example:
@@ -293,7 +293,7 @@ def main():
             "Balances are summed from the trustline entries returned for each account; issuer balance is not added. Funded means a positive trustline balance; authorized, authorized-to-maintain-liabilities and unauthorized are counted separately.",
             "A funded holder counts as able to sign alone when its own master key (the account_id signer) has positive weight at least the account med_threshold. Thresholds of zero still require a positive-weight signature.",
             "External signers are signer keys on a holder account other than that account's own master key. Shared lists keep keys present on at least five accounts.",
-            "Read-only GET requests with a generic User-Agent; no POST, no key and no wallet.",
+            "Read-only GET requests with a descriptive User-Agent; no POST, no key and no wallet.",
         ],
         "assets": [],
     }
