@@ -53,13 +53,31 @@ describe("describeError: contract errors from generated bindings", () => {
     expect(coverInvalidAmount.errorName).toBe("InvalidAmount");
   });
 
-  it("maps the new escrow PositionNotEmpty code (#10) with readable text", () => {
-    const decoded = describeError("Error(Contract, #10)", {
+  it("maps escrow PositionNotEmpty (#20) and LoanMatured (#21) with readable text", () => {
+    const position = describeError("Error(Contract, #20)", {
       sources: ["escrow"],
     });
-    expect(decoded.short).toBe("EscrowError.PositionNotEmpty (#10)");
-    expect(decoded.errorName).toBe("PositionNotEmpty");
-    expect(decoded.explanation).toContain("Blend position");
+    expect(position.short).toBe("EscrowError.PositionNotEmpty (#20)");
+    expect(position.errorName).toBe("PositionNotEmpty");
+    expect(position.explanation).toContain("Blend position");
+
+    const matured = describeError("Error(Contract, #21)", {
+      sources: ["escrow"],
+    });
+    expect(matured.short).toBe("EscrowError.LoanMatured (#21)");
+    expect(matured.errorName).toBe("LoanMatured");
+    expect(matured.explanation).toContain("maturity");
+    expect(matured.explanation).toContain("cancel");
+
+    expect(describeError("Error(Contract, #10)", { sources: ["escrow"] }).source).not.toBe(
+      "escrow",
+    );
+  });
+
+  it("maps the cover oracle decimal refusal (#15) with readable text", () => {
+    const decoded = describeError("Error(Contract, #15)", { sources: ["cover"] });
+    expect(decoded.short).toBe("CoverError.OracleDecimalsTooLow (#15)");
+    expect(decoded.explanation).toContain("14");
   });
 
   it("maps escrow, pool and title-desk codes", () => {
@@ -68,6 +86,8 @@ describe("describeError: contract errors from generated bindings", () => {
     });
     expect(notSettleable.short).toBe("EscrowError.NotSettleable (#3)");
     expect(notSettleable.explanation).toContain("maturity");
+    expect(notSettleable.explanation).toContain("no Blend debt");
+    expect(notSettleable.explanation).not.toContain("no collateral");
 
     const noteBorrowable = describeError("Error(Contract, #7)", {
       sources: ["escrow"],

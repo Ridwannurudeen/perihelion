@@ -296,12 +296,30 @@ describe("simulate before send", () => {
       reason: "matured",
     };
     const tx = call({
-      simulation: { error: "HostError: Error(Contract, #10)" },
+      simulation: { error: "HostError: Error(Contract, #20)" },
     });
     const outcome = await simulateThenSend(settle, loggerInto(lines), async () => tx);
     expect(outcome.status).toBe("simulation_rejected");
     expect(tx.sends).toBe(0);
     expect(lines.join("\n")).toContain("errorName=PositionNotEmpty");
+  });
+
+  it("logs the readable LoanMatured name for a settle simulation rejection", async () => {
+    const lines: string[] = [];
+    const settle: SettleAction = {
+      kind: "settle",
+      escrow: "CESCROW",
+      maxTopup: 0n,
+      auctionBlock: null,
+      reason: "matured",
+    };
+    const tx = call({
+      simulation: { error: "HostError: Error(Contract, #21)" },
+    });
+    const outcome = await simulateThenSend(settle, loggerInto(lines), async () => tx);
+    expect(outcome.status).toBe("simulation_rejected");
+    expect(tx.sends).toBe(0);
+    expect(lines.join("\n")).toContain("errorName=LoanMatured");
   });
 
   it("does not label other settle failures or cover errors as AuctionDecaying", async () => {

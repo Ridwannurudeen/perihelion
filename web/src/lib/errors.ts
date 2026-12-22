@@ -38,10 +38,7 @@ function namesFrom(
 
 export const ERROR_TABLES: Record<ErrorSource, ErrorTable> = {
   cover: { label: "CoverError", names: namesFrom(CoverError) },
-  escrow: {
-    label: "EscrowError",
-    names: { ...namesFrom(EscrowError), 10: "PositionNotEmpty" },
-  },
+  escrow: { label: "EscrowError", names: namesFrom(EscrowError) },
   note: { label: "NoteError", names: namesFrom(NoteError) },
   pool: { label: "PoolError", names: namesFrom(PoolError) },
   titleDesk: { label: "DeskError", names: namesFrom(DeskError) },
@@ -92,11 +89,13 @@ const EXPLANATIONS: Record<string, string> = {
     "At today's pool rate this request would pay zero GATED, so completion is refused.",
   "cover.NotGovernor":
     "The Blend pool admin is not the Perihelion pool governor. The loan cannot open until the handover is complete.",
+  "cover.OracleDecimalsTooLow":
+    "The pool's price oracle has fewer than 14 decimals. A loan can open only on a pool whose oracle reports at least 14 decimals, with prices and minimum collateral in that same unit.",
   "escrow.WrongState": "The loan is not in the state this action requires.",
   "escrow.ReserveBelowLoan":
     "The borrow amount is higher than the buyer's reserved USDC.",
   "escrow.NotSettleable":
-    "A non-borrower can settle only while a liquidation auction is live, after maturity, or when the escrow has no debt and no collateral.",
+    "A non-borrower can settle only while a liquidation auction is live, after maturity, or when the escrow has no Blend debt.",
   "escrow.NothingToClaim":
     "There is no releasable GATED or unused USDC left in this escrow.",
   "escrow.TopupTooLow":
@@ -111,6 +110,8 @@ const EXPLANATIONS: Record<string, string> = {
     "The escrow could not transfer GATED to the shared redemption pool. The backing stays in the escrow until the transfer can succeed.",
   "escrow.PositionNotEmpty":
     "The escrow's Blend position still has liabilities, collateral or supply left, so the loan cannot be marked settled.",
+  "escrow.LoanMatured":
+    "The ledger time has reached or passed this loan's maturity, so the loan cannot be opened. The funded escrow can still be cancelled by the buyer to return the reserve.",
   "pool.BadRequest": "Blend rejected the request as malformed.",
   "pool.UnauthorizedError": "Blend did not accept this account's authorization.",
   "pool.InvalidUtilRate":

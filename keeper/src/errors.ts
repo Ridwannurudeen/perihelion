@@ -12,7 +12,8 @@ export const ESCROW_ERROR_NAMES: Readonly<Record<number, string>> = {
   7: "NoteBorrowable",
   8: "AuctionDecaying",
   9: "SyncBlocked",
-  10: "PositionNotEmpty",
+  20: "PositionNotEmpty",
+  21: "LoanMatured",
 };
 
 const CONTRACT_ERROR = /Error\(Contract,\s*#?(\d+)\)/i;
