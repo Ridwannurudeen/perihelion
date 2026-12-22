@@ -35,6 +35,8 @@ Q4W_LOCK_SECONDS=$((17 * 24 * 60 * 60))
 
 FAILS=0
 WARNINGS=0
+READ_RETRIES=${PERIHELION_RECEIPT_RETRIES:-5}
+READ_DELAY=${PERIHELION_RECEIPT_DELAY:-1}
 
 fail() { printf 'FAIL  %s\n' "$1"; FAILS=$((FAILS + 1)); }
 warn() { printf 'WARN  %s\n' "$1"; WARNINGS=$((WARNINGS + 1)); }
@@ -42,9 +44,26 @@ info() { printf '      %s\n' "$1"; }
 section() { printf '\n== %s\n' "$1"; }
 
 view() {
-  local id=$1
+  local id=$1 attempt out err last=""
   shift
-  "$S" contract invoke "${NET[@]}" --source tidelock-admin --send=no --id "$id" -- "$@" 2>/dev/null
+  err=$(mktemp) || return 1
+  for attempt in $(seq 1 "$READ_RETRIES"); do
+    if out=$("$S" contract invoke "${NET[@]}" --source tidelock-admin --send=no --id "$id" -- "$@" 2>"$err"); then
+      rm -f "$err"
+      printf '%s\n' "$out"
+      return 0
+    fi
+    last=$(tr '\n' ' ' <"$err")
+    if grep -Eq 'Contract not found|Error\(Contract|Error\(Storage|Error\(WasmVm|Error\(Auth|MissingValue|Invalid' "$err"; then
+      rm -f "$err"
+      echo "view $* on $id failed permanently: $last" >&2
+      return 1
+    fi
+    if [ "$attempt" -lt "$READ_RETRIES" ]; then sleep "$READ_DELAY"; fi
+  done
+  rm -f "$err"
+  echo "view $* on $id failed after $READ_RETRIES attempts: $last" >&2
+  return 1
 }
 
 addr_of() {
@@ -381,31 +400,45 @@ fi
 # ---------------------------------------------------------------------------
 section "NOTE reserve"
 note_applied=0
-reserve_list=$(view "$POOL" get_reserve_list) || reserve_list="[]"
-if python3 - "$NOTE_ADDR" "$reserve_list" <<'PY'
+note_state_ok=1
+reserve_list=$(view "$POOL" get_reserve_list) || note_state_ok=0
+if [ "$note_state_ok" = 1 ]; then
+  note_in_list=$(RESERVE_LIST="$reserve_list" python3 - "$NOTE_ADDR" <<'PY'
 import json
+import os
 import sys
-addr = sys.argv[1]
 try:
-    reserves = json.loads(sys.argv[2])
+    reserves = json.loads(os.environ["RESERVE_LIST"])
 except Exception:
-    sys.exit(1)
-sys.exit(0 if addr in reserves else 1)
+    raise SystemExit(2)
+if not isinstance(reserves, list):
+    raise SystemExit(2)
+print(1 if sys.argv[1] in reserves else 0)
 PY
-then
-  note_applied=1
+) || note_state_ok=0
+  if [ "${note_in_list:-0}" = 1 ]; then note_applied=1; fi
 fi
 
-queue_key=$(printf '%s' "{\"vec\":[{\"symbol\":\"ResInit\"},{\"address\":\"$NOTE_ADDR\"}]}" | "$S" xdr encode --type ScVal 2>/dev/null | tr -d '\r\n')
-queue_out=""
-if [ -n "$queue_key" ]; then
-  queue_out=$("$S" contract read "${NET[@]}" --id "$POOL" --key-xdr "$queue_key" --durability temporary --output json 2>/dev/null) || queue_out=""
-fi
 queue_present=0
 queue_unlock=0
 queue_info=""
-if [ -n "$queue_out" ]; then
-  queue_info=$(QUEUE_OUT="$queue_out" python3 - <<'PY'
+queue_ok=1
+if [ "$note_state_ok" = 1 ]; then
+  queue_key=$(printf '%s' "{\"vec\":[{\"symbol\":\"ResInit\"},{\"address\":\"$NOTE_ADDR\"}]}" | "$S" xdr encode --type ScVal 2>/dev/null | tr -d '\r\n') || queue_ok=0
+  if [ -z "$queue_key" ]; then queue_ok=0; fi
+fi
+if [ "$note_state_ok" = 1 ] && [ "$queue_ok" = 1 ]; then
+  queue_out=""
+  queue_ok=0
+  for attempt in $(seq 1 "$READ_RETRIES"); do
+    if queue_out=$("$S" contract read "${NET[@]}" --id "$POOL" --key-xdr "$queue_key" --durability temporary --output json 2>/dev/null); then
+      queue_ok=1
+      break
+    fi
+    if [ "$attempt" -lt "$READ_RETRIES" ]; then sleep "$READ_DELAY"; fi
+  done
+  if [ "$queue_ok" = 1 ] && [ -n "$queue_out" ]; then
+    queue_info=$(QUEUE_OUT="$queue_out" python3 - <<'PY'
 import csv
 import io
 import json
@@ -447,16 +480,19 @@ except Exception:
 cfg = val.get("new_config", {})
 print(val.get("unlock_time"), cfg.get("index", "?"), cfg.get("l_factor", "?"))
 PY
-) || queue_info=""
-  if [ -n "$queue_info" ]; then
-    queue_present=1
-    read -r queue_unlock queue_index queue_lfactor <<<"$queue_info"
+) || queue_ok=0
+    if [ -n "$queue_info" ]; then
+      queue_present=1
+      read -r queue_unlock queue_index queue_lfactor <<<"$queue_info"
+    fi
   fi
 fi
 
 info "gate_a.env: NOTE_ADDR=$NOTE_ADDR index=${NOTE_INDEX:-?} queue tx ${NOTE_QUEUE_TX:-?}"
 info "gate_a.env: queued ${NOTE_QUEUED_AT:-?} at ledger ${NOTE_QUEUED_LEDGER:-?}; unlock ${NOTE_UNLOCK_AT:-?}"
-if [ "$note_applied" -eq 1 ]; then
+if [ "$note_state_ok" = 0 ] || [ "$queue_ok" = 0 ]; then
+  fail "could not read the NOTE reserve state"
+elif [ "$note_applied" -eq 1 ]; then
   info "on-chain: NOTE reserve is applied in get_reserve_list"
   if [ "$queue_present" -eq 1 ]; then
     warn "on-chain: a ResInit temporary entry still exists for NOTE (unexpected after set_reserve)"
@@ -615,9 +651,20 @@ for entry in "${contract_entries[@]}"; do
   entry_name=${entry%%:*}
   entry_address=${entry#*:}
   expiry_entries+=("instance|$entry_name|$entry_address")
-  code_hash=$("$S" contract info hash "${NET[@]}" --id "$entry_address" 2>/dev/null | grep -oE '[0-9a-f]{64}' | head -n1 || true)
+  code_hash=""
+  for attempt in $(seq 1 "$READ_RETRIES"); do
+    code_hash=$("$S" contract info hash "${NET[@]}" --id "$entry_address" 2>/dev/null | grep -oE '[0-9a-f]{64}' | head -n1 || true)
+    if [[ $code_hash =~ ^[0-9a-f]{64}$ ]]; then break; fi
+    if [ "$attempt" -lt "$READ_RETRIES" ]; then sleep "$READ_DELAY"; fi
+  done
   if [[ $code_hash =~ ^[0-9a-f]{64}$ ]]; then
     expiry_entries+=("code|$entry_name code|$code_hash")
+  else
+    case "$entry_name" in
+      POOL|ORACLE|NOTE|BACKSTOP|titleDesk)
+        fail "could not read code hash for $entry_name ($entry_address)"
+        ;;
+    esac
   fi
 done
 expiry_out=$(python3 - "$RPC" "$ledger_seq" "$ledger_epoch" "$EXPIRY_DEADLINE" "$S" "${expiry_entries[@]}" <<'PY'

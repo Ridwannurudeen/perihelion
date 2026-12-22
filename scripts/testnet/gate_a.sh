@@ -554,7 +554,7 @@ if latest:
             if str(entry.get("attempt", "")) != latest:
                 continue
             action = entry.get("action")
-            if action in ("tx", "tx_confirmed"):
+            if action in ("tx", "tx_confirmed", "tx_signed"):
                 candidate = str(entry.get("hash", ""))
                 if re.fullmatch(r"[0-9a-f]{64}", candidate) and candidate != "0" * 64:
                     signed = candidate
@@ -721,7 +721,7 @@ upload_wasm_once() {
       printf '%s\n' "$built"
       ;;
     2)
-      h=$(run "$label" "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm") || return 1
+      h=$(run "$label" upload_with_fee_margin "${NET[@]}" --source tidelock-admin --wasm "$wasm") || return 1
       printf '%s\n' "$h"
       ;;
     *)
@@ -1131,7 +1131,9 @@ run() {
   local label=$1
   shift
   local op kind fn JOURNAL=${JOURNAL:-$LOG.journal.jsonl}
-  local var="" intent="" opkey="" identity="" attempt="" h="" failed=0 legacy=0 pending rc receipt ledger post_rc=0
+  local var="" intent="" opkey="" identity="" attempt="" h="" failed=0 legacy=0 pending rc receipt ledger post_rc=0 recovered=""
+  local recover_new_output=0
+  case "${1:-}" in upload_with_fee_margin | deploy_with_fee_margin | asset_deploy_with_fee_margin) recover_new_output=1 ;; esac
   local operation_identity="" operation_opkey="" operation_attempt=""
   local envelope_path
   envelope_path="$(dirname "$STATE")/submissions/$label.signed"
@@ -1176,18 +1178,54 @@ run() {
   operation_attempt=$attempt
   if [ -n "$h" ]; then
     record_gate_hash "$label" "$h" || return 1
-    receipt=""
-    if receipt=$(horizon_tx_json "$h"); then rc=0; else rc=$?; fi
-    if [ "$rc" -eq 0 ]; then
-      ledger=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["ledger"])' <<<"$receipt") || return 1
-      journal tx_confirmed label="$label" hash="$h" ledger="$ledger" \
-        identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
-      archive_receipt "$h" "$ledger" || true
-      if [ "$legacy" = 1 ] && [ "$kind" = repeat ]; then
-        # A legacy log has no persisted intent, so it is evidence of an earlier
-        # repeatable operation, not the current invocation's attempt.
+    if [ "$legacy" = 1 ]; then
+      receipt=""
+      if receipt=$(horizon_tx_json "$h"); then rc=0; else rc=$?; fi
+      if [ "$rc" -eq 0 ]; then
+        ledger=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["ledger"])' <<<"$receipt") || return 1
+        journal tx_confirmed label="$label" hash="$h" ledger="$ledger" \
+          identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
+        archive_receipt "$h" "$ledger" || true
+        if [ "$kind" = repeat ]; then
+          # A legacy log has no persisted intent, so it is evidence of an earlier
+          # repeatable operation, not the current invocation's attempt.
+          h=""
+        else
+          post_rc=0
+          post_check "$label" "$h" "$fn" || post_rc=$?
+          if [ "$post_rc" -eq 0 ]; then
+            journal action_done label="$label" status=ok \
+              identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
+            recover_gate_output "$label" "$h"
+            return $?
+          elif [ "$post_rc" -eq 2 ]; then
+            echo "## $label has a successful receipt for tx $h but its live postcondition $fn does not hold; refusing to resubmit a one-time operation" >&2
+            return 1
+          else
+            echo "## $label cannot verify live postcondition $fn for tx $h (rc=$post_rc); refusing another submission" >&2
+            return 1
+          fi
+        fi
+      elif [ "$rc" -eq 2 ]; then
+        journal tx_failed label="$label" hash="$h" \
+          identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
         h=""
       else
+        echo "## $label has an unresolved legacy transaction $h; refusing another submission" >&2
+        return 1
+      fi
+    else
+      local -a recovery_fields=()
+      if [ -n "${operation_identity:-}" ] || [ -n "${operation_opkey:-}" ] || [ -n "${operation_attempt:-}" ]; then
+        recovery_fields=(identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}")
+      fi
+      rc=0
+      tx_recover_unknown "$label" "$h" "$envelope_path" "${recovery_fields[@]}" || rc=$?
+      if [ "$rc" -eq 0 ]; then
+        ledger=$TX_LEDGER
+        journal tx_confirmed label="$label" hash="$h" ledger="$ledger" \
+          identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
+        archive_receipt "$h" "$ledger" || true
         post_rc=0
         post_check "$label" "$h" "$fn" || post_rc=$?
         if [ "$post_rc" -eq 0 ]; then
@@ -1209,23 +1247,10 @@ run() {
           echo "## $label cannot verify live postcondition $fn for tx $h (rc=$post_rc); refusing another submission" >&2
           return 1
         fi
-      fi
-    elif [ "$rc" -eq 2 ]; then
-      journal tx_failed label="$label" hash="$h" \
-        identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
-      h=""
-    else
-      if [ "$legacy" = 0 ] && tx_provably_dead "$label" "$h" "$envelope_path"; then
-        journal tx_failed label="$label" hash="$h" \
-          identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
-        echo "## $label tx $h is absent from Horizon and RPC and cannot land; clearing the signed hash" >&2
+      elif [ "$rc" -eq 2 ] || [ "$rc" -eq 3 ]; then
         h=""
       else
-        if [ "$legacy" = 1 ]; then
-          echo "## $label has an unresolved legacy transaction $h; refusing another submission" >&2
-        else
-          echo "## $label has an unresolved transaction $h; refusing another submission" >&2
-        fi
+        echo "## $label has an unresolved transaction $h; refusing another submission" >&2
         return 1
       fi
     fi
@@ -1251,7 +1276,9 @@ run() {
   rm -f "$envelope_path"
   start=$(wc -l <"$LOG")
   out=$(mktemp) || return 1
-  if PERIHELION_TX_LABEL="$label" TX_ENVELOPE_PATH="$envelope_path" "$@" >"$out" 2>>"$LOG"; then rc=0; else rc=$?; fi
+  if PERIHELION_TX_LABEL="$label" TX_ENVELOPE_PATH="$envelope_path" \
+    PERIHELION_GATE_IDENTITY="$identity" PERIHELION_GATE_OPKEY="$opkey" PERIHELION_GATE_ATTEMPT="$attempt" \
+    "$@" >"$out" 2>>"$LOG"; then rc=0; else rc=$?; fi
   new_hash=$(gate_log_hash "$label" "$attempt")
   if [ -n "$new_hash" ]; then record_gate_hash "$label" "$new_hash" || return 1; fi
   if [ "$rc" -ne 0 ]; then
@@ -1285,7 +1312,20 @@ run() {
     return 1
   fi
   journal action_done label="$label" status=ok identity="$identity" opKey="$opkey" attempt="$attempt" || return 1
-  cat "$out"
+  if [ "$recover_new_output" = 1 ]; then
+    if recovered=$(recover_gate_output "$label" "$new_hash"); then
+      if [ -n "$recovered" ]; then
+        printf '%s\n' "$recovered"
+      else
+        cat "$out"
+      fi
+    else
+      rm -f "$out"
+      return 1
+    fi
+  else
+    cat "$out"
+  fi
   rm -f "$out"
 }
 
@@ -1366,15 +1406,26 @@ command_source_value() {
   return 1
 }
 
-# invoke_with_fee_margin ARGS: contract invoke with a resource fee margin from
-# a fresh simulation. The unused refundable part is returned on commit.
-invoke_with_fee_margin() {
+# sign_send_contract_tx MODE ARGS: shared build-only path for contract invoke,
+# upload, deploy and asset deploy. It simulates, raises the refundable fee
+# margin, signs, saves the envelope before journaling tx_signed with the gate
+# identity, prints the signing hash and sends the same envelope.
+sign_send_contract_tx() {
+  local mode=$1
+  shift
   local source="" h rc=0
-  local -a args=("$@")
-  source=$(command_source_value "$@") || { echo "invoke_with_fee_margin: --source is required" >&2; return 1; }
+  local -a args=("$@") build=()
+  source=$(command_source_value "$@") || { echo "sign_send_contract_tx: --source is required" >&2; return 1; }
+  case "$mode" in
+    invoke) build=(contract invoke --build-only "${args[@]}") ;;
+    upload) build=(contract upload --build-only "${args[@]}") ;;
+    deploy) build=(contract deploy --build-only "${args[@]}") ;;
+    asset_deploy) build=(contract asset deploy --build-only "${args[@]}") ;;
+    *) echo "sign_send_contract_tx: unknown mode '$mode'" >&2; return 1 ;;
+  esac
   local tmp
   tmp=$(mktemp -d) || return 1
-  if ! "$S" contract invoke --build-only "${args[@]}" >"$tmp/bare" 2>"$tmp/build.err"; then
+  if ! "$S" "${build[@]}" >"$tmp/bare" 2>"$tmp/build.err"; then
     cat "$tmp/build.err" >&2
     rm -rf "$tmp"
     return 1
@@ -1412,17 +1463,21 @@ invoke_with_fee_margin() {
     return 1
   fi
   if [[ ! $h =~ ^[0-9a-f]{64}$ ]]; then
-    echo "invoke_with_fee_margin: invalid transaction hash '$h'" >&2
+    echo "sign_send_contract_tx: invalid transaction hash '$h'" >&2
     rm -rf "$tmp"
     return 1
   fi
   if [ -n "${TX_ENVELOPE_PATH:-}" ]; then
-    if ! cp "$tmp/signed" "$TX_ENVELOPE_PATH"; then
+    if ! mkdir -p "$(dirname "$TX_ENVELOPE_PATH")" || ! cp "$tmp/signed" "$TX_ENVELOPE_PATH"; then
       rm -rf "$tmp"
       return 1
     fi
   fi
-  if ! journal tx_signed label="${PERIHELION_TX_LABEL:-}" hash="$h"; then
+  local -a journal_fields=(label="${PERIHELION_TX_LABEL:-}" hash="$h")
+  if [ -n "${PERIHELION_GATE_IDENTITY:-}" ] || [ -n "${PERIHELION_GATE_OPKEY:-}" ] || [ -n "${PERIHELION_GATE_ATTEMPT:-}" ]; then
+    journal_fields+=(identity="${PERIHELION_GATE_IDENTITY:-}" opKey="${PERIHELION_GATE_OPKEY:-}" attempt="${PERIHELION_GATE_ATTEMPT:-}")
+  fi
+  if ! journal tx_signed "${journal_fields[@]}"; then
     rm -rf "$tmp"
     return 1
   fi
@@ -1431,6 +1486,13 @@ invoke_with_fee_margin() {
   rm -rf "$tmp"
   return "$rc"
 }
+
+# invoke_with_fee_margin ARGS: contract invoke with a resource fee margin from
+# a fresh simulation. The unused refundable part is returned on commit.
+invoke_with_fee_margin() { sign_send_contract_tx invoke "$@"; }
+upload_with_fee_margin() { sign_send_contract_tx upload "$@"; }
+deploy_with_fee_margin() { sign_send_contract_tx deploy "$@"; }
+asset_deploy_with_fee_margin() { sign_send_contract_tx asset_deploy "$@"; }
 
 invoke() {
   local label=$1 src=$2 id=$3 out
@@ -2003,12 +2065,12 @@ stage_local_blend() {
   [ -n "${COVER_ADDR:-}" ] || save_contract COVER_ADDR "$(predict_id "$COVER_SALT")"
 
   if [ -z "${USDC:-}" ]; then
-    run usdc_sac_deploy "$S" contract asset deploy "${NET[@]}" --source tidelock-admin --asset "USDC:$BLEND_ISSUER" >/dev/null
+    run usdc_sac_deploy asset_deploy_with_fee_margin "${NET[@]}" --source tidelock-admin --asset "USDC:$BLEND_ISSUER" >/dev/null
     id=$("$S" contract id asset "${NET[@]}" --asset "USDC:$BLEND_ISSUER" | tr -d '"\r\n ')
     save_contract USDC "$id"
   fi
   if [ -z "${BLND:-}" ]; then
-    run blnd_sac_deploy "$S" contract asset deploy "${NET[@]}" --source tidelock-admin --asset "BLND:$BLEND_ISSUER" >/dev/null
+    run blnd_sac_deploy asset_deploy_with_fee_margin "${NET[@]}" --source tidelock-admin --asset "BLND:$BLEND_ISSUER" >/dev/null
     id=$("$S" contract id asset "${NET[@]}" --asset "BLND:$BLEND_ISSUER" | tr -d '"\r\n ')
     save_contract BLND "$id"
   fi
@@ -2027,7 +2089,7 @@ stage_local_blend() {
 
   if [ -z "${COMET:-}" ]; then
     h=$(upload_wasm_once comet_upload "$ROOT/blend-wasm/comet.wasm") || return 1
-    id=$(run comet_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin --wasm-hash "$h" | tr -d '"\r\n ') || return 1
+    id=$(run comet_deploy deploy_with_fee_margin "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/comet.wasm" | tr -d '"\r\n ') || return 1
     save_contract COMET "$id"
   fi
   if [ -z "${COMET_INIT:-}" ]; then
@@ -2040,7 +2102,7 @@ stage_local_blend() {
 
   if [ -z "${EMITTER:-}" ]; then
     h=$(upload_wasm_once emitter_upload "$ROOT/blend-wasm/emitter.wasm") || return 1
-    id=$(run emitter_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin --wasm-hash "$h" | tr -d '"\r\n ') || return 1
+    id=$(run emitter_deploy deploy_with_fee_margin "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/emitter.wasm" | tr -d '"\r\n ') || return 1
     save_contract EMITTER "$id"
   fi
   if [ -z "${BLND_ADMIN_EMITTER:-}" ]; then
@@ -2060,8 +2122,8 @@ stage_local_blend() {
   fi
   if [ -z "${BACKSTOP:-}" ]; then
     h=$(upload_wasm_once backstop_upload "$ROOT/blend-wasm/backstop.wasm") || return 1
-    id=$(run backstop_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
-      --wasm-hash "$h" --salt "$backstop_salt" \
+    id=$(run backstop_deploy deploy_with_fee_margin "${NET[@]}" --source tidelock-admin \
+      --wasm "$ROOT/blend-wasm/backstop.wasm" --salt "$backstop_salt" \
       -- --backstop_token "$COMET" --emitter "$EMITTER" --blnd_token "$BLND" \
       --usdc_token "$USDC" --pool_factory "$factory_pred" --drop_list "[]" | tr -d '"\r\n ')
     [ "$id" = "$backstop_pred" ] || { echo "backstop id $id != predicted $backstop_pred" >&2; return 1; }
@@ -2074,8 +2136,8 @@ stage_local_blend() {
   fi
   if [ -z "${FACTORY:-}" ]; then
     h=$(upload_wasm_once factory_upload "$ROOT/blend-wasm/pool_factory.wasm") || return 1
-    id=$(run factory_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
-      --wasm-hash "$h" --salt "$factory_salt" \
+    id=$(run factory_deploy deploy_with_fee_margin "${NET[@]}" --source tidelock-admin \
+      --wasm "$ROOT/blend-wasm/pool_factory.wasm" --salt "$factory_salt" \
       -- --pool_init_meta "{\"backstop\":\"$BACKSTOP\",\"blnd_id\":\"$BLND\",\"pool_hash\":\"$POOL_WASM_HASH\"}" | tr -d '"\r\n ')
     [ "$id" = "$factory_pred" ] || { echo "factory id $id != predicted $factory_pred" >&2; return 1; }
     save_contract FACTORY "$id"
@@ -2097,7 +2159,7 @@ stage_gated() {
     save GATED_FLAGS 1
   fi
   if [ -z "${GATED:-}" ]; then
-    run gated_sac_deploy "$S" contract asset deploy "${NET[@]}" --source tidelock-gissuer --asset "$TGATE" >/dev/null
+    run gated_sac_deploy asset_deploy_with_fee_margin "${NET[@]}" --source tidelock-gissuer --asset "$TGATE" >/dev/null
     id=$("$S" contract id asset "${NET[@]}" --asset "$TGATE")
     save_contract GATED "$id"
   fi
@@ -2117,7 +2179,7 @@ stage_oracle() {
   admin=$(addr tidelock-admin)
   if [ -z "${ORACLE:-}" ]; then
     h=$(upload_wasm_once oracle_upload "$ROOT/blend-wasm/oracle_mock.wasm") || return 1
-    id=$(run oracle_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin --wasm-hash "$h") || return 1
+    id=$(run oracle_deploy deploy_with_fee_margin "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/oracle_mock.wasm") || return 1
     save_contract ORACLE "$id"
   fi
   if [ -n "${POOL:-}" ] && reserve_has "${NOTE_ADDR:-}" 2>/dev/null; then
@@ -2648,8 +2710,8 @@ stage_governor() {
   verify_governor_constructor "$wasm" || return 1
   if [ -z "${GOVERNOR:-}" ]; then
     gov_args=(--owner "$admin" --note "$note" --cash "$USDC")
-    id=$(run governor_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
-      --wasm-hash "$GOVERNOR_WASM_HASH" --salt "$GOVERNOR_SALT" \
+    id=$(run governor_deploy deploy_with_fee_margin "${NET[@]}" --source tidelock-admin \
+      --wasm "$wasm" --salt "$GOVERNOR_SALT" \
       -- "${gov_args[@]}" | tr -d '"') || return 1
     if [ "$id" != "$expected" ]; then
       echo "governor deployed at $id, expected $expected" >&2
@@ -2941,10 +3003,17 @@ stage_cover() {
     fi
   fi
   if [ -z "${COVER:-}" ]; then
-    id=$(run cover_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
-      --wasm-hash "$COVER_WASM_HASH" --salt "$COVER_SALT" \
-      -- --pool "$POOL" --gated "$GATED" --note "$NOTE_ADDR" \
-      --cash "$USDC" --governor "$gov" --escrow_wasm_hash "$ESCROW_WASM_HASH" | tr -d '"') || return 1
+    if [ -n "${wasm:-}" ] && [ -f "$wasm" ]; then
+      id=$(run cover_deploy deploy_with_fee_margin "${NET[@]}" --source tidelock-admin \
+        --wasm "$wasm" --salt "$COVER_SALT" \
+        -- --pool "$POOL" --gated "$GATED" --note "$NOTE_ADDR" \
+        --cash "$USDC" --governor "$gov" --escrow_wasm_hash "$ESCROW_WASM_HASH" | tr -d '"') || return 1
+    else
+      id=$(run cover_deploy deploy_with_fee_margin "${NET[@]}" --source tidelock-admin \
+        --wasm-hash "$COVER_WASM_HASH" --salt "$COVER_SALT" \
+        -- --pool "$POOL" --gated "$GATED" --note "$NOTE_ADDR" \
+        --cash "$USDC" --governor "$gov" --escrow_wasm_hash "$ESCROW_WASM_HASH" | tr -d '"') || return 1
+    fi
     if [ -n "${COVER_ADDR:-}" ] && [ "$id" != "$COVER_ADDR" ]; then
       echo "cover deployed at $id, expected COVER_ADDR $COVER_ADDR" >&2
       return 1
@@ -2992,9 +3061,19 @@ stage_note_deploy() {
     save NOTE_WASM_HASH "$h"
   fi
   if [ -z "${NOTE:-}" ]; then
-    id=$(run note_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
-      --wasm-hash "$NOTE_WASM_HASH" --salt "$NOTE_SALT" \
-      -- --minter "$COVER_ADDR" --pool "$POOL" --decimals 7 --name Note --symbol NOTE | tr -d '"') || return 1
+    local note_deploy_wasm="${wasm:-}"
+    if [ -z "$note_deploy_wasm" ] && [ -f "$target/wasm32v1-none/release/note.wasm" ]; then
+      note_deploy_wasm="$target/wasm32v1-none/release/note.wasm"
+    fi
+    if [ -n "$note_deploy_wasm" ] && [ -f "$note_deploy_wasm" ]; then
+      id=$(run note_deploy deploy_with_fee_margin "${NET[@]}" --source tidelock-admin \
+        --wasm "$note_deploy_wasm" --salt "$NOTE_SALT" \
+        -- --minter "$COVER_ADDR" --pool "$POOL" --decimals 7 --name Note --symbol NOTE | tr -d '"') || return 1
+    else
+      id=$(run note_deploy deploy_with_fee_margin "${NET[@]}" --source tidelock-admin \
+        --wasm-hash "$NOTE_WASM_HASH" --salt "$NOTE_SALT" \
+        -- --minter "$COVER_ADDR" --pool "$POOL" --decimals 7 --name Note --symbol NOTE | tr -d '"') || return 1
+    fi
     if [ -n "${NOTE_ADDR:-}" ] && [ "$id" != "$NOTE_ADDR" ]; then
       echo "NOTE deployed at $id, expected NOTE_ADDR $NOTE_ADDR" >&2
       return 1
