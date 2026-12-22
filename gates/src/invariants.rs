@@ -997,11 +997,36 @@ fn execute(cf: &CoverFixture, m: &mut Model, op: &Op) {
                     "failed settle changed loan status on {escrow_id:?}"
                 );
             } else {
+                let events = cf.f.env.events().all();
                 let (notes_added, gated_moved) =
                     expected_pooled_move(cf, &escrow_id, orphans, gated_before, deferred_before);
                 m.expected_pooled_notes += notes_added;
                 m.expected_pooled_gated += gated_moved;
                 m.gated_pooled_total += gated_moved;
+                if debt == 0 {
+                    let retained = (gated_balance(cf, &escrow_id)
+                        - cf.cover.outstanding(&escrow_id)
+                        - deferred_before)
+                        .max(0);
+                    if retained > 0 {
+                        let e = &cf.f.env;
+                        let topics: soroban_sdk::Vec<Val> = (
+                            Symbol::new(e, "borrower_gated_held"),
+                            m.loans[index].borrower.clone(),
+                        )
+                            .into_val(e);
+                        let topics: soroban_sdk::xdr::VecM<_> = topics.into();
+                        let data: Val = retained.into_val(e);
+                        let data = soroban_sdk::xdr::ScVal::from_val(e, &data);
+                        assert!(events.filter_by_contract(&escrow_id).events().iter().any(
+                            |event| {
+                                let soroban_sdk::xdr::ContractEventBody::V0(body) = &event.body;
+                                body.topics == topics && body.data == data
+                            }
+                        ));
+                    }
+                    m.loans[index].borrower_gated = deferred_before + retained;
+                }
                 assert_eq!(
                     loan_status(cf, &escrow_id),
                     Status::Settled,
@@ -1744,11 +1769,36 @@ fn drive_liveness(cf: &CoverFixture, m: &mut Model) {
                     result.is_ok(),
                     "liveness settle failed for loan {slot} with max_topup {max_topup}"
                 );
+                let events = cf.f.env.events().all();
                 let (notes_added, gated_moved) =
                     expected_pooled_move(cf, &escrow_id, orphans, gated_before, deferred_before);
                 m.expected_pooled_notes += notes_added;
                 m.expected_pooled_gated += gated_moved;
                 m.gated_pooled_total += gated_moved;
+                if debt == 0 {
+                    let retained = (gated_balance(cf, &escrow_id)
+                        - cf.cover.outstanding(&escrow_id)
+                        - deferred_before)
+                        .max(0);
+                    if retained > 0 {
+                        let e = &cf.f.env;
+                        let topics: soroban_sdk::Vec<Val> = (
+                            Symbol::new(e, "borrower_gated_held"),
+                            m.loans[slot].borrower.clone(),
+                        )
+                            .into_val(e);
+                        let topics: soroban_sdk::xdr::VecM<_> = topics.into();
+                        let data: Val = retained.into_val(e);
+                        let data = soroban_sdk::xdr::ScVal::from_val(e, &data);
+                        assert!(events.filter_by_contract(&escrow_id).events().iter().any(
+                            |event| {
+                                let soroban_sdk::xdr::ContractEventBody::V0(body) = &event.body;
+                                body.topics == topics && body.data == data
+                            }
+                        ));
+                    }
+                    m.loans[slot].borrower_gated = deferred_before + retained;
+                }
                 assert_eq!(loan_status(cf, &escrow_id), Status::Settled);
                 assert_settled_positions(cf, &escrow_id, &format!("liveness settle loan {slot}"));
                 let cover_after = gated_balance(cf, &cf.cover_id);
