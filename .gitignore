@@ -11,6 +11,7 @@ scripts/testnet/gate_ctl.log
 scripts/testnet/gate_a.local.*
 scripts/testnet/gate_f.local.*
 scripts/testnet/demo.local.txs
+scripts/testnet/submissions/
 deployments/local-demo.json
 scripts/local/local.env
 scripts/local/local.log

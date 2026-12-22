@@ -495,20 +495,11 @@ terminal=$(request_terminal_event) || {
 if [ -n "$PREV_HASH" ]; then
   echo "Recovering previously signed completion tx $PREV_HASH from the run journal"
   trc=0
-  tx_ledger_fields "$PREV_HASH" || trc=$?
-  if [ "$trc" -ne 0 ]; then
-    if [ "$trc" -eq 2 ]; then
-      journal tx_failed label=complete_redeem hash="$PREV_HASH" status=FAILED
-      echo "completion tx $PREV_HASH failed on chain; clearing the signed hash for a fresh simulation" >&2
-    elif tx_provably_dead complete_redeem "$PREV_HASH" "$PERIHELION_RECEIPTS_DIR/complete_redeem.signed"; then
-      journal tx_failed label=complete_redeem hash="$PREV_HASH" status=never_landed
-      echo "completion tx $PREV_HASH is absent from Horizon and RPC and cannot land; clearing the signed hash" >&2
-    else
-      journal tx_receipt_unavailable label=complete_redeem hash="$PREV_HASH"
-      echo "completion tx $PREV_HASH was already signed but its receipt is unavailable; not resubmitting" >&2
-      exit 1
-    fi
+  tx_recover_unknown complete_redeem "$PREV_HASH" "$PERIHELION_RECEIPTS_DIR/complete_redeem.signed" || trc=$?
+  if [ "$trc" -eq 2 ] || [ "$trc" -eq 3 ]; then
     PREV_HASH=""
+  elif [ "$trc" -ne 0 ]; then
+    exit 1
   fi
 fi
 if [ -n "$PREV_HASH" ]; then

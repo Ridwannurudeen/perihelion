@@ -86,15 +86,21 @@ if oldest_epoch > signed_epoch:
 PY
 }
 
+tx_saved_envelope_matches() {
+  local h=$1 env_file=$2 env_hash
+  [ -n "$h" ] && [ -n "$env_file" ] && [ -f "$env_file" ] || return 1
+  env_hash=$("$S" tx hash "${NET[@]}" <"$env_file" 2>/dev/null | tr -d '\r\n') || return 1
+  [ "$env_hash" = "$h" ]
+}
+
 tx_provably_dead() {
   local h=$2 env_file=${3:-${RUN_DIR:-}/submissions/$1.signed}
-  local env_hash decoded source seq min_time max_time min_ledger max_ledger
-  local ledger_json now current_ledger acct current_seq dead=0
+  local decoded source seq min_time max_time min_ledger max_ledger
+  local ledger_json now current_ledger acct current_seq account_ledger evidence_ledger dead=0
   local -a fields=()
   [[ -n "$env_file" ]] || return 1
   [ -f "$env_file" ] || return 1
-  env_hash=$("$S" tx hash "${NET[@]}" <"$env_file" 2>/dev/null | tr -d '\r\n') || return 1
-  [ "$env_hash" = "$h" ] || return 1
+  tx_saved_envelope_matches "$h" "$env_file" || return 1
   decoded=$("$S" tx decode --output json <"$env_file" 2>/dev/null) || return 1
   mapfile -t fields < <(printf '%s' "$decoded" | python3 -c '
 import json, sys
@@ -133,19 +139,81 @@ t = datetime.datetime.strptime(r["closed_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzi
 print(int(t.timestamp()), r["sequence"])
 ')" || return 1
   current_seq=0
+  account_ledger=0
   if [ -n "$source" ] && [ "$seq" -gt 0 ]; then
     acct=$(horizon_account_json "$source") || return 1
-    current_seq=$(printf '%s' "$acct" | python3 -c '
+    if ! read -r current_seq account_ledger <<<"$(printf '%s' "$acct" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
 s = d.get("sequence")
-print(int(s) if isinstance(s, str) and s.isdigit() else 0)
-') || return 1
+seq = int(s) if isinstance(s, str) and s.isdigit() else 0
+ledger = 0
+for key in ("sequence_ledger", "last_modified_ledger"):
+    value = d.get(key)
+    if isinstance(value, bool):
+        continue
+    if isinstance(value, str) and value.isdigit():
+        value = int(value)
+    if type(value) is int and value > 0:
+        ledger = value
+        break
+print(seq, ledger)
+')"; then
+      return 1
+    fi
+    [ "$account_ledger" -gt 0 ] || return 1
   fi
   if [ "$max_time" -gt 0 ] && [ "$now" -ge "$max_time" ]; then dead=1; fi
   if [ "$max_ledger" -gt 0 ] && [ "$current_ledger" -gt "$max_ledger" ]; then dead=1; fi
   if [ -n "$source" ] && [ "$seq" -gt 0 ] && [ "$current_seq" -ge "$seq" ]; then dead=1; fi
   [ "$dead" = 1 ] || return 1
-  tx_missing_everywhere "$h" "$current_ledger" || return 1
+  evidence_ledger=$current_ledger
+  if [ "$account_ledger" -gt "$evidence_ledger" ]; then evidence_ledger=$account_ledger; fi
+  tx_missing_everywhere "$h" "$evidence_ledger" || return 1
   return 0
+}
+
+# tx_recover_unknown LABEL HASH ENVELOPE [JOURNAL_FIELDS...]: resolve a signed
+# transaction whose receipt is not known yet. Returns 0 when confirmed with
+# TX_LEDGER/TX_AT set, 2 when failed on chain, 3 when provably dead and cleared,
+# and 1 when still unresolved (fresh transaction refused; the saved envelope and
+# the exact safe resend command are printed). Failed and dead receipts journal
+# tx_failed here so every caller records the same evidence.
+tx_recover_unknown() {
+  local label=$1 h=$2 env_file=$3 trc=0
+  shift 3
+  local -a extra=("$@")
+  tx_ledger_fields "$h" || trc=$?
+  if [ "$trc" -eq 0 ]; then return 0; fi
+  if [ "$trc" -eq 2 ]; then
+    journal tx_failed label="$label" hash="$h" status=FAILED "${extra[@]}" || return 1
+    echo "$label tx $h failed on chain; clearing the signed hash for a fresh simulation" >&2
+    return 2
+  fi
+  if tx_provably_dead "$label" "$h" "$env_file"; then
+    journal tx_failed label="$label" hash="$h" status=never_landed "${extra[@]}" || return 1
+    echo "$label tx $h is absent from Horizon and RPC and cannot land; clearing the signed hash" >&2
+    return 3
+  fi
+  if tx_saved_envelope_matches "$h" "$env_file"; then
+    "$S" tx send "${NET[@]}" <"$env_file" >/dev/null || true
+    trc=0
+    tx_ledger_fields "$h" || trc=$?
+    if [ "$trc" -eq 0 ]; then return 0; fi
+    if [ "$trc" -eq 2 ]; then
+      journal tx_failed label="$label" hash="$h" status=FAILED "${extra[@]}" || return 1
+      echo "$label tx $h failed on chain; clearing the signed hash for a fresh simulation" >&2
+      return 2
+    fi
+  fi
+  journal tx_receipt_unavailable label="$label" hash="$h" "${extra[@]}" || return 1
+  echo "$label tx $h was already signed but its receipt is unavailable; not resubmitting" >&2
+  if [ -f "$env_file" ] && tx_saved_envelope_matches "$h" "$env_file"; then
+    echo "Safe resend of the saved envelope: $S tx send ${NET[*]} < $env_file" >&2
+  elif [ -f "$env_file" ]; then
+    echo "Saved envelope $env_file does not match journaled hash $h; do not resend it" >&2
+  else
+    echo "No saved envelope was found at $env_file; reconcile tx $h manually" >&2
+  fi
+  return 1
 }

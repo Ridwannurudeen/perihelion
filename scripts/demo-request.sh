@@ -248,27 +248,18 @@ REQUEST_LEDGER=""
 REQUEST_AT=""
 
 recover_receipt() {
-  local h=$1 trc=0
-  tx_ledger_fields "$h" || trc=$?
-  if [ "$trc" -eq 0 ]; then
+  local h=$1 rc=0
+  tx_recover_unknown request_redeem "$h" "$PERIHELION_RECEIPTS_DIR/request_redeem.signed" || rc=$?
+  if [ "$rc" -eq 0 ]; then
     REQUEST_LEDGER=$TX_LEDGER
     REQUEST_AT=$TX_AT
     REQUEST_HASH=$h
     archive_receipt "$h" || true
     return 0
   fi
-  if [ "$trc" -eq 2 ]; then
-    journal tx_failed label=request_redeem hash="$h" status=FAILED
-    echo "request tx $h failed on chain; clearing the signed hash for a fresh simulation" >&2
+  if [ "$rc" -eq 2 ] || [ "$rc" -eq 3 ]; then
     return 2
   fi
-  if tx_provably_dead request_redeem "$h" "$PERIHELION_RECEIPTS_DIR/request_redeem.signed"; then
-    journal tx_failed label=request_redeem hash="$h" status=never_landed
-    echo "request tx $h is absent from Horizon and RPC and cannot land; clearing the signed hash" >&2
-    return 2
-  fi
-  journal tx_receipt_unavailable label=request_redeem hash="$h"
-  echo "request tx $h was already signed but its receipt is unavailable; not resubmitting" >&2
   return 1
 }
 

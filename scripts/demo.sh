@@ -681,6 +681,7 @@ tx_new_send() {
 }
 
 # tx_exec LABEL OUTFILE ERRFILE [STDIN_FILE] CMD...
+TX_PID=
 tx_exec() {
   local label=$1 outfile=$2 errfile=$3 stdin_file=${4:-}
   shift 4
@@ -691,9 +692,13 @@ tx_exec() {
   if [ -n "${RUN_DIR:-}" ] && [ -n "$label" ]; then
     mkdir -p "$RUN_DIR/submissions" || return 1
     envelope_path="$RUN_DIR/submissions/$label.signed"
-    rm -f "$envelope_path"
     if [ -n "$stdin_file" ] && [ -f "$stdin_file" ]; then
-      cp "$stdin_file" "$envelope_path" || return 1
+      if [ ! -f "$envelope_path" ] || ! cmp -s "$stdin_file" "$envelope_path"; then
+        cp "$stdin_file" "$envelope_path.tmp" || return 1
+        mv "$envelope_path.tmp" "$envelope_path" || return 1
+      fi
+    else
+      rm -f "$envelope_path"
     fi
     TX_ENVELOPE_PATH="$envelope_path"
     export TX_ENVELOPE_PATH
@@ -705,11 +710,13 @@ tx_exec() {
     "$@" >"$outfile" 2>"$errfile" &
   fi
   local pid=$! rc=0
+  TX_PID=$pid
   while kill -0 "$pid" 2>/dev/null; do
     journal_tx_hash_now "$label" "$errfile"
     sleep 0.05
   done
   wait "$pid" || rc=$?
+  TX_PID=
   journal_tx_hash_now "$label" "$errfile"
   unset TX_ENVELOPE_PATH PERIHELION_TX_LABEL
   return "$rc"
@@ -773,25 +780,16 @@ print(d.get("tx_hash", ""), d.get("status", "SUCCESS"))' | tr -d '\r')
 # Check the journal for this run: recover a previously confirmed transaction
 # without resending it, and require a validated receipt for a signed one.
 resume_prior_tx() {
-  local label=$1 info state h trc=0
+  local label=$1 info state h rc=0
   info=$(journal_tx_info "$label") || return 2
   [ -n "$info" ] || return 1
   state=${info%%$'\x1f'*}
   h=${info#*$'\x1f'}
   if [ "$state" != confirmed ]; then
-    tx_ledger_fields "$h" || trc=$?
-    if [ "$trc" -eq 2 ]; then
-      journal tx_failed label="$label" hash="$h" status=FAILED
-      echo "$label tx $h failed on chain; clearing the signed hash for a fresh simulation" >&2
+    tx_recover_unknown "$label" "$h" "$RUN_DIR/submissions/$label.signed" || rc=$?
+    if [ "$rc" -eq 2 ] || [ "$rc" -eq 3 ]; then
       return 1
-    elif [ "$trc" -ne 0 ]; then
-      if tx_provably_dead "$label" "$h" "$RUN_DIR/submissions/$label.signed"; then
-        journal tx_failed label="$label" hash="$h" status=never_landed
-        echo "$label tx $h is absent from Horizon and RPC and cannot land; clearing the signed hash" >&2
-        return 1
-      fi
-      journal tx_receipt_unavailable label="$label" hash="$h"
-      echo "$label tx $h was already signed but its receipt is unavailable; not resubmitting" >&2
+    elif [ "$rc" -ne 0 ]; then
       return 2
     fi
     journal tx_confirmed label="$label" hash="$h" ledger="$TX_LEDGER" at="$TX_AT"
@@ -821,12 +819,17 @@ tx_run() {
 }
 
 tx_run_input() {
-  local label=$1 input=$2 hash
+  local label=$1 input=$2 hash envelope_path=""
   shift 2
   hash=$("$S" tx hash "${NET[@]}" <"$input" | tr -d '\r\n') || return 1
   if [[ ! $hash =~ ^[0-9a-f]{64}$ ]] || [[ $hash =~ ^0+$ ]]; then
     echo "$label did not yield a signed transaction hash" >&2
     return 1
+  fi
+  if [ -n "${RUN_DIR:-}" ] && [ -n "$label" ]; then
+    mkdir -p "$RUN_DIR/submissions" || return 1
+    envelope_path="$RUN_DIR/submissions/$label.signed"
+    cp "$input" "$envelope_path" || return 1
   fi
   journal tx_signed label="$label" hash="$hash"
   if ! tx_exec "$label" "$WORK/tx.out" "$RUN_DIR/submissions/$label.err" "$input" "$@"; then
@@ -869,6 +872,10 @@ on_exit() {
   if [ "$IN_EXIT" = 1 ]; then return; fi
   IN_EXIT=1
   set +e
+  if [ -n "${TX_PID:-}" ]; then
+    wait "$TX_PID" 2>/dev/null || true
+    TX_PID=
+  fi
   if [ "${ORACLE_MARKED_DOWN:-0}" = 1 ] && [ -n "${ORACLE:-}" ] && [ -n "${WORK:-}" ]; then
     # The failing step can have assigned observations it did not validate.
     # Restore against the last committed checkpoint without saving those values.
