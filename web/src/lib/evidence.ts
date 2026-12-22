@@ -1006,6 +1006,23 @@ export function parseEvidence(raw: unknown): EvidenceView {
   };
 }
 
+/** Number of recorded loans in validated testnet evidence. */
+export function verifiedTestnetLoanCount(
+  evidence: EvidenceView | null | undefined,
+): number {
+  if (
+    !evidence ||
+    !evidence.loaded ||
+    evidence.error ||
+    evidence.network !== "testnet"
+  ) {
+    return 0;
+  }
+  return [evidence.loans.A, evidence.loans.B].filter(
+    (loan) => loan.status === "recorded",
+  ).length;
+}
+
 /**
  * Derive the finished two-loan demonstration state only from explicit,
  * verified outcomes tied to matching transaction kinds on the same network.
@@ -1018,13 +1035,13 @@ export function demoCompletionFromEvidence(
     return {
       status: "pending",
       detail:
-        "The two-loan demonstration is pending, runs 26–27 Dec: no validated evidence is loaded.",
+        "The two-loan demonstration is pending: no validated evidence is loaded.",
     };
   }
   if (evidence.network !== network) {
     return {
       status: "pending",
-      detail: `The demonstration is pending, runs 26–27 Dec: evidence is for ${evidence.network ?? "an unknown network"}, not ${network}.`,
+      detail: `The demonstration is pending: evidence is for ${evidence.network ?? "an unknown network"}, not ${network}.`,
     };
   }
   const a = evidence.loans.A;

@@ -60,11 +60,8 @@ test("landing stays independent of the console and accepts legacy tab links", as
   await page.goto("/");
   await expect(page.locator(".live-proof")).toBeVisible();
   await page.locator("#tests a").first().click();
-  await expect(page.locator("article p:target code")).toHaveText(
-    "revoked_buyer_cannot_block_settlement",
-    { timeout: 3000 },
-  );
-  await expect(page.locator("article p:target")).toBeInViewport();
+  await expect(page.locator("main.reader h1")).toHaveText("Security");
+  await expect(page.locator("#scope")).toBeVisible();
   await page.goBack();
   await expect(page.locator(".live-proof")).toBeVisible();
   expect(
@@ -284,10 +281,12 @@ test("release build requires a public origin and emits canonical HTML, share ima
       expect(html).not.toContain("127.0.0.1");
       expect(html).not.toContain("localhost");
       if (route === "/") {
-        expect(html).toContain("<h1>Every loan starts with a buyer.</h1>");
+        expect(html).toContain(
+          "<h1>If the shares freeze, the cash is already there.</h1>",
+        );
       } else {
         expect(html).not.toContain(
-          "<h1>Every loan starts with a buyer.</h1>",
+          "<h1>If the shares freeze, the cash is already there.</h1>",
         );
         expect(html).toContain("data-boot");
       }
