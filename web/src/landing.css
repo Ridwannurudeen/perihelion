@@ -293,6 +293,13 @@ code {
 .chapter p + p {
   margin-block: 1em;
 }
+.chapter ul + p {
+  margin-top: 28px;
+}
+.chapter p a {
+  display: inline;
+  min-height: 0;
+}
 footer {
   flex-wrap: wrap;
   padding-block: 40px;

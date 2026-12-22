@@ -1,8 +1,10 @@
+import { useEffect, useState } from "react";
 import {
   EVIDENCE_CELLS,
   demoCompletionFromEvidence,
   embeddedEvidence,
   parseEvidence,
+  verifiedTestnetLoanCount,
 } from "../lib/evidence";
 
 const transactions = [
@@ -52,18 +54,83 @@ const PENDING_STATES: Record<string, string> = {
     "Not recorded in the evidence file. Waits on the applied NOTE reserve, deployed cover and governor, and cover authorization.",
 };
 
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
 function shortHash(hash: string): string {
   return `${hash.slice(0, 10)}…${hash.slice(-8)}`;
 }
 
-export interface StatusProps {
-  rawEvidence?: unknown;
+function parseUnlockAt(raw: unknown): string | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const reserve = (raw as { noteReserve?: unknown }).noteReserve;
+  if (typeof reserve !== "object" || reserve === null) return null;
+  const unlockAt = (reserve as { unlockAt?: unknown }).unlockAt;
+  if (typeof unlockAt !== "string" || !Number.isFinite(Date.parse(unlockAt))) {
+    return null;
+  }
+  return unlockAt;
 }
 
-export default function Status({ rawEvidence }: StatusProps) {
+function unlockTimeLabel(iso: string): string {
+  const date = new Date(iso);
+  const day = date.getUTCDate();
+  const month = SHORT_MONTHS[date.getUTCMonth()] ?? "Dec";
+  const year = date.getUTCFullYear();
+  const hours = String(date.getUTCHours()).padStart(2, "0");
+  const minutes = String(date.getUTCMinutes()).padStart(2, "0");
+  const seconds = String(date.getUTCSeconds()).padStart(2, "0");
+  return `${day} ${month} ${year} at ${hours}:${minutes}:${seconds} UTC`;
+}
+
+function unlockDayLabel(iso: string, offsetDays = 0): string {
+  const date = new Date(Date.parse(iso) + offsetDays * 86_400_000);
+  const day = date.getUTCDate();
+  const month = SHORT_MONTHS[date.getUTCMonth()] ?? "Dec";
+  return `${day} ${month}`;
+}
+
+export interface StatusProps {
+  rawEvidence?: unknown;
+  rawDeployment?: unknown;
+}
+
+export default function Status({ rawEvidence, rawDeployment }: StatusProps) {
+  const [deploymentRaw, setDeploymentRaw] = useState<unknown>(
+    rawDeployment === undefined ? null : rawDeployment,
+  );
+  useEffect(() => {
+    if (rawDeployment !== undefined) return;
+    let cancelled = false;
+    fetch("/deployments/testnet.json", { cache: "no-store" })
+      .then((response) => (response.ok ? (response.json() as Promise<unknown>) : null))
+      .then((value) => {
+        if (!cancelled) setDeploymentRaw(value);
+      })
+      .catch(() => {
+        if (!cancelled) setDeploymentRaw(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rawDeployment]);
+
   const evidence = parseEvidence(
     rawEvidence === undefined ? embeddedEvidence() : rawEvidence,
   );
+  const loanCount = verifiedTestnetLoanCount(evidence);
   const derivedDemo = demoCompletionFromEvidence(evidence, "testnet");
   const testnetRunRecorded =
     evidence.loaded &&
@@ -78,99 +145,139 @@ export default function Status({ rawEvidence }: StatusProps) {
       return [key, exported ?? PENDING_STATES[key] ?? `${label}: pending`];
     }),
   ) as Record<string, string>;
+  const unlockAt = parseUnlockAt(deploymentRaw);
+  const opening =
+    loanCount === 0
+      ? "Four covered loans are planned on Stellar testnet. None has run yet."
+      : `${loanCount} covered ${loanCount === 1 ? "loan has" : "loans have"} run on Stellar testnet.`;
 
   return (
     <>
+      <section id="transactions">
+        <h2>Recorded transactions</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Stellar Expert</th>
+              <th>Testnet result</th>
+            </tr>
+          </thead>
+          <tbody>
+            {transactions.map(([name, result, hash]) => (
+              <tr key={hash}>
+                <th scope="row">
+                  <a
+                    href={`https://stellar.expert/explorer/testnet/tx/${hash}`}
+                  >
+                    {name}
+                  </a>
+                </th>
+                <td>{result}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p>
+          <a href="/docs#addresses">View testnet addresses</a>
+        </p>
+      </section>
+
       <section id="trace">
         <h2>Trace a loan</h2>
         <p>
-          Two covered loans exercise both exits on Stellar testnet. Loan A is
-          repaid in USDC; Loan B is liquidated and its NOTE redeemed after the
-          holder is authorized. The demonstration preset is 20 GATED
-          collateral, a 20 USDC buyer reserve and a 17 USDC draw. Observed
-          values below come only from the generated evidence file; until that
-          file exists every result stays pending.
+          {opening} The demonstration preset is 20 GATED collateral, a 20 USDC
+          buyer reserve and a 17 USDC draw. Observed values below come only from
+          the generated evidence file; until that file exists every result stays
+          pending.
         </p>
         {!evidence.loaded ? (
-          <p className="trace-pending" role="status">
-            <strong>Pending · no recorded testnet evidence yet.</strong>{" "}
-            {evidence.error
-              ? `Evidence could not be read (${evidence.error}); no values are shown.`
-              : "No generated evidence is published yet, so no result values or transaction links are shown."}
-          </p>
+          <>
+            <p className="trace-pending" role="status">
+              No covered loan has run on public testnet yet. Each result will
+              appear here with its transactions.
+            </p>
+            {evidence.error ? (
+              <p className="trace-meta">
+                Evidence could not be read ({evidence.error}); no values are
+                shown.
+              </p>
+            ) : null}
+          </>
         ) : (
-          <p className="trace-meta">
-            Evidence loaded
-            {evidence.generatedAt ? ` · generated ${evidence.generatedAt}` : ""}
-            {evidence.sourceRevision
-              ? ` · revision ${evidence.sourceRevision}`
-              : ""}
-            {evidence.network ? ` · ${evidence.network}` : ""}.
-          </p>
-        )}
-        <div className="trace-scroll">
-          <table className="trace-table">
-            <thead>
-              <tr>
-                <th scope="col">Observation</th>
-                <th scope="col">Loan A</th>
-                <th scope="col">Loan B</th>
-              </tr>
-            </thead>
-            <tbody>
-              {EVIDENCE_CELLS.map(({ key, label, notApplicableForA }) => {
-                const a = evidence.loans.A.cells[key];
-                const b = evidence.loans.B.cells[key];
-                return (
-                  <tr key={key}>
-                    <th scope="row">{label}</th>
-                    <td className={a ? "trace-recorded" : "trace-pending-cell"}>
-                      {a ??
-                        (notApplicableForA
-                          ? "Not applicable"
-                          : "Pending")}
-                    </td>
-                    <td className={b ? "trace-recorded" : "trace-pending-cell"}>
-                      {b ?? "Pending"}
-                    </td>
+          <>
+            <p className="trace-meta">
+              Evidence loaded
+              {evidence.generatedAt ? ` · generated ${evidence.generatedAt}` : ""}
+              {evidence.sourceRevision
+                ? ` · revision ${evidence.sourceRevision}`
+                : ""}
+              {evidence.network ? ` · ${evidence.network}` : ""}.
+            </p>
+            <div className="trace-scroll">
+              <table className="trace-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Observation</th>
+                    <th scope="col">Loan A</th>
+                    <th scope="col">Loan B</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        {(["A", "B"] as const).map((loan) => {
-          const record = evidence.loans[loan];
-          return (
-            <div key={loan} className="trace-transactions">
-              <h3>Loan {loan} observed transactions</h3>
-              {record.transactions.length === 0 ? (
-                <p className="trace-pending-cell">
-                  Pending. No transaction is listed for Loan {loan} yet.
-                </p>
-              ) : (
-                <ul>
-                  {record.transactions.map((tx) => (
-                    <li key={`${loan}-${tx.txHash}`}>
-                      <span>{tx.label}</span>{" "}
-                      {tx.url ? (
-                        <a href={tx.url} target="_blank" rel="noreferrer">
-                          <code>{shortHash(tx.txHash)}</code>
-                        </a>
-                      ) : (
-                        <code title={tx.txHash}>{shortHash(tx.txHash)}</code>
-                      )}{" "}
-                      <span className="trace-network">
-                        {tx.network ?? "network unrecorded"}
-                        {tx.url ? "" : " · no public explorer"}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+                </thead>
+                <tbody>
+                  {EVIDENCE_CELLS.map(({ key, label, notApplicableForA }) => {
+                    const a = evidence.loans.A.cells[key];
+                    const b = evidence.loans.B.cells[key];
+                    return (
+                      <tr key={key}>
+                        <th scope="row">{label}</th>
+                        <td className={a ? "trace-recorded" : "trace-pending-cell"}>
+                          {a ??
+                            (notApplicableForA
+                              ? "Not applicable"
+                              : "Pending")}
+                        </td>
+                        <td className={b ? "trace-recorded" : "trace-pending-cell"}>
+                          {b ?? "Pending"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-          );
-        })}
+            {(["A", "B"] as const).map((loan) => {
+              const record = evidence.loans[loan];
+              return (
+                <div key={loan} className="trace-transactions">
+                  <h3>Loan {loan} observed transactions</h3>
+                  {record.transactions.length === 0 ? (
+                    <p className="trace-pending-cell">
+                      Pending. No transaction is listed for Loan {loan} yet.
+                    </p>
+                  ) : (
+                    <ul>
+                      {record.transactions.map((tx) => (
+                        <li key={`${loan}-${tx.txHash}`}>
+                          <span>{tx.label}</span>{" "}
+                          {tx.url ? (
+                            <a href={tx.url} target="_blank" rel="noreferrer">
+                              <code>{shortHash(tx.txHash)}</code>
+                            </a>
+                          ) : (
+                            <code title={tx.txHash}>{shortHash(tx.txHash)}</code>
+                          )}{" "}
+                          <span className="trace-network">
+                            {tx.network ?? "network unrecorded"}
+                            {tx.url ? "" : " · no public explorer"}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
+          </>
+        )}
         <p className="trace-foot">
           Evidence comes from <code>deployments/evidence.json</code>, read at
           build time. Verified observations are displayed exactly as recorded
@@ -215,7 +322,7 @@ export default function Status({ rawEvidence }: StatusProps) {
           <>
             <p>
               The reserve is applied, the escrow code, governor and cover are
-              deployed, and this page shows the verified two-loan run above.
+              deployed, and this page shows the verified recorded run above.
             </p>
             <p>
               The covered loan flow is recorded in the verified testnet evidence
@@ -225,51 +332,27 @@ export default function Status({ rawEvidence }: StatusProps) {
         ) : (
           <>
             <p>
-              Blend’s seven-day wait ends on{" "}
-              <strong>
-                <time dateTime="2026-12-26T13:47:55Z">
-                  26 Dec 2026 at 13:47:55 UTC
-                </time>
-              </strong>
-              . The team must then apply the reserve, upload the escrow code and
+              {unlockAt ? (
+                <>
+                  The receipt reserve on our first pool can be applied from{" "}
+                  <strong>
+                    <time dateTime={unlockAt}>{unlockTimeLabel(unlockAt)}</time>
+                  </strong>
+                  .
+                </>
+              ) : (
+                "The receipt reserve on our first pool can be applied after the reserve unlock."
+              )}{" "}
+              The team must then apply the reserve, upload the escrow code and
               deploy the governor and cover. The cover creates an escrow for
               each new loan.
             </p>
             <p>
               The covered loan flow and keeper have run on a local network only
-              until the public two-loan demonstration records its transactions.
+              until the public four-loan run records its transactions.
             </p>
           </>
         )}
-      </section>
-
-      <section id="transactions">
-        <h2>Recorded transactions</h2>
-        <table>
-          <thead>
-            <tr>
-              <th>Stellar Expert</th>
-              <th>Testnet result</th>
-            </tr>
-          </thead>
-          <tbody>
-            {transactions.map(([name, result, hash]) => (
-              <tr key={hash}>
-                <th scope="row">
-                  <a
-                    href={`https://stellar.expert/explorer/testnet/tx/${hash}`}
-                  >
-                    {name}
-                  </a>
-                </th>
-                <td>{result}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p>
-          <a href="/docs#addresses">View testnet addresses</a>
-        </p>
       </section>
 
       <section id="schedule">
@@ -277,27 +360,37 @@ export default function Status({ rawEvidence }: StatusProps) {
         <table>
           <thead>
             <tr>
-              <th>December 2026</th>
+              <th>When</th>
               <th>Planned action</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <th scope="row">26 Dec</th>
+              <th scope="row">
+                {unlockAt ? unlockDayLabel(unlockAt) : "After reserve unlock"}
+              </th>
               <td>
-                Apply the reserve after unlock, deploy the remaining
-                contracts and run Loan A (repayment) and Loan B
-                (liquidation), then request redemption straight after. The
-                cover burns the holder’s NOTE and records the earliest ledger
-                for payout.
+                {unlockAt
+                  ? "The receipt reserve on our first pool can be applied."
+                  : "The receipt reserve on our first pool can be applied after the reserve unlock."}
               </td>
             </tr>
             <tr>
-              <th scope="row">27 Dec</th>
+              <th scope="row">
+                {unlockAt ? unlockDayLabel(unlockAt, 1) : "After the request"}
+              </th>
               <td>
-                Complete redemption once 17,280 ledgers have passed, about 24
-                hours after the request. The ledger count determines
-                readiness, so the exact time can change.
+                Complete the redemption once 17,280 ledgers have passed, about
+                24 hours after the redemption request. The ledger count
+                determines readiness, so the exact time can change.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Next</th>
+              <td>
+                Four covered loans on a pool we deploy ourselves from unmodified
+                Blend v2 files: one repaid, one liquidated, one with its shares
+                frozen, one with its shares taken back.
               </td>
             </tr>
           </tbody>

@@ -770,7 +770,7 @@ yet, and distinguishes current source behavior from the historical desk.
 
 ## Tests and files
 
-`npm test` runs the Vitest suite (50 test files, 419 tests in this checkout).
+`npm test` runs the Vitest suite (52 test files, 436 tests in this checkout).
 
 - `src/lib/activityFeed.test.ts` — activity feed coordinator: coalesces
   identical queries, invalidates only on a query-identity change, and retains

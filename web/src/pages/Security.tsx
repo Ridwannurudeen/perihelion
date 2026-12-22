@@ -242,10 +242,11 @@ export default function Security() {
       <section id="scope">
         <h2>Scope of the tests</h2>
         <p>
-          Two internal reviews ran on 19 December 2026. Perihelion has had
-          <strong> no external audit</strong>. The local tests run against
-          pinned, unmodified Blend v2 contracts. They cover specific scenarios
-          and cannot establish how every market or issuer will behave.
+          AI agents ran two automated reviews on 19 December 2026. No human
+          audit and <strong>no external audit</strong> has been done. The local
+          tests run against pinned, unmodified Blend v2 contracts. They cover
+          specific scenarios and cannot establish how every market or issuer
+          will behave.
         </p>
         <p>
           The cases below pair all 51 attack tests with the behavior they check,
@@ -290,7 +291,7 @@ export default function Security() {
       </section>
       <section id="measured">
         <h2>What local gate experiments measured</h2>
-        <p>
+        <p id="experiment_a_frozen_escrow_settlement_and_recovery">
           These are local gate tests against Blend v2’s pinned wasm, not
           testnet results. The matched issuer freeze{" "}
           <code>experiment_a_normal_settlement_matched_direct_and_covered</code>{" "}
@@ -356,7 +357,7 @@ export default function Security() {
           (<code>gates/src/pool_status.rs</code>) asserts zero and{" "}
           <code>shortfall - 1</code> top-ups fail <code>TopupTooLow</code>,
           exact funding succeeds, USDC nets to 0 and GATED is conserved at
-          1,000. The public testnet two-loan lifecycle stays pending.
+          1,000. The public testnet four-loan lifecycle stays pending.
         </p>
       </section>
       {guarantees.map(({ id, title, tests }) => (

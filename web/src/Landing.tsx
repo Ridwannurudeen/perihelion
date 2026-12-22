@@ -22,11 +22,32 @@ const steps = [
   ],
 ];
 
-const guarantees = [
-  "A buyer cannot block a loan from closing, even after losing the issuer's approval.",
-  "A buyer cannot take shares that are owed to the borrower.",
-  "A stranger cannot withdraw the receipt. Only approved accounts can.",
-  "Early withdrawals cannot use shares that still back open loans.",
+const guarantees: Array<{ claim: string; href: string }> = [
+  {
+    claim: "With the shares frozen, the buyer's cash still repaid the loan.",
+    href: "/security#experiment_a_frozen_escrow_settlement_and_recovery",
+  },
+  {
+    claim: "With the shares taken back, the buyer's cash still repaid the loan.",
+    href: "/security#clawback_on_one_loan_is_isolated",
+  },
+  {
+    claim:
+      "A buyer cannot block a loan from closing, even after losing the issuer's approval.",
+    href: "/security#revoked_buyer_cannot_block_settlement",
+  },
+  {
+    claim: "A buyer cannot take shares that are owed to the borrower.",
+    href: "/security#buyer_claim_excludes_deferred_borrower_gated",
+  },
+  {
+    claim: "A stranger cannot withdraw the receipt. Only approved accounts can.",
+    href: "/security#unauthorized_outsider_cannot_register_or_withdraw_note",
+  },
+  {
+    claim: "Early withdrawals cannot use shares that still back open loans.",
+    href: "/security#redeem_cannot_drain_unsettled_backing",
+  },
 ];
 
 function Orbit() {
@@ -221,8 +242,8 @@ export default function Landing({
           </p>
           <div className="intro-actions">
             {loansHaveRun ? (
-              <a className="launch" href="/app?loan=frozen">
-                See the four loans
+              <a className="launch" href="/status#trace">
+                See the recorded loans
               </a>
             ) : (
               <a className="launch" href="#live-proof">
@@ -234,7 +255,9 @@ export default function Landing({
             </a>
           </div>
           <p className="intro-note">
-            Stellar testnet. Test assets, no real money.
+            {loansHaveRun
+              ? "Stellar testnet. Test assets, no real money."
+              : "Tested locally against Blend's own code. Parts are live on Stellar testnet; the first covered loan there is next. No real money."}
           </p>
         </div>
         <Orbit />
@@ -265,10 +288,10 @@ export default function Landing({
         <h2>Why it matters</h2>
         <div>
           <p>
-            Many companies that issue shares and funds on Stellar keep control
-            of them after the sale. Of the seven issuers we checked, two
-            required approval before a new holder could receive tokens, six
-            could revoke access and five could take tokens back.
+            Many companies that issue tokens on Stellar keep control of them
+            after the sale. Of the seven issuers we checked, two required
+            approval before a new holder could receive tokens, six could revoke
+            access and five could take tokens back.
           </p>
           <p>
             That control is often there for legal reasons, but it makes the
@@ -276,7 +299,7 @@ export default function Landing({
             billion of real-world assets on Stellar. We found about $8,800 of
             it in Blend&apos;s priced balances.
           </p>
-          <a href="/market">See the sources</a>
+          <a href="/market#authorization">See the sources</a>
         </div>
       </section>
 
@@ -291,8 +314,8 @@ export default function Landing({
           <p>
             There is a real risk. If the issuer takes the shares back, the buyer
             loses the cash used and gets no shares. Today the buyer earns no fee
-            when a loan is repaid. We have tested a paid version on a local
-            network only.
+            when a loan is repaid. We have tested a paid version in local tests
+            only. It is not deployed.
           </p>
           <a href="/economics">See worked examples</a>
         </div>
@@ -302,13 +325,15 @@ export default function Landing({
         <h2>What we checked</h2>
         <div>
           <ul>
-            {guarantees.map((claim) => (
-              <li key={claim}>{claim}</li>
+            {guarantees.map(({ claim, href }) => (
+              <li key={claim}>
+                {claim} <a href={href}>See the test</a>
+              </li>
             ))}
           </ul>
           <p>
-            Each of these has an automated test against Blend&apos;s own
-            contract code. <a href="/security">See the tests</a>
+            Each of these has an automated local test against Blend&apos;s own
+            contract code.
           </p>
         </div>
       </section>
@@ -319,7 +344,7 @@ export default function Landing({
           <p>
             {loansHaveRun
               ? `${loanCount} covered ${loanCount === 1 ? "loan has" : "loans have"} run on Stellar testnet. Every transaction is public.`
-              : "The lending pool, receipt contract and share delivery tool are on Stellar testnet. The four covered loans have not run yet."}
+              : "The lending pool, receipt contract and share delivery tool are on Stellar testnet. Next, we will run four covered loans there: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back."}
           </p>
           <p>
             Blend&apos;s contract code is unmodified. Everything around it is a
