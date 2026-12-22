@@ -27,7 +27,7 @@ export const pages = {
   "/status": [
     "Status",
     "Testnet status",
-    "Trace Loan A and Loan B side by side, follow the reserve, deployment, authorization and demo states, and see which evidence is still pending.",
+    "What is on Stellar testnet today, the recorded transactions, and the plan for the four covered loans.",
   ],
 } as const;
 

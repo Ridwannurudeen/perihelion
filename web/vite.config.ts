@@ -177,7 +177,7 @@ async function testnetProofs(
         [
           new Address(contracts.pool).toScVal(),
           new Address(stranger).toScVal(),
-          nativeToScVal(1n, { type: "i128" }),
+          nativeToScVal(10_000_000n, { type: "i128" }),
         ],
         networkPassphrase,
       ),

@@ -216,6 +216,11 @@ export default function Economics() {
           in both.
         </p>
         <p>
+          Repayment while the escrow is deauthorized on GATED is shown
+          separately by <code>repay_succeeds_with_escrow_deauthorized</code>{" "}
+          (<code>gates/src/covered.rs</code>).
+        </p>
+        <p>
           The liquidation timing controls{" "}
           <code>experiment_b_liquidation_timing_controls</code>,{" "}
           <code>experiment_b_insufficient_funding_and_zero_contribution</code>{" "}
@@ -260,7 +265,7 @@ export default function Economics() {
           <code>shortfall - 1</code> top-ups fail <code>TopupTooLow</code>,
           exact caller funding succeeds, USDC nets to 0 across buyer, caller,
           borrower, escrow, pool, cover and liquidator, and GATED is conserved
-          at 1,000 across buyer, cover and escrow. The public testnet two-loan
+          at 1,000 across buyer, cover and escrow. The public testnet four-loan
           lifecycle stays pending.
         </p>
       </section>

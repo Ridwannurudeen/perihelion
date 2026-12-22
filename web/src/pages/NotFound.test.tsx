@@ -38,12 +38,13 @@ describe("not found page", () => {
     expect(html).not.toContain("—");
   });
 
-  it("points at the recorded run once verified testnet loans exist", () => {
+  it("points at the recorded loans once verified testnet loans exist", () => {
     const html = renderToStaticMarkup(
       <NotFound evidence={RECORDED_TESTNET} />,
     );
-    expect(html).toContain('href="/app?loan=frozen"');
-    expect(html).toContain("Recorded run");
+    expect(html).toContain('href="/status#trace"');
+    expect(html).toContain("See the recorded loans");
+    expect(html).not.toContain("/app?loan=frozen");
     expect(html).not.toContain('href="/status"');
   });
 });

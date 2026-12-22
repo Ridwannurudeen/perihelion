@@ -59,7 +59,9 @@ describe("landing links", () => {
     expect(html).toContain("Try the live contracts");
     expect(html).toContain('href="#mechanism"');
     expect(html).toContain("How it works");
-    expect(html).toContain("Stellar testnet. Test assets, no real money.");
+    expect(html).toContain(
+      "Tested locally against Blend&#x27;s own code. Parts are live on Stellar testnet; the first covered loan there is next. No real money.",
+    );
     expect(html).toContain("<h2>Every loan starts with a buyer</h2>");
     expect(html).not.toContain("Trace a loan");
     expect(html).not.toContain("/status#trace");
@@ -77,23 +79,55 @@ describe("landing links", () => {
     expect(html).toContain("$4.92");
     expect(html).toContain("$8,800");
     expect(html).toContain("Today the buyer earns no fee when a loan is repaid.");
+    expect(html).toContain("We have tested a paid version in local tests only. It is not deployed.");
     expect(html).toContain("What is real today");
-    expect(html).toContain("The four covered loans have not run yet.");
-    expect(html).toContain('href="/security"');
-    expect(html).not.toContain("revoked_buyer_cannot_block_settlement");
-    expect(html).not.toContain("buyer_claim_excludes_deferred_borrower_gated");
+    expect(html).toContain("Next, we will run four covered loans there: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back.");
+    expect(html).toContain("With the shares frozen, the buyer&#x27;s cash still repaid the loan.");
+    expect(html).toContain("With the shares taken back, the buyer&#x27;s cash still repaid the loan.");
+    expect(html).toContain(
+      "Each of these has an automated local test against Blend&#x27;s own contract code.",
+    );
+    expect(html).toContain('href="/security#experiment_a_frozen_escrow_settlement_and_recovery"');
+    expect(html).toContain('href="/security#clawback_on_one_loan_is_isolated"');
+    expect(html).toContain('href="/market#authorization"');
+    expect(html).toContain("Many companies that issue tokens on Stellar keep control");
+    const visible = html.replace(/href="[^"]*"/g, "");
+    expect(visible).not.toContain("revoked_buyer_cannot_block_settlement");
+    expect(visible).not.toContain("buyer_claim_excludes_deferred_borrower_gated");
     expect(html).not.toContain("GATED");
     expect(html).not.toContain("850.0004272");
   });
 
-  it("hides the not-run-yet text and switches to the loan link from evidence", () => {
+  it("points at the recorded loans, not a dead four-loan link, from evidence", () => {
     const html = renderToStaticMarkup(
       createElement(Landing, { evidence: RECORDED_TESTNET }),
     );
-    expect(html).not.toContain("The four covered loans have not run yet.");
+    expect(html).not.toContain("Next, we will run four covered loans there:");
     expect(html).toContain("2 covered loans have run on Stellar testnet.");
-    expect(html).toContain('href="/app?loan=frozen"');
-    expect(html).toContain("See the four loans");
+    expect(html).toContain('href="/status#trace"');
+    expect(html).toContain("See the recorded loans");
+    expect(html).not.toContain("See the four loans");
+    expect(html).not.toContain("/app?loan=frozen");
     expect(html).not.toContain("Try the live contracts");
+  });
+
+  it.each([
+    [1, "1 covered loan has run on Stellar testnet."],
+    [2, "2 covered loans have run on Stellar testnet."],
+  ])("uses the recorded loans link for %i recorded loan", (count, line) => {
+    const loans: Record<string, unknown> = {
+      A: RECORDED_TESTNET.loans.A,
+    };
+    if (count === 2) loans.B = RECORDED_TESTNET.loans.B;
+    else loans.B = { status: "pending" };
+    const html = renderToStaticMarkup(
+      createElement(Landing, {
+        evidence: { network: "testnet", loans },
+      }),
+    );
+    expect(html).toContain(line);
+    expect(html).toContain('href="/status#trace"');
+    expect(html).toContain("See the recorded loans");
+    expect(html).not.toContain("See the four loans");
   });
 });

@@ -224,13 +224,12 @@ export default function How() {
       <section id="measured">
         <h2>What a local test showed</h2>
         <p>
-          In a local test we froze the shares behind two loans. The borrower
-          could still repay the covered loan, even with the escrow deauthorized
-          on the shares. The difference was what someone else could do once the
-          loan was due: in our version of a direct loan (the team&apos;s own
-          escrow, not a plain Blend position), an outsider could not close it
-          while the freeze lasted. In the covered loan, an outsider could,
-          using the buyer&apos;s cash.{" "}
+          In local tests we froze the shares behind two loans during a
+          liquidation. In our own direct-loan contract (not a plain Blend
+          position), an outsider could not close the loan while the freeze
+          lasted. In the covered loan, an outsider could, using the buyer&apos;s
+          cash. A separate test shows the covered borrower can still repay
+          during a freeze.{" "}
           <a href="/security#measured">See the test</a>
         </p>
       </section>

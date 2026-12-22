@@ -21,7 +21,7 @@ export default function NotFound({
           Return home
         </a>
         {loansHaveRun ? (
-          <a href="/app?loan=frozen">Recorded run</a>
+          <a href="/status#trace">See the recorded loans</a>
         ) : (
           <a href="/status">Testnet status</a>
         )}
