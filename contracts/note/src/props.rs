@@ -237,13 +237,68 @@ fn burn_from_as(
     from: &Address,
     amount: i128,
 ) -> Result<(), Failure> {
-    set_auth(
-        e,
-        signer,
-        &f.id,
-        "burn_from",
-        (spender.clone(), from.clone(), amount).into_val(e),
-    );
+    let minter = &f.actors[MINTER];
+    let mut signers = std::vec::Vec::new();
+    match signer {
+        Some(address) if address == spender => {
+            signers.push(address);
+            if minter != address {
+                signers.push(minter);
+            }
+        }
+        Some(address) => signers.push(address),
+        None => {}
+    }
+    burn_from_with_signers(e, f, &signers, spender, from, amount)
+}
+
+fn burn_from_with_signers(
+    e: &Env,
+    f: &Fixture,
+    signers: &[&Address],
+    spender: &Address,
+    from: &Address,
+    amount: i128,
+) -> Result<(), Failure> {
+    match signers {
+        [] => e.mock_auths(&[]),
+        [a] => {
+            let invoke = MockAuthInvoke {
+                contract: &f.id,
+                fn_name: "burn_from",
+                args: (spender.clone(), from.clone(), amount).into_val(e),
+                sub_invokes: &[],
+            };
+            e.mock_auths(&[MockAuth {
+                address: a,
+                invoke: &invoke,
+            }]);
+        }
+        [a, b, ..] => {
+            let invoke_a = MockAuthInvoke {
+                contract: &f.id,
+                fn_name: "burn_from",
+                args: (spender.clone(), from.clone(), amount).into_val(e),
+                sub_invokes: &[],
+            };
+            let invoke_b = MockAuthInvoke {
+                contract: &f.id,
+                fn_name: "burn_from",
+                args: (spender.clone(), from.clone(), amount).into_val(e),
+                sub_invokes: &[],
+            };
+            e.mock_auths(&[
+                MockAuth {
+                    address: a,
+                    invoke: &invoke_a,
+                },
+                MockAuth {
+                    address: b,
+                    invoke: &invoke_b,
+                },
+            ]);
+        }
+    }
     let result = f.client(e).try_burn_from(spender, from, &amount);
     outcome(result)
 }
@@ -1048,6 +1103,48 @@ fn burn_from_consumes_allowance_and_rolls_back_on_failure() {
         stored_allowance(&e, &f.id, holder, spender),
         Some((200, LEDGER + 10))
     );
+}
+
+#[test]
+fn burn_from_requires_minter_and_spender() {
+    let e = base_env();
+    let f = Fixture::new(&e);
+    let minter = &f.actors[MINTER];
+    let holder = &f.actors[HOLDER_A];
+    let spender = &f.actors[SPENDER];
+    assert!(register_as(&e, &f, Some(minter), holder).is_ok());
+    assert!(mint_as(&e, &f, Some(minter), holder, 100).is_ok());
+    assert!(approve_as(&e, &f, Some(holder), holder, spender, 40, LEDGER + 10).is_ok());
+    let rejected = auth_error();
+
+    assert_error(
+        burn_from_with_signers(&e, &f, &[spender], spender, holder, 10),
+        rejected,
+        "spender alone cannot burn",
+    );
+    assert_eq!(f.client(&e).balance(holder), 100);
+    assert_eq!(f.client(&e).allowance(holder, spender), 40);
+    assert_eq!(
+        stored_allowance(&e, &f.id, holder, spender),
+        Some((40, LEDGER + 10))
+    );
+
+    assert_error(
+        burn_from_with_signers(&e, &f, &[minter], spender, holder, 10),
+        rejected,
+        "minter alone cannot burn for a missing spender",
+    );
+    assert_error(
+        burn_from_with_signers(&e, &f, &[], spender, holder, 10),
+        rejected,
+        "no auth cannot burn",
+    );
+    assert_eq!(f.client(&e).balance(holder), 100);
+    assert_eq!(f.client(&e).allowance(holder, spender), 40);
+
+    assert!(burn_from_with_signers(&e, &f, &[spender, minter], spender, holder, 10).is_ok());
+    assert_eq!(f.client(&e).balance(holder), 90);
+    assert_eq!(f.client(&e).allowance(holder, spender), 30);
 }
 
 #[test]

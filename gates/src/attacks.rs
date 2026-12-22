@@ -3015,6 +3015,59 @@ fn pool_orphans_cap_boundaries_authorized() {
 }
 
 #[test]
+fn note_burn_from_needs_minter_and_cannot_strand_backing() {
+    let cf = CoverFixture::new_without_snapshots();
+    let f = &cf.f;
+    let maturity = f.env.ledger().timestamp() + 500;
+    let (escrow_id, borrower, _buyer, liquidator) = open_liquidation_loan(&cf, maturity);
+
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow_id);
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    fill_full_auction(&cf, &escrow_id, &liquidator);
+    let escrow = CoveredEscrowClient::new(&f.env, &escrow_id);
+    sign_settle(&f.env, &escrow_id, &borrower);
+    escrow.settle(&borrower, &0);
+    f.env.mock_all_auths();
+    let held = liquidator_withdraws_note(&cf, &liquidator);
+    assert_eq!(held, COLLATERAL);
+
+    let note = note::NoteClient::new(&f.env, &f.note.id);
+    note.approve(
+        &liquidator,
+        &liquidator,
+        &held,
+        &(f.env.ledger().sequence() + 1000),
+    );
+    assert_eq!(note.balance(&liquidator), held);
+    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+
+    let args = (liquidator.clone(), liquidator.clone(), held);
+    f.env.mock_auths(&[MockAuth {
+        address: &liquidator,
+        invoke: &MockAuthInvoke {
+            contract: &f.note.id,
+            fn_name: "burn_from",
+            args: args.into_val(&f.env),
+            sub_invokes: &[],
+        },
+    }]);
+    let rejected = note.try_burn_from(&liquidator, &liquidator, &held);
+    f.env.mock_all_auths();
+    assert_eq!(
+        rejected.err().unwrap().unwrap(),
+        Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction),
+        "a holder's spender cannot burn NOTE without the minter"
+    );
+    assert_eq!(note.balance(&liquidator), held);
+    assert_eq!(cf.cover.pooled_notes(), COLLATERAL);
+    assert_eq!(cf.cover.pooled_gated(), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&cf.cover_id), COLLATERAL);
+}
+
+#[test]
 fn redeem_stranger_cannot_burn_holders_note() {
     let cf = CoverFixture::new();
     let f = &cf.f;

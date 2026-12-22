@@ -243,7 +243,11 @@ impl TokenInterface for Note {
     }
 
     fn burn_from(e: Env, spender: Address, from: Address, amount: i128) {
-        spender.require_auth();
+        let config = load(&e);
+        config.minter.require_auth();
+        if spender != config.minter {
+            spender.require_auth();
+        }
         require_positive(&e, amount);
         spend_allowance(&e, &from, &spender, amount);
         let balance = read_balance(&e, &from);
