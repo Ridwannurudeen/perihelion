@@ -173,74 +173,18 @@ export function buildPendingReceipt(input: PendingReceiptInput): ActionReceipt {
   };
 }
 
-function parseOperationKey(key: string): { base: string; signer: string | null } {
-  const separator = key.lastIndexOf("|");
-  if (separator === -1) return { base: key, signer: null };
-  return { base: key.slice(0, separator), signer: key.slice(separator + 1) };
-}
-
-function openLoanBaseParts(base: string): string[] | null {
-  const parts = base.split(":");
-  if (parts.length !== 4 || parts[0] !== "open-loan") return null;
-  return parts;
-}
-
-function legacyOperationKeyMatches(
-  receipt: ActionReceipt,
-  operationKey: string,
-): boolean {
-  if (receipt.actionKey === undefined || receipt.operationMaturity !== undefined) {
-    return false;
-  }
-  const legacy = parseOperationKey(receipt.actionKey);
-  const operation = parseOperationKey(operationKey);
-  if (legacy.signer !== null) {
-    if (operation.signer === null || legacy.signer !== operation.signer) {
-      return false;
-    }
-  }
-  const legacyOpenLoan = openLoanBaseParts(legacy.base);
-  const operationOpenLoan = openLoanBaseParts(operation.base);
-  if (legacyOpenLoan && operationOpenLoan) {
-    // Round 3 recorded the absolute maturity in the fourth segment while
-    // round 4 records the requested term. With the same borrower, reserve and
-    // signer the two intents cannot be distinguished reliably, so keep
-    // blocking until the earlier operation resolves.
-    return (
-      legacyOpenLoan[1] === operationOpenLoan[1] &&
-      legacyOpenLoan[2] === operationOpenLoan[2]
-    );
-  }
-  return (
-    operation.base === legacy.base ||
-    operation.base.startsWith(`${legacy.base}:`)
-  );
-}
-
 /** A receipt with the same action key that still blocks a duplicate retry. */
 export function unresolvedReceiptForAction(
   receipts: readonly ActionReceipt[],
   actionKey: string,
-  scopedAction?: { action: string; scope: string; network: NetworkName },
 ): ActionReceipt | null {
-  const unresolved = receipts.filter(
-    (receipt) =>
-      Boolean(receipt.txHash) &&
-      (receipt.status === "pending" || receipt.status === "unknown"),
-  );
   return (
-    unresolved.find((receipt) => receipt.actionKey === actionKey) ??
-    unresolved.find(
+    receipts.find(
       (receipt) =>
-        legacyOperationKeyMatches(receipt, actionKey) ||
-        (receipt.actionKey === undefined &&
-          scopedAction !== undefined &&
-          receipt.legacy !== true &&
-          receipt.scope === scopedAction.scope &&
-          receipt.network === scopedAction.network &&
-          receipt.action === scopedAction.action),
-    ) ??
-    null
+        receipt.actionKey === actionKey &&
+        Boolean(receipt.txHash) &&
+        (receipt.status === "pending" || receipt.status === "unknown"),
+    ) ?? null
   );
 }
 
@@ -351,30 +295,18 @@ export class ActionRunner {
       // Reconcile the initially applicable receipts even if a background
       // recheck updates one of them while this retry is waiting.
       let candidates = this.deps.getReceipts();
-      const scopedAction = {
-        action: spec.action,
-        scope: this.deps.storageKey,
-        network: this.deps.deployment.network,
-      };
       for (;;) {
-        const blocker = unresolvedReceiptForAction(
-          candidates,
-          operationKey,
-          scopedAction,
-        );
+        const blocker = unresolvedReceiptForAction(candidates, operationKey);
         if (!blocker) break;
         const check = await this.deps.reconcile(blocker);
         if (!check || check.status !== "failed") {
           const hash = blocker.txHash
             ? `${blocker.txHash.slice(0, 10)}…`
             : "without a recorded hash";
-          const legacyBlocker = blocker.actionKey !== operationKey;
           this.deps.onBlocked?.(
             check?.status === "confirmed"
               ? `An earlier ${blocker.action} submission (tx ${hash}) confirmed on chain; refresh or retry once the receipt has updated.`
-              : legacyBlocker
-                ? `An earlier ${blocker.action} submission (tx ${hash}) was saved without full operation parameters and is still unresolved (${blocker.status}). The intended operation cannot be established as different, so retry is blocked until it confirms, fails on chain, or expires and the RPC's ledger history covers its validity window. ${blocker.summary}`
-                : `An earlier ${blocker.action} submission (tx ${hash}) is still unresolved (${blocker.status}). Retry is blocked until it confirms, fails on chain, or expires and the RPC's ledger history covers its validity window. ${blocker.summary}`,
+              : `An earlier ${blocker.action} submission (tx ${hash}) is still unresolved (${blocker.status}). Retry is blocked until it confirms, fails on chain, or expires and the RPC's ledger history covers its validity window. ${blocker.summary}`,
           );
           return null;
         }

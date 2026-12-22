@@ -112,12 +112,6 @@ function DeliveryResult({
         </span>
       </div>
       <p>{verdictExplanation(delivery.verdict)}</p>
-      {delivery.network === null ? (
-        <p className="field-hint">
-          Legacy result without a recorded network or deployment; shown without
-          an explorer link.
-        </p>
-      ) : null}
       <p className="field-hint">
         Browser-local attempt recorded {formatTimestamp(delivery.time / 1000)}.
       </p>
@@ -475,7 +469,6 @@ export function TitleMode({
   signerError,
   titleRefs,
   deliveries,
-  legacyDeliveries = {},
   titleHistory,
   onTrackTitleEscrow,
   performAction,
@@ -490,7 +483,6 @@ export function TitleMode({
   signerError?: string | null;
   titleRefs: LoanRef[];
   deliveries: TitleDeliveryHistory;
-  legacyDeliveries?: TitleDeliveryHistory;
   titleHistory: TitleHistoryView;
   onTrackTitleEscrow: (escrow: string) => string | null;
   performAction: PerformAction;
@@ -583,15 +575,6 @@ export function TitleMode({
       recordedCase: undefined,
     })),
   ];
-  const legacyEntries = Object.entries(legacyDeliveries).flatMap(
-    ([escrow, attempts]) =>
-      attempts.map((delivery, index) => ({
-        escrow,
-        delivery,
-        key: `${escrow}-legacy-${delivery.txHash || index}`,
-      })),
-  );
-
   return (
     <div className="title-mode">
       <section className="title-hero">
@@ -800,35 +783,6 @@ export function TitleMode({
                 })}
               </ul>
             )}
-
-            {legacyEntries.length > 0 ? (
-              <details className="legacy-title">
-                <summary>
-                  Earlier title results without a recorded deployment (
-                  {legacyEntries.length})
-                </summary>
-                <p className="field-hint">
-                  Saved before title history was scoped to a deployment. Kept
-                  separate and shown without explorer links.
-                </p>
-                <ul className="title-escrow-list">
-                  {legacyEntries.map(({ escrow, delivery, key }) => (
-                    <li key={key} className="title-escrow-item">
-                      <div className="title-escrow-top">
-                        <div>
-                          <div className="eyebrow">Legacy title escrow</div>
-                          <CodeChip
-                            value={escrow}
-                            display={shortAddress(escrow, 8, 6)}
-                          />
-                        </div>
-                      </div>
-                      <DeliveryResult delivery={delivery} />
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            ) : null}
 
             {latestReceipt ? (
               <ReceiptCard

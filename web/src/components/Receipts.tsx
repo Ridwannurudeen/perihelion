@@ -167,13 +167,11 @@ export function ReceiptCard({
 
 export function ReceiptFeed({
   receipts,
-  legacyReceipts = [],
   preview = false,
   unavailable = false,
   onRecheck,
 }: {
   receipts: ActionReceipt[];
-  legacyReceipts?: ActionReceipt[];
   preview?: boolean;
   unavailable?: boolean;
   onRecheck?: (receipt: ActionReceipt) => void;
@@ -245,36 +243,6 @@ export function ReceiptFeed({
           ))}
         </ol>
       )}
-      {legacyReceipts.length > 0 ? (
-        <details className="legacy-receipts">
-          <summary>
-            Earlier receipts without a recorded network ({legacyReceipts.length})
-          </summary>
-          <p className="feed-sub">
-            These were saved before receipts recorded their network or
-            deployment. They are kept separate and shown without explorer links.
-          </p>
-          <ul className="legacy-receipt-list">
-            {legacyReceipts.slice(0, 10).map((receipt) => (
-              <li key={receipt.id} className="feed-item">
-                <span className="feed-time">{clock(receipt.time)}</span>
-                <span className="feed-role">{ROLE_META[receipt.role].label}</span>
-                <span className="feed-body">
-                  <strong>{receipt.action}</strong>
-                  <span>{receipt.summary}</span>
-                </span>
-                <span className="feed-meta">
-                  {receipt.txHash ? (
-                    <TxLink hash={receipt.txHash} network={null} compact />
-                  ) : (
-                    <span className="feed-tag">{statusTag(receipt)}</span>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
     </section>
   );
 }

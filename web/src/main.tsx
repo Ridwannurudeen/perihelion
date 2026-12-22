@@ -29,12 +29,10 @@ async function loadConsole() {
   // Install Buffer before evaluating the generated Stellar bindings.
   const { Buffer } = await import("buffer");
   (window as Window & { Buffer?: typeof Buffer }).Buffer ??= Buffer;
-  const [app, storage] = await Promise.all([
+  const [app] = await Promise.all([
     import("./App"),
-    import("./lib/storage"),
     import("./styles.css"),
   ]);
-  storage.migrateLegacyStorage();
   return app;
 }
 

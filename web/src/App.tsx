@@ -10,7 +10,6 @@ import {
 import { Header, headerWalletPreviewMode, type AppTab } from "./components/Header";
 import { LandingIntro } from "./components/LandingIntro";
 import LiveProof from "./LiveProof";
-import { LegacySignerNotice } from "./components/LegacySignerNotice";
 import { LoanBoard } from "./components/LoanBoard";
 import { MarketStrip } from "./components/MarketStrip";
 import { ReceiptFeed } from "./components/Receipts";
@@ -59,8 +58,6 @@ import { RefreshCoordinator } from "./lib/refresh";
 import {
   STORAGE_KEYS,
   appendTitleDelivery,
-  loadLegacyReceipts,
-  loadLegacyTitleDeliveries,
   loadReceipts,
   loadStringList,
   loadTitleDeliveries,
@@ -354,15 +351,9 @@ function PerihelionApp({
   );
   const receiptsRef = useRef<ActionReceipt[]>([]);
   receiptsRef.current = receipts;
-  const [legacyReceipts] = useState<ActionReceipt[]>(() =>
-    loadLegacyReceipts(),
-  );
 
   const [titleDeliveries, setTitleDeliveries] = useState<TitleDeliveryHistory>(
     () => loadTitleDeliveries(titleStorageScope),
-  );
-  const [legacyTitleDeliveries] = useState<TitleDeliveryHistory>(() =>
-    loadLegacyTitleDeliveries(),
   );
   const titleHistory = useMemo(
     () => parseTitleHistory(embeddedTitleHistory()),
@@ -630,12 +621,6 @@ function PerihelionApp({
         onNetworkChange={onNetworkChange}
         wallet={{ wallet, deployment, preview: headerPreview }}
       />
-      <LegacySignerNotice
-        scope={storageKey}
-        networkLabel={NETWORK_LABEL[deployment.network]}
-        canRecoverPreviousTestnet={deployment.network === "testnet"}
-        onRecovered={() => window.location.reload()}
-      />
       {blockedMessage ? (
         <Notice
           tone="warn"
@@ -754,7 +739,6 @@ function PerihelionApp({
             signerError={data?.signerError ?? null}
             titleRefs={titleRefs}
             deliveries={titleDeliveries}
-            legacyDeliveries={legacyTitleDeliveries}
             titleHistory={titleHistory}
             onTrackTitleEscrow={trackTitleEscrow}
             performAction={performAction}
@@ -771,7 +755,6 @@ function PerihelionApp({
 
         <ReceiptFeed
           receipts={receipts}
-          legacyReceipts={legacyReceipts}
           preview={previewMode}
           unavailable={Boolean(dashboard.error) && data === null}
           onRecheck={(receipt) => {
