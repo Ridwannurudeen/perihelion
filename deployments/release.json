@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "product": "Perihelion",
-  "sourceRevision": "bffa2d04304c4fbc375ae9d64fb66589a538a07f",
-  "contractSourceRevision": "bffa2d04304c4fbc375ae9d64fb66589a538a07f",
+  "sourceRevision": "736143c34f6a1ebdabacee8f4db9c71a932285ce",
+  "contractSourceRevision": "736143c34f6a1ebdabacee8f4db9c71a932285ce",
   "demoSourceRevision": null,
   "notes": "Template hashes are the deterministic current-source builds checked by `make verify`. A deployedWasmHash is recorded only where an on-chain executable or recorded evidence established it; null means not deployed or not established.",
   "templates": {
@@ -48,6 +48,18 @@
       "wasm": "title_desk.wasm",
       "sha256": "df9d0ba3099d12cf398b45c9b3ab394a8dd75c9bf3be500e16f4e48936d1d920",
       "matchingRevision": "bffa2d04304c4fbc375ae9d64fb66589a538a07f"
+    },
+    "issuerController": {
+      "package": "issuer-controller",
+      "wasm": "issuer_controller.wasm",
+      "sha256": "6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522",
+      "matchingRevision": "736143c34f6a1ebdabacee8f4db9c71a932285ce"
+    },
+    "reserveQuote": {
+      "package": "reserve-quote",
+      "wasm": "reserve_quote.wasm",
+      "sha256": "4ee06ec3ea4ac91acf40140760175725b5686053515211d864a8fb6c3c0f7aa8",
+      "matchingRevision": "736143c34f6a1ebdabacee8f4db9c71a932285ce"
     }
   },
   "instances": [

@@ -56,7 +56,7 @@ def main():
     templates = release.get("templates")
     if not isinstance(templates, dict) or not templates:
         fail("templates must be a non-empty object")
-    required_templates = ("coveredEscrow", "titleEscrow", "poolGovernor", "cover", "note", "titleDesk")
+    required_templates = ("coveredEscrow", "titleEscrow", "poolGovernor", "cover", "note", "titleDesk", "issuerController", "reserveQuote")
     for name in required_templates:
         if name not in templates:
             fail(f"template {name} is missing")
@@ -109,7 +109,7 @@ def main():
 
     if not args.skip_built:
         wasm_dir = args.wasm_dir if os.path.isabs(args.wasm_dir) else os.path.join(root, args.wasm_dir)
-        for name in ("coveredEscrow", "titleEscrow", "poolGovernor", "cover", "note", "titleDesk"):
+        for name in ("coveredEscrow", "titleEscrow", "poolGovernor", "cover", "note", "titleDesk", "issuerController", "reserveQuote"):
             entry = templates[name]
             wasm_path = os.path.join(wasm_dir, entry["wasm"])
             if not os.path.isfile(wasm_path):

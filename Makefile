@@ -44,6 +44,8 @@ verify:
 	$(STELLAR) contract build --locked --package cover
 	$(STELLAR) contract build --locked --package note
 	$(STELLAR) contract build --locked --package title-desk
+	$(STELLAR) contract build --locked --package issuer-controller
+	$(STELLAR) contract build --locked --package reserve-quote
 	cmp $(WASM_DIR)/covered_escrow.wasm gates/testdata/covered_escrow.wasm
 	cmp $(WASM_DIR)/title_escrow.wasm contracts/title-desk/testdata/title_escrow.wasm
 	cmp $(WASM_DIR)/dealer_holder.wasm contracts/dealer-exit/testdata/dealer_holder.wasm
