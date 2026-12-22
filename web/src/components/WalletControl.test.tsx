@@ -670,7 +670,7 @@ describe("header wallet control", () => {
     let rendered = renderRoot(root, stores);
     rendered = await clickButton(root, stores, rendered, "Connect wallet");
     expect(rendered.text).toContain(
-      "Signing opens when the covered market deploys on testnet after the 26 Dec reserve unlock. Until then this page reads chain state only and sends no transactions.",
+      "Signing opens when the covered market deploys on testnet. Until then this page reads chain state only and sends no transactions.",
     );
     expect(chain.readWalletChain).toHaveBeenCalledWith(DEPLOYMENT, ADDRESS);
     expect(rendered.text).toContain("funded");

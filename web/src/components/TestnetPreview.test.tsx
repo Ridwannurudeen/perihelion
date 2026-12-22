@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { TestnetPreview } from "./TestnetPreview";
+import { TestnetPreview, prelaunchMessage } from "./TestnetPreview";
 import type { Deployment } from "../lib/deployment";
 import { NetworkProvider } from "../lib/network";
 import type { TestnetOverview } from "../lib/testnet";
@@ -45,23 +45,110 @@ const OVERVIEW: TestnetOverview = {
   rpcUrl: DEPLOYMENT.rpcUrl,
 };
 
-describe("testnet readiness card", () => {
-  it("labels the deployment and market readiness lists separately", () => {
-    const html = renderToStaticMarkup(
-      createElement(NetworkProvider, {
-        deployment: DEPLOYMENT,
-        children: createElement(TestnetPreview, {
-          overview: OVERVIEW,
-          deployment: DEPLOYMENT,
-          evidence: null,
-        }),
+const HASH_A = "a".repeat(64);
+const RECORDED = {
+  network: "testnet",
+  loans: {
+    A: {
+      status: "recorded",
+      verified: true,
+      cells: {
+        startingCollateral: "20 GATED",
+        reservedCash: "20 USDC",
+        borrowed: "17 USDC",
+        exit: "Repayment",
+      },
+      transactions: [
+        { label: "Repay", txHash: HASH_A, kind: "repayment", network: "testnet" },
+      ],
+      outcomes: { repayment: { status: "completed", txHash: HASH_A } },
+    },
+    B: { status: "pending" },
+  },
+};
+
+function render(deployment = DEPLOYMENT, overview = OVERVIEW): string {
+  return renderToStaticMarkup(
+    createElement(NetworkProvider, {
+      deployment,
+      children: createElement(TestnetPreview, {
+        overview,
+        deployment,
+        evidence: null,
       }),
+    }),
+  );
+}
+
+describe("prelaunch panel", () => {
+  it("shows the short plan copy, buttons and ledger line without a dark hero", () => {
+    const html = render();
+    expect(html).toContain("The four loans have not run yet.");
+    expect(html).toContain(
+      "The lending pool, the test price feed and the receipt contract are on Stellar testnet. The contracts that open covered loans are not. Until they are, you can test the rules of the contracts already there.",
     );
-    const deploymentHeading = html.indexOf("Deployment readiness");
-    const marketHeading = html.indexOf("Market readiness");
-    const readinessList = html.indexOf('class="readiness-list"');
-    expect(deploymentHeading).toBeGreaterThan(-1);
-    expect(marketHeading).toBeGreaterThan(deploymentHeading);
-    expect(readinessList).toBeGreaterThan(marketHeading);
+    expect(html).toContain('href="#live-proof"');
+    expect(html).toContain("Try the live contracts");
+    expect(html).toContain('href="/status#schedule"');
+    expect(html).toContain("See the plan");
+    expect(html).toContain("Read from testnet at ledger 6,374,173");
+    expect(html).not.toContain("prelaunch-chip");
+    expect(html).not.toContain("Market readiness");
+  });
+
+  it("keeps every detail card inside one closed Contract details section", () => {
+    const html = render();
+    expect(html).toContain('<details class="contract-details panel">');
+    expect(html).not.toMatch(/<details[^>]*open/);
+    expect(html).toContain(">Contract details</summary>");
+    expect(html).toContain("Deployment readiness");
+    expect(html).toContain("Pool status and reserves");
+    expect(html).toContain("Metadata");
+    expect(html).toContain("NOTE reserve");
+    expect(html).toContain("Oracle prices");
+  });
+
+  it("does not invent a date when the reserve unlock field is missing", () => {
+    const html = render();
+    expect(html).not.toContain("26 Dec");
+    expect(html).not.toContain("after unlock");
+    expect(html).toContain("waiting for the reserve unlock");
+
+    const withDate: Deployment = {
+      ...DEPLOYMENT,
+      noteReserve: { unlockAt: "2026-12-26T13:47:55Z" },
+    };
+    expect(render(withDate)).toContain("waiting · after 26 Dec unlock");
+  });
+
+  it("derives the panel state from evidence and deployed contracts", () => {
+    const panel = prelaunchMessage({ overview: OVERVIEW, evidence: null });
+    expect(panel.title).toBe("The four loans have not run yet.");
+    expect(panel.body).toContain("The contracts that open covered loans are not.");
+    const parsed = {
+      loaded: true,
+      error: null,
+      generatedAt: null,
+      sourceRevision: null,
+      network: "testnet",
+      states: {},
+      loans: {
+        A: {
+          status: "recorded" as const,
+          cells: { borrowed: "17 USDC" },
+          transactions: [],
+          outcomes: {},
+        },
+        B: {
+          status: "pending" as const,
+          cells: {},
+          transactions: [],
+          outcomes: {},
+        },
+      },
+    };
+    const ran = prelaunchMessage({ overview: OVERVIEW, evidence: parsed });
+    expect(ran.title).toBe("Covered loans have run on Stellar testnet.");
+    expect(ran.body).not.toContain("Until they are");
   });
 });

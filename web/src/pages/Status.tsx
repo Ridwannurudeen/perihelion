@@ -43,13 +43,13 @@ const STATE_LABELS: Array<[string, string]> = [
 
 const PENDING_STATES: Record<string, string> = {
   reserve:
-    "Queued; the seven-day Blend timelock ends 26 Dec 2026 at 13:47:55 UTC. Live state is read on the app preview.",
+    "Not recorded in the evidence file. Live state is read on the app preview.",
   deployment:
-    "Cover and governor deploy after the reserve unlocks. Live state is read on the app preview.",
+    "Not recorded in the evidence file. Live state is read on the app preview.",
   authorization:
-    "Issuer must authorize the cover on GATED before origination.",
+    "Not recorded in the evidence file. The issuer must authorize the cover on GATED before origination.",
   origination:
-    "Waits on the applied NOTE reserve, deployed cover and governor, and cover authorization.",
+    "Not recorded in the evidence file. Waits on the applied NOTE reserve, deployed cover and governor, and cover authorization.",
 };
 
 function shortHash(hash: string): string {
@@ -93,7 +93,7 @@ export default function Status({ rawEvidence }: StatusProps) {
         </p>
         {!evidence.loaded ? (
           <p className="trace-pending" role="status">
-            <strong>Pending · runs 26–27 Dec.</strong>{" "}
+            <strong>Pending · no recorded testnet evidence yet.</strong>{" "}
             {evidence.error
               ? `Evidence could not be read (${evidence.error}); no values are shown.`
               : "No generated evidence is published yet, so no result values or transaction links are shown."}
@@ -146,8 +146,7 @@ export default function Status({ rawEvidence }: StatusProps) {
               <h3>Loan {loan} observed transactions</h3>
               {record.transactions.length === 0 ? (
                 <p className="trace-pending-cell">
-                  Pending · runs 26–27 Dec. No transaction is listed for Loan{" "}
-                  {loan} yet.
+                  Pending. No transaction is listed for Loan {loan} yet.
                 </p>
               ) : (
                 <ul>

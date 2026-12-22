@@ -125,9 +125,7 @@ describe("deployment state copy", () => {
         }),
       }),
     );
-    expect(rendered).toContain(
-      "planned address · deploys after 26 Dec unlock",
-    );
+    expect(rendered).toContain("planned address · not deployed yet");
     expect(rendered).toContain("Planned addresses are not on chain yet.");
     expect(rendered).not.toContain(
       `https://stellar.expert/explorer/testnet/contract/${deployment.contracts.cover}`,
@@ -170,7 +168,7 @@ describe("deployment state copy", () => {
     expect(rendered).not.toContain(
       "Planned addresses are not on chain yet.",
     );
-    expect(rendered).not.toContain("deploys after 26 Dec unlock");
+    expect(rendered).not.toContain("planned address · not deployed yet");
     expect(rendered).toContain(
       `https://stellar.expert/explorer/testnet/contract/${deployment.contracts.cover}`,
     );
@@ -267,7 +265,7 @@ describe("deployment state copy", () => {
       }),
     );
     expect(rendered).toContain("make demo NETWORK=testnet");
-    expect(rendered).toContain("26 Dec NOTE reserve unlock");
+    expect(rendered).toContain("covered-market demo on Stellar Testnet");
     expect(rendered).toContain("Stellar Testnet");
     expect(rendered).toContain("Varial (formerly Freighter)");
     expect(rendered).not.toContain("or Freighter");

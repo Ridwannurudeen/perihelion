@@ -85,7 +85,7 @@ describe("receipt expiry presentation", () => {
       createElement(ReceiptFeed, { receipts: [], preview: true }),
     );
     expect(preview).toContain(
-      "Signing opens when the covered market deploys after the 26 Dec reserve unlock. Receipts will appear here.",
+      "Signing opens when the covered market deploys. Receipts will appear here.",
     );
     expect(preview).not.toContain("Use a role console");
     expect(preview).toContain(

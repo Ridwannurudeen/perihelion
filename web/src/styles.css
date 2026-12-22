@@ -511,6 +511,54 @@ a {
   flex: 1;
 }
 
+.mobile-status {
+  display: none;
+}
+
+.mobile-network-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  background: var(--paper-deep);
+  border-radius: 8px;
+}
+
+.mobile-switch-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 6px 9px;
+  cursor: pointer;
+}
+
+.mobile-switch-btn.active {
+  color: var(--ink);
+  background: var(--paper-bright);
+  box-shadow: var(--shadow-soft);
+}
+
+.mobile-network-pill {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mobile-updated {
+  flex: 1 1 100%;
+  order: 4;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.mobile-refresh {
+  margin-left: auto;
+}
+
 .panel {
   background: var(--paper-bright);
   border: 1px solid var(--rule);
@@ -624,7 +672,6 @@ a {
   gap: 18px;
 }
 
-.prelaunch-hero,
 .title-hero,
 .market-strip {
   background: var(--ink);
@@ -633,105 +680,110 @@ a {
   padding: clamp(24px, 2.5vw, 36px);
 }
 
-.prelaunch-hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(330px, 1fr);
-  gap: 24px 6%;
-  align-items: center;
-}
-
-.prelaunch-hero-copy .eyebrow,
 .title-hero-copy .eyebrow {
   color: var(--gold);
 }
 
-.prelaunch-hero h1 {
-  margin: 0 0 6px;
+.prelaunch-panel {
+  padding: clamp(20px, 3vw, 32px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.prelaunch-panel h1 {
+  margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(30px, 3vw, 44px);
+  font-size: clamp(28px, 3vw, 40px);
   font-weight: 600;
   line-height: 1.08;
 }
 
-.prelaunch-lede {
-  margin: 8px 0 16px;
+.prelaunch-body {
+  margin: 0;
   max-width: 68ch;
   font-size: 15px;
   line-height: 1.55;
-  color: var(--rule);
+  color: var(--ink-soft);
 }
 
-.prelaunch-facts {
+.prelaunch-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 10px 16px;
+  margin-top: 4px;
 }
 
-.prelaunch-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 5px 9px;
-  border-radius: 7px;
-  font-size: 14px;
-  color: var(--paper);
-  background: #393632;
+.prelaunch-actions .launch,
+.prelaunch-actions .trace-link {
+  min-height: 44px;
+  padding: 11px 20px;
+  font-size: 15px;
 }
 
-.prelaunch-chip-countdown {
-  color: #ffcdac;
-  background: #5a3323;
+.prelaunch-ledger {
+  margin: 4px 0 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted);
 }
 
-.prelaunch-chip-ready {
-  color: #c6f0dd;
-  background: #194430;
+.contract-details {
+  padding: 0;
 }
 
-.prelaunch-deploy-list .eyebrow {
-  font-size: 18px;
-  color: var(--paper);
-  margin-bottom: 10px;
+.contract-details > summary {
+  cursor: pointer;
+  padding: 16px 20px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
 }
 
-.prelaunch-deploy-list .readiness-eyebrow {
-  margin-top: 18px;
+.contract-details > summary:focus-visible {
+  outline: 3px solid #275b94;
+  outline-offset: 4px;
 }
 
-.prelaunch-deploy-list ul {
+.contract-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 0 20px 20px;
+}
+
+.deploy-readiness-list {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.prelaunch-deploy-list li {
+.deploy-readiness-list li {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
   gap: 12px;
   padding: 9px 0;
-  border-top: 1px solid #49443f;
+  border-top: 1px solid var(--rule);
 }
 
-.prelaunch-deploy-list li:last-child {
-  padding-bottom: 0;
+.deploy-readiness-list li span {
+  color: var(--muted);
 }
 
-.prelaunch-deploy-list li span {
-  color: var(--rule);
-}
-
-.prelaunch-deploy-list li strong {
+.deploy-readiness-list li strong {
   font-size: 14px;
   font-weight: 500;
   text-align: right;
 }
 
-.prelaunch-deploy-list li strong.ready {
-  color: #9ce2b7;
+.deploy-readiness-list li strong.ready {
+  color: #1e6b44;
 }
 
-.prelaunch-deploy-list li strong.waiting {
-  color: var(--gold);
+.deploy-readiness-list li strong.waiting {
+  color: #7a4a00;
 }
 
 .testnet-grid {
@@ -3216,8 +3268,7 @@ a {
     max-width: 640px;
   }
 
-  .testnet-grid,
-  .prelaunch-hero {
+  .testnet-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -3265,12 +3316,13 @@ a {
   .header-inner {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 10px 6px;
-    padding: 12px 14px;
+    align-items: center;
+    gap: 8px 6px;
+    padding: 10px 14px;
   }
 
   .brand {
-    grid-column: 1 / 3;
+    grid-column: 1;
     grid-row: 1;
     gap: 5px;
   }
@@ -3283,20 +3335,10 @@ a {
     font-size: 11px;
   }
 
-  .network-switch {
-    grid-column: 3;
-    grid-row: 1;
-    justify-self: end;
-  }
-
-  .network-switch-btn {
-    padding: 9px 6px;
-    font-size: 13px;
-  }
-
   .main-tabs {
     grid-column: 1 / -1;
     grid-row: 2;
+    width: 100%;
   }
 
   .main-tab {
@@ -3308,22 +3350,16 @@ a {
     display: contents;
   }
 
-  .network-pill {
-    grid-column: 1;
-    grid-row: 3;
-    font-size: 12px;
+  .header-status > .network-switch,
+  .header-status > .network-pill,
+  .header-status > .updated-label,
+  .header-status > .btn-header {
+    display: none;
   }
 
-  .updated-label {
-    grid-column: 1 / -1;
-    grid-row: 4;
-    font-size: 11px;
-    white-space: normal;
-  }
-
-  .btn-header {
+  .header-status > .wallet-control {
     grid-column: 3;
-    grid-row: 3;
+    grid-row: 1;
     justify-self: end;
   }
 
@@ -3361,6 +3397,13 @@ a {
   .workspace {
     padding: 12px 14px 34px;
     gap: 14px;
+  }
+
+  .mobile-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
   }
 
   .market-strip {
@@ -3527,7 +3570,7 @@ a {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .prelaunch-hero {
+  .prelaunch-panel {
     padding: 18px 16px;
   }
 }
@@ -3547,7 +3590,7 @@ a {
     font-size: 12px;
   }
 
-  .prelaunch-deploy-list li {
+  .deploy-readiness-list li {
     flex-wrap: wrap;
     gap: 4px;
   }
@@ -3559,20 +3602,11 @@ a {
 
 @media (max-width: 359px) {
   .header-inner {
-    grid-template-columns: auto auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
   }
 
-  .brand {
-    grid-column: 1;
-  }
-
-  .updated-label {
-    grid-column: 1;
-  }
-
-  .btn-header {
-    grid-column: 2;
-    grid-row: 2 / span 2;
+  .brand-sub {
+    display: none;
   }
 }
 
@@ -4168,12 +4202,6 @@ a {
 
 @media (max-width: 760px) {
   .wallet-control {
-    grid-column: 1 / -1;
-    grid-row: 4;
     justify-self: end;
-  }
-
-  .updated-label {
-    grid-row: 5;
   }
 }
