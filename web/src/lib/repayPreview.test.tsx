@@ -175,10 +175,10 @@ function context(
       activeSignerIssue: null,
       issueForRole: () => null,
       slotsError: null,
-      generateLocalKey: () => {},
+      generateLocalKey: () => ({ ok: true }),
       importSecret: () => ({ ok: true }),
       connectFreighter: async () => ({ ok: true }),
-      clearSigner: () => {},
+      clearSigner: () => ({ ok: true }),
       resolveSigner: () => null,
     },
     actionCtx: overrides.active

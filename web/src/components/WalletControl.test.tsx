@@ -150,10 +150,10 @@ function makeWallet(overrides: Partial<WalletApi> = {}): WalletApi {
     },
     activeSignerIssue: null,
     issueForRole: () => null,
-    generateLocalKey: () => undefined,
+    generateLocalKey: () => ({ ok: true }),
     importSecret: () => ({ ok: true }),
     connectFreighter,
-    clearSigner: () => undefined,
+    clearSigner: () => ({ ok: true }),
     resolveSigner: () => null,
     ...overrides,
   };
