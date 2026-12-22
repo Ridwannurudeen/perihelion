@@ -59,6 +59,10 @@ describe("LiveProof", () => {
     const html = renderToStaticMarkup(createElement(LiveProof, { reads: READS }));
     expect(html).toContain("Ask the live contracts.");
     expect(html).toContain("Can a stranger receive the loan receipt?");
+    expect(html).toContain(
+      "When a covered loan opens, Blend holds a receipt for the shares, called NOTE. Only the lending pool and registered accounts may hold one. This asks the live contract to send one to an account that is not registered.",
+    );
+    expect(html).not.toContain("cover has registered");
     expect(html).toContain("A separate tool: share delivery");
     expect(html).toContain("A share delivery failed. Whose side was it?");
     expect(html).toContain("Only the desk&#x27;s admin can send this call for real.");
@@ -76,6 +80,7 @@ describe("LiveProof", () => {
     expect(html).not.toContain("UnderwriterSide");
     expect(html).not.toContain("Ledger ");
     expect(html).not.toContain("The pool holds no NOTE yet");
+    expect(html).not.toContain("No loan is open, so the pool holds no receipts yet");
   });
 
   it("hides the share delivery card and uses one column when no title case is embedded", () => {

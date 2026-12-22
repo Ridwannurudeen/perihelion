@@ -106,7 +106,7 @@
   cursor: pointer;
 }
 
-.proof-btn:hover:not(:disabled) {
+.proof-btn:hover:not([aria-disabled="true"]) {
   background: #f7f4ed;
 }
 
@@ -116,12 +116,12 @@
   color: var(--paper, #faf9f5);
 }
 
-.proof-btn[aria-pressed="true"]:hover:not(:disabled) {
+.proof-btn[aria-pressed="true"]:hover:not([aria-disabled="true"]) {
   background: var(--ink, #201e1b);
   color: var(--paper, #faf9f5);
 }
 
-.proof-btn:disabled {
+.proof-btn[aria-disabled="true"] {
   cursor: wait;
   opacity: 0.65;
 }
