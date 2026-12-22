@@ -147,14 +147,20 @@ async function openLoan(ctx, label, reserve, collateral, borrow, maturity) {
   const escrowAsBorrower = new EscrowClient(
     clientOptions(deployment, escrow, borrower),
   );
-  await send(
-    await escrowAsBorrower.open({
-      collateral_amount: collateral,
-      borrow_amount: borrow,
-    }),
-    `${label}_open`,
-    state,
-  );
+  const openEscrow = await escrowAsBorrower.open({
+    collateral_amount: collateral,
+    borrow_amount: borrow,
+  });
+  const openSigners = new Map([
+    [borrower.publicKey(), borrower],
+    [buyer.publicKey(), buyer],
+  ]);
+  for (const address of openEscrow.needsNonInvokerSigningBy()) {
+    const signer = openSigners.get(address);
+    if (!signer) fail(`${label}_open: unexpected auth signer ${address}`);
+    await openEscrow.signAuthEntries({ address, signAuthEntry: signer });
+  }
+  await send(openEscrow, `${label}_open`, state);
   return escrow;
 }
 
@@ -215,8 +221,13 @@ async function prepare(localDir) {
   const oracle = await ContractClient.from(
     clientOptions(deployment, deployment.contracts.oracle, admin),
   );
+  const oracleDecimals = Number((await oracle.decimals()).result);
+  if (oracleDecimals !== 14) fail(`oracle decimals ${oracleDecimals}, expected 14`);
+  const oracleOne = 10n ** BigInt(oracleDecimals);
   await send(
-    await oracle.set_price_stable({ prices: [ONE, 9_000_000n] }),
+    await oracle.set_price_stable({
+      prices: [oracleOne, (oracleOne * 9n) / 10n],
+    }),
     "oracle_price_drop",
     state,
   );

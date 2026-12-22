@@ -510,9 +510,38 @@ export async function openCoveredLoanViaUi(
   return escrow;
 }
 
+export function readOracleDecimals(oracle: string): number {
+  const run = stellar([
+    "contract",
+    "invoke",
+    "--network",
+    "local",
+    "--source",
+    "perihelion-local-admin",
+    "--send=no",
+    "--id",
+    oracle,
+    "--",
+    "decimals",
+  ]);
+  const decimals = Number(run.stdout.trim().replace(/^"|"$/g, ""));
+  if (!Number.isSafeInteger(decimals) || decimals < 7 || decimals > 18) {
+    throw new Error(`oracle returned invalid decimals: ${run.stdout}`);
+  }
+  return decimals;
+}
+
+/**
+ * Set the mock oracle to a 1.00 USDC quote and `notePrice` quoted in the
+ * 7-decimal token unit. The raw oracle price is scaled by the decimals read
+ * from the oracle contract (the new pool uses 14, never an assumed 7).
+ */
 export async function setOraclePrice(notePrice: bigint): Promise<string> {
   const dep = deployment();
   if (!dep.contracts.oracle) throw new Error("no oracle in deployment");
+  const decimals = readOracleDecimals(dep.contracts.oracle);
+  const oracleOne = 10n ** BigInt(decimals);
+  const rawNotePrice = notePrice * 10n ** BigInt(decimals - 7);
   const run = stellar([
     "contract",
     "invoke",
@@ -525,11 +554,11 @@ export async function setOraclePrice(notePrice: bigint): Promise<string> {
     "--",
     "set_price_stable",
     "--prices",
-    JSON.stringify([ONE.toString(), notePrice.toString()]),
+    JSON.stringify([oracleOne.toString(), rawNotePrice.toString()]),
   ]);
   const hash = extractTxHash(run.output);
   console.log(
-    `[setup tx] oracle set_price_stable ${notePrice.toString()}: ${hash}`,
+    `[setup tx] oracle set_price_stable ${rawNotePrice.toString()} (${decimals} decimals): ${hash}`,
   );
   return hash;
 }

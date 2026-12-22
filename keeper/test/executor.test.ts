@@ -240,6 +240,26 @@ describe("simulate before send", () => {
     expect(text).not.toContain("PayoutBelowMin");
   });
 
+  it("logs a TopupTooLow settle skip without sending and names the error", async () => {
+    const lines: string[] = [];
+    const settle: SettleAction = {
+      kind: "settle",
+      escrow: "CESCROW",
+      maxTopup: 0n,
+      auctionBlock: 500,
+      reason: "live liquidation auction",
+    };
+    const tx = call({
+      simulation: { error: "HostError: Error(Contract, #5)" },
+    });
+    const outcome = await simulateThenSend(settle, loggerInto(lines), async () => tx);
+    expect(outcome.status).toBe("simulation_rejected");
+    expect(tx.sends).toBe(0);
+    const text = lines.join("\n");
+    expect(text).toContain("skipped=TopupTooLow");
+    expect(text).toContain("errorName=TopupTooLow");
+  });
+
   it("logs the stale ledger and skips settle when simulation fails with AuctionDecaying", async () => {
     const lines: string[] = [];
     const settle: SettleAction = {

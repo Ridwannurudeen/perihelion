@@ -2,7 +2,7 @@
 
 This document covers the Soroban contracts in `contracts/` in this checkout (documented at `12e3b2a`, based on the `7d998f1` core that contains the merges `fa2cf91` and `35107d3` and the formatting commits `74d84ce` and `7d998f1`). The experimental local-only `reserve-quote`, `dealer-exit`, `dealer-holder` and `valuation-guard` crates are outside its scope; `README.md` describes them. Tests run against Blend v2's unmodified wasm pinned in `blend-wasm/`. Testnet evidence in this checkout is the recorded transactions in `docs/testnet/gate-a.md`, `docs/testnet/gate-f.md`, `docs/testnet/gate-ctl.md`, `scripts/testnet/gate_a.txs`, `scripts/testnet/gate_f.txs` and `scripts/testnet/gate_ctl.txs`. The testnet NOTE contract is deployed (tx `4af80239b0d1a2ffe4f158061f9d1ea8c601303a79ad8d09183a974e20edab4b`, wasm `7ced86fcf8dbbd1140d4e4a99d63266ab738addeac058582571ce4cdd3d5a26d`) and the NOTE reserve is queued to unlock `2026-12-26T13:47:55Z`; see below.
 
-Two internal security reviews ran on 2026-12-19; AI agents ran the reviews. No human audit has been done. This file is a point-in-time record. The governor hardening policy (`297db57`, `b65e977`) and the on-ice/frozen auction fix (`ef8c6ef`, `e3407e5`, `9d77bfa`, `a79f62c`) are merged in the core; F9-F12 below are fixed on this branch and pinned by tests.
+AI agents ran two automated reviews on 19 December 2026. No human audit and no external audit has been done. This file is a point-in-time record. The governor hardening policy (`297db57`, `b65e977`) and the on-ice/frozen auction fix (`ef8c6ef`, `e3407e5`, `9d77bfa`, `a79f62c`) are merged in the core; F9-F12 below are fixed on this branch and pinned by tests.
 
 ## How the reviews were run
 
@@ -20,7 +20,7 @@ Severity is the finder's rating unless noted. Status values are `fixed` (fix com
 - Clawback losses do not automatically become shared. A loss from an unsynchronized escrow enters the shared redemption rate only after that loan's orphans are successfully synced; a loss from the cover's pooled GATED lowers the rate immediately. A frozen escrow's orphans cannot be synced until it is thawed, so use the issuer clawback procedure under Known limits before clawing back a frozen escrow.
 - NOTE is not fully SEP-41 event compliant. It implements token operations without the standard Stellar token event stream.
 - We do not have a regulated issuer integration. We demonstrate an issuer-controlled test asset and publish [issuer integration assessments](docs/pilot.md); no issuer approval or partnership exists.
-- No human audit has been done. AI agents ran the internal reviews and extensive tests are documented here.
+- AI agents ran two automated reviews on 19 December 2026. No human audit and no external audit has been done. Extensive tests are documented here.
 - The testnet deployment does not match the latest source everywhere. The testnet NOTE is the earlier `7ced86fc` build, the recorded gate (f) title-escrow artifact `c4e8da4c` matched the fixture at `1d751e1` while the current fixture is `5d5b2b23`, and cover, covered escrow and governor are not deployed yet; see [docs/integration.md](docs/integration.md#3-version-and-artifact-compatibility).
 
 ## Threat model

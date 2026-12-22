@@ -26,6 +26,7 @@ export STELLAR_RPC_URL="$RPC"
 export STELLAR_NETWORK_PASSPHRASE="$PASS"
 
 ONE=10000000
+ORACLE_ONE=100000000000000
 mkdir -p "$LOCAL_DIR"
 LOG="$LOCAL_DIR/setup.log"
 : >"$LOG"
@@ -278,7 +279,7 @@ ORACLE=$(deploy_contract oracle_deploy "$ADMIN_KEY" "$ROOT/blend-wasm/oracle_moc
 
 POOL_OUT=$(run pool_deploy "$S" contract invoke --source "$ADMIN_KEY" --id "$FACTORY" -- deploy \
   --admin "$ADMIN_ADDR" --name Covered --salt "$SALT_POOL" --oracle "$ORACLE" \
-  --backstop_take_rate 1000000 --max_positions 4 --min_collateral "$ONE")
+  --backstop_take_rate 1000000 --max_positions 4 --min_collateral "$ORACLE_ONE")
 POOL=$(printf '%s\n' "$POOL_OUT" | tr -d '"\r' | head -n1 | tr -d '[:space:]')
 [[ $POOL =~ ^C[A-Z2-7]{55}$ ]] || { say "pool deploy returned '$POOL_OUT'"; exit 1; }
 
@@ -288,9 +289,9 @@ NOTE=$(deploy_contract note_deploy "$ADMIN_KEY" "$WASM_DIR/note.wasm" "$SALT_NOT
 invoke oracle_set_data "$ADMIN_KEY" "$ORACLE" set_data \
   --admin "$ADMIN_ADDR" --base '{"Other":"USD"}' \
   --assets "[{\"Stellar\":\"$USDC\"},{\"Stellar\":\"$NOTE\"}]" \
-  --decimals 7 --resolution 300 >/dev/null
+  --decimals 14 --resolution 300 >/dev/null
 invoke oracle_set_price "$ADMIN_KEY" "$ORACLE" set_price_stable \
-  --prices "[\"$ONE\",\"$ONE\"]" >/dev/null
+  --prices "[\"$ORACLE_ONE\",\"$ORACLE_ONE\"]" >/dev/null
 
 reserve_config() {
   printf '{"decimals":7,"c_factor":%s,"l_factor":%s,"util":%s,"max_util":%s,"r_base":100000,"r_one":500000,"r_two":5000000,"r_three":15000000,"reactivity":20,"index":%s,"supply_cap":"170141183460469231731687303715884105727","enabled":true}' "$2" "$3" "$4" "$5" "$1"
@@ -371,12 +372,11 @@ with open(os.path.join(local_dir, "deployment.json"), "w", encoding="utf-8") as 
     f.write("\n")
 PY
 
-python3 - "$LOCAL_DIR" \
+python3 - "$LOCAL_DIR" "$S" \
   "$ADMIN_KEY" "$GISS_KEY" "$WHALE_KEY" "$BORROWER_KEY" "$BUYER_KEY" "$LIQUIDATOR_KEY" "$KEEPER_KEY" <<'PY'
 import json, os, subprocess, sys
-local_dir = sys.argv[1]
-stellar = os.environ.get("STELLAR", os.path.expanduser("~/.local/bin/stellar"))
-names = sys.argv[2:]
+local_dir, stellar = sys.argv[1:3]
+names = sys.argv[3:]
 keys = {}
 for name in names:
     role = "issuer" if name.endswith("-gissuer") else name.replace("perihelion-kpr-", "")

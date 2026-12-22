@@ -62,6 +62,7 @@ WASM_DIR=$(mktemp -d)
 trap 'rm -rf "$WASM_DIR"' EXIT
 
 ONE=10000000
+ORACLE_ONE=100000000000000
 USDC_SUPPLY=$((100000 * ONE))
 
 # Identity names are local-only; they never collide with the testnet names.
@@ -508,7 +509,7 @@ stage_market() {
     local id
     id=$(invoke pool_deploy "$ADMIN_KEY" "$FACTORY" deploy \
       --admin "$ADMIN_ADDR" --name Covered --salt "$SALT_POOL_CREATE" --oracle "$ORACLE" \
-      --backstop_take_rate 1000000 --max_positions 4 --min_collateral "$ONE" |
+      --backstop_take_rate 1000000 --max_positions 4 --min_collateral "$ORACLE_ONE" |
       tr -d '"\r' | head -n1 | tr -d '[:space:]')
     save_contract POOL "$id"
   fi
@@ -524,7 +525,7 @@ stage_market() {
     invoke oracle_set_data "$ADMIN_KEY" "$ORACLE" set_data \
       --admin "$ADMIN_ADDR" --base '{"Other":"USD"}' \
       --assets "[{\"Stellar\":\"$USDC\"},{\"Stellar\":\"$NOTE\"}]" \
-      --decimals 7 --resolution 300 >/dev/null
+      --decimals 14 --resolution 300 >/dev/null
     save ORACLE_DATA_SET 1
   fi
 
@@ -571,7 +572,7 @@ stage_market() {
 refresh_oracle_price() {
   # Blend rejects prices older than 24 hours; refresh on every run.
   invoke oracle_set_price "$ADMIN_KEY" "$ORACLE" set_price_stable \
-    --prices "[\"$ONE\",\"$ONE\"]" >/dev/null
+    --prices "[\"$ORACLE_ONE\",\"$ORACLE_ONE\"]" >/dev/null
 }
 
 # ---------------------------------------------------------------- governor + cover
