@@ -48,7 +48,7 @@ import { TxLink, CodeChip, Field, Notice, Spinner } from "./ui";
 const VERDICT_LEGEND: Array<{ verdict: TitleVerdict; rule: string }> = [
   {
     verdict: "Delivered",
-    rule: "The pull succeeded; the underwriter's shares reached the recipient.",
+    rule: "The pull succeeded; the sender's shares reached the receiver.",
   },
   {
     verdict: "BorrowerSide",
@@ -240,7 +240,7 @@ export function TitleHistoryPanel({
             </p>
           </details>
           <p className="title-history-note">
-            The current desk source also rejects an issuer underwriter at
+            The current desk source also rejects an issuer as the sender at
             opening with <code>DeskError.IssuerUnderwriter (#9103)</code>; case
             4 ran on the historical desk wasm before that check existed. Cases
             1, 2 and 3 returned the same pull code #10 or #13 with different
@@ -335,14 +335,14 @@ function ReadinessChecks({ report }: { report: TitleReadinessReport }) {
         </div>
       </div>
       <p className="field-hint">
-        Escrow terms: {report.shares.toString()} stroops of shares · underwriter{" "}
-        <code>{shortAddress(report.underwriter, 8, 6)}</code> · recipient{" "}
+        Escrow terms: {report.shares.toString()} stroops of shares · sender{" "}
+        <code>{shortAddress(report.underwriter, 8, 6)}</code> · receiver{" "}
         <code>{shortAddress(report.recipient, 8, 6)}</code> · asset{" "}
         <code>{shortAddress(report.asset, 8, 6)}</code>.
       </p>
       <div className="inline-figures">
         <span>
-          Available seller shares{" "}
+          Available sender shares{" "}
           <strong>
             {report.availableSellerShares === null
               ? "unknown"
@@ -587,12 +587,12 @@ export function TitleMode({
           <div className="eyebrow">Who is at fault? · title mode</div>
           <h1>One call. Pull, probe, and name the side that failed.</h1>
           <p className="title-lede">
-            The same error can mean the seller locked the shares or the buyer
+            The same error can mean the sender locked the shares or the receiver
             cannot receive them. This contract tells the two apart in one call.
           </p>
           <p className="title-rule">
-            <code>TitleDesk.deliver(escrow)</code> pulls the underwriter&apos;s
-            shares to the borrower&apos;s chosen recipient. If the pull fails on
+            <code>TitleDesk.deliver(escrow)</code> pulls the sender&apos;s shares
+            to the receiver. If the pull fails on
             a Stellar Asset Contract fault, the desk probes the escrow in the
             same invocation, so nothing can change in between. The verdict is
             returned by the transaction itself.
@@ -837,7 +837,7 @@ export function TitleMode({
                 liabilities separately.
               </li>
               <li>
-                The underwriter must not be the asset's issuer; the current desk
+                The sender must not be the asset's issuer; the current desk
                 enforces this at opening with{" "}
                 <code>DeskError.IssuerUnderwriter (#9103)</code>. The historical
                 testnet desk in the recorded evidence predates that check.

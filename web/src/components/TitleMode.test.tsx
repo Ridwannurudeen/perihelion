@@ -85,7 +85,7 @@ describe("title mode page", () => {
   it("opens with the plain explanation of the two sides", () => {
     const html = render();
     expect(html).toContain(
-      "The same error can mean the seller locked the shares or the buyer cannot receive them. This contract tells the two apart in one call.",
+      "The same error can mean the sender locked the shares or the receiver cannot receive them. This contract tells the two apart in one call.",
     );
   });
 
@@ -93,9 +93,9 @@ describe("title mode page", () => {
     const html = render();
     const items = html.match(/class="title-escrow-item"/g) ?? [];
     expect(items.length).toBeGreaterThanOrEqual(3);
-    expect(html).toContain("Seller&#x27;s shares are locked by a sell offer");
-    expect(html).toContain("Buyer&#x27;s trustline limit is too low");
-    expect(html).toContain("Buyer has no trustline");
+    expect(html).toContain("Shares tied up in a sell order");
+    expect(html).toContain("Receiver&#x27;s limit too low");
+    expect(html).toContain("Receiver not set up");
     expect(html).toContain(
       "CA7U5XLM5BI2W2NVB7JM2IFGSYRTUKHCRRSYWIJQFAKHDMAXOTDR2PVO",
     );

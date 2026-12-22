@@ -1,7 +1,18 @@
-import { describeOutcome, verdictLabel } from "./title";
+import {
+  describeOutcome,
+  isAlreadyDelivered,
+  verdictLabel,
+} from "./title";
 import type { OutcomeRecord, TitleVerdict } from "./types";
 
 export type ProofQueryKind = "note-transfer" | "title-deliver";
+
+export interface RecordedProofCase {
+  verdict: TitleVerdict;
+  pull: OutcomeRecord;
+  probe: OutcomeRecord | null;
+  date?: string;
+}
 
 export interface ProofQuery {
   id: string;
@@ -11,11 +22,19 @@ export interface ProofQuery {
   contractId: string;
   escrow?: string;
   transaction: string;
+  recorded?: RecordedProofCase;
+}
+
+export interface ProofBalanceQuery {
+  contractId: string;
+  pool: string;
+  transaction: string;
 }
 
 export interface LiveProofReads {
   rpcUrl: string;
   queries: ProofQuery[];
+  noteBalance?: ProofBalanceQuery;
 }
 
 export function testnetContractUrl(contractId: string): string {
@@ -25,7 +44,10 @@ export function testnetContractUrl(contractId: string): string {
 export type ProofOutcome =
   | {
       status: "answered";
+      tag: string;
       plain: string;
+      reason?: string;
+      changedNotice?: string;
       detail: string;
       ledger: number;
       contractName: string;
@@ -48,8 +70,30 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function errorCode(message: string): number | null {
-  const match = /#(\d+)/.exec(message);
+  const match = /^HostError: Error\(Contract, #(\d+)\)/.exec(message);
   return match ? Number(match[1]) : null;
+}
+
+function sameOutcome(a: OutcomeRecord, b: OutcomeRecord): boolean {
+  if (a.tag !== b.tag) return false;
+  if (a.tag === "Contract" && b.tag === "Contract") return a.code === b.code;
+  return true;
+}
+
+function recordedCaseReason(recorded: RecordedProofCase): string | undefined {
+  const pull = recorded.pull.tag === "Contract" ? recorded.pull.code : null;
+  const probe =
+    recorded.probe?.tag === "Contract" ? recorded.probe.code : null;
+  if (recorded.verdict === "UnderwriterSide" && pull === 10 && probe === 10) {
+    return "The shares were promised to an open sell order, so they could not move.";
+  }
+  if (recorded.verdict === "BorrowerSide" && pull === 10 && probe === 9001) {
+    return "The receiver's account is set to hold fewer shares than were sent.";
+  }
+  if (recorded.verdict === "BorrowerSide" && pull === 13 && probe === 9001) {
+    return "The receiver's account has not been set up to hold these shares.";
+  }
+  return undefined;
 }
 
 function parseOutcomeJson(value: unknown): OutcomeRecord | null {
@@ -99,43 +143,58 @@ function mapField(value: unknown, field: string): unknown {
   return isRecord(entry) ? entry.val : undefined;
 }
 
-function refusedNoteError(code: number): { plain: string; detail: string } {
+function refusedNoteError(code: number): {
+  tag: string;
+  plain: string;
+  detail: string;
+} {
   const name = NOTE_ERROR_NAMES[code];
   const label = name ? `${name} (#${code})` : `contract error #${code}`;
   if (code === 1) {
     return {
-      plain: "Refused. An outsider cannot take a NOTE receipt from the pool.",
+      tag: "Refused",
+      plain:
+        "Refused. NOTE will not move from the pool to an address the cover has not registered, even if the pool approves.",
       detail: `NOTE.transfer refused with ${label}.`,
     };
   }
   return {
-    plain: "Refused by the NOTE contract.",
+    tag: "Refused",
+    plain: "The NOTE contract refused this call.",
     detail: `NOTE.transfer refused with ${label}.`,
   };
 }
 
-function refusedDeskError(code: number): { plain: string; detail: string } {
+function refusedDeskError(code: number): {
+  tag: string;
+  plain: string;
+  detail: string;
+} {
   const name = DESK_ERROR_NAMES[code];
   const label = name ? `${name} (#${code})` : `contract error #${code}`;
   if (code === 9101) {
     return {
+      tag: "Refused",
       plain: "This escrow was not opened by the desk.",
       detail: `TitleDesk.deliver rejected with ${label}.`,
     };
   }
   if (code === 9102) {
     return {
+      tag: "Refused",
       plain: "This asset is not a Stellar Asset Contract.",
       detail: `TitleDesk.deliver rejected with ${label}.`,
     };
   }
   if (code === 9103) {
     return {
-      plain: "The desk refuses an issuer as the seller.",
+      tag: "Refused",
+      plain: "The desk refuses an issuer as the sender.",
       detail: `TitleDesk.deliver rejected with ${label}.`,
     };
   }
   return {
+    tag: "Refused",
     plain: "The desk refused the delivery call.",
     detail: `TitleDesk.deliver rejected with ${label}.`,
   };
@@ -152,28 +211,56 @@ function parseDeliveryAnswer(
   if (!verdict || !pull || !probe) {
     return {
       status: "unavailable",
-      message: "The testnet answer did not contain a delivery verdict. Nothing was signed or sent.",
+      message: "The testnet answer did not contain a delivery verdict. No result is shown.",
     };
   }
-  const alreadyDelivered =
-    verdict === "Inconclusive" &&
-    pull.tag === "Contract" &&
-    pull.code === 9003;
+  const alreadyDelivered = isAlreadyDelivered(verdict, pull);
+  let tag: string;
   let plain: string;
   if (verdict === "Delivered") {
-    plain = "Delivered. The seller's shares reached the buyer.";
+    tag = "Delivered";
+    plain = "Delivered. The sender's shares reached the receiver.";
   } else if (verdict === "UnderwriterSide") {
-    plain = "The seller is at fault.";
+    tag = "Sender's side";
+    plain = "The sender's side.";
   } else if (verdict === "BorrowerSide") {
-    plain = "The buyer is at fault.";
+    tag = "Receiver's side";
+    plain = "The receiver's side.";
   } else if (alreadyDelivered) {
+    tag = "Already delivered";
     plain = "Already delivered. These shares were pulled once already.";
   } else {
+    tag = "Inconclusive";
     plain = "Inconclusive. The contract did not blame a side.";
   }
+
+  const recorded = query.recorded;
+  const changed =
+    recorded !== undefined &&
+    (verdict !== recorded.verdict || !sameOutcome(pull, recorded.pull));
+  const changedNotice = changed
+    ? `This escrow has changed since it was recorded${recorded?.date ? ` on ${recorded.date}` : ""}, so it no longer shows this case.`
+    : undefined;
+
+  let reason: string | undefined;
+  if (pull.tag === "Contract" && pull.code === 9) {
+    reason = "The sender's approval is missing or expired.";
+  } else if (
+    recorded &&
+    verdict === recorded.verdict &&
+    sameOutcome(pull, recorded.pull) &&
+    recorded.probe !== null &&
+    sameOutcome(probe, recorded.probe)
+  ) {
+    reason = recordedCaseReason(recorded);
+  }
+
   return {
     status: "answered",
+    tag,
     plain,
+    ...(reason ? { reason } : {}),
+    ...(changedNotice ? { changedNotice } : {}),
     detail: `TitleDesk.deliver returned ${verdictLabel(verdict)}; pull ${describeOutcome(pull)}, probe ${describeOutcome(probe)}.`,
     ledger,
     contractName: query.contractName,
@@ -186,9 +273,15 @@ export function parseProofResponse(
   body: unknown,
 ): ProofOutcome {
   if (!isRecord(body) || isRecord(body.error) || !isRecord(body.result)) {
+    if (isRecord(body) && isRecord(body.error)) {
+      return {
+        status: "unavailable",
+        message: "Stellar testnet returned an error. No result is shown.",
+      };
+    }
     return {
       status: "unavailable",
-      message: "Stellar testnet is not answering. Nothing was signed or sent.",
+      message: "Testnet did not answer. No result is shown.",
     };
   }
   const result = body.result;
@@ -201,7 +294,7 @@ export function parseProofResponse(
   if (ledger === null) {
     return {
       status: "unavailable",
-      message: "Stellar testnet gave an incomplete answer. Nothing was signed or sent.",
+      message: "Stellar testnet gave an incomplete answer. No result is shown.",
     };
   }
   if (typeof result.error === "string") {
@@ -209,7 +302,7 @@ export function parseProofResponse(
     if (code === null) {
       return {
         status: "unavailable",
-        message: "Stellar testnet gave an unreadable error. Nothing was signed or sent.",
+        message: "Stellar testnet gave an unreadable error. No result is shown.",
       };
     }
     const answer =
@@ -227,17 +320,61 @@ export function parseProofResponse(
   if (query.kind === "note-transfer") {
     return {
       status: "unavailable",
-      message: "The simulation did not return a refusal. Nothing was signed or sent.",
+      message: "The simulation did not return a refusal. No result is shown.",
     };
   }
   const results = result.results;
   if (!Array.isArray(results) || !isRecord(results[0])) {
     return {
       status: "unavailable",
-      message: "Stellar testnet gave an incomplete answer. Nothing was signed or sent.",
+      message: "Stellar testnet gave an incomplete answer. No result is shown.",
     };
   }
   return parseDeliveryAnswer(query, results[0].returnValueJson, ledger);
+}
+
+export function parseNoteBalanceResponse(body: unknown): bigint | null {
+  if (!isRecord(body) || isRecord(body.error) || !isRecord(body.result)) {
+    return null;
+  }
+  const result = body.result;
+  if (typeof result.error === "string") return null;
+  const results = result.results;
+  if (!Array.isArray(results) || !isRecord(results[0])) return null;
+  const returnValue = results[0].returnValueJson;
+  if (
+    !isRecord(returnValue) ||
+    typeof returnValue.i128 !== "string" ||
+    !/^-?\d+$/.test(returnValue.i128)
+  ) {
+    return null;
+  }
+  try {
+    return BigInt(returnValue.i128);
+  } catch {
+    return null;
+  }
+}
+
+async function simulate(
+  rpcUrl: string,
+  id: string,
+  transaction: string,
+  signal: AbortSignal,
+): Promise<unknown | null> {
+  const response = await fetch(rpcUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal,
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id,
+      method: "simulateTransaction",
+      params: { transaction, xdrFormat: "json" },
+    }),
+  });
+  if (!response.ok) return null;
+  return (await response.json()) as unknown;
 }
 
 export async function loadProofAnswer(
@@ -246,28 +383,36 @@ export async function loadProofAnswer(
   signal: AbortSignal,
 ): Promise<ProofOutcome> {
   try {
-    const response = await fetch(reads.rpcUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal,
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: query.id,
-        method: "simulateTransaction",
-        params: { transaction: query.transaction, xdrFormat: "json" },
-      }),
-    });
-    if (!response.ok) {
+    const body = await simulate(reads.rpcUrl, query.id, query.transaction, signal);
+    if (body === null) {
       return {
         status: "unavailable",
-        message: "Stellar testnet is not answering. Nothing was signed or sent.",
+        message: "Testnet did not answer. No result is shown.",
       };
     }
-    return parseProofResponse(query, await response.json());
+    return parseProofResponse(query, body);
   } catch {
     return {
       status: "unavailable",
-      message: "Stellar testnet is not answering. Nothing was signed or sent.",
+      message: "Testnet did not answer. No result is shown.",
     };
+  }
+}
+
+export async function loadNoteBalance(
+  reads: LiveProofReads,
+  signal: AbortSignal,
+): Promise<bigint | null> {
+  if (!reads.noteBalance) return null;
+  try {
+    const body = await simulate(
+      reads.rpcUrl,
+      "note-balance",
+      reads.noteBalance.transaction,
+      signal,
+    );
+    return body === null ? null : parseNoteBalanceResponse(body);
+  } catch {
+    return null;
   }
 }
