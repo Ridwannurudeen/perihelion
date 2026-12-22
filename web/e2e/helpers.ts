@@ -784,8 +784,10 @@ export async function openTitleEscrowViaCli(
       escrow,
       "--amount",
       (options.approveAmount ?? shares).toString(),
-      // stellar-cli 27 (Windows e2e host) names this argument expiration_ledger.
-      "--expiration_ledger",
+      // stellar-cli 27 names this argument expiration_ledger; later versions use live_until_ledger.
+      /^stellar 27\./.test(stellar(["--version"]).stdout)
+        ? "--expiration_ledger"
+        : "--live_until_ledger",
       String(liveUntil),
     ]);
   }
