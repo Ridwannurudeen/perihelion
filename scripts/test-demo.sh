@@ -1188,52 +1188,224 @@ PY
   expect contract_invokes_add_refundable_fee_headroom
 
   oracle_restore_retries_once_after_onchain_failure() (
-    dir=$(mktemp -d "$ROOT/.oracle-retry-test.XXXXXX") || return 1
-    trap 'rm -rf "$dir"' EXIT
-    eval "$(sed -n '/^journal_tx_failed_confirmed() {$/,/^}$/p; /^on_exit() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
-    hash=$(printf 'd%.0s' $(seq 1 64))
-    PERIHELION_JOURNAL="$dir/journal.jsonl"
-    IN_EXIT=0
-    ORACLE_MARKED_DOWN=1
-    ORACLE=ORACLE
-    WORK="$dir/work"
-    mkdir -p "$WORK"
-    PROGRESS_FILE="$dir/progress.env"
-    : >"$PROGRESS_FILE"
-    PERSIST_VARS=()
-    ORACLE_MARKDOWN_LABEL=loanB_price_drop
-    OUT="$dir/out"
-    : >"$OUT"
-    journal_tx_info() {
-      if [ "$1" = loanB_price_drop ]; then printf 'confirmed\x1f%s\n' "$hash"; fi
-    }
-    tx_ledger_fields() { return 0; }
-    save_progress() { :; }
-    journal() { printf '%s\n' "$*" >>"$OUT"; }
-    confirm_oracle_baseline() { [ -f "$dir/restored" ]; }
-    restore_oracle_baseline_tx() {
-      local label=$1
-      printf '%s\n' "$label" >>"$dir/calls"
-      if [ "$label" = oracle_failure_restore_loanB_price_drop ]; then
-        python3 - "$PERIHELION_JOURNAL" "$label" "$hash" <<'PY'
+    unset -f curl
+    dir="$tmp/f3"
+    mkdir -p "$dir/submissions" "$dir/receipts" "$dir/state" "$dir/run" "$dir/work"
+    port=8044
+    python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
+    server=$!
+    trap 'kill "$server" 2>/dev/null || true' EXIT
+    sleep 0.5
+    hash1=$(printf '1%.0s' $(seq 1 64))
+    hash2=$(printf '2%.0s' $(seq 1 64))
+    markdown_hash=$(printf '3%.0s' $(seq 1 64))
+    printf '%s\n' "$hash1" >"$dir/hash1"
+    printf '%s\n' "$hash2" >"$dir/hash2"
+    python3 - "$dir/state.json" "$dir/journal.jsonl" "$hash1" "$hash2" "$markdown_hash" <<'PY'
 import json, sys
-path, label, tx = sys.argv[1:4]
-with open(path, "a", encoding="utf-8") as f:
-    f.write(json.dumps({"action": "tx_failed", "label": label, "hash": tx, "status": "FAILED"}, sort_keys=True) + "\n")
+state_path, journal_path, hash1, hash2, markdown_hash = sys.argv[1:6]
+ledger = {"_embedded": {"records": [{"closed_at": "2026-12-20T00:00:00Z", "sequence": 1000,
+                                     "base_reserve_in_stroops": 5000000}]}}
+state = {
+    "transactions": {
+        hash1: {"hash": hash1, "successful": False, "ledger": 1000, "created_at": "2026-12-20T00:00:00Z"},
+        hash2: {"hash": hash2, "successful": True, "ledger": 1000, "created_at": "2026-12-20T00:00:00Z"},
+    },
+    "account_sequence": 500, "ledger": ledger,
+    "rpc_result": {"status": "NOT_FOUND", "latestLedger": 1000, "latestLedgerCloseTime": 1797724800,
+                   "oldestLedger": 900, "oldestLedgerCloseTime": 1797720000},
+}
+json.dump(state, open(state_path, "w", encoding="utf-8"))
+with open(journal_path, "w", encoding="utf-8") as f:
+    f.write(json.dumps({"ts": "2026-12-20T00:00:00Z", "action": "tx_confirmed",
+                        "label": "loanB_price_drop", "hash": markdown_hash}) + "\n")
 PY
-        return 1
-      fi
-      touch "$dir/restored"
-      return 0
-    }
-    ( on_exit ) >/dev/null 2>&1 || true
-    [ -f "$dir/calls" ] && [ "$(wc -l <"$dir/calls")" -eq 2 ] &&
-      grep -qx 'oracle_failure_restore_loanB_price_drop' "$dir/calls" &&
-      grep -qx 'oracle_failure_restore_loanB_price_drop_retry' "$dir/calls" &&
-      grep -q '^oracle_recovery_done ' "$OUT" &&
-      ! grep -q '^oracle_recovery_failed' "$OUT"
+    cat >"$dir/stellar" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$CLI_LOG"
+case "$1 $2" in
+  "contract invoke")
+    case "$*" in
+      *"--send=no"*)
+        if [ -f "$RESTORED_MARKER" ]; then price=10000000; else price=9000000; fi
+        printf '{"price":"%s","timestamp":"1797724800"}\n' "$price"
+        exit 0
+        ;;
+    esac
+    echo BARE
+    exit 0
+    ;;
+  "tx simulate")
+    echo SIM
+    exit 0
+    ;;
+  "tx decode")
+    echo '{"tx":{"tx":{"fee":4950,"ext":{"v1":{"resource_fee":"4850"}}}}}'
+    exit 0
+    ;;
+  "tx encode")
+    echo BUMPED
+    exit 0
+    ;;
+  "tx sign")
+    cat >/dev/null
+    echo SIGNED
+    exit 0
+    ;;
+  "tx hash")
+    cat >/dev/null
+    n=$(cat "$HASH_COUNTER" 2>/dev/null || echo 0)
+    n=$((n + 1))
+    echo "$n" >"$HASH_COUNTER"
+    if [ "$n" -eq 1 ]; then cat "$HASH1_FILE"; else cat "$HASH2_FILE"; fi
+    exit 0
+    ;;
+  "tx send")
+    cat >/dev/null
+    s=$(cat "$SEND_COUNTER" 2>/dev/null || echo 0)
+    s=$((s + 1))
+    echo "$s" >"$SEND_COUNTER"
+    if [ "$s" -eq 1 ]; then
+      echo "transaction failed on chain" >&2
+      exit 1
+    fi
+    touch "$RESTORED_MARKER"
+    printf '{"tx_hash":"%s","status":"SUCCESS"}\n' "$(cat "$HASH2_FILE")"
+    exit 0
+    ;;
+esac
+exit 1
+EOF
+    chmod +x "$dir/stellar"
+    (
+      cd "$ROOT" || exit 1
+      export NETWORK=local LOCAL_STATE_DIR="$dir/state" STELLAR="$dir/stellar" \
+        PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts" \
+        CLI_LOG="$dir/cli.log" HASH_COUNTER="$dir/hash.counter" SEND_COUNTER="$dir/send.counter" \
+        HASH1_FILE="$dir/hash1" HASH2_FILE="$dir/hash2" RESTORED_MARKER="$dir/restored"
+      source scripts/testnet/gate_a.sh || exit 1
+      eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p; /^journal_tx_failed_confirmed() {$/,/^}$/p; /^journal_tx_cli_failure() {$/,/^}$/p; /^tx_signed_time() {$/,/^}$/p; /^tx_missing_everywhere() {$/,/^}$/p; /^tx_provably_dead() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p; /^journal_tx_hash_now() {$/,/^}$/p; /^tx_exec() {$/,/^}$/p; /^tx_finish() {$/,/^}$/p; /^tx_run() {$/,/^}$/p; /^oracle_price_for() {$/,/^}$/p; /^confirm_oracle_baseline() {$/,/^}$/p; /^restore_oracle_baseline_tx() {$/,/^}$/p; /^on_exit() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+      NETWORK=testnet
+      S="$dir/stellar"
+      NET=(--network fixture)
+      HORIZON="http://127.0.0.1:$port"
+      RPC="$HORIZON"
+      RECEIPT_RETRIES=1
+      RECEIPT_DELAY=0
+      ONE=10000000
+      ORACLE=ORACLE
+      USDC=USDC
+      GATED=GATED
+      NOTE_ADDR=NOTE
+      RUN_DIR="$dir/run"
+      WORK="$dir/work"
+      DEMO_TX_RECORDS="$dir/tx-records.tsv"
+      DEMO_TXS="$dir/txs"
+      STATE="$LOCAL_STATE_DIR/gate_a.local.env"
+      IN_EXIT=0
+      ORACLE_MARKED_DOWN=1
+      PROGRESS_FILE="$dir/progress.env"
+      : >"$PROGRESS_FILE"
+      PERSIST_VARS=()
+      ORACLE_MARKDOWN_LABEL=loanB_price_drop
+      save_progress() { :; }
+      archive_receipt() { :; }
+      append_demo_tx_record() { printf '%s\t%s\n' "$1" "$2" >>"$DEMO_TX_RECORDS"; }
+      : >"$CLI_LOG"
+      ( on_exit ) >"$dir/out.log" 2>&1 || true
+      grep -q "Oracle restore failed on chain; retrying once with a fresh simulation" "$dir/out.log" || exit 1
+      grep -q "Oracle baseline restored after failure." "$dir/out.log" || exit 1
+      [ "$(grep -c '^tx send' "$CLI_LOG")" -eq 2 ] || exit 1
+      python3 - "$dir/journal.jsonl" "$hash1" "$hash2" <<'PY'
+import json, sys
+path, hash1, hash2 = sys.argv[1:4]
+entries = [json.loads(line) for line in open(path, encoding="utf-8") if line.strip()]
+failed = [e for e in entries if e.get("action") == "tx_failed"
+          and e.get("label") == "oracle_failure_restore_loanB_price_drop" and e.get("hash") == hash1]
+confirmed = [e for e in entries if e.get("action") == "tx_confirmed"
+             and e.get("label") == "oracle_failure_restore_loanB_price_drop_retry" and e.get("hash") == hash2]
+if len(failed) != 1 or len(confirmed) != 1:
+    raise SystemExit("unexpected recovery journal entries")
+PY
+    )
   )
   expect oracle_restore_retries_once_after_onchain_failure
+
+  tx_run_input_cli_failure_journals_failed_hash() (
+    unset -f curl
+    dir="$tmp/f3-input"
+    mkdir -p "$dir/submissions" "$dir/receipts" "$dir/state" "$dir/run" "$dir/work"
+    port=8045
+    python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
+    server=$!
+    trap 'kill "$server" 2>/dev/null || true' EXIT
+    sleep 0.5
+    hash=$(printf '4%.0s' $(seq 1 64))
+    python3 - "$dir/state.json" "$hash" <<'PY'
+import json, sys
+path, tx_hash = sys.argv[1:3]
+ledger = {"_embedded": {"records": [{"closed_at": "2026-12-20T00:00:00Z", "sequence": 1000,
+                                     "base_reserve_in_stroops": 5000000}]}}
+state = {
+    "transactions": {tx_hash: {"hash": tx_hash, "successful": False, "ledger": 1000,
+                               "created_at": "2026-12-20T00:00:00Z"}},
+    "account_sequence": 500, "ledger": ledger,
+    "rpc_result": {"status": "NOT_FOUND", "latestLedger": 1000, "latestLedgerCloseTime": 1797724800,
+                   "oldestLedger": 900, "oldestLedgerCloseTime": 1797720000},
+}
+json.dump(state, open(path, "w", encoding="utf-8"))
+PY
+    printf 'envelope\n' >"$dir/envelope.b64"
+    cat >"$dir/stellar" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1 $2" = "tx hash" ]; then
+  cat >/dev/null
+  cat "$HASH_FILE"
+  exit 0
+fi
+if [ "$1 $2" = "tx send" ]; then
+  cat >/dev/null
+  printf 'Signing transaction: %s\n' "$(cat "$HASH_FILE")" >&2
+  exit 1
+fi
+exit 1
+EOF
+    chmod +x "$dir/stellar"
+    printf '%s\n' "$hash" >"$dir/hash"
+    (
+      cd "$ROOT" || exit 1
+      export NETWORK=local LOCAL_STATE_DIR="$dir/state" STELLAR="$dir/stellar" \
+        PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts" \
+        HASH_FILE="$dir/hash"
+      source scripts/testnet/gate_a.sh || exit 1
+      eval "$(sed -n '/^journal_tx_hash_now() {$/,/^}$/p; /^journal_tx_cli_failure() {$/,/^}$/p; /^tx_exec() {$/,/^}$/p; /^tx_run_input() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+      NETWORK=testnet
+      S="$dir/stellar"
+      NET=(--network fixture)
+      HORIZON="http://127.0.0.1:$port"
+      RPC="$HORIZON"
+      RECEIPT_RETRIES=1
+      RECEIPT_DELAY=0
+      RUN_DIR="$dir/run"
+      WORK="$dir/work"
+      STATE="$LOCAL_STATE_DIR/gate_a.local.env"
+      journal() { printf '%s\n' "$*" >>"$PERIHELION_JOURNAL"; }
+      : >"$PERIHELION_JOURNAL"
+      rc=0
+      tx_run_input fixture "$dir/envelope.b64" "$S" tx send --network fixture || rc=$?
+      [ "$rc" -eq 1 ] || exit 1
+      python3 - "$PERIHELION_JOURNAL" "$hash" <<'PY'
+import json, sys
+path, tx_hash = sys.argv[1:3]
+lines = [line.strip() for line in open(path, encoding="utf-8") if line.strip()]
+signed = [l for l in lines if l == f"tx_signed label=fixture hash={tx_hash}"]
+failed = [l for l in lines if l == f"tx_failed label=fixture hash={tx_hash} status=FAILED"]
+if not signed or len(failed) != 1:
+    raise SystemExit("missing tx_signed or tx_failed journal line")
+PY
+    )
+  )
+  expect tx_run_input_cli_failure_journals_failed_hash
 
   tx_recovery_orders_dead_check_and_bounds_rpc_evidence() (
     unset -f curl

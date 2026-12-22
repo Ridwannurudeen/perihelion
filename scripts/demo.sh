@@ -619,6 +619,19 @@ journal_tx_hash_now() {
   fi
 }
 
+journal_tx_cli_failure() {
+  local label=$1 fallback=${2:-} err="$RUN_DIR/submissions/$1.err" h trc=0
+  h=$(grep -E 'Signing transaction:|Transaction hash is' "$err" 2>/dev/null |
+    grep -oE '[0-9a-f]{64}' | head -n1 || true)
+  [ -n "$h" ] || h=$fallback
+  if [[ $h =~ ^[0-9a-f]{64}$ ]] && [[ ! $h =~ ^0+$ ]]; then
+    tx_ledger_fields "$h" || trc=$?
+    if [ "$trc" -eq 2 ]; then
+      journal tx_failed label="$label" hash="$h" status=FAILED
+    fi
+  fi
+}
+
 # tx_new_send ARGS: build, sign and send a classic transaction, keeping the
 # signed envelope and emitting the same signing hash line as stellar-cli.
 tx_new_send() {
@@ -934,6 +947,7 @@ tx_run() {
   shift
   if resume_prior_tx "$label"; then return 0; else rc=$?; [ "$rc" -eq 2 ] && return 1; fi
   if ! tx_exec "$label" "$WORK/tx.out" "$RUN_DIR/submissions/$label.err" "" "$@"; then
+    journal_tx_cli_failure "$label"
     journal action_failed label="$label" status=cli_failed
     { echo "## $label FAILED"; cat "$RUN_DIR/submissions/$label.err"; } >&2
     return 1
@@ -951,6 +965,7 @@ tx_run_input() {
   fi
   journal tx_signed label="$label" hash="$hash"
   if ! tx_exec "$label" "$WORK/tx.out" "$RUN_DIR/submissions/$label.err" "$input" "$@"; then
+    journal_tx_cli_failure "$label" "$hash"
     journal action_failed label="$label" status=cli_failed
     { echo "## $label FAILED"; cat "$RUN_DIR/submissions/$label.err"; } >&2
     return 1
@@ -997,10 +1012,17 @@ on_exit() {
     echo "Oracle markdown checkpoint is active; restoring the 1.00 USD baseline after failure" >&2
     journal oracle_recovery_start reason="exit_rc_${rc}"
     local markdown=${ORACLE_MARKDOWN_LABEL:-loanB_price_drop} prior restore_label restore_ok=0
+    local prior_state="" prior_rc=0
     prior=$(journal_tx_info "$markdown")
     restore_label="oracle_failure_restore_$markdown"
     if [ -n "$(journal_tx_info oracle_restore)" ]; then restore_label=oracle_restore; fi
-    if [ -z "$prior" ] || [ "${prior%%$'\x1f'*}" = confirmed ] || tx_ledger_fields "${prior#*$'\x1f'}"; then
+    if [ -n "$prior" ]; then
+      prior_state=${prior%%$'\x1f'*}
+      if [ "$prior_state" != confirmed ]; then
+        tx_ledger_fields "${prior#*$'\x1f'}" || prior_rc=$?
+      fi
+    fi
+    if [ -z "$prior" ] || [ "$prior_state" = confirmed ] || [ "$prior_rc" -eq 0 ] || [ "$prior_rc" -eq 2 ]; then
       if confirm_oracle_baseline; then
         restore_ok=1
       elif restore_oracle_baseline_tx "$restore_label" && confirm_oracle_baseline; then
