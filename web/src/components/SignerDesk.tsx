@@ -113,8 +113,17 @@ export function SignerDesk({
   const meta = ROLE_META[role];
   const signerIssue = wallet.issueForRole(role);
   const freighterStatus = wallet.freighterStatus;
+  const savedSecretMode =
+    slot?.mode === "local" || slot?.mode === "imported" ? slot.mode : null;
+  const confirmReplaceSecret = (): boolean => {
+    if (!savedSecretMode) return true;
+    return window.confirm(
+      `Replace the ${savedSecretMode === "local" ? "local" : "imported"} key for this role? The old key is deleted from this browser and cannot be recovered.`,
+    );
+  };
 
   const handleConnectFreighter = async () => {
+    if (!confirmReplaceSecret()) return;
     setBusy("freighter");
     setMessage(null);
     const result = await wallet.connectFreighter(role);
@@ -142,6 +151,7 @@ export function SignerDesk({
       setMessage({ tone: "error", text: wallet.slotsError });
       return;
     }
+    if (!confirmReplaceSecret()) return;
     wallet.generateLocalKey(role);
     setMessage({
       tone: "ok",
@@ -151,6 +161,7 @@ export function SignerDesk({
 
   const handleImport = (event: FormEvent) => {
     event.preventDefault();
+    if (!confirmReplaceSecret()) return;
     const result = wallet.importSecret(role, secretInput);
     if (!result.ok) {
       setImportError(result.error ?? "That key could not be imported.");
@@ -261,16 +272,7 @@ export function SignerDesk({
           <button
             type="button"
             className="btn btn-small btn-ghost"
-            onClick={() => {
-              if (
-                !window.confirm(
-                  "Replace the local key for this role? The old key is deleted from this browser and cannot be recovered.",
-                )
-              ) {
-                return;
-              }
-              handleGenerate();
-            }}
+            onClick={handleGenerate}
           >
             Rotate local key
           </button>
