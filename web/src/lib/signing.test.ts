@@ -1,3 +1,4 @@
+import { Buffer } from "buffer";
 import { describe, expect, it, vi } from "vitest";
 import { Address, SorobanDataBuilder, xdr } from "@stellar/stellar-sdk";
 import type { AssembledTransaction } from "@stellar/stellar-sdk/contract";
@@ -42,6 +43,7 @@ const state = parseDeploymentJson({
   },
 });
 if (state.status !== "ready") throw new Error("fixture deployment invalid");
+const DEPLOYMENT = state.deployment;
 
 function fakeSigner(overrides: Partial<FullSigner> = {}): FullSigner {
   const signTransaction = vi.fn(async (xdr: string) => ({
@@ -254,7 +256,7 @@ function authEntry(address: string, signed: boolean): xdr.SorobanAuthorizationEn
     rootInvocation: new xdr.SorobanAuthorizedInvocation({
       function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
         new xdr.InvokeContractArgs({
-          contractAddress: new Address(state.deployment.contracts.cover).toScAddress(),
+          contractAddress: new Address(DEPLOYMENT.contracts.cover).toScAddress(),
           functionName: "open_loan",
           args: [],
         }),
