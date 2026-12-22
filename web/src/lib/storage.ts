@@ -20,7 +20,6 @@ import type {
   TitleVerdict,
 } from "./types";
 
-const LEGACY_PREFIX = "tidelock.";
 const CURRENT_PREFIX = "perihelion.";
 const VERSION = "v1.";
 
@@ -33,39 +32,15 @@ function storage(): Storage | null {
   }
 }
 
-export function migrateLegacyStorage(store = storage()): void {
-  if (!store) return;
-  const keys = Array.from({ length: store.length }, (_, index) => store.key(index));
-  for (const oldKey of keys) {
-    if (!oldKey?.startsWith(LEGACY_PREFIX)) continue;
-    const newKey = CURRENT_PREFIX + oldKey.slice(LEGACY_PREFIX.length);
-    try {
-      if (store.getItem(newKey) === null) {
-        const value = store.getItem(oldKey);
-        if (value === null) continue;
-        store.setItem(newKey, value);
-      }
-      store.removeItem(oldKey);
-    } catch {
-      // A failed copy leaves the legacy value available for the next startup.
-    }
-  }
-}
-
-function storedKey(store: Storage, key: string): string {
-  const newKey = CURRENT_PREFIX + VERSION + key;
-  const oldKey = LEGACY_PREFIX + VERSION + key;
-  // Keep using the old entry if a quota error prevented it from being moved.
-  return store.getItem(newKey) === null && store.getItem(oldKey) !== null
-    ? oldKey
-    : newKey;
+function storedKey(key: string): string {
+  return `${CURRENT_PREFIX}${VERSION}${key}`;
 }
 
 export function readStoredValue(key: string): string | null {
   const store = storage();
   if (!store) return null;
   try {
-    return store.getItem(storedKey(store, key));
+    return store.getItem(storedKey(key));
   } catch {
     return null;
   }
@@ -75,7 +50,7 @@ export function writeStoredValue(key: string, value: string): boolean {
   const store = storage();
   if (!store) return false;
   try {
-    store.setItem(storedKey(store, key), value);
+    store.setItem(storedKey(key), value);
     return true;
   } catch {
     // Storage may be full or disabled; callers decide whether that is fatal.
@@ -105,7 +80,7 @@ export function readJsonState(key: string): StoredJsonRead {
   }
   let raw: string | null;
   try {
-    raw = store.getItem(storedKey(store, key));
+    raw = store.getItem(storedKey(key));
   } catch {
     return { ok: false, error: "Browser storage could not be read." };
   }
@@ -176,213 +151,8 @@ export function readRoleSlots(scope: string): RoleSlotsRead {
   return { ok: true, slots: parseRoleSlots(state.value) };
 }
 
-export function loadRoleSlots(scope: string): RoleSlots {
-  const state = readRoleSlots(scope);
-  return state.ok ? state.slots : {};
-}
-
 export function saveRoleSlots(scope: string, slots: RoleSlots): boolean {
   return writeJson(`signers.${scope}`, slots);
-}
-
-function sameSigner(a: StoredSigner | undefined, b: StoredSigner | undefined): boolean {
-  if (!a || !b) return a === b;
-  if (a.mode !== b.mode) return false;
-  if (a.mode === "freighter" && b.mode === "freighter") {
-    return a.address === b.address;
-  }
-  if (a.mode === "freighter" || b.mode === "freighter") return false;
-  return a.secret === b.secret;
-}
-
-function sameRoleSlots(a: RoleSlots, b: RoleSlots): boolean {
-  return ROLES.every((role) => sameSigner(a[role], b[role]));
-}
-
-/** Populated roles where the destination and incoming signer differ. */
-export function roleSlotConflicts(
-  destination: RoleSlots,
-  incoming: RoleSlots,
-): Role[] {
-  return ROLES.filter(
-    (role) =>
-      destination[role] !== undefined &&
-      incoming[role] !== undefined &&
-      !sameSigner(destination[role], incoming[role]),
-  );
-}
-
-export type SignerResolution = Partial<Record<Role, "legacy" | "destination">>;
-
-export type SignerRecoveryResult =
-  | { ok: true }
-  | { ok: false; error: string; conflicts?: Role[] };
-
-function signerKeys(scope: string): string[] {
-  const key = scope === "" ? "signers" : `signers.${scope}`;
-  return [`${CURRENT_PREFIX}${VERSION}${key}`, `${LEGACY_PREFIX}${VERSION}${key}`];
-}
-
-function removeSignerEntry(store: Storage, scope: string): void {
-  for (const key of signerKeys(scope)) {
-    store.removeItem(key);
-  }
-}
-
-function recoverRoleSlotsFrom(
-  scope: string,
-  incoming: RoleSlots,
-  resolutions: SignerResolution | undefined,
-  sourceScope: string,
-  sourceLabel: string,
-): SignerRecoveryResult {
-  const store = storage();
-  if (!store) {
-    return { ok: false, error: "Browser storage is unavailable." };
-  }
-  const destination = readRoleSlots(scope);
-  if (!destination.ok) {
-    return {
-      ok: false,
-      error: `The destination scope could not be read (${destination.error}); the ${sourceLabel} entry was left in place.`,
-    };
-  }
-  const conflicts = roleSlotConflicts(destination.slots, incoming);
-  const unresolved = conflicts.filter((role) => {
-    const choice = resolutions?.[role];
-    return choice !== "legacy" && choice !== "destination";
-  });
-  if (unresolved.length > 0) {
-    return {
-      ok: false,
-      error: `Choose which signer to keep for ${unresolved.join(", ")} before recovering; nothing was written and the ${sourceLabel} entry was left in place.`,
-      conflicts,
-    };
-  }
-  const expected: RoleSlots = { ...destination.slots };
-  for (const role of ROLES) {
-    const slot = incoming[role];
-    if (!slot) continue;
-    if (conflicts.includes(role) && resolutions?.[role] === "destination") {
-      continue;
-    }
-    expected[role] = slot;
-  }
-  if (!saveRoleSlots(scope, expected)) {
-    return {
-      ok: false,
-      error: `The scoped signer save failed; the ${sourceLabel} entry was left in place.`,
-    };
-  }
-  const verified = readRoleSlots(scope);
-  if (!verified.ok || !sameRoleSlots(verified.slots, expected)) {
-    return {
-      ok: false,
-      error: `The scoped signer save could not be verified; the ${sourceLabel} entry was left in place.`,
-    };
-  }
-  try {
-    removeSignerEntry(store, sourceScope);
-  } catch {
-    return {
-      ok: false,
-      error: `The ${sourceLabel} signers were saved to this scope, but the old entry could not be removed.`,
-    };
-  }
-  return { ok: true };
-}
-
-export type SignerDeletionResult =
-  | { ok: true }
-  | { ok: false; error: string };
-
-function deleteSignerScope(
-  scope: string,
-  sourceLabel: string,
-): SignerDeletionResult {
-  const store = storage();
-  if (!store) {
-    return { ok: false, error: "Browser storage is unavailable." };
-  }
-  let removalError = false;
-  try {
-    removeSignerEntry(store, scope);
-  } catch {
-    removalError = true;
-  }
-  let remaining: boolean;
-  try {
-    remaining = signerKeys(scope).some((key) => store.getItem(key) !== null);
-  } catch {
-    return {
-      ok: false,
-      error: `The ${sourceLabel} signer entries could not be verified as removed; the old record may still be stored.`,
-    };
-  }
-  if (removalError || remaining) {
-    return {
-      ok: false,
-      error: `The ${sourceLabel} signer entries could not be removed; the old record may still be stored.`,
-    };
-  }
-  return { ok: true };
-}
-
-/**
- * Signers saved before slots were deployment-scoped. They are never assigned
- * to a network automatically; the user explicitly recovers or deletes them.
- */
-export function loadLegacyRoleSlots(): RoleSlots | null {
-  const slots = parseRoleSlots(readJson("signers"));
-  return Object.keys(slots).length > 0 ? slots : null;
-}
-
-export function deleteLegacyRoleSlots(): SignerDeletionResult {
-  return deleteSignerScope("", "unscoped");
-}
-
-/**
- * Save legacy signers into an explicitly confirmed destination scope, resolve
- * any role collision explicitly, verify the saved copy reads back identically,
- * and only then remove the legacy entry.
- */
-export function recoverLegacyRoleSlots(
-  scope: string,
-  legacy: RoleSlots,
-  resolutions?: SignerResolution,
-): SignerRecoveryResult {
-  return recoverRoleSlotsFrom(scope, legacy, resolutions, "", "unscoped");
-}
-
-/**
- * Previous revisions saved testnet signers under the literal `testnet`
- * scope. They stay separate from the unscoped record and recover only into an
- * explicit testnet market scope.
- */
-export function loadPreviousTestnetRoleSlots(): RoleSlots | null {
-  const state = readJsonState("signers.testnet");
-  if (!state.ok) return null;
-  const slots = parseRoleSlots(state.value);
-  return Object.keys(slots).length > 0 ? slots : null;
-}
-
-export function deletePreviousTestnetRoleSlots(): SignerDeletionResult {
-  return deleteSignerScope("testnet", "previous testnet-scoped");
-}
-
-export function recoverPreviousTestnetRoleSlots(
-  scope: string,
-  previous: RoleSlots,
-  resolutions?: SignerResolution,
-): SignerRecoveryResult {
-  if (scope === "testnet" || !scope.startsWith("testnet.")) {
-    return {
-      ok: false,
-      error:
-        "Previous testnet signers can only be recovered into a specific testnet market scope.",
-    };
-  }
-  return recoverRoleSlotsFrom(scope, previous, resolutions, "testnet", "testnet-scoped");
 }
 
 export function loadActiveRole(scope: string): Role {
@@ -502,7 +272,6 @@ function parseReceipts(raw: unknown): ActionReceipt[] {
         : {}),
       network: isNetworkName(item.network) ? item.network : null,
       ...(typeof item.scope === "string" ? { scope: item.scope } : {}),
-      ...(item.legacy === true ? { legacy: true } : {}),
       ...(typeof item.txHash === "string" ? { txHash: item.txHash } : {}),
       ...(typeof item.validFrom === "number" && Number.isFinite(item.validFrom)
         ? { validFrom: item.validFrom }
@@ -527,23 +296,7 @@ function parseReceipts(raw: unknown): ActionReceipt[] {
 }
 
 export function loadReceipts(scope: string): ActionReceipt[] {
-  return parseReceipts(readJson(`receipts.${scope}`)).map((receipt) =>
-    normalizeScopedReceipt(receipt, scope),
-  );
-}
-
-function normalizeScopedReceipt(receipt: ActionReceipt, scope: string): ActionReceipt {
-  if (
-    receipt.scope === scope &&
-    receipt.network != null &&
-    receipt.legacy !== true &&
-    receipt.actionKey === undefined &&
-    receipt.actionType === undefined &&
-    receipt.action === "Open loan (cover.open_loan)"
-  ) {
-    return { ...receipt, actionType: "open_loan" };
-  }
-  return receipt;
+  return parseReceipts(readJson(`receipts.${scope}`));
 }
 
 function sameReceipt(a: ActionReceipt, b: ActionReceipt): boolean {
@@ -561,7 +314,6 @@ function sameReceipt(a: ActionReceipt, b: ActionReceipt): boolean {
     a.operationMaturity === b.operationMaturity &&
     (a.network ?? null) === (b.network ?? null) &&
     a.scope === b.scope &&
-    a.legacy === b.legacy &&
     a.txHash === b.txHash &&
     a.validFrom === b.validFrom &&
     a.validUntil === b.validUntil &&
@@ -596,9 +348,7 @@ export function persistReceipts(
   )) {
     throw new Error("The saved history contains an unresolved transaction missing from this view. Reload before retrying.");
   }
-  const expected = limitReceipts(receipts).map((receipt) =>
-    normalizeScopedReceipt(receipt, scope),
-  );
+  const expected = limitReceipts(receipts);
   if (!writeJson(key, expected)) {
     throw new Error("Browser storage refused the receipt write.");
   }
@@ -607,23 +357,6 @@ export function persistReceipts(
     throw new Error("The saved receipt could not be read back identically.");
   }
   return stored;
-}
-
-export function saveReceipts(scope: string, receipts: ActionReceipt[]): boolean {
-  return writeJson(`receipts.${scope}`, limitReceipts(receipts));
-}
-
-/**
- * Receipts written before provenance was recorded live under the old global
- * key. They are returned separately, flagged legacy and with no network, so
- * the UI never attaches an explorer link to an unknown origin.
- */
-export function loadLegacyReceipts(): ActionReceipt[] {
-  return parseReceipts(readJson("receipts")).map((receipt) => ({
-    ...receipt,
-    network: null,
-    legacy: true,
-  }));
 }
 
 const TITLE_VERDICTS: readonly TitleVerdict[] = [
@@ -672,7 +405,6 @@ function parseResourceUse(value: unknown): TitleResourceUse | undefined {
 function parseTitleDelivery(
   escrow: string,
   item: unknown,
-  legacy: boolean,
 ): StoredTitleDelivery | null {
   if (!isRecord(item)) return null;
   const pull = parseOutcome(item.pull);
@@ -696,25 +428,19 @@ function parseTitleDelivery(
     txHash: item.txHash,
     ledger: typeof item.ledger === "number" ? item.ledger : null,
     time: item.time,
-    network: legacy ? null : isNetworkName(item.network) ? item.network : null,
-    ...(legacy || item.legacy === true ? { legacy: true } : {}),
+    network: isNetworkName(item.network) ? item.network : null,
     ...(resources ? { resources } : {}),
   };
 }
 
-function parseTitleDeliveries(
-  raw: unknown,
-  legacy: boolean,
-): TitleDeliveryHistory {
+function parseTitleDeliveries(raw: unknown): TitleDeliveryHistory {
   if (!isRecord(raw)) return {};
   const deliveries: TitleDeliveryHistory = {};
   for (const [escrow, value] of Object.entries(raw)) {
-    // Older records stored one object per escrow; keep reading that shape and
-    // also accept the attempt array that preserves later retries separately.
-    const items = Array.isArray(value) ? value : [value];
+    if (!Array.isArray(value)) continue;
     const parsed: StoredTitleDelivery[] = [];
-    for (const item of items) {
-      const delivery = parseTitleDelivery(escrow, item, legacy);
+    for (const item of value) {
+      const delivery = parseTitleDelivery(escrow, item);
       if (!delivery) continue;
       if (parsed.some((existing) => existing.txHash === delivery.txHash)) {
         continue;
@@ -743,7 +469,7 @@ export function appendTitleDelivery(
 }
 
 export function loadTitleDeliveries(scope: string): TitleDeliveryHistory {
-  return parseTitleDeliveries(readJson(`titleDeliveries.${scope}`), false);
+  return parseTitleDeliveries(readJson(`titleDeliveries.${scope}`));
 }
 
 export function saveTitleDeliveries(
@@ -751,11 +477,6 @@ export function saveTitleDeliveries(
   deliveries: TitleDeliveryHistory,
 ): void {
   writeJson(`titleDeliveries.${scope}`, deliveries);
-}
-
-/** Old unscoped title history, flagged legacy and never linked. */
-export function loadLegacyTitleDeliveries(): TitleDeliveryHistory {
-  return parseTitleDeliveries(readJson("titleDeliveries"), true);
 }
 
 export const STORAGE_KEYS = {

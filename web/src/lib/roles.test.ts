@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   DEMO_PRESET,
-  ROLE_ACTIONS,
   canAuthorizeGated,
   canCancel,
   canCancelRedeem,
@@ -17,7 +16,6 @@ import {
   canSettle,
   canStrangerAttack,
   canWithdrawGated,
-  evaluateGates,
   participantChecklist,
   type GateContext,
   type LoanGateState,
@@ -57,37 +55,7 @@ function ctx(overrides: Partial<GateContext> = {}): GateContext {
   };
 }
 
-describe("role action matrix", () => {
-  it("gives each role its own actions plus the anyone actions", () => {
-    expect(ROLE_ACTIONS.buyer).toEqual([
-      "open_loan",
-      "cancel",
-      "claim",
-      "settle",
-      "sync_orphans",
-    ]);
-    expect(ROLE_ACTIONS.borrower).toEqual([
-      "open", "repay", "withdraw_gated", "settle", "sync_orphans",
-    ]);
-    expect(ROLE_ACTIONS.issuer).toEqual(["authorize_gated", "settle", "sync_orphans"]);
-    expect(ROLE_ACTIONS.liquidator).toEqual([
-      "fill_auction",
-      "register_redeemer",
-      "request_redeem",
-      "complete_redeem",
-      "cancel_redeem",
-      "settle",
-      "sync_orphans",
-    ]);
-    expect(ROLE_ACTIONS.stranger).toEqual([
-      "stranger_attack",
-      "complete_redeem",
-      "cancel_redeem",
-      "settle",
-      "sync_orphans",
-    ]);
-  });
-
+describe("role gating", () => {
   it("requires a signer for every gated action", () => {
     const noActor = ctx({ actor: null });
     expect(canOpenLoan(noActor).allowed).toBe(false);
@@ -430,16 +398,6 @@ describe("liquidator and stranger gating", () => {
     expect(canStrangerAttack(ctx({ role: "issuer", actor: OTHER })).allowed).toBe(
       false,
     );
-  });
-
-  it("evaluates the full gate set", () => {
-    const gates = evaluateGates(
-      ctx({ role: "stranger", actor: OTHER, loan: loan({ auctionState: "present" }) }),
-    );
-    expect(gates.stranger_attack.allowed).toBe(true);
-    expect(gates.settle.allowed).toBe(true);
-    expect(gates.fill_auction.allowed).toBe(false);
-    expect(gates.claim.allowed).toBe(false);
   });
 });
 

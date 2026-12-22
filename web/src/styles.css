@@ -3812,25 +3812,6 @@ a {
   border-color: #d9b36a;
 }
 
-.legacy-receipts {
-  margin-top: 14px;
-  border-top: 1px dashed var(--rule-strong);
-  padding-top: 10px;
-}
-
-.legacy-receipts summary {
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-soft);
-}
-
-.legacy-receipt-list {
-  list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
-}
-
 .activity-range {
   margin: 0 0 10px;
   font-size: 12.5px;
@@ -3881,11 +3862,6 @@ a {
 
 .draw-preview.pending {
   border-style: dashed;
-}
-
-.legacy-signers .legacy-signer-confirm {
-  display: block;
-  margin: 6px 0;
 }
 
 .fill-history ul {
