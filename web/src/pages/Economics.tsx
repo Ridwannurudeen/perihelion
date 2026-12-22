@@ -203,14 +203,17 @@ export default function Economics() {
           testnet results. In the matched issuer freeze{" "}
           <code>experiment_a_normal_settlement_matched_direct_and_covered</code>{" "}
           and <code>experiment_a_frozen_escrow_settlement_and_recovery</code>{" "}
-          (<code>gates/src/audit.rs</code>), a third party cannot settle the
-          directly collateralized loan with the escrow deauthorized on GATED:
-          850.0004272 USDC debt stays <code>Open</code> with 1,000 raw GATED in
-          Blend. The covered loan settles to zero debt while the issuer’s
-          revocation keeps the 1,000 GATED shares reserved in the escrow, and
-          the buyer recovers 149.9995728 USDC; once authorization is restored,
-          the direct settle and claim and the covered buyer claim succeed,
-          ending with 149.9995728 USDC and 1,000 GATED for the buyer in both.
+          (<code>gates/src/audit.rs</code>), the borrower could still repay the
+          covered loan with the escrow deauthorized on GATED. In our version of
+          a direct loan (the team’s own escrow, not a plain Blend position), an
+          outsider could not close it while the freeze lasted: the settle failed
+          and debt stayed <code>Open</code> with 1,000 raw GATED in Blend. The
+          covered loan settled to zero debt using the buyer’s cash while the
+          issuer’s revocation kept the 1,000 GATED shares reserved in the
+          escrow, and the buyer recovered 149.9995728 USDC; once authorization
+          is restored, the direct settle and claim and the covered buyer claim
+          succeed, ending with 149.9995728 USDC and 1,000 GATED for the buyer
+          in both.
         </p>
         <p>
           The liquidation timing controls{" "}
@@ -219,7 +222,7 @@ export default function Economics() {
           and <code>experiment_b_inactive_pool_waiting_periods</code>{" "}
           (<code>gates/src/audit.rs</code>) leave backstop liability change 0
           for prompt and delayed no-fill settles at 850.0000015 and
-          850.0004272 USDC debt, with buyers receiving 149.9999985 and
+          about 850.0004 USDC debt, with buyers receiving 149.9999985 and
           149.9995728 USDC plus 1,000 GATED. After a 99% outside fill, delayed
           settlement carries 429.2502158 USDC debt; the buyer spends 4.2500022
           USDC and receives 995.7499978 USDC plus 10 GATED, the bidder owed

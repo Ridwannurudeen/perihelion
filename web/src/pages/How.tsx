@@ -117,9 +117,11 @@ export default function How() {
         </p>
         <p>
           The buyer gets the full reserve back. The borrower gets the GATED left
-          after setting aside backing for NOTE taken in a liquidation. If either
-          transfer fails, the loan still closes. The buyer can retry with{" "}
-          <code>claim</code> and the borrower with <code>withdraw_gated</code>.
+          after setting aside backing for NOTE taken in a liquidation. That full
+          return of shares assumes there has been no earlier partial liquidation
+          and the issuer allows the transfer. If either transfer fails, the loan
+          still closes. The buyer can retry with <code>claim</code> and the
+          borrower with <code>withdraw_gated</code>.
         </p>
       </section>
       <section id="liquidation">
@@ -220,75 +222,16 @@ export default function How() {
         </p>
       </section>
       <section id="measured">
-        <h2>What local tests measured</h2>
+        <h2>What a local test showed</h2>
         <p>
-          These are local gate tests against Blend v2’s pinned wasm, not
-          testnet results. In the matched issuer-freeze experiment{" "}
-          <code>experiment_a_normal_settlement_matched_direct_and_covered</code>{" "}
-          and <code>experiment_a_frozen_escrow_settlement_and_recovery</code>{" "}
-          (<code>gates/src/audit.rs</code>), both markets normally settle by a
-          third party to zero debt, with the buyer recovering 149.9995728 USDC
-          and 1,000 GATED. With the escrow deauthorized on GATED, a third party
-          cannot settle the directly collateralized loan: 850.0004272 USDC debt
-          stays <code>Open</code> with 1,000 raw GATED in Blend. The covered
-          loan settles to zero debt while the issuer’s revocation keeps the
-          1,000 GATED shares reserved in the escrow, and the buyer recovers
-          149.9995728 USDC; after escrow authorization is restored, the direct
-          settle and claim and the covered buyer claim succeed, ending with
-          149.9995728 USDC and 1,000 GATED for the buyer in both.
-        </p>
-        <p>
-          The liquidation timing controls{" "}
-          <code>experiment_b_liquidation_timing_controls</code>,{" "}
-          <code>experiment_b_insufficient_funding_and_zero_contribution</code>{" "}
-          and <code>experiment_b_inactive_pool_waiting_periods</code>{" "}
-          (<code>gates/src/audit.rs</code>) measure prompt and delayed no-fill
-          settles at 850.0000015 and 850.0004272 USDC escrow debt with
-          backstop liability change 0, and buyers receiving 149.9999985 and
-          149.9995728 USDC plus 1,000 GATED. After a 99% outside fill, delayed
-          settlement carries 429.2502158 USDC debt; the buyer spends 4.2500022
-          USDC and receives 995.7499978 USDC plus 10 GATED, the bidder owed
-          420.7502115 USDC after settlement, repaid it in full, then redeemed
-          990 GATED, and backstop liability changes by +4,250,000,000 dTokens
-          (debt accounting units). On the
-          full-reserve loan the 0.0004272 USDC shortfall is 4,272 stroops;
-          zero and 4,271-stroop top-ups fail <code>TopupTooLow</code> with no
-          state change, and 4,272 stroops succeeds with the buyer spending
-          850.0000000 USDC and receiving 1,000 GATED. On an on-ice or frozen
-          pool, settle fails <code>AuctionDecaying</code> at age 300 and
-          succeeds at age 500 with the buyer spending 850.0007111 USDC and
-          backstop liability change 0.
-        </p>
-        <p>
-          The pool is never authorized for GATED and holds 0 raw GATED at every
-          checked stage in{" "}
-          <code>experiment_c_pool_never_authorized_for_gated</code>{" "}
-          (<code>gates/src/audit.rs</code>), on a two-reserve USDC and NOTE
-          deployment; 1,000 GATED moves borrower to escrow, escrow to cover and
-          cover to bidder. Matched full fills in{" "}
-          <code>experiment_d_matched_auction_positions_and_approval_paths</code>{" "}
-          (<code>gates/src/audit.rs</code>) give each unapproved bidder a
-          1,000-token position (GATED direct, NOTE covered) with 425.0002136
-          USDC debt, and each can borrow 100 USDC against it. After both
-          bidders repay their entire debt, including the additional 100 USDC
-          borrow, restricted withdrawal fails before approval in both; covered
-          registration before issuer approval fails{" "}
-          <code>CoverError::NotAuthorized</code>. Direct
-          delivery needs only issuer authorization; covered delivery also needs{" "}
-          <code>register_redeemer</code> and, after withdrawal and{" "}
-          <code>request_redeem</code>, the 17,280-ledger delay and{" "}
-          <code>complete_redeem</code>. Final bidder GATED is 1,000 in both.
-          The direct maturity boundary in{" "}
-          <code>stranger_settles_intact_direct_escrow_at_exact_maturity_and_buyer_claims_both</code>{" "}
-          (<code>gates/src/gate_cd.rs</code>) settles at exact maturity but
-          fails <code>NotSettleable</code> one second earlier. The funded
-          mixed-fill regression{" "}
-          <code>funded_mixed_fill_settles_and_reconciles_cash</code>{" "}
-          (<code>gates/src/pool_status.rs</code>) asserts zero and{" "}
-          <code>shortfall - 1</code> top-ups fail <code>TopupTooLow</code>,
-          exact caller funding succeeds, USDC nets to 0 across participants and
-          GATED is conserved at 1,000. The public testnet two-loan lifecycle
-          stays pending.
+          In a local test we froze the shares behind two loans. The borrower
+          could still repay the covered loan, even with the escrow deauthorized
+          on the shares. The difference was what someone else could do once the
+          loan was due: in our version of a direct loan (the team&apos;s own
+          escrow, not a plain Blend position), an outsider could not close it
+          while the freeze lasted. In the covered loan, an outsider could,
+          using the buyer&apos;s cash.{" "}
+          <a href="/security#measured">See the test</a>
         </p>
       </section>
       <section id="issuer">
