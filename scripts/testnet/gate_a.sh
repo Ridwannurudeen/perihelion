@@ -1897,14 +1897,14 @@ PY
 # tx_ledger_time HASH: validate and print the ledger sequence and UTC close time.
 tx_ledger_time() {
   local json
-  json=$(horizon_tx_json "$1") || return 1
+  json=$(horizon_tx_json "$1") || return $?
   printf '%s' "$json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["ledger"], d["created_at"])'
 }
 
 # tx_ledger_fields HASH: set TX_LEDGER and TX_AT from a validated receipt.
 tx_ledger_fields() {
   local out
-  out=$(tx_ledger_time "$1") || return 1
+  out=$(tx_ledger_time "$1") || return $?
   out=${out//$'\r'/}
   read -r TX_LEDGER TX_AT <<<"$out"
   [[ $TX_LEDGER =~ ^[0-9]+$ ]] || { echo "transaction $1 returned invalid ledger '$TX_LEDGER'" >&2; return 1; }

@@ -193,41 +193,100 @@ PY
   )
   expect journal_tx_info_clears_tx_failed
   resume_prior_tx_clears_failed_and_dead_txs() (
-    dir=$(mktemp -d "$ROOT/.resume-tx-test.XXXXXX") || return 1
-    trap 'rm -rf "$dir"' EXIT
-    mkdir -p "$dir/submissions" "$dir/receipts"
-    eval "$(sed -n '/^resume_prior_tx() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+    unset -f curl
+    dir="$tmp/f2"
+    mkdir -p "$dir/submissions" "$dir/receipts" "$dir/state"
+    port=8043
+    python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
+    server=$!
+    trap 'kill "$server" 2>/dev/null || true' EXIT
+    sleep 0.5
     hash=$(printf 'f%.0s' $(seq 1 64))
-    RUN_DIR="$dir"
-    DEMO_TX_RECORDS="$dir/tx-records.tsv"
-    DEMO_TXS="$dir/txs"
-    WORK="$dir"
-    PERIHELION_RECEIPTS_DIR="$dir/receipts"
-    journal() { printf '%s\n' "$*" >>"$dir/journal.log"; }
-    append_demo_tx_record() { printf '%s\t%s\n' "$1" "$2" >>"$DEMO_TX_RECORDS"; }
-    save_progress() { :; }
-    archive_receipt() { :; }
-    journal_tx_info() { printf 'signed\x1f%s\n' "$hash"; }
-    tx_provably_dead() { return 1; }
-    tx_ledger_fields() { return 2; }
-    rc=0
-    resume_prior_tx fixture || rc=$?
-    [ "$rc" -eq 1 ] &&
-      grep -q "tx_failed label=fixture hash=$hash" "$dir/journal.log" &&
-      ! grep -q tx_receipt_unavailable "$dir/journal.log" || return 1
-    : >"$dir/journal.log"
-    tx_ledger_fields() { return 1; }
-    tx_provably_dead() { [ "$1" = fixture ] && [ "$2" = "$hash" ]; }
-    rc=0
-    resume_prior_tx fixture || rc=$?
-    [ "$rc" -eq 1 ] && grep -q "tx_failed label=fixture hash=$hash" "$dir/journal.log" || return 1
-    : >"$dir/journal.log"
-    tx_provably_dead() { return 1; }
-    rc=0
-    resume_prior_tx fixture || rc=$?
-    [ "$rc" -eq 2 ] &&
-      grep -q "tx_receipt_unavailable label=fixture hash=$hash" "$dir/journal.log" &&
-      ! grep -q tx_failed "$dir/journal.log"
+    account="G$(printf 'A%.0s' $(seq 1 55))"
+    printf '%s\n' "$hash" >"$dir/hash"
+    cat >"$dir/stellar" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "tx hash") cat "$HASH_FILE" ;;
+  "tx decode") printf '{"tx":{"tx":{"source_account":"%s","seq_num":"500","cond":{"none":null}}}}' "$SOURCE_ACCOUNT" ;;
+  *) exit 1 ;;
+esac
+EOF
+    chmod +x "$dir/stellar"
+    export HASH_FILE="$dir/hash" SOURCE_ACCOUNT="$account"
+    printf 'signed' >"$dir/submissions/fixture.signed"
+    write_state() {
+      python3 - "$dir/state.json" "$hash" "$1" <<'PY'
+import json, sys
+path, tx_hash, scenario = sys.argv[1:4]
+ledger = {"_embedded": {"records": [{"closed_at": "2026-12-20T00:00:00Z", "sequence": 1000,
+                                     "base_reserve_in_stroops": 5000000}]}}
+rpc = {"status": "NOT_FOUND", "latestLedger": 1000, "latestLedgerCloseTime": 1797724800,
+       "oldestLedger": 900, "oldestLedgerCloseTime": 1797720000}
+transactions = {}
+sequence = 499
+if scenario == "failed":
+    transactions = {tx_hash: {"hash": tx_hash, "successful": False, "ledger": 1000,
+                              "created_at": "2026-12-20T00:00:00Z"}}
+elif scenario == "dead":
+    sequence = 500
+elif scenario == "unavailable":
+    sequence = 500
+    rpc["latestLedger"] = 1
+else:
+    raise SystemExit("unknown scenario")
+json.dump({"transactions": transactions, "account_sequence": sequence, "ledger": ledger,
+           "rpc_result": rpc}, open(path, "w", encoding="utf-8"))
+PY
+    }
+    reset_journal() {
+      printf '{"ts":"2026-12-20T00:00:00Z","action":"tx_signed","label":"fixture","hash":"%s"}\n' "$hash" >"$dir/journal.jsonl"
+      : >"$dir/journal.log"
+    }
+    (
+      cd "$ROOT" || exit 1
+      export NETWORK=local LOCAL_STATE_DIR="$dir/state" STELLAR="$dir/stellar" \
+        PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts"
+      source scripts/testnet/gate_a.sh
+      NETWORK=testnet
+      S="$dir/stellar"
+      NET=(--network fixture)
+      HORIZON="http://127.0.0.1:$port"
+      RPC="$HORIZON"
+      RECEIPT_RETRIES=1
+      RECEIPT_DELAY=0
+      RUN_DIR="$dir"
+      WORK="$dir"
+      DEMO_TX_RECORDS="$dir/tx-records.tsv"
+      DEMO_TXS="$dir/txs"
+      STATE="$LOCAL_STATE_DIR/gate_a.local.env"
+      JOURNAL="$dir/journal.jsonl"
+      journal() { printf '%s\n' "$*" >>"$dir/journal.log"; }
+      save_progress() { :; }
+      append_demo_tx_record() { printf '%s\t%s\n' "$1" "$2" >>"$DEMO_TX_RECORDS"; }
+      archive_receipt() { :; }
+      eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+      write_state failed
+      reset_journal
+      rc=0
+      resume_prior_tx fixture || rc=$?
+      [ "$rc" -eq 1 ] || exit 1
+      grep -q "tx_failed label=fixture hash=$hash status=FAILED" "$dir/journal.log" || exit 1
+      ! grep -q tx_receipt_unavailable "$dir/journal.log" || exit 1
+      write_state dead
+      reset_journal
+      rc=0
+      resume_prior_tx fixture || rc=$?
+      [ "$rc" -eq 1 ] || exit 1
+      grep -q "tx_failed label=fixture hash=$hash status=never_landed" "$dir/journal.log" || exit 1
+      write_state unavailable
+      reset_journal
+      rc=0
+      resume_prior_tx fixture || rc=$?
+      [ "$rc" -eq 2 ] || exit 1
+      grep -q "tx_receipt_unavailable label=fixture hash=$hash" "$dir/journal.log" || exit 1
+      ! grep -q tx_failed "$dir/journal.log" || exit 1
+    )
   )
   expect resume_prior_tx_clears_failed_and_dead_txs
 
