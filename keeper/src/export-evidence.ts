@@ -808,14 +808,41 @@ export async function runExportCli(
     console.error(error instanceof Error ? error.message : String(error));
     return { exitCode: 2, evidence: null };
   }
-  const selected = selectRun(listRuns(options.runsDir), options.run, options.network);
+  const allRuns = listRuns(options.runsDir);
+  const selected = selectRun(allRuns, options.run, options.network);
   if (!selected) {
+    const issuerRun = allRuns.find(
+      (entry) =>
+        entry.record.kind === "issuer-loans" &&
+        (options.run !== undefined
+          ? entry.run === options.run || entry.record.run === options.run
+          : entry.record.network === options.network),
+    );
+    if (issuerRun) {
+      console.error(
+        `run ${issuerRun.run} is kind issuer-loans; export-evidence does not support kind issuer-loans yet (use verify-demo RUN=${issuerRun.run})`,
+      );
+      return { exitCode: 1, evidence: null };
+    }
     console.error(
       `no run record found in ${options.runsDir} for ${options.run ? `run ${options.run}` : `network ${String(options.network)}`}`,
     );
     return { exitCode: 1, evidence: null };
   }
   const record = selected.record;
+  const selectedKind = record.kind ?? "";
+  if (selectedKind === "issuer-loans") {
+    console.error(
+      `run ${selected.run} is kind issuer-loans; export-evidence does not support kind issuer-loans yet (use verify-demo RUN=${selected.run})`,
+    );
+    return { exitCode: 1, evidence: null };
+  }
+  if (selectedKind !== "" && selectedKind !== "demo") {
+    console.error(
+      `run ${selected.run} has unknown kind "${selectedKind}"; export-evidence expects a two-loan demo`,
+    );
+    return { exitCode: 1, evidence: null };
+  }
   const journal = readRunJournal(options.runsDir, selected.run);
   if (journal === null) {
     console.error(`run journal journal.jsonl not found for ${selected.run}`);
