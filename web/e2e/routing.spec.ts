@@ -232,6 +232,10 @@ function runViteBuild(
 test("release build requires a public origin and emits canonical HTML, share images, sitemap and deployment JSON", async ({
   page,
 }) => {
+  test.skip(
+    existsSync(path.resolve(process.cwd(), "../deployments/local.json")),
+    "deployments/local.json exists in this worktree, so the release guard refuses the build by design. Remove it or run this spec on a clean checkout.",
+  );
   test.setTimeout(300_000);
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), "perihelion-build-"));
   try {

@@ -428,7 +428,7 @@ export function WalletControl({
         <button
           ref={triggerRef}
           type="button"
-          className="btn btn-small btn-header wallet-trigger"
+          className="btn btn-small wallet-trigger"
           onClick={() => {
             setNoticeRevealed(true);
             setOpen((value) => !value);
@@ -447,7 +447,7 @@ export function WalletControl({
       ) : preview === null ? (
         <button
           type="button"
-          className="btn btn-small btn-header wallet-trigger"
+          className="btn btn-small wallet-trigger"
           disabled
         >
           <WalletIcon />
@@ -457,7 +457,7 @@ export function WalletControl({
         <button
           ref={triggerRef}
           type="button"
-          className="btn btn-small btn-header wallet-trigger"
+          className="btn btn-small wallet-trigger"
           onClick={() => void handleConnect()}
           disabled={busy !== null}
           title={silentNotice?.text}
