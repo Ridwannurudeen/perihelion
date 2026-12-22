@@ -1133,6 +1133,16 @@ contract_invoke() {
     rm -rf "$tmp"
     return 1
   fi
+  if [ -n "${CONTRACT_EXTRA_AUTH_KEY:-}" ]; then
+    if ! STELLAR="$S" python3 "$SCRIPTS/soroban_auth.py" "$CONTRACT_EXTRA_AUTH_KEY" "$tmp/sim.json" \
+      --network "$CHAIN_NETWORK" --network-passphrase "$NETWORK_PASSPHRASE" \
+      >"$tmp/sim.signed.json" 2>"$tmp/extra_auth.err"; then
+      cat "$tmp/extra_auth.err" >&2
+      rm -rf "$tmp"
+      return 1
+    fi
+    mv "$tmp/sim.signed.json" "$tmp/sim.json"
+  fi
   if ! "$S" tx encode --input json "$tmp/sim.json" >"$tmp/encoded" 2>"$tmp/encode.err"; then
     cat "$tmp/encode.err" >&2
     rm -rf "$tmp"
@@ -2130,7 +2140,7 @@ reset_after_cancel() {
 
 execute_loan_open() {
   local loan=$1 label escrow_var reserve_var buyer_key buyer borrower reserve
-  local attempt_var attempt tag open_label auth_label borrow_label escrow mat rc now_at borrower_key
+  local attempt_var attempt tag open_label auth_label borrow_label escrow mat rc now_at borrower_key open_rc
   label=$(loan_label "$loan") || return 1
   escrow_var=$(loan_escrow_var "$loan") || return 1
   reserve_var="RESERVE_${loan}"
@@ -2233,8 +2243,12 @@ execute_loan_open() {
       reset_after_cancel "$loan"
       continue
     fi
-    if ! tx_run "$borrow_label" contract_invoke "${NET[@]}" --source "$borrower_key" --id "$escrow" -- \
-      open --collateral_amount "$COLLATERAL" --borrow_amount "$LOAN_AMOUNT" >/dev/null; then
+    open_rc=0
+    export CONTRACT_EXTRA_AUTH_KEY="$BUYER_KEY"
+    tx_run "$borrow_label" contract_invoke "${NET[@]}" --source "$borrower_key" --id "$escrow" -- \
+      open --collateral_amount "$COLLATERAL" --borrow_amount "$LOAN_AMOUNT" >/dev/null || open_rc=$?
+    unset CONTRACT_EXTRA_AUTH_KEY
+    if [ "$open_rc" -ne 0 ]; then
       if loan_open_refused_late "$loan" "$escrow" "$mat" "$borrow_label"; then
         echo "Loan $label: contract refused open at or after maturity for Funded escrow $escrow; buyer cancels and this loan starts again"
         journal open_refused_late loan="$label" escrow="$escrow" maturity="$mat"
