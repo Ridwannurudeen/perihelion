@@ -271,8 +271,9 @@ ul li + li {
   margin-top: 20px;
 }
 .chapter a {
-  color: var(--accent);
-  margin-top: 8px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 ul a {
   display: flex;
@@ -355,7 +356,19 @@ footer {
   }
   .orrery {
     margin: 18px auto 0;
-    width: min(100%, 460px);
+    width: min(100%, 400px);
+  }
+  .orrery {
+    width: min(100%, 240px);
+  }
+  .intro {
+    padding-block: 24px 18px;
+  }
+  .intro-actions {
+    gap: 10px 14px;
+  }
+  .intro .intro-note {
+    margin: 12px 0 0;
   }
   dt {
     font-size: 0.85rem;
@@ -826,6 +839,11 @@ footer [aria-current] {
   align-items: center;
   gap: 14px 22px;
 }
+.intro .intro-note {
+  margin: 16px 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
 .trace-link {
   display: inline-flex;
   align-items: center;
@@ -837,8 +855,16 @@ footer [aria-current] {
   color: var(--ink);
 }
 .trace-link:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.steps-note {
+  margin-top: 24px;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+.steps-note a {
+  margin-top: 0;
 }
 .trace-pending,
 .trace-meta {

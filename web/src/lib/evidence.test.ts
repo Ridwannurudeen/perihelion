@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { parseEvidence } from "./evidence";
+import { parseEvidence, verifiedTestnetLoanCount } from "./evidence";
 import Status from "../pages/Status";
 import sampleEvidence from "./fixtures/evidence-exporter-sample.json";
 import localEvidence from "./fixtures/sample-evidence-local.json";
@@ -63,6 +63,23 @@ function validEvidence(): Record<string, unknown> {
 }
 
 describe("generated evidence parser", () => {
+  it("counts recorded testnet loans from parsed evidence only", () => {
+    expect(verifiedTestnetLoanCount(null)).toBe(0);
+    expect(verifiedTestnetLoanCount(parseEvidence(validEvidence()))).toBe(2);
+    expect(verifiedTestnetLoanCount(parseEvidence(localEvidence))).toBe(0);
+    expect(
+      verifiedTestnetLoanCount(
+        parseEvidence({
+          ...validEvidence(),
+          loans: {
+            A: { status: "pending" },
+            B: { status: "pending" },
+          },
+        }),
+      ),
+    ).toBe(0);
+  });
+
   it("keeps missing evidence honestly pending without invented values", () => {
     const view = parseEvidence(null);
     expect(view.loaded).toBe(false);
@@ -666,11 +683,12 @@ describe("generated evidence parser", () => {
     const pendingRendered = renderToStaticMarkup(
       createElement(Status, { rawEvidence: pendingData }),
     );
-    expect(pendingRendered).toContain("Pending · runs 26–27 Dec");
+    expect(pendingRendered).toContain(
+      "Pending. No transaction is listed for Loan A yet.",
+    );
     expect(pendingRendered).toContain(
       '<td class="trace-pending-cell">Pending</td>',
     );
-    expect(pendingRendered).not.toContain("Pending · runs 26–27 Dec</td>");
     expect(pendingRendered).not.toContain("Repaid and GATED returned");
     expect(pendingRendered).toContain(
       "not yet on a recorded testnet covered-market run",
@@ -717,7 +735,7 @@ describe("generated evidence parser", () => {
       /Backstop liability change<\/th><td[^>]*>Not applicable<\/td><td[^>]*>\+/,
     );
     expect(rendered).not.toContain(">Pending<");
-    expect(rendered).not.toContain("Pending · runs 26–27 Dec");
+    expect(rendered).not.toContain("Pending · no recorded testnet evidence yet.");
     expect(rendered).not.toContain("not yet on a recorded testnet covered-market run");
     expect(rendered).not.toContain("The team must then apply the reserve");
     expect(rendered).not.toContain("have run on a local network only");
@@ -804,13 +822,10 @@ describe("generated evidence parser", () => {
       createElement(Status, { rawEvidence: raw }),
     );
     expect(rendered).toContain(
-      "Queued; the seven-day Blend timelock ends 26 Dec 2026 at 13:47:55 UTC.",
+      "Not recorded in the evidence file. Live state is read on the app preview.",
     );
     expect(rendered).toContain(
-      "Cover and governor deploy after the reserve unlocks.",
-    );
-    expect(rendered).toContain(
-      "Issuer must authorize the cover on GATED before origination.",
+      "The issuer must authorize the cover on GATED before origination.",
     );
     expect(rendered).toContain("Waits on the applied NOTE reserve");
     expect(rendered).toContain("The demonstration is pending");

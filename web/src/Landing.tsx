@@ -1,44 +1,32 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { embeddedEvidence, parseEvidence, verifiedTestnetLoanCount } from "./lib/evidence";
 import { ms, position, track } from "./motion";
-import { Launch } from "./Site";
 import LiveProof from "./LiveProof";
 
 const steps = [
   [
-    "A buyer commits USDC",
-    "Before the borrower draws funds, a buyer locks a reserve in a separate escrow for that loan.",
+    "A buyer locks cash.",
+    "The USDC goes into a separate contract for one loan. Once the loan opens, the buyer cannot take it back early.",
   ],
   [
-    "The borrower deposits GATED",
-    "The issuer controls who can hold this asset. It stays in escrow. Blend sees only NOTE, a restricted receipt that backs the USDC loan.",
+    "The borrower puts in shares.",
+    "The shares stay in that contract. Blend receives a receipt as collateral and lends USDC to the borrower.",
   ],
   [
-    "Anyone can fill a liquidation",
-    "A liquidator takes on debt and receives Blend collateral tokens. If the loan needs settlement, the buyer’s reserve goes toward the remaining debt.",
+    "The borrower can repay at any time.",
+    "The buyer gets their cash back and the borrower gets their shares back.",
   ],
   [
-    "Approved holders redeem",
-    "Only an issuer-approved holder can redeem NOTE for a share of the pooled GATED. Issuer clawbacks can reduce that share.",
+    "If the borrower does not repay, the buyer's cash can.",
+    "Once the loan is due, anyone can close it. This works even if the issuer has frozen or taken back the shares. If the cash falls short, whoever closes the loan pays the difference.",
   ],
 ];
 
 const guarantees = [
-  [
-    "A buyer who loses issuer approval cannot block settlement.",
-    "revoked_buyer_cannot_block_settlement",
-  ],
-  [
-    "The buyer cannot claim GATED owed back to the borrower.",
-    "buyer_claim_excludes_deferred_borrower_gated",
-  ],
-  [
-    "An unauthorized outsider cannot register to withdraw NOTE.",
-    "unauthorized_outsider_cannot_register_or_withdraw_note",
-  ],
-  [
-    "Redemptions cannot drain backing that is still committed to open loans.",
-    "redeem_cannot_drain_unsettled_backing",
-  ],
+  "A buyer cannot block a loan from closing, even after losing the issuer's approval.",
+  "A buyer cannot take shares that are owed to the borrower.",
+  "A stranger cannot withdraw the receipt. Only approved accounts can.",
+  "Early withdrawals cannot use shares that still back open loans.",
 ];
 
 function Orbit() {
@@ -211,69 +199,135 @@ function Orbit() {
   );
 }
 
-export default function Landing() {
+export default function Landing({
+  evidence,
+}: {
+  evidence?: unknown;
+}) {
+  const view =
+    evidence === undefined ? parseEvidence(embeddedEvidence()) : parseEvidence(evidence);
+  const loanCount = verifiedTestnetLoanCount(view);
+  const loansHaveRun = loanCount > 0;
   return (
     <main id="content" tabIndex={-1}>
       <section className="intro">
         <div>
-          <h1>Every loan starts with a buyer.</h1>
+          <h1>If the shares freeze, the cash is already there.</h1>
           <p>
-            Lend against issuer-controlled real-world assets on Stellar. A buyer
-            commits USDC before the loan opens on an unmodified Blend pool.
+            Perihelion makes covered loans on Blend, a lending protocol on
+            Stellar. A buyer locks USDC before the loan opens. If the issuer
+            freezes or takes back the borrower&apos;s shares, that cash can
+            repay the loan once it is due.
           </p>
           <div className="intro-actions">
-            <Launch />
-            <a className="trace-link" href="/status#trace">
-              Trace a loan
+            {loansHaveRun ? (
+              <a className="launch" href="/app?loan=frozen">
+                See the four loans
+              </a>
+            ) : (
+              <a className="launch" href="#live-proof">
+                Try the live contracts
+              </a>
+            )}
+            <a className="trace-link" href="#mechanism">
+              How it works
             </a>
           </div>
+          <p className="intro-note">
+            Stellar testnet. Test assets, no real money.
+          </p>
         </div>
         <Orbit />
       </section>
 
+      <section className="chapter" id="mechanism">
+        <h2>Every loan starts with a buyer</h2>
+        <div>
+          <ol>
+            {steps.map(([title, detail]) => (
+              <li key={title}>
+                <h3>{title}</h3>
+                <p>{detail}</p>
+              </li>
+            ))}
+          </ol>
+          <p className="steps-note">
+            Loans can also be closed during a liquidation. If the lending pool
+            itself is paused, closing may have to wait.{" "}
+            <a href="/how-it-works">Full rules</a>
+          </p>
+        </div>
+      </section>
+
       <LiveProof />
 
-      <section className="chapter" id="mechanism">
-        <h2>How a covered loan works</h2>
-        <ol>
-          {steps.map(([title, detail]) => (
-            <li key={title}>
-              <h3>{title}</h3>
-              <p>{detail}</p>
-            </li>
-          ))}
-        </ol>
+      <section className="chapter" id="why">
+        <h2>Why it matters</h2>
+        <div>
+          <p>
+            Many companies that issue shares and funds on Stellar keep control
+            of them after the sale. Of the seven issuers we checked, two
+            required approval before a new holder could receive tokens, six
+            could revoke access and five could take tokens back.
+          </p>
+          <p>
+            That control is often there for legal reasons, but it makes the
+            tokens hard to lend against. On 19 December 2026 there was $4.92
+            billion of real-world assets on Stellar. We found about $8,800 of
+            it in Blend&apos;s priced balances.
+          </p>
+          <a href="/market">See the sources</a>
+        </div>
+      </section>
+
+      <section className="chapter" id="buyer">
+        <h2>Why would a buyer do this?</h2>
+        <div>
+          <p>
+            A buyer who wants the shares can commit to them in advance. If the
+            loan is not repaid, the buyer&apos;s cash pays the debt and the
+            buyer can receive the shares, once the issuer allows it.
+          </p>
+          <p>
+            There is a real risk. If the issuer takes the shares back, the buyer
+            loses the cash used and gets no shares. Today the buyer earns no fee
+            when a loan is repaid. We have tested a paid version on a local
+            network only.
+          </p>
+          <a href="/economics">See worked examples</a>
+        </div>
       </section>
 
       <section className="chapter" id="tests">
-        <h2>What the contracts enforce</h2>
-        <ul>
-          {guarantees.map(([claim, test]) => (
-            <li key={test}>
-              {claim}
-              <a href={`/security#${test}`}>
-                <code>{test}</code>
-              </a>
-            </li>
-          ))}
-        </ul>
+        <h2>What we checked</h2>
+        <div>
+          <ul>
+            {guarantees.map((claim) => (
+              <li key={claim}>{claim}</li>
+            ))}
+          </ul>
+          <p>
+            Each of these has an automated test against Blend&apos;s own
+            contract code. <a href="/security">See the tests</a>
+          </p>
+        </div>
       </section>
 
-      <section className="chapter">
-        <h2>What’s on testnet</h2>
+      <section className="chapter" id="real">
+        <h2>What is real today</h2>
         <div>
           <p>
-            Blend runs its unmodified contracts. We control the test issuer,
-            set mock oracle prices, fund the demo accounts with test liquidity
-            and hold the browser or wallet keys for every demo role. The assets
-            have no real value.
+            {loansHaveRun
+              ? `${loanCount} covered ${loanCount === 1 ? "loan has" : "loans have"} run on Stellar testnet. Every transaction is public.`
+              : "The lending pool, receipt contract and share delivery tool are on Stellar testnet. The four covered loans have not run yet."}
           </p>
           <p>
-            After the timelock expires, the team still needs to apply the NOTE
-            reserve, deploy the rest of the market and run a loan through
-            redemption.
+            Blend&apos;s contract code is unmodified. Everything around it is a
+            test: the shares and USDC have no value, we set the prices
+            ourselves, and our team holds the keys to every account. No issuer,
+            buyer or outside user has signed up.
           </p>
-          <a href="/status#schedule">Deployment steps</a>
+          <a href="/status#schedule">See the plan</a>
         </div>
       </section>
     </main>

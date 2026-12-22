@@ -1,4 +1,13 @@
-export default function NotFound() {
+import { embeddedEvidence, parseEvidence, verifiedTestnetLoanCount } from "../lib/evidence";
+
+export default function NotFound({
+  evidence,
+}: {
+  evidence?: unknown;
+}) {
+  const view =
+    evidence === undefined ? parseEvidence(embeddedEvidence()) : parseEvidence(evidence);
+  const loansHaveRun = verifiedTestnetLoanCount(view) > 0;
   return (
     <main className="not-found" id="content" tabIndex={-1}>
       <p className="not-found-kicker">404 · Page not found</p>
@@ -11,7 +20,11 @@ export default function NotFound() {
         <a className="launch" href="/">
           Return home
         </a>
-        <a href="/status#trace">Recorded run</a>
+        {loansHaveRun ? (
+          <a href="/app?loan=frozen">Recorded run</a>
+        ) : (
+          <a href="/status">Testnet status</a>
+        )}
         <a href="/how-it-works">How it works</a>
         <a href="/docs">Docs</a>
       </div>
