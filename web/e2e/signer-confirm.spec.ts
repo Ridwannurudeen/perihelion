@@ -1,3 +1,4 @@
+import { Keypair } from "@stellar/stellar-sdk";
 import { expect, test, type Page } from "@playwright/test";
 
 declare global {
@@ -63,4 +64,44 @@ test("rotate and remove ask before deleting the only local key", async ({
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.locator(".signer-address")).toHaveCount(0);
   await expect(page.getByText("No signer for this role yet.")).toBeVisible();
+});
+
+test("an imported key is not replaced without confirmation", async ({
+  page,
+}) => {
+  await prepare(page);
+  const first = Keypair.random();
+  const second = Keypair.random();
+  await page.getByRole("button", { name: "Import key" }).click();
+  await page.locator("#import-secret-borrower").fill(first.secret());
+  await page.getByRole("button", { name: "Use key" }).click();
+  const address = page.locator(".signer-address code");
+  await expect(address).toHaveText(first.publicKey());
+  expect(await page.evaluate(() => window.__confirms)).toHaveLength(0);
+
+  await page.evaluate(() => {
+    window.__confirmResult = false;
+  });
+  await page.getByRole("button", { name: "Use Varial" }).click();
+  await expect(address).toHaveText(first.publicKey());
+  await page.getByRole("button", { name: "New local key" }).click();
+  await expect(address).toHaveText(first.publicKey());
+  expect(await page.evaluate(() => window.__confirms)).toHaveLength(2);
+  expect(
+    (await page.evaluate(() => window.__confirms))?.every((message) =>
+      /Replace/.test(message),
+    ),
+  ).toBe(true);
+
+  await page.getByRole("button", { name: "Import key" }).click();
+  await page.locator("#import-secret-borrower").fill(second.secret());
+  await page.getByRole("button", { name: "Use key" }).click();
+  await expect(address).toHaveText(first.publicKey());
+  expect(await page.evaluate(() => window.__confirms)).toHaveLength(3);
+
+  await page.evaluate(() => {
+    window.__confirmResult = true;
+  });
+  await page.getByRole("button", { name: "Use key" }).click();
+  await expect(address).toHaveText(second.publicKey());
 });
