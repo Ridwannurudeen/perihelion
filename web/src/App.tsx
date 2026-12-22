@@ -843,10 +843,26 @@ function PerihelionApp({
                 receipt.action.startsWith("TitleDesk.deliver"),
               ) ?? null
             }
-          />
+          >
+            <ReceiptFeed
+              receipts={receipts}
+              preview={previewMode}
+              unavailable={Boolean(dashboard.error) && data === null}
+              onRecheck={(receipt) => {
+                if (!receipt.txHash) return;
+                const fresh = receipts.find((item) => item.id === receipt.id);
+                if (fresh) recheckReceipt(fresh);
+              }}
+            />
+            <DeploymentCard
+              deployment={deployment}
+              overview={overview}
+              onReloadDeployment={onReloadDeployment}
+            />
+          </TitleMode>
         )}
 
-        {showPrelaunch ? null : (
+        {showPrelaunch || tab === "title" ? null : (
           <>
             <ReceiptFeed
               receipts={receipts}

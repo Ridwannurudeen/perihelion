@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import titleHistoryJson from "../../../deployments/title-history.json";
@@ -59,24 +59,31 @@ const WALLET = {
 
 const PERFORM_ACTION: PerformAction = async () => null;
 
-function render(history = parseTitleHistory(titleHistoryJson)): string {
+function render(
+  history = parseTitleHistory(titleHistoryJson),
+  children?: ReactNode,
+): string {
   return renderToStaticMarkup(
     createElement(NetworkProvider, {
       deployment: DEPLOYMENT,
-      children: createElement(TitleMode, {
-        deployment: DEPLOYMENT,
-        wallet: WALLET,
-        signerSnapshot: null,
-        titleRefs: [],
-        deliveries: {},
-        titleHistory: history,
-        onTrackTitleEscrow: () => null,
-        performAction: PERFORM_ACTION,
-        actionCtx: null,
-        pendingKey: null,
-        onRecordDelivery: () => undefined,
-        latestReceipt: null,
-      }),
+      children: createElement(
+        TitleMode,
+        {
+          deployment: DEPLOYMENT,
+          wallet: WALLET,
+          signerSnapshot: null,
+          titleRefs: [],
+          deliveries: {},
+          titleHistory: history,
+          onTrackTitleEscrow: () => null,
+          performAction: PERFORM_ACTION,
+          actionCtx: null,
+          pendingKey: null,
+          onRecordDelivery: () => undefined,
+          latestReceipt: null,
+        },
+        children,
+      ),
     }),
   );
 }
@@ -101,6 +108,17 @@ describe("title mode page", () => {
       /<details class="contract-details panel"><summary>Contract details<\/summary>[\s\S]*class="role-strip"[\s\S]*Historical deliveries, chronologically[\s\S]*Uncommitted working tree|uncommitted working tree[\s\S]*<\/details>/,
     );
     expect(html).not.toContain("<details class=\"contract-details panel\" open");
+  });
+
+  it("keeps the Action ledger and Contract registry inside the closed Contract details section", () => {
+    const html = render(parseTitleHistory(titleHistoryJson), [
+      createElement("section", { key: "ledger", "aria-label": "Action ledger" }, "Action ledger"),
+      createElement("section", { key: "registry", "aria-label": "Deployment" }, "Contract registry"),
+    ]);
+    expect(html).toMatch(
+      /<details class="contract-details panel"><summary>Contract details<\/summary>[\s\S]*Action ledger[\s\S]*Contract registry[\s\S]*<\/details>/,
+    );
+    expect(html).not.toContain('<details class="contract-details panel" open');
   });
 
   it("lists the three recorded failing escrows with plain labels", () => {

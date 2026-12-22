@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { ActionContext } from "../lib/actions";
 import { deliverTitleAction } from "../lib/actions";
 import {
@@ -501,6 +501,7 @@ export function TitleMode({
   pendingKey,
   onRecordDelivery,
   latestReceipt,
+  children,
 }: {
   deployment: Deployment;
   wallet: WalletApi;
@@ -515,6 +516,7 @@ export function TitleMode({
   pendingKey: string | null;
   onRecordDelivery: (delivery: StoredTitleDelivery) => void;
   latestReceipt: ActionReceipt | null;
+  children?: ReactNode;
 }) {
   const network = useNetwork();
   const [trackInput, setTrackInput] = useState("");
@@ -954,6 +956,7 @@ export function TitleMode({
           />
         </aside>
       </div>
+          {children}
         </div>
       </details>
     </div>
