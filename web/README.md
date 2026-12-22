@@ -657,7 +657,7 @@ an address with no GATED trustline at all fails earlier at the SAC with
 `SAC #13 (trustline missing)` because the SAC's `authorized` call errors before
 the cover can return its own code.
 
-## Title mode
+## Who is at fault? (title mode)
 
 A second tab calls `TitleDesk.deliver(escrow)` and renders the returned
 `Delivery { verdict, pull, probe }`:
@@ -715,8 +715,9 @@ blocked or unknown state. An issuer recipient is reported as issuer redemption
 with ordinary receiver trustline capacity marked not applicable. The report
 also simulates `deliver()` read-only. Only a `Delivered` simulation can make
 the report ready; definitive delivery failures (`BorrowerSide` or
-`UnderwriterSide`) block it, and `Inconclusive` or unavailable simulations
-stay unknown. The atomic deliver transaction remains final.
+`UnderwriterSide`) block it, `AlreadyPulled` (#9003) shows `Already delivered`,
+and other `Inconclusive` or unavailable simulations stay unknown. The atomic
+deliver transaction remains final.
 
 `deliverTitleAction` applies headroom before signing because a failed pull
 writes back the allowance entry at full size even when simulation drops
@@ -733,11 +734,8 @@ yet, and distinguishes current source behavior from the historical desk.
 
 ## Tests and files
 
-`npm test` runs the Vitest suite (31 test files, 334 tests in this checkout).
+`npm test` runs the Vitest suite (48 test files, 395 tests in this checkout).
 
-- `src/components/LegacySignerNotice.test.tsx` — legacy signer recovery notice
-  deletion: retains the notice on a failed delete and dismisses it only after
-  the old record is verified absent.
 - `src/lib/activityFeed.test.ts` — activity feed coordinator: coalesces
   identical queries, invalidates only on a query-identity change, and retains
   the last successful result on empty windows or failed refreshes.
