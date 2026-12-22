@@ -6,7 +6,7 @@ use soroban_sdk::{
     auth::{Context, CustomAccountInterface},
     contract, contracterror, contractimpl, contracttype,
     crypto::Hash,
-    testutils::{Address as _, Events, MockAuth, MockAuthInvoke},
+    testutils::{Address as _, Events, Ledger as _, MockAuth, MockAuthInvoke},
     vec,
     xdr::{ScErrorCode, ScErrorType},
     Address, BytesN, Env, Error, IntoVal, Map, Symbol, Val, Vec,
@@ -1148,7 +1148,7 @@ fn full_outside_fill_before_maturity_stranger_settles_and_buyer_claims_reserve()
 }
 
 #[test]
-fn stranger_cannot_settle_zero_debt_with_collateral_left_before_maturity() {
+fn stranger_settles_zero_debt_with_collateral_left_before_maturity() {
     let c = open_covered_loan();
     let f = &c.cf.f;
     let escrow_id = c.escrow.address.clone();
@@ -1184,14 +1184,200 @@ fn stranger_cannot_settle_zero_debt_with_collateral_left_before_maturity() {
 
     let stranger = Address::generate(&f.env);
     sign_settle(&c, &stranger, 0);
-    let refused = c.escrow.try_settle(&stranger, &0);
+    let result = c.escrow.try_settle(&stranger, &0);
     f.env.mock_all_auths();
-    assert_eq!(
-        refused.err().unwrap().unwrap(),
-        Error::from_contract_error(EscrowError::NotSettleable as u32)
+    assert_eq!(result, Ok(Ok(())));
+    assert_eq!(c.escrow.loan().status, Status::Settled);
+    let positions = f.pool.get_positions(&escrow_id);
+    assert!(positions.liabilities.is_empty());
+    assert!(positions.collateral.is_empty());
+    let left_gated = f.gated.token.balance(&escrow_id);
+    assert!(left_gated > 0);
+
+    sign_claim(&c);
+    c.escrow.claim();
+    f.env.mock_all_auths();
+    assert_eq!(f.usdc.token.balance(&c.buyer), RESERVE);
+    assert_eq!(f.gated.token.balance(&c.buyer), 0);
+    assert_eq!(f.gated.token.balance(&escrow_id), left_gated);
+
+    sign_withdraw_gated(&c, &c.borrower);
+    c.escrow.withdraw_gated();
+    f.env.mock_all_auths();
+    assert_eq!(f.gated.token.balance(&c.borrower), left_gated);
+    assert_eq!(f.gated.token.balance(&escrow_id), 0);
+}
+
+fn run_full_fill_at_199(check: impl FnOnce(&Covered)) {
+    let c = open_covered_loan();
+    let f = &c.cf.f;
+    let escrow_id = c.escrow.address.clone();
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE),
+        ],
     );
-    assert_eq!(c.escrow.loan().status, Status::Open);
-    assert!(!f.pool.get_positions(&escrow_id).collateral.is_empty());
+    f.set_note_price(0_9000000);
+    let auction = f.start_note_liquidation(&escrow_id);
+    align_to_elapsed(f, auction.block, 199);
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![
+            &f.env,
+            f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 100),
+        ],
+    );
+    let positions = f.pool.get_positions(&escrow_id);
+    assert!(positions.liabilities.is_empty());
+    assert!(!positions.collateral.is_empty());
+    check(&c);
+}
+
+fn assert_full_fill_199_pays_borrower(c: &Covered, deauthorized: bool, after_maturity: bool) {
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = &c.escrow.address;
+    let maturity = c.escrow.loan().maturity;
+    let kept = note_backing(f, escrow_id);
+    assert!(kept > 0 && kept < COLLATERAL);
+    let orphaned = COLLATERAL - kept;
+    if deauthorized {
+        f.gated.admin.set_authorized(escrow_id, &false);
+    }
+    if after_maturity {
+        e.ledger().with_mut(|li| li.timestamp = maturity);
+    }
+    assert!(
+        f.env.ledger().timestamp() < maturity || after_maturity,
+        "before-maturity case stays before maturity"
+    );
+
+    let stranger = Address::generate(e);
+    sign_settle(c, &stranger, 0);
+    c.escrow.settle(&stranger, &0);
+    e.mock_all_auths();
+    assert_eq!(c.escrow.loan().status, Status::Settled);
+    assert_eq!(f.usdc.token.balance(escrow_id), RESERVE);
+    if deauthorized {
+        assert_eq!(c.cf.cover.outstanding(escrow_id), orphaned);
+        assert_eq!(c.cf.cover.pooled_notes(), 0);
+        assert_eq!(c.cf.cover.pooled_gated(), 0);
+        assert_eq!(f.gated.token.balance(escrow_id), COLLATERAL);
+    } else {
+        assert_eq!(c.cf.cover.outstanding(escrow_id), 0);
+        assert_eq!(c.cf.cover.pooled_notes(), orphaned);
+        assert_eq!(c.cf.cover.pooled_gated(), orphaned);
+        assert_eq!(f.gated.token.balance(escrow_id), kept);
+    }
+
+    sign_claim(c);
+    c.escrow.claim();
+    e.mock_all_auths();
+    assert_eq!(f.usdc.token.balance(&c.buyer), RESERVE);
+    assert_eq!(f.gated.token.balance(&c.buyer), 0);
+    assert_eq!(
+        f.gated.token.balance(escrow_id),
+        if deauthorized { COLLATERAL } else { kept }
+    );
+
+    if deauthorized {
+        sign_withdraw_gated(c, &c.borrower);
+        assert!(c.escrow.try_withdraw_gated().is_err());
+        e.mock_all_auths();
+        assert_eq!(f.gated.token.balance(escrow_id), COLLATERAL);
+        f.gated.admin.set_authorized(escrow_id, &true);
+        c.escrow.sync_orphans();
+        assert_eq!(c.cf.cover.outstanding(escrow_id), 0);
+        assert_eq!(c.cf.cover.pooled_notes(), orphaned);
+        assert_eq!(c.cf.cover.pooled_gated(), orphaned);
+        assert_eq!(f.gated.token.balance(escrow_id), kept);
+    }
+    sign_withdraw_gated(c, &c.borrower);
+    c.escrow.withdraw_gated();
+    e.mock_all_auths();
+    assert_eq!(f.gated.token.balance(&c.borrower), kept);
+    assert_eq!(f.gated.token.balance(escrow_id), 0);
+}
+
+#[test]
+fn full_fill_at_elapsed_199_leftover_gated_belongs_to_borrower() {
+    run_full_fill_at_199(|c| assert_full_fill_199_pays_borrower(c, false, false));
+}
+
+#[test]
+fn deauthorized_escrow_still_reserves_leftover_gated_for_borrower() {
+    run_full_fill_at_199(|c| assert_full_fill_199_pays_borrower(c, true, false));
+}
+
+#[test]
+fn debt_free_leftover_gated_belongs_to_borrower_after_maturity() {
+    run_full_fill_at_199(|c| assert_full_fill_199_pays_borrower(c, false, true));
+}
+
+#[test]
+fn dust_left_by_repeated_fills_belongs_to_borrower() {
+    let c = open_covered_loan();
+    let f = &c.cf.f;
+    let e = &f.env;
+    let escrow_id = c.escrow.address.clone();
+    let maturity = c.escrow.loan().maturity;
+    let liquidator = f.approved_holder(0);
+    f.usdc.admin.mint(&liquidator, &(2 * RESERVE));
+    f.pool.submit(
+        &liquidator,
+        &liquidator,
+        &liquidator,
+        &vec![e, f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, RESERVE)],
+    );
+    f.set_note_price(0_9000000);
+    let auction = f.start_note_liquidation(&escrow_id);
+    align_to_elapsed(f, auction.block, 200);
+    let fills = vec![
+        e,
+        f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99),
+        f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99),
+        f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99),
+        f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99),
+        f.request(REQ_FILL_USER_LIQUIDATION, &escrow_id, 99),
+    ];
+    f.pool.submit(&liquidator, &liquidator, &liquidator, &fills);
+    let positions = f.pool.get_positions(&escrow_id);
+    assert!(positions.liabilities.is_empty());
+    assert!(!positions.collateral.is_empty());
+    let kept = note_backing(f, &escrow_id);
+    assert!(kept > 0 && kept < SCALAR_7, "leftover is dust: {kept}");
+    assert!(e.ledger().timestamp() < maturity);
+
+    let stranger = Address::generate(e);
+    sign_settle(&c, &stranger, 0);
+    let result = c.escrow.try_settle(&stranger, &0);
+    e.mock_all_auths();
+    assert_eq!(result, Ok(Ok(())));
+    assert_eq!(c.escrow.loan().status, Status::Settled);
+    assert!(f.pool.get_positions(&escrow_id).collateral.is_empty());
+    assert_eq!(f.gated.token.balance(&escrow_id), kept);
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
+
+    sign_claim(&c);
+    c.escrow.claim();
+    e.mock_all_auths();
+    assert_eq!(f.usdc.token.balance(&c.buyer), RESERVE);
+    assert_eq!(f.gated.token.balance(&c.buyer), 0);
+    assert_eq!(f.gated.token.balance(&escrow_id), kept);
+
+    sign_withdraw_gated(&c, &c.borrower);
+    c.escrow.withdraw_gated();
+    e.mock_all_auths();
+    assert_eq!(f.gated.token.balance(&c.borrower), kept);
+    assert_eq!(f.gated.token.balance(&escrow_id), 0);
 }
 fn set_mock_auth(e: &Env, auth: MockAuth) {
     let entry: soroban_sdk::xdr::SorobanAuthorizationEntry = (&auth).into();

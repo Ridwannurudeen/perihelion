@@ -948,11 +948,18 @@ fn fill_half_auction(cf: &CoverFixture, escrow_id: &Address, liquidator: &Addres
     seized
 }
 
-fn settle_and_claim(cf: &CoverFixture, escrow_id: &Address, caller: &Address, buyer: &Address) {
+fn settle_and_claim(
+    cf: &CoverFixture,
+    escrow_id: &Address,
+    caller: &Address,
+    buyer: &Address,
+    borrower: &Address,
+) {
     let f = &cf.f;
     let escrow = CoveredEscrowClient::new(&f.env, escrow_id);
     let pooled_notes_before = cf.cover.pooled_notes();
     let pooled_gated_before = cf.cover.pooled_gated();
+    let borrower_gated_before = f.gated.token.balance(borrower);
     sign_settle(&f.env, escrow_id, caller);
     escrow.settle(caller, &0);
     f.env.mock_all_auths();
@@ -968,10 +975,19 @@ fn settle_and_claim(cf: &CoverFixture, escrow_id: &Address, caller: &Address, bu
     sign_claim(&f.env, escrow_id, buyer);
     escrow.claim();
     f.env.mock_all_auths();
-    assert_eq!(f.gated.token.balance(buyer), held);
-    assert_eq!(f.gated.token.balance(escrow_id), 0);
+    assert_eq!(f.gated.token.balance(buyer), 0);
+    assert_eq!(f.gated.token.balance(escrow_id), held);
     assert_eq!(f.usdc.token.balance(buyer), RESERVE);
     assert_eq!(f.usdc.token.balance(escrow_id), 0);
+    if held > 0 {
+        escrow.withdraw_gated();
+        f.env.mock_all_auths();
+        assert_eq!(
+            f.gated.token.balance(borrower),
+            borrower_gated_before + held
+        );
+        assert_eq!(f.gated.token.balance(escrow_id), 0);
+    }
 }
 
 fn repay_and_claim(cf: &CoverFixture, escrow_id: &Address, borrower: &Address, buyer: &Address) {
@@ -1209,7 +1225,7 @@ fn full_liquidation_fill_still_settles() {
     let maturity = f.env.ledger().timestamp() + 500;
     let (settle_id, settle_borrower, settle_buyer, settle_liquidator) =
         open_liquidation_loan(&cf, maturity);
-    let (stranger_id, _, stranger_buyer, stranger_liquidator) =
+    let (stranger_id, stranger_borrower, stranger_buyer, stranger_liquidator) =
         open_liquidation_loan(&cf, maturity);
     let (repay_id, repay_borrower, repay_buyer, repay_liquidator) =
         open_liquidation_loan(&cf, maturity);
@@ -1248,8 +1264,20 @@ fn full_liquidation_fill_still_settles() {
     assert!(f.env.ledger().timestamp() >= maturity);
 
     let stranger = Address::generate(&f.env);
-    settle_and_claim(&cf, &settle_id, &settle_borrower, &settle_buyer);
-    settle_and_claim(&cf, &stranger_id, &stranger, &stranger_buyer);
+    settle_and_claim(
+        &cf,
+        &settle_id,
+        &settle_borrower,
+        &settle_buyer,
+        &settle_borrower,
+    );
+    settle_and_claim(
+        &cf,
+        &stranger_id,
+        &stranger,
+        &stranger_buyer,
+        &stranger_borrower,
+    );
     repay_and_claim(&cf, &repay_id, &repay_borrower, &repay_buyer);
 
     liquidator_repays_withdraws_and_redeems(&cf, &settle_id, &settle_liquidator);
@@ -1264,7 +1292,7 @@ fn zero_debt_with_collateral_still_settles() {
     let maturity = f.env.ledger().timestamp() + 500;
     let (settle_id, settle_borrower, settle_buyer, settle_liquidator) =
         open_liquidation_loan(&cf, maturity);
-    let (stranger_id, _, stranger_buyer, stranger_liquidator) =
+    let (stranger_id, stranger_borrower, stranger_buyer, stranger_liquidator) =
         open_liquidation_loan(&cf, maturity);
     let (repay_id, repay_borrower, repay_buyer, repay_liquidator) =
         open_liquidation_loan(&cf, maturity);
@@ -1293,8 +1321,20 @@ fn zero_debt_with_collateral_still_settles() {
     assert!(f.env.ledger().timestamp() >= maturity);
 
     let stranger = Address::generate(&f.env);
-    settle_and_claim(&cf, &settle_id, &settle_borrower, &settle_buyer);
-    settle_and_claim(&cf, &stranger_id, &stranger, &stranger_buyer);
+    settle_and_claim(
+        &cf,
+        &settle_id,
+        &settle_borrower,
+        &settle_buyer,
+        &settle_borrower,
+    );
+    settle_and_claim(
+        &cf,
+        &stranger_id,
+        &stranger,
+        &stranger_buyer,
+        &stranger_borrower,
+    );
     repay_and_claim(&cf, &repay_id, &repay_borrower, &repay_buyer);
 
     liquidator_repays_withdraws_and_redeems(&cf, &settle_id, &settle_liquidator);

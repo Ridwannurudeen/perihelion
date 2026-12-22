@@ -44,8 +44,10 @@
 //! The caller's top-up is a constant signed `max_topup`: `settle` checks the
 //! expected shortfall against it before pulling it once, and refunds the
 //! unused part. Anyone may `settle` while a liquidation auction is live,
-//! after maturity, or when the escrow has no debt and no collateral; the
-//! borrower may call it at any time.
+//! after maturity, or once the escrow has no Blend debt; the borrower may
+//! call it at any time. Any GATED left above orphaned NOTE backing after a
+//! debt-free settlement is reserved for the borrower through the same
+//! deferred borrower GATED mechanism as `repay`, not paid to the buyer.
 //!
 //! While the pool is on ice or frozen, Blend refuses to delete a live
 //! auction, and the auction blocks repaying and withdrawing. `repay` and
@@ -634,11 +636,12 @@ impl CoveredEscrow {
     /// The expected shortfall (the debt, or the scaled bid on the bad-debt
     /// path, minus `usable`) is checked against `max_topup` first; only then
     /// is `max_topup` pulled once, and the unused part is refunded after the
-    /// exit. GATED stays in the escrow for the buyer's `claim`. Anyone may
-    /// call it once a liquidation auction is live, the loan has matured, or
-    /// the escrow has no Blend debt and no collateral; the borrower may call
-    /// it at any time. The Blend position must be empty before `Settled` is
-    /// stored.
+    /// exit. GATED stays in the escrow for the buyer's `claim`, except that
+    /// after a debt-free settlement any excess is reserved for the borrower
+    /// through `BorrowerGated` and `withdraw_gated`. Anyone may call it once a
+    /// liquidation auction is live, the loan has matured, or the escrow has
+    /// no Blend debt; the borrower may call it at any time. The Blend position
+    /// must be empty before `Settled` is stored.
     pub fn settle(e: Env, caller: Address, max_topup: i128) {
         let mut loan = load(&e);
         if loan.status != Status::Open {
@@ -654,10 +657,10 @@ impl CoveredEscrow {
             .ok()
             .and_then(|auction| auction.ok());
         let auction_live = auction.is_some();
-        let emptied = !has_debt && !has_collateral;
+        let debt_free = !has_debt;
         if caller != loan.borrower
             && !auction_live
-            && !emptied
+            && !debt_free
             && e.ledger().timestamp() < loan.maturity
         {
             panic_with_error!(&e, EscrowError::NotSettleable);
@@ -777,6 +780,17 @@ impl CoveredEscrow {
             cash.transfer(&me, &caller, &(max_topup - used));
         }
         require_empty_position(&e, &pool, &me);
+        if debt_free {
+            let excess = gated_excess(&e, &loan, &me);
+            if excess > 0 {
+                e.storage().instance().set(&Key::BorrowerGated, &excess);
+                BorrowerGatedHeld {
+                    borrower: loan.borrower.clone(),
+                    amount: excess,
+                }
+                .publish(&e);
+            }
+        }
         loan.status = Status::Settled;
         store(&e, &loan);
         LoanSettled {
