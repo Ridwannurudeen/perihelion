@@ -79,13 +79,8 @@ fn new_market() -> Market<'static> {
     }
 }
 
-fn escrow_address(e: &Env, cover: &Address, counter: u64) -> Address {
-    let mut salt = [0u8; 32];
-    salt[24..].copy_from_slice(&counter.to_be_bytes());
-    let salt = BytesN::from_array(e, &salt);
-    e.deployer()
-        .with_address(cover.clone(), salt)
-        .deployed_address()
+fn quote_escrow_address(e: &Env, cover: &Address, quote: &Address, counter: u64) -> Address {
+    escrow_address(e, cover, quote, counter)
 }
 
 fn fund_provider(m: &Market, provider: &Address, amount: i128) {
@@ -452,7 +447,7 @@ fn draw_pays_premium_only_on_success_and_preserves_reserve() {
     assert_eq!(gated(&m, &provider), 0);
     assert_eq!(gated(&m, &borrower), COLLATERAL);
 
-    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+    let escrow_id = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0);
     sign_draw(
         &m, &quote_id, &quote, &provider, &borrower, &escrow_id, COLLATERAL, LOAN,
     );
@@ -540,7 +535,7 @@ fn release_forwards_repayment_reserve_when_borrower_gated_is_deferred() {
     let borrower = m.cf.f.approved_holder(COLLATERAL);
     fund_provider(&m, &provider, RESERVE);
     let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &default_terms());
-    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+    let escrow_id = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0);
 
     sign_draw(
         &m, &quote_id, &quote, &provider, &borrower, &escrow_id, COLLATERAL, LOAN,
@@ -606,7 +601,7 @@ fn no_draw_pays_no_premium_and_cancel_returns_the_reserve() {
     let borrower = m.cf.f.approved_holder(COLLATERAL);
     fund_provider(&m, &provider, RESERVE);
     let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &default_terms());
-    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+    let escrow_id = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0);
 
     sign_cancel(&m, &quote_id, &provider);
     quote.cancel();
@@ -648,7 +643,7 @@ fn expiry_rejects_draw_and_the_provider_recovers_the_reserve() {
     fund_provider(&m, &provider, RESERVE);
     let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &default_terms());
     let expiry = quote.quote().activation_expiry;
-    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+    let escrow_id = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0);
 
     e.ledger().with_mut(|li| li.timestamp = expiry);
     assert_eq!(e.ledger().timestamp(), expiry);
@@ -683,7 +678,7 @@ fn altered_terms_are_rejected_without_moving_funds() {
     let borrower = m.cf.f.approved_holder(COLLATERAL);
     fund_provider(&m, &provider, RESERVE);
     let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &default_terms());
-    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+    let escrow_id = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0);
 
     let rejected = [
         (
@@ -740,7 +735,7 @@ fn minimum_proceeds_failure_opens_no_loan_and_pays_no_premium() {
     let borrower = m.cf.f.approved_holder(COLLATERAL);
     fund_provider(&m, &provider, RESERVE);
     let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &default_terms());
-    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+    let escrow_id = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0);
 
     let borrow_amount = LOAN - 1;
     assert_eq!(borrow_amount - PREMIUM, MIN_PROCEEDS - 1);
@@ -805,8 +800,8 @@ fn two_competing_offers_each_keep_their_terms_and_reserve() {
     assert_eq!(usdc(&m, &provider_a), 0);
     assert_eq!(usdc(&m, &provider_b), 0);
 
-    let escrow_a = escrow_address(e, &m.cf.cover_id, 0);
-    let escrow_b = escrow_address(e, &m.cf.cover_id, 1);
+    let escrow_a = quote_escrow_address(e, &m.cf.cover_id, &quote_a_id, 0);
+    let escrow_b = quote_escrow_address(e, &m.cf.cover_id, &quote_b_id, 0);
 
     // Offer B refuses A's larger loan on its own terms, leaving both offers
     // and the cover counter untouched.
@@ -906,8 +901,8 @@ fn wrong_escrow_hint_reverts_atomically_and_quote_stays_usable() {
     let borrower = m.cf.f.approved_holder(COLLATERAL);
     fund_provider(&m, &provider, RESERVE);
     let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &default_terms());
-    let good_escrow = escrow_address(e, &m.cf.cover_id, 0);
-    let wrong_escrow = escrow_address(e, &m.cf.cover_id, 1);
+    let good_escrow = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0);
+    let wrong_escrow = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 1);
 
     sign_draw_cover_only(
         &m,
@@ -943,7 +938,7 @@ fn wrong_escrow_hint_reverts_atomically_and_quote_stays_usable() {
     assert_eq!(quote.status(), QuoteStatus::Drawn);
     assert_eq!(quote.escrow(), good_escrow);
     assert_eq!(usdc(&m, &provider), PREMIUM);
-    assert_eq!(usdc(&m, &escrow_address(e, &m.cf.cover_id, 0)), RESERVE);
+    assert_eq!(usdc(&m, &quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0)), RESERVE);
 }
 
 #[test]
@@ -956,7 +951,7 @@ fn escrow_opening_failure_reverts_atomically_and_retry_succeeds() {
     let borrower = m.cf.f.approved_holder(COLLATERAL - 1);
     fund_provider(&m, &provider, RESERVE);
     let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &default_terms());
-    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+    let escrow_id = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0);
 
     sign_draw(
         &m, &quote_id, &quote, &provider, &borrower, &escrow_id, COLLATERAL, LOAN,
@@ -1005,7 +1000,7 @@ fn premium_payment_failure_reverts_atomically_and_retry_succeeds() {
     let borrower = m.cf.f.approved_holder(COLLATERAL);
     fund_provider(&m, &provider, RESERVE);
     let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &default_terms());
-    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+    let escrow_id = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0);
 
     // The mocked borrower authorization tree omits the premium transfer, so
     // the draw reaches its final step and fails there.
@@ -1056,7 +1051,7 @@ fn draw_requires_an_approved_cover_and_reverts_atomically() {
     let borrower = m.cf.f.approved_holder(COLLATERAL);
     fund_provider(&m, &provider, RESERVE);
     let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &default_terms());
-    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+    let escrow_id = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0);
 
     sign_draw_cover_only(
         &m, &quote_id, &quote, &borrower, &escrow_id, COLLATERAL, LOAN,
@@ -1084,7 +1079,7 @@ fn only_the_borrower_can_draw_and_only_the_provider_can_cancel_or_release() {
     let borrower = m.cf.f.approved_holder(COLLATERAL);
     fund_provider(&m, &provider, RESERVE);
     let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &default_terms());
-    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+    let escrow_id = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0);
     let stranger = Address::generate(e);
 
     e.mock_auths(&[]);
@@ -1180,7 +1175,7 @@ fn settle_release_claims_leftover_cash_and_collateral_for_the_provider() {
     let borrower = m.cf.f.approved_holder(COLLATERAL);
     fund_provider(&m, &provider, RESERVE);
     let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &default_terms());
-    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+    let escrow_id = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0);
 
     sign_draw(
         &m, &quote_id, &quote, &provider, &borrower, &escrow_id, COLLATERAL, LOAN,
@@ -1243,7 +1238,7 @@ fn draw_requires_the_borrower_signature_not_another_account() {
     let other = m.cf.f.approved_holder(COLLATERAL);
     fund_provider(&m, &provider, RESERVE);
     let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &default_terms());
-    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+    let escrow_id = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0);
 
     e.mock_auths(&[MockAuth {
         address: &other,
@@ -1290,7 +1285,7 @@ fn active_quote_refreshes_ttl_across_threshold_and_still_draws() {
     // Refresh the demo oracle after the time jump, then the maintained active
     // quote still draws after day 61.
     m.cf.f.set_note_price(SCALAR_7);
-    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+    let escrow_id = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0);
     sign_draw(
         &m, &quote_id, &quote, &provider, &borrower, &escrow_id, COLLATERAL, LOAN,
     );
@@ -1318,7 +1313,7 @@ fn drawn_quote_refreshes_ttl_across_threshold_and_restores_after_archival() {
         ..default_terms()
     };
     let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &terms);
-    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+    let escrow_id = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0);
 
     sign_draw(
         &m, &quote_id, &quote, &provider, &borrower, &escrow_id, COLLATERAL, LOAN,
@@ -1401,7 +1396,7 @@ fn expired_quote_instance_is_restored_before_release_uses_its_state() {
         ..default_terms()
     };
     let (quote_id, quote) = deploy_quote(&m, &provider, &borrower, &terms);
-    let escrow_id = escrow_address(e, &m.cf.cover_id, 0);
+    let escrow_id = quote_escrow_address(e, &m.cf.cover_id, &quote_id, 0);
 
     sign_draw(
         &m, &quote_id, &quote, &provider, &borrower, &escrow_id, COLLATERAL, LOAN,

@@ -10,12 +10,26 @@ use note::{Note, NoteClient};
 use soroban_sdk::{
     testutils::{Address as _, BytesN as _, EnvTestConfig, IssuerFlags, Ledger},
     token::{StellarAssetClient, TokenClient},
-    vec, Address, BytesN, Env, String, Symbol, TryFromVal, Vec,
+    vec,
+    xdr::ToXdr,
+    Address, BytesN, Env, String, Symbol, TryFromVal, Vec,
 };
 
 use crate::blend::{backstop, comet, emitter, oracle, pool, pool_factory};
 
 pub const SCALAR_7: i128 = 1_000_0000;
+
+/// The deterministic escrow address the cover derives for `buyer`'s
+/// `counter`-th loan: the SHA-256 of the XDR of `(buyer, counter)`.
+pub fn escrow_address(e: &Env, cover: &Address, buyer: &Address, counter: u64) -> Address {
+    let salt = e
+        .crypto()
+        .sha256(&(buyer.clone(), counter).to_xdr(e))
+        .to_bytes();
+    e.deployer()
+        .with_address(cover.clone(), salt)
+        .deployed_address()
+}
 
 pub const REQ_SUPPLY: u32 = 0;
 pub const REQ_SUPPLY_COLLATERAL: u32 = 2;

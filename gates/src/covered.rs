@@ -554,11 +554,7 @@ fn cover_open_loan_with_real_auth() {
     f.usdc.admin.mint(&buyer, &RESERVE);
     let maturity = e.ledger().timestamp() + 30 * 24 * 3600;
 
-    let salt = BytesN::from_array(e, &[0u8; 32]);
-    let escrow_id = e
-        .deployer()
-        .with_address(cf.cover_id.clone(), salt)
-        .deployed_address();
+    let escrow_id = escrow_address(e, &cf.cover_id, &buyer, 0);
     let root_args = (borrower.clone(), buyer.clone(), RESERVE, maturity);
     let ctor_args = (
         cf.cover_id.clone(),
@@ -608,6 +604,114 @@ fn cover_open_loan_with_real_auth() {
     assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
     assert_eq!(f.usdc.token.balance(&buyer), 0);
     assert_eq!(cf.cover.outstanding(&escrow_id), 0);
+}
+
+#[test]
+fn cover_open_loan_salt_is_per_buyer_and_persists() {
+    let cf = CoverFixture::new_without_snapshots();
+    let f = &cf.f;
+    let e = &f.env;
+    let stranger_buyer = f.approved_holder(0);
+    let buyer_a = f.approved_holder(0);
+    let buyer_b = f.approved_holder(0);
+    let borrower = f.approved_holder(0);
+    f.usdc.admin.mint(&stranger_buyer, &RESERVE);
+    f.usdc.admin.mint(&buyer_a, &(2 * RESERVE));
+    f.usdc.admin.mint(&buyer_b, &RESERVE);
+    let maturity = e.ledger().timestamp() + 30 * 24 * 3600;
+
+    let expected_stranger = escrow_address(e, &cf.cover_id, &stranger_buyer, 0);
+    let expected_a0 = escrow_address(e, &cf.cover_id, &buyer_a, 0);
+    let expected_b0 = escrow_address(e, &cf.cover_id, &buyer_b, 0);
+    let expected_a1 = escrow_address(e, &cf.cover_id, &buyer_a, 1);
+    assert_ne!(expected_a0, expected_b0);
+    assert_ne!(expected_a0, expected_a1);
+
+    let stranger_loan = cf
+        .cover
+        .open_loan(&borrower, &stranger_buyer, &RESERVE, &maturity);
+    assert_eq!(stranger_loan, expected_stranger);
+
+    let a0 = cf.cover.open_loan(&borrower, &buyer_a, &RESERVE, &maturity);
+    assert_eq!(a0, expected_a0);
+
+    let b0 = cf.cover.open_loan(&borrower, &buyer_b, &RESERVE, &maturity);
+    assert_eq!(b0, expected_b0);
+    assert_ne!(b0, a0);
+
+    let a1 = cf.cover.open_loan(&borrower, &buyer_a, &RESERVE, &maturity);
+    assert_eq!(a1, expected_a1);
+    assert_ne!(a1, a0);
+}
+
+#[test]
+fn signed_open_loan_address_survives_intervening_stranger_loan() {
+    let cf = CoverFixture::new_without_snapshots();
+    let f = &cf.f;
+    let e = &f.env;
+    let borrower = f.approved_holder(0);
+    let buyer = f.approved_holder(0);
+    let stranger_borrower = f.approved_holder(0);
+    let stranger_buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &RESERVE);
+    f.usdc.admin.mint(&stranger_buyer, &RESERVE);
+    let maturity = e.ledger().timestamp() + 30 * 24 * 3600;
+
+    let escrow_id = escrow_address(e, &cf.cover_id, &buyer, 0);
+    let root_args = (borrower.clone(), buyer.clone(), RESERVE, maturity);
+    let ctor_args = (
+        cf.cover_id.clone(),
+        f.pool.address.clone(),
+        f.gated.id.clone(),
+        f.note.id.clone(),
+        f.usdc.id.clone(),
+        borrower.clone(),
+        buyer.clone(),
+        RESERVE,
+        maturity,
+    );
+
+    // The stranger's loan opens first under ordinary mocked auth and moves
+    // the market-wide count, while the buyer's signed tree names escrow_id.
+    cf.cover
+        .open_loan(&stranger_borrower, &stranger_buyer, &RESERVE, &maturity);
+    let stranger_escrow = escrow_address(e, &cf.cover_id, &stranger_buyer, 0);
+    assert_ne!(stranger_escrow, escrow_id);
+
+    e.mock_auths(&[
+        MockAuth {
+            address: &borrower,
+            invoke: &MockAuthInvoke {
+                contract: &cf.cover_id,
+                fn_name: "open_loan",
+                args: root_args.clone().into_val(e),
+                sub_invokes: &[],
+            },
+        },
+        MockAuth {
+            address: &buyer,
+            invoke: &MockAuthInvoke {
+                contract: &cf.cover_id,
+                fn_name: "open_loan",
+                args: root_args.into_val(e),
+                sub_invokes: &[MockAuthInvoke {
+                    contract: &escrow_id,
+                    fn_name: "__constructor",
+                    args: ctor_args.into_val(e),
+                    sub_invokes: &[MockAuthInvoke {
+                        contract: &f.usdc.id,
+                        fn_name: "transfer",
+                        args: (buyer.clone(), escrow_id.clone(), RESERVE).into_val(e),
+                        sub_invokes: &[],
+                    }],
+                }],
+            },
+        },
+    ]);
+    let returned = cf.cover.open_loan(&borrower, &buyer, &RESERVE, &maturity);
+    e.mock_all_auths();
+    assert_eq!(returned, escrow_id);
+    assert_eq!(f.usdc.token.balance(&escrow_id), RESERVE);
 }
 
 #[test]

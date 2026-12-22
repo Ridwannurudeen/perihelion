@@ -39,7 +39,9 @@
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
-    panic_with_error, token, vec, Address, BytesN, ContractExecutable, Env, IntoVal, Symbol,
+    panic_with_error, token,
+    xdr::ToXdr,
+    vec, Address, BytesN, ContractExecutable, Env, IntoVal, Symbol,
 };
 
 const DAY_IN_LEDGERS: u32 = 17280;
@@ -154,6 +156,7 @@ pub struct OrphansPooled {
 enum Key {
     Config,
     LoanCounter,
+    BuyerLoanCounter(Address),
     Escrow(Address),
     Outstanding(Address),
     PooledNotes,
@@ -298,7 +301,10 @@ impl Cover {
 
     /// Deploy a covered-escrow for one loan, register it, and register it as
     /// a NOTE holder. The buyer and borrower authorize; the cover authorizes
-    /// its own escrow constructor call. The issuer must authorize the cover
+    /// its own escrow constructor call. The escrow address is keyed by the
+    /// buyer's own loan counter, hashed with the buyer's address, so another
+    /// buyer's loan cannot move it; the market-wide loan count still advances.
+    /// The issuer must authorize the cover
     /// once on GATED to hold the shared redemption pool, and authorize each
     /// returned escrow on GATED: one issuer action per loan.
     pub fn open_loan(
@@ -334,13 +340,20 @@ impl Cover {
         if pool.get_reserve(&config.note).config.l_factor != 0 {
             panic_with_error!(&e, CoverError::NoteBorrowable);
         }
-        let counter: u64 = e.storage().instance().get(&Key::LoanCounter).unwrap_or(0);
+        let global: u64 = e.storage().instance().get(&Key::LoanCounter).unwrap_or(0);
         e.storage()
             .instance()
-            .set(&Key::LoanCounter, &(counter + 1));
-        let mut salt = [0u8; 32];
-        salt[24..].copy_from_slice(&counter.to_be_bytes());
-        let salt = BytesN::from_array(&e, &salt);
+            .set(&Key::LoanCounter, &(global + 1));
+        let buyer_key = Key::BuyerLoanCounter(buyer.clone());
+        let counter: u64 = e.storage().persistent().get(&buyer_key).unwrap_or(0);
+        e.storage().persistent().set(&buyer_key, &(counter + 1));
+        e.storage()
+            .persistent()
+            .extend_ttl(&buyer_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        let salt = e
+            .crypto()
+            .sha256(&(buyer.clone(), counter).to_xdr(&e))
+            .to_bytes();
 
         let deployer = e.deployer().with_current_contract(salt);
         let escrow = deployer.deployed_address();

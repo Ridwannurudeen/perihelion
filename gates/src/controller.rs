@@ -111,11 +111,7 @@ fn setup_market() -> Market<'static> {
     assert!(cf.f.gated.admin.authorized(&cf.cover_id));
 
     let maturity = e.ledger().timestamp() + 30 * 24 * 3600;
-    let salt = BytesN::from_array(e, &[0u8; 32]);
-    let escrow_id = e
-        .deployer()
-        .with_address(cf.cover_id.clone(), salt)
-        .deployed_address();
+    let escrow_id = escrow_address(e, &cf.cover_id, &buyer, 0);
     Market {
         cf,
         issuer,
@@ -193,6 +189,7 @@ fn sign_escrow_open(e: &Env, m: &Market) {
         &m.cf.f.gated.id,
         &m.escrow_id,
         &m.borrower,
+        &m.buyer,
         COLLATERAL,
         LOAN,
     );
@@ -203,23 +200,35 @@ fn sign_escrow_open_for(
     gated: &Address,
     escrow_id: &Address,
     borrower: &Address,
+    buyer: &Address,
     collateral: i128,
     loan: i128,
 ) {
-    e.mock_auths(&[MockAuth {
-        address: borrower,
-        invoke: &MockAuthInvoke {
-            contract: escrow_id,
-            fn_name: "open",
-            args: (collateral, loan).into_val(e),
-            sub_invokes: &[MockAuthInvoke {
-                contract: gated,
-                fn_name: "transfer",
-                args: (borrower.clone(), escrow_id.clone(), collateral).into_val(e),
-                sub_invokes: &[],
-            }],
+    e.mock_auths(&[
+        MockAuth {
+            address: borrower,
+            invoke: &MockAuthInvoke {
+                contract: escrow_id,
+                fn_name: "open",
+                args: (collateral, loan).into_val(e),
+                sub_invokes: &[MockAuthInvoke {
+                    contract: gated,
+                    fn_name: "transfer",
+                    args: (borrower.clone(), escrow_id.clone(), collateral).into_val(e),
+                    sub_invokes: &[],
+                }],
+            },
         },
-    }]);
+        MockAuth {
+            address: buyer,
+            invoke: &MockAuthInvoke {
+                contract: escrow_id,
+                fn_name: "open",
+                args: (collateral, loan).into_val(e),
+                sub_invokes: &[],
+            },
+        },
+    ]);
 }
 
 fn sign_repay(e: &Env, m: &Market, max_amount: i128) {
@@ -418,12 +427,7 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
 
     // A second loan is authorized before the cover is revoked and stays an
     // existing obligation the issuer does not re-approve.
-    let mut salt = [0u8; 32];
-    salt[24..].copy_from_slice(&1u64.to_be_bytes());
-    let escrow2_id = e
-        .deployer()
-        .with_address(m.cf.cover_id.clone(), BytesN::from_array(e, &salt))
-        .deployed_address();
+    let escrow2_id = escrow_address(e, &m.cf.cover_id, &m.buyer2, 0);
     sign_open_loan_for(e, &m, &m.borrower2, &m.buyer2, &escrow2_id);
     let returned =
         m.cf.cover
@@ -435,7 +439,7 @@ fn controller_lifecycle_counts_issuer_actions_and_recovers_obligations() {
         e.auths().is_empty(),
         "second authorize_escrow is permissionless"
     );
-    sign_escrow_open_for(e, &f.gated.id, &escrow2_id, &m.borrower2, COLLATERAL, LOAN);
+    sign_escrow_open_for(e, &f.gated.id, &escrow2_id, &m.borrower2, &m.buyer2, COLLATERAL, LOAN);
     let escrow2 = CoveredEscrowClient::new(e, &escrow2_id);
     escrow2.open(&COLLATERAL, &LOAN);
     e.mock_all_auths();

@@ -166,14 +166,9 @@ fn expect_guard_error(
     assert_eq!(err, Error::from_contract_error(code as u32));
 }
 
-fn cover_open_escrow_id(m: &Market, loan_index: u64) -> Address {
+fn cover_open_escrow_id(m: &Market, buyer: &Address, counter: u64) -> Address {
     let e = &m.cf.f.env;
-    let mut salt = [0u8; 32];
-    salt[24..].copy_from_slice(&loan_index.to_be_bytes());
-    let salt = BytesN::from_array(e, &salt);
-    e.deployer()
-        .with_address(m.cf.cover_id.clone(), salt)
-        .deployed_address()
+    escrow_address(e, &m.cf.cover_id, buyer, counter)
 }
 
 fn sign_cover_open(
@@ -188,7 +183,7 @@ fn sign_cover_open(
 ) -> Address {
     let f = &m.cf.f;
     let e = &f.env;
-    let escrow_id = cover_open_escrow_id(m, loan_index);
+    let escrow_id = cover_open_escrow_id(m, buyer, loan_index);
     let cover_args = (borrower.clone(), buyer.clone(), reserve, maturity);
     let ctor_args = (
         m.cf.cover_id.clone(),
@@ -259,22 +254,34 @@ fn sign_open_escrow(
     escrow_id: &Address,
     gated_id: &Address,
     borrower: &Address,
+    buyer: &Address,
     collateral: i128,
 ) {
-    env.mock_auths(&[MockAuth {
-        address: borrower,
-        invoke: &MockAuthInvoke {
-            contract: escrow_id,
-            fn_name: "open",
-            args: (collateral, LOAN).into_val(env),
-            sub_invokes: &[MockAuthInvoke {
-                contract: gated_id,
-                fn_name: "transfer",
-                args: (borrower.clone(), escrow_id.clone(), collateral).into_val(env),
-                sub_invokes: &[],
-            }],
+    env.mock_auths(&[
+        MockAuth {
+            address: borrower,
+            invoke: &MockAuthInvoke {
+                contract: escrow_id,
+                fn_name: "open",
+                args: (collateral, LOAN).into_val(env),
+                sub_invokes: &[MockAuthInvoke {
+                    contract: gated_id,
+                    fn_name: "transfer",
+                    args: (borrower.clone(), escrow_id.clone(), collateral).into_val(env),
+                    sub_invokes: &[],
+                }],
+            },
         },
-    }]);
+        MockAuth {
+            address: buyer,
+            invoke: &MockAuthInvoke {
+                contract: escrow_id,
+                fn_name: "open",
+                args: (collateral, LOAN).into_val(env),
+                sub_invokes: &[],
+            },
+        },
+    ]);
 }
 
 fn open_through_guard(
@@ -293,7 +300,7 @@ fn open_through_guard(
     assert_eq!(escrow_id, expected);
     m.cf.f.gated.admin.set_authorized(&escrow_id, &true);
     let escrow = CoveredEscrowClient::new(e, &escrow_id);
-    sign_open_escrow(e, &escrow_id, &m.cf.f.gated.id, borrower, COLLATERAL);
+    sign_open_escrow(e, &escrow_id, &m.cf.f.gated.id, borrower, buyer, COLLATERAL);
     escrow.open(&COLLATERAL, &LOAN);
     e.mock_all_auths();
     escrow_id
@@ -548,7 +555,7 @@ fn guard_admits_healthy_synthetic_inputs_and_composes_open_loan() {
     f.gated.admin.set_authorized(&escrow_id, &true);
     let escrow = CoveredEscrowClient::new(e, &escrow_id);
     assert_eq!(escrow.loan().status, Status::Funded);
-    sign_open_escrow(e, &escrow_id, &f.gated.id, &borrower, COLLATERAL);
+    sign_open_escrow(e, &escrow_id, &f.gated.id, &borrower, &buyer, COLLATERAL);
     escrow.open(&COLLATERAL, &LOAN);
     assert_eq!(escrow.loan().status, Status::Open);
     assert_eq!(f.usdc.token.balance(&borrower), LOAN);
@@ -1257,7 +1264,7 @@ fn direct_cover_admits_while_guard_rejects_impaired_backing() {
         maturity,
         true,
         true,
-        1,
+        0,
     );
     let returned =
         m.cf.cover
@@ -1273,7 +1280,7 @@ fn direct_cover_admits_while_guard_rejects_impaired_backing() {
     let direct_escrow = CoveredEscrowClient::new(e, &direct_escrow_id);
     assert_eq!(direct_escrow.loan().status, Status::Funded);
     f.usdc.admin.mint(&new_borrower, &(10 * SCALAR_7));
-    sign_open_escrow(e, &direct_escrow_id, &f.gated.id, &new_borrower, COLLATERAL);
+    sign_open_escrow(e, &direct_escrow_id, &f.gated.id, &new_borrower, &new_buyer, COLLATERAL);
     direct_escrow.open(&COLLATERAL, &LOAN);
     e.mock_all_auths();
     assert_eq!(direct_escrow.loan().status, Status::Open);
@@ -1333,7 +1340,7 @@ fn draw_is_not_rechecked_after_guard_rejects_closed_market_admission() {
     );
     assert_eq!(f.usdc.token.balance(&check_buyer), RESERVE);
 
-    sign_open_escrow(e, &escrow_id, &f.gated.id, &borrower, COLLATERAL);
+    sign_open_escrow(e, &escrow_id, &f.gated.id, &borrower, &buyer, COLLATERAL);
     escrow.open(&COLLATERAL, &LOAN);
     e.mock_all_auths();
     assert_eq!(escrow.loan().status, Status::Open);
