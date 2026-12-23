@@ -417,6 +417,8 @@ if [ "${1:-}" = --market ]; then
   start_network
   copy_repo
   unset PERIHELION_JOURNAL PERIHELION_RECEIPTS_DIR FAKE
+  # A busy machine's Horizon can be slow to show a transaction.
+  export PERIHELION_RECEIPT_RETRIES=60
   T="$REPO/scripts/testnet"
   sha256sum "$T"/gate_a.* "$T"/gate_f.* >"$TEST_ROOT/first-pool.before"
 

@@ -486,13 +486,21 @@ fi
 if [ "$note_state_ok" = 1 ] && [ "$queue_ok" = 1 ]; then
   queue_out=""
   queue_ok=0
+  queue_err=$(mktemp) || exit 1
   for attempt in $(seq 1 "$READ_RETRIES"); do
-    if queue_out=$("$S" contract read "${NET[@]}" --id "$POOL" --key-xdr "$queue_key" --durability temporary --output json 2>/dev/null); then
+    if queue_out=$("$S" contract read "${NET[@]}" --id "$POOL" --key-xdr "$queue_key" --durability temporary --output json 2>"$queue_err"); then
+      queue_ok=1
+      break
+    fi
+    # The entry is gone once the reserve is applied; the CLI reports that as an error.
+    if grep -q 'no matching contract data entries were found' "$queue_err"; then
+      queue_out=""
       queue_ok=1
       break
     fi
     if [ "$attempt" -lt "$READ_RETRIES" ]; then sleep "$READ_DELAY"; fi
   done
+  rm -f "$queue_err"
   if [ "$queue_ok" = 1 ] && [ -n "$queue_out" ]; then
     queue_info=$(QUEUE_OUT="$queue_out" python3 - <<'PY'
 import csv

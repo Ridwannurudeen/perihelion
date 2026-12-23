@@ -3456,8 +3456,8 @@ stage_borrow() {
 # the footprints of the market's own confirmed transactions, so code, instances,
 # reserves, balances and the mock price are all included. Temporary entries
 # count only for the oracle, whose price would otherwise disappear.
-LIFETIME_EXTEND=3110000
-LIFETIME_MIN=3000000
+LIFETIME_EXTEND=1400000
+LIFETIME_MIN=1300000
 LIFETIME_BATCH_SIZE=8
 lifetimes_short() {
   python3 - "$S" "$HORIZON" "$RPC" "$TXS" "$ORACLE" "$LIFETIME_MIN" "$1" <<'PY'
@@ -3545,9 +3545,9 @@ post_lifetimes() {
   if grep -qxFf "$LIFETIME_BATCH" "$short"; then return 2; fi
 }
 
-# Keep everything the market uses alive for about 180 days, the network's
-# longest, including the mock price. Safe to repeat; run it again after the last
-# loan or price change.
+# Keep everything the market uses alive for at least 75 days, including the mock
+# price. Safe to repeat; run it again after the last loan or price change.
+# Contract code costs up to about 40 XLM each, so it goes one per transaction.
 stage_lifetimes() {
   local dir
   dir=$(mktemp -d) || return 1
@@ -3555,7 +3555,8 @@ stage_lifetimes() {
   while :; do
     lifetimes_short "$dir/short" || { rm -rf "$dir"; return 1; }
     [ -s "$dir/short" ] || break
-    head -n "$LIFETIME_BATCH_SIZE" "$dir/short" >"$LIFETIME_BATCH"
+    grep -m 1 contract_code "$dir/short" >"$LIFETIME_BATCH" ||
+      head -n "$LIFETIME_BATCH_SIZE" "$dir/short" >"$LIFETIME_BATCH"
     run lifetimes_extend extend_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin >/dev/null || { rm -rf "$dir"; return 1; }
     clear_gate_intent lifetimes_extend || { rm -rf "$dir"; return 1; }
   done
