@@ -33,6 +33,7 @@ export interface ConfigOverrides {
   intervalMs?: string;
   maxTopup?: string;
   restartAuctions?: string;
+  watchOnly?: string;
 }
 
 export interface ResolvedConfig {
@@ -50,6 +51,8 @@ export interface ResolvedConfig {
   maxTopup: bigint;
   /** Opt-in to starting a new 100% auction after a stale delete. Default off. */
   restartAuctions: boolean;
+  /** Read, decide and log actions without a key, signing, or sending. */
+  watchOnly: boolean;
   intervalMs: number;
 }
 
@@ -271,21 +274,10 @@ export function resolveConfig(
       ? deployment.networkPassphrase
       : defaults.networkPassphrase;
 
-  const secret = nonEmpty(env.KEEPER_SECRET);
-  const identity = nonEmpty(overrides.identity ?? env.KEEPER_IDENTITY);
-  let key: KeySource;
-  if (secret !== undefined) {
-    key = { kind: "secret", secret };
-  } else if (identity !== undefined) {
-    key = {
-      kind: "identity",
-      identity,
-      stellarBin: nonEmpty(env.STELLAR_BIN) ?? "stellar",
-    };
-  } else {
-    throw new Error("set KEEPER_SECRET or KEEPER_IDENTITY (or pass --identity <name>)");
-  }
-
+  const watchOnly = parseBooleanOption(
+    overrides.watchOnly ?? env.KEEPER_WATCH_ONLY ?? "false",
+    "watch only",
+  );
   const maxTopup = parseNonNegativeBigInt(
     overrides.maxTopup ?? env.KEEPER_MAX_TOPUP ?? "0",
     "max top-up",
@@ -297,6 +289,28 @@ export function resolveConfig(
   const intervalMs = parseIntervalMs(
     overrides.intervalMs ?? env.KEEPER_INTERVAL_MS ?? String(DEFAULT_INTERVAL_MS),
   );
+
+  const secret = nonEmpty(env.KEEPER_SECRET);
+  const identity = nonEmpty(overrides.identity ?? env.KEEPER_IDENTITY);
+  let key: KeySource;
+  if (watchOnly) {
+    if (maxTopup > 0n) {
+      throw new Error(
+        "watch-only mode cannot top up or read a keeper USDC balance; leave max top-up at 0",
+      );
+    }
+    key = { kind: "none" };
+  } else if (secret !== undefined) {
+    key = { kind: "secret", secret };
+  } else if (identity !== undefined) {
+    key = {
+      kind: "identity",
+      identity,
+      stellarBin: nonEmpty(env.STELLAR_BIN) ?? "stellar",
+    };
+  } else {
+    throw new Error("set KEEPER_SECRET or KEEPER_IDENTITY (or pass --identity <name>)");
+  }
 
   return {
     network,
@@ -311,13 +325,18 @@ export function resolveConfig(
     key,
     maxTopup,
     restartAuctions,
+    watchOnly,
     intervalMs,
   };
 }
 
 export function describeConfig(config: ResolvedConfig): string {
   const keyDescription =
-    config.key.kind === "secret" ? "env:KEEPER_SECRET" : `identity:${config.key.identity}`;
+    config.key.kind === "secret"
+      ? "env:KEEPER_SECRET"
+      : config.key.kind === "identity"
+        ? `identity:${config.key.identity}`
+        : "none(watch-only)";
   return [
     `network=${config.network}`,
     `rpc=${config.rpcUrl}`,
@@ -329,6 +348,7 @@ export function describeConfig(config: ResolvedConfig): string {
     `key=${keyDescription}`,
     `maxTopup=${config.maxTopup}`,
     `restartAuctions=${config.restartAuctions}`,
+    `watchOnly=${config.watchOnly}`,
     `intervalMs=${config.intervalMs}`,
   ].join(" ");
 }

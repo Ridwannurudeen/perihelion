@@ -34,7 +34,8 @@ import { errorMessage, type Logger } from "./logger.js";
 
 export interface KeeperRuntime {
   config: ResolvedConfig;
-  keypair: Keypair;
+  /** Null in watch-only mode, where no key is loaded and nothing is sent. */
+  keypair: Keypair | null;
   address: string;
   logger: Logger;
   rules?: RuleSet;
@@ -163,6 +164,29 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
   }
   for (const note of decision.marketNotes) {
     logger.info(`decision market notes="${note}"`);
+  }
+  if (config.watchOnly) {
+    for (const action of decision.actions) {
+      logger.info(
+        `watch-only action=${action.kind} ${actionSubject(action)} would_send=false reason="${action.reason}"`,
+      );
+    }
+    logger.info(
+      `cycle done ledger=${state.clock.ledgerSequence} sent=0 rejected=0 failed=0 txs=none watchOnly=true planned=${decision.actions.length}`,
+    );
+    return {
+      startedAt,
+      clock: state.clock,
+      discovery,
+      state,
+      decision,
+      outcomes: [],
+      txHashes: [],
+      errors,
+    };
+  }
+  if (!keypair) {
+    throw new Error("keeper keypair is required unless watch-only mode is on");
   }
   const executorContext: ExecutorContext = {
     rpcUrl: config.rpcUrl,

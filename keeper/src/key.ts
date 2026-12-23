@@ -3,7 +3,8 @@ import { Keypair } from "@stellar/stellar-sdk";
 
 export type KeySource =
   | { kind: "secret"; secret: string }
-  | { kind: "identity"; identity: string; stellarBin: string };
+  | { kind: "identity"; identity: string; stellarBin: string }
+  | { kind: "none" };
 
 export interface LoadedKeeper {
   keypair: Keypair;
@@ -23,6 +24,9 @@ export function loadKeeperKeypair(
   source: KeySource,
   runCommand: CommandRunner = defaultRunner,
 ): LoadedKeeper {
+  if (source.kind === "none") {
+    throw new Error("watch-only mode has no keeper key");
+  }
   let secret: string;
   if (source.kind === "secret") {
     secret = source.secret.trim();

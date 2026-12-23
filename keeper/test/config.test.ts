@@ -217,6 +217,41 @@ describe("resolveConfig", () => {
     );
   });
 
+  it("allows watch-only mode without a key and refuses a keeper top-up", () => {
+    const file = writeDeployment(deployment());
+    const config = resolveConfig(
+      { deploymentPath: file, watchOnly: "true" },
+      {},
+    );
+    expect(config.watchOnly).toBe(true);
+    expect(config.key).toEqual({ kind: "none" });
+    const text = describeConfig(config);
+    expect(text).toContain("key=none(watch-only)");
+    expect(text).toContain("watchOnly=true");
+    expect(() =>
+      resolveConfig(
+        { deploymentPath: file, watchOnly: "true", maxTopup: "1" },
+        {},
+      ),
+    ).toThrow(/watch-only.*top-up/i);
+    expect(() =>
+      resolveConfig({ deploymentPath: file }, {}),
+    ).toThrow(/KEEPER_SECRET or KEEPER_IDENTITY/);
+  });
+
+  it("accepts KEEPER_WATCH_ONLY=true from the environment", () => {
+    const file = writeDeployment(deployment());
+    const config = resolveConfig(
+      { deploymentPath: file },
+      { KEEPER_WATCH_ONLY: "true" },
+    );
+    expect(config.watchOnly).toBe(true);
+    expect(config.key).toEqual({ kind: "none" });
+    expect(() =>
+      resolveConfig({ deploymentPath: file }, { KEEPER_WATCH_ONLY: "maybe" }),
+    ).toThrow(/watch only/);
+  });
+
   it("never prints the keeper secret in its description", () => {
     const file = writeDeployment(deployment());
     const config = resolveConfig(
