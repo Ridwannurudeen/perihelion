@@ -133,6 +133,12 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
           "404.html",
           notFoundShell.replace(/<title>.*?<\/title>/, notFoundHead),
         );
+        if (release) {
+          emit(
+            ".release-build.json",
+            `${JSON.stringify({ release: true, origin })}\n`,
+          );
+        }
         for (const [url, [, source]] of assets) emit(url.slice(1), source);
       },
     },

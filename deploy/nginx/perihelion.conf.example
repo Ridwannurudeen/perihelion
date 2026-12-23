@@ -1,0 +1,94 @@
+# Perihelion static site server block.
+#
+# Include this file inside nginx's http {} block. The release tree lives at
+# /srv/perihelion with a "current" symlink to releases/<release>; scripts/release/deploy-site.sh
+# uploads into a new releases/<release> folder and swaps that symlink in one step.
+#
+# The five security headers are set once at server level. A location that adds
+# its own add_header would drop every inherited header, so cache policy below
+# is also set once at server level from an nginx map based on the request URI.
+
+# Hashed build assets under /assets get a one year immutable cache. Everything
+# else, including HTML, route pages, deployment records and the 404 page, gets
+# no cache. A map keeps the Cache-Control header on 404 responses, where
+# nginx's expires directive does not apply.
+map $uri $perihelion_cache_control {
+    default "no-cache";
+    "~^/assets/.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$" "public, max-age=31536000, immutable";
+}
+
+server {
+    listen 80;
+    server_name _;
+
+    root /srv/perihelion/current;
+    index index.html;
+    autoindex off;
+    charset utf-8;
+
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://soroban-testnet.stellar.org https://horizon-testnet.stellar.org https://friendbot.stellar.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
+    add_header Cache-Control $perihelion_cache_control always;
+
+    gzip on;
+    gzip_vary on;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_proxied any;
+    gzip_types text/plain text/css text/xml text/javascript application/javascript application/json application/xml image/svg+xml font/woff2;
+
+    error_page 404 /404.html;
+
+    # The real 404 page keeps status 404 and inherits the server headers.
+    location = /404.html {
+        internal;
+    }
+
+    # Deployment configuration files are not public content.
+    location = /_headers {
+        return 404;
+    }
+    location = /_redirects {
+        return 404;
+    }
+
+    # Never serve dotfiles such as the release build marker.
+    location ~ /\. {
+        return 404;
+    }
+
+    # Never serve source maps or local deployment files even if one appears.
+    location ~* \.map$ {
+        return 404;
+    }
+    location = /local.json {
+        return 404;
+    }
+    location ~ ^/deployments/.*local.*\.json$ {
+        return 404;
+    }
+
+    # Hashed build assets under /assets: immutable cache for one year.
+    location ~ "^/assets/.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$" {
+        try_files $uri =404;
+    }
+
+    # Other bundle files under /assets (for example the font licence).
+    location /assets/ {
+        try_files $uri =404;
+    }
+
+    # Deployment records are read by the app at run time and must not be stale.
+    location /deployments/ {
+        try_files $uri =404;
+    }
+
+    # Clean routes and static files at the root. Unknown paths fall to the real
+    # 404 page.
+    location / {
+        try_files $uri/index.html $uri =404;
+    }
+}

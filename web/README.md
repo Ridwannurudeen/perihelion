@@ -86,25 +86,45 @@ Permissions-Policy: geolocation=(), microphone=(), camera=()
 ### nginx setup
 
 `_headers` and `_redirects` are Cloudflare Pages files; nginx ignores them.
-Add all five headers at the same level (an `add_header` inside a `location`
-drops all inherited headers), serve the real 404 page and deny the config
-files:
+The full server block lives at `deploy/nginx/perihelion.conf.example`. It sets
+all five security headers at the same level (an `add_header` inside a
+`location` drops all inherited headers, so cache policy is also set once at
+server level from a `map` on `$uri`), serves the real 404 page, denies the
+config files, caches hashed assets for a year, sends no cache for HTML and
+`/deployments/*.json`, and enables gzip. The essential lines:
 
 ```nginx
+map $uri $perihelion_cache_control {
+    default "no-cache";
+    "~^/assets/.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$" "public, max-age=31536000, immutable";
+}
+server {
 add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://soroban-testnet.stellar.org https://horizon-testnet.stellar.org https://friendbot.stellar.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
 add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
+add_header Cache-Control $perihelion_cache_control always;
 error_page 404 /404.html;
 location = /404.html   { internal; }
 location = /_headers   { return 404; }
 location = /_redirects { return 404; }
 location / { try_files $uri $uri/index.html =404; }
+}
 ```
 
 After applying it, check `/`, `/app`, `/app?network=testnet`, and `/nope`
 (404), and confirm all five security headers with `curl -I`.
+
+Build and deploy the release with `scripts/release/deploy-site.sh <ssh-host> <remote-dir>`.
+It refuses a dirty tree, a commit not on `main`, a bundle without
+`RELEASE_BUILD=1`, a bundle holding a local file, or a failed local
+`check-site.mjs`; uploads into a new dated folder; swaps the `current` symlink
+in one step; runs `check-site.mjs` at `PUBLIC_URL` (default: the release
+build's origin); and switches back automatically if that check fails.
+`--dry-run` prints every step and changes nothing, and `--rollback` returns to
+the previous folder. `scripts/release/test-deploy.sh` runs the whole flow in a
+throwaway nginx container.
 
 ### Rebuild after changing deployment files
 
