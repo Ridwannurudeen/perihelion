@@ -3373,6 +3373,7 @@ say "Gate A read-only recovery regressions"
   for workflow in activate governor_activate cover_authorize; do
     if (
       COVER=$POOL
+      CONTROLLER=$POOL
       unset POOL_GOVERNED COVER_GATED_AUTHORIZED
       case "$workflow" in
         activate) label=pool_set_status_0; initial=6; restored=0; stage_fn=stage_activate ;;
@@ -3382,7 +3383,7 @@ say "Gate A read-only recovery regressions"
           POOL_GOVERNED=1
           ;;
         cover_authorize)
-          label=gated_authorize_cover; initial=false; restored=true; stage_fn=stage_cover_authorize
+          label=controller_approve_cover; initial=false; restored=true; stage_fn=stage_cover_authorize
           POOL_GOVERNED=1
           ;;
       esac
@@ -3422,7 +3423,7 @@ say "Gate A read-only recovery regressions"
 
   fake_queue_cli() {
     if [ "$1" = xdr ]; then echo fixture-key; return; fi
-    python3 - "$NOTE_ADDR" "$(note_reserve_config 2)" "$queue_case" <<'PY'
+    python3 - "$NOTE_ADDR" "$(note_reserve_config "$NOTE_RESERVE_INDEX")" "$queue_case" <<'PY'
 import csv, json, sys
 address, config, case = sys.argv[1:]
 config = json.loads(config)
@@ -3465,6 +3466,8 @@ PY
 
   (
     NETWORK=testnet
+    FRESH_LAYOUT=0
+    NOTE_RESERVE_INDEX=2
     read -r POOL NOTE_ADDR NOTE_INDEX NOTE_QUEUE_TX NOTE_UNLOCK_AT < <(python3 - "$ROOT/deployments/testnet.json" <<'PY'
 import json, sys
 spec = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -3509,6 +3512,7 @@ PY
   }
   S=proposal_cli
   proposal_arg=$POOL
+  printf '{"action": "tx_confirmed", "label": "pool_propose_governor", "hash": "%s"}\n' "$h" >>"$LOG.journal.jsonl"
   if reconcile_state >"$TEST_ROOT/gate-wrong-proposal.log" 2>&1 ||
     [ -n "${POOL_ADMIN_PROPOSED:-}" ]; then
     fail "Gate A rejects a confirmed proposal for a different governor"
@@ -3542,7 +3546,7 @@ PY
     NOTE_ADDR=$(printf 'C%055s' '' | tr ' ' D)
     printf '0\n' >"$dir/supply_live"
     printf '0\n' >"$dir/borrow_live"
-    printf '10000000\n' >"$dir/price"
+    oracle_unit >"$dir/price"
     : >"$dir/sends"
     unset SUPPLIED BORROWED GATE_INTENT_ORACLE_SET_PRICE
     addr() {
@@ -3573,7 +3577,7 @@ PY
           ;;
         *"get_reserve --asset $USDC"*) echo '{"config":{"index":0},"data":{}}' ;;
         *"get_reserve --asset $GATED"*) echo '{"config":{"index":1},"data":{}}' ;;
-        *"balance --id GBBBB"*) echo '"10000000000"' ;;
+        *"balance --id GBBBB"*) echo "\"$HOLDER_USDC\"" ;;
         *lastprice*) printf '{"price":"%s","timestamp":"1"}\n' "$(cat "$CASE_DIR/price")" ;;
         *) return 1 ;;
       esac
@@ -3598,7 +3602,7 @@ PY
     fake_price_cli() {
       local hash
       hash=$(printf '%064d' $(( $(wc -l <"$CASE_DIR/sends") + 20 )))
-      printf '10000000\n' >"$CASE_DIR/price"
+      oracle_unit >"$CASE_DIR/price"
       printf 'price %s\n' "$hash" >>"$CASE_DIR/sends"
       printf 'Signing transaction: %s\n' "$hash" >&2
     }
@@ -3618,7 +3622,8 @@ PY
     STATE="$STATE" TXS="$TXS" LOG="$LOG" JOURNAL="$JOURNAL" RECEIPTS_DIR="$RECEIPTS_DIR" \
     NETWORK="$NETWORK" CHAIN_NETWORK="$CHAIN_NETWORK" RPC="$RPC" HORIZON="${HORIZON:-}" S="$S" \
     CASE_DIR="$CASE_DIR" POOL="$POOL" USDC="$USDC" GATED="$GATED" NOTE_ADDR="$NOTE_ADDR" \
-    ONE="$ONE" USDC_FOR_LENDING="$USDC_FOR_LENDING" \
+    ONE="$ONE" USDC_FOR_LENDING="$USDC_FOR_LENDING" HOLDER_USDC="$HOLDER_USDC" \
+    FRESH_LAYOUT="$FRESH_LAYOUT" KEY_PREFIX="$KEY_PREFIX" ORACLE_DECIMALS="$ORACLE_DECIMALS" \
     SUPPLIED="${SUPPLIED:-}" BORROWED="${BORROWED:-}" ORACLE="${ORACLE:-}" \
     RESERVES_SET="${RESERVES_SET:-}" POOL_AUTHORIZED="${POOL_AUTHORIZED:-}" \
     GATE_INTENT_ORACLE_SET_PRICE="${GATE_INTENT_ORACLE_SET_PRICE:-}" \
@@ -3660,10 +3665,17 @@ print(count)
 PY
   }
 
-  for crash_key in SUPPLIED BORROWED; do
+  # The fresh layout only lends USDC in this stage; the first pool also borrows.
+  for borrow_case in fresh:SUPPLIED first:SUPPLIED first:BORROWED; do
+    crash_key=${borrow_case#*:}
     if (
-      recovery_case_setup "$LOCAL_STATE_DIR/case-a-$crash_key"
+      recovery_case_setup "$LOCAL_STATE_DIR/case-a-${borrow_case%:*}-$crash_key"
       S=fake_borrow_cli
+      borrows=0
+      if [ "${borrow_case%:*}" = first ]; then
+        FRESH_LAYOUT=0
+        borrows=1
+      fi
       rc=0
       run_stage_errexit "$CASE_DIR/all.log" "gate_a:all:0:borrow" stage_borrow "$crash_key" || rc=$?
       [ "$rc" -eq 92 ] || exit 1
@@ -3672,26 +3684,27 @@ PY
       export SUPPLIED="${SUPPLIED:-}" BORROWED="${BORROWED:-}"
       run_stage_errexit "$CASE_DIR/borrow.log" "gate_a:borrow:0:borrow" stage_borrow || exit 1
       ledger="$STATE.recovery.jsonl"
-      if [ "$crash_key" = SUPPLIED ]; then supply_done=2; borrow_done=1; else supply_done=1; borrow_done=2; fi
+      if [ "$crash_key" = SUPPLIED ]; then supply_done=2; borrow_done=$borrows; else supply_done=1; borrow_done=2; fi
       ! grep -q "refusing to resubmit" "$CASE_DIR/borrow.log" &&
         ! grep -q "does not hold" "$CASE_DIR/borrow.log" &&
         [ "$(adoption_count "$ledger" pool_supply_usdc action_start)" -eq 1 ] &&
         [ "$(adoption_count "$ledger" pool_supply_usdc action_done)" -eq "$supply_done" ] &&
-        [ "$(adoption_count "$ledger" pool_collateral_and_borrow action_start)" -eq 1 ] &&
+        [ "$(adoption_count "$ledger" pool_collateral_and_borrow action_start)" -eq "$borrows" ] &&
         [ "$(adoption_count "$ledger" pool_collateral_and_borrow action_done)" -eq "$borrow_done" ] &&
         grep -qx 'SUPPLIED=1' "$STATE" &&
-        grep -qx 'BORROWED=1' "$STATE" &&
+        [ "$(grep -cx 'BORROWED=1' "$STATE")" -eq "$borrows" ] &&
         [ "$(grep -c '^supply ' "$CASE_DIR/sends")" -eq 1 ] &&
-        [ "$(grep -c '^borrow ' "$CASE_DIR/sends")" -eq 1 ]
+        [ "$(grep -c '^borrow ' "$CASE_DIR/sends")" -eq "$borrows" ]
     ); then
-      pass "Gate A interrupted all then borrow adopts and submits once ($crash_key)"
+      pass "Gate A interrupted all then borrow adopts and submits once ($borrow_case)"
     else
-      fail "Gate A interrupted all then borrow adopts and submits once ($crash_key)"
+      fail "Gate A interrupted all then borrow adopts and submits once ($borrow_case)"
     fi
   done
 
   if (
     recovery_case_setup "$LOCAL_STATE_DIR/case-a2"
+    FRESH_LAYOUT=0
     S=fake_borrow_cli
     rc=0
     JOURNAL="$CASE_DIR/demo-run-journal.jsonl"
@@ -3906,7 +3919,6 @@ PY
 
   if (
     recovery_case_setup "$LOCAL_STATE_DIR/case-queue"
-    POOL_AUTHORIZED=1
     S=fake_pool_cli
     fake_pool_cli() {
       local args=("$@") prev="" asset="" hash key
@@ -3928,7 +3940,7 @@ PY
       fi
       case "$*" in
         *"get_reserve_list"*)
-          python3 - "$CASE_DIR" "$USDC" "$GATED" <<'PY'
+          python3 - "$CASE_DIR" "$USDC" <<'PY'
 import json, os, sys
 case_dir, *assets = sys.argv[1:]
 print(json.dumps([a for a in assets if os.path.exists(os.path.join(case_dir, "reserve_" + a))]))
@@ -3952,21 +3964,18 @@ PY
     rc=0
     run_stage_errexit "$CASE_DIR/pool1.log" "demo:stage_pool" stage_pool RESERVES_SET || rc=$?
     [ "$rc" -eq 92 ] || exit 1
-    [ "$(wc -l <"$CASE_DIR/sends")" -eq 4 ] || exit 1
-    [ -e "$CASE_DIR/reserve_$USDC" ] && [ -e "$CASE_DIR/reserve_$GATED" ] || exit 1
-    [ ! -e "$CASE_DIR/queued_$USDC" ] && [ ! -e "$CASE_DIR/queued_$GATED" ] || exit 1
+    [ "$(wc -l <"$CASE_DIR/sends")" -eq 2 ] || exit 1
+    [ -e "$CASE_DIR/reserve_$USDC" ] && [ ! -e "$CASE_DIR/queued_$USDC" ] || exit 1
     # shellcheck disable=SC1090
     source "$STATE"
-    export RESERVES_SET="${RESERVES_SET:-}" POOL_AUTHORIZED="${POOL_AUTHORIZED:-}"
+    export RESERVES_SET="${RESERVES_SET:-}"
     run_stage_errexit "$CASE_DIR/pool2.log" "gate_a:pool:0:pool" stage_pool || exit 1
     ledger="$STATE.recovery.jsonl"
     grep -qx 'RESERVES_SET=1' "$STATE" &&
-      [ "$(wc -l <"$CASE_DIR/sends")" -eq 4 ] &&
+      [ "$(wc -l <"$CASE_DIR/sends")" -eq 2 ] &&
       [ "$(adoption_count "$ledger" pool_queue_usdc action_start)" -eq 1 ] &&
       [ "$(adoption_count "$ledger" pool_queue_usdc action_done)" -eq 2 ] &&
       [ "$(adoption_count "$ledger" pool_set_usdc action_done)" -eq 2 ] &&
-      [ "$(adoption_count "$ledger" pool_queue_gated action_done)" -eq 2 ] &&
-      [ "$(adoption_count "$ledger" pool_set_gated action_done)" -eq 2 ] &&
       ! grep -q "does not hold" "$CASE_DIR/pool2.log"
   ); then
     pass "Gate A pool queue postcondition adopts after set_reserve when the reserve exists"
@@ -4488,7 +4497,7 @@ chmod +x "$TEST_ROOT/stellar-low-threshold"
 if (cd "$ROOT" && NETWORK=local LOCAL_STATE_DIR="$LOCAL_STATE_DIR" LOCAL_HORIZON="$LOCAL_HORIZON" \
   LOCAL_RPC="$LOCAL_RPC" LOCAL_NETWORK_NAME="$LOCAL_NETWORK_NAME" \
   STELLAR="$TEST_ROOT/stellar-low-threshold" FAKE_LOG="$TEST_ROOT/no-faucet.log" \
-  bash -c 'source scripts/testnet/gate_a.sh; NETWORK=testnet; stage_fund') \
+  bash -c 'source scripts/testnet/gate_a.sh; NETWORK=testnet; FRESH_LAYOUT=0; stage_fund') \
   >"$TEST_ROOT/testnet-fund-guard.log" 2>&1; then
   fail "testnet stage_fund accepted an underfunded backstop"
 else
@@ -4567,7 +4576,7 @@ else
   fail "NOTE_QUEUED_AT was saved despite the failed receipt lookup"
 fi
 if stage note_queue >"$TEST_ROOT/note-queue-recover.log" 2>&1 &&
-  grep -q "recovering already-sent pool_queue_note tx" "$TEST_ROOT/note-queue-recover.log"; then
+  grep '"action": "tx_confirmed"' "$LOCAL_STATE_DIR/gate_a.local.env.recovery.jsonl" | grep -q '"label": "pool_queue_note"'; then
   pass "note_queue recovered the recorded tx after restart"
 else
   tail -n 40 "$TEST_ROOT/note-queue-recover.log" >&2
@@ -4712,11 +4721,19 @@ else
 fi
 cp "$gov_wasm" "$TEST_ROOT/pool_governor.wasm.bak"
 printf 'X' >>"$gov_wasm"
+# A wrong file is rebuilt first, so the rebuild has to leave it wrong too.
+cat >"$TEST_ROOT/stellar-no-build" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-} ${2:-}" = "contract build" ]; then exit 0; fi
+exec "$(cat "$REAL_STELLAR_FILE")" "$@"
+EOF
+chmod +x "$TEST_ROOT/stellar-no-build"
 gov_manifest_state="$TEST_ROOT/gov-manifest-state"
 mkdir -p "$gov_manifest_state"
 cp "$LOCAL_STATE_DIR/gate_a.local.env" "$gov_manifest_state/gate_a.local.env"
 cp "$LOCAL_STATE_DIR/gate_a.local.txs" "$gov_manifest_state/gate_a.local.txs"
-if (cd "$ROOT" && NETWORK=local LOCAL_STATE_DIR="$gov_manifest_state" STELLAR="$S" \
+if (cd "$ROOT" && NETWORK=local LOCAL_STATE_DIR="$gov_manifest_state" \
+  REAL_STELLAR_FILE="$TEST_ROOT/real-stellar" STELLAR="$TEST_ROOT/stellar-no-build" \
   bash scripts/testnet/gate_a.sh governor) >"$TEST_ROOT/gov-manifest-mismatch.log" 2>&1; then
   fail "governor stage accepted an artifact outside the release manifest"
 else
