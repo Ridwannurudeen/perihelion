@@ -38,6 +38,10 @@ Required step kinds in order:
 
 `web/src/lib/site-build.ts` refuses a release build when the file is malformed or when its network is not `testnet`. A local-network file can never ship as testnet evidence.
 
+## Screen
+
+`web/src/LoanEvidence.tsx` renders each ending with a plain-language headline and why-it-matters sentence, then the result cards, an ordered step list and the net table. Each step has a plain label with its amount taken from the file, the original record label as small secondary text, and an underlined "View transaction" link with a screen-reader label on testnet. The key step of each ending is marked in the list and called out under the headline. The shares are called shares in prose, with the unit GATED explained once as test shares. A tiny interest figure is named as interest together with how long the loan was open, computed from the step times. Accounts sit in a closed Accounts section. With no file, the page says the loans have not run yet, describes what the four endings will show and links to what is proven today, with no date.
+
 ## Local test fixture
 
 `web/src/lib/fixtures/loan-evidence-local.json` is local test data built from two recorded local runs (`local-20261220145120-fe5a6b` for loans A and B, `local-20261222155123-ea8f72` for loans C and D). It is clearly labelled as local test data by the screen. To preview or build with it:
