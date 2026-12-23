@@ -285,6 +285,49 @@ latest_ledger_seq() {
   return 1
 }
 
+# Loan B lowers the share price for every loan on the cover. Print why it may
+# not drop now and return 0: another loan is open, or that cannot be read.
+# Returns 1 when nothing but this run's Loan B, if any, is open. A loan that was
+# only funded owes nothing, so a lower price cannot hurt it.
+price_drop_clash() {
+  local index=0 out escrow status
+  while :; do
+    if ! out=$(view "$COVER" loan_at --index "$index"); then
+      echo "cannot read loan $index of the cover"
+      return 0
+    fi
+    escrow=$(tr -d '"\r\n' <<<"$out")
+    [ "$escrow" != null ] || return 1
+    if [[ ! $escrow =~ ^C[A-Z2-7]{55}$ ]]; then
+      echo "loan $index of the cover is '$escrow', not an escrow"
+      return 0
+    fi
+    if [ "$escrow" != "${ESCROW2:-}" ]; then
+      if ! status=$(view "$escrow" loan | python3 -c '
+import json, sys
+value = json.load(sys.stdin)["status"]
+print(value if isinstance(value, str) else ("Funded", "Open", "Settled")[value])'); then
+        echo "cannot read loan $escrow"
+        return 0
+      fi
+      if [ "$status" != Settled ] && [ "$status" != Funded ]; then
+        echo "loan $escrow is $status, and a lower price would let anyone liquidate it"
+        return 0
+      fi
+    fi
+    index=$((index + 1))
+  done
+}
+
+# Say so before anything is sent. Once this run has opened a loan, only the
+# check right before the drop counts. A scripted local market is not built yet.
+if [ "${PERIHELION_DEPLOY_LOCAL:-0}" != 1 ] && [ -n "${COVER:-}" ] && [ -z "$(journal_tx_info loanA_open)" ] &&
+  clash=$(price_drop_clash); then
+  echo "Loan B of this run drops the share price, so it cannot start: $clash. Finish the other loans first; nothing was sent." >&2
+  if [ "$RESUME" != 1 ]; then rm -rf "$RUN_DIR"; fi
+  exit 1
+fi
+
 if [ "$RESUME" = 1 ]; then
   reconcile_confirmed_evidence
   sync_run_json
@@ -1034,6 +1077,11 @@ fi
 settlement_attempt=$(journal_tx_info loanB_settle)
 if [ -z "${LOAN_B_SETTLE_TX:-}" ] && [ -z "$settlement_attempt" ] && [ -z "${ORACLE_RESTORE_TX:-}" ]; then
   live_note_price=$(oracle_price_for "$NOTE_ADDR") || { echo "cannot read NOTE oracle price before liquidation" >&2; exit 1; }
+  # Look again right before every drop, also after a restart.
+  if { [ -z "${LOAN_B_PRICE_DROP_TX:-}" ] || [ "$live_note_price" = "$PRICE_ONE" ]; } && clash=$(price_drop_clash); then
+    echo "Loan B: the price will not be dropped: $clash. Finish the other loans, then run the same command again." >&2
+    exit 1
+  fi
   if [ -z "${LOAN_B_PRICE_DROP_TX:-}" ]; then
     ORACLE_MARKDOWN_LABEL=loanB_price_drop
     ORACLE_MARKED_DOWN=1

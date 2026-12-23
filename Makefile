@@ -16,11 +16,12 @@ HORIZON_URL ?=
 OUT ?=
 DRY_RUN ?=
 RUNS_DIR ?=
+QUOTE_RUN_DIR = $(or $(RUNS_DIR),deployments/runs$(if $(filter testnet,$(NETWORK)),-$(MARKET),))/$(NETWORK)-$(RUN)
 
 export CARGO_TARGET_DIR
 export NETWORK
 
-.PHONY: all fmt test build verify verify-release verify-demo export-evidence demo demo-request demo-complete demo-issuer demo-keeper verify-keeper-loan test-demo health clean-clone
+.PHONY: all fmt test build verify verify-release verify-demo export-evidence demo demo-request demo-complete demo-issuer repay-isolation demo-quote verify-quote export-quote demo-keeper verify-keeper-loan test-demo health clean-clone
 
 all: fmt test build verify
 
@@ -69,6 +70,22 @@ demo-complete: require-network
 
 demo-issuer: require-network
 	NETWORK=$(NETWORK) MARKET=$(MARKET) bash scripts/demo-issuer.sh
+
+repay-isolation: require-network
+	NETWORK=$(NETWORK) MARKET=$(MARKET) RUN=$(RUN) bash scripts/repay-isolation.sh
+
+demo-quote: require-network
+	NETWORK=$(NETWORK) MARKET=$(MARKET) bash scripts/demo-quote.sh
+
+require-quote-run: require-network
+	@if [ "$(NETWORK)" = testnet ] && [ "$(MARKET)" != fresh ]; then echo "set MARKET=fresh for a testnet paid-buyer run" >&2; exit 2; fi
+	@if [ -z "$(RUN)" ]; then echo "set RUN=<paid-buyer run>" >&2; exit 2; fi
+
+verify-quote: require-quote-run
+	python3 scripts/verify_quote_loans.py $(QUOTE_RUN_DIR) $(if $(OFFLINE),--offline,)
+
+export-quote: require-quote-run
+	@python3 scripts/export_quote_loans.py $(QUOTE_RUN_DIR)
 
 demo-keeper: require-network
 	cd keeper && npm run build --silent
