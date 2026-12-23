@@ -435,6 +435,7 @@ bash scripts/testnet/gate_f.sh
 ├── README.md                       this file
 ├── SECURITY.md                     threat model, invariants, attack test mapping, known limits
 ├── AGENTS.md                       build, test and evidence rules for AI agents
+├── LICENSE                         Apache License 2.0, for Perihelion's own code
 ├── THIRD_PARTY_NOTICES.md          third-party notices (wasm, fonts, dependencies)
 ├── Cargo.toml, Cargo.lock          Rust workspace: soroban-sdk 30.0.0
 ├── blend-wasm/                     pinned Blend v2 and CometDEX v1.0.0 wasm (pool, factory, backstop, comet, emitter, oracle mock)
@@ -502,6 +503,6 @@ bash scripts/testnet/gate_f.sh
 
 ## License
 
-No project-wide license file is present for Perihelion's own code yet.
+Perihelion's own code is licensed under the Apache License 2.0; see [LICENSE](LICENSE). Third-party files keep their own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Five files in `blend-wasm/` (`backstop.wasm`, `pool.wasm`, `pool_factory.wasm`, `emitter.wasm`, `oracle_mock.wasm`) match Blend's `blend-capital/blend-utils` artifacts at commit `b05242df30b6b6caf9d317646f754541824a5a8b` and are MIT licensed; the MIT text is in [blend-wasm/LICENSE-BLEND](blend-wasm/LICENSE-BLEND), matching Blend's [blend-contracts-v2 license](https://github.com/blend-capital/blend-contracts-v2/blob/main/LICENSE). `blend-wasm/comet.wasm` is byte for byte the [CometDEX/comet-contracts-v1](https://github.com/CometDEX/comet-contracts-v1/tree/ef4cbfad0a35202ad267c14d163d2f362995a8d3) v1.0.0 release binary (tag `v1.0.0_contracts_v1.0.0.wasm`) and CometDEX's [LICENSE](https://github.com/CometDEX/comet-contracts-v1/blob/ef4cbfad0a35202ad267c14d163d2f362995a8d3/LICENSE) is AGPL-3.0; that license's section 6 conditions conveying the compiled copy on also conveying its Corresponding Source. Blend's MIT repository also ships a compiled `comet.wasm` with a different hash. Which source revision and license terms apply to Blend's copy, and whether the AGPL source build reproduces the release binary, could not be confirmed; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) gives the source, license and hash details. Perihelion's own contracts under `contracts/` do not contain Comet code. The web fonts are SIL Open Font License 1.1; their notices are in [web/public/assets/font-licenses.txt](web/public/assets/font-licenses.txt), and the pinned hashes are in `blend-wasm/SHA256SUMS`.

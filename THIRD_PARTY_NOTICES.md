@@ -1,6 +1,6 @@
 # Third-party notices
 
-This repository includes the third-party components listed below. The project's own code does not yet have a project-wide license file; see the License section of [README.md](README.md).
+This repository includes the third-party components listed below. The project's own code is licensed under the Apache License 2.0; see [LICENSE](LICENSE). The components below keep their own licenses.
 
 ## Wasm artifacts in `blend-wasm/`
 
