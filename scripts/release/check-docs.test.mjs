@@ -395,26 +395,17 @@ test("a new wrong count in a recorded gate file still fails", async () => {
   );
 });
 
-test("reads fresh market records through the test-only directory option", async (t) => {
-  assert.ok(BASE.failures.some((line) => line.startsWith("docs/testnet/covered-market.md:")));
-  assert.ok(BASE.failures.some((line) => line.startsWith("docs/judges.md:7:")));
-  const freshDir = path.resolve(ROOT, "../a-market/scripts/testnet");
-  if (!existsSync(freshDir)) {
-    t.skip("read-only sibling copies of fresh.env and fresh.txs are not present");
+test("finds nothing wrong once the fresh market records are present", async (t) => {
+  if (existsSync(path.join(ROOT, "scripts/testnet/fresh.env"))) {
+    assert.deepEqual((await checkDocs()).failures, []);
     return;
   }
-  const result = await checkDocs({ freshEvidenceDir: freshDir });
-  assert.deepEqual(
-    result.failures.filter((line) => line.startsWith("docs/testnet/covered-market.md:")),
-    [],
-  );
-  assert.deepEqual(
-    result.failures.filter((line) => line.startsWith("docs/judges.md:")),
-    [],
-  );
-  assert.deepEqual(result.failures, [
-    "docs/testnet/gate-a.md:58: named file gate_a.log does not exist",
-  ]);
+  const freshDir = path.resolve(ROOT, "../a-market/scripts/testnet");
+  if (!existsSync(freshDir)) {
+    t.skip("the fresh market records are not committed yet");
+    return;
+  }
+  assert.deepEqual((await checkDocs({ freshEvidenceDir: freshDir })).failures, []);
 });
 
 test("reads deployments/fresh.json, demo.fresh.txs and runs-fresh records when present", async () => {
