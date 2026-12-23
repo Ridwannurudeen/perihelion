@@ -7,6 +7,7 @@ import {
   claimLoanAction,
   extensionRoleConflict,
   invalidateApprovalOnTermsChange,
+  openLoanHint,
   openLoanRequest,
   openLoanTermsKey,
   prepareOpenLoan,
@@ -135,7 +136,7 @@ export function BuyerPanel({
       : null;
   const newLoanKey = "open-loan";
   const newLoanPending = ctx.pendingKey === newLoanKey;
-  const newLoanDisabled =
+  const termsDisabled =
     !openDecision.allowed ||
     !ctx.actionCtx ||
     originationBlocked ||
@@ -144,10 +145,10 @@ export function BuyerPanel({
     !reserve.ok ||
     !reservePositive ||
     !days.ok ||
-    !approvalCurrent ||
     ctx.pendingKey !== null ||
     approveBusy ||
     roleConflict !== null;
+  const newLoanDisabled = termsDisabled || !approvalCurrent;
 
   const handleApproveTerms = async () => {
     const actionCtx = ctx.actionCtx;
@@ -244,11 +245,7 @@ export function BuyerPanel({
         action: "Open loan (cover.open_loan)",
         actionType: "open_loan",
         sources: ["cover", "pool", "sac"],
-        hint: (decoded) =>
-          (decoded.kind === "host" && decoded.errorName === "Auth.InvalidInput") ||
-          (decoded.kind === "unknown" && /status ERROR/.test(decoded.raw))
-            ? "The borrower approval expired or the buyer account sent another transaction since. Ask the borrower to approve again, then open the loan."
-            : undefined,
+        hint: openLoanHint,
         successSummary: `Buyer reserved ${formatAmount(reserveAmount, "USDC")} for ${shortAddress(signedApproval.terms.borrower, 6, 5)} in a new Funded loan escrow. The issuer must authorize the escrow on GATED, the borrower opens the loan, and the buyer signs that exact draw too.`,
         successDetail: () =>
           `Two independent classic-account sessions: borrower ${signedApproval.borrower} signed the authorization entry, and buyer ${signedApproval.terms.buyer} signed the transaction envelope. Terms: ${formatAmount(signedApproval.terms.reserve, "USDC")} reserve, maturity ${signedApproval.terms.maturity.toString()}.`,
@@ -495,20 +492,7 @@ export function BuyerPanel({
             type="button"
             className="btn btn-secondary"
             onClick={() => void handleApproveTerms()}
-            disabled={
-              !openDecision.allowed ||
-              !ctx.actionCtx ||
-              originationBlocked ||
-              !borrowerValid ||
-              sameParty ||
-              !reserve.ok ||
-              !reservePositive ||
-              !days.ok ||
-              !borrowerKeyHeld ||
-              ctx.pendingKey !== null ||
-              approveBusy ||
-              roleConflict !== null
-            }
+            disabled={termsDisabled || !borrowerKeyHeld}
           >
             {approveBusy ? (
               <Spinner label="Borrower signing…" />

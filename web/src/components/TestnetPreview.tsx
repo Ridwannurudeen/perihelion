@@ -15,7 +15,6 @@ import {
   oracleAssetKey,
   oracleAssetLabel,
   unlockCountdown,
-  unlockDayLabel,
   type TestnetOverview,
 } from "../lib/testnet";
 import { assetLabel } from "./types";
@@ -153,19 +152,13 @@ export function TestnetPreview({
   const unlockTime = queued?.unlockTime ?? fileUnlock;
   const countdown =
     unlockTime !== null ? unlockCountdown(unlockTime, overview.ledgerTime) : null;
-  const unlockDay = unlockDayLabel(deployment.noteReserve?.unlockAt);
   const poolConfig = overview.pool.config;
   const oracleBase = overview.oracle.base
     ? oracleAssetKey(overview.oracle.base).replace(/^Other:/, "")
     : "USD";
   const oracleDecimals = overview.oracle.decimals;
   const panel = prelaunchMessage({ overview, evidence });
-  const waitingForUnlock =
-    applied || countdown?.unlocked
-      ? "not deployed yet"
-      : unlockDay
-        ? `waiting · after ${unlockDay} unlock`
-        : "waiting for the reserve unlock";
+  const notDeployed = "not deployed · needs a new pool";
 
   return (
     <div className="testnet-preview">
@@ -223,13 +216,13 @@ export function TestnetPreview({
               <li>
                 <span>Cover</span>
                 <strong className={overview.deployed.cover ? "ready" : "waiting"}>
-                  {overview.deployed.cover ? "deployed" : waitingForUnlock}
+                  {overview.deployed.cover ? "deployed" : notDeployed}
                 </strong>
               </li>
               <li>
                 <span>Governor</span>
                 <strong className={overview.deployed.governor ? "ready" : "waiting"}>
-                  {overview.deployed.governor ? "deployed" : waitingForUnlock}
+                  {overview.deployed.governor ? "deployed" : notDeployed}
                 </strong>
               </li>
               {deployment.contracts.titleDesk ? (

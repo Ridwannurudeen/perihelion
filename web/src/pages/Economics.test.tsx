@@ -6,7 +6,7 @@ it("states the experimental quoted-reserve terms and caveats", () => {
   const html = renderToStaticMarkup(<Economics />);
   expect(html).toContain('id="quoted-reserve"');
   expect(html).toContain("Quoted reserve (experimental)");
-  expect(html).toContain("not part of the 26 December testnet deployment");
+  expect(html).toContain("not part of the planned testnet loans");
   expect(html).toContain("gates/src/quotes.rs");
   expect(html).toContain(
     "draw_pays_premium_only_on_success_and_preserves_reserve",

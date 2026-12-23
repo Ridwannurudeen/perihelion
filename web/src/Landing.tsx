@@ -364,7 +364,7 @@ export default function Landing({
             Blend&apos;s contract code is unmodified. Everything around it is a
             test: the shares and USDC have no value, we set the prices
             ourselves, and our team holds the keys to every account. No issuer,
-            buyer or outside user has signed up.
+            buyer or outside user has signed up. No outside audit has been done.
           </p>
           {loanEndingsReady ? (
             <p>

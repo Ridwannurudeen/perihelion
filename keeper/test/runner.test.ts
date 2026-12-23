@@ -331,6 +331,50 @@ describe("keeper cycle", () => {
     ]);
   });
 
+  it("keeps a stale auction when settle is rejected for another reason", async () => {
+    const staleAuctionLoan = loan({
+      status: "Open",
+      maturity: 5_000_000n,
+      debt: 400n,
+      cashBalance: 1_000n,
+      reserve: 1_000n,
+      collateralAmount: 1_000n,
+      noteCollateral: 500n,
+      outstanding: 500n,
+      auction: { block: 1_500 },
+    });
+    mocks.readKeeperState.mockResolvedValue(
+      keeperState({ loans: [staleAuctionLoan] }),
+    );
+    const executed: string[] = [];
+    mocks.executeAction.mockImplementation(
+      async (action: KeeperAction): Promise<ActionOutcome> => {
+        executed.push(action.kind);
+        if (action.kind === "settle") {
+          return {
+            status: "simulation_rejected",
+            action,
+            error: "HostError: Error(Contract, #10)",
+          };
+        }
+        return {
+          status: "sent",
+          action,
+          hash: "d".repeat(64),
+          ledger: 42,
+          simulationOk: true,
+        };
+      },
+    );
+
+    const lines: string[] = [];
+    await runCycle(runtime(lines));
+
+    expect(executed).toEqual(["settle"]);
+    expect(lines.join("\n")).toContain("action=del_auction");
+    expect(lines.join("\n")).toContain("skipped=true");
+  });
+
   it("does not delete a stale auction after a successful settle", async () => {
     const staleAuctionLoan = loan({
       status: "Open",

@@ -7,12 +7,14 @@ each covered loan from the chain, lets you switch between five roles (borrower,
 buyer, issuer, outsider/liquidator, stranger), tries the attacks the test suite
 proves fail, and has a second tab for `TitleDesk.deliver` verdicts.
 
-On testnet today the NOTE reserve is still queued until the 26 Dec 2026
-reserve unlock and the governor and cover are not deployed yet, so testnet mode
+On testnet today the governor and cover are not deployed yet, so testnet mode
 shows a **read-only preview**: a short panel that says the four loans have not
 run yet, with every deployment, reserve, NOTE metadata and oracle detail inside
 one closed **Contract details** section. It reads only and sends no testnet
-transactions.
+transactions. The NOTE reserve that unlocks on 26 Dec 2026 is on the older
+pool, whose price feed has 7 decimals and which lists the raw shares, so with
+the frozen contracts it cannot run a covered loan; covered loans will run on a
+new pool with a price feed of at least 14 decimals.
 
 No mock balances or placeholder contract ids ship in the app. Until a
 deployment file exists the app shows a clear **not deployed yet** state.
@@ -519,12 +521,14 @@ never discard a confirmed hash.
 
 **Repay margin** (`src/lib/repay.ts`)
 
-- The max repay field is prefilled with the rounded Blend debt plus 1 stroop.
+- The max repay field is prefilled with 0.1% on top of the Blend debt for
+  interest accrued since the last read, or the borrower's whole USDC balance if
+  that is less, but always at least 1 stroop above the debt.
   On a partial-percent liquidation auction on an on-ice or frozen pool, repay
   first has the cover fill the auction's share and then repays the rest; the
   full debt and the cover bid round up separately, so exact rounded debt can
   leave the remaining debt 1 stroop short and revert. The "Use debt + 0.1%"
-  shortcut adds a larger interest buffer; unused USDC is refunded.
+  shortcut restores the buffer after an edit; unused USDC is refunded.
 
 **Recent activity feed** (`src/components/RecentActivity.tsx`, `src/lib/events.ts`)
 
@@ -781,7 +785,7 @@ yet, and distinguishes current source behavior from the historical desk.
 
 ## Tests and files
 
-`npm test` runs the Vitest suite (53 test files, 453 tests in this checkout).
+`npm test` runs the Vitest suite.
 
 - `src/lib/activityFeed.test.ts` — activity feed coordinator: coalesces
   identical queries, invalidates only on a query-identity change, and retains
@@ -928,8 +932,10 @@ Still unverified here:
   leaves the auction live, which takes the cover-fill path, and a full fill
   leaves no debt); unit tests cover that math, including the buyer's-share cap;
 
-- testnet writes, because the pool governor and cover deploy after the
-  26 Dec 2026 NOTE reserve unlock; live testnet reads are covered by
+- testnet writes, because the covered market is not deployed on the older
+  26 Dec 2026 pool (7-decimal oracle feed and raw shares), and the frozen
+  contracts need a new pool with at least 14 oracle decimals; live testnet
+  reads are covered by
   `e2e/testnet.spec.ts` (pool status/reserves, NOTE metadata, queued NOTE
   reserve and unlock countdown, oracle prices) and send no transactions;
 - Freighter popups/signing in the browser extension (the local throwaway and
