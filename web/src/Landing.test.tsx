@@ -332,6 +332,22 @@ describe("landing links", () => {
     expect(shown).toContain("Can close");
     expect(shown).toContain("Before the due time, a covered loan with no auction running also cannot be closed by a stranger while the feed is stopped.");
     expect(shown).toContain("No outside audit.");
+    expect(shown).toContain("USPC NAV reference price");
+    expect(shown).toContain("The contract behind this read is under review.");
+    expect(shown).toContain("It is not the price our loans use.");
+    expect(shown).toContain('class="price-pair"');
+    const pricePair = shown.slice(shown.indexOf('class="price-pair"'));
+    expect(pricePair.toLowerCase()).not.toContain("deployed");
+  });
+
+  it("shows the local side-by-side test and the live reference price by default", () => {
+    const html = renderToStaticMarkup(createElement(Landing, { evidence: null }));
+    expect(html).toContain("When the price stops");
+    expect(html).toContain("Local test using contract code");
+    expect(html).toContain("USPC NAV reference price");
+    expect(html.indexOf('id="price"')).toBeLessThan(
+      html.indexOf("USPC NAV reference price"),
+    );
   });
 
   it("points at the recorded loans, not a dead four-loan link, from evidence", () => {

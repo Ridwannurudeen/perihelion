@@ -1196,3 +1196,81 @@ footer [aria-current] {
     overflow-x: visible;
   }
 }
+
+/* ------------------------------------------------------------ price pair */
+
+.price-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(270px, 0.75fr);
+  gap: clamp(24px, 4vw, 56px);
+  align-items: start;
+  border-top: 1px solid var(--rule);
+  padding-block: clamp(64px, 8vw, 132px);
+}
+.price-pair .price-panel {
+  padding-block: 0;
+  border-top: 0;
+}
+.price-pair .price-panel h2,
+.price-reference h2 {
+  font-size: clamp(1.65rem, 2.6vw, 2.35rem);
+  line-height: 1.08;
+  margin-bottom: 16px;
+}
+.price-reference {
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  padding: clamp(18px, 2.2vw, 26px);
+  background: #fff;
+  font-size: 0.96rem;
+  line-height: 1.5;
+}
+.price-reference-value {
+  font-size: clamp(1.5rem, 2.4vw, 2rem);
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 14px;
+}
+.price-reference-message {
+  color: var(--ink-soft);
+}
+.price-reference-details {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.price-reference-details div {
+  display: grid;
+  gap: 2px;
+}
+.price-reference-details dt {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.price-reference-details dd code {
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+.price-reference-warning {
+  color: #7c3a2e;
+  background: #fff8f2;
+  border: 1px solid #c98d80;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.price-reference-note,
+.price-reference-review {
+  font-size: 0.88rem;
+  color: var(--muted);
+  margin-top: 10px;
+}
+@media (max-width: 1000px) {
+  .price-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

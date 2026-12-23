@@ -226,6 +226,9 @@ describe("reference price panel", () => {
     expect(html).toContain("Chainlink USPC NAV on Stellar testnet");
     expect(html).toContain(CHAINLINK_CONTRACT);
     expect(html).toContain("Read live from Stellar testnet by simulation");
+    expect(html).toContain("The contract behind this read is under review.");
+    expect(html).toContain("It is not the price our loans use.");
+    expect(html.toLowerCase()).not.toContain("deployed");
     expect(html).not.toContain("older than 24 hours");
   });
 
@@ -245,5 +248,6 @@ describe("reference price panel", () => {
     expect(unavailable).toContain(UNAVAILABLE_MESSAGE);
     expect(unavailable).not.toContain("$");
     expect(unavailable).not.toContain("1.04256899033360");
+    expect(unavailable).toContain("The contract behind this read is under review.");
   });
 });

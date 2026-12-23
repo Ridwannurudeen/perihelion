@@ -14,6 +14,7 @@ import { ms, position, track } from "./motion";
 import LiveProof from "./LiveProof";
 import { LoanProof } from "./components/LoanProof";
 import { PricePanel } from "./components/PricePanel";
+import { PriceReference } from "./feed/PriceReference";
 
 function Orbit() {
   const stage = useRef<HTMLDivElement>(null);
@@ -299,7 +300,10 @@ export default function Landing({
         </div>
       </section>
 
-      <PricePanel data={panel} />
+      <div className="price-pair">
+        <PricePanel data={panel} />
+        <PriceReference />
+      </div>
 
     </main>
   );

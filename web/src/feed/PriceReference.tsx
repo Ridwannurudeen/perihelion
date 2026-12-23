@@ -22,6 +22,12 @@ export function PriceReferencePanel({
 }: {
   state: ReferencePriceState;
 }) {
+  const reviewNote = (
+    <p className="price-reference-review">
+      The contract behind this read is under review. It is not the price our
+      loans use.
+    </p>
+  );
   if (state.status === "loading") {
     return (
       <section className="price-reference" aria-label="USPC reference price">
@@ -29,6 +35,7 @@ export function PriceReferencePanel({
         <p className="price-reference-message">
           Reading the USPC NAV from Chainlink on Stellar testnet.
         </p>
+        {reviewNote}
       </section>
     );
   }
@@ -37,6 +44,7 @@ export function PriceReferencePanel({
       <section className="price-reference" aria-label="USPC reference price">
         <h2>USPC NAV reference price</h2>
         <p className="price-reference-message">{state.message}</p>
+        {reviewNote}
       </section>
     );
   }
@@ -70,6 +78,7 @@ export function PriceReferencePanel({
         only. Test share. Its price is copied from USPC, a different fund,
         through one Chainlink source.
       </p>
+      {reviewNote}
     </section>
   );
 }

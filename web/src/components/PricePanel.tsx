@@ -27,10 +27,11 @@ export function PricePanel({ data }: { data: PricePanelData | null }) {
           Cash price sources: {data.setup.cashSources}.
         </p>
         <p>
-          Two equal loans on the same shares and feed: a plain Blend loan and a
-          covered loan with the buyer&apos;s cash locked first. The covered loan
-          can still close at its due time when the price is refused or stopped,
-          and the buyer bears any loss.
+          Two equal loans on the same shares and feed in this local test: a
+          plain Blend loan and a covered loan with the buyer&apos;s cash locked
+          first. This is not the live market&apos;s price or loans. The covered
+          loan can still close at its due time when the price is refused or
+          stopped, and the buyer bears any loss.
         </p>
         <div className="price-table-scroll">
           <table className="price-table">

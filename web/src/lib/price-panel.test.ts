@@ -26,8 +26,11 @@ const valid = {
 };
 
 describe("price panel data", () => {
-  it("is hidden while no data file exists", () => {
-    expect(embeddedPricePanel()).toBeNull();
+  it("reads the committed side-by-side file as a local test", () => {
+    const panel = embeddedPricePanel();
+    expect(panel?.label).toBe("local");
+    expect(panel?.note).toContain("Local test");
+    expect(panel?.events).toHaveLength(4);
   });
 
   it("accepts the guarded feed comparison format", () => {
