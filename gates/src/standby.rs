@@ -823,3 +823,121 @@ fn each_compiled_file_exports_only_its_own_functions() {
     );
     assert_eq!(exports(desk::WASM), ["__constructor", "open"]);
 }
+
+/// Another lender's position, borrowed as far as Blend allows. Its interest
+/// runs faster than its deposit earns, so in time the pool lacks cash.
+fn stranger_borrows_to_the_limit(s: &Solo) -> Address {
+    let f = &s.c.f;
+    let who = Address::generate(&f.env);
+    f.usdc.admin.mint(&who, &(100_000 * U));
+    s.pool.submit(
+        &who,
+        &who,
+        &who,
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, 10_000 * U),
+            f.request(REQ_BORROW, &f.usdc.id, 9_024 * U),
+        ],
+    );
+    who
+}
+
+/// Let `secs` pass and have Blend book the interest.
+fn pass_with_interest(s: &Solo, who: &Address, secs: u64) {
+    let f = &s.c.f;
+    pass(s, secs);
+    price(s, U);
+    let one = vec![&f.env, f.request(REQ_SUPPLY, &f.usdc.id, 1_000)];
+    s.pool.submit(who, who, who, &one);
+}
+
+/// The debt Blend cannot net against the escrow's own deposit right now.
+fn gap(s: &Solo, x: &Escrow) -> i128 {
+    let r = s.pool.get_reserve(&s.c.f.usdc.id);
+    let p = s.pool.get_positions(&x.address);
+    let scale = 1_000_000_000_000;
+    let own = p.collateral.get(0).unwrap_or(0) * r.data.b_rate / scale;
+    let others = (r.data.d_supply - p.liabilities.get(0).unwrap_or(0)) * r.data.d_rate / scale;
+    let supply = r.data.b_supply * r.data.b_rate / scale;
+    x.debt() - (supply - others).clamp(0, own)
+}
+
+/// A loan in a pool that has run short of cash by at least `short`. Nobody
+/// closed the other borrower for almost two years to get here.
+fn pool_runs_short<'a>(s: &Solo<'a>, short: i128) -> (Address, Escrow<'a>) {
+    let who = stranger_borrows_to_the_limit(s);
+    let mut t = terms(s, 700 * U);
+    t.due += 3_000 * DAY;
+    t.buyer_rate_bps = 0;
+    t.guarantor_rate_bps = 20;
+    let x = open(s, &t, 0);
+    for _ in 0..67 {
+        pass_with_interest(s, &who, 10 * DAY);
+    }
+    while gap(s, &x) < short {
+        pass_with_interest(s, &who, DAY / 24);
+    }
+    (who, x)
+}
+
+/// Everything the escrow owes, checked against what it holds.
+fn guarantee_is_whole(s: &Solo, x: &Escrow) {
+    assert!(usdc(s, &x.address) >= x.state().guarantee_left);
+}
+
+#[test]
+fn a_closing_may_use_the_deposit_and_the_unused_pay() {
+    let s = solo();
+    // 35.00 of deposit and 11.55 of prepaid pay, of which 2.62 is earned.
+    let (who, x) = pool_runs_short(&s, 45 * U);
+    let spare = usdc(&s, &x.address) - 700 * U;
+    assert!(gap(&s, &x) < spare && spare < 47 * U);
+    s.c.f.env.set_auths(&[]);
+    x.settle();
+    s.c.f.env.mock_all_auths();
+    assert!(s.pool.get_positions(&x.address).liabilities.is_empty());
+    assert_eq!(x.state().guarantee_left, 700 * U);
+    guarantee_is_whole(&s, &x);
+    // The pool is still dry: nobody is paid out of the guarantee.
+    x.pay_out();
+    guarantee_is_whole(&s, &x);
+    lenders_return(&s, &who);
+    x.pay_out();
+    assert!(s.pool.get_positions(&x.address).collateral.is_empty());
+    assert_eq!(usdc(&s, &x.address), 700 * U);
+    let st = x.state();
+    assert_eq!((st.guarantor_cash, st.borrower_cash), (0, 0));
+}
+
+fn lenders_return(s: &Solo, who: &Address) {
+    let f = &s.c.f;
+    let back = vec![&f.env, f.request(REQ_SUPPLY, &f.usdc.id, 50_000 * U)];
+    s.pool.submit(who, who, who, &back);
+}
+
+/// The guarantee belongs to the buyer's shares, not to the closing.
+#[test]
+fn a_closing_never_uses_the_guarantee() {
+    let s = solo();
+    let (who, x) = pool_runs_short(&s, 60 * U);
+    let held = usdc(&s, &x.address);
+    let spare = held - 700 * U;
+    assert_eq!(x.try_settle(), Err(Ok(code(Error::NeedCash))));
+    assert_eq!(usdc(&s, &x.address), held);
+    // Anyone may send the missing cash. It is a gift to the buyer.
+    let gift = gap(&s, &x) - spare;
+    s.c.f.usdc.token.transfer(&who, &x.address, &(gift - 1));
+    assert_eq!(x.try_settle(), Err(Ok(code(Error::NeedCash))));
+    s.c.f.usdc.token.transfer(&who, &x.address, &(U / 100));
+    x.settle();
+    assert!(s.pool.get_positions(&x.address).liabilities.is_empty());
+    assert_eq!(x.state().guarantee_left, 700 * U);
+    x.pay_out();
+    guarantee_is_whole(&s, &x);
+    let before = usdc(&s, &s.buyer);
+    lenders_return(&s, &who);
+    x.pay_out();
+    assert!(usdc(&s, &s.buyer) - before > gift);
+    assert_eq!(usdc(&s, &x.address), 700 * U);
+}

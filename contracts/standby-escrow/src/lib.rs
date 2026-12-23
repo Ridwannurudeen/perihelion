@@ -530,23 +530,23 @@ impl StandbyEscrow {
         if p.coll > 0 {
             exit(&e, &m, &p, 0);
         }
-        let mine = cash.balance(&me) - s.guarantee_left - s.borrower_cash - s.guarantor_cash;
+        // While the pool lacks cash, part of what is owed is still in Blend.
+        // The guarantee never stands in for it.
+        let mut free = cash.balance(&me) - s.guarantee_left;
+        let mut pay = |to: &Address, owed: i128| {
+            let amount = owed.min(free);
+            if amount > 0 && cash.try_transfer(&me, to, &amount).is_ok() {
+                free -= amount;
+                owed - amount
+            } else {
+                owed
+            }
+        };
+        s.guarantor_cash = pay(&t.guarantor, s.guarantor_cash);
+        s.borrower_cash = pay(&t.borrower, s.borrower_cash);
+        let mine = free - s.guarantor_cash - s.borrower_cash;
         if mine > 0 {
             let _ = cash.try_transfer(&me, &t.buyer, &mine);
-        }
-        if s.borrower_cash > 0
-            && cash
-                .try_transfer(&me, &t.borrower, &s.borrower_cash)
-                .is_ok()
-        {
-            s.borrower_cash = 0;
-        }
-        if s.guarantor_cash > 0
-            && cash
-                .try_transfer(&me, &t.guarantor, &s.guarantor_cash)
-                .is_ok()
-        {
-            s.guarantor_cash = 0;
         }
         let shares = token::Client::new(&e, &m.shares);
         let to_guarantor = (shares.balance(&me) - s.buyer_left)
