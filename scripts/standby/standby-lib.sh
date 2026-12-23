@@ -249,6 +249,7 @@ standby_load_settings() {
     SBY_S2_DELIVER_SECONDS SBY_S3_DELIVER_SECONDS SBY_S4_DELIVER_SECONDS \
     SBY_OPEN_MARGIN_SECONDS SBY_FINISH_EXTRA_DAY_SECONDS SBY_PRICE_WAIT_SECONDS \
     SBY_PRICE_POLL_SECONDS; do
+    if [ "$name" = SBY_S4_DUE_SECONDS ] && [ "$NETWORK" = testnet ]; then continue; fi
     standby_positive "$name" "${!name}"
   done
   for name in SBY_SETTLE_MARGIN_SECONDS SBY_FINISH_MARGIN_SECONDS; do
