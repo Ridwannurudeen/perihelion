@@ -10,6 +10,9 @@ import { LiquidatorPanel } from "./panels/LiquidatorPanel";
 import { StrangerPanel } from "./panels/StrangerPanel";
 import type { ConsoleContext } from "./types";
 
+export const FIRST_VISITOR_NOTE =
+  "Set a signer for this role and select a loan to use these actions.";
+
 export function RoleConsole({
   ctx,
   latestReceipt,
@@ -21,6 +24,20 @@ export function RoleConsole({
 }) {
   const role = ctx.wallet.activeRole;
   const meta = ROLE_META[role];
+  const firstVisitor =
+    !ctx.wallet.activeSigner && !ctx.selectedLoan && !ctx.selectedEscrow;
+  const roleControls = (
+    <>
+      <ParticipantChecklist ctx={ctx} open={!firstVisitor} />
+      {role === "borrower" ? <BorrowerPanel ctx={ctx} /> : null}
+      {role === "buyer" ? (
+        <BuyerPanel ctx={ctx} onLoanOpened={onLoanOpened} />
+      ) : null}
+      {role === "issuer" ? <IssuerPanel ctx={ctx} /> : null}
+      {role === "liquidator" ? <LiquidatorPanel ctx={ctx} /> : null}
+      {role === "stranger" ? <StrangerPanel ctx={ctx} /> : null}
+    </>
+  );
   return (
     <aside
       className="role-console"
@@ -47,15 +64,14 @@ export function RoleConsole({
         signerError={ctx.signerError}
       />
 
-      <ParticipantChecklist ctx={ctx} />
-
-      {role === "borrower" ? <BorrowerPanel ctx={ctx} /> : null}
-      {role === "buyer" ? (
-        <BuyerPanel ctx={ctx} onLoanOpened={onLoanOpened} />
-      ) : null}
-      {role === "issuer" ? <IssuerPanel ctx={ctx} /> : null}
-      {role === "liquidator" ? <LiquidatorPanel ctx={ctx} /> : null}
-      {role === "stranger" ? <StrangerPanel ctx={ctx} /> : null}
+      {firstVisitor ? (
+        <details className="console-more">
+          <summary>{FIRST_VISITOR_NOTE}</summary>
+          <div className="console-more-body">{roleControls}</div>
+        </details>
+      ) : (
+        roleControls
+      )}
 
       <ReceiptCard receipt={latestReceipt} ribbon="Latest receipt" />
     </aside>

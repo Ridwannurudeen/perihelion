@@ -103,13 +103,12 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
   };
 
   return (
-    <form className="action-card action-card-anyone" onSubmit={handleSubmit}>
+    <form className="action-card action-card-anyone" onSubmit={handleSubmit} title="escrow.settle">
       <div className="action-head">
         <div>
           <div className="eyebrow">Anyone · once allowed</div>
           <h3>Settle loan</h3>
         </div>
-        <span className="action-tag">escrow.settle</span>
       </div>
       <p className="action-copy">
         One call repays the debt, withdraws and burns NOTE and deletes any live

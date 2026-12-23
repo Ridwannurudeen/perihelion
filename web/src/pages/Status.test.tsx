@@ -149,6 +149,47 @@ describe("status page plan and evidence states", () => {
     expect(html).toContain("our first pool can be applied");
   });
 
+  it("puts the live market first, then loans, mocks, plan and folded earlier tests in a fresh build", () => {
+    const pool = "CDVSLKISHJWSBZKEPQKSHKDLJK2XLSY5QADSTGU4KUH2Y53ZPKFYMOIM";
+    const cover = "CAZAUOG3MUKJX6I2QKYRN3DLPGGYH44HLBVFORLE3374QRUZQCOA7D5S";
+    const html = renderToStaticMarkup(
+      createElement(Status, {
+        rawEvidence: null,
+        rawDeployment: {
+          network: "testnet",
+          contracts: {
+            pool,
+            cover,
+            note: "CAU25Q5VOBEYAYQITOMAFPQYTX6JNJSN2G3IYZ2V43TDQ473YNIPPLQB",
+            gated: "CB4LNCDG27R7LPY3KG5O6I4BCKBEJGVUY2U7IVRXDLF5NSE5JYY356EY",
+            usdc: "CAW4H4N7V3JC45B26DEBABRNAWIUCG3OXKZK4FTXIOJ7WHXON2PNAWC6",
+            governor: "CC43OPK4SJYAMDNDU7T55NPEEXO5JUTF3ROND2XC2PQQ6LPLC2MD54TD",
+          },
+        },
+        rawLoanEvidence: null,
+        marketFile: "fresh.json",
+      }),
+    );
+    expect(html).toContain('id="live-market"');
+    expect(html).toContain("What is deployed");
+    expect(html).toContain(`href="https://stellar.expert/explorer/testnet/contract/${pool}"`);
+    expect(html).toContain(`href="https://stellar.expert/explorer/testnet/contract/${cover}"`);
+    expect(html).toContain("Market states");
+    expect(html).toContain('<details class="status-earlier" id="transactions">');
+    expect(html).not.toMatch(/<details[^>]*id="transactions"[^>]*\bopen\b/);
+    const live = html.indexOf('id="live-market"');
+    const trace = html.indexOf('id="trace"');
+    const mocks = html.indexOf('id="mocks"');
+    const plan = html.indexOf('id="schedule"');
+    const earlier = html.indexOf('id="transactions"');
+    expect(live).toBeGreaterThan(-1);
+    expect(live).toBeLessThan(trace);
+    expect(trace).toBeLessThan(mocks);
+    expect(mocks).toBeLessThan(plan);
+    expect(plan).toBeLessThan(earlier);
+    expect(html.indexOf("Market states")).toBeLessThan(trace);
+  });
+
   it("uses the shared count with loan evidence and hides the first pool plan in a fresh build", () => {
     const html = renderToStaticMarkup(
       createElement(Status, {

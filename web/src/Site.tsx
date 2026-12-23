@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { availableRoutes, pages, type Article, type Route } from "./routes";
 import { LogoMark } from "./components/icons";
 import { sandboxAvailable } from "./lib/site-features";
+import { loanEvidenceHref } from "./lib/loan-evidence";
 import { Inline } from "./Inline";
 import "./landing.css";
 
@@ -97,7 +98,7 @@ interface NavLink {
 }
 
 const MAIN_MENU_ORDER = [
-  "/app?loan=frozen",
+  "loan-evidence",
   "/how-it-works",
   "/security",
   "/economics",
@@ -113,17 +114,23 @@ function navLinks(sandbox: boolean): NavLink[] {
     .filter(([url]) => url !== "/app" && url !== "/")
     .map(([url, [label]]) => ({ href: url, label }));
   const evidence: NavLink = {
-    href: "/app?loan=frozen",
+    href: loanEvidenceHref(),
     label: "Loan evidence",
   };
   const all: NavLink[] = [evidence, ...routeLinks];
+  const orderKey = (href: string) =>
+    href === "/app?loan=frozen" ||
+    href === "/security" ||
+    href === "/security#measured"
+      ? "loan-evidence"
+      : href;
   const order = new Map<string, number>(
     MAIN_MENU_ORDER.map((href, index) => [href, index]),
   );
   return all.sort(
     (a, b) =>
-      (order.get(a.href) ?? MAIN_MENU_ORDER.length) -
-      (order.get(b.href) ?? MAIN_MENU_ORDER.length),
+      (order.get(orderKey(a.href)) ?? MAIN_MENU_ORDER.length) -
+      (order.get(orderKey(b.href)) ?? MAIN_MENU_ORDER.length),
   );
 }
 

@@ -5,6 +5,7 @@ import {
   type NetworkName,
 } from "../lib/deployment";
 import type { WalletApi } from "../lib/useWallet";
+import { loanEvidenceHref } from "../lib/loan-evidence";
 import { LogoMark, RefreshIcon } from "./icons";
 import { WalletControl, type WalletPreviewMode } from "./WalletControl";
 
@@ -91,7 +92,7 @@ export function Header({
         ) : null}
 
         <div className="header-status">
-          <a className="header-evidence" href="/app?loan=frozen">
+          <a className="header-evidence" href={loanEvidenceHref()}>
             Loan evidence
           </a>
           {onNetworkChange ? (

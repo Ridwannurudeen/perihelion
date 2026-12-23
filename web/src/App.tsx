@@ -41,7 +41,11 @@ import {
 } from "./lib/deployment";
 import { describeError } from "./lib/errors";
 import { embeddedEvidence, parseEvidence } from "./lib/evidence";
-import { embeddedLoanEvidence, parseLoanEvidence } from "./lib/loan-evidence";
+import {
+  embeddedLoanEvidence,
+  loanEvidenceHref,
+  parseLoanEvidence,
+} from "./lib/loan-evidence";
 import { formatAge, formatInteger } from "./lib/format";
 import { NetworkProvider, useNetwork } from "./lib/network";
 import {
@@ -893,7 +897,7 @@ function PerihelionApp({
             chain on load and refresh. Demonstration inputs are team-controlled:
             test assets, a mock price oracle, funded demo accounts and local or
             wallet keys. Nothing here is mainnet.{" "}
-            <a href="/app?loan=frozen">Loan evidence</a>
+            <a href={loanEvidenceHref()}>Loan evidence</a>
           </span>
         </footer>
       </main>

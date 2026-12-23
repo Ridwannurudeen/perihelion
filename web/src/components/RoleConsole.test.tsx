@@ -1,0 +1,203 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { RoleConsole } from "./RoleConsole";
+import type { ConsoleContext } from "./types";
+import type { Deployment } from "../lib/deployment";
+import { NetworkProvider } from "../lib/network";
+import { ROLES, type Role } from "../lib/roles";
+import type { FullSigner } from "../lib/wallet";
+import type { WalletApi } from "../lib/useWallet";
+import type { MarketSnapshot } from "../lib/chain";
+
+const PASSPHRASE = "Test SDF Network ; September 2015";
+const ADDRESS = "GD7XDWEJOMIGBITNIYUREUXWRD2ORV26BB5QZES4QYW4UFA4RFG3NNUU";
+const FOLD_NOTE =
+  "Set a signer for this role and select a loan to use these actions.";
+
+const DEPLOYMENT: Deployment = {
+  network: "testnet",
+  rpcUrl: "https://soroban-testnet.stellar.org",
+  networkPassphrase: PASSPHRASE,
+  friendbotUrl: "https://friendbot.stellar.org",
+  contracts: {
+    pool: "CCMOGYRS62B33N33PIJOHPUVVGEE4ZCLBFFRTRBJWGO7LN3KQY6OHZK2",
+    cover: "CBDCKAM7MNRFYRZTW744GW7452FEZ2WGG42WHESKEFQXZXAXVKPIJ3AW",
+    note: "CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLAZXH2BVNE4CSMNDDD",
+    gated: "CBJPS6B7DWTFDLK6KJRXF6BJDFB6L7SZL7NVTCTYVQVVQPOF3BC4A7SB",
+    usdc: "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+    governor: "CAV65UVWOSUBTY3FOKTKTZD3AJ3XYCQXPCV32WRUSMILME3OVN3HV6OS",
+    oracle: "CDXAJLARN654GDOULJBIDXNSCPJRCWW2JNMKUA6R5WQUSMI74O2ID22B",
+  },
+  loans: [],
+  titleEscrows: [],
+};
+
+const MARKET = {
+  ledger: 100,
+  ledgerTime: 1_799_000_000,
+  gatedAdmin: null,
+  poolStatus: 0,
+  coverAuthorized: true,
+  coverConfig: null,
+  poolAdmin: null,
+  governorNote: null,
+  governorCash: null,
+  oracleDecimals: 14,
+  pooledGated: 0n,
+  pooledNotes: 0n,
+  pendingNotes: 0n,
+  usdcReserve: {
+    asset: DEPLOYMENT.contracts.usdc,
+    config: { index: 0 },
+    data: { d_rate: 1_000_000_000_000n },
+  },
+  noteReserve: {
+    asset: DEPLOYMENT.contracts.note,
+    config: { index: 1, l_factor: 0 },
+    data: { b_rate: 1_000_000_000_000n },
+  },
+} as unknown as MarketSnapshot;
+
+const ACTIONS: Record<Role, string[]> = {
+  borrower: ["Open the loan", "Repay loan", "Settle loan", "Sync orphaned NOTE"],
+  buyer: ["Open a covered loan", "Cancel or claim", "Settle loan"],
+  issuer: [
+    "Authorize accounts on GATED",
+    "Cover on GATED",
+    "Selected loan escrow on GATED",
+    "Another address",
+    "Issue GATED",
+  ],
+  liquidator: [
+    "Fill the auction",
+    "Repay debt &amp; withdraw NOTE",
+    "Register as a redeemer",
+    "Request redemption",
+  ],
+  stranger: ["Take the GATED", "Redeem against an open loan", "Borrow NOTE from Blend"],
+};
+
+function signer(kind: "local" | "freighter"): FullSigner {
+  return {
+    address: ADDRESS,
+    networkPassphrase: PASSPHRASE,
+    kind,
+    signTransaction: async (xdr) => ({ signedTxXdr: xdr, signerAddress: ADDRESS }),
+    signAuthEntry: async () => ({ signedAuthEntry: "", signerAddress: ADDRESS }),
+  };
+}
+
+function wallet(role: Role, active: FullSigner | null): WalletApi {
+  return {
+    slots: {},
+    slotsError: null,
+    activeRole: role,
+    setActiveRole: () => undefined,
+    signersByRole: {
+      borrower: null,
+      buyer: null,
+      issuer: null,
+      liquidator: null,
+      stranger: null,
+    },
+    activeSigner: active,
+    freighterStatus: {
+      address: null,
+      networkPassphrase: null,
+      network: null,
+      error: null,
+    },
+    activeSignerIssue: null,
+    issueForRole: () => null,
+    generateLocalKey: () => ({ ok: true }),
+    importSecret: () => ({ ok: true }),
+    connectFreighter: async () => ({ ok: true }),
+    clearSigner: () => ({ ok: true }),
+    resolveSigner: () => null,
+  };
+}
+
+function context(role: Role, active: FullSigner | null): ConsoleContext {
+  return {
+    deployment: DEPLOYMENT,
+    market: MARKET,
+    loanRefs: [],
+    selectedEscrow: null,
+    selectedLoan: null,
+    wallet: wallet(role, active),
+    actionCtx: active
+      ? {
+          deployment: DEPLOYMENT,
+          signer: active,
+          resolveSigner: () => null,
+        }
+      : null,
+    signerSnapshot: null,
+    signerError: null,
+    performAction: async () => null,
+    pendingKey: null,
+    ledgerTime: 1_799_000_000,
+    receipts: [],
+    readiness: null,
+  } as unknown as ConsoleContext;
+}
+
+function render(role: Role, active: FullSigner | null): string {
+  return renderToStaticMarkup(
+    createElement(NetworkProvider, {
+      deployment: DEPLOYMENT,
+      children: createElement(RoleConsole, {
+        ctx: context(role, active),
+        latestReceipt: null,
+        onLoanOpened: () => undefined,
+      }),
+    }),
+  );
+}
+
+describe("the console for a first visitor", () => {
+  it.each(ROLES)(
+    "folds %s actions into one line and keeps every action in the folded details",
+    (role) => {
+      const html = render(role, null);
+      expect(html.split(FOLD_NOTE).length - 1).toBe(1);
+      expect(html).toContain('<details class="console-more">');
+      expect(html).toContain("Generate local key");
+      expect(html).toContain("Use Varial");
+      expect(html).toContain("Import key");
+      const foldStart = html.indexOf('<details class="console-more">');
+      const beforeFold = html.slice(0, foldStart);
+      expect(beforeFold).not.toContain("<form");
+      for (const action of ACTIONS[role]) {
+        expect(html).toContain(action);
+        expect(beforeFold).not.toContain(action);
+      }
+    },
+  );
+
+  it("does not fold the console once a signer is set", () => {
+    const html = render("borrower", signer("local"));
+    expect(html).not.toContain('<details class="console-more">');
+    expect(html).not.toContain(FOLD_NOTE);
+    expect(html).toContain("Open the loan");
+  });
+
+  it("moves contract function names into tooltips instead of visible tags", () => {
+    const borrower = render("borrower", signer("local"));
+    expect(borrower).toContain('title="escrow.open"');
+    expect(borrower).toContain('title="escrow.repay"');
+    expect(borrower).not.toContain(">escrow.open<");
+    expect(borrower).not.toContain(">escrow.repay<");
+
+    const buyer = render("buyer", signer("local"));
+    expect(buyer).toContain('title="cover.open_loan"');
+    expect(buyer).not.toContain(">cover.open_loan<");
+
+    const issuer = render("issuer", signer("local"));
+    expect(issuer).toContain('title="set_authorized"');
+    expect(issuer).toContain('title="mint"');
+    expect(issuer).not.toContain(">set_authorized<");
+    expect(issuer).not.toContain(">mint<");
+  });
+});

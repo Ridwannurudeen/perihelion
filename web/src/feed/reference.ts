@@ -20,8 +20,12 @@ export const READER_ACCOUNT =
 export const CHAINLINK_DECIMALS = 18;
 export const DISPLAY_DECIMALS = 14;
 export const MAX_AGE_SECONDS = 86_400;
+export const MAX_LEDGER_SKEW_SECONDS = 300;
+export const FUTURE_TOLERANCE_SECONDS = 5;
 export const UNAVAILABLE_MESSAGE =
   "Stellar testnet did not answer, so no live price is shown.";
+export const STALE_NODE_MESSAGE =
+  "Stellar testnet's latest ledger is not current, so no live price is shown.";
 
 export interface LoadingReferencePrice {
   status: "loading";
@@ -76,6 +80,21 @@ export function formatPrice14(price14: bigint): string {
   const whole = price14 / scale;
   const fraction = (price14 % scale).toString().padStart(DISPLAY_DECIMALS, "0");
   return `${whole}.${fraction}`;
+}
+
+/** Show a price with at most five decimals, rounded half up. */
+export function formatPriceDisplay(price: string): string {
+  const [whole, fraction = ""] = price.split(".");
+  if (!/^\d+$/.test(whole ?? "") || !/^\d*$/.test(fraction)) return price;
+  const digits = fraction.padEnd(6, "0");
+  let units = BigInt(whole) * 100000n + BigInt(digits.slice(0, 5));
+  if (Number(digits[5] ?? "0") >= 5) units += 1n;
+  const shownWhole = units / 100000n;
+  const shownFraction = (units % 100000n)
+    .toString()
+    .padStart(5, "0")
+    .replace(/0+$/, "");
+  return shownFraction ? `${shownWhole}.${shownFraction}` : `${shownWhole}`;
 }
 
 export function formatAge(seconds: number): string {
@@ -158,12 +177,18 @@ export function parseRoundResponse(
 export function referenceFromRound(
   round: { answer: bigint; timestamp: number },
   ledger: { ledger: number; ledgerTime: number },
+  nowSeconds: number = Math.floor(Date.now() / 1000),
 ): ReferencePriceState {
-  if (round.timestamp > ledger.ledgerTime) return unavailable();
+  if (Math.abs(nowSeconds - ledger.ledgerTime) > MAX_LEDGER_SKEW_SECONDS) {
+    return { status: "unavailable", message: STALE_NODE_MESSAGE };
+  }
+  if (round.timestamp > ledger.ledgerTime + FUTURE_TOLERANCE_SECONDS) {
+    return unavailable();
+  }
   const divisor = 10n ** BigInt(CHAINLINK_DECIMALS - DISPLAY_DECIMALS);
   const price14 = round.answer / divisor;
   if (price14 <= 0n) return unavailable();
-  const ageSeconds = ledger.ledgerTime - round.timestamp;
+  const ageSeconds = Math.max(0, ledger.ledgerTime - round.timestamp);
   return {
     status: "available",
     price: formatPrice14(price14),
@@ -213,16 +238,6 @@ export async function readUspcReference(
   const rpcUrl = options.rpcUrl ?? TESTNET_RPC_URL;
   const fetchImpl = options.fetchImpl ?? fetch;
   try {
-    const ledgerBody = await postRpc(
-      fetchImpl,
-      rpcUrl,
-      "feed-ledger",
-      "getLatestLedger",
-      {},
-      options.signal,
-    );
-    const ledger = parseLatestLedgerResponse(ledgerBody);
-    if (ledger === null) return unavailable();
     const transaction = buildChainlinkLatestRoundTransaction();
     const roundBody = await postRpc(
       fetchImpl,
@@ -234,6 +249,18 @@ export async function readUspcReference(
     );
     const round = parseRoundResponse(roundBody);
     if (round === null) return unavailable();
+    // Read the ledger after the price so a price that landed between the two
+    // calls is stamped against a ledger at least as new as the reading.
+    const ledgerBody = await postRpc(
+      fetchImpl,
+      rpcUrl,
+      "feed-ledger",
+      "getLatestLedger",
+      {},
+      options.signal,
+    );
+    const ledger = parseLatestLedgerResponse(ledgerBody);
+    if (ledger === null) return unavailable();
     return referenceFromRound(round, ledger);
   } catch {
     return unavailable();

@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { readContractPresence } from "../lib/contractPresence";
+import { deploymentFileDisplay } from "../lib/market-file";
 
 const CONTRACT_LABELS: Array<[string, string]> = [
   ["note", "NOTE"],
@@ -292,9 +293,10 @@ export default function Docs({
         <h2>Testnet addresses</h2>
         <p>
           Read from the{" "}
-          <a href="/deployments/testnet.json">deployment file</a> when this page
-          loads. The <a href="/status">testnet status page</a> keeps the
-          recorded run history.
+          <a href="/deployments/testnet.json">{deploymentFileDisplay("testnet")}</a>{" "}
+          file when this page loads. The{" "}
+          <a href="/status">testnet status page</a> keeps the recorded run
+          history.
         </p>
         {addressBody}
       </section>

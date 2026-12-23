@@ -1,35 +1,42 @@
 {
   "label": "local",
-  "note": "Local test using contract code and prices copied from testnet on 23 December 2026.",
-  "setup": {"shares": 1000, "loan": "850 USDC", "reserve": "1000 USDC", "maturityDays": 30, "firstPrice": "1.04256899033360", "shareSource": "one test source carrying the USPC NAV copied from testnet", "cashSources": "two test cash sources within 1% of 1.00 USD"},
+  "note": "Local test using test sources, not copied contract code, and made-up prices except the first prices copied from testnet on 23 December 2026.",
+  "setup": {"shares": 1000, "loan": "850 USDC", "reserve": "1000 USDC", "maturityDays": 30, "firstPrice": "1.04256899033360", "shareSource": "one test source carrying the USPC NAV first price copied from testnet", "cashSources": "two test cash sources within 1% of 1.00 USD"},
   "events": [
     {
       "event": "normal price",
+      "price": "1.04256899033360",
+      "feedStatus": "live",
+      "plain": {"borrowerRepays": true, "strangerCloses": false, "when": "the borrower can repay at any time; a stranger cannot liquidate a healthy loan at this price; a plain Blend loan has no due date", "whoBearsLoss": "no loss: the borrower keeps the shares and repays the debt, or the loan stays open"},
+      "covered": {"borrowerRepays": true, "strangerCloses": true, "when": "at maturity after 30 days, by any caller, while the price is live; before the due time a stranger cannot close it with no auction running", "whoBearsLoss": "the buyer's reserve pays the 850.77 USDC debt to the pool and the buyer takes the shares worth 1042.57 USDC; the buyer bears any loss if the shares are worth less than the amount paid from the reserve"}
+    },
+    {
+      "event": "price falls 18.5% to 0.85",
       "price": "0.85",
       "feedStatus": "live",
-      "plain": {"canClose": true, "when": "at maturity, while the price is live and the loan is unhealthy", "whoPays": "liquidator pays the pool and takes the borrower's shares"},
-      "covered": {"canClose": true, "when": "at maturity, by any caller", "whoPays": "buyer's reserve pays the pool; buyer takes the shares and bears any loss"}
+      "plain": {"borrowerRepays": true, "strangerCloses": true, "when": "the borrower can repay at any time; once the loan is unhealthy a stranger starts a Blend auction and fills it for profit at 230 ledgers; a plain Blend loan has no due date", "whoBearsLoss": "the liquidator takes 1000.00 shares worth 850.00 USDC and assumes 727.41 USDC of debt for a profit of 122.59 USDC; Blend's backstop carries the remaining 123.36 USDC of debt"},
+      "covered": {"borrowerRepays": true, "strangerCloses": true, "when": "at maturity after 30 days, by any caller, while the price is live; before the due time a stranger cannot close it with no auction running", "whoBearsLoss": "the buyer's reserve pays the 850.77 USDC debt to the pool and the buyer takes the shares worth 850.00 USDC; the buyer bears any loss if the shares are worth less than the amount paid from the reserve"}
     },
     {
       "event": "ten times too high",
       "price": "10.4256899033360",
       "feedStatus": "above band, no price",
-      "plain": {"canClose": false, "when": "not while the price is refused; closes once the price returns (tested at maturity)", "whoPays": "liquidator pays the pool and takes the borrower's shares once the price returns"},
-      "covered": {"canClose": true, "when": "at maturity, even while the price is refused", "whoPays": "buyer's reserve pays the pool; buyer takes the shares and bears any loss"}
+      "plain": {"borrowerRepays": true, "strangerCloses": false, "when": "the borrower can repay at any time; a stranger cannot start a new liquidation while the price is refused, and a running auction can still be filled if the filler repays in the same call or once the bid is zero; a plain Blend loan has no due date", "whoBearsLoss": "no loss while the price is refused; the borrower can repay and keep the shares"},
+      "covered": {"borrowerRepays": true, "strangerCloses": true, "when": "at maturity after 30 days, by any caller, even while the price is refused; before the due time a stranger cannot close it with no auction running", "whoBearsLoss": "the buyer's reserve pays the 850.77 USDC debt to the pool and the buyer takes the shares worth 10425.69 USDC; the buyer bears any loss if the shares are worth less than the amount paid from the reserve"}
     },
     {
       "event": "stopped feed",
       "price": null,
       "feedStatus": "stopped, no price",
-      "plain": {"canClose": false, "when": "not while the feed is stopped; closes once the price returns (tested at maturity)", "whoPays": "liquidator pays the pool and takes the borrower's shares once the price returns"},
-      "covered": {"canClose": true, "when": "at maturity, even while the feed is stopped", "whoPays": "buyer's reserve pays the pool; buyer takes the shares and bears any loss"}
+      "plain": {"borrowerRepays": true, "strangerCloses": false, "when": "the borrower can repay at any time and take the shares back; a stranger cannot start a new liquidation until the price returns, but a running auction can still be filled if the filler repays in the same call or once the bid is zero; a plain Blend loan has no due date", "whoBearsLoss": "no loss when the borrower repays; if a running auction is filled, the filler takes the shares and Blend's backstop can carry residual debt"},
+      "covered": {"borrowerRepays": true, "strangerCloses": true, "when": "at maturity after 30 days, by any caller, even while the feed is stopped; before the due time a stranger cannot close it with no auction running", "whoBearsLoss": "the buyer's reserve pays the 850.81 USDC debt to the pool and the buyer takes the shares worth 850.00 USDC; the buyer bears any loss if the shares are worth less than the amount paid from the reserve"}
     },
     {
-      "event": "stopped feed with frozen shares",
+      "event": "stopped feed with shares frozen in both loans",
       "price": null,
-      "feedStatus": "stopped with shares frozen, no price",
-      "plain": {"canClose": false, "when": "not while the feed is stopped; closes once the price returns (tested at maturity)", "whoPays": "liquidator pays the pool and takes the borrower's shares once the price returns"},
-      "covered": {"canClose": true, "when": "at maturity, even while the feed is stopped and the shares are frozen", "whoPays": "buyer's reserve pays the pool; buyer claims the shares after unfreeze and bears any loss"}
+      "feedStatus": "stopped with shares frozen in both loans, no price",
+      "plain": {"borrowerRepays": true, "strangerCloses": false, "when": "the borrower can repay at any time; not while the feed is stopped and no auction is running; after the price returns to 0.85 a stranger starts and fills a Blend auction for profit at 230 ledgers; a plain Blend loan has no due date", "whoBearsLoss": "the issuer froze the shares in both loans; the liquidator takes 1000.00 shares worth 850.00 USDC and assumes 727.41 USDC of debt for a profit of 122.59 USDC; Blend's backstop carries the remaining 123.36 USDC of debt; GATED delivery waits for the issuer to unfreeze it"},
+      "covered": {"borrowerRepays": true, "strangerCloses": true, "when": "at maturity after 30 days, by any caller, even while the feed is stopped and the shares are frozen in both loans; before the due time a stranger cannot close it with no auction running", "whoBearsLoss": "the buyer's reserve pays the 850.77 USDC debt to the pool and the buyer takes the shares worth 850.00 USDC; the buyer bears any loss if the shares are worth less than the amount paid from the reserve; the frozen shares wait in the escrow for the buyer until the issuer unfreezes them"}
     }
   ]
 }

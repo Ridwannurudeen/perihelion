@@ -390,8 +390,84 @@ describe("loadActivity paging and coverage", () => {
     const result = await loadActivity(source, query);
     expect(result.events.map((item) => item.id)).toEqual(["b", "a"]);
     expect(result.complete).toBe(true);
-    expect(result.range).toEqual({ fromLedger: 1, toLedger: 10 });
+    expect(result.range).toEqual({ fromLedger: 1, toLedger: 10, oldestLedger: 1 });
     expect(result.scannedPages).toBe(4);
+  });
+
+  it("starts safely inside a moving ledger range and retries once when the oldest ledger advances", async () => {
+    const starts: Array<number | undefined> = [];
+    let healthCalls = 0;
+    const moving: ActivityEventSource = {
+      async getHealth() {
+        healthCalls += 1;
+        return healthCalls === 1
+          ? { oldestLedger: 6_283_683, latestLedger: 6_404_642 }
+          : { oldestLedger: 6_283_703, latestLedger: 6_404_662 };
+      },
+      async getEvents(input) {
+        starts.push(input.startLedger);
+        if (starts.length === 1) {
+          throw new Error(
+            "startLedger must be within the ledger range: 6283703 - 6404662",
+          );
+        }
+        return { events: [] };
+      },
+    };
+    const result = await loadActivity(moving, query);
+    expect(healthCalls).toBe(2);
+    expect(starts).toHaveLength(2);
+    expect(starts[0]).toBeGreaterThan(6_283_683);
+    expect(starts[0]).toBeLessThan(6_404_642);
+    expect(starts[1]).toBeGreaterThan(starts[0]!);
+    expect(result.complete).toBe(true);
+    expect(result.range).toEqual({
+      fromLedger: starts[1],
+      toLedger: 6_404_662,
+      oldestLedger: 6_283_703,
+    });
+  });
+
+  it("says in plain words when older events are gone instead of throwing after a second move", async () => {
+    let healthCalls = 0;
+    let eventCalls = 0;
+    const alwaysMoving: ActivityEventSource = {
+      async getHealth() {
+        healthCalls += 1;
+        return {
+          oldestLedger: 6_283_683 + healthCalls * 100,
+          latestLedger: 6_404_642 + healthCalls * 100,
+        };
+      },
+      async getEvents() {
+        eventCalls += 1;
+        throw new Error(
+          `startLedger must be within the ledger range: ${6_283_683 + eventCalls * 200} - ${6_404_642 + eventCalls * 200}`,
+        );
+      },
+    };
+    const result = await loadActivity(alwaysMoving, query);
+    expect(healthCalls).toBe(2);
+    expect(eventCalls).toBe(2);
+    expect(result.complete).toBe(false);
+    expect(result.events).toEqual([]);
+    expect(result.range).not.toBeNull();
+    expect(result.incompleteReason).toMatch(/older events.*gone/i);
+    expect(result.incompleteReason).not.toContain("startLedger");
+  });
+
+  it("starts at the first ledger when the network keeps events from ledger 1", async () => {
+    const source: ActivityEventSource = {
+      async getHealth() {
+        return { oldestLedger: 1, latestLedger: 50 };
+      },
+      async getEvents(input) {
+        expect(input.startLedger).toBe(1);
+        return { events: [] };
+      },
+    };
+    const result = await loadActivity(source, query);
+    expect(result.range).toEqual({ fromLedger: 1, toLedger: 50, oldestLedger: 1 });
   });
 
   it("marks a stalled cursor and the page cap as incomplete", async () => {
@@ -451,7 +527,7 @@ describe("loadActivity paging and coverage", () => {
     expect(empty.events).toEqual([]);
     expect(empty.complete).toBe(true);
     expect(empty.incompleteReason).toBeNull();
-    expect(empty.range).toEqual({ fromLedger: 1, toLedger: 10 });
+    expect(empty.range).toEqual({ fromLedger: 1, toLedger: 10, oldestLedger: 1 });
     expect(empty.scannedPages).toBe(1);
   });
 

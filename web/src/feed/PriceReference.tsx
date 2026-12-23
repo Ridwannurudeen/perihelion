@@ -1,11 +1,12 @@
 /**
- * Reference price panel for the page. The web owner places this component; it
- * reads the price on mount and never renders a saved or previous price as
- * live. A failed or pending read shows a plain message with no price.
+ * Reference price panel for the page. It reads the price on mount and never
+ * renders a saved or previous price as live. A failed or pending read shows a
+ * plain message with no price.
  */
 
 import { useEffect, useState } from "react";
 import {
+  formatPriceDisplay,
   readUspcReference,
   type ReferencePriceState,
 } from "./reference";
@@ -22,12 +23,6 @@ export function PriceReferencePanel({
 }: {
   state: ReferencePriceState;
 }) {
-  const reviewNote = (
-    <p className="price-reference-review">
-      The contract behind this read is under review. It is not the price our
-      loans use.
-    </p>
-  );
   if (state.status === "loading") {
     return (
       <section className="price-reference" aria-label="USPC reference price">
@@ -35,7 +30,9 @@ export function PriceReferencePanel({
         <p className="price-reference-message">
           Reading the USPC NAV from Chainlink on Stellar testnet.
         </p>
-        {reviewNote}
+        <p className="price-reference-note">
+          This is a reference price only. It is not the price our loans use.
+        </p>
       </section>
     );
   }
@@ -44,14 +41,18 @@ export function PriceReferencePanel({
       <section className="price-reference" aria-label="USPC reference price">
         <h2>USPC NAV reference price</h2>
         <p className="price-reference-message">{state.message}</p>
-        {reviewNote}
+        <p className="price-reference-note">
+          This is a reference price only. It is not the price our loans use.
+        </p>
       </section>
     );
   }
   return (
     <section className="price-reference" aria-label="USPC reference price">
       <h2>USPC NAV reference price</h2>
-      <p className="price-reference-value">${state.price} USD</p>
+      <p className="price-reference-value">
+        ${formatPriceDisplay(state.price)} USD
+      </p>
       <dl className="price-reference-details">
         <div>
           <dt>Age</dt>
@@ -68,20 +69,29 @@ export function PriceReferencePanel({
           </dd>
         </div>
       </dl>
-      {state.fresh ? null : (
-        <p className="price-reference-warning">
-          This price is older than 24 hours. The guarded feed would refuse it.
+      {state.fresh ? (
+        <p className="price-reference-note">
+          Read live from Stellar testnet by simulation. This is a reference
+          price only. Test share. Its price is copied from USPC, a different
+          fund, through one Chainlink source. It is not the price our loans use.
         </p>
+      ) : (
+        <>
+          <p className="price-reference-warning">
+            This price is older than 24 hours. The guarded feed would refuse it.
+          </p>
+          <p className="price-reference-note">
+            Shown as a stale reference only, not a live price. Test share. Its
+            price is copied from USPC, a different fund, through one Chainlink
+            source. It is not the price our loans use.
+          </p>
+        </>
       )}
-      <p className="price-reference-note">
-        Read live from Stellar testnet by simulation. This is a reference price
-        only. Test share. Its price is copied from USPC, a different fund,
-        through one Chainlink source.
-      </p>
-      {reviewNote}
     </section>
   );
 }
+
+export const REFRESH_INTERVAL_MS = 60_000;
 
 export function PriceReference({
   loader = defaultLoader,
@@ -94,21 +104,27 @@ export function PriceReference({
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
+    const load = () => {
+      loader(controller.signal)
+        .then((next) => {
+          if (active) setState(next);
+        })
+        .catch(() => {
+          if (active) {
+            setState({
+              status: "unavailable",
+              message:
+                "Stellar testnet did not answer, so no live price is shown.",
+            });
+          }
+        });
+    };
     setState({ status: "loading" });
-    loader(controller.signal)
-      .then((next) => {
-        if (active) setState(next);
-      })
-      .catch(() => {
-        if (active) {
-          setState({
-            status: "unavailable",
-            message: "Stellar testnet did not answer, so no live price is shown.",
-          });
-        }
-      });
+    load();
+    const timer = setInterval(load, REFRESH_INTERVAL_MS);
     return () => {
       active = false;
+      clearInterval(timer);
       controller.abort();
     };
   }, [loader]);

@@ -4,7 +4,6 @@ import {
   embeddedLoanEvidence,
   parseLoanEvidence,
 } from "./lib/loan-evidence";
-import { embeddedPricePanel, type PricePanelData } from "./lib/price-panel";
 import { coveredLoanCount, paidBuyerLoanSentence, publicLoanSentence } from "./lib/loan-count";
 import {
   sandboxAvailable as embeddedSandboxAvailable,
@@ -13,8 +12,6 @@ import {
 import { ms, position, track } from "./motion";
 import LiveProof from "./LiveProof";
 import { LoanProof } from "./components/LoanProof";
-import { PricePanel } from "./components/PricePanel";
-import { PriceReference } from "./feed/PriceReference";
 
 function Orbit() {
   const stage = useRef<HTMLDivElement>(null);
@@ -189,12 +186,10 @@ function Orbit() {
 export default function Landing({
   evidence,
   loanEvidence,
-  pricePanel,
   sandbox,
 }: {
   evidence?: unknown;
   loanEvidence?: unknown;
-  pricePanel?: PricePanelData | null;
   sandbox?: boolean;
 }) {
   const view =
@@ -202,8 +197,6 @@ export default function Landing({
   const loanView = parseLoanEvidence(
     loanEvidence === undefined ? embeddedLoanEvidence() : loanEvidence,
   );
-  const panel =
-    pricePanel === undefined ? embeddedPricePanel() : pricePanel;
   const sandboxReady =
     sandbox === undefined ? embeddedSandboxAvailable() : sandbox;
   const loanEndingsReady = loanView.available;
@@ -239,7 +232,7 @@ export default function Landing({
                 See the recorded loans
               </a>
             ) : (
-              <a className="launch" href="#proof">
+              <a className="launch" href="/security#measured">
                 See what is proven
               </a>
             )}
@@ -295,16 +288,14 @@ export default function Landing({
               : "The lending pool, receipt contract and share delivery tool are on Stellar testnet. Four covered loans are next."}{" "}
             <a href="/status">See testnet status</a>. Seven issuers checked,
             and how much reaches Blend.{" "}
-            <a href="/market#authorization">See the market and the sources</a>.
+            <a href="/market#authorization">See the market and the sources</a>.{" "}
+            <a href="/security#price">
+              What happens to each loan when the price feed stops
+            </a>
+            .
           </p>
         </div>
       </section>
-
-      <div className="price-pair">
-        <PricePanel data={panel} />
-        <PriceReference />
-      </div>
-
     </main>
   );
 }

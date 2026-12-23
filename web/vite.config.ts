@@ -166,6 +166,16 @@ function sourceRepoUrl(): string {
   }
 }
 
+function deploymentSourceLabel(filePath: string): string {
+  const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+  const relative = path
+    .relative(repoRoot, filePath)
+    .split(path.sep)
+    .join("/");
+  if (relative && !relative.startsWith("..")) return relative;
+  return path.basename(filePath);
+}
+
 // Pre-encode unsigned simulations for the live proof. The browser posts each
 // transaction to simulateTransaction without downloading the SDK.
 function proofTransaction(
@@ -274,6 +284,11 @@ export default defineConfig(async ({ command }) => {
     release,
   );
   const deploymentText = readDeployment("/deployments/testnet.json")?.toString() ?? null;
+  const deploymentSource = deploymentSourceLabel(
+    deploymentOverride
+      ? path.resolve(deploymentOverride)
+      : deploymentPath(MARKET_FILE),
+  );
   const testnetDeployment = testnetDeploymentForBuild(deploymentText, release, MARKET_FILE);
   const evidence = readEvidence(release);
   const loanEvidence = readLoanEvidence(release, testnetDeployment);
@@ -314,6 +329,7 @@ export default defineConfig(async ({ command }) => {
     __SANDBOX_AVAILABLE__: JSON.stringify(sandboxAvailable),
     __PRICE_PANEL_FIXTURE__: JSON.stringify(pricePanelFixture),
     __MARKET_FILE__: JSON.stringify(MARKET_FILE),
+    __DEPLOYMENT_FILE__: JSON.stringify(deploymentSource),
   },
   plugins: [
     react(),

@@ -263,13 +263,12 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
 
   return (
     <div className="panel-stack">
-      <form className="action-card" onSubmit={handleFill}>
+      <form className="action-card" onSubmit={handleFill} title="pool.submit · fill">
         <div className="action-head">
           <div>
             <div className="eyebrow">Outsider · liquidation</div>
             <h3>Fill the auction</h3>
           </div>
-          <span className="action-tag">pool.submit · fill</span>
         </div>
         <p className="action-copy">
           Filling a live liquidation auction of this loan moves the seized NOTE
@@ -313,7 +312,7 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
         </button>
       </form>
 
-      <div className="action-card">
+      <div className="action-card" title="pool.submit · withdraw">
         <div className="action-head">
           <div>
             <div className="eyebrow">Outsider · your Blend book</div>
@@ -410,13 +409,12 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
         )}
       </div>
 
-      <form className="action-card" onSubmit={handleRegister}>
+      <form className="action-card" onSubmit={handleRegister} title="cover.register_redeemer">
         <div className="action-head">
           <div>
             <div className="eyebrow">Outsider · redeemer gate</div>
             <h3>Register as a redeemer</h3>
           </div>
-          <span className="action-tag">cover.register_redeemer</span>
         </div>
         <p className="action-copy">
           Only the cover can register an address to hold NOTE. It checks that
@@ -462,18 +460,18 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
         </button>
       </form>
 
-      <form className="action-card" onSubmit={handleRedeem}>
+      <form className="action-card" onSubmit={handleRedeem} title="cover.request_redeem">
         <div className="action-head">
           <div>
             <div className="eyebrow">Outsider · shared pool · step 1</div>
             <h3>Request redemption</h3>
           </div>
-          <span className="action-tag">cover.request_redeem</span>
         </div>
         <p className="action-copy">
-          Burns the holder's NOTE now and reserves it against the shared pool.
-          The payout is fixed a day later by <code>complete_redeem</code>, pro
-          rata and rounded down:{" "}
+          Burns the holder&apos;s NOTE now and reserves it against the shared
+          pool. The payout is fixed a day later when the request is{" "}
+          <span title="Contract call: cover.complete_redeem">completed</span>,
+          pro rata and rounded down:{" "}
           <code>amount × pooled GATED ÷ pooled NOTE</code>, with pooled GATED
           capped by the GATED the cover actually holds.
         </p>

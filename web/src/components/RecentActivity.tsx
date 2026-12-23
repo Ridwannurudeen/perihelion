@@ -137,17 +137,15 @@ export function RecentActivity({
     <section className="recent-activity panel" aria-label="Recent activity">
       <div className="activity-head">
         <div>
-          <div className="eyebrow">On-chain log · RPC getEvents</div>
+          <div className="eyebrow" title="Read with the network's RPC getEvents method">
+            On-chain log
+          </div>
           <h2>Recent activity</h2>
         </div>
         <p className="activity-sub">
-          Cover redemption events (<code>redeem_requested</code>,{" "}
-          <code>redeem_completed</code>, <code>redeem_cancelled</code>) for the
-          selected holder, plus escrow <code>gated_held</code>,{" "}
-          <code>cash_held</code>, <code>borrower_gated_held</code> and{" "}
-          <code>gated_withdrawn</code> events for the selected loan. Repay and
-          open do not emit escrow events here; their evidence is the receipt
-          and transaction hash.
+          Recent cover redemption events for the selected holder, plus events
+          from the selected loan escrow. Repay and open do not appear here; their
+          evidence is the receipt and transaction hash.
         </p>
       </div>
 
@@ -193,6 +191,16 @@ export function RecentActivity({
         </button>
       </div>
 
+      <details className="activity-names">
+        <summary>Event names this feed reads</summary>
+        <p>
+          Cover: <code>redeem_requested</code>, <code>redeem_completed</code>,{" "}
+          <code>redeem_cancelled</code>. Escrow: <code>gated_held</code>,{" "}
+          <code>cash_held</code>, <code>borrower_gated_held</code> and{" "}
+          <code>gated_withdrawn</code>.
+        </p>
+      </details>
+
       {result?.range ? (
         <p className="activity-range">
           Queried ledgers{" "}
@@ -217,6 +225,12 @@ export function RecentActivity({
           scanned.
         </p>
       ) : null}
+      {result?.range && result.range.oldestLedger > 1 ? (
+        <p className="activity-window-note">
+          The network keeps about a week of events. Events before ledger{" "}
+          <strong>{formatInteger(result.range.oldestLedger)}</strong> are gone.
+        </p>
+      ) : null}
 
       {state.loading ? (
         <Spinner
@@ -226,12 +240,17 @@ export function RecentActivity({
         />
       ) : null}
       {state.error ? (
-        <Notice tone="error" title="Could not read the event log">
-          {state.error}
+        <Notice tone="warn" title="The event log is not available right now">
+          This read did not finish, so no events are shown from it. Nothing was
+          changed. Use Reload events to try again.
+          <details className="activity-error-detail">
+            <summary>Technical detail</summary>
+            <p>{state.error}</p>
+          </details>
         </Notice>
       ) : null}
       {state.unavailable ? (
-        <Notice tone="warn" title="Latest event scan could not read ledger health">
+        <Notice tone="warn" title="The event log could not read the network range">
           {state.unavailable}
           {result
             ? " The last successful scan for this query is shown below."

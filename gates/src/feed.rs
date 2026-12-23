@@ -14,7 +14,8 @@ use soroban_sdk::{
 
 use crate::blend::pool;
 use crate::fixture::{
-    CoverFixture, REQ_BORROW, REQ_FILL_USER_LIQUIDATION, REQ_SUPPLY_COLLATERAL, SCALAR_7,
+    CoverFixture, REQ_BORROW, REQ_FILL_USER_LIQUIDATION, REQ_REPAY, REQ_SUPPLY_COLLATERAL,
+    REQ_WITHDRAW_COLLATERAL, SCALAR_14, SCALAR_7,
 };
 
 pub const FEED_WASM: &[u8] = include_bytes!("../testdata/guarded_feed.wasm");
@@ -1167,10 +1168,34 @@ fn add_liquidator(m: &Market) -> Address {
     liquidator
 }
 
-fn liquidate_plain_at(m: &Market, user: &Address, liquidator: &Address, nav: i128) {
+struct PlainFill {
+    shares: i128,
+    share_value: i128,
+    liquidator_debt: i128,
+    profit: i128,
+    backstop_debt: i128,
+}
+
+fn two(amount: i128) -> String {
+    format!("{:.2}", amount as f64 / SCALAR_7 as f64)
+}
+
+fn share_value_at(nav: i128) -> i128 {
+    1_000 * SCALAR_7 * (nav / 10_000) / SCALAR_14
+}
+
+/// A profit-seeking liquidator waits until the Blend auction has decayed
+/// enough to profit, then takes the shares and leaves residual debt to the
+/// backstop.
+fn liquidate_plain_for_profit(
+    m: &Market,
+    user: &Address,
+    liquidator: &Address,
+    nav: i128,
+) -> PlainFill {
     let f = &m.cf.f;
     start_auction(m, user);
-    m.cf.f.jump_blocks(100);
+    f.jump_blocks(230);
     m.publish(nav);
     f.pool.submit(
         liquidator,
@@ -1179,6 +1204,99 @@ fn liquidate_plain_at(m: &Market, user: &Address, liquidator: &Address, nav: i12
         &vec![&f.env, f.request(REQ_FILL_USER_LIQUIDATION, user, 100)],
     );
     assert_eq!(m.cf.usdc_debt(user), 0, "the plain loan is fully repaid");
+    let price = m
+        .feed
+        .lastprice(&Asset::Stellar(f.note.id.clone()))
+        .expect("the share price is live")
+        .price;
+    let index = f.pool.get_reserve(&f.note.id).config.index;
+    let shares = f
+        .pool
+        .get_positions(liquidator)
+        .collateral
+        .get(index)
+        .unwrap_or(0);
+    let share_value = shares * price / SCALAR_14;
+    let liquidator_debt = m.cf.usdc_debt(liquidator);
+    let profit = share_value - liquidator_debt;
+    let backstop_debt = m.cf.usdc_debt(&f.backstop.address);
+    assert!(
+        profit > 0,
+        "the liquidator acts for profit: shares worth {share_value} against debt {liquidator_debt}"
+    );
+    assert!(
+        backstop_debt > 0,
+        "the backstop carries the residual debt"
+    );
+    PlainFill {
+        shares,
+        share_value,
+        liquidator_debt,
+        profit,
+        backstop_debt,
+    }
+}
+
+fn plain_borrower_repays(m: &Market, user: &Address) -> bool {
+    let f = &m.cf.f;
+    f.usdc.admin.mint(user, &(200 * SCALAR_7));
+    let ok = f
+        .pool
+        .try_submit(
+            user,
+            user,
+            user,
+            &vec![
+                &f.env,
+                f.request(REQ_REPAY, &f.usdc.id, 1_000 * SCALAR_7),
+                f.request(REQ_WITHDRAW_COLLATERAL, &f.note.id, 1_000 * SCALAR_7),
+            ],
+        )
+        .is_ok();
+    ok && m.cf.usdc_debt(user) == 0
+}
+
+struct Outcome {
+    borrower_repays: bool,
+    stranger_closes: bool,
+    when: String,
+    who_bears_loss: String,
+}
+
+fn outcome_json(outcome: &Outcome) -> String {
+    format!(
+        "{{\"borrowerRepays\": {}, \"strangerCloses\": {}, \"when\": \"{}\", \"whoBearsLoss\": \"{}\"}}",
+        outcome.borrower_repays,
+        outcome.stranger_closes,
+        outcome.when,
+        outcome.who_bears_loss
+    )
+}
+
+fn event_json(
+    event: &str,
+    price: Option<&str>,
+    feed_status: &str,
+    plain: &Outcome,
+    covered: &Outcome,
+) -> String {
+    let price = match price {
+        Some(price) => format!("\"{price}\""),
+        None => "null".to_string(),
+    };
+    format!(
+        "    {{\n      \"event\": \"{event}\",\n      \"price\": {price},\n      \"feedStatus\": \"{feed_status}\",\n      \"plain\": {},\n      \"covered\": {}\n    }}",
+        outcome_json(plain),
+        outcome_json(covered)
+    )
+}
+
+fn covered_loss(debt: i128, share_value: i128) -> String {
+    format!(
+        "the buyer's reserve pays the {} USDC debt to the pool and the buyer takes the shares worth {} USDC; the buyer bears any loss if the shares are worth less than the amount paid from the reserve",
+        two(debt),
+        two(share_value)
+    )
 }
 
 fn cover_closed_by_buyer(m: &Market, covered: &Loan<'_>, frozen: bool) -> Address {
@@ -1202,102 +1320,225 @@ fn cover_closed_by_buyer(m: &Market, covered: &Loan<'_>, frozen: bool) -> Addres
 }
 
 #[test]
-fn side_by_side_plain_blend_and_covered_loan_four_events() {
-    const EVENTS: [&str; 4] = [
-        "normal price",
-        "ten times too high",
-        "stopped feed",
-        "stopped feed with frozen shares",
-    ];
-    const NORMAL: i128 = 850_000_000_000_000_000;
-    let mut events_json = String::new();
-    for event in EVENTS {
+fn side_by_side_plain_blend_and_covered_loan_events() {
+    const FALL: i128 = 850_000_000_000_000_000;
+    let mut events_json: std::vec::Vec<String> = std::vec::Vec::new();
+
+    // True normal price: 1.04256899033360. The plain loan is healthy and no
+    // stranger can liquidate it; the covered loan still closes at maturity.
+    {
+        let m = Market::new();
+        let f = &m.cf.f;
+        let plain = open_plain_loan(&m);
+        let covered = m.open();
+        let _liquidator = add_liquidator(&m);
+        m.wait(30 * DAY);
+        m.publish(NAV);
+        assert_eq!(m.feed.status(&f.note.id), Status::Live);
+        assert!(!m.can_liquidate(&plain));
+        let debt = m.cf.usdc_debt(&covered.id);
+        cover_closed_by_buyer(&m, &covered, false);
+        let value = share_value_at(NAV);
+        let plain_outcome = Outcome {
+            borrower_repays: true,
+            stranger_closes: false,
+            when: "the borrower can repay at any time; a stranger cannot liquidate a healthy loan at this price; a plain Blend loan has no due date".to_string(),
+            who_bears_loss: "no loss: the borrower keeps the shares and repays the debt, or the loan stays open".to_string(),
+        };
+        let covered_outcome = Outcome {
+            borrower_repays: true,
+            stranger_closes: true,
+            when: "at maturity after 30 days, by any caller, while the price is live; before the due time a stranger cannot close it with no auction running".to_string(),
+            who_bears_loss: covered_loss(debt, value),
+        };
+        events_json.push(event_json(
+            "normal price",
+            Some("1.04256899033360"),
+            "live",
+            &plain_outcome,
+            &covered_outcome,
+        ));
+    }
+
+    // Price falls 18.5% to 0.85: the plain loan is liquidated by a
+    // profit-seeking liquidator and the backstop carries the residual debt.
+    {
         let m = Market::new();
         let f = &m.cf.f;
         let plain = open_plain_loan(&m);
         let covered = m.open();
         let liquidator = add_liquidator(&m);
         m.wait(30 * DAY);
-
-        let (price_json, status_label, plain_can_close, plain_when, plain_pays, covered_when, covered_pays) =
-            match event {
-                "normal price" => {
-                    m.publish(NORMAL);
-                    assert_eq!(m.feed.status(&f.note.id), Status::Live);
-                    liquidate_plain_at(&m, &plain, &liquidator, NORMAL);
-                    cover_closed_by_buyer(&m, &covered, false);
-                    (
-                        "0.85".to_string(),
-                        "live".to_string(),
-                        true,
-                        "at maturity, while the price is live and the loan is unhealthy",
-                        "liquidator pays the pool and takes the borrower's shares",
-                        "at maturity, by any caller; before the due time a stranger cannot close it with no auction running",
-                        "buyer's reserve pays the pool; buyer takes the shares and bears any loss if the shares are worth less than the amount paid from the reserve",
-                    )
-                }
-                _ => {
-                    if event == "ten times too high" {
-                        m.publish(NAV * 10);
-                        assert_eq!(m.feed.status(&f.note.id), Status::AboveBand);
-                    } else {
-                        assert_eq!(m.feed.status(&f.note.id), Status::NoPrice);
-                    }
-                    assert!(!m.can_liquidate(&plain));
-                    if event == "stopped feed with frozen shares" {
-                        f.gated.admin.set_authorized(&covered.id, &false);
-                    }
-                    cover_closed_by_buyer(&m, &covered, event == "stopped feed with frozen shares");
-                    // The price returns and the plain loan can now be liquidated.
-                    m.publish(NORMAL);
-                    assert_eq!(m.feed.status(&f.note.id), Status::Live);
-                    liquidate_plain_at(&m, &plain, &liquidator, NORMAL);
-                    if event == "ten times too high" {
-                        (
-                            "10.4256899033360".to_string(),
-                            "above band, no price".to_string(),
-                            false,
-                            "not while the price is refused; closes once the price returns (tested at maturity)",
-                            "liquidator pays the pool and takes the borrower's shares once the price returns",
-                            "at maturity, even while the price is refused; before the due time a stranger cannot close it with no auction running",
-                            "buyer's reserve pays the pool; buyer takes the shares and bears any loss if the shares are worth less than the amount paid from the reserve",
-                        )
-                    } else if event == "stopped feed" {
-                        (
-                            "null".to_string(),
-                            "stopped, no price".to_string(),
-                            false,
-                            "not while the feed is stopped; closes once the price returns (tested at maturity)",
-                            "liquidator pays the pool and takes the borrower's shares once the price returns",
-                            "at maturity, even while the feed is stopped; before the due time a stranger cannot close it with no auction running",
-                            "buyer's reserve pays the pool; buyer takes the shares and bears any loss if the shares are worth less than the amount paid from the reserve",
-                        )
-                    } else {
-                        (
-                            "null".to_string(),
-                            "stopped with shares frozen, no price".to_string(),
-                            false,
-                            "not while the feed is stopped; closes once the price returns (tested at maturity)",
-                            "liquidator pays the pool and takes the borrower's shares once the price returns",
-                            "at maturity, even while the feed is stopped and the shares are frozen; before the due time a stranger cannot close it with no auction running",
-                            "buyer's reserve pays the pool; buyer claims the shares after unfreeze and bears any loss if they are worth less than the amount paid from the reserve",
-                        )
-                    }
-                }
-            };
-        std::println!(
-            "EVENT {event} | feed {status_label} | plain canClose {plain_can_close} when {plain_when} whoPays {plain_pays} | covered canClose true when {covered_when} whoPays {covered_pays}"
-        );
-        if !events_json.is_empty() {
-            events_json.push_str(",\n");
-        }
-        events_json.push_str(&format!(
-            "    {{\n      \"event\": \"{event}\",\n      \"price\": {},\n      \"feedStatus\": \"{status_label}\",\n      \"plain\": {{\"canClose\": {plain_can_close}, \"when\": \"{plain_when}\", \"whoPays\": \"{plain_pays}\"}},\n      \"covered\": {{\"canClose\": true, \"when\": \"{covered_when}\", \"whoPays\": \"{covered_pays}\"}}\n    }}",
-            if price_json == "null" { "null".to_string() } else { format!("\"{price_json}\"") }
+        m.publish(FALL);
+        assert_eq!(m.feed.status(&f.note.id), Status::Live);
+        let debt = m.cf.usdc_debt(&covered.id);
+        cover_closed_by_buyer(&m, &covered, false);
+        let value = share_value_at(FALL);
+        let fill = liquidate_plain_for_profit(&m, &plain, &liquidator, FALL);
+        assert_eq!(fill.shares, 1_000 * SCALAR_7);
+        let plain_outcome = Outcome {
+            borrower_repays: true,
+            stranger_closes: true,
+            when: "the borrower can repay at any time; once the loan is unhealthy a stranger starts a Blend auction and fills it for profit at 230 ledgers; a plain Blend loan has no due date".to_string(),
+            who_bears_loss: format!(
+                "the liquidator takes {} shares worth {} USDC and assumes {} USDC of debt for a profit of {} USDC; Blend's backstop carries the remaining {} USDC of debt",
+                two(fill.shares),
+                two(fill.share_value),
+                two(fill.liquidator_debt),
+                two(fill.profit),
+                two(fill.backstop_debt)
+            ),
+        };
+        let covered_outcome = Outcome {
+            borrower_repays: true,
+            stranger_closes: true,
+            when: "at maturity after 30 days, by any caller, while the price is live; before the due time a stranger cannot close it with no auction running".to_string(),
+            who_bears_loss: covered_loss(debt, value),
+        };
+        events_json.push(event_json(
+            "price falls 18.5% to 0.85",
+            Some("0.85"),
+            "live",
+            &plain_outcome,
+            &covered_outcome,
         ));
     }
+
+    // Ten times too high: the feed refuses the price. The plain loan cannot
+    // start a new liquidation; the covered loan still closes at maturity.
+    {
+        let m = Market::new();
+        let f = &m.cf.f;
+        let plain = open_plain_loan(&m);
+        let covered = m.open();
+        let _liquidator = add_liquidator(&m);
+        m.wait(30 * DAY);
+        m.publish(NAV * 10);
+        assert_eq!(m.feed.status(&f.note.id), Status::AboveBand);
+        assert!(!m.can_liquidate(&plain));
+        let debt = m.cf.usdc_debt(&covered.id);
+        cover_closed_by_buyer(&m, &covered, false);
+        let value = share_value_at(NAV * 10);
+        let plain_outcome = Outcome {
+            borrower_repays: true,
+            stranger_closes: false,
+            when: "the borrower can repay at any time; a stranger cannot start a new liquidation while the price is refused, and a running auction can still be filled if the filler repays in the same call or once the bid is zero; a plain Blend loan has no due date".to_string(),
+            who_bears_loss: "no loss while the price is refused; the borrower can repay and keep the shares".to_string(),
+        };
+        let covered_outcome = Outcome {
+            borrower_repays: true,
+            stranger_closes: true,
+            when: "at maturity after 30 days, by any caller, even while the price is refused; before the due time a stranger cannot close it with no auction running".to_string(),
+            who_bears_loss: covered_loss(debt, value),
+        };
+        events_json.push(event_json(
+            "ten times too high",
+            Some("10.4256899033360"),
+            "above band, no price",
+            &plain_outcome,
+            &covered_outcome,
+        ));
+    }
+
+    // Stopped feed: the plain borrower can still repay and take the shares
+    // back; a new liquidation waits for the price, and the covered loan still
+    // closes at maturity.
+    {
+        let m = Market::new();
+        let f = &m.cf.f;
+        let plain = open_plain_loan(&m);
+        let repay_probe = open_plain_loan(&m);
+        let covered = m.open();
+        let _liquidator = add_liquidator(&m);
+        m.wait(30 * DAY);
+        assert_eq!(m.feed.status(&f.note.id), Status::NoPrice);
+        assert!(!m.can_liquidate(&plain));
+        assert!(
+            plain_borrower_repays(&m, &repay_probe),
+            "a plain borrower can repay while the feed is stopped"
+        );
+        let debt = m.cf.usdc_debt(&covered.id);
+        cover_closed_by_buyer(&m, &covered, false);
+        let plain_outcome = Outcome {
+            borrower_repays: true,
+            stranger_closes: false,
+            when: "the borrower can repay at any time and take the shares back; a stranger cannot start a new liquidation until the price returns, but a running auction can still be filled if the filler repays in the same call or once the bid is zero; a plain Blend loan has no due date".to_string(),
+            who_bears_loss: "no loss when the borrower repays; if a running auction is filled, the filler takes the shares and Blend's backstop can carry residual debt".to_string(),
+        };
+        let covered_outcome = Outcome {
+            borrower_repays: true,
+            stranger_closes: true,
+            when: "at maturity after 30 days, by any caller, even while the feed is stopped; before the due time a stranger cannot close it with no auction running".to_string(),
+            who_bears_loss: covered_loss(debt, share_value_at(FALL)),
+        };
+        events_json.push(event_json(
+            "stopped feed",
+            None,
+            "stopped, no price",
+            &plain_outcome,
+            &covered_outcome,
+        ));
+    }
+
+    // Stopped feed with the shares frozen in both loans: the issuer freezes
+    // the covered escrow and the plain loan side on GATED. The covered loan
+    // still settles at maturity and the plain loan still closes after the
+    // price returns; the covered buyer's claim waits for the unfreeze.
+    {
+        let m = Market::new();
+        let f = &m.cf.f;
+        let plain = open_plain_loan(&m);
+        let covered = m.open();
+        let liquidator = add_liquidator(&m);
+        m.wait(30 * DAY);
+        assert_eq!(m.feed.status(&f.note.id), Status::NoPrice);
+        assert!(!m.can_liquidate(&plain));
+        f.gated.admin.set_authorized(&covered.id, &false);
+        f.gated.admin.set_authorized(&plain, &false);
+        f.gated.admin.set_authorized(&liquidator, &false);
+        let debt = m.cf.usdc_debt(&covered.id);
+        cover_closed_by_buyer(&m, &covered, true);
+        // The price returns and the plain loan can now be liquidated for profit.
+        m.publish(FALL);
+        assert_eq!(m.feed.status(&f.note.id), Status::Live);
+        let fill = liquidate_plain_for_profit(&m, &plain, &liquidator, FALL);
+        let plain_outcome = Outcome {
+            borrower_repays: true,
+            stranger_closes: false,
+            when: "the borrower can repay at any time; not while the feed is stopped and no auction is running; after the price returns to 0.85 a stranger starts and fills a Blend auction for profit at 230 ledgers; a plain Blend loan has no due date".to_string(),
+            who_bears_loss: format!(
+                "the issuer froze the shares in both loans; the liquidator takes {} shares worth {} USDC and assumes {} USDC of debt for a profit of {} USDC; Blend's backstop carries the remaining {} USDC of debt; GATED delivery waits for the issuer to unfreeze it",
+                two(fill.shares),
+                two(fill.share_value),
+                two(fill.liquidator_debt),
+                two(fill.profit),
+                two(fill.backstop_debt)
+            ),
+        };
+        let covered_outcome = Outcome {
+            borrower_repays: true,
+            stranger_closes: true,
+            when: "at maturity after 30 days, by any caller, even while the feed is stopped and the shares are frozen in both loans; before the due time a stranger cannot close it with no auction running".to_string(),
+            who_bears_loss: format!(
+                "{}; the frozen shares wait in the escrow for the buyer until the issuer unfreezes them",
+                covered_loss(debt, share_value_at(FALL))
+            ),
+        };
+        events_json.push(event_json(
+            "stopped feed with shares frozen in both loans",
+            None,
+            "stopped with shares frozen in both loans, no price",
+            &plain_outcome,
+            &covered_outcome,
+        ));
+    }
+
+    for line in &events_json {
+        std::println!("SIDE BY SIDE\n{line}");
+    }
     let json = format!(
-        "{{\n  \"label\": \"local\",\n  \"note\": \"Local test using contract code and prices copied from testnet on 23 December 2026.\",\n  \"setup\": {{\"shares\": 1000, \"loan\": \"850 USDC\", \"reserve\": \"1000 USDC\", \"maturityDays\": 30, \"firstPrice\": \"1.04256899033360\", \"shareSource\": \"one test source carrying the USPC NAV copied from testnet\", \"cashSources\": \"two test cash sources within 1% of 1.00 USD\"}},\n  \"events\": [\n{events_json}\n  ]\n}}\n"
+        "{{\n  \"label\": \"local\",\n  \"note\": \"Local test using test sources, not copied contract code, and made-up prices except the first prices copied from testnet on 23 December 2026.\",\n  \"setup\": {{\"shares\": 1000, \"loan\": \"850 USDC\", \"reserve\": \"1000 USDC\", \"maturityDays\": 30, \"firstPrice\": \"1.04256899033360\", \"shareSource\": \"one test source carrying the USPC NAV first price copied from testnet\", \"cashSources\": \"two test cash sources within 1% of 1.00 USD\"}},\n  \"events\": [\n{}\n  ]\n}}\n",
+        events_json.join(",\n")
     );
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../web/src/feed/side-by-side.json");

@@ -100,9 +100,10 @@ function AuctionBlock({
         <div>
           <strong>No live liquidation auction</strong>
           <p>
-            Blend opens one through an operator call (<code>new_auction</code>)
-            when the position falls under its collateral requirement; this app
-            only reads, fills and settles auctions. A live auction also unlocks
+            Blend opens one through an{" "}
+            <span title="Contract call: new_auction">operator call</span> when
+            the position falls under its collateral requirement; this app only
+            reads, fills and settles auctions. A live auction also unlocks
             anyone to settle.
           </p>
         </div>
@@ -451,10 +452,11 @@ export function LoanBoard({
             <div className="eyebrow">No loan selected</div>
             <h2>Start with a loan escrow</h2>
             <p>
-              Covered loans are separate escrow contracts deployed by{" "}
-              <code>cover.open_loan</code>. Once the deployment file lists one
-              (or you track one by id), its terms, Blend position, live auction
-              and shared-pool backing appear here.
+              Covered loans are separate escrow contracts opened through the{" "}
+              <span title="Contract call: cover.open_loan">cover</span>. Once
+              the deployment file lists one (or you track one by id), its
+              terms, Blend position, live auction and shared-pool backing
+              appear here.
             </p>
             {dataUnavailable ? (
               <Notice tone="error" title="The chain read failed">

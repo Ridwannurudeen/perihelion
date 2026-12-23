@@ -1,6 +1,9 @@
 import { embeddedEvidence, parseEvidence } from "../lib/evidence";
 import { embeddedLoanEvidence, parseLoanEvidence } from "../lib/loan-evidence";
+import { embeddedPricePanel } from "../lib/price-panel";
 import { coveredLoanCount } from "../lib/loan-count";
+import { PricePanel } from "../components/PricePanel";
+import { PriceReference } from "../feed/PriceReference";
 
 export const guarantees = [
   {
@@ -389,6 +392,13 @@ export default function Security() {
             ? "The four covered loans have run on public testnet."
             : "The public testnet four-loan lifecycle stays pending."}
         </p>
+      </section>
+      <section id="price">
+        <h2>When the price stops</h2>
+        <div className="price-pair">
+          <PricePanel data={embeddedPricePanel()} />
+          <PriceReference />
+        </div>
       </section>
       {guarantees.map(({ id, title, tests }) => (
         <section key={id} id={id}>

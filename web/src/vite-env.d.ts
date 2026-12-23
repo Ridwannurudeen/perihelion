@@ -9,3 +9,4 @@ declare const __LOCAL_DEPLOYMENT__: boolean;
 declare const __SANDBOX_AVAILABLE__: boolean;
 declare const __PRICE_PANEL_FIXTURE__: unknown;
 declare const __MARKET_FILE__: "testnet.json" | "fresh.json";
+declare const __DEPLOYMENT_FILE__: string;

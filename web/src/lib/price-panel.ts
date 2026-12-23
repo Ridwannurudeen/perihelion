@@ -1,7 +1,8 @@
 export interface PricePanelOutcome {
-  canClose: boolean;
+  borrowerRepays: boolean;
+  strangerCloses: boolean;
   when: string;
-  whoPays: string;
+  whoBearsLoss: string;
 }
 
 export interface PricePanelEvent {
@@ -33,10 +34,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function parseOutcome(raw: unknown): PricePanelOutcome | null {
   if (!isRecord(raw)) return null;
-  if (typeof raw.canClose !== "boolean") return null;
+  if (typeof raw.borrowerRepays !== "boolean") return null;
+  if (typeof raw.strangerCloses !== "boolean") return null;
   if (typeof raw.when !== "string" || raw.when.trim() === "") return null;
-  if (typeof raw.whoPays !== "string" || raw.whoPays.trim() === "") return null;
-  return { canClose: raw.canClose, when: raw.when, whoPays: raw.whoPays };
+  if (typeof raw.whoBearsLoss !== "string" || raw.whoBearsLoss.trim() === "") {
+    return null;
+  }
+  return {
+    borrowerRepays: raw.borrowerRepays,
+    strangerCloses: raw.strangerCloses,
+    when: raw.when,
+    whoBearsLoss: raw.whoBearsLoss,
+  };
 }
 
 /**

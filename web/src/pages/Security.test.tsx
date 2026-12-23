@@ -37,6 +37,24 @@ describe("security page copy", () => {
     );
   });
 
+  it("places the whole price section on the security page under its own heading", () => {
+    const html = renderToStaticMarkup(<Security />);
+    expect(html).toContain('<section id="price">');
+    expect(html).toContain("<h2>When the price stops</h2>");
+    expect(html).toContain("normal price");
+    expect(html).toContain("price falls 18.5% to 0.85");
+    expect(html).toContain("stopped feed with shares frozen in both loans");
+    expect(html).toContain("USPC NAV reference price");
+    expect(html).toContain("Can the borrower repay?");
+    expect(html).toContain("Can a stranger close it, and when?");
+    expect(html).toContain("Who bears the loss?");
+    expect(html).toContain("Covered loan (ours)");
+    expect(html).toContain("Plain Blend loan");
+    expect(html).not.toContain("The contract behind this read is under review.");
+    expect(html).toContain('class="price-pair"');
+    expect(html.indexOf('id="price"')).toBeLessThan(html.indexOf("USPC NAV reference price"));
+  });
+
   it("states that C02 is fixed in current NOTE source and names the controller rule", () => {
     const html = renderToStaticMarkup(<Security />);
     expect(html).toContain(

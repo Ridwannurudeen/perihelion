@@ -4,7 +4,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import Landing from "./Landing";
 import fixture from "./lib/fixtures/loan-evidence-local.json";
-import { parsePricePanel } from "./lib/price-panel";
 
 const localFixture = fixture as Record<string, unknown>;
 const { fixtureNote: _note, ...fixtureWithoutNote } = localFixture;
@@ -87,29 +86,6 @@ const quotedFixture = {
   },
 };
 
-const PRICE_PANEL = parsePricePanel({
-  label: "local",
-  note: "Local test using contract code and prices copied from testnet on 23 December 2026.",
-  setup: {
-    shares: 1000,
-    loan: "850 USDC",
-    reserve: "1000 USDC",
-    maturityDays: 30,
-    firstPrice: "1.04256899033360",
-    shareSource: "one test source carrying the USPC NAV copied from testnet",
-    cashSources: "two test cash sources within 1% of 1.00 USD",
-  },
-  events: [
-    {
-      event: "stopped feed",
-      price: null,
-      feedStatus: "stopped, no price",
-      plain: { canClose: false, when: "not while stopped", whoPays: "liquidator pays" },
-      covered: { canClose: true, when: "at maturity", whoPays: "buyer's reserve pays" },
-    },
-  ],
-});
-
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
 const RECORDED_TESTNET = {
@@ -191,7 +167,7 @@ describe("landing links", () => {
     expect(proofHtml).not.toMatch(/(first|only)/i);
     const actions = html.match(/class="intro-actions"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
     expect((actions.match(/<a /g) ?? []).length).toBe(2);
-    expect(actions).toContain('<a class="launch" href="#proof">See what is proven</a>');
+    expect(actions).toContain('<a class="launch" href="/security#measured">See what is proven</a>');
     expect(actions).toContain("Try the live contracts");
     expect(actions).not.toContain("How it works");
     expect(html).not.toContain('id="mechanism"');
@@ -320,39 +296,14 @@ describe("landing links", () => {
     expect(shown).not.toContain("We have tested a paid version in local tests only.");
   });
 
-  it("hides the real price panel until its data file exists", () => {
-    const hidden = renderToStaticMarkup(
-      createElement(Landing, { evidence: null, pricePanel: null }),
-    );
-    expect(hidden).not.toContain('id="price"');
-    expect(hidden).not.toContain("When the price stops");
-    const shown = renderToStaticMarkup(
-      createElement(Landing, { evidence: null, pricePanel: PRICE_PANEL }),
-    );
-    expect(shown).toContain('id="price"');
-    expect(shown).toContain("When the price stops");
-    expect(shown).toContain("Local test using contract code and prices copied from testnet on 23 December 2026.");
-    expect(shown).toContain("stopped feed");
-    expect(shown).toContain("Cannot close");
-    expect(shown).toContain("Can close");
-    expect(shown).toContain("Before the due time, a covered loan with no auction running also cannot be closed by a stranger while the feed is stopped.");
-    expect(shown).toContain("No outside audit.");
-    expect(shown).toContain("USPC NAV reference price");
-    expect(shown).toContain("The contract behind this read is under review.");
-    expect(shown).toContain("It is not the price our loans use.");
-    expect(shown).toContain('class="price-pair"');
-    const pricePair = shown.slice(shown.indexOf('class="price-pair"'));
-    expect(pricePair.toLowerCase()).not.toContain("deployed");
-  });
-
-  it("shows the local side-by-side test and the live reference price by default", () => {
+  it("keeps one sentence with a link to the price test on the security page", () => {
     const html = renderToStaticMarkup(createElement(Landing, { evidence: null }));
-    expect(html).toContain("When the price stops");
-    expect(html).toContain("Local test using contract code");
-    expect(html).toContain("USPC NAV reference price");
-    expect(html.indexOf('id="price"')).toBeLessThan(
-      html.indexOf("USPC NAV reference price"),
-    );
+    expect(html).toContain('href="/security#price"');
+    expect(html).toContain("What happens to each loan when the price feed stops");
+    expect(html).not.toContain("When the price stops");
+    expect(html).not.toContain("USPC NAV reference price");
+    expect(html).not.toContain('class="price-panel"');
+    expect(html).not.toContain('class="price-pair"');
   });
 
   it("points at the recorded loans, not a dead four-loan link, from evidence", () => {

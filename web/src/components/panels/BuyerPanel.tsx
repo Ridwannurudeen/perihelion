@@ -312,13 +312,12 @@ export function BuyerPanel({
 
   return (
     <div className="panel-stack">
-      <form className="action-card" onSubmit={handleOpenLoan}>
+      <form className="action-card" onSubmit={handleOpenLoan} title="cover.open_loan">
         <div className="action-head">
           <div>
             <div className="eyebrow">Buyer · finance</div>
             <h3>Open a covered loan</h3>
           </div>
-          <span className="action-tag">cover.open_loan</span>
         </div>
         <p className="action-copy">
           The buyer reserves USDC for one loan escrow. The reserve can only be
@@ -397,7 +396,7 @@ export function BuyerPanel({
           <p className="field-hint">
             {borrowerKeyHeld
               ? `Borrower co-signature: this browser holds ${shortAddress(borrower, 6, 5)}'s key. Approve these exact terms with the borrower's separate signing session before the buyer signs the envelope.`
-              : "Borrower co-signature: this browser does not hold the borrower key; the borrower must sign the open_loan authorization."}
+              : "Borrower co-signature: this browser does not hold the borrower key; the borrower must sign the loan authorization."}
           </p>
         ) : null}
         <div className="form-grid">
@@ -538,7 +537,7 @@ export function BuyerPanel({
         </button>
       </form>
 
-      <div className="action-card">
+      <div className="action-card" title="escrow.cancel · escrow.claim">
         <div className="action-head">
           <div>
             <div className="eyebrow">Buyer · funded exit</div>

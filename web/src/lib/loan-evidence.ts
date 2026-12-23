@@ -1296,3 +1296,15 @@ export function embeddedLoanEvidence(): unknown {
     return null;
   }
 }
+
+/**
+ * Where the proof and loan evidence links should go. Before a valid loan
+ * evidence file exists they lead to the tests and limits page, which has real
+ * material to read. Once the file is present they lead straight to the four
+ * loan endings. The build reads the file, so this changes by itself.
+ */
+export function loanEvidenceHref(raw: unknown = embeddedLoanEvidence()): string {
+  return parseLoanEvidence(raw).available
+    ? "/app?loan=frozen"
+    : "/security#measured";
+}

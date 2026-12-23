@@ -50,7 +50,7 @@ describe("header network switch", () => {
     expect(html).not.toContain('aria-label="Key pages"');
     expect(html).not.toContain("quick-links");
     expect(html).not.toContain("header-links");
-    expect(html).toContain('href="/app?loan=frozen"');
+    expect(html).toContain('href="/security#measured"');
     expect(html).toContain(">Loan evidence<");
   });
 });

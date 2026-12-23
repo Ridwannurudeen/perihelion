@@ -1,9 +1,12 @@
 # Perihelion web app
 
 A Stellar app for the Perihelion covered-loan story that runs against **testnet
-or a local Stellar network**. It reads every contract id from
-`deployments/testnet.json` or `deployments/local.json` at the repo root, shows
-each covered loan from the chain, lets you switch between five roles (borrower,
+or a local Stellar network**. It reads every contract id from the deployment
+file this build uses: `deployments/testnet.json`, `deployments/fresh.json` for
+a `MARKET=fresh` build, the preview file passed with `DEPLOYMENT_FILE`, or
+`deployments/local.json` on a local network. The registry and docs name that
+source file, not the testnet route that serves it. It shows each covered loan
+from the chain, lets you switch between five roles (borrower,
 buyer, issuer, outsider/liquidator, stranger), tries the attacks the test suite
 proves fail, and has a second tab for `TitleDesk.deliver` verdicts.
 
@@ -84,7 +87,8 @@ The web server must:
   example `location = /_redirects { return 404; }`);
 - serve `/deployments/testnet.json`, `/deployments/title-history.json`,
   `/deployments/loan-evidence.json` when built and the `/share/*` images as
-  static files. `/app?loan=<ending>` shows the four-ending loan evidence and
+  static files. A `MARKET=fresh` build copies `deployments/fresh.json` to the
+  `/deployments/testnet.json` path, and the app labels it `fresh.json`. `/app?loan=<ending>` shows the four-ending loan evidence and
   uses `share/evidence.png`; the optional `web/src/feed/side-by-side.json`
   price comparison panel and `quoteLoans` paid-buyer table stay hidden until
   their data exists.
@@ -127,7 +131,8 @@ After applying it, check `/`, `/app`, `/app?network=testnet`, and `/nope`
 ### Rebuild after changing deployment files
 
 Always rebuild the site after changing `deployments/testnet.json`,
-`deployments/evidence.json` or `deployments/title-history.json`. `/app` and
+`deployments/fresh.json`, `deployments/evidence.json` or
+`deployments/title-history.json`. `/app` and
 `/docs` read the deployment JSON at run time, but the live proof transactions,
 the home page evidence state and the embedded title history are fixed at build
 time. Replacing only the JSON on the server leaves the proof and home page on
@@ -156,7 +161,7 @@ exists, otherwise local. Testnet entries link to Stellar Expert; on the local
 network each confirmed action shows the full tx hash with a **local network**
 label and no explorer link.
 
-The dev server serves `../deployments/testnet.json`,
+The dev server serves `../deployments/testnet.json` (or `../deployments/fresh.json` with `MARKET=fresh`, or the file passed with `DEPLOYMENT_FILE`),
 `../deployments/local.json`, `../deployments/evidence.json` (when present) and
 `../deployments/title-history.json` on every request, and the Local network
 switch is available in dev even before `local.json` exists; reload after the
@@ -167,7 +172,7 @@ build` copies whichever files exist into `dist/deployments/`; if neither exists
 the build prints a warning and the built app shows the not-deployed state.
 
 A release build (`RELEASE_BUILD=1` or `CF_PAGES=1`) also fails on evidence that
-does not pass the schema, a missing or invalid `testnet.json`, a
+does not pass the schema, a missing or invalid `testnet.json` (or `fresh.json` with `MARKET=fresh`), a
 `title-history.json` that exists but does not parse, or any non-empty
 `RELEASE_BUILD` value other than `1`.
 

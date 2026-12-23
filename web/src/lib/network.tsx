@@ -1,6 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
 import {
-  deploymentFileFor,
   explorerAccountUrl,
   explorerContractUrl,
   explorerTxUrl,
@@ -8,6 +7,7 @@ import {
   type Deployment,
   type NetworkName,
 } from "./deployment";
+import { deploymentFileDisplay } from "./market-file";
 
 export interface NetworkInfo {
   network: NetworkName;
@@ -33,7 +33,7 @@ export function NetworkProvider({
   const value: NetworkInfo = {
     network,
     label: networkLabel(network),
-    file: deploymentFileFor(network),
+    file: "/" + deploymentFileDisplay(network),
     deployment,
     txUrl: (hash) => explorerTxUrl(network, hash),
     contractUrl: (id) => explorerContractUrl(network, id),
