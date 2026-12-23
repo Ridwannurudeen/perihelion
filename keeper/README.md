@@ -205,7 +205,7 @@ KEEPER_NETWORK=testnet KEEPER_DEPLOYMENT=../deployments/testnet.json \
   KEEPER_IDENTITY="<funded-stellar-cli-identity>" npm run watch
 ```
 
-Run the testnet command once the covered market is deployed on testnet.
+Run the testnet command once a covered market is deployed on a new pool. The older pool that unlocks on 26 December has a 7-decimal price feed and lists the raw shares, so the frozen contracts refuse a covered loan on it; covered loans need a new pool with at least 14 oracle decimals.
 
 `npm run once` runs one cycle and exits non-zero on a cycle-level error (RPC
 failure, failed send, degraded redemption reads, or a failed post-action
@@ -416,7 +416,7 @@ Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection w
 
 ## Tests
 
-- `npm test` runs 266 Vitest unit tests across 16 files: position/orphan/shortfall rounding,
+- `npm test` runs the Vitest unit suite: position/orphan/shortfall rounding,
   every decision rule and boundary (including pending redeem readiness, the
   payout-floor log, zero-bid live-auction settle simulation, debt-free
   settlement, opt-in stale-auction restart, degraded redemption skipping,

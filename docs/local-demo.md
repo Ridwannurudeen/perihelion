@@ -4,11 +4,13 @@
 testnet demo through the durable pause, the redemption request and completion
 (with `make demo-request` / `make demo-complete`) and title delivery on a local
 Stellar network, with no testnet transactions
-(`docs/testnet/runbook-dec26.md:49`). Redemption completion was also
+(`docs/testnet/runbook-dec26.md#local-demo-rehearsal`). Redemption completion was also
 demonstrated earlier in the keeper's local long-redemption run
 (`keeper/test/local/long-redeem.result.md:23-32`). Local runs are local
 evidence, not testnet evidence, and simulations are labelled separately from
-confirmed transactions.
+confirmed transactions. At this commit the scripts still need the buyer's
+signature on `open` and a 14-decimal price feed, so this does not complete with
+the frozen contracts yet.
 
 ## Network and state files
 
@@ -93,12 +95,14 @@ reserve is applied in setup at ledger 462 with no wait.
   `gate_f.local.log`; TPROBE and TCASH are deployed locally from the same
   issuer keys.
 
-## Final-code local rehearsal, 21 Dec 2026
+## Local rehearsal on an earlier contract build, 21 Dec 2026
 
 **This is LOCAL evidence, not testnet evidence.** The proof-4 console log
 records a full local run on commit `9056776`
 (`9056776732a0f8e476905c5ba9704a74031106bc`), run `20261221010632-2da137`.
-Main has since moved to `aa2cd06`: `6132bdd` and `aa2cd06` changed
+The contracts have changed since this run and are now frozen at `736143c`:
+`open` needs the buyer's signature and the price feed needs at least 14
+decimals. Earlier, `6132bdd` and `aa2cd06` changed
 `scripts/demo.sh`, `keeper/src/verify-demo.ts` and source-revision resolution
 (`scripts/source_revision.py`), and this rehearsal was not repeated on those
 commits.
