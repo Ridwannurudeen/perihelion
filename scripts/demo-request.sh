@@ -5,7 +5,7 @@
 # authoritative ready ledger (request ledger + 17,280) in the run record.
 #
 # Usage: NETWORK=local RUN=<run> scripts/demo-request.sh
-#        make demo-request NETWORK=local RUN=<run>
+#        make demo-request NETWORK=testnet MARKET=fresh RUN=<run>
 set -euo pipefail
 
 NETWORK=${NETWORK:-}
@@ -48,6 +48,10 @@ ROOT=$(cd "$SCRIPTS/.." && pwd)
 # shellcheck source=tx-recovery.sh
 # shellcheck disable=SC1091
 source "$SCRIPTS/tx-recovery.sh"
+# shellcheck source=demo-lib.sh
+# shellcheck disable=SC1091
+source "$SCRIPTS/demo-lib.sh"
+select_demo_market || exit 2
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 if [ -f "$HOME/.cargo/env" ]; then
   # shellcheck disable=SC1091
@@ -59,20 +63,8 @@ if [ -z "$S" ]; then
 fi
 [ -n "$S" ] || { echo "stellar CLI not found; set STELLAR or install stellar-cli 30.0.1" >&2; exit 1; }
 export STELLAR="$S"
-preflight() {
-  local missing=0
-  command -v python3 >/dev/null || { echo "preflight: python3 is required" >&2; missing=1; }
-  if command -v python3 >/dev/null; then
-    python3 -c 'import cryptography' 2>/dev/null || {
-      echo "preflight: Python cryptography is missing; run: python3 -m pip install -r scripts/requirements.txt" >&2
-      missing=1
-    }
-  fi
-  command -v curl >/dev/null || { echo "preflight: curl is required" >&2; missing=1; }
-  [ "$missing" = 0 ] || exit 1
-}
-preflight
-RUNS_DIR=${PERIHELION_RUNS_DIR:-$ROOT/deployments/runs}
+preflight_demo
+RUNS_DIR=${PERIHELION_RUNS_DIR:-$(demo_runs_dir)}
 [ -n "$RUN_ID" ] || { echo "RUN=<run> is required; explicit run selection is mandatory" >&2; exit 1; }
 if [ -n "${REQUEST_TX_FILTER:-}" ] && [[ ! $REQUEST_TX_FILTER =~ ^[0-9a-f]{64}$ ]]; then
   echo "--request-tx '$REQUEST_TX_FILTER' is not a transaction hash" >&2; exit 1
@@ -208,6 +200,7 @@ mkdir -p "$PERIHELION_RECEIPTS_DIR"
 # shellcheck source=testnet/gate_a.sh
 # shellcheck disable=SC1091
 PERIHELION_GATE_A_MUTATING_SOURCE=1 source "$SCRIPTS/testnet/gate_a.sh"
+ADMIN_KEY="$KEY_PREFIX-admin"
 source "$SCRIPTS/demo-redemption.sh"
 export STELLAR="$S"
 
@@ -486,7 +479,7 @@ journal request_confirmed run="$RUN_ID" holder="$HOLDER" hash="$REQUEST_HASH" re
 echo "Persisted confirmed redemption request $REQUEST_HASH (ready ledger $READY_LEDGER)."
 
 STRANGER_KEY=$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print((r.get("accounts") or {}).get("stranger",{}).get("key",""))' "$RECORD_PATH")
-caller_key=tidelock-admin
+caller_key=$ADMIN_KEY
 caller_addr=$(addr "$caller_key")
 if [ -n "$STRANGER_KEY" ] && [ "$("$S" keys address "$STRANGER_KEY" 2>/dev/null || true)" = "$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print((r.get("accounts") or {}).get("stranger",{}).get("address",""))' "$RECORD_PATH")" ]; then
   caller_key=$STRANGER_KEY
@@ -610,4 +603,4 @@ echo "Recorded redemption request in $RECORD_PATH"
 echo "  request tx    $REQUEST_HASH (ledger $REQUEST_LEDGER at $REQUESTED_AT)"
 echo "  burned NOTE   $AMOUNT; min payout $MIN_PAYOUT GATED; pooled $POOLED_NOTES NOTE / $POOLED_GATED GATED"
 echo "  ready ledger  $READY_LEDGER (17,280 ledgers later)"
-echo "Next: make demo-complete NETWORK=$NETWORK RUN=$RUN_ID REQUEST_TX=$REQUEST_HASH"
+echo "Next: make demo-complete $(demo_make_args) RUN=$RUN_ID REQUEST_TX=$REQUEST_HASH"

@@ -7,7 +7,7 @@
 # transaction, verifies the payout and only then records success.
 #
 # Usage: NETWORK=local RUN=<run> [REQUEST_TX=<hash>] scripts/demo-complete.sh
-#        make demo-complete NETWORK=local RUN=<run> REQUEST_TX=<hash>
+#        make demo-complete NETWORK=testnet MARKET=fresh RUN=<run> REQUEST_TX=<hash>
 set -euo pipefail
 
 NETWORK=${NETWORK:-}
@@ -41,6 +41,10 @@ ROOT=$(cd "$SCRIPTS/.." && pwd)
 # shellcheck source=tx-recovery.sh
 # shellcheck disable=SC1091
 source "$SCRIPTS/tx-recovery.sh"
+# shellcheck source=demo-lib.sh
+# shellcheck disable=SC1091
+source "$SCRIPTS/demo-lib.sh"
+select_demo_market || exit 2
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 if [ -f "$HOME/.cargo/env" ]; then
   # shellcheck disable=SC1091
@@ -52,20 +56,8 @@ if [ -z "$S" ]; then
 fi
 [ -n "$S" ] || { echo "stellar CLI not found; set STELLAR or install stellar-cli 30.0.1" >&2; exit 1; }
 export STELLAR="$S"
-preflight() {
-  local missing=0
-  command -v python3 >/dev/null || { echo "preflight: python3 is required" >&2; missing=1; }
-  if command -v python3 >/dev/null; then
-    python3 -c 'import cryptography' 2>/dev/null || {
-      echo "preflight: Python cryptography is missing; run: python3 -m pip install -r scripts/requirements.txt" >&2
-      missing=1
-    }
-  fi
-  command -v curl >/dev/null || { echo "preflight: curl is required" >&2; missing=1; }
-  [ "$missing" = 0 ] || exit 1
-}
-preflight
-RUNS_DIR=${PERIHELION_RUNS_DIR:-$ROOT/deployments/runs}
+preflight_demo
+RUNS_DIR=${PERIHELION_RUNS_DIR:-$(demo_runs_dir)}
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 if [ "$NETWORK" = testnet ]; then
@@ -174,6 +166,7 @@ mkdir -p "$PERIHELION_RECEIPTS_DIR"
 # shellcheck source=testnet/gate_a.sh
 # shellcheck disable=SC1091
 PERIHELION_GATE_A_MUTATING_SOURCE=1 source "$SCRIPTS/testnet/gate_a.sh"
+ADMIN_KEY="$KEY_PREFIX-admin"
 export STELLAR="$S"
 
 [[ $COVER_TARGET =~ ^C[A-Z2-7]{55}$ ]] || { echo "recorded cover '$COVER_TARGET' is not a contract id" >&2; exit 1; }
@@ -358,7 +351,7 @@ PY
   # Storage removal: re-simulating complete_redeem now must fail NoRedeemRequest (#11).
   local storage_err
   storage_err="$PERIHELION_RECEIPTS_DIR/complete-storage-check.err"
-  if "$S" contract invoke "${NET[@]}" --send=no --source tidelock-admin --id "$COVER_TARGET" -- \
+  if "$S" contract invoke "${NET[@]}" --send=no --source "$ADMIN_KEY" --id "$COVER_TARGET" -- \
     complete_redeem --holder "$HOLDER" >/dev/null 2>"$storage_err"; then
     echo "payout verification failed: Redeem(holder) storage entry still present after completion" >&2
     journal completion_verification_failed hash="$complete_hash" reason="storage entry still present"
@@ -520,7 +513,7 @@ SIM_STATE=""
 if [ "$terminal" = "none" ]; then
   sim_err="$PERIHELION_RECEIPTS_DIR/complete-precheck.err"
   journal simulation_start label=complete_redeem_precheck holder="$HOLDER"
-  if "$S" contract invoke "${NET[@]}" --send=no --source tidelock-admin --id "$COVER_TARGET" -- \
+  if "$S" contract invoke "${NET[@]}" --send=no --source "$ADMIN_KEY" --id "$COVER_TARGET" -- \
     complete_redeem --holder "$HOLDER" >"$PERIHELION_RECEIPTS_DIR/complete-precheck.out" 2>"$sim_err"; then
     SIM_STATE=ready
     journal simulation_ok label=complete_redeem_precheck
@@ -596,7 +589,7 @@ Redemption for holder $HOLDER is not ready yet.
   latest ledger   $latest_ledger
   time left       $remaining
 
-No transaction sent. Run "make demo-complete NETWORK=$NETWORK RUN=$RUN_ID" again at or after ledger $READY_LEDGER.
+No transaction sent. Run "make demo-complete $(demo_make_args) RUN=$RUN_ID" again at or after ledger $READY_LEDGER.
 EOF
   exit 1
 fi
@@ -604,7 +597,7 @@ if [ "$SIM_STATE" != "ready" ]; then
   echo "complete_redeem simulation did not succeed (state $SIM_STATE); refusing to submit" >&2
   exit 1
 fi
-CALLER_KEY=tidelock-admin
+CALLER_KEY=$ADMIN_KEY
 CALLER_ADDR=$(addr "$CALLER_KEY")
 if [ -n "$HOLDER_KEY" ] && [ "$("$S" keys address "$HOLDER_KEY" 2>/dev/null || true)" = "$HOLDER" ]; then
   CALLER_KEY=$HOLDER_KEY

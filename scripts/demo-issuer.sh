@@ -8,10 +8,14 @@
 # Settlement is open to everyone at maturity, so another account could settle
 # a loan first; the script detects that and records the real caller.
 #
-# Usage: NETWORK=testnet scripts/demo-issuer.sh   (or `make demo-issuer NETWORK=testnet`)
-#        NETWORK=local   scripts/demo-issuer.sh   (or `make demo-issuer NETWORK=local`)
+# The issuer acts through its controller, which is the admin of GATED. While
+# Loan C is frozen the script also proves by simulation that a stranger cannot
+# undo the freeze, although the cover stays approved.
 #
-# Every run writes deployments/runs/<network>-<run>/run.json, journal.jsonl
+# Usage: NETWORK=testnet MARKET=fresh scripts/demo-issuer.sh   (or `make demo-issuer NETWORK=testnet MARKET=fresh`)
+#        NETWORK=local scripts/demo-issuer.sh                  (or `make demo-issuer NETWORK=local`)
+#
+# Every run writes <runs>/<network>-<run>/run.json, journal.jsonl
 # and archived transaction receipts under receipts/. It runs against an
 # existing market read from the same saved gate_a state the demo uses.
 set -euo pipefail
@@ -31,19 +35,11 @@ if [ -f "$HOME/.cargo/env" ]; then
   source "$HOME/.cargo/env"
 fi
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+# shellcheck source=demo-lib.sh
+# shellcheck disable=SC1091
+source "$SCRIPTS/demo-lib.sh"
+select_demo_market || exit 2
 
-preflight_demo() {
-  local missing=0
-  command -v python3 >/dev/null || { echo "preflight: python3 is required" >&2; missing=1; }
-  if command -v python3 >/dev/null; then
-    python3 -c 'import cryptography' 2>/dev/null || {
-      echo "preflight: Python cryptography is missing; run: python3 -m pip install -r scripts/requirements.txt" >&2
-      missing=1
-    }
-  fi
-  command -v curl >/dev/null || { echo "preflight: curl is required" >&2; missing=1; }
-  [ "$missing" = 0 ] || exit 1
-}
 preflight_demo
 
 if [ "$NETWORK" = local ]; then
@@ -53,16 +49,14 @@ if [ "$NETWORK" = local ]; then
   export LOCAL_RPC=${LOCAL_RPC:-$LOCAL_HORIZON/soroban/rpc}
   export LOCAL_FRIENDBOT=${LOCAL_FRIENDBOT:-http://localhost:$PORT/friendbot}
   export LOCAL_STATE_DIR=${LOCAL_STATE_DIR:-$SCRIPTS/testnet}
-  export PERIHELION_RUNS_DIR=${PERIHELION_RUNS_DIR:-$ROOT/deployments/runs}
-  LOCAL_STATE_JSON=${PERIHELION_LOCAL_DEPLOYMENT_JSON:-$ROOT/deployments/local-demo.json}
-  export PERIHELION_LOCAL_DEPLOYMENT_JSON="$LOCAL_STATE_JSON"
 fi
 
-RUNS_DIR=${PERIHELION_RUNS_DIR:-$ROOT/deployments/runs}
+RUNS_DIR=${PERIHELION_RUNS_DIR:-$(demo_runs_dir)}
 # shellcheck source=demo-lock.sh
 source "$SCRIPTS/demo-lock.sh"
 lock_demo_network "$RUNS_DIR" "$NETWORK"
 ACTIVE_FILE="$RUNS_DIR/active-issuer-${NETWORK}.json"
+ACTIVE_KIND=issuer-loans
 RESUME=0
 RUN_ID=""
 RUN_DIR=""
@@ -131,35 +125,6 @@ PY
   git --git-dir="$gitdir" --work-tree="$ROOT" "$@"
 }
 
-resolve_source_revision() {
-  if [ "$RESUME" = 1 ] && [ -f "$RUN_DIR/run.json" ]; then
-    local recorded
-    recorded=$(python3 - "$RUN_DIR/run.json" <<'PY'
-import json, re, sys
-try:
-    with open(sys.argv[1], encoding="utf-8") as f:
-        value = json.load(f).get("sourceRevision")
-except (OSError, ValueError, AttributeError):
-    value = None
-print(value if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) else "")
-PY
-)
-    if [[ $recorded =~ ^[0-9a-f]{40}$ ]]; then
-      printf '%s\n' "$recorded"
-      return 0
-    fi
-  fi
-  local revision
-  revision=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
-  if [[ ! $revision =~ ^[0-9a-f]{40}$ ]] && [ -e "$ROOT/.git" ]; then
-    revision=$(python3 "$SCRIPTS/source_revision.py" "$ROOT/.git" 2>/dev/null || true)
-  fi
-  if [[ ! $revision =~ ^[0-9a-f]{40}$ ]]; then
-    return 1
-  fi
-  printf '%s\n' "$revision"
-}
-
 if ! SOURCE_REVISION=$(resolve_source_revision); then
   echo "demo-issuer: cannot resolve source revision from $ROOT" >&2
   exit 1
@@ -170,9 +135,13 @@ if ! demo_git cat-file -e "$SOURCE_REVISION:scripts/demo-issuer.sh" 2>/dev/null;
   exit 1
 fi
 if [ "$NETWORK" = testnet ]; then
-  if [ -n "$(demo_git status --porcelain 2>/dev/null)" ]; then
+  # Runs and market state are written while the market is in use; only the code
+  # has to match the recorded revision.
+  code_changes=$(demo_git status --porcelain --untracked-files=no -- contracts keeper scripts \
+    ':(exclude)scripts/testnet/*.env' ':(exclude)scripts/testnet/*.txs' ':(exclude)scripts/testnet/*.log') || exit 1
+  if [ -n "$code_changes" ]; then
     echo "demo-issuer: refusing to run on testnet with uncommitted changes" >&2
-    demo_git status --short >&2 || true
+    printf '%s\n' "$code_changes" >&2
     exit 1
   fi
 fi
@@ -181,18 +150,14 @@ fi
 # shellcheck disable=SC1091
 PERIHELION_GATE_A_MUTATING_SOURCE=1 source "$SCRIPTS/testnet/gate_a.sh"
 export STELLAR="$S"
-if [ "$NETWORK" = local ]; then
-  STATE_JSON=${PERIHELION_LOCAL_DEPLOYMENT_JSON:-$ROOT/deployments/local-demo.json}
-else
-  STATE_JSON="$ROOT/deployments/testnet.json"
-fi
-[ -f "$STATE" ] || { echo "market state $STATE is missing; run make demo NETWORK=$NETWORK first" >&2; exit 1; }
-for required in POOL ORACLE GATED USDC NOTE_ADDR COVER GOVERNOR BACKSTOP BLEND_ISSUER; do
-  [ -n "${!required:-}" ] || { echo "market state $STATE is missing $required; run make demo NETWORK=$NETWORK first" >&2; exit 1; }
-done
+STATE_JSON=$(demo_state_json)
+set_market_keys
+require_demo_market || exit 1
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
+# Balances are read right after each transaction, so wait for the RPC to catch up.
+TX_WAIT_RPC=1
 DEMO_TX_RECORDS="$RUN_DIR/tx-records.tsv"
 PROGRESS_FILE="$RUN_DIR/progress.env"
 CANCELLED_ATTEMPTS_FILE="$RUN_DIR/cancelled-attempts.tsv"
@@ -248,9 +213,9 @@ if ! [[ $D_EXTRA_SECONDS =~ ^[0-9]+$ ]] || [ "$D_EXTRA_SECONDS" -le 0 ]; then
 fi
 ACCOUNT_FUNDING_STROOPS=${PERIHELION_ACCOUNT_FUNDING_STROOPS:-${PERIHELION_FEE_XLM_STROOPS:-1000000000}}
 HOLDER_FEE_BUDGET_STROOPS=10000000
-GATED_ISSUER=$(addr tidelock-gissuer)
-HOLDER_ADDRESS=$(addr tidelock-holder)
-ADMIN_ADDRESS=$(addr tidelock-admin)
+GATED_ISSUER=$(addr "$GISSUER_KEY")
+HOLDER_ADDRESS=$(addr "$HOLDER_KEY")
+ADMIN_ADDRESS=$(addr "$ADMIN_KEY")
 TGATE="TGATE:$GATED_ISSUER"
 USDC_ASSET="USDC:$BLEND_ISSUER"
 BUYER_KEY="tdemo-${RUN_ID}-buyer"
@@ -287,7 +252,7 @@ PERSIST_VARS=(
   LOAN_C_REAUTH_TX LOAN_C_REAUTH_VERIFIED LOAN_C_REAUTH_LEDGER LOAN_C_FROZEN_PROOF
   LOAN_C_CLAIM_SHARES_TX LOAN_C_CLAIM_SHARES_VERIFIED LOAN_C_CLAIMED_GATED
   LOAN_C_CLAIM_SHARES_LEDGER LOAN_C_BUYER_GATED_AFTER_SHARES LOAN_C_ESCROW_GATED_AFTER_SHARES
-  LOAN_C_BACKSTOP_DTOKENS_FINAL LOAN_C_PREMATURE_SIM_DONE
+  LOAN_C_BACKSTOP_DTOKENS_FINAL LOAN_C_PREMATURE_SIM_DONE LOAN_C_FREEZE_KEPT
   LOAN_C_SETTLED_BY_OTHER_TX LOAN_C_SETTLED_BY_OTHER_CALLER
   LOAN_C_SETTLED_BY_OTHER_LEDGER LOAN_C_SETTLED_BY_OTHER_AT
   LOAN_D_CLAWBACK_TX LOAN_D_CLAWBACK_VERIFIED LOAN_D_CLAWBACK_LEDGER LOAN_D_CLAWBACK_AT
@@ -318,37 +283,14 @@ PERSIST_VARS=(
   ISOLATION_USDC_AFTER ISOLATION_LEDGER_AFTER ISOLATION_VERIFIED
 )
 
-write_active_file() {
-  local status=$1
-  python3 - "$ACTIVE_FILE" "$RUN_ID" "$RUN_DIR" "$RUNS_DIR" "$NETWORK" "$status" "$CHAIN_NETWORK" "$STATE_JSON" <<'PY'
-import datetime, json, os, sys, tempfile
-path, run, run_dir, runs_dir, network, status, chain, state_file = sys.argv[1:9]
-data = {
-    "kind": "issuer-loans",
-    "run": run,
-    "runDir": os.path.relpath(run_dir, runs_dir),
-    "network": network,
-    "status": status,
-    "chainNetwork": chain,
-    "stateFile": state_file,
-    "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-}
-os.makedirs(os.path.dirname(path), exist_ok=True)
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
-with os.fdopen(fd, "w", encoding="utf-8") as f:
-    json.dump(data, f, indent=2)
-    f.write("\n")
-os.replace(tmp, path)
-PY
-}
-
 sync_run_json() {
-  local status=$1
+  local status=${1:-running}
   python3 - "$RUN_DIR" "$RUN_ID" "$NETWORK" "$SOURCE_REVISION" "$DEMO_TX_RECORDS" "$PROGRESS_FILE" \
     "$STATE_JSON" "$ROOT" "$RPC" "$HORIZON" "$NETWORK_PASSPHRASE" "$CHAIN_NETWORK" "$status" \
     "$RUN_DIR/cancelled-attempts.tsv" \
     "$POOL" "$ORACLE" "$GATED" "$USDC" "$NOTE_ADDR" "$COVER" "$GOVERNOR" "$BACKSTOP" \
-    "${NOTE_WASM_HASH:-}" "${GOVERNOR_WASM_HASH:-}" "${COVER_WASM_HASH:-}" "${ESCROW_WASM_HASH:-}" <<'PY'
+    "${NOTE_WASM_HASH:-}" "${GOVERNOR_WASM_HASH:-}" "${COVER_WASM_HASH:-}" "${ESCROW_WASM_HASH:-}" \
+    "$CONTROLLER" "${CONTROLLER_WASM_HASH:-}" <<'PY'
 import datetime, json, os, sys, tempfile
 
 def save_json(path, data):
@@ -380,6 +322,7 @@ def read_progress(path):
     cancelled_path,
     pool, oracle, gated, usdc, note, cover, governor, backstop,
     note_wasm, governor_wasm, cover_wasm, escrow_wasm,
+    controller, controller_wasm,
 ) = sys.argv[1:]
 p = read_progress(progress_path)
 SCALAR = 10**12
@@ -460,6 +403,7 @@ now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"
 contracts = {
     "pool": pool, "oracle": oracle, "gated": gated, "usdc": usdc, "note": note,
     "cover": cover, "governor": governor, "backstop": backstop,
+    "issuerController": controller,
 }
 contracts = {k: v for k, v in contracts.items() if v}
 accounts = {}
@@ -503,6 +447,7 @@ loan_c = {
     "authorizeEscrowTx": get("LOAN_C_AUTH_TX"),
     "openBorrowTx": get("LOAN_C_BORROW_TX"),
     "freezeTx": get("LOAN_C_FREEZE_TX"),
+    "strangerAuthorizeRefused": boolean("LOAN_C_FREEZE_KEPT"),
     "freezeVerified": boolean("LOAN_C_FREEZE_VERIFIED"),
     "escrowAuthBeforeSettle": boolean("LOAN_C_AUTH_BEFORE_SETTLE"),
     "escrowAuthAfterSettle": boolean("LOAN_C_AUTH_AFTER_SETTLE"),
@@ -666,7 +611,7 @@ record = {
     "contracts": contracts,
     "contractWasmHashes": {
         "note": note_wasm, "governor": governor_wasm, "cover": cover_wasm,
-        "coveredEscrow": escrow_wasm,
+        "coveredEscrow": escrow_wasm, "issuerController": controller_wasm,
     },
     "roles": {
         "issuer": get("GATED_ISSUER"),
@@ -687,117 +632,8 @@ save_json(run_path, record)
 PY
 }
 
-save_progress() {
-  local tmp="$PROGRESS_FILE.tmp" name
-  : >"$tmp" || return 1
-  for name in "${PERSIST_VARS[@]}"; do
-    eval "if [ -n \"\${$name+x}\" ]; then printf '%s=%q\\n' \"$name\" \"\${$name}\" >>\"$tmp\"; fi"
-  done
-  mv "$tmp" "$PROGRESS_FILE" || return 1
-  sync_run_json running
-}
-
-say_tx() {
-  printf '%s sent\n  tx %s\n' "$1" "$LAST_TX"
-}
-
 print_outcome() {
   printf '%s\n' "$1"
-}
-
-fmt_amt() {
-  python3 -c 'import sys; print("%.7f" % (int(sys.argv[1]) / 10000000))' "$1"
-}
-
-journal_tx_info() {
-  local label=$1
-  python3 - "$PERIHELION_JOURNAL" "$label" "$RUN_DIR/submissions/$label.err" <<'PY'
-import json, re, sys
-from pathlib import Path
-path, label, stderr = sys.argv[1:4]
-confirmed = ""
-signed = ""
-cleared = False
-try:
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if entry.get("label") != label:
-                continue
-            h = str(entry.get("hash", ""))
-            if not re.fullmatch(r"[0-9a-f]{64}", h) or h == "0" * 64:
-                continue
-            action = entry.get("action")
-            if action == "tx_confirmed":
-                confirmed = h
-            elif action in ("tx_signed", "tx"):
-                signed = h
-                cleared = False
-            elif action == "tx_failed":
-                signed = ""
-                cleared = True
-except FileNotFoundError:
-    pass
-if not signed and not cleared and Path(stderr).is_file():
-    match = re.search(
-        r"(?:Signing transaction:|Transaction hash is)[^\n]*?\b(?!0{64}\b)([0-9a-f]{64})\b",
-        Path(stderr).read_text(encoding="utf-8", errors="replace"),
-    )
-    if match:
-        signed = match[1]
-if confirmed:
-    print("confirmed\x1f" + confirmed)
-elif signed:
-    print("signed\x1f" + signed)
-PY
-}
-
-append_tx_record() {
-  local label=$1 hash=$2
-  if ! grep -qxF "$label"$'\t'"$hash" "$DEMO_TX_RECORDS" 2>/dev/null; then
-    printf '%s\t%s\n' "$label" "$hash" >>"$DEMO_TX_RECORDS" || return 1
-  fi
-}
-
-reconcile_confirmed_evidence() {
-  local require_receipts=${1:-0} entries label hash ledger
-  entries=$(python3 - "$PERIHELION_JOURNAL" "$NETWORK" <<'PY'
-import json, re, sys
-path, network = sys.argv[1:]
-confirmed = {}
-with open(path, encoding="utf-8") as journal:
-    for line in journal:
-        try:
-            entry = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(entry, dict) or entry.get("network") != network or entry.get("action") != "tx_confirmed":
-            continue
-        label = str(entry.get("label", ""))
-        tx_hash = str(entry.get("hash", ""))
-        if not re.fullmatch(r"[a-zA-Z0-9_.-]+", label) or not re.fullmatch(r"[0-9a-f]{64}", tx_hash) or tx_hash == "0" * 64:
-            continue
-        ledger = str(entry.get("ledger", ""))
-        key = (label, tx_hash)
-        if re.fullmatch(r"[1-9][0-9]*", ledger):
-            confirmed[key] = ledger
-        else:
-            confirmed.setdefault(key, "")
-for (label, tx_hash), ledger in confirmed.items():
-    print(label, tx_hash, ledger, sep="\t")
-PY
-) || return 1
-  while IFS=$'\t' read -r label hash ledger; do
-    [ -n "$hash" ] || continue
-    append_tx_record "$label" "$hash" || return 1
-    if ! archive_receipt "$hash" "$ledger"; then
-      echo "missing archived metadata for $label tx $hash" >&2
-      [ "$require_receipts" = 0 ] || return 1
-    fi
-  done <<<"$entries"
 }
 
 if [ "$RESUME" = 1 ]; then
@@ -856,18 +692,6 @@ token_balance() {
 usdc_balance() { token_balance "$USDC" "$1"; }
 gated_balance() { token_balance "$GATED" "$1"; }
 
-gated_authorized() {
-  local value
-  value=$(view_checked "$GATED" authorized --id "$1") || return 1
-  value=${value//\"/}
-  value=${value//$'\r'/}
-  value=${value//$'\n'/}
-  case "$value" in
-    true | false) printf '%s\n' "$value" ;;
-    *) echo "invalid GATED authorization '$value' for $1" >&2; return 1 ;;
-  esac
-}
-
 cover_outstanding() {
   local value
   value=$(view_checked "$COVER" outstanding --escrow "$1") || return 1
@@ -905,43 +729,6 @@ pos = json.loads(sys.argv[1])
 res = json.loads(sys.argv[2])
 idx = str(res["config"]["index"])
 print(int(pos.get("liabilities", {}).get(idx, "0")))' "$pos" "$reserve"
-}
-
-usdc_debt() {
-  local pos reserve
-  pos=$(view_checked "$POOL" get_positions --address "$1") || return 1
-  reserve=$(view_checked "$POOL" get_reserve --asset "$USDC") || return 1
-  python3 -c '
-import json, sys
-pos = json.loads(sys.argv[1])
-res = json.loads(sys.argv[2])
-idx = str(res["config"]["index"])
-dt = int(pos.get("liabilities", {}).get(idx, "0"))
-dr = int(res["data"]["d_rate"])
-print((dt * dr + 10**12 - 1) // 10**12 if dt else 0)' "$pos" "$reserve"
-}
-
-note_collateral() {
-  local pos reserve
-  pos=$(view_checked "$POOL" get_positions --address "$1") || return 1
-  reserve=$(view_checked "$POOL" get_reserve --asset "$NOTE_ADDR") || return 1
-  python3 -c '
-import json, sys
-pos = json.loads(sys.argv[1])
-res = json.loads(sys.argv[2])
-idx = str(res["config"]["index"])
-print(int(pos.get("collateral", {}).get(idx, "0")))' "$pos" "$reserve"
-}
-
-escrow_positions_empty() {
-  local pos
-  pos=$(view_checked "$POOL" get_positions --address "$1") || return 1
-  python3 -c '
-import json, sys
-pos = json.loads(sys.argv[1])
-def positive(mapping):
-    return any(int(value) > 0 for value in (mapping or {}).values())
-sys.exit(0 if not positive(pos.get("liabilities")) and not positive(pos.get("collateral")) else 1)' "$pos"
 }
 
 read_pool_usdc() {
@@ -1026,399 +813,7 @@ capture_snapshot() {
   printf '%s %s %s %s %s %s %s %s\n' "$ledger" "$balance" "$supply" "$liabilities" "$brate" "$drate" "$backstop" "$dtokens"
 }
 
-oracle_price_for() {
-  local out
-  out=$(view_checked "$ORACLE" lastprice --asset "{\"Stellar\":\"$1\"}") || return 1
-  [ -n "$out" ] || return 1
-  printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(int(d["price"]))'
-}
-
-confirm_oracle_baseline() {
-  local asset price
-  for asset in "$USDC" "$NOTE_ADDR"; do
-    price=$(oracle_price_for "$asset") || { echo "cannot read oracle price for $asset; baseline not confirmed" >&2; return 1; }
-    if [ "$price" != "$ONE" ]; then
-      echo "oracle price for $asset is $price, expected baseline $ONE (1.00 USD)" >&2
-      return 1
-    fi
-  done
-  echo "Oracle baseline confirmed at 1.00 USD for USDC and NOTE"
-}
-
 LAST_TX=
-
-journal_tx_hash_now() {
-  local label=$1 err=$2 h
-  h=$(grep -E 'Signing transaction:|Transaction hash is' "$err" 2>/dev/null |
-    grep -oE '[0-9a-f]{64}' | head -n1 || true)
-  if [[ $h =~ ^[0-9a-f]{64}$ ]] && [[ ! $h =~ ^0+$ ]] && [ "${JOURNALED_SIGNING_HASH:-}" != "$h" ]; then
-    JOURNALED_SIGNING_HASH=$h
-    journal tx_signed label="$label" hash="$h"
-  fi
-}
-
-command_source_value() {
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --source|--source-account)
-        [ $# -ge 2 ] || return 1
-        printf '%s\n' "$2"
-        return 0
-        ;;
-      --source=*|--source-account=*)
-        printf '%s\n' "${1#*=}"
-        return 0
-        ;;
-    esac
-    shift
-  done
-  return 1
-}
-
-# Build, sign and send a classic transaction, keeping the signed envelope.
-tx_new_send() {
-  local source tmp rc=0 h
-  source=$(command_source_value "$@") || { echo "tx new: --source is required" >&2; return 1; }
-  tmp=$(mktemp -d) || return 1
-  if ! "$S" tx new "$@" --build-only >"$tmp/bare" 2>"$tmp/build.err"; then
-    cat "$tmp/build.err" >&2
-    rm -rf "$tmp"
-    return 1
-  fi
-  if ! "$S" tx sign "${NET[@]}" --sign-with-key "$source" <"$tmp/bare" >"$tmp/signed" 2>"$tmp/sign.err"; then
-    cat "$tmp/sign.err" >&2
-    rm -rf "$tmp"
-    return 1
-  fi
-  if ! h=$("$S" tx hash "${NET[@]}" <"$tmp/signed" 2>"$tmp/hash.err" | tr -d '\r\n'); then
-    cat "$tmp/hash.err" >&2
-    rm -rf "$tmp"
-    return 1
-  fi
-  if [[ ! $h =~ ^[0-9a-f]{64}$ ]]; then
-    echo "tx new: invalid transaction hash '$h'" >&2
-    rm -rf "$tmp"
-    return 1
-  fi
-  if [ -n "${TX_ENVELOPE_PATH:-}" ]; then
-    if ! cp "$tmp/signed" "$TX_ENVELOPE_PATH"; then
-      rm -rf "$tmp"
-      return 1
-    fi
-  fi
-  printf 'Signing transaction: %s\n' "$h" >&2
-  "$S" tx send "${NET[@]}" <"$tmp/signed" || rc=$?
-  rm -rf "$tmp"
-  return "$rc"
-}
-
-# Build, simulate, sign and send a contract invocation from the source account.
-contract_invoke() {
-  local source tmp rc=0 h
-  source=$(command_source_value "$@") || { echo "contract_invoke: --source is required" >&2; return 1; }
-  tmp=$(mktemp -d) || return 1
-  if ! "$S" contract invoke --build-only "$@" >"$tmp/bare" 2>"$tmp/build.err"; then
-    cat "$tmp/build.err" >&2
-    rm -rf "$tmp"
-    return 1
-  fi
-  if ! tr -d '\r\n' <"$tmp/bare" | "$S" tx simulate "${NET[@]}" --source-account "$source" \
-    >"$tmp/sim" 2>"$tmp/sim.err"; then
-    cat "$tmp/sim.err" >&2
-    rm -rf "$tmp"
-    return 1
-  fi
-  if ! "$S" tx decode --output json <"$tmp/sim" >"$tmp/sim.json" 2>"$tmp/decode.err"; then
-    cat "$tmp/decode.err" >&2
-    rm -rf "$tmp"
-    return 1
-  fi
-  if [ -n "${CONTRACT_EXTRA_AUTH_KEY:-}" ]; then
-    if ! STELLAR="$S" python3 "$SCRIPTS/soroban_auth.py" "$CONTRACT_EXTRA_AUTH_KEY" "$tmp/sim.json" \
-      --network "$CHAIN_NETWORK" --network-passphrase "$NETWORK_PASSPHRASE" \
-      >"$tmp/sim.signed.json" 2>"$tmp/extra_auth.err"; then
-      cat "$tmp/extra_auth.err" >&2
-      rm -rf "$tmp"
-      return 1
-    fi
-    mv "$tmp/sim.signed.json" "$tmp/sim.json"
-  fi
-  if ! "$S" tx encode --input json "$tmp/sim.json" >"$tmp/encoded" 2>"$tmp/encode.err"; then
-    cat "$tmp/encode.err" >&2
-    rm -rf "$tmp"
-    return 1
-  fi
-  if ! tr -d '\r\n' <"$tmp/encoded" | "$S" tx sign "${NET[@]}" --sign-with-key "$source" \
-    >"$tmp/signed" 2>"$tmp/sign.err"; then
-    cat "$tmp/sign.err" >&2
-    rm -rf "$tmp"
-    return 1
-  fi
-  if ! h=$("$S" tx hash "${NET[@]}" <"$tmp/signed" 2>"$tmp/hash.err" | tr -d '\r\n'); then
-    cat "$tmp/hash.err" >&2
-    rm -rf "$tmp"
-    return 1
-  fi
-  if [[ ! $h =~ ^[0-9a-f]{64}$ ]]; then
-    echo "contract_invoke: invalid transaction hash '$h'" >&2
-    rm -rf "$tmp"
-    return 1
-  fi
-  if [ -n "${TX_ENVELOPE_PATH:-}" ]; then
-    if ! cp "$tmp/signed" "$TX_ENVELOPE_PATH"; then
-      rm -rf "$tmp"
-      return 1
-    fi
-  fi
-  printf 'Signing transaction: %s\n' "$h" >&2
-  "$S" tx send "${NET[@]}" <"$tmp/signed" || rc=$?
-  rm -rf "$tmp"
-  return "$rc"
-}
-
-# tx_exec LABEL OUTFILE ERRFILE [STDIN_FILE] CMD...
-tx_exec() {
-  local label=$1 outfile=$2 errfile=$3 stdin_file=${4:-}
-  shift 4
-  JOURNALED_SIGNING_HASH=""
-  : >"$errfile"
-  : >"$outfile"
-  local envelope_path=""
-  if [ -n "${RUN_DIR:-}" ] && [ -n "$label" ]; then
-    mkdir -p "$RUN_DIR/submissions" || return 1
-    envelope_path="$RUN_DIR/submissions/$label.signed"
-    rm -f "$envelope_path"
-    if [ -n "$stdin_file" ] && [ -f "$stdin_file" ]; then
-      cp "$stdin_file" "$envelope_path" || return 1
-    fi
-    TX_ENVELOPE_PATH="$envelope_path"
-    export TX_ENVELOPE_PATH
-  fi
-  if [ -n "$stdin_file" ]; then
-    "$@" <"$stdin_file" >"$outfile" 2>"$errfile" &
-  else
-    "$@" >"$outfile" 2>"$errfile" &
-  fi
-  local pid=$! rc=0
-  while kill -0 "$pid" 2>/dev/null; do
-    journal_tx_hash_now "$label" "$errfile"
-    sleep 0.05
-  done
-  wait "$pid" || rc=$?
-  journal_tx_hash_now "$label" "$errfile"
-  unset TX_ENVELOPE_PATH
-  return "$rc"
-}
-
-tx_finish() {
-  local label=$1 out err h status ledger at trc=0
-  out=$(cat "$WORK/tx.out")
-  err=$(cat "$RUN_DIR/submissions/$label.err")
-  journal_tx_hash_now "$label" "$RUN_DIR/submissions/$label.err"
-  h=""
-  status=""
-  if [[ $out == *'"tx_hash"'* ]]; then
-    read -r h status < <(printf '%s' "$out" | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-print(d.get("tx_hash", ""), d.get("status", "SUCCESS"))' | tr -d '\r')
-    if [ "$status" != "SUCCESS" ]; then
-      tx_ledger_fields "$h" || trc=$?
-      if [ "$trc" -eq 2 ]; then
-        { echo "## $label FAILED on chain ($status)"; printf '%s\n' "$err"; } >&2
-        journal tx_failed label="$label" hash="$h" status="$status"
-      else
-        journal tx_receipt_unavailable label="$label" hash="$h"
-        echo "## $label reported $status but its receipt is unavailable; not marking complete" >&2
-      fi
-      return 1
-    fi
-  fi
-  if [[ ! $h =~ ^[0-9a-f]{64}$ ]] || [[ $h =~ ^0+$ ]]; then
-    h=$(printf '%s' "$err" | grep -E 'Signing transaction:|Transaction hash is' |
-      grep -oE '[0-9a-f]{64}' | head -n1 || true)
-  fi
-  if [[ ! $h =~ ^[0-9a-f]{64}$ ]] || [[ $h =~ ^0+$ ]]; then
-    { echo "## $label sent no transaction hash"; printf '%s\n' "$err"; } >&2
-    journal action_failed label="$label" status=no_hash
-    return 1
-  fi
-  trc=0
-  tx_ledger_fields "$h" || trc=$?
-  if [ "$trc" -eq 2 ]; then
-    { echo "## $label FAILED on chain"; printf '%s\n' "$err"; } >&2
-    journal tx_failed label="$label" hash="$h" status=FAILED
-    return 1
-  elif [ "$trc" -ne 0 ]; then
-    journal tx_receipt_unavailable label="$label" hash="$h"
-    echo "## $label sent tx $h but the Horizon receipt is unavailable or unsuccessful; not resubmitting" >&2
-    return 1
-  fi
-  ledger=$TX_LEDGER; at=$TX_AT
-  if ! wait_rpc_ledger "$ledger"; then
-    journal tx_receipt_unavailable label="$label" hash="$h"
-    echo "## $label confirmed at ledger $ledger but RPC did not reach it; not marking complete" >&2
-    return 1
-  fi
-  journal tx_confirmed label="$label" hash="$h" ledger="$ledger" at="$at" || return 1
-  archive_receipt "$h" "$ledger" || true
-  LAST_TX=$h
-  append_tx_record "$label" "$h"
-  { echo "## $label $h"; printf '%s\n' "$err" "$out"; } >>"$WORK/issuer.log"
-  save_progress
-  echo "$out"
-}
-
-tx_missing_everywhere() {
-  local h=$1 code body
-  body=$(mktemp) || return 1
-  code=$(curl -s -m 15 -o "$body" -w '%{http_code}' "$HORIZON/transactions/$h" 2>/dev/null) || {
-    rm -f "$body"
-    return 1
-  }
-  rm -f "$body"
-  [ "$code" = 404 ] || return 1
-  python3 - "$RPC" "$h" <<'PY'
-import json, sys, urllib.request
-rpc, tx_hash = sys.argv[1:]
-body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getTransaction", "params": {"hash": tx_hash}}).encode()
-try:
-    req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
-    with urllib.request.urlopen(req, timeout=20) as response:
-        payload = json.load(response)
-except Exception:
-    sys.exit(1)
-result = payload.get("result")
-if not isinstance(result, dict):
-    sys.exit(1)
-sys.exit(0 if result.get("status") == "NOT_FOUND" else 1)
-PY
-}
-
-tx_provably_dead() {
-  local label=$1 h=$2 env_file env_hash decoded source seq min_time max_time min_ledger max_ledger
-  local ledger_json now current_ledger acct current_seq
-  local -a fields=()
-  tx_missing_everywhere "$h" || return 1
-  env_file="$RUN_DIR/submissions/$label.signed"
-  [ -f "$env_file" ] || return 1
-  env_hash=$("$S" tx hash "${NET[@]}" <"$env_file" 2>/dev/null | tr -d '\r\n') || return 1
-  [ "$env_hash" = "$h" ] || return 1
-  decoded=$("$S" tx decode --output json <"$env_file" 2>/dev/null) || return 1
-  mapfile -t fields < <(printf '%s' "$decoded" | python3 -c '
-import json, sys
-tx = json.load(sys.stdin)["tx"]["tx"]
-bounds = {}
-def walk(value):
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if key in ("min_time", "max_time", "min_ledger", "max_ledger") and isinstance(item, (str, int)) and str(item).isdigit():
-                bounds.setdefault(key, int(item))
-            walk(item)
-    elif isinstance(value, list):
-        for item in value:
-            walk(item)
-walk(tx.get("cond"))
-seq = tx.get("seq_num", 0)
-print(tx.get("source_account") or "")
-print(int(seq) if isinstance(seq, (str, int)) and str(seq).isdigit() else 0)
-for key in ("min_time", "max_time", "min_ledger", "max_ledger"):
-    print(bounds.get(key, 0))
-')
-  source=${fields[0]:-}
-  seq=${fields[1]:-0}
-  min_time=${fields[2]:-0}
-  max_time=${fields[3]:-0}
-  min_ledger=${fields[4]:-0}
-  max_ledger=${fields[5]:-0}
-  if [ "$max_time" = 0 ] && [ "$max_ledger" = 0 ] && { [ -z "$source" ] || [ "$seq" = 0 ]; }; then
-    return 1
-  fi
-  ledger_json=$(curl -sf -m 15 "$HORIZON/ledgers?order=desc&limit=1") || return 1
-  read -r now current_ledger <<<"$(printf '%s' "$ledger_json" | python3 -c '
-import datetime, json, sys
-r = json.load(sys.stdin)["_embedded"]["records"][0]
-t = datetime.datetime.strptime(r["closed_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
-print(int(t.timestamp()), r["sequence"])
-')" || return 1
-  if [ "$max_time" -gt 0 ] && [ "$now" -ge "$max_time" ]; then return 0; fi
-  if [ "$max_ledger" -gt 0 ] && [ "$current_ledger" -gt "$max_ledger" ]; then return 0; fi
-  if [ -n "$source" ] && [ "$seq" -gt 0 ]; then
-    acct=$(curl -sf -m 15 "$HORIZON/accounts/$source") || return 1
-    current_seq=$(printf '%s' "$acct" | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-s = d.get("sequence")
-print(int(s) if isinstance(s, str) and s.isdigit() else 0)
-') || return 1
-    if [ "$current_seq" -ge "$seq" ]; then return 0; fi
-  fi
-  return 1
-}
-
-resume_prior_tx() {
-  local label=$1 info state h trc=0
-  info=$(journal_tx_info "$label") || return 2
-  [ -n "$info" ] || return 1
-  state=${info%%$'\x1f'*}
-  h=${info#*$'\x1f'}
-  if [ "$state" != confirmed ]; then
-    tx_ledger_fields "$h" || trc=$?
-    if [ "$trc" -eq 2 ]; then
-      journal tx_failed label="$label" hash="$h" status=FAILED
-      echo "$label tx $h failed on chain; clearing the signed hash for a fresh simulation" >&2
-      return 1
-    elif [ "$trc" -ne 0 ]; then
-      if tx_provably_dead "$label" "$h"; then
-        journal tx_failed label="$label" hash="$h" status=never_landed
-        echo "$label tx $h is absent from Horizon and RPC and cannot land; clearing the signed hash" >&2
-        return 1
-      fi
-      journal tx_receipt_unavailable label="$label" hash="$h"
-      echo "$label tx $h was already signed but its receipt is unavailable; not resubmitting" >&2
-      return 2
-    fi
-    journal tx_confirmed label="$label" hash="$h" ledger="$TX_LEDGER" at="$TX_AT"
-  fi
-  LAST_TX=$h
-  append_tx_record "$label" "$h" || return 2
-  save_progress || return 2
-  if ! archive_receipt "$h"; then
-    echo "Confirmed $label tx $h is missing archived metadata; retrying only the receipt on restart" >&2
-    return 2
-  fi
-  journal action_resumed label="$label" hash="$h"
-  echo "Recovered confirmed $label tx $h" >&2
-}
-
-tx_run() {
-  local label=$1 rc
-  shift
-  if resume_prior_tx "$label"; then return 0; else rc=$?; [ "$rc" -eq 2 ] && return 1; fi
-  if ! tx_exec "$label" "$WORK/tx.out" "$RUN_DIR/submissions/$label.err" "" "$@"; then
-    journal action_failed label="$label" status=cli_failed
-    { echo "## $label FAILED"; cat "$RUN_DIR/submissions/$label.err"; } >&2
-    return 1
-  fi
-  tx_finish "$label"
-}
-
-tx_run_input() {
-  local label=$1 input=$2 hash
-  shift 2
-  hash=$("$S" tx hash "${NET[@]}" <"$input" | tr -d '\r\n') || return 1
-  if [[ ! $hash =~ ^[0-9a-f]{64}$ ]] || [[ $hash =~ ^0+$ ]]; then
-    echo "$label did not yield a signed transaction hash" >&2
-    return 1
-  fi
-  journal tx_signed label="$label" hash="$hash"
-  if ! tx_exec "$label" "$WORK/tx.out" "$RUN_DIR/submissions/$label.err" "$input" "$@"; then
-    journal action_failed label="$label" status=cli_failed
-    { echo "## $label FAILED"; cat "$RUN_DIR/submissions/$label.err"; } >&2
-    return 1
-  fi
-  tx_finish "$label"
-}
 
 row_tx() {
   local label=$2
@@ -1427,60 +822,6 @@ row_tx() {
   printf '%s sent
   tx %s
 ' "$label" "$LAST_TX"
-}
-
-return_value() {
-  local hash=$1
-  archive_receipt "$hash" || return 1
-  python3 "$SCRIPTS/tx_evidence.py" return-value "$PERIHELION_RECEIPTS_DIR/$hash.json" "$hash"
-}
-
-send_open_loan() {
-  local label=$1 buyer_key=$2 borrower_key=$3 buyer=$4 borrower=$5 reserve=$6 maturity=$7 rc
-  if resume_prior_tx "$label"; then
-    LAST_OPEN_ESCROW=$(return_value "$LAST_TX" | tr -d '"\r\n')
-    return
-  else
-    rc=$?
-    [ "$rc" -eq 1 ] || return 1
-  fi
-  local w="$WORK/$label"
-  mkdir -p "$w"
-  if ! "$S" contract invoke --build-only "${NET[@]}" --source "$buyer_key" \
-    --id "$COVER" -- open_loan --borrower "$borrower" --buyer "$buyer" \
-    --reserve "$reserve" --maturity "$maturity" >"$w/bare.b64" 2>"$w/build.err"; then
-    { echo "$label: build-only failed"; cat "$w/build.err"; } >&2
-    return 1
-  fi
-  tr -d '\r\n' <"$w/bare.b64" >"$w/bare.clean"
-  if ! "$S" tx simulate "${NET[@]}" --source-account "$buyer_key" \
-    <"$w/bare.clean" >"$w/sim.b64" 2>"$w/sim.err"; then
-    { echo "$label: simulation failed"; cat "$w/sim.err"; } >&2
-    return 1
-  fi
-  tr -d '\r\n' <"$w/sim.b64" >"$w/sim.clean"
-  if ! "$S" tx decode --input single-base64 "$w/sim.clean" --output json \
-    >"$w/sim.json" 2>"$w/decode.err"; then
-    { echo "$label: tx decode failed"; cat "$w/decode.err"; } >&2
-    return 1
-  fi
-  if ! STELLAR="$S" python3 "$SCRIPTS/soroban_auth.py" "$borrower_key" \
-    "$w/sim.json" --network "$CHAIN_NETWORK" \
-    --network-passphrase "$NETWORK_PASSPHRASE" >"$w/signed.json" 2>"$w/auth.err"; then
-    { echo "$label: auth signing failed"; cat "$w/auth.err"; } >&2
-    return 1
-  fi
-  if ! "$S" tx encode --input json "$w/signed.json" >"$w/authsig.b64" 2>"$w/encode.err"; then
-    { echo "$label: tx encode failed"; cat "$w/encode.err"; } >&2
-    return 1
-  fi
-  if ! "$S" tx sign "${NET[@]}" --sign-with-key "$buyer_key" \
-    <"$w/authsig.b64" >"$w/envelope.b64" 2>"$w/sign.err"; then
-    { echo "$label: envelope signing failed"; cat "$w/sign.err"; } >&2
-    return 1
-  fi
-  tx_run_input "$label" "$w/envelope.b64" "$S" tx send "${NET[@]}" >/dev/null
-  LAST_OPEN_ESCROW=$(return_value "$LAST_TX" | tr -d '"\r\n')
 }
 
 ensure_receipt() {
@@ -1700,66 +1041,18 @@ print("\t".join([tx_hash, caller, str(ledger), created_at]))
 PY
 }
 
-holder_xlm_stroops() {
-  local holder=$1 json ledger
-  json=$(curl -sf -m 30 "$HORIZON/accounts/$holder") || return 1
-  ledger=$(curl -sf -m 30 "$HORIZON/ledgers?order=desc&limit=1") || return 1
-  printf '%s' "$json" | python3 -c '
-import json, sys
-from decimal import Decimal
-d = json.load(sys.stdin)
-records = json.loads(sys.argv[1])["_embedded"]["records"]
-base_reserve = records[0]["base_reserve_in_stroops"]
-counts = [d[key] for key in ("subentry_count", "num_sponsoring", "num_sponsored")]
-if type(base_reserve) is not int or base_reserve <= 0 or any(type(n) is not int or n < 0 for n in counts):
-    raise SystemExit("invalid Horizon reserve fields")
-subentries, sponsoring, sponsored = counts
-reserve_units = 2 + subentries + sponsoring - sponsored
-if reserve_units < 0:
-    raise SystemExit("invalid Horizon reserve units")
-native, = [b for b in d["balances"] if b["asset_type"] == "native"]
-available = (Decimal(native["balance"]) - Decimal(native["selling_liabilities"])) * 10000000
-if not available.is_finite() or available != available.to_integral_value():
-    raise SystemExit("invalid Horizon native balance")
-print(int(available) - reserve_units * base_reserve)' "$ledger"
-}
-
 preflight_demo_funding() {
   local count=${1:-4} holder bal required deficit
   [ "$count" -gt 0 ] || return 0
-  holder=$(addr tidelock-holder) || { echo "tidelock-holder key is missing; cannot fund fresh demo accounts" >&2; return 1; }
-  bal=$(holder_xlm_stroops "$holder") || { echo "could not read tidelock-holder $holder XLM balance from Horizon" >&2; return 1; }
+  holder=$(addr "$HOLDER_KEY") || { echo "$HOLDER_KEY key is missing; cannot fund fresh demo accounts" >&2; return 1; }
+  bal=$(holder_xlm_stroops "$holder") || { echo "could not read $HOLDER_KEY $holder XLM balance from Horizon" >&2; return 1; }
   required=$((count * ACCOUNT_FUNDING_STROOPS + HOLDER_FEE_BUDGET_STROOPS))
   if [ "$bal" -lt "$required" ]; then
     deficit=$((required - bal))
-    echo "insufficient tidelock-holder XLM for fresh demo accounts: available $(fmt_amt "$bal") XLM, required $(fmt_amt "$required") XLM ($count accounts x $(fmt_amt "$ACCOUNT_FUNDING_STROOPS") XLM + $(fmt_amt "$HOLDER_FEE_BUDGET_STROOPS") XLM fee budget); deficit $(fmt_amt "$deficit") XLM" >&2
+    echo "insufficient $HOLDER_KEY XLM for fresh demo accounts: available $(fmt_amt "$bal") XLM, required $(fmt_amt "$required") XLM ($count accounts x $(fmt_amt "$ACCOUNT_FUNDING_STROOPS") XLM + $(fmt_amt "$HOLDER_FEE_BUDGET_STROOPS") XLM fee budget); deficit $(fmt_amt "$deficit") XLM" >&2
     return 1
   fi
-  echo "tidelock-holder XLM preflight: available $(fmt_amt "$bal") XLM, required $(fmt_amt "$required") XLM for $count accounts at $(fmt_amt "$ACCOUNT_FUNDING_STROOPS") XLM each"
-}
-
-new_account() {
-  local key=$1 a
-  if ! a=$("$S" keys address "$key" 2>/dev/null); then
-    if [ "$NETWORK" = local ]; then
-      if ! "$S" keys generate "$key" "${NET[@]}" >/dev/null 2>"$WORK/keygen.err"; then
-        { echo "could not generate demo key $key"; cat "$WORK/keygen.err"; } >&2
-        return 1
-      fi
-    else
-      if ! "$S" keys generate "$key" >/dev/null 2>"$WORK/keygen.err"; then
-        { echo "could not generate demo key $key"; cat "$WORK/keygen.err"; } >&2
-        return 1
-      fi
-    fi
-    a=$("$S" keys address "$key")
-  fi
-  tx_run "fund_${key}_xlm" tx_new_send create-account "${NET[@]}" --source tidelock-holder \
-    --destination "$a" --starting-balance "$ACCOUNT_FUNDING_STROOPS" >/dev/null || return 1
-  journal demo_account_funded key="$key" address="$a" payer=tidelock-holder xlmStroops="$ACCOUNT_FUNDING_STROOPS"
-  printf 'Fresh demo account %s %s funding sent for %s XLM from tidelock-holder (no public faucet)\n  tx %s\n' \
-    "$key" "$a" "$(fmt_amt "$ACCOUNT_FUNDING_STROOPS")" "$LAST_TX" >&2
-  printf '%s\n' "$a"
+  echo "$HOLDER_KEY XLM preflight: available $(fmt_amt "$bal") XLM, required $(fmt_amt "$required") XLM for $count accounts at $(fmt_amt "$ACCOUNT_FUNDING_STROOPS") XLM each"
 }
 
 wait_for_maturity() {
@@ -1817,6 +1110,7 @@ verify_note_executable_live || exit 1
 verify_note_reserve_live || exit 1
 GOVERNOR_WASM_HASH=$(require_live_contract_hash governor "$GOVERNOR" poolGovernor) || exit 1
 COVER_WASM_HASH=$(require_live_contract_hash cover "$COVER" cover) || exit 1
+CONTROLLER_WASM_HASH=$(require_live_contract_hash "issuer controller" "$CONTROLLER" issuerController) || exit 1
 NOTE_WASM_HASH=$(require_live_contract_hash note "$NOTE_ADDR" note) || exit 1
 if [ "$(view_checked "$GOVERNOR" note | tr -d '"\r\n')" != "$NOTE_ADDR" ]; then
   echo "governor note() does not equal NOTE_ADDR $NOTE_ADDR" >&2
@@ -1853,12 +1147,12 @@ done
 if [ "${ACCOUNTS_READY:-}" != 1 ]; then
   preflight_demo_funding "$missing_accounts" || exit 1
   required_holder_usdc=$((TOTAL_BUYER_USDC + RESERVE_D + MAX_TOPUP))
-  holder_usdc=$(usdc_balance "$HOLDER_ADDRESS") || fail "could not read tidelock-holder USDC balance"
-  check_ge "tidelock-holder USDC preflight" "$holder_usdc" "$required_holder_usdc"
+  holder_usdc=$(usdc_balance "$HOLDER_ADDRESS") || fail "could not read $HOLDER_KEY USDC balance"
+  check_ge "$HOLDER_KEY USDC preflight" "$holder_usdc" "$required_holder_usdc"
   required_pool_usdc=$((3 * LOAN_AMOUNT))
   pool_cash=$(usdc_balance "$POOL") || fail "could not read pool USDC balance"
   check_ge "market pool USDC available for three loans" "$pool_cash" "$required_pool_usdc"
-  echo "Funding preflight: tidelock-holder USDC $(fmt_amt "$holder_usdc") >= required $(fmt_amt "$required_holder_usdc") ($(fmt_amt "$TOTAL_BUYER_USDC") buyer reserves + $(fmt_amt "$RESERVE_D") Loan D reserve + $(fmt_amt "$MAX_TOPUP") fixed stranger max_topup); pool USDC $(fmt_amt "$pool_cash") >= required $(fmt_amt "$required_pool_usdc")"
+  echo "Funding preflight: $HOLDER_KEY USDC $(fmt_amt "$holder_usdc") >= required $(fmt_amt "$required_holder_usdc") ($(fmt_amt "$TOTAL_BUYER_USDC") buyer reserves + $(fmt_amt "$RESERVE_D") Loan D reserve + $(fmt_amt "$MAX_TOPUP") fixed stranger max_topup); pool USDC $(fmt_amt "$pool_cash") >= required $(fmt_amt "$required_pool_usdc")"
   if [ -z "${BUYER:-}" ]; then BUYER=$(new_account "$BUYER_KEY"); save_progress; fi
   if [ -z "${BUYER_D:-}" ]; then BUYER_D=$(new_account "$BUYER_D_KEY"); save_progress; fi
   if [ -z "${BORROWER:-}" ]; then BORROWER=$(new_account "$BORROWER_KEY"); save_progress; fi
@@ -1894,25 +1188,25 @@ if [ "${ACCOUNTS_READY:-}" != 1 ]; then
   row_tx "Fresh stranger $STRANGER opened a GATED trustline" stranger_gated_trust \
     tx_new_send change-trust "${NET[@]}" --source "$STRANGER_KEY" --line "$TGATE"
   row_tx "Issuer authorized buyer $BUYER on GATED" buyer_gated_auth \
-    tx_new_send set-trustline-flags "${NET[@]}" --source tidelock-gissuer \
+    tx_new_send set-trustline-flags "${NET[@]}" --source "$GISSUER_KEY" \
     --trustor "$BUYER" --asset "$TGATE" --set-authorize
   row_tx "Issuer authorized Loan D buyer $BUYER_D on GATED" buyerD_gated_auth \
-    tx_new_send set-trustline-flags "${NET[@]}" --source tidelock-gissuer \
+    tx_new_send set-trustline-flags "${NET[@]}" --source "$GISSUER_KEY" \
     --trustor "$BUYER_D" --asset "$TGATE" --set-authorize
   row_tx "Issuer authorized borrower $BORROWER on GATED" borrower_gated_auth \
-    tx_new_send set-trustline-flags "${NET[@]}" --source tidelock-gissuer \
+    tx_new_send set-trustline-flags "${NET[@]}" --source "$GISSUER_KEY" \
     --trustor "$BORROWER" --asset "$TGATE" --set-authorize
   row_tx "Issuer minted GATED to borrower $BORROWER for three loans" borrower_gated_mint \
-    tx_new_send payment "${NET[@]}" --source tidelock-gissuer --destination "$BORROWER" \
+    tx_new_send payment "${NET[@]}" --source "$GISSUER_KEY" --destination "$BORROWER" \
     --asset "$TGATE" --amount "$TOTAL_GATED"
-  row_tx "Liquidity account tidelock-holder sent USDC to buyer $BUYER for Loan C and the isolation loan" buyer_usdc_fund \
-    tx_new_send payment "${NET[@]}" --source tidelock-holder --destination "$BUYER" \
+  row_tx "Liquidity account $HOLDER_KEY sent USDC to buyer $BUYER for Loan C and the isolation loan" buyer_usdc_fund \
+    tx_new_send payment "${NET[@]}" --source "$HOLDER_KEY" --destination "$BUYER" \
     --asset "$USDC_ASSET" --amount "$TOTAL_BUYER_USDC"
-  row_tx "Liquidity account tidelock-holder sent USDC to Loan D buyer $BUYER_D" buyerD_usdc_fund \
-    tx_new_send payment "${NET[@]}" --source tidelock-holder --destination "$BUYER_D" \
+  row_tx "Liquidity account $HOLDER_KEY sent USDC to Loan D buyer $BUYER_D" buyerD_usdc_fund \
+    tx_new_send payment "${NET[@]}" --source "$HOLDER_KEY" --destination "$BUYER_D" \
     --asset "$USDC_ASSET" --amount "$RESERVE_D"
-  row_tx "Liquidity account tidelock-holder sent the fixed max_topup to stranger $STRANGER" loanD_stranger_fund \
-    tx_new_send payment "${NET[@]}" --source tidelock-holder --destination "$STRANGER" \
+  row_tx "Liquidity account $HOLDER_KEY sent the fixed max_topup to stranger $STRANGER" loanD_stranger_fund \
+    tx_new_send payment "${NET[@]}" --source "$HOLDER_KEY" --destination "$STRANGER" \
     --asset "$USDC_ASSET" --amount "$MAX_TOPUP"
   LOAN_D_STRANGER_FUND_TX=$LAST_TX
   LOAN_D_MAX_TOPUP=$MAX_TOPUP
@@ -1927,7 +1221,7 @@ if [ "${ACCOUNTS_READY:-}" != 1 ]; then
   check_eq "stranger GATED authorization" "$(gated_authorized "$STRANGER")" "false"
   ACCOUNTS_READY=1
   save_progress
-  echo "Setup checks passed: buyer $BUYER holds $(fmt_amt "$TOTAL_BUYER_USDC") USDC, buyerD $BUYER_D holds $(fmt_amt "$RESERVE_D") USDC, borrower $BORROWER holds $(fmt_amt "$TOTAL_GATED") GATED, stranger $STRANGER holds $(fmt_amt "$MAX_TOPUP") USDC funded by tidelock-holder $HOLDER_ADDRESS and is not authorized on GATED"
+  echo "Setup checks passed: buyer $BUYER holds $(fmt_amt "$TOTAL_BUYER_USDC") USDC, buyerD $BUYER_D holds $(fmt_amt "$RESERVE_D") USDC, borrower $BORROWER holds $(fmt_amt "$TOTAL_GATED") GATED, stranger $STRANGER holds $(fmt_amt "$MAX_TOPUP") USDC funded by $HOLDER_KEY $HOLDER_ADDRESS and is not authorized on GATED"
 fi
 
 getvar() {
@@ -2110,7 +1404,7 @@ cancel_funded_escrow() {
   usdc_before=$(usdc_balance "$buyer") || fail "could not read buyer USDC before cancel"
   cancel_label="${label}_cancel_r${attempt}"
   row_tx "Loan $label: buyer cancel request sent for Funded escrow $escrow" "$cancel_label" \
-    contract_invoke "${NET[@]}" --source "$buyer_key" --id "$escrow" -- cancel
+    invoke_with_fee_margin "${NET[@]}" --source "$buyer_key" --id "$escrow" -- cancel
   check_eq "Loan $label canceled escrow status" "$(escrow_status "$escrow")" "Settled"
   check_eq "Loan $label canceled escrow USDC balance" "$(usdc_balance "$escrow")" "0"
   usdc_after=$(usdc_balance "$buyer") || fail "could not read buyer USDC after cancel"
@@ -2216,9 +1510,10 @@ execute_loan_open() {
     escrow=$(getvar "$escrow_var")
     mat=$(getvar "LOAN_${loan}_MATURITY")
     if [ -z "$(getvar "LOAN_${loan}_AUTH_TX")" ]; then
-      row_tx "Loan $label: issuer authorization request sent for escrow $escrow" "$auth_label" \
-        contract_invoke "${NET[@]}" --source tidelock-gissuer --id "$GATED" -- \
-        set_authorized --id "$escrow" --authorize true
+      authorize_loan_escrow "$auth_label" "$escrow" "$buyer_key" || fail "$auth_label failed"
+      printf 'Loan %s: buyer asked the issuer controller to authorize escrow %s
+  tx %s
+' "$label" "$escrow" "$LAST_TX"
       setvar "LOAN_${loan}_AUTH_TX" "$LAST_TX"
       save_progress
     fi
@@ -2226,7 +1521,7 @@ execute_loan_open() {
       check_eq "Loan $label escrow GATED authorization" "$(gated_authorized "$escrow")" "true"
       setvar "LOAN_${loan}_AUTH_VERIFIED" true
       save_progress
-      print_outcome "Loan $label: issuer authorized escrow $escrow on GATED (measured true)"
+      print_outcome "Loan $label: the issuer controller authorized escrow $escrow on GATED because its cover is approved (measured true)"
     fi
     if [ -n "$(getvar "LOAN_${loan}_BORROW_TX")" ]; then
       if [ "$(getvar "LOAN_${loan}_OPEN_VERIFIED")" != true ]; then
@@ -2244,10 +1539,7 @@ execute_loan_open() {
       continue
     fi
     open_rc=0
-    export CONTRACT_EXTRA_AUTH_KEY="$buyer_key"
-    tx_run "$borrow_label" contract_invoke "${NET[@]}" --source "$borrower_key" --id "$escrow" -- \
-      open --collateral_amount "$COLLATERAL" --borrow_amount "$LOAN_AMOUNT" >/dev/null || open_rc=$?
-    unset CONTRACT_EXTRA_AUTH_KEY
+    send_escrow_open "$borrow_label" "$borrower_key" "$buyer_key" "$escrow" "$COLLATERAL" "$LOAN_AMOUNT" || open_rc=$?
     if [ "$open_rc" -ne 0 ]; then
       if loan_open_refused_late "$loan" "$escrow" "$mat" "$borrow_label"; then
         echo "Loan $label: contract refused open at or after maturity for Funded escrow $escrow; buyer cancels and this loan starts again"
@@ -2318,6 +1610,7 @@ write_run_record() {
   NOTE_WASM_HASH=$(require_live_contract_hash note "$NOTE_ADDR" note) || return 1
   GOVERNOR_WASM_HASH=$(require_live_contract_hash governor "$GOVERNOR" poolGovernor) || return 1
   COVER_WASM_HASH=$(require_live_contract_hash cover "$COVER" cover) || return 1
+  CONTROLLER_WASM_HASH=$(require_live_contract_hash "issuer controller" "$CONTROLLER" issuerController) || return 1
   local escrow
   for escrow in "${ESCROW_C:-}" "${ESCROW_D:-}" "${ESCROW_I:-}"; do
     if [ -n "$escrow" ]; then
@@ -2420,8 +1713,8 @@ recheck_isolation() {
 # Issuer actions: freeze Loan C's escrow and claw back Loan D's GATED.
 if [ -z "${LOAN_C_FREEZE_TX:-}" ]; then
   row_tx "Loan C deauthorize request sent" loanC_deauthorize \
-    contract_invoke "${NET[@]}" --source tidelock-gissuer --id "$GATED" -- \
-    set_authorized --id "$ESCROW_C" --authorize false
+    invoke_with_fee_margin "${NET[@]}" --source "$GISSUER_KEY" --id "$CONTROLLER" -- \
+    set_authorized --addr "$ESCROW_C" --authorize false
   LOAN_C_FREEZE_TX=$LAST_TX
   LOAN_C_FREEZE_LEDGER=$(receipt_ledger "$LAST_TX") || fail "could not read Loan C freeze ledger"
   LOAN_C_FREEZE_AT=$(receipt_time "$LAST_TX") || fail "could not read Loan C freeze time"
@@ -2441,9 +1734,26 @@ if [ -z "${LOAN_C_FREEZE_VERIFIED:-}" ]; then
   save_progress
   print_outcome "Loan C: escrow $ESCROW_C deauthorized on GATED: authorization true -> false, GATED balance $(fmt_amt "$COLLATERAL") unchanged; receipt time $LOAN_C_FREEZE_AT (ledger $LOAN_C_FREEZE_LEDGER) is before maturity $mat_c"
 fi
+# The cover stays approved, yet nobody but the issuer can undo the freeze.
+if [ -z "${LOAN_C_FREEZE_KEPT:-}" ] && [ -z "${LOAN_C_REAUTH_TX:-}" ] && [ -z "$(journal_tx_info loanC_reauthorize)" ]; then
+  sim_rc=0
+  "$S" contract invoke "${NET[@]}" --source "$STRANGER_KEY" --send=no --id "$CONTROLLER" -- \
+    authorize_escrow --cover "$COVER" --escrow "$ESCROW_C" >"$WORK/unfreeze.out" 2>"$WORK/unfreeze.err" || sim_rc=$?
+  if [ "$sim_rc" -eq 0 ]; then
+    fail "simulation (not sent): a stranger could authorize frozen escrow $ESCROW_C"
+  fi
+  if ! grep -qF 'Error(Contract, #3)' "$WORK/unfreeze.err"; then
+    cat "$WORK/unfreeze.err" >&2
+    fail "simulation (not sent): stranger authorize_escrow on frozen escrow $ESCROW_C did not fail with IssuerDecides"
+  fi
+  LOAN_C_FREEZE_KEPT=true
+  journal simulation_rejected label=loanC_stranger_authorize_while_frozen reason=IssuerDecides escrow="$ESCROW_C"
+  save_progress
+  print_outcome "Simulation (not sent): a stranger asked the issuer controller to authorize frozen escrow $ESCROW_C again and was refused with IssuerDecides"
+fi
 if [ -z "${LOAN_D_CLAWBACK_TX:-}" ]; then
   row_tx "Loan D clawback request sent" loanD_clawback \
-    contract_invoke "${NET[@]}" --source tidelock-gissuer --id "$GATED" -- \
+    invoke_with_fee_margin "${NET[@]}" --source "$GISSUER_KEY" --id "$CONTROLLER" -- \
     clawback --from "$ESCROW_D" --amount "$COLLATERAL"
   LOAN_D_CLAWBACK_TX=$LAST_TX
   LOAN_D_CLAWBACK_LEDGER=$(receipt_ledger "$LAST_TX") || fail "could not read Loan D clawback ledger"
@@ -2498,7 +1808,7 @@ wait_for_maturity "$(getvar LOAN_C_MATURITY)"
 
 # Loan C: stranger settles the frozen escrow after maturity.
 if [ -z "${LOAN_C_SETTLE_TX:-}" ] && [ -n "$(journal_tx_info loanC_settle)" ]; then
-  tx_run loanC_settle contract_invoke "${NET[@]}" --source "$STRANGER_KEY" --id "$ESCROW_C" --     settle --caller "$STRANGER" --max_topup 0 >/dev/null || fail "could not recover confirmed loanC_settle"
+  tx_run loanC_settle invoke_with_fee_margin "${NET[@]}" --source "$STRANGER_KEY" --id "$ESCROW_C" -- settle --caller "$STRANGER" --max_topup 0 >/dev/null || fail "could not recover confirmed loanC_settle"
   LOAN_C_SETTLE_TX=$LAST_TX
   LOAN_C_SETTLE_LEDGER=$(receipt_ledger "$LAST_TX") || fail "could not read recovered Loan C settle ledger"
   LOAN_C_SETTLE_AT=$(receipt_time "$LAST_TX") || fail "could not read recovered Loan C settle time"
@@ -2535,7 +1845,7 @@ if [ -z "${LOAN_C_SETTLE_TX:-}" ]; then
   fi
   check_eq "Loan C escrow status immediately before settle" "$current_status" "Open"
   settle_rc=0
-  tx_run loanC_settle contract_invoke "${NET[@]}" --source "$STRANGER_KEY" --id "$ESCROW_C" -- \
+  tx_run loanC_settle invoke_with_fee_margin "${NET[@]}" --source "$STRANGER_KEY" --id "$ESCROW_C" -- \
     settle --caller "$STRANGER" --max_topup 0 >/dev/null || settle_rc=$?
   if [ "$settle_rc" -ne 0 ]; then
     after_fail_status=$(escrow_status "$ESCROW_C" 2>/dev/null || true)
@@ -2619,7 +1929,7 @@ if [ -z "${LOAN_C_BUYER_USDC_BEFORE_CLAIM:-}" ]; then
 fi
 if [ -z "${LOAN_C_CLAIM_CASH_TX:-}" ]; then
   row_tx "Loan C claim cash request sent" loanC_claim_cash \
-    contract_invoke "${NET[@]}" --source "$BUYER_KEY" --id "$ESCROW_C" -- claim
+    invoke_with_fee_margin "${NET[@]}" --source "$BUYER_KEY" --id "$ESCROW_C" -- claim
   LOAN_C_CLAIM_CASH_TX=$LAST_TX
   LOAN_C_CLAIM_CASH_LEDGER=$(receipt_ledger "$LAST_TX") || fail "could not read Loan C cash claim ledger"
   save_progress
@@ -2649,8 +1959,8 @@ fi
 # Loan C: issuer reauthorizes, then a second claim delivers the shares.
 if [ -z "${LOAN_C_REAUTH_TX:-}" ]; then
   row_tx "Loan C reauthorize request sent" loanC_reauthorize \
-    contract_invoke "${NET[@]}" --source tidelock-gissuer --id "$GATED" -- \
-    set_authorized --id "$ESCROW_C" --authorize true
+    invoke_with_fee_margin "${NET[@]}" --source "$GISSUER_KEY" --id "$CONTROLLER" -- \
+    set_authorized --addr "$ESCROW_C" --authorize true
   LOAN_C_REAUTH_TX=$LAST_TX
   LOAN_C_REAUTH_LEDGER=$(receipt_ledger "$LAST_TX") || fail "could not read Loan C reauthorize ledger"
   save_progress
@@ -2681,7 +1991,7 @@ if [ -z "${LOAN_C_REAUTH_VERIFIED:-}" ]; then
 fi
 if [ -z "${LOAN_C_CLAIM_SHARES_TX:-}" ]; then
   row_tx "Loan C claim shares request sent" loanC_claim_shares \
-    contract_invoke "${NET[@]}" --source "$BUYER_KEY" --id "$ESCROW_C" -- claim
+    invoke_with_fee_margin "${NET[@]}" --source "$BUYER_KEY" --id "$ESCROW_C" -- claim
   LOAN_C_CLAIM_SHARES_TX=$LAST_TX
   LOAN_C_CLAIM_SHARES_LEDGER=$(receipt_ledger "$LAST_TX") || fail "could not read Loan C shares claim ledger"
   save_progress
@@ -2708,7 +2018,7 @@ fi
 wait_for_maturity "$(getvar LOAN_D_MATURITY)"
 
 if [ -z "${LOAN_D_SETTLE_TX:-}" ] && [ -n "$(journal_tx_info loanD_settle)" ]; then
-  tx_run loanD_settle contract_invoke "${NET[@]}" --source "$STRANGER_KEY" --id "$ESCROW_D" --     settle --caller "$STRANGER" --max_topup "$LOAN_D_MAX_TOPUP" >/dev/null || fail "could not recover confirmed loanD_settle"
+  tx_run loanD_settle invoke_with_fee_margin "${NET[@]}" --source "$STRANGER_KEY" --id "$ESCROW_D" -- settle --caller "$STRANGER" --max_topup "$LOAN_D_MAX_TOPUP" >/dev/null || fail "could not recover confirmed loanD_settle"
   LOAN_D_SETTLE_TX=$LAST_TX
   LOAN_D_SETTLE_LEDGER=$(receipt_ledger "$LAST_TX") || fail "could not read recovered Loan D settle ledger"
   LOAN_D_SETTLE_AT=$(receipt_time "$LAST_TX") || fail "could not read recovered Loan D settle time"
@@ -2748,7 +2058,7 @@ if [ -z "${LOAN_D_SETTLE_TX:-}" ]; then
   fi
   check_eq "Loan D escrow status immediately before settle" "$current_status" "Open"
   settle_rc=0
-  tx_run loanD_settle contract_invoke "${NET[@]}" --source "$STRANGER_KEY" --id "$ESCROW_D" -- \
+  tx_run loanD_settle invoke_with_fee_margin "${NET[@]}" --source "$STRANGER_KEY" --id "$ESCROW_D" -- \
     settle --caller "$STRANGER" --max_topup "$LOAN_D_MAX_TOPUP" >/dev/null || settle_rc=$?
   if [ "$settle_rc" -ne 0 ]; then
     after_fail_status=$(escrow_status "$ESCROW_D" 2>/dev/null || true)
