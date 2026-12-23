@@ -11,7 +11,13 @@ scripts/testnet/gate_ctl.log
 scripts/testnet/gate_a.local.*
 scripts/testnet/gate_f.local.*
 scripts/testnet/demo.local.txs
+scripts/testnet/submissions/
+scripts/testnet/fresh*.log
+scripts/testnet/fresh*.env.lock
+scripts/testnet/fresh*.jsonl
 deployments/local-demo.json
+deployments/runs-fresh/active-*.json
+deployments/runs-fresh/active-*.lock
 scripts/local/local.env
 scripts/local/local.log
 scripts/local/local.txs

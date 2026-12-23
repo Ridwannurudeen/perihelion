@@ -5,7 +5,7 @@
 # authoritative ready ledger (request ledger + 17,280) in the run record.
 #
 # Usage: NETWORK=local RUN=<run> scripts/demo-request.sh
-#        make demo-request NETWORK=local RUN=<run>
+#        make demo-request NETWORK=testnet MARKET=fresh RUN=<run>
 set -euo pipefail
 
 NETWORK=${NETWORK:-}
@@ -45,6 +45,13 @@ while [ $# -gt 0 ]; do
 done
 SCRIPTS=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPTS/.." && pwd)
+# shellcheck source=tx-recovery.sh
+# shellcheck disable=SC1091
+source "$SCRIPTS/tx-recovery.sh"
+# shellcheck source=demo-lib.sh
+# shellcheck disable=SC1091
+source "$SCRIPTS/demo-lib.sh"
+select_demo_market || exit 2
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 if [ -f "$HOME/.cargo/env" ]; then
   # shellcheck disable=SC1091
@@ -56,20 +63,8 @@ if [ -z "$S" ]; then
 fi
 [ -n "$S" ] || { echo "stellar CLI not found; set STELLAR or install stellar-cli 30.0.1" >&2; exit 1; }
 export STELLAR="$S"
-preflight() {
-  local missing=0
-  command -v python3 >/dev/null || { echo "preflight: python3 is required" >&2; missing=1; }
-  if command -v python3 >/dev/null; then
-    python3 -c 'import cryptography' 2>/dev/null || {
-      echo "preflight: Python cryptography is missing; run: python3 -m pip install -r scripts/requirements.txt" >&2
-      missing=1
-    }
-  fi
-  command -v curl >/dev/null || { echo "preflight: curl is required" >&2; missing=1; }
-  [ "$missing" = 0 ] || exit 1
-}
-preflight
-RUNS_DIR=${PERIHELION_RUNS_DIR:-$ROOT/deployments/runs}
+preflight_demo
+RUNS_DIR=${PERIHELION_RUNS_DIR:-$(demo_runs_dir)}
 [ -n "$RUN_ID" ] || { echo "RUN=<run> is required; explicit run selection is mandatory" >&2; exit 1; }
 if [ -n "${REQUEST_TX_FILTER:-}" ] && [[ ! $REQUEST_TX_FILTER =~ ^[0-9a-f]{64}$ ]]; then
   echo "--request-tx '$REQUEST_TX_FILTER' is not a transaction hash" >&2; exit 1
@@ -99,6 +94,7 @@ for path in sorted(glob.glob(os.path.join(runs_dir, "*", "run.json"))):
     cover = (record.get("contracts") or {}).get("cover")
     cancelled = {item["requestTx"] for item in record.get("cancellations") or [] if item.get("requestTx")}
     attempts = {}
+    failed_txs = set()
     journal_path = os.path.join(os.path.dirname(path), "journal.jsonl")
     if os.path.exists(journal_path):
         with open(journal_path, encoding="utf-8") as f:
@@ -109,11 +105,21 @@ for path in sorted(glob.glob(os.path.join(runs_dir, "*", "run.json"))):
                     # The journal separates a torn append before writing
                     # new entries. Only complete records authorize submission.
                     continue
-                if entry.get("label") != "request_redeem" or entry.get("action") not in ("tx_signed", "tx", "tx_confirmed"):
+                if entry.get("label") != "request_redeem":
+                    continue
+                action = entry.get("action")
+                if action == "tx_failed":
+                    failed_tx = str(entry.get("hash", ""))
+                    if re.fullmatch(r"[0-9a-f]{64}", failed_tx):
+                        failed_txs.add(failed_tx)
+                    continue
+                if action not in ("tx_signed", "tx", "tx_confirmed"):
                     continue
                 tx = entry.get("hash", "")
                 if not re.fullmatch(r"[0-9a-f]{64}", tx) or tx in cancelled:
                     continue
+                if action == "tx_confirmed":
+                    failed_txs.discard(tx)
                 if entry.get("network") != network or entry.get("holder") != holder or entry.get("cover", cover) != cover:
                     sys.exit(f"request tx {tx} has no matching network, holder and cover identity in {journal_path}")
                 attempt = attempts.setdefault(tx, {})
@@ -123,6 +129,7 @@ for path in sorted(glob.glob(os.path.join(runs_dir, "*", "run.json"))):
                     if key in attempt and attempt[key] != entry[key]:
                         sys.exit(f"conflicting {key} evidence for request tx {tx} in {journal_path}")
                     attempt[key] = entry[key]
+    attempts = {tx: evidence for tx, evidence in attempts.items() if tx not in failed_txs}
     if len(attempts) > 1:
         sys.exit(f"multiple uncancelled request transactions in {journal_path}; reconcile manually")
     previous_tx = next(iter(attempts), "")
@@ -193,6 +200,7 @@ mkdir -p "$PERIHELION_RECEIPTS_DIR"
 # shellcheck source=testnet/gate_a.sh
 # shellcheck disable=SC1091
 PERIHELION_GATE_A_MUTATING_SOURCE=1 source "$SCRIPTS/testnet/gate_a.sh"
+ADMIN_KEY="$KEY_PREFIX-admin"
 source "$SCRIPTS/demo-redemption.sh"
 export STELLAR="$S"
 
@@ -233,16 +241,18 @@ REQUEST_LEDGER=""
 REQUEST_AT=""
 
 recover_receipt() {
-  local h=$1
-  if tx_ledger_fields "$h"; then
+  local h=$1 rc=0
+  tx_recover_unknown request_redeem "$h" "$PERIHELION_RECEIPTS_DIR/request_redeem.signed" || rc=$?
+  if [ "$rc" -eq 0 ]; then
     REQUEST_LEDGER=$TX_LEDGER
     REQUEST_AT=$TX_AT
     REQUEST_HASH=$h
     archive_receipt "$h" || true
     return 0
   fi
-  journal tx_receipt_unavailable label=request_redeem hash="$h"
-  echo "request tx $h was already signed but its receipt is unavailable; not resubmitting" >&2
+  if [ "$rc" -eq 2 ] || [ "$rc" -eq 3 ]; then
+    return 2
+  fi
   return 1
 }
 
@@ -252,8 +262,15 @@ if [ -n "$PREV_HASH" ]; then
     exit 1
   fi
   echo "Recovering previously signed request tx $PREV_HASH from the run journal"
-  recover_receipt "$PREV_HASH" || exit 1
-else
+  rc=0
+  recover_receipt "$PREV_HASH" || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    PREV_HASH=""
+  elif [ "$rc" -ne 0 ]; then
+    exit 1
+  fi
+fi
+if [ -z "$PREV_HASH" ]; then
   # Revalidate holder, authorization and backing immediately before requesting.
   AMOUNT=$(num "$NOTE_TARGET" balance --id "$HOLDER" 2>/dev/null | tr -d '"\r\n' || true)
   if [[ ! $AMOUNT =~ ^[0-9]+$ ]] || [ "$AMOUNT" -le 0 ]; then
@@ -462,7 +479,7 @@ journal request_confirmed run="$RUN_ID" holder="$HOLDER" hash="$REQUEST_HASH" re
 echo "Persisted confirmed redemption request $REQUEST_HASH (ready ledger $READY_LEDGER)."
 
 STRANGER_KEY=$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print((r.get("accounts") or {}).get("stranger",{}).get("key",""))' "$RECORD_PATH")
-caller_key=tidelock-admin
+caller_key=$ADMIN_KEY
 caller_addr=$(addr "$caller_key")
 if [ -n "$STRANGER_KEY" ] && [ "$("$S" keys address "$STRANGER_KEY" 2>/dev/null || true)" = "$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print((r.get("accounts") or {}).get("stranger",{}).get("address",""))' "$RECORD_PATH")" ]; then
   caller_key=$STRANGER_KEY
@@ -586,4 +603,4 @@ echo "Recorded redemption request in $RECORD_PATH"
 echo "  request tx    $REQUEST_HASH (ledger $REQUEST_LEDGER at $REQUESTED_AT)"
 echo "  burned NOTE   $AMOUNT; min payout $MIN_PAYOUT GATED; pooled $POOLED_NOTES NOTE / $POOLED_GATED GATED"
 echo "  ready ledger  $READY_LEDGER (17,280 ledgers later)"
-echo "Next: make demo-complete NETWORK=$NETWORK RUN=$RUN_ID REQUEST_TX=$REQUEST_HASH"
+echo "Next: make demo-complete $(demo_make_args) RUN=$RUN_ID REQUEST_TX=$REQUEST_HASH"
