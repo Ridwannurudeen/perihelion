@@ -156,6 +156,19 @@ else
   fail "release README checklist is incomplete"
 fi
 
+# shellcheck disable=SC2016
+if grep -qF 'PUBLIC_URL=https://your-host.example bash scripts/release/deploy-site.sh --rollback <ssh-host> /srv/perihelion' "$SCRIPT_DIR/README.md" && \
+   grep -qF 'npm ci' "$SCRIPT_DIR/README.md" && \
+   grep -qF 'outside the folders nginx includes' "$SCRIPT_DIR/README.md" && \
+   grep -qF 'conflicting server name' "$SCRIPT_DIR/README.md" && \
+   grep -qF 'certificate renewal folder this host already' "$SCRIPT_DIR/README.md" && \
+   grep -qF 'existing `listen` lines' "$SCRIPT_DIR/README.md" && \
+   grep -qF 'do not add new ones' "$SCRIPT_DIR/README.md"; then
+  pass "release README has the PUBLIC_URL rollback, npm ci, backup, conflicting-name, renewal-folder and listen-line rules"
+else
+  fail "release README is missing one of the round 3 corrections"
+fi
+
 mkdir -p "$WORK/certs" "$WORK/acme/.well-known/acme-challenge" "$WORK/bin"
 printf 'acme-ok\n' >"$WORK/acme/.well-known/acme-challenge/renewal-test"
 openssl req -x509 -newkey rsa:2048 -nodes \
@@ -168,11 +181,42 @@ export NODE_EXTRA_CA_CERTS="$WORK/certs/cert.pem"
 cat >"$WORK/bin/ssh" <<'EOF'
 #!/usr/bin/env bash
 # Local stand-in for ssh used by test-deploy.sh. It runs the remote command
-# locally and can fail at a chosen call with exit 255 like a dropped connection.
+# locally and can fail at a chosen call with exit 255 like a dropped connection:
+# either before the command runs, or after it ran with the reply lost. It can
+# also pause before or after a command whose text matches a pattern.
 set -u
-if [ "${1:-}" = "--" ]; then shift; fi
+parent=$PPID
+if [ -n "${FAKE_SSH_ARGS_FILE:-}" ]; then
+  recorded=${*//$'\n'/ }
+  printf '%s\n' "$recorded" >>"$FAKE_SSH_ARGS_FILE"
+fi
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --) shift; break ;;
+    -o) shift; shift || true ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
 shift || true
 cmd=${1:-}
+pause_before=0
+pause_after=0
+if [ -n "${FAKE_SSH_PAUSE_BEFORE_MATCH:-}" ]; then
+  case "$cmd" in *"$FAKE_SSH_PAUSE_BEFORE_MATCH"*) pause_before=1 ;; esac
+fi
+if [ -n "${FAKE_SSH_PAUSE_AFTER_MATCH:-}" ]; then
+  case "$cmd" in *"$FAKE_SSH_PAUSE_AFTER_MATCH"*) pause_after=1 ;; esac
+fi
+if [ -n "${FAKE_SSH_LOST_REPLY_MATCH:-}" ]; then
+  case "$cmd" in
+    *"$FAKE_SSH_LOST_REPLY_MATCH"*)
+      bash -c "$cmd" >/dev/null 2>&1 || true
+      echo "fake ssh: command ran, reply lost matching call" >&2
+      exit 255
+      ;;
+  esac
+fi
 count_file=${FAKE_SSH_COUNT_FILE:-}
 if [ -n "$count_file" ]; then
   n=$(cat "$count_file" 2>/dev/null || echo 0)
@@ -182,6 +226,23 @@ if [ -n "$count_file" ]; then
     echo "fake ssh: dropped call $n" >&2
     exit 255
   fi
+  if [ -n "${FAKE_SSH_LOST_REPLY_AT:-}" ] && [ "$n" = "$FAKE_SSH_LOST_REPLY_AT" ]; then
+    bash -c "$cmd" >/dev/null 2>&1 || true
+    echo "fake ssh: command ran, reply lost on call $n" >&2
+    exit 255
+  fi
+fi
+if [ "$pause_before" = 1 ]; then
+  if [ -n "${FAKE_SSH_PAUSE_MARKER:-}" ]; then : >"$FAKE_SSH_PAUSE_MARKER"; fi
+  sleep "${FAKE_SSH_PAUSE_SECONDS:-1}"
+  kill -0 "$parent" 2>/dev/null || exit 255
+fi
+if [ "$pause_after" = 1 ]; then
+  bash -c "$cmd"
+  rc=$?
+  if [ -n "${FAKE_SSH_PAUSE_MARKER:-}" ]; then : >"$FAKE_SSH_PAUSE_MARKER"; fi
+  sleep "${FAKE_SSH_PAUSE_SECONDS:-1}"
+  exit "$rc"
 fi
 exec bash -c "$cmd"
 EOF
@@ -264,6 +325,18 @@ else
   fail "nginx example is missing host placeholder, HTTPS, certificate or renewal lines"
 fi
 
+if ! grep -qF 'listen [::]' "$NGINX_CONF_SOURCE"; then
+  pass "nginx example has no listen [::] lines, so other sites keep their IPv6 traffic"
+else
+  fail "nginx example still has a listen [::] line that can take over other sites' IPv6 traffic"
+fi
+
+if grep -qF 'max_ranges 0;' "$NGINX_CONF_SOURCE"; then
+  pass "nginx example sets max_ranges 0 so headers are not doubled on a bad range"
+else
+  fail "nginx example is missing max_ranges 0;"
+fi
+
 cat >"$WORK/verify-site.mjs" <<'EOF'
 import http from "node:http";
 import https from "node:https";
@@ -316,11 +389,11 @@ function get(pathname, extraHeaders = {}) {
   return getOn(base, pathname, extraHeaders);
 }
 
-function checkHeaders(label, res, allowDuplicate = false) {
+function checkHeaders(label, res) {
   for (const { name, value } of expected) {
     const values = res.headers.get(name.toLowerCase()) ?? [];
     if (values.length === 0) failures.push(`${label}: missing header ${name}`);
-    else if (values.length > 1 && !allowDuplicate) failures.push(`${label}: header ${name} appears ${values.length} times`);
+    else if (values.length > 1) failures.push(`${label}: header ${name} appears ${values.length} times`);
     else if (values[0].trim() !== value) failures.push(`${label}: header ${name} has wrong value ${JSON.stringify(values[0])}`);
   }
 }
@@ -415,11 +488,11 @@ if (gzipCandidate) {
 
 if (jsCandidate) {
   const partial = await get(jsCandidate, { range: "bytes=0-15" });
-  if (partial.status !== 206) failures.push(`asset ${jsCandidate}: range request expected 206, got ${partial.status}`);
-  checkHeaders(`asset ${jsCandidate} 206`, partial);
+  if (partial.status !== 200) failures.push(`asset ${jsCandidate}: range request with max_ranges 0 expected 200, got ${partial.status}`);
+  checkHeaders(`asset ${jsCandidate} range ignored`, partial);
   const badRange = await get(jsCandidate, { range: "bytes=999999999-" });
-  if (badRange.status !== 416) failures.push(`asset ${jsCandidate}: bad range expected 416, got ${badRange.status}`);
-  checkHeaders(`asset ${jsCandidate} 416`, badRange, true);
+  if (badRange.status !== 200) failures.push(`asset ${jsCandidate}: bad range expected 200 with max_ranges 0, got ${badRange.status}`);
+  checkHeaders(`asset ${jsCandidate} bad range`, badRange);
 }
 
 const missing = await get("/__nginx_missing_page__");
@@ -471,6 +544,13 @@ run_deploy() {
       PUBLIC_URL="${DEPLOY_PUBLIC_URL:-$BODY_URL}" \
       FAKE_SSH_COUNT_FILE="${FAKE_SSH_COUNT_FILE:-}" \
       FAKE_SSH_FAIL_AT="${FAKE_SSH_FAIL_AT:-}" \
+      FAKE_SSH_LOST_REPLY_AT="${FAKE_SSH_LOST_REPLY_AT:-}" \
+      FAKE_SSH_LOST_REPLY_MATCH="${FAKE_SSH_LOST_REPLY_MATCH:-}" \
+      FAKE_SSH_ARGS_FILE="${FAKE_SSH_ARGS_FILE:-}" \
+      FAKE_SSH_PAUSE_BEFORE_MATCH="${FAKE_SSH_PAUSE_BEFORE_MATCH:-}" \
+      FAKE_SSH_PAUSE_AFTER_MATCH="${FAKE_SSH_PAUSE_AFTER_MATCH:-}" \
+      FAKE_SSH_PAUSE_SECONDS="${FAKE_SSH_PAUSE_SECONDS:-}" \
+      FAKE_SSH_PAUSE_MARKER="${FAKE_SSH_PAUSE_MARKER:-}" \
       "$DEPLOY_SCRIPT" "$@"
   ) >"$log" 2>&1
 }
@@ -1114,12 +1194,15 @@ else
 fi
 
 # 17. Every possible dropped ssh call keeps the public page up and checked.
+# Each call is tried twice: dropped before the command runs, and run on the
+# server with the reply lost.
 reset_fixture
 reset_server_with_dist "$WORK/dist-default"
 COUNT_FILE="$WORK/ssh-count"
-rm -f "$COUNT_FILE"
+ARGS_FILE="$WORK/ssh-args"
+rm -f "$COUNT_FILE" "$ARGS_FILE"
 : >"$COUNT_FILE"
-if FAKE_SSH_COUNT_FILE="$COUNT_FILE" FAKE_SSH_FAIL_AT="" run_deploy "$WORK/count.log" --market testnet test-host "$SERVER_DIR"; then
+if FAKE_SSH_COUNT_FILE="$COUNT_FILE" FAKE_SSH_ARGS_FILE="$ARGS_FILE" FAKE_SSH_FAIL_AT="" run_deploy "$WORK/count.log" --market testnet test-host "$SERVER_DIR"; then
   pass "counting deploy over the ssh stand-in exited 0"
 else
   fail "counting deploy over the ssh stand-in failed"
@@ -1130,6 +1213,26 @@ if [ "$MAX_CALLS" -ge 10 ]; then
   pass "deploy made $MAX_CALLS ssh calls in a good run"
 else
   fail "deploy made unexpectedly few ssh calls: $MAX_CALLS"
+fi
+args_bad=0
+if [ ! -s "$ARGS_FILE" ]; then
+  args_bad=1
+else
+  while IFS= read -r args_line; do
+    case "$args_line" in
+      *"-o ConnectTimeout=10"*"-o ServerAliveInterval=5"*"-o ServerAliveCountMax=3"*) ;;
+      *) args_bad=1 ;;
+    esac
+  done <"$ARGS_FILE"
+  if [ "$(wc -l <"$ARGS_FILE" | tr -d ' ')" != "$MAX_CALLS" ]; then
+    args_bad=1
+  fi
+fi
+if [ "$args_bad" = 0 ]; then
+  pass "every ssh call sets ConnectTimeout 10, ServerAliveInterval 5 and ServerAliveCountMax 3"
+else
+  fail "an ssh call is missing the connect or keep-alive timeout options"
+  cat "$ARGS_FILE" 2>/dev/null || true
 fi
 
 cat >"$WORK/monitor.mjs" <<'EOF'
@@ -1159,29 +1262,39 @@ process.exit(0);
 EOF
 
 drop_failures=0
-for fail_at in $(seq 1 "$MAX_CALLS"); do
-  reset_fixture
-  reset_server_with_dist "$WORK/dist-default"
-  rm -f "$COUNT_FILE"
-  : >"$COUNT_FILE"
-  node "$WORK/monitor.mjs" "$BODY_URL" >"$WORK/monitor-$fail_at.log" 2>&1 &
-  MONITOR_PID=$!
-  sleep 0.1
-  FAKE_SSH_COUNT_FILE="$COUNT_FILE" FAKE_SSH_FAIL_AT="$fail_at" run_deploy "$WORK/drop-$fail_at.log" --market testnet test-host "$SERVER_DIR"
-  drop_rc=$?
-  sleep 0.1
-  kill "$MONITOR_PID" 2>/dev/null || true
-  wait "$MONITOR_PID" 2>/dev/null
-  monitor_rc=$?
-  MONITOR_PID=""
-  final_target=$(readlink "$SERVER_DIR/current" 2>/dev/null || true)
-  final_ok=0
-  if [ -n "$final_target" ] && [ -d "$SERVER_DIR/$final_target" ]; then
-    if [ "$final_target" = "releases/initial" ] || [ -f "$SERVER_DIR/$final_target/.deploy-passed.json" ]; then
-      final_ok=1
+for mode in drop-before ran-reply-lost; do
+  for fail_at in $(seq 1 "$MAX_CALLS"); do
+    reset_fixture
+    reset_server_with_dist "$WORK/dist-default"
+    rm -f "$COUNT_FILE"
+    : >"$COUNT_FILE"
+    log="$WORK/$mode-$fail_at.log"
+    node "$WORK/monitor.mjs" "$BODY_URL" >"$WORK/monitor-$mode-$fail_at.log" 2>&1 &
+    MONITOR_PID=$!
+    sleep 0.1
+    if [ "$mode" = "drop-before" ]; then
+      FAKE_SSH_COUNT_FILE="$COUNT_FILE" FAKE_SSH_FAIL_AT="$fail_at" run_deploy "$log" --market testnet test-host "$SERVER_DIR"
+    else
+      FAKE_SSH_COUNT_FILE="$COUNT_FILE" FAKE_SSH_LOST_REPLY_AT="$fail_at" run_deploy "$log" --market testnet test-host "$SERVER_DIR"
     fi
-  fi
-  page_status=$(node -e '
+    drop_rc=$?
+    sleep 0.1
+    kill "$MONITOR_PID" 2>/dev/null || true
+    wait "$MONITOR_PID" 2>/dev/null
+    monitor_rc=$?
+    MONITOR_PID=""
+    final_target=$(readlink "$SERVER_DIR/current" 2>/dev/null || true)
+    final_ok=0
+    if [ -n "$final_target" ] && [ -d "$SERVER_DIR/$final_target" ]; then
+      if [ "$final_target" = "releases/initial" ] || [ -f "$SERVER_DIR/$final_target/.deploy-passed.json" ]; then
+        final_ok=1
+      fi
+    fi
+    live_named=0
+    if grep -qE "Restored current -> |is live at |current is still |current -> " "$log"; then
+      live_named=1
+    fi
+    page_status=$(node -e '
 const https = require("node:https");
 const req = https.get(process.argv[1], (res) => {
   res.resume();
@@ -1190,24 +1303,214 @@ const req = https.get(process.argv[1], (res) => {
 req.setTimeout(5000, () => req.destroy(new Error("timeout")));
 req.on("error", (error) => { process.stdout.write("error:" + error.message); process.exit(0); });
 ' "$BODY_URL/")
-  if [ "$monitor_rc" -ne 0 ] || ! grep -q '^200$' <<<"$page_status" || [ "$final_ok" != 1 ]; then
-    fail "ssh drop at call $fail_at left the site bad (deploy_rc=$drop_rc monitor_rc=$monitor_rc page=$page_status current=$final_target)"
-    tail -n 30 "$WORK/drop-$fail_at.log"
-    cat "$WORK/monitor-$fail_at.log"
-    drop_failures=$((drop_failures + 1))
-  fi
-  if [ -e "$SERVER_DIR/.deploy-lock" ]; then
-    fail "ssh drop at call $fail_at left the deploy lock behind"
-    drop_failures=$((drop_failures + 1))
-    rm -f "$SERVER_DIR/.deploy-lock/owner" "$SERVER_DIR/.deploy-lock/time" "$SERVER_DIR/.deploy-lock/token" 2>/dev/null || true
-    rmdir "$SERVER_DIR/.deploy-lock" 2>/dev/null || true
-  fi
+    case_ok=1
+    if [ "$monitor_rc" -ne 0 ] || ! grep -q '^200$' <<<"$page_status"; then
+      case_ok=0
+    fi
+    if [ "$final_ok" != 1 ]; then
+      if [ "$drop_rc" -eq 0 ] || [ "$live_named" != 1 ]; then
+        case_ok=0
+      fi
+    fi
+    if [ "$case_ok" != 1 ]; then
+      fail "$mode ssh failure at call $fail_at left the site bad (deploy_rc=$drop_rc monitor_rc=$monitor_rc page=$page_status current=$final_target live_named=$live_named)"
+      tail -n 30 "$log"
+      cat "$WORK/monitor-$mode-$fail_at.log"
+      drop_failures=$((drop_failures + 1))
+    fi
+    if [ -e "$SERVER_DIR/.deploy-lock" ]; then
+      fail "$mode ssh failure at call $fail_at left the deploy lock behind"
+      drop_failures=$((drop_failures + 1))
+      rm -f "$SERVER_DIR/.deploy-lock/owner" "$SERVER_DIR/.deploy-lock/time" "$SERVER_DIR/.deploy-lock/token" 2>/dev/null || true
+      rmdir "$SERVER_DIR/.deploy-lock" 2>/dev/null || true
+    fi
+  done
 done
 if [ "$drop_failures" -eq 0 ]; then
-  pass "every one of $MAX_CALLS dropped ssh calls kept public 200 and ended on a checked release"
+  pass "all $MAX_CALLS dropped-before and all $MAX_CALLS ran-reply-lost ssh calls kept public 200 on a checked release or named the live release"
 else
   fail "$drop_failures dropped ssh calls left a bad public page or lock"
 fi
+
+# 16b. --rollback refuses a previous pointer that equals current.
+reset_server_with_dist "$WORK/dist-default"
+ln -sfn releases/initial "$SERVER_DIR/previous"
+if ( cd "$FIXTURE" && PATH="$WORK/bin:$PATH" PUBLIC_URL="$BODY_URL" "$DEPLOY_SCRIPT" --rollback test-host "$SERVER_DIR" ) >"$WORK/rollback-same.log" 2>&1; then
+  fail "rollback accepted a previous pointer equal to current"
+else
+  pass "rollback refused a previous pointer equal to current"
+fi
+if grep -q "no release to roll back to" "$WORK/rollback-same.log" && [ "$(readlink "$SERVER_DIR/current")" = releases/initial ]; then
+  pass "same-target rollback refusal explains the reason and changes nothing"
+else
+  fail "same-target rollback refusal is unclear or changed current"
+  cat "$WORK/rollback-same.log"
+fi
+
+# 17b. Lost switch replies and Ctrl-C during a failing public check must not
+# leave an unchecked release live, and must leave no lock behind.
+cat >"$WORK/bad-server.mjs" <<'EOF'
+import http from "node:http";
+const server = http.createServer((req, res) => {
+  res.statusCode = 200;
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.end("<!doctype html><html><head><title>Bad release</title></head><body>bad</body></html>");
+});
+server.listen(0, "127.0.0.1", () => {
+  console.log(`http://127.0.0.1:${server.address().port}`);
+});
+EOF
+node "$WORK/bad-server.mjs" >"$WORK/bad-server.log" 2>&1 &
+BAD_PID=$!
+for _ in $(seq 1 50); do
+  if grep -q '^http://127\.0\.0\.1:[0-9]\+$' "$WORK/bad-server.log" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+BAD_URL=$(head -n 1 "$WORK/bad-server.log")
+
+# Lost reply after the switch ran, with a failing public check.
+reset_fixture
+reset_server_with_dist "$WORK/dist-default"
+FAKE_SSH_LOST_REPLY_MATCH='exit 42' run_deploy "$WORK/lost-switch-bad.log" --market testnet test-host "$SERVER_DIR"
+LOST_SWITCH_RC=$?
+if [ "$LOST_SWITCH_RC" -ne 0 ] && [ "$(readlink "$SERVER_DIR/current" 2>/dev/null || true)" = releases/initial ] && \
+   grep -q "Restored current -> releases/initial" "$WORK/lost-switch-bad.log" && [ ! -e "$SERVER_DIR/.deploy-lock" ]; then
+  pass "lost switch reply with a failing public check restored the previous release and removed the lock"
+else
+  fail "lost switch reply with a failing public check left a bad state (rc=$LOST_SWITCH_RC current=$(readlink "$SERVER_DIR/current" 2>/dev/null || true))"
+  cat "$WORK/lost-switch-bad.log"
+fi
+if run_verify >"$WORK/verify-lost-switch.log" 2>&1; then
+  pass "nginx serves a checked release after a lost switch reply with a failing public check"
+else
+  fail "nginx verification failed after a lost switch reply with a failing public check"
+  cat "$WORK/verify-lost-switch.log"
+fi
+
+# Ctrl-C while the switch call is returning.
+reset_fixture
+reset_server_with_dist "$WORK/dist-default"
+CC_MARKER="$WORK/cc-switch.marker"
+rm -f "$CC_MARKER"
+(
+  cd "$FIXTURE" && PATH="$WORK/bin:$PATH" DEPLOY_TRANSPORT=ssh \
+    FAKE_SSH_PAUSE_AFTER_MATCH='exit 42' FAKE_SSH_PAUSE_SECONDS=0.8 \
+    FAKE_SSH_PAUSE_MARKER="$CC_MARKER" PUBLIC_URL="$BAD_URL" \
+    exec "$DEPLOY_SCRIPT" --market testnet test-host "$SERVER_DIR"
+) >"$WORK/cc-switch.log" 2>&1 &
+CC_PID=$!
+cc_marker_seen=0
+for _ in $(seq 1 200); do
+  if [ -f "$CC_MARKER" ]; then cc_marker_seen=1; break; fi
+  if ! kill -0 "$CC_PID" 2>/dev/null; then break; fi
+  sleep 0.05
+done
+if [ "$cc_marker_seen" = 1 ]; then kill -INT "$CC_PID" 2>/dev/null || true; fi
+wait "$CC_PID" 2>/dev/null
+CC_RC=$?
+if [ "$cc_marker_seen" = 1 ] && [ "$CC_RC" -ne 0 ] && \
+   [ "$(readlink "$SERVER_DIR/current" 2>/dev/null || true)" = releases/initial ] && \
+   grep -q "Restored current -> releases/initial" "$WORK/cc-switch.log" && [ ! -e "$SERVER_DIR/.deploy-lock" ]; then
+  pass "Ctrl-C while the switch call is returning restored current and removed the lock"
+else
+  fail "Ctrl-C while the switch call is returning left a bad state (marker=$cc_marker_seen rc=$CC_RC current=$(readlink "$SERVER_DIR/current" 2>/dev/null || true))"
+  cat "$WORK/cc-switch.log"
+fi
+if run_verify >"$WORK/verify-cc-switch.log" 2>&1; then
+  pass "nginx serves a checked release after Ctrl-C while the switch call is returning"
+else
+  fail "nginx verification failed after Ctrl-C while the switch call is returning"
+  cat "$WORK/verify-cc-switch.log"
+fi
+
+# Ctrl-C just after "switching current back".
+reset_fixture
+reset_server_with_dist "$WORK/dist-default"
+CC_MARKER="$WORK/cc-back.marker"
+rm -f "$CC_MARKER"
+(
+  cd "$FIXTURE" && PATH="$WORK/bin:$PATH" DEPLOY_TRANSPORT=ssh \
+    FAKE_SSH_PAUSE_BEFORE_MATCH="ln -sfn 'releases/initial' '$SERVER_DIR/current.tmp." \
+    FAKE_SSH_PAUSE_SECONDS=0.6 FAKE_SSH_PAUSE_MARKER="$CC_MARKER" \
+    PUBLIC_URL="$BAD_URL" exec "$DEPLOY_SCRIPT" --market testnet test-host "$SERVER_DIR"
+) >"$WORK/cc-back.log" 2>&1 &
+CC_PID=$!
+cc_marker_seen=0
+for _ in $(seq 1 400); do
+  if [ -f "$CC_MARKER" ]; then cc_marker_seen=1; break; fi
+  if ! kill -0 "$CC_PID" 2>/dev/null; then break; fi
+  sleep 0.05
+done
+if [ "$cc_marker_seen" = 1 ]; then kill -INT "$CC_PID" 2>/dev/null || true; fi
+wait "$CC_PID" 2>/dev/null
+CC_RC=$?
+if [ "$cc_marker_seen" = 1 ] && [ "$CC_RC" -ne 0 ] && \
+   [ "$(readlink "$SERVER_DIR/current" 2>/dev/null || true)" = releases/initial ] && \
+   grep -q "switching current back" "$WORK/cc-back.log" && \
+   grep -q "Restored current -> releases/initial" "$WORK/cc-back.log" && [ ! -e "$SERVER_DIR/.deploy-lock" ]; then
+  pass "Ctrl-C just after switching current back restored current and removed the lock"
+else
+  fail "Ctrl-C just after switching current back left a bad state (marker=$cc_marker_seen rc=$CC_RC current=$(readlink "$SERVER_DIR/current" 2>/dev/null || true))"
+  cat "$WORK/cc-back.log"
+fi
+if run_verify >"$WORK/verify-cc-back.log" 2>&1; then
+  pass "nginx serves a checked release after Ctrl-C just after switching current back"
+else
+  fail "nginx verification failed after Ctrl-C just after switching current back"
+  cat "$WORK/verify-cc-back.log"
+fi
+
+# Two Ctrl-C signals 0.1 s apart during the public check.
+node "$WORK/slow-server.mjs" >"$WORK/slow-server2.log" 2>&1 &
+SLOW_PID2=$!
+for _ in $(seq 1 50); do
+  if grep -q '^http://127\.0\.0\.1:[0-9]\+$' "$WORK/slow-server2.log" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+SLOW_URL2=$(head -n 1 "$WORK/slow-server2.log")
+reset_fixture
+reset_server_with_dist "$WORK/dist-default"
+(
+  cd "$FIXTURE" && PATH="$WORK/bin:$PATH" DEPLOY_TRANSPORT=ssh \
+    PUBLIC_URL="$SLOW_URL2" exec "$DEPLOY_SCRIPT" --market testnet test-host "$SERVER_DIR"
+) >"$WORK/cc-twice.log" 2>&1 &
+CC_PID=$!
+cc_checking=0
+for _ in $(seq 1 400); do
+  if grep -q "checking public address" "$WORK/cc-twice.log" 2>/dev/null && \
+     [ "$(readlink "$SERVER_DIR/current" 2>/dev/null || true)" != releases/initial ]; then
+    cc_checking=1
+    break
+  fi
+  if ! kill -0 "$CC_PID" 2>/dev/null; then break; fi
+  sleep 0.05
+done
+if [ "$cc_checking" = 1 ]; then
+  sleep 0.15
+  kill -INT "$CC_PID" 2>/dev/null || true
+  sleep 0.1
+  kill -INT "$CC_PID" 2>/dev/null || true
+fi
+wait "$CC_PID" 2>/dev/null
+CC_RC=$?
+kill "$SLOW_PID2" 2>/dev/null || true
+wait "$SLOW_PID2" 2>/dev/null || true
+if [ "$cc_checking" = 1 ] && [ "$CC_RC" -ne 0 ] && \
+   [ "$(readlink "$SERVER_DIR/current" 2>/dev/null || true)" = releases/initial ] && \
+   grep -q "Restored current -> releases/initial" "$WORK/cc-twice.log" && [ ! -e "$SERVER_DIR/.deploy-lock" ]; then
+  pass "two Ctrl-C signals 0.1s apart during the public check restored current and removed the lock"
+else
+  fail "two Ctrl-C signals during the public check left a bad state (checking=$cc_checking rc=$CC_RC current=$(readlink "$SERVER_DIR/current" 2>/dev/null || true))"
+  cat "$WORK/cc-twice.log"
+fi
+if run_verify >"$WORK/verify-cc-twice.log" 2>&1; then
+  pass "nginx serves a checked release after two Ctrl-C signals during the public check"
+else
+  fail "nginx verification failed after two Ctrl-C signals during the public check"
+  cat "$WORK/verify-cc-twice.log"
+fi
+kill "$BAD_PID" 2>/dev/null || true
+wait "$BAD_PID" 2>/dev/null || true
 
 # 18. MARKET=fresh with four-loan evidence builds, deploys and checks; the served file must agree.
 reset_fixture

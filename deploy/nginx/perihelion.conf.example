@@ -11,6 +11,10 @@
 # releases/<release>; scripts/release/deploy-site.sh uploads into a new
 # releases/<release> folder and swaps that symlink in one step.
 #
+# Keep this site's existing listen lines and do not add new ones, so other
+# sites on a shared server keep their IPv6 traffic. The IPv4 listen lines below
+# show where each server block listens.
+#
 # The five security headers are set once in each server block. A location that
 # adds its own add_header would drop every inherited header, so cache policy
 # below is also set once from an nginx map based on the request URI.
@@ -28,7 +32,6 @@ map $uri $perihelion_cache_control {
 # Port 80 serves certificate renewal and sends every other request to HTTPS.
 server {
     listen 80;
-    listen [::]:80;
     server_name __PERIHELION_HOST__;
 
     add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://soroban-testnet.stellar.org https://horizon-testnet.stellar.org https://friendbot.stellar.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
@@ -52,7 +55,6 @@ server {
 
 server {
     listen 443 ssl;
-    listen [::]:443 ssl;
     server_name __PERIHELION_HOST__;
 
     ssl_certificate __SSL_CERTIFICATE__;
@@ -62,6 +64,10 @@ server {
     index index.html;
     autoindex off;
     charset utf-8;
+
+    # Ignore Range requests so an invalid byte range gets one normal 200 with
+    # each header once instead of a 416 with duplicated headers.
+    max_ranges 0;
 
     add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://soroban-testnet.stellar.org https://horizon-testnet.stellar.org https://friendbot.stellar.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;

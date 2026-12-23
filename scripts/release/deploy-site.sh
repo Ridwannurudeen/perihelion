@@ -186,6 +186,7 @@ case "$TRANSPORT" in
     exit 2
     ;;
 esac
+SSH_OPTIONS=(-o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3)
 
 step() {
   printf '==> %s\n' "$*"
@@ -219,7 +220,7 @@ remote_run() {
   if [ "$TRANSPORT" = local ]; then
     bash -c "$command"
   else
-    ssh -- "$SSH_HOST" "$command"
+    ssh "${SSH_OPTIONS[@]}" -- "$SSH_HOST" "$command"
   fi
 }
 
@@ -231,7 +232,7 @@ remote_readlink() {
       readlink "$target" || rc=$?
     fi
   else
-    out=$(ssh -- "$SSH_HOST" "if [ -L $quoted ]; then readlink $quoted; fi") || rc=$?
+    out=$(ssh "${SSH_OPTIONS[@]}" -- "$SSH_HOST" "if [ -L $quoted ]; then readlink $quoted; fi") || rc=$?
     if [ "$rc" -eq 0 ]; then
       printf '%s' "$out"
     fi
@@ -278,7 +279,7 @@ remote_switch() {
   remote_run "$command" || rc=$?
   case "$rc" in
     0) return 0 ;;
-    42) die "current changed since it was read (expected $expected); refusing to switch" ;;
+    42) SWITCHED=0; die "current changed since it was read (expected $expected); refusing to switch" ;;
     *) return "$rc" ;;
   esac
 }
@@ -305,7 +306,7 @@ upload_release() {
     cp -a "$source_dir/." "$target_dir/"
   else
     remote_run "mkdir -p $(shquote "$target_dir")"
-    tar -C "$source_dir" -cf - . | ssh -- "$SSH_HOST" "tar --no-same-owner --no-same-permissions -C $(shquote "$target_dir") -xf -"
+    tar -C "$source_dir" -cf - . | ssh "${SSH_OPTIONS[@]}" -- "$SSH_HOST" "tar --no-same-owner --no-same-permissions -C $(shquote "$target_dir") -xf -"
   fi
   perms_cmd="if [ \"\$(id -u)\" -eq 0 ]; then chown -R --reference=$(shquote "$REMOTE_DIR") $(shquote "$target_dir"); fi; chmod -R u=rwX,go=rX $(shquote "$target_dir"); find $(shquote "$target_dir") -type f -exec chmod u=rw,go=r {} +"
   remote_run "$perms_cmd"
@@ -349,6 +350,7 @@ LOCK_TOKEN=""
 SERVER_PID=""
 SERVER_LOG=""
 SWITCHED=0
+SWITCH_ATTEMPTED=0
 FINALIZED=0
 ABORTING=0
 RESTORE_TARGET=""
@@ -356,9 +358,10 @@ RELEASE_REL=""
 RELEASE_PATH=""
 PUBLIC_URL=${PUBLIC_URL:-}
 PUBLIC_URL_SET=${PUBLIC_URL:+1}
+CURRENT_TARGET=""
 
 acquire_lock() {
-  local owner stamp lock_cmd rc=0 out
+  local owner stamp lock_cmd rc=0 out verify_rc=0 remote_token=""
   owner="$(id -un 2>/dev/null || printf '%s' "${USER:-unknown}")@$(hostname 2>/dev/null || printf 'host') pid=$$"
   stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   LOCK_TOKEN="$$-$(date -u +%s)-${RANDOM:-0}"
@@ -377,6 +380,11 @@ printf '%s\n' $(shquote "$LOCK_TOKEN") > $(shquote "$REMOTE_LOCK_DIR/token")"
       die "another deploy holds the lock at $REMOTE_LOCK_DIR (owner and time are in that folder). If no deploy is running, clear it with: $CLEAR_LOCK_COMMAND"
       ;;
     *)
+      remote_token=$(remote_run "cat $(shquote "$REMOTE_LOCK_DIR/token") 2>/dev/null" 2>/dev/null) || verify_rc=$?
+      if [ "$verify_rc" -eq 0 ] && [ "$remote_token" = "$LOCK_TOKEN" ]; then
+        LOCK_HELD=1
+        return 0
+      fi
       die "ssh failed while creating the deploy lock (exit $rc): $out"
       ;;
   esac
@@ -413,10 +421,16 @@ release_lock_retry() {
 }
 
 print_recovery() {
-  local target=$1
+  local target=$1 live=""
   local recovery
   recovery="ln -sfn $(shquote "$target") $(shquote "$REMOTE_CURRENT.manual") && mv -Tf $(shquote "$REMOTE_CURRENT.manual") $(shquote "$REMOTE_CURRENT")"
   printf 'deploy-site: ERROR: could not restore current to %s and verify the public page.\n' "$target" >&2
+  live=$(remote_readlink "$REMOTE_CURRENT" 2>/dev/null || true)
+  if [ -n "$live" ]; then
+    printf 'deploy-site: current currently points at %s\n' "$live" >&2
+  else
+    printf 'deploy-site: current symlink could not be read\n' >&2
+  fi
   printf 'deploy-site: check the link with: ssh %s %s\n' "$SSH_HOST" "$(shquote "readlink $(shquote "$REMOTE_CURRENT")")" >&2
   printf 'deploy-site: recovery command: ssh %s %s\n' "$SSH_HOST" "$(shquote "$recovery")" >&2
   printf 'deploy-site: the pending link was kept, so the next run or --rollback finds the old target. New folder %s was not deleted.\n' "$RELEASE_PATH" >&2
@@ -447,6 +461,46 @@ remove_pending_best_effort() {
     if remote_run "rm -f $(shquote "$REMOTE_PENDING")" >/dev/null 2>&1; then
       return 0
     fi
+    sleep 0.2
+  done
+  return 1
+}
+
+remote_run_retry() {
+  local command=$1 tries=0
+  while [ "$tries" -lt 3 ]; do
+    tries=$((tries + 1))
+    if remote_run "$command"; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  return 1
+}
+
+remote_link_retry() {
+  local link=$1 target=$2 tries=0
+  while [ "$tries" -lt 3 ]; do
+    tries=$((tries + 1))
+    if remote_link "$link" "$target"; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  return 1
+}
+
+remote_readlink_retry() {
+  local target=$1 tries=0 out rc=0
+  while [ "$tries" -lt 3 ]; do
+    tries=$((tries + 1))
+    rc=0
+    out=$(remote_readlink "$target" 2>/dev/null) || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      printf '%s' "$out"
+      return 0
+    fi
+    sleep 0.2
   done
   return 1
 }
@@ -468,11 +522,23 @@ restore_after_failure() {
 abort_cleanup() {
   if [ "$ABORTING" = 0 ]; then
     ABORTING=1
-    trap - ERR INT TERM HUP
+    trap - ERR
+    trap '' INT TERM HUP
     set +e
     cleanup_server
+    if [ "$DRY_RUN" = 0 ] && [ "$FINALIZED" = 1 ]; then
+      printf 'deploy-site: release %s is live at %s and passed its check.\n' "$RELEASE_ID" "$RELEASE_REL" >&2
+    fi
     if [ "$DRY_RUN" = 0 ] && [ "$SWITCHED" = 1 ] && [ "$FINALIZED" = 0 ]; then
       restore_after_failure "$RESTORE_TARGET" 2>&1
+    elif [ "$DRY_RUN" = 0 ] && [ "$ROLLBACK" = 0 ] && [ "$FINALIZED" = 0 ] && [ -n "${RESTORE_TARGET:-}" ]; then
+      if remove_pending_best_effort; then
+        if [ "$SWITCH_ATTEMPTED" = 0 ]; then
+          printf 'deploy-site: current is still %s\n' "$RESTORE_TARGET" >&2
+        fi
+      else
+        printf 'deploy-site: pending link %s may remain; current was %s before this run\n' "$REMOTE_PENDING" "$RESTORE_TARGET" >&2
+      fi
     fi
     if [ "$LOCK_HELD" = 1 ]; then
       if ! release_lock_retry; then
@@ -484,14 +550,16 @@ abort_cleanup() {
 
 on_error() {
   local rc=$?
-  trap - ERR INT TERM HUP
+  trap - ERR
+  trap '' INT TERM HUP
   abort_cleanup
   exit "$rc"
 }
 
 on_signal() {
   local code=$1
-  trap - ERR INT TERM HUP
+  trap - ERR
+  trap '' INT TERM HUP
   abort_cleanup
   exit "$code"
 }
@@ -587,11 +655,13 @@ do_rollback() {
     target=$PENDING_TARGET
     used_pending=1
   elif [ -n "$PENDING_TARGET" ] && [ "$PENDING_TARGET" = "$CURRENT_TARGET" ]; then
-    if [ -n "$PREVIOUS_TARGET" ]; then
+    if [ -n "$PREVIOUS_TARGET" ] && [ "$PREVIOUS_TARGET" != "$CURRENT_TARGET" ]; then
       target=$PREVIOUS_TARGET
     fi
   else
-    target=$PREVIOUS_TARGET
+    if [ -n "$PREVIOUS_TARGET" ] && [ "$PREVIOUS_TARGET" != "$CURRENT_TARGET" ]; then
+      target=$PREVIOUS_TARGET
+    fi
   fi
   if [ -z "$target" ]; then
     die "no release to roll back to under $REMOTE_DIR; nothing changed"
@@ -962,6 +1032,7 @@ read_current_required
 read_state
 resolve_pending_state
 read_current_required
+RESTORE_TARGET=$CURRENT_TARGET
 
 TIMESTAMP=$(date -u +%Y%m%dT%H%M%SZ)
 BASE_ID="${TIMESTAMP}-${COMMIT}-$$"
@@ -979,7 +1050,6 @@ RELEASE_PATH="$REMOTE_DIR/$RELEASE_REL"
 step "uploading a new release folder $RELEASE_PATH"
 upload_release "$DIST_DIR" "$RELEASE_PATH"
 step "saved previous target $CURRENT_TARGET in $REMOTE_PENDING"
-RESTORE_TARGET=$CURRENT_TARGET
 remote_link "$REMOTE_PENDING" "$CURRENT_TARGET"
 read_pending=$(remote_readlink "$REMOTE_PENDING") || die "ssh failed while checking the pending link"
 if [ "$read_pending" != "$CURRENT_TARGET" ]; then
@@ -987,11 +1057,13 @@ if [ "$read_pending" != "$CURRENT_TARGET" ]; then
 fi
 
 step "switching current symlink to $RELEASE_REL (previous: $CURRENT_TARGET)"
-remote_switch "$REMOTE_CURRENT" "$RELEASE_REL" "$CURRENT_TARGET"
 SWITCHED=1
+SWITCH_ATTEMPTED=1
+remote_switch "$REMOTE_CURRENT" "$RELEASE_REL" "$CURRENT_TARGET"
 
 step "checking public address $PUBLIC_URL against web/dist"
 if ! node "$CHECK_SITE" "$PUBLIC_URL" --dist "$DIST_DIR"; then
+  trap '' INT TERM HUP
   step "public check failed; switching current back to $CURRENT_TARGET"
   trap - ERR
   ABORTING=1
@@ -1018,14 +1090,18 @@ fi
 # back before clearing pending.
 PASSED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 passed_cmd="printf '%s\n' $(shquote "{\"release\":\"$RELEASE_ID\",\"commit\":\"$COMMIT_FULL\",\"market\":\"$MARKET_ARG\",\"checkedAt\":\"$PASSED_AT\"}") > $(shquote "$RELEASE_PATH/.deploy-passed.json") && chmod 644 $(shquote "$RELEASE_PATH/.deploy-passed.json")"
-remote_run "$passed_cmd"
-remote_link "$REMOTE_PREVIOUS" "$CURRENT_TARGET"
-linkback=$(remote_readlink "$REMOTE_CURRENT") || die "ssh failed while reading current back"
+remote_run_retry "$passed_cmd" || die "ssh failed while writing the passed-check marker for $RELEASE_ID"
+remote_link_retry "$REMOTE_PREVIOUS" "$CURRENT_TARGET" || die "ssh failed while recording previous release $CURRENT_TARGET"
+linkback=$(remote_readlink_retry "$REMOTE_CURRENT") || die "ssh failed while reading current back"
 if [ "$linkback" != "$RELEASE_REL" ]; then
   die "current reads $linkback after switching, expected $RELEASE_REL"
 fi
 FINALIZED=1
 SWITCHED=0
-remote_run "rm -f $(shquote "$REMOTE_PENDING")"
-release_lock
+if ! remove_pending_best_effort; then
+  die "pending link $REMOTE_PENDING could not be cleared; release $RELEASE_ID is live at $RELEASE_REL and passed its check"
+fi
+if ! release_lock_retry; then
+  die "could not release deploy lock $REMOTE_LOCK_DIR. Clear it with: $CLEAR_LOCK_COMMAND"
+fi
 step "deployed release $RELEASE_ID; current -> $RELEASE_REL"

@@ -18,7 +18,9 @@ script never deletes a release folder and never removes the `current` link.
 
 1. On the server, run `nginx -T` and find the exact file, root, certificate
    lines and ACME path for this host. Copy that file and the site folder to a
-   backup. Note the status of each other site.
+   backup outside the folders nginx includes (for example
+   `/root/perihelion-nginx-backup`), so nginx never loads the backup as a
+   second configuration. Note the status of each other site.
    - If `nginx -T` fails: stop and fix the nginx configuration before changing
      anything.
    - If another site has no `server_name`: stop and note it. Do not replace
@@ -30,15 +32,17 @@ script never deletes a release folder and never removes the `current` link.
      `releases/initial`, and `/srv/perihelion/current/index.html` must exist.
    - If `current` is missing or is a plain folder: stop. The deploy script
      refuses to deploy without an existing `current` symlink.
-3. Edit only this site's server block. Keep its host name, 443 and certificate
-   lines and ACME location. Add the map, headers and locations from
+3. Edit only this site's server block. Keep its host name, its existing `listen` lines (do not add new ones), 443 and certificate lines and ACME location. Add the map, headers and locations from
    `deploy/nginx/perihelion.conf.example`, replace the four placeholders
    (`__PERIHELION_HOST__`, `__SSL_CERTIFICATE__`, `__SSL_CERTIFICATE_KEY__`,
-   `__ACME_WEBROOT__`), and set the root to `/srv/perihelion/current`. Run
-   `nginx -t`, then reload (not restart). Confirm that the old site still shows
-   and the other sites are unchanged.
-   - If `nginx -t` fails: restore the backup file and reload. Do not restart
-     nginx.
+   `__ACME_WEBROOT__`), and set the root to `/srv/perihelion/current`.
+   `__ACME_WEBROOT__` must be the certificate renewal folder this host already
+   uses, not a new one. Run `nginx -t`, then reload (not restart). It must pass
+   with no `conflicting server name` warning. Confirm that the old site still
+   shows and the other sites are unchanged.
+   - If `nginx -t` fails or prints `conflicting server name` (even when it
+     reports the syntax is ok): treat it as a failure, restore the backup file
+     and reload. Do not leave a duplicate block in an included folder.
    - If the old site does not show or another site changed: restore the backup
      file and reload.
    - Confirm `https://your-host.example/.well-known/acme-challenge/` reachability
@@ -46,17 +50,20 @@ script never deletes a release folder and never removes the `current` link.
 
 ## Build and deploy
 
-4. On clean `main`, delete `web/dist` first, then build with the market you
-   need:
+4. On clean `main`, delete `web/dist` first, install dependencies with `npm ci`,
+   then build with the market you need:
 
    ```bash
    rm -rf web/dist
    cd web
+   npm ci
    MARKET=fresh RELEASE_BUILD=1 SITE_URL=https://your-host.example npm run build
    ```
 
    Use `MARKET=` (empty) for the first testnet pool, or `MARKET=fresh` for the
-   fresh market. Confirm that the pool and cover ids in
+   fresh market. Building from an empty `web/dist` also keeps a hand-edited
+   route page or a stray text asset out of the bundle; the bundle checks cannot
+   tell either from normal page text. Confirm that the pool and cover ids in
    `web/dist/deployments/testnet.json` are the ones you expect, and that
    `web/dist/.release-build.json` names the current commit, the market, the
    same pool and cover ids, and a build time.
@@ -90,7 +97,7 @@ script never deletes a release folder and never removes the `current` link.
    loan evidence, confirm `/deployments/loan-evidence.json` equals the build
    file as well.
    - If any check fails: run
-     `bash scripts/release/deploy-site.sh --rollback <ssh-host> /srv/perihelion`
+     `PUBLIC_URL=https://your-host.example bash scripts/release/deploy-site.sh --rollback <ssh-host> /srv/perihelion`
      and verify the public page. The rollback uses `pending` first when an
      interrupted deploy left one, otherwise `previous`, which is only recorded
      after a release passed its check.
