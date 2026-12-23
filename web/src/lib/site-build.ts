@@ -36,6 +36,24 @@ export function marketFileForBuild(
     : "testnet.json";
 }
 
+/**
+ * A scratch deployment file for local preview builds only. Release builds
+ * always use the repository's deployments/ files.
+ */
+export function deploymentFileOverride(
+  value: string | undefined,
+  release: boolean,
+): string | null {
+  const trimmed = value?.trim() ?? "";
+  if (!trimmed) return null;
+  if (release) {
+    throw new Error(
+      "DEPLOYMENT_FILE is only for local preview or scratch builds; a release build reads deployments/testnet.json or deployments/fresh.json.",
+    );
+  }
+  return trimmed;
+}
+
 export function parseEvidenceForBuild(
   raw: string | null,
   release: boolean,

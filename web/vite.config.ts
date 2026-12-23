@@ -16,6 +16,7 @@ import {
 import type { Deployment } from "./src/lib/deployment.ts";
 import type { LiveProofReads, ProofQuery } from "./src/lib/liveProof.ts";
 import {
+  deploymentFileOverride,
   localDeploymentForBuild,
   marketFileForBuild,
   parseEvidenceForBuild,
@@ -35,10 +36,17 @@ const deploymentPath = (file: string) =>
 const MARKET_FILE = marketFileForBuild(process.env.MARKET, (file) =>
   existsSync(deploymentPath(file)),
 );
+const deploymentOverride = deploymentFileOverride(
+  process.env.DEPLOYMENT_FILE,
+  parseReleaseBuildFlag(process.env.RELEASE_BUILD) ||
+    process.env.CF_PAGES === "1",
+);
 
 const DEPLOYMENT_ROUTES: Record<string, string> = {
   // The site always loads this route, whichever market the build is for.
-  "/deployments/testnet.json": deploymentPath(MARKET_FILE),
+  "/deployments/testnet.json": deploymentOverride
+    ? path.resolve(deploymentOverride)
+    : deploymentPath(MARKET_FILE),
   "/deployments/local.json": fileURLToPath(
     new URL("../deployments/local.json", import.meta.url),
   ),

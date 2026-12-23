@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  deploymentFileOverride,
   localDeploymentForBuild,
   marketFileForBuild,
   parseEvidenceForBuild,
@@ -133,6 +134,17 @@ describe("release build inputs", () => {
     expect(parseTitleHistoryForBuild(VALID_TITLE_HISTORY, true)).toMatchObject({
       schemaVersion: 1,
     });
+  });
+
+  it("allows a scratch deployment file only outside release builds", () => {
+    expect(deploymentFileOverride(undefined, false)).toBeNull();
+    expect(deploymentFileOverride("   ", false)).toBeNull();
+    expect(deploymentFileOverride(" ../scratch/fresh.json ", false)).toBe(
+      "../scratch/fresh.json",
+    );
+    expect(() =>
+      deploymentFileOverride("../scratch/fresh.json", true),
+    ).toThrow(/DEPLOYMENT_FILE is only for local preview or scratch builds/);
   });
 
   it("uses one deployment file for the whole site", () => {

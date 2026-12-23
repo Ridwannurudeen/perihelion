@@ -63,6 +63,21 @@ const PENDING_STATES: Record<string, string> = {
     "Not recorded in the evidence file. Waits on a new pool with a price feed of at least 14 decimal places, the receipt token reserve, the deployed cover and governor, and the issuer's approval of the cover.",
 };
 
+const FRESH_PENDING_STATES: Record<string, string> = {
+  reserve: "The receipt reserve is applied on the new pool.",
+  deployment: "The cover, governor and escrow contracts are deployed on the new pool.",
+  authorization: "The issuer approved the cover for the share asset.",
+  origination: "The four covered loans have not run yet.",
+};
+
+function parseDeploymentPool(raw: unknown): string | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const contracts = (raw as { contracts?: unknown }).contracts;
+  if (typeof contracts !== "object" || contracts === null) return null;
+  const pool = (contracts as { pool?: unknown }).pool;
+  return typeof pool === "string" && /^C[A-Z2-7]{55}$/.test(pool) ? pool : null;
+}
+
 const SHORT_MONTHS = [
   "Jan",
   "Feb",
@@ -174,13 +189,17 @@ export default function Status({
           return [key, `${publicLoanSentence(publicLoans)}${paid ? ` ${paid}` : ""}`];
         }
       }
-      if (key === "demo") return [key, derivedDemo.detail];
+      if (key === "demo") {
+        return [key, isFresh && !evidence.loaded ? "The four covered loans have not run yet." : derivedDemo.detail];
+      }
       const exported =
         evidence.network === "testnet" ? evidence.states[key] : undefined;
-      return [key, exported ?? PENDING_STATES[key] ?? `${label}: pending`];
+      const pending = isFresh ? FRESH_PENDING_STATES : PENDING_STATES;
+      return [key, exported ?? pending[key] ?? `${label}: pending`];
     }),
   ) as Record<string, string>;
   const unlockAt = parseUnlockAt(deploymentRaw);
+  const deploymentPool = parseDeploymentPool(deploymentRaw);
   const opening = publicLoanSentence(publicLoans);
 
   return (
@@ -366,6 +385,11 @@ export default function Status({
           </tbody>
         </table>
         <p>
+          {deploymentPool ? (
+            <>
+              This page is built for pool <code>{deploymentPool}</code>.{" "}
+            </>
+          ) : null}
           The <a href="/app?network=testnet">testnet console</a> reads the
           pool, reserves, authorization and mock oracle prices live, including
           NOTE&apos;s price when listed.
@@ -471,9 +495,9 @@ export default function Status({
           demo role. All tokens are test assets with no real value.
         </p>
         <p>
-          The issuer controller test used a stand-in registry and a test asset.
-          Testing the issuer controller with the real share asset and the
-          actual cover on testnet remains open.
+          {isFresh
+            ? "The issuer controller is deployed on this market with the share asset and the cover approved."
+            : "The issuer controller test used a stand-in registry and a test asset. Testing the issuer controller with the real share asset and the actual cover on testnet remains open."}
         </p>
       </section>
     </>
