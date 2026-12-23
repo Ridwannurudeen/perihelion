@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import {
   formatPriceDisplay,
   readUspcReference,
+  UNAVAILABLE_MESSAGE,
   type ReferencePriceState,
 } from "./reference";
 
@@ -92,6 +93,7 @@ export function PriceReferencePanel({
 }
 
 export const REFRESH_INTERVAL_MS = 60_000;
+export const REQUEST_TIMEOUT_MS = 15_000;
 
 export function PriceReference({
   loader = defaultLoader,
@@ -102,21 +104,34 @@ export function PriceReference({
     status: "loading",
   });
   useEffect(() => {
-    const controller = new AbortController();
     let active = true;
+    let latestRequest = 0;
+    let controller: AbortController | null = null;
+    let requestTimeout: ReturnType<typeof setTimeout> | null = null;
     const load = () => {
-      loader(controller.signal)
-        .then((next) => {
-          if (active) setState(next);
+      if (controller) controller.abort();
+      if (requestTimeout !== null) clearTimeout(requestTimeout);
+      const request = ++latestRequest;
+      const next = new AbortController();
+      controller = next;
+      const timeout = setTimeout(() => {
+        if (!active || request !== latestRequest) return;
+        next.abort();
+        setState({ status: "unavailable", message: UNAVAILABLE_MESSAGE });
+      }, REQUEST_TIMEOUT_MS);
+      requestTimeout = timeout;
+      loader(next.signal)
+        .then((result) => {
+          if (!active || request !== latestRequest) return;
+          clearTimeout(timeout);
+          if (requestTimeout === timeout) requestTimeout = null;
+          setState(result);
         })
         .catch(() => {
-          if (active) {
-            setState({
-              status: "unavailable",
-              message:
-                "Stellar testnet did not answer, so no live price is shown.",
-            });
-          }
+          if (!active || request !== latestRequest) return;
+          clearTimeout(timeout);
+          if (requestTimeout === timeout) requestTimeout = null;
+          setState({ status: "unavailable", message: UNAVAILABLE_MESSAGE });
         });
     };
     setState({ status: "loading" });
@@ -125,7 +140,8 @@ export function PriceReference({
     return () => {
       active = false;
       clearInterval(timer);
-      controller.abort();
+      if (requestTimeout !== null) clearTimeout(requestTimeout);
+      if (controller) controller.abort();
     };
   }, [loader]);
   return <PriceReferencePanel state={state} />;

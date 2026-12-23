@@ -417,10 +417,22 @@ fn one_contract_cannot_count_as_two_sources() {
     let m = Market::new();
     let e = &m.cf.f.env;
     let s = Source::Sep40(m.cash_8.address.clone(), usd(e));
-    let other_key = Source::Sep40(m.cash_8.address.clone(), Asset::Stellar(m.cf.f.usdc.id.clone()));
+    let other_key = Source::Sep40(
+        m.cash_8.address.clone(),
+        Asset::Stellar(m.cf.f.usdc.id.clone()),
+    );
     let good = m.feed.rule(&m.cf.f.usdc.id).unwrap();
-    assert!(!deploys(e, vec![e, cash_rule(e, &m.cf.f.usdc.id, vec![e, s.clone(), s.clone()])]));
-    assert!(!deploys(e, vec![e, cash_rule(e, &m.cf.f.usdc.id, vec![e, s, other_key])]));
+    assert!(!deploys(
+        e,
+        vec![
+            e,
+            cash_rule(e, &m.cf.f.usdc.id, vec![e, s.clone(), s.clone()])
+        ]
+    ));
+    assert!(!deploys(
+        e,
+        vec![e, cash_rule(e, &m.cf.f.usdc.id, vec![e, s, other_key])]
+    ));
     assert!(!deploys(e, vec![e, good.clone(), good.clone()]));
     assert!(deploys(e, vec![e, good]));
 }
@@ -853,7 +865,9 @@ fn wrong_type_source_is_skipped_and_cannot_meet_min_sources() {
     let feed = GuardedFeedClient::new(e, &e.register(FEED_WASM, (vec![e, rule.clone()],)));
     assert_eq!(feed.status(&asset), Status::Live);
     assert_eq!(
-        feed.lastprice(&Asset::Stellar(asset.clone())).unwrap().price,
+        feed.lastprice(&Asset::Stellar(asset.clone()))
+            .unwrap()
+            .price,
         99_900_000_000_000
     );
     let mut strict = rule;
@@ -882,17 +896,23 @@ fn source_that_exhausts_the_budget_stops_the_price_call() {
     };
     let feed = GuardedFeedClient::new(e, &e.register(FEED_WASM, (vec![e, rule],)));
 
-    e.cost_estimate().budget().reset_limits(50_000_000, 20_000_000);
+    e.cost_estimate()
+        .budget()
+        .reset_limits(50_000_000, 20_000_000);
     assert_eq!(feed.status(&asset), Status::Live);
 
     source.burn(&true);
-    e.cost_estimate().budget().reset_limits(50_000_000, 20_000_000);
+    e.cost_estimate()
+        .budget()
+        .reset_limits(50_000_000, 20_000_000);
     let status = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| feed.status(&asset)));
     assert!(
         status.is_err(),
         "a source that uses the whole budget must stop the call, not yield a price"
     );
-    e.cost_estimate().budget().reset_limits(50_000_000, 20_000_000);
+    e.cost_estimate()
+        .budget()
+        .reset_limits(50_000_000, 20_000_000);
     let price = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         feed.lastprice(&Asset::Stellar(asset))
     }));
@@ -946,7 +966,9 @@ fn three_sources_with_one_wrong_high_low_or_missing() {
     s3.set(&0, &now, &14);
     assert_eq!(feed.status(&asset), Status::Live);
     assert_eq!(
-        feed.lastprice(&Asset::Stellar(asset.clone())).unwrap().price,
+        feed.lastprice(&Asset::Stellar(asset.clone()))
+            .unwrap()
+            .price,
         100_000_000_000_000
     );
 
@@ -976,9 +998,8 @@ fn storage_survives_90_idle_days_and_then_opens_a_loan() {
     let borrower = f.approved_holder(1_000 * SCALAR_7);
     let buyer = f.approved_holder(0);
     f.usdc.admin.mint(&buyer, &(1_000 * SCALAR_7));
-    let id = m
-        .cf
-        .open_loan(&borrower, &buyer, 1_000 * SCALAR_7, m.now() + 100 * DAY);
+    let id =
+        m.cf.open_loan(&borrower, &buyer, 1_000 * SCALAR_7, m.now() + 100 * DAY);
     let escrow = CoveredEscrowClient::new(e, &id);
     m.wait(90 * DAY);
     let now = m.now();
@@ -1018,9 +1039,8 @@ fn storage_refreshes_to_90_days_from_the_last_call() {
     let borrower = f.approved_holder(1_000 * SCALAR_7);
     let buyer = f.approved_holder(0);
     f.usdc.admin.mint(&buyer, &(1_000 * SCALAR_7));
-    let id = m
-        .cf
-        .open_loan(&borrower, &buyer, 1_000 * SCALAR_7, m.now() + 200 * DAY);
+    let id =
+        m.cf.open_loan(&borrower, &buyer, 1_000 * SCALAR_7, m.now() + 200 * DAY);
     let escrow = CoveredEscrowClient::new(e, &id);
     m.wait(59 * DAY);
     assert_eq!(m.feed.status(&f.note.id), Status::NoPrice);
@@ -1168,25 +1188,64 @@ fn add_liquidator(m: &Market) -> Address {
     liquidator
 }
 
+const FALL: i128 = 850_000_000_000_000_000;
+
+const PLAIN_WHEN: &str = "The borrower can repay while no auction is running; during one, active pools need full repayment deleting it; iced or frozen refuse; no due date.";
+
 struct PlainFill {
     shares: i128,
     share_value: i128,
     liquidator_debt: i128,
     profit: i128,
     backstop_debt: i128,
+    fill_age: u32,
 }
 
 fn two(amount: i128) -> String {
     format!("{:.2}", amount as f64 / SCALAR_7 as f64)
 }
 
-fn share_value_at(nav: i128) -> i128 {
-    1_000 * SCALAR_7 * (nav / 10_000) / SCALAR_14
+fn price14_text(price14: i128) -> String {
+    let whole = price14 / SCALAR_14;
+    let frac = price14 % SCALAR_14;
+    format!("{whole}.{frac:014}")
 }
 
-/// A profit-seeking liquidator waits until the Blend auction has decayed
-/// enough to profit, then takes the shares and leaves residual debt to the
-/// backstop.
+fn price14_short(price14: i128) -> String {
+    let text = price14_text(price14);
+    let trimmed = text.trim_end_matches('0').trim_end_matches('.');
+    if trimmed.is_empty() {
+        "0".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn times_ten_price(price14: i128) -> String {
+    let text = price14_text(price14 * 10);
+    text.strip_suffix('0').unwrap_or(&text).to_string()
+}
+
+fn percent_one_decimal(part: i128, whole: i128) -> String {
+    let tenths = (part * 1000 + whole / 2) / whole;
+    format!("{}.{}", tenths / 10, tenths % 10)
+}
+
+fn share_value_at_price(price14: i128, shares: i128) -> i128 {
+    shares * price14 / SCALAR_14
+}
+
+fn assert_short(field: &str, text: &str) {
+    let words = text.split_whitespace().count();
+    assert!(
+        words <= 25,
+        "{field} has {words} words, more than 25: {text}"
+    );
+}
+
+/// A profit-seeking liquidator fills the Blend auction at the first ledger
+/// where the fill pays, 202 ledgers after the auction starts, leaving the
+/// residual debt to the backstop.
 fn liquidate_plain_for_profit(
     m: &Market,
     user: &Address,
@@ -1194,9 +1253,17 @@ fn liquidate_plain_for_profit(
     nav: i128,
 ) -> PlainFill {
     let f = &m.cf.f;
+    let start_sequence = f.env.ledger().sequence();
     start_auction(m, user);
-    f.jump_blocks(230);
+    f.jump_blocks(202);
     m.publish(nav);
+    let fill_age = f
+        .env
+        .ledger()
+        .sequence()
+        .checked_sub(start_sequence)
+        .expect("the fill is after the auction started");
+    assert_eq!(fill_age, 202, "the test fills at the first profitable fill");
     f.pool.submit(
         liquidator,
         liquidator,
@@ -1224,16 +1291,14 @@ fn liquidate_plain_for_profit(
         profit > 0,
         "the liquidator acts for profit: shares worth {share_value} against debt {liquidator_debt}"
     );
-    assert!(
-        backstop_debt > 0,
-        "the backstop carries the residual debt"
-    );
+    assert!(backstop_debt > 0, "the backstop carries the residual debt");
     PlainFill {
         shares,
         share_value,
         liquidator_debt,
         profit,
         backstop_debt,
+        fill_age,
     }
 }
 
@@ -1256,6 +1321,94 @@ fn plain_borrower_repays(m: &Market, user: &Address) -> bool {
     ok && m.cf.usdc_debt(user) == 0
 }
 
+fn set_plain_test_status(m: &Market, status: u32) {
+    let f = &m.cf.f;
+    if status == 1 || status == 3 {
+        let id = f.pool.address.clone();
+        let shares = f.backstop.user_balance(&id, &m.cf.whale).shares;
+        f.backstop.queue_withdrawal(&m.cf.whale, &id, &(shares / 2));
+        f.pool.update_status();
+        if status == 1 {
+            f.backstop
+                .dequeue_withdrawal(&m.cf.whale, &id, &(shares / 2));
+            f.pool.update_status();
+        }
+    } else {
+        f.pool.set_status(&status);
+    }
+    assert_eq!(f.pool.get_config().status, status);
+}
+
+#[test]
+fn plain_borrower_repayment_rules_during_an_auction() {
+    for stopped in [false, true] {
+        for status in [0u32, 1, 2, 3, 4] {
+            for age in [100u32, 300, 550] {
+                let m = Market::new();
+                let f = &m.cf.f;
+                let users: std::vec::Vec<Address> = (0..3).map(|_| open_plain_loan(&m)).collect();
+                m.publish(FALL);
+                for user in &users {
+                    start_auction(&m, user);
+                    f.usdc.admin.mint(user, &(1_000 * SCALAR_7));
+                }
+                set_plain_test_status(&m, status);
+                f.jump_blocks(age);
+                m.publish(FALL);
+                if stopped {
+                    m.fund.set(&0, &m.now());
+                }
+                let submit = |user: &Address, requests: &[(u32, &Address, i128)]| -> bool {
+                    let mut entries = Vec::new(&f.env);
+                    for (kind, asset, amount) in requests {
+                        entries.push_back(f.request(*kind, asset, *amount));
+                    }
+                    f.pool.try_submit(user, user, user, &entries).is_ok()
+                };
+                let (note, cash) = (&f.note.id, &f.usdc.id);
+                let repay_only = submit(&users[0], &[(REQ_REPAY, cash, 1_000 * SCALAR_7)]);
+                let repay_and_take = submit(
+                    &users[1],
+                    &[
+                        (REQ_REPAY, cash, 1_000 * SCALAR_7),
+                        (REQ_WITHDRAW_COLLATERAL, note, 2_000 * SCALAR_7),
+                    ],
+                );
+                let repay_delete_and_take = submit(
+                    &users[2],
+                    &[
+                        (REQ_REPAY, cash, 1_000 * SCALAR_7),
+                        (9, cash, 0),
+                        (REQ_WITHDRAW_COLLATERAL, note, 2_000 * SCALAR_7),
+                    ],
+                );
+                assert!(
+                    !repay_only,
+                    "repaying without deleting the auction is refused"
+                );
+                assert!(
+                    !repay_and_take,
+                    "repaying and taking the shares is refused during an auction"
+                );
+                if status <= 1 {
+                    assert!(
+                        repay_delete_and_take,
+                        "an active pool repays when the same call deletes the auction"
+                    );
+                } else {
+                    assert!(
+                        !repay_delete_and_take,
+                        "an iced or frozen pool refuses at every auction age even with the delete request"
+                    );
+                }
+                std::println!(
+                    "PLAIN_REPAY stopped={stopped} status={status} age={age}: repay={repay_only} take={repay_and_take} delete={repay_delete_and_take}"
+                );
+            }
+        }
+    }
+}
+
 struct Outcome {
     borrower_repays: bool,
     stranger_closes: bool,
@@ -1264,6 +1417,8 @@ struct Outcome {
 }
 
 fn outcome_json(outcome: &Outcome) -> String {
+    assert_short("when", &outcome.when);
+    assert_short("whoBearsLoss", &outcome.who_bears_loss);
     format!(
         "{{\"borrowerRepays\": {}, \"strangerCloses\": {}, \"when\": \"{}\", \"whoBearsLoss\": \"{}\"}}",
         outcome.borrower_repays,
@@ -1280,6 +1435,8 @@ fn event_json(
     plain: &Outcome,
     covered: &Outcome,
 ) -> String {
+    assert_short("event", event);
+    assert_short("feedStatus", feed_status);
     let price = match price {
         Some(price) => format!("\"{price}\""),
         None => "null".to_string(),
@@ -1291,20 +1448,22 @@ fn event_json(
     )
 }
 
-fn covered_loss(debt: i128, share_value: i128) -> String {
-    format!(
-        "the buyer's reserve pays the {} USDC debt to the pool and the buyer takes the shares worth {} USDC; the buyer bears any loss if the shares are worth less than the amount paid from the reserve",
-        two(debt),
-        two(share_value)
-    )
+struct ClosedCover {
+    locked: i128,
+    debt: i128,
+    refund: i128,
+    shares: i128,
 }
 
-fn cover_closed_by_buyer(m: &Market, covered: &Loan<'_>, frozen: bool) -> Address {
+fn cover_closed_by_stranger(m: &Market, covered: &Loan<'_>, frozen: bool) -> ClosedCover {
     let f = &m.cf.f;
+    let locked = covered.escrow.loan().reserve;
+    let debt = m.cf.usdc_debt(&covered.id);
     let stranger = Address::generate(&f.env);
     covered.escrow.settle(&stranger, &0);
     assert_eq!(covered.escrow.loan().status, LoanStatus::Settled);
     assert_eq!(m.cf.usdc_debt(&covered.id), 0);
+    let refund = f.usdc.token.balance(&covered.id);
     if frozen {
         covered.escrow.claim();
         assert_eq!(
@@ -1315,45 +1474,204 @@ fn cover_closed_by_buyer(m: &Market, covered: &Loan<'_>, frozen: bool) -> Addres
         f.gated.admin.set_authorized(&covered.id, &true);
     }
     covered.escrow.claim();
-    assert_eq!(f.gated.token.balance(&covered.buyer), 1_000 * SCALAR_7);
-    covered.buyer.clone()
+    let shares = f.gated.token.balance(&covered.buyer);
+    assert_eq!(f.usdc.token.balance(&covered.id), 0);
+    ClosedCover {
+        locked,
+        debt,
+        refund,
+        shares,
+    }
+}
+
+fn settle_ok_at_auction_age(age: u32) -> bool {
+    let m = Market::new();
+    let f = &m.cf.f;
+    let e = &f.env;
+    let due = m.now() + 31 * DAY;
+    let borrower = f.approved_holder(1_000 * SCALAR_7);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &(1_000 * SCALAR_7));
+    let id = m.cf.open_loan(&borrower, &buyer, 1_000 * SCALAR_7, due);
+    let escrow = CoveredEscrowClient::new(e, &id);
+    escrow.open(&(1_000 * SCALAR_7), &(850 * SCALAR_7));
+    m.wait(31 * DAY - 5 * 700);
+    m.wait(5 * (700 - age as u64 - 1));
+    m.publish(FALL);
+    f.start_note_liquidation(&id);
+    m.fund.set(&0, &m.now());
+    f.pool.set_status(&4);
+    m.wait(5 * (age as u64 + 1));
+    assert!(m.now() >= due);
+    assert_eq!(m.feed.status(&f.note.id), Status::NoPrice);
+    escrow.try_settle(&Address::generate(e), &0).is_ok()
+}
+
+fn measure_iced_settle_gap() -> (u32, u32) {
+    let mut refused = std::vec::Vec::new();
+    for age in [200u32, 201, 499, 500] {
+        let ok = settle_ok_at_auction_age(age);
+        std::println!("SETTLE_GAP age {age}: ok={ok}");
+        if !ok {
+            refused.push(age);
+        }
+    }
+    assert_eq!(
+        refused,
+        std::vec![201, 499],
+        "the iced settle gap runs from 201 to 499 ledgers"
+    );
+    (refused[0], refused[1])
+}
+
+fn covered_before_due_probe() -> bool {
+    let m = Market::new();
+    let loan = m.open();
+    m.wait(DAY);
+    m.publish(FALL);
+    assert!(m.now() < loan.escrow.loan().maturity);
+    let stranger = Address::generate(&m.cf.f.env);
+    let no_auction = loan.escrow.try_settle(&stranger, &0).is_err();
+    assert_eq!(loan.escrow.loan().status, LoanStatus::Open);
+    start_auction(&m, &loan.id);
+    let closed = loan.escrow.try_settle(&stranger, &0).is_ok();
+    assert_eq!(loan.escrow.loan().status, LoanStatus::Settled);
+    no_auction && closed
+}
+
+#[test]
+fn feed_check_script_refuses_rules_with_enough_direct_sources() {
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/feed/check.sh");
+    let dir = std::env::temp_dir();
+    let stamp = std::process::id();
+    let good_path = dir.join(format!("perihelion_rules_good_{stamp}.json"));
+    let bad_path = dir.join(format!("perihelion_rules_bad_{stamp}.json"));
+    let chainlink = "CBUF6IADAWPWIDWRTHJNINKXHG2UTIQ6TU2F2HRAXWAI7OT3KJPKK6O4";
+    let redstone = "CA7MY6TYNL5Z5H5FYGMN7YWSY3JIZG7LFY3DZ26EEGRBQ2UKTFWHD4ZJ";
+    let reflector = "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63";
+    let good = format!(
+        r#"{{
+  "NOTE": {{"min_sources": 1, "sources": [["Chainlink", "{chainlink}", "nav"]]}},
+  "USDC": {{"min_sources": 2, "sources": [["Sep40", "{redstone}", ["Other", "USDC"]], ["Sep40", "{reflector}", ["Other", "USDC"]], ["Chainlink", "{chainlink}", "usdc"]]}}
+}}"#
+    );
+    let bad = format!(
+        r#"{{
+  "USDC": {{"min_sources": 1, "sources": [["Sep40", "{reflector}", ["Other", "USDC"]]]}}
+}}"#
+    );
+    std::fs::write(&good_path, good).unwrap();
+    std::fs::write(&bad_path, bad).unwrap();
+    let run = |path: &std::path::Path| {
+        std::process::Command::new("bash")
+            .arg(&script)
+            .arg("--rules-json")
+            .arg(path)
+            .output()
+            .expect("run scripts/feed/check.sh")
+    };
+    let good_out = run(&good_path);
+    let bad_out = run(&bad_path);
+    let _ = std::fs::remove_file(&good_path);
+    let _ = std::fs::remove_file(&bad_path);
+    std::println!(
+        "CHECK_RULES good rc {:?}, bad rc {:?}",
+        good_out.status.code(),
+        bad_out.status.code()
+    );
+    assert!(
+        good_out.status.success(),
+        "the settings table rules were refused: {}",
+        String::from_utf8_lossy(&good_out.stdout)
+    );
+    assert!(
+        !bad_out.status.success(),
+        "a rule set with a direct source at min_sources was accepted"
+    );
+    assert!(String::from_utf8_lossy(&bad_out.stdout).contains("REFUSED"));
 }
 
 #[test]
 fn side_by_side_plain_blend_and_covered_loan_events() {
-    const FALL: i128 = 850_000_000_000_000_000;
+    let (gap_start, gap_end) = measure_iced_settle_gap();
+    let before_due_probe = covered_before_due_probe();
     let mut events_json: std::vec::Vec<String> = std::vec::Vec::new();
+    let setup_json: String;
+    let note_text = "Local test using test sources, not copied contract code; made-up prices except first prices copied from testnet. Not live.";
+    assert_short("note", note_text);
 
     // True normal price: 1.04256899033360. The plain loan is healthy and no
     // stranger can liquidate it; the covered loan still closes at maturity.
     {
         let m = Market::new();
         let f = &m.cf.f;
+        let note = f.note.id.clone();
+        let opened_at = m.now();
         let plain = open_plain_loan(&m);
         let covered = m.open();
         let _liquidator = add_liquidator(&m);
-        m.wait(30 * DAY);
+        let loan = covered.escrow.loan();
+        let shares = loan.collateral_amount;
+        let first_price14 = m.feed.first_price(&note).unwrap();
+        let share_sources = m.feed.rule(&note).unwrap().sources.len();
+        let cash_sources = m.feed.rule(&f.usdc.id).unwrap().sources.len();
+        let maturity_days = (loan.maturity - opened_at) / DAY;
+        let first_price = price14_text(first_price14);
+        let share_source_text = format!(
+            "Share uses {share_sources} test source carrying the copied USPC NAV first price"
+        );
+        let cash_source_text =
+            format!("Cash uses {cash_sources} test cash sources within the rule's spread limit");
+        assert_short("shareSource", &share_source_text);
+        assert_short("cashSources", &cash_source_text);
+        setup_json = format!(
+            "{{\"shares\": {}, \"loan\": \"{} USDC\", \"reserve\": \"{} USDC\", \"maturityDays\": {maturity_days}, \"firstPrice\": \"{first_price}\", \"shareSource\": \"{share_source_text}\", \"cashSources\": \"{cash_source_text}\"}}",
+            shares / SCALAR_7,
+            loan.borrowed / SCALAR_7,
+            loan.reserve / SCALAR_7
+        );
+        m.wait(maturity_days * DAY);
         m.publish(NAV);
-        assert_eq!(m.feed.status(&f.note.id), Status::Live);
-        assert!(!m.can_liquidate(&plain));
-        let debt = m.cf.usdc_debt(&covered.id);
-        cover_closed_by_buyer(&m, &covered, false);
-        let value = share_value_at(NAV);
+        assert_eq!(m.feed.status(&note), Status::Live);
+        let live_price14 = m
+            .feed
+            .lastprice(&Asset::Stellar(note.clone()))
+            .expect("the share price is live")
+            .price;
+        assert_eq!(live_price14, first_price14);
+        let plain_stranger_closes = m.can_liquidate(&plain);
+        assert!(!plain_stranger_closes);
+        let closed = cover_closed_by_stranger(&m, &covered, false);
+        assert_eq!(closed.shares, shares);
+        let spent = closed.locked - closed.refund;
+        assert_eq!(spent, closed.debt);
+        let share_value = share_value_at_price(live_price14, closed.shares);
+        let borrower_loss = share_value - spent;
+        assert_eq!(borrower_loss, share_value + closed.refund - closed.locked);
         let plain_outcome = Outcome {
             borrower_repays: true,
-            stranger_closes: false,
-            when: "the borrower can repay at any time; a stranger cannot liquidate a healthy loan at this price; a plain Blend loan has no due date".to_string(),
-            who_bears_loss: "no loss: the borrower keeps the shares and repays the debt, or the loan stays open".to_string(),
+            stranger_closes: plain_stranger_closes,
+            when: PLAIN_WHEN.to_string(),
+            who_bears_loss: "No loss; borrower keeps shares or loan stays open; a stranger cannot liquidate this healthy loan.".to_string(),
         };
         let covered_outcome = Outcome {
             borrower_repays: true,
             stranger_closes: true,
-            when: "at maturity after 30 days, by any caller, while the price is live; before the due time a stranger cannot close it with no auction running".to_string(),
-            who_bears_loss: covered_loss(debt, value),
+            when: format!(
+                "At {maturity_days}-day maturity any caller closes it. Iced or frozen wait auction {gap_start} to {gap_end}. Before due no auction means a stranger cannot close."
+            ),
+            who_bears_loss: format!(
+                "Late borrower loses {} USDC of share value to buyer; buyer locks {}, spends {}, gets {} back; shares worth {}; top-up if above reserve.",
+                two(borrower_loss),
+                two(closed.locked),
+                two(spent),
+                two(closed.refund),
+                two(share_value)
+            ),
         };
         events_json.push(event_json(
             "normal price",
-            Some("1.04256899033360"),
+            Some(&first_price),
             "live",
             &plain_outcome,
             &covered_outcome,
@@ -1361,27 +1679,43 @@ fn side_by_side_plain_blend_and_covered_loan_events() {
     }
 
     // Price falls 18.5% to 0.85: the plain loan is liquidated by a
-    // profit-seeking liquidator and the backstop carries the residual debt.
+    // profit-seeking liquidator at 202 ledgers and the backstop carries the
+    // residual debt.
     {
         let m = Market::new();
         let f = &m.cf.f;
+        let note = f.note.id.clone();
         let plain = open_plain_loan(&m);
         let covered = m.open();
         let liquidator = add_liquidator(&m);
-        m.wait(30 * DAY);
+        let first_price14 = m.feed.first_price(&note).unwrap();
+        let maturity_days = (covered.escrow.loan().maturity - m.now()) / DAY;
+        m.wait(maturity_days * DAY);
         m.publish(FALL);
-        assert_eq!(m.feed.status(&f.note.id), Status::Live);
-        let debt = m.cf.usdc_debt(&covered.id);
-        cover_closed_by_buyer(&m, &covered, false);
-        let value = share_value_at(FALL);
+        assert_eq!(m.feed.status(&note), Status::Live);
+        let fall_price14 = m
+            .feed
+            .lastprice(&Asset::Stellar(note.clone()))
+            .expect("the share price is live")
+            .price;
+        let fall_short = price14_short(fall_price14);
+        let fall_pct = percent_one_decimal(first_price14 - fall_price14, first_price14);
+        let closed = cover_closed_by_stranger(&m, &covered, false);
+        let spent = closed.locked - closed.refund;
+        assert_eq!(spent, closed.debt);
+        let share_value = share_value_at_price(fall_price14, closed.shares);
+        let buyer_loss = spent - share_value;
+        assert!(buyer_loss > 0);
+        assert!(before_due_probe);
         let fill = liquidate_plain_for_profit(&m, &plain, &liquidator, FALL);
-        assert_eq!(fill.shares, 1_000 * SCALAR_7);
+        assert_eq!(fill.shares, closed.shares);
         let plain_outcome = Outcome {
             borrower_repays: true,
             stranger_closes: true,
-            when: "the borrower can repay at any time; once the loan is unhealthy a stranger starts a Blend auction and fills it for profit at 230 ledgers; a plain Blend loan has no due date".to_string(),
+            when: PLAIN_WHEN.to_string(),
             who_bears_loss: format!(
-                "the liquidator takes {} shares worth {} USDC and assumes {} USDC of debt for a profit of {} USDC; Blend's backstop carries the remaining {} USDC of debt",
+                "Liquidator at {} ledgers takes {} shares worth {}, assumes {} debt, profits {}; backstop carries {}.",
+                fill.fill_age,
                 two(fill.shares),
                 two(fill.share_value),
                 two(fill.liquidator_debt),
@@ -1392,12 +1726,23 @@ fn side_by_side_plain_blend_and_covered_loan_events() {
         let covered_outcome = Outcome {
             borrower_repays: true,
             stranger_closes: true,
-            when: "at maturity after 30 days, by any caller, while the price is live; before the due time a stranger cannot close it with no auction running".to_string(),
-            who_bears_loss: covered_loss(debt, value),
+            when: format!(
+                "At {fall_short} a stranger can start an auction and close before due; before the due time a stranger cannot close it with no auction running."
+            ),
+            who_bears_loss: format!(
+                "Buyer locks {}, spends {}, gets {} back, shares worth {}, down {}; iced or frozen wait auction {} to {}; top-up if above reserve.",
+                two(closed.locked),
+                two(spent),
+                two(closed.refund),
+                two(share_value),
+                two(buyer_loss),
+                gap_start,
+                gap_end
+            ),
         };
         events_json.push(event_json(
-            "price falls 18.5% to 0.85",
-            Some("0.85"),
+            &format!("price falls {fall_pct}% to {fall_short}"),
+            Some(&fall_short),
             "live",
             &plain_outcome,
             &covered_outcome,
@@ -1409,31 +1754,44 @@ fn side_by_side_plain_blend_and_covered_loan_events() {
     {
         let m = Market::new();
         let f = &m.cf.f;
+        let note = f.note.id.clone();
         let plain = open_plain_loan(&m);
         let covered = m.open();
         let _liquidator = add_liquidator(&m);
-        m.wait(30 * DAY);
+        let first_price14 = m.feed.first_price(&note).unwrap();
+        let maturity_days = (covered.escrow.loan().maturity - m.now()) / DAY;
+        m.wait(maturity_days * DAY);
         m.publish(NAV * 10);
-        assert_eq!(m.feed.status(&f.note.id), Status::AboveBand);
-        assert!(!m.can_liquidate(&plain));
-        let debt = m.cf.usdc_debt(&covered.id);
-        cover_closed_by_buyer(&m, &covered, false);
-        let value = share_value_at(NAV * 10);
+        assert_eq!(m.feed.status(&note), Status::AboveBand);
+        let plain_stranger_closes = m.can_liquidate(&plain);
+        assert!(!plain_stranger_closes);
+        let closed = cover_closed_by_stranger(&m, &covered, false);
+        let spent = closed.locked - closed.refund;
+        assert_eq!(spent, closed.debt);
+        let share_value = share_value_at_price(first_price14, closed.shares);
         let plain_outcome = Outcome {
             borrower_repays: true,
-            stranger_closes: false,
-            when: "the borrower can repay at any time; a stranger cannot start a new liquidation while the price is refused, and a running auction can still be filled if the filler repays in the same call or once the bid is zero; a plain Blend loan has no due date".to_string(),
-            who_bears_loss: "no loss while the price is refused; the borrower can repay and keep the shares".to_string(),
+            stranger_closes: plain_stranger_closes,
+            when: PLAIN_WHEN.to_string(),
+            who_bears_loss: "No loss while price refused; borrower repays and keeps shares; running auction fills only if filler repays or bid is zero.".to_string(),
         };
         let covered_outcome = Outcome {
             borrower_repays: true,
             stranger_closes: true,
-            when: "at maturity after 30 days, by any caller, even while the price is refused; before the due time a stranger cannot close it with no auction running".to_string(),
-            who_bears_loss: covered_loss(debt, value),
+            when: format!(
+                "At {maturity_days}-day maturity any caller closes while price refused; iced or frozen wait auction {gap_start} to {gap_end}; before due no auction, a stranger cannot close."
+            ),
+            who_bears_loss: format!(
+                "Buyer locks {}, spends {}, gets {} back; shares worth {} at last accepted price; buyer bears loss; caller tops up above reserve.",
+                two(closed.locked),
+                two(spent),
+                two(closed.refund),
+                two(share_value)
+            ),
         };
         events_json.push(event_json(
             "ten times too high",
-            Some("10.4256899033360"),
+            Some(&times_ten_price(first_price14)),
             "above band, no price",
             &plain_outcome,
             &covered_outcome,
@@ -1446,30 +1804,44 @@ fn side_by_side_plain_blend_and_covered_loan_events() {
     {
         let m = Market::new();
         let f = &m.cf.f;
+        let note = f.note.id.clone();
         let plain = open_plain_loan(&m);
         let repay_probe = open_plain_loan(&m);
         let covered = m.open();
         let _liquidator = add_liquidator(&m);
-        m.wait(30 * DAY);
-        assert_eq!(m.feed.status(&f.note.id), Status::NoPrice);
-        assert!(!m.can_liquidate(&plain));
+        let first_price14 = m.feed.first_price(&note).unwrap();
+        let maturity_days = (covered.escrow.loan().maturity - m.now()) / DAY;
+        m.wait(maturity_days * DAY);
+        assert_eq!(m.feed.status(&note), Status::NoPrice);
+        let plain_stranger_closes = m.can_liquidate(&plain);
+        assert!(!plain_stranger_closes);
         assert!(
             plain_borrower_repays(&m, &repay_probe),
             "a plain borrower can repay while the feed is stopped"
         );
-        let debt = m.cf.usdc_debt(&covered.id);
-        cover_closed_by_buyer(&m, &covered, false);
+        let closed = cover_closed_by_stranger(&m, &covered, false);
+        let spent = closed.locked - closed.refund;
+        assert_eq!(spent, closed.debt);
+        let share_value = share_value_at_price(first_price14, closed.shares);
         let plain_outcome = Outcome {
             borrower_repays: true,
-            stranger_closes: false,
-            when: "the borrower can repay at any time and take the shares back; a stranger cannot start a new liquidation until the price returns, but a running auction can still be filled if the filler repays in the same call or once the bid is zero; a plain Blend loan has no due date".to_string(),
-            who_bears_loss: "no loss when the borrower repays; if a running auction is filled, the filler takes the shares and Blend's backstop can carry residual debt".to_string(),
+            stranger_closes: plain_stranger_closes,
+            when: PLAIN_WHEN.to_string(),
+            who_bears_loss: "No loss when borrower repays; running auction fills only if filler repays same call or bid is zero; backstop carries debt.".to_string(),
         };
         let covered_outcome = Outcome {
             borrower_repays: true,
             stranger_closes: true,
-            when: "at maturity after 30 days, by any caller, even while the feed is stopped; before the due time a stranger cannot close it with no auction running".to_string(),
-            who_bears_loss: covered_loss(debt, share_value_at(FALL)),
+            when: format!(
+                "At {maturity_days}-day maturity any caller closes while feed stopped; iced or frozen wait auction {gap_start} to {gap_end}; before due no auction, a stranger cannot close."
+            ),
+            who_bears_loss: format!(
+                "Buyer locks {}, spends {}, gets {} back; shares worth {} at last accepted price; buyer bears loss; caller tops up above reserve.",
+                two(closed.locked),
+                two(spent),
+                two(closed.refund),
+                two(share_value)
+            ),
         };
         events_json.push(event_json(
             "stopped feed",
@@ -1487,27 +1859,41 @@ fn side_by_side_plain_blend_and_covered_loan_events() {
     {
         let m = Market::new();
         let f = &m.cf.f;
+        let note = f.note.id.clone();
         let plain = open_plain_loan(&m);
         let covered = m.open();
         let liquidator = add_liquidator(&m);
-        m.wait(30 * DAY);
-        assert_eq!(m.feed.status(&f.note.id), Status::NoPrice);
-        assert!(!m.can_liquidate(&plain));
+        let maturity_days = (covered.escrow.loan().maturity - m.now()) / DAY;
+        m.wait(maturity_days * DAY);
+        assert_eq!(m.feed.status(&note), Status::NoPrice);
+        let plain_stranger_closes = m.can_liquidate(&plain);
+        assert!(!plain_stranger_closes);
         f.gated.admin.set_authorized(&covered.id, &false);
         f.gated.admin.set_authorized(&plain, &false);
         f.gated.admin.set_authorized(&liquidator, &false);
-        let debt = m.cf.usdc_debt(&covered.id);
-        cover_closed_by_buyer(&m, &covered, true);
+        let closed = cover_closed_by_stranger(&m, &covered, true);
+        let spent = closed.locked - closed.refund;
+        assert_eq!(spent, closed.debt);
         // The price returns and the plain loan can now be liquidated for profit.
         m.publish(FALL);
-        assert_eq!(m.feed.status(&f.note.id), Status::Live);
+        assert_eq!(m.feed.status(&note), Status::Live);
+        let fall_price14 = m
+            .feed
+            .lastprice(&Asset::Stellar(note.clone()))
+            .expect("the share price is live")
+            .price;
+        let fall_short = price14_short(fall_price14);
+        let share_value = share_value_at_price(fall_price14, closed.shares);
         let fill = liquidate_plain_for_profit(&m, &plain, &liquidator, FALL);
+        assert_eq!(fill.shares, closed.shares);
         let plain_outcome = Outcome {
             borrower_repays: true,
-            stranger_closes: false,
-            when: "the borrower can repay at any time; not while the feed is stopped and no auction is running; after the price returns to 0.85 a stranger starts and fills a Blend auction for profit at 230 ledgers; a plain Blend loan has no due date".to_string(),
+            stranger_closes: plain_stranger_closes,
+            when: PLAIN_WHEN.to_string(),
             who_bears_loss: format!(
-                "the issuer froze the shares in both loans; the liquidator takes {} shares worth {} USDC and assumes {} USDC of debt for a profit of {} USDC; Blend's backstop carries the remaining {} USDC of debt; GATED delivery waits for the issuer to unfreeze it",
+                "After price returns to {} liquidator at {} ledgers takes {} shares worth {}, assumes {} debt, profits {}; backstop {}; GATED waits for unfreeze.",
+                fall_short,
+                fill.fill_age,
                 two(fill.shares),
                 two(fill.share_value),
                 two(fill.liquidator_debt),
@@ -1518,10 +1904,16 @@ fn side_by_side_plain_blend_and_covered_loan_events() {
         let covered_outcome = Outcome {
             borrower_repays: true,
             stranger_closes: true,
-            when: "at maturity after 30 days, by any caller, even while the feed is stopped and the shares are frozen in both loans; before the due time a stranger cannot close it with no auction running".to_string(),
+            when: format!(
+                "At {maturity_days}-day maturity any caller closes while stopped, frozen; iced or frozen wait auction {gap_start} to {gap_end}; before due no auction, a stranger cannot close."
+            ),
             who_bears_loss: format!(
-                "{}; the frozen shares wait in the escrow for the buyer until the issuer unfreezes them",
-                covered_loss(debt, share_value_at(FALL))
+                "Buyer locks {}, spends {}, gets {} back; shares worth {} once price returns to {}; buyer bears loss; frozen shares wait; caller tops up.",
+                two(closed.locked),
+                two(spent),
+                two(closed.refund),
+                two(share_value),
+                fall_short
             ),
         };
         events_json.push(event_json(
@@ -1537,10 +1929,10 @@ fn side_by_side_plain_blend_and_covered_loan_events() {
         std::println!("SIDE BY SIDE\n{line}");
     }
     let json = format!(
-        "{{\n  \"label\": \"local\",\n  \"note\": \"Local test using test sources, not copied contract code, and made-up prices except the first prices copied from testnet on 23 December 2026.\",\n  \"setup\": {{\"shares\": 1000, \"loan\": \"850 USDC\", \"reserve\": \"1000 USDC\", \"maturityDays\": 30, \"firstPrice\": \"1.04256899033360\", \"shareSource\": \"one test source carrying the USPC NAV first price copied from testnet\", \"cashSources\": \"two test cash sources within 1% of 1.00 USD\"}},\n  \"events\": [\n{}\n  ]\n}}\n",
+        "{{\n  \"label\": \"local\",\n  \"note\": \"{note_text}\",\n  \"setup\": {setup_json},\n  \"events\": [\n{}\n  ]\n}}\n",
         events_json.join(",\n")
     );
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../web/src/feed/side-by-side.json");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/src/feed/side-by-side.json");
     std::fs::write(&path, json).expect("write the local side-by-side JSON for the page");
 }

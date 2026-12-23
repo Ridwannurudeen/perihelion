@@ -25,7 +25,7 @@ export const FUTURE_TOLERANCE_SECONDS = 5;
 export const UNAVAILABLE_MESSAGE =
   "Stellar testnet did not answer, so no live price is shown.";
 export const STALE_NODE_MESSAGE =
-  "Stellar testnet's latest ledger is not current, so no live price is shown.";
+  "Stellar testnet's latest ledger and this device's clock differ by more than five minutes, so no live price is shown.";
 
 export interface LoadingReferencePrice {
   status: "loading";

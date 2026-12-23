@@ -7,6 +7,11 @@
 # Usage:
 #   bash scripts/feed/check.sh
 #   bash scripts/feed/check.sh FEED_ID NOTE_ASSET USDC_ASSET
+#   bash scripts/feed/check.sh --rules-json RULES.json
+#
+# --rules-json checks a rule set offline against the direct-source rule,
+# without any network call. The normal modes also refuse any rule set where
+# the count of direct sources is not lower than min_sources.
 #
 # SHARE_BAND=covered-test changes the expected share band from the live row
 # (40% down, 10% up) to the covered-loan test row (20% down, 10% up).
@@ -34,6 +39,10 @@ TAIL = "000332000000000000000000000000000000000000000000000000"
 NAV_ID = "016e06407e" + TAIL
 USDC_ID = "01a80ff216" + TAIL
 DAY = 86_400
+# Contracts whose price answers without calling another contract, and those
+# already checked to call another contract first.
+DIRECT_SOURCES = {REFLECTOR}
+INDIRECT_SOURCES = {CHAINLINK, REDSTONE}
 
 
 def die(message):
@@ -244,7 +253,7 @@ def evaluate_asset(label, sources, min_sources, max_spread_bps, fall_bps, rise_b
 
 
 def canon_asset(value):
-    if isinstance(value, list) and len(value) == 2 and isinstance(value[0], str):
+    if isinstance(value, (list, tuple)) and len(value) == 2 and isinstance(value[0], str):
         return (value[0], str(value[1]))
     if isinstance(value, dict) and len(value) == 1:
         tag, inner = next(iter(value.items()))
@@ -253,7 +262,7 @@ def canon_asset(value):
 
 
 def canon_source(value):
-    if isinstance(value, list) and value and isinstance(value[0], str):
+    if isinstance(value, (list, tuple)) and value and isinstance(value[0], str):
         tag = value[0]
         if tag == "Sep40" and len(value) == 3:
             return ("Sep40", str(value[1]), canon_asset(value[2]))
@@ -261,11 +270,72 @@ def canon_source(value):
             return ("Chainlink", str(value[1]), str(value[2]).lower().removeprefix("0x"))
     if isinstance(value, dict) and len(value) == 1:
         tag, inner = next(iter(value.items()))
-        if tag == "Sep40" and isinstance(inner, list) and len(inner) == 2:
+        if tag == "Sep40" and isinstance(inner, (list, tuple)) and len(inner) == 2:
             return ("Sep40", str(inner[0]), canon_asset(inner[1]))
-        if tag == "Chainlink" and isinstance(inner, list) and len(inner) == 2:
+        if tag == "Chainlink" and isinstance(inner, (list, tuple)) and len(inner) == 2:
             return ("Chainlink", str(inner[0]), str(inner[1]).lower().removeprefix("0x"))
     return ("raw", json.dumps(value, sort_keys=True))
+
+
+def source_contract(source):
+    canon = canon_source(source)
+    if len(canon) >= 2 and canon[0] in ("Sep40", "Chainlink"):
+        return canon[1]
+    return None
+
+
+def source_is_direct(source):
+    contract = source_contract(source)
+    if contract in DIRECT_SOURCES:
+        return True
+    if contract in INDIRECT_SOURCES:
+        return False
+    return None
+
+
+def check_direct_sources(label, sources, min_sources):
+    direct = 0
+    unknown = []
+    for source in sources:
+        result = source_is_direct(source)
+        if result is None:
+            unknown.append(str(source_contract(source) or source))
+        elif result:
+            direct += 1
+    if unknown:
+        print(
+            f"RULE {label}: REFUSED: unknown source contract(s) "
+            f"{', '.join(unknown)}; check whether they answer directly"
+        )
+        return False
+    if direct >= min_sources:
+        print(
+            f"RULE {label}: REFUSED: {direct} direct source(s) must be fewer "
+            f"than min_sources {min_sources}"
+        )
+        return False
+    print(
+        f"RULE {label}: direct sources {direct} < min_sources {min_sources} ok"
+    )
+    return True
+
+
+def check_rules_document(rules):
+    if not isinstance(rules, dict) or not rules:
+        die("rules JSON must be a non-empty object of label to rule")
+    ok = True
+    for label, rule in rules.items():
+        if not isinstance(rule, dict) or "sources" not in rule or "min_sources" not in rule:
+            die(f"rule {label} must have sources and min_sources")
+        try:
+            min_sources = int(rule["min_sources"])
+        except (TypeError, ValueError):
+            die(f"rule {label} has a non-numeric min_sources")
+        if not isinstance(rule["sources"], list):
+            die(f"rule {label} sources must be a list")
+        ok = check_direct_sources(label, rule["sources"], min_sources) and ok
+    print("DIRECT_RULES " + ("accept" if ok else "refuse"))
+    return ok
 
 
 def status_name(value):
@@ -287,6 +357,20 @@ def status_name(value):
 
 
 args = sys.argv[1:]
+if args and args[0] == "--rules-json":
+    if len(args) != 2:
+        die("usage: bash scripts/feed/check.sh --rules-json RULES.json")
+    path = args[1]
+    try:
+        if path == "-":
+            rules_doc = json.load(sys.stdin)
+        else:
+            with open(path, "r", encoding="utf-8") as handle:
+                rules_doc = json.load(handle)
+    except Exception as error:
+        die(f"could not read rules JSON: {error}")
+    sys.exit(0 if check_rules_document(rules_doc) else 1)
+
 feed_id = args[0] if len(args) > 0 else os.environ.get("FEED_ID", "")
 note_asset = args[1] if len(args) > 1 else os.environ.get("NOTE_ASSET", "")
 usdc_asset = args[2] if len(args) > 2 else os.environ.get("USDC_ASSET", "")
@@ -294,10 +378,6 @@ if len(args) not in (0, 3):
     die("usage: bash scripts/feed/check.sh [FEED_ID NOTE_ASSET USDC_ASSET]")
 if args and not (feed_id and note_asset and usdc_asset):
     die("give FEED_ID, NOTE_ASSET and USDC_ASSET together")
-
-ledger = rpc("getLatestLedger")
-NOW = int(ledger["closeTime"])
-print(f"NETWORK testnet ledger {ledger['sequence']} close time {NOW}")
 
 share_band = os.environ.get("SHARE_BAND", "live")
 if share_band == "covered-test":
@@ -307,6 +387,51 @@ elif share_band == "live":
 else:
     die("SHARE_BAND must be live or covered-test")
 share_rise = 1000
+
+expected_rules = {
+    "NOTE": {
+        "asset": note_asset,
+        "sources": sorted(
+            [("Chainlink", CHAINLINK, NAV_ID.lower())], key=repr
+        ),
+        "min_sources": 1,
+        "max_age": DAY,
+        "max_spread_bps": 0,
+        "max_fall_bps": share_fall,
+        "max_rise_bps": share_rise,
+    },
+    "USDC": {
+        "asset": usdc_asset,
+        "sources": sorted(
+            [
+                ("Sep40", REDSTONE, ("Stellar", USDC_SAC)),
+                ("Sep40", REFLECTOR, ("Other", "USDC")),
+                ("Chainlink", CHAINLINK, USDC_ID.lower()),
+            ],
+            key=repr,
+        ),
+        "min_sources": 2,
+        "max_age": DAY,
+        "max_spread_bps": 100,
+        "max_fall_bps": 500,
+        "max_rise_bps": 500,
+    },
+}
+
+direct_ok = True
+for label in ("NOTE", "USDC"):
+    direct_ok = (
+        check_direct_sources(
+            label,
+            expected_rules[label]["sources"],
+            expected_rules[label]["min_sources"],
+        )
+        and direct_ok
+    )
+
+ledger = rpc("getLatestLedger")
+NOW = int(ledger["closeTime"])
+print(f"NETWORK testnet ledger {ledger['sequence']} close time {NOW}")
 
 share_sources = [read_chainlink("Chainlink USPC NAV", NAV_ID)]
 cash_sources = [
@@ -332,35 +457,6 @@ if feed_id:
         feeds_ok = False
         rules_ok = False
 
-    expected_rules = {
-        "NOTE": {
-            "asset": note_asset,
-            "sources": sorted(
-                [("Chainlink", CHAINLINK, NAV_ID.lower())], key=repr
-            ),
-            "min_sources": 1,
-            "max_age": DAY,
-            "max_spread_bps": 0,
-            "max_fall_bps": share_fall,
-            "max_rise_bps": share_rise,
-        },
-        "USDC": {
-            "asset": usdc_asset,
-            "sources": sorted(
-                [
-                    ("Sep40", REDSTONE, ("Stellar", USDC_SAC)),
-                    ("Sep40", REFLECTOR, ("Other", "USDC")),
-                    ("Chainlink", CHAINLINK, USDC_ID.lower()),
-                ],
-                key=repr,
-            ),
-            "min_sources": 2,
-            "max_age": DAY,
-            "max_spread_bps": 100,
-            "max_fall_bps": 500,
-            "max_rise_bps": 500,
-        },
-    }
     for label, asset in (("NOTE", note_asset), ("USDC", usdc_asset)):
         expected = expected_rules[label]
         try:
@@ -386,6 +482,13 @@ if feed_id:
             "max_fall_bps": int(rule.get("max_fall_bps")),
             "max_rise_bps": int(rule.get("max_rise_bps")),
         }
+        if not check_direct_sources(
+            f"{label} deployed",
+            rule.get("sources", []),
+            actual["min_sources"],
+        ):
+            rules_ok = False
+            direct_ok = False
         mismatches = []
         for key in (
             "asset",
@@ -423,8 +526,10 @@ feed_state = "not_checked" if not feed_id else ("live" if feeds_ok else "not_liv
 print(
     f"SUMMARY share_rules={'accept' if share_ok else 'refuse'} "
     f"cash_rules={'accept' if cash_ok else 'refuse'} "
+    f"direct_sources={'accept' if direct_ok else 'refuse'} "
     f"deployed_rules={rules_state} deployed_feed={feed_state}"
 )
-if not share_ok or not cash_ok or (feed_id and not (rules_ok and feeds_ok)):
+if not share_ok or not cash_ok or not direct_ok or (feed_id and not (rules_ok and feeds_ok)):
     sys.exit(1)
+
 PY
