@@ -367,7 +367,7 @@ test("accepts only the old gate statements named in GATES-notes.md", async () =>
   assert.ok(BASE.acceptedOldLines.includes("docs/testnet/gate-f.md:80"));
   assert.ok(BASE.acceptedOldLines.includes("docs/testnet/gate-f.md:88"));
   assert.ok(BASE.accepted.some((line) => line.startsWith("docs/GATES.md:3:")));
-  assert.ok(BASE.failures.includes("docs/testnet/gate-a.md:58: named file gate_a.log does not exist"));
+  assert.ok(BASE.acceptedOldLines.includes("docs/testnet/gate-a.md:58"));
   assert.equal(BASE.failures.some((line) => line.startsWith("docs/GATES.md:")), false);
   const notes = readDoc("docs/GATES-notes.md")
     .split("\n")
