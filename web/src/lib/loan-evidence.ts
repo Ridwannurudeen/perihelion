@@ -136,7 +136,14 @@ export interface QuoteLoanEvidence {
   totals: Partial<Record<TokenUnit, string>>;
 }
 
+export interface QuoteLoansTerms {
+  reserve: { amount: string; unit: "USDC" };
+  sharePrice: string;
+  takeoverPrice: string;
+}
+
 export interface QuoteLoansEvidence {
+  terms: QuoteLoansTerms;
   loans: Record<LoanEnding, QuoteLoanEvidence>;
 }
 
@@ -322,7 +329,8 @@ const ROLE_KEYS = new Set(["role", "address", "note"]);
 const STEP_KEYS = new Set(["kind", "label", "time", "ledger", "txHash"]);
 const FLOW_KEYS = new Set(["step", "from", "to", "amount", "unit"]);
 const NET_LINE_KEYS = new Set(["label", "amounts"]);
-const QUOTE_LOANS_KEYS = new Set(["loans"]);
+const QUOTE_LOANS_KEYS = new Set(["terms", "loans"]);
+const QUOTE_TERMS_KEYS = new Set(["reserve", "sharePrice", "takeoverPrice"]);
 const QUOTE_LOAN_KEYS = new Set([
   "fee",
   "daysQuoted",
@@ -1090,7 +1098,34 @@ function validateQuoteLoan(
 
 function validateQuoteLoans(raw: unknown): QuoteLoansEvidence {
   if (!isRecord(raw)) fail("quoteLoans must be an object or null");
-  expectKeys(raw, QUOTE_LOANS_KEYS, ["loans"], "quoteLoans");
+  expectKeys(raw, QUOTE_LOANS_KEYS, ["terms", "loans"], "quoteLoans");
+  if (!isRecord(raw.terms)) fail("quoteLoans.terms must be an object");
+  const termsRaw = raw.terms;
+  expectKeys(termsRaw, QUOTE_TERMS_KEYS, [...QUOTE_TERMS_KEYS], "quoteLoans.terms");
+  if (!isRecord(termsRaw.reserve)) {
+    fail("quoteLoans.terms.reserve must be an object");
+  }
+  expectKeys(termsRaw.reserve, FEE_KEYS, ["amount", "unit"], "quoteLoans.terms.reserve");
+  if (termsRaw.reserve.unit !== "USDC") {
+    fail("quoteLoans.terms.reserve.unit must be USDC");
+  }
+  const reserve = parseAmount(termsRaw.reserve.amount, "quoteLoans.terms.reserve.amount");
+  if (reserve <= 0n) fail("quoteLoans.terms.reserve.amount must be above zero");
+  const sharePrice = parseAmount(termsRaw.sharePrice, "quoteLoans.terms.sharePrice");
+  if (sharePrice <= 0n) fail("quoteLoans.terms.sharePrice must be above zero");
+  const takeoverPrice = parseAmount(
+    termsRaw.takeoverPrice,
+    "quoteLoans.terms.takeoverPrice",
+  );
+  if (takeoverPrice <= 0n) fail("quoteLoans.terms.takeoverPrice must be above zero");
+  if (takeoverPrice > sharePrice) {
+    fail("quoteLoans.terms.takeoverPrice must not exceed sharePrice");
+  }
+  const terms: QuoteLoansTerms = {
+    reserve: { amount: String(termsRaw.reserve.amount), unit: "USDC" },
+    sharePrice: String(termsRaw.sharePrice),
+    takeoverPrice: String(termsRaw.takeoverPrice),
+  };
   if (!isRecord(raw.loans)) fail("quoteLoans.loans must be an object");
   for (const key of Object.keys(raw.loans)) {
     if (!(LOAN_ENDINGS as readonly string[]).includes(key)) {
@@ -1104,7 +1139,7 @@ function validateQuoteLoans(raw: unknown): QuoteLoansEvidence {
     }
     loans[ending] = validateQuoteLoan(ending, raw.loans[ending]);
   }
-  return { loans };
+  return { terms, loans };
 }
 
 export function parseLoanEvidence(raw: unknown): LoanEvidenceView {

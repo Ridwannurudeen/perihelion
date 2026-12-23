@@ -625,6 +625,17 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
   const clawbackBuyer = quoteLoans.loans.clawback.net.buyer?.amounts.USDC;
   const loss = clawbackBuyer !== undefined ? absoluteAmount(clawbackBuyer) : null;
   const clawbackFee = quoteLoans.loans.clawback.fee.amount;
+  const terms = quoteLoans.terms;
+  const sharePrice = Number(terms.sharePrice);
+  const takeoverPrice = Number(terms.takeoverPrice);
+  const fallPercent =
+    sharePrice > 0 ? (1 - takeoverPrice / sharePrice) * 100 : 0;
+  const fallLabel =
+    fallPercent >= 0.1 ? fallPercent.toFixed(1) : fallPercent.toFixed(2);
+  const paidSentence = `A buyer locked ${terms.reserve.amount} test USDC in each loan and was paid ${LOAN_ENDINGS.map(
+    (ending) =>
+      `${quoteLoans.loans[ending].fee.amount} USDC for a ${quoteLoans.loans[ending].daysHeld}-day loan`,
+  ).join(", ")}.`;
   const repaidInFull = LOAN_ENDINGS.filter((ending) =>
     !isNegativeAmount(quoteLoans.loans[ending].net.lenders?.amounts.USDC),
   );
@@ -654,23 +665,20 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
           {repaidInFull.length === LOAN_ENDINGS.length ? (
             <>
               <p>The lenders were repaid in full.</p>
-              <p>
-                The buyer was paid{" "}
-                {LOAN_ENDINGS.map(
-                  (ending) =>
-                    `${quoteLoans.loans[ending].fee.amount} USDC for a ${quoteLoans.loans[ending].daysHeld}-day loan`,
-                ).join(", ")}
-                .
-              </p>
+              <p>{paidSentence}</p>
             </>
           ) : repaidInFull.length === 0 ? (
-            <p>The lenders were not repaid in full on any paid loan.</p>
+            <>
+              <p>The lenders were not repaid in full on any paid loan.</p>
+              <p>{paidSentence}</p>
+            </>
           ) : (
             <>
               <p>
                 The lenders were repaid in full on the {endingPhrase(repaidInFull)}{" "}
                 paid loans.
               </p>
+              <p>{paidSentence}</p>
               {notRepaid.map((ending) => (
                 <p key={ending}>
                   On the {ENDING_LABELS[ending].toLowerCase()} paid loan, the
@@ -690,8 +698,9 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
               : "The buyer lost the reserve on the taken-back loan and was paid no fee for it."}
           </p>
           <p>
-            If the share price falls enough for a liquidation, anyone can close
-            the loan and the buyer gets all the shares for the debt.
+            If the share price falls about {fallLabel}% (to{" "}
+            {terms.takeoverPrice} or lower), anyone can close the loan and the
+            buyer gets all the shares for the debt.
           </p>
         </section>
       </div>

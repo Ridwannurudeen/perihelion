@@ -108,6 +108,11 @@ function withQuote(source: LoanEvidenceFile): LoanEvidenceFile {
       },
     },
     quoteLoans: {
+      terms: {
+        reserve: { amount: "860", unit: "USDC" },
+        sharePrice: "1.00",
+        takeoverPrice: "0.99415",
+      },
       loans: {
         repaid: quoteLoan("0.4241096", 3, 3, "0"),
         liquidated: quoteLoan("0.1413699", 1, 1, "0"),
@@ -457,7 +462,10 @@ describe("loan evidence screen", () => {
       "The buyer was paid 0.1413699 USDC and lost 849.88 USDC on the taken-back loan. The fee does not price that risk. A real buyer would need a legal claim on the borrower or limits on the issuer.",
     );
     expect(shown).toContain(
-      "If the share price falls enough for a liquidation, anyone can close the loan and the buyer gets all the shares for the debt.",
+      "A buyer locked 860 test USDC in each loan and was paid 0.4241096 USDC for a 3-day loan, 0.1413699 USDC for a 1-day loan, 0.1413699 USDC for a 1-day loan, 0.1413699 USDC for a 1-day loan.",
+    );
+    expect(shown).toContain(
+      "If the share price falls about 0.6% (to 0.99415 or lower), anyone can close the loan and the buyer gets all the shares for the debt.",
     );
   });
 

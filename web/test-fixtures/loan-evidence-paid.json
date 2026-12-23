@@ -1000,6 +1000,14 @@
     }
   },
   "quoteLoans": {
+    "terms": {
+      "reserve": {
+        "amount": "860",
+        "unit": "USDC"
+      },
+      "sharePrice": "1.00",
+      "takeoverPrice": "0.99415"
+    },
     "loans": {
       "repaid": {
         "fee": {

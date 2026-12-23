@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import fixture from "./fixtures/loan-evidence-local.json";
 import {
@@ -121,6 +122,11 @@ function withQuote(base: LoanEvidenceFile): LoanEvidenceFile {
       },
     },
     quoteLoans: {
+      terms: {
+        reserve: { amount: "860", unit: "USDC" },
+        sharePrice: "1.00",
+        takeoverPrice: "0.99415",
+      },
       loans: {
         repaid: quoteLoan("0.4241096", 3, 3, "0"),
         liquidated: quoteLoan("0.1413699", 1, 1, "0"),
@@ -556,6 +562,58 @@ describe("loan evidence parser", () => {
     const missingEnding = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
     delete (missingEnding.quoteLoans!.loans as Partial<Record<string, unknown>>).frozen;
     expect(parseLoanEvidence(missingEnding).error).toMatch(/missing frozen/);
+
+    expect(view.evidence?.quoteLoans?.terms).toEqual({
+      reserve: { amount: "860", unit: "USDC" },
+      sharePrice: "1.00",
+      takeoverPrice: "0.99415",
+    });
+
+    const missingTerms = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    delete (
+      missingTerms.quoteLoans as Partial<NonNullable<LoanEvidenceFile["quoteLoans"]>>
+    ).terms;
+    expect(parseLoanEvidence(missingTerms).error).toMatch(/quoteLoans is missing terms/);
+
+    const wrongUnit = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    wrongUnit.quoteLoans!.terms.reserve.unit = "GATED" as "USDC";
+    expect(parseLoanEvidence(wrongUnit).error).toMatch(/reserve\.unit must be USDC/);
+
+    const backwards = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    backwards.quoteLoans!.terms.takeoverPrice = "1.01";
+    expect(parseLoanEvidence(backwards).error).toMatch(/takeoverPrice must not exceed sharePrice/);
+
+    const noReserve = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    noReserve.quoteLoans!.terms.reserve.amount = "-1";
+    expect(parseLoanEvidence(noReserve).error).toMatch(/reserve\.amount must be above zero/);
+  });
+
+  it("accepts the documented quote-loans example", () => {
+    const doc = readFileSync(
+      new URL("../../../docs/quote-loans-format.md", import.meta.url),
+      "utf8",
+    );
+    const example = doc.indexOf("## One valid example");
+    const start = doc.indexOf("```json", example);
+    const end = doc.indexOf("```", start + 7);
+    if (start < 0 || end < 0) {
+      throw new Error("quote-loans format doc has no json example");
+    }
+    const quoteLoans = JSON.parse(
+      doc.slice(start + 7, end).trim(),
+    ) as LoanEvidenceFile["quoteLoans"];
+    const data = clone();
+    data.verifier.quote = {
+      run: "quote-doc-example",
+      result: "PASS",
+      offline: false,
+      checks: { passed: 1, total: 1 },
+    };
+    data.quoteLoans = quoteLoans;
+    const view = parseLoanEvidence(data);
+    expect(view.available).toBe(true);
+    expect(view.evidence?.quoteLoans?.terms.reserve.amount).toBe("860");
+    expect(view.evidence?.quoteLoans?.terms.takeoverPrice).toBe("0.99415");
   });
 
   it("builds explorer links only for testnet evidence", () => {

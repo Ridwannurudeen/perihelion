@@ -20,6 +20,11 @@ const paidTestnetFixture = { ...paidWithoutNote, network: "testnet" };
 const quotedFixture = {
   ...localFixture,
   quoteLoans: {
+    terms: {
+      reserve: { amount: "860", unit: "USDC" },
+      sharePrice: "1.00",
+      takeoverPrice: "0.99415",
+    },
     loans: {
       repaid: {
         fee: { amount: "0.4241096", unit: "USDC" },
