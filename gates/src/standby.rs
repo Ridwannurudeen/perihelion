@@ -1,0 +1,825 @@
+//! Buyer-funded loans (`standby-escrow`, `standby-factory`, `standby-desk`) on
+//! Blend's pinned wasm, opened through the frozen issuer controller. All three
+//! contracts run as compiled files. Rebuild and copy them whenever they change:
+//! `stellar contract build --package standby-escrow`, then
+//! `cp $CARGO_TARGET_DIR/wasm32v1-none/release/standby_escrow.wasm gates/testdata/`,
+//! and the same for `standby-factory` and `standby-desk`.
+use crate::blend::{oracle, pool, pool_factory};
+use crate::fixture::*;
+use issuer_controller::{ControllerError, IssuerController, IssuerControllerClient};
+use soroban_sdk::{
+    contract, contractimpl,
+    testutils::{Address as _, BytesN as _, Ledger, MockAuth, MockAuthInvoke},
+    vec, Address, BytesN, Env, IntoVal, String, Symbol, TryFromVal, Val,
+};
+
+mod escrow {
+    soroban_sdk::contractimport!(file = "testdata/standby_escrow.wasm");
+}
+mod factory {
+    soroban_sdk::contractimport!(file = "testdata/standby_factory.wasm");
+}
+mod desk {
+    soroban_sdk::contractimport!(file = "testdata/standby_desk.wasm");
+}
+/// The price-feed lane's `guarded-feed`. This file is the only link to it.
+mod guarded {
+    soroban_sdk::contractimport!(file = "testdata/standby_feed.wasm");
+}
+use escrow::{Client as Escrow, Error, Market, State, Status, Terms};
+
+const U: i128 = SCALAR_7;
+const DAY: u64 = 86_400;
+
+/// Each compiled file has its own copy of a type. Pass a value between them.
+fn same<A: IntoVal<Env, Val>, B: TryFromVal<Env, Val>>(e: &Env, a: &A) -> B {
+    let v: Val = a.into_val(e);
+    B::try_from_val(e, &v).ok().unwrap()
+}
+
+struct Solo<'a> {
+    c: CoverFixture<'a>,
+    pool: pool::Client<'a>,
+    oracle_id: Address,
+    controller: IssuerControllerClient<'a>,
+    factory: factory::Client<'a>,
+    desk: desk::Client<'a>,
+    buyer: Address,
+    borrower: Address,
+    guarantor: Address,
+}
+
+/// A Blend pool that lists USDC and nothing else, on the oracle at `oracle_id`.
+fn solo_with<'a>(c: CoverFixture<'a>, oracle_id: Address) -> Solo<'a> {
+    let f = &c.f;
+    let e = &f.env;
+    let pid = pool_factory::Client::new(e, &f.factory_id).deploy(
+        &f.admin,
+        &String::from_str(e, "Standby"),
+        &BytesN::<32>::random(e),
+        &oracle_id,
+        &0_1000000,
+        &4,
+        &SCALAR_14,
+    );
+    let p = pool::Client::new(e, &pid);
+    p.queue_set_reserve(
+        &f.usdc.id,
+        &pool::ReserveConfig {
+            decimals: 7,
+            c_factor: 0_9500000,
+            l_factor: 0_9500000,
+            util: 0_9000000,
+            max_util: 0_9500000,
+            r_base: 0_0100000,
+            r_one: 0_0450000,
+            r_two: 0_5000000,
+            r_three: 1_5000000,
+            reactivity: 0,
+            index: 0,
+            supply_cap: i128::MAX,
+            enabled: true,
+        },
+    );
+    p.set_reserve(&f.usdc.id);
+    f.backstop.deposit(&c.whale, &pid, &(50_000 * U));
+    p.set_status(&0);
+    let borrower = f.approved_holder(0);
+    let (buyer, guarantor) = (f.approved_holder(0), f.approved_holder(0));
+    let hash = e.deployer().upload_contract_wasm(escrow::WASM);
+    let market = Market {
+        pool: pid,
+        shares: f.gated.id.clone(),
+        cash: f.usdc.id.clone(),
+        oracle: oracle_id.clone(),
+        max_ltv_bps: 7_000,
+        trigger_bps: 9_000,
+    };
+    let factory = e.register(factory::WASM, (market, hash));
+    let controller = e.register(IssuerController, (f.admin.clone(), f.gated.id.clone()));
+    f.gated.admin.set_admin(&controller);
+    let desk = e.register(desk::WASM, (factory.clone(), controller.clone()));
+    let controller = IssuerControllerClient::new(e, &controller);
+    controller.approve_cover(&factory);
+    Solo {
+        pool: p,
+        oracle_id,
+        controller,
+        factory: factory::Client::new(e, &factory),
+        desk: desk::Client::new(e, &desk),
+        buyer,
+        borrower,
+        guarantor,
+        c,
+    }
+}
+
+fn solo<'a>() -> Solo<'a> {
+    let c = CoverFixture::new_without_snapshots();
+    let f = &c.f;
+    let e = &f.env;
+    let id = e.register(oracle::WASM, ());
+    oracle::Client::new(e, &id).set_data(
+        &f.admin,
+        &oracle::Asset::Other(Symbol::new(e, "USD")),
+        &vec![
+            e,
+            oracle::Asset::Stellar(f.usdc.id.clone()),
+            oracle::Asset::Stellar(f.gated.id.clone()),
+        ],
+        &14,
+        &300,
+    );
+    let s = solo_with(c, id);
+    price(&s, U);
+    s
+}
+
+fn terms(s: &Solo, guarantee: i128) -> Terms {
+    Terms {
+        buyer: s.buyer.clone(),
+        borrower: s.borrower.clone(),
+        guarantor: s.guarantor.clone(),
+        collateral: 1_000 * U,
+        loan: 700 * U,
+        reserve: 805 * U,
+        guarantee,
+        deposit: 35 * U,
+        buyer_rate_bps: 800,
+        guarantor_rate_bps: 200,
+        margin_bps: 200,
+        due: s.c.f.env.ledger().timestamp() + 30 * DAY,
+        grace: DAY,
+        deliver_within: 7 * DAY,
+    }
+}
+
+fn fund(s: &Solo, t: &Terms) {
+    let f = &s.c.f;
+    s.controller.mint(&t.borrower, &t.collateral);
+    f.usdc.admin.mint(&t.buyer, &t.reserve);
+    f.usdc.admin.mint(&t.guarantor, &(t.guarantee + 1));
+}
+
+/// Every loan opens through the desk.
+fn desk_open(s: &Solo, t: &Terms, nonce: u64) -> Address {
+    s.desk.open(&same(&s.c.f.env, t), &nonce)
+}
+fn refused(s: &Solo, t: &Terms, nonce: u64) -> bool {
+    s.desk.try_open(&same(&s.c.f.env, t), &nonce).is_err()
+}
+fn open<'a>(s: &Solo<'a>, t: &Terms, nonce: u64) -> Escrow<'a> {
+    fund(s, t);
+    Escrow::new(&s.c.f.env, &desk_open(s, t, nonce))
+}
+
+fn pass(s: &Solo, secs: u64) {
+    s.c.f.env.ledger().with_mut(|l| {
+        l.timestamp += secs;
+        l.sequence_number += (secs / 5) as u32;
+    });
+}
+fn price(s: &Solo, p7: i128) {
+    let e = &s.c.f.env;
+    oracle::Client::new(e, &s.oracle_id).set_price_stable(&vec![e, SCALAR_14, p7 * U]);
+}
+/// The mock publishes once and never again.
+fn feed_stops(s: &Solo) {
+    let e = &s.c.f.env;
+    oracle::Client::new(e, &s.oracle_id)
+        .set_price(&vec![e, SCALAR_14, SCALAR_14], &e.ledger().timestamp());
+}
+fn usdc(s: &Solo, a: &Address) -> i128 {
+    s.c.f.usdc.token.balance(a)
+}
+fn shares(s: &Solo, a: &Address) -> i128 {
+    s.c.f.gated.token.balance(a)
+}
+fn code(error: Error) -> soroban_sdk::Error {
+    soroban_sdk::Error::from_contract_error(error as u32)
+}
+
+/// Settle with no signature from anyone.
+fn unsigned_settle(s: &Solo, x: &Escrow) {
+    let e = &s.c.f.env;
+    e.set_auths(&[]);
+    x.settle();
+    assert!(e.auths().is_empty());
+    e.mock_all_auths();
+    let p = s.pool.get_positions(&x.address);
+    assert!(p.liabilities.is_empty() && p.collateral.is_empty() && p.supply.is_empty());
+}
+
+/// Every USDC and share in the escrow belongs to someone, and is paid.
+fn row(name: &str, s: &Solo, x: &Escrow, px: i128, own: i128) -> [i128; 3] {
+    x.pay_out();
+    let t = x.terms();
+    let net = |a: &Address, cash: i128, sh: i128| usdc(s, a) - cash + (shares(s, a) - sh) * px / U;
+    let out = [
+        net(&t.borrower, own, t.collateral),
+        net(&t.buyer, t.reserve, 0),
+        net(&t.guarantor, t.guarantee + 1, 0),
+    ];
+    let st: State = x.state();
+    std::println!(
+        "ROW {name}: borrower {:.4} buyer {:.4} guarantor {:.4} | cost {:.4} buyer shares {:.4} | left cash {} shares {:.4}",
+        out[0] as f64 / 1e7, out[1] as f64 / 1e7, out[2] as f64 / 1e7,
+        st.cost as f64 / 1e7, st.buyer_shares as f64 / 1e7,
+        usdc(s, &x.address), shares(s, &x.address) as f64 / 1e7,
+    );
+    assert_eq!(usdc(s, &x.address), st.guarantee_left);
+    out
+}
+
+#[contract]
+struct NaiveFactory;
+#[contractimpl]
+impl NaiveFactory {
+    pub fn is_escrow(_e: Env, _escrow: Address) -> bool {
+        true
+    }
+    pub fn open(e: Env, controller: Address, escrow: Address) {
+        let me = e.current_contract_address();
+        IssuerControllerClient::new(&e, &controller).authorize_escrow(&me, &escrow);
+    }
+}
+
+/// Why there is a desk: a factory that authorizes its own escrow is called
+/// back by the controller while it runs, and the host refuses.
+#[test]
+fn factory_cannot_call_the_controller_itself() {
+    let s = solo();
+    let e = &s.c.f.env;
+    let naive = NaiveFactoryClient::new(e, &e.register(NaiveFactory, ()));
+    s.controller.approve_cover(&naive.address);
+    let escrow = Address::generate(e);
+    let refused = naive.try_open(&s.controller.address, &escrow);
+    std::println!("NAIVE {refused:?}");
+    assert!(refused.is_err());
+    s.controller.authorize_escrow(&naive.address, &escrow);
+}
+
+/// Three signatures over one call, nothing else mocked.
+#[test]
+fn one_call_signed_by_three_opens_the_loan() {
+    let s = solo();
+    let f = &s.c.f;
+    let e = &f.env;
+    let t = terms(&s, 700 * U);
+    fund(&s, &t);
+    let id = s.factory.escrow_address(&same(e, &t), &7);
+    // Someone deploys the same terms first. It changes nothing.
+    e.set_auths(&[]);
+    assert_eq!(s.factory.deploy(&same(e, &t), &7), id);
+    let pay = |token: &Address, from: &Address, amount: i128| MockAuthInvoke {
+        contract: std::boxed::Box::leak(std::boxed::Box::new(token.clone())),
+        fn_name: "transfer",
+        args: (from.clone(), id.clone(), amount).into_val(e),
+        sub_invokes: &[],
+    };
+    let cash_in = [pay(&f.usdc.id, &t.buyer, t.reserve)];
+    let shares_in = [pay(&f.gated.id, &t.borrower, t.collateral)];
+    let guarantee_in = [pay(&f.usdc.id, &t.guarantor, t.guarantee)];
+    let opens = [&cash_in, &shares_in, &guarantee_in].map(|sub| {
+        [MockAuthInvoke {
+            contract: &id,
+            fn_name: "open",
+            args: ().into_val(e),
+            sub_invokes: sub,
+        }]
+    });
+    let roots = [0, 1, 2].map(|i| MockAuthInvoke {
+        contract: &s.desk.address,
+        fn_name: "open",
+        args: (t.clone(), 7u64).into_val(e),
+        sub_invokes: &opens[i],
+    });
+    let who = [&t.buyer, &t.borrower, &t.guarantor];
+    for left_out in 0..3 {
+        let auths: std::vec::Vec<MockAuth> = (0..3)
+            .filter(|i| *i != left_out)
+            .map(|i| MockAuth {
+                address: who[i],
+                invoke: &roots[i],
+            })
+            .collect();
+        e.mock_auths(&auths);
+        assert!(refused(&s, &t, 7));
+    }
+    let all = [0, 1, 2].map(|i| MockAuth {
+        address: who[i],
+        invoke: &roots[i],
+    });
+    e.mock_auths(&all);
+    e.cost_estimate().budget().reset_unlimited();
+    assert_eq!(desk_open(&s, &t, 7), id);
+    std::println!("OPEN {:?}", e.cost_estimate().resources());
+    let x = Escrow::new(e, &id);
+    assert_eq!(x.state().status, Status::Open);
+    assert_eq!(usdc(&s, &t.buyer), 0);
+    e.mock_all_auths();
+    assert!(refused(&s, &t, 7));
+    // A later freeze by the issuer cannot be undone by a stranger.
+    s.controller.set_authorized(&id, &false);
+    assert_eq!(
+        s.controller
+            .try_authorize_escrow(&s.factory.address, &id)
+            .err()
+            .unwrap()
+            .unwrap(),
+        soroban_sdk::Error::from_contract_error(ControllerError::IssuerDecides as u32)
+    );
+}
+
+#[test]
+fn draw_needs_a_live_price_and_seventy_percent() {
+    let s = solo();
+    let t = terms(&s, 0);
+    fund(&s, &t);
+    price(&s, 9_999_999);
+    assert!(refused(&s, &t, 0));
+    price(&s, U);
+    feed_stops(&s);
+    pass(&s, DAY + 5);
+    assert!(refused(&s, &t, 0));
+    assert_eq!(usdc(&s, &t.buyer), t.reserve);
+    price(&s, U);
+    desk_open(&s, &t, 0);
+}
+
+fn repaid(days: u64, outside: i128) -> [i128; 3] {
+    let s = solo();
+    let f = &s.c.f;
+    let e = &f.env;
+    if outside > 0 {
+        let lender = Address::generate(e);
+        f.usdc.admin.mint(&lender, &outside);
+        s.pool.submit(
+            &lender,
+            &lender,
+            &lender,
+            &vec![e, f.request(REQ_SUPPLY, &f.usdc.id, outside)],
+        );
+    }
+    let x = open(&s, &terms(&s, 700 * U), 0);
+    std::println!("PROCEEDS {:.4}", usdc(&s, &s.borrower) as f64 / 1e7);
+    pass(&s, days * DAY);
+    f.usdc.admin.mint(&s.borrower, &(1_000 * U));
+    x.repay();
+    let r = row(
+        &std::format!("repaid day {days}, outside supply {}", outside / U),
+        &s,
+        &x,
+        U,
+        1_000 * U,
+    );
+    assert_eq!(shares(&s, &s.borrower), 1_000 * U);
+    r
+}
+
+#[test]
+fn repaid_pays_the_buyer_the_agreed_rate_whoever_else_lends() {
+    let alone = repaid(30, 0);
+    let diluted = repaid(30, 10_000 * U);
+    repaid(3, 0);
+    // 8% a year on 700 for 30 days, to within Blend's rounding.
+    let agreed = 700 * U * 8 * 30 / 36_500;
+    assert!((alone[1] - agreed).abs() < 100 && (diluted[1] - agreed).abs() < 100);
+}
+
+#[test]
+fn takeover_rows_by_price() {
+    for p in [U, 7_700_000, 6_500_000, 5_000_000] {
+        let s = solo();
+        let x = open(&s, &terms(&s, 700 * U), 0);
+        if p == U {
+            pass(&s, 31 * DAY - 5);
+            assert_eq!(x.try_settle(), Err(Ok(code(Error::NotSettleable))));
+            pass(&s, 5);
+        } else {
+            pass(&s, 10 * DAY);
+            price(&s, 7_900_000);
+            assert_eq!(x.try_settle(), Err(Ok(code(Error::NotSettleable))));
+            price(&s, p);
+        }
+        price(&s, p);
+        unsigned_settle(&s, &x);
+        // The price that closed the loan does not divide the shares.
+        assert_eq!(x.try_finish(), Err(Ok(code(Error::NoPrice))));
+        // The mock keeps prices in temporary entries that expire, so set it again.
+        pass(&s, 300);
+        price(&s, p);
+        x.finish();
+        assert_eq!(x.state().buyer_left, 0);
+        row(&std::format!("taken over at {p}"), &s, &x, p, 0);
+        assert_eq!(shares(&s, &x.address), 0);
+    }
+}
+
+/// `act` is what the issuer does after the loan opens, on day 10.
+fn issuer_attack(name: &str, guarantee: i128, act: impl Fn(&Solo, &Address)) -> [i128; 3] {
+    let s = solo();
+    let x = open(&s, &terms(&s, guarantee), 0);
+    pass(&s, 10 * DAY);
+    act(&s, &x.address);
+    if x.try_settle().is_err() {
+        pass(&s, 21 * DAY);
+        unsigned_settle(&s, &x);
+    }
+    pass(&s, 7 * DAY - 5);
+    let _ = x.try_finish();
+    let before = usdc(&s, &s.buyer);
+    x.pay_out();
+    assert!(
+        usdc(&s, &s.buyer) - before < 200 * U,
+        "paid before the deadline"
+    );
+    pass(&s, 5);
+    x.finish();
+    row(name, &s, &x, U, 0)
+}
+
+#[test]
+fn guarantee_pays_whatever_the_issuer_does() {
+    let all = |s: &Solo, x: &Address| s.controller.clawback(x, &(1_000 * U));
+    let bare = issuer_attack("clawback, no guarantee", 0, all);
+    assert!(bare[1] < -660 * U);
+    let freeze = |s: &Solo, x: &Address| s.controller.set_authorized(x, &false);
+    assert!(issuer_attack("clawback", 700 * U, all)[1] > 0);
+    assert!(issuer_attack("freeze that never ends", 700 * U, freeze)[1] > 0);
+    let one_unit = |s: &Solo, x: &Address| {
+        s.controller.clawback(x, &(1_000 * U - 1));
+        s.controller.set_authorized(x, &false);
+    };
+    assert!(issuer_attack("one unit left and frozen", 700 * U, one_unit)[1] > 0);
+    let dead_feed = |s: &Solo, x: &Address| {
+        feed_stops(s);
+        s.controller.clawback(x, &(1_000 * U));
+    };
+    assert!(issuer_attack("clawback and dead feed", 700 * U, dead_feed)[1] > 0);
+    let quarter = |s: &Solo, x: &Address| s.controller.clawback(x, &(250 * U));
+    assert!(issuer_attack("quarter clawed back", 700 * U, quarter)[1] > 0);
+    issuer_attack("clawback, half guarantee", 350 * U, all);
+}
+
+/// The issuer blocks the receiver, waits for the split, then takes the shares.
+#[test]
+fn guarantee_survives_a_blocked_receiver_and_a_late_clawback() {
+    let s = solo();
+    let x = open(&s, &terms(&s, 700 * U), 0);
+    s.controller.set_authorized(&s.buyer, &false);
+    pass(&s, 31 * DAY);
+    unsigned_settle(&s, &x);
+    pass(&s, 8 * DAY);
+    x.finish();
+    // Shares are here, only the issuer's block stops them: nothing is freed.
+    assert_eq!(x.state().guarantee_left, 700 * U);
+    assert!(x.state().buyer_left > 0);
+    s.controller.clawback(&x.address, &(1_000 * U));
+    x.finish();
+    let r = row("receiver blocked, then clawback", &s, &x, U, 0);
+    assert!(r[1] > 0);
+}
+
+/// A buyer cannot refuse its shares to collect the guarantee.
+#[test]
+fn buyer_that_cannot_receive_gets_no_guarantee() {
+    let s = solo();
+    let f = &s.c.f;
+    let mut t = terms(&s, 700 * U);
+    t.buyer = f.account([9; 32]);
+    f.set_trustline_limit(&f.usdc, &t.buyer, i64::MAX);
+    f.set_trustline_limit(&f.gated, &t.buyer, 1);
+    let x = open(&s, &t, 0);
+    pass(&s, 31 * DAY);
+    unsigned_settle(&s, &x);
+    price(&s, 5_000_000);
+    pass(&s, 7 * DAY);
+    x.finish();
+    let st = x.state();
+    assert_eq!((st.guarantee_left, st.guarantor_left), (0, 0));
+    assert!(st.buyer_left > 0 && st.guarantor_cash > 700 * U);
+    // An address the issuer never approved cannot be named.
+    assert_eq!(
+        x.try_set_receiver(&Address::generate(&f.env)),
+        Err(Ok(code(Error::NotApproved)))
+    );
+    // It can still name an approved address and take the shares.
+    let other = f.approved_holder_of(&s.controller);
+    x.set_receiver(&other);
+    x.finish();
+    assert_eq!(shares(&s, &other), st.buyer_shares);
+}
+
+trait Approve {
+    fn approved_holder_of(&self, c: &IssuerControllerClient) -> Address;
+}
+impl Approve for Fixture<'_> {
+    fn approved_holder_of(&self, c: &IssuerControllerClient) -> Address {
+        let a = Address::generate(&self.env);
+        c.set_authorized(&a, &true);
+        a
+    }
+}
+
+#[test]
+fn buyer_must_be_approved_before_the_loan_opens() {
+    let s = solo();
+    let t = terms(&s, 700 * U);
+    fund(&s, &t);
+    s.controller.set_authorized(&t.buyer, &false);
+    assert!(refused(&s, &t, 0));
+    s.controller.set_authorized(&t.buyer, &true);
+    desk_open(&s, &t, 0);
+}
+
+/// Two loans, one guarantor: each has its own cash. Shares that come back
+/// after a payment go to the guarantor.
+#[test]
+fn guarantees_are_separate_and_the_claim_passes_on() {
+    let s = solo();
+    let t = terms(&s, 700 * U);
+    let (x, y) = (open(&s, &t, 0), open(&s, &t, 1));
+    pass(&s, 10 * DAY);
+    for z in [&x, &y] {
+        s.controller.clawback(&z.address, &(1_000 * U));
+        unsigned_settle(&s, z);
+    }
+    pass(&s, 7 * DAY);
+    for z in [&x, &y] {
+        z.finish();
+        z.pay_out();
+        assert!(z.state().guarantee_left == 0 && z.state().buyer_left == 0);
+    }
+    assert!(usdc(&s, &s.buyer) > 2 * 805 * U);
+    s.controller.mint(&x.address, &(1_000 * U));
+    x.pay_out();
+    let st = x.state();
+    assert_eq!(shares(&s, &s.guarantor), st.buyer_shares);
+    assert_eq!(shares(&s, &s.borrower), 1_000 * U - st.buyer_shares);
+}
+
+/// Lenders gone, pool on ice or frozen, shares frozen, feed dead.
+#[test]
+fn closes_without_a_price_in_every_pool_status() {
+    for status in [0u32, 2, 4] {
+        let s = solo();
+        let x = open(&s, &terms(&s, 700 * U), 0);
+        let mut later = terms(&s, 700 * U);
+        later.due += 40 * DAY;
+        let _still_open = open(&s, &later, 1);
+        feed_stops(&s);
+        pass(&s, 31 * DAY);
+        if status > 0 {
+            s.pool.set_status(&status);
+        }
+        s.controller.set_authorized(&x.address, &false);
+        s.c.f.env.cost_estimate().budget().reset_unlimited();
+        unsigned_settle(&s, &x);
+    }
+}
+
+/// One market shows both: the loan priced by the guarded feed, which is also
+/// the oracle of its USDC-only Blend pool.
+mod on_the_guarded_feed {
+    use super::*;
+    use guarded::{Asset, Client as GuardedFeedClient, Rule, Source, Status as Feed};
+    use soroban_sdk::{contracttype, vec, I256};
+
+    #[contracttype]
+    pub struct Round {
+        pub answer: I256,
+        pub round_id: u64,
+        pub timestamp: u64,
+    }
+    #[contracttype]
+    pub struct Reading {
+        pub price: i128,
+        pub timestamp: u64,
+    }
+
+    /// A Chainlink-style source.
+    #[contract]
+    pub struct FundSource;
+    #[contractimpl]
+    impl FundSource {
+        pub fn set(e: Env, answer: i128, timestamp: u64) {
+            e.storage().instance().set(&0, &(answer, timestamp));
+        }
+        pub fn latest_round(e: Env, _data_id: BytesN<32>, _decimals: u32) -> Round {
+            let (answer, timestamp): (i128, u64) = e.storage().instance().get(&0).unwrap();
+            Round {
+                answer: I256::from_i128(&e, answer),
+                round_id: 1,
+                timestamp,
+            }
+        }
+    }
+
+    /// A SEP-40 source at eight decimals.
+    #[contract]
+    pub struct CashSource;
+    #[contractimpl]
+    impl CashSource {
+        pub fn set(e: Env, price: i128, timestamp: u64) {
+            e.storage()
+                .instance()
+                .set(&0, &Reading { price, timestamp });
+        }
+        pub fn decimals(_e: Env) -> u32 {
+            8
+        }
+        pub fn lastprice(e: Env, _asset: Val) -> Option<Reading> {
+            e.storage().instance().get(&0)
+        }
+    }
+
+    const NAV: i128 = 1_042_568_990_333_600_800;
+
+    struct Live<'a> {
+        s: Solo<'a>,
+        feed: GuardedFeedClient<'a>,
+        fund: FundSourceClient<'a>,
+        cash: [CashSourceClient<'a>; 2],
+    }
+    impl Live<'_> {
+        fn publish(&self, nav: i128) {
+            let now = self.s.c.f.env.ledger().timestamp();
+            self.fund.set(&nav, &now);
+            for c in &self.cash {
+                c.set(&99_979_882, &now);
+            }
+        }
+    }
+    fn live<'a>() -> Live<'a> {
+        let c = CoverFixture::new_without_snapshots();
+        let e = c.f.env.clone();
+        let fund = FundSourceClient::new(&e, &e.register(FundSource, ()));
+        let cash = [(); 2].map(|_| CashSourceClient::new(&e, &e.register(CashSource, ())));
+        let now = e.ledger().timestamp();
+        fund.set(&NAV, &now);
+        for c in &cash {
+            c.set(&99_979_882, &now);
+        }
+        let usd = Asset::Other(Symbol::new(&e, "USDC"));
+        let rules = vec![
+            &e,
+            Rule {
+                asset: c.f.gated.id.clone(),
+                sources: vec![
+                    &e,
+                    Source::Chainlink(fund.address.clone(), BytesN::from_array(&e, &[1; 32])),
+                ],
+                min_sources: 1,
+                max_age: DAY,
+                max_spread_bps: 0,
+                max_fall_bps: 4_000,
+                max_rise_bps: 1_000,
+            },
+            Rule {
+                asset: c.f.usdc.id.clone(),
+                sources: vec![
+                    &e,
+                    Source::Sep40(cash[0].address.clone(), usd.clone()),
+                    Source::Sep40(cash[1].address.clone(), usd),
+                ],
+                min_sources: 2,
+                max_age: DAY,
+                max_spread_bps: 100,
+                max_fall_bps: 500,
+                max_rise_bps: 500,
+            },
+        ];
+        let id = e.register(guarded::WASM, (rules,));
+        Live {
+            s: solo_with(c, id.clone()),
+            feed: GuardedFeedClient::new(&e, &id),
+            fund,
+            cash,
+        }
+    }
+
+    #[test]
+    fn stopped_feed_refuses_the_draw_and_not_the_close() {
+        let l = live();
+        let s = &l.s;
+        let t = terms(s, 700 * U);
+        let x = open(s, &t, 0);
+        pass(s, DAY + 5);
+        assert_eq!(l.feed.status(&s.c.f.gated.id), Feed::NoPrice);
+        fund(s, &t);
+        assert!(refused(s, &t, 1));
+        pass(s, 30 * DAY);
+        unsigned_settle(s, &x);
+        // The feed is still dead at the delivery deadline: the opening price.
+        pass(s, 7 * DAY);
+        x.finish();
+        let st = x.state();
+        assert_eq!(st.buyer_left, 0);
+        assert_eq!(
+            st.buyer_shares,
+            ((st.cost + st.cost * 200 / 10_000) * U + st.opening_price - 1) / st.opening_price
+        );
+    }
+
+    /// A band of 10% would halt before the 90% line at 0.77 is reached.
+    #[test]
+    fn band_must_reach_past_the_closing_line() {
+        let l = live();
+        let s = &l.s;
+        let x = open(s, &terms(s, 700 * U), 0);
+        pass(s, DAY);
+        l.publish(NAV * 70 / 100);
+        assert_eq!(l.feed.status(&s.c.f.gated.id), Feed::Live);
+        unsigned_settle(s, &x);
+        pass(s, DAY);
+        l.publish(NAV * 90 / 100);
+        x.finish();
+        // One low reading closed the loan, the next day's price divided it.
+        assert!(x.state().borrower_left > 200 * U);
+    }
+
+    #[test]
+    fn price_below_the_band_gives_the_buyer_every_share() {
+        let l = live();
+        let s = &l.s;
+        let x = open(s, &terms(s, 700 * U), 0);
+        pass(s, DAY);
+        l.publish(NAV / 2);
+        assert_eq!(l.feed.status(&s.c.f.gated.id), Feed::BelowBand);
+        // A reading outside the band never closes a loan early.
+        assert_eq!(x.try_settle(), Err(Ok(code(Error::NotSettleable))));
+        pass(s, 30 * DAY);
+        unsigned_settle(s, &x);
+        pass(s, 7 * DAY);
+        l.publish(NAV / 2);
+        x.finish();
+        assert_eq!(x.state().buyer_shares, 1_000 * U);
+        assert_eq!(shares(s, &s.buyer), 1_000 * U);
+    }
+}
+
+/// The names a compiled contract exports as functions.
+fn exports(wasm: &[u8]) -> std::vec::Vec<std::string::String> {
+    let mut at = 8;
+    let number = |at: &mut usize| {
+        let (mut n, mut shift) = (0usize, 0);
+        loop {
+            let byte = wasm[*at];
+            *at += 1;
+            n |= ((byte & 0x7f) as usize) << shift;
+            shift += 7;
+            if byte & 0x80 == 0 {
+                return n;
+            }
+        }
+    };
+    loop {
+        let section = wasm[at];
+        at += 1;
+        let size = number(&mut at);
+        if section != 7 {
+            at += size;
+            continue;
+        }
+        let mut names = std::vec::Vec::new();
+        for _ in 0..number(&mut at) {
+            let len = number(&mut at);
+            let name = std::string::String::from_utf8(wasm[at..at + len].to_vec()).unwrap();
+            at += len;
+            let kind = wasm[at];
+            at += 1;
+            number(&mut at);
+            if kind == 0 && name != "_" {
+                names.push(name);
+            }
+        }
+        names.sort();
+        return names;
+    }
+}
+
+/// The types are copied, not shared, so no file carries another's functions.
+#[test]
+fn each_compiled_file_exports_only_its_own_functions() {
+    assert_eq!(
+        exports(escrow::WASM),
+        [
+            "__constructor",
+            "debt",
+            "finish",
+            "open",
+            "pay_out",
+            "repay",
+            "set_receiver",
+            "settle",
+            "state",
+            "terms"
+        ]
+    );
+    assert_eq!(
+        exports(factory::WASM),
+        ["__constructor", "deploy", "escrow_address", "is_escrow"]
+    );
+    assert_eq!(exports(desk::WASM), ["__constructor", "open"]);
+}

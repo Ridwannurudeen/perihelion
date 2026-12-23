@@ -1,0 +1,581 @@
+#![no_std]
+//! Buyer-funded loans: one escrow per loan.
+//!
+//! The buyer's cash is supplied to a Blend pool that lists only USDC, as this
+//! escrow's own collateral, and the borrower's loan is drawn against it. The
+//! shares wait here. Closing repays the debt out of the buyer's cash in one
+//! netted call: no share moves, no price is read and nobody signs.
+//!
+//! After a takeover the buyer must receive its shares by a fixed time. If the
+//! escrow cannot send them by then, because they are frozen or were taken
+//! back, the guarantee held here pays the buyer's cost instead and the claim
+//! on those shares passes to the guarantor. The guarantee needs no price.
+use soroban_sdk::{
+    auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
+    contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error, token,
+    vec, Address, Env, IntoVal, Symbol, Vec,
+};
+
+mod blend {
+    soroban_sdk::contractimport!(file = "../../blend-wasm/pool.wasm");
+}
+use blend::{Client as PoolClient, Request};
+
+const SUPPLY_COLLATERAL: u32 = 2;
+const WITHDRAW_COLLATERAL: u32 = 3;
+const BORROW: u32 = 4;
+const REPAY: u32 = 5;
+const DELETE_AUCTION: u32 = 9;
+const SCALAR_12: i128 = 1_000_000_000_000;
+const SCALAR_7: i128 = 10_000_000;
+const BPS: i128 = 10_000;
+const DAY: u64 = 86_400;
+const YEAR: i128 = 365 * 86_400;
+/// Smallest reserve per loan. Blend itself needs about 111%.
+const MIN_RESERVE_BPS: i128 = 11_500;
+/// `guarded-feed::Status::BelowBand`.
+const BELOW_BAND: u32 = 3;
+const TTL_THRESHOLD: u32 = 30 * 17_280;
+const TTL_EXTEND_TO: u32 = 90 * 17_280;
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    BadTerms = 1,
+    WrongState = 2,
+    NotSettleable = 3,
+    NeedCash = 4,
+    NoPrice = 5,
+    LoanTooLarge = 6,
+    NotApproved = 7,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Asset {
+    Stellar(Address),
+    Other(Symbol),
+}
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PriceData {
+    pub price: i128,
+    pub timestamp: u64,
+}
+#[contractclient(name = "OracleClient")]
+pub trait Oracle {
+    fn lastprice(e: Env, asset: Asset) -> Option<PriceData>;
+    fn decimals(e: Env) -> u32;
+    fn status(e: Env, asset: Address) -> u32;
+}
+
+/// Fixed by the factory for every loan in the market.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Market {
+    pub pool: Address,
+    pub shares: Address,
+    pub cash: Address,
+    pub oracle: Address,
+    /// Highest loan to share value at the draw.
+    pub max_ltv_bps: i128,
+    /// Debt to share value at which anyone may close early.
+    pub trigger_bps: i128,
+}
+
+/// Signed by the buyer, the borrower and the guarantor.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Terms {
+    pub buyer: Address,
+    pub borrower: Address,
+    pub guarantor: Address,
+    pub collateral: i128,
+    pub loan: i128,
+    pub reserve: i128,
+    /// Cash set aside for this loan only. Zero means the buyer bears a
+    /// freeze or a clawback itself.
+    pub guarantee: i128,
+    /// Borrower cash kept here, first to pay in a takeover.
+    pub deposit: i128,
+    /// The buyer's total yearly pay on the loan. The fee is what Blend's
+    /// interest leaves missing.
+    pub buyer_rate_bps: i128,
+    /// The guarantor's yearly pay on the guarantee.
+    pub guarantor_rate_bps: i128,
+    /// Fixed takeover margin on the buyer's cost.
+    pub margin_bps: i128,
+    pub due: u64,
+    /// Time after `due` in which only the borrower can close.
+    pub grace: u64,
+    /// Time after closing in which the buyer's shares must arrive.
+    pub deliver_within: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Status {
+    New = 0,
+    Open = 1,
+    Repaid = 2,
+    TakenOver = 3,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct State {
+    pub status: Status,
+    pub opened: u64,
+    pub opening_price: i128,
+    pub closed: u64,
+    pub buyer_prepaid: i128,
+    pub guarantor_prepaid: i128,
+    /// Buyer cash used by a takeover, after the deposit and unused pay.
+    pub cost: i128,
+    /// The buyer's part of the shares, zero until the split is known.
+    pub buyer_shares: i128,
+    pub buyer_left: i128,
+    pub guarantor_left: i128,
+    pub borrower_left: i128,
+    pub guarantee_left: i128,
+    pub borrower_cash: i128,
+    pub guarantor_cash: i128,
+    pub receiver: Address,
+}
+
+#[contracttype]
+enum Key {
+    Market,
+    Terms,
+    State,
+}
+
+#[contract]
+pub struct StandbyEscrow;
+
+fn load(e: &Env) -> (Market, Terms, State) {
+    let s = e.storage().instance();
+    s.extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+    (
+        s.get(&Key::Market).unwrap(),
+        s.get(&Key::Terms).unwrap(),
+        s.get(&Key::State).unwrap(),
+    )
+}
+fn save(e: &Env, s: &State) {
+    e.storage().instance().set(&Key::State, s);
+}
+fn ceil_div(a: i128, b: i128) -> i128 {
+    (a + b - 1) / b
+}
+fn pay_for(amount: i128, rate_bps: i128, seconds: u64) -> i128 {
+    ceil_div(amount * rate_bps * seconds as i128, BPS * YEAR)
+}
+
+struct Position {
+    debt: i128,
+    coll: i128,
+    other_debt: i128,
+    supply: i128,
+    /// Blend's limit: collateral value counted against debt.
+    weighted: i128,
+}
+
+fn position(e: &Env, m: &Market) -> Position {
+    let pool = PoolClient::new(e, &m.pool);
+    let r = pool.get_reserve(&m.cash);
+    let p = pool.get_positions(&e.current_contract_address());
+    let d = p.liabilities.get(r.config.index).unwrap_or(0);
+    let b = p.collateral.get(r.config.index).unwrap_or(0);
+    let coll = b * r.data.b_rate / SCALAR_12;
+    Position {
+        debt: ceil_div(d * r.data.d_rate, SCALAR_12),
+        coll,
+        other_debt: ceil_div((r.data.d_supply - d) * r.data.d_rate, SCALAR_12),
+        supply: r.data.b_supply * r.data.b_rate / SCALAR_12,
+        weighted: coll * r.config.c_factor as i128 / SCALAR_7 * r.config.l_factor as i128
+            / SCALAR_7,
+    }
+}
+
+/// Repay all debt and withdraw the buyer's cash, netted in one call. Blend
+/// refuses a withdrawal that leaves the pool fully borrowed. `spendable` is
+/// cash here that may fill a gap; the guarantee is never part of it.
+fn exit(e: &Env, m: &Market, p: &Position, spendable: i128) {
+    let me = e.current_contract_address();
+    let pool = PoolClient::new(e, &m.pool);
+    let out = if p.other_debt == 0 {
+        p.coll
+    } else {
+        (p.supply - p.other_debt - p.other_debt / 9_000_000 - 2)
+            .max(0)
+            .min(p.coll)
+    };
+    let need = (p.debt - out).max(0);
+    if need > spendable {
+        panic_with_error!(e, Error::NeedCash);
+    }
+    let mut requests: Vec<Request> = vec![e];
+    let mut push = |request_type, amount| {
+        requests.push_back(Request {
+            request_type,
+            address: m.cash.clone(),
+            amount,
+        })
+    };
+    if p.debt > 0 {
+        push(REPAY, p.debt);
+    }
+    if pool.try_get_auction(&0, &me).is_ok_and(|a| a.is_ok()) {
+        push(DELETE_AUCTION, 0);
+    }
+    if out > 0 {
+        push(
+            WITHDRAW_COLLATERAL,
+            if out == p.coll { out * 2 } else { out },
+        );
+    }
+    if need > 0 {
+        token::Client::new(e, &m.cash).approve(&me, &m.pool, &need, &e.ledger().sequence());
+    }
+    if !requests.is_empty() {
+        pool.submit_with_allowance(&me, &me, &me, &requests);
+    }
+}
+
+/// Share price in cash at seven decimals, no older than a day.
+fn price(e: &Env, m: &Market) -> Option<(i128, u64)> {
+    let o = OracleClient::new(e, &m.oracle);
+    let p = o
+        .try_lastprice(&Asset::Stellar(m.shares.clone()))
+        .ok()?
+        .ok()??;
+    if p.timestamp + DAY < e.ledger().timestamp() {
+        return None;
+    }
+    let scaled = p.price * SCALAR_7 / 10i128.pow(o.decimals());
+    (scaled > 0).then_some((scaled, p.timestamp))
+}
+
+/// Pay earned so far by the buyer, on top of Blend's interest, and by the
+/// guarantor. Neither can exceed what the borrower prepaid.
+fn earned(e: &Env, t: &Terms, s: &State, interest: i128) -> (i128, i128) {
+    let time = e.ledger().timestamp().min(t.due + t.grace) - s.opened;
+    (
+        (pay_for(t.loan, t.buyer_rate_bps, time) - interest).clamp(0, s.buyer_prepaid),
+        pay_for(t.guarantee, t.guarantor_rate_bps, time).min(s.guarantor_prepaid),
+    )
+}
+
+/// The issuer must already allow `who` to hold the shares.
+fn check_approved(e: &Env, m: &Market, who: &Address) {
+    let issuer = token::StellarAssetClient::new(e, &m.shares);
+    if !matches!(issuer.try_authorized(who), Ok(Ok(true))) {
+        panic_with_error!(e, Error::NotApproved);
+    }
+}
+
+#[contractimpl]
+impl StandbyEscrow {
+    pub fn __constructor(e: Env, m: Market, t: Terms) {
+        if t.buyer == t.borrower
+            || t.collateral <= 0
+            || t.loan <= 0
+            || t.reserve * BPS < t.loan * MIN_RESERVE_BPS
+            || t.guarantee < 0
+            || t.deposit < 0
+            || t.buyer_rate_bps < 0
+            || t.guarantor_rate_bps < 0
+            || t.margin_bps < 0
+        {
+            panic_with_error!(&e, Error::BadTerms);
+        }
+        let s = State {
+            status: Status::New,
+            opened: 0,
+            opening_price: 0,
+            closed: 0,
+            buyer_prepaid: 0,
+            guarantor_prepaid: 0,
+            cost: 0,
+            buyer_shares: 0,
+            buyer_left: 0,
+            guarantor_left: 0,
+            borrower_left: 0,
+            guarantee_left: 0,
+            borrower_cash: 0,
+            guarantor_cash: 0,
+            receiver: t.buyer.clone(),
+        };
+        let store = e.storage().instance();
+        store.set(&Key::Market, &m);
+        store.set(&Key::Terms, &t);
+        save(&e, &s);
+    }
+
+    /// Take the buyer's cash, the guarantee and the shares, and lend, in one
+    /// call signed by all three. There is no committed but undrawn state.
+    pub fn open(e: Env) {
+        let (m, t, mut s) = load(&e);
+        let now = e.ledger().timestamp();
+        if s.status != Status::New || now >= t.due {
+            panic_with_error!(&e, Error::WrongState);
+        }
+        t.buyer.require_auth();
+        t.borrower.require_auth();
+        check_approved(&e, &m, &t.buyer);
+        let Some((p, _)) = price(&e, &m) else {
+            panic_with_error!(&e, Error::NoPrice);
+        };
+        if t.loan * BPS > t.collateral * p / SCALAR_7 * m.max_ltv_bps {
+            panic_with_error!(&e, Error::LoanTooLarge);
+        }
+        let me = e.current_contract_address();
+        let cash = token::Client::new(&e, &m.cash);
+        cash.transfer(&t.buyer, &me, &t.reserve);
+        token::Client::new(&e, &m.shares).transfer(&t.borrower, &me, &t.collateral);
+        if t.guarantee > 0 {
+            t.guarantor.require_auth();
+            cash.transfer(&t.guarantor, &me, &t.guarantee);
+        }
+        e.authorize_as_current_contract(vec![
+            &e,
+            InvokerContractAuthEntry::Contract(SubContractInvocation {
+                context: ContractContext {
+                    contract: m.cash.clone(),
+                    fn_name: Symbol::new(&e, "transfer"),
+                    args: (me.clone(), m.pool.clone(), t.reserve).into_val(&e),
+                },
+                sub_invocations: vec![&e],
+            }),
+        ]);
+        PoolClient::new(&e, &m.pool).submit(
+            &me,
+            &me,
+            &me,
+            &vec![
+                &e,
+                Request {
+                    request_type: SUPPLY_COLLATERAL,
+                    address: m.cash.clone(),
+                    amount: t.reserve,
+                },
+                Request {
+                    request_type: BORROW,
+                    address: m.cash.clone(),
+                    amount: t.loan,
+                },
+            ],
+        );
+        let term = t.due + t.grace - now;
+        s.buyer_prepaid = pay_for(t.loan, t.buyer_rate_bps, term);
+        s.guarantor_prepaid = pay_for(t.guarantee, t.guarantor_rate_bps, term);
+        s.guarantee_left = t.guarantee;
+        s.opened = now;
+        s.opening_price = p;
+        s.status = Status::Open;
+        let proceeds = t.loan - t.deposit - s.buyer_prepaid - s.guarantor_prepaid;
+        cash.transfer(&me, &t.borrower, &proceeds);
+        save(&e, &s);
+    }
+
+    /// The borrower pays the debt and is owed the shares, the deposit and the
+    /// unused pay. The guarantee is free again.
+    pub fn repay(e: Env) {
+        let (m, t, mut s) = load(&e);
+        if s.status != Status::Open {
+            panic_with_error!(&e, Error::WrongState);
+        }
+        t.borrower.require_auth();
+        let me = e.current_contract_address();
+        let cash = token::Client::new(&e, &m.cash);
+        let p = position(&e, &m);
+        cash.transfer(&t.borrower, &me, &p.debt);
+        exit(&e, &m, &p, cash.balance(&me) - s.guarantee_left);
+        let (to_buyer, to_guarantor) = earned(&e, &t, &s, p.coll - t.reserve);
+        s.borrower_cash =
+            t.deposit + s.buyer_prepaid - to_buyer + s.guarantor_prepaid - to_guarantor;
+        s.guarantor_cash = s.guarantee_left + to_guarantor;
+        s.guarantee_left = 0;
+        s.borrower_left = t.collateral;
+        s.closed = e.ledger().timestamp();
+        s.status = Status::Repaid;
+        save(&e, &s);
+    }
+
+    /// Close the loan from the buyer's cash. Anyone may call it, unsigned,
+    /// once the grace time is over, shares are missing, the price reached the
+    /// trigger or the cash cushion is nearly used up.
+    pub fn settle(e: Env) {
+        let (m, t, mut s) = load(&e);
+        if s.status != Status::Open {
+            panic_with_error!(&e, Error::WrongState);
+        }
+        let me = e.current_contract_address();
+        let held = token::Client::new(&e, &m.shares).balance(&me);
+        let p = position(&e, &m);
+        let now = e.ledger().timestamp();
+        if now < t.due + t.grace
+            && held >= t.collateral
+            && p.weighted * 100 >= p.debt * 101
+            && !price(&e, &m)
+                .is_some_and(|(q, _)| p.debt * BPS >= held * q / SCALAR_7 * m.trigger_bps)
+        {
+            panic_with_error!(&e, Error::NotSettleable);
+        }
+        let spendable = token::Client::new(&e, &m.cash).balance(&me) - s.guarantee_left;
+        exit(&e, &m, &p, spendable);
+        let (to_buyer, to_guarantor) = earned(&e, &t, &s, p.coll - t.reserve);
+        s.cost = p.debt
+            - t.deposit
+            - (s.buyer_prepaid - to_buyer)
+            - (s.guarantor_prepaid - to_guarantor);
+        s.guarantor_cash = to_guarantor;
+        s.closed = now;
+        s.status = Status::TakenOver;
+        save(&e, &s);
+    }
+
+    /// Divide the shares, send the buyer its part, and end the guarantee.
+    /// Anyone may call it, as often as needed.
+    ///
+    /// The split uses the first price published after closing, so the price
+    /// that closed a loan early never also divides its shares. If none comes
+    /// in time, the opening price is used, or, when the feed says the price is
+    /// below its band, the buyer gets every share.
+    pub fn finish(e: Env) {
+        let (m, t, mut s) = load(&e);
+        if s.status != Status::TakenOver {
+            panic_with_error!(&e, Error::WrongState);
+        }
+        let late = e.ledger().timestamp() >= s.closed + t.deliver_within;
+        if s.buyer_shares == 0 {
+            let p = match price(&e, &m) {
+                Some((p, at)) if at > s.closed => p,
+                _ if !late => panic_with_error!(&e, Error::NoPrice),
+                _ => {
+                    let below = OracleClient::new(&e, &m.oracle)
+                        .try_status(&m.shares)
+                        .is_ok_and(|r| r == Ok(BELOW_BAND));
+                    if below {
+                        1
+                    } else {
+                        s.opening_price
+                    }
+                }
+            };
+            let owed = s.cost + s.cost * t.margin_bps / BPS;
+            s.buyer_shares = ceil_div(owed * SCALAR_7, p).min(t.collateral);
+            s.buyer_left = s.buyer_shares;
+            s.borrower_left = t.collateral - s.buyer_shares;
+        }
+        let me = e.current_contract_address();
+        let shares = token::Client::new(&e, &m.shares);
+        let issuer = token::StellarAssetClient::new(&e, &m.shares);
+        let mut ready = if issuer.authorized(&me) {
+            shares.balance(&me).min(s.buyer_left)
+        } else {
+            0
+        };
+        if ready > 0 && shares.try_transfer(&me, &s.receiver, &ready).is_ok() {
+            s.buyer_left -= ready;
+            ready = 0;
+        }
+        if late && s.guarantee_left > 0 {
+            let missing = s.buyer_left - ready;
+            if missing > 0 {
+                let due = ceil_div(s.cost * missing, s.buyer_shares);
+                let paid = due.min(s.guarantee_left);
+                let passed = missing * paid / due;
+                s.guarantee_left -= paid;
+                s.buyer_left -= passed;
+                s.guarantor_left += passed;
+            }
+            // The shares are here and only the receiver's own account refuses
+            // them. If the issuer is the one blocking the receiver, wait.
+            if ready > 0 && !matches!(issuer.try_authorized(&s.receiver), Ok(Ok(false))) {
+                s.guarantor_cash += s.guarantee_left;
+                s.guarantee_left = 0;
+            }
+        }
+        if s.buyer_left == 0 {
+            s.guarantor_cash += s.guarantee_left;
+            s.guarantee_left = 0;
+        }
+        save(&e, &s);
+    }
+
+    /// The buyer names another address to receive the shares. It must be
+    /// approved already, or the buyer could hold up the guarantee for free.
+    pub fn set_receiver(e: Env, receiver: Address) {
+        let (m, t, mut s) = load(&e);
+        t.buyer.require_auth();
+        check_approved(&e, &m, &receiver);
+        s.receiver = receiver;
+        save(&e, &s);
+    }
+
+    /// Push everything this closed loan owes. Anyone may call it. A party that
+    /// cannot receive holds up nobody else.
+    pub fn pay_out(e: Env) {
+        let (m, t, mut s) = load(&e);
+        if s.status != Status::Repaid && s.status != Status::TakenOver {
+            panic_with_error!(&e, Error::WrongState);
+        }
+        let me = e.current_contract_address();
+        let cash = token::Client::new(&e, &m.cash);
+        let p = position(&e, &m);
+        if p.coll > 0 {
+            exit(&e, &m, &p, 0);
+        }
+        let mine = cash.balance(&me) - s.guarantee_left - s.borrower_cash - s.guarantor_cash;
+        if mine > 0 {
+            let _ = cash.try_transfer(&me, &t.buyer, &mine);
+        }
+        if s.borrower_cash > 0
+            && cash
+                .try_transfer(&me, &t.borrower, &s.borrower_cash)
+                .is_ok()
+        {
+            s.borrower_cash = 0;
+        }
+        if s.guarantor_cash > 0
+            && cash
+                .try_transfer(&me, &t.guarantor, &s.guarantor_cash)
+                .is_ok()
+        {
+            s.guarantor_cash = 0;
+        }
+        let shares = token::Client::new(&e, &m.shares);
+        let to_guarantor = (shares.balance(&me) - s.buyer_left)
+            .max(0)
+            .min(s.guarantor_left);
+        if to_guarantor > 0
+            && shares
+                .try_transfer(&me, &t.guarantor, &to_guarantor)
+                .is_ok()
+        {
+            s.guarantor_left -= to_guarantor;
+        }
+        let to_borrower = (shares.balance(&me) - s.buyer_left - s.guarantor_left)
+            .max(0)
+            .min(s.borrower_left);
+        if to_borrower > 0 && shares.try_transfer(&me, &t.borrower, &to_borrower).is_ok() {
+            s.borrower_left -= to_borrower;
+        }
+        save(&e, &s);
+    }
+
+    pub fn state(e: Env) -> State {
+        load(&e).2
+    }
+    pub fn terms(e: Env) -> Terms {
+        load(&e).1
+    }
+    pub fn debt(e: Env) -> i128 {
+        let (m, ..) = load(&e);
+        position(&e, &m).debt
+    }
+}
