@@ -922,6 +922,7 @@ dependencies = [
  "cover",
  "covered-escrow",
  "dealer-exit",
+ "guarded-feed",
  "issuer-controller",
  "loan-escrow",
  "note",
@@ -979,6 +980,13 @@ dependencies = [
  "ff",
  "rand_core 0.6.4",
  "subtle",
+]
+
+[[package]]
+name = "guarded-feed"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk",
 ]
 
 [[package]]
