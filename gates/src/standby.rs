@@ -22,9 +22,10 @@ mod factory {
 mod desk {
     soroban_sdk::contractimport!(file = "testdata/standby_desk.wasm");
 }
-/// The price-feed lane's `guarded-feed`. This file is the only link to it.
+/// The price-feed lane's reviewed `guarded-feed`, the same file as on its
+/// branch. This is the only link to it.
 mod guarded {
-    soroban_sdk::contractimport!(file = "testdata/standby_feed.wasm");
+    soroban_sdk::contractimport!(file = "testdata/guarded_feed.wasm");
 }
 use escrow::{Client as Escrow, Error, Market, State, Status, Terms};
 
@@ -465,6 +466,13 @@ fn issuer_attack(name: &str, guarantee: i128, act: impl Fn(&Solo, &Address)) -> 
         "paid before the deadline"
     );
     pass(&s, 5);
+    if name == "clawback and dead feed" {
+        // Without any price since the closing, all of this is a day later.
+        assert_eq!(x.try_finish(), Err(Ok(code(Error::NoPrice))));
+        pass(&s, DAY);
+    } else {
+        price(&s, U);
+    }
     x.finish();
     row(name, &s, &x, U, 0)
 }
@@ -748,8 +756,11 @@ mod on_the_guarded_feed {
         assert!(refused(s, &t, 1));
         pass(s, 30 * DAY);
         unsigned_settle(s, &x);
-        // The feed is still dead at the delivery deadline: the opening price.
-        pass(s, 7 * DAY);
+        // The feed is still dead a day after the delivery deadline, so every
+        // daily price had its chance: the opening price.
+        pass(s, 8 * DAY - 1);
+        assert_eq!(x.try_finish(), Err(Ok(code(Error::NoPrice))));
+        pass(s, 1);
         x.finish();
         let st = x.state();
         assert_eq!(st.buyer_left, 0);
@@ -774,13 +785,30 @@ mod on_the_guarded_feed {
         }
     }
 
-    /// Known limit. From 98 calls deep inside other contracts the feed cannot
-    /// reach its source and answers "no price". Before the deadline `finish`
-    /// then fails with `NoPrice`. After it, the caller gets the opening price although a newer one
-    /// exists. Whoever would lose by that has the whole delivery time to call
-    /// `finish` first.
+    /// The band's edge in the escrow's seven decimals.
+    fn edge(l: &Live, bps: i128) -> i128 {
+        let first = l.feed.first_price(&l.s.c.f.gated.id).unwrap();
+        first / 10_000 * bps / 10_000_000
+    }
+    fn part_at(x: &Escrow, price: i128) -> i128 {
+        let st = x.state();
+        ((st.cost + st.cost * 200 / 10_000) * U + price - 1) / price
+    }
+    /// 470 lent at 65% of the feed's first price, near the band's floor.
+    fn opened_low(l: &Live) -> Terms {
+        pass(&l.s, DAY);
+        l.publish(NAV * 65 / 100);
+        let mut t = terms(&l.s, 470 * U);
+        (t.loan, t.reserve, t.deposit) = (470 * U, 541 * U, 23 * U);
+        t
+    }
+
+    /// From 98 calls deep inside other contracts the feed cannot reach its
+    /// source and answers "no price". That must not hide a crash from
+    /// `finish`. Once anyone has recorded it the deep call changes nothing,
+    /// and without a record it has to wait one more day.
     #[test]
-    fn a_deeply_nested_finish_after_the_deadline_misses_the_price() {
+    fn a_deeply_nested_finish_does_not_hide_a_crash() {
         let deep = std::thread::Builder::new().stack_size(1 << 30);
         deep.spawn(deeply_nested_finish).unwrap().join().unwrap();
     }
@@ -798,26 +826,114 @@ mod on_the_guarded_feed {
             let first = RelayClient::new(e, &chain.get_unchecked(0));
             first.try_down(&chain.slice(1..DEPTH), &x.address).is_ok()
         };
-        let loans = [0, 1].map(|n| open(s, &terms(s, 700 * U), n));
+        let loans = [0, 1, 2].map(|n| open(s, &terms(s, 700 * U), n));
         pass(s, 31 * DAY);
         for x in &loans {
             unsigned_settle(s, x);
         }
-        pass(s, DAY);
-        l.publish(NAV * 80 / 100);
-        let opening = loans[0].state().opening_price;
-        let split = |x: &Escrow| {
-            let st = x.state();
-            let owed = st.cost + st.cost * 200 / 10_000;
-            owed * U / st.buyer_shares
-        };
-        assert!(!deep(&loans[0]));
+        pass(s, 7 * DAY - 5);
+        l.publish(NAV / 2);
         loans[0].finish();
-        assert!((split(&loans[0]) - opening * 80 / 100).abs() < 10);
-        pass(s, 6 * DAY);
+        assert_eq!(loans[0].state().buyer_shares, 0);
+        pass(s, 5);
+        assert!(deep(&loans[0]));
+        assert!(!deep(&loans[1]));
+        loans[1].finish();
+        for x in &loans[..2] {
+            assert_eq!(x.state().buyer_shares, 1_000 * U);
+        }
+        // What is left: a crash nobody recorded for a whole day.
+        pass(s, DAY - 1);
+        assert!(!deep(&loans[2]));
+        pass(s, 1);
+        assert!(deep(&loans[2]));
+        let opening = loans[2].state().opening_price;
+        assert_eq!(loans[2].state().buyer_shares, part_at(&loans[2], opening));
+    }
+
+    #[test]
+    fn a_crash_followed_by_silence_is_not_forgotten() {
+        let l = live();
+        let s = &l.s;
+        let x = open(s, &terms(s, 700 * U), 0);
+        pass(s, 31 * DAY);
+        unsigned_settle(s, &x);
+        pass(s, DAY);
+        l.publish(NAV / 2);
+        x.finish();
+        assert_eq!(x.state().buyer_shares, 0);
+        pass(s, 6 * DAY - 1);
+        assert_eq!(l.feed.status(&s.c.f.gated.id), Feed::NoPrice);
+        assert_eq!(x.try_finish(), Err(Ok(code(Error::NoPrice))));
+        pass(s, 1);
+        x.finish();
+        assert_eq!(x.state().buyer_shares, 1_000 * U);
+    }
+
+    #[test]
+    fn a_recovered_price_beats_a_recorded_crash() {
+        let l = live();
+        let s = &l.s;
+        let x = open(s, &terms(s, 700 * U), 0);
+        pass(s, 31 * DAY);
+        unsigned_settle(s, &x);
+        pass(s, DAY);
+        l.publish(NAV / 2);
+        x.finish();
+        pass(s, DAY);
+        l.publish(NAV * 90 / 100);
+        x.finish();
+        assert_eq!(x.state().buyer_shares, part_at(&x, edge(&l, 9_000)));
+    }
+
+    /// Below the band is not worthless: 8% down from the opening price.
+    #[test]
+    fn below_the_band_splits_at_its_floor() {
+        let l = live();
+        let s = &l.s;
+        let x = open(s, &opened_low(&l), 0);
+        pass(s, 31 * DAY);
+        unsigned_settle(s, &x);
+        pass(s, 7 * DAY);
+        l.publish(NAV * 599 / 1_000);
+        assert_eq!(l.feed.status(&s.c.f.gated.id), Feed::BelowBand);
+        x.finish();
+        assert_eq!(x.state().buyer_shares, part_at(&x, edge(&l, 6_000)));
+        assert!(x.state().borrower_left > 250 * U);
+    }
+
+    /// The same upwards, where the opening price would cost the borrower.
+    #[test]
+    fn above_the_band_splits_at_its_ceiling() {
+        let l = live();
+        let s = &l.s;
+        let x = open(s, &opened_low(&l), 0);
+        pass(s, 31 * DAY);
+        unsigned_settle(s, &x);
+        pass(s, 7 * DAY);
+        l.publish(NAV * 12 / 10);
+        assert_eq!(l.feed.status(&s.c.f.gated.id), Feed::AboveBand);
+        x.finish();
+        assert_eq!(x.state().buyer_shares, part_at(&x, edge(&l, 11_000)));
+    }
+
+    /// A delivery time shorter than the feed's daily rhythm still waits for
+    /// the next price.
+    #[test]
+    fn a_short_delivery_time_waits_for_the_next_daily_price() {
+        let l = live();
+        let s = &l.s;
+        let mut t = terms(s, 700 * U);
+        t.deliver_within = 3_600;
+        let x = open(s, &t, 0);
+        pass(s, 31 * DAY);
+        unsigned_settle(s, &x);
+        pass(s, 3_600);
+        assert_eq!(x.try_finish(), Err(Ok(code(Error::NoPrice))));
+        pass(s, DAY / 2);
         l.publish(NAV * 80 / 100);
-        assert!(deep(&loans[1]));
-        assert!((split(&loans[1]) - opening).abs() < 10);
+        x.finish();
+        assert_eq!(x.state().buyer_shares, part_at(&x, edge(&l, 8_000)));
     }
 
     /// A band of 10% would halt before the 90% line at 0.77 is reached.
@@ -1265,7 +1381,8 @@ fn moved(e: &Env, a: &Address) -> Address {
     Address::from_string(&String::from_str(e, &a.to_string().to_string()))
 }
 
-/// A closed loan of a buyer that is a classic account, past the deadline.
+/// A closed loan of a buyer that is a classic account, a day past the deadline
+/// because this market's price has stopped.
 fn account_buyer_at_the_deadline<'a>() -> (Solo<'a>, Address) {
     let s = solo();
     let f = &s.c.f;
@@ -1276,7 +1393,7 @@ fn account_buyer_at_the_deadline<'a>() -> (Solo<'a>, Address) {
     let x = open(&s, &t, 0);
     pass(&s, 31 * DAY);
     unsigned_settle(&s, &x);
-    pass(&s, 7 * DAY);
+    pass(&s, 8 * DAY);
     let id = x.address.clone();
     (s, id)
 }
@@ -1780,7 +1897,7 @@ fn an_absurd_price_is_no_price() {
     pass(&s, 31 * DAY);
     absurd();
     unsigned_settle(&s, &x);
-    pass(&s, 7 * DAY);
+    pass(&s, 8 * DAY);
     absurd();
     x.finish();
     assert_eq!(x.state().buyer_left, 0);

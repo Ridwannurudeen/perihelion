@@ -9,11 +9,12 @@
 //! After a takeover the buyer must receive its shares by a fixed time. If the
 //! escrow cannot send them by then, because they are frozen or were taken
 //! back, the guarantee held here pays the buyer's cost instead and the claim
-//! on those shares passes to the guarantor. The guarantee needs no price.
+//! on those shares passes to the guarantor. What it pays needs no price. If no
+//! price came since the closing, everything is one day later.
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
-    panic_with_error, token, vec, Address, Env, IntoVal, Symbol, Vec,
+    panic_with_error, token, vec, Address, Env, IntoVal, Map, Symbol, TryFromVal, Val, Vec,
 };
 
 mod blend {
@@ -38,8 +39,9 @@ const MIN_RESERVE_BPS: i128 = 11_500;
 const MAX: i128 = 1_000_000_000_000_000_000;
 /// Longest grace and delivery time.
 const MAX_WAIT: u64 = 365 * DAY;
-/// `guarded-feed::Status::BelowBand`.
+/// `guarded-feed::Status`.
 const BELOW_BAND: u32 = 3;
+const ABOVE_BAND: u32 = 4;
 const TTL_THRESHOLD: u32 = 30 * 17_280;
 const TTL_EXTEND_TO: u32 = 90 * 17_280;
 
@@ -74,6 +76,9 @@ pub trait Oracle {
     fn lastprice(e: Env, asset: Asset) -> Option<PriceData>;
     fn decimals(e: Env) -> u32;
     fn status(e: Env, asset: Address) -> u32;
+    fn first_price(e: Env, asset: Address) -> Option<i128>;
+    /// `guarded-feed::Rule`, of which only the band is read here.
+    fn rule(e: Env, asset: Address) -> Option<Map<Symbol, Val>>;
 }
 
 /// Fixed by the factory for every loan in the market.
@@ -139,6 +144,8 @@ pub struct State {
     pub borrowed: i128,
     pub opening_price: i128,
     pub closed: u64,
+    /// The edge of the feed's band last seen crossed after closing, or zero.
+    pub band_edge: i128,
     pub buyer_prepaid: i128,
     pub guarantor_prepaid: i128,
     /// Buyer cash used by a takeover, after the deposit and unused pay.
@@ -196,7 +203,6 @@ pub struct Closed {
     pub guarantor_pay: i128,
 }
 
-/// The price is the smallest unit when the feed was below its band.
 #[contractevent(topics = ["shares_split"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Split {
@@ -350,6 +356,27 @@ fn price(e: &Env, m: &Market) -> Option<(i128, u64)> {
     (age <= DAY && scaled > 0 && scaled <= MAX).then_some((scaled, p.timestamp))
 }
 
+/// The edge of the feed's band, in the units of `price`, while the feed says
+/// the price is past it. Computed as the feed does.
+fn band_edge(e: &Env, m: &Market) -> Option<i128> {
+    let o = OracleClient::new(e, &m.oracle);
+    let status = o.try_status(&m.shares).ok()?.ok()?;
+    if status != BELOW_BAND && status != ABOVE_BAND {
+        return None;
+    }
+    let rule = o.try_rule(&m.shares).ok()?.ok()??;
+    let limit = |name| u32::try_from_val(e, &rule.get(Symbol::new(e, name))?).ok();
+    let bps = if status == BELOW_BAND {
+        BPS.checked_sub(limit("max_fall_bps")? as i128)?
+    } else {
+        BPS + limit("max_rise_bps")? as i128
+    };
+    let first = o.try_first_price(&m.shares).ok()?.ok()??;
+    let unit = 10i128.checked_pow(o.try_decimals().ok()?.ok()?)?;
+    let edge = (first / BPS).checked_mul(bps)?.checked_mul(SCALAR_7)? / unit;
+    (1..=MAX).contains(&edge).then_some(edge)
+}
+
 /// Pay earned so far by the buyer, on top of Blend's interest, and by the
 /// guarantor. Neither can exceed what the borrower prepaid.
 fn earned(e: &Env, t: &Terms, s: &State, interest: i128) -> (i128, i128) {
@@ -406,6 +433,7 @@ impl StandbyEscrow {
             borrowed: 0,
             opening_price: 0,
             closed: 0,
+            band_edge: 0,
             buyer_prepaid: 0,
             guarantor_prepaid: 0,
             cost: 0,
@@ -585,9 +613,12 @@ impl StandbyEscrow {
     /// Anyone may call it, as often as needed.
     ///
     /// The split uses a price published after closing, so the price that
-    /// closed a loan early never also divides its shares. If none comes
-    /// in time, the opening price is used, or, when the feed says the price is
-    /// below its band, the buyer gets every share.
+    /// closed a loan early never also divides its shares. While the feed says
+    /// the price left its band, a call before the deadline only records that.
+    /// With no price by the deadline, the recorded edge of the band is used.
+    /// With no record either, the opening price is used one day later: every
+    /// daily price then had its chance, and a caller that hides the feed from
+    /// this contract cannot decide the split at the deadline.
     pub fn finish(e: Env) {
         let (m, t, mut s) = load(&e);
         if s.status != Status::TakenOver {
@@ -597,15 +628,18 @@ impl StandbyEscrow {
         if s.buyer_shares == 0 {
             let p = match price(&e, &m) {
                 Some((p, at)) if at > s.closed => p,
-                _ if !late => panic_with_error!(&e, Error::NoPrice),
                 _ => {
-                    let below = OracleClient::new(&e, &m.oracle)
-                        .try_status(&m.shares)
-                        .is_ok_and(|r| r == Ok(BELOW_BAND));
-                    if below {
-                        1
-                    } else {
+                    let seen = band_edge(&e, &m);
+                    s.band_edge = seen.unwrap_or(s.band_edge);
+                    if late && s.band_edge > 0 {
+                        s.band_edge
+                    } else if e.ledger().timestamp() >= s.closed + t.deliver_within + DAY {
                         s.opening_price
+                    } else if seen.is_some() {
+                        save(&e, &s);
+                        return;
+                    } else {
+                        panic_with_error!(&e, Error::NoPrice)
                     }
                 }
             };
