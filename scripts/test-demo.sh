@@ -1293,7 +1293,7 @@ EOF
         PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts" \
         HASH_FILE="$dir/hash" PERIHELION_TX_LABEL=fixture_new
       source scripts/testnet/gate_a.sh || exit 1
-      eval "$(sed -n '/^tx_new_send() {$/,/^}$/p' "$SCRIPTS/demo.sh" "$SCRIPTS/demo-lib.sh")"
+      eval "$(sed -n '/^tx_new_send() {$/,/^}$/p' "$SCRIPTS/tx-recovery.sh")"
       S="$dir/stellar"
       NET=(--network fixture)
       TX_ENVELOPE_PATH="$dir/fixture.signed"
