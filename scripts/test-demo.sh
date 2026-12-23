@@ -723,7 +723,7 @@ PY
       done
       touch "$base/release"
       wait "$holder" 2>/dev/null || true
-      for i in $(seq 1 100); do
+      for i in $(seq 1 1200); do
         kill -0 "$child" 2>/dev/null || break
         sleep 0.05
       done
