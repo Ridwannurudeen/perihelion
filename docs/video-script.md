@@ -27,7 +27,7 @@
 
 Total: 13 + 17 + 15 + 13 + 17 + 18 + 19 + 18 + 18 + 7 = 155 seconds (2:35).
 
-**Settlement is by a distinct stranger.** The demo's Loan B flow has a separate `stranger` account, not the borrower, buyer or bidder, call `settle --caller <stranger> --max_topup 0` after the unapproved bidder fills 99% of the decayed auction (`scripts/demo.sh:1592-1594`; fill at `scripts/demo.sh:1525-1528`). The cover finishes the remaining auction inside `settle` through `fill_auction` (`contracts/covered-escrow/src/lib.rs:291-306`, `contracts/cover/src/lib.rs:510-559`), and `make verify-demo` checks `loan_b_stranger_settlement`: the recorded caller, the transaction source and the settle invocation arguments must all match that distinct account (`keeper/src/verify-demo.ts:1413-1461`). Fill the settlement and buyer-claim outcomes from the verified transaction only, and show that transaction's hash and caller.
+**Settlement is by a distinct stranger.** The demo's Loan B flow has a separate `stranger` account, not the borrower, buyer or bidder, call `settle --caller <stranger> --max_topup 0` after the unapproved bidder fills 99% of the decayed auction (`scripts/demo.sh:1175-1176`; fill at `scripts/demo.sh:1108`). The cover finishes the remaining auction inside `settle` through `fill_auction` (`contracts/covered-escrow/src/lib.rs:291-306`, `contracts/cover/src/lib.rs:510-559`), and `make verify-demo` checks `loan_b_stranger_settlement`: the recorded caller, the transaction source and the settle invocation arguments must all match that distinct account (`keeper/src/verify-demo.ts:1679`). Fill the settlement and buyer-claim outcomes from the verified transaction only, and show that transaction's hash and caller.
 
 ## 2. The moment that wins the room
 

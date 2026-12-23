@@ -118,6 +118,6 @@ The quote is proven by local gate tests only, with explicit mocked authorization
 ## 5. Boundaries
 
 - The reference arrangement is tested locally against `blend-wasm/pool.wasm` hash `a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e` (`blend-wasm/SHA256SUMS`); it is not an audited production deployment. No outside security audit or human audit has been done.
-- The issuer must authorize the cover once and each new loan escrow once on GATED (or use the optional [issuer controller](issuer-integration.md)). The canonical testnet covered-market setup uses direct issuer approval (`scripts/testnet/gate_a.sh`); controller-backed operation is exercised on an isolated market locally and with a stand-in cover on testnet.
+- The issuer must authorize the cover once and each new loan escrow once on GATED (or use the optional [issuer controller](issuer-integration.md)). The scripted new market uses the controller; its only recorded testnet run so far used a stand-in cover.
 - The mock oracle is team-controlled; no production price guard exists. No contract charges a fee, and no contract guarantees an exit price, return or delivery.
 - The public testnet covered market, the two-loan demonstration and redemption completion remain pending. The 26 December pool's 7-decimal feed and raw share listing mean the frozen contracts refuse a covered loan on it; covered loans need a new pool with at least 14 oracle decimals. See [docs/judges.md](judges.md) for the evidence split.

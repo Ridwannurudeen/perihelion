@@ -299,12 +299,12 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
         {snapshot ? (
           <div className="inline-figures">
             <span>
-              Signer GATED <strong>{snapshot.gated === null ? "—" : formatUnits(snapshot.gated)}</strong>
+              Signer GATED <strong>{snapshot.gated === null ? "not available" : formatUnits(snapshot.gated)}</strong>
             </span>
             <span>
               Reserve cap{" "}
               <strong>
-                {loan ? formatUnits(loan.loan.reserve) : "—"} USDC
+                {loan ? formatUnits(loan.loan.reserve) : "none"} USDC
               </strong>
             </span>
           </div>
@@ -444,7 +444,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
               Signer USDC{" "}
               <strong>
                 {snapshot?.usdc === null || snapshot?.usdc === undefined
-                  ? "—"
+                  ? "not available"
                   : formatUnits(snapshot.usdc)}
               </strong>
             </span>

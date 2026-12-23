@@ -437,7 +437,7 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
               Issuer GATED{" "}
               <strong>
                 {ctx.signerSnapshot.gated === null
-                  ? "—"
+                  ? "not available"
                   : formatUnits(ctx.signerSnapshot.gated)}
               </strong>
             </span>

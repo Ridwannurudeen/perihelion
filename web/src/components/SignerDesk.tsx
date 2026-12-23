@@ -19,7 +19,7 @@ function BalancePill({
   tone: "gated" | "usdc" | "note";
 }) {
   const text =
-    value === null || value === undefined ? "—" : formatUnits(value, { minFractionDigits: 2 });
+    value === null || value === undefined ? "not available" : formatUnits(value, { minFractionDigits: 2 });
   const title =
     value !== null && value !== undefined
       ? `${formatUnits(value)} ${label}`

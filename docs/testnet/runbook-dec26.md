@@ -9,21 +9,21 @@ The testnet NOTE contract is deployed at `CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYY
 - A new Blend v2 pool with USDC and NOTE only, NOTE `l_factor = 0`, and an oracle with at least 14 decimals. Every oracle price and update must use at least 14 decimals. The older pool cannot be changed to meet this.
 - `contracts/pool-governor` as the pool admin, with the cover's NOTE and cash matching `governor.note()` and `governor.cash()`. The issuer authorizes the cover once on GATED, each loan escrow once, and each redeemer once.
 - `cover.open_loan` and `escrow.open` each need both the borrower's and the buyer's authorization.
-- Scripts on this checkout still need fixes before a new-pool or local run: `scripts/testnet/gate_a.sh` sets the oracle to `--decimals 7` with `ONE=10000000`; `scripts/demo.sh` signs `open_loan` with both parties but still sends the escrow `open` calls with only the borrower as source. `scripts/local/deploy.sh` already sets 14 oracle decimals.
+- `NETWORK=testnet MARKET=fresh scripts/testnet/gate_a.sh all` builds the new market with a 14-decimal price feed and can be repeated until it finishes. `scripts/demo.sh` signs `open` with both parties. The scripts refuse covered-market stages on the older pool.
 
 ## Local demo rehearsal
 
-`make demo NETWORK=local` runs the two-loan story on an isolated local Stellar network. At this commit the scripts still need the buyer's signature on `open` and a 14-decimal price feed, so this does not complete with the frozen contracts yet. The recorded rehearsal ran on 21 December 2026 at commit `9056776` (`docs/local-demo.md`), before the buyer signature on `open` and the 14-decimal oracle rule, and it has not been repeated at the current commit. The contracts changed since that run. `docs/local-demo.md` has the full record, and `keeper/test/local/long-redeem.result.md` records the keeper's local long-redemption run.
+`make demo NETWORK=local` runs the two-loan story on an isolated local Stellar network. The recorded rehearsal ran on 21 December 2026 at commit `9056776` (`docs/local-demo.md`), before the buyer signature on `open` and the 14-decimal oracle rule, and it has not been repeated at the current commit. The contracts changed since that run. `docs/local-demo.md` has the full record, and `keeper/test/local/long-redeem.result.md` records the keeper's local long-redemption run.
 
 ## Finish a run on a new pool
 
 Use these steps only for a run on a new pool, never on the older one.
 
-1. `make demo-request NETWORK=testnet RUN=<run>` and keep the printed transaction hash.
+1. `make demo-request NETWORK=testnet MARKET=fresh RUN=<run>` and keep the printed transaction hash.
 2. Wait 17,280 ledgers, about one day.
-3. `make demo-complete NETWORK=testnet RUN=<run> REQUEST_TX=<hash>`.
-4. `make verify-demo NETWORK=testnet RUN=<run>`.
-5. `make export-evidence NETWORK=testnet RUN=<run>` writes `deployments/evidence.json` for the Status page.
+3. `make demo-complete NETWORK=testnet MARKET=fresh RUN=<run> REQUEST_TX=<hash>`.
+4. `make verify-demo NETWORK=testnet MARKET=fresh RUN=<run>`.
+5. `make export-evidence NETWORK=testnet MARKET=fresh RUN=<run>` writes `deployments/evidence.json` for the Status page.
 
 ## Recording rules
 

@@ -8,7 +8,7 @@ buyer, issuer, outsider/liquidator, stranger), tries the attacks the test suite
 proves fail, and has a second tab for `TitleDesk.deliver` verdicts.
 
 On testnet today the governor and cover are not deployed yet, so testnet mode
-shows a **read-only preview**: a short panel that says the four loans have not
+shows a **testnet preview**: a short panel that says the four loans have not
 run yet, with every deployment, reserve, NOTE metadata and oracle detail inside
 one closed **Contract details** section. It reads only and sends no testnet
 transactions. The NOTE reserve that unlocks on 26 Dec 2026 is on the older
@@ -71,23 +71,31 @@ lists every route explicitly and has no catch-all rewrite. The web server must:
 - serve `/deployments/testnet.json`, `/deployments/title-history.json` and the
   `/share/*` images as static files.
 
-Send this exact security header on every response (served from
-`public/_headers` on Cloudflare Pages; add it as `add_header
-Content-Security-Policy "…" always;` on nginx):
+Send these five exact security headers on every response (served from
+`public/_headers` on Cloudflare Pages; add them as `add_header ... always;`
+lines on nginx):
 
 ```
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://soroban-testnet.stellar.org https://horizon-testnet.stellar.org https://friendbot.stellar.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+Referrer-Policy: strict-origin-when-cross-origin
+Permissions-Policy: geolocation=(), microphone=(), camera=()
 ```
 
 ### nginx setup
 
 `_headers` and `_redirects` are Cloudflare Pages files; nginx ignores them.
-Add the policy beside the existing four `add_header` lines at the same level
-(an `add_header` inside a `location` drops all inherited headers), serve the
-real 404 page and deny the config files:
+Add all five headers at the same level (an `add_header` inside a `location`
+drops all inherited headers), serve the real 404 page and deny the config
+files:
 
 ```nginx
 add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://soroban-testnet.stellar.org https://horizon-testnet.stellar.org https://friendbot.stellar.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+add_header X-Content-Type-Options "nosniff" always;
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
 error_page 404 /404.html;
 location = /404.html   { internal; }
 location = /_headers   { return 404; }

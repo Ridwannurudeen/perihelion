@@ -738,7 +738,7 @@ export function TitleMode({
             {escrowEntries.length === 0 ? (
               <p className="rail-empty">
                 No title escrows are listed yet. A testnet demo run (
-                <code>make demo NETWORK=testnet</code>) can add them to{" "}
+                <code>make demo NETWORK=testnet MARKET=fresh</code>) can add them to{" "}
                 <code>titleEscrows</code>, or paste an escrow opened by the desk
                 below.
               </p>

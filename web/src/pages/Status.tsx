@@ -290,7 +290,7 @@ export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: 
           Evidence comes from <code>deployments/evidence.json</code>, read at
           build time. Verified observations are displayed exactly as recorded
           there and are never inferred from a price difference. The read-only
-          command <code>make verify-demo NETWORK=testnet RUN=&lt;run&gt;</code>{" "}
+          command <code>make verify-demo NETWORK=testnet MARKET=fresh RUN=&lt;run&gt;</code>{" "}
           (<code>keeper/src/verify-demo.ts</code>) checks a recorded run's
           receipts, token movements and on-chain state.{" "}
           {testnetRunRecorded
@@ -325,7 +325,7 @@ export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: 
           </tbody>
         </table>
         <p>
-          The <a href="/app?network=testnet">read-only preview</a> reads the
+          The <a href="/app?network=testnet">testnet console</a> reads the
           pool, reserves, authorization and mock oracle prices live, including
           NOTE&apos;s price when listed.
         </p>

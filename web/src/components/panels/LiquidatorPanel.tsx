@@ -339,7 +339,7 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
             <span>
               Wallet USDC{" "}
               <strong>
-                {snapshot.usdc === null ? "—" : formatUnits(snapshot.usdc)}
+                {snapshot.usdc === null ? "not available" : formatUnits(snapshot.usdc)}
               </strong>
             </span>
           </div>
