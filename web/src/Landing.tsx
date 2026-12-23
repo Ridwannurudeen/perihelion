@@ -4,8 +4,15 @@ import {
   embeddedLoanEvidence,
   parseLoanEvidence,
 } from "./lib/loan-evidence";
+import { embeddedPricePanel, type PricePanelData } from "./lib/price-panel";
+import {
+  sandboxAvailable as embeddedSandboxAvailable,
+  sandboxPath,
+} from "./lib/site-features";
 import { ms, position, track } from "./motion";
 import LiveProof from "./LiveProof";
+import { LoanProof } from "./components/LoanProof";
+import { PricePanel } from "./components/PricePanel";
 
 const steps = [
   [
@@ -227,55 +234,79 @@ function Orbit() {
 export default function Landing({
   evidence,
   loanEvidence,
+  pricePanel,
+  sandbox,
 }: {
   evidence?: unknown;
   loanEvidence?: unknown;
+  pricePanel?: PricePanelData | null;
+  sandbox?: boolean;
 }) {
   const view =
     evidence === undefined ? parseEvidence(embeddedEvidence()) : parseEvidence(evidence);
   const loanView = parseLoanEvidence(
     loanEvidence === undefined ? embeddedLoanEvidence() : loanEvidence,
   );
+  const panel =
+    pricePanel === undefined ? embeddedPricePanel() : pricePanel;
+  const sandboxReady =
+    sandbox === undefined ? embeddedSandboxAvailable() : sandbox;
   const loanEndingsReady = loanView.available;
+  const publicLoanEvidence =
+    loanView.available &&
+    loanView.evidence !== null &&
+    loanView.evidence.network === "testnet";
   const loanCount = verifiedTestnetLoanCount(view);
   const loansHaveRun = loanCount > 0;
+  const publicLoans = publicLoanEvidence || loansHaveRun;
   return (
     <main id="content" tabIndex={-1}>
       <section className="intro">
         <div>
-          <h1>If the shares freeze, the cash is already there.</h1>
-          <p>
-            Perihelion makes covered loans on Blend, a lending protocol on
-            Stellar. A buyer locks USDC before the loan opens. If the issuer
-            freezes or takes back the borrower&apos;s shares, that cash can
-            repay the loan once it is due.
+          <h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>
+          <p className="intro-lede">
+            Perihelion locks a buyer&apos;s USDC before a Blend loan opens, so
+            that cash can repay the loan if the shares are frozen, taken back,
+            or the borrower defaults.
           </p>
           <div className="intro-actions">
+            {sandboxReady ? (
+              <a className="launch" href={sandboxPath()}>
+                Freeze a loan yourself
+              </a>
+            ) : null}
             {loanEndingsReady ? (
-              <a className="launch" href="/app?loan=frozen">
+              <a
+                className={sandboxReady ? "trace-link" : "launch"}
+                href="/app?loan=frozen"
+              >
                 See the four loan endings
               </a>
             ) : loansHaveRun ? (
-              <a className="launch" href="/status#trace">
+              <a
+                className={sandboxReady ? "trace-link" : "launch"}
+                href="/status#trace"
+              >
                 See the recorded loans
               </a>
-            ) : (
-              <a className="launch" href="#live-proof">
-                Try the live contracts
-              </a>
-            )}
+            ) : null}
+            <a className="trace-link" href="#live-proof">
+              Try the live contracts
+            </a>
             <a className="trace-link" href="#mechanism">
               How it works
             </a>
           </div>
           <p className="intro-note">
-            {loansHaveRun
+            {publicLoans
               ? "Stellar testnet. Test assets, no real money."
-              : "Tested locally against Blend's own code. Parts are live on Stellar testnet; the first covered loan there is next. No real money."}
+              : "Tested locally against Blend's own code. Parts are live on Stellar testnet; the covered loans there are next. No real money."}
           </p>
         </div>
         <Orbit />
       </section>
+
+      <LoanProof view={loanView} />
 
       <section className="chapter" id="mechanism">
         <h2>Every loan starts with a buyer</h2>
@@ -326,12 +357,19 @@ export default function Landing({
             loan is not repaid, the buyer&apos;s cash pays the debt and the
             buyer can receive the shares, once the issuer allows it.
           </p>
-          <p>
-            There is a real risk. If the issuer takes the shares back, the buyer
-            loses the cash used and gets no shares. Today the buyer earns no fee
-            when a loan is repaid. We have tested a paid version in local tests
-            only. It is not deployed.
-          </p>
+          {loanView.available && loanView.evidence?.quoteLoans ? (
+            <p>
+              The core contracts charge no fee when a loan is repaid. The paid
+              buyer results are in the loan evidence.
+            </p>
+          ) : (
+            <p>
+              There is a real risk. If the issuer takes the shares back, the
+              buyer loses the cash used and gets no shares. Today the buyer
+              earns no fee when a loan is repaid. We have tested a paid version
+              in local tests only. It is not deployed.
+            </p>
+          )}
           <a href="/economics">See worked examples</a>
         </div>
       </section>
@@ -353,13 +391,17 @@ export default function Landing({
         </div>
       </section>
 
+      <PricePanel data={panel} />
+
       <section className="chapter" id="real">
         <h2>What is real today</h2>
         <div>
           <p>
-            {loansHaveRun
-              ? `${loanCount} covered ${loanCount === 1 ? "loan has" : "loans have"} run on Stellar testnet. Every transaction is public.`
-              : "The lending pool, receipt contract and share delivery tool are on Stellar testnet. Next, we will run four covered loans there: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back."}
+            {publicLoanEvidence
+              ? "The four covered loan endings have run on Stellar testnet. Every transaction is public."
+              : loansHaveRun
+                ? `${loanCount} covered ${loanCount === 1 ? "loan has" : "loans have"} run on Stellar testnet. Every transaction is public.`
+                : "The lending pool, receipt contract and share delivery tool are on Stellar testnet. Next, we will run four covered loans there: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back."}
           </p>
           <p>
             Blend&apos;s contract code is unmodified. Everything around it is a

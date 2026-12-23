@@ -1,0 +1,63 @@
+import type { PricePanelData, PricePanelOutcome } from "../lib/price-panel";
+
+function Outcome({ outcome }: { outcome: PricePanelOutcome }) {
+  return (
+    <div className="price-outcome">
+      <strong>{outcome.canClose ? "Can close" : "Cannot close"}</strong>
+      <span>{outcome.when}.</span>
+      <span>{outcome.whoPays}.</span>
+    </div>
+  );
+}
+
+export function PricePanel({ data }: { data: PricePanelData | null }) {
+  if (!data) return null;
+  return (
+    <section className="chapter price-panel" id="price">
+      <h2>When the price stops</h2>
+      <div>
+        <p className="price-note">
+          <span className="price-label">{data.label} test</span> {data.note}
+        </p>
+        <p>
+          Two equal loans on the same shares and feed: a plain Blend loan and a
+          covered loan with the buyer&apos;s cash locked first. The covered loan
+          can still close at its due time when the price is refused or stopped,
+          and the buyer bears any loss.
+        </p>
+        <div className="price-table-scroll">
+          <table className="price-table">
+            <thead>
+              <tr>
+                <th scope="col">Feed event</th>
+                <th scope="col">Plain Blend loan</th>
+                <th scope="col">Covered loan</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.events.map((event) => (
+                <tr key={event.event}>
+                  <th scope="row">
+                    <span className="price-event-name">{event.event}</span>
+                    <span className="price-feed-status">{event.feedStatus}</span>
+                  </th>
+                  <td>
+                    <Outcome outcome={event.plain} />
+                  </td>
+                  <td>
+                    <Outcome outcome={event.covered} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="price-limits">
+          Before the due time, a covered loan with no auction running also cannot
+          be closed by a stranger while the feed is stopped. Test assets only.
+          No outside audit.
+        </p>
+      </div>
+    </section>
+  );
+}

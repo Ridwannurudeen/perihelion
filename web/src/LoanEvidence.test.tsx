@@ -168,7 +168,7 @@ describe("loan evidence screen", () => {
     expect(html).toContain('href="/how-it-works"');
     expect(html).not.toContain("USDC");
     expect(html).not.toContain("loan-tab");
-    expect(html).not.toContain("/app?loan=");
+    expect(html.split('<main')[1]).not.toContain("/app?loan=");
     expect(text).not.toMatch(/\b(19|20)\d{2}\b/);
   });
 
@@ -199,6 +199,10 @@ describe("loan evidence screen", () => {
     );
     expect(html).toContain("Local test data, not Stellar testnet.");
     expect(html).toContain("Test assets, a mock price, accounts run by our team.");
+    expect(html).toContain('aria-label="Key pages"');
+    expect(html).toContain('href="/app?loan=frozen" aria-current="page">Loan evidence</a>');
+    expect(html).toContain('href="/security"');
+    expect(html).toContain('href="/docs"');
     const frozenTab = html.indexOf('href="/app?loan=frozen"');
     const repaidTab = html.indexOf('href="/app?loan=repaid"');
     const liquidatedTab = html.indexOf('href="/app?loan=liquidated"');

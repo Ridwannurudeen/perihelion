@@ -1,5 +1,13 @@
 import { useMemo } from "react";
 import { LogoMark } from "./components/icons";
+import { QuickLinks } from "./components/QuickLinks";
+import {
+  absoluteAmount,
+  factAmount,
+  headlineFor,
+  isNegativeAmount,
+  lendersRepaidInFull,
+} from "./lib/loan-evidence-view";
 import {
   ENDING_LABELS,
   LOAN_ENDINGS,
@@ -23,29 +31,6 @@ const TAB_ORDER: readonly LoanEnding[] = [
   "liquidated",
   "clawback",
 ];
-
-const HEADLINE_ENDINGS: Record<LoanEnding, { repaid: string; notRepaid: string }> = {
-  repaid: {
-    repaid: "The borrower repaid the loan, and the lenders were repaid.",
-    notRepaid: "The borrower repaid the loan, but the lenders were not repaid in full.",
-  },
-  liquidated: {
-    repaid: "The price fell, the shares were sold at auction, and the loan closed.",
-    notRepaid: "The price fell, the shares were sold at auction, and the loan closed.",
-  },
-  frozen: {
-    repaid:
-      "The issuer froze the shares, a stranger closed the loan, and the lenders were repaid.",
-    notRepaid:
-      "The issuer froze the shares, a stranger closed the loan, and the lenders were not repaid in full.",
-  },
-  clawback: {
-    repaid:
-      "The issuer took the shares back, a stranger closed the loan, and the lenders were repaid.",
-    notRepaid:
-      "The issuer took the shares back, a stranger closed the loan, and the lenders were not repaid in full.",
-  },
-};
 
 const WHY_IT_MATTERS: Record<LoanEnding, string> = {
   repaid:
@@ -117,38 +102,6 @@ function formatTime(iso: string): string {
 function formatSigned(amount: string): string {
   if (amount === "0" || amount === "-0") return "0";
   return amount.startsWith("-") ? amount : `+${amount}`;
-}
-
-function absoluteAmount(amount: string | undefined): string {
-  if (!amount) return "0";
-  return amount.startsWith("-") ? amount.slice(1) : amount;
-}
-
-function isNegativeAmount(amount: string | undefined): boolean {
-  if (!amount || !amount.startsWith("-")) return false;
-  return !/^-0+(?:\.0+)?$/.test(amount);
-}
-
-function lendersRepaidInFull(loan: {
-  net: Partial<Record<PartyKey, NetLine>>;
-}): boolean {
-  return !isNegativeAmount(loan.net.lenders?.amounts.USDC);
-}
-
-function headlineFor(loan: LoanEvidenceRecord): string {
-  return lendersRepaidInFull(loan)
-    ? HEADLINE_ENDINGS[loan.ending].repaid
-    : HEADLINE_ENDINGS[loan.ending].notRepaid;
-}
-
-function factOf(loan: LoanEvidenceRecord, id: LoanFact["id"]): LoanFact {
-  const found = loan.facts.find((fact) => fact.id === id);
-  if (!found) throw new Error(`missing fact ${id}`);
-  return found;
-}
-
-function factAmount(loan: LoanEvidenceRecord, id: LoanFact["id"]): string {
-  return factOf(loan, id).amount;
 }
 
 function formatDuration(ms: number): string {
@@ -856,6 +809,9 @@ export default function LoanEvidencePage({
             Loan console
           </a>
         </div>
+      </div>
+      <div className="header-links">
+        <QuickLinks current="evidence" />
       </div>
     </header>
   );

@@ -39,6 +39,19 @@ describe("header network switch", () => {
     expect(html).not.toContain(">Who is at fault?<");
     expect(html).not.toContain(">Title mode<");
   });
+
+  it("puts loan evidence, security and docs one click from the console", () => {
+    const html = renderToStaticMarkup(
+      createElement(Header, {
+        network: "testnet",
+        onNetworkChange: () => undefined,
+      }),
+    );
+    expect(html).toContain('aria-label="Key pages"');
+    expect(html).toContain('href="/app?loan=frozen"');
+    expect(html).toContain('href="/security"');
+    expect(html).toContain('href="/docs"');
+  });
 });
 
 const base = {

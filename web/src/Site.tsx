@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { pages, type Article } from "./routes";
+import { availableRoutes, pages, type Article, type Route } from "./routes";
 import { LogoMark } from "./components/icons";
+import { QuickLinks } from "./components/QuickLinks";
+import { sandboxAvailable } from "./lib/site-features";
 import { Inline } from "./Inline";
 import "./landing.css";
 
@@ -92,9 +94,11 @@ function Reader({ route, children }: { route: Article; children: ReactNode }) {
 export function Site({
   route,
   children,
+  sandbox = sandboxAvailable(),
 }: {
-  route: Article | "/" | null;
+  route: Exclude<Route, "/app" | "/try"> | null;
   children: ReactNode;
+  sandbox?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -129,17 +133,20 @@ export function Site({
       visibility.disconnect();
     };
   }, []);
-  const links = Object.entries(pages).map(([url, [label]]) => (
-    <a key={url} href={url} aria-current={route === url ? "page" : undefined}>
-      {label}
-    </a>
-  ));
+  const links = Object.entries(availableRoutes(sandbox))
+    .filter(([url]) => url !== "/app" && url !== "/")
+    .map(([url, [label]]) => (
+      <a key={url} href={url} aria-current={route === url ? "page" : undefined}>
+        {label}
+      </a>
+    ));
   return (
     <>
       <a className="skip-link" href="#content">
         Skip to content
       </a>
       <header className="mast">
+        <QuickLinks />
         <nav
           aria-label="Main"
           onKeyDown={(event) => {
@@ -176,7 +183,7 @@ export function Site({
         </nav>
       </header>
       {route && route !== "/" ? (
-        <Reader route={route}>{children}</Reader>
+        <Reader route={route as Article}>{children}</Reader>
       ) : (
         children
       )}

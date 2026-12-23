@@ -6,6 +6,7 @@ import {
 } from "../lib/deployment";
 import type { WalletApi } from "../lib/useWallet";
 import { LogoMark, RefreshIcon } from "./icons";
+import { QuickLinks } from "./QuickLinks";
 import { WalletControl, type WalletPreviewMode } from "./WalletControl";
 
 export type AppTab = "loans" | "title";
@@ -147,6 +148,9 @@ export function Header({
             </button>
           ) : null}
         </div>
+      </div>
+      <div className="header-links">
+        <QuickLinks />
       </div>
     </header>
   );

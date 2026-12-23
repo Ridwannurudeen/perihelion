@@ -917,3 +917,277 @@ footer [aria-current] {
     width: 36%;
   }
 }
+
+/* ------------------------------------------------------------ key links */
+
+.quick-links {
+  width: min(86%, 1240px);
+  margin-inline: auto;
+  padding-block: 6px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 18px;
+  font-size: 0.88rem;
+  border-bottom: 1px solid var(--rule);
+}
+.quick-links a {
+  min-height: 34px;
+  padding: 4px 0;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 4px;
+}
+.quick-links a:hover,
+.quick-links a:focus-visible {
+  color: var(--accent);
+  text-decoration-color: currentColor;
+}
+.quick-links a[aria-current="page"] {
+  color: var(--accent);
+  text-decoration-color: currentColor;
+}
+
+/* ------------------------------------------------------------ proof and limits */
+
+.proof-section {
+  display: block;
+  padding-block: clamp(36px, 4.5vw, 72px);
+}
+.proof-section h2 {
+  font-size: clamp(1.95rem, 3.2vw, 2.8rem);
+  margin-bottom: 18px;
+}
+.price-panel {
+  display: block;
+}
+.price-panel h2 {
+  font-size: clamp(1.95rem, 3.2vw, 2.8rem);
+  margin-bottom: 18px;
+}
+.proof-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: clamp(16px, 2.4vw, 30px);
+  align-items: stretch;
+}
+.proof-panel,
+.limits-panel {
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  padding: clamp(20px, 2.5vw, 32px);
+  background: #fff;
+}
+.proof-panel h3,
+.limits-panel h3 {
+  font-size: clamp(1.45rem, 2.3vw, 2rem);
+  line-height: 1.15;
+  margin-bottom: 12px;
+}
+.limits-panel {
+  border-color: #c98d80;
+  background: #fff8f2;
+}
+.eyebrow {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.8rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 12px;
+}
+.proof-result {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+.proof-facts,
+.proof-note,
+.proof-compare,
+.price-note,
+.price-limits {
+  font-size: 0.94rem;
+  color: var(--muted);
+  margin-top: 10px;
+}
+.proof-endings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 18px 0;
+  padding: 0;
+  list-style: none;
+  font-weight: 600;
+}
+.proof-endings li + li {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.proof-endings a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 7px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.proof-endings a:hover,
+.proof-endings a:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.proof-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 14px;
+}
+.proof-actions .launch,
+.proof-actions .trace-link {
+  font-size: 0.98rem;
+  text-decoration: none;
+}
+.proof-actions .launch {
+  color: #fff;
+}
+.proof-actions .launch:hover,
+.proof-actions .launch:focus-visible {
+  color: #fff;
+  background: #96270e;
+}
+.proof-actions .trace-link {
+  color: var(--ink);
+}
+.proof-actions .trace-link:hover,
+.proof-actions .trace-link:focus-visible {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+.limits-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  font-size: 1.05rem;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.limits-list li + li {
+  border-top: 1px solid #e5c8bd;
+  padding-top: 14px;
+  margin-top: 14px;
+}
+
+/* ------------------------------------------------------------ real price */
+
+.price-note {
+  color: var(--ink-soft);
+}
+.price-label {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 2px 8px;
+  border: 1px solid #c98d80;
+  border-radius: 999px;
+  background: #fff8f2;
+  color: #7c3a2e;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.price-table-scroll {
+  overflow-x: auto;
+  margin-top: 18px;
+}
+.price-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.98rem;
+  line-height: 1.45;
+  text-align: left;
+}
+.price-table th,
+.price-table td {
+  border-bottom: 1px solid var(--rule);
+  padding: 12px 10px;
+  vertical-align: top;
+}
+.price-table thead th {
+  background: #efede6;
+  font-weight: 600;
+}
+.price-event-name {
+  display: block;
+  font-weight: 600;
+  color: var(--ink);
+}
+.price-feed-status {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+.price-outcome {
+  display: grid;
+  gap: 3px;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+.price-outcome strong {
+  color: var(--ink);
+}
+@media (max-width: 900px) {
+  .proof-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 740px) {
+  .quick-links {
+    width: 89%;
+  }
+  .intro {
+    padding-block: 18px 10px;
+  }
+  .intro h1 {
+    font-size: clamp(2.15rem, 9.6vw, 3.4rem);
+  }
+  .intro p.intro-lede {
+    margin-block: 14px 16px;
+  }
+  .intro-actions {
+    gap: 8px 10px;
+  }
+  .intro-actions .trace-link {
+    min-height: 44px;
+    padding: 10px 16px;
+    font-size: 0.95rem;
+  }
+  .intro .intro-note {
+    margin-top: 10px;
+  }
+  .orrery {
+    width: min(100%, 170px);
+    margin-top: 8px;
+  }
+  .proof-section {
+    padding-block: 18px 30px;
+  }
+  .proof-panel,
+  .limits-panel {
+    padding: 18px;
+  }
+  .price-table {
+    font-size: 0.9rem;
+  }
+  .price-table th,
+  .price-table td {
+    padding: 10px 7px;
+  }
+}

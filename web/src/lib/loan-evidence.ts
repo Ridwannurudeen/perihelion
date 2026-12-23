@@ -7,7 +7,7 @@
  * whole. The screen shows "not available" and never renders partial success.
  */
 
-import { StrKey } from "@stellar/stellar-sdk";
+import { isValidContract, isValidEd25519PublicKey } from "./strkey";
 
 export type LoanEnding = "repaid" | "liquidated" | "frozen" | "clawback";
 export type TokenUnit = "USDC" | "GATED" | "NOTE";
@@ -374,7 +374,7 @@ function parseHash(value: unknown, label: string): string {
 function validAddress(value: unknown): boolean {
   return (
     typeof value === "string" &&
-    (StrKey.isValidEd25519PublicKey(value) || StrKey.isValidContract(value))
+    (isValidEd25519PublicKey(value) || isValidContract(value))
   );
 }
 
@@ -1012,7 +1012,7 @@ export function parseLoanEvidence(raw: unknown): LoanEvidenceView {
       "loan evidence contracts",
     );
     for (const [name, value] of Object.entries(raw.contracts)) {
-      if (typeof value !== "string" || !StrKey.isValidContract(value)) {
+      if (typeof value !== "string" || !isValidContract(value)) {
         fail(`loan evidence contract ${name} is not a valid contract id`);
       }
     }

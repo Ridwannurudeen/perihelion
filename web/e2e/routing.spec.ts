@@ -232,6 +232,33 @@ test("phone menus reach articles and their sections", async ({ page }) => {
   ).toBe(true);
 });
 
+test("public pages stay usable when testnet and the deployment file do not answer", async ({
+  page,
+}) => {
+  await page.route(
+    /(soroban-testnet\.stellar\.org|horizon-testnet\.stellar\.org|friendbot\.stellar\.org)/,
+    (route) => route.abort(),
+  );
+  await page.route("**/deployments/testnet.json", (route) =>
+    route.fulfill({ status: 503, body: "not answering" }),
+  );
+  await page.goto("/");
+  await expect(page.locator("h1")).toHaveText(
+    "When an issuer freezes the shares, a lender has nothing to sell.",
+  );
+  await expect(page.locator("#proof")).toBeVisible();
+  await expect(page.locator(".limits-panel")).toBeVisible();
+  const question = page.locator(".proof-card .proof-btn").first();
+  await question.click();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await page.goto("/status");
+  await expect(page.locator("main.reader h1")).toHaveText("Testnet status");
+  await expect(page.locator("#transactions")).toBeVisible();
+  await page.goto("/docs");
+  await expect(page.locator("main.reader h1")).toHaveText("Developer docs");
+  await expect(page.locator("#addresses")).toBeVisible();
+});
+
 test("status and market tables do not scroll the page sideways on a phone", async ({
   page,
 }) => {
@@ -330,11 +357,11 @@ test("release build requires a public origin and emits canonical HTML, share ima
       expect(html).not.toContain("localhost");
       if (route === "/") {
         expect(html).toContain(
-          "<h1>If the shares freeze, the cash is already there.</h1>",
+          "<h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>",
         );
       } else {
         expect(html).not.toContain(
-          "<h1>If the shares freeze, the cash is already there.</h1>",
+          "<h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>",
         );
         expect(html).toContain("data-boot");
       }

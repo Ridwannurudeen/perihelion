@@ -252,6 +252,13 @@ export default defineConfig(async ({ command }) => {
   const release =
     parseReleaseBuildFlag(process.env.RELEASE_BUILD) ||
     process.env.CF_PAGES === "1";
+  const sandboxDir = fileURLToPath(new URL("./src/sandbox", import.meta.url));
+  const sandboxMarket = release
+    ? existsSync(path.join(sandboxDir, "market.testnet.json"))
+    : existsSync(path.join(sandboxDir, "market.testnet.json")) ||
+      existsSync(path.join(sandboxDir, "market.local.json"));
+  const sandboxAvailable =
+    sandboxMarket && existsSync(path.join(sandboxDir, "Sandbox.tsx"));
   const localDeployment = localDeploymentForBuild(
     existsSync(DEPLOYMENT_ROUTES["/deployments/local.json"]!),
     release,
@@ -292,6 +299,7 @@ export default defineConfig(async ({ command }) => {
     __LOCAL_DEPLOYMENT__: JSON.stringify(
       command === "serve" || localDeployment,
     ),
+    __SANDBOX_AVAILABLE__: JSON.stringify(sandboxAvailable),
   },
   plugins: [
     react(),
@@ -299,6 +307,7 @@ export default defineConfig(async ({ command }) => {
     siteMeta({
       command,
       release,
+      sandbox: sandboxAvailable,
     }),
   ],
   };

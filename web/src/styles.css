@@ -4991,3 +4991,54 @@ a {
     gap: 8px 12px;
   }
 }
+
+/* ------------------------------------------------------------ key links */
+
+.header-links {
+  max-width: 1376px;
+  margin: 0 auto;
+  padding: 0 32px 8px;
+}
+.quick-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 18px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.quick-links a {
+  min-height: 36px;
+  padding: 4px 0;
+  color: var(--ink-soft);
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 4px;
+}
+.quick-links a:hover,
+.quick-links a:focus-visible {
+  color: var(--accent);
+  text-decoration-color: currentColor;
+}
+.quick-links a[aria-current="page"] {
+  color: var(--accent);
+  text-decoration-color: currentColor;
+}
+.site-footer .quick-links {
+  justify-content: center;
+  margin-top: 10px;
+}
+.try-page {
+  width: min(100%, 1240px);
+  margin-inline: auto;
+  padding-block: 20px 40px;
+}
+@media (max-width: 720px) {
+  .header-links {
+    padding: 0 16px 8px;
+  }
+  .quick-links {
+    gap: 4px 14px;
+    font-size: 12.5px;
+  }
+}
