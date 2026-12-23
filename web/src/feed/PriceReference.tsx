@@ -60,19 +60,29 @@ export function PriceReferencePanel({
           </dd>
         </div>
       </dl>
-      {state.fresh ? null : (
-        <p className="price-reference-warning">
-          This price is older than 24 hours. The guarded feed would refuse it.
+      {state.fresh ? (
+        <p className="price-reference-note">
+          Read live from Stellar testnet by simulation. This is a reference
+          price only. Test share. Its price is copied from USPC, a different
+          fund, through one Chainlink source.
         </p>
+      ) : (
+        <>
+          <p className="price-reference-warning">
+            This price is older than 24 hours. The guarded feed would refuse it.
+          </p>
+          <p className="price-reference-note">
+            Shown as a stale reference only, not a live price. Test share. Its
+            price is copied from USPC, a different fund, through one Chainlink
+            source.
+          </p>
+        </>
       )}
-      <p className="price-reference-note">
-        Read live from Stellar testnet by simulation. This is a reference price
-        only. Test share. Its price is copied from USPC, a different fund,
-        through one Chainlink source.
-      </p>
     </section>
   );
 }
+
+export const REFRESH_INTERVAL_MS = 60_000;
 
 export function PriceReference({
   loader = defaultLoader,
@@ -85,21 +95,27 @@ export function PriceReference({
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
+    const load = () => {
+      loader(controller.signal)
+        .then((next) => {
+          if (active) setState(next);
+        })
+        .catch(() => {
+          if (active) {
+            setState({
+              status: "unavailable",
+              message:
+                "Stellar testnet did not answer, so no live price is shown.",
+            });
+          }
+        });
+    };
     setState({ status: "loading" });
-    loader(controller.signal)
-      .then((next) => {
-        if (active) setState(next);
-      })
-      .catch(() => {
-        if (active) {
-          setState({
-            status: "unavailable",
-            message: "Stellar testnet did not answer, so no live price is shown.",
-          });
-        }
-      });
+    load();
+    const timer = setInterval(load, REFRESH_INTERVAL_MS);
     return () => {
       active = false;
+      clearInterval(timer);
       controller.abort();
     };
   }, [loader]);

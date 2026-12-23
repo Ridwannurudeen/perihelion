@@ -1,5 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { Buffer } from "buffer";
 import { describe, expect, it, vi } from "vitest";
 import {
   Address,
@@ -7,16 +8,23 @@ import {
 } from "@stellar/stellar-sdk";
 import {
   CHAINLINK_CONTRACT,
+  STALE_NODE_MESSAGE,
   UNAVAILABLE_MESSAGE,
   USPC_FEED_ID,
   USPC_SOURCE,
   TESTNET_PASSPHRASE,
   formatAge,
   formatPrice14,
+  referenceFromRound,
   readUspcReference,
   type AvailableReferencePrice,
 } from "./reference";
 import { PriceReferencePanel } from "./PriceReference";
+
+const NOW = Math.floor(Date.now() / 1000);
+const LEDGER_SEQUENCE = 6_402_358;
+const LEDGER_CLOSE_TIME = NOW;
+const ROUND_TIMESTAMP = NOW - 76_409;
 
 interface RpcBody {
   id: string;
@@ -35,15 +43,19 @@ function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
-function ledgerReply(id: string, closeTime = 1_798_035_448): Response {
+function ledgerReply(id: string, closeTime = LEDGER_CLOSE_TIME): Response {
   return jsonResponse({
     jsonrpc: "2.0",
     id,
-    result: { sequence: 6_402_358, closeTime },
+    result: { sequence: LEDGER_SEQUENCE, closeTime },
   });
 }
 
-function roundReply(id: string, answer = "1042568990333600800", timestamp = 1_797_959_039): Response {
+function roundReply(
+  id: string,
+  answer = "1042568990333600800",
+  timestamp = ROUND_TIMESTAMP,
+): Response {
   return jsonResponse({
     jsonrpc: "2.0",
     id,
@@ -67,20 +79,20 @@ function sampleAvailable(): AvailableReferencePrice {
     status: "available",
     price: "1.04256899033360",
     rawAnswer: "1042568990333600800",
-    timestamp: 1_797_959_039,
+    timestamp: ROUND_TIMESTAMP,
     ageSeconds: 76_409,
     ageLabel: "21.2 hours old (76,409 seconds)",
     fresh: true,
     source: USPC_SOURCE,
     sourceContract: CHAINLINK_CONTRACT,
     feedId: USPC_FEED_ID,
-    ledger: 6_402_358,
-    ledgerTime: 1_798_035_448,
+    ledger: LEDGER_SEQUENCE,
+    ledgerTime: LEDGER_CLOSE_TIME,
   };
 }
 
 describe("USPC reference price reader", () => {
-  it("reads USPC from Chainlink's testnet contract by simulation", async () => {
+  it("reads USPC from Chainlink's testnet contract after the price", async () => {
     const calls: string[] = [];
     let simulation = "";
     const fetchMock = vi.fn(
@@ -99,20 +111,20 @@ describe("USPC reference price reader", () => {
       rpcUrl: "https://rpc.example",
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
-    expect(calls).toEqual(["getLatestLedger", "simulateTransaction"]);
+    expect(calls).toEqual(["simulateTransaction", "getLatestLedger"]);
     expect(state).toEqual({
       status: "available",
       price: "1.04256899033360",
       rawAnswer: "1042568990333600800",
-      timestamp: 1_797_959_039,
+      timestamp: ROUND_TIMESTAMP,
       ageSeconds: 76_409,
       ageLabel: "21.2 hours old (76,409 seconds)",
       fresh: true,
       source: "Chainlink USPC NAV",
       sourceContract: CHAINLINK_CONTRACT,
       feedId: USPC_FEED_ID,
-      ledger: 6_402_358,
-      ledgerTime: 1_798_035_448,
+      ledger: LEDGER_SEQUENCE,
+      ledgerTime: LEDGER_CLOSE_TIME,
     });
 
     const transaction = TransactionBuilder.fromXDR(
@@ -152,10 +164,8 @@ describe("USPC reference price reader", () => {
     const oldFetch = vi.fn(
       async (_input: RequestInfo | URL, init?: RequestInit) => {
         const body = parseBody(init);
-        if (body.method === "getLatestLedger") {
-          return ledgerReply(body.id, 1_798_035_448 + 100_000);
-        }
-        return roundReply(body.id);
+        if (body.method === "getLatestLedger") return ledgerReply(body.id);
+        return roundReply(body.id, "1042568990333600800", NOW - 176_409);
       },
     );
     const old = await readUspcReference({
@@ -167,6 +177,66 @@ describe("USPC reference price reader", () => {
     expect(old.fresh).toBe(false);
     expect(old.ageSeconds).toBe(176_409);
     expect(formatAge(old.ageSeconds)).toBe("49.0 hours old (176,409 seconds)");
+  });
+
+  it("refuses a node that stopped days ago", async () => {
+    const oldNode = vi.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = parseBody(init);
+        if (body.method === "getLatestLedger") {
+          return ledgerReply(body.id, NOW - 864_000);
+        }
+        return roundReply(body.id, "1042568990333600800", NOW - 864_100);
+      },
+    );
+    const state = await readUspcReference({
+      rpcUrl: "https://rpc.example",
+      fetchImpl: oldNode as unknown as typeof fetch,
+    });
+    expect(state.status === "available" && state.fresh).toBe(false);
+    expect(state).toEqual({ status: "unavailable", message: STALE_NODE_MESSAGE });
+  });
+
+  it("still shows a price that landed between the two network calls", async () => {
+    const between = vi.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = parseBody(init);
+        if (body.method === "getLatestLedger") {
+          return ledgerReply(body.id, NOW - 5);
+        }
+        return roundReply(body.id, "1042568990333600800", NOW);
+      },
+    );
+    const state = await readUspcReference({
+      rpcUrl: "https://rpc.example",
+      fetchImpl: between as unknown as typeof fetch,
+    });
+    expect(state.status).toBe("available");
+  });
+
+  it("asks for the configured USPC feed id and refuses a zero answer", async () => {
+    let transaction = "";
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = parseBody(init);
+        if (body.method === "getLatestLedger") return ledgerReply(body.id);
+        transaction = body.params.transaction ?? "";
+        return roundReply(body.id);
+      },
+    );
+    await readUspcReference({
+      rpcUrl: "https://rpc.example",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    expect(Buffer.from(transaction, "base64").toString("hex")).toContain(
+      USPC_FEED_ID,
+    );
+    expect(
+      referenceFromRound(
+        { answer: 1n, timestamp: NOW },
+        { ledger: 1, ledgerTime: NOW },
+      ).status,
+    ).toBe("unavailable");
   });
 
   it("returns a plain unavailable message with no price when the network or reply fails", async () => {
@@ -227,6 +297,16 @@ describe("reference price panel", () => {
     expect(html).toContain(CHAINLINK_CONTRACT);
     expect(html).toContain("Read live from Stellar testnet by simulation");
     expect(html).not.toContain("older than 24 hours");
+  });
+
+  it("does not call an old price live", () => {
+    const stale = renderToStaticMarkup(
+      createElement(PriceReferencePanel, {
+        state: { ...sampleAvailable(), fresh: false, ageSeconds: 3 * 86_400 },
+      }),
+    );
+    expect(stale).toContain("older than 24 hours");
+    expect(stale).not.toContain("Read live");
   });
 
   it("never shows a saved price as live when loading or unavailable", () => {

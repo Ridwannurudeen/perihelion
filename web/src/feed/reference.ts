@@ -29,8 +29,12 @@ export const READER_ACCOUNT =
 export const CHAINLINK_DECIMALS = 18;
 export const DISPLAY_DECIMALS = 14;
 export const MAX_AGE_SECONDS = 86_400;
+export const MAX_LEDGER_SKEW_SECONDS = 300;
+export const FUTURE_TOLERANCE_SECONDS = 5;
 export const UNAVAILABLE_MESSAGE =
   "Stellar testnet did not answer, so no live price is shown.";
+export const STALE_NODE_MESSAGE =
+  "Stellar testnet's latest ledger is not current, so no live price is shown.";
 
 export interface LoadingReferencePrice {
   status: "loading";
@@ -172,12 +176,18 @@ export function parseRoundResponse(
 export function referenceFromRound(
   round: { answer: bigint; timestamp: number },
   ledger: { ledger: number; ledgerTime: number },
+  nowSeconds: number = Math.floor(Date.now() / 1000),
 ): ReferencePriceState {
-  if (round.timestamp > ledger.ledgerTime) return unavailable();
+  if (Math.abs(nowSeconds - ledger.ledgerTime) > MAX_LEDGER_SKEW_SECONDS) {
+    return { status: "unavailable", message: STALE_NODE_MESSAGE };
+  }
+  if (round.timestamp > ledger.ledgerTime + FUTURE_TOLERANCE_SECONDS) {
+    return unavailable();
+  }
   const divisor = 10n ** BigInt(CHAINLINK_DECIMALS - DISPLAY_DECIMALS);
   const price14 = round.answer / divisor;
   if (price14 <= 0n) return unavailable();
-  const ageSeconds = ledger.ledgerTime - round.timestamp;
+  const ageSeconds = Math.max(0, ledger.ledgerTime - round.timestamp);
   return {
     status: "available",
     price: formatPrice14(price14),
@@ -227,16 +237,6 @@ export async function readUspcReference(
   const rpcUrl = options.rpcUrl ?? TESTNET_RPC_URL;
   const fetchImpl = options.fetchImpl ?? fetch;
   try {
-    const ledgerBody = await postRpc(
-      fetchImpl,
-      rpcUrl,
-      "feed-ledger",
-      "getLatestLedger",
-      {},
-      options.signal,
-    );
-    const ledger = parseLatestLedgerResponse(ledgerBody);
-    if (ledger === null) return unavailable();
     const transaction = buildChainlinkLatestRoundTransaction();
     const roundBody = await postRpc(
       fetchImpl,
@@ -248,6 +248,18 @@ export async function readUspcReference(
     );
     const round = parseRoundResponse(roundBody);
     if (round === null) return unavailable();
+    // Read the ledger after the price so a price that landed between the two
+    // calls is stamped against a ledger at least as new as the reading.
+    const ledgerBody = await postRpc(
+      fetchImpl,
+      rpcUrl,
+      "feed-ledger",
+      "getLatestLedger",
+      {},
+      options.signal,
+    );
+    const ledger = parseLatestLedgerResponse(ledgerBody);
+    if (ledger === null) return unavailable();
     return referenceFromRound(round, ledger);
   } catch {
     return unavailable();
