@@ -3,11 +3,76 @@ import fixture from "./fixtures/loan-evidence-local.json";
 import {
   explorerUrlFor,
   parseLoanEvidence,
+  type LoanEnding,
   type LoanEvidenceFile,
 } from "./loan-evidence";
 
 function clone(): LoanEvidenceFile {
   return JSON.parse(JSON.stringify(fixture)) as LoanEvidenceFile;
+}
+
+const SCALE = 10_000_000n;
+
+function toStroops(text: string): bigint {
+  const negative = text.startsWith("-");
+  const body = negative ? text.slice(1) : text;
+  const [whole, fraction = ""] = body.split(".");
+  const value =
+    BigInt(whole || "0") * SCALE + BigInt((fraction + "0000000").slice(0, 7));
+  return negative ? -value : value;
+}
+
+function fromStroops(stroops: bigint): string {
+  const negative = stroops < 0n;
+  const absolute = negative ? -stroops : stroops;
+  const whole = absolute / SCALE;
+  const fraction = (absolute % SCALE)
+    .toString()
+    .padStart(7, "0")
+    .replace(/0+$/, "");
+  return `${negative && absolute !== 0n ? "-" : ""}${whole}${fraction ? `.${fraction}` : ""}`;
+}
+
+function makeLendersNegative(data: LoanEvidenceFile, ending: LoanEnding): void {
+  const loan = data.loans[ending];
+  const borrow = loan.flows.find(
+    (flow) =>
+      flow.step === "borrow" &&
+      flow.from === "lenders" &&
+      flow.to === "borrower" &&
+      flow.unit === "USDC",
+  )!;
+  const lendersNet = toStroops(loan.net.lenders!.amounts.USDC!);
+  const delta = lendersNet + 1n;
+  const newBorrow = toStroops(borrow.amount) + delta;
+  borrow.amount = fromStroops(newBorrow);
+  loan.facts.find((fact) => fact.id === "borrowed")!.amount = fromStroops(newBorrow);
+  const newLenders = lendersNet - delta;
+  loan.net.lenders!.amounts.USDC = fromStroops(newLenders);
+  loan.facts.find((fact) => fact.id === "lendersNet")!.amount = fromStroops(newLenders);
+  loan.net.borrower!.amounts.USDC = fromStroops(
+    toStroops(loan.net.borrower!.amounts.USDC!) + delta,
+  );
+}
+
+function pendingFixture(): LoanEvidenceFile {
+  const data = clone();
+  const loan = data.loans.liquidated;
+  const request = loan.steps.find((step) => step.kind === "redeem_request")!;
+  loan.steps = loan.steps.filter((step) => step.kind !== "redeem_complete");
+  loan.flows = loan.flows.filter((flow) => flow.step !== "redeem_complete");
+  loan.net.bidder!.amounts.GATED = "0";
+  loan.net.cover = {
+    label: "Redemption pool",
+    amounts: { USDC: "0", GATED: "19.8" },
+  };
+  loan.redemption = {
+    status: "pending",
+    requestTx: request.txHash,
+    readyLedger: request.ledger + 17_280,
+    earliestCompletionTime: "2026-12-20T19:48:00Z",
+  };
+  return data;
 }
 
 function withQuote(base: LoanEvidenceFile): LoanEvidenceFile {
@@ -82,6 +147,128 @@ describe("loan evidence parser", () => {
     );
     expect(view.evidence?.loans.clawback.net.issuer?.amounts.GATED).toBe("20");
     expect(view.evidence?.quoteLoans).toBeNull();
+    expect(view.evidence?.fixtureNote).toContain("mixes two recorded local runs");
+    expect(view.evidence?.fixtureNote).toContain("typed in by hand");
+    expect(
+      view.evidence?.loans.liquidated.facts.find(
+        (fact) => fact.id === "backstopAbsorbed",
+      )?.amount,
+    ).toBe("0.6834");
+  });
+
+  it("refuses a repaid, frozen or taken-back loan whose lenders end below zero", () => {
+    for (const ending of ["repaid", "frozen", "clawback"] as const) {
+      const data = clone();
+      makeLendersNegative(data, ending);
+      const view = parseLoanEvidence(data);
+      expect(view.available, ending).toBe(false);
+      expect(view.status, ending).toBe("invalid");
+      expect(view.error, ending).toMatch(/lenders\.amounts\.USDC must not be negative|net\.lenders\.USDC must not be negative/);
+    }
+  });
+
+  it("requires backstopAbsorbed on a liquidation and zero elsewhere", () => {
+    const missing = clone();
+    missing.loans.liquidated.facts = missing.loans.liquidated.facts.filter(
+      (fact) => fact.id !== "backstopAbsorbed",
+    );
+    expect(parseLoanEvidence(missing).error).toMatch(/missing fact backstopAbsorbed/);
+
+    const nonZero = clone();
+    nonZero.loans.repaid.facts.find((fact) => fact.id === "backstopAbsorbed")!.amount =
+      "0.1";
+    expect(parseLoanEvidence(nonZero).error).toMatch(/backstopAbsorbed must be 0/);
+
+    const negative = clone();
+    negative.loans.liquidated.facts.find(
+      (fact) => fact.id === "backstopAbsorbed",
+    )!.amount = "-0.1";
+    expect(parseLoanEvidence(negative).error).toMatch(
+      /backstopAbsorbed must not be negative/,
+    );
+  });
+
+  it("accepts a pending liquidation cover share balance and refuses it elsewhere", () => {
+    const pending = pendingFixture();
+    const view = parseLoanEvidence(pending);
+    expect(view.available).toBe(true);
+    expect(view.evidence?.loans.liquidated.redemption).toMatchObject({
+      status: "pending",
+      readyLedger: 17829,
+    });
+    expect(view.evidence?.loans.liquidated.net.cover?.amounts.GATED).toBe("19.8");
+
+    const onRepaid = clone();
+    onRepaid.loans.repaid.redemption = pending.loans.liquidated.redemption;
+    const repaidView = parseLoanEvidence(onRepaid);
+    expect(repaidView.error).toMatch(/only allowed on a liquidated loan/);
+
+    const noMarker = clone();
+    noMarker.loans.liquidated = JSON.parse(
+      JSON.stringify(pending.loans.liquidated),
+    ) as LoanEvidenceFile["loans"]["liquidated"];
+    delete noMarker.loans.liquidated.redemption;
+    const noMarkerView = parseLoanEvidence(noMarker);
+    expect(noMarkerView.available).toBe(false);
+    expect(noMarkerView.error).toMatch(/flows leave a balance at cover for GATED/);
+
+    const wrongReady = pendingFixture();
+    wrongReady.loans.liquidated.redemption!.readyLedger = 17828;
+    expect(parseLoanEvidence(wrongReady).error).toMatch(/plus 17280/);
+
+    const withComplete = pendingFixture();
+    withComplete.loans.liquidated.steps.push({
+      kind: "redeem_complete",
+      label: "Complete redemption",
+      time: "2026-12-20T19:43:17Z",
+      ledger: 17852,
+      txHash: "8".repeat(64),
+    });
+    expect(parseLoanEvidence(withComplete).error).toMatch(
+      /pending but a redeem_complete step is present/,
+    );
+  });
+
+  it("rejects net lines changed by equal and opposite amounts", () => {
+    const data = clone();
+    const repaid = data.loans.repaid;
+    repaid.net.borrower!.amounts.USDC = "-0.0000002";
+    repaid.net.buyer!.amounts.USDC = "0.0000001";
+    const view = parseLoanEvidence(data);
+    expect(view.available).toBe(false);
+    expect(view.error).toMatch(/does not match the flows/);
+  });
+
+  it("rejects flows that leave a balance at escrow or cover", () => {
+    const escrow = clone();
+    escrow.loans.repaid.flows.push({
+      step: "repay",
+      from: "escrow",
+      to: "buyer",
+      amount: "1",
+      unit: "USDC",
+    });
+    expect(parseLoanEvidence(escrow).error).toMatch(
+      /flows leave a balance at escrow for USDC/,
+    );
+
+    const cover = clone();
+    cover.loans.liquidated.flows.push({
+      step: "claim",
+      from: "cover",
+      to: "buyer",
+      amount: "1",
+      unit: "GATED",
+    });
+    expect(parseLoanEvidence(cover).error).toMatch(
+      /flows leave a balance at cover for GATED/,
+    );
+  });
+
+  it("rejects a flow from an unknown party", () => {
+    const data = clone();
+    data.loans.frozen.flows[0]!.from = "not-a-party" as never;
+    expect(parseLoanEvidence(data).error).toMatch(/is not a known party/);
   });
 
   it("keeps a missing file as not run yet and never invents data", () => {
@@ -237,6 +424,7 @@ describe("loan evidence parser", () => {
     const local = parseLoanEvidence(fixture).evidence!;
     expect(explorerUrlFor(local, local.loans.frozen.steps[0]!.txHash)).toBeNull();
     const testnet = clone();
+    delete testnet.fixtureNote;
     testnet.network = "testnet";
     const view = parseLoanEvidence(testnet);
     expect(view.available).toBe(true);
@@ -247,5 +435,13 @@ describe("loan evidence parser", () => {
     expect(url).toBe(
       `https://stellar.expert/explorer/testnet/tx/${view.evidence!.loans.frozen.steps[0]!.txHash}`,
     );
+  });
+
+  it("refuses to relabel the marked local fixture as testnet", () => {
+    const relabelled = clone();
+    relabelled.network = "testnet";
+    const view = parseLoanEvidence(relabelled);
+    expect(view.available).toBe(false);
+    expect(view.error).toMatch(/fixtureNote marks local test data/);
   });
 });

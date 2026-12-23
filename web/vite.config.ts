@@ -28,11 +28,16 @@ import * as path from "node:path";
 const LOAN_EVIDENCE_PATH = process.env.LOAN_EVIDENCE_FILE
   ? path.resolve(process.env.LOAN_EVIDENCE_FILE)
   : fileURLToPath(new URL("../deployments/loan-evidence.json", import.meta.url));
+const TESTNET_DEPLOYMENT_PATH = fileURLToPath(
+  new URL("../deployments/testnet.json", import.meta.url),
+);
+const FRESH_DEPLOYMENT_PATH = fileURLToPath(
+  new URL("../deployments/fresh.json", import.meta.url),
+);
 
 const DEPLOYMENT_ROUTES: Record<string, string> = {
-  "/deployments/testnet.json": fileURLToPath(
-    new URL("../deployments/testnet.json", import.meta.url),
-  ),
+  "/deployments/testnet.json": TESTNET_DEPLOYMENT_PATH,
+  "/deployments/fresh.json": FRESH_DEPLOYMENT_PATH,
   "/deployments/local.json": fileURLToPath(
     new URL("../deployments/local.json", import.meta.url),
   ),
@@ -62,10 +67,10 @@ function readEvidence(release: boolean): unknown {
   return parseEvidenceForBuild(raw, release);
 }
 
-function readLoanEvidence(release: boolean): unknown {
+function readLoanEvidence(release: boolean, deployment: Deployment | null): unknown {
   const file = DEPLOYMENT_ROUTES["/deployments/loan-evidence.json"];
   const raw = file && existsSync(file) ? readFileSync(file, "utf8") : null;
-  return parseLoanEvidenceForBuild(raw, release);
+  return parseLoanEvidenceForBuild(raw, release, deployment);
 }
 
 function readTitleHistory(release: boolean): unknown {
@@ -251,8 +256,14 @@ export default defineConfig(async ({ command }) => {
     existsSync(DEPLOYMENT_ROUTES["/deployments/local.json"]!),
     release,
   );
+  const deploymentPath =
+    process.env.MARKET?.trim() === "fresh"
+      ? FRESH_DEPLOYMENT_PATH
+      : existsSync(TESTNET_DEPLOYMENT_PATH)
+        ? TESTNET_DEPLOYMENT_PATH
+        : FRESH_DEPLOYMENT_PATH;
   const testnetDeployment = testnetDeploymentForBuild(
-    readDeployment("/deployments/testnet.json")?.toString() ?? null,
+    existsSync(deploymentPath) ? readFileSync(deploymentPath, "utf8") : null,
     release,
   );
   return {
@@ -275,7 +286,7 @@ export default defineConfig(async ({ command }) => {
       await testnetProofs(testnetDeployment, release),
     ),
     __EVIDENCE__: JSON.stringify(readEvidence(release)),
-    __LOAN_EVIDENCE__: JSON.stringify(readLoanEvidence(release)),
+    __LOAN_EVIDENCE__: JSON.stringify(readLoanEvidence(release, testnetDeployment)),
     __TITLE_HISTORY__: JSON.stringify(readTitleHistory(release)),
     __SITE_REPO_URL__: JSON.stringify(sourceRepoUrl()),
     __LOCAL_DEPLOYMENT__: JSON.stringify(

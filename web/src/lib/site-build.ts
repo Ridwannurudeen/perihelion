@@ -60,6 +60,7 @@ export function parseEvidenceForBuild(
 export function parseLoanEvidenceForBuild(
   raw: string | null,
   release: boolean,
+  deployment: Deployment | null = null,
 ): unknown {
   if (raw === null) return null;
   let parsed: unknown;
@@ -85,6 +86,40 @@ export function parseLoanEvidenceForBuild(
       throw new Error(
         `deployments/loan-evidence.json is for ${view.evidence.network}, not testnet. A release build only publishes testnet evidence; a local-network file must never appear as testnet evidence.`,
       );
+    }
+    if (deployment === null || deployment.network !== "testnet") {
+      throw new Error(
+        "deployments/loan-evidence.json cannot be checked against the testnet deployment file. A release build needs a ready testnet deployment.",
+      );
+    }
+    if (view.evidence.network !== deployment.network) {
+      throw new Error(
+        `deployments/loan-evidence.json is for ${view.evidence.network}, but the deployment file is for ${deployment.network}.`,
+      );
+    }
+    const required = ["pool", "cover", "gated", "usdc", "note", "governor"];
+    for (const name of required) {
+      const deployed = deployment.contracts[name as keyof typeof deployment.contracts];
+      if (!deployed) {
+        throw new Error(
+          `deployments/loan-evidence.json contract ${name} cannot be checked: the testnet deployment file has no ${name}.`,
+        );
+      }
+      const evidenceId = view.evidence.contracts[name];
+      if (evidenceId !== deployed) {
+        throw new Error(
+          `deployments/loan-evidence.json contract ${name} ${String(evidenceId)} does not match the testnet deployment ${deployed}. A relabelled or stale evidence file must not ship.`,
+        );
+      }
+    }
+    for (const [name, evidenceId] of Object.entries(view.evidence.contracts)) {
+      if (required.includes(name)) continue;
+      const deployed = deployment.contracts[name as keyof typeof deployment.contracts];
+      if (deployed !== undefined && evidenceId !== deployed) {
+        throw new Error(
+          `deployments/loan-evidence.json contract ${name} ${evidenceId} does not match the testnet deployment ${deployed}. A relabelled or stale evidence file must not ship.`,
+        );
+      }
     }
   }
   return parsed;

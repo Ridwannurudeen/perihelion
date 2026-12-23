@@ -24,14 +24,27 @@ const TAB_ORDER: readonly LoanEnding[] = [
   "clawback",
 ];
 
-const HEADLINES: Record<LoanEnding, string> = {
-  repaid: "The borrower repaid the loan, and the lenders were repaid.",
-  liquidated:
-    "The price fell, the shares were sold at auction, and the loan closed.",
-  frozen:
-    "The issuer froze the shares, a stranger closed the loan, and the lenders were repaid.",
-  clawback:
-    "The issuer took the shares back, a stranger closed the loan, and the lenders were repaid.",
+const HEADLINE_ENDINGS: Record<LoanEnding, { repaid: string; notRepaid: string }> = {
+  repaid: {
+    repaid: "The borrower repaid the loan, and the lenders were repaid.",
+    notRepaid: "The borrower repaid the loan, but the lenders were not repaid in full.",
+  },
+  liquidated: {
+    repaid: "The price fell, the shares were sold at auction, and the loan closed.",
+    notRepaid: "The price fell, the shares were sold at auction, and the loan closed.",
+  },
+  frozen: {
+    repaid:
+      "The issuer froze the shares, a stranger closed the loan, and the lenders were repaid.",
+    notRepaid:
+      "The issuer froze the shares, a stranger closed the loan, and the lenders were not repaid in full.",
+  },
+  clawback: {
+    repaid:
+      "The issuer took the shares back, a stranger closed the loan, and the lenders were repaid.",
+    notRepaid:
+      "The issuer took the shares back, a stranger closed the loan, and the lenders were not repaid in full.",
+  },
 };
 
 const WHY_IT_MATTERS: Record<LoanEnding, string> = {
@@ -109,6 +122,23 @@ function formatSigned(amount: string): string {
 function absoluteAmount(amount: string | undefined): string {
   if (!amount) return "0";
   return amount.startsWith("-") ? amount.slice(1) : amount;
+}
+
+function isNegativeAmount(amount: string | undefined): boolean {
+  if (!amount || !amount.startsWith("-")) return false;
+  return !/^-0+(?:\.0+)?$/.test(amount);
+}
+
+function lendersRepaidInFull(loan: {
+  net: Partial<Record<PartyKey, NetLine>>;
+}): boolean {
+  return !isNegativeAmount(loan.net.lenders?.amounts.USDC);
+}
+
+function headlineFor(loan: LoanEvidenceRecord): string {
+  return lendersRepaidInFull(loan)
+    ? HEADLINE_ENDINGS[loan.ending].repaid
+    : HEADLINE_ENDINGS[loan.ending].notRepaid;
 }
 
 function factOf(loan: LoanEvidenceRecord, id: LoanFact["id"]): LoanFact {
@@ -249,6 +279,8 @@ function partyLabel(party: PartyKey): string {
       return "Stranger";
     case "bidder":
       return "Bidder";
+    case "cover":
+      return "Redemption pool";
   }
 }
 
@@ -261,7 +293,10 @@ function GoodNews({ loan }: { loan: LoanEvidenceRecord }) {
   if (loan.ending === "liquidated") {
     return <p>The loan closed through the liquidation auction.</p>;
   }
-  return <p>The lenders were repaid in full.</p>;
+  if (lendersRepaidInFull(loan)) {
+    return <p>The lenders were repaid in full.</p>;
+  }
+  return <p>The lenders were not repaid in full.</p>;
 }
 
 function Limits({ loan }: { loan: LoanEvidenceRecord }) {
@@ -271,6 +306,7 @@ function Limits({ loan }: { loan: LoanEvidenceRecord }) {
   const buyerReturned = factAmount(loan, "buyerReturned");
   const buyerShares = factAmount(loan, "buyerShares");
   const lendersNet = factAmount(loan, "lendersNet");
+  const backstopAbsorbed = factAmount(loan, "backstopAbsorbed");
   const sharesTakenBack = factAmount(loan, "sharesTakenBack");
   const buyerNet = absoluteAmount(netOf(loan, "buyer", "USDC"));
   const strangerNet = absoluteAmount(netOf(loan, "stranger", "USDC"));
@@ -294,7 +330,8 @@ function Limits({ loan }: { loan: LoanEvidenceRecord }) {
       return (
         <p>
           The buyer paid {reserve} USDC and got back {buyerReturned} USDC and{" "}
-          {buyerShares} shares. The lenders&apos; net was {lendersNet} USDC. The
+          {buyerShares} shares. The lending pool&apos;s net was {lendersNet} USDC.
+          Blend&apos;s own safety fund covered {backstopAbsorbed} USDC. The
           borrower gave up {collateral} shares and kept {borrowed} USDC.
           {openFor}
         </p>
@@ -356,7 +393,7 @@ function LoanPanel({
   return (
     <article className="loan-panel" aria-labelledby="loan-headline">
       <div className="loan-intro">
-        <h1 id="loan-headline">{HEADLINES[ending]}</h1>
+        <h1 id="loan-headline">{headlineFor(loan)}</h1>
         <p className="loan-why">{WHY_IT_MATTERS[ending]}</p>
         {keyStep ? (
           <p className="loan-key-step">
@@ -366,6 +403,52 @@ function LoanPanel({
           </p>
         ) : null}
       </div>
+      {loan.redemption?.status === "pending" ? (
+        <section
+          className="loan-section loan-redemption-pending"
+          aria-labelledby="loan-redemption-title"
+        >
+          <div className="loan-section-head">
+            <h2 id="loan-redemption-title">Redemption pending</h2>
+            <p>
+              The shares are held in the redemption pool until the request is
+              complete.
+            </p>
+          </div>
+          <p className="loan-redemption-request">
+            Request transaction{" "}
+            <code title={loan.redemption.requestTx}>
+              {shortHash(loan.redemption.requestTx)}
+            </code>
+            {(() => {
+              const url = explorerUrlFor(evidence, loan.redemption.requestTx);
+              return url ? (
+                <>
+                  {" "}
+                  <a
+                    className="loan-tx-link"
+                    href={url}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={`Open transaction ${loan.redemption.requestTx} on Stellar Expert`}
+                    aria-label={`View request transaction ${shortHash(loan.redemption.requestTx)} on Stellar Expert (opens in a new tab)`}
+                  >
+                    View transaction
+                    <span aria-hidden="true"> ↗</span>
+                  </a>
+                </>
+              ) : null;
+            })()}
+          </p>
+          <p className="loan-redemption-time">
+            Earliest completion time{" "}
+            <time dateTime={loan.redemption.earliestCompletionTime}>
+              {formatTime(loan.redemption.earliestCompletionTime)}
+            </time>{" "}
+            (ready ledger {loan.redemption.readyLedger}).
+          </p>
+        </section>
+      ) : null}
       <div className="loan-outcomes">
         <section className="loan-outcome-card" aria-label="What worked">
           <div className="loan-outcome-kicker">What worked</div>
@@ -464,9 +547,13 @@ function LoanPanel({
             <tbody>
               {orderedParties.map((party) => {
                 const line = loan.net[party];
+                const label =
+                  party === "lenders" && ending === "liquidated"
+                    ? "Lending pool"
+                    : line?.label ?? partyLabel(party);
                 return (
                   <tr key={party}>
-                    <th scope="row">{line?.label ?? partyLabel(party)}</th>
+                    <th scope="row">{label}</th>
                     {units.map((unit) => {
                       const value = line?.amounts[unit] ?? "0";
                       const numeric = value !== "0" && value !== "-0";
@@ -558,6 +645,17 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
     clawbackBuyer !== undefined
       ? String(Math.round(Number(absoluteAmount(clawbackBuyer))))
       : null;
+  const repaidInFull = LOAN_ENDINGS.filter((ending) =>
+    !isNegativeAmount(quoteLoans.loans[ending].net.lenders?.amounts.USDC),
+  );
+  const notRepaid = LOAN_ENDINGS.filter(
+    (ending) => !repaidInFull.includes(ending),
+  );
+  const endingPhrase = (endings: readonly LoanEnding[]) =>
+    endings
+      .map((ending) => ENDING_LABELS[ending].toLowerCase())
+      .join(", ")
+      .replace(/, ([^,]*)$/, " and $1");
   return (
     <section className="loan-section loan-paid" aria-labelledby="loan-paid-title">
       <div className="loan-section-head">
@@ -570,7 +668,26 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
       <div className="loan-outcomes">
         <section className="loan-outcome-card" aria-label="Lenders in the paid loans">
           <div className="loan-outcome-kicker">What worked</div>
-          <p>The lenders were repaid in full.</p>
+          {repaidInFull.length === LOAN_ENDINGS.length ? (
+            <p>The lenders were repaid in full.</p>
+          ) : repaidInFull.length === 0 ? (
+            <p>The lenders were not repaid in full on any paid loan.</p>
+          ) : (
+            <>
+              <p>
+                The lenders were repaid in full on the {endingPhrase(repaidInFull)}{" "}
+                paid loans.
+              </p>
+              {notRepaid.map((ending) => (
+                <p key={ending}>
+                  On the {ENDING_LABELS[ending].toLowerCase()} paid loan, the
+                  lending pool was{" "}
+                  {quoteLoans.loans[ending].net.lenders?.amounts.USDC ?? "0"}{" "}
+                  USDC.
+                </p>
+              ))}
+            </>
+          )}
         </section>
         <section className="loan-outcome-card" aria-label="Buyer loss on take back">
           <div className="loan-outcome-kicker">What it cost</div>
@@ -626,6 +743,9 @@ function SourceDetails({ evidence }: { evidence: LoanEvidenceFile }) {
   return (
     <details className="loan-source">
       <summary>File details</summary>
+      {evidence.fixtureNote ? (
+        <p className="loan-source-note">{evidence.fixtureNote}</p>
+      ) : null}
       <dl>
         <div>
           <dt>Network</dt>
@@ -649,8 +769,11 @@ function SourceDetails({ evidence }: { evidence: LoanEvidenceFile }) {
           <dt>Demo verifier</dt>
           <dd>
             {evidence.verifier.demo.result}, {evidence.verifier.demo.checks.passed}{" "}
-            of {evidence.verifier.demo.checks.total} checks, run{" "}
-            <code>{evidence.verifier.demo.run}</code>
+            of {evidence.verifier.demo.checks.total} checks
+            {evidence.verifier.demo.pending?.length
+              ? `, pending ${evidence.verifier.demo.pending.join(", ")}`
+              : ""}
+            , run <code>{evidence.verifier.demo.run}</code>
           </dd>
         </div>
         <div>

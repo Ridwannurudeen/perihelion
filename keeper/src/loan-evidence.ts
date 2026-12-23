@@ -16,8 +16,8 @@ const DECIMAL = /^-?\d+(?:\.\d{1,7})?$/;
 
 export type LoanEnding = "repaid" | "liquidated" | "frozen" | "clawback";
 export type TokenUnit = "USDC" | "GATED" | "NOTE";
-export type PartyKey = "borrower" | "buyer" | "lenders" | "issuer" | "stranger" | "bidder";
-export type FlowNode = PartyKey | "escrow" | "cover";
+export type PartyKey = "borrower" | "buyer" | "lenders" | "issuer" | "stranger" | "bidder" | "cover";
+export type FlowNode = PartyKey | "escrow";
 export type StepKind =
   | "open"
   | "authorize"
@@ -47,6 +47,7 @@ export type FactId =
   | "buyerReturned"
   | "buyerShares"
   | "lendersNet"
+  | "backstopAbsorbed"
   | "sharesTakenBack";
 
 export interface LoanStep {
@@ -89,6 +90,13 @@ export interface NetLine {
   amounts: NetAmounts;
 }
 
+export interface RedemptionPending {
+  status: "pending";
+  requestTx: string;
+  readyLedger: number;
+  earliestCompletionTime: string;
+}
+
 export interface LoanEvidenceRecord {
   ending: LoanEnding;
   facts: LoanFact[];
@@ -97,6 +105,7 @@ export interface LoanEvidenceRecord {
   flows: LoanFlow[];
   net: Partial<Record<PartyKey, NetLine>>;
   totals: Partial<Record<TokenUnit, string>>;
+  redemption?: RedemptionPending;
 }
 
 export interface VerifierSummary {
@@ -104,6 +113,7 @@ export interface VerifierSummary {
   result: "PASS";
   offline: false;
   checks: { passed: number; total: number };
+  pending?: string[];
 }
 
 export interface QuoteLoanEvidence {
@@ -144,6 +154,7 @@ export interface LoanEvidenceBuildInput {
   demo: LoanEvidenceRunSource;
   issuer: LoanEvidenceRunSource;
   loadReceipt: (hash: string) => Promise<ArchivedReceipt | null>;
+  pendingRedemption?: boolean;
 }
 
 const REQUIRED_STEPS: Record<LoanEnding, readonly StepKind[]> = {
@@ -160,6 +171,12 @@ const PARTY_LABELS: Record<PartyKey, string> = {
   issuer: "Issuer",
   stranger: "Stranger",
   bidder: "Bidder",
+  cover: "Redemption pool",
+};
+
+const LEDGER_SECONDS: Record<"local" | "testnet", number> = {
+  local: 1,
+  testnet: 5,
 };
 
 const REQUIRED_CONTRACTS = ["pool", "cover", "gated", "usdc", "note", "governor"] as const;
@@ -188,6 +205,17 @@ function parseAmount(text: string): bigint | null {
 
 function isIsoTimestamp(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "" && Number.isFinite(Date.parse(value));
+}
+
+function receiptTimeIso(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (!Number.isFinite(seconds) || seconds <= 0) return null;
+    return new Date(seconds * 1000).toISOString();
+  }
+  return isIsoTimestamp(trimmed) ? trimmed : null;
 }
 
 function isTxHash(value: unknown): value is string {
@@ -244,24 +272,48 @@ export function failingLoanEvidenceChecks(
   ];
 }
 
-function summaryOf(report: VerificationReport): VerifierSummary {
-  if (report.result !== "PASS" || !report.ok || report.offline) {
+function summaryOf(report: VerificationReport, pendingIds: readonly string[] = []): VerifierSummary {
+  if (report.offline) {
     throw new Error(`cannot build loan evidence: verifier result was ${report.result}`);
+  }
+  if (pendingIds.length === 0) {
+    if (report.result !== "PASS" || !report.ok) {
+      throw new Error(`cannot build loan evidence: verifier result was ${report.result}`);
+    }
+  } else {
+    const pending = new Set(pendingIds);
+    const failed = report.checks.filter((check) => !check.ok);
+    if (
+      !failed.some((check) => pending.has(check.id)) ||
+      failed.some((check) => !pending.has(check.id))
+    ) {
+      throw new Error("cannot build loan evidence: verifier reported a check that did not pass");
+    }
   }
   if (report.checks.length === 0) {
     throw new Error("cannot build loan evidence: verifier reported no checks");
   }
-  if (report.checks.some((check) => !check.ok || check.notCheckedOffline)) {
+  if (report.checks.some((check) => !check.ok && !pendingIds.includes(check.id))) {
     throw new Error("cannot build loan evidence: verifier reported a check that did not pass");
   }
-  if (report.checks.some((check) => check.source === "unavailable")) {
+  if (report.checks.some((check) => check.notCheckedOffline && !pendingIds.includes(check.id))) {
+    throw new Error("cannot build loan evidence: verifier reported a check that did not pass");
+  }
+  if (
+    report.checks.some(
+      (check) => check.source === "unavailable" && !pendingIds.includes(check.id),
+    )
+  ) {
     throw new Error("cannot build loan evidence: verifier reported an unavailable check");
   }
+  const passed = report.checks.filter((check) => check.ok).length;
+  const total = report.checks.length;
   return {
     run: report.run,
     result: "PASS",
     offline: false,
-    checks: { passed: report.checks.length, total: report.checks.length },
+    checks: { passed, total },
+    ...(pendingIds.length > 0 ? { pending: [...pendingIds] } : {}),
   };
 }
 
@@ -490,6 +542,7 @@ function movementFlowNode(
 async function buildLoan(
   source: LoanSource,
   input: LoanEvidenceBuildInput,
+  pendingRedemption: boolean,
 ): Promise<LoanEvidenceRecord> {
   const record = source.record;
   const tokens = [record.contracts.gated, record.contracts.usdc, record.contracts.note].filter(
@@ -513,13 +566,14 @@ async function buildLoan(
     if (!Number.isInteger(receipt.ledger) || receipt.ledger <= 0) {
       throw new Error(`cannot build loan evidence: invalid ledger for ${spec.label}`);
     }
-    if (!isIsoTimestamp(receipt.createdAt)) {
+    const time = receiptTimeIso(receipt.createdAt);
+    if (!time) {
       throw new Error(`cannot build loan evidence: invalid time for ${spec.label}`);
     }
     steps.push({
       kind: spec.kind,
       label: spec.label,
-      time: receipt.createdAt,
+      time,
       ledger: receipt.ledger,
       txHash: hash,
     });
@@ -600,10 +654,28 @@ async function buildLoan(
     nodeNet.get(flow.from)!.set(flow.unit, nodeNet.get(flow.from)!.get(flow.unit)! - value);
     nodeNet.get(flow.to)!.set(flow.unit, nodeNet.get(flow.to)!.get(flow.unit)! + value);
   }
+  const isPendingRedemption = source.ending === "liquidated" && pendingRedemption;
+  const pendingRequest = isPendingRedemption ? record.redeemRequest : null;
+  if (isPendingRedemption) {
+    if (!pendingRequest) {
+      throw new Error("cannot build loan evidence: pending redemption has no recorded request");
+    }
+    if (record.redeemCompletion) {
+      throw new Error("cannot build loan evidence: pending redemption has a recorded completion");
+    }
+  }
   for (const transit of ["escrow", "cover"] as const) {
     const amounts = nodeNet.get(transit);
     if (!amounts) continue;
     for (const [unit, value] of amounts) {
+      if (transit === "cover" && isPendingRedemption && unit === "GATED") {
+        if (value <= 0n) {
+          throw new Error(
+            `cannot build loan evidence: cover holds no temporary shares while redemption is pending in loan ${source.ending}`,
+          );
+        }
+        continue;
+      }
       if (value !== 0n) {
         throw new Error(
           `cannot build loan evidence: ${transit} does not balance for ${unit} in loan ${source.ending}`,
@@ -614,7 +686,7 @@ async function buildLoan(
   const requiredParties: PartyKey[] = ["borrower", "buyer", "lenders", "issuer"];
   const partyKeys: PartyKey[] = [...requiredParties];
   for (const node of nodes) {
-    if (node === "escrow" || node === "cover") continue;
+    if (node === "escrow") continue;
     if (!partyKeys.includes(node)) partyKeys.push(node);
   }
   const net: Partial<Record<PartyKey, NetLine>> = {};
@@ -630,7 +702,11 @@ async function buildLoan(
       amounts[unit] = formatAmount(value);
       totals[unit] = (totals[unit] ?? 0n) + value;
     }
-    net[party] = { label: PARTY_LABELS[party], amounts };
+    const label =
+      party === "lenders" && source.ending === "liquidated"
+        ? "Lending pool"
+        : PARTY_LABELS[party];
+    net[party] = { label, amounts };
   }
   const totalsRecord: Partial<Record<TokenUnit, string>> = {};
   for (const unit of units) {
@@ -673,6 +749,21 @@ async function buildLoan(
     (flow) => flow.from === "escrow" && flow.to === "buyer" && flow.unit === "GATED",
   );
   const lendersNet = parseAmount(net.lenders?.amounts.USDC ?? "0") ?? 0n;
+  if (source.ending !== "liquidated" && lendersNet < 0n) {
+    throw new Error(
+      `cannot build loan evidence: lenders net is negative in loan ${source.ending}`,
+    );
+  }
+  let backstopAbsorbed = 0n;
+  if (source.ending === "liquidated") {
+    const rawAbsorbed = record.loanB?.backstopAbsorbed;
+    if (typeof rawAbsorbed !== "string" || !/^\d+$/.test(rawAbsorbed)) {
+      throw new Error(
+        "cannot build loan evidence: liquidated loan is missing backstopAbsorbed",
+      );
+    }
+    backstopAbsorbed = BigInt(rawAbsorbed);
+  }
   const sharesTakenBack = sumFlows(
     (flow) =>
       flow.step === "clawback" &&
@@ -686,9 +777,42 @@ async function buildLoan(
     { id: "collateral", label: "Collateral", amount: formatAmount(collateral), unit: "GATED" },
     { id: "buyerReturned", label: "Returned to buyer", amount: formatAmount(buyerReturned), unit: "USDC" },
     { id: "buyerShares", label: "Shares to buyer", amount: formatAmount(buyerShares), unit: "GATED" },
-    { id: "lendersNet", label: "Lenders net", amount: formatAmount(lendersNet), unit: "USDC" },
+    {
+      id: "lendersNet",
+      label: source.ending === "liquidated" ? "Lending pool net" : "Lenders net",
+      amount: formatAmount(lendersNet),
+      unit: "USDC",
+    },
+    { id: "backstopAbsorbed", label: "Backstop absorbed", amount: formatAmount(backstopAbsorbed), unit: "USDC" },
     { id: "sharesTakenBack", label: "Shares taken back", amount: formatAmount(sharesTakenBack), unit: "GATED" },
   ];
+  let redemption: RedemptionPending | undefined;
+  if (isPendingRedemption && pendingRequest) {
+    const requestStep = steps.find((step) => step.kind === "redeem_request");
+    if (!requestStep) {
+      throw new Error("cannot build loan evidence: pending redemption has no request step");
+    }
+    if (steps.some((step) => step.kind === "redeem_complete")) {
+      throw new Error("cannot build loan evidence: pending redemption has a completion step");
+    }
+    const readyLedger = pendingRequest.readyLedger;
+    if (!Number.isInteger(readyLedger) || readyLedger <= requestStep.ledger) {
+      throw new Error("cannot build loan evidence: pending redemption has an invalid ready ledger");
+    }
+    if (pendingRequest.requestTx.toLowerCase() !== requestStep.txHash) {
+      throw new Error("cannot build loan evidence: pending redemption request hash does not match its step");
+    }
+    const ledgerMs = LEDGER_SECONDS[record.network] * 1000;
+    const earliest = new Date(
+      Date.parse(requestStep.time) + (readyLedger - requestStep.ledger) * ledgerMs,
+    ).toISOString();
+    redemption = {
+      status: "pending",
+      requestTx: requestStep.txHash,
+      readyLedger,
+      earliestCompletionTime: earliest,
+    };
+  }
   return {
     ending: source.ending,
     facts,
@@ -697,6 +821,7 @@ async function buildLoan(
     flows,
     net,
     totals: totalsRecord,
+    ...(redemption ? { redemption } : {}),
   };
 }
 
@@ -717,7 +842,12 @@ function mergedContracts(
     contracts[name] = a;
   }
   for (const name of OPTIONAL_CONTRACTS) {
-    const value = issuer.contracts[name] ?? demo.contracts[name];
+    const a = demo.contracts[name];
+    const b = issuer.contracts[name];
+    if (a !== undefined && b !== undefined && a !== b) {
+      throw new Error(`cannot build loan evidence: demo and issuer runs disagree on contract ${name}`);
+    }
+    const value = b ?? a;
     if (value === undefined) continue;
     if (!validAddress(value)) {
       throw new Error(`cannot build loan evidence: contract ${name} is invalid`);
@@ -796,8 +926,17 @@ export async function buildLoanEvidence(input: LoanEvidenceBuildInput): Promise<
     Date.parse(demo.updatedAt) >= Date.parse(issuer.updatedAt) ? demo.updatedAt : issuer.updatedAt;
   const contracts = mergedContracts(demo, issuer);
   const wasmHashes = mergedWasmHashes(demo, issuer);
+  const pendingRedemption = input.pendingRedemption === true;
+  if (pendingRedemption) {
+    if (!demo.redeemRequest) {
+      throw new Error("cannot build loan evidence: pending redemption has no request");
+    }
+    if (demo.redeemCompletion) {
+      throw new Error("cannot build loan evidence: pending redemption already has a completion");
+    }
+  }
   const verifier = {
-    demo: summaryOf(demoReport),
+    demo: summaryOf(demoReport, pendingRedemption ? ["redemption_completion"] : []),
     issuer: summaryOf(issuerReport),
   };
   const sources = [
@@ -808,7 +947,7 @@ export async function buildLoanEvidence(input: LoanEvidenceBuildInput): Promise<
   ];
   const loans = {} as Record<LoanEnding, LoanEvidenceRecord>;
   for (const source of sources) {
-    loans[source.ending] = await buildLoan(source, input);
+    loans[source.ending] = await buildLoan(source, input, pendingRedemption);
   }
   return {
     schemaVersion: 1,

@@ -4418,6 +4418,21 @@ a {
   color: var(--muted);
 }
 
+.loan-redemption-pending {
+  border-color: var(--ink-soft);
+}
+
+.loan-redemption-pending p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.loan-redemption-pending .loan-redemption-time {
+  color: var(--ink-soft);
+}
+
 .loan-section {
   background: var(--paper-bright);
   border: 1px solid var(--rule);
@@ -4791,6 +4806,13 @@ a {
   font-size: 14px;
   font-weight: 600;
   color: var(--ink);
+}
+
+.loan-source-note {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
 }
 
 .loan-source dl {

@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "kind": "loan-evidence",
+  "fixtureNote": "Local test fixture, not an exporter run. It mixes two recorded local runs from different source revisions and covered-escrow wasm hashes (local-20261220145120-fe5a6b for loans A and B, and local-20261222155123-ea8f72 for loans C and D) that the exporter itself refuses to merge, and its verifier results were typed in by hand, not produced by a verifier run. Replace it with a real matched export when one exists.",
   "network": "local",
   "generatedAt": "2026-12-22T16:03:22Z",
   "sourceRevision": "d0d73fc4561da068259cd4d8ea5b34a152a43721",
@@ -78,6 +79,12 @@
           "id": "lendersNet",
           "label": "Lenders net",
           "amount": "0.0000001",
+          "unit": "USDC"
+        },
+        {
+          "id": "backstopAbsorbed",
+          "label": "Backstop absorbed",
+          "amount": "0",
           "unit": "USDC"
         },
         {
@@ -262,8 +269,14 @@
         },
         {
           "id": "lendersNet",
-          "label": "Lenders net",
+          "label": "Lending pool net",
           "amount": "-0.6833969",
+          "unit": "USDC"
+        },
+        {
+          "id": "backstopAbsorbed",
+          "label": "Backstop absorbed",
+          "amount": "0.6834",
           "unit": "USDC"
         },
         {
@@ -500,7 +513,7 @@
           }
         },
         "lenders": {
-          "label": "Lenders",
+          "label": "Lending pool",
           "amounts": {
             "USDC": "-0.6833969",
             "GATED": "0"
@@ -563,6 +576,12 @@
           "id": "lendersNet",
           "label": "Lenders net",
           "amount": "0.0000076",
+          "unit": "USDC"
+        },
+        {
+          "id": "backstopAbsorbed",
+          "label": "Backstop absorbed",
+          "amount": "0",
           "unit": "USDC"
         },
         {
@@ -764,6 +783,12 @@
           "id": "lendersNet",
           "label": "Lenders net",
           "amount": "0.0000085",
+          "unit": "USDC"
+        },
+        {
+          "id": "backstopAbsorbed",
+          "label": "Backstop absorbed",
+          "amount": "0",
           "unit": "USDC"
         },
         {

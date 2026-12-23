@@ -17,8 +17,9 @@ export type PartyKey =
   | "lenders"
   | "issuer"
   | "stranger"
-  | "bidder";
-export type FlowNode = PartyKey | "escrow" | "cover";
+  | "bidder"
+  | "cover";
+export type FlowNode = PartyKey | "escrow";
 export type StepKind =
   | "open"
   | "authorize"
@@ -47,6 +48,7 @@ export type FactId =
   | "buyerReturned"
   | "buyerShares"
   | "lendersNet"
+  | "backstopAbsorbed"
   | "sharesTakenBack";
 
 export interface LoanStep {
@@ -89,6 +91,13 @@ export interface NetLine {
   amounts: NetAmounts;
 }
 
+export interface RedemptionPending {
+  status: "pending";
+  requestTx: string;
+  readyLedger: number;
+  earliestCompletionTime: string;
+}
+
 export interface LoanEvidenceRecord {
   ending: LoanEnding;
   facts: LoanFact[];
@@ -97,6 +106,7 @@ export interface LoanEvidenceRecord {
   flows: LoanFlow[];
   net: Partial<Record<PartyKey, NetLine>>;
   totals: Partial<Record<TokenUnit, string>>;
+  redemption?: RedemptionPending;
 }
 
 export interface VerifierSummary {
@@ -104,6 +114,7 @@ export interface VerifierSummary {
   result: "PASS";
   offline: false;
   checks: { passed: number; total: number };
+  pending?: string[];
 }
 
 export interface QuoteLoanEvidence {
@@ -133,6 +144,7 @@ export interface LoanEvidenceFile {
   };
   loans: Record<LoanEnding, LoanEvidenceRecord>;
   quoteLoans: QuoteLoansEvidence | null;
+  fixtureNote?: string;
 }
 
 export interface LoanEvidenceView {
@@ -187,13 +199,10 @@ export const PARTY_KEYS: readonly PartyKey[] = [
   "issuer",
   "stranger",
   "bidder",
-];
-
-export const FLOW_NODES: readonly FlowNode[] = [
-  ...PARTY_KEYS,
-  "escrow",
   "cover",
 ];
+
+export const FLOW_NODES: readonly FlowNode[] = [...PARTY_KEYS, "escrow"];
 
 export const TOKEN_UNITS: readonly TokenUnit[] = ["USDC", "GATED", "NOTE"];
 
@@ -204,6 +213,7 @@ export const FACT_IDS: readonly FactId[] = [
   "buyerReturned",
   "buyerShares",
   "lendersNet",
+  "backstopAbsorbed",
   "sharesTakenBack",
 ];
 
@@ -214,6 +224,7 @@ const FACT_UNITS: Record<FactId, TokenUnit> = {
   buyerReturned: "USDC",
   buyerShares: "GATED",
   lendersNet: "USDC",
+  backstopAbsorbed: "USDC",
   sharesTakenBack: "GATED",
 };
 
@@ -248,6 +259,7 @@ const TOP_LEVEL_KEYS = new Set([
   "verifier",
   "loans",
   "quoteLoans",
+  "fixtureNote",
 ]);
 const CONTRACT_KEYS = new Set([
   "pool",
@@ -270,7 +282,7 @@ const WASM_KEYS = new Set([
 ]);
 const REQUIRED_WASM = ["note", "governor", "cover", "coveredEscrow"];
 const VERIFIER_KEYS = new Set(["demo", "issuer", "quote"]);
-const VERIFIER_SUMMARY_KEYS = new Set(["run", "result", "offline", "checks"]);
+const VERIFIER_SUMMARY_KEYS = new Set(["run", "result", "offline", "checks", "pending"]);
 const LOAN_KEYS = new Set([
   "ending",
   "facts",
@@ -279,6 +291,13 @@ const LOAN_KEYS = new Set([
   "flows",
   "net",
   "totals",
+  "redemption",
+]);
+const REDEMPTION_KEYS = new Set([
+  "status",
+  "requestTx",
+  "readyLedger",
+  "earliestCompletionTime",
 ]);
 const FACT_KEYS = new Set(["id", "label", "amount", "unit"]);
 const ROLE_KEYS = new Set(["role", "address", "note"]);
@@ -364,7 +383,7 @@ function parseVerifierSummary(
   label: string,
 ): VerifierSummary {
   if (!isRecord(raw)) fail(`${label} must be an object`);
-  expectKeys(raw, VERIFIER_SUMMARY_KEYS, [...VERIFIER_SUMMARY_KEYS], label);
+  expectKeys(raw, VERIFIER_SUMMARY_KEYS, ["run", "result", "offline", "checks"], label);
   const run = nonEmptyString(raw.run, `${label}.run`);
   if (raw.result !== "PASS") fail(`${label}.result must be PASS`);
   if (raw.offline !== false) fail(`${label}.offline must be false`);
@@ -379,11 +398,39 @@ function parseVerifierSummary(
     typeof total !== "number" ||
     !Number.isInteger(total) ||
     total <= 0 ||
-    passed !== total
+    passed > total
   ) {
-    fail(`${label}.checks must record the same positive number of passed and total checks`);
+    fail(`${label}.checks must record a positive total and passed checks that do not exceed it`);
   }
-  return { run, result: "PASS", offline: false, checks: { passed, total } };
+  let pending: string[] | undefined;
+  if (raw.pending !== undefined) {
+    if (
+      !Array.isArray(raw.pending) ||
+      raw.pending.length === 0 ||
+      raw.pending.some((id) => typeof id !== "string" || id.trim() === "") ||
+      new Set(raw.pending).size !== raw.pending.length
+    ) {
+      fail(`${label}.pending must be a non-empty list of unique check ids`);
+    }
+    pending = raw.pending as string[];
+  }
+  if (passed === total) {
+    if (pending !== undefined) fail(`${label}.pending is present when every check passed`);
+  } else {
+    if (pending === undefined || passed + pending.length !== total) {
+      fail(`${label}.checks must record the same positive number of passed and total checks unless pending checks are listed`);
+    }
+    if (pending.some((id) => id !== "redemption_completion")) {
+      fail(`${label}.pending only allows redemption_completion`);
+    }
+  }
+  return {
+    run,
+    result: "PASS",
+    offline: false,
+    checks: { passed, total },
+    ...(pending ? { pending } : {}),
+  };
 }
 
 function parseNet(
@@ -475,7 +522,12 @@ function validateLoan(
 ): LoanEvidenceRecord {
   const label = `loan ${ending}`;
   if (!isRecord(raw)) fail(`${label} must be an object`);
-  expectKeys(raw, LOAN_KEYS, [...LOAN_KEYS], label);
+  expectKeys(
+    raw,
+    LOAN_KEYS,
+    ["ending", "facts", "roles", "steps", "flows", "net", "totals"],
+    label,
+  );
   if (raw.ending !== ending) {
     fail(`${label}.ending must be ${ending}`);
   }
@@ -555,6 +607,58 @@ function validateLoan(
     }
     cursor = index;
   }
+  let redemption: RedemptionPending | undefined;
+  if (raw.redemption !== undefined) {
+    if (ending !== "liquidated") {
+      fail(`${label}.redemption is only allowed on a liquidated loan`);
+    }
+    if (!isRecord(raw.redemption)) fail(`${label}.redemption must be an object`);
+    expectKeys(
+      raw.redemption,
+      REDEMPTION_KEYS,
+      [...REDEMPTION_KEYS],
+      `${label}.redemption`,
+    );
+    if (raw.redemption.status !== "pending") {
+      fail(`${label}.redemption.status must be pending`);
+    }
+    const requestTx = parseHash(
+      raw.redemption.requestTx,
+      `${label}.redemption.requestTx`,
+    );
+    if (
+      typeof raw.redemption.readyLedger !== "number" ||
+      !Number.isInteger(raw.redemption.readyLedger) ||
+      raw.redemption.readyLedger <= 0
+    ) {
+      fail(`${label}.redemption.readyLedger must be a positive integer`);
+    }
+    const early = parseIso(
+      raw.redemption.earliestCompletionTime,
+      `${label}.redemption.earliestCompletionTime`,
+    );
+    const requestStep = steps.find(
+      (step) => step.kind === "redeem_request" && step.txHash === requestTx,
+    );
+    if (!requestStep) {
+      fail(`${label}.redemption.requestTx has no redeem_request step`);
+    }
+    if (steps.some((step) => step.kind === "redeem_complete")) {
+      fail(`${label}.redemption is pending but a redeem_complete step is present`);
+    }
+    if (raw.redemption.readyLedger !== requestStep.ledger + 17_280) {
+      fail(`${label}.redemption.readyLedger must be the request ledger plus 17280`);
+    }
+    if (Date.parse(early) <= Date.parse(requestStep.time)) {
+      fail(`${label}.redemption.earliestCompletionTime must be after the request`);
+    }
+    redemption = {
+      status: "pending",
+      requestTx,
+      readyLedger: raw.redemption.readyLedger,
+      earliestCompletionTime: early,
+    };
+  }
   if (!Array.isArray(raw.flows) || raw.flows.length === 0) {
     fail(`${label}.flows must be a non-empty array`);
   }
@@ -616,16 +720,39 @@ function validateLoan(
     });
   }
   const units = TOKEN_UNITS.filter((unit) => flowUnits.has(unit));
-  for (const transit of ["escrow", "cover"] as const) {
-    const amounts = nodeNet.get(transit);
-    if (!amounts) continue;
+  const escrowAmounts = nodeNet.get("escrow");
+  if (escrowAmounts) {
     for (const unit of units) {
-      if ((amounts.get(unit) ?? 0n) !== 0n) {
-        fail(`${label}.flows leave a balance at ${transit} for ${unit}`);
+      if ((escrowAmounts.get(unit) ?? 0n) !== 0n) {
+        fail(`${label}.flows leave a balance at escrow for ${unit}`);
       }
     }
   }
+  const coverAmounts = nodeNet.get("cover");
+  if (coverAmounts) {
+    for (const unit of units) {
+      const balance = coverAmounts.get(unit) ?? 0n;
+      if (ending === "liquidated" && redemption && unit === "GATED") {
+        if (balance <= 0n) {
+          fail(`${label}.redemption is pending but the cover holds no GATED shares`);
+        }
+        continue;
+      }
+      if (balance !== 0n) {
+        fail(`${label}.flows leave a balance at cover for ${unit}`);
+      }
+    }
+  } else if (ending === "liquidated" && redemption) {
+    fail(`${label}.redemption is pending but the cover holds no GATED shares`);
+  }
   const parsedNet = parseNet(raw.net, units, `${label}.net`, true);
+  const lendersNet = parseAmount(
+    parsedNet.net.lenders?.amounts.USDC ?? "0",
+    `${label}.net.lenders.amounts.USDC`,
+  );
+  if (ending !== "liquidated" && lendersNet < 0n) {
+    fail(`${label}.net.lenders.amounts.USDC must not be negative`);
+  }
   for (const [party, line] of Object.entries(parsedNet.net) as Array<
     [PartyKey, NetLine]
   >) {
@@ -641,7 +768,7 @@ function validateLoan(
     }
   }
   for (const [node, amounts] of nodeNet) {
-    if (node === "escrow" || node === "cover") continue;
+    if (node === "escrow") continue;
     const nonZero = units.some((unit) => (amounts.get(unit) ?? 0n) !== 0n);
     if (nonZero && !(node in parsedNet.net)) {
       fail(`${label}.net is missing party ${node}`);
@@ -679,7 +806,7 @@ function validateLoan(
     flows
       .filter(predicate)
       .reduce((total, flow) => total + parseAmount(flow.amount, "flow"), 0n);
-  const expectedFacts: Record<FactId, bigint> = {
+  const expectedFacts: Record<Exclude<FactId, "backstopAbsorbed">, bigint> = {
     reserve: sumFlows(
       (flow) =>
         flow.step === "open" &&
@@ -723,11 +850,29 @@ function validateLoan(
   };
   for (const fact of facts) {
     const amount = parseAmount(fact.amount, `${label}.facts.${fact.id}.amount`);
+    if (fact.id === "backstopAbsorbed") {
+      if (amount < 0n) {
+        fail(`${label}.facts.backstopAbsorbed must not be negative`);
+      }
+      if (ending !== "liquidated" && amount !== 0n) {
+        fail(`${label}.facts.backstopAbsorbed must be 0 unless the loan is liquidated`);
+      }
+      continue;
+    }
     if (amount !== expectedFacts[fact.id]) {
       fail(`${label}.facts.${fact.id} does not match the flows`);
     }
   }
-  return { ending, facts, roles, steps, flows, net: parsedNet.net, totals };
+  return {
+    ending,
+    facts,
+    roles,
+    steps,
+    flows,
+    net: parsedNet.net,
+    totals,
+    ...(redemption ? { redemption } : {}),
+  };
 }
 
 function validateQuoteLoan(
@@ -831,7 +976,23 @@ export function parseLoanEvidence(raw: unknown): LoanEvidenceView {
   }
   try {
     if (!isRecord(raw)) fail("loan evidence is not a JSON object");
-    expectKeys(raw, TOP_LEVEL_KEYS, [...TOP_LEVEL_KEYS], "loan evidence");
+    expectKeys(
+      raw,
+      TOP_LEVEL_KEYS,
+      [
+        "schemaVersion",
+        "kind",
+        "network",
+        "generatedAt",
+        "sourceRevision",
+        "contracts",
+        "wasmHashes",
+        "verifier",
+        "loans",
+        "quoteLoans",
+      ],
+      "loan evidence",
+    );
     if (raw.schemaVersion !== 1) fail("loan evidence schemaVersion must be 1");
     if (raw.kind !== "loan-evidence") {
       fail(`unknown loan evidence kind ${JSON.stringify(raw.kind)}`);
@@ -897,6 +1058,13 @@ export function parseLoanEvidence(raw: unknown): LoanEvidenceView {
       }
       loans[ending] = validateLoan(ending, raw.loans[ending]);
     }
+    let fixtureNote: string | undefined;
+    if (raw.fixtureNote !== undefined) {
+      fixtureNote = nonEmptyString(raw.fixtureNote, "loan evidence fixtureNote");
+      if (raw.network === "testnet") {
+        fail("loan evidence fixtureNote marks local test data and must not be relabelled testnet");
+      }
+    }
     return {
       status: "ready",
       available: true,
@@ -912,6 +1080,7 @@ export function parseLoanEvidence(raw: unknown): LoanEvidenceView {
         verifier,
         loans,
         quoteLoans,
+        ...(fixtureNote !== undefined ? { fixtureNote } : {}),
       },
     };
   } catch (error) {

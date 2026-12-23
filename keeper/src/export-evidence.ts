@@ -967,16 +967,64 @@ async function runCombinedExport(
     demoVerified.report,
     issuerVerified.report,
   );
+  let pendingRedemption = false;
   if (failures.length > 0) {
-    console.error(
-      `verification FAIL: ${failures.length} required check(s) failed; no evidence written`,
-    );
-    for (const failure of failures) {
-      console.error(
-        `  FAIL ${failure.verifier} [${failure.check.source}] ${failure.check.id}: ${failure.check.detail}`,
-      );
+    const only = failures.length === 1 ? failures[0] : null;
+    const request = demoVerified.record.redeemRequest ?? null;
+    if (
+      only &&
+      only.verifier === "demo" &&
+      only.check.id === "redemption_completion" &&
+      request &&
+      !demoVerified.record.redeemCompletion
+    ) {
+      const reader = demoVerified.deps.readPendingRedeemRequest;
+      let pending = null;
+      let readError: string | null = null;
+      if (!reader) {
+        readError = "live pending redemption reader unavailable";
+      } else {
+        try {
+          pending = await reader(demoVerified.record, request.holder);
+        } catch (error) {
+          readError = errorMessage(error);
+        }
+      }
+      const amount = /^\d+$/.test(request.amount) ? BigInt(request.amount) : null;
+      const minPayout = /^\d+$/.test(request.minPayout) ? BigInt(request.minPayout) : null;
+      if (
+        pending &&
+        pending.holder === request.holder &&
+        amount !== null &&
+        pending.amount === amount &&
+        minPayout !== null &&
+        pending.minPayout === minPayout &&
+        pending.readyLedger === request.readyLedger
+      ) {
+        pendingRedemption = true;
+      } else {
+        console.error(
+          `redemption_completion is the only unfinished check, but the request ${request.requestTx} is not pending on chain for holder ${request.holder}${
+            readError
+              ? `: ${readError}`
+              : pending
+                ? `: on-chain request is holder=${pending.holder} amount=${pending.amount.toString()} minPayout=${pending.minPayout.toString()} readyLedger=${pending.readyLedger}`
+                : ": no pending cover request found"
+          }`,
+        );
+      }
     }
-    return { exitCode: 1, evidence: null };
+    if (!pendingRedemption) {
+      console.error(
+        `verification FAIL: ${failures.length} required check(s) failed; no evidence written`,
+      );
+      for (const failure of failures) {
+        console.error(
+          `  FAIL ${failure.verifier} [${failure.check.source}] ${failure.check.id}: ${failure.check.detail}`,
+        );
+      }
+      return { exitCode: 1, evidence: null };
+    }
   }
   const receiptMaps = await Promise.all(
     [demoVerified, issuerVerified].map(async (entry) => {
@@ -1006,6 +1054,7 @@ async function runCombinedExport(
       demo: { record: demoVerified.record, report: demoVerified.report },
       issuer: { record: issuerVerified.record, report: issuerVerified.report },
       loadReceipt: async (hash) => allReceipts.get(hash.toLowerCase()) ?? null,
+      pendingRedemption,
     });
   } catch (error) {
     console.error(`cannot build verified loan evidence: ${errorMessage(error)}`);
