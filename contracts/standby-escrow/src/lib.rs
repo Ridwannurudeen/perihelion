@@ -557,7 +557,7 @@ impl StandbyEscrow {
             && held >= t.collateral
             && p.weighted * 100 >= p.debt * 101
             && !price(&e, &m)
-                .is_some_and(|(q, _)| p.owed * BPS >= held * q / SCALAR_7 * m.trigger_bps)
+                .is_some_and(|(q, _)| p.owed * BPS >= t.collateral * q / SCALAR_7 * m.trigger_bps)
         {
             panic_with_error!(&e, Error::NotSettleable);
         }
@@ -584,8 +584,8 @@ impl StandbyEscrow {
     /// Divide the shares, send the buyer its part, and end the guarantee.
     /// Anyone may call it, as often as needed.
     ///
-    /// The split uses the first price published after closing, so the price
-    /// that closed a loan early never also divides its shares. If none comes
+    /// The split uses a price published after closing, so the price that
+    /// closed a loan early never also divides its shares. If none comes
     /// in time, the opening price is used, or, when the feed says the price is
     /// below its band, the buyer gets every share.
     pub fn finish(e: Env) {

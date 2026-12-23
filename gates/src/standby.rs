@@ -210,6 +210,22 @@ fn unsigned_settle(s: &Solo, x: &Escrow) {
     assert!(p.liabilities.is_empty() && p.collateral.is_empty() && p.supply.is_empty());
 }
 
+/// The table in `docs/buyer-funded.md`, in cents: borrower, buyer, guarantor.
+const TABLE: [(&str, [i128; 3]); 12] = [
+    ("repaid day 30, outside supply 0", [-606, 460, 115]),
+    ("repaid day 3, outside supply 0", [-61, 46, 12]),
+    ("repaid day 30, outside supply 10000", [-646, 460, 115]),
+    ("taken over at 10000000", [-1_957, 1_806, 119]),
+    ("taken over at 7700000", [-1_524, 1_476, 38]),
+    ("taken over at 6500000", [905, -954, 38]),
+    ("taken over at 5000000", [15_905, -15_954, 38]),
+    ("freeze that never ends", [-34_095, 476, -66_413]),
+    ("clawback", [-34_095, 153, -66_069]),
+    ("clawback, half guarantee", [-34_035, -30_994, -34_981]),
+    ("clawback, no guarantee", [-33_976, -66_035, 0]),
+    ("quarter clawed back", [-26_524, 1_476, 38]),
+];
+
 /// Every USDC and share in the escrow belongs to someone, and is paid.
 fn row(name: &str, s: &Solo, x: &Escrow, px: i128, own: i128) -> [i128; 3] {
     x.pay_out();
@@ -228,6 +244,13 @@ fn row(name: &str, s: &Solo, x: &Escrow, px: i128, own: i128) -> [i128; 3] {
         usdc(s, &x.address), shares(s, &x.address) as f64 / 1e7,
     );
     assert_eq!(usdc(s, &x.address), st.guarantee_left);
+    if let Some((_, cents)) = TABLE.iter().find(|(row, _)| *row == name) {
+        assert_eq!(
+            &out.map(|n| (n + n.signum() * U / 200) / (U / 100)),
+            cents,
+            "{name}"
+        );
+    }
     out
 }
 
@@ -382,6 +405,13 @@ fn repaid_pays_the_buyer_the_agreed_rate_whoever_else_lends() {
     let alone = repaid(30, 0);
     let diluted = repaid(30, 10_000 * U);
     repaid(3, 0);
+    // About 2.77 of the 4.60 is Blend interest, the rest the borrower's fee.
+    let s = solo();
+    let x = open(&s, &terms(&s, 700 * U), 0);
+    pass(&s, 30 * DAY);
+    let grown = x.state().supplied * s.pool.get_reserve(&s.c.f.usdc.id).data.b_rate;
+    let interest = grown / 1_000_000_000_000 - 805 * U;
+    assert!((2_765 * U / 1_000..2_775 * U / 1_000).contains(&interest));
     // 8% a year on 700 for 30 days, to within Blend's rounding.
     let agreed = 700 * U * 8 * 30 / 36_500;
     assert!((alone[1] - agreed).abs() < 100 && (diluted[1] - agreed).abs() < 100);
@@ -576,6 +606,9 @@ fn closes_without_a_price_in_every_pool_status() {
         s.controller.set_authorized(&x.address, &false);
         s.c.f.env.cost_estimate().budget().reset_unlimited();
         unsigned_settle(&s, &x);
+        if status == 0 {
+            std::println!("SETTLE {:?}", s.c.f.env.cost_estimate().resources());
+        }
     }
 }
 
@@ -995,6 +1028,32 @@ fn a_live_auction_in_a_stopped_pool_delays_the_close_by_500_ledgers() {
     }
 }
 
+/// With shares worth far more than the debt, the thin cushion alone lets
+/// anyone close, before Blend itself would start an auction.
+#[test]
+fn a_thin_cash_cushion_opens_the_close_before_an_auction_can_start() {
+    let s = solo();
+    let who = stranger_borrows_to_the_limit(&s);
+    let mut t = terms(&s, 0);
+    t.collateral = 10_000 * U;
+    t.due += 3_000 * DAY;
+    t.buyer_rate_bps = 0;
+    let x = open(&s, &t, 0);
+    assert_eq!(x.try_settle(), Err(Ok(code(Error::NotSettleable))));
+    let cash = vec![&s.c.f.env, s.c.f.usdc.id.clone()];
+    for _ in 0..200 {
+        pass_with_interest(&s, &who, 5 * DAY);
+        assert!(s
+            .pool
+            .try_new_auction(&0, &x.address, &cash, &cash, &100)
+            .is_err());
+        if x.try_settle().is_ok() {
+            return;
+        }
+    }
+    panic!("never closed");
+}
+
 /// Someone else bought the escrow's deposit and debt out of Blend. The
 /// borrower still owes what it borrowed.
 #[test]
@@ -1346,6 +1405,31 @@ fn the_borrower_can_repay_until_somebody_closes() {
 
 // ---- Somebody else goes first ----
 
+/// Only the buyer names the receiver, and a loan without a guarantee needs
+/// nothing from the guarantor.
+#[test]
+fn only_the_buyer_names_the_receiver() {
+    let s = solo();
+    let e = &s.c.f.env;
+    let x = open(&s, &terms(&s, 0), 0);
+    assert!(e.auths().iter().all(|(who, _)| *who != s.guarantor));
+    let thief = s.c.f.approved_holder_of(&s.controller);
+    for signer in [&thief, &s.borrower, &s.guarantor] {
+        e.mock_auths(&[MockAuth {
+            address: signer,
+            invoke: &MockAuthInvoke {
+                contract: &x.address,
+                fn_name: "set_receiver",
+                args: (thief.clone(),).into_val(e),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(x.try_set_receiver(&thief).is_err());
+    }
+    e.mock_all_auths();
+    assert_eq!(x.state().receiver, s.buyer);
+}
+
 #[test]
 fn a_front_runner_deploys_and_authorizes_first() {
     let s = solo();
@@ -1628,4 +1712,334 @@ fn events_tell_the_whole_story() {
             std::format!("guarantee_released/1 amount={}", 700 * U),
         ]
     );
+}
+
+/// Random sequences over two loans with random terms.
+mod random {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+    use std::vec;
+
+    #[derive(Clone, Debug)]
+    enum Op {
+        Pass(u64),
+        Price(i128),
+        FeedStops,
+        PoolStatus(u32),
+        Lend,
+        Leave,
+        Clawback(usize, i128),
+        GiveBack(usize, i128),
+        Freeze(usize, bool),
+        Block(usize, bool),
+        Receiver(usize),
+        Repay(usize),
+        Settle(usize),
+        Finish(usize),
+        PayOut(usize),
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        let i = 0..2usize;
+        prop_oneof![
+            6 => prop_oneof![Just(5), Just(3_600), Just(DAY), Just(5 * DAY), Just(20 * DAY)]
+                .prop_map(Op::Pass),
+            4 => (4_000_000..12_000_000i128).prop_map(Op::Price),
+            1 => Just(Op::FeedStops),
+            1 => prop_oneof![Just(0u32), Just(2), Just(4)].prop_map(Op::PoolStatus),
+            1 => Just(Op::Lend),
+            1 => Just(Op::Leave),
+            2 => (i.clone(), 1..=100i128).prop_map(|(i, n)| Op::Clawback(i, n)),
+            1 => (i.clone(), 1..=100i128).prop_map(|(i, n)| Op::GiveBack(i, n)),
+            2 => (i.clone(), any::<bool>()).prop_map(|(i, on)| Op::Freeze(i, on)),
+            2 => (i.clone(), any::<bool>()).prop_map(|(i, on)| Op::Block(i, on)),
+            1 => i.clone().prop_map(Op::Receiver),
+            1 => i.clone().prop_map(Op::Repay),
+            5 => i.clone().prop_map(Op::Settle),
+            5 => i.clone().prop_map(Op::Finish),
+            4 => i.prop_map(Op::PayOut),
+        ]
+    }
+
+    /// Percentages and small remainders that make every division round.
+    fn shape() -> impl Strategy<Value = [i128; 9]> {
+        (
+            (1_000..100_000_000_000i128, 10..=69i128, 1_150..1_600i128),
+            (
+                0..=130i128,
+                0..=10i128,
+                0..1_500i128,
+                0..500i128,
+                0..1_000i128,
+            ),
+            1..=60i128,
+        )
+            .prop_map(
+                |((base, ltv, reserve), (g, d, rate, g_rate, margin), days)| {
+                    [base, ltv, reserve, g, d, rate, g_rate, margin, days]
+                },
+            )
+    }
+
+    struct Loan<'a> {
+        x: Escrow<'a>,
+        t: Terms,
+        receivers: std::vec::Vec<Address>,
+        clawed: i128,
+        guarantee_paid: i128,
+    }
+
+    fn start<'a>(s: &Solo<'a>, shape: [i128; 9], nonce: u64) -> Loan<'a> {
+        let [base, ltv, reserve, g, d, rate, g_rate, margin, days] = shape;
+        let holder = || s.c.f.approved_holder_of(&s.controller);
+        let collateral = 3 * 10 * U + base;
+        let loan = collateral * ltv / 100;
+        let t = Terms {
+            buyer: holder(),
+            borrower: holder(),
+            guarantor: holder(),
+            collateral,
+            loan,
+            reserve: loan * reserve / 1_000 + 1,
+            guarantee: loan * g / 100,
+            deposit: loan * d / 100,
+            buyer_rate_bps: rate,
+            guarantor_rate_bps: g_rate,
+            margin_bps: margin,
+            due: s.c.f.env.ledger().timestamp() + days as u64 * DAY,
+            grace: (days as u64 % 4) * DAY,
+            deliver_within: (1 + days as u64 % 9) * DAY / 2,
+        };
+        s.c.f.usdc.admin.mint(&t.borrower, &(3 * loan));
+        Loan {
+            x: open(s, &t, nonce),
+            receivers: std::vec![t.buyer.clone()],
+            t,
+            clawed: 0,
+            guarantee_paid: 0,
+        }
+    }
+
+    fn is_code<T, C>(
+        r: &Result<Result<T, C>, Result<soroban_sdk::Error, soroban_sdk::InvokeError>>,
+    ) -> bool {
+        use soroban_sdk::xdr::ScErrorType;
+        match r {
+            Ok(_) => true,
+            Err(Ok(e)) => e.is_type(ScErrorType::Contract),
+            Err(Err(_)) => false,
+        }
+    }
+
+    /// `finish`, noting what the guarantee paid. Past the deadline it works.
+    fn finish(s: &Solo, l: &mut Loan) {
+        let (now, st) = (s.c.f.env.ledger().timestamp(), l.x.state());
+        let r = l.x.try_finish();
+        assert!(is_code(&r), "{r:?}");
+        if st.status == Status::TakenOver && now >= st.closed + l.t.deliver_within {
+            assert!(r.is_ok(), "late finish failed: {r:?}");
+        }
+        for line in told(s, &l.x.address) {
+            if line.starts_with("guarantee_paid") {
+                let amount = line.split("amount=").nth(1).unwrap();
+                let amount = amount.split(' ').next().unwrap();
+                l.guarantee_paid += amount.parse::<i128>().unwrap();
+            }
+        }
+    }
+
+    fn settle(s: &Solo, l: &Loan) {
+        let e = &s.c.f.env;
+        let (now, st) = (e.ledger().timestamp(), l.x.state());
+        e.set_auths(&[]);
+        let r = l.x.try_settle();
+        e.mock_all_auths();
+        assert!(is_code(&r), "{r:?}");
+        if st.status == Status::Open
+            && (now >= l.t.due + l.t.grace || shares(s, &l.x.address) < l.t.collateral)
+        {
+            assert!(r.is_ok(), "due and not closed: {r:?}");
+        }
+    }
+
+    fn pay_out(s: &Solo, l: &Loan) {
+        let closed = l.x.state().status != Status::Open;
+        let r = l.x.try_pay_out();
+        assert_eq!(r.is_ok(), closed, "{r:?}");
+        let _ = s;
+    }
+
+    fn check(s: &Solo, l: &Loan) {
+        let st = l.x.state();
+        let held = usdc(s, &l.x.address);
+        assert!(held >= st.guarantee_left, "guarantee short");
+        let got: i128 = l.receivers.iter().map(|r| shares(s, r)).sum();
+        let everywhere = got
+            + shares(s, &l.x.address)
+            + shares(s, &l.t.borrower)
+            + shares(s, &l.t.guarantor)
+            + l.clawed;
+        assert_eq!(everywhere, l.t.collateral, "shares made or lost");
+        if st.status != Status::Open {
+            let p = s.pool.get_positions(&l.x.address);
+            assert!(p.liabilities.is_empty(), "debt after closing");
+            assert!(p.collateral.is_empty(), "cash left in Blend");
+            assert!(held >= st.guarantee_left + st.guarantor_cash + st.borrower_cash);
+        }
+        if st.buyer_shares > 0 {
+            assert_eq!(
+                st.buyer_shares - st.buyer_left - got,
+                taken_over_claims(s, l, &st)
+            );
+            assert!(
+                st.borrower_left + shares(s, &l.t.borrower) == l.t.collateral - st.buyer_shares
+            );
+        }
+    }
+
+    /// The part of the buyer's shares the guarantor paid for.
+    fn taken_over_claims(s: &Solo, l: &Loan, st: &State) -> i128 {
+        st.guarantor_left + shares(s, &l.t.guarantor)
+    }
+
+    fn run(shapes: [[i128; 9]; 2], ops: std::vec::Vec<Op>) {
+        let s = solo();
+        let f = &s.c.f;
+        let e = &f.env;
+        let mut loans = [start(&s, shapes[0], 0), start(&s, shapes[1], 1)];
+        let mut now_price = U;
+        let mut live = true;
+        let lender = Address::generate(e);
+        f.usdc.admin.mint(&lender, &(1_000_000 * U));
+        for op in ops {
+            match op {
+                Op::Pass(secs) => pass(&s, secs),
+                Op::Price(p) => (now_price, live) = (p, true),
+                Op::FeedStops => {
+                    feed_stops(&s);
+                    live = false;
+                }
+                Op::PoolStatus(n) => {
+                    let _ = s.pool.try_set_status(&n);
+                }
+                Op::Lend => {
+                    let lend = soroban_sdk::vec![e, f.request(REQ_SUPPLY, &f.usdc.id, 1_000 * U)];
+                    let _ = s.pool.try_submit(&lender, &lender, &lender, &lend);
+                }
+                Op::Leave => {
+                    let leave = soroban_sdk::vec![e, f.request(1, &f.usdc.id, 1_000_000 * U)];
+                    let _ = s.pool.try_submit(&lender, &lender, &lender, &leave);
+                }
+                Op::Clawback(i, part) => {
+                    let l = &mut loans[i];
+                    let amount = shares(&s, &l.x.address) * part / 100;
+                    if amount > 0 {
+                        s.controller.clawback(&l.x.address, &amount);
+                        l.clawed += amount;
+                    }
+                }
+                Op::GiveBack(i, part) => {
+                    let l = &mut loans[i];
+                    let amount = l.clawed * part / 100;
+                    if amount > 0 && s.controller.try_mint(&l.x.address, &amount).is_ok() {
+                        l.clawed -= amount;
+                    }
+                }
+                Op::Freeze(i, on) => s.controller.set_authorized(&loans[i].x.address, &!on),
+                Op::Block(i, on) => s
+                    .controller
+                    .set_authorized(loans[i].receivers.last().unwrap(), &!on),
+                Op::Receiver(i) => {
+                    let other = f.approved_holder_of(&s.controller);
+                    loans[i].x.set_receiver(&other);
+                    loans[i].receivers.push(other);
+                }
+                Op::Repay(i) => {
+                    let limit = usdc(&s, &loans[i].t.borrower);
+                    let open = loans[i].x.state().status == Status::Open;
+                    assert_eq!(loans[i].x.try_repay(&limit).is_ok(), open);
+                }
+                Op::Settle(i) => {
+                    if live {
+                        price(&s, now_price);
+                    }
+                    settle(&s, &loans[i]);
+                }
+                Op::Finish(i) => {
+                    if live {
+                        price(&s, now_price);
+                    }
+                    finish(&s, &mut loans[i]);
+                }
+                Op::PayOut(i) => pay_out(&s, &loans[i]),
+            }
+            for l in &loans {
+                check(&s, l);
+            }
+        }
+        pass(&s, 70 * DAY);
+        for l in &mut loans {
+            // The issuer lets go of the buyer, not of the escrow.
+            s.controller
+                .set_authorized(l.receivers.last().unwrap(), &true);
+            settle(&s, l);
+        }
+        pass(&s, 10 * DAY);
+        for l in &mut loans {
+            if l.x.state().status == Status::TakenOver {
+                finish(&s, l);
+            }
+            pay_out(&s, l);
+            check(&s, l);
+            the_end(&s, l);
+        }
+    }
+
+    /// All cash is out, and the buyer lost no more than the design allows.
+    fn the_end(s: &Solo, l: &Loan) {
+        let st = l.x.state();
+        assert_eq!(usdc(s, &l.x.address), 0);
+        assert_eq!(
+            (st.guarantee_left, st.guarantor_cash, st.borrower_cash),
+            (0, 0, 0)
+        );
+        let buyer = usdc(s, &l.t.buyer) - l.t.reserve;
+        let guarantor = usdc(s, &l.t.guarantor) - l.t.guarantee - 1;
+        if st.status == Status::Repaid {
+            assert!(buyer >= 0 && guarantor >= 0, "{buyer} {guarantor}");
+            return;
+        }
+        assert!(buyer >= l.guarantee_paid - st.cost, "{buyer}");
+        assert!(guarantor >= -l.guarantee_paid, "{guarantor}");
+        let got: i128 = l.receivers.iter().map(|r| shares(s, r)).sum();
+        // Whatever did not arrive is paid at cost, up to the guarantee.
+        let missing = st.buyer_shares - got;
+        let due = st.cost * missing / st.buyer_shares;
+        assert!(
+            l.guarantee_paid >= due.min(l.t.guarantee),
+            "{} {due}",
+            l.guarantee_paid
+        );
+        assert!(l.guarantee_paid <= due + 20, "{} {due}", l.guarantee_paid);
+        assert!(l.guarantee_paid <= l.t.guarantee);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: std::env::var("STANDBY_CASES").ok().and_then(|n| n.parse().ok()).unwrap_or(40),
+            rng_seed: RngSeed::Fixed(20_261_223),
+            failure_persistence: None,
+            max_shrink_iters: 0,
+            ..ProptestConfig::default()
+        })]
+        #[test]
+        fn random_sequences_keep_every_promise(
+            a in shape(),
+            b in shape(),
+            ops in prop::collection::vec(op(), 5..40),
+        ) {
+            run([a, b], ops);
+        }
+    }
 }
