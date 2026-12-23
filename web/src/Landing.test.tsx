@@ -79,6 +79,8 @@ describe("landing links", () => {
     expect(html).toContain("about $4.9 billion");
     expect(html).toContain("about 24,300 accounts");
     expect(html).toContain("$8,800");
+    expect(html).toContain("On 21 December 2026 there was about");
+    expect(html).toContain("On 19 December 2026 we found about");
     expect(html).toContain("Today the buyer earns no fee when a loan is repaid.");
     expect(html).toContain("We have tested a paid version in local tests only. It is not deployed.");
     expect(html).toContain("What is real today");
