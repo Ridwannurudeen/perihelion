@@ -7,14 +7,14 @@ each covered loan from the chain, lets you switch between five roles (borrower,
 buyer, issuer, outsider/liquidator, stranger), tries the attacks the test suite
 proves fail, and has a second tab for `TitleDesk.deliver` verdicts.
 
-On testnet today the NOTE reserve is still queued until the 26 Dec 2026
-reserve unlock and the governor and cover are not deployed yet, so testnet mode
+On testnet today the governor and cover are not deployed yet, so testnet mode
 shows a **read-only preview**: a short panel that says the four loans have not
 run yet, with every deployment, reserve, NOTE metadata and oracle detail inside
 one closed **Contract details** section. It reads only and sends no testnet
-transactions. The 26 December pool's price feed has 7 decimals and it lists the
-raw shares, so with the frozen contracts it cannot run a covered loan; covered
-loans will run on a new pool with a price feed of at least 14 decimals.
+transactions. The NOTE reserve that unlocks on 26 Dec 2026 is on the older
+pool, whose price feed has 7 decimals and which lists the raw shares, so with
+the frozen contracts it cannot run a covered loan; covered loans will run on a
+new pool with a price feed of at least 14 decimals.
 
 No mock balances or placeholder contract ids ship in the app. Until a
 deployment file exists the app shows a clear **not deployed yet** state.

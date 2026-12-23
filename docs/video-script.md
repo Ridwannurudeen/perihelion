@@ -1,6 +1,6 @@
 # Demo video script — 2 minutes 35 seconds
 
-**Status:** recording script for the 2:35 demo video (plan §5). Nothing in this file has been recorded yet. The public testnet two-loan lifecycle is pending: the NOTE reserve unlocks `2026-12-26T13:47:55Z`, and the cover, covered escrow and pool governor are not deployed on testnet yet. The 26 December pool's price feed has 7 decimals and it lists the raw shares, so with the frozen contracts it cannot run a covered loan; covered loans will run on a new pool with a price feed of at least 14 decimals (see [README.md](../README.md#known-limits) and [docs/testnet/runbook-dec26.md](testnet/runbook-dec26.md)). Use each outcome only after the corresponding transaction or historical ledger observation has been verified.
+**Status:** recording script for the 2:35 demo video (plan §5). Nothing in this file has been recorded yet. The public testnet two-loan lifecycle is pending: the cover, covered escrow and pool governor are not deployed on testnet yet. The NOTE reserve that unlocks `2026-12-26T13:47:55Z` is on the older pool, whose price feed has 7 decimals and which lists the raw shares, so with the frozen contracts it cannot run a covered loan; covered loans will run on a new pool with a price feed of at least 14 decimals (see [README.md](../README.md#known-limits) and [docs/testnet/runbook-dec26.md](testnet/runbook-dec26.md)). Use each outcome only after the corresponding transaction or historical ledger observation has been verified.
 
 **Persistent disclosure (keep visible throughout):**
 
