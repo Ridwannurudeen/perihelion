@@ -49,6 +49,10 @@ On a stock Blend v2 pool that lists GATED directly, the issuer cannot stop an un
 
 The fix is a restricted receipt token as the Blend reserve. The test `note_is_accepted_as_blend_reserve` (`gates/src/gate_e.rs`) shows Blend accepting NOTE as a reserve: the unregistered stranger who fills a liquidation still gets the NOTE position, withdrawal fails, and the pool's NOTE balance is unchanged (this test does not assert the specific error). The `NoteError::NotAllowed` withdrawal error is asserted in `unauthorized_outsider_cannot_register_or_withdraw_note` (`gates/src/attacks.rs:1346-1410`).
 
+## Why the price feed needs 14 decimals
+
+Repeated liquidations can leave a crumb of NOTE, one ten-millionth of a share. With 7 decimals Blend values it at zero and refuses a new auction, so the buyer's cash can stay stuck until the loan is due. With 14 decimals the auction starts, the loan closes and Blend's backstop carries the leftover debt. `cover` refuses a coarser feed. Tests: `coarse_oracle_dust_lock_still_present_on_escrow_directly` and `fourteen_decimal_oracle_lets_dust_auction_restart_and_settle`.
+
 ## The covered loan, step by step
 
 1. **Fund.** The buyer and borrower call `cover.open_loan(borrower, buyer, reserve, maturity)`, and both authorize it. The cover checks that it is authorized on GATED, that the pool admin is its configured governor and that the governor guards the cover's own NOTE and cash (`governor.note()` and `governor.cash()`), that NOTE's `l_factor` is zero in the pool, and that the pool's oracle reports at least 14 decimals (`OracleDecimalsTooLow` 15). It deploys a `covered-escrow` for this loan alone, registers it as a NOTE holder, and the escrow's constructor pulls `reserve` USDC from the buyer. Before `open`, the buyer can call `escrow.cancel()` to recover the reserve; the escrow becomes `Settled` and cannot be opened later.

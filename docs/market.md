@@ -6,17 +6,19 @@ Our first integration target is WisdomTree's WTGX, because its rules match what 
 
 ## Who would lock cash for this?
 
-A dealer who is already allowed to hold the shares, and wants them at a discount. In our example the buyer locks 1,000 USDC behind an 850 USDC loan, and the borrower pays a 17 USDC fee up front. If the borrower repays, the buyer keeps the fee and gets the cash back. If not, the buyer gets 1,000 shares for about 850 USDC. The risk is a take-back: the buyer then loses the cash used, and the fee does not cover it.
+A dealer who is already allowed to hold the shares, and wants them at a discount. In our example the buyer locks 1,000 USDC behind an 850 USDC loan, and the borrower pays a 17 USDC fee up front for a loan of up to 30 days. That is 2% of the loan, or about 24% a year if the loan runs the full 30 days, before Blend's interest. If the borrower repays, the buyer keeps the fee and gets the cash back. If not, and no outside bidder has taken part of the collateral, the buyer can collect 1,000 shares for about 850 USDC. There are two risks. If the shares are frozen, the buyer waits for the issuer to allow the transfer. If they are taken back, the buyer loses the cash used, and the fee does not cover it.
 
-The borrower pays for speed and for keeping the shares. If the loan is not repaid, the borrower loses them.
+The borrower pays for speed and for keeping the shares. If the loan is not repaid, or the share price falls by about 0.6% in this example, the borrower can lose them, even before the loan is due.
 
-The version with the fee is a separate contract, `reserve-quote`, tested locally so far (`gates/src/quotes.rs`). The sums are in [the decision sheet for buyers](pilot.md#2-reserve-provider-decision-sheet).
+The version with the fee is a separate contract, `reserve-quote`, tested locally so far (`gates/src/quotes.rs`). It needs the issuer to use our `issuer-controller`. The four core contracts pay the buyer nothing when the borrower repays. The sums are in [the decision sheet for buyers](pilot.md#2-reserve-provider-decision-sheet).
 
 ## How it differs
 
-A cash-secured put is an old idea. We attach one to a single Blend loan. Three things follow: the lender is an ordinary Blend pool with unchanged code, the issuer never has to approve that pool, and the loan can close while the shares are frozen.
+A cash-secured put is an old idea. We attach one to a single Blend loan. Three things follow: the lender is a Blend pool with unchanged code, the issuer never has to approve that pool, and the loan can close while the shares are frozen.
 
 As of 22 December 2026 we found no other Blend market or Blend fork that does this. The search was not exhaustive. The closest design we found is Stayput. It also locks a buyer's cash first, but on its own contracts, and its lender bears a take-back. On Blend, Overdose and Ballast rely on liquidators the issuer has approved. BLNT V3, a fork of Blend, adds permissioned pools and clawback accounting. All of them are compared in [section 4](#4-competitors-and-prior-art).
+
+The pool has to be set up for this market, so it cannot use USDC already in Blend's other pools. The issuer must approve our cover once, each loan's escrow, and anyone who is to receive the shares.
 
 A plain Blend borrower can already repay during a freeze. The difference here is the cash behind the loan when the borrower does not.
 

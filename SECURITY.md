@@ -4,15 +4,17 @@
 
 | Who | Can | Must never be able to |
 |---|---|---|
-| **Issuer** of the shares | Approve or freeze any holder. Take shares back from an escrow or the cover. | Move a loan's USDC or change its terms. Stop a loan from closing by freezing the escrow or the cover (`settle_succeeds_with_escrow_deauthorized`, `settle_succeeds_with_cover_deauthorized`, `repay_succeeds_with_cover_deauthorized`). |
-| **Borrower** | Sign `open` with the buyer, borrow up to the buyer's cash, repay, and call `settle` at any time. | Borrow more than the buyer locked (`ReserveBelowLoan`). Open after the due date (`open_refuses_at_and_after_maturity_and_buyer_cancels`). Open alone, without the buyer's signature (`open_requires_exact_buyer_signature`). Repay less than the debt (`repay_below_debt_fails_cleanly`). Take the buyer's cash. |
+| **Issuer** of the shares | Approve or freeze any holder. Take shares back from an escrow or the cover. | Move a loan's USDC or change its terms. Stop a loan from closing by freezing the escrow or the cover (`experiment_a_frozen_escrow_settlement_and_recovery`, `settle_succeeds_with_escrow_deauthorized`, `settle_succeeds_with_cover_deauthorized`, `repay_succeeds_with_cover_deauthorized`). |
+| **Borrower** | Sign `open` with the buyer, borrow up to the buyer's cash, repay, and call `settle` at any time. | Borrow more than the buyer locked (`ReserveBelowLoan`). Open after the due date (`open_refuses_at_and_after_maturity_and_buyer_cancels`). Open alone, without the buyer's signature (`open_requires_exact_buyer_signature`). Repay less than the debt (`repay_below_debt_fails_cleanly`). Receive the buyer's cash directly. (Calling `settle` spends it on the Blend debt and leaves the shares to the buyer.) |
 | **Buyer** | Lock cash for one loan, cancel before it opens, and claim what is left after it closes. | Take the cash back while the loan is open, or claim before it closes (`WrongState`). Use one deposit for two loans (`second_loan_needs_its_own_reserve`). Block repayment by refusing the returned cash (`buyer_cannot_block_repay_by_refusing_reserve`), or block settlement by losing approval for the shares (`revoked_buyer_cannot_block_settlement`). |
-| **Liquidator** without approval for the shares | Win a Blend auction and hold the receipt position with its debt. Redeem it for shares after the issuer approves the account. | Withdraw NOTE or receive shares before that approval (`outsider_fill_cannot_take_note_or_gated`, `unauthorized_outsider_cannot_register_or_withdraw_note`). Redeem more than its share of the pool (`rounding_never_overpays`) or take another loan's backing (`open_loan_orphans_join_pool_before_settlement`). |
+| **Liquidator** without approval for the shares | Win a Blend auction and hold the receipt position with its debt. Borrow against the seized NOTE until it is redeemed. Redeem it for shares after the issuer approves the account. | Withdraw NOTE or receive shares before that approval (`outsider_fill_cannot_take_note_or_gated`, `unauthorized_outsider_cannot_register_or_withdraw_note`). Redeem more than its share of the pool (`rounding_never_overpays`) or take another loan's backing (`open_loan_orphans_join_pool_before_settlement`), except in the [frozen-escrow case](#operational-and-issuer-limits), which the issuer must handle by procedure. |
 | **Anyone** (the keeper has no special rights) | Close a loan that is due, in a live auction or free of debt. Call `sync_orphans`. Finish a redemption that is ready, which always pays the holder. | Force a healthy loan to close (`stranger_cannot_force_healthy_exit`). Redeem for another holder (`redeem_stranger_cannot_burn_holders_note`). Lock a loan by sending it NOTE (`foreign_note_cannot_lock_settlement`). |
-| **Pool admin**, the owner of `pool-governor` | Queue bounded changes to the USDC and NOTE reserves, change pool settings in the borrower's favour, set emissions, and set the pool active. | Make NOTE borrowable (`governor_rejects_borrowable_note_reserve`). List any other asset (`UnsafeReserve`). Push a live loan into liquidation through settings (`note_collateral_cut_cannot_force_liquidation`, `cash_l_factor_cut_cannot_force_liquidation`, `cash_rate_hike_cannot_bury_loan`). Hand the admin role away (`governor_cannot_transfer_admin`). |
-| **Blend backstop depositors** | Queue withdrawals. Half the backstop in the queue moves the pool on ice and pauses exits from a live auction for up to 299 ledgers. | Move escrow or buyer assets. They carry the bad debt that is left after a late auction fill (`full_liquidation_fill_still_settles`, `decayed_bid_partial_fill_settles_through_bad_debt`). |
+| **Pool admin**, the owner of `pool-governor` | Queue bounded changes to the USDC and NOTE reserves, change pool settings only in ways that do not make a live loan less healthy, stop new loans, set emissions, and set the pool active. | Make NOTE borrowable (`governor_rejects_borrowable_note_reserve`). List any other asset (`UnsafeReserve`). Push a live loan into liquidation through settings (`note_collateral_cut_cannot_force_liquidation`, `cash_l_factor_cut_cannot_force_liquidation`, `cash_rate_hike_cannot_bury_loan`). Hand the admin role away (`governor_cannot_transfer_admin`). |
+| **Blend backstop depositors** | Queue withdrawals. Once half the backstop is queued, or it falls below its threshold, anyone can move the pool on ice. That blocks ordinary exits from a live auction from ledger 201 to 499. | Move escrow or buyer assets. They carry the bad debt that is left after a late auction fill (`full_liquidation_fill_still_settles`, `decayed_bid_partial_fill_settles_through_bad_debt`). |
 
-No outside audit has been done, and the contracts hold test assets only. The [review history](#review-history) is at the end.
+No outside audit and no human audit has been done, and the contracts hold test assets only. Do not treat these contracts as production-ready. The [review history](#review-history) is at the end.
+
+In this document, GATED means the issuer's shares and NOTE means our receipt for them.
 
 ## Invariants and the tests that pin them
 
@@ -58,7 +60,7 @@ All 52 attack tests in `gates/src/attacks.rs`, plus the two oracle precision tes
 | `second_loan_needs_its_own_reserve` | Buyer / borrower | One escrow's reserve cannot fund a second loan; the same escrow cannot open twice. |
 | `revoked_buyer_cannot_block_settlement` | Issuer / buyer | Buyer revocation cannot block `settle`; `claim` delivers cash and holds GATED with `gated_held`. |
 | `stranger_cannot_force_healthy_exit` | Keeper | Non-borrower `settle` before maturity with no live auction fails `NotSettleable`. |
-| `clawback_on_one_loan_is_isolated` | Issuer | Clawback on loan A does not affect loans B and C; cover refuses further NOTE without backing; buyer A gets cash only. |
+| `clawback_on_one_loan_is_isolated` | Issuer | After a clawback on loan A, loans B and C, opened later, work normally; cover refuses further NOTE without backing; buyer A gets cash only. |
 | `note_without_gated_cannot_be_minted` | Escrow / outsider | `mint_for` refuses NOTE beyond GATED backing; only registered escrows can use `mint_for`; zero and negative amounts fail. |
 | `orphaned_note_redeems_from_shared_pool` | Outsider / keeper | Orphaned NOTE is pooled on settlement; approved registered redeemer withdraws NOTE and redeems at the pool rate. |
 | `clawback_loss_is_shared_pro_rata` | Issuer | Clawback on one of two full-fill loans is shared equally by both orphaned-NOTE holders. |
@@ -120,6 +122,7 @@ The direct-collateral `loan-escrow` also supports buyer-authorized `cancel` whil
 - **The buyer bears a take-back.** The buyer loses the cash used, and a fee does not cover it.
 - **Liquidation does not remove debt.** The debt moves to the bidder, or what is left moves to Blend's backstop.
 - **A take-back loss is shared only after a sync.** A loss in one escrow enters the shared redemption rate once that loan's orphans are synced. A frozen escrow cannot be synced until it is thawed, so follow the procedure for frozen escrows below before taking shares back from one.
+- **No production price guard.** The price is a mock we set; a production market needs a real feed and a guard.
 - **No real participants.** No regulated issuer has approved or integrated this, and no real issuer, buyer or lender has joined. All test accounts are ours. [Issuer assessments](docs/pilot.md) are our own reading of public facts.
 
 ### Issuer powers
@@ -259,7 +262,7 @@ Open a GitHub issue in this repository. Include the affected contract and commit
 
 ## Review history
 
-AI agents reviewed the code twice on 19 December 2026. No outside security audit and no human audit has been done.
+AI agents reviewed earlier versions of the code twice on 19 December 2026, and the contracts changed after both reviews. No outside security audit and no human audit has been done.
 
 - **Review 1** read the first round of fixes for correctness, regressions, weak tests and Blend settings. A second check of its findings was planned but did not run, so its findings are marked as not double-checked. Review 2 later confirmed some of them.
 - **Review 2** read the core at commit `03417d2`. A second set of agents tried to reproduce each finding against Blend's own contract file, `blend-wasm/pool.wasm`; "confirmed" means they could. The findings about missing tests got no second check and are marked that way.
