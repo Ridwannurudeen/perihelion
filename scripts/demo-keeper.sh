@@ -160,7 +160,16 @@ set_market_keys
 require_demo_market || exit 1
 
 WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT
+KEEPER_RUN_DIR=""
+cleanup_demo_keeper() {
+  local rc=$?
+  if [ -n "${KEEPER_RUN_DIR:-}" ] && [ -f "$KEEPER_RUN_DIR/keeper.pid" ]; then
+    env KEEPER_RUN_DIR="$KEEPER_RUN_DIR" bash "$SCRIPTS/testnet/keeper-run.sh" stop >/dev/null 2>&1 || true
+  fi
+  rm -rf "$WORK"
+  exit "$rc"
+}
+trap cleanup_demo_keeper EXIT
 TX_WAIT_RPC=1
 DEMO_TX_RECORDS="$RUN_DIR/tx-records.tsv"
 PROGRESS_FILE="$RUN_DIR/progress.env"
@@ -1273,7 +1282,7 @@ if [ "${KEEPER_STARTED:-}" != "true" ]; then
     fail "could not start the keeper"
   fi
   started=0
-  for _ in $(seq 1 50); do
+  for _ in $(seq 1 600); do
     if [ -f "$KEEPER_RUN_DIR/keeper.log" ] && grep -q "keeper start .*address=$KEEPER" "$KEEPER_RUN_DIR/keeper.log"; then
       started=1
       break
