@@ -10,7 +10,10 @@ prepare_redemption() {
   if ! "$S" contract invoke --build-only "${NET[@]}" --source "$caller" --id "$COVER_TARGET" -- \
     "$label" --holder "$HOLDER" "$@" >"$prefix.bare" 2>"$err" ||
     ! tr -d '\r\n' <"$prefix.bare" | "$S" tx simulate "${NET[@]}" --source-account "$caller" >"$prefix.simulated" 2>>"$err" ||
-    ! tr -d '\r\n' <"$prefix.simulated" | "$S" tx sign "${NET[@]}" --sign-with-key "$caller" 2>>"$err" | tr -d '\r\n' >"$prefix.signed" ||
+    ! tr -d '\r\n' <"$prefix.simulated" | "$S" tx decode --output json >"$prefix.sim.json" 2>>"$err" ||
+    ! bump_contract_tx_json "$prefix.sim.json" "$prefix.bumped.json" 2>>"$err" ||
+    ! "$S" tx encode --input json "$prefix.bumped.json" >"$prefix.bumped" 2>>"$err" ||
+    ! tr -d '\r\n' <"$prefix.bumped" | "$S" tx sign "${NET[@]}" --sign-with-key "$caller" 2>>"$err" | tr -d '\r\n' >"$prefix.signed" ||
     ! REDEEM_HASH=$("$S" tx hash "${NET[@]}" <"$prefix.signed" 2>>"$err" | tr -d '\r\n'); then
     echo "$label preparation failed; no transaction sent:" >&2
     cat "$err" >&2

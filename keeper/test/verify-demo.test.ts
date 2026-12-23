@@ -918,6 +918,16 @@ describe("verifyRunRecord", () => {
     expect(parsed.horizonUrl).toBe("https://horizon.example");
   });
 
+  it("reads fresh testnet market runs from their own folder", () => {
+    const runsDir = (...argv: string[]) => parseVerifyArgs(argv, "/repo/deployments/runs").runsDir;
+    expect(runsDir("--network", "testnet", "--market", "fresh")).toBe("/repo/deployments/runs-fresh");
+    expect(runsDir("--market", "fresh", "--run", "r1")).toBe("/repo/deployments/runs-fresh");
+    expect(runsDir("--network", "testnet")).toBe("/repo/deployments/runs");
+    expect(runsDir("--network", "local", "--market", "fresh")).toBe("/repo/deployments/runs");
+    expect(runsDir("--market", "fresh", "--network", "testnet", "--runs-dir", "/other")).toBe("/other");
+    expect(() => runsDir("--network", "testnet", "--market", "old")).toThrow("--market must be fresh");
+  });
+
   it("returns distinct Horizon outcomes and retries transient failures", async () => {
     const hash = "a".repeat(64);
     let calls = 0;
@@ -1079,7 +1089,7 @@ describe("verifyRunRecord", () => {
     );
     writeFileSync(manifestPath, JSON.stringify(release), "utf8");
     expect(readReleaseWasmHashes(manifestPath)).toEqual({
-      templates: RELEASE_HASHES,
+      templates: { ...RELEASE_HASHES, issuerController: release.templates.issuerController.sha256 },
       instances: {
         "testnet:CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLAZXH2BVNE4CSMNDDD":
           "7ced86fcf8dbbd1140d4e4a99d63266ab738addeac058582571ce4cdd3d5a26d",

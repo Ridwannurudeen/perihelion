@@ -3,6 +3,7 @@ CARGO_TARGET_DIR ?= target
 WASM_DIR := $(CARGO_TARGET_DIR)/wasm32v1-none/release
 REF ?=
 NETWORK ?=
+MARKET ?=
 RUN ?=
 REQUEST_TX ?=
 HOLDER ?=
@@ -18,7 +19,7 @@ DRY_RUN ?=
 export CARGO_TARGET_DIR
 export NETWORK
 
-.PHONY: all fmt test build verify verify-release verify-demo export-evidence demo demo-request demo-complete test-demo health clean-clone
+.PHONY: all fmt test build verify verify-release verify-demo export-evidence demo demo-request demo-complete demo-issuer test-demo health clean-clone
 
 all: fmt test build verify
 
@@ -55,15 +56,18 @@ require-network:
 	@if [ -z "$(NETWORK)" ]; then echo "set NETWORK=local or NETWORK=testnet explicitly" >&2; exit 2; fi
 
 demo: require-network
-	NETWORK=$(NETWORK) bash scripts/demo.sh
+	NETWORK=$(NETWORK) MARKET=$(MARKET) bash scripts/demo.sh
 
 demo-request: require-network
-	NETWORK=$(NETWORK) RUN=$(RUN) REQUEST_TX=$(REQUEST_TX) HOLDER=$(HOLDER) \
+	NETWORK=$(NETWORK) MARKET=$(MARKET) RUN=$(RUN) REQUEST_TX=$(REQUEST_TX) HOLDER=$(HOLDER) \
 		bash scripts/demo-request.sh
 
 demo-complete: require-network
-	NETWORK=$(NETWORK) RUN=$(RUN) REQUEST_TX=$(REQUEST_TX) HOLDER=$(HOLDER) COVER=$(COVER) \
+	NETWORK=$(NETWORK) MARKET=$(MARKET) RUN=$(RUN) REQUEST_TX=$(REQUEST_TX) HOLDER=$(HOLDER) COVER=$(COVER) \
 		bash scripts/demo-complete.sh
+
+demo-issuer: require-network
+	NETWORK=$(NETWORK) MARKET=$(MARKET) bash scripts/demo-issuer.sh
 
 test-demo:
 	@if [ "$(NETWORK)" != local ]; then echo "set NETWORK=local for test-demo" >&2; exit 2; fi
@@ -71,20 +75,20 @@ test-demo:
 
 verify-demo:
 	cd keeper && npm run build --silent
-	cd keeper && node dist/verify-demo.js $(if $(NETWORK),--network $(NETWORK),) \
+	cd keeper && node dist/verify-demo.js $(if $(NETWORK),--network $(NETWORK),) $(if $(MARKET),--market $(MARKET),) \
 		$(if $(RUN),--run $(RUN),) $(if $(EXPECTED_REVISION),--expected-revision $(EXPECTED_REVISION),) \
 		$(if $(RPC_URL),--rpc-url $(RPC_URL),) $(if $(HORIZON_URL),--horizon-url $(HORIZON_URL),) \
 		$(if $(OFFLINE),--offline,) $(if $(JSON),--json,)
 
 export-evidence:
 	cd keeper && npm run build --silent
-	cd keeper && node dist/export-evidence.js $(if $(NETWORK),--network $(NETWORK),) \
+	cd keeper && node dist/export-evidence.js $(if $(NETWORK),--network $(NETWORK),) $(if $(MARKET),--market $(MARKET),) \
 		$(if $(RUN),--run $(RUN),) $(if $(EXPECTED_REVISION),--expected-revision $(EXPECTED_REVISION),) \
 		$(if $(RPC_URL),--rpc-url $(RPC_URL),) $(if $(HORIZON_URL),--horizon-url $(HORIZON_URL),) \
 		$(if $(OUT),--out $(abspath $(OUT)),) $(if $(DRY_RUN),--dry-run,)
 
 health:
-	bash scripts/testnet/health.sh
+	MARKET=$(MARKET) bash scripts/testnet/health.sh
 
 clean-clone:
 	bash scripts/clean-clone-check.sh $(REF)

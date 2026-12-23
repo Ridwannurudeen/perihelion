@@ -13,6 +13,7 @@ import {
   createVerifyDeps,
   decodeTransactionMeta,
   listRuns,
+  marketRunsDir,
   readArchivedReceipt,
   readReleaseWasmHashes,
   resolveExpectedRevision,
@@ -699,6 +700,8 @@ export function parseExportArgs(
   defaultRunsDir: string,
   defaultOut: string,
 ): ExportCliOptions {
+  let market: string | undefined;
+  let runsDir: string | undefined;
   const options: ExportCliOptions = {
     runsDir: defaultRunsDir,
     out: defaultOut,
@@ -712,6 +715,10 @@ export function parseExportArgs(
         throw new Error(`--network must be local or testnet, got "${value ?? ""}"`);
       }
       options.network = value;
+      i += 1;
+    } else if (arg === "--market") {
+      market = argv[i + 1];
+      if (market !== "fresh") throw new Error(`--market must be fresh, got "${market ?? ""}"`);
       i += 1;
     } else if (arg === "--run") {
       const value = argv[i + 1];
@@ -728,7 +735,7 @@ export function parseExportArgs(
     } else if (arg === "--runs-dir") {
       const value = argv[i + 1];
       if (!value) throw new Error("--runs-dir needs a path");
-      options.runsDir = value;
+      runsDir = value;
       i += 1;
     } else if (arg === "--rpc-url") {
       const value = argv[i + 1];
@@ -760,10 +767,11 @@ export function parseExportArgs(
   if (!options.network && !options.run) {
     throw new Error("select a record with --network local|testnet or --run <id>");
   }
+  options.runsDir = runsDir ?? marketRunsDir(defaultRunsDir, market, options.network);
   return options;
 }
 
-const USAGE = `Usage: export-evidence [--network local|testnet] [--run <id>] [--runs-dir <path>] [--expected-revision <commit>] [--rpc-url <url>] [--horizon-url <url>] [--out <path>] [--dry-run]
+const USAGE = `Usage: export-evidence [--network local|testnet] [--market fresh] [--run <id>] [--runs-dir <path>] [--expected-revision <commit>] [--rpc-url <url>] [--horizon-url <url>] [--out <path>] [--dry-run]
 
 Runs the verify-demo checks in-process with the verifier's own network
 endpoints (or --rpc-url and --horizon-url), never the run's recorded URLs, and,
@@ -808,14 +816,41 @@ export async function runExportCli(
     console.error(error instanceof Error ? error.message : String(error));
     return { exitCode: 2, evidence: null };
   }
-  const selected = selectRun(listRuns(options.runsDir), options.run, options.network);
+  const allRuns = listRuns(options.runsDir);
+  const selected = selectRun(allRuns, options.run, options.network);
   if (!selected) {
+    const issuerRun = allRuns.find(
+      (entry) =>
+        entry.record.kind === "issuer-loans" &&
+        (options.run !== undefined
+          ? entry.run === options.run || entry.record.run === options.run
+          : entry.record.network === options.network),
+    );
+    if (issuerRun) {
+      console.error(
+        `run ${issuerRun.run} is kind issuer-loans; export-evidence does not support kind issuer-loans yet (use verify-demo RUN=${issuerRun.run})`,
+      );
+      return { exitCode: 1, evidence: null };
+    }
     console.error(
       `no run record found in ${options.runsDir} for ${options.run ? `run ${options.run}` : `network ${String(options.network)}`}`,
     );
     return { exitCode: 1, evidence: null };
   }
   const record = selected.record;
+  const selectedKind = record.kind ?? "";
+  if (selectedKind === "issuer-loans") {
+    console.error(
+      `run ${selected.run} is kind issuer-loans; export-evidence does not support kind issuer-loans yet (use verify-demo RUN=${selected.run})`,
+    );
+    return { exitCode: 1, evidence: null };
+  }
+  if (selectedKind !== "" && selectedKind !== "demo") {
+    console.error(
+      `run ${selected.run} has unknown kind "${selectedKind}"; export-evidence expects a two-loan demo`,
+    );
+    return { exitCode: 1, evidence: null };
+  }
   const journal = readRunJournal(options.runsDir, selected.run);
   if (journal === null) {
     console.error(`run journal journal.jsonl not found for ${selected.run}`);
