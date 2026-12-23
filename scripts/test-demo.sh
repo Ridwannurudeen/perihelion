@@ -2789,6 +2789,7 @@ EOF
     eval "$(sed -n '/^view() {$/,/^}$/p; /^num() {$/,/^}$/p' "$SCRIPTS/testnet/gate_a.sh")"
     export CALL_LOG="$dir/calls" SUCCEED_AT
     S="$dir/stellar"
+    KEY_PREFIX=fixture
     NET=(--network fixture)
     RECEIPT_RETRIES=3
     RECEIPT_DELAY=0

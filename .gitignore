@@ -16,6 +16,8 @@ scripts/testnet/fresh*.log
 scripts/testnet/fresh*.env.lock
 scripts/testnet/fresh*.jsonl
 deployments/local-demo.json
+deployments/runs-fresh/active-*.json
+deployments/runs-fresh/active-*.lock
 scripts/local/local.env
 scripts/local/local.log
 scripts/local/local.txs
