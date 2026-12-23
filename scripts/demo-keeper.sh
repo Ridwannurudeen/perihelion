@@ -798,10 +798,14 @@ if os.path.exists(state_json):
     for role, value in (state.get("roles") or {}).items():
         check(f"market role {role}", value)
     for role, account in (state.get("accounts") or {}).items():
+        if role == "keeper":
+            continue
         if isinstance(account, dict):
             check(f"account role {role}", account.get("address"))
     last_demo = state.get("lastDemo") or {}
     for role, account in (last_demo.get("accounts") or {}).items():
+        if role == "keeper":
+            continue
         if isinstance(account, dict):
             check(f"recorded {role}", account.get("address"))
 if os.path.isdir(runs_dir):
@@ -814,6 +818,8 @@ if os.path.isdir(runs_dir):
         except Exception:
             continue
         for role, account in (record.get("accounts") or {}).items():
+            if role == "keeper":
+                continue
             if isinstance(account, dict):
                 check(f"run {name} account role {role}", account.get("address"))
 print(f"keeper key {keeper_key} address {keeper} differs from every admin, issuer, holder, buyer, borrower and bidder account")
