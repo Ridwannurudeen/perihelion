@@ -107,7 +107,7 @@ Companion controls in this checkout: `stranger_settles_intact_direct_escrow_at_e
 
 ## 4. Experimental compensated quote (local-only)
 
-`contracts/reserve-quote` in this checkout is an **experimental local-only contract** that adds an optional quoting layer in front of the arrangement. It is **not part of the 26 Dec testnet deployment** and has no testnet or mainnet deployment. It does not change any frozen contract or wasm fixture. The provider funds one quote contract with its reserve; the quoted borrower draws it once, in one atomic call, before the activation expiry. Run the quote tests with `cargo test -p gates` (or `cargo test -p gates <test-name>`) from a normal clone.
+`contracts/reserve-quote` in this checkout is an **experimental local-only contract** that adds an optional quoting layer in front of the arrangement. It is **not part of any testnet deployment** and has no testnet or mainnet deployment. It does not change any frozen contract or wasm fixture. The provider funds one quote contract with its reserve; the quoted borrower draws it once, in one atomic call, before the activation expiry. Run the quote tests with `cargo test -p gates` (or `cargo test -p gates <test-name>`) from a normal clone.
 
 | Component | Guaranteed behaviour | Code citation | Local executable evidence |
 |---|---|---|---|
@@ -117,7 +117,7 @@ The quote is proven by local gate tests only, with explicit mocked authorization
 
 ## 5. Boundaries
 
-- The reference arrangement is tested locally against `blend-wasm/pool.wasm` hash `a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e` (`blend-wasm/SHA256SUMS`); it is not an audited production deployment.
+- The reference arrangement is tested locally against `blend-wasm/pool.wasm` hash `a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e` (`blend-wasm/SHA256SUMS`); it is not an audited production deployment. No outside security audit or human audit has been done.
 - The issuer must authorize the cover once and each new loan escrow once on GATED (or use the optional [issuer controller](issuer-integration.md)). The canonical testnet covered-market setup uses direct issuer approval (`scripts/testnet/gate_a.sh`); controller-backed operation is exercised on an isolated market locally and with a stand-in cover on testnet.
 - The mock oracle is team-controlled; no production price guard exists. No contract charges a fee, and no contract guarantees an exit price, return or delivery.
-- The public testnet covered market, the two-loan demonstration and redemption completion remain pending; see [docs/judges.md](judges.md) for the evidence split.
+- The public testnet covered market, the two-loan demonstration and redemption completion remain pending. The 26 December pool's 7-decimal feed and raw share listing mean the frozen contracts refuse a covered loan on it; covered loans need a new pool with at least 14 oracle decimals. See [docs/judges.md](judges.md) for the evidence split.

@@ -4,7 +4,7 @@
 testnet demo through the durable pause, the redemption request and completion
 (with `make demo-request` / `make demo-complete`) and title delivery on a local
 Stellar network, with no testnet transactions
-(`docs/testnet/runbook-dec26.md:49`). Redemption completion was also
+(`docs/testnet/runbook-dec26.md#local-demo-rehearsal`). Redemption completion was also
 demonstrated earlier in the keeper's local long-redemption run
 (`keeper/test/local/long-redeem.result.md:23-32`). Local runs are local
 evidence, not testnet evidence, and simulations are labelled separately from
