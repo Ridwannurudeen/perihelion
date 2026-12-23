@@ -8,11 +8,14 @@ import {
 import { shareCard } from "./src/share.ts";
 import { isLoopbackHost } from "./src/lib/loopback.ts";
 import { LANDING_HEADLINE, bootShellHtml } from "./src/boot.ts";
+import { buildReleaseMarker, type ReleaseMarkerInput } from "./src/lib/site-build.ts";
 
 export interface SiteMetaOptions {
   /** True for a release build: a public SITE_URL/CF_PAGES_URL is required. */
   release?: boolean;
   command?: "serve" | "build";
+  /** Commit, market and contract ids recorded in .release-build.json. */
+  buildInfo?: Omit<ReleaseMarkerInput, "origin">;
 }
 
 /**
@@ -53,6 +56,9 @@ function resolveOrigin(release: boolean): string | null {
 export function siteMeta(options: SiteMetaOptions = {}): Plugin {
   const release = options.release === true;
   const origin = resolveOrigin(release);
+  if (release && !options.buildInfo) {
+    throw new Error("Release build needs buildInfo for .release-build.json");
+  }
   const paths = Object.keys(routes) as Route[];
   const assets = new Map<string, [string, string]>();
   for (const path of paths) {
@@ -134,9 +140,21 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
           notFoundShell.replace(/<title>.*?<\/title>/, notFoundHead),
         );
         if (release) {
+          if (!options.buildInfo) {
+            throw new Error(
+              "Release build is missing buildInfo for .release-build.json",
+            );
+          }
           emit(
             ".release-build.json",
-            `${JSON.stringify({ release: true, origin })}\n`,
+            buildReleaseMarker({
+              origin,
+              commit: options.buildInfo.commit,
+              market: options.buildInfo.market,
+              poolId: options.buildInfo.poolId,
+              coverId: options.buildInfo.coverId,
+              builtAt: options.buildInfo.builtAt,
+            }),
           );
         }
         for (const [url, [, source]] of assets) emit(url.slice(1), source);

@@ -1,7 +1,9 @@
 import { siteMeta } from "./site-meta.ts";
 import { defineConfig, runnerImport, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   Account,
@@ -25,7 +27,6 @@ import {
   requireEvidenceOnMarket,
   testnetDeploymentForBuild,
 } from "./src/lib/site-build.ts";
-import * as path from "node:path";
 
 const LOAN_EVIDENCE_PATH = process.env.LOAN_EVIDENCE_FILE
   ? path.resolve(process.env.LOAN_EVIDENCE_FILE)
@@ -250,6 +251,49 @@ async function testnetProofs(
   };
 }
 
+function currentGitCommit(): string {
+  const webDir = fileURLToPath(new URL(".", import.meta.url));
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: webDir,
+      encoding: "utf8",
+    }).trim();
+  } catch {
+    // Fall through to reading the .git pointer, for a linked worktree whose
+    // .git file holds a Windows gitdir path while building under WSL or Linux.
+  }
+  try {
+    let dir = webDir;
+    for (;;) {
+      const dotGit = path.join(dir, ".git");
+      if (existsSync(dotGit)) {
+        if (statSync(dotGit).isDirectory()) {
+          return execFileSync("git", ["--git-dir", dotGit, "rev-parse", "HEAD"], {
+            encoding: "utf8",
+          }).trim();
+        }
+        const match = readFileSync(dotGit, "utf8").match(/^gitdir:\s*(.+)\s*$/m);
+        if (!match) return "";
+        let gitDir = match[1].trim();
+        const drive = gitDir.match(/^([A-Za-z]):\/(.*)$/);
+        if (drive && process.platform !== "win32") {
+          gitDir = `/mnt/${drive[1].toLowerCase()}/${drive[2]}`;
+        } else if (!path.isAbsolute(gitDir)) {
+          gitDir = path.resolve(dir, gitDir);
+        }
+        return execFileSync("git", ["--git-dir", gitDir, "rev-parse", "HEAD"], {
+          encoding: "utf8",
+        }).trim();
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) return "";
+      dir = parent;
+    }
+  } catch {
+    return "";
+  }
+}
+
 export default defineConfig(async ({ command }) => {
   const release =
     parseReleaseBuildFlag(process.env.RELEASE_BUILD) ||
@@ -264,6 +308,15 @@ export default defineConfig(async ({ command }) => {
   const loanEvidence = readLoanEvidence(release, testnetDeployment);
   if (release) requireEvidenceOnMarket(evidence, loanEvidence, deploymentText);
   const titleHistory = readTitleHistory(release, testnetDeployment);
+  const buildInfo = release
+    ? {
+        commit: currentGitCommit(),
+        market: MARKET_FILE === "fresh.json" ? "fresh" : "testnet",
+        poolId: testnetDeployment?.contracts.pool ?? "",
+        coverId: testnetDeployment?.contracts.cover ?? "",
+        builtAt: new Date().toISOString(),
+      }
+    : undefined;
   return {
   build: {
     rolldownOptions: {
@@ -297,6 +350,7 @@ export default defineConfig(async ({ command }) => {
     siteMeta({
       command,
       release,
+      buildInfo,
     }),
   ],
   };

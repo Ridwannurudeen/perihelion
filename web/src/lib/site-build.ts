@@ -19,6 +19,47 @@ export function parseReleaseBuildFlag(value: string | undefined): boolean {
   return true;
 }
 
+export interface ReleaseMarkerInput {
+  origin: string | null;
+  commit: string;
+  market: string;
+  poolId: string;
+  coverId: string;
+  builtAt: string;
+}
+
+export function buildReleaseMarker(input: ReleaseMarkerInput): string {
+  if (!input.origin || !/^https:\/\/[^/]+/.test(input.origin)) {
+    throw new Error("release marker needs an https origin");
+  }
+  if (!/^[0-9a-f]{40}$/.test(input.commit)) {
+    throw new Error(
+      `release marker needs the full 40-character commit hash, got "${input.commit}"`,
+    );
+  }
+  if (input.market !== "testnet" && input.market !== "fresh") {
+    throw new Error(`release marker market must be testnet or fresh, got "${input.market}"`);
+  }
+  if (!/^C[A-Z2-7]{55}$/.test(input.poolId)) {
+    throw new Error(`release marker pool id is not a contract id: "${input.poolId}"`);
+  }
+  if (!/^C[A-Z2-7]{55}$/.test(input.coverId)) {
+    throw new Error(`release marker cover id is not a contract id: "${input.coverId}"`);
+  }
+  if (Number.isNaN(Date.parse(input.builtAt))) {
+    throw new Error(`release marker builtAt is not a date: "${input.builtAt}"`);
+  }
+  return `${JSON.stringify({
+    release: true,
+    origin: input.origin,
+    commit: input.commit,
+    market: input.market,
+    poolId: input.poolId,
+    coverId: input.coverId,
+    builtAt: input.builtAt,
+  })}\n`;
+}
+
 /**
  * The one deployment file the whole site is built from: the console, the
  * status page, the live proofs and the evidence checks all read it.

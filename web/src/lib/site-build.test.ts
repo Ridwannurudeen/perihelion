@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildReleaseMarker,
   localDeploymentForBuild,
   marketFileForBuild,
   parseEvidenceForBuild,
@@ -205,6 +206,59 @@ describe("release build inputs", () => {
     expect(parseReleaseBuildFlag("1")).toBe(true);
     expect(() => parseReleaseBuildFlag("true")).toThrow(/RELEASE_BUILD/);
     expect(() => parseReleaseBuildFlag("0")).toThrow(/RELEASE_BUILD/);
+  });
+
+  it("records commit, market, pool, cover and build time in the release marker", () => {
+    const contracts = testnetDeploymentForBuild(VALID_DEPLOYMENT, true)!.contracts;
+    const marker = JSON.parse(
+      buildReleaseMarker({
+        origin: "https://release.example",
+        commit: "a".repeat(40),
+        market: "fresh",
+        poolId: contracts.pool,
+        coverId: contracts.cover,
+        builtAt: "2026-12-23T17:00:00.000Z",
+      }),
+    ) as Record<string, unknown>;
+    expect(marker).toEqual({
+      release: true,
+      origin: "https://release.example",
+      commit: "a".repeat(40),
+      market: "fresh",
+      poolId: contracts.pool,
+      coverId: contracts.cover,
+      builtAt: "2026-12-23T17:00:00.000Z",
+    });
+    expect(() =>
+      buildReleaseMarker({
+        origin: "https://release.example",
+        commit: "not-a-commit",
+        market: "fresh",
+        poolId: contracts.pool,
+        coverId: contracts.cover,
+        builtAt: "2026-12-23T17:00:00.000Z",
+      }),
+    ).toThrow(/40-character commit/);
+    expect(() =>
+      buildReleaseMarker({
+        origin: "https://release.example",
+        commit: "a".repeat(40),
+        market: "old",
+        poolId: contracts.pool,
+        coverId: contracts.cover,
+        builtAt: "2026-12-23T17:00:00.000Z",
+      }),
+    ).toThrow(/market must be testnet or fresh/);
+    expect(() =>
+      buildReleaseMarker({
+        origin: "https://release.example",
+        commit: "a".repeat(40),
+        market: "fresh",
+        poolId: "not-a-pool",
+        coverId: contracts.cover,
+        builtAt: "not-a-date",
+      }),
+    ).toThrow(/pool id/);
   });
 
   it("fails a release build when a leftover local.json is present", () => {
