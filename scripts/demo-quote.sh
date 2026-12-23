@@ -1210,6 +1210,20 @@ else
   write_active_file running
 fi
 
+preflight_demo_funding() {
+  local count=${1:-4} holder bal required deficit
+  [ "$count" -gt 0 ] || return 0
+  holder=$(addr "$HOLDER_KEY") || { echo "$HOLDER_KEY key is missing; cannot fund fresh demo accounts" >&2; return 1; }
+  bal=$(holder_xlm_stroops "$holder") || { echo "could not read $HOLDER_KEY $holder XLM balance from Horizon" >&2; return 1; }
+  required=$((count * ACCOUNT_FUNDING_STROOPS + HOLDER_FEE_BUDGET_STROOPS))
+  if [ "$bal" -lt "$required" ]; then
+    deficit=$((required - bal))
+    echo "insufficient $HOLDER_KEY XLM for fresh demo accounts: available $(fmt_amt "$bal") XLM, required $(fmt_amt "$required") XLM ($count accounts x $(fmt_amt "$ACCOUNT_FUNDING_STROOPS") XLM + $(fmt_amt "$HOLDER_FEE_BUDGET_STROOPS") XLM fee budget); deficit $(fmt_amt "$deficit") XLM" >&2
+    return 1
+  fi
+  echo "$HOLDER_KEY XLM preflight: available $(fmt_amt "$bal") XLM, required $(fmt_amt "$required") XLM for $count accounts at $(fmt_amt "$ACCOUNT_FUNDING_STROOPS") XLM each"
+}
+
 # Accounts: provider (authorized on GATED), four borrowers, and a stranger who
 # stays unauthorized.
 if [ "${ACCOUNTS_READY:-}" != 1 ]; then
