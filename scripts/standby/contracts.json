@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "notes": "Single place for the wasm files and SHA-256 hashes the standby scripts load and the verifier checks. Replace a reviewed standby file here and update its hash; no script hardcodes these hashes.",
+  "contracts": {
+    "guardedFeed": {
+      "wasm": "scripts/standby/contracts/guarded_feed.wasm",
+      "sha256": "4f64cfda6048472cc13ebcbe4bc9113e28278a75d7875ac115ea124495ae20b5",
+      "bytes": 11554
+    },
+    "standbyEscrow": {
+      "wasm": "scripts/standby/contracts/standby_escrow.wasm",
+      "sha256": "a17e148c4b1744ca7bfa214306ae385ddc729cf0a073b1217de39976e07d29c6",
+      "bytes": 28654
+    },
+    "standbyFactory": {
+      "wasm": "scripts/standby/contracts/standby_factory.wasm",
+      "sha256": "3cba0d0d1e7e282edd5d100bae3a9e8267c279f7d9970bbf17f94a647a434ca8",
+      "bytes": 6589
+    },
+    "standbyDesk": {
+      "wasm": "scripts/standby/contracts/standby_desk.wasm",
+      "sha256": "d463827bef61ff965f67cb1e4c7db7e1ebd970dc495b41a9dd7abb072bb9705d",
+      "bytes": 3577
+    },
+    "issuerController": {
+      "wasm": "scripts/standby/contracts/issuer_controller.wasm",
+      "sha256": "6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522",
+      "bytes": 4550
+    },
+    "localSource": {
+      "wasm": "scripts/standby/contracts/local_source.wasm",
+      "sha256": "ee45ddae155e7e4b2600dede382b34035ec504fbbd763759a5717f5b3a2f4fc3",
+      "bytes": 3798
+    }
+  }
+}
