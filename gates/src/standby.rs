@@ -796,7 +796,7 @@ mod on_the_guarded_feed {
         // so its source is one too many.
         let deep = |x: &Escrow| {
             let first = RelayClient::new(e, &chain.get_unchecked(0));
-            first.down(&chain.slice(1..DEPTH), &x.address);
+            first.try_down(&chain.slice(1..DEPTH), &x.address).is_ok()
         };
         let loans = [0, 1].map(|n| open(s, &terms(s, 700 * U), n));
         pass(s, 31 * DAY);
@@ -811,11 +811,12 @@ mod on_the_guarded_feed {
             let owed = st.cost + st.cost * 200 / 10_000;
             owed * U / st.buyer_shares
         };
+        assert!(!deep(&loans[0]));
         loans[0].finish();
         assert!((split(&loans[0]) - opening * 80 / 100).abs() < 10);
         pass(s, 6 * DAY);
         l.publish(NAV * 80 / 100);
-        deep(&loans[1]);
+        assert!(deep(&loans[1]));
         assert!((split(&loans[1]) - opening).abs() < 10);
     }
 
