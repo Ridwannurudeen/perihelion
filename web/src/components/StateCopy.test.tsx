@@ -260,7 +260,7 @@ describe("deployment state copy", () => {
     expect(localhost).not.toContain("—");
   });
 
-  it("names make demo NETWORK=testnet as the testnet deployment file writer", () => {
+  it("names make demo NETWORK=testnet MARKET=fresh as the testnet deployment file writer", () => {
     const rendered = renderToStaticMarkup(
       createElement(NotDeployed, {
         network: "testnet",
@@ -268,7 +268,7 @@ describe("deployment state copy", () => {
         onReload: () => undefined,
       }),
     );
-    expect(rendered).toContain("make demo NETWORK=testnet");
+    expect(rendered).toContain("make demo NETWORK=testnet MARKET=fresh");
     expect(rendered).toContain("covered-market demo on Stellar Testnet");
     expect(rendered).toContain("Stellar Testnet");
     expect(rendered).toContain("Varial (formerly Freighter)");
@@ -320,7 +320,7 @@ describe("deployment state copy", () => {
       }),
     );
     expect(rendered).toContain(
-      "A testnet demo run (<code>make demo NETWORK=testnet</code>) can add them to <code>titleEscrows</code>",
+      "A testnet demo run (<code>make demo NETWORK=testnet MARKET=fresh</code>) can add them to <code>titleEscrows</code>",
     );
     expect(rendered).not.toContain("ops demo");
   });
