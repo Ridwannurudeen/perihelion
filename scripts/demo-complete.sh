@@ -7,7 +7,7 @@
 # transaction, verifies the payout and only then records success.
 #
 # Usage: NETWORK=local RUN=<run> [REQUEST_TX=<hash>] scripts/demo-complete.sh
-#        make demo-complete NETWORK=local RUN=<run> REQUEST_TX=<hash>
+#        make demo-complete NETWORK=testnet MARKET=fresh RUN=<run> REQUEST_TX=<hash>
 set -euo pipefail
 
 NETWORK=${NETWORK:-}
@@ -38,6 +38,13 @@ case "$NETWORK" in
 esac
 SCRIPTS=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPTS/.." && pwd)
+# shellcheck source=tx-recovery.sh
+# shellcheck disable=SC1091
+source "$SCRIPTS/tx-recovery.sh"
+# shellcheck source=demo-lib.sh
+# shellcheck disable=SC1091
+source "$SCRIPTS/demo-lib.sh"
+select_demo_market || exit 2
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 if [ -f "$HOME/.cargo/env" ]; then
   # shellcheck disable=SC1091
@@ -49,20 +56,8 @@ if [ -z "$S" ]; then
 fi
 [ -n "$S" ] || { echo "stellar CLI not found; set STELLAR or install stellar-cli 30.0.1" >&2; exit 1; }
 export STELLAR="$S"
-preflight() {
-  local missing=0
-  command -v python3 >/dev/null || { echo "preflight: python3 is required" >&2; missing=1; }
-  if command -v python3 >/dev/null; then
-    python3 -c 'import cryptography' 2>/dev/null || {
-      echo "preflight: Python cryptography is missing; run: python3 -m pip install -r scripts/requirements.txt" >&2
-      missing=1
-    }
-  fi
-  command -v curl >/dev/null || { echo "preflight: curl is required" >&2; missing=1; }
-  [ "$missing" = 0 ] || exit 1
-}
-preflight
-RUNS_DIR=${PERIHELION_RUNS_DIR:-$ROOT/deployments/runs}
+preflight_demo
+RUNS_DIR=${PERIHELION_RUNS_DIR:-$(demo_runs_dir)}
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 if [ "$NETWORK" = testnet ]; then
@@ -171,6 +166,7 @@ mkdir -p "$PERIHELION_RECEIPTS_DIR"
 # shellcheck source=testnet/gate_a.sh
 # shellcheck disable=SC1091
 PERIHELION_GATE_A_MUTATING_SOURCE=1 source "$SCRIPTS/testnet/gate_a.sh"
+ADMIN_KEY="$KEY_PREFIX-admin"
 export STELLAR="$S"
 
 [[ $COVER_TARGET =~ ^C[A-Z2-7]{55}$ ]] || { echo "recorded cover '$COVER_TARGET' is not a contract id" >&2; exit 1; }
@@ -355,7 +351,7 @@ PY
   # Storage removal: re-simulating complete_redeem now must fail NoRedeemRequest (#11).
   local storage_err
   storage_err="$PERIHELION_RECEIPTS_DIR/complete-storage-check.err"
-  if "$S" contract invoke "${NET[@]}" --send=no --source tidelock-admin --id "$COVER_TARGET" -- \
+  if "$S" contract invoke "${NET[@]}" --send=no --source "$ADMIN_KEY" --id "$COVER_TARGET" -- \
     complete_redeem --holder "$HOLDER" >/dev/null 2>"$storage_err"; then
     echo "payout verification failed: Redeem(holder) storage entry still present after completion" >&2
     journal completion_verification_failed hash="$complete_hash" reason="storage entry still present"
@@ -434,6 +430,7 @@ PREVIOUS=$(python3 - "$PERIHELION_JOURNAL" "$NETWORK" "$COVER_TARGET" "$HOLDER" 
 import json, re, sys
 path, network, cover, holder, request_tx = sys.argv[1:6]
 attempts = {}
+failed_txs = set()
 try:
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -443,11 +440,21 @@ try:
                 # The journal separates a torn append before writing
                 # new entries. Only complete records authorize submission.
                 continue
-            if entry.get("label") != "complete_redeem" or entry.get("action") not in ("tx_signed", "tx_confirmed", "tx"):
+            if entry.get("label") != "complete_redeem":
+                continue
+            action = entry.get("action")
+            if action == "tx_failed":
+                failed_tx = str(entry.get("hash", ""))
+                if re.fullmatch(r"[0-9a-f]{64}", failed_tx):
+                    failed_txs.add(failed_tx)
+                continue
+            if action not in ("tx_signed", "tx_confirmed", "tx"):
                 continue
             h = str(entry.get("hash", ""))
             if not re.fullmatch(r"[0-9a-f]{64}", h):
                 continue
+            if action == "tx_confirmed":
+                failed_txs.discard(h)
             if not entry.get("holder") or not entry.get("requestTx"):
                 sys.exit(f"completion tx {h} is missing holder or request identity in {path}")
             if entry.get("requestTx") != request_tx:
@@ -462,6 +469,7 @@ try:
                     observed[name] = entry[name]
 except FileNotFoundError:
     pass
+attempts = {h: evidence for h, evidence in attempts.items() if h not in failed_txs}
 if len(attempts) > 1:
     sys.exit(f"multiple completion transactions for request {request_tx} in {path}; reconcile manually")
 if attempts:
@@ -479,11 +487,15 @@ terminal=$(request_terminal_event) || {
 
 if [ -n "$PREV_HASH" ]; then
   echo "Recovering previously signed completion tx $PREV_HASH from the run journal"
-  if ! tx_ledger_fields "$PREV_HASH"; then
-    journal tx_receipt_unavailable label=complete_redeem hash="$PREV_HASH"
-    echo "completion tx $PREV_HASH was already signed but its receipt is unavailable; not resubmitting" >&2
+  trc=0
+  tx_recover_unknown complete_redeem "$PREV_HASH" "$PERIHELION_RECEIPTS_DIR/complete_redeem.signed" || trc=$?
+  if [ "$trc" -eq 2 ] || [ "$trc" -eq 3 ]; then
+    PREV_HASH=""
+  elif [ "$trc" -ne 0 ]; then
     exit 1
   fi
+fi
+if [ -n "$PREV_HASH" ]; then
   PREV_LEDGER=$TX_LEDGER; PREV_AT=$TX_AT
   archive_receipt "$PREV_HASH" || true
   refresh_redeem_events || exit 1
@@ -501,7 +513,7 @@ SIM_STATE=""
 if [ "$terminal" = "none" ]; then
   sim_err="$PERIHELION_RECEIPTS_DIR/complete-precheck.err"
   journal simulation_start label=complete_redeem_precheck holder="$HOLDER"
-  if "$S" contract invoke "${NET[@]}" --send=no --source tidelock-admin --id "$COVER_TARGET" -- \
+  if "$S" contract invoke "${NET[@]}" --send=no --source "$ADMIN_KEY" --id "$COVER_TARGET" -- \
     complete_redeem --holder "$HOLDER" >"$PERIHELION_RECEIPTS_DIR/complete-precheck.out" 2>"$sim_err"; then
     SIM_STATE=ready
     journal simulation_ok label=complete_redeem_precheck
@@ -577,7 +589,7 @@ Redemption for holder $HOLDER is not ready yet.
   latest ledger   $latest_ledger
   time left       $remaining
 
-No transaction sent. Run "make demo-complete NETWORK=$NETWORK RUN=$RUN_ID" again at or after ledger $READY_LEDGER.
+No transaction sent. Run "make demo-complete $(demo_make_args) RUN=$RUN_ID" again at or after ledger $READY_LEDGER.
 EOF
   exit 1
 fi
@@ -585,7 +597,7 @@ if [ "$SIM_STATE" != "ready" ]; then
   echo "complete_redeem simulation did not succeed (state $SIM_STATE); refusing to submit" >&2
   exit 1
 fi
-CALLER_KEY=tidelock-admin
+CALLER_KEY=$ADMIN_KEY
 CALLER_ADDR=$(addr "$CALLER_KEY")
 if [ -n "$HOLDER_KEY" ] && [ "$("$S" keys address "$HOLDER_KEY" 2>/dev/null || true)" = "$HOLDER" ]; then
   CALLER_KEY=$HOLDER_KEY
@@ -614,7 +626,13 @@ journal tx_signed label=complete_redeem cover="$COVER_TARGET" holder="$HOLDER" r
 if ! "$S" tx send "${NET[@]}" <"$REDEEM_ENVELOPE" >"$PERIHELION_RECEIPTS_DIR/complete.out" 2>"$PERIHELION_RECEIPTS_DIR/complete.err"; then
   cat "$PERIHELION_RECEIPTS_DIR/complete.err" >&2
 fi
-if ! tx_ledger_fields "$signed_hash"; then
+trc=0
+tx_ledger_fields "$signed_hash" || trc=$?
+if [ "$trc" -eq 2 ]; then
+  journal tx_failed label=complete_redeem holder="$HOLDER" requestTx="$REQUEST_TX" hash="$signed_hash" status=FAILED
+  echo "completion tx $signed_hash failed on chain; not resubmitting automatically" >&2
+  exit 1
+elif [ "$trc" -ne 0 ]; then
   journal tx_receipt_unavailable label=complete_redeem hash="$signed_hash"
   echo "completion tx $signed_hash was signed but its receipt is unavailable; not resubmitting" >&2
   exit 1

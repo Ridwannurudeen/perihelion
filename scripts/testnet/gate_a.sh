@@ -9,6 +9,14 @@
 # NETWORK=local points the same stages at the ops-local network on port 8020
 # and keeps its state in gate_a.local.env, gate_a.local.txs and gate_a.local.log.
 #
+# NETWORK=testnet MARKET=fresh builds a second market on public testnet from
+# nothing: its own Blend stack, test dollar and shares, with USDC and NOTE as
+# the only reserves, a 14-decimal oracle and the issuer controller as the
+# shares' admin. Its state is fresh.env, fresh.txs and fresh.log, and its keys
+# are perihelion-fresh-*. NETWORK=local always builds this same layout. `all`
+# runs every fresh stage in order and can be repeated until it finishes;
+# controller, lifetimes and check are stages of a fresh market only.
+#
 # The covered-market stages run in this order:
 #   note_queue      queue NOTE_ADDR's reserve (index 2, l_factor 0) as admin
 #   note_apply      set_reserve for NOTE after the 7-day timestamp timelock
@@ -37,19 +45,49 @@ fi
 }
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$DIR/../.." && pwd)
+# shellcheck source=../tx-recovery.sh
+# shellcheck disable=SC1091
+source "$DIR/../tx-recovery.sh"
 RECEIPT_RETRIES=${PERIHELION_RECEIPT_RETRIES:-${PERIHELION_HORIZON_RETRIES:-15}}
+RECEIPT_DELAY=${PERIHELION_RECEIPT_DELAY:-1}
+POST_CHECK_RETRIES=${PERIHELION_POST_CHECK_RETRIES:-5}
+POST_CHECK_DELAY=${PERIHELION_POST_CHECK_DELAY:-2}
 case "$NETWORK" in
   testnet)
     NET=(--network testnet)
     CHAIN_NETWORK=testnet
     NETWORK_PASSPHRASE="Test SDF Network ; September 2015"
-    STATE=$DIR/gate_a.env
-    TXS=$DIR/gate_a.txs
-    LOG=$DIR/gate_a.log
+    case "${MARKET:-}" in
+      "")
+        FRESH_LAYOUT=0
+        KEY_PREFIX=tidelock
+        STATE=$DIR/gate_a.env
+        TXS=$DIR/gate_a.txs
+        LOG=$DIR/gate_a.log
+        ;;
+      fresh)
+        FRESH_LAYOUT=1
+        KEY_PREFIX=perihelion-$MARKET
+        STATE=$DIR/$MARKET.env
+        TXS=$DIR/$MARKET.txs
+        LOG=$DIR/$MARKET.log
+        LOCAL_FRIENDBOT=https://friendbot.stellar.org
+        ;;
+      *)
+        echo "MARKET must be empty or fresh (got '$MARKET')" >&2
+        exit 2
+        ;;
+    esac
     HORIZON=https://horizon-testnet.stellar.org
     RPC=https://soroban-testnet.stellar.org
     ;;
   local)
+    case "${MARKET:-}" in
+      "" | fresh) ;;
+      *) echo "MARKET must be empty or fresh (got '$MARKET')" >&2; exit 2 ;;
+    esac
+    FRESH_LAYOUT=1
+    KEY_PREFIX=tidelock
     local_state_dir=${LOCAL_STATE_DIR:-$DIR}
     CHAIN_NETWORK=${LOCAL_NETWORK_NAME:-ops-local}
     NET=(--network "$CHAIN_NETWORK")
@@ -74,9 +112,20 @@ if [ "${PERIHELION_GATE_A_MUTATING_SOURCE:-0}" = 1 ] ||
   exec {gate_lock}>"$STATE.lock"
   flock -x "$gate_lock"
 fi
+if [ "$NETWORK" = testnet ] && [ "$FRESH_LAYOUT" = 1 ]; then
+  # Only the state file may supply saved values: drop any that the shell
+  # inherited from work on another market.
+  # shellcheck disable=SC2046
+  unset STATE_MARKET $(grep -oE '\bsave(_contract)? [A-Z][A-Z0-9_]+' "${BASH_SOURCE[0]}" | awk '{ print $2 }' | sort -u) \
+    $(compgen -v GATE_INTENT_ || true)
+fi
 if [ -f "$STATE" ]; then
   # shellcheck disable=SC1090
   source "$STATE"
+fi
+if [ "$NETWORK" = testnet ] && [ "${STATE_MARKET:-}" != "${MARKET:-}" ] && { [ -s "$STATE" ] || [ -n "${STATE_MARKET:-}" ]; }; then
+  echo "$STATE belongs to market '${STATE_MARKET:-first testnet pool}', not '${MARKET:-first testnet pool}'; refusing to use it" >&2
+  exit 1
 fi
 
 # One recovery ledger exists per deployment state file. Every route that
@@ -264,7 +313,7 @@ deadline = time.time() + 20
 result = None
 while time.time() < deadline:
     try:
-        req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json"})
+        req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
         with urllib.request.urlopen(req, timeout=8) as response:
             payload = json.load(response)
         candidate = payload.get("result") or {}
@@ -335,7 +384,17 @@ PY
 
 ONE=10000000
 USDC_FOR_LENDING=$((500 * ONE))
-if [ "$NETWORK" = testnet ]; then
+HOLDER_USDC=$((1000 * ONE))
+if [ "$FRESH_LAYOUT" = 1 ]; then
+  # Enough for eight 1,000 USDC loans with their reserves, and for repeats.
+  USDC_FOR_LENDING=$((100000 * ONE))
+  HOLDER_USDC=$((100000 * ONE))
+  ORACLE_DECIMALS=${ORACLE_DECIMALS:-14}
+fi
+# The first testnet pool's oracle has 7 decimals; the cover needs 14 or more.
+ORACLE_DECIMALS=${ORACLE_DECIMALS:-7}
+NOTE_RESERVE_INDEX=$((2 - FRESH_LAYOUT))
+if [ "$FRESH_LAYOUT" = 0 ]; then
   # Official Blend v2 testnet deployment (blend-utils b05242df testnet.contracts.json).
   FACTORY=CDV6RX4CGPCOKGTBFS52V3LMWQGZN3LCQTXF5RVPOOCG4XVMHXQ4NTF6
   BACKSTOP=CBDVWXT433PRVTUNM56C3JREF3HIZHRBA64NB2C3B2UNCKIS65ZYCLZA
@@ -344,7 +403,7 @@ if [ "$NETWORK" = testnet ]; then
   USDC=CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU
   BLEND_ISSUER=GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56
 else
-  # Local market ids are saved in gate_a.local.env by stage local_blend.
+  # The market's own ids are saved in its state file by stage local_blend.
   FACTORY=${FACTORY:-}
   BACKSTOP=${BACKSTOP:-}
   COMET=${COMET:-}
@@ -375,6 +434,11 @@ finally:
 PY
   printf -v "$1" '%s' "$2"
 }
+if [ "$NETWORK" = testnet ] && [ "$FRESH_LAYOUT" = 1 ] && [ -n "${gate_lock:-}" ] && [ -z "${STATE_MARKET:-}" ]; then
+  save STATE_MARKET "$MARKET"
+fi
+# oracle_unit: 1.00 USD in the oracle's own decimals.
+oracle_unit() { printf '1%0*d\n' "$ORACLE_DECIMALS" 0; }
 save_contract() {
   [[ $2 =~ ^C[A-Z2-7]{55}$ ]] || { echo "$1 '$2' is not a contract id" >&2; return 1; }
   save "$1" "$2"
@@ -390,8 +454,9 @@ local_account_exists() {
   curl -sf -m 5 "$HORIZON/accounts/$1" >/dev/null 2>&1
 }
 
-# Fund a key from the local quickstart friendbot on port 8020. The RPC
-# advertises its container-internal port 8000, so use LOCAL_FRIENDBOT.
+# Fund a key from friendbot: the local quickstart's on port 8020 (its RPC
+# advertises the container-internal port 8000, so use LOCAL_FRIENDBOT), or the
+# public testnet one for a fresh market.
 local_friendbot_fund() {
   local key=$1 a body code attempt
   a=$(addr "$key") || return 1
@@ -404,20 +469,20 @@ local_friendbot_fund() {
       return 0
     fi
     if [ "$code" != "000" ] && [ "$code" -lt 500 ]; then
-      echo "local friendbot refused $key ($a): HTTP $code $(cat "$body")" >&2
+      echo "friendbot refused $key ($a): HTTP $code $(cat "$body")" >&2
       rm -f "$body"
       return 1
     fi
     sleep 1
   done
-  echo "local friendbot did not answer for $key ($a)" >&2
+  echo "friendbot did not answer for $key ($a)" >&2
   rm -f "$body"
   return 1
 }
 
 predict_id() {
   local salt=$1 out
-  out=$("$S" contract id wasm "${NET[@]}" --source-account tidelock-admin --salt "$salt" | tr -d '"\r\n ')
+  out=$("$S" contract id wasm "${NET[@]}" --source-account $KEY_PREFIX-admin --salt "$salt" | tr -d '"\r\n ')
   [[ $out =~ ^C[A-Z2-7]{55}$ ]] || { echo "could not derive contract id for salt $salt: '$out'" >&2; return 1; }
   printf '%s\n' "$out"
 }
@@ -548,7 +613,7 @@ if latest:
             if str(entry.get("attempt", "")) != latest:
                 continue
             action = entry.get("action")
-            if action in ("tx", "tx_confirmed"):
+            if action in ("tx", "tx_confirmed", "tx_signed"):
                 candidate = str(entry.get("hash", ""))
                 if re.fullmatch(r"[0-9a-f]{64}", candidate) and candidate != "0" * 64:
                     signed = candidate
@@ -594,6 +659,9 @@ GATE_OPERATIONS=(
   "pool_set_note|one|post_note_reserve"
   "gated_authorize_pool|one|post_gated_authorized"
   "gated_authorize_cover|repeat|post_gated_authorized"
+  "gated_set_admin|one|post_gated_admin"
+  "controller_approve_cover|repeat|post_gated_authorized"
+  "lifetimes_extend|repeat|post_lifetimes"
   "pool_propose_governor|one|post_governor_proposal"
   "governor_accept_admin|one|post_governor_accept"
   "pool_set_status_0|repeat|post_pool_status"
@@ -629,9 +697,9 @@ gate_operation() {
 
 horizon_account_json() {
   local address=$1 attempt
-  for attempt in 1 2 3 4 5; do
+  for attempt in $(seq 1 "$RECEIPT_RETRIES"); do
     if curl -sf -m 10 "$HORIZON/accounts/$address" 2>/dev/null; then return 0; fi
-    [ "$attempt" -eq 5 ] || sleep 1
+    [ "$attempt" -eq "$RECEIPT_RETRIES" ] || sleep "$RECEIPT_DELAY"
   done
   return 1
 }
@@ -641,9 +709,9 @@ post_sac_deploy() {
   case "$label" in
     usdc_sac_deploy) asset="USDC:$BLEND_ISSUER" ;;
     blnd_sac_deploy) asset="BLND:$BLEND_ISSUER" ;;
-    gated_sac_deploy) asset="TGATE:$(addr tidelock-gissuer)" ;;
+    gated_sac_deploy) asset="TGATE:$(addr $KEY_PREFIX-gissuer)" ;;
     probe_sac_deploy) asset="TPROBE:$(addr tidelock-pissuer)" ;;
-    cash_sac_deploy) asset="TCASH:$(addr tidelock-admin)" ;;
+    cash_sac_deploy) asset="TCASH:$(addr $KEY_PREFIX-admin)" ;;
     *) return 1 ;;
   esac
   id=$("$S" contract id asset "${NET[@]}" --asset "$asset" | tr -d '"\r\n ') || return 1
@@ -667,7 +735,7 @@ import json, sys, urllib.request
 rpc, key_xdr = sys.argv[1:]
 body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getLedgerEntries", "params": {"keys": [key_xdr]}}).encode()
 try:
-    req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
     with urllib.request.urlopen(req, timeout=20) as response:
         payload = json.load(response)
 except Exception:
@@ -677,8 +745,21 @@ if payload.get("error"):
 result = payload.get("result")
 if not isinstance(result, dict):
     sys.exit(1)
-entries = result.get("entries") or []
-sys.exit(0 if entries and entries[0].get("xdr") else 2)
+latest = result.get("latestLedger")
+if type(latest) is not int or latest <= 0:
+    sys.exit(1)
+entries = result.get("entries")
+if not isinstance(entries, list):
+    sys.exit(1)
+if not entries:
+    sys.exit(2)
+entry = entries[0]
+if not isinstance(entry, dict) or not entry.get("xdr"):
+    sys.exit(1)
+live = entry.get("liveUntilLedgerSeq")
+if type(live) is not int:
+    sys.exit(1)
+sys.exit(0 if live > latest else 2)
 PY
 }
 
@@ -686,6 +767,30 @@ post_wasm_upload() {
   local label=$1 hash=$2 wasm
   wasm=$(recover_gate_output "$label" "$hash") || return 1
   post_wasm_live "$wasm"
+}
+
+# upload_wasm_once LABEL WASM: print the wasm hash, skipping the CLI upload
+# when that code is already live; an unreadable RPC stops the run.
+upload_wasm_once() {
+  local label=$1 wasm=$2 built rc h
+  built=$(sha256sum "$wasm" | awk '{print $1}') || return 1
+  [[ $built =~ ^[0-9a-f]{64}$ ]] || { echo "$label: cannot hash wasm $wasm" >&2; return 1; }
+  rc=0
+  post_wasm_live "$built" || rc=$?
+  case "$rc" in
+    0)
+      echo "## $label wasm $built is already live; skipping upload" >&2
+      printf '%s\n' "$built"
+      ;;
+    2)
+      h=$(run "$label" upload_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --wasm "$wasm") || return 1
+      printf '%s\n' "$h"
+      ;;
+    *)
+      echo "## $label cannot read RPC to check whether wasm $built is live; stopping" >&2
+      return 1
+      ;;
+  esac
 }
 
 post_contract_deploy() {
@@ -719,7 +824,7 @@ post_contract_deploy() {
 post_issuer_flags() {
   local label=$1 key account body
   case "$label" in
-    gated_issuer_flags) key=tidelock-gissuer ;;
+    gated_issuer_flags) key=$KEY_PREFIX-gissuer ;;
     probe_issuer_flags) key=tidelock-pissuer ;;
     *) return 1 ;;
   esac
@@ -735,10 +840,10 @@ raise SystemExit(0 if ok else 2)
 
 trustline_spec() {
   case "$1" in
-    whale_trust_usdc) printf '%s %s %s\n' tidelock-whale USDC "$BLEND_ISSUER" ;;
-    whale_trust_blnd) printf '%s %s %s\n' tidelock-whale BLND "$BLEND_ISSUER" ;;
-    holder_trust_tgate) printf '%s %s %s\n' tidelock-holder TGATE "$(addr tidelock-gissuer)" ;;
-    holder_trust_usdc) printf '%s %s %s\n' tidelock-holder USDC "$BLEND_ISSUER" ;;
+    whale_trust_usdc) printf '%s %s %s\n' $KEY_PREFIX-whale USDC "$BLEND_ISSUER" ;;
+    whale_trust_blnd) printf '%s %s %s\n' $KEY_PREFIX-whale BLND "$BLEND_ISSUER" ;;
+    holder_trust_tgate) printf '%s %s %s\n' $KEY_PREFIX-holder TGATE "$(addr $KEY_PREFIX-gissuer)" ;;
+    holder_trust_usdc) printf '%s %s %s\n' $KEY_PREFIX-holder USDC "$BLEND_ISSUER" ;;
     u1_trust) printf '%s %s %s\n' tidelock-u1 TPROBE "$(addr tidelock-pissuer)" ;;
     u2_trust) printf '%s %s %s\n' tidelock-u2 TPROBE "$(addr tidelock-pissuer)" ;;
     u3_trust) printf '%s %s %s\n' tidelock-u3 TPROBE "$(addr tidelock-pissuer)" ;;
@@ -771,7 +876,7 @@ sys.exit(2)
 post_trustline_authorized() {
   local label=$1 key code issuer account body
   case "$label" in
-    holder_authorize) key=tidelock-holder; code=TGATE; issuer=$(addr tidelock-gissuer) ;;
+    holder_authorize) key=$KEY_PREFIX-holder; code=TGATE; issuer=$(addr $KEY_PREFIX-gissuer) ;;
     u1_authorize) key=tidelock-u1; code=TPROBE; issuer=$(addr tidelock-pissuer) ;;
     u2_authorize) key=tidelock-u2; code=TPROBE; issuer=$(addr tidelock-pissuer) ;;
     u3_authorize) key=tidelock-u3; code=TPROBE; issuer=$(addr tidelock-pissuer) ;;
@@ -797,10 +902,10 @@ post_token_balance() {
   local label=$1 token key min account value
   min=$((1000 * ONE))
   case "$label" in
-    whale_blnd_mint) token=$BLND; key=tidelock-whale; min=$((120000000 * ONE)) ;;
-    whale_usdc_mint) token=$USDC; key=tidelock-whale; min=$((3000000 * ONE)) ;;
-    local_holder_usdc_mint) token=$USDC; key=tidelock-holder; min=$((1000 * ONE)) ;;
-    holder_mint_tgate) token=$GATED; key=tidelock-holder; min=$((1000 * ONE)) ;;
+    whale_blnd_mint) token=$BLND; key=$KEY_PREFIX-whale; min=$((120000000 * ONE)) ;;
+    whale_usdc_mint) token=$USDC; key=$KEY_PREFIX-whale; min=$((3000000 * ONE)) ;;
+    local_holder_usdc_mint) token=$USDC; key=$KEY_PREFIX-holder; min=$HOLDER_USDC ;;
+    holder_mint_tgate) token=$GATED; key=$KEY_PREFIX-holder; min=$((1000 * ONE)) ;;
     u1_topup_for_offer) token=$PROBE; key=tidelock-u1; min=$((1000 * ONE)) ;;
     u1_topup_case1) token=$PROBE; key=tidelock-u1; min=$((1000 * ONE)) ;;
     u2_topup_case2) token=$PROBE; key=tidelock-u2; min=$((1000 * ONE)) ;;
@@ -903,6 +1008,15 @@ post_set_reserve() {
   esac
 }
 
+post_gated_admin() {
+  local value
+  value=$(view_checked "$GATED" admin) || return 1
+  value=$(printf '%s' "$value" | tr -d '"\r\n ')
+  [ -n "${CONTROLLER:-}" ] || return 1
+  [ "$value" = "$CONTROLLER" ] && return 0
+  return 2
+}
+
 post_note_reserve() {
   local rc
   verify_frozen_note_queue || return 1
@@ -919,7 +1033,7 @@ post_gated_authorized() {
   local label=$1 target value
   case "$label" in
     gated_authorize_pool) target=${POOL:-} ;;
-    gated_authorize_cover) target=${COVER:-} ;;
+    gated_authorize_cover | controller_approve_cover) target=${COVER:-} ;;
     *) return 1 ;;
   esac
   [ -n "${GATED:-}" ] && [ -n "$target" ] || return 1
@@ -933,15 +1047,19 @@ post_gated_authorized() {
 }
 
 post_oracle_data() {
-  local label=$1 value
+  local label=$1 value decimals
   [ -n "${ORACLE:-}" ] || return 1
+  decimals=$(view_checked "$ORACLE" decimals) || return 1
+  [ "$(printf '%s' "$decimals" | tr -d '"\r\n ')" = "$ORACLE_DECIMALS" ] || return 2
   value=$(view_checked "$ORACLE" assets) || return 1
-  python3 - "$label" "$USDC" "$GATED" "${NOTE_ADDR:-}" "$value" <<'PY'
+  python3 - "$label" "$USDC" "$GATED" "${NOTE_ADDR:-}" "$value" "$FRESH_LAYOUT" <<'PY'
 import json, sys
-label, usdc, gated, note, raw = sys.argv[1:]
+label, usdc, gated, note, raw, fresh = sys.argv[1:]
 assets = json.loads(raw)
 if not isinstance(assets, list):
     sys.exit(1)
+if fresh == "1":
+    sys.exit(0 if assets == [{"Stellar": usdc}, {"Stellar": note}] else 2)
 present = {next(iter(a.values())) for a in assets if isinstance(a, dict) and len(a) == 1 and next(iter(a)) == "Stellar"}
 required = {usdc, gated}
 if label == "oracle_set_note_data":
@@ -956,12 +1074,13 @@ post_oracle_price() {
   local label=$1 asset value price mismatch=0
   local -a assets=("$USDC" "$GATED")
   [ "$label" != "oracle_set_note_price" ] || assets+=("$NOTE_ADDR")
+  [ "$FRESH_LAYOUT" = 0 ] || assets=("$USDC" "$NOTE_ADDR")
   [ -n "${ORACLE:-}" ] || return 1
   for asset in "${assets[@]}"; do
     [ -n "$asset" ] || return 1
     value=$(view "$ORACLE" lastprice --asset "{\"Stellar\":\"$asset\"}") || return 1
     price=$(printf '%s' "$value" | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["price"]))') || return 1
-    [ "$price" = "$ONE" ] || mismatch=1
+    [ "$price" = "$(oracle_unit)" ] || mismatch=1
   done
   [ "$mismatch" -eq 0 ] && return 0
   return 2
@@ -984,7 +1103,7 @@ position_index() {
 
 post_pool_supply() {
   local whale pos idx
-  whale=$(addr tidelock-whale) || return 1
+  whale=$(addr $KEY_PREFIX-whale) || return 1
   pos=$(view "$POOL" get_positions --address "$whale") || return 1
   idx=$(position_index "$USDC") || return 1
   python3 - "$pos" "$idx" <<'PY'
@@ -998,7 +1117,7 @@ PY
 
 post_pool_borrow() {
   local holder pos gidx uidx
-  holder=$(addr tidelock-holder) || return 1
+  holder=$(addr $KEY_PREFIX-holder) || return 1
   pos=$(view "$POOL" get_positions --address "$holder") || return 1
   gidx=$(position_index "$GATED") || return 1
   uidx=$(position_index "$USDC") || return 1
@@ -1014,7 +1133,7 @@ PY
 
 post_governor_proposal() {
   local label=$1 hash=$2 admin
-  admin=$(addr tidelock-admin) || return 1
+  admin=$(addr $KEY_PREFIX-admin) || return 1
   verify_governor_proposal "$hash" "$admin"
 }
 
@@ -1031,7 +1150,7 @@ post_comet_init() {
   local value expected
   value=$(view "$COMET" get_controller) || return 1
   value=$(printf '%s' "$value" | tr -d '"\r\n ')
-  expected=$(addr tidelock-whale) || return 1
+  expected=$(addr $KEY_PREFIX-whale) || return 1
   [ "$value" = "$expected" ] && return 0
   return 2
 }
@@ -1055,7 +1174,7 @@ post_blnd_set_admin() {
 
 post_comet_join() {
   local value
-  value=$(view "$COMET" balance --id "$(addr tidelock-whale)") || return 1
+  value=$(view "$COMET" balance --id "$(addr $KEY_PREFIX-whale)") || return 1
   value=$(printf '%s' "$value" | tr -d '"\r\n ')
   [[ $value =~ ^[0-9]+$ ]] || return 1
   [ "$value" -gt 0 ] && return 0
@@ -1070,6 +1189,17 @@ post_backstop_deposit() {
   return 2
 }
 
+post_check() {
+  local label=$1 hash=$2 fn=$3 attempt rc=0
+  for attempt in $(seq 1 "$POST_CHECK_RETRIES"); do
+    rc=0
+    "$fn" "$label" "$hash" || rc=$?
+    if [ "$rc" -eq 0 ]; then return 0; fi
+    if [ "$attempt" -lt "$POST_CHECK_RETRIES" ]; then sleep "$POST_CHECK_DELAY"; fi
+  done
+  return "$rc"
+}
+
 # run LABEL CMD...: reconcile a previous attempt before the CLI can submit.
 # The CLI's stderr reaches the durable log before broadcast, and receipt and
 # output recovery use the signed hash rather than retrying the submission.
@@ -1077,8 +1207,12 @@ run() {
   local label=$1
   shift
   local op kind fn JOURNAL=${JOURNAL:-$LOG.journal.jsonl}
-  local var="" intent="" opkey="" identity="" attempt="" h="" failed=0 legacy=0 pending rc receipt ledger post_rc=0
+  local var="" intent="" opkey="" identity="" attempt="" h="" failed=0 legacy=0 pending rc receipt ledger post_rc=0 recovered=""
+  local recover_new_output=0
+  case "${1:-}" in upload_with_fee_margin | deploy_with_fee_margin | asset_deploy_with_fee_margin) recover_new_output=1 ;; esac
   local operation_identity="" operation_opkey="" operation_attempt=""
+  local envelope_path
+  envelope_path="$(dirname "$STATE")/submissions/$(basename "$STATE")/$label.signed"
   op=$(gate_operation "$label") || {
     echo "run: operation label '$label' has no postcondition in GATE_OPERATIONS" >&2
     return 1
@@ -1120,25 +1254,62 @@ run() {
   operation_attempt=$attempt
   if [ -n "$h" ]; then
     record_gate_hash "$label" "$h" || return 1
-    receipt=""
-    if receipt=$(horizon_tx_json "$h"); then rc=0; else rc=$?; fi
-    if [ "$rc" -eq 0 ]; then
-      ledger=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["ledger"])' <<<"$receipt") || return 1
-      journal tx_confirmed label="$label" hash="$h" ledger="$ledger" \
-        identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
-      archive_receipt "$h" "$ledger" || true
-      if [ "$legacy" = 1 ] && [ "$kind" = repeat ]; then
-        # A legacy log has no persisted intent, so it is evidence of an earlier
-        # repeatable operation, not the current invocation's attempt.
-        h=""
-      elif "$fn" "$label" "$h"; then
-        journal action_done label="$label" status=ok \
+    if [ "$legacy" = 1 ]; then
+      receipt=""
+      if receipt=$(horizon_tx_json "$h"); then rc=0; else rc=$?; fi
+      if [ "$rc" -eq 0 ]; then
+        ledger=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["ledger"])' <<<"$receipt") || return 1
+        journal tx_confirmed label="$label" hash="$h" ledger="$ledger" \
           identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
-        recover_gate_output "$label" "$h"
-        return $?
+        archive_receipt "$h" "$ledger" || true
+        if [ "$kind" = repeat ]; then
+          # A legacy log has no persisted intent, so it is evidence of an earlier
+          # repeatable operation, not the current invocation's attempt.
+          h=""
+        else
+          post_rc=0
+          post_check "$label" "$h" "$fn" || post_rc=$?
+          if [ "$post_rc" -eq 0 ]; then
+            journal action_done label="$label" status=ok \
+              identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
+            recover_gate_output "$label" "$h"
+            return $?
+          elif [ "$post_rc" -eq 2 ]; then
+            echo "## $label has a successful receipt for tx $h but its live postcondition $fn does not hold; refusing to resubmit a one-time operation" >&2
+            return 1
+          else
+            echo "## $label cannot verify live postcondition $fn for tx $h (rc=$post_rc); refusing another submission" >&2
+            return 1
+          fi
+        fi
+      elif [ "$rc" -eq 2 ]; then
+        journal tx_failed label="$label" hash="$h" \
+          identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
+        h=""
       else
-        post_rc=$?
-        if [ "$post_rc" -eq 2 ]; then
+        echo "## $label has an unresolved legacy transaction $h; refusing another submission" >&2
+        return 1
+      fi
+    else
+      local -a recovery_fields=()
+      if [ -n "${operation_identity:-}" ] || [ -n "${operation_opkey:-}" ] || [ -n "${operation_attempt:-}" ]; then
+        recovery_fields=(identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}")
+      fi
+      rc=0
+      tx_recover_unknown "$label" "$h" "$envelope_path" "${recovery_fields[@]}" || rc=$?
+      if [ "$rc" -eq 0 ]; then
+        ledger=$TX_LEDGER
+        journal tx_confirmed label="$label" hash="$h" ledger="$ledger" \
+          identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
+        archive_receipt "$h" "$ledger" || true
+        post_rc=0
+        post_check "$label" "$h" "$fn" || post_rc=$?
+        if [ "$post_rc" -eq 0 ]; then
+          journal action_done label="$label" status=ok \
+            identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
+          recover_gate_output "$label" "$h"
+          return $?
+        elif [ "$post_rc" -eq 2 ]; then
           if [ "$kind" = repeat ]; then
             echo "## $label live postcondition $fn no longer holds for tx $h; clearing intent and renewing repeatable operation" >&2
             clear_gate_intent "$label" || return 1
@@ -1152,18 +1323,12 @@ run() {
           echo "## $label cannot verify live postcondition $fn for tx $h (rc=$post_rc); refusing another submission" >&2
           return 1
         fi
-      fi
-    elif [ "$rc" -eq 2 ]; then
-      journal tx_failed label="$label" hash="$h" \
-        identity="${operation_identity:-}" opKey="${operation_opkey:-}" attempt="${operation_attempt:-}" || return 1
-      h=""
-    else
-      if [ "$legacy" = 1 ]; then
-        echo "## $label has an unresolved legacy transaction $h; refusing another submission" >&2
+      elif [ "$rc" -eq 2 ] || [ "$rc" -eq 3 ]; then
+        h=""
       else
         echo "## $label has an unresolved transaction $h; refusing another submission" >&2
+        return 1
       fi
-      return 1
     fi
   fi
   if [ "$kind" = repeat ]; then
@@ -1183,9 +1348,13 @@ run() {
   journal action_start label="$label" identity="$identity" opKey="$opkey" attempt="$attempt" || return 1
   printf '\n## %s transmitting attempt=%s\n' "$label" "$attempt" >>"$LOG" || return 1
   local start out new_hash
+  mkdir -p "$(dirname "$envelope_path")" || return 1
+  rm -f "$envelope_path"
   start=$(wc -l <"$LOG")
   out=$(mktemp) || return 1
-  if "$@" >"$out" 2>>"$LOG"; then rc=0; else rc=$?; fi
+  if PERIHELION_TX_LABEL="$label" TX_ENVELOPE_PATH="$envelope_path" \
+    PERIHELION_GATE_IDENTITY="$identity" PERIHELION_GATE_OPKEY="$opkey" PERIHELION_GATE_ATTEMPT="$attempt" \
+    "$@" >"$out" 2>>"$LOG"; then rc=0; else rc=$?; fi
   new_hash=$(gate_log_hash "$label" "$attempt")
   if [ -n "$new_hash" ]; then record_gate_hash "$label" "$new_hash" || return 1; fi
   if [ "$rc" -ne 0 ]; then
@@ -1208,7 +1377,7 @@ run() {
     return 1
   fi
   post_rc=0
-  "$fn" "$label" "$new_hash" || post_rc=$?
+  post_check "$label" "$new_hash" "$fn" || post_rc=$?
   if [ "$post_rc" -ne 0 ]; then
     rm -f "$out"
     if [ "$post_rc" -eq 2 ]; then
@@ -1219,7 +1388,20 @@ run() {
     return 1
   fi
   journal action_done label="$label" status=ok identity="$identity" opKey="$opkey" attempt="$attempt" || return 1
-  cat "$out"
+  if [ "$recover_new_output" = 1 ]; then
+    if recovered=$(recover_gate_output "$label" "$new_hash"); then
+      if [ -n "$recovered" ]; then
+        printf '%s\n' "$recovered"
+      else
+        cat "$out"
+      fi
+    else
+      rm -f "$out"
+      return 1
+    fi
+  else
+    cat "$out"
+  fi
   rm -f "$out"
 }
 
@@ -1233,6 +1415,24 @@ entry = (release.get("templates") or {}).get(sys.argv[2]) or {}
 value = entry.get("sha256", "")
 print(value)
 PY
+}
+
+# release_wasm PACKAGE TEMPLATE: print the path of the package's build after
+# checking it against deployments/release.json, building only when needed.
+release_wasm() {
+  local package=$1 want built target=${CARGO_TARGET_DIR:-$HOME/perihelion-target} wasm
+  wasm=$target/wasm32v1-none/release/${package//-/_}.wasm
+  want=$(release_template_hash "$2") || return 1
+  [[ $want =~ ^[0-9a-f]{64}$ ]] || { echo "release manifest has no pinned $2 hash" >&2; return 1; }
+  if [ ! -f "$wasm" ] || [ "$(sha256sum "$wasm" | awk '{print $1}')" != "$want" ]; then
+    (cd "$ROOT" && CARGO_TARGET_DIR=$target "$S" contract build --locked --package "$package") >&2 || return 1
+  fi
+  built=$(sha256sum "$wasm" | awk '{print $1}') || return 1
+  if [ "$built" != "$want" ]; then
+    echo "$package artifact digest $built does not match release manifest $want" >&2
+    return 1
+  fi
+  printf '%s\n' "$wasm"
 }
 
 # classify_contract_hash ADDR: prints the deployed wasm hash and returns 0 when
@@ -1262,9 +1462,254 @@ lookup_contract_wasm_hash() {
   return 1
 }
 
-invoke() { local label=$1 src=$2 id=$3; shift 3; run "$label" "$S" contract invoke "${NET[@]}" --source "$src" --id "$id" -- "$@"; }
-view() { local id=$1; shift; "$S" contract invoke "${NET[@]}" --source tidelock-admin --send=no --id "$id" -- "$@" 2>/dev/null; }
-num() { view "$@" | tr -d '"'; }
+# bump_contract_tx_json IN OUT: raise the refundable resource fee by half (at
+# least 1,000,000 stroops) so state changes after simulation fit the budget.
+bump_contract_tx_json() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+MAX_MARGIN = 500_000_000
+with open(sys.argv[1], encoding="utf-8") as f:
+    envelope = json.load(f)
+tx = envelope["tx"]["tx"]
+base = int(tx["ext"]["v1"]["resource_fee"])
+margin = max(base // 2, 1000000)
+if margin > MAX_MARGIN:
+    raise SystemExit(f"fee margin {margin} stroops for resource fee {base} exceeds cap {MAX_MARGIN} stroops; refusing to sign")
+tx["ext"]["v1"]["resource_fee"] = str(base + margin)
+tx["fee"] += margin
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump(envelope, f)
+PY
+}
+
+command_source_value() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --source|--source-account)
+        [ $# -ge 2 ] || return 1
+        printf '%s\n' "$2"
+        return 0
+        ;;
+      --source=*|--source-account=*)
+        printf '%s\n' "${1#*=}"
+        return 0
+        ;;
+    esac
+    shift
+  done
+  return 1
+}
+
+# check_auth_signed TX_JSON: refuse a transaction with an address authorization
+# entry that nobody signed. It would only fail on chain and still cost a fee.
+check_auth_signed() {
+  python3 - "$1" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    tx = json.load(f)["tx"]["tx"]
+unsigned = []
+for op in tx.get("operations") or []:
+    for entry in ((op.get("body") or {}).get("invoke_host_function") or {}).get("auth") or []:
+        creds = entry.get("credentials")
+        if creds == "source_account":
+            continue
+        address = creds.get("address") if isinstance(creds, dict) else None
+        if not isinstance(address, dict) or not (isinstance(address.get("signature"), dict) and address["signature"].get("vec")):
+            unsigned.append(str(address.get("address") if isinstance(address, dict) else creds))
+if unsigned:
+    raise SystemExit("refusing to send: authorization is not signed for " + ", ".join(unsigned))
+PY
+}
+
+# sign_send_contract_tx MODE ARGS: shared build-only path for contract invoke,
+# upload, deploy and asset deploy. It simulates, raises the refundable fee
+# margin, signs, saves the envelope before journaling tx_signed with the gate
+# identity, prints the signing hash and sends the same envelope.
+# `--extra-signer KEY` before the `--` signs that key's authorization entry too;
+# escrow.open needs the buyer's next to the borrower's.
+sign_send_contract_tx() {
+  local mode=$1
+  shift
+  local source="" h rc=0 signer
+  local -a args=() build=() signers=()
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do
+    if [ "$1" = --extra-signer ]; then
+      [ -n "${2:-}" ] || { echo "sign_send_contract_tx: --extra-signer needs a key name" >&2; return 1; }
+      signers+=("$2")
+      shift 2
+    else
+      args+=("$1")
+      shift
+    fi
+  done
+  args+=("$@")
+  set -- "${args[@]}"
+  source=$(command_source_value "$@") || { echo "sign_send_contract_tx: --source is required" >&2; return 1; }
+  case "$mode" in
+    invoke) build=(contract invoke --build-only "${args[@]}") ;;
+    upload) build=(contract upload --build-only "${args[@]}") ;;
+    deploy) build=(contract deploy --build-only "${args[@]}") ;;
+    asset_deploy) build=(contract asset deploy --build-only "${args[@]}") ;;
+    extend) ;;
+    *) echo "sign_send_contract_tx: unknown mode '$mode'" >&2; return 1 ;;
+  esac
+  local tmp
+  tmp=$(mktemp -d) || return 1
+  if [ "$mode" = extend ]; then
+    build=(build_extend_tx "$source")
+  else
+    build=("$S" "${build[@]}")
+  fi
+  if ! "${build[@]}" >"$tmp/bare" 2>"$tmp/build.err"; then
+    cat "$tmp/build.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! tr -d '\r\n' <"$tmp/bare" | "$S" tx simulate "${NET[@]}" --source-account "$source" \
+    >"$tmp/sim" 2>"$tmp/sim.err"; then
+    cat "$tmp/sim.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! tr -d '\r\n' <"$tmp/sim" | "$S" tx decode --output json >"$tmp/sim.json" 2>"$tmp/decode.err"; then
+    cat "$tmp/decode.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! bump_contract_tx_json "$tmp/sim.json" "$tmp/bumped.json" 2>"$tmp/bump.err"; then
+    cat "$tmp/bump.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  for signer in "${signers[@]}"; do
+    if ! STELLAR="$S" python3 "$DIR/../soroban_auth.py" "$signer" "$tmp/bumped.json" \
+      --network "$CHAIN_NETWORK" --network-passphrase "$NETWORK_PASSPHRASE" \
+      >"$tmp/auth.json" 2>"$tmp/auth.err"; then
+      cat "$tmp/auth.err" >&2
+      rm -rf "$tmp"
+      return 1
+    fi
+    mv "$tmp/auth.json" "$tmp/bumped.json"
+  done
+  if ! check_auth_signed "$tmp/bumped.json"; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! "$S" tx encode --input json "$tmp/bumped.json" >"$tmp/bumped" 2>"$tmp/encode.err"; then
+    cat "$tmp/encode.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! tr -d '\r\n' <"$tmp/bumped" | "$S" tx sign "${NET[@]}" --sign-with-key "$source" \
+    >"$tmp/signed" 2>"$tmp/sign.err"; then
+    cat "$tmp/sign.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! h=$("$S" tx hash "${NET[@]}" <"$tmp/signed" 2>"$tmp/hash.err" | tr -d '\r\n'); then
+    cat "$tmp/hash.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if [[ ! $h =~ ^[0-9a-f]{64}$ ]]; then
+    echo "sign_send_contract_tx: invalid transaction hash '$h'" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if [ -n "${TX_ENVELOPE_PATH:-}" ]; then
+    if ! mkdir -p "$(dirname "$TX_ENVELOPE_PATH")" || ! cp "$tmp/signed" "$TX_ENVELOPE_PATH"; then
+      rm -rf "$tmp"
+      return 1
+    fi
+  fi
+  local -a journal_fields=(label="${PERIHELION_TX_LABEL:-}" hash="$h")
+  if [ -n "${PERIHELION_GATE_IDENTITY:-}" ] || [ -n "${PERIHELION_GATE_OPKEY:-}" ] || [ -n "${PERIHELION_GATE_ATTEMPT:-}" ]; then
+    journal_fields+=(identity="${PERIHELION_GATE_IDENTITY:-}" opKey="${PERIHELION_GATE_OPKEY:-}" attempt="${PERIHELION_GATE_ATTEMPT:-}")
+  fi
+  if ! journal tx_signed "${journal_fields[@]}"; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  printf 'Signing transaction: %s\n' "$h" >&2
+  "$S" tx send "${NET[@]}" <"$tmp/signed" || rc=$?
+  rm -rf "$tmp"
+  return "$rc"
+}
+
+# invoke_with_fee_margin ARGS: contract invoke with a resource fee margin from
+# a fresh simulation. The unused refundable part is returned on commit.
+invoke_with_fee_margin() { sign_send_contract_tx invoke "$@"; }
+upload_with_fee_margin() { sign_send_contract_tx upload "$@"; }
+deploy_with_fee_margin() { sign_send_contract_tx deploy "$@"; }
+asset_deploy_with_fee_margin() { sign_send_contract_tx asset_deploy "$@"; }
+extend_with_fee_margin() { sign_send_contract_tx extend "$@"; }
+
+invoke() {
+  local label=$1 src=$2 id=$3 out
+  shift 3
+  out=$(run "$label" invoke_with_fee_margin "${NET[@]}" --source "$src" --id "$id" -- "$@") || return 1
+  case "$out" in
+    '{'*)
+      printf '%s' "$out" | python3 -c '
+import json, sys
+def scalar(value):
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        return int(value) if value.lstrip("-").isdigit() else value
+    if isinstance(value, dict):
+        for key in ("i128", "u128", "i64", "u64", "u32", "i32"):
+            if key in value:
+                return int(value[key])
+        for key in ("string", "symbol", "address", "bytes"):
+            if key in value:
+                return value[key]
+        if "vec" in value:
+            return [scalar(x) for x in value["vec"]]
+        if "map" in value:
+            return {str(scalar(e.get("key"))): scalar(e.get("val")) for e in value["map"]}
+    return value
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+meta = data.get("result_meta") or {}
+version = meta.get("v4") or meta.get("v3") or {}
+soroban = version.get("soroban_meta") or {}
+if "return_value" in soroban:
+    print(json.dumps(scalar(soroban["return_value"])))
+'
+      ;;
+    *)
+      printf '%s\n' "$out"
+      ;;
+  esac
+}
+view() {
+  local id=$1 attempt out err last
+  shift
+  err=$(mktemp) || return 1
+  for attempt in $(seq 1 "$RECEIPT_RETRIES"); do
+    if out=$("$S" contract invoke "${NET[@]}" --source $KEY_PREFIX-admin --send=no --id "$id" -- "$@" 2>"$err"); then
+      rm -f "$err"
+      printf '%s\n' "$out"
+      return 0
+    fi
+    last=$(tr '\n' ' ' <"$err")
+    if grep -Eq 'Contract not found|Error\(Contract|Error\(Storage|Error\(WasmVm|Error\(Auth|MissingValue|Invalid' "$err"; then
+      rm -f "$err"
+      echo "view $* on $id failed permanently: $last" >&2
+      return 1
+    fi
+    if [ "$attempt" -lt "$RECEIPT_RETRIES" ]; then sleep "$RECEIPT_DELAY"; fi
+  done
+  rm -f "$err"
+  echo "view $* on $id failed after $RECEIPT_RETRIES attempts: $last" >&2
+  return 1
+}
+num() {
+  view "$@" | tr -d '"'
+}
 
 reserve_config() {
   printf '{"decimals":7,"c_factor":%s,"l_factor":%s,"util":8000000,"max_util":9500000,"r_base":100000,"r_one":500000,"r_two":5000000,"r_three":15000000,"reactivity":20,"index":%s,"supply_cap":"170141183460469231731687303715884105727","enabled":true}' "$2" "$2" "$1"
@@ -1299,6 +1744,26 @@ reserve_has() {
   [ -n "${POOL:-}" ] || return 1
   list=$(reserve_list) || return 1
   grep -qxF "$1" <<<"$list" || return 2
+}
+
+# require_covered_pool: read-only refusal for a pool that can never run covered
+# loans. Blend cannot remove a reserve or replace a pool's oracle, so neither
+# problem can be repaired. Call it before the first setup transaction.
+require_covered_pool() {
+  local list extra decimals
+  [ -n "${POOL:-}" ] && [ -n "${ORACLE:-}" ] || { echo "POOL or ORACLE is not set in $STATE" >&2; return 1; }
+  list=$(reserve_list) || return 1
+  extra=$(grep -vxF -e "$USDC" -e "$NOTE_ADDR" <<<"$list" || true)
+  if [ -n "$extra" ]; then
+    echo "pool $POOL cannot run covered loans: it lists $(tr '\n' ' ' <<<"$extra")besides USDC and NOTE, and the governor refuses such a pool. Nothing was sent. Use the fresh market (MARKET=fresh)." >&2
+    return 1
+  fi
+  decimals=$(view_checked "$ORACLE" decimals | tr -d '"\r\n ') || return 1
+  [[ $decimals =~ ^[0-9]+$ ]] || { echo "could not read the oracle's decimals" >&2; return 1; }
+  if [ "$decimals" -lt 14 ]; then
+    echo "pool $POOL cannot run covered loans: its oracle has $decimals decimals and the cover needs at least 14. Nothing was sent. Use the fresh market (MARKET=fresh)." >&2
+    return 1
+  fi
 }
 
 # contract_wasm_hash_at ADDR: read the deployed wasm hash at ADDR, or nothing.
@@ -1374,7 +1839,7 @@ view_checked() {
   local id=$1 err out
   shift
   err=$(mktemp)
-  if out=$("$S" contract invoke "${NET[@]}" --source tidelock-admin --send=no --id "$id" -- "$@" 2>"$err"); then
+  if out=$("$S" contract invoke "${NET[@]}" --source $KEY_PREFIX-admin --send=no --id "$id" -- "$@" 2>"$err"); then
     rm -f "$err"
     printf '%s\n' "$out"
     return 0
@@ -1382,6 +1847,12 @@ view_checked() {
   echo "unreadable read for $id $*: $(tr '\n' ' ' <"$err")" >&2
   rm -f "$err"
   return 1
+}
+
+# tx_journaled_confirmed HASH: whether any of this market's journals confirmed it.
+tx_journaled_confirmed() {
+  cat "$(recovery_journal)" "$JOURNAL" "$LOG.journal.jsonl" 2>/dev/null |
+    grep -F "\"hash\": \"$1\"" | grep -F '"action": "tx_confirmed"' >/dev/null
 }
 
 # reconcile_state: reconcile saved flags with confirmed live chain state.
@@ -1404,7 +1875,7 @@ reconcile_state() {
       ops+=("save:$1")
     fi
   }
-  admin=$(addr tidelock-admin 2>/dev/null || true)
+  admin=$(addr $KEY_PREFIX-admin 2>/dev/null || true)
   if [ -n "${POOL:-}" ]; then
     if ! value=$(view_checked "$POOL" get_config); then
       echo "reconcile: saved POOL $POOL is not readable; refusing to change persisted state" >&2
@@ -1432,7 +1903,7 @@ reconcile_state() {
   if [ -n "${POOL:-}" ] && [ -n "${GATED:-}" ]; then
     if [ -n "${RESERVES_SET:-}" ]; then
       reserve_list=$(reserve_list) || return 1
-      if ! grep -qxF "$USDC" <<<"$reserve_list" || ! grep -qxF "$GATED" <<<"$reserve_list"; then
+      if ! grep -qxF "$USDC" <<<"$reserve_list" || { [ "$FRESH_LAYOUT" = 0 ] && ! grep -qxF "$GATED" <<<"$reserve_list"; }; then
         plan_clear RESERVES_SET
       fi
     fi
@@ -1536,8 +2007,10 @@ print("true" if {"Stellar": sys.argv[2]} in assets else "false")
           rc=$?
           if [ "$rc" -eq 2 ]; then
             [ -z "${POOL_ADMIN_PROPOSED:-}" ] || plan_clear POOL_ADMIN_PROPOSED
-          else
+          elif tx_journaled_confirmed "$proposal_tx"; then
             return 1
+          else
+            echo "reconcile: governor proposal $proposal_tx is not confirmed yet; stage governor will resolve it" >&2
           fi
         fi
       elif [ -n "${POOL_ADMIN_PROPOSED:-}" ]; then
@@ -1655,7 +2128,7 @@ import datetime, json, sys, urllib.request
 rpc, tx_hash = sys.argv[1:]
 body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getTransaction", "params": {"hash": tx_hash}}).encode()
 try:
-    req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
     with urllib.request.urlopen(req, timeout=5) as response:
         payload = json.load(response)
 except Exception:
@@ -1698,7 +2171,7 @@ PY
       rc=$?
       if [ "$rc" -eq 2 ]; then return 2; fi
     fi
-    if [ "$attempt" -lt "$RECEIPT_RETRIES" ]; then sleep 1; fi
+    if [ "$attempt" -lt "$RECEIPT_RETRIES" ]; then sleep "$RECEIPT_DELAY"; fi
   done
   echo "Horizon request for tx $h failed or returned no successful receipt" >&2
   return 1
@@ -1707,14 +2180,14 @@ PY
 # tx_ledger_time HASH: validate and print the ledger sequence and UTC close time.
 tx_ledger_time() {
   local json
-  json=$(horizon_tx_json "$1") || return 1
+  json=$(horizon_tx_json "$1") || return $?
   printf '%s' "$json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["ledger"], d["created_at"])'
 }
 
 # tx_ledger_fields HASH: set TX_LEDGER and TX_AT from a validated receipt.
 tx_ledger_fields() {
   local out
-  out=$(tx_ledger_time "$1") || return 1
+  out=$(tx_ledger_time "$1") || return $?
   out=${out//$'\r'/}
   read -r TX_LEDGER TX_AT <<<"$out"
   [[ $TX_LEDGER =~ ^[0-9]+$ ]] || { echo "transaction $1 returned invalid ledger '$TX_LEDGER'" >&2; return 1; }
@@ -1729,14 +2202,14 @@ print((t + datetime.timedelta(seconds=int(sys.argv[2]))).strftime("%Y-%m-%dT%H:%
 
 stage_keys() {
   local k
-  if [ "$NETWORK" = local ]; then
-    for k in tidelock-admin tidelock-whale tidelock-gissuer tidelock-holder; do
+  if [ "$FRESH_LAYOUT" = 1 ]; then
+    for k in $KEY_PREFIX-admin $KEY_PREFIX-whale $KEY_PREFIX-gissuer $KEY_PREFIX-holder; do
       addr "$k" >/dev/null 2>&1 || "$S" keys generate "$k" "${NET[@]}" >/dev/null
       local_friendbot_fund "$k" || return 1
     done
     return 0
   fi
-  for k in tidelock-admin tidelock-whale tidelock-gissuer tidelock-holder; do
+  for k in $KEY_PREFIX-admin $KEY_PREFIX-whale $KEY_PREFIX-gissuer $KEY_PREFIX-holder; do
     if ! addr "$k" >/dev/null 2>&1; then
       echo "testnet identity $k is missing from the stellar-cli keystore; restore the saved identity, never regenerate it" >&2
       return 1
@@ -1744,15 +2217,15 @@ stage_keys() {
   done
 }
 
-# Local only: deploy the pinned Blend stack from blend-wasm/ (comet, emitter,
-# backstop, pool factory) plus local USDC and BLND SACs, and precompute the
-# deterministic NOTE, governor and cover addresses from fixed salts. No faucet
-# is used: the whale is minted BLND and USDC directly by the local admin.
+# Fresh layout only: deploy the pinned Blend stack from blend-wasm/ (comet,
+# emitter, backstop, pool factory) plus the market's own USDC and BLND SACs, and
+# precompute the deterministic NOTE, governor and cover addresses from fixed
+# salts. No faucet is used: the market's admin mints BLND and USDC to the whale.
 stage_local_blend() {
   local admin whale id h
-  [ "$NETWORK" = local ] || { echo "stage local_blend is only for NETWORK=local" >&2; return 1; }
-  admin=$(addr tidelock-admin)
-  whale=$(addr tidelock-whale)
+  [ "$FRESH_LAYOUT" = 1 ] || { echo "stage local_blend is only for a fresh market" >&2; return 1; }
+  admin=$(addr $KEY_PREFIX-admin)
+  whale=$(addr $KEY_PREFIX-whale)
 
   if [ -z "${BLEND_ISSUER:-}" ]; then
     save BLEND_ISSUER "$admin"
@@ -1770,35 +2243,35 @@ stage_local_blend() {
   [ -n "${COVER_ADDR:-}" ] || save_contract COVER_ADDR "$(predict_id "$COVER_SALT")"
 
   if [ -z "${USDC:-}" ]; then
-    run usdc_sac_deploy "$S" contract asset deploy "${NET[@]}" --source tidelock-admin --asset "USDC:$BLEND_ISSUER" >/dev/null
+    run usdc_sac_deploy asset_deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --asset "USDC:$BLEND_ISSUER" >/dev/null
     id=$("$S" contract id asset "${NET[@]}" --asset "USDC:$BLEND_ISSUER" | tr -d '"\r\n ')
     save_contract USDC "$id"
   fi
   if [ -z "${BLND:-}" ]; then
-    run blnd_sac_deploy "$S" contract asset deploy "${NET[@]}" --source tidelock-admin --asset "BLND:$BLEND_ISSUER" >/dev/null
+    run blnd_sac_deploy asset_deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --asset "BLND:$BLEND_ISSUER" >/dev/null
     id=$("$S" contract id asset "${NET[@]}" --asset "BLND:$BLEND_ISSUER" | tr -d '"\r\n ')
     save_contract BLND "$id"
   fi
   if [ -z "${WHALE_TRUSTS:-}" ]; then
-    run whale_trust_usdc "$S" tx new change-trust "${NET[@]}" --source tidelock-whale --line "USDC:$BLEND_ISSUER" >/dev/null
-    run whale_trust_blnd "$S" tx new change-trust "${NET[@]}" --source tidelock-whale --line "BLND:$BLEND_ISSUER" >/dev/null
+    run whale_trust_usdc tx_new_send change-trust "${NET[@]}" --source $KEY_PREFIX-whale --line "USDC:$BLEND_ISSUER" >/dev/null
+    run whale_trust_blnd tx_new_send change-trust "${NET[@]}" --source $KEY_PREFIX-whale --line "BLND:$BLEND_ISSUER" >/dev/null
     save WHALE_TRUSTS 1
   fi
   if [ -z "${LOCAL_MINTED:-}" ]; then
-    invoke whale_blnd_mint tidelock-admin "$BLND" mint --to "$whale" --amount $((120000000 * ONE)) >/dev/null
-    invoke whale_usdc_mint tidelock-admin "$USDC" mint --to "$whale" --amount $((3000000 * ONE)) >/dev/null
+    invoke whale_blnd_mint $KEY_PREFIX-admin "$BLND" mint --to "$whale" --amount $((120000000 * ONE)) >/dev/null
+    invoke whale_usdc_mint $KEY_PREFIX-admin "$USDC" mint --to "$whale" --amount $((3000000 * ONE)) >/dev/null
     save LOCAL_MINTED 1
     clear_gate_intent whale_blnd_mint || return 1
     clear_gate_intent whale_usdc_mint || return 1
   fi
 
   if [ -z "${COMET:-}" ]; then
-    h=$(run comet_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/comet.wasm") || return 1
-    id=$(run comet_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin --wasm-hash "$h" | tr -d '"\r\n ') || return 1
+    h=$(upload_wasm_once comet_upload "$ROOT/blend-wasm/comet.wasm") || return 1
+    id=$(run comet_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --wasm "$ROOT/blend-wasm/comet.wasm" | tr -d '"\r\n ') || return 1
     save_contract COMET "$id"
   fi
   if [ -z "${COMET_INIT:-}" ]; then
-    invoke comet_init tidelock-whale "$COMET" init \
+    invoke comet_init $KEY_PREFIX-whale "$COMET" init \
       --controller "$whale" --tokens "[\"$BLND\",\"$USDC\"]" \
       --weights "[\"8000000\",\"2000000\"]" \
       --balances "[\"$((1000 * ONE))\",\"$((25 * ONE))\"]" --swap_fee 30000 >/dev/null
@@ -1806,12 +2279,12 @@ stage_local_blend() {
   fi
 
   if [ -z "${EMITTER:-}" ]; then
-    h=$(run emitter_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/emitter.wasm") || return 1
-    id=$(run emitter_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin --wasm-hash "$h" | tr -d '"\r\n ') || return 1
+    h=$(upload_wasm_once emitter_upload "$ROOT/blend-wasm/emitter.wasm") || return 1
+    id=$(run emitter_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --wasm "$ROOT/blend-wasm/emitter.wasm" | tr -d '"\r\n ') || return 1
     save_contract EMITTER "$id"
   fi
   if [ -z "${BLND_ADMIN_EMITTER:-}" ]; then
-    invoke blnd_set_admin tidelock-admin "$BLND" set_admin --new_admin "$EMITTER" >/dev/null
+    invoke blnd_set_admin $KEY_PREFIX-admin "$BLND" set_admin --new_admin "$EMITTER" >/dev/null
     save BLND_ADMIN_EMITTER 1
   fi
 
@@ -1821,71 +2294,123 @@ stage_local_blend() {
   backstop_pred=$(predict_id "$backstop_salt")
   factory_pred=$(predict_id "$factory_salt")
   if [ -z "${EMITTER_INIT:-}" ]; then
-    invoke emitter_initialize tidelock-admin "$EMITTER" initialize \
+    invoke emitter_initialize $KEY_PREFIX-admin "$EMITTER" initialize \
       --blnd_token "$BLND" --backstop "$backstop_pred" --backstop_token "$COMET" >/dev/null
     save EMITTER_INIT 1
   fi
   if [ -z "${BACKSTOP:-}" ]; then
-    h=$(run backstop_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/backstop.wasm") || return 1
-    id=$(run backstop_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
-      --wasm-hash "$h" --salt "$backstop_salt" \
+    h=$(upload_wasm_once backstop_upload "$ROOT/blend-wasm/backstop.wasm") || return 1
+    id=$(run backstop_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin \
+      --wasm "$ROOT/blend-wasm/backstop.wasm" --salt "$backstop_salt" \
       -- --backstop_token "$COMET" --emitter "$EMITTER" --blnd_token "$BLND" \
       --usdc_token "$USDC" --pool_factory "$factory_pred" --drop_list "[]" | tr -d '"\r\n ')
     [ "$id" = "$backstop_pred" ] || { echo "backstop id $id != predicted $backstop_pred" >&2; return 1; }
     save_contract BACKSTOP "$id"
   fi
   if [ -z "${POOL_WASM_HASH:-}" ]; then
-    h=$(run pool_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/pool.wasm")
+    h=$(upload_wasm_once pool_upload "$ROOT/blend-wasm/pool.wasm")
     [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "pool upload returned '$h', not a wasm hash" >&2; return 1; }
     save POOL_WASM_HASH "$h"
   fi
   if [ -z "${FACTORY:-}" ]; then
-    h=$(run factory_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/pool_factory.wasm") || return 1
-    id=$(run factory_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
-      --wasm-hash "$h" --salt "$factory_salt" \
+    h=$(upload_wasm_once factory_upload "$ROOT/blend-wasm/pool_factory.wasm") || return 1
+    id=$(run factory_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin \
+      --wasm "$ROOT/blend-wasm/pool_factory.wasm" --salt "$factory_salt" \
       -- --pool_init_meta "{\"backstop\":\"$BACKSTOP\",\"blnd_id\":\"$BLND\",\"pool_hash\":\"$POOL_WASM_HASH\"}" | tr -d '"\r\n ')
     [ "$id" = "$factory_pred" ] || { echo "factory id $id != predicted $factory_pred" >&2; return 1; }
     save_contract FACTORY "$id"
   fi
   save LOCAL_BLEND_READY 1
-  echo "local Blend stack: factory $FACTORY backstop $BACKSTOP comet $COMET; USDC $USDC BLND $BLND"
-  echo "local predicted addresses: NOTE $NOTE_ADDR governor $GOVERNOR_ADDR cover $COVER_ADDR"
+  echo "Blend stack: factory $FACTORY backstop $BACKSTOP comet $COMET; USDC $USDC BLND $BLND"
+  echo "predicted addresses: NOTE $NOTE_ADDR governor $GOVERNOR_ADDR cover $COVER_ADDR"
 }
 
 stage_gated() {
   local issuer holder id
-  issuer=$(addr tidelock-gissuer)
-  holder=$(addr tidelock-holder)
+  issuer=$(addr $KEY_PREFIX-gissuer)
+  holder=$(addr $KEY_PREFIX-holder)
   TGATE=TGATE:$issuer
   # Flags first: clawback applies only to trustlines created afterwards.
   if [ -z "${GATED_FLAGS:-}" ]; then
-    run gated_issuer_flags "$S" tx new set-options "${NET[@]}" --source tidelock-gissuer \
+    run gated_issuer_flags tx_new_send set-options "${NET[@]}" --source $KEY_PREFIX-gissuer \
       --set-required --set-revocable --set-clawback-enabled >/dev/null
     save GATED_FLAGS 1
   fi
   if [ -z "${GATED:-}" ]; then
-    run gated_sac_deploy "$S" contract asset deploy "${NET[@]}" --source tidelock-gissuer --asset "$TGATE" >/dev/null
+    run gated_sac_deploy asset_deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-gissuer --asset "$TGATE" >/dev/null
     id=$("$S" contract id asset "${NET[@]}" --asset "$TGATE")
     save_contract GATED "$id"
   fi
   if [ -z "${HOLDER_READY:-}" ]; then
-    run holder_trust_tgate "$S" tx new change-trust "${NET[@]}" --source tidelock-holder --line "$TGATE" >/dev/null
-    run holder_trust_usdc "$S" tx new change-trust "${NET[@]}" --source tidelock-holder --line "USDC:$BLEND_ISSUER" >/dev/null
-    run holder_authorize "$S" tx new set-trustline-flags "${NET[@]}" --source tidelock-gissuer \
+    run holder_trust_tgate tx_new_send change-trust "${NET[@]}" --source $KEY_PREFIX-holder --line "$TGATE" >/dev/null
+    run holder_trust_usdc tx_new_send change-trust "${NET[@]}" --source $KEY_PREFIX-holder --line "USDC:$BLEND_ISSUER" >/dev/null
+    run holder_authorize tx_new_send set-trustline-flags "${NET[@]}" --source $KEY_PREFIX-gissuer \
       --trustor "$holder" --asset "$TGATE" --set-authorize >/dev/null
-    run holder_mint_tgate "$S" tx new payment "${NET[@]}" --source tidelock-gissuer \
+    run holder_mint_tgate tx_new_send payment "${NET[@]}" --source $KEY_PREFIX-gissuer \
       --destination "$holder" --asset "$TGATE" --amount $((1000 * ONE)) >/dev/null
     save HOLDER_READY 1
   fi
 }
 
+# Hand the shares' admin role to the issuer controller, so an escrow can be
+# authorized without the issuer signing each loan. Classic payments and
+# trustline approvals still come from the issuer account.
+stage_controller() {
+  local wasm h id issuer live config
+  [ "$FRESH_LAYOUT" = 1 ] || { echo "stage controller is only for a fresh market" >&2; return 1; }
+  [ -n "${GATED:-}" ] || { echo "GATED is not set; run stage gated first" >&2; return 1; }
+  issuer=$(addr $KEY_PREFIX-gissuer) || return 1
+  if [ -z "${CONTROLLER:-}" ]; then
+    wasm=$(release_wasm issuer-controller issuerController) || return 1
+    h=$(upload_wasm_once controller_upload "$wasm") || return 1
+    [ "$h" = "$(release_template_hash issuerController)" ] || { echo "controller upload returned '$h', not the release hash" >&2; return 1; }
+    id=$(run controller_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin \
+      --wasm "$wasm" -- --owner "$issuer" --gated "$GATED" | tr -d '"\r\n ') || return 1
+    save_contract CONTROLLER "$id"
+  fi
+  live=$(lookup_contract_wasm_hash "$CONTROLLER") || return 1
+  if [ "$live" != "$(release_template_hash issuerController)" ]; then
+    echo "controller $CONTROLLER has wasm $live, not the release build" >&2
+    return 1
+  fi
+  config=$("$S" contract read "${NET[@]}" --id "$CONTROLLER" --output json) || return 1
+  if [[ $config != *"$issuer"* ]] || [[ $config != *"$GATED"* ]]; then
+    echo "controller $CONTROLLER does not name owner $issuer and shares $GATED" >&2
+    return 1
+  fi
+  if [ -z "${GATED_ADMIN_CONTROLLER:-}" ]; then
+    invoke gated_set_admin $KEY_PREFIX-gissuer "$GATED" set_admin --new_admin "$CONTROLLER" >/dev/null || return 1
+    save GATED_ADMIN_CONTROLLER 1
+  fi
+  post_gated_admin || { echo "the shares' admin is not controller $CONTROLLER" >&2; return 1; }
+  echo "issuer controller $CONTROLLER is the admin of GATED $GATED"
+}
+
 stage_oracle() {
   local id h admin with_note=0 assets prices data_label=oracle_set_data price_label=oracle_set_price
-  admin=$(addr tidelock-admin)
+  admin=$(addr $KEY_PREFIX-admin)
   if [ -z "${ORACLE:-}" ]; then
-    h=$(run oracle_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$ROOT/blend-wasm/oracle_mock.wasm") || return 1
-    id=$(run oracle_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin --wasm-hash "$h") || return 1
+    h=$(upload_wasm_once oracle_upload "$ROOT/blend-wasm/oracle_mock.wasm") || return 1
+    id=$(run oracle_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --wasm "$ROOT/blend-wasm/oracle_mock.wasm") || return 1
     save_contract ORACLE "$id"
+  fi
+  if [ "$FRESH_LAYOUT" = 1 ]; then
+    # The pool never lists the raw shares, so only USDC and NOTE have a price.
+    # The stable price does not go stale; leave a correct one alone.
+    if [ -z "${ORACLE_DATA_SET:-}" ]; then
+      invoke "$data_label" $KEY_PREFIX-admin "$ORACLE" set_data --admin "$admin" --base '{"Other":"USD"}' \
+        --assets "[{\"Stellar\":\"$USDC\"},{\"Stellar\":\"$NOTE_ADDR\"}]" \
+        --decimals "$ORACLE_DECIMALS" --resolution 300 >/dev/null || return 1
+      save ORACLE_DECIMALS "$ORACLE_DECIMALS"
+      save NOTE_ORACLE_SET 1
+      save ORACLE_DATA_SET 1
+    fi
+    if ! post_oracle_price "$price_label" 2>/dev/null; then
+      invoke "$price_label" $KEY_PREFIX-admin "$ORACLE" set_price_stable \
+        --prices "[\"$(oracle_unit)\",\"$(oracle_unit)\"]" >/dev/null || return 1
+    fi
+    clear_gate_intent "$price_label" || return 1
+    return 0
   fi
   if [ -n "${POOL:-}" ] && reserve_has "${NOTE_ADDR:-}" 2>/dev/null; then
     with_note=1
@@ -1898,7 +2423,7 @@ stage_oracle() {
     else
       assets="[{\"Stellar\":\"$USDC\"},{\"Stellar\":\"$GATED\"}]"
     fi
-    invoke "$data_label" tidelock-admin "$ORACLE" set_data --admin "$admin" \
+    invoke "$data_label" $KEY_PREFIX-admin "$ORACLE" set_data --admin "$admin" \
       --base '{"Other":"USD"}' --assets "$assets" --decimals 7 --resolution 300 >/dev/null
     save ORACLE_DATA_SET 1
     [ "$with_note" = 0 ] || save NOTE_ORACLE_SET 1
@@ -1909,32 +2434,37 @@ stage_oracle() {
     prices="[\"$ONE\",\"$ONE\"]"
   fi
   # Blend rejects prices older than 24 hours, so refresh on every run.
-  invoke "$price_label" tidelock-admin "$ORACLE" set_price_stable --prices "$prices" >/dev/null || return 1
+  invoke "$price_label" $KEY_PREFIX-admin "$ORACLE" set_price_stable --prices "$prices" >/dev/null || return 1
   clear_gate_intent "$price_label" || return 1
 }
 
 stage_pool() {
-  local id salt admin
-  admin=$(addr tidelock-admin)
+  local id salt admin name=TidelockGateA
+  [ "$FRESH_LAYOUT" = 0 ] || name=PerihelionCovered
+  admin=$(addr $KEY_PREFIX-admin)
   if [ -z "${POOL:-}" ]; then
     if [ -z "${POOL_SALT:-}" ]; then
       salt=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
       save POOL_SALT "$salt"
     fi
-    id=$(invoke pool_deploy tidelock-admin "$FACTORY" deploy --admin "$admin" \
-      --name TidelockGateA --salt "$POOL_SALT" --oracle "$ORACLE" --backstop_take_rate 1000000 \
-      --max_positions 4 --min_collateral "$ONE" | tr -d '"')
+    id=$(invoke pool_deploy $KEY_PREFIX-admin "$FACTORY" deploy --admin "$admin" \
+      --name "$name" --salt "$POOL_SALT" --oracle "$ORACLE" --backstop_take_rate 1000000 \
+      --max_positions 4 --min_collateral "$(oracle_unit)" | tr -d '"')
     save_contract POOL "$id"
   fi
   if [ -z "${RESERVES_SET:-}" ]; then
-    invoke pool_queue_usdc tidelock-admin "$POOL" queue_set_reserve --asset "$USDC" --metadata "$(reserve_config 0 9500000)" >/dev/null || return 1
-    invoke pool_set_usdc tidelock-admin "$POOL" set_reserve --asset "$USDC" >/dev/null || return 1
-    invoke pool_queue_gated tidelock-admin "$POOL" queue_set_reserve --asset "$GATED" --metadata "$(reserve_config 1 9000000)" >/dev/null || return 1
-    invoke pool_set_gated tidelock-admin "$POOL" set_reserve --asset "$GATED" >/dev/null || return 1
+    invoke pool_queue_usdc $KEY_PREFIX-admin "$POOL" queue_set_reserve --asset "$USDC" --metadata "$(reserve_config 0 9500000)" >/dev/null || return 1
+    invoke pool_set_usdc $KEY_PREFIX-admin "$POOL" set_reserve --asset "$USDC" >/dev/null || return 1
+    if [ "$FRESH_LAYOUT" = 1 ]; then
+      save RESERVES_SET 1
+      return 0
+    fi
+    invoke pool_queue_gated $KEY_PREFIX-admin "$POOL" queue_set_reserve --asset "$GATED" --metadata "$(reserve_config 1 9000000)" >/dev/null || return 1
+    invoke pool_set_gated $KEY_PREFIX-admin "$POOL" set_reserve --asset "$GATED" >/dev/null || return 1
     save RESERVES_SET 1
   fi
-  if [ -z "${POOL_AUTHORIZED:-}" ]; then
-    invoke gated_authorize_pool tidelock-gissuer "$GATED" set_authorized --id "$POOL" --authorize true >/dev/null || return 1
+  if [ "$FRESH_LAYOUT" = 0 ] && [ -z "${POOL_AUTHORIZED:-}" ]; then
+    invoke gated_authorize_pool $KEY_PREFIX-gissuer "$GATED" set_authorized --id "$POOL" --authorize true >/dev/null || return 1
     save POOL_AUTHORIZED 1
   fi
 }
@@ -1944,31 +2474,19 @@ stage_pool() {
 # contract exists; the 7-day timelock is by ledger timestamp (+604800 s).
 stage_note_queue() {
   local admin idx h ledger at unlock
-  admin=$(addr tidelock-admin)
+  admin=$(addr $KEY_PREFIX-admin)
   [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
   [ -n "${NOTE_ADDR:-}" ] || { echo "NOTE_ADDR is not set in $STATE" >&2; return 1; }
-  if [ -z "${NOTE_QUEUE_TX:-}" ]; then
-    h=$(recorded_tx_hash pool_queue_note)
-    if [[ $h =~ ^[0-9a-f]{64}$ ]]; then
-      echo "recovering already-sent pool_queue_note tx $h from the journal"
-      NOTE_QUEUE_TX=$h
-      save NOTE_QUEUE_TX "$h"
-    fi
-  fi
-  if [ -n "${NOTE_QUEUE_TX:-}" ] && [ -z "${NOTE_QUEUED_AT:-}" ]; then
-    confirm_gate_transaction pool_queue_note "$NOTE_QUEUE_TX" || return 1
-    ledger=$TX_LEDGER; at=$TX_AT
-    if [ -z "${NOTE_INDEX:-}" ]; then
-      idx=$(next_index) || return 1
-      save NOTE_INDEX "$idx"
-    fi
-    save NOTE_QUEUED_LEDGER "$ledger"
-    save NOTE_QUEUED_AT "$at"
-  fi
+  # An earlier attempt is resolved by the invoke below: it records a confirmed
+  # one, resends a saved one and replaces a failed or dead one.
   if [ -z "${NOTE_QUEUED_AT:-}" ]; then
-    [ "$(num "$POOL" get_admin)" = "$admin" ] || { echo "tidelock-admin is not the pool admin" >&2; return 1; }
-    idx=$(next_index)
-    invoke pool_queue_note tidelock-admin "$POOL" queue_set_reserve --asset "$NOTE_ADDR" \
+    [ "$(num "$POOL" get_admin)" = "$admin" ] || { echo "$KEY_PREFIX-admin is not the pool admin" >&2; return 1; }
+    idx=$(next_index) || return 1
+    if [ "$idx" != "$NOTE_RESERVE_INDEX" ]; then
+      echo "NOTE would get reserve index $idx, not $NOTE_RESERVE_INDEX; the pool's reserves are not the expected ones" >&2
+      return 1
+    fi
+    invoke pool_queue_note $KEY_PREFIX-admin "$POOL" queue_set_reserve --asset "$NOTE_ADDR" \
       --metadata "$(note_reserve_config "$idx")" >/dev/null || return 1
     h=$(recorded_tx_hash pool_queue_note)
     [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "pool_queue_note tx hash not recorded" >&2; return 1; }
@@ -1981,12 +2499,12 @@ stage_note_queue() {
     save NOTE_QUEUED_LEDGER "$ledger"
     save NOTE_QUEUED_AT "$at"
   fi
-  if [ "$NETWORK" = testnet ] && [ -z "${NOTE_UNLOCK_AT:-}" ]; then
+  if [ "$FRESH_LAYOUT" = 0 ] && [ -z "${NOTE_UNLOCK_AT:-}" ]; then
     unlock=$(unlock_utc "$NOTE_QUEUED_AT" 604800) || return 1
     save NOTE_UNLOCK_AT "$unlock"
   fi
-  if [ "$NETWORK" = local ]; then
-    echo "NOTE reserve queued at index $NOTE_INDEX for $NOTE_ADDR during pool setup: ledger $NOTE_QUEUED_LEDGER ($NOTE_QUEUED_AT), tx $NOTE_QUEUE_TX; local note_apply applies it immediately while status is 6"
+  if [ "$FRESH_LAYOUT" = 1 ]; then
+    echo "NOTE reserve queued at index $NOTE_INDEX for $NOTE_ADDR during pool setup: ledger $NOTE_QUEUED_LEDGER ($NOTE_QUEUED_AT), tx $NOTE_QUEUE_TX; note_apply applies it immediately while status is 6"
   else
     echo "NOTE reserve queued at index $NOTE_INDEX for $NOTE_ADDR: ledger $NOTE_QUEUED_LEDGER ($NOTE_QUEUED_AT), tx $NOTE_QUEUE_TX; unlocks $NOTE_UNLOCK_AT"
   fi
@@ -1999,7 +2517,7 @@ horizon_latest_close() {
 }
 
 verify_frozen_note_queue() {
-  [ "$NETWORK" = testnet ] || return 0
+  [ "$FRESH_LAYOUT" = 0 ] || return 0
   python3 - "$ROOT/deployments/testnet.json" "$POOL" "$NOTE_ADDR" "${NOTE_INDEX:-}" \
     "${NOTE_QUEUE_TX:-}" "${NOTE_UNLOCK_AT:-}" <<'PY'
 import json, sys
@@ -2022,11 +2540,11 @@ verify_note_queue_live() {
   [ -n "${POOL:-}" ] || { echo "POOL is not set" >&2; return 1; }
   [ -n "${NOTE_ADDR:-}" ] || { echo "NOTE_ADDR is not set" >&2; return 1; }
   verify_frozen_note_queue || return 1
-  if [ -n "${NOTE_INDEX:-}" ] && [ "$NOTE_INDEX" != "2" ]; then
-    echo "NOTE_INDEX is $NOTE_INDEX, but the frozen deployment specification requires index 2" >&2
+  if [ -n "${NOTE_INDEX:-}" ] && [ "$NOTE_INDEX" != "$NOTE_RESERVE_INDEX" ]; then
+    echo "NOTE_INDEX is $NOTE_INDEX, but the frozen deployment specification requires index $NOTE_RESERVE_INDEX" >&2
     return 1
   fi
-  if [ "$NETWORK" = testnet ] && [ -z "${NOTE_UNLOCK_AT:-}" ]; then
+  if [ "$FRESH_LAYOUT" = 0 ] && [ -z "${NOTE_UNLOCK_AT:-}" ]; then
     echo "NOTE_UNLOCK_AT is not recorded; cannot verify the queued unlock timestamp before set_reserve" >&2
     return 1
   fi
@@ -2039,8 +2557,8 @@ verify_note_queue_live() {
     echo "queued ResInit entry for $NOTE_ADDR is missing or unreadable in pool $POOL; refusing to submit set_reserve" >&2
     return 1
   fi
-  expected=$(note_reserve_config 2)
-  if ! QUEUE_OUT="$queue_out" python3 - "$expected" "$NOTE_ADDR" "${NOTE_UNLOCK_AT:-}" "$NETWORK" <<'PY'
+  expected=$(note_reserve_config "$NOTE_RESERVE_INDEX")
+  if ! QUEUE_OUT="$queue_out" python3 - "$expected" "$NOTE_ADDR" "${NOTE_UNLOCK_AT:-}" "$FRESH_LAYOUT" <<'PY'
 import csv
 import datetime
 import io
@@ -2051,7 +2569,7 @@ import sys
 expected = json.loads(sys.argv[1])
 note_addr = sys.argv[2]
 unlock_at = sys.argv[3]
-network = sys.argv[4]
+fresh = sys.argv[4] == "1"
 
 def sval(v):
     if "u32" in v:
@@ -2116,11 +2634,11 @@ if unlock_at:
     want_unlock = int(t.timestamp())
     if unlock != want_unlock:
         mismatches.append("unlock_time queued=%d expected=%d (%s)" % (unlock, want_unlock, unlock_at))
-elif network == "testnet":
+elif not fresh:
     raise SystemExit("NOTE_UNLOCK_AT is missing for testnet queue verification")
 if mismatches:
     raise SystemExit("queued NOTE reserve config mismatch: " + "; ".join(mismatches))
-print("queued NOTE reserve config verified: asset=%s index=2 unlock_time=%d" % (note_addr, unlock))
+print("queued NOTE reserve config verified: asset=%s index=%d unlock_time=%d" % (note_addr, expected["index"], unlock))
 PY
   then
     echo "queued NOTE reserve configuration failed pre-apply verification; refusing to submit set_reserve" >&2
@@ -2160,14 +2678,14 @@ stage_note_apply() {
   fi
   [ -n "${NOTE_QUEUED_AT:-}" ] || { echo "NOTE reserve is not queued; run note_queue first" >&2; return 1; }
   verify_note_queue_live || return 1
-  if [ "$NETWORK" = local ]; then
+  if [ "$FRESH_LAYOUT" = 1 ]; then
     local st cfg
     st=$(view "$POOL" get_config | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')
     if [ "$st" != "6" ]; then
-      echo "local NOTE reserve needs pool setup status 6 (Blend applies reserve changes immediately only in setup); pool status is $st" >&2
+      echo "the NOTE reserve needs pool setup status 6 (Blend applies reserve changes immediately only in setup); pool status is $st" >&2
       return 1
     fi
-    invoke pool_set_note tidelock-holder "$POOL" set_reserve --asset "$NOTE_ADDR" >/dev/null || return 1
+    invoke pool_set_note $KEY_PREFIX-holder "$POOL" set_reserve --asset "$NOTE_ADDR" >/dev/null || return 1
     h=$(recorded_tx_hash pool_set_note)
     [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "pool_set_note tx hash not recorded" >&2; return 1; }
     tx_ledger_fields "$h" || return 1
@@ -2179,7 +2697,7 @@ c = json.loads(sys.argv[1])["config"]
 want = json.loads(sys.argv[2])
 for k in ("decimals", "c_factor", "l_factor", "util", "max_util", "r_base", "r_one", "r_two", "r_three", "reactivity", "index", "supply_cap", "enabled"):
     assert c[k] == want[k], (k, c[k], want[k])
-' "$cfg" "$(note_reserve_config "${NOTE_INDEX:-2}")" || { echo "NOTE reserve config after set_reserve does not match" >&2; return 1; }
+' "$cfg" "$(note_reserve_config "${NOTE_INDEX:-$NOTE_RESERVE_INDEX}")" || { echo "NOTE reserve config after set_reserve does not match" >&2; return 1; }
     save NOTE_APPLIED_TX "$h"
     save NOTE_APPLIED_LEDGER "$ledger"
     save NOTE_APPLIED_AT "$at"
@@ -2192,7 +2710,7 @@ for k in ("decimals", "c_factor", "l_factor", "util", "max_util", "r_base", "r_o
     echo "NOTE reserve unlocks at $NOTE_UNLOCK_AT (latest ledger close $now); rerun note_apply then" >&2
     return 1
   fi
-  invoke pool_set_note tidelock-holder "$POOL" set_reserve --asset "$NOTE_ADDR" >/dev/null || return 1
+  invoke pool_set_note $KEY_PREFIX-holder "$POOL" set_reserve --asset "$NOTE_ADDR" >/dev/null || return 1
   h=$(recorded_tx_hash pool_set_note)
   [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "pool_set_note tx hash not recorded" >&2; return 1; }
   tx_ledger_fields "$h" || return 1
@@ -2204,7 +2722,7 @@ c = json.loads(sys.argv[1])["config"]
 want = json.loads(sys.argv[2])
 for k in ("decimals", "c_factor", "l_factor", "util", "max_util", "r_base", "r_one", "r_two", "r_three", "reactivity", "index", "supply_cap", "enabled"):
     assert c[k] == want[k], (k, c[k], want[k])
-' "$cfg" "$(note_reserve_config "${NOTE_INDEX:-2}")" || { echo "NOTE reserve config after set_reserve does not match" >&2; return 1; }
+' "$cfg" "$(note_reserve_config "${NOTE_INDEX:-$NOTE_RESERVE_INDEX}")" || { echo "NOTE reserve config after set_reserve does not match" >&2; return 1; }
   save NOTE_APPLIED_TX "$h"
   save NOTE_APPLIED_LEDGER "$ledger"
   save NOTE_APPLIED_AT "$at"
@@ -2215,19 +2733,25 @@ for k in ("decimals", "c_factor", "l_factor", "util", "max_util", "r_base", "r_o
 # Add NOTE to the oracle with price 1.00 USD, keeping USDC and GATED at 1.00.
 stage_note_oracle() {
   local admin
-  admin=$(addr tidelock-admin)
+  admin=$(addr $KEY_PREFIX-admin)
   [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
   [ -n "${ORACLE:-}" ] || { echo "ORACLE is not set; run stage oracle first" >&2; return 1; }
   reserve_has "$NOTE_ADDR" || { echo "NOTE reserve is not applied yet; it unlocks at ${NOTE_UNLOCK_AT:-unknown}" >&2; return 1; }
+  if [ "$FRESH_LAYOUT" = 1 ]; then
+    post_oracle_data oracle_set_note_data || { echo "the oracle does not list exactly USDC and NOTE; run stage oracle first" >&2; return 1; }
+    stage_oracle || return 1
+    echo "oracle lists USDC and NOTE $NOTE_ADDR at 1.00 USD ($ORACLE_DECIMALS decimals)"
+    return 0
+  fi
   if [ -z "${NOTE_ORACLE_SET:-}" ]; then
-    invoke oracle_set_note_data tidelock-admin "$ORACLE" set_data --admin "$admin" \
+    invoke oracle_set_note_data $KEY_PREFIX-admin "$ORACLE" set_data --admin "$admin" \
       --base '{"Other":"USD"}' \
       --assets "[{\"Stellar\":\"$USDC\"},{\"Stellar\":\"$GATED\"},{\"Stellar\":\"$NOTE_ADDR\"}]" \
       --decimals 7 --resolution 300 >/dev/null || return 1
     save NOTE_ORACLE_SET 1
     save ORACLE_DATA_SET 1
   fi
-  invoke oracle_set_note_price tidelock-admin "$ORACLE" set_price_stable --prices "[\"$ONE\",\"$ONE\",\"$ONE\"]" >/dev/null || return 1
+  invoke oracle_set_note_price $KEY_PREFIX-admin "$ORACLE" set_price_stable --prices "[\"$ONE\",\"$ONE\",\"$ONE\"]" >/dev/null || return 1
   clear_gate_intent oracle_set_note_price || return 1
   echo "oracle lists NOTE $NOTE_ADDR at $ONE (1.00 USD)"
 }
@@ -2304,7 +2828,7 @@ expected_governor_address() {
     return 1
   }
   expected=$predicted
-  if [ "$NETWORK" = testnet ]; then
+  if [ "$FRESH_LAYOUT" = 0 ]; then
     expected=$(python3 -c '
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:
@@ -2374,7 +2898,7 @@ verify_governor_live() {
 stage_governor() {
   local admin target wasm h id note built manifest_hash value proposal_tx accept_ok expected rc
   local -a gov_args
-  admin=$(addr tidelock-admin)
+  admin=$(addr $KEY_PREFIX-admin)
   target=${CARGO_TARGET_DIR:-$HOME/perihelion-target}
   [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
   [ -n "${NOTE_ADDR:-}" ] || { echo "NOTE_ADDR is not set in $STATE" >&2; return 1; }
@@ -2384,13 +2908,14 @@ stage_governor() {
   fi
   [ -n "${GOVERNOR_SALT:-}" ] || { echo "GOVERNOR_SALT is not set in $STATE" >&2; return 1; }
   expected=$(expected_governor_address) || return 1
+  require_covered_pool || return 1
   verify_note_executable_live || return 1
   verify_note_reserve_live || return 1
   note=$NOTE_ADDR
   wasm=$target/wasm32v1-none/release/pool_governor.wasm
   manifest_hash=$(release_template_hash poolGovernor)
   [[ $manifest_hash =~ ^[0-9a-f]{64}$ ]] || { echo "release manifest has no pinned poolGovernor hash" >&2; return 1; }
-  if [ ! -f "$wasm" ]; then
+  if [ ! -f "$wasm" ] || [ "$(sha256sum "$wasm" | awk '{print $1}')" != "$manifest_hash" ]; then
     (cd "$ROOT" && CARGO_TARGET_DIR=$target "$S" contract build --package pool-governor) || return 1
   fi
   [ -f "$wasm" ] || { echo "governor artifact $wasm is missing after build" >&2; return 1; }
@@ -2404,7 +2929,7 @@ stage_governor() {
     return 1
   fi
   if [ -z "${GOVERNOR_WASM_HASH:-}" ]; then
-    h=$(run governor_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm") || return 1
+    h=$(upload_wasm_once governor_upload "$wasm") || return 1
     [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "governor upload returned '$h', not a wasm hash" >&2; return 1; }
     if [ "$h" != "$built" ]; then
       echo "governor upload hash $h does not match local artifact digest $built" >&2
@@ -2415,8 +2940,8 @@ stage_governor() {
   verify_governor_constructor "$wasm" || return 1
   if [ -z "${GOVERNOR:-}" ]; then
     gov_args=(--owner "$admin" --note "$note" --cash "$USDC")
-    id=$(run governor_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
-      --wasm-hash "$GOVERNOR_WASM_HASH" --salt "$GOVERNOR_SALT" \
+    id=$(run governor_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin \
+      --wasm "$wasm" --salt "$GOVERNOR_SALT" \
       -- "${gov_args[@]}" | tr -d '"') || return 1
     if [ "$id" != "$expected" ]; then
       echo "governor deployed at $id, expected $expected" >&2
@@ -2453,7 +2978,9 @@ stage_governor() {
       [ -n "${POOL_ADMIN_PROPOSED:-}" ] || save POOL_ADMIN_PROPOSED 1
     else
       rc=$?
-      [ "$rc" -eq 2 ] || return 1
+      # A proposal that never confirmed is left to the invoke below, which
+      # resends the saved envelope or replaces it once it cannot land.
+      if [ "$rc" -ne 2 ] && tx_journaled_confirmed "$proposal_tx"; then return 1; fi
       [ -z "${POOL_ADMIN_PROPOSED:-}" ] || clear_flag POOL_ADMIN_PROPOSED
     fi
   elif [ -n "${POOL_ADMIN_PROPOSED:-}" ]; then
@@ -2461,13 +2988,13 @@ stage_governor() {
     clear_flag POOL_ADMIN_PROPOSED
   fi
   if [ -z "${POOL_ADMIN_PROPOSED:-}" ]; then
-    invoke pool_propose_governor tidelock-admin "$POOL" propose_admin --new_admin "$GOVERNOR" >/dev/null || return 1
+    invoke pool_propose_governor $KEY_PREFIX-admin "$POOL" propose_admin --new_admin "$GOVERNOR" >/dev/null || return 1
     verify_governor_proposal "$(recorded_tx_hash pool_propose_governor)" "$admin" || return 1
     save POOL_ADMIN_PROPOSED 1
   fi
   if [ -z "${POOL_GOVERNED:-}" ]; then
     accept_ok=1
-    invoke governor_accept_admin tidelock-admin "$GOVERNOR" accept_admin --pool "$POOL" >/dev/null || accept_ok=0
+    invoke governor_accept_admin $KEY_PREFIX-admin "$GOVERNOR" accept_admin --pool "$POOL" >/dev/null || accept_ok=0
     if ! value=$(view_checked "$POOL" get_admin); then
       echo "could not reconcile pool admin after acceptance attempt" >&2
       return 1
@@ -2535,7 +3062,7 @@ body = json.dumps({
     "method": "getLedgerEntries",
     "params": {"keys": [key_xdr]},
 }).encode()
-req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json"})
+req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
 with urllib.request.urlopen(req, timeout=20) as response:
     payload = json.load(response)
 if payload.get("error"):
@@ -2635,8 +3162,7 @@ PY
 # governor is deployed first using that deterministic address. The issuer
 # authorizes the cover on GATED separately in cover_authorize.
 stage_cover() {
-  local target wasm h id gov manifest_cover manifest_escrow built
-  target=${CARGO_TARGET_DIR:-$HOME/perihelion-target}
+  local wasm h id gov manifest_cover manifest_escrow
   [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
   [ -n "${NOTE_ADDR:-}" ] || { echo "NOTE_ADDR is not set in $STATE" >&2; return 1; }
   [ -n "${COVER_SALT:-}" ] || { echo "COVER_SALT is not set in $STATE" >&2; return 1; }
@@ -2646,30 +3172,16 @@ stage_cover() {
     echo "PERIHELION_COVER_WASM is only allowed for NETWORK=local (got NETWORK=$NETWORK)" >&2
     return 1
   fi
-  if [ "$NETWORK" = testnet ]; then
-    manifest_cover=$(release_template_hash cover)
-    manifest_escrow=$(release_template_hash coveredEscrow)
-    [[ $manifest_cover =~ ^[0-9a-f]{64}$ ]] || { echo "release manifest has no pinned cover hash" >&2; return 1; }
-    [[ $manifest_escrow =~ ^[0-9a-f]{64}$ ]] || { echo "release manifest has no pinned coveredEscrow hash" >&2; return 1; }
-  fi
+  manifest_escrow=$(release_template_hash coveredEscrow) || return 1
   if [ -z "${ESCROW_WASM_HASH:-}" ]; then
-    (cd "$ROOT" && CARGO_TARGET_DIR=$target "$S" contract build --package covered-escrow) || return 1
-    wasm=$target/wasm32v1-none/release/covered_escrow.wasm
-    if [ "$NETWORK" = testnet ]; then
-      built=$(sha256sum "$wasm" | awk '{print $1}')
-      if [ "$built" != "$manifest_escrow" ]; then
-        echo "covered-escrow artifact digest $built does not match release manifest $manifest_escrow" >&2
-        return 1
-      fi
-    fi
-    h=$(run covered_escrow_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm") || return 1
-    [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "covered-escrow upload returned '$h', not a wasm hash" >&2; return 1; }
-    if [ "$NETWORK" = testnet ] && [ "$h" != "$manifest_escrow" ]; then
+    wasm=$(release_wasm covered-escrow coveredEscrow) || return 1
+    h=$(upload_wasm_once covered_escrow_upload "$wasm") || return 1
+    if [ "$h" != "$manifest_escrow" ]; then
       echo "covered-escrow upload hash $h does not match release manifest $manifest_escrow" >&2
       return 1
     fi
     save ESCROW_WASM_HASH "$h"
-  elif [ "$NETWORK" = testnet ] && [ "$ESCROW_WASM_HASH" != "$manifest_escrow" ]; then
+  elif [ "$ESCROW_WASM_HASH" != "$manifest_escrow" ]; then
     echo "saved ESCROW_WASM_HASH $ESCROW_WASM_HASH does not match release manifest $manifest_escrow" >&2
     return 1
   fi
@@ -2680,36 +3192,30 @@ stage_cover() {
       return 1
     fi
     if [ -z "${COVER_WASM_HASH:-}" ]; then
-      h=$(run cover_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm") || return 1
+      h=$(upload_wasm_once cover_upload "$wasm") || return 1
       [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "cover upload returned '$h', not a wasm hash" >&2; return 1; }
       save COVER_WASM_HASH "$h"
     fi
   else
+    manifest_cover=$(release_template_hash cover) || return 1
     if [ -z "${COVER_WASM_HASH:-}" ]; then
-      (cd "$ROOT" && CARGO_TARGET_DIR=$target "$S" contract build --package cover) || return 1
-      wasm=$target/wasm32v1-none/release/cover.wasm
-      if [ "$NETWORK" = testnet ]; then
-        built=$(sha256sum "$wasm" | awk '{print $1}')
-        if [ "$built" != "$manifest_cover" ]; then
-          echo "cover artifact digest $built does not match release manifest $manifest_cover" >&2
-          return 1
-        fi
-      fi
-      h=$(run cover_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm") || return 1
-      [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "cover upload returned '$h', not a wasm hash" >&2; return 1; }
-      if [ "$NETWORK" = testnet ] && [ "$h" != "$manifest_cover" ]; then
+      wasm=$(release_wasm cover cover) || return 1
+      h=$(upload_wasm_once cover_upload "$wasm") || return 1
+      if [ "$h" != "$manifest_cover" ]; then
         echo "cover upload hash $h does not match release manifest $manifest_cover" >&2
         return 1
       fi
       save COVER_WASM_HASH "$h"
-    elif [ "$NETWORK" = testnet ] && [ "$COVER_WASM_HASH" != "$manifest_cover" ]; then
+    elif [ "$COVER_WASM_HASH" != "$manifest_cover" ]; then
       echo "saved COVER_WASM_HASH $COVER_WASM_HASH does not match release manifest $manifest_cover" >&2
       return 1
     fi
   fi
   if [ -z "${COVER:-}" ]; then
-    id=$(run cover_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
-      --wasm-hash "$COVER_WASM_HASH" --salt "$COVER_SALT" \
+    wasm=${PERIHELION_COVER_WASM:-}
+    [ -n "$wasm" ] || wasm=$(release_wasm cover cover) || return 1
+    id=$(run cover_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin \
+      --wasm "$wasm" --salt "$COVER_SALT" \
       -- --pool "$POOL" --gated "$GATED" --note "$NOTE_ADDR" \
       --cash "$USDC" --governor "$gov" --escrow_wasm_hash "$ESCROW_WASM_HASH" | tr -d '"') || return 1
     if [ -n "${COVER_ADDR:-}" ] && [ "$id" != "$COVER_ADDR" ]; then
@@ -2727,8 +3233,7 @@ stage_cover() {
 # works before the cover exists at COVER_ADDR. NOTE cannot be upgraded; once
 # a contract exists at NOTE_ADDR, skip without building or sending anything.
 stage_note_deploy() {
-  local target wasm h id existing rc
-  target=${CARGO_TARGET_DIR:-$HOME/perihelion-target}
+  local wasm h id existing rc
   [ -n "${NOTE_ADDR:-}" ] || { echo "NOTE_ADDR is not set in $STATE" >&2; return 1; }
   if existing=$(lookup_contract_wasm_hash "$NOTE_ADDR"); then
     if [ -n "${NOTE_WASM_HASH:-}" ] && [ "$NOTE_WASM_HASH" != "$existing" ]; then
@@ -2742,7 +3247,7 @@ stage_note_deploy() {
   else
     rc=$?
   fi
-  if [ "$rc" -ne 2 ] || [ "$NETWORK" = testnet ] || [ -n "${NOTE:-}" ]; then
+  if [ "$rc" -ne 2 ] || [ "$FRESH_LAYOUT" = 0 ] || [ -n "${NOTE:-}" ]; then
     echo "could not confirm deployable NOTE address $NOTE_ADDR (saved wasm ${NOTE_WASM_HASH:-?})" >&2
     echo "restore the network/RPC or reconcile the saved state before deploying NOTE" >&2
     return 1
@@ -2752,15 +3257,22 @@ stage_note_deploy() {
   [ -n "${COVER_ADDR:-}" ] || { echo "COVER_ADDR is not set in $STATE" >&2; return 1; }
   reserve_has "$NOTE_ADDR" || echo "NOTE reserve queue not yet applied; deploying NOTE now is still safe" >&2
   if [ -z "${NOTE_WASM_HASH:-}" ]; then
-    (cd "$ROOT" && CARGO_TARGET_DIR=$target "$S" contract build --package note) || return 1
-    wasm=$target/wasm32v1-none/release/note.wasm
-    h=$(run note_upload "$S" contract upload "${NET[@]}" --source tidelock-admin --wasm "$wasm") || return 1
-    [[ $h =~ ^[0-9a-f]{64}$ ]] || { echo "note upload returned '$h', not a wasm hash" >&2; return 1; }
+    wasm=$(release_wasm note note) || return 1
+    h=$(upload_wasm_once note_upload "$wasm") || return 1
+    if [ "$h" != "$(release_template_hash note)" ]; then
+      echo "note upload returned '$h', not the release hash" >&2
+      return 1
+    fi
     save NOTE_WASM_HASH "$h"
+  elif [ "$NOTE_WASM_HASH" != "$(release_template_hash note)" ]; then
+    echo "saved NOTE_WASM_HASH $NOTE_WASM_HASH does not match the release manifest" >&2
+    return 1
   fi
   if [ -z "${NOTE:-}" ]; then
-    id=$(run note_deploy "$S" contract deploy "${NET[@]}" --source tidelock-admin \
-      --wasm-hash "$NOTE_WASM_HASH" --salt "$NOTE_SALT" \
+    # stellar-cli reads the constructor's arguments from the file, not the hash.
+    wasm=$(release_wasm note note) || return 1
+    id=$(run note_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin \
+      --wasm "$wasm" --salt "$NOTE_SALT" \
       -- --minter "$COVER_ADDR" --pool "$POOL" --decimals 7 --name Note --symbol NOTE | tr -d '"') || return 1
     if [ -n "${NOTE_ADDR:-}" ] && [ "$id" != "$NOTE_ADDR" ]; then
       echo "NOTE deployed at $id, expected NOTE_ADDR $NOTE_ADDR" >&2
@@ -2774,16 +3286,18 @@ stage_note_deploy() {
 }
 
 # The issuer authorizes the cover on GATED once so the cover can hold the
-# shared redemption pool.
+# shared redemption pool. In a fresh market that goes through the controller,
+# which then authorizes the cover's escrows without the issuer.
 stage_cover_authorize() {
-  local aa
+  local aa approve_label=gated_authorize_cover
+  [ "$FRESH_LAYOUT" = 0 ] || approve_label=controller_approve_cover
   [ -n "${GATED:-}" ] || { echo "GATED is not set; run stage gated first" >&2; return 1; }
   [ -n "${COVER:-}" ] || { echo "COVER is not deployed; run stage cover first" >&2; return 1; }
   [ -n "${POOL_GOVERNED:-}" ] || { echo "the governor is not pool admin yet; run stage governor first" >&2; return 1; }
   aa=$(view_checked "$GATED" authorized --id "$COVER") || return 1
   if [ "$aa" = "true" ]; then
     [ -n "${COVER_GATED_AUTHORIZED:-}" ] || save COVER_GATED_AUTHORIZED 1
-    clear_gate_intent gated_authorize_cover || return 1
+    clear_gate_intent "$approve_label" || return 1
     echo "issuer authorized cover $COVER on GATED $GATED"
     return 0
   fi
@@ -2795,14 +3309,19 @@ stage_cover_authorize() {
     echo "saved COVER_GATED_AUTHORIZED is set but live authorized($COVER)=${aa:-unknown}; clearing and re-authorizing" >&2
     clear_flag COVER_GATED_AUTHORIZED
   fi
-  invoke gated_authorize_cover tidelock-gissuer "$GATED" set_authorized --id "$COVER" --authorize true >/dev/null || return 1
+  if [ "$FRESH_LAYOUT" = 1 ]; then
+    [ -n "${CONTROLLER:-}" ] || { echo "CONTROLLER is not set; run stage controller first" >&2; return 1; }
+    invoke controller_approve_cover $KEY_PREFIX-gissuer "$CONTROLLER" approve_cover --cover "$COVER" >/dev/null || return 1
+  else
+    invoke gated_authorize_cover $KEY_PREFIX-gissuer "$GATED" set_authorized --id "$COVER" --authorize true >/dev/null || return 1
+  fi
   aa=$(view_checked "$GATED" authorized --id "$COVER") || return 1
   if [ "$aa" != "true" ]; then
     echo "issuer authorization did not take effect: authorized($COVER)=${aa:-unknown}" >&2
     return 1
   fi
   save COVER_GATED_AUTHORIZED 1
-  clear_gate_intent gated_authorize_cover || return 1
+  clear_gate_intent "$approve_label" || return 1
   echo "issuer authorized cover $COVER on GATED $GATED"
 }
 
@@ -2825,7 +3344,7 @@ import json, sys
 d = json.loads(sys.stdin.read())
 b, u = int(d["blnd"]) // 10**7, int(d["usdc"]) // 10**7
 print(b**4 * u * 10**7 // 10**25)')
-  whale=$(addr tidelock-whale 2>/dev/null || true)
+  whale=$(addr $KEY_PREFIX-whale 2>/dev/null || true)
   u=$(num "$USDC" balance --id "$whale" 2>/dev/null | tr -d '"\r\n' || echo 0)
   b=$(num "$BLND" balance --id "$whale" 2>/dev/null | tr -d '"\r\n' || echo 0)
   echo "backstop threshold $t / 10000000 is below required 10300000 (deficit $((10300000 - t)) in SCALAR_7 threshold points)" >&2
@@ -2835,30 +3354,31 @@ print(b**4 * u * 10**7 // 10**25)')
 }
 
 # On testnet the backstop must already be funded from existing authorized
-# liquidity; never claim from the public faucet automatically. Local minted
-# funding remains local-only.
+# liquidity; never claim from the public faucet automatically. A fresh market
+# mints its own.
 stage_fund() {
   local t
-  if [ "$NETWORK" = local ]; then
+  if [ "$FRESH_LAYOUT" = 1 ]; then
     local whale
-    whale=$(addr tidelock-whale)
+    whale=$(addr $KEY_PREFIX-whale)
     [ -n "${POOL:-}" ] || { echo "POOL is not set; run stage pool first" >&2; return 1; }
     [ -n "${BACKSTOP:-}" ] || { echo "BACKSTOP is not set; run stage local_blend first" >&2; return 1; }
     if [ -z "${LOCAL_BACKSTOP_FUNDED:-}" ]; then
-      invoke local_comet_join tidelock-whale "$COMET" join_pool \
+      invoke local_comet_join $KEY_PREFIX-whale "$COMET" join_pool \
         --pool_amount_out "$((10000000 * ONE))" \
         --max_amounts_in "[\"$((110000000 * ONE))\",\"$((2600000 * ONE))\"]" \
         --user "$whale" >/dev/null
-      invoke local_backstop_deposit tidelock-whale "$BACKSTOP" deposit \
+      invoke local_backstop_deposit $KEY_PREFIX-whale "$BACKSTOP" deposit \
         --from "$whale" --pool_address "$POOL" --amount "$((50000 * ONE))" >/dev/null
       save LOCAL_BACKSTOP_FUNDED 1
     fi
     t=$(threshold)
     if [ "$t" -lt 10300000 ]; then
-      echo "local backstop threshold $t / 10000000 is below 10300000" >&2
+      echo "backstop threshold $t / 10000000 is below 10300000" >&2
       return 1
     fi
-    echo "threshold $t / 10000000 after local minted backstop funding: funded"
+    verify_backstop_majority || return 1
+    echo "threshold $t / 10000000 after minted backstop funding: funded"
     return 0
   fi
   t=$(threshold)
@@ -2868,6 +3388,22 @@ stage_fund() {
   echo "threshold $t / 10000000: funded from existing liquidity"
 }
 
+# The operator must hold more than half of the backstop and have none queued for
+# withdrawal, or somebody else could push the pool on ice.
+verify_backstop_majority() {
+  local pool_data user_data
+  pool_data=$(view_checked "$BACKSTOP" pool_data --pool "$POOL") || return 1
+  user_data=$(view_checked "$BACKSTOP" user_balance --pool "$POOL" --user "$(addr $KEY_PREFIX-whale)") || return 1
+  python3 - "$pool_data" "$user_data" <<'PY'
+import json, sys
+total, user = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+if int(user["shares"]) * 2 <= int(total["shares"]):
+    raise SystemExit("the operator holds %s of %s backstop shares, not a majority" % (user["shares"], total["shares"]))
+if user["q4w"]:
+    raise SystemExit("the operator has backstop shares queued for withdrawal")
+PY
+}
+
 stage_activate() {
   local st
   st=$(view "$POOL" get_config | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])') || return 1
@@ -2875,10 +3411,10 @@ stage_activate() {
   if [ "$st" -gt 1 ]; then
     if [ -n "${POOL_GOVERNED:-}" ]; then
       [ -n "${GOVERNOR:-}" ] || { echo "GOVERNOR is not set" >&2; return 1; }
-      invoke governor_set_status_0 tidelock-admin "$GOVERNOR" set_status --pool_status 0 >/dev/null || return 1
+      invoke governor_set_status_0 $KEY_PREFIX-admin "$GOVERNOR" set_status --pool_status 0 >/dev/null || return 1
       clear_gate_intent governor_set_status_0 || return 1
     else
-      invoke pool_set_status_0 tidelock-admin "$POOL" set_status --pool_status 0 >/dev/null || return 1
+      invoke pool_set_status_0 $KEY_PREFIX-admin "$POOL" set_status --pool_status 0 >/dev/null || return 1
       clear_gate_intent pool_set_status_0 || return 1
     fi
     st=$(view "$POOL" get_config | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])') || return 1
@@ -2891,29 +3427,166 @@ stage_activate() {
 
 stage_borrow() {
   local whale holder
-  whale=$(addr tidelock-whale)
-  holder=$(addr tidelock-holder)
+  whale=$(addr $KEY_PREFIX-whale)
+  holder=$(addr $KEY_PREFIX-holder)
   if [ -z "${SUPPLIED:-}" ]; then
-    invoke pool_supply_usdc tidelock-whale "$POOL" submit --from "$whale" --spender "$whale" --to "$whale" \
+    invoke pool_supply_usdc $KEY_PREFIX-whale "$POOL" submit --from "$whale" --spender "$whale" --to "$whale" \
       --requests "[{\"request_type\":0,\"address\":\"$USDC\",\"amount\":\"$USDC_FOR_LENDING\"}]" >/dev/null
     save SUPPLIED 1
   fi
-  if [ -z "${BORROWED:-}" ]; then
-    invoke pool_collateral_and_borrow tidelock-holder "$POOL" submit --from "$holder" --spender "$holder" --to "$holder" \
+  if [ "$FRESH_LAYOUT" = 0 ] && [ -z "${BORROWED:-}" ]; then
+    invoke pool_collateral_and_borrow $KEY_PREFIX-holder "$POOL" submit --from "$holder" --spender "$holder" --to "$holder" \
       --requests "[{\"request_type\":2,\"address\":\"$GATED\",\"amount\":\"$((1000 * ONE))\"},{\"request_type\":4,\"address\":\"$USDC\",\"amount\":\"$((100 * ONE))\"}]" >/dev/null
     save BORROWED 1
   fi
-  if [ "$NETWORK" = local ]; then
-    # The local admin is USDC's issuer and the demo funds its fresh accounts
-    # from tidelock-holder. Keep that faucet topped up across reruns and failed
-    # runs, since locally there is no testnet-style external liquidity source.
-    local bal target=$((1000 * ONE))
+  if [ "$FRESH_LAYOUT" = 1 ]; then
+    # The market's admin issues its USDC and the demo funds its fresh accounts
+    # from the holder. Keep that balance topped up across reruns and failed runs.
+    local bal target=$HOLDER_USDC
     bal=$(num "$USDC" balance --id "$holder" | tr -d '"')
     if [[ $bal =~ ^[0-9]+$ ]] && [ "$bal" -lt "$target" ]; then
-      invoke local_holder_usdc_mint tidelock-admin "$USDC" mint --to "$holder" --amount $((target - bal)) >/dev/null
+      invoke local_holder_usdc_mint $KEY_PREFIX-admin "$USDC" mint --to "$holder" --amount $((target - bal)) >/dev/null
       clear_gate_intent local_holder_usdc_mint || return 1
     fi
   fi
+}
+
+# lifetimes_short KEYS_FILE: write the ledger keys this market has used that
+# expire within LIFETIME_MIN ledgers, one JSON key per line. The keys come from
+# the footprints of the market's own confirmed transactions, so code, instances,
+# reserves, balances and the mock price are all included. Temporary entries
+# count only for the oracle, whose price would otherwise disappear.
+LIFETIME_EXTEND=1400000
+LIFETIME_MIN=1300000
+LIFETIME_BATCH_SIZE=8
+lifetimes_short() {
+  python3 - "$S" "$HORIZON" "$RPC" "$TXS" "$ORACLE" "$LIFETIME_MIN" "$1" <<'PY'
+import json, subprocess, sys, time, urllib.error, urllib.request
+stellar, horizon, rpc, txs, oracle, minimum, out = sys.argv[1:]
+
+def fetch(url, body=None):
+    last = None
+    for attempt in range(5):
+        try:
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
+            with urllib.request.urlopen(req, timeout=20) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None
+            last = error
+        except Exception as error:
+            last = error
+        time.sleep(1)
+    raise SystemExit("could not read %s: %s" % (url, last))
+
+def xdr(*args):
+    return subprocess.check_output([stellar, "xdr", *args], text=True).strip()
+
+keys = set()
+with open(txs, encoding="utf-8") as f:
+    hashes = sorted({line.split()[1] for line in f if line.strip()})
+for tx_hash in hashes:
+    receipt = fetch("%s/transactions/%s" % (horizon, tx_hash))
+    if receipt is None:
+        continue  # a replaced transaction that never landed
+    envelope = json.loads(xdr("decode", "--type", "TransactionEnvelope", "--input", "single-base64", "--output", "json", receipt["envelope_xdr"]))
+    ext = envelope["tx"]["tx"]["ext"]
+    if not isinstance(ext, dict):
+        continue
+    footprint = ext["v1"]["resources"]["footprint"]
+    for key in footprint["read_only"] + footprint["read_write"]:
+        data = key.get("contract_data")
+        if "contract_code" in key or (data and (data["durability"] == "persistent" or data["contract"] == oracle)):
+            keys.add(json.dumps(key, sort_keys=True))
+if not keys:
+    raise SystemExit("found no ledger keys in %s" % txs)
+encoded = {xdr("encode", "--type", "LedgerKey", key): key for key in keys}
+names = list(encoded)
+short = []
+live = 0
+for start in range(0, len(names), 100):
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getLedgerEntries", "params": {"keys": names[start:start + 100]}}).encode()
+    result = (fetch(rpc, body) or {}).get("result")
+    if not result or type(result.get("latestLedger")) is not int:
+        raise SystemExit("RPC returned no ledger entries")
+    for entry in result["entries"] or []:
+        live += 1
+        if entry["liveUntilLedgerSeq"] < result["latestLedger"]:
+            raise SystemExit("entry already expired: %s" % encoded[entry["key"]])
+        if entry["liveUntilLedgerSeq"] < result["latestLedger"] + int(minimum):
+            short.append(encoded[entry["key"]])
+with open(out, "w", encoding="utf-8") as f:
+    f.writelines(key + "\n" for key in sorted(short))
+print("%d live ledger entries in use, %d need a longer life" % (live, len(short)))
+PY
+}
+
+# build_extend_tx SOURCE: one transaction that extends every key in LIFETIME_BATCH.
+build_extend_tx() {
+  local carrier
+  carrier=$("$S" tx new bump-sequence "${NET[@]}" --source "$1" --bump-to 0 --build-only | "$S" tx decode --output json) || return 1
+  python3 - "$carrier" "$LIFETIME_BATCH" "$LIFETIME_EXTEND" <<'PY' | "$S" tx encode --input json
+import json, sys
+envelope = json.loads(sys.argv[1])
+with open(sys.argv[2], encoding="utf-8") as f:
+    keys = [json.loads(line) for line in f]
+tx = envelope["tx"]["tx"]
+tx["operations"] = [{"source_account": None, "body": {"extend_footprint_ttl": {"ext": "v0", "extend_to": int(sys.argv[3])}}}]
+tx["ext"] = {"v1": {"ext": "v0", "resource_fee": "0", "resources": {
+    "footprint": {"read_only": keys, "read_write": []}, "instructions": 0, "disk_read_bytes": 0, "write_bytes": 0}}}
+print(json.dumps(envelope))
+PY
+}
+
+post_lifetimes() {
+  local short=$LIFETIME_BATCH.after
+  lifetimes_short "$short" >/dev/null || return 1
+  if grep -qxFf "$LIFETIME_BATCH" "$short"; then return 2; fi
+}
+
+# Keep everything the market uses alive for at least 75 days, including the mock
+# price. Safe to repeat; run it again after the last loan or price change.
+# Contract code costs up to about 40 XLM each, so it goes one per transaction.
+stage_lifetimes() {
+  local dir
+  dir=$(mktemp -d) || return 1
+  LIFETIME_BATCH=$dir/batch
+  while :; do
+    lifetimes_short "$dir/short" || { rm -rf "$dir"; return 1; }
+    [ -s "$dir/short" ] || break
+    grep -m 1 contract_code "$dir/short" >"$LIFETIME_BATCH" ||
+      head -n "$LIFETIME_BATCH_SIZE" "$dir/short" >"$LIFETIME_BATCH"
+    run lifetimes_extend extend_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin >/dev/null || { rm -rf "$dir"; return 1; }
+    clear_gate_intent lifetimes_extend || { rm -rf "$dir"; return 1; }
+  done
+  rm -rf "$dir"
+}
+
+# Read the finished market back and refuse to call it ready unless every part
+# the loans depend on is in place. Sends nothing.
+stage_check() {
+  local config
+  require_covered_pool || return 1
+  [ "$(reserve_list)" = "$USDC"$'\n'"$NOTE_ADDR" ] || { echo "the pool's reserves are not exactly USDC then NOTE" >&2; return 1; }
+  post_oracle_data oracle_set_note_data || { echo "the oracle's assets or decimals are wrong" >&2; return 1; }
+  post_oracle_price oracle_set_note_price || { echo "a price is not 1.00 USD" >&2; return 1; }
+  config=$(view_checked "$POOL" get_config) || return 1
+  python3 - "$config" "$ORACLE" "$(oracle_unit)" <<'PY' || return 1
+import json, sys
+config = json.loads(sys.argv[1])
+if config["oracle"] != sys.argv[2] or int(config["min_collateral"]) != int(sys.argv[3]) or config["status"] not in (0, 1):
+    raise SystemExit("unexpected pool config: %s" % config)
+PY
+  post_governor_accept || { echo "the governor is not the pool's admin" >&2; return 1; }
+  verify_note_executable_live || return 1
+  verify_note_reserve_live || return 1
+  verify_governor_live || return 1
+  verify_cover_live "$GOVERNOR" || return 1
+  post_gated_admin || { echo "the controller is not the shares' admin" >&2; return 1; }
+  post_gated_authorized controller_approve_cover || { echo "the cover is not authorized to hold shares" >&2; return 1; }
+  verify_backstop_majority || return 1
+  echo "market ready: pool $POOL cover $COVER controller $CONTROLLER"
 }
 
 stage_status() {
@@ -2922,7 +3595,7 @@ stage_status() {
     echo "No pool deployment saved in $STATE"
     return 0
   fi
-  holder=$(addr tidelock-holder)
+  holder=$(addr $KEY_PREFIX-holder)
   t=$(threshold)
   status=$(view_checked "$POOL" get_config | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])') || return 1
   out=$(
@@ -2939,6 +3612,11 @@ stage_status() {
   printf '%s\n' "$out"
 }
 
+# Every stage of a fresh market in order. `borrow` only supplies USDC here.
+# shellcheck disable=SC2034
+FRESH_STAGES=(keys local_blend gated controller oracle pool note_queue note_apply note_oracle note_deploy
+  fund activate governor cover cover_authorize borrow lifetimes check)
+
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   if [ "${1:-all}" != "status" ]; then
     [ -e "$STATE" ] || touch "$STATE"
@@ -2946,10 +3624,22 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     reconcile_state || exit 1
   fi
   case "${1:-all}" in
-    all) stages=(keys gated oracle pool fund activate oracle borrow status) ;;
+    all)
+      stages=(keys gated oracle pool fund activate oracle borrow status)
+      [ "$FRESH_LAYOUT" = 0 ] || stages=("${FRESH_STAGES[@]}")
+      ;;
     later) stages=(note_apply note_oracle note_deploy governor cover cover_authorize) ;;
+    controller | lifetimes | check)
+      [ "$FRESH_LAYOUT" = 1 ] || { echo "stage $1 is only for a fresh market" >&2; exit 2; }
+      stages=("$1")
+      ;;
     keys | local_blend | gated | oracle | pool | note_queue | note_apply | note_oracle | note_deploy | cover | cover_authorize | governor | fund | activate | borrow | status) stages=("$1") ;;
     *) echo "unknown stage $1" >&2; exit 2 ;;
+  esac
+  case "${1:-all}" in
+    later | note_oracle | note_deploy | governor | cover | cover_authorize)
+      [ -z "${POOL:-}" ] || require_covered_pool || exit 1
+      ;;
   esac
   for i in "${!stages[@]}"; do
     stage=${stages[i]}
