@@ -36,8 +36,10 @@ const GROUP_FOR_KIND: Record<ProofQueryKind, ProofGroup> = {
 
 export default function LiveProof({
   reads = embeddedProofReads(),
+  showDelivery = true,
 }: {
   reads?: LiveProofReads | null;
+  showDelivery?: boolean;
 }) {
   const [answers, setAnswers] = useState<Partial<Record<ProofGroup, AnswerState>>>({});
   const [noteBalance, setNoteBalance] = useState<bigint | null>(null);
@@ -84,9 +86,9 @@ export default function LiveProof({
   const receiptQueries = reads.queries.filter(
     (query) => query.kind === "note-transfer",
   );
-  const titleQueries = reads.queries.filter(
-    (query) => query.kind === "title-deliver",
-  );
+  const titleQueries = showDelivery
+    ? reads.queries.filter((query) => query.kind === "title-deliver")
+    : [];
 
   const runQuery = async (query: ProofQuery, group: ProofGroup) => {
     controllers.current[group]?.abort();

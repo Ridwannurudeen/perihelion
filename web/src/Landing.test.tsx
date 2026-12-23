@@ -16,76 +16,6 @@ const paidFixture = JSON.parse(
 ) as Record<string, unknown>;
 const { fixtureNote: _paidNote, ...paidWithoutNote } = paidFixture;
 const paidTestnetFixture = { ...paidWithoutNote, network: "testnet" };
-const quotedFixture = {
-  ...localFixture,
-  quoteLoans: {
-    terms: {
-      reserve: { amount: "860", unit: "USDC" },
-      sharePrice: "1.00",
-      takeoverPrice: "0.99415",
-    },
-    loans: {
-      repaid: {
-        fee: { amount: "0.4241096", unit: "USDC" },
-        daysQuoted: 3,
-        daysHeld: 3,
-        net: {
-          borrower: { label: "Borrower", amounts: { USDC: "0", GATED: "0" } },
-          buyer: { label: "Buyer", amounts: { USDC: "0", GATED: "0" } },
-          lenders: { label: "Lenders", amounts: { USDC: "0", GATED: "0" } },
-          issuer: { label: "Issuer", amounts: { USDC: "0", GATED: "0" } },
-        },
-        totals: { USDC: "0", GATED: "0" },
-      },
-      liquidated: {
-        fee: { amount: "0.1413699", unit: "USDC" },
-        daysQuoted: 1,
-        daysHeld: 1,
-        net: {
-          borrower: { label: "Borrower", amounts: { USDC: "0", GATED: "0" } },
-          buyer: { label: "Buyer", amounts: { USDC: "0", GATED: "0" } },
-          lenders: { label: "Lenders", amounts: { USDC: "0", GATED: "0" } },
-          issuer: { label: "Issuer", amounts: { USDC: "0", GATED: "0" } },
-        },
-        totals: { USDC: "0", GATED: "0" },
-      },
-      frozen: {
-        fee: { amount: "0.1413699", unit: "USDC" },
-        daysQuoted: 1,
-        daysHeld: 1,
-        net: {
-          borrower: { label: "Borrower", amounts: { USDC: "0", GATED: "0" } },
-          buyer: { label: "Buyer", amounts: { USDC: "0", GATED: "0" } },
-          lenders: { label: "Lenders", amounts: { USDC: "0", GATED: "0" } },
-          issuer: { label: "Issuer", amounts: { USDC: "0", GATED: "0" } },
-        },
-        totals: { USDC: "0", GATED: "0" },
-      },
-      clawback: {
-        fee: { amount: "0.1413699", unit: "USDC" },
-        daysQuoted: 1,
-        daysHeld: 1,
-        net: {
-          borrower: { label: "Borrower", amounts: { USDC: "0", GATED: "0" } },
-          buyer: { label: "Buyer", amounts: { USDC: "0", GATED: "0" } },
-          lenders: { label: "Lenders", amounts: { USDC: "0", GATED: "0" } },
-          issuer: { label: "Issuer", amounts: { USDC: "0", GATED: "0" } },
-        },
-        totals: { USDC: "0", GATED: "0" },
-      },
-    },
-  },
-  verifier: {
-    ...(localFixture.verifier as Record<string, unknown>),
-    quote: {
-      run: "quote-test",
-      result: "PASS",
-      offline: false,
-      checks: { passed: 1, total: 1 },
-    },
-  },
-};
-
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
 const RECORDED_TESTNET = {
@@ -149,17 +79,18 @@ describe("landing links", () => {
     expect(proof).toBeGreaterThan(problem);
     expect(limits).toBeGreaterThan(proof);
     expect(why).toBeGreaterThan(limits);
-    expect(html).toContain("No covered loan has run on public testnet yet.");
+    expect(html).toContain(
+      "In local tests, the issuer froze the shares and the loan still closed.",
+    );
+    expect(html).toContain("Not yet run on public testnet");
     expect(html).toContain("No outside audit has been done.");
     expect(html).toContain("No real issuer, buyer or lender has joined.");
     expect(html).toContain("This is a test: test assets, a mock price, and accounts run by our team.");
     expect(html).toContain(
-      "When the issuer takes the shares back, the buyer loses the cash used and gets no shares.",
+      "The risk is a take-back: the buyer then loses the cash used, and the fee does not cover it.",
     );
-    expect(html).toContain(
-      "Other Blend projects we found, such as Overdose and Ballast, rely on an approved buyer stepping in after a loan goes bad. Perihelion locks the buyer&#x27;s cash before the loan starts.",
-    );
-    expect(html).not.toContain("Other projects");
+    expect(html).not.toContain("Other Blend projects");
+    expect(html).not.toContain("Read this before you trust it");
     const proofHtml = html.slice(
       html.indexOf('id="proof"'),
       html.indexOf('id="tests"'),
@@ -217,8 +148,13 @@ describe("landing links", () => {
     expect(html).not.toContain("Why it matters");
     expect(html).toContain("Why would a buyer do this?");
     expect(html).toContain("Where the detail is");
-    expect(html).toContain("Today the buyer earns no fee when a loan is repaid.");
-    expect(html).toContain("We have tested a paid version in local tests only. It is not deployed.");
+    expect(html).toContain(
+      "For the shares, at a discount. The buyer we have in mind is a dealer already allowed to hold them.",
+    );
+    expect(html).toContain("The paid version is tested locally only.");
+    expect(html).toContain(
+      "The borrower pays for speed and for keeping the shares. If the loan is not repaid, the borrower loses them.",
+    );
     expect(html).toContain("No outside audit has been done.");
     expect(html).toContain("Four covered loans are next.");
     expect(html).toContain("See what the tests prove");
@@ -243,6 +179,7 @@ describe("landing links", () => {
     expect(html).toContain(
       "The issuer froze the shares, a stranger closed the loan, and the lenders were repaid.",
     );
+    expect(html).toContain("A stranger is a separate test account of ours.");
     expect(html).not.toContain("The lenders were repaid in full.");
     for (const ending of ["frozen", "repaid", "liquidated", "clawback"]) {
       expect(html).toContain(`href="/app?loan=${ending}"`);
@@ -268,15 +205,15 @@ describe("landing links", () => {
     expect(html).not.toContain("Local test data, not Stellar testnet");
     const proofHtml = html.slice(html.indexOf('id="proof"'), html.indexOf('id="tests"'));
     expect(proofHtml.split("Local test run, not Stellar testnet").length - 1).toBe(1);
-    expect(proofHtml.split("lenders were repaid").length - 1).toBe(1);
     expect(html).not.toContain("View on Stellar Expert");
-    expect(html).toContain("No covered loan has run on public testnet yet.");
+    expect(html).toContain("Not yet run on public testnet");
     expect(html).toContain(
-      "Test assets, a mock price, accounts run by our team.",
+      "In local tests, the issuer froze the shares and the loan still closed.",
     );
     expect(html).toContain(
-      "The issuer froze the shares, a stranger closed the loan, and the lenders were repaid.",
+      "This is a test: test assets, a mock price, and accounts run by our team.",
     );
+    expect(html).not.toContain("No covered loan has run on public testnet yet.");
     for (const ending of ["frozen", "repaid", "liquidated", "clawback"]) {
       expect(html).toContain(`href="/app?loan=${ending}"`);
     }
@@ -287,23 +224,32 @@ describe("landing links", () => {
       createElement(Landing, { evidence: null, loanEvidence: localFixture }),
     );
     expect(hidden).not.toContain("See what the paid buyer earned and lost");
-    expect(hidden).toContain("We have tested a paid version in local tests only.");
+    expect(hidden).toContain("The paid version is tested locally only.");
     const shown = renderToStaticMarkup(
-      createElement(Landing, { evidence: null, loanEvidence: quotedFixture }),
+      createElement(Landing, { evidence: null, loanEvidence: paidTestnetFixture }),
     );
     expect(shown).toContain("See what the paid buyer earned and lost");
     expect(shown).toContain('href="/app?loan=repaid#loan-paid-title"');
-    expect(shown).not.toContain("We have tested a paid version in local tests only.");
+    expect(shown).toContain("The paid-buyer results are in the loan evidence.");
+    expect(shown).not.toContain("The paid version is tested locally only.");
   });
 
-  it("keeps one sentence with a link to the price test on the security page", () => {
+  it("puts the two stopped-feed rows second on the home page and links the rest", () => {
     const html = renderToStaticMarkup(createElement(Landing, { evidence: null }));
+    expect(html).toContain("No price? The covered loan still closes.");
+    expect(html).toContain('class="price-table price-home-table"');
+    expect(html).toContain("Price feed stopped");
+    expect(html).toContain("Feed stopped and shares frozen");
+    expect(html).toContain("The plain loan&#x27;s borrower can still repay");
     expect(html).toContain('href="/security#price"');
-    expect(html).toContain("What happens to each loan when the price feed stops");
-    expect(html).not.toContain("When the price stops");
+    expect(html).toContain("See all five price events");
+    expect(html.indexOf('id="proof"')).toBeLessThan(html.indexOf("No price? The covered loan still closes."));
+    expect(html.indexOf("No price? The covered loan still closes.")).toBeLessThan(html.indexOf('id="buyer"'));
     expect(html).not.toContain("USPC NAV reference price");
-    expect(html).not.toContain('class="price-panel"');
     expect(html).not.toContain('class="price-pair"');
+    expect(html).not.toContain("10.4256899033360");
+    expect(html).not.toContain("ten times too high");
+    expect(html).not.toContain("The seller is at fault");
   });
 
   it("points at the recorded loans, not a dead four-loan link, from evidence", () => {

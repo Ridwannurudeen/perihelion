@@ -717,7 +717,7 @@ function PerihelionApp({
             {dashboard.loading ? "Reading…" : "Refresh"}
           </button>
         </div>
-        <LiveProof />
+        <LiveProof showDelivery={tab === "title"} />
         {tab === "loans" ? (
           showPrelaunch ? (
             <>
@@ -896,7 +896,8 @@ function PerihelionApp({
             Perihelion demo on {networkLabel}. Ledger figures are read from the
             chain on load and refresh. Demonstration inputs are team-controlled:
             test assets, a mock price oracle, funded demo accounts and local or
-            wallet keys. Nothing here is mainnet.{" "}
+            wallet keys. Nothing here is mainnet. A stranger is a separate
+            test account of ours.{" "}
             <a href={loanEvidenceHref()}>Loan evidence</a>
           </span>
         </footer>

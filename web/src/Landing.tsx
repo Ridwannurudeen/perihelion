@@ -12,6 +12,8 @@ import {
 import { ms, position, track } from "./motion";
 import LiveProof from "./LiveProof";
 import { LoanProof } from "./components/LoanProof";
+import { PriceHome } from "./components/PricePanel";
+import { embeddedPricePanel } from "./lib/price-panel";
 
 function Orbit() {
   const stage = useRef<HTMLDivElement>(null);
@@ -208,6 +210,8 @@ export default function Landing({
   const loanCount = counts.publicLoans;
   const loansHaveRun = loanCount > 0;
   const publicLoans = publicLoanEvidence || loansHaveRun;
+  const hasPaidLoans =
+    loanView.available && loanView.evidence?.quoteLoans != null;
   const paidSentence = paidBuyerLoanSentence(
     counts.paidLoans,
     loanView.evidence?.network === "testnet",
@@ -257,19 +261,44 @@ export default function Landing({
 
       <LoanProof view={loanView} publicLoanCount={loanCount} />
 
-      <LiveProof />
+      <section className="chapter compact price-home" id="price">
+        <h2>No price? The covered loan still closes.</h2>
+        <div>
+          <p>
+            When the price feed stops, a plain Blend loan cannot be liquidated
+            until the price returns. A covered loan can still close when it is
+            due, using the cash already locked. Local test, with a price copied
+            from testnet. The plain loan&apos;s borrower can still repay while
+            no auction is running.
+          </p>
+          <PriceHome data={embeddedPricePanel()} />
+          <p className="price-home-more">
+            <a href="/security#price">See all five price events</a>
+          </p>
+        </div>
+      </section>
+
+      <LiveProof showDelivery={false} />
 
       <section className="chapter compact" id="buyer">
         <h2>Why would a buyer do this?</h2>
         <div>
           <p>
-            A buyer commits cash in advance and receives the shares if the loan
-            is not repaid and the issuer allows it. If the issuer takes the
-            shares back, the buyer loses the cash and gets no shares.{" "}
-            {loanView.available && loanView.evidence?.quoteLoans
+            For the shares, at a discount. The buyer we have in mind is a
+            dealer already allowed to hold them. In our example the buyer locks
+            1,000 USDC behind an 850 USDC loan and the borrower pays a fee up
+            front. If the borrower repays, the buyer keeps the fee and gets the
+            cash back. If not, the buyer gets 1,000 shares for about 850 USDC.
+            The risk is a take-back: the buyer then loses the cash used, and
+            the fee does not cover it.{" "}
+            {hasPaidLoans
               ? `The paid-buyer results are in the loan evidence.${paidSentence ? ` ${paidSentence}` : ""}`
-              : "Today the buyer earns no fee when a loan is repaid. We have tested a paid version in local tests only. It is not deployed."}{" "}
+              : "The paid version is tested locally only."}{" "}
             <a href="/economics">See worked examples</a>
+          </p>
+          <p>
+            The borrower pays for speed and for keeping the shares. If the loan
+            is not repaid, the borrower loses them.
           </p>
         </div>
       </section>
@@ -279,7 +308,7 @@ export default function Landing({
         <div>
           <p>
             Local tests check repayment, frozen and taken-back shares, isolated
-            losses and redemption limits. No outside audit has been done.{" "}
+            losses and redemption limits.{" "}
             <a href="/security">See what the tests prove</a>
           </p>
           <p>

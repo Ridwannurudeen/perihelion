@@ -16,3 +16,12 @@ describe("network status dot", () => {
     expect(dot).not.toContain("var(--accent)");
   });
 });
+
+describe("skip link at rest", () => {
+  it("moves the skip link off screen until it is focused", () => {
+    const skip = rule(".skip-link");
+    expect(skip).toContain("transform: translateY(-220%);");
+    const focus = rule(".skip-link:focus");
+    expect(focus).toContain("transform: translateY(0);");
+  });
+});

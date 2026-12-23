@@ -81,7 +81,8 @@ summary:focus-visible,
 .skip-link {
   position: fixed;
   left: 12px;
-  top: -100px;
+  top: 12px;
+  transform: translateY(-220%);
   z-index: 100;
   padding: 9px 14px;
   background: var(--paper-bright);
@@ -94,7 +95,7 @@ summary:focus-visible,
 }
 
 .skip-link:focus {
-  top: 12px;
+  transform: translateY(0);
 }
 
 h1,

@@ -12,7 +12,7 @@ describe("loan evidence links", () => {
       createElement(Landing, { evidence: null, loanEvidence: null }),
     );
     expect(without).not.toContain("/app?loan=frozen");
-    expect(without).toContain("No covered loan has run on public testnet yet.");
+    expect(without).toContain("Not yet run on public testnet");
     const withFile = renderToStaticMarkup(
       createElement(Landing, { evidence: null, loanEvidence: fixture }),
     );

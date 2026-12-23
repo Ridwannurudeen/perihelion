@@ -29,6 +29,8 @@ export function LoanProof({
   const settleStep = frozen?.steps.find((step) => step.kind === "settle");
   const settleUrl =
     ready && settleStep ? explorerUrlFor(evidence, settleStep.txHash) : null;
+  const localTitle =
+    "In local tests, the issuer froze the shares and the loan still closed.";
   return (
     <section className="chapter proof-section" id="proof">
       <h2>What is proven</h2>
@@ -41,7 +43,7 @@ export function LoanProof({
                   ? "Stellar testnet evidence"
                   : "Local test run, not Stellar testnet"}
               </div>
-              <h3>{headlineFor(frozen)}</h3>
+              <h3>{isTestnet ? headlineFor(frozen) : localTitle}</h3>
               <p className="proof-facts">
                 Buyer reserve {factAmount(frozen, "reserve")} USDC. Loan{" "}
                 {factAmount(frozen, "borrowed")} USDC.
@@ -78,13 +80,8 @@ export function LoanProof({
                   </a>
                 ) : null}
               </div>
-              <p className="proof-note">
-                Test assets, a mock price, accounts run by our team.
-              </p>
               {!isTestnet && publicLoanCount === 0 ? (
-                <p className="proof-note">
-                  No covered loan has run on public testnet yet.
-                </p>
+                <p className="proof-note">Not yet run on public testnet</p>
               ) : null}
             </>
           ) : view.status === "invalid" ? (
@@ -124,8 +121,8 @@ export function LoanProof({
             </>
           ) : (
             <>
-              <div className="eyebrow">Today</div>
-              <h3>No covered loan has run on public testnet yet.</h3>
+              <div className="eyebrow">Local tests</div>
+              <h3>{localTitle}</h3>
               <p>
                 Local tests against Blend&apos;s own contract code show the
                 covered loan opening, borrowing and repaying, and the
@@ -140,27 +137,22 @@ export function LoanProof({
                   See what the tests prove
                 </a>
               </div>
+              <p className="proof-note">Not yet run on public testnet</p>
             </>
           )}
-          <p className="proof-compare">
-            Other Blend projects we found, such as Overdose and Ballast, rely on
-            an approved buyer stepping in after a loan goes bad. Perihelion
-            locks the buyer&apos;s cash before the loan starts.
+          <p className="proof-note">
+            A stranger is a separate test account of ours.
           </p>
         </div>
         <div className="limits-panel" aria-labelledby="limits-title">
           <div className="eyebrow">Limits</div>
-          <h3 id="limits-title">Read this before you trust it</h3>
+          <h3 id="limits-title">Limits</h3>
           <ul className="limits-list">
-            <li>
-              When the issuer takes the shares back, the buyer loses the cash
-              used and gets no shares.
-            </li>
             <li>
               This is a test: test assets, a mock price, and accounts run by our
               team.
             </li>
-            <li>No outside audit has been done.</li>
+            <li>No outside audit has been done. Two reviews by AI agents.</li>
             <li>No real issuer, buyer or lender has joined.</li>
           </ul>
         </div>

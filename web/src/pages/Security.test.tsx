@@ -4,13 +4,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import Security, { guarantees } from "./Security";
 
 describe("security page copy", () => {
-  it("keeps a space before the earlier NOTE build hash", () => {
+  it("keeps the old build story off the security page", () => {
     const html = renderToStaticMarkup(<Security />);
-    expect(html).toContain("the earlier <code>7ced86fc</code> build");
-    expect(html).not.toContain("the earlier<code>7ced86fc</code>");
+    expect(html).not.toContain("7ced86fc");
+    expect(html).not.toContain("26 December");
+    expect(html).not.toContain("14-decimal");
   });
 
-  it("lists all 52 attack tests from attacks.rs and no invented ones", () => {
+  it("lists every attack test from attacks.rs and no invented ones", () => {
     const source = readFileSync(
       new URL("../../../gates/src/attacks.rs", import.meta.url),
       "utf8",
@@ -32,9 +33,12 @@ describe("security page copy", () => {
     expect([...pageNames].sort()).toEqual(
       [...attackNames, "buyer_claim_excludes_deferred_borrower_gated"].sort(),
     );
-    expect(renderToStaticMarkup(<Security />)).toContain(
-      "all 52 attack tests",
-    );
+    const html = renderToStaticMarkup(<Security />);
+    expect(html).toContain("264 tests against Blend");
+    expect(html).toContain("This is a test: test assets, a mock price, and every account is ours.");
+    expect(html).not.toContain("Read this before you trust it");
+    expect(html).not.toContain("What this page does not claim");
+    expect(html).not.toContain("conditional settlement");
   });
 
   it("places the whole price section on the security page under its own heading", () => {
@@ -45,9 +49,8 @@ describe("security page copy", () => {
     expect(html).toContain("price falls 18.5% to 0.85");
     expect(html).toContain("stopped feed with shares frozen in both loans");
     expect(html).toContain("USPC NAV reference price");
-    expect(html).toContain("Can the borrower repay?");
-    expect(html).toContain("Can a stranger close it, and when?");
-    expect(html).toContain("Who bears the loss?");
+    expect(html).toContain("The borrower can still repay while no auction is running.");
+    expect(html).toContain("A stranger here means any account");
     expect(html).toContain("Covered loan (ours)");
     expect(html).toContain("Plain Blend loan");
     expect(html).not.toContain("The contract behind this read is under review.");
@@ -55,22 +58,14 @@ describe("security page copy", () => {
     expect(html.indexOf('id="price"')).toBeLessThan(html.indexOf("USPC NAV reference price"));
   });
 
-  it("states that C02 is fixed in current NOTE source and names the controller rule", () => {
+  it("states the current NOTE destruction rule and the controller freeze rule", () => {
     const html = renderToStaticMarkup(<Security />);
-    expect(html).toContain(
-      "The low-severity C02 disclosure concerns <code>burn_from</code> in the NOTE build deployed on testnet (<code>7ced86fc</code>).",
-    );
-    expect(html).toContain(
-      "Current source also requires the cover’s minter signature, so <code>burn_from</code> is refused unless both the minter and the spender authorize it.",
-    );
+    expect(html).toContain("Current NOTE source requires the cover&#x27;s minter signature");
     expect(html).toContain("burn_from_requires_minter_and_spender");
     expect(html).toContain("note_burn_from_needs_minter_and_cannot_strand_backing");
     expect(html).toContain(
       "After an issuer freeze, only the issuer can lift it, and the loan can still be settled.",
     );
-    expect(html).toContain("b62ff3b0");
-    expect(html).toContain(
-      "6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522",
-    );
+    expect(html).toContain("keep or lower the backstop take rate");
   });
 });

@@ -17,4 +17,11 @@ it("states the experimental quoted-reserve terms and caveats", () => {
   expect(html).toContain("4.14×");
   expect(html).toContain("50 USDC paper gain");
   expect(html).not.toContain("50 USDC paper valuation");
+  expect(html).toContain('id="borrower-yearly-cost"');
+  expect(html).toContain("23 December 2026");
+  expect(html).toContain("850 USDC loan behind an 860 USDC reserve");
+  expect(html).toContain("51.60 USDC a year");
+  expect(html).toContain("6.1% a year of the loan");
+  expect(html).toContain("the test pool&#x27;s own interest is far below a real one");
+  expect(html).toContain("No outside audit has been done; two reviews were run by AI agents.");
 });

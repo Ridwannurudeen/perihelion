@@ -1011,30 +1011,35 @@
     "loans": {
       "repaid": {
         "fee": {
-          "amount": "0.4241096",
+          "amount": "0.1413699",
           "unit": "USDC"
         },
-        "daysQuoted": 3,
-        "daysHeld": 3,
+        "daysQuoted": 1,
+        "daysHeld": 1,
+        "heldSeconds": 83,
+        "feePaid": {
+          "at": "2026-12-23T11:40:00Z",
+          "txHash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        },
         "net": {
           "borrower": {
             "label": "Borrower",
             "amounts": {
-              "USDC": "-0.4341096",
+              "USDC": "-0.1419999",
               "GATED": "0"
             }
           },
           "buyer": {
             "label": "Buyer",
             "amounts": {
-              "USDC": "0.4241096",
+              "USDC": "0.1413699",
               "GATED": "0"
             }
           },
           "lenders": {
             "label": "Lenders",
             "amounts": {
-              "USDC": "0.0100000",
+              "USDC": "0.0006300",
               "GATED": "0"
             }
           },
@@ -1046,6 +1051,18 @@
             }
           }
         },
+        "valuations": [
+          {
+            "sharePrice": "1.00",
+            "when": "after repayment",
+            "values": {
+              "borrower": "-0.1419999",
+              "buyer": "0.1413699",
+              "lenders": "0.0006300",
+              "issuer": "0"
+            }
+          }
+        ],
         "totals": {
           "USDC": "0",
           "GATED": "0"
@@ -1058,25 +1075,30 @@
         },
         "daysQuoted": 1,
         "daysHeld": 1,
+        "heldSeconds": 71,
+        "feePaid": {
+          "at": "2026-12-23T11:42:00Z",
+          "txHash": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+        },
         "net": {
           "borrower": {
             "label": "Borrower",
             "amounts": {
-              "USDC": "-50.14",
+              "USDC": "849.8586301",
               "GATED": "-1000"
             }
           },
           "buyer": {
             "label": "Buyer",
             "amounts": {
-              "USDC": "50.12",
+              "USDC": "-849.8586503",
               "GATED": "1000"
             }
           },
           "lenders": {
             "label": "Lenders",
             "amounts": {
-              "USDC": "0.02",
+              "USDC": "0.0000202",
               "GATED": "0"
             }
           },
@@ -1088,6 +1110,28 @@
             }
           }
         },
+        "valuations": [
+          {
+            "sharePrice": "0.90",
+            "when": "mock price when the auction began",
+            "values": {
+              "borrower": "-50.1413699",
+              "buyer": "50.1413497",
+              "lenders": "0.0000202",
+              "issuer": "0"
+            }
+          },
+          {
+            "sharePrice": "1.00",
+            "when": "after the mock price was put back",
+            "values": {
+              "borrower": "-150.1413699",
+              "buyer": "150.1413497",
+              "lenders": "0.0000202",
+              "issuer": "0"
+            }
+          }
+        ],
         "totals": {
           "USDC": "0",
           "GATED": "0"
@@ -1100,25 +1144,30 @@
         },
         "daysQuoted": 1,
         "daysHeld": 1,
+        "heldSeconds": 94,
+        "feePaid": {
+          "at": "2026-12-23T11:44:00Z",
+          "txHash": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
+        },
         "net": {
           "borrower": {
             "label": "Borrower",
             "amounts": {
-              "USDC": "849.74",
+              "USDC": "849.8586301",
               "GATED": "-1000"
             }
           },
           "buyer": {
             "label": "Buyer",
             "amounts": {
-              "USDC": "-849.88",
+              "USDC": "-849.8592530",
               "GATED": "1000"
             }
           },
           "lenders": {
             "label": "Lenders",
             "amounts": {
-              "USDC": "0.14",
+              "USDC": "0.0006229",
               "GATED": "0"
             }
           },
@@ -1130,6 +1179,18 @@
             }
           }
         },
+        "valuations": [
+          {
+            "sharePrice": "1.00",
+            "when": "after the unfreeze",
+            "values": {
+              "borrower": "-150.1413699",
+              "buyer": "150.1407470",
+              "lenders": "0.0006229",
+              "issuer": "0"
+            }
+          }
+        ],
         "totals": {
           "USDC": "0",
           "GATED": "0"
@@ -1142,25 +1203,30 @@
         },
         "daysQuoted": 1,
         "daysHeld": 1,
+        "heldSeconds": 89,
+        "feePaid": {
+          "at": "2026-12-23T11:46:00Z",
+          "txHash": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+        },
         "net": {
           "borrower": {
             "label": "Borrower",
             "amounts": {
-              "USDC": "849.74",
+              "USDC": "849.8586301",
               "GATED": "-1000"
             }
           },
           "buyer": {
             "label": "Buyer",
             "amounts": {
-              "USDC": "-849.88",
+              "USDC": "-849.8589334",
               "GATED": "0"
             }
           },
           "lenders": {
             "label": "Lenders",
             "amounts": {
-              "USDC": "0.14",
+              "USDC": "0.0003033",
               "GATED": "0"
             }
           },
@@ -1172,6 +1238,18 @@
             }
           }
         },
+        "valuations": [
+          {
+            "sharePrice": "1.00",
+            "when": "at the price when the shares were taken back",
+            "values": {
+              "borrower": "-150.1413699",
+              "buyer": "-849.8589334",
+              "lenders": "0.0003033",
+              "issuer": "1000"
+            }
+          }
+        ],
         "totals": {
           "USDC": "0",
           "GATED": "0"

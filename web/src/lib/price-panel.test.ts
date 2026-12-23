@@ -38,6 +38,7 @@ const valid = {
 describe("price panel data", () => {
   it("reads the committed side-by-side file as a local test with five events", () => {
     const panel = embeddedPricePanel();
+    expect(panel).not.toBeNull();
     expect(panel?.label).toBe("local");
     expect(panel?.note).toContain("Local test");
     expect(panel?.events).toHaveLength(5);
@@ -48,6 +49,21 @@ describe("price panel data", () => {
     expect(panel?.events[3]?.plain.strangerCloses).toBe(false);
     expect(panel?.events[3]?.covered.strangerCloses).toBe(true);
     expect(panel?.events[4]?.event).toContain("frozen in both loans");
+  });
+
+  it("shows the committed data file itself, not a hidden or empty panel", () => {
+    const committed = JSON.parse(
+      readFileSync(
+        new URL("../feed/side-by-side.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    const panel = embeddedPricePanel();
+    expect(panel).not.toBeNull();
+    expect(panel).toEqual(parsePricePanel(committed));
+    expect(panel?.events.map((event) => event.event)).toEqual(
+      committed.events.map((event: { event: string }) => event.event),
+    );
   });
 
   it("accepts the correct side-by-side format", () => {

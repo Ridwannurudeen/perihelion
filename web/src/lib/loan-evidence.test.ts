@@ -91,10 +91,21 @@ function withQuote(base: LoanEvidenceFile): LoanEvidenceFile {
   ) => {
     const borrowerUsdc =
       buyerUsdc.startsWith("-") ? buyerUsdc.slice(1) : buyerUsdc;
+    const borrowerValue =
+      buyerUsdc === "0"
+        ? "0"
+        : buyerUsdc.startsWith("-")
+          ? buyerUsdc.slice(1)
+          : `-${buyerUsdc}`;
     return {
       fee: { amount: fee, unit: "USDC" as const },
       daysQuoted,
       daysHeld,
+      heldSeconds: daysHeld * 60,
+      feePaid: {
+        at: "2026-12-23T11:00:00Z",
+        txHash: "a".repeat(64),
+      },
       net: {
         borrower: {
           label: "Borrower",
@@ -107,6 +118,18 @@ function withQuote(base: LoanEvidenceFile): LoanEvidenceFile {
         lenders: { label: "Lenders", amounts: { USDC: "0", GATED: "0" } },
         issuer: { label: "Issuer", amounts: { USDC: "0", GATED: "0" } },
       },
+      valuations: [
+        {
+          sharePrice: "1.00",
+          when: "in the local test",
+          values: {
+            borrower: borrowerValue,
+            buyer: buyerUsdc,
+            lenders: "0",
+            issuer: "0",
+          },
+        },
+      ],
       totals: { USDC: "0", GATED: "0" },
     };
   };
@@ -586,6 +609,18 @@ describe("loan evidence parser", () => {
     const noReserve = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
     noReserve.quoteLoans!.terms.reserve.amount = "-1";
     expect(parseLoanEvidence(noReserve).error).toMatch(/reserve\.amount must be above zero/);
+
+    const wrongValue = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    wrongValue.quoteLoans!.loans.repaid.valuations[0]!.values.buyer = "0.5";
+    expect(parseLoanEvidence(wrongValue).error).toMatch(/must equal net USDC plus GATED/);
+
+    const missingHeld = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    delete (missingHeld.quoteLoans!.loans.repaid as unknown as Record<string, unknown>).heldSeconds;
+    expect(parseLoanEvidence(missingHeld).error).toMatch(/missing heldSeconds/);
+
+    const badFeePaid = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    badFeePaid.quoteLoans!.loans.repaid.feePaid.txHash = "abc";
+    expect(parseLoanEvidence(badFeePaid).error).toMatch(/feePaid\.txHash/);
   });
 
   it("accepts the documented quote-loans example", () => {

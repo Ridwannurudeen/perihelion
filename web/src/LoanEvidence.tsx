@@ -35,7 +35,7 @@ const WHY_IT_MATTERS: Record<LoanEnding, string> = {
   repaid:
     "This is one of the two ordinary endings. The borrower repaid the loan and took back the shares.",
   liquidated:
-    "This is one of the two ordinary endings, when the price falls. The shares were sold at auction, and the sale paid back what it could of the loan.",
+    "The price falls and Blend opens an auction. A bidder takes over debt and the loan receipt. The shares stay out of Blend, and the bidder needs the issuer's approval to receive them.",
   frozen:
     "The shares could not move, so nobody could sell them to repay the loan. It closed anyway, because the buyer's cash was locked before the loan started.",
   clawback:
@@ -53,7 +53,7 @@ const EMPTY_ENDINGS: Record<LoanEnding, string> = {
   repaid:
     "The borrower repays the loan, the lenders are repaid, and the borrower gets the shares back.",
   liquidated:
-    "The price falls, the shares are sold at auction, and the sale pays back what it can. Debt that is left moves to Blend's backstop, the pool's safety fund.",
+    "The price falls and Blend opens an auction. A bidder takes over debt and the loan receipt. The shares stay out of Blend, and the bidder needs the issuer's approval to receive them. Debt that is left moves to Blend's backstop, the pool's safety fund.",
   frozen:
     "The issuer freezes the shares. They cannot move, so the loan closes from the cash the buyer locked before it started, and the lenders are repaid.",
   clawback:
@@ -218,13 +218,48 @@ function netOf(
   return loan.net[party]?.amounts[unit] ?? "0";
 }
 
-function formatNetLine(entry: NetLine | undefined, units: readonly TokenUnit[]): string {
+function formatFixedAmount(amount: string, decimals: number): string {
+  const isZero = /^-?0+(?:\.0+)?$/.test(amount);
+  if (isZero) {
+    return decimals > 0 ? `0.${"0".repeat(decimals)}` : "0";
+  }
+  const negative = amount.startsWith("-");
+  const body = negative ? amount.slice(1) : amount;
+  const [whole = "0", fraction = ""] = body.split(".");
+  const padded = (fraction + "0".repeat(decimals + 1)).slice(0, decimals + 1);
+  const kept = padded.slice(0, decimals);
+  const roundUp = Number(padded[decimals] ?? "0") >= 5;
+  let units = BigInt((whole || "0") + kept);
+  if (roundUp) units += 1n;
+  if (units === 0n) {
+    return decimals > 0 ? `0.${"0".repeat(decimals)}` : "0";
+  }
+  const digits = units.toString().padStart(decimals + 1, "0");
+  const wholePart = decimals ? digits.slice(0, -decimals) : digits;
+  const fractionPart = decimals ? digits.slice(-decimals) : "";
+  const grouped = wholePart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${negative ? "-" : ""}${grouped}${decimals ? `.${fractionPart}` : ""}`;
+}
+
+function formatMovement(amount: string, unit: TokenUnit, decimals: number): string {
+  if (/^-?0+(?:\.0+)?$/.test(amount)) return "0";
+  const negative = amount.startsWith("-");
+  const body = formatFixedAmount(negative ? amount.slice(1) : amount, decimals);
+  return `${negative ? "-" : "+"}${body} ${unit}`;
+}
+
+function formatNetLine(
+  entry: NetLine | undefined,
+  units: readonly TokenUnit[],
+  decimals = 7,
+): string {
   if (!entry) return "0";
   const parts: string[] = [];
   for (const unit of units) {
     const value = entry.amounts[unit];
-    if (value === undefined || value === "0") continue;
-    parts.push(`${formatSigned(value)} ${unit}`);
+    if (value === undefined || /^-?0+(?:\.0+)?$/.test(value)) continue;
+    const places = unit === "USDC" ? decimals : decimals === 7 ? 7 : 0;
+    parts.push(formatMovement(value, unit, places));
   }
   return parts.length > 0 ? parts.join(", ") : "0";
 }
@@ -440,7 +475,8 @@ function LoanPanel({
           ? null
           : "The debt that moved to the backstop comes from the pool's bad-debt record in the closing receipt, converted to USDC at the pool's debt rate in the same receipt. "}
         The shares are test shares (GATED). No real issuer, buyer or lender took
-        part. No outside audit was done. Exported{" "}
+        part. No outside audit was done. A stranger is a separate test account of
+        ours. Exported{" "}
         <time dateTime={evidence.exportedAt}>
           {formatTime(evidence.exportedAt)}
         </time>
@@ -634,7 +670,7 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
     fallPercent >= 0.1 ? fallPercent.toFixed(1) : fallPercent.toFixed(2);
   const paidSentence = `A buyer locked ${terms.reserve.amount} test USDC in each loan and was paid ${LOAN_ENDINGS.map(
     (ending) =>
-      `${quoteLoans.loans[ending].fee.amount} USDC for a ${quoteLoans.loans[ending].daysHeld}-day loan`,
+      `${formatFixedAmount(quoteLoans.loans[ending].fee.amount, 2)} USDC for a ${quoteLoans.loans[ending].daysQuoted}-day loan`,
   ).join(", ")}.`;
   const repaidInFull = LOAN_ENDINGS.filter((ending) =>
     !isNegativeAmount(quoteLoans.loans[ending].net.lenders?.amounts.USDC),
@@ -647,6 +683,16 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
       .map((ending) => ENDING_LABELS[ending].toLowerCase())
       .join(", ")
       .replace(/, ([^,]*)$/, " and $1");
+  const liquidatedValuations = quoteLoans.loans.liquidated.valuations;
+  const valuationAt = (price: string) =>
+    liquidatedValuations.find(
+      (valuation) => Number(valuation.sharePrice) === Number(price),
+    ) ?? null;
+  const at90 = valuationAt("0.90");
+  const at100 = valuationAt("1.00");
+  const buyer90 = at90?.values.buyer;
+  const buyer100 = at100?.values.buyer;
+  const lossRounded = loss !== null ? Math.round(Number(loss)) : null;
   return (
     <section className="loan-section loan-paid" aria-labelledby="loan-paid-title">
       <div className="loan-section-head">
@@ -654,9 +700,16 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
         <p>
           One buyer locked the reserve for each loan and was paid a fee. These
           are the quoted and held times and the net result for every party.
-          This example is about shares that cannot be redeemed quickly, not a
-          daily money fund. The fee is paid in full when the loan opens and is
-          not refunded if the borrower repays early.
+          The fee is paid in full when the loan opens and is not refunded if
+          the borrower repays early.
+        </p>
+        <p>
+          Our first integration target is WisdomTree&apos;s WTGX, because its
+          rules match what we built and most funded accounts can sign for
+          themselves. It can be sold or redeemed quickly, so the need there is
+          narrow: an empty dealer inventory, a large position, or a holder who
+          does not want to sell. The larger need is shares that take days or
+          weeks to redeem. No issuer has joined yet.
         </p>
       </div>
       <div className="loan-outcomes">
@@ -694,7 +747,7 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
           <div className="loan-outcome-kicker">What it cost</div>
           <p>
             {loss
-              ? `The buyer was paid ${clawbackFee} USDC and lost ${loss} USDC on the taken-back loan. The fee does not price that risk. A real buyer would need a legal claim on the borrower or limits on the issuer.`
+              ? `The buyer was paid ${formatFixedAmount(clawbackFee, 2)} USDC and lost ${formatFixedAmount(loss, 2)} USDC on the taken-back loan. The fee does not price that risk. A real buyer would need a legal claim on the borrower or limits on the issuer.`
               : "The buyer lost the reserve on the taken-back loan and was paid no fee for it."}
           </p>
           <p>
@@ -726,13 +779,13 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
                 <tr key={ending}>
                   <th scope="row">{ENDING_LABELS[ending]}</th>
                   <td data-label="Fee">
-                    {loan.fee.amount} {loan.fee.unit}
+                    {formatFixedAmount(loan.fee.amount, 2)} {loan.fee.unit}
                   </td>
                   <td data-label="Days quoted">{loan.daysQuoted}</td>
                   <td data-label="Days held">{loan.daysHeld}</td>
                   {parties.map((party) => (
                     <td key={party} data-label={partyLabel(party)}>
-                      {formatNetLine(loan.net[party], orderedUnits)}
+                      {formatNetLine(loan.net[party], orderedUnits, 2)}
                     </td>
                   ))}
                 </tr>
@@ -741,6 +794,58 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
           </tbody>
         </table>
       </div>
+      {at90 && at100 && buyer90 !== undefined && buyer100 !== undefined && lossRounded !== null ? (
+        <p className="loan-paid-summary">
+          With shares at {at90.sharePrice}, the buyer is ahead by about{" "}
+          {Math.round(Math.abs(Number(buyer90)))} USDC. With shares at{" "}
+          {at100.sharePrice}, by about {Math.round(Math.abs(Number(buyer100)))}{" "}
+          USDC. After a take-back, the buyer is down by about {lossRounded} USDC.
+        </p>
+      ) : null}
+      <details className="loan-paid-details">
+        <summary>Full paid figures, seven decimals</summary>
+        {LOAN_ENDINGS.map((ending) => {
+          const loan = quoteLoans.loans[ending];
+          return (
+            <section key={ending} className="loan-paid-detail">
+              <h3>{ENDING_LABELS[ending]}</h3>
+              <p>
+                Fee {formatFixedAmount(loan.fee.amount, 7)} USDC. Quoted for{" "}
+                {loan.daysQuoted} day{loan.daysQuoted === 1 ? "" : "s"}, held for{" "}
+                {formatDuration(loan.heldSeconds * 1000)} ({loan.daysHeld} day
+                {loan.daysHeld === 1 ? "" : "s"} counted). Fee paid{" "}
+                <time dateTime={loan.feePaid.at}>{formatTime(loan.feePaid.at)}</time>{" "}
+                in transaction{" "}
+                <code title={loan.feePaid.txHash}>{shortHash(loan.feePaid.txHash)}</code>
+                .
+              </p>
+              <ul className="loan-paid-net">
+                {parties.map((party) => (
+                  <li key={party}>
+                    <strong>{partyLabel(party)}:</strong>{" "}
+                    {formatNetLine(loan.net[party], orderedUnits, 7)}
+                  </li>
+                ))}
+              </ul>
+              {loan.valuations.map((valuation) => (
+                <p key={`${ending}-${valuation.sharePrice}`}>
+                  At a share price of {valuation.sharePrice} ({valuation.when}):{" "}
+                  {parties
+                    .map(
+                      (party) =>
+                        `${partyLabel(party)} ${formatFixedAmount(
+                          valuation.values[party] ?? "0",
+                          7,
+                        )} USDC`,
+                    )
+                    .join(", ")}
+                  .
+                </p>
+              ))}
+            </section>
+          );
+        })}
+      </details>
     </section>
   );
 }

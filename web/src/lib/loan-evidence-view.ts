@@ -12,8 +12,10 @@ const HEADLINE_ENDINGS: Record<LoanEnding, { repaid: string; notRepaid: string }
     notRepaid: "The borrower repaid the loan, but the lenders were not repaid in full.",
   },
   liquidated: {
-    repaid: "The price fell, the shares were sold at auction, and the loan closed.",
-    notRepaid: "The price fell, the shares were sold at auction, and the loan closed.",
+    repaid:
+      "The price fell, a bidder took over debt and the loan receipt, and the loan closed.",
+    notRepaid:
+      "The price fell, a bidder took over debt and the loan receipt, and the loan closed.",
   },
   frozen: {
     repaid:

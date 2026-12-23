@@ -63,9 +63,12 @@ Each ending has exactly these fields:
 | Field | Type | Meaning |
 |---|---|---|
 | `fee` | `{ "amount": string, "unit": "USDC" }` | The fee paid to the buyer. `amount` must not be negative. |
-| `daysQuoted` | non-negative integer | Quoted term in days. |
-| `daysHeld` | non-negative integer | Days the buyer's USDC was locked. |
-| `net` | object | Net result for each party, keyed by `borrower`, `buyer`, `lenders`, `issuer`, and optionally `stranger`, `bidder` or `cover`. All four required parties must be present. |
+| `daysQuoted` | non-negative integer | Quoted term in days. The fee sentence uses this value. |
+| `daysHeld` | non-negative integer | Days the buyer's USDC was locked, counting each day started. |
+| `heldSeconds` | non-negative integer | Seconds the buyer's USDC was locked. Q2 would read as a 1-day loan from `daysHeld` although it was open for about a minute. |
+| `feePaid` | `{ "at": ISO time, "txHash": 64-hex string }` | The time and transaction in which the loan opened. The fee is paid in full at the draw. |
+| `net` | object | Net result for each party, keyed by `borrower`, `buyer`, `lenders`, `issuer`, and optionally `stranger`, `bidder` or `cover`. All four required parties must be present. Cash and shares are separate movements and are never valued in `net`. |
+| `valuations` | non-empty array | The net result for each party at one or more named share prices. Each entry has `sharePrice`, `when` and `values`. Q2 has two entries, at `0.90` and `1.00`; the other three have one at `1.00`. Every party in `net` must appear in `values`, and `values[party] = net[party].USDC + net[party].GATED x sharePrice`. The values must sum to zero. |
 | `totals` | object | Sum of the net lines for each unit. Every unit present must sum to exactly `0`. |
 
 Each `net` party entry has exactly:
@@ -77,10 +80,20 @@ Each `net` party entry has exactly:
   them. Amounts are signed decimal strings: positive means received, negative
   means paid.
 
+Each `valuations` entry has exactly:
+
+- `sharePrice`: positive decimal string.
+- `when`: non-empty string naming the moment, for example `"mock price when
+  the auction began"` or `"after the mock price was put back"`.
+- `values`: an object keyed by every party in `net`, with signed decimal
+  strings. The parser computes every value from `net` and rejects any mismatch
+  or non-zero sum, so a mix of cash and share values cannot hide in the file.
+
 `totals` must list exactly the same units as `net` and each value must be
 `"0"` after the amounts add up. A missing ending, an unknown field, a negative
-fee, a wrong unit, a negative or malformed decimal, or totals that do not add
-up are rejected.
+fee, a wrong unit, a negative or malformed decimal, a valuation that does not
+equal the cash plus shares at its named price, or totals that do not add up
+are rejected.
 
 ## One valid example
 
@@ -96,99 +109,72 @@ local test data, not a public testnet run.
   },
   "loans": {
     "repaid": {
-      "fee": { "amount": "0.4241096", "unit": "USDC" },
-      "daysQuoted": 3,
-      "daysHeld": 3,
+      "fee": { "amount": "0.1413699", "unit": "USDC" },
+      "daysQuoted": 1,
+      "daysHeld": 1,
+      "heldSeconds": 83,
+      "feePaid": { "at": "2026-12-23T11:40:00Z", "txHash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
       "net": {
-        "borrower": {
-          "label": "Borrower",
-          "amounts": { "USDC": "-0.4341096", "GATED": "0" }
-        },
-        "buyer": {
-          "label": "Buyer",
-          "amounts": { "USDC": "0.4241096", "GATED": "0" }
-        },
-        "lenders": {
-          "label": "Lenders",
-          "amounts": { "USDC": "0.0100000", "GATED": "0" }
-        },
-        "issuer": {
-          "label": "Issuer",
-          "amounts": { "USDC": "0", "GATED": "0" }
-        }
+        "borrower": { "label": "Borrower", "amounts": { "USDC": "-0.1419999", "GATED": "0" } },
+        "buyer": { "label": "Buyer", "amounts": { "USDC": "0.1413699", "GATED": "0" } },
+        "lenders": { "label": "Lenders", "amounts": { "USDC": "0.0006300", "GATED": "0" } },
+        "issuer": { "label": "Issuer", "amounts": { "USDC": "0", "GATED": "0" } }
       },
+      "valuations": [
+        { "sharePrice": "1.00", "when": "after repayment", "values": { "borrower": "-0.1419999", "buyer": "0.1413699", "lenders": "0.0006300", "issuer": "0" } }
+      ],
       "totals": { "USDC": "0", "GATED": "0" }
     },
     "liquidated": {
       "fee": { "amount": "0.1413699", "unit": "USDC" },
       "daysQuoted": 1,
       "daysHeld": 1,
+      "heldSeconds": 71,
+      "feePaid": { "at": "2026-12-23T16:44:40Z", "txHash": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
       "net": {
-        "borrower": {
-          "label": "Borrower",
-          "amounts": { "USDC": "-50.14", "GATED": "-1000" }
-        },
-        "buyer": {
-          "label": "Buyer",
-          "amounts": { "USDC": "50.12", "GATED": "1000" }
-        },
-        "lenders": {
-          "label": "Lenders",
-          "amounts": { "USDC": "0.02", "GATED": "0" }
-        },
-        "issuer": {
-          "label": "Issuer",
-          "amounts": { "USDC": "0", "GATED": "0" }
-        }
+        "borrower": { "label": "Borrower", "amounts": { "USDC": "849.8586301", "GATED": "-1000" } },
+        "buyer": { "label": "Buyer", "amounts": { "USDC": "-849.8586503", "GATED": "1000" } },
+        "lenders": { "label": "Lenders", "amounts": { "USDC": "0.0000202", "GATED": "0" } },
+        "issuer": { "label": "Issuer", "amounts": { "USDC": "0", "GATED": "0" } }
       },
+      "valuations": [
+        { "sharePrice": "0.90", "when": "mock price when the auction began", "values": { "borrower": "-50.1413699", "buyer": "50.1413497", "lenders": "0.0000202", "issuer": "0" } },
+        { "sharePrice": "1.00", "when": "after the mock price was put back", "values": { "borrower": "-150.1413699", "buyer": "150.1413497", "lenders": "0.0000202", "issuer": "0" } }
+      ],
       "totals": { "USDC": "0", "GATED": "0" }
     },
     "frozen": {
       "fee": { "amount": "0.1413699", "unit": "USDC" },
       "daysQuoted": 1,
       "daysHeld": 1,
+      "heldSeconds": 94,
+      "feePaid": { "at": "2026-12-23T11:44:00Z", "txHash": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3" },
       "net": {
-        "borrower": {
-          "label": "Borrower",
-          "amounts": { "USDC": "849.74", "GATED": "-1000" }
-        },
-        "buyer": {
-          "label": "Buyer",
-          "amounts": { "USDC": "-849.88", "GATED": "1000" }
-        },
-        "lenders": {
-          "label": "Lenders",
-          "amounts": { "USDC": "0.14", "GATED": "0" }
-        },
-        "issuer": {
-          "label": "Issuer",
-          "amounts": { "USDC": "0", "GATED": "0" }
-        }
+        "borrower": { "label": "Borrower", "amounts": { "USDC": "849.8586301", "GATED": "-1000" } },
+        "buyer": { "label": "Buyer", "amounts": { "USDC": "-849.8592530", "GATED": "1000" } },
+        "lenders": { "label": "Lenders", "amounts": { "USDC": "0.0006229", "GATED": "0" } },
+        "issuer": { "label": "Issuer", "amounts": { "USDC": "0", "GATED": "0" } }
       },
+      "valuations": [
+        { "sharePrice": "1.00", "when": "after the unfreeze", "values": { "borrower": "-150.1413699", "buyer": "150.1407470", "lenders": "0.0006229", "issuer": "0" } }
+      ],
       "totals": { "USDC": "0", "GATED": "0" }
     },
     "clawback": {
       "fee": { "amount": "0.1413699", "unit": "USDC" },
       "daysQuoted": 1,
       "daysHeld": 1,
+      "heldSeconds": 89,
+      "feePaid": { "at": "2026-12-23T11:46:00Z", "txHash": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4" },
       "net": {
-        "borrower": {
-          "label": "Borrower",
-          "amounts": { "USDC": "849.74", "GATED": "-1000" }
-        },
-        "buyer": {
-          "label": "Buyer",
-          "amounts": { "USDC": "-849.88", "GATED": "0" }
-        },
-        "lenders": {
-          "label": "Lenders",
-          "amounts": { "USDC": "0.14", "GATED": "0" }
-        },
-        "issuer": {
-          "label": "Issuer",
-          "amounts": { "USDC": "0", "GATED": "1000" }
-        }
+        "borrower": { "label": "Borrower", "amounts": { "USDC": "849.8586301", "GATED": "-1000" } },
+        "buyer": { "label": "Buyer", "amounts": { "USDC": "-849.8589334", "GATED": "0" } },
+        "lenders": { "label": "Lenders", "amounts": { "USDC": "0.0003033", "GATED": "0" } },
+        "issuer": { "label": "Issuer", "amounts": { "USDC": "0", "GATED": "1000" } }
       },
+      "valuations": [
+        { "sharePrice": "1.00", "when": "at the price when the shares were taken back", "values": { "borrower": "-150.1413699", "buyer": "-849.8589334", "lenders": "0.0003033", "issuer": "1000" } }
+      ],
       "totals": { "USDC": "0", "GATED": "0" }
     }
   }
@@ -203,9 +189,16 @@ A complete file also carries the rest of the loan evidence fields (`schemaVersio
 
 ## What the page shows from it
 
-The paid buyer table shows the fee, days quoted and days held for each ending,
-the net line for every party, the 860 USDC reserve from `terms.reserve`, and
-the price fall sentence computed from `terms.sharePrice` and
-`terms.takeoverPrice`: "If the share price falls about 0.6% (to 0.99415 or
+The paid buyer table shows cash and shares as separate movements, never a
+total that already counts the shares. It rounds to two decimals in the table
+and keeps seven decimals in the folded details. The fee sentence uses
+`daysQuoted`, and each ending's `feePaid` time and transaction and
+`heldSeconds` appear in the details. The page also shows the 860 USDC reserve
+from `terms.reserve`, the price fall sentence computed from `terms.sharePrice`
+and `terms.takeoverPrice`: "If the share price falls about 0.6% (to 0.99415 or
 lower), anyone can close the loan and the buyer gets all the shares for the
-debt."
+debt.", and these three lines from the `valuations`:
+
+> With shares at 0.90, the buyer is ahead by about 50 USDC. With shares at
+> 1.00, by about 150 USDC. After a take-back, the buyer is down by about
+> 850 USDC.

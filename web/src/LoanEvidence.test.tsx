@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import LoanEvidencePage from "./LoanEvidence";
 import { headlineFor } from "./lib/loan-evidence-view";
 import fixture from "./lib/fixtures/loan-evidence-local.json";
+import paidFixture from "../test-fixtures/loan-evidence-paid.json";
 import type {
   LoanEnding,
   LoanEvidenceFile,
@@ -83,16 +84,34 @@ function withQuote(source: LoanEvidenceFile): LoanEvidenceFile {
   ) => {
     const borrowerUsdc =
       buyerUsdc.startsWith("-") ? buyerUsdc.slice(1) : buyerUsdc;
+    const borrowerValue = buyerUsdc === "0" ? "0" : buyerUsdc.startsWith("-") ? buyerUsdc.slice(1) : `-${buyerUsdc}`;
     return {
       fee: { amount: fee, unit: "USDC" as const },
       daysQuoted,
       daysHeld,
+      heldSeconds: daysHeld * 60,
+      feePaid: {
+        at: "2026-12-23T11:00:00Z",
+        txHash: "a".repeat(64),
+      },
       net: {
         borrower: { label: "Borrower", amounts: { USDC: borrowerUsdc, GATED: "0" } },
         buyer: { label: "Buyer", amounts: { USDC: buyerUsdc, GATED: "0" } },
         lenders: { label: "Lenders", amounts: { USDC: "0", GATED: "0" } },
         issuer: { label: "Issuer", amounts: { USDC: "0", GATED: "0" } },
       },
+      valuations: [
+        {
+          sharePrice: "1.00",
+          when: "in the local test",
+          values: {
+            borrower: borrowerValue,
+            buyer: buyerUsdc,
+            lenders: "0",
+            issuer: "0",
+          },
+        },
+      ],
       totals: { USDC: "0", GATED: "0" },
     };
   };
@@ -302,11 +321,12 @@ describe("loan evidence screen", () => {
 
     const liquidated = decode(render(fixture, "liquidated"));
     expect(liquidated).toContain(
-      "The price fell, the shares were sold at auction, and the loan closed.",
+      "The price fell, a bidder took over debt and the loan receipt, and the loan closed.",
     );
     expect(liquidated).toContain(
-      "This is one of the two ordinary endings, when the price falls. The shares were sold at auction, and the sale paid back what it could of the loan.",
+      "The price falls and Blend opens an auction. A bidder takes over debt and the loan receipt. The shares stay out of Blend, and the bidder needs the issuer's approval to receive them.",
     );
+    expect(liquidated).not.toContain("shares were sold at auction");
     expect(liquidated).toContain("The loan closed through the liquidation auction.");
     expect(liquidated).toContain(
       `The buyer paid ${factAmount("liquidated", "reserve")} USDC and got back ${factAmount("liquidated", "buyerReturned")} USDC and ${factAmount("liquidated", "buyerShares")} shares. The borrower gave up ${factAmount("liquidated", "collateral")} shares and kept ${factAmount("liquidated", "borrowed")} USDC. The loan was open for ${durationFromFile("liquidated")}.`,
@@ -459,14 +479,33 @@ describe("loan evidence screen", () => {
     expect(shown).toContain("-849.88 USDC");
     expect(shown).toContain("The lenders were repaid in full.");
     expect(shown).toContain(
-      "The buyer was paid 0.1413699 USDC and lost 849.88 USDC on the taken-back loan. The fee does not price that risk. A real buyer would need a legal claim on the borrower or limits on the issuer.",
+      "The buyer was paid 0.14 USDC and lost 849.88 USDC on the taken-back loan. The fee does not price that risk. A real buyer would need a legal claim on the borrower or limits on the issuer.",
     );
     expect(shown).toContain(
-      "A buyer locked 860 test USDC in each loan and was paid 0.4241096 USDC for a 3-day loan, 0.1413699 USDC for a 1-day loan, 0.1413699 USDC for a 1-day loan, 0.1413699 USDC for a 1-day loan.",
+      "A buyer locked 860 test USDC in each loan and was paid 0.42 USDC for a 3-day loan, 0.14 USDC for a 1-day loan, 0.14 USDC for a 1-day loan, 0.14 USDC for a 1-day loan.",
     );
+    expect(shown).toContain("Full paid figures, seven decimals");
+    expect(shown).toContain("Fee paid");
+    expect(shown).toContain("A stranger is a separate test account of ours.");
     expect(shown).toContain(
       "If the share price falls about 0.6% (to 0.99415 or lower), anyone can close the loan and the buyer gets all the shares for the debt.",
     );
+  });
+
+  it("shows paid cash and shares as separate movements, with two decimals in the table and three valuation lines", () => {
+    const html = decode(render(paidFixture, "liquidated"));
+    expect(html).toContain("+849.86 USDC, -1,000 GATED");
+    expect(html).toContain("-849.86 USDC, +1,000 GATED");
+    expect(html).not.toContain("+50.14 USDC, +1,000 GATED");
+    expect(html).not.toContain("+50.12 USDC");
+    expect(html).toContain(
+      "With shares at 0.90, the buyer is ahead by about 50 USDC. With shares at 1.00, by about 150 USDC. After a take-back, the buyer is down by about 850 USDC.",
+    );
+    expect(html).toContain("Full paid figures, seven decimals");
+    expect(html).toContain("0.1413699 USDC");
+    expect(html).toContain("1 minute 11 seconds");
+    expect(html).toContain("23 Dec 2026, 11:42:00 UTC");
+    expect(html).toContain("Our first integration target is WisdomTree's WTGX");
   });
 
   it("marks a pending redemption with its request transaction and earliest completion time", () => {
@@ -492,6 +531,8 @@ describe("loan evidence screen", () => {
     const liquidated = quoted.quoteLoans!.loans.liquidated;
     liquidated.net.lenders!.amounts.USDC = "-0.14";
     liquidated.net.borrower!.amounts.USDC = "0.14";
+    liquidated.valuations[0]!.values.lenders = "-0.14";
+    liquidated.valuations[0]!.values.borrower = "0.14";
     const html = decode(render(quoted, "liquidated"));
     expect(html).toContain(
       "The lenders were repaid in full on the repaid, frozen and taken back paid loans.",

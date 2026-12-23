@@ -128,11 +128,25 @@ export interface VerifierSummary {
   pending?: string[];
 }
 
+export interface QuoteLoanFeePaid {
+  at: string;
+  txHash: string;
+}
+
+export interface QuoteLoanValuation {
+  sharePrice: string;
+  when: string;
+  values: Partial<Record<PartyKey, string>>;
+}
+
 export interface QuoteLoanEvidence {
   fee: { amount: string; unit: "USDC" };
   daysQuoted: number;
   daysHeld: number;
+  heldSeconds: number;
+  feePaid: QuoteLoanFeePaid;
   net: Partial<Record<PartyKey, NetLine>>;
+  valuations: QuoteLoanValuation[];
   totals: Partial<Record<TokenUnit, string>>;
 }
 
@@ -335,10 +349,15 @@ const QUOTE_LOAN_KEYS = new Set([
   "fee",
   "daysQuoted",
   "daysHeld",
+  "heldSeconds",
+  "feePaid",
   "net",
+  "valuations",
   "totals",
 ]);
 const FEE_KEYS = new Set(["amount", "unit"]);
+const FEE_PAID_KEYS = new Set(["at", "txHash"]);
+const VALUATION_KEYS = new Set(["sharePrice", "when", "values"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1046,6 +1065,17 @@ function validateQuoteLoan(
   ) {
     fail(`${label}.daysHeld must be a non-negative integer`);
   }
+  if (
+    typeof raw.heldSeconds !== "number" ||
+    !Number.isInteger(raw.heldSeconds) ||
+    raw.heldSeconds < 0
+  ) {
+    fail(`${label}.heldSeconds must be a non-negative integer`);
+  }
+  if (!isRecord(raw.feePaid)) fail(`${label}.feePaid must be an object`);
+  expectKeys(raw.feePaid, FEE_PAID_KEYS, [...FEE_PAID_KEYS], `${label}.feePaid`);
+  const feePaidAt = parseIso(raw.feePaid.at, `${label}.feePaid.at`);
+  const feePaidTx = parseHash(raw.feePaid.txHash, `${label}.feePaid.txHash`);
   if (!isRecord(raw.net)) fail(`${label}.net must be an object`);
   const units = new Set<TokenUnit>();
   for (const entry of Object.values(raw.net)) {
@@ -1081,6 +1111,54 @@ function validateQuoteLoan(
     }
   }
   const parsedNet = parseNet(raw.net, orderedUnits, `${label}.net`, true);
+  if (!Array.isArray(raw.valuations) || raw.valuations.length === 0) {
+    fail(`${label}.valuations must be a non-empty array`);
+  }
+  const netParties = Object.keys(parsedNet.net) as PartyKey[];
+  const valuations: QuoteLoanValuation[] = [];
+  for (const [index, item] of raw.valuations.entries()) {
+    const vlabel = `${label}.valuations[${index}]`;
+    if (!isRecord(item)) fail(`${vlabel} must be an object`);
+    expectKeys(item, VALUATION_KEYS, [...VALUATION_KEYS], vlabel);
+    const sharePriceText = String(item.sharePrice);
+    const sharePrice = parseAmount(item.sharePrice, `${vlabel}.sharePrice`);
+    if (sharePrice <= 0n) fail(`${vlabel}.sharePrice must be above zero`);
+    const when = nonEmptyString(item.when, `${vlabel}.when`);
+    if (!isRecord(item.values)) fail(`${vlabel}.values must be an object`);
+    for (const key of Object.keys(item.values)) {
+      if (!(PARTY_KEYS as readonly string[]).includes(key)) {
+        fail(`${vlabel}.values has unknown party ${key}`);
+      }
+      if (!netParties.includes(key as PartyKey)) {
+        fail(`${vlabel}.values has party ${key} not in net`);
+      }
+    }
+    const values: Partial<Record<PartyKey, string>> = {};
+    let sum = 0n;
+    for (const party of netParties) {
+      if (!(party in item.values)) {
+        fail(`${vlabel}.values is missing ${party}`);
+      }
+      const declared = parseAmount(item.values[party], `${vlabel}.values.${party}`);
+      const line = parsedNet.net[party]!;
+      const usdc = parseAmount(line.amounts.USDC ?? "0", `${label}.net.${party}.amounts.USDC`);
+      const gated = parseAmount(line.amounts.GATED ?? "0", `${label}.net.${party}.amounts.GATED`);
+      const expected = usdc * STROOPS_PER_UNIT + gated * sharePrice;
+      if (declared * STROOPS_PER_UNIT !== expected) {
+        fail(
+          `${vlabel}.values.${party} must equal net USDC plus GATED times ${sharePriceText}`,
+        );
+      }
+      values[party] = String(item.values[party]);
+      sum += declared;
+    }
+    if (sum !== 0n) fail(`${vlabel}.values must sum to 0`);
+    valuations.push({
+      sharePrice: sharePriceText,
+      when,
+      values,
+    });
+  }
   const totals = validateTotals(
     raw.totals,
     orderedUnits,
@@ -1091,7 +1169,10 @@ function validateQuoteLoan(
     fee: { amount: String(raw.fee.amount), unit: "USDC" },
     daysQuoted: raw.daysQuoted,
     daysHeld: raw.daysHeld,
+    heldSeconds: raw.heldSeconds,
+    feePaid: { at: feePaidAt, txHash: feePaidTx },
     net: parsedNet.net,
+    valuations,
     totals,
   };
 }

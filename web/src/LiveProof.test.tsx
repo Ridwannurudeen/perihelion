@@ -97,6 +97,16 @@ describe("LiveProof", () => {
     expect(html).toContain('class="proof-grid single"');
   });
 
+  it("hides the share delivery card on the home page when showDelivery is false", () => {
+    const html = renderToStaticMarkup(
+      createElement(LiveProof, { reads: READS, showDelivery: false }),
+    );
+    expect(html).toContain("Can a stranger receive the loan receipt?");
+    expect(html).not.toContain("A share delivery failed. Whose side was it?");
+    expect(html).not.toContain("A separate tool: share delivery");
+    expect(html).toContain('class="proof-grid single"');
+  });
+
   it("says when no testnet proof is embedded in the build", () => {
     const html = renderToStaticMarkup(createElement(LiveProof, { reads: null }));
     expect(html).toContain("No Stellar testnet proof is embedded in this build");

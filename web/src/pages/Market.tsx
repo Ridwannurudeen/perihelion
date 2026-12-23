@@ -106,6 +106,26 @@ export default function Market() {
   ).publicLoans;
   return (
     <>
+      <section id="new">
+        <h2>What is new</h2>
+        <p>
+          A cash-secured put is an old idea. We attach one to a single Blend
+          loan. Three things follow: the lender is an ordinary Blend pool with
+          unchanged code, the issuer never has to approve that pool, and the
+          loan can close while the shares are frozen. The closest design we
+          found is Stayput. It also locks a buyer&apos;s cash first, but on its
+          own contracts, and its lender bears a take-back. On Blend, Overdose
+          and Ballast rely on liquidators the issuer has approved.
+        </p>
+        <p>
+          As of 22 December 2026 we found no other Blend market, or Blend fork,
+          that repays a frozen or taken-back loan from cash locked before it
+          opened. Our search was not exhaustive.{" "}
+          {publicLoans > 0
+            ? "Our own covered loans have run on Stellar testnet."
+            : "Our own covered loans have run locally, not yet on a public network."}
+        </p>
+      </section>
       <section id="gap">
         <h2>How much reaches Blend?</h2>
         <p>
@@ -232,16 +252,23 @@ export default function Market() {
           </table>
         </div>
         <p>
-          Our first target is WisdomTree&apos;s WTGX. On 22 December its issuer
-          required approval and could revoke access and take shares back. 594
-          approved accounts held a balance, about 1.45 million shares in all,
-          and on 592 of them the holder&apos;s own key can approve a loan.{" "}
+          Our first integration target is WisdomTree&apos;s WTGX, because its
+          rules match what we built and most funded accounts can sign for
+          themselves. It can be sold or redeemed quickly, so the need there is
+          narrow: an empty dealer inventory, a large position, or a holder who
+          does not want to sell. The larger need is shares that take days or
+          weeks to redeem. No issuer has joined yet.
+        </p>
+        <p>
+          On 22 December WTGX&apos;s issuer required approval and could revoke
+          access and take shares back. 594 approved accounts held a balance,
+          about 1.45 million shares in all, and on 592 of them the
+          holder&apos;s own key can approve a loan.{" "}
           <a href="https://horizon.stellar.org/accounts?asset=WTGX:GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6">
             Horizon lists the accounts with a WTGX trustline
           </a>
           ; the recorded account scan is also{" "}
           {scanUrl ? <a href={scanUrl}>available here</a> : "in the repository"}.
-          WisdomTree has not signed up.
         </p>
         <p>
           The distinction matters in a liquidation. In a local test where
@@ -319,15 +346,6 @@ export default function Market() {
             shares taken back.
           </li>
         </ul>
-        <p>
-          As of 22 December 2026 we found no other Blend market, or Blend fork,
-          that repays a frozen or taken-back loan from cash locked before it
-          opened. Our search was not exhaustive, and we do not claim to be first
-          or only.{" "}
-          {publicLoans > 0
-            ? "Our own covered loans have run on Stellar testnet."
-            : "Our own covered loans have run locally, not yet on a public network."}
-        </p>
       </section>
       <section id="stellar">
         <h2>Credit already exists on Stellar</h2>
@@ -357,8 +375,8 @@ export default function Market() {
         <h2>A buyer before the auction</h2>
         <p>
           Perihelion asks a buyer to commit USDC to a specific loan before the
-          borrower draws funds. That is reserve cash for conditional settlement
-          and recovery, not a guaranteed exit price. The borrower can repay at
+          borrower draws funds. That cash is kept for settling the loan if
+          needed, not a guaranteed exit price. The borrower can repay at
           any time; anyone else can close the loan once a liquidation auction is
           live, the loan matures, or the loan has no debt left, if funding and
           pool state allow. On an on-ice or frozen pool, ordinary exits with a
