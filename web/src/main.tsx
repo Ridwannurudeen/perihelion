@@ -103,6 +103,11 @@ if (route) {
 
 async function loadPage() {
   if (route === "/app") {
+    if (new URLSearchParams(location.search).has("loan")) {
+      await import("./styles.css");
+      const { default: LoanEvidencePage } = await import("./LoanEvidence");
+      return <LoanEvidencePage />;
+    }
     const { default: App } = await loadConsole();
     return <App />;
   }

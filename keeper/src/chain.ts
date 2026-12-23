@@ -391,6 +391,16 @@ export async function readRedeemRequests(
   return requests;
 }
 
+export async function readCoverRedeemRequest(
+  rpcUrl: string,
+  cover: string,
+  holder: string,
+): Promise<RedeemRequestState | null> {
+  const server = new Server(rpcUrl, { allowHttp: rpcUrl.startsWith("http://") });
+  const requests = await readRedeemRequests(server, cover, [holder]);
+  return requests.find((request) => request.holder === holder) ?? null;
+}
+
 async function readEscrowPosition(
   options: MarketReadOptions,
   escrowId: string,

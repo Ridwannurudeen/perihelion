@@ -5,6 +5,7 @@
 
 import { parseDeploymentText, type Deployment } from "./deployment";
 import { parseEvidence } from "./evidence";
+import { parseLoanEvidence } from "./loan-evidence";
 import { parseTitleHistory } from "./title";
 
 export function parseReleaseBuildFlag(value: string | undefined): boolean {
@@ -16,6 +17,23 @@ export function parseReleaseBuildFlag(value: string | undefined): boolean {
     );
   }
   return true;
+}
+
+/**
+ * The one deployment file the whole site is built from: the console, the
+ * status page, the live proofs and the evidence checks all read it.
+ */
+export function marketFileForBuild(
+  market: string | undefined,
+  exists: (file: string) => boolean,
+): "testnet.json" | "fresh.json" {
+  const name = market?.trim() ?? "";
+  if (name !== "" && name !== "fresh") {
+    throw new Error(`MARKET must be empty or fresh; got "${market}".`);
+  }
+  return name === "fresh" || (!exists("testnet.json") && exists("fresh.json"))
+    ? "fresh.json"
+    : "testnet.json";
 }
 
 export function parseEvidenceForBuild(
@@ -56,9 +74,111 @@ export function parseEvidenceForBuild(
   return parsed;
 }
 
+export function parseLoanEvidenceForBuild(
+  raw: string | null,
+  release: boolean,
+  deployment: Deployment | null = null,
+): unknown {
+  if (raw === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch (error) {
+    if (release) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `deployments/loan-evidence.json is not valid JSON: ${message}. Fix or remove it before a release build.`,
+      );
+    }
+    return null;
+  }
+  if (release) {
+    const view = parseLoanEvidence(parsed);
+    if (!view.available || view.error || !view.evidence) {
+      throw new Error(
+        `deployments/loan-evidence.json fails the loan evidence schema: ${view.error ?? "unknown error"}. Fix or remove it before a release build.`,
+      );
+    }
+    if (view.evidence.network !== "testnet") {
+      throw new Error(
+        `deployments/loan-evidence.json is for ${view.evidence.network}, not testnet. A release build only publishes testnet evidence; a local-network file must never appear as testnet evidence.`,
+      );
+    }
+    if (deployment === null || deployment.network !== "testnet") {
+      throw new Error(
+        "deployments/loan-evidence.json cannot be checked against the testnet deployment file. A release build needs a ready testnet deployment.",
+      );
+    }
+    if (view.evidence.network !== deployment.network) {
+      throw new Error(
+        `deployments/loan-evidence.json is for ${view.evidence.network}, but the deployment file is for ${deployment.network}.`,
+      );
+    }
+    const required = ["pool", "cover", "gated", "usdc", "note", "governor"];
+    for (const name of required) {
+      const deployed = deployment.contracts[name as keyof typeof deployment.contracts];
+      if (!deployed) {
+        throw new Error(
+          `deployments/loan-evidence.json contract ${name} cannot be checked: the testnet deployment file has no ${name}.`,
+        );
+      }
+      const evidenceId = view.evidence.contracts[name];
+      if (evidenceId !== deployed) {
+        throw new Error(
+          `deployments/loan-evidence.json contract ${name} ${String(evidenceId)} does not match the testnet deployment ${deployed}. A relabelled or stale evidence file must not ship. Evidence from the fresh market needs MARKET=fresh.`,
+        );
+      }
+    }
+    for (const [name, evidenceId] of Object.entries(view.evidence.contracts)) {
+      if (required.includes(name)) continue;
+      const deployed = deployment.contracts[name as keyof typeof deployment.contracts];
+      if (deployed !== undefined && evidenceId !== deployed) {
+        throw new Error(
+          `deployments/loan-evidence.json contract ${name} ${evidenceId} does not match the testnet deployment ${deployed}. A relabelled or stale evidence file must not ship.`,
+        );
+      }
+    }
+  }
+  return parsed;
+}
+
+/**
+ * evidence.json records no contract ids, so it is tied to the market by its
+ * transactions: each recorded loan needs one that the market's deployment file
+ * lists for its last run, or that the checked loan evidence file lists.
+ */
+export function requireEvidenceOnMarket(
+  evidence: unknown,
+  loanEvidence: unknown,
+  deploymentText: string | null,
+): void {
+  if (evidence === null) return;
+  const known = new Set<string>();
+  const market = JSON.parse(deploymentText ?? "{}") as {
+    lastDemo?: { txs?: Array<{ hash?: string }> };
+  };
+  for (const tx of market.lastDemo?.txs ?? []) {
+    if (tx.hash) known.add(tx.hash.toLowerCase());
+  }
+  for (const loan of Object.values(parseLoanEvidence(loanEvidence).evidence?.loans ?? {})) {
+    for (const step of loan.steps) known.add(step.txHash);
+  }
+  const { loans } = parseEvidence(evidence);
+  for (const name of ["A", "B"] as const) {
+    const loan = loans[name];
+    if (loan.status !== "recorded" && loan.transactions.length === 0) continue;
+    if (!loan.transactions.some((tx) => known.has(tx.txHash.toLowerCase()))) {
+      throw new Error(
+        `deployments/evidence.json Loan ${name} has no transaction from this market's last run. Export it again from this market, or remove it, before a release build.`,
+      );
+    }
+  }
+}
+
 export function testnetDeploymentForBuild(
   raw: string | null,
   release: boolean,
+  file = "testnet.json",
 ): Deployment | null {
   const state = parseDeploymentText(raw);
   if (state.status !== "ready" || state.deployment.network !== "testnet") {
@@ -70,7 +190,7 @@ export function testnetDeploymentForBuild(
             ? "the file is missing"
             : "the file does not describe the testnet";
       throw new Error(
-        `deployments/testnet.json is not ready for a release build: ${reason}.`,
+        `deployments/${file} is not ready for a release build: ${reason}.`,
       );
     }
     return null;
@@ -78,9 +198,11 @@ export function testnetDeploymentForBuild(
   return state.deployment;
 }
 
+/** A release build leaves out history recorded on another market's title desk. */
 export function parseTitleHistoryForBuild(
   raw: string | null,
   release: boolean,
+  deployment: Deployment | null = null,
 ): unknown {
   if (raw === null) return null;
   let parsed: unknown;
@@ -102,6 +224,7 @@ export function parseTitleHistoryForBuild(
         `deployments/title-history.json fails the title-history schema: ${view.error ?? "unknown error"}. Fix or remove it before a release build.`,
       );
     }
+    if (deployment && view.run && view.run.desk !== deployment.contracts.titleDesk) return null;
   }
   return parsed;
 }

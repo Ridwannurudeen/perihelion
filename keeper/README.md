@@ -595,7 +595,10 @@ the required live checks as unavailable.
 `src/export-evidence.ts` (compiled to `dist/export-evidence.js`, invoked by
 `make export-evidence NETWORK=local|testnet [MARKET=fresh] RUN=<id> [OUT=<path>] [DRY_RUN=1]`
 or `npm run export-evidence -- --network ... --run ...`) turns a verified demo
-run into `deployments/evidence.json` for the web Status page. It reads the run's
+run into `deployments/evidence.json` for the web Status page. The four-ending
+export uses `npm run export-evidence -- --network testnet --market fresh --demo
+<demo-run-id> --issuer <issuer-run-id>` and writes `deployments/loan-evidence.json`
+(see `docs/loan-evidence.md`). It reads the run's
 `run.json`, `journal.jsonl` and archived receipts, runs the `verify-demo` checks
 in-process and refuses to write anything (printing the failing checks and
 exiting non-zero) unless every required check passes. Completion checks are

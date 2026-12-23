@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   localDeploymentForBuild,
+  marketFileForBuild,
   parseEvidenceForBuild,
   parseReleaseBuildFlag,
   parseTitleHistoryForBuild,
+  requireEvidenceOnMarket,
   testnetDeploymentForBuild,
 } from "./site-build";
+import titleHistory from "../../../deployments/title-history.json";
+import loanFixture from "./fixtures/loan-evidence-local.json";
 import { parseEvidence } from "./evidence";
 
 const VALID_DEPLOYMENT = JSON.stringify({
@@ -129,6 +133,70 @@ describe("release build inputs", () => {
     expect(parseTitleHistoryForBuild(VALID_TITLE_HISTORY, true)).toMatchObject({
       schemaVersion: 1,
     });
+  });
+
+  it("uses one deployment file for the whole site", () => {
+    const both = () => true;
+    expect(marketFileForBuild(undefined, both)).toBe("testnet.json");
+    expect(marketFileForBuild("", both)).toBe("testnet.json");
+    expect(marketFileForBuild("fresh", both)).toBe("fresh.json");
+    expect(marketFileForBuild(undefined, (file) => file === "fresh.json")).toBe("fresh.json");
+    expect(marketFileForBuild(undefined, () => false)).toBe("testnet.json");
+    expect(marketFileForBuild("fresh", (file) => file === "testnet.json")).toBe("fresh.json");
+    for (const market of ["Fresh", "testnet", "old"]) {
+      expect(() => marketFileForBuild(market, both)).toThrow(/MARKET must be empty or fresh/);
+    }
+    expect(() => testnetDeploymentForBuild(null, true, "fresh.json")).toThrow(
+      /deployments\/fresh\.json is not ready for a release build: the file is missing/,
+    );
+  });
+
+  it("refuses status page evidence from another market", () => {
+    const loans = loanFixture.loans;
+    const hashOf = (ending: "repaid" | "liquidated") =>
+      loans[ending].steps.find((step) => step.kind === "borrow")!.txHash;
+    const evidence = (a: string, b: string) => ({
+      schemaVersion: 1,
+      network: "testnet",
+      loans: Object.fromEntries(
+        [["A", a], ["B", b]].map(([name, txHash]) => [
+          name,
+          {
+            status: "recorded",
+            verified: true,
+            cells: { borrowed: "17 USDC" },
+            transactions: [{ label: "Borrow", txHash, network: "testnet", kind: "open" }],
+          },
+        ]),
+      ),
+    });
+    const market = (...hashes: string[]) =>
+      JSON.stringify({ lastDemo: { txs: hashes.map((hash) => ({ label: "x", hash })) } });
+    const a = hashOf("repaid");
+    const b = hashOf("liquidated");
+    const other = "9".repeat(64);
+    expect(parseEvidence(evidence(a, b)).error).toBeNull();
+    expect(() => requireEvidenceOnMarket(evidence(a, b), null, market(a, b))).not.toThrow();
+    expect(() => requireEvidenceOnMarket(evidence(a, b), loanFixture, market())).not.toThrow();
+    expect(() => requireEvidenceOnMarket(null, null, market())).not.toThrow();
+    expect(() => requireEvidenceOnMarket(evidence(a, other), loanFixture, market(a))).toThrow(
+      /evidence\.json Loan B has no transaction from this market/,
+    );
+    expect(() => requireEvidenceOnMarket(evidence(a, b), null, market(other))).toThrow(
+      /evidence\.json Loan A has no transaction from this market/,
+    );
+  });
+
+  it("leaves another market's title history out of a release build", () => {
+    const deployment = testnetDeploymentForBuild(VALID_DEPLOYMENT, true)!;
+    const raw = JSON.stringify(titleHistory);
+    const own = {
+      ...deployment,
+      contracts: { ...deployment.contracts, titleDesk: titleHistory.run.desk },
+    };
+    expect(parseTitleHistoryForBuild(raw, true, own)).not.toBeNull();
+    expect(parseTitleHistoryForBuild(raw, true, deployment)).toBeNull();
+    expect(parseTitleHistoryForBuild(raw, false, deployment)).not.toBeNull();
   });
 
   it("rejects any non-empty RELEASE_BUILD value other than 1", () => {

@@ -1,0 +1,994 @@
+{
+  "schemaVersion": 1,
+  "kind": "loan-evidence",
+  "fixtureNote": "Local test fixture, not an exporter run. It mixes two recorded local runs from different source revisions and covered-escrow wasm hashes (local-20261220145120-fe5a6b for loans A and B, and local-20261222155123-ea8f72 for loans C and D) that the exporter itself refuses to merge, and its verifier results and export time were typed in by hand, not produced by a verifier run. Replace it with a real matched export when one exists.",
+  "network": "local",
+  "generatedAt": "2026-12-22T16:03:22Z",
+  "exportedAt": "2026-12-23T12:00:00.000Z",
+  "sourceRevision": "d0d73fc4561da068259cd4d8ea5b34a152a43721",
+  "contracts": {
+    "pool": "CATFCKNXIRR7YRHXDT57BE2VXRJMK347VPC7BXVCASVBSGB67RUZEBLV",
+    "cover": "CBLWHIFZLL7ZCVN2BKLGCBFH6MSV5NKOL2X43B65OLEJ67YIVZC4IWXR",
+    "gated": "CACHZFBFYY4JKSPNBGTTJALX67YJR4ZI5AFAL2G3T7CF6WVDOKRALUQZ",
+    "usdc": "CATT5ROWVIS62RRNLHS6GFVY6PQEM7T3VUMAC4WF5CUSHPPL3B7PC2FO",
+    "note": "CDJUFVTFRWLD3QS6UQS6757UEEHEEBHATBSWRU2PAZDAOL7CPHVHU6Y3",
+    "governor": "CCDNFH6D4LDO7K6F7NZGNTE4E5KB6QN2XDXJL4WKGNGBNVZAEDULFA3R",
+    "oracle": "CCM3Q7DE7YFGW5HWXJSJPBK6PKOOXYO5HTAZBQJS6BTAGIE7BUJKMQGL",
+    "backstop": "CBOV3XKSK7M7AVCBNSCOFXLYQ43S62B3SDG7WN7TVCUKKTTUHMRRLPJS"
+  },
+  "wasmHashes": {
+    "note": "5763eafe00443c15db4904dd08e47a16ae1b5ee3d8c1ec0daf928c0761dfa2ea",
+    "governor": "80e5de83d9e796678548094426b30458b9374704d889330ca8e1241d8cd196fb",
+    "cover": "837ac1c5498270e69c96271d5ecf9a09bd1b97c39f26a403eed98db33a186bb0",
+    "coveredEscrow": "8d3640f299c4ef66f49e006d04283a21dd164a728e1513cd92318899f9977bd8"
+  },
+  "verifier": {
+    "demo": {
+      "run": "20261220145120-fe5a6b",
+      "result": "PASS",
+      "offline": false,
+      "checks": {
+        "passed": 1,
+        "total": 1
+      }
+    },
+    "issuer": {
+      "run": "20261222155123-ea8f72",
+      "result": "PASS",
+      "offline": false,
+      "checks": {
+        "passed": 1,
+        "total": 1
+      }
+    }
+  },
+  "loans": {
+    "repaid": {
+      "ending": "repaid",
+      "facts": [
+        {
+          "id": "reserve",
+          "label": "Buyer reserve",
+          "amount": "20",
+          "unit": "USDC"
+        },
+        {
+          "id": "borrowed",
+          "label": "Borrowed",
+          "amount": "17",
+          "unit": "USDC"
+        },
+        {
+          "id": "collateral",
+          "label": "Collateral",
+          "amount": "20",
+          "unit": "GATED"
+        },
+        {
+          "id": "buyerReturned",
+          "label": "Returned to buyer",
+          "amount": "20",
+          "unit": "USDC"
+        },
+        {
+          "id": "buyerShares",
+          "label": "Shares to buyer",
+          "amount": "0",
+          "unit": "GATED"
+        },
+        {
+          "id": "lendersNet",
+          "label": "Lenders net",
+          "amount": "0.0000001",
+          "unit": "USDC"
+        },
+        {
+          "id": "backstopAbsorbed",
+          "label": "Debt moved to the backstop",
+          "amount": "0",
+          "unit": "USDC"
+        },
+        {
+          "id": "sharesTakenBack",
+          "label": "Shares taken back",
+          "amount": "0",
+          "unit": "GATED"
+        }
+      ],
+      "roles": [
+        {
+          "role": "borrower",
+          "address": "GAEPFXGUHLJW3DVY2KCCQRWBTSNHKNLE3WCETEI6ILWJTU2INS4YN7QR"
+        },
+        {
+          "role": "buyer",
+          "address": "GDRJRQ3VNMXOXL75GBWAET47MX4YAY66QGTWY56TBH7LJWQBWYU57OGO"
+        }
+      ],
+      "steps": [
+        {
+          "kind": "open",
+          "label": "Open loan A",
+          "time": "2026-12-20T14:54:57Z",
+          "ledger": 233,
+          "txHash": "56181f00c16627246a12afaa4fd61b14be3b58d19e4984aaecba1c41bbce3a76"
+        },
+        {
+          "kind": "authorize",
+          "label": "Authorize escrow A on GATED",
+          "time": "2026-12-20T14:55:00Z",
+          "ledger": 236,
+          "txHash": "5e01cb6d4cb91f45d20e04f9cf916944ad402c4f087bfd2fa437524a054d946e"
+        },
+        {
+          "kind": "borrow",
+          "label": "Borrow loan A",
+          "time": "2026-12-20T14:55:03Z",
+          "ledger": 239,
+          "txHash": "adfbed089f6367436f8fdb9af6fd97f040aba9aa10181d03bd5ce56c3635001d"
+        },
+        {
+          "kind": "repay",
+          "label": "Repay loan A",
+          "time": "2026-12-20T14:55:05Z",
+          "ledger": 242,
+          "txHash": "2dba54bef2c96618871ad36cb45314d1c95df91b18ee0ec939f0db1c4db579ed"
+        }
+      ],
+      "flows": [
+        {
+          "step": "open",
+          "from": "buyer",
+          "to": "escrow",
+          "amount": "20",
+          "unit": "USDC"
+        },
+        {
+          "step": "borrow",
+          "from": "borrower",
+          "to": "escrow",
+          "amount": "20",
+          "unit": "GATED"
+        },
+        {
+          "step": "borrow",
+          "from": "lenders",
+          "to": "borrower",
+          "amount": "17",
+          "unit": "USDC"
+        },
+        {
+          "step": "repay",
+          "from": "borrower",
+          "to": "escrow",
+          "amount": "18",
+          "unit": "USDC"
+        },
+        {
+          "step": "repay",
+          "from": "escrow",
+          "to": "lenders",
+          "amount": "18",
+          "unit": "USDC"
+        },
+        {
+          "step": "repay",
+          "from": "lenders",
+          "to": "escrow",
+          "amount": "0.9999999",
+          "unit": "USDC"
+        },
+        {
+          "step": "repay",
+          "from": "escrow",
+          "to": "borrower",
+          "amount": "0.9999999",
+          "unit": "USDC"
+        },
+        {
+          "step": "repay",
+          "from": "escrow",
+          "to": "buyer",
+          "amount": "20",
+          "unit": "USDC"
+        },
+        {
+          "step": "repay",
+          "from": "escrow",
+          "to": "borrower",
+          "amount": "20",
+          "unit": "GATED"
+        }
+      ],
+      "net": {
+        "borrower": {
+          "label": "Borrower",
+          "amounts": {
+            "USDC": "-0.0000001",
+            "GATED": "0"
+          }
+        },
+        "buyer": {
+          "label": "Buyer",
+          "amounts": {
+            "USDC": "0",
+            "GATED": "0"
+          }
+        },
+        "lenders": {
+          "label": "Lenders",
+          "amounts": {
+            "USDC": "0.0000001",
+            "GATED": "0"
+          }
+        },
+        "issuer": {
+          "label": "Issuer",
+          "amounts": {
+            "USDC": "0",
+            "GATED": "0"
+          }
+        }
+      },
+      "totals": {
+        "USDC": "0",
+        "GATED": "0"
+      }
+    },
+    "liquidated": {
+      "ending": "liquidated",
+      "facts": [
+        {
+          "id": "reserve",
+          "label": "Buyer reserve",
+          "amount": "20",
+          "unit": "USDC"
+        },
+        {
+          "id": "borrowed",
+          "label": "Borrowed",
+          "amount": "17",
+          "unit": "USDC"
+        },
+        {
+          "id": "collateral",
+          "label": "Collateral",
+          "amount": "20",
+          "unit": "GATED"
+        },
+        {
+          "id": "buyerReturned",
+          "label": "Returned to buyer",
+          "amount": "19.8401999",
+          "unit": "USDC"
+        },
+        {
+          "id": "buyerShares",
+          "label": "Shares to buyer",
+          "amount": "0.2",
+          "unit": "GATED"
+        },
+        {
+          "id": "lendersNet",
+          "label": "Lending pool net",
+          "amount": "-0.6833969",
+          "unit": "USDC"
+        },
+        {
+          "id": "backstopAbsorbed",
+          "label": "Debt moved to the backstop",
+          "amount": "0.6834",
+          "unit": "USDC"
+        },
+        {
+          "id": "sharesTakenBack",
+          "label": "Shares taken back",
+          "amount": "0",
+          "unit": "GATED"
+        }
+      ],
+      "roles": [
+        {
+          "role": "borrower",
+          "address": "GAEPFXGUHLJW3DVY2KCCQRWBTSNHKNLE3WCETEI6ILWJTU2INS4YN7QR"
+        },
+        {
+          "role": "buyer",
+          "address": "GDRJRQ3VNMXOXL75GBWAET47MX4YAY66QGTWY56TBH7LJWQBWYU57OGO"
+        },
+        {
+          "role": "bidder",
+          "address": "GB6SCDDQL2GXBDSHDQCK6BRVXRMXOPCW2CC3W5MUA3AW5ES7NWJEPNKH"
+        },
+        {
+          "role": "stranger",
+          "address": "GARXZQ3U5VGA2MX47AW7Q6QDQW4S7SPHGSFRYOQOOALUBDVTFFUTCDY7"
+        }
+      ],
+      "steps": [
+        {
+          "kind": "open",
+          "label": "Open loan B",
+          "time": "2026-12-20T14:55:09Z",
+          "ledger": 246,
+          "txHash": "2d27d14764aa7864440b0236cc90186f35612c2a4d46dc0510a57af513c8a54c"
+        },
+        {
+          "kind": "authorize",
+          "label": "Authorize escrow B on GATED",
+          "time": "2026-12-20T14:55:11Z",
+          "ledger": 248,
+          "txHash": "ff3512d368f607b0045619e56fa423ce1585236d240d5b83e1a8f54e27abf8b2"
+        },
+        {
+          "kind": "borrow",
+          "label": "Borrow loan B",
+          "time": "2026-12-20T14:55:12Z",
+          "ledger": 249,
+          "txHash": "c557d3f5124ecdbc5c4abdafe448fdd748324beeecbd584671aa24d631daa432"
+        },
+        {
+          "kind": "price",
+          "label": "Drop NOTE oracle price",
+          "time": "2026-12-20T14:55:14Z",
+          "ledger": 251,
+          "txHash": "d8a851b373efc566c5fc237fcb3a3094e437ddabcd66a41402469406989f0b12"
+        },
+        {
+          "kind": "auction",
+          "label": "Start liquidation auction",
+          "time": "2026-12-20T14:55:17Z",
+          "ledger": 254,
+          "txHash": "380f81f70d93ded7d352b33a9f9252d2f8b18bb7da31544195c83f5bc99cc64c"
+        },
+        {
+          "kind": "bidder_supply",
+          "label": "Bidder supplies USDC collateral",
+          "time": "2026-12-20T14:55:21Z",
+          "ledger": 258,
+          "txHash": "8b1a765e069afd65391a0fd1939016814b52cc1a324f05b69402157a38fa43b3"
+        },
+        {
+          "kind": "liquidation",
+          "label": "Fill liquidation auction",
+          "time": "2026-12-20T14:58:37Z",
+          "ledger": 463,
+          "txHash": "af40969742a7a82f1b45a6e378aac11b7a02d4b42355c39c1d8f23b77f4fbe12"
+        },
+        {
+          "kind": "settle",
+          "label": "Settle escrow",
+          "time": "2026-12-20T14:58:41Z",
+          "ledger": 467,
+          "txHash": "b47d13152b74065b06e065b84b40bee695b437e8e907ca130e98bf597fd2da91"
+        },
+        {
+          "kind": "claim",
+          "label": "Buyer claim",
+          "time": "2026-12-20T14:58:44Z",
+          "ledger": 470,
+          "txHash": "4236d20676421c7ccb28822cd710694e3057e550fce43c18ecdf5e9751ba90b5"
+        },
+        {
+          "kind": "authorize",
+          "label": "Authorize bidder on GATED",
+          "time": "2026-12-20T14:58:46Z",
+          "ledger": 472,
+          "txHash": "00cf067c392d370a86719bb39c64d0c4b75aab3597635d3a686866802e7089eb"
+        },
+        {
+          "kind": "register",
+          "label": "Register redeemer",
+          "time": "2026-12-20T14:58:48Z",
+          "ledger": 474,
+          "txHash": "0b813513209d3e24f21d4021cbb81a4f7fb4b86c639d1917eb164538230e1db8"
+        },
+        {
+          "kind": "bidder_withdraw",
+          "label": "Bidder repays debt and withdraws NOTE",
+          "time": "2026-12-20T14:58:52Z",
+          "ledger": 478,
+          "txHash": "d23c0e1a1f45ffb17eddd53b3ced98ee74874da4349f2f109fa1e2781a7a3aee"
+        },
+        {
+          "kind": "redeem_request",
+          "label": "Request redemption",
+          "time": "2026-12-20T15:00:00Z",
+          "ledger": 549,
+          "txHash": "649a4ed7bbd442db9618dcd25f2e679a2ac54c46af0e27692b0c813f44752854"
+        },
+        {
+          "kind": "redeem_complete",
+          "label": "Complete redemption",
+          "time": "2026-12-20T19:43:17Z",
+          "ledger": 17852,
+          "txHash": "86c9357234a9987b43b1cbfe7eaa622a9179002106bcbb2386c4b4d923faf974"
+        }
+      ],
+      "flows": [
+        {
+          "step": "open",
+          "from": "buyer",
+          "to": "escrow",
+          "amount": "20",
+          "unit": "USDC"
+        },
+        {
+          "step": "borrow",
+          "from": "borrower",
+          "to": "escrow",
+          "amount": "20",
+          "unit": "GATED"
+        },
+        {
+          "step": "borrow",
+          "from": "lenders",
+          "to": "borrower",
+          "amount": "17",
+          "unit": "USDC"
+        },
+        {
+          "step": "bidder_supply",
+          "from": "bidder",
+          "to": "lenders",
+          "amount": "20",
+          "unit": "USDC"
+        },
+        {
+          "step": "settle",
+          "from": "escrow",
+          "to": "cover",
+          "amount": "20",
+          "unit": "USDC"
+        },
+        {
+          "step": "settle",
+          "from": "cover",
+          "to": "lenders",
+          "amount": "20",
+          "unit": "USDC"
+        },
+        {
+          "step": "settle",
+          "from": "lenders",
+          "to": "escrow",
+          "amount": "19.8401999",
+          "unit": "USDC"
+        },
+        {
+          "step": "settle",
+          "from": "escrow",
+          "to": "cover",
+          "amount": "19.8",
+          "unit": "GATED"
+        },
+        {
+          "step": "claim",
+          "from": "escrow",
+          "to": "buyer",
+          "amount": "0.2",
+          "unit": "GATED"
+        },
+        {
+          "step": "claim",
+          "from": "escrow",
+          "to": "buyer",
+          "amount": "19.8401999",
+          "unit": "USDC"
+        },
+        {
+          "step": "bidder_withdraw",
+          "from": "bidder",
+          "to": "lenders",
+          "amount": "17.1568029",
+          "unit": "USDC"
+        },
+        {
+          "step": "bidder_withdraw",
+          "from": "lenders",
+          "to": "bidder",
+          "amount": "20.9999999",
+          "unit": "USDC"
+        },
+        {
+          "step": "redeem_complete",
+          "from": "cover",
+          "to": "bidder",
+          "amount": "19.8",
+          "unit": "GATED"
+        }
+      ],
+      "net": {
+        "borrower": {
+          "label": "Borrower",
+          "amounts": {
+            "USDC": "17",
+            "GATED": "-20"
+          }
+        },
+        "buyer": {
+          "label": "Buyer",
+          "amounts": {
+            "USDC": "-0.1598001",
+            "GATED": "0.2"
+          }
+        },
+        "lenders": {
+          "label": "Lending pool",
+          "amounts": {
+            "USDC": "-0.6833969",
+            "GATED": "0"
+          }
+        },
+        "issuer": {
+          "label": "Issuer",
+          "amounts": {
+            "USDC": "0",
+            "GATED": "0"
+          }
+        },
+        "bidder": {
+          "label": "Bidder",
+          "amounts": {
+            "USDC": "-16.156803",
+            "GATED": "19.8"
+          }
+        }
+      },
+      "totals": {
+        "USDC": "0",
+        "GATED": "0"
+      },
+      "debt": [
+        {
+          "kind": "borrowed",
+          "txHash": "c557d3f5124ecdbc5c4abdafe448fdd748324beeecbd584671aa24d631daa432",
+          "amount": "17",
+          "dTokens": "169999988",
+          "dRate": "1000000074338"
+        },
+        {
+          "kind": "moved",
+          "txHash": "b47d13152b74065b06e065b84b40bee695b437e8e907ca130e98bf597fd2da91",
+          "amount": "0.6834",
+          "dTokens": "6833998",
+          "dRate": "1000000233952"
+        },
+        {
+          "kind": "repaid",
+          "txHash": "b47d13152b74065b06e065b84b40bee695b437e8e907ca130e98bf597fd2da91",
+          "amount": "0.1598001",
+          "dTokens": "1598000",
+          "dRate": "1000000233952"
+        },
+        {
+          "kind": "repaid",
+          "txHash": "d23c0e1a1f45ffb17eddd53b3ced98ee74874da4349f2f109fa1e2781a7a3aee",
+          "amount": "16.156803",
+          "dTokens": "161567990",
+          "dRate": "1000000242337"
+        }
+      ]
+    },
+    "frozen": {
+      "ending": "frozen",
+      "facts": [
+        {
+          "id": "reserve",
+          "label": "Buyer reserve",
+          "amount": "20",
+          "unit": "USDC"
+        },
+        {
+          "id": "borrowed",
+          "label": "Borrowed",
+          "amount": "17",
+          "unit": "USDC"
+        },
+        {
+          "id": "collateral",
+          "label": "Collateral",
+          "amount": "20",
+          "unit": "GATED"
+        },
+        {
+          "id": "buyerReturned",
+          "label": "Returned to buyer",
+          "amount": "2.9999924",
+          "unit": "USDC"
+        },
+        {
+          "id": "buyerShares",
+          "label": "Shares to buyer",
+          "amount": "20",
+          "unit": "GATED"
+        },
+        {
+          "id": "lendersNet",
+          "label": "Lenders net",
+          "amount": "0.0000076",
+          "unit": "USDC"
+        },
+        {
+          "id": "backstopAbsorbed",
+          "label": "Debt moved to the backstop",
+          "amount": "0",
+          "unit": "USDC"
+        },
+        {
+          "id": "sharesTakenBack",
+          "label": "Shares taken back",
+          "amount": "0",
+          "unit": "GATED"
+        }
+      ],
+      "roles": [
+        {
+          "role": "borrower",
+          "address": "GD66KFWF4CGVTAD55RHCDSIATXJ772PKJJFI2ELVWPFKNRJ5CYYOO2RL"
+        },
+        {
+          "role": "buyer",
+          "address": "GAYQVJOXMWYMLMQUY3WJ4LVZRXMCF7CY56SO67OIOVHUPGTS34V6BYIG"
+        },
+        {
+          "role": "issuer",
+          "address": "GDQQYR2ESI3I3Q2RNEGXLWVTBZDKTM3T675ENNYFYSEDAOSIFJEJWER6"
+        },
+        {
+          "role": "stranger",
+          "address": "GAQ6M4DUOX74L3CWIY3O3TILNHEKDPUNMURVD32D4GYVNXVIBENKW5IW"
+        }
+      ],
+      "steps": [
+        {
+          "kind": "open",
+          "label": "Open loan C",
+          "time": "2026-12-22T15:53:04Z",
+          "ledger": 882,
+          "txHash": "cebe83efc96189590513d9b5b192b1c3d2ccd73a6eb2b36c1257f4e8fd383b91"
+        },
+        {
+          "kind": "authorize",
+          "label": "Authorize escrow C on GATED",
+          "time": "2026-12-22T15:53:06Z",
+          "ledger": 884,
+          "txHash": "f5239e85aa5828f78c66eeb3f67aa7e93d5d2affb4f9456a81c2b3aadb0daf8d"
+        },
+        {
+          "kind": "borrow",
+          "label": "Borrow loan C",
+          "time": "2026-12-22T15:53:08Z",
+          "ledger": 886,
+          "txHash": "d34466725cc99c28a330ef4839170bd7ddad78176204ce8fc4e95687871bdb66"
+        },
+        {
+          "kind": "freeze",
+          "label": "Issuer freezes escrow C on GATED",
+          "time": "2026-12-22T15:53:42Z",
+          "ledger": 918,
+          "txHash": "74546ff25f6c4819fcfd23d8be2fa57dbad8112bb6d70525db3b4a45946dac9b"
+        },
+        {
+          "kind": "settle",
+          "label": "Stranger settles loan C",
+          "time": "2026-12-22T16:01:19Z",
+          "ledger": 1281,
+          "txHash": "9b0069a268ac2e7e0234db4bf56221d8414eb2dcb2c2c60a3a874453b7305583"
+        },
+        {
+          "kind": "claim_cash",
+          "label": "Buyer claims unused cash",
+          "time": "2026-12-22T16:01:43Z",
+          "ledger": 1302,
+          "txHash": "3673c9d91223514beff2384de759eabea8b9bb08f3d38e57893b29c458dfb857"
+        },
+        {
+          "kind": "reauthorize",
+          "label": "Issuer reauthorizes escrow C on GATED",
+          "time": "2026-12-22T16:01:53Z",
+          "ledger": 1312,
+          "txHash": "960338317675d3543aa750ee32383daf879842321c91980db60305d087442d8b"
+        },
+        {
+          "kind": "claim_shares",
+          "label": "Buyer claims the shares",
+          "time": "2026-12-22T16:02:00Z",
+          "ledger": 1316,
+          "txHash": "860434f1d435947569306b876be907b8ae531622e75d3ac49cb5eed5ceb04b09"
+        }
+      ],
+      "flows": [
+        {
+          "step": "open",
+          "from": "buyer",
+          "to": "escrow",
+          "amount": "20",
+          "unit": "USDC"
+        },
+        {
+          "step": "borrow",
+          "from": "borrower",
+          "to": "escrow",
+          "amount": "20",
+          "unit": "GATED"
+        },
+        {
+          "step": "borrow",
+          "from": "lenders",
+          "to": "borrower",
+          "amount": "17",
+          "unit": "USDC"
+        },
+        {
+          "step": "settle",
+          "from": "escrow",
+          "to": "lenders",
+          "amount": "17.0000076",
+          "unit": "USDC"
+        },
+        {
+          "step": "claim_cash",
+          "from": "escrow",
+          "to": "buyer",
+          "amount": "2.9999924",
+          "unit": "USDC"
+        },
+        {
+          "step": "claim_shares",
+          "from": "escrow",
+          "to": "buyer",
+          "amount": "20",
+          "unit": "GATED"
+        }
+      ],
+      "net": {
+        "borrower": {
+          "label": "Borrower",
+          "amounts": {
+            "USDC": "17",
+            "GATED": "-20"
+          }
+        },
+        "buyer": {
+          "label": "Buyer",
+          "amounts": {
+            "USDC": "-17.0000076",
+            "GATED": "20"
+          }
+        },
+        "lenders": {
+          "label": "Lenders",
+          "amounts": {
+            "USDC": "0.0000076",
+            "GATED": "0"
+          }
+        },
+        "issuer": {
+          "label": "Issuer",
+          "amounts": {
+            "USDC": "0",
+            "GATED": "0"
+          }
+        }
+      },
+      "totals": {
+        "USDC": "0",
+        "GATED": "0"
+      }
+    },
+    "clawback": {
+      "ending": "clawback",
+      "facts": [
+        {
+          "id": "reserve",
+          "label": "Buyer reserve",
+          "amount": "17",
+          "unit": "USDC"
+        },
+        {
+          "id": "borrowed",
+          "label": "Borrowed",
+          "amount": "17",
+          "unit": "USDC"
+        },
+        {
+          "id": "collateral",
+          "label": "Collateral",
+          "amount": "20",
+          "unit": "GATED"
+        },
+        {
+          "id": "buyerReturned",
+          "label": "Returned to buyer",
+          "amount": "0",
+          "unit": "USDC"
+        },
+        {
+          "id": "buyerShares",
+          "label": "Shares to buyer",
+          "amount": "0",
+          "unit": "GATED"
+        },
+        {
+          "id": "lendersNet",
+          "label": "Lenders net",
+          "amount": "0.0000085",
+          "unit": "USDC"
+        },
+        {
+          "id": "backstopAbsorbed",
+          "label": "Debt moved to the backstop",
+          "amount": "0",
+          "unit": "USDC"
+        },
+        {
+          "id": "sharesTakenBack",
+          "label": "Shares taken back",
+          "amount": "20",
+          "unit": "GATED"
+        }
+      ],
+      "roles": [
+        {
+          "role": "borrower",
+          "address": "GD66KFWF4CGVTAD55RHCDSIATXJ772PKJJFI2ELVWPFKNRJ5CYYOO2RL"
+        },
+        {
+          "role": "buyer",
+          "address": "GB25RVEXC6WK2HLKK2GUZD4QQMKDPXPTXOFAI6VVCRN3CSQYEQYDHSTT"
+        },
+        {
+          "role": "issuer",
+          "address": "GDQQYR2ESI3I3Q2RNEGXLWVTBZDKTM3T675ENNYFYSEDAOSIFJEJWER6"
+        },
+        {
+          "role": "stranger",
+          "address": "GAQ6M4DUOX74L3CWIY3O3TILNHEKDPUNMURVD32D4GYVNXVIBENKW5IW"
+        },
+        {
+          "role": "holder",
+          "address": "GCJNU3U2OEHBHFE3NOEYWNOLQGVFD3A32KJ3XVMZSDISULND6WYR5M4F",
+          "note": "Funded the stranger"
+        }
+      ],
+      "steps": [
+        {
+          "kind": "fund_stranger",
+          "label": "Holder funds the stranger",
+          "time": "2026-12-22T15:52:35Z",
+          "ledger": 856,
+          "txHash": "5ac541be05cef097de0e863fdfdfd0e45cb3b0a39e53223006b81ece840caf52"
+        },
+        {
+          "kind": "open",
+          "label": "Open loan D",
+          "time": "2026-12-22T15:53:20Z",
+          "ledger": 896,
+          "txHash": "c5f20db4efc9a3a21cdb4e179431f718ff694a8a72a81691ec307a25a66a8c09"
+        },
+        {
+          "kind": "authorize",
+          "label": "Authorize escrow D on GATED",
+          "time": "2026-12-22T15:53:22Z",
+          "ledger": 898,
+          "txHash": "49d60b3d6437f33fa906911a2e8adec2558a22de4cb7c18ea190461ea4cedb59"
+        },
+        {
+          "kind": "borrow",
+          "label": "Borrow loan D",
+          "time": "2026-12-22T15:53:25Z",
+          "ledger": 901,
+          "txHash": "b4732d3cdaa14eb35cf399d7742a8fd329c69c81e0eaf1faf6c5edda281c1fad"
+        },
+        {
+          "kind": "clawback",
+          "label": "Issuer takes back the shares",
+          "time": "2026-12-22T15:53:44Z",
+          "ledger": 920,
+          "txHash": "80737cb09eaa79eb914c4efcba6ba5c49b190efe39c92a2d649014cd4c2be54e"
+        },
+        {
+          "kind": "settle",
+          "label": "Stranger settles loan D",
+          "time": "2026-12-22T16:02:31Z",
+          "ledger": 1347,
+          "txHash": "83254825ae75ced1507d1333d325b38a83fe096ced6085ee7c6fde338f654a9f"
+        }
+      ],
+      "flows": [
+        {
+          "step": "open",
+          "from": "buyer",
+          "to": "escrow",
+          "amount": "17",
+          "unit": "USDC"
+        },
+        {
+          "step": "borrow",
+          "from": "borrower",
+          "to": "escrow",
+          "amount": "20",
+          "unit": "GATED"
+        },
+        {
+          "step": "borrow",
+          "from": "lenders",
+          "to": "borrower",
+          "amount": "17",
+          "unit": "USDC"
+        },
+        {
+          "step": "clawback",
+          "from": "escrow",
+          "to": "issuer",
+          "amount": "20",
+          "unit": "GATED"
+        },
+        {
+          "step": "settle",
+          "from": "stranger",
+          "to": "escrow",
+          "amount": "1",
+          "unit": "USDC"
+        },
+        {
+          "step": "settle",
+          "from": "escrow",
+          "to": "lenders",
+          "amount": "17.0000085",
+          "unit": "USDC"
+        },
+        {
+          "step": "settle",
+          "from": "escrow",
+          "to": "stranger",
+          "amount": "0.9999915",
+          "unit": "USDC"
+        }
+      ],
+      "net": {
+        "borrower": {
+          "label": "Borrower",
+          "amounts": {
+            "USDC": "17",
+            "GATED": "-20"
+          }
+        },
+        "buyer": {
+          "label": "Buyer",
+          "amounts": {
+            "USDC": "-17",
+            "GATED": "0"
+          }
+        },
+        "lenders": {
+          "label": "Lenders",
+          "amounts": {
+            "USDC": "0.0000085",
+            "GATED": "0"
+          }
+        },
+        "issuer": {
+          "label": "Issuer",
+          "amounts": {
+            "USDC": "0",
+            "GATED": "20"
+          }
+        },
+        "stranger": {
+          "label": "Stranger",
+          "amounts": {
+            "USDC": "-0.0000085",
+            "GATED": "0"
+          }
+        }
+      },
+      "totals": {
+        "USDC": "0",
+        "GATED": "0"
+      }
+    }
+  },
+  "quoteLoans": null
+}

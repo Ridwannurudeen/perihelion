@@ -6,6 +6,10 @@ import {
   parseEvidence,
   verifiedTestnetLoanCount,
 } from "../lib/evidence";
+import {
+  embeddedLoanEvidence,
+  parseLoanEvidence,
+} from "../lib/loan-evidence";
 
 const transactions = [
   [
@@ -105,9 +109,10 @@ function unlockDayLabel(iso: string, offsetDays = 0): string {
 export interface StatusProps {
   rawEvidence?: unknown;
   rawDeployment?: unknown;
+  rawLoanEvidence?: unknown;
 }
 
-export default function Status({ rawEvidence, rawDeployment }: StatusProps) {
+export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: StatusProps) {
   const [deploymentRaw, setDeploymentRaw] = useState<unknown>(
     rawDeployment === undefined ? null : rawDeployment,
   );
@@ -129,6 +134,9 @@ export default function Status({ rawEvidence, rawDeployment }: StatusProps) {
 
   const evidence = parseEvidence(
     rawEvidence === undefined ? embeddedEvidence() : rawEvidence,
+  );
+  const loanEvidence = parseLoanEvidence(
+    rawLoanEvidence === undefined ? embeddedLoanEvidence() : rawLoanEvidence,
   );
   const loanCount = verifiedTestnetLoanCount(evidence);
   const derivedDemo = demoCompletionFromEvidence(evidence, "testnet");
@@ -289,6 +297,13 @@ export default function Status({ rawEvidence, rawDeployment }: StatusProps) {
             ? "This recorded testnet run's receipts, token movements and on-chain state have been checked by the read-only verifier."
             : "It has been exercised on a local run, not yet on a recorded testnet covered-market run."}
         </p>
+        {loanEvidence.available ? (
+          <p>
+            <a href="/app?loan=frozen">
+              See the four loan endings with every transaction
+            </a>
+          </p>
+        ) : null}
       </section>
 
       <section id="states">
