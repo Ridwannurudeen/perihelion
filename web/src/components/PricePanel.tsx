@@ -137,13 +137,13 @@ export function PricePanel({ data }: { data: PricePanelData | null }) {
       <div className="price-events">
         {data.events.map((event) => (
           <article className="price-event" key={event.event}>
-            <header className="price-event-head">
+            <div className="price-event-head">
               <h3>{event.event}</h3>
               <span className="price-feed-status">
                 {event.feedStatus}
                 {event.price !== null ? `, price ${event.price}` : ""}
               </span>
-            </header>
+            </div>
             <div className="price-loans">
               <Answers label="Plain Blend loan" outcome={event.plain} />
               <Answers label="Covered loan (ours)" outcome={event.covered} />

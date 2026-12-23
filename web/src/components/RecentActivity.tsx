@@ -227,8 +227,10 @@ export function RecentActivity({
       ) : null}
       {result?.range && result.range.oldestLedger > 1 ? (
         <p className="activity-window-note">
-          The network keeps about a week of events. Events before ledger{" "}
-          <strong>{formatInteger(result.range.oldestLedger)}</strong> are gone.
+          The network keeps about a week of events. Anything before ledger{" "}
+          <strong>{formatInteger(result.range.oldestLedger)}</strong> is gone,
+          and this scan starts a little later at ledger{" "}
+          <strong>{formatInteger(result.range.fromLedger)}</strong>.
         </p>
       ) : null}
 

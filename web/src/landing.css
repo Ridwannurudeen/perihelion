@@ -37,7 +37,7 @@ a {
 a:hover {
   color: var(--accent);
 }
-:is(a, button):focus-visible {
+:is(a, button, summary, [tabindex]):focus-visible {
   outline: 3px solid #275b94;
   outline-offset: 4px;
 }
@@ -1394,4 +1394,19 @@ footer [aria-current] {
   .price-loans {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* The sandbox stylesheet sets button color: inherit with higher specificity
+   than its main button rule; keep the main button text white on its accent. */
+.sandbox .sandbox-button-main:not(:disabled) {
+  color: #fff;
+}
+.price-loans {
+  align-items: start;
+}
+.reader .price-loan,
+.reader .price-loan + .price-loan {
+  margin-top: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
 }

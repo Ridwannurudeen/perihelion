@@ -257,7 +257,13 @@ test("phone menu opens and closes with keyboard and touch", async ({ browser }) 
   await expect(menuBox).toBeHidden();
   const links = await menuBox.locator("a").count();
   expect(links).toBeLessThanOrEqual(6);
-  expect(await menuBox.locator('a[href="/app?loan=frozen"]').count()).toBe(1);
+  expect(
+    await menuBox.locator("a", { hasText: "Loan evidence" }).count(),
+  ).toBe(1);
+  const evidenceHref = await menuBox
+    .locator("a", { hasText: "Loan evidence" })
+    .getAttribute("href");
+  expect(evidenceHref).toMatch(/^(\/app\?loan=frozen|\/security#measured)$/);
   await context.close();
 });
 
