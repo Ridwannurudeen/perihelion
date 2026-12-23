@@ -279,7 +279,7 @@ ISSUER_ENV=(
   "CARGO_TARGET_DIR=$CARGO_TARGET_DIR"
   "STELLAR=$RETRY_STELLAR"
   "PERIHELION_RECEIPT_RETRIES=120"
-  "PERIHELION_ISSUER_MATURITY_SECONDS=300"
+  "PERIHELION_ISSUER_MATURITY_SECONDS=420"
   "PERIHELION_ISSUER_OPEN_MARGIN_SECONDS=10"
   "PERIHELION_ISSUER_D_EXTRA_SECONDS=5"
 )
@@ -339,6 +339,8 @@ run_issuer_env() {
 }
 
 say "Interrupting and resuming one issuer-loans run"
+# Every crash and resume below has to fit before the loans mature.
+RESUME_MATURITY="PERIHELION_ISSUER_MATURITY_SECONDS=900"
 RESUME_RUNS="$TEST_ROOT/runs-resume"
 mkdir -p "$RESUME_RUNS"
 CRASH_SPECS=(
@@ -358,9 +360,9 @@ for spec in "${CRASH_SPECS[@]}"; do
   if [ "$crash_kind" = confirm ]; then
     PATH="$TEST_ROOT/crash-tools:$PATH" REAL_MV="$REAL_MV" CRASH_LABEL="$crash_label" \
       CRASH_PROGRESS_VAR="$crash_var" CRASH_MARKER="$marker" \
-      run_issuer_env "$RESUME_RUNS" "$log" || rc=$?
+      run_issuer_env "$RESUME_RUNS" "$log" "$RESUME_MATURITY" || rc=$?
   else
-    run_issuer_env "$RESUME_RUNS" "$log" STELLAR="$TEST_ROOT/crash-tools/stellar-signed" \
+    run_issuer_env "$RESUME_RUNS" "$log" "$RESUME_MATURITY" STELLAR="$TEST_ROOT/crash-tools/stellar-signed" \
       REAL_STELLAR="$RETRY_STELLAR" NET_NAME="$NET_NAME" CRASH_KIND="$crash_kind" \
       CRASH_TARGET="$crash_label" CRASH_MARKER="$marker" || rc=$?
   fi
@@ -433,7 +435,7 @@ else
   exit 1
 fi
 
-if run_issuer_env "$RESUME_RUNS" "$TEST_ROOT/resume-final.log"; then
+if run_issuer_env "$RESUME_RUNS" "$TEST_ROOT/resume-final.log" "$RESUME_MATURITY"; then
   pass "resumed run completed"
 else
   tail -n 100 "$TEST_ROOT/resume-final.log" >&2
