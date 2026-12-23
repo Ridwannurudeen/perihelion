@@ -356,6 +356,8 @@ reconcile_state || { journal reconcile_failed; exit 1; }
 # stages, journaled into this run record. Every stage is idempotent.
 if [ "$NETWORK" = local ] && [ "${PERIHELION_DEPLOY_LOCAL:-0}" = 1 ] && [ -z "${MARKET_READY:-${BUYER:-}}" ]; then
   for stage in "${FRESH_STAGES[@]}"; do
+    # A rehearsal chain is thrown away long before anything on it expires.
+    [ "$stage" != lifetimes ] || continue
     setup_stage "market step $stage" "stage_$stage"
   done
 fi
