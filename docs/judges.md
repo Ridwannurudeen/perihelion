@@ -1,6 +1,6 @@
 # Two-minute check for a judge
 
-The two-minute route below uses links only. It needs no wallet, account, clone or build. The full build is separate and takes longer; honest timings are at the end.
+The two-minute route below uses links only. It needs no wallet, account, clone or build. The full build is separate and takes longer; honest timings are at the end. To check that these documents match the recorded evidence and source counts, run `make check-docs` (or `make check-docs ONLINE=1` to also check every recorded testnet transaction on Horizon).
 
 Perihelion lets holders of issuer-controlled shares borrow USDC on Blend. Before each loan opens, a buyer locks cash that can repay it if the issuer freezes or takes back the shares, or the borrower defaults.
 

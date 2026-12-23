@@ -9,6 +9,7 @@ REQUEST_TX ?=
 HOLDER ?=
 COVER ?=
 OFFLINE ?=
+ONLINE ?=
 JSON ?=
 EXPECTED_REVISION ?=
 RPC_URL ?=
@@ -19,7 +20,7 @@ DRY_RUN ?=
 export CARGO_TARGET_DIR
 export NETWORK
 
-.PHONY: all fmt test build verify verify-release verify-demo export-evidence demo demo-request demo-complete demo-issuer test-demo health clean-clone
+.PHONY: all fmt test build verify verify-release verify-demo export-evidence demo demo-request demo-complete demo-issuer test-demo health clean-clone check-docs
 
 all: fmt test build verify
 
@@ -92,3 +93,6 @@ health:
 
 clean-clone:
 	bash scripts/clean-clone-check.sh $(REF)
+
+check-docs:
+	node scripts/release/check-docs.mjs $(if $(ONLINE),--online,)
