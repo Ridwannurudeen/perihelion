@@ -29,9 +29,34 @@ describe("local side-by-side result for the page", () => {
       expect(event.plain.when.length).toBeGreaterThan(0);
       expect(event.plain.whoPays.length).toBeGreaterThan(0);
       expect(event.covered.when.length).toBeGreaterThan(0);
+      expect(event.covered.when).toContain(
+        "not before the due time with no auction running",
+      );
       expect(event.covered.whoPays.length).toBeGreaterThan(0);
       expect(event.covered.whoPays).toContain("buyer");
       expect(event.covered.whoPays).toContain("bears any loss");
+    }
+    expect(Object.keys(sideBySide)).toEqual(["label", "note", "setup", "events"]);
+    expect(Object.keys(sideBySide.setup)).toEqual([
+      "shares",
+      "loan",
+      "reserve",
+      "maturityDays",
+      "firstPrice",
+      "shareSource",
+      "cashSources",
+    ]);
+    for (const event of sideBySide.events) {
+      expect(Object.keys(event)).toEqual([
+        "event",
+        "price",
+        "feedStatus",
+        "plain",
+        "covered",
+      ]);
+      for (const outcome of [event.plain, event.covered]) {
+        expect(Object.keys(outcome)).toEqual(["canClose", "when", "whoPays"]);
+      }
     }
     const text = JSON.stringify(sideBySide).toLowerCase();
     expect(text).not.toContain("production ready");

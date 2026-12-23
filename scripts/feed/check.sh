@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Read-only check for the guarded-feed sources and, when a deployed feed is
-# supplied, for its rules. It uses a public testnet account to build the
-# simulated calls and never signs or sends anything.
+# supplied, for its rules. The public friendbot address is used only as the
+# source account for simulated calls built with --build-only. Nothing is ever
+# signed or sent, and friendbot is never called.
 #
 # Usage:
 #   bash scripts/feed/check.sh
