@@ -718,6 +718,7 @@ export interface WasmIdentityTarget {
 }
 
 const REQUIRED_WASM_NAMES = ["note", "governor", "cover", "coveredEscrow"] as const;
+const ISSUER_WASM_NAMES = [...REQUIRED_WASM_NAMES, "issuerController"] as const;
 
 export function expectedWasmIdentities(record: RunRecord): WasmIdentityTarget[] {
   const targets: WasmIdentityTarget[] = [];
@@ -733,7 +734,7 @@ export function expectedWasmIdentities(record: RunRecord): WasmIdentityTarget[] 
       seen.add(address);
       return address;
     });
-    for (const name of REQUIRED_WASM_NAMES) {
+    for (const name of ISSUER_WASM_NAMES) {
       const rawExpected = record.contractWasmHashes?.[name];
       const expected =
         typeof rawExpected === "string" && /^[0-9a-f]{64}$/.test(rawExpected)
@@ -877,7 +878,7 @@ export interface VerificationReport {
 }
 
 export interface ReleaseWasmHashes {
-  /** Template hashes by target name (note, governor, cover, coveredEscrow). */
+  /** Template hashes by target name (note, governor, cover, coveredEscrow, issuerController). */
   templates: Record<string, string>;
   /** Recorded deployed wasm hashes keyed by `${network}:${address}`. */
   instances: Record<string, string>;
@@ -2016,7 +2017,18 @@ export interface CliOptions {
   json: boolean;
 }
 
+/** Runs of the fresh testnet market live next to the default runs folder. */
+export function marketRunsDir(
+  defaultRunsDir: string,
+  market: string | undefined,
+  network: NetworkName | undefined,
+): string {
+  return market === "fresh" && network !== "local" ? `${defaultRunsDir}-fresh` : defaultRunsDir;
+}
+
 export function parseVerifyArgs(argv: readonly string[], defaultRunsDir: string): CliOptions {
+  let market: string | undefined;
+  let runsDir: string | undefined;
   const options: CliOptions = {
     runsDir: defaultRunsDir,
     offline: false,
@@ -2030,6 +2042,10 @@ export function parseVerifyArgs(argv: readonly string[], defaultRunsDir: string)
         throw new Error(`--network must be local or testnet, got "${value ?? ""}"`);
       }
       options.network = value;
+      i += 1;
+    } else if (arg === "--market") {
+      market = argv[i + 1];
+      if (market !== "fresh") throw new Error(`--market must be fresh, got "${market ?? ""}"`);
       i += 1;
     } else if (arg === "--run") {
       const value = argv[i + 1];
@@ -2046,7 +2062,7 @@ export function parseVerifyArgs(argv: readonly string[], defaultRunsDir: string)
     } else if (arg === "--runs-dir") {
       const value = argv[i + 1];
       if (!value) throw new Error("--runs-dir needs a path");
-      options.runsDir = value;
+      runsDir = value;
       i += 1;
     } else if (arg === "--rpc-url") {
       const value = argv[i + 1];
@@ -2075,10 +2091,11 @@ export function parseVerifyArgs(argv: readonly string[], defaultRunsDir: string)
   if (!options.network && !options.run) {
     throw new Error("select a record with --network local|testnet or --run <id>");
   }
+  options.runsDir = runsDir ?? marketRunsDir(defaultRunsDir, market, options.network);
   return options;
 }
 
-const USAGE = `Usage: verify-demo [--network local|testnet] [--run <id>] [--runs-dir <path>] [--expected-revision <commit>] [--rpc-url <url>] [--horizon-url <url>] [--offline] [--json]
+const USAGE = `Usage: verify-demo [--network local|testnet] [--market fresh] [--run <id>] [--runs-dir <path>] [--expected-revision <commit>] [--rpc-url <url>] [--horizon-url <url>] [--offline] [--json]
 
 Read-only verification of a Perihelion demo run record under deployments/runs.
 Checks source revision against an independently specified release revision,
@@ -2229,6 +2246,7 @@ export function readReleaseWasmHashes(manifestPath: string): ReleaseWasmHashes |
     ["poolGovernor", "governor"],
     ["cover", "cover"],
     ["coveredEscrow", "coveredEscrow"],
+    ["issuerController", "issuerController"],
   ];
   const templateHashes: Record<string, string> = {};
   for (const [templateName, targetName] of mapping) {

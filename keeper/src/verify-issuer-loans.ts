@@ -44,6 +44,7 @@ export interface IssuerLoanDRecord extends IssuerLoanRecord {
 }
 
 export interface IssuerLoanCRecord extends IssuerLoanRecord {
+  strangerAuthorizeRefused?: boolean | null;
   settleCaller?: { address?: string };
   settleMaxTopup?: string;
   settledByOther?: { tx?: string; caller?: string; ledger?: number; at?: string } | null;
@@ -650,6 +651,9 @@ export async function verifyIssuerLoansStory(ctx: IssuerStoryContext): Promise<v
         problems.push(`GATED contract ${contracts.gated} is not the contract for TGATE issued by ${issuer} (${derived})`);
       }
     }
+    if (!validContract(contracts.issuerController)) {
+      problems.push(`issuer controller is missing or invalid: ${String(contracts.issuerController)}`);
+    }
     const issuerTxs: Array<[string, string | undefined]> = [
       ["freeze", asString(loanC?.freezeTx)],
       ["clawback", asString(loanD?.clawbackTx)],
@@ -664,9 +668,9 @@ export async function verifyIssuerLoansStory(ctx: IssuerStoryContext): Promise<v
       if (data.source !== issuer) {
         problems.push(`${name} tx source ${String(data.source)} is not issuer ${String(issuer)}`);
       }
-      const invocationTarget = data.invocations?.some((call) => call.contractId === contracts.gated);
+      const invocationTarget = data.invocations?.some((call) => call.contractId === contracts.issuerController);
       if (!invocationTarget) {
-        problems.push(`${name} tx does not invoke GATED contract ${String(contracts.gated)}`);
+        problems.push(`${name} tx does not invoke issuer controller ${String(contracts.issuerController)}`);
       }
     }
     add(
@@ -674,7 +678,7 @@ export async function verifyIssuerLoansStory(ctx: IssuerStoryContext): Promise<v
       problems.length === 0,
       "archived",
       problems.length === 0
-        ? `GATED ${contracts.gated} is the SAC for TGATE issued by ${issuer}; issuer is tx source for freeze, clawback and reauthorize`
+        ? `GATED ${contracts.gated} is the SAC for TGATE issued by ${issuer}; issuer is tx source for freeze, clawback and reauthorize through controller ${contracts.issuerController}`
         : problems.join("; "),
     );
   }
@@ -684,6 +688,26 @@ export async function verifyIssuerLoansStory(ctx: IssuerStoryContext): Promise<v
     { name: "D" as const, loan: loanD, escrow: loanD?.escrow, buyer: buyerD, mapEscrow: record.escrows?.loanD },
     { name: "I" as const, loan: isolation, escrow: isolation?.escrow, buyer: buyerC, mapEscrow: record.escrows?.isolation },
   ];
+
+  // Every escrow was authorized through the issuer controller for this cover.
+  {
+    const problems: string[] = [];
+    for (const spec of loanSpecs) {
+      const data = receiptData(ctx, asString(spec.loan?.authorizeEscrowTx));
+      const call = findSingleInvocation(data, contracts.issuerController, "authorize_escrow");
+      if (!call || call.args[0] !== contracts.cover || call.args[1] !== spec.escrow) {
+        problems.push(`loan ${spec.name} authorize_escrow(cover, escrow) invocation missing`);
+      }
+    }
+    add(
+      "escrow_authorization",
+      problems.length === 0,
+      "archived",
+      problems.length === 0
+        ? `the issuer controller authorized all three escrows of cover ${contracts.cover}`
+        : problems.join("; "),
+    );
+  }
 
   // 7. open_loan arguments, return value and reserve transfer for each loan.
   {
@@ -935,7 +959,7 @@ export async function verifyIssuerLoansStory(ctx: IssuerStoryContext): Promise<v
   // 10. Freeze: set_authorized false for escrow, GATED entry true->false with 20 still there.
   {
     const problems: string[] = [];
-    const call = findSingleInvocation(freezeData, contracts.gated, "set_authorized");
+    const call = findSingleInvocation(freezeData, contracts.issuerController, "set_authorized");
     if (!freezeData || !call) {
       problems.push("freeze set_authorized invocation missing");
     } else {
@@ -967,6 +991,16 @@ export async function verifyIssuerLoansStory(ctx: IssuerStoryContext): Promise<v
         : problems.join("; "),
     );
   }
+
+  // A stranger's attempt to undo the freeze is a simulation, so no receipt exists.
+  add(
+    "freeze_kept",
+    loanC?.strangerAuthorizeRefused === true,
+    "simulated",
+    loanC?.strangerAuthorizeRefused === true
+      ? `recorded simulation: a stranger's authorize_escrow for frozen escrow ${String(escrowC)} was refused with IssuerDecides (no transaction)`
+      : "no recorded simulation of a stranger failing to authorize the frozen escrow",
+  );
 
   // 11. Frozen at settlement: reauthorize receipt's prior GATED entry.
   {
@@ -1192,7 +1226,7 @@ export async function verifyIssuerLoansStory(ctx: IssuerStoryContext): Promise<v
     if (!reauthData || !claimSharesData || !escrowC || !buyerC || !loanC) {
       problems.push("reauthorize or claim shares receipt missing");
     } else {
-      const reauthCall = findSingleInvocation(reauthData, contracts.gated, "set_authorized");
+      const reauthCall = findSingleInvocation(reauthData, contracts.issuerController, "set_authorized");
       if (!reauthCall || reauthCall.args[0] !== escrowC || reauthCall.args[1] !== true) {
         problems.push("reauthorize set_authorized(escrow,true) invocation missing");
       }
@@ -1238,7 +1272,7 @@ export async function verifyIssuerLoansStory(ctx: IssuerStoryContext): Promise<v
     if (!clawbackData || !escrowD || !loanD) {
       problems.push("clawback receipt or loan D section missing");
     } else {
-      const call = findSingleInvocation(clawbackData, contracts.gated, "clawback");
+      const call = findSingleInvocation(clawbackData, contracts.issuerController, "clawback");
       const collateral = parseAmount(loanD.collateral);
       if (!call) {
         problems.push("clawback invocation missing");

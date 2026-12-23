@@ -44,6 +44,7 @@ const USDC = StrKey.encodeContract(Buffer.alloc(32, 3));
 const NOTE = StrKey.encodeContract(Buffer.alloc(32, 4));
 const GOVERNOR = StrKey.encodeContract(Buffer.alloc(32, 5));
 const BACKSTOP = StrKey.encodeContract(Buffer.alloc(32, 6));
+const CONTROLLER = StrKey.encodeContract(Buffer.alloc(32, 8));
 const ESCROW_C = StrKey.encodeContract(Buffer.alloc(32, 11));
 const ESCROW_D = StrKey.encodeContract(Buffer.alloc(32, 12));
 const ESCROW_I = StrKey.encodeContract(Buffer.alloc(32, 13));
@@ -52,6 +53,7 @@ const WASM_HASHES = {
   governor: "2".repeat(64),
   cover: "3".repeat(64),
   coveredEscrow: "4".repeat(64),
+  issuerController: "5".repeat(64),
 };
 
 const COLLATERAL = 20_000_000n;
@@ -415,10 +417,10 @@ function buildFixture(options: {
       "loanC_open",
     ),
     loanC_authorize_escrow: invokeEnvelope(
-      ISSUER,
-      GATED,
-      "set_authorized",
-      [addressVal(ESCROW_C), bool(true)],
+      BUYER,
+      CONTROLLER,
+      "authorize_escrow",
+      [addressVal(COVER), addressVal(ESCROW_C)],
       "loanC_authorize_escrow",
     ),
     loanC_open_borrow: invokeEnvelope(
@@ -430,7 +432,7 @@ function buildFixture(options: {
     ),
     loanC_deauthorize: invokeEnvelope(
       ISSUER,
-      GATED,
+      CONTROLLER,
       "set_authorized",
       [addressVal(ESCROW_C), bool(false)],
       "loanC_deauthorize",
@@ -445,7 +447,7 @@ function buildFixture(options: {
     loanC_claim_cash: invokeEnvelope(BUYER, ESCROW_C, "claim", [], "loanC_claim_cash"),
     loanC_reauthorize: invokeEnvelope(
       ISSUER,
-      GATED,
+      CONTROLLER,
       "set_authorized",
       [addressVal(ESCROW_C), bool(true)],
       "loanC_reauthorize",
@@ -459,10 +461,10 @@ function buildFixture(options: {
       "loanD_open",
     ),
     loanD_authorize_escrow: invokeEnvelope(
-      ISSUER,
-      GATED,
-      "set_authorized",
-      [addressVal(ESCROW_D), bool(true)],
+      BUYER_D,
+      CONTROLLER,
+      "authorize_escrow",
+      [addressVal(COVER), addressVal(ESCROW_D)],
       "loanD_authorize_escrow",
     ),
     loanD_open_borrow: invokeEnvelope(
@@ -474,7 +476,7 @@ function buildFixture(options: {
     ),
     loanD_clawback: invokeEnvelope(
       ISSUER,
-      GATED,
+      CONTROLLER,
       "clawback",
       [addressVal(ESCROW_D), i128(COLLATERAL)],
       "loanD_clawback",
@@ -495,10 +497,10 @@ function buildFixture(options: {
       "isolation_open",
     ),
     isolation_authorize_escrow: invokeEnvelope(
-      ISSUER,
-      GATED,
-      "set_authorized",
-      [addressVal(ESCROW_I), bool(true)],
+      BUYER,
+      CONTROLLER,
+      "authorize_escrow",
+      [addressVal(COVER), addressVal(ESCROW_I)],
       "isolation_authorize_escrow",
     ),
     isolation_open_borrow: invokeEnvelope(
@@ -731,6 +733,7 @@ function buildFixture(options: {
       cover: COVER,
       governor: GOVERNOR,
       backstop: BACKSTOP,
+      issuerController: CONTROLLER,
     },
     contractWasmHashes: { ...WASM_HASHES },
     roles: { issuer: ISSUER, holder: HOLDER, admin: ADMIN },
@@ -752,6 +755,7 @@ function buildFixture(options: {
       authorizeEscrowTx: hashes.loanC_authorize_escrow,
       openBorrowTx: hashes.loanC_open_borrow,
       freezeTx: hashes.loanC_deauthorize,
+      strangerAuthorizeRefused: true,
       settleCaller: { address: STRANGER },
       settleMaxTopup: "0",
       settleTx: hashes.loanC_settle,
@@ -849,7 +853,9 @@ const ISSUER_CHECK_IDS = [
   "open_terms",
   "covered_open",
   "order",
+  "escrow_authorization",
   "freeze",
+  "freeze_kept",
   "frozen_at_settlement",
   "stranger_settle",
   "debt_cleared",
@@ -1002,6 +1008,24 @@ describe("verify issuer-loans", () => {
       },
     });
     expect(checkOf(await verify(fixture), "freeze")?.ok).toBe(false);
+  });
+
+  it("tampers freeze_kept", async () => {
+    const fixture = buildFixture({ configureRecord: (record) => { record.loanC!.strangerAuthorizeRefused = null; } });
+    expect(checkOf(await verify(fixture), "freeze_kept")).toMatchObject({ ok: false, source: "simulated" });
+  });
+
+  it("tampers escrow_authorization", async () => {
+    const fixture = buildFixture({ configureRecord: (record) => { record.loanD!.authorizeEscrowTx = record.loanC!.authorizeEscrowTx; } });
+    expect(checkOf(await verify(fixture), "escrow_authorization")?.ok).toBe(false);
+  });
+
+  it("rejects issuer actions that bypass the recorded controller", async () => {
+    const fixture = buildFixture({ configureRecord: (record) => { record.contracts.issuerController = GOVERNOR; } });
+    const report = await verify(fixture);
+    for (const id of ["issuer_identity", "escrow_authorization", "freeze", "clawback", "claim_shares"]) {
+      expect(checkOf(report, id)?.ok, id).toBe(false);
+    }
   });
 
   it("tampers frozen_at_settlement prior authorization ledger", async () => {

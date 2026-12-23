@@ -13,6 +13,7 @@ import {
   createVerifyDeps,
   decodeTransactionMeta,
   listRuns,
+  marketRunsDir,
   readArchivedReceipt,
   readReleaseWasmHashes,
   resolveExpectedRevision,
@@ -699,6 +700,8 @@ export function parseExportArgs(
   defaultRunsDir: string,
   defaultOut: string,
 ): ExportCliOptions {
+  let market: string | undefined;
+  let runsDir: string | undefined;
   const options: ExportCliOptions = {
     runsDir: defaultRunsDir,
     out: defaultOut,
@@ -712,6 +715,10 @@ export function parseExportArgs(
         throw new Error(`--network must be local or testnet, got "${value ?? ""}"`);
       }
       options.network = value;
+      i += 1;
+    } else if (arg === "--market") {
+      market = argv[i + 1];
+      if (market !== "fresh") throw new Error(`--market must be fresh, got "${market ?? ""}"`);
       i += 1;
     } else if (arg === "--run") {
       const value = argv[i + 1];
@@ -728,7 +735,7 @@ export function parseExportArgs(
     } else if (arg === "--runs-dir") {
       const value = argv[i + 1];
       if (!value) throw new Error("--runs-dir needs a path");
-      options.runsDir = value;
+      runsDir = value;
       i += 1;
     } else if (arg === "--rpc-url") {
       const value = argv[i + 1];
@@ -760,10 +767,11 @@ export function parseExportArgs(
   if (!options.network && !options.run) {
     throw new Error("select a record with --network local|testnet or --run <id>");
   }
+  options.runsDir = runsDir ?? marketRunsDir(defaultRunsDir, market, options.network);
   return options;
 }
 
-const USAGE = `Usage: export-evidence [--network local|testnet] [--run <id>] [--runs-dir <path>] [--expected-revision <commit>] [--rpc-url <url>] [--horizon-url <url>] [--out <path>] [--dry-run]
+const USAGE = `Usage: export-evidence [--network local|testnet] [--market fresh] [--run <id>] [--runs-dir <path>] [--expected-revision <commit>] [--rpc-url <url>] [--horizon-url <url>] [--out <path>] [--dry-run]
 
 Runs the verify-demo checks in-process with the verifier's own network
 endpoints (or --rpc-url and --horizon-url), never the run's recorded URLs, and,
