@@ -1,16 +1,12 @@
-# Local demo rehearsal
+# Local demo
 
 `NETWORK=local make demo` (or `bash scripts/demo-local.sh`) runs the
 testnet demo on a local Stellar network through the durable pause, the
 redemption request and completion
 (with `make demo-request` / `make demo-complete`) and title delivery, with no
-testnet transactions
-(`docs/testnet/runbook-dec26.md#local-demo-rehearsal`). The only recorded
-rehearsal ran on 21 December 2026 at commit `9056776`, before the buyer
-signature on `open` and the 14-decimal oracle rule, and its run directory was
-not kept; it has not been repeated at the current commit. Redemption completion was also
-demonstrated earlier in the keeper's local long-redemption run
-(`keeper/test/local/long-redeem.result.md:23-32`). Local runs are local
+testnet transactions. No recorded run of this demo is kept in the
+repository. A completed redemption is recorded in the keeper's local
+long-redemption run (`keeper/test/local/long-redeem.result.md`). Local runs are local
 evidence, not testnet evidence, and simulations are labelled separately from
 confirmed transactions.
 
@@ -97,42 +93,3 @@ reserve is applied in setup at ledger 462 with no wait.
 - Title mode runs `gate_f.sh` against `gate_f.local.env` / `gate_f.local.txs` /
   `gate_f.local.log`; TPROBE and TCASH are deployed locally from the same
   issuer keys.
-
-## Local rehearsal on an earlier contract build, 21 Dec 2026
-
-**This is LOCAL evidence, not testnet evidence.** The proof-4 console log
-records a full local run on commit `9056776`
-(`9056776732a0f8e476905c5ba9704a74031106bc`), run `20261221010632-2da137`;
-the run directory was not kept and the details below come only from that
-console log. The contracts have changed since this run and are now frozen at `736143c`:
-`open` needs the buyer's signature and the price feed needs at least 14
-decimals. Earlier, `6132bdd` and `aa2cd06` changed
-`scripts/demo.sh`, `keeper/src/verify-demo.ts` and source-revision resolution
-(`scripts/source_revision.py`), and this rehearsal was not repeated on those
-commits.
-
-- The demo exited 0 and saved the durable-pause record for run
-  `20261221010632-2da137` in an ephemeral WSL `/tmp` directory that was not
-  kept. Loan B was
-  settled by the distinct stranger account. The bidder held 19.8000000 NOTE,
-  and the pooled backing was 19.8000000 NOTE / 19.8000000 GATED with expected
-  payout 19.8000000 GATED.
-- The request transaction
-  `16d3c9afb019838302780c473f3ddd0a4a6f58c7cd2842c0e5d2c78c3a362f4c`
-  landed at ledger 656 and recorded ready ledger 17936 (17,280 ledgers
-  later).
-- The completion transaction
-  `4262d04a6e66df939da00916c2e25f74ff6fc76de16c012554398b1bc72f6b26`
-  landed at ledger 17982, signed by `tdemo-20261221010632-2da137-outsider`.
-  It paid 198000000 GATED stroops (19.8 GATED), meeting the 198000000 minimum,
-  for the 198000000 NOTE stroops burned by the request.
-- The verify-demo step exited 0 (`verify rc=0`) and reported
-  `run 20261221010632-2da137 network=local PASS`, with every check PASS, including
-  `source_revision` (the source revision matches the expected release
-  revision), `contract_wasm_live` (5 of 5 expected live identities matched),
-  `loan_b_stranger_settlement`, `redemption_request` and
-  `redemption_completion`. `transaction_receipts` reports 117 recorded
-  transactions with SUCCESS receipts.
-
-The run directory was on ephemeral WSL `/tmp` and was not kept; these details
-come only from the console log.

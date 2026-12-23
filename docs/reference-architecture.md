@@ -1,6 +1,6 @@
 # Restricted-collateral reference architecture
 
-**Status:** reference arrangement and executable evidence for Perihelion's covered loan on unmodified Blend v2. It is a proposed integration pattern, not an official Stellar standard and has no SEP status. All results cited here are local gate tests against the pinned Blend wasm in `blend-wasm/` unless marked otherwise. The covered market is not deployed on testnet yet and the public two-loan lifecycle is pending. The NOTE reserve that unlocks `2026-12-26T13:47:55Z` is on the older pool, whose price feed has 7 decimals and which lists the raw shares, so with the frozen contracts it cannot run a covered loan; covered loans will run on a new pool with a price feed of at least 14 decimals (see [docs/integration.md](integration.md#3-version-and-artifact-compatibility) and [README.md](../README.md#known-limits)). The companion behavior-to-test guide is [docs/integration.md](integration.md), the conformance table is [docs/conformance.md](conformance.md), and the issuer-specific lifecycle is [docs/issuer-integration.md](issuer-integration.md). An experimental local-only compensated quote contract is in this checkout (section 4) and is not part of the planned testnet loans.
+**Status:** reference arrangement and executable evidence for Perihelion's covered loan on unmodified Blend v2. It is a proposed integration pattern, not an official Stellar standard and has no SEP status. All results cited here are local gate tests against the pinned Blend wasm in `blend-wasm/` unless marked otherwise. The covered market is [live on public testnet](testnet/covered-market.md); no covered loan has run on it yet. The companion behavior-to-test guide is [docs/integration.md](integration.md), the conformance table is [docs/conformance.md](conformance.md), and the issuer-specific lifecycle is [docs/issuer-integration.md](issuer-integration.md). An experimental local-only compensated quote contract is in this checkout (section 4) and is not part of the planned testnet loans.
 
 ## 1. The six-part arrangement
 
@@ -33,12 +33,12 @@ flowchart LR
 
 The arrangement has six parts:
 
-1. **Restricted underlying asset** — a Stellar Asset Contract (SAC) asset whose issuer set auth-required, revocable and clawback flags. The local fixture creates `GATED` with those three flags (`gates/src/fixture.rs:131-136`, and again for `CoverFixture` at `gates/src/fixture.rs:600-605`).
-2. **Dedicated loan escrow** — `contracts/covered-escrow`, one contract per loan, holding the buyer's USDC reserve and the borrower's GATED and owning the Blend position.
-3. **Restricted receipt token** — `contracts/note`, the `NOTE` token that Blend lists as collateral instead of GATED.
-4. **Funded settlement reserve** — the buyer's USDC reserve held by the loan escrow, never supplied to Blend (`contracts/covered-escrow/src/lib.rs:414-446`).
-5. **Shared redemption pool** — the cover's market-wide pooled NOTE/GATED accounting (`contracts/cover/src/lib.rs:221-265`, `475-500`).
-6. **Unmodified Blend market** — the pinned Blend v2 pool, backstop, factory, comet, emitter and mock oracle imported directly from `blend-wasm/` (`gates/src/blend.rs:6-21`; the contracts import the same `pool.wasm` at `contracts/cover/src/lib.rs:75`, `contracts/covered-escrow/src/lib.rs:66`, `contracts/loan-escrow/src/lib.rs:16`, `contracts/pool-governor/src/lib.rs:49`).
+1. **Restricted underlying asset**: a Stellar Asset Contract (SAC) asset whose issuer set auth-required, revocable and clawback flags. The local fixture creates `GATED` with those three flags (`gates/src/fixture.rs:131-136`, and again for `CoverFixture` at `gates/src/fixture.rs:600-605`).
+2. **Dedicated loan escrow**: `contracts/covered-escrow`, one contract per loan, holding the buyer's USDC reserve and the borrower's GATED and owning the Blend position.
+3. **Restricted receipt token**: `contracts/note`, the `NOTE` token that Blend lists as collateral instead of GATED.
+4. **Funded settlement reserve**: the buyer's USDC reserve held by the loan escrow, never supplied to Blend (`contracts/covered-escrow/src/lib.rs:414-446`).
+5. **Shared redemption pool**: the cover's market-wide pooled NOTE/GATED accounting (`contracts/cover/src/lib.rs:221-265`, `475-500`).
+6. **Unmodified Blend market**: the pinned Blend v2 pool, backstop, factory, comet, emitter and mock oracle imported directly from `blend-wasm/` (`gates/src/blend.rs:6-21`; the contracts import the same `pool.wasm` at `contracts/cover/src/lib.rs:75`, `contracts/covered-escrow/src/lib.rs:66`, `contracts/loan-escrow/src/lib.rs:16`, `contracts/pool-governor/src/lib.rs:49`).
 
 ## 2. What each component guarantees
 
@@ -120,4 +120,4 @@ The quote is tested by local gate tests only, with explicit mocked authorization
 - The reference arrangement is tested locally against `blend-wasm/pool.wasm` hash `a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e` (`blend-wasm/SHA256SUMS`); it is not an audited production deployment. No outside security audit or human audit has been done.
 - The issuer must authorize the cover once and each new loan escrow once on GATED (or use the optional [issuer controller](issuer-integration.md)). The scripted new market uses the controller; its only recorded testnet run so far used a stand-in cover.
 - The mock oracle is team-controlled; no production price guard exists. No contract charges a fee, and no contract guarantees an exit price, return or delivery.
-- The public testnet covered market, the two-loan demonstration and redemption completion remain pending. The 26 December pool's 7-decimal feed and raw share listing mean the frozen contracts refuse a covered loan on it; covered loans need a new pool with at least 14 oracle decimals. See [docs/judges.md](judges.md) for the evidence split.
+- No covered loan and no redemption has run on the live testnet market yet.
