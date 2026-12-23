@@ -10,8 +10,10 @@ import {
   type LoanEvidenceFile,
   type LoanEvidenceRecord,
   type LoanFact,
+  type LoanStep,
   type NetLine,
   type PartyKey,
+  type StepKind,
   type TokenUnit,
 } from "./lib/loan-evidence";
 
@@ -30,6 +32,35 @@ const HEADLINES: Record<LoanEnding, string> = {
     "The issuer froze the shares, a stranger closed the loan, and the lenders were repaid.",
   clawback:
     "The issuer took the shares back, a stranger closed the loan, and the lenders were repaid.",
+};
+
+const WHY_IT_MATTERS: Record<LoanEnding, string> = {
+  repaid:
+    "This is one of the two ordinary endings. The borrower repaid the loan and took back the shares.",
+  liquidated:
+    "This is one of the two ordinary endings, when the price falls. The shares were sold at auction, and the sale paid the lenders what it could.",
+  frozen:
+    "The shares could not move, so nobody could sell them to repay the loan. It closed anyway, because the buyer's cash was locked before the loan started.",
+  clawback:
+    "The shares were gone, so there was nothing to sell. It closed anyway, because the buyer's cash was locked before the loan started.",
+};
+
+const KEY_STEP: Record<LoanEnding, StepKind> = {
+  repaid: "repay",
+  liquidated: "liquidation",
+  frozen: "freeze",
+  clawback: "clawback",
+};
+
+const EMPTY_ENDINGS: Record<LoanEnding, string> = {
+  repaid:
+    "The borrower repays the loan, the lenders are repaid, and the borrower gets the shares back.",
+  liquidated:
+    "The price falls, the shares are sold at auction, and the sale pays the lenders what it can.",
+  frozen:
+    "The issuer freezes the shares. They cannot move, so the loan closes from the cash the buyer locked before it started, and the lenders are repaid.",
+  clawback:
+    "The issuer takes the shares back. There are no shares left to sell, so the loan closes from the cash the buyer locked before it started, and the lenders are repaid.",
 };
 
 const MONTHS = [
@@ -86,9 +117,103 @@ function factOf(loan: LoanEvidenceRecord, id: LoanFact["id"]): LoanFact {
   return found;
 }
 
-function factText(loan: LoanEvidenceRecord, id: LoanFact["id"]): string {
-  const fact = factOf(loan, id);
-  return `${fact.amount} ${fact.unit}`;
+function factAmount(loan: LoanEvidenceRecord, id: LoanFact["id"]): string {
+  return factOf(loan, id).amount;
+}
+
+function formatDuration(ms: number): string {
+  const totalSeconds = Math.round(ms / 1000);
+  if (totalSeconds < 60) {
+    return `${totalSeconds} second${totalSeconds === 1 ? "" : "s"}`;
+  }
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days} day${days === 1 ? "" : "s"}`);
+  if (hours > 0) parts.push(`${hours} hour${hours === 1 ? "" : "s"}`);
+  if (minutes > 0) parts.push(`${minutes} minute${minutes === 1 ? "" : "s"}`);
+  if (seconds > 0 && days === 0) {
+    parts.push(`${seconds} second${seconds === 1 ? "" : "s"}`);
+  }
+  return parts.slice(0, 2).join(" ") || "0 seconds";
+}
+
+function loanOpenDuration(loan: LoanEvidenceRecord): string | null {
+  const borrow = loan.steps.find((step) => step.kind === "borrow");
+  const close =
+    loan.steps.find((step) => step.kind === "repay") ??
+    loan.steps.find((step) => step.kind === "settle");
+  if (!borrow || !close) return null;
+  const ms = Date.parse(close.time) - Date.parse(borrow.time);
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  return formatDuration(ms);
+}
+
+function plainStepLabel(loan: LoanEvidenceRecord, step: LoanStep): string {
+  const reserve = factAmount(loan, "reserve");
+  const borrowed = factAmount(loan, "borrowed");
+  const collateral = factAmount(loan, "collateral");
+  const buyerReturned = factAmount(loan, "buyerReturned");
+  const buyerShares = factAmount(loan, "buyerShares");
+  const sharesTakenBack = factAmount(loan, "sharesTakenBack");
+  switch (step.kind) {
+    case "open":
+      return `The buyer locks ${reserve} USDC for this loan`;
+    case "authorize":
+      return step.label.toLowerCase().includes("bidder")
+        ? "The issuer approves the bidder to hold the shares"
+        : "The issuer approves this loan's account to hold the shares";
+    case "borrow":
+      return `The borrower puts in ${collateral} shares and receives ${borrowed} USDC`;
+    case "repay":
+      return `The borrower repays the loan and takes back the ${collateral} shares`;
+    case "price":
+      return "The mock price of the shares drops";
+    case "auction":
+      return "A liquidation auction starts for the shares";
+    case "bidder_supply": {
+      const supply = loan.flows.find(
+        (flow) => flow.step === "bidder_supply" && flow.unit === "USDC",
+      )?.amount;
+      return supply
+        ? `The bidder puts up ${supply} USDC for the auction`
+        : "The bidder puts up USDC for the auction";
+    }
+    case "liquidation":
+      return "The auction fills and the shares are sold to repay the loan";
+    case "settle":
+      return "A stranger closes the loan. The locked cash repays the lenders.";
+    case "claim":
+      return `The buyer takes back ${buyerReturned} USDC and ${buyerShares} shares`;
+    case "claim_cash":
+      return `The buyer takes back the unused ${buyerReturned} USDC`;
+    case "claim_shares":
+      return `The buyer receives the ${buyerShares} shares`;
+    case "freeze":
+      return "The issuer freezes the shares";
+    case "reauthorize":
+      return "The issuer lifts the freeze";
+    case "clawback":
+      return `The issuer takes back the ${sharesTakenBack} shares`;
+    case "fund_stranger":
+      return "A holder funds the stranger's account";
+    case "register":
+      return "A redeemer registers for the NOTE payout";
+    case "bidder_withdraw":
+      return "The bidder repays its pool loan and withdraws the NOTE receipt";
+    case "redeem_request":
+      return "The bidder asks to redeem NOTE for shares";
+    case "redeem_complete": {
+      const bidderShares = netOf(loan, "bidder", "GATED");
+      return bidderShares !== "0" && bidderShares !== "-0"
+        ? `The bidder receives ${bidderShares} shares from the redemption`
+        : "The redemption completes";
+    }
+    default:
+      return step.label;
+  }
 }
 
 function netOf(
@@ -140,17 +265,27 @@ function GoodNews({ loan }: { loan: LoanEvidenceRecord }) {
 }
 
 function Limits({ loan }: { loan: LoanEvidenceRecord }) {
+  const reserve = factAmount(loan, "reserve");
+  const borrowed = factAmount(loan, "borrowed");
+  const collateral = factAmount(loan, "collateral");
+  const buyerReturned = factAmount(loan, "buyerReturned");
+  const buyerShares = factAmount(loan, "buyerShares");
+  const lendersNet = factAmount(loan, "lendersNet");
+  const sharesTakenBack = factAmount(loan, "sharesTakenBack");
   const buyerNet = absoluteAmount(netOf(loan, "buyer", "USDC"));
   const strangerNet = absoluteAmount(netOf(loan, "stranger", "USDC"));
   const hasStrangerCost = strangerNet !== "0" && strangerNet !== "0.0000000";
+  const duration = loanOpenDuration(loan);
+  const lasted = duration ? ` for a loan that lasted ${duration}` : "";
+  const openFor = duration ? ` The loan was open for ${duration}.` : "";
   switch (loan.ending) {
     case "repaid": {
       const interest = absoluteAmount(netOf(loan, "borrower", "USDC"));
       return (
         <p>
           {interest === "0"
-            ? "The borrower repaid the principal and got the shares back."
-            : `The borrower paid ${interest} USDC in interest and got the shares back.`}{" "}
+            ? `The borrower repaid the principal and got the ${collateral} shares back.`
+            : `The borrower paid ${interest} USDC in interest${lasted} and got the ${collateral} shares back.`}{" "}
           The pool interest is far below a real market.
         </p>
       );
@@ -158,31 +293,30 @@ function Limits({ loan }: { loan: LoanEvidenceRecord }) {
     case "liquidated":
       return (
         <p>
-          The buyer paid {factText(loan, "reserve")} and got back{" "}
-          {factText(loan, "buyerReturned")} and {factText(loan, "buyerShares")}.
-          The lenders&apos; net was {netOf(loan, "lenders", "USDC")} USDC. The
-          borrower kept {factText(loan, "borrowed")} and lost{" "}
-          {factText(loan, "collateral")}.
+          The buyer paid {reserve} USDC and got back {buyerReturned} USDC and{" "}
+          {buyerShares} shares. The lenders&apos; net was {lendersNet} USDC. The
+          borrower gave up {collateral} shares and kept {borrowed} USDC.
+          {openFor}
         </p>
       );
     case "frozen":
       return (
         <p>
-          The buyer paid {buyerNet} USDC and received{" "}
-          {factText(loan, "buyerShares")} only after the issuer lifted the
-          freeze. The borrower kept {factText(loan, "borrowed")} and lost{" "}
-          {factText(loan, "collateral")}.
+          The buyer paid {buyerNet} USDC and received {buyerShares} shares only
+          after the issuer lifted the freeze. The borrower gave up {collateral}{" "}
+          shares and kept {borrowed} USDC. The lenders received {lendersNet}{" "}
+          USDC in interest{lasted}.
         </p>
       );
     case "clawback":
       return (
         <p>
           The buyer lost {buyerNet} USDC and got nothing back. The issuer took
-          back {factText(loan, "sharesTakenBack")}. The borrower kept{" "}
-          {factText(loan, "borrowed")} and lost {factText(loan, "collateral")}.
+          back {sharesTakenBack} shares. The borrower gave up {collateral}{" "}
+          shares and kept {borrowed} USDC.
           {hasStrangerCost
-            ? ` The stranger paid ${strangerNet} USDC to close the loan.`
-            : ""}
+            ? ` The stranger paid ${strangerNet} USDC to close the loan. That is the interest${lasted}.`
+            : openFor}
         </p>
       );
   }
@@ -216,9 +350,22 @@ function LoanPanel({
       ["reserve", "borrowed", "collateral", "lendersNet"].includes(fact.id),
   );
   const isLocal = evidence.network === "local";
+  const keyKind = KEY_STEP[ending];
+  const keyIndex = loan.steps.findIndex((step) => step.kind === keyKind);
+  const keyStep = keyIndex >= 0 ? loan.steps[keyIndex] : null;
   return (
     <article className="loan-panel" aria-labelledby="loan-headline">
-      <h1 id="loan-headline">{HEADLINES[ending]}</h1>
+      <div className="loan-intro">
+        <h1 id="loan-headline">{HEADLINES[ending]}</h1>
+        <p className="loan-why">{WHY_IT_MATTERS[ending]}</p>
+        {keyStep ? (
+          <p className="loan-key-step">
+            <span className="loan-key-step-tag">Key step</span>
+            <span>{plainStepLabel(loan, keyStep)}</span>
+            <a href={`#loan-step-${keyIndex + 1}`}>See step {keyIndex + 1}</a>
+          </p>
+        ) : null}
+      </div>
       <div className="loan-outcomes">
         <section className="loan-outcome-card" aria-label="What worked">
           <div className="loan-outcome-kicker">What worked</div>
@@ -231,8 +378,8 @@ function LoanPanel({
       </div>
       <p className="loan-outcome-note">
         Positive means received and negative means paid. Every figure comes
-        from the receipts listed below. No real issuer, buyer or lender took
-        part. No outside audit was done.
+        from the receipts listed below. The shares are test shares (GATED). No
+        real issuer, buyer or lender took part. No outside audit was done.
       </p>
 
       <section className="loan-section" aria-labelledby="loan-steps-title">
@@ -247,30 +394,48 @@ function LoanPanel({
         <ol className="loan-steps">
           {loan.steps.map((step, index) => {
             const url = explorerUrlFor(evidence, step.txHash);
+            const isKey = index === keyIndex;
+            const short = shortHash(step.txHash);
             return (
-              <li key={`${step.txHash}-${index}`} className="loan-step">
+              <li
+                key={`${step.txHash}-${index}`}
+                id={`loan-step-${index + 1}`}
+                className={`loan-step ${isKey ? "loan-step-key" : ""}`}
+              >
                 <span className="loan-step-number" aria-hidden="true">
                   {index + 1}
                 </span>
                 <div className="loan-step-body">
-                  <h3>{step.label}</h3>
+                  <div className="loan-step-head">
+                    <h3>{plainStepLabel(loan, step)}</h3>
+                    {isKey ? (
+                      <span className="loan-step-key-badge">Key step</span>
+                    ) : null}
+                  </div>
                   <p className="loan-step-meta">
+                    <span className="loan-step-technical">{step.label}</span>
+                    <span aria-hidden="true"> · </span>
                     <time dateTime={step.time}>{formatTime(step.time)}</time>
                     <span aria-hidden="true"> · </span>
                     <span>Ledger {step.ledger}</span>
                     <span aria-hidden="true"> · </span>
+                    <code title={step.txHash}>{short}</code>
                     {url ? (
-                      <a
-                        href={url}
-                        target="_blank"
-                        rel="noreferrer"
-                        title={step.txHash}
-                      >
-                        <code>{shortHash(step.txHash)}</code>
-                      </a>
-                    ) : (
-                      <code title={step.txHash}>{shortHash(step.txHash)}</code>
-                    )}
+                      <>
+                        <span aria-hidden="true"> · </span>
+                        <a
+                          className="loan-tx-link"
+                          href={url}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={`Open transaction ${step.txHash} on Stellar Expert`}
+                          aria-label={`View transaction ${short} on Stellar Expert (opens in a new tab)`}
+                        >
+                          View transaction
+                          <span aria-hidden="true"> ↗</span>
+                        </a>
+                      </>
+                    ) : null}
                   </p>
                 </div>
               </li>
@@ -346,11 +511,11 @@ function LoanPanel({
           </dl>
         </section>
 
-        <section className="loan-section" aria-labelledby="loan-roles-title">
-          <div className="loan-section-head">
-            <h2 id="loan-roles-title">The wallets</h2>
-            <p>Every account below is run by our team.</p>
-          </div>
+        <details className="loan-section loan-accounts">
+          <summary>Accounts</summary>
+          <p className="loan-accounts-note">
+            Every account below is run by our team.
+          </p>
           <ul className="loan-roles">
             {loan.roles.map((role) => (
               <li key={role.role}>
@@ -362,7 +527,7 @@ function LoanPanel({
               </li>
             ))}
           </ul>
-        </section>
+        </details>
       </div>
     </article>
   );
@@ -578,17 +743,80 @@ export default function LoanEvidencePage({
           Skip to content
         </a>
         {header}
-        <main className="loan-evidence" id="loan-evidence-main" tabIndex={-1}>
-          <div className="panel loan-missing">
+        <main
+          className="loan-evidence loan-evidence-empty"
+          id="loan-evidence-main"
+          tabIndex={-1}
+        >
+          <div className="loan-disclosure" role="note">
+            Stellar testnet. Test assets, a mock price, accounts run by our
+            team.
+          </div>
+          <div className="loan-intro">
             <h1>The loans have not run yet.</h1>
-            <p>
-              No verified loan evidence file is loaded. The four endings will
-              appear here after the runs pass verification.
-            </p>
-            <p>
-              <a href="/status">Testnet status</a>
+            <p className="loan-why">
+              No verified loan evidence file is loaded. Once the four runs pass
+              verification, this page will show each ending with its steps,
+              transactions and net result for every party.
             </p>
           </div>
+          <section
+            className="loan-section"
+            aria-labelledby="loan-empty-endings-title"
+          >
+            <div className="loan-section-head">
+              <h2 id="loan-empty-endings-title">
+                What the four loans will show
+              </h2>
+              <p>No result is shown until the runs pass verification.</p>
+            </div>
+            <ul className="loan-empty-endings">
+              {TAB_ORDER.map((ending) => (
+                <li key={ending} className="loan-empty-ending">
+                  <h3>{ENDING_LABELS[ending]}</h3>
+                  <p>{EMPTY_ENDINGS[ending]}</p>
+                </li>
+              ))}
+            </ul>
+            <p className="loan-outcome-note">
+              Each ending will show the result in plain words, every step with
+              its transaction link, who paid and who received, plain facts and
+              the accounts.
+            </p>
+          </section>
+          <section
+            className="loan-section"
+            aria-labelledby="loan-empty-proven-title"
+          >
+            <div className="loan-section-head">
+              <h2 id="loan-empty-proven-title">What is proven today</h2>
+              <p>Read-only pages with the evidence that exists now.</p>
+            </div>
+            <ul className="loan-empty-links">
+              <li>
+                <a href="/status">Testnet status and recorded transactions</a>
+                <span>
+                  What has run on Stellar testnet so far, with links to the
+                  public transactions, and what is still pending.
+                </span>
+              </li>
+              <li>
+                <a href="/security">
+                  What the contracts enforce and the tests that prove it
+                </a>
+                <span>
+                  Local tests against pinned Blend contracts, including frozen
+                  and taken-back shares.
+                </span>
+              </li>
+              <li>
+                <a href="/how-it-works">How a covered loan works</a>
+                <span>
+                  The steps from locked cash to repayment or a close.
+                </span>
+              </li>
+            </ul>
+          </section>
         </main>
       </div>
     );

@@ -3,13 +3,77 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import LoanEvidencePage from "./LoanEvidence";
 import fixture from "./lib/fixtures/loan-evidence-local.json";
-import type { LoanEvidenceFile } from "./lib/loan-evidence";
+import type {
+  LoanEnding,
+  LoanEvidenceFile,
+  LoanFact,
+  PartyKey,
+  StepKind,
+  TokenUnit,
+} from "./lib/loan-evidence";
+
+const base = fixture as unknown as LoanEvidenceFile;
 
 function clone(): LoanEvidenceFile {
   return JSON.parse(JSON.stringify(fixture)) as LoanEvidenceFile;
 }
 
-function withQuote(base: LoanEvidenceFile): LoanEvidenceFile {
+function factAmount(ending: LoanEnding, id: LoanFact["id"]): string {
+  const fact = base.loans[ending].facts.find((item) => item.id === id);
+  if (!fact) throw new Error(`fixture ${ending} is missing fact ${id}`);
+  return fact.amount;
+}
+
+function netAmount(
+  ending: LoanEnding,
+  party: PartyKey,
+  unit: TokenUnit,
+): string {
+  return base.loans[ending].net[party]?.amounts[unit] ?? "0";
+}
+
+function absAmount(amount: string): string {
+  return amount.startsWith("-") ? amount.slice(1) : amount;
+}
+
+function keyStepIndex(ending: LoanEnding): number {
+  const kind: StepKind =
+    ending === "repaid"
+      ? "repay"
+      : ending === "liquidated"
+        ? "liquidation"
+        : ending === "frozen"
+          ? "freeze"
+          : "clawback";
+  return base.loans[ending].steps.findIndex((item) => item.kind === kind);
+}
+
+function durationForLoan(
+  loan: LoanEvidenceFile["loans"][LoanEnding],
+): string {
+  const start = loan.steps.find((item) => item.kind === "borrow");
+  const close =
+    loan.steps.find((item) => item.kind === "repay") ??
+    loan.steps.find((item) => item.kind === "settle");
+  if (!start || !close) throw new Error("fixture is missing borrow or close");
+  const totalSeconds = Math.round(
+    (Date.parse(close.time) - Date.parse(start.time)) / 1000,
+  );
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes === 0) {
+    return `${seconds} second${seconds === 1 ? "" : "s"}`;
+  }
+  const rest =
+    seconds > 0 ? ` ${seconds} second${seconds === 1 ? "" : "s"}` : "";
+  return `${minutes} minute${minutes === 1 ? "" : "s"}${rest}`;
+}
+
+function durationFromFile(ending: LoanEnding): string {
+  return durationForLoan(base.loans[ending]);
+}
+
+function withQuote(source: LoanEvidenceFile): LoanEvidenceFile {
   const quoteLoan = (
     fee: string,
     daysQuoted: number,
@@ -32,9 +96,9 @@ function withQuote(base: LoanEvidenceFile): LoanEvidenceFile {
     };
   };
   return {
-    ...base,
+    ...source,
     verifier: {
-      ...base.verifier,
+      ...source.verifier,
       quote: {
         run: "quote-local-test",
         result: "PASS",
@@ -59,13 +123,33 @@ function render(rawEvidence: unknown, initialLoan?: string | null): string {
   );
 }
 
+function decode(html: string): string {
+  return html.replaceAll("&#x27;", "'").replaceAll("&quot;", '"');
+}
+
 describe("loan evidence screen", () => {
-  it("says the loans have not run yet when there is no file", () => {
+  it("says the loans have not run yet and shows what the four endings will cover", () => {
     const html = render(null, "frozen");
-    expect(html).toContain("The loans have not run yet.");
+    const text = decode(html);
+    expect(text).toContain("The loans have not run yet.");
+    expect(text).toContain(
+      "No verified loan evidence file is loaded.",
+    );
+    expect(text).toContain(
+      "Stellar testnet. Test assets, a mock price, accounts run by our team.",
+    );
+    expect(text).toContain("What the four loans will show");
+    for (const label of ["Repaid", "Liquidated", "Frozen", "Taken back"]) {
+      expect(text).toContain(label);
+    }
+    expect(text).toContain("What is proven today");
+    expect(html).toContain('href="/status"');
+    expect(html).toContain('href="/security"');
+    expect(html).toContain('href="/how-it-works"');
     expect(html).not.toContain("USDC");
     expect(html).not.toContain("loan-tab");
     expect(html).not.toContain("/app?loan=");
+    expect(text).not.toMatch(/\b(19|20)\d{2}\b/);
   });
 
   it("shows not available with no partial result when the file is invalid", () => {
@@ -77,8 +161,21 @@ describe("loan evidence screen", () => {
 
   it("defaults to the frozen loan, first in the tabs, and shows the local label", () => {
     const html = render(fixture, null);
-    expect(html).toContain(
+    const text = decode(html);
+    const reserve = factAmount("frozen", "reserve");
+    const borrowed = factAmount("frozen", "borrowed");
+    const collateral = factAmount("frozen", "collateral");
+    const buyerReturned = factAmount("frozen", "buyerReturned");
+    const buyerShares = factAmount("frozen", "buyerShares");
+    const lendersNet = factAmount("frozen", "lendersNet");
+    const buyerNet = absAmount(netAmount("frozen", "buyer", "USDC"));
+    const duration = durationFromFile("frozen");
+
+    expect(text).toContain(
       "The issuer froze the shares, a stranger closed the loan, and the lenders were repaid.",
+    );
+    expect(text).toContain(
+      "The shares could not move, so nobody could sell them to repay the loan. It closed anyway, because the buyer's cash was locked before the loan started.",
     );
     expect(html).toContain("Local test data, not Stellar testnet.");
     expect(html).toContain("Test assets, a mock price, accounts run by our team.");
@@ -95,40 +192,167 @@ describe("loan evidence screen", () => {
     expect(html).toContain("Local test run. These hashes have no public explorer.");
     expect(html).toContain("Ledger 882");
     expect(html).toContain("The lenders were repaid in full.");
-    expect(html).toContain(
-      "The buyer paid 17.0000076 USDC and received 20 GATED only after the issuer lifted the freeze.",
+
+    // Plain step names come from amounts in the file, with the technical
+    // label kept as small secondary text.
+    expect(text).toContain(`The buyer locks ${reserve} USDC for this loan`);
+    expect(text).toContain("The issuer approves this loan's account to hold the shares");
+    expect(text).toContain(
+      `The borrower puts in ${collateral} shares and receives ${borrowed} USDC`,
     );
-    expect(html).toContain("No real issuer, buyer or lender took part. No outside audit was done.");
+    expect(text).toContain("The issuer freezes the shares");
+    expect(text).toContain(
+      "A stranger closes the loan. The locked cash repays the lenders.",
+    );
+    expect(text).toContain(`The buyer takes back the unused ${buyerReturned} USDC`);
+    expect(text).toContain("The issuer lifts the freeze");
+    expect(text).toContain(`The buyer receives the ${buyerShares} shares`);
+    for (const step of base.loans.frozen.steps) {
+      expect(text).toContain(step.label);
+    }
+
+    // The key step is called out once near the top and marked in the list.
+    const keyIndex = keyStepIndex("frozen");
+    expect(text).toContain(
+      `<p class="loan-key-step"><span class="loan-key-step-tag">Key step</span><span>The issuer freezes the shares</span><a href="#loan-step-${keyIndex + 1}">See step ${keyIndex + 1}</a></p>`,
+    );
+    expect(html.match(/class="loan-step loan-step-key"/g)).toHaveLength(1);
+    expect(html).toContain(
+      `<li id="loan-step-${keyIndex + 1}" class="loan-step loan-step-key">`,
+    );
+    expect(text).toContain(`class="loan-step-key-badge">Key step</span>`);
+
+    // Shares are called shares in prose and GATED is explained once.
+    expect(text).toContain(
+      `The buyer paid ${buyerNet} USDC and received ${buyerShares} shares only after the issuer lifted the freeze. The borrower gave up ${collateral} shares and kept ${borrowed} USDC. The lenders received ${lendersNet} USDC in interest for a loan that lasted ${duration}.`,
+    );
+    expect(text.split("test shares (GATED)").length - 1).toBe(1);
+    expect(text).not.toContain(`lost ${collateral} GATED`);
+    expect(text).not.toContain(`received ${buyerShares} GATED`);
+    expect(text).toContain("No real issuer, buyer or lender took part. No outside audit was done.");
+
+    // Accounts are closed by default and hold the wallet addresses.
+    const accounts = html.match(
+      /<details class="loan-section loan-accounts">[\s\S]*?<\/details>/,
+    )?.[0];
+    expect(accounts).toBeTruthy();
+    expect(accounts).not.toContain(" open=");
+    expect(accounts).toContain("<summary>Accounts</summary>");
+    expect(accounts).toContain(base.loans.frozen.roles[0]!.address);
+
     expect(html).not.toContain("—");
     expect(html).not.toContain("850.0004272");
   });
 
-  it("renders all four endings with their own headline and limits", () => {
-    const repaid = render(fixture, "repaid");
+  it("renders all four endings with their own headline, why-it-matters and limits", () => {
+    const repaid = decode(render(fixture, "repaid"));
+    const repaidInterest = absAmount(netAmount("repaid", "borrower", "USDC"));
     expect(repaid).toContain(
       "The borrower repaid the loan, and the lenders were repaid.",
     );
+    expect(repaid).toContain(
+      "This is one of the two ordinary endings. The borrower repaid the loan and took back the shares.",
+    );
     expect(repaid).toContain("The lenders were repaid in full.");
-    expect(repaid).toContain("The borrower paid 0.0000001 USDC in interest");
+    expect(repaid).toContain(
+      `The borrower paid ${repaidInterest} USDC in interest for a loan that lasted ${durationFromFile("repaid")} and got the ${factAmount("repaid", "collateral")} shares back. The pool interest is far below a real market.`,
+    );
+    expect(repaid).toContain(
+      `The borrower repays the loan and takes back the ${factAmount("repaid", "collateral")} shares`,
+    );
+    expect(repaid.match(/class="loan-step loan-step-key"/g)).toHaveLength(1);
 
-    const liquidated = render(fixture, "liquidated");
+    const liquidated = decode(render(fixture, "liquidated"));
     expect(liquidated).toContain(
       "The price fell, the shares were sold at auction, and the loan closed.",
     );
+    expect(liquidated).toContain(
+      "This is one of the two ordinary endings, when the price falls. The shares were sold at auction, and the sale paid the lenders what it could.",
+    );
     expect(liquidated).toContain("The loan closed through the liquidation auction.");
-    expect(liquidated).toContain("-0.6833969 USDC");
+    expect(liquidated).toContain(
+      `The buyer paid ${factAmount("liquidated", "reserve")} USDC and got back ${factAmount("liquidated", "buyerReturned")} USDC and ${factAmount("liquidated", "buyerShares")} shares. The lenders' net was ${factAmount("liquidated", "lendersNet")} USDC. The borrower gave up ${factAmount("liquidated", "collateral")} shares and kept ${factAmount("liquidated", "borrowed")} USDC. The loan was open for ${durationFromFile("liquidated")}.`,
+    );
+    expect(liquidated).toContain("The issuer approves the bidder to hold the shares");
+    expect(liquidated).toContain(
+      `The bidder puts up ${base.loans.liquidated.flows.find((flow) => flow.step === "bidder_supply")!.amount} USDC for the auction`,
+    );
+    expect(liquidated.match(/class="loan-step loan-step-key"/g)).toHaveLength(1);
 
-    const frozen = render(fixture, "frozen");
+    const frozen = decode(render(fixture, "frozen"));
     expect(frozen).toContain(
       "The issuer froze the shares, a stranger closed the loan, and the lenders were repaid.",
     );
+    expect(frozen).toContain(
+      "The shares could not move, so nobody could sell them to repay the loan. It closed anyway, because the buyer's cash was locked before the loan started.",
+    );
 
-    const clawback = render(fixture, "clawback");
+    const clawback = decode(render(fixture, "clawback"));
     expect(clawback).toContain(
       "The issuer took the shares back, a stranger closed the loan, and the lenders were repaid.",
     );
-    expect(clawback).toContain("The buyer lost 17 USDC and got nothing back.");
-    expect(clawback).toContain("The stranger paid 0.0000085 USDC to close the loan.");
+    expect(clawback).toContain(
+      "The shares were gone, so there was nothing to sell. It closed anyway, because the buyer's cash was locked before the loan started.",
+    );
+    expect(clawback).toContain(
+      `The buyer lost ${absAmount(netAmount("clawback", "buyer", "USDC"))} USDC and got nothing back.`,
+    );
+    expect(clawback).toContain(
+      `The issuer took back ${factAmount("clawback", "sharesTakenBack")} shares.`,
+    );
+    expect(clawback).toContain(
+      `The borrower gave up ${factAmount("clawback", "collateral")} shares and kept ${factAmount("clawback", "borrowed")} USDC.`,
+    );
+    expect(clawback).toContain(
+      `The stranger paid ${absAmount(netAmount("clawback", "stranger", "USDC"))} USDC to close the loan. That is the interest for a loan that lasted ${durationFromFile("clawback")}.`,
+    );
+    expect(clawback).toContain("A holder funds the stranger's account");
+    expect(clawback).toContain(
+      `The issuer takes back the ${factAmount("clawback", "sharesTakenBack")} shares`,
+    );
+    expect(clawback.match(/class="loan-step loan-step-key"/g)).toHaveLength(1);
+  });
+
+  it("reads step amounts, facts and duration from the file", () => {
+    const changed = clone();
+    const repaid = changed.loans.repaid;
+    const openFlow = repaid.flows.find(
+      (flow) =>
+        flow.step === "open" &&
+        flow.from === "buyer" &&
+        flow.to === "escrow" &&
+        flow.unit === "USDC",
+    )!;
+    const returnFlow = repaid.flows.find(
+      (flow) =>
+        flow.step === "repay" &&
+        flow.from === "escrow" &&
+        flow.to === "buyer" &&
+        flow.unit === "USDC",
+    )!;
+    openFlow.amount = "25";
+    returnFlow.amount = "25";
+    repaid.facts.find((fact) => fact.id === "reserve")!.amount = "25";
+    repaid.facts.find((fact) => fact.id === "buyerReturned")!.amount = "25";
+    const html = decode(render(changed, "repaid"));
+    expect(html).toContain("The buyer locks 25 USDC for this loan");
+    expect(html).not.toContain("The buyer locks 20 USDC for this loan");
+
+    const retimed = clone();
+    const frozen = retimed.loans.frozen;
+    const shiftSettle = (time: string) =>
+      new Date(Date.parse(time) + 4 * 60 * 1000).toISOString().replace(".000Z", "Z");
+    for (const step of frozen.steps) {
+      if (["settle", "claim_cash", "reauthorize", "claim_shares"].includes(step.kind)) {
+        step.time = shiftSettle(step.time);
+      }
+    }
+    const retimedHtml = decode(render(retimed, "frozen"));
+    const retimedDuration = durationForLoan(retimed.loans.frozen);
+    expect(retimedHtml).toContain(
+      `The lenders received ${factAmount("frozen", "lendersNet")} USDC in interest for a loan that lasted ${retimedDuration}.`,
+    );
+    expect(retimedDuration).not.toBe(durationFromFile("frozen"));
   });
 
   it("gives the limits and the good news the same card and text size", () => {
@@ -140,10 +364,12 @@ describe("loan evidence screen", () => {
       expect(card).toContain("<p>");
     }
     expect(good[0]).toContain("The lenders were repaid in full.");
-    expect(good[1]).toContain("The buyer paid 17.0000076 USDC");
+    expect(good[1]).toContain(
+      `The buyer paid ${absAmount(netAmount("frozen", "buyer", "USDC"))} USDC`,
+    );
   });
 
-  it("links testnet steps to the explorer and labels Stellar testnet", () => {
+  it("links testnet steps to the explorer with clear link labels", () => {
     const testnet = clone();
     testnet.network = "testnet";
     const html = render(testnet, "frozen");
@@ -151,10 +377,16 @@ describe("loan evidence screen", () => {
       "Stellar testnet. Test assets, a mock price, accounts run by our team.",
     );
     const hash = testnet.loans.frozen.steps[0]!.txHash;
+    const short = `${hash.slice(0, 10)}…${hash.slice(-8)}`;
     expect(html).toContain(
       `href="https://stellar.expert/explorer/testnet/tx/${hash}"`,
     );
     expect(html).toContain('target="_blank"');
+    expect(html).toContain('rel="noreferrer"');
+    expect(html).toContain(
+      `aria-label="View transaction ${short} on Stellar Expert (opens in a new tab)"`,
+    );
+    expect(html).toContain(">View transaction<span aria-hidden=\"true\"> ↗</span></a>");
     expect(html).not.toContain("Local test data");
   });
 
