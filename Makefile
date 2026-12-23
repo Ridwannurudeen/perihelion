@@ -15,6 +15,7 @@ RPC_URL ?=
 HORIZON_URL ?=
 OUT ?=
 DRY_RUN ?=
+RUNS_DIR ?=
 
 export CARGO_TARGET_DIR
 export NETWORK
@@ -75,7 +76,8 @@ demo-keeper: require-network
 
 verify-keeper-loan:
 	cd keeper && npm run build --silent
-	cd keeper && node dist/verify-keeper-loan.js $(if $(NETWORK),--network $(NETWORK),) $(if $(MARKET),--market $(MARKET),) \
+	cd keeper && node dist/verify-keeper-loan.js $(if $(RUNS_DIR),--runs-dir $(RUNS_DIR),) \
+		$(if $(NETWORK),--network $(NETWORK),) $(if $(MARKET),--market $(MARKET),) \
 		$(if $(RUN),--run $(RUN),) $(if $(EXPECTED_REVISION),--expected-revision $(EXPECTED_REVISION),) \
 		$(if $(RPC_URL),--rpc-url $(RPC_URL),) $(if $(HORIZON_URL),--horizon-url $(HORIZON_URL),) \
 		$(if $(OFFLINE),--offline,) $(if $(JSON),--json,)
