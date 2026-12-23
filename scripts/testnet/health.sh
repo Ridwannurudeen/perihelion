@@ -193,7 +193,7 @@ printf 'pool           %s\n' "$POOL"
 printf 'oracle         %s\n' "$ORACLE"
 
 # ---------------------------------------------------------------------------
-# Python access to the Soroban RPC (a direct urllib call with our User-Agent)
+# Python access to the Soroban RPC (a direct urllib call with a plain non-default User-Agent)
 # ---------------------------------------------------------------------------
 section "RPC access"
 rpc_probe=$(python3 - "$RPC" <<'PY'
@@ -205,7 +205,7 @@ rpc = sys.argv[1]
 body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getHealth"}).encode()
 try:
     req = urllib.request.Request(
-        rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"}
+        rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "http-client/1.0"}
     )
     with urllib.request.urlopen(req, timeout=20) as response:
         payload = json.load(response)
@@ -806,7 +806,7 @@ try:
         "jsonrpc": "2.0", "id": 1, "method": "getLedgerEntries", "params": {"keys": keys}
     }).encode()
     req = urllib.request.Request(
-        rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"}
+        rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "http-client/1.0"}
     )
     with urllib.request.urlopen(req, timeout=20) as response:
         payload = json.load(response)

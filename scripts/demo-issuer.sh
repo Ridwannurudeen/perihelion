@@ -965,7 +965,7 @@ open_ledger = int(open_ledger or 0)
 
 def rpc_call(method, params):
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
-    req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
+    req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "http-client/1.0"})
     with urllib.request.urlopen(req, timeout=30) as response:
         payload = json.load(response)
     if "error" in payload:
@@ -998,7 +998,7 @@ while True:
         break
 
 def horizon_json(path):
-    req = urllib.request.Request(horizon.rstrip("/") + path, headers={"Accept": "application/json", "User-Agent": "perihelion/1"})
+    req = urllib.request.Request(horizon.rstrip("/") + path, headers={"Accept": "application/json", "User-Agent": "http-client/1.0"})
     with urllib.request.urlopen(req, timeout=30) as response:
         return json.load(response)
 

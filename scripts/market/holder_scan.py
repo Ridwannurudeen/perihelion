@@ -4,7 +4,7 @@
 Fetches every account that has a trustline for the requested assets from the
 public Horizon API, then reports issuer flags, holder counts, summed balances
 and whether funded holders can sign alone with their own master key.  It sends
-only GET requests with a descriptive User-Agent. No key, wallet or write endpoint
+only GET requests with a plain non-default User-Agent. No key, wallet or write endpoint
 is used.
 
 Example:
@@ -24,7 +24,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal
 
-USER_AGENT = "PerihelionDocsAudit/1.0 (read-only holder scan; no writes)"
+USER_AGENT = "http-client/1.0"
 DEFAULT_HORIZON = "https://horizon.stellar.org"
 DEFAULT_ASSETS = [
     ("WTGX", "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6"),

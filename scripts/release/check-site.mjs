@@ -143,7 +143,7 @@ function requestUrl(url, timeoutMs = 15_000) {
       {
         method: "GET",
         headers: {
-          "user-agent": "perihelion-release-check/1",
+          "user-agent": "http-client/1.0",
           accept: "*/*",
         },
       },

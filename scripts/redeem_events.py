@@ -146,7 +146,7 @@ def rpc_events(rpc_url, start_ledger, cover):
         if cursor is None:
             params["startLedger"] = start_ledger
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getEvents", "params": params}).encode()
-        req = urllib.request.Request(rpc_url, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
+        req = urllib.request.Request(rpc_url, data=body, headers={"Content-Type": "application/json", "User-Agent": "http-client/1.0"})
         try:
             with urllib.request.urlopen(req, timeout=30) as response:
                 payload = json.load(response)

@@ -56,7 +56,7 @@ import datetime, json, sys, urllib.request
 rpc, tx_hash, horizon_ledger, signed_at = sys.argv[1:5]
 body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getTransaction", "params": {"hash": tx_hash}}).encode()
 try:
-    req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
+    req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "http-client/1.0"})
     with urllib.request.urlopen(req, timeout=20) as response:
         payload = json.load(response)
 except Exception:
