@@ -265,18 +265,31 @@ say "Building the market through the gate_a stages"
 export PERIHELION_JOURNAL="$TEST_ROOT/journal/setup.jsonl"
 export PERIHELION_RECEIPTS_DIR="$TEST_ROOT/receipts"
 : >"$PERIHELION_JOURNAL"
-stage_ok=0
-for attempt in 1 2 3; do
-  if (cd "$ROOT" && bash scripts/testnet/gate_a.sh all) >"$TEST_ROOT/market.attempt$attempt.log" 2>&1; then
-    stage_ok=1
+# The rehearsal chain is thrown away long before anything expires, so like the
+# scripted local demo it skips the lifetimes stage.
+MARKET_STAGES=(keys local_blend gated controller oracle pool note_queue note_apply note_oracle
+  note_deploy fund activate governor cover cover_authorize borrow check)
+stage_ok=1
+: >"$TEST_ROOT/market.log"
+for stage in "${MARKET_STAGES[@]}"; do
+  stage_done=0
+  for attempt in 1 2 3; do
+    if (cd "$ROOT" && bash scripts/testnet/gate_a.sh "$stage") >>"$TEST_ROOT/market.log" 2>&1; then
+      stage_done=1
+      break
+    fi
+    sleep 3
+  done
+  if [ "$stage_done" != 1 ]; then
+    stage_ok=0
+    echo "stage $stage failed" >&2
     break
   fi
-  sleep 3
 done
 if [ "$stage_ok" = 1 ]; then
   pass "market stages finished"
 else
-  tail -n 60 "$TEST_ROOT/market.attempt$attempt.log" >&2
+  tail -n 60 "$TEST_ROOT/market.log" >&2
   fail "market stages"
   exit 1
 fi
