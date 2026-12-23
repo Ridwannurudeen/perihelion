@@ -972,7 +972,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
 PY
-    python3 "$dir/proxy.py" 8037 >/dev/null 2>&1 &
+    python3 "$dir/proxy.py" 8068 >/dev/null 2>&1 &
     proxy_pid=$!
     sleep 0.5
     hash=$(printf 'a%.0s' $(seq 1 64))
@@ -997,7 +997,7 @@ EOF
       NETWORK=local LOCAL_STATE_DIR="$dir/state" STELLAR="$dir/stellar" \
         PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts" \
         source scripts/testnet/gate_a.sh || exit 1
-      RPC=http://127.0.0.1:8037
+      RPC=http://127.0.0.1:8068
       HORIZON=http://127.0.0.1:1
       RECEIPT_RETRIES=1
       RECEIPT_DELAY=0
@@ -1014,13 +1014,13 @@ EOF
       USDC=CUSDC
       verify_cover_live CGOV >/dev/null || { echo "verify_cover_live failed" >&2; exit 1; }
     ) || return 1
-    python3 "$SCRIPTS/redeem_events.py" --rpc http://127.0.0.1:8037 1 CCOVER >/dev/null || {
+    python3 "$SCRIPTS/redeem_events.py" --rpc http://127.0.0.1:8068 1 CCOVER >/dev/null || {
       echo "redeem_events.py failed" >&2
       return 1
     }
     (
       eval "$(sed -n '/^account_exists() {$/,/^}$/p' "$SCRIPTS/local/deploy.sh")"
-      RPC=http://127.0.0.1:8037
+      RPC=http://127.0.0.1:8068
       account_exists "G$(printf 'A%.0s' $(seq 1 55))" || exit 1
     ) || {
       echo "deploy.sh account_exists failed" >&2
