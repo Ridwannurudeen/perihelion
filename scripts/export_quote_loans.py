@@ -2,19 +2,25 @@
 """Write the paid-buyer part of the loan evidence page from a finished run.
 
   export_quote_loans.py RUN_DIR [--state FILE] > quote-part.json
+  export_quote_loans.py RUN_DIR [--state FILE] --check PAGE_FILE
 
 The run is verified against the network first. The output holds the two parts
 the page's file needs, `verifier.quote` and `quoteLoans` (docs/quote-loans-format.md
 in the site branch). `checks` counts the transactions that match the network.
 The price at which a loan can be liquidated comes from the pool's own factors.
 
-The amounts are what each party received or gave, in tokens. They are not
-valued: the format has no share price per result, so the results of the
-liquidated loan at 0.90 and at 1.00 stay in run.json.
+The amounts are the USDC and the shares each party received or gave, as separate
+movements read from the transactions. They are never valued: a figure that
+prices the shares belongs in a field of its own that names the price, as
+`results` in run.json does (`cash` and `shares`, then `value` at `sharePrice`).
+
+--check refuses a page file whose figures are not exactly the ones this run
+gives, for example cash that already includes the value of the shares.
 """
 import argparse
 import json
 import sys
+from decimal import Decimal
 
 sys.dont_write_bytecode = True
 import verify_quote_loans as vq  # noqa: E402
@@ -68,15 +74,34 @@ def page_part(run, figures, takeover):
                                      "takeoverPrice": takeover}, "loans": loans}}
 
 
+def check_page(page, part):
+    """The page's paid-buyer figures are exactly the run's own."""
+    for ending, loan in part["quoteLoans"]["loans"].items():
+        found = page["quoteLoans"]["loans"][ending]["net"]
+        for party, line in loan["net"].items():
+            for unit, amount in line["amounts"].items():
+                shown = found[party]["amounts"][unit]
+                vq.check(Decimal(shown) == Decimal(amount), "%s: the %s's %s is shown as %s, but the transactions moved %s"
+                         % (ending, party, unit, shown, amount))
+    vq.check_eq("quoteLoans", page["quoteLoans"], part["quoteLoans"])
+    vq.check_eq("verifier.quote", page["verifier"]["quote"], part["verifier"]["quote"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run_dir")
     parser.add_argument("--state", help="market file to compare the run with")
+    parser.add_argument("--check", metavar="PAGE_FILE", help="compare a page file with the run instead of writing")
     args = parser.parse_args()
     try:
         network = vq.network_of(args.run_dir)
         run, figures, _ = vq.verify_run(args.run_dir, args.state, network)
         part = page_part(run, figures, takeover_price(run, network))
+        if args.check:
+            with open(args.check, encoding="utf-8") as f:
+                check_page(json.load(f), part)
+            print("PASS: the paid-buyer figures in %s are the run's own" % args.check)
+            return 0
     except vq.Unreachable as error:
         print("NOT CHECKED: %s. Try again." % error, file=sys.stderr)
         return 75

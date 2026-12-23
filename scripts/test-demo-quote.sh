@@ -62,6 +62,10 @@ chain_now() { get time; }
 sleep_until() {
   local late=$(get oversleep)
   rm -f "$SIM/oversleep"
+  if [ -f "$SIM/demo_ends" ]; then
+    grep -c deploy "$SIM/sent" >"$SIM/deploys_during_demo"
+    rm "$SIM/demo_ends" "$RUNS_DIR/active-$NETWORK.json"
+  fi
   [ "$1" -le "$(get time)" ] || put time "$(($1 + ${late:-0}))"
 }
 finish_loan() { setvar "$1_DONE" 1; save_progress; }
@@ -324,12 +328,9 @@ unit_tests() {
   echo "q2_release_a1:landed" >"$SIM/fault"
   one_pass
   echo '{"status": "running"}' >"$SIM/runs/active-testnet.json"
-  timeout 60 bash "$TMP/pass.sh" >"$SIM/out" 2>&1 &
-  waiter=$!
-  sleep 8
-  check "Q1, Q3 and Q4 wait while demo.sh is in its loan stage" test "$(grep -c deploy "$SIM/sent")" = 1
-  rm "$SIM/runs/active-testnet.json"
-  wait "$waiter"
+  touch "$SIM/demo_ends"
+  one_pass
+  check "Q1, Q3 and Q4 wait while demo.sh is in its loan stage" test "$(cat "$SIM/deploys_during_demo")" = 1
   check "and open afterwards" good_end "1 1 1 1"
 }
 

@@ -18,6 +18,7 @@ import types
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import export_quote_loans as page  # noqa: E402
 import verify_quote_loans as vq  # noqa: E402
 
 RUN_DIR, STATE = sys.argv[1:3]
@@ -432,6 +433,12 @@ def _(run):
     run.record["figures"]["q4"]["results"][0]["buyer"]["value"] = "0"
 
 
+@case("value of the shares mixed into the cash of the record", "recorded results")
+def _(run):
+    buyer = run.record["figures"]["q2"]["results"][0]["buyer"]
+    buyer["cash"] = buyer["value"]
+
+
 @case("pool figures changed in receipt and record", "metadata differs", True)
 def _(run):
     pool, usdc = run.record["contracts"]["pool"], run.record["contracts"]["usdc"]
@@ -589,6 +596,33 @@ def main():
             "refused: transaction of a run account left out (%s)" % str(error)[:150],
         )
     shutil.rmtree(run.dir)
+
+    # The page shows cash and shares as separate movements.
+    run = Copy()
+    part = page.page_part(*run.verify()[:2], "0.99415")
+    shutil.rmtree(run.dir)
+    buyer = part["quoteLoans"]["loans"]["liquidated"]["net"]["buyer"]["amounts"]
+    report(
+        buyer["USDC"].startswith("-849.85") and buyer["GATED"] == "1000.0000000",
+        "page: the liquidated buyer paid %(USDC)s USDC and received %(GATED)s shares" % buyer,
+    )
+
+    def page_error(change):
+        shown = json.loads(json.dumps(part))
+        change(shown["quoteLoans"]["loans"]["liquidated"]["net"])
+        try:
+            page.check_page(shown, part)
+            return ""
+        except vq.VerifyError as error:
+            return str(error)
+
+    report(page_error(lambda net: None) == "", "accepted: page with the run's own figures")
+
+    def mix(net):
+        net["buyer"]["amounts"]["USDC"] = "50.12"
+        net["borrower"]["amounts"]["USDC"] = "-50.14"
+
+    report("shown as" in page_error(mix), "refused: page that counts the shares in the USDC too (%s)" % page_error(mix))
 
     # A restart between auction and close: the price goes back to 1.00 and may
     # be dropped once more. Both are honest.
