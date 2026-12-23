@@ -1,66 +1,20 @@
-# Two-minute check for a judge
+# One screen for judges
 
-The two-minute route below uses links only. It needs no wallet, account, clone or build. The full build is separate and takes longer; honest timings are at the end.
+Perihelion locks a buyer's USDC before a loan opens on Blend. If the issuer freezes the fund shares behind the loan or takes them back, the loan can still close from that cash.
 
-Perihelion lets holders of issuer-controlled shares borrow USDC on Blend. Before each loan opens, a buyer locks cash that can repay it if the issuer freezes or takes back the shares, or the borrower defaults.
+Four links, about ten minutes. None needs a wallet.
 
-**Status on 22 December 2026:** the covered market is not deployed on public testnet yet. Local gate tests against Blend v2's pinned wasm and a local-network rehearsal whose run directory was not kept are the covered-loan evidence. Recorded public testnet runs cover gate (a) (a direct loan with raw TGATE, not the cover), gate (f) (title mode) and gate (ctl) (issuer controller with a stand-in cover). NOTE is deployed on testnet and its Blend reserve is queued to unlock at `2026-12-26T13:47:55Z`. There is no covered-loan transaction on a public network yet. That 26 December pool's price feed has 7 decimals and it lists the raw shares, so with the frozen contracts it cannot run a covered loan; covered loans will run on a new pool with a price feed of at least 14 decimals. No outside security audit has been done and no real issuer, buyer or lender has joined.
-
-## The two-minute route
-
-| Time | Open this | What it shows | What it does not prove |
-|---|---|---|---|
-| 0:00 | [docs/submission.md](submission.md), then the flow in [docs/reference-architecture.md](reference-architecture.md) | The one-screen claim: if the issuer freezes or takes back the shares, the Blend loan can still be repaid from cash an approved reserve buyer locked before the loan opened. The borrower's gated shares stay in a per-loan escrow; Blend sees only the restricted NOTE receipt. Other Blend projects we found, such as Overdose and Ballast, rely on an approved buyer stepping in after a loan goes bad; Perihelion locks the buyer's cash before the loan starts. | A design and local-test claim, not a public-network loan. No user, buyer or issuer has signed up. |
-| 0:30 | [Live app](https://perihelion.gudman.xyz), [status page](https://perihelion.gudman.xyz/status), or the same app locally from [web/README.md](../web/README.md) | The interface loads read-only. The status page shows recorded testnet gates and marks every covered-loan cell pending until a verified run exists; it does not invent values. | A read-only preview is not a working covered market on testnet. |
-| 0:50 | One recorded transaction: [gate (a) borrow on Stellar Expert](https://stellar.expert/explorer/testnet/tx/896f86939ad51ea1c8a73d6da63b35e1fb7c2905ba31457d74f35e56e4275405), [NOTE deployment](https://stellar.expert/explorer/testnet/tx/4af80239b0d1a2ffe4f158061f9d1ea8c601303a79ad8d09183a974e20edab4b), [reserve queue](https://stellar.expert/explorer/testnet/tx/e553a00ec7752c82f66fcdf46af26b90916b407faadc9fa5eeed3ae30b062bec) | A pool from Blend's official testnet factory borrowed 100 USDC against 1,000 raw TGATE. NOTE exists on testnet and the reserve update was queued on 19 December. | Gate (a) lists raw TGATE directly and is not a covered loan. The NOTE build on testnet predates the current amount checks. The queue is not applied yet. |
-| 1:10 | [docs/conformance.md](conformance.md), then [gates/src/attacks.rs](../gates/src/attacks.rs) and [gates/src/audit.rs](../gates/src/audit.rs) | Local tests against pinned Blend v2 wasm show a covered loan opening, borrowing, repaying and settling with the escrow deauthorized or shares clawed back; a clawback on one loan leaves other borrowers and buyers untouched; and the issuer never authorizes the pool for the gated shares. | Local test results, not public testnet transactions. They do not replace an independent audit or a live run. A plain Blend borrower can already repay during a freeze; the difference is the cash behind the loan when shares are taken back or cannot be delivered. |
-| 1:30 | [docs/market.md](market.md) and the dated [holder scan output](../scripts/market/holder-scan-2026-12-22.json) | The first target is WisdomTree's WTGX: all three issuer controls are on, and on 592 of 594 funded accounts the account's own key can approve a loan. The issuer must still authorize each escrow. BENJI is much larger, but on every funded account the holder's own key has no signing power, so whoever runs the shared outside keys must open the loan. Spiko needs an adapter. Rivals and the current Blend v2.1 relaunch are named with sources. | Market size and holder counts do not prove a borrower or a reserve buyer wants the loan. None has signed up. |
-| 1:45 | [SECURITY.md](../SECURITY.md) and the limits in [docs/submission.md](submission.md) | Two automated reviews by AI agents on 19 December 2026, no outside security audit and no human audit. The submission states what is mocked, that a late outsider fill can move part of the loss to Blend's backstop depositors, and that no regulated issuer is integrated. | Honesty about limits is not a security guarantee. |
-
-## Evidence table
-
-| Evidence | Where to look | What it proves | What it does not prove |
-|---|---|---|---|
-| **Public testnet, recorded** | [docs/GATES.md](GATES.md), [docs/testnet/gate-a.md](testnet/gate-a.md), [docs/testnet/gate-f.md](testnet/gate-f.md), [docs/testnet/gate-ctl.md](testnet/gate-ctl.md), `scripts/testnet/*.txs` | An official-factory pool borrowed against raw TGATE (gate a); title mode produced real `deliver` verdicts (gate f); the issuer controller passed on a fresh `TCTL` asset with a stand-in cover (gate ctl). NOTE deployed and its reserve queue is recorded. | No covered loan, cover, covered escrow or governor is deployed on testnet. Gate (a) is direct collateral. Gate (f) used an older title-escrow artifact and predates current underwriter checks. Gate (ctl) used a stand-in cover. |
-| **Local gate tests** | [docs/conformance.md](conformance.md), [SECURITY.md](../SECURITY.md), [gates/src/](../gates/src/) (264 tests) and [contracts/](../contracts/) (92 unit tests) | Covered-loan mechanics against unmodified pinned Blend wasm: per-loan reserve, restricted NOTE, settlement during escrow or cover deauthorization, clawback isolation, reserve-quote, dealer exit, auction timing, governor bounds, issuer controller and property tests. | Local only, not testnet. Most tests mock signatures (some use real authorization entries and mock only the caller). The mock price oracle is controlled by the team; there is no production price guard. |
-| **Local Stellar network demo** | [docs/local-demo.md](local-demo.md), [docs/testnet/runbook-dec26.md](testnet/runbook-dec26.md) | On 21 December a local-network run completed the two-loan story, stranger settlement, buyer claim, redemption request, completion after 17,280 ledgers and title delivery (console log only; the run directory was not kept and the run has not been repeated at the current commit). The contracts have changed since that run. | Local network only, not public testnet. The log is not a retained artifact. |
-| **Read-only verifier** | [keeper/src/verify-demo.ts](../keeper/src/verify-demo.ts), `make verify-demo` | Checks a recorded run read-only: source revision, network, contract identities, receipts, token movements, buyer cap, stranger settlement, bidder authorization, redemption timeline and payout. It labels each result as `live`, `archived`, `observed`, `simulated` or `unavailable`. | Last run on a local network at commit `9056776` on 21 December 2026 (`docs/local-demo.md`); the run directory was not kept, the contracts have changed since (frozen contract source at `736143c`), and it has not been run on a recorded testnet covered-market run. The Status page trace shows pending until a verified evidence file exists. |
-| **Local-only experiments** | [docs/conformance.md](conformance.md) section 3 and 4, [docs/ECONOMICS.md](ECONOMICS.md) | Reserve-quote (17 tests, mocked auth trees), dealer-exit (29 tests, per-quote holders) and advisory valuation guard (32 tests) exist as experiments. The quote pays 17 USDC on an 850 USDC loan against a 1,000 USDC reserve in local tests. | All three are local-only, not deployed, not part of any testnet deployment, and have no keeper or web integration. The valuation guard is advisory and bypassable. |
-| **Market scan** | [scripts/market/holder_scan.py](../scripts/market/holder_scan.py), [dated output](../scripts/market/holder-scan-2026-12-22.json) | Anyone can rerun the WTGX and BENJI issuer flags, holder counts, balances and signing analysis from public Horizon. | Public ledger facts only; no demand, user, buyer or issuer commitment. |
-| **Reviews** | [SECURITY.md](../SECURITY.md) | Two automated reviews by AI agents on 19 December 2026, findings and limits recorded. No outside security audit and no human audit; no real issuer, buyer or lender has joined. | One review's adversarial verification step failed to start, so some of its findings are recorded as unverified; do not treat the contracts as production-ready. |
-
-**Note on the historical gate pages (23 December 2026).** `docs/GATES.md` and `docs/testnet/gate-*.md` are kept as recorded evidence and were not edited. The following lines describe an earlier version; the current facts are:
-
-- `docs/GATES.md:3` refers to `testnet.contracts.json` at blend-utils commit `b05242df`; that file lives in Blend's `blend-utils` repository, not in this repository. The pinned hashes are in `blend-wasm/SHA256SUMS`.
-- `docs/GATES.md:15` lists `contracts/title-escrow` tests as 14; the current source has 21 (14 unit tests plus 7 property tests) in `contracts/title-escrow`, as counted in the test summary in `README.md`.
-- `docs/GATES.md:16` lists "U must not be the issuer" as an open requirement; current `contracts/title-desk` enforces it in `open_escrow` (`IssuerUnderwriter`, 9103) for the current SAC admin and the original credit-asset issuer, including after admin handover, with tests `admin_cannot_be_underwriter` and `actual_issuer_cannot_underwrite_after_admin_handover`. SDEX liabilities remain an open requirement. Current wording is in the "Title mode" section of `README.md`.
-- `docs/GATES.md:24` says the `settle` tests run with real auth and only the caller's `settle` signature is mocked; current detail is the "Auth in local tests" bullet in `README.md`: most `settle`, `repay`, `request_redeem` and `pool_orphans` tests mock only the caller's own signature for that call, while setup and many other calls use `mock_all_auths()`.
-- `docs/GATES.md:33` says the Windows MSVC linker is not installed on the build machine; current wording is in `AGENTS.md` and the build section of this page: the native Windows MSVC toolchain is not supported, and builds and tests run in WSL Ubuntu or Linux.
-- `docs/testnet/gate-a.md:70` calls `scripts/testnet/gate_a.env`, `gate_a.txs` and `gate_a.log` untracked run outputs; `gate_a.env` and `gate_a.txs` are tracked in this repository, while `gate_a.log` is ignored and absent.
-- `docs/testnet/gate-a.md:78` names `scripts/testnet/gate_a.log` as holding the full CLI output; that ignored file is absent, while `gate_a.env` and `gate_a.txs` are tracked in `scripts/testnet/`.
-- `docs/testnet/gate-ctl.md:112` names `scripts/testnet/gate_ctl.log` as holding the full local CLI output; that ignored file is absent, while `gate_ctl.env` and `gate_ctl.txs` are tracked in `scripts/testnet/`.
-- `docs/testnet/gate-f.md:80` and `:88` list 13 `title-desk` tests and 14 `title-escrow` tests; the current source has 28 `title-desk` tests (15 unit plus 13 property) and 21 `title-escrow` tests (14 unit plus 7 property), matching the counts in `README.md`.
-
-## Full build, separate from the two-minute check
-
-Use Linux or WSL Ubuntu; the native Windows MSVC toolchain is not supported. You need Rust 1.99.1 with `wasm32v1-none`, Stellar CLI 30.0.1, GNU Make, Git, Python 3, Bash, curl and `sha256sum`/`cmp`. The web app and keeper add Node 24 and npm 11; the local demo adds Docker.
+1. **The live market.** [The pool on public testnet](https://stellar.expert/explorer/testnet/contract/CDVSLKISHJWSBZKEPQKSHKDLJK2XLSY5QADSTGU4KUH2Y53ZPKFYMOIM). It lists USDC and our receipt token, never the shares. No covered loan has run on it yet. All its [addresses and setup transactions](testnet/covered-market.md) are recorded.
+2. **The site.** [perihelion.gudman.xyz](https://perihelion.gudman.xyz) shows the flow and reads testnet.
+3. **The contract that matters.** [`covered-escrow`](../contracts/covered-escrow/src/lib.rs): read `open`, then `settle`. The README has a [short tour](../README.md#a-short-tour-of-covered-escrow).
+4. **The test that proves the point.** `settle_succeeds_with_escrow_deauthorized` in [`gates/src/attacks.rs`](../gates/src/attacks.rs): the issuer freezes the shares and the loan still closes. To run it:
 
 ```bash
-export CARGO_TARGET_DIR="$HOME/perihelion-target"
-make verify
-cargo test -p gates -- --test-threads=4
-cargo test --workspace --exclude gates
+cargo test -p gates settle_succeeds_with_escrow_deauthorized
 ```
 
-`make verify` checks the pinned Blend wasm hashes against `blend-wasm/SHA256SUMS`, rebuilds the nine contract wasm packages with `--locked`, compares the `covered-escrow`, `title-escrow` and `dealer-holder` artifacts with the checked-in fixtures, and runs `scripts/verify-release.py` against `deployments/release.json`. It does not run the gate tests.
+This needs Linux or WSL and the [tools in the README](../README.md#how-to-run-the-checks). The first build takes longest.
 
-**Timings.** No CI run log or timing record is stored in this repository. A first run downloads the Rust toolchain, wasm target, Stellar CLI and crates, so a cold build takes longer than a warm rebuild; the suite now has 264 gate tests. For current CI status, see the Actions tab.
+**What this does not prove.** The proof of the frozen loan is a local test against Blend's own contract files, not a public transaction. The assets are test assets, the price is a mock, every account is ours, and there has been no outside audit.
 
-Run the web and keeper suites separately from their directories:
-
-```bash
-cd web && npm ci && npm test && npm run typecheck && npm run build
-cd keeper && npm ci && npm test && npm run typecheck && npm run build
-```
-
-Allow several minutes for each `npm ci` and test run. `make demo NETWORK=local` runs the full two-loan story on an isolated local Stellar network, but the 17,280-ledger redemption delay is about 4.8 hours at the local 1 second ledger time; do not plan it as a short check. `make verify-demo NETWORK=local` checks a recorded local run read-only when `RUN` is set to its local run id. Use Cargo's exit status directly; a pipe or `grep` can hide a failure.
+If you have longer: [who can do what](../SECURITY.md), [market and competitors](market.md), [what each measured experiment showed](ECONOMICS.md#measured-local-experiments), [recorded testnet runs](GATES.md) with [notes on their old line numbers](GATES-notes.md).
