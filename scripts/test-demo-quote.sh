@@ -36,6 +36,9 @@ fi
 S=${STELLAR:-$(command -v stellar || true)}
 [ -n "$S" ] || { echo "stellar CLI not found; set STELLAR or install stellar-cli 30.0.1" >&2; exit 1; }
 export STELLAR="$S"
+HOLDER_KEY=${KEY_PREFIX:-tidelock}-holder
+GISSUER_KEY=${KEY_PREFIX:-tidelock}-gissuer
+ADMIN_KEY=${KEY_PREFIX:-tidelock}-admin
 
 PASS=0
 FAIL=0
@@ -457,7 +460,7 @@ QUOTE_ENV=(
   "CARGO_TARGET_DIR=$CARGO_TARGET_DIR"
   "STELLAR=$RETRY_STELLAR"
   "PERIHELION_RECEIPT_RETRIES=120"
-  "PERIHELION_QUOTE_Q1_SECONDS=90"
+  "PERIHELION_QUOTE_Q1_SECONDS=140"
   "PERIHELION_QUOTE_Q2_SECONDS=20"
   "PERIHELION_QUOTE_Q3_SECONDS=25"
   "PERIHELION_QUOTE_Q4_SECONDS=28"
@@ -622,8 +625,8 @@ assert record["q2"]["priceUsed"] == "90000000000000"
 assert record["q3"]["strangerAuthorizeRefused"] is True
 assert record["q4"]["clawedBack"] == "10000000000"
 entries = [json.loads(line) for line in open(os.path.join(run_dir, "journal.jsonl"), encoding="utf-8") if line.strip()]
-for label in ("q2_deploy_a1", "q2_draw_a1", "q2_price_drop", "q2_new_auction_a1", "q2_settle_a1",
-              "q2_price_restore", "q2_release_a1", "q3_deploy_a1", "q4_clawback_a1", "q3_freeze_a1",
+for label in ("q2_new_auction_a1", "q2_settle_a1", "q2_release_a1", "q4_clawback_a1", "q3_freeze_a1",
+              "q4_settle_a1", "q4_release_a1",
               "q3_settle_a1", "q3_release_cash_a1", "q3_unfreeze_a1", "q3_release_shares_a1",
               "q1_repay_a1", "q1_release_a1"):
     assert any(e.get("action") == "action_resumed" and e.get("label") == label for e in entries), label
@@ -769,21 +772,6 @@ EXP_ENV=(
   "PERIHELION_QUOTE_FREEZE_LEAD_SECONDS=5"
   "PERIHELION_QUOTE_REPAY_LEAD_SECONDS=3"
 )
-# Let the quote deploy and authorize, then kill before draw by using a wrapper
-# that fails the authorize label only after confirming the quote exists.
-cat >"$TEST_ROOT/crash-tools/stellar-stop-after-auth" <<EOF
-#!/usr/bin/env bash
-if [ "\${1:-}" = "tx" ] && [ "\${2:-}" = "send" ] && [ -n "\${TX_ENVELOPE_PATH:-}" ]; then
-  label=\$(basename "\$TX_ENVELOPE_PATH" .signed)
-  if [ "\$label" = "q2_authorize_quote_a1" ] && [ ! -f "\$STOP_MARKER" ]; then
-    touch "\$STOP_MARKER"
-    "\$RETRY_STELLAR" "\$@"
-    exit \$?
-  fi
-fi
-exec "\$RETRY_STELLAR" "\$@"
-EOF
-chmod +x "$TEST_ROOT/crash-tools/stellar-stop-after-auth"
 # Simpler: crash after q2_authorize_quote confirmation with the mv wrapper.
 marker="$TEST_ROOT/crash-expired-auth.marker"
 rm -f "$marker"

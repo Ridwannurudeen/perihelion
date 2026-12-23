@@ -1205,7 +1205,17 @@ PY
 check_eq "cover GATED authorization" "$(gated_authorized "$COVER")" "true"
 decimals=$(num "$ORACLE" decimals | tr -d '"\r\n ') || fail "cannot read oracle decimals"
 check_eq "oracle decimals" "$decimals" "14"
-confirm_oracle_baseline || fail "oracle baseline is not 1.00 USD for USDC and NOTE"
+if [ "${ORACLE_MARKED_DOWN:-0}" = 1 ] && [ -z "$(getvar Q2_ORACLE_RESTORE_TX)" ]; then
+  usdc_price=$(oracle_price_for "$USDC") || fail "cannot read USDC oracle price while Q2 markdown is active"
+  note_price=$(oracle_price_for "$NOTE_ADDR") || fail "cannot read NOTE oracle price while Q2 markdown is active"
+  check_eq "USDC oracle price during Q2 markdown" "$usdc_price" "$PRICE_ONE"
+  if [ "$note_price" != "$NOTE_DROP_PRICE" ] && [ "$note_price" != "$PRICE_ONE" ]; then
+    fail "NOTE oracle price during Q2 markdown is $note_price, expected $NOTE_DROP_PRICE or 1.00"
+  fi
+  echo "Preflight passed with Q2 oracle markdown checkpoint active: USDC 1.00, NOTE $note_price"
+else
+  confirm_oracle_baseline || fail "oracle baseline is not 1.00 USD for USDC and NOTE"
+fi
 echo "Preflight passed: GATED admin $CONTROLLER, controller owner $GATED_ISSUER, cover authorized, oracle 14 decimals at 1.00, reserve list USDC then NOTE, quote wasm $QUOTE_HASH"
 journal preflight controller="$CONTROLLER" issuer="$GATED_ISSUER" quoteWasm="$QUOTE_HASH" decimals=14
 save_progress
@@ -2356,7 +2366,8 @@ if [ "${Q3_SHARES_RELEASED:-0}" != 1 ]; then
 fi
 # Compute nets directly from receipt evidence using the verifier's helper on
 # the progress snapshot.
-python3 - "$SCRIPTS/verify_quote_loans.py" "$RUN_DIR" "$PROGRESS_FILE" "$PERIHELION_RECEIPTS_DIR" <<'PY' >/dev/null || fail "could not compute nets from receipts"
+python3 - "$SCRIPTS/verify_quote_loans.py" "$RUN_DIR" "$PROGRESS_FILE" "$PERIHELION_RECEIPTS_DIR" \
+  "$POOL" "$USDC" "$GATED" "$CONTROLLER" "$COVER" "$NOTE_ADDR" <<'PY' >/dev/null || fail "could not compute nets from receipts"
 import importlib.util, json, os, sys
 scripts, run_dir, progress_path, receipts = sys.argv[1:5]
 spec = importlib.util.spec_from_file_location("verify_quote_loans", os.path.join(scripts, "verify_quote_loans.py"))
@@ -2370,6 +2381,7 @@ for line in open(progress_path, encoding="utf-8"):
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
             value = value[1:-1]
         progress[key] = value.replace("\\ ", " ")
+progress["POOL"], progress["USDC"], progress["GATED"], progress["CONTROLLER"], progress["COVER"], progress["NOTE_ADDR"] = sys.argv[5:11]
 nets = module.compute_nets_from_progress(progress, receipts)
 with open(os.path.join(run_dir, "nets.json"), "w", encoding="utf-8") as f:
     json.dump(nets, f, indent=2)
