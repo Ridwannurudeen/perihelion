@@ -9,7 +9,7 @@ import type { DecodedError } from "./errors";
  * cover's bid round up separately, so `debt - spent` can be one stroop below
  * the remaining debt: passing exactly the rounded debt leaves the loan Open
  * and reverts with a Blend error, while `debt + 1` repays it and refunds any
- * excess. Prefill the max repay with that one-stroop margin.
+ * excess. The max repay is never prefilled below that one-stroop margin.
  */
 export const REPAY_STROOP_MARGIN = 1n;
 
@@ -18,7 +18,7 @@ export function suggestedRepayMax(debt: bigint): bigint {
   return debt + REPAY_STROOP_MARGIN;
 }
 
-/** The larger buffer offered by the "Use debt + 0.1%" shortcut. */
+/** The interest buffer in the prefill and the "Use debt + 0.1%" shortcut. */
 export function repayWithBuffer(debt: bigint): bigint {
   if (debt <= 0n) return 0n;
   return debt + debt / 1000n + REPAY_STROOP_MARGIN;
@@ -98,8 +98,10 @@ export function zeroDebtExitPreview(
 }
 
 /**
- * Max repay to prefill when Blend debt is zero. The contract pulls
- * `max_amount` from the borrower and refunds all of it as unused, so the
+ * Max repay to prefill. With debt it adds the 0.1% interest buffer, capped at
+ * a known USDC balance because the contract pulls the whole max before
+ * refunding, but never below the one-stroop margin. When Blend debt is zero
+ * the contract refunds all of `max_amount` as unused, so the
  * tested refundable maximum is the borrower's whole USDC balance; without a
  * known balance the call uses the raw tested value `0`.
  */
@@ -107,7 +109,12 @@ export function refundableRepayMax(
   debt: bigint,
   usdcBalance: bigint | null,
 ): bigint {
-  if (debt > 0n) return suggestedRepayMax(debt);
+  if (debt > 0n) {
+    const wanted = repayWithBuffer(debt);
+    const minimum = suggestedRepayMax(debt);
+    if (usdcBalance === null || usdcBalance >= wanted) return wanted;
+    return usdcBalance > minimum ? usdcBalance : minimum;
+  }
   return usdcBalance !== null && usdcBalance > 0n ? usdcBalance : 0n;
 }
 

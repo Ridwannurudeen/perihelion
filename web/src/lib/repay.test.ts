@@ -22,6 +22,15 @@ describe("repay prefill mirrors the partial-percent auction margin", () => {
     expect(suggestedRepayMax(8_500_000_000n)).toBe(8_500_000_001n);
   });
 
+  it("prefills the 0.1% interest buffer without asking for more USDC than the borrower holds", () => {
+    const debt = 8_505_785_685n;
+    const buffered = repayWithBuffer(debt);
+    expect(refundableRepayMax(debt, null)).toBe(buffered);
+    expect(refundableRepayMax(debt, buffered + 1n)).toBe(buffered);
+    expect(refundableRepayMax(debt, debt + 50n)).toBe(debt + 50n);
+    expect(refundableRepayMax(debt, debt)).toBe(debt + REPAY_STROOP_MARGIN);
+  });
+
   it("suggests nothing when there is no debt", () => {
     expect(suggestedRepayMax(0n)).toBe(0n);
     expect(suggestedRepayMax(-1n)).toBe(0n);
