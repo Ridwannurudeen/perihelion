@@ -287,7 +287,9 @@ fi
 
 cleanup() {
   local rc=$?
-  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  if [ "$KEEP" != 1 ]; then
+    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  fi
   if [ "$KEEP" != 1 ] && [ "$rc" -eq 0 ]; then
     rm -rf "$TEST_ROOT"
   fi
