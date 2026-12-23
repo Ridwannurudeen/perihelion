@@ -19,7 +19,7 @@ DRY_RUN ?=
 export CARGO_TARGET_DIR
 export NETWORK
 
-.PHONY: all fmt test build verify verify-release verify-demo export-evidence demo demo-request demo-complete demo-issuer test-demo health clean-clone
+.PHONY: all fmt test build verify verify-release verify-demo export-evidence demo demo-request demo-complete demo-issuer demo-keeper verify-keeper-loan test-demo health clean-clone
 
 all: fmt test build verify
 
@@ -68,6 +68,17 @@ demo-complete: require-network
 
 demo-issuer: require-network
 	NETWORK=$(NETWORK) MARKET=$(MARKET) bash scripts/demo-issuer.sh
+
+demo-keeper: require-network
+	cd keeper && npm run build --silent
+	NETWORK=$(NETWORK) MARKET=$(MARKET) bash scripts/demo-keeper.sh
+
+verify-keeper-loan:
+	cd keeper && npm run build --silent
+	cd keeper && node dist/verify-keeper-loan.js $(if $(NETWORK),--network $(NETWORK),) $(if $(MARKET),--market $(MARKET),) \
+		$(if $(RUN),--run $(RUN),) $(if $(EXPECTED_REVISION),--expected-revision $(EXPECTED_REVISION),) \
+		$(if $(RPC_URL),--rpc-url $(RPC_URL),) $(if $(HORIZON_URL),--horizon-url $(HORIZON_URL),) \
+		$(if $(OFFLINE),--offline,) $(if $(JSON),--json,)
 
 test-demo:
 	@if [ "$(NETWORK)" != local ]; then echo "set NETWORK=local for test-demo" >&2; exit 2; fi

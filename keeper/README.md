@@ -318,6 +318,9 @@ run, not their proof. Then open one extra covered loan for the keeper alone
 shortfall is zero and no auction), and start the keeper with
 `perihelion-fresh-keeper`. It settles that extra loan at maturity on its own.
 
+**Keeper-loan demo and verifier.** `make demo-keeper NETWORK=testnet MARKET=fresh` opens loan K with a reserve that covers principal and interest, starts the keeper with `perihelion-fresh-keeper` and `KEEPER_MAX_TOPUP=0`, waits for the keeper's settle, collects the buyer's cash and shares, and refuses to run while another loan or a waiting redemption needs attention.
+`make verify-keeper-loan NETWORK=testnet MARKET=fresh` checks from archived receipts that the keeper's account was the closing transaction source and caller, lenders were made whole, the buyer got its shares and change, and the keeper did nothing else on the market.
+
 To prove "the keeper closed a loan on public testnet without a person", record
 from its log:
 

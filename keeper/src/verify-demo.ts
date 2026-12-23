@@ -12,6 +12,7 @@ import {
 import { readLoanSettlementState, type LoanSettlementState } from "./chain.js";
 import { errorMessage } from "./logger.js";
 import { verifyIssuerLoansStory, type IssuerLoansRecord } from "./verify-issuer-loans.js";
+import { verifyKeeperLoanStory, type KeeperLoansRecord } from "./verify-keeper-loan.js";
 
 export type NetworkName = "local" | "testnet";
 
@@ -195,6 +196,7 @@ export interface RunRecord {
   roles?: Record<string, string>;
   loanC?: unknown;
   loanD?: unknown;
+  loanK?: unknown;
   isolation?: unknown;
   readings?: unknown;
   redeemRequest?: RedeemRequestRecord | null;
@@ -719,22 +721,24 @@ export interface WasmIdentityTarget {
 
 const REQUIRED_WASM_NAMES = ["note", "governor", "cover", "coveredEscrow"] as const;
 const ISSUER_WASM_NAMES = [...REQUIRED_WASM_NAMES, "issuerController"] as const;
+const KEEPER_LOAN_WASM_NAMES = [...REQUIRED_WASM_NAMES, "issuerController"] as const;
 
 export function expectedWasmIdentities(record: RunRecord): WasmIdentityTarget[] {
   const targets: WasmIdentityTarget[] = [];
-  if (record.kind === "issuer-loans") {
-    const escrowValues = [
-      record.escrows?.loanC,
-      record.escrows?.loanD,
-      record.escrows?.isolation,
-    ];
+  if (record.kind === "issuer-loans" || record.kind === "keeper-loan") {
+    const escrowValues =
+      record.kind === "issuer-loans"
+        ? [record.escrows?.loanC, record.escrows?.loanD, record.escrows?.isolation]
+        : [record.escrows?.loanK];
     const seen = new Set<string>();
     const escrowAddresses = escrowValues.map((address) => {
       if (!isContractId(address) || seen.has(address)) return null;
       seen.add(address);
       return address;
     });
-    for (const name of ISSUER_WASM_NAMES) {
+    const names =
+      record.kind === "issuer-loans" ? ISSUER_WASM_NAMES : KEEPER_LOAN_WASM_NAMES;
+    for (const name of names) {
       const rawExpected = record.contractWasmHashes?.[name];
       const expected =
         typeof rawExpected === "string" && /^[0-9a-f]{64}$/.test(rawExpected)
@@ -1001,12 +1005,17 @@ export async function verifyRunRecord(
   };
 
   const recordKind = record.kind ?? "";
-  if (recordKind !== "" && recordKind !== "demo" && recordKind !== "issuer-loans") {
+  if (
+    recordKind !== "" &&
+    recordKind !== "demo" &&
+    recordKind !== "issuer-loans" &&
+    recordKind !== "keeper-loan"
+  ) {
     add(
       "kind",
       false,
       "archived",
-      `unknown run record kind "${recordKind}"; expected a missing kind (two-loan demo) or "issuer-loans"`,
+      `unknown run record kind "${recordKind}"; expected a missing kind (two-loan demo), "issuer-loans" or "keeper-loan"`,
     );
     return {
       run: record.run,
@@ -1020,6 +1029,8 @@ export async function verifyRunRecord(
   }
   if (recordKind === "issuer-loans") {
     add("kind", true, "archived", 'kind="issuer-loans" routes to the issuer-loans checks');
+  } else if (recordKind === "keeper-loan") {
+    add("kind", true, "archived", 'kind="keeper-loan" routes to the keeper-loan checks');
   }
 
   const networkPassphrase =
@@ -1144,7 +1155,9 @@ export async function verifyRunRecord(
           record,
           target,
         );
-        const requireReleaseHash = record.kind !== "issuer-loans" || record.network === "testnet";
+        const requireReleaseHash =
+          (record.kind !== "issuer-loans" && record.kind !== "keeper-loan") ||
+          record.network === "testnet";
         const releaseExpected = requireReleaseHash
           ? releaseExpectedRaw
           : (target.expected ?? releaseExpectedRaw);
@@ -1368,6 +1381,38 @@ export async function verifyRunRecord(
       network: record.network,
       ok: issuerResult === "PASS",
       result: issuerResult,
+      offline,
+      expectedRevisionSource: options.expectedRevisionSource ?? null,
+      checks,
+    };
+  }
+
+  if (recordKind === "keeper-loan") {
+    await verifyKeeperLoanStory({
+      record: record as KeeperLoansRecord,
+      add,
+      receipts,
+      decodeReceipt,
+      networkPassphrase,
+      offline,
+      deps,
+      options,
+      decodeInvocations: decodeContractInvocations,
+      decodeSource: decodeEnvelopeSource,
+    });
+    const keeperChecksOk = checks.every((check) => check.notCheckedOffline || check.ok);
+    const keeperResult: VerificationResult = offline
+      ? keeperChecksOk
+        ? "OFFLINE PASS"
+        : "OFFLINE FAIL"
+      : checks.every((check) => check.ok)
+        ? "PASS"
+        : "FAIL";
+    return {
+      run: record.run,
+      network: record.network,
+      ok: keeperResult === "PASS",
+      result: keeperResult,
       offline,
       expectedRevisionSource: options.expectedRevisionSource ?? null,
       checks,
@@ -2407,9 +2452,14 @@ export async function runVerifyCli(
   }
   const record = selected.record;
   const selectedKind = record.kind ?? "";
-  if (selectedKind !== "" && selectedKind !== "demo" && selectedKind !== "issuer-loans") {
+  if (
+    selectedKind !== "" &&
+    selectedKind !== "demo" &&
+    selectedKind !== "issuer-loans" &&
+    selectedKind !== "keeper-loan"
+  ) {
     console.error(
-      `run ${selected.run} has unknown kind "${selectedKind}"; expected a two-loan demo or issuer-loans`,
+      `run ${selected.run} has unknown kind "${selectedKind}"; expected a two-loan demo, issuer-loans or keeper-loan`,
     );
     return { report: null, exitCode: 1 };
   }

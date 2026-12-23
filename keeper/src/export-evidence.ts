@@ -821,14 +821,15 @@ export async function runExportCli(
   if (!selected) {
     const issuerRun = allRuns.find(
       (entry) =>
-        entry.record.kind === "issuer-loans" &&
+        (entry.record.kind === "issuer-loans" || entry.record.kind === "keeper-loan") &&
         (options.run !== undefined
           ? entry.run === options.run || entry.record.run === options.run
           : entry.record.network === options.network),
     );
     if (issuerRun) {
+      const kind = issuerRun.record.kind;
       console.error(
-        `run ${issuerRun.run} is kind issuer-loans; export-evidence does not support kind issuer-loans yet (use verify-demo RUN=${issuerRun.run})`,
+        `run ${issuerRun.run} is kind ${String(kind)}; export-evidence does not support kind ${String(kind)} yet (use verify-demo RUN=${issuerRun.run} or verify-keeper-loan RUN=${issuerRun.run})`,
       );
       return { exitCode: 1, evidence: null };
     }
@@ -842,6 +843,12 @@ export async function runExportCli(
   if (selectedKind === "issuer-loans") {
     console.error(
       `run ${selected.run} is kind issuer-loans; export-evidence does not support kind issuer-loans yet (use verify-demo RUN=${selected.run})`,
+    );
+    return { exitCode: 1, evidence: null };
+  }
+  if (selectedKind === "keeper-loan") {
+    console.error(
+      `run ${selected.run} is kind keeper-loan; export-evidence does not support kind keeper-loan yet (use verify-keeper-loan RUN=${selected.run})`,
     );
     return { exitCode: 1, evidence: null };
   }
