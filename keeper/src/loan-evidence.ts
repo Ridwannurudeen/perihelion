@@ -11,6 +11,7 @@ import { decodeTransactionMeta } from "./verify-demo.js";
 import type { IssuerLoansRecord } from "./verify-issuer-loans.js";
 
 const STROOPS_PER_UNIT = 10_000_000n;
+const RATE_SCALE = 1_000_000_000_000n;
 const TX_HASH = /^[0-9a-fA-F]{64}$/;
 const DECIMAL = /^-?\d+(?:\.\d{1,7})?$/;
 
@@ -97,6 +98,16 @@ export interface RedemptionPending {
   earliestCompletionTime: string;
 }
 
+export interface DebtEntry {
+  kind: "borrowed" | "repaid" | "moved";
+  txHash: string;
+  /** USDC, from the pool's event; for "moved", dTokens at dRate, rounded up. */
+  amount: string;
+  dTokens: string;
+  /** The pool's USDC debt rate stored by this transaction, scaled by 10^12. */
+  dRate: string;
+}
+
 export interface LoanEvidenceRecord {
   ending: LoanEnding;
   facts: LoanFact[];
@@ -106,11 +117,12 @@ export interface LoanEvidenceRecord {
   net: Partial<Record<PartyKey, NetLine>>;
   totals: Partial<Record<TokenUnit, string>>;
   redemption?: RedemptionPending;
+  debt?: DebtEntry[];
 }
 
 export interface VerifierSummary {
   run: string;
-  result: "PASS";
+  result: "PASS" | "PENDING";
   offline: false;
   checks: { passed: number; total: number };
   pending?: string[];
@@ -133,6 +145,7 @@ export interface LoanEvidenceFile {
   kind: "loan-evidence";
   network: "local" | "testnet";
   generatedAt: string;
+  exportedAt: string;
   sourceRevision: string;
   contracts: Record<string, string>;
   wasmHashes: Record<string, string>;
@@ -155,6 +168,7 @@ export interface LoanEvidenceBuildInput {
   issuer: LoanEvidenceRunSource;
   loadReceipt: (hash: string) => Promise<ArchivedReceipt | null>;
   pendingRedemption?: boolean;
+  exportedAt: string;
 }
 
 const REQUIRED_STEPS: Record<LoanEnding, readonly StepKind[]> = {
@@ -201,6 +215,148 @@ function parseAmount(text: string): bigint | null {
     BigInt(whole || "0") * STROOPS_PER_UNIT +
     BigInt((fraction + "0000000").slice(0, 7));
   return negative ? -value : value;
+}
+
+function ceilDiv(value: bigint, divisor: bigint): bigint {
+  return (value + divisor - 1n) / divisor;
+}
+
+/**
+ * Follow the liquidated loan's Blend debt from the borrow to its end. Debt
+ * shares (dTokens) are exact, so what was borrowed must equal what was repaid
+ * plus what moved to the backstop. Each amount must fit its shares at the
+ * pool's rate, and the pool's cash must differ from the loan's own payments by
+ * no more than the interest on the bidder's collateral.
+ */
+export function debtProblem(
+  debt: readonly DebtEntry[],
+  cash: { borrowed: bigint; poolNet: bigint; bidderSupplied: bigint; backstop: bigint },
+): string | null {
+  const entries = debt.map((entry) => ({
+    kind: entry.kind,
+    amount: parseAmount(entry.amount) ?? 0n,
+    dTokens: BigInt(entry.dTokens),
+    dRate: BigInt(entry.dRate),
+  }));
+  const first = entries[0];
+  const last = entries[entries.length - 1];
+  if (!first || !last || first.kind !== "borrowed") return "the debt does not start with the borrow";
+  if (entries.filter((entry) => entry.kind === "borrowed").length !== 1) {
+    return "the debt has more than one borrow";
+  }
+  const total = (kind: DebtEntry["kind"], field: "amount" | "dTokens") =>
+    entries.reduce((sum, entry) => (entry.kind === kind ? sum + entry[field] : sum), 0n);
+  if (total("repaid", "dTokens") + total("moved", "dTokens") !== first.dTokens) {
+    return "the debt shares do not add up: borrowed must equal repaid plus moved to the backstop";
+  }
+  let rate = RATE_SCALE;
+  for (const { kind, amount, dTokens, dRate } of entries) {
+    if (dRate < rate) return "the pool's debt rate went down";
+    rate = dRate;
+    const scaled = amount * RATE_SCALE;
+    const value = dTokens * dRate;
+    const fits =
+      kind === "borrowed"
+        ? scaled <= value && scaled > value - dRate
+        : kind === "moved"
+          ? scaled >= value && scaled < value + RATE_SCALE
+          : scaled >= value && scaled < value + dRate + RATE_SCALE;
+    if (!fits) return `the ${kind} amount does not match its debt shares`;
+  }
+  if (cash.borrowed !== first.amount) return "the borrowed amount does not match the debt";
+  const rounding = 2n * ceilDiv(last.dRate, RATE_SCALE);
+  const bidderInterest = total("repaid", "amount") - first.amount - cash.poolNet;
+  const mostInterest = ceilDiv(cash.bidderSupplied * (last.dRate - first.dRate), first.dRate);
+  if (bidderInterest < -rounding || bidderInterest > mostInterest + rounding) {
+    return "the pool's cash does not match the debt that was repaid";
+  }
+  if (cash.backstop !== total("moved", "amount")) {
+    return "the backstop amount does not match the debt that moved";
+  }
+  if (cash.backstop > first.amount) return "the backstop amount is more than was borrowed";
+  return null;
+}
+
+/** The USDC debt rate the pool stored in this receipt. */
+function poolDebtRate(decoded: DecodedTransactionMeta, pool: string, usdc: string): bigint | null {
+  let rate: bigint | null = null;
+  for (const { contract, key, kind, value } of decoded.contractDataChanges) {
+    if (contract !== pool || kind === "state" || !Array.isArray(key)) continue;
+    if (key[0] !== "ResData" || key[1] !== usdc) continue;
+    const dRate = (value as { d_rate?: unknown } | null)?.d_rate;
+    if (typeof dRate === "bigint") rate = dRate;
+  }
+  return rate;
+}
+
+/** Blend's borrow, repay and bad_debt events for one escrow's USDC debt. */
+export function debtEntries(
+  decoded: DecodedTransactionMeta,
+  txHash: string,
+  { pool, usdc, escrow }: { pool: string; usdc: string; escrow: string },
+): DebtEntry[] {
+  const entries: DebtEntry[] = [];
+  for (const { contract, topics, data } of decoded.events) {
+    if (contract !== pool) continue;
+    const [name, first, second] = topics;
+    const kind =
+      name === "borrow" && first === usdc && second === escrow
+        ? "borrowed"
+        : name === "repay" && first === usdc
+          ? "repaid"
+          : name === "bad_debt" && first === escrow && second === usdc
+            ? "moved"
+            : null;
+    if (!kind) continue;
+    const dRate = poolDebtRate(decoded, pool, usdc);
+    const [amount, dTokens] =
+      kind === "moved" ? [null, data] : Array.isArray(data) ? (data as unknown[]) : [];
+    if (dRate === null || typeof dTokens !== "bigint" || (kind !== "moved" && typeof amount !== "bigint")) {
+      throw new Error(`cannot build loan evidence: cannot read the pool's ${String(name)} event in ${txHash}`);
+    }
+    entries.push({
+      kind,
+      txHash,
+      amount: formatAmount(
+        typeof amount === "bigint" ? amount : ceilDiv(dTokens * dRate, RATE_SCALE),
+      ),
+      dTokens: dTokens.toString(),
+      dRate: dRate.toString(),
+    });
+  }
+  return entries;
+}
+
+/**
+ * The demo script reads the backstop's whole debt before and after settle.
+ * Its difference may sit one stroop under the receipts from rounding, and above
+ * them only by the interest both debts could earn by the last receipt.
+ */
+export function recordedBackstopProblem(
+  loan: { backstopAbsorbed?: string; backstopDebtBefore?: string },
+  debt: readonly DebtEntry[],
+): string | null {
+  const { backstopAbsorbed, backstopDebtBefore } = loan;
+  if (typeof backstopAbsorbed !== "string" || !/^\d+$/.test(backstopAbsorbed)) {
+    return "liquidated loan is missing backstopAbsorbed";
+  }
+  if (typeof backstopDebtBefore !== "string" || !/^\d+$/.test(backstopDebtBefore)) {
+    return "liquidated loan is missing backstopDebtBefore";
+  }
+  const recorded = BigInt(backstopAbsorbed);
+  const moved = debt.filter((entry) => entry.kind === "moved");
+  const shown = moved.reduce((sum, entry) => sum + (parseAmount(entry.amount) ?? 0n), 0n);
+  const shares = moved.reduce((sum, entry) => sum + BigInt(entry.dTokens), 0n);
+  const firstRate = BigInt(debt[0]!.dRate);
+  const lastRate = BigInt(debt[debt.length - 1]!.dRate);
+  const most =
+    ceilDiv(BigInt(backstopDebtBefore) * (lastRate - firstRate), firstRate) +
+    ceilDiv(shares * lastRate, RATE_SCALE) +
+    1n;
+  if (recorded < shown - 1n || recorded > most) {
+    return `recorded backstop amount ${formatAmount(recorded)} contradicts the receipts: the receipts show ${formatAmount(shown)}`;
+  }
+  return null;
 }
 
 function isIsoTimestamp(value: unknown): value is string {
@@ -310,7 +466,7 @@ function summaryOf(report: VerificationReport, pendingIds: readonly string[] = [
   const total = report.checks.length;
   return {
     run: report.run,
-    result: "PASS",
+    result: pendingIds.length > 0 ? "PENDING" : "PASS",
     offline: false,
     checks: { passed, total },
     ...(pendingIds.length > 0 ? { pending: [...pendingIds] } : {}),
@@ -551,6 +707,7 @@ async function buildLoan(
   const steps: LoanStep[] = [];
   const flowsByKey = new Map<string, LoanFlow & { stroops: bigint }>();
   const seenHashes = new Set<string>();
+  const debt: DebtEntry[] = [];
   for (const spec of source.steps) {
     if (spec.txHash === undefined || spec.txHash === "") continue;
     if (!isTxHash(spec.txHash)) {
@@ -580,6 +737,12 @@ async function buildLoan(
     const decoded = decodeReceipt(receipt, tokens);
     if (!decoded) {
       throw new Error(`cannot build loan evidence: cannot decode receipt for ${spec.label}`);
+    }
+    if (source.ending === "liquidated") {
+      const { pool, usdc } = record.contracts;
+      debt.push(
+        ...debtEntries(decoded, hash, { pool: pool ?? "", usdc: usdc ?? "", escrow: source.escrow }),
+      );
     }
     for (const movement of decoded.movements) {
       if (movement.amount === null || movement.amount <= 0n) continue;
@@ -756,13 +919,23 @@ async function buildLoan(
   }
   let backstopAbsorbed = 0n;
   if (source.ending === "liquidated") {
-    const rawAbsorbed = record.loanB?.backstopAbsorbed;
-    if (typeof rawAbsorbed !== "string" || !/^\d+$/.test(rawAbsorbed)) {
-      throw new Error(
-        "cannot build loan evidence: liquidated loan is missing backstopAbsorbed",
-      );
-    }
-    backstopAbsorbed = BigInt(rawAbsorbed);
+    backstopAbsorbed = debt
+      .filter((entry) => entry.kind === "moved")
+      .reduce((sum, entry) => sum + (parseAmount(entry.amount) ?? 0n), 0n);
+    const problem =
+      debtProblem(debt, {
+        borrowed,
+        poolNet: lendersNet,
+        bidderSupplied: sumFlows(
+          (flow) =>
+            flow.step === "bidder_supply" &&
+            flow.from === "bidder" &&
+            flow.to === "lenders" &&
+            flow.unit === "USDC",
+        ),
+        backstop: backstopAbsorbed,
+      }) ?? recordedBackstopProblem(record.loanB ?? {}, debt);
+    if (problem) throw new Error(`cannot build loan evidence: ${problem}`);
   }
   const sharesTakenBack = sumFlows(
     (flow) =>
@@ -783,7 +956,7 @@ async function buildLoan(
       amount: formatAmount(lendersNet),
       unit: "USDC",
     },
-    { id: "backstopAbsorbed", label: "Backstop absorbed", amount: formatAmount(backstopAbsorbed), unit: "USDC" },
+    { id: "backstopAbsorbed", label: "Debt moved to the backstop", amount: formatAmount(backstopAbsorbed), unit: "USDC" },
     { id: "sharesTakenBack", label: "Shares taken back", amount: formatAmount(sharesTakenBack), unit: "GATED" },
   ];
   let redemption: RedemptionPending | undefined;
@@ -822,6 +995,7 @@ async function buildLoan(
     net,
     totals: totalsRecord,
     ...(redemption ? { redemption } : {}),
+    ...(source.ending === "liquidated" ? { debt } : {}),
   };
 }
 
@@ -954,6 +1128,7 @@ export async function buildLoanEvidence(input: LoanEvidenceBuildInput): Promise<
     kind: "loan-evidence",
     network: demo.network,
     generatedAt,
+    exportedAt: input.exportedAt,
     sourceRevision: demoRevision,
     contracts,
     wasmHashes,

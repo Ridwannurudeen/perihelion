@@ -1,9 +1,10 @@
 {
   "schemaVersion": 1,
   "kind": "loan-evidence",
-  "fixtureNote": "Local test fixture, not an exporter run. It mixes two recorded local runs from different source revisions and covered-escrow wasm hashes (local-20261220145120-fe5a6b for loans A and B, and local-20261222155123-ea8f72 for loans C and D) that the exporter itself refuses to merge, and its verifier results were typed in by hand, not produced by a verifier run. Replace it with a real matched export when one exists.",
+  "fixtureNote": "Local test fixture, not an exporter run. It mixes two recorded local runs from different source revisions and covered-escrow wasm hashes (local-20261220145120-fe5a6b for loans A and B, and local-20261222155123-ea8f72 for loans C and D) that the exporter itself refuses to merge, and its verifier results and export time were typed in by hand, not produced by a verifier run. Replace it with a real matched export when one exists.",
   "network": "local",
   "generatedAt": "2026-12-22T16:03:22Z",
+  "exportedAt": "2026-12-23T12:00:00.000Z",
   "sourceRevision": "d0d73fc4561da068259cd4d8ea5b34a152a43721",
   "contracts": {
     "pool": "CATFCKNXIRR7YRHXDT57BE2VXRJMK347VPC7BXVCASVBSGB67RUZEBLV",
@@ -83,7 +84,7 @@
         },
         {
           "id": "backstopAbsorbed",
-          "label": "Backstop absorbed",
+          "label": "Debt moved to the backstop",
           "amount": "0",
           "unit": "USDC"
         },
@@ -275,7 +276,7 @@
         },
         {
           "id": "backstopAbsorbed",
-          "label": "Backstop absorbed",
+          "label": "Debt moved to the backstop",
           "amount": "0.6834",
           "unit": "USDC"
         },
@@ -537,7 +538,37 @@
       "totals": {
         "USDC": "0",
         "GATED": "0"
-      }
+      },
+      "debt": [
+        {
+          "kind": "borrowed",
+          "txHash": "c557d3f5124ecdbc5c4abdafe448fdd748324beeecbd584671aa24d631daa432",
+          "amount": "17",
+          "dTokens": "169999988",
+          "dRate": "1000000074338"
+        },
+        {
+          "kind": "moved",
+          "txHash": "b47d13152b74065b06e065b84b40bee695b437e8e907ca130e98bf597fd2da91",
+          "amount": "0.6834",
+          "dTokens": "6833998",
+          "dRate": "1000000233952"
+        },
+        {
+          "kind": "repaid",
+          "txHash": "b47d13152b74065b06e065b84b40bee695b437e8e907ca130e98bf597fd2da91",
+          "amount": "0.1598001",
+          "dTokens": "1598000",
+          "dRate": "1000000233952"
+        },
+        {
+          "kind": "repaid",
+          "txHash": "d23c0e1a1f45ffb17eddd53b3ced98ee74874da4349f2f109fa1e2781a7a3aee",
+          "amount": "16.156803",
+          "dTokens": "161567990",
+          "dRate": "1000000242337"
+        }
+      ]
     },
     "frozen": {
       "ending": "frozen",
@@ -580,7 +611,7 @@
         },
         {
           "id": "backstopAbsorbed",
-          "label": "Backstop absorbed",
+          "label": "Debt moved to the backstop",
           "amount": "0",
           "unit": "USDC"
         },
@@ -787,7 +818,7 @@
         },
         {
           "id": "backstopAbsorbed",
-          "label": "Backstop absorbed",
+          "label": "Debt moved to the backstop",
           "amount": "0",
           "unit": "USDC"
         },

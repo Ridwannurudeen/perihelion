@@ -51,7 +51,7 @@ const WHY_IT_MATTERS: Record<LoanEnding, string> = {
   repaid:
     "This is one of the two ordinary endings. The borrower repaid the loan and took back the shares.",
   liquidated:
-    "This is one of the two ordinary endings, when the price falls. The shares were sold at auction, and the sale paid the lenders what it could.",
+    "This is one of the two ordinary endings, when the price falls. The shares were sold at auction, and the sale paid back what it could of the loan.",
   frozen:
     "The shares could not move, so nobody could sell them to repay the loan. It closed anyway, because the buyer's cash was locked before the loan started.",
   clawback:
@@ -69,7 +69,7 @@ const EMPTY_ENDINGS: Record<LoanEnding, string> = {
   repaid:
     "The borrower repays the loan, the lenders are repaid, and the borrower gets the shares back.",
   liquidated:
-    "The price falls, the shares are sold at auction, and the sale pays the lenders what it can.",
+    "The price falls, the shares are sold at auction, and the sale pays back what it can. Debt that is left moves to Blend's backstop, the pool's safety fund.",
   frozen:
     "The issuer freezes the shares. They cannot move, so the loan closes from the cash the buyer locked before it started, and the lenders are repaid.",
   clawback:
@@ -129,13 +129,17 @@ function isNegativeAmount(amount: string | undefined): boolean {
   return !/^-0+(?:\.0+)?$/.test(amount);
 }
 
+function isZeroAmount(amount: string): boolean {
+  return /^0+(?:\.0+)?$/.test(amount);
+}
+
 function lendersRepaidInFull(loan: {
   net: Partial<Record<PartyKey, NetLine>>;
 }): boolean {
   return !isNegativeAmount(loan.net.lenders?.amounts.USDC);
 }
 
-function headlineFor(loan: LoanEvidenceRecord): string {
+export function headlineFor(loan: LoanEvidenceRecord): string {
   return lendersRepaidInFull(loan)
     ? HEADLINE_ENDINGS[loan.ending].repaid
     : HEADLINE_ENDINGS[loan.ending].notRepaid;
@@ -212,11 +216,19 @@ function plainStepLabel(loan: LoanEvidenceRecord, step: LoanStep): string {
         : "The bidder puts up USDC for the auction";
     }
     case "liquidation":
-      return "The auction fills and the shares are sold to repay the loan";
-    case "settle":
-      return "A stranger closes the loan. The locked cash repays the lenders.";
+      return "The bidder buys at the auction and takes over part of the debt";
+    case "settle": {
+      if (loan.ending !== "liquidated") {
+        return "A stranger closes the loan. The locked cash repays the lenders.";
+      }
+      const paid = absoluteAmount(netOf(loan, "buyer", "USDC"));
+      const moved = factAmount(loan, "backstopAbsorbed");
+      return isZeroAmount(moved)
+        ? `A stranger closes the loan. The locked cash repays the ${paid} USDC still owed.`
+        : `A stranger closes the loan. The locked cash repays ${paid} USDC of the debt, and Blend's backstop takes on the ${moved} USDC still owed.`;
+    }
     case "claim":
-      return `The buyer takes back ${buyerReturned} USDC and ${buyerShares} shares`;
+      return `The buyer takes back ${buyerReturned} USDC and receives ${buyerShares} shares`;
     case "claim_cash":
       return `The buyer takes back the unused ${buyerReturned} USDC`;
     case "claim_shares":
@@ -232,7 +244,7 @@ function plainStepLabel(loan: LoanEvidenceRecord, step: LoanStep): string {
     case "register":
       return "A redeemer registers for the NOTE payout";
     case "bidder_withdraw":
-      return "The bidder repays its pool loan and withdraws the NOTE receipt";
+      return "The bidder repays the debt it took over and withdraws the NOTE receipt";
     case "redeem_request":
       return "The bidder asks to redeem NOTE for shares";
     case "redeem_complete": {
@@ -330,10 +342,12 @@ function Limits({ loan }: { loan: LoanEvidenceRecord }) {
       return (
         <p>
           The buyer paid {reserve} USDC and got back {buyerReturned} USDC and{" "}
-          {buyerShares} shares. The lending pool&apos;s net was {lendersNet} USDC.
-          Blend&apos;s own safety fund covered {backstopAbsorbed} USDC. The
-          borrower gave up {collateral} shares and kept {borrowed} USDC.
+          {buyerShares} shares. The borrower gave up {collateral} shares and kept{" "}
+          {borrowed} USDC.
           {openFor}
+          {isZeroAmount(backstopAbsorbed)
+            ? null
+            : ` The locked cash repaid only its part of the debt, ${buyerNet} USDC. The ${backstopAbsorbed} USDC still owed moved to Blend's backstop, the pool's safety fund, which took on the debt but did not pay it in this loan. For the lenders, this means the backstop now owes their pool that ${backstopAbsorbed} USDC, and they lose it if the backstop cannot pay.`}
         </p>
       );
     case "frozen":
@@ -441,11 +455,19 @@ function LoanPanel({
             })()}
           </p>
           <p className="loan-redemption-time">
-            Earliest completion time{" "}
+            Earliest completion: about{" "}
             <time dateTime={loan.redemption.earliestCompletionTime}>
               {formatTime(loan.redemption.earliestCompletionTime)}
-            </time>{" "}
-            (ready ledger {loan.redemption.readyLedger}).
+            </time>
+            , worked out from the usual ledger speed. It can complete from ledger{" "}
+            {loan.redemption.readyLedger}.
+          </p>
+          <p className="loan-redemption-time">
+            The request was still waiting when this file was exported on{" "}
+            <time dateTime={evidence.exportedAt}>
+              {formatTime(evidence.exportedAt)}
+            </time>
+            .
           </p>
         </section>
       ) : null}
@@ -460,9 +482,17 @@ function LoanPanel({
         </section>
       </div>
       <p className="loan-outcome-note">
-        Positive means received and negative means paid. Every figure comes
-        from the receipts listed below. The shares are test shares (GATED). No
-        real issuer, buyer or lender took part. No outside audit was done.
+        Positive means received and negative means paid. Every amount comes
+        from the receipts listed below.{" "}
+        {isZeroAmount(factAmount(loan, "backstopAbsorbed"))
+          ? null
+          : "The debt that moved to the backstop is the pool's bad_debt event in the settle receipt, turned into USDC at the pool's debt rate in the same receipt. "}
+        The shares are test shares (GATED). No real issuer, buyer or lender took
+        part. No outside audit was done. Exported{" "}
+        <time dateTime={evidence.exportedAt}>
+          {formatTime(evidence.exportedAt)}
+        </time>
+        .
       </p>
 
       <section className="loan-section" aria-labelledby="loan-steps-title">
@@ -584,7 +614,7 @@ function LoanPanel({
         <section className="loan-section" aria-labelledby="loan-facts-title">
           <div className="loan-section-head">
             <h2 id="loan-facts-title">Plain facts</h2>
-            <p>Amounts with units, taken from the flows in the receipts.</p>
+            <p>Amounts with units, worked out from the receipts.</p>
           </div>
           <dl className="loan-facts">
             {shownFacts.map((fact) => (
@@ -752,10 +782,18 @@ function SourceDetails({ evidence }: { evidence: LoanEvidenceFile }) {
           <dd>{evidence.network}</dd>
         </div>
         <div>
-          <dt>Generated</dt>
+          <dt>Runs last updated</dt>
           <dd>
             <time dateTime={evidence.generatedAt}>
               {formatTime(evidence.generatedAt)}
+            </time>
+          </dd>
+        </div>
+        <div>
+          <dt>Exported</dt>
+          <dd>
+            <time dateTime={evidence.exportedAt}>
+              {formatTime(evidence.exportedAt)}
             </time>
           </dd>
         </div>
@@ -770,8 +808,8 @@ function SourceDetails({ evidence }: { evidence: LoanEvidenceFile }) {
           <dd>
             {evidence.verifier.demo.result}, {evidence.verifier.demo.checks.passed}{" "}
             of {evidence.verifier.demo.checks.total} checks
-            {evidence.verifier.demo.pending?.length
-              ? `, pending ${evidence.verifier.demo.pending.join(", ")}`
+            {evidence.verifier.demo.pending
+              ? ` passed, waiting for ${evidence.verifier.demo.pending.join(", ")}`
               : ""}
             , run <code>{evidence.verifier.demo.run}</code>
           </dd>

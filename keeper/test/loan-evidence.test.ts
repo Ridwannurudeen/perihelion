@@ -86,20 +86,81 @@ function tokenEvent(spec: EventSpec): xdr.ContractEvent {
   });
 }
 
-function metaXdr(events: EventSpec[]): string {
+/** Blend's own events in one receipt, and the USDC debt rate the pool stored. */
+interface PoolActivity {
+  dRate: bigint;
+  borrow?: { user: string; amount: bigint; dTokens: bigint };
+  repay?: { user: string; amount: bigint; dTokens: bigint };
+  badDebt?: { user: string; dTokens: bigint };
+}
+
+const RATE_ONE = 1_000_000_000_000n;
+const i128 = (value: bigint) => nativeToScVal(value, { type: "i128" });
+
+function poolEvent(name: string, addresses: string[], data: xdr.ScVal): xdr.ContractEvent {
+  return new xdr.ContractEvent({
+    ext: new xdr.ExtensionPoint(0),
+    contractId: StrKey.decodeContract(POOL),
+    type: xdr.ContractEventType.contract(),
+    body: new xdr.ContractEventBody(
+      0,
+      new xdr.ContractEventV0({
+        topics: [
+          xdr.ScVal.scvSymbol(name),
+          ...addresses.map((address) => new Address(address).toScVal()),
+        ],
+        data,
+      }),
+    ),
+  });
+}
+
+function poolEvents(pool: PoolActivity): xdr.ContractEvent[] {
+  const events: xdr.ContractEvent[] = [];
+  const pair = (entry: { amount: bigint; dTokens: bigint }) =>
+    xdr.ScVal.scvVec([i128(entry.amount), i128(entry.dTokens)]);
+  if (pool.borrow) events.push(poolEvent("borrow", [USDC, pool.borrow.user], pair(pool.borrow)));
+  if (pool.badDebt) {
+    events.push(poolEvent("bad_debt", [pool.badDebt.user, USDC], i128(pool.badDebt.dTokens)));
+  }
+  if (pool.repay) events.push(poolEvent("repay", [USDC, pool.repay.user], pair(pool.repay)));
+  return events;
+}
+
+function poolRateChange(dRate: bigint): xdr.LedgerEntryChange {
+  return xdr.LedgerEntryChange.ledgerEntryUpdated(
+    new xdr.LedgerEntry({
+      lastModifiedLedgerSeq: 1,
+      data: xdr.LedgerEntryData.contractData(
+        new xdr.ContractDataEntry({
+          ext: new xdr.ExtensionPoint(0),
+          contract: new Address(POOL).toScAddress(),
+          key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("ResData"), new Address(USDC).toScVal()]),
+          durability: xdr.ContractDataDurability.persistent(),
+          val: xdr.ScVal.scvMap([
+            new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("d_rate"), val: i128(dRate) }),
+          ]),
+        }),
+      ),
+      ext: new xdr.LedgerEntryExt(0),
+    }),
+  );
+}
+
+function metaXdr(events: EventSpec[], pool?: PoolActivity): string {
   return new xdr.TransactionMeta(
     4,
     new xdr.TransactionMetaV4({
       ext: new xdr.ExtensionPoint(0),
       txChangesBefore: [],
       operations: [],
-      txChangesAfter: [],
+      txChangesAfter: pool ? [poolRateChange(pool.dRate)] : [],
       sorobanMeta: null,
-      events: events.map(
-        (spec) =>
+      events: [...events.map(tokenEvent), ...(pool ? poolEvents(pool) : [])].map(
+        (event) =>
           new xdr.TransactionEvent({
             stage: xdr.TransactionEventStage.transactionEventStageAfterTx(),
-            event: tokenEvent(spec),
+            event,
           }),
       ),
       diagnosticEvents: [],
@@ -150,17 +211,26 @@ function addReceipt(
   ledger: number,
   createdAt: string,
   events: EventSpec[],
+  pool?: PoolActivity,
 ): void {
   RECEIPTS.set(hash, {
     hash,
     status: "SUCCESS",
     ledger,
     createdAt,
-    resultMetaXdr: metaXdr(events),
+    resultMetaXdr: metaXdr(events, pool),
   });
 }
 
 const USDC_ONE = 10_000_000n;
+const B_PAID = 163_166_000n;
+const B_MOVED = 6_834_000n;
+const B_RETURNED = 20n * USDC_ONE - B_PAID;
+const B_SETTLE_POOL: PoolActivity = {
+  dRate: RATE_ONE,
+  repay: { user: ESCROW_B, amount: B_PAID, dTokens: B_PAID },
+  badDebt: { user: ESCROW_B, dTokens: B_MOVED },
+};
 
 addReceipt(HASHES.aOpen, 10, "2026-12-22T15:00:01Z", [
   { contract: USDC, kind: "transfer", amount: 20n * USDC_ONE, from: demoBuyer, to: ESCROW_A },
@@ -184,13 +254,16 @@ addReceipt(HASHES.bAuth, 21, "2026-12-22T15:01:02Z", []);
 addReceipt(HASHES.bBorrow, 22, "2026-12-22T15:01:03Z", [
   { contract: GATED, kind: "transfer", amount: 20n * USDC_ONE, from: demoBorrower, to: ESCROW_B },
   { contract: USDC, kind: "transfer", amount: 17n * USDC_ONE, from: POOL, to: demoBorrower },
-]);
+], {
+  dRate: RATE_ONE,
+  borrow: { user: ESCROW_B, amount: 17n * USDC_ONE, dTokens: 17n * USDC_ONE },
+});
 addReceipt(HASHES.bFill, 23, "2026-12-22T15:01:04Z", []);
 addReceipt(HASHES.bSettle, 24, "2026-12-22T15:01:05Z", [
-  { contract: USDC, kind: "transfer", amount: 17n * USDC_ONE, from: ESCROW_B, to: POOL },
-]);
+  { contract: USDC, kind: "transfer", amount: B_PAID, from: ESCROW_B, to: POOL },
+], B_SETTLE_POOL);
 addReceipt(HASHES.bClaim, 25, "2026-12-22T15:01:06Z", [
-  { contract: USDC, kind: "transfer", amount: 3n * USDC_ONE, from: ESCROW_B, to: demoBuyer },
+  { contract: USDC, kind: "transfer", amount: B_RETURNED, from: ESCROW_B, to: demoBuyer },
   { contract: GATED, kind: "transfer", amount: 20n * USDC_ONE, from: ESCROW_B, to: demoBuyer },
 ]);
 
@@ -422,13 +495,14 @@ function receiptWith(
   ledger: number,
   createdAt: string,
   events: EventSpec[],
+  pool?: PoolActivity,
 ): ArchivedReceipt {
   return {
     hash,
     status: "SUCCESS",
     ledger,
     createdAt,
-    resultMetaXdr: metaXdr(events),
+    resultMetaXdr: metaXdr(events, pool),
   };
 }
 
@@ -828,9 +902,9 @@ describe("four-ending loan evidence export", () => {
         "cover",
         mapWith(
           receiptWith(HASHES.bSettle, 24, "2026-12-22T15:01:05Z", [
-            { contract: USDC, kind: "transfer", amount: 17n * USDC_ONE, from: ESCROW_B, to: POOL },
+            { contract: USDC, kind: "transfer", amount: B_PAID, from: ESCROW_B, to: POOL },
             { contract: USDC, kind: "transfer", amount: 1n * USDC_ONE, from: demoBuyer, to: COVER },
-          ]),
+          ], B_SETTLE_POOL),
         ),
         /cover does not balance for USDC/,
       ],
@@ -901,11 +975,11 @@ describe("four-ending loan evidence export", () => {
     writeRun(runsDir, "local-demo-test", demo);
     const receipts = mapWith(
       receiptWith(HASHES.bSettle, 24, "2026-12-22T15:01:05Z", [
-        { contract: USDC, kind: "transfer", amount: 17n * USDC_ONE, from: ESCROW_B, to: POOL },
+        { contract: USDC, kind: "transfer", amount: B_PAID, from: ESCROW_B, to: POOL },
         { contract: GATED, kind: "transfer", amount: 19_800_000_0n, from: ESCROW_B, to: COVER },
-      ]),
+      ], B_SETTLE_POOL),
       receiptWith(HASHES.bClaim, 25, "2026-12-22T15:01:06Z", [
-        { contract: USDC, kind: "transfer", amount: 3n * USDC_ONE, from: ESCROW_B, to: demoBuyer },
+        { contract: USDC, kind: "transfer", amount: B_RETURNED, from: ESCROW_B, to: demoBuyer },
         { contract: GATED, kind: "transfer", amount: 200_000_0n, from: ESCROW_B, to: demoBuyer },
       ]),
       receiptWith(requestHash, requestLedger, requestTime, []),
@@ -934,13 +1008,24 @@ describe("four-ending loan evidence export", () => {
         readyLedger,
       }),
     };
+    const printed: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((...values: unknown[]) => {
+      printed.push(values.map(String).join(" "));
+    });
+    const before = Date.now();
     const result = await runExportCli(
       args(runsDir, out),
       combinedContext(runsDir, out, verifyRun, receipts, extraDeps),
     );
     expect(result.exitCode).toBe(0);
+    expect(printed.join("\n")).toMatch(
+      /demo run demo-local-test PENDING \(redemption_completion is waiting on chain, every other check passed\); issuer run issuer-local-test PASS/,
+    );
+    expect(printed.join("\n")).not.toContain("demo-local-test PASS");
     const parsed = parseLoanEvidence(JSON.parse(readFileSync(out, "utf8")));
     expect(parsed.available).toBe(true);
+    expect(Date.parse(parsed.evidence!.exportedAt)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(parsed.evidence!.exportedAt)).toBeLessThanOrEqual(Date.now());
     const liquidated = parsed.evidence!.loans.liquidated;
     expect(liquidated.redemption).toMatchObject({
       status: "pending",
@@ -956,7 +1041,7 @@ describe("four-ending loan evidence export", () => {
     });
     expect(parsed.evidence?.verifier.demo).toEqual({
       run: "demo-local-test",
-      result: "PASS",
+      result: "PENDING",
       offline: false,
       checks: { passed: 1, total: 2 },
       pending: ["redemption_completion"],
@@ -1031,6 +1116,15 @@ describe("four-ending loan evidence export", () => {
     };
     demo.redeemCompletion = null;
     writeRun(runsDir, "local-demo-test", demo);
+    const onlyCompletionPending = (record: RunRecord): VerificationReport =>
+      reportFor(record, {
+        ok: false,
+        result: "FAIL",
+        checks: [
+          { id: "redemption_request", ok: true, source: "archived", detail: "ok" },
+          { id: "redemption_completion", ok: false, source: "unavailable", detail: "pending" },
+        ],
+      });
     const cases: Array<[string, (record: RunRecord) => VerificationReport, unknown]> = [
       [
         "another failed check",
@@ -1071,6 +1165,21 @@ describe("four-ending loan evidence export", () => {
           }),
         { holder: demoBidder, amount: BigInt(198_000_000), minPayout: BigInt(198_000_000), readyLedger: 99 },
       ],
+      [
+        "chain amount differs",
+        onlyCompletionPending,
+        { holder: demoBidder, amount: 197_999_999n, minPayout: 198_000_000n, readyLedger: 26 + 17_280 },
+      ],
+      [
+        "chain minimum payout differs",
+        onlyCompletionPending,
+        { holder: demoBidder, amount: 198_000_000n, minPayout: 197_999_999n, readyLedger: 26 + 17_280 },
+      ],
+      [
+        "chain holder differs",
+        onlyCompletionPending,
+        { holder: demoStranger, amount: 198_000_000n, minPayout: 198_000_000n, readyLedger: 26 + 17_280 },
+      ],
     ];
     for (const [label, mutate, pending] of cases) {
       const errors: string[] = [];
@@ -1092,6 +1201,176 @@ describe("four-ending loan evidence export", () => {
       expect(errors.join("\n"), label).toContain("no evidence written");
     }
   });
+
+  it("reads the chain only when the one failing check is redemption_completion", async () => {
+    const { runsDir, out } = setup();
+    const requestTx = txHash("pendingRequest");
+    const demo = demoRecord();
+    demo.redeemRequest = {
+      holder: demoBidder,
+      amount: "198000000",
+      minPayout: "198000000",
+      expectedPayout: "198000000",
+      pooledNotesAtRequest: "198000000",
+      pooledGatedAtRequest: "198000000",
+      requestLedger: 26,
+      readyLedger: 26 + 17_280,
+      delayLedgers: 17_280,
+      requestTx,
+      requestedAt: "2026-12-22T15:01:07Z",
+    };
+    demo.redeemCompletion = null;
+    writeRun(runsDir, "local-demo-test", demo);
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...values: unknown[]) => {
+      errors.push(values.map(String).join(" "));
+    });
+    const readPendingRedeemRequest = vi.fn(async () => ({
+      holder: demoBidder,
+      amount: 198_000_000n,
+      minPayout: 198_000_000n,
+      readyLedger: 26 + 17_280,
+    }));
+    const result = await runExportCli(
+      args(runsDir, out),
+      combinedContext(
+        runsDir,
+        out,
+        async (record) =>
+          record.kind === "issuer-loans"
+            ? reportFor(record)
+            : reportFor(record, {
+                ok: false,
+                result: "FAIL",
+                checks: [
+                  { id: "redemption_request", ok: false, source: "archived", detail: "bad" },
+                  { id: "redemption_completion", ok: true, source: "archived", detail: "ok" },
+                ],
+              }),
+        RECEIPTS,
+        { readPendingRedeemRequest },
+      ),
+    );
+    expect(result.exitCode).toBe(1);
+    expect(existsSync(out)).toBe(false);
+    expect(readPendingRedeemRequest).not.toHaveBeenCalled();
+    expect(errors.join("\n")).toContain("FAIL demo [archived] redemption_request");
+  });
+
+  it("refuses a backstop amount that contradicts the receipts", async () => {
+    const settle = (pool: PoolActivity) =>
+      mapWith(
+        receiptWith(HASHES.bSettle, 24, "2026-12-22T15:01:05Z", [
+          { contract: USDC, kind: "transfer", amount: B_PAID, from: ESCROW_B, to: POOL },
+        ], pool),
+      );
+    const recorded = (value: string | undefined) => (demo: RunRecord) => {
+      demo.loanB!.backstopAbsorbed = value;
+    };
+    const keep = () => undefined;
+    const cases: Array<
+      [string, (demo: RunRecord) => void, Map<string, ArchivedReceipt>, RegExp]
+    > = [
+      ["missing", recorded(undefined), RECEIPTS, /missing backstopAbsorbed/],
+      ["zero", recorded("0"), RECEIPTS, /recorded backstop amount 0 .* receipts show 0\.6834/],
+      ["999 USDC", recorded("9990000000"), RECEIPTS, /recorded backstop amount 999 .* receipts show 0\.6834/],
+      ["two stroops low", recorded("6833998"), RECEIPTS, /recorded backstop amount/],
+      ["two stroops high", recorded("6834002"), RECEIPTS, /recorded backstop amount/],
+      [
+        "no bad debt event",
+        keep,
+        settle({ ...B_SETTLE_POOL, badDebt: undefined }),
+        /debt shares do not add up/,
+      ],
+      [
+        "bad debt of another account",
+        keep,
+        settle({ ...B_SETTLE_POOL, badDebt: { user: ESCROW_A, dTokens: B_MOVED } }),
+        /debt shares do not add up/,
+      ],
+      [
+        "repaid more than the pool received",
+        recorded("5834000"),
+        settle({
+          dRate: RATE_ONE,
+          repay: { user: ESCROW_B, amount: B_PAID + 1_000_000n, dTokens: B_PAID + 1_000_000n },
+          badDebt: { user: ESCROW_B, dTokens: B_MOVED - 1_000_000n },
+        }),
+        /pool's cash does not match/,
+      ],
+      [
+        "a repay amount that does not fit the rate",
+        keep,
+        settle({ ...B_SETTLE_POOL, dRate: 2n * RATE_ONE }),
+        /does not match its debt shares/,
+      ],
+    ];
+    for (const [label, mutate, receipts, pattern] of cases) {
+      const { runsDir, out } = setup();
+      const demo = demoRecord();
+      mutate(demo);
+      writeRun(runsDir, "local-demo-test", demo);
+      const errors: string[] = [];
+      vi.spyOn(console, "error").mockImplementation((...values: unknown[]) => {
+        errors.push(values.map(String).join(" "));
+      });
+      const result = await runExportCli(
+        args(runsDir, out),
+        combinedContext(runsDir, out, undefined, receipts),
+      );
+      expect(result.exitCode, label).toBe(1);
+      expect(existsSync(out), label).toBe(false);
+      expect(errors.join("\n"), label).toMatch(pattern);
+      rmSync(tempDir!, { recursive: true, force: true });
+      tempDir = null;
+    }
+  }, 60_000);
+
+  it("allows the recorded amount only the interest an older backstop debt could earn", async () => {
+    const rate = 1_001_000_000_000n;
+    const dTokens = 17n * USDC_ONE;
+    const paidShares = 163_000_000n;
+    const paid = (paidShares * rate + RATE_ONE - 1n) / RATE_ONE;
+    const moved = ((dTokens - paidShares) * rate + RATE_ONE - 1n) / RATE_ONE;
+    const receipts = mapWith(
+      receiptWith(HASHES.bSettle, 24, "2026-12-22T15:01:05Z", [
+        { contract: USDC, kind: "transfer", amount: paid, from: ESCROW_B, to: POOL },
+      ], {
+        dRate: rate,
+        repay: { user: ESCROW_B, amount: paid, dTokens: paidShares },
+        badDebt: { user: ESCROW_B, dTokens: dTokens - paidShares },
+      }),
+      receiptWith(HASHES.bClaim, 25, "2026-12-22T15:01:06Z", [
+        { contract: USDC, kind: "transfer", amount: 20n * USDC_ONE - paid, from: ESCROW_B, to: demoBuyer },
+        { contract: GATED, kind: "transfer", amount: 20n * USDC_ONE, from: ESCROW_B, to: demoBuyer },
+      ]),
+    );
+    const older = 100n * USDC_ONE;
+    for (const [extra, code] of [[0n, 0], [older / 1000n, 0], [older / 1000n + 10n, 1]] as const) {
+      const { runsDir, out } = setup();
+      const demo = demoRecord();
+      demo.loanB!.backstopDebtBefore = String(older);
+      demo.loanB!.backstopDebtAfter = String(older + moved + extra);
+      demo.loanB!.backstopAbsorbed = String(moved + extra);
+      writeRun(runsDir, "local-demo-test", demo);
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const result = await runExportCli(
+        args(runsDir, out),
+        combinedContext(runsDir, out, undefined, receipts),
+      );
+      expect(result.exitCode, String(extra)).toBe(code);
+      if (code === 0) {
+        const parsed = parseLoanEvidence(JSON.parse(readFileSync(out, "utf8")));
+        expect(parsed.error).toBeNull();
+        expect(
+          parsed.evidence?.loans.liquidated.facts.find((fact) => fact.id === "backstopAbsorbed")
+            ?.amount,
+        ).toBe("0.7007");
+      }
+      rmSync(tempDir!, { recursive: true, force: true });
+      tempDir = null;
+    }
+  }, 60_000);
 
   it("converts receipt times read from RPC epoch seconds to ISO", async () => {
     const { runsDir, out } = setup();

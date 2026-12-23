@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import LoanEvidencePage from "./LoanEvidence";
+import LoanEvidencePage, { headlineFor } from "./LoanEvidence";
 import fixture from "./lib/fixtures/loan-evidence-local.json";
 import type {
   LoanEnding,
@@ -133,6 +133,12 @@ function pendingFixture(): LoanEvidenceFile {
     requestTx: request.txHash,
     readyLedger: request.ledger + 17_280,
     earliestCompletionTime: "2026-12-20T19:48:00Z",
+  };
+  data.verifier.demo = {
+    ...data.verifier.demo,
+    result: "PENDING",
+    checks: { passed: 1, total: 2 },
+    pending: ["redemption_completion"],
   };
   return data;
 }
@@ -287,15 +293,28 @@ describe("loan evidence screen", () => {
       "The price fell, the shares were sold at auction, and the loan closed.",
     );
     expect(liquidated).toContain(
-      "This is one of the two ordinary endings, when the price falls. The shares were sold at auction, and the sale paid the lenders what it could.",
+      "This is one of the two ordinary endings, when the price falls. The shares were sold at auction, and the sale paid back what it could of the loan.",
     );
     expect(liquidated).toContain("The loan closed through the liquidation auction.");
     expect(liquidated).toContain(
-      `The buyer paid ${factAmount("liquidated", "reserve")} USDC and got back ${factAmount("liquidated", "buyerReturned")} USDC and ${factAmount("liquidated", "buyerShares")} shares. The lending pool's net was ${factAmount("liquidated", "lendersNet")} USDC. Blend's own safety fund covered ${factAmount("liquidated", "backstopAbsorbed")} USDC. The borrower gave up ${factAmount("liquidated", "collateral")} shares and kept ${factAmount("liquidated", "borrowed")} USDC. The loan was open for ${durationFromFile("liquidated")}.`,
+      `The buyer paid ${factAmount("liquidated", "reserve")} USDC and got back ${factAmount("liquidated", "buyerReturned")} USDC and ${factAmount("liquidated", "buyerShares")} shares. The borrower gave up ${factAmount("liquidated", "collateral")} shares and kept ${factAmount("liquidated", "borrowed")} USDC. The loan was open for ${durationFromFile("liquidated")}.`,
     );
     expect(liquidated).toContain("<th scope=\"row\">Lending pool</th>");
     expect(liquidated).not.toContain("<th scope=\"row\">Lenders</th>");
-    expect(liquidated).toContain("Backstop absorbed");
+    expect(liquidated).toContain(
+      `The locked cash repaid only its part of the debt, ${absAmount(netAmount("liquidated", "buyer", "USDC"))} USDC. The ${factAmount("liquidated", "backstopAbsorbed")} USDC still owed moved to Blend's backstop, the pool's safety fund, which took on the debt but did not pay it in this loan.`,
+    );
+    expect(liquidated).toContain(
+      `For the lenders, this means the backstop now owes their pool that ${factAmount("liquidated", "backstopAbsorbed")} USDC, and they lose it if the backstop cannot pay.`,
+    );
+    expect(liquidated).toContain(
+      `A stranger closes the loan. The locked cash repays ${absAmount(netAmount("liquidated", "buyer", "USDC"))} USDC of the debt, and Blend's backstop takes on the ${factAmount("liquidated", "backstopAbsorbed")} USDC still owed.`,
+    );
+    expect(liquidated).toContain(
+      "The debt that moved to the backstop is the pool's bad_debt event in the settle receipt, turned into USDC at the pool's debt rate in the same receipt.",
+    );
+    expect(liquidated).toContain("Debt moved to the backstop");
+    expect(liquidated).not.toMatch(/safety fund covered|absorbed|locked cash repays the lenders/i);
     expect(liquidated).not.toContain("The lenders were repaid in full.");
     expect(liquidated).toContain("The issuer approves the bidder to hold the shares");
     expect(liquidated).toContain(
@@ -439,10 +458,15 @@ describe("loan evidence screen", () => {
     expect(html).toContain("Redemption pending");
     expect(html).toContain(redemption.requestTx);
     expect(html).toContain(
-      `Earliest completion time <time dateTime="${redemption.earliestCompletionTime}">20 Dec 2026, 19:48:00 UTC</time> (ready ledger ${redemption.readyLedger})`,
+      `Earliest completion: about <time dateTime="${redemption.earliestCompletionTime}">20 Dec 2026, 19:48:00 UTC</time>`,
     );
     expect(html).toContain("<th scope=\"row\">Redemption pool</th>");
     expect(html).toContain("+19.8 GATED");
+    expect(html).toContain(`from ledger ${redemption.readyLedger}`);
+    expect(html).toContain(
+      `The request was still waiting when this file was exported on <time dateTime="${pending.exportedAt}">23 Dec 2026, 12:00:00 UTC</time>.`,
+    );
+    expect(html).toContain("PENDING, 1 of 2 checks passed, waiting for redemption_completion");
   });
 
   it("does not claim the liquidated paid loan was repaid, and computes the paid-buyer card", () => {
@@ -456,6 +480,51 @@ describe("loan evidence screen", () => {
     );
     expect(html).toContain("On the liquidated paid loan, the lending pool was -0.14 USDC.");
     expect(html).not.toContain("The lenders were repaid in full.");
+  });
+
+  it("shows on every ending when the file was exported", () => {
+    for (const ending of ["repaid", "liquidated", "frozen", "clawback"] as const) {
+      expect(decode(render(fixture, ending)), ending).toContain(
+        'Exported <time dateTime="2026-12-23T12:00:00.000Z">23 Dec 2026, 12:00:00 UTC</time>.',
+      );
+    }
+  });
+
+  it("takes the headline from the lenders' net", () => {
+    for (const ending of ["repaid", "frozen", "clawback"] as const) {
+      const loan = clone().loans[ending];
+      expect(headlineFor(loan)).toMatch(/the lenders were repaid\.$/);
+      loan.net.lenders!.amounts.USDC = "-0.0000001";
+      expect(headlineFor(loan)).toMatch(/the lenders were not repaid in full\.$/);
+    }
+  });
+
+  it("does not mention the backstop when no debt moved to it", () => {
+    const data = clone();
+    const loan = data.loans.liquidated;
+    const debt = loan.debt!;
+    // The locked cash pays all that was left: 0.8432 USDC.
+    loan.debt = [
+      debt[0]!,
+      { ...debt[2]!, dTokens: "8431998", amount: "0.8432" },
+      debt[3]!,
+    ];
+    const setNet = (party: PartyKey, amount: string) => {
+      loan.net[party]!.amounts.USDC = amount;
+    };
+    loan.flows.find((flow) => flow.step === "settle" && flow.from === "lenders")!.amount = "19.1568";
+    loan.flows.find((flow) => flow.step === "claim" && flow.unit === "USDC")!.amount = "19.1568";
+    setNet("buyer", "-0.8432");
+    setNet("lenders", "0.000003");
+    const setFact = (id: LoanFact["id"], amount: string) => {
+      loan.facts.find((fact) => fact.id === id)!.amount = amount;
+    };
+    setFact("buyerReturned", "19.1568");
+    setFact("lendersNet", "0.000003");
+    setFact("backstopAbsorbed", "0");
+    const html = decode(render(data, "liquidated"));
+    expect(html).toContain("The locked cash repays the 0.8432 USDC still owed.");
+    expect(html.split('<details class="loan-source">')[0]).not.toMatch(/backstop/i);
   });
 
   it("shows the fixture warning that the local file mixes refused runs", () => {

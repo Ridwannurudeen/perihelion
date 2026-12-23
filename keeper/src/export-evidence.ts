@@ -1055,6 +1055,7 @@ async function runCombinedExport(
       issuer: { record: issuerVerified.record, report: issuerVerified.report },
       loadReceipt: async (hash) => allReceipts.get(hash.toLowerCase()) ?? null,
       pendingRedemption,
+      exportedAt: new Date().toISOString(),
     });
   } catch (error) {
     console.error(`cannot build verified loan evidence: ${errorMessage(error)}`);
@@ -1073,7 +1074,11 @@ async function runCombinedExport(
     return { exitCode: 1, evidence: null };
   }
   console.log(
-    `demo run ${demoVerified.report.run} PASS; issuer run ${issuerVerified.report.run} PASS; wrote verified loan evidence to ${outPath}`,
+    `demo run ${demoVerified.report.run} ${
+      pendingRedemption
+        ? "PENDING (redemption_completion is waiting on chain, every other check passed)"
+        : "PASS"
+    }; issuer run ${issuerVerified.report.run} PASS; wrote verified loan evidence to ${outPath}`,
   );
   return { exitCode: 0, evidence };
 }
