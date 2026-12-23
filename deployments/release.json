@@ -115,7 +115,7 @@
       "deployedWasmHash": null,
       "template": "cover",
       "matchingRevision": "bffa2d04304c4fbc375ae9d64fb66589a538a07f",
-      "notes": "Predicted deterministic address at COVER_SALT; deploy and authorize planned for 26 Dec 2026. Template hash is the current release build."
+      "notes": "Predicted deterministic address at COVER_SALT for the older pool; not deployed, because that pool cannot run a covered loan. The live covered market's cover is recorded in docs/testnet/covered-market.md. Template hash is the current release build."
     },
     {
       "network": "testnet",
@@ -124,7 +124,7 @@
       "deployedWasmHash": null,
       "template": "poolGovernor",
       "matchingRevision": "bffa2d04304c4fbc375ae9d64fb66589a538a07f",
-      "notes": "Predicted deterministic address at GOVERNOR_SALT; deploy and admin handover planned for 26 Dec 2026 after live NOTE reserve verification. Template hash is the current release build with constructor (owner, note, cash)."
+      "notes": "Predicted deterministic address at GOVERNOR_SALT for the older pool; not deployed, because that pool lists the raw shares and the governor refuses it. The live covered market's governor is recorded in docs/testnet/covered-market.md. Template hash is the current release build with constructor (owner, note, cash)."
     },
     {
       "network": "testnet",

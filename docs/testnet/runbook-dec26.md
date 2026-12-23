@@ -2,14 +2,14 @@
 
 **Status on 23 December 2026:** the older testnet pool `TidelockGateA` (`CCMOGYRS62B33N33PIJOHPUVVGEE4ZCLBFFRTRBJWGO7LN3KQY6OHZK2`) has a 7-decimal price feed and lists raw TGATE. The frozen contracts refuse a covered loan on it: `cover.open_loan` requires an oracle with at least 14 decimals (`CoverError::OracleDecimalsTooLow`, 15) and a pool whose admin is the matching governor, and the governor's `accept_admin` refuses a pool that lists any asset other than USDC and NOTE (`GovernorError::UnsafeReserve`, 4). Do not deploy a cover or governor on that pool, and do not run the covered-market demo on it with the frozen contracts. The earlier version of this runbook planned that run; those steps are no longer valid.
 
-The older NOTE contract is deployed at `CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLAZXH2BVNE4CSMNDDD` (wasm `7ced86fc...`, built before the NOTE validation changes; see [docs/testnet/gate-a.md](gate-a.md)). Its Blend reserve queue unlocks at `2026-12-26T13:47:55Z` (`scripts/testnet/gate_a.env`). Applying it with `NETWORK=testnet scripts/testnet/gate_a.sh note_apply` changes the older pool only; it does not make that pool usable for a covered loan. Applying it is optional and cannot be undone, because Blend cannot remove a reserve. Covered loans use the separate [live covered market](covered-market.md). No covered loan has run on it yet.
+The older NOTE contract is deployed at `CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLAZXH2BVNE4CSMNDDD` (wasm `7ced86fc...`, built before the NOTE validation changes; see [docs/testnet/gate-a.md](gate-a.md)). Its Blend reserve queue unlocks at `2026-12-26T13:47:55Z` (`scripts/testnet/gate_a.env`). Applying it with `NETWORK=testnet bash scripts/testnet/gate_a.sh note_apply` changes the older pool only; it does not make that pool usable for a covered loan. Applying it is optional and cannot be undone, because Blend cannot remove a reserve. Covered loans use the separate [live covered market](covered-market.md). No covered loan has run on it yet.
 
 ## What a covered loan needs
 
-- A new Blend v2 pool with USDC and NOTE only, NOTE `l_factor = 0`, and an oracle with at least 14 decimals. Every oracle price and update must use at least 14 decimals. The older pool cannot be changed to meet this.
+- A Blend v2 pool with USDC and NOTE only, NOTE `l_factor = 0`, and an oracle with at least 14 decimals. Every oracle price and update must use at least 14 decimals. The older pool cannot be changed to meet this.
 - `contracts/pool-governor` as the pool admin, with the cover's NOTE and cash matching `governor.note()` and `governor.cash()`. The issuer authorizes the cover once on GATED, each loan escrow once, and each redeemer once.
 - `cover.open_loan` and `escrow.open` each need both the borrower's and the buyer's authorization.
-- `NETWORK=testnet MARKET=fresh scripts/testnet/gate_a.sh all` built the live market with a 14-decimal price feed and can be repeated until it finishes. `scripts/demo.sh` signs `open` with both parties. The scripts refuse covered-market stages on the older pool.
+- `NETWORK=testnet MARKET=fresh bash scripts/testnet/gate_a.sh all` built the live market with a 14-decimal price feed and can be repeated until it finishes. It continues from the market's saved state; without that file it builds another market. `scripts/demo.sh` signs `open` with both parties. The scripts refuse covered-market stages on the older pool.
 
 ## Local demo rehearsal
 
@@ -17,7 +17,7 @@ The older NOTE contract is deployed at `CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLA
 
 ## Finish a run on the live market
 
-Use these steps only for a run on the live market, never on the older pool.
+Use these steps only for a run on the live market, never on the older pool. They need the market's saved state (`scripts/testnet/fresh.env`), the run's folder and the operator's keys. The state file is not in the repository yet.
 
 1. `make demo-request NETWORK=testnet MARKET=fresh RUN=<run>` and keep the printed transaction hash.
 2. Wait 17,280 ledgers, about one day.

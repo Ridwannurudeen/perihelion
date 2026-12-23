@@ -200,12 +200,13 @@ npm run typecheck
 # One pass
 KEEPER_DEPLOYMENT=../deployments/local.json KEEPER_SECRET=S... npm run once
 
-# Replace the placeholder with your existing funded stellar-cli identity on testnet
-KEEPER_NETWORK=testnet KEEPER_DEPLOYMENT=../deployments/testnet.json \
+# On testnet, replace both placeholders: a deployment file for the live covered
+# market and your existing funded stellar-cli identity
+KEEPER_NETWORK=testnet KEEPER_DEPLOYMENT="<live-market-deployment.json>" \
   KEEPER_IDENTITY="<funded-stellar-cli-identity>" npm run watch
 ```
 
-Run the testnet command once a covered market is deployed on a new pool. The older pool that unlocks on 26 December has a 7-decimal price feed and lists the raw shares, so the frozen contracts refuse a covered loan on it; covered loans need a new pool with at least 14 oracle decimals.
+The covered market has been live on public testnet since 23 December 2026. Its deployment file needs `"network": "testnet"` and `contracts.cover`, `contracts.pool` and `contracts.gated` from [docs/testnet/covered-market.md](../docs/testnet/covered-market.md). Do not use `deployments/testnet.json` here: it describes the older pool, which has no cover and cannot run a covered loan.
 
 `npm run once` runs one cycle and exits non-zero on a cycle-level error (RPC
 failure, failed send, degraded redemption reads, or a failed post-action
