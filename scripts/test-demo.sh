@@ -1494,10 +1494,10 @@ PY
     source "$SCRIPTS/demo-lib.sh"
     STATE=state POOL=POOL ORACLE=ORACLE GATED=GATED USDC=USDC NOTE_ADDR=NOTE COVER=COVER
     GOVERNOR=GOVERNOR CONTROLLER=CONTROLLER BACKSTOP=BACKSTOP BLEND_ISSUER=ISSUER
-    listed='["USDC","NOTE"]' price_decimals=14 gated_admin=CONTROLLER
+    pool_assets='["USDC","NOTE"]' price_decimals=14 gated_admin=CONTROLLER
     view() {
       case "$2" in
-        get_reserve_list) printf '%s\n' "$listed" ;;
+        get_reserve_list) printf '%s\n' "$pool_assets" ;;
         decimals) printf '%s\n' "$price_decimals" ;;
         admin) printf '"%s"\n' "$gated_admin" ;;
         *) return 1 ;;
@@ -1505,11 +1505,11 @@ PY
     }
     num() { view "$@" | tr -d '"'; }
     require_demo_market && [ "$PRICE_ONE" = 100000000000000 ] || return 1
-    listed='["USDC","GATED"]'
+    pool_assets='["USDC","GATED"]'
     ! require_demo_market 2>"$tmp/market.err" && grep -q "need exactly USDC" "$tmp/market.err" || return 1
-    listed='["USDC","GATED","NOTE"]'
+    pool_assets='["USDC","GATED","NOTE"]'
     ! require_demo_market 2>/dev/null || return 1
-    listed='["USDC","NOTE"]' price_decimals=7
+    pool_assets='["USDC","NOTE"]' price_decimals=7
     ! require_demo_market 2>"$tmp/market.err" && grep -q "need 14 to 18" "$tmp/market.err" || return 1
     price_decimals=14 gated_admin=ISSUER
     ! require_demo_market 2>/dev/null || return 1
@@ -1910,7 +1910,7 @@ EOF
       }
       if run f5_probe send_probe >"$dir/first.log" 2>&1; then exit 1; fi
       [ -f "$dir/first.done" ] || exit 1
-      [ -f "$(dirname "$STATE")/submissions/f5_probe.signed" ] || exit 1
+      [ -f "$(dirname "$STATE")/submissions/$(basename "$STATE")/f5_probe.signed" ] || exit 1
       write_state 1
       if run f5_probe send_probe >"$dir/ambiguous.log" 2>&1; then exit 1; fi
       [ ! -e "$dir/second.done" ] || exit 1
@@ -2162,8 +2162,8 @@ case "\$1 \$2" in
   "tx hash") cat >/dev/null; echo "$deploy_hash"; exit 0 ;;
   "tx send")
     cat >/dev/null
-    [ -f "$dir/state/submissions/plain_deploy.signed" ] || { echo "envelope missing before send" >&2; exit 1; }
-    [ "\$(cat "$dir/state/submissions/plain_deploy.signed")" = SIGNED ] || { echo "envelope was not signed" >&2; exit 1; }
+    [ -f "$dir/state/submissions/gate_a.local.env/plain_deploy.signed" ] || { echo "envelope missing before send" >&2; exit 1; }
+    [ "\$(cat "$dir/state/submissions/gate_a.local.env/plain_deploy.signed")" = SIGNED ] || { echo "envelope was not signed" >&2; exit 1; }
     grep -q '"action": "tx_signed"' "\$PERIHELION_JOURNAL" || { echo "tx_signed missing before send" >&2; exit 1; }
     echo '{"tx_hash":"'$deploy_hash'","status":"SUCCESS"}'
     exit 0
@@ -2214,7 +2214,7 @@ signed = [e for e in entries if e.get("action") == "tx_signed" and e.get("label"
 assert len(signed) == 1, signed
 assert signed[0].get("identity") and signed[0].get("opKey") == "plain_deploy" and signed[0].get("attempt"), signed[0]
 PY
-      [ -f "$(dirname "$STATE")/submissions/plain_deploy.signed" ] || exit 1
+      [ -f "$(dirname "$STATE")/submissions/$(basename "$STATE")/plain_deploy.signed" ] || exit 1
       grep -qxF "plain_deploy $deploy_hash" "$TXS" || exit 1
     )
   )
@@ -2851,22 +2851,26 @@ EOF
     cp "$SCRIPTS/testnet/health.sh" "$dir/health.sh"
     ledger_at="2026-12-22T12:00:00Z"
     ledger_epoch=$(python3 -c 'import datetime,sys; print(int(datetime.datetime.strptime(sys.argv[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()))' "$ledger_at")
-    cat >"$dir/gate_a.env" <<EOF
+    cat >"$dir/fresh.env" <<EOF
+STATE_MARKET=fresh
 POOL=CPOOLHEALTH
 ORACLE=CORACLEHEALTH
 NOTE_ADDR=CNOTEHEALTH
+NOTE_INDEX=1
 GATED=CGATEDHEALTH
-NOTE_INDEX=2
-NOTE_UNLOCK_AT=2026-12-26T13:47:55Z
+USDC=CUSDCHEALTH
+BLND=CBLNDHEALTH
+BLEND_ISSUER=GBLENDISSUERHEALTH
+BACKSTOP=CBACKSTOPHEALTH
+COMET=CCOMETHEALTH
+FACTORY=CFACTORYHEALTH
+EMITTER=CEMITTERHEALTH
+GOVERNOR=CGOVERNORHEALTH
+COVER=CCOVERHEALTH
+CONTROLLER=CCONTROLLERHEALTH
 EOF
-    cat >"$dir/gate_f.env" <<'EOF'
-PROBE=CPROBEHEALTH
-CASH=CCASHHEALTH
-DESK=CDESKHEALTH
-EOF
-    python3 - "$dir/keys.map" tidelock-admin tidelock-gissuer tidelock-whale tidelock-holder \
-      tidelock-desk tidelock-pissuer tidelock-u1 tidelock-u2 tidelock-u3 tidelock-u5 \
-      tidelock-bok tidelock-blim tidelock-bnone <<'PY'
+    python3 - "$dir/keys.map" perihelion-fresh-admin perihelion-fresh-gissuer \
+      perihelion-fresh-whale perihelion-fresh-holder <<'PY'
 import sys
 path, *names = sys.argv[1:]
 alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
@@ -2885,9 +2889,9 @@ for line in open(keys):
     balances = [
         {"asset_type": "native", "balance": "1000.0000000", "selling_liabilities": "0.0000000"},
     ]
-    if name == "tidelock-holder":
+    if name == "perihelion-fresh-holder":
         balances.append({"asset_type": "credit_alphanum4", "asset_code": "USDC",
-                         "asset_issuer": "GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56",
+                         "asset_issuer": "GBLENDISSUERHEALTH",
                          "balance": "100.0000000", "selling_liabilities": "0.0000000"})
     json.dump({"subentry_count": 0, "num_sponsoring": 0, "num_sponsored": 0,
                "sequence": "100", "balances": balances},
@@ -2920,19 +2924,27 @@ if [ "${1:-} ${2:-}" = "contract invoke" ]; then
       *"get_reserve_list"*) exit 1 ;;
     esac
   fi
+  if [ "${HEALTH_FAIL:-}" = first_pool_layout ]; then
+    case "$all" in
+      *"get_reserve_list"*) echo '["CUSDCHEALTH","CGATEDHEALTH","CNOTEHEALTH"]'; exit 0 ;;
+      *" decimals"*) echo '7'; exit 0 ;;
+    esac
+  fi
   case "$all" in
     *"get_config"*) echo '{"status":1}' ;;
     *"is_pool"*) echo 'true' ;;
     *"pool_data"*) echo '{"blnd":"10000000000000","usdc":"1000000000","shares":"1000000000","tokens":"1000000000","q4w_pct":0,"token_spot_price":"10000000"}' ;;
-    *"user_balance"*) echo '{"q4w":[]}' ;;
+    *"user_balance"*) echo '{"q4w":[],"shares":"1000000000"}' ;;
     *"get_total_supply"*) echo '"1000000000"' ;;
     *"get_balance"*) echo '"1000000000"' ;;
-    *"get_reserve_list"*) echo '["CUSDCHEALTH","CGATEDHEALTH","CNOTEHEALTH"]' ;;
-    *" assets"*) echo '[{"Stellar":"CUSDCHEALTH"},{"Stellar":"CGATEDHEALTH"},{"Stellar":"CNOTEHEALTH"}]' ;;
-    *" decimals"*) echo '7' ;;
+    *"get_reserve_list"*) echo '["CUSDCHEALTH","CNOTEHEALTH"]' ;;
+    *" assets"*) echo '[{"Stellar":"CUSDCHEALTH"},{"Stellar":"CNOTEHEALTH"}]' ;;
+    *" decimals"*) echo '14' ;;
     *" resolution"*) echo '300' ;;
     *" last_timestamp"*) echo "$HEALTH_EPOCH" ;;
-    *" lastprice"*) printf '{"price":"10000000","timestamp":"%s"}\n' "$HEALTH_EPOCH" ;;
+    *" lastprice"*) printf '{"price":"100000000000000","timestamp":"%s"}\n' "$HEALTH_EPOCH" ;;
+    *" admin") echo '"CCONTROLLERHEALTH"' ;;
+    *" authorized "*) echo 'true' ;;
     *) exit 1 ;;
   esac
   exit 0
@@ -2973,7 +2985,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 http.server.HTTPServer(("127.0.0.1", 8039), Handler).serve_forever()
 PY
-    printf '{"liveUntilLedgerSeq":6700000,"codeLiveUntilLedgerSeq":6700000}\n' >"$dir/ledger.json"
+    printf '{"liveUntilLedgerSeq":8000000,"codeLiveUntilLedgerSeq":8000000}\n' >"$dir/ledger.json"
     python3 "$dir/rpc.py" "$dir/ledger.json" >/dev/null 2>&1 &
     rpc_pid=$!
     sleep 0.5
@@ -2992,7 +3004,7 @@ PY
     export -f curl
     run_health() {
       HEALTH_FAIL="${HEALTH_FAIL:-}" PERIHELION_RECEIPT_RETRIES=2 PERIHELION_RECEIPT_DELAY=0 \
-        STELLAR="$dir/stellar" PERIHELION_RPC="http://127.0.0.1:8039" bash "$dir/health.sh" >"$dir/out.log" 2>&1
+        NETWORK=testnet MARKET=fresh STELLAR="$dir/stellar" PERIHELION_RPC="http://127.0.0.1:8039" bash "$dir/health.sh" >"$dir/out.log" 2>&1
     }
     reset_health() {
       python3 - "$dir/keys.map" "$dir/accounts" <<'PY'
@@ -3001,15 +3013,15 @@ keys, out = sys.argv[1:3]
 for line in open(keys):
     name, addr = line.split()
     balances = [{"asset_type": "native", "balance": "1000.0000000", "selling_liabilities": "0.0000000"}]
-    if name == "tidelock-holder":
+    if name == "perihelion-fresh-holder":
         balances.append({"asset_type": "credit_alphanum4", "asset_code": "USDC",
-                         "asset_issuer": "GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56",
+                         "asset_issuer": "GBLENDISSUERHEALTH",
                          "balance": "100.0000000", "selling_liabilities": "0.0000000"})
     json.dump({"subentry_count": 0, "num_sponsoring": 0, "num_sponsored": 0,
                "sequence": "100", "balances": balances},
               open(os.path.join(out, addr + ".json"), "w"))
 PY
-      printf '{"liveUntilLedgerSeq":6700000,"codeLiveUntilLedgerSeq":6700000}\n' >"$dir/ledger.json"
+      printf '{"liveUntilLedgerSeq":8000000,"codeLiveUntilLedgerSeq":8000000}\n' >"$dir/ledger.json"
     }
     reset_health
     run_health || { cat "$dir/out.log" >&2; return 1; }
@@ -3022,7 +3034,7 @@ PY
     grep -q 'expires' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
     grep -q 'BACKSTOP.*expires' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
     reset_health
-    printf '{"liveUntilLedgerSeq":6700000,"codeLiveUntilLedgerSeq":6401000}\n' >"$dir/ledger.json"
+    printf '{"liveUntilLedgerSeq":8000000,"codeLiveUntilLedgerSeq":6401000}\n' >"$dir/ledger.json"
     if run_health; then cat "$dir/out.log" >&2; return 1; fi
     grep -q 'POOL code.*expires' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
     reset_health
@@ -3030,7 +3042,7 @@ PY
 import json, os, sys
 for line in open(sys.argv[1]):
     name, addr = line.split()
-    if name == "tidelock-admin":
+    if name == "perihelion-fresh-admin":
         path = os.path.join(sys.argv[2], addr + ".json")
         data = json.load(open(path))
         data["balances"][0]["balance"] = "5.0000000"
@@ -3043,7 +3055,7 @@ PY
 import json, os, sys
 for line in open(sys.argv[1]):
     name, addr = line.split()
-    if name == "tidelock-holder":
+    if name == "perihelion-fresh-holder":
         path = os.path.join(sys.argv[2], addr + ".json")
         data = json.load(open(path))
         for b in data["balances"]:
@@ -3056,13 +3068,17 @@ PY
     reset_health
     if HEALTH_FAIL=code_hash run_health; then cat "$dir/out.log" >&2; return 1; fi
     grep -q 'could not read code hash for POOL' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
-    grep -q 'could not read code hash for titleDesk' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
+    grep -q 'could not read code hash for CONTROLLER' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
     reset_health
     if HEALTH_FAIL=reserve run_health; then cat "$dir/out.log" >&2; return 1; fi
     grep -q 'could not read the NOTE reserve state' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
     reset_health
     if HEALTH_FAIL=reserve_read run_health; then cat "$dir/out.log" >&2; return 1; fi
     grep -q 'could not read the NOTE reserve state' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
+    reset_health
+    if HEALTH_FAIL=first_pool_layout run_health; then cat "$dir/out.log" >&2; return 1; fi
+    grep -q 'the pool lists CGATEDHEALTH besides USDC and NOTE' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
+    grep -q 'the oracle has 7 decimals' "$dir/out.log" || { cat "$dir/out.log" >&2; return 1; }
   )
   expect health_checks_expiry_balances_and_holder_usdc
 
@@ -4439,7 +4455,7 @@ else
 fi
 
 say "Stage setup through a simulated unavailable receipt lookup"
-for st in keys local_blend gated oracle pool; do
+for st in keys local_blend gated controller oracle pool; do
   if stage "$st" >"$TEST_ROOT/stage-$st.log" 2>&1; then
     pass "setup stage $st"
   else
@@ -4557,7 +4573,7 @@ else
   fail "note_queue restart recovery"
 fi
 count2=$(grep -c '^pool_queue_note ' "$txs_file" 2>/dev/null || true)
-if [ "$count2" = 1 ] && [ -n "$(state_value NOTE_QUEUED_AT)" ] && [ "$(state_value NOTE_INDEX)" = 2 ]; then
+if [ "$count2" = 1 ] && [ -n "$(state_value NOTE_QUEUED_AT)" ] && [ "$(state_value NOTE_INDEX)" = 1 ]; then
   pass "restart did not duplicate pool_queue_note and saved ledger/time/index"
 else
   fail "restart duplicated or failed to complete note_queue (count=$count2)"
@@ -4812,8 +4828,7 @@ EOF
 cat >"$TEST_ROOT/stellar-fault" <<'EOF'
 #!/usr/bin/env bash
 real=$(cat "$REAL_STELLAR_FILE")
-if [ ! -f "$FAULT_MARKER" ] && printf '%s\n' "$*" | grep -q 'set_authorized' &&
-  printf '%s\n' "$*" | grep -q -- '--authorize' && printf '%s\n' "$*" | grep -q 'true'; then
+if [ ! -f "$FAULT_MARKER" ] && printf '%s\n' "$*" | grep -q 'approve_cover'; then
   touch "$FAULT_MARKER"
   echo "simulated authorization RPC failure" >&2
   exit 1
@@ -5936,7 +5951,7 @@ else
   oracle_note_price=$(stellar contract invoke --network ops-test --source tidelock-admin --send=no \
     --id "$(state_value ORACLE)" -- lastprice --asset "{\"Stellar\":\"$(state_value NOTE_ADDR)\"}" 2>/dev/null |
     python3 -c 'import json,sys; print(int(json.load(sys.stdin)["price"]))' 2>/dev/null || echo 0)
-  if [ "$oracle_note_price" = 10000000 ] &&
+  if [ "$oracle_note_price" = 100000000000000 ] &&
     [ -f "$TEST_ROOT/resume-fail1.marker" ] &&
     grep -q '"action": "oracle_recovery_done"' "$resume_runs"/*/journal.jsonl &&
     grep -q '"label": "oracle_failure_restore_' "$resume_runs"/*/journal.jsonl &&

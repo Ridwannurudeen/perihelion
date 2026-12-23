@@ -309,6 +309,7 @@ setup_stage() {
   trap 'interrupted=1; : >"$WORK/setup.stop"' INT TERM HUP
   (
     # Finish the step being sent, but start no other one after Ctrl-C.
+    trap '' INT TERM HUP
     eval "gate_$(declare -f run)"
     run() {
       if [ -e "$WORK/setup.stop" ]; then
