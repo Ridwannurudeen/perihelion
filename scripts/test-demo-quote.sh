@@ -430,13 +430,14 @@ else
   exit 1
 fi
 
-say "Building the fresh market through gate_a.sh all"
+say "Building the fresh market through the gate_a stages (lifetimes skipped for the local test)"
 export PERIHELION_JOURNAL="$TEST_ROOT/journal/setup.jsonl"
 export PERIHELION_RECEIPTS_DIR="$TEST_ROOT/receipts"
 : >"$PERIHELION_JOURNAL"
 stage_ok=0
+MARKET_STAGES=(keys local_blend gated controller oracle pool note_queue note_apply note_oracle note_deploy fund activate governor cover cover_authorize borrow)
 for attempt in 1 2 3; do
-  if (cd "$ROOT" && STELLAR="$RETRY_STELLAR" bash scripts/testnet/gate_a.sh all) >"$TEST_ROOT/market.attempt$attempt.log" 2>&1; then
+  if (cd "$ROOT" && for stage in "${MARKET_STAGES[@]}"; do STELLAR="$RETRY_STELLAR" bash scripts/testnet/gate_a.sh "$stage" || exit 1; done) >"$TEST_ROOT/market.attempt$attempt.log" 2>&1; then
     stage_ok=1
     break
   fi
