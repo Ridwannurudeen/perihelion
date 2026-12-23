@@ -4319,13 +4319,59 @@ a {
   gap: 20px;
 }
 
-.loan-panel h1 {
+.loan-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.loan-intro h1 {
   margin: 0;
   max-width: 34ch;
   font-size: clamp(1.85rem, 3.4vw, 2.85rem);
   line-height: 1.12;
   letter-spacing: -0.03em;
   font-weight: 600;
+}
+
+.loan-why {
+  margin: 0;
+  max-width: 66ch;
+  font-size: 1.0625rem;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.loan-key-step {
+  margin: 0;
+  max-width: 66ch;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 10px 14px;
+  border-left: 4px solid var(--accent);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.loan-key-step-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-deep);
+}
+
+.loan-key-step a {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .loan-outcomes {
@@ -4445,11 +4491,50 @@ a {
   min-width: 0;
 }
 
+.loan-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
 .loan-step-body h3 {
   margin: 0 0 2px;
   font-size: 15px;
   font-weight: 650;
   letter-spacing: -0.01em;
+}
+
+.loan-step-key {
+  margin: 4px -12px;
+  padding: 12px;
+  border-top: 0;
+  background: var(--accent-soft);
+  border-radius: 10px;
+}
+
+.loan-step-key + .loan-step {
+  border-top: 0;
+}
+
+.loan-step-key .loan-step-number {
+  background: var(--accent);
+  color: var(--paper-bright);
+}
+
+.loan-step-key-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-deep);
+  color: var(--paper-bright);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .loan-step-meta {
@@ -4462,12 +4547,25 @@ a {
   color: var(--muted);
 }
 
+.loan-step-technical {
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .loan-step-meta code {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
 
-.loan-step-meta a {
+.loan-tx-link {
+  color: var(--accent-deep);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  white-space: nowrap;
+}
+
+.loan-tx-link:hover {
   color: var(--accent);
 }
 
@@ -4532,6 +4630,7 @@ a {
 .loan-detail-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: 16px;
 }
 
@@ -4553,6 +4652,88 @@ a {
   font-weight: 600;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
+}
+
+.loan-accounts {
+  display: block;
+}
+
+.loan-accounts summary {
+  cursor: pointer;
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.loan-accounts summary::marker {
+  color: var(--muted);
+}
+
+.loan-accounts-note {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.loan-accounts .loan-roles {
+  margin-top: 12px;
+}
+
+.loan-empty-endings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.loan-empty-ending {
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: 14px;
+  background: var(--paper);
+}
+
+.loan-empty-ending h3 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.loan-empty-ending p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.loan-empty-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.loan-empty-links li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.loan-empty-links a {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.loan-empty-links span {
+  font-size: 13px;
+  color: var(--muted);
 }
 
 .loan-roles {
@@ -4661,32 +4842,122 @@ a {
 
 @media (max-width: 760px) {
   .loan-evidence {
-    padding: 18px 14px 48px;
-    gap: 16px;
+    padding: 14px 14px 44px;
+    gap: 14px;
+  }
+
+  .loan-panel {
+    gap: 14px;
+  }
+
+  .loan-intro {
+    gap: 10px;
+  }
+
+  .loan-intro h1 {
+    font-size: 1.5rem;
+    line-height: 1.16;
+  }
+
+  .loan-why {
+    font-size: 0.95rem;
+    line-height: 1.45;
+  }
+
+  .loan-key-step {
+    padding: 8px 10px;
+    font-size: 0.95rem;
+    gap: 2px 8px;
   }
 
   .loan-outcomes,
   .loan-detail-grid {
     grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .loan-detail-grid {
+    align-items: stretch;
   }
 
   .loan-section,
   .loan-outcome-card {
-    padding: 16px;
+    padding: 14px;
+  }
+
+  .loan-section {
+    gap: 12px;
+  }
+
+  .loan-section-head h2 {
+    font-size: 1.125rem;
   }
 
   .loan-outcome-card,
   .loan-outcome-card p {
-    font-size: 1rem;
+    font-size: 0.95rem;
+    line-height: 1.45;
+  }
+
+  .loan-outcome-kicker {
+    margin-bottom: 4px;
+  }
+
+  .loan-outcome-note {
+    font-size: 12px;
+    line-height: 1.4;
   }
 
   .loan-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 6px;
   }
 
   .loan-tab {
-    padding: 8px 13px;
+    justify-content: center;
+    min-height: 40px;
+    padding: 8px 4px;
+    font-size: 12.5px;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .loan-step {
+    gap: 10px;
+    padding: 10px 0;
+  }
+
+  .loan-step-key {
+    margin: 2px -10px;
+    padding: 10px;
+  }
+
+  .loan-step-body h3 {
+    font-size: 14.5px;
+  }
+
+  .loan-step-meta {
+    gap: 3px;
+    font-size: 12px;
+  }
+
+  .loan-step-technical {
+    font-size: 11.5px;
+  }
+
+  .loan-table th,
+  .loan-table td {
+    padding: 9px 8px;
     font-size: 13px;
+  }
+
+  .loan-table thead th {
+    padding-top: 0;
+  }
+
+  .loan-empty-endings {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .loan-source dl > div {
@@ -4695,6 +4966,6 @@ a {
   }
 
   .loan-facts {
-    grid-template-columns: minmax(0, 1fr);
+    gap: 8px 12px;
   }
 }
