@@ -76,7 +76,8 @@ describe("landing links", () => {
     expect(html).toContain("two required approval");
     expect(html).toContain("six could revoke access");
     expect(html).toContain("five could take tokens back");
-    expect(html).toContain("$4.92");
+    expect(html).toContain("about $4.9 billion");
+    expect(html).toContain("about 24,300 accounts");
     expect(html).toContain("$8,800");
     expect(html).toContain("Today the buyer earns no fee when a loan is repaid.");
     expect(html).toContain("We have tested a paid version in local tests only. It is not deployed.");

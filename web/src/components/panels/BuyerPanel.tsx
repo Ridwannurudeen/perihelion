@@ -342,7 +342,7 @@ export function BuyerPanel({
             <span>
               Buyer USDC{" "}
               <strong>
-                {snapshot.usdc === null ? "—" : formatUnits(snapshot.usdc)}
+                {snapshot.usdc === null ? "not available" : formatUnits(snapshot.usdc)}
               </strong>
             </span>
             <span>

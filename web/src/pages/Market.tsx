@@ -117,8 +117,8 @@ export default function Market() {
           <tbody>
             <tr>
               <th scope="row">Distributed asset value on Stellar</th>
-              <td>$4.92B</td>
-              <td>19 Dec 2026</td>
+              <td>About $4.9 billion</td>
+              <td>21 Dec 2026</td>
               <td>
                 <a href="https://app.rwa.xyz/networks/stellar">RWA.xyz</a>
               </td>

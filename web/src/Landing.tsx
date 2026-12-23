@@ -295,9 +295,10 @@ export default function Landing({
           </p>
           <p>
             That control is often there for legal reasons, but it makes the
-            tokens hard to lend against. On 19 December 2026 there was $4.92
-            billion of real-world assets on Stellar. We found about $8,800 of
-            it in Blend&apos;s priced balances.
+            tokens hard to lend against. On 21 December 2026 there was about
+            $4.9 billion of real-world assets on Stellar, held by about 24,300
+            accounts. We found about $8,800 of it in Blend&apos;s priced
+            balances.
           </p>
           <a href="/market#authorization">See the sources</a>
         </div>

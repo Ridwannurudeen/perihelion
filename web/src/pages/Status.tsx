@@ -310,7 +310,7 @@ export default function Status({ rawEvidence, rawDeployment }: StatusProps) {
           </tbody>
         </table>
         <p>
-          The <a href="/app?network=testnet">read-only preview</a> reads the
+          The <a href="/app?network=testnet">testnet console</a> reads the
           pool, reserves, authorization and mock oracle prices live, including
           NOTE&apos;s price when listed.
         </p>

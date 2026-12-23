@@ -380,17 +380,17 @@ export function TestnetPreview({
                 <dl className="testnet-facts">
                   <div>
                     <dt>Name</dt>
-                    <dd className="note-meta-name">{overview.note.name ?? "—"}</dd>
+                    <dd className="note-meta-name">{overview.note.name ?? "not available"}</dd>
                   </div>
                   <div>
                     <dt>Symbol</dt>
-                    <dd className="note-meta-symbol">{overview.note.symbol ?? "—"}</dd>
+                    <dd className="note-meta-symbol">{overview.note.symbol ?? "not available"}</dd>
                   </div>
                   <div>
                     <dt>Decimals</dt>
                     <dd className="note-meta-decimals">
                       {overview.note.decimals === null
-                        ? "—"
+                        ? "not available"
                         : overview.note.decimals}
                     </dd>
                   </div>
