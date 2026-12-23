@@ -17,6 +17,7 @@ import { Client as EscrowClient, type Loan } from "../contracts/covered-escrow";
 import { Client as NoteClient } from "../contracts/note";
 import { Client as PoolClient, type Reserve } from "../contracts/pool";
 import { Client as GovernorClient } from "../contracts/pool-governor";
+import { Client as OracleClient } from "../contracts/oracle";
 import { Client as TitleDeskClient } from "../contracts/title-desk";
 import { isAbsentAuctionError, type AuctionState } from "./auction";
 import type { LoanStatusName } from "./roles";
@@ -316,6 +317,8 @@ export interface MarketSnapshot {
   governorCash: string | null;
   /** Current cover instance configuration, or null when unknown. */
   coverConfig: CoverConfigView | null;
+  /** Pool price oracle decimals, or null when the read failed or no oracle is listed. */
+  oracleDecimals?: number | null;
 }
 
 export interface GovernorConfig {
@@ -666,6 +669,7 @@ export async function loadDashboard(
   ]);
 
   const governorId = deployment.contracts.governor;
+  const oracleId = deployment.contracts.oracle;
   const [
     latestLedger,
     pooledNotes,
@@ -678,6 +682,7 @@ export async function loadDashboard(
     gatedAdmin,
     coverAuthorized,
     coverConfig,
+    oracleDecimals,
   ] = await Promise.all([
     server.getLatestLedger(),
     readResult(cover.pooled_notes()),
@@ -692,6 +697,11 @@ export async function loadDashboard(
     readOptional(gated.admin()),
     readOptional(gated.authorized({ id: deployment.contracts.cover })),
     readCoverConfig(server, deployment.contracts.cover),
+    oracleId
+      ? readOptional(
+          new OracleClient(clientOptions(deployment, oracleId)).decimals(),
+        )
+      : Promise.resolve(null),
   ]);
   const [pendingNotes, secondsPerLedger] = await Promise.all([
     readPendingNotes(server, deployment.contracts.cover),
@@ -716,6 +726,7 @@ export async function loadDashboard(
     governorNote: governorConfig.note,
     governorCash: governorConfig.cash,
     coverConfig,
+    oracleDecimals,
   };
   const clients: ReadClients = {
     server,

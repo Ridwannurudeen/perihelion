@@ -115,7 +115,7 @@ function isSyncBlocked(detail: string): boolean {
   );
 }
 
-function isTopupTooLow(detail: string): boolean {
+export function isTopupTooLow(detail: string): boolean {
   return (
     /TopupTooLow/i.test(detail) ||
     /Error\(Contract,\s*#?5\)/i.test(detail) ||

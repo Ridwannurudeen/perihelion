@@ -37,23 +37,30 @@ describe("status page plan and evidence states", () => {
       html.indexOf('id="trace"'),
     );
     expect(html).toContain(
-      "Four covered loans on a pool we deploy ourselves from unmodified Blend v2 files: one repaid, one liquidated, one with its shares frozen, one with its shares taken back.",
+      "Four covered loans on a new pool with a 14-decimal price feed that we deploy ourselves from unmodified Blend v2 files: one repaid, one liquidated, one with its shares frozen, one with its shares taken back.",
     );
     expect(html).toContain("after the reserve unlock");
     expect(html).toContain("about 24 hours after the redemption request");
     expect(html).not.toContain("26 Dec");
   });
 
-  it("reads the reserve date from the deployment file and derives both dated rows", () => {
+  it("reads the reserve date from the deployment file and puts loans before the redemption row", () => {
     const html = renderToStaticMarkup(
       createElement(Status, { rawDeployment: DEPLOYMENT }),
     );
     expect(html).toContain('dateTime="2026-12-26T13:47:55Z"');
     expect(html).toContain("26 Dec 2026 at 13:47:55 UTC");
     expect(html).toContain('<th scope="row">26 Dec</th>');
-    expect(html).toContain('<th scope="row">27 Dec</th>');
+    expect(html).not.toContain("27 Dec");
+    expect(html).toContain('<th scope="row">After the request</th>');
+    expect(html.indexOf("Four covered loans on a new pool")).toBeLessThan(
+      html.indexOf('<th scope="row">After the request</th>'),
+    );
     expect(html).toContain(
       "The receipt reserve on our first pool can be applied.",
+    );
+    expect(html).toContain(
+      "That pool&#x27;s price feed has 7 decimals and it lists the raw shares, so with these contracts it cannot run a covered loan. Covered loans will run on a new pool with a price feed of at least 14 decimals.",
     );
     expect(html).not.toContain("Loan A (repayment)");
     expect(html).not.toContain("Loan B (liquidation)");

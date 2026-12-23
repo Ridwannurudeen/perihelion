@@ -338,11 +338,11 @@ function startAuctionRule(loan: LoanState, context: DecisionContext): Evaluation
     loan.status !== "Open" ||
     loan.auction !== null ||
     loan.debt === 0n ||
-    loan.noteCollateral >= loan.collateralAmount ||
-    context.clock.ledgerTimestamp >= loan.maturity
+    loan.noteCollateral >= loan.collateralAmount
   ) {
     return { actions: [], notes: [] };
   }
+  const matured = context.clock.ledgerTimestamp >= loan.maturity;
   const shortfall = requiredTopupFrom(
     loan.debt,
     loan.cashBalance,
@@ -362,14 +362,17 @@ function startAuctionRule(loan: LoanState, context: DecisionContext): Evaluation
       ],
     };
   }
-  if (shortfall <= spendingCeiling) {
+  if (matured && shortfall <= spendingCeiling) {
     return {
       actions: [],
       notes: [
-        `start_auction skipped: shortfall ${shortfall} fits the configured ceiling ${spendingCeiling}`,
+        `start_auction skipped: matured loan shortfall ${shortfall} fits the configured ceiling ${spendingCeiling}`,
       ],
     };
   }
+  const reason = matured
+    ? `start_auction: matured loan with no live auction after a partial liquidation, shortfall ${shortfall} exceeds configured ceiling ${spendingCeiling} (debt ${loan.debt}, escrow cash ${loan.cashBalance}, kept ${loan.noteCollateral} of ${loan.collateralAmount}); start a new 100% auction and settle once it decays`
+    : `start_auction: no live auction after a partial liquidation before maturity, shortfall ${shortfall} against ceiling ${spendingCeiling} (debt ${loan.debt}, escrow cash ${loan.cashBalance}, kept ${loan.noteCollateral} of ${loan.collateralAmount}); only the borrower can settle without a live auction before maturity, so start a new 100% auction and settle once it decays`;
   return {
     actions: [
       {
@@ -379,7 +382,7 @@ function startAuctionRule(loan: LoanState, context: DecisionContext): Evaluation
         cash: loan.cash,
         note: loan.note,
         percent: 100,
-        reason: `start_auction: no live auction after a partial liquidation, shortfall ${shortfall} exceeds configured ceiling ${spendingCeiling} (debt ${loan.debt}, escrow cash ${loan.cashBalance}, kept ${loan.noteCollateral} of ${loan.collateralAmount}); start a new 100% auction and settle once it decays`,
+        reason,
       },
     ],
     notes: [],

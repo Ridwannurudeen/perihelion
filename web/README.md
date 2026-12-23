@@ -609,6 +609,17 @@ both exact signer addresses. Each submission attempt consumes its approval;
 after a failed or expired attempt, the borrower approves fresh terms before
 the buyer retries. Pending or unknown submissions are reconciled using the
 same borrower, reserve, requested term and buyer identity across ledger refreshes.
+The borrower's authorization entry lasts about 8 minutes (100 ledgers); after
+that the borrower approves again.
+
+`escrow.open` needs the borrower's and buyer's authorization for the exact
+collateral and draw. After it succeeds the receipt names both the borrower and
+the buyer.
+
+Two extension-backed roles in one browser cannot complete `open_loan` or
+`escrow.open`: Varial can only sign for its active account, so it cannot sign
+for both buyer and borrower here. Use a local or imported key for one of the
+two roles. The console disables the action and says so before signing.
 
 Secrets stay in this browser and are only used to sign transactions; never
 paste a mainnet key. Each role has a **Fund XLM** button for Friendbot. The app
@@ -621,7 +632,7 @@ the on-chain auth rules; the chain remains the final authority.
 
 | Role | Actions in the console |
 |---|---|
-| Borrower | `escrow.open(collateral, borrow)`, `escrow.repay(max)`, `escrow.withdraw_gated()`; settle |
+| Borrower | `escrow.open(collateral, borrow)` (the borrower posts GATED and signs; the buyer co-signs that exact draw from a key in this browser, and the receipt records both signers), `escrow.repay(max)`, `escrow.withdraw_gated()`; settle |
 | Buyer | `cover.open_loan(borrower, buyer, reserve, maturity)`, `cancel` while Funded, `claim` once Settled; settle; track/open a loan |
 | Issuer | GATED `set_authorized(target, true/false)` for the cover, selected escrow or any address; GATED `mint`; settle |
 | Outsider / liquidator | fill a live auction (`pool.submit` with request type 6), repay own Blend USDC debt, withdraw seized NOTE (the 2× request shape the contracts and tests use), `cover.register_redeemer`, `cover.request_redeem(holder, amount, min_payout)`, `cover.complete_redeem(holder)`; settle; sync orphans |
@@ -770,7 +781,7 @@ yet, and distinguishes current source behavior from the historical desk.
 
 ## Tests and files
 
-`npm test` runs the Vitest suite (52 test files, 444 tests in this checkout).
+`npm test` runs the Vitest suite (53 test files, 453 tests in this checkout).
 
 - `src/lib/activityFeed.test.ts` — activity feed coordinator: coalesces
   identical queries, invalidates only on a query-identity change, and retains

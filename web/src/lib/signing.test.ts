@@ -1,16 +1,31 @@
 import { Buffer } from "buffer";
-import { describe, expect, it, vi } from "vitest";
-import { SorobanDataBuilder, xdr } from "@stellar/stellar-sdk";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  Account,
+  Address,
+  BASE_FEE,
+  Contract,
+  Keypair,
+  Operation,
+  SorobanDataBuilder,
+  TransactionBuilder,
+  authorizeInvocation,
+  nativeToScVal,
+  xdr,
+} from "@stellar/stellar-sdk";
+import { Server } from "@stellar/stellar-sdk/rpc";
+import { Api } from "@stellar/stellar-sdk/rpc";
 import type { AssembledTransaction } from "@stellar/stellar-sdk/contract";
 import {
+  EXTENSION_ROLE_CONFLICT_MESSAGE,
   TITLE_DELIVERY_FEE_MARGIN,
   TITLE_DELIVERY_WRITE_MARGIN,
   applyDeliveryHeadroom,
   approvalRecordMatchesTerms,
   deliverTitleAction,
+  extensionRoleConflict,
   invalidateApprovalOnTermsChange,
   openLoanTermsKey,
-  isFootprintMissError,
   readSimulationResources,
   revalidateSigner,
   signCoSignerEntries,
@@ -22,7 +37,7 @@ import {
 } from "./actions";
 import { parseDeploymentJson } from "./deployment";
 import type { Delivery } from "../contracts/title-desk";
-import type { FullSigner } from "./wallet";
+import { localSigner, type FullSigner } from "./wallet";
 
 const PASSPHRASE = "Standalone Network ; February 2017";
 const BUYER = "GD7XDWEJOMIGBITNIYUREUXWRD2ORV26BB5QZES4QYW4UFA4RFG3NNUU";
@@ -285,13 +300,227 @@ describe("open escrow co-signature and open loan footprint refresh", () => {
     expect(tx.signAuthEntries).not.toHaveBeenCalled();
   });
 
-  it("recognises a footprint miss separately from contract errors", () => {
+  it("blocks two extension-backed roles with clear guidance", () => {
+    const buyer = fakeSigner({ kind: "freighter", address: BUYER });
+    const borrower = fakeSigner({ kind: "freighter", address: BORROWER });
+    expect(extensionRoleConflict(buyer, borrower)).toBe(
+      EXTENSION_ROLE_CONFLICT_MESSAGE,
+    );
+    expect(EXTENSION_ROLE_CONFLICT_MESSAGE).toBe(
+      "Varial can only sign for its active account, so it cannot sign for both buyer and borrower here. Use a local or imported key for one of the two roles.",
+    );
     expect(
-      isFootprintMissError(
-        'Transaction simulation failed: "HostError: Error(Storage, MissingValue)"',
+      extensionRoleConflict(
+        buyer,
+        fakeSigner({ kind: "local", address: BORROWER }),
       ),
-    ).toBe(true);
-    expect(isFootprintMissError("transaction failed: footprint miss")).toBe(true);
-    expect(isFootprintMissError("HostError: Error(Contract, #3)")).toBe(false);
+    ).toBeNull();
+    expect(
+      extensionRoleConflict(
+        buyer,
+        fakeSigner({ kind: "freighter", address: BUYER }),
+      ),
+    ).toBeNull();
+    expect(extensionRoleConflict(null, borrower)).toBeNull();
+  });
+});
+
+describe("approved open_loan re-simulation and failure handling", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function ledgerKey(label: string): xdr.LedgerKey {
+    return xdr.LedgerKey.contractData(
+      new xdr.LedgerKeyContractData({
+        contract: new Address(DEPLOYMENT.contracts.cover).toScAddress(),
+        key: xdr.ScVal.scvSymbol(label),
+        durability: xdr.ContractDataDurability.persistent(),
+      }),
+    );
+  }
+
+  function sorobanData(label: string): SorobanDataBuilder {
+    return new SorobanDataBuilder()
+      .setFootprint([], [ledgerKey(label)])
+      .setResources(100, 100, 100)
+      .setResourceFee(100);
+  }
+
+  async function approvalFixture() {
+    const buyerPair = Keypair.random();
+    const borrowerPair = Keypair.random();
+    const buyer = buyerPair.publicKey();
+    const borrower = borrowerPair.publicKey();
+    const reserve = 20_0000000n;
+    const maturity = 1_800_000_000n;
+    const args = [
+      new Address(borrower).toScVal(),
+      new Address(buyer).toScVal(),
+      nativeToScVal(reserve, { type: "i128" }),
+      nativeToScVal(maturity, { type: "u64" }),
+    ];
+    const invokeArgs = new xdr.InvokeContractArgs({
+      contractAddress: new Address(DEPLOYMENT.contracts.cover).toScAddress(),
+      functionName: "open_loan",
+      args,
+    });
+    const invocation = new xdr.SorobanAuthorizedInvocation({
+      function:
+        xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+          invokeArgs,
+        ),
+      subInvocations: [],
+    });
+    const signedEntry = await authorizeInvocation({
+      signer: borrowerPair,
+      validUntilLedgerSeq: 1_000,
+      invocation,
+      networkPassphrase: PASSPHRASE,
+      publicKey: borrower,
+    });
+    const built = new TransactionBuilder(new Account(buyer, "100"), {
+      fee: BASE_FEE,
+      networkPassphrase: PASSPHRASE,
+    })
+      .addOperation(
+        Operation.invokeHostFunction({
+          func: xdr.HostFunction.hostFunctionTypeInvokeContract(invokeArgs),
+          auth: [signedEntry],
+        }),
+      )
+      .setTimeout(60)
+      .build();
+    const terms = { borrower, buyer, reserve, maturity };
+    const txJson = JSON.stringify({
+      method: "open_loan",
+      tx: built.toXDR(),
+      simulationResult: {
+        auth: [signedEntry.toXDR("base64")],
+        retval: xdr.ScVal.scvVoid().toXDR("base64"),
+      },
+      simulationTransactionData: sorobanData("initial").build().toXDR("base64"),
+    });
+    const approval: BorrowerOpenLoanApproval = {
+      termsKey: openLoanTermsKey(DEPLOYMENT, terms),
+      terms,
+      borrower,
+      txJson,
+      authEntries: [signedEntry.toXDR("base64")],
+    };
+    const signer = localSigner(buyerPair.secret(), PASSPHRASE);
+    const ctx: ActionContext = {
+      deployment: DEPLOYMENT,
+      signer,
+      resolveSigner: () => null,
+    };
+    return { approval, ctx, signedEntry, buyer, borrower };
+  }
+
+  function simulation(label: string) {
+    return {
+      _parsed: true,
+      latestLedger: 10,
+      events: [],
+      transactionData: sorobanData(label),
+      minResourceFee: "100",
+      result: { auth: [], retval: xdr.ScVal.scvVoid() },
+    };
+  }
+
+  function sendPending() {
+    return {
+      status: "PENDING",
+      hash: "e".repeat(64),
+      latestLedger: 10,
+    };
+  }
+
+  function successResponse(escrow: string) {
+    return {
+      status: Api.GetTransactionStatus.SUCCESS,
+      ledger: 42,
+      returnValue: new Address(escrow).toScVal(),
+    };
+  }
+
+  function failedResponse() {
+    return {
+      status: Api.GetTransactionStatus.FAILED,
+      ledger: 42,
+    };
+  }
+
+  it("sends the transaction with the second simulation footprint and the same borrower auth entry", async () => {
+    const { approval, ctx, signedEntry } = await approvalFixture();
+    const secondKey = ledgerKey("second");
+    const simulate = vi
+      .spyOn(Server.prototype, "simulateTransaction")
+      .mockResolvedValue(simulation("second") as never);
+    const sent: unknown[] = [];
+    vi.spyOn(Server.prototype, "sendTransaction").mockImplementation(
+      async (signed) => {
+        sent.push(signed);
+        return sendPending() as never;
+      },
+    );
+    vi.spyOn(Server.prototype, "getTransaction").mockResolvedValue(
+      successResponse("CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAXKJRRAJ5MMQKTBW5ZJY3ICX") as never,
+    );
+
+    const out = await submitApprovedOpenLoan(
+      ctx,
+      approval,
+      approval.termsKey,
+    );
+
+    expect(out.hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(out.ledger).toBe(42);
+    expect(simulate).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveLength(1);
+    const signed = sent[0] as {
+      operations: Array<{ auth?: xdr.SorobanAuthorizationEntry[] }>;
+      toEnvelope: () => {
+        v1: () => {
+          tx: () => { ext: () => { sorobanData: () => xdr.SorobanTransactionData } };
+        };
+      };
+    };
+    const footprint = signed
+      .toEnvelope()
+      .v1()
+      .tx()
+      .ext()
+      .sorobanData()
+      .resources()
+      .footprint()
+      .readWrite();
+    expect(footprint.map((key) => key.toXDR("base64"))).toEqual([
+      secondKey.toXDR("base64"),
+    ]);
+    const auth = signed.operations[0]?.auth ?? [];
+    expect(auth).toHaveLength(1);
+    expect(auth[0]?.toXDR("base64")).toBe(signedEntry.toXDR("base64"));
+  });
+
+  it("fails once with the approval-again message when the transaction fails on chain", async () => {
+    const { approval, ctx } = await approvalFixture();
+    const simulate = vi
+      .spyOn(Server.prototype, "simulateTransaction")
+      .mockResolvedValue(simulation("second") as never);
+    const send = vi
+      .spyOn(Server.prototype, "sendTransaction")
+      .mockResolvedValue(sendPending() as never);
+    vi.spyOn(Server.prototype, "getTransaction").mockResolvedValue(
+      failedResponse() as never,
+    );
+
+    await expect(
+      submitApprovedOpenLoan(ctx, approval, approval.termsKey),
+    ).rejects.toThrow(
+      "Another loan may have landed first. Nothing was reserved; ask the borrower to approve again, then retry.",
+    );
+    expect(simulate).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });

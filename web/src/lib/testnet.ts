@@ -683,6 +683,15 @@ export function deriveMarketReadiness(input: {
   } else if (noteLFactor !== 0) {
     blockers.push("NOTE lending factor is not zero");
   }
+  const oracleDecimals =
+    overview?.oracle.decimals ?? market?.oracleDecimals ?? null;
+  if (oracleDecimals === null) {
+    blockers.push("Pool oracle decimals are unknown");
+  } else if (oracleDecimals < 14) {
+    blockers.push(
+      `Pool oracle has ${oracleDecimals} decimals; the cover needs at least 14`,
+    );
+  }
   const originationReady = blockers.length === 0;
   const derivedDemo = demoCompletionFromEvidence(
     input.evidence,

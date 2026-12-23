@@ -2,7 +2,7 @@
 
 The two-minute route below uses links only. It needs no wallet, account, clone or build. The full build is separate and takes longer; honest timings are at the end.
 
-**Status on 22 December 2026:** the covered market is not deployed on public testnet yet. Local gate tests against Blend v2's pinned wasm and a local-network rehearsal are the covered-loan evidence. Recorded public testnet runs cover gate (a) (a direct loan with raw TGATE, not the cover), gate (f) (title mode) and gate (ctl) (issuer controller with a stand-in cover). NOTE is deployed on testnet and its Blend reserve is queued to unlock at `2026-12-26T13:47:55Z`. There is no covered-loan transaction on a public network yet.
+**Status on 22 December 2026:** the covered market is not deployed on public testnet yet. Local gate tests against Blend v2's pinned wasm and a local-network rehearsal are the covered-loan evidence. Recorded public testnet runs cover gate (a) (a direct loan with raw TGATE, not the cover), gate (f) (title mode) and gate (ctl) (issuer controller with a stand-in cover). NOTE is deployed on testnet and its Blend reserve is queued to unlock at `2026-12-26T13:47:55Z`. There is no covered-loan transaction on a public network yet. That 26 December pool's price feed has 7 decimals and it lists the raw shares, so with the frozen contracts it cannot run a covered loan; covered loans will run on a new pool with a price feed of at least 14 decimals.
 
 ## The two-minute route
 

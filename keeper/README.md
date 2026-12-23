@@ -121,11 +121,13 @@ this order:
    auction goes stale, and skips the action without sending. Once the auction
    is stale the `del_auction` rule applies.
 3. **start_auction** only when `KEEPER_RESTART_AUCTIONS=true` (default off),
-   the loan is `Open`, before maturity, has debt, has lost collateral to a
-   partial liquidation, has no live auction (for example after `del_auction`
-   deleted a stale one), and the reserve-path shortfall exceeds the configured
-   spending ceiling. It starts a new 100% user-liquidation auction of all kept
-   NOTE against the cash debt. The keeper then returns to the `settle` rule
+   the loan is `Open`, has debt, has lost collateral to a partial
+   liquidation, and has no live auction (for example after `del_auction`
+   deleted a stale one). Before maturity it starts a new 100% user-liquidation
+   auction of all kept NOTE against the cash debt. At or after maturity it
+   does so only when the reserve-path shortfall exceeds the configured
+   spending ceiling, because a matured loan whose shortfall fits the ceiling
+   can settle without an auction. The keeper then returns to the `settle` rule
    on later cycles and sends `settle` once the decayed bid can be covered. It
    never starts an auction while the setting is off.
 4. **del_auction** when a user-liquidation auction exists and is stale.
@@ -146,12 +148,14 @@ this order:
 
 The rules may emit actions in one pass: syncing first brings losses into the
 shared pool even if settlement later fails; settlement clears a live auction
-itself; a stale auction stays planned after settle so it can proceed if
-settlement is not possible or its simulation fails. When settle fails with
-`TopupTooLow` on a stale auction, `del_auction` deletes it; on the next cycle
-an enabled keeper starts the new 100% auction and later settles once decayed.
-If settle succeeds, the later `del_auction` simulation sees no auction and is
-skipped without sending.
+itself; a stale auction stays planned after settle in the decision, but the
+runner deletes it in the same cycle only when the settle action was rejected
+in simulation with `TopupTooLow`. If settle was sent, failed to send, or was
+rejected for another reason, `del_auction` is skipped and retried next cycle.
+A loan with no settle planned keeps its stale-auction delete. When settle
+fails with `TopupTooLow` on a stale auction, `del_auction` deletes it; on the
+next cycle an enabled keeper starts the new 100% auction and later settles
+once decayed. If settle succeeds, `del_auction` is skipped for that cycle.
 Settlement calls `escrow.settle`; on a decayed partial-liquidation fill the
 escrow invokes the cover's `fill_auction(escrow, amount)` internally, which
 fills the auction and repays any bid in one `submit`, then withdraws the lot
@@ -176,7 +180,7 @@ and optionally `loans`.
 | Deployment file | `KEEPER_DEPLOYMENT` | `--deployment` | repo-root `deployments/<network>.json` (resolved from the compiled module URL, so it works in ESM and from `keeper/dist`) |
 | Keeper key | `KEEPER_SECRET` (S...) or `KEEPER_IDENTITY` | `--identity` | none; one is required |
 | stellar-cli binary | `STELLAR_BIN` | | `stellar` |
-| Max own top-up | `KEEPER_MAX_TOPUP` | `--max-topup` | `0` (never top up) |
+| Max own top-up | `KEEPER_MAX_TOPUP` | `--max-topup` | `0` (never top up). Max own USDC top-up per loan settlement, in stroops; total spending is limited only by the keeper's balance. |
 | Restart stale auctions | `KEEPER_RESTART_AUCTIONS` | `--restart-auctions true\|false` | `false` (never start an auction) |
 | Redeemer candidates | `KEEPER_REDEEMERS` (comma-separated) | | deployment `redeemers` and address values in `roles` |
 | Watch interval | `KEEPER_INTERVAL_MS` | `--interval-ms` | `15000` |
@@ -412,7 +416,7 @@ Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection w
 
 ## Tests
 
-- `npm test` runs 257 Vitest unit tests across 15 files: position/orphan/shortfall rounding,
+- `npm test` runs 265 Vitest unit tests across 16 files: position/orphan/shortfall rounding,
   every decision rule and boundary (including pending redeem readiness, the
   payout-floor log, zero-bid live-auction settle simulation, debt-free
   settlement, opt-in stale-auction restart, degraded redemption skipping,

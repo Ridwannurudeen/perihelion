@@ -1,4 +1,4 @@
-const guarantees = [
+export const guarantees = [
   {
     id: "reserves",
     title: "Buyer and borrower protections",
@@ -113,6 +113,10 @@ const guarantees = [
       [
         "note_b_rate_stays_one_with_zero_l_factor",
         "At a zero borrowing factor, the tested NOTE supply and debt rates stay at one over 100,000 blocks.",
+      ],
+      [
+        "note_burn_from_needs_minter_and_cannot_strand_backing",
+        "A holder or its approved spender cannot burn NOTE without the cover’s signature.",
       ],
     ],
   },
@@ -249,7 +253,7 @@ export default function Security() {
           will behave.
         </p>
         <p>
-          The cases below pair all 51 attack tests with the behavior they check,
+          The cases below pair all 52 attack tests with the behavior they check,
           plus one separate covered-loan repayment test (
           <code>buyer_claim_excludes_deferred_borrower_gated</code>) for GATED
           owed to the borrower. The{" "}
@@ -286,8 +290,15 @@ export default function Security() {
           does not match the latest source everywhere: NOTE is the earlier{" "}
           <code>7ced86fc</code> build, the recorded title-escrow artifact{" "}
           <code>c4e8da4c</code> matched the fixture at <code>1d751e1</code>{" "}
-          while the current fixture is <code>5d5b2b23</code>, and cover,
-          covered escrow and governor are not deployed yet.
+          while the current fixture is <code>5d5b2b23</code>, the issuer
+          controller ran as <code>b62ff3b0</code>, before the rule that only
+          the issuer can lift a freeze (current build{" "}
+          <code>6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522</code>
+          ), and cover, covered escrow and governor are not deployed yet. The 26
+          December pool&apos;s price feed has 7 decimals and it lists the raw
+          shares, so with the frozen contracts it cannot run a covered loan;
+          covered loans will run on a new pool with a price feed of at least 14
+          decimals.
         </p>
       </section>
       <section id="measured">
@@ -397,11 +408,16 @@ export default function Security() {
         </p>
         <p>
           The optional issuer controller lets anyone trigger approval for a
-          registered escrow after the issuer delegates administration. Its
-          testnet run used a stand-in cover. The real cover was tested locally.
-          We have no regulated issuer integration, approval or partnership;
-          WisdomTree and Spiko assessments are written material, not an
-          integration.
+          new registered escrow after the issuer delegates administration.
+          Anyone can approve a new registered escrow once. After an issuer
+          freeze, only the issuer can lift it, and the loan can still be
+          settled. Its testnet run used a stand-in cover and the earlier{" "}
+          <code>b62ff3b0</code> build, before that issuer-only rule; the current
+          build is{" "}
+          <code>6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522</code>
+          . The real cover was tested locally. We have no regulated issuer
+          integration, approval or partnership; WisdomTree and Spiko assessments
+          are written material, not an integration.
         </p>
       </section>
       <section id="keeper">
@@ -434,11 +450,18 @@ export default function Security() {
         <h2>Known limits</h2>
         <h3>Direct destruction of NOTE</h3>
         <p>
-          The low-severity C02 disclosure concerns <code>burn_from</code>. A
-          holder or approved spender can destroy that holder’s NOTE outside the
-          cover’s redemption process. The holder loses the burned value, the
-          matching GATED stays in the cover and other holders’ shares remain
-          unchanged.
+          The low-severity C02 disclosure concerns <code>burn_from</code> in the
+          NOTE build deployed on testnet (<code>7ced86fc</code>). In that build
+          a holder or approved spender can destroy that holder’s NOTE outside
+          the cover’s redemption process. The holder loses the burned value,
+          the matching GATED stays in the cover and other holders’ shares
+          remain unchanged. Current source also requires the cover’s minter
+          signature, so <code>burn_from</code> is refused unless both the
+          minter and the spender authorize it. The tests are{" "}
+          <code>burn_from_requires_minter_and_spender</code>{" "}
+          (<code>contracts/note/src/props.rs</code>) and{" "}
+          <code>note_burn_from_needs_minter_and_cannot_strand_backing</code>{" "}
+          (<code>gates/src/attacks.rs</code>).
         </p>
         <p>
           The immutable testnet NOTE predates stricter amount checks. It rejects

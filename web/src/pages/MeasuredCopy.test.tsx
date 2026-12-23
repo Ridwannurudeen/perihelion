@@ -23,6 +23,13 @@ describe("freeze comparison copy", () => {
     });
   }
 
+  it("shows that the borrower and buyer both sign the draw", () => {
+    const how = renderToStaticMarkup(createElement(How));
+    expect(how).toContain(
+      "The buyer must also sign the exact collateral and draw amounts, and a loan at or past maturity cannot be opened.",
+    );
+  });
+
   it("describes the freeze test as a liquidation and credits the separate repayment test", () => {
     const how = renderToStaticMarkup(createElement(How));
     expect(how).toContain(

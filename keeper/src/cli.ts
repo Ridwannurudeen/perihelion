@@ -96,7 +96,7 @@ Options:
   --deployment <path>          deployments/<network>.json path
   --identity <name>            stellar-cli identity (default: KEEPER_IDENTITY)
   --interval-ms <ms>           watch interval (default: KEEPER_INTERVAL_MS or 15000)
-  --max-topup <stroops>        max own USDC top-up for settle (default: 0)
+  --max-topup <stroops>        max own USDC top-up per loan settlement, in stroops; total spending is limited only by the keeper's balance (default: 0)
   --restart-auctions <bool>    start a new 100% auction after a stale delete (default: false)
 
 Keeper secret: KEEPER_SECRET (S...) or KEEPER_IDENTITY / --identity.

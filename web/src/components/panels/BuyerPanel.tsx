@@ -5,6 +5,7 @@ import {
   approveOpenLoanAsBorrower,
   cancelLoanAction,
   claimLoanAction,
+  extensionRoleConflict,
   invalidateApprovalOnTermsChange,
   openLoanRequest,
   openLoanTermsKey,
@@ -60,9 +61,15 @@ export function BuyerPanel({
   const reserve = parseUnits(reserveInput);
   const days = parseInteger(daysInput, { min: 1, max: 3650 });
   const reservePositive = reserve.ok && reserve.value > 0n;
-  const borrowerKeyHeld =
-    borrowerInput.trim() !== "" &&
-    ctx.wallet.resolveSigner(borrowerInput.trim()) !== null;
+  const borrowerResolvedSigner =
+    borrowerValid
+      ? ctx.wallet.resolveSigner(borrowerInput.trim())
+      : null;
+  const borrowerKeyHeld = borrowerResolvedSigner !== null;
+  const roleConflict = extensionRoleConflict(
+    ctx.wallet.activeSigner,
+    borrowerResolvedSigner,
+  );
   const readiness = ctx.readiness ?? null;
   const originationBlocked =
     readiness !== null && !readiness.origination.ready;
@@ -139,7 +146,8 @@ export function BuyerPanel({
     !days.ok ||
     !approvalCurrent ||
     ctx.pendingKey !== null ||
-    approveBusy;
+    approveBusy ||
+    roleConflict !== null;
 
   const handleApproveTerms = async () => {
     const actionCtx = ctx.actionCtx;
@@ -236,7 +244,12 @@ export function BuyerPanel({
         action: "Open loan (cover.open_loan)",
         actionType: "open_loan",
         sources: ["cover", "pool", "sac"],
-        successSummary: `Buyer reserved ${formatAmount(reserveAmount, "USDC")} for ${shortAddress(signedApproval.terms.borrower, 6, 5)} in a new Funded loan escrow. The issuer must authorize the escrow on GATED and the borrower must open it.`,
+        hint: (decoded) =>
+          (decoded.kind === "host" && decoded.errorName === "Auth.InvalidInput") ||
+          (decoded.kind === "unknown" && /status ERROR/.test(decoded.raw))
+            ? "The borrower approval expired or the buyer account sent another transaction since. Ask the borrower to approve again, then open the loan."
+            : undefined,
+        successSummary: `Buyer reserved ${formatAmount(reserveAmount, "USDC")} for ${shortAddress(signedApproval.terms.borrower, 6, 5)} in a new Funded loan escrow. The issuer must authorize the escrow on GATED, the borrower opens the loan, and the buyer signs that exact draw too.`,
         successDetail: () =>
           `Two independent classic-account sessions: borrower ${signedApproval.borrower} signed the authorization entry, and buyer ${signedApproval.terms.buyer} signed the transaction envelope. Terms: ${formatAmount(signedApproval.terms.reserve, "USDC")} reserve, maturity ${signedApproval.terms.maturity.toString()}.`,
         onSuccess: (out) => {
@@ -313,7 +326,8 @@ export function BuyerPanel({
         <p className="action-copy">
           The buyer reserves USDC for one loan escrow. The reserve can only be
           drawn by this loan. The cover deploys the escrow and registers it as a
-          NOTE holder; the issuer and borrower still have to act. Preset:{" "}
+          NOTE holder; the issuer and borrower still have to act, and the buyer
+          signs that exact draw too. Preset:{" "}
           {DEMO_PRESET.reserve} USDC reserve for the {DEMO_PRESET.collateral}{" "}
           GATED / {DEMO_PRESET.borrow} USDC draw.
         </p>
@@ -321,8 +335,9 @@ export function BuyerPanel({
           <Notice tone="warn" title="Origination is not ready yet">
             {readiness.origination.blockers.join(". ")}. Exit actions on
             existing loans stay available, but opening a new loan waits until
-            the reserve is applied, the cover and governor are deployed and the
-            cover is authorized on GATED.
+            the pool's price feed has at least 14 decimals, the reserve is
+            applied, the cover and governor are deployed and the cover is
+            authorized on GATED.
           </Notice>
         ) : null}
         {snapshot ? (
@@ -491,7 +506,8 @@ export function BuyerPanel({
               !days.ok ||
               !borrowerKeyHeld ||
               ctx.pendingKey !== null ||
-              approveBusy
+              approveBusy ||
+              roleConflict !== null
             }
           >
             {approveBusy ? (
@@ -508,7 +524,8 @@ export function BuyerPanel({
             {approvalNotice ??
               `Borrower ${shortAddress(approvalRecord.approval.borrower, 6, 5)} signed the authorization entry for ${formatAmount(approvalRecord.approval.terms.reserve, "USDC")} reserve, maturity ${approvalRecord.approval.terms.maturity.toString()}.`}{" "}
             Any change to the borrower, reserve or term requires a renewed
-            borrower approval.
+            borrower approval. The authorization lasts about 8 minutes (100
+            ledgers); after that ask the borrower to approve again.
           </Notice>
         ) : null}
         {approvalStale && discardedApproval ? (
@@ -524,6 +541,11 @@ export function BuyerPanel({
         {approvalError ? (
           <Notice tone="error" title="Borrower approval failed">
             {approvalError}
+          </Notice>
+        ) : null}
+        {roleConflict ? (
+          <Notice tone="warn" title="Two extension roles cannot sign together">
+            {roleConflict}
           </Notice>
         ) : null}
         <ActionGate reason={openDecision.reason} />

@@ -431,7 +431,9 @@ export class ActionRunner {
       );
       const summary = onChain?.confirmed
         ? `The transaction reached ${NETWORK_LABEL[this.deps.deployment.network]} but failed on chain: ${onChain.message}`
-        : classification.summary;
+        : hint && refusal
+          ? `${hint} ${classification.summary}`
+          : classification.summary;
       const receipt: ActionReceipt = {
         id: receiptId,
         time: submission.submittedAt ?? this.deps.now(),

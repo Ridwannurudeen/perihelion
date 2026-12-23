@@ -65,8 +65,8 @@ export function prelaunchMessage(input: {
   const closing = loansHaveRun
     ? " You can test the rules of the contracts already there."
     : coverReady
-      ? " Next, we will run four covered loans there: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back."
-      : " Next, we will run four covered loans there: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back. Until then, you can test the rules of the contracts already there.";
+      ? " Next, we will run four covered loans on a new pool with at least a 14-decimal price feed: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back."
+      : " Next, we will run four covered loans on a new pool with at least a 14-decimal price feed: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back. Until then, you can test the rules of the contracts already there.";
   return { title, body: `${presentSentence}${missingSentence}${closing}` };
 }
 
@@ -471,8 +471,12 @@ export function TestnetPreview({
                   <p className="testnet-note">
                     Blend stores the update in temporary storage as{" "}
                     <code>ResInit(NOTE)</code> with a 7-day timestamp timelock.
-                    Until it unlocks, NOTE is not a reserve and the cover cannot
-                    open loans.
+                    Until it unlocks, NOTE is not a reserve. The cover also
+                    needs a pool whose price oracle has at least 14 decimals
+                    {overview.oracle.decimals !== null
+                      ? `; this feed reports ${overview.oracle.decimals}`
+                      : ""}
+                    , and covered loans will run on a new pool.
                   </p>
                   <dl className="testnet-facts">
                     <div>

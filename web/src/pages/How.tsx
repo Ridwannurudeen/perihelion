@@ -98,9 +98,10 @@ export default function How() {
         <h2>Borrow USDC</h2>
         <p>
           Once the issuer authorizes this escrow, the borrower calls{" "}
-          <code>escrow.open</code> and deposits GATED. The escrow checks again
-          that NOTE’s borrowing factor is zero. The cover mints one NOTE per
-          GATED deposited.
+          <code>escrow.open</code> and deposits GATED. The buyer must also sign
+          the exact collateral and draw amounts, and a loan at or past maturity
+          cannot be opened. The escrow checks again that NOTE’s borrowing
+          factor is zero. The cover mints one NOTE per GATED deposited.
         </p>
         <p>
           In one transaction the escrow supplies NOTE to Blend and borrows USDC

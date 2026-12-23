@@ -257,7 +257,13 @@ export default function Docs({
               <th scope="row">Issuer controller</th>
               <td>
                 Optionally takes over asset administration so anyone can
-                authorize an escrow registered by an approved cover.
+                authorize a new escrow registered by an approved cover once.
+                After an issuer freeze, only the issuer can lift it, and the
+                loan can still be settled. The testnet run used the earlier{" "}
+                <code>b62ff3b0</code> build, before that rule; the current build
+                is{" "}
+                <code>6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522</code>
+                .
               </td>
             </tr>
             <tr>
@@ -334,8 +340,8 @@ make test`}</code>
         <p>
           When finished, run <code>bash scripts/local/stop.sh</code> from the
           root. For a separate, scripted rehearsal on port 8020, use{" "}
-          <code>make demo NETWORK=local</code>. Omitting the network option
-          targets testnet.
+          <code>make demo NETWORK=local</code>. You must name the network, local
+          or testnet; without it the command stops.
         </p>
       </section>
       <section id="web">

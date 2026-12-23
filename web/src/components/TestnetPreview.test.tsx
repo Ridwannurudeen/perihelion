@@ -90,7 +90,7 @@ describe("prelaunch panel", () => {
     const html = render();
     expect(html).toContain("The four loans have not run yet.");
     expect(html).toContain(
-      "The lending pool, the test price feed and the receipt contract are on Stellar testnet. The contracts that open covered loans are not. Next, we will run four covered loans there: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back. Until then, you can test the rules of the contracts already there.",
+      "The lending pool, the test price feed and the receipt contract are on Stellar testnet. The contracts that open covered loans are not. Next, we will run four covered loans on a new pool with at least a 14-decimal price feed: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back. Until then, you can test the rules of the contracts already there.",
     );
     expect(html).toContain('href="#live-proof"');
     expect(html).toContain("Try the live contracts");

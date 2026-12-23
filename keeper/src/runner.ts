@@ -24,7 +24,12 @@ import {
   type LoanState,
   type RuleSet,
 } from "./domain.js";
-import { executeAction, type ActionOutcome, type ExecutorContext } from "./executor.js";
+import {
+  executeAction,
+  isTopupTooLow,
+  type ActionOutcome,
+  type ExecutorContext,
+} from "./executor.js";
 import { errorMessage, type Logger } from "./logger.js";
 
 export interface KeeperRuntime {
@@ -193,8 +198,26 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
     action: Extract<KeeperAction, { kind: "sync_orphans" | "settle" }>;
     outcome: ActionOutcome;
   }> = [];
+  const settleOutcomes = new Map<string, ActionOutcome>();
   for (const action of loanActions) {
+    if (action.kind === "del_auction") {
+      const settleOutcome = settleOutcomes.get(action.escrow);
+      if (settleOutcome !== undefined) {
+        const topupRejected =
+          settleOutcome.status === "simulation_rejected" &&
+          isTopupTooLow(settleOutcome.error);
+        if (!topupRejected) {
+          logger.warn(
+            `decision action=del_auction escrow=${action.escrow} skipped=true reason="settle ${settleOutcome.status} this cycle; keep the live auction and retry del_auction next cycle"`,
+          );
+          continue;
+        }
+      }
+    }
     const outcome = await runAction(action);
+    if (action.kind === "settle") {
+      settleOutcomes.set(action.escrow, outcome);
+    }
     if (action.kind === "sync_orphans" || action.kind === "settle") {
       orphanSensitive.push({ action, outcome });
     }

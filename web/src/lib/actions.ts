@@ -329,13 +329,26 @@ export async function signCoSignerEntries<T>(
   }
 }
 
-/** A failed simulation or transaction caused by a missing storage footprint. */
-export function isFootprintMissError(message: string): boolean {
-  return (
-    /Error\(Storage,\s*MissingValue\)/i.test(message) ||
-    /footprint/i.test(message) ||
-    /read.?write.*missing/i.test(message)
-  );
+export const EXTENSION_ROLE_CONFLICT_MESSAGE =
+  "Varial can only sign for its active account, so it cannot sign for both buyer and borrower here. Use a local or imported key for one of the two roles.";
+
+/**
+ * Two extension-backed roles in one browser cannot complete a two-party flow:
+ * the extension signs only for its active account and there is no pause to
+ * switch accounts between the borrower's and the buyer's steps.
+ */
+export function extensionRoleConflict(
+  active: FullSigner | null | undefined,
+  other: FullSigner | null | undefined,
+): string | null {
+  if (
+    active?.kind === "freighter" &&
+    other?.kind === "freighter" &&
+    active.address !== other.address
+  ) {
+    return EXTENSION_ROLE_CONFLICT_MESSAGE;
+  }
+  return null;
 }
 
 async function resimulateApprovedOpenLoan(
@@ -670,15 +683,19 @@ export async function submitApprovedOpenLoan(
   // Re-simulate the signed approval before sending so a new loan landing
   // first, which moves the global loan_at index, gets a fresh footprint. The
   // per-buyer escrow address and the borrower's signed auth entry stay valid.
-  const sendFresh = async (): Promise<TxOutcome<string>> => {
-    const fresh = await resimulateApprovedOpenLoan(approval, client);
-    return submitAssembled(Promise.resolve(fresh), ctx);
-  };
+  const fresh = await resimulateApprovedOpenLoan(approval, client);
   try {
-    return await sendFresh();
+    return await submitAssembled(Promise.resolve(fresh), ctx);
   } catch (error) {
-    if (!isFootprintMissError(extractErrorMessage(error))) throw error;
-    return sendFresh();
+    if (error instanceof OnChainActionError && error.confirmed) {
+      throw new OnChainActionError(
+        `${error.message} Another loan may have landed first. Nothing was reserved; ask the borrower to approve again, then retry.`,
+        error.hash,
+        error.ledger,
+        true,
+      );
+    }
+    throw error;
   }
 }
 

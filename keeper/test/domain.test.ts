@@ -526,22 +526,39 @@ describe("start_auction rule after a stale auction delete", () => {
     expect(actions[0]?.reason).toContain("settle once it decays");
   });
 
-  it("does not restart a matured loan, a live auction, or a shortfall within the ceiling", () => {
-    const matured = evaluateLoan(
-      loan({ ...partial(), maturity: NOW }),
-      context({ policy: { maxTopup: 0n, restartAuctions: true } }),
-    );
-    expect(matured.actions.map((action) => action.kind)).not.toContain("start_auction");
+  it("does not restart with a live auction or a matured loan whose shortfall fits the ceiling", () => {
     const live = evaluateLoan(
       loan({ ...partial(), auction: { block: LEDGER - 600 } }),
       context({ policy: { maxTopup: 0n, restartAuctions: true } }),
     );
     expect(live.actions.map((action) => action.kind)).not.toContain("start_auction");
-    const funded = actionsOf(
+
+    const maturedFits = evaluateLoan(
+      loan({ ...partial(), maturity: NOW, keeperCashBalance: 1_000n }),
+      context({ policy: { maxTopup: 1_000n, restartAuctions: true } }),
+    );
+    expect(maturedFits.actions.map((action) => action.kind)).not.toContain(
+      "start_auction",
+    );
+    expect(maturedFits.notes.join(" ")).toContain("matured loan shortfall");
+  });
+
+  it("restarts before maturity even when the shortfall fits the ceiling", () => {
+    const actions = actionsOf(
       loan({ ...partial(), keeperCashBalance: 1_000n }),
       context({ policy: { maxTopup: 1_000n, restartAuctions: true } }),
     );
-    expect(funded.map((action) => action.kind)).not.toContain("start_auction");
+    expect(actions).toMatchObject([{ kind: "start_auction", percent: 100 }]);
+    expect(actions[0]?.reason).toContain("before maturity");
+  });
+
+  it("restarts a matured loan when the shortfall exceeds the ceiling", () => {
+    const actions = actionsOf(
+      loan({ ...partial(), maturity: NOW }),
+      context({ policy: { maxTopup: 0n, restartAuctions: true } }),
+    );
+    expect(actions).toMatchObject([{ kind: "start_auction", percent: 100 }]);
+    expect(actions[0]?.reason).toContain("matured loan");
   });
 
   it("settles a live restarted auction with the decayed bid simulation", () => {

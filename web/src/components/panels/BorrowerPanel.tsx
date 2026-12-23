@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
   drawPreviewKey,
+  extensionRoleConflict,
   openEscrowAction,
   previewOpenEscrow,
   repayLoanAction,
@@ -12,6 +13,7 @@ import {
   formatAmount,
   formatUnits,
   parseUnits,
+  shortAddress,
 } from "../../lib/format";
 import { auctionWindow } from "../../lib/auction";
 import { DEMO_PRESET, canOpen, canRepay, canWithdrawGated } from "../../lib/roles";
@@ -158,6 +160,13 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
   const openPending = ctx.pendingKey === openKey;
   const repayPending = ctx.pendingKey === repayKey;
 
+  const buyerSigner = loan ? ctx.wallet.resolveSigner(loan.loan.buyer) : null;
+  const buyerKeyMissing = Boolean(loan) && buyerSigner === null;
+  const roleConflict = extensionRoleConflict(
+    ctx.wallet.activeSigner,
+    buyerSigner,
+  );
+
   const openDisabled =
     !openDecision.allowed ||
     !ctx.actionCtx ||
@@ -167,6 +176,8 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
     collateralZero ||
     borrowZero ||
     Boolean(borrowTooHigh) ||
+    !buyerSigner ||
+    roleConflict !== null ||
     ctx.pendingKey !== null;
 
   const repayDisabled =
@@ -180,7 +191,19 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
   const handleOpen = async (event: FormEvent) => {
     event.preventDefault();
     const actionCtx = ctx.actionCtx;
-    if (!actionCtx || !escrow || !collateral.ok || !borrow.ok) return;
+    if (
+      !actionCtx ||
+      !escrow ||
+      !collateral.ok ||
+      !borrow.ok ||
+      !loan ||
+      !buyerSigner ||
+      roleConflict !== null
+    ) {
+      return;
+    }
+    const borrowerAddress = loan.loan.borrower;
+    const buyerAddress = buyerSigner.address;
     await ctx.performAction(
       {
         key: openKey,
@@ -188,9 +211,9 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
         role,
         action: "Open loan",
         sources: ["escrow", "pool", "note", "sac"],
-        successSummary: `Borrower posted ${formatAmount(collateral.value, "GATED")}, the cover minted the same NOTE as collateral, and Blend lent ${formatAmount(borrow.value, "USDC")}. The loan is now Open.`,
+        successSummary: `Borrower ${shortAddress(borrowerAddress, 6, 5)} posted ${formatAmount(collateral.value, "GATED")} and buyer ${shortAddress(buyerAddress, 6, 5)} signed this exact draw; the cover minted the same NOTE as collateral, and Blend lent ${formatAmount(borrow.value, "USDC")}. The loan is now Open.`,
         successDetail: () =>
-          "Repay in USDC to close it normally; GATED stays in the escrow until settlement.",
+          `Signers: borrower ${borrowerAddress} and buyer ${buyerAddress}. Repay in USDC to close it normally; GATED stays in the escrow until settlement.`,
       },
       () =>
         openEscrowAction(actionCtx, escrow, {
@@ -374,6 +397,22 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
           </Field>
         </div>
         <ActionGate reason={openDecision.reason} />
+        {buyerKeyMissing ? (
+          <Notice tone="warn" title="Buyer co-signature needed">
+            The buyer must co-sign this draw. This browser does not hold the
+            buyer key; set it on the Buyer role.
+          </Notice>
+        ) : buyerSigner ? (
+          <p className="field-hint">
+            The buyer {buyerSigner.address} will sign this exact draw with this
+            click.
+          </p>
+        ) : null}
+        {roleConflict ? (
+          <Notice tone="warn" title="Two extension roles cannot sign together">
+            {roleConflict}
+          </Notice>
+        ) : null}
         {!loan ? <p className="gate-reason">Select a Funded loan first.</p> : null}
         <button type="submit" className="btn btn-primary btn-block" disabled={openDisabled}>
           {openPending ? <Spinner label="Opening loan…" /> : "Open loan"}

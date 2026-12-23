@@ -20,7 +20,7 @@ const transactions = [
   ],
   [
     "Issuer control",
-    "A stranger authorized a registered escrow on the TCTL test asset using a stand-in cover. The issuer later regained admin control.",
+    "A stranger authorized a registered escrow once on the TCTL test asset using a stand-in cover. After an issuer freeze only the issuer can lift it, and the loan can still be settled. The testnet controller was the earlier b62ff3b0 build, before that rule (current build 6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522). The issuer later regained admin control.",
     "47dfb1240c82b7f5c936afd63d4264af07f2f4a8d81d643dd8f28baf64ee50bf",
   ],
   [
@@ -51,7 +51,7 @@ const PENDING_STATES: Record<string, string> = {
   authorization:
     "Not recorded in the evidence file. The issuer must authorize the cover on GATED before origination.",
   origination:
-    "Not recorded in the evidence file. Waits on the applied NOTE reserve, deployed cover and governor, and cover authorization.",
+    "Not recorded in the evidence file. Waits on a pool with a price feed of at least 14 decimals, the applied NOTE reserve, deployed cover and governor, and cover authorization.",
 };
 
 const SHORT_MONTHS = [
@@ -343,9 +343,10 @@ export default function Status({ rawEvidence, rawDeployment }: StatusProps) {
               ) : (
                 "The receipt reserve on our first pool can be applied after the reserve unlock."
               )}{" "}
-              The team must then apply the reserve, upload the escrow code and
-              deploy the governor and cover. The cover creates an escrow for
-              each new loan.
+              That pool&apos;s price feed has 7 decimals and it lists the raw
+              shares, so with these contracts it cannot run a covered loan.
+              Covered loans will run on a new pool with a price feed of at
+              least 14 decimals.
             </p>
             <p>
               The covered loan flow and keeper have run on a local network only
@@ -376,21 +377,20 @@ export default function Status({ rawEvidence, rawDeployment }: StatusProps) {
               </td>
             </tr>
             <tr>
-              <th scope="row">
-                {unlockAt ? unlockDayLabel(unlockAt, 1) : "After the request"}
-              </th>
+              <th scope="row">Next</th>
               <td>
-                Complete the redemption once 17,280 ledgers have passed, about
-                24 hours after the redemption request. The ledger count
-                determines readiness, so the exact time can change.
+                Four covered loans on a new pool with a 14-decimal price feed
+                that we deploy ourselves from unmodified Blend v2 files: one
+                repaid, one liquidated, one with its shares frozen, one with its
+                shares taken back.
               </td>
             </tr>
             <tr>
-              <th scope="row">Next</th>
+              <th scope="row">After the request</th>
               <td>
-                Four covered loans on a pool we deploy ourselves from unmodified
-                Blend v2 files: one repaid, one liquidated, one with its shares
-                frozen, one with its shares taken back.
+                Complete the redemption about 24 hours after the redemption
+                request, once 17,280 ledgers have passed. The ledger count
+                determines readiness, so the exact time can change.
               </td>
             </tr>
           </tbody>

@@ -680,4 +680,54 @@ describe("market readiness states", () => {
       "NOTE lending factor is unknown",
     );
   });
+
+  it("blocks origination when the price feed has fewer than 14 decimals or is unknown", () => {
+    const base = {
+      deployed: {
+        pool: true,
+        note: true,
+        cover: true,
+        governor: true,
+        oracle: true,
+        titleDesk: true,
+      },
+      noteReserve: { applied: appliedReserve(), queued: null },
+      coverAuthorized: true,
+    };
+    const seven = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({
+        ...base,
+        oracle: { base: null, decimals: 7, resolution: 300, prices: [] },
+      }),
+      market: null,
+    });
+    expect(seven.origination.ready).toBe(false);
+    expect(seven.origination.blockers).toContain(
+      "Pool oracle has 7 decimals; the cover needs at least 14",
+    );
+
+    const unknown = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({
+        ...base,
+        oracle: { base: null, decimals: null, resolution: 300, prices: [] },
+      }),
+      market: null,
+    });
+    expect(unknown.origination.ready).toBe(false);
+    expect(unknown.origination.blockers).toContain(
+      "Pool oracle decimals are unknown",
+    );
+
+    const fourteen = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({
+        ...base,
+        oracle: { base: null, decimals: 14, resolution: 300, prices: [] },
+      }),
+      market: null,
+    });
+    expect(fourteen.origination.ready).toBe(true);
+  });
 });

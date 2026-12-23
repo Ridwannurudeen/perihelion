@@ -56,6 +56,19 @@ describe("discoverLoans", () => {
     expect(probes).toBe(1);
   });
 
+  it("rejects when loan_at fails instead of treating it as the end of the list", async () => {
+    await expect(
+      discoverLoans({
+        cover: COVER,
+        loanAt: async (index) => {
+          if (index === 0) return contract(1);
+          throw new Error("fetch failed");
+        },
+        isEscrow: async () => false,
+      }),
+    ).rejects.toThrow("fetch failed");
+  });
+
   it("rejects an invalid escrow id returned by loan_at", async () => {
     await expect(
       discoverLoans({

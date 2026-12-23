@@ -827,14 +827,18 @@ describe("generated evidence parser", () => {
     expect(rendered).toContain(
       "The issuer must authorize the cover on GATED before origination.",
     );
-    expect(rendered).toContain("Waits on the applied NOTE reserve");
+    expect(rendered).toContain(
+      "Waits on a pool with a price feed of at least 14 decimals",
+    );
     expect(rendered).toContain("The demonstration is pending");
     expect(rendered).toContain("evidence is for local, not testnet");
     expect(rendered).not.toContain("Applied. NOTE");
     expect(rendered).not.toContain("Deployed live.");
     expect(rendered).not.toContain("Authorized. The issuer authorized");
     expect(rendered).not.toContain("Originated. Loan A");
-    expect(rendered).toContain("The team must then apply the reserve");
+    expect(rendered).toContain(
+      "so with these contracts it cannot run a covered loan. Covered loans will run on a new pool with a price feed of at least 14 decimals.",
+    );
     expect(rendered).toContain(
       "The covered loan flow and keeper have run on a local network only",
     );

@@ -502,51 +502,52 @@ export function participantChecklist(
   const cancelled =
     input.loanStatus === "Settled" && amountsKnown && !drawn;
 
+  const drawTitle = "Borrower posts GATED; buyer signs the same draw";
   const draw: ParticipantStep = !opened
     ? {
         id: "draw",
-        title: "Borrower posts GATED and draws USDC",
+        title: drawTitle,
         owner: "borrower",
         state: "todo",
         detail:
-          "Open the loan with the 20 GATED collateral / 17 USDC draw preset after issuer approval.",
+          "Open the loan with the 20 GATED collateral / 17 USDC draw preset after issuer approval. The buyer signs the same draw.",
       }
     : !amountsKnown
       ? {
           id: "draw",
-          title: "Borrower posts GATED and draws USDC",
+          title: drawTitle,
           owner: "borrower",
           state: "unknown",
           detail:
-            "The recorded borrow and collateral amounts could not be read, so a cancellation cannot be distinguished from a drawn loan.",
+            "The recorded borrow and collateral amounts could not be read, so a cancellation cannot be distinguished from a drawn loan; if a draw happened, the borrower posted GATED and the buyer signed the same draw.",
         }
       : cancelled
         ? {
             id: "draw",
-            title: "Borrower posts GATED and draws USDC",
+            title: drawTitle,
             owner: "borrower",
             state: "blocked",
             detail:
-              "The loan was cancelled while Funded: the borrower never posted GATED or drew USDC.",
+              "The loan was cancelled while Funded: the borrower never posted GATED, the buyer never signed a draw, and no USDC was drawn.",
           }
         : drawn
           ? {
               id: "draw",
-              title: "Borrower posts GATED and draws USDC",
+              title: drawTitle,
               owner: "borrower",
               state: "done",
               detail:
                 input.loanStatus === "Open"
-                  ? "The loan is open: GATED is in escrow and Blend lent USDC."
-                  : "The loan was drawn and is now settled.",
+                  ? "The loan is open: the borrower posted GATED, the buyer signed the same draw, and Blend lent USDC."
+                  : "The borrower posted GATED, the buyer signed the same draw, and the loan was drawn and is now settled.",
             }
           : {
               id: "draw",
-              title: "Borrower posts GATED and draws USDC",
+              title: drawTitle,
               owner: "borrower",
               state: "todo",
               detail:
-                "Open the loan with the 20 GATED collateral / 17 USDC draw preset after issuer approval.",
+                "Open the loan with the 20 GATED collateral / 17 USDC draw preset after issuer approval. The buyer signs the same draw.",
             };
 
   const claimsKnown =

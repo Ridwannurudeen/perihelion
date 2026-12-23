@@ -92,7 +92,7 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
         sources: ["escrow", "cover", "pool", "note", "sac"],
         hint: (decoded) =>
           decoded.errorName === "AuctionDecaying" && window
-            ? `EscrowError.AuctionDecaying: the pool is not active and the live auction's bid has decayed. Ordinary settlement goes stale at ledger ${window.staleAt}; a qualifying bad-debt cover fill can still run.`
+            ? `EscrowError.AuctionDecaying: the pool is not active and the live auction's bid has decayed. The auction goes stale at ledger ${window.staleAt}, and ordinary settlement works from then; a qualifying bad-debt cover fill can still run before that.`
             : undefined,
         successSummary: (result) => settlementSummary(result),
         successDetail: () =>

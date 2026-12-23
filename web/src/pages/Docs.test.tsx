@@ -87,6 +87,14 @@ describe("docs addresses", () => {
     );
   });
 
+  it("tells developers that the network must be named explicitly", () => {
+    const html = renderToStaticMarkup(createElement(Docs, { rawDeployment: raw }));
+    expect(html).toContain(
+      "You must name the network, local or testnet; without it the command stops.",
+    );
+    expect(html).not.toContain("Omitting the network option targets testnet.");
+  });
+
   it("shows no invented ids when the deployment file has no addresses", () => {
     const html = renderToStaticMarkup(createElement(Docs, { rawDeployment: {} }));
     expect(html).toContain("The deployment file has no contract addresses yet.");

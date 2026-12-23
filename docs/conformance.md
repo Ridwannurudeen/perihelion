@@ -2,7 +2,7 @@
 
 **Status:** an executable reference suite and a **proposed integration practice** for restricted-collateral lending on unmodified Blend v2. It has **no official Stellar standard or SEP status**; it is not a ratified test suite, certification or issuer approval.
 
-The suite answers nine integration questions plus the matched Priority 4 controls. Every result below is a **local gate test** against Blend v2's unmodified wasm pinned in `blend-wasm/` unless marked otherwise. The public testnet covered market is not deployed yet: NOTE is deployed, the NOTE reserve is queued to unlock `2026-12-26T13:47:55Z`, and the cover, covered escrow and governor are not on testnet (see [docs/integration.md](integration.md#3-version-and-artifact-compatibility)). No public covered-loan testnet result is claimed here.
+The suite answers nine integration questions plus the matched Priority 4 controls. Every result below is a **local gate test** against Blend v2's unmodified wasm pinned in `blend-wasm/` unless marked otherwise. The public testnet covered market is not deployed yet: NOTE is deployed, the NOTE reserve is queued to unlock `2026-12-26T13:47:55Z`, and the cover, covered escrow and governor are not on testnet (see [docs/integration.md](integration.md#3-version-and-artifact-compatibility)). The 26 December pool's price feed has 7 decimals and it lists the raw shares, so with the frozen contracts it cannot run a covered loan; covered loans will run on a new pool with a price feed of at least 14 decimals. No public covered-loan testnet result is claimed here.
 
 ## 1. The questions an issuer or lending protocol can ask
 
