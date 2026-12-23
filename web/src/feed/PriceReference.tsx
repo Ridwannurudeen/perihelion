@@ -1,0 +1,107 @@
+/**
+ * Reference price panel for the page. The web owner places this component; it
+ * reads the price on mount and never renders a saved or previous price as
+ * live. A failed or pending read shows a plain message with no price.
+ */
+
+import { useEffect, useState } from "react";
+import {
+  readUspcReference,
+  type ReferencePriceState,
+} from "./reference";
+
+export type ReferencePriceLoader = (
+  signal: AbortSignal,
+) => Promise<ReferencePriceState>;
+
+const defaultLoader: ReferencePriceLoader = (signal) =>
+  readUspcReference({ signal });
+
+export function PriceReferencePanel({
+  state,
+}: {
+  state: ReferencePriceState;
+}) {
+  if (state.status === "loading") {
+    return (
+      <section className="price-reference" aria-label="USPC reference price">
+        <h2>USPC NAV reference price</h2>
+        <p className="price-reference-message">
+          Reading the USPC NAV from Chainlink on Stellar testnet.
+        </p>
+      </section>
+    );
+  }
+  if (state.status === "unavailable") {
+    return (
+      <section className="price-reference" aria-label="USPC reference price">
+        <h2>USPC NAV reference price</h2>
+        <p className="price-reference-message">{state.message}</p>
+      </section>
+    );
+  }
+  return (
+    <section className="price-reference" aria-label="USPC reference price">
+      <h2>USPC NAV reference price</h2>
+      <p className="price-reference-value">${state.price} USD</p>
+      <dl className="price-reference-details">
+        <div>
+          <dt>Age</dt>
+          <dd>{state.ageLabel}</dd>
+        </div>
+        <div>
+          <dt>Source</dt>
+          <dd>{state.source} on Stellar testnet</dd>
+        </div>
+        <div>
+          <dt>Contract</dt>
+          <dd>
+            <code>{state.sourceContract}</code>
+          </dd>
+        </div>
+      </dl>
+      {state.fresh ? null : (
+        <p className="price-reference-warning">
+          This price is older than 24 hours. The guarded feed would refuse it.
+        </p>
+      )}
+      <p className="price-reference-note">
+        Read live from Stellar testnet by simulation. This is a reference price
+        only. Test share. Its price is copied from USPC, a different fund,
+        through one Chainlink source.
+      </p>
+    </section>
+  );
+}
+
+export function PriceReference({
+  loader = defaultLoader,
+}: {
+  loader?: ReferencePriceLoader;
+}) {
+  const [state, setState] = useState<ReferencePriceState>({
+    status: "loading",
+  });
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    setState({ status: "loading" });
+    loader(controller.signal)
+      .then((next) => {
+        if (active) setState(next);
+      })
+      .catch(() => {
+        if (active) {
+          setState({
+            status: "unavailable",
+            message: "Stellar testnet did not answer, so no live price is shown.",
+          });
+        }
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [loader]);
+  return <PriceReferencePanel state={state} />;
+}
