@@ -15,3 +15,5 @@ state/
 *.recovery.jsonl
 __pycache__/
 test-tmp/
+cargo-target/
+receipts/
