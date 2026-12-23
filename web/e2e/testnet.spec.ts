@@ -155,7 +155,7 @@ test("deterministic RPC fixtures exercise the actual app routing and readiness s
   );
   await page.locator(".contract-details summary").click();
   await expect(page.locator(".deployment-readiness-card")).toContainText(
-    "waiting · after 26 Dec unlock",
+    "not deployed · needs a new pool",
   );
   await expect(page.locator(".deployment-card")).toBeVisible();
   // Title tab keeps its role selector during the prelaunch state.
@@ -179,7 +179,7 @@ test("deterministic RPC fixtures exercise the actual app routing and readiness s
   await open("partial");
   await page.locator(".contract-details summary").click();
   await expect(page.locator(".deployment-readiness-card")).toContainText(
-    "not deployed yet",
+    "not deployed · needs a new pool",
   );
 
   await open("operational");

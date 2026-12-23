@@ -101,6 +101,7 @@ describe("deployment state copy", () => {
   it("labels planned contracts without explorer links until they deploy", () => {
     const deployment: Deployment = {
       ...DEPLOYMENT,
+      noteReserve: { unlockAt: "2026-12-26T13:47:55Z" },
       contracts: {
         ...DEPLOYMENT.contracts,
         governor: "CAV65UVWOSUBTY3FOKTKTZD3AJ3XYCQXPCV32WRUSMILME3OVN3HV6OS",
@@ -126,6 +127,7 @@ describe("deployment state copy", () => {
       }),
     );
     expect(rendered).toContain("planned address · not deployed yet");
+    expect(rendered).not.toContain("26 Dec");
     expect(rendered).toContain("Planned addresses are not on chain yet.");
     expect(rendered).not.toContain(
       `https://stellar.expert/explorer/testnet/contract/${deployment.contracts.cover}`,
