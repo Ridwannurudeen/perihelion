@@ -1,11 +1,29 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkDocs } from "./check-docs.mjs";
+import {
+  checkDocs,
+  formatFailureLines,
+  loadSourceTestData,
+} from "./check-docs.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const SOURCE = loadSourceTestData(ROOT, {
+  read(rel) {
+    const full = path.join(ROOT, rel);
+    return existsSync(full) ? readFileSync(full, "utf8") : null;
+  },
+});
 const BASE = await checkDocs();
 
 function readDoc(rel) {
@@ -24,14 +42,26 @@ async function addedFailure(rel, addedLine, messageRe, options = {}) {
   return { result, newFailures };
 }
 
-test("baseline findings are only in recorded evidence files", () => {
+test("baseline findings are only the uncommitted live market records and the uncorrected gate line", () => {
   for (const line of BASE.failures) {
-    assert.match(
+    if (/^docs\/(?:judges\.md|testnet\/covered-market\.md):/.test(line)) continue;
+    assert.equal(
       line,
-      /^docs\/(?:GATES\.md|testnet\/gate-(?:a|f|ctl)\.md):/,
-      `unexpected non-recorded-evidence finding: ${line}`,
+      "docs/testnet/gate-a.md:58: named file gate_a.log does not exist",
+      `unexpected finding: ${line}`,
     );
   }
+});
+
+test("the same finding is listed once and output is capped at 20 lines per file", () => {
+  assert.equal(new Set(BASE.failures).size, BASE.failures.length);
+  assert.ok(BASE.failures.some((line) => line.startsWith("docs/testnet/covered-market.md:")));
+  const covered = BASE.failures.filter((line) => line.startsWith("docs/testnet/covered-market.md:"));
+  assert.ok(covered.length > 20);
+  const formatted = formatFailureLines(BASE.failures);
+  const coveredPrinted = formatted.filter((line) => line.startsWith("docs/testnet/covered-market.md:"));
+  assert.equal(coveredPrinted.length, 21);
+  assert.match(coveredPrinted[20], /^docs\/testnet\/covered-market\.md: and \d+ more$/);
 });
 
 test("fails an unrecorded transaction hash", async () => {
@@ -114,43 +144,106 @@ test("fails a missing test name", async () => {
   );
 });
 
-test("fails a wrong total gate test count", async () => {
-  await addedFailure(
+test("fails a wrong total gate test count and names the sentence", async () => {
+  const wrong = SOURCE.totalGates + 1;
+  const { result } = await addedFailure(
     "README.md",
-    "The suite has 265 gate tests.",
-    /test count 265 for gates differs from source \(264\)/,
+    `The suite has ${wrong} gate tests.`,
+    new RegExp(`test count ${wrong} for gates differs from source \\(${SOURCE.totalGates}\\)`),
   );
+  const line = result.failures.find((entry) => entry.includes(`test count ${wrong} for gates`));
+  assert.ok(line.includes(`change the sentence: "The suite has ${wrong} gate tests."`), line);
 });
 
 test("fails a wrong contract unit test count", async () => {
+  const wrong = SOURCE.totalContracts + 1;
   await addedFailure(
     "README.md",
-    "The contracts have 93 contract unit tests.",
-    /test count 93 for contracts differs from source \(92\)/,
+    `The contracts have ${wrong} contract unit tests.`,
+    new RegExp(`test count ${wrong} for contracts differs from source \\(${SOURCE.totalContracts}\\)`),
   );
 });
 
 test("fails a wrong per-file test count", async () => {
+  const actual = SOURCE.byFile.get("gates/src/attacks.rs");
+  const wrong = actual + 1;
   await addedFailure(
     "README.md",
-    "`gates/src/attacks.rs` (53 tests) cover the attacks.",
-    /test count 53 for gates\/src\/attacks\.rs differs from source \(52\)/,
+    `\`gates/src/attacks.rs\` (${wrong} tests) cover the attacks.`,
+    new RegExp(`test count ${wrong} for gates/src/attacks\\.rs differs from source \\(${actual}\\)`),
   );
 });
 
 test("fails a wrong crate test count", async () => {
+  const actual = SOURCE.byCrate.get("contracts/title-escrow");
+  const wrong = actual + 1;
   await addedFailure(
     "README.md",
-    "`contracts/title-escrow` tests (22) cover the escrow.",
-    /test count 22 for contracts\/title-escrow differs from source \(21\)/,
+    `\`contracts/title-escrow\` tests (${wrong}) cover the escrow.`,
+    new RegExp(`test count ${wrong} for contracts/title-escrow differs from source \\(${actual}\\)`),
   );
 });
 
 test("fails a wrong property plus deterministic test count", async () => {
+  const actual = SOURCE.byFile.get("gates/src/invariants.rs");
+  const wrong = actual + 1;
+  const property = Math.floor(wrong / 2);
+  const deterministic = wrong - property;
   await addedFailure(
     "README.md",
-    "five property tests plus four deterministic cases in `gates/src/invariants.rs`",
-    /test count 9 for gates\/src\/invariants\.rs differs from source \(8\)/,
+    `${property} property tests plus ${deterministic} deterministic cases in \`gates/src/invariants.rs\``,
+    new RegExp(`test count ${wrong} for gates/src/invariants\\.rs differs from source \\(${actual}\\)`),
+  );
+});
+
+test("counts are read from source: 289 gate tests in a tree give 289 and flag the stale sentences", async () => {
+  const temp = mkdtempSync(path.join(os.tmpdir(), "check-docs-289-"));
+  try {
+    mkdirSync(path.join(temp, "gates", "src"), { recursive: true });
+    writeFileSync(path.join(temp, "gates", "Cargo.toml"), '[package]\nname = "gates"\n');
+    const tests = Array.from({ length: 289 }, (_, i) => `#[test]\nfn synthetic_${i}() {}`).join("\n");
+    writeFileSync(path.join(temp, "gates", "src", "lib.rs"), tests);
+    const synthetic = loadSourceTestData(temp, {
+      read(rel) {
+        const full = path.join(temp, rel);
+        return existsSync(full) ? readFileSync(full, "utf8") : null;
+      },
+    });
+    assert.equal(synthetic.totalGates, 289);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+  const extra = Array.from(
+    { length: 25 },
+    (_, i) => `#[test]\nfn price_feed_overlay_${i}() {}`,
+  ).join("\n");
+  const expected = SOURCE.totalGates + 25;
+  const result = await checkDocs({
+    files: { "gates/src/price_feed_overlay.rs": extra },
+  });
+  const countFailures = result.failures.filter((line) =>
+    line.includes(`differs from source (${expected})`),
+  );
+  const staleFiles = new Set(countFailures.map((line) => line.split(":")[0]));
+  for (const file of [
+    "README.md",
+    "AGENTS.md",
+    "docs/conformance.md",
+    "docs/reference.md",
+    "docs/submission.md",
+  ]) {
+    assert.ok(staleFiles.has(file), `expected a stale gate count finding in ${file}`);
+  }
+  for (const line of countFailures) {
+    assert.match(line, /change the sentence: "/, line);
+  }
+  assert.ok(
+    countFailures.some(
+      (line) =>
+        line.startsWith("README.md:11:") &&
+        line.includes('change the sentence: "The 264-test suite runs against Blend\'s own contract files."'),
+    ),
+    countFailures.join("\n"),
   );
 });
 
@@ -240,6 +333,124 @@ test("fails guaranteed", async () => {
     "README.md",
     "Returns are guaranteed.",
     /uses a forbidden guarantee word \("guaranteed"\)/,
+  );
+});
+
+test("allows guaranteed when the same sentence denies it", async () => {
+  const original = readDoc("README.md");
+  const result = await checkDocs({
+    files: {
+      "README.md": `${original}
+No guaranteed price, return or share delivery.
+The return is not guaranteed.
+This is not a guaranteed exit price or return.
+Payouts are never guaranteed by this design.`,
+    },
+  });
+  const newFailures = result.failures.filter((line) => !BASE.failures.includes(line));
+  assert.deepEqual(newFailures, []);
+});
+
+test("refuses guaranteed when the denial is in a different sentence", async () => {
+  await addedFailure(
+    "README.md",
+    "The fee is not zero. Returns are guaranteed.",
+    /uses a forbidden guarantee word \("guaranteed"\)/,
+  );
+});
+
+test("accepts only the old gate statements named in GATES-notes.md", async () => {
+  assert.ok(BASE.acceptedOldLines.includes("docs/GATES.md:3"));
+  assert.ok(BASE.acceptedOldLines.includes("docs/testnet/gate-a.md:70"));
+  assert.ok(BASE.acceptedOldLines.includes("docs/testnet/gate-a.md:78"));
+  assert.ok(BASE.acceptedOldLines.includes("docs/testnet/gate-ctl.md:112"));
+  assert.ok(BASE.acceptedOldLines.includes("docs/testnet/gate-f.md:80"));
+  assert.ok(BASE.acceptedOldLines.includes("docs/testnet/gate-f.md:88"));
+  assert.ok(BASE.accepted.some((line) => line.startsWith("docs/GATES.md:3:")));
+  assert.ok(BASE.failures.includes("docs/testnet/gate-a.md:58: named file gate_a.log does not exist"));
+  assert.equal(BASE.failures.some((line) => line.startsWith("docs/GATES.md:")), false);
+  const notes = readDoc("docs/GATES-notes.md")
+    .split("\n")
+    .filter((line) => !line.includes("`docs/GATES.md:3`"))
+    .join("\n");
+  const result = await checkDocs({ files: { "docs/GATES-notes.md": notes } });
+  assert.ok(
+    result.failures.some((line) => line.startsWith("docs/GATES.md:3: named file testnet.contracts.json")),
+    result.failures.join("\n"),
+  );
+});
+
+test("a new wrong count in a recorded gate file still fails", async () => {
+  const actual = SOURCE.byPackage.get("title-desk");
+  const wrong = actual + 1;
+  await addedFailure(
+    "docs/testnet/gate-f.md",
+    `\`cargo test -p title-desk\` (${wrong} tests) runs.`,
+    new RegExp(`test count ${wrong} for title-desk differs from source \\(${actual}\\)`),
+  );
+  await addedFailure(
+    "docs/GATES.md",
+    `The suite has ${SOURCE.totalGates + 1} gate tests.`,
+    new RegExp(`test count ${SOURCE.totalGates + 1} for gates differs from source \\(${SOURCE.totalGates}\\)`),
+  );
+});
+
+test("reads fresh market records through the test-only directory option", async (t) => {
+  assert.ok(BASE.failures.some((line) => line.startsWith("docs/testnet/covered-market.md:")));
+  assert.ok(BASE.failures.some((line) => line.startsWith("docs/judges.md:7:")));
+  const freshDir = path.resolve(ROOT, "../a-market/scripts/testnet");
+  if (!existsSync(freshDir)) {
+    t.skip("read-only sibling copies of fresh.env and fresh.txs are not present");
+    return;
+  }
+  const result = await checkDocs({ freshEvidenceDir: freshDir });
+  assert.deepEqual(
+    result.failures.filter((line) => line.startsWith("docs/testnet/covered-market.md:")),
+    [],
+  );
+  assert.deepEqual(
+    result.failures.filter((line) => line.startsWith("docs/judges.md:")),
+    [],
+  );
+  assert.deepEqual(result.failures, [
+    "docs/testnet/gate-a.md:58: named file gate_a.log does not exist",
+  ]);
+});
+
+test("reads deployments/fresh.json, demo.fresh.txs and runs-fresh records when present", async () => {
+  const address = `C${"A".repeat(55)}`;
+  const hash = "b".repeat(64);
+  const original = readDoc("README.md");
+  const result = await checkDocs({
+    files: {
+      "README.md": `${original}
+The fresh pool \`${address}\` and transaction \`${hash}\` ran on public testnet.`,
+      "deployments/fresh.json": JSON.stringify({ network: "testnet", pool: address }),
+      "scripts/testnet/demo.fresh.txs": `demo_loan ${hash}\n`,
+      "deployments/runs-fresh/testnet-run-1/run.json": JSON.stringify({ network: "testnet", tx: hash }),
+    },
+  });
+  const newFailures = result.failures.filter(
+    (line) => line.includes(address) || line.includes(hash),
+  );
+  assert.deepEqual(newFailures, []);
+});
+
+test("deduplicates the same finding on one line", async () => {
+  const hash = "c".repeat(64);
+  const original = readDoc("README.md");
+  const result = await checkDocs({
+    files: { "README.md": `${original}\nHashes \`${hash}\` and \`${hash}\` are missing.` },
+  });
+  const matching = result.failures.filter((line) =>
+    line.includes(`transaction or wasm hash ${hash} is not in any recorded evidence file`),
+  );
+  assert.equal(matching.length, 1);
+  assert.ok(
+    formatFailureLines([
+      ...Array.from({ length: 22 }, (_, i) => `README.md: test count ${i} differs`),
+      ...Array.from({ length: 3 }, (_, i) => `SECURITY.md: test count ${i} differs`),
+    ]).includes("README.md: and 2 more"),
   );
 });
 

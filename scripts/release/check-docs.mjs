@@ -70,6 +70,13 @@ export const ALLOWED_SENTENCES = [
   },
 ];
 
+function deniesGuarantee(sentence) {
+  return (
+    /\b(?:no|not|never|without|cannot)\b(?:\s+[\w'-]+){0,3}\s+guaranteed\b/i.test(sentence) ||
+    /\bguaranteed\b\s+(?:is|are|was|were)\s+(?:not|never)\b/i.test(sentence)
+  );
+}
+
 // Options that belong to tools invoked by the docs, not to a repository script.
 const EXTERNAL_OPTIONS = new Set([
   "--component", // rustup
@@ -222,8 +229,10 @@ function sha256File(fullPath) {
   return createHash("sha256").update(readFileSync(fullPath)).digest("hex");
 }
 
-export function buildEvidenceMap(repoRoot, reader) {
+export function buildEvidenceMap(repoRoot, reader, options = {}) {
   const map = new Map();
+  const fileOverrides = options.files ?? {};
+  const freshDir = options.freshEvidenceDir ?? null;
   const add = (token, network) => {
     const raw = token.trim();
     if (!/^(?:[0-9a-fA-F]{64}|[CG][A-Z2-7]{55})$/.test(raw)) return;
@@ -299,6 +308,33 @@ export function buildEvidenceMap(repoRoot, reader) {
   addJsonContracts("deployments/testnet.json", "testnet");
   addJsonContracts("docs/market-evidence.json", "mainnet");
   addJsonContracts("scripts/market/holder-scan-2026-12-22.json", "mainnet");
+
+  const readFresh = (name) => {
+    if (freshDir) {
+      const full = path.resolve(repoRoot, freshDir, name);
+      return existsSync(full) ? readFileSync(full, "utf8") : null;
+    }
+    return reader.read(`scripts/testnet/${name}`);
+  };
+  for (const name of ["fresh.env", "fresh.txs", "demo.fresh.txs"]) {
+    const text = readFresh(name);
+    if (text !== null) addAllFromText(text, "testnet");
+  }
+  addJsonContracts("deployments/fresh.json", "testnet");
+  const addRunEvidence = (rel) => {
+    if (rel.endsWith(".json")) {
+      addJsonContracts(rel, "testnet");
+      return;
+    }
+    const text = reader.read(rel);
+    if (text !== null) addAllFromText(text, "testnet");
+  };
+  for (const rel of walkFiles(repoRoot, "deployments/runs-fresh")) {
+    if (/^deployments\/runs-fresh\/testnet-[^/]+\//.test(rel)) addRunEvidence(rel);
+  }
+  for (const rel of Object.keys(fileOverrides)) {
+    if (/^deployments\/runs-fresh\/testnet-[^/]+\//.test(rel)) addRunEvidence(rel);
+  }
 
   const releaseText = reader.read("deployments/release.json");
   if (releaseText !== null) {
@@ -441,7 +477,7 @@ function countTestsInFile(text) {
   return tests;
 }
 
-export function loadSourceTestData(repoRoot, reader) {
+export function loadSourceTestData(repoRoot, reader, fileOverrides = {}) {
   const byFile = new Map();
   const byCrate = new Map();
   const packages = parseCargoPackages(repoRoot);
@@ -449,19 +485,21 @@ export function loadSourceTestData(repoRoot, reader) {
   const testNames = new Set();
   const propertyByFile = new Map();
   const sourceFiles = [
-    ...walkFiles(repoRoot, "contracts"),
-    ...walkFiles(repoRoot, "gates"),
-  ].filter((rel) => rel.endsWith(".rs"));
+    ...new Set([
+      ...[...walkFiles(repoRoot, "contracts"), ...walkFiles(repoRoot, "gates")].filter((rel) =>
+        rel.endsWith(".rs"),
+      ),
+      ...Object.keys(fileOverrides).filter(
+        (rel) => (rel.startsWith("contracts/") || rel.startsWith("gates/")) && rel.endsWith(".rs"),
+      ),
+    ]),
+  ];
   const sourceText = sourceFiles
-    .map((rel) => {
-      const full = path.join(repoRoot, rel);
-      return existsSync(full) ? readFileSync(full, "utf8") : "";
-    })
+    .map((rel) => reader.read(rel) ?? "")
     .join("\n");
   for (const rel of sourceFiles) {
-    const full = path.join(repoRoot, rel);
-    if (!existsSync(full)) continue;
-    const text = readFileSync(full, "utf8");
+    const text = reader.read(rel);
+    if (text === null) continue;
     const names = countTestsInFile(text);
     byFile.set(rel, names.length);
     for (const name of names) testNames.add(name);
@@ -730,6 +768,26 @@ function isAllowedSentence(sentence) {
   return ALLOWED_SENTENCES.find((entry) => entry.match.test(sentence));
 }
 
+function loadAcceptedOldLines(reader) {
+  const text = reader.read("docs/GATES-notes.md") ?? "";
+  const accepted = new Set();
+  for (const line of splitLines(text)) {
+    let currentFile = null;
+    for (const match of line.matchAll(/`([^`]+)`/g)) {
+      const span = match[1].trim();
+      const full = span.match(/^((?:docs\/)?[A-Za-z0-9_./-]+\.md):(\d+)$/);
+      if (full) {
+        currentFile = full[1];
+        accepted.add(`${currentFile}:${full[2]}`);
+        continue;
+      }
+      const continued = span.match(/^:(\d+)$/);
+      if (continued && currentFile) accepted.add(`${currentFile}:${continued[1]}`);
+    }
+  }
+  return accepted;
+}
+
 function checkForbiddenSentences(file, line, lineNo, fail) {
   for (const sentence of sentenceRanges(line)) {
     const text = sentence.text;
@@ -744,7 +802,7 @@ function checkForbiddenSentences(file, line, lineNo, fail) {
         fail(file, lineNo, `uses "audited" without "not" or "no" in the same sentence`);
       }
     }
-    if (/\bguaranteed\b/i.test(text)) {
+    if (/\bguaranteed\b/i.test(text) && !deniesGuarantee(text) && !isAllowedSentence(text)) {
       fail(file, lineNo, `uses a forbidden guarantee word ("guaranteed")`);
     }
     if (/\brisk[ -]?free\b/i.test(text)) {
@@ -852,12 +910,28 @@ export async function checkDocs(options = {}) {
   const fileOverrides = options.files ?? {};
   const reader = makeReader(repoRoot, fileOverrides);
   const failures = [];
+  const acceptedFindings = [];
+  const acceptedOldLines = loadAcceptedOldLines(reader);
+  const seen = new Set();
   const fail = (file, line, message) => {
-    failures.push(`${file}${line ? `:${line}` : ""}: ${message}`);
+    const entry = `${file}${line ? `:${line}` : ""}: ${message}`;
+    if (seen.has(entry)) return;
+    seen.add(entry);
+    if (
+      (file === "docs/GATES.md" || /^docs\/testnet\/gate-[a-z]+\.md$/.test(file)) &&
+      acceptedOldLines.has(`${file}:${line}`)
+    ) {
+      acceptedFindings.push(entry);
+      return;
+    }
+    failures.push(entry);
   };
   const docs = listDocs(repoRoot, reader, fileOverrides);
-  const evidenceMap = buildEvidenceMap(repoRoot, reader);
-  const testData = loadSourceTestData(repoRoot, reader);
+  const evidenceMap = buildEvidenceMap(repoRoot, reader, {
+    freshEvidenceDir: options.freshEvidenceDir ?? null,
+    files: fileOverrides,
+  });
+  const testData = loadSourceTestData(repoRoot, reader, fileOverrides);
   const makeTargets = loadMakeTargets(repoRoot, reader);
   const repoOptions = loadRepoScriptOptions(repoRoot);
   const wasm = getWasmFacts(repoRoot, reader);
@@ -1139,10 +1213,12 @@ export async function checkDocs(options = {}) {
         const countLine = line;
         const consumed = [];
         const scopeFor = (token) => {
-          let clean = token.replace(/`/g, "").replace(/:\d+(?:-\d+)?$/, "");
-          if (clean.endsWith("/")) {
-            if (clean === "gates/") return { expected: testData.totalGates, name: "gates" };
-            if (clean === "contracts/") return { expected: testData.totalContracts, name: "contracts" };
+          let clean = token.replace(/`/g, "").replace(/:\d+(?:-\d+)?$/, "").replace(/^\.\.\//, "");
+          if (clean === "gates/" || clean === "gates/src/" || clean === "gates/src") {
+            return { expected: testData.totalGates, name: "gates" };
+          }
+          if (clean === "contracts/" || clean === "contracts") {
+            return { expected: testData.totalContracts, name: "contracts" };
           }
           const rel = path.posix.normalize(clean);
           if (testData.byFile.has(rel)) return { expected: testData.byFile.get(rel), name: rel };
@@ -1160,11 +1236,30 @@ export async function checkDocs(options = {}) {
           }
           return null;
         };
+        const sentenceAt = (index) => {
+          const range = sentenceRanges(countLine).find((s) => index >= s.start && index < s.end);
+          return (range?.text ?? countLine).trim();
+        };
         const record = (start, end, stated, scope) => {
           consumed.push([start, end]);
           if (stated !== scope.expected) {
-            fail(file, lineNo, `test count ${stated} for ${scope.name} differs from source (${scope.expected})`);
+            fail(
+              file,
+              lineNo,
+              `test count ${stated} for ${scope.name} differs from source (${scope.expected}); change the sentence: "${sentenceAt(start)}"`,
+            );
           }
+        };
+        const parseParenCount = (content) => {
+          const decompose = content.match(/^\s*(\d+)\s+unit(?:\s+tests?)?\s+plus\s+(\d+)\s+property/i);
+          if (decompose) return Number(decompose[1]) + Number(decompose[2]);
+          const lead = content.match(/^\s*(\d+)\b/);
+          if (lead) return Number(lead[1]);
+          if (/tests?|total/i.test(content)) {
+            const later = content.match(/\b(\d+)\b/);
+            if (later) return Number(later[1]);
+          }
+          return null;
         };
 
         // cargo test -p <pkg> (N tests)
@@ -1180,21 +1275,23 @@ export async function checkDocs(options = {}) {
           if (consumed.some(([s, e]) => m.index >= s && m.index < e)) continue;
           const scope = scopeFor(m[1]);
           if (!scope) continue;
-          const content = m[2];
-          let num = null;
-          const decompose = content.match(/^\s*(\d+)\s+unit(?:\s+tests?)?\s+plus\s+(\d+)\s+property/i);
-          if (decompose) {
-            num = Number(decompose[1]) + Number(decompose[2]);
-          } else {
-            const lead = content.match(/^\s*(\d+)\b/);
-            if (lead) num = Number(lead[1]);
-            else if (/tests?|total/i.test(content)) {
-              const later = content.match(/\b(\d+)\b/);
-              if (later) num = Number(later[1]);
-            }
-          }
+          const num = parseParenCount(m[2]);
           if (num === null) continue;
           record(m.index, m.index + m[0].length, num, scope);
+        }
+        // Markdown link to a directory or file followed by "(N tests)".
+        for (const m of countLine.matchAll(/\]\(([^)]+)\)\s*\(([^)]*?)\)/g)) {
+          if (consumed.some(([s, e]) => m.index >= s && m.index < e)) continue;
+          const scope = scopeFor(m[1]);
+          if (!scope) continue;
+          const num = parseParenCount(m[2]);
+          if (num === null) continue;
+          record(m.index, m.index + m[0].length, num, scope);
+        }
+        // N-test suite.
+        for (const m of countLine.matchAll(/(\d+)-test\s+(?:gate\s+)?suite\b/gi)) {
+          if (consumed.some(([s, e]) => m.index >= s && m.index < e)) continue;
+          record(m.index, m.index + m[0].length, Number(m[1]), { expected: testData.totalGates, name: "gates" });
         }
         // N ... tests immediately in `path` (skip if the path has its own per-file count after it)
         for (const m of countLine.matchAll(/(\d+)\s+(?:[A-Za-z0-9-]+\s+){0,5}tests?\s+(?:are\s+|live\s+|is\s+)?in\s+`([^`]+)`/gi)) {
@@ -1240,14 +1337,10 @@ export async function checkDocs(options = {}) {
         // Totals without a path.
         for (const m of countLine.matchAll(/(\d+)\s+gate\s+tests?\b/gi)) {
           if (consumed.some(([s, e]) => m.index >= s && m.index < e)) continue;
-          const before = countLine.slice(Math.max(0, m.index - 40), m.index);
-          if (/[`(]/.test(before)) continue;
           record(m.index, m.index + m[0].length, Number(m[1]), { expected: testData.totalGates, name: "gates" });
         }
-        for (const m of countLine.matchAll(/(\d+)\s+contract\s+unit\s+tests?\b/gi)) {
+        for (const m of countLine.matchAll(/(\d+)\s+contract(?:\s+unit)?\s+tests?\b/gi)) {
           if (consumed.some(([s, e]) => m.index >= s && m.index < e)) continue;
-          const before = countLine.slice(Math.max(0, m.index - 40), m.index);
-          if (/[`(]/.test(before)) continue;
           record(m.index, m.index + m[0].length, Number(m[1]), { expected: testData.totalContracts, name: "contracts" });
         }
         if (/\b(?:web|keeper)\b[^.\n]{0,40}\b\d+\s+(?:[a-z]+\s+)?tests?\b|\b\d+\s+(?:web|keeper|vitest)\s+tests?\b/i.test(countLine)) {
@@ -1343,7 +1436,26 @@ export async function checkDocs(options = {}) {
     filesChecked: docs.length,
     onlineChecked,
     failures,
+    accepted: acceptedFindings,
+    acceptedOldLines: [...acceptedOldLines].sort(),
   };
+}
+
+export function formatFailureLines(failures, { maxPerFile = 20 } = {}) {
+  const groups = new Map();
+  for (const line of failures) {
+    const file = line.match(/^([^:]+):/)?.[1] ?? "";
+    if (!groups.has(file)) groups.set(file, []);
+    groups.get(file).push(line);
+  }
+  const out = [];
+  for (const [file, lines] of groups) {
+    out.push(...lines.slice(0, maxPerFile));
+    if (lines.length > maxPerFile) {
+      out.push(`${file}: and ${lines.length - maxPerFile} more`);
+    }
+  }
+  return out;
 }
 
 async function main() {
@@ -1358,7 +1470,7 @@ async function main() {
   }
   const result = await checkDocs({ online });
   if (result.failures.length > 0) {
-    for (const line of result.failures) console.error(line);
+    for (const line of formatFailureLines(result.failures)) console.error(line);
     process.exit(1);
   }
   console.log(
