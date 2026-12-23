@@ -2,6 +2,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import Status from "./Status";
+import fixture from "../lib/fixtures/loan-evidence-local.json";
+
+const loanLocal = fixture as Record<string, unknown>;
+const { fixtureNote: _loanNote, ...loanWithoutNote } = loanLocal;
+const TESTNET_LOAN_EVIDENCE = { ...loanWithoutNote, network: "testnet" };
 
 const HASH = "a".repeat(64);
 const DEPLOYMENT = {
@@ -78,5 +83,85 @@ describe("status page plan and evidence states", () => {
     expect(html).not.toContain(
       "Four covered loans are planned on Stellar testnet. None has run yet.",
     );
+  });
+
+  it("counts four from the loan evidence alone and drops the pending and next text", () => {
+    const html = renderToStaticMarkup(
+      createElement(Status, {
+        rawEvidence: null,
+        rawDeployment: DEPLOYMENT,
+        rawLoanEvidence: TESTNET_LOAN_EVIDENCE,
+        marketFile: "testnet.json",
+      }),
+    );
+    expect(html).toContain("4 covered loans have run on Stellar testnet.");
+    expect(html).not.toContain("None has run yet.");
+    expect(html).not.toContain("No covered loan has run on public testnet yet.");
+    expect(html).not.toContain('<th scope="row">Next</th>');
+    expect(html).not.toContain("Four covered loans on a new pool");
+    expect(html).toContain("See the four loan endings with every transaction");
+  });
+
+  it("still says four when both evidence files exist, never the older two", () => {
+    const html = renderToStaticMarkup(
+      createElement(Status, {
+        rawEvidence: RECORDED,
+        rawDeployment: DEPLOYMENT,
+        rawLoanEvidence: TESTNET_LOAN_EVIDENCE,
+        marketFile: "testnet.json",
+      }),
+    );
+    expect(html).toContain("4 covered loans have run on Stellar testnet.");
+    expect(html).not.toContain("1 covered loan has run on Stellar testnet.");
+    expect(html).not.toContain("2 covered loans have run on Stellar testnet.");
+  });
+
+  it("puts the old pool transactions under their own heading and reason in a fresh build", () => {
+    const html = renderToStaticMarkup(
+      createElement(Status, {
+        rawEvidence: null,
+        rawDeployment: null,
+        rawLoanEvidence: null,
+        marketFile: "fresh.json",
+      }),
+    );
+    expect(html).toContain("Earlier tests on our first pool");
+    expect(html).not.toContain("<h2>Recorded transactions</h2>");
+    expect(html).toContain(
+      "This pool cannot hold a covered loan: its price feed has only 7 decimal places and it lists the raw shares.",
+    );
+    expect(html).not.toContain("our first pool can be applied from");
+    expect(html).not.toContain("26 Dec 2026");
+    expect(html).not.toContain('<th scope="row">26 Dec</th>');
+    expect(html).toContain("Four covered loans are planned on Stellar testnet. None has run yet.");
+  });
+
+  it("keeps first pool text and its unlock date in a build from testnet.json", () => {
+    const html = renderToStaticMarkup(
+      createElement(Status, {
+        rawDeployment: DEPLOYMENT,
+        marketFile: "testnet.json",
+      }),
+    );
+    expect(html).toContain("Recorded transactions");
+    expect(html).not.toContain("This pool cannot hold a covered loan");
+    expect(html).toContain("26 Dec 2026 at 13:47:55 UTC");
+    expect(html).toContain("our first pool can be applied");
+  });
+
+  it("uses the shared count with loan evidence and hides the first pool plan in a fresh build", () => {
+    const html = renderToStaticMarkup(
+      createElement(Status, {
+        rawEvidence: null,
+        rawDeployment: { network: "testnet", noteReserve: { unlockAt: "2026-12-26T13:47:55Z" } },
+        rawLoanEvidence: TESTNET_LOAN_EVIDENCE,
+        marketFile: "fresh.json",
+      }),
+    );
+    expect(html).toContain("4 covered loans have run on Stellar testnet.");
+    expect(html).not.toContain("our first pool can be applied");
+    expect(html).not.toContain("<h2>Reserve unlock</h2>");
+    expect(html).not.toContain("26 Dec");
+    expect(html).toContain("Earlier tests on our first pool");
   });
 });

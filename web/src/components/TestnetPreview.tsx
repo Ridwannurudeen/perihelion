@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import { poolStatusLabel, toUnderlyingCeil, toUnderlyingFloor } from "../lib/auction";
 import type { Deployment } from "../lib/deployment";
 import type { EvidenceView } from "../lib/evidence";
-import { verifiedTestnetLoanCount } from "../lib/evidence";
+import type { LoanEvidenceView } from "../lib/loan-evidence";
+import { coveredLoanCount } from "../lib/loan-count";
 import {
   formatInteger,
   formatOraclePrice,
@@ -33,8 +34,11 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-export function prelaunchTitle(evidence?: EvidenceView | null): string {
-  return verifiedTestnetLoanCount(evidence) > 0
+export function prelaunchTitle(
+  evidence?: EvidenceView | null,
+  loanEvidence?: LoanEvidenceView | null,
+): string {
+  return coveredLoanCount(loanEvidence, evidence).publicLoans > 0
     ? "Covered loans have run on Stellar testnet."
     : "The four loans have not run yet.";
 }
@@ -42,9 +46,11 @@ export function prelaunchTitle(evidence?: EvidenceView | null): string {
 export function prelaunchMessage(input: {
   overview: TestnetOverview;
   evidence?: EvidenceView | null;
+  loanEvidence?: LoanEvidenceView | null;
 }): { title: string; body: string } {
-  const { overview, evidence } = input;
-  const loansHaveRun = verifiedTestnetLoanCount(evidence) > 0;
+  const { overview, evidence, loanEvidence } = input;
+  const loansHaveRun =
+    coveredLoanCount(loanEvidence, evidence).publicLoans > 0;
   const deployed = overview.deployed;
   const present = [
     deployed.pool ? "the lending pool" : null,
@@ -52,7 +58,7 @@ export function prelaunchMessage(input: {
     deployed.note ? "the receipt contract" : null,
   ].filter((name): name is string => name !== null);
   const coverReady = deployed.cover && deployed.governor;
-  const title = prelaunchTitle(evidence);
+  const title = prelaunchTitle(evidence, loanEvidence);
   const presentNames = joinNames(present);
   const presentSentence =
     present.length > 0
@@ -73,12 +79,14 @@ export function TestnetPreview({
   overview,
   deployment,
   evidence,
+  loanEvidence,
   failure,
   children,
 }: {
   overview: TestnetOverview | null;
   deployment: Deployment;
   evidence?: EvidenceView | null;
+  loanEvidence?: LoanEvidenceView | null;
   failure?: { onRetry: () => void } | null;
   children?: ReactNode;
 }) {
@@ -88,7 +96,7 @@ export function TestnetPreview({
       <div className="testnet-preview">
         <section className="prelaunch-panel panel" aria-label="Testnet market status">
           <div className="eyebrow">Stellar Testnet</div>
-          <h1>{prelaunchTitle(evidence)}</h1>
+          <h1>{prelaunchTitle(evidence, loanEvidence)}</h1>
           {failure ? (
             <>
               <Notice tone="error" title="Testnet is not answering">
@@ -157,7 +165,7 @@ export function TestnetPreview({
     ? oracleAssetKey(overview.oracle.base).replace(/^Other:/, "")
     : "USD";
   const oracleDecimals = overview.oracle.decimals;
-  const panel = prelaunchMessage({ overview, evidence });
+  const panel = prelaunchMessage({ overview, evidence, loanEvidence });
   const notDeployed = "not deployed · needs a new pool";
 
   return (

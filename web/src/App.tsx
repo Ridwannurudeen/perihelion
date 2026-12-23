@@ -41,6 +41,7 @@ import {
 } from "./lib/deployment";
 import { describeError } from "./lib/errors";
 import { embeddedEvidence, parseEvidence } from "./lib/evidence";
+import { embeddedLoanEvidence, parseLoanEvidence } from "./lib/loan-evidence";
 import { formatAge, formatInteger } from "./lib/format";
 import { NetworkProvider, useNetwork } from "./lib/network";
 import {
@@ -544,6 +545,10 @@ function PerihelionApp({
       : null;
 
   const evidence = useMemo(() => parseEvidence(embeddedEvidence()), []);
+  const loanEvidence = useMemo(
+    () => parseLoanEvidence(embeddedLoanEvidence()),
+    [],
+  );
   const readiness = useMemo<MarketReadiness>(
     () =>
       deriveMarketReadiness({
@@ -722,6 +727,7 @@ function PerihelionApp({
                 overview={overview}
                 deployment={deployment}
                 evidence={evidence}
+                loanEvidence={loanEvidence}
                 failure={
                   !overview && dashboard.error
                     ? { onRetry: () => void refresh() }

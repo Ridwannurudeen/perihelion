@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { embeddedEvidence, parseEvidence, verifiedTestnetLoanCount } from "./lib/evidence";
+import { embeddedEvidence, parseEvidence } from "./lib/evidence";
 import {
   embeddedLoanEvidence,
   parseLoanEvidence,
 } from "./lib/loan-evidence";
 import { embeddedPricePanel, type PricePanelData } from "./lib/price-panel";
+import { coveredLoanCount, paidBuyerLoanSentence, publicLoanSentence } from "./lib/loan-count";
 import {
   sandboxAvailable as embeddedSandboxAvailable,
   sandboxPath,
@@ -209,9 +210,14 @@ export default function Landing({
     loanView.available &&
     loanView.evidence !== null &&
     loanView.evidence.network === "testnet";
-  const loanCount = verifiedTestnetLoanCount(view);
+  const counts = coveredLoanCount(loanView, view);
+  const loanCount = counts.publicLoans;
   const loansHaveRun = loanCount > 0;
   const publicLoans = publicLoanEvidence || loansHaveRun;
+  const paidSentence = paidBuyerLoanSentence(
+    counts.paidLoans,
+    loanView.evidence?.network === "testnet",
+  );
   return (
     <main id="content" tabIndex={-1}>
       <section className="intro">
@@ -255,7 +261,7 @@ export default function Landing({
         <Orbit />
       </section>
 
-      <LoanProof view={loanView} />
+      <LoanProof view={loanView} publicLoanCount={loanCount} />
 
       <LiveProof />
 
@@ -267,7 +273,7 @@ export default function Landing({
             is not repaid and the issuer allows it. If the issuer takes the
             shares back, the buyer loses the cash and gets no shares.{" "}
             {loanView.available && loanView.evidence?.quoteLoans
-              ? "The paid-buyer results are in the loan evidence."
+              ? `The paid-buyer results are in the loan evidence.${paidSentence ? ` ${paidSentence}` : ""}`
               : "Today the buyer earns no fee when a loan is repaid. We have tested a paid version in local tests only. It is not deployed."}{" "}
             <a href="/economics">See worked examples</a>
           </p>
@@ -283,11 +289,9 @@ export default function Landing({
             <a href="/security">See what the tests prove</a>
           </p>
           <p>
-            {publicLoanEvidence
-              ? "The four covered loan endings have run on Stellar testnet. Every transaction is public."
-              : loansHaveRun
-                ? `${loanCount} covered ${loanCount === 1 ? "loan has" : "loans have"} run on Stellar testnet. Every transaction is public.`
-                : "The lending pool, receipt contract and share delivery tool are on Stellar testnet. Four covered loans are next."}{" "}
+            {loansHaveRun
+              ? `${publicLoanSentence(loanCount)} Every transaction is public.`
+              : "The lending pool, receipt contract and share delivery tool are on Stellar testnet. Four covered loans are next."}{" "}
             <a href="/status">See testnet status</a>. Seven issuers checked,
             and how much reaches Blend.{" "}
             <a href="/market#authorization">See the market and the sources</a>.

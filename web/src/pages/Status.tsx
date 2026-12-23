@@ -4,12 +4,17 @@ import {
   demoCompletionFromEvidence,
   embeddedEvidence,
   parseEvidence,
-  verifiedTestnetLoanCount,
 } from "../lib/evidence";
 import {
   embeddedLoanEvidence,
   parseLoanEvidence,
 } from "../lib/loan-evidence";
+import {
+  coveredLoanCount,
+  paidBuyerLoanSentence,
+  publicLoanSentence,
+} from "../lib/loan-count";
+import { embeddedMarketFile, type MarketFile } from "../lib/market-file";
 
 const transactions = [
   [
@@ -110,9 +115,15 @@ export interface StatusProps {
   rawEvidence?: unknown;
   rawDeployment?: unknown;
   rawLoanEvidence?: unknown;
+  marketFile?: MarketFile;
 }
 
-export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: StatusProps) {
+export default function Status({
+  rawEvidence,
+  rawDeployment,
+  rawLoanEvidence,
+  marketFile,
+}: StatusProps) {
   const [deploymentRaw, setDeploymentRaw] = useState<unknown>(
     rawDeployment === undefined ? null : rawDeployment,
   );
@@ -138,7 +149,10 @@ export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: 
   const loanEvidence = parseLoanEvidence(
     rawLoanEvidence === undefined ? embeddedLoanEvidence() : rawLoanEvidence,
   );
-  const loanCount = verifiedTestnetLoanCount(evidence);
+  const loanCount = coveredLoanCount(loanEvidence, evidence);
+  const publicLoans = loanCount.publicLoans;
+  const publicLoanEvidence = loanCount.source === "loan-evidence";
+  const isFresh = (marketFile ?? embeddedMarketFile()) === "fresh.json";
   const derivedDemo = demoCompletionFromEvidence(evidence, "testnet");
   const testnetRunRecorded =
     evidence.loaded &&
@@ -147,6 +161,19 @@ export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: 
     evidence.loans.B.status === "recorded";
   const states = Object.fromEntries(
     STATE_LABELS.map(([key, label]) => {
+      if (publicLoanEvidence) {
+        if (key === "reserve") return [key, "The receipt reserve is applied on the new pool."];
+        if (key === "deployment") return [key, "The cover, governor and escrow contracts are on Stellar testnet."];
+        if (key === "authorization") return [key, "The issuer approved the cover and each loan account."];
+        if (key === "origination") return [key, publicLoanSentence(publicLoans)];
+        if (key === "demo") {
+          const paid = paidBuyerLoanSentence(
+            loanCount.paidLoans,
+            loanEvidence.evidence?.network === "testnet",
+          );
+          return [key, `${publicLoanSentence(publicLoans)}${paid ? ` ${paid}` : ""}`];
+        }
+      }
       if (key === "demo") return [key, derivedDemo.detail];
       const exported =
         evidence.network === "testnet" ? evidence.states[key] : undefined;
@@ -154,15 +181,18 @@ export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: 
     }),
   ) as Record<string, string>;
   const unlockAt = parseUnlockAt(deploymentRaw);
-  const opening =
-    loanCount === 0
-      ? "Four covered loans are planned on Stellar testnet. None has run yet."
-      : `${loanCount} covered ${loanCount === 1 ? "loan has" : "loans have"} run on Stellar testnet.`;
+  const opening = publicLoanSentence(publicLoans);
 
   return (
     <>
       <section id="transactions">
-        <h2>Recorded transactions</h2>
+        <h2>{isFresh ? "Earlier tests on our first pool" : "Recorded transactions"}</h2>
+        {isFresh ? (
+          <p>
+            This pool cannot hold a covered loan: its price feed has only 7
+            decimal places and it lists the raw shares.
+          </p>
+        ) : null}
         <table>
           <thead>
             <tr>
@@ -193,17 +223,27 @@ export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: 
       <section id="trace">
         <h2>Trace a loan</h2>
         <p>
-          {opening} The demonstration preset is 20 test shares as collateral, a
-          20 USDC buyer reserve and a 17 USDC draw. Observed values below come only from
-          the generated evidence file; until that file exists every result stays
-          pending.
+          {opening}{" "}
+          {publicLoanEvidence
+            ? "The four loan endings, with every step and its transaction, are on the loan evidence page."
+            : "The demonstration preset is 20 test shares as collateral, a 20 USDC buyer reserve and a 17 USDC draw. Observed values below come only from the generated evidence file; until that file exists every result stays pending."}
         </p>
         {!evidence.loaded ? (
           <>
-            <p className="trace-pending" role="status">
-              No covered loan has run on public testnet yet. Each result will
-              appear here with its transactions.
-            </p>
+            {publicLoanEvidence ? (
+              <p className="trace-pending" role="status">
+                The four covered loans have run on Stellar testnet.{" "}
+                <a href="/app?loan=frozen">
+                  See the four loan endings with every transaction
+                </a>
+                .
+              </p>
+            ) : (
+              <p className="trace-pending" role="status">
+                No covered loan has run on public testnet yet. Each result will
+                appear here with its transactions.
+              </p>
+            )}
             {evidence.error ? (
               <p className="trace-meta">
                 Evidence could not be read ({evidence.error}); no values are
@@ -294,9 +334,11 @@ export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: 
           movements and current chain state.{" "}
           {testnetRunRecorded
             ? "This recorded testnet run has been checked that way."
-            : "That check has run on a local run, not yet on a recorded testnet covered-market run."}
+            : publicLoanEvidence
+              ? "The loan evidence file records the verifier result for each run."
+              : "That check has run on a local run, not yet on a recorded testnet covered-market run."}
         </p>
-        {loanEvidence.available ? (
+        {loanEvidence.available && (evidence.loaded || !publicLoanEvidence) ? (
           <p>
             <a href="/app?loan=frozen">
               See the four loan endings with every transaction
@@ -330,6 +372,7 @@ export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: 
         </p>
       </section>
 
+      {!isFresh ? (
       <section id="reserve">
         <h2>Reserve unlock</h2>
         {testnetRunRecorded ? (
@@ -364,12 +407,14 @@ export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: 
               feed of at least 14 decimal places.
             </p>
             <p>
-              The covered loan flow and keeper have run on a local network only
-              until the public four-loan run records its transactions.
+              {publicLoanEvidence
+                ? "The four covered loans have run on Stellar testnet. The keeper has run on a local network only."
+                : "The covered loan flow and keeper have run on a local network only until the public four-loan run records its transactions."}
             </p>
           </>
         )}
       </section>
+      ) : null}
 
       <section id="schedule">
         <h2>Deployment plan</h2>
@@ -381,25 +426,28 @@ export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: 
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <th scope="row">
-                {unlockAt ? unlockDayLabel(unlockAt) : "After reserve unlock"}
-              </th>
-              <td>
-                {unlockAt
-                  ? "The receipt reserve on our first pool can be applied."
-                  : "The receipt reserve on our first pool can be applied after the reserve unlock."}
-              </td>
-            </tr>
-            <tr>
-              <th scope="row">Next</th>
-              <td>
-                Four covered loans on a new pool with a more precise price feed
-                (at least 14 decimal places) that we deploy ourselves from
-                Blend&apos;s standard v2 code: one repaid, one liquidated, one
-                with its shares frozen, one with its shares taken back.
-              </td>
-            </tr>
+            {!isFresh ? (
+              <tr>
+                <th scope="row">
+                  {unlockAt ? unlockDayLabel(unlockAt) : "After reserve unlock"}
+                </th>
+                <td>
+                  {unlockAt
+                    ? "The receipt reserve on our first pool can be applied."
+                    : "The receipt reserve on our first pool can be applied after the reserve unlock."}
+                </td>
+              </tr>
+            ) : null}
+            {publicLoans === 0 ? (
+              <tr>
+                <th scope="row">Next</th>
+                <td>
+                  {isFresh
+                    ? "Four covered loans on this pool with its 14-decimal price feed: one repaid, one liquidated, one with its shares frozen, one with its shares taken back."
+                    : "Four covered loans on a new pool with a more precise price feed (at least 14 decimal places) that we deploy ourselves from Blend's standard v2 code: one repaid, one liquidated, one with its shares frozen, one with its shares taken back."}
+                </td>
+              </tr>
+            ) : null}
             <tr>
               <th scope="row">After the request</th>
               <td>

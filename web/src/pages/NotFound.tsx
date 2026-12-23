@@ -1,13 +1,22 @@
-import { embeddedEvidence, parseEvidence, verifiedTestnetLoanCount } from "../lib/evidence";
+import { embeddedEvidence, parseEvidence } from "../lib/evidence";
+import { embeddedLoanEvidence, parseLoanEvidence } from "../lib/loan-evidence";
+import { coveredLoanCount } from "../lib/loan-count";
 
 export default function NotFound({
   evidence,
+  loanEvidence,
 }: {
   evidence?: unknown;
+  loanEvidence?: unknown;
 }) {
   const view =
     evidence === undefined ? parseEvidence(embeddedEvidence()) : parseEvidence(evidence);
-  const loansHaveRun = verifiedTestnetLoanCount(view) > 0;
+  const loanView = parseLoanEvidence(
+    loanEvidence === undefined ? embeddedLoanEvidence() : loanEvidence,
+  );
+  const counts = coveredLoanCount(loanView, view);
+  const loansHaveRun = counts.publicLoans > 0;
+  const hasLoanEndings = counts.source === "loan-evidence";
   return (
     <main className="not-found" id="content" tabIndex={-1}>
       <p className="not-found-kicker">404 · Page not found</p>
@@ -21,7 +30,9 @@ export default function NotFound({
           Return home
         </a>
         {loansHaveRun ? (
-          <a href="/status#trace">See the recorded loans</a>
+          <a href={hasLoanEndings ? "/app?loan=frozen" : "/status#trace"}>
+            {hasLoanEndings ? "See the four loan endings" : "See the recorded loans"}
+          </a>
         ) : (
           <a href="/status">Testnet status</a>
         )}

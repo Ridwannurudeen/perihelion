@@ -5,6 +5,7 @@ import {
   type LoanEvidenceView,
 } from "../lib/loan-evidence";
 import { factAmount, headlineFor } from "../lib/loan-evidence-view";
+import { publicLoanSentence } from "../lib/loan-count";
 
 const ENDING_ORDER: readonly LoanEnding[] = [
   "frozen",
@@ -13,7 +14,13 @@ const ENDING_ORDER: readonly LoanEnding[] = [
   "clawback",
 ];
 
-export function LoanProof({ view }: { view: LoanEvidenceView }) {
+export function LoanProof({
+  view,
+  publicLoanCount = 0,
+}: {
+  view: LoanEvidenceView;
+  publicLoanCount?: number;
+}) {
   const evidence = view.evidence;
   const ready = view.status === "ready" && evidence !== null;
   const isTestnet = ready && evidence.network === "testnet";
@@ -74,7 +81,7 @@ export function LoanProof({ view }: { view: LoanEvidenceView }) {
               <p className="proof-note">
                 Test assets, a mock price, accounts run by our team.
               </p>
-              {!isTestnet ? (
+              {!isTestnet && publicLoanCount === 0 ? (
                 <p className="proof-note">
                   No covered loan has run on public testnet yet.
                 </p>
@@ -91,6 +98,24 @@ export function LoanProof({ view }: { view: LoanEvidenceView }) {
               <div className="proof-actions">
                 <a className="trace-link" href="/status#transactions">
                   See the recorded testnet transactions
+                </a>
+                <a className="trace-link" href="/security">
+                  See what the tests prove
+                </a>
+              </div>
+            </>
+          ) : publicLoanCount > 0 ? (
+            <>
+              <div className="eyebrow">Stellar testnet evidence</div>
+              <h3>{publicLoanSentence(publicLoanCount)}</h3>
+              <p>
+                The recorded runs on Stellar testnet are in the status page.
+                Local tests against Blend&apos;s own contract code show each
+                ending with its steps and transactions.
+              </p>
+              <div className="proof-actions">
+                <a className="launch" href="/status#trace">
+                  See the recorded loans
                 </a>
                 <a className="trace-link" href="/security">
                   See what the tests prove

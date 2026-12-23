@@ -1,3 +1,7 @@
+import { embeddedEvidence, parseEvidence } from "../lib/evidence";
+import { embeddedLoanEvidence, parseLoanEvidence } from "../lib/loan-evidence";
+import { coveredLoanCount } from "../lib/loan-count";
+
 export const guarantees = [
   {
     id: "reserves",
@@ -241,6 +245,10 @@ export const guarantees = [
 ];
 
 export default function Security() {
+  const publicLoans = coveredLoanCount(
+    parseLoanEvidence(embeddedLoanEvidence()),
+    parseEvidence(embeddedEvidence()),
+  ).publicLoans;
   return (
     <>
       <section id="scope">
@@ -377,7 +385,9 @@ export default function Security() {
           GATED is reserved for the borrower.{" "}
           <code>fourteen_decimal_oracle_lets_dust_auction_restart_and_settle</code>{" "}
           shows a new 100% auction after a stale delete settles once it decays.
-          The public testnet four-loan lifecycle stays pending.
+          {publicLoans > 0
+            ? "The four covered loans have run on public testnet."
+            : "The public testnet four-loan lifecycle stays pending."}
         </p>
       </section>
       {guarantees.map(({ id, title, tests }) => (

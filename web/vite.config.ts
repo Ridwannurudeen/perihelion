@@ -305,6 +305,7 @@ export default defineConfig(async ({ command }) => {
     ),
     __SANDBOX_AVAILABLE__: JSON.stringify(sandboxAvailable),
     __PRICE_PANEL_FIXTURE__: JSON.stringify(pricePanelFixture),
+    __MARKET_FILE__: JSON.stringify(MARKET_FILE),
   },
   plugins: [
     react(),

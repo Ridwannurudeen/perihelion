@@ -1,4 +1,5 @@
 import { createElement } from "react";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import Landing from "./Landing";
@@ -8,6 +9,14 @@ import { parsePricePanel } from "./lib/price-panel";
 const localFixture = fixture as Record<string, unknown>;
 const { fixtureNote: _note, ...fixtureWithoutNote } = localFixture;
 const testnetFixture = { ...fixtureWithoutNote, network: "testnet" };
+const paidFixture = JSON.parse(
+  readFileSync(
+    new URL("../test-fixtures/loan-evidence-paid.json", import.meta.url),
+    "utf8",
+  ),
+) as Record<string, unknown>;
+const { fixtureNote: _paidNote, ...paidWithoutNote } = paidFixture;
+const paidTestnetFixture = { ...paidWithoutNote, network: "testnet" };
 const quotedFixture = {
   ...localFixture,
   quoteLoans: {
@@ -335,6 +344,7 @@ describe("landing links", () => {
     expect(html).toContain("See the recorded loans");
     expect(html).not.toContain("See the four loans");
     expect(html).not.toContain("/app?loan=frozen");
+    expect(html).not.toContain("No covered loan has run on public testnet yet.");
   });
 
   it.each([
@@ -355,5 +365,49 @@ describe("landing links", () => {
     expect(html).toContain('href="/status#trace"');
     expect(html).toContain("See the recorded loans");
     expect(html).not.toContain("See the four loans");
+  });
+
+  it("counts four from the loan evidence alone and never says none has run", () => {
+    const html = renderToStaticMarkup(
+      createElement(Landing, {
+        evidence: null,
+        loanEvidence: testnetFixture,
+      }),
+    );
+    expect(html).toContain("4 covered loans have run on Stellar testnet.");
+    expect(html).not.toContain("Four covered loans are next.");
+    expect(html).not.toContain("None has run yet.");
+    expect(html).not.toContain("No covered loan has run on public testnet yet.");
+    expect(html).not.toContain("No covered loan has run on public testnet yet.");
+  });
+
+  it("still says four when both evidence files exist, never two", () => {
+    const html = renderToStaticMarkup(
+      createElement(Landing, {
+        evidence: RECORDED_TESTNET,
+        loanEvidence: testnetFixture,
+      }),
+    );
+    expect(html).toContain("4 covered loans have run on Stellar testnet.");
+    expect(html).not.toContain("2 covered loans have run on Stellar testnet.");
+    expect(html).not.toContain("Four covered loans are next.");
+  });
+
+  it("gives the paid buyer loans their own count when quote data exists", () => {
+    const withoutPaid = renderToStaticMarkup(
+      createElement(Landing, {
+        evidence: null,
+        loanEvidence: testnetFixture,
+      }),
+    );
+    expect(withoutPaid).not.toContain("paid buyer loans have run");
+    const shown = renderToStaticMarkup(
+      createElement(Landing, {
+        evidence: null,
+        loanEvidence: paidTestnetFixture,
+      }),
+    );
+    expect(shown).toContain("4 covered loans have run on Stellar testnet.");
+    expect(shown).toContain("4 paid buyer loans have run on Stellar testnet.");
   });
 });

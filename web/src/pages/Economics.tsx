@@ -1,3 +1,7 @@
+import { embeddedEvidence, parseEvidence } from "../lib/evidence";
+import { embeddedLoanEvidence, parseLoanEvidence } from "../lib/loan-evidence";
+import { coveredLoanCount } from "../lib/loan-count";
+
 const outcomes = [
   ["Cancel before opening", "1,000", "0"],
   ["Borrower repays in full", "1,000", "0"],
@@ -8,6 +12,10 @@ const outcomes = [
 ];
 
 export default function Economics() {
+  const publicLoans = coveredLoanCount(
+    parseLoanEvidence(embeddedLoanEvidence()),
+    parseEvidence(embeddedEvidence()),
+  ).publicLoans;
   return (
     <>
       <section id="outcomes">
@@ -246,8 +254,10 @@ export default function Economics() {
           earlier. A mixed-fill test checked that zero and one-stroop-short
           top-ups fail, exact funding succeeds, USDC nets to 0 and GATED is
           conserved at 1,000. A 14-decimal price feed allowed a new 100% auction
-          after a stale auction was deleted. The public testnet four-loan
-          lifecycle stays pending.
+          after a stale auction was deleted.{" "}
+          {publicLoans > 0
+            ? "The four covered loans have run on public testnet."
+            : "The public testnet four-loan lifecycle stays pending."}
         </p>
       </section>
       <section id="issuer-risk">
