@@ -137,7 +137,7 @@ mkdir -p "$(dirname "$STATE")"
 if [ "$NETWORK" = local ]; then
   DEMO_TXS="${LOCAL_STATE_DIR:-$SCRIPTS/testnet}/demo.local.txs"
 else
-  DEMO_TXS="$SCRIPTS/testnet/demo.fresh.txs"
+  DEMO_TXS="$SCRIPTS/testnet/demo.$MARKET.txs"
 fi
 STATE_JSON=$(demo_state_json)
 set_market_keys
@@ -354,21 +354,9 @@ reconcile_state || { journal reconcile_failed; exit 1; }
 # Local scripted deployment: start/reuse the market through the same gate_a
 # stages, journaled into this run record. Every stage is idempotent.
 if [ "$NETWORK" = local ] && [ "${PERIHELION_DEPLOY_LOCAL:-0}" = 1 ] && [ -z "${MARKET_READY:-${BUYER:-}}" ]; then
-  setup_stage "generated/funded the local operator accounts" stage_keys
-  setup_stage "deployed the pinned Blend stack and local USDC/BLND SACs" stage_local_blend
-  setup_stage "deployed GATED and funded the holder" stage_gated
-  setup_stage "deployed the mock oracle" stage_oracle
-  setup_stage "deployed the Blend pool with USDC and GATED reserves" stage_pool
-  setup_stage "queued the NOTE reserve at index 2" stage_note_queue
-  setup_stage "applied the NOTE reserve while the pool was in setup" stage_note_apply
-  setup_stage "listed NOTE on the oracle at 1.00 USD" stage_note_oracle
-  setup_stage "deployed NOTE at NOTE_SALT $NOTE_SALT with minter $COVER_ADDR" stage_note_deploy
-  setup_stage "funded the backstop above Blend's threshold" stage_fund
-  setup_stage "activated the pool" stage_activate
-  setup_stage "supplied lending USDC and opened the holder's Gate A borrow" stage_borrow
-  setup_stage "deployed pool-governor and handed over the pool admin role" stage_governor
-  setup_stage "deployed the cover at COVER_SALT $COVER_SALT" stage_cover
-  setup_stage "issuer authorized cover $COVER on GATED" stage_cover_authorize
+  for stage in "${FRESH_STAGES[@]}"; do
+    setup_stage "market step $stage" "stage_$stage"
+  done
 fi
 # shellcheck disable=SC1090
 source "$STATE"

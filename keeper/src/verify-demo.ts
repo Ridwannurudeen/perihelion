@@ -2017,13 +2017,13 @@ export interface CliOptions {
   json: boolean;
 }
 
-/** Runs of the fresh testnet market live next to the default runs folder. */
+/** Runs of a fresh testnet market live next to the default runs folder. */
 export function marketRunsDir(
   defaultRunsDir: string,
   market: string | undefined,
   network: NetworkName | undefined,
 ): string {
-  return market === "fresh" && network !== "local" ? `${defaultRunsDir}-fresh` : defaultRunsDir;
+  return market !== undefined && network !== "local" ? `${defaultRunsDir}-${market}` : defaultRunsDir;
 }
 
 export function parseVerifyArgs(argv: readonly string[], defaultRunsDir: string): CliOptions {
@@ -2045,7 +2045,7 @@ export function parseVerifyArgs(argv: readonly string[], defaultRunsDir: string)
       i += 1;
     } else if (arg === "--market") {
       market = argv[i + 1];
-      if (market !== "fresh") throw new Error(`--market must be fresh, got "${market ?? ""}"`);
+      if (!/^fresh[2-9]?$/.test(market ?? "")) throw new Error(`--market must be fresh, got "${market ?? ""}"`);
       i += 1;
     } else if (arg === "--run") {
       const value = argv[i + 1];

@@ -8,7 +8,7 @@
 # A local network always holds the new layout.
 select_demo_market() {
   case "$NETWORK:${MARKET:-}" in
-    local: | local:fresh | testnet:fresh) ;;
+    local: | local:fresh | local:fresh[2-9] | testnet:fresh | testnet:fresh[2-9]) ;;
     testnet:)
       echo "The first testnet pool cannot run covered loans: its price feed has 7 decimals and it lists the raw shares. Run this with MARKET=fresh." >&2
       return 1
@@ -20,10 +20,10 @@ select_demo_market() {
   esac
 }
 
-# Runs of the fresh testnet market live apart from the first pool's.
+# Runs of a fresh testnet market live apart from the first pool's.
 demo_runs_dir() {
-  if [ "$NETWORK:${MARKET:-}" = testnet:fresh ]; then
-    printf '%s\n' "$ROOT/deployments/runs-fresh"
+  if [ "$NETWORK" = testnet ]; then
+    printf '%s\n' "$ROOT/deployments/runs-$MARKET"
   else
     printf '%s\n' "$ROOT/deployments/runs"
   fi
@@ -73,11 +73,11 @@ PY
 
 # The deployment file that carries the latest run for this market
 demo_state_json() {
-  case "$NETWORK:${MARKET:-}" in
-    local:*) printf '%s\n' "${PERIHELION_LOCAL_DEPLOYMENT_JSON:-$ROOT/deployments/local-demo.json}" ;;
-    testnet:fresh) printf '%s\n' "$ROOT/deployments/fresh.json" ;;
-    *) printf '%s\n' "$ROOT/deployments/testnet.json" ;;
-  esac
+  if [ "$NETWORK" = testnet ]; then
+    printf '%s\n' "$ROOT/deployments/$MARKET.json"
+  else
+    printf '%s\n' "${PERIHELION_LOCAL_DEPLOYMENT_JSON:-$ROOT/deployments/local-demo.json}"
+  fi
 }
 preflight_demo() {
   local missing=0

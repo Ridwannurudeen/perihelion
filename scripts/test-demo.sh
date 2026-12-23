@@ -33,7 +33,7 @@ fi
 if [ "${1:-}" = --recovery-unit ]; then
   set -e
   # Exercise the production shell functions with deterministic network replies.
-  eval "$(sed -n '/^holder_xlm_stroops() {$/,/^}$/p; /^holder_usdc_units() {$/,/^}$/p; /^preflight_demo_funding() {$/,/^}$/p; /^fmt_amt() {$/,/^}$/p; /^append_demo_tx_record() {$/,/^}$/p; /^journal_tx_info() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p; /^resolve_source_revision() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+  eval "$(sed -n '/^holder_xlm_stroops() {$/,/^}$/p; /^holder_usdc_units() {$/,/^}$/p; /^preflight_demo_funding() {$/,/^}$/p; /^fmt_amt() {$/,/^}$/p; /^append_demo_tx_record() {$/,/^}$/p; /^journal_tx_info() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p; /^resolve_source_revision() {$/,/^}$/p' "$SCRIPTS/demo.sh" "$SCRIPTS/demo-lib.sh")"
   source "$SCRIPTS/tx-recovery.sh"
   eval "$(sed -n '/^invalidate_active_pointer() {$/,/^}$/p' "$SCRIPTS/demo-local.sh")"
   eval "$(sed -n '/^abort_lookup() {$/,/^}$/p; /^remove_local_deployment_file() {$/,/^}$/p; /^clear_local_deployment_state() {$/,/^}$/p' "$SCRIPTS/demo-local.sh")"
@@ -173,6 +173,7 @@ PY
   holder_balance_is_400_5() { [ "$(holder_xlm_stroops holder)" = 4005000000 ]; }
   expect holder_balance_is_400_5
   ACCOUNT_FUNDING_STROOPS=1000000000
+  HOLDER_KEY=tidelock-holder
   HOLDER_FEE_BUDGET_STROOPS=10000000
   RESERVE=$((20 * 10000000))
   BUFFER=$((1 * 10000000))
@@ -198,7 +199,7 @@ PY
   journal_tx_info_clears_tx_failed() (
     dir="$tmp/f4-journal"
     mkdir -p "$dir/submissions" || return 1
-    eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+    eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p' "$SCRIPTS/demo.sh" "$SCRIPTS/demo-lib.sh")"
     hash=$(printf 'e%.0s' $(seq 1 64))
     newer=$(printf 'f%.0s' $(seq 1 64))
     printf '%s\n' \
@@ -286,7 +287,7 @@ PY
       save_progress() { :; }
       append_demo_tx_record() { printf '%s\t%s\n' "$1" "$2" >>"$DEMO_TX_RECORDS"; }
       archive_receipt() { :; }
-      eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+      eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p' "$SCRIPTS/demo.sh" "$SCRIPTS/demo-lib.sh")"
       write_state failed
       reset_journal
       rc=0
@@ -342,7 +343,7 @@ PY
     mkdir -p "$PERIHELION_RECEIPTS_DIR" "$RUN_DIR/submissions"
     printf 'Signing transaction: %s\n' "$hash" >"$RUN_DIR/submissions/$label.err"
     : >"$WORK/tx.out"
-    eval "$(sed -n '/^reconcile_confirmed_evidence() {$/,/^}$/p; /^tx_finish() {$/,/^}$/p; /^sync_run_json() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+    eval "$(sed -n '/^reconcile_confirmed_evidence() {$/,/^}$/p; /^tx_finish() {$/,/^}$/p; /^sync_run_json() {$/,/^}$/p' "$SCRIPTS/demo.sh" "$SCRIPTS/demo-lib.sh")"
     eval "$(sed -n '/^journal() {$/,/^PY$/p' "$SCRIPTS/testnet/gate_a.sh" | sed '1s/^journal()/persist_fixture_journal()/'; printf '}\n')"
     recovery_journal() { :; }
     JOURNAL=$PERIHELION_JOURNAL
@@ -1292,7 +1293,7 @@ EOF
         PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts" \
         HASH_FILE="$dir/hash" PERIHELION_TX_LABEL=fixture_new
       source scripts/testnet/gate_a.sh || exit 1
-      eval "$(sed -n '/^tx_new_send() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+      eval "$(sed -n '/^tx_new_send() {$/,/^}$/p' "$SCRIPTS/demo.sh" "$SCRIPTS/demo-lib.sh")"
       S="$dir/stellar"
       NET=(--network fixture)
       TX_ENVELOPE_PATH="$dir/fixture.signed"
@@ -1344,7 +1345,7 @@ case "$1 $2" in
   "contract invoke")
     case "$*" in
       *"--send=no"*)
-        if [ -f "$RESTORED_MARKER" ]; then price=10000000; else price=9000000; fi
+        if [ -f "$RESTORED_MARKER" ]; then price=100000000000000; else price=90000000000000; fi
         printf '{"price":"%s","timestamp":"1797724800"}\n' "$price"
         exit 0
         ;;
@@ -1401,7 +1402,7 @@ EOF
         CLI_LOG="$dir/cli.log" HASH_COUNTER="$dir/hash.counter" SEND_COUNTER="$dir/send.counter" \
         HASH1_FILE="$dir/hash1" HASH2_FILE="$dir/hash2" RESTORED_MARKER="$dir/restored"
       source scripts/testnet/gate_a.sh || exit 1
-      eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p; /^journal_tx_failed_confirmed() {$/,/^}$/p; /^journal_tx_cli_failure() {$/,/^}$/p; /^tx_signed_time() {$/,/^}$/p; /^tx_missing_everywhere() {$/,/^}$/p; /^tx_provably_dead() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p; /^journal_tx_hash_now() {$/,/^}$/p; /^tx_exec() {$/,/^}$/p; /^tx_finish() {$/,/^}$/p; /^tx_run() {$/,/^}$/p; /^oracle_price_for() {$/,/^}$/p; /^confirm_oracle_baseline() {$/,/^}$/p; /^restore_oracle_baseline_tx() {$/,/^}$/p; /^on_exit() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+      eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p; /^journal_tx_failed_confirmed() {$/,/^}$/p; /^journal_tx_cli_failure() {$/,/^}$/p; /^tx_signed_time() {$/,/^}$/p; /^tx_missing_everywhere() {$/,/^}$/p; /^tx_provably_dead() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p; /^journal_tx_hash_now() {$/,/^}$/p; /^tx_exec() {$/,/^}$/p; /^tx_finish() {$/,/^}$/p; /^tx_run() {$/,/^}$/p; /^oracle_price_for() {$/,/^}$/p; /^confirm_oracle_baseline() {$/,/^}$/p; /^restore_oracle_baseline_tx() {$/,/^}$/p; /^on_exit() {$/,/^}$/p' "$SCRIPTS/demo.sh" "$SCRIPTS/demo-lib.sh")"
       NETWORK=testnet
       S="$dir/stellar"
       NET=(--network fixture)
@@ -1410,6 +1411,8 @@ EOF
       RECEIPT_RETRIES=1
       RECEIPT_DELAY=0
       ONE=10000000
+      PRICE_ONE=100000000000000
+      ADMIN_KEY=tidelock-admin
       ORACLE=ORACLE
       USDC=USDC
       GATED=GATED
@@ -1447,6 +1450,102 @@ PY
     )
   )
   expect oracle_restore_retries_once_after_onchain_failure
+
+  ctrl_c_ends_setup_after_the_step_being_sent() (
+    dir="$tmp/ctrl-c"
+    mkdir -p "$dir/work"
+    : >"$dir/txs"
+    : >"$dir/state"
+    { sed -n '/^setup_stage() {$/,/^}$/p' "$SCRIPTS/demo.sh"; cat <<'EOF'; } >"$dir/body.sh"
+set -euo pipefail
+trap 'echo parent-exit >>"$DIR/sends"' EXIT
+WORK=$DIR/work TXS=$DIR/txs STATE=$DIR/state
+journal() { :; }
+gate_stage() { shift; "$@"; }
+run() { echo "$1 sent" >>"$DIR/sends"; sleep 2; echo "$1 confirmed" >>"$DIR/sends"; }
+stage_two_sends() { run first; run second; }
+setup_stage "two sends" stage_two_sends
+echo story >>"$DIR/sends"
+EOF
+    DIR="$dir" python3 - "$dir" <<'PY'
+import os, pathlib, signal, subprocess, sys, time
+directory = pathlib.Path(sys.argv[1])
+sends = directory / "sends"
+child = subprocess.Popen(["bash", str(directory / "body.sh")], start_new_session=True,
+                         stdout=open(directory / "out", "w"), stderr=subprocess.STDOUT,
+                         preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+for _ in range(100):
+    if sends.exists():
+        break
+    time.sleep(0.05)
+os.killpg(child.pid, signal.SIGINT)
+code = child.wait(timeout=20)
+time.sleep(0.5)
+lines = sends.read_text().split("\n")[:-1]
+if code == 0 or lines != ["first sent", "first confirmed", "parent-exit"]:
+    raise SystemExit("exit %s, order %s" % (code, lines))
+if "nothing more was sent" not in (directory / "out").read_text():
+    raise SystemExit("the stop was not reported")
+PY
+  )
+  expect ctrl_c_ends_setup_after_the_step_being_sent
+
+  loans_are_refused_on_an_unsuitable_market() (
+    source "$SCRIPTS/demo-lib.sh"
+    STATE=state POOL=POOL ORACLE=ORACLE GATED=GATED USDC=USDC NOTE_ADDR=NOTE COVER=COVER
+    GOVERNOR=GOVERNOR CONTROLLER=CONTROLLER BACKSTOP=BACKSTOP BLEND_ISSUER=ISSUER
+    listed='["USDC","NOTE"]' price_decimals=14 gated_admin=CONTROLLER
+    view() {
+      case "$2" in
+        get_reserve_list) printf '%s\n' "$listed" ;;
+        decimals) printf '%s\n' "$price_decimals" ;;
+        admin) printf '"%s"\n' "$gated_admin" ;;
+        *) return 1 ;;
+      esac
+    }
+    num() { view "$@" | tr -d '"'; }
+    require_demo_market && [ "$PRICE_ONE" = 100000000000000 ] || return 1
+    listed='["USDC","GATED"]'
+    ! require_demo_market 2>"$tmp/market.err" && grep -q "need exactly USDC" "$tmp/market.err" || return 1
+    listed='["USDC","GATED","NOTE"]'
+    ! require_demo_market 2>/dev/null || return 1
+    listed='["USDC","NOTE"]' price_decimals=7
+    ! require_demo_market 2>"$tmp/market.err" && grep -q "need 14 to 18" "$tmp/market.err" || return 1
+    price_decimals=14 gated_admin=ISSUER
+    ! require_demo_market 2>/dev/null || return 1
+    gated_admin=CONTROLLER CONTROLLER=
+    ! require_demo_market 2>"$tmp/market.err" && grep -q "missing CONTROLLER" "$tmp/market.err" || return 1
+    NETWORK=testnet MARKET=
+    ! select_demo_market 2>"$tmp/market.err" && grep -q "MARKET=fresh" "$tmp/market.err" || return 1
+    MARKET=fresh
+    select_demo_market && [ "$(demo_runs_dir)" = "$ROOT/deployments/runs-fresh" ] &&
+      [ "$(demo_state_json)" = "$ROOT/deployments/fresh.json" ] &&
+      [ "$(demo_make_args)" = "NETWORK=testnet MARKET=fresh" ]
+  )
+  expect loans_are_refused_on_an_unsuitable_market
+
+  escrow_authorization_reports_the_issuers_decision() (
+    source "$SCRIPTS/demo-lib.sh"
+    NET=() RUN_DIR="$tmp/issuer-decides" COVER=COVER CONTROLLER=CONTROLLER held=false code=3
+    mkdir -p "$RUN_DIR/submissions"
+    gated_authorized() { printf '%s\n' "$held"; }
+    tx_run() {
+      printf '%s\n' "$*" >"$RUN_DIR/call"
+      [ "$code" != 0 ] || return 0
+      echo "HostError: Error(Contract, #$code)" >"$RUN_DIR/submissions/$1.err"
+      return 1
+    }
+    ! authorize_loan_escrow auth ESCROW buyer 2>"$tmp/auth.err" &&
+      grep -q "only the issuer can allow it again" "$tmp/auth.err" || return 1
+    [ "$(cat "$RUN_DIR/call")" = "auth invoke_with_fee_margin --source buyer --id CONTROLLER -- authorize_escrow --cover COVER --escrow ESCROW" ] || return 1
+    code=1
+    ! authorize_loan_escrow auth ESCROW buyer 2>"$tmp/auth.err" && [ ! -s "$tmp/auth.err" ] || return 1
+    code=0
+    ! authorize_loan_escrow auth ESCROW buyer 2>"$tmp/auth.err" && grep -q "is not authorized on GATED" "$tmp/auth.err" || return 1
+    held=true
+    authorize_loan_escrow auth ESCROW buyer
+  )
+  expect escrow_authorization_reports_the_issuers_decision
 
   tx_run_input_cli_failure_journals_failed_hash() (
     unset -f curl
@@ -1495,7 +1594,7 @@ EOF
         PERIHELION_JOURNAL="$dir/journal.jsonl" PERIHELION_RECEIPTS_DIR="$dir/receipts" \
         HASH_FILE="$dir/hash"
       source scripts/testnet/gate_a.sh || exit 1
-      eval "$(sed -n '/^journal_tx_hash_now() {$/,/^}$/p; /^journal_tx_cli_failure() {$/,/^}$/p; /^tx_exec() {$/,/^}$/p; /^tx_run_input() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+      eval "$(sed -n '/^journal_tx_hash_now() {$/,/^}$/p; /^journal_tx_cli_failure() {$/,/^}$/p; /^tx_exec() {$/,/^}$/p; /^tx_run_input() {$/,/^}$/p' "$SCRIPTS/demo.sh" "$SCRIPTS/demo-lib.sh")"
       NETWORK=testnet
       S="$dir/stellar"
       NET=(--network fixture)
@@ -1604,7 +1703,7 @@ PY
       save_progress() { :; }
       append_demo_tx_record() { printf '%s\t%s\n' "$1" "$2" >>"$DEMO_TX_RECORDS"; }
       archive_receipt() { :; }
-      eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+      eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p' "$SCRIPTS/demo.sh" "$SCRIPTS/demo-lib.sh")"
       rc=0
       resume_prior_tx fixture || rc=$?
       [ "$rc" -eq 0 ] || exit 1
@@ -1912,7 +2011,7 @@ EOF
       save_progress() { :; }
       archive_receipt() { :; }
       append_demo_tx_record() { :; }
-      eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+      eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p' "$SCRIPTS/demo.sh" "$SCRIPTS/demo-lib.sh")"
       rc=0
       resume_prior_tx fixture || rc=$?
       [ "$rc" -eq 2 ] || exit 1
@@ -2012,7 +2111,7 @@ EOF
       save_progress() { :; }
       archive_receipt() { :; }
       append_demo_tx_record() { :; }
-      eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+      eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p' "$SCRIPTS/demo.sh" "$SCRIPTS/demo-lib.sh")"
       resume_prior_tx fixture || exit 1
       [ "$(wc -l <"$dir/sends.log")" -eq 1 ] || exit 1
       grep -q "SEND $hash" "$dir/sends.log" || exit 1
@@ -2156,7 +2255,7 @@ PY
     dir=$(mktemp -d "$tmp/r3-sigterm.XXXXXX") || return 1
     trap 'kill "${driver:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
     mkdir -p "$dir/state" "$dir/run/submissions" "$dir/work" "$dir/receipts"
-    printf '10000000\n' >"$dir/price"
+    printf '100000000000000\n' >"$dir/price"
     cat >"$dir/stellar" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"$dir/cli.log"
@@ -2193,7 +2292,7 @@ case "\$1 \$2" in
     s=\$(cat "$dir/send.counter" 2>/dev/null || echo 0)
     s=\$((s + 1))
     echo "\$s" >"$dir/send.counter"
-    if [ "\$s" -eq 1 ]; then echo 9000000 >"$dir/price"; else echo 10000000 >"$dir/price"; fi
+    if [ "\$s" -eq 1 ]; then echo 90000000000000 >"$dir/price"; else echo 100000000000000 >"$dir/price"; fi
     echo '{"tx_hash":"sent","status":"SUCCESS"}'
     exit 0
     ;;
@@ -2217,6 +2316,8 @@ RPC="$HORIZON"
 RECEIPT_RETRIES=1
 RECEIPT_DELAY=0
 ONE=10000000
+PRICE_ONE=100000000000000
+ADMIN_KEY=tidelock-admin
 ORACLE=ORACLE
 USDC=USDC
 GATED=GATED
@@ -2231,7 +2332,7 @@ ORACLE_MARKED_DOWN=1
 ORACLE_MARKDOWN_LABEL=loanB_price_drop
 PROGRESS_FILE="$dir/progress.env"
 PERSIST_VARS=(ORACLE_MARKED_DOWN ORACLE_MARKDOWN_LABEL)
-eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p; /^journal_tx_failed_confirmed() {$/,/^}$/p; /^journal_tx_cli_failure() {$/,/^}$/p; /^journal_tx_hash_now() {$/,/^}$/p; /^tx_exec() {$/,/^}$/p; /^tx_finish() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p; /^tx_run() {$/,/^}$/p; /^oracle_price_for() {$/,/^}$/p; /^confirm_oracle_baseline() {$/,/^}$/p; /^restore_oracle_baseline_tx() {$/,/^}$/p; /^on_exit() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+eval "$(sed -n '/^journal_tx_info() {$/,/^}$/p; /^journal_tx_failed_confirmed() {$/,/^}$/p; /^journal_tx_cli_failure() {$/,/^}$/p; /^journal_tx_hash_now() {$/,/^}$/p; /^tx_exec() {$/,/^}$/p; /^tx_finish() {$/,/^}$/p; /^resume_prior_tx() {$/,/^}$/p; /^tx_run() {$/,/^}$/p; /^oracle_price_for() {$/,/^}$/p; /^confirm_oracle_baseline() {$/,/^}$/p; /^restore_oracle_baseline_tx() {$/,/^}$/p; /^on_exit() {$/,/^}$/p' "$SCRIPTS/demo.sh" "$SCRIPTS/demo-lib.sh")"
 save_progress() { printf 'ORACLE_MARKED_DOWN=%s\nORACLE_MARKDOWN_LABEL=%s\n' "${ORACLE_MARKED_DOWN:-0}" "${ORACLE_MARKDOWN_LABEL:-}" >"$PROGRESS_FILE"; }
 archive_receipt() { :; }
 append_demo_tx_record() { :; }
@@ -2240,7 +2341,7 @@ save_progress
 : >"$dir/journal.jsonl"
 trap on_exit EXIT
 tx_run loanB_price_drop invoke_with_fee_margin "${NET[@]}" --source tidelock-admin --id "$ORACLE" -- \
-  set_price_stable --prices "[\"$ONE\",\"$ONE\",\"$ONE\"]" >/dev/null
+  set_price_stable --prices "[\"$PRICE_ONE\",\"$PRICE_ONE\"]" >/dev/null
 DRIVER
     bash "$dir/driver.sh" "$SCRIPTS" "$dir" >"$dir/driver.log" 2>&1 &
     driver=$!
@@ -2249,7 +2350,7 @@ DRIVER
     [ -f "$dir/simulate.started" ] || { kill "$driver" 2>/dev/null || true; wait "$driver" 2>/dev/null || true; exit 1; }
     kill -TERM "$driver" 2>/dev/null || true
     wait "$driver" 2>/dev/null || true
-    [ "$(cat "$dir/price")" = 10000000 ] || { cat "$dir/driver.log" >&2; exit 1; }
+    [ "$(cat "$dir/price")" = 100000000000000 ] || { cat "$dir/driver.log" >&2; exit 1; }
     grep -q 'Oracle baseline restored after failure.' "$dir/driver.log" || { cat "$dir/driver.log" >&2; exit 1; }
     grep -qx 'ORACLE_MARKED_DOWN=0' "$dir/progress.env" || { cat "$dir/progress.env" >&2; exit 1; }
     [ "$(cat "$dir/send.counter")" -eq 2 ] || exit 1
@@ -2684,7 +2785,7 @@ else
 fi
 EOF
     chmod +x "$dir/stellar"
-    eval "$(sed -n '/^latest_ledger_seq() {$/,/^}$/p' "$SCRIPTS/demo.sh")"
+    eval "$(sed -n '/^latest_ledger_seq() {$/,/^}$/p' "$SCRIPTS/demo.sh" "$SCRIPTS/demo-lib.sh")"
     eval "$(sed -n '/^view() {$/,/^}$/p; /^num() {$/,/^}$/p' "$SCRIPTS/testnet/gate_a.sh")"
     export CALL_LOG="$dir/calls" SUCCEED_AT
     S="$dir/stellar"
@@ -4305,7 +4406,7 @@ else
   fail "long-redemption workflow missing npm ci with working-directory keeper before script"
 fi
 
-if NETWORK=testnet bash "$SCRIPTS/demo-request.sh" >"$TEST_ROOT/selector-request.log" 2>&1; then
+if NETWORK=testnet MARKET=fresh bash "$SCRIPTS/demo-request.sh" >"$TEST_ROOT/selector-request.log" 2>&1; then
   fail "testnet request accepted without explicit RUN"
 elif grep -q "RUN=<run> is required" "$TEST_ROOT/selector-request.log"; then
   pass "testnet request requires explicit RUN"
@@ -4313,14 +4414,14 @@ else
   fail "testnet request missing RUN message"
 fi
 mkdir -p "$TEST_ROOT/empty-runs"
-if NETWORK=testnet PERIHELION_RUNS_DIR="$TEST_ROOT/empty-runs" bash "$SCRIPTS/demo-complete.sh" >"$TEST_ROOT/selector-complete.log" 2>&1; then
+if NETWORK=testnet MARKET=fresh PERIHELION_RUNS_DIR="$TEST_ROOT/empty-runs" bash "$SCRIPTS/demo-complete.sh" >"$TEST_ROOT/selector-complete.log" 2>&1; then
   fail "testnet completion accepted without explicit RUN"
 elif grep -q "RUN=<run> is required for NETWORK=testnet" "$TEST_ROOT/selector-complete.log"; then
   pass "testnet completion requires explicit RUN"
 else
   fail "testnet completion missing selector message"
 fi
-if NETWORK=testnet RUN=ops-test-selector PERIHELION_RUNS_DIR="$TEST_ROOT/empty-runs" bash "$SCRIPTS/demo-complete.sh" >"$TEST_ROOT/selector-complete-tx.log" 2>&1; then
+if NETWORK=testnet MARKET=fresh RUN=ops-test-selector PERIHELION_RUNS_DIR="$TEST_ROOT/empty-runs" bash "$SCRIPTS/demo-complete.sh" >"$TEST_ROOT/selector-complete-tx.log" 2>&1; then
   fail "testnet completion accepted explicit RUN without REQUEST_TX"
 elif grep -q "REQUEST_TX=<hash> is required for NETWORK=testnet" "$TEST_ROOT/selector-complete-tx.log"; then
   pass "testnet completion also requires explicit REQUEST_TX"
