@@ -274,7 +274,7 @@ For the partial fill, `s` is set by Blend's auction and the tests assert only `s
 
 ## Experimental quoted reserve
 
-`contracts/reserve-quote` is an **experimental local-only contract** in this checkout. It is proven only by **LOCAL gate tests with mocked authorization trees** (`gates/src/quotes.rs`, 17 tests using `MockAuth`/`MockAuthInvoke`; they model the invocation tree locally and do not exercise actual transaction signatures, and no testnet or mainnet transactions were sent). **It is not part of any testnet deployment** and has no testnet or mainnet deployment.
+`contracts/reserve-quote` is an **experimental local-only contract** in this checkout. It is tested only by **LOCAL gate tests with mocked authorization trees** (`gates/src/quotes.rs`, 17 tests using `MockAuth`/`MockAuthInvoke`; they model the invocation tree locally and do not exercise actual transaction signatures, and no testnet or mainnet transactions were sent). **It is not part of any testnet deployment** and has no testnet or mainnet deployment.
 
 The quote makes the reserve provider's compensation explicit. The provider commits a reserve to one quote; the quoted borrower can draw it once in one atomic call; the borrower pays a stated premium only when that draw succeeds; and the whole quoted reserve stays in the loan's escrow as its settlement reserve.
 

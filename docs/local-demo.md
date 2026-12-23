@@ -1,10 +1,14 @@
 # Local demo rehearsal
 
-`NETWORK=local make demo` (or `bash scripts/demo-local.sh`) rehearses the
-testnet demo through the durable pause, the redemption request and completion
-(with `make demo-request` / `make demo-complete`) and title delivery on a local
-Stellar network, with no testnet transactions
-(`docs/testnet/runbook-dec26.md#local-demo-rehearsal`). Redemption completion was also
+`NETWORK=local make demo` (or `bash scripts/demo-local.sh`) runs the
+testnet demo on a local Stellar network through the durable pause, the
+redemption request and completion
+(with `make demo-request` / `make demo-complete`) and title delivery, with no
+testnet transactions
+(`docs/testnet/runbook-dec26.md#local-demo-rehearsal`). The only recorded
+rehearsal ran on 21 December 2026 at commit `9056776`, before the buyer
+signature on `open` and the 14-decimal oracle rule, and its run directory was
+not kept; it has not been repeated at the current commit. Redemption completion was also
 demonstrated earlier in the keeper's local long-redemption run
 (`keeper/test/local/long-redeem.result.md:23-32`). Local runs are local
 evidence, not testnet evidence, and simulations are labelled separately from
@@ -98,8 +102,9 @@ reserve is applied in setup at ledger 462 with no wait.
 
 **This is LOCAL evidence, not testnet evidence.** The proof-4 console log
 records a full local run on commit `9056776`
-(`9056776732a0f8e476905c5ba9704a74031106bc`), run `20261221010632-2da137`.
-The contracts have changed since this run and are now frozen at `736143c`:
+(`9056776732a0f8e476905c5ba9704a74031106bc`), run `20261221010632-2da137`;
+the run directory was not kept and the details below come only from that
+console log. The contracts have changed since this run and are now frozen at `736143c`:
 `open` needs the buyer's signature and the price feed needs at least 14
 decimals. Earlier, `6132bdd` and `aa2cd06` changed
 `scripts/demo.sh`, `keeper/src/verify-demo.ts` and source-revision resolution

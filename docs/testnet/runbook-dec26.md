@@ -13,7 +13,7 @@ The testnet NOTE contract is deployed at `CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYY
 
 ## Local demo rehearsal
 
-`make demo NETWORK=local` runs the two-loan story on an isolated local Stellar network. The recorded rehearsal ran on 21 December 2026 at commit `9056776` (`docs/local-demo.md`), before the buyer signature on `open` and the 14-decimal oracle rule, and it has not been repeated at the current commit. The contracts changed since that run. `docs/local-demo.md` has the full record, and `keeper/test/local/long-redeem.result.md` records the keeper's local long-redemption run.
+`make demo NETWORK=local` runs the two-loan story on an isolated local Stellar network. The recorded rehearsal ran on 21 December 2026 at commit `9056776` (`docs/local-demo.md`), and its run directory was not kept; it predates the buyer signature on `open` and the 14-decimal oracle rule and has not been repeated at the current commit. The contracts changed since that run. `docs/local-demo.md` has the full record, and `keeper/test/local/long-redeem.result.md` records the keeper's local long-redemption run.
 
 ## Finish a run on a new pool
 
