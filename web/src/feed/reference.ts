@@ -4,15 +4,6 @@
  * network does not answer, the result is an unavailable state with no price.
  */
 
-import { Buffer } from "buffer";
-import {
-  Account,
-  BASE_FEE,
-  Contract,
-  TransactionBuilder,
-  xdr,
-} from "@stellar/stellar-sdk";
-
 export const USPC_SOURCE = "Chainlink USPC NAV";
 export const CHAINLINK_CONTRACT =
   "CBUF6IADAWPWIDWRTHJNINKXHG2UTIQ6TU2F2HRAXWAI7OT3KJPKK6O4";
@@ -100,22 +91,17 @@ export function formatAge(seconds: number): string {
   )} seconds)`;
 }
 
+/**
+ * A pre-encoded unsigned transaction for `latest_round(feedId, 18)` on the
+ * Chainlink testnet contract, built once from READER_ACCOUNT with sequence 0,
+ * fee 100 and no time bounds. The landing page keeps it as a string so that
+ * loading the reference price does not download the console Stellar SDK.
+ */
+const CHAINLINK_LATEST_ROUND_XDR =
+  "AAAAAgAAAAAQfdFrLDgzSIIugR73qs8U0ZiKbwBUclTTPh5thlbgnAAAAGQAAAAAAAAAAQAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABaF8gAwWfZA7RmdLUNVc5tUmiHp00XR4gvYCPuntSXqUAAAAMbGF0ZXN0X3JvdW5kAAAAAgAAAA0AAAAgAW4GQH4AAzIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAAAAEgAAAAAAAAAAAAAAAA==";
+
 export function buildChainlinkLatestRoundTransaction(): string {
-  const source = new Account(READER_ACCOUNT, "0");
-  return new TransactionBuilder(source, {
-    fee: BASE_FEE,
-    networkPassphrase: TESTNET_PASSPHRASE,
-  })
-    .addOperation(
-      new Contract(CHAINLINK_CONTRACT).call(
-        "latest_round",
-        xdr.ScVal.scvBytes(Buffer.from(USPC_FEED_ID, "hex")),
-        xdr.ScVal.scvU32(CHAINLINK_DECIMALS),
-      ),
-    )
-    .setTimeout(0)
-    .build()
-    .toXDR();
+  return CHAINLINK_LATEST_ROUND_XDR;
 }
 
 export function parseLatestLedgerResponse(
