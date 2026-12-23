@@ -93,7 +93,8 @@ up the same way, with no wait. The older testnet pool was already active
   by the local friendbot at `http://localhost:8020/friendbot`. The RPC
   advertises its container-internal port 8000, so the scripts fund directly on
   port 8020 instead.
-- Title mode runs only in the local demo. It runs `gate_f.sh` against
-  `gate_f.local.env` / `gate_f.local.txs` /
+- The demo includes title mode only on the local network, where it runs
+  `gate_f.sh` against `gate_f.local.env` / `gate_f.local.txs` /
   `gate_f.local.log`; TPROBE and TCASH are deployed locally from the same
-  issuer keys.
+  issuer keys. Title mode's testnet run is recorded in
+  [gate-f.md](testnet/gate-f.md).

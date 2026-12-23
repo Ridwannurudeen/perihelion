@@ -118,6 +118,6 @@ The quote is tested by local gate tests only, with explicit mocked authorization
 ## 5. Boundaries
 
 - The reference arrangement is tested locally against `blend-wasm/pool.wasm` hash `a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e` (`blend-wasm/SHA256SUMS`); it is not an audited production deployment. No outside security audit or human audit has been done.
-- The issuer must authorize the cover once and each new loan escrow once on GATED (or use the optional [issuer controller](issuer-integration.md)). The scripted new market uses the controller; its only recorded testnet run so far used a stand-in cover.
+- The issuer must authorize the cover once and each new loan escrow once on GATED (or use the optional [issuer controller](issuer-integration.md)). The live covered market uses the controller, which has approved the real cover there; no loan escrow has been authorized through it yet. The full controller run recorded on testnet used a stand-in cover ([gate-ctl.md](testnet/gate-ctl.md)).
 - The mock oracle is team-controlled; no production price guard exists. No contract charges a fee, and no contract guarantees an exit price, return or delivery.
 - No covered loan and no redemption has run on the live testnet market yet.
