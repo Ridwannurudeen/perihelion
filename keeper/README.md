@@ -182,6 +182,7 @@ and optionally `loans`.
 | stellar-cli binary | `STELLAR_BIN` | | `stellar` |
 | Max own top-up | `KEEPER_MAX_TOPUP` | `--max-topup` | `0` (never top up). Max own USDC top-up per loan settlement, in stroops; total spending is limited only by the keeper's balance. |
 | Restart stale auctions | `KEEPER_RESTART_AUCTIONS` | `--restart-auctions true\|false` | `false` (never start an auction) |
+| Watch-only | `KEEPER_WATCH_ONLY` | `--watch-only` | `false`; reads and logs decisions with no key and sends nothing; refuses a non-zero top-up |
 | Redeemer candidates | `KEEPER_REDEEMERS` (comma-separated) | | deployment `redeemers` and address values in `roles` |
 | Watch interval | `KEEPER_INTERVAL_MS` | `--interval-ms` | `15000` |
 
@@ -215,6 +216,121 @@ cycle, and stops cleanly on SIGINT/SIGTERM. A simulation rejection is never a
 confirmed transaction and has no tx hash; the recorded runs below list only
 transactions whose receipts were checked on chain. The keeper is not deployed
 on testnet.
+
+## Public testnet run on the fresh market
+
+Use the fresh-market deployment example `keeper/config.testnet-fresh.example.json`
+(same shape as `deployments/testnet.json`). It holds the fresh market contract
+ids from the testnet fresh state file. Confirm the cover and governor are
+deployed in that state file before starting a keyed keeper.
+
+**Own key.** Create and use only `perihelion-fresh-keeper` for the keeper. It
+pays its own XLM fees and calls only permissionless entry points. It must never
+be the admin, issuer, buyer or borrower key, and never import or share those
+keys. Check its address differs from every role key in the fresh state file:
+
+```bash
+stellar keys address perihelion-fresh-keeper
+```
+
+**Start, stop, log.** `scripts/testnet/keeper-run.sh` starts the keeper in
+`watch` mode with one log and one lock, stops it with SIGTERM (watch mode logs
+`watch stopped` and exits), and restarts it as a fresh cycle that re-reads chain
+state and simulates every action before sending. A second start is refused while
+the lock is held. The default log is `keeper/run/keeper.log`; `KEEPER_RUN_DIR`
+moves the log, pid and lock files. It never deletes chain data.
+
+```bash
+export KEEPER_NETWORK=testnet
+export KEEPER_DEPLOYMENT=keeper/config.testnet-fresh.example.json
+export KEEPER_IDENTITY=perihelion-fresh-keeper
+scripts/testnet/keeper-run.sh start
+scripts/testnet/keeper-run.sh status
+tail -f keeper/run/keeper.log
+scripts/testnet/keeper-run.sh stop
+scripts/testnet/keeper-run.sh restart
+```
+
+Build the keeper first with `cd keeper && npm ci && npm run build`, and
+check the keeper's identity address with `stellar keys address`. The keeper
+never prints a secret.
+
+**What it will and will not do.** In watch mode it discovers every loan through
+`cover.loan_at`, reads each loan and Blend position, and calls only:
+`covered-escrow.sync_orphans()` for orphaned NOTE, `covered-escrow.settle(...)`
+for a matured loan, a live liquidation auction, or a loan with zero Blend debt,
+`pool.del_auction(0, escrow)` for a stale user-liquidation auction, and
+`cover.complete_redeem(holder)` once a pending request's ready ledger has
+passed. With the defaults (`KEEPER_MAX_TOPUP=0`, `KEEPER_RESTART_AUCTIONS=false`)
+it spends none of its own USDC and never starts an auction. It simulates every
+action first and sends nothing when simulation rejects. It will not borrow,
+repay, liquidate, register redeemers, cancel a redemption, manage issuer or
+admin roles, move funds between accounts, or act on a healthy loan before
+maturity. It needs its own XLM for transaction fees.
+
+**Watch-only start.** `KEEPER_WATCH_ONLY=true` or `--watch-only` runs `once` or
+`watch` with no key at all. It reads the same contract state, writes the same
+decision lines, logs `watch-only action=... would_send=false` and
+`cycle done ... sent=0 ... watchOnly=true`, and never loads a key, signs or
+sends. It refuses a non-zero `KEEPER_MAX_TOPUP` because it cannot read a keeper
+balance. This is the safe way to prove the config and reads against public
+testnet before giving it a key.
+
+```bash
+KEEPER_WATCH_ONLY=true KEEPER_DEPLOYMENT=keeper/config.testnet-fresh.example.json \
+  node keeper/dist/cli.js once
+```
+
+**Do not disturb the four recorded evidence loans.** The keeper has no
+allow-list or ignore-list: discovery reads every loan from `cover.loan_at` and
+the `loans` list only adds entries, so it cannot be told to skip an escrow. On
+those four loans it would:
+
+- Loan A (repaid): if the borrower repays before maturity and the escrow is
+  `Settled` with no orphans, the keeper does nothing. If the loan is still
+  `Open` at maturity or debt-free with collateral left, it would call
+  `settle` and take the recorded exit.
+- Loan B (auction and named stranger settlement): a live auction makes `settle`
+  eligible immediately. The keeper would call `settle` before the unapproved
+  bidder fills the decayed auction or before the named stranger settles, and
+  would call `sync_orphans` after a partial fill leaves orphaned NOTE.
+- Loan C (frozen shares): the reserve is above the debt, so the shortfall is
+  zero. At maturity, or once Blend debt is zero and no auction is live, the
+  keeper with the default `KEEPER_MAX_TOPUP=0` calls `settle` as the caller
+  and replaces the named stranger as the settlement caller.
+- Loan D (clawed-back shares): the reserve equals the borrowed amount, so
+  accrued interest leaves a nonzero shortfall until debt is zero. In the
+  recorded flow with no live auction the keeper with `KEEPER_MAX_TOPUP=0` logs
+  `settle skipped: cash shortfall ... exceeds configured max top-up 0` and
+  sends nothing, so it leaves the named stranger's settle alone. If the
+  operator raised `KEEPER_MAX_TOPUP` above that shortfall and funded the
+  keeper with USDC, it would call `settle` as the caller and replace the named
+  stranger. With a live auction the shortfall gate is bypassed and simulation
+  decides.
+- Any pending redemption that reaches its ready ledger would be completed by
+  the keeper's `complete_redeem` rule.
+
+Plan: keep the keyed keeper stopped until all four evidence loans have finished
+and their transactions are recorded. The evidence scripts record a
+`keeper_requirement` note and treat a settle by another caller as a stopped
+run, not their proof. Then open one extra covered loan for the keeper alone
+(not one of the four evidence loans, with reserve covering the debt so the
+shortfall is zero and no auction), and start the keeper with
+`perihelion-fresh-keeper`. It settles that extra loan at maturity on its own.
+
+To prove "the keeper closed a loan on public testnet without a person", record
+from its log:
+
+```text
+result action=settle escrow=<extra escrow> tx=<settle tx hash> ledger=<n> status=SUCCESS
+```
+
+Then confirm on public testnet: the transaction hash is `SUCCESS`; its source
+account and the `settle` argument `caller` are both the `perihelion-fresh-keeper`
+address; the invoked contract is the extra escrow and `max_topup` is `0`; the
+escrow's `loan()` changed from `Open` to `Settled`; `pool.get_positions(escrow)`
+is empty; and `cover.outstanding(escrow)` is `0`. The settle transaction hash
+is the proof hash; the human-only open and funding hashes are separate.
 
 ## Reconciliation report
 
