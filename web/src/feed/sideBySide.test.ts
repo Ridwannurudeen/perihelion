@@ -30,7 +30,7 @@ describe("local side-by-side result for the page", () => {
       expect(event.plain.whoPays.length).toBeGreaterThan(0);
       expect(event.covered.when.length).toBeGreaterThan(0);
       expect(event.covered.when).toContain(
-        "not before the due time with no auction running",
+        "before the due time a stranger cannot close it with no auction running",
       );
       expect(event.covered.whoPays.length).toBeGreaterThan(0);
       expect(event.covered.whoPays).toContain("buyer");

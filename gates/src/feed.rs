@@ -1232,8 +1232,8 @@ fn side_by_side_plain_blend_and_covered_loan_four_events() {
                         true,
                         "at maturity, while the price is live and the loan is unhealthy",
                         "liquidator pays the pool and takes the borrower's shares",
-                        "at maturity, by any caller; not before the due time with no auction running",
-                        "buyer's reserve pays the pool; buyer takes the shares and bears any loss if the shares are worth less than the reserve",
+                        "at maturity, by any caller; before the due time a stranger cannot close it with no auction running",
+                        "buyer's reserve pays the pool; buyer takes the shares and bears any loss if the shares are worth less than the amount paid from the reserve",
                     )
                 }
                 _ => {
@@ -1259,8 +1259,8 @@ fn side_by_side_plain_blend_and_covered_loan_four_events() {
                             false,
                             "not while the price is refused; closes once the price returns (tested at maturity)",
                             "liquidator pays the pool and takes the borrower's shares once the price returns",
-                            "at maturity, even while the price is refused; not before the due time with no auction running",
-                            "buyer's reserve pays the pool; buyer takes the shares and bears any loss if the shares are worth less than the reserve",
+                            "at maturity, even while the price is refused; before the due time a stranger cannot close it with no auction running",
+                            "buyer's reserve pays the pool; buyer takes the shares and bears any loss if the shares are worth less than the amount paid from the reserve",
                         )
                     } else if event == "stopped feed" {
                         (
@@ -1269,8 +1269,8 @@ fn side_by_side_plain_blend_and_covered_loan_four_events() {
                             false,
                             "not while the feed is stopped; closes once the price returns (tested at maturity)",
                             "liquidator pays the pool and takes the borrower's shares once the price returns",
-                            "at maturity, even while the feed is stopped; not before the due time with no auction running",
-                            "buyer's reserve pays the pool; buyer takes the shares and bears any loss if the shares are worth less than the reserve",
+                            "at maturity, even while the feed is stopped; before the due time a stranger cannot close it with no auction running",
+                            "buyer's reserve pays the pool; buyer takes the shares and bears any loss if the shares are worth less than the amount paid from the reserve",
                         )
                     } else {
                         (
@@ -1279,8 +1279,8 @@ fn side_by_side_plain_blend_and_covered_loan_four_events() {
                             false,
                             "not while the feed is stopped; closes once the price returns (tested at maturity)",
                             "liquidator pays the pool and takes the borrower's shares once the price returns",
-                            "at maturity, even while the feed is stopped and the shares are frozen; not before the due time with no auction running",
-                            "buyer's reserve pays the pool; buyer claims the shares after unfreeze and bears any loss if the shares are worth less than the reserve",
+                            "at maturity, even while the feed is stopped and the shares are frozen; before the due time a stranger cannot close it with no auction running",
+                            "buyer's reserve pays the pool; buyer claims the shares after unfreeze and bears any loss if they are worth less than the amount paid from the reserve",
                         )
                     }
                 }
