@@ -84,6 +84,7 @@ export-evidence:
 	cd keeper && npm run build --silent
 	cd keeper && node dist/export-evidence.js $(if $(NETWORK),--network $(NETWORK),) $(if $(MARKET),--market $(MARKET),) \
 		$(if $(RUN),--run $(RUN),) $(if $(EXPECTED_REVISION),--expected-revision $(EXPECTED_REVISION),) \
+		$(if $(DEMO),--demo $(DEMO),) $(if $(ISSUER),--issuer $(ISSUER),) $(if $(QUOTE),--quote $(QUOTE),) \
 		$(if $(RPC_URL),--rpc-url $(RPC_URL),) $(if $(HORIZON_URL),--horizon-url $(HORIZON_URL),) \
 		$(if $(OUT),--out $(abspath $(OUT)),) $(if $(DRY_RUN),--dry-run,)
 
