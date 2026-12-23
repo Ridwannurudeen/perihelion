@@ -323,6 +323,26 @@ test("fails when a security header has the wrong value", async () => {
   assertFailure(result, /security header Content-Security-Policy: on route \/ expected/);
 });
 
+test("fails when one of the other documented security headers is missing", async () => {
+  const result = await run({
+    headersFor: ({ status, defaults }) =>
+      status === 200 ? rm(defaults, "X-Content-Type-Options") : defaults,
+  });
+  assertFailure(result, /security header X-Content-Type-Options: missing on route \//);
+});
+
+test("fails when one of the other documented security headers has the wrong value", async () => {
+  const result = await run({
+    headersFor: ({ status, defaults }) =>
+      status === 200
+        ? defaults.map(([name, value]) =>
+            name === "Referrer-Policy" ? [name, "unsafe-url"] : [name, value],
+          )
+        : defaults,
+  });
+  assertFailure(result, /security header Referrer-Policy: on route \/ expected/);
+});
+
 test("fails when a security header is missing on 404", async () => {
   const result = await run({
     headersFor: ({ status, defaults }) =>
@@ -362,7 +382,15 @@ test("fails when a shown transaction hash is not in the served deployment or evi
   const result = await run({
     appJs: `${defaultAppJs()}\nconst txHash = "${UNKNOWN_HASH}";\n`,
   });
-  assertFailure(result, /transaction hash b{64} shown in .* is not in any served deployment or evidence file/);
+  assertFailure(result, /transaction hash b{64} shown in .* is not in any served deployment or evidence file or recorded testnet evidence/);
+});
+
+test("accepts a transaction hash recorded in scripts/testnet or docs/testnet", async () => {
+  const recordedHash = "896f86939ad51ea1c8a73d6da63b35e1fb7c2905ba31457d74f35e56e4275405";
+  const result = await run({
+    appJs: `${defaultAppJs()}\nconst recordedHash = "${recordedHash}";\n`,
+  });
+  assert.deepEqual(result.failures, []);
 });
 
 test("fails when a testnet explorer link uses the public explorer", async () => {

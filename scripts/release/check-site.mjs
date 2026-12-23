@@ -4,13 +4,38 @@
 // Node built-ins only. It never writes files and never contacts any origin
 // other than the base URL.
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const README_PATH = fileURLToPath(new URL("../../web/README.md", import.meta.url));
+const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+
+// Recorded testnet evidence lives in the repository, not in the built site.
+// The checker reads it at check time so a hash shown on the site is accepted
+// only when it matches a served record or one of these recorded files.
+export function readRecordedEvidenceText(repoRoot = REPO_ROOT) {
+  const parts = [];
+  for (const [dir, extension] of [
+    ["scripts/testnet", ".txs"],
+    ["docs/testnet", ".md"],
+  ]) {
+    const fullDir = path.join(repoRoot, dir);
+    let names = [];
+    try {
+      names = readdirSync(fullDir);
+    } catch {
+      continue;
+    }
+    for (const name of names.sort()) {
+      if (!name.endsWith(extension)) continue;
+      parts.push(readFileSync(path.join(fullDir, name), "utf8"));
+    }
+  }
+  return parts.join("\n");
+}
 
 // The built routes and their titles come from web/src/routes.ts.
 export const ROUTES = [
@@ -536,6 +561,10 @@ export async function checkSite(baseUrl, options = {}) {
     }
   }
   const allowedCorpus = deploymentTexts.join("\n").toLowerCase();
+  const recordedEvidenceCorpus = readRecordedEvidenceText(
+    options.repoRoot ?? REPO_ROOT,
+  ).toLowerCase();
+  const allowedHashCorpus = `${allowedCorpus}\n${recordedEvidenceCorpus}`;
   const verifiedEvidence = hasVerifiedTestnetEvidence(evidenceParsed);
 
   // Phase 6: shown contract ids and transaction hashes must be backed by a
@@ -564,7 +593,7 @@ export async function checkSite(baseUrl, options = {}) {
     }
     for (const match of source.text.matchAll(/\b[0-9a-fA-F]{64}\b/g)) {
       const token = match[0].toLowerCase();
-      if (allowedCorpus.includes(token)) continue;
+      if (allowedHashCorpus.includes(token)) continue;
       const before = source.text
         .slice(Math.max(0, (match.index ?? 0) - 60), match.index ?? 0)
         .toLowerCase();
@@ -580,7 +609,7 @@ export async function checkSite(baseUrl, options = {}) {
     fail(`contract id ${token} shown in ${labels.join(", ")} is not in any served deployment or evidence file`);
   }
   for (const [token, labels] of hashLocations) {
-    fail(`transaction hash ${token} shown in ${labels.join(", ")} is not in any served deployment or evidence file`);
+    fail(`transaction hash ${token} shown in ${labels.join(", ")} is not in any served deployment or evidence file or recorded testnet evidence`);
   }
 
   // Phase 7: testnet explorer links.
