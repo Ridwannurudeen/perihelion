@@ -217,13 +217,14 @@ run_keeper_env() {
   return "$rc"
 }
 
+BG_PID=""
 start_keeper_env() {
   local runs_dir=$1 log=$2
   shift 2
   env "${KEEPER_ENV[@]}" PERIHELION_RUNS_DIR="$runs_dir" "$@" \
     bash "$SCRIPTS/demo-keeper.sh" >"$log" 2>&1 &
-  BG_PIDS+=("$!")
-  printf '%s\n' "$!"
+  BG_PID=$!
+  BG_PIDS+=("$BG_PID")
 }
 
 verify_record() {
@@ -410,7 +411,8 @@ fi
 
 say "Case 2: keeper killed and restarted before the due time"
 KILL_LOG="$TEST_ROOT/kill-restart.log"
-KILL_PID=$(start_keeper_env "$TEST_ROOT/runs" "$KILL_LOG")
+start_keeper_env "$TEST_ROOT/runs" "$KILL_LOG"
+KILL_PID=$BG_PID
 KILL_RC=0
 KILL_DIR=$(wait_for_progress "$TEST_ROOT/runs" "KEEPER_STARTED=true" 180) || KILL_DIR=""
 if [ -n "$KILL_DIR" ] && [ -f "$KILL_DIR/keeper/keeper.pid" ]; then
@@ -425,8 +427,7 @@ if [ -n "$KILL_DIR" ] && [ -f "$KILL_DIR/keeper/keeper.pid" ]; then
     else
       fail "keeper process $kill_pid did not die"
     fi
-    source "$KILL_DIR/keeper/keeper.env"
-    if bash "$SCRIPTS/testnet/keeper-run.sh" start watch >"$TEST_ROOT/kill-restart-start.log" 2>&1; then
+    if (source "$KILL_DIR/keeper/keeper.env" && bash "$SCRIPTS/testnet/keeper-run.sh" start watch) >"$TEST_ROOT/kill-restart-start.log" 2>&1; then
       new_pid=$(tr -d '[:space:]' <"$KILL_DIR/keeper/keeper.pid")
       if [ -n "$new_pid" ] && [ "$new_pid" != "$kill_pid" ]; then
         pass "keeper restarted before due time with pid $new_pid"
@@ -539,13 +540,13 @@ rm -f "$CUT_FLAG"
 CUT_PROXY=$(start_proxy "$CUT_FLAG" "$TEST_ROOT/cut-proxy.log")
 if wait_proxy; then pass "keeper RPC proxy started"; else fail "keeper RPC proxy did not start"; fi
 CUT_LOG="$TEST_ROOT/cut.log"
-CUT_PID=$(start_keeper_env "$TEST_ROOT/runs" "$CUT_LOG" \
-  PERIHELION_KEEPER_RPC_URL="http://127.0.0.1:$PROXY_PORT/soroban/rpc")
+start_keeper_env "$TEST_ROOT/runs" "$CUT_LOG" \
+  PERIHELION_KEEPER_RPC_URL="http://127.0.0.1:$PROXY_PORT/soroban/rpc"
+CUT_PID=$BG_PID
 CUT_RC=0
 CUT_DIR=$(wait_for_progress "$TEST_ROOT/runs" "KEEPER_STARTED=true" 180) || CUT_DIR=""
 if [ -n "$CUT_DIR" ]; then
   maturity=$(profile_value "$CUT_DIR" LOAN_K_ACTUAL_MATURITY) || maturity=0
-  escrow=$(profile_value "$CUT_DIR" ESCROW_K) || escrow=""
   cut_ok=0
   for _ in $(seq 1 120); do
     now=$(current_close_epoch) || now=0
@@ -553,7 +554,7 @@ if [ -n "$CUT_DIR" ]; then
       fail "reached due time before the connection cut could be placed"
       break
     fi
-    if [ "$now" -ge "$((maturity - 2))" ]; then
+    if [ "$now" -ge "$((maturity - 8))" ]; then
       cut_ok=1
       break
     fi
@@ -561,7 +562,7 @@ if [ -n "$CUT_DIR" ]; then
   done
   if [ "$cut_ok" = 1 ]; then
     touch "$CUT_FLAG"
-    pass "keeper RPC connection cut from just before due time"
+    pass "keeper RPC connection cut just before due time"
     keeper_pid=$(tr -d '[:space:]' <"$CUT_DIR/keeper/keeper.pid")
     sleep 8
     if kill -0 "$keeper_pid" 2>/dev/null; then
@@ -569,9 +570,21 @@ if [ -n "$CUT_DIR" ]; then
     else
       fail "keeper exited during the connection cut"
     fi
-    sleep 54
+    restore_ok=0
+    for _ in $(seq 1 120); do
+      now=$(current_close_epoch) || now=0
+      if [ "$now" -ge "$((maturity + 60))" ]; then
+        restore_ok=1
+        break
+      fi
+      sleep 1
+    done
     rm -f "$CUT_FLAG"
-    pass "keeper RPC connection restored after one minute"
+    if [ "$restore_ok" = 1 ]; then
+      pass "keeper RPC connection restored after one minute"
+    else
+      fail "connection restore point was not reached"
+    fi
   fi
 else
   tail -n 50 "$CUT_LOG" >&2
@@ -611,17 +624,15 @@ rm -f "$EXT_FLAG"
 EXT_PROXY=$(start_proxy "$EXT_FLAG" "$TEST_ROOT/ext-proxy.log")
 if wait_proxy; then pass "external-settlement RPC proxy started"; else fail "external-settlement RPC proxy did not start"; fi
 EXT_LOG="$TEST_ROOT/external.log"
-EXT_PID=$(start_keeper_env "$TEST_ROOT/runs" "$EXT_LOG" \
-  PERIHELION_KEEPER_RPC_URL="http://127.0.0.1:$PROXY_PORT/soroban/rpc")
+start_keeper_env "$TEST_ROOT/runs" "$EXT_LOG" \
+  PERIHELION_KEEPER_RPC_URL="http://127.0.0.1:$PROXY_PORT/soroban/rpc"
+EXT_PID=$BG_PID
 EXT_RC=0
 EXT_DIR=$(wait_for_progress "$TEST_ROOT/runs" "KEEPER_STARTED=true" 180) || EXT_DIR=""
 if [ -n "$EXT_DIR" ]; then
   maturity=$(profile_value "$EXT_DIR" LOAN_K_ACTUAL_MATURITY) || maturity=0
   ext_escrow=$(profile_value "$EXT_DIR" ESCROW_K) || ext_escrow=""
-  now=$(current_close_epoch) || now=0
-  if [ "$now" -lt "$((maturity - 2))" ]; then
-    touch "$EXT_FLAG"
-  fi
+  touch "$EXT_FLAG"
   sleep 1
   for _ in $(seq 1 120); do
     now=$(current_close_epoch) || now=0
