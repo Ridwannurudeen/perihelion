@@ -1406,15 +1406,50 @@ command_source_value() {
   return 1
 }
 
+# check_auth_signed TX_JSON: refuse a transaction with an address authorization
+# entry that nobody signed. It would only fail on chain and still cost a fee.
+check_auth_signed() {
+  python3 - "$1" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    tx = json.load(f)["tx"]["tx"]
+unsigned = []
+for op in tx.get("operations") or []:
+    for entry in ((op.get("body") or {}).get("invoke_host_function") or {}).get("auth") or []:
+        creds = entry.get("credentials")
+        if creds == "source_account":
+            continue
+        address = creds.get("address") if isinstance(creds, dict) else None
+        if not isinstance(address, dict) or not (isinstance(address.get("signature"), dict) and address["signature"].get("vec")):
+            unsigned.append(str(address.get("address") if isinstance(address, dict) else creds))
+if unsigned:
+    raise SystemExit("refusing to send: authorization is not signed for " + ", ".join(unsigned))
+PY
+}
+
 # sign_send_contract_tx MODE ARGS: shared build-only path for contract invoke,
 # upload, deploy and asset deploy. It simulates, raises the refundable fee
 # margin, signs, saves the envelope before journaling tx_signed with the gate
 # identity, prints the signing hash and sends the same envelope.
+# `--extra-signer KEY` before the `--` signs that key's authorization entry too;
+# escrow.open needs the buyer's next to the borrower's.
 sign_send_contract_tx() {
   local mode=$1
   shift
-  local source="" h rc=0
-  local -a args=("$@") build=()
+  local source="" h rc=0 signer
+  local -a args=() build=() signers=()
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do
+    if [ "$1" = --extra-signer ]; then
+      [ -n "${2:-}" ] || { echo "sign_send_contract_tx: --extra-signer needs a key name" >&2; return 1; }
+      signers+=("$2")
+      shift 2
+    else
+      args+=("$1")
+      shift
+    fi
+  done
+  args+=("$@")
+  set -- "${args[@]}"
   source=$(command_source_value "$@") || { echo "sign_send_contract_tx: --source is required" >&2; return 1; }
   case "$mode" in
     invoke) build=(contract invoke --build-only "${args[@]}") ;;
@@ -1443,6 +1478,20 @@ sign_send_contract_tx() {
   fi
   if ! bump_contract_tx_json "$tmp/sim.json" "$tmp/bumped.json" 2>"$tmp/bump.err"; then
     cat "$tmp/bump.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  for signer in "${signers[@]}"; do
+    if ! STELLAR="$S" python3 "$DIR/../soroban_auth.py" "$signer" "$tmp/bumped.json" \
+      --network "$CHAIN_NETWORK" --network-passphrase "$NETWORK_PASSPHRASE" \
+      >"$tmp/auth.json" 2>"$tmp/auth.err"; then
+      cat "$tmp/auth.err" >&2
+      rm -rf "$tmp"
+      return 1
+    fi
+    mv "$tmp/auth.json" "$tmp/bumped.json"
+  done
+  if ! check_auth_signed "$tmp/bumped.json"; then
     rm -rf "$tmp"
     return 1
   fi
