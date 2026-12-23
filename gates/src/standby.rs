@@ -1440,6 +1440,51 @@ fn partial_clawback_in_every_order() {
     }
 }
 
+/// Too few shares for everyone: the buyer comes first, then the guarantor for
+/// what it paid, then the borrower. `pay_out` never sends what is the buyer's.
+#[test]
+fn shares_go_to_the_buyer_then_the_guarantor_then_the_borrower() {
+    let s = solo();
+    let x = open(&s, &terms(&s, 700 * U), 0);
+    s.controller.set_authorized(&s.buyer, &false);
+    pass(&s, 31 * DAY);
+    unsigned_settle(&s, &x);
+    pass(&s, 7 * DAY);
+    price(&s, U);
+    s.controller.clawback(&x.address, &(500 * U));
+    x.finish();
+    let st = x.state();
+    let passed = st.buyer_shares - 500 * U;
+    assert_eq!((st.buyer_left, st.guarantor_left), (500 * U, passed));
+    let got = || [&s.buyer, &s.guarantor, &s.borrower].map(|a| shares(&s, a));
+    x.pay_out();
+    assert_eq!(got(), [0, 0, 0]);
+    s.controller.mint(&x.address, &(100 * U));
+    x.pay_out();
+    assert_eq!(got(), [0, 100 * U, 0]);
+    s.controller.mint(&x.address, &(400 * U));
+    x.pay_out();
+    assert_eq!(got(), [0, passed, 500 * U - passed]);
+    s.controller.set_authorized(&s.buyer, &true);
+    x.finish();
+    assert_eq!(got(), [500 * U, passed, 500 * U - passed]);
+}
+
+/// Pay is agreed up to the end of the grace time. A loan closed two months
+/// later earns Blend's interest, and nobody's prepaid pay grows.
+#[test]
+fn pay_stops_at_the_end_of_the_grace_time() {
+    let s = solo();
+    let x = open(&s, &terms(&s, 700 * U), 0);
+    pass(&s, 91 * DAY);
+    let owed = x.debt();
+    unsigned_settle(&s, &x);
+    let st = x.state();
+    assert_eq!(st.guarantor_cash, st.guarantor_prepaid);
+    // Interest passed the agreed 4.76, so the borrower's fee is unused.
+    assert_eq!(st.cost, owed - 35 * U - st.buyer_prepaid);
+}
+
 // ---- Repaying late ----
 
 #[test]
@@ -1519,6 +1564,9 @@ fn a_front_runner_deploys_and_authorizes_first() {
     }
     e.mock_all_auths();
     assert_eq!(desk_open(&s, &t, 3), id);
+    // Nor does it open twice, even with everyone's money and signature.
+    fund(&s, &t);
+    assert_eq!(x.try_open(), Err(Ok(code(Error::WrongState))));
     // The factory answers only for escrows it deployed.
     let own = e.register(
         escrow::WASM,
@@ -1624,6 +1672,26 @@ fn zero_and_huge_terms_are_refused() {
         let mut t = good.clone();
         spoil(&mut t);
         assert!(refused(&s, &t, 0), "{name}");
+    }
+    // Without pay to compute, nothing but the limits themselves can refuse.
+    let mut free = good.clone();
+    (free.buyer_rate_bps, free.guarantor_rate_bps) = (0, 0);
+    let mut nothing = free.clone();
+    nothing.deposit = nothing.loan;
+    assert!(refused(&s, &nothing, 0));
+    free.grace = 365 * DAY + 1;
+    assert!(refused(&s, &free, 0));
+    // One stroop above the largest amount is refused before any transfer.
+    let most = 1_000_000_000_000_000_000i128;
+    let e = &s.c.f.env;
+    for over in 0..5 {
+        let mut t = good.clone();
+        t.collateral = most + (over == 1) as i128;
+        t.loan = most / 2 * (1 + (over == 2) as i128) + (over == 2) as i128;
+        t.reserve = most + (over == 3) as i128;
+        t.guarantee = most + (over == 4) as i128;
+        let deployed = s.factory.try_deploy(&same(e, &t), &9);
+        assert_eq!(deployed.is_ok(), over == 0, "{over}");
     }
     desk_open(&s, &good, 0);
 }
