@@ -1,763 +1,722 @@
 #!/usr/bin/env python3
-"""Verify scripts/demo-quote.sh evidence from receipts only.
+"""Verify a paid-buyer run (scripts/demo-quote.sh) from its transactions.
 
-Usage:
-  verify_quote_loans.py RUN_DIR
-  verify_quote_loans.py RUN_DIR/run.json
-  verify_quote_loans.py --compute-nets RUN_DIR OUT.json   (used by demo-quote)
+  verify_quote_loans.py RUN_DIR [--state FILE] [--offline] [--write] [--loan q2]
 
-Every figure is recomputed from the archived receipts and metadata under
-RUN_DIR/receipts. The checker fails on any mismatch: hashes, the 860 lock and
-quote limits, the fee from ledger times, the draw transfers, settlement caller,
-debt at close and backstop, Q3 freeze/unfreeze ordering with no authorization
-change in between, Q4 clawback, days held, and every party's net result. It
-makes no network calls.
+run.json says which transaction did which step. Everything else (amounts,
+times, terms, callers, prices, results) is read here from the transactions,
+and the figures in run.json must equal what is read. The market comes from
+--state (default: scripts/testnet/fresh.env, or $LOCAL_STATE_DIR on a local
+network), never from the run.
+
+By default every transaction is also fetched from the network and compared,
+and the final state of the contracts is read. --offline skips that. Offline,
+the receipts are only checked against each other: the envelope against its
+hash, the events against the result, the entries against the ledger number.
+Somebody who writes a whole set of files can pass that, so an offline pass is
+not proof.
+
+--loan checks one finished loan of a run that is still going.
+--write stores the figures in run.json (demo-quote.sh does this at the end).
 """
+import argparse
 import base64
 import datetime
-import importlib.util
+import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SPEC = importlib.util.spec_from_file_location("quote_terms", os.path.join(HERE, "quote_terms.py"))
-qt = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(qt)
+sys.dont_write_bytecode = True
+sys.path.insert(0, HERE)
+import quote_terms as qt  # noqa: E402
 
-QUOTE_HASH = "4ee06ec3ea4ac91acf40140760175725b5686053515211d864a8fb6c3c0f7aa8"
-CONTROLLER_HASH = "6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522"
-COVER_HASH = "6ccae64a1bc691ff754cdaed85d195e4ba03d3766c1fab8e95b889e52f4f070a"
-ESCROW_HASH = "8d3640f299c4ef66f49e006d04283a21dd164a728e1513cd92318899f9977bd8"
-NOTE_HASH = "c073b625803815d661c07ef46998d4dc61bf4b05a6190e9038a07f4374690b1a"
-GOVERNOR_HASH = "88d451a5cd82364e8f7da18cb96fcee01dd96c2c71894074cd8fe0df64c1d697"
-ONE = 10_000_000
+STELLAR = os.environ.get("STELLAR", "stellar")
+CONTRACT_HASHES = {
+    "issuerController": "6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522",
+    "cover": "6ccae64a1bc691ff754cdaed85d195e4ba03d3766c1fab8e95b889e52f4f070a",
+    "coveredEscrow": "8d3640f299c4ef66f49e006d04283a21dd164a728e1513cd92318899f9977bd8",
+    "note": "c073b625803815d661c07ef46998d4dc61bf4b05a6190e9038a07f4374690b1a",
+    "governor": "88d451a5cd82364e8f7da18cb96fcee01dd96c2c71894074cd8fe0df64c1d697",
+    "reserveQuote": "4ee06ec3ea4ac91acf40140760175725b5686053515211d864a8fb6c3c0f7aa8",
+}
+NETWORKS = {
+    "testnet": {
+        "passphrase": "Test SDF Network ; September 2015",
+        "horizon": "https://horizon-testnet.stellar.org",
+        "rpc": "https://soroban-testnet.stellar.org",
+    },
+    "local": {"passphrase": "Standalone Network ; February 2017"},
+}
+# run.json name of each market contract, and its name in the market state file.
+MARKET = {
+    "pool": "POOL", "oracle": "ORACLE", "gated": "GATED", "usdc": "USDC", "note": "NOTE_ADDR",
+    "cover": "COVER", "governor": "GOVERNOR", "issuerController": "CONTROLLER", "backstop": "BACKSTOP",
+}
+# Seconds before the due time in which Q3 is frozen, and the least time by
+# which Q1 is repaid early. Fixed for the public run.
+PUBLIC_WINDOWS = {"freezeFrom": 3600, "freezeUntil": 1800, "repayUntil": 1800}
+
+ONE = 10**7
 RESERVE = 860 * ONE
 LOAN = 850 * ONE
 SHARES = 1000 * ONE
-PRICE_ONE = 100_000_000_000_000
-PRICE_DROP = 90_000_000_000_000
-DAY = 86400
-STELLAR = os.environ.get("STELLAR", "stellar")
+PRICE_ONE = 10**14
+PRICE_DROP = 9 * 10**13
+LOANS = ("q1", "q2", "q3", "q4")
+STEPS = {
+    "q1": ("deploy", "authorize", "draw", "close", "release"),
+    "q2": ("deploy", "authorize", "draw", "auction", "close", "release"),
+    "q3": ("deploy", "authorize", "draw", "freeze", "close", "release_cash", "unfreeze", "release_shares"),
+    "q4": ("deploy", "authorize", "draw", "clawback", "close", "release"),
+}
+ACCOUNTS = ("provider", "stranger", "q1Borrower", "q2Borrower", "q3Borrower", "q4Borrower")
 
 
 class VerifyError(Exception):
     pass
 
 
-def fail(message):
-    raise VerifyError(message)
+class Unreachable(Exception):
+    """The network gave no answer, which says nothing about the run."""
 
 
 def check(condition, message):
     if not condition:
-        fail(message)
+        raise VerifyError(message)
 
 
 def check_eq(name, actual, expected):
-    if actual != expected:
-        fail("%s: got %r, expected %r" % (name, actual, expected))
+    check(actual == expected, "%s is %r, expected %r" % (name, actual, expected))
 
 
-def epoch(value):
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str) and value.isdigit():
-        return int(value)
-    if isinstance(value, str):
-        return int(
-            datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
-            .replace(tzinfo=datetime.timezone.utc)
-            .timestamp()
-        )
-    fail("cannot parse time %r" % (value,))
-
-
-def to_int(value, name):
+def epoch(text):
     try:
-        if isinstance(value, bool):
-            raise ValueError
-        return int(value)
+        moment = datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
     except (TypeError, ValueError):
-        fail("%s is not an integer: %r" % (name, value))
+        raise VerifyError("bad time %r" % (text,))
+    return int(moment.replace(tzinfo=datetime.timezone.utc).timestamp())
 
 
-def decode_scalar(value):
-    if isinstance(value, int):
+def iso(seconds):
+    return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def stellar(*args, stdin=None):
+    done = subprocess.run([STELLAR, *args], input=stdin, capture_output=True, text=True)
+    check(done.returncode == 0, "stellar %s failed: %s" % (" ".join(args[:4]), done.stderr.strip()[:300]))
+    return done.stdout
+
+
+def decode(kind, value):
+    check(isinstance(value, str) and value, "receipt has no %s" % kind)
+    return json.loads(stellar("xdr", "decode", "--type", kind, "--input", "single-base64", value))
+
+
+def encode(kind, value):
+    return stellar("xdr", "encode", "--type", kind, "--input", "json", "--output", "single-base64",
+                   stdin=json.dumps(value)).strip()
+
+
+def envelope_hash(passphrase, envelope):
+    return stellar("tx", "hash", "--rpc-url", "http://localhost", "--network-passphrase", passphrase, envelope).strip()
+
+
+def result_hash(returned, events):
+    """The hash a successful contract call leaves in its transaction result."""
+    preimage = encode("InvokeHostFunctionSuccessPreImage", {"return_value": returned, "events": events})
+    return hashlib.sha256(base64.b64decode(preimage)).hexdigest()
+
+
+def scalar(value):
+    """A decoded ScVal as a plain Python value."""
+    if not isinstance(value, dict) or len(value) != 1:
         return value
-    if isinstance(value, str):
-        return int(value) if value.lstrip("-").isdigit() else value
-    if isinstance(value, dict):
-        for key in ("i128", "u128", "i64", "u64", "u32", "i32"):
-            if key in value:
-                return int(value[key])
-        for key in ("string", "symbol", "address", "bytes"):
-            if key in value:
-                return value[key]
-        if "vec" in value:
-            return [decode_scalar(x) for x in value["vec"]]
-        if "map" in value:
-            return {str(decode_scalar(e.get("key"))): decode_scalar(e.get("val")) for e in value["map"]}
+    (kind, item), = value.items()
+    if kind in ("i128", "u128", "i64", "u64", "u32", "i32"):
+        return int(item)
+    if kind in ("symbol", "string", "address", "bytes", "bool"):
+        return item
+    if kind == "vec":
+        return [scalar(x) for x in item or []]
+    if kind == "map":
+        return {str(scalar(e["key"])): scalar(e["val"]) for e in item or []}
     return value
 
 
-def flatten_events(meta):
-    events = []
-    if isinstance(meta.get("v4"), dict):
-        v4 = meta["v4"]
-        for wrapped in v4.get("events") or []:
-            if isinstance(wrapped, dict) and "event" in wrapped:
-                events.append(wrapped["event"])
-        for operation in v4.get("operations") or []:
-            for event in operation.get("events") or []:
-                events.append(event)
-    elif isinstance(meta.get("v3"), dict):
-        v3 = meta["v3"]
-        soroban = v3.get("soroban_meta") or {}
-        for event in soroban.get("events") or []:
-            events.append(event)
-    normalized = []
-    for event in events:
-        if not isinstance(event, dict):
-            continue
-        contract = event.get("contract_id") or event.get("contractId")
-        body = event.get("body") or {}
-        v0 = body.get("v0") if isinstance(body, dict) else None
-        if v0 is None:
-            v0 = event
-        topics = v0.get("topics") or v0.get("topic") or []
-        data = v0.get("data") if "data" in v0 else v0.get("value")
-        normalized.append({
-            "contract": contract,
-            "topics": [str(decode_scalar(t)) for t in topics],
-            "data": decode_scalar(data),
-        })
-    return normalized
+class Tx:
+    """One archived transaction, checked against its own hash and result."""
 
+    def __init__(self, path, passphrase):
+        self.hash = os.path.basename(path)[:-len(".json")]
+        try:
+            with open(path, encoding="utf-8") as f:
+                self.receipt = json.load(f)
+        except (OSError, ValueError) as error:
+            raise VerifyError("cannot read receipt %s: %s" % (self.hash, error))
+        r = self.receipt
+        check_eq("receipt hash", r.get("hash"), self.hash)
+        check_eq("receipt %s status" % self.hash, r.get("status"), "SUCCESS")
+        check(type(r.get("ledger")) is int and r["ledger"] > 0, "receipt %s has no ledger" % self.hash)
+        self.ledger = r["ledger"]
+        self.at = r.get("createdAt")
+        self.time = epoch(self.at)
+        check_eq("hash of the envelope in receipt %s" % self.hash,
+                 envelope_hash(passphrase, r.get("envelopeXdr") or ""), self.hash)
+        envelope = decode("TransactionEnvelope", r["envelopeXdr"])
+        check(set(envelope) == {"tx"}, "transaction %s is not a plain transaction" % self.hash)
+        body = envelope["tx"]["tx"]
+        self.source = body["source_account"]
+        self.operations = body["operations"]
+        for op in self.operations:
+            check(op.get("source_account") in (None, self.source), "transaction %s has a second source" % self.hash)
+        outcome = decode("TransactionResult", r.get("resultXdr"))["result"]
+        check(isinstance(outcome, dict) and "tx_success" in outcome, "transaction %s did not succeed" % self.hash)
+        check_eq("results in %s" % self.hash, len(outcome["tx_success"]), len(self.operations))
+        meta = decode("TransactionMeta", r.get("resultMetaXdr"))
+        check(set(meta) == {"v4"}, "transaction %s has unexpected metadata" % self.hash)
+        meta = meta["v4"]
+        self.changes = [change for op in meta["operations"] for change in op["changes"]]
+        for change in self.changes:
+            for kind in ("created", "updated"):
+                if kind in change:
+                    check_eq("ledger of an entry changed by %s" % self.hash,
+                             change[kind]["last_modified_ledger_seq"], self.ledger)
+        self.call = None
+        self.deploy = None
+        self.events = []
+        self.returned = None
+        host = self.operations[0]["body"].get("invoke_host_function") if len(self.operations) == 1 else None
+        if host is None:
+            return
+        events = meta["operations"][0]["events"]
+        returned = meta["soroban_meta"]["return_value"]
+        check_eq("hash of the events in %s" % self.hash, result_hash(returned, events),
+                 outcome["tx_success"][0]["op_inner"]["invoke_host_function"].get("success"))
+        self.returned = scalar(returned)
+        for event in events:
+            v0 = event["body"]["v0"]
+            self.events.append({"contract": event["contract_id"], "topics": [scalar(t) for t in v0["topics"]],
+                                "data": scalar(v0["data"])})
+        function = host["host_function"]
+        if "invoke_contract" in function:
+            call = function["invoke_contract"]
+            self.call = (call["contract_address"], call["function_name"], [scalar(a) for a in call["args"]])
+        elif "create_contract_v2" in function:
+            created = function["create_contract_v2"]
+            origin = created["contract_id_preimage"].get("address") or {}
+            self.deploy = {"deployer": origin.get("address"), "salt": origin.get("salt"),
+                           "wasm": created["executable"].get("wasm"),
+                           "args": [scalar(a) for a in created["constructor_args"]]}
 
-def metadata_changes(meta):
-    version = meta.get("v4") or meta.get("v3") or {}
-    changes = []
-    for op in version.get("operations") or []:
-        changes.extend(op.get("changes") or [])
-    return changes
+    def require_call(self, what, source, contract, function, args):
+        check_eq("%s: sender" % what, self.source, source)
+        check_eq("%s: call" % what, self.call, (contract, function, args))
 
+    def named(self, contract, name):
+        return [e for e in self.events if e["contract"] == contract and e["topics"][:1] == [name]]
 
-def gated_balance_changes(meta, gated, escrow):
-    found = []
-    for change in metadata_changes(meta):
-        for kind in ("state", "updated"):
-            entry = change.get(kind)
-            if not isinstance(entry, dict):
+    def moved(self, token, source=None, destination=None):
+        return sum(e["data"] for e in self.named(token, "transfer")
+                   if source in (None, e["topics"][1]) and destination in (None, e["topics"][2]))
+
+    def balance_change(self, token, holder):
+        """A contract's token balance before and after this transaction."""
+        before = after = None
+        for change in self.changes:
+            (kind, entry), = change.items()
+            data = (entry.get("data") or {}).get("contract_data") if isinstance(entry, dict) else None
+            if not data or data["contract"] != token or scalar(data["key"]) != ["Balance", holder]:
                 continue
-            data = entry.get("data") or {}
-            contract = data.get("contract_data")
-            if not isinstance(contract, dict) or contract.get("contract") != gated:
-                continue
-            key = contract.get("key")
-            if not isinstance(key, dict):
-                continue
-            vec = key.get("vec") or []
-            if len(vec) != 2 or vec[0].get("symbol") != "Balance" or vec[1].get("address") != escrow:
-                continue
-            val = contract.get("val") or {}
-            fields = {}
-            for item in val.get("map") or []:
-                k = (item.get("key") or {}).get("symbol")
-                v = item.get("val") or {}
-                if "bool" in v:
-                    fields[k] = v["bool"]
-                elif "i128" in v:
-                    fields[k] = int(v["i128"])
-                elif "u64" in v:
-                    fields[k] = int(v["u64"])
-            found.append((kind, entry.get("last_modified_ledger_seq"), fields.get("authorized"), fields.get("amount")))
-    return found
+            found = dict(scalar(data["val"]), ledger=entry["last_modified_ledger_seq"])
+            if kind == "state":
+                before = before or found
+            else:
+                after = found
+        check(before and after, "transaction %s does not change the balance of %s" % (self.hash, holder))
+        return before, after
 
 
-def run_stellar(args):
-    return subprocess.check_output([STELLAR] + args, text=True, stderr=subprocess.PIPE)
+def load_market(path, network):
+    if path is None:
+        path = os.path.join(HERE, "testnet", "fresh.env") if network == "testnet" else os.path.join(
+            os.environ.get("LOCAL_STATE_DIR", os.path.join(HERE, "testnet")), "gate_a.local.env")
+    values = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                key, _, value = line.rstrip("\n").partition("=")
+                values[key] = value.strip("'\"")
+    except OSError as error:
+        raise VerifyError("cannot read the market file: %s. Pass it with --state." % error)
+    if network == "testnet":
+        check_eq("market in the market file", values.get("STATE_MARKET"), "fresh")
+    for name, key in MARKET.items():
+        check(values.get(key), "the market file has no %s" % key)
+    return {name: values[key] for name, key in MARKET.items()}
 
 
-def decode_meta(receipt):
-    meta_xdr = receipt.get("resultMetaXdr")
-    if not isinstance(meta_xdr, str) or not meta_xdr:
-        fail("receipt %s has no resultMetaXdr" % receipt.get("hash"))
-    check(receipt.get("status") in (None, "SUCCESS"), "receipt %s status is not SUCCESS" % receipt.get("hash"))
-    out = run_stellar([
-        "xdr", "decode", "--type", "TransactionMeta", "--input", "single-base64",
-        meta_xdr, "--output", "json",
-    ])
-    return json.loads(out)
+class Run:
+    def __init__(self, run_dir, state_file):
+        self.dir = run_dir
+        try:
+            with open(os.path.join(run_dir, "run.json"), encoding="utf-8") as f:
+                record = json.load(f)
+        except (OSError, ValueError) as error:
+            raise VerifyError("cannot read run.json: %s" % error)
+        self.record = record
+        check_eq("kind", record.get("kind"), "quote-loans")
+        check_eq("schemaVersion", record.get("schemaVersion"), 2)
+        self.network = record.get("network")
+        check(self.network in NETWORKS, "unknown network %r" % (self.network,))
+        self.passphrase = NETWORKS[self.network]["passphrase"]
+        check_eq("network passphrase", record.get("networkPassphrase"), self.passphrase)
+        self.market = load_market(state_file, self.network)
+        check_eq("market contracts", record.get("contracts"), self.market)
+        check_eq("contract hashes", record.get("contractWasmHashes"), CONTRACT_HASHES)
+        self.windows = record.get("windows")
+        if self.network == "testnet":
+            check_eq("windows", self.windows, PUBLIC_WINDOWS)
+        self.issuer = record["roles"]["issuer"]
+        self.admin = record["roles"]["admin"]
+        self.accounts = record["accounts"]
+        check_eq("accounts", set(self.accounts), set(ACCOUNTS))
+        self.provider = self.accounts["provider"]
+        self.stranger = self.accounts["stranger"]
+        self.people = list(self.accounts.values()) + [self.issuer, self.admin, record["roles"]["holder"]]
+        check_eq("number of separate accounts", len(set(self.people)), len(self.people))
+        self.txs = {}
+
+    def tx(self, tx_hash):
+        check(isinstance(tx_hash, str) and re.fullmatch("[0-9a-f]{64}", tx_hash), "bad transaction hash %r" % (tx_hash,))
+        if tx_hash not in self.txs:
+            self.txs[tx_hash] = Tx(os.path.join(self.dir, "receipts", tx_hash + ".json"), self.passphrase)
+        return self.txs[tx_hash]
+
+    def attempts(self, name):
+        loan = self.record["loans"][name]
+        return [loan, *loan["failedAttempts"]]
 
 
-def decode_envelope(receipt):
-    envelope = receipt.get("envelopeXdr")
-    if not isinstance(envelope, str) or not envelope:
-        fail("receipt %s has no envelopeXdr" % receipt.get("hash"))
-    out = run_stellar(["tx", "decode", "--input", "single-base64", envelope, "--output", "json"])
-    decoded = json.loads(out)
-    tx_body = ((decoded.get("tx") or {}).get("tx") or {})
-    source = tx_body.get("source_account") or ""
-    calls = []
-    operations = []
-    for op in tx_body.get("operations") or []:
-        operations.append(op)
-        invoke = (((op.get("body") or {}).get("invoke_host_function")) or {}).get("host_function")
-        contract_call = (invoke or {}).get("invoke_contract") if isinstance(invoke, dict) else None
-        if not isinstance(contract_call, dict):
-            continue
-        args = contract_call.get("args") or []
-        calls.append({
-            "contract": contract_call.get("contract_address"),
-            "function": contract_call.get("function_name"),
-            "args": args,
-            "source": source,
-        })
-    return {"source": source, "calls": calls, "operations": operations}
+def loan_terms(run, name, attempt, steps):
+    """The quote's limits, from the transaction that deployed it."""
+    m = run.market
+    what = name.upper()
+    tx = run.tx(steps["deploy"])
+    borrower = run.accounts[name + "Borrower"]
+    check(tx.deploy is not None, "%s: the deploy step deploys no contract" % what)
+    check_eq("%s: sender of the deploy" % what, tx.source, run.provider)
+    check_eq("%s: deployer" % what, tx.deploy["deployer"], run.provider)
+    check_eq("%s: code of the quote contract" % what, tx.deploy["wasm"], CONTRACT_HASHES["reserveQuote"])
+    check_eq("%s: salt" % what, tx.deploy["salt"], qt.salt(run.record["run"], what, attempt))
+    args = tx.deploy["args"]
+    check_eq("%s: number of terms" % what, len(args), 10)
+    check_eq("%s: market in the quote" % what, args[0], {
+        "asset": m["usdc"], "controller": m["issuerController"], "cover": m["cover"], "gated": m["gated"],
+        "note": m["note"], "pool": m["pool"]})
+    check_eq("%s: parties, least collateral, largest loan and reserve" % what, args[1:6],
+             [run.provider, borrower, SHARES, LOAN, RESERVE])
+    expiry, maturity, fee, least = args[6:]
+    check(tx.time < expiry < maturity, "%s: the quote must expire after it is made and before it is due" % what)
+    check_eq("%s: fee at 6.00%% a year" % what, fee, qt.premium(RESERVE, tx.time, maturity))
+    check_eq("%s: least the borrower receives" % what, least, LOAN - fee)
+    quote = tx.returned
+    check(isinstance(quote, str) and re.fullmatch("C[A-Z2-7]{55}", quote), "%s: the deploy returned no contract" % what)
+    check_eq("%s: cash locked by the buyer" % what, tx.moved(m["usdc"], run.provider, quote), RESERVE)
+    return {"quote": quote, "borrower": borrower, "expiry": expiry, "maturity": maturity, "fee": fee,
+            "escrow": qt.escrow(qt.network_id(run.passphrase), m["cover"], quote, 0)}
 
 
-def load_receipt_evidence(path):
-    receipt = json.load(open(path, encoding="utf-8"))
-    h = receipt.get("hash")
-    if not isinstance(h, str) or len(h) != 64:
-        fail("receipt %s has no valid hash" % path)
-    meta = decode_meta(receipt)
-    envelope = decode_envelope(receipt)
-    return {
-        "hash": h,
-        "status": receipt.get("status"),
-        "ledger": receipt.get("ledger"),
-        "createdAt": receipt.get("createdAt"),
-        "events": flatten_events(meta),
-        "source": envelope["source"],
-        "calls": envelope["calls"],
-        "operations": envelope["operations"],
-        "meta": meta,
-        "raw": receipt,
-        "path": path,
-    }
-
-
-def load_all_evidence(receipts_dir, needed):
-    evidence = {}
-    for name in sorted(os.listdir(receipts_dir)):
-        if not name.endswith(".json"):
-            continue
-        ev = load_receipt_evidence(os.path.join(receipts_dir, name))
-        evidence[ev["hash"]] = ev
-    for tx_hash in needed:
-        if tx_hash and tx_hash not in evidence:
-            fail("missing receipt %s in %s" % (tx_hash, receipts_dir))
-    return evidence
-
-
-def transfer_sum(events, token=None, source=None, destination=None, topic="transfer"):
+def flow(run, hashes, holders, token):
+    """Net amount of a token the holders received in these transactions."""
     total = 0
-    for event in events or []:
-        if token is not None and event.get("contract") != token:
-            continue
-        topics = event.get("topics") or []
-        if len(topics) < 3 or topics[0] != topic:
-            continue
-        if source is not None and topics[1] != source:
-            continue
-        if destination is not None and topics[2] != destination:
-            continue
-        amount = event.get("data")
-        if not isinstance(amount, int):
-            fail("transfer event amount is not an integer: %r" % (amount,))
-        total += amount
+    for tx_hash in hashes:
+        tx = run.tx(tx_hash)
+        total += sum(tx.moved(token, None, h) - tx.moved(token, h, None) for h in holders)
+        total -= sum(e["data"] for e in tx.named(token, "clawback") if e["topics"][1] in holders)
     return total
 
 
-def clawback_events(events, escrow):
-    amounts = []
-    for event in events or []:
-        topics = event.get("topics") or []
-        if len(topics) >= 2 and topics[0] == "clawback" and topics[1] == escrow:
-            if not isinstance(event.get("data"), int):
-                fail("clawback event amount is not an integer: %r" % (event.get("data"),))
-            amounts.append(event["data"])
-    return amounts
-
-
-def party_flows(events, address):
-    usdc = 0
-    gated = 0
-    for event in events or []:
-        topics = event.get("topics") or []
-        if len(topics) < 3 or topics[0] != "transfer":
-            continue
-        amount = event.get("data")
-        if not isinstance(amount, int):
-            fail("transfer event amount is not an integer: %r" % (amount,))
-        if topics[1] == address:
-            if event.get("contract") == "USDC":
-                usdc -= amount
-            elif event.get("contract") == "GATED":
-                gated -= amount
-        elif topics[2] == address:
-            if event.get("contract") == "USDC":
-                usdc += amount
-            elif event.get("contract") == "GATED":
-                gated += amount
-    return usdc, gated
-
-
-def value_of(gated, price):
-    sign = -1 if gated < 0 else 1
-    return sign * (abs(gated) * price // PRICE_ONE)
-
-
-def compute_nets(parties, tx_hashes, price, evidence, escrow, token_addresses):
-    """Recompute nets for borrower, buyer, lenders and issuer from receipts."""
-    events = []
-    for tx_hash in tx_hashes:
-        if not tx_hash:
-            continue
-        if tx_hash not in evidence:
-            fail("net computation missing receipt %s" % tx_hash)
-        events.extend(evidence[tx_hash]["events"])
-    usdc_token = token_addresses["usdc"]
-    gated_token = token_addresses["gated"]
-    converted = []
-    for event in events:
-        item = dict(event)
-        if item.get("contract") == usdc_token:
-            item["contract"] = "USDC"
-        elif item.get("contract") == gated_token:
-            item["contract"] = "GATED"
-        converted.append(item)
-    nets = {}
-    for party in ("borrower", "buyer", "lenders", "issuer"):
-        address = parties[party]
-        if party == "issuer":
-            usdc_net = 0
-            gated_net = 0
-            clawed = 0
-            for tx_hash in tx_hashes:
-                if tx_hash and tx_hash in evidence:
-                    amounts = clawback_events(evidence[tx_hash]["events"], escrow)
-                    if party == "issuer":
-                        clawed += sum(amounts)
-            # Transfers involving the issuer, if any, plus the economic value
-            # of shares clawed back from the escrow.
-            usdc_net, gated_net = party_flows(converted, address)
-            value = usdc_net + value_of(gated_net, price) + value_of(clawed, price)
-            nets[party] = {
-                "usdcFlow": str(usdc_net),
-                "gatedFlow": str(gated_net),
-                "clawedBackGated": str(clawed),
-                "value": str(value),
-            }
-        else:
-            usdc_net, gated_net = party_flows(converted, address)
-            value = usdc_net + value_of(gated_net, price)
-            nets[party] = {
-                "usdcFlow": str(usdc_net),
-                "gatedFlow": str(gated_net),
-                "value": str(value),
-            }
-    return nets
-
-
-def loan_receipt_hashes(loan):
-    hashes = []
-    for key in (
-        "quoteDeployTx", "drawTx", "closeTx", "repayTx", "settleTx",
-        "releaseTx", "releaseCashTx", "releaseSharesTx", "clawbackTx",
-        "priceDropTx", "priceRestoreTx", "newAuctionTx", "quoteAuthorizeTx",
-        "freezeTx", "unfreezeTx",
-    ):
-        value = loan.get(key)
-        if isinstance(value, str) and value:
-            hashes.append(value)
-    return hashes
-
-
-def settle_caller_from_receipt(evidence, escrow):
-    for call in evidence.get("calls") or []:
-        if call.get("contract") != escrow or call.get("function") != "settle":
-            continue
-        args = call.get("args") or []
-        if args:
-            first = args[0]
-            if isinstance(first, dict):
-                value = first.get("address") or decode_scalar(first)
-                if isinstance(value, str):
-                    return value, call.get("source", "")
-        return call.get("source", ""), call.get("source", "")
-    fail("settlement receipt has no settle call for escrow %s" % escrow)
-
-
-def verify_loan(record, loan, name, evidence, token_addresses):
-    prefix = name.lower()
-    check(isinstance(loan, dict), "%s loan record is missing" % name)
-    check_eq("%s reserve" % name, to_int(loan.get("reserve"), "%s.reserve" % name), RESERVE)
-    check_eq("%s collateral" % name, to_int(loan.get("collateral"), "%s.collateral" % name), SHARES)
-    check_eq("%s borrow" % name, to_int(loan.get("borrow"), "%s.borrow" % name), LOAN)
-    escrow = loan.get("escrow")
-    quote = loan.get("quote")
-    borrower = (loan.get("borrower") or {}).get("address")
-    provider = (record.get("accounts") or {}).get("provider", {}).get("address")
-    stranger = (record.get("accounts") or {}).get("stranger", {}).get("address")
-    cover = (record.get("contracts") or {}).get("cover")
-    pool = (record.get("contracts") or {}).get("pool")
-    usdc = (record.get("contracts") or {}).get("usdc")
-    gated = (record.get("contracts") or {}).get("gated")
-    passphrase = record.get("networkPassphrase")
-    check(all(isinstance(x, str) and x.startswith(("C", "G")) for x in (escrow, quote, borrower, provider, stranger, cover, pool, usdc, gated)),
-          "%s parties or contracts are missing" % name)
-    expected_escrow = qt.escrow(qt.network_id(passphrase), cover, quote, 0)
-    check_eq("%s escrow derived from quote buyer counter 0" % name, escrow, expected_escrow)
-
-    terms = loan.get("terms") or {}
-    fee = to_int(loan.get("fee"), "%s.fee" % name)
-    check_eq("%s terms reserve" % name, to_int(terms.get("reserve"), "terms.reserve"), RESERVE)
-    check_eq("%s terms minCollateral" % name, to_int(terms.get("minCollateral"), "terms.minCollateral"), SHARES)
-    check_eq("%s terms maxLoan" % name, to_int(terms.get("maxLoan"), "terms.maxLoan"), LOAN)
-    check_eq("%s terms premium" % name, to_int(terms.get("premium"), "terms.premium"), fee)
-    check_eq("%s terms minProceeds" % name, to_int(terms.get("minProceeds"), "terms.minProceeds"), LOAN - fee)
-    check_eq("%s days quoted" % name, to_int(loan.get("daysQuoted"), "daysQuoted"), qt.days(int(loan.get("created") or 0), int(loan.get("maturity") or 0) if loan.get("maturity") else int(loan.get("created") or 0)))
-
-    quote_deploy_tx = loan.get("quoteDeployTx")
-    check(quote_deploy_tx in evidence, "%s quote deploy receipt is missing" % name)
-    deploy_ev = evidence[quote_deploy_tx]
-    created = epoch(deploy_ev.get("createdAt"))
-    expiry = to_int(loan.get("activationExpiry"), "%s.activationExpiry" % name)
-    maturity = to_int(loan.get("maturity"), "%s.maturity" % name)
-    check_eq("%s meter created from deploy ledger time" % name, to_int(loan.get("created"), "%s.created" % name), created)
-    check("%s activation expiry after creation" % name, expiry > created)
-    check("%s maturity after activation expiry" % name, maturity > expiry)
-    recomputed_fee = qt.premium(RESERVE, created, maturity)
-    check_eq("%s fee recomputed from ledger times" % name, fee, recomputed_fee)
-    check_eq("%s terms min proceeds from recomputed fee" % name, to_int(terms.get("minProceeds"), "terms.minProceeds"), LOAN - recomputed_fee)
-    check_eq("%s days quoted from ledger times" % name, to_int(loan.get("daysQuoted"), "daysQuoted"), qt.days(created, maturity))
-    locked = transfer_sum(deploy_ev.get("events"), usdc, provider, quote)
-    check_eq("%s 860 moved provider to quote at deploy" % name, locked, RESERVE)
-    check_eq("%s quote USDC locked only 860" % name, transfer_sum(deploy_ev.get("events"), usdc, provider, None), RESERVE)
-
-    draw_tx = loan.get("drawTx")
-    check(draw_tx in evidence, "%s draw receipt is missing" % name)
-    draw_ev = evidence[draw_tx]
-    check_eq("%s draw quote to escrow 860" % name, transfer_sum(draw_ev.get("events"), usdc, quote, escrow), RESERVE)
-    check_eq("%s draw pool to borrower 850" % name, transfer_sum(draw_ev.get("events"), usdc, pool, borrower), LOAN)
-    check_eq("%s draw fee borrower to provider" % name, transfer_sum(draw_ev.get("events"), usdc, borrower, provider), fee)
-    check_eq("%s draw collateral borrower to escrow" % name, transfer_sum(draw_ev.get("events"), gated, borrower, escrow), SHARES)
-    open_time = epoch(draw_ev.get("createdAt"))
-    open_ledger = draw_ev.get("ledger")
-    check(open_time < maturity, "%s draw is not before maturity" % name)
-    check_eq("%s open ledger recorded" % name, loan.get("openLedger"), open_ledger)
-    check_eq("%s open time recorded" % name, epoch(loan.get("openAt")), open_time)
-
-    close_tx = loan.get("closeTx") or loan.get("repayTx") or loan.get("settleTx")
-    check(close_tx in evidence, "%s close receipt is missing" % name)
-    close_ev = evidence[close_tx]
-    close_time = epoch(close_ev.get("createdAt"))
-    close_ledger = close_ev.get("ledger")
-    check_eq("%s close ledger recorded" % name, loan.get("closeLedger"), close_ledger)
-    check_eq("%s close time recorded" % name, epoch(loan.get("closeAt")), close_time)
-    check(close_ledger > open_ledger, "%s close ledger is not after draw" % name)
-    check(close_time >= open_time, "%s close time is before draw" % name)
-    held = close_time - open_time
-    check_eq("%s held seconds from draw and close ledgers" % name, to_int(loan.get("heldSeconds"), "heldSeconds"), held)
-    expected_days_held = max(1, -(-held // DAY)) if held > 0 else 0
-    check_eq("%s days held from draw and close ledgers" % name, to_int(loan.get("daysHeld"), "daysHeld"), expected_days_held)
-    debt_at_close = to_int(loan.get("debtAtClose"), "%s.debtAtClose" % name)
-    check_eq("%s debt after close zero" % name, to_int(loan.get("debtAfterClose"), "%s.debtAfterClose" % name), 0)
-    check(debt_at_close >= LOAN, "%s debt at close is below principal" % name)
-    check_eq("%s payment to pool equals debt at close" % name, transfer_sum(close_ev.get("events"), usdc, escrow, pool), debt_at_close)
-
-    readings = loan.get("readings") or {}
-    before = readings.get("beforeClose") or {}
-    after = readings.get("afterClose") or {}
-    check(before and after, "%s before/after close snapshots are missing" % name)
-    before_backstop = to_int((before.get("backstopDTokens") or {}).get("value"), "backstopDTokens before")
-    after_backstop = to_int((after.get("backstopDTokens") or {}).get("value"), "backstopDTokens after")
-    check_eq("%s backstop dTokens did not shrink" % name, after_backstop, before_backstop)
-    before_debt = to_int((before.get("backstopDebtUsdc") or {}).get("value"), "backstopDebt before")
-    after_debt = to_int((after.get("backstopDebtUsdc") or {}).get("value"), "backstopDebt after")
-    check(after_debt >= before_debt, "%s backstop USDC debt shrank" % name)
-    before_btokens = to_int((before.get("poolUsdcSupplyBTokens") or {}).get("value"), "bTokens before")
-    after_btokens = to_int((after.get("poolUsdcSupplyBTokens") or {}).get("value"), "bTokens after")
-    check_eq("%s pool supply bTokens unchanged" % name, after_btokens, before_btokens)
-    before_balance = to_int((before.get("poolUsdcBalance") or {}).get("value"), "pool balance before")
-    after_balance = to_int((after.get("poolUsdcBalance") or {}).get("value"), "pool balance after")
-    check_eq("%s pool USDC balance increase equals payment" % name, after_balance - before_balance, debt_at_close)
-
-    price_used = to_int(loan.get("priceUsed"), "%s.priceUsed" % name)
-    expected_price = PRICE_DROP if name == "Q2" else PRICE_ONE
-    check_eq("%s price used" % name, price_used, expected_price)
-
-    if name == "Q1":
-        check(isinstance(loan.get("repayTx"), str) and loan.get("repayTx") == close_tx, "Q1 repay tx is missing")
-        calls = [c for c in (close_ev.get("calls") or []) if c.get("function") == "repay" and c.get("contract") == escrow]
-        check(calls, "Q1 repay receipt does not call escrow repay")
-        check_eq("Q1 repay source is the borrower", calls[0].get("source"), borrower)
-        check_eq("Q1 who repaid recorded as borrower", calls[0].get("source"), (loan.get("repayCaller") or borrower))
-        check(close_time <= maturity, "Q1 repay is after maturity, not shortly before it is due")
-        check_eq("Q1 reserve returned to quote in repay", transfer_sum(close_ev.get("events"), usdc, escrow, quote), RESERVE)
-        check_eq("Q1 borrower GATED returned", transfer_sum(close_ev.get("events"), gated, escrow, borrower), SHARES)
-        release_tx = loan.get("releaseTx")
-        check(release_tx in evidence, "Q1 release receipt is missing")
-        release_ev = evidence[release_tx]
-        check_eq("Q1 release cash to provider", transfer_sum(release_ev.get("events"), usdc, quote, provider), RESERVE)
-        check_eq("Q1 release shares to provider", transfer_sum(release_ev.get("events"), gated, quote, provider), 0)
-    else:
-        check(isinstance(loan.get("settleTx"), str) and loan.get("settleTx") == close_tx, "%s settle tx is missing" % name)
-        caller, source = settle_caller_from_receipt(close_ev, escrow)
-        recorded_caller = loan.get("settleCaller")
-        check_eq("%s settle caller matches receipt" % name, recorded_caller, caller)
-        check(caller not in (borrower, provider, quote), "%s settle caller is a party to the loan" % name)
-        check(caller != cover or True, "%s settle caller check" % name)
-        if caller == stranger:
-            check(loan.get("settledByOther") is False, "%s stranger settlement marked as outsider" % name)
-            check(stranger not in (borrower, provider, quote), "%s stranger is a party" % name)
-            # Stranger is never authorized on GATED: no receipt grants it, and
-            # no GATED balance change marks it authorized.
-            for h, ev in evidence.items():
-                for call in ev.get("calls") or []:
-                    if call.get("function") == "set_authorized":
-                        args = call.get("args") or []
-                        addr = None
-                        authorize = None
-                        if len(args) >= 2:
-                            addr = decode_scalar(args[0])
-                            if isinstance(addr, dict):
-                                addr = addr.get("address")
-                            authorize = decode_scalar(args[1])
-                        if addr == stranger and authorize is True:
-                            fail("receipt %s authorized stranger %s on GATED" % (h, stranger))
-                if ev.get("meta"):
-                    for kind, ledger, authorized, amount in gated_balance_changes(ev.get("meta"), gated, stranger):
-                        if authorized is True:
-                            fail("receipt %s shows stranger %s authorized on GATED" % (h, stranger))
-        else:
-            check(loan.get("settledByOther") is True, "%s outsider settlement not marked" % name)
-        if name == "Q2":
-            drop_tx = loan.get("priceDropTx")
-            auction_tx = loan.get("newAuctionTx")
-            restore_tx = loan.get("priceRestoreTx") or loan.get("oracleRestoreTx")
-            check(drop_tx in evidence, "Q2 price drop receipt is missing")
-            check(auction_tx in evidence, "Q2 auction receipt is missing")
-            check(restore_tx in evidence, "Q2 price restore receipt is missing")
-            drop_ledger = evidence[drop_tx].get("ledger")
-            auction_ledger = evidence[auction_tx].get("ledger")
-            restore_ledger = evidence[restore_tx].get("ledger")
-            check(drop_ledger < auction_ledger < close_ledger, "Q2 drop/auction/settle ledgers are out of order")
-            check(restore_ledger >= close_ledger, "Q2 oracle restore is before settlement")
-            check(close_time < maturity, "Q2 settlement is not before maturity")
-            release_tx = loan.get("releaseTx")
-            check(release_tx in evidence, "Q2 release receipt is missing")
-            release_ev = evidence[release_tx]
-            check_eq("Q2 release shares to provider", transfer_sum(release_ev.get("events"), gated, quote, provider), SHARES)
-            check_eq("Q2 release unused cash to provider", transfer_sum(release_ev.get("events"), usdc, quote, provider), RESERVE - debt_at_close)
-        if name == "Q3":
-            freeze_tx = loan.get("freezeTx")
-            unfreeze_tx = loan.get("unfreezeTx")
-            cash_tx = loan.get("releaseCashTx")
-            shares_tx = loan.get("releaseSharesTx")
-            for label, value in (("freeze", freeze_tx), ("unfreeze", unfreeze_tx), ("release cash", cash_tx), ("release shares", shares_tx)):
-                check(value in evidence, "Q3 %s receipt is missing" % label)
-            freeze_ev = evidence[freeze_tx]
-            unfreeze_ev = evidence[unfreeze_tx]
-            cash_ev = evidence[cash_tx]
-            shares_ev = evidence[shares_tx]
-            freeze_time = epoch(freeze_ev.get("createdAt"))
-            unfreeze_time = epoch(unfreeze_ev.get("createdAt"))
-            freeze_ledger = freeze_ev.get("ledger")
-            unfreeze_ledger = unfreeze_ev.get("ledger")
-            cash_ledger = cash_ev.get("ledger")
-            shares_ledger = shares_ev.get("ledger")
-            check(freeze_time < maturity, "Q3 freeze is not before maturity")
-            check(close_time >= maturity, "Q3 settlement is before maturity")
-            check(freeze_ledger < close_ledger < cash_ledger < unfreeze_ledger < shares_ledger,
-                  "Q3 ledger order must be freeze < settle < cash < unfreeze < shares")
-            check_eq("Q3 freeze ledger recorded", loan.get("freezeLedger"), freeze_ledger)
-            check_eq("Q3 unfreeze ledger recorded", loan.get("unfreezeLedger"), unfreeze_ledger)
-            check_eq("Q3 cash release ledger recorded", loan.get("releaseCashLedger"), cash_ledger)
-            check_eq("Q3 shares release ledger recorded", loan.get("releaseSharesLedger"), shares_ledger)
-            check_eq("Q3 authorization before settle", loan.get("authorizedBeforeSettle"), False)
-            check_eq("Q3 authorization after settle", loan.get("authorizedAfterSettle"), False)
-            check(loan.get("strangerAuthorizeRefused") is True, "Q3 stranger authorize refusal not recorded")
-            check_eq("Q3 cash released to provider", transfer_sum(cash_ev.get("events"), usdc, quote, provider), RESERVE - debt_at_close)
-            check_eq("Q3 cash release did not move shares", transfer_sum(cash_ev.get("events"), gated, quote, provider), 0)
-            check_eq("Q3 shares released after unfreeze", transfer_sum(shares_ev.get("events"), gated, quote, provider), SHARES)
-            check_eq("Q3 shares release did not move cash", transfer_sum(shares_ev.get("events"), usdc, quote, provider), 0)
-            # No authorization change on the escrow between freeze and unfreeze.
-            for h, ev in evidence.items():
-                if not ev.get("meta"):
-                    continue
-                for kind, ledger, authorized, amount in gated_balance_changes(ev.get("meta"), gated, escrow):
-                    if ledger is None:
-                        continue
-                    if freeze_ledger < ledger < unfreeze_ledger and authorized is not None:
-                        fail("Q3 escrow GATED authorization changed in receipt %s ledger %s between freeze and unfreeze" % (h, ledger))
-                    if ledger == freeze_ledger and kind == "updated":
-                        check_eq("Q3 freeze updated authorization", authorized, False)
-                    if ledger == unfreeze_ledger and kind == "updated":
-                        check_eq("Q3 unfreeze updated authorization", authorized, True)
-            check_eq("Q3 freeze authorization false event", any(a is False for _, _, a, _ in gated_balance_changes(freeze_ev.get("meta") or {}, gated, escrow)), True)
-            check_eq("Q3 unfreeze authorization true event", any(a is True for _, _, a, _ in gated_balance_changes(unfreeze_ev.get("meta") or {}, gated, escrow)), True)
-        if name == "Q4":
-            clawback_tx = loan.get("clawbackTx")
-            check(clawback_tx in evidence, "Q4 clawback receipt is missing")
-            claw_ev = evidence[clawback_tx]
-            claw_time = epoch(claw_ev.get("createdAt"))
-            check(claw_time < maturity, "Q4 clawback is not before maturity")
-            check(close_time >= maturity, "Q4 settlement is before maturity")
-            amounts = []
-            for h, ev in evidence.items():
-                amounts.extend((h, a) for a in clawback_events(ev.get("events"), escrow))
-            check_eq("Q4 exactly one clawback event", len(amounts), 1)
-            check_eq("Q4 clawback transaction", amounts[0][0], clawback_tx)
-            check_eq("Q4 clawback amount is 1,000 shares", amounts[0][1], SHARES)
-            check_eq("Q4 clawed back recorded", to_int(loan.get("clawedBack"), "Q4.clawedBack"), SHARES)
-            check_eq("Q4 shares moved at settlement", transfer_sum(close_ev.get("events"), gated, None, None), 0)
-            release_tx = loan.get("releaseTx")
-            check(release_tx in evidence, "Q4 release receipt is missing")
-            release_ev = evidence[release_tx]
-            check_eq("Q4 release shares to provider", transfer_sum(release_ev.get("events"), gated, quote, provider), 0)
-            check_eq("Q4 release cash to provider", transfer_sum(release_ev.get("events"), usdc, quote, provider), RESERVE - debt_at_close)
-
-    # Net result for every party, recomputed from receipts.
-    tx_hashes = []
-    for key in ("quoteDeployTx", "drawTx", "closeTx", "repayTx", "settleTx", "releaseTx",
-                "releaseCashTx", "releaseSharesTx", "clawbackTx"):
-        value = loan.get(key)
-        if isinstance(value, str) and value and value not in tx_hashes:
-            tx_hashes.append(value)
-    parties = {
-        "borrower": borrower,
-        "buyer": provider,
-        "lenders": pool,
-        "issuer": (record.get("roles") or {}).get("issuer"),
-    }
-    computed = compute_nets(parties, tx_hashes, price_used, evidence, escrow, {"usdc": usdc, "gated": gated})
-    recorded_net = loan.get("net")
-    check(isinstance(recorded_net, dict), "%s net results are missing" % name)
-    for party in ("borrower", "buyer", "lenders", "issuer"):
-        check(party in recorded_net, "%s net for %s is missing" % (name, party))
-        for field in ("usdcFlow", "gatedFlow", "value"):
-            check_eq("%s net %s %s" % (name, party, field), str(to_int(recorded_net[party].get(field), "%s.net.%s.%s" % (name, party, field))), computed[party][field])
-        if party == "issuer":
-            check_eq("%s net issuer clawedBackGated" % name, str(to_int(recorded_net[party].get("clawedBackGated"), "issuer clawedBackGated")), computed[party]["clawedBackGated"])
-
-
-def verify_evidence(record, evidence):
-    check(isinstance(record, dict), "run record is not a JSON object")
-    check_eq("run kind", record.get("kind"), "quote-loans")
-    check_eq("run status", record.get("status"), "completed")
-    hashes = record.get("contractWasmHashes") or {}
-    check_eq("quote wasm hash", hashes.get("reserveQuote"), QUOTE_HASH)
-    check_eq("controller wasm hash", hashes.get("issuerController"), CONTROLLER_HASH)
-    check_eq("cover wasm hash", hashes.get("cover"), COVER_HASH)
-    check_eq("covered escrow wasm hash", hashes.get("coveredEscrow"), ESCROW_HASH)
-    check_eq("note wasm hash", hashes.get("note"), NOTE_HASH)
-    check_eq("governor wasm hash", hashes.get("governor"), GOVERNOR_HASH)
-    for tx in record.get("txs") or []:
-        h = tx.get("hash")
-        check(h in evidence, "run tx %s is missing a receipt" % h)
-        check_eq("receipt hash for %s" % tx.get("label"), evidence[h].get("hash"), h)
-        check_eq("receipt status for %s" % tx.get("label"), evidence[h].get("status"), "SUCCESS")
-    contracts = record.get("contracts") or {}
-    token_addresses = {"usdc": contracts.get("usdc"), "gated": contracts.get("gated"), "note": contracts.get("note"), "pool": contracts.get("pool"), "cover": contracts.get("cover")}
-    for name, key in (("Q1", "q1"), ("Q2", "q2"), ("Q3", "q3"), ("Q4", "q4")):
-        verify_loan(record, record.get(key), name, evidence, token_addresses)
-    return True
-
-
-def verify_run(run_dir):
-    if os.path.isfile(run_dir):
-        run_dir = os.path.dirname(run_dir)
-    record = json.load(open(os.path.join(run_dir, "run.json"), encoding="utf-8"))
-    needed = list((tx.get("hash") for tx in record.get("txs") or []))
-    receipts_dir = os.path.join(run_dir, "receipts")
-    evidence = load_all_evidence(receipts_dir, needed)
-    verify_evidence(record, evidence)
-    return record
-
-
-def progress_net_inputs(progress):
-    def get(key, default=""):
-        return progress.get(key, default)
-
-    addresses = {
-        "q1": (get("Q1_BORROWER"), get("Q1_QUOTE"), get("Q1_ESCROW"), PRICE_ONE),
-        "q2": (get("Q2_BORROWER"), get("Q2_QUOTE"), get("Q2_ESCROW"), PRICE_DROP),
-        "q3": (get("Q3_BORROWER"), get("Q3_QUOTE"), get("Q3_ESCROW"), PRICE_ONE),
-        "q4": (get("Q4_BORROWER"), get("Q4_QUOTE"), get("Q4_ESCROW"), PRICE_ONE),
-    }
-    return addresses
-
-
-def compute_nets_from_progress(progress, receipts_dir):
-    def get(key, default=""):
-        return progress.get(key, default)
-
-    provider = get("PROVIDER")
-    stranger = get("STRANGER")
-    issuer = get("GATED_ISSUER")
-    pool = get("POOL")
-    usdc = get("USDC")
-    gated = get("GATED")
-    evidence = {}
-    for name in sorted(os.listdir(receipts_dir)):
-        if not name.endswith(".json"):
-            continue
-        ev = load_receipt_evidence(os.path.join(receipts_dir, name))
-        evidence[ev["hash"]] = ev
-    out = {}
-    for loan, price, price_key in (("Q1", PRICE_ONE, "Q1"), ("Q2", PRICE_DROP, "Q2"), ("Q3", PRICE_ONE, "Q3"), ("Q4", PRICE_ONE, "Q4")):
-        p = loan.upper()
-        borrower = get(p + "_BORROWER")
-        escrow = get(p + "_ESCROW")
-        tx_hashes = []
-
-        def add(key):
-            value = get(p + "_" + key)
-            if value and value not in tx_hashes:
-                tx_hashes.append(value)
-
-        for key in ("DEPLOY_TX", "DRAW_TX", "CLOSE_TX", "REPAY_TX", "SETTLE_TX", "RELEASE_TX", "RELEASE_CASH_TX", "RELEASE_SHARES_TX", "CLAWBACK_TX"):
-            add(key)
-        parties = {"borrower": borrower, "buyer": provider, "lenders": pool, "issuer": issuer}
-        nets = compute_nets(parties, tx_hashes, price, evidence, escrow, {"usdc": usdc, "gated": gated})
-        out[loan.lower()] = nets
+def results(run, terms, hashes, price, label):
+    """What the loan left each party with, compared with before it."""
+    m = run.market
+    out = {"at": label, "sharePrice": str(price)}
+    total = 0
+    for who, holders in (("borrower", [terms["borrower"]]), ("buyer", [run.provider, terms["quote"], terms["escrow"]]),
+                         ("lenders", [m["pool"]]), ("issuer", [])):
+        cash = flow(run, hashes, holders, m["usdc"])
+        shares = flow(run, hashes, holders, m["gated"])
+        if who == "issuer":
+            shares = sum(e["data"] for h in hashes for e in run.tx(h).named(m["gated"], "clawback"))
+        value = cash + shares * price // PRICE_ONE
+        total += value
+        out[who] = {"cash": str(cash), "shares": str(shares), "value": str(value)}
+    check_eq("sum of all results", total, 0)
     return out
 
 
-def main(argv):
-    if len(argv) >= 2 and argv[0] == "--compute-nets":
-        run_dir = argv[1]
-        out_path = argv[2] if len(argv) > 2 else os.path.join(run_dir, "nets.json")
-        progress_path = os.path.join(run_dir, "progress.env")
-        progress = {}
-        for line in open(progress_path, encoding="utf-8"):
-            if "=" not in line:
-                continue
-            key, value = line.rstrip("\n").split("=", 1)
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-                value = value[1:-1]
-            progress[key] = value.replace("\\ ", " ")
-        nets = compute_nets_from_progress(progress, os.path.join(run_dir, "receipts"))
-        with open(out_path, "w", encoding="utf-8") as f:
-            json.dump(nets, f, indent=2)
-            f.write("\n")
-        return 0
-    if len(argv) != 1:
-        raise SystemExit(__doc__)
-    target = argv[0]
+def verify_failed_attempt(run, name, attempt):
+    """A loan that missed its window must be closed, with nothing left inside."""
+    what = "%s attempt %s" % (name.upper(), attempt["attempt"])
+    steps = attempt["steps"]
+    out = {"attempt": attempt["attempt"], "reason": attempt["reason"], "quote": None}
+    if "deploy" not in steps:
+        check_eq("%s: steps of a quote that was never made" % what, steps, {})
+        return out
+    terms = loan_terms(run, name, attempt["attempt"], steps)
+    if "draw" in steps:
+        check("close" in steps and "release" in steps, "%s was not closed and released" % what)
+        check(run.tx(steps["close"]).named(terms["escrow"], "loan_settled"), "%s: the loan was not closed" % what)
+    else:
+        check("cancel" in steps, "%s was not cancelled" % what)
+        check(run.tx(steps["cancel"]).named(terms["quote"], "quote_cancelled"), "%s was not cancelled" % what)
+    for token in ("usdc", "gated"):
+        check_eq("%s: %s left in its contracts" % (what, token),
+                 flow(run, steps.values(), [terms["quote"], terms["escrow"]], run.market[token]), 0)
+    out["quote"] = terms["quote"]
+    return out
+
+
+def verify_prices(run, draw, auction, close):
+    """Every price change of the run. Only Q2 may be open during them."""
+    changes = []
+    for tx_hash in run.record["priceChanges"]:
+        tx = run.tx(tx_hash)
+        prices = tx.call[2][0] if tx.call and tx.call[2] else None
+        check(prices in ([PRICE_ONE, PRICE_DROP], [PRICE_ONE, PRICE_ONE]), "price change %s sets %r" % (tx_hash, prices))
+        tx.require_call("price change", run.admin, run.market["oracle"], "set_price_stable", [prices])
+        changes.append({"tx": tx_hash, "ledger": tx.ledger, "at": tx.at, "sharePrice": str(prices[1])})
+    changes.sort(key=lambda c: c["ledger"])
+    before = [c for c in changes if draw.ledger < c["ledger"] < auction.ledger]
+    check(before and before[-1]["sharePrice"] == str(PRICE_DROP), "Q2: the price was not 0.90 when the auction began")
+    check_eq("price at the end", changes[-1]["sharePrice"], str(PRICE_ONE))
+    for name in ("q1", "q3", "q4"):
+        for attempt in run.attempts(name):
+            if "draw" in attempt["steps"]:
+                check(run.tx(attempt["steps"]["draw"]).ledger > changes[-1]["ledger"],
+                      "%s was open during a price change" % name.upper())
+    at_close = [c for c in changes if c["ledger"] < close.ledger][-1]["sharePrice"]
+    return {"priceChanges": changes, "sharePriceAtClose": at_close}
+
+
+def verify_loan(run, name):
+    m = run.market
+    loan = run.record["loans"][name]
+    steps = loan["steps"]
+    what = name.upper()
+    check_eq("%s: steps" % what, set(steps), set(STEPS[name]))
+    terms = loan_terms(run, name, loan["attempt"], steps)
+    quote, escrow, borrower, maturity = terms["quote"], terms["escrow"], terms["borrower"], terms["maturity"]
+    provider, usdc, gated, controller = run.provider, m["usdc"], m["gated"], m["issuerController"]
+    txs = {step: run.tx(tx_hash) for step, tx_hash in steps.items()}
+    order = [txs[step].ledger for step in STEPS[name]]
+    check(all(a < b for a, b in zip(order, order[1:])), "%s: steps are out of order: %r" % (what, order))
+    figures = {}
+
+    txs["authorize"].require_call("%s: approval of the quote" % what, run.issuer, controller, "set_authorized", [quote, True])
+
+    draw = txs["draw"]
+    draw.require_call("%s: draw" % what, borrower, quote, "draw", [SHARES, LOAN, escrow])
+    check(draw.time < terms["expiry"], "%s: drawn after the quote expired" % what)
+    for text, token, source, destination, amount in (
+        ("reserve into the loan", usdc, quote, escrow, RESERVE),
+        ("loan paid out", usdc, m["pool"], borrower, LOAN),
+        ("fee paid to the buyer", usdc, borrower, provider, terms["fee"]),
+        ("shares put up", gated, borrower, escrow, SHARES),
+    ):
+        check_eq("%s: %s" % (what, text), draw.moved(token, source, destination), amount)
+
+    # Blend takes the whole amount offered and pays the rest back, so the debt
+    # is what went into the pool less what came out.
+    close = txs["close"]
+    check_eq("%s: events that close the loan" % what, len(close.named(escrow, "loan_settled")), 1)
+    debt = close.moved(usdc, escrow, m["pool"]) - close.moved(usdc, m["pool"], escrow)
+    check(LOAN <= debt <= RESERVE, "%s: %d was repaid" % (what, debt))
+    check_eq("%s: debt repaid to Blend" % what,
+             [(e["topics"][1], e["topics"][2], e["data"][0]) for e in close.named(m["pool"], "repay")], [(usdc, escrow, debt)])
+    check_eq("%s: collateral returned by Blend" % what,
+             [e["data"][0] for e in close.named(m["pool"], "withdraw_collateral")], [SHARES])
+    pool_before, pool_after = close.balance_change(usdc, m["pool"])
+    check_eq("%s: cash the pool gained at the close" % what, pool_after["amount"] - pool_before["amount"], debt)
+    check(not [e for e in close.events if e["topics"][0] in ("bad_debt", "defaulted_debt")],
+          "%s: the close left a loss to the backstop" % what)
+
+    if name == "q1":
+        check_eq("Q1: sender of the repayment", close.source, borrower)
+        check_eq("Q1: repayment", close.call[:2], (escrow, "repay"))
+        check(maturity - close.time >= run.windows["repayUntil"],
+              "Q1: repaid %d seconds before it was due" % (maturity - close.time))
+        check_eq("Q1: shares back to the borrower", close.moved(gated, escrow, borrower), SHARES)
+        releases = [("release", RESERVE, 0)]
+    else:
+        parties = set(run.people) - {run.stranger}
+        check(close.source not in parties, "%s: closed by a party to the loan" % what)
+        if close.source == run.stranger:
+            close.require_call("%s: close" % what, run.stranger, escrow, "settle", [run.stranger, 0])
+        check_eq("%s: cash the closer gained" % what, flow(run, [close.hash], [close.source], usdc), 0)
+        if name == "q2":
+            check(close.time < maturity, "Q2: closed after it was due, not by the auction")
+        else:
+            check(close.time >= maturity, "%s: closed before it was due" % what)
+        if name == "q3":
+            releases = [("release_cash", RESERVE - debt, 0), ("release_shares", 0, SHARES)]
+        else:
+            releases = [("release", RESERVE - debt, 0 if name == "q4" else SHARES)]
+
+    for step, cash, shares in releases:
+        tx = txs[step]
+        tx.require_call("%s: %s" % (what, step), provider, quote, "release", [])
+        check_eq("%s: cash and shares paid by %s" % (what, step),
+                 (tx.moved(usdc, quote, provider), tx.moved(gated, quote, provider)), (cash, shares))
+    for token in (usdc, gated):
+        check_eq("%s: left in the loan's contracts" % what, flow(run, steps.values(), [quote, escrow], token), 0)
+
+    if name == "q2":
+        auction = txs["auction"]
+        started = [(e["topics"][1], e["topics"][2], e["data"][0], list(e["data"][1]["bid"]), e["data"][1]["lot"])
+                   for e in auction.named(m["pool"], "new_auction")]
+        check_eq("Q2: auction", started, [(0, escrow, 100, [usdc], {m["note"]: SHARES})])
+        figures.update(verify_prices(run, draw, auction, close), auctionLedger=auction.ledger, auctionStartedBy=auction.source)
+    if name == "q3":
+        freeze, unfreeze = txs["freeze"], txs["unfreeze"]
+        freeze.require_call("Q3: freeze", run.issuer, controller, "set_authorized", [escrow, False])
+        unfreeze.require_call("Q3: unfreeze", run.issuer, controller, "set_authorized", [escrow, True])
+        lead = maturity - freeze.time
+        check(run.windows["freezeUntil"] <= lead <= run.windows["freezeFrom"], "Q3: frozen %d seconds before it was due" % lead)
+        # The unfreeze shows when the escrow's share balance last changed. That
+        # it is the freeze's ledger proves the freeze held in between.
+        held, _ = unfreeze.balance_change(gated, escrow)
+        check_eq("Q3: shares before the unfreeze", (held["authorized"], held["amount"]), (False, SHARES))
+        check_eq("Q3: ledger of the last change before the unfreeze", held["ledger"], freeze.ledger)
+        check_eq("Q3: shares held back at the cash release",
+                 [e["data"] for e in txs["release_cash"].named(escrow, "gated_held")], [SHARES])
+        figures.update(freezeAt=freeze.at, freezeLedger=freeze.ledger, frozenSecondsBeforeDue=lead, unfreezeAt=unfreeze.at,
+                       unfreezeLedger=unfreeze.ledger, lastChangeBeforeUnfreeze=held["ledger"],
+                       buyerCashUntilUnfreeze=str(flow(run, [steps[s] for s in STEPS[name][:6]], [provider], usdc)))
+    if name == "q4":
+        claw = txs["clawback"]
+        claw.require_call("Q4: take-back", run.issuer, controller, "clawback", [escrow, SHARES])
+        check(claw.time < maturity, "Q4: taken back after the loan was due")
+        check_eq("Q4: shares taken back", [(e["topics"][1], e["data"]) for e in claw.named(gated, "clawback")], [(escrow, SHARES)])
+        check_eq("Q4: shares left in the loan", claw.balance_change(gated, escrow)[1]["amount"], 0)
+        figures.update(takenBackAt=claw.at, takenBackLedger=claw.ledger)
+
+    hashes = list(steps.values())
+    if name == "q2":
+        nets = [results(run, terms, hashes, PRICE_DROP, "mock price 0.90, when the auction began"),
+                results(run, terms, hashes, PRICE_ONE, "mock price 1.00, after the price was put back")]
+    else:
+        nets = [results(run, terms, hashes, PRICE_ONE, "mock price 1.00")]
+    quoted, held_seconds = txs["deploy"].time, close.time - draw.time
+    figures.update(
+        quote=quote, escrow=escrow, borrower=borrower, reserve=str(RESERVE), collateral=str(SHARES), borrowed=str(LOAN),
+        fee=str(terms["fee"]), quotedAt=iso(quoted), quoteExpiresAt=iso(terms["expiry"]), dueAt=iso(maturity),
+        openedAt=draw.at, openedLedger=draw.ledger, closedAt=close.at, closedLedger=close.ledger, closedBy=close.source,
+        closedByOther=name != "q1" and close.source != run.stranger, daysQuoted=qt.days(quoted, maturity),
+        daysHeld=max(1, -(-held_seconds // qt.DAY)), heldSeconds=held_seconds, debtAtClose=str(debt),
+        interest=str(debt - LOAN), unusedReserve=str(RESERVE - debt), poolCashBeforeClose=str(pool_before["amount"]),
+        poolCashAfterClose=str(pool_after["amount"]), results=nets,
+        failedAttempts=[verify_failed_attempt(run, name, a) for a in loan["failedAttempts"]])
+    return figures
+
+
+def verify_all_transactions(run):
+    """The run did nothing that its loans do not account for."""
+    m, record = run.market, run.record
+    listed = [t["hash"] for t in record["txs"]]
+    check_eq("number of listed transactions", len(set(listed)), len(listed))
+    steps = [tx_hash for name in LOANS for a in run.attempts(name) for tx_hash in a["steps"].values()] + record["priceChanges"]
+    check_eq("transactions used for one step only", len(set(steps)), len(steps))
+    missing = set(steps) - set(listed)
+    check(not missing, "transactions missing from the list: %s" % sorted(missing))
+    for tx_hash in listed:
+        tx = run.tx(tx_hash)
+        if tx.call and tx.call[0] in (m["oracle"], m["issuerController"]):
+            check(tx_hash in steps, "unlisted call of %s in %s" % (tx.call[1], tx_hash))
+        for change in tx.changes:
+            for entry in change.values():
+                line = (entry.get("data") or {}).get("trustline") if isinstance(entry, dict) else None
+                if line and line["account_id"] == run.stranger and run.issuer in json.dumps(line["asset"]):
+                    check(not line["flags"] & 1, "the stranger is authorized on the shares")
+    # Events of the shares name their issuer.
+    asset = run.tx(record["loans"]["q1"]["steps"]["draw"]).named(m["gated"], "transfer")[0]["topics"][3]
+    check_eq("issuer of the shares", asset.split(":")[-1], run.issuer)
+
+
+class Network:
+    def __init__(self, horizon, rpc):
+        self.horizon, self.rpc = horizon.rstrip("/"), rpc
+
+    def read(self, url, body=None):
+        headers = {"User-Agent": "perihelion/1", "Content-Type": "application/json"}
+        for attempt in range(6):
+            try:
+                request = urllib.request.Request(url, data=body, headers=headers)
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    return json.load(response)
+            except urllib.error.HTTPError as error:
+                if error.code == 404:
+                    raise VerifyError("the network does not know %s" % url.rsplit("/", 1)[-1])
+                problem = error
+            except (OSError, ValueError) as error:
+                problem = error
+            time.sleep(2 ** attempt)
+        raise Unreachable("cannot read %s: %s" % (url, problem))
+
+    def horizon_json(self, path):
+        return self.read(self.horizon + path)
+
+    def rpc_result(self, method, params):
+        payload = self.read(self.rpc, json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode())
+        check("result" in payload, "the RPC refused %s: %s" % (method, payload.get("error")))
+        return payload["result"]
+
+
+def without_diagnostics(meta_xdr):
+    meta = decode("TransactionMeta", meta_xdr)
+    meta["v4"].pop("diagnostic_events", None)
+    return meta
+
+
+def verify_online_tx(network, tx):
+    """Compare one receipt with the network. True if its metadata was compared too."""
+    r = tx.receipt
+    live = network.horizon_json("/transactions/" + tx.hash)
+    for field, want in (("hash", tx.hash), ("successful", True), ("ledger", tx.ledger), ("created_at", tx.at),
+                        ("envelope_xdr", r["envelopeXdr"]), ("result_xdr", r["resultXdr"])):
+        check(live.get(field) == want, "%s: %s differs from the network" % (tx.hash, field))
+    found = network.rpc_result("getTransaction", {"hash": tx.hash})
+    if found.get("status") == "NOT_FOUND":
+        return False
+    if found.get("resultMetaXdr") != r["resultMetaXdr"]:
+        check(without_diagnostics(found.get("resultMetaXdr")) == without_diagnostics(r["resultMetaXdr"]),
+              "%s: metadata differs from the network" % tx.hash)
+    return True
+
+
+def contract_state(network, address):
+    """Code hash and instance storage of a live contract."""
+    key = b"\0\0\0\x06" + qt.decode(address) + b"\0\0\0\x14" + b"\0\0\0\x01"
+    entries = network.rpc_result("getLedgerEntries", {"keys": [base64.b64encode(key).decode()]}).get("entries") or []
+    check(len(entries) == 1, "contract %s is not on the network" % address)
+    value = decode("LedgerEntryData", entries[0]["xdr"])["contract_data"]["val"]["contract_instance"]
+    storage = {tuple(scalar(e["key"])): scalar(e["val"]) for e in value["storage"] or [] if isinstance(scalar(e["key"]), list)}
+    return value["executable"].get("wasm"), storage
+
+
+def verify_online(run, network, figures):
+    without_meta = sum(not verify_online_tx(network, tx) for tx in list(run.txs.values()))
+    for name in ("issuerController", "cover", "note", "governor"):
+        check_eq("live code of the %s" % name, contract_state(network, run.market[name])[0], CONTRACT_HASHES[name])
+    for name, loan in figures.items():
+        code, storage = contract_state(network, loan["quote"])
+        check_eq("%s: live code of the quote" % name, code, CONTRACT_HASHES["reserveQuote"])
+        check_eq("%s: live status of the quote (1 is drawn)" % name, storage[("Status",)], 1)
+        code, storage = contract_state(network, loan["escrow"])
+        check_eq("%s: live code of the escrow" % name, code, CONTRACT_HASHES["coveredEscrow"])
+        live = storage[("Loan",)]
+        check_eq("%s: live loan, with status (2 is settled)" % name, (live["buyer"], live["borrower"], live["status"]),
+                 (loan["quote"], loan["borrower"], 2))
+    lines = network.horizon_json("/accounts/" + run.stranger)["balances"]
+    check(not [b for b in lines if b.get("asset_issuer") == run.issuer and b.get("is_authorized")],
+          "the stranger is authorized on the shares")
+    # The run's own accounts sent nothing that the record leaves out.
+    listed = {t["hash"] for t in run.record["txs"]}
+    for address in run.accounts.values():
+        cursor = ""
+        while True:
+            page = network.horizon_json("/accounts/%s/transactions?limit=200&order=asc&cursor=%s" % (address, cursor))
+            page = page["_embedded"]["records"]
+            for tx in page:
+                check(tx["source_account"] != address or tx["hash"] in listed, "the record leaves out transaction %s" % tx["hash"])
+            if len(page) < 200:
+                break
+            cursor = page[-1]["paging_token"]
+    return without_meta
+
+
+def save_json(path, data):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def verify_run(run_dir, state_file=None, network=None, write=False):
+    """Check a whole run. `network` is None for an offline check."""
+    run = Run(run_dir, state_file)
+    check_eq("loans", set(run.record["loans"]), set(LOANS))
+    figures = {name: verify_loan(run, name) for name in LOANS}
+    verify_all_transactions(run)
+    without_meta = verify_online(run, network, figures) if network else 0
+    if write:
+        run.record["figures"] = figures
+        run.record["status"] = "completed"
+        save_json(os.path.join(run_dir, "run.json"), run.record)
+    check_eq("status", run.record.get("status"), "completed")
+    for name in LOANS:
+        recorded = run.record["figures"][name]
+        for key in sorted(set(recorded) | set(figures[name])):
+            check_eq("%s: recorded %s" % (name.upper(), key), recorded.get(key), figures[name].get(key))
+    return run, figures, without_meta
+
+
+def usdc(stroops):
+    return "%.7f" % (int(stroops) / ONE)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("run_dir")
+    parser.add_argument("--state", help="market file to compare the run with")
+    parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--write", action="store_true")
+    parser.add_argument("--loan", choices=LOANS)
+    args = parser.parse_args()
     try:
-        record = verify_run(target)
-    except VerifyError as error:
-        print("FAIL: %s" % error, file=sys.stderr)
+        if args.loan:
+            figures = verify_loan(Run(args.run_dir, args.state), args.loan)
+            print("%s checked from its receipts: debt at close %s, fee %s test USDC" % (
+                args.loan.upper(), usdc(figures["debtAtClose"]), usdc(figures["fee"])))
+            return 0
+        network = None
+        if not args.offline:
+            with open(os.path.join(args.run_dir, "run.json"), encoding="utf-8") as f:
+                urls = NETWORKS.get(json.load(f).get("network"), {})
+            horizon = urls.get("horizon") or os.environ.get("LOCAL_HORIZON", "http://localhost:8020")
+            network = Network(horizon, urls.get("rpc") or horizon + "/soroban/rpc")
+        run, figures, without_meta = verify_run(args.run_dir, args.state, network, args.write)
+    except Unreachable as error:
+        print("NOT CHECKED: %s. Try again." % error, file=sys.stderr)
+        return 75
+    except (VerifyError, KeyError, TypeError, AttributeError, IndexError, ValueError, OSError) as error:
+        print("REFUSED: %s: %s" % (type(error).__name__, error), file=sys.stderr)
         return 1
-    print("PASS: %s quote-loans run %s verified from receipts" % (target, record.get("run")))
+    for name in LOANS:
+        loan = figures[name]
+        print("%s  fee %s for %d day, open for %d seconds, debt at close %s" % (
+            name.upper(), usdc(loan["fee"]), loan["daysQuoted"], loan["heldSeconds"], usdc(loan["debtAtClose"])))
+        if name == "q3":
+            print("    until the unfreeze: buyer %s in cash, 1,000 shares frozen" % usdc(loan["buyerCashUntilUnfreeze"]))
+        for net in loan["results"]:
+            print("    %s: %s" % (net["at"], ", ".join(
+                "%s %s" % (who, usdc(net[who]["value"])) for who in ("borrower", "buyer", "lenders", "issuer"))))
+    if network is None:
+        print("PASS OFFLINE: %d receipts agree with each other. They were not compared with the network." % len(run.txs))
+    else:
+        print("PASS: %d transactions match the network." % len(run.txs))
+        if without_meta:
+            print("The network no longer serves the metadata of %d of them. Their events still match the on-chain result." % without_meta)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())
