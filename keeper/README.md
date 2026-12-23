@@ -416,7 +416,7 @@ Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection w
 
 ## Tests
 
-- `npm test` runs 265 Vitest unit tests across 16 files: position/orphan/shortfall rounding,
+- `npm test` runs 266 Vitest unit tests across 16 files: position/orphan/shortfall rounding,
   every decision rule and boundary (including pending redeem readiness, the
   payout-floor log, zero-bid live-auction settle simulation, debt-free
   settlement, opt-in stale-auction restart, degraded redemption skipping,
