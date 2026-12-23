@@ -605,9 +605,13 @@ fn closes_without_a_price_in_every_pool_status() {
         }
         s.controller.set_authorized(&x.address, &false);
         s.c.f.env.cost_estimate().budget().reset_unlimited();
-        unsigned_settle(&s, &x);
         if status == 0 {
+            // Real authorization, not mocked: nobody signs.
+            s.c.f.env.set_auths(&[]);
+            x.settle();
             std::println!("SETTLE {:?}", s.c.f.env.cost_estimate().resources());
+        } else {
+            unsigned_settle(&s, &x);
         }
     }
 }
@@ -753,6 +757,66 @@ mod on_the_guarded_feed {
             st.buyer_shares,
             ((st.cost + st.cost * 200 / 10_000) * U + st.opening_price - 1) / st.opening_price
         );
+    }
+
+    const DEPTH: u32 = 98;
+
+    /// Passes a call on through a chain of contracts.
+    #[contract]
+    struct Relay;
+    #[contractimpl]
+    impl Relay {
+        pub fn down(e: Env, mut rest: soroban_sdk::Vec<Address>, last: Address) {
+            match rest.pop_front() {
+                Some(next) => RelayClient::new(&e, &next).down(&rest, &last),
+                None => Escrow::new(&e, &last).finish(),
+            }
+        }
+    }
+
+    /// Known limit. From 98 calls deep inside other contracts the feed cannot
+    /// reach its source and answers "no price". Before the deadline `finish`
+    /// then fails with `NoPrice`. After it, the caller gets the opening price although a newer one
+    /// exists. Whoever would lose by that has the whole delivery time to call
+    /// `finish` first.
+    #[test]
+    fn a_deeply_nested_finish_after_the_deadline_misses_the_price() {
+        let deep = std::thread::Builder::new().stack_size(1 << 30);
+        deep.spawn(deeply_nested_finish).unwrap().join().unwrap();
+    }
+    fn deeply_nested_finish() {
+        let l = live();
+        let s = &l.s;
+        let e = &s.c.f.env;
+        let mut chain = soroban_sdk::Vec::new(e);
+        for _ in 0..100 {
+            chain.push_back(e.register(Relay, ()));
+        }
+        // The host allows 100 nested calls. The feed is the last of them here,
+        // so its source is one too many.
+        let deep = |x: &Escrow| {
+            let first = RelayClient::new(e, &chain.get_unchecked(0));
+            first.down(&chain.slice(1..DEPTH), &x.address);
+        };
+        let loans = [0, 1].map(|n| open(s, &terms(s, 700 * U), n));
+        pass(s, 31 * DAY);
+        for x in &loans {
+            unsigned_settle(s, x);
+        }
+        pass(s, DAY);
+        l.publish(NAV * 80 / 100);
+        let opening = loans[0].state().opening_price;
+        let split = |x: &Escrow| {
+            let st = x.state();
+            let owed = st.cost + st.cost * 200 / 10_000;
+            owed * U / st.buyer_shares
+        };
+        loans[0].finish();
+        assert!((split(&loans[0]) - opening * 80 / 100).abs() < 10);
+        pass(s, 6 * DAY);
+        l.publish(NAV * 80 / 100);
+        deep(&loans[1]);
+        assert!((split(&loans[1]) - opening).abs() < 10);
     }
 
     /// A band of 10% would halt before the 90% line at 0.77 is reached.
@@ -984,7 +1048,6 @@ fn auctioned<'a>(s: &Solo<'a>, deposit: i128) -> (Address, Escrow<'a>) {
     let mut t = terms(s, 700 * U);
     t.due += 3_000 * DAY;
     t.deposit = deposit;
-    t.buyer_rate_bps = 0;
     t.guarantor_rate_bps = 0;
     let x = open(s, &t, 0);
     let cash = vec![&s.c.f.env, s.c.f.usdc.id.clone()];
@@ -1075,7 +1138,15 @@ fn a_filled_auction_does_not_free_the_borrower_of_its_debt() {
     let before = usdc(&s, &s.borrower);
     x.repay(&(5_000 * U));
     x.pay_out();
-    assert!(before - usdc(&s, &s.borrower) >= owed - 100 * U);
+    // The deposit comes back, and so does the prepaid pay: Blend's interest
+    // was more than the agreed rate long before the auction.
+    let prepaid = x.state().buyer_prepaid;
+    assert!(prepaid > 400 * U);
+    let paid = before - usdc(&s, &s.borrower);
+    assert!(
+        (paid - (owed - 100 * U - prepaid)).abs() < U,
+        "{paid} {owed}"
+    );
     assert!(usdc(&s, &s.buyer) >= owed);
 }
 
@@ -1096,7 +1167,8 @@ fn a_filled_auction_leaves_the_buyer_its_cost_in_shares() {
     s.pool.submit(&who, &who, &who, &vec![&f.env, more, fill]);
     // The debt is still counted against the share price.
     unsigned_settle(&s, &x);
-    assert!(x.state().cost >= owed - 100 * U);
+    let st = x.state();
+    assert!((st.cost - (owed - 100 * U - st.buyer_prepaid)).abs() < U);
 }
 
 // ---- Real signatures: the debt grows between signing and sending ----
@@ -1595,13 +1667,40 @@ fn tiny_and_huge_loans_run_to_the_end() {
     }
 }
 
+/// The feed stopped after one low reading. For a day that closes the loan,
+/// after that it is no price.
+#[test]
+fn an_old_price_closes_nothing() {
+    for (age, closes) in [(DAY, true), (DAY + 1, false)] {
+        let s = solo();
+        let e = &s.c.f.env;
+        let x = open(&s, &terms(&s, 700 * U), 0);
+        pass(&s, DAY);
+        oracle::Client::new(e, &s.oracle_id)
+            .set_price(&vec![e, SCALAR_14, 7_700_000 * U], &e.ledger().timestamp());
+        pass(&s, age);
+        assert_eq!(x.try_settle().is_ok(), closes, "{age}");
+    }
+}
+
 /// A price no share can have is no price. It never stops a close or a split.
 #[test]
 fn an_absurd_price_is_no_price() {
     let s = solo();
     let e = &s.c.f.env;
     let absurd = || {
-        oracle::Client::new(e, &s.oracle_id).set_price_stable(&vec![e, SCALAR_14, i128::MAX]);
+        let feed = oracle::Client::new(e, &s.oracle_id);
+        let listed = [&s.c.f.usdc.id, &s.c.f.gated.id];
+        let listed = listed.map(|a| oracle::Asset::Stellar(a.clone()));
+        let usd = oracle::Asset::Other(Symbol::new(e, "USD"));
+        feed.set_data(
+            &s.c.f.admin,
+            &usd,
+            &vec![e, listed[0].clone(), listed[1].clone()],
+            &0,
+            &300,
+        );
+        feed.set_price_stable(&vec![e, 1, i128::MAX / U]);
     };
     let t = terms(&s, 700 * U);
     let x = open(&s, &t, 0);

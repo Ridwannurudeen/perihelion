@@ -50,5 +50,6 @@ Each row is checked to the cent in `gates/src/standby.rs` (`TABLE`).
 - **A live Blend auction in a pool that is on ice or frozen delays the close** until the auction is 500 ledgers old, about 42 minutes. If an outsider buys the position first, the borrower still owes its whole debt, and the buyer bears what the outsider gained.
 - **The pool's admin can change its settings**, so a real market needs an admin that cannot.
 - **Shares are priced in dollars and one USDC counts as one dollar.**
+- **Divide the shares before the deadline.** After it, a caller can hide the live price from `finish` by calling it from about 98 nested contracts, and gets the opening price instead. Before the deadline the same trick only fails. Anyone can call `finish` as soon as a price is published after the closing, so whoever would lose has the whole delivery time to do it first.
 - **Storage lasts 90 days without use.** After that, the next transaction must restore the entries first. This was tested only in the test host, not on a network.
 - **Smallest loan:** Blend refuses a deposit below 1 USDC in the test pool.
