@@ -3212,8 +3212,10 @@ stage_cover() {
     fi
   fi
   if [ -z "${COVER:-}" ]; then
+    wasm=${PERIHELION_COVER_WASM:-}
+    [ -n "$wasm" ] || wasm=$(release_wasm cover cover) || return 1
     id=$(run cover_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin \
-      --wasm-hash "$COVER_WASM_HASH" --salt "$COVER_SALT" \
+      --wasm "$wasm" --salt "$COVER_SALT" \
       -- --pool "$POOL" --gated "$GATED" --note "$NOTE_ADDR" \
       --cash "$USDC" --governor "$gov" --escrow_wasm_hash "$ESCROW_WASM_HASH" | tr -d '"') || return 1
     if [ -n "${COVER_ADDR:-}" ] && [ "$id" != "$COVER_ADDR" ]; then
@@ -3267,8 +3269,10 @@ stage_note_deploy() {
     return 1
   fi
   if [ -z "${NOTE:-}" ]; then
+    # stellar-cli reads the constructor's arguments from the file, not the hash.
+    wasm=$(release_wasm note note) || return 1
     id=$(run note_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin \
-      --wasm-hash "$NOTE_WASM_HASH" --salt "$NOTE_SALT" \
+      --wasm "$wasm" --salt "$NOTE_SALT" \
       -- --minter "$COVER_ADDR" --pool "$POOL" --decimals 7 --name Note --symbol NOTE | tr -d '"') || return 1
     if [ -n "${NOTE_ADDR:-}" ] && [ "$id" != "$NOTE_ADDR" ]; then
       echo "NOTE deployed at $id, expected NOTE_ADDR $NOTE_ADDR" >&2
