@@ -49,6 +49,7 @@ pub enum Error {
     NoPrice = 5,
     LoanTooLarge = 6,
     NotApproved = 7,
+    MaxBelowDebt = 8,
 }
 
 #[contracttype]
@@ -128,6 +129,9 @@ pub enum Status {
 pub struct State {
     pub status: Status,
     pub opened: u64,
+    /// The escrow's Blend collateral and debt at opening, in Blend's units.
+    pub supplied: i128,
+    pub borrowed: i128,
     pub opening_price: i128,
     pub closed: u64,
     pub buyer_prepaid: i128,
@@ -175,6 +179,10 @@ fn pay_for(amount: i128, rate_bps: i128, seconds: u64) -> i128 {
 }
 
 struct Position {
+    /// What the borrower owes and what the buyer's cash has grown to. A Blend
+    /// auction that takes over part of the position changes neither.
+    owed: i128,
+    grown: i128,
     debt: i128,
     coll: i128,
     other_debt: i128,
@@ -183,7 +191,7 @@ struct Position {
     weighted: i128,
 }
 
-fn position(e: &Env, m: &Market) -> Position {
+fn position(e: &Env, m: &Market, s: &State) -> Position {
     let pool = PoolClient::new(e, &m.pool);
     let r = pool.get_reserve(&m.cash);
     let p = pool.get_positions(&e.current_contract_address());
@@ -191,6 +199,8 @@ fn position(e: &Env, m: &Market) -> Position {
     let b = p.collateral.get(r.config.index).unwrap_or(0);
     let coll = b * r.data.b_rate / SCALAR_12;
     Position {
+        owed: ceil_div(s.borrowed * r.data.d_rate, SCALAR_12),
+        grown: s.supplied * r.data.b_rate / SCALAR_12,
         debt: ceil_div(d * r.data.d_rate, SCALAR_12),
         coll,
         other_debt: ceil_div((r.data.d_supply - d) * r.data.d_rate, SCALAR_12),
@@ -228,7 +238,11 @@ fn exit(e: &Env, m: &Market, p: &Position, spendable: i128) {
     if p.debt > 0 {
         push(REPAY, p.debt);
     }
-    if pool.try_get_auction(&0, &me).is_ok_and(|a| a.is_ok()) {
+    // A pool on ice or frozen refuses the delete request, so there the close
+    // waits until the auction is 500 ledgers old and anyone may delete it.
+    if pool.try_get_auction(&0, &me).is_ok_and(|a| a.is_ok())
+        && !pool.try_del_auction(&0, &me).is_ok_and(|a| a.is_ok())
+    {
         push(DELETE_AUCTION, 0);
     }
     if out > 0 {
@@ -295,6 +309,8 @@ impl StandbyEscrow {
         let s = State {
             status: Status::New,
             opened: 0,
+            supplied: 0,
+            borrowed: 0,
             opening_price: 0,
             closed: 0,
             buyer_prepaid: 0,
@@ -351,7 +367,7 @@ impl StandbyEscrow {
                 sub_invocations: vec![&e],
             }),
         ]);
-        PoolClient::new(&e, &m.pool).submit(
+        let positions = PoolClient::new(&e, &m.pool).submit(
             &me,
             &me,
             &me,
@@ -374,6 +390,8 @@ impl StandbyEscrow {
         s.guarantor_prepaid = pay_for(t.guarantee, t.guarantor_rate_bps, term);
         s.guarantee_left = t.guarantee;
         s.opened = now;
+        s.supplied = positions.collateral.values().first_unchecked();
+        s.borrowed = positions.liabilities.values().first_unchecked();
         s.opening_price = p;
         s.status = Status::Open;
         let proceeds = t.loan - t.deposit - s.buyer_prepaid - s.guarantor_prepaid;
@@ -382,8 +400,9 @@ impl StandbyEscrow {
     }
 
     /// The borrower pays the debt and is owed the shares, the deposit and the
-    /// unused pay. The guarantee is free again.
-    pub fn repay(e: Env) {
+    /// unused pay. The guarantee is free again. The debt grows every ledger,
+    /// so the borrower signs for `max_amount` and gets back what is left.
+    pub fn repay(e: Env, max_amount: i128) {
         let (m, t, mut s) = load(&e);
         if s.status != Status::Open {
             panic_with_error!(&e, Error::WrongState);
@@ -391,10 +410,14 @@ impl StandbyEscrow {
         t.borrower.require_auth();
         let me = e.current_contract_address();
         let cash = token::Client::new(&e, &m.cash);
-        let p = position(&e, &m);
-        cash.transfer(&t.borrower, &me, &p.debt);
+        let p = position(&e, &m, &s);
+        if max_amount < p.owed {
+            panic_with_error!(&e, Error::MaxBelowDebt);
+        }
+        cash.transfer(&t.borrower, &me, &max_amount);
+        cash.transfer(&me, &t.borrower, &(max_amount - p.owed));
         exit(&e, &m, &p, cash.balance(&me) - s.guarantee_left);
-        let (to_buyer, to_guarantor) = earned(&e, &t, &s, p.coll - t.reserve);
+        let (to_buyer, to_guarantor) = earned(&e, &t, &s, p.grown - t.reserve);
         s.borrower_cash =
             t.deposit + s.buyer_prepaid - to_buyer + s.guarantor_prepaid - to_guarantor;
         s.guarantor_cash = s.guarantee_left + to_guarantor;
@@ -415,20 +438,20 @@ impl StandbyEscrow {
         }
         let me = e.current_contract_address();
         let held = token::Client::new(&e, &m.shares).balance(&me);
-        let p = position(&e, &m);
+        let p = position(&e, &m, &s);
         let now = e.ledger().timestamp();
         if now < t.due + t.grace
             && held >= t.collateral
             && p.weighted * 100 >= p.debt * 101
             && !price(&e, &m)
-                .is_some_and(|(q, _)| p.debt * BPS >= held * q / SCALAR_7 * m.trigger_bps)
+                .is_some_and(|(q, _)| p.owed * BPS >= held * q / SCALAR_7 * m.trigger_bps)
         {
             panic_with_error!(&e, Error::NotSettleable);
         }
         let spendable = token::Client::new(&e, &m.cash).balance(&me) - s.guarantee_left;
         exit(&e, &m, &p, spendable);
-        let (to_buyer, to_guarantor) = earned(&e, &t, &s, p.coll - t.reserve);
-        s.cost = p.debt
+        let (to_buyer, to_guarantor) = earned(&e, &t, &s, p.grown - t.reserve);
+        s.cost = p.owed
             - t.deposit
             - (s.buyer_prepaid - to_buyer)
             - (s.guarantor_prepaid - to_guarantor);
@@ -526,7 +549,7 @@ impl StandbyEscrow {
         }
         let me = e.current_contract_address();
         let cash = token::Client::new(&e, &m.cash);
-        let p = position(&e, &m);
+        let p = position(&e, &m, &s);
         if p.coll > 0 {
             exit(&e, &m, &p, 0);
         }
@@ -575,7 +598,7 @@ impl StandbyEscrow {
         load(&e).1
     }
     pub fn debt(e: Env) -> i128 {
-        let (m, ..) = load(&e);
-        position(&e, &m).debt
+        let (m, _, s) = load(&e);
+        position(&e, &m, &s).owed
     }
 }

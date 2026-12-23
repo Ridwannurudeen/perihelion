@@ -365,7 +365,7 @@ fn repaid(days: u64, outside: i128) -> [i128; 3] {
     std::println!("PROCEEDS {:.4}", usdc(&s, &s.borrower) as f64 / 1e7);
     pass(&s, days * DAY);
     f.usdc.admin.mint(&s.borrower, &(1_000 * U));
-    x.repay();
+    x.repay(&(900 * U));
     let r = row(
         &std::format!("repaid day {days}, outside supply {}", outside / U),
         &s,
@@ -940,4 +940,153 @@ fn a_closing_never_uses_the_guarantee() {
     x.pay_out();
     assert!(usdc(&s, &s.buyer) - before > gift);
     assert_eq!(usdc(&s, &x.address), 700 * U);
+}
+
+// ---- Blend auctions on the escrow ----
+
+/// Nobody closed the loan until its own deposit no longer covers its debt,
+/// and a stranger starts a Blend auction on all of it.
+fn auctioned<'a>(s: &Solo<'a>, deposit: i128) -> (Address, Escrow<'a>) {
+    let who = stranger_borrows_to_the_limit(s);
+    let mut t = terms(s, 700 * U);
+    t.due += 3_000 * DAY;
+    t.deposit = deposit;
+    t.buyer_rate_bps = 0;
+    t.guarantor_rate_bps = 0;
+    let x = open(s, &t, 0);
+    let cash = vec![&s.c.f.env, s.c.f.usdc.id.clone()];
+    for _ in 0..200 {
+        pass_with_interest(s, &who, 5 * DAY);
+        if matches!(
+            s.pool.try_new_auction(&0, &x.address, &cash, &cash, &100),
+            Ok(Ok(_))
+        ) {
+            return (who, x);
+        }
+    }
+    panic!("no auction");
+}
+
+fn blocks(s: &Solo, n: u32) {
+    s.c.f.jump_blocks(n);
+}
+
+#[test]
+fn a_live_auction_does_not_stop_the_close() {
+    let s = solo();
+    let (_, x) = auctioned(&s, 100 * U);
+    blocks(&s, 1);
+    unsigned_settle(&s, &x);
+    assert!(s.pool.try_get_auction(&0, &x.address).is_err());
+}
+
+/// On ice (2) and frozen (4) Blend refuses to delete a live auction, so the
+/// close waits until the auction is stale, 500 ledgers after it started.
+#[test]
+fn a_live_auction_in_a_stopped_pool_delays_the_close_by_500_ledgers() {
+    for status in [2u32, 4] {
+        let s = solo();
+        let (_, x) = auctioned(&s, 100 * U);
+        s.pool.set_status(&status);
+        blocks(&s, 499);
+        assert!(x.try_settle().is_err(), "status {status}");
+        blocks(&s, 2);
+        unsigned_settle(&s, &x);
+    }
+}
+
+/// Someone else bought the escrow's deposit and debt out of Blend. The
+/// borrower still owes what it borrowed.
+#[test]
+fn a_filled_auction_does_not_free_the_borrower_of_its_debt() {
+    let s = solo();
+    let f = &s.c.f;
+    let (who, x) = auctioned(&s, 100 * U);
+    let owed = x.debt();
+    blocks(&s, 200);
+    let fill = pool::Request {
+        request_type: REQ_FILL_USER_LIQUIDATION,
+        address: x.address.clone(),
+        amount: 100,
+    };
+    let more = f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, 50_000 * U);
+    s.pool.submit(&who, &who, &who, &vec![&f.env, more, fill]);
+    assert!(s.pool.get_positions(&x.address).liabilities.is_empty());
+    f.usdc.admin.mint(&s.borrower, &(5_000 * U));
+    let before = usdc(&s, &s.borrower);
+    x.repay(&(5_000 * U));
+    x.pay_out();
+    assert!(before - usdc(&s, &s.borrower) >= owed - 100 * U);
+    assert!(usdc(&s, &s.buyer) >= owed);
+}
+
+/// The same after a takeover: the buyer's cost is the whole debt.
+#[test]
+fn a_filled_auction_leaves_the_buyer_its_cost_in_shares() {
+    let s = solo();
+    let f = &s.c.f;
+    let (who, x) = auctioned(&s, 100 * U);
+    let owed = x.debt();
+    blocks(&s, 200);
+    let fill = pool::Request {
+        request_type: REQ_FILL_USER_LIQUIDATION,
+        address: x.address.clone(),
+        amount: 100,
+    };
+    let more = f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, 50_000 * U);
+    s.pool.submit(&who, &who, &who, &vec![&f.env, more, fill]);
+    // The debt is still counted against the share price.
+    unsigned_settle(&s, &x);
+    assert!(x.state().cost >= owed - 100 * U);
+}
+
+// ---- Real signatures: the debt grows between signing and sending ----
+
+/// The borrower signs once for an upper limit. A few ledgers later the debt
+/// is higher and the same signature still closes the loan.
+#[test]
+fn repay_signed_a_minute_ago_still_works() {
+    let s = solo();
+    let f = &s.c.f;
+    let e = &f.env;
+    let x = open(&s, &terms(&s, 700 * U), 0);
+    pass(&s, 30 * DAY);
+    f.usdc.admin.mint(&s.borrower, &(1_000 * U));
+    let had = usdc(&s, &s.borrower);
+    let limit = x.debt() + U / 10;
+    let moves = [MockAuthInvoke {
+        contract: &f.usdc.id,
+        fn_name: "transfer",
+        args: (s.borrower.clone(), x.address.clone(), limit).into_val(e),
+        sub_invokes: &[],
+    }];
+    let signed = MockAuthInvoke {
+        contract: &x.address,
+        fn_name: "repay",
+        args: (limit,).into_val(e),
+        sub_invokes: &moves,
+    };
+    let signed = [MockAuth {
+        address: &s.borrower,
+        invoke: &signed,
+    }];
+    pass(&s, 60);
+    e.mock_auths(&signed);
+    x.repay(&limit);
+    e.mock_all_auths();
+    let paid = had - usdc(&s, &s.borrower);
+    assert!(paid < limit && paid > 703 * U, "{paid}");
+}
+
+#[test]
+fn repay_needs_a_limit_that_covers_the_debt() {
+    let s = solo();
+    let x = open(&s, &terms(&s, 700 * U), 0);
+    pass(&s, 30 * DAY);
+    s.c.f.usdc.admin.mint(&s.borrower, &(1_000 * U));
+    assert_eq!(
+        x.try_repay(&(x.debt() - 1)),
+        Err(Ok(code(Error::MaxBelowDebt)))
+    );
+    x.repay(&x.debt());
 }
