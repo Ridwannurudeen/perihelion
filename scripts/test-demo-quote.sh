@@ -434,7 +434,7 @@ export PERIHELION_RECEIPTS_DIR="$TEST_ROOT/receipts"
 : >"$PERIHELION_JOURNAL"
 stage_ok=0
 for attempt in 1 2 3; do
-  if (cd "$ROOT" && bash scripts/testnet/gate_a.sh all) >"$TEST_ROOT/market.attempt$attempt.log" 2>&1; then
+  if (cd "$ROOT" && STELLAR="$RETRY_STELLAR" bash scripts/testnet/gate_a.sh all) >"$TEST_ROOT/market.attempt$attempt.log" 2>&1; then
     stage_ok=1
     break
   fi
@@ -460,7 +460,7 @@ QUOTE_ENV=(
   "CARGO_TARGET_DIR=$CARGO_TARGET_DIR"
   "STELLAR=$RETRY_STELLAR"
   "PERIHELION_RECEIPT_RETRIES=120"
-  "PERIHELION_QUOTE_Q1_SECONDS=140"
+  "PERIHELION_QUOTE_Q1_SECONDS=180"
   "PERIHELION_QUOTE_Q2_SECONDS=20"
   "PERIHELION_QUOTE_Q3_SECONDS=25"
   "PERIHELION_QUOTE_Q4_SECONDS=28"
