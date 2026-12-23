@@ -11,6 +11,7 @@ import {
 } from "@stellar/stellar-sdk";
 import { readLoanSettlementState, type LoanSettlementState } from "./chain.js";
 import { errorMessage } from "./logger.js";
+import { verifyIssuerLoansStory, type IssuerLoansRecord } from "./verify-issuer-loans.js";
 
 export type NetworkName = "local" | "testnet";
 
@@ -173,6 +174,7 @@ export interface TitleRecord {
 
 export interface RunRecord {
   schemaVersion?: number;
+  kind?: string;
   run: string;
   network: NetworkName;
   status?: string;
@@ -190,6 +192,11 @@ export interface RunRecord {
   loanA?: LoanARecord;
   loanB?: LoanBRecord;
   title?: TitleRecord;
+  roles?: Record<string, string>;
+  loanC?: unknown;
+  loanD?: unknown;
+  isolation?: unknown;
+  readings?: unknown;
   redeemRequest?: RedeemRequestRecord | null;
   redeemCompletion?: RedeemCompletionRecord | null;
 }
@@ -227,10 +234,20 @@ export interface RemovedStorageEntry {
   key: unknown;
 }
 
+export interface ContractDataChange {
+  contract: string;
+  key: unknown;
+  value: unknown;
+  kind: "state" | "updated" | "created" | "removed";
+  lastModifiedLedger: number | null;
+}
+
 export interface DecodedTransactionMeta {
   movements: TokenMovement[];
   events: DecodedEvent[];
   storageRemovals: RemovedStorageEntry[];
+  contractDataChanges: ContractDataChange[];
+  returnValue: unknown;
 }
 
 function asString(value: unknown): string | null {
@@ -304,7 +321,18 @@ export function decodeTransactionMeta(
   const meta = xdr.TransactionMeta.fromXDR(resultMetaXdr, "base64");
   const rawEvents: xdr.ContractEvent[] = [];
   const changes: xdr.LedgerEntryChange[] = [];
+  let returnValue: unknown = null;
   const version = meta.switch();
+  const readReturn = (soroban: { returnValue(): xdr.ScVal | null } | null): unknown => {
+    if (!soroban) return null;
+    try {
+      const value = soroban.returnValue();
+      if (value === null || value.switch().name === "scvVoid") return null;
+      return scValToNative(value) as unknown;
+    } catch {
+      return null;
+    }
+  };
   if (version === 4) {
     const v4 = meta.v4();
     changes.push(...v4.txChangesBefore());
@@ -316,6 +344,7 @@ export function decodeTransactionMeta(
       for (const event of operation.events()) rawEvents.push(event);
     }
     changes.push(...v4.txChangesAfter());
+    returnValue = readReturn(v4.sorobanMeta());
   } else if (version === 3) {
     const v3 = meta.v3();
     changes.push(...v3.txChangesBefore());
@@ -325,6 +354,7 @@ export function decodeTransactionMeta(
     if (soroban) {
       for (const event of soroban.events()) rawEvents.push(event);
     }
+    returnValue = readReturn(soroban);
   } else if (version === 1 || version === 2) {
     throw new Error(`unsupported transaction meta version ${String(version)}`);
   }
@@ -332,6 +362,7 @@ export function decodeTransactionMeta(
   const events: DecodedEvent[] = [];
   const movements: TokenMovement[] = [];
   const storageRemovals: RemovedStorageEntry[] = [];
+  const contractDataChanges: ContractDataChange[] = [];
   const seen = new Set<string>();
   for (const raw of rawEvents) {
     const key = raw.toXDR("base64");
@@ -343,6 +374,49 @@ export function decodeTransactionMeta(
     const movement = movementFromEvent(decoded, tokenSet);
     if (movement) movements.push(movement);
   }
+  const recordContractData = (
+    kind: ContractDataChange["kind"],
+    entry: xdr.LedgerEntry,
+  ): void => {
+    try {
+      const data = entry.data();
+      if (data.switch().name !== "contractData") return;
+      const contractData = data.contractData();
+      const contractAddress = contractData.contract();
+      if (contractAddress.switch().name !== "scAddressTypeContract") return;
+      const contract = StrKey.encodeContract(
+        Buffer.from(contractAddress.contractId() as unknown as ArrayLike<number>),
+      );
+      let keyValue: unknown = null;
+      let valueValue: unknown = null;
+      try {
+        keyValue = scValToNative(contractData.key()) as unknown;
+      } catch {
+        keyValue = null;
+      }
+      try {
+        valueValue = scValToNative(contractData.val()) as unknown;
+      } catch {
+        valueValue = null;
+      }
+      let lastModifiedLedger: number | null = null;
+      try {
+        const seq = entry.lastModifiedLedgerSeq();
+        if (typeof seq === "number" && seq > 0) lastModifiedLedger = seq;
+      } catch {
+        lastModifiedLedger = null;
+      }
+      contractDataChanges.push({
+        contract,
+        key: keyValue,
+        value: valueValue,
+        kind,
+        lastModifiedLedger,
+      });
+    } catch {
+      // Ignore an entry that is not contract data.
+    }
+  };
   for (const change of changes) {
     if (change.switch().name !== "ledgerEntryRemoved") continue;
     const removed = change.removed();
@@ -355,7 +429,33 @@ export function decodeTransactionMeta(
     );
     storageRemovals.push({ contract, key: scValToNative(contractData.key()) as unknown });
   }
-  return { movements, events, storageRemovals };
+  for (const change of changes) {
+    const name = change.switch().name;
+    if (name === "ledgerEntryState" || name === "ledgerEntryUpdated" || name === "ledgerEntryCreated") {
+      const kind = name === "ledgerEntryState" ? "state" : name === "ledgerEntryUpdated" ? "updated" : "created";
+      const entry = kind === "state" ? change.state() : kind === "updated" ? change.updated() : change.created();
+      if (entry) recordContractData(kind, entry);
+    } else if (name === "ledgerEntryRemoved") {
+      try {
+        const contractData = change.removed().contractData();
+        const contractAddress = contractData.contract();
+        if (contractAddress.switch().name !== "scAddressTypeContract") continue;
+        const contract = StrKey.encodeContract(
+          Buffer.from(contractAddress.contractId() as unknown as ArrayLike<number>),
+        );
+        contractDataChanges.push({
+          contract,
+          key: scValToNative(contractData.key()) as unknown,
+          value: null,
+          kind: "removed",
+          lastModifiedLedger: null,
+        });
+      } catch {
+        // Removed non-contract data is not relevant here.
+      }
+    }
+  }
+  return { movements, events, storageRemovals, contractDataChanges, returnValue };
 }
 
 export function decodeEnvelopeSource(
@@ -621,6 +721,35 @@ const REQUIRED_WASM_NAMES = ["note", "governor", "cover", "coveredEscrow"] as co
 
 export function expectedWasmIdentities(record: RunRecord): WasmIdentityTarget[] {
   const targets: WasmIdentityTarget[] = [];
+  if (record.kind === "issuer-loans") {
+    const escrowValues = [
+      record.escrows?.loanC,
+      record.escrows?.loanD,
+      record.escrows?.isolation,
+    ];
+    const seen = new Set<string>();
+    const escrowAddresses = escrowValues.map((address) => {
+      if (!isContractId(address) || seen.has(address)) return null;
+      seen.add(address);
+      return address;
+    });
+    for (const name of REQUIRED_WASM_NAMES) {
+      const rawExpected = record.contractWasmHashes?.[name];
+      const expected =
+        typeof rawExpected === "string" && /^[0-9a-f]{64}$/.test(rawExpected)
+          ? rawExpected
+          : null;
+      const addresses = name === "coveredEscrow" ? escrowAddresses : [record.contracts[name]];
+      for (const address of addresses) {
+        targets.push({
+          name,
+          address: isContractId(address) ? address : null,
+          expected,
+        });
+      }
+    }
+    return targets;
+  }
   const escrowA = record.escrows?.loan1;
   const escrowB = record.escrows?.loan2;
   const escrowAddresses = escrowA === escrowB
@@ -870,6 +999,28 @@ export async function verifyRunRecord(
     );
   };
 
+  const recordKind = record.kind ?? "";
+  if (recordKind !== "" && recordKind !== "demo" && recordKind !== "issuer-loans") {
+    add(
+      "kind",
+      false,
+      "archived",
+      `unknown run record kind "${recordKind}"; expected a missing kind (two-loan demo) or "issuer-loans"`,
+    );
+    return {
+      run: record.run,
+      network: record.network,
+      ok: false,
+      result: offline ? "OFFLINE FAIL" : "FAIL",
+      offline,
+      expectedRevisionSource: options.expectedRevisionSource ?? null,
+      checks,
+    };
+  }
+  if (recordKind === "issuer-loans") {
+    add("kind", true, "archived", 'kind="issuer-loans" routes to the issuer-loans checks');
+  }
+
   const networkPassphrase =
     record.networkPassphrase ?? PASS_PHRASES[record.network] ?? "";
   const tokens = [
@@ -987,11 +1138,15 @@ export async function verifyRunRecord(
       let checked = 0;
       let matched = 0;
       for (const target of wasmTargets) {
-        const releaseExpected = releaseHashForTarget(
+        const releaseExpectedRaw = releaseHashForTarget(
           deps.releaseWasmHashes ?? null,
           record,
           target,
         );
+        const requireReleaseHash = record.kind !== "issuer-loans" || record.network === "testnet";
+        const releaseExpected = requireReleaseHash
+          ? releaseExpectedRaw
+          : (target.expected ?? releaseExpectedRaw);
         if (!target.address) {
           mismatches.push(`${target.name}: missing, invalid or inconsistent contract address`);
           continue;
@@ -1185,6 +1340,38 @@ export async function verifyRunRecord(
     movements
       .filter((movement) => movement.contract === token && predicate(movement))
       .reduce((total, movement) => total + (movement.amount ?? 0n), 0n);
+
+  if (recordKind === "issuer-loans") {
+    await verifyIssuerLoansStory({
+      record: record as IssuerLoansRecord,
+      add,
+      receipts,
+      decodeReceipt,
+      networkPassphrase,
+      offline,
+      deps,
+      options,
+      decodeInvocations: decodeContractInvocations,
+      decodeSource: decodeEnvelopeSource,
+    });
+    const issuerChecksOk = checks.every((check) => check.notCheckedOffline || check.ok);
+    const issuerResult: VerificationResult = offline
+      ? issuerChecksOk
+        ? "OFFLINE PASS"
+        : "OFFLINE FAIL"
+      : checks.every((check) => check.ok)
+        ? "PASS"
+        : "FAIL";
+    return {
+      run: record.run,
+      network: record.network,
+      ok: issuerResult === "PASS",
+      result: issuerResult,
+      offline,
+      expectedRevisionSource: options.expectedRevisionSource ?? null,
+      checks,
+    };
+  }
 
   const loanA = record.loanA;
   const loanB = record.loanB;
@@ -1798,6 +1985,13 @@ export function selectRun(
     candidates = candidates.filter(
       (entry) => entry.run === runId || entry.record.run === runId,
     );
+  } else {
+    // Without an explicit run id choose the newest two-loan demo; missing kind
+    // means the two-loan demo. An explicit --run can select either kind.
+    candidates = candidates.filter((entry) => {
+      const kind = entry.record.kind ?? "";
+      return kind === "" || kind === "demo";
+    });
   }
   if (network !== undefined) {
     candidates = candidates.filter((entry) => entry.record.network === network);
@@ -2194,6 +2388,13 @@ export async function runVerifyCli(
     return { report: null, exitCode: 1 };
   }
   const record = selected.record;
+  const selectedKind = record.kind ?? "";
+  if (selectedKind !== "" && selectedKind !== "demo" && selectedKind !== "issuer-loans") {
+    console.error(
+      `run ${selected.run} has unknown kind "${selectedKind}"; expected a two-loan demo or issuer-loans`,
+    );
+    return { report: null, exitCode: 1 };
+  }
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
   const manifestPath = path.join(repoRoot, "deployments", "release.json");
   const deps = createVerifyDeps({

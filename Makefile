@@ -18,7 +18,7 @@ DRY_RUN ?=
 export CARGO_TARGET_DIR
 export NETWORK
 
-.PHONY: all fmt test build verify verify-release verify-demo export-evidence demo demo-request demo-complete test-demo health clean-clone
+.PHONY: all fmt test build verify verify-release verify-demo export-evidence demo demo-request demo-complete demo-issuer test-demo health clean-clone
 
 all: fmt test build verify
 
@@ -64,6 +64,9 @@ demo-request: require-network
 demo-complete: require-network
 	NETWORK=$(NETWORK) RUN=$(RUN) REQUEST_TX=$(REQUEST_TX) HOLDER=$(HOLDER) COVER=$(COVER) \
 		bash scripts/demo-complete.sh
+
+demo-issuer: require-network
+	NETWORK=$(NETWORK) bash scripts/demo-issuer.sh
 
 test-demo:
 	@if [ "$(NETWORK)" != local ]; then echo "set NETWORK=local for test-demo" >&2; exit 2; fi
