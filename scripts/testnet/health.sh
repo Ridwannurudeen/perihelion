@@ -2,6 +2,8 @@
 # Read-only health check for the Perihelion testnet pool and its demo inputs.
 #
 # Usage: scripts/testnet/health.sh   (or `make health`)
+#        MARKET=fresh scripts/testnet/health.sh    the fresh testnet market
+#        NETWORK=local scripts/testnet/health.sh   the local rehearsal market
 #
 # This script never sends a transaction and never calls the faucet. Every
 # contract call is a simulation/view or a direct ledger read.
@@ -9,16 +11,45 @@
 # Exit status is 0 only when the pool is active, the backstop is above Blend's
 # threshold with less than 50% queued for withdrawal, the NOTE reserve is
 # applied or still queued (or its unlock has passed and it can be applied), and
-# every pool reserve has a fresh oracle price. A future NOTE unlock is reported
-# as PENDING; it does not fail the check for the planned 26-27 Dec demo.
+# every pool reserve has a fresh oracle price of 1.00. A pool that can never run
+# covered loans fails: any reserve besides USDC and NOTE, or an oracle with
+# fewer than 14 decimals.
 set -uo pipefail
 
 S=${STELLAR:-$HOME/.local/bin/stellar}
 [ -x "$S" ] || command -v "$S" >/dev/null 2>&1 || S=stellar
-NET=(--network testnet)
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$DIR/../.." && pwd)
-STATE=$DIR/gate_a.env
+NETWORK=${NETWORK:-testnet}
+MARKET=${MARKET:-}
+FRESH=1
+KEY_PREFIX=tidelock
+NET=(--network testnet)
+HORIZON=https://horizon-testnet.stellar.org
+RPC=${PERIHELION_RPC:-https://soroban-testnet.stellar.org}
+EXPIRY_DEADLINE=2027-02-28T23:59:59Z
+case "$NETWORK:$MARKET" in
+  testnet:)
+    FRESH=0
+    STATE=$DIR/gate_a.env
+    EXPIRY_DEADLINE=2026-12-29T23:59:59Z
+    ;;
+  testnet:fresh)
+    STATE=$DIR/$MARKET.env
+    KEY_PREFIX=perihelion-$MARKET
+    ;;
+  local: | local:fresh)
+    STATE=${LOCAL_STATE_DIR:-$DIR}/gate_a.local.env
+    NET=(--network "${LOCAL_NETWORK_NAME:-ops-local}")
+    HORIZON=${LOCAL_HORIZON:-http://localhost:8020}
+    RPC=${LOCAL_RPC:-$HORIZON/soroban/rpc}
+    ;;
+  *)
+    echo "use NETWORK=testnet or local, and MARKET empty or fresh (got '$NETWORK' '$MARKET')" >&2
+    exit 2
+    ;;
+esac
+STATE_NAME=$(basename "$STATE")
 
 # Official Blend v2 testnet deployment (blend-utils b05242df testnet.contracts.json).
 FACTORY=CDV6RX4CGPCOKGTBFS52V3LMWQGZN3LCQTXF5RVPOOCG4XVMHXQ4NTF6
@@ -26,10 +57,12 @@ BACKSTOP=CBDVWXT433PRVTUNM56C3JREF3HIZHRBA64NB2C3B2UNCKIS65ZYCLZA
 COMET=CA5UTUUPHYL5K22UBRUVC37EARZUGYOSGK3IKIXG2JLCC5ZZLI4BDWDM
 BLND=CB22KRA3YZVCNCQI64JQ5WE7UY2VAV7WFLK6A2JN3HEX56T2EDAFO7QF
 USDC=CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU
-HORIZON=https://horizon-testnet.stellar.org
-RPC=${PERIHELION_RPC:-https://soroban-testnet.stellar.org}
 USDC_ISSUER=GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56
-EXPIRY_DEADLINE=2026-12-29T23:59:59Z
+if [ "$FRESH" = 1 ]; then
+  # A fresh market has its own Blend stack; its state file supplies every id.
+  unset FACTORY BACKSTOP COMET BLND USDC USDC_ISSUER BLEND_ISSUER STATE_MARKET EMITTER ESCROW_WASM_HASH \
+    POOL ORACLE NOTE_ADDR NOTE GATED COVER GOVERNOR CONTROLLER PROBE CASH DESK
+fi
 SCALAR_7=10000000
 Q4W_LOCK_SECONDS=$((17 * 24 * 60 * 60))
 
@@ -48,7 +81,7 @@ view() {
   shift
   err=$(mktemp) || return 1
   for attempt in $(seq 1 "$READ_RETRIES"); do
-    if out=$("$S" contract invoke "${NET[@]}" --source tidelock-admin --send=no --id "$id" -- "$@" 2>"$err"); then
+    if out=$("$S" contract invoke "${NET[@]}" --source "$KEY_PREFIX-admin" --send=no --id "$id" -- "$@" 2>"$err"); then
       rm -f "$err"
       printf '%s\n' "$out"
       return 0
@@ -118,19 +151,24 @@ else:
 }
 
 if [ ! -f "$STATE" ]; then
-  echo "gate_a.env not found at $STATE" >&2
+  echo "$STATE_NAME not found at $STATE" >&2
   exit 1
 fi
 # shellcheck disable=SC1090
 source "$STATE"
+if [ "$NETWORK" = testnet ] && [ "${STATE_MARKET:-}" != "$MARKET" ]; then
+  echo "$STATE does not belong to market '${MARKET:-first testnet pool}'" >&2
+  exit 1
+fi
+USDC_ISSUER=${USDC_ISSUER:-${BLEND_ISSUER:-}}
 GATE_F_STATE=$DIR/gate_f.env
-if [ -f "$GATE_F_STATE" ]; then
+if [ "$FRESH" = 0 ] && [ -f "$GATE_F_STATE" ]; then
   # shellcheck disable=SC1090
   source "$GATE_F_STATE"
 fi
 
-if [ -z "${POOL:-}" ] || [ -z "${NOTE_ADDR:-}" ] || [ -z "${ORACLE:-}" ]; then
-  echo "gate_a.env is missing POOL, ORACLE or NOTE_ADDR" >&2
+if [ -z "${POOL:-}" ] || [ -z "${NOTE_ADDR:-}" ] || [ -z "${ORACLE:-}" ] || [ -z "${BACKSTOP:-}" ] || [ -z "${USDC:-}" ]; then
+  echo "$STATE_NAME is missing POOL, ORACLE or NOTE_ADDR" >&2
   exit 1
 fi
 
@@ -139,7 +177,7 @@ fi
 # Q4W entries against).
 # ---------------------------------------------------------------------------
 ledger_json=$(curl -sf -m 30 "$HORIZON/ledgers?order=desc&limit=1") || {
-  echo "could not read the latest testnet ledger from Horizon" >&2
+  echo "could not read the latest ledger from Horizon" >&2
   exit 1
 }
 ledger_epoch=$(printf '%s' "$ledger_json" | python3 -c 'import json,sys,datetime
@@ -149,7 +187,7 @@ print(int(t.timestamp()))')
 ledger_seq=$(printf '%s' "$ledger_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["_embedded"]["records"][0]["sequence"])')
 ledger_iso=$(printf '%s' "$ledger_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["_embedded"]["records"][0]["closed_at"])')
 
-printf '=== Perihelion testnet pool health (read-only) ===\n'
+printf '=== Perihelion %s pool health (read-only) ===\n' "$NETWORK${MARKET:+ $MARKET}"
 printf 'checked at     %s UTC (ledger %s)\n' "$ledger_iso" "$ledger_seq"
 printf 'pool           %s\n' "$POOL"
 printf 'oracle         %s\n' "$ORACLE"
@@ -219,7 +257,7 @@ backstop_data=$(view "$BACKSTOP" pool_data --pool "$POOL") || backstop_data=""
 if [ -z "$backstop_data" ]; then
   fail "could not read backstop pool_data for $POOL"
 else
-  whale=$(addr_of tidelock-whale)
+  whale=$(addr_of "$KEY_PREFIX-whale")
   whale_balance=""
   if [ -n "$whale" ]; then
     whale_balance=$(view "$BACKSTOP" user_balance --pool "$POOL" --user "$whale") || whale_balance=""
@@ -236,7 +274,7 @@ else
   fi
 
   backstop_out=$(BACKSTOP_JSON="$backstop_data" WHALE_JSON="$whale_balance" COMET_JSON="$comet_totals" \
-    NOW_EPOCH="$ledger_epoch" POOL_STATUS="${pool_status:-0}" Q4W_LOCK="$Q4W_LOCK_SECONDS" \
+    NOW_EPOCH="$ledger_epoch" POOL_STATUS="${pool_status:-0}" Q4W_LOCK="$Q4W_LOCK_SECONDS" FRESH="$FRESH" \
     python3 - <<'PY'
 import datetime
 import json
@@ -304,6 +342,14 @@ print("q4w entries          " + ("none" if not q4w_entries else f"{len(q4w_entri
 threshold_ok = threshold >= SCALAR
 trigger = {0: 50.0, 1: 30.0, 2: 75.0}.get(pool_status, 50.0)
 q4w_ok = q4w_percent < trigger
+if q4w_percent >= 40:
+    print(f"BACKSTOP_WARN {q4w_percent:.2f}% of the backstop is queued for withdrawal; at {trigger:.2f}% the pool can be put on ice")
+if os.environ["FRESH"] == "1":
+    held = int(whale["shares"]) if whale is not None else 0
+    print(f"operator shares      {held / SCALAR:,.7f} of {shares / SCALAR:,.7f}")
+    if held * 2 <= shares or q4w_entries:
+        print("FAIL  the operator does not hold an unqueued majority of the backstop")
+        print("BACKSTOP_FAIL")
 
 if q4w_entries:
     first_exp = min(exp for _, exp in q4w_entries)
@@ -390,7 +436,10 @@ else:
 PY
   )
   printf '%s\n' "$backstop_out"
-  if ! grep -q '^BACKSTOP_OK$' <<<"$backstop_out"; then
+  if grep -q '^BACKSTOP_WARN ' <<<"$backstop_out"; then
+    warn "$(sed -n 's/^BACKSTOP_WARN //p' <<<"$backstop_out")"
+  fi
+  if ! grep -q '^BACKSTOP_OK$' <<<"$backstop_out" || grep -q '^BACKSTOP_FAIL$' <<<"$backstop_out"; then
     FAILS=$((FAILS + 1))
   fi
 fi
@@ -417,6 +466,13 @@ print(1 if sys.argv[1] in reserves else 0)
 PY
 ) || note_state_ok=0
   if [ "${note_in_list:-0}" = 1 ]; then note_applied=1; fi
+  extra_reserves=$(RESERVE_LIST="$reserve_list" python3 -c '
+import json, os, sys
+print(" ".join(a for a in json.loads(os.environ["RESERVE_LIST"]) if a not in sys.argv[1:]))
+' "$USDC" "$NOTE_ADDR") || note_state_ok=0
+  if [ -n "${extra_reserves:-}" ]; then
+    fail "the pool lists $extra_reserves besides USDC and NOTE; the governor refuses such a pool, so it can never run covered loans"
+  fi
 fi
 
 queue_present=0
@@ -488,8 +544,8 @@ PY
   fi
 fi
 
-info "gate_a.env: NOTE_ADDR=$NOTE_ADDR index=${NOTE_INDEX:-?} queue tx ${NOTE_QUEUE_TX:-?}"
-info "gate_a.env: queued ${NOTE_QUEUED_AT:-?} at ledger ${NOTE_QUEUED_LEDGER:-?}; unlock ${NOTE_UNLOCK_AT:-?}"
+info "$STATE_NAME: NOTE_ADDR=$NOTE_ADDR index=${NOTE_INDEX:-?} queue tx ${NOTE_QUEUE_TX:-?}"
+info "$STATE_NAME: queued ${NOTE_QUEUED_AT:-?} at ledger ${NOTE_QUEUED_LEDGER:-?}; unlock ${NOTE_UNLOCK_AT:-?}"
 if [ "$note_state_ok" = 0 ] || [ "$queue_ok" = 0 ]; then
   fail "could not read the NOTE reserve state"
 elif [ "$note_applied" -eq 1 ]; then
@@ -505,7 +561,7 @@ else
     info "on-chain: ResInit temporary queue entry present, unlock_time $queue_unlock ($unlock_iso)"
     info "on-chain: queued config index=$queue_index l_factor=$queue_lfactor"
     if [ -n "${NOTE_UNLOCK_AT:-}" ] && [ "$unlock_iso" != "$NOTE_UNLOCK_AT" ]; then
-      fail "gate_a.env NOTE_UNLOCK_AT=$NOTE_UNLOCK_AT does not match on-chain unlock $unlock_iso"
+      fail "$STATE_NAME NOTE_UNLOCK_AT=$NOTE_UNLOCK_AT does not match on-chain unlock $unlock_iso"
     fi
     if [ "$queue_unlock" -gt "$ledger_epoch" ]; then
       days=$(python3 -c 'import sys; print(f"{(int(sys.argv[1])-int(sys.argv[2]))/86400:.2f}")' "$queue_unlock" "$ledger_epoch")
@@ -529,6 +585,12 @@ oracle_resolution=$(view "$ORACLE" resolution | tr -d '"' || true)
 oracle_last=$(view "$ORACLE" last_timestamp | tr -d '"' || true)
 if [ -n "$oracle_assets" ]; then
   info "oracle decimals=${oracle_decimals:-?} resolution=${oracle_resolution:-?} last_timestamp=${oracle_last:-?}"
+  if [[ ! $oracle_decimals =~ ^[0-9]+$ ]]; then
+    fail "could not read the oracle's decimals"
+    oracle_decimals=0
+  elif [ "$oracle_decimals" -lt 14 ]; then
+    fail "the oracle has $oracle_decimals decimals and the cover needs at least 14; this pool can never run covered loans"
+  fi
   mapfile -t listed_assets < <(printf '%s' "$oracle_assets" | python3 -c 'import json,sys
 for a in json.load(sys.stdin):
     if isinstance(a, dict) and "Stellar" in a:
@@ -581,12 +643,12 @@ for asset in "${ordered[@]:-}"; do
   fi
 
   lp=$(view "$ORACLE" lastprice --asset "{\"Stellar\":\"$asset\"}") || lp=""
-  row=$(ASSET="$asset" LABEL="$label" LP_JSON="$lp" NOW_EPOCH="$ledger_epoch" REQUIRED="$is_required" python3 - <<'PY'
+  row=$(ASSET="$asset" LABEL="$label" LP_JSON="$lp" NOW_EPOCH="$ledger_epoch" REQUIRED="$is_required" DECIMALS="${oracle_decimals:-0}" python3 - <<'PY'
 import datetime
 import json
 import os
 
-SCALAR = 10**7
+SCALAR = 10 ** int(os.environ["DECIMALS"])
 asset = os.environ["ASSET"]
 label = os.environ["LABEL"]
 raw = os.environ.get("LP_JSON") or ""
@@ -617,6 +679,8 @@ if price <= 0:
     print(f"FAIL\t{label} price={price_h:.7f} at {iso} (age {age_h:.2f}h); non-positive price")
 elif remaining < 0:
     print(f"FAIL\t{label} price={price_h:.7f} at {iso} (age {age_h:.2f}h); STALE, Blend rejects prices older than 24h")
+elif price != SCALAR:
+    print(f"FAIL\t{label} price={price_h:.7f} at {iso}; it must be 1.00 unless a demo price drop is running")
 elif label == "NOTE" and not required:
     print(f"INFO\t{label} price={price_h:.7f} at {iso} (age {age_h:.2f}h); listed but reserve not applied")
 else:
@@ -637,6 +701,24 @@ PY
 done
 
 # ---------------------------------------------------------------------------
+# Cover authorization through the issuer controller (fresh markets)
+# ---------------------------------------------------------------------------
+if [ "$FRESH" = 1 ] && [ -n "${GATED:-}" ] && [ -n "${COVER:-}" ] && [ -n "${CONTROLLER:-}" ]; then
+  section "Issuer controller"
+  gated_admin=$(view "$GATED" admin | tr -d '"')
+  if [ "$gated_admin" = "$CONTROLLER" ]; then
+    info "the shares' admin is the controller $CONTROLLER"
+  else
+    fail "the shares' admin is '${gated_admin:-unreadable}', not the controller $CONTROLLER"
+  fi
+  if [ "$(view "$GATED" authorized --id "$COVER")" = true ]; then
+    info "the cover is authorized to hold shares"
+  else
+    fail "the cover is not authorized to hold shares"
+  fi
+fi
+
+# ---------------------------------------------------------------------------
 # 5. Contract expiry
 # ---------------------------------------------------------------------------
 section "Contract expiry"
@@ -646,7 +728,21 @@ contract_entries=("POOL:$POOL" "ORACLE:$ORACLE" "NOTE:$NOTE_ADDR" "BACKSTOP:$BAC
 [ -z "${PROBE:-}" ] || contract_entries+=("TPROBE:$PROBE")
 [ -z "${CASH:-}" ] || contract_entries+=("TCASH:$CASH")
 [ -z "${DESK:-}" ] || contract_entries+=("titleDesk:$DESK")
+if [ "$FRESH" = 1 ]; then
+  for entry_name in GOVERNOR COVER CONTROLLER FACTORY COMET EMITTER; do
+    if [ -n "${!entry_name:-}" ]; then
+      contract_entries+=("$entry_name:${!entry_name}")
+    else
+      fail "$STATE_NAME has no $entry_name; the market is not finished"
+    fi
+  done
+fi
 expiry_entries=()
+if [ "$FRESH" = 1 ]; then
+  [ -z "${ESCROW_WASM_HASH:-}" ] || expiry_entries+=("code|loan escrow code|$ESCROW_WASM_HASH")
+  # The mock price lives in temporary entries that would otherwise disappear.
+  expiry_entries+=("price|USDC price|0" "price|NOTE price|1" "price|price time|timestamp")
+fi
 for entry in "${contract_entries[@]}"; do
   entry_name=${entry%%:*}
   entry_address=${entry#*:}
@@ -661,25 +757,28 @@ for entry in "${contract_entries[@]}"; do
     expiry_entries+=("code|$entry_name code|$code_hash")
   else
     case "$entry_name" in
-      POOL|ORACLE|NOTE|BACKSTOP|titleDesk)
+      POOL|ORACLE|NOTE|BACKSTOP|titleDesk|GOVERNOR|COVER|CONTROLLER|FACTORY|COMET|EMITTER)
         fail "could not read code hash for $entry_name ($entry_address)"
         ;;
     esac
   fi
 done
-expiry_out=$(python3 - "$RPC" "$ledger_seq" "$ledger_epoch" "$EXPIRY_DEADLINE" "$S" "${expiry_entries[@]}" <<'PY'
+expiry_out=$(python3 - "$RPC" "$ledger_seq" "$ledger_epoch" "$EXPIRY_DEADLINE" "$S" "$ORACLE" "${expiry_entries[@]}" <<'PY'
 import datetime
 import json
 import subprocess
 import sys
 import urllib.request
 
-rpc, ledger_seq, ledger_epoch, deadline_iso, stellar = sys.argv[1:6]
-pairs = [item.split("|", 2) for item in sys.argv[6:]]
+rpc, ledger_seq, ledger_epoch, deadline_iso, stellar, oracle = sys.argv[1:7]
+pairs = [item.split("|", 2) for item in sys.argv[7:]]
 
 def key_for(kind, value):
     if kind == "code":
         spec = {"contract_code": {"hash": value}}
+    elif kind == "price":
+        key = {"symbol": value} if value == "timestamp" else {"u128": value}
+        spec = {"contract_data": {"contract": oracle, "key": key, "durability": "temporary"}}
     else:
         spec = {
             "contract_data": {
@@ -718,7 +817,7 @@ deadline = int(datetime.datetime.strptime(deadline_iso, "%Y-%m-%dT%H:%M:%SZ").re
 for (kind, name, value), key in zip(pairs, keys):
     entry = by_key.get(key)
     live = entry.get("liveUntilLedgerSeq") if isinstance(entry, dict) else None
-    entry_kind = "code entry" if kind == "code" else "contract instance entry"
+    entry_kind = {"code": "code entry", "price": "price entry"}.get(kind, "contract instance entry")
     if type(live) is not int or live <= 0:
         print(f"FAIL\t{name} {value[:8]}...: {entry_kind} or liveUntilLedgerSeq missing")
         continue
@@ -754,6 +853,7 @@ OPERATORS=(
   tidelock-admin tidelock-gissuer tidelock-whale tidelock-desk tidelock-pissuer
   tidelock-u1 tidelock-u2 tidelock-u3 tidelock-u5 tidelock-bok tidelock-blim tidelock-bnone
 )
+[ "$FRESH" = 0 ] || OPERATORS=("$KEY_PREFIX-admin" "$KEY_PREFIX-gissuer" "$KEY_PREFIX-whale" "$KEY_PREFIX-holder")
 MIN_OPERATOR_XLM=$((100 * SCALAR_7))
 for key in "${OPERATORS[@]}"; do
   address=$(addr_of "$key")
@@ -776,25 +876,25 @@ done
 # 7. Holder funding
 # ---------------------------------------------------------------------------
 section "Holder funding"
-holder_address=$(addr_of tidelock-holder)
+holder_address=$(addr_of "$KEY_PREFIX-holder")
 HOLDER_MIN_XLM=$((401 * SCALAR_7))
 HOLDER_MIN_USDC=$((61 * SCALAR_7))
 if [ -z "$holder_address" ]; then
-  fail "tidelock-holder key is missing from the keystore"
+  fail "$KEY_PREFIX-holder key is missing from the keystore"
 else
   if ! holder_xlm=$(spendable_xlm_stroops "$holder_address"); then
-    fail "could not read Horizon XLM balance for tidelock-holder ($holder_address)"
+    fail "could not read Horizon XLM balance for $KEY_PREFIX-holder ($holder_address)"
   elif [ "$holder_xlm" -lt "$HOLDER_MIN_XLM" ]; then
-    fail "tidelock-holder ($holder_address) has $(fmt_amt "$holder_xlm") XLM spendable, below $(fmt_amt "$HOLDER_MIN_XLM") XLM required for four demo accounts and fees"
+    fail "$KEY_PREFIX-holder ($holder_address) has $(fmt_amt "$holder_xlm") XLM spendable, below $(fmt_amt "$HOLDER_MIN_XLM") XLM required for four demo accounts and fees"
   else
-    info "tidelock-holder XLM spendable $(fmt_amt "$holder_xlm") (minimum $(fmt_amt "$HOLDER_MIN_XLM"))"
+    info "$KEY_PREFIX-holder XLM spendable $(fmt_amt "$holder_xlm") (minimum $(fmt_amt "$HOLDER_MIN_XLM"))"
   fi
   if ! holder_usdc=$(holder_usdc_units "$holder_address"); then
-    fail "could not read Horizon USDC balance for tidelock-holder ($holder_address)"
+    fail "could not read Horizon USDC balance for $KEY_PREFIX-holder ($holder_address)"
   elif [ "$holder_usdc" -lt "$HOLDER_MIN_USDC" ]; then
-    fail "tidelock-holder ($holder_address) has $(fmt_amt "$holder_usdc") USDC, below $(fmt_amt "$HOLDER_MIN_USDC") USDC required for demo reserves and funding"
+    fail "$KEY_PREFIX-holder ($holder_address) has $(fmt_amt "$holder_usdc") USDC, below $(fmt_amt "$HOLDER_MIN_USDC") USDC required for demo reserves and funding"
   else
-    info "tidelock-holder USDC $(fmt_amt "$holder_usdc") (minimum $(fmt_amt "$HOLDER_MIN_USDC"))"
+    info "$KEY_PREFIX-holder USDC $(fmt_amt "$holder_usdc") (minimum $(fmt_amt "$HOLDER_MIN_USDC"))"
   fi
 fi
 
@@ -804,7 +904,7 @@ fi
 printf '\n'
 if [ "$FAILS" -eq 0 ]; then
   if [ "$WARNINGS" -gt 0 ]; then
-    printf 'HEALTH: PASS with %d warning(s); nothing blocks the 26-27 Dec demo window (read-only, no transactions sent)\n' "$WARNINGS"
+    printf 'HEALTH: PASS with %d warning(s); nothing blocks the demo (read-only, no transactions sent)\n' "$WARNINGS"
   else
     printf 'HEALTH: PASS; pool active and funded for the demo (read-only, no transactions sent)\n'
   fi
