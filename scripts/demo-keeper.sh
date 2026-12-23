@@ -533,6 +533,21 @@ print(s)
 '
 }
 
+wait_rpc_ledger() {
+  local target=$1 seq attempt deadline=$((SECONDS + 180)) delay=0.5
+  [ "$NETWORK" = local ] || delay=1
+  while :; do
+    if seq=$(rpc_latest_ledger 2>/dev/null) && [[ $seq =~ ^[0-9]+$ ]] && [ "$seq" -ge "$target" ]; then
+      return 0
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "RPC did not reach ledger $target within 180 seconds" >&2
+      return 1
+    fi
+    sleep "$delay"
+  done
+}
+
 rpc_latest_close() {
   local seq body
   seq=$(rpc_latest_ledger) || return 1
