@@ -98,6 +98,16 @@ export interface RedemptionPending {
   earliestCompletionTime: string;
 }
 
+export interface DebtEntry {
+  kind: "borrowed" | "repaid" | "moved";
+  txHash: string;
+  /** USDC, from the pool's event; for "moved", dTokens at dRate, rounded up. */
+  amount: string;
+  dTokens: string;
+  /** The pool's USDC debt rate stored by this transaction, scaled by 10^12. */
+  dRate: string;
+}
+
 export interface LoanEvidenceRecord {
   ending: LoanEnding;
   facts: LoanFact[];
@@ -107,11 +117,12 @@ export interface LoanEvidenceRecord {
   net: Partial<Record<PartyKey, NetLine>>;
   totals: Partial<Record<TokenUnit, string>>;
   redemption?: RedemptionPending;
+  debt?: DebtEntry[];
 }
 
 export interface VerifierSummary {
   run: string;
-  result: "PASS";
+  result: "PASS" | "PENDING";
   offline: false;
   checks: { passed: number; total: number };
   pending?: string[];
@@ -134,6 +145,7 @@ export interface LoanEvidenceFile {
   kind: "loan-evidence";
   network: "local" | "testnet";
   generatedAt: string;
+  exportedAt: string;
   sourceRevision: string;
   contracts: Record<string, string>;
   wasmHashes: Record<string, string>;
@@ -244,15 +256,18 @@ const REQUIRED_STEPS: Record<LoanEnding, readonly StepKind[]> = {
 };
 
 const STROOPS_PER_UNIT = 10_000_000n;
+const RATE_SCALE = 1_000_000_000_000n;
 const TX_HASH = /^[0-9a-fA-F]{64}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
 const DECIMAL = /^-?\d+(?:\.\d{1,7})?$/;
+const INTEGER = /^\d+$/;
 
 const TOP_LEVEL_KEYS = new Set([
   "schemaVersion",
   "kind",
   "network",
   "generatedAt",
+  "exportedAt",
   "sourceRevision",
   "contracts",
   "wasmHashes",
@@ -292,6 +307,7 @@ const LOAN_KEYS = new Set([
   "net",
   "totals",
   "redemption",
+  "debt",
 ]);
 const REDEMPTION_KEYS = new Set([
   "status",
@@ -299,6 +315,8 @@ const REDEMPTION_KEYS = new Set([
   "readyLedger",
   "earliestCompletionTime",
 ]);
+const DEBT_KEYS = new Set(["kind", "txHash", "amount", "dTokens", "dRate"]);
+const DEBT_KINDS: readonly DebtEntry["kind"][] = ["borrowed", "repaid", "moved"];
 const FACT_KEYS = new Set(["id", "label", "amount", "unit"]);
 const ROLE_KEYS = new Set(["role", "address", "note"]);
 const STEP_KEYS = new Set(["kind", "label", "time", "ledger", "txHash"]);
@@ -385,7 +403,6 @@ function parseVerifierSummary(
   if (!isRecord(raw)) fail(`${label} must be an object`);
   expectKeys(raw, VERIFIER_SUMMARY_KEYS, ["run", "result", "offline", "checks"], label);
   const run = nonEmptyString(raw.run, `${label}.run`);
-  if (raw.result !== "PASS") fail(`${label}.result must be PASS`);
   if (raw.offline !== false) fail(`${label}.offline must be false`);
   if (!isRecord(raw.checks)) fail(`${label}.checks must be an object`);
   expectKeys(raw.checks, new Set(["passed", "total"]), ["passed", "total"], `${label}.checks`);
@@ -404,6 +421,9 @@ function parseVerifierSummary(
   }
   let pending: string[] | undefined;
   if (raw.pending !== undefined) {
+    if (label !== "verifier.demo") {
+      fail(`${label}.pending is only allowed on verifier.demo`);
+    }
     if (
       !Array.isArray(raw.pending) ||
       raw.pending.length === 0 ||
@@ -424,13 +444,107 @@ function parseVerifierSummary(
       fail(`${label}.pending only allows redemption_completion`);
     }
   }
+  const result = pending ? "PENDING" : "PASS";
+  if (raw.result !== result) fail(`${label}.result must be ${result}`);
   return {
     run,
-    result: "PASS",
+    result,
     offline: false,
     checks: { passed, total },
     ...(pending ? { pending } : {}),
   };
+}
+
+function ceilDiv(value: bigint, divisor: bigint): bigint {
+  return (value + divisor - 1n) / divisor;
+}
+
+/**
+ * Follow the liquidated loan's Blend debt from the borrow to its end. Debt
+ * shares (dTokens) are exact, so what was borrowed must equal what was repaid
+ * plus what moved to the backstop. Each amount must fit its shares at the
+ * pool's rate, and the pool's cash must differ from the loan's own payments by
+ * no more than the interest on the bidder's collateral.
+ */
+export function debtProblem(
+  debt: readonly DebtEntry[],
+  cash: { borrowed: bigint; poolNet: bigint; bidderSupplied: bigint; backstop: bigint },
+): string | null {
+  const entries = debt.map((entry) => ({
+    kind: entry.kind,
+    amount: parseAmount(entry.amount, "debt amount"),
+    dTokens: BigInt(entry.dTokens),
+    dRate: BigInt(entry.dRate),
+  }));
+  const first = entries[0];
+  const last = entries[entries.length - 1];
+  if (!first || !last || first.kind !== "borrowed") return "the debt does not start with the borrow";
+  if (entries.filter((entry) => entry.kind === "borrowed").length !== 1) {
+    return "the debt has more than one borrow";
+  }
+  const total = (kind: DebtEntry["kind"], field: "amount" | "dTokens") =>
+    entries.reduce((sum, entry) => (entry.kind === kind ? sum + entry[field] : sum), 0n);
+  if (total("repaid", "dTokens") + total("moved", "dTokens") !== first.dTokens) {
+    return "the debt shares do not add up: borrowed must equal repaid plus moved to the backstop";
+  }
+  let rate = RATE_SCALE;
+  for (const { kind, amount, dTokens, dRate } of entries) {
+    if (dRate < rate) return "the pool's debt rate went down";
+    rate = dRate;
+    const scaled = amount * RATE_SCALE;
+    const value = dTokens * dRate;
+    const fits =
+      kind === "borrowed"
+        ? scaled <= value && scaled > value - dRate
+        : kind === "moved"
+          ? scaled >= value && scaled < value + RATE_SCALE
+          : scaled >= value && scaled < value + dRate + RATE_SCALE;
+    if (!fits) return `the ${kind} amount does not match its debt shares`;
+  }
+  if (cash.borrowed !== first.amount) return "the borrowed amount does not match the debt";
+  const rounding = 2n * ceilDiv(last.dRate, RATE_SCALE);
+  const bidderInterest = total("repaid", "amount") - first.amount - cash.poolNet;
+  const mostInterest = ceilDiv(cash.bidderSupplied * (last.dRate - first.dRate), first.dRate);
+  if (bidderInterest < -rounding || bidderInterest > mostInterest + rounding) {
+    return "the pool's cash does not match the debt that was repaid";
+  }
+  if (cash.backstop !== total("moved", "amount")) {
+    return "the backstop amount does not match the debt that moved";
+  }
+  if (cash.backstop > first.amount) return "the backstop amount is more than was borrowed";
+  return null;
+}
+
+function parseDebt(raw: unknown, steps: readonly LoanStep[], label: string): DebtEntry[] {
+  if (!Array.isArray(raw)) fail(`${label} is required and must be an array`);
+  let previous = 0;
+  return raw.map((item: unknown, index) => {
+    const entry = `${label}[${index}]`;
+    if (!isRecord(item)) fail(`${entry} must be an object`);
+    expectKeys(item, DEBT_KEYS, [...DEBT_KEYS], entry);
+    const kind = DEBT_KINDS.find((known) => known === item.kind);
+    if (!kind) fail(`${entry} has unknown kind ${String(item.kind)}`);
+    const txHash = parseHash(item.txHash, `${entry}.txHash`);
+    const position = steps.findIndex((step) => step.txHash === txHash);
+    if (position === -1) fail(`${entry}.txHash has no step`);
+    if (position < previous) fail(`${label} is not in step order`);
+    previous = position;
+    if (parseAmount(item.amount, `${entry}.amount`) < 0n) {
+      fail(`${entry}.amount must not be negative`);
+    }
+    for (const field of ["dTokens", "dRate"] as const) {
+      if (typeof item[field] !== "string" || !INTEGER.test(item[field])) {
+        fail(`${entry}.${field} must be a whole number string`);
+      }
+    }
+    return {
+      kind,
+      txHash,
+      amount: String(item.amount),
+      dTokens: String(item.dTokens),
+      dRate: String(item.dRate),
+    };
+  });
 }
 
 function parseNet(
@@ -863,6 +977,28 @@ function validateLoan(
       fail(`${label}.facts.${fact.id} does not match the flows`);
     }
   }
+  let debt: DebtEntry[] | undefined;
+  if (ending === "liquidated") {
+    debt = parseDebt(raw.debt, steps, `${label}.debt`);
+    const problem = debtProblem(debt, {
+      borrowed: expectedFacts.borrowed,
+      poolNet: lendersNet,
+      bidderSupplied: sumFlows(
+        (flow) =>
+          flow.step === "bidder_supply" &&
+          flow.from === "bidder" &&
+          flow.to === "lenders" &&
+          flow.unit === "USDC",
+      ),
+      backstop: parseAmount(
+        facts.find((fact) => fact.id === "backstopAbsorbed")?.amount,
+        `${label}.facts.backstopAbsorbed.amount`,
+      ),
+    });
+    if (problem) fail(`${label}: ${problem}`);
+  } else if (raw.debt !== undefined) {
+    fail(`${label}.debt is only allowed on a liquidated loan`);
+  }
   return {
     ending,
     facts,
@@ -872,6 +1008,7 @@ function validateLoan(
     net: parsedNet.net,
     totals,
     ...(redemption ? { redemption } : {}),
+    ...(debt ? { debt } : {}),
   };
 }
 
@@ -984,6 +1121,7 @@ export function parseLoanEvidence(raw: unknown): LoanEvidenceView {
         "kind",
         "network",
         "generatedAt",
+        "exportedAt",
         "sourceRevision",
         "contracts",
         "wasmHashes",
@@ -1001,6 +1139,7 @@ export function parseLoanEvidence(raw: unknown): LoanEvidenceView {
       fail(`loan evidence network must be testnet or local (got ${JSON.stringify(raw.network)})`);
     }
     const generatedAt = parseIso(raw.generatedAt, "loan evidence generatedAt");
+    const exportedAt = parseIso(raw.exportedAt, "loan evidence exportedAt");
     if (typeof raw.sourceRevision !== "string" || !COMMIT.test(raw.sourceRevision)) {
       fail("loan evidence sourceRevision must be a 40-hex commit");
     }
@@ -1058,6 +1197,13 @@ export function parseLoanEvidence(raw: unknown): LoanEvidenceView {
       }
       loans[ending] = validateLoan(ending, raw.loans[ending]);
     }
+    if ((loans.liquidated.redemption !== undefined) !== (verifier.demo.pending !== undefined)) {
+      fail(
+        verifier.demo.pending
+          ? "verifier.demo is pending without a pending redemption on the liquidated loan"
+          : "the liquidated loan has a pending redemption without a pending verifier.demo",
+      );
+    }
     let fixtureNote: string | undefined;
     if (raw.fixtureNote !== undefined) {
       fixtureNote = nonEmptyString(raw.fixtureNote, "loan evidence fixtureNote");
@@ -1074,6 +1220,7 @@ export function parseLoanEvidence(raw: unknown): LoanEvidenceView {
         kind: "loan-evidence",
         network: raw.network,
         generatedAt,
+        exportedAt,
         sourceRevision: raw.sourceRevision,
         contracts: raw.contracts as Record<string, string>,
         wasmHashes: raw.wasmHashes as Record<string, string>,
