@@ -1533,3 +1533,99 @@ fn an_absurd_price_is_no_price() {
     x.finish();
     assert_eq!(x.state().buyer_left, 0);
 }
+
+// ---- Events ----
+
+/// The escrow's events of the last call: name, then every amount by field.
+fn told(s: &Solo, id: &Address) -> std::vec::Vec<std::string::String> {
+    use soroban_sdk::testutils::Events;
+    use soroban_sdk::xdr::{ContractEventBody, ScVal};
+    let events = s.c.f.env.events().all().filter_by_contract(id);
+    let line = |e: &soroban_sdk::xdr::ContractEvent| {
+        let ContractEventBody::V0(body) = &e.body;
+        let ScVal::Symbol(name) = &body.topics[0] else {
+            panic!("no name");
+        };
+        let mut line = std::format!(
+            "{}/{}",
+            name.0.to_utf8_string_lossy(),
+            body.topics.len() - 1
+        );
+        let ScVal::Map(Some(fields)) = &body.data else {
+            panic!("no fields");
+        };
+        for field in fields.iter() {
+            if let (ScVal::Symbol(name), ScVal::I128(n)) = (&field.key, &field.val) {
+                let n = ((n.hi as i128) << 64) | n.lo as i128;
+                line += &std::format!(" {}={n}", name.0.to_utf8_string_lossy());
+            }
+        }
+        line
+    };
+    events.events().iter().map(line).collect()
+}
+
+/// Whoever reads the events can follow the loan without calling the escrow.
+#[test]
+fn events_tell_the_whole_story() {
+    let s = solo();
+    let t = terms(&s, 700 * U);
+    let id = s.factory.escrow_address(&same(&s.c.f.env, &t), &0);
+    let x = open(&s, &t, 0);
+    let opened = "standby_opened/2 collateral=10000000000 guarantee=7000000000 loan=7000000000 price=10000000 reserve=8050000000";
+    assert_eq!(told(&s, &id), [opened]);
+    pass(&s, 31 * DAY);
+    let debt = x.debt();
+    x.settle();
+    let closed = told(&s, &id);
+    let st = x.state();
+    assert_eq!(
+        closed,
+        [std::format!(
+            "standby_closed/1 cost={} debt={debt} guarantor_pay={}",
+            st.cost,
+            st.guarantor_cash
+        )]
+    );
+    // A quarter is gone. The rest arrives, the guarantee pays, what is left of
+    // it is released.
+    let left = 400 * U;
+    s.controller.clawback(&id, &(600 * U));
+    pass(&s, 7 * DAY);
+    price(&s, U);
+    x.finish();
+    let finished = told(&s, &id);
+    let st = x.state();
+    let missing = st.buyer_shares - left;
+    let paid = (st.cost * missing + st.buyer_shares - 1) / st.buyer_shares;
+    assert_eq!(
+        finished,
+        [
+            std::format!(
+                "shares_split/0 borrower_shares={} buyer_shares={} price=10000000",
+                1_000 * U - st.buyer_shares,
+                st.buyer_shares
+            ),
+            std::format!("shares_delivered/1 amount={left}"),
+            std::format!("guarantee_paid/2 amount={paid} shares={missing}"),
+            std::format!("guarantee_released/1 amount={}", 700 * U - paid),
+        ]
+    );
+    x.finish();
+    assert!(told(&s, &id).is_empty());
+
+    let y = open(&s, &terms(&s, 700 * U), 1);
+    pass(&s, 3 * DAY);
+    let debt = y.debt();
+    s.c.f.usdc.admin.mint(&s.borrower, &(1_000 * U));
+    y.repay(&(701 * U));
+    let repaid = told(&s, &y.address);
+    let guarantor_pay = y.state().guarantor_cash - 700 * U;
+    assert_eq!(
+        repaid,
+        [
+            std::format!("standby_repaid/1 guarantor_pay={guarantor_pay} paid={debt}"),
+            std::format!("guarantee_released/1 amount={}", 700 * U),
+        ]
+    );
+}

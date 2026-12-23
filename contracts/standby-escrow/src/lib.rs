@@ -12,8 +12,8 @@
 //! on those shares passes to the guarantor. The guarantee needs no price.
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
-    contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error, token,
-    vec, Address, Env, IntoVal, Symbol, Vec,
+    contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
+    panic_with_error, token, vec, Address, Env, IntoVal, Symbol, Vec,
 };
 
 mod blend {
@@ -161,6 +161,78 @@ enum Key {
     State,
 }
 
+#[contractevent(topics = ["standby_opened"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Opened {
+    #[topic]
+    pub borrower: Address,
+    #[topic]
+    pub buyer: Address,
+    pub guarantor: Address,
+    pub collateral: i128,
+    pub loan: i128,
+    pub reserve: i128,
+    pub guarantee: i128,
+    pub price: i128,
+}
+
+#[contractevent(topics = ["standby_repaid"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Repaid {
+    #[topic]
+    pub borrower: Address,
+    pub paid: i128,
+    pub guarantor_pay: i128,
+}
+
+/// Closed from the buyer's cash.
+#[contractevent(topics = ["standby_closed"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Closed {
+    #[topic]
+    pub borrower: Address,
+    pub debt: i128,
+    pub cost: i128,
+    pub guarantor_pay: i128,
+}
+
+/// The price is the smallest unit when the feed was below its band.
+#[contractevent(topics = ["shares_split"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Split {
+    pub price: i128,
+    pub buyer_shares: i128,
+    pub borrower_shares: i128,
+}
+
+#[contractevent(topics = ["shares_delivered"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Delivered {
+    #[topic]
+    pub receiver: Address,
+    pub amount: i128,
+}
+
+/// The buyer is owed `amount` of cash and the guarantor `shares`.
+#[contractevent(topics = ["guarantee_paid"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GuaranteePaid {
+    #[topic]
+    pub buyer: Address,
+    #[topic]
+    pub guarantor: Address,
+    pub amount: i128,
+    pub shares: i128,
+}
+
+#[contractevent(topics = ["guarantee_released"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GuaranteeReleased {
+    #[topic]
+    pub guarantor: Address,
+    pub amount: i128,
+}
+
 #[contract]
 pub struct StandbyEscrow;
 
@@ -288,6 +360,19 @@ fn earned(e: &Env, t: &Terms, s: &State, interest: i128) -> (i128, i128) {
     )
 }
 
+/// What is left of the guarantee is the guarantor's again.
+fn release(e: &Env, t: &Terms, s: &mut State) {
+    if s.guarantee_left > 0 {
+        GuaranteeReleased {
+            guarantor: t.guarantor.clone(),
+            amount: s.guarantee_left,
+        }
+        .publish(e);
+        s.guarantor_cash += s.guarantee_left;
+        s.guarantee_left = 0;
+    }
+}
+
 /// The issuer must already allow `who` to hold the shares.
 fn check_approved(e: &Env, m: &Market, who: &Address) {
     let issuer = token::StellarAssetClient::new(e, &m.shares);
@@ -408,6 +493,17 @@ impl StandbyEscrow {
         }
         cash.transfer(&me, &t.borrower, &proceeds);
         save(&e, &s);
+        Opened {
+            borrower: t.borrower,
+            buyer: t.buyer,
+            guarantor: t.guarantor,
+            collateral: t.collateral,
+            loan: t.loan,
+            reserve: t.reserve,
+            guarantee: t.guarantee,
+            price: p,
+        }
+        .publish(&e);
     }
 
     /// The borrower pays the debt and is owed the shares, the deposit and the
@@ -431,8 +527,14 @@ impl StandbyEscrow {
         let (to_buyer, to_guarantor) = earned(&e, &t, &s, p.grown - t.reserve);
         s.borrower_cash =
             t.deposit + s.buyer_prepaid - to_buyer + s.guarantor_prepaid - to_guarantor;
-        s.guarantor_cash = s.guarantee_left + to_guarantor;
-        s.guarantee_left = 0;
+        s.guarantor_cash = to_guarantor;
+        Repaid {
+            borrower: t.borrower.clone(),
+            paid: p.owed,
+            guarantor_pay: to_guarantor,
+        }
+        .publish(&e);
+        release(&e, &t, &mut s);
         s.borrower_left = t.collateral;
         s.closed = e.ledger().timestamp();
         s.status = Status::Repaid;
@@ -470,6 +572,13 @@ impl StandbyEscrow {
         s.closed = now;
         s.status = Status::TakenOver;
         save(&e, &s);
+        Closed {
+            borrower: t.borrower,
+            debt: p.owed,
+            cost: s.cost,
+            guarantor_pay: to_guarantor,
+        }
+        .publish(&e);
     }
 
     /// Divide the shares, send the buyer its part, and end the guarantee.
@@ -504,6 +613,12 @@ impl StandbyEscrow {
             s.buyer_shares = ceil_div(owed * SCALAR_7, p).min(t.collateral);
             s.buyer_left = s.buyer_shares;
             s.borrower_left = t.collateral - s.buyer_shares;
+            Split {
+                price: p,
+                buyer_shares: s.buyer_shares,
+                borrower_shares: s.borrower_left,
+            }
+            .publish(&e);
         }
         let me = e.current_contract_address();
         let shares = token::Client::new(&e, &m.shares);
@@ -515,6 +630,11 @@ impl StandbyEscrow {
         };
         if ready > 0 && shares.try_transfer(&me, &s.receiver, &ready).is_ok() {
             s.buyer_left -= ready;
+            Delivered {
+                receiver: s.receiver.clone(),
+                amount: ready,
+            }
+            .publish(&e);
             ready = 0;
         }
         if late && s.guarantee_left > 0 {
@@ -526,17 +646,22 @@ impl StandbyEscrow {
                 s.guarantee_left -= paid;
                 s.buyer_left -= passed;
                 s.guarantor_left += passed;
+                GuaranteePaid {
+                    buyer: t.buyer.clone(),
+                    guarantor: t.guarantor.clone(),
+                    amount: paid,
+                    shares: passed,
+                }
+                .publish(&e);
             }
             // The shares are here and only the receiver's own account refuses
             // them. If the issuer is the one blocking the receiver, wait.
             if ready > 0 && !matches!(issuer.try_authorized(&s.receiver), Ok(Ok(false))) {
-                s.guarantor_cash += s.guarantee_left;
-                s.guarantee_left = 0;
+                release(&e, &t, &mut s);
             }
         }
         if s.buyer_left == 0 {
-            s.guarantor_cash += s.guarantee_left;
-            s.guarantee_left = 0;
+            release(&e, &t, &mut s);
         }
         save(&e, &s);
     }
