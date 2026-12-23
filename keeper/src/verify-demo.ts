@@ -2045,7 +2045,7 @@ export function parseVerifyArgs(argv: readonly string[], defaultRunsDir: string)
       i += 1;
     } else if (arg === "--market") {
       market = argv[i + 1];
-      if (!/^fresh[2-9]?$/.test(market ?? "")) throw new Error(`--market must be fresh, got "${market ?? ""}"`);
+      if (market !== "fresh") throw new Error(`--market must be fresh, got "${market ?? ""}"`);
       i += 1;
     } else if (arg === "--run") {
       const value = argv[i + 1];

@@ -3,6 +3,7 @@ CARGO_TARGET_DIR ?= target
 WASM_DIR := $(CARGO_TARGET_DIR)/wasm32v1-none/release
 REF ?=
 NETWORK ?=
+MARKET ?=
 RUN ?=
 REQUEST_TX ?=
 HOLDER ?=
