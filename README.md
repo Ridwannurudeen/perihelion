@@ -39,7 +39,7 @@ The fix is a restricted receipt token as the Blend reserve. Gate (e), `note_is_a
 | NOTE | `contracts/note` | Restricted token implementing SEP-41 token operations. Transfers only move between the pool and a registered holder. Mint and the direct `burn` entry point require the cover's auth. Its constructor needs no minter auth, so it can deploy before the cover. Its standard token event stream is not yet complete (see known limits). |
 | Covered escrow | `contracts/covered-escrow` | One per loan. Holds the buyer's USDC reserve and the borrower's GATED. Owns the Blend position. Exits with `repay`, `settle`, `claim`, `cancel`, `withdraw_gated` and `sync_orphans`. |
 | Pool governor | `contracts/pool-governor` | The Blend pool admin for the market. Exposes a small set of bounded admin actions and has no `propose_admin`, so it can never hand the role away. |
-| Issuer controller | `contracts/issuer-controller` | Optional one-time handover of the GATED SAC admin role from the issuer to a controller contract: the owner approves or revokes a cover, anyone can authorize an escrow registered by the cover (`cover.is_escrow`), and the owner can call `set_authorized`, `mint`, `clawback` and `set_admin`. `authorize_escrow` works once per escrow; after the owner freezes or authorizes an escrow, only the owner can change it (`ControllerError::IssuerDecides`, 3). Freezes made before the controller took over are not remembered, so repeat each freeze through `set_authorized` before approving the cover. The controller is exercised by `gate_ctl.sh` using a stand-in cover. The covered-market setup in `gate_a.sh` uses direct issuer authorization. |
+| Issuer controller | `contracts/issuer-controller` | Optional one-time handover of the GATED SAC admin role from the issuer to a controller contract: the owner approves or revokes a cover, anyone can authorize an escrow registered by the cover (`cover.is_escrow`), and the owner can call `set_authorized`, `mint`, `clawback` and `set_admin`. `authorize_escrow` works once per escrow; after the owner freezes or authorizes an escrow, only the owner can change it (`ControllerError::IssuerDecides`, 3). Freezes made before the controller took over are not remembered, so repeat each freeze through `set_authorized` before approving the cover. The controller is exercised by `gate_ctl.sh` using a stand-in cover. The new-market setup in `gate_a.sh` (`MARKET=fresh`, and every local run) makes the controller the shares' admin; the older pool's setup used direct issuer authorization. |
 | Title desk | `contracts/title-desk` | Deploys title-mode escrows and runs `deliver`: pull, then probe on failure, in one call. |
 | Title escrow | `contracts/title-escrow` | One per title-mode loan. Never holds the shares; is the spender on the underwriter's allowance and moves them to a fixed recipient. |
 | Loan escrow | `contracts/loan-escrow` | Direct-collateral escrow for gates (c) and (d), with raw GATED in the pool. The buyer can `cancel` while the loan is `Funded`, recovering the reserve and closing the escrow to future opens. After settlement, `claim` can pay unused cash even when no collateral survives. |
@@ -368,18 +368,19 @@ cp "$CARGO_TARGET_DIR/wasm32v1-none/release/dealer_holder.wasm" contracts/dealer
 make demo NETWORK=local
 ```
 
-This runs `bash scripts/demo-local.sh` against an isolated protocol-30 Stellar quickstart container on port 8020. It records local state and receipts separately from testnet; local runs are local evidence, not testnet evidence. The scripts in this checkout still need the buyer's signature on `escrow.open` (both parties must authorize it), and `scripts/testnet/gate_a.sh` still sets a 7-decimal oracle; fix those before expecting a run with the frozen contracts. See [the local demo runbook](docs/local-demo.md).
+This runs `bash scripts/demo-local.sh` against an isolated protocol-30 Stellar quickstart container on port 8020. It records local state and receipts separately from testnet; local runs are local evidence, not testnet evidence. The scripts sign `escrow.open` with both the borrower and the buyer and set a 14-decimal price feed. See [the local demo runbook](docs/local-demo.md).
 
 ### Testnet demo
 
 ```bash
-make health
-make demo NETWORK=testnet
-make demo-request NETWORK=testnet RUN=<run>
-make demo-complete NETWORK=testnet RUN=<run> REQUEST_TX=<hash>
+make health NETWORK=testnet MARKET=fresh
+make demo NETWORK=testnet MARKET=fresh
+make demo-request NETWORK=testnet MARKET=fresh RUN=<run>
+make demo-complete NETWORK=testnet MARKET=fresh RUN=<run> REQUEST_TX=<hash>
+make demo-issuer NETWORK=testnet MARKET=fresh
 ```
 
-`make health` runs the read-only `scripts/testnet/health.sh` check. Every demo target requires an explicit `NETWORK`. `make demo NETWORK=testnet` runs `scripts/demo.sh` using the saved market state and the `tidelock-*` Stellar CLI identities. The queued NOTE reserve was recorded with unlock time `2026-12-26T13:47:55Z`; that pool's price feed has 7 decimals and it lists the raw shares, so with the frozen contracts it cannot run a covered loan, and covered loans will run on a new pool with a price feed of at least 14 decimals (not deployed yet). The testnet demo and request commands are kept for a future new pool; do not run them on the older pool. Before a new-pool run, `scripts/testnet/gate_a.sh` still sets a 7-decimal oracle and `scripts/demo.sh` still needs the buyer's signature on `escrow.open`. When a run is recorded, the commands run both loans, stop at a durable pause after the bidder withdraws NOTE, and write `deployments/runs/testnet-<run>/` (`run.json`, `journal.jsonl`, archived receipts) and the story hashes in `scripts/testnet/demo.txs`. `make demo-request` sends the redemption request for that run, and `make demo-complete` completes it once the 17,280-ledger delay has passed. `make verify-demo NETWORK=testnet RUN=<run>` checks the recorded run read-only. See the [testnet runbook](docs/testnet/runbook-dec26.md).
+`make health NETWORK=testnet MARKET=fresh` runs the read-only `scripts/testnet/health.sh` check. Every demo target requires an explicit `NETWORK`. `make demo NETWORK=testnet MARKET=fresh` runs `scripts/demo.sh` using the saved market state and the `perihelion-fresh-*` Stellar CLI identities. Testnet demo commands need `MARKET=fresh`, which uses a separate new pool with only USDC and NOTE and a 14-decimal price feed. The scripts refuse the older pool, whose queued NOTE reserve unlocks at `2026-12-26T13:47:55Z` and cannot host a covered loan with the frozen contracts. When a run is recorded, the commands run both loans, stop at a durable pause after the bidder withdraws NOTE, and write `deployments/runs-fresh/testnet-<run>/` (`run.json`, `journal.jsonl`, archived receipts) and the story hashes in `scripts/testnet/demo.fresh.txs`. `make demo-request NETWORK=testnet MARKET=fresh RUN=<run>` sends the redemption request for that run, and `make demo-complete NETWORK=testnet MARKET=fresh RUN=<run> REQUEST_TX=<hash>` completes it once the 17,280-ledger delay has passed. `make verify-demo NETWORK=testnet MARKET=fresh RUN=<run>` checks the recorded run read-only. `make demo-issuer NETWORK=testnet MARKET=fresh` runs the issuer-loans demo. See the [testnet runbook](docs/testnet/runbook-dec26.md).
 
 ### Web app
 
@@ -420,7 +421,7 @@ The keeper simulates `sync_orphans` before signing. It logs and skips `SyncBlock
 
 ### Recorded testnet gates
 
-The gate scripts use Stellar CLI 30.0.1 and the local `tidelock-*` identities. They are idempotent by stage and write state and transaction hashes in `scripts/testnet/`.
+The gate scripts use Stellar CLI 30.0.1 and the local `tidelock-*` identities (the fresh testnet market uses `perihelion-fresh-*`). They are idempotent by stage and write state and transaction hashes in `scripts/testnet/`.
 
 ```bash
 bash scripts/testnet/gate_a.sh

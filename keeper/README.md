@@ -460,8 +460,8 @@ Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection w
 ## Verify a demo run (`make verify-demo`)
 
 `src/verify-demo.ts` (compiled to `dist/verify-demo.js`, invoked by
-`make verify-demo NETWORK=local|testnet [RUN=<id>] [OFFLINE=1] [JSON=1]`) is a
-read-only verifier for the per-run records under `deployments/runs/`. It
+`make verify-demo NETWORK=local|testnet [MARKET=fresh] [RUN=<id>] [OFFLINE=1] [JSON=1]`) is a
+read-only verifier for the per-run records under `deployments/runs/` (testnet fresh runs under `deployments/runs-fresh/`). It
 validates the recorded source revision, network, contract identities, every
 transaction receipt (archived metadata or a live read-only RPC lookup),
 transaction-specific token movements (covered opening sends zero GATED to
@@ -477,7 +477,7 @@ the required live checks as unavailable.
 ## Export verified evidence (`make export-evidence`)
 
 `src/export-evidence.ts` (compiled to `dist/export-evidence.js`, invoked by
-`make export-evidence NETWORK=local|testnet RUN=<id> [OUT=<path>] [DRY_RUN=1]`
+`make export-evidence NETWORK=local|testnet [MARKET=fresh] RUN=<id> [OUT=<path>] [DRY_RUN=1]`
 or `npm run export-evidence -- --network ... --run ...`) turns a verified demo
 run into `deployments/evidence.json` for the web Status page. It reads the run's
 `run.json`, `journal.jsonl` and archived receipts, runs the `verify-demo` checks

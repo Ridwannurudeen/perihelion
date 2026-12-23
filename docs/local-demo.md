@@ -8,9 +8,7 @@ Stellar network, with no testnet transactions
 demonstrated earlier in the keeper's local long-redemption run
 (`keeper/test/local/long-redeem.result.md:23-32`). Local runs are local
 evidence, not testnet evidence, and simulations are labelled separately from
-confirmed transactions. At this commit the scripts still need the buyer's
-signature on `open` and a 14-decimal price feed, so this does not complete with
-the frozen contracts yet.
+confirmed transactions.
 
 ## Network and state files
 
@@ -33,9 +31,9 @@ the frozen contracts yet.
 
 `bash scripts/demo-local.sh` runs the same `gate_a.sh` stages pointed at local:
 
-`keys`, `local_blend`, `gated`, `oracle`, `pool`, `note_queue`, `note_apply`,
-`note_oracle`, `note_deploy`, `fund`, `activate`, `borrow`, `governor`,
-`cover`, `cover_authorize`.
+`keys`, `local_blend`, `gated`, `controller`, `oracle`, `pool`, `note_queue`,
+`note_apply`, `note_oracle`, `note_deploy`, `fund`, `activate`, `governor`,
+`cover`, `cover_authorize`, `borrow`, `lifetimes`, `check`.
 
 `local_blend` deploys the pinned Blend stack from `blend-wasm/` (comet,
 emitter, backstop, pool factory, oracle mock, pool via the factory) plus local
@@ -45,7 +43,7 @@ BLND and 3,000,000 USDC, joins the comet with 10,000,000 LP and deposits
 is queued at index 2 and applied while the pool is still in setup (see below),
 NOTE is deployed at its precomputed salt with the cover as minter, the pool
 governor is deployed and takes the pool admin role, the cover is deployed, and
-the GATED issuer authorizes the cover on GATED.
+the issuer approves the cover through the controller.
 
 ## Local NOTE reserve path (why there is no timelock wait)
 
@@ -72,21 +70,23 @@ reserve is applied in setup at ledger 462 with no wait.
 ## Differences from testnet
 
 - Blend contracts are deployed locally from the pinned `blend-wasm/` files
-  (comet, emitter, backstop, pool factory, oracle mock, pool); testnet uses
-  Blend's official factory, backstop, comet and oracle on the official
-  deployment.
+  (comet, emitter, backstop, pool factory, oracle mock, pool); the fresh
+  testnet market uses the same pinned files, while the older official-factory
+  pool uses Blend's official backstop, comet and oracle.
 - Backstop funding is locally minted BLND/USDC joined into the comet and
-  deposited as 50,000 LP; testnet used Blend's testnet faucet claims: 25 helper-account claims
-  plus one manual whale claim, 26 total. The local threshold is 781250000 / 10000000 (7812.5%); testnet was
-  113.9%.
-- USDC and BLND are SACs issued by the local `tidelock-admin` account; testnet
-  USDC/BLND are issued by Blend's test issuer.
+  deposited as 50,000 LP; the fresh testnet market mints its own, while the
+  older pool used Blend's testnet faucet claims: 25 helper-account claims plus
+  one manual whale claim, 26 total. The local threshold is 781250000 / 10000000
+  (7812.5%); the older pool was 113.9%.
+- USDC and BLND are SACs issued by the local `tidelock-admin` account; the
+  fresh testnet market issues its own, while the older pool's USDC/BLND are
+  issued by Blend's test issuer.
 - Local ledger close time is 1 s, so the 205-ledger auction decay wait is about
   3.5 minutes and the 17,280-ledger redemption delay is about 4.8 hours (testnet
   is 5 s/ledger, about 24 hours for redemption).
 - Locally `tidelock-holder` is topped up with USDC by the admin issuer across
-  reruns (there is no external testnet liquidity source); testnet relies on the
-  borrowed 100 USDC and the end-of-run sweeps.
+  reruns (there is no external testnet liquidity source); the older pool relies
+  on the borrowed 100 USDC and the end-of-run sweeps.
 - Local keys use the existing `tidelock-*` names on the standalone chain funded
   by the local friendbot at `http://localhost:8020/friendbot`. The RPC
   advertises its container-internal port 8000, so the scripts fund directly on
