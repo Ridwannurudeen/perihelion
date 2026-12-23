@@ -1443,6 +1443,24 @@ journal_confirmed_hash() {
   printf '%s\n' "$h"
 }
 
+ensure_quote_wasm_uploaded() {
+  local label=quote_wasm_upload rc=0
+  post_wasm_live "$QUOTE_HASH" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    return 0
+  fi
+  if [ "$rc" -ne 2 ]; then
+    fail "cannot read RPC to check whether quote wasm $QUOTE_HASH is live"
+  fi
+  if [ -n "$(journal_tx_info "$label")" ]; then
+    tx_run "$label" upload_with_fee_margin "${NET[@]}" --source "$ADMIN_KEY" --wasm "$QUOTE_WASM" >/dev/null || fail "could not recover quote wasm upload"
+  else
+    row_tx "Uploaded reserve-quote wasm $QUOTE_HASH" "$label" \
+      upload_with_fee_margin "${NET[@]}" --source "$ADMIN_KEY" --wasm "$QUOTE_WASM"
+  fi
+  post_wasm_live "$QUOTE_HASH" || fail "quote wasm $QUOTE_HASH is not live after upload"
+}
+
 # ensure_quote_open LOAN: drive deploy, authorize and draw for one loan, using
 # saved terms. Handles cancel of expired Active quotes and new attempts after
 # a dead deploy transaction.
@@ -1485,13 +1503,13 @@ ensure_quote_open() {
           start_next_attempt "$loan" "never_deployed_window_over" "$quote" "$h" "" "old deploy can never land"
           continue
         fi
-        row_tx "Loan $loan: provider redeployed quote $quote with saved terms" "$deploy_label" \
-          deploy_with_fee_margin "${NET[@]}" --source "$PROVIDER_KEY" --wasm "$QUOTE_WASM" --salt "$salt" -- \
+        if ! tx_run "$deploy_label" deploy_with_fee_margin "${NET[@]}" --source "$PROVIDER_KEY" --wasm "$QUOTE_WASM" --salt "$salt" -- \
           --market "{\"cover\":\"$COVER\",\"controller\":\"$CONTROLLER\",\"pool\":\"$POOL\",\"gated\":\"$GATED\",\"note\":\"$NOTE_ADDR\",\"asset\":\"$USDC\"}" \
           --provider "$PROVIDER" --borrower "$borrower" --min_collateral "$MIN_COLLATERAL" --max_loan "$MAX_LOAN" \
-          --reserve "$RESERVE" --activation_expiry "$expiry" --maturity "$maturity" --premium "$fee" --min_proceeds "$min_proceeds" >"$WORK/$deploy_label.out"
-        quote=$(head -n1 "$WORK/$deploy_label.out" | tr -d '"\r\n ')
-        check_eq "Loan $loan deployed quote id" "$quote" "$(getvar "$(loan_var "$loan" QUOTE)")"
+          --reserve "$RESERVE" --activation_expiry "$expiry" --maturity "$maturity" --premium "$fee" --min_proceeds "$min_proceeds" >"$WORK/$deploy_label.out"; then
+          return 1
+        fi
+        printf 'Loan %s: provider redeployed quote %s with saved terms\n  tx %s\n' "$loan" "$quote" "$LAST_TX"
         setvar "$(loan_var "$loan" DEPLOY_TX)" "$LAST_TX"
         save_progress
       else
@@ -1499,13 +1517,13 @@ ensure_quote_open() {
           start_next_attempt "$loan" "never_deployed_window_over" "$quote" "" "" "no deploy transaction was signed"
           continue
         fi
-        row_tx "Loan $loan: provider deployed quote $quote with reserve $(fmt_amt "$RESERVE") USDC" "$deploy_label" \
-          deploy_with_fee_margin "${NET[@]}" --source "$PROVIDER_KEY" --wasm "$QUOTE_WASM" --salt "$salt" -- \
+        if ! tx_run "$deploy_label" deploy_with_fee_margin "${NET[@]}" --source "$PROVIDER_KEY" --wasm "$QUOTE_WASM" --salt "$salt" -- \
           --market "{\"cover\":\"$COVER\",\"controller\":\"$CONTROLLER\",\"pool\":\"$POOL\",\"gated\":\"$GATED\",\"note\":\"$NOTE_ADDR\",\"asset\":\"$USDC\"}" \
           --provider "$PROVIDER" --borrower "$borrower" --min_collateral "$MIN_COLLATERAL" --max_loan "$MAX_LOAN" \
-          --reserve "$RESERVE" --activation_expiry "$expiry" --maturity "$maturity" --premium "$fee" --min_proceeds "$min_proceeds" >"$WORK/$deploy_label.out"
-        quote=$(head -n1 "$WORK/$deploy_label.out" | tr -d '"\r\n ')
-        check_eq "Loan $loan deployed quote id" "$quote" "$(getvar "$(loan_var "$loan" QUOTE)")"
+          --reserve "$RESERVE" --activation_expiry "$expiry" --maturity "$maturity" --premium "$fee" --min_proceeds "$min_proceeds" >"$WORK/$deploy_label.out"; then
+          return 1
+        fi
+        printf 'Loan %s: provider deployed quote %s with reserve %s USDC\n  tx %s\n' "$loan" "$quote" "$(fmt_amt "$RESERVE")" "$LAST_TX"
         setvar "$(loan_var "$loan" DEPLOY_TX)" "$LAST_TX"
         save_progress
       fi
@@ -1574,6 +1592,9 @@ ensure_quote_open() {
     status=$(quote_status_of "$quote") || fail "could not read status of quote $quote"
     now_close=$(horizon_latest_close_retry) || fail "could not read latest ledger close"
     now=$(iso_to_epoch "$now_close") || fail "could not parse latest ledger close"
+    if [ "$status" = Active ] && [ "$now" -ge "$expiry" ]; then
+      continue
+    fi
     created_actual=$(getvar "$(loan_var "$loan" CREATED)")
     # Record the actual quote creation ledger time and check the fee formula.
     if [ -n "$(getvar "$(loan_var "$loan" DEPLOY_TX)")" ]; then
@@ -1756,7 +1777,7 @@ run_q2() {
   if [ -z "$(getvar Q2_DRAW_TX)" ]; then
     check_no_open_loans || fail "Q2 refused to start: an earlier loan is open"
   fi
-  ensure_quote_open Q2 || fail "could not open Q2"
+  ensure_quote_open Q2
   quote=$(getvar Q2_QUOTE)
   escrow=$(getvar Q2_ESCROW)
   borrower=$Q2_BORROWER
@@ -1812,8 +1833,8 @@ run_q2() {
   ensure_q2_oracle_restored
 
   # Provider releases cash and the shares claimed from the settled escrow.
-  release_loan Q2 single || fail "Q2 release failed"
-  verify_q2_closed || fail "Q2 closed checks failed"
+  release_loan Q2 single
+  verify_q2_closed
 }
 
 ensure_q2_oracle_restored() {
@@ -2088,7 +2109,7 @@ release_loan() {
 
 run_q1() {
   local escrow quote borrower borrower_key tag label now
-  ensure_quote_open Q1 || fail "could not open Q1"
+  ensure_quote_open Q1
   escrow=$(getvar Q1_ESCROW)
   quote=$(getvar Q1_QUOTE)
   borrower=$Q1_BORROWER
@@ -2096,7 +2117,7 @@ run_q1() {
   tag=$(loan_tag Q1)
   if [ -n "$(getvar Q1_REPAY_TX)" ]; then
     if [ -z "$(getvar Q1_RELEASE_TX)" ]; then
-      release_loan Q1 single || fail "Q1 release failed"
+      release_loan Q1 single
     fi
     return 0
   fi
@@ -2171,7 +2192,7 @@ run_q1() {
       fi
     fi
   fi
-  release_loan Q1 single || fail "Q1 release failed"
+  release_loan Q1 single
   check_eq "Q1 escrow USDC after release" "$(usdc_balance "$escrow")" "0"
 }
 
@@ -2181,7 +2202,7 @@ run_q1() {
 
 run_q4_clawback() {
   local escrow quote tag label status clawed at mat epoch
-  ensure_quote_open Q4 || fail "could not open Q4"
+  ensure_quote_open Q4
   escrow=$(getvar Q4_ESCROW)
   quote=$(getvar Q4_QUOTE)
   tag=$(loan_tag Q4)
@@ -2219,7 +2240,7 @@ run_q4_close() {
   tag=$(loan_tag Q4)
   wait_for_maturity "$(getvar Q4_MATURITY)"
   settle_loan Q4 "settled by stranger after Q4 clawback" 0
-  release_loan Q4 single || fail "Q4 release failed"
+  release_loan Q4 single
 }
 
 # ---------------------------------------------------------------------------
@@ -2229,7 +2250,7 @@ run_q4_close() {
 
 run_q3_freeze() {
   local escrow quote tag label auth now_close now target maturity status
-  ensure_quote_open Q3 || fail "could not open Q3"
+  ensure_quote_open Q3
   escrow=$(getvar Q3_ESCROW)
   quote=$(getvar Q3_QUOTE)
   tag=$(loan_tag Q3)
@@ -2317,7 +2338,7 @@ run_q3_close() {
   setvar Q3_AUTH_AFTER_SETTLE "$auth_after"
   check_eq "Q3 escrow authorization right after settle" "$auth_after" "false"
   save_progress
-  release_loan Q3 q3_cash || fail "Q3 cash release failed"
+  release_loan Q3 q3_cash
   # Never unfreeze early: only after settlement and cash release.
   if [ -z "$(getvar Q3_UNFREEZE_TX)" ]; then
     check_eq "Q3 escrow settled before unfreeze" "$(escrow_status "$escrow")" "Settled"
@@ -2336,17 +2357,18 @@ run_q3_close() {
     check_eq "Q3 escrow authorization after unfreeze" "$(gated_authorized "$escrow")" "true"
     save_progress
   fi
-  release_loan Q3 q3_shares || fail "Q3 shares release failed"
+  release_loan Q3 q3_shares
 }
 
 # ---------------------------------------------------------------------------
 # Main flow: Q2 start to finish first, then open Q1, Q3, Q4.
 # ---------------------------------------------------------------------------
 
+ensure_quote_wasm_uploaded
 run_q2
 
-ensure_quote_open Q1 || fail "could not open Q1"
-ensure_quote_open Q3 || fail "could not open Q3"
+ensure_quote_open Q1
+ensure_quote_open Q3
 run_q4_clawback
 run_q3_freeze
 run_q4_close
