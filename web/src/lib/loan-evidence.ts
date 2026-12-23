@@ -1,0 +1,947 @@
+/**
+ * Strict parser for the four-ending loan evidence file
+ * (`deployments/loan-evidence.json`, embedded at build time).
+ *
+ * A file with an unknown kind, a missing step, the wrong network, a hash that
+ * is not 64 hex characters, or totals that do not add up is rejected as a
+ * whole. The screen shows "not available" and never renders partial success.
+ */
+
+import { StrKey } from "@stellar/stellar-sdk";
+
+export type LoanEnding = "repaid" | "liquidated" | "frozen" | "clawback";
+export type TokenUnit = "USDC" | "GATED" | "NOTE";
+export type PartyKey =
+  | "borrower"
+  | "buyer"
+  | "lenders"
+  | "issuer"
+  | "stranger"
+  | "bidder";
+export type FlowNode = PartyKey | "escrow" | "cover";
+export type StepKind =
+  | "open"
+  | "authorize"
+  | "borrow"
+  | "repay"
+  | "price"
+  | "auction"
+  | "bidder_supply"
+  | "liquidation"
+  | "settle"
+  | "claim"
+  | "claim_cash"
+  | "claim_shares"
+  | "freeze"
+  | "reauthorize"
+  | "clawback"
+  | "fund_stranger"
+  | "register"
+  | "bidder_withdraw"
+  | "redeem_request"
+  | "redeem_complete";
+export type FactId =
+  | "reserve"
+  | "borrowed"
+  | "collateral"
+  | "buyerReturned"
+  | "buyerShares"
+  | "lendersNet"
+  | "sharesTakenBack";
+
+export interface LoanStep {
+  kind: StepKind;
+  label: string;
+  time: string;
+  ledger: number;
+  txHash: string;
+}
+
+export interface LoanFact {
+  id: FactId;
+  label: string;
+  amount: string;
+  unit: TokenUnit;
+}
+
+export interface LoanRole {
+  role: string;
+  address: string;
+  note?: string;
+}
+
+export interface LoanFlow {
+  step: StepKind;
+  from: FlowNode;
+  to: FlowNode;
+  amount: string;
+  unit: TokenUnit;
+}
+
+export interface NetAmounts {
+  USDC?: string;
+  GATED?: string;
+  NOTE?: string;
+}
+
+export interface NetLine {
+  label: string;
+  amounts: NetAmounts;
+}
+
+export interface LoanEvidenceRecord {
+  ending: LoanEnding;
+  facts: LoanFact[];
+  roles: LoanRole[];
+  steps: LoanStep[];
+  flows: LoanFlow[];
+  net: Partial<Record<PartyKey, NetLine>>;
+  totals: Partial<Record<TokenUnit, string>>;
+}
+
+export interface VerifierSummary {
+  run: string;
+  result: "PASS";
+  offline: false;
+  checks: { passed: number; total: number };
+}
+
+export interface QuoteLoanEvidence {
+  fee: { amount: string; unit: "USDC" };
+  daysQuoted: number;
+  daysHeld: number;
+  net: Partial<Record<PartyKey, NetLine>>;
+  totals: Partial<Record<TokenUnit, string>>;
+}
+
+export interface QuoteLoansEvidence {
+  loans: Record<LoanEnding, QuoteLoanEvidence>;
+}
+
+export interface LoanEvidenceFile {
+  schemaVersion: 1;
+  kind: "loan-evidence";
+  network: "local" | "testnet";
+  generatedAt: string;
+  sourceRevision: string;
+  contracts: Record<string, string>;
+  wasmHashes: Record<string, string>;
+  verifier: {
+    demo: VerifierSummary;
+    issuer: VerifierSummary;
+    quote?: VerifierSummary;
+  };
+  loans: Record<LoanEnding, LoanEvidenceRecord>;
+  quoteLoans: QuoteLoansEvidence | null;
+}
+
+export interface LoanEvidenceView {
+  /** "missing" when no file was supplied, "invalid" when validation failed. */
+  status: "missing" | "invalid" | "ready";
+  available: boolean;
+  error: string | null;
+  evidence: LoanEvidenceFile | null;
+}
+
+export const LOAN_ENDINGS: readonly LoanEnding[] = [
+  "repaid",
+  "liquidated",
+  "frozen",
+  "clawback",
+];
+
+export const ENDING_LABELS: Record<LoanEnding, string> = {
+  repaid: "Repaid",
+  liquidated: "Liquidated",
+  frozen: "Frozen",
+  clawback: "Taken back",
+};
+
+export const STEP_KINDS: readonly StepKind[] = [
+  "open",
+  "authorize",
+  "borrow",
+  "repay",
+  "price",
+  "auction",
+  "bidder_supply",
+  "liquidation",
+  "settle",
+  "claim",
+  "claim_cash",
+  "claim_shares",
+  "freeze",
+  "reauthorize",
+  "clawback",
+  "fund_stranger",
+  "register",
+  "bidder_withdraw",
+  "redeem_request",
+  "redeem_complete",
+];
+
+export const PARTY_KEYS: readonly PartyKey[] = [
+  "borrower",
+  "buyer",
+  "lenders",
+  "issuer",
+  "stranger",
+  "bidder",
+];
+
+export const FLOW_NODES: readonly FlowNode[] = [
+  ...PARTY_KEYS,
+  "escrow",
+  "cover",
+];
+
+export const TOKEN_UNITS: readonly TokenUnit[] = ["USDC", "GATED", "NOTE"];
+
+export const FACT_IDS: readonly FactId[] = [
+  "reserve",
+  "borrowed",
+  "collateral",
+  "buyerReturned",
+  "buyerShares",
+  "lendersNet",
+  "sharesTakenBack",
+];
+
+const FACT_UNITS: Record<FactId, TokenUnit> = {
+  reserve: "USDC",
+  borrowed: "USDC",
+  collateral: "GATED",
+  buyerReturned: "USDC",
+  buyerShares: "GATED",
+  lendersNet: "USDC",
+  sharesTakenBack: "GATED",
+};
+
+const REQUIRED_STEPS: Record<LoanEnding, readonly StepKind[]> = {
+  repaid: ["open", "borrow", "repay"],
+  liquidated: ["open", "borrow", "liquidation", "settle"],
+  frozen: [
+    "open",
+    "borrow",
+    "freeze",
+    "settle",
+    "claim_cash",
+    "reauthorize",
+    "claim_shares",
+  ],
+  clawback: ["open", "borrow", "clawback", "settle"],
+};
+
+const STROOPS_PER_UNIT = 10_000_000n;
+const TX_HASH = /^[0-9a-fA-F]{64}$/;
+const COMMIT = /^[0-9a-f]{40}$/;
+const DECIMAL = /^-?\d+(?:\.\d{1,7})?$/;
+
+const TOP_LEVEL_KEYS = new Set([
+  "schemaVersion",
+  "kind",
+  "network",
+  "generatedAt",
+  "sourceRevision",
+  "contracts",
+  "wasmHashes",
+  "verifier",
+  "loans",
+  "quoteLoans",
+]);
+const CONTRACT_KEYS = new Set([
+  "pool",
+  "cover",
+  "gated",
+  "usdc",
+  "note",
+  "governor",
+  "oracle",
+  "backstop",
+  "issuerController",
+]);
+const REQUIRED_CONTRACTS = ["pool", "cover", "gated", "usdc", "note", "governor"];
+const WASM_KEYS = new Set([
+  "note",
+  "governor",
+  "cover",
+  "coveredEscrow",
+  "issuerController",
+]);
+const REQUIRED_WASM = ["note", "governor", "cover", "coveredEscrow"];
+const VERIFIER_KEYS = new Set(["demo", "issuer", "quote"]);
+const VERIFIER_SUMMARY_KEYS = new Set(["run", "result", "offline", "checks"]);
+const LOAN_KEYS = new Set([
+  "ending",
+  "facts",
+  "roles",
+  "steps",
+  "flows",
+  "net",
+  "totals",
+]);
+const FACT_KEYS = new Set(["id", "label", "amount", "unit"]);
+const ROLE_KEYS = new Set(["role", "address", "note"]);
+const STEP_KEYS = new Set(["kind", "label", "time", "ledger", "txHash"]);
+const FLOW_KEYS = new Set(["step", "from", "to", "amount", "unit"]);
+const NET_LINE_KEYS = new Set(["label", "amounts"]);
+const QUOTE_LOANS_KEYS = new Set(["loans"]);
+const QUOTE_LOAN_KEYS = new Set([
+  "fee",
+  "daysQuoted",
+  "daysHeld",
+  "net",
+  "totals",
+]);
+const FEE_KEYS = new Set(["amount", "unit"]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function fail(message: string): never {
+  throw new Error(message);
+}
+
+function expectKeys(
+  record: Record<string, unknown>,
+  allowed: ReadonlySet<string>,
+  required: readonly string[],
+  label: string,
+): void {
+  for (const key of Object.keys(record)) {
+    if (!allowed.has(key)) fail(`${label} has unexpected field ${key}`);
+  }
+  for (const key of required) {
+    if (!(key in record)) fail(`${label} is missing ${key}`);
+  }
+}
+
+function parseAmount(value: unknown, label: string): bigint {
+  if (typeof value !== "string" || !DECIMAL.test(value)) {
+    fail(`${label} must be a decimal string`);
+  }
+  const negative = value.startsWith("-");
+  const body = negative ? value.slice(1) : value;
+  const [whole, fraction = ""] = body.split(".");
+  const amount =
+    BigInt(whole || "0") * STROOPS_PER_UNIT +
+    BigInt((fraction + "0000000").slice(0, 7));
+  return negative ? -amount : amount;
+}
+
+function nonEmptyString(value: unknown, label: string): string {
+  if (typeof value !== "string" || value.trim() === "") {
+    fail(`${label} must be a non-empty string`);
+  }
+  return value;
+}
+
+function parseIso(value: unknown, label: string): string {
+  const text = nonEmptyString(value, label);
+  if (!Number.isFinite(Date.parse(text))) {
+    fail(`${label} must be an ISO timestamp`);
+  }
+  return text;
+}
+
+function parseHash(value: unknown, label: string): string {
+  if (typeof value !== "string" || !TX_HASH.test(value)) {
+    fail(`${label} must be 64 hex characters`);
+  }
+  return value.toLowerCase();
+}
+
+function validAddress(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (StrKey.isValidEd25519PublicKey(value) || StrKey.isValidContract(value))
+  );
+}
+
+function parseVerifierSummary(
+  raw: unknown,
+  label: string,
+): VerifierSummary {
+  if (!isRecord(raw)) fail(`${label} must be an object`);
+  expectKeys(raw, VERIFIER_SUMMARY_KEYS, [...VERIFIER_SUMMARY_KEYS], label);
+  const run = nonEmptyString(raw.run, `${label}.run`);
+  if (raw.result !== "PASS") fail(`${label}.result must be PASS`);
+  if (raw.offline !== false) fail(`${label}.offline must be false`);
+  if (!isRecord(raw.checks)) fail(`${label}.checks must be an object`);
+  expectKeys(raw.checks, new Set(["passed", "total"]), ["passed", "total"], `${label}.checks`);
+  const passed = raw.checks.passed;
+  const total = raw.checks.total;
+  if (
+    typeof passed !== "number" ||
+    !Number.isInteger(passed) ||
+    passed < 0 ||
+    typeof total !== "number" ||
+    !Number.isInteger(total) ||
+    total <= 0 ||
+    passed !== total
+  ) {
+    fail(`${label}.checks must record the same positive number of passed and total checks`);
+  }
+  return { run, result: "PASS", offline: false, checks: { passed, total } };
+}
+
+function parseNet(
+  raw: unknown,
+  units: readonly TokenUnit[],
+  label: string,
+  requireAllParties: boolean,
+): { net: Partial<Record<PartyKey, NetLine>>; sums: Map<TokenUnit, bigint> } {
+  if (!isRecord(raw)) fail(`${label} must be an object`);
+  const net: Partial<Record<PartyKey, NetLine>> = {};
+  const sums = new Map<TokenUnit, bigint>();
+  for (const unit of units) sums.set(unit, 0n);
+  for (const key of Object.keys(raw)) {
+    if (!(PARTY_KEYS as readonly string[]).includes(key)) {
+      fail(`${label} has unknown party ${key}`);
+    }
+    const party = key as PartyKey;
+    const entry = raw[key];
+    if (!isRecord(entry)) fail(`${label}.${party} must be an object`);
+    expectKeys(entry, NET_LINE_KEYS, ["label", "amounts"], `${label}.${party}`);
+    const partyLabel = nonEmptyString(entry.label, `${label}.${party}.label`);
+    if (!isRecord(entry.amounts)) {
+      fail(`${label}.${party}.amounts must be an object`);
+    }
+    const amounts: NetAmounts = {};
+    for (const unit of Object.keys(entry.amounts)) {
+      if (!(TOKEN_UNITS as readonly string[]).includes(unit)) {
+        fail(`${label}.${party}.amounts has unknown unit ${unit}`);
+      }
+    }
+    for (const unit of units) {
+      if (!(unit in entry.amounts)) {
+        fail(`${label}.${party}.amounts is missing ${unit}`);
+      }
+      const amount = parseAmount(
+        entry.amounts[unit],
+        `${label}.${party}.amounts.${unit}`,
+      );
+      amounts[unit] = String(entry.amounts[unit]);
+      sums.set(unit, (sums.get(unit) ?? 0n) + amount);
+    }
+    for (const unit of Object.keys(entry.amounts)) {
+      if (!units.includes(unit as TokenUnit)) {
+        fail(`${label}.${party}.amounts has unexpected unit ${unit}`);
+      }
+    }
+    net[party] = { label: partyLabel, amounts };
+  }
+  const requiredParties: PartyKey[] = requireAllParties
+    ? ["borrower", "buyer", "lenders", "issuer"]
+    : ["borrower", "buyer", "lenders", "issuer"];
+  for (const party of requiredParties) {
+    if (!(party in net)) fail(`${label} is missing ${party}`);
+  }
+  return { net, sums };
+}
+
+function validateTotals(
+  raw: unknown,
+  units: readonly TokenUnit[],
+  sums: Map<TokenUnit, bigint>,
+  label: string,
+): Partial<Record<TokenUnit, string>> {
+  if (!isRecord(raw)) fail(`${label} must be an object`);
+  for (const key of Object.keys(raw)) {
+    if (!units.includes(key as TokenUnit)) {
+      fail(`${label} has unexpected unit ${key}`);
+    }
+  }
+  const totals: Partial<Record<TokenUnit, string>> = {};
+  for (const unit of units) {
+    if (!(unit in raw)) fail(`${label} is missing ${unit}`);
+    const declared = parseAmount(raw[unit], `${label}.${unit}`);
+    const computed = sums.get(unit) ?? 0n;
+    if (declared !== computed) {
+      fail(`${label}.${unit} does not add up to the net lines`);
+    }
+    if (declared !== 0n) {
+      fail(`${label}.${unit} must be 0`);
+    }
+    totals[unit] = String(raw[unit]);
+  }
+  return totals;
+}
+
+function validateLoan(
+  ending: LoanEnding,
+  raw: unknown,
+): LoanEvidenceRecord {
+  const label = `loan ${ending}`;
+  if (!isRecord(raw)) fail(`${label} must be an object`);
+  expectKeys(raw, LOAN_KEYS, [...LOAN_KEYS], label);
+  if (raw.ending !== ending) {
+    fail(`${label}.ending must be ${ending}`);
+  }
+  if (!Array.isArray(raw.roles) || raw.roles.length === 0) {
+    fail(`${label}.roles must be a non-empty array`);
+  }
+  const roles: LoanRole[] = [];
+  const seenRoles = new Set<string>();
+  for (const [index, item] of raw.roles.entries()) {
+    if (!isRecord(item)) fail(`${label}.roles[${index}] must be an object`);
+    expectKeys(item, ROLE_KEYS, ["role", "address"], `${label}.roles[${index}]`);
+    const role = nonEmptyString(item.role, `${label}.roles[${index}].role`);
+    if (seenRoles.has(role)) fail(`${label} has duplicate role ${role}`);
+    seenRoles.add(role);
+    if (!validAddress(item.address)) {
+      fail(`${label}.roles[${index}].address is not a valid Stellar address`);
+    }
+    const entry: LoanRole = { role, address: item.address as string };
+    if (item.note !== undefined) {
+      entry.note = nonEmptyString(item.note, `${label}.roles[${index}].note`);
+    }
+    roles.push(entry);
+  }
+  for (const required of ["borrower", "buyer"]) {
+    if (!seenRoles.has(required)) fail(`${label} is missing role ${required}`);
+  }
+  if (ending === "frozen" || ending === "clawback") {
+    for (const required of ["issuer", "stranger"]) {
+      if (!seenRoles.has(required)) fail(`${label} is missing role ${required}`);
+    }
+  }
+  if (!Array.isArray(raw.steps) || raw.steps.length === 0) {
+    fail(`${label}.steps must be a non-empty array`);
+  }
+  const steps: LoanStep[] = [];
+  let previousLedger = 0;
+  let previousTime = -Infinity;
+  for (const [index, item] of raw.steps.entries()) {
+    if (!isRecord(item)) fail(`${label}.steps[${index}] must be an object`);
+    expectKeys(item, STEP_KEYS, [...STEP_KEYS], `${label}.steps[${index}]`);
+    const kind = item.kind;
+    if (
+      typeof kind !== "string" ||
+      !(STEP_KINDS as readonly string[]).includes(kind)
+    ) {
+      fail(`${label}.steps[${index}] has unknown kind ${String(kind)}`);
+    }
+    const stepLabel = nonEmptyString(item.label, `${label}.steps[${index}].label`);
+    const time = parseIso(item.time, `${label}.steps[${index}].time`);
+    const timeMs = Date.parse(time);
+    if (
+      typeof item.ledger !== "number" ||
+      !Number.isInteger(item.ledger) ||
+      item.ledger <= 0
+    ) {
+      fail(`${label}.steps[${index}].ledger must be a positive integer`);
+    }
+    if (item.ledger < previousLedger) {
+      fail(`${label}.steps are not in ledger order`);
+    }
+    if (timeMs < previousTime) {
+      fail(`${label}.steps are not in time order`);
+    }
+    previousLedger = item.ledger;
+    previousTime = timeMs;
+    const txHash = parseHash(item.txHash, `${label}.steps[${index}].txHash`);
+    steps.push({ kind: kind as StepKind, label: stepLabel, time, ledger: item.ledger, txHash });
+  }
+  const stepKinds = new Set(steps.map((step) => step.kind));
+  let cursor = -1;
+  for (const required of REQUIRED_STEPS[ending]) {
+    const index = steps.findIndex(
+      (step, position) => position > cursor && step.kind === required,
+    );
+    if (index === -1) {
+      fail(`${label} is missing required step ${required} in order`);
+    }
+    cursor = index;
+  }
+  if (!Array.isArray(raw.flows) || raw.flows.length === 0) {
+    fail(`${label}.flows must be a non-empty array`);
+  }
+  const flows: LoanFlow[] = [];
+  const flowUnits = new Set<TokenUnit>();
+  const nodeNet = new Map<FlowNode, Map<TokenUnit, bigint>>();
+  const addNode = (node: FlowNode, unit: TokenUnit, value: bigint): void => {
+    let amounts = nodeNet.get(node);
+    if (!amounts) {
+      amounts = new Map();
+      nodeNet.set(node, amounts);
+    }
+    amounts.set(unit, (amounts.get(unit) ?? 0n) + value);
+  };
+  for (const [index, item] of raw.flows.entries()) {
+    if (!isRecord(item)) fail(`${label}.flows[${index}] must be an object`);
+    expectKeys(item, FLOW_KEYS, [...FLOW_KEYS], `${label}.flows[${index}]`);
+    if (
+      typeof item.step !== "string" ||
+      !stepKinds.has(item.step as StepKind)
+    ) {
+      fail(`${label}.flows[${index}] refers to a missing step ${String(item.step)}`);
+    }
+    if (
+      typeof item.from !== "string" ||
+      !(FLOW_NODES as readonly string[]).includes(item.from)
+    ) {
+      fail(`${label}.flows[${index}].from is not a known party`);
+    }
+    if (
+      typeof item.to !== "string" ||
+      !(FLOW_NODES as readonly string[]).includes(item.to)
+    ) {
+      fail(`${label}.flows[${index}].to is not a known party`);
+    }
+    if (item.from === item.to) {
+      fail(`${label}.flows[${index}] moves value to the same party`);
+    }
+    const amount = parseAmount(item.amount, `${label}.flows[${index}].amount`);
+    if (amount <= 0n) fail(`${label}.flows[${index}].amount must be above zero`);
+    if (
+      typeof item.unit !== "string" ||
+      !(TOKEN_UNITS as readonly string[]).includes(item.unit)
+    ) {
+      fail(`${label}.flows[${index}].unit is not supported`);
+    }
+    const unit = item.unit as TokenUnit;
+    flowUnits.add(unit);
+    const from = item.from as FlowNode;
+    const to = item.to as FlowNode;
+    addNode(from, unit, -amount);
+    addNode(to, unit, amount);
+    flows.push({
+      step: item.step as StepKind,
+      from,
+      to,
+      amount: String(item.amount),
+      unit,
+    });
+  }
+  const units = TOKEN_UNITS.filter((unit) => flowUnits.has(unit));
+  for (const transit of ["escrow", "cover"] as const) {
+    const amounts = nodeNet.get(transit);
+    if (!amounts) continue;
+    for (const unit of units) {
+      if ((amounts.get(unit) ?? 0n) !== 0n) {
+        fail(`${label}.flows leave a balance at ${transit} for ${unit}`);
+      }
+    }
+  }
+  const parsedNet = parseNet(raw.net, units, `${label}.net`, true);
+  for (const [party, line] of Object.entries(parsedNet.net) as Array<
+    [PartyKey, NetLine]
+  >) {
+    for (const unit of units) {
+      const declared = parseAmount(
+        line.amounts[unit],
+        `${label}.net.${party}.amounts.${unit}`,
+      );
+      const computed = nodeNet.get(party)?.get(unit) ?? 0n;
+      if (declared !== computed) {
+        fail(`${label}.net.${party}.${unit} does not match the flows`);
+      }
+    }
+  }
+  for (const [node, amounts] of nodeNet) {
+    if (node === "escrow" || node === "cover") continue;
+    const nonZero = units.some((unit) => (amounts.get(unit) ?? 0n) !== 0n);
+    if (nonZero && !(node in parsedNet.net)) {
+      fail(`${label}.net is missing party ${node}`);
+    }
+  }
+  const totals = validateTotals(raw.totals, units, parsedNet.sums, `${label}.totals`);
+  if (!Array.isArray(raw.facts) || raw.facts.length === 0) {
+    fail(`${label}.facts must be a non-empty array`);
+  }
+  const facts: LoanFact[] = [];
+  const seenFacts = new Set<FactId>();
+  for (const [index, item] of raw.facts.entries()) {
+    if (!isRecord(item)) fail(`${label}.facts[${index}] must be an object`);
+    expectKeys(item, FACT_KEYS, [...FACT_KEYS], `${label}.facts[${index}]`);
+    if (
+      typeof item.id !== "string" ||
+      !(FACT_IDS as readonly string[]).includes(item.id)
+    ) {
+      fail(`${label}.facts[${index}] has unknown id ${String(item.id)}`);
+    }
+    const id = item.id as FactId;
+    if (seenFacts.has(id)) fail(`${label} has duplicate fact ${id}`);
+    seenFacts.add(id);
+    const factLabel = nonEmptyString(item.label, `${label}.facts[${index}].label`);
+    if (item.unit !== FACT_UNITS[id]) {
+      fail(`${label}.facts.${id} must use unit ${FACT_UNITS[id]}`);
+    }
+    const amount = parseAmount(item.amount, `${label}.facts.${id}.amount`);
+    facts.push({ id, label: factLabel, amount: String(item.amount), unit: item.unit as TokenUnit });
+  }
+  for (const id of FACT_IDS) {
+    if (!seenFacts.has(id)) fail(`${label} is missing fact ${id}`);
+  }
+  const sumFlows = (predicate: (flow: LoanFlow) => boolean): bigint =>
+    flows
+      .filter(predicate)
+      .reduce((total, flow) => total + parseAmount(flow.amount, "flow"), 0n);
+  const expectedFacts: Record<FactId, bigint> = {
+    reserve: sumFlows(
+      (flow) =>
+        flow.step === "open" &&
+        flow.from === "buyer" &&
+        flow.to === "escrow" &&
+        flow.unit === "USDC",
+    ),
+    borrowed: sumFlows(
+      (flow) =>
+        flow.step === "borrow" &&
+        flow.from === "lenders" &&
+        flow.to === "borrower" &&
+        flow.unit === "USDC",
+    ),
+    collateral: sumFlows(
+      (flow) =>
+        flow.step === "borrow" &&
+        flow.from === "borrower" &&
+        flow.to === "escrow" &&
+        flow.unit === "GATED",
+    ),
+    buyerReturned: sumFlows(
+      (flow) =>
+        flow.from === "escrow" && flow.to === "buyer" && flow.unit === "USDC",
+    ),
+    buyerShares: sumFlows(
+      (flow) =>
+        flow.from === "escrow" && flow.to === "buyer" && flow.unit === "GATED",
+    ),
+    lendersNet: parseAmount(
+      parsedNet.net.lenders?.amounts.USDC ?? "0",
+      `${label}.net.lenders.amounts.USDC`,
+    ),
+    sharesTakenBack: sumFlows(
+      (flow) =>
+        flow.step === "clawback" &&
+        flow.from === "escrow" &&
+        flow.to === "issuer" &&
+        flow.unit === "GATED",
+    ),
+  };
+  for (const fact of facts) {
+    const amount = parseAmount(fact.amount, `${label}.facts.${fact.id}.amount`);
+    if (amount !== expectedFacts[fact.id]) {
+      fail(`${label}.facts.${fact.id} does not match the flows`);
+    }
+  }
+  return { ending, facts, roles, steps, flows, net: parsedNet.net, totals };
+}
+
+function validateQuoteLoan(
+  ending: LoanEnding,
+  raw: unknown,
+): QuoteLoanEvidence {
+  const label = `quoteLoans.${ending}`;
+  if (!isRecord(raw)) fail(`${label} must be an object`);
+  expectKeys(raw, QUOTE_LOAN_KEYS, [...QUOTE_LOAN_KEYS], label);
+  if (!isRecord(raw.fee)) fail(`${label}.fee must be an object`);
+  expectKeys(raw.fee, FEE_KEYS, ["amount", "unit"], `${label}.fee`);
+  if (raw.fee.unit !== "USDC") fail(`${label}.fee.unit must be USDC`);
+  const fee = parseAmount(raw.fee.amount, `${label}.fee.amount`);
+  if (fee < 0n) fail(`${label}.fee.amount must not be negative`);
+  if (
+    typeof raw.daysQuoted !== "number" ||
+    !Number.isInteger(raw.daysQuoted) ||
+    raw.daysQuoted < 0
+  ) {
+    fail(`${label}.daysQuoted must be a non-negative integer`);
+  }
+  if (
+    typeof raw.daysHeld !== "number" ||
+    !Number.isInteger(raw.daysHeld) ||
+    raw.daysHeld < 0
+  ) {
+    fail(`${label}.daysHeld must be a non-negative integer`);
+  }
+  if (!isRecord(raw.net)) fail(`${label}.net must be an object`);
+  const units = new Set<TokenUnit>();
+  for (const entry of Object.values(raw.net)) {
+    if (!isRecord(entry) || !isRecord(entry.amounts)) {
+      fail(`${label}.net entries must have amounts`);
+    }
+    for (const unit of Object.keys(entry.amounts)) {
+      if (!(TOKEN_UNITS as readonly string[]).includes(unit)) {
+        fail(`${label}.net has unknown unit ${unit}`);
+      }
+      units.add(unit as TokenUnit);
+    }
+  }
+  const orderedUnits = TOKEN_UNITS.filter((unit) => units.has(unit));
+  if (!orderedUnits.includes("USDC")) {
+    fail(`${label}.net must include USDC`);
+  }
+  for (const key of Object.keys(raw.net)) {
+    if (!(PARTY_KEYS as readonly string[]).includes(key)) {
+      fail(`${label}.net has unknown party ${key}`);
+    }
+    const entry = raw.net[key];
+    if (!isRecord(entry) || !isRecord(entry.amounts)) continue;
+    for (const unit of orderedUnits) {
+      if (!(unit in entry.amounts)) {
+        fail(`${label}.net.${key}.amounts is missing ${unit}`);
+      }
+    }
+    for (const unit of Object.keys(entry.amounts)) {
+      if (!orderedUnits.includes(unit as TokenUnit)) {
+        fail(`${label}.net.${key}.amounts has unexpected unit ${unit}`);
+      }
+    }
+  }
+  const parsedNet = parseNet(raw.net, orderedUnits, `${label}.net`, true);
+  const totals = validateTotals(
+    raw.totals,
+    orderedUnits,
+    parsedNet.sums,
+    `${label}.totals`,
+  );
+  return {
+    fee: { amount: String(raw.fee.amount), unit: "USDC" },
+    daysQuoted: raw.daysQuoted,
+    daysHeld: raw.daysHeld,
+    net: parsedNet.net,
+    totals,
+  };
+}
+
+function validateQuoteLoans(raw: unknown): QuoteLoansEvidence {
+  if (!isRecord(raw)) fail("quoteLoans must be an object or null");
+  expectKeys(raw, QUOTE_LOANS_KEYS, ["loans"], "quoteLoans");
+  if (!isRecord(raw.loans)) fail("quoteLoans.loans must be an object");
+  for (const key of Object.keys(raw.loans)) {
+    if (!(LOAN_ENDINGS as readonly string[]).includes(key)) {
+      fail(`quoteLoans.loans has unknown ending ${key}`);
+    }
+  }
+  const loans = {} as Record<LoanEnding, QuoteLoanEvidence>;
+  for (const ending of LOAN_ENDINGS) {
+    if (!(ending in raw.loans)) {
+      fail(`quoteLoans.loans is missing ${ending}`);
+    }
+    loans[ending] = validateQuoteLoan(ending, raw.loans[ending]);
+  }
+  return { loans };
+}
+
+export function parseLoanEvidence(raw: unknown): LoanEvidenceView {
+  if (raw === null || raw === undefined) {
+    return { status: "missing", available: false, error: null, evidence: null };
+  }
+  try {
+    if (!isRecord(raw)) fail("loan evidence is not a JSON object");
+    expectKeys(raw, TOP_LEVEL_KEYS, [...TOP_LEVEL_KEYS], "loan evidence");
+    if (raw.schemaVersion !== 1) fail("loan evidence schemaVersion must be 1");
+    if (raw.kind !== "loan-evidence") {
+      fail(`unknown loan evidence kind ${JSON.stringify(raw.kind)}`);
+    }
+    if (raw.network !== "testnet" && raw.network !== "local") {
+      fail(`loan evidence network must be testnet or local (got ${JSON.stringify(raw.network)})`);
+    }
+    const generatedAt = parseIso(raw.generatedAt, "loan evidence generatedAt");
+    if (typeof raw.sourceRevision !== "string" || !COMMIT.test(raw.sourceRevision)) {
+      fail("loan evidence sourceRevision must be a 40-hex commit");
+    }
+    if (!isRecord(raw.contracts)) fail("loan evidence contracts must be an object");
+    expectKeys(
+      raw.contracts,
+      CONTRACT_KEYS,
+      REQUIRED_CONTRACTS,
+      "loan evidence contracts",
+    );
+    for (const [name, value] of Object.entries(raw.contracts)) {
+      if (typeof value !== "string" || !StrKey.isValidContract(value)) {
+        fail(`loan evidence contract ${name} is not a valid contract id`);
+      }
+    }
+    if (!isRecord(raw.wasmHashes)) fail("loan evidence wasmHashes must be an object");
+    expectKeys(
+      raw.wasmHashes,
+      WASM_KEYS,
+      REQUIRED_WASM,
+      "loan evidence wasmHashes",
+    );
+    for (const [name, value] of Object.entries(raw.wasmHashes)) {
+      if (typeof value !== "string" || !/^[0-9a-fA-F]{64}$/.test(value)) {
+        fail(`loan evidence wasm hash ${name} must be 64 hex characters`);
+      }
+    }
+    if (!isRecord(raw.verifier)) fail("loan evidence verifier must be an object");
+    expectKeys(raw.verifier, VERIFIER_KEYS, ["demo", "issuer"], "loan evidence verifier");
+    const verifier: LoanEvidenceFile["verifier"] = {
+      demo: parseVerifierSummary(raw.verifier.demo, "verifier.demo"),
+      issuer: parseVerifierSummary(raw.verifier.issuer, "verifier.issuer"),
+    };
+    const quoteLoans =
+      raw.quoteLoans === null ? null : validateQuoteLoans(raw.quoteLoans);
+    if (raw.verifier.quote !== undefined) {
+      verifier.quote = parseVerifierSummary(raw.verifier.quote, "verifier.quote");
+    }
+    if (quoteLoans !== null && verifier.quote === undefined) {
+      fail("quoteLoans is present without verifier.quote");
+    }
+    if (quoteLoans === null && verifier.quote !== undefined) {
+      fail("verifier.quote is present without quoteLoans");
+    }
+    if (!isRecord(raw.loans)) fail("loan evidence loans must be an object");
+    for (const key of Object.keys(raw.loans)) {
+      if (!(LOAN_ENDINGS as readonly string[]).includes(key)) {
+        fail(`loan evidence has unknown loan ending ${key}`);
+      }
+    }
+    const loans = {} as Record<LoanEnding, LoanEvidenceRecord>;
+    for (const ending of LOAN_ENDINGS) {
+      if (!(ending in raw.loans)) {
+        fail(`loan evidence is missing loan ${ending}`);
+      }
+      loans[ending] = validateLoan(ending, raw.loans[ending]);
+    }
+    return {
+      status: "ready",
+      available: true,
+      error: null,
+      evidence: {
+        schemaVersion: 1,
+        kind: "loan-evidence",
+        network: raw.network,
+        generatedAt,
+        sourceRevision: raw.sourceRevision,
+        contracts: raw.contracts as Record<string, string>,
+        wasmHashes: raw.wasmHashes as Record<string, string>,
+        verifier,
+        loans,
+        quoteLoans,
+      },
+    };
+  } catch (error) {
+    return {
+      status: "invalid",
+      available: false,
+      error: error instanceof Error ? error.message : String(error),
+      evidence: null,
+    };
+  }
+}
+
+export function explorerUrlFor(
+  evidence: LoanEvidenceFile,
+  txHash: string,
+): string | null {
+  if (evidence.network !== "testnet") return null;
+  if (!TX_HASH.test(txHash)) return null;
+  return `https://stellar.expert/explorer/testnet/tx/${txHash.toLowerCase()}`;
+}
+
+export function hasValidLoanEvidence(raw: unknown): boolean {
+  return parseLoanEvidence(raw).available;
+}
+
+/** Read the build-time embedded loan evidence value without failing in tests. */
+export function embeddedLoanEvidence(): unknown {
+  try {
+    return typeof __LOAN_EVIDENCE__ === "undefined" ? null : __LOAN_EVIDENCE__;
+  } catch {
+    return null;
+  }
+}

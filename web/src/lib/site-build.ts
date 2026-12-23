@@ -5,6 +5,7 @@
 
 import { parseDeploymentText, type Deployment } from "./deployment";
 import { parseEvidence } from "./evidence";
+import { parseLoanEvidence } from "./loan-evidence";
 import { parseTitleHistory } from "./title";
 
 export function parseReleaseBuildFlag(value: string | undefined): boolean {
@@ -50,6 +51,39 @@ export function parseEvidenceForBuild(
     if (![view.loans.A, view.loans.B].some((loan) => loan.status === "recorded")) {
       throw new Error(
         "deployments/evidence.json records no covered loan. Fix or remove it before a release build.",
+      );
+    }
+  }
+  return parsed;
+}
+
+export function parseLoanEvidenceForBuild(
+  raw: string | null,
+  release: boolean,
+): unknown {
+  if (raw === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch (error) {
+    if (release) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `deployments/loan-evidence.json is not valid JSON: ${message}. Fix or remove it before a release build.`,
+      );
+    }
+    return null;
+  }
+  if (release) {
+    const view = parseLoanEvidence(parsed);
+    if (!view.available || view.error || !view.evidence) {
+      throw new Error(
+        `deployments/loan-evidence.json fails the loan evidence schema: ${view.error ?? "unknown error"}. Fix or remove it before a release build.`,
+      );
+    }
+    if (view.evidence.network !== "testnet") {
+      throw new Error(
+        `deployments/loan-evidence.json is for ${view.evidence.network}, not testnet. A release build only publishes testnet evidence; a local-network file must never appear as testnet evidence.`,
       );
     }
   }

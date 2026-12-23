@@ -1,5 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { embeddedEvidence, parseEvidence, verifiedTestnetLoanCount } from "./lib/evidence";
+import {
+  embeddedLoanEvidence,
+  parseLoanEvidence,
+} from "./lib/loan-evidence";
 import { ms, position, track } from "./motion";
 import LiveProof from "./LiveProof";
 
@@ -222,11 +226,17 @@ function Orbit() {
 
 export default function Landing({
   evidence,
+  loanEvidence,
 }: {
   evidence?: unknown;
+  loanEvidence?: unknown;
 }) {
   const view =
     evidence === undefined ? parseEvidence(embeddedEvidence()) : parseEvidence(evidence);
+  const loanView = parseLoanEvidence(
+    loanEvidence === undefined ? embeddedLoanEvidence() : loanEvidence,
+  );
+  const loanEndingsReady = loanView.available;
   const loanCount = verifiedTestnetLoanCount(view);
   const loansHaveRun = loanCount > 0;
   return (
@@ -241,7 +251,11 @@ export default function Landing({
             repay the loan once it is due.
           </p>
           <div className="intro-actions">
-            {loansHaveRun ? (
+            {loanEndingsReady ? (
+              <a className="launch" href="/app?loan=frozen">
+                See the four loan endings
+              </a>
+            ) : loansHaveRun ? (
               <a className="launch" href="/status#trace">
                 See the recorded loans
               </a>
@@ -352,6 +366,11 @@ export default function Landing({
             ourselves, and our team holds the keys to every account. No issuer,
             buyer or outside user has signed up.
           </p>
+          {loanEndingsReady ? (
+            <p>
+              <a href="/app?loan=frozen">See each loan ending with its transactions</a>
+            </p>
+          ) : null}
           <a href="/status#schedule">See the plan</a>
         </div>
       </section>

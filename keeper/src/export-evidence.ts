@@ -19,13 +19,21 @@ import {
   resolveExpectedRevision,
   selectRun,
   verifyRunRecord,
+  type ArchivedReceipt,
   type DecodedEvent,
   type NetworkName,
   type RunRecord,
+  type RunSummary,
   type VerificationCheck,
   type VerificationReport,
   type VerifyDeps,
+  type VerifyRunOptions,
 } from "./verify-demo.js";
+import {
+  buildLoanEvidence,
+  failingLoanEvidenceChecks,
+  type LoanEvidenceFile,
+} from "./loan-evidence.js";
 
 const STROOPS_PER_UNIT = 10_000_000n;
 const TX_HASH = /^[0-9a-fA-F]{64}$/;
@@ -693,6 +701,10 @@ export interface ExportCliOptions {
   horizonUrl?: string;
   out: string;
   dryRun: boolean;
+  demo?: string;
+  issuer?: string;
+  quote?: string;
+  combined: boolean;
 }
 
 export function parseExportArgs(
@@ -702,10 +714,12 @@ export function parseExportArgs(
 ): ExportCliOptions {
   let market: string | undefined;
   let runsDir: string | undefined;
+  let out: string | undefined;
   const options: ExportCliOptions = {
     runsDir: defaultRunsDir,
     out: defaultOut,
     dryRun: false,
+    combined: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -724,6 +738,21 @@ export function parseExportArgs(
       const value = argv[i + 1];
       if (!value) throw new Error("--run needs a run id");
       options.run = value;
+      i += 1;
+    } else if (arg === "--demo") {
+      const value = argv[i + 1];
+      if (!value) throw new Error("--demo needs a run id");
+      options.demo = value;
+      i += 1;
+    } else if (arg === "--issuer") {
+      const value = argv[i + 1];
+      if (!value) throw new Error("--issuer needs a run id");
+      options.issuer = value;
+      i += 1;
+    } else if (arg === "--quote") {
+      const value = argv[i + 1];
+      if (!value) throw new Error("--quote needs a run id");
+      options.quote = value;
       i += 1;
     } else if (arg === "--expected-revision") {
       const value = argv[i + 1];
@@ -754,7 +783,7 @@ export function parseExportArgs(
     } else if (arg === "--out") {
       const value = argv[i + 1];
       if (!value) throw new Error("--out needs a path");
-      options.out = value;
+      out = value;
       i += 1;
     } else if (arg === "--dry-run") {
       options.dryRun = true;
@@ -764,25 +793,47 @@ export function parseExportArgs(
       throw new Error(`unknown option "${arg}"`);
     }
   }
-  if (!options.network && !options.run) {
-    throw new Error("select a record with --network local|testnet or --run <id>");
+  options.combined = Boolean(options.demo || options.issuer || options.quote);
+  if (options.combined) {
+    if (options.run) {
+      throw new Error("--run cannot be combined with --demo, --issuer or --quote");
+    }
+    if (!options.demo || !options.issuer) {
+      throw new Error("--demo <run> and --issuer <run> are both required for the four-ending export");
+    }
+    options.out = out ?? path.join(path.dirname(defaultOut), "loan-evidence.json");
+  } else {
+    if (!options.network && !options.run) {
+      throw new Error("select a record with --network local|testnet or --run <id>");
+    }
+    options.out = out ?? defaultOut;
   }
   options.runsDir = runsDir ?? marketRunsDir(defaultRunsDir, market, options.network);
   return options;
 }
 
 const USAGE = `Usage: export-evidence [--network local|testnet] [--market fresh] [--run <id>] [--runs-dir <path>] [--expected-revision <commit>] [--rpc-url <url>] [--horizon-url <url>] [--out <path>] [--dry-run]
+       export-evidence --demo <run> --issuer <run> [--quote <run>] [--runs-dir <path>] [--expected-revision <commit>] [--rpc-url <url>] [--horizon-url <url>] [--out <path>] [--dry-run]
 
-Runs the verify-demo checks in-process with the verifier's own network
+Runs the matching verifier in-process with the verifier's own network
 endpoints (or --rpc-url and --horizon-url), never the run's recorded URLs, and,
-only when every required check passes, writes deployments/evidence.json for
-the web Status page atomically. With --dry-run it prints the evidence JSON to
-stdout and writes nothing.`;
+only when every required check passes, writes evidence atomically. With
+--dry-run it prints the evidence JSON to stdout and writes nothing.
+
+Single-run mode writes deployments/evidence.json for the web Status page.
+The four-ending mode takes a two-loan demo run and an issuer-loans run, verifies
+both, and writes deployments/loan-evidence.json with repaid, liquidated, frozen
+and clawback loans. A quote-loans run is refused until its verifier exists.`;
 
 export interface ExportCliContext {
   defaultRunsDir: string;
   defaultOut: string;
-  verify?: Partial<VerifyDeps>;
+  verify?: Partial<VerifyDeps> | ((selected: RunSummary) => Partial<VerifyDeps>);
+  verifyRun?: (
+    record: RunRecord,
+    deps: VerifyDeps,
+    options?: VerifyRunOptions,
+  ) => Promise<VerificationReport>;
 }
 
 function writeAtomic(outPath: string, data: string): void {
@@ -801,10 +852,187 @@ function writeAtomic(outPath: string, data: string): void {
   }
 }
 
+function overridesFor(
+  context: ExportCliContext,
+  selected: RunSummary,
+): Partial<VerifyDeps> | undefined {
+  if (typeof context.verify === "function") return context.verify(selected);
+  return context.verify;
+}
+
+function findRun(allRuns: readonly RunSummary[], id: string): RunSummary | null {
+  return allRuns.find((entry) => entry.run === id || entry.record.run === id) ?? null;
+}
+
+export type ExportCliResult = {
+  exitCode: number;
+  evidence: EvidenceFile | LoanEvidenceFile | null;
+};
+
+async function runCombinedExport(
+  options: ExportCliOptions,
+  context: ExportCliContext,
+): Promise<ExportCliResult> {
+  const allRuns = listRuns(options.runsDir);
+  const demo = findRun(allRuns, options.demo ?? "");
+  if (!demo) {
+    console.error(`no run record found in ${options.runsDir} for demo run ${String(options.demo)}`);
+    return { exitCode: 1, evidence: null };
+  }
+  const issuer = findRun(allRuns, options.issuer ?? "");
+  if (!issuer) {
+    console.error(`no run record found in ${options.runsDir} for issuer run ${String(options.issuer)}`);
+    return { exitCode: 1, evidence: null };
+  }
+  if (options.quote !== undefined) {
+    const quote = findRun(allRuns, options.quote);
+    if (!quote) {
+      console.error(`no run record found in ${options.runsDir} for quote run ${options.quote}`);
+      return { exitCode: 1, evidence: null };
+    }
+    const quoteKind = quote.record.kind ?? "";
+    if (quoteKind !== "quote-loans") {
+      console.error(
+        `run ${quote.run} has kind "${quoteKind || "unknown"}"; --quote expects kind quote-loans, and the quote-loans verifier is not available yet, so export-evidence refuses kind quote-loans and writes nothing`,
+      );
+    } else {
+      console.error(
+        `run ${quote.run} is kind quote-loans; the quote-loans verifier is not available yet, so export-evidence refuses kind quote-loans and writes nothing`,
+      );
+    }
+    return { exitCode: 1, evidence: null };
+  }
+  const demoKind = demo.record.kind ?? "";
+  if (demoKind !== "" && demoKind !== "demo") {
+    console.error(
+      `run ${demo.run} has kind "${demoKind}"; --demo expects a two-loan demo run (missing kind or demo)`,
+    );
+    return { exitCode: 1, evidence: null };
+  }
+  if ((issuer.record.kind ?? "") !== "issuer-loans") {
+    console.error(
+      `run ${issuer.run} has kind "${issuer.record.kind ?? "unknown"}"; --issuer expects kind issuer-loans`,
+    );
+    return { exitCode: 1, evidence: null };
+  }
+  if (
+    options.network !== undefined &&
+    (demo.record.network !== options.network || issuer.record.network !== options.network)
+  ) {
+    console.error(
+      `--network ${options.network} does not match demo (${demo.record.network}) and issuer (${issuer.record.network}) runs`,
+    );
+    return { exitCode: 1, evidence: null };
+  }
+  if (demo.record.network !== issuer.record.network) {
+    console.error(
+      `demo run network ${demo.record.network} differs from issuer run network ${issuer.record.network}; no evidence written`,
+    );
+    return { exitCode: 1, evidence: null };
+  }
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const manifestPath = path.join(repoRoot, "deployments", "release.json");
+  const verifyRun = context.verifyRun ?? verifyRunRecord;
+  const verifyOne = async (selected: RunSummary) => {
+    const record = selected.record;
+    const { workspace, expected } = resolveExpectedRevision(
+      repoRoot,
+      manifestPath,
+      record.network,
+      options.expectedRevision,
+    );
+    const deps: VerifyDeps = {
+      ...createVerifyDeps({
+        run: selected.run,
+        runsDir: options.runsDir,
+        record,
+        offline: false,
+        rpcUrl: options.rpcUrl,
+        horizonUrl: options.horizonUrl,
+      }),
+      releaseWasmHashes: readReleaseWasmHashes(manifestPath),
+      ...overridesFor(context, selected),
+    };
+    const report = await verifyRun(record, deps, {
+      network: options.network,
+      workspaceRevision: workspace?.revision ?? null,
+      expectedRevision: expected?.revision ?? null,
+      expectedRevisionSource: expected?.source ?? null,
+    });
+    return { selected, record, deps, report };
+  };
+  const demoVerified = await verifyOne(demo);
+  const issuerVerified = await verifyOne(issuer);
+  const failures = failingLoanEvidenceChecks(
+    demoVerified.report,
+    issuerVerified.report,
+  );
+  if (failures.length > 0) {
+    console.error(
+      `verification FAIL: ${failures.length} required check(s) failed; no evidence written`,
+    );
+    for (const failure of failures) {
+      console.error(
+        `  FAIL ${failure.verifier} [${failure.check.source}] ${failure.check.id}: ${failure.check.detail}`,
+      );
+    }
+    return { exitCode: 1, evidence: null };
+  }
+  const receiptMaps = await Promise.all(
+    [demoVerified, issuerVerified].map(async (entry) => {
+      const receipts = new Map<string, ArchivedReceipt>();
+      for (const tx of entry.record.txs ?? []) {
+        if (!isTxHash(tx.hash)) continue;
+        const hash = tx.hash.toLowerCase();
+        if (receipts.has(hash)) continue;
+        const archived = readArchivedReceipt(options.runsDir, entry.selected.run, hash);
+        if (archived) {
+          receipts.set(hash, archived);
+          continue;
+        }
+        const live = entry.deps.loadReceipt ? await entry.deps.loadReceipt(hash) : null;
+        if (live) receipts.set(hash, live);
+      }
+      return receipts;
+    }),
+  );
+  const allReceipts = new Map<string, ArchivedReceipt>();
+  for (const receipts of receiptMaps) {
+    for (const [hash, receipt] of receipts) allReceipts.set(hash, receipt);
+  }
+  let evidence: LoanEvidenceFile;
+  try {
+    evidence = await buildLoanEvidence({
+      demo: { record: demoVerified.record, report: demoVerified.report },
+      issuer: { record: issuerVerified.record, report: issuerVerified.report },
+      loadReceipt: async (hash) => allReceipts.get(hash.toLowerCase()) ?? null,
+    });
+  } catch (error) {
+    console.error(`cannot build verified loan evidence: ${errorMessage(error)}`);
+    return { exitCode: 1, evidence: null };
+  }
+  const json = `${JSON.stringify(evidence, null, 2)}\n`;
+  if (options.dryRun) {
+    process.stdout.write(json);
+    return { exitCode: 0, evidence };
+  }
+  const outPath = path.resolve(options.out);
+  try {
+    writeAtomic(outPath, json);
+  } catch (error) {
+    console.error(`failed to write ${outPath}: ${errorMessage(error)}`);
+    return { exitCode: 1, evidence: null };
+  }
+  console.log(
+    `demo run ${demoVerified.report.run} PASS; issuer run ${issuerVerified.report.run} PASS; wrote verified loan evidence to ${outPath}`,
+  );
+  return { exitCode: 0, evidence };
+}
+
 export async function runExportCli(
   argv: readonly string[],
   context: ExportCliContext,
-): Promise<{ exitCode: number; evidence: EvidenceFile | null }> {
+): Promise<ExportCliResult> {
   let options: ExportCliOptions;
   try {
     options = parseExportArgs(argv, context.defaultRunsDir, context.defaultOut);
@@ -815,6 +1043,9 @@ export async function runExportCli(
     }
     console.error(error instanceof Error ? error.message : String(error));
     return { exitCode: 2, evidence: null };
+  }
+  if (options.combined) {
+    return runCombinedExport(options, context);
   }
   const allRuns = listRuns(options.runsDir);
   const selected = selectRun(allRuns, options.run, options.network);
@@ -874,9 +1105,9 @@ export async function runExportCli(
       horizonUrl: options.horizonUrl,
     }),
     releaseWasmHashes: readReleaseWasmHashes(manifestPath),
-    ...context.verify,
+    ...overridesFor(context, selected),
   };
-  const report = await verifyRunRecord(record, deps, {
+  const report = await (context.verifyRun ?? verifyRunRecord)(record, deps, {
     network: options.network,
     workspaceRevision: workspace?.revision ?? null,
     expectedRevision: expected?.revision ?? null,

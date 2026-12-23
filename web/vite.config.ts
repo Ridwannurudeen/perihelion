@@ -18,10 +18,16 @@ import type { LiveProofReads, ProofQuery } from "./src/lib/liveProof.ts";
 import {
   localDeploymentForBuild,
   parseEvidenceForBuild,
+  parseLoanEvidenceForBuild,
   parseReleaseBuildFlag,
   parseTitleHistoryForBuild,
   testnetDeploymentForBuild,
 } from "./src/lib/site-build.ts";
+import * as path from "node:path";
+
+const LOAN_EVIDENCE_PATH = process.env.LOAN_EVIDENCE_FILE
+  ? path.resolve(process.env.LOAN_EVIDENCE_FILE)
+  : fileURLToPath(new URL("../deployments/loan-evidence.json", import.meta.url));
 
 const DEPLOYMENT_ROUTES: Record<string, string> = {
   "/deployments/testnet.json": fileURLToPath(
@@ -33,6 +39,7 @@ const DEPLOYMENT_ROUTES: Record<string, string> = {
   "/deployments/evidence.json": fileURLToPath(
     new URL("../deployments/evidence.json", import.meta.url),
   ),
+  "/deployments/loan-evidence.json": LOAN_EVIDENCE_PATH,
   "/deployments/title-history.json": fileURLToPath(
     new URL("../deployments/title-history.json", import.meta.url),
   ),
@@ -53,6 +60,12 @@ function readEvidence(release: boolean): unknown {
   const file = DEPLOYMENT_ROUTES["/deployments/evidence.json"];
   const raw = file && existsSync(file) ? readFileSync(file, "utf8") : null;
   return parseEvidenceForBuild(raw, release);
+}
+
+function readLoanEvidence(release: boolean): unknown {
+  const file = DEPLOYMENT_ROUTES["/deployments/loan-evidence.json"];
+  const raw = file && existsSync(file) ? readFileSync(file, "utf8") : null;
+  return parseLoanEvidenceForBuild(raw, release);
 }
 
 function readTitleHistory(release: boolean): unknown {
@@ -262,6 +275,7 @@ export default defineConfig(async ({ command }) => {
       await testnetProofs(testnetDeployment, release),
     ),
     __EVIDENCE__: JSON.stringify(readEvidence(release)),
+    __LOAN_EVIDENCE__: JSON.stringify(readLoanEvidence(release)),
     __TITLE_HISTORY__: JSON.stringify(readTitleHistory(release)),
     __SITE_REPO_URL__: JSON.stringify(sourceRepoUrl()),
     __LOCAL_DEPLOYMENT__: JSON.stringify(
