@@ -22,8 +22,7 @@ confirmed transactions.
 - Local state is kept out of the testnet files: `scripts/testnet/gate_a.local.env`,
   `scripts/testnet/gate_f.local.env`, `deployments/local-demo.json`, and the
   `*.local.txs` / `*.local.log` run logs. `scripts/testnet/gate_a.env`,
-  `gate_a.txs`, `gate_f.env`, `deployments/testnet.json` and
-  `scripts/testnet/demo.txs` are never written.
+  `gate_a.txs`, `gate_f.env` and `deployments/testnet.json` are never written.
 - If the container is fresh and has none of the saved accounts, local-only
   state is cleared and redeployed with the same fixed salts.
 
@@ -107,8 +106,9 @@ decimals. Earlier, `6132bdd` and `aa2cd06` changed
 (`scripts/source_revision.py`), and this rehearsal was not repeated on those
 commits.
 
-- The demo exited 0 and saved the durable-pause record under
-  `/tmp/ops-final/runs/local-20261221010632-2da137/run.json`. Loan B was
+- The demo exited 0 and saved the durable-pause record for run
+  `20261221010632-2da137` in an ephemeral WSL `/tmp` directory that was not
+  kept. Loan B was
   settled by the distinct stranger account. The bidder held 19.8000000 NOTE,
   and the pooled backing was 19.8000000 NOTE / 19.8000000 GATED with expected
   payout 19.8000000 GATED.

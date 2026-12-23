@@ -31,7 +31,7 @@ flowchart LR
 
 ### What happens to existing obligations on revocation
 
-The required statement, exactly as the plan states it:
+The required statement:
 
 > **Revoking a cover removes its authorization. Previously authorized loan escrows retain their authorization until separately changed. Returning administration alone does not automatically reauthorize the cover.**
 
@@ -122,7 +122,7 @@ For each loan, position or holder the report lets the transfer agent reconcile:
 
 The report **must not infer legal ownership from contract balances**. Its JSON carries `legalOwnershipNotice` and its Markdown header repeats that contract balances are on-chain observations only; the issuer or transfer agent maintains the official ownership record. WisdomTree's published material describes wallet-level income allocation based on holding duration and its transfer agent maintains the official ownership record; the report is designed to reconcile against that record, not replace it. NOTE emits no standard token event stream, so a passive NOTE holder with no cover event, loan role, deployment candidate or `--holder` entry may be omitted, and RPC event retention bounds how far back events can be read.
 
-## 5. Operational and tooling status (§4.6)
+## 5. Operational and tooling status
 
 | Tooling item | Status in this checkout | Where / what is needed |
 |---|---|---|

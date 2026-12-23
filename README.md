@@ -435,6 +435,7 @@ bash scripts/testnet/gate_f.sh
 ├── README.md                       this file
 ├── SECURITY.md                     threat model, invariants, attack test mapping, known limits
 ├── AGENTS.md                       build, test and evidence rules for AI agents
+├── THIRD_PARTY_NOTICES.md          third-party notices (Blend wasm, fonts, dependencies)
 ├── Cargo.toml, Cargo.lock          Rust workspace: soroban-sdk 30.0.0
 ├── blend-wasm/                     pinned Blend v2 wasm (pool, factory, backstop, comet, emitter, oracle mock)
 │   ├── SHA256SUMS                  pinned hashes; do not edit
@@ -501,4 +502,4 @@ bash scripts/testnet/gate_f.sh
 
 ## License
 
-Blend's wasm in `blend-wasm/` is MIT licensed; the license text is in [blend-wasm/LICENSE-BLEND](blend-wasm/LICENSE-BLEND), and the pinned hashes are in `blend-wasm/SHA256SUMS`. No other license file is present in this repository.
+Blend's wasm in `blend-wasm/` is MIT licensed; the license text is in [blend-wasm/LICENSE-BLEND](blend-wasm/LICENSE-BLEND), and the pinned hashes are in `blend-wasm/SHA256SUMS`. The web fonts are SIL Open Font License 1.1; their notices are in [web/public/assets/font-licenses.txt](web/public/assets/font-licenses.txt), and all third-party notices are collected in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). No project-wide license file is present for Perihelion's own code yet.

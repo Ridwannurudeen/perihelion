@@ -4,7 +4,7 @@ Perihelion is a Rust workspace of Soroban contracts in `contracts/`, tested agai
 
 ## Build and test (WSL or Linux)
 
-The Windows MSVC linker is not installed on the build machine, so build and test inside WSL Ubuntu (or on Linux). From the repository root:
+Build and test inside WSL Ubuntu (or on Linux); the native Windows MSVC toolchain is not supported. From the repository root:
 
 ```bash
 rustup target add wasm32v1-none

@@ -31,7 +31,7 @@ Perihelion lets holders of issuer-controlled shares borrow USDC on Blend. Before
 
 ## Full build, separate from the two-minute check
 
-Use Linux or WSL Ubuntu. The Windows MSVC linker is not installed on the build machine. You need Rust 1.99.1 with `wasm32v1-none`, Stellar CLI 30.0.1, GNU Make, Git, Python 3, Bash, curl and `sha256sum`/`cmp`. The web app and keeper add Node 24 and npm 11; the local demo adds Docker.
+Use Linux or WSL Ubuntu; the native Windows MSVC toolchain is not supported. You need Rust 1.99.1 with `wasm32v1-none`, Stellar CLI 30.0.1, GNU Make, Git, Python 3, Bash, curl and `sha256sum`/`cmp`. The web app and keeper add Node 24 and npm 11; the local demo adds Docker.
 
 ```bash
 export CARGO_TARGET_DIR="$HOME/perihelion-target"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Unattended long-delay redemption proof for the Perihelion keeper. Run inside
 # WSL Ubuntu where stellar-cli 30.x and Docker are available (for example
-# `wsl -d Ubuntu -u gudman bash keeper/test/local/long-redeem.sh`).
+# `wsl -d Ubuntu bash keeper/test/local/long-redeem.sh`).
 #
 # Owns only the dedicated container stellar-keeper-long on port 8011. It never
 # touches stellar-keeper-perihelion-local or any other container.

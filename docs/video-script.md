@@ -1,6 +1,6 @@
 # Demo video script — 2 minutes 35 seconds
 
-**Status:** recording script for the 2:35 demo video (plan §5). Nothing in this file has been recorded yet. The public testnet two-loan lifecycle is pending: the cover, covered escrow and pool governor are not deployed on testnet yet. The NOTE reserve that unlocks `2026-12-26T13:47:55Z` is on the older pool, whose price feed has 7 decimals and which lists the raw shares, so with the frozen contracts it cannot run a covered loan; covered loans will run on a new pool with a price feed of at least 14 decimals (see [README.md](../README.md#known-limits) and [docs/testnet/runbook-dec26.md](testnet/runbook-dec26.md)). Use each outcome only after the corresponding transaction or historical ledger observation has been verified.
+**Status:** recording script for the 2:35 demo video. Nothing in this file has been recorded yet. The public testnet two-loan lifecycle is pending: the cover, covered escrow and pool governor are not deployed on testnet yet. The NOTE reserve that unlocks `2026-12-26T13:47:55Z` is on the older pool, whose price feed has 7 decimals and which lists the raw shares, so with the frozen contracts it cannot run a covered loan; covered loans will run on a new pool with a price feed of at least 14 decimals (see [README.md](../README.md#known-limits) and [docs/testnet/runbook-dec26.md](testnet/runbook-dec26.md)). Use each outcome only after the corresponding transaction or historical ledger observation has been verified.
 
 **Persistent disclosure (keep visible throughout):**
 
@@ -8,7 +8,7 @@
 
 **Cast and framing:** follow one borrower, one reserve buyer and one distinctive bidder address through the complete story. Use the owner's real voice, preferably at 1080p, and capture actual testnet execution with clear cuts between the different recording dates.
 
-**Rule for every outcome:** every outcome below is marked **Fill from the verified transaction.** Do not show an outcome until the corresponding transaction or ledger observation has been verified. The narration uses the plan's demo preset (20 USDC reserve, 20 GATED collateral, 17 USDC draw, a 1.00 to 0.90 NOTE markdown, a 99% fill and 17,280 ledgers). If the verified run differs, use the verified values on screen; never fill an outcome from an estimate, an old run or a local test presented as testnet.
+**Rule for every outcome:** every outcome below is marked **Fill from the verified transaction.** Do not show an outcome until the corresponding transaction or ledger observation has been verified. The narration uses the demo preset (20 USDC reserve, 20 GATED collateral, 17 USDC draw, a 1.00 to 0.90 NOTE markdown, a 99% fill and 17,280 ledgers). If the verified run differs, use the verified values on screen; never fill an outcome from an estimate, an old run or a local test presented as testnet.
 
 ## 1. The 2:35 script
 

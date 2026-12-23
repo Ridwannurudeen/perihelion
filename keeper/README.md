@@ -584,14 +584,14 @@ the payout equals `floor(amount * pooled_gated / pooled_notes)`.
 Its state and logs live in `keeper/test/.local/long/`. From the repository root in PowerShell, start the long run in WSL Ubuntu as the Docker-enabled user:
 
 ```bash
-wsl -d Ubuntu -u gudman bash keeper/test/local/long-redeem.sh
+wsl -d Ubuntu bash keeper/test/local/long-redeem.sh
 ```
 
 Dry run (stops after `request_redeem`, checks the keeper logs `not ready`, writes
 a dry-run result, and cleans up):
 
 ```bash
-wsl -d Ubuntu -u gudman env LONG_REDEEM_DELAY_CHECK_ONLY=1 bash keeper/test/local/long-redeem.sh
+wsl -d Ubuntu env LONG_REDEEM_DELAY_CHECK_ONLY=1 bash keeper/test/local/long-redeem.sh
 ```
 
 ### Long redemption run result: 2026-12-20
