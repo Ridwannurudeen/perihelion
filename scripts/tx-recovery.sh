@@ -217,3 +217,49 @@ tx_recover_unknown() {
   fi
   return 1
 }
+
+# tx_new_send ARGS: build, sign and send a classic transaction, keeping the
+# signed envelope and emitting the same signing hash line as stellar-cli.
+tx_new_send() {
+  local source tmp rc=0 h
+  source=$(command_source_value "$@") || { echo "tx new: --source is required" >&2; return 1; }
+  tmp=$(mktemp -d) || return 1
+  if ! "$S" tx new "$@" --build-only >"$tmp/bare" 2>"$tmp/build.err"; then
+    cat "$tmp/build.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! "$S" tx sign "${NET[@]}" --sign-with-key "$source" <"$tmp/bare" >"$tmp/signed" 2>"$tmp/sign.err"; then
+    cat "$tmp/sign.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! h=$("$S" tx hash "${NET[@]}" <"$tmp/signed" 2>"$tmp/hash.err" | tr -d '\r\n'); then
+    cat "$tmp/hash.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if [[ ! $h =~ ^[0-9a-f]{64}$ ]]; then
+    echo "tx new: invalid transaction hash '$h'" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if [ -n "${TX_ENVELOPE_PATH:-}" ]; then
+    if ! cp "$tmp/signed" "$TX_ENVELOPE_PATH"; then
+      rm -rf "$tmp"
+      return 1
+    fi
+  fi
+  local -a journal_fields=(label="${PERIHELION_TX_LABEL:-}" hash="$h")
+  if [ -n "${PERIHELION_GATE_IDENTITY:-}" ]; then
+    journal_fields+=(identity="$PERIHELION_GATE_IDENTITY" opKey="${PERIHELION_GATE_OPKEY:-}" attempt="${PERIHELION_GATE_ATTEMPT:-}")
+  fi
+  if ! journal tx_signed "${journal_fields[@]}"; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  printf 'Signing transaction: %s\n' "$h" >&2
+  "$S" tx send "${NET[@]}" <"$tmp/signed" || rc=$?
+  rm -rf "$tmp"
+  return "$rc"
+}
