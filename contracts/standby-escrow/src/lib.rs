@@ -33,6 +33,11 @@ const DAY: u64 = 86_400;
 const YEAR: i128 = 365 * 86_400;
 /// Smallest reserve per loan. Blend itself needs about 111%.
 const MIN_RESERVE_BPS: i128 = 11_500;
+/// Largest amount of cash or shares in one loan, in the smallest unit, and the
+/// highest price. Nothing computed at closing can overflow below it.
+const MAX: i128 = 1_000_000_000_000_000_000;
+/// Longest grace and delivery time.
+const MAX_WAIT: u64 = 365 * DAY;
 /// `guarded-feed::Status::BelowBand`.
 const BELOW_BAND: u32 = 3;
 const TTL_THRESHOLD: u32 = 30 * 17_280;
@@ -259,18 +264,18 @@ fn exit(e: &Env, m: &Market, p: &Position, spendable: i128) {
     }
 }
 
-/// Share price in cash at seven decimals, no older than a day.
+/// Share price in cash at seven decimals, no older than a day. Anything the
+/// oracle answers that cannot be a price counts as no price.
 fn price(e: &Env, m: &Market) -> Option<(i128, u64)> {
     let o = OracleClient::new(e, &m.oracle);
     let p = o
         .try_lastprice(&Asset::Stellar(m.shares.clone()))
         .ok()?
         .ok()??;
-    if p.timestamp + DAY < e.ledger().timestamp() {
-        return None;
-    }
-    let scaled = p.price * SCALAR_7 / 10i128.pow(o.decimals());
-    (scaled > 0).then_some((scaled, p.timestamp))
+    let age = e.ledger().timestamp().checked_sub(p.timestamp)?;
+    let unit = 10i128.checked_pow(o.try_decimals().ok()?.ok()?)?;
+    let scaled = p.price.checked_mul(SCALAR_7)? / unit;
+    (age <= DAY && scaled > 0 && scaled <= MAX).then_some((scaled, p.timestamp))
 }
 
 /// Pay earned so far by the buyer, on top of Blend's interest, and by the
@@ -295,14 +300,17 @@ fn check_approved(e: &Env, m: &Market, who: &Address) {
 impl StandbyEscrow {
     pub fn __constructor(e: Env, m: Market, t: Terms) {
         if t.buyer == t.borrower
-            || t.collateral <= 0
-            || t.loan <= 0
+            || !(1..=MAX).contains(&t.collateral)
+            || !(1..=MAX).contains(&t.loan)
+            || !(0..=MAX).contains(&t.reserve)
+            || !(0..=MAX).contains(&t.guarantee)
+            || !(0..=t.loan).contains(&t.deposit)
             || t.reserve * BPS < t.loan * MIN_RESERVE_BPS
-            || t.guarantee < 0
-            || t.deposit < 0
             || t.buyer_rate_bps < 0
             || t.guarantor_rate_bps < 0
-            || t.margin_bps < 0
+            || !(0..=BPS).contains(&t.margin_bps)
+            || t.grace > MAX_WAIT
+            || !(1..=MAX_WAIT).contains(&t.deliver_within)
         {
             panic_with_error!(&e, Error::BadTerms);
         }
@@ -395,6 +403,9 @@ impl StandbyEscrow {
         s.opening_price = p;
         s.status = Status::Open;
         let proceeds = t.loan - t.deposit - s.buyer_prepaid - s.guarantor_prepaid;
+        if proceeds <= 0 {
+            panic_with_error!(&e, Error::BadTerms);
+        }
         cash.transfer(&me, &t.borrower, &proceeds);
         save(&e, &s);
     }

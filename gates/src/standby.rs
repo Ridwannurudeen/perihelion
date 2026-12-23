@@ -1090,3 +1090,446 @@ fn repay_needs_a_limit_that_covers_the_debt() {
     );
     x.repay(&x.debt());
 }
+
+// ---- The buyer's own account ----
+
+/// The same ledger after the holder of a share trustline changed it. `flags`
+/// is what a reopened line has, `None` means the line is gone.
+fn after_the_holder_changed_its_line(s: &Solo, holder: &Address, flags: Option<u32>) -> Env {
+    use soroban_sdk::xdr::{LedgerEntryData, LedgerKey, ScAddress};
+    let ScAddress::Account(who) = ScAddress::from(holder.clone()) else {
+        panic!("not an account");
+    };
+    let shares = match s.c.f.gated.asset.clone() {
+        soroban_sdk::xdr::Asset::CreditAlphanum4(a) => {
+            soroban_sdk::xdr::TrustLineAsset::CreditAlphanum4(a)
+        }
+        other => panic!("{other:?}"),
+    };
+    let mut ledger = s.c.f.env.to_ledger_snapshot();
+    ledger.ledger_entries.retain_mut(|(key, (entry, _))| {
+        let LedgerKey::Trustline(line) = key.as_ref() else {
+            return true;
+        };
+        if line.account_id != who || line.asset != shares {
+            return true;
+        }
+        let LedgerEntryData::Trustline(line) = &mut entry.data else {
+            unreachable!()
+        };
+        assert_eq!(line.balance, 0);
+        line.flags = flags.unwrap_or(0);
+        flags.is_some()
+    });
+    let mut e = Env::from_ledger_snapshot(ledger);
+    e.set_config(soroban_sdk::testutils::EnvTestConfig {
+        capture_snapshot_at_drop: false,
+    });
+    e.mock_all_auths();
+    e.cost_estimate().budget().reset_unlimited();
+    e
+}
+fn moved(e: &Env, a: &Address) -> Address {
+    Address::from_string(&String::from_str(e, &a.to_string().to_string()))
+}
+
+/// A closed loan of a buyer that is a classic account, past the deadline.
+fn account_buyer_at_the_deadline<'a>() -> (Solo<'a>, Address) {
+    let s = solo();
+    let f = &s.c.f;
+    let mut t = terms(&s, 700 * U);
+    t.buyer = f.account([9; 32]);
+    f.set_trustline_limit(&f.usdc, &t.buyer, i64::MAX);
+    f.set_trustline_limit(&f.gated, &t.buyer, i64::MAX);
+    let x = open(&s, &t, 0);
+    pass(&s, 31 * DAY);
+    unsigned_settle(&s, &x);
+    pass(&s, 7 * DAY);
+    let id = x.address.clone();
+    (s, id)
+}
+
+/// Deleting the line is the buyer's own refusal: the guarantee ends.
+#[test]
+fn a_buyer_that_deletes_its_trustline_ends_its_guarantee() {
+    let (s, id) = account_buyer_at_the_deadline();
+    let buyer = Escrow::new(&s.c.f.env, &id).terms().buyer;
+    let e = after_the_holder_changed_its_line(&s, &buyer, None);
+    let x = Escrow::new(&e, &moved(&e, &id));
+    x.finish();
+    let st = x.state();
+    assert_eq!((st.guarantee_left, st.guarantor_left), (0, 0));
+    assert_eq!(st.guarantor_cash, 700 * U + U * 70 * 2 * 31 / 3_650 + 1);
+    assert_eq!(st.buyer_left, st.buyer_shares);
+}
+
+/// A reopened line is unapproved, as after an issuer's block, so the guarantee
+/// waits. The issuer ends the wait by approving the line, or by taking or
+/// freezing the shares. The buyer ends it by naming an approved receiver.
+#[test]
+fn a_reopened_trustline_makes_the_guarantee_wait_for_the_issuer_or_the_buyer() {
+    for end in 0..4 {
+        let (s, id) = account_buyer_at_the_deadline();
+        let buyer = Escrow::new(&s.c.f.env, &id).terms().buyer;
+        let other = Address::generate(&s.c.f.env);
+        s.controller.set_authorized(&other, &true);
+        let e = after_the_holder_changed_its_line(&s, &buyer, Some(0));
+        let x = Escrow::new(&e, &moved(&e, &id));
+        let issuer = soroban_sdk::token::StellarAssetClient::new(&e, &moved(&e, &s.c.f.gated.id));
+        x.finish();
+        x.pay_out();
+        x.finish();
+        assert_eq!(x.state().guarantee_left, 700 * U);
+        assert_eq!(x.state().buyer_left, x.state().buyer_shares);
+        match end {
+            0 => issuer.set_authorized(&moved(&e, &buyer), &true),
+            1 => x.set_receiver(&moved(&e, &other)),
+            2 => {
+                let held = issuer.balance(&x.address);
+                issuer.clawback(&x.address, &held);
+            }
+            _ => issuer.set_authorized(&x.address, &false),
+        }
+        x.finish();
+        let st = x.state();
+        assert_eq!((st.guarantee_left, st.buyer_left), (0, 0), "{end}");
+        let paid = if end < 2 { 0 } else { st.buyer_shares };
+        assert_eq!(st.guarantor_left, paid);
+    }
+}
+
+// ---- The issuer's timing ----
+
+#[test]
+fn shares_returned_around_the_deadline() {
+    // Seconds before (-) or after the deadline at which the shares are back.
+    for (at, delivered) in [(-1i64, true), (0, true), (1, false)] {
+        let s = solo();
+        let x = open(&s, &terms(&s, 700 * U), 0);
+        pass(&s, 10 * DAY);
+        s.controller.clawback(&x.address, &(1_000 * U));
+        unsigned_settle(&s, &x);
+        pass(&s, 7 * DAY - 1);
+        assert!(x.try_finish().is_ok() == (x.state().buyer_shares > 0));
+        price(&s, U);
+        if at >= 0 {
+            pass(&s, 1);
+        }
+        if at == 1 {
+            // Somebody used the first second in which the guarantee pays.
+            x.finish();
+            assert_eq!((x.state().guarantee_left, x.state().buyer_left), (0, 0));
+            pass(&s, 1);
+        }
+        s.controller.mint(&x.address, &(1_000 * U));
+        x.finish();
+        x.pay_out();
+        let st = x.state();
+        assert_eq!(st.guarantee_left, 0, "{at}");
+        let (to_buyer, to_guarantor) = (shares(&s, &s.buyer), shares(&s, &s.guarantor));
+        if delivered {
+            assert_eq!((to_buyer, to_guarantor), (st.buyer_shares, 0), "{at}");
+        } else {
+            assert_eq!((to_buyer, to_guarantor), (0, st.buyer_shares), "{at}");
+        }
+        assert_eq!(shares(&s, &s.borrower), 1_000 * U - st.buyer_shares);
+    }
+}
+
+/// Take part of the shares and freeze the rest, in every order with `finish`
+/// and `pay_out`, before and after the deadline. The buyer never ends with
+/// less than its cost in cash plus the shares it got.
+#[test]
+fn partial_clawback_in_every_order() {
+    let orders = [
+        [0, 1, 2, 3],
+        [0, 1, 3, 2],
+        [0, 2, 1, 3],
+        [0, 2, 3, 1],
+        [0, 3, 1, 2],
+        [0, 3, 2, 1],
+        [1, 0, 2, 3],
+        [1, 0, 3, 2],
+        [1, 2, 0, 3],
+        [1, 2, 3, 0],
+        [1, 3, 0, 2],
+        [1, 3, 2, 0],
+        [2, 0, 1, 3],
+        [2, 0, 3, 1],
+        [2, 1, 0, 3],
+        [2, 1, 3, 0],
+        [2, 3, 0, 1],
+        [2, 3, 1, 0],
+        [3, 0, 1, 2],
+        [3, 0, 2, 1],
+        [3, 1, 0, 2],
+        [3, 1, 2, 0],
+        [3, 2, 0, 1],
+        [3, 2, 1, 0],
+    ];
+    for late in [false, true] {
+        for order in orders {
+            let s = solo();
+            let x = open(&s, &terms(&s, 700 * U), 0);
+            pass(&s, 31 * DAY);
+            unsigned_settle(&s, &x);
+            pass(&s, if late { 7 * DAY } else { 300 });
+            price(&s, U);
+            for step in order {
+                let held = shares(&s, &x.address);
+                match step {
+                    0 => s.controller.clawback(&x.address, &(held * 6 / 10)),
+                    1 => s.controller.set_authorized(&x.address, &false),
+                    2 => x.finish(),
+                    _ => x.pay_out(),
+                }
+            }
+            pass(&s, 7 * DAY);
+            for _ in 0..3 {
+                x.finish();
+                x.pay_out();
+            }
+            let st = x.state();
+            assert_eq!(
+                (st.guarantee_left, st.buyer_left),
+                (0, 0),
+                "{late} {order:?}"
+            );
+            assert_eq!(usdc(&s, &x.address), 0);
+            let got = usdc(&s, &s.buyer) - 805 * U + shares(&s, &s.buyer);
+            assert!(got >= 0, "{late} {order:?} {got}");
+            // One part of the cost is paid in shares or in cash, never both.
+            let paid = 700 * U - (usdc(&s, &s.guarantor) - 1 - st.guarantor_cash);
+            let missing = st.buyer_shares - shares(&s, &s.buyer);
+            assert!(
+                paid <= st.cost * missing / st.buyer_shares + 3,
+                "{late} {order:?}"
+            );
+        }
+    }
+}
+
+// ---- Repaying late ----
+
+#[test]
+fn the_borrower_can_repay_until_somebody_closes() {
+    for case in 0..4 {
+        let s = solo();
+        let x = open(&s, &terms(&s, 700 * U), 0);
+        pass(&s, 10 * DAY);
+        match case {
+            0 => pass(&s, 60 * DAY),
+            1 => s.controller.clawback(&x.address, &(400 * U)),
+            2 => s.controller.set_authorized(&x.address, &false),
+            _ => {
+                s.controller.clawback(&x.address, &(400 * U));
+                s.controller.set_authorized(&x.address, &false);
+                feed_stops(&s);
+                pass(&s, 60 * DAY);
+            }
+        }
+        s.c.f.usdc.admin.mint(&s.borrower, &(1_000 * U));
+        x.repay(&(900 * U));
+        assert_eq!(x.try_settle(), Err(Ok(code(Error::WrongState))));
+        assert_eq!(x.try_repay(&(900 * U)), Err(Ok(code(Error::WrongState))));
+        x.pay_out();
+        assert!(usdc(&s, &s.buyer) >= 805 * U);
+        assert!(usdc(&s, &s.guarantor) > 700 * U);
+        assert_eq!(usdc(&s, &x.address), 0);
+        s.controller.set_authorized(&x.address, &true);
+        x.pay_out();
+        x.pay_out();
+        let back = if case % 2 == 1 { 600 * U } else { 1_000 * U };
+        assert_eq!(shares(&s, &s.borrower), back, "{case}");
+    }
+}
+
+// ---- Somebody else goes first ----
+
+#[test]
+fn a_front_runner_deploys_and_authorizes_first() {
+    let s = solo();
+    let t = terms(&s, 700 * U);
+    fund(&s, &t);
+    let e = &s.c.f.env;
+    e.set_auths(&[]);
+    let id = s.factory.deploy(&same(e, &t), &3);
+    s.controller.authorize_escrow(&s.factory.address, &id);
+    // It cannot open the loan, or move it on in any other way.
+    let x = Escrow::new(e, &id);
+    assert!(x.try_open().is_err());
+    for refused in [x.try_settle(), x.try_finish(), x.try_pay_out()] {
+        assert_eq!(refused, Err(Ok(code(Error::WrongState))));
+    }
+    e.mock_all_auths();
+    assert_eq!(desk_open(&s, &t, 3), id);
+    // The factory answers only for escrows it deployed.
+    let own = e.register(
+        escrow::WASM,
+        (
+            Market {
+                pool: s.pool.address.clone(),
+                shares: s.c.f.gated.id.clone(),
+                cash: s.c.f.usdc.id.clone(),
+                oracle: s.oracle_id.clone(),
+                max_ltv_bps: 10_000,
+                trigger_bps: 9_000,
+            },
+            t.clone(),
+        ),
+    );
+    assert!(!s.factory.is_escrow(&own));
+    assert!(s
+        .controller
+        .try_authorize_escrow(&s.factory.address, &own)
+        .is_err());
+}
+
+// ---- Every lender leaves ----
+
+#[test]
+fn two_loans_close_after_every_lender_left() {
+    for first in [0, 1] {
+        let s = solo();
+        let f = &s.c.f;
+        let who = stranger_borrows_to_the_limit(&s);
+        let lender = Address::generate(&f.env);
+        f.usdc.admin.mint(&lender, &(20_000 * U));
+        let lend = vec![&f.env, f.request(REQ_SUPPLY, &f.usdc.id, 20_000 * U)];
+        s.pool.submit(&lender, &lender, &lender, &lend);
+        let loans = [0, 1].map(|n| open(&s, &terms(&s, 700 * U), n));
+        // WITHDRAW, as much as there is.
+        let leave = vec![&f.env, f.request(1, &f.usdc.id, 20_000 * U)];
+        s.pool.submit(&lender, &lender, &lender, &leave);
+        pass(&s, 31 * DAY);
+        let _ = who;
+        for i in [first, 1 - first] {
+            assert!(gap(&s, &loans[i]) <= 0);
+            unsigned_settle(&s, &loans[i]);
+        }
+    }
+}
+
+// ---- Storage lifetime ----
+
+/// 90 days of lifetime at opening. Left alone for 120, the loan still closes
+/// in the test host, which restores archived entries on access as protocol 23
+/// does, and the lifetime starts again.
+#[test]
+fn a_loan_idle_past_its_storage_lifetime_still_closes() {
+    use soroban_sdk::testutils::storage::Instance;
+    let s = solo();
+    let e = &s.c.f.env;
+    let mut t = terms(&s, 700 * U);
+    t.due += 90 * DAY;
+    let x = open(&s, &t, 0);
+    let left = |id: &Address| e.as_contract(id, || e.storage().instance().get_ttl());
+    for id in [&x.address, &s.factory.address, &s.desk.address] {
+        assert!(left(id) >= 90 * 17_280);
+    }
+    pass(&s, 121 * DAY);
+    unsigned_settle(&s, &x);
+    assert_eq!(left(&x.address), 90 * 17_280);
+    pass(&s, 121 * DAY);
+    price(&s, U);
+    x.finish();
+    row("idle for 121 days, twice", &s, &x, U, 0);
+}
+
+// ---- Terms nobody should be able to open ----
+
+#[test]
+fn zero_and_huge_terms_are_refused() {
+    let s = solo();
+    let good = terms(&s, 700 * U);
+    fund(&s, &good);
+    let bad: [(&str, fn(&mut Terms)); 19] = [
+        ("no collateral", |t| t.collateral = 0),
+        ("no loan", |t| t.loan = 0),
+        ("reserve one below", |t| t.reserve -= 1),
+        ("negative guarantee", |t| t.guarantee = -1),
+        ("negative deposit", |t| t.deposit = -1),
+        ("negative pay", |t| t.buyer_rate_bps = -1),
+        ("negative guarantor pay", |t| t.guarantor_rate_bps = -1),
+        ("negative margin", |t| t.margin_bps = -1),
+        ("own buyer", |t| t.buyer = t.borrower.clone()),
+        ("nothing for the borrower", |t| t.deposit = t.loan),
+        ("pay above the loan", |t| t.buyer_rate_bps = 1_000_000),
+        ("no time to deliver", |t| t.deliver_within = 0),
+        ("delivery that never ends", |t| t.deliver_within = u64::MAX),
+        ("grace that never ends", |t| t.grace = u64::MAX),
+        ("grace of centuries", |t| t.grace = 1 << 40),
+        ("huge margin", |t| t.margin_bps = 1 << 100),
+        ("huge collateral", |t| t.collateral = i128::MAX),
+        ("huge reserve", |t| t.reserve = 1 << 100),
+        ("due already", |t| t.due = 0),
+    ];
+    for (name, spoil) in bad {
+        let mut t = good.clone();
+        spoil(&mut t);
+        assert!(refused(&s, &t, 0), "{name}");
+    }
+    desk_open(&s, &good, 0);
+}
+
+/// One stroop above round numbers near Blend's smallest deposit of 1 USDC,
+/// and a loan of 70 billion.
+#[test]
+fn tiny_and_huge_loans_run_to_the_end() {
+    let sizes = [
+        [14_300_003i128, 10_000_001, 11_500_003, 333_333, 10_000_001],
+        [100, 70, 81, 3, 70].map(|n| n * 1_000_000_000 * U),
+    ];
+    for [collateral, loan, reserve, deposit, guarantee] in sizes {
+        for ending in 0..3 {
+            let s = solo();
+            let mut t = terms(&s, guarantee);
+            t.collateral = collateral;
+            t.loan = loan;
+            t.reserve = reserve;
+            t.deposit = deposit;
+            let x = open(&s, &t, 0);
+            pass(&s, 31 * DAY);
+            if ending == 0 {
+                s.c.f.usdc.admin.mint(&s.borrower, &collateral);
+                x.repay(&collateral);
+            } else {
+                unsigned_settle(&s, &x);
+                if ending == 2 {
+                    s.controller.clawback(&x.address, &(collateral / 2));
+                }
+                pass(&s, 7 * DAY);
+                price(&s, U);
+                x.finish();
+            }
+            x.pay_out();
+            let st = x.state();
+            assert_eq!(usdc(&s, &x.address), 0);
+            assert_eq!(shares(&s, &x.address), 0);
+            assert_eq!((st.guarantee_left, st.buyer_left), (0, 0));
+        }
+    }
+}
+
+/// A price no share can have is no price. It never stops a close or a split.
+#[test]
+fn an_absurd_price_is_no_price() {
+    let s = solo();
+    let e = &s.c.f.env;
+    let absurd = || {
+        oracle::Client::new(e, &s.oracle_id).set_price_stable(&vec![e, SCALAR_14, i128::MAX]);
+    };
+    let t = terms(&s, 700 * U);
+    let x = open(&s, &t, 0);
+    fund(&s, &t);
+    absurd();
+    assert!(refused(&s, &t, 1));
+    assert_eq!(x.try_settle(), Err(Ok(code(Error::NotSettleable))));
+    pass(&s, 31 * DAY);
+    absurd();
+    unsigned_settle(&s, &x);
+    pass(&s, 7 * DAY);
+    absurd();
+    x.finish();
+    assert_eq!(x.state().buyer_left, 0);
+}
