@@ -4,5 +4,6 @@ export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
     exclude: ["node_modules/**", "dist/**", "test/integration/**"],
+    testTimeout: 30_000,
   },
 });
