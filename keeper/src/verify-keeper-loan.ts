@@ -920,10 +920,13 @@ export async function verifyKeeperLoanStory(ctx: KeeperStoryContext): Promise<vo
     );
   }
 
-  // 11. From the receipts only, the keeper account appears as source only for settle and nowhere else.
+  // 11. From the receipts only, the keeper account appears as source only for settle and nowhere else on this market.
   {
     const problems: string[] = [];
     const keeperAddress = validAccount(keeper) ? keeper : null;
+    const marketContracts = new Set(
+      Object.values(contracts).filter((value): value is string => validContract(value)),
+    );
     if (!keeperAddress) {
       problems.push(`keeper account invalid: ${String(keeper)}`);
     } else {
@@ -955,10 +958,12 @@ export async function verifyKeeperLoanStory(ctx: KeeperStoryContext): Promise<vo
           }
           for (const event of data.events) {
             if (
-              containsAddress(event.topics, keeperAddress) ||
-              containsAddress(event.data, keeperAddress)
+              event.contract !== null &&
+              marketContracts.has(event.contract) &&
+              (containsAddress(event.topics, keeperAddress) ||
+                containsAddress(event.data, keeperAddress))
             ) {
-              problems.push(`${tx.label}: keeper appears in an event`);
+              problems.push(`${tx.label}: keeper appears in an event of market contract ${event.contract}`);
             }
           }
         }

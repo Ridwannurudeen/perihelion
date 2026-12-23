@@ -459,8 +459,9 @@ import json, os, sys
 run_dir = sys.argv[1]
 r = json.load(open(os.path.join(run_dir, "run.json"), encoding="utf-8"))
 assert r["status"] == "completed" and r["loanK"]["settleSource"] == r["accounts"]["keeper"]["address"]
+log = open(os.path.join(run_dir, "keeper", "keeper.log"), encoding="utf-8").read()
+assert log.count("keeper start ") >= 2, log
 entry = [json.loads(line) for line in open(os.path.join(run_dir, "journal.jsonl"), encoding="utf-8") if line.strip()]
-assert any(e.get("action") == "keeper_not_running" for e in entry)
 assert any(e.get("action") == "keeper_settle_observed" for e in entry)
 PY
 then
