@@ -22,7 +22,7 @@ describe("marketing skip link", () => {
     expect(html).toMatch(/<main class="reader"[^>]*id="content"/);
   });
 
-  it("puts the loan evidence, security and docs links one click from every page", () => {
+  it("has one menu with Loan evidence and at most six entries, and the rest in the footer", () => {
     for (const route of ["/", "/security", "/docs", "/status"] as const) {
       const html = renderToStaticMarkup(
         createElement(Site, {
@@ -30,10 +30,17 @@ describe("marketing skip link", () => {
           children: createElement("p", null, "Body"),
         }),
       );
-      expect(html).toContain('aria-label="Key pages"');
+      expect(html).not.toContain('aria-label="Key pages"');
+      expect(html).not.toContain("quick-links");
+      const menu = html.match(/<div id="menu"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
+      expect(menu).toContain('href="/app?loan=frozen"');
+      expect(menu).not.toContain('href="/status"');
+      expect((menu.match(/<a /g) ?? []).length).toBeLessThanOrEqual(6);
       expect(html).toContain('href="/app?loan=frozen"');
       expect(html).toContain('href="/security"');
       expect(html).toContain('href="/docs"');
+      expect(html).toContain('href="/status"');
+      expect(html).toContain('href="/market"');
     }
     const security = renderToStaticMarkup(
       createElement(Site, {
@@ -64,5 +71,7 @@ describe("marketing skip link", () => {
     );
     expect(shown).toContain('href="/try"');
     expect(shown).toContain(">Try it</a>");
+    const menu = shown.match(/<div id="menu"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
+    expect((menu.match(/<a /g) ?? []).length).toBe(6);
   });
 });

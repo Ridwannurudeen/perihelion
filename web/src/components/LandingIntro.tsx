@@ -13,12 +13,14 @@ export function LandingIntro() {
           <h2>What Perihelion does</h2>
         </div>
         <p className="landing-lede">
-          A buyer reserves USDC for one loan and the borrower posts GATED
-          collateral. The cover mints NOTE 1:1 against that GATED, Blend accepts
-          the NOTE as collateral and lends the borrower USDC. Repay in USDC to
-          close the loan, or let liquidation auction the NOTE: any leftover NOTE
-          enters a shared pool where registered holders redeem it for its GATED
-          backing pro rata. Every figure below is read from the chain.
+          A buyer reserves USDC for one loan and the borrower posts GATED shares
+          as collateral. The cover creates one receipt token for every share
+          deposited; the receipt is called NOTE. Blend accepts the receipt as
+          collateral and lends the borrower USDC. Repay in USDC to close the
+          loan, or let a liquidation auction sell the receipt. Any receipt taken
+          in liquidation can be redeemed for its share of the pooled GATED once
+          the issuer approves the holder. Every figure below is read from the
+          chain.
         </p>
       </div>
       <div className="landing-roles">
@@ -37,10 +39,10 @@ export function LandingIntro() {
         })}
       </div>
       <p className="landing-foot">
-        Pick a role in the role switcher; the role console changes with it and
-        has a “Go to console” jump link. A role only gets the buttons the
-        contracts allow for that signer, and every call leaves a receipt with
-        its tx hash or the chain&apos;s real rejection.
+        Pick a role in the role switcher. The role console changes with it and
+        has a “Go to console” link that jumps to it. A role only gets the
+        buttons the rules allow for that account, and every action leaves a
+        record with its transaction hash or the chain&apos;s real rejection.
       </p>
     </section>
   );

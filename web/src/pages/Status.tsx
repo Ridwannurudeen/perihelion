@@ -14,27 +14,27 @@ import {
 const transactions = [
   [
     "Pool borrow",
-    "An approved holder posted 1,000 TGATE (the testnet GATED asset) directly to Blend and borrowed 100 USDC.",
+    "An approved holder posted 1,000 test shares directly to Blend and borrowed 100 USDC.",
     "896f86939ad51ea1c8a73d6da63b35e1fb7c2905ba31457d74f35e56e4275405",
   ],
   [
-    "Title delivery",
-    "The title desk confirmed delivery. The same run tested failures on each side of the transfer.",
+    "Share delivery",
+    "The share delivery contract confirmed a delivery. The same run tested failures on each side of the transfer.",
     "9ae8a584d1c5f59057b5f8d51dd4625e6116a1f19ef4100b1af1745788530272",
   ],
   [
     "Issuer control",
-    "A stranger authorized a registered escrow once on the TCTL test asset using a stand-in cover. After an issuer freeze only the issuer can lift it, and the loan can still be settled. The testnet controller was the earlier b62ff3b0 build, before that rule (current build 6366db10). The issuer later regained admin control.",
+    "An outside account approved a registered escrow once on the test asset using a stand-in cover. After an issuer freeze only the issuer can lift it, and the loan can still be settled. That testnet run used an earlier issuer controller build, before the issuer-only rule; the current build was tested locally. The issuer later regained admin control.",
     "47dfb1240c82b7f5c936afd63d4264af07f2f4a8d81d643dd8f28baf64ee50bf",
   ],
   [
-    "NOTE deployment",
-    "The deployed build predates the latest amount validation checks. It has no upgrade path.",
+    "Reserve token deployment",
+    "The deployed receipt token predates the latest amount checks. It cannot be upgraded.",
     "4af80239b0d1a2ffe4f158061f9d1ea8c601303a79ad8d09183a974e20edab4b",
   ],
   [
     "Reserve queue",
-    "Blend recorded the proposed NOTE reserve at ledger 6,332,884 on 19 December 2026.",
+    "Blend recorded the proposed receipt reserve at ledger 6,332,884 on 19 December 2026.",
     "e553a00ec7752c82f66fcdf46af26b90916b407faadc9fa5eeed3ae30b062bec",
   ],
 ];
@@ -53,9 +53,9 @@ const PENDING_STATES: Record<string, string> = {
   deployment:
     "Not recorded in the evidence file. Live state is read on the app preview.",
   authorization:
-    "Not recorded in the evidence file. The issuer must authorize the cover on GATED before origination.",
+    "Not recorded in the evidence file. The issuer must approve the cover for the test shares before a loan can open.",
   origination:
-    "Not recorded in the evidence file. Waits on a pool with a price feed of at least 14 decimals, the applied NOTE reserve, deployed cover and governor, and cover authorization.",
+    "Not recorded in the evidence file. Waits on a new pool with a price feed of at least 14 decimal places, the receipt token reserve, the deployed cover and governor, and the issuer's approval of the cover.",
 };
 
 const SHORT_MONTHS = [
@@ -193,8 +193,8 @@ export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: 
       <section id="trace">
         <h2>Trace a loan</h2>
         <p>
-          {opening} The demonstration preset is 20 GATED collateral, a 20 USDC
-          buyer reserve and a 17 USDC draw. Observed values below come only from
+          {opening} The demonstration preset is 20 test shares as collateral, a
+          20 USDC buyer reserve and a 17 USDC draw. Observed values below come only from
           the generated evidence file; until that file exists every result stays
           pending.
         </p>
@@ -287,15 +287,14 @@ export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: 
           </>
         )}
         <p className="trace-foot">
-          Evidence comes from <code>deployments/evidence.json</code>, read at
-          build time. Verified observations are displayed exactly as recorded
-          there and are never inferred from a price difference. The read-only
-          command <code>make verify-demo NETWORK=testnet MARKET=fresh RUN=&lt;run&gt;</code>{" "}
-          (<code>keeper/src/verify-demo.ts</code>) checks a recorded run's
-          receipts, token movements and on-chain state.{" "}
+          This record comes from the generated evidence file, read when the site
+          is built. Verified observations are shown exactly as recorded there
+          and are never inferred from a price difference. A read-only check, run
+          separately, recomputes a recorded run from its receipts, token
+          movements and current chain state.{" "}
           {testnetRunRecorded
-            ? "This recorded testnet run's receipts, token movements and on-chain state have been checked by the read-only verifier."
-            : "It has been exercised on a local run, not yet on a recorded testnet covered-market run."}
+            ? "This recorded testnet run has been checked that way."
+            : "That check has run on a local run, not yet on a recorded testnet covered-market run."}
         </p>
         {loanEvidence.available ? (
           <p>
@@ -336,8 +335,9 @@ export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: 
         {testnetRunRecorded ? (
           <>
             <p>
-              The reserve is applied, the escrow code, governor and cover are
-              deployed, and this page shows the verified recorded run above.
+              The reserve is applied and the escrow, governor and cover
+              contracts are deployed, and this page shows the verified recorded
+              run above.
             </p>
             <p>
               The covered loan flow is recorded in the verified testnet evidence
@@ -358,10 +358,10 @@ export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: 
               ) : (
                 "The receipt reserve on our first pool can be applied after the reserve unlock."
               )}{" "}
-              That pool&apos;s price feed has 7 decimals and it lists the raw
-              shares, so with these contracts it cannot run a covered loan.
-              Covered loans will run on a new pool with a price feed of at
-              least 14 decimals.
+              That pool&apos;s price feed has only 7 decimal places and it
+              lists the raw shares, so these contracts cannot run a covered
+              loan on it. Covered loans will run on a new pool with a price
+              feed of at least 14 decimal places.
             </p>
             <p>
               The covered loan flow and keeper have run on a local network only
@@ -394,10 +394,10 @@ export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: 
             <tr>
               <th scope="row">Next</th>
               <td>
-                Four covered loans on a new pool with a 14-decimal price feed
-                that we deploy ourselves from unmodified Blend v2 files: one
-                repaid, one liquidated, one with its shares frozen, one with its
-                shares taken back.
+                Four covered loans on a new pool with a more precise price feed
+                (at least 14 decimal places) that we deploy ourselves from
+                Blend&apos;s standard v2 code: one repaid, one liquidated, one
+                with its shares frozen, one with its shares taken back.
               </td>
             </tr>
             <tr>
@@ -415,17 +415,17 @@ export default function Status({ rawEvidence, rawDeployment, rawLoanEvidence }: 
       <section id="mocks">
         <h2>What’s mocked and controlled</h2>
         <p>
-          The pool runs unmodified Blend v2 contracts from the official testnet
-          factory. The team controls the test issuer, sets prices manually in a
-          team-controlled mock oracle (including the NOTE markdown), funds the
-          accounts that supply liquidity, borrow, fill auctions and buy/borrow
-          in the demo, and holds the keys for each demo role. All tokens are
-          test assets with no real value.
+          The pool runs Blend&apos;s standard v2 contracts from the official
+          testnet factory. The team controls the test issuer, sets prices by
+          hand in a team-controlled test price source (including the receipt
+          markdown), funds the accounts that supply liquidity, borrow, fill
+          auctions and buy or borrow in the demo, and holds the keys for each
+          demo role. All tokens are test assets with no real value.
         </p>
         <p>
-          The controller test used a stand-in registry for TCTL. Testing the
-          issuer controller contract with GATED and the actual cover on testnet
-          remains open.
+          The issuer controller test used a stand-in registry and a test asset.
+          Testing the issuer controller with the real share asset and the
+          actual cover on testnet remains open.
         </p>
       </section>
     </>

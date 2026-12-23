@@ -1,13 +1,10 @@
 import {
   ENDING_LABELS,
+  explorerUrlFor,
   type LoanEnding,
   type LoanEvidenceView,
 } from "../lib/loan-evidence";
-import {
-  factAmount,
-  headlineFor,
-  lendersRepaidInFull,
-} from "../lib/loan-evidence-view";
+import { factAmount, headlineFor } from "../lib/loan-evidence-view";
 
 const ENDING_ORDER: readonly LoanEnding[] = [
   "frozen",
@@ -22,6 +19,9 @@ export function LoanProof({ view }: { view: LoanEvidenceView }) {
   const isTestnet = ready && evidence.network === "testnet";
   const hasQuoteLoans = ready && evidence.quoteLoans !== null;
   const frozen = ready ? evidence.loans.frozen : null;
+  const settleStep = frozen?.steps.find((step) => step.kind === "settle");
+  const settleUrl =
+    ready && settleStep ? explorerUrlFor(evidence, settleStep.txHash) : null;
   return (
     <section className="chapter proof-section" id="proof">
       <h2>What is proven</h2>
@@ -35,11 +35,6 @@ export function LoanProof({ view }: { view: LoanEvidenceView }) {
                   : "Local test run, not Stellar testnet"}
               </div>
               <h3>{headlineFor(frozen)}</h3>
-              <p className="proof-result">
-                {lendersRepaidInFull(frozen)
-                  ? "The lenders were repaid in full."
-                  : "The lenders were not repaid in full."}
-              </p>
               <p className="proof-facts">
                 Buyer reserve {factAmount(frozen, "reserve")} USDC. Loan{" "}
                 {factAmount(frozen, "borrowed")} USDC.
@@ -65,11 +60,19 @@ export function LoanProof({ view }: { view: LoanEvidenceView }) {
                     See what the paid buyer earned and lost
                   </a>
                 ) : null}
+                {settleUrl ? (
+                  <a
+                    className="trace-link"
+                    href={settleUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    View on Stellar Expert
+                  </a>
+                ) : null}
               </div>
               <p className="proof-note">
-                {isTestnet
-                  ? "Stellar testnet. Test assets, a mock price, accounts run by our team."
-                  : "Local test data, not Stellar testnet. Test assets, a mock price, accounts run by our team."}
+                Test assets, a mock price, accounts run by our team.
               </p>
               {!isTestnet ? (
                 <p className="proof-note">
@@ -116,7 +119,8 @@ export function LoanProof({ view }: { view: LoanEvidenceView }) {
           )}
           <p className="proof-compare">
             Other Blend projects we found, such as Overdose and Ballast, rely on
-            an approved buyer stepping in after a loan goes bad.
+            an approved buyer stepping in after a loan goes bad. Perihelion
+            locks the buyer&apos;s cash before the loan starts.
           </p>
         </div>
         <div className="limits-panel" aria-labelledby="limits-title">

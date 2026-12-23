@@ -1,6 +1,5 @@
 import { useMemo } from "react";
 import { LogoMark } from "./components/icons";
-import { QuickLinks } from "./components/QuickLinks";
 import {
   absoluteAmount,
   factAmount,
@@ -195,11 +194,11 @@ function plainStepLabel(loan: LoanEvidenceRecord, step: LoanStep): string {
     case "fund_stranger":
       return "A holder funds the stranger's account";
     case "register":
-      return "A redeemer registers for the NOTE payout";
+      return "The redeemer registers for the receipt payout";
     case "bidder_withdraw":
-      return "The bidder repays the debt it took over and withdraws the NOTE receipt";
+      return "The bidder repays the debt it took over and withdraws the receipt";
     case "redeem_request":
-      return "The bidder asks to redeem NOTE for shares";
+      return "The bidder asks to redeem the receipt for shares";
     case "redeem_complete": {
       const bidderShares = netOf(loan, "bidder", "GATED");
       return bidderShares !== "0" && bidderShares !== "-0"
@@ -439,7 +438,7 @@ function LoanPanel({
         from the receipts listed below.{" "}
         {isZeroAmount(factAmount(loan, "backstopAbsorbed"))
           ? null
-          : "The debt that moved to the backstop is the pool's bad_debt event in the settle receipt, turned into USDC at the pool's debt rate in the same receipt. "}
+          : "The debt that moved to the backstop comes from the pool's bad-debt record in the closing receipt, converted to USDC at the pool's debt rate in the same receipt. "}
         The shares are test shares (GATED). No real issuer, buyer or lender took
         part. No outside audit was done. Exported{" "}
         <time dateTime={evidence.exportedAt}>
@@ -624,10 +623,8 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
     units.has(unit as TokenUnit),
   ) as TokenUnit[];
   const clawbackBuyer = quoteLoans.loans.clawback.net.buyer?.amounts.USDC;
-  const lossRounded =
-    clawbackBuyer !== undefined
-      ? String(Math.round(Number(absoluteAmount(clawbackBuyer))))
-      : null;
+  const loss = clawbackBuyer !== undefined ? absoluteAmount(clawbackBuyer) : null;
+  const clawbackFee = quoteLoans.loans.clawback.fee.amount;
   const repaidInFull = LOAN_ENDINGS.filter((ending) =>
     !isNegativeAmount(quoteLoans.loans[ending].net.lenders?.amounts.USDC),
   );
@@ -644,15 +641,28 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
       <div className="loan-section-head">
         <h2 id="loan-paid-title">Paid buyer</h2>
         <p>
-          One buyer was paid a fee to lock the reserve for each loan. These are
-          the quoted and held times and the net result for every party.
+          One buyer locked the reserve for each loan and was paid a fee. These
+          are the quoted and held times and the net result for every party.
+          This example is about shares that cannot be redeemed quickly, not a
+          daily money fund. The fee is paid in full when the loan opens and is
+          not refunded if the borrower repays early.
         </p>
       </div>
       <div className="loan-outcomes">
         <section className="loan-outcome-card" aria-label="Lenders in the paid loans">
           <div className="loan-outcome-kicker">What worked</div>
           {repaidInFull.length === LOAN_ENDINGS.length ? (
-            <p>The lenders were repaid in full.</p>
+            <>
+              <p>The lenders were repaid in full.</p>
+              <p>
+                The buyer was paid{" "}
+                {LOAN_ENDINGS.map(
+                  (ending) =>
+                    `${quoteLoans.loans[ending].fee.amount} USDC for a ${quoteLoans.loans[ending].daysHeld}-day loan`,
+                ).join(", ")}
+                .
+              </p>
+            </>
           ) : repaidInFull.length === 0 ? (
             <p>The lenders were not repaid in full on any paid loan.</p>
           ) : (
@@ -675,9 +685,13 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
         <section className="loan-outcome-card" aria-label="Buyer loss on take back">
           <div className="loan-outcome-kicker">What it cost</div>
           <p>
-            {lossRounded
-              ? `The buyer lost about ${lossRounded} USDC on the taken-back loan.`
-              : "The buyer lost the reserve on the taken-back loan."}
+            {loss
+              ? `The buyer was paid ${clawbackFee} USDC and lost ${loss} USDC on the taken-back loan. The fee does not price that risk. A real buyer would need a legal claim on the borrower or limits on the issuer.`
+              : "The buyer lost the reserve on the taken-back loan and was paid no fee for it."}
+          </p>
+          <p>
+            If the share price falls enough for a liquidation, anyone can close
+            the loan and the buyer gets all the shares for the debt.
           </p>
         </section>
       </div>
@@ -702,13 +716,15 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
               return (
                 <tr key={ending}>
                   <th scope="row">{ENDING_LABELS[ending]}</th>
-                  <td>
+                  <td data-label="Fee">
                     {loan.fee.amount} {loan.fee.unit}
                   </td>
-                  <td>{loan.daysQuoted}</td>
-                  <td>{loan.daysHeld}</td>
+                  <td data-label="Days quoted">{loan.daysQuoted}</td>
+                  <td data-label="Days held">{loan.daysHeld}</td>
                   {parties.map((party) => (
-                    <td key={party}>{formatNetLine(loan.net[party], orderedUnits)}</td>
+                    <td key={party} data-label={partyLabel(party)}>
+                      {formatNetLine(loan.net[party], orderedUnits)}
+                    </td>
                   ))}
                 </tr>
               );
@@ -833,7 +849,7 @@ export default function LoanEvidencePage({
         : null,
   );
   const header = (
-    <header className="site-header">
+    <header className="site-header loan-evidence-header">
       <div className="header-inner">
         <a className="brand" href="/" aria-label="Perihelion home">
           <LogoMark />
@@ -843,13 +859,16 @@ export default function LoanEvidencePage({
           </div>
         </a>
         <div className="header-status">
+          <a className="header-evidence" href="/security">
+            Security
+          </a>
+          <a className="header-evidence" href="/docs">
+            Docs
+          </a>
           <a className="btn btn-small btn-header" href="/app">
             Loan console
           </a>
         </div>
-      </div>
-      <div className="header-links">
-        <QuickLinks current="evidence" />
       </div>
     </header>
   );

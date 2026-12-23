@@ -137,6 +137,7 @@ async function loadPage() {
     }
     const { Buffer } = await import("buffer");
     (window as Window & { Buffer?: typeof Buffer }).Buffer ??= Buffer;
+    import.meta.glob("./sandbox/sandbox.css", { eager: true });
     const loaded = (await loadPage()) as { default: ComponentType };
     const Sandbox = loaded.default;
     return (

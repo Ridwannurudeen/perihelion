@@ -39,7 +39,10 @@ describe("freeze comparison copy", () => {
       "A separate test shows the covered borrower can still repay during a freeze.",
     );
     const economics = renderToStaticMarkup(createElement(Economics));
-    expect(economics).toContain("repay_succeeds_with_escrow_deauthorized");
+    expect(economics).toContain(
+      "the borrower could still repay the covered loan after the issuer revoked the escrow’s share approval",
+    );
+    expect(economics).not.toContain("repay_succeeds_with_escrow_deauthorized");
   });
 
   it("carries the repayment qualification in the full rules", () => {
@@ -71,7 +74,7 @@ describe("settle rule copy matches the frozen contracts", () => {
     expect(how).not.toContain("no debt and no collateral");
 
     const economics = renderToStaticMarkup(createElement(Economics));
-    expect(economics).toContain("pulls the whole max_topup once");
+    expect(economics).toContain("pulls the whole max top-up once");
     expect(economics).toContain("refunds the unused part");
     expect(economics).toContain("at least 200 ledgers old");
     expect(economics).toContain("reserved for the borrower");
@@ -86,7 +89,7 @@ describe("settle rule copy matches the frozen contracts", () => {
       "fourteen_decimal_oracle_lets_dust_auction_restart_and_settle",
     ]) {
       expect(security).toContain(gateTest);
-      expect(economics).toContain(gateTest);
+      expect(economics).not.toContain(gateTest);
     }
   });
 });

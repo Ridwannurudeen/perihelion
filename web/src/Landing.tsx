@@ -14,53 +14,6 @@ import LiveProof from "./LiveProof";
 import { LoanProof } from "./components/LoanProof";
 import { PricePanel } from "./components/PricePanel";
 
-const steps = [
-  [
-    "A buyer locks cash.",
-    "The USDC goes into a separate contract for one loan. Once the loan opens, the buyer cannot take it back early.",
-  ],
-  [
-    "The borrower puts in shares.",
-    "The shares stay in that contract. Blend receives a receipt as collateral and lends USDC to the borrower.",
-  ],
-  [
-    "The borrower can repay at any time.",
-    "The buyer gets their cash back and the borrower gets their shares back.",
-  ],
-  [
-    "If the borrower does not repay, the buyer's cash can.",
-    "Once the loan is due, anyone can close it. This works even if the issuer has frozen or taken back the shares. If the cash falls short, whoever closes the loan pays the difference.",
-  ],
-];
-
-const guarantees: Array<{ claim: string; href: string }> = [
-  {
-    claim: "With the shares frozen, the buyer's cash still repaid the loan.",
-    href: "/security#experiment_a_frozen_escrow_settlement_and_recovery",
-  },
-  {
-    claim: "With the shares taken back, the buyer's cash still repaid the loan.",
-    href: "/security#clawback_on_one_loan_is_isolated",
-  },
-  {
-    claim:
-      "A buyer cannot block a loan from closing, even after losing the issuer's approval.",
-    href: "/security#revoked_buyer_cannot_block_settlement",
-  },
-  {
-    claim: "A buyer cannot take shares that are owed to the borrower.",
-    href: "/security#buyer_claim_excludes_deferred_borrower_gated",
-  },
-  {
-    claim: "A stranger cannot withdraw the receipt. Only approved accounts can.",
-    href: "/security#unauthorized_outsider_cannot_register_or_withdraw_note",
-  },
-  {
-    claim: "Early withdrawals cannot use shares that still back open loans.",
-    href: "/security#redeem_cannot_drain_unsettled_backing",
-  },
-];
-
 function Orbit() {
   const stage = useRef<HTMLDivElement>(null);
   const planet = useRef<SVGGElement>(null);
@@ -270,32 +223,28 @@ export default function Landing({
             or the borrower defaults.
           </p>
           <div className="intro-actions">
-            {sandboxReady ? (
-              <a className="launch" href={sandboxPath()}>
-                Freeze a loan yourself
-              </a>
-            ) : null}
             {loanEndingsReady ? (
-              <a
-                className={sandboxReady ? "trace-link" : "launch"}
-                href="/app?loan=frozen"
-              >
+              <a className="launch" href="/app?loan=frozen">
                 See the four loan endings
               </a>
             ) : loansHaveRun ? (
-              <a
-                className={sandboxReady ? "trace-link" : "launch"}
-                href="/status#trace"
-              >
+              <a className="launch" href="/status#trace">
                 See the recorded loans
               </a>
-            ) : null}
-            <a className="trace-link" href="#live-proof">
-              Try the live contracts
-            </a>
-            <a className="trace-link" href="#mechanism">
-              How it works
-            </a>
+            ) : (
+              <a className="launch" href="#proof">
+                See what is proven
+              </a>
+            )}
+            {sandboxReady ? (
+              <a className="trace-link" href={sandboxPath()}>
+                Freeze a loan yourself
+              </a>
+            ) : (
+              <a className="trace-link" href="#live-proof">
+                Try the live contracts
+              </a>
+            )}
           </div>
           <p className="intro-note">
             {publicLoans
@@ -308,115 +257,46 @@ export default function Landing({
 
       <LoanProof view={loanView} />
 
-      <section className="chapter" id="mechanism">
-        <h2>Every loan starts with a buyer</h2>
-        <div>
-          <ol>
-            {steps.map(([title, detail]) => (
-              <li key={title}>
-                <h3>{title}</h3>
-                <p>{detail}</p>
-              </li>
-            ))}
-          </ol>
-          <p className="steps-note">
-            Loans can also be closed during a liquidation. If the lending pool
-            itself is paused, closing may have to wait.{" "}
-            <a href="/how-it-works">Full rules</a>
-          </p>
-        </div>
-      </section>
-
       <LiveProof />
 
-      <section className="chapter" id="why">
-        <h2>Why it matters</h2>
-        <div>
-          <p>
-            Many companies that issue tokens on Stellar keep control of them
-            after the sale. Of the seven issuers we checked, two required
-            approval before a new holder could receive tokens, six could revoke
-            access and five could take tokens back.
-          </p>
-          <p>
-            That control is often there for legal reasons, but it makes the
-            tokens hard to lend against. On 21 December 2026 there was about
-            $4.9 billion of real-world assets on Stellar, held by about 24,300
-            accounts. On 19 December 2026 we found about $8,800 of it in
-            Blend&apos;s priced balances.
-          </p>
-          <a href="/market#authorization">See the sources</a>
-        </div>
-      </section>
-
-      <section className="chapter" id="buyer">
+      <section className="chapter compact" id="buyer">
         <h2>Why would a buyer do this?</h2>
         <div>
           <p>
-            A buyer who wants the shares can commit to them in advance. If the
-            loan is not repaid, the buyer&apos;s cash pays the debt and the
-            buyer can receive the shares, once the issuer allows it.
+            A buyer commits cash in advance and receives the shares if the loan
+            is not repaid and the issuer allows it. If the issuer takes the
+            shares back, the buyer loses the cash and gets no shares.{" "}
+            {loanView.available && loanView.evidence?.quoteLoans
+              ? "The paid-buyer results are in the loan evidence."
+              : "Today the buyer earns no fee when a loan is repaid. We have tested a paid version in local tests only. It is not deployed."}{" "}
+            <a href="/economics">See worked examples</a>
           </p>
-          {loanView.available && loanView.evidence?.quoteLoans ? (
-            <p>
-              The core contracts charge no fee when a loan is repaid. The paid
-              buyer results are in the loan evidence.
-            </p>
-          ) : (
-            <p>
-              There is a real risk. If the issuer takes the shares back, the
-              buyer loses the cash used and gets no shares. Today the buyer
-              earns no fee when a loan is repaid. We have tested a paid version
-              in local tests only. It is not deployed.
-            </p>
-          )}
-          <a href="/economics">See worked examples</a>
         </div>
       </section>
 
-      <section className="chapter" id="tests">
-        <h2>What we checked</h2>
+      <section className="chapter compact" id="tests">
+        <h2>Where the detail is</h2>
         <div>
-          <ul>
-            {guarantees.map(({ claim, href }) => (
-              <li key={claim}>
-                {claim} <a href={href}>See the test</a>
-              </li>
-            ))}
-          </ul>
           <p>
-            Each of these has an automated local test against Blend&apos;s own
-            contract code.
+            Local tests check repayment, frozen and taken-back shares, isolated
+            losses and redemption limits. No outside audit has been done.{" "}
+            <a href="/security">See what the tests prove</a>
+          </p>
+          <p>
+            {publicLoanEvidence
+              ? "The four covered loan endings have run on Stellar testnet. Every transaction is public."
+              : loansHaveRun
+                ? `${loanCount} covered ${loanCount === 1 ? "loan has" : "loans have"} run on Stellar testnet. Every transaction is public.`
+                : "The lending pool, receipt contract and share delivery tool are on Stellar testnet. Four covered loans are next."}{" "}
+            <a href="/status">See testnet status</a>. Seven issuers checked,
+            and how much reaches Blend.{" "}
+            <a href="/market#authorization">See the market and the sources</a>.
           </p>
         </div>
       </section>
 
       <PricePanel data={panel} />
 
-      <section className="chapter" id="real">
-        <h2>What is real today</h2>
-        <div>
-          <p>
-            {publicLoanEvidence
-              ? "The four covered loan endings have run on Stellar testnet. Every transaction is public."
-              : loansHaveRun
-                ? `${loanCount} covered ${loanCount === 1 ? "loan has" : "loans have"} run on Stellar testnet. Every transaction is public.`
-                : "The lending pool, receipt contract and share delivery tool are on Stellar testnet. Next, we will run four covered loans there: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back."}
-          </p>
-          <p>
-            Blend&apos;s contract code is unmodified. Everything around it is a
-            test: the shares and USDC have no value, we set the prices
-            ourselves, and our team holds the keys to every account. No issuer,
-            buyer or outside user has signed up. No outside audit has been done.
-          </p>
-          {loanEndingsReady ? (
-            <p>
-              <a href="/app?loan=frozen">See each loan ending with its transactions</a>
-            </p>
-          ) : null}
-          <a href="/status#schedule">See the plan</a>
-        </div>
-      </section>
     </main>
   );
 }

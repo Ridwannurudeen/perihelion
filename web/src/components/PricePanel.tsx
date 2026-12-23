@@ -19,6 +19,13 @@ export function PricePanel({ data }: { data: PricePanelData | null }) {
         <p className="price-note">
           <span className="price-label">{data.label} test</span> {data.note}
         </p>
+        <p className="price-setup">
+          {data.setup.shares.toLocaleString("en-US")} shares, a{" "}
+          {data.setup.loan} loan and a {data.setup.reserve} buyer reserve for{" "}
+          {data.setup.maturityDays} days. First share price{" "}
+          {data.setup.firstPrice}. Share price source: {data.setup.shareSource}.
+          Cash price sources: {data.setup.cashSources}.
+        </p>
         <p>
           Two equal loans on the same shares and feed: a plain Blend loan and a
           covered loan with the buyer&apos;s cash locked first. The covered loan
@@ -39,12 +46,15 @@ export function PricePanel({ data }: { data: PricePanelData | null }) {
                 <tr key={event.event}>
                   <th scope="row">
                     <span className="price-event-name">{event.event}</span>
-                    <span className="price-feed-status">{event.feedStatus}</span>
+                    <span className="price-feed-status">
+                      {event.feedStatus}
+                      {event.price !== null ? `, price ${event.price}` : ""}
+                    </span>
                   </th>
-                  <td>
+                  <td data-label="Plain Blend loan">
                     <Outcome outcome={event.plain} />
                   </td>
-                  <td>
+                  <td data-label="Covered loan">
                     <Outcome outcome={event.covered} />
                   </td>
                 </tr>

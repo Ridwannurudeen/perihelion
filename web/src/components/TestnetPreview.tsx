@@ -463,8 +463,8 @@ export function TestnetPreview({
                 <>
                   <p className="testnet-note">
                     Blend stores the update in temporary storage as{" "}
-                    <code>ResInit(NOTE)</code> with a 7-day timestamp timelock.
-                    Until it unlocks, NOTE is not a reserve. The cover also
+                    a seven-day timelock. Until it unlocks, NOTE is not a
+                    reserve. The cover also
                     needs a pool whose price oracle has at least 14 decimals
                     {overview.oracle.decimals !== null
                       ? `; this feed reports ${overview.oracle.decimals}`

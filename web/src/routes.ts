@@ -2,7 +2,7 @@ export const pages = {
   "/how-it-works": [
     "How it works",
     "A covered loan",
-    "A buyer locks USDC before a borrower draws funds. Follow the loan through repayment, liquidation and redemption of `NOTE`.",
+    "A buyer locks USDC before a borrower draws funds. Follow the loan through repayment, liquidation and redemption of the receipt token.",
   ],
   "/security": [
     "Security",
@@ -12,7 +12,7 @@ export const pages = {
   "/economics": [
     "Economics",
     "Buyer economics",
-    "A buyer earns no pool interest on the reserve. See what comes back in USDC and GATED when a loan is repaid or settled.",
+    "A buyer earns no pool interest on the reserve. See what comes back in USDC and shares when a loan is repaid or settled.",
   ],
   "/market": [
     "Market",
@@ -49,7 +49,7 @@ export const routes = {
   "/app": [
     "Open app",
     "Loan console",
-    "Explore covered loans and title mode on Stellar testnet or a local network.",
+    "Explore covered loans and share delivery on Stellar testnet or a local network.",
   ],
 } as const;
 

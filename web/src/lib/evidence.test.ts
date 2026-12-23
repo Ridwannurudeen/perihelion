@@ -668,10 +668,8 @@ describe("generated evidence parser", () => {
     expect(rendered).toContain(
       `href="https://stellar.expert/explorer/testnet/tx/${HASH_A}"`,
     );
-    expect(rendered).toContain("make verify-demo");
-    expect(rendered).toContain(
-      "receipts, token movements and on-chain state have been checked by the read-only verifier.",
-    );
+    expect(rendered).toContain("recomputes a recorded run from its receipts");
+    expect(rendered).toContain("This recorded testnet run has been checked that way.");
     expect(rendered).not.toContain(
       "not yet on a recorded testnet covered-market run",
     );
@@ -757,7 +755,7 @@ describe("generated evidence parser", () => {
       "Validated, matching-network evidence records Loan A repayment",
     );
     expect(rendered).toContain(
-      "The reserve is applied, the escrow code, governor and cover are deployed",
+      "The reserve is applied and the escrow, governor and cover contracts are deployed",
     );
     expect(rendered).toContain(
       "The covered loan flow is recorded in the verified testnet evidence above.",
@@ -792,14 +790,12 @@ describe("generated evidence parser", () => {
       "Validated, matching-network evidence records",
     );
     expect(rendered).toContain(
-      "The reserve is applied, the escrow code, governor and cover are deployed",
+      "The reserve is applied and the escrow, governor and cover contracts are deployed",
     );
     expect(rendered).toContain(
       "The covered loan flow is recorded in the verified testnet evidence above.",
     );
-    expect(rendered).toContain(
-      "receipts, token movements and on-chain state have been checked by the read-only verifier.",
-    );
+    expect(rendered).toContain("This recorded testnet run has been checked that way.");
     expect(rendered).not.toContain("The team must then apply the reserve");
     expect(rendered).not.toContain("have run on a local network only");
     expect(rendered).not.toContain(
@@ -825,10 +821,10 @@ describe("generated evidence parser", () => {
       "Not recorded in the evidence file. Live state is read on the app preview.",
     );
     expect(rendered).toContain(
-      "The issuer must authorize the cover on GATED before origination.",
+      "The issuer must approve the cover for the test shares before a loan can open.",
     );
     expect(rendered).toContain(
-      "Waits on a pool with a price feed of at least 14 decimals",
+      "Waits on a new pool with a price feed of at least 14 decimal places",
     );
     expect(rendered).toContain("The demonstration is pending");
     expect(rendered).toContain("evidence is for local, not testnet");
@@ -837,7 +833,7 @@ describe("generated evidence parser", () => {
     expect(rendered).not.toContain("Authorized. The issuer authorized");
     expect(rendered).not.toContain("Originated. Loan A");
     expect(rendered).toContain(
-      "so with these contracts it cannot run a covered loan. Covered loans will run on a new pool with a price feed of at least 14 decimals.",
+      "so these contracts cannot run a covered loan on it. Covered loans will run on a new pool with a price feed of at least 14 decimal places.",
     );
     expect(rendered).toContain(
       "The covered loan flow and keeper have run on a local network only",
@@ -856,10 +852,7 @@ describe("generated evidence parser", () => {
       createElement(Status, { rawEvidence: testnetComplete as unknown }),
     );
     expect(rendered).toContain(
-      "Testing the issuer controller contract with GATED and the actual cover on testnet remains open.",
-    );
-    expect(rendered).not.toContain(
-      "Testing issuer authorization with GATED and the actual cover on testnet remains open.",
+      "Testing the issuer controller with the real share asset and the actual cover on testnet remains open.",
     );
   });
 

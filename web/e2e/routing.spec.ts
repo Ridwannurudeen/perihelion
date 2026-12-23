@@ -142,10 +142,8 @@ test("public navigation reaches real routes, sections and deployment files", asy
     ).toBeVisible();
     titles.add(await page.title());
     if (path !== "/app") {
-      await expect(page.locator('nav [aria-current="page"]')).toHaveAttribute(
-        "href",
-        path,
-      );
+      const current = page.locator('header [aria-current="page"], footer [aria-current="page"]').first();
+      await expect(current).toHaveAttribute("href", path);
       const origin = new URL(page.url()).origin;
       await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
         "href",
@@ -230,6 +228,37 @@ test("phone menus reach articles and their sections", async ({ page }) => {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
+});
+
+test("phone menu opens and closes with keyboard and touch", async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 375, height: 812 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await context.newPage();
+  await page.goto("/");
+  const menu = page.locator('nav[aria-label="Main"] > button');
+  const menuBox = page.locator("#menu");
+  await menu.focus();
+  await page.keyboard.press("Enter");
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await expect(menuBox).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await expect(menu).toBeFocused();
+  await expect(menuBox).toBeHidden();
+  await menu.tap();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await expect(menuBox).toBeVisible();
+  const close = page.getByRole("button", { name: "Close" });
+  await close.tap();
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await expect(menuBox).toBeHidden();
+  const links = await menuBox.locator("a").count();
+  expect(links).toBeLessThanOrEqual(6);
+  expect(await menuBox.locator('a[href="/app?loan=frozen"]').count()).toBe(1);
+  await context.close();
 });
 
 test("public pages stay usable when testnet and the deployment file do not answer", async ({

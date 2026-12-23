@@ -100,6 +100,14 @@ const modules = import.meta.glob("../feed/side-by-side.json", { eager: true });
 
 /** The panel stays hidden until the price feed lane's data file exists. */
 export function embeddedPricePanel(): PricePanelData | null {
+  try {
+    if (typeof __PRICE_PANEL_FIXTURE__ !== "undefined" && __PRICE_PANEL_FIXTURE__ !== null) {
+      const fixture = parsePricePanel(__PRICE_PANEL_FIXTURE__);
+      if (fixture) return fixture;
+    }
+  } catch {
+    // A build without the fixture define (tests) falls back to the real file.
+  }
   for (const entry of Object.values(modules)) {
     const value =
       isRecord(entry) && "default" in entry ? entry.default : entry;

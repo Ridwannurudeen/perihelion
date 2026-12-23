@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { availableRoutes, pages, type Article, type Route } from "./routes";
 import { LogoMark } from "./components/icons";
-import { QuickLinks } from "./components/QuickLinks";
 import { sandboxAvailable } from "./lib/site-features";
 import { Inline } from "./Inline";
 import "./landing.css";
@@ -64,6 +63,7 @@ function Reader({ route, children }: { route: Article; children: ReactNode }) {
       </header>
       <aside aria-label="On this page">
         <button
+          type="button"
           aria-controls="contents"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
@@ -88,6 +88,42 @@ function Reader({ route, children }: { route: Article; children: ReactNode }) {
       </aside>
       <article ref={article}>{children}</article>
     </main>
+  );
+}
+
+interface NavLink {
+  href: string;
+  label: string;
+}
+
+const MAIN_MENU_ORDER = [
+  "/app?loan=frozen",
+  "/how-it-works",
+  "/security",
+  "/economics",
+  "/docs",
+  "/try",
+  "/market",
+  "/status",
+] as const;
+
+function navLinks(sandbox: boolean): NavLink[] {
+  const routes = availableRoutes(sandbox);
+  const routeLinks = Object.entries(routes)
+    .filter(([url]) => url !== "/app" && url !== "/")
+    .map(([url, [label]]) => ({ href: url, label }));
+  const evidence: NavLink = {
+    href: "/app?loan=frozen",
+    label: "Loan evidence",
+  };
+  const all: NavLink[] = [evidence, ...routeLinks];
+  const order = new Map<string, number>(
+    MAIN_MENU_ORDER.map((href, index) => [href, index]),
+  );
+  return all.sort(
+    (a, b) =>
+      (order.get(a.href) ?? MAIN_MENU_ORDER.length) -
+      (order.get(b.href) ?? MAIN_MENU_ORDER.length),
   );
 }
 
@@ -133,20 +169,15 @@ export function Site({
       visibility.disconnect();
     };
   }, []);
-  const links = Object.entries(availableRoutes(sandbox))
-    .filter(([url]) => url !== "/app" && url !== "/")
-    .map(([url, [label]]) => (
-      <a key={url} href={url} aria-current={route === url ? "page" : undefined}>
-        {label}
-      </a>
-    ));
+  const links = navLinks(sandbox);
+  const menuLinks = links.slice(0, 6);
+  const current = (href: string) => route === href;
   return (
     <>
       <a className="skip-link" href="#content">
         Skip to content
       </a>
       <header className="mast">
-        <QuickLinks />
         <nav
           aria-label="Main"
           onKeyDown={(event) => {
@@ -163,13 +194,14 @@ export function Site({
           <a
             className="wordmark"
             href="/"
-            aria-current={route === "/" ? "page" : undefined}
+            aria-current={current("/") ? "page" : undefined}
           >
             <LogoMark size={42} />
             Perihelion
           </a>
           <button
             ref={toggle}
+            type="button"
             aria-expanded={open}
             aria-controls="menu"
             onClick={() => setOpen(!open)}
@@ -177,7 +209,16 @@ export function Site({
             {open ? "Close" : "Menu"}
           </button>
           <div id="menu" className={open ? "open" : ""}>
-            {links}
+            {menuLinks.map(({ href, label }) => (
+              <a
+                key={href}
+                href={href}
+                aria-current={current(href) ? "page" : undefined}
+                onClick={() => setOpen(false)}
+              >
+                {label}
+              </a>
+            ))}
           </div>
           <Launch />
         </nav>
@@ -192,7 +233,15 @@ export function Site({
           <LogoMark />
           Perihelion
         </a>
-        {links}
+        {links.map(({ href, label }) => (
+          <a
+            key={href}
+            href={href}
+            aria-current={current(href) ? "page" : undefined}
+          >
+            {label}
+          </a>
+        ))}
         {sourceRepoUrl() ? (
           <a href={sourceRepoUrl()}>Source</a>
         ) : null}

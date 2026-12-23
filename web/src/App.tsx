@@ -8,7 +8,6 @@ import {
   ReadinessStrip,
 } from "./components/DeploymentStates";
 import { Header, headerWalletPreviewMode, type AppTab } from "./components/Header";
-import { QuickLinks } from "./components/QuickLinks";
 import { LandingIntro } from "./components/LandingIntro";
 import LiveProof from "./LiveProof";
 import { LoanBoard } from "./components/LoanBoard";
@@ -883,12 +882,12 @@ function PerihelionApp({
           </>
         )}
         <footer className="site-footer">
-          <QuickLinks />
           <span>
             Perihelion demo on {networkLabel}. Ledger figures are read from the
             chain on load and refresh. Demonstration inputs are team-controlled:
             test assets, a mock price oracle, funded demo accounts and local or
-            wallet keys. Nothing here is mainnet.
+            wallet keys. Nothing here is mainnet.{" "}
+            <a href="/app?loan=frozen">Loan evidence</a>
           </span>
         </footer>
       </main>

@@ -271,6 +271,12 @@ export default defineConfig(async ({ command }) => {
   const loanEvidence = readLoanEvidence(release, testnetDeployment);
   if (release) requireEvidenceOnMarket(evidence, loanEvidence, deploymentText);
   const titleHistory = readTitleHistory(release, testnetDeployment);
+  const pricePanelFixture =
+    !release && process.env.PRICE_PANEL_FILE
+      ? JSON.parse(
+          readFileSync(path.resolve(process.env.PRICE_PANEL_FILE), "utf8"),
+        )
+      : null;
   return {
   build: {
     rolldownOptions: {
@@ -298,6 +304,7 @@ export default defineConfig(async ({ command }) => {
       command === "serve" || localDeployment,
     ),
     __SANDBOX_AVAILABLE__: JSON.stringify(sandboxAvailable),
+    __PRICE_PANEL_FIXTURE__: JSON.stringify(pricePanelFixture),
   },
   plugins: [
     react(),

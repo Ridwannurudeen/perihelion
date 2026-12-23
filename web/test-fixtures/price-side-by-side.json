@@ -1,0 +1,35 @@
+{
+  "label": "local",
+  "note": "Local test using contract code and prices copied from testnet on 23 December 2026.",
+  "setup": {"shares": 1000, "loan": "850 USDC", "reserve": "1000 USDC", "maturityDays": 30, "firstPrice": "1.04256899033360", "shareSource": "one test source carrying the USPC NAV copied from testnet", "cashSources": "two test cash sources within 1% of 1.00 USD"},
+  "events": [
+    {
+      "event": "normal price",
+      "price": "0.85",
+      "feedStatus": "live",
+      "plain": {"canClose": true, "when": "at maturity, while the price is live and the loan is unhealthy", "whoPays": "liquidator pays the pool and takes the borrower's shares"},
+      "covered": {"canClose": true, "when": "at maturity, by any caller", "whoPays": "buyer's reserve pays the pool; buyer takes the shares and bears any loss"}
+    },
+    {
+      "event": "ten times too high",
+      "price": "10.4256899033360",
+      "feedStatus": "above band, no price",
+      "plain": {"canClose": false, "when": "not while the price is refused; closes once the price returns (tested at maturity)", "whoPays": "liquidator pays the pool and takes the borrower's shares once the price returns"},
+      "covered": {"canClose": true, "when": "at maturity, even while the price is refused", "whoPays": "buyer's reserve pays the pool; buyer takes the shares and bears any loss"}
+    },
+    {
+      "event": "stopped feed",
+      "price": null,
+      "feedStatus": "stopped, no price",
+      "plain": {"canClose": false, "when": "not while the feed is stopped; closes once the price returns (tested at maturity)", "whoPays": "liquidator pays the pool and takes the borrower's shares once the price returns"},
+      "covered": {"canClose": true, "when": "at maturity, even while the feed is stopped", "whoPays": "buyer's reserve pays the pool; buyer takes the shares and bears any loss"}
+    },
+    {
+      "event": "stopped feed with frozen shares",
+      "price": null,
+      "feedStatus": "stopped with shares frozen, no price",
+      "plain": {"canClose": false, "when": "not while the feed is stopped; closes once the price returns (tested at maturity)", "whoPays": "liquidator pays the pool and takes the borrower's shares once the price returns"},
+      "covered": {"canClose": true, "when": "at maturity, even while the feed is stopped and the shares are frozen", "whoPays": "buyer's reserve pays the pool; buyer claims the shares after unfreeze and bears any loss"}
+    }
+  ]
+}

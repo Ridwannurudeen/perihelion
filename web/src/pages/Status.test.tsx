@@ -37,8 +37,9 @@ describe("status page plan and evidence states", () => {
       html.indexOf('id="trace"'),
     );
     expect(html).toContain(
-      "Four covered loans on a new pool with a 14-decimal price feed that we deploy ourselves from unmodified Blend v2 files: one repaid, one liquidated, one with its shares frozen, one with its shares taken back.",
+      "Four covered loans on a new pool with a more precise price feed",
     );
+    expect(html).toContain("one repaid, one liquidated, one with its shares frozen, one with its shares taken back.");
     expect(html).toContain("after the reserve unlock");
     expect(html).toContain("about 24 hours after the redemption request");
     expect(html).not.toContain("26 Dec");
@@ -60,7 +61,7 @@ describe("status page plan and evidence states", () => {
       "The receipt reserve on our first pool can be applied.",
     );
     expect(html).toContain(
-      "That pool&#x27;s price feed has 7 decimals and it lists the raw shares, so with these contracts it cannot run a covered loan. Covered loans will run on a new pool with a price feed of at least 14 decimals.",
+      "That pool&#x27;s price feed has only 7 decimal places and it lists the raw shares, so these contracts cannot run a covered loan on it. Covered loans will run on a new pool with a price feed of at least 14 decimal places.",
     );
     expect(html).not.toContain("Loan A (repayment)");
     expect(html).not.toContain("Loan B (liquidation)");

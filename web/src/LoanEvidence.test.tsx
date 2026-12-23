@@ -206,11 +206,13 @@ describe("loan evidence screen", () => {
     );
     expect(html).toContain("Local test data, not Stellar testnet.");
     expect(html).toContain("Test assets, a mock price, accounts run by our team.");
-    expect(html).toContain('aria-label="Key pages"');
-    expect(html).toContain('href="/app?loan=frozen" aria-current="page">Loan evidence</a>');
+    expect(html).not.toContain('aria-label="Key pages"');
+    expect(html).not.toContain("quick-links");
     expect(html).toContain('href="/security"');
     expect(html).toContain('href="/docs"');
-    const frozenTab = html.indexOf('href="/app?loan=frozen"');
+    expect(html).toContain('href="/app"');
+    const freezeTabStart = html.indexOf('class="loan-tabs"');
+    const frozenTab = html.indexOf('href="/app?loan=frozen"', freezeTabStart);
     const repaidTab = html.indexOf('href="/app?loan=repaid"');
     const liquidatedTab = html.indexOf('href="/app?loan=liquidated"');
     const clawbackTab = html.indexOf('href="/app?loan=clawback"');
@@ -316,7 +318,7 @@ describe("loan evidence screen", () => {
       `A stranger closes the loan. The locked cash repays ${absAmount(netAmount("liquidated", "buyer", "USDC"))} USDC of the debt, and Blend's backstop takes on the ${factAmount("liquidated", "backstopAbsorbed")} USDC still owed.`,
     );
     expect(liquidated).toContain(
-      "The debt that moved to the backstop is the pool's bad_debt event in the settle receipt, turned into USDC at the pool's debt rate in the same receipt.",
+      "The debt that moved to the backstop comes from the pool's bad-debt record in the closing receipt, converted to USDC at the pool's debt rate in the same receipt.",
     );
     expect(liquidated).toContain("Debt moved to the backstop");
     expect(liquidated).not.toMatch(/safety fund covered|absorbed|locked cash repays the lenders/i);
@@ -452,7 +454,10 @@ describe("loan evidence screen", () => {
     expect(shown).toContain("-849.88 USDC");
     expect(shown).toContain("The lenders were repaid in full.");
     expect(shown).toContain(
-      "The buyer lost about 850 USDC on the taken-back loan.",
+      "The buyer was paid 0.1413699 USDC and lost 849.88 USDC on the taken-back loan. The fee does not price that risk. A real buyer would need a legal claim on the borrower or limits on the issuer.",
+    );
+    expect(shown).toContain(
+      "If the share price falls enough for a liquidation, anyone can close the loan and the buyer gets all the shares for the debt.",
     );
   });
 

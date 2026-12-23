@@ -62,11 +62,18 @@ to turn on the footer source link.
 
 The build emits one `index.html` per route and a `404.html` page. `_redirects`
 lists every route explicitly and has no catch-all rewrite. The `/try` judge
-sandbox is built only when `src/sandbox/Sandbox.tsx` and its market data file
-(`market.testnet.json` for release builds, or `market.local.json` for local
-builds) exist; until then no `/try` page or link is published. The home page
-and every shell carry one-click links to the loan evidence, security page and
-docs, and each share image is labelled with its page heading.
+sandbox is built only when `src/sandbox/Sandbox.tsx`, its stylesheet and its market
+data file (`market.testnet.json` for release builds, or `market.local.json` for
+local builds) exist; until then no `/try` page or link is published. The site
+has one main menu with at most six entries, including Loan evidence; the rest
+of the routes link from the footer, and each share image is labelled with its
+page heading.
+
+Fixture builds for visual review only live in `web/test-fixtures/`.
+`LOAN_EVIDENCE_FILE` and `PRICE_PANEL_FILE` load them in non-release builds;
+release builds ignore the price fixture path and refuse local loan evidence.
+The fixture files are not bundled into the app; the price-panel unit test reads
+the price fixture from that folder.
 
 The web server must:
 

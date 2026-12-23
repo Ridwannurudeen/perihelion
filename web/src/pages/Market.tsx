@@ -231,22 +231,17 @@ export default function Market() {
           <a href="https://horizon.stellar.org/accounts?asset=WTGX:GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6">
             Horizon lists the accounts with a WTGX trustline
           </a>
-          ; the recorded scan is{" "}
-          {scanUrl ? (
-            <a href={scanUrl}>
-              <code>holder-scan-2026-12-22.json</code>
-            </a>
-          ) : (
-            <code>holder-scan-2026-12-22.json</code>
-          )}
-          . WisdomTree has not signed up.
+          ; the recorded account scan is also{" "}
+          {scanUrl ? <a href={scanUrl}>available here</a> : "in the repository"}.
+          WisdomTree has not signed up.
         </p>
         <p>
-          The distinction matters in a liquidation. In a local test with GATED
-          listed directly, an approved Blend pool took the tokens. An unapproved
-          bidder then won the collateral position and borrowed another 100 USDC
-          against it. The issuer could block withdrawal, but the bidder already
-          controlled the position inside Blend.
+          The distinction matters in a liquidation. In a local test where
+          Blend accepted the shares directly, an approved Blend pool took the
+          tokens. An unapproved bidder then won the collateral position and
+          borrowed another 100 USDC against it. The issuer could block
+          withdrawal, but the bidder already controlled the position inside
+          Blend.
         </p>
       </section>
       <section id="liquidators">
@@ -343,8 +338,9 @@ export default function Market() {
             Ascend received $1M
           </a>{" "}
           from the Stellar Development Foundation for its work on regulated
-          assets. It uses permissioned credit vaults built around ERC-3643.
-          Perihelion has no live deposits to compare with these markets.
+          assets. It uses restricted credit vaults built on a token standard
+          for regulated assets. Perihelion has no live deposits to compare with
+          these markets.
         </p>
       </section>
       <section id="approach">
@@ -353,21 +349,20 @@ export default function Market() {
           Perihelion asks a buyer to commit USDC to a specific loan before the
           borrower draws funds. That is reserve cash for conditional settlement
           and recovery, not a guaranteed exit price. The borrower can repay at
-          any time; anyone else can call <code>settle</code> once a liquidation
-          auction is live, the loan matures, or the loan has no debt left,
-          subject to funding and pool state. On an on-ice or frozen pool,
-          ordinary exits with a live auction wait during elapsed ledgers
-          201–499. The caller signs a constant max top-up; the contract pulls
-          the whole limit and refunds the unused part, and the caller has no
-          on-chain right to reimbursement.
+          any time; anyone else can close the loan once a liquidation auction is
+          live, the loan matures, or the loan has no debt left, if funding and
+          pool state allow. On an on-ice or frozen pool, ordinary exits with a
+          live auction wait between 201 and 499 elapsed ledgers. The caller
+          signs a maximum top-up; the contract pulls the whole limit and refunds
+          the unused part, and the caller has no legal right to reimbursement.
         </p>
         <p>
-          GATED stays in escrow. Blend sees only NOTE, a restricted receipt.
-          Anyone can fill the auction on unmodified Blend v2. To withdraw NOTE
-          and redeem for a share of pooled GATED, a holder needs issuer approval
-          and registration. A liquidation fill does not eliminate debt: it
-          moves matching debt to the bidder and can move residual debt to
-          Blend’s backstop. See{" "}
+          The restricted shares stay in escrow. Blend sees only a restricted
+          receipt token called NOTE. Anyone can fill the auction on unmodified
+          Blend v2. To withdraw NOTE and redeem it for a share of pooled shares,
+          a holder needs issuer approval and registration. A liquidation fill
+          does not eliminate debt: it moves matching debt to the bidder and can
+          move residual debt to Blend’s backstop. See{" "}
           <a href="/how-it-works">how settlement and redemption work</a>.
         </p>
       </section>
@@ -384,17 +379,18 @@ export default function Market() {
           identify pricing, approved liquidation participants and dependable
           redemption as barriers. Even assets without approval requirements have
           little visible use on Blend. A reserve cannot correct a bad price.
-          Perihelion still uses a mock oracle and has no production price guard.
+          Perihelion still uses a test price source and has no production
+          safeguard on prices.
         </p>
         <p>
           We have no issuer commitment, no regulated issuer integration and no
           confirmed reserve buyer. We demonstrate an issuer-controlled test
           asset and publish integration assessments for WisdomTree and Spiko.
           Issuers must approve the cover, each escrow and each redeemer, and can
-          still take back assets; losses from an unsynchronized escrow enter the
-          shared rate only after sync. Buyers lock cash for one loan at a time
-          and earn no interest. The <a href="/economics">buyer examples</a> show
-          when that trade can lose money.
+          still take back assets; losses from an unsynchronised escrow enter the
+          shared rate only after it is synchronised. Buyers lock cash for one
+          loan at a time and earn no interest. The <a href="/economics">buyer
+          examples</a> show when that trade can lose money.
         </p>
         <p>
           In local tests we froze the shares behind two loans during a

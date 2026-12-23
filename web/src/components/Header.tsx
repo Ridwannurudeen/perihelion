@@ -6,7 +6,6 @@ import {
 } from "../lib/deployment";
 import type { WalletApi } from "../lib/useWallet";
 import { LogoMark, RefreshIcon } from "./icons";
-import { QuickLinks } from "./QuickLinks";
 import { WalletControl, type WalletPreviewMode } from "./WalletControl";
 
 export type AppTab = "loans" | "title";
@@ -92,6 +91,9 @@ export function Header({
         ) : null}
 
         <div className="header-status">
+          <a className="header-evidence" href="/app?loan=frozen">
+            Loan evidence
+          </a>
           {onNetworkChange ? (
             <div
               className="network-switch"
@@ -148,9 +150,6 @@ export function Header({
             </button>
           ) : null}
         </div>
-      </div>
-      <div className="header-links">
-        <QuickLinks />
       </div>
     </header>
   );

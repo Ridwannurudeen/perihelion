@@ -40,17 +40,18 @@ describe("header network switch", () => {
     expect(html).not.toContain(">Title mode<");
   });
 
-  it("puts loan evidence, security and docs one click from the console", () => {
+  it("links loan evidence in the console header without a second bar", () => {
     const html = renderToStaticMarkup(
       createElement(Header, {
         network: "testnet",
         onNetworkChange: () => undefined,
       }),
     );
-    expect(html).toContain('aria-label="Key pages"');
+    expect(html).not.toContain('aria-label="Key pages"');
+    expect(html).not.toContain("quick-links");
+    expect(html).not.toContain("header-links");
     expect(html).toContain('href="/app?loan=frozen"');
-    expect(html).toContain('href="/security"');
-    expect(html).toContain('href="/docs"');
+    expect(html).toContain(">Loan evidence<");
   });
 });
 

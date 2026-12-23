@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { embeddedPricePanel, parsePricePanel } from "./price-panel";
 
@@ -33,6 +34,20 @@ describe("price panel data", () => {
     const parsed = parsePricePanel(valid);
     expect(parsed?.events[0].covered.canClose).toBe(true);
     expect(parsed?.events[0].price).toBeNull();
+  });
+
+  it("accepts the price feed lane's side-by-side fixture", () => {
+    const fixture = JSON.parse(
+      readFileSync(
+        new URL("../../test-fixtures/price-side-by-side.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    const parsed = parsePricePanel(fixture);
+    expect(parsed?.label).toBe("local");
+    expect(parsed?.events).toHaveLength(4);
+    expect(parsed?.events[3].event).toBe("stopped feed with frozen shares");
+    expect(parsed?.setup.firstPrice).toBe("1.04256899033360");
   });
 
   it("rejects incomplete or malformed data instead of showing a partial panel", () => {

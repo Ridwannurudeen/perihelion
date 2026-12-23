@@ -235,6 +235,13 @@ dt {
 footer {
   border-top: 1px solid var(--rule);
 }
+.chapter.compact {
+  padding-block: clamp(28px, 3.4vw, 52px);
+  font-size: 1rem;
+}
+.chapter.compact h2 {
+  font-size: clamp(1.5rem, 2.5vw, 2.2rem);
+}
 h2 {
   font-size: clamp(2.4rem, 4.2vw, 4rem);
   line-height: 1.07;
@@ -918,37 +925,6 @@ footer [aria-current] {
   }
 }
 
-/* ------------------------------------------------------------ key links */
-
-.quick-links {
-  width: min(86%, 1240px);
-  margin-inline: auto;
-  padding-block: 6px 10px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 18px;
-  font-size: 0.88rem;
-  border-bottom: 1px solid var(--rule);
-}
-.quick-links a {
-  min-height: 34px;
-  padding: 4px 0;
-  color: var(--ink);
-  text-decoration: underline;
-  text-decoration-color: transparent;
-  text-underline-offset: 4px;
-}
-.quick-links a:hover,
-.quick-links a:focus-visible {
-  color: var(--accent);
-  text-decoration-color: currentColor;
-}
-.quick-links a[aria-current="page"] {
-  color: var(--accent);
-  text-decoration-color: currentColor;
-}
-
 /* ------------------------------------------------------------ proof and limits */
 
 .proof-section {
@@ -1089,6 +1065,11 @@ footer [aria-current] {
 .price-note {
   color: var(--ink-soft);
 }
+.price-setup {
+  font-size: 0.94rem;
+  color: var(--muted);
+  margin-top: 10px;
+}
 .price-label {
   display: inline-block;
   margin-right: 6px;
@@ -1149,9 +1130,6 @@ footer [aria-current] {
   }
 }
 @media (max-width: 740px) {
-  .quick-links {
-    width: 89%;
-  }
   .intro {
     padding-block: 18px 10px;
   }
@@ -1183,11 +1161,38 @@ footer [aria-current] {
   .limits-panel {
     padding: 18px;
   }
-  .price-table {
-    font-size: 0.9rem;
+  .price-table,
+  .price-table tbody,
+  .price-table tr,
+  .price-table th,
+  .price-table td {
+    display: block;
+    width: 100%;
+  }
+  .price-table thead {
+    display: none;
+  }
+  .price-table tr {
+    border-bottom: 1px solid var(--rule);
+    padding: 12px 0;
   }
   .price-table th,
   .price-table td {
-    padding: 10px 7px;
+    border: 0;
+    padding: 4px 0;
+    text-align: left;
+  }
+  .price-table td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .price-table-scroll {
+    overflow-x: visible;
   }
 }
