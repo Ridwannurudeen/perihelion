@@ -638,6 +638,21 @@ export async function approveOpenLoanAsBorrower(
   };
 }
 
+/** Next step after a refused open_loan; the borrower approval is already spent. */
+export function openLoanHint(decoded: DecodedError): string | undefined {
+  const refused =
+    decoded.kind === "unknown" && /status ERROR/.test(decoded.raw);
+  if (
+    (decoded.kind === "host" && decoded.errorName === "Auth.InvalidInput") ||
+    (refused && /txBadSeq/.test(decoded.raw))
+  ) {
+    return "The borrower approval expired or the buyer account sent another transaction since. Ask the borrower to approve again, then open the loan.";
+  }
+  return refused
+    ? "The network refused the buyer's transaction. Check the error code and fix the cause, then ask the borrower to approve again."
+    : undefined;
+}
+
 /**
  * Submit a prepared open_loan using the borrower's already-signed
  * authorization and the buyer's envelope signature. The approval must match

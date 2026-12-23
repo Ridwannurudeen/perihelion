@@ -81,6 +81,7 @@ describe("landing links", () => {
     expect(html).toContain("Today the buyer earns no fee when a loan is repaid.");
     expect(html).toContain("We have tested a paid version in local tests only. It is not deployed.");
     expect(html).toContain("What is real today");
+    expect(html).toContain("No outside audit has been done.");
     expect(html).toContain("Next, we will run four covered loans there: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back.");
     expect(html).toContain("With the shares frozen, the buyer&#x27;s cash still repaid the loan.");
     expect(html).toContain("With the shares taken back, the buyer&#x27;s cash still repaid the loan.");

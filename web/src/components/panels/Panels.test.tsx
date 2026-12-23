@@ -28,6 +28,7 @@ function context(input: {
   active: FullSigner;
   other: FullSigner | null;
   withFundedLoan?: boolean;
+  loanStatus?: "Funded" | "Open" | "Settled";
 }): ConsoleContext {
   const signersByRole = {
     borrower: input.role === "borrower" ? input.active : input.other,
@@ -55,7 +56,7 @@ function context(input: {
   const loan = input.withFundedLoan
     ? {
         escrow: ESCROW,
-        status: "Funded",
+        status: input.loanStatus ?? "Funded",
         loan: {
           borrower: BORROWER,
           buyer: BUYER,
@@ -108,6 +109,12 @@ function context(input: {
   } as unknown as ConsoleContext;
 }
 
+function buttonTag(html: string, label: string): string {
+  const tag = html.match(new RegExp(`<button[^>]*>(?=${label}</button>)`))?.[0];
+  if (!tag) throw new Error(`No "${label}" button was rendered.`);
+  return tag;
+}
+
 describe("two extension roles guard", () => {
   it("shows the shared guidance in both panels and disables the action", () => {
     const buyerActive = signer(BUYER, "freighter");
@@ -120,6 +127,20 @@ describe("two extension roles guard", () => {
       createElement(BuyerPanel, { ctx: buyerCtx, onLoanOpened: () => undefined }),
     );
     expect(buyerHtml).toContain(EXTENSION_ROLE_CONFLICT_MESSAGE);
+    expect(buttonTag(buyerHtml, "Borrower approves terms")).toContain('disabled=""');
+    const localBorrowerHtml = renderToStaticMarkup(
+      createElement(BuyerPanel, {
+        ctx: context({
+          role: "buyer",
+          active: buyerActive,
+          other: signer(BORROWER, "local"),
+        }),
+        onLoanOpened: () => undefined,
+      }),
+    );
+    expect(buttonTag(localBorrowerHtml, "Borrower approves terms")).not.toContain(
+      'disabled=""',
+    );
 
     const borrowerActive = signer(BORROWER, "freighter");
     const borrowerCtx = context({
@@ -132,6 +153,7 @@ describe("two extension roles guard", () => {
       createElement(BorrowerPanel, { ctx: borrowerCtx }),
     );
     expect(borrowerHtml).toContain(EXTENSION_ROLE_CONFLICT_MESSAGE);
+    expect(buttonTag(borrowerHtml, "Open loan")).toContain('disabled=""');
   });
 
   it("disables borrower open without the buyer key and names the buyer who will sign", () => {
@@ -144,6 +166,7 @@ describe("two extension roles guard", () => {
     expect(missing).toContain(
       "The buyer must co-sign this draw. This browser does not hold the buyer key; set it on the Buyer role.",
     );
+    expect(buttonTag(missing, "Open loan")).toContain('disabled=""');
 
     const held = renderToStaticMarkup(
       createElement(BorrowerPanel, {
@@ -158,5 +181,26 @@ describe("two extension roles guard", () => {
     expect(held).toContain(
       `The buyer ${BUYER} will sign this exact draw with this click.`,
     );
+    expect(buttonTag(held, "Open loan")).not.toContain('disabled=""');
   });
+
+  it.each(["Open", "Settled"] as const)(
+    "does not ask for the buyer's draw signature on a loan that is already %s",
+    (loanStatus) => {
+      for (const [active, other] of [
+        [signer(BORROWER, "local"), null],
+        [signer(BORROWER, "local"), signer(BUYER, "local")],
+        [signer(BORROWER, "freighter"), signer(BUYER, "freighter")],
+      ] as const) {
+        const html = renderToStaticMarkup(
+          createElement(BorrowerPanel, {
+            ctx: context({ role: "borrower", active, other, withFundedLoan: true, loanStatus }),
+          }),
+        );
+        expect(html).not.toContain("Buyer co-signature needed");
+        expect(html).not.toContain("will sign this exact draw");
+        expect(html).not.toContain(EXTENSION_ROLE_CONFLICT_MESSAGE);
+      }
+    },
+  );
 });

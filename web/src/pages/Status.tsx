@@ -20,7 +20,7 @@ const transactions = [
   ],
   [
     "Issuer control",
-    "A stranger authorized a registered escrow once on the TCTL test asset using a stand-in cover. After an issuer freeze only the issuer can lift it, and the loan can still be settled. The testnet controller was the earlier b62ff3b0 build, before that rule (current build 6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522). The issuer later regained admin control.",
+    "A stranger authorized a registered escrow once on the TCTL test asset using a stand-in cover. After an issuer freeze only the issuer can lift it, and the loan can still be settled. The testnet controller was the earlier b62ff3b0 build, before that rule (current build 6366db10). The issuer later regained admin control.",
     "47dfb1240c82b7f5c936afd63d4264af07f2f4a8d81d643dd8f28baf64ee50bf",
   ],
   [

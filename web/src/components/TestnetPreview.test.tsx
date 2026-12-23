@@ -193,17 +193,19 @@ describe("prelaunch panel", () => {
     expect(unknown).not.toContain("<strong>1.00</strong>");
   });
 
-  it("does not invent a date when the reserve unlock field is missing", () => {
+  it("says the cover and governor need a new pool, with or without an unlock date", () => {
     const html = render();
+    expect(html.match(/not deployed · needs a new pool/g)?.length).toBe(2);
     expect(html).not.toContain("26 Dec");
-    expect(html).not.toContain("after unlock");
-    expect(html).toContain("waiting for the reserve unlock");
+    expect(html).not.toContain("waiting for the reserve unlock");
 
     const withDate: Deployment = {
       ...DEPLOYMENT,
       noteReserve: { unlockAt: "2026-12-26T13:47:55Z" },
     };
-    expect(render(withDate)).toContain("waiting · after 26 Dec unlock");
+    const dated = render(withDate);
+    expect(dated.match(/not deployed · needs a new pool/g)?.length).toBe(2);
+    expect(dated).not.toContain("after 26 Dec unlock");
   });
 
   it("derives the panel state from evidence and deployed contracts", () => {

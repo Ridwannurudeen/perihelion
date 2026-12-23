@@ -25,6 +25,7 @@ import {
   deliverTitleAction,
   extensionRoleConflict,
   invalidateApprovalOnTermsChange,
+  openLoanHint,
   openLoanTermsKey,
   readSimulationResources,
   revalidateSigner,
@@ -36,6 +37,7 @@ import {
   type OpenLoanApprovalState,
 } from "./actions";
 import { parseDeploymentJson } from "./deployment";
+import { describeError } from "./errors";
 import type { Delivery } from "../contracts/title-desk";
 import { localSigner, type FullSigner } from "./wallet";
 
@@ -522,5 +524,42 @@ describe("approved open_loan re-simulation and failure handling", () => {
     );
     expect(simulate).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("refused open_loan guidance", () => {
+  const refusal = (result: xdr.TransactionResultResult) =>
+    describeError(
+      new Error(
+        `The network refused the signed transaction (status ERROR): ${JSON.stringify({
+          status: "ERROR",
+          hash: "a".repeat(64),
+          latestLedger: 1,
+          latestLedgerCloseTime: 1,
+          errorResult: new xdr.TransactionResult({
+            feeCharged: new xdr.Int64(100),
+            result,
+            ext: new xdr.TransactionResultExt(0),
+          }),
+        }).slice(0, 300)}`,
+      ),
+      { sources: ["cover", "pool", "sac"] },
+    );
+
+  it("blames the approval or a used sequence only when that is the cause", () => {
+    const approvalExpired =
+      "The borrower approval expired or the buyer account sent another transaction since. Ask the borrower to approve again, then open the loan.";
+    expect(openLoanHint(refusal(xdr.TransactionResultResult.txBadSeq()))).toBe(
+      approvalExpired,
+    );
+    expect(
+      openLoanHint(describeError("HostError: Error(Auth, InvalidInput)")),
+    ).toBe(approvalExpired);
+    expect(
+      openLoanHint(refusal(xdr.TransactionResultResult.txInsufficientBalance())),
+    ).toBe(
+      "The network refused the buyer's transaction. Check the error code and fix the cause, then ask the borrower to approve again.",
+    );
+    expect(openLoanHint(describeError("rpc unavailable"))).toBeUndefined();
   });
 });

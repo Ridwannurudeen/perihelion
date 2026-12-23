@@ -161,7 +161,8 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
   const repayPending = ctx.pendingKey === repayKey;
 
   const buyerSigner = loan ? ctx.wallet.resolveSigner(loan.loan.buyer) : null;
-  const buyerKeyMissing = Boolean(loan) && buyerSigner === null;
+  const awaitingDraw = loan?.status === "Funded";
+  const buyerKeyMissing = awaitingDraw && buyerSigner === null;
   const roleConflict = extensionRoleConflict(
     ctx.wallet.activeSigner,
     buyerSigner,
@@ -402,13 +403,13 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
             The buyer must co-sign this draw. This browser does not hold the
             buyer key; set it on the Buyer role.
           </Notice>
-        ) : buyerSigner ? (
+        ) : awaitingDraw && buyerSigner ? (
           <p className="field-hint">
             The buyer {buyerSigner.address} will sign this exact draw with this
             click.
           </p>
         ) : null}
-        {roleConflict ? (
+        {awaitingDraw && roleConflict ? (
           <Notice tone="warn" title="Two extension roles cannot sign together">
             {roleConflict}
           </Notice>
@@ -514,7 +515,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
           hint={
             zeroDebtCollateral
               ? "Refundable maximum: with zero Blend debt, the contract refunds every unit it pulls. The tested path sends the borrower's whole USDC balance."
-              : "Prefilled with the rounded Blend debt plus 1 stroop: a partial-percent auction filled from the cover on an on-ice or frozen pool rounds the cover bid and the remaining debt separately, so exact debt can fall 1 stroop short. Add a little more if interest accrued since the last read; unused USDC is refunded."
+              : "Prefilled with 0.1% on top of the Blend debt for interest accrued since the last read, or your whole USDC balance if that is less, but always at least 1 stroop above the debt. Repay pulls the whole max from your USDC balance and refunds the unused part."
           }
           error={!repay.ok ? repay.error : null}
         >

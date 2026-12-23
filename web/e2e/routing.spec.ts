@@ -232,6 +232,20 @@ test("phone menus reach articles and their sections", async ({ page }) => {
   ).toBe(true);
 });
 
+test("status and market tables do not scroll the page sideways on a phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const path of ["/status", "/market"]) {
+    await page.goto(path);
+    await expect(page.locator("table").first()).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      path,
+    ).toBeLessThanOrEqual(375);
+  }
+});
+
 function runViteBuild(
   outDir: string,
   extraEnv: Record<string, string | undefined>,

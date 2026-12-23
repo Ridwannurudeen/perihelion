@@ -398,14 +398,6 @@ export function formatShortDate(epochSeconds: number): string {
   return `${date.getUTCDate()} ${SHORT_MONTHS[date.getUTCMonth()] ?? "Dec"}`;
 }
 
-/** Short UTC day label for an ISO unlock time, or null when it is missing. */
-export function unlockDayLabel(value: string | undefined): string | null {
-  if (!value) return null;
-  const parsed = Date.parse(value);
-  if (!Number.isFinite(parsed)) return null;
-  return formatShortDate(Math.floor(parsed / 1000));
-}
-
 /** Display label for an oracle asset union. */
 export function oracleAssetKey(asset: Asset): string {
   return asset.tag === "Stellar" ? asset.values[0] : `Other:${asset.values[0]}`;

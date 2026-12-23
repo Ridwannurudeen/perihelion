@@ -1,8 +1,8 @@
-# Runbook: 26 December 2026 testnet run and the older pool
+# Runbook: the older testnet pool and covered loans on a new pool
 
-**Status on 23 December 2026:** the older testnet pool `TidelockGateA` (`CCMOGYRS62B33N33PIJOHPUVVGEE4ZCLBFFRTRBJWGO7LN3KQY6OHZK2`) has a 7-decimal price feed and lists raw TGATE. The frozen contracts refuse a covered loan on it: `cover.open_loan` requires an oracle with at least 14 decimals (`CoverError::OracleDecimalsTooLow`, 15) and a pool that lists only USDC and NOTE. Do not deploy a cover or governor on that pool, and do not run the covered-market demo on it with the frozen contracts. The earlier version of this runbook planned that run; those steps are no longer valid.
+**Status on 23 December 2026:** the older testnet pool `TidelockGateA` (`CCMOGYRS62B33N33PIJOHPUVVGEE4ZCLBFFRTRBJWGO7LN3KQY6OHZK2`) has a 7-decimal price feed and lists raw TGATE. The frozen contracts refuse a covered loan on it: `cover.open_loan` requires an oracle with at least 14 decimals (`CoverError::OracleDecimalsTooLow`, 15) and a pool whose admin is the matching governor, and the governor's `accept_admin` refuses a pool that lists any asset other than USDC and NOTE (`GovernorError::UnsafeReserve`, 4). Do not deploy a cover or governor on that pool, and do not run the covered-market demo on it with the frozen contracts. The earlier version of this runbook planned that run; those steps are no longer valid.
 
-The testnet NOTE contract is deployed at `CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLAZXH2BVNE4CSMNDDD` (wasm `7ced86fc...`, built before the NOTE validation changes; see [docs/testnet/gate-a.md](gate-a.md)). Its Blend reserve queue unlocks at `2026-12-26T13:47:55Z` (`scripts/testnet/gate_a.env`). Applying it with `NETWORK=testnet scripts/testnet/gate_a.sh note_apply` changes the older pool only; it does not make that pool usable for a covered loan. The cover, covered escrow and governor are not deployed on testnet, and no covered loan exists on a public network.
+The testnet NOTE contract is deployed at `CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLAZXH2BVNE4CSMNDDD` (wasm `7ced86fc...`, built before the NOTE validation changes; see [docs/testnet/gate-a.md](gate-a.md)). Its Blend reserve queue unlocks at `2026-12-26T13:47:55Z` (`scripts/testnet/gate_a.env`). Applying it with `NETWORK=testnet scripts/testnet/gate_a.sh note_apply` changes the older pool only; it does not make that pool usable for a covered loan. Applying it is optional and cannot be undone, because Blend cannot remove a reserve. The cover, covered escrow and governor are not deployed on testnet, and no covered loan exists on a public network.
 
 ## What a covered loan needs
 
@@ -13,7 +13,17 @@ The testnet NOTE contract is deployed at `CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYY
 
 ## Local demo rehearsal
 
-`make demo NETWORK=local` runs the two-loan story on an isolated local Stellar network. The recorded rehearsal ran on 21 December 2026 at commit `9056776` (`docs/local-demo.md`), before the buyer signature on `open` and the 14-decimal oracle rule, and it has not been repeated at the current commit. The contracts changed since that run. `docs/local-demo.md` has the full record, and `keeper/test/local/long-redeem.result.md` records the keeper's local long-redemption run.
+`make demo NETWORK=local` runs the two-loan story on an isolated local Stellar network. At this commit the scripts still need the buyer's signature on `open` and a 14-decimal price feed, so this does not complete with the frozen contracts yet. The recorded rehearsal ran on 21 December 2026 at commit `9056776` (`docs/local-demo.md`), before the buyer signature on `open` and the 14-decimal oracle rule, and it has not been repeated at the current commit. The contracts changed since that run. `docs/local-demo.md` has the full record, and `keeper/test/local/long-redeem.result.md` records the keeper's local long-redemption run.
+
+## Finish a run on a new pool
+
+Use these steps only for a run on a new pool, never on the older one.
+
+1. `make demo-request NETWORK=testnet RUN=<run>` and keep the printed transaction hash.
+2. Wait 17,280 ledgers, about one day.
+3. `make demo-complete NETWORK=testnet RUN=<run> REQUEST_TX=<hash>`.
+4. `make verify-demo NETWORK=testnet RUN=<run>`.
+5. `make export-evidence NETWORK=testnet RUN=<run>` writes `deployments/evidence.json` for the Status page.
 
 ## Recording rules
 

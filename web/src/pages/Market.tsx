@@ -179,48 +179,50 @@ export default function Market() {
           . WisdomTree and Franklin Templeton were read on 22 December 2026;
           the other five on 19 December 2026.
         </p>
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Issuer</th>
-              <th scope="col">Asset</th>
-              <th scope="col">Approval required</th>
-              <th scope="col">Can revoke</th>
-              <th scope="col">Can take back</th>
-              <th scope="col">Issuer account</th>
-              <th scope="col">Read</th>
-            </tr>
-          </thead>
-          <tbody>
-            {issuerAccounts.map((row) => (
-              <tr key={row.issuer}>
-                <th scope="row">{row.issuer}</th>
-                <td>{row.asset}</td>
-                <td>{row.approval}</td>
-                <td>{row.revoke}</td>
-                <td>{row.clawback}</td>
-                <td>
-                  {row.account.map(({ code, id }, index) => (
-                    <span key={`${row.issuer}-${id}`}>
-                      {index > 0 ? " " : null}
-                      {id.startsWith("G") && id.length === 56 ? (
-                        <a
-                          href={`https://horizon.stellar.org/accounts/${id}`}
-                          title={`${code} issuer account`}
-                        >
-                          <code>{id}</code>
-                        </a>
-                      ) : (
-                        <code title={code}>{id}</code>
-                      )}
-                    </span>
-                  ))}
-                </td>
-                <td>{row.read}</td>
+        <div className="trace-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Issuer</th>
+                <th scope="col">Asset</th>
+                <th scope="col">Approval required</th>
+                <th scope="col">Can revoke</th>
+                <th scope="col">Can take back</th>
+                <th scope="col">Issuer account</th>
+                <th scope="col">Read</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {issuerAccounts.map((row) => (
+                <tr key={row.issuer}>
+                  <th scope="row">{row.issuer}</th>
+                  <td>{row.asset}</td>
+                  <td>{row.approval}</td>
+                  <td>{row.revoke}</td>
+                  <td>{row.clawback}</td>
+                  <td>
+                    {row.account.map(({ code, id }, index) => (
+                      <span key={`${row.issuer}-${id}`}>
+                        {index > 0 ? " " : null}
+                        {id.startsWith("G") && id.length === 56 ? (
+                          <a
+                            href={`https://horizon.stellar.org/accounts/${id}`}
+                            title={`${code} issuer account`}
+                          >
+                            <code>{id}</code>
+                          </a>
+                        ) : (
+                          <code title={code}>{id}</code>
+                        )}
+                      </span>
+                    ))}
+                  </td>
+                  <td>{row.read}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
         <p>
           Our first target is WisdomTree&apos;s WTGX. On 22 December its issuer
           required approval and could revoke access and take shares back. 594
