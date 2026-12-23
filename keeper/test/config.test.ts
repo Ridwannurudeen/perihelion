@@ -265,6 +265,24 @@ describe("resolveConfig", () => {
     expect(text).toContain("redeemers=0");
   });
 
+  it("never prints RPC credentials, paths or query tokens in its description", () => {
+    const file = writeDeployment(
+      deployment({
+        rpcUrl: "https://user:password@rpc.example.com:8443/v1/secret-key-path?api_key=SECRET123",
+      }),
+    );
+    const config = resolveConfig(
+      { deploymentPath: file },
+      { KEEPER_SECRET: "Senv-secret" },
+    );
+    const text = describeConfig(config);
+    expect(text).not.toContain("SECRET123");
+    expect(text).not.toContain("secret-key-path");
+    expect(text).not.toContain("password");
+    expect(text).not.toContain("user");
+    expect(text).toContain("rpc=https://rpc.example.com:8443");
+  });
+
   it("collects redeemer candidates from deployment redeemers, roles, and KEEPER_REDEEMERS", () => {
     const roleAddress = Keypair.random().publicKey();
     const explicitAddress = Keypair.random().publicKey();

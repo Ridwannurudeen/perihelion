@@ -234,11 +234,15 @@ stellar keys address perihelion-fresh-keeper
 ```
 
 **Start, stop, log.** `scripts/testnet/keeper-run.sh` starts the keeper in
-`watch` mode with one log and one lock, stops it with SIGTERM (watch mode logs
-`watch stopped` and exits), and restarts it as a fresh cycle that re-reads chain
-state and simulates every action before sending. A second start is refused while
-the lock is held. The default log is `keeper/run/keeper.log`; `KEEPER_RUN_DIR`
-moves the log, pid and lock files. It never deletes chain data.
+`watch` mode with one log and one lock, waits for the keeper's first good cycle
+before it reports success, and shows the keeper's error if it exits or fails
+that cycle. It stops with SIGTERM (watch mode logs `watch stopped` and exits),
+and restarts it as a fresh cycle that re-reads chain state and simulates every
+action before sending. A second start is refused while the lock is held. `stop`
+only signals a pid when the lock is held and `/proc/<pid>/cmdline` names this
+keeper command, so a stale pid file cannot kill another process. The default log
+is `keeper/run/keeper.log`; `KEEPER_RUN_DIR` moves the log, pid and lock files.
+It never deletes chain data.
 
 ```bash
 export KEEPER_NETWORK=testnet
@@ -307,6 +311,14 @@ those four loans it would:
   keeper with USDC, it would call `settle` as the caller and replace the named
   stranger. With a live auction the shortfall gate is bypassed and simulation
   decides.
+- Isolation loan (the fifth loan opened by the issuer run): `demo-issuer.sh`
+  opens an isolation loan alongside Loans C and D, with a reserve of 20 USDC,
+  17 USDC borrowed, and a maturity 3 days later. It stays untouched during the
+  issuer run, and the four-loan evidence file does not include it. A keyed
+  keeper would settle it at maturity on its own (the 20 USDC reserve above the
+  17 USDC loan covers the interest shortfall, and there is no auction). Decide
+  whether that is wanted; to keep it untouched, stop the keyed keeper before
+  its maturity.
 - Any pending redemption that reaches its ready ledger would be completed by
   the keeper's `complete_redeem` rule.
 
@@ -598,7 +610,10 @@ the required live checks as unavailable.
 `src/export-evidence.ts` (compiled to `dist/export-evidence.js`, invoked by
 `make export-evidence NETWORK=local|testnet [MARKET=fresh] RUN=<id> [OUT=<path>] [DRY_RUN=1]`
 or `npm run export-evidence -- --network ... --run ...`) turns a verified demo
-run into `deployments/evidence.json` for the web Status page. It reads the run's
+run into `deployments/evidence.json` for the web Status page. The four-ending
+export uses `npm run export-evidence -- --network testnet --market fresh --demo
+<demo-run-id> --issuer <issuer-run-id>` and writes `deployments/loan-evidence.json`
+(see `docs/loan-evidence.md`). It reads the run's
 `run.json`, `journal.jsonl` and archived receipts, runs the `verify-demo` checks
 in-process and refuses to write anything (printing the failing checks and
 exiting non-zero) unless every required check passes. Completion checks are

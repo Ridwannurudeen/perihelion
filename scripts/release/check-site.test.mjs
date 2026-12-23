@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -156,7 +158,7 @@ async function startSite(options = {}) {
 async function run(options = {}) {
   const site = await startSite(options);
   try {
-    return await checkSite(site.url);
+    return await checkSite(site.url, { distDir: options.distDir });
   } finally {
     await site.close();
   }
@@ -391,6 +393,126 @@ test("accepts a transaction hash recorded in scripts/testnet or docs/testnet", a
     appJs: `${defaultAppJs()}\nconst recordedHash = "${recordedHash}";\n`,
   });
   assert.deepEqual(result.failures, []);
+});
+
+const loanEvidenceBody = JSON.stringify({
+  schemaVersion: 1,
+  kind: "loan-evidence",
+  network: "testnet",
+  contracts: { pool: VALID_ID },
+  loans: {
+    repaid: {
+      steps: [{ txHash: VALID_HASH }],
+    },
+  },
+});
+
+test("accepts loan evidence ids and hashes when the page and served file agree", async () => {
+  const dist = mkdtempSync(path.join(tmpdir(), "check-site-dist-"));
+  try {
+    mkdirSync(path.join(dist, "deployments"), { recursive: true });
+    writeFileSync(path.join(dist, "index.html"), defaultHtml("/"));
+    writeFileSync(path.join(dist, "deployments", "testnet.json"), defaultDeployment);
+    writeFileSync(path.join(dist, "deployments", "loan-evidence.json"), loanEvidenceBody);
+    const result = await run({
+      extraFiles: {
+        "/deployments/loan-evidence.json": {
+          body: loanEvidenceBody,
+          type: "application/json; charset=utf-8",
+        },
+      },
+      distDir: dist,
+    });
+    assert.deepEqual(result.failures, []);
+  } finally {
+    rmSync(dist, { recursive: true, force: true });
+  }
+});
+
+test("fails when the served loan evidence is not byte for byte the build file", async () => {
+  const dist = mkdtempSync(path.join(tmpdir(), "check-site-dist-"));
+  try {
+    mkdirSync(path.join(dist, "deployments"), { recursive: true });
+    writeFileSync(path.join(dist, "index.html"), defaultHtml("/"));
+    writeFileSync(path.join(dist, "deployments", "testnet.json"), defaultDeployment);
+    writeFileSync(path.join(dist, "deployments", "loan-evidence.json"), loanEvidenceBody);
+    const result = await run({
+      extraFiles: {
+        "/deployments/loan-evidence.json": {
+          body: `${loanEvidenceBody}\n`,
+          type: "application/json; charset=utf-8",
+        },
+      },
+      distDir: dist,
+    });
+    assertFailure(result, /public \/deployments\/loan-evidence\.json is not byte for byte the build file/);
+  } finally {
+    rmSync(dist, { recursive: true, force: true });
+  }
+});
+
+test("does not count ids and hashes from a disagreeing loan evidence file", async () => {
+  const evidenceHash = "c".repeat(64);
+  const result = await run({
+    appJs: `${defaultAppJs()}\nconst evidenceHash = "${evidenceHash}";\n`,
+    extraFiles: {
+      "/deployments/loan-evidence.json": {
+        body: JSON.stringify({
+          schemaVersion: 1,
+          kind: "loan-evidence",
+          network: "testnet",
+          contracts: { pool: VALID_ID },
+          loans: { repaid: { steps: [{ txHash: evidenceHash }] } },
+        }),
+        type: "application/json; charset=utf-8",
+      },
+    },
+  });
+  assert.deepEqual(result.failures, []);
+  const disagreeing = await run({
+    appJs: `${defaultAppJs()}\nconst evidenceHash = "${evidenceHash}";\n`,
+    extraFiles: {
+      "/deployments/loan-evidence.json": {
+        body: JSON.stringify({
+          schemaVersion: 1,
+          kind: "loan-evidence",
+          network: "testnet",
+          contracts: { pool: VALID_ID },
+          loans: { repaid: { steps: [] } },
+        }),
+        type: "application/json; charset=utf-8",
+      },
+    },
+  });
+  assertFailure(
+    disagreeing,
+    /transaction hash c{64} shown in .* is not in any served deployment or evidence file/,
+  );
+});
+
+test("fails when the public page or deployment file is not byte for byte the build file", async () => {
+  const dist = mkdtempSync(path.join(tmpdir(), "check-site-dist-"));
+  try {
+    mkdirSync(path.join(dist, "deployments"), { recursive: true });
+    writeFileSync(path.join(dist, "index.html"), defaultHtml("/"));
+    writeFileSync(path.join(dist, "deployments", "testnet.json"), defaultDeployment);
+    const page = await run({
+      routeHtml: (route, html) =>
+        route === "/" ? `${html}\n<!-- old site -->` : html,
+      distDir: dist,
+    });
+    assertFailure(page, /public \/ is not byte for byte the build file index\.html/);
+    const deployment = await run({
+      deploymentJson: `${defaultDeployment}\n`,
+      distDir: dist,
+    });
+    assertFailure(
+      deployment,
+      /public \/deployments\/testnet\.json is not byte for byte the build file deployments\/testnet\.json/,
+    );
+  } finally {
+    rmSync(dist, { recursive: true, force: true });
+  }
 });
 
 test("fails when a testnet explorer link uses the public explorer", async () => {

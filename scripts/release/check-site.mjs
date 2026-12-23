@@ -4,7 +4,7 @@
 // Node built-ins only. It never writes files and never contacts any origin
 // other than the base URL.
 
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import path from "node:path";
@@ -91,6 +91,7 @@ const DEPLOYMENT_RECORD_PATHS = [
   "/deployments/testnet.json",
   "/deployments/title-history.json",
   "/deployments/evidence.json",
+  "/deployments/loan-evidence.json",
 ];
 
 const SECURITY_HEADER_NAMES = new Set([
@@ -159,10 +160,12 @@ function requestUrl(url, timeoutMs = 15_000) {
             values.push(raw[i + 1]);
             headers.set(key, values);
           }
+          const buffer = Buffer.concat(chunks);
           resolve({
             status: res.statusCode ?? 0,
             headers,
-            body: Buffer.concat(chunks).toString("utf8"),
+            body: buffer.toString("utf8"),
+            buffer,
           });
         });
       },
@@ -318,6 +321,7 @@ export async function checkSite(baseUrl, options = {}) {
         status: 0,
         headers: new Map(),
         body: "",
+        buffer: Buffer.alloc(0),
         error: error instanceof Error ? error.message : String(error),
       };
     }
@@ -498,6 +502,33 @@ export async function checkSite(baseUrl, options = {}) {
       fail(`forbidden file ${forbidden}: expected 404, got ${response.status}`);
     }
   }
+  // Phase 4b: when a built dist directory is supplied, the public page,
+  // deployment file and loan evidence must be byte for byte the build's files.
+  if (options.distDir) {
+    const expectedFiles = [
+      { urlPath: "/", file: "index.html" },
+      { urlPath: "/deployments/testnet.json", file: "deployments/testnet.json" },
+    ];
+    const loanEvidenceFile = path.join(options.distDir, "deployments", "loan-evidence.json");
+    if (existsSync(loanEvidenceFile)) {
+      expectedFiles.push({
+        urlPath: "/deployments/loan-evidence.json",
+        file: "deployments/loan-evidence.json",
+      });
+    }
+    for (const { urlPath, file } of expectedFiles) {
+      const expected = readFileSync(path.join(options.distDir, file));
+      const response = await get(urlPath);
+      if (response.status !== 200) {
+        fail(`public ${urlPath}: expected 200 to compare with build ${file}, got ${response.status}`);
+        continue;
+      }
+      if (!response.buffer || Buffer.compare(response.buffer, expected) !== 0) {
+        fail(`public ${urlPath} is not byte for byte the build file ${file}`);
+      }
+    }
+  }
+
   const sourceMapPaths = new Set();
   for (const assetPath of assetBodies.keys()) {
     if (looksLikeJsOrCss(assetPath)) sourceMapPaths.add(`${assetPath.split("?")[0]}.map`);
@@ -692,9 +723,26 @@ export async function checkSite(baseUrl, options = {}) {
 }
 
 async function main() {
-  const raw = process.argv[2];
+  let raw = null;
+  let distDir = null;
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === "--dist") {
+      distDir = args[i + 1] ?? null;
+      if (!distDir) {
+        console.error("--dist needs a directory");
+        process.exit(2);
+      }
+      i += 1;
+    } else if (raw === null) {
+      raw = args[i];
+    } else {
+      console.error(`Unexpected argument: ${args[i]}`);
+      process.exit(2);
+    }
+  }
   if (!raw) {
-    console.error("Usage: node scripts/release/check-site.mjs <base-url>");
+    console.error("Usage: node scripts/release/check-site.mjs <base-url> [--dist <dir>]");
     process.exit(2);
   }
   let base;
@@ -706,7 +754,7 @@ async function main() {
   }
   let result;
   try {
-    result = await checkSite(base.toString());
+    result = await checkSite(base.toString(), { distDir: distDir ?? undefined });
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(2);

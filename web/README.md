@@ -86,17 +86,20 @@ Permissions-Policy: geolocation=(), microphone=(), camera=()
 ### nginx setup
 
 `_headers` and `_redirects` are Cloudflare Pages files; nginx ignores them.
-The full server block lives at `deploy/nginx/perihelion.conf.example`. It sets
-all five security headers at the same level (an `add_header` inside a
-`location` drops all inherited headers, so cache policy is also set once at
-server level from a `map` on `$uri`), serves the real 404 page, denies the
-config files, caches hashed assets for a year, sends no cache for HTML and
-`/deployments/*.json`, and enables gzip. The essential lines:
+The full server block lives at `deploy/nginx/perihelion.conf.example`. It is a
+server block to adapt, not a default site: replace the host name, certificate
+and ACME webroot placeholders, keep port 80 for certificate renewal and the
+HTTPS redirect, and keep the 443 block with the certificate lines. It sets all
+five security headers at the same level (an `add_header` inside a `location`
+drops all inherited headers, so cache policy is also set once from a `map` on
+`$uri`), serves the real 404 page, denies the config files, caches hashed
+assets for a year, sends no cache for HTML, `/deployments/*.json` and
+`/assets/font-licenses.txt`, and enables gzip. The essential lines:
 
 ```nginx
 map $uri $perihelion_cache_control {
     default "no-cache";
-    "~^/assets/.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$" "public, max-age=31536000, immutable";
+    "~^/assets/.+-[A-Za-z0-9_-]{8}\.(?:js|css|woff2?|png|svg|jpe?g|gif|webp|ico|wasm)$" "public, max-age=31536000, immutable";
 }
 server {
 add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://soroban-testnet.stellar.org https://horizon-testnet.stellar.org https://friendbot.stellar.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
@@ -116,15 +119,21 @@ location / { try_files $uri $uri/index.html =404; }
 After applying it, check `/`, `/app`, `/app?network=testnet`, and `/nope`
 (404), and confirm all five security headers with `curl -I`.
 
-Build and deploy the release with `scripts/release/deploy-site.sh <ssh-host> <remote-dir>`.
-It refuses a dirty tree, a commit not on `main`, a bundle without
-`RELEASE_BUILD=1`, a bundle holding a local file, or a failed local
-`check-site.mjs`; uploads into a new dated folder; swaps the `current` symlink
-in one step; runs `check-site.mjs` at `PUBLIC_URL` (default: the release
-build's origin); and switches back automatically if that check fails.
-`--dry-run` prints every step and changes nothing, and `--rollback` returns to
-the previous folder. `scripts/release/test-deploy.sh` runs the whole flow in a
-throwaway nginx container.
+Build and deploy the release with
+`scripts/release/deploy-site.sh --market <testnet|fresh> <ssh-host> <remote-dir>`
+after emptying `web/dist` and building with `RELEASE_BUILD=1` and the matching
+`MARKET`. It refuses a dirty tree, a commit not on `main`, a marker whose
+commit, market, pool id or cover id does not match the current commit and
+requested market, a bundle with links, unknown files or secret patterns, or a
+failed local `check-site.mjs`; takes a lock folder on the server; requires an
+existing `current` symlink; uploads into a new dated folder; swaps the
+`current` symlink in one step; runs `check-site.mjs` at `PUBLIC_URL` (default:
+the release build's origin) byte for byte against `web/dist`; and switches back
+automatically if that check fails, printing `Restored` only after reading the
+link back and checking the public page. `--dry-run` prints every step and
+changes nothing, and `--rollback` goes to the last release that passed its
+check. `scripts/release/test-deploy.sh` runs the whole flow in a throwaway
+nginx container. The coordinator checklist is in `scripts/release/README.md`.
 
 ### Rebuild after changing deployment files
 

@@ -9,7 +9,7 @@ import {
   scValToNative,
   xdr,
 } from "@stellar/stellar-sdk";
-import { readLoanSettlementState, type LoanSettlementState } from "./chain.js";
+import { readCoverRedeemRequest, readLoanSettlementState, type LoanSettlementState } from "./chain.js";
 import { errorMessage } from "./logger.js";
 import { verifyIssuerLoansStory, type IssuerLoansRecord } from "./verify-issuer-loans.js";
 import { verifyKeeperLoanStory, type KeeperLoansRecord } from "./verify-keeper-loan.js";
@@ -903,6 +903,11 @@ export interface VerifyDeps {
   /** Horizon transaction ledger and close time for a recorded transaction hash. */
   readHorizonTransaction?: (hash: string) => Promise<HorizonLookup>;
   readLiveSettlementState?: (record: RunRecord, escrow: string) => Promise<LoanSettlementState | null>;
+  /** Read a pending cover Redeem(holder) entry, or null when none is stored. */
+  readPendingRedeemRequest?: (
+    record: RunRecord,
+    holder: string,
+  ) => Promise<{ holder: string; amount: bigint; minPayout: bigint; readyLedger: number } | null>;
 }
 
 interface ParsedRedeemRequestEvent {
@@ -2424,6 +2429,10 @@ export function createVerifyDeps(options: VerifyCliDepsOptions): VerifyDeps {
             cover: runRecord.contracts.cover,
             pool: runRecord.contracts.pool,
           }, escrow),
+    readPendingRedeemRequest: options.offline
+      ? undefined
+      : (runRecord, holder) =>
+          readCoverRedeemRequest(endpoints.rpcUrl, runRecord.contracts.cover, holder),
   };
 }
 

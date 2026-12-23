@@ -1,30 +1,73 @@
-# Perihelion static site server block.
+# Perihelion static site server block to adapt, not a default site.
 #
-# Include this file inside nginx's http {} block. The release tree lives at
-# /srv/perihelion with a "current" symlink to releases/<release>; scripts/release/deploy-site.sh
-# uploads into a new releases/<release> folder and swaps that symlink in one step.
+# Include the map inside nginx's http {} block and the two server blocks in
+# this site's own configuration file. Replace the four placeholders before use:
+#   __PERIHELION_HOST__      this site's public host name, for example your-host.example
+#   __SSL_CERTIFICATE__      path to the fullchain certificate
+#   __SSL_CERTIFICATE_KEY__  path to the certificate private key
+#   __ACME_WEBROOT__         webroot directory used for certificate renewal
 #
-# The five security headers are set once at server level. A location that adds
-# its own add_header would drop every inherited header, so cache policy below
-# is also set once at server level from an nginx map based on the request URI.
+# The release tree lives at /srv/perihelion with a "current" symlink to
+# releases/<release>; scripts/release/deploy-site.sh uploads into a new
+# releases/<release> folder and swaps that symlink in one step.
+#
+# Keep this site's existing listen lines and do not add new ones, so other
+# sites on a shared server keep their IPv6 traffic. The IPv4 listen lines below
+# show where each server block listens.
+#
+# The five security headers are set once in each server block. A location that
+# adds its own add_header would drop every inherited header, so cache policy
+# below is also set once from an nginx map based on the request URI.
 
 # Hashed build assets under /assets get a one year immutable cache. Everything
-# else, including HTML, route pages, deployment records and the 404 page, gets
-# no cache. A map keeps the Cache-Control header on 404 responses, where
-# nginx's expires directive does not apply.
+# else, including HTML, route pages, deployment records, the 404 page and
+# /assets/font-licenses.txt, gets no cache, even if its name has an eight-letter
+# tail such as "licenses.txt". A map keeps Cache-Control on 404 responses,
+# where nginx's expires directive does not apply.
 map $uri $perihelion_cache_control {
     default "no-cache";
-    "~^/assets/.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$" "public, max-age=31536000, immutable";
+    "~^/assets/.+-[A-Za-z0-9_-]{8}\.(?:js|css|woff2?|png|svg|jpe?g|gif|webp|ico|wasm)$" "public, max-age=31536000, immutable";
+}
+
+# Port 80 serves certificate renewal and sends every other request to HTTPS.
+server {
+    listen 80;
+    server_name __PERIHELION_HOST__;
+
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://soroban-testnet.stellar.org https://horizon-testnet.stellar.org https://friendbot.stellar.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
+    add_header Cache-Control $perihelion_cache_control always;
+
+    # Certificate renewal must remain reachable over HTTP before the redirect.
+    location ^~ /.well-known/acme-challenge/ {
+        root __ACME_WEBROOT__;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
 }
 
 server {
-    listen 80;
-    server_name _;
+    listen 443 ssl;
+    server_name __PERIHELION_HOST__;
+
+    ssl_certificate __SSL_CERTIFICATE__;
+    ssl_certificate_key __SSL_CERTIFICATE_KEY__;
 
     root /srv/perihelion/current;
     index index.html;
     autoindex off;
     charset utf-8;
+
+    # Ignore Range requests so an invalid byte range gets one normal 200 with
+    # each header once instead of a 416 with duplicated headers.
+    max_ranges 0;
 
     add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://soroban-testnet.stellar.org https://horizon-testnet.stellar.org https://friendbot.stellar.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
@@ -55,7 +98,7 @@ server {
         return 404;
     }
 
-    # Never serve dotfiles such as the release build marker.
+    # Never serve dotfiles such as the release build marker or .env files.
     location ~ /\. {
         return 404;
     }
@@ -72,7 +115,7 @@ server {
     }
 
     # Hashed build assets under /assets: immutable cache for one year.
-    location ~ "^/assets/.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$" {
+    location ~ "^/assets/.+-[A-Za-z0-9_-]{8}\.(?:js|css|woff2?|png|svg|jpe?g|gif|webp|ico|wasm)$" {
         try_files $uri =404;
     }
 

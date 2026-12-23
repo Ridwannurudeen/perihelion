@@ -330,6 +330,14 @@ export function resolveConfig(
   };
 }
 
+function describeRpcUrl(rpcUrl: string): string {
+  try {
+    return new URL(rpcUrl).origin;
+  } catch {
+    return "invalid-url";
+  }
+}
+
 export function describeConfig(config: ResolvedConfig): string {
   const keyDescription =
     config.key.kind === "secret"
@@ -339,7 +347,7 @@ export function describeConfig(config: ResolvedConfig): string {
         : "none(watch-only)";
   return [
     `network=${config.network}`,
-    `rpc=${config.rpcUrl}`,
+    `rpc=${describeRpcUrl(config.rpcUrl)}`,
     `deployment=${config.deploymentPath}`,
     `cover=${config.cover}`,
     `pool=${config.pool}`,

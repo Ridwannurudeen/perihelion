@@ -40,7 +40,8 @@ const TYPES = new Map([
   [".xml", "application/xml; charset=utf-8"],
 ]);
 
-const HASHED_ASSET = /^\/assets\/.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/;
+const HASHED_ASSET =
+  /^\/assets\/.+-[A-Za-z0-9_-]{8}\.(?:js|css|woff2?|png|svg|jpe?g|gif|webp|ico|wasm)$/;
 
 function isDenied(pathname) {
   if (pathname === "/_headers" || pathname === "/_redirects") return true;

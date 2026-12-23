@@ -35,6 +35,8 @@ export interface ContractIds {
   titleDesk?: string;
   governor?: string;
   oracle?: string;
+  backstop?: string;
+  issuerController?: string;
 }
 
 export interface LoanRef {
@@ -211,6 +213,12 @@ const CONTRACT_ALIASES = {
   ],
   governor: ["governor", "poolGovernor", "governorId"],
   oracle: ["oracle", "oracleId"],
+  backstop: ["backstop", "backstopId", "backstopContract"],
+  issuerController: [
+    "issuerController",
+    "issuerControllerId",
+    "issuerControllerContract",
+  ],
 } as const;
 
 const REQUIRED_CONTRACTS = [
@@ -225,6 +233,8 @@ const OPTIONAL_CONTRACTS = [
   ["titleDesk", CONTRACT_ALIASES.titleDesk],
   ["governor", CONTRACT_ALIASES.governor],
   ["oracle", CONTRACT_ALIASES.oracle],
+  ["backstop", CONTRACT_ALIASES.backstop],
+  ["issuerController", CONTRACT_ALIASES.issuerController],
 ] as const;
 
 function validateContractId(
