@@ -14,7 +14,7 @@ git clone https://github.com/Ridwannurudeen/perihelion && cd perihelion
 cargo test -p gates experiment_a_frozen_escrow_settlement_and_recovery
 ```
 
-This needs Linux or WSL and the [tools in the README](../README.md#how-to-run-the-checks). The first build takes longest.
+This needs Linux or WSL and the [tools in the README](../README.md#how-to-run-the-checks). The first build takes longest. `make check-docs` checks these documents against the recorded evidence.
 
 **What this does not prove.** The proof of the frozen loan is a local test against Blend's own contract files, not a public transaction. The assets are test assets, the price is a mock, every account is ours, and there has been no outside or human audit. The issuer must also approve our cover, each loan's escrow and anyone who is to receive the shares. The [README](../README.md#limits) lists the other limits.
 
