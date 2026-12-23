@@ -88,6 +88,10 @@ class Unreachable(Exception):
     """The network gave no answer, which says nothing about the run."""
 
 
+# What a false or broken record raises.
+REFUSALS = (VerifyError, KeyError, TypeError, AttributeError, IndexError, ValueError, OSError)
+
+
 def check(condition, message):
     if not condition:
         raise VerifyError(message)
@@ -579,6 +583,14 @@ class Network:
         return payload["result"]
 
 
+def network_of(run_dir):
+    """The public network, or the local one the environment names."""
+    with open(os.path.join(run_dir, "run.json"), encoding="utf-8") as f:
+        urls = NETWORKS.get(json.load(f).get("network"), {})
+    horizon = urls.get("horizon") or os.environ.get("LOCAL_HORIZON", "http://localhost:8020")
+    return Network(horizon, urls.get("rpc") or horizon + "/soroban/rpc")
+
+
 def without_diagnostics(meta_xdr):
     meta = decode("TransactionMeta", meta_xdr)
     meta["v4"].pop("diagnostic_events", None)
@@ -687,17 +699,12 @@ def main():
             print("%s checked from its receipts: debt at close %s, fee %s test USDC" % (
                 args.loan.upper(), usdc(figures["debtAtClose"]), usdc(figures["fee"])))
             return 0
-        network = None
-        if not args.offline:
-            with open(os.path.join(args.run_dir, "run.json"), encoding="utf-8") as f:
-                urls = NETWORKS.get(json.load(f).get("network"), {})
-            horizon = urls.get("horizon") or os.environ.get("LOCAL_HORIZON", "http://localhost:8020")
-            network = Network(horizon, urls.get("rpc") or horizon + "/soroban/rpc")
+        network = None if args.offline else network_of(args.run_dir)
         run, figures, without_meta = verify_run(args.run_dir, args.state, network, args.write)
     except Unreachable as error:
         print("NOT CHECKED: %s. Try again." % error, file=sys.stderr)
         return 75
-    except (VerifyError, KeyError, TypeError, AttributeError, IndexError, ValueError, OSError) as error:
+    except REFUSALS as error:
         print("REFUSED: %s: %s" % (type(error).__name__, error), file=sys.stderr)
         return 1
     for name in LOANS:
