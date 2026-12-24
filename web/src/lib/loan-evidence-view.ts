@@ -136,7 +136,7 @@ export function plainStepLabel(loan: LoanEvidenceRecord, step: LoanStep): string
     case "repay":
       return `The borrower repays the loan and takes back the ${collateral} shares`;
     case "price":
-      return "We lower the mock price of the loan receipt";
+      return "We lower the mock price of the loan receipt, which Blend holds in place of the shares";
     case "auction":
       return "A liquidation auction starts for the loan receipt";
     case "bidder_supply": {
@@ -160,7 +160,7 @@ export function plainStepLabel(loan: LoanEvidenceRecord, step: LoanStep): string
       const moved = factAmount(loan, "backstopAbsorbed");
       return isZeroAmount(moved)
         ? `A separate test account closes the loan. The locked cash repays the ${paid} USDC still owed.`
-        : `A separate test account closes the loan. The locked cash repays ${paid} USDC of the debt, and Blend's backstop takes on the ${short(moved)} USDC still owed.`;
+        : `A separate test account closes the loan. The locked cash repays ${paid} USDC of the debt, and Blend's safety fund (the backstop) takes on the ${short(moved)} USDC still owed.`;
     }
     case "claim":
       return `The buyer takes back ${buyerReturned} USDC and receives ${buyerShares} shares`;

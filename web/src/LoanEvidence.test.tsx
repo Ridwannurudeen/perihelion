@@ -259,7 +259,7 @@ describe("loan evidence screen", () => {
       "After the closing the backstop owed the lenders' pool that 0.68 USDC. If a backstop cannot pay, the lenders lose it.",
     );
     expect(liquidated).toContain(
-      "A separate test account closes the loan. The locked cash repays 0.16 USDC of the debt, and Blend's backstop takes on the 0.68 USDC still owed.",
+      "A separate test account closes the loan. The locked cash repays 0.16 USDC of the debt, and Blend's safety fund (the backstop) takes on the 0.68 USDC still owed.",
     );
     // The bidder's 19.8 shares are never rounded to 20 or to nothing.
     expect(liquidated).toContain("+19.80 GATED</td>");

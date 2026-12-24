@@ -200,7 +200,7 @@ test("local reads, covered-loan happy path, cancel and GATED mint", async ({
         )
         .toBe(borrowerGatedBefore.toString());
       await expect(page.locator(".loan-detail")).toContainText(
-        "held for the buyer's claim",
+        "USDC the buyer can still claim",
         { timeout: 30_000 },
       );
       const activity = page.locator(".recent-activity");
