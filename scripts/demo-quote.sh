@@ -20,14 +20,17 @@
 # Q4, Q3 and Q1 are due 19, 21 and 23 hours after they open. If the freeze of
 # Q3, the repayment of Q1 or the take-back of Q4 misses its time, that loan is
 # repaid and kept in the record as a failed attempt, and a new, shorter one opens.
+# A loan that is stuck does not stop the other two. At the end of each loan the
+# issuer withdraws the emptied quote's approval to hold shares.
 #
 # Terms: reserve 860 USDC, loan 850 USDC, 1,000 shares. The fee is
 # ceil(reserve * 6.00% * days / 365) for each day started, at least one, and is
 # paid in the transaction that opens the loan, not when the buyer locks the cash.
 #
-# While it waits it holds no lock, so the other demo scripts can run. They must
-# not drop the price (Loan B of demo.sh) while Q1, Q3 or Q4 is open: this
-# script cannot stop them.
+# While it waits it holds no lock, so the other demo scripts can run. On testnet
+# demo.sh refuses to drop the price for its Loan B while Q1, Q3 or Q4 is open,
+# and demo-issuer.sh starts no new run in the hour before a step of this one.
+# Both look for this run in their own checkout, so start everything from one.
 #
 # Exit codes of one pass: 0 done, 75 try again, 3 stopped for a person.
 set -euo pipefail
@@ -53,6 +56,28 @@ source "$SCRIPTS/demo-lib.sh"
 select_demo_market || exit 2
 RUNS_DIR=${PERIHELION_RUNS_DIR:-$(demo_runs_dir)}
 
+# The command that puts the mock price back by hand. The final check finds a
+# price change sent this way and adds it to the record.
+print_price_rescue() {
+  local oracle=${ORACLE:-}
+  [ -n "$oracle" ] || oracle=$(sed -n 's/^ORACLE=//p' "$SCRIPTS/testnet/fresh.env" 2>/dev/null | tail -n 1) || true
+  [ -n "${NET[*]:-}" ] || local NET=(--network "$NETWORK")
+  cat >&2 <<EOF
+To put the mock share price back to 1.00 by hand:
+  ${S:-stellar} contract invoke ${NET[*]} --source ${ADMIN_KEY:-perihelion-fresh-admin} --id ${oracle:-ORACLE_FROM_scripts/testnet/fresh.env} -- set_price_stable --prices '["100000000000000","100000000000000"]'
+EOF
+}
+
+# refuse_early MESSAGE: stop before the code that puts the price back is loaded.
+refuse_early() {
+  echo "$1" >&2
+  if [ "$RESUME" = 1 ] && { [ ! -f "$RUN_DIR/progress.env" ] || grep -qx ORACLE_MARKED_DOWN=1 "$RUN_DIR/progress.env"; }; then
+    echo "This run may have left the mock share price at 0.90." >&2
+    print_price_rescue
+  fi
+  exit 3
+}
+
 # Supervisor: run one pass after another until the run is finished.
 if [ "${PERIHELION_QUOTE_PASS:-}" != 1 ]; then
   preflight_demo
@@ -65,7 +90,8 @@ if [ "${PERIHELION_QUOTE_PASS:-}" != 1 ]; then
   pass_pid=
   mark=$(mktemp)
   trap 'rm -f "$mark"' EXIT
-  trap 'trap - INT TERM; [ -z "$pass_pid" ] || { kill -TERM "$pass_pid" 2>/dev/null; wait "$pass_pid"; }; echo "Stopped. Run the same command to continue." >&2; exit 130' INT TERM
+  # HUP and PIPE: the terminal, or the program that shows the output, is gone.
+  trap 'trap "" INT TERM HUP PIPE; [ -z "$pass_pid" ] || { kill -TERM "$pass_pid" 2>/dev/null; wait "$pass_pid"; }; echo "Stopped. Run the same command to continue." >&2; exit 130' INT TERM HUP PIPE
   while :; do
     touch "$mark"
     rc=0
@@ -119,7 +145,7 @@ PY
 ) || exit 3
   RESUME=1
   RUN_DIR="$RUNS_DIR/${NETWORK}-${RUN_ID}"
-  [ -d "$RUN_DIR" ] || { echo "active run directory $RUN_DIR is missing" >&2; exit 3; }
+  [ -d "$RUN_DIR" ] || refuse_early "active run directory $RUN_DIR is missing"
 else
   RUN_ID=$(date -u +%Y%m%d%H%M%S)-$(python3 -c 'import secrets; print(secrets.token_hex(3))')
   RUN_DIR="$RUNS_DIR/${NETWORK}-${RUN_ID}"
@@ -137,14 +163,13 @@ demo_git() {
   git --git-dir="$gitdir" --work-tree="$ROOT" "$@"
 }
 RUN_STARTED=$RESUME
-SOURCE_REVISION=$(resolve_source_revision) || { echo "cannot resolve the source revision of $ROOT" >&2; exit 3; }
+SOURCE_REVISION=$(resolve_source_revision) || refuse_early "cannot resolve the source revision of $ROOT"
 if [ "$NETWORK" = testnet ]; then
   code_changes=$(demo_git status --porcelain --untracked-files=no -- contracts keeper scripts \
     ':(exclude)scripts/testnet/*.env' ':(exclude)scripts/testnet/*.txs' ':(exclude)scripts/testnet/*.log') || exit 3
   if [ -n "$code_changes" ]; then
-    echo "refusing to run on testnet with uncommitted changes" >&2
     printf '%s\n' "$code_changes" >&2
-    exit 3
+    refuse_early "refusing to run on testnet with uncommitted changes"
   fi
 fi
 
@@ -195,6 +220,9 @@ SHARES=$((1000 * ONE))
 LOAN=$((850 * ONE))
 RESERVE=$((860 * ONE))
 BORROWER_BUFFER=$((10 * ONE))
+# How long a value may contradict a confirmed transaction before it is an error:
+# an RPC node can answer with old data.
+STALE_SECONDS=120
 ACCOUNT_FUNDING_STROOPS=${PERIHELION_ACCOUNT_FUNDING_STROOPS:-1000000000}
 
 # Times, in seconds. They are saved with the run, so a restart keeps them.
@@ -214,7 +242,7 @@ else
   AGAIN_SECONDS=${PERIHELION_QUOTE_AGAIN_SECONDS:-10800}
 fi
 
-LOAN_VARS=(ATTEMPT SALT QUOTE EXPIRY MATURITY PREMIUM ESCROW RETIRE DONE REFUSED
+LOAN_VARS=(ATTEMPT SALT QUOTE EXPIRY MATURITY PREMIUM ESCROW RETIRE DONE REFUSED REVOKE_TX
   DEPLOY_TX AUTHORIZE_TX DRAW_TX AUCTION_TX FREEZE_TX CLAWBACK_TX CLOSE_TX RELEASE_TX
   RELEASE_CASH_TX UNFREEZE_TX RELEASE_SHARES_TX CANCEL_TX)
 PERSIST_VARS=(PROVIDER STRANGER Q1_BORROWER Q2_BORROWER Q3_BORROWER Q4_BORROWER ACCOUNTS_READY
@@ -338,6 +366,18 @@ again() {
 
 check_eq() {
   [ "$2" = "$3" ] || fail "$1: got '$2', expected '$3'"
+}
+
+# await_eq WHAT EXPECTED CMD...: the value the command prints must become EXPECTED.
+await_eq() {
+  local what=$1 expected=$2 value deadline=$((SECONDS + STALE_SECONDS))
+  shift 2
+  while :; do
+    value=$("$@") || again "$what: could not be read"
+    [ "$value" != "$expected" ] || return 0
+    [ "$SECONDS" -lt "$deadline" ] || fail "$what: got '$value', expected '$expected'"
+    sleep 5
+  done
 }
 
 getvar() { printf '%s' "${!1:-}"; }
@@ -545,7 +585,7 @@ sleep_until() {
 # market_clash WHAT: print why the price may not drop (drop) or why Q1, Q3 and
 # Q4 may not open (open) now, and return 0. Returns 1 when nothing clashes.
 market_clash() {
-  local what=$1 price index=0 out escrow status
+  local what=$1 price escrow rc=0
   if [ -f "$RUNS_DIR/active-$NETWORK.json" ] && grep -q '"status": *"running"' "$RUNS_DIR/active-$NETWORK.json"; then
     echo "a demo.sh run is in its loan stage, and its Loan B drops the price"
     return 0
@@ -559,19 +599,12 @@ market_clash() {
     echo "a demo-issuer.sh run is in progress"
     return 0
   fi
-  while :; do
-    out=$(view "$COVER" loan_at --index "$index") || again "cannot read loan $index of the cover"
-    escrow=$(grep -oE 'C[A-Z2-7]{55}' <<<"$out" || true)
-    [ -n "$escrow" ] || break
-    if [ "$escrow" != "${Q2_ESCROW:-}" ]; then
-      status=$(escrow_status "$escrow") || again "cannot read loan $escrow"
-      if [ "$status" = Open ]; then
-        echo "loan $escrow is open, and a lower price would let anyone liquidate it"
-        return 0
-      fi
-    fi
-    index=$((index + 1))
-  done
+  escrow=$(other_open_loan "${Q2_ESCROW:-}") || rc=$?
+  [ "$rc" -ne 2 ] || again "cannot read the loans of the cover"
+  if [ "$rc" -eq 0 ]; then
+    echo "loan $escrow is open, and a lower price would let anyone liquidate it"
+    return 0
+  fi
   return 1
 }
 
@@ -588,37 +621,50 @@ clash() {
 # Price. Every change has its own label and stays in the record.
 # ---------------------------------------------------------------------------
 
-# set_price down|up
+# set_price down|up. ORACLE_MARKED_DOWN is saved before a drop is sent and
+# cleared only when a later restore is confirmed. What to send follows from our
+# own confirmed transactions, never from a price that was read: an RPC node can
+# answer with an old one.
 set_price() {
-  local target=$PRICE_ONE text="put the mock share price back to 1.00" live prior rc=0
-  if [ "$1" = down ]; then
-    target=$((9 * PRICE_ONE / 10))
-    text="dropped the mock share price from 1.00 to 0.90"
-  fi
+  local target=$PRICE_ONE text="put the mock share price back to 1.00" prior="" rc=0
   # An earlier change may still be on its way.
   if [ "$PRICE_CHANGES" -gt 0 ]; then
-    prior=$(grep -oE "\"price_(down|up)_$PRICE_CHANGES\"" "$PERIHELION_JOURNAL" | tail -n 1 | tr -d '"')
+    prior=$(grep -oE "\"price_(down|up)_$PRICE_CHANGES\"" "$PERIHELION_JOURNAL" | tail -n 1 | tr -d '"') || prior=
     if [ -n "$prior" ]; then
       resume_prior_tx "$prior" || rc=$?
       [ "$rc" -ne 2 ] || return 1
+      [ "$rc" -eq 0 ] || prior=
     fi
   fi
-  live=$(oracle_price_for "$NOTE_ADDR") || return 1
-  if [ "$live" != "$target" ]; then
-    [ "$1" = up ] || ORACLE_MARKED_DOWN=1
+  if [ "$1" = down ]; then
+    [[ $prior != price_down_* ]] || return 0
+    target=$((9 * PRICE_ONE / 10))
+    text="dropped the mock share price from 1.00 to 0.90"
+    ORACLE_MARKED_DOWN=1
+  elif [ "${ORACLE_MARKED_DOWN:-0}" = 0 ]; then
+    return 0
+  fi
+  if [ "$1" = down ] || [[ $prior != price_up_* ]]; then
     PRICE_CHANGES=$((PRICE_CHANGES + 1))
     save_progress
     send "price_${1}_$PRICE_CHANGES" "Oracle admin $text" \
       invoke_with_fee_margin "${NET[@]}" --source "$ADMIN_KEY" --id "$ORACLE" -- \
       set_price_stable --prices "[\"$PRICE_ONE\",\"$target\"]" || return 1
-    live=$(oracle_price_for "$NOTE_ADDR") || return 1
-    [ "$live" = "$target" ] || { echo "the share price is $live, expected $target" >&2; return 1; }
   fi
   if [ "$1" = up ]; then
-    confirm_oracle_baseline || return 1
     ORACLE_MARKED_DOWN=0
     save_progress
+  else
+    echo "This script puts the price back by itself, also when it is stopped. If the PC goes off before that, start it again." >&2
+    print_price_rescue
   fi
+}
+
+print_q1_rescue() {
+  cat >&2 <<EOF
+Q1 is open. Its borrower must repay it before $(utc "$Q1_MATURITY"): after that anyone can close it and the borrower loses the shares. The next pass does this by itself. By hand:
+  $S contract invoke ${NET[*]} --source $(borrower_key Q1) --id $Q1_ESCROW -- repay --max_amount $((LOAN + BORROWER_BUFFER - Q1_PREMIUM))
+EOF
 }
 
 print_q3_rescue() {
@@ -634,12 +680,17 @@ EOF
 on_exit() {
   local rc=$?
   trap - EXIT
+  # Nothing may interrupt what follows, not even a terminal that is gone.
+  trap '' INT TERM HUP PIPE
   set +e
+  if [ "$rc" -ne 0 ] && ! echo "Stopping with code $rc" >&2 2>/dev/null; then
+    exec >>"$RUNS_DIR/quote-$NETWORK-exit.log" 2>&1
+  fi
   if [ -n "${TX_PID:-}" ]; then
     wait "$TX_PID" 2>/dev/null
     TX_PID=
   fi
-  if [ "$rc" -ne 0 ] && [ "${ORACLE_MARKED_DOWN:-0}" = 1 ]; then
+  if [ "${ORACLE_MARKED_DOWN:-0}" = 1 ]; then
     echo "Putting the share price back to 1.00 before stopping" >&2
     # In a subshell, so that nothing in it can end this handler.
     if (set_price up) >&2; then
@@ -647,10 +698,14 @@ on_exit() {
       source "$PROGRESS_FILE"
     else
       echo "THE MOCK PRICE MAY STILL BE 0.90. The next pass puts it back; run the same command if there is none." >&2
+      print_price_rescue
     fi
   fi
   if [ "$rc" -ne 0 ] && [ -n "${Q3_FREEZE_TX:-}" ] && [ -z "${Q3_RELEASE_SHARES_TX:-}" ]; then
     print_q3_rescue
+  fi
+  if [ "$rc" -ne 0 ] && [ -n "${Q1_DRAW_TX:-}" ] && [ -z "${Q1_CLOSE_TX:-}" ]; then
+    print_q1_rescue
   fi
   rm -rf "$WORK"
   # A run that never got past its checks leaves nothing behind.
@@ -658,7 +713,7 @@ on_exit() {
   exit "$rc"
 }
 trap on_exit EXIT
-trap 'exit 130' INT TERM
+trap 'trap "" INT TERM HUP PIPE; exit 130' INT TERM HUP PIPE
 
 # ---------------------------------------------------------------------------
 # Opening a loan
@@ -772,6 +827,7 @@ ensure_quote_open() {
       if [ $((now + SEND_MARGIN)) -ge "$expiry" ]; then
         step "$loan" CANCEL "buyer cancelled the expired quote $quote and got its cash back" \
           invoke_with_fee_margin "${NET[@]}" --source "$PROVIDER_KEY" --id "$quote" -- cancel || again "$loan: the cancel did not finish"
+        revoke_quote "$loan"
         next_attempt "$loan" quote_expired
         continue
       fi
@@ -782,6 +838,7 @@ ensure_quote_open() {
       fi
     elif [ "$status" = Cancelled ]; then
       landed "$loan" CANCEL || again "$loan: the cancel of the quote was not found"
+      revoke_quote "$loan"
       next_attempt "$loan" quote_expired
       continue
     fi
@@ -801,14 +858,11 @@ ensure_quote_open() {
 
 # verify_settle_state LOAN: the closed loan owes nothing and holds no position.
 verify_settle_state() {
-  local loan=$1 escrow value
+  local loan=$1 escrow
   escrow=$(getvar "${loan}_ESCROW")
-  value=$(escrow_status "$escrow") || again "$loan: could not read the loan"
-  check_eq "$loan: status after the close" "$value" Settled
-  value=$(usdc_debt "$escrow") || again "$loan: could not read the debt"
-  check_eq "$loan: debt after the close" "$value" 0
-  value=$(cover_outstanding "$escrow") || again "$loan: could not read the cover"
-  check_eq "$loan: covered notes after the close" "$value" 0
+  await_eq "$loan: status after the close" Settled escrow_status "$escrow"
+  await_eq "$loan: debt after the close" 0 usdc_debt "$escrow"
+  await_eq "$loan: covered notes after the close" 0 cover_outstanding "$escrow"
   escrow_positions_empty "$escrow" || again "$loan: the Blend position could not be read as empty"
 }
 
@@ -857,6 +911,14 @@ release_loan() {
     again "$loan: the release did not finish"
 }
 
+# revoke_quote LOAN: the emptied quote needs its approval to hold shares no more.
+revoke_quote() {
+  landed "$1" AUTHORIZE || return 0
+  step "$1" REVOKE "issuer withdrew the emptied quote's approval to hold shares" \
+    invoke_with_fee_margin "${NET[@]}" --source "$GISSUER_KEY" --id "$CONTROLLER" -- \
+    set_authorized --addr "$(getvar "$1_QUOTE")" --authorize false || again "$1: the approval was not withdrawn"
+}
+
 # finish_loan LOAN: check the finished loan from its receipts.
 finish_loan() {
   local loan=$1 hash
@@ -899,6 +961,7 @@ retire_loan() {
   fi
   verify_settle_state "$loan"
   release_loan "$loan" RELEASE "buyer collected what the quote held"
+  revoke_quote "$loan"
   next_attempt "$loan" "$2"
 }
 
@@ -957,6 +1020,7 @@ run_q2() {
     settle_loan Q2
     set_price up || again "Q2: the price is not back at 1.00"
     release_loan Q2 RELEASE "buyer collected the unused cash and the 1,000 shares"
+    revoke_quote Q2
     finish_loan Q2
   done
 }
@@ -980,7 +1044,7 @@ run_q4() {
   fi
   at=$(receipt_field "$Q4_CLAWBACK_TX" time) || again "Q4: could not read the take-back receipt"
   if [ "$at" -ge "$Q4_MATURITY" ]; then
-    retire_loan Q4 take_back_landed_late
+    retire_loan Q4 take_back_window_missed
     NEXT=1
     return 0
   fi
@@ -990,12 +1054,27 @@ run_q4() {
   fi
   settle_loan Q4
   release_loan Q4 RELEASE "buyer collected the unused cash; there are no shares left"
+  revoke_quote Q4
   finish_loan Q4
   NEXT=0
 }
 
+# Prints refused or accepted.
+try_unfreeze() {
+  local out
+  if out=$("$S" contract invoke "${NET[@]}" --source "$STRANGER_KEY" --send=no --id "$CONTROLLER" -- \
+    authorize_escrow --cover "$COVER" --escrow "$Q3_ESCROW" 2>&1); then
+    echo accepted
+  elif grep -qF 'Error(Contract, #3)' <<<"$out"; then
+    echo refused
+  else
+    echo "$out" >&2
+    return 1
+  fi
+}
+
 run_q3() {
-  local now at frozen
+  local now at
   if [ -n "${Q3_DONE:-}" ]; then NEXT=0; return 0; fi
   [ -z "${Q3_RETIRE:-}" ] || retire_loan Q3 "$Q3_RETIRE"
   ensure_quote_open Q3
@@ -1017,19 +1096,14 @@ run_q3() {
   fi
   at=$(receipt_field "$Q3_FREEZE_TX" time) || again "Q3: could not read the freeze receipt"
   if [ "$at" -gt $((Q3_MATURITY - FREEZE_UNTIL)) ]; then
-    retire_loan Q3 freeze_landed_late
+    retire_loan Q3 freeze_window_missed
     NEXT=1
     return 0
   fi
   if [ -z "${Q3_CLOSE_TX:-}" ]; then
-    frozen=$(gated_authorized "$Q3_ESCROW") || again "Q3: could not read the freeze"
-    check_eq "Q3: loan allowed to move its shares during the freeze" "$frozen" false
+    await_eq "Q3: loan allowed to move its shares during the freeze" false gated_authorized "$Q3_ESCROW"
     if [ -z "${Q3_REFUSED:-}" ]; then
-      if "$S" contract invoke "${NET[@]}" --source "$STRANGER_KEY" --send=no --id "$CONTROLLER" -- \
-        authorize_escrow --cover "$COVER" --escrow "$Q3_ESCROW" >"$WORK/refused" 2>&1; then
-        fail "Q3: a stranger could lift the freeze (simulation, nothing was sent)"
-      fi
-      grep -qF 'Error(Contract, #3)' "$WORK/refused" || again "Q3: the stranger's attempt was not answered with error 3"
+      await_eq "Q3: a stranger's attempt to lift the freeze (simulation, nothing was sent)" refused try_unfreeze
       Q3_REFUSED=1
       save_progress
       echo "Q3: simulation only, nothing sent: a stranger cannot lift the freeze (error 3, IssuerDecides)"
@@ -1045,6 +1119,7 @@ run_q3() {
     invoke_with_fee_margin "${NET[@]}" --source "$GISSUER_KEY" --id "$CONTROLLER" -- \
     set_authorized --addr "$Q3_ESCROW" --authorize true || again "Q3: the unfreeze did not finish"
   release_loan Q3 RELEASE_SHARES "buyer collected the 1,000 shares"
+  revoke_quote Q3
   finish_loan Q3
   NEXT=0
 }
@@ -1077,19 +1152,20 @@ run_q1() {
     fi
   fi
   by=$(receipt_field "$Q1_CLOSE_TX" source) || again "Q1: could not read the repayment receipt"
-  if [ "$by" != "$Q1_BORROWER" ]; then
+  at=$(receipt_field "$Q1_CLOSE_TX" time) || again "Q1: could not read the repayment receipt"
+  if [ "$by" != "$Q1_BORROWER" ] && [ "$at" -lt $((Q1_MATURITY - REPAY_UNTIL - SEND_MARGIN)) ]; then
     retire_loan Q1 closed_by_somebody_else
     NEXT=1
     return 0
   fi
-  at=$(receipt_field "$Q1_CLOSE_TX" time) || again "Q1: could not read the repayment receipt"
-  if [ "$at" -gt $((Q1_MATURITY - REPAY_UNTIL)) ]; then
-    retire_loan Q1 repayment_landed_late
+  if [ "$by" != "$Q1_BORROWER" ] || [ "$at" -gt $((Q1_MATURITY - REPAY_UNTIL)) ]; then
+    retire_loan Q1 repay_window_missed
     NEXT=1
     return 0
   fi
   verify_settle_state Q1
   release_loan Q1 RELEASE "buyer collected the 860 USDC reserve"
+  revoke_quote Q1
   finish_loan Q1
   NEXT=0
 }
@@ -1169,6 +1245,7 @@ open_accounts() {
   check_eq "stranger allowed to hold the shares" "$value" false
   ACCOUNTS_READY=1
   save_progress
+  echo "Back up the stellar-cli keys tquote-$RUN_ID-* now. Without the buyer's key the cash it locks cannot be collected."
 }
 
 upload_quote_wasm() {
@@ -1194,6 +1271,10 @@ if [ "$RESUME" = 1 ]; then
   reconcile_confirmed_evidence
   save_progress
 else
+  # A transaction is proven dead by its date, so the clock must be right.
+  now=$(chain_now) || fail "cannot read the network's time"
+  skew=$(($(date +%s) - now))
+  [ "${skew#-}" -le 300 ] || fail "this PC's clock is $skew seconds off the network's; correct it first"
   if clash drop; then fail "a new run cannot start: $CLASH"; fi
   confirm_oracle_baseline || fail "a new run needs the price at 1.00"
   echo "Starting run $RUN_ID at source revision $SOURCE_REVISION"
@@ -1206,18 +1287,66 @@ open_accounts
 upload_quote_wasm
 run_q2
 
+# Q2 needs the low price no more, however it ended.
+set_price up || again "the price is not back at 1.00"
+
+# one_loan LOAN: run the loan's function in a subshell, so that its failure does
+# not stop the other loans. Sets LOAN_RC and NEXT.
+one_loan() {
+  local loan=$1 name
+  NEXT=0
+  set +e
+  (
+    trap 'exit 130' INT TERM HUP PIPE
+    trap '[ -z "${TX_PID:-}" ] || wait "$TX_PID" 2>/dev/null' EXIT
+    set -e
+    BLOCKED=
+    "run_${loan,,}"
+    if [ -n "$BLOCKED" ]; then NEXT=$(($(chain_now) + 300)); fi
+    echo "$NEXT" >"$WORK/next"
+  )
+  LOAN_RC=$?
+  set -e
+  # What the subshell changed is in the progress file.
+  for name in "${LOAN_VARS[@]}"; do unset "${loan}_$name"; done
+  # shellcheck disable=SC1090
+  source "$PROGRESS_FILE"
+  [ "$LOAN_RC" -ne 0 ] || NEXT=$(cat "$WORK/next")
+}
+
+stopped=
+delay=60
 while :; do
   wake=0
-  now=$(chain_now) || again "no ledger time"
-  for loan in q4 q3 q1; do
-    NEXT=0
-    BLOCKED=
-    "run_$loan"
-    [ -z "$BLOCKED" ] || NEXT=$((now + 300))
-    if [ "$NEXT" -ne 0 ] && { [ "$wake" -eq 0 ] || [ "$NEXT" -lt "$wake" ]; }; then wake=$NEXT; fi
+  retry=
+  for loan in Q4 Q3 Q1; do
+    [[ $stopped != *$loan* ]] || continue
+    one_loan "$loan"
+    case "$LOAN_RC" in
+      0) if [ "$NEXT" -ne 0 ] && { [ "$wake" -eq 0 ] || [ "$NEXT" -lt "$wake" ]; }; then wake=$NEXT; fi ;;
+      3)
+        stopped="$stopped $loan"
+        echo "$loan NEEDS A PERSON, see the message above. The other loans go on." >&2
+        ;;
+      *)
+        retry="$retry $loan"
+        echo "$loan did not get further (code $LOAN_RC) and is tried again. The other loans go on." >&2
+        ;;
+    esac
   done
-  [ "$wake" -ne 0 ] || break
+  if [ "$wake" -eq 0 ]; then
+    [ -z "$retry" ] || again "Tried again in the next pass:$retry"
+    [ -z "$stopped" ] || fail "These loans need a person:$stopped. Run the same command when that is done."
+    break
+  fi
+  echo "$wake" >"$RUNS_DIR/quote-$NETWORK.next"
   now=$(chain_now) || again "no ledger time"
+  if [ -n "$retry" ]; then
+    [ "$wake" -le $((now + delay)) ] || wake=$((now + delay))
+    [ "$delay" -ge 300 ] || delay=$((delay + 60))
+  else
+    delay=60
+  fi
   [ "$wake" -le "$now" ] || sleep_until "$wake"
 done
 
@@ -1226,11 +1355,20 @@ save_progress
 # The folder is published, so it may not name this machine's folders.
 rm -rf "$RUN_DIR/submissions"
 if private=$(grep -rlE '/(home|Users|root)/' "$RUN_DIR"); then fail "these files name a private folder: $private"; fi
+# A price change sent by hand belongs in the record too.
+by_hand=$(python3 "$SCRIPTS/verify_quote_loans.py" "$RUN_DIR" --state "$STATE" --unlisted-prices) || again "the price admin's transactions could not be read"
+for hash in $by_hand; do
+  archive_receipt "$hash" || again "receipt $hash is missing"
+  journal tx_confirmed label="price_by_hand_${hash:0:8}" hash="$hash" found=byAccount
+  append_demo_tx_record "price_by_hand_${hash:0:8}" "$hash"
+  echo "Price change $hash was sent by hand and is now in the record"
+done
+save_progress
 rc=0
 python3 "$SCRIPTS/verify_quote_loans.py" "$RUN_DIR" --state "$STATE" --write || rc=$?
 [ "$rc" -ne 75 ] || again "the network could not be read for the final check"
 [ "$rc" -eq 0 ] || fail "the finished run was not accepted by the verifier"
 journal run_completed run="$RUN_ID"
-rm -f "$ACTIVE_FILE"
+rm -f "$ACTIVE_FILE" "$RUNS_DIR/quote-$NETWORK.next"
 echo "All four loans are finished. Record: $RUN_DIR/run.json"
 echo "Check it again with: python3 scripts/verify_quote_loans.py $RUN_DIR"

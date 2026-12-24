@@ -494,6 +494,36 @@ confirm_oracle_baseline() {
   echo "Oracle baseline confirmed at 1.00 USD for USDC and NOTE"
 }
 
+# other_open_loan [ESCROW...]: prints the first open loan of the cover that is
+# not one of these. Returns 1 when there is none and 2 when one cannot be read.
+other_open_loan() {
+  local index=0 out escrow
+  while :; do
+    out=$(view "$COVER" loan_at --index "$index") || return 2
+    escrow=$(grep -oE 'C[A-Z2-7]{55}' <<<"$out" || true)
+    [ -n "$escrow" ] || return 1
+    if [[ " $* " != *" $escrow "* ]]; then
+      out=$(view "$escrow" loan) || return 2
+      out=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["status"])' "$out") || return 2
+      if [ "$out" = 1 ] || [ "$out" = Open ]; then
+        printf '%s\n' "$escrow"
+        return 0
+      fi
+    fi
+    index=$((index + 1))
+  done
+}
+
+# quote_step_soon: says so when the paid-buyer run of this checkout has a step
+# within the hour. Its steps have 25 minutes and need the shared lock.
+quote_step_soon() {
+  local file="$RUNS_DIR/quote-$NETWORK.next" due
+  [ -f "$RUNS_DIR/active-quote-$NETWORK.json" ] && [ -f "$file" ] || return 0
+  due=$(cat "$file")
+  [ $((due - $(date +%s))) -ge 3600 ] ||
+    echo "the paid-buyer run (demo-quote.sh) has a step at $(date -u -d "@$due" +%Y-%m-%dT%H:%M:%SZ)"
+}
+
 usdc_debt() {
   local pos reserve
   pos=$(view "$POOL" get_positions --address "$1") || return 1

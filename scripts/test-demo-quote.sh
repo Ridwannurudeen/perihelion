@@ -42,6 +42,7 @@ WORK=$(mktemp -d)
 ONE=10000000 PRICE_ONE=100000000000000 SHARES=10000000000 LOAN=8500000000 RESERVE=8600000000 BORROWER_BUFFER=100000000
 RECEIPT_RETRIES=1 QUOTE_HASH=h QUOTE_WASM=w S=sim_stellar
 FREEZE_FROM=3600 FREEZE_UNTIL=1800 REPAY_FROM=3600 REPAY_UNTIL=1800 SEND_MARGIN=300 QUOTE_WINDOW=21600 AGAIN_SECONDS=10800
+STALE_SECONDS=1
 Q1_SECONDS=82800 Q2_SECONDS=82800 Q3_SECONDS=75600 Q4_SECONDS=68400 PRICE_CHANGES=0
 ADMIN_KEY=admin GISSUER_KEY=issuer STRANGER_KEY=stranger PROVIDER_KEY=provider HOLDER_KEY=holder
 PROVIDER=PROVIDER STRANGER=STRANGER Q1_BORROWER=B1 Q2_BORROWER=B2 Q3_BORROWER=B3 Q4_BORROWER=B4
@@ -49,13 +50,21 @@ POOL=POOL ORACLE=ORACLE GATED=GATED USDC=USDC NOTE_ADDR=NOTE CONTROLLER=CONTROLL
 COVER=CBLWHIFZLL7ZCVN2BKLGCBFH6MSV5NKOL2X43B65OLEJ67YIVZC4IWXR
 EOF
   sed -n '/^LOAN_VARS=(/,/^done$/p' "$SCRIPTS/demo-quote.sh"
-  sed -n '/^save_progress() {/,/^}/p;/^say_tx() {/,/^}/p;/^fmt_amt() {/,/^}/p' "$SCRIPTS/demo-lib.sh"
+  sed -n '/^save_progress() {/,/^}/p;/^say_tx() {/,/^}/p;/^fmt_amt() {/,/^}/p;/^other_open_loan() {/,/^}/p' "$SCRIPTS/demo-lib.sh"
+  sed -n '/^print_price_rescue() {/,/^}/p' "$SCRIPTS/demo-quote.sh"
   echo 'source "$PROGRESS_FILE"'
   sed -n '/^# Helpers$/,/^# Preflight and accounts$/p' "$SCRIPTS/demo-quote.sh"
   cat <<'EOF'
 sync_run_json() { :; }
 get() { cat "$SIM/$1" 2>/dev/null || true; }
 put() { printf '%s\n' "$2" >"$SIM/$1"; }
+# old NAME: an RPC node answers with old data as often as the file NAME says.
+old() {
+  local left
+  left=$(get "$1")
+  [ "${left:-0}" -gt 0 ] || return 1
+  put "$1" "$((left - 1))"
+}
 journal() { :; }
 archive_receipt() { :; }
 chain_now() { get time; }
@@ -68,16 +77,31 @@ sleep_until() {
   fi
   [ "$1" -le "$(get time)" ] || put time "$(($1 + ${late:-0}))"
 }
-finish_loan() { setvar "$1_DONE" 1; save_progress; }
+finish_loan() {
+  [ ! -f "$SIM/refuse_$1" ] || fail "$1: the receipts do not show what they should"
+  setvar "$1_DONE" 1
+  save_progress
+}
 usdc_balance() { [ "$1" = PROVIDER ] && echo "$RESERVE" || echo "$BORROWER_BUFFER"; }
 gated_balance() { echo "$SHARES"; }
 usdc_debt() { echo 0; }
 cover_outstanding() { echo 0; }
 escrow_positions_empty() { :; }
-confirm_oracle_baseline() { [ "$(get price)" = "$PRICE_ONE" ]; }
-oracle_price_for() { get price; }
-auction_state() { [ -n "$(get auction)" ] && echo live || echo none; }
-gated_authorized() { [ "$1" = PROVIDER ] && echo true || get "auth_$1"; }
+confirm_oracle_baseline() { [ "$(oracle_price_for NOTE)" = "$PRICE_ONE" ]; }
+oracle_price_for() {
+  if [ "$(get price)" != "$PRICE_ONE" ] && old old_price; then echo "$PRICE_ONE"; else get price; fi
+}
+auction_state() {
+  if [ -f "$SIM/hangup" ] && [ "$(get price)" != "$PRICE_ONE" ]; then
+    rm "$SIM/hangup"
+    [ ! -f "$SIM/reader" ] || kill "$(get reader)"
+    kill -HUP $$
+    sleep 0.2
+  fi
+  [ -n "$(get auction)" ] && echo live || echo none; }
+gated_authorized() {
+  if [ "$1" = PROVIDER ] || { [ "$(get "auth_$1")" = false ] && old old_freeze; }; then echo true; else get "auth_$1"; fi
+}
 lookup_contract_wasm_hash() { [ -n "$(get "quote_$1")" ] || return 2; echo h; }
 receipt_field() { case $2 in time) get "tx/$1.time" ;; source) get "tx/$1.source" ;; *) echo 1 ;; esac; }
 find_event_tx() { local tx; tx=$(get "outside_$2"); [ -n "$tx" ] || return 2; echo "$tx"; }
@@ -87,7 +111,10 @@ view() {
   if [ -f "$SIM/unreadable" ]; then return 1; fi
   case "$fn" in
     loan_at) sed -n "$(($4 + 1))p" "$SIM/loans" ;;
-    loan) echo "{\"status\":$(get "escrow_$contract")}" ;;
+    loan)
+      if [ "$(get "escrow_$contract")" = 2 ] && [ "$contract" = "${Q4_ESCROW:-}" ] && old old_loan; then echo '{"status":1}'; return; fi
+      echo "{\"status\":$(get "escrow_$contract")}"
+      ;;
     status) get "quote_$contract" ;;
   esac
 }
@@ -134,7 +161,11 @@ apply() {
       echo "\"$loan\"" >>"$SIM/loans"
       put "loan_of_$id" "$loan"
       ;;
-    set_authorized) put "auth_$(arg addr "$@")" "$(arg authorize "$@")" ;;
+    set_authorized)
+      a=$(arg addr "$@")
+      put "auth_$a" "$(arg authorize "$@")"
+      if [ -f "$SIM/quote_$a" ]; then put "auth_quote_$a" "$(arg authorize "$@")"; fi
+      ;;
     clawback) put "taken_$(arg from "$@")" 1 ;;
     new_auction) [ "$(get price)" != "$PRICE_ONE" ] && [ -z "$(get auction)" ] && put auction "$(arg user "$@")" ;;
     set_price_stable)
@@ -167,6 +198,7 @@ land() { # LABEL CMD...
 journal_tx_info() { get "tx/$1"; }
 resume_prior_tx() {
   local saved=()
+  [ "$(get stuck)" != "$1" ] || return 2
   case "$(get "tx/$1")" in
     "" | dead) return 1 ;;
     signed)
@@ -176,6 +208,8 @@ resume_prior_tx() {
   esac
   LAST_TX=$1
 }
+# The whole pass, also from inside a loan's subshell.
+die() { kill -9 $$ $BASHPID; }
 tx_run() {
   local label=$1 rc=0 fault=
   shift
@@ -185,10 +219,10 @@ tx_run() {
   put "tx/$label" signed
   echo "\"$label\"" >>"$PERIHELION_JOURNAL"
   if [ "$(get fault | cut -d: -f1)" = "$label" ]; then fault=$(get fault | cut -d: -f2); rm "$SIM/fault"; fi
-  [ "$fault" != lost ] || kill -9 $BASHPID
+  [ "$fault" != lost ] || die
   [ "$fault" != unanswered ] || return 1
   land "$label" "$@" || return 1
-  [ "$fault" != landed ] || kill -9 $BASHPID
+  [ "$fault" != landed ] || die
   LAST_TX=$label
 }
 EOF
@@ -226,6 +260,7 @@ good_end() {
   [ ! -f "$SIM/broken" ] || problem=$(cat "$SIM/broken")
   ! grep -qx 1 "$SIM"/escrow_* || problem="a loan is still open"
   for loan in Q1 Q2 Q3 Q4; do [ "$(saved "${loan}_DONE")" = 1 ] || problem="$loan is not finished"; done
+  ! grep -qx true "$SIM"/auth_quote_* || problem="a quote is still allowed to hold the shares"
   [ -z "$(sort "$SIM/sent" | uniq -d)" ] || problem="sent twice: $(sort "$SIM/sent" | uniq -d)"
   if [ -n "$problem" ]; then
     echo "      $problem"
@@ -302,6 +337,109 @@ unit_tests() {
   check "somebody else's auction is used" finishes "1 1 1 1"
   check "and the price is not dropped again (B7)" test "$(grep -c price_down "$SIM/sent")" = "$drops"
   check "the outsider's transaction is recorded" test "$(saved Q2_AUCTION_TX)" = outsider_auction
+
+  # The terminal is closed while the script reads something at the low price (N2).
+  price_is_back() { [ "$(cat "$SIM/price")" = 100000000000000 ]; }
+  for n in 1 2 3; do
+    new_sim
+    touch "$SIM/hangup"
+    one_pass
+    check "a closed terminal during the price drop puts the price back ($n)" price_is_back
+    check "and the run finishes" finishes "1 1 1 1"
+  done
+  for n in 1 2 3; do
+    new_sim
+    touch "$SIM/hangup"
+    bash "$TMP/pass.sh" > >(echo "$BASHPID" >"$SIM/reader"; exec cat >>"$SIM/out") 2>&1
+    check "the same with the output piped into a program that is gone ($n)" price_is_back
+  done
+  # Old answers from the RPC about the price.
+  for n in 1 2 3; do
+    new_sim
+    echo "$n" >"$SIM/old_price"
+    check "$n old price answers: the run finishes and the price is 1.00" finishes "1 1 1 1"
+  done
+  new_sim
+  echo 1 >"$SIM/old_price"
+  echo "q2_auction_a1:unanswered" >"$SIM/fault"
+  one_pass
+  check "an old price answer before a failed auction: the price is back at once" price_is_back
+  new_sim
+  echo "price_up_2:unanswered" >"$SIM/fault"
+  echo price_up_2 >"$SIM/stuck"
+  one_pass
+  check "a price that cannot be put back prints the exact command" \
+    grep -q -- '--id ORACLE -- set_price_stable --prices .\["100000000000000","100000000000000"\]' "$SIM/out"
+  rm "$SIM/stuck"
+  check "and the next pass puts it back" finishes "1 1 1 1"
+
+  # A loan that is stuck does not stop the others (N3).
+  others_done() { [ "$(saved Q3_DONE)$(saved Q1_DONE)" = 11 ]; }
+  new_sim
+  touch "$SIM/refuse_Q4"
+  rc=0
+  all_passes || rc=$?
+  check "Q4's receipts are refused: the run stops for a person" test "$rc" = 3
+  check "after Q3 and Q1 were finished" others_done
+  rm "$SIM/refuse_Q4"
+  check "and it finishes once Q4 is repaired" finishes "1 1 1 1"
+  new_sim
+  echo "q4_close_a1:unanswered" >"$SIM/fault"
+  echo q4_close_a1 >"$SIM/stuck"
+  rc=0
+  one_pass || rc=$?
+  check "Q4's close is not resolved: the pass asks for another one" test "$rc" = 75
+  check "after Q3 and Q1 were finished" others_done
+  rm "$SIM/stuck"
+  check "and it finishes once the close is resolved" finishes "1 1 1 1"
+  for what in old_loan old_freeze; do
+    new_sim
+    echo 1 >"$SIM/$what"
+    check "one old answer ($what) does not stop the run" one_pass
+    check "and all four loans finish" good_end "1 1 1 1"
+  done
+  new_sim
+  echo 100000 >"$SIM/old_loan"
+  rc=0
+  one_pass || rc=$?
+  check "a loan that stays open after its close is still an error" test "$rc" = 3
+
+  # What this lane checks for the other scripts on the same market.
+  eval "$(sed -n '/^other_open_loan() {/,/^}/p;/^quote_step_soon() {/,/^}/p' "$SCRIPTS/demo-lib.sh")"
+  COVER=cover RUNS_DIR=$TMP NETWORK=testnet
+  view() {
+    case "$2" in
+      loan_at) sed -n "$(($4 + 1))p" "$TMP/loans" ;;
+      loan) grep "^$1" "$TMP/status" | cut -d' ' -f2- ;;
+    esac
+  }
+  mine=CBLWHIFZLL7ZCVN2BKLGCBFH6MSV5NKOL2X43B65OLEJ67YIVZC4IWXR
+  theirs=CDJUFVTFRWLD3QS6UQS6757UEEHEEBHATBSWRU2PAZDAOL7CPHVHU6Y3
+  printf '"%s"\n"%s"\nnull\n' "$mine" "$theirs" >"$TMP/loans"
+  printf '%s {"status":1}\n%s {"status":"Settled"}\n' "$mine" "$theirs" >"$TMP/status"
+  rc=0
+  other_open_loan "$mine" >/dev/null || rc=$?
+  check "no other loan is open" test "$rc" = 1
+  printf '%s {"status":1}\n%s {"status":1}\n' "$mine" "$theirs" >"$TMP/status"
+  check "another open loan is found" test "$(other_open_loan "$mine")" = "$theirs"
+  rc=0
+  printf '%s {"status":1}\n' "$mine" >"$TMP/status"
+  other_open_loan "$mine" >/dev/null 2>&1 || rc=$?
+  check "a loan that cannot be read is not taken for a closed one" test "$rc" = 2
+  unset -f view
+  check "no paid loan waits for a step" test -z "$(quote_step_soon)"
+  touch "$TMP/active-quote-testnet.json"
+  date -d '+2 hours' +%s >"$TMP/quote-testnet.next"
+  check "the next step is two hours away" test -z "$(quote_step_soon)"
+  date -d '+50 minutes' +%s >"$TMP/quote-testnet.next"
+  check "a step in 50 minutes is reported" test -n "$(quote_step_soon)"
+
+  # Refused before the run is even loaded: the way to put the price back is printed.
+  mkdir -p "$TMP/gone"
+  echo '{"kind": "quote-loans", "status": "running", "run": "20261223000000-abcdef", "runDir": "testnet-20261223000000-abcdef", "chainNetwork": "testnet"}' >"$TMP/gone/active-quote-testnet.json"
+  rc=0
+  NETWORK=testnet MARKET=fresh PERIHELION_QUOTE_PASS=1 PERIHELION_RUNS_DIR="$TMP/gone" bash "$SCRIPTS/demo-quote.sh" >"$TMP/gone.out" 2>&1 || rc=$?
+  check "a missing run folder stops with the price command" test "$rc$(grep -c set_price_stable "$TMP/gone.out")" = 31
 
   # Clashes.
   new_sim
