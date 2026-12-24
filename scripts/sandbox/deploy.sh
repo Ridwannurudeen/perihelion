@@ -2165,7 +2165,7 @@ stage_extend() {
     if [ "${SBX_EXTEND_AGAIN:-0}" != 1 ]; then
       # An earlier version marked the stage done without reading the entries back,
       # and its plan names no target ledger.
-      if [ "${ACCOUNTS_LOCKED:-0}" != 1 ] && ! grep -q '"targetLedger"' "$plan" 2>/dev/null; then
+      if [ "${ACCOUNTS_LOCKED:-0}" != 1 ] && [ -f "$plan" ] && ! grep -q '"targetLedger"' "$plan"; then
         echo "an earlier version of this script marked the lifetimes as extended without checking them; run the same command with SBX_EXTEND_AGAIN=1" >&2
         return 1
       fi
