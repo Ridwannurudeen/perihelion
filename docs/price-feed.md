@@ -71,7 +71,7 @@ cp "$CARGO_TARGET_DIR/wasm32v1-none/release/guarded_feed.wasm" gates/testdata/gu
 cargo test -p gates feed
 ```
 
-The final frozen wasm hash is recorded in `briefs/audit-price-feed.report.md`. This work was not deployed on testnet and no transactions were sent.
+The SHA-256 of the built file `gates/testdata/guarded_feed.wasm` is `4f64cfda6048472cc13ebcbe4bc9113e28278a75d7875ac115ea124495ae20b5`. This work was not deployed on testnet and no transactions were sent.
 
 ## Limits to keep saying
 

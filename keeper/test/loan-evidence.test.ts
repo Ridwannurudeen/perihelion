@@ -1054,6 +1054,7 @@ describe("four-ending loan evidence export", () => {
       { label: "bRedeemRequest", hash: requestHash },
       { label: "bRedeemComplete", hash: completionHash },
     ];
+    completedDemo.updatedAt = "2026-12-22T19:57:00Z";
     completedDemo.redeemRequest = request;
     completedDemo.redeemCompletion = {
       holder: demoBidder,

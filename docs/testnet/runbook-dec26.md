@@ -19,11 +19,12 @@ The older NOTE contract is deployed at `CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLA
 
 Use these steps only for a run on the live market, never on the older pool. They need the market's saved state (`scripts/testnet/fresh.env`), the run's folder and the operator's keys. The state file is not in the repository yet.
 
-1. `make demo-request NETWORK=testnet MARKET=fresh RUN=<run>` and keep the printed transaction hash.
-2. Wait 17,280 ledgers, about one day.
-3. `make demo-complete NETWORK=testnet MARKET=fresh RUN=<run> REQUEST_TX=<hash>`.
-4. `make verify-demo NETWORK=testnet MARKET=fresh RUN=<run>`.
-5. `make export-evidence NETWORK=testnet MARKET=fresh RUN=<run>` writes `deployments/evidence.json` for the Status page.
+1. Within 30 minutes of the end of `make demo`: `make repay-backstop NETWORK=testnet MARKET=fresh`. Loan B leaves a debt on Blend's backstop, and the scripts start no other loan until it is repaid.
+2. `make demo-request NETWORK=testnet MARKET=fresh RUN=<run>` and keep the printed transaction hash.
+3. Wait 17,280 ledgers, about one day.
+4. `make demo-complete NETWORK=testnet MARKET=fresh RUN=<run> REQUEST_TX=<hash>`.
+5. `make verify-demo NETWORK=testnet MARKET=fresh RUN=<run>`.
+6. `make export-evidence NETWORK=testnet MARKET=fresh RUN=<run>` writes `deployments/evidence.json` for the Status page.
 
 ## Recording rules
 

@@ -350,7 +350,7 @@ export default function Status({
         {opening}{" "}
         {publicLoanEvidence
           ? `Every step and its transaction is on the loan evidence page.${paidLoans ? ` ${paidLoans}` : ""}`
-          : "Each demo loan uses 20 test shares, a 20 USDC buyer reserve and a 17 USDC loan. Results appear here with their transactions."}
+          : "Each demo loan uses 20 test shares and a 17 USDC loan. The buyer locks 20 USDC, or 17 in the taken-back loan. Results appear here with their transactions."}
       </p>
       {!evidence.loaded ? (
         <>
