@@ -33,7 +33,7 @@ flowchart LR
 
 The arrangement has six parts:
 
-1. **Restricted underlying asset**: a Stellar Asset Contract (SAC) asset whose issuer set auth-required, revocable and clawback flags. The local fixture creates `GATED` with those three flags (`gates/src/fixture.rs:131-136`, and again for `CoverFixture` at `gates/src/fixture.rs:600-605`).
+1. **Restricted underlying asset**: a Stellar Asset Contract (SAC) asset whose issuer set auth-required, revocable and clawback flags. The local fixture creates `GATED` with those three flags (`gates/src/fixture.rs:131-136`, and again for `CoverFixture` at `gates/src/fixture.rs:656-661`).
 2. **Dedicated loan escrow**: `contracts/covered-escrow`, one contract per loan, holding the buyer's USDC reserve and the borrower's GATED and owning the Blend position.
 3. **Restricted receipt token**: `contracts/note`, the `NOTE` token that Blend lists as collateral instead of GATED.
 4. **Funded settlement reserve**: the buyer's USDC reserve held by the loan escrow, never supplied to Blend (`contracts/covered-escrow/src/lib.rs:414-446`).
@@ -72,7 +72,7 @@ The comparison is a reproducible control, not just a claim. The direct-collatera
 
 ### 3.1 Matched setup
 
-Both sides use the same terms and pinned wasm in `gates/src/audit.rs`: 1,000 GATED collateral, 850 USDC borrowed, 1,000 USDC reserve, mock oracle 0.90, auction age 300 ledgers, no prior fill. The direct loan opens through `contracts/loan-escrow`; the covered loan opens through `contracts/cover` and `contracts/covered-escrow`. The helper functions are `open_direct_loan` / `run_a_direct` and `open_covered_loan` / `run_a_covered` (`gates/src/audit.rs:162-406`).
+Both sides use the same terms and pinned wasm in `gates/src/audit.rs`: 1,000 GATED collateral, 850 USDC borrowed, 1,000 USDC reserve, mock oracle 0.90, auction age 300 ledgers, no prior fill. The direct loan opens through `contracts/loan-escrow`; the covered loan opens through `contracts/cover` and `contracts/covered-escrow`. The helper functions are `open_direct_loan` / `run_a_direct` and `open_covered_loan` / `run_a_covered` (`gates/src/audit.rs:164-408`).
 
 ### 3.2 What to run and what the control proves
 

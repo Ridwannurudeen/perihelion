@@ -14,13 +14,13 @@ The version with the fee is a separate contract, `reserve-quote`, tested locally
 
 ## How it differs
 
-A cash-secured put is an old idea. We attach one to a single Blend loan. Three things follow: the lender is a Blend pool with unchanged code, the issuer never has to approve that pool, and the loan can close while the shares are frozen.
+A cash-secured put is an old idea. We attach one to a single Blend loan. Three things follow: the lender is a Blend pool with unchanged code, the issuer never has to approve that pool, and taking back one borrower's shares leaves other borrowers' loans alone.
 
 As of 22 December 2026 we found no other Blend market or Blend fork that does this. The search was not exhaustive. The closest design we found is Stayput. It also locks a buyer's cash first, but on its own contracts, and its lender bears a take-back. On Blend, Overdose and Ballast rely on liquidators the issuer has approved. BLNT V3, a fork of Blend, adds permissioned pools and clawback accounting. All of them are compared in [section 4](#4-competitors-and-prior-art).
 
 The pool has to be set up for this market, so it cannot use USDC already in Blend's other pools. The issuer must approve our cover once, each loan's escrow, and anyone who is to receive the shares.
 
-A plain Blend borrower can already repay during a freeze. The difference here is the cash behind the loan when the borrower does not.
+Closing during a freeze is not new by itself. A plain Blend borrower can already repay then, and in our test a loan with raw shares in Blend and the same locked cash cleared its debt too, as long as it did not also withdraw. What differs is where the shares are: [tested here](../SECURITY.md#raw-shares-with-the-same-cash).
 
 ## How to read the sources
 

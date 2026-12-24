@@ -241,7 +241,9 @@ test("counts are read from source: 289 gate tests in a tree give 289 and flag th
     countFailures.some(
       (line) =>
         line.startsWith("README.md:11:") &&
-        line.includes('change the sentence: "The 295-test suite runs against Blend\'s own contract files."'),
+        line.includes(
+          `change the sentence: "The ${SOURCE.totalGates}-test suite runs against Blend's own contract files."`,
+        ),
     ),
     countFailures.join("\n"),
   );

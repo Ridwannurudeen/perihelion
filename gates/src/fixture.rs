@@ -502,6 +502,9 @@ pub struct CoverFixture<'a> {
     pub whale: Address,
 }
 
+/// USDC's collateral factor in the standard market.
+const CASH_C_FACTOR: u32 = 0_9500000;
+
 /// Which market assets the governor is built to guard.
 #[derive(Clone, Copy)]
 enum Guard {
@@ -516,7 +519,22 @@ impl<'a> CoverFixture<'a> {
     }
 
     pub fn new_without_snapshots() -> CoverFixture<'a> {
-        Self::build(0, 1, Some(0), None, true, Guard::Market, false)
+        Self::with_cash_c_factor(CASH_C_FACTOR)
+    }
+
+    /// The standard market with USDC listed at `cash_c_factor` during setup,
+    /// before the governor takes over. At zero only NOTE is collateral.
+    pub fn with_cash_c_factor(cash_c_factor: u32) -> CoverFixture<'a> {
+        Self::build(
+            0,
+            1,
+            Some(0),
+            None,
+            true,
+            Guard::Market,
+            false,
+            cash_c_factor,
+        )
     }
 
     pub fn with_note_config(
@@ -532,6 +550,7 @@ impl<'a> CoverFixture<'a> {
             true,
             Guard::Market,
             true,
+            CASH_C_FACTOR,
         )
     }
 
@@ -539,31 +558,67 @@ impl<'a> CoverFixture<'a> {
     /// the old admin before proposing the governor. `accept_admin` must clear
     /// it.
     pub fn with_pre_handover_note_queue() -> CoverFixture<'a> {
-        Self::build(0, 1, Some(0), Some(0_9000000), true, Guard::Market, true)
+        Self::build(
+            0,
+            1,
+            Some(0),
+            Some(0_9000000),
+            true,
+            Guard::Market,
+            true,
+            CASH_C_FACTOR,
+        )
     }
 
     /// The standard market with the governor deployed and configured on the
     /// cover, but the pool admin is still the old admin.
     pub fn without_governor_handover() -> CoverFixture<'a> {
-        Self::build(0, 1, Some(0), None, false, Guard::Market, true)
+        Self::build(
+            0,
+            1,
+            Some(0),
+            None,
+            false,
+            Guard::Market,
+            true,
+            CASH_C_FACTOR,
+        )
     }
 
     /// The governor took over a pool where NOTE is not listed yet, so the
     /// governor makes NOTE's first listing.
     pub fn with_unlisted_note() -> CoverFixture<'a> {
-        Self::build(0, 1, None, None, true, Guard::Market, true)
+        Self::build(0, 1, None, None, true, Guard::Market, true, CASH_C_FACTOR)
     }
 
     /// The standard market, but its governor was built to guard a different
     /// NOTE, so the market's real NOTE is unguarded.
     pub fn with_governor_for_other_note() -> CoverFixture<'a> {
-        Self::build(0, 1, Some(0), None, true, Guard::OtherNote, true)
+        Self::build(
+            0,
+            1,
+            Some(0),
+            None,
+            true,
+            Guard::OtherNote,
+            true,
+            CASH_C_FACTOR,
+        )
     }
 
     /// The standard market, but its governor was built to guard a different
     /// cash asset, so the market's real cash reserve is unguarded.
     pub fn with_governor_for_other_cash() -> CoverFixture<'a> {
-        Self::build(0, 1, Some(0), None, true, Guard::OtherCash, true)
+        Self::build(
+            0,
+            1,
+            Some(0),
+            None,
+            true,
+            Guard::OtherCash,
+            true,
+            CASH_C_FACTOR,
+        )
     }
 
     fn build(
@@ -574,6 +629,7 @@ impl<'a> CoverFixture<'a> {
         handover: bool,
         guard: Guard,
         snapshots: bool,
+        cash_c_factor: u32,
     ) -> CoverFixture<'a> {
         let mut e = Env::default();
         if !snapshots {
@@ -701,7 +757,7 @@ impl<'a> CoverFixture<'a> {
 
         pool.queue_set_reserve(
             &usdc.id,
-            &reserve_config(0, 0_9500000, 0_9500000, 0_9500000),
+            &reserve_config(0, cash_c_factor, 0_9500000, 0_9500000),
         );
         pool.set_reserve(&usdc.id);
         let mut note_config = reserve_config(1, 0_9000000, 0, note_max_util);

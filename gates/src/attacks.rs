@@ -6,7 +6,7 @@ use note::NoteError;
 use pool_governor::GovernorError;
 use soroban_sdk::{
     contract, contractimpl,
-    testutils::{Address as _, Events, MockAuth, MockAuthInvoke},
+    testutils::{Address as _, Events, Ledger as _, MockAuth, MockAuthInvoke},
     vec,
     xdr::{ScErrorCode, ScErrorType},
     Address, BytesN, ContractExecutable, Env, Error, IntoVal, String, Symbol, Val, Vec,
@@ -206,7 +206,9 @@ fn sign_cancel_redeem(env: &Env, cover_id: &Address, holder: &Address) {
     }]);
 }
 
-fn governor_config(c: &crate::blend::pool::ReserveConfig) -> pool_governor::ReserveConfig {
+pub(crate) fn governor_config(
+    c: &crate::blend::pool::ReserveConfig,
+) -> pool_governor::ReserveConfig {
     pool_governor::ReserveConfig {
         decimals: c.decimals,
         c_factor: c.c_factor,
@@ -3933,4 +3935,70 @@ fn bad_debt_settle_pulls_topup_before_filling_a_bid_above_cash() {
     assert_eq!(f.usdc.token.balance(&buyer), reserve - buyer_cap);
     assert_eq!(f.usdc.token.balance(&escrow_id), 0);
     assert_eq!(f.gated.token.balance(&buyer), kept);
+}
+
+/// The issuer takes back the shares of one open loan while another borrower's
+/// loan is open. A stranger closes the first when it is due; the second keeps
+/// its shares, position and cash, and its borrower repays normally.
+#[test]
+fn stranger_closes_taken_back_loan_when_due_and_other_open_loan_is_untouched() {
+    let cf = CoverFixture::new();
+    let f = &cf.f;
+    let due = maturity(&f.env);
+    let [(borrower_a, buyer_a, a), (borrower_b, buyer_b, b)] = [(); 2].map(|_| {
+        let borrower = f.approved_holder(COLLATERAL);
+        let buyer = f.approved_holder(0);
+        f.usdc.admin.mint(&buyer, &RESERVE);
+        let escrow = open_loan_id(&cf, &borrower, &buyer, COLLATERAL, LOAN, RESERVE, due);
+        (borrower, buyer, escrow)
+    });
+    let state_b = || {
+        (
+            f.pool.get_positions(&b),
+            f.gated.token.balance(&b),
+            cf.cover.outstanding(&b),
+            f.usdc.token.balance(&b),
+        )
+    };
+    let before = state_b();
+    assert_eq!(f.gated.token.balance(&f.pool.address), 0);
+
+    f.gated.admin.clawback(&a, &COLLATERAL);
+    assert_eq!(f.gated.token.balance(&a), 0);
+    assert_eq!(state_b(), before);
+
+    let stranger = Address::generate(&f.env);
+    let escrow_a = CoveredEscrowClient::new(&f.env, &a);
+    f.env.ledger().with_mut(|li| li.timestamp = due - 1);
+    sign_settle(&f.env, &a, &stranger);
+    let early = escrow_a.try_settle(&stranger, &0);
+    assert_eq!(
+        early.err().unwrap().unwrap(),
+        Error::from_contract_error(EscrowError::NotSettleable as u32)
+    );
+    f.env.ledger().with_mut(|li| li.timestamp = due);
+    let debt_a = cf.usdc_debt(&a);
+    sign_settle(&f.env, &a, &stranger);
+    escrow_a.settle(&stranger, &0);
+    assert_eq!(escrow_a.loan().status, Status::Settled);
+    assert_eq!(cf.usdc_debt(&a), 0);
+    assert_eq!(cf.usdc_debt(&f.backstop.address), 0);
+    assert_eq!(cf.cover.outstanding(&a), 0);
+    sign_claim(&f.env, &a, &buyer_a);
+    escrow_a.claim();
+    assert_eq!(f.usdc.token.balance(&buyer_a), RESERVE - debt_a);
+    assert_eq!(f.gated.token.balance(&buyer_a), 0);
+    assert_eq!(f.usdc.token.balance(&borrower_a), LOAN);
+    assert_eq!(state_b(), before);
+
+    let max = 900 * SCALAR_7;
+    f.env.mock_all_auths();
+    f.usdc.admin.mint(&borrower_b, &max);
+    sign_repay(&f.env, &f.usdc.id, &b, &borrower_b, max);
+    let escrow_b = CoveredEscrowClient::new(&f.env, &b);
+    escrow_b.repay(&max);
+    assert_eq!(escrow_b.loan().status, Status::Settled);
+    assert_eq!(cf.usdc_debt(&b), 0);
+    assert_eq!(f.gated.token.balance(&borrower_b), COLLATERAL);
+    assert_eq!(f.usdc.token.balance(&buyer_b), RESERVE);
 }

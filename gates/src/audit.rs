@@ -19,6 +19,8 @@ const SCALAR_12: i128 = 1_000_000_000_000;
 const REDEEM_DELAY: u32 = 17_280;
 const ON_ICE: u32 = 3;
 const FROZEN: u32 = 5;
+const REQ_DELETE_LIQUIDATION_AUCTION: u32 = 9;
+const SAC_BALANCE_ERROR: u32 = 10;
 const SAC_BALANCE_DEAUTHORIZED_ERROR: u32 = 11;
 
 fn far_maturity(e: &Env) -> u64 {
@@ -524,6 +526,159 @@ fn experiment_a_frozen_escrow_settlement_and_recovery() {
         covered.buyer_gated_before_recovery,
         covered.buyer_gated_after_recovery
     );
+}
+
+/// A holder with no escrow and no cash behind it: raw shares in the pool and
+/// a loan against them.
+fn open_raw_position(f: &Fixture) -> Address {
+    let holder = f.approved_holder(COLLATERAL);
+    f.pool.submit(
+        &holder,
+        &holder,
+        &holder,
+        &vec![
+            &f.env,
+            f.request(REQ_SUPPLY_COLLATERAL, &f.gated.id, COLLATERAL),
+            f.request(REQ_BORROW, &f.usdc.id, LOAN),
+        ],
+    );
+    holder
+}
+
+/// Repay all of `who`'s debt without touching the shares.
+fn repay_raw_position(f: &Fixture, who: &Address) {
+    f.usdc.admin.mint(who, &LOAN);
+    let repay = f.request(REQ_REPAY, &f.usdc.id, usdc_debt_on(f, who) + 1);
+    f.pool.submit(who, who, who, &vec![&f.env, repay]);
+    assert_eq!(usdc_debt_on(f, who), 0);
+}
+
+/// Withdraw all of `who`'s raw shares from the pool.
+fn withdraw_raw(f: &Fixture, who: &Address) -> Result<(), Error> {
+    let withdraw = f.request(REQ_WITHDRAW_COLLATERAL, &f.gated.id, 2 * COLLATERAL);
+    match f.pool.try_submit(who, who, who, &vec![&f.env, withdraw]) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.unwrap()),
+    }
+}
+
+/// The comparison loan of experiment A, but it repays from its locked cash
+/// and leaves the shares in the pool. The requests go to Blend directly with
+/// the escrow as `from`, because `loan-escrow` has no call that does this.
+#[test]
+fn frozen_direct_loan_clears_its_debt_when_it_repays_without_withdrawing() {
+    for freeze_pool in [false, true] {
+        let d = open_direct_loan();
+        let f = &d.f;
+        let e = &f.env;
+        let escrow = &d.escrow_id;
+        let other = open_raw_position(f);
+        f.set_gated_price(0_9000000);
+        let auction = f.start_liquidation(escrow);
+        jump_to_auction_age(f, auction.block, 300);
+        f.set_gated_price(0_9000000);
+        let frozen = if freeze_pool { &f.pool.address } else { escrow };
+        f.gated.admin.set_authorized(frozen, &false);
+        let deauthorized = Error::from_contract_error(SAC_BALANCE_DEAUTHORIZED_ERROR);
+        let stranger = Address::generate(e);
+        let settled = LoanEscrowClient::new(e, escrow).try_settle(&stranger);
+        assert_eq!(settled.err().unwrap().unwrap(), deauthorized);
+
+        let debt = usdc_debt_on(f, escrow);
+        assert!(debt > LOAN);
+        f.pool.submit(
+            escrow,
+            escrow,
+            escrow,
+            &vec![
+                e,
+                f.request(REQ_REPAY, &f.usdc.id, RESERVE),
+                f.request(REQ_DELETE_LIQUIDATION_AUCTION, &f.usdc.id, 0),
+            ],
+        );
+        assert_eq!(usdc_debt_on(f, escrow), 0);
+        assert!(f.pool.try_get_auction(&0, escrow).is_err());
+        assert_eq!(f.usdc.token.balance(escrow), RESERVE - debt);
+        assert_eq!(backstop_debt(f), 0);
+
+        // The shares of both borrowers are still the pool's.
+        assert_eq!(f.gated.token.balance(escrow), 0);
+        assert_eq!(f.gated.token.balance(&f.pool.address), 2 * COLLATERAL);
+        assert_eq!(withdraw_raw(f, escrow), Err(deauthorized));
+
+        // Freezing the escrow leaves the other borrower alone. Freezing the
+        // pool, which holds the shares, stops it too.
+        repay_raw_position(f, &other);
+        let expected = if freeze_pool {
+            Err(deauthorized)
+        } else {
+            Ok(())
+        };
+        assert_eq!(withdraw_raw(f, &other), expected);
+
+        f.gated.admin.set_authorized(frozen, &true);
+        assert_eq!(withdraw_raw(f, escrow), Ok(()));
+        assert_eq!(f.gated.token.balance(escrow), COLLATERAL);
+    }
+}
+
+#[test]
+fn raw_shares_need_the_issuer_to_approve_the_pool_and_a_covered_loan_does_not() {
+    let f = Fixture::new();
+    f.gated.admin.set_authorized(&f.pool.address, &false);
+    let holder = f.approved_holder(COLLATERAL);
+    let supply = f.request(REQ_SUPPLY_COLLATERAL, &f.gated.id, COLLATERAL);
+    let refused = f
+        .pool
+        .try_submit(&holder, &holder, &holder, &vec![&f.env, supply]);
+    assert_eq!(
+        refused.err().unwrap().unwrap(),
+        Error::from_contract_error(SAC_BALANCE_DEAUTHORIZED_ERROR)
+    );
+
+    let c = open_covered_loan(COLLATERAL, LOAN, RESERVE);
+    let f = &c.cf.f;
+    assert!(!f.gated.admin.authorized(&f.pool.address));
+    assert_eq!(f.gated.token.balance(&c.escrow_id), COLLATERAL);
+    assert_eq!(f.gated.token.balance(&f.pool.address), 0);
+}
+
+/// Raw shares of all borrowers sit in one balance, so a take-back meant for
+/// one of them is missing for whoever withdraws last. Blend's books do not
+/// change. The issuer can steer it by freezing the target first.
+#[test]
+fn take_back_from_a_raw_share_pool_falls_on_whoever_withdraws_last() {
+    for freeze_target in [false, true] {
+        let f = Fixture::new();
+        let target = open_raw_position(&f);
+        let other = open_raw_position(&f);
+        let books = |who: &Address| f.pool.get_positions(who);
+        let before = (books(&target), books(&other));
+        if freeze_target {
+            f.gated.admin.set_authorized(&target, &false);
+        }
+        f.gated.admin.clawback(&f.pool.address, &COLLATERAL);
+        assert_eq!((books(&target), books(&other)), before);
+        assert_eq!(f.gated.token.balance(&f.pool.address), COLLATERAL);
+
+        repay_raw_position(&f, &target);
+        repay_raw_position(&f, &other);
+        let (first, last) = if freeze_target {
+            let refused = Error::from_contract_error(SAC_BALANCE_DEAUTHORIZED_ERROR);
+            assert_eq!(withdraw_raw(&f, &target), Err(refused));
+            (&other, &target)
+        } else {
+            (&target, &other)
+        };
+        assert_eq!(withdraw_raw(&f, first), Ok(()));
+        assert_eq!(f.gated.token.balance(first), COLLATERAL);
+        f.gated.admin.set_authorized(last, &true);
+        assert_eq!(
+            withdraw_raw(&f, last),
+            Err(Error::from_contract_error(SAC_BALANCE_ERROR))
+        );
+        assert_eq!(f.gated.token.balance(last), 0);
+    }
 }
 
 struct BMeasure {

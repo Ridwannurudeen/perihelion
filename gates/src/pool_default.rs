@@ -3,14 +3,15 @@
 //! the position liquidatable and take it back without its debt when nobody
 //! else bids. The loss falls on Blend's backstop and then on the lenders.
 
-use covered_escrow::CoveredEscrowClient;
+use covered_escrow::{CoveredEscrowClient, Status};
+use pool_governor::GovernorError;
 use soroban_sdk::{
     testutils::{Address as _, Ledger as _},
     token::TokenClient,
     vec, Address, Error, Vec,
 };
 
-use crate::attacks::open_loan_id;
+use crate::attacks::{governor_config, open_loan_id};
 use crate::blend::{comet, pool};
 use crate::dealer::{position_collateral, recovered_underlying};
 use crate::fixture::*;
@@ -22,17 +23,25 @@ const LOAN: i128 = 850 * SCALAR_7;
 const RESERVE: i128 = 1_000 * SCALAR_7;
 const DAY: u64 = 24 * 3600;
 const ON_ICE: u32 = 3;
+const REQ_WITHDRAW: u32 = 1;
 const REQ_FILL_BAD_DEBT: u32 = 7;
+const POOL_INVALID_HF: u32 = 1205;
+/// USDC cannot back a debt; only NOTE is collateral.
+const NOTE_ONLY: u32 = 0;
 /// The stranger's own cash and the size of the position it builds with it.
 const STAKE: i128 = 2_000 * SCALAR_7;
 const POSITION: i128 = 20_000 * SCALAR_7;
 /// Fills this many ledgers after creation pay nothing.
 const FREE: u32 = 402;
 
+/// How much `asset` backs `who`'s debt in the pool.
+fn posted(cf: &CoverFixture, who: &Address, asset: &Address) -> i128 {
+    recovered_underlying(&cf.f, asset, position_collateral(&cf.f, who, asset))
+}
+
 /// What `who` can withdraw from its USDC collateral.
 fn collateral(cf: &CoverFixture, who: &Address) -> i128 {
-    let usdc = &cf.f.usdc.id;
-    recovered_underlying(&cf.f, usdc, position_collateral(&cf.f, who, usdc))
+    posted(cf, who, &cf.f.usdc.id)
 }
 
 /// What the pool's USDC lender can withdraw.
@@ -73,17 +82,23 @@ fn build_position(cf: &CoverFixture, who: &Address, size: i128) {
 
 /// Let interest run until the position can be liquidated.
 fn wait_until_liquidatable(cf: &CoverFixture, who: &Address) {
-    while cf.usdc_debt(who) * 10_000 <= collateral(cf, who) * 9_025 {
+    wait_until_debt_exceeds(cf, who, &cf.f.usdc.id, 9_025);
+}
+
+/// Let interest run until `who` owes more than `limit` ten-thousandths of its
+/// `asset` collateral.
+fn wait_until_debt_exceeds(cf: &CoverFixture, who: &Address, asset: &Address, limit: i128) {
+    while cf.usdc_debt(who) * 10_000 <= posted(cf, who, asset) * limit {
         cf.f.env.ledger().with_mut(|li| li.timestamp += 600);
     }
 }
 
-/// `filler` lets each auction of `who`'s position decay and takes all of the
-/// collateral for nothing. Blend moves the debt to the backstop.
-fn take_position_for_free(cf: &CoverFixture, who: &Address, filler: &Address) {
+/// `filler` lets each auction of `who`'s `asset` position decay and takes all
+/// of the collateral for nothing. Blend moves the debt to the backstop.
+fn take_position_for_free(cf: &CoverFixture, who: &Address, filler: &Address, asset: &Address) {
     let f = &cf.f;
-    while collateral(cf, who) > 0 {
-        f.start_liquidation_of(&f.usdc.id, who);
+    while posted(cf, who, asset) > 0 {
+        f.start_liquidation_of(asset, who);
         f.jump_blocks(FREE);
         assert!(submit(
             cf,
@@ -126,8 +141,9 @@ fn lp_balance(cf: &CoverFixture, who: &Address) -> i128 {
 }
 
 /// Loan B of `scripts/demo.sh`: 20 shares, 17 USDC drawn, price 0.90, 99%
-/// taken late, then settled. It leaves a small debt on the backstop.
-fn late_liquidated_loan(cf: &CoverFixture) {
+/// taken late, then settled. It leaves a small debt on the backstop. The
+/// bidder either posts USDC and keeps the debt or `repays` it in its bid.
+fn late_liquidated_loan(cf: &CoverFixture, repays: bool) {
     let f = &cf.f;
     let e = &f.env;
     let borrower = f.approved_holder(20 * SCALAR_7);
@@ -147,15 +163,14 @@ fn late_liquidated_loan(cf: &CoverFixture) {
     let bidder = Address::generate(e);
     f.usdc.admin.mint(&bidder, &(100 * SCALAR_7));
     f.jump_blocks(206);
-    assert!(submit(
-        cf,
-        &bidder,
-        vec![
-            e,
-            f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, 100 * SCALAR_7),
-            f.request(REQ_FILL_USER_LIQUIDATION, &escrow, 99),
-        ]
-    ));
+    let fill = f.request(REQ_FILL_USER_LIQUIDATION, &escrow, 99);
+    let bid = if repays {
+        vec![e, fill, f.request(REQ_REPAY, &f.usdc.id, 100 * SCALAR_7)]
+    } else {
+        let supply = f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, 100 * SCALAR_7);
+        vec![e, supply, fill]
+    };
+    assert!(submit(cf, &bidder, bid));
     CoveredEscrowClient::new(e, &escrow).settle(&bidder, &0);
     f.set_note_price(SCALAR_7);
 }
@@ -176,7 +191,7 @@ fn planned_default_empties_backstop_and_open_covered_loans_still_close() {
     f.usdc.admin.mint(&stranger, &STAKE);
     build_position(&cf, &stranger, POSITION);
     wait_until_liquidatable(&cf, &stranger);
-    take_position_for_free(&cf, &stranger, &second);
+    take_position_for_free(&cf, &stranger, &second, &f.usdc.id);
     // Out of the pool before the loss reaches those who lend to it.
     assert!(submit(
         &cf,
@@ -282,7 +297,7 @@ fn debt_left_by_late_liquidation_lets_a_stranger_without_usdc_start_a_default() 
     let cf = CoverFixture::new_without_snapshots();
     let f = &cf.f;
     let e = &f.env;
-    late_liquidated_loan(&cf);
+    late_liquidated_loan(&cf, false);
     let left = cf.usdc_debt(&f.backstop.address);
     assert!(left > 0 && left < SCALAR_7, "backstop owes {left}");
 
@@ -304,7 +319,7 @@ fn debt_left_by_late_liquidation_lets_a_stranger_without_usdc_start_a_default() 
     let second = Address::generate(e);
     build_position(&cf, &stranger, stake * 10);
     wait_until_liquidatable(&cf, &stranger);
-    take_position_for_free(&cf, &stranger, &second);
+    take_position_for_free(&cf, &stranger, &second, &f.usdc.id);
     assert!(usdc_balance(&cf, &stranger) + collateral(&cf, &second) > 9 * stake);
     assert!(cf.usdc_debt(&f.backstop.address) > 30 * left);
 }
@@ -314,7 +329,7 @@ fn repaying_backstop_debt_at_once_leaves_a_stranger_nothing() {
     let cf = CoverFixture::new_without_snapshots();
     let f = &cf.f;
     let e = &f.env;
-    late_liquidated_loan(&cf);
+    late_liquidated_loan(&cf, false);
     let back = &f.backstop.address;
     let owed = cf.usdc_debt(back);
     assert!(owed > 0);
@@ -340,4 +355,257 @@ fn repaying_backstop_debt_at_once_leaves_a_stranger_nothing() {
     let position = f.pool.get_positions(&payer);
     assert!(position.liabilities.is_empty() && position.collateral.is_empty());
     assert!(!start_bad_debt_auction(&cf));
+}
+
+fn refusal(cf: &CoverFixture, who: &Address, requests: Vec<pool::Request>) -> Error {
+    let refused = cf.f.pool.try_submit(who, who, who, &requests);
+    refused.err().unwrap().unwrap()
+}
+
+#[test]
+fn governor_keeps_zero_cash_factor_until_its_owner_raises_it_for_good() {
+    let cf = CoverFixture::with_cash_c_factor(NOTE_ONLY);
+    let f = &cf.f;
+    let usdc = &f.usdc.id;
+    let factor = || f.pool.get_reserve(usdc).config.c_factor;
+    assert_eq!(f.pool.get_admin(), cf.governor_id);
+    assert_eq!(factor(), 0);
+
+    // An allowed change leaves it at zero.
+    let mut config = f.pool.get_reserve(usdc).config;
+    config.supply_cap = 200_000 * SCALAR_7;
+    cf.governor
+        .queue_set_reserve(usdc, &governor_config(&config));
+    f.env.ledger().with_mut(|li| li.timestamp += 7 * DAY);
+    f.pool.set_reserve(usdc);
+    assert_eq!(factor(), 0);
+
+    // The owner can still raise it after Blend's seven days, and then the
+    // governor refuses the way back.
+    config.c_factor = 0_9500000;
+    cf.governor
+        .queue_set_reserve(usdc, &governor_config(&config));
+    assert!(f.pool.try_set_reserve(usdc).is_err());
+    f.env.ledger().with_mut(|li| li.timestamp += 7 * DAY);
+    f.pool.set_reserve(usdc);
+    assert_eq!(factor(), 0_9500000);
+    config.c_factor = 0;
+    let back = cf
+        .governor
+        .try_queue_set_reserve(usdc, &governor_config(&config));
+    assert_eq!(
+        back.err().unwrap().unwrap(),
+        Error::from_contract_error(GovernorError::UnsafeReserve as u32)
+    );
+}
+
+#[test]
+fn zero_cash_factor_stops_the_default_against_cash_but_not_the_free_backstop_lp() {
+    let cf = CoverFixture::with_cash_c_factor(NOTE_ONLY);
+    let f = &cf.f;
+    let e = &f.env;
+    let usdc = &f.usdc.id;
+    let stranger = Address::generate(e);
+    f.usdc.admin.mint(&stranger, &STAKE);
+    let supply = f.request(REQ_SUPPLY_COLLATERAL, usdc, STAKE);
+    assert!(submit(&cf, &stranger, vec![e, supply]));
+    for amount in [1, SCALAR_7, STAKE / 2] {
+        let borrow = vec![e, f.request(REQ_BORROW, usdc, amount)];
+        assert_eq!(
+            refusal(&cf, &stranger, borrow),
+            Error::from_contract_error(POOL_INVALID_HF)
+        );
+    }
+
+    // A late liquidation leaves the backstop with debt as before, and its LP
+    // still goes for nothing after 400 ledgers.
+    late_liquidated_loan(&cf, true);
+    let left = cf.usdc_debt(&f.backstop.address);
+    assert!(left > 0);
+    let poor = Address::generate(e);
+    for _ in 0..3 {
+        assert!(start_bad_debt_auction(&cf));
+        f.jump_blocks(FREE);
+        assert!(fill_bad_debt(&cf, &poor));
+    }
+    let won = lp_balance(&cf, &poor);
+    assert!(won > 0);
+    assert_eq!(backstop_lp(&cf), 50_000 * SCALAR_7 - won);
+    assert!(cf.usdc_debt(&f.backstop.address) >= left);
+
+    // The USDC from that LP cannot be borrowed against either.
+    comet::Client::new(e, &f.backstop.backstop_token())
+        .wdr_tokn_amt_in_get_lp_tokns_out(usdc, &won, &0, &poor);
+    let stake = usdc_balance(&cf, &poor);
+    assert!(stake > SCALAR_7);
+    let supply = f.request(REQ_SUPPLY_COLLATERAL, usdc, stake);
+    assert!(submit(&cf, &poor, vec![e, supply]));
+    let borrow = vec![e, f.request(REQ_BORROW, usdc, SCALAR_7)];
+    assert_eq!(
+        refusal(&cf, &poor, borrow),
+        Error::from_contract_error(POOL_INVALID_HF)
+    );
+}
+
+#[test]
+fn seized_note_backs_a_planned_default_whatever_the_cash_factor() {
+    for c_factor in [NOTE_ONLY, 0_9500000] {
+        let cf = CoverFixture::with_cash_c_factor(c_factor);
+        let f = &cf.f;
+        let e = &f.env;
+        let note = &f.note.id;
+        let loan = open_loan(&cf, e.ledger().timestamp() + 30 * DAY);
+        f.set_note_price(0_9000000);
+        f.start_note_liquidation(&loan.escrow);
+        f.jump_blocks(201);
+
+        // The stranger pays the loan's whole debt and gets 1,000 NOTE.
+        let mut owner = Address::generate(e);
+        f.usdc.admin.mint(&owner, &RESERVE);
+        let bid = vec![
+            e,
+            f.request(REQ_FILL_USER_LIQUIDATION, &loan.escrow, 100),
+            f.request(REQ_REPAY, &f.usdc.id, RESERVE),
+        ];
+        assert!(submit(&cf, &owner, bid));
+        assert_eq!(posted(&cf, &owner, note), COLLATERAL);
+
+        // NOTE counts 0.9 of its 0.90 price and USDC debt 0.95, so each round
+        // draws 769 USDC and leaves that debt on the backstop. A second account
+        // of the stranger gets the same NOTE for the next round.
+        let start = e.ledger().timestamp();
+        for round in 1..=3 {
+            let borrow = COLLATERAL * 7_695 / 10_000 * 100_000 / 100_001 - 10;
+            let draw = vec![e, f.request(REQ_BORROW, &f.usdc.id, borrow)];
+            let before = usdc_balance(&cf, &owner);
+            assert!(submit(&cf, &owner, draw));
+            assert_eq!(usdc_balance(&cf, &owner) - before, borrow);
+            wait_until_debt_exceeds(&cf, &owner, note, 7_695);
+            let next = Address::generate(e);
+            take_position_for_free(&cf, &owner, &next, note);
+            assert_eq!(posted(&cf, &next, note), COLLATERAL);
+            let owed = cf.usdc_debt(&f.backstop.address);
+            assert!(owed > round * borrow, "backstop owes {owed}");
+            owner = next;
+        }
+        assert!(e.ledger().timestamp() - start < 30 * 3600);
+    }
+}
+
+#[test]
+fn covered_loans_close_every_way_with_zero_cash_factor() {
+    let cf = CoverFixture::with_cash_c_factor(NOTE_ONLY);
+    let f = &cf.f;
+    let e = &f.env;
+    let due = e.ledger().timestamp() + 5 * DAY;
+    let lender = Address::generate(e);
+    f.usdc.admin.mint(&lender, &STAKE);
+    let supply = f.request(REQ_SUPPLY, &f.usdc.id, STAKE);
+    assert!(submit(&cf, &lender, vec![e, supply]));
+    let [repaid, unpaid, frozen, taken] = [(); 4].map(|_| open_loan(&cf, due));
+
+    e.ledger().with_mut(|li| li.timestamp += DAY);
+    let paid = repay_and_check(&cf, &repaid, 900 * SCALAR_7);
+    assert!(
+        paid > LOAN && paid < 851 * SCALAR_7,
+        "borrower repaid {paid}"
+    );
+    f.gated.admin.set_authorized(&frozen.escrow, &false);
+    f.gated.admin.clawback(&taken.escrow, &COLLATERAL);
+    e.ledger().with_mut(|li| li.timestamp = due);
+    let stranger = Address::generate(e);
+
+    // Not repaid: the buyer's cash pays the debt and the buyer gets the shares.
+    let debt = cf.usdc_debt(&unpaid.escrow);
+    let left = settle_and_check(&cf, &unpaid, &stranger);
+    assert_eq!(RESERVE - left, debt);
+    assert_eq!(f.gated.token.balance(&unpaid.buyer), COLLATERAL);
+
+    // Taken back: the same, without shares.
+    let debt = cf.usdc_debt(&taken.escrow);
+    let left = settle_and_check(&cf, &taken, &stranger);
+    assert_eq!(RESERVE - left, debt);
+    assert_eq!(f.gated.token.balance(&taken.buyer), 0);
+
+    // Frozen: it closes, and the shares wait in the escrow for the issuer.
+    let escrow = CoveredEscrowClient::new(e, &frozen.escrow);
+    escrow.settle(&stranger, &0);
+    assert_eq!(escrow.loan().status, Status::Settled);
+    assert_eq!(cf.usdc_debt(&frozen.escrow), 0);
+    assert_eq!(f.gated.token.balance(&frozen.escrow), COLLATERAL);
+    f.gated.admin.set_authorized(&frozen.escrow, &true);
+    escrow.claim();
+    assert_eq!(f.gated.token.balance(&frozen.buyer), COLLATERAL);
+
+    // The lender takes out more than it put in.
+    let withdraw = f.request(REQ_WITHDRAW, &f.usdc.id, 2 * STAKE);
+    assert!(submit(&cf, &lender, vec![e, withdraw]));
+    assert!(usdc_balance(&cf, &lender) > STAKE);
+    assert_eq!(cf.usdc_debt(&f.backstop.address), 0);
+}
+
+#[test]
+fn bidder_must_repay_in_its_bid_with_zero_cash_factor() {
+    let cf = CoverFixture::with_cash_c_factor(NOTE_ONLY);
+    let f = &cf.f;
+    let e = &f.env;
+    let usdc = &f.usdc.id;
+    let loan = open_loan(&cf, e.ledger().timestamp() + 30 * DAY);
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&loan.escrow);
+    f.jump_blocks(201);
+    let bidder = f.approved_holder(0);
+    let cash = 2 * RESERVE;
+    f.usdc.admin.mint(&bidder, &cash);
+    let fill = f.request(REQ_FILL_USER_LIQUIDATION, &loan.escrow, 100);
+
+    // Posting USDC no longer carries the debt that comes with the bid.
+    let posting = f.request(REQ_SUPPLY_COLLATERAL, usdc, cash);
+    assert_eq!(
+        refusal(&cf, &bidder, vec![e, posting, fill.clone()]),
+        Error::from_contract_error(POOL_INVALID_HF)
+    );
+    let debt = cf.usdc_debt(&loan.escrow);
+    let repay = f.request(REQ_REPAY, usdc, cash);
+    assert!(submit(&cf, &bidder, vec![e, fill, repay]));
+    assert_eq!(cash - usdc_balance(&cf, &bidder), debt);
+    assert_eq!(cf.usdc_debt(&bidder), 0);
+    assert_eq!(cf.usdc_debt(&f.backstop.address), 0);
+    assert_eq!(posted(&cf, &bidder, &f.note.id), COLLATERAL);
+
+    // Without debt the bidder needs no USDC in the pool to take its NOTE out.
+    cf.cover.register_redeemer(&bidder);
+    let withdraw = f.request(REQ_WITHDRAW_COLLATERAL, &f.note.id, COLLATERAL);
+    assert!(submit(&cf, &bidder, vec![e, withdraw]));
+    assert_eq!(f.note.token.balance(&bidder), COLLATERAL);
+}
+
+#[test]
+fn bidder_without_cash_can_take_the_whole_auction_from_ledger_219() {
+    for (elapsed, accepted) in [(218, false), (219, true)] {
+        let cf = CoverFixture::with_cash_c_factor(NOTE_ONLY);
+        let f = &cf.f;
+        let loan = open_loan(&cf, f.env.ledger().timestamp() + 30 * DAY);
+        f.set_note_price(0_9000000);
+        f.start_note_liquidation(&loan.escrow);
+        f.jump_blocks(elapsed + 1);
+        let bidder = Address::generate(&f.env);
+        let fill = f.request(REQ_FILL_USER_LIQUIDATION, &loan.escrow, 100);
+        assert_eq!(submit(&cf, &bidder, vec![&f.env, fill]), accepted);
+        assert_eq!(cf.usdc_debt(&bidder) > 0, accepted);
+        assert_eq!(cf.usdc_debt(&f.backstop.address) > 0, accepted);
+    }
+}
+
+#[test]
+fn late_partial_liquidation_leaves_the_same_backstop_debt_with_zero_cash_factor() {
+    let debts =
+        [(0_9500000, false), (0_9500000, true), (NOTE_ONLY, true)].map(|(c_factor, repays)| {
+            let cf = CoverFixture::with_cash_c_factor(c_factor);
+            late_liquidated_loan(&cf, repays);
+            cf.usdc_debt(&cf.f.backstop.address)
+        });
+    assert!(debts[0] > 0);
+    assert_eq!(debts[0], debts[1]);
+    assert_eq!(debts[1], debts[2]);
 }
