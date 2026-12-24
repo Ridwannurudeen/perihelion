@@ -329,9 +329,10 @@ export default function Docs({
           npm 11 for the app and keeper.
         </p>
         <p>
-          Install GNU Make, Git, Python 3, Bash, curl and GNU utilities
-          including <code>sha256sum</code> and <code>cmp</code>. Start Docker
-          for the local network. Run these commands from the repository root.
+          Install GNU Make, Git, a C compiler, Python 3, Bash, curl and GNU
+          utilities including <code>sha256sum</code> and <code>cmp</code>. Start
+          Docker for the local network. Run these commands from the repository
+          root.
         </p>
         <pre>
           <code>{`rustup toolchain install 1.99.1 --target wasm32v1-none --component rustfmt
@@ -355,10 +356,12 @@ make test`}</code>
         <p>
           Start a protocol 30 network on port 8000, deploy the market and fund
           the test accounts. The script writes{" "}
-          <code>deployments/local.json</code> for both the app and keeper.
+          <code>deployments/local.json</code> for both the app and keeper. The
+          scripts also need Python&apos;s <code>cryptography</code> package.
         </p>
         <pre>
-          <code>bash scripts/local/deploy.sh</code>
+          <code>{`python3 -m pip install -r scripts/requirements.txt
+bash scripts/local/deploy.sh`}</code>
         </pre>
         <p>
           When finished, run <code>bash scripts/local/stop.sh</code> from the

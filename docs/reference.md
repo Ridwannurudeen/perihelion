@@ -133,7 +133,7 @@ Redemption completion ran in the keeper's local long-redemption run ([keeper/tes
 
 ## Commands
 
-Run from the repository root in WSL Ubuntu or Linux. CI uses Rust 1.99.1 with the `wasm32v1-none` target and `rustfmt`, and Stellar CLI 30.0.1. Install GNU Make, Git, Python 3 and standard GNU utilities (including `sha256sum` and `cmp`). The scripts use Bash and curl. For the web app, keeper and full clean-clone check, use Node.js 24 and npm 11 with the checked-in lockfiles. The local demos and browser end-to-end tests also need a running Docker daemon.
+Run from the repository root in WSL Ubuntu or Linux. CI uses Rust 1.99.1 with the `wasm32v1-none` target and `rustfmt`, and Stellar CLI 30.0.1. Install GNU Make, Git, a C compiler, Python 3 and standard GNU utilities (including `sha256sum` and `cmp`). The scripts use Bash and curl. For the web app, keeper and full clean-clone check, use Node.js 24 and npm 11 with the checked-in lockfiles. The local demos and browser end-to-end tests also need a running Docker daemon.
 
 ```bash
 rustup toolchain install 1.99.1 --target wasm32v1-none --component rustfmt
