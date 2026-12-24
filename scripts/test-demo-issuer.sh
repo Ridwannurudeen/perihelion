@@ -5,7 +5,8 @@
 # files, the scripted local rehearsal network, or another lane's container.
 #
 # Cases: interruptions after confirmation checkpoints (Loan C open, freeze,
-# settle, Loan D settle), a crash after signing with the transaction landing
+# settle, Loan D settle), lost replies to a cancel and to both settles, an open
+# resumed after its safety margin, a crash after signing with the transaction landing
 # late, a crash after signing where the transaction never lands and is proved
 # dead, a reauthorization between freeze and settlement, a safety-margin cancel
 # and restart, a late-open refusal with buyer cancel and restart, another
@@ -902,6 +903,136 @@ if [ ! -e "$OTHER_RUNS/active-issuer-local.json" ]; then
   pass "external settlement removed its active pointer"
 else
   fail "external settlement left its active pointer"
+fi
+
+cat >"$TEST_ROOT/crash-tools/stellar-lost-reply" <<'EOF'
+#!/usr/bin/env bash
+# Sends LOST_TARGET for real once, waits until it landed, then fails as if the
+# connection had dropped.
+if [ "${1:-}" = "tx" ] && [ "${2:-}" = "send" ] && [ -n "${TX_ENVELOPE_PATH:-}" ] &&
+  [ "$(basename "$TX_ENVELOPE_PATH" .signed)" = "$LOST_TARGET" ] && [ ! -f "$LOST_MARKER" ]; then
+  "$REAL_STELLAR" "$@" >"$LOST_MARKER.out" 2>&1 || exit 1
+  touch "$LOST_MARKER"
+  echo "error: networking or low-level protocol error: connection reset" >&2
+  exit 1
+fi
+exec "$REAL_STELLAR" "$@"
+EOF
+chmod +x "$TEST_ROOT/crash-tools/stellar-lost-reply"
+
+# set_open_margin RUNS SECONDS: a huge margin makes every open look too late.
+set_open_margin() {
+  sed -i "s/^OPEN_MARGIN_SECONDS=.*/OPEN_MARGIN_SECONDS=$2/" "$1"/local-*/progress.env
+}
+
+say "Lost replies and late resumes keep one run going without a wrong record"
+LOST_RUNS="$TEST_ROOT/runs-lost"
+mkdir -p "$LOST_RUNS"
+LOST_ENV=(REAL_STELLAR="$RETRY_STELLAR" NET_NAME="$NET_NAME" "$RESUME_MATURITY")
+
+# Loan C's open landed, the process died, and the margin is gone at the resume.
+rc=0
+PATH="$TEST_ROOT/crash-tools:$PATH" REAL_MV="$REAL_MV" CRASH_LABEL=loanC_open_borrow \
+  CRASH_PROGRESS_VAR=LOAN_C_BORROW_TX CRASH_MARKER="$TEST_ROOT/lost-open.marker" \
+  run_issuer_env "$LOST_RUNS" "$TEST_ROOT/lost-1.log" "$RESUME_MATURITY" || rc=$?
+set_open_margin "$LOST_RUNS" 100000
+rc2=0
+run_issuer_env "$LOST_RUNS" "$TEST_ROOT/lost-2.log" "${LOST_ENV[@]}" || rc2=$?
+if [ "$rc" -ne 0 ] && [ -f "$TEST_ROOT/lost-open.marker" ] && [ "$rc2" -ne 0 ] &&
+  grep -q "Recovered confirmed loanC_open_borrow" "$TEST_ROOT/lost-2.log" &&
+  grep -q "not enough time before loanD maturity" "$TEST_ROOT/lost-2.log" &&
+  ! grep -q "canceling Funded escrow" "$TEST_ROOT/lost-2.log"; then
+  pass "an open that landed is recovered after the margin is gone, not canceled"
+else
+  tail -n 40 "$TEST_ROOT/lost-2.log" >&2
+  fail "late resume of a landed open"
+fi
+
+# Loan D's open was signed and never sent: past the margin it is canceled. The
+# reply to that cancel is lost.
+set_open_margin "$LOST_RUNS" 10
+rc=0
+run_issuer_env "$LOST_RUNS" "$TEST_ROOT/lost-3.log" "${LOST_ENV[@]}" \
+  STELLAR="$TEST_ROOT/crash-tools/stellar-signed" CRASH_KIND=never CRASH_TARGET=loanD_open_borrow \
+  CRASH_MARKER="$TEST_ROOT/lost-never.marker" || rc=$?
+LOST_DIR=$(echo "$LOST_RUNS"/local-*)
+LOST_ID=${LOST_DIR##*/local-}
+if [ "$rc" -eq 0 ] || [ ! -f "$TEST_ROOT/lost-never.marker" ] ||
+  ! "$RETRY_STELLAR" tx new payment --network "$NET_NAME" --source "tdemo-$LOST_ID-borrower" \
+    --destination "$holder_addr" --asset native --amount 1 >"$TEST_ROOT/lost-seq.log" 2>&1; then
+  tail -n 40 "$TEST_ROOT/lost-3.log" >&2
+  fail "could not leave a signed and never sent loanD_open_borrow behind"
+fi
+set_open_margin "$LOST_RUNS" 100000
+rc=0
+run_issuer_env "$LOST_RUNS" "$TEST_ROOT/lost-4.log" "${LOST_ENV[@]}" \
+  STELLAR="$TEST_ROOT/crash-tools/stellar-lost-reply" LOST_TARGET=loanD_cancel_r1 \
+  LOST_MARKER="$TEST_ROOT/lost-cancel.marker" || rc=$?
+if [ "$rc" -ne 0 ] && [ -f "$TEST_ROOT/lost-cancel.marker" ] &&
+  grep -q "loanD_cancel_r1 failed" "$TEST_ROOT/lost-4.log" &&
+  [ ! -s "$LOST_DIR/cancelled-attempts.tsv" ]; then
+  pass "a never sent open is canceled past the margin, and a lost cancel reply stops the run without a record"
+else
+  tail -n 40 "$TEST_ROOT/lost-4.log" >&2
+  fail "lost reply to loanD_cancel_r1"
+fi
+# The refund is already with the buyer when the cancel is recovered.
+rc=0
+run_issuer_env "$LOST_RUNS" "$TEST_ROOT/lost-5.log" "${LOST_ENV[@]}" || rc=$?
+if [ "$rc" -ne 0 ] && grep -q "Recovered confirmed loanD_cancel_r1" "$TEST_ROOT/lost-5.log" &&
+  grep -q "recovered 17.0000000 USDC reserve" "$TEST_ROOT/lost-5.log" &&
+  [ "$(wc -l <"$LOST_DIR/cancelled-attempts.tsv")" = 1 ]; then
+  pass "a recovered cancel measures the refund from its receipt"
+else
+  tail -n 40 "$TEST_ROOT/lost-5.log" >&2
+  fail "recovery of a landed cancel"
+fi
+
+set_open_margin "$LOST_RUNS" 10
+for lost_loan in C D; do
+  lost_target="loan${lost_loan}_settle"
+  rc=0
+  run_issuer_env "$LOST_RUNS" "$TEST_ROOT/lost-$lost_target.log" "${LOST_ENV[@]}" \
+    STELLAR="$TEST_ROOT/crash-tools/stellar-lost-reply" LOST_TARGET="$lost_target" \
+    LOST_MARKER="$TEST_ROOT/lost-$lost_target.marker" || rc=$?
+  if [ "$rc" -ne 0 ] && [ -f "$TEST_ROOT/lost-$lost_target.marker" ] &&
+    grep -q "loan$lost_loan was settled by our own stranger" "$TEST_ROOT/lost-$lost_target.log" &&
+    ! grep -q "settled by another account" "$TEST_ROOT/lost-$lost_target.log" &&
+    [ -f "$LOST_RUNS/active-issuer-local.json" ]; then
+    pass "a lost reply to $lost_target keeps the run active and blames nobody else"
+  else
+    tail -n 40 "$TEST_ROOT/lost-$lost_target.log" >&2
+    fail "lost reply to $lost_target"
+  fi
+done
+rc=0
+run_issuer_env "$LOST_RUNS" "$TEST_ROOT/lost-final.log" "${LOST_ENV[@]}" || rc=$?
+if [ "$rc" -eq 0 ] && grep -q "Issuer loans completed" "$TEST_ROOT/lost-final.log" &&
+  python3 - "$LOST_DIR" <<'PY'
+import json, os, re, sys
+run_dir = sys.argv[1]
+record = json.load(open(os.path.join(run_dir, "run.json"), encoding="utf-8"))
+assert record["status"] == "completed"
+for loan in ("loanC", "loanD"):
+    assert re.fullmatch(r"[0-9a-f]{64}", record[loan]["settleTx"])
+    assert not record[loan].get("settledByOther")
+assert not record["loanC"]["cancelledAttempts"]
+cancelled, = record["loanD"]["cancelledAttempts"]
+assert re.fullmatch(r"[0-9a-f]{64}", cancelled["cancelTx"])
+assert record["loanD"]["escrow"] != cancelled["escrow"]
+confirmed = {}
+for line in open(os.path.join(run_dir, "journal.jsonl"), encoding="utf-8"):
+    entry = json.loads(line)
+    if entry.get("action") == "tx_confirmed":
+        confirmed.setdefault(entry["label"], set()).add(entry["hash"])
+for label in ("loanC_open_borrow", "loanD_cancel_r1", "loanC_settle", "loanD_settle"):
+    assert len(confirmed[label]) == 1, label
+PY
+then
+  pass "the same run completed with true settle and cancel transactions, each sent once"
+else
+  tail -n 60 "$TEST_ROOT/lost-final.log" >&2
+  fail "run with lost replies did not complete cleanly"
 fi
 
 make_low_topup_stellar() {
