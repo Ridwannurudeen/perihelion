@@ -9,6 +9,12 @@
 # Prints both pool statuses, the backstop share queued for withdrawal, and the
 # days left on the shortest extended entry lifetime. Exits non-zero on any
 # problem.
+#
+# The shortest lifetime must be at least 150 days (17,280 ledgers of 5 seconds a
+# day). deploy.sh extends every entry to 180 days; an entry it missed has far
+# less. So the check passes for the first 30 days after the extension. When the
+# lifetimes have only run down since, name a lower limit in whole days:
+#        SBX_MIN_LIFETIME_DAYS=60 NETWORK=testnet bash scripts/sandbox/check.sh
 set -uo pipefail
 
 NETWORK=${NETWORK:-}
@@ -16,6 +22,8 @@ case "$NETWORK" in
   testnet|local) ;;
   *) echo "NETWORK must be set explicitly to testnet or local (got '${NETWORK:-}')" >&2; exit 2 ;;
 esac
+MIN_DAYS=${SBX_MIN_LIFETIME_DAYS-150}
+[[ $MIN_DAYS =~ ^[1-9][0-9]{0,2}$ ]] || { echo "SBX_MIN_LIFETIME_DAYS must be a whole number of days from 1 to 999 (got '$MIN_DAYS')" >&2; exit 2; }
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 S=${STELLAR:-}
 if [ -z "$S" ]; then
@@ -141,7 +149,13 @@ else
   read -r state left live kind target present missing <<<"$lifetime"
   if [ "$state" = "OK" ] && [ "${left:-0}" -gt 0 ] && [ "${missing:-0}" -eq 0 ]; then
     days=$(python3 -c 'print(f"{int("'"${left}"'")/17280:.2f}")')
-    ok "shortest entry lifetime: ${days} days left (${left} ledgers, live until ledger ${live}, ${kind} ${target}; ${present} entries read; 0 missing)"
+    if [ "$left" -lt $((MIN_DAYS * 17280)) ]; then
+      fail "shortest entry lifetime is ${days} days, below the minimum of ${MIN_DAYS} days (${left} ledgers, live until ledger ${live}, ${kind} ${target})"
+      echo "     After a new setup this means some entries were not extended: run deploy.sh again with SBX_EXTEND_AGAIN=1."
+      echo "     If the lifetimes have only run down since, name a lower limit with SBX_MIN_LIFETIME_DAYS."
+    else
+      ok "shortest entry lifetime: ${days} days left (minimum ${MIN_DAYS} days; ${left} ledgers, live until ledger ${live}, ${kind} ${target}; ${present} entries read; 0 missing)"
+    fi
   else
     fail "entry lifetime check failed: $lifetime"
   fi
