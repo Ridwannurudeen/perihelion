@@ -176,7 +176,7 @@ describe("loan evidence screen", () => {
     // label kept as small secondary text.
     expect(text).toContain("The buyer locks 20 USDC for this loan");
     expect(text).toContain(
-      "The issuer's controller contract approves this loan's account to hold the shares. Anyone can ask it to",
+      "The issuer's controller contract approves this loan's account to hold the shares",
     );
     expect(text).toContain("The borrower puts in 20 shares and receives 17 USDC");
     expect(text).toContain("The issuer freezes the shares");

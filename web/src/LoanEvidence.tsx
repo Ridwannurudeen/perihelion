@@ -178,7 +178,7 @@ function plainStepLabel(loan: LoanEvidenceRecord, step: LoanStep): string {
     case "authorize":
       return step.label.toLowerCase().includes("bidder")
         ? "The issuer approves the bidder to hold the shares"
-        : "The issuer's controller contract approves this loan's account to hold the shares. Anyone can ask it to";
+        : "The issuer's controller contract approves this loan's account to hold the shares";
     case "borrow":
       return `The borrower puts in ${collateral} shares and receives ${borrowed} USDC`;
     case "repay":
