@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
+import { maskSecrets } from "./mask-secrets";
 import { openMarketDetails } from "./market-details";
 import { Address, Keypair, type xdr } from "@stellar/stellar-sdk";
 import { Server } from "@stellar/stellar-sdk/rpc";
@@ -108,7 +109,9 @@ export function stellar(args: string[]): StellarRun {
   const result = runStellar(args);
   if (result.status !== 0) {
     throw new Error(
-      `stellar ${args.join(" ")} failed (${result.status}):\n${result.stderr}\n${result.stdout}`,
+      maskSecrets(
+        `stellar ${args.join(" ")} failed (${result.status}):\n${result.stderr}\n${result.stdout}`,
+      ),
     );
   }
   return result;
