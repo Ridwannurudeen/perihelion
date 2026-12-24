@@ -312,27 +312,21 @@ upload_release() {
   remote_run "$perms_cmd"
 }
 
+# Uses the check's own request, so a broken connection is asked again and a page
+# that breaks off halfway never counts as shown.
 public_page_ok() {
   # shellcheck disable=SC2016
-  node -e '
-const http = require("node:http");
-const https = require("node:https");
-const raw = process.argv[1];
-const url = raw.endsWith("/") ? raw : raw + "/";
-const lib = url.startsWith("https:") ? https : http;
-const req = lib.get(url, { headers: { "user-agent": "perihelion-release-check/1", accept: "*/*" } }, (res) => {
-  const chunks = [];
-  res.on("data", (chunk) => chunks.push(chunk));
-  res.on("end", () => {
-    const body = Buffer.concat(chunks).toString("utf8");
-    const ok = res.statusCode === 200 && /<title/i.test(body);
-    if (!ok) console.error(`public page ${url}: status ${res.statusCode}`);
-    process.exit(ok ? 0 : 1);
-  });
-});
-req.setTimeout(15000, () => { req.destroy(new Error("timed out")); });
-req.on("error", (error) => { console.error(`public page ${url}: ${error.message}`); process.exit(1); });
-' "$PUBLIC_URL"
+  node --input-type=module -e '
+const { requestUrl } = await import(process.argv[2]);
+const url = new URL("/", process.argv[1]);
+try {
+  const { status, body } = await requestUrl(url);
+  if (status !== 200 || !/<title/i.test(body)) throw new Error(`status ${status}`);
+} catch (error) {
+  console.error(`public page ${url}: ${error.message}`);
+  process.exit(1);
+}
+' "$PUBLIC_URL" "$CHECK_SITE"
 }
 
 cleanup_server() {
