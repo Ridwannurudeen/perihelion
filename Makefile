@@ -31,7 +31,8 @@ fmt:
 
 test:
 	cargo test -p gates -- --test-threads=4
-	cargo test --workspace --exclude gates
+	cargo test -p sandbox-gates -- --test-threads=4
+	cargo test --workspace --exclude gates --exclude sandbox-gates
 
 build:
 	$(STELLAR) contract build --locked
