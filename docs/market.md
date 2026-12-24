@@ -10,7 +10,7 @@ A dealer who is already allowed to hold the shares, and wants them at a discount
 
 The borrower pays for speed and for keeping the shares. If the loan is not repaid, or the share price falls by about 0.6% in this example, the borrower can lose them, even before the loan is due. The 0.6% figure is derived in [docs/ECONOMICS.md](ECONOMICS.md#risks) (source: [docs/ECONOMICS.md](ECONOMICS.md) and [the reserve-provider decision sheet](pilot.md#2-reserve-provider-decision-sheet); checked 22 December 2026).
 
-The version with the fee is a separate contract, `reserve-quote`, tested locally so far (`gates/src/quotes.rs`). It needs the issuer to use our `issuer-controller`. The four core contracts pay the buyer nothing when the borrower repays. The sums are in [the decision sheet for buyers](pilot.md#2-reserve-provider-decision-sheet).
+The version with the fee is a separate contract, `reserve-quote` (tests in `gates/src/quotes.rs`). Four paid loans were opened on public testnet on 24 December 2026. They are not all finished and checked yet, so we claim no result from them. It needs the issuer to use our `issuer-controller`. The four core contracts pay the buyer nothing when the borrower repays. The sums are in [the decision sheet for buyers](pilot.md#2-reserve-provider-decision-sheet).
 
 ## How it differs
 

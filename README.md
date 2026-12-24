@@ -20,9 +20,11 @@ These are local tests. The 307-test suite runs against Blend's own contract file
 
 The market is live on public Stellar testnet since 23 December 2026: [addresses and setup transactions](docs/testnet/covered-market.md). No covered loan has run yet.
 
-The comparison loan's call also withdraws, which the freeze blocks. [Repaying alone clears its debt too](SECURITY.md#raw-shares-with-the-same-cash). But the pool holds its shares: the issuer must approve that, and a take-back can hit any borrower.
+To be fair to the comparison loan: its call failed because it also takes the shares out. [Repaying alone clears its debt, even in a freeze](SECURITY.md#raw-shares-with-the-same-cash). The bigger difference is who holds the shares. There the pool does, so the issuer must approve the pool, and a take-back can hit any borrower in it.
 
 ## Who needs it, and what is new
+
+In October 2026 RedStone counted $3.56 billion of real-world assets on Stellar. Only $4.2 million, about 0.1%, was lending collateral ([source](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/)).
 
 The holder wants USDC without selling. **The buyer, a dealer allowed to hold the shares, wants a discount.** In our example it locks 860 USDC behind an 850 USDC loan for 30 days and is paid 4.24. If the loan is not repaid, it can collect 1,000 shares for about 850 USDC, unless outside bidders took some.
 
@@ -71,7 +73,7 @@ make test     # every contract and gate test
 - If the shares are taken back, the buyer loses the cash that closed the loan. Liquidators can lose too.
 - Lenders are not fully protected. A late auction fill can cost Blend's backstop the whole loan. A stranger with USDC, or NOTE from a liquidation, can default on purpose, empty the backstop, which cannot be refilled, and take part of the lenders' money. New loans then stop; open covered loans still close. Our keeper does not prevent this. [Details and tests](SECURITY.md#operational-and-issuer-limits).
 - No guaranteed price, return or share delivery, and no production price guard. The market cannot use USDC in existing Blend pools.
-- Paying the buyer a fee needs a separate contract, `reserve-quote`, tested locally so far, and an issuer that uses our `issuer-controller`.
+- Paying the buyer a fee needs a separate contract, `reserve-quote`, and an issuer that uses our `issuer-controller`. Four paid loans were opened on testnet on 24 December 2026; we claim no result from them yet.
 
 ## Read more
 

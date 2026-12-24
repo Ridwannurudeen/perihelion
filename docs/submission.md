@@ -21,7 +21,7 @@ A dealer approved to hold the shares, who wants a discount. Our example: it lock
 
 Desks not wanting shares should lend directly. The borrower avoids selling, but a price fall of about 0.6% can cost it the shares.
 
-The fee needs a separate contract, tested only locally, and an issuer using our controller.
+The fee needs a separate contract, with no checked public result yet, and an issuer using our controller.
 
 RedStone's October 2026 research counted $3.56 billion of distributed real-world assets on Stellar. Only $4.2 million, about 0.1%, was posted as loan collateral ([source](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/)). The larger need is for fund shares that take days to redeem. Our first integration target is WisdomTree's WTGX, because its rules match what we built. It can often be sold quickly, so the need there is narrower.
 

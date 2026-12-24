@@ -28,6 +28,6 @@ Use these steps only for a run on the live market, never on the older pool. They
 
 ## Recording rules
 
-Follow `docs/video-script.md`: show only real output, label simulations, copy only hashes from the actual run, do not record testnet outcome shots until a covered loan has run on the live market, and do not claim a same-day redemption (the delay is 17,280 ledgers). The older pool's NOTE is the `7ced86fc` build, without the repository's zero-amount rejection or `burn_from` minter check. No outside security audit and no human audit have been done; no real issuer, buyer or lender has joined.
+When recording, show only real output, label simulations, copy only hashes from the actual run, show a testnet outcome only from its recorded transaction, and do not claim a same-day redemption (the delay is 17,280 ledgers). The older pool's NOTE is the `7ced86fc` build, without the repository's zero-amount rejection or `burn_from` minter check. No outside security audit and no human audit have been done; no real issuer, buyer or lender has joined.
 
 The fixed IDs, salts and queue transaction for the older pool are recorded in `scripts/testnet/gate_a.env`, `scripts/testnet/gate_a.txs` and [docs/testnet/gate-a.md](gate-a.md). The recorded gate (a), gate (f) and gate (ctl) runs stand as recorded in [docs/GATES.md](../GATES.md) and [docs/testnet/](.).

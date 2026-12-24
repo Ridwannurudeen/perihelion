@@ -35,9 +35,9 @@ Optional parts:
 
 ### Experiments
 
-These three and the [guarded price feed](price-feed.md) have run locally only, on no public network.
+The dealer exit, the valuation guard and the [guarded price feed](price-feed.md) have run locally only, on no public network.
 
-**Reserve quote.** `contracts/reserve-quote` adds a prefunded, fixed-term compensated quote that the provider can cancel until drawn: the provider commits its reserve to one quote, the borrower draws it in a single atomic call that opens the covered loan, and the borrower pays a stated premium (in our example 6.00% a year on an 860 USDC reserve behind an 850 USDC loan, 4.24 USDC for 30 days) only if the draw succeeds, while the whole reserve stays in the loan's escrow. It is tested by local gate tests with mocked authorization trees (`gates/src/quotes.rs`) and by a full local network run with signed transactions (`scripts/demo-quote.sh`). See [pilot.md](pilot.md#2-reserve-provider-decision-sheet) and [ECONOMICS.md](ECONOMICS.md#experimental-quoted-reserve).
+**Reserve quote.** `contracts/reserve-quote` adds a prefunded, fixed-term compensated quote that the provider can cancel until drawn: the provider commits its reserve to one quote, the borrower draws it in a single atomic call that opens the covered loan, and the borrower pays a stated premium (in our example 6.00% a year on an 860 USDC reserve behind an 850 USDC loan, 4.24 USDC for 30 days) only if the draw succeeds, while the whole reserve stays in the loan's escrow. It is tested by local gate tests with mocked authorization trees (`gates/src/quotes.rs`) and by a full local network run with signed transactions (`scripts/demo-quote.sh`). Four paid loans were opened on public testnet on 24 December 2026. They are not all finished and checked yet, so we claim no result from them. See [pilot.md](pilot.md#2-reserve-provider-decision-sheet) and [ECONOMICS.md](ECONOMICS.md#experimental-quoted-reserve).
 
 **Dealer cash exit.** `contracts/dealer-exit` and `contracts/dealer-holder` let an issuer-approved dealer buy a liquidation bidder's Blend position for USDC without the bidder ever holding NOTE or GATED. Each quote deploys its own minimal holder contract through the deterministic deployer pattern used by `title-desk`, permanently bound to DealerExit, the dealer, the Cover and the quote id, so every quote has a per-quote holder (not a shared holder) for attribution and parallel redemptions. It has no keeper or web integration. Tests are in `gates/src/dealer.rs` (including `happy_path_quote_repays_debt_delivers_note_and_pays_bidder`, `composition_bidder_position_unwinds_to_registered_dealer_under_real_auth`, `two_executed_quotes_support_parallel_same_dealer_redemptions`, `equal_value_cover_request_cannot_cancel_or_complete_quote` and `capped_claim_then_returned_gated_is_swept_to_dealer_once`) plus 3 unit tests in `contracts/dealer-exit`. The holder fixture is `contracts/dealer-exit/testdata/dealer_holder.wasm`; `make verify` rebuilds it and compares it byte for byte. See [ECONOMICS.md](ECONOMICS.md#9-dealer-cash-exit-experimental).
 
@@ -280,7 +280,7 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── pool-governor/              Blend pool admin wrapper
 │   ├── loan-escrow/                direct-collateral escrow for gates (c) and (d)
 │   ├── issuer-controller/          optional one-time GATED SAC admin controller
-│   ├── reserve-quote/              experimental local-only compensated reserve quote
+│   ├── reserve-quote/              experimental compensated reserve quote
 │   ├── dealer-exit/                experimental local-only dealer cash exit
 │   ├── dealer-holder/              minimal per-quote holder deployed by dealer-exit
 │   ├── valuation-guard/            experimental local-only advisory admission wrapper
@@ -306,7 +306,6 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── judges.md                   one-screen guide for a judge
 │   ├── submission.md               submission text
 │   ├── local-demo.md               local demo runbook
-│   ├── video-script.md             demo video shot list (planning only)
 │   └── testnet/
 │       ├── covered-market.md       the live covered market: addresses, hashes, setup transactions
 │       ├── gate-a.md               gate (a) testnet run
