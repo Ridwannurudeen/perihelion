@@ -42,7 +42,7 @@ expect() {
 
 verify_alteration_tests() {
   local run_dir=$1
-  local -a cases=(amount terms caller order contracts code_hash time network)
+  local -a cases=(amount terms caller order contracts code_hash time network left_owed left_grown left_blend_event leave_caller_party auction_order leave_elapsed leave_debt pool_debt_after payout band_edge)
   local good
   if good=$(python3 "$HERE/verify.py" verify "$run_dir" 2>&1); then
     pass "verifier accepts the good record"
@@ -88,18 +88,38 @@ elif kind == "time":
     d["transactions"][0]["at"] = "2026-12-23T00:00:00Z"
 elif kind == "network":
     d["network"] = "testnet"
+elif kind == "left_owed":
+    d["loans"]["S5"]["finalState"]["left_owed"] += 1
+elif kind == "left_grown":
+    d["loans"]["S5"]["finalState"]["left_grown"] += 1
+elif kind == "left_blend_event":
+    d["loans"]["S5"]["figures"]["leftBlendDebt"] += 1
+elif kind == "leave_caller_party":
+    d["loans"]["S5"]["leaveBlend"]["caller"] = d["accounts"]["buyer"]
+elif kind == "auction_order":
+    d["loans"]["S5"]["auction"]["ledger"] = d["loans"]["S5"]["leaveBlend"]["ledger"]
+elif kind == "leave_elapsed":
+    d["loans"]["S5"]["leaveBlend"]["elapsed"] = 200
+elif kind == "leave_debt":
+    d["loans"]["S5"]["leaveBlend"]["debt"] += 1
+elif kind == "pool_debt_after":
+    d["loans"]["S5"]["leaveBlend"]["poolDebtAfter"] = 1
+elif kind == "payout":
+    d["loans"]["S5"]["payouts"]["buyerPayout"] += 1
+elif kind == "band_edge":
+    d["loans"]["S5"]["finalState"]["band_edge"] = 12345
 else:
     raise SystemExit("unknown case")
 with open(path, "w", encoding="utf-8") as f:
     json.dump(d, f, indent=2)
 PY
     case "$kind" in
-      amount | terms) want="amount mismatch" ;;
-      caller) want="caller mismatch" ;;
-      order) want="order mismatch" ;;
+      amount | terms | left_owed | left_grown | left_blend_event | leave_debt | pool_debt_after | payout | band_edge) want="amount mismatch" ;;
+      caller | leave_caller_party) want="caller mismatch" ;;
+      order | auction_order) want="order mismatch" ;;
       contracts) want="contract mismatch" ;;
       code_hash) want="code hash mismatch" ;;
-      time) want="time mismatch" ;;
+      time | leave_elapsed) want="time mismatch" ;;
       network) want="network mismatch" ;;
     esac
     if out=$(python3 "$HERE/verify.py" verify "$tmp" 2>&1); then
@@ -126,12 +146,14 @@ fi
 
 feed_refusal_tests() {
   python3 - "$HERE" <<'PY'
-import contextlib, copy, io, sys
+import contextlib, copy, io, os, sys
 here = sys.argv[1]
 sys.path.insert(0, here)
 import feed_rules
 valid_share = "C" + "A" * 55
 valid_cash = "C" + "B" * 55
+valid_test = "C" + "D" * 55
+os.environ["SBY_SRC_TEST"] = "C" + "E" * 55
 failures = 0
 
 def refused(name, fn, want):
@@ -149,7 +171,7 @@ def refused(name, fn, want):
     print("FAIL feed refuses", name, "code", code, "stderr", buf.getvalue().strip())
     failures += 1
 
-plan = feed_rules.build_plan("testnet", valid_share, valid_cash)
+plan = feed_rules.build_plan("testnet", valid_share, valid_cash, valid_test)
 bad = copy.deepcopy(plan)
 bad["cash"]["sources"][0]["nested"] = False
 refused("more direct sources than min_sources allows", lambda: feed_rules.validate_plan(bad),
@@ -161,11 +183,11 @@ refused("a duplicate source contract", lambda: feed_rules.validate_plan(bad),
 
 now = 1800000000
 readings = {}
-for label in ("share", "cash"):
+for label in ("share", "cash", "test"):
     for src in plan[label]["sources"]:
-        readings[src["name"]] = {"price14": 100000000000000 if label == "cash" else 104500000000000, "timestamp": now - 60}
+        readings[src["name"]] = {"price14": 104500000000000 if label == "share" else 100000000000000, "timestamp": now - 60}
 accepted = feed_rules.check_readings(now, plan, readings)
-if accepted == {"share": 104500000000000, "cash": 100000000000000}:
+if accepted == {"share": 104500000000000, "cash": 100000000000000, "test": 100000000000000}:
     print("PASS feed accepts fresh readings for every source")
 else:
     print("FAIL feed accepts fresh readings", accepted)
@@ -309,9 +331,7 @@ stop_every_step_tests() {
 import sys
 sys.path.insert(0, sys.argv[1])
 import verify
-labels = list(verify.SETUP_ORDER_COMMON)
-labels = labels[:27] + verify.SETUP_ORDER_LOCAL + labels[27:]
-print("\n".join(labels))
+print("\n".join(verify.setup_order_for("local")))
 PY
 )
   loan_labels=$(python3 - "$HERE" <<'PY'
@@ -560,9 +580,208 @@ EOF
 
 SERVER_PID=
 
+
+# --- pre-open refusals and watch pass -------------------------------------
+
+preopen_and_watch_tests() {
+  python3 - "$HERE" <<'PY'
+import contextlib, copy, io, sys
+here = sys.argv[1]
+sys.path.insert(0, here)
+import market_rules
+import watch
+
+ONE = 10_000_000
+addr = lambda n: "G" + (n * 55)[:55]
+pool = "C" + "P" * 55
+backstop = "C" + "B" * 55
+factory = "C" + "F" * 55
+usdc = "C" + "U" * 55
+escrow = "C" + "E" * 55
+buyer, borrower, guarantor, stranger = addr("A"), addr("B"), addr("C"), addr("D")
+holder, admin = addr("H"), addr("M")
+reserve = {
+    "config": {"index": 0, "c_factor": 9_500_000, "l_factor": 9_500_000},
+    "data": {"d_rate": 10**12, "b_rate": 10**12},
+}
+safe_pos = {"liabilities": {"0": 900 * ONE}, "collateral": {"0": 1000 * ONE}}
+unsafe_pos = {"liabilities": {"0": 903 * ONE}, "collateral": {"0": 1000 * ONE}}
+empty_pos = {"liabilities": {}, "collateral": {}}
+failures = 0
+
+def check(name, ok, detail=""):
+    global failures
+    if ok:
+        print("PASS", name)
+    else:
+        print("FAIL", name, detail)
+        failures += 1
+
+def base_preopen():
+    return {
+        "reserve": copy.deepcopy(reserve),
+        "pool_status": 0,
+        "update_status": 0,
+        "backstop": copy.deepcopy(empty_pos),
+        "accounts": [{"address": i, "positions": copy.deepcopy(safe_pos), "auction": False}
+                     for i in (buyer, borrower, guarantor, stranger, escrow)],
+    }
+
+base = base_preopen()
+check("preopen accepts a clean pool", market_rules.preopen_refusal(base) is None,
+      str(market_rules.preopen_refusal(base)))
+bad = copy.deepcopy(base)
+bad["accounts"][0]["auction"] = True
+r = market_rules.preopen_refusal(bad)
+check("preopen refuses an existing auction", r is not None and "auction exists" in r, str(r))
+bad = copy.deepcopy(base)
+bad["backstop"]["liabilities"] = {"0": 1}
+r = market_rules.preopen_refusal(bad)
+check("preopen refuses backstop liabilities", r is not None and "backstop has liabilities" in r, str(r))
+bad = copy.deepcopy(base)
+bad["accounts"][1]["positions"] = copy.deepcopy(unsafe_pos)
+r = market_rules.preopen_refusal(bad)
+check("preopen refuses an unsafe position", r is not None and "unsafe" in r, str(r))
+bad = copy.deepcopy(base)
+bad["update_status"] = 3
+r = market_rules.preopen_refusal(bad)
+check("preopen refuses update_status >= 2", r is not None and "update_status would give 3" in r, str(r))
+
+test_reserve = {
+    "config": {"index": 1, "c_factor": 9_000_000, "l_factor": 9_000_000},
+    "data": {"d_rate": 10**12, "b_rate": 10**12},
+}
+test_pos = {"liabilities": {"0": 400 * ONE}, "collateral": {"1": 500 * ONE}}
+multi = {
+    "reserves": [
+        {"reserve": reserve, "price": 99990000000000, "decimals": 14},
+        {"reserve": test_reserve, "price": 100000000000000, "decimals": 14},
+    ],
+    "pool_status": 0,
+    "update_status": 0,
+    "backstop": copy.deepcopy(empty_pos),
+    "accounts": [{"address": stranger, "positions": copy.deepcopy(test_pos), "auction": False}],
+}
+r = market_rules.preopen_refusal(multi)
+check("preopen accepts a healthy test-collateral position", r is None, str(r))
+multi["reserves"][1]["price"] = 80000000000000
+r = market_rules.preopen_refusal(multi)
+check("preopen refuses an unsafe test-collateral position after the price drop", r is not None and "unsafe" in r, str(r))
+
+class FakeChain:
+    def __init__(self, *, auction=False, closed=False, update=0, auth=None, confirmed=None):
+        self.auction = auction
+        self.closed = closed
+        self.update = update
+        self.auth = auth if auth is not None else []
+        self.confirmed = confirmed if confirmed is not None else {escrow}
+        self.sent = []
+        self.logs = []
+    def view(self, section, contract, fn, args=None):
+        if contract == pool and fn == "get_config":
+            return {"status": 0}
+        if contract == backstop and fn == "pool_data":
+            return {"tokens": 50_000 * ONE, "usdc": 1_000 * ONE, "blnd": 1_000, "q4w_pct": 0}
+        if contract == pool and fn == "update_status":
+            return self.update
+        if contract == factory and fn == "is_escrow":
+            target = args[1] if args and len(args) > 1 else ""
+            return target in self.confirmed
+        if contract == pool and fn == "get_reserve":
+            return reserve
+        if contract == pool and fn == "get_positions":
+            target = args[1] if args and len(args) > 1 else ""
+            if target == backstop:
+                return empty_pos
+            if target == escrow:
+                return safe_pos
+            return empty_pos
+        if contract == escrow and fn == "state":
+            return {"status": "Open", "left_owed": 0, "left_grown": 0}
+        raise AssertionError((section, contract, fn, args))
+    def positions(self, section, address):
+        if address == escrow:
+            return safe_pos
+        return empty_pos
+    def has_auction(self, section, user):
+        return self.auction and user == stranger
+    def simulate(self, section, contract, fn, args=None):
+        return {"ok": True, "auth": self.auth, "error": None, "withdraw_collateral": False}
+    def send(self, section, contract, fn, args=None):
+        self.sent.append((section, contract, fn, list(args or [])))
+        return "hash"
+
+cfg = {
+    "network": "local", "pool": pool, "backstop": backstop, "factory": factory, "usdc": usdc,
+    "keeper_key": "perihelion-sby-admin", "keeper_address": admin,
+    "users": [buyer, borrower, guarantor, stranger, holder, admin],
+}
+# Read-only default: sees an auction on the stranger and would leave, sends nothing.
+fc = FakeChain(auction=True)
+logs = []
+res = watch.run_pass(fc, cfg, send=False, candidates=[escrow], log=logs.append)
+check("watch read-only reports would_send leave_blend", not fc.sent and any(x["function"] == "leave_blend" for x in res["would_send"]), str(res))
+check("watch read-only mentions leave_blend(stranger)", any("would call" in l and stranger in l for l in logs), "\n".join(logs))
+# Factory unconfirmed escrow is ignored.
+forged = "C" + "X" * 55
+fc = FakeChain(auction=True)
+res = watch.run_pass(fc, cfg, send=True, candidates=[escrow, forged], log=lambda *_: None)
+check("watch ignores escrow the factory does not confirm", forged in res["refused"] and all(c != forged for c in res["sent"]), str(res))
+check("watch --send sends only the confirmed escrow", len(fc.sent) == 1 and fc.sent[0][1] == escrow and fc.sent[0][2] == "leave_blend", str(fc.sent))
+# Simulation trap: authorization entries mean exit closed; nothing sent.
+fc = FakeChain(auction=True, auth=[{"credentials": {"address": {"address": buyer}}}])
+logs = []
+res = watch.run_pass(fc, cfg, send=True, candidates=[escrow], log=logs.append)
+check("watch sends nothing when simulation asks for buyer authorization", not fc.sent and res["closed"] and any("nothing sent" in l for l in logs), str(res) + "\n" + "\n".join(logs))
+# Loop C: update_status would give 3; read-only sends nothing, --send updates once.
+fc = FakeChain(update=3)
+res = watch.run_pass(fc, cfg, send=False, candidates=[], log=lambda *_: None)
+check("watch loop C read-only would send update_status", not fc.sent and any(x["function"] == "update_status" for x in res["would_send"]), str(res))
+fc = FakeChain(update=3)
+res = watch.run_pass(fc, cfg, send=True, candidates=[], log=lambda *_: None)
+check("watch loop C --send sends update_status once", len(fc.sent) == 1 and fc.sent[0][2] == "update_status", str(fc.sent))
+raise SystemExit(1 if failures else 0)
+PY
+}
+
+# Shell simulation trap: a simulated leave_blend with a buyer auth entry
+# returns 2 from standby_simulate_no_auth and sends nothing.
+simulation_trap_test() {
+  local dir=$1 rc=0
+  mkdir -p "$dir"
+  cat >"$dir/stellar-fake" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *"--build-only"*) printf 'BAREENVELOPE' ;;
+  *"tx simulate"*) printf 'SIMULATED' ;;
+  *"tx decode"*)
+    printf '{"tx":{"tx":{"operations":[{"body":{"invoke_host_function":{"auth":[{"credentials":{"address":{"address":"%s","signature":{"vec":[]}}}}]}}}]}}}\n' "$FAKE_BUYER"
+    ;;
+  *"--send=no"*) exit 9 ;;
+  *) touch "$FAKE_SENT_FILE"; exit 9 ;;
+esac
+EOF
+  chmod +x "$dir/stellar-fake"
+  (
+    export FAKE_BUYER="GAFHPJM7H6GH3TNSGGCIEC7A7FKN5HZAV6YPOOFYN66EF3ZR2PFCSMGO"
+    export FAKE_SENT_FILE="$dir/sent"
+    export NETWORK=testnet SBY_STATE_DIR="$dir/state" XDG_CONFIG_HOME="$dir/config" STELLAR="$dir/stellar-fake"
+    # shellcheck disable=SC1091
+    source "$HERE/standby-lib.sh"
+    : >"$dir/blank.env"
+    rc=0
+    standby_simulate_no_auth perihelion-sby-admin CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA leave_blend --debtor CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB >"$dir/out" 2>"$dir/err" || rc=$?
+    [ "$rc" = 2 ] || { echo "expected rc 2, got $rc"; cat "$dir/err"; exit 1; }
+    [ ! -e "$FAKE_SENT_FILE" ] || { echo "a closed exit sent a transaction"; exit 1; }
+    grep -qF "authorization entries" "$dir/err" || { echo "missing authorization message: $(cat "$dir/err")"; exit 1; }
+  )
+}
+
 expect "feed rule refusals and acceptances" feed_refusal_tests
 mkdir -p "$TEST_ROOT/isolation"
 isolation_tests "$TEST_ROOT/isolation"
+expect "pre-open refusals and watch pass" preopen_and_watch_tests
+expect "simulation trap sends nothing when the exit is closed" simulation_trap_test "$TEST_ROOT/simtrap"
 
 stop_every_step_tests "$TEST_ROOT/stop"
 real_tx_tests "$TEST_ROOT/realtx"

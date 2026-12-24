@@ -91,6 +91,7 @@ post_sby_trustline() {
   case "$asset" in
     usdc) code=USDC; issuer=$BLEND_ISSUER ;;
     share) code=TGATE; issuer=$(addr $KEY_PREFIX-gissuer) ;;
+    test) code=TCASH; issuer=$(addr $KEY_PREFIX-admin) ;;
     *) return 1 ;;
   esac
   body=$(horizon_account_json "$account") || return 1
@@ -122,11 +123,12 @@ post_sby_approved() {
 post_sby_mint() {
   local label=$1 token key amount value
   case "$label" in
-    sby_mint_shares_borrower) token=$GATED; key=borrower; amount=$((4000 * ONE)) ;;
-    sby_mint_usdc_buyer) token=$USDC; key=buyer; amount=$((4000 * ONE)) ;;
+    sby_mint_shares_borrower) token=$GATED; key=borrower; amount=$((5000 * ONE)) ;;
+    sby_mint_usdc_buyer) token=$USDC; key=buyer; amount=$((5000 * ONE)) ;;
     sby_mint_usdc_borrower) token=$USDC; key=borrower; amount=$((2000 * ONE)) ;;
     sby_mint_usdc_guarantor) token=$USDC; key=guarantor; amount=$((3000 * ONE)) ;;
     sby_mint_usdc_stranger) token=$USDC; key=stranger; amount=$((200 * ONE)) ;;
+    sby_mint_test_stranger) token=$TEST; key=stranger; amount=$((500 * ONE)) ;;
     *) return 1 ;;
   esac
   value=$(num "$token" balance --id "$(addr perihelion-sby-$key)") || return 1
@@ -152,6 +154,7 @@ post_sby_source_set() {
     sby_source_redstone_set) var=SBY_SRC_REDSTONE; want=99990000 ;;
     sby_source_nav_set) var=SBY_SRC_CHAINLINK_NAV; want=1045000000000000000 ;;
     sby_source_cash_set) var=SBY_SRC_CHAINLINK_USDC; want=999800000000000000 ;;
+    sby_source_test_set) var=SBY_SRC_TEST; want=100000000000000 ;;
     *) return 1 ;;
   esac
   id=${!var:-}
@@ -204,8 +207,26 @@ post_sby_named_deploy() {
 post_sby_factory_deploy() { post_sby_named_deploy "$1" "$2" standbyFactory; }
 post_sby_desk_deploy() { post_sby_named_deploy "$1" "$2" standbyDesk; }
 
+post_sby_queue_test() {
+  local key out
+  [ -n "${POOL:-}" ] && [ -n "${TEST:-}" ] || return 1
+  key=$(printf '{"vec":[{"symbol":"ResInit"},{"address":"%s"}]}' "$TEST" |
+    "$S" xdr encode --type ScVal 2>/dev/null | tr -d '\r\n') || return 1
+  [ -n "$key" ] || return 1
+  if out=$("$S" contract read "${NET[@]}" --id "$POOL" --key-xdr "$key" --durability temporary --output json 2>/dev/null); then
+    [ -n "$out" ] && return 0
+  fi
+  reserve_has "$TEST"
+}
+
+post_sby_set_test() {
+  reserve_has "$TEST"
+}
+
 # Our labels take precedence over the generic patterns from gate_a.sh.
 GATE_OPERATIONS=(
+  "pool_queue_test|one|post_sby_queue_test"
+  "pool_set_test|one|post_sby_set_test"
   "sby_source_*_deploy|one|post_sby_source_deploy"
   "sby_source_*_set|one|post_sby_source_set"
   "sby_feed_upload|one|post_sby_feed_upload"
@@ -260,9 +281,12 @@ standby_stage_controller() {
 
 standby_stage_sources() {
   local wasm admin now body id
-  if [ "$NETWORK" != local ]; then
-    echo "sources stage is local only: testnet uses the real Chainlink, RedStone and Reflector contracts" >&2
-    return 0
+  admin=$(addr $KEY_PREFIX-admin) || return 1
+  if [ -z "${TEST:-}" ]; then
+    run cash_sac_deploy asset_deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --asset "TCASH:$admin" >/dev/null || return 1
+    id=$("$S" contract id asset "${NET[@]}" --asset "TCASH:$admin" | tr -d '"\r\n ') || return 1
+    [[ $id =~ ^C[A-Z2-7]{55}$ ]] || { echo "test collateral SAC id is invalid: $id" >&2; return 1; }
+    save_contract TEST "$id"
   fi
   wasm=$(standby_wasm localSource)
   [ -n "${SBY_LOCAL_SOURCE_HASH:-}" ] || {
@@ -271,45 +295,59 @@ standby_stage_sources() {
       standby_refuse "local source upload hash $SBY_LOCAL_SOURCE_HASH does not match the manifest"
     save SBY_LOCAL_SOURCE_HASH "$SBY_LOCAL_SOURCE_HASH"
   }
-  admin=$(addr $KEY_PREFIX-admin)
-  if [ -z "${SBY_SRC_REFLECTOR:-}" ]; then
-    id=$(run sby_source_reflector_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --wasm "$wasm" -- \
+  if [ -z "${SBY_SRC_BASE:-}" ]; then
+    id=$(run sby_source_base_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --wasm "$wasm" -- \
       --admin "$admin" --decimals 14 --backing "$admin" --nested false | tr -d '"\r\n ') || return 1
-    save_contract SBY_SRC_REFLECTOR "$id"
+    save_contract SBY_SRC_BASE "$id"
   fi
-  if [ -z "${SBY_SRC_REDSTONE:-}" ]; then
-    id=$(run sby_source_redstone_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --wasm "$wasm" -- \
-      --admin "$admin" --decimals 8 --backing "$SBY_SRC_REFLECTOR" --nested true | tr -d '"\r\n ') || return 1
-    save_contract SBY_SRC_REDSTONE "$id"
+  if [ -z "${SBY_SRC_TEST:-}" ]; then
+    id=$(run sby_source_test_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --wasm "$wasm" -- \
+      --admin "$admin" --decimals 14 --backing "$SBY_SRC_BASE" --nested true | tr -d '"\r\n ') || return 1
+    save_contract SBY_SRC_TEST "$id"
   fi
-  if [ -z "${SBY_SRC_CHAINLINK_NAV:-}" ]; then
-    id=$(run sby_source_nav_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --wasm "$wasm" -- \
-      --admin "$admin" --decimals 18 --backing "$SBY_SRC_REFLECTOR" --nested true | tr -d '"\r\n ') || return 1
-    save_contract SBY_SRC_CHAINLINK_NAV "$id"
-  fi
-  if [ -z "${SBY_SRC_CHAINLINK_USDC:-}" ]; then
-    id=$(run sby_source_cash_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --wasm "$wasm" -- \
-      --admin "$admin" --decimals 18 --backing "$SBY_SRC_REFLECTOR" --nested true | tr -d '"\r\n ') || return 1
-    save_contract SBY_SRC_CHAINLINK_USDC "$id"
+  if [ "$NETWORK" = local ]; then
+    if [ -z "${SBY_SRC_REFLECTOR:-}" ]; then
+      id=$(run sby_source_reflector_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --wasm "$wasm" -- \
+        --admin "$admin" --decimals 14 --backing "$admin" --nested false | tr -d '"\r\n ') || return 1
+      save_contract SBY_SRC_REFLECTOR "$id"
+    fi
+    if [ -z "${SBY_SRC_REDSTONE:-}" ]; then
+      id=$(run sby_source_redstone_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --wasm "$wasm" -- \
+        --admin "$admin" --decimals 8 --backing "$SBY_SRC_REFLECTOR" --nested true | tr -d '"\r\n ') || return 1
+      save_contract SBY_SRC_REDSTONE "$id"
+    fi
+    if [ -z "${SBY_SRC_CHAINLINK_NAV:-}" ]; then
+      id=$(run sby_source_nav_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --wasm "$wasm" -- \
+        --admin "$admin" --decimals 18 --backing "$SBY_SRC_REFLECTOR" --nested true | tr -d '"\r\n ') || return 1
+      save_contract SBY_SRC_CHAINLINK_NAV "$id"
+    fi
+    if [ -z "${SBY_SRC_CHAINLINK_USDC:-}" ]; then
+      id=$(run sby_source_cash_deploy deploy_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --wasm "$wasm" -- \
+        --admin "$admin" --decimals 18 --backing "$SBY_SRC_REFLECTOR" --nested true | tr -d '"\r\n ') || return 1
+      save_contract SBY_SRC_CHAINLINK_USDC "$id"
+    fi
   fi
   body=$(standby_latest_close) || return 1
   now=${body%% *}
-  run sby_source_reflector_set invoke_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --id "$SBY_SRC_REFLECTOR" -- \
+  if [ "$NETWORK" = local ]; then
+    run sby_source_reflector_set invoke_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --id "$SBY_SRC_REFLECTOR" -- \
+      set --price 100000000000000 --timestamp "$now" >/dev/null || return 1
+    run sby_source_redstone_set invoke_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --id "$SBY_SRC_REDSTONE" -- \
+      set --price 99990000 --timestamp "$now" >/dev/null || return 1
+    run sby_source_nav_set invoke_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --id "$SBY_SRC_CHAINLINK_NAV" -- \
+      set --price 1045000000000000000 --timestamp "$now" >/dev/null || return 1
+    run sby_source_cash_set invoke_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --id "$SBY_SRC_CHAINLINK_USDC" -- \
+      set --price 999800000000000000 --timestamp "$now" >/dev/null || return 1
+  fi
+  run sby_source_test_set invoke_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --id "$SBY_SRC_TEST" -- \
     set --price 100000000000000 --timestamp "$now" >/dev/null || return 1
-  run sby_source_redstone_set invoke_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --id "$SBY_SRC_REDSTONE" -- \
-    set --price 99990000 --timestamp "$now" >/dev/null || return 1
-  run sby_source_nav_set invoke_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --id "$SBY_SRC_CHAINLINK_NAV" -- \
-    set --price 1045000000000000000 --timestamp "$now" >/dev/null || return 1
-  run sby_source_cash_set invoke_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --id "$SBY_SRC_CHAINLINK_USDC" -- \
-    set --price 999800000000000000 --timestamp "$now" >/dev/null || return 1
   save SBY_SOURCES_READY 1
 }
-
 standby_stage_feed() {
   local plan rules readings now body wasm hash h id
   [ -n "${GATED:-}" ] && [ -n "${USDC:-}" ] || { echo "GATED or USDC is not set; run earlier stages first" >&2; return 1; }
-  plan=$(SBY_SRC_REFLECTOR="$SBY_SRC_REFLECTOR" SBY_SRC_REDSTONE="$SBY_SRC_REDSTONE" SBY_SRC_CHAINLINK_NAV="$SBY_SRC_CHAINLINK_NAV" SBY_SRC_CHAINLINK_USDC="$SBY_SRC_CHAINLINK_USDC" python3 "$SCRIPT_DIR/feed_rules.py" plan "$NETWORK" "$GATED" "$USDC") || return 2
-  rules=$(SBY_SRC_REFLECTOR="$SBY_SRC_REFLECTOR" SBY_SRC_REDSTONE="$SBY_SRC_REDSTONE" SBY_SRC_CHAINLINK_NAV="$SBY_SRC_CHAINLINK_NAV" SBY_SRC_CHAINLINK_USDC="$SBY_SRC_CHAINLINK_USDC" python3 "$SCRIPT_DIR/feed_rules.py" rules-json "$NETWORK" "$GATED" "$USDC") || return 2
+  plan=$(SBY_SRC_REFLECTOR="${SBY_SRC_REFLECTOR:-}" SBY_SRC_REDSTONE="${SBY_SRC_REDSTONE:-}" SBY_SRC_CHAINLINK_NAV="${SBY_SRC_CHAINLINK_NAV:-}" SBY_SRC_CHAINLINK_USDC="${SBY_SRC_CHAINLINK_USDC:-}" SBY_SRC_TEST="$SBY_SRC_TEST" python3 "$SCRIPT_DIR/feed_rules.py" plan "$NETWORK" "$GATED" "$USDC" "$TEST") || return 2
+  rules=$(SBY_SRC_REFLECTOR="${SBY_SRC_REFLECTOR:-}" SBY_SRC_REDSTONE="${SBY_SRC_REDSTONE:-}" SBY_SRC_CHAINLINK_NAV="${SBY_SRC_CHAINLINK_NAV:-}" SBY_SRC_CHAINLINK_USDC="${SBY_SRC_CHAINLINK_USDC:-}" SBY_SRC_TEST="$SBY_SRC_TEST" python3 "$SCRIPT_DIR/feed_rules.py" rules-json "$NETWORK" "$GATED" "$USDC" "$TEST") || return 2
   body=$(standby_latest_close) || return 1
   now=${body%% *}
   readings=$(python3 "$SCRIPT_DIR/read_sources.py" "$plan" "$now" "$S" "$CHAIN_NETWORK" "$KEY_PREFIX-admin") || return 1
@@ -332,7 +370,12 @@ standby_stage_feed() {
 
 standby_stage_pool() {
   [ -n "${ORACLE:-}" ] || { echo "ORACLE is not set; run feed first" >&2; return 1; }
+  [ -n "${TEST:-}" ] || { echo "TEST collateral is not set; run sources first" >&2; return 1; }
   stage_pool
+  if ! reserve_list | grep -qxF "$TEST"; then
+    invoke pool_queue_test $KEY_PREFIX-admin "$POOL" queue_set_reserve --asset "$TEST" --metadata "$(reserve_config 1 9000000)" >/dev/null || return 1
+    invoke pool_set_test $KEY_PREFIX-admin "$POOL" set_reserve --asset "$TEST" >/dev/null || return 1
+  fi
   save SBY_POOL_READY 1
 }
 
@@ -362,6 +405,8 @@ standby_ensure_trustline() {
   account=$(addr "$key") || return 1
   if [ "$kind" = usdc ]; then
     code=USDC; issuer=$BLEND_ISSUER; line="USDC:$BLEND_ISSUER"
+  elif [ "$kind" = test ]; then
+    code=TCASH; issuer=$(addr $KEY_PREFIX-admin) || return 1; line="TCASH:$issuer"
   else
     code=TGATE; issuer=$(addr $KEY_PREFIX-gissuer) || return 1; line="TGATE:$issuer"
   fi
@@ -381,6 +426,9 @@ standby_stage_roles() {
   for role in buyer borrower guarantor stranger; do
     standby_ensure_trustline "$role" share || return 1
   done
+  for role in stranger whale; do
+    standby_ensure_trustline "$role" test || return 1
+  done
   for role in "${roles[@]}"; do
     account=$(addr perihelion-sby-$role) || return 1
     value=$(view "$GATED" authorized --id "$account" | tr -d '"\r\n ') || return 1
@@ -393,13 +441,13 @@ standby_stage_roles() {
   done
   if [ "${SBY_MINT_SHARES_DONE:-0}" != 1 ]; then
     run sby_mint_shares_borrower invoke_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-gissuer --id "$CONTROLLER" -- \
-      mint --to "$(addr perihelion-sby-borrower)" --amount $((4000 * ONE)) >/dev/null || return 1
+      mint --to "$(addr perihelion-sby-borrower)" --amount $((5000 * ONE)) >/dev/null || return 1
     save SBY_MINT_SHARES_DONE 1
   fi
   for role in buyer borrower guarantor stranger; do
     local flag amount
     case "$role" in
-      buyer) flag=SBY_MINT_USDC_BUYER; amount=$((4000 * ONE)) ;;
+      buyer) flag=SBY_MINT_USDC_BUYER; amount=$((5000 * ONE)) ;;
       borrower) flag=SBY_MINT_USDC_BORROWER; amount=$((2000 * ONE)) ;;
       guarantor) flag=SBY_MINT_USDC_GUARANTOR; amount=$((3000 * ONE)) ;;
       stranger) flag=SBY_MINT_USDC_STRANGER; amount=$((200 * ONE)) ;;
@@ -410,6 +458,12 @@ standby_stage_roles() {
       save "$flag" 1
     fi
   done
+  if [ "${SBY_MINT_TEST_STRANGER:-0}" != 1 ]; then
+    [ -n "${TEST:-}" ] || { echo "TEST collateral is not set; run sources first" >&2; return 1; }
+    run sby_mint_test_stranger invoke_with_fee_margin "${NET[@]}" --source $KEY_PREFIX-admin --id "$TEST" -- \
+      mint --to "$(addr perihelion-sby-stranger)" --amount $((500 * ONE)) >/dev/null || return 1
+    save SBY_MINT_TEST_STRANGER 1
+  fi
   save SBY_ROLES_READY 1
   echo "standby role accounts funded and authorized"
 }
@@ -497,7 +551,8 @@ standby_stage_check() {
   standby_check_live_hash "backstop" "$BACKSTOP" "$(sha256sum "$ROOT/blend-wasm/backstop.wasm" | awk '{print $1}')" || return 1
   standby_check_live_hash "comet" "$COMET" "$(sha256sum "$ROOT/blend-wasm/comet.wasm" | awk '{print $1}')" || return 1
   standby_check_live_hash "emitter" "$EMITTER" "$(sha256sum "$ROOT/blend-wasm/emitter.wasm" | awk '{print $1}')" || return 1
-  [ "$(reserve_list)" = "$USDC" ] || { echo "standby pool lists more than USDC; it must list USDC only" >&2; return 1; }
+  [ -n "${TEST:-}" ] || { echo "TEST collateral is not set" >&2; return 1; }
+  [ "$(reserve_list)" = "$(printf '%s\n%s' "$USDC" "$TEST")" ] || { echo "standby pool must list USDC then TEST collateral" >&2; return 1; }
   value=$(view_checked "$POOL" get_config) || return 1
   python3 - "$ORACLE" "$value" <<'PY' || return 1
 import json, sys
@@ -507,9 +562,9 @@ if cfg.get("oracle") != sys.argv[1] or int(cfg.get("min_collateral", 0)) != 10**
 PY
   decimals=$(view_checked "$ORACLE" decimals | tr -d '"\r\n ') || return 1
   [ "$decimals" = 14 ] || { echo "guarded feed decimals $decimals != 14" >&2; return 1; }
-  plan=$(SBY_SRC_REFLECTOR="$SBY_SRC_REFLECTOR" SBY_SRC_REDSTONE="$SBY_SRC_REDSTONE" SBY_SRC_CHAINLINK_NAV="$SBY_SRC_CHAINLINK_NAV" SBY_SRC_CHAINLINK_USDC="$SBY_SRC_CHAINLINK_USDC" python3 "$SCRIPT_DIR/feed_rules.py" plan "$NETWORK" "$GATED" "$USDC") || return 2
-  for asset in GATED USDC; do
-    if [ "$asset" = GATED ]; then id=$GATED; label=share; else id=$USDC; label=cash; fi
+  plan=$(SBY_SRC_REFLECTOR="${SBY_SRC_REFLECTOR:-}" SBY_SRC_REDSTONE="${SBY_SRC_REDSTONE:-}" SBY_SRC_CHAINLINK_NAV="${SBY_SRC_CHAINLINK_NAV:-}" SBY_SRC_CHAINLINK_USDC="${SBY_SRC_CHAINLINK_USDC:-}" SBY_SRC_TEST="$SBY_SRC_TEST" python3 "$SCRIPT_DIR/feed_rules.py" plan "$NETWORK" "$GATED" "$USDC" "$TEST") || return 2
+  for asset in GATED USDC TEST; do
+    if [ "$asset" = GATED ]; then id=$GATED; label=share; elif [ "$asset" = USDC ]; then id=$USDC; label=cash; else id=$TEST; label=test; fi
     value=$(view_checked "$ORACLE" rule --asset "$id") || return 1
     status_json=$(view_checked "$ORACLE" status --asset "$id") || return 1
     python3 - "$label" "$plan" "$value" "$status_json" <<'PY' || return 1
@@ -586,6 +641,7 @@ standby_stage_status() {
   echo "oracle           ${ORACLE:-}"
   echo "gated shares     ${GATED:-}"
   echo "USDC             ${USDC:-}"
+  echo "test collateral  ${TEST:-}"
   echo "controller       ${CONTROLLER:-}"
   echo "standby factory  ${STANDBY_FACTORY:-}"
   echo "standby desk     ${STANDBY_DESK:-}"
@@ -602,11 +658,7 @@ run_standby_stage() {
 
 # --- dispatch -------------------------------------------------------------
 
-STAGES=(keys local_blend gated controller)
-if [ "$NETWORK" = local ]; then
-  STAGES+=(sources)
-fi
-STAGES+=(feed pool fund activate roles factory approve desk)
+STAGES=(keys local_blend gated controller sources feed pool fund activate roles factory approve desk)
 
 if [ "$STAGE" = all ]; then
   standby_print_timetable

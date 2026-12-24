@@ -6,8 +6,8 @@ the cash rule uses the "Cash" column. Testnet reads the real testnet source
 contracts; local reads the test sources that copy their interfaces.
 
 Commands:
-  plan NETWORK SHARE_ASSET CASH_ASSET
-  rules-json NETWORK SHARE_ASSET CASH_ASSET
+  plan NETWORK SHARE_ASSET CASH_ASSET TEST_ASSET
+  rules-json NETWORK SHARE_ASSET CASH_ASSET TEST_ASSET
   check-readings NOW PLAN_JSON READINGS_JSON
 """
 import json
@@ -39,6 +39,14 @@ CASH_SETTINGS = {
     "max_fall_bps": 500,
     "max_rise_bps": 500,
 }
+TEST_SETTINGS = {
+    "min_sources": 1,
+    "max_age": 86400,
+    "max_spread_bps": 0,
+    "max_fall_bps": 5000,
+    "max_rise_bps": 5000,
+}
+PLAN_LABELS = ("share", "cash", "test")
 
 
 def die(message):
@@ -59,9 +67,10 @@ def local_address(name):
     return check_address(name, value)
 
 
-def build_plan(network, share_asset, cash_asset):
+def build_plan(network, share_asset, cash_asset, test_asset):
     check_address("share asset", share_asset)
     check_address("cash asset", cash_asset)
+    check_address("test asset", test_asset)
     if network == "testnet":
         share_sources = [
             {
@@ -131,17 +140,27 @@ def build_plan(network, share_asset, cash_asset):
     else:
         die(f"unknown network {network!r}")
 
+    test_sources = [
+        {
+            "name": "Standby test collateral price",
+            "kind": "sep40",
+            "contract": local_address("SBY_SRC_TEST"),
+            "asset_key": {"Stellar": test_asset},
+            "nested": True,
+        }
+    ]
     plan = {
         "network": network,
         "share": {"asset": share_asset, "sources": share_sources, **SHARE_SETTINGS},
         "cash": {"asset": cash_asset, "sources": cash_sources, **CASH_SETTINGS},
+        "test": {"asset": test_asset, "sources": test_sources, **TEST_SETTINGS},
     }
     validate_plan(plan)
     return plan
 
 
 def validate_plan(plan):
-    for label in ("share", "cash"):
+    for label in PLAN_LABELS:
         rule = plan[label]
         sources = rule.get("sources") or []
         if not sources:
@@ -195,7 +214,7 @@ def check_readings(now, plan, readings):
     if type(now) is not int or now <= 0:
         die("ledger close time is not a positive integer")
     accepted = {}
-    for label in ("share", "cash"):
+    for label in PLAN_LABELS:
         rule = plan[label]
         usable = []
         for source in rule["sources"]:
@@ -235,12 +254,12 @@ def main():
     if not args:
         die("usage: feed_rules.py plan|rules-json|check-readings ...")
     command = args[0]
-    if command in ("plan", "rules-json") and len(args) == 4:
-        plan = build_plan(args[1], args[2], args[3])
+    if command in ("plan", "rules-json") and len(args) == 5:
+        plan = build_plan(args[1], args[2], args[3], args[4])
         if command == "plan":
             print(json.dumps(plan, sort_keys=True))
         else:
-            print(json.dumps([constructor_rule(plan["share"]), constructor_rule(plan["cash"])], sort_keys=True))
+            print(json.dumps([constructor_rule(plan[label]) for label in PLAN_LABELS], sort_keys=True))
         return
     if command == "check-readings" and len(args) == 4:
         try:
@@ -252,11 +271,18 @@ def main():
         validate_plan(plan)
         accepted = check_readings(now, plan, readings)
         print(
-            "feed readings accepted: share %d and cash %d at 14 decimals from %d and %d sources"
-            % (accepted["share"], accepted["cash"], len(plan["share"]["sources"]), len(plan["cash"]["sources"]))
+            "feed readings accepted: share %d, cash %d and test collateral %d at 14 decimals "
+            "from %d, %d and %d sources"
+            % (
+                accepted["share"], accepted["cash"], accepted["test"],
+                len(plan["share"]["sources"]), len(plan["cash"]["sources"]), len(plan["test"]["sources"]),
+            )
         )
         return
-    die("usage: feed_rules.py plan|rules-json NETWORK SHARE_ASSET CASH_ASSET, or check-readings NOW PLAN READINGS")
+    die(
+        "usage: feed_rules.py plan|rules-json NETWORK SHARE_ASSET CASH_ASSET TEST_ASSET, "
+        "or check-readings NOW PLAN READINGS"
+    )
 
 
 if __name__ == "__main__":

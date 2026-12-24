@@ -100,7 +100,7 @@ def main():
     plan = json.loads(sys.argv[1])
     stellar, network, source_key = sys.argv[3:6]
     out = {}
-    for label in ("share", "cash"):
+    for label in ("share", "cash", "test"):
         for source in plan[label]["sources"]:
             out[source["name"]] = read_one(stellar, network, source_key, source)
     print(json.dumps(out, sort_keys=True))

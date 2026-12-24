@@ -35,10 +35,11 @@ export STELLAR="$S"
 SBY_PUBLIC_SETTINGS=(
   SBY_NETWORK SBY_DIR
   SBY_DUE_SECONDS SBY_GRACE_SECONDS SBY_DELIVER_SECONDS
-  SBY_S1_DUE_SECONDS SBY_S2_DUE_SECONDS SBY_S3_DUE_SECONDS SBY_S4_DUE_SECONDS
+  SBY_S1_DUE_SECONDS SBY_S2_DUE_SECONDS SBY_S3_DUE_SECONDS SBY_S4_DUE_SECONDS SBY_S5_DUE_SECONDS
   SBY_S2_GRACE_SECONDS SBY_S2_DELIVER_SECONDS
   SBY_S3_GRACE_SECONDS SBY_S3_DELIVER_SECONDS
   SBY_S4_GRACE_SECONDS SBY_S4_DELIVER_SECONDS SBY_S4_CLOSE_UTC SBY_S4_NEXT_PRICE
+  SBY_S5_GRACE_SECONDS SBY_S5_DELIVER_SECONDS SBY_S5_CLOSE_UTC
   SBY_OPEN_MARGIN_SECONDS SBY_SETTLE_MARGIN_SECONDS SBY_FINISH_MARGIN_SECONDS
   SBY_FINISH_EXTRA_DAY_SECONDS SBY_PRICE_WAIT_SECONDS SBY_PRICE_POLL_SECONDS
   SBY_LOCAL_PORT SBY_LOCAL_CORE_PORT SBY_LOCAL_NETWORK SBY_STATE_DIR
@@ -55,6 +56,7 @@ standby_clear_inherited() {
     case "$v" in
       POOL | ORACLE | USDC | BLND | GATED | CONTROLLER | COMET | EMITTER | BACKSTOP | FACTORY | \
       BLEND_ISSUER | NOTE_ADDR | NOTE | COVER | COVER_ADDR | GOVERNOR | GOVERNOR_ADDR | \
+      TEST | SBY_SRC_BASE | SBY_SRC_TEST | \
       POOL_ADDR | POOL_SALT | NOTE_SALT | COVER_SALT | GOVERNOR_SALT | STATE_MARKET | \
       LOCAL_* | STANDBY_* | FEED_WASM_HASH | STATE_NAME | TXS_NAME | LOG_NAME)
         unset "$v" 2>/dev/null || true
@@ -198,19 +200,22 @@ standby_nonnegative() {
 
 standby_load_settings() {
   if [ "$NETWORK" = local ]; then
-    : "${SBY_DUE_SECONDS:=90}"
+    : "${SBY_DUE_SECONDS:=300}"
     : "${SBY_GRACE_SECONDS:=6}"
     : "${SBY_DELIVER_SECONDS:=120}"
     : "${SBY_S1_DUE_SECONDS:=$SBY_DUE_SECONDS}"
-    : "${SBY_S2_DUE_SECONDS:=40}"
+    : "${SBY_S2_DUE_SECONDS:=300}"
     : "${SBY_S3_DUE_SECONDS:=$SBY_DUE_SECONDS}"
-    : "${SBY_S4_DUE_SECONDS:=60}"
+    : "${SBY_S4_DUE_SECONDS:=600}"
+    : "${SBY_S5_DUE_SECONDS:=600}"
     : "${SBY_S2_GRACE_SECONDS:=$SBY_GRACE_SECONDS}"
     : "${SBY_S3_GRACE_SECONDS:=$SBY_GRACE_SECONDS}"
     : "${SBY_S4_GRACE_SECONDS:=$SBY_GRACE_SECONDS}"
+    : "${SBY_S5_GRACE_SECONDS:=$SBY_GRACE_SECONDS}"
     : "${SBY_S2_DELIVER_SECONDS:=8}"
     : "${SBY_S3_DELIVER_SECONDS:=$SBY_DELIVER_SECONDS}"
     : "${SBY_S4_DELIVER_SECONDS:=$SBY_DELIVER_SECONDS}"
+    : "${SBY_S5_DELIVER_SECONDS:=$SBY_DELIVER_SECONDS}"
     : "${SBY_OPEN_MARGIN_SECONDS:=10}"
     : "${SBY_SETTLE_MARGIN_SECONDS:=2}"
     : "${SBY_FINISH_MARGIN_SECONDS:=2}"
@@ -218,6 +223,7 @@ standby_load_settings() {
     : "${SBY_PRICE_WAIT_SECONDS:=120}"
     : "${SBY_PRICE_POLL_SECONDS:=2}"
     : "${SBY_S4_CLOSE_UTC:=17:01:30}"
+    : "${SBY_S5_CLOSE_UTC:=17:01:30}"
     : "${SBY_S4_NEXT_PRICE:=0.92}"
   else
     : "${SBY_DUE_SECONDS:=3600}"
@@ -227,12 +233,15 @@ standby_load_settings() {
     : "${SBY_S2_DUE_SECONDS:=240}"
     : "${SBY_S3_DUE_SECONDS:=$SBY_DUE_SECONDS}"
     : "${SBY_S4_DUE_SECONDS:=0}"
+    : "${SBY_S5_DUE_SECONDS:=0}"
     : "${SBY_S2_GRACE_SECONDS:=$SBY_GRACE_SECONDS}"
     : "${SBY_S3_GRACE_SECONDS:=$SBY_GRACE_SECONDS}"
     : "${SBY_S4_GRACE_SECONDS:=30}"
+    : "${SBY_S5_GRACE_SECONDS:=30}"
     : "${SBY_S2_DELIVER_SECONDS:=60}"
     : "${SBY_S3_DELIVER_SECONDS:=$SBY_DELIVER_SECONDS}"
     : "${SBY_S4_DELIVER_SECONDS:=$SBY_DELIVER_SECONDS}"
+    : "${SBY_S5_DELIVER_SECONDS:=$SBY_DELIVER_SECONDS}"
     : "${SBY_OPEN_MARGIN_SECONDS:=600}"
     : "${SBY_SETTLE_MARGIN_SECONDS:=2}"
     : "${SBY_FINISH_MARGIN_SECONDS:=2}"
@@ -240,24 +249,27 @@ standby_load_settings() {
     : "${SBY_PRICE_WAIT_SECONDS:=90000}"
     : "${SBY_PRICE_POLL_SECONDS:=15}"
     : "${SBY_S4_CLOSE_UTC:=17:01:30}"
+    : "${SBY_S5_CLOSE_UTC:=17:01:30}"
     : "${SBY_S4_NEXT_PRICE:=0.92}"
   fi
-  local name
   for name in SBY_DUE_SECONDS SBY_GRACE_SECONDS SBY_DELIVER_SECONDS \
-    SBY_S1_DUE_SECONDS SBY_S2_DUE_SECONDS SBY_S3_DUE_SECONDS SBY_S4_DUE_SECONDS \
-    SBY_S2_GRACE_SECONDS SBY_S3_GRACE_SECONDS SBY_S4_GRACE_SECONDS \
-    SBY_S2_DELIVER_SECONDS SBY_S3_DELIVER_SECONDS SBY_S4_DELIVER_SECONDS \
+    SBY_S1_DUE_SECONDS SBY_S2_DUE_SECONDS SBY_S3_DUE_SECONDS SBY_S4_DUE_SECONDS SBY_S5_DUE_SECONDS \
+    SBY_S2_GRACE_SECONDS SBY_S3_GRACE_SECONDS SBY_S4_GRACE_SECONDS SBY_S5_GRACE_SECONDS \
+    SBY_S2_DELIVER_SECONDS SBY_S3_DELIVER_SECONDS SBY_S4_DELIVER_SECONDS SBY_S5_DELIVER_SECONDS \
     SBY_OPEN_MARGIN_SECONDS SBY_FINISH_EXTRA_DAY_SECONDS SBY_PRICE_WAIT_SECONDS \
     SBY_PRICE_POLL_SECONDS; do
-    if [ "$name" = SBY_S4_DUE_SECONDS ] && [ "$NETWORK" = testnet ]; then continue; fi
+    if [ "$NETWORK" = testnet ] && { [ "$name" = SBY_S4_DUE_SECONDS ] || [ "$name" = SBY_S5_DUE_SECONDS ]; }; then continue; fi
     standby_positive "$name" "${!name}"
   done
   for name in SBY_SETTLE_MARGIN_SECONDS SBY_FINISH_MARGIN_SECONDS; do
     standby_nonnegative "$name" "${!name}"
   done
-  if ! [[ ${SBY_S4_CLOSE_UTC:-} =~ ^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$ ]]; then
-    standby_refuse "SBY_S4_CLOSE_UTC must be HH:MM:SS in UTC (got '$SBY_S4_CLOSE_UTC')"
-  fi
+  for close_var in SBY_S4_CLOSE_UTC SBY_S5_CLOSE_UTC; do
+    close_value=${!close_var:-}
+    if ! [[ $close_value =~ ^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$ ]]; then
+      standby_refuse "$close_var must be HH:MM:SS in UTC (got '$close_value')"
+    fi
+  done
   if [ "$NETWORK" = local ]; then
     if ! [[ ${SBY_S4_NEXT_PRICE:-} =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
       standby_refuse "SBY_S4_NEXT_PRICE must be a positive decimal (got '$SBY_S4_NEXT_PRICE')"
@@ -454,7 +466,7 @@ standby_guard_state() {
   forbidden=$(standby_forbidden_addresses) || return 1
   for name in POOL ORACLE USDC BLND GATED CONTROLLER COMET EMITTER BACKSTOP FACTORY \
     STANDBY_FACTORY STANDBY_DESK SBY_SRC_REFLECTOR SBY_SRC_REDSTONE \
-    SBY_SRC_CHAINLINK_NAV SBY_SRC_CHAINLINK_USDC \
+    SBY_SRC_CHAINLINK_NAV SBY_SRC_CHAINLINK_USDC SBY_SRC_BASE SBY_SRC_TEST TEST \
     S1_ESCROW S2_ESCROW S3_ESCROW S4_ESCROW; do
     value=${!name:-}
     [ -n "$value" ] || continue
@@ -488,24 +500,18 @@ standby_print_timetable() {
   else
     now=$(date -u +%s)
   fi
-  python3 - "$NETWORK" "$now" \
-    "$SBY_S1_DUE_SECONDS" "$SBY_S2_DUE_SECONDS" "$SBY_S3_DUE_SECONDS" "$SBY_S4_DUE_SECONDS" \
-    "$SBY_S2_GRACE_SECONDS" "$SBY_S3_GRACE_SECONDS" "$SBY_S4_GRACE_SECONDS" \
-    "$SBY_S2_DELIVER_SECONDS" "$SBY_S3_DELIVER_SECONDS" "$SBY_S4_DELIVER_SECONDS" \
-    "$SBY_OPEN_MARGIN_SECONDS" "$SBY_SETTLE_MARGIN_SECONDS" "$SBY_FINISH_MARGIN_SECONDS" \
-    "$SBY_FINISH_EXTRA_DAY_SECONDS" "$SBY_PRICE_WAIT_SECONDS" "$SBY_PRICE_POLL_SECONDS" \
-    "$SBY_S4_CLOSE_UTC" "$SBY_S4_NEXT_PRICE" <<'PY'
+  python3 - "$NETWORK" "$now"     "$SBY_S1_DUE_SECONDS" "$SBY_S2_DUE_SECONDS" "$SBY_S3_DUE_SECONDS" "$SBY_S4_DUE_SECONDS" "$SBY_S5_DUE_SECONDS"     "$SBY_S2_GRACE_SECONDS" "$SBY_S3_GRACE_SECONDS" "$SBY_S4_GRACE_SECONDS" "$SBY_S5_GRACE_SECONDS"     "$SBY_S2_DELIVER_SECONDS" "$SBY_S3_DELIVER_SECONDS" "$SBY_S4_DELIVER_SECONDS" "$SBY_S5_DELIVER_SECONDS"     "$SBY_OPEN_MARGIN_SECONDS" "$SBY_SETTLE_MARGIN_SECONDS" "$SBY_FINISH_MARGIN_SECONDS"     "$SBY_FINISH_EXTRA_DAY_SECONDS" "$SBY_PRICE_WAIT_SECONDS" "$SBY_PRICE_POLL_SECONDS"     "$SBY_S4_CLOSE_UTC" "$SBY_S5_CLOSE_UTC" "$SBY_S4_NEXT_PRICE" <<'PY'
 import datetime, sys
 
-(net, now, s1_due, s2_due, s3_due, s4_due, s2_grace, s3_grace, s4_grace,
- s2_deliver, s3_deliver, s4_deliver, open_margin, settle_margin, finish_margin,
- extra_day, price_wait, price_poll, s4_close, s4_price) = sys.argv[1:21]
+(net, now, s1_due, s2_due, s3_due, s4_due, s5_due, s2_grace, s3_grace, s4_grace, s5_grace,
+ s2_deliver, s3_deliver, s4_deliver, s5_deliver, open_margin, settle_margin, finish_margin,
+ extra_day, price_wait, price_poll, s4_close, s5_close, s4_price) = sys.argv[1:25]
 now = int(now)
-ints = [int(x) for x in (s1_due, s2_due, s3_due, s4_due, s2_grace, s3_grace, s4_grace,
-                         s2_deliver, s3_deliver, s4_deliver, open_margin, settle_margin,
+ints = [int(x) for x in (s1_due, s2_due, s3_due, s4_due, s5_due, s2_grace, s3_grace, s4_grace, s5_grace,
+                         s2_deliver, s3_deliver, s4_deliver, s5_deliver, open_margin, settle_margin,
                          finish_margin, extra_day, price_wait, price_poll)]
-(s1_due, s2_due, s3_due, s4_due, s2_grace, s3_grace, s4_grace,
- s2_deliver, s3_deliver, s4_deliver, open_margin, settle_margin, finish_margin,
+(s1_due, s2_due, s3_due, s4_due, s5_due, s2_grace, s3_grace, s4_grace, s5_grace,
+ s2_deliver, s3_deliver, s4_deliver, s5_deliver, open_margin, settle_margin, finish_margin,
  extra_day, price_wait, price_poll) = ints
 
 def iso(t):
@@ -515,40 +521,214 @@ def rel(t):
     d = t - now
     return f"in {d}s" if d >= 0 else f"{abs(d)}s ago"
 
-print(f"Timetable ({net}, taken from ledger close {iso(now)}):")
-print("  runs at once: open S1, S2, S3 and S4 through the desk (buyer, borrower and, where set, guarantor sign)")
-print("  runs at once: S1 repay by the borrower then pay_out; S3 issuer clawback then stranger settle (shares missing); S2 issuer freeze")
-s2_close = now + s2_due + s2_grace
-print(f"  waits: S2 stranger settle at {iso(s2_close + settle_margin)} ({rel(s2_close + settle_margin)}), after due+grace {s2_due}+{s2_grace}s")
-print(f"  waits: S2 finish after its deadline {iso(s2_close + s2_deliver + finish_margin)} ({rel(s2_close + s2_deliver + finish_margin)}), deliver_within {s2_deliver}s")
-if net == "local":
-    s4_close = now + s4_due + s4_grace
-    print(f"  waits: S4 stranger settle at {iso(s4_close + settle_margin)} ({rel(s4_close + settle_margin)}), after due+grace {s4_due}+{s4_grace}s")
-    print(f"  runs after S4: publish the next local share price {s4_price} USDC one ledger later (admin source set)")
-    print("  waits: poll the feed for a price stamped after the closing (max %ds, every %ds)" % (price_wait, price_poll))
-    print("  runs at once after the price: finish S2, S3 and S4 as the stranger, then pay_out each")
-    if extra_day:
-        print(f"  fallback only: if no price comes in time, finish waits one more day ({extra_day}s) after the deadline")
-    print(f"  settings: S1 due {s1_due}s, S2 due+grace {s2_due}+{s2_grace}s, S3 due+grace {s3_due}+{s3_grace}s, S4 due+grace {s4_due}+{s4_grace}s, deliver S2/S3/S4 {s2_deliver}/{s3_deliver}/{s4_deliver}s")
-else:
-    hh, mm, ss = (int(x) for x in s4_close.split(":"))
+def next_close(close_at):
+    hh, mm, ss = (int(x) for x in close_at.split(":"))
     day = datetime.datetime.fromtimestamp(now, datetime.timezone.utc)
     target = day.replace(hour=hh, minute=mm, second=ss, microsecond=0)
     if target.timestamp() < now + open_margin:
         target += datetime.timedelta(days=1)
-    target_epoch = int(target.timestamp())
-    s4_due_epoch = target_epoch - s4_grace
-    update = target.replace(hour=17, minute=4, second=0, microsecond=0)
-    if target.time() >= datetime.time(17, 3, 30):
+    return int(target.timestamp())
+
+print(f"Timetable ({net}, taken from ledger close {iso(now)}):")
+print("  runs at once: open S1, S2, S3, S4 and S5 through the desk (buyer, borrower and, where set, guarantor sign)")
+print("  runs at once: S1 repay by the borrower then pay_out; S3 issuer clawback then stranger settle (shares missing); S2 issuer freeze")
+print("  runs at once: S5 whale supplies 2000 USDC to the pool, stranger supplies 500 test collateral TCASH and borrows 400 USDC,")
+print("    S5 admin drops the TCASH price in the guarded feed from 1.00 to 0.80 (interest alone would take days),")
+print("    S5 holder starts the Blend auction, a third account (admin) calls leave_blend(stranger) after a no-auth simulation,")
+print("    then whale fills the auction within 200 ledgers so no debt is left on the backstop")
+s2_close = now + s2_due + s2_grace
+print(f"  waits: S2 stranger settle at {iso(s2_close + settle_margin)} ({rel(s2_close + settle_margin)}), after due+grace {s2_due}+{s2_grace}s")
+print(f"  waits: S2 finish after its deadline {iso(s2_close + s2_deliver + finish_margin)} ({rel(s2_close + s2_deliver + finish_margin)}), deliver_within {s2_deliver}s")
+if net == "local":
+    s4_close_at = now + s4_due + s4_grace
+    s5_close_at = now + s5_due + s5_grace
+    print(f"  waits: S4 stranger settle at {iso(s4_close_at + settle_margin)} ({rel(s4_close_at + settle_margin)}), after due+grace {s4_due}+{s4_grace}s")
+    print(f"  waits: S5 stranger settle at {iso(s5_close_at + settle_margin)} ({rel(s5_close_at + settle_margin)}), after due+grace {s5_due}+{s5_grace}s")
+    print(f"  runs after S5: publish the next local share price {s4_price} USDC one ledger later (admin source set), after the later S4/S5 close")
+    print("  waits: poll the feed for a price stamped after the closing (max %ds, every %ds)" % (price_wait, price_poll))
+    print("  runs at once after the price: finish S2, S3, S4 and S5 as the stranger, then pay_out each")
+    if extra_day:
+        print(f"  fallback only: if no price comes in time, finish waits one more day ({extra_day}s) after the deadline")
+    print(f"  settings: S1 due {s1_due}s, S2 due+grace {s2_due}+{s2_grace}s, S3 due+grace {s3_due}+{s3_grace}s, S4 due+grace {s4_due}+{s4_grace}s, S5 due+grace {s5_due}+{s5_grace}s, deliver S2/S3/S4/S5 {s2_deliver}/{s3_deliver}/{s4_deliver}/{s5_deliver}s")
+else:
+    target4 = next_close(s4_close)
+    target5 = next_close(s5_close)
+    d4 = target4 - s4_grace
+    d5 = target5 - s5_grace
+    later = max(target4, target5)
+    later_day = datetime.datetime.fromtimestamp(later, datetime.timezone.utc)
+    update = later_day.replace(hour=17, minute=4, second=0, microsecond=0)
+    if later_day.time() >= datetime.time(17, 3, 30):
         update += datetime.timedelta(days=1)
     update_epoch = int(update.timestamp())
-    print(f"  waits: S4 settle at {iso(target_epoch + settle_margin)} ({rel(target_epoch + settle_margin)}), due {iso(s4_due_epoch)} grace {s4_grace}s; must land before 17:03 UTC")
+    print(f"  waits: S4 settle at {iso(target4 + settle_margin)} ({rel(target4 + settle_margin)}), due {iso(d4)} grace {s4_grace}s; must land before 17:03 UTC")
+    print(f"  waits: S5 settle at {iso(target5 + settle_margin)} ({rel(target5 + settle_margin)}), due {iso(d5)} grace {s5_grace}s; same window")
     print(f"  waits: the next daily Chainlink USPC NAV price, expected about {iso(update_epoch)} ({rel(update_epoch)})")
-    print(f"  waits: S3 finish waits for that next price (or the fallback day); price poll up to {price_wait}s every {price_poll}s")
-    print("  runs at once after the price: finish S2, S3 and S4 as the stranger, then pay_out each")
+    print(f"  waits: S3, S4 and S5 finish wait for that next price (or the fallback day); price poll up to {price_wait}s every {price_poll}s")
+    print("  runs at once after the price: finish S2, S3, S4 and S5 as the stranger, then pay_out each")
     print(f"  fallback only: if no price stamped after closing comes, finish waits one more day ({extra_day}s) after the deadline")
-    print(f"  settings: S1 due {s1_due}s, S2 due+grace {s2_due}+{s2_grace}s, S3 due+grace {s3_due}+{s3_grace}s, S4 close {s4_close} UTC (grace {s4_grace}s), deliver S2/S3/S4 {s2_deliver}/{s3_deliver}/{s4_deliver}s")
+    print(f"  settings: S1 due {s1_due}s, S2 due+grace {s2_due}+{s2_grace}s, S3 due+grace {s3_due}+{s3_grace}s, S4 close {s4_close} UTC (grace {s4_grace}s), S5 close {s5_close} UTC (grace {s5_grace}s), deliver S2/S3/S4/S5 {s2_deliver}/{s3_deliver}/{s4_deliver}/{s5_deliver}s")
 PY
+}
+
+# --- pre-open refusal and no-auth simulation ------------------------------
+
+# Simulate with a real source account and return 0 only when the simulation
+# succeeds and lists no authorization entries. Return 2 when entries are shown
+# (for leave_blend this means the exit is closed for this caller), 1 on error.
+standby_simulate_no_auth() {
+  local source=$1 id=$2 fn=$3 tmp rc=0 out
+  shift 3
+  tmp=$(mktemp -d) || return 1
+  mkdir -p "$tmp"
+  if ! "$S" contract invoke --build-only "${NET[@]}" --source "$source" --id "$id" -- "$fn" "$@" >"$tmp/bare" 2>"$tmp/build.err"; then
+    cat "$tmp/build.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! tr -d '
+' <"$tmp/bare" | "$S" tx simulate "${NET[@]}" --source-account "$source" >"$tmp/sim" 2>"$tmp/sim.err"; then
+    cat "$tmp/sim.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! tr -d '
+' <"$tmp/sim" | "$S" tx decode --output json >"$tmp/sim.json" 2>"$tmp/decode.err"; then
+    cat "$tmp/decode.err" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  out=$(python3 - "$tmp/sim.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+entries = []
+for op in (((data.get("tx") or {}).get("tx") or {}).get("operations") or []):
+    body = op.get("body") or {}
+    ihf = body.get("invoke_host_function") or {}
+    for entry in ihf.get("auth") or []:
+        creds = entry.get("credentials")
+        if isinstance(creds, dict) and "address" in creds:
+            addr = creds["address"]
+            if isinstance(addr, dict):
+                addr = addr.get("address")
+            entries.append(str(addr))
+        elif creds == "source_account":
+            entries.append("source:")
+        else:
+            entries.append(str(creds))
+if not entries:
+    raise SystemExit(0)
+print(", ".join(entries))
+raise SystemExit(2)
+PY
+) || rc=$?
+  rm -rf "$tmp"
+  if [ "$rc" = 2 ]; then
+    echo "authorization entries: $out" >&2
+  fi
+  return "$rc"
+}
+
+# Before opening a loan, gather the live pool state and refuse the four cases
+# from the keeper specification under C. Reads only; sends nothing.
+standby_preopen_check() {
+  local tmp dir config reserve reserve_test price_usdc price_test feed_decimals backstop update out u addr auction
+  local -a users=() seen=()
+  tmp=$(mktemp -d) || return 1
+  dir=$tmp
+  config=$(view "$POOL" get_config) || { rm -rf "$dir"; return 1; }
+  reserve=$(view "$POOL" get_reserve --asset "$USDC") || { rm -rf "$dir"; return 1; }
+  reserve_test=$(view "$POOL" get_reserve --asset "$TEST") || { rm -rf "$dir"; return 1; }
+  price_usdc=$(view "$ORACLE" lastprice --asset "{\"Stellar\":\"$USDC\"}") || { rm -rf "$dir"; return 1; }
+  price_test=$(view "$ORACLE" lastprice --asset "{\"Stellar\":\"$TEST\"}") || { rm -rf "$dir"; return 1; }
+  feed_decimals=$(view "$ORACLE" decimals) || { rm -rf "$dir"; return 1; }
+  backstop=$(view "$POOL" get_positions --address "$BACKSTOP") || { rm -rf "$dir"; return 1; }
+  if ! out=$(view "$POOL" update_status); then
+    echo "preopen refused: cannot simulate pool.update_status()" >&2
+    rm -rf "$dir"
+    return 2
+  fi
+  update=$(printf '%s' "$out" | tr -d '"\r\n ')
+  for role in admin whale gissuer holder buyer borrower guarantor stranger; do
+    addr=$("$S" keys address "perihelion-sby-$role" 2>/dev/null) || continue
+    users+=("$addr")
+  done
+  for var in S1_ESCROW S2_ESCROW S3_ESCROW S4_ESCROW S5_ESCROW; do
+    if [ -n "${!var:-}" ]; then users+=("${!var}"); fi
+  done
+  users+=("$BACKSTOP")
+  printf '%s\n' "$config" >"$dir/config.json"
+  printf '%s\n' "$reserve" >"$dir/reserve.json"
+  printf '%s\n' "$reserve_test" >"$dir/reserve_test.json"
+  printf '%s\n' "$price_usdc" >"$dir/price_usdc.json"
+  printf '%s\n' "$price_test" >"$dir/price_test.json"
+  printf '%s\n' "$feed_decimals" >"$dir/decimals.json"
+  printf '%s\n' "$backstop" >"$dir/backstop.json"
+  : >"$dir/accounts.txt"
+  local seen_one dup
+  for u in "${users[@]}"; do
+    [ -n "$u" ] || continue
+    dup=0
+    for seen_one in "${seen[@]}"; do
+      if [ "$seen_one" = "$u" ]; then dup=1; break; fi
+    done
+    [ "$dup" = 1 ] && continue
+    seen+=("$u")
+    if ! view "$POOL" get_positions --address "$u" >"$dir/pos.json"; then
+      echo "preopen refused: cannot read positions of $u" >&2
+      rm -rf "$dir"
+      return 2
+    fi
+    if out=$("$S" contract invoke "${NET[@]}" --source "$KEY_PREFIX-admin" --send=no --id "$POOL" -- get_auction --auction_type 0 --user "$u" 2>"$dir/auction.err"); then
+      auction=1
+    else
+      auction=0
+    fi
+    printf '%s\t%s\t%s\n' "$u" "$auction" "$(tr '\n' ' ' <"$dir/pos.json")" >>"$dir/accounts.txt"
+  done
+  python3 - "$dir" "$update" "$SBY_DIR" <<'PY' >"$dir/data.json"
+import json, sys
+directory, update, sby_dir = sys.argv[1:4]
+sys.path.insert(0, sby_dir)
+import soroban_scalar
+def load(name):
+    return soroban_scalar.scalar(json.load(open(directory + "/" + name)))
+config = load("config.json")
+reserve = load("reserve.json")
+reserve_test = load("reserve_test.json")
+price_usdc = load("price_usdc.json")
+price_test = load("price_test.json")
+feed_decimals = load("decimals.json")
+backstop = load("backstop.json")
+accounts = []
+for line in open(directory + "/accounts.txt", encoding="utf-8"):
+    line = line.rstrip("\n")
+    if not line:
+        continue
+    addr, auction, pos = line.split("\t", 2)
+    accounts.append({"address": addr, "auction": auction == "1", "positions": soroban_scalar.scalar(json.loads(pos))})
+data = {
+    "reserve": reserve,
+    "reserves": [
+        {"reserve": reserve, "price": int(price_usdc["price"]), "decimals": int(feed_decimals)},
+        {"reserve": reserve_test, "price": int(price_test["price"]), "decimals": int(feed_decimals)},
+    ],
+    "backstop": backstop,
+    "accounts": accounts,
+    "pool_status": int(config.get("status", -1)),
+    "update_status": int(update) if str(update).lstrip("-").isdigit() else None,
+}
+print(json.dumps(data))
+PY
+  out=$(python3 "$SBY_DIR/market_rules.py" preopen "$dir/data.json" 2>&1)
+  local rc=$?
+  if [ "$rc" != 0 ]; then
+    echo "$out" >&2
+    rm -rf "$dir"
+    return "$rc"
+  fi
+  rm -rf "$dir"
+  return 0
 }
 
 # --- state checks ---------------------------------------------------------
@@ -581,7 +761,7 @@ standby_require_accounts_on_testnet() {
 
 standby_require_setup_state() {
   local name
-  for name in USDC BLND GATED BLEND_ISSUER CONTROLLER POOL ORACLE STANDBY_FACTORY STANDBY_DESK BACKSTOP COMET FACTORY; do
+  for name in USDC BLND GATED BLEND_ISSUER CONTROLLER POOL ORACLE STANDBY_FACTORY STANDBY_DESK BACKSTOP COMET FACTORY TEST SBY_SRC_TEST; do
     [ -n "${!name:-}" ] || standby_refuse "standby state is missing $name; run deploy.sh all first"
   done
   if [ "${SBY_STANDBY_READY:-0}" != 1 ]; then

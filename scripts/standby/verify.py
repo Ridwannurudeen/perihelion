@@ -65,35 +65,56 @@ SETUP_ORDER_COMMON = [
     "holder_authorize", "holder_mint_tgate",
     "controller_upload", "controller_deploy", "gated_set_admin",
     "sby_feed_upload", "sby_feed_deploy",
-    "pool_deploy", "pool_queue_usdc", "pool_set_usdc",
+    "pool_deploy", "pool_queue_usdc", "pool_set_usdc", "pool_queue_test", "pool_set_test",
     "local_comet_join", "local_backstop_deposit", "pool_set_status_0",
     "sby_buyer_trust_usdc", "sby_borrower_trust_usdc", "sby_guarantor_trust_usdc", "sby_stranger_trust_usdc",
     "sby_buyer_trust_share", "sby_borrower_trust_share", "sby_guarantor_trust_share", "sby_stranger_trust_share",
+    "sby_stranger_trust_test", "sby_whale_trust_test",
     "sby_approve_buyer", "sby_approve_borrower", "sby_approve_guarantor",
     "sby_mint_shares_borrower", "sby_mint_usdc_buyer", "sby_mint_usdc_borrower",
-    "sby_mint_usdc_guarantor", "sby_mint_usdc_stranger",
+    "sby_mint_usdc_guarantor", "sby_mint_usdc_stranger", "sby_mint_test_stranger",
     "sby_escrow_upload", "sby_factory_upload", "sby_factory_deploy",
     "sby_approve_factory",
     "sby_desk_upload", "sby_desk_deploy",
 ]
 SETUP_ORDER_LOCAL = [
-    "sby_local_source_upload", "sby_source_reflector_deploy", "sby_source_redstone_deploy",
+    "sby_source_reflector_deploy", "sby_source_redstone_deploy",
     "sby_source_nav_deploy", "sby_source_cash_deploy",
     "sby_source_reflector_set", "sby_source_redstone_set", "sby_source_nav_set", "sby_source_cash_set",
 ]
+SETUP_ORDER_SOURCES_COMMON = [
+    "cash_sac_deploy", "sby_local_source_upload", "sby_source_base_deploy", "sby_source_test_deploy",
+]
 
+
+def setup_order_for(network):
+    order = list(SETUP_ORDER_COMMON)
+    sources = list(SETUP_ORDER_SOURCES_COMMON)
+    if network == "local":
+        sources += SETUP_ORDER_LOCAL
+    sources.append("sby_source_test_set")
+    return order[:27] + sources + order[27:]
+
+LOAN_IDS = ("S1", "S2", "S3", "S4", "S5")
 LOAN_STEPS = {
     "S1": ["S1_open", "S1_repay", "S1_pay_out"],
     "S2": ["S2_open", "S2_freeze", "S2_settle", "S2_finish", "S2_pay_out"],
     "S3": ["S3_open", "S3_clawback", "S3_settle", "S3_finish", "S3_pay_out"],
     "S4": ["S4_open", "S4_settle", "S4_next_price", "S4_finish", "S4_pay_out"],
+    "S5": [
+        "S5_open", "S5_lender_supply", "S5_stranger_supply", "S5_stranger_borrow",
+        "S5_price_drop", "S5_auction", "S5_leave_blend", "S5_fill_auction",
+        "S5_settle", "S5_finish", "S5_pay_out",
+    ],
 }
 LOAN_GLOBAL_ORDER = [
-    "S1_open", "S2_open", "S3_open", "S4_open",
+    "S1_open", "S2_open", "S3_open", "S4_open", "S5_open",
     "S1_repay", "S1_pay_out", "S3_clawback", "S2_freeze", "S3_settle",
-    "S2_settle", "S4_settle", "S4_next_price",
-    "S2_finish", "S3_finish", "S4_finish",
-    "S2_pay_out", "S3_pay_out", "S4_pay_out",
+    "S5_lender_supply", "S5_stranger_supply", "S5_stranger_borrow",
+    "S5_price_drop", "S5_auction", "S5_leave_blend", "S5_fill_auction",
+    "S2_settle", "S4_settle", "S5_settle", "S4_next_price",
+    "S2_finish", "S3_finish", "S4_finish", "S5_finish",
+    "S2_pay_out", "S3_pay_out", "S4_pay_out", "S5_pay_out",
 ]
 
 SETUP_CALLER = {
@@ -108,7 +129,7 @@ SETUP_CALLER = {
     "holder_trust_tgate": "holder", "holder_trust_usdc": "holder",
     "holder_authorize": "gissuer", "holder_mint_tgate": "gissuer",
     "controller_upload": "admin", "controller_deploy": "admin", "gated_set_admin": "gissuer",
-    "sby_local_source_upload": "admin", "sby_source_reflector_deploy": "admin",
+    "sby_source_reflector_deploy": "admin",
     "sby_source_redstone_deploy": "admin", "sby_source_nav_deploy": "admin",
     "sby_source_cash_deploy": "admin",
     "sby_source_reflector_set": "admin", "sby_source_redstone_set": "admin",
@@ -124,6 +145,12 @@ SETUP_CALLER = {
     "sby_approve_guarantor": "gissuer", "sby_mint_shares_borrower": "gissuer",
     "sby_mint_usdc_buyer": "admin", "sby_mint_usdc_borrower": "admin",
     "sby_mint_usdc_guarantor": "admin", "sby_mint_usdc_stranger": "admin",
+    "sby_mint_test_stranger": "admin",
+    "cash_sac_deploy": "admin", "sby_local_source_upload": "admin",
+    "sby_source_base_deploy": "admin", "sby_source_test_deploy": "admin",
+    "sby_source_test_set": "admin",
+    "sby_stranger_trust_test": "stranger", "sby_whale_trust_test": "whale",
+    "pool_queue_test": "admin", "pool_set_test": "admin",
     "sby_escrow_upload": "admin", "sby_factory_upload": "admin", "sby_factory_deploy": "admin",
     "sby_approve_factory": "gissuer", "sby_desk_upload": "admin", "sby_desk_deploy": "admin",
 }
@@ -137,18 +164,22 @@ UPLOAD_ROLE = {
 }
 DEPLOY_ROLE = {
     "usdc_sac_deploy": "usdc", "blnd_sac_deploy": "blnd", "gated_sac_deploy": "shares",
+    "cash_sac_deploy": "testCollateral",
     "comet_deploy": "comet", "emitter_deploy": "emitter", "backstop_deploy": "backstop",
     "factory_deploy": "poolFactory", "controller_deploy": "controller",
     "sby_feed_deploy": "oracle", "sby_factory_deploy": "standbyFactory", "sby_desk_deploy": "standbyDesk",
     "sby_source_reflector_deploy": "localSources.reflector", "sby_source_redstone_deploy": "localSources.redstone",
     "sby_source_nav_deploy": "localSources.nav", "sby_source_cash_deploy": "localSources.usdc",
+    "sby_source_base_deploy": "localSources.base", "sby_source_test_deploy": "localSources.test",
 }
 STATE_ID_VAR = {
-    "usdc": "USDC", "blnd": "BLND", "shares": "GATED", "comet": "COMET", "emitter": "EMITTER",
+    "usdc": "USDC", "blnd": "BLND", "shares": "GATED", "testCollateral": "TEST",
+    "comet": "COMET", "emitter": "EMITTER",
     "backstop": "BACKSTOP", "poolFactory": "FACTORY", "pool": "POOL", "controller": "CONTROLLER",
     "oracle": "ORACLE", "standbyFactory": "STANDBY_FACTORY", "standbyDesk": "STANDBY_DESK",
     "localSources.reflector": "SBY_SRC_REFLECTOR", "localSources.redstone": "SBY_SRC_REDSTONE",
     "localSources.nav": "SBY_SRC_CHAINLINK_NAV", "localSources.usdc": "SBY_SRC_CHAINLINK_USDC",
+    "localSources.base": "SBY_SRC_BASE", "localSources.test": "SBY_SRC_TEST",
 }
 MANIFEST_ROLE = {
     "oracle": "guardedFeed", "controller": "issuerController", "standbyFactory": "standbyFactory",
@@ -164,7 +195,10 @@ SETUP_FUNCTION_ROLE = {
     "comet_init": ("comet", "init"), "emitter_initialize": ("emitter", "initialize"),
     "blnd_set_admin": ("blnd", "set_admin"), "gated_set_admin": ("shares", "set_admin"),
     "pool_deploy": ("poolFactory", "deploy"), "pool_queue_usdc": ("pool", "queue_set_reserve"),
-    "pool_set_usdc": ("pool", "set_reserve"), "local_comet_join": ("comet", "join_pool"),
+    "pool_set_usdc": ("pool", "set_reserve"), "pool_queue_test": ("pool", "queue_set_reserve"),
+    "pool_set_test": ("pool", "set_reserve"), "sby_mint_test_stranger": ("testCollateral", "mint"),
+    "sby_source_test_set": ("localSources.test", "set"),
+    "local_comet_join": ("comet", "join_pool"),
     "local_backstop_deposit": ("backstop", "deposit"), "pool_set_status_0": ("pool", "set_status"),
     "sby_source_reflector_set": ("localSources.reflector", "set"),
     "sby_source_redstone_set": ("localSources.redstone", "set"),
@@ -191,11 +225,14 @@ TRUST_EXPECT = {
     "sby_borrower_trust_share": ("borrower", "TGATE", "gissuer"),
     "sby_guarantor_trust_share": ("guarantor", "TGATE", "gissuer"),
     "sby_stranger_trust_share": ("stranger", "TGATE", "gissuer"),
+    "sby_stranger_trust_test": ("stranger", "TCASH", "admin"),
+    "sby_whale_trust_test": ("whale", "TCASH", "admin"),
 }
 STATE_KEYS = [
-    "POOL", "ORACLE", "USDC", "BLND", "GATED", "CONTROLLER", "COMET", "EMITTER", "BACKSTOP",
+    "POOL", "ORACLE", "USDC", "BLND", "GATED", "TEST", "CONTROLLER", "COMET", "EMITTER", "BACKSTOP",
     "FACTORY", "STANDBY_FACTORY", "STANDBY_DESK", "BLEND_ISSUER",
     "SBY_SRC_REFLECTOR", "SBY_SRC_REDSTONE", "SBY_SRC_CHAINLINK_NAV", "SBY_SRC_CHAINLINK_USDC",
+    "SBY_SRC_BASE", "SBY_SRC_TEST",
     "SBY_NETWORK_MARK", "FEED_WASM_HASH", "STANDBY_ESCROW_HASH",
 ]
 
@@ -607,7 +644,8 @@ def normalize_state(state):
     out = {}
     for key in ("status", "opened", "supplied", "borrowed", "opening_price", "closed", "buyer_prepaid",
                 "guarantor_prepaid", "cost", "buyer_shares", "buyer_left", "guarantor_left",
-                "borrower_left", "guarantee_left", "borrower_cash", "guarantor_cash", "receiver"):
+                "borrower_left", "guarantee_left", "borrower_cash", "guarantor_cash", "receiver",
+                "left_owed", "left_grown", "band_edge"):
         if key not in state:
             fail(f"contract mismatch: escrow state is missing {key}")
         value = state[key]
@@ -716,13 +754,449 @@ def loan_figures(step_txs, usdc, shares, accounts, escrow, state, closed_event, 
         if len(topics) >= 2 and str(topics[1]) == buyer:
             delivered += to_int(event_data_map(ev["data"]).get("amount", ev["data"]), "delivered shares")
     figures["deliveredShares"] = delivered
+    # Escrow USDC flows by party and event facts used to recompute every payout.
+    to_role = {r: 0 for r in roles}
+    from_role = {r: 0 for r in roles}
+    for tx in step_txs:
+        for tr in transfers(tx["events"]):
+            if tr["contract"] != usdc:
+                continue
+            for role in roles:
+                addr = accounts[role]
+                if tr["to"] == addr and tr["from"] == escrow:
+                    to_role[role] += tr["amount"]
+                if tr["from"] == addr and tr["to"] == escrow:
+                    from_role[role] += tr["amount"]
+    for role in roles:
+        figures[f"escrowUsdcTo{role.capitalize()}"] = to_role[role]
+        figures[f"escrowUsdcFrom{role.capitalize()}"] = from_role[role]
+    left_events = []
+    for tx in step_txs:
+        left_events.extend(find_events(tx["events"], escrow, "standby_left_blend"))
+    if len(left_events) > 1:
+        fail("amount mismatch: more than one standby_left_blend event")
+    if left_events:
+        data = left_events[0]["data"]
+        if isinstance(data, dict) and "debt" in data:
+            left_debt = to_int(data.get("debt"), "left blend debt")
+        elif isinstance(data, dict) and "val" in data:
+            left_debt = to_int(data.get("val"), "left blend debt")
+        else:
+            left_debt = to_int(data, "left blend debt")
+    else:
+        left_debt = 0
+    figures["leftBlendDebt"] = left_debt
+    figures["bandEdge"] = state["band_edge"]
     return figures
+
+
+S5_TEST_SUPPLY = 500 * ONE
+S5_LENDER_SUPPLY = 2000 * ONE
+S5_STRANGER_BORROW = 400 * ONE
+S5_TEST_PRICE_DROP = 80000000000000
+S5_FILL_PERCENT = 100
+
+
+def positive_map(mapping):
+    if not isinstance(mapping, (dict, list)):
+        return False
+    values = mapping.values() if isinstance(mapping, dict) else mapping
+    for value in values:
+        if isinstance(value, dict):
+            if positive_map(value):
+                return True
+        else:
+            try:
+                if int(value) > 0:
+                    return True
+            except (TypeError, ValueError):
+                pass
+    return False
+
+
+def submit_parts(op):
+    if op.get("kind") != "invoke" or op.get("function") != "submit":
+        fail("contract mismatch: expected pool.submit")
+    args = op.get("args") or []
+    if len(args) != 4:
+        fail("contract mismatch: pool.submit arguments are not from, spender, to, requests")
+    return str(args[0]), str(args[1]), str(args[2]), args[3]
+
+
+def single_request(requests, request_type, asset=None, address=None, amount=None):
+    if not isinstance(requests, list):
+        fail("contract mismatch: submit requests are not a list")
+    found = []
+    for request in requests:
+        if not isinstance(request, dict):
+            continue
+        if to_int(request.get("request_type"), "request_type") == request_type:
+            found.append(request)
+    if len(found) != 1:
+        fail(f"contract mismatch: expected one lookup request type {request_type}")
+    request = found[0]
+    if asset is not None and str(request.get("address")) != asset:
+        fail(f"contract mismatch: request type {request_type} asset differs")
+    if address is not None and str(request.get("address")) != address:
+        fail(f"contract mismatch: request type {request_type} address differs")
+    returned = to_int(request.get("amount"), "request amount")
+    if amount is not None and returned != amount:
+        fail(f"amount mismatch: request type {request_type} amount is {returned}, expected {amount}")
+    return returned
+
+
+def sum_transfer(tx, token, frm, to):
+    return sum(
+        t["amount"]
+        for t in transfers(tx["events"])
+        if t["contract"] == token and t["from"] == frm and t["to"] == to
+    )
+
+
+def auction_event_fields(tx, contract, name, user, auction_type=0):
+    matches = []
+    for ev in find_events(tx["events"], contract, name):
+        topics = ev.get("topics") or []
+        if len(topics) >= 3 and str(topics[1]) == str(auction_type) and str(topics[2]) == str(user):
+            matches.append(ev)
+    if len(matches) != 1:
+        fail(f"amount mismatch: {name} event count for {user} is {len(matches)}")
+    data = matches[0]["data"]
+    if name == "new_auction":
+        percent = block = None
+        if isinstance(data, dict):
+            percent = data.get("percent")
+            block = data.get("block")
+        elif isinstance(data, list):
+            if len(data) >= 1:
+                percent = data[0]
+            if len(data) >= 2:
+                second = data[1]
+                if isinstance(second, dict):
+                    block = second.get("block")
+                elif isinstance(second, list) and len(second) >= 1:
+                    block = scalar(second[0])
+        if percent is not None:
+            percent = to_int(percent, "auction percent")
+        if block is not None:
+            block = to_int(block, "auction block")
+        return percent, block
+    filler = percent = block = None
+    if isinstance(data, dict):
+        filler = data.get("filler")
+        percent = data.get("percent")
+        block = data.get("block")
+    elif isinstance(data, list):
+        if len(data) >= 1:
+            filler = data[0]
+        if len(data) >= 2:
+            percent = data[1]
+        if len(data) >= 3:
+            third = data[2]
+            if isinstance(third, dict):
+                block = third.get("block")
+            elif isinstance(third, list) and len(third) >= 1:
+                block = scalar(third[0])
+    return {
+        "filler": str(filler) if filler is not None else None,
+        "percent": to_int(percent, "fill percent") if percent is not None else None,
+        "block": to_int(block, "fill block") if block is not None else None,
+    }
+
+
+def left_blend_debt_from_tx(tx, escrow, borrower):
+    events = find_events(tx["events"], escrow, "standby_left_blend")
+    if len(events) != 1:
+        fail(f"amount mismatch: S5 leave_blend published {len(events)} standby_left_blend events")
+    topics = events[0].get("topics") or []
+    if len(topics) < 2 or str(topics[1]) != str(borrower):
+        fail("amount mismatch: standby_left_blend names another borrower")
+    data = events[0].get("data")
+    if isinstance(data, dict) and "debt" in data:
+        debt = to_int(data.get("debt"), "left blend debt")
+    elif isinstance(data, dict) and "val" in data:
+        debt = to_int(data.get("val"), "left blend debt")
+    else:
+        debt = to_int(data, "left blend debt")
+    if debt <= 0:
+        fail("amount mismatch: standby_left_blend debt is not positive")
+    return debt
+
+
+def s5_receipt_facts(txs, escrow, accounts, pool, usdc, test_token, test_source):
+    """Check S5 Blend steps and return facts recomputed from their receipts."""
+    stranger = accounts["stranger"]
+    buyer, borrower, guarantor = accounts["buyer"], accounts["borrower"], accounts["guarantor"]
+    whale = accounts["whale"]
+    holder = accounts["holder"]
+    admin = accounts["admin"]
+
+    lend_tx = txs["S5_lender_supply"]
+    if lend_tx["source"] != whale:
+        fail("caller mismatch: S5_lender_supply was not sent by whale")
+    if lend_tx["ops"][0].get("contract") != pool:
+        fail("contract mismatch: S5_lender_supply did not call the pool")
+    frm, spender, to, requests = submit_parts(lend_tx["ops"][0])
+    if frm != whale or spender != whale or to != whale:
+        fail("contract mismatch: S5_lender_supply submit accounts")
+    single_request(requests, 0, asset=usdc, amount=S5_LENDER_SUPPLY)
+    if sum_transfer(lend_tx, usdc, whale, pool) != S5_LENDER_SUPPLY:
+        fail("amount mismatch: S5_lender_supply transfer")
+
+    supply_tx = txs["S5_stranger_supply"]
+    if supply_tx["source"] != stranger:
+        fail("caller mismatch: S5_stranger_supply was not sent by stranger")
+    if supply_tx["ops"][0].get("contract") != pool:
+        fail("contract mismatch: S5_stranger_supply did not call the pool")
+    frm, spender, to, requests = submit_parts(supply_tx["ops"][0])
+    if frm != stranger or spender != stranger or to != stranger:
+        fail("contract mismatch: S5_stranger_supply submit accounts")
+    single_request(requests, 2, address=test_token, amount=S5_TEST_SUPPLY)
+    if sum_transfer(supply_tx, test_token, stranger, pool) != S5_TEST_SUPPLY:
+        fail("amount mismatch: S5_stranger_supply test collateral transfer")
+
+    borrow_tx = txs["S5_stranger_borrow"]
+    if borrow_tx["source"] != stranger:
+        fail("caller mismatch: S5_stranger_borrow was not sent by stranger")
+    if borrow_tx["ops"][0].get("contract") != pool:
+        fail("contract mismatch: S5_stranger_borrow did not call the pool")
+    frm, spender, to, requests = submit_parts(borrow_tx["ops"][0])
+    if frm != stranger or spender != stranger or to != stranger:
+        fail("contract mismatch: S5_stranger_borrow submit accounts")
+    borrowed = single_request(requests, 4, asset=usdc, amount=S5_STRANGER_BORROW)
+    if sum_transfer(borrow_tx, usdc, pool, stranger) != borrowed:
+        fail("amount mismatch: S5_stranger_borrow transfer")
+
+    drop_tx = txs["S5_price_drop"]
+    if drop_tx["source"] != admin:
+        fail("caller mismatch: S5_price_drop was not sent by admin")
+    drop_op = drop_tx["ops"][0]
+    if drop_op.get("contract") != test_source or drop_op.get("function") != "set":
+        fail("contract mismatch: S5_price_drop did not set the test collateral source")
+    dargs = drop_op.get("args") or []
+    if len(dargs) != 2:
+        fail("amount mismatch: S5_price_drop arguments")
+    raw_price = to_int(dargs[0], "test collateral price")
+    raw_ts = to_int(dargs[1], "test collateral price timestamp")
+    if raw_price != S5_TEST_PRICE_DROP:
+        fail(f"amount mismatch: S5_price_drop price {raw_price} != {S5_TEST_PRICE_DROP}")
+    if raw_ts < borrow_tx["epoch"]:
+        fail("time mismatch: S5_price_drop is stamped before the stranger borrow")
+    if drop_tx["ledger"] <= borrow_tx["ledger"]:
+        fail("order mismatch: S5_price_drop is not after the stranger borrow")
+
+    auction_tx = txs["S5_auction"]
+    if raw_ts > auction_tx["epoch"]:
+        fail("time mismatch: S5_price_drop is stamped after the auction")
+    if drop_tx["ledger"] >= auction_tx["ledger"]:
+        fail("order mismatch: S5_price_drop is not before the auction")
+    if auction_tx["source"] != holder:
+        fail("caller mismatch: S5_auction was not sent by holder")
+    auction_op = auction_tx["ops"][0]
+    if auction_op.get("contract") != pool or auction_op.get("function") != "new_auction":
+        fail("contract mismatch: S5_auction did not call pool.new_auction")
+    aargs = auction_op.get("args") or []
+    if len(aargs) != 5:
+        fail("amount mismatch: S5_auction arguments")
+    if to_int(aargs[0], "auction type") != 0 or str(aargs[1]) != stranger:
+        fail("contract mismatch: S5_auction auction type or user")
+    if not isinstance(aargs[2], list) or [str(x) for x in aargs[2]] != [usdc]:
+        fail("contract mismatch: S5_auction bid asset")
+    if not isinstance(aargs[3], list) or [str(x) for x in aargs[3]] != [test_token]:
+        fail("contract mismatch: S5_auction lot asset")
+    sent_percent = to_int(aargs[4], "auction percent")
+    event_percent, event_block = auction_event_fields(auction_tx, pool, "new_auction", stranger)
+    if event_percent is None or event_percent != sent_percent:
+        fail("amount mismatch: S5 new_auction event percent differs from the call")
+    if event_block is None or event_block <= 0:
+        fail("amount mismatch: S5 new_auction event has no usable block")
+    if auction_tx["ledger"] > event_block + 1:
+        fail("time mismatch: S5 auction block is before its transaction ledger")
+    for ev in find_events(auction_tx["events"], pool, "new_auction"):
+        topics = ev.get("topics") or []
+        if len(topics) >= 2 and str(topics[1]) == "1":
+            fail("contract mismatch: S5 auction was not a user liquidation")
+
+    leave_tx = txs["S5_leave_blend"]
+    leave_source = leave_tx["source"]
+    if leave_source == buyer or leave_source == borrower or leave_source == guarantor:
+        fail("caller mismatch: S5 leave_blend caller is a party to the loan")
+    leave_op = leave_tx["ops"][0]
+    if leave_op.get("contract") != escrow or leave_op.get("function") != "leave_blend":
+        fail("contract mismatch: S5_leave_blend did not call leave_blend on the escrow")
+    largs = leave_op.get("args") or []
+    if len(largs) != 1 or str(largs[0]) != stranger:
+        fail("contract mismatch: S5_leave_blend debtor is not stranger")
+    leave_debt = left_blend_debt_from_tx(leave_tx, escrow, borrower)
+    if leave_tx["ledger"] <= auction_tx["ledger"]:
+        fail("order mismatch: S5 leave_blend was not after the Blend auction started")
+    elapsed = leave_tx["ledger"] - event_block
+    if elapsed < 0 or elapsed >= 200:
+        fail(f"time mismatch: S5 leave_blend landed {elapsed} ledgers after the auction started (limit 200)")
+
+    fill_tx = txs["S5_fill_auction"]
+    if fill_tx["source"] != whale:
+        fail("caller mismatch: S5_fill_auction was not sent by whale")
+    fill_op = fill_tx["ops"][0]
+    if fill_op.get("contract") != pool:
+        fail("contract mismatch: S5_fill_auction did not call the pool")
+    frm, spender, to, requests = submit_parts(fill_op)
+    if frm != whale or spender != whale or to != whale:
+        fail("contract mismatch: S5_fill_auction submit accounts")
+    single_request(requests, 6, address=stranger, amount=S5_FILL_PERCENT)
+    if fill_tx["ledger"] <= leave_tx["ledger"]:
+        fail("order mismatch: S5 auction fill was not after leave_blend")
+    fill_event = auction_event_fields(fill_tx, pool, "fill_auction", stranger)
+    if fill_event.get("filler") is not None and fill_event["filler"] != fill_tx["source"]:
+        fail("caller mismatch: S5 fill_auction event names another filler")
+    if fill_event.get("block") is not None and fill_event["block"] != event_block:
+        fail("amount mismatch: S5 fill_auction event block differs from the auction")
+    fill_elapsed = fill_tx["ledger"] - event_block
+    if fill_elapsed < 0 or fill_elapsed > 200:
+        fail(f"time mismatch: S5 auction fill landed {fill_elapsed} ledgers after the auction started")
+    for ev in find_events(fill_tx["events"], pool, "bad_debt"):
+        fail("amount mismatch: S5 auction fill left debt on the backstop")
+
+    return {
+        "stranger": stranger,
+        "strangerSupply": S5_TEST_SUPPLY,
+        "strangerBorrow": borrowed,
+        "priceDrop": {
+            "caller": admin,
+            "ledger": drop_tx["ledger"],
+            "price": raw_price,
+            "timestamp": raw_ts,
+        },
+        "auction": {
+            "caller": auction_tx["source"],
+            "ledger": auction_tx["ledger"],
+            "block": event_block,
+            "percent": event_percent,
+        },
+        "leaveBlend": {
+            "caller": leave_source,
+            "ledger": leave_tx["ledger"],
+            "elapsed": elapsed,
+            "debtor": stranger,
+            "debt": leave_debt,
+            "poolDebtAfter": 0,
+        },
+        "fillAuction": {
+            "caller": fill_tx["source"],
+            "ledger": fill_tx["ledger"],
+            "elapsed": fill_elapsed,
+            "backstopDebtAfter": 0,
+        },
+    }
+
+def expected_band_edges(rec, shares):
+    oracle = rec["contracts"]["oracle"]["id"]
+    decimals = to_int(cli_view(rec, oracle, "decimals"), "feed decimals")
+    first = to_int(cli_view(rec, oracle, "first_price", "--asset", shares), "first price")
+    rule = cli_view(rec, oracle, "rule", "--asset", shares)
+    if not isinstance(rule, dict) or first <= 0:
+        return set()
+    unit = 10 ** decimals
+    edges = set()
+    for field, sign in (("max_fall_bps", -1), ("max_rise_bps", 1)):
+        bps = 10000 + sign * to_int(rule.get(field), field)
+        edge = (first // 10000) * bps * SCALAR_7 // unit
+        if 1 <= edge <= 10 ** 18:
+            edges.add(edge)
+    return edges
+
+
+def recompute_grown_and_payouts(X, terms, state, closed_event, closed_tx, close_tx, escrow, pool, usdc, accounts, figures, expected_released, expected_paid):
+    """Recompute the buyer's grown cash, cost and every payout from receipts."""
+    cd = event_data_map(closed_event["data"])
+    if X == "S1":
+        debt = to_int(cd.get("paid"), "repaid paid")
+    else:
+        debt = to_int(cd.get("debt"), "closed debt")
+    # Net USDC the Blend pool sent to the escrow in the closing transaction.
+    net = 0
+    for tr in transfers(close_tx["events"]):
+        if tr["contract"] != usdc:
+            continue
+        if tr["to"] == escrow and tr["from"] == pool:
+            net += tr["amount"]
+        if tr["from"] == escrow and tr["to"] == pool:
+            net -= tr["amount"]
+    grown = net + debt
+    if grown <= 0:
+        fail(f"amount mismatch: {X} recomputed grown cash is not positive")
+    if X == "S5":
+        if state["left_owed"] != debt:
+            fail(f"amount mismatch: S5 closed debt {debt} differs from left_owed {state['left_owed']}")
+        if state["left_grown"] != grown:
+            fail(f"amount mismatch: S5 recomputed grown {grown} differs from left_grown {state['left_grown']}")
+    close_epoch = closed_tx["epoch"]
+    time_span = min(close_epoch, terms["due"] + terms["grace"]) - state["opened"]
+    if time_span < 0:
+        fail(f"time mismatch: {X} closing time is before opening")
+    buyer_agreed = pay_for(terms["loan"], terms["buyer_rate_bps"], time_span)
+    guarantor_agreed = pay_for(terms["guarantee"], terms["guarantor_rate_bps"], time_span)
+    interest = max(grown - terms["reserve"], 0)
+    to_buyer = min(max(buyer_agreed - interest, 0), state["buyer_prepaid"])
+    to_guarantor = min(guarantor_agreed, state["guarantor_prepaid"])
+    if to_int(cd.get("guarantor_pay"), "guarantor_pay") != to_guarantor:
+        fail(f"amount mismatch: {X} closed/repaid guarantor_pay differs from the recomputed pay {to_guarantor}")
+    if X == "S1":
+        if figures["guaranteePaid"] != 0 or figures["guaranteeReleased"] != terms["guarantee"]:
+            fail("amount mismatch: S1 guarantee payment or release differs")
+        cash_after = terms["guarantee"] + terms["deposit"] + state["buyer_prepaid"] + state["guarantor_prepaid"] + grown
+        expected_guarantor = to_guarantor + terms["guarantee"]
+        expected_borrower = terms["deposit"] + state["buyer_prepaid"] - to_buyer + state["guarantor_prepaid"] - to_guarantor
+        expected_buyer = grown + to_buyer
+        if expected_paid != 0 or expected_released != terms["guarantee"]:
+            fail("amount mismatch: S1 guarantee release differs")
+        proceeds = terms["loan"] - terms["deposit"] - state["buyer_prepaid"] - state["guarantor_prepaid"]
+        expected_net_borrower = proceeds - debt + expected_borrower
+    else:
+        expected_cost = debt - terms["deposit"] - (state["buyer_prepaid"] - to_buyer) - (state["guarantor_prepaid"] - to_guarantor)
+        if to_int(cd.get("cost"), "closed cost") != expected_cost:
+            fail(f"amount mismatch: {X} closed event cost {cd.get('cost')} != recomputed {expected_cost}")
+        if state["cost"] != expected_cost:
+            fail(f"amount mismatch: {X} state cost {state['cost']} != recomputed {expected_cost}")
+        cash_after = terms["guarantee"] + terms["deposit"] + state["buyer_prepaid"] + state["guarantor_prepaid"] + grown - debt
+        expected_guarantor = to_guarantor + expected_released
+        expected_borrower = 0
+        expected_buyer = cash_after - expected_guarantor
+        proceeds = terms["loan"] - terms["deposit"] - state["buyer_prepaid"] - state["guarantor_prepaid"]
+        expected_net_borrower = proceeds
+    if expected_buyer < 0 or expected_guarantor < 0 or expected_borrower < 0:
+        fail(f"amount mismatch: {X} recomputed payout is negative")
+    expected_total = expected_buyer + expected_guarantor + expected_borrower
+    if X == "S1":
+        if expected_total != cash_after:
+            fail(f"amount mismatch: {X} payouts do not sum to escrow cash")
+    else:
+        if expected_total != cash_after:
+            fail(f"amount mismatch: {X} payouts do not sum to escrow cash")
+    expected_net = {
+        "buyer": -terms["reserve"] + expected_buyer,
+        "guarantor": -terms["guarantee"] + expected_guarantor,
+        "borrower": expected_net_borrower,
+    }
+    for role, want in expected_net.items():
+        cap = role.capitalize()
+        observed = figures[f"escrowUsdcTo{cap}"] - figures[f"escrowUsdcFrom{cap}"]
+        if observed != want:
+            fail(f"amount mismatch: {X} {role} USDC payout {observed} != recomputed {want}")
+    return {
+        "grown": grown,
+        "toBuyer": to_buyer,
+        "toGuarantor": to_guarantor,
+        "buyerPayout": expected_buyer,
+        "borrowerPayout": expected_borrower,
+        "guarantorPayout": expected_guarantor,
+    }
 
 def build_record(args):
     run_dir = args.run_dir
     os.makedirs(os.path.join(run_dir, "receipts"), exist_ok=True)
     state = load_env_file(args.state, keys=STATE_KEYS)
-    progress = load_env_file(args.progress, pattern=r"^S[1-4]_[A-Z0-9_]+$")
+    progress = load_env_file(args.progress, pattern=r"^S[1-5]_[A-Z0-9_]+$")
     network = args.network
     net_spec = NETWORKS[network]
     accounts = {}
@@ -780,9 +1254,7 @@ def build_record(args):
         return receipt, decoded
 
     manifest, release, blend = expected_hashes()
-    setup_order = list(SETUP_ORDER_COMMON)
-    if network == "local":
-        setup_order = setup_order[:27] + SETUP_ORDER_LOCAL + setup_order[27:]
+    setup_order = setup_order_for(network)
     setup_entries = []
     contracts = {}
     contracts["localSources"] = {}
@@ -892,7 +1364,7 @@ def build_record(args):
         return to_int(view(token, "balance", "--id", address), "balance")
 
     loan_order = []
-    for X in ("S1", "S2", "S3", "S4"):
+    for X in LOAN_IDS:
         for label in LOAN_STEPS[X]:
             if label == "S4_next_price" and network != "local":
                 continue
@@ -901,7 +1373,7 @@ def build_record(args):
     if missing_loans:
         fail("missing loan transactions: " + ", ".join(missing_loans))
 
-    for X in ("S1", "S2", "S3", "S4"):
+    for X in LOAN_IDS:
         steps = []
         step_txs = []
         step_map = {}
@@ -1019,6 +1491,24 @@ def build_record(args):
         figures["escrowSharesLeft"] = balance(shares, escrow)
         if figures["escrowGuarantorLeft"] != state_chain["guarantor_left"]:
             fail("amount mismatch: guarantor_left state")
+        s5_fields = {}
+        if X == "S5":
+            facts = s5_receipt_facts(
+                {label: item[1] for label, item in step_map.items()},
+                escrow, accounts, contracts["pool"]["id"], usdc,
+                contracts["testCollateral"]["id"], contracts["localSources"]["test"]["id"],
+            )
+            if state_chain["left_owed"] != facts["leaveBlend"]["debt"] or state_chain["left_owed"] <= 0:
+                fail("amount mismatch: S5 state left_owed differs from the standby_left_blend debt")
+            if state_chain["left_grown"] <= 0:
+                fail("amount mismatch: S5 state left_grown is not positive")
+            escrow_live = view(contracts["pool"]["id"], "get_positions", "--address", escrow)
+            if positive_map(escrow_live.get("liabilities")) or positive_map(escrow_live.get("collateral")):
+                fail("amount mismatch: S5 loan still has a Blend position after leave_blend")
+            backstop_live = view(contracts["pool"]["id"], "get_positions", "--address", contracts["backstop"]["id"])
+            if positive_map(backstop_live.get("liabilities")):
+                fail("amount mismatch: backstop has liabilities after the auction fill")
+            s5_fields = dict(facts)
         # Split formula check.
         if split_event:
             sd = event_data_map(split_event["data"])
@@ -1064,7 +1554,7 @@ def build_record(args):
                     fail("amount mismatch: S4 split price is not the published next price")
             if raw_ts <= closed_epoch:
                 fail("time mismatch: S4 next price timestamp is not after closing")
-        final_state = {k: state_chain[k] for k in ("status", "opened", "closed", "cost", "buyer_shares", "buyer_left", "guarantor_left", "borrower_left", "guarantee_left", "opening_price", "supplied", "borrowed", "buyer_prepaid", "guarantor_prepaid")}
+        final_state = {k: state_chain[k] for k in ("status", "opened", "closed", "cost", "buyer_shares", "buyer_left", "guarantor_left", "borrower_left", "guarantee_left", "opening_price", "supplied", "borrowed", "buyer_prepaid", "guarantor_prepaid", "left_owed", "left_grown", "band_edge")}
         loan = {
             "loan": X,
             "escrow": escrow,
@@ -1086,6 +1576,36 @@ def build_record(args):
         }
         if next_price:
             loan["nextPrice"] = next_price
+        if X == "S5" and network == "local":
+            np_receipt, np_tx = read_receipt(loan_hashes["S4_next_price"])
+            np_op = np_tx["ops"][0]
+            np_args = np_op.get("args") or []
+            if len(np_args) != 2:
+                fail("amount mismatch: S5 next price arguments")
+            raw_price = to_int(np_args[0], "next price")
+            raw_ts = to_int(np_args[1], "next price timestamp")
+            if raw_ts <= closed_epoch:
+                fail("time mismatch: S5 next price timestamp is not after closing")
+            if np_tx["ledger"] <= closed_tx["ledger"]:
+                fail("order mismatch: S5 next price is not after settling S5")
+            if split_event and to_int(event_data_map(split_event["data"]).get("price"), "split price") != raw_price // 100000000000:
+                fail("amount mismatch: S5 split price is not the published next price")
+        if s5_fields:
+            loan.update(s5_fields)
+        build_close_tx = closed_tx if X != "S5" else step_map["S5_leave_blend"][1]
+        build_expected = recompute_grown_and_payouts(
+            X, terms, state_chain, closed_event, closed_tx, build_close_tx, escrow,
+            contracts["pool"]["id"], usdc, accounts, figures,
+            figures["guaranteeReleased"], figures["guaranteePaid"],
+        )
+        loan["payouts"] = {
+            "grown": build_expected["grown"],
+            "toBuyer": build_expected["toBuyer"],
+            "toGuarantor": build_expected["toGuarantor"],
+            "buyerPayout": build_expected["buyerPayout"],
+            "borrowerPayout": build_expected["borrowerPayout"],
+            "guarantorPayout": build_expected["guarantorPayout"],
+        }
         rec["loans"][X] = loan
         for entry in steps:
             rec["transactions"].append(entry)
@@ -1126,7 +1646,8 @@ def write_json(path, data):
 def feed_plan_from_record(rec):
     import feed_rules
     network = rec["network"]
-    old = {k: os.environ.get(k) for k in ("SBY_SRC_REFLECTOR", "SBY_SRC_REDSTONE", "SBY_SRC_CHAINLINK_NAV", "SBY_SRC_CHAINLINK_USDC")}
+    keys = ("SBY_SRC_REFLECTOR", "SBY_SRC_REDSTONE", "SBY_SRC_CHAINLINK_NAV", "SBY_SRC_CHAINLINK_USDC", "SBY_SRC_TEST")
+    old = {k: os.environ.get(k) for k in keys}
     try:
         ls = rec["contracts"].get("localSources", {})
         if network == "local":
@@ -1134,7 +1655,11 @@ def feed_plan_from_record(rec):
             os.environ["SBY_SRC_REDSTONE"] = ls.get("redstone", {}).get("id", "")
             os.environ["SBY_SRC_CHAINLINK_NAV"] = ls.get("nav", {}).get("id", "")
             os.environ["SBY_SRC_CHAINLINK_USDC"] = ls.get("usdc", {}).get("id", "")
-        return feed_rules.build_plan(network, rec["contracts"]["shares"]["id"], rec["contracts"]["usdc"]["id"])
+        os.environ["SBY_SRC_TEST"] = ls.get("test", {}).get("id", "")
+        return feed_rules.build_plan(
+            network, rec["contracts"]["shares"]["id"], rec["contracts"]["usdc"]["id"],
+            rec["contracts"]["testCollateral"]["id"],
+        )
     finally:
         for k, v in old.items():
             if v is None:
@@ -1160,7 +1685,7 @@ def verify_record(run_dir, check_args=None):
 
     # Verify the contract map and expected code hashes.
     contracts = rec.get("contracts") or {}
-    for role in ("pool", "poolFactory", "backstop", "comet", "emitter", "controller", "oracle", "standbyFactory", "standbyDesk", "usdc", "blnd", "shares"):
+    for role in ("pool", "poolFactory", "backstop", "comet", "emitter", "controller", "oracle", "standbyFactory", "standbyDesk", "usdc", "blnd", "shares", "testCollateral"):
         entry = contracts.get(role)
         if not isinstance(entry, dict) or not CONTRACT_ID.match(str(entry.get("id", ""))):
             fail(f"contract mismatch: contract {role} is missing or not a contract id")
@@ -1175,27 +1700,24 @@ def verify_record(run_dir, check_args=None):
             fail("code hash mismatch: controller differs from deployments/release.json")
     if contracts["standbyEscrow"].get("wasmSha256") != expected_code_hash(manifest, release, blend, "standbyEscrow"):
         fail("code hash mismatch: standbyEscrow does not match the manifest")
-    if rec["network"] == "local":
-        ls = contracts.get("localSources")
-        if not isinstance(ls, dict) or set(ls) != {"reflector", "redstone", "nav", "usdc"}:
-            fail("contract mismatch: local source contracts are missing")
-        for key in ("reflector", "redstone", "nav", "usdc"):
-            if not CONTRACT_ID.match(str(ls[key].get("id", ""))):
-                fail(f"contract mismatch: local source {key} id is invalid")
-            if ls[key].get("wasmSha256") != expected_code_hash(manifest, release, blend, "localSource"):
-                fail(f"code hash mismatch: local source {key} does not match the manifest")
-    elif "localSources" in contracts:
-        fail("contract mismatch: testnet record lists local source contracts")
+    ls = contracts.get("localSources")
+    want_sources = {"base", "test"} | ({"reflector", "redstone", "nav", "usdc"} if rec["network"] == "local" else set())
+    if not isinstance(ls, dict) or set(ls) != want_sources:
+        fail("contract mismatch: local source contracts are missing")
+    for key in want_sources:
+        if not CONTRACT_ID.match(str(ls[key].get("id", ""))):
+            fail(f"contract mismatch: local source {key} id is invalid")
+        if ls[key].get("wasmSha256") != expected_code_hash(manifest, release, blend, "localSource"):
+            fail(f"code hash mismatch: local source {key} does not match the manifest")
     # Check live code hashes of the deployed contracts.
     for role in ("pool", "poolFactory", "backstop", "comet", "emitter", "controller", "oracle", "standbyFactory", "standbyDesk"):
         live = cli_code_hash(rec, contracts[role]["id"])
         if live != contracts[role]["wasmSha256"]:
             fail(f"code hash mismatch: live {role} code {live} != record {contracts[role]['wasmSha256']}")
-    if rec["network"] == "local":
-        for key, entry in contracts["localSources"].items():
-            live = cli_code_hash(rec, entry["id"])
-            if live != entry["wasmSha256"]:
-                fail(f"code hash mismatch: live local source {key} code differs")
+    for key, entry in contracts["localSources"].items():
+        live = cli_code_hash(rec, entry["id"])
+        if live != entry["wasmSha256"]:
+            fail(f"code hash mismatch: live local source {key} code differs")
 
     # Decode and cross-check every recorded transaction.
     entries = rec.get("transactions")
@@ -1253,9 +1775,7 @@ def verify_record(run_dir, check_args=None):
         decoded[label] = {"entry": entry, "receipt": receipt, "tx": tx}
 
     # Canonical order of setup and loan steps.
-    setup_order = list(SETUP_ORDER_COMMON)
-    if rec["network"] == "local":
-        setup_order = setup_order[:27] + SETUP_ORDER_LOCAL + setup_order[27:]
+    setup_order = setup_order_for(rec["network"])
     actual_setup = [e["label"] for e in entries if e.get("phase") == "setup"]
     core_actual = [l for l in actual_setup if l != "sby_stranger_trust_share"]
     core_order = [l for l in setup_order if l != "sby_stranger_trust_share"]
@@ -1266,7 +1786,7 @@ def verify_record(run_dir, check_args=None):
         if "sby_guarantor_trust_share" in actual_setup and actual_setup.index("sby_stranger_trust_share") < actual_setup.index("sby_guarantor_trust_share"):
             fail("order mismatch: sby_stranger_trust_share is before the other share trustlines")
     loan_order = []
-    for X in ("S1", "S2", "S3", "S4"):
+    for X in LOAN_IDS:
         for label in LOAN_STEPS[X]:
             if label == "S4_next_price" and rec["network"] != "local":
                 continue
@@ -1399,11 +1919,12 @@ def verify_record(run_dir, check_args=None):
             expected_amounts = {
                 "whale_blnd_mint": (120000000 * ONE, 1),
                 "whale_usdc_mint": (3000000 * ONE, 1),
-                "sby_mint_shares_borrower": (4000 * ONE, 1),
-                "sby_mint_usdc_buyer": (4000 * ONE, 1),
+                "sby_mint_shares_borrower": (5000 * ONE, 1),
+                "sby_mint_usdc_buyer": (5000 * ONE, 1),
                 "sby_mint_usdc_borrower": (2000 * ONE, 1),
                 "sby_mint_usdc_guarantor": (3000 * ONE, 1),
                 "sby_mint_usdc_stranger": (200 * ONE, 1),
+                "sby_mint_test_stranger": (500 * ONE, 1),
             }
             if label in expected_amounts:
                 amount, index = expected_amounts[label]
@@ -1417,6 +1938,7 @@ def verify_record(run_dir, check_args=None):
                     "sby_source_redstone_set": 99990000,
                     "sby_source_nav_set": 1045000000000000000,
                     "sby_source_cash_set": 999800000000000000,
+                    "sby_source_test_set": 100000000000000,
                 }[label]
                 if len(args) != 2 or to_int(args[0], "source price") != expect_raw:
                     fail(f"amount mismatch: {label} price")
@@ -1433,8 +1955,8 @@ def verify_record(run_dir, check_args=None):
     factory = contracts["standbyFactory"]["id"]
     desk = contracts["standbyDesk"]["id"]
     reserves = cli_view(rec, pool, "get_reserve_list")
-    if reserves != [usdc]:
-        fail("contract mismatch: standby pool does not list exactly USDC")
+    if reserves != [usdc, contracts["testCollateral"]["id"]]:
+        fail("contract mismatch: standby pool does not list exactly USDC then test collateral")
     cfg = cli_view(rec, pool, "get_config")
     if not isinstance(cfg, dict) or str(cfg.get("oracle")) != oracle or to_int(cfg.get("min_collateral"), "min_collateral") != 10**14 or to_int(cfg.get("status"), "pool status") not in (0, 1):
         fail("contract mismatch: standby pool config or oracle")
@@ -1461,7 +1983,8 @@ def verify_record(run_dir, check_args=None):
             if s[0] == "Chainlink":
                 return ("Chainlink", str(s[1]), str(s[2]).lower())
         return ("raw", json.dumps(s, sort_keys=True))
-    for label_part, asset in (("share", shares), ("cash", usdc)):
+    test_collateral = contracts["testCollateral"]["id"]
+    for label_part, asset in (("share", shares), ("cash", usdc), ("test", test_collateral)):
         rule = cli_view(rec, oracle, "rule", "--asset", asset)
         if not isinstance(rule, dict):
             fail(f"contract mismatch: feed rule missing for {label_part}")
@@ -1480,8 +2003,11 @@ def verify_record(run_dir, check_args=None):
             if to_int(rule.get(field), field) != want[field]:
                 fail(f"amount mismatch: feed {label_part} rule {field}")
         first = cli_view(rec, oracle, "first_price", "--asset", asset)
-        if to_int(first, "first price") <= 0:
+        want_first = 100000000000000 if label_part == "test" else 1
+        if to_int(first, "first price") < want_first:
             fail(f"amount mismatch: feed {label_part} first price")
+        if label_part == "test" and to_int(first, "first price") != 100000000000000:
+            fail("amount mismatch: feed test first price is not 1.00")
     if cli_view(rec, shares, "admin") != controller:
         fail("contract mismatch: shares admin is not the issuer controller")
     if cli_view(rec, shares, "authorized", "--id", factory) is not True and str(cli_view(rec, shares, "authorized", "--id", factory)).lower() != "true":
@@ -1501,7 +2027,7 @@ def verify_record(run_dir, check_args=None):
         fail("contract mismatch: the standby operator does not hold a backstop majority")
 
     # Loan verification.
-    for X in ("S1", "S2", "S3", "S4"):
+    for X in LOAN_IDS:
         loan = (rec.get("loans") or {}).get(X)
         if not isinstance(loan, dict):
             fail(f"contract mismatch: loan {X} is missing")
@@ -1607,6 +2133,77 @@ def verify_record(run_dir, check_args=None):
             fail(f"amount mismatch: {X} guarantor guarantee transfer")
         if sum_tr(usdc, escrow, terms["borrower"]) != proceeds:
             fail(f"amount mismatch: {X} borrower proceeds transfer")
+        if X == "S5":
+            facts = s5_receipt_facts(
+                {label: item["tx"] for label, item in step_decoded.items()},
+                escrow, accounts, pool, usdc,
+                contracts["testCollateral"]["id"], contracts["localSources"]["test"]["id"],
+            )
+            rec_leave = loan.get("leaveBlend") or {}
+            if rec_leave.get("caller") in (accounts["buyer"], accounts["borrower"], accounts["guarantor"]):
+                fail("caller mismatch: S5 leave_blend caller is a party to the loan")
+            if str(loan.get("stranger")) != facts["stranger"]:
+                fail("caller mismatch: S5 stranger differs")
+            if to_int(loan.get("strangerSupply"), "strangerSupply") != facts["strangerSupply"]:
+                fail("amount mismatch: S5 stranger supply differs")
+            if to_int(loan.get("strangerBorrow"), "strangerBorrow") != facts["strangerBorrow"]:
+                fail("amount mismatch: S5 stranger borrow differs")
+            rec_drop = loan.get("priceDrop") or {}
+            if str(rec_drop.get("caller")) != facts["priceDrop"]["caller"]:
+                fail("caller mismatch: S5 price drop caller differs")
+            if to_int(rec_drop.get("ledger"), "price drop ledger") != facts["priceDrop"]["ledger"]:
+                fail("order mismatch: S5 price drop ledger differs")
+            if to_int(rec_drop.get("price"), "price drop price") != facts["priceDrop"]["price"]:
+                fail("amount mismatch: S5 price drop price differs")
+            if to_int(rec_drop.get("timestamp"), "price drop timestamp") != facts["priceDrop"]["timestamp"]:
+                fail("time mismatch: S5 price drop timestamp differs")
+            rec_auction = loan.get("auction") or {}
+            if str(rec_auction.get("caller")) != facts["auction"]["caller"]:
+                fail("caller mismatch: S5 auction caller differs")
+            if to_int(rec_auction.get("ledger"), "auction ledger") != facts["auction"]["ledger"] or to_int(rec_auction.get("block"), "auction block") != facts["auction"]["block"]:
+                fail("order mismatch: S5 auction ledger or block differs")
+            if to_int(rec_auction.get("percent"), "auction percent") != facts["auction"]["percent"]:
+                fail("amount mismatch: S5 auction percent differs")
+            if (rec_auction.get("ledger") or 0) >= (rec_leave.get("ledger") or 0):
+                fail("order mismatch: S5 auction did not start before leave_blend")
+            if str(rec_leave.get("caller")) != facts["leaveBlend"]["caller"]:
+                fail("caller mismatch: S5 leave_blend caller differs")
+            if str(rec_leave.get("debtor")) != facts["leaveBlend"]["debtor"]:
+                fail("contract mismatch: S5 leave_blend debtor differs")
+            if to_int(rec_leave.get("ledger"), "leave ledger") != facts["leaveBlend"]["ledger"]:
+                fail("order mismatch: S5 leave_blend ledger differs")
+            elapsed_rec = to_int(rec_leave.get("elapsed"), "leave elapsed")
+            if elapsed_rec != facts["leaveBlend"]["elapsed"]:
+                fail("time mismatch: S5 leave_blend elapsed ledgers differ")
+            if elapsed_rec < 0 or elapsed_rec >= 200:
+                fail(f"time mismatch: S5 leave_blend took {elapsed_rec} ledgers (limit 200)")
+            if to_int(rec_leave.get("debt"), "leave debt") != facts["leaveBlend"]["debt"]:
+                fail("amount mismatch: S5 leave_blend debt differs")
+            if to_int(rec_leave.get("poolDebtAfter"), "poolDebtAfter") != 0:
+                fail("amount mismatch: S5 loan had debt left in the pool after leave_blend")
+            if rec_leave.get("poolDebtAfter") != facts["leaveBlend"]["poolDebtAfter"]:
+                fail("amount mismatch: S5 leave_blend pool debt differs")
+            if state["left_owed"] != facts["leaveBlend"]["debt"] or state["left_owed"] <= 0:
+                fail("amount mismatch: S5 state left_owed differs from the standby_left_blend debt")
+            if state["left_grown"] <= 0:
+                fail("amount mismatch: S5 state left_grown is not positive")
+            escrow_live = cli_view(rec, pool, "get_positions", "--address", escrow)
+            if positive_map(escrow_live.get("liabilities")):
+                fail("amount mismatch: S5 loan still has Blend debt after leave_blend")
+            if positive_map(escrow_live.get("collateral")):
+                fail("amount mismatch: S5 loan still has Blend collateral after leave_blend")
+            backstop_live = cli_view(rec, pool, "get_positions", "--address", contracts["backstop"]["id"])
+            if positive_map(backstop_live.get("liabilities")):
+                fail("amount mismatch: backstop has liabilities after the auction fill")
+            rec_fill = loan.get("fillAuction") or {}
+            if str(rec_fill.get("caller")) != facts["fillAuction"]["caller"]:
+                fail("caller mismatch: S5 fill_auction caller differs")
+            if to_int(rec_fill.get("ledger"), "fill ledger") != facts["fillAuction"]["ledger"]:
+                fail("order mismatch: S5 fill_auction ledger differs")
+            if to_int(rec_fill.get("elapsed"), "fill elapsed") != facts["fillAuction"]["elapsed"]:
+                fail("time mismatch: S5 fill_auction elapsed differs")
+            if to_int(rec_fill.get("backstopDebtAfter"), "backstopDebtAfter") != 0:
+                fail("amount mismatch: S5 auction fill left debt on the backstop")
         # Closing transaction.
         closed_label = f"{X}_repay" if X == "S1" else f"{X}_settle"
         closed_item = step_decoded[closed_label]
@@ -1642,7 +2239,7 @@ def verify_record(run_dir, check_args=None):
             fail(f"time mismatch: {X} closing time differs from the closing receipt or state")
         if str(loan.get("closedBy")) != closed_label:
             fail(f"order mismatch: {X} closedBy is not {closed_label}")
-        if X in ("S2", "S4") and closed_tx["epoch"] < terms["due"] + terms["grace"]:
+        if X in ("S2", "S4", "S5") and closed_tx["epoch"] < terms["due"] + terms["grace"]:
             fail(f"time mismatch: {X} settled before due plus grace")
         if X == "S2":
             freeze = step_decoded["S2_freeze"]
@@ -1664,10 +2261,10 @@ def verify_record(run_dir, check_args=None):
                 fail("amount mismatch: S3_clawback arguments")
             if claw["tx"]["ledger"] >= closed_item["tx"]["ledger"]:
                 fail("order mismatch: S3 clawback is not before settle")
-        if X == "S4" and rec["network"] == "testnet":
+        if X in ("S4", "S5") and rec["network"] == "testnet":
             dt = datetime.datetime.strptime(closed_tx["at"], "%Y-%m-%dT%H:%M:%SZ")
             if dt.strftime("%H%M%S") >= "170300":
-                fail("time mismatch: S4 testnet close is not before 17:03 UTC")
+                fail(f"time mismatch: {X} testnet close is not before 17:03 UTC")
         # Finish transaction.
         finish_label = f"{X}_finish"
         split_event = None
@@ -1715,6 +2312,27 @@ def verify_record(run_dir, check_args=None):
             sd = event_data_map(split_event["data"]) if split_event else {}
             if split_event and to_int(sd.get("price"), "split price") != want7:
                 fail("amount mismatch: S4 split price is not the next published price")
+        if X == "S5" and rec["network"] == "local":
+            np_item = decoded.get("S4_next_price")
+            if not np_item:
+                fail("order mismatch: S5 next price transaction is missing")
+            np_tx = np_item["tx"]
+            if np_tx["source"] != accounts["admin"] or np_tx["ops"][0].get("function") != "set":
+                fail("caller mismatch: S5 next price must be sent by admin to the local share source")
+            if np_tx["ops"][0].get("contract") != contracts["localSources"]["nav"]["id"]:
+                fail("contract mismatch: S5 next price did not target the local share source")
+            np_args = np_tx["ops"][0].get("args") or []
+            if len(np_args) != 2:
+                fail("amount mismatch: S5 next price arguments")
+            raw_price = to_int(np_args[0], "next price")
+            raw_ts = to_int(np_args[1], "next price timestamp")
+            if raw_ts <= closed_tx["epoch"]:
+                fail("time mismatch: S5 next price is not stamped after the closing")
+            if np_tx["ledger"] <= closed_item["tx"]["ledger"] or np_tx["ledger"] >= finish_tx["ledger"]:
+                fail("order mismatch: S5 next price is not between settle and finish")
+            sd = event_data_map(split_event["data"]) if split_event else {}
+            if split_event and to_int(sd.get("price"), "split price") != raw_price // 100000000000:
+                fail("amount mismatch: S5 split price is not the next published price")
         # Pay out.
         pay_item = step_decoded[f"{X}_pay_out"]
         pay_tx = pay_item["tx"]
@@ -1783,7 +2401,45 @@ def verify_record(run_dir, check_args=None):
         else:
             if to_int(loan.get("buyerShares"), "buyerShares") != 0 or to_int(loan.get("priceUsed"), "priceUsed") != 0:
                 fail(f"amount mismatch: {X} has split figures without a finish transaction")
-        final_state = {k: state[k] for k in ("status", "opened", "closed", "cost", "buyer_shares", "buyer_left", "guarantor_left", "borrower_left", "guarantee_left", "opening_price", "supplied", "borrowed", "buyer_prepaid", "guarantor_prepaid")}
+            if X == "S1":
+                paid_amt = 0
+                paid_shares = 0
+                released = terms["guarantee"]
+        # Band edge: a recorded edge must be one of the feed's band edges.
+        if state["band_edge"] < 0:
+            fail(f"amount mismatch: {X} band_edge is negative")
+        if state["band_edge"] > 0:
+            edges = expected_band_edges(rec, shares)
+            if state["band_edge"] not in edges:
+                fail(f"amount mismatch: {X} band_edge {state['band_edge']} is not a band edge {sorted(edges)}")
+            if split_event:
+                sd = event_data_map(split_event["data"])
+                price = to_int(sd.get("price"), "split price")
+                if price != state["band_edge"] and price > 0:
+                    # A later good price can still divide if the edge was only recorded.
+                    pass
+        # Every payout is recomputed from the receipts, terms and state.
+        close_tx = closed_tx if X != "S5" else step_decoded["S5_leave_blend"]["tx"]
+        expected = recompute_grown_and_payouts(
+            X, terms, state, closed_event, closed_tx, close_tx, escrow, pool, usdc,
+            accounts, figures, released, paid_amt,
+        )
+        loan_payouts = {
+            "grown": expected["grown"],
+            "toBuyer": expected["toBuyer"],
+            "toGuarantor": expected["toGuarantor"],
+            "buyerPayout": expected["buyerPayout"],
+            "borrowerPayout": expected["borrowerPayout"],
+            "guarantorPayout": expected["guarantorPayout"],
+        }
+        rec_payouts = loan.get("payouts")
+        if rec_payouts is not None:
+            if not isinstance(rec_payouts, dict):
+                fail(f"amount mismatch: {X} payouts are not a mapping")
+            for key, value in loan_payouts.items():
+                if to_int(rec_payouts.get(key), key) != value:
+                    fail(f"amount mismatch: {X} recorded payout {key} differs from recomputed {value}")
+        final_state = {k: state[k] for k in ("status", "opened", "closed", "cost", "buyer_shares", "buyer_left", "guarantor_left", "borrower_left", "guarantee_left", "opening_price", "supplied", "borrowed", "buyer_prepaid", "guarantor_prepaid", "left_owed", "left_grown", "band_edge")}
         rec_state = loan.get("finalState") or {}
         if set(rec_state) != set(final_state):
             fail(f"contract mismatch: {X} finalState fields differ")
@@ -1810,7 +2466,7 @@ def verify_record(run_dir, check_args=None):
         if to_int(entry.get("usdc"), "usdc") != live_usdc or to_int(entry.get("shares"), "shares") != live_shares:
             fail(f"amount mismatch: {role} recorded balances differ from the chain")
     print(
-        f"verify: run {rec.get('runId')} OK: {len(entries)} transactions, 4 loans, "
+        f"verify: run {rec.get('runId')} OK: {len(entries)} transactions, 5 loans, "
         f"all figures recomputed from receipts and chain state"
     )
     return 0

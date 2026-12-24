@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run loans S1 to S4 on the standby market. NETWORK=local or NETWORK=testnet.
+# Run loans S1 to S5 on the standby market. NETWORK=local or NETWORK=testnet.
 # Prints the timetable first. Every transaction has a fixed label, a saved
 # envelope and a journal entry; a stop or connection drop at any point resumes
 # without sending twice. Waits are named SBY_* settings.
@@ -23,7 +23,7 @@ standby_lock
 standby_load_state
 standby_guard_state
 standby_require_setup_state
-standby_require_keys admin gissuer buyer borrower guarantor stranger
+standby_require_keys admin gissuer buyer borrower guarantor stranger holder whale
 if [ "$NETWORK" = local ]; then
   if ! curl -sf -m 5 -X POST "$RPC" -H 'Content-Type: application/json' \
     -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' | grep -q '"status":"healthy"'; then
@@ -33,7 +33,7 @@ fi
 
 # Drop inherited loan variables; only this run's progress file supplies them.
 for v in $(compgen -v 2>/dev/null || true); do
-  case "$v" in S[1-4]_*) unset "$v" 2>/dev/null || true ;; esac
+  case "$v" in S[1-5]_*) unset "$v" 2>/dev/null || true ;; esac
 done
 
 RUNS_DIR=${PERIHELION_STANDBY_RUNS_DIR:-$ROOT/deployments/runs-standby}
@@ -136,7 +136,7 @@ save_progress() {
     if [ -n "${!name+x}" ]; then
       printf '%s=%q\n' "$name" "${!name}" >>"$tmp"
     fi
-  done < <(compgen -v | grep -E '^S[1-4]_[A-Z0-9_]+$' | sort -u)
+  done < <(compgen -v | grep -E '^S[1-5]_[A-Z0-9_]+$' | sort -u)
   mv "$tmp" "$PROGRESS_FILE" || return 1
 }
 
@@ -168,11 +168,15 @@ GUARANTOR_KEY=perihelion-sby-guarantor
 STRANGER_KEY=perihelion-sby-stranger
 GISSUER_KEY=perihelion-sby-gissuer
 ADMIN_KEY=perihelion-sby-admin
+HOLDER_KEY=perihelion-sby-holder
+WHALE_KEY=perihelion-sby-whale
 
 BUYER_ADDR=$(addr "$BUYER_KEY") || fail "buyer key is missing"
 BORROWER_ADDR=$(addr "$BORROWER_KEY") || fail "borrower key is missing"
 GUARANTOR_ADDR=$(addr "$GUARANTOR_KEY") || fail "guarantor key is missing"
 STRANGER_ADDR=$(addr "$STRANGER_KEY") || fail "stranger key is missing"
+HOLDER_ADDR=$(addr "$HOLDER_KEY") || fail "holder key is missing"
+WHALE_ADDR=$(addr "$WHALE_KEY") || fail "whale key is missing"
 
 COLLATERAL=$((1000 * ONE))
 LOAN=$((700 * ONE))
@@ -189,7 +193,7 @@ loan_guarantee() {
 
 setup_terms() {
   local body now target due grace deliver
-  local -a xs=(S1 S2 S3 S4)
+  local -a xs=(S1 S2 S3 S4 S5)
   local X due_var
   for X in "${xs[@]}"; do
     due_var=${X}_DUE
@@ -200,13 +204,20 @@ setup_terms() {
       S1) due=$((now + SBY_S1_DUE_SECONDS)); grace=$SBY_GRACE_SECONDS; deliver=$SBY_DELIVER_SECONDS ;;
       S2) due=$((now + SBY_S2_DUE_SECONDS)); grace=$SBY_S2_GRACE_SECONDS; deliver=$SBY_S2_DELIVER_SECONDS ;;
       S3) due=$((now + SBY_S3_DUE_SECONDS)); grace=$SBY_S3_GRACE_SECONDS; deliver=$SBY_S3_DELIVER_SECONDS ;;
-      S4)
-        grace=$SBY_S4_GRACE_SECONDS
-        deliver=$SBY_S4_DELIVER_SECONDS
-        if [ "$NETWORK" = local ]; then
-          due=$((now + SBY_S4_DUE_SECONDS))
+      S4 | S5)
+        if [ "$X" = S4 ]; then
+          grace=$SBY_S4_GRACE_SECONDS
+          deliver=$SBY_S4_DELIVER_SECONDS
+          close_utc=$SBY_S4_CLOSE_UTC
         else
-          read -r due target < <(python3 - "$now" "$SBY_S4_CLOSE_UTC" "$SBY_S4_GRACE_SECONDS" "$SBY_OPEN_MARGIN_SECONDS" <<'PY'
+          grace=$SBY_S5_GRACE_SECONDS
+          deliver=$SBY_S5_DELIVER_SECONDS
+          close_utc=$SBY_S5_CLOSE_UTC
+        fi
+        if [ "$NETWORK" = local ]; then
+          if [ "$X" = S4 ]; then due=$((now + SBY_S4_DUE_SECONDS)); else due=$((now + SBY_S5_DUE_SECONDS)); fi
+        else
+          read -r due target < <(python3 - "$now" "$close_utc" "$grace" "$SBY_OPEN_MARGIN_SECONDS" <<'PY'
 import datetime, sys
 now, close_at, grace, margin = int(sys.argv[1]), sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 hh, mm, ss = (int(x) for x in close_at.split(":"))
@@ -229,6 +240,7 @@ PY
   S2_NONCE=${S2_NONCE:-2}
   S3_NONCE=${S3_NONCE:-3}
   S4_NONCE=${S4_NONCE:-4}
+  S5_NONCE=${S5_NONCE:-5}
   save_progress
 }
 
@@ -305,6 +317,9 @@ loan_open() {
     printf -v "$escrow_var" '%s' "$escrow"
     save_progress
     return 0
+  fi
+  if ! standby_preopen_check; then
+    exit $?
   fi
   terms=$(terms_json "$X")
   nonce=${!nonce_var}
@@ -417,6 +432,7 @@ publish_next_price() {
   closed_max=${S2_SETTLE_EPOCH:-0}
   [ "${S3_SETTLE_EPOCH:-0}" -gt "$closed_max" ] && closed_max=$S3_SETTLE_EPOCH
   [ "${S4_SETTLE_EPOCH:-0}" -gt "$closed_max" ] && closed_max=$S4_SETTLE_EPOCH
+  [ "${S5_SETTLE_EPOCH:-0}" -gt "$closed_max" ] && closed_max=$S5_SETTLE_EPOCH
   while :; do
     body=$(standby_latest_close 2>/dev/null) || { sleep 2; continue; }
     now=${body%% *}
@@ -500,6 +516,166 @@ loan_pay_out() {
   echo "$X pay_out tx $LAST_TX"
 }
 
+
+# --- S5: the exit from Blend ---------------------------------------------
+
+s5_lender_supply() {
+  local var=S5_LENDER_SUPPLY_TX amount=$((2000 * ONE)) rc
+  [ -n "${!var:-}" ] && return 0
+  if resume_prior_tx S5_lender_supply; then loan_record_simple S5 LENDER_SUPPLY; echo "S5 lender supply tx $LAST_TX"; return 0; else rc=$?; [ "$rc" = 1 ] || fail "cannot recover S5_lender_supply"; fi
+  loan_tx S5_lender_supply invoke_with_fee_margin "${NET[@]}" --source "$WHALE_KEY" --id "$POOL" -- \
+    submit --from "$WHALE_ADDR" --spender "$WHALE_ADDR" --to "$WHALE_ADDR" \
+    --requests "[{\"request_type\":0,\"address\":\"$USDC\",\"amount\":\"$amount\"}]" >/dev/null || fail "S5_lender_supply failed"
+  loan_record_simple S5 LENDER_SUPPLY
+  echo "S5 lender supply tx $LAST_TX (whale supplied $amount USDC to the pool)"
+}
+
+s5_stranger_supply() {
+  local var=S5_STRANGER_SUPPLY_TX amount=$((500 * ONE)) balance rc
+  [ -n "${!var:-}" ] && return 0
+  if resume_prior_tx S5_stranger_supply; then loan_record_simple S5 STRANGER_SUPPLY; echo "S5 stranger supply tx $LAST_TX"; return 0; else rc=$?; [ "$rc" = 1 ] || fail "cannot recover S5_stranger_supply"; fi
+  balance=$(num "$TEST" balance --id "$STRANGER_ADDR" | tr -d '"\r\n ') || fail "cannot read stranger test collateral balance"
+  [[ $balance =~ ^[0-9]+$ ]] || fail "bad stranger test collateral balance '$balance'"
+  [ "$balance" -ge "$amount" ] || fail "stranger needs $amount test collateral to supply, has $balance"
+  loan_tx S5_stranger_supply invoke_with_fee_margin "${NET[@]}" --source "$STRANGER_KEY" --id "$POOL" -- \
+    submit --from "$STRANGER_ADDR" --spender "$STRANGER_ADDR" --to "$STRANGER_ADDR" \
+    --requests "[{\"request_type\":2,\"address\":\"$TEST\",\"amount\":\"$amount\"}]" >/dev/null || fail "S5_stranger_supply failed"
+  loan_record_simple S5 STRANGER_SUPPLY
+  echo "S5 stranger supply tx $LAST_TX (stranger supplied $amount TCASH collateral)"
+}
+
+s5_stranger_borrow() {
+  local var=S5_STRANGER_BORROW_TX amount=$((400 * ONE)) rc
+  [ -n "${!var:-}" ] && return 0
+  if resume_prior_tx S5_stranger_borrow; then loan_record_simple S5 STRANGER_BORROW; echo "S5 stranger borrow tx $LAST_TX"; return 0; else rc=$?; [ "$rc" = 1 ] || fail "cannot recover S5_stranger_borrow"; fi
+  loan_tx S5_stranger_borrow invoke_with_fee_margin "${NET[@]}" --source "$STRANGER_KEY" --id "$POOL" -- \
+    submit --from "$STRANGER_ADDR" --spender "$STRANGER_ADDR" --to "$STRANGER_ADDR" \
+    --requests "[{\"request_type\":4,\"address\":\"$USDC\",\"amount\":\"$amount\"}]" >/dev/null || fail "S5_stranger_borrow failed"
+  loan_record_simple S5 STRANGER_BORROW
+  echo "S5 stranger borrow tx $LAST_TX (borrowed $amount USDC against $((500 * ONE)) TCASH collateral)"
+}
+
+s5_price_drop() {
+  local var=S5_PRICE_DROP_TX raw=80000000000000 body now rc
+  [ -n "${!var:-}" ] && return 0
+  if resume_prior_tx S5_price_drop; then loan_record_simple S5 PRICE_DROP; echo "S5 price drop tx $LAST_TX"; return 0; else rc=$?; [ "$rc" = 1 ] || fail "cannot recover S5_price_drop"; fi
+  while :; do
+    body=$(standby_latest_close 2>/dev/null) || { sleep 2; continue; }
+    now=${body%% *}
+    [ "$now" -ge "$S5_STRANGER_BORROW_EPOCH" ] && break
+    sleep 2
+  done
+  loan_tx S5_price_drop invoke_with_fee_margin "${NET[@]}" --source "$ADMIN_KEY" --id "$SBY_SRC_TEST" -- \
+    set --price "$raw" --timestamp "$now" >/dev/null || fail "S5_price_drop failed"
+  printf -v S5_TEST_PRICE_RAW '%s' "$raw"
+  loan_record_simple S5 PRICE_DROP
+  echo "S5 price drop tx $LAST_TX (TCASH price 0.80 at timestamp $now)"
+}
+
+s5_probe_auction() {
+  local pct last err
+  last=
+  for pct in $(seq 100 -1 1); do
+    err=$WORK/s5.auction.$pct.err
+    if "$S" contract invoke "${NET[@]}" --source "$HOLDER_KEY" --send=no --id "$POOL" -- \
+      new_auction --auction_type 0 --user "$STRANGER_ADDR" --bid "[\"$USDC\"]" --lot "[\"$TEST\"]" --percent "$pct" \
+      >/dev/null 2>"$err"; then
+      printf '%s\n' "$pct"
+      return 0
+    fi
+    last=$(tail -1 "$err" 2>/dev/null || true)
+  done
+  printf '%s\n' "$last" >&2
+  return 1
+}
+
+s5_auction() {
+  local var=S5_AUCTION_TX percent rc
+  [ -n "${!var:-}" ] && return 0
+  if resume_prior_tx S5_auction; then loan_record_simple S5 AUCTION; echo "S5 auction tx $LAST_TX"; return 0; else rc=$?; [ "$rc" = 1 ] || fail "cannot recover S5_auction"; fi
+  percent=$(s5_probe_auction 2>"$WORK/s5.probe.err") || fail "stranger position was not auctionable after the price drop: $(tail -2 "$WORK/s5.probe.err" 2>/dev/null)"
+  printf -v S5_AUCTION_PERCENT '%s' "$percent"
+  save_progress
+  loan_tx S5_auction invoke_with_fee_margin "${NET[@]}" --source "$HOLDER_KEY" --id "$POOL" -- \
+    new_auction --auction_type 0 --user "$STRANGER_ADDR" --bid "[\"$USDC\"]" --lot "[\"$TEST\"]" --percent "$percent" >/dev/null || fail "S5_auction failed"
+  loan_record_simple S5 AUCTION
+  echo "S5 auction tx $LAST_TX (holder started a ${percent}% Blend auction on stranger at ledger $S5_AUCTION_LEDGER)"
+}
+
+s5_leave_blend() {
+  local var=S5_LEAVE_BLEND_TX rc ledger left_owed pos liab elapsed
+  [ -n "${!var:-}" ] && return 0
+  if resume_prior_tx S5_leave_blend; then loan_record_simple S5 LEAVE_BLEND; echo "S5 leave_blend tx $LAST_TX"; return 0; else rc=$?; [ "$rc" = 1 ] || fail "cannot recover S5_leave_blend"; fi
+  rc=0
+  standby_simulate_no_auth "$ADMIN_KEY" "$S5_ESCROW" leave_blend --debtor "$STRANGER_ADDR" 2>"$WORK/s5.leave.sim.err" || rc=$?
+  if [ "$rc" = 2 ]; then
+    fail "simulated leave_blend(stranger) asked for authorization (exit closed for admin); nothing was sent"
+  elif [ "$rc" != 0 ]; then
+    fail "simulated leave_blend(stranger) failed: $(tail -3 "$WORK/s5.leave.sim.err" 2>/dev/null)"
+  fi
+  loan_tx S5_leave_blend invoke_with_fee_margin "${NET[@]}" --source "$ADMIN_KEY" --id "$S5_ESCROW" -- \
+    leave_blend --debtor "$STRANGER_ADDR" >/dev/null || fail "S5_leave_blend failed"
+  loan_record_simple S5 LEAVE_BLEND
+  ledger=$(standby_receipt_ledger "$LAST_TX") || fail "cannot read S5_leave_blend ledger"
+  left_owed=$(view_field "$S5_ESCROW" left_owed state) || fail "cannot read S5 left_owed after leave_blend"
+  [ "$((left_owed))" -gt 0 ] || fail "S5 left_owed is $left_owed after leave_blend"
+  pos=$(view "$POOL" get_positions --address "$S5_ESCROW") || fail "cannot read S5 pool positions after leave_blend"
+  liab=$(printf '%s' "$pos" | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+def pos(m):
+    if isinstance(m, dict):
+        return any(int(v)>0 for v in m.values())
+    return False
+print("0" if not pos(d.get("liabilities")) else "debt")')
+  [ "$liab" = 0 ] || fail "S5 still has Blend debt after leave_blend"
+  elapsed=$((ledger - S5_AUCTION_LEDGER - 1))
+  if [ "$elapsed" -lt 0 ] || [ "$elapsed" -ge 200 ]; then
+    fail "leave_blend landed $elapsed ledgers after the auction started (limit 200)"
+  fi
+  echo "S5 leave_blend tx $LAST_TX (admin called leave_blend on stranger ${elapsed} ledgers after the auction; left_owed $left_owed, pool debt zero)"
+}
+
+s5_fill_auction() {
+  local var=S5_FILL_AUCTION_TX ledger elapsed pos liab back rc
+  [ -n "${!var:-}" ] && return 0
+  if resume_prior_tx S5_fill_auction; then loan_record_simple S5 FILL_AUCTION; echo "S5 fill_auction tx $LAST_TX"; return 0; else rc=$?; [ "$rc" = 1 ] || fail "cannot recover S5_fill_auction"; fi
+  if ! ledger=$(standby_rpc_latest_ledger 2>/dev/null); then ledger=$S5_AUCTION_LEDGER; fi
+  elapsed=$((ledger - S5_AUCTION_LEDGER - 1))
+  if [ "$elapsed" -ge 200 ]; then
+    fail "auction already $elapsed ledgers old; a full-bid fill must land before 200"
+  fi
+  loan_tx S5_fill_auction invoke_with_fee_margin "${NET[@]}" --source "$WHALE_KEY" --id "$POOL" -- \
+    submit --from "$WHALE_ADDR" --spender "$WHALE_ADDR" --to "$WHALE_ADDR" \
+    --requests "[{\"request_type\":6,\"address\":\"$STRANGER_ADDR\",\"amount\":\"100\"}]" >/dev/null || fail "S5_fill_auction failed"
+  loan_record_simple S5 FILL_AUCTION
+  if "$S" contract invoke "${NET[@]}" --source "$HOLDER_KEY" --send=no --id "$POOL" -- \
+    get_auction --auction_type 0 --user "$STRANGER_ADDR" >/dev/null 2>&1; then
+    fail "stranger still has a Blend auction after the fill"
+  fi
+  back=$(view "$POOL" get_positions --address "$BACKSTOP") || fail "cannot read backstop positions after fill"
+  liab=$(printf '%s' "$back" | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+def pos(m):
+    if isinstance(m, dict):
+        return any(int(v)>0 for v in m.values())
+    return False
+print("0" if not pos(d.get("liabilities")) else "debt")')
+  [ "$liab" = 0 ] || fail "the backstop has liabilities after the auction fill"
+  echo "S5 fill_auction tx $LAST_TX (whale filled stranger's auction; the auction is gone and backstop debt is zero)"
+}
+
+s5_run_exit_demo() {
+  s5_lender_supply
+  s5_stranger_supply
+  s5_stranger_borrow
+  s5_price_drop
+  s5_auction
+  s5_leave_blend
+  s5_fill_auction
+}
+
 # --- run -----------------------------------------------------------------
 
 standby_print_timetable
@@ -509,12 +685,14 @@ loan_open S1
 loan_open S2
 loan_open S3
 loan_open S4
+loan_open S5
 
 loan_repay S1
 loan_pay_out S1
 loan_clawback S3
 loan_freeze S2
 loan_settle S3
+s5_run_exit_demo
 
 wait_for_epoch $((S2_DUE + S2_GRACE + SBY_SETTLE_MARGIN_SECONDS)) "S2 stranger settle"
 loan_settle S2
@@ -523,6 +701,9 @@ wait_for_epoch $((S4_DUE + S4_GRACE + SBY_SETTLE_MARGIN_SECONDS)) "S4 stranger s
 s4_close_window
 loan_settle S4
 
+wait_for_epoch $((S5_DUE + S5_GRACE + SBY_SETTLE_MARGIN_SECONDS)) "S5 stranger settle"
+loan_settle S5
+
 if [ "$NETWORK" = local ]; then
   publish_next_price
 fi
@@ -530,11 +711,13 @@ fi
 loan_finish S2
 loan_finish S3
 loan_finish S4
+loan_finish S5
 loan_pay_out S2
 loan_pay_out S3
 loan_pay_out S4
+loan_pay_out S5
 
-for X in S1 S2 S3 S4; do
+for X in S1 S2 S3 S4 S5; do
   done_var=${X}_DONE
   [ "${!done_var:-0}" = 1 ] || fail "$X did not finish"
 done
