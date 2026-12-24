@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { StrKey } from "@stellar/stellar-sdk";
 import type { KeySource } from "./key.js";
+import type { LogLimit } from "./logger.js";
 
 export type NetworkName = "local" | "testnet";
 
@@ -344,6 +345,27 @@ export function resolveConfig(
     intervalMs,
     onlyEscrows: parseOnlyEscrows(env.KEEPER_ONLY_ESCROWS),
   };
+}
+
+/** Below this a log could fill up with a few cycles; it also catches a limit given in megabytes. */
+const MIN_LOG_MAX_BYTES = 1_000_000;
+
+/** The log limit of `watch`, or null when the log may grow without limit. */
+export function resolveLogLimit(env: NodeJS.ProcessEnv): LogLimit | null {
+  const value = nonEmpty(env.KEEPER_LOG_MAX_BYTES);
+  if (value === undefined) return null;
+  if (!/^\d+$/.test(value) || Number(value) < MIN_LOG_MAX_BYTES) {
+    throw new Error(
+      `KEEPER_LOG_MAX_BYTES must be a whole number of at least ${MIN_LOG_MAX_BYTES}, got "${value}"`,
+    );
+  }
+  const file = nonEmpty(env.KEEPER_LOG_FILE);
+  if (file === undefined) {
+    throw new Error(
+      "KEEPER_LOG_MAX_BYTES needs a log file; start the keeper with scripts/testnet/keeper-run.sh or unset it",
+    );
+  }
+  return { file, maxBytes: Number(value) };
 }
 
 function describeRpcUrl(rpcUrl: string): string {

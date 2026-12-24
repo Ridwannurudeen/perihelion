@@ -198,6 +198,7 @@ and optionally `loans`.
 | Watch-only | `KEEPER_WATCH_ONLY` | `--watch-only` | `false`; reads and logs decisions with no key and sends nothing; refuses a non-zero top-up |
 | Redeemer candidates | `KEEPER_REDEEMERS` (comma-separated) | | deployment `redeemers` and address values in `roles` |
 | Watch interval | `KEEPER_INTERVAL_MS` | `--interval-ms` | `15000` |
+| Log size limit | `KEEPER_LOG_MAX_BYTES` | | no limit; only with `scripts/testnet/keeper-run.sh`, at least `1000000` |
 
 `KEEPER_SECRET` takes precedence over `KEEPER_IDENTITY`. With an identity the
 keeper runs `<stellar> keys secret <identity>` and never prints the secret.
@@ -252,6 +253,14 @@ shows even when no lookup is answered. The log calls such a send `unconfirmed`, 
 after a restart the keeper relies on the loan's state and the account's sequence
 number.
 
+**When the network does not take a send.** One key can have only one transaction
+waiting. If the keeper is restarted just after a send, the network refuses the new
+one (`TRY_AGAIN_LATER` or `txBadSeq`) while the first one closes the loan. The log
+then warns `status=not_accepted`, `cycle done` ends with `notAccepted=1`, and the
+next cycle reads the chain again. If that cycle still needs the action and is refused
+too, it is an error (`status=failed`). `once` has no next cycle, so it exits non-zero
+at the first refusal.
+
 **Redemptions wait for loans.** In `watch`, a cycle reads events for about 20
 seconds at most and then continues in the next one (`redemption=incomplete`, not an
 error). After those 20 seconds it starts no further redemption, but it always tries
@@ -277,7 +286,12 @@ answers nothing leaves nothing to act on. With 1,000 listed loans and a stand-in
 that never answered one request in ten, the slowest of six loans closed 110 seconds
 after it fell due, so a worse connection can miss two minutes.
 An open loan's log lines change with every ledger, so they are written each cycle.
-`scripts/testnet/keeper-run.sh` does not rotate `keeper.log`.
+`scripts/testnet/keeper-run.sh` lets `keeper.log` grow without limit unless
+`KEEPER_LOG_MAX_BYTES` is set, for example to `50000000`. Once the log is that large,
+the keeper moves it to `keeper.log.1` between two cycles and names every loan again in
+the new log. One old file is kept, so the two files stay near twice the limit and the
+move before that is gone. Leave the limit unset for a run whose log is kept as proof,
+because `verify-keeper-loan` reads `keeper.log` alone.
 
 **Slow connections.** Node gives up on each address of a server after 250 ms,
 which is too short on a slow line. The keeper and the verify and export

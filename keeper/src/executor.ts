@@ -25,6 +25,8 @@ export interface ExecutorContext {
   timeoutInSeconds: number;
   /** Sends whose result is not known yet, by action. Kept across cycles. */
   unconfirmed: Map<string, UnconfirmedSend>;
+  /** Actions whose send the network did not take, in the last cycle and in this one. */
+  notAccepted: { before: ReadonlySet<string>; now: Set<string> };
 }
 
 /** A signed transaction that may or may not have reached the network. */
@@ -45,6 +47,13 @@ export type ActionOutcome =
   | {
       status: "simulation_rejected";
       action: KeeperAction;
+      error: string;
+    }
+  | {
+      /** Refused for now, so this transaction is not on its way. The next cycle decides again. */
+      status: "not_accepted";
+      action: KeeperAction;
+      hash: string;
       error: string;
     }
   | {
@@ -160,6 +169,13 @@ function logRejected(action: KeeperAction, logger: Logger, detail: string): void
     `decision action=${action.kind} ${actionSubject(action)} simulation=rejected${skipNote} reason="${detail}"${escrowError ? ` errorName=${escrowError}` : ""}`,
   );
 }
+
+/**
+ * What the network answers while an earlier transaction from the same key is
+ * waiting, or just after it landed, for example when the keeper was restarted
+ * right after a send.
+ */
+const NOT_ACCEPTED = /"TRY_AGAIN_LATER"|"txBadSeq"/;
 
 const LOOKUP_INTERVAL_MS = 2_000;
 
@@ -343,11 +359,17 @@ export async function simulateThenSend(
     return { status: "sent", action, hash: hash ?? "unknown", ledger, simulationOk: true };
   } catch (error) {
     const detail = errorMessage(error);
-    if (
-      tx.signed &&
-      "timeBounds" in tx.signed &&
-      !(error instanceof SentTransaction.Errors.SendFailed)
-    ) {
+    const refused = error instanceof SentTransaction.Errors.SendFailed;
+    const notAccepted = refused ? NOT_ACCEPTED.exec(detail) : null;
+    if (tx.signed && notAccepted) {
+      return {
+        status: "not_accepted",
+        action,
+        hash: tx.signed.hash().toString("hex"),
+        error: `the network did not take the transaction: ${notAccepted[0].slice(1, -1)}`,
+      };
+    }
+    if (tx.signed && "timeBounds" in tx.signed && !refused) {
       const { signed } = tx;
       hash = signed.hash().toString("hex");
       logger.warn(`unconfirmed action=${action.kind} ${subject} tx=${hash} error="${detail}"`);
@@ -425,6 +447,20 @@ export async function executeAction(
   }
   const handler = HANDLERS[action.kind] as HandlerFor<typeof action.kind>;
   const outcome = await handler(action, context, logger);
+  if (outcome.status === "not_accepted") {
+    const key = actionKey(action);
+    const { hash, error } = outcome;
+    context.notAccepted.now.add(key);
+    if (context.notAccepted.before.has(key)) {
+      const detail = `${error}, as in the last cycle`;
+      logger.error(`result action=${key} tx=${hash} status=failed error="${detail}"`);
+      return { status: "send_failed", action, hash, error: detail };
+    }
+    logger.warn(
+      `result action=${key} tx=${hash} status=not_accepted reason="${error}" note="an earlier transaction from this key may be on its way; the next cycle reads the chain again"`,
+    );
+    return outcome;
+  }
   if (outcome.status !== "send_failed" || !outcome.unanswered || outcome.hash === null) {
     return outcome;
   }
