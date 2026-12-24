@@ -49,6 +49,12 @@ export const ROUTES = [
   ["/app", "Loan console · Perihelion"],
 ];
 
+// Two public values that are not deployments of ours. web/src/feed/reference.ts
+// uses them to read a reference price: Chainlink's data feed proxy on Stellar
+// testnet, and its feed id for "USPC NAV". Only these exact values are allowed.
+export const CHAINLINK_PROXY = "CBUF6IADAWPWIDWRTHJNINKXHG2UTIQ6TU2F2HRAXWAI7OT3KJPKK6O4";
+export const USPC_NAV_FEED_ID = "016e06407e000332000000000000000000000000000000000000000000000000";
+
 export const NOT_FOUND_TITLE = "Page not found · Perihelion";
 
 export const OUTDATED_PHRASES = [
@@ -617,6 +623,7 @@ export async function checkSite(baseUrl, options = {}) {
     if (source.kind === "json") continue;
     for (const match of source.text.matchAll(/\bC[A-Z2-7]{55}\b/g)) {
       const token = match[0];
+      if (token === CHAINLINK_PROXY) continue;
       if (allowedCorpus.includes(token.toLowerCase())) continue;
       const list = contractLocations.get(token) ?? [];
       if (!list.includes(source.label)) list.push(source.label);
@@ -624,6 +631,7 @@ export async function checkSite(baseUrl, options = {}) {
     }
     for (const match of source.text.matchAll(/\b[0-9a-fA-F]{64}\b/g)) {
       const token = match[0].toLowerCase();
+      if (token === USPC_NAV_FEED_ID) continue;
       if (allowedHashCorpus.includes(token)) continue;
       const before = source.text
         .slice(Math.max(0, (match.index ?? 0) - 60), match.index ?? 0)

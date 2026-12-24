@@ -7,9 +7,11 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  CHAINLINK_PROXY,
   checkSite,
   readExpectedSecurityHeaders,
   ROUTES,
+  USPC_NAV_FEED_ID,
 } from "./check-site.mjs";
 
 const VALID_ID = `C${"A".repeat(55)}`;
@@ -393,6 +395,21 @@ test("accepts a transaction hash recorded in scripts/testnet or docs/testnet", a
     appJs: `${defaultAppJs()}\nconst recordedHash = "${recordedHash}";\n`,
   });
   assert.deepEqual(result.failures, []);
+});
+
+test("accepts the Chainlink price feed reference, and only its exact values", async () => {
+  const withValues = (contract, feedId) =>
+    run({
+      appJs: `${defaultAppJs()}\nconst proxy = "${contract}"; const feedId = "${feedId}";\n`,
+    });
+  const exact = await withValues(CHAINLINK_PROXY, USPC_NAV_FEED_ID);
+  assert.deepEqual(exact.failures, []);
+  const near = await withValues(
+    CHAINLINK_PROXY.replace(/4$/, "5"),
+    USPC_NAV_FEED_ID.replace(/0$/, "1"),
+  );
+  assertFailure(near, /contract id CBUF6IAD\w+5 shown in .* is not in any served deployment or evidence file/);
+  assertFailure(near, /transaction hash 016e06407e\w+1 shown in .* is not in any served deployment or evidence file/);
 });
 
 const loanEvidenceBody = JSON.stringify({
