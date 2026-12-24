@@ -30,6 +30,7 @@ describe("economics page", () => {
     const html = renderToStaticMarkup(<Economics loanEvidence={null} />);
     expect(html).not.toContain("17 USDC fee");
     expect(html).toContain('<th scope="row">Closed during an auction, or frozen</th>');
+    expect(html).toContain("If a bidder takes part in the auction, the buyer gets fewer shares or none.");
     expect(html).not.toContain("Liquidated");
     expect(html).not.toContain("4.14\u00d7");
   });

@@ -67,7 +67,8 @@ export default function Economics({
           </tbody>
         </table>
         <p>
-          Frozen shares arrive only after the issuer lifts the freeze. The
+          If a bidder takes part in the auction, the buyer gets fewer shares or
+          none. Frozen shares arrive only after the issuer lifts the freeze. The
           results leave out the cost of tying up the cash, and a real sale price
           could differ.
         </p>
