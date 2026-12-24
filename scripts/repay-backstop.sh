@@ -88,7 +88,7 @@ rpc_latest_ledger() {
 wait_rpc_ledger() {
   local target=$1 seq deadline=$((SECONDS + 180))
   while :; do
-    if seq=$(rpc_latest_ledger 2>/dev/null) && [ "$seq" -ge "$target" ]; then return 0; fi
+    if seq=$(PERIHELION_READ_RETRY_ATTEMPTS=1 rpc_latest_ledger 2>/dev/null) && [ "$seq" -ge "$target" ]; then return 0; fi
     if [ "$SECONDS" -ge "$deadline" ]; then
       echo "RPC did not reach ledger $target within 180 seconds" >&2
       return 1

@@ -359,5 +359,27 @@ except TimeoutError:
     print(len(calls), int(now[0]))')
 check "python 30 second timeouts: $py_waits" test "$py_waits" = "2 61"
 
+# A loop that already repeats a read asks once per round.
+calls_of() { # FILE FUNCTION: run a production loop for three rounds
+  local file=$1 fn=$2
+  (
+    RECEIPT_RETRIES=3 READ_RETRIES=3 READ_DELAY=0 NETWORK=fixture RPC="$URL/rpc" HORIZON="$URL"
+    sleep() { SECONDS=$((SECONDS + 100)); }
+    eval "$(sed -n "/^horizon_latest_close() {\$/,/^}\$/p" "$SCRIPTS/testnet/gate_a.sh")"
+    for name in rpc_call rpc_latest_ledger "$fn"; do eval "$(sed -n "/^$name() {\$/,/^}\$/p" "$SCRIPTS/$file")"; done
+    "$fn" 5 >/dev/null 2>&1
+  )
+}
+printf '{"fail":99}\n' >"$TMP/state.json"
+for loop in demo-issuer.sh:horizon_latest_close_retry demo-keeper.sh:horizon_latest_close_retry demo-quote.sh:chain_now \
+  demo-issuer.sh:wait_rpc_ledger demo-keeper.sh:wait_rpc_ledger demo-quote.sh:wait_rpc_ledger repay-backstop.sh:wait_rpc_ledger; do
+  http_reset
+  calls_of "${loop%%:*}" "${loop#*:}"
+  check "$loop asks once per round" test "$(http_requests)" = 3
+done
+stellar_reset
+STELLAR_MODE=permanent calls_of testnet/health.sh view
+check "health.sh view asks once per round" test "$(stellar_calls)" = 3
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

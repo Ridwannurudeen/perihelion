@@ -461,7 +461,7 @@ rpc_call() {
 chain_now() {
   local attempt
   for attempt in $(seq 1 "$RECEIPT_RETRIES"); do
-    if rpc_call getHealth 2>/dev/null | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["result"]["latestLedgerCloseTime"]))' 2>/dev/null; then return 0; fi
+    if PERIHELION_READ_RETRY_ATTEMPTS=1 rpc_call getHealth 2>/dev/null | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["result"]["latestLedgerCloseTime"]))' 2>/dev/null; then return 0; fi
     sleep 1
   done
   echo "could not read the latest ledger" >&2
@@ -471,7 +471,7 @@ chain_now() {
 wait_rpc_ledger() {
   local deadline=$((SECONDS + 180)) seq
   while :; do
-    seq=$(rpc_call getLatestLedger 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["sequence"])' 2>/dev/null) || seq=0
+    seq=$(PERIHELION_READ_RETRY_ATTEMPTS=1 rpc_call getLatestLedger 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["sequence"])' 2>/dev/null) || seq=0
     [ "$seq" -lt "$1" ] || return 0
     [ "$SECONDS" -lt "$deadline" ] || { echo "RPC did not reach ledger $1" >&2; return 1; }
     sleep 0.5

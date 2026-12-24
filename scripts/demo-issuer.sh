@@ -772,7 +772,7 @@ wait_rpc_ledger() {
   local target=$1 seq attempt deadline=$((SECONDS + 180)) delay=0.5
   [ "$NETWORK" = local ] || delay=1
   while :; do
-    if seq=$(rpc_latest_ledger 2>/dev/null) && [[ $seq =~ ^[0-9]+$ ]] && [ "$seq" -ge "$target" ]; then
+    if seq=$(PERIHELION_READ_RETRY_ATTEMPTS=1 rpc_latest_ledger 2>/dev/null) && [[ $seq =~ ^[0-9]+$ ]] && [ "$seq" -ge "$target" ]; then
       return 0
     fi
     if [ "$SECONDS" -ge "$deadline" ]; then
@@ -800,7 +800,7 @@ print(closed)' "$seq"
 horizon_latest_close_retry() {
   local attempt out
   for attempt in $(seq 1 "${RECEIPT_RETRIES:-15}"); do
-    if out=$(horizon_latest_close 2>/dev/null) && [ -n "$out" ]; then
+    if out=$(PERIHELION_READ_RETRY_ATTEMPTS=1 horizon_latest_close 2>/dev/null) && [ -n "$out" ]; then
       printf '%s\n' "$out"
       return 0
     fi

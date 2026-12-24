@@ -77,7 +77,7 @@ Q4W_LOCK_SECONDS=$((17 * 24 * 60 * 60))
 
 FAILS=0
 WARNINGS=0
-READ_RETRIES=${PERIHELION_RECEIPT_RETRIES:-5}
+READ_RETRIES=${PERIHELION_RECEIPT_RETRIES:-15}
 READ_DELAY=${PERIHELION_RECEIPT_DELAY:-1}
 
 fail() { printf 'FAIL  %s\n' "$1"; FAILS=$((FAILS + 1)); }
@@ -90,7 +90,7 @@ view() {
   shift
   err=$(mktemp) || return 1
   for attempt in $(seq 1 "$READ_RETRIES"); do
-    if out=$(read_retry "$S" contract invoke "${NET[@]}" --source "$KEY_PREFIX-admin" --send=no --id "$id" -- "$@" 2>"$err"); then
+    if out=$("$S" contract invoke "${NET[@]}" --source "$KEY_PREFIX-admin" --send=no --id "$id" -- "$@" 2>"$err"); then
       rm -f "$err"
       printf '%s\n' "$out"
       return 0
@@ -500,7 +500,7 @@ if [ "$note_state_ok" = 1 ] && [ "$queue_ok" = 1 ]; then
   queue_ok=0
   queue_err=$(mktemp) || exit 1
   for attempt in $(seq 1 "$READ_RETRIES"); do
-    if queue_out=$(read_retry "$S" contract read "${NET[@]}" --id "$POOL" --key-xdr "$queue_key" --durability temporary --output json 2>"$queue_err"); then
+    if queue_out=$("$S" contract read "${NET[@]}" --id "$POOL" --key-xdr "$queue_key" --durability temporary --output json 2>"$queue_err"); then
       queue_ok=1
       break
     fi
@@ -769,7 +769,7 @@ for entry in "${contract_entries[@]}"; do
   expiry_entries+=("instance|$entry_name|$entry_address")
   code_hash=""
   for attempt in $(seq 1 "$READ_RETRIES"); do
-    code_hash=$(read_retry "$S" contract info hash "${NET[@]}" --id "$entry_address" 2>/dev/null | grep -oE '[0-9a-f]{64}' | head -n1 || true)
+    code_hash=$("$S" contract info hash "${NET[@]}" --id "$entry_address" 2>/dev/null | grep -oE '[0-9a-f]{64}' | head -n1 || true)
     if [[ $code_hash =~ ^[0-9a-f]{64}$ ]]; then break; fi
     if [ "$attempt" -lt "$READ_RETRIES" ]; then sleep "$READ_DELAY"; fi
   done
