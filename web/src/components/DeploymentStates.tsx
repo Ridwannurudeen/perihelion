@@ -200,10 +200,12 @@ export function ReadinessStrip({ readiness }: { readiness: MarketReadiness }) {
         </strong>
       </div>
       <div className="readiness-item">
-        <span className="eyebrow">Completed demo</span>
+        <span className="eyebrow">Demo loans</span>
         <strong className={`readiness-value state-demo-${readiness.demo.status}`}>
           {readiness.demo.status === "recorded"
-            ? "recorded"
+            ? readiness.demo.redemptionPending
+              ? "recorded, redemption pending"
+              : "recorded"
             : readiness.demo.status === "pending"
               ? "pending"
               : "unknown"}

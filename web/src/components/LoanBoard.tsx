@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import type { LoanEntry, LoanSnapshot } from "../lib/chain";
 import type { Deployment, LoanRef } from "../lib/deployment";
 import { auctionTerms, formatBps } from "../lib/auction";
+import { embeddedLoanEvidence, parseLoanEvidence } from "../lib/loan-evidence";
 import {
   formatAmount as formatTokenAmount,
   formatInteger,
@@ -349,6 +350,7 @@ export function TrackLoanForm({
 }: {
   onTrackLoan: (escrow: string) => string | null;
 }) {
+  const loanEvidence = useMemo(() => parseLoanEvidence(embeddedLoanEvidence()), []);
   const [trackInput, setTrackInput] = useState("");
   const [trackError, setTrackError] = useState<string | null>(null);
 
@@ -368,7 +370,18 @@ export function TrackLoanForm({
       <Field
         label="Track an escrow"
         htmlFor="track-loan"
-        hint="Any covered-escrow contract id on this deployment can be read here."
+        hint={
+          <>
+            This list does not show every loan.{" "}
+            {loanEvidence.evidence?.network === "testnet" ? (
+              <>
+                The frozen and the taken-back loan are on the{" "}
+                <a href="/app?loan=frozen">loan evidence page</a>.{" "}
+              </>
+            ) : null}
+            Any covered-escrow contract id on this deployment can be read here.
+          </>
+        }
         error={trackError}
       >
         <div className="input-with-button">
@@ -430,7 +443,7 @@ export function LoanBoard({
         <div className="rail-head">
           <div>
             <div className="eyebrow">Positions</div>
-            <h2>Covered loans</h2>
+            <h2>Listed loans</h2>
           </div>
           <span className="count-badge">{loanRefs.length}</span>
         </div>

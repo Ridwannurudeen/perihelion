@@ -236,4 +236,49 @@ describe("status page plan and evidence states", () => {
     expect(render(null)).toContain("After the request");
     expect(render(null)).not.toContain("paid buyer loans");
   });
+
+  it("names the requested redemption, its ledger and the open check while it is pending", () => {
+    const data = JSON.parse(JSON.stringify(TESTNET_LOAN_EVIDENCE));
+    const loan = data.loans.liquidated;
+    const request = loan.steps.find(
+      (step: { kind: string }) => step.kind === "redeem_request",
+    );
+    const notCompletion = (item: { kind?: string; step?: string }) =>
+      item.kind !== "redeem_complete" && item.step !== "redeem_complete";
+    loan.steps = loan.steps.filter(notCompletion);
+    loan.flows = loan.flows.filter(notCompletion);
+    loan.net.bidder.amounts.GATED = "0";
+    loan.net.cover = {
+      label: "Redemption pool",
+      amounts: { USDC: "0", GATED: "19.8" },
+    };
+    loan.redemption = {
+      status: "pending",
+      requestTx: request.txHash,
+      readyLedger: request.ledger + 17_280,
+      earliestCompletionTime: "2026-12-21T15:00:00Z",
+    };
+    data.verifier.demo = {
+      ...data.verifier.demo,
+      result: "PENDING",
+      checks: { passed: 1, total: 2 },
+      pending: ["redemption_completion"],
+    };
+    const html = renderToStaticMarkup(
+      createElement(Status, {
+        rawEvidence: null,
+        rawDeployment: DEPLOYMENT,
+        rawLoanEvidence: data,
+        marketFile: "fresh.json",
+      }),
+    );
+    expect(html).toContain("About 21 Dec 2026 at 15:00:00 UTC");
+    expect(html).toContain(
+      `Complete the redemption requested on 20 Dec 2026 at 15:00:00 UTC. It can be paid from ledger ${request.ledger + 17_280}.`,
+    );
+    expect(html).not.toContain("After the request");
+    expect(html).toContain(
+      "Repaid and liquidated loans: 1 of 2 checks passed, and the redemption is still open. Frozen and taken-back loans: 1 of 1 passed.",
+    );
+  });
 });

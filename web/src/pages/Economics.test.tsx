@@ -39,13 +39,15 @@ describe("economics page", () => {
 
   it("says the paid loans ran on testnet only when the public file has them", () => {
     const local = renderToStaticMarkup(<Economics loanEvidence={paidFixture} />);
-    expect(local).toContain("Public test loans are next.");
+    expect(local).toContain(
+      "Four paid loans were opened on Stellar testnet on 24 December 2026. We show their results only once all four are finished and checked.",
+    );
     const shown = renderToStaticMarkup(
       <Economics loanEvidence={{ ...withoutNote, network: "testnet" }} />,
     );
     expect(shown).toContain("Four paid loans have run on Stellar testnet.");
     expect(shown).toContain('href="/app?loan=paid"');
-    expect(shown).not.toContain("Public test loans are next.");
+    expect(shown).not.toContain("only once all four are finished");
   });
 
   it("uses the same terms and fee as the recorded paid loans", () => {

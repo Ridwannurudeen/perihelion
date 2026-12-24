@@ -51,7 +51,7 @@ const WHY_IT_MATTERS: Record<LoanEnding, string> = {
   frozen:
     "The shares could not move, so nobody could sell them to repay the loan. It closed anyway, because the buyer's cash was locked before the loan started.",
   clawback:
-    "The shares were gone, so there was nothing to sell. It closed anyway, because the buyer's cash was locked before the loan started.",
+    "The shares were gone, so there was nothing to sell. It closed anyway, because the buyer's cash was locked before the loan started. Another loan was open at the time, and the take-back did not touch it.",
 };
 
 const KEY_STEP: Record<LoanEnding, StepKind> = {
@@ -178,15 +178,15 @@ function plainStepLabel(loan: LoanEvidenceRecord, step: LoanStep): string {
     case "authorize":
       return step.label.toLowerCase().includes("bidder")
         ? "The issuer approves the bidder to hold the shares"
-        : "The issuer approves this loan's account to hold the shares";
+        : "The issuer's controller contract approves this loan's account to hold the shares. Anyone can ask it to";
     case "borrow":
       return `The borrower puts in ${collateral} shares and receives ${borrowed} USDC`;
     case "repay":
       return `The borrower repays the loan and takes back the ${collateral} shares`;
     case "price":
-      return "The mock price of the shares drops";
+      return "We lower the mock price of the loan receipt";
     case "auction":
-      return "A liquidation auction starts for the shares";
+      return "A liquidation auction starts for the loan receipt";
     case "bidder_supply": {
       const supply = loan.flows.find(
         (flow) => flow.step === "bidder_supply" && flow.unit === "USDC",
@@ -199,7 +199,10 @@ function plainStepLabel(loan: LoanEvidenceRecord, step: LoanStep): string {
       return "The bidder buys at the auction and takes over part of the debt";
     case "settle": {
       if (loan.ending !== "liquidated") {
-        return "A separate test account closes the loan. The locked cash repays the lenders.";
+        const topUp = netOf(loan, "stranger", "USDC");
+        return isNegativeAmount(topUp)
+          ? `The loan is due. A separate test account closes it. The locked ${reserve} USDC, plus ${short(topUp)} USDC from that account, repay the lenders.`
+          : "The loan is due. A separate test account closes it, and the locked cash repays the lenders.";
       }
       const paid = short(netOf(loan, "buyer", "USDC"));
       const moved = factAmount(loan, "backstopAbsorbed");
@@ -307,6 +310,13 @@ function formatNetLine(
   return parts.length > 0 ? parts.join(", ") : "0";
 }
 
+/** The records call the account that closes the loan the stranger. It is one of ours. */
+function plainRecordLabel(label: string): string {
+  return label
+    .replace(/\bStranger\b/g, "Separate test account")
+    .replace(/\bstranger\b/g, "separate test account");
+}
+
 function partyLabel(party: PartyKey): string {
   switch (party) {
     case "borrower":
@@ -368,7 +378,7 @@ function costLine(loan: LoanEvidenceRecord): string {
       const moved = short(backstopAbsorbed);
       const debt = isZeroAmount(backstopAbsorbed)
         ? ""
-        : ` The locked cash repaid only its part of the debt, ${buyerNet} USDC. The ${moved} USDC still owed moved to Blend's backstop, the pool's safety fund, which took on the debt but did not pay it in this loan. For the lenders, this means the backstop now owes their pool that ${moved} USDC, and they lose it if the backstop cannot pay.`;
+        : ` The locked cash repaid only its part of the debt, ${buyerNet} USDC. The ${moved} USDC still owed moved to Blend's backstop, the pool's safety fund, which took on the debt but did not pay it in this loan. After the closing the backstop owed the lenders' pool that ${moved} USDC. If a backstop cannot pay, the lenders lose it.`;
       return `The buyer paid ${reserve} USDC and got back ${buyerReturned} USDC and ${buyerShares} shares. The borrower gave up ${collateral} shares and kept ${borrowed} USDC.${openFor}${debt}`;
     }
     case "frozen": {
@@ -484,7 +494,8 @@ function LoanPanel({
         {isZeroAmount(factAmount(loan, "backstopAbsorbed"))
           ? null
           : "The debt that moved to the backstop comes from the pool's bad-debt record in the closing receipt, converted to USDC at the pool's debt rate in the same receipt. "}
-        The shares are test shares (GATED). No real issuer, buyer or lender took
+        The shares are test shares (GATED)
+        {isLocal ? "" : ", shown as TGATE on Stellar Expert"}. No real issuer, buyer or lender took
         part. No outside audit was done. Exported{" "}
         <time dateTime={evidence.exportedAt}>
           {formatTime(evidence.exportedAt)}
@@ -523,7 +534,9 @@ function LoanPanel({
                     ) : null}
                   </div>
                   <p className="loan-step-meta">
-                    <span className="loan-step-technical">{step.label}</span>
+                    <span className="loan-step-technical">
+                      {plainRecordLabel(step.label)}
+                    </span>
                     <span aria-hidden="true"> · </span>
                     <time dateTime={step.time}>{formatTime(step.time)}</time>
                     <span aria-hidden="true"> · </span>
@@ -557,7 +570,7 @@ function LoanPanel({
       <section className="loan-section" aria-labelledby="loan-net-title">
         <div className="loan-section-head">
           <h2 id="loan-net-title">Who paid and who received</h2>
-          <p>Net result for each party, in each unit.</p>
+          <p>Net result of the steps above for each party, in each unit.</p>
         </div>
         <div className="loan-table-scroll">
           <table className="loan-table">
@@ -650,7 +663,9 @@ function LoanPanel({
                 <span className="loan-role-name">{roleLabel(role.role)}</span>
                 <code title={role.address}>{role.address}</code>
                 {role.note ? (
-                  <span className="loan-role-note">{role.note}</span>
+                  <span className="loan-role-note">
+                    {plainRecordLabel(role.note)}
+                  </span>
                 ) : null}
               </li>
             ))}

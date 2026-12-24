@@ -28,7 +28,7 @@ const transactions = [
   ],
   [
     "Issuer control",
-    "An outside account approved a registered escrow once on the test asset using a stand-in cover. After an issuer freeze only the issuer can lift it, and the loan can still be settled. That testnet run used an earlier issuer controller build, before the issuer-only rule; the current build was tested locally. The issuer later regained admin control.",
+    "An outside account approved a registered escrow once on the test asset using a stand-in cover. After an issuer freeze only the issuer can lift it, and the loan can still be settled. That testnet run used an earlier issuer controller build, before the issuer-only rule; the current build runs on our newer testnet market. The issuer later regained admin control.",
     "47dfb1240c82b7f5c936afd63d4264af07f2f4a8d81d643dd8f28baf64ee50bf",
   ],
   [
@@ -218,7 +218,10 @@ export default function Status({
           return [key, "The cover, governor and escrow contracts are on Stellar testnet."];
         }
         if (key === "authorization") {
-          return [key, "The issuer approved the cover and each loan account."];
+          return [
+            key,
+            "The issuer approved the cover. Its controller contract then approved each loan's account.",
+          ];
         }
       }
       const exported =
@@ -248,6 +251,26 @@ export default function Status({
     loanEvidence.evidence?.loans.liquidated.steps.some(
       (step) => step.kind === "redeem_complete",
     );
+
+  const verifier = publicLoanEvidence ? loanEvidence.evidence?.verifier : null;
+  const verifierResults = verifier
+    ? [
+        `Repaid and liquidated loans: ${verifier.demo.checks.passed} of ${verifier.demo.checks.total} checks passed${
+          verifier.demo.pending ? ", and the redemption is still open" : ""
+        }.`,
+        `Frozen and taken-back loans: ${verifier.issuer.checks.passed} of ${verifier.issuer.checks.total} passed.`,
+        verifier.quote
+          ? `Paid buyer loans: ${verifier.quote.checks.passed} of ${verifier.quote.checks.total} passed.`
+          : "",
+      ].join(" ")
+    : null;
+  const liquidated = publicLoanEvidence
+    ? loanEvidence.evidence?.loans.liquidated
+    : undefined;
+  const redemption = liquidated?.redemption;
+  const redemptionRequest = liquidated?.steps.find(
+    (step) => step.kind === "redeem_request",
+  );
 
   const statesTable = (
     <table>
@@ -349,7 +372,7 @@ export default function Status({
       <p>
         {opening}{" "}
         {publicLoanEvidence
-          ? `Every step and its transaction is on the loan evidence page.${paidLoans ? ` ${paidLoans}` : ""}`
+          ? `The four endings and their main transactions are on the loan evidence page. The other loans we ran are listed in docs/testnet/covered-market.md.${paidLoans ? ` ${paidLoans}` : ""}`
           : "Each demo loan uses 20 test shares and a 17 USDC loan. The buyer locks 20 USDC, or 17 in the taken-back loan. Results appear here with their transactions."}
       </p>
       {!evidence.loaded ? (
@@ -446,7 +469,7 @@ export default function Status({
           token movements and current chain state.{" "}
           {testnetRunRecorded
             ? "This recorded testnet run has been checked that way."
-            : "The loan evidence file records the result for each run."}
+            : verifierResults}
         </p>
       ) : null}
       {loanEvidence.available && (evidence.loaded || !publicLoanEvidence) ? (
@@ -498,10 +521,17 @@ export default function Status({
     ]);
   }
   if (!redemptionDone) {
-    planRows.push([
-      "After the request",
-      "Complete the redemption about 24 hours after the redemption request, once 17,280 ledgers have passed. The ledger count determines readiness, so the exact time can change.",
-    ]);
+    planRows.push(
+      redemption && redemptionRequest
+        ? [
+            `About ${unlockTimeLabel(redemption.earliestCompletionTime)}`,
+            `Complete the redemption requested on ${unlockTimeLabel(redemptionRequest.time)}. It can be paid from ledger ${redemption.readyLedger}. The ledger count decides, so the time can change.`,
+          ]
+        : [
+            "After the request",
+            "Complete the redemption about 24 hours after the redemption request, once 17,280 ledgers have passed. The ledger count determines readiness, so the exact time can change.",
+          ],
+    );
   }
   const planSection =
     planRows.length > 0 ? (

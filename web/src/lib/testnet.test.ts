@@ -271,6 +271,7 @@ describe("market readiness states", () => {
     expect(demo({ ...withoutNote, network: "testnet" })).toEqual({
       status: "recorded",
       detail: "4 covered loans have run on Stellar testnet.",
+      redemptionPending: false,
     });
     expect(demo(loanEvidenceFixture).status).toBe("pending");
     expect(demo(null).status).toBe("pending");

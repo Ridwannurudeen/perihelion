@@ -262,7 +262,9 @@ export default function Landing({
         <div>
           <p>
             To get the shares at a discount. Think of a dealer already allowed
-            to hold them.
+            to hold them. In October 2026 RedStone counted $3.56 billion of
+            real-world assets on Stellar. Only $4.2 million was lending
+            collateral. <a href="/market#gap">Sources</a>
           </p>
           <dl className="deal">
             <div>

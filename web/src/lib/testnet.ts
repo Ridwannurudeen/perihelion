@@ -453,6 +453,8 @@ export interface MarketReadiness {
   demo: {
     status: "pending" | "recorded" | "unknown";
     detail: string;
+    /** The loans are recorded, but a requested redemption is not paid out yet. */
+    redemptionPending?: boolean;
   };
   /** The single next unmet condition, or null when ready to originate. */
   nextCondition: string | null;
@@ -693,7 +695,13 @@ export function deriveMarketReadiness(input: {
   const loanCount = coveredLoanCount(input.loanEvidence);
   const demo: MarketReadiness["demo"] =
     deployment.network === "testnet" && loanCount.source === "loan-evidence"
-      ? { status: "recorded", detail: publicLoanSentence(loanCount.publicLoans) }
+      ? {
+          status: "recorded",
+          detail: publicLoanSentence(loanCount.publicLoans),
+          redemptionPending:
+            input.loanEvidence?.evidence?.loans.liquidated.redemption?.status ===
+            "pending",
+        }
       : derivedDemo;
 
   return {

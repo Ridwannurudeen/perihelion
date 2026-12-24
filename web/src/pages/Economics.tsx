@@ -43,7 +43,7 @@ export default function Economics({
               <a href="/app?loan=paid">See their results</a>
             </>
           ) : (
-            "The paid version has run on a local network. Public test loans are next."
+            "The paid version has run on a local network. Four paid loans were opened on Stellar testnet on 24 December 2026. We show their results only once all four are finished and checked."
           )}
         </p>
         <table>

@@ -277,7 +277,7 @@ export default function Docs({
                 loan can still be settled.{" "}
                 {marketFile === "fresh.json"
                   ? "Its first testnet run used an earlier build and a stand-in cover. The current build runs on our testnet market and has approved the real cover."
-                  : "Its testnet run used an earlier build, before that rule, and a stand-in cover; the current build was tested locally."}
+                  : "Its testnet run used an earlier build, before that rule, and a stand-in cover; the current build runs on our newer testnet market."}
               </td>
             </tr>
             <tr>

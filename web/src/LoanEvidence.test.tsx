@@ -175,18 +175,23 @@ describe("loan evidence screen", () => {
     // Plain step names come from amounts in the file, with the technical
     // label kept as small secondary text.
     expect(text).toContain("The buyer locks 20 USDC for this loan");
-    expect(text).toContain("The issuer approves this loan's account to hold the shares");
+    expect(text).toContain(
+      "The issuer's controller contract approves this loan's account to hold the shares. Anyone can ask it to",
+    );
     expect(text).toContain("The borrower puts in 20 shares and receives 17 USDC");
     expect(text).toContain("The issuer freezes the shares");
     expect(text).toContain(
-      "A separate test account closes the loan. The locked cash repays the lenders.",
+      "The loan is due. A separate test account closes it, and the locked cash repays the lenders.",
     );
     expect(text).toContain("The buyer takes back the unused 3.00 USDC");
     expect(text).toContain("The issuer lifts the freeze");
     expect(text).toContain("The buyer receives the 20 shares");
     for (const step of base.loans.frozen.steps) {
-      expect(text).toContain(step.label);
+      expect(text).toContain(
+        step.label.replace("Stranger", "Separate test account"),
+      );
     }
+    expect(text).not.toMatch(/stranger/i);
 
     // The key step is marked once, in the list.
     const keyIndex = keyStepIndex("frozen");
@@ -251,7 +256,7 @@ describe("loan evidence screen", () => {
       "The locked cash repaid only its part of the debt, 0.16 USDC. The 0.68 USDC still owed moved to Blend's backstop, the pool's safety fund, which took on the debt but did not pay it in this loan.",
     );
     expect(liquidated).toContain(
-      "For the lenders, this means the backstop now owes their pool that 0.68 USDC, and they lose it if the backstop cannot pay.",
+      "After the closing the backstop owed the lenders' pool that 0.68 USDC. If a backstop cannot pay, the lenders lose it.",
     );
     expect(liquidated).toContain(
       "A separate test account closes the loan. The locked cash repays 0.16 USDC of the debt, and Blend's backstop takes on the 0.68 USDC still owed.",
@@ -269,6 +274,8 @@ describe("loan evidence screen", () => {
     expect(liquidated).not.toMatch(/safety fund covered|absorbed|locked cash repays the lenders/i);
     expect(liquidated).not.toContain("The lenders were repaid in full.");
     expect(liquidated).toContain("The issuer approves the bidder to hold the shares");
+    expect(liquidated).toContain("We lower the mock price of the loan receipt");
+    expect(liquidated).toContain("A liquidation auction starts for the loan receipt");
     expect(liquidated).toContain(
       `The bidder puts up ${base.loans.liquidated.flows.find((flow) => flow.step === "bidder_supply")!.amount} USDC for the auction`,
     );
@@ -287,7 +294,7 @@ describe("loan evidence screen", () => {
       "The issuer took the shares back, a separate test account closed the loan, and the lenders were repaid.",
     );
     expect(clawback).toContain(
-      "The shares were gone, so there was nothing to sell. It closed anyway, because the buyer's cash was locked before the loan started.",
+      "The shares were gone, so there was nothing to sell. It closed anyway, because the buyer's cash was locked before the loan started. Another loan was open at the time, and the take-back did not touch it.",
     );
     expect(clawback).toContain(
       "The buyer lost 17 USDC and got no shares.",
@@ -302,6 +309,11 @@ describe("loan evidence screen", () => {
       `A separate test account paid less than 0.01 USDC to close the loan. That is the interest for a loan that lasted ${durationFromFile("clawback")}.`,
     );
     expect(clawback).toContain("A holder funds the account that will close the loan");
+    expect(clawback).toContain(
+      "The loan is due. A separate test account closes it. The locked 17 USDC, plus less than 0.01 USDC from that account, repay the lenders.",
+    );
+    expect(clawback).toContain("Funded the separate test account");
+    expect(clawback).not.toMatch(/stranger/i);
     expect(clawback).toContain(
       `The issuer takes back the ${factAmount("clawback", "sharesTakenBack")} shares`,
     );

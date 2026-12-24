@@ -91,6 +91,9 @@ describe("landing links", () => {
     expect(html).toContain(
       "If the issuer takes the shares back, the buyer loses about 850 USDC and the fee does not cover it.",
     );
+    expect(html).toContain(
+      "In October 2026 RedStone counted $3.56 billion of real-world assets on Stellar. Only $4.2 million was lending collateral.",
+    );
     const actions = actionsOf(html);
     expect((actions.match(/<a /g) ?? []).length).toBe(2);
     expect(actions).toContain(

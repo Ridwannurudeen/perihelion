@@ -19,10 +19,6 @@ export default function How({
           those shares as collateral, and the shares stay outside the lending
           pool.
         </p>
-        <p className="page-caveats">
-          Test assets, a mock price, and our own accounts. No outside audit; AI
-          agents reviewed earlier code. No real issuer, buyer or lender yet.
-        </p>
       </section>
       <section id="steps">
         <h2>Six steps</h2>
