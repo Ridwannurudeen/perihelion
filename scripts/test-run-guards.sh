@@ -407,6 +407,10 @@ check "an auction somebody else started is used" is "0 1"
 pool_sim auction=700
 backstop
 check "what a late fill leaves behind is auctioned again" is "0 3"
+pool_sim auction=610
+backstop
+check "an auction that is about to lose its last debt is left to do so" is "0 3"
+check "so no debt is taken without repaying it" grep -q '"usdcPaid": "4250001"' <(backstop_record)
 pool_sim auction=550
 backstop
 check "a worthless auction is cleared and a new one repaid" is "0 3"
