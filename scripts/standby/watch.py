@@ -4,7 +4,8 @@
 Loop C asks whether Blend would stop the pool. Loop A takes a loan out of Blend
 when a position in the pool is auctioned or in default, the pool is stopped, or
 the cushion of the loan is thin. It knows the accounts of the pool from the
-pool's own events and keeps them in a file, because RPC forgets old events.
+pool's own events and keeps them in a file, because RPC forgets old events. An
+account whose events were gone before the first pass stays unknown.
 
 Read-only by default. With --send it sends only allowed calls for escrows that
 the standby factory confirms. A simulated leave_blend that asks for the buyer's
@@ -529,7 +530,7 @@ def main():
     try:
         found = chain.events_pool_users()
         remember(user_store, found)
-        cfg["users"] += found
+        cfg["users"] = list(dict.fromkeys(cfg["users"] + found))
     except (ChainError, OSError) as error:
         scan_failed = True
         print(f"watch ALARM: account scan failed, new borrowers may be missing: {error}")

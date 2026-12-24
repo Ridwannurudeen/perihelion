@@ -831,7 +831,7 @@ esac
 EOF
   chmod +x "$dir/stellar-fake"
   python3 - "$HERE" "$dir/stellar-fake" <<'PY'
-import http.server, json, sys, threading
+import contextlib, http.server, io, json, os, sys, tempfile, threading
 here, stellar = sys.argv[1:]
 sys.path.insert(0, here)
 import watch
@@ -1006,6 +1006,43 @@ class FailedSend(Pass):
             raise watch.ChainError("send", "transaction submission failed")
 
 on_sale = lambda user: user == stranger
+
+# The whole program: an account nobody listed borrows and is put up for auction.
+class OneEscrow(Pass):
+    def view(self, section, contract, fn, args=None):
+        return args[1] == escrow if fn == "is_escrow" else super().view(section, contract, fn, args)
+class Live(watch.Chain):
+    offline = OneEscrow(auction=lambda user: user == newcomer)
+    def __getattribute__(self, name):
+        if name in ("view", "positions", "has_auction", "simulate", "send"):
+            return getattr(Live.offline, name)
+        return super().__getattribute__(name)
+state_dir = tempfile.mkdtemp()
+def program(*argv):
+    os.environ.update({
+        "SBY_WATCH_CONFIG": json.dumps({**cfg, "network": "local", "state_dir": state_dir, "root": state_dir}),
+        "SBY_WATCH_STELLAR": stellar, "SBY_WATCH_RPC": f"http://127.0.0.1:{server.server_port}",
+        "SBY_WATCH_PASSPHRASE": "pass", "SBY_WATCH_KEY": "key"})
+    real, sys.argv, out = watch.Chain, ["watch.py", *argv], io.StringIO()
+    watch.Chain = Live
+    try:
+        with contextlib.redirect_stdout(out):
+            watch.main()
+        return 0, out.getvalue()
+    except SystemExit as stop:
+        return stop.code, out.getvalue()
+    finally:
+        watch.Chain = real
+scan = event_pages[""]["events"]
+scan.append({"contractId": escrow, "topicJson": [{"symbol": "standby_opened"}, {"address": escrow}, {"address": newcomer}]})
+code, out = program()
+check("watch.py sees the auction of an account nobody listed",
+      code == 1 and "ALARM" not in out and f"would call escrow {escrow} leave_blend({newcomer})" in out, f"{code} {out}")
+scan.clear()
+code, out = program("--send")
+check("watch.py still knows that account when RPC has dropped its events",
+      code == 0 and "ALARM" not in out and Live.offline.sent == ["leave_blend"], f"{code} {out}")
+
 p = FailedSend(auction=on_sale)
 result, logs = run(p)
 check("watch simulates and sends again at once after a failed send",
@@ -1242,6 +1279,7 @@ loans_late_resume_test() (
   standby_latest_close() { echo "$CLOCK iso 1"; }
   save_progress() { :; }
   journal_tx_info() { [ "$1" != S2_open ] || printf 'signed\x1f%064d\n' 1; }
+  resume_prior_tx() { [ "$1" = S2_open ]; }
   CLOCK=1000
   setup_terms
   S1_OPEN_TX=landed
@@ -1251,6 +1289,36 @@ loans_late_resume_test() (
     echo "due times after a late resume: S1 $S1_DUE (open) S2 $S2_DUE (signed) S3 $S3_DUE S5 $S5_DUE (not sent)"
     exit 1
   }
+)
+
+# An opening that was signed but can never land is replaced by a new one, so it
+# needs a new due time and the pool check like any other opening.
+loans_dead_open_test() (
+  loans_functions setup_terms loan_open || exit 1
+  eval "$(sed -n '/^journal_tx_info() {/,/^}/p; /^resume_prior_tx() {/,/^}/p' "$ROOT/scripts/demo-lib.sh")"
+  fail() { echo "stopped: $*"; exit 1; }
+  RUN_DIR=$1 PERIHELION_JOURNAL=$1/journal.jsonl NETWORK=local
+  mkdir -p "$1"
+  local h
+  h=$(printf 'a%.0s' $(seq 64))
+  echo "{\"label\":\"S1_open\",\"action\":\"tx_signed\",\"hash\":\"$h\"}" >"$PERIHELION_JOURNAL"
+  tx_recover_unknown() {
+    echo "{\"label\":\"$1\",\"action\":\"tx_failed\",\"hash\":\"$2\"}" >>"$PERIHELION_JOURNAL"
+    return 3
+  }
+  for X in S1 S2 S3 S4 S5; do printf -v "SBY_${X}_DUE_SECONDS" 300; printf -v "SBY_${X}_GRACE_SECONDS" 6; printf -v "SBY_${X}_DELIVER_SECONDS" 8; done
+  SBY_GRACE_SECONDS=6 SBY_DELIVER_SECONDS=8 SBY_S4_CLOSE_UTC=17:01:30 SBY_S5_CLOSE_UTC=17:01:30
+  standby_latest_close() { echo "9000 iso 1"; }
+  save_progress() { :; }
+  terms_json() { echo '{}'; }
+  loan_guarantee() { echo 0; }
+  loan_tx() { echo "sent $1 without the pool check"; exit 9; }
+  standby_preopen_check() { return 2; }
+  STANDBY_DESK=desk BUYER_KEY=b BORROWER_KEY=c NET=() S1_DUE=1300 rc=0
+  setup_terms
+  [ "$S1_DUE" = 9300 ] || { echo "the replaced opening keeps the old due time $S1_DUE"; exit 1; }
+  (loan_open S1) || rc=$?
+  [ "$rc" = 2 ] || { echo "the replaced opening ended with exit $rc, not 2"; exit 1; }
 )
 
 loans_missed_fill_test() (
@@ -1286,8 +1354,9 @@ EOF
   } >"$dir/state/standby.local.env"
   exec 8>"$dir/state/locks/active-sby-local.lock"
   flock -x 8
-  NETWORK=local SBY_LOCAL_PORT=1 SBY_STATE_DIR="$dir/state" STELLAR="$dir/stellar-fake" \
-    timeout 60 bash "$HERE/watch.sh" --send >"$dir/out" 2>&1 8>&- || rc=$?
+  NETWORK=local SBY_LOCAL_PORT=1 SBY_STATE_DIR="$dir/state" STELLAR="$dir/stellar-fake" SBY_WATCH_KEY=own-key \
+    timeout 60 bash -x "$HERE/watch.sh" --send >"$dir/out" 2>&1 8>&- || rc=$?
+  grep -qx "+ export SBY_WATCH_KEY=own-key" "$dir/out" || { echo "the caller's SBY_WATCH_KEY is ignored"; exit 1; }
   grep -qF "watch ALARM" "$dir/out" || { echo "exit $rc: $(cat "$dir/out")"; exit 1; }
 )
 
@@ -1323,6 +1392,7 @@ expect "watch --send does not wait for a running loans.sh" watch_lock_test "$TES
 expect "a refused opening ends loans.sh with its error code" loans_refused_open_test
 expect "an opening already signed is recovered before the pool is checked" loans_signed_open_test
 expect "a late resume gives loans that are not sent yet a new due time" loans_late_resume_test
+expect "an opening that can never land is replaced like a new one" loans_dead_open_test "$TEST_ROOT/deadopen"
 expect "a missed auction does not stop the other loans from closing" loans_missed_fill_test
 mkdir -p "$TEST_ROOT/replay"
 expect "verifier on the saved record and on forged ones" record_replay_tests "$TEST_ROOT/replay"

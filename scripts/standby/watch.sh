@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # One read-only pass of watch.py over this standby market. With --send, sends allowed calls for escrows the factory
-# confirms. Uses the operator key perihelion-sby-admin (never the buyer).
+# confirms. Signs with SBY_WATCH_KEY, by default perihelion-sby-admin (never the
+# buyer). While loans.sh runs, set SBY_WATCH_KEY to a funded key that loans.sh
+# does not use, or the two can take the same sequence number. With --send the
+# pass can also take S5 out of Blend before loans.sh does, which ends that run
+# without a record.
 # Exit 1: an alarm was raised, or a call is needed and --send was not given.
 #
 # Usage: NETWORK=local|testnet bash scripts/standby/watch.sh [--send]

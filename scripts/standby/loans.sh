@@ -194,13 +194,18 @@ loan_guarantee() {
 setup_terms() {
   local body now target due grace deliver
   local -a xs=(S1 S2 S3 S4 S5)
-  local X due_var open_var
+  local X due_var open_var rc
   for X in "${xs[@]}"; do
     due_var=${X}_DUE
     open_var=${X}_OPEN_TX
-    # A loan that was never signed gets new times: after a long stop its old
+    # A loan with no opening on chain gets new times: after a long stop its old
     # due time has passed, and the desk would refuse it on every rerun.
-    if [ -n "${!due_var:-}" ] && { [ -n "${!open_var:-}" ] || [ -n "$(journal_tx_info "${X}_open")" ]; }; then continue; fi
+    if [ -n "${!due_var:-}" ]; then
+      if [ -n "${!open_var:-}" ]; then continue; fi
+      rc=0
+      resume_prior_tx "${X}_open" || rc=$?
+      case "$rc" in 0) continue ;; 1) ;; *) fail "cannot recover ${X}_open" ;; esac
+    fi
     body=$(standby_latest_close) || fail "cannot read latest ledger close time"
     now=${body%% *}
     case "$X" in
