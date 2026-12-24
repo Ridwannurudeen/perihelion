@@ -1014,7 +1014,7 @@ fi
 if [ -z "${LOAN_A_BORROWER_USDC_BEFORE_REPAY:-}" ]; then
   reject_sim "Error(Contract, #1)" \
     "Loan A: stranger $STRANGER tried to call claim() on the open escrow to take its $(fmt_amt "$COLLATERAL") GATED; rejected in simulation" \
-    "$S" contract invoke "${NET[@]}" --send=no --source "$STRANGER_KEY" --id "$ESCROW1" -- claim
+    read_retry "$S" contract invoke "${NET[@]}" --send=no --source "$STRANGER_KEY" --id "$ESCROW1" -- claim
 fi
 
 if [ -z "${LOAN_A_BORROWER_USDC_BEFORE_REPAY:-}" ]; then
@@ -1052,7 +1052,7 @@ if [ -z "${LOAN_A_BORROWER_USDC_AFTER_REPAY:-}" ]; then
   fi
   reject_sim "Error(Contract, #4)" \
     "Loan A exit: buyer's claim() check has nothing left to pay because repay already returned the $(fmt_amt "$RESERVE") USDC reserve automatically; rejected in simulation" \
-    "$S" contract invoke "${NET[@]}" --send=no --source "$BUYER_KEY" --id "$ESCROW1" -- claim
+    read_retry "$S" contract invoke "${NET[@]}" --send=no --source "$BUYER_KEY" --id "$ESCROW1" -- claim
   echo "Loan A result: borrower GATED $(fmt_amt "$LOAN_A_BORROWER_GATED_BEFORE") -> $(fmt_amt "$LOAN_A_BORROWER_GATED_AFTER_REPAY"); borrower USDC spent $(fmt_amt "$((LOAN_A_BORROWER_USDC_BEFORE_REPAY - LOAN_A_BORROWER_USDC_AFTER_REPAY))") (debt $(fmt_amt "$LOAN_A_DEBT_BEFORE_REPAY")); buyer got $(fmt_amt "$LOAN_A_BUYER_RETURNED") USDC reserve back (cost 0.0000000); NOTE collateral 0.0000000, outstanding 0.0000000, Blend position empty"
   save_progress
 fi

@@ -3,6 +3,10 @@
 # cleared only when its sequence or bounds prove it cannot land and Horizon and
 # RPC both confirm the hash is absent within their authoritative retained range.
 
+# shellcheck source=read-retry.sh
+# shellcheck disable=SC1091
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/read-retry.sh"
+
 tx_signed_time() {
   local h=$1
   python3 - "$h" "${PERIHELION_JOURNAL:-}" "${JOURNAL:-}" "${STATE:-}" <<'PY'
@@ -45,20 +49,21 @@ tx_missing_everywhere() {
   [[ $h =~ ^[0-9a-f]{64}$ && $ledger =~ ^[0-9]+$ ]] || return 1
   ts=$(tx_signed_time "$h") || return 1
   body=$(mktemp) || return 1
-  code=$(curl -s -m 15 -o "$body" -w '%{http_code}' "$HORIZON/transactions/$h" 2>/dev/null) || {
+  code=$(read_retry curl -s -m 15 -o "$body" -w '%{http_code}' "$HORIZON/transactions/$h" 2>/dev/null) || {
     rm -f "$body"
     return 1
   }
   rm -f "$body"
   [ "$code" = 404 ] || return 1
   python3 - "$RPC" "$h" "$ledger" "$ts" <<'PY'
-import datetime, json, sys, urllib.request
+import datetime, json, os, sys, urllib.request
 rpc, tx_hash, horizon_ledger, signed_at = sys.argv[1:5]
+sys.path.insert(0, os.environ["PERIHELION_READ_RETRY_DIR"])
+from read_retry import read_json
 body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getTransaction", "params": {"hash": tx_hash}}).encode()
 try:
     req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
-    with urllib.request.urlopen(req, timeout=20) as response:
-        payload = json.load(response)
+    payload = read_json(req, timeout=20)
 except Exception:
     sys.exit(1)
 result = payload.get("result")
@@ -131,7 +136,7 @@ for key in ("min_time", "max_time", "min_ledger", "max_ledger"):
   if [ "$max_time" = 0 ] && [ "$max_ledger" = 0 ] && { [ -z "$source" ] || [ "$seq" = 0 ]; }; then
     return 1
   fi
-  ledger_json=$(curl -sf -m 15 "$HORIZON/ledgers?order=desc&limit=1") || return 1
+  ledger_json=$(read_retry curl -sf -m 15 "$HORIZON/ledgers?order=desc&limit=1") || return 1
   read -r now current_ledger <<<"$(printf '%s' "$ledger_json" | python3 -c '
 import datetime, json, sys
 r = json.load(sys.stdin)["_embedded"]["records"][0]
@@ -224,7 +229,7 @@ tx_new_send() {
   local source tmp rc=0 h
   source=$(command_source_value "$@") || { echo "tx new: --source is required" >&2; return 1; }
   tmp=$(mktemp -d) || return 1
-  if ! "$S" tx new "$@" --build-only >"$tmp/bare" 2>"$tmp/build.err"; then
+  if ! read_retry "$S" tx new "$@" --build-only >"$tmp/bare" 2>"$tmp/build.err"; then
     cat "$tmp/build.err" >&2
     rm -rf "$tmp"
     return 1

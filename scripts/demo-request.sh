@@ -230,7 +230,7 @@ if [ "$HOLDER_KEY_ADDR" != "$HOLDER" ]; then
 fi
 
 latest_ledger_seq() {
-  "$S" ledger latest "${NET[@]}" --output json 2>/dev/null |
+  read_retry "$S" ledger latest "${NET[@]}" --output json 2>/dev/null |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["sequence"])' | tr -d '\r'
 }
 
@@ -304,7 +304,7 @@ if [ -z "$PREV_HASH" ]; then
   # other rejection stops here without sending.
   sim_err="$PERIHELION_RECEIPTS_DIR/request-sim.err"
   journal simulation_start label=request_redeem amount="$AMOUNT" minPayout="$MIN_PAYOUT"
-  if ! "$S" contract invoke "${NET[@]}" --send=no --source "$HOLDER_KEY" --id "$COVER_TARGET" -- \
+  if ! read_retry "$S" contract invoke "${NET[@]}" --send=no --source "$HOLDER_KEY" --id "$COVER_TARGET" -- \
     request_redeem --holder "$HOLDER" --amount "$AMOUNT" --min_payout "$MIN_PAYOUT" \
     >"$PERIHELION_RECEIPTS_DIR/request-sim.out" 2>"$sim_err"; then
     if grep -qE 'Error\(Contract, #10\)|RedeemPending' "$sim_err"; then
@@ -515,7 +515,7 @@ PREMATURE_RESULT=""
 if [ "$latest_ledger" -lt "$READY_LEDGER" ]; then
   # Pending storage must still reject a replacement request.
   sim_err="$PERIHELION_RECEIPTS_DIR/request-pending-sim.err"
-  if "$S" contract invoke "${NET[@]}" --send=no --source "$HOLDER_KEY" --id "$COVER_TARGET" -- \
+  if read_retry "$S" contract invoke "${NET[@]}" --send=no --source "$HOLDER_KEY" --id "$COVER_TARGET" -- \
     request_redeem --holder "$HOLDER" --amount 1 --min_payout 0 >/dev/null 2>"$sim_err"; then
     echo "re-simulation of request_redeem unexpectedly succeeded; pending request storage not confirmed" >&2
     exit 1
@@ -526,7 +526,7 @@ if [ "$latest_ledger" -lt "$READY_LEDGER" ]; then
     exit 1
   fi
   premature_err="$PERIHELION_RECEIPTS_DIR/premature-complete.err"
-  if "$S" contract invoke "${NET[@]}" --send=no --source "$caller_key" --id "$COVER_TARGET" -- \
+  if read_retry "$S" contract invoke "${NET[@]}" --send=no --source "$caller_key" --id "$COVER_TARGET" -- \
     complete_redeem --holder "$HOLDER" >/dev/null 2>"$premature_err"; then
     echo "premature complete_redeem simulation unexpectedly succeeded for $HOLDER" >&2
     exit 1
@@ -555,10 +555,10 @@ else
   # Ready or later: do not require the premature RedeemTooEarly rejection.
   # Reconcile pending, completed or cancelled state against this exact request.
   ready_err="$PERIHELION_RECEIPTS_DIR/request-ready-sim.err"
-  if "$S" contract invoke "${NET[@]}" --send=no --source "$caller_key" --id "$COVER_TARGET" -- \
+  if read_retry "$S" contract invoke "${NET[@]}" --send=no --source "$caller_key" --id "$COVER_TARGET" -- \
     complete_redeem --holder "$HOLDER" >/dev/null 2>"$ready_err"; then
     sim_err="$PERIHELION_RECEIPTS_DIR/request-pending-sim.err"
-    if "$S" contract invoke "${NET[@]}" --send=no --source "$HOLDER_KEY" --id "$COVER_TARGET" -- \
+    if read_retry "$S" contract invoke "${NET[@]}" --send=no --source "$HOLDER_KEY" --id "$COVER_TARGET" -- \
       request_redeem --holder "$HOLDER" --amount 1 --min_payout 0 >/dev/null 2>"$sim_err"; then
       echo "re-simulation of request_redeem unexpectedly succeeded; pending request storage not confirmed" >&2
       exit 1

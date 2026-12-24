@@ -48,6 +48,9 @@ ROOT=$(cd "$DIR/../.." && pwd)
 # shellcheck source=../tx-recovery.sh
 # shellcheck disable=SC1091
 source "$DIR/../tx-recovery.sh"
+# shellcheck source=../read-retry.sh
+# shellcheck disable=SC1091
+source "$DIR/../read-retry.sh"
 RECEIPT_RETRIES=${PERIHELION_RECEIPT_RETRIES:-${PERIHELION_HORIZON_RETRIES:-15}}
 RECEIPT_DELAY=${PERIHELION_RECEIPT_DELAY:-1}
 POST_CHECK_RETRIES=${PERIHELION_POST_CHECK_RETRIES:-5}
@@ -451,7 +454,7 @@ addr() {
 }
 
 local_account_exists() {
-  curl -sf -m 5 "$HORIZON/accounts/$1" >/dev/null 2>&1
+  read_retry curl -sf -m 5 "$HORIZON/accounts/$1" >/dev/null 2>&1
 }
 
 # Fund a key from friendbot: the local quickstart's on port 8020 (its RPC
@@ -510,7 +513,7 @@ recover_gate_output() {
   case "$label" in
     *_sac_deploy) return 0 ;;
     *_deploy|*_upload|desk_escrow*_open)
-      meta=$("$S" tx fetch meta "${NET[@]}" --hash "$h" --output json) || return 1
+      meta=$(read_retry "$S" tx fetch meta "${NET[@]}" --hash "$h" --output json) || return 1
       python3 -c '
 import json, re, sys
 receipt = json.load(sys.stdin)
@@ -731,13 +734,14 @@ post_wasm_live() {
   key=$("$S" xdr encode --type LedgerKey "{\"contract_code\":{\"hash\":\"$hash\"}}" 2>/dev/null | tr -d '\r\n') || return 1
   [ -n "$key" ] || return 1
   python3 - "$RPC" "$key" <<'PY'
-import json, sys, urllib.request
+import json, os, sys, urllib.request
+sys.path.insert(0, os.environ["PERIHELION_READ_RETRY_DIR"])
+from read_retry import read_json
 rpc, key_xdr = sys.argv[1:]
 body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getLedgerEntries", "params": {"keys": [key_xdr]}}).encode()
 try:
     req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
-    with urllib.request.urlopen(req, timeout=20) as response:
-        payload = json.load(response)
+    payload = read_json(req, timeout=20)
 except Exception:
     sys.exit(1)
 if payload.get("error"):
@@ -922,11 +926,10 @@ post_token_balance() {
 }
 
 post_sell_offer() {
-  local account attempt body rc
+  local account body rc
   account=$(addr tidelock-u1) || return 1
-  for attempt in 1 2 3 4 5; do
-    if body=$(curl -sf -m 10 "$HORIZON/accounts/$account/offers" 2>/dev/null); then
-      printf '%s' "$body" | python3 -c '
+  if body=$(read_retry curl -sf -m 10 "$HORIZON/accounts/$account/offers" 2>/dev/null); then
+    printf '%s' "$body" | python3 -c '
 import json, sys
 try:
     d = json.load(sys.stdin)
@@ -935,13 +938,11 @@ except Exception:
 records = (d.get("_embedded") or {}).get("records") or d.get("records") or []
 sys.exit(0 if records else 2)
 '
-      rc=$?
-      [ "$rc" -eq 0 ] && return 0
-      [ "$rc" -eq 2 ] && return 2
-      return 1
-    fi
-    [ "$attempt" -eq 5 ] || sleep 1
-  done
+    rc=$?
+    [ "$rc" -eq 0 ] && return 0
+    [ "$rc" -eq 2 ] && return 2
+    return 1
+  fi
   return 1
 }
 
@@ -984,7 +985,7 @@ post_queue_entry() {
   key=$(printf '%s' "{\"vec\":[{\"symbol\":\"ResInit\"},{\"address\":\"$asset\"}]}" |
     "$S" xdr encode --type ScVal 2>/dev/null | tr -d '\r\n') || return 1
   [ -n "$key" ] || return 1
-  if out=$("$S" contract read "${NET[@]}" --id "$POOL" --key-xdr "$key" --durability temporary --output json 2>/dev/null); then
+  if out=$(read_retry "$S" contract read "${NET[@]}" --id "$POOL" --key-xdr "$key" --durability temporary --output json 2>/dev/null); then
     [ -n "$out" ] && return 0
   else
     read_rc=$?
@@ -1441,7 +1442,7 @@ release_wasm() {
 lookup_contract_wasm_hash() {
   local id=$1 err out
   err=$(mktemp)
-  if out=$("$S" contract info hash "${NET[@]}" --id "$id" 2>"$err"); then
+  if out=$(read_retry "$S" contract info hash "${NET[@]}" --id "$id" 2>"$err"); then
     out=$(printf '%s' "$out" | grep -oE '[0-9a-f]{64}' | head -n1 || true)
     if [[ $out =~ ^[0-9a-f]{64}$ ]]; then
       rm -f "$err"
@@ -1558,14 +1559,14 @@ sign_send_contract_tx() {
   if [ "$mode" = extend ]; then
     build=(build_extend_tx "$source")
   else
-    build=("$S" "${build[@]}")
+    build=(read_retry "$S" "${build[@]}")
   fi
   if ! "${build[@]}" >"$tmp/bare" 2>"$tmp/build.err"; then
     cat "$tmp/build.err" >&2
     rm -rf "$tmp"
     return 1
   fi
-  if ! tr -d '\r\n' <"$tmp/bare" | "$S" tx simulate "${NET[@]}" --source-account "$source" \
+  if ! tr -d '\r\n' <"$tmp/bare" | read_retry "$S" tx simulate "${NET[@]}" --source-account "$source" \
     >"$tmp/sim" 2>"$tmp/sim.err"; then
     cat "$tmp/sim.err" >&2
     rm -rf "$tmp"
@@ -1768,7 +1769,7 @@ require_covered_pool() {
 
 # contract_wasm_hash_at ADDR: read the deployed wasm hash at ADDR, or nothing.
 contract_wasm_hash_at() {
-  "$S" contract info hash "${NET[@]}" --id "$1" 2>/dev/null |
+  read_retry "$S" contract info hash "${NET[@]}" --id "$1" 2>/dev/null |
     grep -oE '[0-9a-f]{64}' | head -n1 || true
 }
 
@@ -1839,7 +1840,7 @@ view_checked() {
   local id=$1 err out
   shift
   err=$(mktemp)
-  if out=$("$S" contract invoke "${NET[@]}" --source $KEY_PREFIX-admin --send=no --id "$id" -- "$@" 2>"$err"); then
+  if out=$(read_retry "$S" contract invoke "${NET[@]}" --source $KEY_PREFIX-admin --send=no --id "$id" -- "$@" 2>"$err"); then
     rm -f "$err"
     printf '%s\n' "$out"
     return 0
@@ -2373,7 +2374,7 @@ stage_controller() {
     echo "controller $CONTROLLER has wasm $live, not the release build" >&2
     return 1
   fi
-  config=$("$S" contract read "${NET[@]}" --id "$CONTROLLER" --output json) || return 1
+  config=$(read_retry "$S" contract read "${NET[@]}" --id "$CONTROLLER" --output json) || return 1
   if [[ $config != *"$issuer"* ]] || [[ $config != *"$GATED"* ]]; then
     echo "controller $CONTROLLER does not name owner $issuer and shares $GATED" >&2
     return 1
@@ -2512,7 +2513,7 @@ stage_note_queue() {
 
 # horizon_latest_close: UTC close time of the latest ledger.
 horizon_latest_close() {
-  curl -sf -m 30 "$HORIZON/ledgers?order=desc&limit=1" |
+  read_retry curl -sf -m 30 "$HORIZON/ledgers?order=desc&limit=1" |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["_embedded"]["records"][0]["closed_at"])'
 }
 
@@ -2553,7 +2554,7 @@ verify_note_queue_live() {
     echo "could not encode the ResInit queue lookup key for $NOTE_ADDR" >&2
     return 1
   fi
-  if ! queue_out=$("$S" contract read "${NET[@]}" --id "$POOL" --key-xdr "$queue_key" --durability temporary --output json 2>/dev/null) || [ -z "$queue_out" ]; then
+  if ! queue_out=$(read_retry "$S" contract read "${NET[@]}" --id "$POOL" --key-xdr "$queue_key" --durability temporary --output json 2>/dev/null) || [ -z "$queue_out" ]; then
     echo "queued ResInit entry for $NOTE_ADDR is missing or unreadable in pool $POOL; refusing to submit set_reserve" >&2
     return 1
   fi
@@ -3041,9 +3042,13 @@ verify_cover_live() {
   if ! out=$(python3 - "$RPC" "$COVER" "$S" "$POOL" "$GATED" "$NOTE_ADDR" "$USDC" "$gov" "$ESCROW_WASM_HASH" <<'PY'
 import base64
 import json
+import os
 import subprocess
 import sys
 import urllib.request
+
+sys.path.insert(0, os.environ["PERIHELION_READ_RETRY_DIR"])
+from read_retry import read_json
 
 rpc, cover, stellar, pool, gated, note, cash, governor, escrow_hash = sys.argv[1:10]
 key = json.dumps({
@@ -3063,8 +3068,7 @@ body = json.dumps({
     "params": {"keys": [key_xdr]},
 }).encode()
 req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
-with urllib.request.urlopen(req, timeout=20) as response:
-    payload = json.load(response)
+payload = read_json(req, timeout=20)
 if payload.get("error"):
     raise SystemExit("getLedgerEntries error: %r" % (payload["error"],))
 entries = (payload.get("result") or {}).get("entries") or []
@@ -3461,24 +3465,21 @@ LIFETIME_MIN=1300000
 LIFETIME_BATCH_SIZE=8
 lifetimes_short() {
   python3 - "$S" "$HORIZON" "$RPC" "$TXS" "$ORACLE" "$LIFETIME_MIN" "$1" <<'PY'
-import json, subprocess, sys, time, urllib.error, urllib.request
+import json, os, subprocess, sys, urllib.error, urllib.request
+sys.path.insert(0, os.environ["PERIHELION_READ_RETRY_DIR"])
+from read_retry import read_json
 stellar, horizon, rpc, txs, oracle, minimum, out = sys.argv[1:]
 
 def fetch(url, body=None):
-    last = None
-    for attempt in range(5):
-        try:
-            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
-            with urllib.request.urlopen(req, timeout=20) as response:
-                return json.load(response)
-        except urllib.error.HTTPError as error:
-            if error.code == 404:
-                return None
-            last = error
-        except Exception as error:
-            last = error
-        time.sleep(1)
-    raise SystemExit("could not read %s: %s" % (url, last))
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
+    try:
+        return read_json(req, timeout=20)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise SystemExit("could not read %s: %s" % (url, error))
+    except Exception as error:
+        raise SystemExit("could not read %s: %s" % (url, error))
 
 def xdr(*args):
     return subprocess.check_output([stellar, "xdr", *args], text=True).strip()
@@ -3525,7 +3526,7 @@ PY
 # build_extend_tx SOURCE: one transaction that extends every key in LIFETIME_BATCH.
 build_extend_tx() {
   local carrier
-  carrier=$("$S" tx new bump-sequence "${NET[@]}" --source "$1" --bump-to 0 --build-only | "$S" tx decode --output json) || return 1
+  carrier=$(read_retry "$S" tx new bump-sequence "${NET[@]}" --source "$1" --bump-to 0 --build-only | "$S" tx decode --output json) || return 1
   python3 - "$carrier" "$LIFETIME_BATCH" "$LIFETIME_EXTEND" <<'PY' | "$S" tx encode --input json
 import json, sys
 envelope = json.loads(sys.argv[1])

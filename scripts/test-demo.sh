@@ -154,6 +154,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 PY
   failures=0
+  free_port() {
+    python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
+  }
   expect() {
     if "$@"; then printf 'PASS %s\n' "$*"; else printf 'FAIL %s\n' "$*"; failures=$((failures + 1)); fi
   }
@@ -218,7 +221,7 @@ PY
     unset -f curl
     dir="$tmp/f2"
     mkdir -p "$dir/submissions" "$dir/receipts" "$dir/state"
-    port=8043
+    port=$(free_port)
     python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
     server=$!
     trap 'kill "$server" 2>/dev/null || true' EXIT
@@ -1309,7 +1312,7 @@ EOF
     unset -f curl
     dir="$tmp/f3"
     mkdir -p "$dir/submissions" "$dir/receipts" "$dir/state" "$dir/run" "$dir/work"
-    port=8044
+    port=$(free_port)
     python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
     server=$!
     trap 'kill "$server" 2>/dev/null || true' EXIT
@@ -1551,7 +1554,7 @@ PY
     unset -f curl
     dir="$tmp/f3-input"
     mkdir -p "$dir/submissions" "$dir/receipts" "$dir/state" "$dir/run" "$dir/work"
-    port=8045
+    port=$(free_port)
     python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
     server=$!
     trap 'kill "$server" 2>/dev/null || true' EXIT
@@ -1634,7 +1637,7 @@ PY
     unset -f curl
     dir="$tmp/f1"
     mkdir -p "$dir/submissions" "$dir/receipts" "$dir/state"
-    port=8041
+    port=$(free_port)
     python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
     server=$!
     trap 'kill "$server" 2>/dev/null || true' EXIT
@@ -1723,7 +1726,7 @@ PY
     unset -f curl
     dir="$tmp/f1-dead"
     mkdir -p "$dir/submissions"
-    port=8042
+    port=$(free_port)
     python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
     server=$!
     trap 'kill "$server" 2>/dev/null || true' EXIT
@@ -1832,7 +1835,7 @@ PY
     unset -f curl
     dir="$tmp/f5"
     mkdir -p "$dir/state" "$dir/receipts"
-    port=8046
+    port=$(free_port)
     python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
     server=$!
     trap 'kill "$server" 2>/dev/null || true' EXIT
@@ -1941,7 +1944,7 @@ PY
     dir=$(mktemp -d "$tmp/r1-resend.XXXXXX") || return 1
     trap 'kill "${server:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
     mkdir -p "$dir/submissions" "$dir/receipts" "$dir/state"
-    port=8051
+    port=$(free_port)
     python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
     server=$!
     sleep 0.5
@@ -2043,7 +2046,7 @@ PY
     dir=$(mktemp -d "$tmp/r1-killed.XXXXXX") || return 1
     trap 'kill "${server:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
     mkdir -p "$dir/submissions" "$dir/receipts" "$dir/state"
-    port=8052
+    port=$(free_port)
     python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
     server=$!
     sleep 0.5
@@ -2125,7 +2128,7 @@ EOF
     dir=$(mktemp -d "$tmp/deploy-wrapper.XXXXXX") || return 1
     trap 'kill "${server:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
     mkdir -p "$dir/state" "$dir/receipts"
-    port=8053
+    port=$(free_port)
     python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
     server=$!
     sleep 0.5
@@ -2362,7 +2365,7 @@ DRIVER
     dir=$(mktemp -d "$tmp/r4-request.XXXXXX") || exit 1
     trap 'kill "${server:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
     mkdir -p "$dir/runs" "$dir/state"
-    port=8054
+    port=$(free_port)
     python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
     server=$!
     sleep 0.5
@@ -2566,7 +2569,7 @@ PY
     dir=$(mktemp -d "$tmp/r4-complete.XXXXXX") || exit 1
     trap 'kill "${server:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
     mkdir -p "$dir/runs" "$dir/state"
-    port=8055
+    port=$(free_port)
     python3 "$tmp/mock-server.py" "$port" "$dir" >/dev/null 2>&1 &
     server=$!
     sleep 0.5
@@ -2849,7 +2852,7 @@ EOF
   health_checks_expiry_balances_and_holder_usdc() (
     dir=$(mktemp -d "$tmp/health-check-test.XXXXXX") || return 1
     trap 'kill "${rpc_pid:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
-    cp "$SCRIPTS/testnet/health.sh" "$dir/health.sh"
+    cp "$SCRIPTS/testnet/health.sh" "$SCRIPTS/read-retry.sh" "$SCRIPTS/read_retry.py" "$dir/"
     ledger_at="2026-12-22T12:00:00Z"
     ledger_epoch=$(python3 -c 'import datetime,sys; print(int(datetime.datetime.strptime(sys.argv[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()))' "$ledger_at")
     cat >"$dir/fresh.env" <<EOF
@@ -4539,7 +4542,7 @@ PY
 gate_f_copy_root="$TEST_ROOT/gate-f-testnet-copy"
 mkdir -p "$gate_f_copy_root/scripts/testnet"
 cp "$SCRIPTS/testnet/gate_f.sh" "$SCRIPTS/testnet/gate_a.sh" "$gate_f_copy_root/scripts/testnet/"
-cp "$SCRIPTS/tx-recovery.sh" "$gate_f_copy_root/scripts/"
+cp "$SCRIPTS/tx-recovery.sh" "$SCRIPTS/read-retry.sh" "$SCRIPTS/read_retry.py" "$gate_f_copy_root/scripts/"
 real_gate_f_before=$(gate_f_real_meta)
 : >"$TEST_ROOT/gate-f-keys.log"
 if NETWORK=testnet STELLAR="$TEST_ROOT/stellar-gate-f-keys" FAKE_LOG="$TEST_ROOT/gate-f-keys.log" \

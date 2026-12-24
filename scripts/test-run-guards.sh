@@ -128,7 +128,7 @@ check "an unreadable debt counts as one" test "$(env SIM="$SIM" COVER="$COVER" "
 # repay-isolation.sh, unchanged, beside a simulated chain.
 # ---------------------------------------------------------------------------
 mkdir -p "$TMP/repo/scripts/testnet"
-cp "$SCRIPTS/repay-isolation.sh" "$SCRIPTS/demo-lib.sh" "$SCRIPTS/demo-lock.sh" "$TMP/repo/scripts/"
+cp "$SCRIPTS/repay-isolation.sh" "$SCRIPTS/demo-lib.sh" "$SCRIPTS/demo-lock.sh" "$SCRIPTS/read-retry.sh" "$SCRIPTS/read_retry.py" "$TMP/repo/scripts/"
 cat >"$TMP/repo/scripts/testnet/gate_a.sh" <<'EOF2'
 S=/bin/true NET=(--network testnet) CHAIN_NETWORK=testnet STATE=$SIM/state POOL=pool USDC=usdc
 BORROWER_ADDRESS=GBORROWER
@@ -282,7 +282,7 @@ check "and repays afterwards" test "$(cat "$SIM/status")" = 2
 # rules: one ledger's wait, a growing lot, then a falling bid.
 # ---------------------------------------------------------------------------
 mkdir -p "$TMP/pool/scripts/testnet"
-cp "$SCRIPTS/repay-backstop.sh" "$SCRIPTS/demo-lib.sh" "$SCRIPTS/demo-lock.sh" "$TMP/pool/scripts/"
+cp "$SCRIPTS/repay-backstop.sh" "$SCRIPTS/demo-lib.sh" "$SCRIPTS/demo-lock.sh" "$SCRIPTS/read-retry.sh" "$SCRIPTS/read_retry.py" "$TMP/pool/scripts/"
 cat >"$TMP/pool/scripts/tx_evidence.py" <<'EOF2'
 import json, sys
 print(json.load(open(sys.argv[2])).get(" ".join(sys.argv[3:]), 0))
@@ -460,6 +460,8 @@ backstop MARKET=other
 check "refused: an unknown market" is "2 0"
 backstop NETWORK=mainnet
 check "refused: an unknown network" is "2 0"
+
+if ! bash "$SCRIPTS/test-read-retry.sh"; then FAIL=$((FAIL + 1)); fi
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

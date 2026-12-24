@@ -145,7 +145,7 @@ expect extra_signer_signs_the_buyer_entry
 no_stellar_market() {
   local dir=$1
   mkdir -p "$dir/scripts/testnet"
-  cp "$SCRIPTS/tx-recovery.sh" "$dir/scripts/"
+  cp "$SCRIPTS/tx-recovery.sh" "$SCRIPTS/read-retry.sh" "$SCRIPTS/read_retry.py" "$dir/scripts/"
   cp "$SCRIPTS/testnet/gate_a.sh" "$dir/scripts/testnet/"
 }
 

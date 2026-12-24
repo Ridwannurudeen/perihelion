@@ -3,6 +3,10 @@
 # records, transaction sending and recovery, and the loan steps both use.
 # Source it after setting SCRIPTS, ROOT and NETWORK.
 
+# shellcheck source=read-retry.sh
+# shellcheck disable=SC1091
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/read-retry.sh"
+
 # The testnet market is chosen by name. The first testnet pool has a 7-decimal
 # price feed and lists the raw shares, so the cover refuses every loan there.
 # A local network always holds the new layout.
@@ -623,14 +627,14 @@ send_open_loan() {
   fi
   local w="$WORK/$label"
   mkdir -p "$w"
-  if ! "$S" contract invoke --build-only "${NET[@]}" --source "$buyer_key" \
+  if ! read_retry "$S" contract invoke --build-only "${NET[@]}" --source "$buyer_key" \
     --id "$COVER" -- open_loan --borrower "$borrower" --buyer "$buyer" \
     --reserve "$reserve" --maturity "$maturity" >"$w/bare.b64" 2>"$w/build.err"; then
     { echo "$label: build-only failed"; cat "$w/build.err"; } >&2
     return 1
   fi
   tr -d '\r\n' <"$w/bare.b64" >"$w/bare.clean"
-  if ! "$S" tx simulate "${NET[@]}" --source-account "$buyer_key" \
+  if ! read_retry "$S" tx simulate "${NET[@]}" --source-account "$buyer_key" \
     <"$w/bare.clean" >"$w/sim.b64" 2>"$w/sim.err"; then
     { echo "$label: simulation failed"; cat "$w/sim.err"; } >&2
     return 1
@@ -666,8 +670,8 @@ send_open_loan() {
 
 holder_xlm_stroops() {
   local holder=$1 json ledger
-  json=$(curl -sf -m 30 "$HORIZON/accounts/$holder") || return 1
-  ledger=$(curl -sf -m 30 "$HORIZON/ledgers?order=desc&limit=1") || return 1
+  json=$(read_retry curl -sf -m 30 "$HORIZON/accounts/$holder") || return 1
+  ledger=$(read_retry curl -sf -m 30 "$HORIZON/ledgers?order=desc&limit=1") || return 1
   printf '%s' "$json" | python3 -c '
 import json, sys
 from decimal import Decimal

@@ -20,6 +20,15 @@ S=${STELLAR:-$HOME/.local/bin/stellar}
 [ -x "$S" ] || command -v "$S" >/dev/null 2>&1 || S=stellar
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$DIR/../.." && pwd)
+if [ -f "$DIR/../read-retry.sh" ]; then
+  # shellcheck source=../read-retry.sh
+  # shellcheck disable=SC1091
+  source "$DIR/../read-retry.sh"
+else
+  # shellcheck source=read-retry.sh
+  # shellcheck disable=SC1091
+  source "$DIR/read-retry.sh"
+fi
 NETWORK=${NETWORK:-testnet}
 MARKET=${MARKET:-}
 FRESH=1
@@ -68,7 +77,7 @@ Q4W_LOCK_SECONDS=$((17 * 24 * 60 * 60))
 
 FAILS=0
 WARNINGS=0
-READ_RETRIES=${PERIHELION_RECEIPT_RETRIES:-5}
+READ_RETRIES=${PERIHELION_RECEIPT_RETRIES:-15}
 READ_DELAY=${PERIHELION_RECEIPT_DELAY:-1}
 
 fail() { printf 'FAIL  %s\n' "$1"; FAILS=$((FAILS + 1)); }
@@ -109,7 +118,7 @@ fmt_amt() {
 
 spendable_xlm_stroops() {
   local address=$1 account
-  account=$(curl -sf -m 30 "$HORIZON/accounts/$address" 2>/dev/null) || return 1
+  account=$(read_retry curl -sf -m 30 "$HORIZON/accounts/$address" 2>/dev/null) || return 1
   printf '%s' "$account" | LEDGER_JSON="$ledger_json" python3 -c '
 import json, os, sys
 from decimal import Decimal
@@ -133,7 +142,7 @@ print(int(available) - reserve_units * base_reserve)
 
 holder_usdc_units() {
   local address=$1 account
-  account=$(curl -sf -m 30 "$HORIZON/accounts/$address" 2>/dev/null) || return 1
+  account=$(read_retry curl -sf -m 30 "$HORIZON/accounts/$address" 2>/dev/null) || return 1
   printf '%s' "$account" | python3 -c '
 import json, sys
 from decimal import Decimal
@@ -176,7 +185,7 @@ fi
 # Current ledger timestamp from Horizon (the timestamp Blend checks prices and
 # Q4W entries against).
 # ---------------------------------------------------------------------------
-ledger_json=$(curl -sf -m 30 "$HORIZON/ledgers?order=desc&limit=1") || {
+ledger_json=$(read_retry curl -sf -m 30 "$HORIZON/ledgers?order=desc&limit=1") || {
   echo "could not read the latest ledger from Horizon" >&2
   exit 1
 }
@@ -198,8 +207,12 @@ printf 'oracle         %s\n' "$ORACLE"
 section "RPC access"
 rpc_probe=$(python3 - "$RPC" <<'PY'
 import json
+import os
 import sys
 import urllib.request
+
+sys.path.insert(0, os.environ["PERIHELION_READ_RETRY_DIR"])
+from read_retry import read_json
 
 rpc = sys.argv[1]
 body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getHealth"}).encode()
@@ -207,8 +220,7 @@ try:
     req = urllib.request.Request(
         rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"}
     )
-    with urllib.request.urlopen(req, timeout=20) as response:
-        payload = json.load(response)
+    payload = read_json(req, timeout=20)
 except Exception as exc:
     print(f"FAIL {exc}")
     raise SystemExit
@@ -774,9 +786,13 @@ done
 expiry_out=$(python3 - "$RPC" "$ledger_seq" "$ledger_epoch" "$EXPIRY_DEADLINE" "$S" "$ORACLE" "${expiry_entries[@]}" <<'PY'
 import datetime
 import json
+import os
 import subprocess
 import sys
 import urllib.request
+
+sys.path.insert(0, os.environ["PERIHELION_READ_RETRY_DIR"])
+from read_retry import read_json
 
 rpc, ledger_seq, ledger_epoch, deadline_iso, stellar, oracle = sys.argv[1:7]
 pairs = [item.split("|", 2) for item in sys.argv[7:]]
@@ -808,8 +824,7 @@ try:
     req = urllib.request.Request(
         rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"}
     )
-    with urllib.request.urlopen(req, timeout=20) as response:
-        payload = json.load(response)
+    payload = read_json(req, timeout=20)
     if payload.get("error"):
         raise SystemExit(str(payload["error"]))
     entries = (payload.get("result") or {}).get("entries") or []

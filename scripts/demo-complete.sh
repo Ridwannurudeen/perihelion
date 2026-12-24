@@ -179,7 +179,7 @@ export STELLAR="$S"
 [[ $REQUEST_TX =~ ^[0-9a-f]{64}$ ]] || { echo "recorded request tx '$REQUEST_TX' is not a hash" >&2; exit 1; }
 
 latest_ledger_seq() {
-  "$S" ledger latest "${NET[@]}" --output json 2>/dev/null |
+  read_retry "$S" ledger latest "${NET[@]}" --output json 2>/dev/null |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["sequence"])' | tr -d '\r'
 }
 
@@ -202,7 +202,7 @@ verify_pending_request() {
   local key response
   key=$(printf '{"vec":[{"symbol":"Redeem"},{"address":"%s"}]}' "$HOLDER" |
     "$S" xdr encode --type ScVal | tr -d '\r\n') || return 1
-  response=$("$S" contract read "${NET[@]}" --id "$COVER_TARGET" --key-xdr "$key" --durability persistent --output json) || return 1
+  response=$(read_retry "$S" contract read "${NET[@]}" --id "$COVER_TARGET" --key-xdr "$key" --durability persistent --output json) || return 1
   PENDING_REQUEST="$response" python3 - "$HOLDER" "$AMOUNT" "$MIN_PAYOUT" "$READY_LEDGER" <<'PY'
 import csv, io, json, os, sys
 holder, amount, minimum, ready = sys.argv[1:5]
@@ -351,7 +351,7 @@ PY
   # Storage removal: re-simulating complete_redeem now must fail NoRedeemRequest (#11).
   local storage_err
   storage_err="$PERIHELION_RECEIPTS_DIR/complete-storage-check.err"
-  if "$S" contract invoke "${NET[@]}" --send=no --source "$ADMIN_KEY" --id "$COVER_TARGET" -- \
+  if read_retry "$S" contract invoke "${NET[@]}" --send=no --source "$ADMIN_KEY" --id "$COVER_TARGET" -- \
     complete_redeem --holder "$HOLDER" >/dev/null 2>"$storage_err"; then
     echo "payout verification failed: Redeem(holder) storage entry still present after completion" >&2
     journal completion_verification_failed hash="$complete_hash" reason="storage entry still present"
@@ -513,7 +513,7 @@ SIM_STATE=""
 if [ "$terminal" = "none" ]; then
   sim_err="$PERIHELION_RECEIPTS_DIR/complete-precheck.err"
   journal simulation_start label=complete_redeem_precheck holder="$HOLDER"
-  if "$S" contract invoke "${NET[@]}" --send=no --source "$ADMIN_KEY" --id "$COVER_TARGET" -- \
+  if read_retry "$S" contract invoke "${NET[@]}" --send=no --source "$ADMIN_KEY" --id "$COVER_TARGET" -- \
     complete_redeem --holder "$HOLDER" >"$PERIHELION_RECEIPTS_DIR/complete-precheck.out" 2>"$sim_err"; then
     SIM_STATE=ready
     journal simulation_ok label=complete_redeem_precheck
