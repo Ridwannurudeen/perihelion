@@ -1,7 +1,7 @@
 import { Keypair, type FeeBumpTransaction, type Transaction } from "@stellar/stellar-sdk";
 import { SentTransaction, type ClientOptions } from "@stellar/stellar-sdk/contract";
 import { Api, Server } from "@stellar/stellar-sdk/rpc";
-import { isSimulationError } from "./chain.js";
+import { isSimulationError, readLedgerClock } from "./chain.js";
 import { Client as CoverClient } from "./contracts/cover.js";
 import { Client as EscrowClient } from "./contracts/covered-escrow.js";
 import { Client as PoolClient } from "./contracts/pool.js";
@@ -205,7 +205,9 @@ async function lookUpSend(
  * Find out what became of a send that was not answered. While the chain does
  * not have it, the same signed transaction is sent again after each lookup:
  * its hash and sequence number are the same, so it can apply only once.
- * Returns null when it expired and a new transaction is safe.
+ * Returns null when it is past its time limit and a new transaction is safe.
+ * If no lookup is answered, that holds only for an action planned again since
+ * the send, because then the chain's state shows that the send had no effect.
  */
 async function confirmSend(
   send: UnconfirmedSend,
@@ -217,12 +219,15 @@ async function confirmSend(
   const server = new Server(context.rpcUrl, {
     allowHttp: context.rpcUrl.startsWith("http://"),
   });
+  const plannedAgain = context.unconfirmed.has(key);
   context.unconfirmed.set(key, send);
   const until = Date.now() + (context.timeoutInSeconds * 1000) / 2;
   let accepted = false;
+  let lookedUp = false;
   for (;;) {
     try {
       const result = await lookUpSend(send, server, logger);
+      lookedUp = true;
       if (result !== null) {
         context.unconfirmed.delete(key);
         return result === "expired" ? null : result;
@@ -237,6 +242,20 @@ async function confirmSend(
     }
     if (Date.now() >= until) break;
     await new Promise((resolve) => setTimeout(resolve, LOOKUP_INTERVAL_MS));
+  }
+  if (plannedAgain && !lookedUp) {
+    try {
+      const { ledgerTimestamp } = await readLedgerClock(context.rpcUrl);
+      if (ledgerTimestamp > BigInt(signed.timeBounds?.maxTime ?? ledgerTimestamp)) {
+        logger.warn(
+          `unconfirmed action=${key} tx=${hash} expired=true note="no lookup was answered, but it is past its time limit, so it can no longer apply"`,
+        );
+        context.unconfirmed.delete(key);
+        return null;
+      }
+    } catch (error) {
+      logger.warn(`unconfirmed action=${key} tx=${hash} error="${errorMessage(error)}"`);
+    }
   }
   const detail = "send not confirmed yet; its hash is looked up before anything else is sent for this action";
   logger.error(`result action=${key} tx=${hash} status=unconfirmed error="${detail}"`);
@@ -410,12 +429,10 @@ export async function executeAction(
     return outcome;
   }
   const { hash, error, unanswered } = outcome;
-  return (
-    (await confirmSend({ action, signed: unanswered, hash }, context, logger)) ?? {
-      status: "send_failed",
-      action,
-      hash,
-      error,
-    }
+  const confirmed = await confirmSend({ action, signed: unanswered, hash }, context, logger);
+  if (confirmed !== null) return confirmed;
+  logger.error(
+    `result action=${actionKey(action)} tx=${hash} status=expired error="not confirmed within its time limit; the next cycle decides again"`,
   );
+  return { status: "send_failed", action, hash, error };
 }

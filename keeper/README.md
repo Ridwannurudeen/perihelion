@@ -246,9 +246,11 @@ next cycle. A send is never simply repeated: the keeper looks its transaction up
 by hash, and while the chain does not have it, sends the same signed transaction
 again, which can apply only once. If that stays open, the next cycle looks the
 hash up before it sends anything else for that action, and a new transaction is
-built only after the old one failed or passed its time limit. The log calls such a
-send `unconfirmed`. These hashes are kept in memory only, so after a restart the
-keeper relies on the loan's state and the account's sequence number.
+built only after the old one failed or passed its time limit, which the ledger time
+shows even when no lookup is answered. The log calls such a send `unconfirmed`, and
+`status=expired` when its time ran out. These hashes are kept in memory only, so
+after a restart the keeper relies on the loan's state and the account's sequence
+number.
 
 **Redemptions wait for loans.** In `watch`, a cycle reads events for about 20
 seconds at most and then continues in the next one (`redemption=incomplete`, not an
@@ -256,8 +258,10 @@ error). After those 20 seconds it starts no further redemption, but it always tr
 one, and the holders take turns. `once` has no such limit.
 
 **When a test network starts again.** If the ledger number falls by more than 12,
-the keeper forgets its loans and reads everything anew in the next cycle. A new
-cover id still needs a restart with the new deployment file.
+the keeper forgets its loan list and reads everything anew in the next cycle. An RPC
+node that is far behind looks the same, so the keeper still closes the open loans it
+knew until a complete list is without them. A new cover id still needs a restart with
+the new deployment file.
 
 **Many tiny loans.** Any two accounts can open a loan with a very small reserve,
 and it stays in the list after it is cancelled. `watch` reads a cancelled loan

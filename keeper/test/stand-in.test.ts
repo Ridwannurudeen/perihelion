@@ -129,6 +129,8 @@ describe("an RPC that stops answering", () => {
   }, 20_000);
 
   it("looks an unconfirmed send up in the next cycle before anything else is sent for that loan", async () => {
+    // Chain time stays inside the transaction's lifetime until it is moved on below.
+    rpc.clockOffset = -30;
     rpc.loans = [due(1)];
     rpc.sendFault = () => "lost";
     rpc.fault = ({ method }) => (method === "getTransaction" ? "error" : null);
@@ -166,6 +168,40 @@ describe("an RPC that stops answering", () => {
     expect(second.txHashes).toHaveLength(1);
     expect((await runCycle(runtime)).txHashes).toEqual([]);
   }, 20_000);
+
+  it("sends a new transaction once the lost one is past its time limit, even if no lookup is answered", async () => {
+    rpc.clockOffset = -30;
+    rpc.loans = [due(1)];
+    let losses = 1;
+    rpc.sendFault = () => (losses-- > 0 ? "lost" : null);
+    rpc.fault = ({ method }) => (method === "getTransaction" ? "error" : null);
+    const runtime = { ...rpc.runtime(lines), timeoutInSeconds: 2 };
+    await runCycle(runtime);
+    await runCycle(runtime);
+    expect(sentHashes()).toHaveLength(1);
+
+    rpc.clockOffset = 60;
+    await runCycle(runtime);
+    expect(new Set(sentHashes()).size).toBe(2);
+    expect(rpc.settled).toHaveLength(1);
+  }, 20_000);
+
+  it("logs an error for a send that passed its time limit without reaching the chain", async () => {
+    rpc.loans = [due(1)];
+    rpc.sendFault = () => "lost";
+    rpc.fault = ({ method }) => {
+      if (method === "sendTransaction") rpc.clockOffset = 120;
+      return null;
+    };
+    const runtime = rpc.runtime(lines);
+    const errors: string[] = [];
+    runtime.logger.error = (message) => void errors.push(message);
+    const report = await runCycle(runtime);
+    expect(report.outcomes.map(({ status }) => status)).toEqual(["send_failed"]);
+    expect(errors).toEqual([
+      expect.stringContaining(`result action=settle escrow=${contractId(1)} tx=${sentHashes()[0]} status=expired`),
+    ]);
+  }, 10_000);
 });
 
 describe("redemptions never hold up a due loan", () => {
@@ -290,6 +326,32 @@ describe("a chain that starts again under the same cover id", () => {
     rpc.fault = (request) => (isListRead(request) ? "error" : null);
     await runCycle(runtime);
     expect(rpc.settled).toHaveLength(1);
+  });
+
+  it("still closes a loan it knew when a node far behind answered and the list cannot be read", async () => {
+    rpc.loans = [loan(1, "Open", rpc.now() + 30), loan(2, "Open", rpc.now() + 90)];
+    const runtime = rpc.runtime(lines);
+    await runCycle(runtime);
+    rpc.fault = (request) => (isListRead(request) ? "error" : null);
+    rpc.ledger -= 50;
+    runtime.openLoans!.readAt -= 60_000;
+    await runCycle(runtime);
+    rpc.ledger += 60;
+    rpc.clockOffset = 120;
+    runtime.openLoans!.readAt -= 120_000;
+    await runCycle(runtime);
+    expect(rpc.settled.map(({ escrow }) => escrow)).toEqual([contractId(1), contractId(2)]);
+  });
+
+  it("drops an open loan that the new chain does not list", async () => {
+    rpc.loans = [loan(1, "Open", rpc.now() + 30)];
+    const runtime = rpc.runtime(lines);
+    await runCycle(runtime);
+    rpc.ledger = 100;
+    rpc.loans = [loan(11, "Open", rpc.now() + 30)];
+    await runCycle(runtime);
+    await runCycle(runtime);
+    expect(runtime.openLoans!.loans.map(({ escrow }) => escrow)).toEqual([contractId(11)]);
   });
 });
 

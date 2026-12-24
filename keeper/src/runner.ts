@@ -196,11 +196,10 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
     }
     const forgottenLedger = forgetRestartedChain(loanMemory, clock.ledgerSequence);
     if (forgottenLedger !== null) {
-      const detail = `the chain went back from ${forgottenLedger} to ${clock.ledgerSequence}, so it started again; every loan is read anew`;
+      const detail = `the chain went back from ${forgottenLedger} to ${clock.ledgerSequence}, so it started again or this RPC node is far behind; every loan is read anew`;
       errors.push(detail);
       logger.error(detail);
       loggedLoans.clear();
-      runtime.openLoans = undefined;
       listComplete = false;
     }
     logger.info(
@@ -335,9 +334,10 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
   const loans = [...actedLoans, ...rest.loans];
   const loanDecisions = [...acted, ...rest.decisions];
   const readEscrows = new Set(loans.map((loan) => loan.escrow));
-  // A loan that could not be read this time stays known as it was.
+  // A loan that could not be read this time stays known as it was, unless the full list lacks it.
   const unreadOpen = (runtime.openLoans?.loans ?? []).filter(
-    (loan) => !readEscrows.has(loan.escrow),
+    (loan) =>
+      !readEscrows.has(loan.escrow) && (!listComplete || escrows.includes(loan.escrow)),
   );
   runtime.openLoans = {
     readAt: Date.now(),
