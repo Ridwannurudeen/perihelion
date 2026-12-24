@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import {
@@ -10,7 +18,8 @@ import {
 } from "@stellar/stellar-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseLoanEvidence } from "../../web/src/lib/loan-evidence";
-import { runExportCli, type ExportCliContext } from "../src/export-evidence";
+import paidFixture from "../../web/test-fixtures/loan-evidence-paid.json";
+import { parseQuotePart, runExportCli, type ExportCliContext } from "../src/export-evidence";
 import type {
   ArchivedReceipt,
   RunRecord,
@@ -684,30 +693,196 @@ describe("four-ending loan evidence export", () => {
     }
   });
 
-  it("refuses a quote-loans run with a clear message and writes nothing", async () => {
-    const { runsDir, out } = setup();
-    const quoteRecord = {
-      ...demoRecord(),
+  const QUOTE_DIR = "local-quote-test";
+
+  /** A program in place of python3 and export_quote_loans.py. */
+  function standIn(runsDir: string, code: string): readonly [string, ...string[]] {
+    const file = path.join(path.dirname(runsDir), "stand-in.mjs");
+    writeFileSync(file, code, "utf8");
+    return [process.execPath, file];
+  }
+
+  function writeQuoteRun(runsDir: string, changes: Partial<RunRecord> = {}): void {
+    const record = demoRecord();
+    writeRun(runsDir, QUOTE_DIR, {
+      ...record,
       kind: "quote-loans",
       run: "quote-local-test",
-    } as RunRecord;
-    writeRun(runsDir, "local-quote-test", quoteRecord);
+      updatedAt: "2026-12-24T10:36:19Z",
+      contracts: { ...record.contracts, backstop: BACKSTOP, issuerController: CONTROLLER },
+      ...changes,
+    });
+  }
+
+  function quotePart() {
+    const { verifier, quoteLoans } = structuredClone(paidFixture);
+    return {
+      verifier: { quote: { ...verifier.quote, run: "quote-local-test" } },
+      quoteLoans,
+    };
+  }
+
+  async function exportWithQuote(
+    code: (runsDir: string) => string,
+    changes?: Partial<RunRecord>,
+  ) {
+    const { runsDir, out } = setup();
+    writeQuoteRun(runsDir, changes);
+    writeFileSync(out, "the file from before", "utf8");
     const errors: string[] = [];
     vi.spyOn(console, "error").mockImplementation((...values: unknown[]) => {
       errors.push(values.map(String).join(" "));
     });
-    const verifyRun = vi.fn(async (record: RunRecord) => reportFor(record));
-    const result = await runExportCli(
-      args(runsDir, out, ["--quote", "local-quote-test"]),
-      combinedContext(runsDir, out, verifyRun),
+    const result = await runExportCli(args(runsDir, out, ["--quote", QUOTE_DIR]), {
+      ...combinedContext(runsDir, out),
+      quoteExporter: standIn(runsDir, code(runsDir)),
+    });
+    return { result, runsDir, written: readFileSync(out, "utf8"), errors: errors.join("\n") };
+  }
+
+  const print = (text: string) => `process.stdout.write(${JSON.stringify(text)});`;
+
+  it("puts a verified paid-buyer run into the file, unchanged, and the site accepts it", async () => {
+    const { result, written, errors } = await exportWithQuote(
+      (runsDir) => `
+        const wanted = ${JSON.stringify([path.join(runsDir, QUOTE_DIR)])};
+        if (JSON.stringify(process.argv.slice(2)) !== JSON.stringify(wanted)) process.exit(9);
+        ${print(JSON.stringify(quotePart()))}`,
     );
+    expect(errors).toBe("");
+    expect(result.exitCode).toBe(0);
+    const file = JSON.parse(written);
+    expect(file.quoteLoans).toEqual(quotePart().quoteLoans);
+    expect(file.verifier.quote).toEqual(quotePart().verifier.quote);
+    expect(file.generatedAt).toBe("2026-12-24T10:36:19Z");
+    const parsed = parseLoanEvidence(file);
+    expect(parsed.error).toBeNull();
+    expect(parsed.evidence?.quoteLoans?.loans.frozen.failedAttempts).toHaveLength(1);
+  });
+
+  it("writes nothing when the site would refuse the file", async () => {
+    const bad = quotePart();
+    bad.quoteLoans.loans.repaid.net.buyer.amounts.USDC = "500.0000000";
+    const { result, written, errors } = await exportWithQuote(() => print(JSON.stringify(bad)));
+    expect(result).toEqual({ exitCode: 1, evidence: null });
+    expect(written).toBe("the file from before");
+    expect(errors).toMatch(/the site refuses the file: quoteLoans\.repaid\.net does not fit its ending/);
+  });
+
+  it("does not replace a file that has paid loans unless --quote is given", async () => {
+    const { runsDir, out } = setup();
+    const before = JSON.stringify(paidFixture);
+    writeFileSync(out, before, "utf8");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const result = await runExportCli(args(runsDir, out), combinedContext(runsDir, out));
+    expect(result).toEqual({ exitCode: 1, evidence: null });
+    expect(readFileSync(out, "utf8")).toBe(before);
+    expect(error.mock.calls.join("\n")).toMatch(
+      /has the paid loans of run 20261224093058-dbd540.*Add --quote.*move the file away/,
+    );
+
+    writeFileSync(out, "cut off", "utf8");
+    const unreadable = await runExportCli(args(runsDir, out), combinedContext(runsDir, out));
+    expect(unreadable.exitCode).toBe(1);
+    expect(readFileSync(out, "utf8")).toBe("cut off");
+
+    writeFileSync(out, JSON.stringify({ ...paidFixture, quoteLoans: null }), "utf8");
+    const replaced = await runExportCli(args(runsDir, out), combinedContext(runsDir, out));
+    expect(replaced.exitCode).toBe(0);
+  });
+
+  it("passes the run directory as one argument, not through a shell", async () => {
+    const { runsDir, out } = setup();
+    const odd = "local quote $(exit 3) & test";
+    writeQuoteRun(runsDir);
+    renameSync(path.join(runsDir, QUOTE_DIR), path.join(runsDir, odd));
+    const result = await runExportCli(args(runsDir, out, ["--quote", odd]), {
+      ...combinedContext(runsDir, out),
+      quoteExporter: standIn(
+        runsDir,
+        `if (process.argv[2] !== ${JSON.stringify(path.join(runsDir, odd))}) process.exit(9);
+        ${print(JSON.stringify(quotePart()))}`,
+      ),
+    });
+    expect(result.exitCode).toBe(0);
+  });
+
+  it("writes nothing when the paid-buyer exporter refuses the run or its output is cut off", async () => {
+    const good = JSON.stringify(quotePart());
+    const cases: Array<[string, string, RegExp]> = [
+      ["refused", 'console.error("REFUSED: fee"); process.exitCode = 1;', /exit code 1: REFUSED: fee/],
+      ["not checked", 'console.error("NOT CHECKED"); process.exitCode = 75;', /exit code 75: NOT CHECKED/],
+      ["good output, bad exit", `${print(good)} process.exitCode = 1;`, /exit code 1/],
+      ["cut off", print(good.slice(0, -40)), /output is not usable/],
+    ];
+    for (const [label, code, message] of cases) {
+      const { result, written, errors } = await exportWithQuote(() => code);
+      expect(result, label).toEqual({ exitCode: 1, evidence: null });
+      expect(written, label).toBe("the file from before");
+      expect(errors, label).toMatch(message);
+      rmSync(tempDir!, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("refuses a paid-buyer part of another shape, run or result", () => {
+    const run = "quote-local-test";
+    const good = JSON.stringify(quotePart());
+    expect(parseQuotePart(good, run)).toEqual(quotePart());
+    const changed = (change: (part: ReturnType<typeof quotePart>) => void) => {
+      const part = quotePart();
+      change(part);
+      return JSON.stringify(part);
+    };
+    const cases: Array<[string, string, RegExp]> = [
+      ["no output", "", /JSON/],
+      ["text after the JSON", `${good}\nPASS`, /JSON/],
+      ["not an object", "[]", /two parts/],
+      ["extra part", JSON.stringify({ ...quotePart(), loans: {} }), /two parts/],
+      ["no terms", changed((part) => { delete (part.quoteLoans as { terms?: unknown }).terms; }), /two parts/],
+      ["three loans", changed((part) => { delete (part.quoteLoans.loans as { frozen?: unknown }).frozen; }), /two parts/],
+      [
+        "basic export",
+        changed((part) => { delete (part.quoteLoans.loans.repaid as { closed?: unknown }).closed; }),
+        /the repaid loan does not have exactly the fields of the full export/,
+      ],
+      ["another run", changed((part) => { part.verifier.quote.run = "other"; }), /it is for run other/],
+      ["offline", changed((part) => { part.verifier.quote.offline = true; }), /did not pass every check/],
+      ["failed check", changed((part) => { part.verifier.quote.checks.passed -= 1; }), /did not pass every check/],
+    ];
+    for (const [label, text, message] of cases) {
+      expect(() => parseQuotePart(text, run), label).toThrow(message);
+    }
+  });
+
+  it("refuses a run that is no paid-buyer run of the same market", async () => {
+    const run = print(JSON.stringify(quotePart()));
+    for (const [changes, message] of [
+      [{ kind: "demo" }, /has kind "demo"; --quote expects kind quote-loans/],
+      [{ network: "testnet" }, /quote run network testnet differs from demo run network local/],
+      [
+        { contracts: { ...issuerRecord().contracts, cover: contract(99) } },
+        /disagree on contract cover/,
+      ],
+    ] as Array<[Partial<RunRecord>, RegExp]>) {
+      const { result, written, errors } = await exportWithQuote(() => run, changes);
+      expect(result).toEqual({ exitCode: 1, evidence: null });
+      expect(written).toBe("the file from before");
+      expect(errors).toMatch(message);
+      rmSync(tempDir!, { recursive: true, force: true });
+    }
+  });
+
+  it("writes nothing when the paid-buyer exporter cannot be started", async () => {
+    const { runsDir, out } = setup();
+    writeQuoteRun(runsDir);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const result = await runExportCli(args(runsDir, out, ["--quote", QUOTE_DIR]), {
+      ...combinedContext(runsDir, out),
+      quoteExporter: [path.join(runsDir, "no-such-program")],
+    });
     expect(result.exitCode).toBe(1);
-    expect(result.evidence).toBeNull();
     expect(existsSync(out)).toBe(false);
-    expect(verifyRun).not.toHaveBeenCalled();
-    const output = errors.join("\n");
-    expect(output).toContain("quote-loans verifier is not available yet");
-    expect(output).toContain("refuses kind quote-loans");
+    expect(error.mock.calls.join("\n")).toMatch(/cannot run .*no-such-program/);
   });
 
   it("refuses mismatched networks, revisions, contracts, wasm hashes or missing steps", async () => {

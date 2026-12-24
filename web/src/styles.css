@@ -4667,11 +4667,23 @@ a {
   margin-top: 4px;
 }
 
+.loan-paid-failed {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
 .loan-paid-table th,
 .loan-paid-table td {
   padding-inline: 10px;
   white-space: normal;
   font-size: 13px;
+}
+
+.loan-paid-table tbody th {
+  white-space: nowrap;
 }
 
 .loan-source {

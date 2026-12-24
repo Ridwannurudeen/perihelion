@@ -132,12 +132,35 @@ export interface QuoteLoanEvidence {
   fee: { amount: string; unit: "USDC" };
   daysQuoted: number;
   daysHeld: number;
+  heldSeconds: number;
+  lockedSeconds: number;
+  feePaid: { at: string; txHash: string };
+  closed: { at: string; txHash: string; by: string };
   net: Partial<Record<PartyKey, NetLine>>;
+  valuations: Array<{
+    sharePrice: string;
+    when: string;
+    priceTx: string;
+    values: Partial<Record<PartyKey, string>>;
+  }>;
+  failedAttempts: Array<{ attempt: number; reason: string; txHash: string | null }>;
   totals: Partial<Record<TokenUnit, string>>;
+  untilUnfreeze?: { USDC: string; frozenShares: string };
 }
 
 export interface QuoteLoansEvidence {
+  terms: {
+    reserve: { amount: string; unit: "USDC" };
+    sharePrice: string;
+    takeoverPrice: string;
+  };
   loans: Record<LoanEnding, QuoteLoanEvidence>;
+}
+
+/** What scripts/export_quote_loans.py writes for a verified paid-buyer run. */
+export interface QuotePart {
+  verifier: { quote: VerifierSummary };
+  quoteLoans: QuoteLoansEvidence;
 }
 
 export interface LoanEvidenceFile {

@@ -408,14 +408,64 @@ describe("loan evidence screen", () => {
     const html = decode(render(paidFixture, "paid"));
     expect(html).toContain("+849.86 USDC, -1,000 GATED");
     expect(html).toContain("-849.86 USDC, +1,000 GATED");
-    expect(html).toContain('data-label="Cash locked for">1 minute 11 seconds</td>');
-    expect(html).not.toContain("Days held");
+    expect(html).toContain('data-label="Fee">0.14 USDC for 1 day</td>');
     expect(html).toContain(
       "On the liquidated loan, the buyer is ahead by about 50 USDC with shares at 0.90 and ahead by about 150 USDC with shares at 1.00. After a take-back, the buyer is down by about 850 USDC.",
     );
     expect(html).toContain("Full paid figures, seven decimals");
     expect(html).toContain("0.1413699 USDC");
-    expect(html).toContain("23 Dec 2026, 11:42:00 UTC");
+    expect(html).toContain("24 Dec 2026, 09:32:19 UTC");
+  });
+
+  it("shows how long each paid loan was open, how long the cash was locked and who closed it", () => {
+    const html = decode(render(paidFixture, "paid"));
+    expect(html).toContain('data-label="Loan open for">26 minutes</td>');
+    expect(html).toContain('data-label="Cash locked for">26 minutes 24 seconds</td>');
+    expect(html).toContain(
+      "The buyer's cash is locked from the quote until the first payout, so for longer than the loan is open.",
+    );
+    expect(html.match(/data-label="Closed by">Stranger</g)).toHaveLength(3);
+    expect(html.match(/data-label="Closed by">Borrower</g)).toHaveLength(1);
+    const outside = JSON.parse(JSON.stringify(paidFixture)) as typeof paidFixture;
+    outside.quoteLoans.loans.clawback.closed.by = "outsider";
+    expect(render(outside, "paid")).toContain('data-label="Closed by">Account outside the run<');
+  });
+
+  it("does not claim an outside account that closed a paid loan", () => {
+    const outside = JSON.parse(JSON.stringify(paidFixture)) as typeof paidFixture;
+    outside.quoteLoans.loans.frozen.closed.by = "outsider";
+    outside.quoteLoans.loans.clawback.closed.by = "outsider";
+    const html = decode(render(outside, "paid"));
+    expect(html).not.toContain("accounts run by our team");
+    expect(html).toContain("Test assets, a mock price, and our team runs every account in the run.");
+    expect(html).toContain(
+      "An account outside the run closed these loans: Frozen, Taken back. The file does not say whose account it is. It may be our own keeper.",
+    );
+    expect(decode(render(paidFixture, "paid"))).not.toContain("An account outside the run");
+  });
+
+  it("says that the paid loans' price is a mock and every account is ours", () => {
+    expect(decode(render(paidFixture, "paid"))).toContain(
+      "The share price is a mock that our team sets. Our team runs every account in the run, the stranger included.",
+    );
+  });
+
+  it("says what the buyer was out until the unfreeze", () => {
+    expect(decode(render(paidFixture, "paid"))).toContain(
+      "On the frozen loan, the buyer was 849.86 USDC down with 1,000 shares still frozen, until the issuer lifted the freeze.",
+    );
+  });
+
+  it("lists failed attempts only when there are any", () => {
+    const html = decode(render(paidFixture, "paid"));
+    expect(html).toContain("Failed attempts");
+    expect(html).toContain(
+      "<strong>Frozen, attempt 1:</strong> the issuer missed the time to freeze the shares, so the loan was closed.",
+    );
+    expect(html).toContain(paidFixture.quoteLoans.loans.frozen.failedAttempts[0]!.txHash);
+    const none = JSON.parse(JSON.stringify(paidFixture)) as typeof paidFixture;
+    none.quoteLoans.loans.frozen.failedAttempts = [];
+    expect(render(none, "paid")).not.toContain("Failed attempts");
   });
 
   it("marks a pending redemption with its request transaction and earliest completion time", () => {
@@ -436,31 +486,21 @@ describe("loan evidence screen", () => {
     expect(html).toContain("PENDING, 1 of 2 checks passed, waiting for redemption_completion");
   });
 
-  it("does not claim the liquidated paid loan was repaid when the lenders lost", () => {
-    const quoted = JSON.parse(JSON.stringify(paidFixture)) as typeof paidFixture;
-    const { net, valuations } = quoted.quoteLoans.loans.liquidated;
-    net.lenders.amounts.USDC = "-0.14";
-    net.borrower.amounts.USDC = "849.9986503";
-    for (const { values } of valuations) {
-      const shares = values.borrower.startsWith("-50") ? "-50" : "-150";
-      values.lenders = "-0.14";
-      values.borrower = `${shares}.0013497`;
-    }
-    const html = decode(render(quoted, "paid"));
-    expect(html).toContain(
-      "The lenders were repaid in full on the repaid, frozen and taken-back loans. On the liquidated loan, the lending pool was 0.14 USDC down.",
-    );
-    expect(html).not.toContain("The lenders were repaid in full.");
-  });
-
-  it("links each fee payment to the explorer for public loans only", () => {
+  it("links each paid-buyer transaction to the explorer for public loans only", () => {
     const { fixtureNote: _note, ...withoutNote } = paidFixture;
     const html = render({ ...withoutNote, network: "testnet" }, "paid");
     for (const ending of ["repaid", "liquidated", "frozen", "clawback"] as const) {
-      const { txHash } = paidFixture.quoteLoans.loans[ending].feePaid;
-      expect(html).toContain(
-        `href="https://stellar.expert/explorer/testnet/tx/${txHash}"`,
-      );
+      const loan = paidFixture.quoteLoans.loans[ending];
+      for (const txHash of [
+        loan.feePaid.txHash,
+        loan.closed.txHash,
+        ...loan.valuations.map(({ priceTx }) => priceTx),
+        ...loan.failedAttempts.map((failed) => failed.txHash),
+      ]) {
+        expect(html).toContain(
+          `href="https://stellar.expert/explorer/testnet/tx/${txHash}"`,
+        );
+      }
     }
     expect(render(paidFixture, "paid")).not.toContain("https://stellar.expert");
   });

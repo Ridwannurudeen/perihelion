@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -34,6 +35,7 @@ import {
   buildLoanEvidence,
   failingLoanEvidenceChecks,
   type LoanEvidenceFile,
+  type QuotePart,
 } from "./loan-evidence.js";
 
 const STROOPS_PER_UNIT = 10_000_000n;
@@ -823,7 +825,11 @@ only when every required check passes, writes evidence atomically. With
 Single-run mode writes deployments/evidence.json for the web Status page.
 The four-ending mode takes a two-loan demo run and an issuer-loans run, verifies
 both, and writes deployments/loan-evidence.json with repaid, liquidated, frozen
-and clawback loans. A quote-loans run is refused until its verifier exists.`;
+and clawback loans. --quote adds a finished paid-buyer run: python3
+scripts/export_quote_loans.py verifies it against the network and gives its
+part of the file. If it refuses the run, or the site's parser refuses the
+finished file, nothing is written. A file that already has paid loans is
+replaced only with --quote.`;
 
 export interface ExportCliContext {
   defaultRunsDir: string;
@@ -834,6 +840,91 @@ export interface ExportCliContext {
     deps: VerifyDeps,
     options?: VerifyRunOptions,
   ) => Promise<VerificationReport>;
+  /** Program and first arguments that export a paid-buyer run directory. */
+  quoteExporter?: readonly [string, ...string[]];
+}
+
+const QUOTE_ENDINGS = ["repaid", "liquidated", "frozen", "clawback"];
+const QUOTE_LOAN_FIELDS = [
+  "fee",
+  "daysQuoted",
+  "daysHeld",
+  "heldSeconds",
+  "lockedSeconds",
+  "feePaid",
+  "closed",
+  "net",
+  "valuations",
+  "failedAttempts",
+  "totals",
+];
+
+function hasExactly(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === keys.length &&
+    keys.every((key) => key in value)
+  );
+}
+
+/**
+ * The exporter verifies the run and the site parser checks every figure again.
+ * Here only the shape and the run are checked, and nothing is changed.
+ */
+export function parseQuotePart(text: string, run: string): QuotePart {
+  const part: unknown = JSON.parse(text);
+  if (
+    !hasExactly(part, ["verifier", "quoteLoans"]) ||
+    !hasExactly(part.verifier, ["quote"]) ||
+    !hasExactly(part.verifier.quote, ["run", "result", "offline", "checks"]) ||
+    !hasExactly(part.verifier.quote.checks, ["passed", "total"]) ||
+    !hasExactly(part.quoteLoans, ["terms", "loans"]) ||
+    !hasExactly(part.quoteLoans.terms, ["reserve", "sharePrice", "takeoverPrice"]) ||
+    !hasExactly(part.quoteLoans.loans, QUOTE_ENDINGS)
+  ) {
+    throw new Error("it does not have the two parts verifier.quote and quoteLoans");
+  }
+  for (const [ending, loan] of Object.entries(part.quoteLoans.loans)) {
+    const fields = ending === "frozen" ? [...QUOTE_LOAN_FIELDS, "untilUnfreeze"] : QUOTE_LOAN_FIELDS;
+    if (!hasExactly(loan, fields)) {
+      throw new Error(`the ${ending} loan does not have exactly the fields of the full export`);
+    }
+  }
+  const { quote } = part.verifier;
+  const { passed, total } = quote.checks as Record<string, unknown>;
+  if (quote.run !== run) throw new Error(`it is for run ${String(quote.run)}, not ${run}`);
+  if (
+    quote.result !== "PASS" ||
+    quote.offline !== false ||
+    !Number.isInteger(total) ||
+    (total as number) <= 0 ||
+    passed !== total
+  ) {
+    throw new Error("its verifier did not pass every check against the network");
+  }
+  return part as unknown as QuotePart;
+}
+
+function exportQuotePart(
+  [program, ...programArgs]: readonly [string, ...string[]],
+  runDir: string,
+  run: string,
+): QuotePart {
+  const done = spawnSync(program, [...programArgs, runDir], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (done.error) throw new Error(`cannot run ${program}: ${done.error.message}`);
+  if (done.status !== 0) {
+    throw new Error(
+      `the exporter ended with ${done.signal ?? `exit code ${String(done.status)}`}: ${done.stderr.trim()}`,
+    );
+  }
+  try {
+    return parseQuotePart(done.stdout, run);
+  } catch (error) {
+    throw new Error(`the exporter's output is not usable: ${errorMessage(error)}`);
+  }
 }
 
 function writeAtomic(outPath: string, data: string): void {
@@ -850,6 +941,23 @@ function writeAtomic(outPath: string, data: string): void {
     rmSync(temporary, { force: true });
     throw error;
   }
+}
+
+/** The paid-buyer run in an existing evidence file, or null when there is none. */
+function paidRunIn(file: string): string | null {
+  if (!existsSync(file)) return null;
+  const { quoteLoans, verifier } = JSON.parse(readFileSync(file, "utf8"));
+  return quoteLoans ? String(verifier.quote.run) : null;
+}
+
+/** Runs the site's own parser, so that no file is written that the page refuses. */
+async function checkWithSite(repoRoot: string, json: string): Promise<void> {
+  const parser = path.join(repoRoot, "web", "src", "lib", "loan-evidence.ts");
+  const site = (await import(pathToFileURL(parser).href)) as {
+    parseLoanEvidence(raw: unknown): { error: string | null };
+  };
+  const { error } = site.parseLoanEvidence(JSON.parse(json));
+  if (error !== null) throw new Error(`the site refuses the file: ${error}`);
 }
 
 function overridesFor(
@@ -884,23 +992,19 @@ async function runCombinedExport(
     console.error(`no run record found in ${options.runsDir} for issuer run ${String(options.issuer)}`);
     return { exitCode: 1, evidence: null };
   }
+  let quote: RunSummary | null = null;
   if (options.quote !== undefined) {
-    const quote = findRun(allRuns, options.quote);
+    quote = findRun(allRuns, options.quote);
     if (!quote) {
       console.error(`no run record found in ${options.runsDir} for quote run ${options.quote}`);
       return { exitCode: 1, evidence: null };
     }
-    const quoteKind = quote.record.kind ?? "";
-    if (quoteKind !== "quote-loans") {
+    if (quote.record.kind !== "quote-loans") {
       console.error(
-        `run ${quote.run} has kind "${quoteKind || "unknown"}"; --quote expects kind quote-loans, and the quote-loans verifier is not available yet, so export-evidence refuses kind quote-loans and writes nothing`,
+        `run ${quote.run} has kind "${quote.record.kind ?? "unknown"}"; --quote expects kind quote-loans`,
       );
-    } else {
-      console.error(
-        `run ${quote.run} is kind quote-loans; the quote-loans verifier is not available yet, so export-evidence refuses kind quote-loans and writes nothing`,
-      );
+      return { exitCode: 1, evidence: null };
     }
-    return { exitCode: 1, evidence: null };
   }
   const demoKind = demo.record.kind ?? "";
   if (demoKind !== "" && demoKind !== "demo") {
@@ -927,6 +1031,12 @@ async function runCombinedExport(
   if (demo.record.network !== issuer.record.network) {
     console.error(
       `demo run network ${demo.record.network} differs from issuer run network ${issuer.record.network}; no evidence written`,
+    );
+    return { exitCode: 1, evidence: null };
+  }
+  if (quote && quote.record.network !== demo.record.network) {
+    console.error(
+      `quote run network ${quote.record.network} differs from demo run network ${demo.record.network}; no evidence written`,
     );
     return { exitCode: 1, evidence: null };
   }
@@ -1049,7 +1159,18 @@ async function runCombinedExport(
     for (const [hash, receipt] of receipts) allReceipts.set(hash, receipt);
   }
   let evidence: LoanEvidenceFile;
+  let json: string;
   try {
+    const quotePart = quote
+      ? exportQuotePart(
+          context.quoteExporter ?? [
+            "python3",
+            path.join(repoRoot, "scripts", "export_quote_loans.py"),
+          ],
+          path.resolve(options.runsDir, quote.run),
+          quote.record.run,
+        )
+      : null;
     evidence = await buildLoanEvidence({
       demo: { record: demoVerified.record, report: demoVerified.report },
       issuer: { record: issuerVerified.record, report: issuerVerified.report },
@@ -1057,11 +1178,25 @@ async function runCombinedExport(
       pendingRedemption,
       exportedAt: new Date().toISOString(),
     });
+    if (quote && quotePart) {
+      for (const [name, address] of Object.entries(evidence.contracts)) {
+        if (quote.record.contracts[name] !== address) {
+          throw new Error(`the quote run and the demo run disagree on contract ${name}`);
+        }
+      }
+      const updatedAt = quote.record.updatedAt ?? "";
+      if (Date.parse(updatedAt) > Date.parse(evidence.generatedAt)) {
+        evidence.generatedAt = updatedAt;
+      }
+      evidence.verifier.quote = quotePart.verifier.quote;
+      evidence.quoteLoans = quotePart.quoteLoans;
+    }
+    json = `${JSON.stringify(evidence, null, 2)}\n`;
+    await checkWithSite(repoRoot, json);
   } catch (error) {
     console.error(`cannot build verified loan evidence: ${errorMessage(error)}`);
     return { exitCode: 1, evidence: null };
   }
-  const json = `${JSON.stringify(evidence, null, 2)}\n`;
   if (options.dryRun) {
     process.stdout.write(json);
     return { exitCode: 0, evidence };
@@ -1078,7 +1213,9 @@ async function runCombinedExport(
       pendingRedemption
         ? "PENDING (redemption_completion is waiting on chain, every other check passed)"
         : "PASS"
-    }; issuer run ${issuerVerified.report.run} PASS; wrote verified loan evidence to ${outPath}`,
+    }; issuer run ${issuerVerified.report.run} PASS; ${
+      quote ? `quote run ${quote.record.run} PASS; ` : ""
+    }wrote verified loan evidence to ${outPath}`,
   );
   return { exitCode: 0, evidence };
 }
@@ -1097,6 +1234,24 @@ export async function runExportCli(
     }
     console.error(error instanceof Error ? error.message : String(error));
     return { exitCode: 2, evidence: null };
+  }
+  if (!options.dryRun && options.quote === undefined) {
+    const outPath = path.resolve(options.out);
+    let paidRun: string | null;
+    try {
+      paidRun = paidRunIn(outPath);
+    } catch (error) {
+      console.error(
+        `cannot tell whether ${outPath} has paid loans: ${errorMessage(error)}. To replace it, move the file away first; no evidence written`,
+      );
+      return { exitCode: 1, evidence: null };
+    }
+    if (paidRun !== null) {
+      console.error(
+        `${outPath} has the paid loans of run ${paidRun}, and this export would drop them. Add --quote ${paidRun} (QUOTE= with make) to keep them. To drop them, move the file away first; no evidence written`,
+      );
+      return { exitCode: 1, evidence: null };
+    }
   }
   if (options.combined) {
     return runCombinedExport(options, context);

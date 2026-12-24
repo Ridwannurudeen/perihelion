@@ -46,7 +46,7 @@ describe("economics page", () => {
 
   it("uses the same terms and fee as the recorded paid loans", () => {
     const { terms, loans } = paidFixture.quoteLoans;
-    expect(terms.reserve.amount).toBe(String(PAID_EXAMPLE.reserve));
+    expect(Number(terms.reserve.amount)).toBe(PAID_EXAMPLE.reserve);
     const fee = paidFee(BigInt(PAID_EXAMPLE.reserve) * 10_000_000n, 1);
     expect(loans.repaid.fee.amount).toBe(`0.${fee}`);
   });
