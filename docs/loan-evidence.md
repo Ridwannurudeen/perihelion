@@ -1,6 +1,6 @@
-# Loan evidence file (`deployments/loan-evidence.json`)
+# Loan evidence file
 
-The four-ending screen at `/app?loan=frozen` (also `repaid`, `liquidated`, `clawback`) reads one build-time file, `deployments/loan-evidence.json`. The file is embedded by Vite and validated by `web/src/lib/loan-evidence.ts`. A missing file shows "The loans have not run yet." An invalid file shows "Evidence is not available." and no partial result.
+The four-ending screen at `/app?loan=frozen` (also `repaid`, `liquidated`, `clawback`) reads one build-time file, `deployments/loan-evidence.json`. The exporter below writes it after the loans have run. The file is embedded by Vite and validated by `web/src/lib/loan-evidence.ts`. A missing file shows "The loans have not run yet." An invalid file shows "Evidence is not available." and no partial result.
 
 ## Export
 
@@ -55,9 +55,9 @@ Required step kinds in order:
 - `frozen`: `open`, `borrow`, `freeze`, `settle`, `claim_cash`, `reauthorize`, `claim_shares`
 - `clawback`: `open`, `borrow`, `clawback`, `settle`
 
-One build uses one market. `MARKET=fresh` builds the whole site from `deployments/fresh.json`; `MARKET=testnet` builds it from `deployments/testnet.json`. Without either, the build uses `deployments/testnet.json`, or `fresh.json` when that is the only one, and a release build stops when both exist. Any other value stops the build. The console and status page load the chosen file at `/deployments/testnet.json`, and the other market's file is not published. A release build also refuses `deployments/evidence.json` when a recorded loan has no transaction in the market's last demo run or in the accepted loan evidence, and leaves out title history recorded on another title desk.
+One build uses one market. `MARKET=fresh` builds the whole site from `deployments/fresh.json`; `MARKET=testnet` builds it from `deployments/testnet.json`. The fresh file is absent until the live market's records are added. Without either, the build uses `deployments/testnet.json`, or `fresh.json` when that is the only one, and a release build stops when both exist. Any other value stops the build. The console and status page load the chosen file at `/deployments/testnet.json`, and the other market's file is not published. A release build also refuses `deployments/evidence.json` when a recorded loan has no transaction in the market's last demo run or in the accepted loan evidence, and leaves out title history recorded on another title desk.
 
-`web/src/lib/site-build.ts` refuses a release build when the file is malformed, when its network is not `testnet`, or when its contract ids do not match the market's deployment file (`deployments/testnet.json`, or `deployments/fresh.json` for `MARKET=fresh`). A release build also refuses wasm hashes that are not the released ones in `deployments/release.json` and an export time after the build. In every build, a file that is not valid JSON or testnet evidence from another market stops the build. The parser refuses a transaction listed for two loans, an all-zero hash and a step dated after the runs. These checks catch a stale, mixed up or edited file. They do not prove a run: only the verifier, which reads the transactions from the network, does that.
+`web/src/lib/site-build.ts` refuses a release build when the file is malformed, when its network is not `testnet`, or when its contract ids do not match the market's deployment file (see above). A release build also refuses wasm hashes that are not the released ones in `deployments/release.json` and an export time after the build. In every build, a file that is not valid JSON or testnet evidence from another market stops the build. The parser refuses a transaction listed for two loans, an all-zero hash and a step dated after the runs. These checks catch a stale, mixed up or edited file. They do not prove a run: only the verifier, which reads the transactions from the network, does that.
 
 ## Screen
 

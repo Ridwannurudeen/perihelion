@@ -1045,6 +1045,13 @@
       "cometNote": "This repo pins Comet V1; Blend v2.1 uses Comet v1.1. A new deployment should use Comet v1.1; this checkout's deployment scripts have not been switched.",
       "source": "https://docs.blend.capital/mainnet-deployments; https://github.com/blend-capital/blend-contracts-v2/discussions/64; read-only on-chain check at ledger 66119302, 2026-12-21"
     },
+    "etherfusePoolMainnet": {
+      "address": "CDMAVJPFXPADND3YRL4BSM3AKZWCTFMX27GLLXCML3PD62HEQS5FPVAI",
+      "network": "mainnet",
+      "status": "frozen by its admin (status 4)",
+      "asOf": "2026-12-21",
+      "source": "read-only on-chain check, 2026-12-21; https://stellar.expert/explorer/public/contract/CDMAVJPFXPADND3YRL4BSM3AKZWCTFMX27GLLXCML3PD62HEQS5FPVAI"
+    },
     "cometIncident": {
       "date": "August 2026",
       "lossUsd": "about $717,000",

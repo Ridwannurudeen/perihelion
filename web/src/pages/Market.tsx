@@ -111,9 +111,9 @@ export default function Market() {
         <p>
           A cash-secured put is an old idea. We attach one to a single Blend
           loan. Three things follow: the lender is an ordinary Blend pool with
-          unchanged code, the issuer never has to approve that pool, and the
-          loan can close when due, even with the shares frozen. The closest design we
-          found is Stayput. It also locks a buyer&apos;s cash first, but on its
+          unchanged code, the issuer never has to approve that pool, and taking
+          back one borrower&apos;s shares leaves other borrowers&apos; loans
+          alone. The closest design we found is Stayput. It also locks a buyer&apos;s cash first, but on its
           own contracts, and its lender bears a take-back. On Blend, Overdose
           and Ballast rely on liquidators the issuer has approved.
         </p>
@@ -400,7 +400,8 @@ export default function Market() {
         <p>
           Someone must also submit settlement, backing updates and redemption
           transactions. The contracts pay no reward for doing so. The keeper has
-          run locally.
+          run locally. It does not protect the pool&apos;s lenders from a stranger
+          who <a href="/security#limits">defaults on purpose</a>.
         </p>
         <p>
           No issuer, buyer or lender has joined. The next step is one issuer that

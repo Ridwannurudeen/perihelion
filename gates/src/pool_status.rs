@@ -20,10 +20,10 @@ const REQ_DELETE: u32 = 9;
 const ON_ICE: u32 = 3;
 const FROZEN: u32 = 5;
 
-struct Loan {
-    escrow: Address,
-    borrower: Address,
-    buyer: Address,
+pub(crate) struct Loan {
+    pub(crate) escrow: Address,
+    pub(crate) borrower: Address,
+    pub(crate) buyer: Address,
 }
 
 fn sign_repay(f: &Fixture, escrow: &Address, borrower: &Address, max_amount: i128) {
@@ -91,7 +91,7 @@ fn sign_settle_topup(
     }
 }
 
-fn open_loan(cf: &CoverFixture, maturity: u64) -> Loan {
+pub(crate) fn open_loan(cf: &CoverFixture, maturity: u64) -> Loan {
     let f = &cf.f;
     let borrower = f.approved_holder(COLLATERAL);
     let buyer = f.approved_holder(0);
@@ -183,7 +183,7 @@ fn claim(f: &Fixture, loan: &Loan) {
 
 /// The borrower repays with `max_amount` and gets every GATED back; the
 /// buyer gets the whole reserve back. Returns what the borrower paid.
-fn repay_and_check(cf: &CoverFixture, loan: &Loan, max_amount: i128) -> i128 {
+pub(crate) fn repay_and_check(cf: &CoverFixture, loan: &Loan, max_amount: i128) -> i128 {
     let f = &cf.f;
     let cover_cash = f.usdc.token.balance(&cf.cover_id);
     f.usdc.admin.mint(&loan.borrower, &max_amount);
@@ -200,7 +200,7 @@ fn repay_and_check(cf: &CoverFixture, loan: &Loan, max_amount: i128) -> i128 {
 
 /// `who` settles and the buyer claims. Returns the buyer's cash after
 /// claiming.
-fn settle_and_check(cf: &CoverFixture, loan: &Loan, who: &Address) -> i128 {
+pub(crate) fn settle_and_check(cf: &CoverFixture, loan: &Loan, who: &Address) -> i128 {
     let f = &cf.f;
     let cover_cash = f.usdc.token.balance(&cf.cover_id);
     sign_settle(&f.env, &loan.escrow, who);

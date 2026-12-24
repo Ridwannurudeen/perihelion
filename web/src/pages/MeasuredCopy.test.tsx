@@ -94,7 +94,7 @@ describe("market comparison and first customer copy", () => {
   it("opens the market page with the comparison paragraph and says what is new once", () => {
     const html = renderToStaticMarkup(createElement(Market));
     expect(html).toContain(
-      "A cash-secured put is an old idea. We attach one to a single Blend loan. Three things follow: the lender is an ordinary Blend pool with unchanged code, the issuer never has to approve that pool, and the loan can close when due, even with the shares frozen.",
+      "A cash-secured put is an old idea. We attach one to a single Blend loan. Three things follow: the lender is an ordinary Blend pool with unchanged code, the issuer never has to approve that pool, and taking back one borrower&#x27;s shares leaves other borrowers&#x27; loans alone.",
     );
     expect(html).toContain(
       "The closest design we found is Stayput. It also locks a buyer&#x27;s cash first, but on its own contracts, and its lender bears a take-back.",

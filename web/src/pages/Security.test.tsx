@@ -27,7 +27,7 @@ describe("security page copy", () => {
     const pageNames = guarantees.flatMap((group) =>
       group.tests.map(([name]) => name),
     );
-    expect(attackNames).toHaveLength(52);
+    expect(attackNames).toHaveLength(53);
     expect(covered).toContain(
       "fn buyer_claim_excludes_deferred_borrower_gated",
     );

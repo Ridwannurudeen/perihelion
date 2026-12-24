@@ -5436,7 +5436,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
-        req = urllib.request.Request(real, data=raw, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
+        req = urllib.request.Request(real, data=raw, headers={"Content-Type": "application/json", "User-Agent": "http-client/1.0"})
         with urllib.request.urlopen(req, timeout=20) as response:
             data = response.read()
         self.send_response(200)

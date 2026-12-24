@@ -250,7 +250,7 @@ fn gated_balance(cf: &CoverFixture, address: &Address) -> i128 {
     cf.f.gated.token.balance(address)
 }
 
-fn usdc_balance(cf: &CoverFixture, address: &Address) -> i128 {
+pub(crate) fn usdc_balance(cf: &CoverFixture, address: &Address) -> i128 {
     cf.f.usdc.token.balance(address)
 }
 

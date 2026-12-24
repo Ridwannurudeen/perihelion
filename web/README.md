@@ -10,14 +10,15 @@ from the chain, lets you switch between five roles (borrower,
 buyer, issuer, outsider/liquidator, stranger), tries the attacks the test suite
 proves fail, and has a second tab for `TitleDesk.deliver` verdicts.
 
-On testnet today the governor and cover are not deployed yet, so testnet mode
-shows a **testnet preview**: a short panel that says the four loans have not
-run yet, with every deployment, reserve, NOTE metadata and oracle detail inside
-one closed **Contract details** section. It reads only and sends no testnet
-transactions. The NOTE reserve that unlocks on 26 Dec 2026 is on the older
-pool, whose price feed has 7 decimals and which lists the raw shares, so with
-the frozen contracts it cannot run a covered loan; covered loans will run on a
-new pool with a price feed of at least 14 decimals.
+`deployments/testnet.json` describes the older pool, whose governor and cover
+were never deployed, so testnet mode with that file shows a **testnet
+preview**: a short panel that says the four loans have not run yet, with every
+deployment, reserve, NOTE metadata and oracle detail inside one closed
+**Contract details** section. It reads only and sends no testnet transactions.
+The older pool cannot run a covered loan: its price feed has 7 decimals and it
+lists the raw shares.
+The [covered market](../docs/testnet/covered-market.md) is a separate pool, live
+on public testnet since 23 December 2026. No covered loan has run on it yet.
 
 No mock balances or placeholder contract ids ship in the app. Until a
 deployment file exists the app shows a clear **not deployed yet** state.
@@ -994,10 +995,9 @@ Still unverified here:
   leaves the auction live, which takes the cover-fill path, and a full fill
   leaves no debt); unit tests cover that math, including the buyer's-share cap;
 
-- testnet writes, because the covered market is not deployed on the older
-  26 Dec 2026 pool (7-decimal oracle feed and raw shares), and the frozen
-  contracts need a new pool with at least 14 oracle decimals; live testnet
-  reads are covered by
+- testnet writes: no covered loan has run on the live covered market yet, and
+  the older pool in `deployments/testnet.json` cannot run one (7-decimal oracle
+  feed and raw shares); live testnet reads of the older pool are covered by
   `e2e/testnet.spec.ts` (pool status/reserves, NOTE metadata, queued NOTE
   reserve and unlock countdown, oracle prices) and send no transactions;
 - Freighter popups/signing in the browser extension (the local throwaway and

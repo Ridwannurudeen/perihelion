@@ -291,7 +291,7 @@ req = urllib.request.Request(
         "method": "getLedgerEntries",
         "params": {"keys": [base64.b64encode(key_xdr).decode()]},
     }).encode(),
-    headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"},
+    headers={"Content-Type": "application/json", "User-Agent": "http-client/1.0"},
 )
 with urllib.request.urlopen(req, timeout=10) as response:
     result = json.load(response).get("result") or {}
