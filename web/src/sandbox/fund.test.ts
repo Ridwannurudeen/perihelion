@@ -134,6 +134,35 @@ describe("friendbot funding", () => {
   });
 });
 
+describe("a faucet refusal in plain words", () => {
+  it("shows the faucet's own title and detail, not its raw JSON", async () => {
+    const refusal = async (body: string) => {
+      const result = await ensureVisitorFunded({
+        friendbotUrl: "https://friendbot.example",
+        address: Keypair.random().publicKey(),
+        network: "testnet",
+        fetchImpl: (async () => textResponse(500, body)) as unknown as typeof fetch,
+      });
+      return "message" in result ? result.message : result.status;
+    };
+    expect(
+      await refusal(
+        JSON.stringify({
+          type: "https://stellar.org/friendbot-errors/internal",
+          title: "Internal Server Error",
+          status: 500,
+          detail: "An error occurred while processing this request.",
+        }),
+      ),
+    ).toBe(
+      "Friendbot refused the request (HTTP 500): Internal Server Error. An error occurred while processing this request.",
+    );
+    expect(await refusal("out of funds")).toBe(
+      "Friendbot refused the request (HTTP 500): out of funds",
+    );
+  });
+});
+
 describe("second account creation", () => {
   it("builds a classic createAccount from the visitor with a short maxTime", () => {
     const visitor = Keypair.random();

@@ -49,7 +49,7 @@ describe("sandbox page copy", () => {
       "The direct loan's buyer is our own desk contract and is paid no fee. The covered loan's buyer is paid 0.16.",
     );
     expect(copy.testNote(120)).toBe(
-      "Test shares, test dollars, a fixed price of 1.00. The loan is due in 120 seconds so you can watch it close.",
+      "Test shares, test dollars, a fixed price of 1.00. A loan is due 120 seconds after it starts, so you can watch it close.",
     );
     expect(copy.testNote(45)).toContain("45 seconds");
     expect(copy.DEFAULT_TERM_SECONDS).toBe(60);

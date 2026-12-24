@@ -239,7 +239,7 @@ verify_record() {
   revision=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sourceRevision"])' "$run_dir/run.json") || return 1
   out=$(cd "$ROOT" && node keeper/dist/verify-keeper-loan.js --run "$run_id" --runs-dir "$runs_dir" \
     --offline --expected-revision "$revision" 2>&1) || rc=$?
-  if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q "OFFLINE PASS"; then
+  if [ "$rc" -eq 0 ] && grep -q "OFFLINE PASS" <<<"$out"; then
     pass "$label: verify-keeper-loan passes offline on run $run_id"
   else
     fail "$label: verify-keeper-loan failed on run $run_id (rc=$rc)"
@@ -253,8 +253,8 @@ verify_online() {
   revision=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sourceRevision"])' "$run_dir/run.json") || return 1
   out=$(cd "$ROOT" && node keeper/dist/verify-keeper-loan.js --run "$run_id" --runs-dir "$runs_dir" \
     --rpc-url "$RPC" --horizon-url "$HORIZON" --expected-revision "$revision" 2>&1) || rc=$?
-  if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q "PASS \[live\] receipts_match_chain" &&
-    printf '%s' "$out" | grep -q "PASS \[live\] keeper_history"; then
+  if [ "$rc" -eq 0 ] && grep -q "PASS \[live\] receipts_match_chain" <<<"$out" &&
+    grep -q "PASS \[live\] keeper_history" <<<"$out"; then
     pass "$label: verify-keeper-loan passes against the chain on run $run_id"
   else
     fail "$label: verify-keeper-loan failed against the chain on run $run_id (rc=$rc)"
@@ -683,7 +683,7 @@ if [ -n "$EXT_DIR" ]; then
   ext_rc=0
   ext_out=$(cd "$ROOT" && node keeper/dist/verify-keeper-loan.js --run "$ext_run" --runs-dir "$TEST_ROOT/runs" \
     --offline --expected-revision "$ext_rev" 2>&1) || ext_rc=$?
-  if [ "$ext_rc" -ne 0 ] && printf '%s' "$ext_out" | grep -q "FAIL \[archived\] keeper_settle_source"; then
+  if [ "$ext_rc" -ne 0 ] && grep -q "FAIL \[archived\] keeper_settle_source" <<<"$ext_out"; then
     pass "verify-keeper-loan rejects the external-settlement record"
   else
     printf '%s\n' "$ext_out" >&2
@@ -830,7 +830,7 @@ if [ -n "$HAND_DIR" ]; then
   hand_rev=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sourceRevision"])' "$HAND_DIR/run.json")
   hand_out=$(cd "$ROOT" && node keeper/dist/verify-keeper-loan.js --run "$hand_run" --runs-dir "$HAND_RUNS" \
     --offline --expected-revision "$hand_rev" 2>&1) && fail "the verifier passed a closing by hand"
-  if printf '%s' "$hand_out" | grep -q "FAIL \[archived\] keeper_log"; then
+  if grep -q "FAIL \[archived\] keeper_log" <<<"$hand_out"; then
     pass "verify-keeper-loan rejects it because of the keeper log"
   else
     fail "verify-keeper-loan did not name the keeper log"
@@ -904,7 +904,7 @@ fi
 BESIDE_DIR=$(latest_run_dir "$TEST_ROOT/runs-beside" completed) || BESIDE_DIR=""
 if [ -n "$BESIDE_DIR" ] && [ "$(escrow_status_direct "$other_escrow")" = Open ] &&
   grep -q "only-escrows acting=.* ignored=.*$other_escrow.* redemptions=ignored" "$BESIDE_DIR/keeper/keeper.log" &&
-  tac "$BESIDE_DIR/keeper/keeper.log" | grep -m1 "cycle start " | grep -q "redeemRequests=1 "; then
+  grep "cycle start " "$BESIDE_DIR/keeper/keeper.log" | tail -n 1 | grep -q "redeemRequests=1 "; then
   pass "the keeper left the overdue loan open and the redemption waiting"
 else
   fail "the keeper touched the other loan or the redemption"
@@ -939,7 +939,7 @@ PY
   alt_rc=0
   alt_out=$(cd "$ROOT" && node keeper/dist/verify-keeper-loan.js --run "$alt_run" --runs-dir "$ALT_RUNS" \
     --offline --expected-revision "$alt_rev" 2>&1) || alt_rc=$?
-  if [ "$alt_rc" -ne 0 ] && printf '%s' "$alt_out" | grep -q "FAIL \[archived\] keeper_settle_source"; then
+  if [ "$alt_rc" -ne 0 ] && grep -q "FAIL \[archived\] keeper_settle_source" <<<"$alt_out"; then
     pass "verify-keeper-loan rejects an altered record (exit $alt_rc)"
   else
     printf '%s\n' "$alt_out" >&2

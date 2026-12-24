@@ -630,6 +630,7 @@ describe("keeper on a local Stellar network", () => {
         keeper: { keypair: keeper, address: keeper.publicKey() },
         timeoutInSeconds: 60,
         unconfirmed: new Map(),
+        notAccepted: { before: new Set(), now: new Set() },
       },
       collectorLogger(rejectionLogs),
     );

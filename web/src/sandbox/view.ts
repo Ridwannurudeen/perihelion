@@ -48,12 +48,17 @@ export function directStep(
   return state.due ? "record" : "wait";
 }
 
-/** How long to wait before the next chain read, by how much can still change. */
+/**
+ * How long to wait before the next chain read, by how much can still change.
+ * `unsure` means a step may have been sent that this page has not seen land.
+ */
 export function pollDelayMs(
   state: Pick<SandboxStateSnapshot, "seat" | "coveredSettled" | "eventsRead"> | null,
   secondsPastDue: number,
+  unsure = false,
 ): number {
   if (!state?.seat || !state.eventsRead) return 5_000;
+  if (unsure) return 4_000;
   if (state.coveredSettled) return 60_000;
   return secondsPastDue < 60 ? 4_000 : 20_000;
 }

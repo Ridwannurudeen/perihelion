@@ -214,14 +214,15 @@ market files without `MARKET=fresh` or `MARKET=testnet`, a
 
 ### Sandbox page browser test
 
-`e2e/sandbox.spec.ts` drives the `/try` page in a real browser against an
-in-memory stand-in for the network (`e2e/sandbox-chain.ts`), so it needs no
-container and sends nothing. It shows how the page behaves, not what the
-contracts do; those are tested in `../sandbox-gates`.
+`e2e/sandbox.spec.ts` and `e2e/sandbox-visit.spec.ts` drive the `/try` page in
+a real browser against an in-memory stand-in for the network
+(`e2e/sandbox-chain.ts`), so they need no container and send nothing. They show
+how the page behaves, not what the contracts do; those are tested in
+`../sandbox-gates`.
 
 ```bash
 cp test-fixtures/sandbox-market.local.json src/sandbox/market.local.json
-npm run e2e -- e2e/sandbox.spec.ts
+npm run e2e -- e2e/sandbox
 rm src/sandbox/market.local.json
 ```
 
