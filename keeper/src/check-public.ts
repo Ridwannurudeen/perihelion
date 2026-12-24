@@ -599,6 +599,11 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     };
   };
 
+  const withoutReceipt = (record: QuoteRecord): string[] =>
+    hashesIn(record.txs)
+      .filter((hash) => !receipts.has(hash))
+      .map((hash) => `no saved receipt of ${hash} in this copy`);
+
   const checkPaidLoans = (record: QuoteRecord): RecordLines => ({
     shown: Object.entries(PAID_LOANS).map(([name, title]) => {
       const steps = record.loans[name]?.steps ?? {};
@@ -611,7 +616,7 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
         open: steps.revoke ? null : NOT_FINISHED,
       });
     }),
-    run: [line(allTransactions(record, {}))],
+    run: [line(allTransactions(record, { unanswered: withoutReceipt(record) }))],
   });
 
   /** The saved receipt of a call to one contract from one account, or what is wrong with it. */

@@ -444,6 +444,9 @@ describe("the public claims check", () => {
     const closed = find(lines, "Paid buyer, loan closed during an auction");
     expect(closed.status).toBe("PASS");
     expect(closed.text).toContain("make verify-quote");
+    expect(find(lines, "Run paid").status).toBe("PASS");
+    rmSync(path.join(root, `deployments/runs-fresh/testnet-paid/receipts/${close.hash}.json`));
+    expect(find(await run(), "Run paid").status).toBe("COULD NOT CHECK");
   });
 
   it("holds the site's loan evidence to the same records", async () => {
