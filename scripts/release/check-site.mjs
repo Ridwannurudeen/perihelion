@@ -332,6 +332,9 @@ export async function checkSite(baseUrl, options = {}) {
   const fail = (message) => failures.push(message);
   const expectedHeaders = options.expectedHeaders ?? readExpectedSecurityHeaders();
 
+  // One page without an answer already fails the release. Asking for the rest
+  // on a dead line takes many minutes while the unchecked release is live.
+  let lineDown = false;
   async function get(urlPath) {
     const url = new URL(urlPath, baseHref + "/");
     if (url.origin !== base.origin) {
@@ -341,8 +344,10 @@ export async function checkSite(baseUrl, options = {}) {
     if (cache.has(key)) return cache.get(key);
     let response;
     try {
+      if (lineDown) throw new Error("not asked, an earlier page gave no answer");
       response = await requestUrl(url);
     } catch (error) {
+      lineDown = true;
       response = {
         status: 0,
         headers: new Map(),

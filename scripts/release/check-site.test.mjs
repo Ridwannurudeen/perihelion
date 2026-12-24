@@ -221,6 +221,22 @@ test("fails a page whose connection breaks every time", async () => {
   assertFailure(result, /route \/app: expected 200, got 0 \(.+\)/);
 });
 
+test("stops asking once a page gave no answer three times, so a dead line does not hold up the way back", async () => {
+  let asked = 0;
+  const server = createServer((req) => {
+    asked += 1;
+    req.socket.destroy();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const result = await checkSite(`http://127.0.0.1:${server.address().port}`);
+    assertFailure(result, /route \/: expected 200, got 0 \(.+\)/);
+    assert.equal(asked, 3);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("CLI exits 0 and 1 with clear lines", async () => {
   const good = await startSite();
   try {
