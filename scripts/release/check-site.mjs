@@ -55,6 +55,9 @@ export const ROUTES = [
 export const CHAINLINK_PROXY = "CBUF6IADAWPWIDWRTHJNINKXHG2UTIQ6TU2F2HRAXWAI7OT3KJPKK6O4";
 export const USPC_NAV_FEED_ID = "016e06407e000332000000000000000000000000000000000000000000000000";
 
+// Built only with the sandbox's public market file.
+export const SANDBOX_ROUTE = ["/try", "Try to stop a loan · Perihelion"];
+
 export const NOT_FOUND_TITLE = "Page not found · Perihelion";
 
 export const OUTDATED_PHRASES = [
@@ -98,6 +101,7 @@ const DEPLOYMENT_RECORD_PATHS = [
   "/deployments/title-history.json",
   "/deployments/evidence.json",
   "/deployments/loan-evidence.json",
+  "/deployments/sandbox.json",
 ];
 
 const SECURITY_HEADER_NAMES = new Set([
@@ -339,7 +343,12 @@ export async function checkSite(baseUrl, options = {}) {
   const routeBodies = new Map();
   const titles = new Map();
   const routeResponses = [];
-  for (const [routePath, expectedTitle] of ROUTES) {
+  const sandboxServed = (await get("/deployments/sandbox.json")).status === 200;
+  const routes = sandboxServed ? [...ROUTES, SANDBOX_ROUTE] : ROUTES;
+  if (!sandboxServed && (await get(SANDBOX_ROUTE[0])).status === 200) {
+    fail(`route ${SANDBOX_ROUTE[0]}: served without /deployments/sandbox.json`);
+  }
+  for (const [routePath, expectedTitle] of routes) {
     const response = await get(routePath);
     routeResponses.push({ label: `route ${routePath}`, path: routePath, response });
     if (response.status !== 200) {
@@ -509,18 +518,17 @@ export async function checkSite(baseUrl, options = {}) {
     }
   }
   // Phase 4b: when a built dist directory is supplied, the public page,
-  // deployment file and loan evidence must be byte for byte the build's files.
+  // deployment file, loan evidence and sandbox market must be byte for byte the
+  // build's files.
   if (options.distDir) {
     const expectedFiles = [
       { urlPath: "/", file: "index.html" },
       { urlPath: "/deployments/testnet.json", file: "deployments/testnet.json" },
     ];
-    const loanEvidenceFile = path.join(options.distDir, "deployments", "loan-evidence.json");
-    if (existsSync(loanEvidenceFile)) {
-      expectedFiles.push({
-        urlPath: "/deployments/loan-evidence.json",
-        file: "deployments/loan-evidence.json",
-      });
+    for (const file of ["deployments/loan-evidence.json", "deployments/sandbox.json"]) {
+      if (existsSync(path.join(options.distDir, file))) {
+        expectedFiles.push({ urlPath: `/${file}`, file });
+      }
     }
     for (const { urlPath, file } of expectedFiles) {
       const expected = readFileSync(path.join(options.distDir, file));
@@ -722,7 +730,7 @@ export async function checkSite(baseUrl, options = {}) {
 
   return {
     baseUrl: baseHref,
-    routesChecked: ROUTES.length,
+    routesChecked: routes.length,
     assetsChecked: assetBodies.size,
     linksChecked: internalRefs.size,
     verifiedEvidence,

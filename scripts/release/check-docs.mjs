@@ -33,6 +33,7 @@ const ROOT_FILES = new Set([
 const REPO_TOP_DIRS = new Set([
   "contracts",
   "gates",
+  "sandbox-gates",
   "scripts",
   "docs",
   "keeper",
@@ -446,12 +447,12 @@ function loadRepoScriptOptions(repoRoot) {
 
 function parseCargoPackages(repoRoot) {
   const packages = new Map();
-  for (const top of ["contracts", "gates"]) {
-    if (top === "gates") {
-      const toml = path.join(repoRoot, "gates", "Cargo.toml");
+  for (const top of ["contracts", "gates", "sandbox-gates"]) {
+    if (top !== "contracts") {
+      const toml = path.join(repoRoot, top, "Cargo.toml");
       if (existsSync(toml)) {
         const name = readFileSync(toml, "utf8").match(/^\s*name\s*=\s*"([^"]+)"/m)?.[1];
-        if (name) packages.set(name, "gates");
+        if (name) packages.set(name, top);
       }
       continue;
     }
@@ -486,9 +487,9 @@ export function loadSourceTestData(repoRoot, reader, fileOverrides = {}) {
   const propertyByFile = new Map();
   const sourceFiles = [
     ...new Set([
-      ...[...walkFiles(repoRoot, "contracts"), ...walkFiles(repoRoot, "gates")].filter((rel) =>
-        rel.endsWith(".rs"),
-      ),
+      ...["contracts", "gates", "sandbox-gates"]
+        .flatMap((dir) => walkFiles(repoRoot, dir))
+        .filter((rel) => rel.endsWith(".rs")),
       ...Object.keys(fileOverrides).filter(
         (rel) => (rel.startsWith("contracts/") || rel.startsWith("gates/")) && rel.endsWith(".rs"),
       ),
@@ -503,9 +504,9 @@ export function loadSourceTestData(repoRoot, reader, fileOverrides = {}) {
     const names = countTestsInFile(text);
     byFile.set(rel, names.length);
     for (const name of names) testNames.add(name);
-    const crate = rel.startsWith("gates/")
-      ? "gates"
-      : rel.split("/").slice(0, 2).join("/");
+    const crate = rel.startsWith("contracts/")
+      ? rel.split("/").slice(0, 2).join("/")
+      : rel.split("/")[0];
     byCrate.set(crate, (byCrate.get(crate) ?? 0) + names.length);
     let propCount = 0;
     for (const match of text.matchAll(/proptest!\s*\{/g)) {
@@ -968,6 +969,7 @@ export async function checkDocs(options = {}) {
   for (const rel of [
     ...walkFiles(repoRoot, "contracts").filter((f) => f.endsWith("Cargo.toml")),
     ...walkFiles(repoRoot, "gates").filter((f) => f.endsWith("Cargo.toml")),
+    ...walkFiles(repoRoot, "sandbox-gates").filter((f) => f.endsWith("Cargo.toml")),
   ]) {
     const text = reader.read(rel);
     if (!text) continue;

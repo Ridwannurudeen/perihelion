@@ -11,6 +11,7 @@ import {
   checkSite,
   readExpectedSecurityHeaders,
   ROUTES,
+  SANDBOX_ROUTE,
   USPC_NAV_FEED_ID,
 } from "./check-site.mjs";
 
@@ -22,7 +23,7 @@ const SITE_ORIGIN = "https://release.example";
 const CHECK_SCRIPT = fileURLToPath(new URL("./check-site.mjs", import.meta.url));
 
 function defaultHtml(routePath) {
-  const title = ROUTES.find(([route]) => route === routePath)?.[1] ?? "";
+  const title = [...ROUTES, SANDBOX_ROUTE].find(([route]) => route === routePath)?.[1] ?? "";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -463,6 +464,45 @@ test("fails when the served loan evidence is not byte for byte the build file", 
       distDir: dist,
     });
     assertFailure(result, /public \/deployments\/loan-evidence\.json is not byte for byte the build file/);
+  } finally {
+    rmSync(dist, { recursive: true, force: true });
+  }
+});
+
+const sandboxId = `C${"D".repeat(55)}`;
+const sandboxBody = JSON.stringify({ network: "testnet", contracts: { desk: sandboxId } });
+const tryPage = { body: defaultHtml("/try"), type: "text/html; charset=utf-8" };
+const sandboxFile = { body: sandboxBody, type: "application/json; charset=utf-8" };
+
+test("checks the sandbox page and accepts its contracts when its market file is served", async () => {
+  const result = await run({
+    appJs: `${defaultAppJs()}\nconst desk = "${sandboxId}";\n`,
+    extraFiles: { "/try": tryPage, "/deployments/sandbox.json": sandboxFile },
+  });
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.routesChecked, ROUTES.length + 1);
+});
+
+test("fails a sandbox market file without its page, and the page without its file", async () => {
+  assertFailure(await run({ extraFiles: { "/deployments/sandbox.json": sandboxFile } }), /route \/try/);
+  assertFailure(
+    await run({ extraFiles: { "/try": tryPage } }),
+    /route \/try: served without \/deployments\/sandbox\.json/,
+  );
+});
+
+test("fails when the served sandbox market is not byte for byte the build file", async () => {
+  const dist = mkdtempSync(path.join(tmpdir(), "check-site-dist-"));
+  try {
+    mkdirSync(path.join(dist, "deployments"), { recursive: true });
+    writeFileSync(path.join(dist, "index.html"), defaultHtml("/"));
+    writeFileSync(path.join(dist, "deployments", "testnet.json"), defaultDeployment);
+    writeFileSync(path.join(dist, "deployments", "sandbox.json"), `${sandboxBody}\n`);
+    const result = await run({
+      extraFiles: { "/try": tryPage, "/deployments/sandbox.json": sandboxFile },
+      distDir: dist,
+    });
+    assertFailure(result, /public \/deployments\/sandbox\.json is not byte for byte the build file/);
   } finally {
     rmSync(dist, { recursive: true, force: true });
   }

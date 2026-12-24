@@ -836,12 +836,14 @@ const allowedTop = new Set([
   "docs",
   "status",
   "app",
+  "try",
 ]);
 const allowedDeployments = new Set([
   "deployments/testnet.json",
   "deployments/title-history.json",
   "deployments/evidence.json",
   "deployments/loan-evidence.json",
+  "deployments/sandbox.json",
 ]);
 const routeDirs = new Set([
   "how-it-works",
@@ -851,6 +853,7 @@ const routeDirs = new Set([
   "docs",
   "status",
   "app",
+  "try",
 ]);
 const secretPatterns = [
   ["Stellar secret key", /\bS[A-Z2-7]{55}\b/g],
