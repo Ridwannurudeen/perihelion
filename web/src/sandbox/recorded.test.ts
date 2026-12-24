@@ -28,6 +28,27 @@ describe("recorded run", () => {
     expect(view.note).toMatch(/not live/i);
   });
 
+  it("lists the steps in the order they ran and sets the take-back apart", () => {
+    const view = recordedRunFor("testnet", {
+      collect: hex64(1),
+      freeze: hex64(2),
+      settle: hex64(3),
+      start: hex64(4),
+      take_back: hex64(5),
+      try_direct: hex64(6),
+      unfreeze: hex64(7),
+    });
+    expect(view.entries.map((entry) => entry.label)).toEqual([
+      "Start two loans",
+      "Freeze the shares",
+      "Try to close the direct loan",
+      "Close the covered loan",
+      "Lift the freeze",
+      "Pay the buyer",
+      "In a separate run, take the shares back",
+    ]);
+  });
+
   it("shows local hashes without an explorer link", () => {
     const view = recordedRunFor("local", { try_direct: hex64(4) });
     expect(view.available).toBe(true);

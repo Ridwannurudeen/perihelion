@@ -4,7 +4,6 @@
  */
 
 import {
-  EXAMPLE_ACTIONS,
   explorerTxUrl,
   type ExampleAction,
   type ExampleTransactions,
@@ -25,11 +24,22 @@ const ACTION_LABELS: Record<ExampleAction, string> = {
   start: "Start two loans",
   freeze: "Freeze the shares",
   unfreeze: "Lift the freeze",
-  take_back: "Take them back",
+  take_back: "In a separate run, take the shares back",
   try_direct: "Try to close the direct loan",
   settle: "Close the covered loan",
   collect: "Pay the buyer",
 };
+
+/** The order the deploy script runs them in. The take-back uses a second visitor's loan. */
+const RUN_ORDER: readonly ExampleAction[] = [
+  "start",
+  "freeze",
+  "try_direct",
+  "settle",
+  "unfreeze",
+  "collect",
+  "take_back",
+];
 
 export interface RecordedEntry {
   action: ExampleAction;
@@ -58,7 +68,7 @@ export function recordedRunFor(
     };
   }
   const entries: RecordedEntry[] = [];
-  for (const action of EXAMPLE_ACTIONS) {
+  for (const action of RUN_ORDER) {
     const hash = examples[action];
     if (!hash) continue;
     entries.push({
