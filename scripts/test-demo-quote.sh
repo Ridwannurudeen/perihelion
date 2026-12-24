@@ -35,6 +35,7 @@ check() { # NAME CMD...
 write_pass() {
   cat <<'EOF'
 set -euo pipefail
+source "$SCRIPTS/read-retry.sh"
 NETWORK=testnet NET=(--network sim) RPC= NETWORK_PASSPHRASE='Test SDF Network ; September 2015'
 RUN_ID=20261223000000-abcdef RUNS_DIR=$SIM/runs RUN_DIR=$SIM/runs/run RUN_STARTED=1 ACTIVE_FILE=$SIM/runs/active
 PROGRESS_FILE=$RUN_DIR/progress.env FAILED_ATTEMPTS=$RUN_DIR/failed-attempts.tsv PERIHELION_JOURNAL=$RUN_DIR/journal
