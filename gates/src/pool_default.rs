@@ -473,8 +473,8 @@ fn seized_note_backs_a_planned_default_whatever_the_cash_factor() {
         // NOTE counts 0.9 of its 0.90 price and USDC debt 0.95, so each round
         // draws 769 USDC and leaves that debt on the backstop. A second account
         // of the stranger gets the same NOTE for the next round.
-        let start = e.ledger().timestamp();
         for round in 1..=3 {
+            let start = e.ledger().timestamp();
             let borrow = COLLATERAL * 7_695 / 10_000 * 100_000 / 100_001 - 10;
             let draw = vec![e, f.request(REQ_BORROW, &f.usdc.id, borrow)];
             let before = usdc_balance(&cf, &owner);
@@ -486,14 +486,14 @@ fn seized_note_backs_a_planned_default_whatever_the_cash_factor() {
             assert_eq!(posted(&cf, &next, note), COLLATERAL);
             let owed = cf.usdc_debt(&f.backstop.address);
             assert!(owed > round * borrow, "backstop owes {owed}");
+            assert!(e.ledger().timestamp() - start < 10 * 3600);
             owner = next;
         }
-        assert!(e.ledger().timestamp() - start < 30 * 3600);
     }
 }
 
 #[test]
-fn covered_loans_close_every_way_with_zero_cash_factor() {
+fn covered_loans_close_repaid_unpaid_frozen_or_taken_back_with_zero_cash_factor() {
     let cf = CoverFixture::with_cash_c_factor(NOTE_ONLY);
     let f = &cf.f;
     let e = &f.env;
@@ -565,10 +565,17 @@ fn bidder_must_repay_in_its_bid_with_zero_cash_factor() {
         refusal(&cf, &bidder, vec![e, posting, fill.clone()]),
         Error::from_contract_error(POOL_INVALID_HF)
     );
+    // The NOTE it wins carries 769 of the 850 USDC, so repaying 81 is enough.
     let debt = cf.usdc_debt(&loan.escrow);
-    let repay = f.request(REQ_REPAY, usdc, cash);
-    assert!(submit(&cf, &bidder, vec![e, fill, repay]));
-    assert_eq!(cash - usdc_balance(&cf, &bidder), debt);
+    let repay = |amount| f.request(REQ_REPAY, usdc, amount);
+    assert_eq!(
+        refusal(&cf, &bidder, vec![e, fill.clone(), repay(80 * SCALAR_7)]),
+        Error::from_contract_error(POOL_INVALID_HF)
+    );
+    assert!(submit(&cf, &bidder, vec![e, fill, repay(81 * SCALAR_7)]));
+    assert_eq!(cash - usdc_balance(&cf, &bidder), 81 * SCALAR_7);
+    assert!((debt - 81 * SCALAR_7 - cf.usdc_debt(&bidder)).abs() <= 1);
+    assert!(submit(&cf, &bidder, vec![e, repay(RESERVE)]));
     assert_eq!(cf.usdc_debt(&bidder), 0);
     assert_eq!(cf.usdc_debt(&f.backstop.address), 0);
     assert_eq!(posted(&cf, &bidder, &f.note.id), COLLATERAL);
@@ -580,10 +587,17 @@ fn bidder_must_repay_in_its_bid_with_zero_cash_factor() {
     assert_eq!(f.note.token.balance(&bidder), COLLATERAL);
 }
 
+/// If nobody bids earlier, a bidder needs no USDC at all: it takes the NOTE with
+/// a debt that the NOTE just carries and then defaults on that debt.
 #[test]
-fn bidder_without_cash_can_take_the_whole_auction_from_ledger_219() {
-    for (elapsed, accepted) in [(218, false), (219, true)] {
-        let cf = CoverFixture::with_cash_c_factor(NOTE_ONLY);
+fn bidder_without_cash_can_take_the_whole_auction_from_ledger_219_and_default() {
+    for (c_factor, elapsed, accepted) in [
+        (NOTE_ONLY, 218, false),
+        (NOTE_ONLY, 219, true),
+        (0_9500000, 218, false),
+        (0_9500000, 219, true),
+    ] {
+        let cf = CoverFixture::with_cash_c_factor(c_factor);
         let f = &cf.f;
         let loan = open_loan(&cf, f.env.ledger().timestamp() + 30 * DAY);
         f.set_note_price(0_9000000);
@@ -594,7 +608,59 @@ fn bidder_without_cash_can_take_the_whole_auction_from_ledger_219() {
         assert_eq!(submit(&cf, &bidder, vec![&f.env, fill]), accepted);
         assert_eq!(cf.usdc_debt(&bidder) > 0, accepted);
         assert_eq!(cf.usdc_debt(&f.backstop.address) > 0, accepted);
+        if accepted {
+            let note = &f.note.id;
+            wait_until_debt_exceeds(&cf, &bidder, note, 7_695);
+            let next = Address::generate(&f.env);
+            take_position_for_free(&cf, &bidder, &next, note);
+            assert_eq!(posted(&cf, &next, note), COLLATERAL);
+            assert!(cf.usdc_debt(&f.backstop.address) > LOAN);
+        }
     }
+}
+
+/// The same without any cash against one loan of 20,000 shares, with USDC as
+/// debt only: two rounds empty the backstop and reach the lenders.
+#[test]
+fn stranger_without_cash_empties_backstop_through_seized_note_with_zero_cash_factor() {
+    let cf = CoverFixture::with_cash_c_factor(NOTE_ONLY);
+    let f = &cf.f;
+    let e = &f.env;
+    let note = &f.note.id;
+    let shares = 20 * COLLATERAL;
+    let borrower = f.approved_holder(shares);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &(20 * RESERVE));
+    let due = e.ledger().timestamp() + 30 * DAY;
+    let escrow = open_loan_id(&cf, &borrower, &buyer, shares, 20 * LOAN, 20 * RESERVE, due);
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&escrow);
+    f.jump_blocks(220);
+
+    let [first, second, third] = [(); 3].map(|_| Address::generate(e));
+    let fill = f.request(REQ_FILL_USER_LIQUIDATION, &escrow, 100);
+    assert!(submit(&cf, &first, vec![e, fill]));
+    let default = |owner: &Address, next: &Address| {
+        wait_until_debt_exceeds(&cf, owner, note, 7_695);
+        take_position_for_free(&cf, owner, next, note);
+        while backstop_lp(&cf) > 0 && start_bad_debt_auction(&cf) {
+            f.jump_blocks(FREE);
+            assert!(fill_bad_debt(&cf, &third));
+        }
+    };
+    default(&first, &second);
+    let drawn = shares * 7_695 / 10_000 * 100_000 / 100_001 - 10;
+    let draw = vec![e, f.request(REQ_BORROW, &f.usdc.id, drawn)];
+    assert!(submit(&cf, &second, draw));
+    default(&second, &first);
+
+    assert_eq!(usdc_balance(&cf, &second), drawn);
+    assert_eq!(posted(&cf, &first, note), shares);
+    assert_eq!(lp_balance(&cf, &third), 50_000 * SCALAR_7);
+    assert_eq!(backstop_lp(&cf), 0);
+    assert_eq!(cf.usdc_debt(&f.backstop.address), 0);
+    let lent = lent(&cf);
+    assert!(lent < 70_000 * SCALAR_7, "lenders keep {lent}");
 }
 
 #[test]

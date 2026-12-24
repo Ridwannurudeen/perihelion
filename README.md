@@ -8,7 +8,7 @@ On Stellar, a fund issuer can freeze its shares or take them back. A lender who 
 
 ## What works today
 
-These are local tests. The 306-test suite runs against Blend's own contract files.
+These are local tests. The 307-test suite runs against Blend's own contract files.
 
 | What we claim | Test that shows it |
 |---|---|
@@ -26,7 +26,7 @@ The comparison loan's call also withdraws, which the freeze blocks. [Repaying al
 
 The holder wants USDC without selling. **The buyer, a dealer allowed to hold the shares, wants a discount.** In our example it locks 860 USDC behind an 850 USDC loan for 30 days and is paid 4.24. If the loan is not repaid, it can collect 1,000 shares for about 850 USDC, unless outside bidders took some.
 
-Locking cash first is old; Stayput does it on its own contracts. **New here: it works on unchanged Blend, the issuer never approves the pool, and a take-back hits one loan.** Our search, not exhaustive, found [no other Blend market that does this](docs/market.md#4-competitors-and-prior-art).
+Locking cash first is old; Stayput does it on its own contracts. **New here: it works on unchanged Blend, the issuer never approves the pool, and a take-back spares other borrowers.** Our search, not exhaustive, found [no other Blend market that does this](docs/market.md#4-competitors-and-prior-art).
 
 ## The contracts
 

@@ -6,7 +6,7 @@ On Stellar, a fund issuer can freeze its shares or take them back. A lender who 
 
 ## Proof
 
-In a local test we froze the shares behind two loans with equal cash locked. An unrelated account closed the covered loan, and the buyer's cash repaid its debt. It could not close our comparison loan, whose call also withdraws raw shares; repaying alone works. Our 306-test suite runs on mainnet's Blend pool, factory and backstop files.
+In a local test we froze the shares behind two loans with equal cash locked. An unrelated account closed the covered loan, and the buyer's cash repaid its debt. It could not close our comparison loan, whose call also withdraws raw shares; repaying alone works. Our 307-test suite runs on mainnet's Blend pool, factory and backstop files.
 
 Our market is live on public testnet. No covered loan has run yet.
 
@@ -27,7 +27,7 @@ First target: WisdomTree's WTGX. The larger need: shares that take days to redee
 
 ## How it differs
 
-We attach an old idea, a cash-secured put, to one Blend loan. The issuer never approves the pool, and a take-back hits one loan.
+We attach an old idea, a cash-secured put, to one Blend loan. The issuer never approves the pool, and a take-back spares other borrowers.
 
 Our search up to 22 December 2026, not exhaustive, found no other Blend market that does this. Stayput also locks cash first, on its own contracts; its lender bears a take-back. Overdose and Ballast, on Blend, rely on issuer-approved liquidators.
 

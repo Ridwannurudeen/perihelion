@@ -47,7 +47,7 @@ These three and the [guarded price feed](price-feed.md) run in local tests only,
 
 On a stock Blend v2 pool that lists GATED directly, the issuer cannot stop an unapproved party from taking over the collateral through liquidation. In the test `before_unapproved_filler_wins_and_token_stays_in_pool` (`gates/src/gate_b.rs`), an approved holder supplies 1,000 GATED and borrows 850 USDC. The price is marked down to 0.90 and a liquidation auction opens. A stranger with no GATED authorization fills the auction, holds the GATED position, and borrows 100 USDC against it. The issuer's authorization stops the stranger from withdrawing GATED, and the pool's GATED balance is unchanged, but the collateral position now belongs to the stranger.
 
-The fix is a restricted receipt token as the Blend reserve. The test `note_is_accepted_as_blend_reserve` (`gates/src/gate_e.rs`) shows Blend accepting NOTE as a reserve: the unregistered stranger who fills a liquidation still gets the NOTE position, withdrawal fails, and the pool's NOTE balance is unchanged (this test does not assert the specific error). The `NoteError::NotAllowed` withdrawal error is asserted in `unauthorized_outsider_cannot_register_or_withdraw_note` (`gates/src/attacks.rs:1346-1410`).
+The fix is a restricted receipt token as the Blend reserve. The test `note_is_accepted_as_blend_reserve` (`gates/src/gate_e.rs`) shows Blend accepting NOTE as a reserve: the unregistered stranger who fills a liquidation still gets the NOTE position, withdrawal fails, and the pool's NOTE balance is unchanged (this test does not assert the specific error). The `NoteError::NotAllowed` withdrawal error is asserted in `unauthorized_outsider_cannot_register_or_withdraw_note` (`gates/src/attacks.rs:1348-1412`).
 
 ## Why the price feed needs 14 decimals
 
@@ -154,7 +154,7 @@ make clean-clone
 
 `make verify` checks the pinned Blend hashes, rebuilds the covered-escrow, title-escrow, pool-governor, dealer-holder, cover, note, title-desk, issuer-controller and reserve-quote wasm and compares the covered-escrow, title-escrow and dealer-holder artifacts with their fixtures; it then runs `scripts/verify-release.py` against `deployments/release.json`. `make test` runs the gates with four test threads and then tests the rest of the workspace. Run one Cargo test command at a time per target directory. `make clean-clone` clones the current committed branch into a temporary directory, runs Rust and npm checks, and checks the Make targets and script paths named in the README. To select a specific ref, run `make clean-clone REF=<commit>`.
 
-The last recorded run of `cargo test --locked -p gates` passed all 306 gate tests, and `cargo test --locked --workspace --exclude gates` passed all 92 contract unit tests (counted from `#[test]` in `contracts/`). No test log is stored in the repository. The [repository layout](#repository-layout) lists the gate tests by file. The contract unit tests are in `contracts/cover` (1), `contracts/pool-governor` (4), `contracts/note` (19), `contracts/title-desk` (28), `contracts/title-escrow` (21), `contracts/issuer-controller` (15), `contracts/cover-standin` (1) and `contracts/dealer-exit` (3). The NOTE and title property tests are in `props.rs` modules. The gate suite runs against Blend v2's unmodified wasm pinned in `blend-wasm/`; the hashes are in `blend-wasm/SHA256SUMS`. `web/` and `keeper/` each have a Vitest suite run with `npm test`; `keeper/` also has a separate local-network test with `npm run test:integration`.
+The last recorded run of `cargo test --locked -p gates` passed all 307 gate tests, and `cargo test --locked --workspace --exclude gates` passed all 92 contract unit tests (counted from `#[test]` in `contracts/`). No test log is stored in the repository. The [repository layout](#repository-layout) lists the gate tests by file. The contract unit tests are in `contracts/cover` (1), `contracts/pool-governor` (4), `contracts/note` (19), `contracts/title-desk` (28), `contracts/title-escrow` (21), `contracts/issuer-controller` (15), `contracts/cover-standin` (1) and `contracts/dealer-exit` (3). The NOTE and title property tests are in `props.rs` modules. The gate suite runs against Blend v2's unmodified wasm pinned in `blend-wasm/`; the hashes are in `blend-wasm/SHA256SUMS`. `web/` and `keeper/` each have a Vitest suite run with `npm test`; `keeper/` also has a separate local-network test with `npm run test:integration`.
 
 After changing a contract whose wasm is loaded by another crate's tests, rebuild and refresh its fixture before testing.
 
@@ -293,7 +293,7 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── src/gate_b.rs (1), gate_cd.rs (9), gate_e.rs (1)
 │   ├── src/governor_attacks.rs     25 governor policy attack tests
 │   ├── src/invariants.rs           8 covered-loan invariant tests (4 property-based, 4 deterministic)
-│   ├── src/pool_default.rs         11 planned-default and USDC collateral factor tests
+│   ├── src/pool_default.rs         12 planned-default and USDC collateral factor tests
 │   ├── src/pool_status.rs          20 on-ice/frozen and auction boundary tests
 │   ├── src/quotes.rs               17 reserve-quote tests
 │   ├── src/valuation.rs            32 valuation-guard tests
