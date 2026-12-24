@@ -223,6 +223,12 @@ describe("the console for a first visitor", () => {
     expect(html).toContain("Open the loan");
   });
 
+  it("says a refused attack stops at the simulation and is never sent", () => {
+    const stranger = render("stranger", signer("local"));
+    expect(stranger).not.toContain("send the real call");
+    expect(stranger).toContain("no transaction is sent");
+  });
+
   it("moves contract function names into tooltips instead of visible tags", () => {
     const borrower = render("borrower", signer("local"));
     expect(borrower).toContain('title="escrow.open"');

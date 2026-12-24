@@ -311,8 +311,8 @@ export function PendingRedeemCard({
       </button>
       {redemption && !redemption.ready ? (
         <p className="field-hint">
-          Pressing it early sends the real call; the cover refuses it with{" "}
-          <code>CoverError.RedeemTooEarly</code> and nothing moves.
+          Pressing it early simulates the real call; the cover refuses it with{" "}
+          <code>CoverError.RedeemTooEarly</code>, so no transaction is sent.
         </p>
       ) : null}
       {request ? (
