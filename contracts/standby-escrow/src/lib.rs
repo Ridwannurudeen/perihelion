@@ -413,11 +413,12 @@ fn band_edge(e: &Env, m: &Market, closed: u64) -> Option<i128> {
 }
 
 /// Pay earned so far by the buyer, on top of Blend's interest, and by the
-/// guarantor. Neither can exceed what the borrower prepaid.
+/// guarantor. Neither can exceed what the borrower prepaid, and a loss in the
+/// pool is not made good out of it.
 fn earned(e: &Env, t: &Terms, s: &State, interest: i128) -> (i128, i128) {
     let time = e.ledger().timestamp().min(t.due + t.grace) - s.opened;
     (
-        (pay_for(t.loan, t.buyer_rate_bps, time) - interest).clamp(0, s.buyer_prepaid),
+        (pay_for(t.loan, t.buyer_rate_bps, time) - interest.max(0)).clamp(0, s.buyer_prepaid),
         pay_for(t.guarantee, t.guarantor_rate_bps, time).min(s.guarantor_prepaid),
     )
 }
@@ -612,24 +613,37 @@ impl StandbyEscrow {
     ///
     /// The buyer may do this at any time, and anyone while the pool is a risk
     /// to the buyer: it is on ice or frozen, interest has almost used up the
-    /// cash cushion, or `debtor` owes it cash without any collateral. That is
-    /// how Blend's backstop looks after a default, before the loss is spread
-    /// over the lenders. For the other reasons `debtor` can be any address.
+    /// cash cushion, Blend is auctioning `debtor`'s position, or `debtor` owes
+    /// it cash without any collateral. That is how Blend's backstop looks after
+    /// a default, before the loss is spread over the lenders. For the other
+    /// reasons `debtor` can be any address.
+    ///
+    /// If the pool lacks cash, part of the buyer's stays behind. Anyone may
+    /// call again, until all of it is here.
     pub fn leave_blend(e: Env, debtor: Address) {
         let (m, t, mut s) = load(&e);
-        if s.status != Status::Open || s.left_owed > 0 {
+        let p = position(&e, &m, &s);
+        let left = s.left_owed > 0;
+        if s.status != Status::Open || left && p.coll == 0 {
             panic_with_error!(&e, Error::WrongState);
         }
-        let p = position(&e, &m, &s);
         let pool = PoolClient::new(&e, &m.pool);
         let d = pool.get_positions(&debtor);
         let defaulted = d.collateral.is_empty() && !d.liabilities.is_empty();
-        if !defaulted && p.weighted * 100 >= p.debt * 102 && pool.get_config().status < POOL_ON_ICE
+        let on_sale = pool.try_get_auction(&0, &debtor).is_ok_and(|a| a.is_ok());
+        if !left
+            && !defaulted
+            && !on_sale
+            && p.weighted * 100 >= p.debt * 102
+            && pool.get_config().status < POOL_ON_ICE
         {
             t.buyer.require_auth();
         }
         let cash = token::Client::new(&e, &m.cash).balance(&e.current_contract_address());
         exit(&e, &m, &p, cash - s.guarantee_left);
+        if left {
+            return;
+        }
         s.left_owed = p.owed;
         s.left_grown = p.grown;
         save(&e, &s);
