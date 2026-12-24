@@ -1180,6 +1180,11 @@ async function runCombinedExport(
       exportedAt: new Date().toISOString(),
     });
     if (quote && quotePart) {
+      if (quote.record.sourceRevision !== evidence.sourceRevision) {
+        throw new Error(
+          `demo revision ${evidence.sourceRevision} differs from quote revision ${String(quote.record.sourceRevision)}`,
+        );
+      }
       for (const [name, address] of Object.entries(evidence.contracts)) {
         if (quote.record.contracts[name] !== address) {
           throw new Error(`the quote run and the demo run disagree on contract ${name}`);

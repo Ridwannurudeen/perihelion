@@ -854,7 +854,7 @@ describe("four-ending loan evidence export", () => {
     }
   });
 
-  it("refuses a run that is no paid-buyer run of the same market", async () => {
+  it("refuses a run that is no paid-buyer run of the same market and commit", async () => {
     const run = print(JSON.stringify(quotePart()));
     for (const [changes, message] of [
       [{ kind: "demo" }, /has kind "demo"; --quote expects kind quote-loans/],
@@ -862,6 +862,10 @@ describe("four-ending loan evidence export", () => {
       [
         { contracts: { ...issuerRecord().contracts, cover: contract(99) } },
         /disagree on contract cover/,
+      ],
+      [
+        { sourceRevision: "f".repeat(40) },
+        /demo revision a{40} differs from quote revision f{40}/,
       ],
     ] as Array<[Partial<RunRecord>, RegExp]>) {
       const { result, written, errors } = await exportWithQuote(() => run, changes);
