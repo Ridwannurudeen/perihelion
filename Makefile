@@ -22,7 +22,7 @@ QUOTE_RUN_DIR = $(or $(RUNS_DIR),deployments/runs$(if $(filter testnet,$(NETWORK
 export CARGO_TARGET_DIR
 export NETWORK
 
-.PHONY: all fmt test build verify verify-release verify-demo export-evidence demo demo-request demo-complete demo-issuer repay-backstop repay-isolation demo-quote verify-quote export-quote demo-keeper verify-keeper-loan test-demo health clean-clone check-docs
+.PHONY: all fmt test build verify verify-release verify-demo export-evidence demo demo-request demo-complete demo-issuer repay-backstop repay-isolation plain-take-back verify-plain-take-back demo-quote verify-quote export-quote demo-keeper verify-keeper-loan test-demo health clean-clone check-docs
 
 all: fmt test build verify
 
@@ -78,6 +78,16 @@ repay-backstop: require-network
 
 repay-isolation: require-network
 	NETWORK=$(NETWORK) MARKET=$(MARKET) RUN=$(RUN) bash scripts/repay-isolation.sh
+
+plain-take-back: require-network
+	NETWORK=$(NETWORK) bash scripts/plain-take-back.sh
+
+verify-plain-take-back:
+	cd keeper && npm run build --silent
+	cd keeper && node dist/verify-plain-take-back.js $(if $(RUNS_DIR),--runs-dir $(abspath $(RUNS_DIR)),) \
+		$(if $(RUN),--run $(RUN),) $(if $(COVERED),--covered $(abspath $(COVERED)),) \
+		$(if $(RPC_URL),--rpc-url $(RPC_URL),) $(if $(HORIZON_URL),--horizon-url $(HORIZON_URL),) \
+		$(if $(OFFLINE),--offline,) $(if $(JSON),--json,)
 
 demo-quote: require-network
 	NETWORK=$(NETWORK) MARKET=$(MARKET) bash scripts/demo-quote.sh
