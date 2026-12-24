@@ -847,7 +847,7 @@ fi
 if want 8; then
 say "Case 8: loan K beside an overdue open loan and a waiting redemption"
 CROWD_RUNS="$TEST_ROOT/runs-crowd"
-CROWD_ENV=("${KEEPER_ENV[@]}" "PERIHELION_RUNS_DIR=$CROWD_RUNS")
+CROWD_ENV=("${KEEPER_ENV[@]}" "PERIHELION_LOCAL_NAME=$NAME" "PERIHELION_RUNS_DIR=$CROWD_RUNS")
 if env "${CROWD_ENV[@]}" bash "$SCRIPTS/demo.sh" >"$TEST_ROOT/crowd-demo.log" 2>&1; then
   pass "loans A and B finished on the same market"
 else
