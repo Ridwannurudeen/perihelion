@@ -25,8 +25,12 @@ vi.mock("../src/chain.js", async (importOriginal) => {
     createEscrowInstanceReader: () => async () => new Set<string>(),
     createLoanAtIndexReader: () => async () => null,
     createLoanEntriesReader: () => async () => [],
-    readKeeperState: (...args: Parameters<typeof actual.readKeeperState>) =>
+    readLoansAndClock: (...args: Parameters<typeof actual.readLoansAndClock>) =>
       mocks.readKeeperState(...args),
+    readRedemptions: async () => {
+      const { redeemRequests, redemption } = await mocks.readKeeperState.mock.results.at(-1)?.value;
+      return { redeemRequests, redemption };
+    },
     readLoanStates: (...args: Parameters<typeof actual.readLoanStates>) =>
       mocks.readLoanStates(...args),
     readSacAuthorized: (...args: unknown[]) => mocks.readSacAuthorized(...args),

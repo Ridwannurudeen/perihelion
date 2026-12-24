@@ -6,6 +6,9 @@ import { prepareNetwork } from "./network.js";
 import { runReconcileCli } from "./reconciliation.js";
 import { runCycle, runWatch, type CycleReport, type KeeperRuntime } from "./runner.js";
 
+/** Time one watch cycle gives to redemptions before it looks at the loans again. */
+const OPTIONAL_WORK_MS = 20_000;
+
 export type RunMode = "once" | "watch" | "reconcile";
 
 export interface ReconcileArgs {
@@ -160,7 +163,7 @@ export async function runCli(
     }
     return report;
   }
-  await runWatch(runtime, signal);
+  await runWatch({ ...runtime, optionalWorkMs: OPTIONAL_WORK_MS }, signal);
   return null;
 }
 

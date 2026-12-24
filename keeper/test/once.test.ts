@@ -30,9 +30,13 @@ vi.mock("../src/chain.js", async (importOriginal) => {
     createEscrowInstanceReader: () => async () => new Set<string>(),
     createLoanAtIndexReader: () => async () => null,
     createLoanEntriesReader: () => async () => [],
-    readKeeperState: async () => {
+    readLoansAndClock: async () => {
       if (!mocks.state) throw new Error("test state not set");
       return mocks.state;
+    },
+    readRedemptions: async () => {
+      const { redeemRequests, redemption } = mocks.state!;
+      return { redeemRequests, redemption };
     },
     readLoanStates: (...args: unknown[]) => mocks.readLoanStates(...args),
   };

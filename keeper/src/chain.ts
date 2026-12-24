@@ -28,10 +28,43 @@ export interface LoanReadMemory {
   closed: Map<string, LoanState>;
   /** Escrows in the cover's loan list, in opening order, kept across cycles. */
   indexed: string[];
+  /** Highest ledger seen. */
+  ledger: number;
+  redeemScan: RedeemScanMemory;
+}
+
+export interface RedeemScanMemory {
+  /** Where the event scan stopped, or null to start at the oldest kept ledger. */
+  cursor: string | null;
+  /** Every holder found in a `redeem_requested` event so far. */
+  holders: string[];
 }
 
 export function createLoanReadMemory(): LoanReadMemory {
-  return { closed: new Map(), indexed: [] };
+  return {
+    closed: new Map(),
+    indexed: [],
+    ledger: 0,
+    redeemScan: { cursor: null, holders: [] },
+  };
+}
+
+/** About a minute on testnet. A node further behind than this reports itself unhealthy. */
+const MAX_NODE_LAG_LEDGERS = 12;
+
+/**
+ * A test network that starts again counts its ledgers from 1, and the same
+ * contract and escrow addresses can come back with other loans behind them.
+ * Forget everything then and return the ledger last seen, otherwise null.
+ */
+export function forgetRestartedChain(memory: LoanReadMemory, ledger: number): number | null {
+  if (ledger >= memory.ledger - MAX_NODE_LAG_LEDGERS) {
+    memory.ledger = Math.max(memory.ledger, ledger);
+    return null;
+  }
+  const previous = memory.ledger;
+  Object.assign(memory, createLoanReadMemory(), { ledger });
+  return previous;
 }
 
 export interface ChainReadOptions {
@@ -317,6 +350,12 @@ export interface RedeemDiscovery {
   reason: string | null;
 }
 
+/** The ledger in an RPC event cursor, `<ledger << 32 | position>-<event>`. */
+function cursorLedger(cursor: string): number | null {
+  const match = /^(\d+)-\d+$/.exec(cursor);
+  return match ? Number(BigInt(match[1]) >> 32n) : null;
+}
+
 /**
  * List holders that emitted a cover `redeem_requested` event inside RPC's
  * retained ledger window. Events supply holder candidates only; the cover's
@@ -324,21 +363,34 @@ export interface RedeemDiscovery {
  * still pending.
  *
  * Stellar RPC may return short or empty pages while more events remain, so
- * pagination continues until an empty page repeats the cursor. A non-empty
- * page that does not advance the cursor, a missing cursor, or the page cap is
- * reported as incomplete instead of silently truncating the history.
+ * pagination continues until a page that is not full reaches the ledger that
+ * was latest when the scan began, or an empty page repeats the cursor. A
+ * non-empty page that does not advance the cursor, a missing cursor, or the
+ * page cap is reported as incomplete instead of silently truncating the history.
+ *
+ * With `memory`, a later scan continues where the last one stopped. After
+ * `until` (milliseconds since the epoch) no further page is read.
  */
 export async function discoverRedeemRequestHolders(
   server: Server,
   cover: string,
+  memory: RedeemScanMemory = { cursor: null, holders: [] },
+  until = Number.POSITIVE_INFINITY,
 ): Promise<RedeemDiscovery> {
+  const { holders } = memory;
   const health = await server.getHealth();
   if (health.latestLedger <= 0) {
-    return { holders: [], complete: true, pages: 0, reason: null };
+    return { holders, complete: true, pages: 0, reason: null };
   }
   const startLedger = Math.max(health.oldestLedger, 1);
   if (startLedger > health.latestLedger) {
-    return { holders: [], complete: true, pages: 0, reason: null };
+    return { holders, complete: true, pages: 0, reason: null };
+  }
+  const reached = memory.cursor === null ? null : cursorLedger(memory.cursor);
+  if (reached === null || reached < startLedger) {
+    memory.cursor = null;
+  } else if (reached >= health.latestLedger) {
+    return { holders, complete: true, pages: 0, reason: null };
   }
   const filters: Api.EventFilter[] = [
     {
@@ -347,9 +399,8 @@ export async function discoverRedeemRequestHolders(
       topics: [[xdr.ScVal.scvSymbol("redeem_requested").toXDR("base64"), "*"]],
     },
   ];
-  const holders: string[] = [];
-  let cursor: string | undefined;
   for (let page = 1; page <= MAX_EVENT_PAGES; page += 1) {
+    const { cursor } = memory;
     const response = cursor
       ? await server.getEvents({ filters, cursor, limit: EVENT_PAGE_LIMIT })
       : await server.getEvents({
@@ -383,7 +434,23 @@ export async function discoverRedeemRequestHolders(
         reason: `getEvents cursor stalled at ${next} after ${response.events.length} event(s)`,
       };
     }
-    cursor = next;
+    memory.cursor = next;
+    const scanned = cursorLedger(next);
+    if (
+      scanned !== null &&
+      scanned >= health.latestLedger &&
+      response.events.length < EVENT_PAGE_LIMIT
+    ) {
+      return { holders, complete: true, pages: page, reason: null };
+    }
+    if (Date.now() >= until) {
+      return {
+        holders,
+        complete: false,
+        pages: page,
+        reason: `the scan paused at ledger ${scanned ?? "unknown"} of ${health.latestLedger} so that due loans come first, and continues in the next cycle`,
+      };
+    }
   }
   return {
     holders,
@@ -877,33 +944,36 @@ export async function readLoanStates(
     .filter((state): state is LoanState => state !== undefined);
 }
 
-export async function readKeeperState(
+/** The clock is read last, so a loan that fell due during the reads counts as due. */
+export async function readLoansAndClock(
   options: ChainReadOptions,
   escrowIds: readonly string[],
-): Promise<KeeperState> {
+): Promise<Pick<KeeperState, "clock" | "loans">> {
+  const loans = await readLoanStates(options, escrowIds);
+  return { clock: await readLedgerClock(options.rpcUrl), loans };
+}
+
+/** Read the pending redemptions. A failed read is reported in `redemption`, not thrown. */
+export async function readRedemptions(
+  options: ChainReadOptions,
+  until?: number,
+): Promise<Pick<KeeperState, "redeemRequests" | "redemption">> {
   const server = new Server(options.rpcUrl, {
     allowHttp: options.rpcUrl.startsWith("http://"),
   });
-  const latest = await server.getLatestLedger();
-  const clock: KeeperClock = {
-    ledgerSequence: latest.sequence,
-    ledgerTimestamp: parseLedgerCloseTime(latest.closeTime),
-  };
-  const loans = await readLoanStates(options, escrowIds);
+  const scan = options.loanMemory?.redeemScan ?? { cursor: null, holders: [] };
   let redeemRequests: RedeemRequestState[] = [];
   let redemption: RedemptionState = { status: "ok", error: null };
-  let eventHolders: string[] = [];
   let discoveryError: string | null = null;
   try {
-    const discovery = await discoverRedeemRequestHolders(server, options.cover);
-    eventHolders = discovery.holders;
+    const discovery = await discoverRedeemRequestHolders(server, options.cover, scan, until);
     if (!discovery.complete) {
       discoveryError = `event discovery incomplete after ${discovery.pages} page(s): ${discovery.reason ?? "unknown reason"}`;
     }
   } catch (error) {
     discoveryError = `event discovery failed: ${errorMessage(error)}`;
   }
-  const holderCandidates = [...new Set([...options.redeemers, ...eventHolders])];
+  const holderCandidates = [...new Set([...options.redeemers, ...scan.holders])];
   try {
     redeemRequests = await readRedeemRequests(server, options.cover, holderCandidates);
     redemption =
@@ -914,5 +984,5 @@ export async function readKeeperState(
     redeemRequests = [];
     redemption = { status: "degraded", error: errorMessage(error) };
   }
-  return { clock, cover: options.cover, loans, redeemRequests, redemption };
+  return { redeemRequests, redemption };
 }

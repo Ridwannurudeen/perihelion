@@ -3,8 +3,9 @@ import { Address, Contract, Keypair, StrKey, nativeToScVal, xdr } from "@stellar
 import {
   discoverRedeemRequestHolders,
   MAX_LEDGER_KEYS_PER_READ,
-  readKeeperState,
+  readLoansAndClock,
   readRedeemRequests,
+  readRedemptions,
 } from "../src/chain";
 
 const IDS = vi.hoisted(() => ({
@@ -179,7 +180,11 @@ function mockEscrowInstanceEntries() {
   });
 }
 
-describe("readKeeperState redemption isolation", () => {
+async function readKeeperState(...args: Parameters<typeof readLoansAndClock>) {
+  return { ...(await readLoansAndClock(...args)), ...(await readRedemptions(args[0])) };
+}
+
+describe("redemption isolation", () => {
   beforeEach(() => {
     mocks.getLatestLedger.mockReset().mockResolvedValue({
       sequence: 500,

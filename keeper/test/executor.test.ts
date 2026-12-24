@@ -420,6 +420,7 @@ describe("start auction handler", () => {
       cover: "CCOVER",
       keeper: { keypair, address: keypair.publicKey() },
       timeoutInSeconds: 60,
+      unconfirmed: new Map(),
     };
     const lines: string[] = [];
     const outcome = await executeAction(action, context, loggerInto(lines));

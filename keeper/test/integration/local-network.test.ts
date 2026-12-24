@@ -10,7 +10,7 @@ import {
 } from "@stellar/stellar-sdk/contract";
 import { Server } from "@stellar/stellar-sdk/rpc";
 import { describe, expect, it } from "vitest";
-import { positionAmount, readKeeperState } from "../../src/chain.js";
+import { positionAmount, readLoansAndClock, readRedemptions } from "../../src/chain.js";
 import { runCli } from "../../src/cli.js";
 import { Client as CoverClient } from "../../src/contracts/cover.js";
 import { Client as EscrowClient, Status } from "../../src/contracts/covered-escrow.js";
@@ -389,7 +389,7 @@ describe("keeper on a local Stellar network", () => {
     expect(outstandingAfter).toBe(0n);
     expect(pooledNotes).toBeGreaterThanOrEqual(orphansBefore);
     expect(pooledGated).toBeGreaterThanOrEqual(orphansBefore);
-    const postState = await readKeeperState(
+    const postState = await readLoansAndClock(
       {
         rpcUrl: deployment.rpcUrl,
         networkPassphrase: deployment.networkPassphrase,
@@ -503,18 +503,15 @@ describe("keeper on a local Stellar network", () => {
 
     // The redeem_requested event alone supplies the holder candidate when no
     // configured redeemer list is given; cover storage confirms it is pending.
-    const eventDiscovered = await readKeeperState(
-      {
-        rpcUrl: deployment.rpcUrl,
-        networkPassphrase: deployment.networkPassphrase,
-        cover: deployment.contracts.cover,
-        pool: deployment.contracts.pool,
-        keeperAddress: keeper.publicKey(),
-        maxTopup: 0n,
-        redeemers: [],
-      },
-      [loan1],
-    );
+    const eventDiscovered = await readRedemptions({
+      rpcUrl: deployment.rpcUrl,
+      networkPassphrase: deployment.networkPassphrase,
+      cover: deployment.contracts.cover,
+      pool: deployment.contracts.pool,
+      keeperAddress: keeper.publicKey(),
+      maxTopup: 0n,
+      redeemers: [],
+    });
     expect(eventDiscovered.redeemRequests).toEqual([
       {
         holder: liquidator.publicKey(),
@@ -632,6 +629,7 @@ describe("keeper on a local Stellar network", () => {
         cover: deployment.contracts.cover,
         keeper: { keypair: keeper, address: keeper.publicKey() },
         timeoutInSeconds: 60,
+        unconfirmed: new Map(),
       },
       collectorLogger(rejectionLogs),
     );

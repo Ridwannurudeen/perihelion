@@ -22,8 +22,12 @@ vi.mock("../src/chain.js", async (importOriginal) => {
     createEscrowInstanceReader: () => async () => new Set<string>(),
     createLoanAtIndexReader: () => async () => null,
     createLoanEntriesReader: () => mocks.readLoanEntries,
-    readKeeperState: (...args: Parameters<typeof actual.readKeeperState>) =>
+    readLoansAndClock: (...args: Parameters<typeof actual.readLoansAndClock>) =>
       mocks.readKeeperState(...args),
+    readRedemptions: async () => {
+      const { redeemRequests, redemption } = await mocks.readKeeperState.mock.results.at(-1)?.value;
+      return { redeemRequests, redemption };
+    },
     readLoanStates: (...args: Parameters<typeof actual.readLoanStates>) =>
       mocks.readLoanStates(...args),
     readSacAuthorized: (...args: Parameters<typeof actual.readSacAuthorized>) =>
@@ -583,6 +587,23 @@ describe("only-escrows limit", () => {
     expect(kinds).toContainEqual(["settle", LOAN_K]);
   });
 
+  it("closes a due loan before the upkeep of a loan listed ahead of it", async () => {
+    mocks.readKeeperState.mockImplementation(async () =>
+      keeperState({
+        clock: { ledgerSequence: 2_000, ledgerTimestamp: 5_000_000n },
+        loans: [
+          loan(),
+          loan({ escrow: LOAN_K, status: "Open", debt: 10n, cashBalance: 20n, noteCollateral: 1_000n }),
+        ],
+      }),
+    );
+    await runCycle(runtime([]));
+    expect(mocks.executeAction.mock.calls.map(([action]) => [action.kind, action.escrow])).toEqual([
+      ["settle", LOAN_K],
+      ["sync_orphans", ESCROW],
+    ]);
+  });
+
   it("acts only on the named escrow, ignores the rest and says so", async () => {
     const lines: string[] = [];
     const report = await runCycle(
@@ -598,6 +619,7 @@ describe("only-escrows limit", () => {
   });
 
   it("does nothing at all when the named escrow is not a loan of the cover", async () => {
+    mocks.isEscrow.mockImplementation(async (escrow: string) => escrow !== LOAN_K);
     const lines: string[] = [];
     const report = await runCycle(
       runtime(lines, 1, { listedLoans: [ESCROW], onlyEscrows: [LOAN_K] }),

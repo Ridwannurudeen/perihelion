@@ -1,6 +1,6 @@
-import { Keypair } from "@stellar/stellar-sdk";
-import type { ClientOptions } from "@stellar/stellar-sdk/contract";
-import { Api } from "@stellar/stellar-sdk/rpc";
+import { Keypair, type FeeBumpTransaction, type Transaction } from "@stellar/stellar-sdk";
+import { SentTransaction, type ClientOptions } from "@stellar/stellar-sdk/contract";
+import { Api, Server } from "@stellar/stellar-sdk/rpc";
 import { isSimulationError } from "./chain.js";
 import { Client as CoverClient } from "./contracts/cover.js";
 import { Client as EscrowClient } from "./contracts/covered-escrow.js";
@@ -23,6 +23,15 @@ export interface ExecutorContext {
     address: string;
   };
   timeoutInSeconds: number;
+  /** Sends whose result is not known yet, by action. Kept across cycles. */
+  unconfirmed: Map<string, UnconfirmedSend>;
+}
+
+/** A signed transaction that may or may not have reached the network. */
+export interface UnconfirmedSend {
+  action: KeeperAction;
+  signed: Transaction;
+  hash: string;
 }
 
 export type ActionOutcome =
@@ -43,6 +52,8 @@ export type ActionOutcome =
       action: KeeperAction;
       hash: string | null;
       error: string;
+      /** The signed transaction, when it is not known whether the network has it. */
+      unanswered?: Transaction;
     };
 
 function writeClientOptions(context: ExecutorContext, contractId: string): ClientOptions {
@@ -85,6 +96,8 @@ export interface SimulationView {
 
 export interface SimulatedCall {
   simulation?: SimulationView;
+  /** Set once the transaction is signed, so before it is sent. */
+  signed?: Transaction | FeeBumpTransaction;
   signAndSend: () => Promise<{
     sendTransactionResponse?: { hash?: string };
     getTransactionResponse?: { status?: string; ledger?: number };
@@ -148,6 +161,113 @@ function logRejected(action: KeeperAction, logger: Logger, detail: string): void
   );
 }
 
+const LOOKUP_INTERVAL_MS = 2_000;
+
+function actionKey(action: KeeperAction): string {
+  return `${action.kind} ${actionSubject(action)}`;
+}
+
+/**
+ * Look a sent transaction up by its hash. Returns its outcome once the chain
+ * decided it, "expired" once it can no longer be included, or null while both
+ * are open.
+ */
+async function lookUpSend(
+  send: UnconfirmedSend,
+  server: Server,
+  logger: Logger,
+): Promise<ActionOutcome | "expired" | null> {
+  const { action, hash, signed } = send;
+  const subject = actionSubject(action);
+  const found = await server.getTransaction(hash);
+  if (found.status === Api.GetTransactionStatus.SUCCESS) {
+    logger.info(
+      `result action=${action.kind} ${subject} tx=${hash} ledger=${found.ledger} status=SUCCESS`,
+    );
+    return { status: "sent", action, hash, ledger: found.ledger, simulationOk: true };
+  }
+  if (found.status === Api.GetTransactionStatus.FAILED) {
+    const detail = "transaction finished with status FAILED";
+    logger.error(`result action=${action.kind} ${subject} tx=${hash} status=FAILED error="${detail}"`);
+    return { status: "send_failed", action, hash, error: detail };
+  }
+  const expiresAt = Number(signed.timeBounds?.maxTime ?? 0);
+  if (expiresAt > 0 && found.latestLedgerCloseTime > expiresAt) {
+    logger.warn(
+      `unconfirmed action=${action.kind} ${subject} tx=${hash} expired=true note="not on chain and past its time limit, so it can never apply"`,
+    );
+    return "expired";
+  }
+  return null;
+}
+
+/**
+ * Find out what became of a send that was not answered. While the chain does
+ * not have it, the same signed transaction is sent again after each lookup:
+ * its hash and sequence number are the same, so it can apply only once.
+ * Returns null when it expired and a new transaction is safe.
+ */
+async function confirmSend(
+  send: UnconfirmedSend,
+  context: ExecutorContext,
+  logger: Logger,
+): Promise<ActionOutcome | null> {
+  const { action, hash, signed } = send;
+  const key = actionKey(action);
+  const server = new Server(context.rpcUrl, {
+    allowHttp: context.rpcUrl.startsWith("http://"),
+  });
+  context.unconfirmed.set(key, send);
+  const until = Date.now() + (context.timeoutInSeconds * 1000) / 2;
+  let accepted = false;
+  for (;;) {
+    try {
+      const result = await lookUpSend(send, server, logger);
+      if (result !== null) {
+        context.unconfirmed.delete(key);
+        return result === "expired" ? null : result;
+      }
+      if (!accepted) {
+        const reply = await server.sendTransaction(signed);
+        accepted = reply.status !== "TRY_AGAIN_LATER";
+        logger.info(`unconfirmed action=${key} tx=${hash} sentAgain=${reply.status}`);
+      }
+    } catch (error) {
+      logger.warn(`unconfirmed action=${key} tx=${hash} error="${errorMessage(error)}"`);
+    }
+    if (Date.now() >= until) break;
+    await new Promise((resolve) => setTimeout(resolve, LOOKUP_INTERVAL_MS));
+  }
+  const detail = "send not confirmed yet; its hash is looked up before anything else is sent for this action";
+  logger.error(`result action=${key} tx=${hash} status=unconfirmed error="${detail}"`);
+  return { status: "send_failed", action, hash, error: detail };
+}
+
+/** Look once at every unconfirmed send whose action was not tried in this cycle. */
+export async function checkUnconfirmedSends(
+  tried: readonly KeeperAction[],
+  context: ExecutorContext,
+  logger: Logger,
+): Promise<ActionOutcome[]> {
+  const triedKeys = new Set(tried.map(actionKey));
+  const server = new Server(context.rpcUrl, {
+    allowHttp: context.rpcUrl.startsWith("http://"),
+  });
+  const outcomes: ActionOutcome[] = [];
+  for (const [key, send] of context.unconfirmed) {
+    if (triedKeys.has(key)) continue;
+    try {
+      const result = await lookUpSend(send, server, logger);
+      if (result === null) continue;
+      context.unconfirmed.delete(key);
+      if (result !== "expired") outcomes.push(result);
+    } catch (error) {
+      logger.warn(`unconfirmed action=${key} tx=${send.hash} error="${errorMessage(error)}"`);
+    }
+  }
+  return outcomes;
+}
+
 /**
  * Simulate first, refuse to send on rejection, then sign and wait for the
  * transaction to reach a ledger. Every send goes through this function.
@@ -204,6 +324,16 @@ export async function simulateThenSend(
     return { status: "sent", action, hash: hash ?? "unknown", ledger, simulationOk: true };
   } catch (error) {
     const detail = errorMessage(error);
+    if (
+      tx.signed &&
+      "timeBounds" in tx.signed &&
+      !(error instanceof SentTransaction.Errors.SendFailed)
+    ) {
+      const { signed } = tx;
+      hash = signed.hash().toString("hex");
+      logger.warn(`unconfirmed action=${action.kind} ${subject} tx=${hash} error="${detail}"`);
+      return { status: "send_failed", action, hash, error: detail, unanswered: signed };
+    }
     logger.error(
       `result action=${action.kind} ${subject} tx=${hash ?? "unknown"} status=failed error="${detail}"`,
     );
@@ -269,6 +399,23 @@ export async function executeAction(
   context: ExecutorContext,
   logger: Logger,
 ): Promise<ActionOutcome> {
+  const unconfirmed = context.unconfirmed.get(actionKey(action));
+  if (unconfirmed) {
+    const outcome = await confirmSend(unconfirmed, context, logger);
+    if (outcome !== null) return outcome;
+  }
   const handler = HANDLERS[action.kind] as HandlerFor<typeof action.kind>;
-  return handler(action, context, logger);
+  const outcome = await handler(action, context, logger);
+  if (outcome.status !== "send_failed" || !outcome.unanswered || outcome.hash === null) {
+    return outcome;
+  }
+  const { hash, error, unanswered } = outcome;
+  return (
+    (await confirmSend({ action, signed: unanswered, hash }, context, logger)) ?? {
+      status: "send_failed",
+      action,
+      hash,
+      error,
+    }
+  );
 }
