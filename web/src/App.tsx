@@ -17,6 +17,7 @@ import { PublicLoans } from "./components/PublicLoans";
 import { ReceiptFeed } from "./components/Receipts";
 import { RecentActivity } from "./components/RecentActivity";
 import { RoleConsole } from "./components/RoleConsole";
+import { RolesIntro } from "./components/RolesIntro";
 import { RoleStrip } from "./components/RoleStrip";
 import { TestnetPreview } from "./components/TestnetPreview";
 import { TitleMode } from "./components/TitleMode";
@@ -77,6 +78,7 @@ import {
   saveStringList,
   saveTitleDeliveries,
 } from "./lib/storage";
+import { sandboxAvailable } from "./lib/site-features";
 import { embeddedTitleHistory, parseTitleHistory } from "./lib/title";
 import type {
   ActionReceipt,
@@ -867,14 +869,12 @@ function PerihelionApp({
                 </NoLoanYet>
               )}
               <section className="console-roles" aria-labelledby="console-roles-title">
-                <div className="console-roles-intro">
-                  <h2 id="console-roles-title">Act in a loan yourself</h2>
-                  <p>
-                    Pick a role and give it an account: a wallet or a throwaway
-                    key made in this browser. Everything uses test money on{" "}
-                    {networkLabel}.
-                  </p>
-                </div>
+                <RolesIntro
+                  network={deployment.network}
+                  networkLabel={networkLabel}
+                  sandbox={sandboxAvailable()}
+                  onStranger={() => wallet.setActiveRole("stranger")}
+                />
                 <ConsoleTerms />
                 <RoleStrip
                   activeRole={wallet.activeRole}

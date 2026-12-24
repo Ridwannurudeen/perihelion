@@ -4020,6 +4020,25 @@ a {
   text-decoration: underline;
 }
 
+/* Side by side, the roles and their console need no links between them. */
+@media (min-width: 1081px) {
+  .role-strip .console-jump:not(:focus-visible),
+  .console-back:not(:focus-visible) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+.console-roles-intro a {
+  color: var(--accent-deep);
+  font-weight: 600;
+}
+
 .market-metrics {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }

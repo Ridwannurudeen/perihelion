@@ -377,7 +377,7 @@ export function SignerDesk({
           {signerError}
         </Notice>
       ) : null}
-      {message ? (
+      {message && message.text !== signerIssue ? (
         <Notice tone={message.tone}>{message.text}</Notice>
       ) : null}
     </section>
