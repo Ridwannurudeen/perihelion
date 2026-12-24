@@ -16,7 +16,7 @@ export function networkName(network: SandboxNetwork): string {
 }
 
 export function testNote(termSeconds: number = DEFAULT_TERM_SECONDS): string {
-  return `Test shares, test dollars, a fixed price of 1.00. The loan is due in ${termSeconds} seconds so you can watch it close.`;
+  return `Test shares, test dollars, a fixed price of 1.00. A loan is due ${termSeconds} seconds after it starts, so you can watch it close.`;
 }
 
 export const TEST_NOTE = testNote();
@@ -50,6 +50,8 @@ export const NOT_SENT =
 export const CHECK_FAILED =
   "The direct loan could not be checked. Use the button under it to try again.";
 
+export const UNREAD_TITLE = "Reading your saved run";
+export const UNREAD_LINE = "This page is reading it from the chain.";
 export const START_TITLE = "Start two equal loans";
 export const START_LINE =
   "Each one lends 800 test dollars against 1,000 shares. No wallet needed.";
@@ -80,6 +82,8 @@ export const STARTED_TEXT =
 
 export const TWO_LOANS_INTRO =
   "Two loans on the same terms: 1,000 shares, 800 borrowed, 1,000 of buyer cash set aside. Freeze the shares, then try to close both. A loan closes when the lender gets its 800 back.";
+export const TWO_LOANS_TERMS =
+  "Two loans on the same terms: 1,000 shares, 800 borrowed, 1,000 of buyer cash set aside. A loan closes when the lender gets its 800 back.";
 
 export const COL_LEFT = "Shares placed in Blend directly";
 export const COL_RIGHT = "Perihelion";
@@ -105,7 +109,7 @@ export const LEFT_REFUSED_LINE =
 export const LEFT_REFUSED_LIFTED_LINE =
   "The close was refused while the shares were frozen. The buyer's cash was not spent, and 800.00 is still owed.";
 export const CHECKED_ONLY =
-  "Checked with the network just now. Nothing was sent, because the network already refuses it.";
+  "Checked with the network. Nothing was sent, because the network already refuses it.";
 export const CHECKED_ONLY_LIFTED = "That was only a check with the network. Nothing was sent.";
 export const RECORD_REFUSAL_BUTTON = "Record the refusal on chain";
 export const TRY_DIRECT_BUTTON = "Try to close the direct loan";
@@ -124,6 +128,8 @@ export const TAKEBACK_NOTICE =
   "Blend keeps everyone's shares in one balance, so a take-back there would hit other visitors' loans. We do not run it here.";
 
 export const LENDERS_PARTY = "repaid in full on the right";
+export const LENDERS_PARTY_BOTH = "repaid in full on both loans";
+export const LENDERS_PARTY_ONE = "repaid in full";
 export const BUYER_PARTY =
   "spent about 800, has about 200 waiting in the covered escrow, and has a claim on 1,000 shares not yet collected";
 export const BUYER_PARTY_TAKEBACK =
@@ -175,6 +181,7 @@ export const CLOSE_THIS_LOAN_BUTTON = "Close this loan";
 
 export const FAUCET_BUSY = "The testnet faucet is busy.";
 export const NETWORK_DOWN = "Stellar's test network is not answering.";
+export const DEVICE_OFFLINE = "This device is offline.";
 export const START_CONFLICT =
   "Someone else started at the same moment. Trying again.";
 export const CLOSED_BY_OTHER =
@@ -202,6 +209,10 @@ export const CLOSER_INVALID = "This link does not name a valid loan contract.";
 export const CLOSER_NOT_OURS = "This contract is not a loan this desk created.";
 export const CLOSER_OPEN = "This loan is open. The buyer set 1,000 of cash aside for it.";
 export const CLOSER_DUE_NOW = "This loan is due now.";
+export const CLOSER_WON = "You closed this loan";
+export const CLOSER_ALREADY = "This loan is already closed";
+export const CLOSER_LOST =
+  "Another account closed this loan first. That is how it is meant to work.";
 export const CLOSER_FRIENDBOT_NOTE =
   "The closer key is a test key made by this page. No value.";
 
@@ -229,12 +240,13 @@ export const BUSY_TEXT = {
   start: "Starting...",
   fund: "1 of 2: getting test funds",
   open: "2 of 2: opening both loans",
-  freeze: "Freezing the shares, about 10 seconds...",
-  take_back: "Taking the shares back, about 10 seconds...",
+  freeze: "Freezing, about 10 seconds...",
+  take_back: "Taking back, about 10 seconds...",
   close: "Closing, about 10 seconds...",
+  close_due: "Closing, about 20 seconds...",
   direct: "Asking the network...",
   collect: "Paying the buyer, about 10 seconds...",
-  lift: "Lifting the freeze, about 20 seconds...",
+  lift: "Lifting the freeze, about 25 seconds...",
 } as const;
 export type BusyStep = keyof typeof BUSY_TEXT;
 
