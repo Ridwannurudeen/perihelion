@@ -647,7 +647,7 @@ GATE_OPERATIONS=(
   "u5_topup_case5|one|post_token_balance"
   "u1_sell_offer|one|post_sell_offer"
   "desk_escrow*_open|one|post_contract_deploy"
-  "desk_escrow*_approve|one|post_desk_escrow_approve"
+  "desk_escrow*_approve|repeat|post_desk_escrow_approve"
   "gated_issuer_flags|one|post_issuer_flags"
   "probe_issuer_flags|one|post_issuer_flags"
   "oracle_set_data|one|post_oracle_data"

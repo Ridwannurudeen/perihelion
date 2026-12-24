@@ -4210,6 +4210,114 @@ else
   fail "Gate F cases adopts an interrupted all escrow open without duplicating the escrow"
 fi
 
+# Case 5 is delivered but the answer to the send is lost, and the escrow's
+# allowance is gone before the next start.
+if (
+  export LOCAL_STATE_DIR="$TEST_ROOT/title-deliver-recovery-unit"
+  export PERIHELION_JOURNAL="$LOCAL_STATE_DIR/journal.jsonl"
+  export PERIHELION_RECEIPTS_DIR=
+  export STELLAR=mock_title_deliver_stellar
+  export RECEIPT_RETRIES=1 RECEIPT_DELAY=0 POST_CHECK_RETRIES=1 POST_CHECK_DELAY=0
+  mkdir -p "$LOCAL_STATE_DIR"
+  contract_id=$(printf 'C%055s' '' | tr ' ' A)
+  account_id=$(printf 'G%055s' '' | tr ' ' A)
+  export contract_id account_id
+  {
+    printf 'PROBE=%s\nCASH=%s\nDESK=%s\nDESK_ESCROW5=%s\nDESK_ESCROW1=%s\n' \
+      "$contract_id" "$contract_id" "$contract_id" "$contract_id" "$contract_id"
+    printf 'DCASE2=done\nDCASE3=done\nDCASE4=done\nDCASE5_RETRY=done\nSTRAY=done\n'
+  } >"$LOCAL_STATE_DIR/gate_f.local.env"
+  : >"$LOCAL_STATE_DIR/deliver.sends"
+  : >"$LOCAL_STATE_DIR/approve.sends"
+  mock_title_deliver_stellar() {
+    local n envelope
+    case "$1 $2" in
+      "keys address") printf '%s\n' "$account_id" ;;
+      "ledger latest") printf '{"sequence":10}\n' ;;
+      "contract invoke")
+        case " $* " in
+          *' deliver '*)
+            n=$(($(cat "$LOCAL_STATE_DIR/built" 2>/dev/null || echo 0) + 1))
+            echo "$n" >"$LOCAL_STATE_DIR/built"
+            echo "deliver-$n"
+            ;;
+          *' approve '*)
+            n=$(($(wc -l <"$LOCAL_STATE_DIR/approve.sends") + 1))
+            printf '%064d\n' "$n" | tee -a "$LOCAL_STATE_DIR/approve.sends" | sed 's/^/Signing transaction: /' >&2
+            touch "$LOCAL_STATE_DIR/live"
+            ;;
+          *' allowance '*) if [ -f "$LOCAL_STATE_DIR/live" ]; then echo 10000000000; else echo 0; fi ;;
+          *' balance '*) echo 10000000000 ;;
+          *) echo true ;;
+        esac
+        ;;
+      "tx simulate" | "tx sign") cat ;;
+      "tx decode")
+        printf '{"tx":{"tx":{"fee":100,"memo":"%s","source_account":"%s","seq_num":"5","cond":{"none":null},"ext":{"v1":{"resources":{"instructions":1,"disk_read_bytes":1,"write_bytes":1},"resource_fee":"100"}},"operations":[]}}}\n' \
+          "$(cat)" "$account_id"
+        ;;
+      "tx encode")
+        if [ $# -gt 2 ]; then envelope=$(cat "${@: -1}"); else envelope=$(cat); fi
+        python3 -c 'import json,sys; print(json.loads(sys.argv[1])["tx"]["tx"]["memo"])' "$envelope"
+        ;;
+      "tx hash") sha256sum | cut -d' ' -f1 ;;
+      "tx send")
+        envelope=$(cat)
+        printf '%s\n' "$envelope" | sha256sum | cut -d' ' -f1 >>"$LOCAL_STATE_DIR/deliver.sends"
+        [ "$envelope" != deliver-1 ] || return 1
+        printf '{"status":"SUCCESS","tx_hash":"%s","ledger":11,"result_meta":%s}\n' \
+          "$(printf '%s\n' "$envelope" | sha256sum | cut -d' ' -f1)" "$delivery_meta"
+        ;;
+      "tx fetch") printf '%s\n' "$delivery_meta" ;;
+      *) return 1 ;;
+    esac
+  }
+  delivery_meta='{"v4":{"soroban_meta":{"return_value":{"map":[{"key":{"symbol":"verdict"},"val":{"vec":[{"symbol":"Delivered"}]}},{"key":{"symbol":"pull"},"val":{"vec":[{"symbol":"Ok"}]}},{"key":{"symbol":"probe"},"val":{"vec":[{"symbol":"NotRun"}]}}]}}}}'
+  export delivery_meta
+  curl() {
+    local url=${*: -1}
+    case "$url" in
+      */accounts/*) printf '{"balances":[]}\n' ;;
+      */transactions/*)
+        grep -qx "${url##*/}" "$LOCAL_STATE_DIR"/*.sends -h || return 22
+        printf '{"hash":"%s","successful":true,"ledger":10,"created_at":"2026-12-20T00:00:00Z"}\n' "${url##*/}"
+        ;;
+      *) return 1 ;;
+    esac
+  }
+  export -f mock_title_deliver_stellar curl
+  if ! command -v flock >/dev/null; then
+    flock() { :; }
+    export -f flock
+  fi
+  state="$LOCAL_STATE_DIR/gate_f.local.env"
+  if bash "$SCRIPTS/testnet/gate_f.sh" cases >"$LOCAL_STATE_DIR/first.log" 2>&1; then exit 1; fi
+  [ "$(wc -l <"$LOCAL_STATE_DIR/deliver.sends")" -eq 1 ] && ! grep -q '^DCASE5=' "$state" || exit 1
+  first=$(head -n 1 "$LOCAL_STATE_DIR/deliver.sends")
+  rm -f "$LOCAL_STATE_DIR/live"
+  rc=0
+  bash "$SCRIPTS/testnet/gate_f.sh" cases >"$LOCAL_STATE_DIR/second.log" 2>&1 || rc=$?
+  echo "second start: exit $rc, first delivery $first"
+  tail -n 5 "$LOCAL_STATE_DIR/second.log"
+  [ "$rc" -eq 0 ] &&
+    grep -qx "DCASE5_TX=$first" "$state" && grep -qx DCASE5_LEDGER=10 "$state" &&
+    grep -q '^DCASE1_TX=' "$state" && ! grep -qx "DCASE1_TX=$first" "$state" &&
+    [ "$(wc -l <"$LOCAL_STATE_DIR/deliver.sends")" -eq 2 ] || exit 1
+  # Case 1 has to be delivered again with an allowance that ran out.
+  sed -i '/^DCASE1/d' "$state"
+  rm -f "$LOCAL_STATE_DIR/live"
+  rc=0
+  bash "$SCRIPTS/testnet/gate_f.sh" cases >"$LOCAL_STATE_DIR/third.log" 2>&1 || rc=$?
+  echo "third start: exit $rc, $(wc -l <"$LOCAL_STATE_DIR/approve.sends") approvals"
+  tail -n 5 "$LOCAL_STATE_DIR/third.log"
+  [ "$rc" -eq 0 ] && [ "$(wc -l <"$LOCAL_STATE_DIR/approve.sends")" -eq 3 ]
+) >"$TEST_ROOT/gate-f-deliver-recovery.log" 2>&1; then
+  pass "Gate F records a delivery whose answer was lost and renews an expired allowance"
+else
+  fail "Gate F records a delivery whose answer was lost and renews an expired allowance"
+  cat "$TEST_ROOT/gate-f-deliver-recovery.log"
+fi
+
 if [ "${PERIHELION_TEST_GATE_ONLY:-0}" = 1 ]; then
   [ "$FAIL" -eq 0 ]
   exit $?
