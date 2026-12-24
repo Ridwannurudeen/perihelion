@@ -307,7 +307,7 @@ unit_tests() {
     for fault in lost landed unanswered; do
       case=$((case + 1))
       name="stop at $label ($fault)"
-      if [ "$(cat "$TMP/cases/$case")" = pass ]; then pass "$name"; else fail "$name"; cat "$TMP/cases/$case"; fi
+      if [ "$(tail -n 1 "$TMP/cases/$case")" = pass ]; then pass "$name"; else fail "$name"; cat "$TMP/cases/$case"; fi
     done
   done <"$TMP/labels"
 
