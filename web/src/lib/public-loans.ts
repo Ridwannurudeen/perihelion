@@ -19,9 +19,10 @@ import {
   netOf,
   plainStepLabel,
   short,
+  timeBetween,
 } from "./loan-evidence-view";
 import { PAID_EXAMPLE } from "./paid-example";
-import type { RunLoan, RunLoans } from "./run-loans";
+import type { DebtRepayment, RunLoan, RunLoans } from "./run-loans";
 
 export interface PublicLoanStep {
   text: string;
@@ -90,12 +91,28 @@ function repaidOutcome(loan: Parameters<typeof lendersRepaidInFull>[0]): string 
     : "Lenders not repaid in full";
 }
 
-function endingOutcome(loan: LoanEvidenceRecord): string {
+function endingOutcome(loan: LoanEvidenceRecord, repayment: DebtRepayment | null): string {
   if (loan.ending !== "liquidated") return repaidOutcome(loan);
   const moved = factAmount(loan, "backstopAbsorbed");
-  return isZeroAmount(moved)
-    ? "Closed through an auction"
+  if (isZeroAmount(moved)) return "Closed through an auction";
+  return repayment
+    ? `Closed ${short(moved)} USDC short. Blend's safety fund took on that debt, and our own account paid it ${timeBetween(repayment.closedAt, repayment.payment.time)} later`
     : `Closed. Blend's safety fund took on ${short(moved)} USDC of debt`;
+}
+
+function repaymentSteps({ debt, auction, payment }: DebtRepayment): PublicLoanStep[] {
+  return [
+    {
+      text: `An auction starts for the ${short(debt)} USDC the safety fund owes`,
+      ...auction,
+      key: false,
+    },
+    {
+      text: `Our own account pays the ${short(debt)} USDC. The fund owes nothing after this.`,
+      ...payment,
+      key: false,
+    },
+  ];
 }
 
 function buyerResult(
@@ -116,31 +133,35 @@ function buyerResult(
     : { buyer: `Paid ${paid} and got ${short(shares)} shares`, buyerLoss: null };
 }
 
-function endingLoan(loan: LoanEvidenceRecord, escrows: RunLoans["escrows"]): PublicLoan {
+function endingLoan(loan: LoanEvidenceRecord, runs: RunLoans): PublicLoan {
   const opened = loan.steps.findIndex((step) => step.kind === "open");
   const last = Math.max(
     ...loan.steps.map((step, index) => (CLOSING_STEPS.includes(step.kind) ? index : -1)),
   );
   const close = loan.steps.find((step) => step.kind === "repay" || step.kind === "settle");
   if (opened < 0 || !close) throw new Error(`the ${loan.ending} loan was not opened and closed`);
-  const escrow = escrows[loan.steps[opened]!.txHash] ?? null;
+  const escrow = runs.escrows[loan.steps[opened]!.txHash] ?? null;
+  const repayment = runs.debtRepayment?.closeTx === close.txHash ? runs.debtRepayment : null;
   return {
     key: escrow ?? loan.ending,
     id: loan.ending,
     escrow,
     name: NAMES[loan.ending],
     happened: HAPPENED[loan.ending],
-    outcome: endingOutcome(loan),
+    outcome: endingOutcome(loan, repayment),
     ...buyerResult(loan),
     locked: short(factAmount(loan, "reserve")),
     lent: short(factAmount(loan, "borrowed")),
     shares: short(factAmount(loan, "collateral")),
-    steps: loan.steps.slice(opened, last + 1).map((step) => ({
-      text: plainStepLabel(loan, step),
-      time: step.time,
-      txHash: step.txHash,
-      key: step.kind === KEY_STEP[loan.ending],
-    })),
+    steps: [
+      ...loan.steps.slice(opened, last + 1).map((step) => ({
+        text: plainStepLabel(loan, step),
+        time: step.time,
+        txHash: step.txHash,
+        key: step.kind === KEY_STEP[loan.ending],
+      })),
+      ...(repayment ? repaymentSteps(repayment) : []),
+    ],
     moreSteps: loan.steps.length - last - 1,
     closeTx: close.txHash,
     detailsHref: `/app?loan=${loan.ending}`,
@@ -258,7 +279,7 @@ export function publicLoans(
     return [];
   }
   return [
-    ...ORDER.map((ending) => endingLoan(evidence.loans[ending], runs.escrows)),
+    ...ORDER.map((ending) => endingLoan(evidence.loans[ending], runs)),
     ...runs.loans.filter((loan) => loan.kind === "keeper").map(runLoan),
     ...runs.loans.filter((loan) => loan.kind === "neighbour").map(runLoan),
     ...paidLoans(evidence),

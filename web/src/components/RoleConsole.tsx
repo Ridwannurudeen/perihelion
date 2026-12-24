@@ -29,7 +29,9 @@ export function RoleConsole({
   const role = ctx.wallet.activeRole;
   const meta = ROLE_META[role];
   const firstVisitor = !ctx.wallet.activeSigner;
-  const checklist = <ParticipantChecklist ctx={ctx} open={!firstVisitor} />;
+  // The steps run a loan, which is not what the stranger is for.
+  const checklist =
+    role === "stranger" ? null : <ParticipantChecklist ctx={ctx} open={!firstVisitor} />;
   const roleControls = (
     <>
       {role === "borrower" ? <BorrowerPanel ctx={ctx} /> : null}

@@ -79,7 +79,7 @@ test("1280x720 polish: labels, visible focus and no horizontal overflow across r
   }
   expect(missingFocus).toEqual([]);
 
-  await page.getByRole("button", { name: "Share delivery", exact: true }).click();
+  await page.getByRole("button", { name: "Extra tool: share delivery", exact: true }).click();
   await page.locator(".title-mode").waitFor();
   const titleAudit = await auditLayout(page);
   expect(titleAudit.overflow).toBeLessThanOrEqual(1);

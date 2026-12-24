@@ -17,7 +17,7 @@ export const pages = {
   "/market": [
     "Market",
     "The market for covered loans",
-    "Anyone can fill a Blend liquidation. Only approved holders can receive some real-world assets. How much does that gap matter on Stellar?",
+    "Who can borrow against fund shares on Stellar today, who else is trying, and what nobody has proven yet.",
   ],
   "/docs": [
     "Docs",
@@ -49,7 +49,7 @@ export const routes = {
   "/app": [
     "Loan console",
     "Loan console",
-    "Explore covered loans and share delivery on Stellar testnet or a local network.",
+    "Follow covered loans step by step on Stellar testnet or a local network.",
   ],
 } as const;
 

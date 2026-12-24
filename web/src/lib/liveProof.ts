@@ -74,7 +74,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function errorCode(message: string): number | null {
+export function errorCode(message: string): number | null {
   const match = /^HostError: Error\(Contract, #(\d+)\)/.exec(message);
   return match ? Number(match[1]) : null;
 }
@@ -369,7 +369,7 @@ export function parseNoteBalanceResponse(body: unknown): bigint | null {
   }
 }
 
-async function simulate(
+export async function simulate(
   rpcUrl: string,
   id: string,
   transaction: string,

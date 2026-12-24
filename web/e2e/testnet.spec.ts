@@ -160,7 +160,7 @@ test("deterministic RPC fixtures exercise the actual app routing and readiness s
   );
   await expect(page.locator(".deployment-card")).toBeVisible();
   // Title tab keeps its role selector during the prelaunch state.
-  await page.getByRole("button", { name: "Share delivery", exact: true }).click();
+  await page.getByRole("button", { name: "Extra tool: share delivery", exact: true }).click();
   await expect(page.locator(".title-mode")).toBeVisible();
   await expect(page.locator(".title-mode .contract-details .role-strip")).toHaveCount(1);
   await expect(page.locator(".console-jump")).toHaveCount(0);
@@ -239,7 +239,7 @@ test("tracked title escrows load and save under the desk-scoped key wired in App
   });
   await page.goto("/app?network=testnet");
   await expect(page.locator(".market-strip")).toBeAttached({ timeout: 60_000 });
-  await page.getByRole("button", { name: "Share delivery", exact: true }).click();
+  await page.getByRole("button", { name: "Extra tool: share delivery", exact: true }).click();
   await expect(page.locator(".title-mode")).toBeVisible();
   await page.locator(".title-mode > .contract-details > summary").click();
   const items = page.locator(".title-escrow-item");
@@ -326,7 +326,7 @@ test("live testnet read-only preview makes no testnet writes", async ({
     await expect(page.locator(".readiness-strip")).toBeVisible();
   }
   // Exercise both tabs in the live read-only check.
-  await page.getByRole("button", { name: "Share delivery", exact: true }).click();
+  await page.getByRole("button", { name: "Extra tool: share delivery", exact: true }).click();
   await expect(page.locator(".title-mode")).toBeVisible();
   await expect(page.locator(".title-mode .contract-details .role-strip")).toHaveCount(1);
   await page.getByRole("button", { name: "Covered loans", exact: true }).click();

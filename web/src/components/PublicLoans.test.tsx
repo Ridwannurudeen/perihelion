@@ -55,6 +55,10 @@ describe("the public loans at the top of the console", () => {
     expect(html).toMatch(/<h1[^>]*>Public loans, and how each one ended<\/h1>/);
     expect(html).toContain("We ran these loans with our own accounts");
     expect(html).toContain("You need no wallet to read them.");
+    expect(html).toContain("our own copy of unmodified Blend v2");
+    expect(html).toContain(
+      "If the price falls first, bidders can take part of the loan, and the rest of the debt can land on Blend&#x27;s safety fund.",
+    );
     expect(html).not.toMatch(/orphan|escrow ledger|\d{14}-/i);
   });
 
@@ -70,6 +74,8 @@ describe("the public loans at the top of the console", () => {
       );
       expect(html).toContain(`aria-label="Closing transaction of the ${name} on Stellar Expert (opens in a new tab)"`);
     }
+    expect(html.split(">Closing transaction<").length - 1).toBe(2);
+    expect(html).not.toContain(">Proof<");
     expect(html.split("17 USDC lent").length - 1).toBe(2);
     expect(html.split("What happened to frozen.").length - 1).toBe(2);
   });
@@ -101,7 +107,7 @@ describe("the public loans at the top of the console", () => {
   it("links to the full page only for a loan that has one, and says when steps are left out", () => {
     expect(render("ESCROW-keeper")).not.toContain('href="/app?loan=');
     const liquidated = render("ESCROW-liquidated", [loan("liquidated", "Liquidated loan", "d")]);
-    expect(liquidated).toContain("4 more steps");
+    expect(liquidated).toContain("The loan&#x27;s own page lists 4 more steps.");
   });
 
   it("lists tracked loans apart and shows their live panel instead of a story", () => {

@@ -89,9 +89,13 @@ function render(
 }
 
 describe("title mode page", () => {
-  it("opens with the plain explanation of the two sides", () => {
+  it("says first that the loans do not use this tool, then explains the two sides", () => {
     const html = render();
-    expect(html).toContain("A delivery failed. Whose side was it?");
+    expect(html).toContain(">Extra tool, separate from the loans<");
+    expect(html).toContain(
+      "Shares also change hands outside a loan, for example when a buyer sells them on. No covered loan uses this contract.",
+    );
+    expect(html).toContain("A share delivery failed. Whose side was it?");
     expect(html).toContain(
       "The same error can mean the sender locked the shares or the receiver cannot receive them. This contract tells the two apart in one call.",
     );
