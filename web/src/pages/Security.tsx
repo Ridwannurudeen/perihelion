@@ -60,6 +60,10 @@ export const guarantees = [
         "clawback_on_one_loan_is_isolated",
         "A clawback from one escrow leaves other loans intact and prevents further minting without backing.",
       ],
+      [
+        "stranger_closes_taken_back_loan_when_due_and_other_open_loan_is_untouched",
+        "After a clawback from one escrow, a stranger closes that loan from the buyer's cash once it is due. Another open loan is unchanged and repays normally.",
+      ],
     ],
   },
   {
