@@ -375,6 +375,7 @@ This runs `bash scripts/demo-local.sh` against an isolated protocol-30 Stellar q
 ```bash
 make health NETWORK=testnet MARKET=fresh
 make demo NETWORK=testnet MARKET=fresh
+make repay-backstop NETWORK=testnet MARKET=fresh   # within 30 minutes: Loan B leaves a debt on Blend's backstop
 make demo-request NETWORK=testnet MARKET=fresh RUN=<run>
 make demo-complete NETWORK=testnet MARKET=fresh RUN=<run> REQUEST_TX=<hash>
 make demo-issuer NETWORK=testnet MARKET=fresh
