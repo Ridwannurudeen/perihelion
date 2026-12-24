@@ -5,10 +5,13 @@
 # testnet files, the scripted local rehearsal network, or another lane's
 # container.
 #
-# Cases: offline older-pool refusal, keeper role collision refusal, refusal of
-# an open loan and a waiting redemption, then the good keeper run, the keeper
-# killed and restarted before the due time, the keeper RPC connection cut for
-# one minute at the due time, and another account closing loan K first.
+# Cases: offline older-pool refusal, keeper role collision refusal, then the
+# good keeper run, the keeper killed before the due time, the keeper RPC
+# connection cut for one minute at the due time, another account closing loan K
+# first, the script killed and interrupted while it waits, a stop between
+# opening and drawing, the keeper's key used by hand, and loan K beside an
+# overdue open loan and a waiting redemption. PERIHELION_TEST_KEEPER_CASES
+# selects some of them, for example "5 6".
 set -uo pipefail
 
 NETWORK=${NETWORK:-local}
@@ -43,6 +46,8 @@ HORIZON="http://localhost:$PORT"
 RPC="$HORIZON/soroban/rpc"
 FRIENDBOT="$HORIZON/friendbot"
 PROXY_PORT=$((PORT + 100))
+CASES=" ${PERIHELION_TEST_KEEPER_CASES:-1 2 3 4 5 6 7 8} "
+want() { [[ $CASES == *" $1 "* ]]; }
 export CARGO_TARGET_DIR=${PERIHELION_TEST_KEEPER_CARGO_TARGET:-$HOME/tidelock-target-recon}
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-1.99.1}
 
@@ -242,6 +247,30 @@ verify_record() {
   fi
 }
 
+verify_online() {
+  local runs_dir=$1 run_dir=$2 label=$3 run_id revision rc=0 out
+  run_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["run"])' "$run_dir/run.json") || return 1
+  revision=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sourceRevision"])' "$run_dir/run.json") || return 1
+  out=$(cd "$ROOT" && node keeper/dist/verify-keeper-loan.js --run "$run_id" --runs-dir "$runs_dir" \
+    --rpc-url "$RPC" --horizon-url "$HORIZON" --expected-revision "$revision" 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q "PASS \[live\] receipts_match_chain" &&
+    printf '%s' "$out" | grep -q "PASS \[live\] keeper_history"; then
+    pass "$label: verify-keeper-loan passes against the chain on run $run_id"
+  else
+    fail "$label: verify-keeper-loan failed against the chain on run $run_id (rc=$rc)"
+    printf '%s\n' "$out" >&2
+  fi
+}
+
+active_run_dir() {
+  python3 -c 'import json,os,sys
+print(os.path.join(sys.argv[2], json.load(open(sys.argv[1]))["runDir"]))' "$1/active-keeper-local.json" "$1"
+}
+
+keeper_starts() { grep -c "keeper start " "$1/keeper/keeper.log"; }
+
+lock_free() { flock -n "$1" true; }
+
 say "Offline refusals"
 if NETWORK=testnet MARKET= bash "$SCRIPTS/demo-keeper.sh" >"$TEST_ROOT/older-pool.log" 2>&1; then
   fail "testnet without MARKET=fresh was accepted"
@@ -304,53 +333,7 @@ else
   exit 1
 fi
 
-# Fake watch-only outputs to test refusal messages without touching the chain.
-DUMMY_ESCROW="C$(printf 'A%.0s' $(seq 1 55))"
-DUMMY_HOLDER="G$(printf 'A%.0s' $(seq 1 55))"
-cat >"$TEST_ROOT/tools/preflight-open.mjs" <<EOF
-console.log("2026-12-23T00:00:00.000Z INFO keeper start network=local watchOnly=true");
-console.log("2026-12-23T00:00:00.000Z INFO discovery loans=1 indexed=1 listed=0 ignored=0 probes=2 escrows=$DUMMY_ESCROW");
-console.log("2026-12-23T00:00:00.000Z INFO cycle start ledger=1 time=1 loans=1 redeemRequests=0 redemption=ok");
-console.log("2026-12-23T00:00:00.000Z INFO loan $DUMMY_ESCROW status=Open maturity=1 debt=1 cash=1 shortfall=0 outstanding=0 ownNote=0 orphans=0 auction=none");
-console.log("2026-12-23T00:00:00.000Z INFO cycle done ledger=1 sent=0 rejected=0 failed=0 txs=none watchOnly=true planned=0");
-EOF
-cat >"$TEST_ROOT/tools/preflight-redeem.mjs" <<EOF
-console.log("2026-12-23T00:00:00.000Z INFO keeper start network=local watchOnly=true");
-console.log("2026-12-23T00:00:00.000Z INFO discovery loans=0 indexed=0 listed=0 ignored=0 probes=1 escrows=none");
-console.log("2026-12-23T00:00:00.000Z INFO cycle start ledger=1 time=1 loans=0 redeemRequests=1 redemption=ok");
-console.log("2026-12-23T00:00:00.000Z INFO redeem holder=$DUMMY_HOLDER amount=1 minPayout=0 readyLedger=100 ready=true");
-console.log("2026-12-23T00:00:00.000Z INFO cycle done ledger=1 sent=0 rejected=0 failed=0 txs=none watchOnly=true planned=0");
-EOF
-
 say "Refusals before touching the chain"
-rc=0
-run_keeper_env "$TEST_ROOT/runs-refusal-open" "$TEST_ROOT/refusal-open.log" \
-  PERIHELION_KEEPER_PREFLIGHT_CLI="$TEST_ROOT/tools/preflight-open.mjs" || rc=$?
-if [ "$rc" -ne 0 ] && grep -q "loan $DUMMY_ESCROW is Open and still open; finish other loans before starting the keeper" "$TEST_ROOT/refusal-open.log"; then
-  pass "refuses to start while another loan on the cover is open"
-else
-  tail -n 30 "$TEST_ROOT/refusal-open.log" >&2
-  fail "open other loan refusal"
-fi
-if [ -d "$TEST_ROOT/runs-refusal-open" ] && ! grep -rqs '"action": "tx_signed"' "$TEST_ROOT/runs-refusal-open"; then
-  pass "open loan refusal sent no transaction"
-else
-  fail "open loan refusal sent a transaction"
-fi
-rc=0
-run_keeper_env "$TEST_ROOT/runs-refusal-redeem" "$TEST_ROOT/refusal-redeem.log" \
-  PERIHELION_KEEPER_PREFLIGHT_CLI="$TEST_ROOT/tools/preflight-redeem.mjs" || rc=$?
-if [ "$rc" -ne 0 ] && grep -q "a redemption is waiting for holder $DUMMY_HOLDER; complete or cancel it before starting the keeper" "$TEST_ROOT/refusal-redeem.log"; then
-  pass "refuses to start while a redemption is waiting"
-else
-  tail -n 30 "$TEST_ROOT/refusal-redeem.log" >&2
-  fail "waiting redemption refusal"
-fi
-if [ -d "$TEST_ROOT/runs-refusal-redeem" ] && ! grep -rqs '"action": "tx_signed"' "$TEST_ROOT/runs-refusal-redeem"; then
-  pass "waiting redemption refusal sent no transaction"
-else
-  fail "waiting redemption refusal sent a transaction"
-fi
 rc=0
 run_keeper_env "$TEST_ROOT/runs-refusal-role" "$TEST_ROOT/refusal-role.log" \
   PERIHELION_KEEPER_IDENTITY=tidelock-admin || rc=$?
@@ -367,111 +350,6 @@ else
   fail "keeper role refusal sent a transaction"
 fi
 
-say "Case 1: good run"
-GOOD_DIR=""
-if run_keeper_env "$TEST_ROOT/runs" "$TEST_ROOT/good.log"; then
-  pass "good demo-keeper run exited 0"
-else
-  tail -n 80 "$TEST_ROOT/good.log" >&2
-  fail "good demo-keeper run"
-fi
-GOOD_DIR=$(latest_run_dir "$TEST_ROOT/runs" completed) || GOOD_DIR=""
-if [ -n "$GOOD_DIR" ] && python3 - "$GOOD_DIR" <<'PY'
-import json, os, re, sys
-run_dir = sys.argv[1]
-r = json.load(open(os.path.join(run_dir, "run.json"), encoding="utf-8"))
-assert r["kind"] == "keeper-loan" and r["status"] == "completed"
-k = r["loanK"]
-keeper = r["accounts"]["keeper"]["address"]
-assert keeper == k["keeper"]["address"] == k["settleCaller"]["address"] == k["settleSource"]
-assert keeper != r["roles"]["issuer"] != r["roles"]["admin"]
-assert k["settleTx"] and k["claimTx"] and k["settledByOther"] is None
-assert int(k["debtRepaid"]) > int(k["borrow"]) and int(k["debtRepaid"]) <= int(k["reserve"])
-assert int(k["unusedCash"]) == int(k["reserve"]) - int(k["debtRepaid"])
-assert k["claimedGated"] == k["collateral"]
-assert k["claimedUsdc"] == k["unusedCash"]
-entries = [json.loads(line) for line in open(os.path.join(run_dir, "journal.jsonl"), encoding="utf-8") if line.strip()]
-actions = {e.get("action") for e in entries}
-assert "keeper_settle_observed" in actions and "claim_verified" in actions and "run_completed" in actions
-log = open(os.path.join(run_dir, "keeper", "keeper.log"), encoding="utf-8").read()
-escrow = k["escrow"]
-assert re.search(r"result action=settle escrow=%s tx=%s .*status=SUCCESS" % (escrow, k["settleTx"]), log), log[-2000:]
-assert "watch stopped" in log
-PY
-then
-  pass "good run record, keeper log and claim fields verified"
-else
-  fail "good run record validation"
-fi
-if [ -n "$GOOD_DIR" ]; then
-  verify_record "$TEST_ROOT/runs" "$GOOD_DIR" "good run"
-else
-  fail "good run produced no completed record"
-fi
-
-say "Case 2: keeper killed and restarted before the due time"
-KILL_LOG="$TEST_ROOT/kill-restart.log"
-start_keeper_env "$TEST_ROOT/runs" "$KILL_LOG"
-KILL_PID=$BG_PID
-KILL_RC=0
-KILL_DIR=$(wait_for_progress "$TEST_ROOT/runs" "KEEPER_STARTED=true" 180) || KILL_DIR=""
-if [ -n "$KILL_DIR" ] && [ -f "$KILL_DIR/keeper/keeper.pid" ]; then
-  kill_pid=$(tr -d '[:space:]' <"$KILL_DIR/keeper/keeper.pid")
-  maturity=$(profile_value "$KILL_DIR" LOAN_K_ACTUAL_MATURITY) || maturity=0
-  now=$(current_close_epoch) || now=0
-  if [ "$now" -lt "$((maturity - 3))" ]; then
-    kill -KILL "$kill_pid" 2>/dev/null || true
-    for _ in $(seq 1 50); do kill -0 "$kill_pid" 2>/dev/null || break; sleep 0.1; done
-    if ! kill -0 "$kill_pid" 2>/dev/null; then
-      pass "keeper process $kill_pid killed before due time"
-    else
-      fail "keeper process $kill_pid did not die"
-    fi
-    if (source "$KILL_DIR/keeper/keeper.env" && bash "$SCRIPTS/testnet/keeper-run.sh" start watch) >"$TEST_ROOT/kill-restart-start.log" 2>&1; then
-      new_pid=$(tr -d '[:space:]' <"$KILL_DIR/keeper/keeper.pid")
-      if [ -n "$new_pid" ] && [ "$new_pid" != "$kill_pid" ]; then
-        pass "keeper restarted before due time with pid $new_pid"
-      else
-        fail "keeper restart pid $new_pid did not differ from killed $kill_pid"
-      fi
-    else
-      cat "$TEST_ROOT/kill-restart-start.log" >&2
-      fail "keeper restart failed"
-    fi
-  else
-    kill -KILL "$KILL_PID" 2>/dev/null || true
-    fail "no time left before due time to kill and restart the keeper (now $now maturity $maturity)"
-  fi
-else
-  tail -n 50 "$KILL_LOG" >&2
-  fail "could not reach the keeper-started stage for kill and restart"
-fi
-wait "$KILL_PID" || KILL_RC=$?
-if [ "$KILL_RC" -eq 0 ]; then
-  pass "kill and restart run exited 0"
-else
-  tail -n 80 "$KILL_LOG" >&2
-  fail "kill and restart run exited $KILL_RC"
-fi
-KILL_DIR=$(latest_run_dir "$TEST_ROOT/runs" completed) || KILL_DIR=""
-if [ -n "$KILL_DIR" ] && python3 - "$KILL_DIR" <<'PY'
-import json, os, sys
-run_dir = sys.argv[1]
-r = json.load(open(os.path.join(run_dir, "run.json"), encoding="utf-8"))
-assert r["status"] == "completed" and r["loanK"]["settleSource"] == r["accounts"]["keeper"]["address"]
-log = open(os.path.join(run_dir, "keeper", "keeper.log"), encoding="utf-8").read()
-assert log.count("keeper start ") >= 2, log
-entry = [json.loads(line) for line in open(os.path.join(run_dir, "journal.jsonl"), encoding="utf-8") if line.strip()]
-assert any(e.get("action") == "keeper_settle_observed" for e in entry)
-PY
-then
-  pass "kill and restart record shows the keeper closed loan K after the restart"
-else
-  fail "kill and restart record validation"
-fi
-if [ -n "$KILL_DIR" ]; then verify_record "$TEST_ROOT/runs" "$KILL_DIR" "kill and restart"; else fail "kill and restart run has no record"; fi
-
-say "Case 3: keeper connection cut for one minute at the due time"
 cat >"$TEST_ROOT/tools/rpc-proxy.py" <<'PY'
 import http.server, os, socket, sys, urllib.error, urllib.request
 target, port, flag = sys.argv[1], int(sys.argv[2]), sys.argv[3]
@@ -536,6 +414,109 @@ wait_proxy() {
   done
   return 1
 }
+
+if want 1; then
+say "Case 1: good run"
+GOOD_DIR=""
+if run_keeper_env "$TEST_ROOT/runs" "$TEST_ROOT/good.log"; then
+  pass "good demo-keeper run exited 0"
+else
+  tail -n 80 "$TEST_ROOT/good.log" >&2
+  fail "good demo-keeper run"
+fi
+GOOD_DIR=$(latest_run_dir "$TEST_ROOT/runs" completed) || GOOD_DIR=""
+if [ -n "$GOOD_DIR" ] && python3 - "$GOOD_DIR" <<'PY'
+import json, os, re, sys
+run_dir = sys.argv[1]
+r = json.load(open(os.path.join(run_dir, "run.json"), encoding="utf-8"))
+assert r["kind"] == "keeper-loan" and r["status"] == "completed"
+k = r["loanK"]
+keeper = r["accounts"]["keeper"]["address"]
+assert keeper == k["keeper"]["address"] == k["settleCaller"]["address"] == k["settleSource"]
+assert keeper != r["roles"]["issuer"] != r["roles"]["admin"]
+assert k["settleTx"] and k["claimTx"] and k["settledByOther"] is None
+assert int(k["debtRepaid"]) > int(k["borrow"]) and int(k["debtRepaid"]) <= int(k["reserve"])
+assert int(k["unusedCash"]) == int(k["reserve"]) - int(k["debtRepaid"])
+assert k["claimedGated"] == k["collateral"]
+assert k["claimedUsdc"] == k["unusedCash"]
+assert 0 <= k["secondsAfterDue"] <= 120
+assert len(r["keeper"]["settleLogLines"]) == 1 and k["settleTx"] in r["keeper"]["settleLogLines"][0]
+entries = [json.loads(line) for line in open(os.path.join(run_dir, "journal.jsonl"), encoding="utf-8") if line.strip()]
+actions = {e.get("action") for e in entries}
+assert "keeper_settle_observed" in actions and "claim_verified" in actions and "run_completed" in actions
+log = open(os.path.join(run_dir, "keeper", "keeper.log"), encoding="utf-8").read()
+escrow = k["escrow"]
+assert re.search(r"result action=settle escrow=%s tx=%s .*status=SUCCESS" % (escrow, k["settleTx"]), log), log[-2000:]
+assert "watch stopped" in log
+PY
+then
+  pass "good run record, keeper log and claim fields verified"
+else
+  fail "good run record validation"
+fi
+if [ -n "$GOOD_DIR" ]; then
+  verify_record "$TEST_ROOT/runs" "$GOOD_DIR" "good run"
+  verify_online "$TEST_ROOT/runs" "$GOOD_DIR" "good run"
+else
+  fail "good run produced no completed record"
+fi
+fi
+
+if want 2; then
+say "Case 2: keeper killed before the due time, started again by the script"
+KILL_LOG="$TEST_ROOT/kill-restart.log"
+start_keeper_env "$TEST_ROOT/runs" "$KILL_LOG"
+KILL_PID=$BG_PID
+KILL_RC=0
+KILL_DIR=$(wait_for_progress "$TEST_ROOT/runs" "KEEPER_STARTED=true" 180) || KILL_DIR=""
+if [ -n "$KILL_DIR" ] && [ -f "$KILL_DIR/keeper/keeper.pid" ]; then
+  kill_pid=$(tr -d '[:space:]' <"$KILL_DIR/keeper/keeper.pid")
+  maturity=$(profile_value "$KILL_DIR" LOAN_K_ACTUAL_MATURITY) || maturity=0
+  now=$(current_close_epoch) || now=0
+  if [ "$now" -lt "$((maturity - 3))" ]; then
+    kill -KILL "$kill_pid" 2>/dev/null || true
+    for _ in $(seq 1 50); do kill -0 "$kill_pid" 2>/dev/null || break; sleep 0.1; done
+    if ! kill -0 "$kill_pid" 2>/dev/null; then
+      pass "keeper process $kill_pid killed before due time"
+    else
+      fail "keeper process $kill_pid did not die"
+    fi
+  else
+    kill -KILL "$KILL_PID" 2>/dev/null || true
+    fail "no time left before due time to kill the keeper (now $now maturity $maturity)"
+  fi
+else
+  tail -n 50 "$KILL_LOG" >&2
+  fail "could not reach the keeper-started stage for kill and restart"
+fi
+wait "$KILL_PID" || KILL_RC=$?
+if [ "$KILL_RC" -eq 0 ]; then
+  pass "kill and restart run exited 0"
+else
+  tail -n 80 "$KILL_LOG" >&2
+  fail "kill and restart run exited $KILL_RC"
+fi
+KILL_DIR=$(latest_run_dir "$TEST_ROOT/runs" completed) || KILL_DIR=""
+if [ -n "$KILL_DIR" ] && python3 - "$KILL_DIR" <<'PY'
+import json, os, sys
+run_dir = sys.argv[1]
+r = json.load(open(os.path.join(run_dir, "run.json"), encoding="utf-8"))
+assert r["status"] == "completed" and r["loanK"]["settleSource"] == r["accounts"]["keeper"]["address"]
+log = open(os.path.join(run_dir, "keeper", "keeper.log"), encoding="utf-8").read()
+assert log.count("keeper start ") >= 2, log
+entry = [json.loads(line) for line in open(os.path.join(run_dir, "journal.jsonl"), encoding="utf-8") if line.strip()]
+assert any(e.get("action") == "keeper_settle_observed" for e in entry)
+PY
+then
+  pass "kill and restart record shows the keeper closed loan K after the restart"
+else
+  fail "kill and restart record validation"
+fi
+if [ -n "$KILL_DIR" ]; then verify_record "$TEST_ROOT/runs" "$KILL_DIR" "kill and restart"; else fail "kill and restart run has no record"; fi
+fi
+
+if want 3; then
+say "Case 3: keeper connection cut for one minute at the due time"
 CUT_FLAG="$TEST_ROOT/cut.flag"
 rm -f "$CUT_FLAG"
 CUT_PROXY=$(start_proxy "$CUT_FLAG" "$TEST_ROOT/cut-proxy.log")
@@ -618,7 +599,9 @@ else
   fail "connection cut record validation"
 fi
 if [ -n "$CUT_DIR" ]; then verify_record "$TEST_ROOT/runs" "$CUT_DIR" "connection cut"; else fail "connection cut run has no record"; fi
+fi
 
+if want 4; then
 say "Case 4: another account closes loan K first"
 EXT_FLAG="$TEST_ROOT/ext.flag"
 rm -f "$EXT_FLAG"
@@ -683,14 +666,14 @@ assert not k.get("settleTx"), k.get("settleTx")
 other = k["settledByOther"]
 assert other and other["caller"] == holder and other["source"] == holder
 assert k["settleCaller"]["role"] == "other" and k["settleCaller"]["address"] == holder
-assert k["claimTx"] is None
+assert k["claimTx"] and k["claimedGated"] == k["collateral"] and int(k["claimedUsdc"]) == int(k["unusedCash"]) > 0
 entries = [json.loads(line) for line in open(os.path.join(run_dir, "journal.jsonl"), encoding="utf-8") if line.strip()]
 assert any(e.get("action") == "settled_by_other" and e.get("caller") == holder for e in entries)
 assert not any(e.get("action") == "keeper_settle_observed" for e in entries)
 assert not any(e.get("action") == "run_completed" for e in entries)
 PY
 then
-  pass "external-settlement record names the real caller and makes no keeper claim"
+  pass "external-settlement record names the real caller and makes no keeper claim, and the buyer was paid"
 else
   fail "external-settlement record validation"
 fi
@@ -709,10 +692,234 @@ if [ -n "$EXT_DIR" ]; then
 else
   fail "external-settlement run has no record"
 fi
+fi
 
+if want 5; then
+say "Case 5: the script killed hard, then interrupted, while it waits"
+STOP_RUNS="$TEST_ROOT/runs-stop"
+start_keeper_env "$STOP_RUNS" "$TEST_ROOT/stop-1.log" PERIHELION_KEEPER_MATURITY_SECONDS=150
+STOP_PID=$BG_PID
+STOP_DIR=$(wait_for_progress "$STOP_RUNS" "KEEPER_STARTED=true" 180) || STOP_DIR=""
+if [ -n "$STOP_DIR" ]; then
+  kill -KILL "$STOP_PID"
+  wait "$STOP_PID" 2>/dev/null || true
+  sleep 1
+  left=$(tr -d '[:space:]' <"$STOP_DIR/keeper/keeper.pid")
+  if kill -0 "$left" 2>/dev/null && lock_free "$STOP_RUNS/active-local.lock" && lock_free "$STATE_FILE.lock"; then
+    pass "the keeper left behind holds neither the run lock nor the market lock"
+  else
+    fail "the keeper left behind is gone or still holds a lock"
+  fi
+  if run_keeper_env "$STOP_RUNS" "$TEST_ROOT/stop-replace.log" PERIHELION_ALLOW_REPLACE=1; then
+    fail "an unfinished loan K was replaced"
+  elif grep -q "refusing to replace the earlier run: its loan K .* is Open" "$TEST_ROOT/stop-replace.log"; then
+    pass "refuses to replace a run whose loan K is still open"
+  else
+    tail -n 30 "$TEST_ROOT/stop-replace.log" >&2
+    fail "replacement refusal message missing"
+  fi
+  start_keeper_env "$STOP_RUNS" "$TEST_ROOT/stop-2.log" PERIHELION_KEEPER_MATURITY_SECONDS=150
+  STOP_PID=$BG_PID
+  for _ in $(seq 1 60); do
+    [ "$(grep -c '"action": "run_resume"' "$STOP_DIR/journal.jsonl")" -ge 1 ] && break
+    sleep 1
+  done
+  sleep 8
+  if [ "$(keeper_starts "$STOP_DIR")" = 1 ] && kill -0 "$left" 2>/dev/null; then
+    pass "the same command went on with the running keeper"
+  else
+    fail "the running keeper was not picked up"
+  fi
+  kill -TERM "$STOP_PID"
+  wait "$STOP_PID" 2>/dev/null || true
+  if kill -0 "$left" 2>/dev/null; then
+    fail "the interrupted script left its keeper running"
+  else
+    pass "the interrupted script stopped its keeper"
+  fi
+  if run_keeper_env "$STOP_RUNS" "$TEST_ROOT/stop-3.log" PERIHELION_KEEPER_MATURITY_SECONDS=150 &&
+    grep -q "=== Keeper loan completed: " "$TEST_ROOT/stop-3.log" && [ "$(keeper_starts "$STOP_DIR")" = 2 ]; then
+    pass "the same command started the keeper again and completed"
+  else
+    tail -n 60 "$TEST_ROOT/stop-3.log" >&2
+    fail "the run did not complete after two stops"
+  fi
+  verify_record "$STOP_RUNS" "$STOP_DIR" "two stops"
+else
+  tail -n 50 "$TEST_ROOT/stop-1.log" >&2
+  fail "could not reach the keeper-started stage for the stops"
+fi
+fi
+
+if want 6; then
+say "Case 6: a stop between opening and drawing"
+DRAW_RUNS="$TEST_ROOT/runs-draw"
+cat >"$TEST_ROOT/tools/stellar-no-draw" <<'EOF'
+#!/usr/bin/env bash
+case " $* " in *" --collateral_amount "*) echo "test: draw refused" >&2; exit 1 ;; esac
+exec "$REAL_STELLAR" "$@"
+EOF
+chmod +x "$TEST_ROOT/tools/stellar-no-draw"
+rc=0
+run_keeper_env "$DRAW_RUNS" "$TEST_ROOT/draw-1.log" \
+  REAL_STELLAR="$S" STELLAR="$TEST_ROOT/tools/stellar-no-draw" || rc=$?
+DRAW_DIR=$(active_run_dir "$DRAW_RUNS") || DRAW_DIR=""
+first_escrow=$(profile_value "$DRAW_DIR" ESCROW_K) || first_escrow=""
+if [ "$rc" -ne 0 ] && [ -n "$first_escrow" ] && [ "$(escrow_status_direct "$first_escrow")" = Funded ]; then
+  pass "the run stopped with loan K funded and not drawn"
+else
+  tail -n 40 "$TEST_ROOT/draw-1.log" >&2
+  fail "could not stop between opening and drawing"
+fi
+draw_maturity=$(profile_value "$DRAW_DIR" LOAN_K_MATURITY) || draw_maturity=0
+for _ in $(seq 1 120); do
+  now=$(current_close_epoch) || now=0
+  [ "$now" -gt "$draw_maturity" ] && break
+  sleep 1
+done
+if run_keeper_env "$DRAW_RUNS" "$TEST_ROOT/draw-2.log" &&
+  grep -q "=== Keeper loan completed: " "$TEST_ROOT/draw-2.log"; then
+  pass "the same command cancelled it, opened loan K again and completed"
+else
+  tail -n 80 "$TEST_ROOT/draw-2.log" >&2
+  fail "the run did not recover from an undrawn loan K"
+fi
+second_escrow=$(profile_value "$DRAW_DIR" ESCROW_K) || second_escrow=""
+if [ "$second_escrow" != "$first_escrow" ] && [ "$(escrow_status_direct "$first_escrow")" = Settled ] &&
+  grep -q '"action": "cancelled_attempt"' "$DRAW_DIR/journal.jsonl"; then
+  pass "the first escrow is cancelled and loan K has a new one"
+else
+  fail "the cancelled escrow is not recorded"
+fi
+verify_record "$DRAW_RUNS" "$DRAW_DIR" "second opening"
+fi
+
+if want 7; then
+say "Case 7: the keeper's key used by hand"
+HAND_RUNS="$TEST_ROOT/runs-hand"
+HAND_FLAG="$TEST_ROOT/hand.flag"
+rm -f "$HAND_FLAG"
+HAND_PROXY=$(start_proxy "$HAND_FLAG" "$TEST_ROOT/hand-proxy.log")
+wait_proxy || fail "hand-settlement RPC proxy did not start"
+start_keeper_env "$HAND_RUNS" "$TEST_ROOT/hand.log" \
+  PERIHELION_KEEPER_RPC_URL="http://127.0.0.1:$PROXY_PORT/soroban/rpc"
+HAND_PID=$BG_PID
+HAND_DIR=$(wait_for_progress "$HAND_RUNS" "KEEPER_STARTED=true" 180) || HAND_DIR=""
+if [ -n "$HAND_DIR" ]; then
+  touch "$HAND_FLAG"
+  hand_maturity=$(profile_value "$HAND_DIR" LOAN_K_ACTUAL_MATURITY) || hand_maturity=0
+  hand_escrow=$(profile_value "$HAND_DIR" ESCROW_K) || hand_escrow=""
+  for _ in $(seq 1 150); do
+    now=$(current_close_epoch) || now=0
+    [ "$now" -ge "$hand_maturity" ] && break
+    sleep 1
+  done
+  "$S" contract invoke --network "$NET_NAME" --source tidelock-keeper --id "$hand_escrow" -- \
+    settle --caller "$("$S" keys address tidelock-keeper)" --max_topup 0 >"$TEST_ROOT/hand-settle.log" 2>&1 ||
+    fail "could not settle by hand"
+  hand_rc=0
+  wait "$HAND_PID" || hand_rc=$?
+  if [ "$hand_rc" -ne 0 ] && grep -q "=== Keeper loan NOT PROOF: the keeper's key signed" "$TEST_ROOT/hand.log" &&
+    [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$HAND_DIR/run.json")" = completed-without-keeper-log ]; then
+    pass "a closing by hand with the keeper's key is not reported as the keeper's"
+  else
+    tail -n 60 "$TEST_ROOT/hand.log" >&2
+    fail "a closing by hand passed as the keeper's (exit $hand_rc)"
+  fi
+  hand_run=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["run"])' "$HAND_DIR/run.json")
+  hand_rev=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sourceRevision"])' "$HAND_DIR/run.json")
+  hand_out=$(cd "$ROOT" && node keeper/dist/verify-keeper-loan.js --run "$hand_run" --runs-dir "$HAND_RUNS" \
+    --offline --expected-revision "$hand_rev" 2>&1) && fail "the verifier passed a closing by hand"
+  if printf '%s' "$hand_out" | grep -q "FAIL \[archived\] keeper_log"; then
+    pass "verify-keeper-loan rejects it because of the keeper log"
+  else
+    fail "verify-keeper-loan did not name the keeper log"
+  fi
+else
+  tail -n 50 "$TEST_ROOT/hand.log" >&2
+  fail "could not reach the keeper-started stage for the closing by hand"
+fi
+kill "$HAND_PROXY" 2>/dev/null || true
+wait "$HAND_PROXY" 2>/dev/null || true
+rm -f "$HAND_FLAG"
+fi
+
+if want 8; then
+say "Case 8: loan K beside an overdue open loan and a waiting redemption"
+CROWD_RUNS="$TEST_ROOT/runs-crowd"
+CROWD_ENV=("${KEEPER_ENV[@]}" "PERIHELION_LOCAL_NAME=$NAME" "PERIHELION_RUNS_DIR=$CROWD_RUNS")
+if env "${CROWD_ENV[@]}" bash "$SCRIPTS/demo.sh" >"$TEST_ROOT/crowd-demo.log" 2>&1; then
+  pass "loans A and B finished on the same market"
+else
+  tail -n 60 "$TEST_ROOT/crowd-demo.log" >&2
+  fail "loans A and B"
+fi
+if env "${CROWD_ENV[@]}" bash "$SCRIPTS/repay-backstop.sh" >"$TEST_ROOT/crowd-backstop.log" 2>&1; then
+  pass "the debt of loan B on the backstop is repaid"
+else
+  tail -n 40 "$TEST_ROOT/crowd-backstop.log" >&2
+  fail "backstop repayment"
+fi
+crowd_run=$(python3 -c 'import glob,json,sys
+for p in glob.glob(sys.argv[1] + "/*/run.json"):
+    r = json.load(open(p))
+    if r.get("kind", "") in ("", "demo"): print(r["run"])' "$CROWD_RUNS" | tail -n 1)
+if env "${CROWD_ENV[@]}" bash "$SCRIPTS/demo-request.sh" --run "$crowd_run" >"$TEST_ROOT/crowd-request.log" 2>&1; then
+  pass "a redemption is waiting"
+else
+  tail -n 40 "$TEST_ROOT/crowd-request.log" >&2
+  fail "redemption request"
+fi
+# The other loan is a loan of an abandoned run: script and keeper both killed.
+OTHER_RUNS="$TEST_ROOT/runs-other"
+start_keeper_env "$OTHER_RUNS" "$TEST_ROOT/other.log"
+OTHER_PID=$BG_PID
+OTHER_DIR=$(wait_for_progress "$OTHER_RUNS" "KEEPER_STARTED=true" 180) || OTHER_DIR=""
+other_escrow=""
+if [ -n "$OTHER_DIR" ]; then
+  kill -KILL "$OTHER_PID"
+  kill -KILL "$(tr -d '[:space:]' <"$OTHER_DIR/keeper/keeper.pid")"
+  wait "$OTHER_PID" 2>/dev/null || true
+  other_escrow=$(profile_value "$OTHER_DIR" ESCROW_K)
+  other_maturity=$(profile_value "$OTHER_DIR" LOAN_K_ACTUAL_MATURITY)
+  for _ in $(seq 1 150); do
+    now=$(current_close_epoch) || now=0
+    [ "$now" -gt "$other_maturity" ] && break
+    sleep 1
+  done
+fi
+if [ -n "$other_escrow" ] && [ "$(escrow_status_direct "$other_escrow")" = Open ]; then
+  pass "another loan is open and overdue"
+else
+  tail -n 40 "$TEST_ROOT/other.log" >&2
+  fail "could not leave another loan open"
+fi
+if run_keeper_env "$TEST_ROOT/runs-beside" "$TEST_ROOT/beside.log" &&
+  grep -q "=== Keeper loan completed: " "$TEST_ROOT/beside.log"; then
+  pass "loan K completed beside them"
+else
+  tail -n 80 "$TEST_ROOT/beside.log" >&2
+  fail "loan K beside an open loan and a waiting redemption"
+fi
+BESIDE_DIR=$(latest_run_dir "$TEST_ROOT/runs-beside" completed) || BESIDE_DIR=""
+if [ -n "$BESIDE_DIR" ] && [ "$(escrow_status_direct "$other_escrow")" = Open ] &&
+  grep -q "only-escrows acting=.* ignored=.*$other_escrow.* redemptions=ignored" "$BESIDE_DIR/keeper/keeper.log" &&
+  tac "$BESIDE_DIR/keeper/keeper.log" | grep -m1 "cycle start " | grep -q "redeemRequests=1 "; then
+  pass "the keeper left the overdue loan open and the redemption waiting"
+else
+  fail "the keeper touched the other loan or the redemption"
+fi
+if [ -n "$BESIDE_DIR" ]; then
+  verify_record "$TEST_ROOT/runs-beside" "$BESIDE_DIR" "beside others"
+  verify_online "$TEST_ROOT/runs-beside" "$BESIDE_DIR" "beside others"
+fi
+fi
+
+if want 1; then
 say "Altered record"
 if [ -n "$GOOD_DIR" ]; then
   ALT_RUNS="$TEST_ROOT/altered-runs"
+  holder_addr=$("$S" keys address tidelock-holder)
   rm -rf "$ALT_RUNS"
   mkdir -p "$ALT_RUNS"
   alt_name=$(basename "$GOOD_DIR")-altered
@@ -740,6 +947,7 @@ PY
   fi
 else
   fail "no good record to alter"
+fi
 fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

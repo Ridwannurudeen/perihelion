@@ -124,6 +124,7 @@ function runtime(lines: string[]): KeeperRuntime {
     key: { kind: "secret", secret: pair.secret() },
     maxTopup: 0n,
     intervalMs: 1234,
+    onlyEscrows: null,
   };
   return {
     config,

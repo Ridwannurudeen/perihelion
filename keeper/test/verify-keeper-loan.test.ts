@@ -9,19 +9,25 @@ import {
   Operation,
   StrKey,
   TransactionBuilder,
+  hash,
   nativeToScVal,
   xdr,
 } from "@stellar/stellar-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   expectedWasmIdentities,
+  fetchHorizonTransaction,
   verifyRunRecord,
   type ArchivedReceipt,
   type RunRecord,
   type VerifyDeps,
 } from "../src/verify-demo";
 import type { KeeperLoansRecord } from "../src/verify-keeper-loan";
-import { runKeeperVerifyCli } from "../src/verify-keeper-loan";
+import {
+  fetchAccountTransactions,
+  fetchChainMeta,
+  runKeeperVerifyCli,
+} from "../src/verify-keeper-loan";
 
 const PASS = "Standalone Network ; February 2017";
 const ISSUER = Keypair.random().publicKey();
@@ -29,7 +35,8 @@ const HOLDER = Keypair.random().publicKey();
 const ADMIN = Keypair.random().publicKey();
 const BUYER = Keypair.random().publicKey();
 const BORROWER = Keypair.random().publicKey();
-const KEEPER = Keypair.random().publicKey();
+const KEEPER_PAIR = Keypair.random();
+const KEEPER = KEEPER_PAIR.publicKey();
 const GATED = new Asset("TGATE", ISSUER).contractId(PASS);
 const GATED_ASSET = `TGATE:${ISSUER}`;
 const USDC_ASSET = `USDC:${ISSUER}`;
@@ -40,6 +47,7 @@ const NOTE = StrKey.encodeContract(Buffer.alloc(32, 4));
 const GOVERNOR = StrKey.encodeContract(Buffer.alloc(32, 5));
 const BACKSTOP = StrKey.encodeContract(Buffer.alloc(32, 6));
 const CONTROLLER = StrKey.encodeContract(Buffer.alloc(32, 8));
+const ORACLE = StrKey.encodeContract(Buffer.alloc(32, 7));
 const ESCROW_K = StrKey.encodeContract(Buffer.alloc(32, 21));
 const WASM_HASHES = {
   note: "1".repeat(64),
@@ -242,38 +250,45 @@ function metaXdr(
   changes: readonly xdr.LedgerEntryChange[],
   returnValue?: xdr.ScVal,
 ): string {
-  const wrapped = events.map(
-    (event) =>
-      new xdr.TransactionEvent({
-        stage: xdr.TransactionEventStage.transactionEventStageAfterTx(),
-        event,
-      }),
-  );
   const meta = new xdr.TransactionMeta(
     4,
     new xdr.TransactionMetaV4({
       ext: new xdr.ExtensionPoint(0),
       txChangesBefore: [],
-      operations: [],
-      txChangesAfter: [...changes],
-      sorobanMeta:
-        returnValue === undefined
-          ? null
-          : new xdr.SorobanTransactionMetaV2({
-              ext: new xdr.SorobanTransactionMetaExt(0),
-              returnValue,
-            }),
-      events: wrapped,
+      operations: [
+        new xdr.OperationMetaV2({
+          ext: new xdr.ExtensionPoint(0),
+          changes: [...changes],
+          events: [...events],
+        }),
+      ],
+      txChangesAfter: [],
+      sorobanMeta: new xdr.SorobanTransactionMetaV2({
+        ext: new xdr.SorobanTransactionMetaExt(0),
+        returnValue: returnValue ?? xdr.ScVal.scvVoid(),
+      }),
+      events: [],
       diagnosticEvents: [],
     }),
   );
   return meta.toXDR("base64");
 }
 
-function successResultXdr(): string {
+/** The network's result commits to the return value and events of the call. */
+function successResultXdr(events: readonly xdr.ContractEvent[], returnValue?: xdr.ScVal): string {
+  const preimage = new xdr.InvokeHostFunctionSuccessPreImage({
+    returnValue: returnValue ?? xdr.ScVal.scvVoid(),
+    events: [...events],
+  });
   return new xdr.TransactionResult({
     feeCharged: xdr.Int64.fromString("100"),
-    result: xdr.TransactionResultResult.txSuccess([]),
+    result: xdr.TransactionResultResult.txSuccess([
+      xdr.OperationResult.opInner(
+        xdr.OperationResultTr.invokeHostFunction(
+          xdr.InvokeHostFunctionResult.invokeHostFunctionSuccess(hash(preimage.toXDR())),
+        ),
+      ),
+    ]),
     ext: new xdr.TransactionResultExt(0),
   }).toXDR("base64");
 }
@@ -290,14 +305,15 @@ function invokeEnvelope(
   fnName: string,
   args: xdr.ScVal[],
   label: string,
+  signer?: Keypair,
 ): string {
   const account = new Account(source, String(sequenceFor(label)));
-  return new TransactionBuilder(account, { fee: "100", networkPassphrase: PASS })
+  const tx = new TransactionBuilder(account, { fee: "100", networkPassphrase: PASS })
     .addOperation(Operation.invokeContractFunction({ contract, function: fnName, args }))
     .setTimeout(0)
-    .build()
-    .toEnvelope()
-    .toXDR("base64");
+    .build();
+  if (signer) tx.sign(signer);
+  return tx.toEnvelope().toXDR("base64");
 }
 
 function paymentEnvelope(source: string, destination: string, label: string): string {
@@ -371,7 +387,14 @@ function buildFixture(options: {
       [i128(COLLATERAL), i128(BORROW)],
       "loanK_open_borrow",
     ),
-    loanK_settle: invokeEnvelope(KEEPER, ESCROW_K, "settle", [addressVal(KEEPER), i128(0n)], "loanK_settle"),
+    loanK_settle: invokeEnvelope(
+      KEEPER,
+      ESCROW_K,
+      "settle",
+      [addressVal(KEEPER), i128(0n)],
+      "loanK_settle",
+      KEEPER_PAIR,
+    ),
     loanK_claim: invokeEnvelope(BUYER, ESCROW_K, "claim", [], "loanK_claim"),
   };
   options.configureEnvelopes?.(envelopes);
@@ -428,7 +451,7 @@ function buildFixture(options: {
   addSpec(
     "loanK_settle",
     300,
-    MATURITY,
+    MATURITY + 4,
     [
       repayEvent(USDC, ESCROW_K, REPAID, DT),
       tokenTransfer(USDC, REPAID, ESCROW_K, POOL, USDC_ASSET),
@@ -476,7 +499,7 @@ function buildFixture(options: {
       ledger: spec.ledger,
       createdAt: spec.at,
       envelopeXdr: spec.envelope,
-      resultXdr: successResultXdr(),
+      resultXdr: successResultXdr(spec.events, spec.returnValue),
       resultMetaXdr: metaXdr(spec.events, spec.changes, spec.returnValue),
     });
   }
@@ -498,7 +521,7 @@ function buildFixture(options: {
     horizonUrl: "http://localhost:8020",
     contracts: {
       pool: POOL,
-      oracle: StrKey.encodeContract(Buffer.alloc(32, 7)),
+      oracle: ORACLE,
       gated: GATED,
       usdc: USDC,
       note: NOTE,
@@ -531,7 +554,8 @@ function buildFixture(options: {
       settleSource: KEEPER,
       settleTx: hashes.loanK_settle,
       settleLedger: 300,
-      settleAt: timeStr(MATURITY),
+      settleAt: timeStr(MATURITY + 4),
+      secondsAfterDue: 4,
       settledByOther: null,
       debtRepaid: String(REPAID),
       unusedCash: String(UNUSED),
@@ -539,6 +563,16 @@ function buildFixture(options: {
       claimedUsdc: String(UNUSED),
       claimedGated: String(COLLATERAL),
     },
+  };
+  const keeperLog = [
+    `2027-01-15T08:00:03.000Z INFO decision action=settle escrow=${ESCROW_K} simulation=ok sending=true reason="matured"`,
+    `2027-01-15T08:00:05.000Z INFO result action=settle escrow=${ESCROW_K} tx=${hashes.loanK_settle} ledger=300 status=SUCCESS`,
+    "2027-01-15T08:00:09.000Z INFO watch stopped",
+    "",
+  ].join("\n");
+  record.keeper = {
+    log: "keeper/keeper.log",
+    logSha256: hash(Buffer.from(keeperLog)).toString("hex"),
   };
   options.configureRecord?.(record);
 
@@ -557,8 +591,38 @@ function buildFixture(options: {
     readHorizonTransaction: async (hash: string) => {
       const receipt = receipts.get(hash);
       return receipt
-        ? { status: "found" as const, ledger: receipt.ledger, createdAt: receipt.createdAt }
+        ? {
+            status: "found" as const,
+            ledger: receipt.ledger,
+            createdAt: receipt.createdAt,
+            envelopeXdr: receipt.envelopeXdr,
+            resultXdr: receipt.resultXdr,
+          }
         : { status: "not_found" as const };
+    },
+    readChainMeta: async (txHash: string) => {
+      const meta = receipts.get(txHash)?.resultMetaXdr;
+      return meta === undefined
+        ? { status: "not_found" as const, oldestLedger: 1 }
+        : { status: "found" as const, resultMetaXdr: meta };
+    },
+    readAccountTransactions: async () => [
+      { hash: "f".repeat(64), source: HOLDER, ledger: 80 },
+      { hash: hashes.loanK_settle, source: KEEPER, ledger: 300 },
+    ],
+    readKeeperLog: () => keeperLog,
+    publishedMarket: {
+      contracts: {
+        pool: POOL,
+        oracle: ORACLE,
+        gated: GATED,
+        usdc: USDC,
+        note: NOTE,
+        cover: COVER,
+        governor: GOVERNOR,
+        backstop: BACKSTOP,
+        issuerController: CONTROLLER,
+      },
     },
   };
   return { record, receipts, envelopes, deps, specs };
@@ -597,6 +661,11 @@ const KEEPER_CHECK_IDS = [
   "reserve_covers_debt",
   "buyer_claim",
   "keeper_did_nothing_else",
+  "receipt_contents",
+  "receipts_match_chain",
+  "published_market",
+  "keeper_history",
+  "keeper_log",
 ];
 
 describe("verify keeper-loan", () => {
@@ -621,9 +690,213 @@ describe("verify keeper-loan", () => {
     const offline = await verify(fixture, true);
     expect(offline.ok).toBe(false);
     expect(offline.result).toBe("OFFLINE PASS");
-    expect(checkOf(offline, "contract_wasm_live")).toMatchObject({
-      notCheckedOffline: true,
+    for (const id of ["contract_wasm_live", "receipts_match_chain", "keeper_history"]) {
+      expect(checkOf(offline, id), id).toMatchObject({ notCheckedOffline: true });
+    }
+    expect(checkOf(offline, "receipts_match_chain")?.detail).toContain(
+      "receipts not checked against the chain",
+    );
+    expect(checkOf(report, "order_due_time")?.detail).toContain("4 seconds after the due time");
+  });
+
+  it("fails when the keeper closed more than 120 seconds late, or the recorded delay is wrong", async () => {
+    const closedAfter = (seconds: number, recorded = seconds) =>
+      buildFixture({
+        configureSpecs: (specs) => {
+          specs.loanK_settle.at = timeStr(MATURITY + seconds);
+          specs.loanK_claim.at = timeStr(MATURITY + seconds + 10);
+        },
+        configureRecord: (record) => {
+          record.loanK!.settleAt = timeStr(MATURITY + seconds);
+          record.loanK!.secondsAfterDue = recorded;
+        },
+      });
+    expect(checkOf(await verify(closedAfter(120)), "order_due_time")?.ok).toBe(true);
+    const late = checkOf(await verify(closedAfter(121)), "order_due_time");
+    expect(late?.ok).toBe(false);
+    expect(late?.detail).toContain("121 seconds after the due time, limit 120");
+    expect(checkOf(await verify(closedAfter(50, 2)), "order_due_time")?.ok).toBe(false);
+  });
+
+  it("fails without the keeper's own log line for the closing transaction", async () => {
+    const withLog = (log: string | null, change?: (record: KeeperLoansRecord) => void) => {
+      const fixture = buildFixture({ configureRecord: change });
+      fixture.deps.readKeeperLog = () => log;
+      if (log !== null && !change) {
+        fixture.record.keeper = { logSha256: hash(Buffer.from(log)).toString("hex") };
+      }
+      return fixture;
+    };
+    expect(checkOf(await verify(withLog(null)), "keeper_log")?.ok).toBe(false);
+    expect(checkOf(await verify(withLog("INFO watch stopped\n")), "keeper_log")?.ok).toBe(false);
+    const settle = buildFixture().record.loanK!.settleTx!;
+    const line = (escrow: string, tx: string) =>
+      `INFO result action=settle escrow=${escrow} tx=${tx} ledger=300 status=SUCCESS\n`;
+    expect(checkOf(await verify(withLog(line(ESCROW_K, settle))), "keeper_log")?.ok).toBe(true);
+    expect(
+      checkOf(await verify(withLog(line(ESCROW_K, settle) + line(COVER, "e".repeat(64)))), "keeper_log")?.ok,
+    ).toBe(false);
+    const edited = withLog(line(ESCROW_K, settle), () => undefined);
+    expect(checkOf(await verify(edited), "keeper_log")?.detail).toContain("logSha256");
+    const status = buildFixture({
+      configureRecord: (record) => {
+        record.status = "completed-without-keeper-log";
+      },
     });
+    expect(checkOf(await verify(status), "status")?.ok).toBe(false);
+  });
+
+  it("fails when any address differs from the published market", async () => {
+    const other = StrKey.encodeContract(Buffer.alloc(32, 99));
+    for (const name of ["oracle", "backstop", "governor"]) {
+      const fixture = buildFixture({
+        configureRecord: (record) => {
+          record.contracts[name] = other;
+        },
+      });
+      const check = checkOf(await verify(fixture, true), "published_market");
+      expect(check?.ok, name).toBe(false);
+      expect(check?.detail).toContain(name);
+    }
+    const missing = buildFixture();
+    missing.deps.publishedMarket = null;
+    expect(checkOf(await verify(missing), "published_market")?.ok).toBe(false);
+    const local = buildFixture();
+    local.deps.publishedMarket = undefined;
+    expect(checkOf(await verify(local), "published_market")).toMatchObject({ ok: true });
+  });
+
+  it("fails offline when a repaid amount is raised in both the receipt and the record", async () => {
+    const extra = 5n;
+    const fixture = buildFixture({
+      configureRecord: (record) => {
+        record.loanK!.debtRepaid = String(REPAID + extra);
+        record.loanK!.unusedCash = String(UNUSED - extra);
+      },
+    });
+    const receipt = fixture.receipts.get(fixture.record.loanK!.settleTx!)!;
+    receipt.resultMetaXdr = metaXdr(
+      [
+        repayEvent(USDC, ESCROW_K, REPAID + extra, DT),
+        tokenTransfer(USDC, REPAID + extra, ESCROW_K, POOL, USDC_ASSET),
+      ],
+      fixture.specs.loanK_settle.changes,
+    );
+    const report = await verify(fixture, true);
+    expect(checkOf(report, "debt_cleared")?.ok).toBe(true);
+    expect(checkOf(report, "receipt_contents")?.ok).toBe(false);
+    expect(report.result).toBe("OFFLINE FAIL");
+  });
+
+  it("fails when the keeper's signature is removed or another key signed", async () => {
+    for (const signer of [undefined, Keypair.random()]) {
+      const fixture = buildFixture({
+        configureEnvelopes: (envelopes) => {
+          envelopes.loanK_settle = invokeEnvelope(
+            KEEPER, ESCROW_K, "settle", [addressVal(KEEPER), i128(0n)], "loanK_settle", signer,
+          );
+        },
+      });
+      const check = checkOf(await verify(fixture, true), "keeper_settle_source");
+      expect(check?.ok).toBe(false);
+      expect(check?.detail).toContain("signature");
+    }
+  });
+
+  it("fails online when a saved receipt differs from the chain", async () => {
+    const horizon = buildFixture();
+    const lookup = horizon.deps.readHorizonTransaction!;
+    horizon.deps.readHorizonTransaction = async (txHash) => {
+      const found = await lookup(txHash);
+      return found.status === "found" && txHash === horizon.record.loanK!.settleTx
+        ? { ...found, resultXdr: successResultXdr([]) }
+        : found;
+    };
+    expect(checkOf(await verify(horizon), "receipts_match_chain")?.ok).toBe(false);
+
+    const storage = buildFixture();
+    storage.deps.readChainMeta = async () => ({
+      status: "found",
+      resultMetaXdr: metaXdr(storage.specs.loanK_settle.events, []),
+    });
+    expect(checkOf(await verify(storage), "receipts_match_chain")?.ok).toBe(false);
+
+    const outage = buildFixture();
+    outage.deps.readChainMeta = async () => ({ status: "unreachable", error: "fetch failed" });
+    expect(checkOf(await verify(outage), "receipts_match_chain")?.ok).toBe(false);
+    outage.deps.readChainMeta = async () => ({ status: "not_found", oldestLedger: 1 });
+    expect(checkOf(await verify(outage), "receipts_match_chain")?.ok).toBe(false);
+
+    const expired = buildFixture();
+    expired.deps.readChainMeta = async () => ({ status: "not_found", oldestLedger: 9_000 });
+    const check = checkOf(await verify(expired), "receipts_match_chain");
+    expect(check?.ok).toBe(true);
+    expect(check?.detail).toContain("storage changes of 5");
+  });
+
+  it("fails when the keeper's account sent anything else during the loan", async () => {
+    const withHistory = (extra: { hash: string; source: string; ledger: number }) => {
+      const fixture = buildFixture();
+      const settle = { hash: fixture.record.loanK!.settleTx!, source: KEEPER, ledger: 300 };
+      fixture.deps.readAccountTransactions = async () => [settle, extra];
+      return fixture;
+    };
+    const other = { hash: "d".repeat(64), source: KEEPER, ledger: 200 };
+    expect(checkOf(await verify(withHistory(other)), "keeper_history")?.ok).toBe(false);
+    expect(checkOf(await verify(withHistory({ ...other, source: HOLDER })), "keeper_history")?.ok).toBe(true);
+    const before = checkOf(await verify(withHistory({ ...other, ledger: 99 })), "keeper_history");
+    expect(before?.ok).toBe(true);
+    expect(before?.detail).toContain("1 before");
+    expect(checkOf(await verify(withHistory({ ...other, ledger: 311 })), "keeper_history")?.ok).toBe(true);
+    const missing = buildFixture();
+    missing.deps.readAccountTransactions = async () => [];
+    expect(checkOf(await verify(missing), "keeper_history")?.ok).toBe(false);
+    missing.deps.readAccountTransactions = async () => {
+      throw new Error("HTTP 503");
+    };
+    expect(checkOf(await verify(missing), "keeper_history")?.detail).toContain("HTTP 503");
+  });
+
+  it("accepts a second opening attempt after a cancelled one", async () => {
+    const fixture = buildFixture({
+      configureRecord: (record) => {
+        for (const tx of record.txs ?? []) {
+          if (/^loanK_(open|authorize_escrow|open_borrow)$/.test(tx.label)) tx.label += "_r2";
+        }
+      },
+    });
+    expect(checkOf(await verify(fixture), "status")?.ok).toBe(true);
+  });
+
+  it("reads every page of the account history and the receipt parts it compares", async () => {
+    const full = Array.from({ length: 200 }, (_, i) => ({
+      hash: String(i), source_account: HOLDER, ledger: 5, paging_token: String(i),
+    }));
+    const pages = [full, [{ hash: "x", source_account: KEEPER, ledger: 6, paging_token: "200" }]];
+    const urls: string[] = [];
+    const history = await fetchAccountTransactions("http://h/", KEEPER, (async (url: string) => {
+      urls.push(url);
+      return new Response(JSON.stringify({ _embedded: { records: pages[urls.length - 1] } }));
+    }) as typeof fetch);
+    expect(history).toHaveLength(201);
+    expect(urls[1]).toContain("cursor=199");
+
+    const rpc = (result: unknown) =>
+      (async () => new Response(JSON.stringify({ result }))) as unknown as typeof fetch;
+    expect(await fetchChainMeta("http://r", "a", rpc({ status: "SUCCESS", resultMetaXdr: "m" }), 0)).toEqual({
+      status: "found", resultMetaXdr: "m",
+    });
+    expect(await fetchChainMeta("http://r", "a", rpc({ status: "NOT_FOUND", oldestLedger: 7 }), 0)).toEqual({
+      status: "not_found", oldestLedger: 7,
+    });
+    const down = (async () => { throw new Error("fetch failed"); }) as unknown as typeof fetch;
+    expect(await fetchChainMeta("http://r", "a", down, 0)).toMatchObject({ status: "unreachable" });
+
+    const found = await fetchHorizonTransaction("http://h", "a", (async () =>
+      new Response(JSON.stringify({
+        ledger: 5, created_at: "2026-12-23T00:00:00Z", successful: true, envelope_xdr: "e", result_xdr: "r",
+      }))) as unknown as typeof fetch);
+    expect(found).toMatchObject({ status: "found", envelopeXdr: "e", resultXdr: "r" });
   });
 
   it("fails an altered status and wrong transaction labels", async () => {
@@ -897,6 +1170,8 @@ describe("verify keeper-loan", () => {
     const fixture = buildFixture();
     const runDir = path.join(runsDir, "local-keeper-test");
     mkdirSync(path.join(runDir, "receipts"), { recursive: true });
+    mkdirSync(path.join(runDir, "keeper"));
+    writeFileSync(path.join(runDir, "keeper", "keeper.log"), fixture.deps.readKeeperLog!() ?? "");
     writeFileSync(
       path.join(runDir, "run.json"),
       JSON.stringify(fixture.record, null, 2),

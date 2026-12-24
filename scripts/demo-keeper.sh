@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Perihelion keeper-loan demonstration: open one short-term covered loan K
 # whose reserve covers principal and interest, start the keeper with its own
-# funded key (perihelion-fresh-keeper), leave it to close the loan at the due
+# funded key (<market prefix>-keeper), leave it to close the loan at the due
 # time, then stop it and collect the buyer's cash and shares. The run record
 # names the keeper account and keeps the closing transaction and its archived
 # receipt for verify-keeper-loan.
@@ -10,10 +10,17 @@
 # so the reserve covers principal and accrued interest and the keeper needs no
 # USDC top-up (KEEPER_MAX_TOPUP=0); it only needs its own XLM for fees.
 #
-# Before opening loan K the script refuses to continue while any other loan on
-# the cover is not Settled or while a redemption is waiting. Before starting
-# the keeper it repeats that check and allows only loan K to be Open. This
-# leaves the earlier evidence loans and any pending redemption alone.
+# The keeper is limited to loan K (KEEPER_ONLY_ESCROWS), so other loans on the
+# cover and a waiting redemption are left alone and may be open meanwhile.
+#
+# If the script stops, run the same command again: it continues the same run and
+# starts the keeper again. A loan K that was opened but not drawn in time is
+# cancelled and opened again. The run ends as
+#   completed                      closed by the keeper, on time and in its log
+#   completed-late                 closed by the keeper after the time limit
+#   completed-without-keeper-log   signed by the keeper's key, not in its log
+#   external-settlement            closed by another account
+# Only the first one is evidence that the keeper closed the loan at its due time.
 #
 # Usage: NETWORK=testnet MARKET=fresh scripts/demo-keeper.sh
 #        NETWORK=local scripts/demo-keeper.sh
@@ -21,7 +28,8 @@
 # testnet, 60 locally), PERIHELION_KEEPER_OPEN_MARGIN_SECONDS,
 # PERIHELION_KEEPER_WAIT_GRACE_SECONDS, PERIHELION_KEEPER_INTERVAL_MS,
 # PERIHELION_KEEPER_RPC_URL (keeper only), PERIHELION_ACCOUNT_FUNDING_STROOPS.
-# The stellar-cli key name is perihelion-fresh-keeper.
+# The stellar-cli key name is perihelion-fresh-keeper on testnet and
+# tidelock-keeper locally.
 set -euo pipefail
 
 NETWORK=${NETWORK:-}
@@ -92,6 +100,19 @@ PY
   RESUME=1
   RUN_DIR="$RUNS_DIR/$active_dir"
   [ -d "$RUN_DIR" ] || { echo "active keeper run directory $RUN_DIR is missing" >&2; exit 1; }
+fi
+PREVIOUS_RUN_DIR=""
+PREVIOUS_ESCROW=""
+if [ "$RESUME" != 1 ] && [ -f "$ACTIVE_FILE" ]; then
+  previous=$(python3 - "$ACTIVE_FILE" "$RUNS_DIR" <<'PY'
+import json, pathlib, sys
+runs_dir = pathlib.Path(sys.argv[2])
+directory = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))["runDir"]
+record = json.loads((runs_dir / directory / "run.json").read_text(encoding="utf-8"))
+print(chr(31).join([str(runs_dir / directory), record["loanK"]["escrow"] or ""]))
+PY
+) || { echo "cannot read the run that would be replaced" >&2; exit 1; }
+  IFS=$'\x1f' read -r PREVIOUS_RUN_DIR PREVIOUS_ESCROW <<<"$previous"
 fi
 if [ "$RESUME" != 1 ]; then
   RUN_ID=$(date -u +%Y%m%d%H%M%S)-$(python3 -c 'import secrets; print(secrets.token_hex(3))')
@@ -228,7 +249,9 @@ fi
 ACCOUNT_FUNDING_STROOPS=${PERIHELION_ACCOUNT_FUNDING_STROOPS:-${PERIHELION_FEE_XLM_STROOPS:-1000000000}}
 HOLDER_FEE_BUDGET_STROOPS=10000000
 KEEPER_MIN_XLM_STROOPS=${PERIHELION_KEEPER_MIN_XLM_STROOPS:-$((5 * ONE))}
-KEEPER_KEY=${PERIHELION_KEEPER_IDENTITY:-perihelion-fresh-keeper}
+# Later than this is not "at its due time". verify-keeper-loan uses the same limit.
+SETTLE_LIMIT_SECONDS=120
+KEEPER_KEY=${PERIHELION_KEEPER_IDENTITY:-$KEY_PREFIX-keeper}
 KEEPER_RPC=${PERIHELION_KEEPER_RPC_URL:-$RPC}
 KEEPER_PREFLIGHT_CLI=${PERIHELION_KEEPER_PREFLIGHT_CLI:-$ROOT/keeper/dist/cli.js}
 KEEPER_CLI_DEFAULT=${KEEPER_CLI:-$ROOT/keeper/dist/cli.js}
@@ -246,10 +269,10 @@ PERSIST_VARS=(
   GATED_ISSUER HOLDER_ADDRESS ADMIN_ADDRESS RESERVE_K LOAN_AMOUNT COLLATERAL
   MATURITY_SECONDS OPEN_MARGIN_SECONDS KEEPER KEEPER_KEY KEEPER_FUNDED
   BUYER BUYER_KEY BORROWER BORROWER_KEY ACCOUNTS_READY
-  ESCROW_K LOAN_K_MATURITY LOAN_K_ACTUAL_MATURITY LOAN_K_OPEN_TX LOAN_K_OPEN_LEDGER
+  LOAN_K_ATTEMPT ESCROW_K LOAN_K_MATURITY LOAN_K_ACTUAL_MATURITY LOAN_K_OPEN_TX LOAN_K_OPEN_LEDGER
   LOAN_K_AUTH_TX LOAN_K_AUTH_VERIFIED LOAN_K_BORROW_TX LOAN_K_OPEN_VERIFIED
   KEEPER_STARTED
-  DEBT_REPAID UNUSED_CASH
+  DEBT_REPAID UNUSED_CASH SETTLED_SHARES SECONDS_AFTER_DUE
   SETTLE_TX SETTLE_CALLER SETTLE_SOURCE SETTLE_LEDGER SETTLE_AT
   SETTLED_BY_OTHER_TX SETTLED_BY_OTHER_CALLER SETTLED_BY_OTHER_SOURCE
   SETTLED_BY_OTHER_LEDGER SETTLED_BY_OTHER_AT
@@ -265,7 +288,7 @@ sync_run_json() {
     "$POOL" "$ORACLE" "$GATED" "$USDC" "$NOTE_ADDR" "$COVER" "$GOVERNOR" "$BACKSTOP" "$CONTROLLER" \
     "${NOTE_WASM_HASH:-}" "${GOVERNOR_WASM_HASH:-}" "${COVER_WASM_HASH:-}" "${ESCROW_WASM_HASH:-}" \
     "${CONTROLLER_WASM_HASH:-}" <<'PY'
-import datetime, json, os, sys, tempfile
+import datetime, hashlib, json, os, sys, tempfile
 
 def save_json(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -344,6 +367,12 @@ for role, key_name, address in (
 escrows = {}
 if get("ESCROW_K"):
     escrows["loanK"] = get("ESCROW_K")
+log_bytes = b""
+log_path = os.path.join(os.path.dirname(run_path), "keeper", "keeper.log")
+if os.path.exists(log_path):
+    with open(log_path, "rb") as f:
+        log_bytes = f.read()
+settle_marker = f"result action=settle escrow={get('ESCROW_K')} "
 settle_tx = get("SETTLE_TX") or None
 other_tx = get("SETTLED_BY_OTHER_TX") or None
 settled_by_other = None
@@ -380,6 +409,7 @@ loan_k = {
     "settleTx": settle_tx,
     "settleLedger": optional_int("SETTLE_LEDGER"),
     "settleAt": get("SETTLE_AT") or None,
+    "secondsAfterDue": optional_int("SECONDS_AFTER_DUE"),
     "settledByOther": settled_by_other,
     "debtRepaid": get("DEBT_REPAID") or None,
     "unusedCash": get("UNUSED_CASH") or None,
@@ -424,6 +454,10 @@ record = {
         "address": keeper,
         "maxTopup": "0",
         "log": "keeper/keeper.log",
+        "logSha256": hashlib.sha256(log_bytes).hexdigest() if log_bytes else None,
+        "settleLogLines": [
+            line for line in log_bytes.decode("utf-8", "replace").splitlines() if settle_marker in line
+        ] if get("ESCROW_K") else [],
         "runScript": "scripts/testnet/keeper-run.sh",
     },
     "redeemRequest": None,
@@ -432,22 +466,6 @@ record = {
 save_json(run_path, record)
 PY
 }
-
-if [ "${ACCOUNTS_READY:-}" != 1 ] && clash=$(backstop_debt_clash); then
-  echo "This run cannot start: $clash. Nothing was sent." >&2
-  if [ "$RESUME" != 1 ]; then rm -rf "$RUN_DIR"; fi
-  exit 1
-fi
-if [ "$RESUME" = 1 ]; then
-  reconcile_confirmed_evidence
-  sync_run_json running
-  journal run_resume run="$RUN_ID" runDir="$RUN_DIR"
-  echo "Resuming active keeper run $RUN_ID from $RUN_DIR"
-else
-  journal run_start run="$RUN_ID" runDir="$RUN_DIR" sourceRevision="$SOURCE_REVISION"
-  sync_run_json running
-  write_active_file running
-fi
 
 fail() {
   local message=$1
@@ -708,14 +726,14 @@ compute_loan_maturity() {
 
 open_margin_ok() {
   local maturity=$1 now_close now
-  now_close=$(horizon_latest_close_retry) || return 1
-  now=$(iso_to_epoch "$now_close") || return 1
+  now_close=$(horizon_latest_close_retry) || return 2
+  now=$(iso_to_epoch "$now_close") || return 2
   [ "$((now + OPEN_MARGIN_SECONDS))" -le "$maturity" ]
 }
 
-# Discovery preflight: use the keeper's own watch-only read to prove no other
-# loan is open and no redemption is waiting. ALLOWED_ESCROW is empty before
-# loan K is opened and holds loan K before the keeper is started.
+# Discovery preflight: use the keeper's own watch-only read to show what else is
+# on the cover before loan K is opened, and to prove that the keeper finds loan K
+# before it is started.
 check_keeper_discovery() {
   local stage=$1 allowed=${2:-} log="$RUN_DIR/preflight-${1}.log" attempt=3 rc=0 last_rc=0
   if [ ! -f "$KEEPER_PREFLIGHT_CLI" ]; then
@@ -737,7 +755,7 @@ check_keeper_discovery() {
     if [ "$attempt" -lt 3 ]; then sleep 2; fi
   done
   if [ "$last_rc" -ne 0 ] || ! grep -q 'cycle start ' "$log" || ! grep -q 'redemption=ok' "$log"; then
-    echo "cannot confirm that no redemption is waiting and no other loan needs attention: keeper watch-only discovery did not finish (exit $last_rc, or redemption discovery was not ok)" >&2
+    echo "cannot confirm that the keeper can read this market: keeper watch-only discovery did not finish (exit $last_rc, or redemption discovery was not ok)" >&2
     [ -f "$log" ] && tail -n 12 "$log" >&2
     return 1
   fi
@@ -759,8 +777,7 @@ for entry in lines:
         holders.append(found.group(1))
 if pending > 0 or holders:
     who = holders[0] if holders else "an unknown holder"
-    print(f"refusing to start: a redemption is waiting for holder {who}; complete or cancel it before starting the keeper", file=sys.stderr)
-    sys.exit(1)
+    print(f"a redemption is waiting for holder {who}; the keeper is limited to loan K and leaves it alone")
 loans = []
 for entry in lines:
     found = re.match(
@@ -779,9 +796,7 @@ for escrow, status, outstanding, orphans in loans:
             problems.append(f"loan K escrow {escrow} is {status}, expected Open")
         continue
     if status != "Settled":
-        problems.append(f"loan {escrow} is {status} and still open; finish other loans before starting the keeper")
-    if orphans != "0":
-        problems.append(f"loan {escrow} has {orphans} orphaned NOTE; the keeper would touch it")
+        print(f"loan {escrow} is {status}; the keeper is limited to loan K and leaves it alone")
 if problems:
     print("refusing to start: " + "; ".join(problems), file=sys.stderr)
     sys.exit(1)
@@ -861,27 +876,24 @@ def rpc_call(method, params):
 latest = rpc_call("getLatestLedger", {}).get("sequence")
 if not isinstance(latest, int) or latest <= 0:
     raise SystemExit("could not read RPC latest ledger")
-start = open_ledger if open_ledger > 0 else max(1, latest - 9999)
-start = max(1, min(start, latest))
-start = max(start, latest - 9999)
+oldest = rpc_call("getHealth", {}).get("oldestLedger")
+if not isinstance(oldest, int) or oldest <= 0:
+    raise SystemExit("could not read the oldest RPC ledger")
+# One answer covers at most 10,000 ledgers; its cursor says how far it read.
+params = {"startLedger": max(open_ledger, oldest)}
+cursor = None
 hashes = []
-token = None
 while True:
-    params = {
-        "startLedger": start,
-        "filters": [{"type": "contract", "contractIds": [escrow]}],
-        "pagination": {"limit": 1000},
-    }
-    if token:
-        params["pagination"]["cursor"] = token
+    params["filters"] = [{"type": "contract", "contractIds": [escrow]}]
     result = rpc_call("getEvents", params)
     for event in result.get("events") or []:
         tx = event.get("txHash")
         if isinstance(tx, str) and tx not in hashes:
             hashes.append(tx)
-    token = result.get("paginationToken")
-    if not token:
+    previous, cursor = cursor, result.get("cursor")
+    if not cursor or cursor == previous or int(cursor.split("-")[0]) >> 32 >= latest:
         break
+    params = {"pagination": {"cursor": cursor, "limit": 1000}}
 
 def horizon_json(path):
     req = urllib.request.Request(horizon.rstrip("/") + path, headers={"Accept": "application/json", "User-Agent": "perihelion/1"})
@@ -941,6 +953,7 @@ write_keeper_env() {
     printf 'export KEEPER_MAX_TOPUP=0\n'
     printf 'export KEEPER_RESTART_AUCTIONS=false\n'
     printf 'export KEEPER_WATCH_ONLY=false\n'
+    printf 'export KEEPER_ONLY_ESCROWS=%q\n' "$ESCROW_K"
     printf 'export STELLAR_BIN=%q\n' "$S"
   ) >"$KEEPER_ENV_FILE"
 }
@@ -1058,8 +1071,50 @@ write_run_record() {
   sync_run_json "$status"
 }
 
+# After settlement the buyer collects UNUSED_CASH and SETTLED_SHARES from the escrow.
+collect_buyer_claim() {
+  local claim_usdc claim_gated
+  if [ -z "${BUYER_USDC_BEFORE_CLAIM:-}" ]; then
+    BUYER_USDC_BEFORE_CLAIM=$(usdc_balance "$BUYER") || fail "could not read buyer USDC before claim"
+    BUYER_GATED_BEFORE_CLAIM=$(gated_balance "$BUYER") || fail "could not read buyer GATED before claim"
+    save_progress
+  fi
+  if [ -z "${CLAIM_TX:-}" ]; then
+    row_tx "Loan K buyer claim request sent" loanK_claim \
+      invoke_with_fee_margin "${NET[@]}" --source "$BUYER_KEY" --id "$ESCROW_K" -- claim
+    CLAIM_TX=$LAST_TX
+    CLAIM_LEDGER=$(receipt_ledger "$LAST_TX") || fail "could not read loan K claim ledger"
+    save_progress
+  fi
+  if [ "${CLAIM_VERIFIED:-}" != "true" ]; then
+    BUYER_USDC_AFTER_CLAIM=$(usdc_balance "$BUYER") || fail "could not read buyer USDC after claim"
+    BUYER_GATED_AFTER_CLAIM=$(gated_balance "$BUYER") || fail "could not read buyer GATED after claim"
+    CLAIMED_USDC=$((BUYER_USDC_AFTER_CLAIM - BUYER_USDC_BEFORE_CLAIM))
+    CLAIMED_GATED=$((BUYER_GATED_AFTER_CLAIM - BUYER_GATED_BEFORE_CLAIM))
+    check_eq "loan K buyer cash claim" "$CLAIMED_USDC" "$UNUSED_CASH"
+    check_eq "loan K buyer shares claim" "$CLAIMED_GATED" "$SETTLED_SHARES"
+    check_eq "loan K escrow USDC after claim" "$(usdc_balance "$ESCROW_K")" "0"
+    check_eq "loan K escrow GATED after claim" "$(gated_balance "$ESCROW_K")" "0"
+    claim_usdc=$(receipt_sum "$CLAIM_TX" "$USDC" "$ESCROW_K" "$BUYER") || fail "could not read loan K claim USDC receipt"
+    claim_gated=$(receipt_sum "$CLAIM_TX" "$GATED" "$ESCROW_K" "$BUYER") || fail "could not read loan K claim GATED receipt"
+    check_eq "loan K claim receipt USDC transfer" "$claim_usdc" "$UNUSED_CASH"
+    check_eq "loan K claim receipt GATED transfer" "$claim_gated" "$SETTLED_SHARES"
+    CLAIM_VERIFIED=true
+    save_progress
+    journal claim_verified tx="$CLAIM_TX" usdc="$CLAIMED_USDC" gated="$CLAIMED_GATED"
+    echo "Loan K buyer $BUYER claimed $(fmt_amt "$CLAIMED_USDC") USDC change and $(fmt_amt "$CLAIMED_GATED") GATED shares in tx $CLAIM_TX"
+  fi
+}
+
 complete_external_settlement() {
   local tx=$SETTLED_BY_OTHER_TX caller=$SETTLED_BY_OTHER_CALLER ledger=$SETTLED_BY_OTHER_LEDGER at=$SETTLED_BY_OTHER_AT
+  # The money is still the buyer's: collect whatever the settlement left.
+  if [ -z "${SETTLED_SHARES:-}" ]; then
+    UNUSED_CASH=$(usdc_balance "$ESCROW_K") || fail "could not read loan K escrow USDC"
+    SETTLED_SHARES=$(gated_balance "$ESCROW_K") || fail "could not read loan K escrow GATED"
+    save_progress
+  fi
+  collect_buyer_claim
   write_run_record external-settlement || exit 1
   rm -f "$ACTIVE_FILE"
   journal run_ended reason=settled_by_other escrow="$ESCROW_K" tx="$tx" caller="$caller" ledger="$ledger" at="$at"
@@ -1069,6 +1124,7 @@ complete_external_settlement() {
   echo "  run record     $RUN_DIR/run.json"
   echo "  escrow         $ESCROW_K"
   echo "  settled by     $caller (source $SETTLED_BY_OTHER_SOURCE) in tx $tx at ledger $ledger ($at UTC), not keeper $KEEPER"
+  echo "  buyer          claimed $(fmt_amt "$CLAIMED_USDC") USDC change and $(fmt_amt "$CLAIMED_GATED") GATED shares in tx $CLAIM_TX"
   echo "  This run does not claim the keeper settled loan K and does not report a successful keeper proof; start a new run."
   exit 0
 }
@@ -1092,6 +1148,32 @@ preflight_market() {
   confirm_oracle_baseline || exit 1
   echo "Keeper funding choice: Loan K reserve $(fmt_amt "$RESERVE_K") USDC against a $(fmt_amt "$LOAN_AMOUNT") USDC draw covers principal and interest, so KEEPER_MAX_TOPUP=0 and the keeper needs no USDC, only its own XLM for fees."
 }
+
+if [ -n "$PREVIOUS_RUN_DIR" ]; then
+  if [ -n "$PREVIOUS_ESCROW" ]; then
+    previous_status=$(escrow_status "$PREVIOUS_ESCROW") || { echo "could not read loan K of the earlier run" >&2; exit 1; }
+    if [ "$previous_status" != Settled ]; then
+      echo "refusing to replace the earlier run: its loan K $PREVIOUS_ESCROW is $previous_status; run the same command without PERIHELION_ALLOW_REPLACE to finish it" >&2
+      exit 1
+    fi
+  fi
+  env KEEPER_RUN_DIR="$PREVIOUS_RUN_DIR/keeper" bash "$SCRIPTS/testnet/keeper-run.sh" stop >/dev/null || exit 1
+fi
+if [ "${ACCOUNTS_READY:-}" != 1 ] && clash=$(backstop_debt_clash); then
+  echo "This run cannot start: $clash. Nothing was sent." >&2
+  if [ "$RESUME" != 1 ]; then rm -rf "$RUN_DIR"; fi
+  exit 1
+fi
+if [ "$RESUME" = 1 ]; then
+  reconcile_confirmed_evidence
+  sync_run_json running
+  journal run_resume run="$RUN_ID" runDir="$RUN_DIR"
+  echo "Resuming active keeper run $RUN_ID from $RUN_DIR"
+else
+  journal run_start run="$RUN_ID" runDir="$RUN_DIR" sourceRevision="$SOURCE_REVISION"
+  sync_run_json running
+  write_active_file running
+fi
 
 preflight_market
 ensure_state_json() {
@@ -1126,11 +1208,10 @@ PY
 ensure_state_json || exit 1
 save_progress
 
-# Refuse before any transaction while another loan on the cover is unfinished
-# or a redemption is waiting.
+# Refuse before any transaction when the keeper cannot read the market.
 if [ "${ESCROW_K:-}" = "" ]; then
   if ! check_keeper_discovery open ""; then
-    fail "refusing to start: the cover has an open loan or a waiting redemption"
+    fail "refusing to start: the keeper's read of the market failed"
   fi
 fi
 
@@ -1200,58 +1281,92 @@ if [ "${ACCOUNTS_READY:-}" != "1" ]; then
   echo "Setup checks passed: buyer $BUYER holds $(fmt_amt "$RESERVE_K") USDC, borrower $BORROWER holds $(fmt_amt "$COLLATERAL") GATED, keeper $KEEPER holds XLM only"
 fi
 
-# Open loan K with a short term.
-if [ -z "${LOAN_K_MATURITY:-}" ]; then
-  LOAN_K_MATURITY=$(compute_loan_maturity) || fail "could not compute loan K maturity"
+# The buyer takes the reserve of a loan K back that was opened but not drawn.
+# The buyer holds nothing else, so the check also holds when this is repeated.
+cancel_loan_k() {
+  local tag=$1
+  echo "Loan K: too little time is left to draw before maturity $LOAN_K_MATURITY; cancelling escrow $ESCROW_K and opening loan K again"
+  row_tx "Loan K buyer cancel request sent for escrow $ESCROW_K" "loanK_cancel$tag" \
+    invoke_with_fee_margin "${NET[@]}" --source "$BUYER_KEY" --id "$ESCROW_K" -- cancel
+  check_eq "cancelled loan K escrow status" "$(escrow_status "$ESCROW_K")" "Settled"
+  check_eq "cancelled loan K escrow USDC" "$(usdc_balance "$ESCROW_K")" "0"
+  check_eq "buyer USDC returned by cancel" "$(usdc_balance "$BUYER")" "$RESERVE_K"
+  journal cancelled_attempt loan=K attempt="${LOAN_K_ATTEMPT:-1}" escrow="$ESCROW_K" cancelTx="$LAST_TX" maturity="$LOAN_K_MATURITY"
+  LOAN_K_ATTEMPT=$((${LOAN_K_ATTEMPT:-1} + 1))
+  unset ESCROW_K LOAN_K_MATURITY LOAN_K_OPEN_TX LOAN_K_OPEN_LEDGER LOAN_K_AUTH_TX LOAN_K_AUTH_VERIFIED
   save_progress
-fi
-if [ -z "${LOAN_K_OPEN_TX:-}" ]; then
-  if [ -n "$(journal_tx_info loanK_open)" ]; then
-    send_open_loan loanK_open "$BUYER_KEY" "$BORROWER_KEY" "$BUYER" "$BORROWER" "$RESERVE_K" "$LOAN_K_MATURITY" || fail "could not recover loanK_open"
-    ESCROW_K=$LAST_OPEN_ESCROW
-    [[ $ESCROW_K =~ ^C[A-Z2-7]{55}$ ]] || fail "loan K open_loan returned bad escrow id '$ESCROW_K'"
-    LOAN_K_OPEN_TX=$LAST_TX
-    LOAN_K_OPEN_LEDGER=$(receipt_ledger "$LAST_TX")
+}
+
+# Succeeds when loan K can no longer be drawn safely; stops when time cannot be read.
+draw_margin_gone() {
+  local margin=0
+  open_margin_ok "$LOAN_K_MATURITY" || margin=$?
+  [ "$margin" -ne 2 ] || fail "could not read the ledger time"
+  [ "$margin" -ne 0 ]
+}
+
+# Open and draw loan K with a short term.
+while [ -z "${LOAN_K_BORROW_TX:-}" ]; do
+  tag=""
+  [ "${LOAN_K_ATTEMPT:-1}" = 1 ] || tag="_r$LOAN_K_ATTEMPT"
+  if [ -z "${LOAN_K_MATURITY:-}" ]; then
+    LOAN_K_MATURITY=$(compute_loan_maturity) || fail "could not compute loan K maturity"
     save_progress
-  else
-    if ! open_margin_ok "$LOAN_K_MATURITY"; then
-      echo "Loan K: safety margin before open_loan is gone; starting loan K with a fresh maturity"
-      LOAN_K_MATURITY=$(compute_loan_maturity) || fail "could not compute fresh loan K maturity"
+  fi
+  if [ -z "${LOAN_K_OPEN_TX:-}" ]; then
+    if [ -n "$(journal_tx_info "loanK_open$tag")" ]; then
+      send_open_loan "loanK_open$tag" "$BUYER_KEY" "$BORROWER_KEY" "$BUYER" "$BORROWER" "$RESERVE_K" "$LOAN_K_MATURITY" || fail "could not recover loanK_open"
+      ESCROW_K=$LAST_OPEN_ESCROW
+      [[ $ESCROW_K =~ ^C[A-Z2-7]{55}$ ]] || fail "loan K open_loan returned bad escrow id '$ESCROW_K'"
+      LOAN_K_OPEN_TX=$LAST_TX
+      LOAN_K_OPEN_LEDGER=$(receipt_ledger "$LAST_TX")
       save_progress
-      open_margin_ok "$LOAN_K_MATURITY" || fail "not enough time before loan K maturity $LOAN_K_MATURITY with ${OPEN_MARGIN_SECONDS}s safety margin"
+    else
+      if ! open_margin_ok "$LOAN_K_MATURITY"; then
+        echo "Loan K: safety margin before open_loan is gone; starting loan K with a fresh maturity"
+        LOAN_K_MATURITY=$(compute_loan_maturity) || fail "could not compute fresh loan K maturity"
+        save_progress
+        open_margin_ok "$LOAN_K_MATURITY" || fail "not enough time before loan K maturity $LOAN_K_MATURITY with ${OPEN_MARGIN_SECONDS}s safety margin"
+      fi
+      if clash=$(backstop_debt_clash); then fail "Loan K cannot start: $clash. Then run the same command again."; fi
+      send_open_loan "loanK_open$tag" "$BUYER_KEY" "$BORROWER_KEY" "$BUYER" "$BORROWER" "$RESERVE_K" "$LOAN_K_MATURITY" || fail "loanK_open$tag failed"
+      ESCROW_K=$LAST_OPEN_ESCROW
+      [[ $ESCROW_K =~ ^C[A-Z2-7]{55}$ ]] || fail "loan K open_loan returned bad escrow id '$ESCROW_K'"
+      LOAN_K_OPEN_TX=$LAST_TX
+      LOAN_K_OPEN_LEDGER=$(receipt_ledger "$LAST_TX")
+      save_progress
+      printf 'Cover open_loan request for loan K sent: escrow %s, reserve %s stroops, maturity %s\n  tx %s\n' "$ESCROW_K" "$RESERVE_K" "$LOAN_K_MATURITY" "$LAST_TX"
     fi
-    if clash=$(backstop_debt_clash); then fail "Loan K cannot start: $clash. Then run the same command again."; fi
-    send_open_loan loanK_open "$BUYER_KEY" "$BORROWER_KEY" "$BUYER" "$BORROWER" "$RESERVE_K" "$LOAN_K_MATURITY" || fail "loanK_open failed"
-    ESCROW_K=$LAST_OPEN_ESCROW
-    [[ $ESCROW_K =~ ^C[A-Z2-7]{55}$ ]] || fail "loan K open_loan returned bad escrow id '$ESCROW_K'"
-    LOAN_K_OPEN_TX=$LAST_TX
-    LOAN_K_OPEN_LEDGER=$(receipt_ledger "$LAST_TX")
-    save_progress
-    printf 'Cover open_loan request for loan K sent: escrow %s, reserve %s stroops, maturity %s\n  tx %s\n' "$ESCROW_K" "$RESERVE_K" "$LOAN_K_MATURITY" "$LAST_TX"
   fi
-fi
 
-if [ "${LOAN_K_AUTH_VERIFIED:-}" != "true" ]; then
-  if [ -z "${LOAN_K_AUTH_TX:-}" ]; then
-    authorize_loan_escrow loanK_authorize_escrow "$ESCROW_K" "$BUYER_KEY" || fail "loanK_authorize_escrow failed"
-    LOAN_K_AUTH_TX=$LAST_TX
+  if [ "${LOAN_K_AUTH_VERIFIED:-}" != "true" ]; then
+    if [ -z "${LOAN_K_AUTH_TX:-}" ]; then
+      authorize_loan_escrow "loanK_authorize_escrow$tag" "$ESCROW_K" "$BUYER_KEY" || fail "loanK_authorize_escrow$tag failed"
+      LOAN_K_AUTH_TX=$LAST_TX
+      save_progress
+      printf 'Loan K: buyer asked the issuer controller to authorize escrow %s\n  tx %s\n' "$ESCROW_K" "$LAST_TX"
+    fi
+    check_eq "loan K escrow GATED authorization" "$(gated_authorized "$ESCROW_K")" "true"
+    LOAN_K_AUTH_VERIFIED=true
     save_progress
-    printf 'Loan K: buyer asked the issuer controller to authorize escrow %s\n  tx %s\n' "$ESCROW_K" "$LAST_TX"
   fi
-  check_eq "loan K escrow GATED authorization" "$(gated_authorized "$ESCROW_K")" "true"
-  LOAN_K_AUTH_VERIFIED=true
-  save_progress
-fi
 
-if [ -z "${LOAN_K_BORROW_TX:-}" ]; then
-  if ! open_margin_ok "$LOAN_K_MATURITY"; then
-    fail "loan K open is too close to maturity $LOAN_K_MATURITY (safety margin ${OPEN_MARGIN_SECONDS}s)"
+  if [ -z "$(journal_tx_info "loanK_open_borrow$tag")" ] && draw_margin_gone; then
+    cancel_loan_k "$tag"
+    continue
   fi
-  send_escrow_open loanK_open_borrow "$BORROWER_KEY" "$BUYER_KEY" "$ESCROW_K" "$COLLATERAL" "$LOAN_AMOUNT" || fail "loanK_open_borrow failed"
+  if ! send_escrow_open "loanK_open_borrow$tag" "$BORROWER_KEY" "$BUYER_KEY" "$ESCROW_K" "$COLLATERAL" "$LOAN_AMOUNT"; then
+    status=$(escrow_status "$ESCROW_K") || fail "could not read loan K escrow status"
+    if [ "$status" = Funded ] && draw_margin_gone; then
+      cancel_loan_k "$tag"
+      continue
+    fi
+    fail "loanK_open_borrow$tag failed"
+  fi
   LOAN_K_BORROW_TX=$LAST_TX
   save_progress
   printf 'Loan K draw request sent\n  tx %s\n' "$LAST_TX"
-fi
+done
 if [ "${LOAN_K_OPEN_VERIFIED:-}" != "true" ]; then
   verify_loan_open_state || fail "loan K open state check failed"
   now_at=$(iso_to_epoch "$(receipt_time "$LOAN_K_BORROW_TX")") || fail "could not parse loan K open receipt time"
@@ -1264,10 +1379,9 @@ if [ "${LOAN_K_OPEN_VERIFIED:-}" != "true" ]; then
   journal loan_opened loan="K" escrow="$ESCROW_K" buyer="$BUYER" borrower="$BORROWER" reserve="$RESERVE_K" maturity="$LOAN_K_ACTUAL_MATURITY"
 fi
 
-# Refuse to start the keeper while any other loan on the cover is unfinished
-# or a redemption is waiting.
+# Refuse to start the keeper when it cannot find loan K.
 if ! check_keeper_discovery start "$ESCROW_K"; then
-  fail "refusing to start the keeper while another loan or a waiting redemption needs attention"
+  fail "refusing to start the keeper: it cannot find an open loan K"
 fi
 
 write_keeper_env
@@ -1277,28 +1391,33 @@ start_keeper_process() {
   env KEEPER_RUN_DIR="$KEEPER_RUN_DIR" KEEPER_CLI="$KEEPER_CLI_DEFAULT" \
     KEEPER_DEPLOYMENT="$STATE_JSON" KEEPER_NETWORK="$NETWORK" KEEPER_RPC_URL="$KEEPER_RPC" \
     KEEPER_IDENTITY="$KEEPER_KEY" KEEPER_INTERVAL_MS="$KEEPER_INTERVAL_MS" \
-    KEEPER_MAX_TOPUP=0 KEEPER_RESTART_AUCTIONS=false KEEPER_WATCH_ONLY=false STELLAR_BIN="$S" \
-    bash "$SCRIPTS/testnet/keeper-run.sh" start watch
+    KEEPER_MAX_TOPUP=0 KEEPER_RESTART_AUCTIONS=false KEEPER_WATCH_ONLY=false KEEPER_ONLY_ESCROWS="$ESCROW_K" STELLAR_BIN="$S" \
+    bash "$SCRIPTS/testnet/keeper-run.sh" start watch {DEMO_LOCK_FD}>&- {gate_lock}>&-
 }
 
-if [ "${KEEPER_STARTED:-}" != "true" ]; then
-  mkdir -p "$KEEPER_RUN_DIR"
-  if ! start_keeper_process; then
-    [ -f "$KEEPER_RUN_DIR/keeper.log" ] && tail -n 20 "$KEEPER_RUN_DIR/keeper.log" >&2
-    fail "could not start the keeper"
-  fi
-  started=0
-  for _ in $(seq 1 600); do
-    if [ -f "$KEEPER_RUN_DIR/keeper.log" ] && grep -q "keeper start .*address=$KEEPER" "$KEEPER_RUN_DIR/keeper.log"; then
-      started=1
-      break
-    fi
-    sleep 0.2
+loan_k_status() {
+  local attempt out
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    if out=$(escrow_status "$ESCROW_K"); then printf '%s\n' "$out"; return 0; fi
+    sleep 3
   done
-  if [ "$started" != 1 ]; then
-    [ -f "$KEEPER_RUN_DIR/keeper.log" ] && tail -n 20 "$KEEPER_RUN_DIR/keeper.log" >&2
+  return 1
+}
+
+keeper_running() {
+  env KEEPER_RUN_DIR="$KEEPER_RUN_DIR" KEEPER_CLI="$KEEPER_CLI_DEFAULT" bash "$SCRIPTS/testnet/keeper-run.sh" status >/dev/null 2>&1
+}
+
+status=$(loan_k_status) || fail "could not read loan K escrow status"
+if [ "$status" != Settled ] && ! keeper_running; then
+  mkdir -p "$KEEPER_RUN_DIR"
+  for attempt in 1 2 3; do
+    if start_keeper_process; then break; fi
+    [ "$attempt" -lt 3 ] || fail "could not start the keeper"
+    sleep 5
+  done
+  grep -q "keeper start .*address=$KEEPER" "$KEEPER_RUN_DIR/keeper.log" ||
     fail "keeper did not log its start with address $KEEPER"
-  fi
   KEEPER_STARTED=true
   save_progress
   journal keeper_started key="$KEEPER_KEY" address="$KEEPER" runDir="$KEEPER_RUN_DIR"
@@ -1307,19 +1426,22 @@ fi
 
 # Wait for the keeper to close loan K, or notice if someone else closed it.
 deadline=$(( $(date +%s) + MATURITY_SECONDS + WAIT_GRACE_SECONDS ))
-warned_stopped=0
 while :; do
-  status=$(escrow_status "$ESCROW_K") || fail "could not read loan K escrow status"
+  status=$(loan_k_status) || fail "could not read loan K escrow status"
   if [ "$status" = "Settled" ]; then
     break
   fi
   if [ "$status" != "Open" ] && [ "$status" != "Funded" ]; then
     fail "loan K escrow $ESCROW_K has unexpected status $status"
   fi
-  if [ "$warned_stopped" = 0 ] && ! env KEEPER_RUN_DIR="$KEEPER_RUN_DIR" bash "$SCRIPTS/testnet/keeper-run.sh" status >/dev/null 2>&1; then
-    journal keeper_not_running warning=true
-    echo "Warning: keeper is not running while loan K is still $status; waiting for a restart or close" >&2
-    warned_stopped=1
+  if ! keeper_running; then
+    journal keeper_not_running status="$status"
+    echo "The keeper is not running while loan K is $status; starting it again" >&2
+    if start_keeper_process; then
+      journal keeper_started key="$KEEPER_KEY" address="$KEEPER" runDir="$KEEPER_RUN_DIR"
+    else
+      echo "Warning: the keeper did not start; trying again" >&2
+    fi
   fi
   if [ "$(date +%s)" -ge "$deadline" ]; then
     [ -f "$KEEPER_RUN_DIR/keeper.log" ] && tail -n 30 "$KEEPER_RUN_DIR/keeper.log" >&2
@@ -1329,10 +1451,6 @@ while :; do
 done
 journal loan_closed escrow="$ESCROW_K" status=Settled
 
-# Stop the keeper cleanly.
-env KEEPER_RUN_DIR="$KEEPER_RUN_DIR" bash "$SCRIPTS/testnet/keeper-run.sh" stop >/dev/null || true
-journal keeper_stopped runDir="$KEEPER_RUN_DIR"
-
 if ! settle_info=$(find_settle_tx "$ESCROW_K" "${LOAN_K_OPEN_LEDGER:-0}"); then
   fail "loan K escrow $ESCROW_K is Settled but its closing transaction could not be found"
 fi
@@ -1340,6 +1458,20 @@ IFS=$'\t' read -r close_tx close_caller close_source close_ledger close_at <<<"$
 [[ $close_tx =~ ^[0-9a-f]{64}$ ]] || fail "loan K closing transaction hash is invalid: '$close_tx'"
 [[ $close_ledger =~ ^[0-9]+$ ]] || fail "loan K closing ledger is invalid: '$close_ledger'"
 ensure_receipt "$close_tx" || fail "could not archive the closing receipt $close_tx"
+
+# The keeper logs its result a moment after the chain shows it. Wait for that
+# line, then stop the keeper.
+settle_logged() {
+  grep -q "result action=settle escrow=$ESCROW_K tx=$close_tx .*status=SUCCESS" "$KEEPER_RUN_DIR/keeper.log"
+}
+if [ "$close_source" = "$KEEPER" ]; then
+  for _ in $(seq 1 60); do
+    if settle_logged || ! keeper_running; then break; fi
+    sleep 1
+  done
+fi
+env KEEPER_RUN_DIR="$KEEPER_RUN_DIR" bash "$SCRIPTS/testnet/keeper-run.sh" stop >/dev/null || true
+journal keeper_stopped runDir="$KEEPER_RUN_DIR"
 
 if [ "$close_source" != "$KEEPER" ] || [ "$close_caller" != "$KEEPER" ]; then
   SETTLED_BY_OTHER_TX=$close_tx
@@ -1361,9 +1493,6 @@ SETTLE_AT=$close_at
 save_progress
 append_demo_tx_record "loanK_settle" "$SETTLE_TX"
 journal keeper_settle_observed escrow="$ESCROW_K" tx="$SETTLE_TX" source="$SETTLE_SOURCE" caller="$SETTLE_CALLER" ledger="$SETTLE_LEDGER" at="$SETTLE_AT"
-if [ -f "$KEEPER_RUN_DIR/keeper.log" ] && ! grep -q "result action=settle escrow=$ESCROW_K tx=$SETTLE_TX .*status=SUCCESS" "$KEEPER_RUN_DIR/keeper.log"; then
-  echo "Warning: keeper log does not show result action=settle tx=$SETTLE_TX; the receipt source proves the keeper sent it" >&2
-fi
 
 # Verify settlement helped lenders, then collect the buyer's cash and shares.
 mat=$(getvar LOAN_K_ACTUAL_MATURITY)
@@ -1371,6 +1500,7 @@ settle_epoch=$(iso_to_epoch "$SETTLE_AT") || fail "could not parse loan K settle
 if [ "$settle_epoch" -lt "$mat" ]; then
   fail "loan K settle receipt time $SETTLE_AT is before maturity $mat"
 fi
+SECONDS_AFTER_DUE=$((settle_epoch - mat))
 check_eq "loan K escrow status after settle" "$(escrow_status "$ESCROW_K")" "Settled"
 check_eq "loan K cover outstanding NOTE after settle" "$(cover_outstanding "$ESCROW_K")" "0"
 if ! escrow_positions_empty "$ESCROW_K"; then
@@ -1386,48 +1516,36 @@ if [ "$DEBT_REPAID" -gt "$RESERVE_K" ]; then
 fi
 UNUSED_CASH=$((RESERVE_K - DEBT_REPAID))
 check_gt "loan K unused reserve cash" "$UNUSED_CASH" "0"
-check_eq "loan K escrow USDC after settle" "$(usdc_balance "$ESCROW_K")" "$UNUSED_CASH"
-check_eq "loan K escrow GATED after settle" "$(gated_balance "$ESCROW_K")" "$COLLATERAL"
+if [ -z "$(journal_tx_info loanK_claim)" ]; then
+  check_eq "loan K escrow USDC after settle" "$(usdc_balance "$ESCROW_K")" "$UNUSED_CASH"
+  check_eq "loan K escrow GATED after settle" "$(gated_balance "$ESCROW_K")" "$COLLATERAL"
+fi
+SETTLED_SHARES=$COLLATERAL
 save_progress
-echo "Loan K settled by keeper $KEEPER in tx $SETTLE_TX at ledger $SETTLE_LEDGER: debt repaid $(fmt_amt "$DEBT_REPAID") USDC, unused buyer cash $(fmt_amt "$UNUSED_CASH") USDC, shares $(fmt_amt "$COLLATERAL") GATED waiting in escrow"
+echo "Loan K settled $SECONDS_AFTER_DUE seconds after its due time, signed by keeper $KEEPER, in tx $SETTLE_TX at ledger $SETTLE_LEDGER: debt repaid $(fmt_amt "$DEBT_REPAID") USDC, unused buyer cash $(fmt_amt "$UNUSED_CASH") USDC, shares $(fmt_amt "$COLLATERAL") GATED waiting in escrow"
 
-if [ -z "${BUYER_USDC_BEFORE_CLAIM:-}" ]; then
-  BUYER_USDC_BEFORE_CLAIM=$(usdc_balance "$BUYER") || fail "could not read buyer USDC before claim"
-  BUYER_GATED_BEFORE_CLAIM=$(gated_balance "$BUYER") || fail "could not read buyer GATED before claim"
-  save_progress
-fi
-if [ -z "${CLAIM_TX:-}" ]; then
-  row_tx "Loan K buyer claim request sent" loanK_claim \
-    invoke_with_fee_margin "${NET[@]}" --source "$BUYER_KEY" --id "$ESCROW_K" -- claim
-  CLAIM_TX=$LAST_TX
-  CLAIM_LEDGER=$(receipt_ledger "$LAST_TX") || fail "could not read loan K claim ledger"
-  save_progress
-fi
-if [ "${CLAIM_VERIFIED:-}" != "true" ]; then
-  BUYER_USDC_AFTER_CLAIM=$(usdc_balance "$BUYER") || fail "could not read buyer USDC after claim"
-  BUYER_GATED_AFTER_CLAIM=$(gated_balance "$BUYER") || fail "could not read buyer GATED after claim"
-  CLAIMED_USDC=$((BUYER_USDC_AFTER_CLAIM - BUYER_USDC_BEFORE_CLAIM))
-  CLAIMED_GATED=$((BUYER_GATED_AFTER_CLAIM - BUYER_GATED_BEFORE_CLAIM))
-  check_eq "loan K buyer cash claim" "$CLAIMED_USDC" "$UNUSED_CASH"
-  check_eq "loan K buyer shares claim" "$CLAIMED_GATED" "$COLLATERAL"
-  check_eq "loan K escrow USDC after claim" "$(usdc_balance "$ESCROW_K")" "0"
-  check_eq "loan K escrow GATED after claim" "$(gated_balance "$ESCROW_K")" "0"
-  claim_usdc=$(receipt_sum "$CLAIM_TX" "$USDC" "$ESCROW_K" "$BUYER") || fail "could not read loan K claim USDC receipt"
-  claim_gated=$(receipt_sum "$CLAIM_TX" "$GATED" "$ESCROW_K" "$BUYER") || fail "could not read loan K claim GATED receipt"
-  check_eq "loan K claim receipt USDC transfer" "$claim_usdc" "$UNUSED_CASH"
-  check_eq "loan K claim receipt GATED transfer" "$claim_gated" "$COLLATERAL"
-  CLAIM_VERIFIED=true
-  save_progress
-  journal claim_verified tx="$CLAIM_TX" usdc="$CLAIMED_USDC" gated="$CLAIMED_GATED"
-  echo "Loan K buyer $BUYER claimed $(fmt_amt "$CLAIMED_USDC") USDC change and $(fmt_amt "$CLAIMED_GATED") GATED shares in tx $CLAIM_TX"
-fi
+collect_buyer_claim
 
-write_run_record completed
+outcome=completed
+headline="completed: keeper $KEEPER closed loan K $SECONDS_AFTER_DUE seconds after its due time"
+if [ "$SECONDS_AFTER_DUE" -gt "$SETTLE_LIMIT_SECONDS" ]; then
+  outcome=completed-late
+  headline="NOT PROOF: loan K was closed $SECONDS_AFTER_DUE seconds after its due time, limit $SETTLE_LIMIT_SECONDS"
+fi
+if ! settle_logged; then
+  outcome=completed-without-keeper-log
+  headline="NOT PROOF: the keeper's key signed the closing, but the keeper's log does not record sending it"
+fi
+write_run_record "$outcome"
 rm -f "$ACTIVE_FILE"
-journal run_completed run="$RUN_ID" runDir="$RUN_DIR"
+if [ "$outcome" = completed ]; then
+  journal run_completed run="$RUN_ID" runDir="$RUN_DIR"
+else
+  journal run_ended reason="$outcome" run="$RUN_ID" runDir="$RUN_DIR"
+fi
 
 echo
-echo "=== Keeper loan completed: keeper $KEEPER closed loan K at its due time ==="
+echo "=== Keeper loan $headline ==="
 echo "  run            $RUN_ID"
 echo "  run record     $RUN_DIR/run.json"
 echo "  source         $SOURCE_REVISION"
@@ -1436,4 +1554,8 @@ echo "  keeper         key $KEEPER_KEY address $KEEPER, max_topup 0 (reserve cov
 echo "  closing tx     $SETTLE_TX ledger $SETTLE_LEDGER at $SETTLE_AT; source $SETTLE_SOURCE; caller $SETTLE_CALLER"
 echo "  lenders        debt repaid to pool $(fmt_amt "$DEBT_REPAID") USDC, Blend position empty, no keeper USDC moved"
 echo "  buyer          claimed $(fmt_amt "$CLAIMED_USDC") USDC change and $(fmt_amt "$CLAIMED_GATED") GATED shares in tx $CLAIM_TX"
+if [ "$outcome" != completed ]; then
+  echo "  The loan is closed and paid out. The same command starts a new loan K."
+  exit 1
+fi
 echo "  verify         make verify-keeper-loan $(demo_make_args) RUN=$RUN_ID"
