@@ -419,12 +419,17 @@ export function handleRpcFixture(
         results: [{ auth: [], xdr: result.toXDR("base64") }],
       });
     }
-    case "getHealth":
+    case "getHealth": {
+      const { sequence, closeTime } = latestLedgerResponse(kind);
       return jsonRpcResult(id, {
         status: "healthy",
-        latestLedger: 6_400_000,
-        oldestLedger: 6_400_000 - 120_960,
+        latestLedger: sequence,
+        latestLedgerCloseTime: closeTime,
+        oldestLedger: Number(sequence) - 120_959,
+        oldestLedgerCloseTime: String(Number(closeTime) - 604_800),
+        ledgerRetentionWindow: 120_960,
       });
+    }
     case "getEvents":
       return jsonRpcResult(id, {
         latestLedger: 6_400_000,

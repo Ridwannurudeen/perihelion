@@ -307,27 +307,15 @@ function PerihelionApp({
     if (!ticket.run) return;
     const gen = ticket.generation;
     let settled = false;
+    let shown = false;
     setDashboard((previous) => ({ ...previous, loading: true }));
-    try {
-      if (deployment.network === "testnet" && !deployedKnownRef.current) {
-        const nextOverview = await within(
-          loadTestnetOverview(deployment),
-          OVERVIEW_READ_TIMEOUT_MS,
-          "The testnet overview read",
-        );
-        if (!coordinatorRef.current.isCurrent(gen)) return;
-        setOverview(nextOverview);
-        if (!nextOverview.deployed.cover || !nextOverview.deployed.governor) {
-          setDashboard({ loading: false, data: null, error: null });
-          return;
-        }
-        deployedKnownRef.current = true;
-      }
-      const data = await within(
+    const readDashboard = () =>
+      within(
         loadDashboard(deployment, loanIds, activeSignerAddress, {
           selectedEscrow: selectedEscrowRef.current,
           onPartial: (partial) => {
             if (settled || !coordinatorRef.current.isCurrent(gen)) return;
+            shown = true;
             setDashboard((previous) => ({
               ...previous,
               loading: true,
@@ -338,6 +326,34 @@ function PerihelionApp({
         DASHBOARD_READ_TIMEOUT_MS,
         "The market read",
       );
+    try {
+      let reading: Promise<DashboardData> | null = null;
+      if (deployment.network === "testnet" && !deployedKnownRef.current) {
+        if (loanIds.length > 0) {
+          // A market with loans is deployed, so read them now. An overview that
+          // finds the contracts gone still takes the loans off the page.
+          reading = readDashboard();
+          reading.catch(() => undefined);
+        }
+        const nextOverview = await within(
+          loadTestnetOverview(deployment),
+          OVERVIEW_READ_TIMEOUT_MS,
+          "The testnet overview read",
+        ).catch((error: unknown) => {
+          if (shown) return null;
+          throw error;
+        });
+        if (!coordinatorRef.current.isCurrent(gen)) return;
+        if (nextOverview) {
+          setOverview(nextOverview);
+          if (!nextOverview.deployed.cover || !nextOverview.deployed.governor) {
+            setDashboard({ loading: false, data: null, error: null });
+            return;
+          }
+          deployedKnownRef.current = true;
+        }
+      }
+      const data = await (reading ?? readDashboard());
       if (!coordinatorRef.current.isCurrent(gen)) return;
       setDashboard({ loading: false, data, error: null });
     } catch (error) {
