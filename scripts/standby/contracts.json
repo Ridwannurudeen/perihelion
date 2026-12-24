@@ -9,8 +9,8 @@
     },
     "standbyEscrow": {
       "wasm": "scripts/standby/contracts/standby_escrow.wasm",
-      "sha256": "a17e148c4b1744ca7bfa214306ae385ddc729cf0a073b1217de39976e07d29c6",
-      "bytes": 28654
+      "sha256": "0104beb2889e4331647637a4cd2f933da4fba96f429a509d3c9812b2ab0f6b08",
+      "bytes": 32252
     },
     "standbyFactory": {
       "wasm": "scripts/standby/contracts/standby_factory.wasm",
