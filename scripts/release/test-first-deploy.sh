@@ -284,6 +284,10 @@ check "the server starts like the live site: home page for unknown paths, four h
 
 # --- Server preparation --------------------------------------------------------
 
+server "$LOG" "find out"
+check "step 1 names the site's file so that readlink -f gives CONF" "$LOG" test \
+  "$(on_server "readlink -f '$(awk -v site="$SITE;" '$NF == site {print $1; exit}' "$LOG")'")" = "/etc/nginx/sites-available/$SITE"
+check "step 1 shows the four old header lines" "$LOG" test "$(grep -cE '^[0-9]+: +add_header ' "$LOG")" = 4
 server "$LOG" 1
 check "step 1 keeps a copy of the server block and lists the sites" "$LOG" grep -q '^COPY KEPT$' "$LOG"
 check "step 1 lists the other site and an unknown name on IPv4 and IPv6" "$LOG" \

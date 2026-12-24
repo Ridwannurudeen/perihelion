@@ -32,9 +32,10 @@ site beside it. Change a block here and that test runs the change.
 
 On the server. These only read:
 
+<!-- run: find out -->
 ```bash
 sudo nginx -t
-sudo nginx -T 2>/dev/null | awk '/^# configuration file/ {file=$4} /server_name/ {print file, $0}'
+sudo nginx -T 2>/dev/null | awk '/^# configuration file/ {file=$4; sub(/:$/, "", file)} /server_name/ {print file, $0}'
 sudo nginx -T 2>/dev/null | grep -nE '^[[:space:]]*(open_file_cache|disable_symlinks|add_header)[[:space:]]'
 ```
 
