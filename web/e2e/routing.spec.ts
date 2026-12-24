@@ -464,6 +464,7 @@ test("release build requires a public origin and emits canonical HTML, share ima
       for (const file of preloaded) expect(existsSync(path.join(releaseOut, file)), file).toBe(true);
       const own = pageChunk[route];
       if (own) expect(preloaded.some((file) => file.startsWith(`/assets/${own}-`)), route).toBe(true);
+      expect(html.includes('rel="preconnect"'), route).toBe(route === "/app");
       // /app also serves the four loan stories, which do not need the console.
       expect(preloaded.some((file) => file.startsWith("/assets/App-"))).toBe(false);
       if (route === "/") {

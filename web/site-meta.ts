@@ -187,6 +187,9 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
                 ? `<link rel="preload" as="style" crossorigin href="/${file}">`
                 : `<link rel="modulepreload" crossorigin href="/${file}">`,
             );
+          // These two pages read the chain at once, so open the line early too.
+          if (path === "/app" || path === "/try")
+            preloads.push('<link rel="preconnect" crossorigin href="https://soroban-testnet.stellar.org">');
           const html = booted
             .replace(/<title>.*?<\/title>/, head)
             .replace("</head>", `  ${preloads.join("\n    ")}\n  </head>`);
