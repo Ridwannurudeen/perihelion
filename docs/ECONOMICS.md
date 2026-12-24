@@ -1,6 +1,6 @@
 # Buyer economics
 
-This document describes who pays what, and who receives what, in the covered-loan flow. Every formula is taken from the contracts in this checkout; where the code does not define a number, that is stated instead of estimated. Test names refer to `gates/src/attacks.rs`, `gates/src/covered.rs` or `gates/src/pool_status.rs` unless another file is named. Amounts are in USDC or GATED units unless stroops are called out. All numeric examples use the test parameters (`C = 1,000`, `R = 1,000`, borrow `850`, mock oracle at 0.90 etc.); they are test values, not market data. Backstop figures are debt accounting units (`dTokens`); where a USDC equivalent is given, it is converted at the test's recorded reserve `d_rate` and is a debt the backstop now carries that becomes a loss for depositors when the bad-debt auction runs.
+This document describes who pays what, and who receives what, in the covered-loan flow. Every formula is taken from the contracts in this checkout; where the code does not define a number, that is stated instead of estimated. Test names refer to `gates/src/attacks.rs`, `gates/src/covered.rs` or `gates/src/pool_status.rs` unless another file is named. Amounts are in USDC or GATED units unless stroops are called out. Numeric examples use the test parameters (`C = 1,000`, `R = 1,000`, borrow `850`, mock oracle at 0.90 etc.), except [our paid-buyer example](#experimental-quoted-reserve) with an 860 USDC reserve; they are not market data. Backstop figures are debt accounting units (`dTokens`); where a USDC equivalent is given, it is converted at the test's recorded reserve `d_rate` and is a debt the backstop now carries that becomes a loss for depositors when the bad-debt auction runs.
 
 ## Measured local experiments
 
@@ -54,7 +54,7 @@ The tests `settle_with_topup_covers_accrued_interest` and `settle_with_topup_too
 - **Borrower default or settlement.** If the borrower does not repay and the loan is settled, the buyer's reserve is spent on the debt (capped at the buyer's fair share in the bad-debt path) and the buyer holds GATED. If GATED is worth less than what the buyer paid, the buyer loses the difference.
 - **Liquidation.** An outsider who fills a liquidation auction takes `s` NOTE and a matching USDC debt. The buyer gets only `C - min(C, s)` GATED, or none if the loan has no Blend debt at settlement. The `min(C, s)` GATED that back the orphaned NOTE go to the cover's shared redemption pool for the orphaned-NOTE holder. On an ordinary settle the buyer still receives `R - buyer_cost` USDC, where `buyer_cost = min(d, buyer_cap)`; in the decayed-bid bad-debt path the buyer pays only `min(b, cash, buyer_cap)` and the backstop absorbs the residual escrow debt.
 - **Clawback.** The issuer can claw back GATED from the escrow or from the cover's pooled GATED. If it hits an escrow before the buyer's `claim`, the buyer receives no GATED from that escrow but still receives the remaining cash (`clawback_on_one_loan_is_isolated`: loan A's buyer gets `RESERVE - debt_a` USDC and 0 GATED; loans B and C, opened later, work normally). A clawback from the pooled GATED reduces every orphaned-NOTE holder's rate pro rata (`cover_clawback_loss_is_shared_pro_rata`).
-- **The reserve buyer's fee does not cover the loss when the issuer takes the shares back.** The core contracts charge no fee; in the local quoted-reserve experiment the provider earns a 17 USDC premium on a 1,000 USDC reserve and an 850 USDC loan. If the issuer takes the shares back before the buyer's claim, the reserve spends 850 USDC to repay Blend, the provider receives the 150 USDC leftover and the 17 USDC premium, and no shares. Inputs: 1,000 reserve, 850 spent, 150 returned, 17 fee. Net cash loss `1,000 - 150 - 17 = 833 USDC` (850 USDC without the fee). The fee is far smaller than the loss.
+- **The reserve buyer's fee does not cover the loss when the issuer takes the shares back.** The core contracts charge no fee; in [our example](#experimental-quoted-reserve) the buyer earns 4.24 USDC for 30 days on an 860 USDC reserve and an 850 USDC loan. If the issuer takes the shares back before the buyer's claim, the reserve spends 850 USDC to repay Blend, and the buyer receives the 10 USDC leftover, keeps the fee and gets no shares. Net cash loss before Blend's interest: `860 - 10 - 4.24 = 845.76 USDC` (850 USDC without the fee).
 - **A price fall of about 0.6% lets the buyer take all the shares for the debt.** At 85% loan to value, 1,000 shares at 1.00 back an 850 USDC loan. With the test pool's 0.90 and 0.95 factors, the collateral value threshold is `850 / (0.90 x 0.95) = 994.15` USDC for 1,000 shares, or 0.99415 per share, a fall of `(1,000 - 994.15) / 1,000 = 0.585%`, about 0.6%, from 1.00. A liquidation can then start, and the buyer can settle and receive all 1,000 shares for the 850 USDC debt. Inputs: 1,000 shares at 1.00, 850 USDC loan (85% loan to value), 0.90 and 0.95 factors, and the struck 850 USDC debt. The buyer's gain is the difference between the value of the 1,000 shares and 850 USDC, not the fee.
 - **Revoked buyer or refused reserve transfer.** If the issuer revokes the buyer before `claim`, the GATED transfer fails, the GATED stays in the escrow, and the escrow emits a `gated_held` event with the buyer and amount. The buyer still receives any leftover USDC (`revoked_buyer_cannot_block_settlement`). If the buyer's USDC transfer fails on `repay`, the reserve stays in the escrow and the escrow emits `cash_held` (`buyer_cannot_block_repay_by_refusing_reserve`). The code has no path that sends GATED to another address, and `claim` can be retried after the issuer or trustline condition is fixed.
 - **Unsettleable shortfall.** After `open`, the buyer has no unilateral exit: `cancel` works only in `Funded` (`buyer_can_cancel_funded_escrow`). If `d > R` and nobody repays or calls `settle` with enough `max_topup`, the loan stays `Open` and the buyer's reserve stays in the escrow. The buyer can call `settle` only on the same terms as any stranger (after maturity, while an auction is live, or once the loan has no Blend debt), and would have to pay any top-up itself.
@@ -276,7 +276,7 @@ For the partial fill, `s` is set by Blend's auction and the tests assert only `s
 
 `contracts/reserve-quote` is an **experimental local-only contract** in this checkout. It is tested only by **LOCAL gate tests with mocked authorization trees** (`gates/src/quotes.rs`, 17 tests using `MockAuth`/`MockAuthInvoke`; they model the invocation tree locally and do not exercise actual transaction signatures, and no testnet or mainnet transactions were sent). **It is not part of any testnet deployment** and has no testnet or mainnet deployment.
 
-The quote makes the reserve provider's compensation explicit. The provider commits a reserve to one quote; the quoted borrower can draw it once in one atomic call; the borrower pays a stated premium only when that draw succeeds; and the whole quoted reserve stays in the loan's escrow as its settlement reserve.
+**Our example.** The buyer locks 860 USDC behind an 850 USDC loan on 1,000 shares. The borrower pays a fee of 6.00% a year on the 860, counted by the day and paid when the loan opens: `860 * 0.06 * 30 / 365 = 4.24` USDC for 30 days, 0.14 for one day. Over a year that is 51.60 USDC, about 6.1% of the loan, before Blend's interest. We set this rate; it is not a market price. The contract stores the fee as a fixed `premium`, paid only if the draw succeeds and not refunded on early repayment. The whole reserve stays in the loan's escrow.
 
 ### Quote lifecycle
 
@@ -289,26 +289,24 @@ The quote makes the reserve provider's compensation explicit. The provider commi
 
 ### Measured quote terms
 
-Measured directly from `gates/src/quotes.rs` (`SCALAR_7 = 10_000_000`; quoted maturity 30 days, activation expiry 1 day; same-ledger draw and repayment means zero accrued interest, debt = 850 exactly). The 20/17 demo column is linear scaling of the measured terms by 1/50, not a separate test run.
+**This is an earlier local experiment with its own terms, not our price.** Measured directly from `gates/src/quotes.rs` (`SCALAR_7 = 10_000_000`; quoted maturity 30 days, activation expiry 1 day; same-ledger draw and repayment means zero accrued interest, debt = 850 exactly).
 
-| Measure | Measured gate terms | 20/17 demo scale |
-|---|---:|---:|
-| Settlement reserve committed | 1,000.0000000 USDC | 20.0000000 USDC |
-| Borrower collateral | 1,000.0000000 GATED | 20.0000000 GATED |
-| Loan drawn | 850.0000000 USDC | 17.0000000 USDC |
-| Premium | 17.0000000 USDC | 0.3400000 USDC |
-| Premium as % of loan | 2.00% | 2.00% |
-| Premium as % of reserve | 1.70% | 1.70% |
-| Minimum proceeds / net to borrower on draw | 833.0000000 USDC | 16.6600000 USDC |
-| Reserve in escrow after draw | 1,000.0000000 USDC (intact) | 20.0000000 USDC |
-| Provider cash after repayment + release | 1,017.0000000 USDC | 20.3400000 USDC |
-| Provider net return on repayment | +17.0000000 USDC | +0.3400000 USDC |
-| Provider gross return on committed reserve for the tested repayment outcome | +1.70% | +1.70% |
-| Illustrative opportunity cost at 5% annual for 30 days | 4.1095890 USDC | 0.0821918 USDC |
-| Premium coverage of that illustrative 30-day opportunity cost | 4.14x | 4.14x |
-| Gross committed cash per USDC borrowed (reserve 1,000 + Blend loan 850, divided by 850) | 2.176x | 2.176x |
+| Measure | Measured gate terms |
+|---|---:|
+| Settlement reserve committed | 1,000.0000000 USDC |
+| Borrower collateral | 1,000.0000000 GATED |
+| Loan drawn | 850.0000000 USDC |
+| Premium | 17.0000000 USDC |
+| Premium as % of loan | 2.00% |
+| Premium as % of reserve | 1.70% |
+| Minimum proceeds / net to borrower on draw | 833.0000000 USDC |
+| Reserve in escrow after draw | 1,000.0000000 USDC (intact) |
+| Provider cash after repayment + release | 1,017.0000000 USDC |
+| Provider net return on repayment | +17.0000000 USDC |
+| Provider gross return on committed reserve for the tested repayment outcome | +1.70% |
+| Gross committed cash per USDC borrowed (reserve 1,000 + Blend loan 850, divided by 850) | 2.176x |
 
-The repayment return is an immediate-repayment measurement: `draw_pays_premium_only_on_success_and_preserves_reserve` advances no time, so the debt stays 850 USDC exactly. The 1.70% is the **gross return on committed reserve for the tested repayment outcome**, **not an annual or 30-day yield**. The 5% annual opportunity cost is illustrative arithmetic, not a measured duration or a promised return.
+The repayment return is an immediate-repayment measurement: `draw_pays_premium_only_on_success_and_preserves_reserve` advances no time, so the debt stays 850 USDC exactly. The 1.70% is the **gross return on committed reserve for the tested repayment outcome**, **not an annual or 30-day yield**.
 
 Settlement path measured in `settle_release_claims_leftover_cash_and_collateral_for_the_provider` (borrower-called `settle`, no auction, no accrued interest):
 
@@ -342,7 +340,7 @@ All are LOCAL gate tests with mocked authorization trees; no testnet or mainnet 
 - **The reserve comes back when unused.** Repay returns the full reserve; ordinary settlement returns `R - buyer_cost` on `claim`, where `buyer_cost = min(d, buyer_cap)`; a decayed-bid settlement returns the reserve above the buyer's fair share; `cancel` returns all of it before `open`. Recovered USDC can be reused for another loan.
 - **Interest above the reserve is not pre-funded.** When `d > buyer_cap`, a settle caller must top up `max(0, d - buyer_cap)` (for an intact reserve and `d > R`, `d - R`; the decayed-bid path uses the cover bid), capped by the signed constant `max_topup` pulled once after the expected-shortfall check and refunded unused; the buyer is never charged more than `min(d, buyer_cap)` measured on escrow cash before the pull. The buyer's downside is capped at the reserve.
 - **The cost of the reserve commitment is no leverage and no yield on the reserve.** The buyer's return is the value of the GATED received minus the USDC paid, less the opportunity cost of idle reserve. In the test case (`C = 1,000`, `d = 850`, `R = 1,000`, mock price 0.90), 850 USDC paid for 1,000 GATED marked at 900 USDC is a 50 USDC paper valuation before risk, expenses and the borrower's choice to repay, and before interest above the reserve, clawback, or opportunity cost. This uses test values, not market data. The reserve is committed cash toward conditional settlement; it is not a guarantee of an exit price or a return.
-- **No fee parameters in the core contracts.** No core covered-loan contract charges the buyer or any other party, so there is no fee revenue that offsets the idle-reserve cost. The only charge is the experimental local-only `reserve-quote` contract, which transfers a borrower premium to the provider on a successful draw (`contracts/reserve-quote/src/lib.rs:440-444`) and does not offset the buyer's idle-reserve cost. Any fee or yield distribution in the core contracts would be a contract change, not present in these contracts.
+- **No fee parameters in the core contracts.** No core covered-loan contract charges the buyer or any other party, so there is no fee revenue that offsets the idle-reserve cost. The only charge is the experimental local-only `reserve-quote` contract, which transfers a borrower premium to the provider on a successful draw (`contracts/reserve-quote/src/lib.rs:440-444`). Any fee or yield distribution in the core contracts would be a contract change, not present in these contracts.
 
 ## Assumed vs implemented
 

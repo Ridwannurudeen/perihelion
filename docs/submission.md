@@ -12,14 +12,14 @@ Our market has been live on public testnet since 23 December 2026. No covered lo
 
 ## Who would lock cash for this?
 
-A dealer approved to hold the shares, who wants a discount. In our example it locks 1,000 USDC behind an 850 USDC, 30-day loan. The borrower pays 17 USDC up front (about 24% a year) plus Blend's interest. The buyer's result:
+A dealer approved to hold the shares, who wants a discount. Our example: it locks 860 USDC behind an 850 USDC loan. The borrower pays 6.00% a year on the 860 up front, 4.24 USDC for 30 days, plus Blend's interest. The buyer:
 
-- **Repaid:** gets the cash back and keeps the fee.
+- **Repaid:** gets the cash back, keeps the fee.
 - **Not repaid:** can collect 1,000 shares for about 850 USDC, unless outside bidders took some.
 - **Frozen:** waits for the issuer to release shares.
 - **Taken back:** loses the cash used, far more than the fee.
 
-The borrower avoids selling, but here a price fall of about 0.6% can cost it the shares.
+The borrower avoids selling, but a price fall of about 0.6% can cost it the shares.
 
 The fee needs a separate contract, tested only locally, and an issuer using our controller.
 
