@@ -456,6 +456,8 @@ files = [
 ]
 for pattern in ("deployments/runs*/testnet-*/run.json", "scripts/testnet/*.env", "scripts/testnet/*.json", "scripts/local/*.env", "scripts/local/*.json"):
     files.extend(glob.glob(os.path.join(root, pattern)))
+# This market's own records are not another market's.
+files = [path for path in files if os.sep + "runs-standby" + os.sep not in path]
 found = set()
 for path in sorted(set(files)):
     if not os.path.isfile(path):

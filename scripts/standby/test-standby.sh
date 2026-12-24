@@ -1527,6 +1527,22 @@ account_found_test() (
   if out=$(standby_account_found GABC 2>/dev/null); then echo "a dead Horizon answered '$out'"; exit 1; fi
 )
 
+# After the record of a public run is written, a rerun must not take this
+# market's own addresses for another market's.
+own_record_test() (
+  local own other
+  own=C$(printf 'A%.0s' $(seq 55)) other=C$(printf 'B%.0s' $(seq 55))
+  mkdir -p "$1/deployments/runs-standby/testnet-a" "$1/deployments/runs-fresh/testnet-b"
+  echo "{\"pool\":\"$own\"}" >"$1/deployments/runs-standby/testnet-a/run.json"
+  echo "{\"pool\":\"$other\"}" >"$1/deployments/runs-fresh/testnet-b/run.json"
+  export NETWORK=testnet SBY_STATE_DIR="$1/state"
+  # shellcheck disable=SC1091
+  source "$HERE/standby-lib.sh"
+  ROOT=$1
+  got=$(standby_forbidden_addresses) || exit 1
+  [ "$got" = "$other" ] || { echo "guarded: $got"; exit 1; }
+)
+
 # The lifetime stage reads the setup and the loans, and leaves the setup list alone.
 lifetimes_test() (
   mkdir -p "$1/state" "$1/runs/testnet-a"
@@ -1669,6 +1685,7 @@ expect "a dropped connection never reads as no auction or a wrong size" auction_
 expect "a price that stellar-cli cannot print is read from RPC" unprintable_source_test "$TEST_ROOT/unprintable"
 expect "funding resumes and creates each account once" fund_accounts_test "$TEST_ROOT/fund"
 expect "a missing account differs from a silent Horizon" account_found_test "$TEST_ROOT/found"
+expect "the market's own record is not another market" own_record_test "$TEST_ROOT/ownrecord"
 expect "the lifetime stage covers setup and loans" lifetimes_test "$TEST_ROOT/life"
 mkdir -p "$TEST_ROOT/isolation"
 s5_fill_window_tests() {
