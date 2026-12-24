@@ -105,7 +105,7 @@ describe("market comparison and first customer copy", () => {
   it("opens the market page with our own mainnet finding, dated and with its script", () => {
     const html = renderToStaticMarkup(createElement(Market));
     expect(html).toContain(
-      "On 22 December 2026 we scanned the holders of two tokenized funds on Stellar. On 592 of the 594 funded accounts of WisdomTree&#x27;s WTGX, the account&#x27;s own key can approve a loan by itself. On the 1,019 funded accounts of Franklin Templeton&#x27;s BENJI, none can",
+      "On 22 December 2026 we scanned the holders of two tokenized funds on Stellar. On 592 of the 594 approved accounts that hold WisdomTree&#x27;s WTGX, the account&#x27;s own key can approve a loan by itself. On the 1,019 that hold Franklin Templeton&#x27;s BENJI, none can",
     );
     expect(html).toContain("Anyone can repeat the scan:");
     const order = ['id="holders"', 'id="new"', 'id="gap"'].map((mark) => html.indexOf(mark));

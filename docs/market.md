@@ -1,6 +1,6 @@
 # Market
 
-**On 22 December 2026 we scanned every holder of two tokenized funds on Stellar mainnet. On 592 of the 594 funded accounts of WisdomTree's WTGX, the account's own key can approve a loan. On the 1,019 of Franklin Templeton's BENJI, none can**: shared outside keys have to sign. A new scan on 24 December showed the same picture: 595 of 597, and none of 1,021. [Script](../scripts/market/holder_scan.py), [22 December result](../scripts/market/holder-scan-2026-12-22.json), [24 December result](../scripts/market/holder-scan-2026-12-24.json), [details](#1-who-holds-the-shares-today).
+**On 22 December 2026 we scanned every holder of two tokenized funds on Stellar mainnet. On 592 of the 594 approved accounts that hold WisdomTree's WTGX, the account's own key can approve a loan. On the 1,019 that hold Franklin Templeton's BENJI, none can**: shared outside keys have to sign. A new scan on 24 December showed the same picture: 595 of 597, and none of 1,021. [Script](../scripts/market/holder_scan.py), [22 December result](../scripts/market/holder-scan-2026-12-22.json), [24 December result](../scripts/market/holder-scan-2026-12-24.json), [details](#1-who-holds-the-shares-today).
 
 ## First customer
 

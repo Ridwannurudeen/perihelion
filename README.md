@@ -24,7 +24,7 @@ The comparison loan's call failed because it also takes the shares out. [Repayin
 
 ## Who needs it, and what is new
 
-**On 22 December 2026 we scanned every holder of two tokenized funds on Stellar mainnet. On 592 of the 594 funded accounts of WisdomTree's WTGX, the account's own key can approve a loan. On the 1,019 of Franklin Templeton's BENJI, none can** ([result](scripts/market/holder-scan-2026-12-22.json), [script](scripts/market/holder_scan.py)). So WTGX is our [first target](docs/pilot.md). Its issuer must still approve each loan, and has not joined.
+**On 22 December 2026 we scanned every holder of two tokenized funds on Stellar mainnet. On 592 of the 594 approved accounts that hold WisdomTree's WTGX, the account's own key can approve a loan. On the 1,019 that hold Franklin Templeton's BENJI, none can** ([result](scripts/market/holder-scan-2026-12-22.json), [script](scripts/market/holder_scan.py)). So WTGX is our [first target](docs/pilot.md). Its issuer must still approve each loan, and has not joined.
 
 In October 2026 only $4.2 million of $3.56 billion in real-world assets on Stellar, about 0.1%, was lending collateral ([RedStone](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/)).
 

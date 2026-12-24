@@ -116,11 +116,11 @@ export default function Market({
         <h2>Who could borrow first?</h2>
         <p>
           On 22 December 2026 we scanned the holders of two tokenized funds on
-          Stellar. On 592 of the 594 funded accounts of WisdomTree&apos;s WTGX,
-          the account&apos;s own key can approve a loan by itself. On the 1,019
-          funded accounts of Franklin Templeton&apos;s BENJI, none can: shared
-          outside keys have to sign. In both cases the issuer must still approve
-          each loan&apos;s escrow.
+          Stellar. On 592 of the 594 approved accounts that hold
+          WisdomTree&apos;s WTGX, the account&apos;s own key can approve a loan
+          by itself. On the 1,019 that hold Franklin Templeton&apos;s BENJI,
+          none can: shared outside keys have to sign. In both cases the issuer
+          must still approve each loan&apos;s escrow.
         </p>
         <p>
           Our first integration target is WisdomTree&apos;s WTGX, because its
