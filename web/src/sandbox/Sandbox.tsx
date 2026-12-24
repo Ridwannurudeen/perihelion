@@ -115,6 +115,9 @@ import {
   COPY_LINK_BUTTON,
   CLOSE_THIS_LOAN_BUTTON,
   FAUCET_BUSY,
+  COST_TITLES,
+  COST_WAYS_ON,
+  NEW_TEST_ACCOUNT,
   NETWORK_DOWN,
   START_CONFLICT,
   CLOSED_BY_OTHER,
@@ -143,6 +146,7 @@ import {
   boardText,
   type BusyStep,
 } from "./copy";
+import type { CostOutcome } from "./cost";
 import {
   TEST_KEYS_LABEL,
   browserStorage,
@@ -352,6 +356,36 @@ function FaucetPanel(props: {
   );
 }
 
+/** The step costs more than the network or this account can carry. */
+function CostPanel(props: {
+  market: MarketConfig;
+  issue: CostOutcome;
+  /** Missing while a loan is open: its own buttons try the step again. */
+  onRetry?: () => void;
+  onNewAccount: () => void;
+}) {
+  const { reason, message } = props.issue;
+  return (
+    <section className="sandbox-alert sandbox-alert-warn" role="alert">
+      <h2>{COST_TITLES[reason]}</h2>
+      <p>{message}</p>
+      <p>{COST_WAYS_ON[reason]}</p>
+      <div className="sandbox-actions">
+        {reason === "balance" ? (
+          <button type="button" className="sandbox-button" onClick={props.onNewAccount}>
+            {NEW_TEST_ACCOUNT}
+          </button>
+        ) : props.onRetry ? (
+          <button type="button" className="sandbox-button" onClick={props.onRetry}>
+            {RETRY}
+          </button>
+        ) : null}
+      </div>
+      <RecordedRunPanel market={props.market} />
+    </section>
+  );
+}
+
 function ImportWalletForm(props: {
   id: string;
   savesKey: boolean;
@@ -510,6 +544,7 @@ function MainPage(props: {
     kind: "busy" | "failed";
     detail?: string;
   } | null>(null);
+  const [costIssue, setCostIssue] = useState<CostOutcome | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [showImport, setShowImport] = useState(false);
   /** Keys that were already saved when the page opened, before any press here. */
@@ -592,7 +627,14 @@ function MainPage(props: {
     return fresh;
   };
 
-  const showFailure = (outcome: FailedStep, fresh: SandboxStateSnapshot | null) => {
+  const showFailure = (
+    outcome: FailedStep | CostOutcome,
+    fresh: SandboxStateSnapshot | null,
+  ) => {
+    if ("reason" in outcome) {
+      setCostIssue(outcome);
+      return;
+    }
     // Without a fresh read the "not answering" panel already says what happened.
     if (!fresh) return;
     unconfirmedRef.current = outcome.status === "pending" ? progressOf(fresh) : null;
@@ -605,6 +647,7 @@ function MainPage(props: {
     unconfirmedRef.current = null;
     setBusy(step);
     setNotice(null);
+    setCostIssue(null);
     try {
       await work();
     } catch (error) {
@@ -621,7 +664,9 @@ function MainPage(props: {
   };
 
   /** The second account shows that anyone can close a loan that is due. */
-  const ensureSecond = async (activeKeys: SandboxKeys): Promise<FailedStep | null> => {
+  const ensureSecond = async (
+    activeKeys: SandboxKeys,
+  ): Promise<FailedStep | CostOutcome | null> => {
     if (secondReadyRef.current) return null;
     const outcome = await fundSecondAccountAction(runtime, {
       visitor: { address: activeKeys.visitor.address, secret: activeKeys.visitor.secret },
@@ -692,6 +737,7 @@ function MainPage(props: {
     setNetworkDown(false);
     setStateError(null);
     setFaucetIssue(null);
+    setCostIssue(null);
     secondReadyRef.current = false;
   };
 
@@ -837,7 +883,8 @@ function MainPage(props: {
    * The visitor is the borrower and may close at any time. Before the due time
    * the direct refusal is a check with the network, because a transaction that
    * is already refused cannot be sent. After it, the refusal goes on chain and
-   * an account with no role in the loan closes the covered one.
+   * an account with no role in the loan closes the covered one. If that account
+   * cannot pay, the visitor closes it, so a high price never leaves it open.
    */
   const handleCloseBoth = () =>
     run("close", async () => {
@@ -848,12 +895,10 @@ function MainPage(props: {
         ? await waitUntilDue(loan)
         : await loadFreezeEvidenceFor(runtime, loan.escrow, loan.direct);
       if (!evidenceBefore) return;
-      if (due) {
-        const second = await ensureSecond(keys);
-        if (second) {
-          showFailure(second, await refreshState(keys));
-          return;
-        }
+      const second = due ? await ensureSecond(keys) : null;
+      if (second && second.status !== "cost" && second.status !== "failed") {
+        showFailure(second, await refreshState(keys));
+        return;
       }
       setBeforeClose(evidenceBefore);
       setAfterClose(null);
@@ -861,7 +906,7 @@ function MainPage(props: {
       setDirectOutcome(null);
       setShowWhoPaid(false);
 
-      const tryDirect = async (): Promise<FailedStep | null> => {
+      const tryDirect = async (): Promise<FailedStep | CostOutcome | null> => {
         if (snapshot.takenBack || snapshot.directSettled) return null;
         if (due) return recordDirect(keys);
         try {
@@ -875,15 +920,22 @@ function MainPage(props: {
           return { status: "failed", message: CHECK_FAILED };
         }
       };
-      const closer = due ? keys.second : keys.visitor;
-      const [direct, settled] = await Promise.all([
-        tryDirect(),
-        settleCoveredAction(runtime, {
+      const closeCovered = (feeKind: "visitor" | "second") => {
+        const { address, secret } = keys[feeKind];
+        return settleCoveredAction(runtime, {
           escrowId: loan.escrow,
-          caller: { address: closer.address, secret: closer.secret },
-          feeKind: due ? "second" : "visitor",
-        }),
-      ]);
+          caller: { address, secret },
+          feeKind,
+        });
+      };
+      const directTry = tryDirect();
+      let settled = due && !second ? await closeCovered("second") : null;
+      if (settled === null || settled.status === "cost") {
+        // The visitor's account can only have one transaction on its way.
+        if (due) await directTry;
+        settled = await closeCovered("visitor");
+      }
+      const direct = await directTry;
       if (settled.status === "ok") {
         addTx(CLOSE_COVERED_LABEL, settled.hash, settled.ledger);
       } else if (settled.status === "pending") {
@@ -1581,6 +1633,15 @@ function MainPage(props: {
         />
       ) : null}
 
+      {costIssue ? (
+        <CostPanel
+          market={market}
+          issue={costIssue}
+          onRetry={hasLoan ? undefined : () => void handleStart()}
+          onNewAccount={() => void handleStart({ replace: true })}
+        />
+      ) : null}
+
       {savedLoan ? (
         <section className="sandbox-alert sandbox-alert-info" role="alert">
           <h2>{SAVED_LOAN_TITLE}</h2>
@@ -1807,6 +1868,7 @@ function CloserPage(props: {
     kind: "busy" | "failed";
     detail?: string;
   } | null>(null);
+  const [costIssue, setCostIssue] = useState<CostOutcome | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [closerKeys, setCloserKeys] = useState<SandboxKey | null>(null);
   const [closeTx, setCloseTx] = useState<{ hash: string; source: string | null } | null>(null);
@@ -1880,11 +1942,12 @@ function CloserPage(props: {
       : null;
   const settled = value?.loan.status === "Settled";
 
-  const handleClose = async () => {
+  const handleClose = async (ownKey: SandboxKey | null = closerKeys) => {
     if (busy) return;
     setBusy(true);
     setNotice(null);
     setFaucetIssue(null);
+    setCostIssue(null);
     let check = await loadEscrowFor(runtime, escrow);
     if (!check.ok) {
       setNetworkDown(check.network === true);
@@ -1918,7 +1981,7 @@ function CloserPage(props: {
       setBusy(false);
       return;
     }
-    const key = closerKeys ?? generateBrowserKey();
+    const key = ownKey ?? generateBrowserKey();
     setCloserKeys(key);
     const funding = await ensureVisitorFundedAction(runtime, key.address);
     if (funding.status === "busy" || funding.status === "failed") {
@@ -1932,6 +1995,8 @@ function CloserPage(props: {
     });
     if (outcome.status === "ok") {
       setCloseTx({ hash: outcome.hash, source: null });
+    } else if (outcome.status === "cost") {
+      setCostIssue(outcome);
     } else if (outcome.status === "network") {
       setNotice(null);
       setNetworkDown(true);
@@ -1991,6 +2056,15 @@ function CloserPage(props: {
           savesKey={false}
           onRetry={() => void handleClose()}
           onUseWallet={(secret) => void handleUseWallet(secret)}
+        />
+      ) : null}
+
+      {costIssue ? (
+        <CostPanel
+          market={market}
+          issue={costIssue}
+          onRetry={() => void handleClose()}
+          onNewAccount={() => void handleClose(null)}
         />
       ) : null}
 

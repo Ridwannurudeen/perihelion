@@ -225,6 +225,20 @@ npm run e2e -- e2e/sandbox.spec.ts
 rm src/sandbox/market.local.json
 ```
 
+### What a visit costs
+
+Every step is paid in free test XLM from the visitor's own test account. In the
+public trial of 24 Dec 2026 opening both loans was charged 0.55 test XLM
+(transaction
+`3a7da1b0abe324af21b41b76b538d27bdb860529d5efde7e4a3dfd2097c7a41b`), and
+each later step less than 0.01. The price follows the network, so before the
+start is sent the page checks that its fee fits in one transaction (at most
+4,294,967,295 stroops, about 429 XLM) and that the account can also pay for the
+steps after it. If not, it names the cost, opens no loan and offers a retry or a
+new test account beside the recorded run. If the second account cannot pay for a
+close, the visitor's account closes the loan. `src/sandbox/cost.test.ts` checks
+this against a stand-in network with higher prices.
+
 ### End-to-end run against the local network
 
 With `scripts/local/deploy.sh` completed and the local container running:
