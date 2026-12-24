@@ -8,7 +8,7 @@ On Stellar, a fund issuer can freeze its shares or take them back. A lender who 
 
 ## What works today
 
-These are local tests. The 307-test suite runs against Blend's own contract files.
+These are local tests. The 374-test suite runs against Blend's own contract files.
 
 | What we claim | Test that shows it |
 |---|---|
@@ -49,6 +49,12 @@ Four contracts are the product. The [optional parts](docs/reference.md#contracts
 2. **After a late partial liquidation.** A bidder has taken part of the collateral, and the debt left is more than the buyer's share. The cover takes the rest. The buyer pays at most its share, and Blend's backstop takes the remaining debt. The file's opening comment has the conditions.
 
 Both must leave nothing in Blend. Neither needs the shares to move, so a freeze cannot stop them. The buyer collects later with `claim`.
+
+## An extra option beside it
+
+**The main risk first: the buyer can lose most of its cash if nobody calls the exit in time.** When Blend starts an auction in the pool, somebody has about 17 minutes to take the buyer's cash out. In a local test where nobody did, 805 USDC became 81. No guarantee covers that, and today no service of ours watches for it.
+
+In a [buyer-funded loan](docs/buyer-funded.md) an approved buyer lends its own cash through a separate Blend pool, so no other lender is needed. A guarantor can add cash that pays the buyer if the issuer freezes or takes the shares. It is close to a direct loan by that buyer, which would pay the buyer more. It has run on local networks only, and the four contracts above do not use it.
 
 ## How to run the checks
 

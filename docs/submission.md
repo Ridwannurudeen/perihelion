@@ -6,7 +6,7 @@ On Stellar, a fund issuer can freeze its shares or take them back. A lender who 
 
 ## Proof
 
-In a local test we froze the shares behind two loans with equal cash locked. An unrelated account closed the covered loan, and the buyer's cash repaid its debt. It could not close our comparison loan, whose call also withdraws raw shares; repaying alone works. Our 307-test suite runs on mainnet's Blend pool, factory and backstop files.
+In a local test we froze the shares behind two loans with equal cash locked. An unrelated account closed the covered loan, and the buyer's cash repaid its debt. It could not close our comparison loan, whose call also withdraws raw shares; repaying alone works. Our 374-test suite runs on mainnet's Blend pool, factory and backstop files.
 
 Our market is live on public testnet. No covered loan has run yet.
 

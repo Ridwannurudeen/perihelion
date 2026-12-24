@@ -4,7 +4,7 @@ An optional second kind of loan. The covered loan, where any lender can fund the
 
 **Status.** Local tests only, on the pinned Blend v2 files. Test assets, no outside audit, no real buyer or issuer, and nobody has agreed to be a guarantor. Nothing here is on a public network. A firm promise to buy may be a regulated product.
 
-**This loan depends on somebody acting in time.** No program does it today, and a live market must not open without one.
+**This loan depends on somebody acting in time.** `scripts/standby/watch.sh --send` does it in one pass when somebody runs it. No service runs it all the time today, and a live market must not open without one.
 
 | Who | How fast | Otherwise |
 |---|---|---|
