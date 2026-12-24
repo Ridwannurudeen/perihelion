@@ -36,7 +36,7 @@ import {
   type ExecutorContext,
   type UnconfirmedSend,
 } from "./executor.js";
-import { errorMessage, type Logger } from "./logger.js";
+import { errorMessage, limitLogSize, type LogLimit, type Logger } from "./logger.js";
 
 export interface KeeperRuntime {
   config: ResolvedConfig;
@@ -48,6 +48,8 @@ export interface KeeperRuntime {
   timeoutInSeconds?: number;
   /** Time a cycle gives to redemptions before the next one. Unset means no limit. */
   optionalWorkMs?: number;
+  /** Checked between watch cycles. Unset or null means that the log may grow without limit. */
+  logLimit?: LogLimit | null;
   loanMemory?: LoanReadMemory;
   /** What the log already says about each loan, so an unchanged one is not repeated. */
   loggedLoans?: Map<string, string>;
@@ -546,7 +548,7 @@ export async function runWatch(
   sleepFn: (ms: number, signal?: AbortSignal) => Promise<void> = sleep,
   cycleFn: CycleRunner = runCycle,
 ): Promise<void> {
-  const { logger, config } = runtime;
+  const { logger, config, logLimit } = runtime;
   while (!signal?.aborted) {
     try {
       await cycleFn(runtime);
@@ -556,6 +558,8 @@ export async function runWatch(
     if (signal?.aborted) break;
     logger.info(`waiting intervalMs=${config.intervalMs}`);
     await sleepFn(config.intervalMs, signal);
+    // A new log names every loan again, also those that did not change.
+    if (logLimit && limitLogSize(logLimit, logger)) runtime.loggedLoans?.clear();
   }
   logger.info("watch stopped");
 }

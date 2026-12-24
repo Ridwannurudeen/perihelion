@@ -1,5 +1,10 @@
 import { pathToFileURL } from "node:url";
-import { describeConfig, resolveConfig, type ConfigOverrides } from "./config.js";
+import {
+  describeConfig,
+  resolveConfig,
+  resolveLogLimit,
+  type ConfigOverrides,
+} from "./config.js";
 import { loadKeeperKeypair } from "./key.js";
 import { consoleLogger, errorMessage, type Logger } from "./logger.js";
 import { limitRequestTime, prepareNetwork } from "./network.js";
@@ -146,6 +151,7 @@ export async function runCli(
     throw new Error("choose a run mode: once, watch or reconcile");
   }
   const config = resolveConfig(parsed.overrides, env);
+  const logLimit = parsed.mode === "watch" ? resolveLogLimit(env) : null;
   const keeper = config.watchOnly ? null : loadKeeperKeypair(config.key);
   const runtime: KeeperRuntime = {
     config,
@@ -163,7 +169,7 @@ export async function runCli(
     }
     return report;
   }
-  await runWatch({ ...runtime, optionalWorkMs: OPTIONAL_WORK_MS }, signal);
+  await runWatch({ ...runtime, optionalWorkMs: OPTIONAL_WORK_MS, logLimit }, signal);
   return null;
 }
 
