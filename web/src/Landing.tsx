@@ -322,7 +322,8 @@ export default function Landing({
             loan. On the 1,019 of Franklin Templeton&apos;s BENJI, none can.
           </p>
           <p>
-            So WTGX is our first target. No issuer has joined yet.{" "}
+            So WTGX is our first target. Its issuer must still approve each
+            loan, and has not joined.{" "}
             <a href="/market#holders">The scan and the market</a>
           </p>
         </div>
