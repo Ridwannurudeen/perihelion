@@ -205,9 +205,21 @@ export function receiptContentsProblem(receipt: ArchivedReceipt): string | null 
   }
 }
 
-/** Metadata without the diagnostic events, which depend on the settings of the node that served it. */
+/**
+ * Metadata without what depends on the node that served it: the diagnostic
+ * events, and the order in which it lists an operation's ledger changes.
+ */
 function comparableMeta(resultMetaXdr: string): string {
   const meta = xdr.TransactionMeta.fromXDR(resultMetaXdr, "base64");
+  for (const operation of (meta.switch() === 4 ? meta.v4() : meta.v3()).operations()) {
+    operation.changes(
+      operation
+        .changes()
+        .map((change) => change.toXDR("base64"))
+        .sort()
+        .map((change) => xdr.LedgerEntryChange.fromXDR(change, "base64")),
+    );
+  }
   if (meta.switch() === 4) meta.v4().diagnosticEvents([]);
   else meta.v3().sorobanMeta()?.diagnosticEvents([]);
   return meta.toXDR("base64");

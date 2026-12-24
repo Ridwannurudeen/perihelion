@@ -834,6 +834,29 @@ describe("verify keeper-loan", () => {
     expect(check?.detail).toContain("storage changes of 5");
   });
 
+  it("accepts the same storage changes in another order, but not a missing or repeated one", async () => {
+    const withChanges = async (edit: (changes: xdr.LedgerEntryChange[]) => xdr.LedgerEntryChange[]) => {
+      const fixture = buildFixture();
+      const settleTx = fixture.record.loanK!.settleTx!;
+      const lookup = fixture.deps.readChainMeta!;
+      fixture.deps.readChainMeta = async (txHash) => {
+        const found = await lookup(txHash);
+        if (found.status !== "found" || txHash !== settleTx) return found;
+        const meta = xdr.TransactionMeta.fromXDR(found.resultMetaXdr, "base64");
+        const operation = (meta.switch() === 4 ? meta.v4() : meta.v3()).operations()[0]!;
+        const changes = operation.changes();
+        expect(changes.length).toBeGreaterThan(1);
+        operation.changes(edit([...changes]));
+        return { status: "found", resultMetaXdr: meta.toXDR("base64") };
+      };
+      return checkOf(await verify(fixture), "receipts_match_chain")?.ok;
+    };
+    expect(await withChanges((changes) => changes.reverse())).toBe(true);
+    expect(await withChanges((changes) => changes.slice(1))).toBe(false);
+    expect(await withChanges((changes) => [changes[0]!, ...changes])).toBe(false);
+    expect(await withChanges((changes) => [changes[0]!, changes[0]!, ...changes.slice(2)])).toBe(false);
+  });
+
   it("fails when the keeper's account sent anything else during the loan", async () => {
     const withHistory = (extra: { hash: string; source: string; ledger: number }) => {
       const fixture = buildFixture();
