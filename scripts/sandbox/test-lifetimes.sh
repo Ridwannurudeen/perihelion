@@ -276,7 +276,7 @@ check "and then the stage is marked done" marked
 extend_stage
 check "a rerun of the finished stage sends nothing" test "$RC $(sent_count)" = "0 7"
 check "no read loop in these scripts takes its list on standard input" test -z \
-  "$(grep -nE '(while|until) .*\bread\b' "$DIR"/*.sh | grep -v 'test-lifetimes.sh' | grep -vE 'read .*(<&|-u)')"
+  "$(grep -nE '^[^#"]*\b(while|until) ([A-Z]+=[^ ]* )?read ' "$DIR"/*.sh | grep -vE 'read .*(<&|-u)')"
 
 # 2. A stop in the middle, then an entry that reads back short.
 new_sim partial
