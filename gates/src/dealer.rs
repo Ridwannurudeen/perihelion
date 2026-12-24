@@ -12,10 +12,9 @@ use soroban_sdk::{
     testutils::{Address as _, Events, MockAuth, MockAuthInvoke},
     vec,
     xdr::{ScErrorCode, ScErrorType},
-    Address, Bytes, Env, Error, IntoVal, Symbol, Val, Vec,
+    Address, Bytes, Env, Error, IntoVal, Symbol, Val,
 };
 
-use crate::blend::pool::Request;
 use crate::fixture::*;
 
 const COLLATERAL: i128 = 1_000 * SCALAR_7;
@@ -26,6 +25,7 @@ const MIN_PROCEEDS: i128 = 400 * SCALAR_7;
 const SCALAR_12: i128 = 1_000_000_000_000;
 const REDEEM_DELAY: u32 = 17_280;
 const EXPIRY_DELAY: u64 = 3_600;
+const REQ_WITHDRAW: u32 = 1;
 /// Stellar Asset Contract `BalanceDeauthorizedError`.
 const SAC_BALANCE_DEAUTHORIZED: u32 = 11;
 /// dealer-holder built by `stellar contract build --package dealer-holder` and
@@ -335,46 +335,23 @@ fn full_withdrawal_request(f: &Fixture, asset: &Address, b_tokens: i128) -> i128
     b_tokens * reserve.data.b_rate / SCALAR_12 + 1
 }
 
-fn execute_requests(cf: &CoverFixture, bidder: &Address) -> (Vec<Request>, Vec<Request>) {
-    let f = &cf.f;
-    let note_b = position_collateral(f, bidder, &f.note.id);
-    let usdc_b = position_collateral(f, bidder, &f.usdc.id);
-    let debt = cf.usdc_debt(bidder);
-    let note_request = full_withdrawal_request(f, &f.note.id, note_b);
-    let cash_request = if usdc_b > 0 {
-        Some(full_withdrawal_request(f, &f.usdc.id, usdc_b))
-    } else {
-        None
-    };
-    let mut first: Vec<Request> = Vec::new(&f.env);
-    if debt > 0 {
-        first.push_back(f.request(REQ_REPAY, &f.usdc.id, debt));
-    }
-    first.push_back(f.request(REQ_WITHDRAW_COLLATERAL, &f.note.id, note_request));
-    let mut second: Vec<Request> = Vec::new(&f.env);
-    if let Some(amount) = cash_request {
-        second.push_back(f.request(REQ_WITHDRAW_COLLATERAL, &f.usdc.id, amount));
-    }
-    (first, second)
-}
-
+/// The two pool calls the bidder signs: repay with the whole price, refunded to
+/// the dealer exit, then withdraw all NOTE to the quote's holder.
 fn sign_execute_full(cf: &CoverFixture, exit_id: &Address, quote_id: u64, bidder: &Address) {
     let f = &cf.f;
-    let holder = DealerExitClient::new(&f.env, exit_id)
-        .quote(&quote_id)
-        .holder;
-    let (first, second) = execute_requests(cf, bidder);
+    let quote = DealerExitClient::new(&f.env, exit_id).quote(&quote_id);
+    let note_b = position_collateral(f, bidder, &f.note.id);
+    let note_request = full_withdrawal_request(f, &f.note.id, note_b);
+    let repay = vec![&f.env, f.request(REQ_REPAY, &f.usdc.id, quote.price)];
+    let withdrawal = vec![
+        &f.env,
+        f.request(REQ_WITHDRAW_COLLATERAL, &f.note.id, note_request),
+    ];
     let sub_invokes = [
         MockAuthInvoke {
             contract: &f.pool.address,
             fn_name: "submit",
-            args: (
-                bidder.clone(),
-                exit_id.clone(),
-                holder.clone(),
-                first.clone(),
-            )
-                .into_val(&f.env),
+            args: (bidder.clone(), exit_id.clone(), exit_id.clone(), repay).into_val(&f.env),
             sub_invokes: &[],
         },
         MockAuthInvoke {
@@ -383,8 +360,8 @@ fn sign_execute_full(cf: &CoverFixture, exit_id: &Address, quote_id: u64, bidder
             args: (
                 bidder.clone(),
                 exit_id.clone(),
-                bidder.clone(),
-                second.clone(),
+                quote.holder.clone(),
+                withdrawal,
             )
                 .into_val(&f.env),
             sub_invokes: &[],
@@ -399,6 +376,35 @@ fn sign_execute_full(cf: &CoverFixture, exit_id: &Address, quote_id: u64, bidder
             sub_invokes: &sub_invokes,
         },
     }]);
+}
+
+/// The bidder takes its own USDC collateral out of Blend, which the exit
+/// leaves there without debt.
+fn withdraw_own_cash(cf: &CoverFixture, bidder: &Address) {
+    let f = &cf.f;
+    let usdc_b = position_collateral(f, bidder, &f.usdc.id);
+    let amount = full_withdrawal_request(f, &f.usdc.id, usdc_b);
+    let requests = vec![
+        &f.env,
+        f.request(REQ_WITHDRAW_COLLATERAL, &f.usdc.id, amount),
+    ];
+    f.env.mock_auths(&[MockAuth {
+        address: bidder,
+        invoke: &MockAuthInvoke {
+            contract: &f.pool.address,
+            fn_name: "submit",
+            args: (
+                bidder.clone(),
+                bidder.clone(),
+                bidder.clone(),
+                requests.clone(),
+            )
+                .into_val(&f.env),
+            sub_invokes: &[],
+        },
+    }]);
+    f.pool.submit(bidder, bidder, bidder, &requests);
+    f.env.mock_all_auths();
 }
 
 fn sign_request_redemption(
@@ -493,9 +499,14 @@ fn create_and_execute_quote(
     );
     f.env.mock_all_auths();
     authorize_holder(cf, exit_id, quote_id);
+    // On a live network the signed call lands in a later ledger, when the debt
+    // has grown.
+    let signed_debt = cf.usdc_debt(bidder);
     sign_execute_full(cf, exit_id, quote_id, bidder);
+    f.jump_blocks(1);
+    assert!(cf.usdc_debt(bidder) > signed_debt);
     exit.execute(&quote_id);
-    f.env.mock_all_auths();
+    withdraw_own_cash(cf, bidder);
     quote_id
 }
 
@@ -681,6 +692,17 @@ fn happy_path_quote_repays_debt_delivers_note_and_pays_bidder() {
     assert_eq!(exit.capacity(&dealer), deposit);
     assert_eq!(f.usdc.token.balance(&exit_id), deposit);
 
+    // A lender leaves the pool with less cash than the bidder's own USDC
+    // collateral, even after the debt is repaid. The exit needs none of it.
+    let taken = f.usdc.token.balance(&f.pool.address) - 50 * SCALAR_7;
+    assert!(50 * SCALAR_7 + debt < cash_returned);
+    f.pool.submit(
+        &cf.whale,
+        &cf.whale,
+        &cf.whale,
+        &vec![&f.env, f.request(REQ_WITHDRAW, &f.usdc.id, taken)],
+    );
+
     sign_execute_full(cf, &exit_id, quote_id, &s.bidder);
     exit.execute(&quote_id);
     f.env.mock_all_auths();
@@ -692,6 +714,15 @@ fn happy_path_quote_repays_debt_delivers_note_and_pays_bidder() {
     assert_eq!(quote.net_paid, net);
     assert_eq!(quote.min_payout, 0);
     assert_eq!(quote.payout, 0);
+    assert_eq!(f.usdc.token.balance(&s.bidder), RESERVE + net);
+    assert_eq!(position_collateral(f, &s.bidder, &f.usdc.id), s.usdc_b);
+    f.pool.submit(
+        &cf.whale,
+        &cf.whale,
+        &cf.whale,
+        &vec![&f.env, f.request(REQ_SUPPLY, &f.usdc.id, taken)],
+    );
+    withdraw_own_cash(cf, &s.bidder);
     assert_eq!(exit.capacity(&dealer), deposit - PRICE);
     assert_eq!(f.usdc.token.balance(&exit_id), deposit - PRICE);
 
@@ -899,7 +930,7 @@ fn proceeds_below_minimum_are_rejected_and_exact_minimum_executes() {
     );
     f.env.mock_all_auths();
 
-    sign_execute_root(&f.env, &exit_id, &s.bidder, rejected_id);
+    sign_execute_full(cf, &exit_id, rejected_id, &s.bidder);
     let below = exit.try_execute(&rejected_id);
     assert_eq!(
         below.err().unwrap().unwrap(),
@@ -1009,6 +1040,7 @@ fn insufficient_dealer_capacity_is_rejected_and_topping_up_executes() {
     exit.execute(&quote_id);
     f.env.mock_all_auths();
 
+    withdraw_own_cash(cf, &s.bidder);
     assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Executed);
     assert_eq!(exit.capacity(&dealer), 0);
     assert_eq!(f.usdc.token.balance(&exit_id), 0);
@@ -1241,6 +1273,7 @@ fn executed_quote_cannot_be_replayed_and_redemption_cannot_repeat() {
     exit.execute(&quote_id);
     f.env.mock_all_auths();
 
+    withdraw_own_cash(cf, &s.bidder);
     let bidder_usdc = RESERVE + cash_returned + net;
     assert_eq!(f.usdc.token.balance(&s.bidder), bidder_usdc);
     assert_eq!(f.note.token.balance(&dealer), 0);
@@ -1369,6 +1402,7 @@ fn impaired_pool_reduces_dealer_redemption_but_not_bidder_proceeds() {
     sign_execute_full(cf, &exit_id, quote_id, &s.bidder);
     exit.execute(&quote_id);
     f.env.mock_all_auths();
+    withdraw_own_cash(cf, &s.bidder);
     let bidder_usdc = RESERVE + cash_returned + net;
     assert_eq!(f.usdc.token.balance(&s.bidder), bidder_usdc);
     assert_eq!(f.note.token.balance(&dealer), 0);
@@ -1528,6 +1562,7 @@ fn note_output_below_minimum_is_rejected_and_exact_minimum_executes() {
     exit.execute(&accepted_id);
     f.env.mock_all_auths();
 
+    withdraw_own_cash(cf, &s.bidder);
     let quote = exit.quote(&accepted_id);
     assert_eq!(quote.status, QuoteStatus::Executed);
     assert_eq!(quote.note_amount, s.note_b);
@@ -3036,6 +3071,42 @@ fn claim_after_issuer_clawback_uses_available_balance() {
     assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Completed);
     assert_eq!(exit.quote(&quote_id).payout, s.note_b - 1);
     assert_eq!(f.gated.token.balance(&dealer), s.note_b - 1);
+    assert_eq!(f.gated.token.balance(&holder), 0);
+
+    // The same after a direct completion on the cover, before DealerExit has
+    // recorded it. The cover enforced min_payout when it paid, so a clawback
+    // below it does not lock the rest.
+    let p = open_position(cf);
+    f.usdc.admin.mint(&dealer, &PRICE);
+    sign_deposit(&f.env, &exit_id, &f.usdc.id, &dealer, PRICE);
+    exit.deposit(&dealer, &PRICE);
+    f.env.mock_all_auths();
+    let quote_id = create_and_execute_quote(cf, &exit_id, &dealer, &p.bidder, p.note_b);
+    let holder = exit.quote(&quote_id).holder;
+    let min_payout = p.note_b - 100 * SCALAR_7;
+    sign_request_redemption(&f.env, &exit_id, &dealer, quote_id, min_payout);
+    exit.request_redemption(&quote_id, &min_payout);
+    f.env.mock_all_auths();
+    f.jump_blocks(REDEEM_DELAY);
+    f.env.mock_auths(&[]);
+    cf.cover.complete_redeem(&holder);
+    f.env.mock_all_auths();
+    assert_eq!(f.gated.token.balance(&holder), p.note_b);
+    let clawed = 200 * SCALAR_7;
+    f.gated.admin.clawback(&holder, &clawed);
+    f.env.mock_auths(&[]);
+    exit.complete_redemption(&quote_id);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Claimable);
+    assert_eq!(exit.quote(&quote_id).payout, p.note_b - clawed);
+    sign_claim(&f.env, &exit_id, &dealer, quote_id);
+    exit.claim(&quote_id);
+    f.env.mock_all_auths();
+    assert_eq!(exit.quote(&quote_id).status, QuoteStatus::Completed);
+    assert_eq!(
+        f.gated.token.balance(&dealer),
+        s.note_b - 1 + p.note_b - clawed
+    );
     assert_eq!(f.gated.token.balance(&holder), 0);
 }
 

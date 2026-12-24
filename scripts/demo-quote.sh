@@ -754,12 +754,27 @@ next_attempt() {
   save_progress
 }
 
+fund_label() { printf 'fund_%s_a%s' "${1,,}" "$(getvar "$1_ATTEMPT")"; }
+
+# settle_funding LOAN: settle the fate of this attempt's earlier payments. One
+# that landed unseen has already changed the balances, so fund_loan would not
+# send it again and the record would leave it out.
+settle_funding() {
+  local label rc
+  for label in "$(fund_label "$1")"_{buyer,borrower,shares}; do
+    [ -n "$(journal_tx_info "$label")" ] || continue
+    rc=0
+    resume_prior_tx "$label" || rc=$?
+    [ "$rc" -ne 2 ] || return 1
+  done
+}
+
 # fund_loan LOAN: bring the buyer to one reserve, and the borrower to 1,000
 # shares and a little cash for fee and interest.
 fund_loan() {
   local loan=$1 borrower label have
   borrower=$(getvar "${loan}_BORROWER")
-  label="fund_${loan,,}_a$(getvar "${loan}_ATTEMPT")"
+  label=$(fund_label "$loan")
   have=$(usdc_balance "$PROVIDER") || return 1
   if [ "$have" -lt "$RESERVE" ]; then
     send "${label}_buyer" "$loan: buyer received $(fmt_amt "$((RESERVE - have))") test USDC" \
@@ -804,6 +819,7 @@ ensure_quote_open() {
       # resends the same transaction, and an expired quote refuses to be made,
       # so no money moves and the transaction can never land later.
       if landed "$loan" DEPLOY; then again "$loan: the quote is made but not visible yet"; fi
+      settle_funding "$loan" || again "$loan: an earlier payment is not resolved yet"
       now=$(chain_now) || again "$loan: no ledger time"
       if [ $((now + SEND_MARGIN)) -ge "$expiry" ]; then
         next_attempt "$loan" quote_never_made

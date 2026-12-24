@@ -24,11 +24,11 @@ export const NO_RECORDED_RUN =
 const ACTION_LABELS: Record<ExampleAction, string> = {
   start: "Start two loans",
   freeze: "Freeze the shares",
-  unfreeze: "Lift the freeze",
-  take_back: "Take them back",
-  try_direct: "Try to close the direct loan",
+  try_direct: "Try to close the direct loan (refused)",
   settle: "Close the covered loan",
-  collect: "Pay the buyer",
+  unfreeze: "Lift the freeze",
+  collect: "Collect the shares for the buyer",
+  take_back: "In a separate test, take the shares back",
 };
 
 export interface RecordedEntry {

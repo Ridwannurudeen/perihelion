@@ -4,12 +4,12 @@
 //! commits USDC capacity and quotes a finite price for the bidder's seized
 //! Blend position. When the bidder accepts before expiry, the contract repays
 //! the bidder's Blend USDC debt from the dealer's capacity, withdraws the
-//! seized NOTE directly from Blend to a dedicated per-quote holder, returns
-//! the bidder's own USDC collateral to the bidder, and pays the bidder the
-//! quoted net proceeds. The bidder never holds NOTE or GATED. The holder
-//! requests redemption on the cover; delayed delivery and pooled impairment
-//! are borne by the dealer's redemption, not by the bidder's already-paid
-//! proceeds.
+//! seized NOTE directly from Blend to a dedicated per-quote holder, and pays
+//! the bidder the quoted net proceeds. The bidder's own USDC collateral stays
+//! in Blend, free of debt, for the bidder to withdraw. The bidder never holds
+//! NOTE or GATED. The holder requests redemption on the cover; delayed
+//! delivery and pooled impairment are borne by the dealer's redemption, not by
+//! the bidder's already-paid proceeds.
 //!
 //! Each quote gets its own deterministic holder contract permanently bound to
 //! DealerExit, the dealer, the Cover and the quote id. Cover keys redemption
@@ -29,7 +29,7 @@ use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
     panic_with_error, token, vec, Address, BytesN, ContractExecutable, Env, Error, IntoVal, Symbol,
-    Vec, U256,
+    U256,
 };
 
 mod blend {
@@ -520,10 +520,14 @@ impl DealerExit {
 
     /// Accept a quote as the bidder. Repays the bidder's Blend USDC debt from
     /// the dealer's capacity, withdraws the seized NOTE directly to the quote's
-    /// holder, withdraws the bidder's own USDC collateral to the bidder, and
-    /// pays the bidder the net proceeds above the debt. Fails atomically if the
-    /// quote is expired, the dealer is no longer authorized, proceeds fall
-    /// below the minimum, or the dealer lacks capacity.
+    /// holder, and pays the bidder the net proceeds above the debt. Fails
+    /// atomically if the quote is expired, the dealer is no longer authorized,
+    /// proceeds fall below the minimum, or the dealer lacks capacity.
+    ///
+    /// The bidder signs the amounts in both pool calls, so neither may change
+    /// between signing and landing. The debt grows every ledger, so the
+    /// repayment offers the whole price and Blend refunds the rest to this
+    /// contract. NOTE is never lent out, so its withdrawal amount is constant.
     pub fn execute(e: Env, quote_id: u64) {
         let mut quote = load_quote(&e, quote_id);
         if quote.status != QuoteStatus::Open {
@@ -563,52 +567,46 @@ impl DealerExit {
         } else {
             scaled_ceil(&e, d_tokens, cash_reserve.data.d_rate)
         };
-        let cash_b = positions
-            .collateral
-            .get(cash_reserve.config.index)
-            .unwrap_or(0);
         if quote.price < debt {
-            panic_with_error!(&e, DealerError::ProceedsBelowMin);
-        }
-        let net = quote.price - debt;
-        if net < quote.min_proceeds {
             panic_with_error!(&e, DealerError::ProceedsBelowMin);
         }
 
         write_capacity(&e, &quote.dealer, capacity - quote.price);
 
         let me = e.current_contract_address();
+        let cash = token::Client::new(&e, &config.cash);
+        let mut debt_repaid = 0;
+        if debt > 0 {
+            let cash_before = cash.balance(&me);
+            let repay = vec![
+                &e,
+                blend::Request {
+                    request_type: REQ_REPAY,
+                    address: config.cash.clone(),
+                    amount: quote.price,
+                },
+            ];
+            authorize_pool_pull(&e, &config.pool, &config.cash, quote.price);
+            pool.submit(&quote.bidder, &me, &me, &repay);
+            debt_repaid = cash_before - cash.balance(&me);
+        }
+        let net = quote.price - debt_repaid;
+        if net < quote.min_proceeds {
+            panic_with_error!(&e, DealerError::ProceedsBelowMin);
+        }
+
         let holder = quote.holder.clone();
         let note = token::Client::new(&e, &config.note);
         let note_before = note.balance(&holder);
-        let mut first: Vec<blend::Request> = Vec::new(&e);
-        if debt > 0 {
-            first.push_back(blend::Request {
-                request_type: REQ_REPAY,
-                address: config.cash.clone(),
-                amount: debt,
-            });
-            authorize_pool_pull(&e, &config.pool, &config.cash, debt);
-        }
-        first.push_back(blend::Request {
-            request_type: REQ_WITHDRAW_COLLATERAL,
-            address: config.note.clone(),
-            amount: note_request,
-        });
-        pool.submit(&quote.bidder, &me, &holder, &first);
-
-        if cash_b > 0 {
-            let cash_request = full_withdrawal_amount(&e, cash_b, cash_reserve.data.b_rate);
-            let second = vec![
-                &e,
-                blend::Request {
-                    request_type: REQ_WITHDRAW_COLLATERAL,
-                    address: config.cash.clone(),
-                    amount: cash_request,
-                },
-            ];
-            pool.submit(&quote.bidder, &me, &quote.bidder, &second);
-        }
+        let withdrawal = vec![
+            &e,
+            blend::Request {
+                request_type: REQ_WITHDRAW_COLLATERAL,
+                address: config.note.clone(),
+                amount: note_request,
+            },
+        ];
+        pool.submit(&quote.bidder, &me, &holder, &withdrawal);
 
         let delivered = match note.balance(&holder).checked_sub(note_before) {
             Some(value) => value,
@@ -618,11 +616,11 @@ impl DealerExit {
             panic_with_error!(&e, DealerError::NoteOutputBelowMin);
         }
         if net > 0 {
-            token::Client::new(&e, &config.cash).transfer(&me, &quote.bidder, &net);
+            cash.transfer(&me, &quote.bidder, &net);
         }
         quote.status = QuoteStatus::Executed;
         quote.note_amount = delivered;
-        quote.debt_repaid = debt;
+        quote.debt_repaid = debt_repaid;
         quote.net_paid = net;
         store_quote(&e, quote_id, &quote);
         QuoteExecuted {
@@ -630,7 +628,7 @@ impl DealerExit {
             quote_id,
             bidder: quote.bidder,
             note_amount: delivered,
-            debt_repaid: debt,
+            debt_repaid,
             net_paid: net,
         }
         .publish(&e);
@@ -736,8 +734,10 @@ impl DealerExit {
                 if !gated_admin.authorized(&holder) || !gated_admin.authorized(&config.cover) {
                     panic_with_error!(&e, DealerError::HolderNotAuthorized);
                 }
+                // The cover enforced `min_payout` when it paid the holder. A
+                // smaller amount here means the issuer clawed part of it back.
                 let payout = HolderClient::new(&e, &holder).proceeds();
-                if payout <= 0 || payout < quote.min_payout {
+                if payout <= 0 {
                     panic_with_error!(&e, DealerError::CoverStateMismatch);
                 }
                 quote.payout = payout;

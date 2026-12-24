@@ -334,6 +334,35 @@ stage_deploy() {
   fi
 }
 
+delivery_envelope() { printf '%s/submissions/%s/%s.signed\n' "$(dirname "$STATE")" "$(basename "$STATE")" "$1"; }
+
+# resume_delivery VAR LABEL: settle an earlier delivery whose answer was lost.
+# A landed one is recorded in VAR, one that failed or can never land is
+# dropped, and an open one stops the run, so no second delivery hides the first.
+resume_delivery() {
+  local var=$1 label=$2 signed h rc=0
+  signed=$(delivery_envelope "$label")
+  [ -z "${!var:-}" ] && [ -f "$signed" ] || return 0
+  h=$(must "$label hash" $S tx hash "${NET[@]}" <"$signed")
+  # The hash is journaled just before sending, so without it nothing was sent.
+  tx_signed_time "$h" >/dev/null || return 0
+  tx_recover_unknown "$label" "$h" "$signed" || rc=$?
+  case "$rc" in
+    0)
+      must "$label receipt" read_retry $S tx fetch meta "${NET[@]}" --hash "$h" --output json >"$WORK/meta"
+      python3 -c '
+import json, sys
+meta = json.load(open(sys.argv[1]))
+print(json.dumps({"status": "SUCCESS", "tx_hash": sys.argv[2], "ledger": int(sys.argv[3]),
+                  "result_meta": meta.get("result_meta") or meta}))' "$WORK/meta" "$h" "$TX_LEDGER" >"$WORK/sent"
+      record "$var" "$label" "$WORK/sent"
+      ;;
+    2 | 3) ;;
+    *) return 1 ;;
+  esac
+  rm -f "$signed"
+}
+
 # deliver VAR LABEL ESCROW: submit desk.deliver(ESCROW) once and save the
 # Delivery it returned on chain to VAR, with VAR_TX and VAR_LEDGER (the ledger
 # that included it). The host writes back every read-write footprint entry
@@ -343,7 +372,8 @@ stage_deploy() {
 # FEE_MARGIN stroops of resource fee. Nothing is saved unless the transaction
 # succeeded and its return value parses.
 deliver() {
-  local var=$1 label=$2 escrow=$3
+  local var=$1 label=$2 escrow=$3 signed h
+  resume_delivery "$var" "$label"
   [ -z "${!var:-}" ] || return 0
   must "$label build" $S contract invoke "${NET[@]}" --build-only --source tidelock-desk --id "$DESK" -- \
     deliver --escrow "$escrow" >"$WORK/built"
@@ -360,8 +390,14 @@ tx["fee"] += int(sys.argv[4])
 json.dump(t, open(sys.argv[2], "w"))' "$WORK/sim.json" "$WORK/bumped.json" "$WRITE_MARGIN" "$FEE_MARGIN"
   must "$label encode" $S tx encode <"$WORK/bumped.json" >"$WORK/bumped"
   must "$label sign" $S tx sign "${NET[@]}" --sign-with-key tidelock-desk <"$WORK/bumped" >"$WORK/signed"
+  h=$(must "$label hash" $S tx hash "${NET[@]}" <"$WORK/signed")
+  signed=$(delivery_envelope "$label")
+  mkdir -p "$(dirname "$signed")"
+  cp "$WORK/signed" "$signed"
+  journal tx_signed label="$label" hash="$h"
   must "$label send" $S tx send "${NET[@]}" <"$WORK/signed" >"$WORK/sent"
   record "$var" "$label" "$WORK/sent"
+  rm -f "$signed"
 }
 
 # record VAR LABEL SENT: parse a tx send output and save its Delivery.
@@ -396,6 +432,8 @@ print(d["ledger"])' "$3")
 # state after.
 run_case() {
   local n=$1 u b escrow=DESK_ESCROW$1 result=DCASE$1
+  # Before the preparation, which would change what a landed delivery left.
+  resume_delivery "$result" "case${n}_deliver"
   [ -z "${!result:-}" ] || return 0
   prepare "$n" "$2" "$3"
   u=$(addr "$2")
