@@ -32,7 +32,7 @@ In October 2026 only $4.2 million of $3.56 billion in real-world assets on Stell
 
 - **What it earns.** In our example it locks 860 USDC behind an 850 USDC loan for 30 days and is paid 4.24 at the start. If the loan is not repaid, it can also collect 1,000 shares for about 850 USDC, unless outside bidders took some.
 - **When it should not.** For the fee alone. Lending the same cash at 5%, our example rate, earns only 0.71 USDC less, and one take-back costs as much as about 200 such fees. A dealer that does not want the shares should [simply lend](docs/pilot.md#2-reserve-provider-decision-sheet).
-- **Who would use it first.** A company that holds WTGX and needs USDC after the fund's 3:30 p.m. cut-off, when the fund's dealer has paused trading, the position is too large for it, or the company does not want to sell. We have [not yet confirmed](docs/pilot.md#1-a-wtgx-treasury-after-the-daily-cut-off) with a holder how often that happens.
+- **Who would use it first.** A company that holds WTGX and needs USDC after the fund's cut-off, 3:30 p.m. in New York, when the fund's dealer has paused trading, the position is too large for it, or the company does not want to sell. We have [not yet confirmed](docs/pilot.md#1-a-wtgx-treasury-after-the-daily-cut-off) with a holder how often that happens.
 
 **What is new is three things together: the loan works on unchanged Blend, the issuer never approves the pool, and a take-back spares the other loans.** The price is capital: at least one USDC stays locked for every USDC borrowed. The closest projects we found:
 

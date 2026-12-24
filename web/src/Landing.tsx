@@ -330,9 +330,10 @@ export default function Landing({
         <div>
           <p>
             A company that holds WisdomTree&apos;s WTGX and needs USDC after the
-            fund&apos;s 3:30 p.m. cut-off, when the fund&apos;s dealer has
-            paused trading or the company does not want to sell. We have not yet
-            confirmed with a holder how often that happens.
+            fund&apos;s cut-off, 3:30 p.m. in New York, when the fund&apos;s
+            dealer has paused trading, the position is too large for it, or the
+            company does not want to sell. We have not yet confirmed with a
+            holder how often that happens.
           </p>
           <p>
             We scanned the holders of two tokenized funds on Stellar on 22

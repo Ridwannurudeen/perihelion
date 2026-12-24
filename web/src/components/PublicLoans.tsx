@@ -136,7 +136,7 @@ export function PublicLoans({
       <div className="public-loans-intro">
         <h1 id="public-loans-title">Public loans, and how each one ended</h1>
         <p>
-          Loans against fund shares. A buyer locked cash before each one opened.
+          Loans against test fund shares. A buyer locked cash before each one opened.
           We ran them on Stellar testnet with our own accounts and test money.
         </p>
       </div>
@@ -227,10 +227,11 @@ export function PublicLoans({
       <div className="public-loans-notes">
         <p>
           If the borrower does not repay, the lenders get the buyer&apos;s cash
-          and the buyer gets the shares, even after a freeze. If the issuer takes
-          the shares back, the buyer loses, not the lenders. If the price falls
-          first, bidders can take part of the loan, and the rest of the debt can
-          land on Blend&apos;s safety fund.
+          and the buyer gets the shares. After a freeze, the buyer has to wait
+          until the issuer lifts it. If the issuer takes the shares back, the
+          buyer loses, not the lenders. If the price falls first, bidders can
+          take part of the loan, and the rest of the debt can land on
+          Blend&apos;s safety fund.
         </p>
         <p>
           These loans used a mock price and our own copy of unmodified Blend v2,

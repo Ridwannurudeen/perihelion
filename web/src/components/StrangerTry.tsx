@@ -95,8 +95,8 @@ export function StrangerTry({
         aria-label="Play a stranger"
       >
         <p>
-          <strong>Play a stranger.</strong> Try to take the shares behind these
-          loans. Nothing is sent, no key needed.
+          <strong>Play a stranger.</strong> Try to get shares without the
+          issuer&apos;s approval. Only test calls, no key needed.
         </p>
         <button
           type="button"

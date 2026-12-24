@@ -165,6 +165,9 @@ describe("landing links", () => {
       "Lending the same cash at 5%, our example rate, earns only 0.71 USDC less over 30 days. A dealer that does not want the shares should simply lend.",
     );
     expect(html).toContain("a price fall of about 0.6% can cost them the shares");
+    expect(html).toContain(
+      "needs USDC after the fund&#x27;s cut-off, 3:30 p.m. in New York, when the fund&#x27;s dealer has paused trading, the position is too large for it, or the company does not want to sell.",
+    );
     expect(html).toContain("Tested locally.");
     expect(html).toContain('href="/economics">Full example</a>');
     expect(html).not.toContain("17 USDC");

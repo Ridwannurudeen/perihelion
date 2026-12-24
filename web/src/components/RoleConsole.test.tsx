@@ -299,7 +299,8 @@ describe("the stranger's button without a key", () => {
   it("says what the button does, needs no key and shows no answer before it is pressed", () => {
     expect(html).toContain('id="stranger-try"');
     expect(html).toMatch(/<button[^>]*>Try to take the shares<\/button>/);
-    expect(html).toContain("Nothing is sent, no key needed.");
+    expect(html).toContain("Try to get shares without the issuer&#x27;s approval. Only test calls, no key needed.");
+    expect(html).not.toContain("behind these loans");
     expect(html).not.toMatch(/[Rr]efused/);
   });
 

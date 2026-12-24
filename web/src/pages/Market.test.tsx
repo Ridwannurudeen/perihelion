@@ -9,6 +9,7 @@ it("says who the buyer is, what it earns, when it should not and who would use i
   expect(html).toContain("Lending the same cash at 5%, our example rate, earns only 0.71 USDC less.");
   expect(html).toContain("A dealer that does not want the shares should simply lend.");
   expect(html).toContain("No dealer has agreed to them");
+  expect(html).toContain("cut-off, 3:30 p.m. in New York, when");
 });
 
 it("does not deny the sandbox's public loans once the sandbox is deployed", () => {
