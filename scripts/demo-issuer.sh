@@ -831,7 +831,7 @@ LAST_TX=
 row_tx() {
   local label=$2
   shift 2
-  tx_run "$label" "$@" >/dev/null
+  tx_run "$label" "$@" >/dev/null || return 1
   printf '%s sent
   tx %s
 ' "$label" "$LAST_TX"
@@ -1085,37 +1085,6 @@ wait_for_maturity() {
   done
   journal maturity_wait_done maturity="$maturity" latestClose="$now_iso" rpcClose="$rpc_iso"
   echo "Maturity reached: latest Horizon ledger close $now_iso and RPC ledger close $rpc_iso >= $maturity"
-}
-
-manifest_template_hash() {
-  python3 - "$ROOT/deployments/release.json" "$1" <<'PY'
-import json, sys
-try:
-    data = json.load(open(sys.argv[1], encoding="utf-8"))
-    value = data["templates"][sys.argv[2]]["sha256"]
-except Exception:
-    raise SystemExit(1)
-if not isinstance(value, str) or len(value) != 64:
-    raise SystemExit(1)
-print(value)
-PY
-}
-
-require_live_contract_hash() {
-  local label=$1 id=$2 live expected
-  live=$(contract_wasm_hash_at "$id") || true
-  if [[ ! $live =~ ^[0-9a-f]{64}$ ]]; then
-    echo "could not read live wasm hash for $label at $id" >&2
-    return 1
-  fi
-  if [ "$NETWORK" = testnet ]; then
-    expected=$(manifest_template_hash "$3") || { echo "release manifest is missing template $3" >&2; return 1; }
-    if [ "$live" != "$expected" ]; then
-      echo "$label live wasm $live does not match release manifest $expected" >&2
-      return 1
-    fi
-  fi
-  printf '%s\n' "$live"
 }
 
 # Preflight the existing market.
@@ -1398,7 +1367,7 @@ loan_open_refused_late() {
 
 cancel_funded_escrow() {
   local loan=$1 reason=$2 label attempt tag escrow_var escrow buyer_key buyer reserve_var reserve
-  local maturity cancel_label usdc_before usdc_after delta old_open
+  local maturity cancel_label delta old_open
   label=$(loan_label "$loan") || return 1
   attempt_var="LOAN_${loan}_ATTEMPT"
   attempt=$(getvar "$attempt_var"); [ -n "$attempt" ] || attempt=1
@@ -1414,16 +1383,17 @@ cancel_funded_escrow() {
     D) buyer_key=$BUYER_D_KEY; buyer=$BUYER_D ;;
     I) buyer_key=$BUYER_KEY; buyer=$BUYER ;;
   esac
-  usdc_before=$(usdc_balance "$buyer") || fail "could not read buyer USDC before cancel"
   cancel_label="${label}_cancel_r${attempt}"
   row_tx "Loan $label: buyer cancel request sent for Funded escrow $escrow" "$cancel_label" \
-    invoke_with_fee_margin "${NET[@]}" --source "$buyer_key" --id "$escrow" -- cancel
+    invoke_with_fee_margin "${NET[@]}" --source "$buyer_key" --id "$escrow" -- cancel || fail "$cancel_label failed"
   check_eq "Loan $label canceled escrow status" "$(escrow_status "$escrow")" "Settled"
   check_eq "Loan $label canceled escrow USDC balance" "$(usdc_balance "$escrow")" "0"
-  usdc_after=$(usdc_balance "$buyer") || fail "could not read buyer USDC after cancel"
-  delta=$((usdc_after - usdc_before))
+  delta=$(receipt_sum "$LAST_TX" "$USDC" "$escrow" "$buyer") || fail "could not measure the reserve returned by $cancel_label"
   check_eq "Loan $label buyer reserve returned by cancel" "$delta" "$reserve"
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$attempt" "$escrow" "$old_open" "$LAST_TX" "$maturity" "$reason" >>"$CANCELLED_ATTEMPTS_FILE"
+  # A rerun can come back here before the next attempt was saved.
+  if ! grep -qF "$label	$attempt	$escrow	" "$CANCELLED_ATTEMPTS_FILE" 2>/dev/null; then
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$attempt" "$escrow" "$old_open" "$LAST_TX" "$maturity" "$reason" >>"$CANCELLED_ATTEMPTS_FILE"
+  fi
   journal cancelled_attempt loan="$label" attempt="$attempt" escrow="$escrow" openTx="$old_open" cancelTx="$LAST_TX" maturity="$maturity" reason="$reason" reserveReturned="$delta"
   print_outcome "Loan $label: buyer canceled Funded escrow $escrow ($reason) and recovered $(fmt_amt "$delta") USDC reserve in tx $LAST_TX"
   save_progress
@@ -1545,7 +1515,12 @@ execute_loan_open() {
       fi
       return 0
     fi
-    if ! open_margin_ok "$mat"; then
+    # An open that was already signed may have landed. Find out before the clock
+    # decides whether this escrow has to be canceled.
+    open_rc=0
+    resume_prior_tx "$borrow_label" || open_rc=$?
+    [ "$open_rc" -ne 2 ] || fail "could not recover $borrow_label"
+    if [ "$open_rc" -ne 0 ] && ! open_margin_ok "$mat"; then
       echo "Loan $label: safety margin before open is gone for maturity $mat; canceling Funded escrow $escrow and starting this loan again"
       journal open_margin_gone loan="$label" escrow="$escrow" maturity="$mat"
       cancel_funded_escrow "$loan" "margin_gone_before_open"
@@ -1667,6 +1642,8 @@ detect_other_settlement() {
   [[ $tx =~ ^[0-9a-f]{64}$ ]] || fail "Loan $label settlement transaction hash is invalid: '$tx'"
   [[ $ledger =~ ^[0-9]+$ ]] || fail "Loan $label settlement ledger is invalid: '$ledger'"
   [[ $caller =~ ^G[A-Z2-7]{55}$ ]] || fail "Loan $label settlement caller is invalid: '$caller'"
+  # Our own settle landed and only its reply was lost: the next start recovers it.
+  [ "$caller" != "$STRANGER" ] || fail "Loan $label was settled by our own stranger in tx $tx, but the reply was lost; run the same command again"
   setvar "LOAN_${loan}_SETTLED_BY_OTHER_TX" "$tx"
   setvar "LOAN_${loan}_SETTLED_BY_OTHER_CALLER" "$caller"
   setvar "LOAN_${loan}_SETTLED_BY_OTHER_LEDGER" "$ledger"

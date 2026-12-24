@@ -275,6 +275,7 @@ function baseRecord(): RunRecord {
       governor: "b".repeat(64),
       cover: "c".repeat(64),
       coveredEscrow: "d".repeat(64),
+      issuerController: "e".repeat(64),
     },
     accounts: {
       buyer: { address: BUYER },
@@ -416,6 +417,16 @@ function receiptsFor(
     aRepay: [
       tokenEvent(GATED, "transfer", 20n * USDC_UNIT, ESCROW_A, BORROWER),
       { contract: POOL, topics: ["withdraw_collateral", NOTE, ESCROW_A], data: nativeToScVal(1n, { type: "i128" }) },
+      tokenEvent(USDC, "transfer", 18n * USDC_UNIT, BORROWER, ESCROW_A),
+      {
+        contract: POOL,
+        topics: ["repay", USDC, ESCROW_A],
+        data: xdr.ScVal.scvVec([
+          nativeToScVal(17n * USDC_UNIT, { type: "i128" }),
+          nativeToScVal(17n * USDC_UNIT, { type: "i128" }),
+        ]),
+      },
+      tokenEvent(USDC, "transfer", 1n * USDC_UNIT, ESCROW_A, BORROWER),
       tokenEvent(USDC, "transfer", 20n * USDC_UNIT, ESCROW_A, BUYER),
     ],
     bOpen: [],
@@ -530,6 +541,7 @@ const FAKE_RELEASE_HASHES = {
   governor: "b".repeat(64),
   cover: "c".repeat(64),
   coveredEscrow: "d".repeat(64),
+  issuerController: "e".repeat(64),
 };
 
 function verifyOverrides(): Partial<VerifyDeps> {
@@ -741,14 +753,18 @@ describe("verify-demo evidence export", () => {
     expect(view.loans.A.cells.reservedCash).toBe("20 USDC");
     expect(view.loans.A.cells.borrowed).toBe("17 USDC");
     expect(view.loans.A.cells.exit).toBe("Repayment");
-    expect(view.loans.A.cells.borrowerPosition).toContain("Borrower spent 17 USDC");
+    expect(view.loans.A.cells.borrowerPosition).toBe(
+      "Borrower spent 17 USDC and repaid 17 USDC; 20 GATED was returned to the borrower, and the escrow's debt after repayment was 0 USDC.",
+    );
     expect(view.loans.A.cells.buyerExpenditure).toContain("0 USDC");
     expect(view.loans.B.cells.startingCollateral).toBe("20 GATED");
     expect(view.loans.B.cells.borrowerPosition).toBe(
       "The loan against 20 GATED was liquidated and settled; the escrow's Blend position is empty and its debt is 0 USDC.",
     );
     expect(view.loans.B.cells.bidderPosition).toBeDefined();
-    expect(view.loans.B.cells.backstopLiabilityChange).toContain("+0.00006 USDC");
+    expect(view.loans.B.cells.backstopLiabilityChange).toBe(
+      "+0.00006 USDC absorbed, moving the backstop debt from 0.00001 USDC to 0.00007 USDC, as read by the script.",
+    );
     expect(view.loans.B.cells.redemption).toContain("Redemption completed: 10 GATED");
     expect(view.loans.A.cells.bidderPosition).toBeUndefined();
     expect(view.loans.A.cells.redemption).toBeUndefined();
@@ -1015,6 +1031,26 @@ describe("verify-demo evidence export", () => {
     expect(errors.join("\n")).toContain("borrowerUsdcSpent");
   });
 
+  it("takes the repaid amount and the returned shares from the repay receipt", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-repaid-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    const record = baseRecord();
+    record.loanA = {
+      ...record.loanA!,
+      borrowerDebtBeforeRepay: String(7n * USDC_UNIT),
+      borrowerGatedBalanceBefore: String(5n * USDC_UNIT),
+      borrowerGatedBalanceAfter: String(25n * USDC_UNIT),
+    };
+    writeRunFixture(runsDir, record);
+
+    const result = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
+    expect(result.exitCode).toBe(0);
+    expect(result.evidence?.loans.A.cells.borrowerPosition?.display).toContain(
+      "repaid 17 USDC; 20 GATED was returned",
+    );
+  });
+
   it("refuses an edited buyerReserveReturned that disagrees with the checked reserve", async () => {
     tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-reserve-"));
     const runsDir = path.join(tempDir, "runs");
@@ -1219,12 +1255,27 @@ describe("verify-demo evidence export", () => {
         transactionSource: () => "archived",
         receiptEvents: () => null,
       }),
+    ).toThrow("archived Blend repay event for loan A missing");
+    const repayEvents = [
+      {
+        contract: record.contracts.pool,
+        name: "repay",
+        topics: ["repay", USDC, ESCROW_A],
+        data: [17n * USDC_UNIT, 17n * USDC_UNIT],
+      },
+    ];
+    expect(() =>
+      buildEvidence(record, report, {
+        journal: journal!,
+        transactionSource: () => "archived",
+        receiptEvents: (txHash) => (txHash === hash("aRepay") ? repayEvents : null),
+      }),
     ).toThrow("archived receipt for bidder fill transaction");
     expect(() =>
       buildEvidence(record, report, {
         journal: journal!,
         transactionSource: () => "archived",
-        receiptEvents: () => [],
+        receiptEvents: (txHash) => (txHash === hash("aRepay") ? repayEvents : []),
       }),
     ).toThrow("fill_auction NOTE lot event missing");
     const fillEvents = [
@@ -1243,7 +1294,8 @@ describe("verify-demo evidence export", () => {
       buildEvidence(record, report, {
         journal: journal!,
         transactionSource: () => "archived",
-        receiptEvents: (txHash) => (txHash.toLowerCase() === hash("bFill") ? fillEvents : []),
+        receiptEvents: (txHash) =>
+          txHash === hash("aRepay") ? repayEvents : txHash === hash("bFill") ? fillEvents : [],
       }),
     ).toThrow("withdraw_collateral NOTE event missing");
   });

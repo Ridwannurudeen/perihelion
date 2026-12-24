@@ -414,6 +414,7 @@ source "$STATE"
 
 # Refuse a market that cannot run the loans before anything is sent.
 require_demo_market || exit 1
+CONTROLLER_WASM_HASH=$(require_live_contract_hash "issuer controller" "$CONTROLLER" issuerController) || exit 1
 verify_note_executable_live || exit 1
 verify_note_reserve_live || exit 1
 if [ "$(num "$GOVERNOR" note 2>/dev/null | tr -d '"\r\n')" != "$NOTE_ADDR" ]; then
@@ -538,7 +539,7 @@ write_run_record() {
     "$POOLED_NOTES" "$POOLED_GATED" "$EXPECTED_PAYOUT" "$MIN_PAYOUT" \
     "${TITLE_OPEN_TX:-}" "${TITLE_APPROVE_TX:-}" "${TITLE_DELIVER_TX:-}" "${TITLE_SHARES:-}" \
     "$NOTE_WASM_HASH" "${GOVERNOR_WASM_HASH:-}" "${COVER_WASM_HASH:-}" "${ESCROW_WASM_HASH:-}" \
-    "${NOTE_APPLIED_TX:-}" "${GOVERNOR:-}" "$CONTROLLER" <<'PY'
+    "${NOTE_APPLIED_TX:-}" "${GOVERNOR:-}" "$CONTROLLER" "$CONTROLLER_WASM_HASH" <<'PY'
 import datetime
 import json
 import os
@@ -574,7 +575,7 @@ args = sys.argv[1:]
     debt_repaid, collateral_withdrawn, settle_max_topup,
     pooled_notes, pooled_gated, expected_payout, min_payout,
     title_open, title_approve, title_deliver, title_shares,
-    note_wasm, governor_wasm, cover_wasm, escrow_wasm, note_applied_tx, governor_addr, controller,
+    note_wasm, governor_wasm, cover_wasm, escrow_wasm, note_applied_tx, governor_addr, controller, controller_wasm,
 ) = args
 
 txs = []
@@ -617,7 +618,7 @@ record = {
     "contracts": contracts,
     "contractWasmHashes": {
         "note": note_wasm, "governor": governor_wasm, "cover": cover_wasm,
-        "coveredEscrow": escrow_wasm,
+        "coveredEscrow": escrow_wasm, "issuerController": controller_wasm,
     },
     "roles": {"holder": holder},
     "accounts": {

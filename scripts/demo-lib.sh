@@ -71,6 +71,37 @@ PY
   fi
 }
 
+manifest_template_hash() {
+  python3 - "$ROOT/deployments/release.json" "$1" <<'PY'
+import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+    value = data["templates"][sys.argv[2]]["sha256"]
+except Exception:
+    raise SystemExit(1)
+if not isinstance(value, str) or len(value) != 64:
+    raise SystemExit(1)
+print(value)
+PY
+}
+
+require_live_contract_hash() {
+  local label=$1 id=$2 live expected
+  live=$(contract_wasm_hash_at "$id") || true
+  if [[ ! $live =~ ^[0-9a-f]{64}$ ]]; then
+    echo "could not read live wasm hash for $label at $id" >&2
+    return 1
+  fi
+  if [ "$NETWORK" = testnet ]; then
+    expected=$(manifest_template_hash "$3") || { echo "release manifest is missing template $3" >&2; return 1; }
+    if [ "$live" != "$expected" ]; then
+      echo "$label live wasm $live does not match release manifest $expected" >&2
+      return 1
+    fi
+  fi
+  printf '%s\n' "$live"
+}
+
 # The deployment file that carries the latest run for this market
 demo_state_json() {
   if [ "$NETWORK" = testnet ]; then

@@ -60,16 +60,26 @@ export function demoStepEnvelopes(passphrase: string, ids: DemoStepIds) {
       address(ids.bidder),
       request(type, target),
     ]);
+  // Both fixture loans: 20 USDC reserve, 20 GATED collateral, 17 USDC borrowed.
+  const openLoan = (): string =>
+    call(ids.buyer, ids.cover, "open_loan", [
+      address(ids.borrower),
+      address(ids.buyer),
+      i128(200_000_000n),
+      nativeToScVal(1_798_000_000n, { type: "u64" }),
+    ]);
+  const borrow = (escrow: string): string =>
+    call(ids.borrower, escrow, "open", [i128(200_000_000n), i128(170_000_000n)]);
   const authorize = (escrow: string): string =>
     call(ids.buyer, ids.controller, "authorize_escrow", [address(ids.cover), address(escrow)]);
   return {
-    aOpen: call(ids.buyer, ids.cover, "open_loan"),
+    aOpen: openLoan(),
     aAuthorize: authorize(ids.escrowA),
-    aBorrow: call(ids.borrower, ids.escrowA, "open"),
+    aBorrow: borrow(ids.escrowA),
     aRepay: call(ids.borrower, ids.escrowA, "repay"),
-    bOpen: call(ids.buyer, ids.cover, "open_loan"),
+    bOpen: openLoan(),
     bAuthorize: authorize(ids.escrowB),
-    bBorrow: call(ids.borrower, ids.escrowB, "open"),
+    bBorrow: borrow(ids.escrowB),
     priceDrop: call(ids.admin, ids.oracle, "set_price_stable", [
       xdr.ScVal.scvVec([i128(100n), i128(90n)]),
     ]),

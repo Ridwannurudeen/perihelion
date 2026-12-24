@@ -10,6 +10,7 @@ import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { errorMessage } from "./logger.js";
 import {
+  blendRepaidAmount,
   createVerifyDeps,
   decodeTransactionMeta,
   listRuns,
@@ -387,9 +388,18 @@ export function buildEvidence(
       `cannot build verified evidence: loanA.borrowerUsdcSpent ${String(loanA.borrowerUsdcSpent)} does not match borrower USDC balance delta ${aSpent}`,
     );
   }
-  const aGatedAfter = formatAmount(loanA.borrowerGatedBalanceAfter, "GATED");
-  const aDebtBefore = formatAmount(loanA.borrowerDebtBeforeRepay, "USDC");
-  if (aSpent && aGatedAfter && aDebtBefore) {
+  // What came back and what was repaid come from the repay receipt.
+  const aGatedReturned = formatAmount(loanA.collateral, "GATED");
+  const aRepaid = blendRepaidAmount(
+    (aRepayHash === null ? null : context.receiptEvents(aRepayHash)) ?? [],
+    record.contracts.pool,
+    record.contracts.usdc,
+    loanA.escrow,
+  );
+  if (aSpent && aGatedReturned) {
+    if (aRepaid === null) {
+      throw new Error("cannot build verified evidence: archived Blend repay event for loan A missing");
+    }
     const aEscrowDebtAfter = formatAmount(loanA.escrowDebtAfter, "USDC");
     if (aEscrowDebtAfter === null) {
       throw new Error("cannot build verified evidence: loanA.escrowDebtAfter missing");
@@ -401,7 +411,7 @@ export function buildEvidence(
       cellsA,
       "borrowerPosition",
       observation(
-        `Borrower spent ${aSpent} and repaid ${aDebtBefore}; ${aGatedAfter} was returned to the borrower, and the escrow's debt after repayment was ${aEscrowDebtAfter}.`,
+        `Borrower spent ${aSpent} and repaid ${formatAmount(aRepaid.toString(), "USDC")}; ${aGatedReturned} was returned to the borrower, and the escrow's debt after repayment was ${aEscrowDebtAfter}.`,
         borrowerPositionSource,
       ),
     );
@@ -537,7 +547,7 @@ export function buildEvidence(
       cellsB,
       "backstopLiabilityChange",
       observation(
-        `${signed} absorbed, moving the backstop debt from ${bBackstopBefore} to ${bBackstopAfter}.`,
+        `${signed} absorbed, moving the backstop debt from ${bBackstopBefore} to ${bBackstopAfter}, as read by the script.`,
         sourceOf(report, "loan_b_backstop"),
       ),
     );

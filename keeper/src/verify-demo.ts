@@ -763,7 +763,10 @@ export function expectedWasmIdentities(record: RunRecord): WasmIdentityTarget[] 
         escrowA === record.loanA?.escrow ? escrowA : null,
         escrowB === record.loanB?.escrow ? escrowB : null,
       ];
-  for (const name of REQUIRED_WASM_NAMES) {
+  // Runs on a market with an issuer controller name it, so its code is checked too.
+  const demoNames =
+    record.contracts.issuerController === undefined ? REQUIRED_WASM_NAMES : ISSUER_WASM_NAMES;
+  for (const name of demoNames) {
     const rawExpected = record.contractWasmHashes?.[name];
     const expected =
       typeof rawExpected === "string" && /^[0-9a-f]{64}$/.test(rawExpected)
@@ -908,6 +911,24 @@ export interface VerifyDeps {
     record: RunRecord,
     holder: string,
   ) => Promise<{ holder: string; amount: bigint; minPayout: bigint; readyLedger: number } | null>;
+}
+
+/** USDC that Blend's one repay event for this escrow says was repaid. */
+export function blendRepaidAmount(
+  events: readonly DecodedEvent[],
+  pool: string,
+  usdc: string,
+  escrow: string,
+): bigint | null {
+  const repays = events.filter(
+    (event) =>
+      event.contract === pool &&
+      event.name === "repay" &&
+      event.topics[1] === usdc &&
+      event.topics[2] === escrow,
+  );
+  const data = repays.length === 1 ? repays[0].data : null;
+  return Array.isArray(data) && typeof data[0] === "bigint" ? data[0] : null;
 }
 
 interface ParsedRedeemRequestEvent {
@@ -1551,15 +1572,41 @@ export async function verifyRunRecord(
         borrowerUsdcBefore !== null && borrowerUsdcAfter !== null
           ? borrowerUsdcBefore - borrowerUsdcAfter
           : null;
+      const repaid = blendRepaidAmount(
+        repayEvents,
+        record.contracts.pool,
+        record.contracts.usdc,
+        loanA.escrow,
+      );
+      const usdcFromBorrower =
+        sumTransfers(
+          repayMovements,
+          record.contracts.usdc,
+          (movement) =>
+            movement.kind === "transfer" &&
+            movement.from === borrowerAddress &&
+            movement.to === loanA.escrow,
+        ) -
+        sumTransfers(
+          repayMovements,
+          record.contracts.usdc,
+          (movement) =>
+            movement.kind === "transfer" &&
+            movement.from === loanA.escrow &&
+            movement.to === borrowerAddress,
+        );
       add(
         "loan_a_borrower_usdc",
         borrowerDebtBefore !== null &&
           borrowerDebtBefore > 0n &&
           borrowerSpent !== null &&
-          borrowerSpent >= borrowerDebtBefore &&
+          repaid !== null &&
+          repaid >= borrowerDebtBefore &&
+          borrowerSpent === repaid &&
+          borrowerSpent === usdcFromBorrower &&
           borrowerSpent <= BigInt(loanA.borrowerRepayMax ?? loanA.borrowerUsdcBalanceBefore ?? "0"),
         "observed",
-        `borrower USDC spent=${String(borrowerSpent)} debt before repay=${String(borrowerDebtBefore)} max=${String(loanA.borrowerRepayMax)} (limit was balance before repay)`,
+        `borrower USDC spent=${String(borrowerSpent)} debt before repay=${String(borrowerDebtBefore)}; repay receipt: Blend repay event=${String(repaid)}, net USDC borrower->escrow=${usdcFromBorrower}; max=${String(loanA.borrowerRepayMax)} (limit was balance before repay)`,
       );
     }
   } else {
@@ -1900,8 +1947,17 @@ export async function verifyRunRecord(
       }
     };
     for (const [name, loan] of [["loan A", loanA], ["loan B", loanB]] as const) {
-      checkCall(`${name} open`, loan.openTx, buyerAddress, cover, "open_loan", () =>
-        returns(loan.openTx, loan.escrow),
+      checkCall(
+        `${name} open`,
+        loan.openTx,
+        buyerAddress,
+        cover,
+        "open_loan",
+        (args) =>
+          args[0] === borrowerAddress &&
+          args[1] === buyerAddress &&
+          args[2] === parseAmount(loan.reserve) &&
+          returns(loan.openTx, loan.escrow),
       );
       checkCall(
         `${name} authorize escrow`,
@@ -1914,7 +1970,15 @@ export async function verifyRunRecord(
           args[1] === loan.escrow &&
           authorizes(loan.authorizeEscrowTx, loan.escrow),
       );
-      checkCall(`${name} borrow`, loan.openBorrowTx, borrowerAddress, loan.escrow, "open");
+      checkCall(
+        `${name} borrow`,
+        loan.openBorrowTx,
+        borrowerAddress,
+        loan.escrow,
+        "open",
+        (args) =>
+          args[0] === parseAmount(loan.collateral) && args[1] === parseAmount(loan.borrow),
+      );
     }
     checkCall("loan A repay", loanA.repayTx, borrowerAddress, loanA.escrow, "repay");
     // The run record does not name the account that sends the price and auction calls.
@@ -1991,7 +2055,7 @@ export async function verifyRunRecord(
       problems.length === 0 && missing.length === 0,
       missing.length === 0 ? "archived" : "unavailable",
       problems.length === 0 && missing.length === 0
-        ? "every recorded loan transaction is the call its label names, from the recorded sender and in order; the buyer authorized both escrows through the issuer controller, and the bidder was authorized on GATED only after its auction fill"
+        ? "every recorded loan transaction is the call its label names, with the recorded reserve, collateral and borrowed amount, from the recorded sender and in order; the buyer authorized both escrows through the issuer controller, and the bidder was authorized on GATED only after its auction fill"
         : [...problems, ...missing].slice(0, 6).join("; "),
     );
   }
