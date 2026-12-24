@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """Write the paid-buyer part of the loan evidence page from a finished run.
 
-  export_quote_loans.py RUN_DIR [--state FILE] > quote-part.json
-  export_quote_loans.py RUN_DIR [--state FILE] --check PAGE_FILE
+  export_quote_loans.py RUN_DIR [--state FILE] [--basic] > quote-part.json
+  export_quote_loans.py RUN_DIR [--state FILE] [--basic] --check PAGE_FILE
 
-The run is verified against the network first. The output holds the two parts
+The run is verified against the network first, and nothing is written when the
+network no longer serves the metadata of a transaction. Public RPC keeps it for
+about 7 days, so export within that time and keep the output. The output holds the two parts
 the page's file needs, `verifier.quote` and `quoteLoans` (docs/quote-loans-format.md
 in the site branch). `checks` counts the transactions that match the network.
 The price at which a loan can be liquidated comes from the pool's own factors.
 
-The amounts are the USDC and the shares each party received or gave, as separate
-movements read from the transactions. They are never valued: a figure that
-prices the shares belongs in a field of its own that names the price, as
-`results` in run.json does (`cash` and `shares`, then `value` at `sharePrice`).
+The amounts in `net` are the USDC and the shares each party received or gave, as
+separate movements read from the transactions. They are never valued there:
+`valuations` does that, each at a price it names.
+
+--basic leaves out the fields that the page's parser of 24 December 2026
+(site branch 968ce47) refuses: FULL_ONLY below, and `priceTx`.
 
 --check refuses a page file whose figures are not exactly the ones this run
 gives, for example cash that already includes the value of the shares.
@@ -26,6 +30,13 @@ sys.dont_write_bytecode = True
 import verify_quote_loans as vq  # noqa: E402
 
 ENDINGS = {"repaid": "q1", "liquidated": "q2", "frozen": "q3", "clawback": "q4"}
+FULL_ONLY = ("lockedSeconds", "closed", "untilUnfreeze", "failedAttempts")
+VALUED = {
+    "repaid": ("after the repayment",),
+    "liquidated": ("mock price when the auction began", "after the mock price was put back"),
+    "frozen": ("after the unfreeze",),
+    "clawback": ("at the price when the shares were taken back",),
+}
 PARTIES = {"borrower": "Borrower", "buyer": "Buyer", "lenders": "Lenders", "issuer": "Issuer"}
 
 
@@ -51,10 +62,21 @@ def takeover_price(run, network):
     return "0.%05d" % (vq.LOAN * vq.ONE * vq.ONE * 10**5 // (vq.SHARES * c_factor * l_factor))
 
 
-def page_part(run, figures, takeover):
+def closer(run, loan):
+    """Who sent the transaction that closed the loan."""
+    if loan["closedBy"] == loan["borrower"]:
+        return "borrower"
+    return "stranger" if loan["closedBy"] == run.stranger else "outsider"
+
+
+def page_part(run, figures, takeover, basic=False):
     loans = {}
+    # Q1, Q3 and Q4 opened after the last price change, so it set their price too.
+    changes = figures["q2"]["priceChanges"]
+    restored = changes[-1]["tx"]
+    dropped = [c["tx"] for c in changes if c["ledger"] < figures["q2"]["auctionLedger"]][-1]
     for ending, name in ENDINGS.items():
-        loan = figures[name]
+        loan, steps = figures[name], run.record["loans"][name]["steps"]
         # The token amounts are the same in every valuation of a loan.
         result = loan["results"][0]
         net = {party: {"label": label, "amounts": {"USDC": decimal(result[party]["cash"]),
@@ -64,14 +86,41 @@ def page_part(run, figures, takeover):
             "fee": {"amount": decimal(loan["fee"]), "unit": "USDC"},
             "daysQuoted": loan["daysQuoted"],
             "daysHeld": loan["daysHeld"],
+            "heldSeconds": loan["heldSeconds"],
+            "lockedSeconds": loan["lockedSeconds"],
+            "feePaid": {"at": loan["openedAt"], "txHash": steps["draw"]},
+            "closed": {"at": loan["closedAt"], "txHash": steps["close"], "by": closer(run, loan)},
             "net": net,
+            "valuations": [
+                {"sharePrice": "%.2f" % (int(valued["sharePrice"]) / vq.PRICE_ONE), "when": when,
+                 "priceTx": dropped if int(valued["sharePrice"]) == vq.PRICE_DROP else restored,
+                 "values": {party: decimal(valued[party]["value"]) for party in PARTIES}}
+                for valued, when in zip(loan["results"], VALUED[ending])],
+            "failedAttempts": [{"attempt": a["attempt"], "reason": a["reason"], "txHash": a["closeTx"]}
+                               for a in loan["failedAttempts"]],
             "totals": {unit: decimal(sum(int(result[party][kind]) for party in PARTIES))
                        for unit, kind in (("USDC", "cash"), ("GATED", "shares"))},
         }
+        if name == "q3":
+            loans[ending]["untilUnfreeze"] = {"USDC": decimal(loan["buyerCashUntilUnfreeze"]),
+                                              "frozenShares": decimal(loan["collateral"])}
+        if basic:
+            for field in FULL_ONLY:
+                loans[ending].pop(field, None)
+            for valued in loans[ending]["valuations"]:
+                del valued["priceTx"]
     checks = {"passed": len(run.txs), "total": len(run.txs)}
     return {"verifier": {"quote": {"run": run.record["run"], "result": "PASS", "offline": False, "checks": checks}},
             "quoteLoans": {"terms": {"reserve": {"amount": decimal(vq.RESERVE), "unit": "USDC"}, "sharePrice": "1.00",
                                      "takeoverPrice": takeover}, "loans": loans}}
+
+
+def export(run_dir, state, network, basic=False):
+    """The page's part of a run whose every transaction was compared in full."""
+    run, figures, without_meta = vq.verify_run(run_dir, state, network)
+    vq.check(not without_meta, "the network no longer serves the metadata of %d of %d transactions, so pool balances "
+             "and the freeze cannot be compared. Use the export made within 7 days of the run." % (without_meta, len(run.txs)))
+    return page_part(run, figures, takeover_price(run, network), basic)
 
 
 def check_page(page, part):
@@ -92,11 +141,10 @@ def main():
     parser.add_argument("run_dir")
     parser.add_argument("--state", help="market file to compare the run with")
     parser.add_argument("--check", metavar="PAGE_FILE", help="compare a page file with the run instead of writing")
+    parser.add_argument("--basic", action="store_true", help="leave out the fields the page does not know yet")
     args = parser.parse_args()
     try:
-        network = vq.network_of(args.run_dir)
-        run, figures, _ = vq.verify_run(args.run_dir, args.state, network)
-        part = page_part(run, figures, takeover_price(run, network))
+        part = export(args.run_dir, args.state, vq.network_of(args.run_dir), args.basic)
         if args.check:
             with open(args.check, encoding="utf-8") as f:
                 check_page(json.load(f), part)

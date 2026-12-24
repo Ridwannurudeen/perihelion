@@ -3,6 +3,9 @@
 
   test_verify_quote_loans.py RUN_DIR MARKET_FILE
 
+The cases about a hidden failed attempt need a run that has one. They are
+listed as SKIP when it has none.
+
 Each case changes a copy of the run the way a careful forger would: the
 transaction is edited, encoded again, given its new hash, and the record points
 to it. Each case also names the reason it must be refused for, so a case cannot
@@ -95,11 +98,15 @@ class Copy:
 class OriginalNetwork:
     """Answers like Horizon and RPC, from the unaltered run."""
 
-    def __init__(self, extra=None, without_meta=False):
+    def __init__(self, extra=None, without_meta=False, shuffled=False, outside=()):
         self.extra = extra
         self.without_meta = without_meta
+        self.shuffled = shuffled
         with open(os.path.join(RUN_DIR, "run.json"), encoding="utf-8") as f:
             self.record = json.load(f)
+        self.sent = [self.horizon_tx(t["hash"]) for t in self.record["txs"]]
+        self.sent += list(outside)
+        self.sent.sort(key=lambda tx: tx["ledger"])
 
     def receipt(self, tx_hash):
         path = os.path.join(RUN_DIR, "receipts", tx_hash + ".json")
@@ -107,30 +114,48 @@ class OriginalNetwork:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
 
+    def horizon_tx(self, tx_hash):
+        r = self.receipt(tx_hash)
+        envelope = vq.decode("TransactionEnvelope", r["envelopeXdr"])
+        return {
+            "hash": r["hash"],
+            "successful": True,
+            "ledger": r["ledger"],
+            "created_at": r["createdAt"],
+            "envelope_xdr": r["envelopeXdr"],
+            "result_xdr": r["resultXdr"],
+            "source_account": tx_of(envelope)["source_account"],
+            "paging_token": str(r["ledger"] << 32 | 4096),
+        }
+
     def horizon_json(self, path):
         parts = path.split("?")[0].strip("/").split("/")
         if parts[0] == "transactions":
-            r = self.receipt(parts[1])
-            return {
-                "hash": r["hash"],
-                "successful": True,
-                "ledger": r["ledger"],
-                "created_at": r["createdAt"],
-                "envelope_xdr": r["envelopeXdr"],
-                "result_xdr": r["resultXdr"],
-            }
+            return self.horizon_tx(parts[1])
         if len(parts) == 2:
             return {"balances": []}
-        extra = [{"source_account": parts[1], "hash": self.extra}] if self.extra else []
-        return {"_embedded": {"records": extra}}
+        after = int(path.split("cursor=")[1] or 0)
+        page = [
+            tx
+            for tx in self.sent
+            if tx["source_account"] == parts[1] and int(tx["paging_token"]) > after
+        ]
+        if self.extra:
+            page.append(
+                dict(self.sent[0], source_account=parts[1], hash=self.extra)
+            )
+        return {"_embedded": {"records": page}}
 
     def rpc_result(self, method, params):
         if self.without_meta:
             return {"status": "NOT_FOUND"}
-        return {
-            "status": "SUCCESS",
-            "resultMetaXdr": self.receipt(params["hash"])["resultMetaXdr"],
-        }
+        meta = self.receipt(params["hash"])["resultMetaXdr"]
+        if self.shuffled:
+            value = vq.decode("TransactionMeta", meta)
+            for op in value["v4"]["operations"]:
+                op["changes"].reverse()
+            meta = vq.encode("TransactionMeta", value)
+        return {"status": "SUCCESS", "resultMetaXdr": meta}
 
     def contract(self, address):
         for loan in self.record["figures"].values():
@@ -147,6 +172,7 @@ class OriginalNetwork:
         return vq.CONTRACT_HASHES[name], {}
 
 
+page.takeover_price = lambda run, network: "0.99415"
 vq.contract_state = lambda network, address: network.contract(address)
 
 cases = []
@@ -391,7 +417,25 @@ def _(run):
     run.forge(run.step("q3", "unfreeze"), "resultMetaXdr", edit)
 
 
-@case("issuer action that no loan mentions", "unlisted call of set_authorized")
+@case("quote still allowed to hold shares at the end", "Q4: steps")
+def _(run):
+    unlist(run, [run.record["loans"]["q4"]["steps"].pop("revoke")])
+
+
+case("approval withdrawn by the stranger", "Q4: end of the quote's approval: sender")(
+    sent_by("q4", "revoke", "stranger")
+)
+
+
+@case("approval given again instead of withdrawn", "Q4: end of the quote's approval")
+def _(run):
+    def edit(envelope):
+        host(envelope)["invoke_contract"]["args"][1] = {"bool": True}
+
+    run.forge(run.step("q4", "revoke"), "envelopeXdr", edit)
+
+
+@case("issuer action that no loan mentions", "set_authorized in")
 def _(run):
     unfreeze = run.step("q3", "unfreeze")
     shutil.copy(run.path(unfreeze), run.path(unfreeze) + ".kept")
@@ -542,6 +586,71 @@ def _(run):
     run.record["accounts"]["stranger"] = run.record["accounts"]["provider"]
 
 
+@case("another funding account", "funding")
+def _(run):
+    run.record["roles"]["holder"] = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+
+
+@case("a fifth loan in the figures", "loans in the figures")
+def _(run):
+    run.record["figures"]["q5"] = run.record["figures"]["q1"]
+
+
+# A failed attempt. FAILED is one that was drawn, or None.
+def failed_attempt():
+    with open(os.path.join(RUN_DIR, "run.json"), encoding="utf-8") as f:
+        loans = json.load(f)["loans"]
+    for name, loan in loans.items():
+        for index, attempt in enumerate(loan["failedAttempts"]):
+            if "draw" in attempt["steps"]:
+                return name, index
+    return None
+
+
+FAILED = failed_attempt()
+
+
+def unlist(run, hashes):
+    run.record["txs"] = [t for t in run.record["txs"] if t["hash"] not in hashes]
+
+
+if FAILED:
+    name, index = FAILED
+
+    @case("failed attempt and the issuer's part of it left out", "failed attempts", True)
+    def _(run):
+        gone = run.record["loans"][name]["failedAttempts"].pop(index)
+        run.record["figures"][name]["failedAttempts"].pop(index)
+        unlist(run, [gone["steps"]["authorize"]])
+
+    @case("quote of a failed attempt still allowed to hold shares", "approval was not withdrawn")
+    def _(run):
+        unlist(run, [run.record["loans"][name]["failedAttempts"][index]["steps"].pop("revoke")])
+
+    def never_made(run):
+        attempt = run.record["loans"][name]["failedAttempts"][index]
+        steps = attempt["steps"]
+        attempt.update(steps={}, reason="quote_never_made")
+        run.record["figures"][name]["failedAttempts"][index].update(
+            quote=None, reason="quote_never_made"
+        )
+        return steps
+
+    @case("failed loan shown as a quote that was never made", "is no step of a loan")
+    def _(run):
+        never_made(run)
+
+    @case("the same with its transactions left out", "leaves out transaction", True)
+    def _(run):
+        unlist(run, never_made(run).values())
+
+    @case("failed attempt with another reason", "reason")
+    def _(run):
+        for part in ("loans", "figures"):
+            attempt = run.record[part][name]["failedAttempts"][index]
+            attempt["reason"] = "the network was slow"
+
+
 case("run that is not finished", "status")(
     lambda run: run.record.update(status="running")
 )
@@ -572,6 +681,10 @@ def main():
     accepted("the real run, offline")
     accepted("the real run, compared with the network", OriginalNetwork())
     accepted(
+        "the real run, from an RPC that lists the changes in another order",
+        OriginalNetwork(shuffled=True),
+    )
+    accepted(
         "the real run, after the network dropped its metadata",
         OriginalNetwork(without_meta=True),
     )
@@ -596,6 +709,71 @@ def main():
             "refused: transaction of a run account left out (%s)" % str(error)[:150],
         )
     shutil.rmtree(run.dir)
+
+    # Transactions of the issuer and the price admin that the record leaves out.
+    def outside(step_hash, args, ledgers_after_run=0):
+        """The network's copy of a step, sent again with other arguments."""
+        network = OriginalNetwork()
+        tx = network.horizon_tx(step_hash)
+        envelope = vq.decode("TransactionEnvelope", tx["envelope_xdr"])
+        call = host(envelope)["invoke_contract"]
+        call["args"] = [new or old for new, old in zip(args, call["args"])]
+        tx_of(envelope)["operations"][0]["body"]["invoke_host_function"]["auth"] = []
+        ledger = tx["ledger"] + 1
+        if ledgers_after_run:
+            ledger = network.sent[-1]["ledger"] + ledgers_after_run
+        tx.update(
+            hash="e" * 64,
+            ledger=ledger,
+            paging_token=str(ledger << 32 | 4096),
+            envelope_xdr=vq.encode("TransactionEnvelope", envelope),
+        )
+        return OriginalNetwork(outside=[tx])
+
+    real = Copy()
+    drop, freeze = real.record["priceChanges"][0], real.step("q3", "freeze")
+    contracts = real.record["contracts"]
+    shutil.rmtree(real.dir)
+    other_loan = [{"address": vq.qt.contract(b"\7" * 32)}, None]
+    for name, network, reason in (
+        ("price change left out", outside(drop, [None]), "leaves out"),
+        ("freeze of a loan of the run left out", outside(freeze, [None, None]), "leaves out"),
+        (
+            "freeze of the whole cover left out",
+            outside(freeze, [{"address": contracts["cover"]}, None]),
+            "leaves out",
+        ),
+    ):
+        run = Copy()
+        try:
+            run.verify(network)
+            report(False, "refused: %s (it was accepted)" % name)
+        except vq.VerifyError as error:
+            report(reason in str(error), "refused: %s (%s)" % (name, str(error)[:150]))
+        shutil.rmtree(run.dir)
+    accepted(
+        "the real run, while the issuer freezes another loan of the market",
+        outside(freeze, other_loan),
+    )
+    accepted(
+        "the real run, with a price change after its end", outside(drop, [None], 1)
+    )
+
+    # Once the network has dropped the metadata, nothing may be exported.
+    def exported(network):
+        run = Copy()
+        try:
+            run.verify()
+            page.export(run.dir, run.state, network)
+            return ""
+        except vq.VerifyError as error:
+            return str(error)
+        finally:
+            shutil.rmtree(run.dir)
+
+    report(exported(OriginalNetwork()) == "", "exported: the real run")
+    message = exported(OriginalNetwork(without_meta=True))
+    report("metadata" in message, "not exported without its metadata (%s)" % message)
 
     # The page shows cash and shares as separate movements.
     run = Copy()
@@ -678,6 +856,8 @@ def main():
         "was open during" in prices([(10, drop), (15, one)], others=[14]),
         "refused: another loan open during a price change",
     )
+    if not FAILED:
+        print("SKIP  4 cases about a failed attempt: this run has none")
     print("%d failed" % failures)
     return 1 if failures else 0
 

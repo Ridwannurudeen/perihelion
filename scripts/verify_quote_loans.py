@@ -18,6 +18,8 @@ not proof.
 
 --loan checks one finished loan of a run that is still going.
 --write stores the figures in run.json (demo-quote.sh does this at the end).
+--unlisted-prices prints the price changes the admin sent during the run that
+the record does not list, for example one sent by hand.
 """
 import argparse
 import base64
@@ -63,6 +65,8 @@ MARKET = {
 # Seconds before the due time in which Q3 is frozen, and the least time by
 # which Q1 is repaid early. Fixed for the public run.
 PUBLIC_WINDOWS = {"freezeFrom": 3600, "freezeUntil": 1800, "repayUntil": 1800}
+# demo-quote.sh gives a window up this long before it ends.
+SEND_MARGIN = 300
 
 ONE = 10**7
 RESERVE = 860 * ONE
@@ -72,10 +76,10 @@ PRICE_ONE = 10**14
 PRICE_DROP = 9 * 10**13
 LOANS = ("q1", "q2", "q3", "q4")
 STEPS = {
-    "q1": ("deploy", "authorize", "draw", "close", "release"),
-    "q2": ("deploy", "authorize", "draw", "auction", "close", "release"),
-    "q3": ("deploy", "authorize", "draw", "freeze", "close", "release_cash", "unfreeze", "release_shares"),
-    "q4": ("deploy", "authorize", "draw", "clawback", "close", "release"),
+    "q1": ("deploy", "authorize", "draw", "close", "release", "revoke"),
+    "q2": ("deploy", "authorize", "draw", "auction", "close", "release", "revoke"),
+    "q3": ("deploy", "authorize", "draw", "freeze", "close", "release_cash", "unfreeze", "release_shares", "revoke"),
+    "q4": ("deploy", "authorize", "draw", "clawback", "close", "release", "revoke"),
 }
 ACCOUNTS = ("provider", "stranger", "q1Borrower", "q2Borrower", "q3Borrower", "q4Borrower")
 
@@ -366,14 +370,51 @@ def results(run, terms, hashes, price, label):
     return out
 
 
+def failure_reason(run, name, terms, steps):
+    """Why an attempt does not count, worked out from its transactions."""
+    what = name.upper()
+    maturity = terms["maturity"]
+    if "draw" not in steps:
+        cancel = run.tx(steps["cancel"])
+        cancel.require_call("%s: cancel" % what, run.provider, terms["quote"], "cancel", [])
+        check(cancel.time >= terms["expiry"] - SEND_MARGIN, "%s: the quote was cancelled before it expired" % what)
+        return "quote_expired"
+    close = run.tx(steps["close"])
+    late = {"q1": maturity - run.windows["repayUntil"], "q2": maturity,
+            "q3": maturity - run.windows["freezeUntil"], "q4": maturity}[name]
+    if name == "q1" and close.source != terms["borrower"] and close.time < late - SEND_MARGIN:
+        return "closed_by_somebody_else"
+    # Q3 and Q4 fail when the issuer acts too late, the others when the loan is
+    # still open at the end of the window.
+    act = {"q3": ("freeze", "set_authorized", [terms["escrow"], False]),
+           "q4": ("clawback", "clawback", [terms["escrow"], SHARES])}.get(name)
+    if act and act[0] in steps:
+        tx = run.tx(steps[act[0]])
+        tx.require_call("%s: %s" % (what, act[0]), run.issuer, run.market["issuerController"], act[1], act[2])
+        check(tx.time >= late, "%s: a failed attempt, but its %s was in time" % (what, act[0]))
+    else:
+        check(close.time >= late - SEND_MARGIN, "%s: a failed attempt, but it was closed before its window ended" % what)
+    return {"q1": "repay_window_missed", "q2": "liquidation_window_missed", "q3": "freeze_window_missed",
+            "q4": "take_back_window_missed"}[name]
+
+
+def verify_revoke(run, what, quote, steps):
+    revoke = run.tx(steps["revoke"])
+    revoke.require_call("%s: end of the quote's approval" % what, run.issuer, run.market["issuerController"],
+                        "set_authorized", [quote, False])
+    check_eq("%s: last step" % what, max(steps.values(), key=lambda h: run.tx(h).ledger), steps["revoke"])
+
+
 def verify_failed_attempt(run, name, attempt):
     """A loan that missed its window must be closed, with nothing left inside."""
     what = "%s attempt %s" % (name.upper(), attempt["attempt"])
     steps = attempt["steps"]
-    out = {"attempt": attempt["attempt"], "reason": attempt["reason"], "quote": None}
+    out = {"attempt": attempt["attempt"], "reason": attempt["reason"], "quote": None, "escrow": None, "closeTx": None}
     if "deploy" not in steps:
         check_eq("%s: steps of a quote that was never made" % what, steps, {})
+        check_eq("%s: reason" % what, attempt["reason"], "quote_never_made")
         return out
+    check(set(steps) <= set(STEPS[name]) | {"cancel", "release", "unfreeze"}, "%s has unknown steps" % what)
     terms = loan_terms(run, name, attempt["attempt"], steps)
     if "draw" in steps:
         check("close" in steps and "release" in steps, "%s was not closed and released" % what)
@@ -381,10 +422,14 @@ def verify_failed_attempt(run, name, attempt):
     else:
         check("cancel" in steps, "%s was not cancelled" % what)
         check(run.tx(steps["cancel"]).named(terms["quote"], "quote_cancelled"), "%s was not cancelled" % what)
+    if "authorize" in steps:
+        check("revoke" in steps, "%s: the quote's approval was not withdrawn" % what)
+        verify_revoke(run, what, terms["quote"], steps)
     for token in ("usdc", "gated"):
         check_eq("%s: %s left in its contracts" % (what, token),
                  flow(run, steps.values(), [terms["quote"], terms["escrow"]], run.market[token]), 0)
-    out["quote"] = terms["quote"]
+    check_eq("%s: reason" % what, attempt["reason"], failure_reason(run, name, terms, steps))
+    out.update(quote=terms["quote"], escrow=terms["escrow"], closeTx=steps.get("close") or steps["cancel"])
     return out
 
 
@@ -423,8 +468,11 @@ def verify_loan(run, name):
     order = [txs[step].ledger for step in STEPS[name]]
     check(all(a < b for a, b in zip(order, order[1:])), "%s: steps are out of order: %r" % (what, order))
     figures = {}
+    check_eq("%s: numbers of the failed attempts" % what, [a["attempt"] for a in loan["failedAttempts"]],
+             list(range(1, loan["attempt"])))
 
     txs["authorize"].require_call("%s: approval of the quote" % what, run.issuer, controller, "set_authorized", [quote, True])
+    verify_revoke(run, what, quote, steps)
 
     draw = txs["draw"]
     draw.require_call("%s: draw" % what, borrower, quote, "draw", [SHARES, LOAN, escrow])
@@ -524,7 +572,8 @@ def verify_loan(run, name):
         fee=str(terms["fee"]), quotedAt=iso(quoted), quoteExpiresAt=iso(terms["expiry"]), dueAt=iso(maturity),
         openedAt=draw.at, openedLedger=draw.ledger, closedAt=close.at, closedLedger=close.ledger, closedBy=close.source,
         closedByOther=name != "q1" and close.source != run.stranger, daysQuoted=qt.days(quoted, maturity),
-        daysHeld=max(1, -(-held_seconds // qt.DAY)), heldSeconds=held_seconds, debtAtClose=str(debt),
+        daysHeld=max(1, -(-held_seconds // qt.DAY)), heldSeconds=held_seconds,
+        lockedSeconds=txs[releases[0][0]].time - quoted, debtAtClose=str(debt),
         interest=str(debt - LOAN), unusedReserve=str(RESERVE - debt), poolCashBeforeClose=str(pool_before["amount"]),
         poolCashAfterClose=str(pool_after["amount"]), results=nets,
         failedAttempts=[verify_failed_attempt(run, name, a) for a in loan["failedAttempts"]])
@@ -540,15 +589,23 @@ def verify_all_transactions(run):
     check_eq("transactions used for one step only", len(set(steps)), len(steps))
     missing = set(steps) - set(listed)
     check(not missing, "transactions missing from the list: %s" % sorted(missing))
+    funded = 0
     for tx_hash in listed:
         tx = run.tx(tx_hash)
-        if tx.call and tx.call[0] in (m["oracle"], m["issuerController"]):
-            check(tx_hash in steps, "unlisted call of %s in %s" % (tx.call[1], tx_hash))
+        if tx.call or tx.deploy:
+            check(tx_hash in steps, "%s in %s is no step of a loan" % (tx.call[1] if tx.call else "the deploy", tx_hash))
+        for op in tx.operations:
+            payment = op["body"].get("payment")
+            if payment and payment["destination"] in run.accounts.values():
+                payer = run.issuer if run.issuer in json.dumps(payment["asset"]) else record["roles"]["holder"]
+                check_eq("sender of the funding payment %s" % tx_hash, tx.source, payer)
+                funded += payer != run.issuer
         for change in tx.changes:
             for entry in change.values():
                 line = (entry.get("data") or {}).get("trustline") if isinstance(entry, dict) else None
                 if line and line["account_id"] == run.stranger and run.issuer in json.dumps(line["asset"]):
                     check(not line["flags"] & 1, "the stranger is authorized on the shares")
+    check(funded, "no funding payment comes from the recorded holder")
     # Events of the shares name their issuer.
     asset = run.tx(record["loans"]["q1"]["steps"]["draw"]).named(m["gated"], "transfer")[0]["topics"][3]
     check_eq("issuer of the shares", asset.split(":")[-1], run.issuer)
@@ -594,6 +651,9 @@ def network_of(run_dir):
 def without_diagnostics(meta_xdr):
     meta = decode("TransactionMeta", meta_xdr)
     meta["v4"].pop("diagnostic_events", None)
+    # RPC nodes list the changes of one operation in different orders.
+    for op in meta["v4"]["operations"]:
+        op["changes"].sort(key=lambda change: json.dumps(change, sort_keys=True))
     return meta
 
 
@@ -623,6 +683,67 @@ def contract_state(network, address):
     return value["executable"].get("wasm"), storage
 
 
+def sent_by(network, address, first=0, last=None):
+    """The account's successful transactions, from one ledger to another."""
+    cursor = str(first << 32) if first else ""
+    while True:
+        page = network.horizon_json("/accounts/%s/transactions?limit=200&order=asc&cursor=%s" % (address, cursor))
+        page = page["_embedded"]["records"]
+        for tx in page:
+            if last and tx["ledger"] > last:
+                return
+            if tx["source_account"] == address:
+                yield tx
+        if len(page) < 200:
+            return
+        cursor = page[-1]["paging_token"]
+
+
+def contract_calls(value):
+    """Every contract call in a decoded envelope, authorizations included."""
+    if isinstance(value, dict):
+        if "contract_address" in value and "function_name" in value:
+            yield value["contract_address"], value["function_name"], [scalar(a) for a in value["args"]]
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
+            yield from contract_calls(item)
+
+
+def unlisted_by_operators(run, network):
+    """What the issuer, the price admin and the funding account sent during the
+    run without the record listing it: pairs of hash and operations."""
+    listed = {t["hash"] for t in run.record["txs"]}
+    ledgers = [run.tx(tx_hash).ledger for tx_hash in listed]
+    for address in sorted({run.issuer, run.admin, run.record["roles"]["holder"]}):
+        for tx in sent_by(network, address, min(ledgers), max(ledgers)):
+            if tx["hash"] not in listed:
+                (envelope,) = decode("TransactionEnvelope", tx["envelope_xdr"]).values()
+                if "tx" not in envelope or "operations" not in envelope["tx"]:
+                    envelope = envelope["tx"]["inner_tx"]["tx"]
+                yield tx["hash"], envelope["tx"]["operations"]
+
+
+def verify_operators(run, network, figures):
+    """Other loans may run on the market at the same time. Everything else the
+    operators did that touches this run, the price or the whole market is listed."""
+    ours = set(run.accounts.values())
+    for loan in figures.values():
+        for part in (loan, *loan["failedAttempts"]):
+            ours |= {part["quote"], part["escrow"]} - {None}
+    controller, oracle = run.market["issuerController"], run.market["oracle"]
+    for tx_hash, operations in unlisted_by_operators(run, network):
+        left_out = "the record leaves out transaction %s: " % tx_hash
+        text = json.dumps(operations)
+        check(not [a for a in ours if a in text], left_out + "it names an account or contract of this run")
+        for contract, function, args in contract_calls(operations):
+            check(contract != oracle, left_out + "it calls %s of the price feed" % function)
+            if contract == controller:
+                target = args[1] if function == "authorize_escrow" else args[0]
+                check(function in ("authorize_escrow", "set_authorized", "clawback") and target not in run.market.values(),
+                      left_out + "it calls %s for the whole market" % function)
+
+
 def verify_online(run, network, figures):
     without_meta = sum(not verify_online_tx(network, tx) for tx in list(run.txs.values()))
     for name in ("issuerController", "cover", "note", "governor"):
@@ -642,15 +763,9 @@ def verify_online(run, network, figures):
     # The run's own accounts sent nothing that the record leaves out.
     listed = {t["hash"] for t in run.record["txs"]}
     for address in run.accounts.values():
-        cursor = ""
-        while True:
-            page = network.horizon_json("/accounts/%s/transactions?limit=200&order=asc&cursor=%s" % (address, cursor))
-            page = page["_embedded"]["records"]
-            for tx in page:
-                check(tx["source_account"] != address or tx["hash"] in listed, "the record leaves out transaction %s" % tx["hash"])
-            if len(page) < 200:
-                break
-            cursor = page[-1]["paging_token"]
+        for tx in sent_by(network, address):
+            check(tx["hash"] in listed, "the record leaves out transaction %s" % tx["hash"])
+    verify_operators(run, network, figures)
     return without_meta
 
 
@@ -674,6 +789,7 @@ def verify_run(run_dir, state_file=None, network=None, write=False):
         run.record["status"] = "completed"
         save_json(os.path.join(run_dir, "run.json"), run.record)
     check_eq("status", run.record.get("status"), "completed")
+    check_eq("loans in the figures", set(run.record["figures"]), set(LOANS))
     for name in LOANS:
         recorded = run.record["figures"][name]
         for key in sorted(set(recorded) | set(figures[name])):
@@ -692,6 +808,7 @@ def main():
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--write", action="store_true")
     parser.add_argument("--loan", choices=LOANS)
+    parser.add_argument("--unlisted-prices", action="store_true")
     args = parser.parse_args()
     try:
         if args.loan:
@@ -700,6 +817,12 @@ def main():
                 args.loan.upper(), usdc(figures["debtAtClose"]), usdc(figures["fee"])))
             return 0
         network = None if args.offline else network_of(args.run_dir)
+        if args.unlisted_prices:
+            run = Run(args.run_dir, args.state)
+            for tx_hash, operations in unlisted_by_operators(run, network):
+                if [c for c in contract_calls(operations) if c[0] == run.market["oracle"]]:
+                    print(tx_hash)
+            return 0
         run, figures, without_meta = verify_run(args.run_dir, args.state, network, args.write)
     except Unreachable as error:
         print("NOT CHECKED: %s. Try again." % error, file=sys.stderr)
@@ -722,6 +845,7 @@ def main():
         print("PASS: %d transactions match the network." % len(run.txs))
         if without_meta:
             print("The network no longer serves the metadata of %d of them. Their events still match the on-chain result." % without_meta)
+    print("Not checked: the source revision, the record's own dates, the step labels and the text about simulations.")
     return 0
 
 
