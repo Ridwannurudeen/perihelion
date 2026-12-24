@@ -86,6 +86,14 @@ PY
   RUN_DIR="$RUNS_DIR/$active_dir"
   [ -d "$RUN_DIR" ] || { echo "active issuer run directory $RUN_DIR is missing" >&2; exit 1; }
 fi
+quote_step=$(quote_step_soon)
+if [ -n "$quote_step" ]; then
+  if [ "$RESUME" != 1 ]; then
+    echo "$quote_step. A new issuer run holds the lock that step needs for up to an hour. Start it afterwards. If that run was given up, delete $RUNS_DIR/quote-$NETWORK.next first." >&2
+    exit 1
+  fi
+  echo "Careful: $quote_step, and it has to wait until this script ends." >&2
+fi
 if [ "$RESUME" != 1 ]; then
   RUN_ID=$(date -u +%Y%m%d%H%M%S)-$(python3 -c 'import secrets; print(secrets.token_hex(3))')
   RUN_DIR="$RUNS_DIR/${NETWORK}-${RUN_ID}"

@@ -816,6 +816,20 @@ if [ "${ORACLE_MARKED_DOWN:-0}" != 1 ] || [ -n "${ORACLE_RESTORE_TX:-}" ]; then
     exit 1
   }
 fi
+# At 0.90 anyone can liquidate every open loan of this market, so Loan B's price
+# drop must not meet one. A local network is simply reset instead.
+refuse_open_loans() {
+  local escrow rc=0
+  [ "$NETWORK" = testnet ] || return 0
+  escrow=$(other_open_loan "${ESCROW1:-}" "${ESCROW2:-}") || rc=$?
+  case "$rc" in
+    1) return 0 ;;
+    0) echo "loan $escrow is open on this market. Loan B drops the price to 0.90, which would let anyone liquidate it. Close that loan first." >&2 ;;
+    *) echo "cannot read the other loans of cover $COVER; refusing to go on to Loan B's price drop" >&2 ;;
+  esac
+  return 1
+}
+if [ -z "${LOAN_B_SETTLE_TX:-}" ] && [ -z "${ORACLE_RESTORE_TX:-}" ]; then refuse_open_loans || exit 1; fi
 save_progress
 
 holder_usdc_units() {
@@ -1033,6 +1047,7 @@ fi
 
 settlement_attempt=$(journal_tx_info loanB_settle)
 if [ -z "${LOAN_B_SETTLE_TX:-}" ] && [ -z "$settlement_attempt" ] && [ -z "${ORACLE_RESTORE_TX:-}" ]; then
+  refuse_open_loans || exit 1
   live_note_price=$(oracle_price_for "$NOTE_ADDR") || { echo "cannot read NOTE oracle price before liquidation" >&2; exit 1; }
   if [ -z "${LOAN_B_PRICE_DROP_TX:-}" ]; then
     ORACLE_MARKDOWN_LABEL=loanB_price_drop
