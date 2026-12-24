@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { RefreshCoordinator } from "./refresh";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { RefreshCoordinator, within } from "./refresh";
 
 describe("refresh coordination", () => {
   it("keeps a slow refresh single-flight and queues one rerun", () => {
@@ -35,5 +35,27 @@ describe("refresh coordination", () => {
     const next = coordinator.begin();
     expect(next.run).toBe(true);
     expect(coordinator.finish(next.generation)).toBe(false);
+  });
+});
+
+describe("a read with a time limit", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("passes on what the read returns or why it failed, and leaves no timer behind", async () => {
+    vi.useFakeTimers();
+    await expect(within(Promise.resolve(7), 1_000, "The read")).resolves.toBe(7);
+    await expect(
+      within(Promise.reject(new Error("refused")), 1_000, "The read"),
+    ).rejects.toThrow("refused");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gives up on a read that never answers", async () => {
+    vi.useFakeTimers();
+    const stalled = expect(
+      within(new Promise(() => undefined), 90_000, "The market read"),
+    ).rejects.toThrow("The market read timed out after 90 seconds.");
+    await vi.advanceTimersByTimeAsync(90_000);
+    await stalled;
   });
 });

@@ -301,6 +301,22 @@ test("public pages stay usable when testnet and the deployment file do not answe
   await expect(page.locator("#addresses")).toBeVisible();
 });
 
+test("the console says when testnet never answers, also while it tries again", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.route(
+    /soroban-testnet\.stellar\.org|horizon-testnet\.stellar\.org/,
+    () => undefined,
+  );
+  await page.goto("/app");
+  await expect(page.getByRole("button", { name: "Reading…" })).toBeVisible();
+  await page.clock.runFor(16_000);
+  await expect(page.getByText("Testnet is not answering", { exact: true })).toBeVisible();
+  await page.clock.runFor(16_000);
+  await expect(page.getByText("Testnet is not answering", { exact: true })).toBeVisible();
+});
+
 test("the price table keeps its columns apart on a wide screen", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   for (const path of ["/", "/security"]) {

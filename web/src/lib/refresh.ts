@@ -44,3 +44,25 @@ export class RefreshCoordinator {
     return shouldRerun;
   }
 }
+
+/** Give up on a read that does not answer in time, so the page can say so. */
+export async function within<T>(
+  work: Promise<T>,
+  ms: number,
+  what: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`${what} timed out after ${ms / 1_000} seconds.`)),
+          ms,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

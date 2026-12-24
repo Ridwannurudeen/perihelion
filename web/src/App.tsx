@@ -66,7 +66,7 @@ import {
   appendEscrowOnce,
   applyTransactionCheck,
 } from "./lib/perform";
-import { RefreshCoordinator } from "./lib/refresh";
+import { RefreshCoordinator, within } from "./lib/refresh";
 import { embeddedRunLoans } from "./lib/run-loans";
 import {
   STORAGE_KEYS,
@@ -118,29 +118,8 @@ export function previewModeFor(input: {
   return input.network === "testnet";
 }
 
-export const OVERVIEW_READ_TIMEOUT_MS = 15_000;
-
-async function loadTestnetOverviewWithin(
-  deployment: Deployment,
-): Promise<TestnetOverview> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      loadTestnetOverview(deployment),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () =>
-            reject(
-              new Error("The testnet overview read timed out after 15 seconds."),
-            ),
-          OVERVIEW_READ_TIMEOUT_MS,
-        );
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
+const OVERVIEW_READ_TIMEOUT_MS = 15_000;
+const DASHBOARD_READ_TIMEOUT_MS = 90_000;
 
 export default function App() {
   const { network, setNetwork, state, reload } = useDeployment();
@@ -325,14 +304,15 @@ function PerihelionApp({
     const ticket = coordinatorRef.current.begin();
     if (!ticket.run) return;
     const gen = ticket.generation;
-    setDashboard((previous) => ({
-      ...previous,
-      loading: true,
-      error: previous.data ? previous.error : null,
-    }));
+    let settled = false;
+    setDashboard((previous) => ({ ...previous, loading: true }));
     try {
       if (deployment.network === "testnet" && !deployedKnownRef.current) {
-        const nextOverview = await loadTestnetOverviewWithin(deployment);
+        const nextOverview = await within(
+          loadTestnetOverview(deployment),
+          OVERVIEW_READ_TIMEOUT_MS,
+          "The testnet overview read",
+        );
         if (!coordinatorRef.current.isCurrent(gen)) return;
         setOverview(nextOverview);
         if (!nextOverview.deployed.cover || !nextOverview.deployed.governor) {
@@ -341,21 +321,20 @@ function PerihelionApp({
         }
         deployedKnownRef.current = true;
       }
-      const data = await loadDashboard(
-        deployment,
-        loanIds,
-        activeSignerAddress,
-        {
+      const data = await within(
+        loadDashboard(deployment, loanIds, activeSignerAddress, {
           selectedEscrow: selectedEscrowRef.current,
           onPartial: (partial) => {
-            if (!coordinatorRef.current.isCurrent(gen)) return;
+            if (settled || !coordinatorRef.current.isCurrent(gen)) return;
             setDashboard((previous) => ({
               ...previous,
               loading: true,
               data: partial,
             }));
           },
-        },
+        }),
+        DASHBOARD_READ_TIMEOUT_MS,
+        "The market read",
       );
       if (!coordinatorRef.current.isCurrent(gen)) return;
       setDashboard({ loading: false, data, error: null });
@@ -370,6 +349,7 @@ function PerihelionApp({
         error: `${decoded.short}: ${decoded.explanation}`,
       }));
     } finally {
+      settled = true;
       if (coordinatorRef.current.finish(gen)) {
         void refreshRef.current();
       }
@@ -924,7 +904,7 @@ function PerihelionApp({
               <p>
                 {loanIds.length === 0
                   ? "This takes a few seconds."
-                  : `This reads the market and ${loanIds.length === 1 ? "one loan" : `${loanIds.length} loans`}. The role actions appear when it is done.`}
+                  : `This reads the market and ${loanIds.length === 1 ? "one loan" : `${loanIds.length} loans`}. It can take half a minute. The role actions appear when it is done.`}
               </p>
             </div>
           )

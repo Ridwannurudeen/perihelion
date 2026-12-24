@@ -670,8 +670,11 @@ export async function loadDashboard(
 
   const governorId = deployment.contracts.governor;
   const oracleId = deployment.contracts.oracle;
+  const latest = server.getLatestLedger();
   const [
     latestLedger,
+    pendingNotes,
+    secondsPerLedger,
     pooledNotes,
     pooledGated,
     noteReserve,
@@ -684,7 +687,13 @@ export async function loadDashboard(
     coverConfig,
     oracleDecimals,
   ] = await Promise.all([
-    server.getLatestLedger(),
+    latest,
+    readPendingNotes(server, deployment.contracts.cover),
+    // Only the countdown's time estimate depends on this; the ledger count
+    // stays exact when the RPC cannot serve recent ledgers.
+    latest
+      .then(({ sequence }) => measureSecondsPerLedger(server, sequence))
+      .catch(() => null),
     readResult(cover.pooled_notes()),
     readResult(cover.pooled_gated()),
     readResult(pool.get_reserve({ asset: deployment.contracts.note })),
@@ -702,12 +711,6 @@ export async function loadDashboard(
           new OracleClient(clientOptions(deployment, oracleId)).decimals(),
         )
       : Promise.resolve(null),
-  ]);
-  const [pendingNotes, secondsPerLedger] = await Promise.all([
-    readPendingNotes(server, deployment.contracts.cover),
-    // Only the countdown's time estimate depends on this; the ledger count
-    // stays exact when the RPC cannot serve recent ledgers.
-    measureSecondsPerLedger(server, latestLedger.sequence).catch(() => null),
   ]);
 
   const market: MarketSnapshot = {
@@ -760,9 +763,7 @@ export async function loadDashboard(
 
   // Load the selected loan and the active signer first so the console is
   // usable even when another tracked loan is slow; the rest follow.
-  const priorityEntry =
-    priorityEscrow !== null ? await loadEntry(priorityEscrow) : null;
-  const signerResult = await (async (): Promise<{
+  const readSigner = async (): Promise<{
     signer: SignerSnapshot | null;
     signerError: string | null;
   }> => {
@@ -775,7 +776,11 @@ export async function loadDashboard(
     } catch (error) {
       return { signer: null, signerError: extractErrorMessage(error) };
     }
-  })();
+  };
+  const [priorityEntry, signerResult] = await Promise.all([
+    priorityEscrow !== null ? loadEntry(priorityEscrow) : null,
+    readSigner(),
+  ]);
 
   const entries: LoanEntry[] = escrowIds.map((escrow) =>
     escrow === priorityEscrow && priorityEntry
