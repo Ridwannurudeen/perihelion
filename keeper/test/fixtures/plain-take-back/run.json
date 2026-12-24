@@ -1,0 +1,363 @@
+{
+  "schemaVersion": 1,
+  "kind": "plain-take-back",
+  "run": "20261224194241-b93de6",
+  "network": "local",
+  "networkPassphrase": "Standalone Network ; February 2017",
+  "sourceRevision": "d763c09de96704898e70882489b9316a436cc60d",
+  "startedAt": "2026-12-24T19:42:45Z",
+  "finishedAt": "2026-12-24T19:54:34Z",
+  "contracts": {
+    "pool": "CDZ37P44L6UELK5LKTWG5FTAAETGPGF5VTB7B3P6FMZD4NEH3CIVNNUT",
+    "factory": "CAGX745CZMXPQZ5W4Q3IPMFASE633VC4U3IM4N4FPZM53B2CCZUC2W35",
+    "backstop": "CC575VSWMFPW4WWZZPTH6LMWYS5MY2XS76VBFRHMOZYSVSROGFCXRWXP",
+    "comet": "CDOCFUN2FGA6G377XUFK6ZV7PLV24LHRCBCP4LLIO6INQIYBNRFE43TZ",
+    "oracle": "CC3N2GEAQ3ZLYV2J47YUA4WM4JKWTHURDTLB5TKMFHZPGXNFMISYFNPN",
+    "gated": "CDJ3R6OEEKCLJQL4WKFFZWYFHUXDHW2UVZX2JRBLHPT5EKPNTTXBGMEH",
+    "usdc": "CDHLW2S7VDQK6YP63UHVDAGJZFFEYVIYJ2MRDSASPPJSIDJBWBDDHVKH"
+  },
+  "accounts": {
+    "borrower": "GDYLUM6MNUQON7C4W5V6JCT5T36YMQ6IKR3IPA4G5XLOBG7AQK6HYBLH",
+    "neighbour": "GBMXIET6SGCRJC42PWQQQ5K2NK7BPSFK54QQFARIKPPOJPXGJSIVAQYG",
+    "closer": "GDCPJBZ4QGE5H6HIADTEAKFSBLAW47QHZZS2CZUBW3MMSOZKOF3VH6II",
+    "lender": "GBWBKZKGNFZHPHZJI3344SKVVM42UDQOUBPBRF6KLSL5ZQ6V3PIDUSM3",
+    "issuer": "GA2TIWVTXOAW327BO5CUA2EFSFQYVU3VZQQMPRWH2AA5E3WI7HATHUTJ",
+    "admin": "GCBCABR77P5ZGNA3CLL7LUPBHBAEYRTAYLGQVAI7GP2VE7IVUQJ2NLAL"
+  },
+  "terms": {
+    "collateral": "200000000",
+    "borrow": "170000000",
+    "priceBefore": "10000000",
+    "priceLow": "9000000"
+  },
+  "emptyFill": "empty_fill_1",
+  "closeAuctionLedger": 210,
+  "simulations": [
+    {
+      "name": "before_take_back",
+      "ledger": 415,
+      "outcome": "works"
+    },
+    {
+      "name": "after_take_back",
+      "ledger": 434,
+      "outcome": "works"
+    },
+    {
+      "name": "after_neighbour_left",
+      "ledger": 442,
+      "outcome": "Error(Contract, #10)"
+    }
+  ],
+  "readings": {
+    "done": {
+      "ledger": 844,
+      "poolSharesHeld": "0",
+      "poolSharesOnBooks": "200000000",
+      "poolCash": "4800000307",
+      "backstopLp": "499837615955",
+      "borrower": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "0"
+      },
+      "neighbour": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "0"
+      },
+      "closer": {
+        "shares": "200000000",
+        "debt": "0",
+        "lent": "0"
+      },
+      "lender": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "4800000273"
+      },
+      "backstop": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "0"
+      }
+    },
+    "on_backstop": {
+      "ledger": 632,
+      "poolSharesHeld": "0",
+      "poolSharesOnBooks": "200000000",
+      "poolCash": "4630000244",
+      "backstopLp": "500000000000",
+      "borrower": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "0"
+      },
+      "neighbour": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "0"
+      },
+      "closer": {
+        "shares": "200000000",
+        "debt": "0",
+        "lent": "0"
+      },
+      "lender": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "4800000259"
+      },
+      "backstop": {
+        "shares": "0",
+        "debt": "170000049",
+        "lent": "0"
+      }
+    },
+    "opened": {
+      "ledger": 185,
+      "poolSharesHeld": "10200000000",
+      "poolSharesOnBooks": "10200000000",
+      "poolCash": "3630000000",
+      "backstopLp": "500000000000",
+      "borrower": {
+        "shares": "200000000",
+        "debt": "170000002",
+        "lent": "0"
+      },
+      "neighbour": {
+        "shares": "10000000000",
+        "debt": "1000000042",
+        "lent": "0"
+      },
+      "closer": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "0"
+      },
+      "lender": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "4800000036"
+      },
+      "backstop": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "0"
+      }
+    },
+    "refused": {
+      "ledger": 449,
+      "poolSharesHeld": "0",
+      "poolSharesOnBooks": "200000000",
+      "poolCash": "4630000244",
+      "backstopLp": "500000000000",
+      "borrower": {
+        "shares": "200000000",
+        "debt": "170000037",
+        "lent": "0"
+      },
+      "neighbour": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "0"
+      },
+      "closer": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "0"
+      },
+      "lender": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "4800000249"
+      },
+      "backstop": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "0"
+      }
+    },
+    "taken_back": {
+      "ledger": 423,
+      "poolSharesHeld": "10000000000",
+      "poolSharesOnBooks": "10200000000",
+      "poolCash": "3630000000",
+      "backstopLp": "500000000000",
+      "borrower": {
+        "shares": "200000000",
+        "debt": "170000034",
+        "lent": "0"
+      },
+      "neighbour": {
+        "shares": "10000000000",
+        "debt": "1000000233",
+        "lent": "0"
+      },
+      "closer": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "0"
+      },
+      "lender": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "4800000237"
+      },
+      "backstop": {
+        "shares": "0",
+        "debt": "0",
+        "lent": "0"
+      }
+    }
+  },
+  "txs": [
+    {
+      "label": "fund_tplain-20261224194241-b93de6-borrower_xlm",
+      "hash": "147a5644f33ea251ef35ba93f6f75fb6e911e46630b473cb29611e6dfdd2e4c7",
+      "ledger": 133,
+      "at": "2026-12-24T19:42:45Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "fund_tplain-20261224194241-b93de6-closer_xlm",
+      "hash": "a82adcde199901324985b1900a3382b62eacca0c6f1e679406f08185ca60b44c",
+      "ledger": 135,
+      "at": "2026-12-24T19:42:47Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "trust_shares_borrower",
+      "hash": "2cf7ad968cc797f1d65ba92a31160f316af545dcbd2e97321f37bed6e7ecdecd",
+      "ledger": 138,
+      "at": "2026-12-24T19:42:50Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "trust_usdc_borrower",
+      "hash": "1e426e6c07b477f241299947c0795b2091d0193f688654ca8dc918a259822ab7",
+      "ledger": 140,
+      "at": "2026-12-24T19:42:52Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "approve_borrower",
+      "hash": "b45c9ef75aab49686fbf4b35e0a9140a7ef01644a71ebb4fca9e8cd0288db732",
+      "ledger": 145,
+      "at": "2026-12-24T19:42:57Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "trust_shares_closer",
+      "hash": "9a5e7d25262a61fc09498797268fb6d81010f4e9b19f016eeb7b20958dcb2c0b",
+      "ledger": 147,
+      "at": "2026-12-24T19:42:59Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "trust_usdc_closer",
+      "hash": "7aa20e63abd1d718eba33e34ec1374cfb5af179a64d442ee70311c8bfab04d04",
+      "ledger": 149,
+      "at": "2026-12-24T19:43:01Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "approve_closer",
+      "hash": "8827b7149b36bc7e00cccd987e567790868b75fcea69bb09cc0ee7a3f1fac284",
+      "ledger": 154,
+      "at": "2026-12-24T19:43:06Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "mint_shares",
+      "hash": "51919c6cba228535a8156635091a2caa8c1f82fa348856496deaab52fb712b44",
+      "ledger": 159,
+      "at": "2026-12-24T19:43:11Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "cash_closer",
+      "hash": "cb6ac801996ed0b4a297eed8cad1047bf10f9597de809ef2164f6e23a00dab93",
+      "ledger": 165,
+      "at": "2026-12-24T19:43:17Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "cash_neighbour",
+      "hash": "27c0a84ef0d6e04b84afe0f315629d7506471cce7e710e4e142aa593e1420ad0",
+      "ledger": 169,
+      "at": "2026-12-24T19:43:21Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "open",
+      "hash": "379e23f7d5113cd39864e269e752d2f533488e8cfd8ef2452e4c130c738675f2",
+      "ledger": 184,
+      "at": "2026-12-24T19:43:36Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "price_down",
+      "hash": "1fd6c2224017bd5f900e911f32defcafe6be351b140471abe972536f3aa8831f",
+      "ledger": 195,
+      "at": "2026-12-24T19:43:47Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "auction_1",
+      "hash": "a284efa8144ba34fffb73391fc0329e804546abb727d38328c86f508d8f3e294",
+      "ledger": 209,
+      "at": "2026-12-24T19:44:01Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "take_back",
+      "hash": "5f039cb466b219c8d55196050c53c0c063ac6148472ed4652ce545afa5374876",
+      "ledger": 422,
+      "at": "2026-12-24T19:47:34Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "neighbour_leaves",
+      "hash": "7b88e26e679d4cf4db391c358a14456c03e8ba3e9e6ef8f6323e16ebb4b44bec",
+      "ledger": 437,
+      "at": "2026-12-24T19:47:49Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "close",
+      "hash": "4c0b1a896be71ca749145a00c64ca3bf3b3585585caac217d78ae76ef7107b89",
+      "ledger": 448,
+      "at": "2026-12-24T19:48:00Z",
+      "status": "FAILED"
+    },
+    {
+      "label": "empty_fill_1",
+      "hash": "b20328f6036513755b992ba78db80571422305dcc6ad27f6b294de614ab7f5f2",
+      "ledger": 628,
+      "at": "2026-12-24T19:51:00Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "price_back",
+      "hash": "dc3697851e149da70ae23aabc2e2a3b744508604dc364db78908d9cf40c412cc",
+      "ledger": 630,
+      "at": "2026-12-24T19:51:02Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "backstop_auction_1",
+      "hash": "af4d80376ce56007ac95b25434d1d3edff0f3a83c9da0d98f4e601bd9ffe86ea",
+      "ledger": 642,
+      "at": "2026-12-24T19:51:14Z",
+      "status": "SUCCESS"
+    },
+    {
+      "label": "backstop_fill_1",
+      "hash": "5b5445904566d9f99daaf0bf92aa2687bef04dda63951ee80ce98c06ebd17230",
+      "ledger": 842,
+      "at": "2026-12-24T19:54:34Z",
+      "status": "SUCCESS"
+    }
+  ]
+}

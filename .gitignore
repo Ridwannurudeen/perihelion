@@ -23,6 +23,12 @@ deployments/runs-fresh/*/keeper/keeper.env
 deployments/runs-fresh/*/keeper/keeper.lock
 deployments/runs-fresh/*/preflight-*.log
 deployments/runs-fresh/*/progress.env
+deployments/runs-plain/active-*.lock
+deployments/runs-plain/local-*/
+deployments/runs-plain/*/submissions/
+deployments/runs-plain/*/readings/
+deployments/runs-plain/*/journal.jsonl
+deployments/runs-plain/*/progress.env
 scripts/local/local.env
 scripts/local/local.log
 scripts/local/local.txs
