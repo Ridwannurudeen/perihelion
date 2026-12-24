@@ -431,6 +431,19 @@ describe("loan evidence screen", () => {
     expect(render(outside, "paid")).toContain('data-label="Closed by">Account outside the run<');
   });
 
+  it("does not claim an outside account that closed a paid loan", () => {
+    const outside = JSON.parse(JSON.stringify(paidFixture)) as typeof paidFixture;
+    outside.quoteLoans.loans.frozen.closed.by = "outsider";
+    outside.quoteLoans.loans.clawback.closed.by = "outsider";
+    const html = decode(render(outside, "paid"));
+    expect(html).not.toContain("accounts run by our team");
+    expect(html).toContain("Test assets, a mock price, and our team runs every account in the run.");
+    expect(html).toContain(
+      "An account outside the run closed these loans: Frozen, Taken back. The file does not say whose account it is. It may be our own keeper.",
+    );
+    expect(decode(render(paidFixture, "paid"))).not.toContain("An account outside the run");
+  });
+
   it("says that the paid loans' price is a mock and every account is ours", () => {
     expect(decode(render(paidFixture, "paid"))).toContain(
       "The share price is a mock that our team sets. Our team runs every account in the run, the stranger included.",
@@ -471,23 +484,6 @@ describe("loan evidence screen", () => {
       `The request was still waiting when this file was exported on <time dateTime="${pending.exportedAt}">23 Dec 2026, 12:00:00 UTC</time>.`,
     );
     expect(html).toContain("PENDING, 1 of 2 checks passed, waiting for redemption_completion");
-  });
-
-  it("does not claim the liquidated paid loan was repaid when the lenders lost", () => {
-    const quoted = JSON.parse(JSON.stringify(paidFixture)) as typeof paidFixture;
-    const { net, valuations } = quoted.quoteLoans.loans.liquidated;
-    net.lenders.amounts.USDC = "-0.14";
-    net.borrower.amounts.USDC = "849.9986404";
-    for (const { values } of valuations) {
-      const shares = values.borrower.startsWith("-50") ? "-50" : "-150";
-      values.lenders = "-0.14";
-      values.borrower = `${shares}.0013596`;
-    }
-    const html = decode(render(quoted, "paid"));
-    expect(html).toContain(
-      "The lenders were repaid in full on the repaid, frozen and taken-back loans. On the liquidated loan, the lending pool was 0.14 USDC down.",
-    );
-    expect(html).not.toContain("The lenders were repaid in full.");
   });
 
   it("links each paid-buyer transaction to the explorer for public loans only", () => {

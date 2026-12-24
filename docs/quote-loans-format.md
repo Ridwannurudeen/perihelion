@@ -29,9 +29,9 @@ USDC and GATED amounts are token units.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `reserve` | `{ "amount": string, "unit": "USDC" }` | The USDC buyer reserve locked for each paid loan. `amount` must be above zero. For the paid runs this is `860`. |
-| `sharePrice` | decimal string | The mock share price at the start, in USDC per share. Must be above zero. |
-| `takeoverPrice` | decimal string | The share price at or below which anyone can start a liquidation and close the loan, and the buyer gets all the shares for the debt. Must be above zero and must not exceed `sharePrice`. |
+| `reserve` | `{ "amount": string, "unit": "USDC" }` | The USDC buyer reserve locked for each paid loan. `amount` must be 860. |
+| `sharePrice` | decimal string | The mock share price at the start, in USDC per share. Always `"1.00"`, written exactly so. |
+| `takeoverPrice` | decimal string | The share price at or below which anyone can start a liquidation and close the loan, and the buyer gets all the shares for the debt. Must be the price worked out below. |
 
 The price fall is computed by the page from the two prices:
 
@@ -66,11 +66,11 @@ Each ending has exactly these fields:
 | `fee` | `{ "amount": string, "unit": "USDC" }` | The fee paid to the buyer. `amount` must be 6.00% a year on the reserve for `daysQuoted` days, rounded up to the seventh decimal: `ceil(reserve * 600 * daysQuoted / (10000 * 365))` in the smallest unit of USDC, as `scripts/quote_terms.py` works it out. |
 | `daysQuoted` | positive integer | Quoted term in days. The fee sentence uses this value. |
 | `daysHeld` | positive integer | Days the loan was open, counting each day started: `max(1, ceil(heldSeconds / 86400))`. |
-| `heldSeconds` | non-negative integer | Seconds the loan was open, from the draw to the close. Q2 would read as a 1-day loan from `daysHeld` although it was open for about a minute. |
-| `lockedSeconds` | non-negative integer | Seconds the buyer's cash was locked, from the quote to the first release. Never smaller than `heldSeconds`. |
+| `heldSeconds` | non-negative integer | Seconds the loan was open, from the draw to the close. On `repaid` and `liquidated` it must be less than `daysQuoted` days. Q2 would read as a 1-day loan from `daysHeld` although it was open for about a minute. |
+| `lockedSeconds` | non-negative integer | Seconds the buyer's cash was locked, from the quote to the first release. Never smaller than `heldSeconds`, and never so long that the first release would come after `exportedAt`. |
 | `feePaid` | `{ "at": ISO time, "txHash": 64-hex string }` | The time and transaction in which the loan opened. The fee is paid in full at the draw. The time must not be after `exportedAt`. |
 | `closed` | `{ "at": ISO time, "txHash": 64-hex string, "by": string }` | The transaction that closed the loan. `at` is exactly `heldSeconds` after `feePaid.at` and not after `exportedAt`. `by` is `borrower`, `stranger` (the run's own account that is no party to the loan) or `outsider` (an account that is not in the run). It is always `borrower` on `repaid` and never on the others. |
-| `net` | object | Net result for each party, keyed by `borrower`, `buyer`, `lenders`, `issuer`, and optionally `stranger`, `bidder` or `cover`. All four required parties must be present. Cash and shares are separate movements and are never valued in `net`. |
+| `net` | object | Net result for each party, keyed by exactly `borrower`, `buyer`, `lenders` and `issuer`. Cash and shares are separate movements and are never valued in `net`. |
 | `valuations` | array | The net result for each party at one or two named share prices. Each entry has `sharePrice`, `when`, `priceTx` and `values`. `liquidated` has exactly two entries, `0.90` then `1.00`; the other three have exactly one at `1.00`. Every party in `net` must appear in `values`, and `values[party] = net[party].USDC + net[party].GATED x sharePrice`. The values must sum to zero. |
 | `failedAttempts` | array | Earlier tries at the same loan, in order. Always present, often empty. Their amounts are not part of `net`. |
 | `untilUnfreeze` | `{ "USDC": string, "frozenShares": string }` | On `frozen` only, and required there: what the buyer was out until the issuer lifted the freeze. `USDC` equals the buyer's net USDC, because the last release pays shares only, and `frozenShares` equals the shares it received then. |
@@ -80,16 +80,17 @@ Each `net` party entry has exactly:
 
 - `label`: a non-empty string, for example `"Borrower"`, `"Buyer"`,
   `"Lenders"`, `"Issuer"`.
-- `amounts`: an object keyed by token unit (`USDC`, `GATED`, `NOTE` as
-  present). Every party must list the same unit set, and `USDC` must be one of
-  them. Amounts are signed decimal strings: positive means received, negative
+- `amounts`: an object with exactly `USDC` and `GATED`. Amounts are signed decimal strings: positive means received, negative
   means paid.
 
 Each `valuations` entry has exactly:
 
 - `sharePrice`: `"0.90"` or `"1.00"`, written exactly so.
-- `when`: non-empty string naming the moment, for example `"mock price when
-  the auction began"` or `"after the mock price was put back"`.
+- `when`: the fixed text for the moment, exactly as the script writes it:
+  `"after the repayment"` on `repaid`, `"mock price when the auction began"`
+  then `"after the mock price was put back"` on `liquidated`, `"after the
+  unfreeze"` on `frozen`, and `"at the price when the shares were taken back"`
+  on `clawback`.
 - `priceTx`: the transaction that set this mock price. Every `1.00` names the
   same transaction, the one that put the price back after Q2.
 - `values`: an object keyed by every party in `net`, with signed decimal
@@ -110,15 +111,15 @@ No transaction may appear twice among the fees, closes, failed attempts, price
 changes and the steps of the four main loans, except the shared price change to
 `1.00`.
 
-`net` must also be possible for the ending it names:
+`net` must also be possible for the ending it names. The verifier accepts only
+loans of 850 USDC against 1,000 shares and a debt of 850 to 860 USDC at the
+close, so:
 
+- On every ending the lenders gain 0 to 10 USDC and the issuer has no USDC.
 - `repaid`: the buyer's USDC equals the fee and no shares change hands.
-- `liquidated` and `frozen`: the buyer pays USDC and receives every share the
-  borrower gave up. On `liquidated` a bidder may receive the shares instead.
-- `clawback`: the buyer pays USDC and receives no shares, and the issuer holds
-  every share the borrower gave up.
-- The buyer never pays more than the reserve less the fee, and the lenders may
-  end below zero only on `liquidated`.
+- The other three: the borrower keeps 850 USDC less the fee and gives up 1,000
+  shares. The buyer receives them on `liquidated` and `frozen`, the issuer on
+  `clawback`.
 
 `totals` must list exactly the same units as `net` and each value must be
 zero after the amounts add up. A missing ending, an unknown field, a fee
@@ -239,7 +240,8 @@ A complete file also carries the rest of the loan evidence fields (`schemaVersio
 The paid buyer has its own tab, "Paid buyer", at `/app?loan=paid`. The page says
 that the share price is a mock our team sets and that our team runs every
 account in the run, the stranger included. An `outsider` is shown as an account
-outside the run. The table shows how long each loan was open
+outside the run, and the page adds that the file does not say whose account it
+is and that it may be our own keeper. The table shows how long each loan was open
 (`heldSeconds`), how long the cash was locked (`lockedSeconds`), who closed it,
 and cash and shares as separate movements, never a total that already counts
 the shares. It rounds to two decimals in the table and keeps seven decimals in

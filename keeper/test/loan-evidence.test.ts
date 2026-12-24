@@ -760,6 +760,37 @@ describe("four-ending loan evidence export", () => {
     expect(parsed.evidence?.quoteLoans?.loans.frozen.failedAttempts).toHaveLength(1);
   });
 
+  it("writes nothing when the site would refuse the file", async () => {
+    const bad = quotePart();
+    bad.quoteLoans.loans.repaid.net.buyer.amounts.USDC = "500.0000000";
+    const { result, written, errors } = await exportWithQuote(() => print(JSON.stringify(bad)));
+    expect(result).toEqual({ exitCode: 1, evidence: null });
+    expect(written).toBe("the file from before");
+    expect(errors).toMatch(/the site refuses the file: quoteLoans\.repaid\.net does not fit its ending/);
+  });
+
+  it("does not replace a file that has paid loans unless --quote is given", async () => {
+    const { runsDir, out } = setup();
+    const before = JSON.stringify(paidFixture);
+    writeFileSync(out, before, "utf8");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const result = await runExportCli(args(runsDir, out), combinedContext(runsDir, out));
+    expect(result).toEqual({ exitCode: 1, evidence: null });
+    expect(readFileSync(out, "utf8")).toBe(before);
+    expect(error.mock.calls.join("\n")).toMatch(
+      /has the paid loans of run 20261224093058-dbd540.*Add --quote.*move the file away/,
+    );
+
+    writeFileSync(out, "cut off", "utf8");
+    const unreadable = await runExportCli(args(runsDir, out), combinedContext(runsDir, out));
+    expect(unreadable.exitCode).toBe(1);
+    expect(readFileSync(out, "utf8")).toBe("cut off");
+
+    writeFileSync(out, JSON.stringify({ ...paidFixture, quoteLoans: null }), "utf8");
+    const replaced = await runExportCli(args(runsDir, out), combinedContext(runsDir, out));
+    expect(replaced.exitCode).toBe(0);
+  });
+
   it("passes the run directory as one argument, not through a shell", async () => {
     const { runsDir, out } = setup();
     const odd = "local quote $(exit 3) & test";

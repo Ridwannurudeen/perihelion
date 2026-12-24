@@ -827,7 +827,9 @@ The four-ending mode takes a two-loan demo run and an issuer-loans run, verifies
 both, and writes deployments/loan-evidence.json with repaid, liquidated, frozen
 and clawback loans. --quote adds a finished paid-buyer run: python3
 scripts/export_quote_loans.py verifies it against the network and gives its
-part of the file. If it refuses the run, nothing is written.`;
+part of the file. If it refuses the run, or the site's parser refuses the
+finished file, nothing is written. A file that already has paid loans is
+replaced only with --quote.`;
 
 export interface ExportCliContext {
   defaultRunsDir: string;
@@ -939,6 +941,23 @@ function writeAtomic(outPath: string, data: string): void {
     rmSync(temporary, { force: true });
     throw error;
   }
+}
+
+/** The paid-buyer run in an existing evidence file, or null when there is none. */
+function paidRunIn(file: string): string | null {
+  if (!existsSync(file)) return null;
+  const { quoteLoans, verifier } = JSON.parse(readFileSync(file, "utf8"));
+  return quoteLoans ? String(verifier.quote.run) : null;
+}
+
+/** Runs the site's own parser, so that no file is written that the page refuses. */
+async function checkWithSite(repoRoot: string, json: string): Promise<void> {
+  const parser = path.join(repoRoot, "web", "src", "lib", "loan-evidence.ts");
+  const site = (await import(pathToFileURL(parser).href)) as {
+    parseLoanEvidence(raw: unknown): { error: string | null };
+  };
+  const { error } = site.parseLoanEvidence(JSON.parse(json));
+  if (error !== null) throw new Error(`the site refuses the file: ${error}`);
 }
 
 function overridesFor(
@@ -1140,6 +1159,7 @@ async function runCombinedExport(
     for (const [hash, receipt] of receipts) allReceipts.set(hash, receipt);
   }
   let evidence: LoanEvidenceFile;
+  let json: string;
   try {
     const quotePart = quote
       ? exportQuotePart(
@@ -1171,11 +1191,12 @@ async function runCombinedExport(
       evidence.verifier.quote = quotePart.verifier.quote;
       evidence.quoteLoans = quotePart.quoteLoans;
     }
+    json = `${JSON.stringify(evidence, null, 2)}\n`;
+    await checkWithSite(repoRoot, json);
   } catch (error) {
     console.error(`cannot build verified loan evidence: ${errorMessage(error)}`);
     return { exitCode: 1, evidence: null };
   }
-  const json = `${JSON.stringify(evidence, null, 2)}\n`;
   if (options.dryRun) {
     process.stdout.write(json);
     return { exitCode: 0, evidence };
@@ -1213,6 +1234,24 @@ export async function runExportCli(
     }
     console.error(error instanceof Error ? error.message : String(error));
     return { exitCode: 2, evidence: null };
+  }
+  if (!options.dryRun && options.quote === undefined) {
+    const outPath = path.resolve(options.out);
+    let paidRun: string | null;
+    try {
+      paidRun = paidRunIn(outPath);
+    } catch (error) {
+      console.error(
+        `cannot tell whether ${outPath} has paid loans: ${errorMessage(error)}. To replace it, move the file away first; no evidence written`,
+      );
+      return { exitCode: 1, evidence: null };
+    }
+    if (paidRun !== null) {
+      console.error(
+        `${outPath} has the paid loans of run ${paidRun}, and this export would drop them. Add --quote ${paidRun} (QUOTE= with make) to keep them. To drop them, move the file away first; no evidence written`,
+      );
+      return { exitCode: 1, evidence: null };
+    }
   }
   if (options.combined) {
     return runCombinedExport(options, context);

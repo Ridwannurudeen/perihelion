@@ -685,23 +685,8 @@ function PaidTransaction({
 function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
   const quoteLoans = evidence.quoteLoans;
   if (!quoteLoans) return null;
-  const partyKeys = new Set<PartyKey>();
-  const units = new Set<TokenUnit>();
-  for (const ending of LOAN_ENDINGS) {
-    const loan = quoteLoans.loans[ending];
-    for (const party of Object.keys(loan.net) as PartyKey[]) partyKeys.add(party);
-    for (const unit of Object.keys(loan.totals) as TokenUnit[]) units.add(unit);
-  }
-  const parties: PartyKey[] = [
-    ...(["borrower", "buyer", "lenders", "issuer"] as PartyKey[]),
-    ...([...partyKeys].filter(
-      (party) =>
-        !["borrower", "buyer", "lenders", "issuer"].includes(party),
-    )),
-  ];
-  const orderedUnits: TokenUnit[] = ["USDC", "GATED", "NOTE"].filter((unit) =>
-    units.has(unit as TokenUnit),
-  ) as TokenUnit[];
+  const parties: PartyKey[] = ["borrower", "buyer", "lenders", "issuer"];
+  const orderedUnits: TokenUnit[] = ["USDC", "GATED"];
   const clawbackNet = netOf(quoteLoans.loans.clawback, "buyer", "USDC");
   const clawbackFee = quoteLoans.loans.clawback.fee.amount;
   const terms = quoteLoans.terms;
@@ -726,8 +711,9 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
     quoteLoans.loans[ending].failedAttempts.map((failed) => ({ ending, ...failed })),
   );
   const { untilUnfreeze } = quoteLoans.loans.frozen;
-  // The parser only accepts unpaid lenders on the liquidated loan.
-  const liquidatedPool = netOf(quoteLoans.loans.liquidated, "lenders", "USDC");
+  const closedOutside = LOAN_ENDINGS.filter(
+    (ending) => quoteLoans.loans[ending].closed.by === "outsider",
+  );
   const position = (amount: string) =>
     `${isNegativeAmount(amount) ? "down" : "ahead"} by about ${formatFixedAmount(absoluteAmount(amount), 0)} USDC`;
   return (
@@ -745,11 +731,7 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
         </p>
       </div>
       <section className="loan-outcome-card" aria-label="Result">
-        <p>
-          {isNegativeAmount(liquidatedPool)
-            ? `The lenders were repaid in full on the repaid, frozen and taken-back loans. On the liquidated loan, the lending pool was ${formatFixedAmount(absoluteAmount(liquidatedPool), 2)} USDC down.`
-            : "The lenders were repaid in full."}
-        </p>
+        <p>The lenders were repaid in full.</p>
         <p>{paidSentence}</p>
         <p>
           The buyer was paid {formatFixedAmount(clawbackFee, 2)} USDC and still
@@ -829,6 +811,14 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
           : null}
         After a take-back, the buyer is {position(clawbackNet)}.
       </p>
+      {closedOutside.length > 0 ? (
+        <p className="loan-paid-summary">
+          An account outside the run closed{" "}
+          {closedOutside.length === 1 ? "this loan" : "these loans"}:{" "}
+          {closedOutside.map((ending) => ENDING_LABELS[ending]).join(", ")}. The
+          file does not say whose account it is. It may be our own keeper.
+        </p>
+      ) : null}
       {failedAttempts.length > 0 ? (
         <section className="loan-section" aria-labelledby="loan-failed-title">
           <div className="loan-section-head">
@@ -1150,10 +1140,15 @@ export default function LoanEvidencePage({
     ...TAB_ORDER.map((ending) => [ending, ENDING_LABELS[ending]] as const),
     ...(evidence.quoteLoans ? ([["paid", "Paid buyer"]] as const) : []),
   ];
-  const networkNote =
+  const networkNote = `${
     evidence.network === "testnet"
-      ? "Stellar testnet. Test assets, a mock price, accounts run by our team."
-      : "Local test data, not Stellar testnet. Test assets, a mock price, accounts run by our team.";
+      ? "Stellar testnet."
+      : "Local test data, not Stellar testnet."
+  } Test assets, a mock price, ${
+    selected === "paid"
+      ? "and our team runs every account in the run."
+      : "accounts run by our team."
+  }`;
   return (
     <div className="loan-evidence-shell">
       <a className="skip-link" href="#loan-evidence-main">
