@@ -504,7 +504,10 @@ test("release build requires a public origin and emits canonical HTML, share ima
         `${origin}/status`,
       );
     } finally {
-      await new Promise<void>((resolve) => served.server.close(() => resolve()));
+      const closed = new Promise<void>((resolve) => served.server.close(() => resolve()));
+      // close() alone waits for sockets the browser opened but never used.
+      served.server.closeAllConnections();
+      await closed;
     }
 
     for (const url of [
