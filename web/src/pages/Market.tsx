@@ -5,12 +5,12 @@ import { sandboxAvailable } from "../lib/site-features";
 
 const blend = "https://api.llama.fi/protocol/blend-pools-v2";
 
-function scanFileUrl(): string | null {
+function scanFileUrl(file: string): string | null {
   try {
     const base =
       typeof __SITE_REPO_URL__ === "string" ? __SITE_REPO_URL__.trim() : "";
     if (!base) return null;
-    return `${base.replace(/\/$/, "")}/blob/HEAD/scripts/market/holder-scan-2026-12-22.json`;
+    return `${base.replace(/\/$/, "")}/blob/HEAD/scripts/market/${file}`;
   } catch {
     return null;
   }
@@ -104,41 +104,112 @@ export default function Market({
 }: {
   sandbox?: boolean;
 }) {
-  const scanUrl = scanFileUrl();
+  const scanUrl = scanFileUrl("holder-scan-2026-12-22.json");
+  const scriptUrl = scanFileUrl("holder_scan.py");
   const publicLoans = coveredLoanCount(
     parseLoanEvidence(embeddedLoanEvidence()),
     parseEvidence(embeddedEvidence()),
   ).publicLoans;
   return (
     <>
+      <section id="holders">
+        <h2>Who could borrow first?</h2>
+        <p>
+          On 22 December 2026 we scanned the holders of two tokenized funds on
+          Stellar. On 592 of the 594 funded accounts of WisdomTree&apos;s WTGX,
+          the account&apos;s own key can approve a loan by itself. On the 1,019
+          funded accounts of Franklin Templeton&apos;s BENJI, none can: shared
+          outside keys have to sign.
+        </p>
+        <p>
+          Our first integration target is WisdomTree&apos;s WTGX, because its
+          rules match what we built and most funded accounts can sign for
+          themselves. It can be sold or redeemed quickly, so the need there is
+          narrow: an empty dealer inventory, a large position, or a holder who
+          does not want to sell. The larger need is shares that take days or
+          weeks to redeem. No issuer has joined yet.
+        </p>
+        <p>
+          WisdomTree&apos;s own{" "}
+          <a href="https://dataspanapi.wisdomtree.com/pdr/documents/WEBSITE_FUND_DETAILS/WDT/US/EN-US/WTGXX_3/">
+            fund FAQ
+          </a>{" "}
+          names collateral in lending protocols as a use for these shares. That
+          is its aim, not an approval of Perihelion. The accounts hold about 1.45
+          million shares in all. Anyone can repeat the scan:{" "}
+          {scriptUrl ? <a href={scriptUrl}>script</a> : "the script"} and{" "}
+          {scanUrl ? <a href={scanUrl}>result</a> : "the result"}
+          {scanUrl && scriptUrl ? "" : " are in the repository"}. The ledger does
+          not show who holds the keys.
+        </p>
+      </section>
       <section id="new">
         <h2>What is new</h2>
         <p>
-          A cash-secured put is an old idea. We attach one to a single Blend
-          loan. Three things follow: the lender is an ordinary Blend pool with
-          unchanged code, the issuer never has to approve that pool, and taking
-          back one borrower&apos;s shares leaves other borrowers&apos; loans
-          alone. The closest design we found is{" "}
-          <a href="https://github.com/Hilda26/stayput">Stayput</a>. It also locks
-          a buyer&apos;s cash first, but on its own contracts, and its lender
-          bears a take-back. On Blend,{" "}
-          <a href="https://github.com/EternalZaeron/overdose">Overdose</a> and{" "}
-          <a href="https://github.com/Ballast667/ballast-contracts">Ballast</a>{" "}
-          rely on liquidators the issuer has approved.
+          Locking a buyer&apos;s cash first is an old idea. We attach it to a
+          single Blend loan, and three things come together: the lender is a
+          Blend pool with unchanged code, the issuer never has to approve that
+          pool, and taking back one loan&apos;s shares leaves the other loans
+          alone. The price is capital: at least one USDC stays locked for every
+          USDC borrowed.
         </p>
         <p>
-          As of 22 December 2026 we found no other Blend market, or Blend fork,
+          As of 24 December 2026 we found no other Blend market, or Blend fork,
           that repays a frozen or taken-back loan from cash locked before it
-          opened. Our search was not exhaustive.{" "}
+          opened. Our search was not exhaustive, and we read
+          other projects&apos; documents, not all of their code.{" "}
           {publicLoans > 0
             ? "Our own covered loans have run on Stellar testnet."
             : sandbox
               ? "Our own covered loans have run locally and in our test sandbox, not yet on our main testnet market."
               : "Our own covered loans have run locally, not yet on a public network."}
         </p>
+        <p>The closest projects we found, all tried on Stellar testnet:</p>
+        <ul>
+          <li>
+            <a href="https://github.com/Axlnd3r/ExitFloor">Outro</a> also locks
+            buyers&apos; cash first on unchanged Blend, for a whole pool. One
+            set of approvals serves many loans, where ours needs one for each.
+            Its pool holds the shares, so the issuer must approve the pool. We
+            found no handling of a take-back in its repository.
+          </li>
+          <li>
+            <a href="https://github.com/Khalid-000-ME/RWA-Guard">RWA Guard</a>{" "}
+            freezes a Blend pool within seconds of an issuer freeze or
+            take-back. That stops new loans. Its README leaves recovering the
+            missing money to the issuer and the pool operator.
+          </li>
+          <li>
+            <a href="https://github.com/Hilda26/stayput">Stayput</a> also locks a
+            buyer&apos;s cash for each loan, but on its own contracts, and its
+            lender bears a take-back.
+          </li>
+          <li>
+            <a href="https://github.com/EternalZaeron/overdose">Overdose</a> and{" "}
+            <a href="https://github.com/Ballast667/ballast-contracts">
+              Ballast
+            </a>{" "}
+            make liquidations on Blend work with a liquidator the issuer has
+            approved.
+          </li>
+        </ul>
       </section>
       <section id="gap">
         <h2>How much reaches Blend?</h2>
+        <p>
+          Real-world assets on Stellar passed $6 billion on 17 December 2026. The
+          Stellar Development Foundation names{" "}
+          <a href="https://stellar.org/blog/foundation-news/stellar-2026-year-in-review">
+            a tokenized fund share posted as collateral
+          </a>{" "}
+          as a next step. In October,{" "}
+          <a href="https://www.redstone.finance/research/next-phase-rwa-stellar-2026/">
+            RedStone
+          </a>{" "}
+          counted about 0.1% in use as lending collateral: $4.2 million of $3.56
+          billion. Issuers can take back 97.8% of the $1.16 billion issued as
+          classic Stellar assets, and 83% of the value has no on-chain market.
+        </p>
         <p>
           On 21 December 2026, RWA.xyz counted 86 real-world assets on Stellar.
           Only two were visible in DefiLlama’s priced balances for Blend v2,
@@ -194,16 +265,6 @@ export default function Market({
           accepting an asset that requires issuer approval, but we have not
           checked every reserve. Network issuance alone tells us little about
           demand for loans.
-        </p>
-        <p>
-          <a href="https://www.redstone.finance/research/next-phase-rwa-stellar-2026/">
-            RedStone’s 16 October 2026 research
-          </a>{" "}
-          reports $3.56B of distributed RWA on Stellar, $4.2M posted as lending
-          collateral, about 0.1%, with 83% of RWA value lacking an on-chain
-          trading market. Templar’s co-founder identified approved liquidation
-          participants and dependable redemption as obstacles to lending
-          against restricted fund tokens.
         </p>
       </section>
       <section id="authorization">
@@ -262,25 +323,6 @@ export default function Market({
             </tbody>
           </table>
         </div>
-        <p>
-          Our first integration target is WisdomTree&apos;s WTGX, because its
-          rules match what we built and most funded accounts can sign for
-          themselves. It can be sold or redeemed quickly, so the need there is
-          narrow: an empty dealer inventory, a large position, or a holder who
-          does not want to sell. The larger need is shares that take days or
-          weeks to redeem. No issuer has joined yet.
-        </p>
-        <p>
-          On 22 December WTGX&apos;s issuer required approval and could revoke
-          access and take shares back. 594 approved accounts held a balance,
-          about 1.45 million shares in all, and on 592 of them the
-          holder&apos;s own key can approve a loan.{" "}
-          <a href="https://horizon.stellar.org/accounts?asset=WTGX:GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6">
-            Horizon lists the accounts with a WTGX trustline
-          </a>
-          ; the recorded account scan is also{" "}
-          {scanUrl ? <a href={scanUrl}>available here</a> : "in the repository"}.
-        </p>
         <p>
           The distinction matters in a liquidation. In a local test where
           Blend accepted the shares directly, an approved Blend pool took the
