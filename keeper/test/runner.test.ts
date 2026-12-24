@@ -75,6 +75,7 @@ function runtime(
     maxTopup: 0n,
     restartAuctions: false,
     intervalMs,
+    onlyEscrows: null,
     ...overrides,
   };
   return {
@@ -489,6 +490,61 @@ describe("keeper cycle", () => {
     const text = lines.join("\n");
     expect(text).toContain("degraded");
     expect(text).toContain("complete_redeem skipped");
+  });
+});
+
+describe("only-escrows limit", () => {
+  const LOAN_K = "CBGU2TKNJVGU2TKNJVGU2TKNJVGU2TKNJVGU2TKNJVGU2TKNJVGU3M7O";
+
+  beforeEach(() => {
+    mocks.readLoanStates.mockReset().mockResolvedValue([]);
+    mocks.executeAction.mockReset().mockImplementation(async (action: KeeperAction) => ({
+      status: "sent", action, hash: "a".repeat(64), ledger: 1, simulationOk: true,
+    }));
+    mocks.isEscrow.mockReset().mockResolvedValue(true);
+    // Every loan the keeper reads is due, one more has orphans, and a redemption is ready.
+    mocks.readKeeperState.mockReset().mockImplementation(async (_options, escrows: string[]) =>
+      keeperState({
+        clock: { ledgerSequence: 2_000, ledgerTimestamp: 5_000_000n },
+        loans: escrows.map((escrow) =>
+          loan({ escrow, status: "Open", debt: 10n, cashBalance: 20n, noteCollateral: 900n,
+            auction: escrow === ESCROW ? { block: 100 } : null }),
+        ),
+        redeemRequests: [READY_REDEEM],
+      }),
+    );
+  });
+
+  it("acts on every loan and redemption when it is not set", async () => {
+    const lines: string[] = [];
+    await runCycle(runtime(lines, 1, { listedLoans: [ESCROW, LOAN_K] }));
+    const kinds = mocks.executeAction.mock.calls.map(([action]) => [action.kind, action.escrow]);
+    expect(kinds).toContainEqual(["settle", ESCROW]);
+    expect(kinds).toContainEqual(["sync_orphans", ESCROW]);
+    expect(kinds).toContainEqual(["settle", LOAN_K]);
+  });
+
+  it("acts only on the named escrow, ignores the rest and says so", async () => {
+    const lines: string[] = [];
+    const report = await runCycle(
+      runtime(lines, 1, { listedLoans: [ESCROW, LOAN_K], onlyEscrows: [LOAN_K] }),
+    );
+    const subjects = report.outcomes.map(({ action }) =>
+      action.kind === "complete_redeem" ? action.holder : action.escrow,
+    );
+    expect(new Set(subjects)).toEqual(new Set([LOAN_K]));
+    expect(report.outcomes.some(({ action }) => action.kind === "settle")).toBe(true);
+    expect(report.outcomes.some(({ action }) => action.kind === "complete_redeem")).toBe(false);
+    expect(lines.join("\n")).toContain(`only-escrows acting=${LOAN_K} ignored=${ESCROW} redemptions=ignored`);
+  });
+
+  it("does nothing at all when the named escrow is not a loan of the cover", async () => {
+    const lines: string[] = [];
+    const report = await runCycle(
+      runtime(lines, 1, { listedLoans: [ESCROW], onlyEscrows: [LOAN_K] }),
+    );
+    expect(report.outcomes).toEqual([]);
+    expect(lines.join("\n")).toContain(`only-escrows ${LOAN_K} is not a loan of this cover`);
   });
 });
 

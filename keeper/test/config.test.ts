@@ -181,6 +181,21 @@ describe("resolveConfig", () => {
     ).toThrow(/restart auctions must be/);
   });
 
+  it("acts on every loan unless KEEPER_ONLY_ESCROWS names some, and refuses an empty list", () => {
+    const file = writeDeployment(deployment());
+    const resolve = (only?: string) =>
+      resolveConfig(
+        { deploymentPath: file },
+        { KEEPER_SECRET: "Sx", ...(only === undefined ? {} : { KEEPER_ONLY_ESCROWS: only }) },
+      );
+    expect(resolve().onlyEscrows).toBeNull();
+    expect(resolve(` ${ESCROW} , ${ESCROW}`).onlyEscrows).toEqual([ESCROW]);
+    expect(describeConfig(resolve(ESCROW))).toContain(`onlyEscrows=${ESCROW}`);
+    expect(describeConfig(resolve())).toContain("onlyEscrows=all");
+    expect(() => resolve(" ")).toThrow(/names no escrow/);
+    expect(() => resolve("loanK")).toThrow(/not a valid contract id/);
+  });
+
   it("prefers KEEPER_SECRET over KEEPER_IDENTITY", () => {
     const file = writeDeployment(deployment());
     const config = resolveConfig(
