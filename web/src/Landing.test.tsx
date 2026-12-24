@@ -188,6 +188,7 @@ describe("landing links", () => {
           reserve: "20",
           borrowed: "17",
           collateral: "20",
+          buyerPaid: null,
           buyerReturned: null,
           buyerShares: null,
           secondsAfterDue: null,
