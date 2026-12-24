@@ -1,7 +1,8 @@
 import type { Plugin } from "vite";
 import {
+  allRoutes,
+  availableRoutes,
   metadata,
-  routes,
   shareImagePath,
   type Route,
 } from "./src/routes.ts";
@@ -16,6 +17,8 @@ export interface SiteMetaOptions {
   command?: "serve" | "build";
   /** Commit, market and contract ids recorded in .release-build.json. */
   buildInfo?: Omit<ReleaseMarkerInput, "origin">;
+  /** True only when the judge sandbox data file and page exist. */
+  sandbox?: boolean;
 }
 
 /**
@@ -59,12 +62,15 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
   if (release && !options.buildInfo) {
     throw new Error("Release build needs buildInfo for .release-build.json");
   }
-  const paths = Object.keys(routes) as Route[];
+  const paths = Object.keys(availableRoutes(options.sandbox === true)) as Route[];
   const assets = new Map<string, [string, string]>();
   for (const path of paths) {
-    const label = path === "/" ? "Covered loans on Stellar" : routes[path][0];
-    assets.set(shareImagePath(path, "svg"), ["image/svg+xml", shareCard(label)]);
+    assets.set(shareImagePath(path, "svg"), [
+      "image/svg+xml",
+      shareCard(allRoutes[path][1]),
+    ]);
   }
+
   if (origin) {
     assets.set("/robots.txt", [
       "text/plain",
@@ -106,7 +112,7 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
           const { title, description, image } = metadata(path);
           const canonical =
             path === "/" ? `${origin ?? ""}/` : `${origin ?? ""}${path}`;
-          const headline = path === "/" ? LANDING_HEADLINE : routes[path][1];
+          const headline = path === "/" ? LANDING_HEADLINE : allRoutes[path][1];
           const shell = bootShellHtml(headline);
           if (!template.includes('data-boot')) {
             throw new Error("Built index.html is missing the boot shell");

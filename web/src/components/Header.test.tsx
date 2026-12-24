@@ -12,7 +12,8 @@ describe("header network switch", () => {
         localAvailable: false,
       }),
     );
-    expect(hosted).toContain("Testnet");
+    expect(hosted).not.toContain("network-switch");
+    expect(hosted).toContain("Stellar Testnet");
     expect(hosted).not.toContain(">Local<");
 
     const local = renderToStaticMarkup(
@@ -38,6 +39,20 @@ describe("header network switch", () => {
     expect(html).toContain(">Share delivery<");
     expect(html).not.toContain(">Who is at fault?<");
     expect(html).not.toContain(">Title mode<");
+  });
+
+  it("links loan evidence in the console header without a second bar", () => {
+    const html = renderToStaticMarkup(
+      createElement(Header, {
+        network: "testnet",
+        onNetworkChange: () => undefined,
+      }),
+    );
+    expect(html).not.toContain('aria-label="Key pages"');
+    expect(html).not.toContain("quick-links");
+    expect(html).not.toContain("header-links");
+    expect(html).toContain('href="/security#measured"');
+    expect(html).toContain(">Loan evidence<");
   });
 });
 

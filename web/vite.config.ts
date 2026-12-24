@@ -18,6 +18,7 @@ import {
 import type { Deployment } from "./src/lib/deployment.ts";
 import type { LiveProofReads, ProofQuery } from "./src/lib/liveProof.ts";
 import {
+  deploymentFileOverride,
   localDeploymentForBuild,
   marketFileForBuild,
   parseEvidenceForBuild,
@@ -33,13 +34,24 @@ const LOAN_EVIDENCE_PATH = process.env.LOAN_EVIDENCE_FILE
   : fileURLToPath(new URL("../deployments/loan-evidence.json", import.meta.url));
 const deploymentPath = (file: string) =>
   fileURLToPath(new URL(`../deployments/${file}`, import.meta.url));
-const MARKET_FILE = marketFileForBuild(process.env.MARKET, (file) =>
-  existsSync(deploymentPath(file)),
+const RELEASE =
+  parseReleaseBuildFlag(process.env.RELEASE_BUILD) ||
+  process.env.CF_PAGES === "1";
+const MARKET_FILE = marketFileForBuild(
+  process.env.MARKET,
+  (file) => existsSync(deploymentPath(file)),
+  RELEASE,
+);
+const deploymentOverride = deploymentFileOverride(
+  process.env.DEPLOYMENT_FILE,
+  RELEASE,
 );
 
 const DEPLOYMENT_ROUTES: Record<string, string> = {
   // The site always loads this route, whichever market the build is for.
-  "/deployments/testnet.json": deploymentPath(MARKET_FILE),
+  "/deployments/testnet.json": deploymentOverride
+    ? path.resolve(deploymentOverride)
+    : deploymentPath(MARKET_FILE),
   "/deployments/local.json": fileURLToPath(
     new URL("../deployments/local.json", import.meta.url),
   ),
@@ -72,7 +84,13 @@ function readEvidence(release: boolean): unknown {
 function readLoanEvidence(release: boolean, deployment: Deployment | null): unknown {
   const file = DEPLOYMENT_ROUTES["/deployments/loan-evidence.json"];
   const raw = file && existsSync(file) ? readFileSync(file, "utf8") : null;
-  return parseLoanEvidenceForBuild(raw, release, deployment);
+  const manifest = deploymentPath("release.json");
+  return parseLoanEvidenceForBuild(
+    raw,
+    release,
+    deployment,
+    existsSync(manifest) ? readFileSync(manifest, "utf8") : null,
+  );
 }
 
 function readTitleHistory(release: boolean, deployment: Deployment | null): unknown {
@@ -159,6 +177,16 @@ function sourceRepoUrl(): string {
   }
 }
 
+function deploymentSourceLabel(filePath: string): string {
+  const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+  const relative = path
+    .relative(repoRoot, filePath)
+    .split(path.sep)
+    .join("/");
+  if (relative && !relative.startsWith("..")) return relative;
+  return path.basename(filePath);
+}
+
 // Pre-encode unsigned simulations for the live proof. The browser posts each
 // transaction to simulateTransaction without downloading the SDK.
 function proofTransaction(
@@ -189,7 +217,7 @@ async function testnetProofs(
     {
       id: "note-transfer",
       kind: "note-transfer",
-      label: "Send one to a stranger",
+      label: "Try to send it",
       contractName: "NOTE",
       contractId: contracts.note,
       transaction: proofTransaction(
@@ -295,14 +323,24 @@ function currentGitCommit(): string {
 }
 
 export default defineConfig(async ({ command }) => {
-  const release =
-    parseReleaseBuildFlag(process.env.RELEASE_BUILD) ||
-    process.env.CF_PAGES === "1";
+  const release = RELEASE;
+  const sandboxDir = fileURLToPath(new URL("./src/sandbox", import.meta.url));
+  const sandboxMarket = release
+    ? existsSync(path.join(sandboxDir, "market.testnet.json"))
+    : existsSync(path.join(sandboxDir, "market.testnet.json")) ||
+      existsSync(path.join(sandboxDir, "market.local.json"));
+  const sandboxAvailable =
+    sandboxMarket && existsSync(path.join(sandboxDir, "Sandbox.tsx"));
   const localDeployment = localDeploymentForBuild(
     existsSync(DEPLOYMENT_ROUTES["/deployments/local.json"]!),
     release,
   );
   const deploymentText = readDeployment("/deployments/testnet.json")?.toString() ?? null;
+  const deploymentSource = deploymentSourceLabel(
+    deploymentOverride
+      ? path.resolve(deploymentOverride)
+      : deploymentPath(MARKET_FILE),
+  );
   const testnetDeployment = testnetDeploymentForBuild(deploymentText, release, MARKET_FILE);
   const evidence = readEvidence(release);
   const loanEvidence = readLoanEvidence(release, testnetDeployment);
@@ -317,6 +355,12 @@ export default defineConfig(async ({ command }) => {
         builtAt: new Date().toISOString(),
       }
     : undefined;
+  const pricePanelFixture =
+    !release && process.env.PRICE_PANEL_FILE
+      ? JSON.parse(
+          readFileSync(path.resolve(process.env.PRICE_PANEL_FILE), "utf8"),
+        )
+      : null;
   return {
   build: {
     rolldownOptions: {
@@ -343,6 +387,10 @@ export default defineConfig(async ({ command }) => {
     __LOCAL_DEPLOYMENT__: JSON.stringify(
       command === "serve" || localDeployment,
     ),
+    __SANDBOX_AVAILABLE__: JSON.stringify(sandboxAvailable),
+    __PRICE_PANEL_FIXTURE__: JSON.stringify(pricePanelFixture),
+    __MARKET_FILE__: JSON.stringify(MARKET_FILE),
+    __DEPLOYMENT_FILE__: JSON.stringify(deploymentSource),
   },
   plugins: [
     react(),
@@ -351,6 +399,7 @@ export default defineConfig(async ({ command }) => {
       command,
       release,
       buildInfo,
+      sandbox: sandboxAvailable,
     }),
   ],
   };

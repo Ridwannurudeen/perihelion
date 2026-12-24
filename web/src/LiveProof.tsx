@@ -36,15 +36,19 @@ const GROUP_FOR_KIND: Record<ProofQueryKind, ProofGroup> = {
 
 export default function LiveProof({
   reads = embeddedProofReads(),
+  showDelivery = true,
 }: {
   reads?: LiveProofReads | null;
+  showDelivery?: boolean;
 }) {
   const [answers, setAnswers] = useState<Partial<Record<ProofGroup, AnswerState>>>({});
   const [noteBalance, setNoteBalance] = useState<bigint | null>(null);
   const controllers = useRef<Partial<Record<ProofGroup, AbortController>>>({});
   const balanceController = useRef<AbortController | null>(null);
   const questionButtons = useRef<Record<string, HTMLButtonElement | null>>({});
-  const balanceTransaction = reads?.noteBalance?.transaction ?? null;
+  const balanceTransaction = showDelivery
+    ? (reads?.noteBalance?.transaction ?? null)
+    : null;
 
   useEffect(
     () => () => {
@@ -74,7 +78,11 @@ export default function LiveProof({
 
   if (!reads) {
     return (
-      <section className="live-proof live-proof-empty" aria-label="Live proof on Stellar testnet">
+      <section
+        className="live-proof live-proof-empty"
+        id="live-proof"
+        aria-label="Live proof on Stellar testnet"
+      >
         <div className="eyebrow">Live proof · Stellar testnet</div>
         <p>No Stellar testnet proof is embedded in this build.</p>
       </section>
@@ -200,6 +208,26 @@ export default function LiveProof({
     );
   };
 
+  if (!showDelivery) {
+    return (
+      <section
+        className="live-proof"
+        id="live-proof"
+        aria-labelledby="live-proof-title"
+      >
+        <h2 id="live-proof-title">Ask the live contract.</h2>
+        <div className="proof-card plain">
+          <p>
+            Can the loan receipt go to an unregistered account? Stellar testnet
+            answers. Nothing is signed or sent.
+          </p>
+          {renderButtons(receiptQueries, "receipt")}
+          {renderAnswer("receipt")}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section
       className="live-proof"
@@ -224,9 +252,9 @@ export default function LiveProof({
       >
         <article
           className="proof-card"
-          aria-label="Can a stranger receive the loan receipt?"
+          aria-label="Can the loan receipt go to an unregistered account?"
         >
-          <h3>Can a stranger receive the loan receipt?</h3>
+          <h3>Can the loan receipt go to an unregistered account?</h3>
           <p>
             When a covered loan opens, Blend holds a receipt for the shares,
             called NOTE. Only the lending pool and registered accounts may hold

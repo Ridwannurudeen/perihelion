@@ -2,7 +2,7 @@ export const pages = {
   "/how-it-works": [
     "How it works",
     "A covered loan",
-    "A buyer locks USDC before a borrower draws funds. Follow the loan through repayment, liquidation and redemption of `NOTE`.",
+    "A buyer locks USDC before a borrower draws funds. Follow the loan through repayment, liquidation and redemption of the receipt token.",
   ],
   "/security": [
     "Security",
@@ -12,7 +12,7 @@ export const pages = {
   "/economics": [
     "Economics",
     "Buyer economics",
-    "A buyer earns no pool interest on the reserve. See what comes back in USDC and GATED when a loan is repaid or settled.",
+    "What the buyer pays, earns and can lose on one loan.",
   ],
   "/market": [
     "Market",
@@ -27,7 +27,15 @@ export const pages = {
   "/status": [
     "Status",
     "Testnet status",
-    "What is on Stellar testnet today, the recorded transactions, and the plan for the four covered loans.",
+    "Recorded transactions and current state on Stellar testnet.",
+  ],
+} as const;
+
+export const tryPage = {
+  "/try": [
+    "Try it",
+    "Freeze it yourself",
+    "You are the issuer. Try to stop a covered loan from closing. Test money only: our contract plays issuer, buyer and lender, and the team still holds the issuers' keys.",
   ],
 } as const;
 
@@ -39,20 +47,39 @@ export const routes = {
   ],
   ...pages,
   "/app": [
-    "Open app",
     "Loan console",
-    "Explore covered loans and title mode on Stellar testnet or a local network.",
+    "Loan console",
+    "Explore covered loans and share delivery on Stellar testnet or a local network.",
   ],
 } as const;
 
-export type Route = keyof typeof routes;
-export type Article = keyof typeof pages;
+export const allRoutes = { ...routes, ...tryPage } as const;
 
-export function resolveRoute({
-  pathname,
-  search,
-  hash,
-}: Pick<Location, "pathname" | "search" | "hash">): Route | null {
+export type Route = keyof typeof allRoutes;
+export type Article = keyof typeof pages;
+export type RouteEntry = readonly [string, string, string];
+
+export function availableRoutes(
+  sandbox: boolean,
+): Record<string, RouteEntry> {
+  return sandbox ? { ...routes, ...tryPage } : { ...routes };
+}
+
+export const loanEvidenceMeta = {
+  title: "Loan evidence · Perihelion",
+  description:
+    "The four loan endings with every step, transaction and net result for each party.",
+  image: "/share/evidence.png",
+};
+
+export function resolveRoute(
+  {
+    pathname,
+    search,
+    hash,
+  }: Pick<Location, "pathname" | "search" | "hash">,
+  sandbox = false,
+): Route | null {
   const path = pathname.replace(/\/$/, "") || "/";
   if (
     path === "/" &&
@@ -61,7 +88,8 @@ export function resolveRoute({
       hash === "#loans")
   )
     return "/app";
-  return Object.hasOwn(routes, path) ? (path as Route) : null;
+  const known: Record<string, unknown> = sandbox ? allRoutes : routes;
+  return Object.hasOwn(known, path) ? (path as Route) : null;
 }
 
 export function shareImagePath(
@@ -72,12 +100,16 @@ export function shareImagePath(
 }
 
 export function metadata(route: Route) {
-  const [, heading, summary] = routes[route];
+  const [, heading, summary] = allRoutes[route];
   return {
     title: heading + " · Perihelion",
     description: summary.replace(/\*\*|`/g, ""),
     image: shareImagePath(route, "png"),
   };
+}
+
+export function shareLabel(route: Route): string {
+  return allRoutes[route][1];
 }
 
 export function documentTitle(route: Route | null): string {

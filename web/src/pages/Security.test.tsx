@@ -1,16 +1,18 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import loanEvidence from "../lib/fixtures/loan-evidence-local.json";
 import Security, { guarantees } from "./Security";
 
 describe("security page copy", () => {
-  it("keeps a space before the earlier NOTE build hash", () => {
+  it("keeps the old build story off the security page", () => {
     const html = renderToStaticMarkup(<Security />);
-    expect(html).toContain("the earlier <code>7ced86fc</code> build");
-    expect(html).not.toContain("the earlier<code>7ced86fc</code>");
+    expect(html).not.toContain("7ced86fc");
+    expect(html).not.toContain("26 December");
+    expect(html).not.toContain("14-decimal");
   });
 
-  it("lists all 52 attack tests from attacks.rs and no invented ones", () => {
+  it("lists every attack test from attacks.rs and no invented ones", () => {
     const source = readFileSync(
       new URL("../../../gates/src/attacks.rs", import.meta.url),
       "utf8",
@@ -32,27 +34,62 @@ describe("security page copy", () => {
     expect([...pageNames].sort()).toEqual(
       [...attackNames, "buyer_claim_excludes_deferred_borrower_gated"].sort(),
     );
-    expect(renderToStaticMarkup(<Security />)).toContain(
-      "all 52 attack tests",
-    );
+    const html = renderToStaticMarkup(<Security />);
+    const gates = new URL("../../../gates/src/", import.meta.url);
+    const count = readdirSync(gates)
+      .filter((name) => name.endsWith(".rs"))
+      .map(
+        (name) =>
+          readFileSync(new URL(name, gates), "utf8").match(/#\[test\]/g)
+            ?.length ?? 0,
+      )
+      .reduce((sum, tests) => sum + tests, 0);
+    expect(html).toContain(`unchanged contract code: ${count} of`);
+    expect(html).toContain("Test assets, a mock price, and our own accounts.");
+    expect(html).not.toContain("Read this before you trust it");
+    expect(html).not.toContain("What this page does not claim");
+    expect(html).not.toContain("conditional settlement");
   });
 
-  it("states that C02 is fixed in current NOTE source and names the controller rule", () => {
+  it("places the whole price section on the security page under its own heading", () => {
     const html = renderToStaticMarkup(<Security />);
-    expect(html).toContain(
-      "The low-severity C02 disclosure concerns <code>burn_from</code> in the NOTE build deployed on testnet (<code>7ced86fc</code>).",
-    );
-    expect(html).toContain(
-      "Current source also requires the cover’s minter signature, so <code>burn_from</code> is refused unless both the minter and the spender authorize it.",
-    );
+    expect(html).toContain('<section id="price">');
+    expect(html).toContain("<h2>When the price stops</h2>");
+    expect(html).toContain("Normal price, 1.0426");
+    expect(html).toContain("Feed stopped, shares frozen");
+    expect(html).toContain("The borrower can still repay while no auction is running.");
+    expect(html).toContain("Plain Blend loan");
+    expect(html.indexOf('id="price"')).toBeLessThan(html.indexOf("USPC NAV reference price"));
+  });
+
+  it("states the current NOTE destruction rule and the controller freeze rule", () => {
+    const html = renderToStaticMarkup(<Security />);
+    expect(html).toContain("Current NOTE source requires the cover&#x27;s minter signature");
     expect(html).toContain("burn_from_requires_minter_and_spender");
     expect(html).toContain("note_burn_from_needs_minter_and_cannot_strand_backing");
     expect(html).toContain(
       "After an issuer freeze, only the issuer can lift it, and the loan can still be settled.",
     );
-    expect(html).toContain("b62ff3b0");
-    expect(html).toContain(
-      "6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522",
+    expect(html).toContain("keep or lower the backstop take rate");
+  });
+
+  it("says where the issuer controller has run, by market and by evidence", () => {
+    const old = renderToStaticMarkup(
+      <Security marketFile="testnet.json" loanEvidence={null} />,
     );
+    expect(old).toContain("Its testnet run used a stand-in cover");
+    const fresh = renderToStaticMarkup(
+      <Security marketFile="fresh.json" loanEvidence={null} />,
+    );
+    expect(fresh).toContain("has approved the real cover.");
+    expect(fresh).toContain("No covered loan has used it there yet.");
+    const { fixtureNote: _note, ...withoutNote } = loanEvidence;
+    const withLoans = renderToStaticMarkup(
+      <Security
+        marketFile="fresh.json"
+        loanEvidence={{ ...withoutNote, network: "testnet" }}
+      />,
+    );
+    expect(withLoans).not.toContain("No covered loan has used it there yet.");
   });
 });

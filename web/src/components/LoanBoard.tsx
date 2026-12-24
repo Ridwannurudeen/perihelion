@@ -100,9 +100,10 @@ function AuctionBlock({
         <div>
           <strong>No live liquidation auction</strong>
           <p>
-            Blend opens one through an operator call (<code>new_auction</code>)
-            when the position falls under its collateral requirement; this app
-            only reads, fills and settles auctions. A live auction also unlocks
+            Blend opens one through an{" "}
+            <span title="Contract call: new_auction">operator call</span> when
+            the position falls under its collateral requirement; this app only
+            reads, fills and settles auctions. A live auction also unlocks
             anyone to settle.
           </p>
         </div>
@@ -343,6 +344,55 @@ function LoanDetail({
   );
 }
 
+export function TrackLoanForm({
+  onTrackLoan,
+}: {
+  onTrackLoan: (escrow: string) => string | null;
+}) {
+  const [trackInput, setTrackInput] = useState("");
+  const [trackError, setTrackError] = useState<string | null>(null);
+
+  const submitTrack = (event: FormEvent) => {
+    event.preventDefault();
+    const error = onTrackLoan(trackInput.trim());
+    if (error) {
+      setTrackError(error);
+      return;
+    }
+    setTrackInput("");
+    setTrackError(null);
+  };
+
+  return (
+    <form className="track-form" onSubmit={submitTrack}>
+      <Field
+        label="Track an escrow"
+        htmlFor="track-loan"
+        hint="Any covered-escrow contract id on this deployment can be read here."
+        error={trackError}
+      >
+        <div className="input-with-button">
+          <input
+            id="track-loan"
+            className="input mono"
+            placeholder="C…"
+            value={trackInput}
+            onChange={(event) => {
+              setTrackInput(event.target.value);
+              setTrackError(null);
+            }}
+            spellCheck={false}
+            autoComplete="off"
+          />
+          <button type="submit" className="btn btn-small">
+            Track
+          </button>
+        </div>
+      </Field>
+    </form>
+  );
+}
+
 export function LoanBoard({
   deployment,
   loanRefs,
@@ -366,8 +416,6 @@ export function LoanBoard({
   loading: boolean;
   dataUnavailable: boolean;
 }) {
-  const [trackInput, setTrackInput] = useState("");
-  const [trackError, setTrackError] = useState<string | null>(null);
   const selectedIndex = selectedEscrow
     ? loanRefs.findIndex((ref) => ref.escrow === selectedEscrow)
     : -1;
@@ -375,17 +423,6 @@ export function LoanBoard({
   const selectedEntry = selectedEscrow
     ? entries.find((entry) => entry.escrow === selectedEscrow)
     : undefined;
-
-  const submitTrack = (event: FormEvent) => {
-    event.preventDefault();
-    const error = onTrackLoan(trackInput.trim());
-    if (error) {
-      setTrackError(error);
-      return;
-    }
-    setTrackInput("");
-    setTrackError(null);
-  };
 
   return (
     <div className="loan-board">
@@ -397,52 +434,20 @@ export function LoanBoard({
           </div>
           <span className="count-badge">{loanRefs.length}</span>
         </div>
-        {loanRefs.length === 0 ? (
-          <p className="rail-empty">
-            No loan escrows are listed in the deployment file yet. The buyer can
-            finance one, or paste an escrow id below.
-          </p>
-        ) : (
-          <ul className="loan-rail-list">
-            {loanRefs.map((ref, index) => (
-              <LoanRailItem
-                key={ref.escrow}
-                escrow={ref.escrow}
-                index={index}
-                label={ref.label}
-                entry={entries.find((entry) => entry.escrow === ref.escrow)}
-                selected={ref.escrow === selectedEscrow}
-                onSelect={() => onSelect(ref.escrow)}
-              />
-            ))}
-          </ul>
-        )}
-        <form className="track-form" onSubmit={submitTrack}>
-          <Field
-            label="Track an escrow"
-            htmlFor="track-loan"
-            hint="Any covered-escrow contract id on this deployment can be read here."
-            error={trackError}
-          >
-            <div className="input-with-button">
-              <input
-                id="track-loan"
-                className="input mono"
-                placeholder="C…"
-                value={trackInput}
-                onChange={(event) => {
-                  setTrackInput(event.target.value);
-                  setTrackError(null);
-                }}
-                spellCheck={false}
-                autoComplete="off"
-              />
-              <button type="submit" className="btn btn-small">
-                Track
-              </button>
-            </div>
-          </Field>
-        </form>
+        <ul className="loan-rail-list">
+          {loanRefs.map((ref, index) => (
+            <LoanRailItem
+              key={ref.escrow}
+              escrow={ref.escrow}
+              index={index}
+              label={ref.label}
+              entry={entries.find((entry) => entry.escrow === ref.escrow)}
+              selected={ref.escrow === selectedEscrow}
+              onSelect={() => onSelect(ref.escrow)}
+            />
+          ))}
+        </ul>
+        <TrackLoanForm onTrackLoan={onTrackLoan} />
       </aside>
 
       <section className="loan-stage" aria-label="Loan detail">
@@ -451,10 +456,11 @@ export function LoanBoard({
             <div className="eyebrow">No loan selected</div>
             <h2>Start with a loan escrow</h2>
             <p>
-              Covered loans are separate escrow contracts deployed by{" "}
-              <code>cover.open_loan</code>. Once the deployment file lists one
-              (or you track one by id), its terms, Blend position, live auction
-              and shared-pool backing appear here.
+              Covered loans are separate escrow contracts opened through the{" "}
+              <span title="Contract call: cover.open_loan">cover</span>. Once
+              the deployment file lists one (or you track one by id), its
+              terms, Blend position, live auction and shared-pool backing
+              appear here.
             </p>
             {dataUnavailable ? (
               <Notice tone="error" title="The chain read failed">

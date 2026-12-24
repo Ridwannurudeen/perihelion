@@ -199,13 +199,12 @@ export function PendingRedeemCard({
         : "blocked-state";
 
   return (
-    <div className="action-card action-card-anyone">
+    <div className="action-card action-card-anyone" title="cover.complete_redeem">
       <div className="action-head">
         <div>
           <div className="eyebrow">Anyone · after one day</div>
           <h3>Pending redemption</h3>
         </div>
-        <span className="action-tag">cover.complete_redeem</span>
       </div>
       <p className="action-copy">
         A request burns the NOTE at once and fixes the payout only when it is

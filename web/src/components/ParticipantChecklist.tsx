@@ -6,7 +6,13 @@ import type { ConsoleContext } from "./types";
  * issuer approvals, buyer and borrower signatures, escrow approval, draw and
  * exit. Every state comes from the chain reads in the console context.
  */
-export function ParticipantChecklist({ ctx }: { ctx: ConsoleContext }) {
+export function ParticipantChecklist({
+  ctx,
+  open = true,
+}: {
+  ctx: ConsoleContext;
+  open?: boolean;
+}) {
   const signer = ctx.wallet.activeSigner;
   const snapshot = ctx.signerSnapshot;
   const loan = ctx.selectedLoan;
@@ -29,7 +35,7 @@ export function ParticipantChecklist({ ctx }: { ctx: ConsoleContext }) {
   });
   const done = steps.filter((step) => step.state === "done").length;
   return (
-    <details className="participant-guide" open>
+    <details className="participant-guide" open={open}>
       <summary>
         <span className="eyebrow">Guided participant checklist</span>
         <strong>

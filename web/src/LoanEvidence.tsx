@@ -1,6 +1,13 @@
 import { useMemo } from "react";
 import { LogoMark } from "./components/icons";
 import {
+  absoluteAmount,
+  factAmount,
+  headlineFor,
+  isNegativeAmount,
+  lendersRepaidInFull,
+} from "./lib/loan-evidence-view";
+import {
   ENDING_LABELS,
   LOAN_ENDINGS,
   embeddedLoanEvidence,
@@ -24,34 +31,11 @@ const TAB_ORDER: readonly LoanEnding[] = [
   "clawback",
 ];
 
-const HEADLINE_ENDINGS: Record<LoanEnding, { repaid: string; notRepaid: string }> = {
-  repaid: {
-    repaid: "The borrower repaid the loan, and the lenders were repaid.",
-    notRepaid: "The borrower repaid the loan, but the lenders were not repaid in full.",
-  },
-  liquidated: {
-    repaid: "The price fell, the shares were sold at auction, and the loan closed.",
-    notRepaid: "The price fell, the shares were sold at auction, and the loan closed.",
-  },
-  frozen: {
-    repaid:
-      "The issuer froze the shares, a stranger closed the loan, and the lenders were repaid.",
-    notRepaid:
-      "The issuer froze the shares, a stranger closed the loan, and the lenders were not repaid in full.",
-  },
-  clawback: {
-    repaid:
-      "The issuer took the shares back, a stranger closed the loan, and the lenders were repaid.",
-    notRepaid:
-      "The issuer took the shares back, a stranger closed the loan, and the lenders were not repaid in full.",
-  },
-};
-
 const WHY_IT_MATTERS: Record<LoanEnding, string> = {
   repaid:
     "This is one of the two ordinary endings. The borrower repaid the loan and took back the shares.",
   liquidated:
-    "This is one of the two ordinary endings, when the price falls. The shares were sold at auction, and the sale paid back what it could of the loan.",
+    "The price falls and Blend opens an auction. A bidder takes over debt and the loan receipt. The shares stay out of Blend, and the bidder needs the issuer's approval to receive them.",
   frozen:
     "The shares could not move, so nobody could sell them to repay the loan. It closed anyway, because the buyer's cash was locked before the loan started.",
   clawback:
@@ -69,7 +53,7 @@ const EMPTY_ENDINGS: Record<LoanEnding, string> = {
   repaid:
     "The borrower repays the loan, the lenders are repaid, and the borrower gets the shares back.",
   liquidated:
-    "The price falls, the shares are sold at auction, and the sale pays back what it can. Debt that is left moves to Blend's backstop, the pool's safety fund.",
+    "The price falls and Blend opens an auction. A bidder takes over debt and the loan receipt. The shares stay out of Blend, and the bidder needs the issuer's approval to receive them. Debt that is left moves to Blend's backstop, the pool's safety fund.",
   frozen:
     "The issuer freezes the shares. They cannot move, so the loan closes from the cash the buyer locked before it started, and the lenders are repaid.",
   clawback:
@@ -91,7 +75,10 @@ const MONTHS = [
   "Dec",
 ] as const;
 
-function parseEnding(value: string | null | undefined): LoanEnding {
+type LoanTab = LoanEnding | "paid";
+
+function parseTab(value: string | null | undefined, hasPaid: boolean): LoanTab {
+  if (value === "paid" && hasPaid) return "paid";
   if (value && (LOAN_ENDINGS as readonly string[]).includes(value)) {
     return value as LoanEnding;
   }
@@ -114,45 +101,8 @@ function formatTime(iso: string): string {
   return `${day} ${month} ${year}, ${hours}:${minutes}:${seconds} UTC`;
 }
 
-function formatSigned(amount: string): string {
-  if (amount === "0" || amount === "-0") return "0";
-  return amount.startsWith("-") ? amount : `+${amount}`;
-}
-
-function absoluteAmount(amount: string | undefined): string {
-  if (!amount) return "0";
-  return amount.startsWith("-") ? amount.slice(1) : amount;
-}
-
-function isNegativeAmount(amount: string | undefined): boolean {
-  if (!amount || !amount.startsWith("-")) return false;
-  return !/^-0+(?:\.0+)?$/.test(amount);
-}
-
 function isZeroAmount(amount: string): boolean {
   return /^0+(?:\.0+)?$/.test(amount);
-}
-
-function lendersRepaidInFull(loan: {
-  net: Partial<Record<PartyKey, NetLine>>;
-}): boolean {
-  return !isNegativeAmount(loan.net.lenders?.amounts.USDC);
-}
-
-export function headlineFor(loan: LoanEvidenceRecord): string {
-  return lendersRepaidInFull(loan)
-    ? HEADLINE_ENDINGS[loan.ending].repaid
-    : HEADLINE_ENDINGS[loan.ending].notRepaid;
-}
-
-function factOf(loan: LoanEvidenceRecord, id: LoanFact["id"]): LoanFact {
-  const found = loan.facts.find((fact) => fact.id === id);
-  if (!found) throw new Error(`missing fact ${id}`);
-  return found;
-}
-
-function factAmount(loan: LoanEvidenceRecord, id: LoanFact["id"]): string {
-  return factOf(loan, id).amount;
 }
 
 function formatDuration(ms: number): string {
@@ -186,12 +136,12 @@ function loanOpenDuration(loan: LoanEvidenceRecord): string | null {
 }
 
 function plainStepLabel(loan: LoanEvidenceRecord, step: LoanStep): string {
-  const reserve = factAmount(loan, "reserve");
-  const borrowed = factAmount(loan, "borrowed");
-  const collateral = factAmount(loan, "collateral");
-  const buyerReturned = factAmount(loan, "buyerReturned");
-  const buyerShares = factAmount(loan, "buyerShares");
-  const sharesTakenBack = factAmount(loan, "sharesTakenBack");
+  const reserve = short(factAmount(loan, "reserve"));
+  const borrowed = short(factAmount(loan, "borrowed"));
+  const collateral = short(factAmount(loan, "collateral"));
+  const buyerReturned = short(factAmount(loan, "buyerReturned"));
+  const buyerShares = short(factAmount(loan, "buyerShares"));
+  const sharesTakenBack = short(factAmount(loan, "sharesTakenBack"));
   switch (step.kind) {
     case "open":
       return `The buyer locks ${reserve} USDC for this loan`;
@@ -212,20 +162,20 @@ function plainStepLabel(loan: LoanEvidenceRecord, step: LoanStep): string {
         (flow) => flow.step === "bidder_supply" && flow.unit === "USDC",
       )?.amount;
       return supply
-        ? `The bidder puts up ${supply} USDC for the auction`
+        ? `The bidder puts up ${short(supply)} USDC for the auction`
         : "The bidder puts up USDC for the auction";
     }
     case "liquidation":
       return "The bidder buys at the auction and takes over part of the debt";
     case "settle": {
       if (loan.ending !== "liquidated") {
-        return "A stranger closes the loan. The locked cash repays the lenders.";
+        return "Another account closes the loan. The locked cash repays the lenders.";
       }
-      const paid = absoluteAmount(netOf(loan, "buyer", "USDC"));
+      const paid = short(netOf(loan, "buyer", "USDC"));
       const moved = factAmount(loan, "backstopAbsorbed");
       return isZeroAmount(moved)
-        ? `A stranger closes the loan. The locked cash repays the ${paid} USDC still owed.`
-        : `A stranger closes the loan. The locked cash repays ${paid} USDC of the debt, and Blend's backstop takes on the ${moved} USDC still owed.`;
+        ? `Another account closes the loan. The locked cash repays the ${paid} USDC still owed.`
+        : `Another account closes the loan. The locked cash repays ${paid} USDC of the debt, and Blend's backstop takes on the ${short(moved)} USDC still owed.`;
     }
     case "claim":
       return `The buyer takes back ${buyerReturned} USDC and receives ${buyerShares} shares`;
@@ -240,17 +190,17 @@ function plainStepLabel(loan: LoanEvidenceRecord, step: LoanStep): string {
     case "clawback":
       return `The issuer takes back the ${sharesTakenBack} shares`;
     case "fund_stranger":
-      return "A holder funds the stranger's account";
+      return "A holder funds the account that will close the loan";
     case "register":
-      return "A redeemer registers for the NOTE payout";
+      return "The redeemer registers for the receipt payout";
     case "bidder_withdraw":
-      return "The bidder repays the debt it took over and withdraws the NOTE receipt";
+      return "The bidder repays the debt it took over and withdraws the receipt";
     case "redeem_request":
-      return "The bidder asks to redeem NOTE for shares";
+      return "The bidder asks to redeem the receipt for shares";
     case "redeem_complete": {
       const bidderShares = netOf(loan, "bidder", "GATED");
       return bidderShares !== "0" && bidderShares !== "-0"
-        ? `The bidder receives ${bidderShares} shares from the redemption`
+        ? `The bidder receives ${short(bidderShares)} shares from the redemption`
         : "The redemption completes";
     }
     default:
@@ -266,13 +216,63 @@ function netOf(
   return loan.net[party]?.amounts[unit] ?? "0";
 }
 
-function formatNetLine(entry: NetLine | undefined, units: readonly TokenUnit[]): string {
+function formatFixedAmount(amount: string, decimals: number): string {
+  const isZero = /^-?0+(?:\.0+)?$/.test(amount);
+  if (isZero) {
+    return decimals > 0 ? `0.${"0".repeat(decimals)}` : "0";
+  }
+  const negative = amount.startsWith("-");
+  const body = negative ? amount.slice(1) : amount;
+  const [whole = "0", fraction = ""] = body.split(".");
+  const padded = (fraction + "0".repeat(decimals + 1)).slice(0, decimals + 1);
+  const kept = padded.slice(0, decimals);
+  const roundUp = Number(padded[decimals] ?? "0") >= 5;
+  let units = BigInt((whole || "0") + kept);
+  if (roundUp) units += 1n;
+  if (units === 0n) {
+    return decimals > 0 ? `0.${"0".repeat(decimals)}` : "0";
+  }
+  const digits = units.toString().padStart(decimals + 1, "0");
+  const wholePart = decimals ? digits.slice(0, -decimals) : digits;
+  const fractionPart = decimals ? digits.slice(-decimals) : "";
+  const grouped = wholePart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${negative ? "-" : ""}${grouped}${decimals ? `.${fractionPart}` : ""}`;
+}
+
+/** An amount for reading: whole numbers as they are, otherwise two decimals. */
+function short(amount: string, small = "less than 0.01"): string {
+  const body = absoluteAmount(amount);
+  if (/^\d+(?:\.0+)?$/.test(body)) return formatFixedAmount(body, 0);
+  const rounded = formatFixedAmount(body, 2);
+  return rounded === "0.00" ? small : rounded;
+}
+
+/** Cash with two decimals; shares and receipts whole unless they are not. */
+function shortPlaces(amount: string, unit: TokenUnit): number {
+  return unit === "USDC" || !/^-?\d+(?:\.0+)?$/.test(amount) ? 2 : 0;
+}
+
+function formatMovement(amount: string, unit: TokenUnit, decimals: number): string {
+  if (/^-?0+(?:\.0+)?$/.test(amount)) return "0";
+  const negative = amount.startsWith("-");
+  const body = formatFixedAmount(negative ? amount.slice(1) : amount, decimals);
+  if (/^0+(?:\.0+)?$/.test(body)) {
+    return `${negative ? "paid " : ""}under 0.01 ${unit}`;
+  }
+  return `${negative ? "-" : "+"}${body} ${unit}`;
+}
+
+function formatNetLine(
+  entry: NetLine | undefined,
+  units: readonly TokenUnit[],
+  exact: boolean,
+): string {
   if (!entry) return "0";
   const parts: string[] = [];
   for (const unit of units) {
     const value = entry.amounts[unit];
-    if (value === undefined || value === "0") continue;
-    parts.push(`${formatSigned(value)} ${unit}`);
+    if (value === undefined || /^-?0+(?:\.0+)?$/.test(value)) continue;
+    parts.push(formatMovement(value, unit, exact ? 7 : shortPlaces(value, unit)));
   }
   return parts.length > 0 ? parts.join(", ") : "0";
 }
@@ -288,7 +288,7 @@ function partyLabel(party: PartyKey): string {
     case "issuer":
       return "Issuer";
     case "stranger":
-      return "Stranger";
+      return "Closing account";
     case "bidder":
       return "Bidder";
     case "cover":
@@ -297,79 +297,60 @@ function partyLabel(party: PartyKey): string {
 }
 
 function roleLabel(role: string): string {
-  if (role === "lenders") return "Lenders";
+  if (role === "stranger") return partyLabel(role);
   return role.charAt(0).toUpperCase() + role.slice(1);
 }
 
-function GoodNews({ loan }: { loan: LoanEvidenceRecord }) {
+function resultLine(loan: LoanEvidenceRecord): string {
   if (loan.ending === "liquidated") {
-    return <p>The loan closed through the liquidation auction.</p>;
+    return "The loan closed through the liquidation auction.";
   }
-  if (lendersRepaidInFull(loan)) {
-    return <p>The lenders were repaid in full.</p>;
-  }
-  return <p>The lenders were not repaid in full.</p>;
+  return lendersRepaidInFull(loan)
+    ? "The lenders were repaid in full."
+    : "The lenders were not repaid in full.";
 }
 
-function Limits({ loan }: { loan: LoanEvidenceRecord }) {
-  const reserve = factAmount(loan, "reserve");
-  const borrowed = factAmount(loan, "borrowed");
-  const collateral = factAmount(loan, "collateral");
-  const buyerReturned = factAmount(loan, "buyerReturned");
-  const buyerShares = factAmount(loan, "buyerShares");
+function costLine(loan: LoanEvidenceRecord): string {
+  const reserve = short(factAmount(loan, "reserve"));
+  const borrowed = short(factAmount(loan, "borrowed"));
+  const collateral = short(factAmount(loan, "collateral"));
+  const buyerReturned = short(factAmount(loan, "buyerReturned"));
+  const buyerShares = short(factAmount(loan, "buyerShares"));
   const lendersNet = factAmount(loan, "lendersNet");
   const backstopAbsorbed = factAmount(loan, "backstopAbsorbed");
-  const sharesTakenBack = factAmount(loan, "sharesTakenBack");
-  const buyerNet = absoluteAmount(netOf(loan, "buyer", "USDC"));
-  const strangerNet = absoluteAmount(netOf(loan, "stranger", "USDC"));
-  const hasStrangerCost = strangerNet !== "0" && strangerNet !== "0.0000000";
+  const sharesTakenBack = short(factAmount(loan, "sharesTakenBack"));
+  const buyerUsdc = netOf(loan, "buyer", "USDC");
+  const buyerNet = short(buyerUsdc);
+  const buyerPaid = isNegativeAmount(buyerUsdc) ? "paid" : "received";
+  const strangerNet = netOf(loan, "stranger", "USDC");
   const duration = loanOpenDuration(loan);
   const lasted = duration ? ` for a loan that lasted ${duration}` : "";
   const openFor = duration ? ` The loan was open for ${duration}.` : "";
   switch (loan.ending) {
     case "repaid": {
-      const interest = absoluteAmount(netOf(loan, "borrower", "USDC"));
-      return (
-        <p>
-          {interest === "0"
-            ? `The borrower repaid the principal and got the ${collateral} shares back.`
-            : `The borrower paid ${interest} USDC in interest${lasted} and got the ${collateral} shares back.`}{" "}
-          The pool interest is far below a real market.
-        </p>
-      );
+      const interest = netOf(loan, "borrower", "USDC");
+      const paid = isZeroAmount(absoluteAmount(interest))
+        ? `The borrower repaid the principal and got the ${collateral} shares back.`
+        : `The borrower paid ${short(interest)} USDC in interest${lasted} and got the ${collateral} shares back.`;
+      return `${paid} The pool interest is far below a real market.`;
     }
-    case "liquidated":
-      return (
-        <p>
-          The buyer paid {reserve} USDC and got back {buyerReturned} USDC and{" "}
-          {buyerShares} shares. The borrower gave up {collateral} shares and kept{" "}
-          {borrowed} USDC.
-          {openFor}
-          {isZeroAmount(backstopAbsorbed)
-            ? null
-            : ` The locked cash repaid only its part of the debt, ${buyerNet} USDC. The ${backstopAbsorbed} USDC still owed moved to Blend's backstop, the pool's safety fund, which took on the debt but did not pay it in this loan. For the lenders, this means the backstop now owes their pool that ${backstopAbsorbed} USDC, and they lose it if the backstop cannot pay.`}
-        </p>
-      );
-    case "frozen":
-      return (
-        <p>
-          The buyer paid {buyerNet} USDC and received {buyerShares} shares only
-          after the issuer lifted the freeze. The borrower gave up {collateral}{" "}
-          shares and kept {borrowed} USDC. The lenders received {lendersNet}{" "}
-          USDC in interest{lasted}.
-        </p>
-      );
-    case "clawback":
-      return (
-        <p>
-          The buyer lost {buyerNet} USDC and got nothing back. The issuer took
-          back {sharesTakenBack} shares. The borrower gave up {collateral}{" "}
-          shares and kept {borrowed} USDC.
-          {hasStrangerCost
-            ? ` The stranger paid ${strangerNet} USDC to close the loan. That is the interest${lasted}.`
-            : openFor}
-        </p>
-      );
+    case "liquidated": {
+      const moved = short(backstopAbsorbed);
+      const debt = isZeroAmount(backstopAbsorbed)
+        ? ""
+        : ` The locked cash repaid only its part of the debt, ${buyerNet} USDC. The ${moved} USDC still owed moved to Blend's backstop, the pool's safety fund, which took on the debt but did not pay it in this loan. For the lenders, this means the backstop now owes their pool that ${moved} USDC, and they lose it if the backstop cannot pay.`;
+      return `The buyer paid ${reserve} USDC and got back ${buyerReturned} USDC and ${buyerShares} shares. The borrower gave up ${collateral} shares and kept ${borrowed} USDC.${openFor}${debt}`;
+    }
+    case "frozen": {
+      const lenders = isNegativeAmount(lendersNet) ? "lost" : "earned";
+      return `The buyer ${buyerPaid} ${buyerNet} USDC and received ${buyerShares} shares after the issuer lifted the freeze. The borrower kept ${borrowed} USDC and gave up ${collateral} shares. The lenders ${lenders} ${short(lendersNet)} USDC${duration ? ` in ${duration}` : ""}.`;
+    }
+    case "clawback": {
+      const closing = isNegativeAmount(strangerNet)
+        ? ` Another account paid ${short(strangerNet)} USDC to close the loan. That is the interest${lasted}.`
+        : openFor;
+      return `The buyer ${buyerPaid === "paid" ? "lost" : "received"} ${buyerNet} USDC and got no shares. The issuer took back ${sharesTakenBack} shares. The borrower gave up ${collateral} shares and kept ${borrowed} USDC.${closing}`;
+    }
   }
 }
 
@@ -403,19 +384,11 @@ function LoanPanel({
   const isLocal = evidence.network === "local";
   const keyKind = KEY_STEP[ending];
   const keyIndex = loan.steps.findIndex((step) => step.kind === keyKind);
-  const keyStep = keyIndex >= 0 ? loan.steps[keyIndex] : null;
   return (
     <article className="loan-panel" aria-labelledby="loan-headline">
       <div className="loan-intro">
         <h1 id="loan-headline">{headlineFor(loan)}</h1>
         <p className="loan-why">{WHY_IT_MATTERS[ending]}</p>
-        {keyStep ? (
-          <p className="loan-key-step">
-            <span className="loan-key-step-tag">Key step</span>
-            <span>{plainStepLabel(loan, keyStep)}</span>
-            <a href={`#loan-step-${keyIndex + 1}`}>See step {keyIndex + 1}</a>
-          </p>
-        ) : null}
       </div>
       {loan.redemption?.status === "pending" ? (
         <section
@@ -471,22 +444,16 @@ function LoanPanel({
           </p>
         </section>
       ) : null}
-      <div className="loan-outcomes">
-        <section className="loan-outcome-card" aria-label="What worked">
-          <div className="loan-outcome-kicker">What worked</div>
-          <GoodNews loan={loan} />
-        </section>
-        <section className="loan-outcome-card" aria-label="What it cost">
-          <div className="loan-outcome-kicker">What it cost</div>
-          <Limits loan={loan} />
-        </section>
-      </div>
+      <section className="loan-outcome-card" aria-label="Result">
+        <p>{resultLine(loan)}</p>
+        <p>{costLine(loan)}</p>
+      </section>
       <p className="loan-outcome-note">
         Positive means received and negative means paid. Every amount comes
         from the receipts listed below.{" "}
         {isZeroAmount(factAmount(loan, "backstopAbsorbed"))
           ? null
-          : "The debt that moved to the backstop is the pool's bad_debt event in the settle receipt, turned into USDC at the pool's debt rate in the same receipt. "}
+          : "The debt that moved to the backstop comes from the pool's bad-debt record in the closing receipt, converted to USDC at the pool's debt rate in the same receipt. "}
         The shares are test shares (GATED). No real issuer, buyer or lender took
         part. No outside audit was done. Exported{" "}
         <time dateTime={evidence.exportedAt}>
@@ -580,13 +547,15 @@ function LoanPanel({
                 const label =
                   party === "lenders" && ending === "liquidated"
                     ? "Lending pool"
-                    : line?.label ?? partyLabel(party);
+                    : party === "stranger"
+                      ? partyLabel(party)
+                      : line?.label ?? partyLabel(party);
                 return (
                   <tr key={party}>
                     <th scope="row">{label}</th>
                     {units.map((unit) => {
                       const value = line?.amounts[unit] ?? "0";
-                      const numeric = value !== "0" && value !== "-0";
+                      const numeric = !isZeroAmount(absoluteAmount(value));
                       return (
                         <td
                           key={unit}
@@ -598,7 +567,7 @@ function LoanPanel({
                               : "loan-net-zero"
                           }
                         >
-                          {formatSigned(value)} {numeric ? unit : ""}
+                          {formatMovement(value, unit, shortPlaces(value, unit))}
                         </td>
                       );
                     })}
@@ -608,6 +577,17 @@ function LoanPanel({
             </tbody>
           </table>
         </div>
+        <details className="loan-paid-details">
+          <summary>Exact amounts, seven decimals</summary>
+          <ul className="loan-paid-net">
+            {orderedParties.map((party) => (
+              <li key={party}>
+                <strong>{partyLabel(party)}:</strong>{" "}
+                {formatNetLine(loan.net[party], units, true)}
+              </li>
+            ))}
+          </ul>
+        </details>
       </section>
 
       <div className="loan-detail-grid">
@@ -621,7 +601,8 @@ function LoanPanel({
               <div key={fact.id} className="loan-fact">
                 <dt>{fact.label}</dt>
                 <dd>
-                  {fact.amount} {fact.unit}
+                  {isNegativeAmount(fact.amount) ? "-" : ""}
+                  {short(fact.amount)} {fact.unit}
                 </dd>
               </div>
             ))}
@@ -670,72 +651,68 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
   const orderedUnits: TokenUnit[] = ["USDC", "GATED", "NOTE"].filter((unit) =>
     units.has(unit as TokenUnit),
   ) as TokenUnit[];
-  const clawbackBuyer = quoteLoans.loans.clawback.net.buyer?.amounts.USDC;
-  const lossRounded =
-    clawbackBuyer !== undefined
-      ? String(Math.round(Number(absoluteAmount(clawbackBuyer))))
-      : null;
-  const repaidInFull = LOAN_ENDINGS.filter((ending) =>
-    !isNegativeAmount(quoteLoans.loans[ending].net.lenders?.amounts.USDC),
+  const clawbackNet = netOf(quoteLoans.loans.clawback, "buyer", "USDC");
+  const clawbackFee = quoteLoans.loans.clawback.fee.amount;
+  const terms = quoteLoans.terms;
+  const sharePrice = Number(terms.sharePrice);
+  const takeoverPrice = Number(terms.takeoverPrice);
+  const fallPercent =
+    sharePrice > 0 ? (1 - takeoverPrice / sharePrice) * 100 : 0;
+  const fallLabel =
+    fallPercent >= 0.1 ? fallPercent.toFixed(1) : fallPercent.toFixed(2);
+  const { fee, daysQuoted } = quoteLoans.loans.repaid;
+  const sameFee = LOAN_ENDINGS.every(
+    (ending) =>
+      quoteLoans.loans[ending].fee.amount === fee.amount &&
+      quoteLoans.loans[ending].daysQuoted === daysQuoted,
   );
-  const notRepaid = LOAN_ENDINGS.filter(
-    (ending) => !repaidInFull.includes(ending),
-  );
-  const endingPhrase = (endings: readonly LoanEnding[]) =>
-    endings
-      .map((ending) => ENDING_LABELS[ending].toLowerCase())
-      .join(", ")
-      .replace(/, ([^,]*)$/, " and $1");
+  const paidSentence = `A buyer locked ${short(terms.reserve.amount)} test USDC in each loan. ${
+    sameFee
+      ? `The borrower paid ${formatFixedAmount(fee.amount, 2)} USDC for ${daysQuoted === 1 ? "one day" : `${daysQuoted} days`} each time.`
+      : "The borrower paid the fees in the table."
+  }`;
+  // The parser only accepts unpaid lenders on the liquidated loan.
+  const liquidatedPool = netOf(quoteLoans.loans.liquidated, "lenders", "USDC");
+  const position = (amount: string) =>
+    `${isNegativeAmount(amount) ? "down" : "ahead"} by about ${formatFixedAmount(absoluteAmount(amount), 0)} USDC`;
   return (
-    <section className="loan-section loan-paid" aria-labelledby="loan-paid-title">
-      <div className="loan-section-head">
-        <h2 id="loan-paid-title">Paid buyer</h2>
-        <p>
-          One buyer was paid a fee to lock the reserve for each loan. These are
-          the quoted and held times and the net result for every party.
+    <article className="loan-panel loan-paid" aria-labelledby="loan-headline">
+      <div className="loan-intro">
+        <h1 id="loan-headline">What a paid buyer earned and lost.</h1>
+        <p className="loan-why">
+          One buyer locked the reserve for each loan and was paid a fee. The fee
+          is paid in full when the loan opens and is not refunded if the borrower
+          repays early.
         </p>
       </div>
-      <div className="loan-outcomes">
-        <section className="loan-outcome-card" aria-label="Lenders in the paid loans">
-          <div className="loan-outcome-kicker">What worked</div>
-          {repaidInFull.length === LOAN_ENDINGS.length ? (
-            <p>The lenders were repaid in full.</p>
-          ) : repaidInFull.length === 0 ? (
-            <p>The lenders were not repaid in full on any paid loan.</p>
-          ) : (
-            <>
-              <p>
-                The lenders were repaid in full on the {endingPhrase(repaidInFull)}{" "}
-                paid loans.
-              </p>
-              {notRepaid.map((ending) => (
-                <p key={ending}>
-                  On the {ENDING_LABELS[ending].toLowerCase()} paid loan, the
-                  lending pool was{" "}
-                  {quoteLoans.loans[ending].net.lenders?.amounts.USDC ?? "0"}{" "}
-                  USDC.
-                </p>
-              ))}
-            </>
-          )}
-        </section>
-        <section className="loan-outcome-card" aria-label="Buyer loss on take back">
-          <div className="loan-outcome-kicker">What it cost</div>
-          <p>
-            {lossRounded
-              ? `The buyer lost about ${lossRounded} USDC on the taken-back loan.`
-              : "The buyer lost the reserve on the taken-back loan."}
-          </p>
-        </section>
-      </div>
+      <section className="loan-outcome-card" aria-label="Result">
+        <p>
+          {isNegativeAmount(liquidatedPool)
+            ? `The lenders were repaid in full on the repaid, frozen and taken-back loans. On the liquidated loan, the lending pool was ${formatFixedAmount(absoluteAmount(liquidatedPool), 2)} USDC down.`
+            : "The lenders were repaid in full."}
+        </p>
+        <p>{paidSentence}</p>
+        <p>
+          The buyer was paid {formatFixedAmount(clawbackFee, 2)} USDC and still
+          ended {formatFixedAmount(absoluteAmount(clawbackNet), 2)} USDC{" "}
+          {isNegativeAmount(clawbackNet) ? "down" : "ahead"} on the taken-back
+          loan. The fee does not price that risk. A real buyer would need a legal
+          claim on the borrower or limits on the issuer.
+        </p>
+        <p>
+          If the share price falls about {fallLabel}% (to {terms.takeoverPrice} or
+          lower), anyone can start an auction and then close the loan. Unless a
+          bidder takes them first, the buyer gets all the shares for the debt.
+        </p>
+      </section>
       <div className="loan-table-scroll">
         <table className="loan-table loan-paid-table">
           <thead>
             <tr>
               <th scope="col">Ending</th>
               <th scope="col">Fee</th>
-              <th scope="col">Days quoted</th>
-              <th scope="col">Days held</th>
+              <th scope="col">Quoted for</th>
+              <th scope="col">Cash locked for</th>
               {parties.map((party) => (
                 <th scope="col" key={party}>
                   {partyLabel(party)}
@@ -749,13 +726,19 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
               return (
                 <tr key={ending}>
                   <th scope="row">{ENDING_LABELS[ending]}</th>
-                  <td>
-                    {loan.fee.amount} {loan.fee.unit}
+                  <td data-label="Fee">
+                    {formatFixedAmount(loan.fee.amount, 2)} {loan.fee.unit}
                   </td>
-                  <td>{loan.daysQuoted}</td>
-                  <td>{loan.daysHeld}</td>
+                  <td data-label="Quoted for">
+                    {formatDuration(loan.daysQuoted * 86_400_000)}
+                  </td>
+                  <td data-label="Cash locked for">
+                    {formatDuration(loan.heldSeconds * 1000)}
+                  </td>
                   {parties.map((party) => (
-                    <td key={party}>{formatNetLine(loan.net[party], orderedUnits)}</td>
+                    <td key={party} data-label={partyLabel(party)}>
+                      {formatNetLine(loan.net[party], orderedUnits, false)}
+                    </td>
                   ))}
                 </tr>
               );
@@ -763,7 +746,78 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
           </tbody>
         </table>
       </div>
-    </section>
+      <p className="loan-paid-summary">
+        {quoteLoans.loans.liquidated.valuations.length > 0
+          ? `On the liquidated loan, the buyer is ${quoteLoans.loans.liquidated.valuations
+              .map(
+                ({ sharePrice: price, values }) =>
+                  `${position(values.buyer ?? "0")} with shares at ${price}`,
+              )
+              .join(" and ")}. `
+          : null}
+        After a take-back, the buyer is {position(clawbackNet)}.
+      </p>
+      <details className="loan-paid-details">
+        <summary>Full paid figures, seven decimals</summary>
+        {LOAN_ENDINGS.map((ending) => {
+          const loan = quoteLoans.loans[ending];
+          const feeUrl = explorerUrlFor(evidence, loan.feePaid.txHash);
+          return (
+            <section key={ending} className="loan-paid-detail">
+              <h3>{ENDING_LABELS[ending]}</h3>
+              <p>
+                Fee {formatFixedAmount(loan.fee.amount, 7)} USDC. Quoted for{" "}
+                {loan.daysQuoted} day{loan.daysQuoted === 1 ? "" : "s"}, held for{" "}
+                {formatDuration(loan.heldSeconds * 1000)} ({loan.daysHeld} day
+                {loan.daysHeld === 1 ? "" : "s"} counted). Fee paid{" "}
+                <time dateTime={loan.feePaid.at}>{formatTime(loan.feePaid.at)}</time>{" "}
+                in transaction{" "}
+                <code title={loan.feePaid.txHash}>{shortHash(loan.feePaid.txHash)}</code>
+                {feeUrl ? (
+                  <>
+                    {" "}
+                    <a
+                      className="loan-tx-link"
+                      href={feeUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label={`View fee transaction ${shortHash(loan.feePaid.txHash)} on Stellar Expert (opens in a new tab)`}
+                    >
+                      View transaction
+                      <span aria-hidden="true"> ↗</span>
+                    </a>
+                  </>
+                ) : null}
+                .
+              </p>
+              <ul className="loan-paid-net">
+                {parties.map((party) => (
+                  <li key={party}>
+                    <strong>{partyLabel(party)}:</strong>{" "}
+                    {formatNetLine(loan.net[party], orderedUnits, true)}
+                  </li>
+                ))}
+              </ul>
+              {loan.valuations.map((valuation) => (
+                <p key={`${ending}-${valuation.sharePrice}`}>
+                  At a share price of {valuation.sharePrice} ({valuation.when}):{" "}
+                  {parties
+                    .map(
+                      (party) =>
+                        `${partyLabel(party)} ${formatFixedAmount(
+                          valuation.values[party] ?? "0",
+                          7,
+                        )} USDC`,
+                    )
+                    .join(", ")}
+                  .
+                </p>
+              ))}
+            </section>
+          );
+        })}
+      </details>
+    </article>
   );
 }
 
@@ -872,15 +926,16 @@ export default function LoanEvidencePage({
       : typeof window === "undefined"
         ? null
         : window.location.search;
-  const selected = parseEnding(
+  const selected = parseTab(
     initialLoan !== undefined
       ? initialLoan
       : search
         ? new URLSearchParams(search).get("loan")
         : null,
+    view.evidence?.quoteLoans != null,
   );
   const header = (
-    <header className="site-header">
+    <header className="site-header loan-evidence-header">
       <div className="header-inner">
         <a className="brand" href="/" aria-label="Perihelion home">
           <LogoMark />
@@ -890,6 +945,12 @@ export default function LoanEvidencePage({
           </div>
         </a>
         <div className="header-status">
+          <a className="header-evidence" href="/security">
+            Security
+          </a>
+          <a className="header-evidence" href="/docs">
+            Docs
+          </a>
           <a className="btn btn-small btn-header" href="/app">
             Loan console
           </a>
@@ -1002,6 +1063,10 @@ export default function LoanEvidencePage({
     );
   }
   const evidence = view.evidence;
+  const tabs: ReadonlyArray<readonly [LoanTab, string]> = [
+    ...TAB_ORDER.map((ending) => [ending, ENDING_LABELS[ending]] as const),
+    ...(evidence.quoteLoans ? ([["paid", "Paid buyer"]] as const) : []),
+  ];
   const networkNote =
     evidence.network === "testnet"
       ? "Stellar testnet. Test assets, a mock price, accounts run by our team."
@@ -1017,19 +1082,22 @@ export default function LoanEvidencePage({
           {networkNote}
         </div>
         <nav className="loan-tabs" aria-label="Loan endings">
-          {TAB_ORDER.map((ending) => (
+          {tabs.map(([tab, label]) => (
             <a
-              key={ending}
-              href={`/app?loan=${ending}`}
-              className={`loan-tab ${selected === ending ? "active" : ""}`}
-              aria-current={selected === ending ? "page" : undefined}
+              key={tab}
+              href={`/app?loan=${tab}`}
+              className={`loan-tab ${selected === tab ? "active" : ""}`}
+              aria-current={selected === tab ? "page" : undefined}
             >
-              {ENDING_LABELS[ending]}
+              {label}
             </a>
           ))}
         </nav>
-        <LoanPanel evidence={evidence} ending={selected} />
-        <PaidBuyerTable evidence={evidence} />
+        {selected === "paid" ? (
+          <PaidBuyerTable evidence={evidence} />
+        ) : (
+          <LoanPanel evidence={evidence} ending={selected} />
+        )}
         <SourceDetails evidence={evidence} />
       </main>
     </div>

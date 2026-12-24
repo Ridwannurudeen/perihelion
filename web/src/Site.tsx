@@ -1,19 +1,25 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { pages, type Article } from "./routes";
+import {
+  availableRoutes,
+  pages,
+  routes,
+  type Article,
+  type Route,
+} from "./routes";
 import { LogoMark } from "./components/icons";
+import { sandboxAvailable } from "./lib/site-features";
+import { embeddedEvidence, parseEvidence } from "./lib/evidence";
+import {
+  embeddedLoanEvidence,
+  loanEvidenceHref,
+  parseLoanEvidence,
+} from "./lib/loan-evidence";
+import { mainLink } from "./lib/main-link";
 import { Inline } from "./Inline";
 import "./landing.css";
 
 function sourceRepoUrl(): string {
   return typeof __SITE_REPO_URL__ === "string" ? __SITE_REPO_URL__ : "";
-}
-
-export function Launch() {
-  return (
-    <a className="launch" href="/app?network=testnet">
-      Open app
-    </a>
-  );
 }
 
 function Reader({ route, children }: { route: Article; children: ReactNode }) {
@@ -62,6 +68,7 @@ function Reader({ route, children }: { route: Article; children: ReactNode }) {
       </header>
       <aside aria-label="On this page">
         <button
+          type="button"
           aria-controls="contents"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
@@ -89,12 +96,53 @@ function Reader({ route, children }: { route: Article; children: ReactNode }) {
   );
 }
 
+interface NavLink {
+  href: string;
+  label: string;
+}
+
+const MAIN_MENU_ORDER = [
+  "loan-evidence",
+  "/how-it-works",
+  "/security",
+  "/economics",
+  "/docs",
+  "/try",
+  "/market",
+  "/status",
+] as const;
+
+function navLinks(sandbox: boolean): NavLink[] {
+  const routeLinks = Object.entries(availableRoutes(sandbox))
+    .filter(([url]) => url !== "/app" && url !== "/")
+    .map(([url, [label]]) => ({ href: url, label }));
+  const evidence: NavLink = {
+    href: loanEvidenceHref(),
+    label: "Loan evidence",
+  };
+  const all: NavLink[] = [evidence, ...routeLinks];
+  const orderKey = (href: string) =>
+    href === "/app?loan=frozen" || href === "/security#measured"
+      ? "loan-evidence"
+      : href;
+  const order = new Map<string, number>(
+    MAIN_MENU_ORDER.map((href, index) => [href, index]),
+  );
+  return all.sort(
+    (a, b) =>
+      (order.get(orderKey(a.href)) ?? MAIN_MENU_ORDER.length) -
+      (order.get(orderKey(b.href)) ?? MAIN_MENU_ORDER.length),
+  );
+}
+
 export function Site({
   route,
   children,
+  sandbox = sandboxAvailable(),
 }: {
-  route: Article | "/" | null;
+  route: Exclude<Route, "/app" | "/try"> | null;
   children: ReactNode;
+  sandbox?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -129,11 +177,14 @@ export function Site({
       visibility.disconnect();
     };
   }, []);
-  const links = Object.entries(pages).map(([url, [label]]) => (
-    <a key={url} href={url} aria-current={route === url ? "page" : undefined}>
-      {label}
-    </a>
-  ));
+  const links = navLinks(sandbox);
+  const main = mainLink(
+    parseLoanEvidence(embeddedLoanEvidence()),
+    parseEvidence(embeddedEvidence()),
+    sandbox,
+  );
+  const menuLinks = links.filter(({ href }) => href !== main.href).slice(0, 6);
+  const current = (href: string) => route === href;
   return (
     <>
       <a className="skip-link" href="#content">
@@ -156,13 +207,14 @@ export function Site({
           <a
             className="wordmark"
             href="/"
-            aria-current={route === "/" ? "page" : undefined}
+            aria-current={current("/") ? "page" : undefined}
           >
             <LogoMark size={42} />
             Perihelion
           </a>
           <button
             ref={toggle}
+            type="button"
             aria-expanded={open}
             aria-controls="menu"
             onClick={() => setOpen(!open)}
@@ -170,13 +222,24 @@ export function Site({
             {open ? "Close" : "Menu"}
           </button>
           <div id="menu" className={open ? "open" : ""}>
-            {links}
+            {menuLinks.map(({ href, label }) => (
+              <a
+                key={href}
+                href={href}
+                aria-current={current(href) ? "page" : undefined}
+                onClick={() => setOpen(false)}
+              >
+                {label}
+              </a>
+            ))}
           </div>
-          <Launch />
+          <a className="launch" href={main.href}>
+            {main.label}
+          </a>
         </nav>
       </header>
       {route && route !== "/" ? (
-        <Reader route={route}>{children}</Reader>
+        <Reader route={route as Article}>{children}</Reader>
       ) : (
         children
       )}
@@ -185,7 +248,16 @@ export function Site({
           <LogoMark />
           Perihelion
         </a>
-        {links}
+        {links.map(({ href, label }) => (
+          <a
+            key={href}
+            href={href}
+            aria-current={current(href) ? "page" : undefined}
+          >
+            {label}
+          </a>
+        ))}
+        <a href="/app?network=testnet">{routes["/app"][0]}</a>
         {sourceRepoUrl() ? (
           <a href={sourceRepoUrl()}>Source</a>
         ) : null}

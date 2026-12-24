@@ -1,6 +1,12 @@
-import { StrictMode } from "react";
+import { StrictMode, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
-import { documentTitle, metadata, resolveRoute } from "./routes";
+import {
+  documentTitle,
+  loanEvidenceMeta,
+  metadata,
+  resolveRoute,
+} from "./routes";
+import { sandboxAvailable } from "./lib/site-features";
 import { configuredOrigin } from "./lib/canonical";
 import "./fonts.css";
 import "./motion.css";
@@ -41,21 +47,27 @@ if (!container) {
   throw new Error("Perihelion could not find the #root element.");
 }
 
-const route = resolveRoute(location);
+const route = resolveRoute(location, sandboxAvailable());
+const loanEvidencePage =
+  route === "/app" && new URLSearchParams(location.search).has("loan");
 if (location.pathname === "/") {
   if (route === "/app")
     history.replaceState(null, "", "/app" + location.search + location.hash);
   else
     window.addEventListener("hashchange", () => {
-      if (resolveRoute(location) === "/app")
+      if (resolveRoute(location, sandboxAvailable()) === "/app")
         location.replace("/app" + location.search + location.hash);
     });
 }
 
-document.title = documentTitle(route);
+document.title = loanEvidencePage
+  ? loanEvidenceMeta.title
+  : documentTitle(route);
 
 if (route) {
-  const { description, image } = metadata(route);
+  const { description, image } = loanEvidencePage
+    ? loanEvidenceMeta
+    : metadata(route);
   const meta =
     document.querySelector<HTMLMetaElement>('meta[name="description"]') ??
     document.createElement("meta");
@@ -74,7 +86,7 @@ if (route) {
   if (!existingCanonical) document.head.append(canonical);
   const imageUrl = new URL(image, origin).href;
   for (const [name, value] of Object.entries({
-    title: documentTitle(route),
+    title: document.title,
     description,
     url: canonical.href,
     image: imageUrl,
@@ -111,6 +123,31 @@ async function loadPage() {
     const { default: App } = await loadConsole();
     return <App />;
   }
+  if (route === "/try") {
+    const pages = import.meta.glob("./sandbox/Sandbox.tsx");
+    const loadPage = pages["./sandbox/Sandbox.tsx"];
+    const { Site } = await import("./Site");
+    const { default: NotFound } = await import("./pages/NotFound");
+    if (!loadPage) {
+      return (
+        <Site route={null}>
+          <NotFound />
+        </Site>
+      );
+    }
+    const { Buffer } = await import("buffer");
+    (window as Window & { Buffer?: typeof Buffer }).Buffer ??= Buffer;
+    import.meta.glob("./sandbox/sandbox.css", { eager: true });
+    const loaded = (await loadPage()) as { default: ComponentType };
+    const Sandbox = loaded.default;
+    return (
+      <Site route={null}>
+        <main id="content" tabIndex={-1} className="try-page">
+          <Sandbox />
+        </main>
+      </Site>
+    );
+  }
   const { Site } = await import("./Site");
   if (!route) {
     const { default: NotFound } = await import("./pages/NotFound");
@@ -128,7 +165,7 @@ async function loadPage() {
   );
 }
 
-const loaders = {
+const loaders: Record<string, () => Promise<{ default: ComponentType }>> = {
   "/": () => import("./Landing"),
   "/how-it-works": () => import("./pages/How"),
   "/security": () => import("./pages/Security"),

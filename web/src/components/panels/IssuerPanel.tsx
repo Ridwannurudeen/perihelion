@@ -150,13 +150,12 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
 
   return (
     <div className="panel-stack">
-      <div className="action-card">
+      <div className="action-card" title="set_authorized">
         <div className="action-head">
           <div>
             <div className="eyebrow">Issuer · GATED admin</div>
             <h3>Authorize accounts on GATED</h3>
           </div>
-          <span className="action-tag">set_authorized</span>
         </div>
         <p className="action-copy">
           GATED requires issuer authorization. The issuer authorizes the cover
@@ -258,7 +257,7 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
       <div className="action-card">
         <div className="action-head">
           <div>
-            <div className="eyebrow">Per-loan gate</div>
+            <div className="eyebrow">Per-loan approval</div>
             <h3>Selected loan escrow on GATED</h3>
           </div>
           <AuthPill status={escrowStatus} />
@@ -274,7 +273,9 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
             </div>
             <p className="action-copy">
               One issuer action per loan. Until the escrow is authorized, the
-              borrower's <code>open</code> cannot move GATED into it.
+              borrower&apos;s{" "}
+              <span title="Contract call: escrow.open">opening call</span> cannot
+              move GATED into it.
             </p>
             <div className="button-row">
               <button
@@ -330,6 +331,7 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
       <form
         className="action-card"
         onSubmit={(event) => void handleCustomSubmit(event, true)}
+        title="set_authorized"
       >
         <div className="action-head">
           <div>
@@ -418,13 +420,12 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
         </div>
       </form>
 
-      <form className="action-card" onSubmit={handleMint}>
+      <form className="action-card" onSubmit={handleMint} title="mint">
         <div className="action-head">
           <div>
             <div className="eyebrow">Demo funding</div>
             <h3>Issue GATED</h3>
           </div>
-          <span className="action-tag">mint</span>
         </div>
         <p className="action-copy">
           A convenience for playing the demo with local throwaway keys: the

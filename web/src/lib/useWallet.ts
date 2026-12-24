@@ -22,6 +22,7 @@ import {
 
 export interface ConnectFreighterResult {
   ok: boolean;
+  address?: string;
   error?: string;
   notice?: string | null;
 }
@@ -258,7 +259,7 @@ export function useWallet(networkPassphrase: string, scope: string): WalletApi {
         const status = await readFreighterStatus();
         setFreighterStatus(status);
         const notice = freighterSlotIssue(address, networkPassphrase, status);
-        return { ok: true, notice };
+        return { ok: true, address, notice };
       } catch (error) {
         return {
           ok: false,

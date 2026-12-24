@@ -1,8 +1,8 @@
 import {
   NETWORK_LABEL,
-  deploymentFileFor,
   type NetworkName,
 } from "../lib/deployment";
+import { deploymentFileDisplay } from "../lib/market-file";
 import { isLoopbackHost } from "../lib/loopback";
 import type { MarketReadiness } from "../lib/testnet";
 import { Header } from "./Header";
@@ -22,7 +22,7 @@ function isHostedSite(): boolean {
 }
 
 export function DeploymentLoading({ network, onNetworkChange }: NetworkProps) {
-  const file = network ? deploymentFileFor(network) : null;
+  const file = network ? "/" + deploymentFileDisplay(network) : null;
   return (
     <div className="app-shell">
       <Header network={network} onNetworkChange={onNetworkChange} />
@@ -51,7 +51,7 @@ export function NotDeployed({
   hosted = isHostedSite(),
 }: NetworkProps & { onReload: () => void; hosted?: boolean }) {
   const resolved = network ?? "local";
-  const file = deploymentFileFor(resolved);
+  const file = "/" + deploymentFileDisplay(resolved);
   if (resolved === "local" && hosted) {
     return (
       <div className="app-shell">
@@ -188,7 +188,7 @@ export function ReadinessStrip({ readiness }: { readiness: MarketReadiness }) {
         </strong>
       </div>
       <div className="readiness-item">
-        <span className="eyebrow">Origination</span>
+        <span className="eyebrow">New loans</span>
         <strong
           className={`readiness-value ${
             readiness.origination.ready ? "state-ready" : "state-blocked"
@@ -219,7 +219,7 @@ export function DeploymentInvalid({
   error,
   onReload,
 }: NetworkProps & { error: string; onReload: () => void }) {
-  const file = deploymentFileFor(network ?? "local");
+  const file = "/" + deploymentFileDisplay(network ?? "local");
   return (
     <div className="app-shell">
       <Header network={network} onNetworkChange={onNetworkChange} />

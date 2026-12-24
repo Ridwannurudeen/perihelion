@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildReleaseMarker,
+  deploymentFileOverride,
   localDeploymentForBuild,
   marketFileForBuild,
   parseEvidenceForBuild,
@@ -136,16 +137,31 @@ describe("release build inputs", () => {
     });
   });
 
+  it("allows a scratch deployment file only outside release builds", () => {
+    expect(deploymentFileOverride(undefined, false)).toBeNull();
+    expect(deploymentFileOverride("   ", false)).toBeNull();
+    expect(deploymentFileOverride(" ../scratch/fresh.json ", false)).toBe(
+      "../scratch/fresh.json",
+    );
+    expect(() =>
+      deploymentFileOverride("../scratch/fresh.json", true),
+    ).toThrow(/DEPLOYMENT_FILE is only for local preview or scratch builds/);
+  });
+
   it("uses one deployment file for the whole site", () => {
     const both = () => true;
     expect(marketFileForBuild(undefined, both)).toBe("testnet.json");
     expect(marketFileForBuild("", both)).toBe("testnet.json");
     expect(marketFileForBuild("fresh", both)).toBe("fresh.json");
+    expect(marketFileForBuild("testnet", both, true)).toBe("testnet.json");
+    expect(marketFileForBuild("fresh", both, true)).toBe("fresh.json");
+    expect(() => marketFileForBuild("", both, true)).toThrow(/Both markets exist/);
+    expect(marketFileForBuild("", (file) => file === "testnet.json", true)).toBe("testnet.json");
     expect(marketFileForBuild(undefined, (file) => file === "fresh.json")).toBe("fresh.json");
     expect(marketFileForBuild(undefined, () => false)).toBe("testnet.json");
     expect(marketFileForBuild("fresh", (file) => file === "testnet.json")).toBe("fresh.json");
-    for (const market of ["Fresh", "testnet", "old"]) {
-      expect(() => marketFileForBuild(market, both)).toThrow(/MARKET must be empty or fresh/);
+    for (const market of ["Fresh", "Testnet", "old"]) {
+      expect(() => marketFileForBuild(market, both)).toThrow(/MARKET must be empty, fresh or testnet/);
     }
     expect(() => testnetDeploymentForBuild(null, true, "fresh.json")).toThrow(
       /deployments\/fresh\.json is not ready for a release build: the file is missing/,

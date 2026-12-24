@@ -385,6 +385,8 @@ const MAX_PAGES = 50;
 export interface ActivityRange {
   fromLedger: number;
   toLedger: number;
+  /** Earliest ledger the network still serves events for. */
+  oldestLedger: number;
 }
 
 export interface ActivityEventSource {
@@ -413,11 +415,61 @@ export interface ActivityScanOptions {
   maxPages?: number;
 }
 
+/** Ledgers to stay inside the oldest edge: the window moves while we read. */
+export const START_LEDGER_BUFFER = 20;
+
+export function isStartLedgerRangeError(error: unknown): boolean {
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : error && typeof error === "object" && "message" in error
+          ? String((error as { message: unknown }).message)
+          : "";
+  return /startLedger must be within the ledger range/i.test(message);
+}
+
+export function safeStartLedger(health: {
+  oldestLedger: number;
+  latestLedger: number;
+}): number {
+  const oldest = Math.max(1, Math.floor(health.oldestLedger));
+  const latest = Math.floor(health.latestLedger);
+  if (oldest <= 1) return 1;
+  return Math.min(oldest + START_LEDGER_BUFFER, Math.max(oldest, latest));
+}
+
+function olderEventsGoneReason(oldestLedger: number): string {
+  return `The network dropped older events while this page was reading. Testnet keeps about a week of events, so events before ledger ${oldestLedger} are gone. Reload events to try again.`;
+}
+
+interface RangeWindow {
+  startLedger: number;
+  range: ActivityRange;
+}
+
+async function readRangeWindow(
+  server: ActivityEventSource,
+): Promise<RangeWindow | null> {
+  const health = await server.getHealth();
+  if (health.latestLedger <= 0) return null;
+  const oldestLedger = Math.max(Math.floor(health.oldestLedger), 1);
+  const toLedger = Math.floor(health.latestLedger);
+  return {
+    startLedger: safeStartLedger({ oldestLedger, latestLedger: toLedger }),
+    range: { fromLedger: safeStartLedger({ oldestLedger, latestLedger: toLedger }), toLedger, oldestLedger },
+  };
+}
+
 /**
- * Page through `getEvents` for the cover and selected escrow. Continues past
- * short or empty pages while the cursor advances, reports a stalled cursor or
- * page-limit stop as incomplete (not as an empty history), and throws when the
- * authoritative read itself fails.
+ * Page through `getEvents` for the cover and selected escrow. Starts a little
+ * inside the retained ledger range so a moving oldest ledger does not reject
+ * the first call; if the range moves between the health read and the event
+ * read, asks for the range again and retries once. A second move returns a
+ * plain incomplete result (older events are gone) instead of a red error.
+ * Reports a stalled cursor or page-limit stop as incomplete (not as an empty
+ * history), and throws when the authoritative read itself fails.
  */
 export async function loadActivity(
   server: ActivityEventSource,
@@ -426,8 +478,8 @@ export async function loadActivity(
 ): Promise<ActivityResult> {
   const pageLimit = options.pageLimit ?? PAGE_LIMIT;
   const maxPages = options.maxPages ?? MAX_PAGES;
-  const health = await server.getHealth();
-  if (health.latestLedger <= 0) {
+  let window = await readRangeWindow(server);
+  if (window === null) {
     return {
       events: [],
       range: null,
@@ -436,15 +488,10 @@ export async function loadActivity(
       incompleteReason: "RPC reported no ledgers",
     };
   }
-  const startLedger = Math.max(health.oldestLedger, 1);
-  const range: ActivityRange = {
-    fromLedger: startLedger,
-    toLedger: health.latestLedger,
-  };
-  if (startLedger > health.latestLedger) {
+  if (window.startLedger > window.range.toLedger) {
     return {
       events: [],
-      range,
+      range: window.range,
       complete: true,
       scannedPages: 0,
       incompleteReason: null,
@@ -457,60 +504,100 @@ export async function loadActivity(
   }
   const filters: Api.EventFilter[] = [{ type: "contract", contractIds }];
 
-  const rawEvents: RawActivityEvent[] = [];
-  const seenIds = new Set<string>();
-  let cursor: string | undefined;
-  let scannedPages = 0;
-  let complete = false;
-  let incompleteReason: string | null = null;
+  let attempt = 0;
+  while (true) {
+    const rawEvents: RawActivityEvent[] = [];
+    const seenIds = new Set<string>();
+    let cursor: string | undefined;
+    let scannedPages = 0;
+    let complete = false;
+    let incompleteReason: string | null = null;
+    const startLedger = window.startLedger;
 
-  while (scannedPages < maxPages) {
-    const previousCursor = cursor;
-    const response = cursor
-      ? await server.getEvents({ filters, cursor, limit: pageLimit })
-      : await server.getEvents({ filters, startLedger, limit: pageLimit });
-    scannedPages += 1;
-    for (const event of response.events) {
-      if (seenIds.has(event.id)) continue;
-      seenIds.add(event.id);
-      rawEvents.push(fromRpcEvent(event));
-    }
-    const nextCursor = response.cursor;
-    if (response.events.length === 0) {
-      if (nextCursor && nextCursor !== previousCursor) {
+    try {
+      while (scannedPages < maxPages) {
+        const previousCursor = cursor;
+        const response = cursor
+          ? await server.getEvents({ filters, cursor, limit: pageLimit })
+          : await server.getEvents({ filters, startLedger, limit: pageLimit });
+        scannedPages += 1;
+        for (const event of response.events) {
+          if (seenIds.has(event.id)) continue;
+          seenIds.add(event.id);
+          rawEvents.push(fromRpcEvent(event));
+        }
+        const nextCursor = response.cursor;
+        if (response.events.length === 0) {
+          if (nextCursor && nextCursor !== previousCursor) {
+            cursor = nextCursor;
+            continue;
+          }
+          complete = true;
+          break;
+        }
+        if (!nextCursor) {
+          incompleteReason = "RPC returned no cursor to continue from";
+          break;
+        }
+        if (nextCursor === previousCursor) {
+          incompleteReason = "event cursor stalled";
+          break;
+        }
         cursor = nextCursor;
+      }
+    } catch (error) {
+      if (!isStartLedgerRangeError(error)) throw error;
+      if (attempt === 0) {
+        attempt += 1;
+        const next = await readRangeWindow(server);
+        if (next === null) {
+          return {
+            events: [],
+            range: null,
+            complete: false,
+            scannedPages: 0,
+            incompleteReason: "RPC reported no ledgers",
+          };
+        }
+        window = next;
+        if (window.startLedger > window.range.toLedger) {
+          return {
+            events: [],
+            range: window.range,
+            complete: true,
+            scannedPages: 0,
+            incompleteReason: null,
+          };
+        }
         continue;
       }
-      complete = true;
-      break;
+      return {
+        events: [],
+        range: window.range,
+        complete: false,
+        scannedPages: 0,
+        incompleteReason: olderEventsGoneReason(window.range.oldestLedger),
+      };
     }
-    if (!nextCursor) {
-      incompleteReason = "RPC returned no cursor to continue from";
-      break;
-    }
-    if (nextCursor === previousCursor) {
-      incompleteReason = "event cursor stalled";
-      break;
-    }
-    cursor = nextCursor;
-  }
-  if (scannedPages >= maxPages && !complete && incompleteReason === null) {
-    incompleteReason = `stopped after ${maxPages} pages`;
-  }
 
-  const decoded: ActivityEvent[] = [];
-  for (const raw of rawEvents) {
-    const event = decodeActivityEvent(raw, {
-      coverId: query.coverId,
-      escrowId: query.escrowId,
-    });
-    if (event) decoded.push(event);
+    if (scannedPages >= maxPages && !complete && incompleteReason === null) {
+      incompleteReason = `stopped after ${maxPages} pages`;
+    }
+
+    const decoded: ActivityEvent[] = [];
+    for (const raw of rawEvents) {
+      const event = decodeActivityEvent(raw, {
+        coverId: query.coverId,
+        escrowId: query.escrowId,
+      });
+      if (event) decoded.push(event);
+    }
+    return {
+      events: sortActivityEvents(filterActivityEvents(decoded, query)),
+      range: window.range,
+      complete,
+      scannedPages,
+      incompleteReason,
+    };
   }
-  return {
-    events: sortActivityEvents(filterActivityEvents(decoded, query)),
-    range,
-    complete,
-    scannedPages,
-    incompleteReason,
-  };
 }

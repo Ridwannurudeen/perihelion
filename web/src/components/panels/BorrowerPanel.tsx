@@ -283,13 +283,12 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
 
   return (
     <div className="panel-stack">
-      <form className="action-card" onSubmit={handleOpen}>
+      <form className="action-card" onSubmit={handleOpen} title="escrow.open">
         <div className="action-head">
           <div>
             <div className="eyebrow">Borrower · step 1</div>
             <h3>Open the loan</h3>
           </div>
-          <span className="action-tag">escrow.open</span>
         </div>
         <p className="action-copy">
           The borrower posts GATED and the buyer co-signs this exact draw. The
@@ -420,13 +419,12 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
         </button>
       </form>
 
-      <form className="action-card" onSubmit={handleRepay}>
+      <form className="action-card" onSubmit={handleRepay} title="escrow.repay">
         <div className="action-head">
           <div>
             <div className="eyebrow">Borrower · repay</div>
             <h3>Repay loan</h3>
           </div>
-          <span className="action-tag">escrow.repay</span>
         </div>
         <p className="action-copy">
           Pulls up to the max USDC from the borrower, lets Blend take only the
@@ -515,7 +513,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
           hint={
             zeroDebtCollateral
               ? "Refundable maximum: with zero Blend debt, the contract refunds every unit it pulls. The tested path sends the borrower's whole USDC balance."
-              : "Prefilled with 0.1% on top of the Blend debt for interest accrued since the last read, or your whole USDC balance if that is less, but always at least 1 stroop above the debt. Repay pulls the whole max from your USDC balance and refunds the unused part."
+              : "Prefilled with 0.1% on top of the Blend debt for interest accrued since the last read, or your whole USDC balance if that is less, but always at least 0.0000001 USDC above the debt. Repay pulls the whole max from your USDC balance and refunds the unused part."
           }
           error={!repay.ok ? repay.error : null}
         >
@@ -538,7 +536,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
       </form>
 
       {owedGated > 0n ? (
-        <div className="action-card">
+        <div className="action-card" title="escrow.withdraw_gated">
           <div className="action-head">
             <h3>GATED owed after repayment</h3>
           </div>

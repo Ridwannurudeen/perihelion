@@ -7,7 +7,8 @@
  * whole. The screen shows "not available" and never renders partial success.
  */
 
-import { StrKey } from "@stellar/stellar-sdk";
+import { paidFee } from "./paid-example";
+import { isValidContract, isValidEd25519PublicKey } from "./strkey";
 
 export type LoanEnding = "repaid" | "liquidated" | "frozen" | "clawback";
 export type TokenUnit = "USDC" | "GATED" | "NOTE";
@@ -128,15 +129,36 @@ export interface VerifierSummary {
   pending?: string[];
 }
 
+export interface QuoteLoanFeePaid {
+  at: string;
+  txHash: string;
+}
+
+export interface QuoteLoanValuation {
+  sharePrice: string;
+  when: string;
+  values: Partial<Record<PartyKey, string>>;
+}
+
 export interface QuoteLoanEvidence {
   fee: { amount: string; unit: "USDC" };
   daysQuoted: number;
   daysHeld: number;
+  heldSeconds: number;
+  feePaid: QuoteLoanFeePaid;
   net: Partial<Record<PartyKey, NetLine>>;
+  valuations: QuoteLoanValuation[];
   totals: Partial<Record<TokenUnit, string>>;
 }
 
+export interface QuoteLoansTerms {
+  reserve: { amount: string; unit: "USDC" };
+  sharePrice: string;
+  takeoverPrice: string;
+}
+
 export interface QuoteLoansEvidence {
+  terms: QuoteLoansTerms;
   loans: Record<LoanEnding, QuoteLoanEvidence>;
 }
 
@@ -258,6 +280,10 @@ const REQUIRED_STEPS: Record<LoanEnding, readonly StepKind[]> = {
 const STROOPS_PER_UNIT = 10_000_000n;
 const RATE_SCALE = 1_000_000_000_000n;
 const TX_HASH = /^[0-9a-fA-F]{64}$/;
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+const DAY_SECONDS = 86_400;
+/** Step times come from the ledger, the file's own times from our PC's clock. */
+export const CLOCK_SKEW_MS = 10 * 60 * 1000;
 const COMMIT = /^[0-9a-f]{40}$/;
 const DECIMAL = /^-?\d+(?:\.\d{1,7})?$/;
 const INTEGER = /^\d+$/;
@@ -322,15 +348,21 @@ const ROLE_KEYS = new Set(["role", "address", "note"]);
 const STEP_KEYS = new Set(["kind", "label", "time", "ledger", "txHash"]);
 const FLOW_KEYS = new Set(["step", "from", "to", "amount", "unit"]);
 const NET_LINE_KEYS = new Set(["label", "amounts"]);
-const QUOTE_LOANS_KEYS = new Set(["loans"]);
+const QUOTE_LOANS_KEYS = new Set(["terms", "loans"]);
+const QUOTE_TERMS_KEYS = new Set(["reserve", "sharePrice", "takeoverPrice"]);
 const QUOTE_LOAN_KEYS = new Set([
   "fee",
   "daysQuoted",
   "daysHeld",
+  "heldSeconds",
+  "feePaid",
   "net",
+  "valuations",
   "totals",
 ]);
 const FEE_KEYS = new Set(["amount", "unit"]);
+const FEE_PAID_KEYS = new Set(["at", "txHash"]);
+const VALUATION_KEYS = new Set(["sharePrice", "when", "values"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -376,8 +408,8 @@ function nonEmptyString(value: unknown, label: string): string {
 
 function parseIso(value: unknown, label: string): string {
   const text = nonEmptyString(value, label);
-  if (!Number.isFinite(Date.parse(text))) {
-    fail(`${label} must be an ISO timestamp`);
+  if (!ISO_UTC.test(text) || !Number.isFinite(Date.parse(text))) {
+    fail(`${label} must be a full ISO timestamp in UTC`);
   }
   return text;
 }
@@ -386,13 +418,14 @@ function parseHash(value: unknown, label: string): string {
   if (typeof value !== "string" || !TX_HASH.test(value)) {
     fail(`${label} must be 64 hex characters`);
   }
+  if (/^0+$/.test(value)) fail(`${label} must not be all zeros`);
   return value.toLowerCase();
 }
 
 function validAddress(value: unknown): boolean {
   return (
     typeof value === "string" &&
-    (StrKey.isValidEd25519PublicKey(value) || StrKey.isValidContract(value))
+    (isValidEd25519PublicKey(value) || isValidContract(value))
   );
 }
 
@@ -551,7 +584,6 @@ function parseNet(
   raw: unknown,
   units: readonly TokenUnit[],
   label: string,
-  requireAllParties: boolean,
 ): { net: Partial<Record<PartyKey, NetLine>>; sums: Map<TokenUnit, bigint> } {
   if (!isRecord(raw)) fail(`${label} must be an object`);
   const net: Partial<Record<PartyKey, NetLine>> = {};
@@ -593,10 +625,7 @@ function parseNet(
     }
     net[party] = { label: partyLabel, amounts };
   }
-  const requiredParties: PartyKey[] = requireAllParties
-    ? ["borrower", "buyer", "lenders", "issuer"]
-    : ["borrower", "buyer", "lenders", "issuer"];
-  for (const party of requiredParties) {
+  for (const party of ["borrower", "buyer", "lenders", "issuer"] as const) {
     if (!(party in net)) fail(`${label} is missing ${party}`);
   }
   return { net, sums };
@@ -859,7 +888,7 @@ function validateLoan(
   } else if (ending === "liquidated" && redemption) {
     fail(`${label}.redemption is pending but the cover holds no GATED shares`);
   }
-  const parsedNet = parseNet(raw.net, units, `${label}.net`, true);
+  const parsedNet = parseNet(raw.net, units, `${label}.net`);
   const lendersNet = parseAmount(
     parsedNet.net.lenders?.amounts.USDC ?? "0",
     `${label}.net.lenders.amounts.USDC`,
@@ -1012,9 +1041,51 @@ function validateLoan(
   };
 }
 
+/** The paid loan's cash and shares must be possible for the ending it names. */
+function paidNetProblem(
+  ending: LoanEnding,
+  net: Partial<Record<PartyKey, NetLine>>,
+  fee: bigint,
+  reserve: bigint,
+): string | null {
+  const cash = (party: PartyKey) => parseAmount(net[party]?.amounts.USDC ?? "0", party);
+  const shares = (party: PartyKey) => parseAmount(net[party]?.amounts.GATED ?? "0", party);
+  if (cash("buyer") > fee) return "the buyer received more USDC than the fee";
+  if (cash("buyer") < fee - reserve) return "the buyer paid more USDC than the reserve";
+  if (ending !== "liquidated" && cash("lenders") < 0n) return "the lenders lost USDC";
+  if (ending === "repaid") {
+    if (cash("buyer") !== fee) return "the buyer's USDC must equal the fee";
+    if ((Object.keys(net) as PartyKey[]).some((party) => shares(party) !== 0n)) {
+      return "no shares may change hands";
+    }
+    return null;
+  }
+  if (cash("borrower") <= 0n || shares("borrower") >= 0n) {
+    return "the borrower must keep USDC and give up shares";
+  }
+  if (ending === "clawback") {
+    if (cash("buyer") >= 0n || shares("buyer") !== 0n) {
+      return "the buyer must lose USDC and receive no shares";
+    }
+    if (shares("issuer") !== -shares("borrower")) {
+      return "the issuer must hold the shares the borrower gave up";
+    }
+    return null;
+  }
+  if (shares("issuer") !== 0n) return "the issuer must not hold shares";
+  if (ending === "liquidated" && shares("bidder") + shares("cover") > 0n) {
+    return null;
+  }
+  if (cash("buyer") >= 0n || shares("buyer") !== -shares("borrower")) {
+    return "the buyer must pay USDC and receive the shares";
+  }
+  return null;
+}
+
 function validateQuoteLoan(
   ending: LoanEnding,
   raw: unknown,
+  reserve: bigint,
 ): QuoteLoanEvidence {
   const label = `quoteLoans.${ending}`;
   if (!isRecord(raw)) fail(`${label} must be an object`);
@@ -1023,13 +1094,15 @@ function validateQuoteLoan(
   expectKeys(raw.fee, FEE_KEYS, ["amount", "unit"], `${label}.fee`);
   if (raw.fee.unit !== "USDC") fail(`${label}.fee.unit must be USDC`);
   const fee = parseAmount(raw.fee.amount, `${label}.fee.amount`);
-  if (fee < 0n) fail(`${label}.fee.amount must not be negative`);
   if (
     typeof raw.daysQuoted !== "number" ||
     !Number.isInteger(raw.daysQuoted) ||
-    raw.daysQuoted < 0
+    raw.daysQuoted < 1
   ) {
-    fail(`${label}.daysQuoted must be a non-negative integer`);
+    fail(`${label}.daysQuoted must be a positive integer`);
+  }
+  if (fee !== paidFee(reserve, raw.daysQuoted)) {
+    fail(`${label}.fee.amount is not 6.00% a year on the reserve for the days quoted`);
   }
   if (
     typeof raw.daysHeld !== "number" ||
@@ -1038,6 +1111,20 @@ function validateQuoteLoan(
   ) {
     fail(`${label}.daysHeld must be a non-negative integer`);
   }
+  if (
+    typeof raw.heldSeconds !== "number" ||
+    !Number.isInteger(raw.heldSeconds) ||
+    raw.heldSeconds < 0
+  ) {
+    fail(`${label}.heldSeconds must be a non-negative integer`);
+  }
+  if (raw.daysHeld !== Math.max(1, Math.ceil(raw.heldSeconds / DAY_SECONDS))) {
+    fail(`${label}.daysHeld must count each day started in heldSeconds`);
+  }
+  if (!isRecord(raw.feePaid)) fail(`${label}.feePaid must be an object`);
+  expectKeys(raw.feePaid, FEE_PAID_KEYS, [...FEE_PAID_KEYS], `${label}.feePaid`);
+  const feePaidAt = parseIso(raw.feePaid.at, `${label}.feePaid.at`);
+  const feePaidTx = parseHash(raw.feePaid.txHash, `${label}.feePaid.txHash`);
   if (!isRecord(raw.net)) fail(`${label}.net must be an object`);
   const units = new Set<TokenUnit>();
   for (const entry of Object.values(raw.net)) {
@@ -1072,7 +1159,57 @@ function validateQuoteLoan(
       }
     }
   }
-  const parsedNet = parseNet(raw.net, orderedUnits, `${label}.net`, true);
+  const parsedNet = parseNet(raw.net, orderedUnits, `${label}.net`);
+  const problem = paidNetProblem(ending, parsedNet.net, fee, reserve);
+  if (problem) fail(`${label}.net does not fit its ending: ${problem}`);
+  if (!Array.isArray(raw.valuations) || raw.valuations.length === 0) {
+    fail(`${label}.valuations must be a non-empty array`);
+  }
+  const netParties = Object.keys(parsedNet.net) as PartyKey[];
+  const valuations: QuoteLoanValuation[] = [];
+  for (const [index, item] of raw.valuations.entries()) {
+    const vlabel = `${label}.valuations[${index}]`;
+    if (!isRecord(item)) fail(`${vlabel} must be an object`);
+    expectKeys(item, VALUATION_KEYS, [...VALUATION_KEYS], vlabel);
+    const sharePriceText = String(item.sharePrice);
+    const sharePrice = parseAmount(item.sharePrice, `${vlabel}.sharePrice`);
+    if (sharePrice <= 0n) fail(`${vlabel}.sharePrice must be above zero`);
+    const when = nonEmptyString(item.when, `${vlabel}.when`);
+    if (!isRecord(item.values)) fail(`${vlabel}.values must be an object`);
+    for (const key of Object.keys(item.values)) {
+      if (!(PARTY_KEYS as readonly string[]).includes(key)) {
+        fail(`${vlabel}.values has unknown party ${key}`);
+      }
+      if (!netParties.includes(key as PartyKey)) {
+        fail(`${vlabel}.values has party ${key} not in net`);
+      }
+    }
+    const values: Partial<Record<PartyKey, string>> = {};
+    let sum = 0n;
+    for (const party of netParties) {
+      if (!(party in item.values)) {
+        fail(`${vlabel}.values is missing ${party}`);
+      }
+      const declared = parseAmount(item.values[party], `${vlabel}.values.${party}`);
+      const line = parsedNet.net[party]!;
+      const usdc = parseAmount(line.amounts.USDC ?? "0", `${label}.net.${party}.amounts.USDC`);
+      const gated = parseAmount(line.amounts.GATED ?? "0", `${label}.net.${party}.amounts.GATED`);
+      const expected = usdc * STROOPS_PER_UNIT + gated * sharePrice;
+      if (declared * STROOPS_PER_UNIT !== expected) {
+        fail(
+          `${vlabel}.values.${party} must equal net USDC plus GATED times ${sharePriceText}`,
+        );
+      }
+      values[party] = String(item.values[party]);
+      sum += declared;
+    }
+    if (sum !== 0n) fail(`${vlabel}.values must sum to 0`);
+    valuations.push({
+      sharePrice: sharePriceText,
+      when,
+      values,
+    });
+  }
   const totals = validateTotals(
     raw.totals,
     orderedUnits,
@@ -1083,14 +1220,53 @@ function validateQuoteLoan(
     fee: { amount: String(raw.fee.amount), unit: "USDC" },
     daysQuoted: raw.daysQuoted,
     daysHeld: raw.daysHeld,
+    heldSeconds: raw.heldSeconds,
+    feePaid: { at: feePaidAt, txHash: feePaidTx },
     net: parsedNet.net,
+    valuations,
     totals,
   };
 }
 
+/**
+ * The price at which an auction can start: the loan over the shares at the
+ * pool's factors (0.90 for the receipt, 0.95 for USDC), rounded down to five
+ * decimals like scripts/export_quote_loans.py.
+ */
+function auctionPrice(borrowed: bigint, shares: bigint): bigint {
+  return ((borrowed * 100_000_000n) / (shares * 855n)) * 100n;
+}
+
 function validateQuoteLoans(raw: unknown): QuoteLoansEvidence {
   if (!isRecord(raw)) fail("quoteLoans must be an object or null");
-  expectKeys(raw, QUOTE_LOANS_KEYS, ["loans"], "quoteLoans");
+  expectKeys(raw, QUOTE_LOANS_KEYS, ["terms", "loans"], "quoteLoans");
+  if (!isRecord(raw.terms)) fail("quoteLoans.terms must be an object");
+  const termsRaw = raw.terms;
+  expectKeys(termsRaw, QUOTE_TERMS_KEYS, [...QUOTE_TERMS_KEYS], "quoteLoans.terms");
+  if (!isRecord(termsRaw.reserve)) {
+    fail("quoteLoans.terms.reserve must be an object");
+  }
+  expectKeys(termsRaw.reserve, FEE_KEYS, ["amount", "unit"], "quoteLoans.terms.reserve");
+  if (termsRaw.reserve.unit !== "USDC") {
+    fail("quoteLoans.terms.reserve.unit must be USDC");
+  }
+  const reserve = parseAmount(termsRaw.reserve.amount, "quoteLoans.terms.reserve.amount");
+  if (reserve <= 0n) fail("quoteLoans.terms.reserve.amount must be above zero");
+  const sharePrice = parseAmount(termsRaw.sharePrice, "quoteLoans.terms.sharePrice");
+  if (sharePrice <= 0n) fail("quoteLoans.terms.sharePrice must be above zero");
+  const takeoverPrice = parseAmount(
+    termsRaw.takeoverPrice,
+    "quoteLoans.terms.takeoverPrice",
+  );
+  if (takeoverPrice <= 0n) fail("quoteLoans.terms.takeoverPrice must be above zero");
+  if (takeoverPrice > sharePrice) {
+    fail("quoteLoans.terms.takeoverPrice must not exceed sharePrice");
+  }
+  const terms: QuoteLoansTerms = {
+    reserve: { amount: String(termsRaw.reserve.amount), unit: "USDC" },
+    sharePrice: String(termsRaw.sharePrice),
+    takeoverPrice: String(termsRaw.takeoverPrice),
+  };
   if (!isRecord(raw.loans)) fail("quoteLoans.loans must be an object");
   for (const key of Object.keys(raw.loans)) {
     if (!(LOAN_ENDINGS as readonly string[]).includes(key)) {
@@ -1102,9 +1278,52 @@ function validateQuoteLoans(raw: unknown): QuoteLoansEvidence {
     if (!(ending in raw.loans)) {
       fail(`quoteLoans.loans is missing ${ending}`);
     }
-    loans[ending] = validateQuoteLoan(ending, raw.loans[ending]);
+    loans[ending] = validateQuoteLoan(ending, raw.loans[ending], reserve);
   }
-  return { loans };
+  const { fee, net } = loans.clawback;
+  const borrowed =
+    parseAmount(net.borrower?.amounts.USDC, "borrower USDC") + parseAmount(fee.amount, "fee");
+  const shares = -parseAmount(net.borrower?.amounts.GATED, "borrower GATED");
+  if (takeoverPrice !== auctionPrice(borrowed, shares)) {
+    fail("quoteLoans.terms.takeoverPrice does not match the loan and its shares");
+  }
+  return { terms, loans };
+}
+
+/** One transaction belongs to one loan, and nothing happens after the file. */
+function checkHashesAndTimes(
+  loans: Record<LoanEnding, LoanEvidenceRecord>,
+  quoteLoans: QuoteLoansEvidence | null,
+  generatedAt: string,
+  exportedAt: string,
+): void {
+  const generated = Date.parse(generatedAt);
+  const exported = Date.parse(exportedAt);
+  if (generated > exported + CLOCK_SKEW_MS) {
+    fail("loan evidence generatedAt is after exportedAt");
+  }
+  const owners = new Map<string, string>();
+  const claim = (hash: string, owner: string) => {
+    const other = owners.get(hash);
+    if (other !== undefined && other !== owner) {
+      fail(`transaction ${hash} is listed for both ${other} and ${owner}`);
+    }
+    owners.set(hash, owner);
+  };
+  for (const ending of LOAN_ENDINGS) {
+    for (const step of loans[ending].steps) {
+      claim(step.txHash, `loan ${ending}`);
+      if (Date.parse(step.time) > generated + CLOCK_SKEW_MS) {
+        fail(`loan ${ending} step ${step.kind} is dated after the runs were last updated`);
+      }
+    }
+    if (!quoteLoans) continue;
+    const { feePaid } = quoteLoans.loans[ending];
+    claim(feePaid.txHash, `quoteLoans.${ending}`);
+    if (Date.parse(feePaid.at) > exported + CLOCK_SKEW_MS) {
+      fail(`quoteLoans.${ending}.feePaid is dated after the export`);
+    }
+  }
 }
 
 export function parseLoanEvidence(raw: unknown): LoanEvidenceView {
@@ -1151,7 +1370,7 @@ export function parseLoanEvidence(raw: unknown): LoanEvidenceView {
       "loan evidence contracts",
     );
     for (const [name, value] of Object.entries(raw.contracts)) {
-      if (typeof value !== "string" || !StrKey.isValidContract(value)) {
+      if (typeof value !== "string" || !isValidContract(value)) {
         fail(`loan evidence contract ${name} is not a valid contract id`);
       }
     }
@@ -1204,6 +1423,7 @@ export function parseLoanEvidence(raw: unknown): LoanEvidenceView {
           : "the liquidated loan has a pending redemption without a pending verifier.demo",
       );
     }
+    checkHashesAndTimes(loans, quoteLoans, generatedAt, exportedAt);
     let fixtureNote: string | undefined;
     if (raw.fixtureNote !== undefined) {
       fixtureNote = nonEmptyString(raw.fixtureNote, "loan evidence fixtureNote");
@@ -1249,10 +1469,6 @@ export function explorerUrlFor(
   return `https://stellar.expert/explorer/testnet/tx/${txHash.toLowerCase()}`;
 }
 
-export function hasValidLoanEvidence(raw: unknown): boolean {
-  return parseLoanEvidence(raw).available;
-}
-
 /** Read the build-time embedded loan evidence value without failing in tests. */
 export function embeddedLoanEvidence(): unknown {
   try {
@@ -1260,4 +1476,16 @@ export function embeddedLoanEvidence(): unknown {
   } catch {
     return null;
   }
+}
+
+/**
+ * Where the proof and loan evidence links should go. Before a valid loan
+ * evidence file exists they lead to the tests and limits page, which has real
+ * material to read. Once the file is present they lead straight to the four
+ * loan endings. The build reads the file, so this changes by itself.
+ */
+export function loanEvidenceHref(raw: unknown = embeddedLoanEvidence()): string {
+  return parseLoanEvidence(raw).available
+    ? "/app?loan=frozen"
+    : "/security#measured";
 }
