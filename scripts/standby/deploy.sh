@@ -405,10 +405,12 @@ standby_stage_feed() {
 }
 
 standby_stage_pool() {
+  local listed
   [ -n "${ORACLE:-}" ] || { echo "ORACLE is not set; run feed first" >&2; return 1; }
   [ -n "${TEST:-}" ] || { echo "TEST collateral is not set; run sources first" >&2; return 1; }
   stage_pool
-  if ! reserve_list | grep -qxF "$TEST"; then
+  listed=$(reserve_list) || return 1
+  if ! grep -qxF "$TEST" <<<"$listed"; then
     invoke pool_queue_test $KEY_PREFIX-admin "$POOL" queue_set_reserve --asset "$TEST" --metadata "$(reserve_config 1 9000000)" >/dev/null || return 1
     invoke pool_set_test $KEY_PREFIX-admin "$POOL" set_reserve --asset "$TEST" >/dev/null || return 1
   fi

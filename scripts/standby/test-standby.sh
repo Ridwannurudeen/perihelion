@@ -1527,6 +1527,24 @@ account_found_test() (
   if out=$(standby_account_found GABC 2>/dev/null); then echo "a dead Horizon answered '$out'"; exit 1; fi
 )
 
+# An unreadable reserve list must stop the pool stage, not add the reserve again.
+pool_stage_test() (
+  eval "$(sed -n '/^standby_stage_pool() {/,/^}/p' "$HERE/deploy.sh")"
+  ORACLE=o TEST=t POOL=p KEY_PREFIX=k SENT=
+  stage_pool() { :; }
+  save() { :; }
+  reserve_config() { :; }
+  invoke() { SENT="$SENT $1"; }
+  reserve_list() { return 1; }
+  if standby_stage_pool || [ -n "$SENT" ]; then echo "an unreadable list sent:$SENT"; exit 1; fi
+  reserve_list() { printf 'u\nt\n'; }
+  standby_stage_pool || exit 1
+  [ -z "$SENT" ] || { echo "a listed reserve was added again:$SENT"; exit 1; }
+  reserve_list() { echo u; }
+  standby_stage_pool || exit 1
+  [ "$SENT" = " pool_queue_test pool_set_test" ] || { echo "a missing reserve sent:$SENT"; exit 1; }
+)
+
 # After the record of a public run is written, a rerun must not take this
 # market's own addresses for another market's.
 own_record_test() (
@@ -1685,6 +1703,7 @@ expect "a dropped connection never reads as no auction or a wrong size" auction_
 expect "a price that stellar-cli cannot print is read from RPC" unprintable_source_test "$TEST_ROOT/unprintable"
 expect "funding resumes and creates each account once" fund_accounts_test "$TEST_ROOT/fund"
 expect "a missing account differs from a silent Horizon" account_found_test "$TEST_ROOT/found"
+expect "an unreadable reserve list adds no reserve" pool_stage_test
 expect "the market's own record is not another market" own_record_test "$TEST_ROOT/ownrecord"
 expect "the lifetime stage covers setup and loans" lifetimes_test "$TEST_ROOT/life"
 mkdir -p "$TEST_ROOT/isolation"
