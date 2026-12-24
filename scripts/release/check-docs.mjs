@@ -336,6 +336,9 @@ export function buildEvidenceMap(repoRoot, reader, options = {}) {
   for (const rel of Object.keys(fileOverrides)) {
     if (/^deployments\/runs-fresh\/testnet-[^/]+\//.test(rel)) addRunEvidence(rel);
   }
+  for (const rel of [...walkFiles(repoRoot, "deployments/runs-plain"), ...Object.keys(fileOverrides)]) {
+    if (rel.startsWith("deployments/runs-plain/testnet-")) addRunEvidence(rel);
+  }
 
   const releaseText = reader.read("deployments/release.json");
   if (releaseText !== null) {

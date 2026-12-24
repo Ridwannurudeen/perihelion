@@ -15,6 +15,13 @@
 # Local mode expects the sandbox local network alias (sbx-local by default) or
 # starts its own container named perihelion-sbx-local on port 8031. It never
 # touches any other container.
+#
+# The extend stage is done only once every planned entry has been read back with
+# the lifetime it was meant to get. SBX_EXTEND_AGAIN=1 repeats a finished extend
+# stage for the entries that are now short of a full lifetime and writes the
+# market file again; it needs the deployer account, so not after LOCK_ACCOUNTS=1.
+# A stage that an earlier version marked done was not read back, so a rerun stops
+# there and asks for that setting.
 set -euo pipefail
 umask 077
 shopt -s inherit_errexit
@@ -756,8 +763,12 @@ run() {
   pending=$(pending_attempt "$identity") || return 1
   if [ -n "$pending" ]; then IFS=$'\x1f' read -r attempt h failed done <<<"$pending"; fi
   if [ "${done:-0}" = 1 ]; then
-    if [ -n "$h" ]; then emit_output "$label" "$h"; fi
-    return 0
+    # A lifetime runs down, so an extension can be needed again. Nothing else can.
+    if [[ $label != extend_* ]] || postcondition "$label" "$h"; then
+      if [ -n "$h" ]; then emit_output "$label" "$h"; fi
+      return 0
+    fi
+    attempt="" h=""
   fi
   if [ -n "$attempt" ] && [ -z "$h" ]; then h=$(log_hash "$label" "$attempt") || return 1; fi
   if [ -n "$attempt" ] && [ -n "$h" ] && [ "${failed:-0}" = 1 ]; then h=""; fi
@@ -770,13 +781,17 @@ run() {
       ledger=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["ledger"])' <<<"$body") || return 1
       journal tx_confirmed label="$label" hash="$h" ledger="$ledger" identity="$identity" attempt="$attempt" || return 1
       postcondition "$label" "$h" || post_rc=$?
-      if [ "$post_rc" -ne 0 ]; then
+      # An extension that landed before this plan was made can be short of it now.
+      if [ "$post_rc" -ne 0 ] && { [ "$post_rc" -ne 2 ] || [[ $label != extend_* ]]; }; then
         echo "## $label confirmed tx $h but postcondition failed (rc=$post_rc); refusing to resubmit" >&2
         return 1
       fi
       journal action_done label="$label" status=ok identity="$identity" attempt="$attempt" || return 1
-      emit_output "$label" "$h"
-      return 0
+      if [ "$post_rc" -eq 0 ]; then
+        emit_output "$label" "$h"
+        return 0
+      fi
+      h=""
     elif [ "$rc" -eq 2 ]; then
       journal tx_failed label="$label" hash="$h" status=FAILED identity="$identity" attempt="$attempt" || return 1
       h=""
@@ -1250,11 +1265,10 @@ postcondition() {
       value=$(view "$SHARE" balance --id "$TRIAL1_SEAT") || return 2
       [ "$(trimval "$value")" -eq "$RESERVE" ] && return 0 || return 2 ;;
     extend_*)
-      [ -n "${EXTEND_TARGET_KEY:-}" ] || return 1
-      local ttl seq
-      ttl=$(get_entry_ttl "$EXTEND_TARGET_KEY") || return 2
-      seq=$(latest_sequence) || return 2
-      [ -n "$ttl" ] && [ "$ttl" -ge $((seq + EXTEND_LEDGERS - 1000)) ] && return 0 || return 2 ;;
+      [ -n "${EXTEND_TARGET_KEY:-}" ] && [ -n "${EXTEND_TARGET_LEDGER:-}" ] || return 1
+      local ttl
+      ttl=$(get_entry_ttl "$EXTEND_TARGET_KEY") || return 1
+      [ -n "$ttl" ] && [ "$ttl" -ge "$EXTEND_TARGET_LEDGER" ] && return 0 || return 2 ;;
     trial_other_try_direct)
       [ -n "$h" ] || return 2
       value=$(view "$TRIAL2_DIRECT" loan) || return 2
@@ -2130,7 +2144,7 @@ print(json.dumps(payload.get("result") or {}))
 
 get_entry_ttl() {
   local key_b64=$1
-  rpc_get_entries_json "$key_b64" | python3 -c 'import json,sys; d=json.load(sys.stdin); e=(d.get("entries") or [None])[0]; print(e.get("liveUntilLedgerSeq") if isinstance(e,dict) else "")'
+  rpc_get_entries_json "$key_b64" | python3 -c 'import json,sys; d=json.load(sys.stdin); e=(d["entries"] or [None])[0]; print(e.get("liveUntilLedgerSeq") if isinstance(e,dict) else "")'
 }
 
 trial_loan_of() {
@@ -2146,7 +2160,26 @@ trial_run() {
 }
 
 stage_extend() {
-  if stage_done STAGE_EXTEND_DONE; then return 0; fi
+  local plan=$STATE_DIR/sandbox.$NETWORK.extend-plan.json
+  if stage_done STAGE_EXTEND_DONE; then
+    if [ "${SBX_EXTEND_AGAIN:-0}" != 1 ]; then
+      # An earlier version marked the stage done without reading the entries back,
+      # and its plan names no target ledger.
+      if [ "${ACCOUNTS_LOCKED:-0}" != 1 ] && [ -f "$plan" ] && ! grep -q '"targetLedger"' "$plan"; then
+        echo "an earlier version of this script marked the lifetimes as extended without checking them; run the same command with SBX_EXTEND_AGAIN=1" >&2
+        return 1
+      fi
+      return 0
+    fi
+    if [ "${ACCOUNTS_LOCKED:-0}" = 1 ]; then
+      echo "the deployer account is locked and cannot extend lifetimes; extend the entries in the market file from another account" >&2
+      return 1
+    fi
+    rm -f "$plan"
+    # The public file holds the lifetimes, so write it again.
+    save STAGE_MARKET_JSON_DONE ""
+    save STAGE_EXTEND_DONE ""
+  fi
   local visitor_addr other_addr second_addr
   for k in "$TRIAL_VISITOR" "$TRIAL_SECOND" "$TRIAL_OTHER"; do trial_run "$k" || return 1; done
   save TRIAL_VISITOR_ADDR "$(addr "$TRIAL_VISITOR")"
@@ -2234,7 +2267,7 @@ stage_extend() {
   # --- collect persistent footprint keys of every trial transaction and extend them
   local labels=(trial_start trial_freeze trial_try_direct_refused trial_settle trial_collect_cash trial_unfreeze trial_collect_shares trial_other_start trial_other_take_back trial_other_try_direct trial_other_settle trial_other_collect)
   local ext_json=$STATE_DIR/sandbox.$NETWORK.extended.json
-  [ -f "$ext_json" ] || echo '{}' > "$ext_json"
+  [ -s "$ext_json" ] || echo '{}' > "$ext_json"
   local shared_contracts shared_wasms wf wh
   shared_contracts="$COVER_ADDR,$POOL,$DIRECT_POOL,$NOTE_ADDR,$GOVERNOR_ADDR,$CONTROLLER,$ORACLE,$DIRECT_ORACLE,$SHARE,$CASH,$BLND,$LP,$BACKSTOP,$COMET,$EMITTER,$FACTORY,$DESK"
   shared_wasms="${ESCROW_WASM_HASH:-},${SEAT_WASM_HASH:-},${DIRECT_WASM_HASH:-},${POOL_WASM_HASH:-}"
@@ -2246,11 +2279,10 @@ stage_extend() {
     wh=$(sha256sum "$BLEND_WASM/$wf.wasm" | awk '{print $1}')
     shared_wasms="$shared_wasms,$wh"
   done
-  local plan=$STATE_DIR/sandbox.$NETWORK.extend-plan.json
   SBX_STELLAR="$S" SBX_NETWORK_NAME="$CHAIN_NETWORK" SBX_RPC_URL="$RPC" SBX_HORIZON="$HORIZON" \
     SBX_TXS="$TXS" SBX_LOG="$LOG" SBX_PLAN="$plan" \
     SBX_SHARED_CONTRACTS="$shared_contracts" SBX_SHARED_WASMS="$shared_wasms" \
-    SBX_LABELS="${labels[*]}" SBX_LEDGERS="$EXTEND_LEDGERS" python3 - <<'PY'
+    SBX_LABELS="${labels[*]}" SBX_LEDGERS="$EXTEND_LEDGERS" python3 - <<'PY' || return 1
 import hashlib, json, os, subprocess, sys
 
 S = os.environ["SBX_STELLAR"]
@@ -2275,7 +2307,9 @@ def rpc_entry(key_b64):
     payload = rpc_call("getLedgerEntries", {"keys": [key_b64]})
     if payload.get("error"):
         raise SystemExit(f"getLedgerEntries error: {payload['error']}")
-    entries = (payload.get("result") or {}).get("entries") or []
+    if not isinstance((payload.get("result") or {}).get("entries"), list):
+        raise SystemExit("getLedgerEntries returned no result")
+    entries = payload["result"]["entries"]
     return entries[0] if entries else None
 
 def latest_sequence():
@@ -2342,22 +2376,37 @@ for label in LABELS:
     for key in key_list(json.loads(decoded)):
         raw_keys.setdefault(json.dumps(key, sort_keys=True), key)
 
+shared = set()
 for cid in os.environ.get("SBX_SHARED_CONTRACTS", "").split(","):
     cid = cid.strip()
     if not cid:
         continue
     key = {"contract_data": {"contract": cid, "key": "ledger_key_contract_instance", "durability": "persistent"}}
+    shared.add(json.dumps(key, sort_keys=True))
     raw_keys.setdefault(json.dumps(key, sort_keys=True), key)
 for wasm in os.environ.get("SBX_SHARED_WASMS", "").split(","):
     wasm = wasm.strip()
     if not wasm:
         continue
     key = {"contract_code": {"hash": wasm}}
+    shared.add(json.dumps(key, sort_keys=True))
     raw_keys.setdefault(json.dumps(key, sort_keys=True), key)
 
-seq = latest_sequence()
+# An unfinished run keeps its first target ledger, so a rerun hours later leaves
+# alone the entries that already got their lifetime.
+saved = {}
+if os.path.exists(PLAN):
+    with open(PLAN, encoding="utf-8") as f:
+        try:
+            saved = json.load(f)
+        except ValueError:
+            print("the saved plan is incomplete; making a new one", file=sys.stderr)
+if saved.get("ledgers") == LEDGERS and isinstance(saved.get("targetLedger"), int):
+    target = saved["targetLedger"]
+else:
+    target = latest_sequence() + LEDGERS - 1000
 plan = []
-for _, key in raw_keys.items():
+for name, key in raw_keys.items():
     try:
         lk_b64 = subprocess.check_output([S, "xdr", "encode", "--type", "LedgerKey"], input=json.dumps(key), text=True).strip()
     except subprocess.CalledProcessError:
@@ -2365,6 +2414,10 @@ for _, key in raw_keys.items():
     label_suffix = hashlib.sha256(lk_b64.encode()).hexdigest()[:12]
     entry = rpc_entry(lk_b64)
     if entry is None:
+        if name in shared:
+            raise SystemExit(f"shared entry is not live on the network: {name}")
+        if key.get("contract_data", {}).get("durability") == "persistent":
+            print(f"not on the network, so not extended: {key['contract_data']['contract']} {name}")
         continue
     current_ttl = entry.get("liveUntilLedgerSeq")
     kind = "data"
@@ -2386,7 +2439,7 @@ for _, key in raw_keys.items():
             storage_key = subprocess.check_output([S, "xdr", "encode", "--type", "ScVal"], input=json.dumps(sc_key), text=True).strip()
     else:
         continue
-    need = not (isinstance(current_ttl, int) and current_ttl >= seq + LEDGERS - 1000)
+    need = not (isinstance(current_ttl, int) and current_ttl >= target)
     plan.append({
         "lk_b64": lk_b64,
         "kind": kind,
@@ -2397,23 +2450,14 @@ for _, key in raw_keys.items():
         "label": "extend_" + kind + "_" + label_suffix,
         "need": need,
     })
-with open(PLAN, "w", encoding="utf-8") as f:
-    json.dump({"ledgers": LEDGERS, "entries": plan}, f, indent=2, sort_keys=True)
+with open(PLAN + ".tmp", "w", encoding="utf-8") as f:
+    json.dump({"ledgers": LEDGERS, "targetLedger": target, "entries": plan}, f, indent=2, sort_keys=True)
     f.write("\n")
+os.replace(PLAN + ".tmp", PLAN)
 PY
-  local need label lk_b64 kind contract wasm_hash storage_key
-  while IFS=$'\t' read -r need label lk_b64 kind contract wasm_hash storage_key; do
-    [ "$need" = "1" ] || continue
-    local -a ext_cmd=("$S" contract extend "${NET[@]}" --source "$ADMIN_KEY" --ledgers-to-extend "$EXTEND_LEDGERS")
-    if [ "$kind" = "code" ]; then
-      ext_cmd+=(--wasm-hash "$wasm_hash")
-    elif [ "$kind" = "instance" ]; then
-      ext_cmd+=(--contract-id "$contract")
-    else
-      ext_cmd+=(--contract-id "$contract" --key-xdr "$storage_key" --durability persistent)
-    fi
-    EXTEND_TARGET_KEY=$lk_b64 run "$label" "${ext_cmd[@]}" >/dev/null || return 1
-  done < <(python3 - "$plan" <<'PY'
+  local rows row target_ledger need label lk_b64 kind contract wasm_hash storage_key
+  target_ledger=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["targetLedger"])' "$plan") || return 1
+  rows=$(python3 - "$plan" <<'PY'
 import json, sys
 plan = json.load(open(sys.argv[1], encoding="utf-8"))
 for e in plan["entries"]:
@@ -2429,9 +2473,25 @@ for e in plan["entries"]:
     ]
     print("\t".join(fields))
 PY
-)
+) || return 1
+  # The list is held in an array and stdin is closed to the commands, so nothing
+  # that reads standard input can take the rest of the list.
+  mapfile -t rows <<<"$rows"
+  for row in "${rows[@]}"; do
+    IFS=$'\t' read -r need label lk_b64 kind contract wasm_hash storage_key <<<"$row"
+    [ "$need" = "1" ] || continue
+    local -a ext_cmd=("$S" contract extend "${NET[@]}" --source "$ADMIN_KEY" --ledgers-to-extend "$EXTEND_LEDGERS")
+    if [ "$kind" = "code" ]; then
+      ext_cmd+=(--wasm-hash "$wasm_hash")
+    elif [ "$kind" = "instance" ]; then
+      ext_cmd+=(--contract-id "$contract")
+    else
+      ext_cmd+=(--contract-id "$contract" --key-xdr "$storage_key" --durability persistent)
+    fi
+    EXTEND_TARGET_KEY=$lk_b64 EXTEND_TARGET_LEDGER=$target_ledger run "$label" "${ext_cmd[@]}" >/dev/null </dev/null || return 1
+  done
   SBX_STELLAR="$S" SBX_RPC_URL="$RPC" SBX_PLAN="$plan" \
-    SBX_EXT_JSON="$ext_json" SBX_TXS="$TXS" python3 - <<'PY'
+    SBX_EXT_JSON="$ext_json" SBX_TXS="$TXS" python3 - <<'PY' || return 1
 import json, os, subprocess, sys
 
 S = os.environ["SBX_STELLAR"]
@@ -2450,18 +2510,20 @@ def rpc_entry(key_b64):
     payload = rpc_call("getLedgerEntries", {"keys": [key_b64]})
     if payload.get("error"):
         raise SystemExit(f"getLedgerEntries error: {payload['error']}")
-    entries = (payload.get("result") or {}).get("entries") or []
+    if not isinstance((payload.get("result") or {}).get("entries"), list):
+        raise SystemExit("getLedgerEntries returned no result")
+    entries = payload["result"]["entries"]
     return entries[0] if entries else None
 
 def latest_sequence():
-    return int((rpc_call("getLatestLedger", {}) or {}).get("result", {}).get("sequence", 0))
+    return int(rpc_call("getLatestLedger", {})["result"]["sequence"])
 
 plan = json.load(open(PLAN, encoding="utf-8"))
 ledgers = int(plan["ledgers"])
 with open(EXT, encoding="utf-8") as f:
     extended = json.load(f)
 new_extensions = 0
-seq = latest_sequence()
+short = []
 for e in plan["entries"]:
     if e.get("need"):
         new_extensions += 1
@@ -2478,9 +2540,17 @@ for e in plan["entries"]:
     record["ledgersToExtend"] = ledgers
     if isinstance(live_until, int):
         record["ledgersRemaining"] = live_until - latest_sequence()
-with open(EXT, "w", encoding="utf-8") as f:
+    if not isinstance(live_until, int) or live_until < plan["targetLedger"]:
+        kind = "instance" if e.get("instance") else e["kind"]
+        short.append(f"  {e['label']} {e.get('contract') or e.get('wasmHash')} {kind}: "
+                     f"live until ledger {live_until}, planned at least {plan['targetLedger']}")
+with open(EXT + ".tmp", "w", encoding="utf-8") as f:
     json.dump(extended, f, indent=2, sort_keys=True)
     f.write("\n")
+os.replace(EXT + ".tmp", EXT)
+if short:
+    raise SystemExit(f"{len(short)} of {len(plan['entries'])} entries read back short of their planned lifetime:\n"
+                     + "\n".join(short) + "\nRun the same command again; it extends only these.")
 print(f"extended {new_extensions} entries; recorded {len(extended)} persistent keys")
 PY
   stage_mark STAGE_EXTEND_DONE extend

@@ -90,7 +90,7 @@ export interface AccountTransaction {
 
 const READ_ATTEMPTS = 3;
 
-async function readJson(
+export async function readJson(
   fetchImpl: typeof fetch,
   url: string,
   init: RequestInit,
@@ -210,7 +210,7 @@ export function receiptContentsProblem(receipt: ArchivedReceipt): string | null 
  * Metadata without what depends on the node that served it: the diagnostic
  * events, and the order in which it lists an operation's ledger changes.
  */
-function comparableMeta(resultMetaXdr: string): string {
+export function comparableMeta(resultMetaXdr: string): string {
   const meta = xdr.TransactionMeta.fromXDR(resultMetaXdr, "base64");
   for (const operation of (meta.switch() === 4 ? meta.v4() : meta.v3()).operations()) {
     operation.changes(

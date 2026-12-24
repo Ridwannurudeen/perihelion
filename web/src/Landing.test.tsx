@@ -121,7 +121,7 @@ describe("landing links", () => {
       "If the issuer takes the shares back, the buyer loses about 850 USDC and the fee does not cover it.",
     );
     expect(html).toContain(
-      "On 592 of the 594 funded accounts of WisdomTree&#x27;s WTGX, the account&#x27;s own key can approve a loan. On the 1,019 of Franklin Templeton&#x27;s BENJI, none can.",
+      "On 592 of the 594 approved accounts that hold WisdomTree&#x27;s WTGX, the account&#x27;s own key can approve a loan. On the 1,019 that hold Franklin Templeton&#x27;s BENJI, none can.",
     );
     expect(html).toContain('href="/market#holders">The scan and the market</a>');
     const actions = actionsOf(html);

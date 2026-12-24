@@ -183,6 +183,15 @@ stellar contract build --locked --package dealer-holder
 cp "$CARGO_TARGET_DIR/wasm32v1-none/release/dealer_holder.wasm" contracts/dealer-exit/testdata/dealer_holder.wasm
 ```
 
+### Check the public records
+
+```bash
+cd keeper
+npm run check:public
+```
+
+This needs only Node.js 24 and the internet. It installs the keeper's packages, builds it and runs `keeper/src/check-public.ts`, which reads the testnet records in `deployments/` and `scripts/testnet/` and checks them against Stellar with the same verifiers as `make verify-demo` and `make verify-keeper-loan`. See [what each line means](../keeper/README.md#check-every-public-claim-npm-run-checkpublic).
+
 ### Local demo
 
 ```bash
@@ -229,11 +238,20 @@ See [web/README.md](../web/README.md) for deployment files and the testnet previ
 
 ```bash
 bash scripts/sandbox/test-scripts.sh
+bash scripts/sandbox/test-lifetimes.sh
 NETWORK=local bash scripts/sandbox/deploy.sh
 NETWORK=local bash scripts/sandbox/check.sh
 ```
 
-The first command sends no transaction; part of it reads public testnet. The second starts its own local Stellar container on port 8031, deploys the sandbox market and writes a local market file that git ignores. The third only reads that market. Two longer tests use containers of their own: `scripts/sandbox/test-deploy.sh` stops the deployment after every stage and resumes it, and `scripts/sandbox/test-recovery.sh` covers refused sends, lost replies, expired transactions and dropped connections. For the page's browser test, see [web/README.md](../web/README.md#sandbox-page-browser-test).
+The first command sends no transaction; part of it reads public testnet. The second runs the lifetime stage and the lifetime check against a stand-in network on this computer. The third starts its own local Stellar container on port 8031, deploys the sandbox market and writes a local market file that git ignores. The fourth only reads that market. Two longer tests use containers of their own: `scripts/sandbox/test-deploy.sh` stops the deployment after every stage and resumes it, and `scripts/sandbox/test-recovery.sh` covers refused sends, lost replies, expired transactions and dropped connections. For the page's browser test, see [web/README.md](../web/README.md#sandbox-page-browser-test).
+
+The deployment extends its contracts, their code and every lasting entry that its trial loans used to 180 days, reads each one back and only then marks that step done. If some are short, it names them, and the same command extends only those. `check.sh` fails when the shortest lifetime is below 150 days, so it passes for the first 30 days after the extension. Later, name a lower limit in whole days:
+
+```bash
+SBX_MIN_LIFETIME_DAYS=60 NETWORK=testnet bash scripts/sandbox/check.sh
+```
+
+To extend the lifetimes again after a finished deployment, run `deploy.sh` with `SBX_EXTEND_AGAIN=1`. That sends transactions from the deployer account, so it does not work once the accounts are locked. A deployment that an earlier version of the script finished was not read back, so a plain rerun stops and asks for the same setting.
 
 ### Keeper
 

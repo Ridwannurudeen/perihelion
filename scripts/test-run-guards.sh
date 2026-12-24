@@ -283,8 +283,11 @@ check "and repays afterwards" test "$(cat "$SIM/status")" = 2
 # ---------------------------------------------------------------------------
 mkdir -p "$TMP/pool/scripts/testnet"
 cp "$SCRIPTS/repay-backstop.sh" "$SCRIPTS/demo-lib.sh" "$SCRIPTS/demo-lock.sh" "$SCRIPTS/read-retry.sh" "$SCRIPTS/read_retry.py" "$TMP/pool/scripts/"
+# The stand-in reads its standard input to the end, as a wrapper around the
+# stellar CLI did; the list of transactions must not be there to take.
 cat >"$TMP/pool/scripts/tx_evidence.py" <<'EOF2'
 import json, sys
+sys.stdin.read()
 print(json.load(open(sys.argv[2])).get(" ".join(sys.argv[3:]), 0))
 EOF2
 sed '/^view() {$/,/^}$/d; /^num() {/d; /^addr() {/d; /^archive_receipt() {/d; /^invoke_with_fee_margin() {$/,/^}$/d' \

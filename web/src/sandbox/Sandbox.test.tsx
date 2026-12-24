@@ -163,6 +163,7 @@ describe("sandbox page copy", () => {
       copy.COPY_LINK_BUTTON,
       copy.CLOSE_THIS_LOAN_BUTTON,
       copy.START_NEW_RUN,
+      copy.NEW_TEST_ACCOUNT,
     ];
     for (const label of labels) {
       expect(label[0]).toBe(label[0]!.toUpperCase());

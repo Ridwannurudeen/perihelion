@@ -429,6 +429,18 @@ The fresh pool \`${address}\` and transaction \`${hash}\` ran on public testnet.
   assert.deepEqual(newFailures, []);
 });
 
+test("reads runs-plain records of testnet and not of a local network", async () => {
+  const hash = "d".repeat(64);
+  const files = { "README.md": `${readDoc("README.md")}\nThe plain run sent \`${hash}\`.` };
+  const record = JSON.stringify({ network: "testnet", txs: [{ hash }] });
+  const missing = async (folder) =>
+    (await checkDocs({ files: { ...files, [`deployments/runs-plain/${folder}/run.json`]: record } })).failures.filter(
+      (line) => line.includes(hash),
+    ).length;
+  assert.equal(await missing("testnet-run-1"), 0);
+  assert.equal(await missing("local-run-1"), 1);
+});
+
 test("deduplicates the same finding on one line", async () => {
   const hash = "c".repeat(64);
   const original = readDoc("README.md");

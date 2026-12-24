@@ -337,9 +337,10 @@ export default function Landing({
           </p>
           <p>
             We scanned the holders of two tokenized funds on Stellar on 22
-            December 2026. On 592 of the 594 funded accounts of
+            December 2026. On 592 of the 594 approved accounts that hold
             WisdomTree&apos;s WTGX, the account&apos;s own key can approve a
-            loan. On the 1,019 of Franklin Templeton&apos;s BENJI, none can.
+            loan. On the 1,019 that hold Franklin Templeton&apos;s BENJI, none
+            can.
           </p>
           <p>
             So WTGX is our first target. Its issuer would approve each
