@@ -72,7 +72,7 @@ describe("landing links", () => {
       "<h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>",
     );
     expect(html).toContain(
-      "If the shares are frozen or taken back, that cash can still repay the loan.",
+      "Anyone can then close the loan from that cash once it is due or in liquidation.",
     );
     const order = [
       "<h1>",
@@ -85,7 +85,7 @@ describe("landing links", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(html).toContain("The issuer froze the shares. The loan still closed.");
     expect(html).toContain("Local test, not public testnet");
-    expect(html).toContain("No outside audit. Two reviews by AI agents.");
+    expect(html).toContain("No outside audit. AI agents reviewed earlier code.");
     expect(html).toContain("No real issuer, buyer or lender yet.");
     expect(html).toContain("Test assets, a mock price, and our own accounts.");
     expect(html).toContain(
@@ -137,19 +137,20 @@ describe("landing links", () => {
       createElement(Landing, { evidence: null, loanEvidence: testnetFixture }),
     );
     expect(html).toContain(
-      "The issuer froze the shares, another account closed the loan, and the lenders were repaid.",
+      "The issuer froze the shares, a separate test account closed the loan, and the lenders were repaid.",
     );
     expect(html).toContain('<a class="launch" href="/app?loan=frozen">See the frozen loan</a>');
+    expect(actionsOf(html).match(/<a /g)).toHaveLength(1);
     for (const ending of ["frozen", "repaid", "liquidated", "clawback"]) {
       expect(html).toContain(`href="/app?loan=${ending}"`);
     }
-    const settle = (localFixture.loans as Record<string, { steps: Array<{ kind: string; txHash: string }> }>).frozen!.steps.find(
-      (step) => step.kind === "settle",
-    )!;
+    const { steps } = (localFixture.loans as Record<string, { steps: Array<{ kind: string; txHash: string }> }>).frozen!;
+    const hashOf = (kind: string) => steps.find((step) => step.kind === kind)!.txHash;
+    const link = (kind: string, text: string) =>
+      `<a href="https://stellar.expert/explorer/testnet/tx/${hashOf(kind)}" target="_blank" rel="noreferrer">${text}</a>`;
     expect(html).toContain(
-      `href="https://stellar.expert/explorer/testnet/tx/${settle.txHash}"`,
+      `Check it on Stellar Expert: ${link("freeze", "the freeze")}, then ${link("settle", "the closing")}.`,
     );
-    expect(html).toContain("The closing transaction on Stellar Expert");
     expect(html).toContain("Real runs on Stellar testnet. Test assets, no real money.");
     expect(html).not.toContain("No covered loan there yet");
     expect(html).not.toContain("Local test, not public testnet");
@@ -162,7 +163,7 @@ describe("landing links", () => {
     expect(html).toContain("Local test, not public testnet");
     expect(html).toContain("No covered loan there yet.");
     expect(html).not.toContain("Real runs on Stellar testnet");
-    expect(html).not.toContain("The closing transaction on Stellar Expert");
+    expect(html).not.toContain("Check it on Stellar Expert");
     expect(actionsOf(html)).toContain('href="/security#measured"');
   });
 
@@ -188,6 +189,9 @@ describe("landing links", () => {
     expect(html).toContain("Feed stops, shares frozen");
     expect(html).toContain("What it costs");
     expect(html).toContain("The borrower can still repay.");
+    expect(html.replace(/<!-- -->/g, "")).toContain(
+      "Local test: two 850 USDC loans on the same shares and price feed. Only the covered loan has a due date. It has 1,000 USDC locked in this test.",
+    );
     expect(html).toContain('href="/security#price">All five price tests</a>');
     expect(html).not.toContain("USPC NAV reference price");
   });

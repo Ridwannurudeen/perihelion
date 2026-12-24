@@ -239,7 +239,8 @@ A complete file also carries the rest of the loan evidence fields (`schemaVersio
 
 The paid buyer has its own tab, "Paid buyer", at `/app?loan=paid`. The page says
 that the share price is a mock our team sets and that our team runs every
-account in the run, the stranger included. An `outsider` is shown as an account
+account in the run. A `stranger` is shown as a separate test account. An
+`outsider` is shown as an account
 outside the run, and the page adds that the file does not say whose account it
 is and that it may be our own keeper. The table shows how long each loan was open
 (`heldSeconds`), how long the cash was locked (`lockedSeconds`), who closed it,

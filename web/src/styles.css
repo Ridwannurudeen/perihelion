@@ -4856,6 +4856,10 @@ a {
     font-size: 13px;
   }
 
+  .loan-table tbody th {
+    white-space: normal;
+  }
+
   .loan-table th:last-child,
   .loan-table td:last-child {
     padding-right: 0;

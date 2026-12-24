@@ -18,7 +18,7 @@ const ENDING_ORDER: readonly LoanEnding[] = [
 const LOCAL_LABEL = "Local test, not public testnet";
 const LOCAL_TITLE = "The issuer froze the shares. The loan still closed.";
 const LOCAL_TEXT =
-  "Another test account of ours closed it, using cash the buyer locked before the loan began.";
+  "A separate test account closed it, using cash the buyer locked before the loan began.";
 
 export function LoanProof({
   view,
@@ -36,6 +36,9 @@ export function LoanProof({
   const settleStep = frozen?.steps.find((step) => step.kind === "settle");
   const settleUrl =
     ready && settleStep ? explorerUrlFor(evidence, settleStep.txHash) : null;
+  const freezeStep = frozen?.steps.find((step) => step.kind === "freeze");
+  const freezeUrl =
+    ready && freezeStep ? explorerUrlFor(evidence, freezeStep.txHash) : null;
   return (
     <section className="chapter proof-section" id="proof">
       <h2>What is proven</h2>
@@ -52,6 +55,19 @@ export function LoanProof({
                   ? `The buyer locked ${factAmount(frozen, "reserve")} USDC before the ${factAmount(frozen, "borrowed")} USDC loan.`
                   : LOCAL_TEXT}
               </p>
+              {freezeUrl && settleUrl ? (
+                <p>
+                  Check it on Stellar Expert:{" "}
+                  <a href={freezeUrl} target="_blank" rel="noreferrer">
+                    the freeze
+                  </a>
+                  , then{" "}
+                  <a href={settleUrl} target="_blank" rel="noreferrer">
+                    the closing
+                  </a>
+                  .
+                </p>
+              ) : null}
               <ul className="proof-endings" aria-label="The four loan endings">
                 {ENDING_ORDER.map((ending) => (
                   <li key={ending}>
@@ -61,13 +77,6 @@ export function LoanProof({
                   </li>
                 ))}
               </ul>
-              {settleUrl ? (
-                <p>
-                  <a href={settleUrl} target="_blank" rel="noreferrer">
-                    The closing transaction on Stellar Expert
-                  </a>
-                </p>
-              ) : null}
             </>
           ) : view.status === "invalid" ? (
             <>
@@ -123,7 +132,7 @@ export function LoanProof({
           <h3 id="limits-title">Limits</h3>
           <ul className="limits-list">
             <li>Test assets, a mock price, and our own accounts.</li>
-            <li>No outside audit. Two reviews by AI agents.</li>
+            <li>No outside audit. AI agents reviewed earlier code.</li>
             <li>No real issuer, buyer or lender yet.</li>
           </ul>
         </div>

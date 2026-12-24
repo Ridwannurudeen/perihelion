@@ -145,7 +145,7 @@ describe("loan evidence screen", () => {
     const duration = durationFromFile("frozen");
 
     expect(text).toContain(
-      "The issuer froze the shares, another account closed the loan, and the lenders were repaid.",
+      "The issuer froze the shares, a separate test account closed the loan, and the lenders were repaid.",
     );
     expect(text).toContain(
       "The shares could not move, so nobody could sell them to repay the loan. It closed anyway, because the buyer's cash was locked before the loan started.",
@@ -179,7 +179,7 @@ describe("loan evidence screen", () => {
     expect(text).toContain("The borrower puts in 20 shares and receives 17 USDC");
     expect(text).toContain("The issuer freezes the shares");
     expect(text).toContain(
-      "Another account closes the loan. The locked cash repays the lenders.",
+      "A separate test account closes the loan. The locked cash repays the lenders.",
     );
     expect(text).toContain("The buyer takes back the unused 3.00 USDC");
     expect(text).toContain("The issuer lifts the freeze");
@@ -254,7 +254,7 @@ describe("loan evidence screen", () => {
       "For the lenders, this means the backstop now owes their pool that 0.68 USDC, and they lose it if the backstop cannot pay.",
     );
     expect(liquidated).toContain(
-      "Another account closes the loan. The locked cash repays 0.16 USDC of the debt, and Blend's backstop takes on the 0.68 USDC still owed.",
+      "A separate test account closes the loan. The locked cash repays 0.16 USDC of the debt, and Blend's backstop takes on the 0.68 USDC still owed.",
     );
     // The bidder's 19.8 shares are never rounded to 20 or to nothing.
     expect(liquidated).toContain("+19.80 GATED</td>");
@@ -276,7 +276,7 @@ describe("loan evidence screen", () => {
 
     const frozen = decode(render(fixture, "frozen"));
     expect(frozen).toContain(
-      "The issuer froze the shares, another account closed the loan, and the lenders were repaid.",
+      "The issuer froze the shares, a separate test account closed the loan, and the lenders were repaid.",
     );
     expect(frozen).toContain(
       "The shares could not move, so nobody could sell them to repay the loan. It closed anyway, because the buyer's cash was locked before the loan started.",
@@ -284,7 +284,7 @@ describe("loan evidence screen", () => {
 
     const clawback = decode(render(fixture, "clawback"));
     expect(clawback).toContain(
-      "The issuer took the shares back, another account closed the loan, and the lenders were repaid.",
+      "The issuer took the shares back, a separate test account closed the loan, and the lenders were repaid.",
     );
     expect(clawback).toContain(
       "The shares were gone, so there was nothing to sell. It closed anyway, because the buyer's cash was locked before the loan started.",
@@ -299,7 +299,7 @@ describe("loan evidence screen", () => {
       `The borrower gave up ${factAmount("clawback", "collateral")} shares and kept ${factAmount("clawback", "borrowed")} USDC.`,
     );
     expect(clawback).toContain(
-      `Another account paid less than 0.01 USDC to close the loan. That is the interest for a loan that lasted ${durationFromFile("clawback")}.`,
+      `A separate test account paid less than 0.01 USDC to close the loan. That is the interest for a loan that lasted ${durationFromFile("clawback")}.`,
     );
     expect(clawback).toContain("A holder funds the account that will close the loan");
     expect(clawback).toContain(
@@ -424,7 +424,7 @@ describe("loan evidence screen", () => {
     expect(html).toContain(
       "The buyer's cash is locked from the quote until the first payout, so for longer than the loan is open.",
     );
-    expect(html.match(/data-label="Closed by">Stranger</g)).toHaveLength(3);
+    expect(html.match(/data-label="Closed by">Separate test account</g)).toHaveLength(3);
     expect(html.match(/data-label="Closed by">Borrower</g)).toHaveLength(1);
     const outside = JSON.parse(JSON.stringify(paidFixture)) as typeof paidFixture;
     outside.quoteLoans.loans.clawback.closed.by = "outsider";
@@ -446,7 +446,7 @@ describe("loan evidence screen", () => {
 
   it("says that the paid loans' price is a mock and every account is ours", () => {
     expect(decode(render(paidFixture, "paid"))).toContain(
-      "The share price is a mock that our team sets. Our team runs every account in the run, the stranger included.",
+      "The share price is a mock that our team sets.",
     );
   });
 

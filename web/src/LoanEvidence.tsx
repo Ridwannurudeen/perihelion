@@ -64,7 +64,7 @@ const EMPTY_ENDINGS: Record<LoanEnding, string> = {
 
 const CLOSER_LABELS: Record<QuoteLoanCloser, string> = {
   borrower: "Borrower",
-  stranger: "Stranger",
+  stranger: "Separate test account",
   outsider: "Account outside the run",
 };
 
@@ -188,13 +188,13 @@ function plainStepLabel(loan: LoanEvidenceRecord, step: LoanStep): string {
       return "The bidder buys at the auction and takes over part of the debt";
     case "settle": {
       if (loan.ending !== "liquidated") {
-        return "Another account closes the loan. The locked cash repays the lenders.";
+        return "A separate test account closes the loan. The locked cash repays the lenders.";
       }
       const paid = short(netOf(loan, "buyer", "USDC"));
       const moved = factAmount(loan, "backstopAbsorbed");
       return isZeroAmount(moved)
-        ? `Another account closes the loan. The locked cash repays the ${paid} USDC still owed.`
-        : `Another account closes the loan. The locked cash repays ${paid} USDC of the debt, and Blend's backstop takes on the ${short(moved)} USDC still owed.`;
+        ? `A separate test account closes the loan. The locked cash repays the ${paid} USDC still owed.`
+        : `A separate test account closes the loan. The locked cash repays ${paid} USDC of the debt, and Blend's backstop takes on the ${short(moved)} USDC still owed.`;
     }
     case "claim":
       return `The buyer takes back ${buyerReturned} USDC and receives ${buyerShares} shares`;
@@ -307,7 +307,7 @@ function partyLabel(party: PartyKey): string {
     case "issuer":
       return "Issuer";
     case "stranger":
-      return "Closing account";
+      return "Separate test account";
     case "bidder":
       return "Bidder";
     case "cover":
@@ -366,7 +366,7 @@ function costLine(loan: LoanEvidenceRecord): string {
     }
     case "clawback": {
       const closing = isNegativeAmount(strangerNet)
-        ? ` Another account paid ${short(strangerNet)} USDC to close the loan. That is the interest${lasted}.`
+        ? ` A separate test account paid ${short(strangerNet)} USDC to close the loan. That is the interest${lasted}.`
         : openFor;
       return `The buyer ${buyerPaid === "paid" ? "lost" : "received"} ${buyerNet} USDC and got no shares. The issuer took back ${sharesTakenBack} shares. The borrower gave up ${collateral} shares and kept ${borrowed} USDC.${closing}`;
     }
@@ -726,8 +726,7 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
           repays early.
         </p>
         <p className="loan-why">
-          The share price is a mock that our team sets. Our team runs every
-          account in the run, the stranger included.
+          The share price is a mock that our team sets.
         </p>
       </div>
       <section className="loan-outcome-card" aria-label="Result">

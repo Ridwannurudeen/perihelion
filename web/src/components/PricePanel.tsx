@@ -15,12 +15,14 @@ const HOME_ROWS: readonly PriceSummaryRow[] = [
   {
     title: "Feed stops, shares frozen",
     plain: "Same wait. Later, Blend's safety fund took on unpaid debt.",
-    covered: "Still closes when due. The frozen shares wait for the buyer.",
+    covered:
+      "Still closes when due. The buyer waits for the shares and bears any fall in their price.",
   },
   {
     title: "What it costs",
     plain: "No buyer's cash is tied up.",
-    covered: "Buyer's cash is tied up. A late borrower can lose the shares.",
+    covered:
+      "At least one USDC locked for every USDC lent. A late borrower can lose the shares.",
   },
 ];
 
@@ -53,21 +55,33 @@ function PriceTable({
   );
 }
 
-export function PriceHome() {
-  return <PriceTable heading="What happens" rows={HOME_ROWS} />;
+function lockedCash(data: PricePanelData): string {
+  return data.setup.reserve.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+export function PriceHome({ data }: { data: PricePanelData }) {
+  return (
+    <>
+      <p>
+        Local test: two {data.setup.loan} loans on the same shares and price
+        feed. Only the covered loan has a due date. It has {lockedCash(data)}{" "}
+        locked in this test.
+      </p>
+      <PriceTable heading="What happens" rows={HOME_ROWS} />
+    </>
+  );
 }
 
 export function PricePanel({ data }: { data: PricePanelData | null }) {
   if (!data) return null;
   const { setup } = data;
   const shares = setup.shares.toLocaleString("en-US");
-  const reserve = setup.reserve.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return (
     <div className="price-panel wide">
       <p>
         {data.label === "local" ? "Local test" : "Test"}: two equal loans of{" "}
         {setup.loan} on the same {shares} shares, one plain and one covered. The
-        covered loan is due in {setup.maturityDays} days and has {reserve}{" "}
+        covered loan is due in {setup.maturityDays} days and has {lockedCash(data)}{" "}
         locked for this test. Made-up prices, except the first, copied from
         testnet. On both loans the borrower can repay while no auction runs.
       </p>

@@ -217,9 +217,10 @@ export default function Landing({
         <div>
           <h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>
           <p className="intro-lede">
-            Perihelion locks a buyer&apos;s USDC before a Blend loan opens. If
-            the shares are frozen or taken back, that cash can still repay the
-            loan.
+            On Stellar, a fund issuer can freeze its shares or take them back.
+            Perihelion locks a buyer&apos;s USDC before a loan opens on Blend, a
+            lending protocol. Anyone can then close the loan from that cash once
+            it is due or in liquidation.
           </p>
           <div className="intro-actions">
             <a className="launch" href={main.href}>
@@ -231,11 +232,11 @@ export default function Landing({
               <a className="trace-link" href={proof.href}>
                 {proof.label}
               </a>
-            ) : (
+            ) : publicLoans === 0 ? (
               <a className="trace-link" href="#live-proof">
                 Ask the live contract
               </a>
-            )}
+            ) : null}
           </div>
           <p className="intro-note">
             {publicLoans > 0
@@ -276,7 +277,7 @@ export default function Landing({
               <dt>About {PAID_EXAMPLE.loan} USDC</dt>
               <dd>
                 for {PAID_EXAMPLE.shares.toLocaleString("en-US")} shares if the
-                borrower does not repay
+                borrower does not repay and no bidder takes part
               </dd>
             </div>
           </dl>
@@ -297,8 +298,7 @@ export default function Landing({
       {pricePanel && priceHomeReady(pricePanel) ? (
         <section className="chapter compact wide" id="price">
           <h2>No price? The covered loan still closes.</h2>
-          <p>Local test: two equal loans, same shares and price feed.</p>
-          <PriceHome />
+          <PriceHome data={pricePanel} />
           <p>
             Before the due date, a covered loan needs a price too.{" "}
             <a href="/security#price">All five price tests</a>

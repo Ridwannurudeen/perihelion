@@ -49,11 +49,12 @@ describe("price panel for a non-specialist reader", () => {
 
 describe("home price rows", () => {
   it("shows three short rows, the cost included", () => {
-    const home = renderToStaticMarkup(createElement(PriceHome));
+    const home = renderToStaticMarkup(createElement(PriceHome, { data: panel }));
     expect(home).toContain("Price feed stops");
     expect(home).toContain("Feed stops, shares frozen");
+    expect(home).toContain("The buyer waits for the shares and bears any fall in their price.");
     expect(home).toContain(
-      "Buyer&#x27;s cash is tied up. A late borrower can lose the shares.",
+      "At least one USDC locked for every USDC lent. A late borrower can lose the shares.",
     );
   });
 
