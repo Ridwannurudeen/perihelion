@@ -1,8 +1,8 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import type { LoanEntry, LoanSnapshot } from "../lib/chain";
 import type { Deployment, LoanRef } from "../lib/deployment";
 import { auctionTerms, formatBps } from "../lib/auction";
-import { embeddedLoanEvidence, parseLoanEvidence } from "../lib/loan-evidence";
+import { loanName } from "../lib/public-loans";
 import {
   formatAmount as formatTokenAmount,
   formatInteger,
@@ -15,22 +15,19 @@ import { assetLabel } from "./types";
 import {
   CodeChip,
   Field,
-  Notice,
   Spinner,
   StatusStamp,
 } from "./ui";
 
 function LoanRailItem({
   escrow,
-  index,
-  label,
+  name,
   entry,
   selected,
   onSelect,
 }: {
   escrow: string;
-  index: number;
-  label?: string;
+  name: string;
   entry: LoanEntry | undefined;
   selected: boolean;
   onSelect: () => void;
@@ -45,9 +42,7 @@ function LoanRailItem({
         aria-current={selected ? "true" : undefined}
       >
         <span className="loan-rail-top">
-          <span className="loan-rail-index">
-            Loan {String(index + 1).padStart(2, "0")}
-          </span>
+          <span className="loan-rail-name">{name}</span>
           {snapshot ? (
             <StatusStamp status={snapshot.status} />
           ) : (
@@ -56,12 +51,11 @@ function LoanRailItem({
             </span>
           )}
         </span>
-        <span className="loan-rail-name">{label ?? "Escrow"}</span>
         <code className="loan-rail-id">{shortAddress(escrow, 7, 6)}</code>
         {snapshot ? (
           <span className="loan-rail-figures">
-            <span>GATED {formatUnits(snapshot.gatedHeld)}</span>
-            <span>NOTE out {formatUnits(snapshot.outstanding)}</span>
+            <span>{formatUnits(snapshot.debt)} USDC owed</span>
+            <span>{formatUnits(snapshot.gatedHeld)} shares held</span>
           </span>
         ) : null}
       </button>
@@ -216,75 +210,40 @@ function AuctionBlock({
   );
 }
 
-function LoanDetail({
+function LoanFigures({
   snapshot,
-  escrow,
-  index,
-  label,
   deployment,
   now,
   ledger,
 }: {
   snapshot: LoanSnapshot;
-  escrow: string;
-  index: number;
-  label?: string;
   deployment: Deployment;
   now: number;
   ledger: number;
 }) {
   const { loan } = snapshot;
-  const auction = snapshot.auction;
   return (
-    <article className="panel loan-detail" aria-label="Selected loan">
-      <header className="loan-detail-head">
-        <div>
-          <div className="eyebrow">
-            Loan {String(index + 1).padStart(2, "0")} · escrow ledger
-          </div>
-          <h2>{label ?? "Covered loan escrow"}</h2>
-          <div className="loan-detail-ids">
-            <CodeChip
-              value={escrow}
-              prefix="Escrow"
-              display={shortAddress(escrow, 10, 8)}
-              full={false}
-            />
-            {snapshot.gatedAuthorized === false ? (
-              <span className="flag-warn">Escrow is not authorized on GATED</span>
-            ) : null}
-          </div>
-        </div>
-        <div className="loan-detail-stamps">
-          <StatusStamp status={snapshot.status} />
-          {snapshot.auctionState === "unknown" ? (
-            <span className="stamp status-auction">Auction unknown</span>
-          ) : auction ? (
-            <span className="stamp status-auction">Auction live</span>
-          ) : null}
-        </div>
-      </header>
-
+    <>
       <div className="figure-grid">
         <div className="figure">
-          <div className="figure-label">Reserve</div>
+          <div className="figure-label">Cash the buyer locked</div>
           <div key={loan.reserve} className="figure-value">{formatUnits(loan.reserve)}</div>
-          <div className="figure-sub">USDC reserved by the buyer</div>
+          <div className="figure-sub">USDC, before the loan started</div>
         </div>
         <div className="figure">
-          <div className="figure-label">Collateral</div>
+          <div className="figure-label">Shares behind the loan</div>
           <div key={loan.collateral_amount} className="figure-value">{formatUnits(loan.collateral_amount)}</div>
           <div className="figure-sub">
-            {loan.collateral_amount > 0n ? "GATED posted by the borrower" : "GATED posts when the borrower opens"}
+            {loan.collateral_amount > 0n ? "GATED put in by the borrower" : "GATED, put in when the borrower opens"}
           </div>
         </div>
         <div className="figure">
-          <div className="figure-label">Blend debt</div>
+          <div className="figure-label">Debt left in Blend</div>
           <div key={snapshot.debt} className="figure-value">{formatUnits(snapshot.debt)}</div>
-          <div className="figure-sub">USDC · from Blend positions</div>
+          <div className="figure-sub">USDC</div>
         </div>
         <div className="figure">
-          <div className="figure-label">Maturity</div>
+          <div className="figure-label">Due</div>
           <div key={loan.maturity} className="figure-value figure-value-date">
             {formatTimestamp(loan.maturity)}
           </div>
@@ -294,33 +253,33 @@ function LoanDetail({
 
       <div className="mini-grid">
         <div className="mini-figure">
-          <div className="figure-label">GATED held in escrow</div>
+          <div className="figure-label">Shares held in the escrow</div>
           <div key={snapshot.gatedHeld} className="mini-value tone-gated">{formatUnits(snapshot.gatedHeld)}</div>
           <div className="figure-sub">
             buyer can claim {formatUnits(snapshot.claimableGated)}
           </div>
         </div>
         <div className="mini-figure">
-          <div className="figure-label">NOTE outstanding</div>
+          <div className="figure-label">Loan receipts (NOTE) out</div>
           <div key={snapshot.outstanding} className="mini-value tone-note">{formatUnits(snapshot.outstanding)}</div>
-          <div className="figure-sub">minted for this escrow by the cover</div>
+          <div className="figure-sub">made for this loan by the cover</div>
         </div>
         <div className="mini-figure">
-          <div className="figure-label">NOTE collateral in Blend</div>
+          <div className="figure-label">Loan receipts in Blend</div>
           <div key={snapshot.noteCollateral} className="mini-value">{formatUnits(snapshot.noteCollateral)}</div>
           <div className="figure-sub">
             {snapshot.noteCollateralRaw > 0n
-              ? "from the escrow's Blend position"
-              : "none posted yet"}
+              ? "NOTE, in this loan's Blend position"
+              : "none"}
           </div>
         </div>
         <div className="mini-figure">
-          <div className="figure-label">USDC cash in escrow</div>
+          <div className="figure-label">Cash held in the escrow</div>
           <div key={snapshot.usdcCash} className="mini-value tone-usdc">{formatUnits(snapshot.usdcCash)}</div>
           <div className="figure-sub">
             {snapshot.status === "Settled" && snapshot.usdcCash > 0n
-              ? "held for the buyer's claim"
-              : "the reserve waiting for settlement"}
+              ? "USDC the buyer can still claim"
+              : "USDC"}
           </div>
         </div>
       </div>
@@ -341,7 +300,102 @@ function LoanDetail({
       </div>
 
       <AuctionBlock snapshot={snapshot} deployment={deployment} ledger={ledger} />
+    </>
+  );
+}
+
+function LoanDetail({
+  snapshot,
+  escrow,
+  name,
+  deployment,
+  now,
+  ledger,
+}: {
+  snapshot: LoanSnapshot;
+  escrow: string;
+  name: string;
+  deployment: Deployment;
+  now: number;
+  ledger: number;
+}) {
+  const auction = snapshot.auction;
+  return (
+    <article className="panel loan-detail" aria-label="Selected loan">
+      <header className="loan-detail-head">
+        <div>
+          <h2>{name}</h2>
+          <div className="loan-detail-ids">
+            <CodeChip
+              value={escrow}
+              prefix="Escrow"
+              display={shortAddress(escrow, 10, 8)}
+              full={false}
+            />
+            {snapshot.gatedAuthorized === false ? (
+              <span className="flag-warn">The issuer has not approved this escrow to hold the shares, or froze it</span>
+            ) : null}
+          </div>
+        </div>
+        <div className="loan-detail-stamps">
+          <StatusStamp status={snapshot.status} />
+          {snapshot.auctionState === "unknown" ? (
+            <span className="stamp status-auction">Auction unknown</span>
+          ) : auction ? (
+            <span className="stamp status-auction">Auction live</span>
+          ) : null}
+        </div>
+      </header>
+
+      <LoanFigures snapshot={snapshot} deployment={deployment} now={now} ledger={ledger} />
     </article>
+  );
+}
+
+/** The chain's own figures for a loan whose story comes from the records. */
+export function LiveLoan({
+  escrow,
+  entry,
+  deployment,
+  now,
+  ledger,
+  failed,
+}: {
+  escrow: string | null;
+  entry: LoanEntry | undefined;
+  deployment: Deployment;
+  now: number;
+  ledger: number;
+  failed: boolean;
+}) {
+  const snapshot = entry?.snapshot;
+  if (escrow && snapshot) {
+    return (
+      <details className="console-more loan-live">
+        <summary>
+          On the chain now: {snapshot.status === "Settled" ? "closed" : snapshot.status.toLowerCase()},{" "}
+          {formatUnits(snapshot.debt)} USDC of debt left. Open for every figure.
+        </summary>
+        <div className="console-more-body">
+          <CodeChip value={escrow} prefix="Escrow" display={shortAddress(escrow, 10, 8)} full={false} />
+          <LoanFigures snapshot={snapshot} deployment={deployment} now={now} ledger={ledger} />
+        </div>
+      </details>
+    );
+  }
+  if (escrow && !entry?.error && !failed) {
+    return (
+      <div className="public-story-more">
+        <Spinner label="Reading this loan from the chain…" />
+      </div>
+    );
+  }
+  return (
+    <p className="public-story-more">
+      {escrow
+        ? "This loan could not be read from the chain just now. The steps above come from the saved records."
+        : "The records do not give this loan's address, so it is not read from the chain here."}
+    </p>
   );
 }
 
@@ -350,7 +404,6 @@ export function TrackLoanForm({
 }: {
   onTrackLoan: (escrow: string) => string | null;
 }) {
-  const loanEvidence = useMemo(() => parseLoanEvidence(embeddedLoanEvidence()), []);
   const [trackInput, setTrackInput] = useState("");
   const [trackError, setTrackError] = useState<string | null>(null);
 
@@ -368,20 +421,9 @@ export function TrackLoanForm({
   return (
     <form className="track-form" onSubmit={submitTrack}>
       <Field
-        label="Track an escrow"
+        label="Track a loan by its address"
         htmlFor="track-loan"
-        hint={
-          <>
-            This list does not show every loan.{" "}
-            {loanEvidence.evidence?.network === "testnet" ? (
-              <>
-                The frozen and the taken-back loan are on the{" "}
-                <a href="/app?loan=frozen">loan evidence page</a>.{" "}
-              </>
-            ) : null}
-            Any covered-escrow contract id on this deployment can be read here.
-          </>
-        }
+        hint="Paste the address of any covered loan on this market. It starts with C."
         error={trackError}
       >
         <div className="input-with-button">
@@ -406,6 +448,56 @@ export function TrackLoanForm({
   );
 }
 
+/** The selected loan as the chain shows it now, or why it cannot be shown. */
+export function LoanStage({
+  selectedRef,
+  entries,
+  deployment,
+  now,
+  ledger,
+  loading,
+}: {
+  selectedRef: LoanRef;
+  entries: LoanEntry[];
+  deployment: Deployment;
+  now: number;
+  ledger: number;
+  loading: boolean;
+}) {
+  const { escrow, label } = selectedRef;
+  const entry = entries.find((candidate) => candidate.escrow === escrow);
+  if (entry?.snapshot) {
+    return (
+      <LoanDetail
+        snapshot={entry.snapshot}
+        escrow={escrow}
+        name={loanName(escrow, label)}
+        deployment={deployment}
+        now={now}
+        ledger={ledger}
+      />
+    );
+  }
+  if (entry?.error) {
+    return (
+      <div className="panel empty-stage">
+        <div className="eyebrow">Loan read failed</div>
+        <h2>This escrow could not be read</h2>
+        <p className="mono error-block">{entry.error}</p>
+        <p>
+          Check that the id is a covered-escrow deployed by this market's
+          cover, then refresh.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="panel empty-stage">
+      <Spinner label={loading ? "Reading the loan from the network…" : "Waiting for the loan snapshot…"} />
+    </div>
+  );
+}
+
 export function LoanBoard({
   deployment,
   loanRefs,
@@ -416,7 +508,6 @@ export function LoanBoard({
   now,
   ledger,
   loading,
-  dataUnavailable,
 }: {
   deployment: Deployment;
   loanRefs: LoanRef[];
@@ -427,33 +518,21 @@ export function LoanBoard({
   now: number;
   ledger: number;
   loading: boolean;
-  dataUnavailable: boolean;
 }) {
-  const selectedIndex = selectedEscrow
-    ? loanRefs.findIndex((ref) => ref.escrow === selectedEscrow)
-    : -1;
-  const selectedRef = selectedIndex >= 0 ? loanRefs[selectedIndex] : undefined;
-  const selectedEntry = selectedEscrow
-    ? entries.find((entry) => entry.escrow === selectedEscrow)
-    : undefined;
-
+  const selectedRef = loanRefs.find((ref) => ref.escrow === selectedEscrow);
   return (
     <div className="loan-board">
-      <aside className="panel loan-rail" aria-label="Tracked loans">
+      <aside className="panel loan-rail" aria-label="Listed loans">
         <div className="rail-head">
-          <div>
-            <div className="eyebrow">Positions</div>
-            <h2>Listed loans</h2>
-          </div>
+          <h2>Loans</h2>
           <span className="count-badge">{loanRefs.length}</span>
         </div>
         <ul className="loan-rail-list">
-          {loanRefs.map((ref, index) => (
+          {loanRefs.map((ref) => (
             <LoanRailItem
               key={ref.escrow}
               escrow={ref.escrow}
-              index={index}
-              label={ref.label}
+              name={loanName(ref.escrow, ref.label)}
               entry={entries.find((entry) => entry.escrow === ref.escrow)}
               selected={ref.escrow === selectedEscrow}
               onSelect={() => onSelect(ref.escrow)}
@@ -464,48 +543,16 @@ export function LoanBoard({
       </aside>
 
       <section className="loan-stage" aria-label="Loan detail">
-        {!selectedEscrow || !selectedRef ? (
-          <div className="panel empty-stage">
-            <div className="eyebrow">No loan selected</div>
-            <h2>Start with a loan escrow</h2>
-            <p>
-              Covered loans are separate escrow contracts opened through the{" "}
-              <span title="Contract call: cover.open_loan">cover</span>. Once
-              the deployment file lists one (or you track one by id), its
-              terms, Blend position, live auction and shared-pool backing
-              appear here.
-            </p>
-            {dataUnavailable ? (
-              <Notice tone="error" title="The chain read failed">
-                The dashboard could not be loaded. Use Refresh to try again.
-              </Notice>
-            ) : null}
-          </div>
-        ) : selectedEntry?.snapshot ? (
-          <LoanDetail
-            snapshot={selectedEntry.snapshot}
-            escrow={selectedEscrow}
-            index={selectedIndex}
-            label={selectedRef.label}
+        {selectedRef ? (
+          <LoanStage
+            selectedRef={selectedRef}
+            entries={entries}
             deployment={deployment}
             now={now}
             ledger={ledger}
+            loading={loading}
           />
-        ) : selectedEntry?.error ? (
-          <div className="panel empty-stage">
-            <div className="eyebrow">Loan read failed</div>
-            <h2>This escrow could not be read</h2>
-            <p className="mono error-block">{selectedEntry.error}</p>
-            <p>
-              Check that the id is a covered-escrow deployed by this market's
-              cover, then refresh.
-            </p>
-          </div>
-        ) : (
-          <div className="panel empty-stage">
-            <Spinner label={loading ? "Reading the loan from the network…" : "Waiting for the loan snapshot…"} />
-          </div>
-        )}
+        ) : null}
       </section>
     </div>
   );

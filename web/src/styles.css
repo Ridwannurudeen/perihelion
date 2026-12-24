@@ -1020,21 +1020,325 @@ a {
   color: #dedad3;
 }
 
-/* ------------------------------------------------------------ loans layout */
+/* ------------------------------------------------------------ public loans */
 
-.loans-layout {
+.public-loans {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.public-loans-intro {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(330px, 382px);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 36px;
+}
+
+.public-loans-intro h1 {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(26px, 2.5vw, 34px);
+  font-weight: 600;
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+.public-loans-intro p {
+  margin: 0;
+  max-width: 68ch;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.public-loans-intro a,
+.public-story-more a {
+  color: var(--accent-deep);
+  font-weight: 600;
+}
+
+.public-loans-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
   gap: 18px;
   align-items: start;
 }
 
-.loan-column {
+.public-loans-list {
+  padding: 16px 12px 14px;
+}
+
+.public-loans-list h2,
+.public-loans-list h3 {
+  margin: 0 10px 8px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.public-loans-list h3 {
+  margin-top: 16px;
+}
+
+.public-loans-list ul {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+
+.public-loans-list .console-more {
+  margin-bottom: 0;
+}
+
+.public-loan {
+  position: relative;
+  padding: 10px;
+  border-top: 1px solid var(--rule);
+  border-radius: 0;
+}
+
+.public-loan:hover {
+  background: var(--paper);
+}
+
+.public-loan.active {
+  background: var(--accent-soft);
+  border-radius: 10px;
+}
+
+.public-loan.active,
+.public-loan.active + .public-loan {
+  border-top-color: transparent;
+}
+
+.public-loan button {
+  appearance: none;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+/* The ledger line sits beside the heading, not above it. */
+@media (min-width: 901px) {
+  .console-status:has(+ .public-loans) {
+    z-index: 1;
+    margin-bottom: -54px;
+    align-self: flex-end;
+  }
+}
+
+/* The whole row picks the loan; only the proof link sits above it. */
+.public-loan button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+}
+
+.public-loan button:focus-visible {
+  outline: none;
+}
+
+.public-loan button:focus-visible::after {
+  outline: 3px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.public-loan-top,
+.public-loan-foot {
   display: flex;
-  flex-direction: column;
-  gap: 18px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+
+.public-loan-name {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.public-loan-amount {
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--cash);
+}
+
+.public-loan-happened {
+  display: block;
+  margin: 2px 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--ink-soft);
+}
+
+.public-loan-outcome {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.public-loan-foot .loan-tx-link {
+  position: relative;
+  padding: 4px 0 4px 12px;
+  font-size: 13.5px;
+}
+
+.public-story {
   min-width: 0;
 }
+
+.public-story.panel {
+  padding: 22px 24px;
+}
+
+.public-story-back {
+  display: none;
+}
+
+.public-story h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.public-story-lede {
+  margin: 4px 0 0;
+  max-width: 68ch;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.public-story-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.5fr);
+  gap: 10px 18px;
+  margin: 14px 0 16px;
+  padding: 12px 0;
+  border-block: 1px solid var(--rule);
+}
+
+.public-story-facts dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.public-story-facts dd {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.public-story h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.public-story .loan-step {
+  padding: 8px 0;
+}
+
+.public-story .loan-step-key {
+  padding: 8px 12px;
+}
+
+.public-story .loan-step:first-child {
+  padding-top: 0;
+}
+
+.public-step-text {
+  margin: 0;
+  max-width: 72ch;
+  font-size: 14.5px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+
+.public-story .loan-step-meta {
+  gap: 2px 12px;
+}
+
+.public-story-more {
+  margin: 12px 0 0;
+  max-width: 68ch;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.public-story .loan-live {
+  margin: 14px 0 0;
+}
+
+.loan-live .console-more-body {
+  container-type: inline-size;
+}
+
+/* ------------------------------------------------------------ roles */
+
+.console-roles {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.console-roles-intro h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.console-roles-intro p {
+  margin: 4px 0 0;
+  max-width: 72ch;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.console-terms {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px 24px;
+  margin: 0;
+}
+
+.console-terms dt {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.console-terms dd {
+  margin: 2px 0 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.console-roles .role-strip {
+  margin: 0;
+  padding: 0;
+}
+
+/* ------------------------------------------------------------ loan board */
 
 .loan-board {
   display: grid;
@@ -1120,11 +1424,6 @@ a {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-}
-
-.loan-rail-index {
-  font-size: 12px;
-  color: var(--muted);
 }
 
 .loan-rail-name {
@@ -1484,6 +1783,35 @@ a {
   border-radius: 16px;
   padding: 20px;
   min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  gap: 0 32px;
+}
+
+.console-account,
+.console-actions,
+.console-receipt {
+  min-width: 0;
+}
+
+.console-actions {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+/* The last action stays in view beside a long list of forms. */
+.console-receipt {
+  position: sticky;
+  top: 92px;
+  align-self: start;
+}
+
+.console-loan {
+  margin: 0 0 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-soft);
 }
 
 .console-head h2 {
@@ -1637,9 +1965,10 @@ a {
 /* action cards and forms */
 
 .panel-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px 28px;
+  align-items: start;
 }
 
 .action-card {
@@ -2310,7 +2639,7 @@ a {
 .feed-head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 12px 18px;
   flex-wrap: wrap;
   margin-bottom: 10px;
@@ -2433,7 +2762,7 @@ a {
 
 .activity-controls {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   gap: 10px 16px;
   align-items: end;
   margin: 11px 0 4px;
@@ -3206,14 +3535,8 @@ a {
 /* ------------------------------------------------------------ responsive */
 
 @media (max-width: 1260px) {
-  .loans-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .panel-stack {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 20px;
+  .console-terms {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -3246,6 +3569,19 @@ a {
 }
 
 @media (max-width: 1080px) {
+  .role-console {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .console-actions {
+    grid-column: 1;
+    grid-row: auto;
+  }
+
+  .console-receipt {
+    position: static;
+  }
+
   .title-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -3261,6 +3597,20 @@ a {
 }
 
 @media (max-width: 900px) {
+  .public-loans-intro,
+  .public-loans-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .public-story-back {
+    display: inline-block;
+    padding: 6px 0;
+    margin-bottom: 4px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--accent-deep);
+  }
+
   .role-strip {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -3334,7 +3684,16 @@ a {
   }
 
   .panel-stack {
-    display: flex;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .public-story.panel {
+    padding: 14px 16px 18px;
+  }
+
+  .public-story-facts,
+  .console-terms {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .input,
@@ -3696,6 +4055,22 @@ a {
   font-size: 13px;
 }
 
+.participant-guide summary .eyebrow {
+  margin-right: auto;
+}
+
+.participant-guide summary::before {
+  content: "";
+  flex: none;
+  align-self: center;
+  border-left: 6px solid currentColor;
+  border-block: 4px solid transparent;
+}
+
+.participant-guide[open] summary::before {
+  transform: rotate(90deg);
+}
+
 .participant-guide summary strong {
   font-size: 12px;
   color: var(--muted);
@@ -3712,9 +4087,9 @@ a {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 8px 24px;
 }
 
 .participant-step {
@@ -5004,14 +5379,11 @@ a {
 .console-more[open] > summary::before {
   transform: rotate(90deg);
 }
-.loan-column > .console-more {
+.workspace > .console-more {
   margin: 0;
 }
 .console-more-body {
   padding: 0 14px 12px;
-}
-.console-more-body .participant-guide {
-  margin-top: 0;
 }
 .activity-window-note {
   margin: 6px 0 0;

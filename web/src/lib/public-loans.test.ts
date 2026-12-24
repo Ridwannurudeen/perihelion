@@ -88,6 +88,9 @@ describe("the public loans the console lists", () => {
       "The issuer lifts the freeze",
       "The buyer receives the 20 shares",
     ]);
+    expect(byId.frozen!.steps.filter((item) => item.key).map((item) => item.text)).toEqual([
+      "The issuer freezes the shares",
+    ]);
     expect(byId.clawback!.steps[0]!.text).toBe("The buyer locks 17 USDC for this loan");
     expect(byId.liquidated!.steps.at(-1)!.text).toMatch(/^The buyer takes back/);
     expect(byId.liquidated!.moreSteps).toBe(5);
@@ -171,9 +174,10 @@ describe("the public loans the console lists", () => {
 
 describe("a plain name for any other loan", () => {
   it("drops the run number from a demo label", () => {
-    expect(loanName("demo 20261224135523-81ecf1 loan A (repaid)")).toBe("Loan A, repaid");
-    expect(loanName("loan 1")).toBe("Loan 1");
-    expect(loanName("Loan C")).toBe("Loan C");
-    expect(loanName(undefined)).toBe("Loan without a name");
+    expect(loanName("CABCDEFGH", "demo 20261224135523-81ecf1 loan A (repaid)")).toBe(
+      "Loan A, repaid",
+    );
+    expect(loanName("CABCDEFGH", "loan 1")).toBe("Loan 1");
+    expect(loanName("CABCDEFGHIJKL", undefined)).toBe("Loan CABC…IJKL");
   });
 });

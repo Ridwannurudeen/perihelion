@@ -13,7 +13,7 @@ import type { MarketSnapshot } from "../lib/chain";
 const PASSPHRASE = "Test SDF Network ; September 2015";
 const ADDRESS = "GD7XDWEJOMIGBITNIYUREUXWRD2ORV26BB5QZES4QYW4UFA4RFG3NNUU";
 const FOLD_NOTE =
-  "Set a signer for this role and select a loan to use these actions.";
+  "Set an account for this role first, then use its actions. Open to see them all.";
 
 const DEPLOYMENT: Deployment = {
   network: "testnet",
@@ -60,7 +60,7 @@ const MARKET = {
 } as unknown as MarketSnapshot;
 
 const ACTIONS: Record<Role, string[]> = {
-  borrower: ["Open the loan", "Repay loan", "Settle loan", "Sync orphaned NOTE"],
+  borrower: ["Open the loan", "Repay loan", "Settle loan", "Move leftover loan receipts to the pool"],
   buyer: ["Open a covered loan", "Cancel or claim", "Settle loan"],
   issuer: [
     "Authorize accounts on GATED",
@@ -143,12 +143,17 @@ function context(role: Role, active: FullSigner | null): ConsoleContext {
   } as unknown as ConsoleContext;
 }
 
-function render(role: Role, active: FullSigner | null): string {
+function render(
+  role: Role,
+  active: FullSigner | null,
+  loan: { escrow: string; name: string } | null = null,
+): string {
   return renderToStaticMarkup(
     createElement(NetworkProvider, {
       deployment: DEPLOYMENT,
       children: createElement(RoleConsole, {
-        ctx: context(role, active),
+        ctx: { ...context(role, active), selectedEscrow: loan?.escrow ?? null },
+        loanName: loan?.name ?? null,
         latestReceipt: null,
         onLoanOpened: () => undefined,
       }),
@@ -175,6 +180,19 @@ describe("the console for a first visitor", () => {
       }
     },
   );
+
+  it("keeps the actions folded without a signer when a loan is selected", () => {
+    const html = render("buyer", null, { escrow: "CLOAN", name: "Frozen loan" });
+    expect(html).toContain('<details class="console-more">');
+    expect(html).toContain("Actions here apply to the loan selected above");
+    expect(html).toContain("<strong>Frozen loan</strong>");
+    expect(render("buyer", null)).toContain("No loan with a known address is selected");
+  });
+
+  it("counts steps only for a visitor who has an account", () => {
+    expect(render("buyer", null)).not.toMatch(/of 9 steps done|\d+\/9/);
+    expect(render("buyer", signer("local"))).toMatch(/\d of 9 steps done/);
+  });
 
   it("does not fold the console once a signer is set", () => {
     const html = render("borrower", signer("local"));

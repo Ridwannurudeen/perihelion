@@ -5,6 +5,7 @@ import type {
   LoanStep,
   NetLine,
   PartyKey,
+  StepKind,
   TokenUnit,
 } from "./loan-evidence";
 
@@ -31,6 +32,14 @@ const HEADLINE_ENDINGS: Record<LoanEnding, { repaid: string; notRepaid: string }
     notRepaid:
       "The issuer took the shares back, a separate test account closed the loan, and the lenders were not repaid in full.",
   },
+};
+
+/** The step that decides how a loan ends. */
+export const KEY_STEP: Record<LoanEnding, StepKind> = {
+  repaid: "repay",
+  liquidated: "liquidation",
+  frozen: "freeze",
+  clawback: "clawback",
 };
 
 export function absoluteAmount(amount: string | undefined): string {

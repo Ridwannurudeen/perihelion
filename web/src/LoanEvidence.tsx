@@ -11,6 +11,7 @@ import {
   netOf,
   plainStepLabel,
   short,
+  KEY_STEP,
 } from "./lib/loan-evidence-view";
 import {
   ENDING_LABELS,
@@ -56,13 +57,6 @@ const WHY_IT_MATTERS: Record<LoanEnding, string> = {
     "The shares could not move, so nobody could sell them to repay the loan. It closed anyway, because the buyer's cash was locked before the loan started.",
   clawback:
     "The shares were gone, so there was nothing to sell. It closed anyway, because the buyer's cash was locked before the loan started. Another loan was open at the time, and the take-back did not touch it.",
-};
-
-const KEY_STEP: Record<LoanEnding, StepKind> = {
-  repaid: "repay",
-  liquidated: "liquidation",
-  frozen: "freeze",
-  clawback: "clawback",
 };
 
 const EMPTY_ENDINGS: Record<LoanEnding, string> = {

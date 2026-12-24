@@ -28,6 +28,7 @@ Self-host the Latin WOFF2 faces from Fontsource. DM Sans carries the wordmark, v
 - Landing headings use 550 weight with up to 0.04 em of negative tracking. The opening heading caps at 4.95 rem. Keep the introduction at 41 ch or less.
 - The landing column tops out at 1240 px. Use broad section breaks of 64 to 132 px and thin rules between proof rows. At 740 px the illustration follows the copy.
 - The console fits a 1376 px shell with 32 px desktop gutters, 18 px gaps and a 14 px base size. Below 761 px the gutters and gaps are 14 px. Panels use 14 or 16 px corners. Controls use smaller corners.
+- The loans tab opens with the public loans, drawn from the committed records before any chain read: a list of plain names beside the selected loan's steps, the frozen loan first. The role section follows at full width, with the account on the left and the actions in two columns. At 900 px and below the story sits under the list and picking a loan moves focus to it.
 - In the loan detail panel, switch from four figures across to two when the content width is at most 700 px. Size numbers against their cells so accrued interest stays readable. Preserve the precision returned by the existing amount formatter.
 
 ## Components and states

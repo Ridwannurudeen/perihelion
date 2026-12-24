@@ -1,4 +1,5 @@
 import type { Deployment } from "./deployment";
+import { shortAddress } from "./format";
 import type {
   LoanEnding,
   LoanEvidenceFile,
@@ -7,6 +8,7 @@ import type {
   StepKind,
 } from "./loan-evidence";
 import {
+  KEY_STEP,
   factAmount,
   formatFixedAmount,
   isZeroAmount,
@@ -21,6 +23,8 @@ export interface PublicLoanStep {
   text: string;
   time: string;
   txHash: string;
+  /** The step that decided how the loan ended. */
+  key: boolean;
 }
 
 /** One public loan in the console, in plain words. Every figure is recorded. */
@@ -108,6 +112,7 @@ function endingLoan(loan: LoanEvidenceRecord, escrows: RunLoans["escrows"]): Pub
       text: plainStepLabel(loan, step),
       time: step.time,
       txHash: step.txHash,
+      key: step.kind === KEY_STEP[loan.ending],
     })),
     moreSteps: loan.steps.length - last - 1,
     closeTx: close.txHash,
@@ -154,6 +159,7 @@ function runLoan(loan: RunLoan): PublicLoan {
       text: runStepText(loan, step.kind),
       time: step.time,
       txHash: step.txHash,
+      key: step.txHash === close.txHash,
     })),
     moreSteps: 0,
     closeTx: close.txHash,
@@ -186,11 +192,13 @@ function paidLoans(evidence: LoanEvidenceFile): PublicLoan[] {
           text: `The borrower receives ${lent} USDC and pays the buyer a ${short(loan.fee.amount)} USDC fee. The buyer's ${locked} USDC is already locked.`,
           time: loan.feePaid.at,
           txHash: loan.feePaid.txHash,
+          key: false,
         },
         {
           text: PAID_CLOSERS[loan.closed.by],
           time: loan.closed.at,
           txHash: loan.closed.txHash,
+          key: true,
         },
       ],
       moreSteps: 0,
@@ -225,8 +233,8 @@ export function publicLoans(
 }
 
 /** A loan's label without the number of the run that made it. */
-export function loanName(label: string | undefined): string {
-  if (!label) return "Loan without a name";
+export function loanName(escrow: string, label: string | undefined): string {
+  if (!label) return `Loan ${shortAddress(escrow)}`;
   const plain = label
     .replace(/^demo \d{14}-[0-9a-f]+ /, "")
     .replace(/ \(([^)]+)\)$/, ", $1");

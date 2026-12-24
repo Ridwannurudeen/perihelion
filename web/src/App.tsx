@@ -10,8 +10,10 @@ import {
 import { Header, headerWalletPreviewMode, type AppTab } from "./components/Header";
 import { NoLoanYet } from "./components/NoLoanYet";
 import LiveProof from "./LiveProof";
-import { LoanBoard } from "./components/LoanBoard";
+import { ConsoleTerms } from "./components/ConsoleTerms";
+import { LiveLoan, LoanBoard, LoanStage } from "./components/LoanBoard";
 import { MarketStrip } from "./components/MarketStrip";
+import { PublicLoans } from "./components/PublicLoans";
 import { ReceiptFeed } from "./components/Receipts";
 import { RecentActivity } from "./components/RecentActivity";
 import { RoleConsole } from "./components/RoleConsole";
@@ -49,6 +51,7 @@ import {
 import { formatAge, formatInteger } from "./lib/format";
 import { proofLink } from "./lib/main-link";
 import { NetworkProvider, useNetwork } from "./lib/network";
+import { loanName, publicLoans } from "./lib/public-loans";
 import {
   deriveMarketReadiness,
   loadTestnetOverview,
@@ -62,6 +65,7 @@ import {
   applyTransactionCheck,
 } from "./lib/perform";
 import { RefreshCoordinator } from "./lib/refresh";
+import { embeddedRunLoans } from "./lib/run-loans";
 import {
   STORAGE_KEYS,
   appendTitleDelivery,
@@ -233,9 +237,24 @@ function PerihelionApp({
     );
   }, [titleStorageScope, trackedTitleEscrows]);
 
+  const evidence = useMemo(() => parseEvidence(embeddedEvidence()), []);
+  const loanEvidence = useMemo(
+    () => parseLoanEvidence(embeddedLoanEvidence()),
+    [],
+  );
+  const recordedLoans = useMemo(
+    () => publicLoans(loanEvidence.evidence, embeddedRunLoans(), deployment),
+    [loanEvidence, deployment],
+  );
+
   const loanRefs = useMemo<LoanRef[]>(() => {
     const seen = new Set<string>();
     const refs: LoanRef[] = [];
+    for (const { escrow, name } of recordedLoans) {
+      if (!escrow) continue;
+      seen.add(escrow);
+      refs.push({ escrow, label: name });
+    }
     for (const ref of deployment.loans) {
       if (seen.has(ref.escrow)) continue;
       seen.add(ref.escrow);
@@ -247,7 +266,7 @@ function PerihelionApp({
       refs.push({ escrow });
     }
     return refs;
-  }, [deployment.loans, trackedLoans]);
+  }, [recordedLoans, deployment.loans, trackedLoans]);
 
   const titleRefs = useMemo<LoanRef[]>(() => {
     const seen = new Set<string>();
@@ -266,13 +285,18 @@ function PerihelionApp({
   }, [deployment.titleEscrows, trackedTitleEscrows]);
 
   const loanIds = useMemo(() => loanRefs.map((ref) => ref.escrow), [loanRefs]);
-  const [selectedEscrow, setSelectedEscrow] = useState<string | null>(
-    () => loanRefs[0]?.escrow ?? null,
+  // A recorded loan whose escrow no record names is selected by its own key and
+  // leaves the role actions without a loan.
+  const [selectedKey, setSelectedKey] = useState<string | null>(
+    () => recordedLoans[0]?.key ?? loanRefs[0]?.escrow ?? null,
   );
-  const effectiveSelected =
-    selectedEscrow && loanRefs.some((ref) => ref.escrow === selectedEscrow)
-      ? selectedEscrow
-      : (loanRefs[0]?.escrow ?? null);
+  const effectiveKey =
+    recordedLoans.some((loan) => loan.key === selectedKey) ||
+    loanRefs.some((ref) => ref.escrow === selectedKey)
+      ? selectedKey
+      : (recordedLoans[0]?.key ?? loanRefs[0]?.escrow ?? null);
+  const selectedRef = loanRefs.find((ref) => ref.escrow === effectiveKey);
+  const effectiveSelected = selectedRef?.escrow ?? null;
   const selectedEscrowRef = useRef(effectiveSelected);
   selectedEscrowRef.current = effectiveSelected;
 
@@ -424,7 +448,7 @@ function PerihelionApp({
 
   const handleLoanOpened = useCallback((escrow: string) => {
     setTrackedLoans((previous) => appendEscrowOnce(previous, escrow));
-    setSelectedEscrow(escrow);
+    setSelectedKey(escrow);
   }, []);
 
   const reconciledRef = useRef(new Set<string>());
@@ -549,11 +573,6 @@ function PerihelionApp({
       ? data.signer
       : null;
 
-  const evidence = useMemo(() => parseEvidence(embeddedEvidence()), []);
-  const loanEvidence = useMemo(
-    () => parseLoanEvidence(embeddedLoanEvidence()),
-    [],
-  );
   const readiness = useMemo<MarketReadiness>(
     () =>
       deriveMarketReadiness({
@@ -573,11 +592,11 @@ function PerihelionApp({
       return "That is not a valid Stellar contract id (it starts with C…).";
     }
     if (loanRefs.some((ref) => ref.escrow === value)) {
-      setSelectedEscrow(value);
+      setSelectedKey(value);
       return null;
     }
     setTrackedLoans((previous) => [...previous, value]);
-    setSelectedEscrow(value);
+    setSelectedKey(value);
     return null;
   };
 
@@ -627,7 +646,12 @@ function PerihelionApp({
     overview,
     data,
   });
-  const showPrelaunch = tab === "loans" && previewMode;
+  // The records already show that this market's contracts exist, so only a read
+  // that finds them gone brings the preview back.
+  const showPrelaunch =
+    tab === "loans" &&
+    previewMode &&
+    (recordedLoans.length === 0 || overview !== null);
   const headerPreview = headerWalletPreviewMode({
     tab,
     network: deployment.network,
@@ -642,13 +666,28 @@ function PerihelionApp({
       ? `Ledger ${formatInteger(overview.ledger)}`
       : null;
   const hasLoans = loanRefs.length > 0;
+  const recordedEscrows = new Set(recordedLoans.map((loan) => loan.escrow));
   const networkLabel = activeNetwork.label;
   const localAvailable = localDeploymentAvailable();
+
+  const marketDetails =
+    data && market ? (
+      <>
+        <ReadinessStrip readiness={readiness} />
+        <MarketStrip market={market} />
+        <RecentActivity
+          deployment={deployment}
+          escrowId={effectiveSelected}
+          defaultHolder={activeSignerAddress}
+          refreshKey={data.fetchedAt}
+        />
+      </>
+    ) : null;
 
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-workspace">
-        Skip to market
+        Skip to loans
       </a>
       <Header
         tab={tab}
@@ -665,13 +704,6 @@ function PerihelionApp({
         >
           {blockedMessage}
         </Notice>
-      ) : null}
-      {tab === "loans" && data !== null ? (
-        <RoleStrip
-          activeRole={wallet.activeRole}
-          onChange={wallet.setActiveRole}
-          showConsoleJump
-        />
       ) : null}
 
       <main className="workspace" id="main-workspace" tabIndex={-1}>
@@ -718,6 +750,45 @@ function PerihelionApp({
           </button>
         </div>
         {tab === "title" ? <LiveProof showDelivery /> : null}
+        {tab === "loans" && recordedLoans.length > 0 ? (
+          <PublicLoans
+            loans={recordedLoans}
+            selected={effectiveKey}
+            onSelect={setSelectedKey}
+            others={loanRefs
+              .filter((ref) => !recordedEscrows.has(ref.escrow))
+              .map((ref) => ({
+                escrow: ref.escrow,
+                name: loanName(ref.escrow, ref.label),
+                status:
+                  data?.loans.find((entry) => entry.escrow === ref.escrow)
+                    ?.snapshot?.status ?? null,
+              }))}
+            onTrackLoan={trackLoan}
+            live={
+              <LiveLoan
+                escrow={effectiveSelected}
+                entry={selectedEntry ?? undefined}
+                deployment={deployment}
+                now={ledgerTime}
+                ledger={market?.ledger ?? 0}
+                failed={dashboard.error !== null || showPrelaunch}
+              />
+            }
+            otherLoan={
+              selectedRef ? (
+                <LoanStage
+                  selectedRef={selectedRef}
+                  entries={data?.loans ?? []}
+                  deployment={deployment}
+                  now={ledgerTime}
+                  ledger={market?.ledger ?? 0}
+                  loading={dashboard.loading}
+                />
+              ) : null
+            }
+          />
+        ) : null}
         {tab === "loans" ? (
           showPrelaunch ? (
             <>
@@ -757,12 +828,6 @@ function PerihelionApp({
             </>
           ) : data && market && consoleCtx ? (
             <>
-              {hasLoans ? (
-                <>
-                  <ReadinessStrip readiness={readiness} />
-                  <MarketStrip market={market} />
-                </>
-              ) : null}
               {dashboard.error ? (
                 <Notice tone="warn" title="Refresh failed" className="refresh-warning">
                   Showing the last successful read (ledger{" "}
@@ -771,60 +836,62 @@ function PerihelionApp({
                   failed: {dashboard.error}
                 </Notice>
               ) : null}
-              <div className="loans-layout">
-                <div className="loan-column">
-                  {hasLoans ? (
-                    <>
-                      <LoanBoard
-                        deployment={deployment}
-                        loanRefs={loanRefs}
-                        entries={data.loans}
-                        selectedEscrow={effectiveSelected}
-                        onSelect={setSelectedEscrow}
-                        onTrackLoan={trackLoan}
-                        now={ledgerTime}
-                        ledger={market.ledger}
-                        loading={dashboard.loading}
-                        dataUnavailable={Boolean(dashboard.error)}
-                      />
-                      <RecentActivity
-                        deployment={deployment}
-                        escrowId={effectiveSelected}
-                        defaultHolder={activeSignerAddress}
-                        refreshKey={data.fetchedAt}
-                      />
-                    </>
-                  ) : (
-                    <NoLoanYet
-                      proof={proofLink(loanEvidence, evidence)}
-                      networkLabel={networkLabel}
-                      onTrackLoan={trackLoan}
-                    >
-                      <ReadinessStrip readiness={readiness} />
-                      <MarketStrip market={market} />
-                      <RecentActivity
-                        deployment={deployment}
-                        escrowId={effectiveSelected}
-                        defaultHolder={activeSignerAddress}
-                        refreshKey={data.fetchedAt}
-                      />
-                      <DeploymentCard
-                        deployment={deployment}
-                        overview={overview}
-                        onReloadDeployment={onReloadDeployment}
-                      />
-                    </NoLoanYet>
-                  )}
+              {hasLoans ? (
+                recordedLoans.length === 0 ? (
+                  <LoanBoard
+                    deployment={deployment}
+                    loanRefs={loanRefs}
+                    entries={data.loans}
+                    selectedEscrow={effectiveSelected}
+                    onSelect={setSelectedKey}
+                    onTrackLoan={trackLoan}
+                    now={ledgerTime}
+                    ledger={market.ledger}
+                    loading={dashboard.loading}
+                  />
+                ) : null
+              ) : (
+                <NoLoanYet
+                  proof={proofLink(loanEvidence, evidence)}
+                  networkLabel={networkLabel}
+                  onTrackLoan={trackLoan}
+                >
+                  {marketDetails}
+                  <DeploymentCard
+                    deployment={deployment}
+                    overview={overview}
+                    onReloadDeployment={onReloadDeployment}
+                  />
+                </NoLoanYet>
+              )}
+              <section className="console-roles" aria-labelledby="console-roles-title">
+                <div className="console-roles-intro">
+                  <h2 id="console-roles-title">Act in a loan yourself</h2>
+                  <p>
+                    Pick a role and give it an account: a wallet or a throwaway
+                    key made in this browser. Everything uses test money on{" "}
+                    {networkLabel}.
+                  </p>
                 </div>
+                <ConsoleTerms />
+                <RoleStrip
+                  activeRole={wallet.activeRole}
+                  onChange={wallet.setActiveRole}
+                  showConsoleJump
+                />
                 <RoleConsole
                   ctx={consoleCtx}
+                  loanName={
+                    selectedRef ? loanName(selectedRef.escrow, selectedRef.label) : null
+                  }
                   latestReceipt={receipts[0] ?? null}
                   onLoanOpened={handleLoanOpened}
                 />
-              </div>
+              </section>
+              {hasLoans ? marketDetails : null}
             </>
           ) : dashboard.error ? (
-            <div className="panel loading-panel">
+            <div className="panel loading-panel" id="role-switcher">
               <Notice
                 tone="error"
                 title={readFailureTitle(activeNetwork.network)}
@@ -848,16 +915,14 @@ function PerihelionApp({
               </button>
             </div>
           ) : (
-            <div className="panel loading-panel">
+            <div className="panel loading-panel" id="role-switcher">
               <Spinner
                 label={`Reading the deployment contracts from ${networkLabel}…`}
               />
               <p>
-                Loading the shared redemption pool and{" "}
                 {loanIds.length === 0
-                  ? "the market state"
-                  : `${loanIds.length} loan ${loanIds.length === 1 ? "snapshot" : "snapshots"}`}{" "}
-                in parallel.
+                  ? "This takes a few seconds."
+                  : `This reads the market and ${loanIds.length === 1 ? "one loan" : `${loanIds.length} loans`}. The role actions appear when it is done.`}
               </p>
             </div>
           )
@@ -903,7 +968,6 @@ function PerihelionApp({
           <>
             <ReceiptFeed
               receipts={receipts}
-              preview={previewMode}
               unavailable={Boolean(dashboard.error) && data === null}
               onRecheck={(receipt) => {
                 if (!receipt.txHash) return;
