@@ -243,7 +243,8 @@ if [ ! -s "$DEMO_TX_RECORDS" ]; then
   exit 0
 fi
 
-moved() { python3 "$SCRIPTS/tx_evidence.py" sum-transfer "$PERIHELION_RECEIPTS_DIR/$hash.json" "$@"; }
+# Standard input is closed: the loop below reads its list from there.
+moved() { python3 "$SCRIPTS/tx_evidence.py" sum-transfer "$PERIHELION_RECEIPTS_DIR/$hash.json" "$@" </dev/null; }
 while IFS=$'\t' read -r label hash; do
   archive_receipt "$hash" && [ -f "$PERIHELION_RECEIPTS_DIR/$hash.json" ] ||
     { echo "The receipt of tx $hash is missing. Run the same command again." >&2; exit 1; }
