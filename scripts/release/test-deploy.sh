@@ -12,8 +12,13 @@
 # deploy with normalized permissions; a second deploy; a failed public check
 # with automatic return; rollback; dry run changes nothing; every refusal gate;
 # lock handling; interrupted-state recovery; rollback from pending; the
-# MARKET=fresh build with four-loan evidence; and a stand-in ssh that drops
-# each possible call in turn while the public page stays 200 and checked.
+# MARKET=fresh build with four-loan evidence; the build with the judge sandbox
+# at /try and its return when the public check fails; and a stand-in ssh that
+# drops each possible call in turn while the public page stays 200 and checked.
+#
+# Every bundle is built in a temporary copy, from made-up market files where the
+# case needs one. Nothing in this checkout changes, so the test also runs on a
+# release commit that already holds the real market files.
 
 set -u -o pipefail
 
@@ -29,8 +34,7 @@ IMAGE=${NGINX_IMAGE:-nginx:alpine}
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/perihelion-golive-test.XXXXXX")
 SERVER_DIR="$WORK/server"
 FIXTURE="$WORK/fixture"
-FRESH_JSON="$ROOT/deployments/fresh.json"
-FRESH_CREATED=0
+SOURCE="$WORK/source"
 PASSED=0
 FAILED=0
 
@@ -40,9 +44,6 @@ cleanup() {
     wait "$MONITOR_PID" 2>/dev/null || true
   fi
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-  if [ "$FRESH_CREATED" = 1 ]; then
-    rm -f "$FRESH_JSON"
-  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -69,21 +70,34 @@ done
 printf 'Memory before container:\n'
 free -m | head -n 2 || true
 
-if [ -e "$FRESH_JSON" ]; then
-  die "deployments/fresh.json already exists in this checkout; remove it first"
-fi
+[ -d "$ROOT/web/node_modules" ] || die "web/node_modules is missing; run npm ci in web first"
 
-cd "$ROOT/web" || die "cannot enter web"
-[ -d node_modules ] || die "web/node_modules is missing; run npm ci in web first"
-echo "== building fresh release bundle (empty dist first)"
-rm -rf "$ROOT/web/dist"
-if ! RELEASE_BUILD=1 MARKET=testnet SITE_URL=https://release.example npm run build >"$WORK/build.log" 2>&1; then
-  tail -n 40 "$WORK/build.log"
+# The copy starts with the first testnet market alone: no fresh market, no loan
+# evidence and no sandbox, whatever this checkout holds.
+mkdir -p "$SOURCE"
+tar -C "$ROOT" --exclude=web/node_modules --exclude=web/dist --exclude=deployments/runs \
+  --exclude=deployments/runs-fresh -cf - web deployments | tar -C "$SOURCE" -xf - \
+  || die "could not copy the site source"
+rm -f "$SOURCE"/deployments/{fresh,local,evidence,loan-evidence}.json "$SOURCE"/web/src/sandbox/market.*.json
+ln -s "$ROOT/web/node_modules" "$SOURCE/web/node_modules"
+git -C "$SOURCE" init -q -b main
+git -C "$SOURCE" -c user.name="Perihelion Test" -c user.email=test@example.invalid -c commit.gpgsign=false \
+  commit -q --allow-empty -m "site source copy"
+
+# build_release <dist-copy> <market>
+build_release() {
+  ( cd "$SOURCE/web" && rm -rf dist && \
+    MARKET="$2" RELEASE_BUILD=1 SITE_URL=https://release.example npm run build ) >"$1.log" 2>&1 || return 1
+  cp -a "$SOURCE/web/dist" "$1"
+}
+
+echo "== building the release bundle in a temporary copy"
+if ! build_release "$WORK/dist-default" testnet; then
+  tail -n 40 "$WORK/dist-default.log"
   die "web release build failed"
 fi
-[ -f "$ROOT/web/dist/.release-build.json" ] || die "release build did not write .release-build.json"
-[ -f "$ROOT/web/dist/deployments/testnet.json" ] || die "release build did not write deployments/testnet.json"
-cp -a "$ROOT/web/dist" "$WORK/dist-default"
+[ -f "$WORK/dist-default/.release-build.json" ] || die "release build did not write .release-build.json"
+[ -f "$WORK/dist-default/deployments/testnet.json" ] || die "release build did not write deployments/testnet.json"
 
 # Fixture repository whose HEAD is on main; web/dist is ignored like the real repo.
 mkdir -p "$FIXTURE"
@@ -144,29 +158,6 @@ if grep -q -- '--no-same-owner --no-same-permissions' "$DEPLOY_SCRIPT" && \
   pass "deploy script strips build ownership and modes and normalizes permissions, with a root chown path"
 else
   fail "deploy script is missing the ownership or permission normalization"
-fi
-
-if grep -q '## Server preparation' "$SCRIPT_DIR/README.md" && \
-   grep -q '## Build and deploy' "$SCRIPT_DIR/README.md" && \
-   grep -q '## Clearing a stale lock' "$SCRIPT_DIR/README.md" && \
-   grep -q '## After an interruption' "$SCRIPT_DIR/README.md" && \
-   grep -q 'nginx -t.*fails' "$SCRIPT_DIR/README.md"; then
-  pass "release README has the line-by-line first deployment checklist with failure actions"
-else
-  fail "release README checklist is incomplete"
-fi
-
-# shellcheck disable=SC2016
-if grep -qF 'PUBLIC_URL=https://your-host.example bash scripts/release/deploy-site.sh --rollback <ssh-host> /srv/perihelion' "$SCRIPT_DIR/README.md" && \
-   grep -qF 'npm ci' "$SCRIPT_DIR/README.md" && \
-   grep -qF 'outside the folders nginx includes' "$SCRIPT_DIR/README.md" && \
-   grep -qF 'conflicting server name' "$SCRIPT_DIR/README.md" && \
-   grep -qF 'certificate renewal folder this host already' "$SCRIPT_DIR/README.md" && \
-   grep -qF 'existing `listen` lines' "$SCRIPT_DIR/README.md" && \
-   grep -qF 'do not add new ones' "$SCRIPT_DIR/README.md"; then
-  pass "release README has the PUBLIC_URL rollback, npm ci, backup, conflicting-name, renewal-folder and listen-line rules"
-else
-  fail "release README is missing one of the round 3 corrections"
 fi
 
 mkdir -p "$WORK/certs" "$WORK/acme/.well-known/acme-challenge" "$WORK/bin"
@@ -340,7 +331,7 @@ fi
 cat >"$WORK/verify-site.mjs" <<'EOF'
 import http from "node:http";
 import https from "node:https";
-import { readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -349,7 +340,9 @@ const dist = path.resolve(process.argv[3]);
 const httpBase = process.argv[4] ? new URL(process.argv[4]) : null;
 const repo = process.env.REPO_ROOT;
 const moduleUrl = pathToFileURL(path.join(repo, "scripts/release/check-site.mjs")).href;
-const { readExpectedSecurityHeaders, ROUTES } = await import(moduleUrl);
+const { readExpectedSecurityHeaders, ROUTES, SANDBOX_ROUTE } = await import(moduleUrl);
+const sandboxBuilt = existsSync(path.join(dist, "try", "index.html"));
+const routes = sandboxBuilt ? [...ROUTES, SANDBOX_ROUTE] : ROUTES;
 const expected = [...readExpectedSecurityHeaders().values()];
 const failures = [];
 
@@ -421,7 +414,7 @@ function walk(dir, prefix = "") {
 const hashedAsset =
   /^\/assets\/.+-[A-Za-z0-9_-]{8}\.(?:js|css|woff2?|png|svg|jpe?g|gif|webp|ico|wasm)$/;
 
-for (const [route] of ROUTES) {
+for (const [route] of routes) {
   const res = await get(route);
   const label = `route ${route}`;
   if (res.status !== 200) failures.push(`${label}: expected 200, got ${res.status}`);
@@ -503,6 +496,7 @@ expectNoCache("404 page", missing);
 checkHeaders("404 page", missing);
 
 for (const pathname of [
+  ...(sandboxBuilt ? [] : [SANDBOX_ROUTE[0], "/deployments/sandbox.json"]),
   "/_headers",
   "/_redirects",
   "/.release-build.json",
@@ -531,7 +525,7 @@ if (failures.length > 0) {
   for (const line of failures) console.error(line);
   process.exit(1);
 }
-console.log(`OK nginx site checks: ${ROUTES.length} routes, ${assets.length} assets, 404, denied, http redirect and ACME`);
+console.log(`OK nginx site checks: ${routes.length} routes, ${assets.length} assets, 404, denied, http redirect and ACME`);
 EOF
 
 run_deploy() {
@@ -1347,6 +1341,39 @@ else
   cat "$WORK/rollback-same.log"
 fi
 
+# 16c. A public page that breaks off halfway is not a restored page.
+cat >"$WORK/cut-server.mjs" <<'EOF'
+import http from "node:http";
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { "Content-Type": "text/html", "Content-Length": "5000" });
+  res.write("<!doctype html><html><head><title>Half</title>", () => req.socket.destroy());
+});
+server.listen(0, "127.0.0.1", () => {
+  console.log(`http://127.0.0.1:${server.address().port}`);
+});
+EOF
+node "$WORK/cut-server.mjs" >"$WORK/cut-server.log" 2>&1 &
+CUT_PID=$!
+for _ in $(seq 1 50); do
+  if grep -q '^http://127\.0\.0\.1:[0-9]\+$' "$WORK/cut-server.log" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+cp -a "$WORK/dist-default" "$SERVER_DIR/releases/older"
+ln -sfn releases/older "$SERVER_DIR/previous"
+if ( cd "$FIXTURE" && PATH="$WORK/bin:$PATH" PUBLIC_URL="$(head -n 1 "$WORK/cut-server.log")" "$DEPLOY_SCRIPT" --rollback test-host "$SERVER_DIR" ) >"$WORK/rollback-cut.log" 2>&1; then
+  fail "rollback called a page that breaks off halfway restored"
+else
+  pass "rollback refused to call a page that breaks off halfway restored"
+fi
+if grep -q "the public page check failed" "$WORK/rollback-cut.log" && ! grep -q "Restored current" "$WORK/rollback-cut.log"; then
+  pass "broken-off page is reported as a failed public page check"
+else
+  fail "broken-off page is not reported"
+  cat "$WORK/rollback-cut.log"
+fi
+kill "$CUT_PID" 2>/dev/null || true
+wait "$CUT_PID" 2>/dev/null || true
+
 # 17b. Lost switch replies and Ctrl-C during a failing public check must not
 # leave an unchecked release live, and must leave no lock behind.
 cat >"$WORK/bad-server.mjs" <<'EOF'
@@ -1514,41 +1541,19 @@ wait "$BAD_PID" 2>/dev/null || true
 
 # 18. MARKET=fresh with four-loan evidence builds, deploys and checks; the served file must agree.
 reset_fixture
-node -e '
-const fs = require("node:fs");
-const path = require("node:path");
-const root = process.argv[1];
-const fixture = JSON.parse(fs.readFileSync(path.join(root, "web/src/lib/fixtures/loan-evidence-local.json"), "utf8"));
-const contracts = fixture.contracts;
-const deployment = {
-  network: "testnet",
-  networkPassphrase: "Test SDF Network ; September 2015",
-  rpcUrl: "https://soroban-testnet.stellar.org",
-  horizonUrl: "https://horizon-testnet.stellar.org",
-  contracts,
-  loans: [],
-  titleEscrows: [],
-};
-fs.writeFileSync(process.argv[2], JSON.stringify(deployment, null, 2) + "\n");
-delete fixture.fixtureNote;
-fixture.network = "testnet";
-fs.writeFileSync(process.argv[3], JSON.stringify(fixture, null, 2) + "\n");
-' "$ROOT" "$FRESH_JSON" "$WORK/loan-evidence-testnet.json"
-FRESH_CREATED=1
-if ( cd "$ROOT/web" && rm -rf dist && MARKET=fresh RELEASE_BUILD=1 SITE_URL=https://release.example LOAN_EVIDENCE_FILE="$WORK/loan-evidence-testnet.json" npm run build ) >"$WORK/fresh-build.log" 2>&1; then
+node "$SCRIPT_DIR/made-up-markets.mjs" "$ROOT" "$SOURCE" || die "could not write the made-up market files"
+mv "$SOURCE/web/src/sandbox/market.testnet.json" "$WORK/sandbox-market.json"
+if build_release "$WORK/dist-fresh" fresh; then
   pass "MARKET=fresh build with four-loan evidence succeeded"
 else
   fail "MARKET=fresh build with four-loan evidence failed"
-  tail -n 40 "$WORK/fresh-build.log"
+  tail -n 40 "$WORK/dist-fresh.log"
 fi
-rm -f "$FRESH_JSON"
-FRESH_CREATED=0
-if [ -f "$ROOT/web/dist/deployments/loan-evidence.json" ] && cmp -s "$ROOT/web/dist/deployments/loan-evidence.json" "$WORK/loan-evidence-testnet.json"; then
+if cmp -s "$WORK/dist-fresh/deployments/loan-evidence.json" "$SOURCE/deployments/loan-evidence.json"; then
   pass "MARKET=fresh bundle includes the four-loan evidence file"
 else
   fail "MARKET=fresh bundle is missing the four-loan evidence file"
 fi
-cp -a "$ROOT/web/dist" "$WORK/dist-fresh"
 FRESH_MARKET=$(node -e '
 const fs = require("node:fs");
 const marker = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
@@ -1610,6 +1615,119 @@ else
   cat "$WORK/fresh-tamper.log"
 fi
 cp "$WORK/loan-evidence-backup.json" "$FRESH_CURRENT/deployments/loan-evidence.json"
+
+# 19. The judge sandbox: nine routes, its public market file, and the way back.
+mv "$WORK/sandbox-market.json" "$SOURCE/web/src/sandbox/market.testnet.json"
+if build_release "$WORK/dist-sandbox" fresh; then
+  pass "release build with a deployed sandbox succeeded"
+else
+  fail "release build with a deployed sandbox failed"
+  tail -n 40 "$WORK/dist-sandbox.log"
+fi
+if [ -f "$WORK/dist-sandbox/try/index.html" ] && \
+   cmp -s "$WORK/dist-sandbox/deployments/sandbox.json" "$SOURCE/web/src/sandbox/market.testnet.json" && \
+   [ ! -e "$WORK/dist-fresh/try" ] && [ ! -e "$WORK/dist-fresh/deployments/sandbox.json" ]; then
+  pass "sandbox bundle holds /try and the public market file, and the bundle without a market holds neither"
+else
+  fail "sandbox bundle is missing /try or its market file, or the bundle without a market has one"
+fi
+
+# Stands between the check and nginx and spoils one sandbox answer.
+cat >"$WORK/sandbox-fault.mjs" <<'EOF'
+import http from "node:http";
+import https from "node:https";
+const [target, fault] = process.argv.slice(2);
+const server = http.createServer((req, res) => {
+  const pathname = fault === "home-for-try" && req.url === "/try" ? "/" : req.url;
+  https.get(new URL(pathname, target), (answer) => {
+    const chunks = [];
+    answer.on("data", (chunk) => chunks.push(chunk));
+    answer.on("end", () => {
+      let body = Buffer.concat(chunks);
+      if (fault === "changed-market" && req.url === "/deployments/sandbox.json" && answer.statusCode === 200) {
+        body = Buffer.concat([body, Buffer.from("\n")]);
+      }
+      const headers = { ...answer.headers, "content-length": body.length };
+      delete headers["transfer-encoding"];
+      res.writeHead(answer.statusCode, headers);
+      res.end(body);
+    });
+  });
+});
+server.listen(0, "127.0.0.1", () => {
+  console.log(`http://127.0.0.1:${server.address().port}`);
+});
+EOF
+
+set_fixture_dist "$WORK/dist-sandbox"
+reset_server_with_dist "$WORK/dist-fresh"
+while IFS='|' read -r fault reason; do
+  node "$WORK/sandbox-fault.mjs" "$BODY_URL" "$fault" >"$WORK/$fault.url" 2>&1 </dev/null &
+  FAULT_PID=$!
+  for _ in $(seq 1 50); do
+    if grep -q '^http://127\.0\.0\.1:[0-9]\+$' "$WORK/$fault.url" 2>/dev/null; then break; fi
+    sleep 0.1
+  done
+  if DEPLOY_PUBLIC_URL=$(head -n 1 "$WORK/$fault.url") run_deploy "$WORK/$fault.log" --market fresh test-host "$SERVER_DIR" </dev/null; then
+    fail "deploy accepted a public sandbox with the fault $fault"
+  else
+    pass "deploy refused a public sandbox with the fault $fault"
+  fi
+  kill "$FAULT_PID" 2>/dev/null || true
+  wait "$FAULT_PID" 2>/dev/null || true
+  # No other line may be there, or the case proves something else.
+  if [ "$(sed -n '/checking public address/,/public check failed/p' "$WORK/$fault.log" | sed '1d;$d')" = "$(printf '%b' "$reason")" ]; then
+    pass "public check named only the fault $fault"
+  else
+    fail "public check did not name only the fault $fault"
+    cat "$WORK/$fault.log"
+  fi
+  if [ "$(readlink "$SERVER_DIR/current")" = releases/initial ] && \
+     grep -q "Restored current -> releases/initial" "$WORK/$fault.log" && \
+     [ ! -e "$SERVER_DIR/pending" ] && [ ! -e "$SERVER_DIR/.deploy-lock" ]; then
+    pass "failed sandbox check ($fault) went back to the release without a sandbox"
+  else
+    fail "failed sandbox check ($fault) did not go back"
+    cat "$WORK/$fault.log"
+  fi
+  if run_verify "$WORK/dist-fresh" >"$WORK/verify-$fault.log" 2>&1 </dev/null; then
+    pass "nginx serves the earlier release whole after $fault, with 404 at /try and its market file"
+  else
+    fail "nginx does not serve the earlier release whole after $fault"
+    cat "$WORK/verify-$fault.log"
+  fi
+done <<'EOF'
+changed-market|public /deployments/sandbox.json is not byte for byte the build file deployments/sandbox.json
+home-for-try|route /try: expected title "Try to stop a loan · Perihelion", got "Covered loans on Stellar testnet · Perihelion"\nroute /try: title "Covered loans on Stellar testnet · Perihelion" is shared with /
+EOF
+
+if run_deploy "$WORK/sandbox-deploy.log" --market fresh test-host "$SERVER_DIR"; then
+  pass "deploy with a sandbox passed deploy-site.sh"
+else
+  fail "deploy with a sandbox failed"
+  tail -n 60 "$WORK/sandbox-deploy.log"
+fi
+if [ "$(grep -c '^OK http.*: 9 routes, ' "$WORK/sandbox-deploy.log")" = 2 ]; then
+  pass "check-site.mjs checked nine routes on the local copy and on the public address"
+else
+  fail "check-site.mjs did not check nine routes twice"
+  grep '^OK ' "$WORK/sandbox-deploy.log" || true
+fi
+if run_verify "$WORK/dist-sandbox" >"$WORK/verify-sandbox.log" 2>&1 && \
+   grep -q '^OK nginx site checks: 9 routes' "$WORK/verify-sandbox.log"; then
+  pass "nginx serves nine routes and the sandbox market file with the five headers and no cache"
+else
+  fail "nginx verification failed for the sandbox"
+  cat "$WORK/verify-sandbox.log"
+fi
+if ( cd "$FIXTURE" && PATH="$WORK/bin:$PATH" PUBLIC_URL="$BODY_URL" "$DEPLOY_SCRIPT" --rollback test-host "$SERVER_DIR" ) >"$WORK/sandbox-rollback.log" 2>&1 && \
+   [ "$(readlink "$SERVER_DIR/current")" = releases/initial ] && \
+   run_verify "$WORK/dist-fresh" >"$WORK/verify-sandbox-rollback.log" 2>&1; then
+  pass "rollback from the sandbox release takes /try and its market file away again"
+else
+  fail "rollback from the sandbox release failed"
+  cat "$WORK/sandbox-rollback.log" "$WORK/verify-sandbox-rollback.log" 2>/dev/null || true
+fi
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

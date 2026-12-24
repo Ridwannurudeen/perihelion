@@ -100,8 +100,20 @@ async function startSite(options = {}) {
     files.set(filePath, entry);
   }
 
+  const breaks = new Map(Object.entries(options.breaks ?? {}));
   const server = createServer((req, res) => {
     const rawPath = (req.url ?? "/").split("?")[0] ?? "/";
+    const left = breaks.get(rawPath) ?? 0;
+    if (left > 0) {
+      breaks.set(rawPath, left - 1);
+      if (left % 2 === 0) {
+        res.writeHead(200, { "Content-Length": "1000" });
+        res.write("half an answer", () => req.socket.destroy());
+      } else {
+        req.socket.destroy();
+      }
+      return;
+    }
     let urlPath;
     try {
       urlPath = decodeURIComponent(rawPath);
@@ -161,7 +173,7 @@ async function startSite(options = {}) {
 async function run(options = {}) {
   const site = await startSite(options);
   try {
-    return await checkSite(site.url, { distDir: options.distDir });
+    return await checkSite(site.url, { distDir: options.distDir, repoRoot: options.repoRoot });
   } finally {
     await site.close();
   }
@@ -197,6 +209,56 @@ test("passes a clean site", async () => {
   assert.deepEqual(result.failures, []);
   assert.equal(result.verifiedEvidence, false);
   assert.equal(result.routesChecked, ROUTES.length);
+});
+
+test("asks again when the connection breaks before or during an answer", async () => {
+  const result = await run({ breaks: { "/app": 2, "/assets/app.js": 1 } });
+  assert.deepEqual(result.failures, []);
+});
+
+test("fails a page whose connection breaks every time", async () => {
+  const result = await run({ breaks: { "/app": 100 } });
+  assertFailure(result, /route \/app: expected 200, got 0 \(.+\)/);
+});
+
+test("stops asking once a page gave no answer three times, so a dead line does not hold up the way back", async () => {
+  let asked = 0;
+  const server = createServer((req) => {
+    asked += 1;
+    req.socket.destroy();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const result = await checkSite(`http://127.0.0.1:${server.address().port}`);
+    assertFailure(result, /route \/: expected 200, got 0 \(.+\)/);
+    assert.equal(asked, 3);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("accepts a loan only from a committed testnet run record", async () => {
+  const repoRoot = mkdtempSync(path.join(tmpdir(), "check-site-runs-"));
+  const folder = path.join(repoRoot, "deployments", "runs-fresh", "testnet-1");
+  const file = path.join(folder, "run.json");
+  mkdirSync(folder, { recursive: true });
+  const options = {
+    repoRoot,
+    routeHtml: (route, html) =>
+      route === "/app" ? html.replace("</body>", `<p>${UNKNOWN_ID} ${UNKNOWN_HASH}</p></body>`) : html,
+  };
+  const record = (network) =>
+    writeFileSync(file, JSON.stringify({ network, loanK: { escrow: UNKNOWN_ID, openTx: UNKNOWN_HASH } }));
+  try {
+    record("testnet");
+    assert.deepEqual((await run(options)).failures, []);
+    record("local");
+    const local = await run(options);
+    assertFailure(local, /contract id CB{55} shown in HTML \/app/);
+    assertFailure(local, /transaction hash b{64} shown in HTML \/app/);
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true });
+  }
 });
 
 test("CLI exits 0 and 1 with clear lines", async () => {

@@ -37,6 +37,24 @@ export function readRecordedEvidenceText(repoRoot = REPO_ROOT) {
   return parts.join("\n");
 }
 
+// The build also writes loans into the app from these run records, see
+// readRunLoans in web/vite.config.ts. Only testnet records count.
+function readRunRecordsText(repoRoot) {
+  const parts = [];
+  for (const dir of ["deployments/runs", "deployments/runs-fresh"]) {
+    const fullDir = path.join(repoRoot, dir);
+    for (const name of existsSync(fullDir) ? readdirSync(fullDir).sort() : []) {
+      for (const file of ["run.json", "repay.json"]) {
+        const full = path.join(fullDir, name, file);
+        if (!existsSync(full)) continue;
+        const text = readFileSync(full, "utf8");
+        if (JSON.parse(text).network === "testnet") parts.push(text);
+      }
+    }
+  }
+  return parts.join("\n");
+}
+
 // The built routes and their titles come from web/src/routes.ts.
 export const ROUTES = [
   ["/", "Covered loans on Stellar testnet · Perihelion"],
@@ -146,13 +164,28 @@ export function readExpectedSecurityHeaders(readmePath = README_PATH) {
   return expected;
 }
 
-function requestUrl(url, timeoutMs = 15_000) {
+// A broken connection is not an answer from the site, so ask again before
+// calling the page bad. An HTTP answer of any status is never repeated.
+export async function requestUrl(url) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await requestOnce(url);
+    } catch (error) {
+      if (attempt === 3) throw error;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 500));
+    }
+  }
+}
+
+function requestOnce(url, timeoutMs = 15_000) {
   return new Promise((resolve, reject) => {
     const lib = url.protocol === "https:" ? https : http;
     const req = lib.request(
       url,
       {
         method: "GET",
+        // Node gives each address only 250 ms by default, too little on a slow line.
+        autoSelectFamilyAttemptTimeout: 4000,
         headers: {
           "user-agent": "http-client/1.0",
           accept: "*/*",
@@ -161,6 +194,7 @@ function requestUrl(url, timeoutMs = 15_000) {
       (res) => {
         const chunks = [];
         res.on("data", (chunk) => chunks.push(chunk));
+        res.on("error", reject);
         res.on("end", () => {
           const headers = new Map();
           const raw = res.rawHeaders ?? [];
@@ -316,6 +350,9 @@ export async function checkSite(baseUrl, options = {}) {
   const fail = (message) => failures.push(message);
   const expectedHeaders = options.expectedHeaders ?? readExpectedSecurityHeaders();
 
+  // One page without an answer already fails the release. Asking for the rest
+  // on a dead line takes many minutes while the unchecked release is live.
+  let lineDown = false;
   async function get(urlPath) {
     const url = new URL(urlPath, baseHref + "/");
     if (url.origin !== base.origin) {
@@ -325,8 +362,10 @@ export async function checkSite(baseUrl, options = {}) {
     if (cache.has(key)) return cache.get(key);
     let response;
     try {
+      if (lineDown) throw new Error("not asked, an earlier page gave no answer");
       response = await requestUrl(url);
     } catch (error) {
+      lineDown = true;
       response = {
         status: 0,
         headers: new Map(),
@@ -605,10 +644,9 @@ export async function checkSite(baseUrl, options = {}) {
       }
     }
   }
-  const allowedCorpus = deploymentTexts.join("\n").toLowerCase();
-  const recordedEvidenceCorpus = readRecordedEvidenceText(
-    options.repoRoot ?? REPO_ROOT,
-  ).toLowerCase();
+  const repoRoot = options.repoRoot ?? REPO_ROOT;
+  const allowedCorpus = [...deploymentTexts, readRunRecordsText(repoRoot)].join("\n").toLowerCase();
+  const recordedEvidenceCorpus = readRecordedEvidenceText(repoRoot).toLowerCase();
   const allowedHashCorpus = `${allowedCorpus}\n${recordedEvidenceCorpus}`;
   const verifiedEvidence = hasVerifiedTestnetEvidence(evidenceParsed);
 

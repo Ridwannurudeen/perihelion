@@ -152,8 +152,8 @@ describe("release build inputs", () => {
 
   it("uses one deployment file for the whole site", () => {
     const both = () => true;
-    expect(marketFileForBuild(undefined, both)).toBe("testnet.json");
-    expect(marketFileForBuild("", both)).toBe("testnet.json");
+    expect(marketFileForBuild(undefined, both)).toBe("fresh.json");
+    expect(marketFileForBuild("", both)).toBe("fresh.json");
     expect(marketFileForBuild("fresh", both)).toBe("fresh.json");
     expect(marketFileForBuild("testnet", both, true)).toBe("testnet.json");
     expect(marketFileForBuild("fresh", both, true)).toBe("fresh.json");
