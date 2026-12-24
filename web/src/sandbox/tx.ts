@@ -17,6 +17,7 @@ import {
 } from "@stellar/stellar-sdk";
 import type { Spec } from "@stellar/stellar-sdk/contract";
 import { Api, assembleTransaction, type Server } from "@stellar/stellar-sdk/rpc";
+import { CostError, requireFeeFits, resourceFeeHeadroom } from "./cost";
 import { hexFromBytes, type ChainClock, type SignedTransactionRecord } from "./send";
 
 /** Every sandbox transaction has a short validity window. */
@@ -34,11 +35,15 @@ export const DEFAULT_WRITE_MARGIN = 4096;
 export const DEFAULT_RESOURCE_FEE_MARGIN = 1_000_000n;
 /** Adding footprint keys and real ledger state can need slightly more CPU instructions than simulation. */
 export const DEFAULT_INSTRUCTION_MARGIN = 20_000_000;
-/** Inclusion fee bids for the sandbox: well above the usual fee, with a cap. */
+/**
+ * Inclusion fee bids for the sandbox: well above the usual fee, with a cap.
+ * The network charges what the ledger's cheapest accepted bid paid, so a high
+ * cap costs nothing on a quiet day and still gets in on a crowded one.
+ */
 export const VISITOR_FEE_MIN = 100_000n;
-export const VISITOR_FEE_MAX = 1_000_000n;
+export const VISITOR_FEE_MAX = 100_000_000n;
 export const SECOND_ACCOUNT_FEE_MIN = 10_000n;
-export const SECOND_ACCOUNT_FEE_MAX = 100_000n;
+export const SECOND_ACCOUNT_FEE_MAX = 5_000_000n;
 
 export type FeeKind = "visitor" | "second";
 
@@ -204,7 +209,7 @@ export interface DecoratedTransaction {
  * Widen the write footprint (appending keys at the end, never re-sorting, so
  * archived-entry indices from simulation stay correct), raise the write byte
  * and instruction limits by their margins without changing disk reads, and
- * raise the resource fee by the fee margin. The classic fee is rebuilt to
+ * raise the resource fee by its headroom. The classic fee is rebuilt to
  * include the new resource fee.
  */
 export function decorateAssembledTransaction(
@@ -218,7 +223,10 @@ export function decorateAssembledTransaction(
   const oldInstructions = oldResources.instructions();
   const diskReadBytes = oldResources.diskReadBytes();
   const oldWriteBytes = oldResources.writeBytes();
-  const margin = options.feeMargin ?? DEFAULT_RESOURCE_FEE_MARGIN;
+  const margin = resourceFeeHeadroom(
+    oldResourceFee,
+    options.feeMargin ?? DEFAULT_RESOURCE_FEE_MARGIN,
+  );
   const inclusionFee = options.inclusionFee ?? BigInt(BASE_FEE);
   const writeMargin = options.writeMargin ?? DEFAULT_WRITE_MARGIN;
   const instructionMargin =
@@ -342,7 +350,8 @@ export interface SimulateSuccess<T> {
 
 /**
  * Simulate, and on failure wait a random 1 to 4 seconds and try again, for at
- * most four extra attempts. A desk AlreadyStarted conflict is not retried.
+ * most four extra attempts. A desk AlreadyStarted conflict and a price that is
+ * too high are not retried.
  */
 export async function simulateWithRetry<T>(
   options: SimulateRetryOptions<T>,
@@ -358,6 +367,7 @@ export async function simulateWithRetry<T>(
     try {
       outcome = await options.attempt(attempt);
     } catch (error) {
+      if (error instanceof CostError) throw error;
       const message = error instanceof Error ? error.message : String(error);
       outcome = {
         ok: false,
@@ -454,6 +464,11 @@ export async function prepareSignedInvoke<T>(
       if (!Api.isSimulationSuccess(simulation)) {
         return { ok: false, error: "Simulation did not return resource data." };
       }
+      requireFeeFits(
+        BigInt(simulation.minResourceFee),
+        options.feeMargin ?? DEFAULT_RESOURCE_FEE_MARGIN,
+        inclusionFee,
+      );
       const assembled = assembleTransaction(base, simulation).build();
       const decorated = decorateAssembledTransaction(assembled, {
         networkPassphrase: options.networkPassphrase,

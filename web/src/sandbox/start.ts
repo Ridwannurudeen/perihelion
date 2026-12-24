@@ -3,7 +3,8 @@
  * The due time is the latest ledger close time plus 60 seconds. The next 100
  * cover Loan(n) keys are appended to the write footprint, the resource fee is
  * raised by a configurable margin, and simulation failures are retried up to
- * four times with a random 1 to 4 second delay.
+ * four times with a random 1 to 4 second delay. A price that the network or the
+ * visitor's account cannot carry is reported before anything is sent.
  */
 
 import {
@@ -17,6 +18,14 @@ import type { Spec } from "@stellar/stellar-sdk/contract";
 import { Api, assembleTransaction } from "@stellar/stellar-sdk/rpc";
 import { Client as DeskClient } from "./bindings/sandbox-desk/src";
 import { DEFAULT_TERM_SECONDS, NETWORK_DOWN, START_CONFLICT } from "./copy";
+import {
+  costFromCode,
+  costFromError,
+  requireFeeFits,
+  requireRunFunds,
+  type BalanceServer,
+  type CostOutcome,
+} from "./cost";
 import type { StorageLike } from "./keys";
 import { latestLedger } from "./ledger";
 import type { MarketConfig } from "./market";
@@ -152,7 +161,7 @@ export function deskSpecFor(market: MarketConfig): Spec {
 
 export interface StartDeps {
   market: MarketConfig;
-  server: SimServerLike;
+  server: SimServerLike & BalanceServer;
   transport: SendTransport;
   storage: StorageLike;
   clock: ChainClock;
@@ -254,6 +263,7 @@ export async function prepareStartInvoke(
       if (!Api.isSimulationSuccess(simulation)) {
         return { ok: false, error: "Simulation did not return resource data." };
       }
+      requireFeeFits(BigInt(simulation.minResourceFee), feeMargin, inclusionFee);
       const assembled = assembleTransaction(base, simulation).build();
       const decorated = decorateAssembledTransaction(assembled, {
         networkPassphrase: deps.market.networkPassphrase,
@@ -284,6 +294,7 @@ export async function prepareStartInvoke(
     },
   });
   const value = simulated.value;
+  await requireRunFunds(deps.server, params.visitor.address, value.newFee);
   value.tx.sign(keypair);
   const bounds = value.tx.timeBounds;
   const maxTime = bounds ? Number(bounds.maxTime) : Number.NaN;
@@ -331,6 +342,7 @@ export type StartOutcome =
       resourceFee: string;
     }
   | { status: "conflict"; message: string }
+  | CostOutcome
   | {
       status: "network";
       message: string;
@@ -383,6 +395,8 @@ export async function startLoans(
     if (error instanceof StartConflictError) {
       return { status: "conflict", message: START_CONFLICT };
     }
+    const cost = costFromError(error, true);
+    if (cost) return cost;
     if (error instanceof SimulationFailureError) {
       if (error.network) {
         return {
@@ -463,6 +477,8 @@ export async function startLoans(
     };
   }
   if (result.outcome === "rejected") {
+    const cost = costFromCode(result.code, true);
+    if (cost) return cost;
     return {
       status: "failed",
       message: result.message ?? "The network refused the start transaction.",

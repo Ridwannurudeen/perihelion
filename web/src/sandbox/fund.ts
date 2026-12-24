@@ -14,6 +14,7 @@ import {
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
 import { NETWORK_DOWN } from "./copy";
+import { costFromCode, type CostOutcome } from "./cost";
 import { sandboxStorageKey, type StorageLike } from "./keys";
 import type { SandboxNetwork } from "./market";
 import { hexFromBytes, submitSigned, type ChainClock, type SendTransport, type SignedTransactionRecord } from "./send";
@@ -248,6 +249,7 @@ export type SecondAccountOutcome =
       confirmedByChainRead: boolean;
     }
   | { status: "already" }
+  | CostOutcome
   | { status: "network"; message: string; detail?: string }
   | { status: "pending"; message: string; hash?: string }
   | { status: "failed"; message: string; hash?: string; detail?: string };
@@ -381,6 +383,8 @@ export async function fundSecondAccount(
     return { status: "pending", message: result.message ?? "The second account is not confirmed yet.", hash: result.hash };
   }
   if (result.outcome === "rejected") {
+    const cost = costFromCode(result.code, false);
+    if (cost) return cost;
     return { status: "failed", message: result.message ?? "The network refused the create-account transaction.", hash: result.hash };
   }
   return { status: "pending", message: result.message ?? "The create-account transaction expired.", hash: result.hash };
