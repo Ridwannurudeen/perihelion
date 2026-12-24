@@ -1,17 +1,15 @@
 import type { NetworkName } from "../lib/deployment";
-import { sandboxPath } from "../lib/site-features";
 
 /** What the role actions need, and what a new account can do at once. */
 export function RolesIntro({
   network,
   networkLabel,
-  sandbox,
-  onStranger,
+  strangerTry,
 }: {
   network: NetworkName;
   networkLabel: string;
-  sandbox: boolean;
-  onStranger: () => void;
+  /** The stranger's button without a key is on this page. */
+  strangerTry: boolean;
 }) {
   return (
     <div className="console-roles-intro">
@@ -22,20 +20,14 @@ export function RolesIntro({
       </p>
       {network === "testnet" ? (
         <p>
-          New here?{" "}
-          <a href="#role-console" onClick={onStranger}>
-            Start as the Stranger
-          </a>
-          : make a key, add free test XLM and watch the chain refuse each try.
-          To run a whole loan you also need test USDC, test shares and our
-          issuer's approval, which a new account does not have.
-          {sandbox ? (
+          {strangerTry ? (
             <>
-              {" "}
-              Or <a href={sandboxPath()}>play the issuer</a> in a loan that is
-              set up for you.
+              New here? <a href="#stranger-try">Start as the Stranger</a>: press
+              one button and watch the live contracts refuse. No key needed.{" "}
             </>
           ) : null}
+          To run a whole loan you need test USDC, test shares and our
+          issuer's approval, which a new account does not have.
         </p>
       ) : null}
     </div>

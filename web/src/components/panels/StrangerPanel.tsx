@@ -167,18 +167,17 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
       <div className="stranger-intro">
         <div className="action-head">
           <div>
-            <div className="eyebrow">Stranger · attack bench</div>
-            <h3>Try what the tests prove fails</h3>
+            <div className="eyebrow">With your own account</div>
+            <h3>Send the tries as a real account</h3>
           </div>
           <span className="action-tag">live chain</span>
         </div>
         <p className="action-copy">
-          Perihelion's claim is that an unapproved outsider cannot take the
-          collateral or borrow NOTE. Press an attack to simulate the real call on{" "}
-          {network.label}. A rejection is reported with the
-          chain's own error name, and no transaction is sent; if any call is
-          accepted, it is sent and shown as a confirmed transaction with its
-          hash and a plain account of what happened.
+          Our claim is that an account the issuer has not approved cannot take
+          the shares or borrow loan receipts. Each button first simulates the
+          call on {network.label}. If the contract refuses, you see its own
+          error name and no transaction is sent. If it accepts, your account
+          signs and sends it, and you see the transaction.
         </p>
         {loan ? (
           <div className="inline-figures">
@@ -197,7 +196,7 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
           </div>
         ) : (
           <Notice tone="warn">
-            No loan is selected. You can still try the borrow-NOTE attack; the
+            No loan is selected. You can still try to borrow loan receipts; the
             other two read the selected loan.
           </Notice>
         )}
@@ -207,19 +206,14 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
       <section className="attack-card">
         <div className="attack-head">
           <div>
-            <div className="eyebrow">Attack 01</div>
-            <h3>Take the GATED</h3>
+            <div className="eyebrow">Try 1</div>
+            <h3>Take the shares</h3>
           </div>
-          <span className="expect-tag">
-            Expected · CoverError.NotAuthorized (#7)
-          </span>
         </div>
         <p className="action-copy">
-          The first gate to taking GATED is becoming a NOTE holder. The cover
-          only registers an address the issuer has authorized on GATED, so an
-          unapproved stranger with a GATED trustline is refused with{" "}
-          <code>CoverError.NotAuthorized (#7)</code> (an address with no GATED
-          trustline at all fails earlier with <code>SAC #13</code>).
+          Loan receipts can be cashed in for shares, but only accounts the
+          issuer has approved can sign up to hold them. This account is not one
+          of them.
         </p>
         <div className="attack-actions">
           <button
@@ -237,10 +231,9 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
         </div>
         <div className="attack-sub">
           <p className="action-copy">
-            If the outsider already seized a NOTE position by filling an auction
-            in the Outsider console, the second gate is the NOTE token itself:
-            Blend tries to transfer NOTE to an unregistered holder and the NOTE
-            contract rejects it with <code>NoteError.NotAllowed (#1)</code>.
+            An account that won loan receipts in an auction still cannot take
+            them out of Blend. The receipt itself refuses to move to an account
+            that has not signed up.
           </p>
           <div className="attack-actions">
             <button
@@ -262,34 +255,29 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
             </span>
           </div>
         </div>
-        <p className="attack-proof">
-          Test proof · unauthorized_outsider_cannot_register_or_withdraw_note,
-          outsider_fill_cannot_take_note_or_gated
-        </p>
+        <details className="attack-proof">
+          <summary>Technical details</summary>
+          <p>
+            Registering is refused with CoverError.NotAuthorized (#7), or
+            earlier with #13 from the share token if the account has no GATED
+            trustline. Withdrawing is refused with NoteError.NotAllowed (#1).
+            Local tests: unauthorized_outsider_cannot_register_or_withdraw_note,
+            outsider_fill_cannot_take_note_or_gated
+          </p>
+        </details>
         <ReceiptCard receipt={takeReceipt} ribbon="Chain response" />
       </section>
 
       <section className="attack-card">
         <div className="attack-head">
           <div>
-            <div className="eyebrow">Attack 02</div>
+            <div className="eyebrow">Try 2</div>
             <h3>Redeem against an open loan</h3>
           </div>
-          <span className="expect-tag">
-            Expected · CoverError.ExceedsOutstanding (#6)
-          </span>
         </div>
         <p className="action-copy">
-          An open loan&apos;s GATED sits in its escrow and is not in the shared
-          redemption pool. Calling the cover&apos;s{" "}
-          <span title="Contract call: cover.request_redeem(stranger, amount, 0)">
-            redemption request
-          </span>{" "}
-          against that backing fails with{" "}
-          <code>CoverError.ExceedsOutstanding (#6)</code> when the amount is
-          above the pool&apos;s unrequested NOTE. If the stranger holds no NOTE
-          and the pool has room, the burn fails with{" "}
-          <code>NoteError.InsufficientBalance (#2)</code> instead.
+          An open loan&apos;s shares sit in its own escrow, not in the shared
+          redemption pool, so nobody can cash in receipts against them.
         </p>
         <form className="attack-form" onSubmit={handleRedeem}>
           <Field
@@ -325,33 +313,29 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
             )}
           </button>
         </form>
-        <p className="attack-proof">
-          Test proof · redeem_cannot_drain_unsettled_backing
-        </p>
+        <details className="attack-proof">
+          <summary>Technical details</summary>
+          <p>
+            cover.request_redeem(stranger, amount, 0) is refused with
+            CoverError.ExceedsOutstanding (#6) when the amount is above the
+            pool&apos;s unrequested NOTE, or with NoteError.InsufficientBalance
+            (#2) when the pool has room and the account holds no NOTE. Local
+            test: redeem_cannot_drain_unsettled_backing
+          </p>
+        </details>
         <ReceiptCard receipt={redeemReceipt} ribbon="Chain response" />
       </section>
 
       <section className="attack-card">
         <div className="attack-head">
           <div>
-            <div className="eyebrow">Attack 03</div>
-            <h3>Borrow NOTE from Blend</h3>
+            <div className="eyebrow">Try 3</div>
+            <h3>Borrow loan receipts from Blend</h3>
           </div>
-          <span className="expect-tag">
-            Expected · PoolError.InvalidUtilRate (#1207) or HostError
-            Context.InvalidAction
-          </span>
         </div>
         <p className="action-copy">
-          The stranger supplies USDC collateral and asks Blend to borrow NOTE.
-          The NOTE reserve has lending factor 0 and max_util 1 (util 0), so the
-          borrow is rejected: a normal borrow against the reserve's NOTE supply
-          trips the utilization cap with{" "}
-          <code>PoolError.InvalidUtilRate (#1207)</code>, while a dust borrow
-          can reach the zero-lending-factor guard and report host{" "}
-          <code>Error(Context, InvalidAction)</code>. If the account lacks USDC
-          or a USDC trustline, that earlier failure is shown with its own real
-          name instead.
+          The stranger puts in USDC and asks Blend to lend it loan receipts.
+          Blend&apos;s settings for the receipt do not allow that.
         </p>
         <form className="attack-form" onSubmit={handleBorrowNote}>
           <div className="form-grid">
@@ -400,10 +384,17 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
             )}
           </button>
         </form>
-        <p className="attack-proof">
-          Test proof · note_cannot_be_borrowed,
-          note_unborrowable_with_zero_l_factor_alone, dust_note_borrow_fails
-        </p>
+        <details className="attack-proof">
+          <summary>Technical details</summary>
+          <p>
+            The NOTE reserve has lending factor 0, util 0 and max_util 1. A
+            normal borrow is refused with PoolError.InvalidUtilRate (#1207), a
+            dust borrow can end in host Error(Context, InvalidAction). An
+            account without USDC or a USDC trustline can fail earlier, with
+            that error&apos;s own name. Local tests: note_cannot_be_borrowed,
+            note_unborrowable_with_zero_l_factor_alone, dust_note_borrow_fails
+          </p>
+        </details>
         <ReceiptCard receipt={borrowReceipt} ribbon="Chain response" />
       </section>
 

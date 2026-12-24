@@ -1,18 +1,15 @@
-import type { ReactNode } from "react";
 import type { MainLink } from "../lib/main-link";
 import { TrackLoanForm } from "./LoanBoard";
 
-/** The loans tab before any loan exists: where to look first, details folded. */
+/** The loans tab before any loan exists: where to look first. */
 export function NoLoanYet({
   proof,
   networkLabel,
   onTrackLoan,
-  children,
 }: {
   proof: MainLink;
   networkLabel: string;
   onTrackLoan: (escrow: string) => string | null;
-  children: ReactNode;
 }) {
   return (
     <>
@@ -36,10 +33,6 @@ export function NoLoanYet({
         <div className="console-more-body">
           <TrackLoanForm onTrackLoan={onTrackLoan} />
         </div>
-      </details>
-      <details className="console-more">
-        <summary>Pool, activity and contract addresses</summary>
-        <div className="console-more-body no-loan-details">{children}</div>
       </details>
     </>
   );

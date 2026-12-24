@@ -17,7 +17,9 @@ import { PublicLoans } from "./components/PublicLoans";
 import { ReceiptFeed } from "./components/Receipts";
 import { RecentActivity } from "./components/RecentActivity";
 import { RoleConsole } from "./components/RoleConsole";
+import { PlayLead } from "./components/PlayLead";
 import { RolesIntro } from "./components/RolesIntro";
+import { StrangerTry } from "./components/StrangerTry";
 import { RoleStrip } from "./components/RoleStrip";
 import { TestnetPreview } from "./components/TestnetPreview";
 import { TitleMode } from "./components/TitleMode";
@@ -651,6 +653,7 @@ function PerihelionApp({
   const hasLoans = loanRefs.length > 0;
   const recordedEscrows = new Set(recordedLoans.map((loan) => loan.escrow));
   const networkLabel = activeNetwork.label;
+  const showStrangerTry = tab === "loans" && recordedLoans.length > 0 && !showPrelaunch;
   const localAvailable = localDeploymentAvailable();
 
   const marketDetails =
@@ -732,7 +735,9 @@ function PerihelionApp({
             {dashboard.loading ? "Reading…" : "Refresh"}
           </button>
         </div>
-        {tab === "title" ? <LiveProof showDelivery /> : null}
+        {tab === "loans" && deployment.network === "testnet" && sandboxAvailable() ? (
+          <PlayLead />
+        ) : null}
         {tab === "loans" && recordedLoans.length > 0 ? (
           <PublicLoans
             loans={recordedLoans}
@@ -772,6 +777,9 @@ function PerihelionApp({
               ) : null
             }
           />
+        ) : null}
+        {showStrangerTry ? (
+          <StrangerTry deployment={deployment} networkLabel={networkLabel} />
         ) : null}
         {tab === "loans" ? (
           showPrelaunch ? (
@@ -839,21 +847,13 @@ function PerihelionApp({
                   proof={proofLink(loanEvidence, evidence)}
                   networkLabel={networkLabel}
                   onTrackLoan={trackLoan}
-                >
-                  {marketDetails}
-                  <DeploymentCard
-                    deployment={deployment}
-                    overview={overview}
-                    onReloadDeployment={onReloadDeployment}
-                  />
-                </NoLoanYet>
+                />
               )}
               <section className="console-roles" aria-labelledby="console-roles-title">
                 <RolesIntro
                   network={deployment.network}
                   networkLabel={networkLabel}
-                  sandbox={sandboxAvailable()}
-                  onStranger={() => wallet.setActiveRole("stranger")}
+                  strangerTry={showStrangerTry}
                 />
                 <ConsoleTerms />
                 <RoleStrip
@@ -870,7 +870,6 @@ function PerihelionApp({
                   onLoanOpened={handleLoanOpened}
                 />
               </section>
-              {hasLoans ? marketDetails : null}
             </>
           ) : dashboard.error ? (
             <div className="panel loading-panel" id="role-switcher">
@@ -945,6 +944,7 @@ function PerihelionApp({
             />
           </TitleMode>
         )}
+        {tab === "title" ? <LiveProof showDelivery /> : null}
 
         {showPrelaunch || tab === "title" ? null : (
           <>
@@ -957,13 +957,17 @@ function PerihelionApp({
                 if (fresh) recheckReceipt(fresh);
               }}
             />
-            {data === null || hasLoans ? (
-              <DeploymentCard
-                deployment={deployment}
-                overview={overview}
-                onReloadDeployment={onReloadDeployment}
-              />
-            ) : null}
+            <details className="console-more">
+              <summary>For developers: pool, events and addresses</summary>
+              <div className="console-more-body developer-details">
+                {marketDetails}
+                <DeploymentCard
+                  deployment={deployment}
+                  overview={overview}
+                  onReloadDeployment={onReloadDeployment}
+                />
+              </div>
+            </details>
           </>
         )}
         <footer className="site-footer">

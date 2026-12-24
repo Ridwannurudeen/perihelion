@@ -80,7 +80,7 @@ export function Header({
               onClick={() => onTab("title")}
               aria-current={tab === "title" ? "page" : undefined}
             >
-              Share delivery
+              Extra tool: share delivery
             </button>
           </nav>
         ) : null}
