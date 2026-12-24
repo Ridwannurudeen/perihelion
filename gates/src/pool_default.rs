@@ -532,6 +532,8 @@ fn covered_loans_close_repaid_unpaid_frozen_or_taken_back_with_zero_cash_factor(
     escrow.settle(&stranger, &0);
     assert_eq!(escrow.loan().status, Status::Settled);
     assert_eq!(cf.usdc_debt(&frozen.escrow), 0);
+    escrow.claim();
+    assert_eq!(f.gated.token.balance(&frozen.buyer), 0);
     assert_eq!(f.gated.token.balance(&frozen.escrow), COLLATERAL);
     f.gated.admin.set_authorized(&frozen.escrow, &true);
     escrow.claim();
