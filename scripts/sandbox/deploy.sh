@@ -1381,7 +1381,7 @@ predict_id() {
 
 # Refuse to run if any of our addresses equals an address in another market's state.
 forbid_files() {
-  printf '%s\n' "$ROOT/scripts/testnet/gate_a.env" "$STATE_DIR/gate_a.local.env" "$ROOT/scripts/testnet/gate_a.local.env" "$ROOT/scripts/local/local.env"
+  printf '%s\n' "$ROOT/scripts/testnet/gate_a.env" "$ROOT/scripts/testnet/fresh.env" "$STATE_DIR/gate_a.local.env" "$ROOT/scripts/testnet/gate_a.local.env" "$ROOT/scripts/local/local.env"
 }
 check_collisions() {
   local f token found=0
@@ -1582,52 +1582,52 @@ invoke_node() {
 }
 
 verify_saved_state_live() {
-  local msg=""
+  local UNREAD_STATE="Keep the state files and run the same command again. Remove them only for a local network that was reset."
   if stage_done STAGE_KEYS_DONE; then
     if [ -z "${ADMIN_ADDR:-}" ] || ! account_exists "$ADMIN_ADDR"; then
-      echo "saved state says the keys stage is done but $ADMIN_ADDR is not on this chain; remove the state files or point at the matching network" >&2
+      echo "saved state says the keys stage is done but $ADMIN_ADDR could not be read on this chain. $UNREAD_STATE" >&2
       return 1
     fi
   fi
   if stage_done STAGE_ASSETS_DONE; then
     if [ -z "${SHARE:-}" ] || ! asset_contract_exists "$SHARE" >/dev/null 2>&1; then
-      echo "saved state says the assets stage is done but $SHARE is not on this chain; remove the state files" >&2
+      echo "saved state says the assets stage is done but $SHARE could not be read on this chain. $UNREAD_STATE" >&2
       return 1
     fi
   fi
   if stage_done STAGE_BLEND_DONE; then
     if [ -z "${FACTORY:-}" ] || ! contract_wasm_hash "$FACTORY" >/dev/null 2>&1; then
-      echo "saved state says the blend stage is done but $FACTORY is not on this chain; remove the state files" >&2
+      echo "saved state says the blend stage is done but $FACTORY could not be read on this chain. $UNREAD_STATE" >&2
       return 1
     fi
   fi
   if stage_done STAGE_ORACLES_DONE; then
     if [ -z "${ORACLE:-}" ] || ! contract_wasm_hash "$ORACLE" >/dev/null 2>&1; then
-      echo "saved state says the oracles stage is done but $ORACLE is not on this chain; remove the state files" >&2
+      echo "saved state says the oracles stage is done but $ORACLE could not be read on this chain. $UNREAD_STATE" >&2
       return 1
     fi
   fi
   if stage_done STAGE_POOLS_DONE; then
     if [ -z "${POOL:-}" ] || ! contract_wasm_hash "$POOL" >/dev/null 2>&1; then
-      echo "saved state says the pools stage is done but $POOL is not on this chain; remove the state files" >&2
+      echo "saved state says the pools stage is done but $POOL could not be read on this chain. $UNREAD_STATE" >&2
       return 1
     fi
   fi
   if stage_done STAGE_MARKET_DONE; then
     if [ -z "${COVER_ADDR:-}" ] || ! contract_wasm_hash "$COVER_ADDR" >/dev/null 2>&1; then
-      echo "saved state says the market stage is done but $COVER_ADDR is not on this chain; remove the state files" >&2
+      echo "saved state says the market stage is done but $COVER_ADDR could not be read on this chain. $UNREAD_STATE" >&2
       return 1
     fi
   fi
   if stage_done STAGE_ADMINS_DONE; then
     if [ -z "${CONTROLLER:-}" ] || ! contract_wasm_hash "$CONTROLLER" >/dev/null 2>&1; then
-      echo "saved state says the admins stage is done but $CONTROLLER is not on this chain; remove the state files" >&2
+      echo "saved state says the admins stage is done but $CONTROLLER could not be read on this chain. $UNREAD_STATE" >&2
       return 1
     fi
   fi
   if stage_done STAGE_DESK_DONE; then
     if [ -z "${DESK:-}" ] || ! contract_wasm_hash "$DESK" >/dev/null 2>&1; then
-      echo "saved state says the desk stage is done but $DESK is not on this chain; remove the state files" >&2
+      echo "saved state says the desk stage is done but $DESK could not be read on this chain. $UNREAD_STATE" >&2
       return 1
     fi
   fi
@@ -2626,6 +2626,8 @@ MSG
       run lock_cash "$S" tx new set-options "${NET[@]}" --source "$CASH_KEY" --master-weight 0 >/dev/null
       run lock_blnd "$S" tx new set-options "${NET[@]}" --source "$BLND_KEY" --master-weight 0 >/dev/null
       save ACCOUNTS_LOCKED 1
+      # The public file says whether the accounts are locked, so write it again.
+      save STAGE_MARKET_JSON_DONE ""
       stage_mark STAGE_LOCK_DONE lock
       ACCOUNTS_LOCKED=1
     fi

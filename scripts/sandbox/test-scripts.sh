@@ -67,6 +67,64 @@ else
   fail "deploy.sh without web/node_modules returned $rc: $out"
 fi
 
+# 3c. Locking a deployed market later rewrites its public file. No transaction:
+# every stage is marked done and run() is replaced.
+mkdir -p "$TMP/relock"
+set +e
+out=$(
+  NETWORK=local SBX_LOCAL_RPC=http://127.0.0.1:1 SBX_STATE_DIR="$TMP/relock" SBX_MARKET_OUT="$TMP/relock/market.json" \
+    LOCK_ACCOUNTS=1 SBX_LOCK_CONFIRMED=1 bash -c '
+    source "$1/deploy.sh"
+    run() { :; }
+    ensure_local_network() { :; }
+    verify_saved_state_live() { :; }
+    for v in ADMIN_ADDR SHARE_ADDR CASH_ADDR BLND_ISSUER_ADDR SHARE CASH NOTE_ADDR COVER_ADDR GOVERNOR_ADDR \
+      CONTROLLER DESK ORACLE DIRECT_ORACLE POOL DIRECT_POOL BLND LP BACKSTOP COMET EMITTER FACTORY \
+      ESCROW_WASM_HASH SEAT_WASM_HASH DIRECT_WASM_HASH POOL_WASM_HASH; do printf -v "$v" x; done
+    FIRST_LOAN_INDEX=0
+    for s in KEYS FLAGS ASSETS PREDICT BLEND ORACLES POOLS MARKET ADMINS BACKSTOP DESK READBACK EXTEND; do
+      printf -v "STAGE_${s}_DONE" 1
+    done
+    stage_market_json
+    grep "\"locked\"" "$MARKET_OUT"
+    main
+    grep "\"locked\"" "$MARKET_OUT"
+  ' _ "$DIR" 2>&1
+)
+rc=$?
+set -e
+if [ "$rc" -eq 0 ] && [ "$(grep -o '"locked": [a-z]*' <<<"$out" | tr '\n' ' ')" = '"locked": false "locked": true ' ]; then
+  ok "locking the accounts after a deployment updates the market file"
+else
+  fail "the market file does not follow a later lock (rc $rc): $out"
+fi
+
+# 3d. A read that fails must not tell the operator to delete the saved state.
+mkdir -p "$TMP/unread"
+set +e
+out=$(
+  NETWORK=testnet SBX_STATE_DIR="$TMP/unread" SBX_MARKET_OUT="$TMP/unread/market.json" bash -c '
+    source "$1/deploy.sh"
+    contract_wasm_hash() { return 1; }
+    STAGE_BLEND_DONE=1 FACTORY=x
+    verify_saved_state_live
+  ' _ "$DIR" 2>&1
+)
+rc=$?
+set -e
+if [ "$rc" -eq 1 ] && grep -q "Keep the state files and run the same command again" <<<"$out"; then
+  ok "an unreadable contract stops the script and keeps the saved state"
+else
+  fail "unreadable saved state returned $rc: $out"
+fi
+
+# 3e. The live covered market's state file is one of the files checked for a shared address.
+if NETWORK=testnet SBX_STATE_DIR="$TMP/unread" bash -c 'source "$1/deploy.sh"; forbid_files' _ "$DIR" 2>&1 | grep -qxF "$ROOT/scripts/testnet/fresh.env"; then
+  ok "addresses are compared with the live covered market"
+else
+  fail "the address check skips the live covered market"
+fi
+
 # 4. Read-only public testnet path: wasm_live and the check.sh lifetime reader.
 POOL_HASH=$(sha256sum "$ROOT/blend-wasm/pool.wasm" | awk '{print $1}')
 set +e
