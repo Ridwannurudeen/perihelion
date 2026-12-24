@@ -4131,7 +4131,7 @@ a {
 .participant-mark {
   font-family: var(--font-mono);
   font-weight: 700;
-  color: var(--muted);
+  color: var(--ink-soft);
 }
 
 .participant-step.state-done .participant-mark {
@@ -4140,7 +4140,7 @@ a {
 
 .participant-step.state-blocked .participant-mark,
 .participant-step.state-todo .participant-mark {
-  color: #9b6a12;
+  color: #855a0e;
 }
 
 .draw-preview-wrap {
