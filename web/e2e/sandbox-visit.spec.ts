@@ -225,11 +225,18 @@ for (const size of [{ width: 1280, height: 800 }, PHONE]) {
     // The answer stands above the button that starts over.
     const cost = (await page.getByText("The buyer paid about 800 in cash").boundingBox())!;
     const again = (await page.getByRole("button", { name: "Start again" }).boundingBox())!;
+    const card = (await page.locator(".sandbox-action").boundingBox())!;
     if (size === PHONE) expect(cost.y + cost.height).toBeLessThanOrEqual(again.y);
     await page.getByRole("button", { name: "See who paid" }).dblclick();
     await expect(page.locator(".sandbox-whopaid")).toBeVisible();
     await expect(page.locator(".loan-result").last()).toHaveText("Closed");
     await expect(page).toHaveURL(/\/try$/);
+    const place = () =>
+      page.getByRole("button", { name: "Start again" }).evaluate((node) => {
+        const card = node.closest(".sandbox-action")!.getBoundingClientRect();
+        return node.getBoundingClientRect().top - card.top;
+      });
+    expect(await place()).toBeCloseTo(again.y - card.y, 0);
   });
 }
 

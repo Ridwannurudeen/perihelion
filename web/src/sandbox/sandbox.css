@@ -719,12 +719,12 @@
   }
 
   /* The text gets shorter when the loans fall due, so the buttons come first. */
-  .sandbox-action:has(.sandbox-links) .sandbox-action-state {
+  .sandbox-action:has(.sandbox-action-controls > .sandbox-links) .sandbox-action-state {
     display: contents;
   }
 
-  .sandbox-action:has(.sandbox-links) .sandbox-action-state > :not(h2),
-  .sandbox-action:has(.sandbox-links) > :not(.sandbox-action-state, .sandbox-action-controls) {
+  .sandbox-action:has(.sandbox-action-controls > .sandbox-links) .sandbox-action-state > :not(h2),
+  .sandbox-action:has(.sandbox-action-controls > .sandbox-links) > :not(.sandbox-action-state, .sandbox-action-controls) {
     order: 1;
   }
 
