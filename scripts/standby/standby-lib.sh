@@ -556,15 +556,20 @@ else:
     d4 = target4 - s4_grace
     d5 = target5 - s5_grace
     later = max(target4, target5)
-    later_day = datetime.datetime.fromtimestamp(later, datetime.timezone.utc)
-    update = later_day.replace(hour=17, minute=4, second=0, microsecond=0)
-    if later_day.time() >= datetime.time(17, 3, 30):
-        update += datetime.timedelta(days=1)
-    update_epoch = int(update.timestamp())
+    # Chainlink USPC NAV on testnet: rounds 1 to 64 came daily, about
+    # 86355 s apart (45 s earlier each day), weekends and 26 Nov included.
+    anchor = 1798045394  # round 64, 2026-12-23T17:03:14Z
+    gap = 86355
+    update_epoch = anchor + ((now - anchor) // gap + 1) * gap
+    usable_epoch = update_epoch
+    while usable_epoch <= later + settle_margin:
+        usable_epoch += gap
     print(f"  waits: S4 settle at {iso(target4 + settle_margin)} ({rel(target4 + settle_margin)}), due {iso(d4)} grace {s4_grace}s; must land before 17:03 UTC")
     print(f"  waits: S5 settle at {iso(target5 + settle_margin)} ({rel(target5 + settle_margin)}), due {iso(d5)} grace {s5_grace}s; same window")
     print(f"  waits: the next daily Chainlink USPC NAV price, expected about {iso(update_epoch)} ({rel(update_epoch)})")
-    print(f"  waits: S3, S4 and S5 finish wait for that next price (or the fallback day); price poll up to {price_wait}s every {price_poll}s")
+    if usable_epoch != update_epoch:
+        print(f"  note: that round is stamped before the closing; finish waits for the next round at {iso(usable_epoch)} ({rel(usable_epoch)}) or the fallback day")
+    print(f"  waits: S3, S4 and S5 finish wait for a price stamped after the closing (or the fallback day); price poll up to {price_wait}s every {price_poll}s")
     print("  runs at once after the price: finish S2, S3, S4 and S5 as the stranger, then pay_out each")
     print(f"  fallback only: if no price stamped after closing comes, finish waits one more day ({extra_day}s) after the deadline")
     print(f"  settings: S1 due {s1_due}s, S2 due+grace {s2_due}+{s2_grace}s, S3 due+grace {s3_due}+{s3_grace}s, S4 close {s4_close} UTC (grace {s4_grace}s), S5 close {s5_close} UTC (grace {s5_grace}s), deliver S2/S3/S4/S5 {s2_deliver}/{s3_deliver}/{s4_deliver}/{s5_deliver}s")
