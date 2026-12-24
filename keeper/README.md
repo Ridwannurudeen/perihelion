@@ -60,8 +60,10 @@ supply holder candidates: the cover's persistent storage entry under
 stays the truth for whether a request is still pending, so the keeper reads
 that entry directly with `getLedgerEntries` in batches of at most 200 ledger
 keys per call (Stellar RPC's documented limit) and decodes the map. Pagination
-continues across short or empty pages until an empty page repeats the cursor;
-a stalled non-empty cursor, missing cursor or the page cap marks discovery
+continues across short or empty pages until it reaches the ledger that was
+latest when the scan began, so a chain that closes ledgers faster than the RPC
+answers cannot keep it going. `watch` keeps its place, and a later cycle reads
+only newer events. A stalled non-empty cursor, missing cursor or the page cap marks discovery
 `incomplete` (authoritative storage still drives completion for known holders)
 while a failed `getLedgerEntries` marks redemption `degraded` and skips
 completion. A holder found in an event whose storage entry is gone was
@@ -72,12 +74,15 @@ retained event window.
 
 ## Rules
 
-Each cycle reads the latest ledger and, for each discovered loan, reads the
+Each cycle first reads and closes the open loans it already knows to be due, then
+reads the loan list and handles the other loans, and only then looks at
+redemptions. For each loan it reads the
 escrow's `loan()`, Blend `get_positions`, `get_reserve` for cash and NOTE,
 `get_auction(0, escrow)`, the escrow's cash token balance, the cover's
 `outstanding(escrow)`, and (only when a top-up is configured) the keeper's own
-cash balance. It also reads the cover's `Redeem(holder)` storage entry for each
-known holder candidate. Redemption discovery (`getEvents`/`getHealth`) and
+cash balance. The latest ledger is read after the loans, so a loan that fell due
+during the reads counts as due. When the loan actions are done, the cycle reads the
+cover's `Redeem(holder)` storage entry for each known holder candidate. Redemption discovery (`getEvents`/`getHealth`) and
 those storage reads are isolated from loan evaluation: if either fails the
 state is marked `redemption.status=degraded` with the error, `complete_redeem`
 actions are skipped and logged, and the loans that were read are still
@@ -98,7 +103,7 @@ Derived values mirror the contracts:
 - An auction is stale when `auction.block + 500 <= ledger.sequence`.
 
 Actions are pure functions of that state (`src/domain.ts`) and are emitted in
-this order:
+this order. Loans with a `settle` come before the upkeep of all other loans:
 
 1. **sync_orphans** when the loan is `Open` or `Settled` and `orphans > 0`.
    A `Funded` loan is skipped because the contract rejects it. The keeper
@@ -235,11 +240,40 @@ that loan and defers redemptions. The next cycle starts after the watch interval
 settled by the first later cycle that can read it. The log line names the reason,
 for example `cycle failed: fetch failed: connect ETIMEDOUT <address>:443`.
 
+**When the RPC does not answer.** `once` and `watch` end each request after 15
+seconds. A read is asked once more in the same cycle; the event scan waits for the
+next cycle. A send is never simply repeated: the keeper looks its transaction up
+by hash, and while the chain does not have it, sends the same signed transaction
+again, which can apply only once. If that stays open, the next cycle looks the
+hash up before it sends anything else for that action, and a new transaction is
+built only after the old one failed or passed its time limit. The log calls such a
+send `unconfirmed`. These hashes are kept in memory only, so after a restart the
+keeper relies on the loan's state and the account's sequence number.
+
+**Redemptions wait for loans.** In `watch`, a cycle reads events for about 20
+seconds at most and then continues in the next one (`redemption=incomplete`, not an
+error). After those 20 seconds it starts no further redemption, but it always tries
+one, and the holders take turns. `once` has no such limit.
+
+**When a test network starts again.** If the ledger number falls by more than 12,
+the keeper forgets its loans and reads everything anew in the next cycle. A new
+cover id still needs a restart with the new deployment file.
+
 **Many tiny loans.** Any two accounts can open a loan with a very small reserve,
 and it stays in the list after it is cancelled. `watch` reads a cancelled loan
-once; loans that are only funded are read again every cycle, 200 per call. Every
-listed loan still adds lines to the log of each cycle. The list scan after a
-start takes one call per 200 loans, and `once` always starts from nothing.
+once; loans that are only funded are read again every cycle, 200 per call. The log
+names each loan when it is found and when its state or decision changes; an
+unchanged loan adds nothing. The list scan after a start takes one call per 200
+loans, and `once` always starts from nothing.
+
+**What remains.** Loans are closed one after another, each in its own transaction,
+so many loans falling due at the same moment can take longer than two minutes. After
+a restart no due loan is known, so the first cycle reads the list first. An RPC that
+answers nothing leaves nothing to act on. With 1,000 listed loans and a stand-in RPC
+that never answered one request in ten, the slowest of six loans closed 110 seconds
+after it fell due, so a worse connection can miss two minutes.
+An open loan's log lines change with every ledger, so they are written each cycle.
+`scripts/testnet/keeper-run.sh` does not rotate `keeper.log`.
 
 **Slow connections.** Node gives up on each address of a server after 250 ms,
 which is too short on a slow line. The keeper and the verify and export
@@ -315,9 +349,9 @@ KEEPER_WATCH_ONLY=true KEEPER_DEPLOYMENT=keeper/config.testnet-fresh.example.jso
   node keeper/dist/cli.js once
 ```
 
-**Do not disturb the four recorded evidence loans.** The keeper has no
-allow-list or ignore-list: discovery reads every loan from `cover.loan_at` and
-the `loans` list only adds entries, so it cannot be told to skip an escrow. On
+**Do not disturb the four recorded evidence loans.** Without
+`KEEPER_ONLY_ESCROWS` the keeper acts on every loan: discovery reads them all from
+`cover.loan_at` and the `loans` list only adds entries. There is no ignore-list. On
 those four loans it would:
 
 - Loan A (repaid): if the borrower repays before maturity and the escrow is
