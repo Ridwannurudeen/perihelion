@@ -8,7 +8,7 @@ On Stellar, a fund issuer can freeze its shares or take them back. A lender who 
 
 In a local test we froze the shares behind two matched loans. An unrelated account could not close our comparison loan, with raw shares inside Blend. It closed the covered loan, and the buyer's cash repaid all its debt. Our 295-test suite runs on mainnet's Blend pool, factory and backstop files.
 
-Our market is live on public testnet since 23 December 2026. No covered loan has run yet.
+Our market has been live on public testnet since 23 December 2026. No covered loan has run yet.
 
 ## Who would lock cash for this?
 

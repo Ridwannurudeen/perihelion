@@ -12,13 +12,14 @@ use soroban_sdk::{
 
 use crate::attacks::open_loan_id;
 use crate::blend::{comet, pool};
+use crate::dealer::{position_collateral, recovered_underlying};
 use crate::fixture::*;
+use crate::invariants::usdc_balance;
 use crate::pool_status::{open_loan, repay_and_check, settle_and_check};
 
 const COLLATERAL: i128 = 1_000 * SCALAR_7;
 const LOAN: i128 = 850 * SCALAR_7;
 const RESERVE: i128 = 1_000 * SCALAR_7;
-const SCALAR_12: i128 = 1_000_000_000_000;
 const DAY: u64 = 24 * 3600;
 const ON_ICE: u32 = 3;
 const REQ_FILL_BAD_DEBT: u32 = 7;
@@ -28,22 +29,16 @@ const POSITION: i128 = 20_000 * SCALAR_7;
 /// Fills this many ledgers after creation pay nothing.
 const FREE: u32 = 402;
 
-fn cash(cf: &CoverFixture, who: &Address) -> i128 {
-    cf.f.usdc.token.balance(who)
-}
-
-/// USDC value of `b_tokens` of the cash reserve.
-fn usdc_value(cf: &CoverFixture, b_tokens: Option<i128>) -> i128 {
-    let reserve = cf.f.pool.get_reserve(&cf.f.usdc.id);
-    b_tokens.unwrap_or(0) * reserve.data.b_rate / SCALAR_12
-}
-
+/// What `who` can withdraw from its USDC collateral.
 fn collateral(cf: &CoverFixture, who: &Address) -> i128 {
-    usdc_value(cf, cf.f.pool.get_positions(who).collateral.get(0))
+    let usdc = &cf.f.usdc.id;
+    recovered_underlying(&cf.f, usdc, position_collateral(&cf.f, who, usdc))
 }
 
+/// What the pool's USDC lender can withdraw.
 fn lent(cf: &CoverFixture) -> i128 {
-    usdc_value(cf, cf.f.pool.get_positions(&cf.whale).supply.get(0))
+    let supply = cf.f.pool.get_positions(&cf.whale).supply.get(0);
+    recovered_underlying(&cf.f, &cf.f.usdc.id, supply.unwrap_or(0))
 }
 
 fn submit(cf: &CoverFixture, who: &Address, requests: Vec<pool::Request>) -> bool {
@@ -56,7 +51,7 @@ fn submit(cf: &CoverFixture, who: &Address, requests: Vec<pool::Request>) -> boo
 fn build_position(cf: &CoverFixture, who: &Address, size: i128) {
     let f = &cf.f;
     loop {
-        let supply = cash(cf, who).min(size - collateral(cf, who));
+        let supply = usdc_balance(cf, who).min(size - collateral(cf, who));
         assert!(submit(
             cf,
             who,
@@ -202,7 +197,7 @@ fn planned_default_empties_backstop_and_open_covered_loans_still_close() {
     assert_eq!(cf.usdc_debt(&f.backstop.address), 0);
     let loss = lent_before - lent(&cf);
     assert!(loss * 100 / lent_before == 18, "lenders lost {loss}");
-    let gain = cash(&cf, &stranger) + cash(&cf, &second) - STAKE;
+    let gain = usdc_balance(&cf, &stranger) + usdc_balance(&cf, &second) - STAKE;
     assert!(gain > 18_000 * SCALAR_7, "stranger gained {gain}");
 
     // New covered loans stop, and the governor cannot turn the pool back on.
@@ -219,7 +214,7 @@ fn planned_default_empties_backstop_and_open_covered_loans_still_close() {
 
     // The open loans kept their cash and shares, and NOTE stays backed.
     for loan in [&settled, &repaid] {
-        assert_eq!(cash(&cf, &loan.escrow), RESERVE);
+        assert_eq!(usdc_balance(&cf, &loan.escrow), RESERVE);
         assert_eq!(f.gated.token.balance(&loan.escrow), COLLATERAL);
         assert_eq!(cf.cover.outstanding(&loan.escrow), COLLATERAL);
     }
@@ -287,7 +282,7 @@ fn debt_left_by_late_liquidation_lets_a_stranger_without_usdc_start_a_default() 
 
     // The auction of that debt also becomes free, and the debt stays.
     let stranger = Address::generate(e);
-    assert_eq!(cash(&cf, &stranger), 0);
+    assert_eq!(usdc_balance(&cf, &stranger), 0);
     for _ in 0..3 {
         assert!(start_bad_debt_auction(&cf));
         f.jump_blocks(FREE);
@@ -296,7 +291,7 @@ fn debt_left_by_late_liquidation_lets_a_stranger_without_usdc_start_a_default() 
     let won = lp_balance(&cf, &stranger);
     comet::Client::new(e, &f.backstop.backstop_token())
         .wdr_tokn_amt_in_get_lp_tokns_out(&f.usdc.id, &won, &0, &stranger);
-    let stake = cash(&cf, &stranger);
+    let stake = usdc_balance(&cf, &stranger);
     assert!(stake > SCALAR_7, "stranger sold its LP for {stake}");
 
     // That is enough for a planned default, which leaves a larger debt.
@@ -304,7 +299,7 @@ fn debt_left_by_late_liquidation_lets_a_stranger_without_usdc_start_a_default() 
     build_position(&cf, &stranger, stake * 10);
     wait_until_liquidatable(&cf, &stranger);
     take_position_for_free(&cf, &stranger, &second);
-    assert!(cash(&cf, &stranger) + collateral(&cf, &second) > 9 * stake);
+    assert!(usdc_balance(&cf, &stranger) + collateral(&cf, &second) > 9 * stake);
     assert!(cf.usdc_debt(&f.backstop.address) > 30 * left);
 }
 
@@ -332,7 +327,7 @@ fn repaying_backstop_debt_at_once_leaves_a_stranger_nothing() {
 
     // It costs the debt, takes nothing from the backstop and leaves no debt
     // to auction.
-    assert_eq!(10 * SCALAR_7 - cash(&cf, &payer), owed);
+    assert_eq!(10 * SCALAR_7 - usdc_balance(&cf, &payer), owed);
     assert_eq!(lp_balance(&cf, &payer), 0);
     assert_eq!(backstop_lp(&cf), 50_000 * SCALAR_7);
     assert_eq!(cf.usdc_debt(back), 0);

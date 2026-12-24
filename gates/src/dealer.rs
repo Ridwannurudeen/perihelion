@@ -73,7 +73,7 @@ fn open_loan_id(
     escrow_id
 }
 
-fn position_collateral(f: &Fixture, user: &Address, asset: &Address) -> i128 {
+pub(crate) fn position_collateral(f: &Fixture, user: &Address, asset: &Address) -> i128 {
     let reserve = f.pool.get_reserve(asset);
     f.pool
         .get_positions(user)
@@ -87,7 +87,7 @@ fn underlying_of(f: &Fixture, asset: &Address, b_tokens: i128) -> i128 {
     (b_tokens * reserve.data.b_rate + SCALAR_12 - 1) / SCALAR_12
 }
 
-fn recovered_underlying(f: &Fixture, asset: &Address, b_tokens: i128) -> i128 {
+pub(crate) fn recovered_underlying(f: &Fixture, asset: &Address, b_tokens: i128) -> i128 {
     let reserve = f.pool.get_reserve(asset);
     b_tokens * reserve.data.b_rate / SCALAR_12
 }
