@@ -286,10 +286,8 @@ function DebtPayment({
       <div className="loan-section-head">
         <h2 id="loan-debt-title">The missing {debt} USDC, and who paid it</h2>
         <p>
-          Our own account paid that debt{" "}
-          {timeBetween(repayment.closedAt, repayment.payment.time)} after the
-          closing. In general the safety fund carries such a debt with its own
-          deposits. The amounts by party below do not include this payment.
+          Anyone may take that auction; here our own account did. In general the
+          safety fund carries such a debt with its own deposits. The amounts by party below do not include this payment.
         </p>
       </div>
       <ol className="loan-steps">
@@ -424,6 +422,13 @@ function LoanPanel({
       <section className="loan-outcome-card" aria-label="Result">
         <p>{resultLine(loan)}</p>
         <p>{costLine(loan)}</p>
+        {repayment ? (
+          <p>
+            Our own account then paid that debt,{" "}
+            {timeBetween(repayment.closedAt, repayment.payment.time)} after the
+            closing. <a href="#loan-debt">See the transactions</a>
+          </p>
+        ) : null}
       </section>
       <p className="loan-outcome-note">
         Positive means received and negative means paid. Every amount comes

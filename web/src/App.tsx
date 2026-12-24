@@ -9,7 +9,7 @@ import {
 } from "./components/DeploymentStates";
 import { Header, headerWalletPreviewMode, type AppTab } from "./components/Header";
 import { NoLoanYet } from "./components/NoLoanYet";
-import LiveProof from "./LiveProof";
+import LiveProof, { embeddedProofReads } from "./LiveProof";
 import { ConsoleTerms } from "./components/ConsoleTerms";
 import { LiveLoan, LoanBoard, LoanStage } from "./components/LoanBoard";
 import { MarketStrip } from "./components/MarketStrip";
@@ -944,7 +944,10 @@ function PerihelionApp({
             />
           </TitleMode>
         )}
-        {tab === "title" ? <LiveProof showDelivery /> : null}
+        {tab === "title" &&
+        embeddedProofReads()?.queries.some((query) => query.kind === "title-deliver") ? (
+          <LiveProof showDelivery />
+        ) : null}
 
         {showPrelaunch || tab === "title" ? null : (
           <>

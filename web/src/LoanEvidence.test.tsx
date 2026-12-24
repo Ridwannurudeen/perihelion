@@ -474,8 +474,10 @@ describe("loan evidence screen", () => {
       );
     const html = page("liquidated");
     expect(html).toContain("The missing 0.68 USDC, and who paid it");
-    expect(html).toContain("Our own account paid that debt 7 minutes 50 seconds after the closing.");
     expect(html).toContain("Our own account pays 0.68 USDC");
+    expect(html).toContain(
+      'Our own account then paid that debt, 7 minutes 50 seconds after the closing. <a href="#loan-debt">See the transactions</a>',
+    );
     expect(html).toContain("In general the safety fund carries such a debt with its own deposits.");
     expect(html).toContain("The amounts by party below do not include this payment.");
     const section = html.slice(html.indexOf('id="loan-debt"'), html.indexOf('id="loan-net-title"'));

@@ -212,8 +212,8 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
         </div>
         <p className="action-copy">
           Loan receipts can be cashed in for shares, but only accounts the
-          issuer has approved can sign up to hold them. This account is not one
-          of them.
+          issuer has approved can sign up to hold them. Any other account is
+          refused.
         </p>
         <div className="attack-actions">
           <button

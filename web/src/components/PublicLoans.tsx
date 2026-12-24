@@ -82,7 +82,7 @@ function LoanStory({ loan, live }: { loan: PublicLoan; live: ReactNode }) {
       {loan.detailsHref ? (
         <p className="public-story-more">
           {loan.moreSteps > 0
-            ? `The loan's own page lists ${loan.moreSteps} later ${loan.moreSteps === 1 ? "step" : "steps"} too. `
+            ? `The loan's own page lists ${loan.moreSteps} more ${loan.moreSteps === 1 ? "step" : "steps"}. `
             : null}
           <a href={loan.detailsHref}>See who paid and received what</a>
         </p>
