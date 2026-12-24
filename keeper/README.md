@@ -694,7 +694,7 @@ the required live checks as unavailable.
 `npm run check:public` installs the packages, builds and runs
 `src/check-public.ts`. It needs Node 24 and the internet, no wallet, no key and
 no other tool. It reads the testnet records in `deployments/runs-fresh/`,
-`deployments/runs/`, `deployments/fresh.json`, the site's evidence files and the
+`deployments/runs/`, `deployments/runs-plain/`, `deployments/fresh.json`, the site's evidence files and the
 `scripts/testnet/*.txs` lists, asks Horizon about every transaction they name,
 and runs the verifiers above on each run. It sends nothing.
 
@@ -708,7 +708,8 @@ It prints one line per claim, with a link to the transaction or contract:
   receipt or a check is missing here. It is never counted as a pass or a failure.
 
 The exit code is 0 when everything passed or is open, 1 when a claim failed, and
-75 when nothing failed but something could not be checked. Options go after `--`:
+75 when nothing failed but something could not be checked, also when npm could
+not install the packages. Options go after `--`:
 `--root <repository>`, `--rpc-url <url>` and `--horizon-url <url>`.
 
 Two limits. The amounts of the loans with a paid buyer are checked by

@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   Account,
   Contract,
@@ -22,6 +24,7 @@ import {
   type PublicCheckOptions,
 } from "../src/check-public";
 import type { ArchivedReceipt, RunRecord, VerificationCheck } from "../src/verify-demo";
+import { loadPlainRun } from "../src/verify-plain-take-back";
 
 const contract = (seed: number) => StrKey.encodeContract(Buffer.alloc(32, seed));
 const POOL = contract(1);
@@ -227,6 +230,50 @@ function find(lines: ClaimLine[], start: string): ClaimLine {
   return line;
 }
 
+/** The recorded local run of the plain half, given testnet's passphrase and so new hashes. */
+function plainRun() {
+  const loaded = loadPlainRun(fileURLToPath(new URL("fixtures/plain-take-back", import.meta.url)));
+  const receipts = [...loaded.receipts.values()].map((receipt) => ({
+    ...receipt,
+    hash: TransactionBuilder.fromXDR(receipt.envelopeXdr ?? "", Networks.TESTNET).hash().toString("hex"),
+    was: receipt.hash,
+  }));
+  const record = {
+    ...loaded.record,
+    network: "testnet",
+    networkPassphrase: Networks.TESTNET,
+    txs: loaded.record.txs.map((tx) => ({ ...tx, hash: receipts.find(({ was }) => was === tx.hash)?.hash ?? "" })),
+  };
+  const { issuer, admin } = record.accounts;
+  put("deployments/testnet.json", { contracts: record.contracts, issuer, admin });
+  put("deployments/runs-plain/testnet-pair/run.json", record);
+  for (const { was: _, ...receipt } of receipts) {
+    put(`deployments/runs-plain/testnet-pair/receipts/${receipt.hash}.json`, receipt);
+    chain.set(receipt.hash, { ...receipt });
+  }
+  const hash = (label: string) => record.txs.find((tx) => tx.label === label)?.hash ?? "";
+  let rpcDown = false;
+  const answers = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      if (rpcDown) throw new TypeError("fetch failed");
+      const { params } = JSON.parse(String(init.body)) as { params?: { hash: string } };
+      const known = chain.get(params?.hash ?? "");
+      return Response.json({ result: known ? { status: "SUCCESS", resultMetaXdr: known.resultMetaXdr } : {} });
+    }
+    if (/\/accounts\//.test(String(input)) && horizonDown !== true) {
+      return Response.json({ _embedded: { records: [] } });
+    }
+    return fetchImpl(input, init);
+  }) as typeof fetch;
+  return {
+    hash,
+    receipt: (label: string) => chain.get(hash(label)) as ArchivedReceipt,
+    rpcFails: () => void (rpcDown = true),
+    line: async () =>
+      find(await checkPublicRecords({ root, fetchImpl: answers, live, retryDelayMs: 0 }), "Same take-back on plain Blend"),
+  };
+}
+
 const statuses = (lines: ClaimLine[]) => new Set(lines.map((line) => line.status));
 
 describe("the public claims check", () => {
@@ -424,6 +471,39 @@ describe("the public claims check", () => {
     expect(find(lines, "Record testnet-new").status).toBe("COULD NOT CHECK");
   });
 
+  it("checks the plain Blend half of the take-back, whose closing call failed on purpose", async () => {
+    const plain = plainRun();
+    expect(await plain.line()).toEqual({
+      status: "PASS",
+      text: "Same take-back on plain Blend: the closing call failed, and the debt went to Blend's backstop",
+      link: `https://stellar.expert/explorer/testnet/tx/${plain.hash("close")}`,
+    });
+  });
+
+  it("fails the plain half when its refused call went through, or another step is not on Stellar", async () => {
+    const plain = plainRun();
+    plain.receipt("close").status = "SUCCESS";
+    expect((await plain.line()).status).toBe("FAIL");
+    plain.receipt("close").status = "FAILED";
+    expect((await plain.line()).status).toBe("PASS");
+    chain.delete(plain.hash("take_back"));
+    expect((await plain.line()).status).toBe("FAIL");
+  });
+
+  it("never turns a dropped connection into a pass or a failure of the plain half", async () => {
+    const plain = plainRun();
+    horizonDown = (hash) => hash === plain.hash("close");
+    expect((await plain.line()).status).toBe("COULD NOT CHECK");
+    horizonDown = true;
+    expect((await plain.line()).status).toBe("COULD NOT CHECK");
+    horizonDown = false;
+    plain.rpcFails();
+    expect((await plain.line()).status).toBe("COULD NOT CHECK");
+    history = { history_elder_ledger: 2, history_latest_ledger: 5 };
+    chain.clear();
+    expect((await plain.line()).status).toBe("COULD NOT CHECK");
+  });
+
   it("shows paid loans as finished or open, and says where their amounts are checked", async () => {
     const [draw, close, release, revoke] = [transaction(), transaction(), transaction(), transaction()];
     save(
@@ -456,4 +536,21 @@ describe("the public claims check", () => {
     put("deployments/loan-evidence.json", { loans: { repaid: { steps: [{ txHash: "c".repeat(64) }] } } });
     expect(find(await run(), "Site evidence").status).toBe("FAIL");
   });
+});
+
+describe("npm run check:public", () => {
+  it("says that it could not check, not that a claim failed, when the packages cannot be downloaded", () => {
+    for (const name of ["package.json", "package-lock.json"]) {
+      copyFileSync(new URL(`../${name}`, import.meta.url), path.join(root, name));
+    }
+    put(".npmrc", "registry=http://127.0.0.1:9\ncache=cache\nfetch-retries=0\n");
+    const { status, stdout } = spawnSync("npm run check:public", {
+      cwd: root,
+      shell: true,
+      encoding: "utf8",
+      env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^npm_/i.test(name))),
+    });
+    expect(stdout).toContain("COULD NOT CHECK: npm could not install the packages.");
+    expect(status).toBe(75);
+  }, 60_000);
 });

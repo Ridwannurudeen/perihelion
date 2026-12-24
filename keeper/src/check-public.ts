@@ -31,6 +31,15 @@ import {
   fetchChainMeta,
   receiptContentsProblem,
 } from "./verify-keeper-loan.js";
+import {
+  chainReader,
+  loadPlainRun,
+  verifyPlainTakeBack,
+  type ChainReader,
+  type CoveredRecord,
+  type PlainTakeBackInput,
+  type PlainTakeBackRecord,
+} from "./verify-plain-take-back.js";
 
 const USAGE = `Usage: check-public [--root <repository>] [--rpc-url <url>] [--horizon-url <url>]
 
@@ -101,7 +110,7 @@ type QuoteRecord = RunRecord & {
 interface SavedRecord {
   folder: string;
   runsDir: string;
-  record: RunRecord | IsolationRepay | BackstopRepay;
+  record: RunRecord | IsolationRepay | BackstopRepay | PlainTakeBackRecord;
 }
 
 /** The lines of one record: what it shows, then what holds for the run as a whole. */
@@ -189,7 +198,7 @@ const KEEPER_STORIES: readonly Story[] = [
 
 /** The order of the printed claims: the frozen loan first. */
 const KIND_ORDER: ReadonlyArray<string | undefined> = [
-  "issuer-loans", "isolation-repay", undefined, "demo", "backstop-repay", "keeper-loan", "quote-loans",
+  "issuer-loans", "isolation-repay", "plain-take-back", undefined, "demo", "backstop-repay", "keeper-loan", "quote-loans",
 ];
 
 const PAID_LOANS: Readonly<Record<string, string>> = {
@@ -229,7 +238,7 @@ function readJson(file: string): unknown {
 function readRecords(root: string): { records: SavedRecord[]; broken: ClaimLine[] } {
   const records: SavedRecord[] = [];
   const broken: ClaimLine[] = [];
-  for (const runsDir of ["runs-fresh", "runs"].map((name) => path.join(root, "deployments", name))) {
+  for (const runsDir of ["runs-fresh", "runs", "runs-plain"].map((name) => path.join(root, "deployments", name))) {
     if (!existsSync(runsDir)) continue;
     for (const entry of readdirSync(runsDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
@@ -400,11 +409,11 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
 
   /** Whether Stellar agrees with a transaction, and what it said if not. */
   const judged = new Map<string, { problem?: string; silence?: string }>();
-  const judge = (hash: string): { problem?: string; silence?: string } => {
+  const judge = (hash: string, failedOnPurpose = false): { problem?: string; silence?: string } => {
     const lookup = lookups.get(hash);
     const receipt = receipts.get(hash);
     if (lookup?.status === "failed") return { problem: `transaction ${hash} failed on Stellar` };
-    const saved = receipt ? receiptProblem(receipt) : null;
+    const saved = receipt && !failedOnPurpose ? receiptProblem(receipt) : null;
     if (saved) return { problem: `saved receipt of ${hash}: ${saved}` };
     if (lookup?.status === "found") {
       const same =
@@ -599,7 +608,7 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     };
   };
 
-  const withoutReceipt = (record: QuoteRecord): string[] =>
+  const withoutReceipt = (record: QuoteRecord | PlainTakeBackRecord): string[] =>
     hashesIn(record.txs)
       .filter((hash) => !receipts.has(hash))
       .map((hash) => `no saved receipt of ${hash} in this copy`);
@@ -618,6 +627,59 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     }),
     run: [line(allTransactions(record, { unanswered: withoutReceipt(record) }))],
   });
+
+  /** The plain Blend half of the take-back pair. Its closing call failed on purpose. */
+  const checkPlainTakeBack = async ({ folder, runsDir }: SavedRecord, record: PlainTakeBackRecord): Promise<ClaimLine> => {
+    const refused = record.txs.find(({ label }) => label === "close")?.hash;
+    const unanswered = withoutReceipt(record);
+    const claim: Claim = {
+      text: "Same take-back on plain Blend: the closing call failed, and the debt went to Blend's backstop",
+      link: refused ? txLink(refused) : contractLink(record.contracts.pool),
+      hashes: hashesIn(record.txs).filter((hash) => hash !== refused),
+      unanswered,
+    };
+    if (unanswered.length > 0) return line(claim);
+    const run = loadPlainRun(path.join(runsDir, folder));
+    const reader = chainReader(rpcUrl, horizonUrl, fetchImpl);
+    // Without an answer the verifier goes on with the saved receipt, so that a
+    // real mismatch still shows.
+    const orSaved = async <T>(read: () => Promise<T>, saved: T): Promise<T> => {
+      const answer = await ask(read, "horizon");
+      if ("value" in answer) return answer.value;
+      unanswered.push(answer.error);
+      return saved;
+    };
+    const chain: ChainReader = {
+      transaction: async (hash) => {
+        const { status, ledger, envelopeXdr = "", resultXdr = "" } = receipts.get(hash) as ArchivedReceipt;
+        const saved = { successful: status === "SUCCESS", ledger, envelopeXdr, resultXdr };
+        const lookup = lookups.get(hash);
+        if (lookup?.status === "failed") return orSaved(() => reader.transaction(hash), saved);
+        const { problem, silence } = judge(hash, hash === refused);
+        if (problem) throw new Error(problem);
+        if (silence) unanswered.push(silence);
+        return lookup?.status === "found" ? { ...saved, successful: true } : saved;
+      },
+      meta: async (hash) => {
+        const meta = silentServers.rpc
+          ? { status: "unreachable" as const, error: silentServers.rpc }
+          : await fetchChainMeta(rpcUrl, hash, fetchImpl, retryDelayMs);
+        if (meta.status !== "unreachable" && !(reset && meta.status === "not_found")) return meta;
+        unanswered.push(meta.status === "unreachable" ? meta.error : "the test network was reset");
+        return { status: "found", resultMetaXdr: receipts.get(hash)?.resultMetaXdr ?? "" };
+      },
+      sentBy: (account) => orSaved(() => reader.sentBy(account), []),
+    };
+    const publishedFile = path.join(root, "deployments", "testnet.json");
+    const covered = records.find(({ record: { kind }, record: other }) => kind === "issuer-loans" && (other as RunRecord).status === "completed");
+    const checks = await verifyPlainTakeBack({
+      ...run,
+      published: existsSync(publishedFile) ? (readJson(publishedFile) as PlainTakeBackInput["published"]) : undefined,
+      covered: covered?.record as CoveredRecord | undefined,
+      chain,
+    });
+    return line({ ...claim, failures: checks.filter(({ ok }) => !ok).map(({ id, detail }) => `${id}: ${detail}`) });
+  };
 
   /** The saved receipt of a call to one contract from one account, or what is wrong with it. */
   const callFrom = (hash: string, sender: string, contract: string): { receipt?: ArchivedReceipt; name?: string; problem?: string } => {
@@ -696,6 +758,8 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
           return await checkRun(saved, record as RunRecord, KEEPER_STORIES);
         case "quote-loans":
           return checkPaidLoans(record as QuoteRecord);
+        case "plain-take-back":
+          return { shown: [await checkPlainTakeBack(saved, record as PlainTakeBackRecord)], run: [] };
         case "isolation-repay":
           return { shown: [await checkIsolationRepay(record as IsolationRepay)], run: [] };
         case "backstop-repay":

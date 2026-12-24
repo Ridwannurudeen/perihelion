@@ -14,7 +14,7 @@
     "reconcile": "npm run build --silent && node dist/cli.js reconcile",
     "verify-demo": "npm run build --silent && node dist/verify-demo.js",
     "export-evidence": "npm run build --silent && node dist/export-evidence.js",
-    "check:public": "npm install --loglevel=error --no-audit --no-fund && npm run build --silent && node dist/check-public.js"
+    "check:public": "(npm install --loglevel=error --no-audit --no-fund || (echo COULD NOT CHECK: npm could not install the packages. && exit 75)) && npm run build --silent && node dist/check-public.js"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "16.4.1"
