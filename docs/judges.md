@@ -1,6 +1,6 @@
 # One screen for judges
 
-Perihelion locks a buyer's USDC before a loan opens on Blend. If the issuer freezes the fund shares behind the loan or takes them back, the loan can still close from that cash.
+Perihelion is for USDC loans against tokenized fund shares that the issuer can freeze or take back. **A buyer's USDC is locked before each loan opens, so the lender can still be paid when the shares are frozen or gone.** Once a loan is due or in liquidation, anyone can close it from that cash.
 
 Four links. None needs a wallet; the first three need no tools.
 

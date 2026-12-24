@@ -1,8 +1,8 @@
 # Perihelion
 
-On Stellar, a fund issuer can freeze its shares or take them back. A lender who took them as collateral then has nothing to sell.
+Perihelion is for USDC loans against tokenized fund shares that the issuer can freeze or take back. **A buyer's USDC is locked before each loan opens, so the lender can still be paid when the shares are frozen or gone.**
 
-**Perihelion locks a buyer's USDC before the loan opens.** If the shares are frozen or taken back, or the borrower defaults, anyone can close the loan from that cash once it is due or in liquidation. The lender is a Blend pool. The shares never enter Blend, and Blend's code is unchanged.
+Once a loan is due or in liquidation, anyone can close it from that cash. The lender is a Blend pool with unchanged code, and the shares never enter it.
 
 [Site](https://perihelion.gudman.xyz) (data from our older pool) · [One screen for judges](docs/judges.md) · [Submission](docs/submission.md)
 
@@ -13,22 +13,30 @@ These are local tests. The 307-test suite runs against Blend's own contract file
 | What we claim | Test that shows it |
 |---|---|
 | Frozen: an unrelated account closes our loan, and the buyer's cash repays the whole debt | `experiment_a_frozen_escrow_settlement_and_recovery` |
-| Frozen: the same call fails on our comparison loan, which has the same cash locked but raw shares inside Blend | the same test |
-| Shares taken back: once due, an unrelated account closes the loan from the buyer's cash; another open loan is untouched | `stranger_closes_taken_back_loan_when_due_and_other_open_loan_is_untouched` |
+| Taken back: once due, an unrelated account closes the loan from the buyer's cash, and another borrower's open loan is untouched | `stranger_closes_taken_back_loan_when_due_and_other_open_loan_is_untouched` |
+| Frozen: the same call fails on our comparison loan, which has the same cash locked but raw shares inside Blend | `experiment_a_frozen_escrow_settlement_and_recovery` |
 | The buyer can cancel before the loan opens, but not after | `buyer_can_cancel_funded_escrow` |
 | A liquidator without the issuer's approval never gets the shares | `outsider_fill_cannot_take_note_or_gated` |
 
 The market is live on public Stellar testnet since 23 December 2026: [addresses and setup transactions](docs/testnet/covered-market.md). No covered loan has run yet.
 
-To be fair to the comparison loan: its call failed because it also takes the shares out. [Repaying alone clears its debt, even in a freeze](SECURITY.md#raw-shares-with-the-same-cash). The bigger difference is who holds the shares. There the pool does, so the issuer must approve the pool, and a take-back can hit any borrower in it.
+The comparison loan's call failed because it also takes the shares out. [Repaying alone clears its debt, even in a freeze](SECURITY.md#raw-shares-with-the-same-cash). The bigger difference is that there the pool holds the shares. So the issuer must approve the pool, and a take-back can hit any borrower in it.
 
 ## Who needs it, and what is new
 
-In October 2026 RedStone counted $3.56 billion of real-world assets on Stellar. Only $4.2 million, about 0.1%, was lending collateral ([source](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/)).
+**On 22 December 2026 we scanned every holder of two tokenized funds on Stellar mainnet. On 592 of the 594 funded accounts of WisdomTree's WTGX, the account's own key can approve a loan. On the 1,019 of Franklin Templeton's BENJI, none can** ([result](scripts/market/holder-scan-2026-12-22.json), [script](scripts/market/holder_scan.py)). So WTGX is our [first target](docs/pilot.md). No issuer has joined.
 
-The holder wants USDC without selling. **The buyer, a dealer allowed to hold the shares, wants a discount.** In our example it locks 860 USDC behind an 850 USDC loan for 30 days and is paid 4.24. If the loan is not repaid, it can collect 1,000 shares for about 850 USDC, unless outside bidders took some.
+In October 2026 RedStone counted $3.56 billion of real-world assets on Stellar, with only $4.2 million, about 0.1%, in use as lending collateral ([source](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/)).
 
-Locking cash first is old; Stayput does it on its own contracts. **New here: it works on unchanged Blend, the issuer never approves the pool, and a take-back spares other borrowers.** The price is capital: at least one USDC stays locked for every USDC borrowed. Our search, not exhaustive, found [no other Blend market that does this](docs/market.md#4-competitors-and-prior-art).
+The buyer, a dealer allowed to hold the shares, wants a discount. In our example it locks 860 USDC behind an 850 USDC loan for 30 days and is paid 4.24. If the loan is not repaid, it can collect 1,000 shares for about 850 USDC, unless outside bidders took some.
+
+**What is new is three things together: the loan works on unchanged Blend, the issuer never approves the pool, and a take-back spares the other loans.** The price is capital: at least one USDC stays locked for every USDC borrowed. The closest projects we found:
+
+- [Outro](https://github.com/Axlnd3r/ExitFloor) also locks buyers' cash first, for a whole Blend pool, with fewer approvals than ours. The issuer must approve its pool, and we found no handling of a take-back in its repository.
+- [RWA Guard](https://github.com/Khalid-000-ME/RWA-Guard) freezes a Blend pool within seconds of a freeze or take-back. It leaves recovering the money to the issuer and the pool operator.
+- [Stayput](https://github.com/Hilda26/stayput) locks a buyer's cash for each loan on its own contracts, and its lender bears a take-back.
+
+Our search, not exhaustive, found [no other Blend market that does all three](docs/market.md#4-competitors-and-prior-art).
 
 ## The contracts
 
