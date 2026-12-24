@@ -124,6 +124,7 @@ for scenario in "${SCENARIOS[@]}"; do
   case "$scenario" in
     stops)
       kills=0
+      : >"$LOCAL_STATE_DIR/stops.log"
       while :; do
         setsid bash "$SCRIPTS/plain-take-back.sh" >"$LOCAL_STATE_DIR/out.log" 2>&1 &
         pid=$!
@@ -162,8 +163,7 @@ for scenario in "${SCENARIOS[@]}"; do
       if [ "$scenario" = refused ]; then
         stellar contract invoke "${NET[@]}" --source "$GISSUER_KEY" --id "$GATED" -- set_authorized --id "$(addr "$closer")" --authorize false >/dev/null
       else
-        # The admin plays the stranger, who posts USDC and takes the debt. It
-        # hands the shares it gets to their issuer, which cancels them.
+        # The admin plays the stranger, who posts USDC and takes the debt.
         admin=$(addr "$ADMIN_KEY")
         borrower=$(addr "tplain-${run#local-}-borrower")
         stellar contract invoke "${NET[@]}" --source "$ADMIN_KEY" --id "$POOL" -- submit --from "$admin" --spender "$admin" --to "$admin" \
@@ -174,8 +174,12 @@ for scenario in "${SCENARIOS[@]}"; do
       [ -f "$(newest)given-up" ] || fail "the spoiled run was not closed"
       [ ! -f "$(newest)run.json" ] || fail "the spoiled run has a record"
       if [ "$scenario" = taken ]; then
+        # The stranger repays, and hands its shares to their issuer, which
+        # cancels them.
+        stellar contract invoke "${NET[@]}" --source "$ADMIN_KEY" --id "$POOL" -- submit --from "$admin" --spender "$admin" --to "$admin" \
+          --requests "[{\"request_type\":5,\"address\":\"$USDC\",\"amount\":\"200000000\"}]" >/dev/null
         stellar contract invoke "${NET[@]}" --source "$ADMIN_KEY" --id "$POOL" -- submit --from "$admin" --spender "$admin" --to "$(addr "$GISSUER_KEY")" \
-          --requests "[{\"request_type\":5,\"address\":\"$USDC\",\"amount\":\"200000000\"},{\"request_type\":3,\"address\":\"$GATED\",\"amount\":\"1000000000\"}]" >/dev/null
+          --requests "[{\"request_type\":3,\"address\":\"$GATED\",\"amount\":\"1000000000\"}]" >/dev/null
       fi
       ready "$scenario"
       ;;

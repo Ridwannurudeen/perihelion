@@ -89,7 +89,9 @@ LOW_PRICE=9000000
 # worth more than the debt.
 CLOSE_AGE=190
 CLOSE_AGE_MAX=200
-LP_AGE=185
+# For the backstop's debt the offer is worth 1.2 times the debt at ledger 200. A
+# fill after that pays less than the whole debt and leaves the rest to a next auction.
+LP_AGE=175
 ACCOUNT_FUNDING_STROOPS=${PERIHELION_ACCOUNT_FUNDING_STROOPS:-1000000000}
 ADMIN_ADDRESS=$(addr "$ADMIN_KEY")
 LENDER=$(addr "$WHALE_KEY")
@@ -368,6 +370,7 @@ print("\n".join(dict.fromkeys(labels)))
 PY
 )
   for label in $labels; do
+    ! grep -q "^$label	" "$DEMO_TX_RECORDS" || continue
     rc=0
     resume_prior_tx "$label" || rc=$?
     [ "$rc" != 2 ] || exit 1

@@ -443,7 +443,8 @@ export async function verifyPlainTakeBack(input: PlainTakeBackInput): Promise<Pl
     "backstop_pays",
     () => {
       const fills = all("backstop_fill");
-      const paid = fills.reduce((sum, tx) => sum + moved(tx.hash, c.usdc, a.closer, c.pool), 0n);
+      // Blend returns what was paid beyond the debt.
+      const paid = fills.reduce((sum, tx) => sum + moved(tx.hash, c.usdc, a.closer, c.pool) - moved(tx.hash, c.usdc, c.pool, a.closer), 0n);
       const tokens = fills.reduce((sum, tx) => sum + moved(tx.hash, c.comet, c.backstop, a.closer), 0n);
       const problems: string[] = [];
       if (paid < LOAN) problems.push(`only ${usd(paid)} USDC came back to the pool`);
@@ -454,7 +455,7 @@ export async function verifyPlainTakeBack(input: PlainTakeBackInput): Promise<Pl
       }
       return problems;
     },
-    () => "the closer repaid the debt and got LP tokens of the backstop's depositors",
+    () => "the closer repaid at least 17 USDC and got LP tokens of the backstop's depositors",
   );
 
   guard(
