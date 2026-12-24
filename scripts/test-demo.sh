@@ -5326,6 +5326,24 @@ print(r["redeemRequest"]["requestTx"], r["redeemRequest"]["readyLedger"])
 PY
 )
 
+say "A new run needs the backstop's debt repaid"
+if NETWORK=local PERIHELION_LOCAL_READY=1 PERIHELION_ALLOW_REPLACE=1 \
+  bash "$SCRIPTS/demo.sh" >"$TEST_ROOT/backstop-block.log" 2>&1; then
+  fail "demo started a run while the backstop owes a debt"
+elif grep -q "make repay-backstop NETWORK=local" "$TEST_ROOT/backstop-block.log"; then
+  pass "demo refuses a new run while the backstop owes a debt"
+else
+  tail -n 20 "$TEST_ROOT/backstop-block.log" >&2
+  fail "backstop debt refusal message"
+fi
+if NETWORK=local bash "$SCRIPTS/repay-backstop.sh" >"$TEST_ROOT/repay-backstop.log" 2>&1; then
+  pass "the backstop's debt was repaid"
+else
+  tail -n 40 "$TEST_ROOT/repay-backstop.log" >&2
+  fail "repay-backstop"
+  exit 1
+fi
+
 say "Demo run 2 with a title failure after its durable pause (explicit replacement)"
 cat >"$TEST_ROOT/stellar-title-fault" <<'EOF'
 #!/usr/bin/env bash
@@ -5875,6 +5893,12 @@ else
 fi
 
 say "Interrupted run recovery restores the oracle baseline and resumes without duplicate transactions"
+# Run 2 never finished its cleanup, so repaying beside it has to be asked for.
+if ! NETWORK=local PERIHELION_ALLOW_REPLACE=1 bash "$SCRIPTS/repay-backstop.sh" >"$TEST_ROOT/repay-backstop2.log" 2>&1; then
+  tail -n 40 "$TEST_ROOT/repay-backstop2.log" >&2
+  fail "repay-backstop after run 2"
+  exit 1
+fi
 resume_state="$TEST_ROOT/resume-state"
 resume_runs="$TEST_ROOT/resume-runs"
 resume_deploy="$TEST_ROOT/resume-deploy.json"

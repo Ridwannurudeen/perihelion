@@ -636,6 +636,11 @@ print_outcome() {
   printf '%s\n' "$1"
 }
 
+if [ "${ACCOUNTS_READY:-}" != 1 ] && clash=$(backstop_debt_clash); then
+  echo "This run cannot start: $clash. Nothing was sent." >&2
+  if [ "$RESUME" != 1 ]; then rm -rf "$RUN_DIR"; fi
+  exit 1
+fi
 if [ "$RESUME" = 1 ]; then
   reconcile_confirmed_evidence
   sync_run_json running
@@ -1487,6 +1492,7 @@ execute_loan_open() {
           save_progress
           open_margin_ok "$mat" || fail "not enough time before $label maturity $mat with ${OPEN_MARGIN_SECONDS}s safety margin"
         fi
+        if clash=$(backstop_debt_clash); then fail "Loan $label cannot start: $clash. Then run the same command again."; fi
         send_open_loan "$open_label" "$buyer_key" "$borrower_key" "$buyer" "$borrower" "$reserve" "$mat" || fail "$open_label failed"
         escrow=$LAST_OPEN_ESCROW
         [[ $escrow =~ ^C[A-Z2-7]{55}$ ]] || fail "$label open_loan returned bad escrow id '$escrow'"

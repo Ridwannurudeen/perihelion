@@ -321,11 +321,16 @@ print(value if isinstance(value, str) else ("Funded", "Open", "Settled")[value])
 
 # Say so before anything is sent. Once this run has opened a loan, only the
 # check right before the drop counts. A scripted local market is not built yet.
-if [ "${PERIHELION_DEPLOY_LOCAL:-0}" != 1 ] && [ -n "${COVER:-}" ] && [ -z "$(journal_tx_info loanA_open)" ] &&
-  clash=$(price_drop_clash); then
-  echo "Loan B of this run drops the share price, so it cannot start: $clash. Finish the other loans first; nothing was sent." >&2
-  if [ "$RESUME" != 1 ]; then rm -rf "$RUN_DIR"; fi
-  exit 1
+if [ "${PERIHELION_DEPLOY_LOCAL:-0}" != 1 ] && [ -n "${COVER:-}" ] && [ -z "$(journal_tx_info loanA_open)" ]; then
+  if clash=$(price_drop_clash); then
+    echo "Loan B of this run drops the share price, so it cannot start: $clash. Finish the other loans first; nothing was sent." >&2
+  elif clash=$(backstop_debt_clash); then
+    echo "This run cannot start: $clash. Nothing was sent." >&2
+  fi
+  if [ -n "$clash" ]; then
+    if [ "$RESUME" != 1 ]; then rm -rf "$RUN_DIR"; fi
+    exit 1
+  fi
 fi
 
 if [ "$RESUME" = 1 ]; then
@@ -974,6 +979,10 @@ print(int(t.timestamp()) + 30 * 24 * 3600)' "$NOW_CLOSE")
 # Loan A: open, repay. Record actual token movements and balances.
 # ---------------------------------------------------------------------------
 if [ -z "${LOAN_A_OPEN_TX:-}" ]; then
+  if [ -z "$(journal_tx_info loanA_open)" ] && clash=$(backstop_debt_clash); then
+    echo "Loan A cannot start: $clash. Then run the same command again." >&2
+    exit 1
+  fi
   send_open_loan loanA_open "$BUYER_KEY" "$BORROWER_KEY" "$BUYER" "$BORROWER" "$RESERVE" "$MATURITY"
   ESCROW1=$LAST_OPEN_ESCROW
   [[ $ESCROW1 =~ ^C[A-Z2-7]{55}$ ]] || { echo "open_loan returned bad escrow id '$ESCROW1'" >&2; exit 1; }
@@ -1052,6 +1061,10 @@ fi
 # stranger settlement, buyer claim, bidder authorization and NOTE withdrawal.
 # ---------------------------------------------------------------------------
 if [ -z "${LOAN_B_OPEN_TX:-}" ]; then
+  if [ -z "$(journal_tx_info loanB_open)" ] && clash=$(backstop_debt_clash); then
+    echo "Loan B cannot start: $clash. Then run the same command again." >&2
+    exit 1
+  fi
   send_open_loan loanB_open "$BUYER_KEY" "$BORROWER_KEY" "$BUYER" "$BORROWER" "$RESERVE" "$MATURITY"
   ESCROW2=$LAST_OPEN_ESCROW
   [[ $ESCROW2 =~ ^C[A-Z2-7]{55}$ ]] || { echo "open_loan returned bad escrow id '$ESCROW2'" >&2; exit 1; }
@@ -1504,7 +1517,10 @@ if [ "$NETWORK" = local ]; then
   echo "Keeper deployment file for this scripted run: KEEPER_DEPLOYMENT=deployments/local-demo.json (RPC $RPC)"
 fi
 cat <<EOF
-Next command (send the redemption request):
+Next command, within 30 minutes (repay the debt that Loan B left on Blend's backstop):
+  make repay-backstop $(demo_make_args)
+
+Then send the redemption request:
   make demo-request $(demo_make_args) RUN=$RUN
 
 After 17,280 ledgers, about a day later:

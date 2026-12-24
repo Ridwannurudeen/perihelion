@@ -21,7 +21,7 @@ QUOTE_RUN_DIR = $(or $(RUNS_DIR),deployments/runs$(if $(filter testnet,$(NETWORK
 export CARGO_TARGET_DIR
 export NETWORK
 
-.PHONY: all fmt test build verify verify-release verify-demo export-evidence demo demo-request demo-complete demo-issuer repay-isolation demo-quote verify-quote export-quote demo-keeper verify-keeper-loan test-demo health clean-clone
+.PHONY: all fmt test build verify verify-release verify-demo export-evidence demo demo-request demo-complete demo-issuer repay-backstop repay-isolation demo-quote verify-quote export-quote demo-keeper verify-keeper-loan test-demo health clean-clone
 
 all: fmt test build verify
 
@@ -70,6 +70,9 @@ demo-complete: require-network
 
 demo-issuer: require-network
 	NETWORK=$(NETWORK) MARKET=$(MARKET) bash scripts/demo-issuer.sh
+
+repay-backstop: require-network
+	NETWORK=$(NETWORK) MARKET=$(MARKET) bash scripts/repay-backstop.sh
 
 repay-isolation: require-network
 	NETWORK=$(NETWORK) MARKET=$(MARKET) RUN=$(RUN) bash scripts/repay-isolation.sh

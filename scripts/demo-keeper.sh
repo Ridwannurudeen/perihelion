@@ -433,6 +433,11 @@ save_json(run_path, record)
 PY
 }
 
+if [ "${ACCOUNTS_READY:-}" != 1 ] && clash=$(backstop_debt_clash); then
+  echo "This run cannot start: $clash. Nothing was sent." >&2
+  if [ "$RESUME" != 1 ]; then rm -rf "$RUN_DIR"; fi
+  exit 1
+fi
 if [ "$RESUME" = 1 ]; then
   reconcile_confirmed_evidence
   sync_run_json running
@@ -1215,6 +1220,7 @@ if [ -z "${LOAN_K_OPEN_TX:-}" ]; then
       save_progress
       open_margin_ok "$LOAN_K_MATURITY" || fail "not enough time before loan K maturity $LOAN_K_MATURITY with ${OPEN_MARGIN_SECONDS}s safety margin"
     fi
+    if clash=$(backstop_debt_clash); then fail "Loan K cannot start: $clash. Then run the same command again."; fi
     send_open_loan loanK_open "$BUYER_KEY" "$BORROWER_KEY" "$BUYER" "$BORROWER" "$RESERVE_K" "$LOAN_K_MATURITY" || fail "loanK_open failed"
     ESCROW_K=$LAST_OPEN_ESCROW
     [[ $ESCROW_K =~ ^C[A-Z2-7]{55}$ ]] || fail "loan K open_loan returned bad escrow id '$ESCROW_K'"
