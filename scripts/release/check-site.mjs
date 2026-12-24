@@ -37,6 +37,24 @@ export function readRecordedEvidenceText(repoRoot = REPO_ROOT) {
   return parts.join("\n");
 }
 
+// The build also writes loans into the app from these run records, see
+// readRunLoans in web/vite.config.ts. Only testnet records count.
+function readRunRecordsText(repoRoot) {
+  const parts = [];
+  for (const dir of ["deployments/runs", "deployments/runs-fresh"]) {
+    const fullDir = path.join(repoRoot, dir);
+    for (const name of existsSync(fullDir) ? readdirSync(fullDir).sort() : []) {
+      for (const file of ["run.json", "repay.json"]) {
+        const full = path.join(fullDir, name, file);
+        if (!existsSync(full)) continue;
+        const text = readFileSync(full, "utf8");
+        if (JSON.parse(text).network === "testnet") parts.push(text);
+      }
+    }
+  }
+  return parts.join("\n");
+}
+
 // The built routes and their titles come from web/src/routes.ts.
 export const ROUTES = [
   ["/", "Covered loans on Stellar testnet · Perihelion"],
@@ -626,10 +644,9 @@ export async function checkSite(baseUrl, options = {}) {
       }
     }
   }
-  const allowedCorpus = deploymentTexts.join("\n").toLowerCase();
-  const recordedEvidenceCorpus = readRecordedEvidenceText(
-    options.repoRoot ?? REPO_ROOT,
-  ).toLowerCase();
+  const repoRoot = options.repoRoot ?? REPO_ROOT;
+  const allowedCorpus = [...deploymentTexts, readRunRecordsText(repoRoot)].join("\n").toLowerCase();
+  const recordedEvidenceCorpus = readRecordedEvidenceText(repoRoot).toLowerCase();
   const allowedHashCorpus = `${allowedCorpus}\n${recordedEvidenceCorpus}`;
   const verifiedEvidence = hasVerifiedTestnetEvidence(evidenceParsed);
 

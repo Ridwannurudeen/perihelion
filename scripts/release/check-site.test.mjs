@@ -173,7 +173,7 @@ async function startSite(options = {}) {
 async function run(options = {}) {
   const site = await startSite(options);
   try {
-    return await checkSite(site.url, { distDir: options.distDir });
+    return await checkSite(site.url, { distDir: options.distDir, repoRoot: options.repoRoot });
   } finally {
     await site.close();
   }
@@ -234,6 +234,30 @@ test("stops asking once a page gave no answer three times, so a dead line does n
     assert.equal(asked, 3);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("accepts a loan only from a committed testnet run record", async () => {
+  const repoRoot = mkdtempSync(path.join(tmpdir(), "check-site-runs-"));
+  const folder = path.join(repoRoot, "deployments", "runs-fresh", "testnet-1");
+  const file = path.join(folder, "run.json");
+  mkdirSync(folder, { recursive: true });
+  const options = {
+    repoRoot,
+    routeHtml: (route, html) =>
+      route === "/app" ? html.replace("</body>", `<p>${UNKNOWN_ID} ${UNKNOWN_HASH}</p></body>`) : html,
+  };
+  const record = (network) =>
+    writeFileSync(file, JSON.stringify({ network, loanK: { escrow: UNKNOWN_ID, openTx: UNKNOWN_HASH } }));
+  try {
+    record("testnet");
+    assert.deepEqual((await run(options)).failures, []);
+    record("local");
+    const local = await run(options);
+    assertFailure(local, /contract id CB{55} shown in HTML \/app/);
+    assertFailure(local, /transaction hash b{64} shown in HTML \/app/);
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true });
   }
 });
 
