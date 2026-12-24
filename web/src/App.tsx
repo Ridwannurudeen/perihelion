@@ -923,9 +923,8 @@ function PerihelionApp({
         <footer className="site-footer">
           <span>
             Perihelion demo on {networkLabel}. Ledger figures are read from the
-            chain on load and refresh. Demonstration inputs are team-controlled:
-            test assets, a mock price oracle, funded demo accounts and local or
-            wallet keys. Nothing here is mainnet.{" "}
+            chain on load and refresh. Test assets, a mock price and our own
+            accounts. Nothing here is mainnet.{" "}
             <a href={loanEvidenceHref()}>Loan evidence</a>
           </span>
         </footer>

@@ -513,7 +513,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
           hint={
             zeroDebtCollateral
               ? "Refundable maximum: with zero Blend debt, the contract refunds every unit it pulls. The tested path sends the borrower's whole USDC balance."
-              : "Prefilled with 0.1% on top of the Blend debt for interest accrued since the last read, or your whole USDC balance if that is less, but always at least 1 stroop above the debt. Repay pulls the whole max from your USDC balance and refunds the unused part."
+              : "Prefilled with 0.1% on top of the Blend debt for interest accrued since the last read, or your whole USDC balance if that is less, but always at least 0.0000001 USDC above the debt. Repay pulls the whole max from your USDC balance and refunds the unused part."
           }
           error={!repay.ok ? repay.error : null}
         >
