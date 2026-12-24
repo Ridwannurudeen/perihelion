@@ -421,6 +421,7 @@ describe("start auction handler", () => {
       keeper: { keypair, address: keypair.publicKey() },
       timeoutInSeconds: 60,
       unconfirmed: new Map(),
+      notAccepted: { before: new Set(), now: new Set() },
     };
     const lines: string[] = [];
     const outcome = await executeAction(action, context, loggerInto(lines));

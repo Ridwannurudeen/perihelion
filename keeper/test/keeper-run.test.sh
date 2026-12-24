@@ -218,6 +218,36 @@ else
   cat "$WORK/badcycle.out"
 fi
 
+# A log that fills up during start is moved away; start must still see the good cycle.
+printf 'INFO an older line\n' >>"$KEEPER_RUN_DIR/keeper.log"
+cat >"$WORK/full-log-keeper.mjs" <<'EOF'
+import { copyFileSync, truncateSync } from "node:fs";
+const log = process.env.KEEPER_LOG_FILE;
+console.log("INFO cycle done sent=0 failed=0");
+copyFileSync(log, `${log}.1`);
+truncateSync(log, 0);
+console.log("INFO next cycle");
+process.once("SIGTERM", () => process.exit(0));
+setInterval(() => {}, 1000);
+EOF
+if KEEPER_CLI="$WORK/full-log-keeper.mjs" KEEPER_START_TIMEOUT=5 "$RUN_SCRIPT" start >"$WORK/fulllog.out" 2>&1; then
+  pass "start finds the first cycle after the log was moved"
+else
+  fail "start missed the first cycle after the log was moved"
+  cat "$WORK/fulllog.out"
+fi
+KEEPER_CLI="$WORK/full-log-keeper.mjs" "$RUN_SCRIPT" stop >/dev/null 2>&1 || true
+
+# Errors in the logs of earlier starts are not errors of this one.
+printf '2026-01-01T00:00:00Z ERROR an old failure\n' >>"$KEEPER_RUN_DIR/keeper.log"
+if "$RUN_SCRIPT" start >"$WORK/oldlogs.out" 2>&1; then
+  pass "start ignores errors in an older keeper.log beside a keeper.log.1"
+else
+  fail "start took an old error for its own"
+  cat "$WORK/oldlogs.out"
+fi
+"$RUN_SCRIPT" stop >/dev/null 2>&1 || true
+
 # A pid file naming an unrelated process must never be reported or killed.
 sleep 30 &
 UNRELATED_PID=$!

@@ -67,7 +67,7 @@ preflight() {
   command -v docker >/dev/null || { echo "preflight: docker is required for the local network" >&2; missing=1; }
   command -v cargo >/dev/null || { echo "preflight: cargo is required to build contract wasm" >&2; missing=1; }
   if command -v rustup >/dev/null; then
-    rustup target list --installed 2>/dev/null | grep -qx wasm32v1-none || {
+    grep -qx wasm32v1-none <<<"$(rustup target list --installed 2>/dev/null)" || {
       echo "preflight: Rust target wasm32v1-none is missing; run: rustup target add wasm32v1-none" >&2
       missing=1
     }
@@ -161,7 +161,7 @@ printf '%s' "$info" | grep -qF "$PASSPHRASE" || {
   exit 1
 }
 
-if "$S" network ls 2>/dev/null | grep -qx "$NET_NAME"; then
+if grep -qx "$NET_NAME" <<<"$("$S" network ls 2>/dev/null)"; then
   "$S" network rm "$NET_NAME" >/dev/null 2>&1 || true
 fi
 "$S" network add "$NET_NAME" --rpc-url "$RPC" --network-passphrase "$PASSPHRASE" >/dev/null

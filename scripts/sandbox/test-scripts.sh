@@ -119,7 +119,7 @@ else
 fi
 
 # 3e. The live covered market's state file is one of the files checked for a shared address.
-if NETWORK=testnet SBX_STATE_DIR="$TMP/unread" bash -c 'source "$1/deploy.sh"; forbid_files' _ "$DIR" 2>&1 | grep -qxF "$ROOT/scripts/testnet/fresh.env"; then
+if grep -qxF "$ROOT/scripts/testnet/fresh.env" <<<"$(NETWORK=testnet SBX_STATE_DIR="$TMP/unread" bash -c 'source "$1/deploy.sh"; forbid_files' _ "$DIR" 2>&1)"; then
   ok "addresses are compared with the live covered market"
 else
   fail "the address check skips the live covered market"

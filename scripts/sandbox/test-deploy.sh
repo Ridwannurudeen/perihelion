@@ -58,7 +58,7 @@ for _ in $(seq 1 180); do
   sleep 1
 done
 if [ -z "${SBX_TEST_NETWORK:-}" ]; then
-  if ! "$S" network ls | tr -d '\r' | grep -qx "$NETWORK_NAME"; then
+  if ! grep -qx "$NETWORK_NAME" <<<"$("$S" network ls | tr -d '\r')"; then
     "$S" network add "$NETWORK_NAME" --rpc-url "$RPC" --network-passphrase "Standalone Network ; February 2017" >/dev/null
   fi
 fi

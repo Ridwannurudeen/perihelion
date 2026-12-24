@@ -73,6 +73,7 @@ describe("how often the page reads the chain", () => {
     expect(pollDelayMs(open, 600)).toBe(20_000);
     expect(pollDelayMs({ ...open, coveredSettled: true }, 600)).toBe(60_000);
     expect(pollDelayMs({ ...open, coveredSettled: true, eventsRead: false }, 600)).toBe(5_000);
+    expect(pollDelayMs({ ...open, coveredSettled: true }, 600, true)).toBe(4_000);
   });
 });
 

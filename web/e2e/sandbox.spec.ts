@@ -52,7 +52,7 @@ test("a judge sees both endings before the due time, then records the refusal", 
   await press(page, "Close both loans");
   await expectBothEndings(page);
   await expect(left(page)).toContainText(
-    "Checked with the network just now. Nothing was sent, because the network already refuses it.",
+    "Checked with the network. Nothing was sent, because the network already refuses it.",
   );
   await expect(left(page)).toContainText(/In \d+ s you can record this refusal on chain\./);
   await expect(left(page).locator(".sandbox-tx")).toHaveCount(0);
@@ -314,7 +314,7 @@ test("buttons say what is happening", async ({ page }) => {
   await expect(page.getByRole("button", { name: "2 of 2: opening both loans" })).toBeVisible();
   await press(page, "Freeze the shares");
   await expect(
-    page.getByRole("button", { name: "Freezing the shares, about 10 seconds..." }),
+    page.getByRole("button", { name: "Freezing, about 10 seconds..." }),
   ).toBeVisible();
 });
 

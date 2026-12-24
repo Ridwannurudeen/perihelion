@@ -18,6 +18,8 @@
 #   KEEPER_NODE          node binary (default: node)
 #   KEEPER_STOP_TIMEOUT  seconds to wait for a clean stop (default: 30)
 #   KEEPER_START_TIMEOUT seconds to wait for the first good cycle (default: 60)
+#   KEEPER_LOG_MAX_BYTES once keeper.log is this large, move it to keeper.log.1
+#                        between two cycles (default: no limit; at least 1000000)
 #
 # Keeper configuration uses the keeper's own variables (KEEPER_DEPLOYMENT,
 # KEEPER_NETWORK, KEEPER_IDENTITY, KEEPER_WATCH_ONLY, ...), described in
@@ -126,7 +128,7 @@ start_keeper() {
   fi
   (
     printf '%s\n' "$BASHPID" >"$PID_FILE"
-    exec "$NODE" "$CLI" "$@" >>"$LOG" 2>&1
+    KEEPER_LOG_FILE=$LOG exec "$NODE" "$CLI" "$@" >>"$LOG" 2>&1
   ) 9>&9 &
   child=$!
   exec 9>&-
@@ -135,7 +137,10 @@ start_keeper() {
   local new_log line good failed_line rc
   while :; do
     new_log=""
-    if [ -f "$LOG" ]; then
+    if [ -f "$PID_FILE" ] && [ "$LOG.1" -nt "$PID_FILE" ]; then
+      # The keeper moved a full log away since this start.
+      new_log=$(tail -n "+$((log_offset + 1))" "$LOG.1"; cat "$LOG")
+    elif [ -f "$LOG" ]; then
       new_log=$(tail -n "+$((log_offset + 1))" "$LOG" 2>/dev/null || true)
     fi
     good=0

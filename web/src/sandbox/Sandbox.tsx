@@ -45,6 +45,8 @@ import {
   NOT_SENT,
   CHECK_FAILED,
   START_TITLE,
+  UNREAD_TITLE,
+  UNREAD_LINE,
   START_LINE,
   KEYS_ON_PRESS_NOTE,
   IMPORTED_KEY_NOTE,
@@ -64,6 +66,7 @@ import {
   RETRY,
   STARTED_TEXT,
   TWO_LOANS_INTRO,
+  TWO_LOANS_TERMS,
   COL_LEFT,
   COL_RIGHT,
   DIRECT_NOTE,
@@ -93,6 +96,8 @@ import {
   LEFT_STILL_OPEN,
   TAKEBACK_NOTICE,
   LENDERS_PARTY,
+  LENDERS_PARTY_BOTH,
+  LENDERS_PARTY_ONE,
   BUYER_PARTY,
   BUYER_PARTY_TAKEBACK,
   BORROWER_PARTY,
@@ -134,6 +139,10 @@ import {
   CLOSER_OPEN,
   CLOSER_DUE_NOW,
   CLOSER_FRIENDBOT_NOTE,
+  CLOSER_WON,
+  CLOSER_ALREADY,
+  CLOSER_LOST,
+  DEVICE_OFFLINE,
   LOCAL_NO_EXPLORER,
   closerWaitText,
   recordLaterText,
@@ -473,6 +482,11 @@ function failureNotice(outcome: FailedStep): string {
   return `${outcome.message ?? NOT_CONFIRMED}${outcome.detail ? ` (${outcome.detail})` : ""}`;
 }
 
+/** Blame the network only when this device has a connection. */
+function downTitle(): string {
+  return navigator.onLine ? NETWORK_DOWN : DEVICE_OFFLINE;
+}
+
 /** Changes when a step that looked unconfirmed turns out to have landed. */
 function progressOf(state: SandboxStateSnapshot): string {
   return [
@@ -496,6 +510,8 @@ function MainPage(props: {
   const [keys, setKeys] = useState<SandboxKeys | null>(null);
   const [snapshot, setSnapshot] = useState<SandboxStateSnapshot | null>(null);
   const [snapshotAt, setSnapshotAt] = useState(0);
+  /** When a step of this run may have been sent without this page seeing it land. */
+  const [unsureSince, setUnsureSince] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [networkDown, setNetworkDown] = useState(false);
   const [stateError, setStateError] = useState<string | null>(null);
@@ -538,7 +554,12 @@ function MainPage(props: {
 
   const refreshBoard = async () => {
     const result = await loadBoard(runtime);
-    setBoard({ loading: false, result });
+    // An answer from a node that lags must not replace a newer one.
+    setBoard((shown) =>
+      !shown.loading && shown.result.ok && result.ok && result.ledger < shown.result.ledger
+        ? shown
+        : { loading: false, result },
+    );
   };
 
   const adoptKeys = (next: SandboxKeys | null) => {
@@ -561,6 +582,7 @@ function MainPage(props: {
       if (current) {
         setNetworkDown(true);
         setStateError(result.error);
+        setUnsureSince(Date.now());
       }
       return null;
     }
@@ -642,6 +664,7 @@ function MainPage(props: {
     const saved = readKeys(network);
     adoptKeys(saved);
     setResumable(saved !== null);
+    if (saved) setUnsureSince(Date.now());
     void refreshBoard();
     void (async () => {
       if (saved) await refreshState(saved);
@@ -671,9 +694,17 @@ function MainPage(props: {
       ? null
       : networkDown
         ? 5_000
-        : pollDelayMs(snapshot, -(secondsLeft ?? 0)),
+        : pollDelayMs(
+            snapshot,
+            -(secondsLeft ?? 0),
+            unconfirmedRef.current !== null || nowMs - unsureSince < 30_000,
+          ),
   );
   usePolling(refreshBoard, 60_000);
+  const ownLoan = snapshot?.seat ? `${progressOf(snapshot)}|${(secondsLeft ?? 0) <= 0}` : null;
+  useEffect(() => {
+    if (ownLoan !== null) void refreshBoard();
+  }, [ownLoan]);
 
   const resetRun = () => {
     adoptKeys(null);
@@ -844,6 +875,7 @@ function MainPage(props: {
       if (!keys || !snapshot?.seat) return;
       const loan = snapshot.seat;
       const due = liveDueIn !== null && liveDueIn <= 0;
+      if (due) setBusy("close_due");
       const evidenceBefore = due
         ? await waitUntilDue(loan)
         : await loadFreezeEvidenceFor(runtime, loan.escrow, loan.direct);
@@ -1075,6 +1107,17 @@ function MainPage(props: {
   const cannotStart = busy !== null || faucetIssue !== null || savedLoan !== null;
   const dueNow = liveDueIn !== null && liveDueIn <= 0;
   const oneLoan = takenBack;
+  /** Saved keys were found, but the chain has not said yet what they hold. */
+  const unread = resumable && snapshot === null;
+  const notStarted = (line: string) =>
+    unread ? (
+      <span className="loan-badge loan-badge-idle">Not read yet</span>
+    ) : (
+      <>
+        <span className="loan-badge loan-badge-idle">Not started</span>
+        <p className="loan-line">{line}</p>
+      </>
+    );
 
   const refusedHere =
     directOutcome?.status === "ok" && directOutcome.result === false;
@@ -1098,12 +1141,7 @@ function MainPage(props: {
     let body;
     const refused = !directSettled && (refusedOnChain || checkedRefused);
     if (!snapshot || !seat) {
-      body = (
-        <>
-          <span className="loan-badge loan-badge-idle">Not started</span>
-          <p className="loan-line">{NOT_STARTED_LEFT}</p>
-        </>
-      );
+      body = notStarted(NOT_STARTED_LEFT);
     } else if (directSettled) {
       const tag = orderUnknown
         ? null
@@ -1198,12 +1236,7 @@ function MainPage(props: {
   function rightColumn() {
     let body;
     if (!snapshot || !seat) {
-      body = (
-        <>
-          <span className="loan-badge loan-badge-idle">Not started</span>
-          <p className="loan-line">{NOT_STARTED_RIGHT}</p>
-        </>
-      );
+      body = notStarted(NOT_STARTED_RIGHT);
     } else if (coveredSettled) {
       body = (
         <>
@@ -1326,8 +1359,8 @@ function MainPage(props: {
           </>
         ) : (
           <>
-            <h2>{START_TITLE}</h2>
-            <p>{START_LINE}</p>
+            <h2>{unread ? UNREAD_TITLE : START_TITLE}</h2>
+            <p>{unread ? UNREAD_LINE : START_LINE}</p>
           </>
         )}
         <p className="sandbox-muted">
@@ -1355,15 +1388,15 @@ function MainPage(props: {
               >
                 {START_AGAIN}
               </button>
-              {!showWhoPaid ? (
-                <button
-                  type="button"
-                  className="sandbox-button"
-                  onClick={() => setShowWhoPaid(true)}
-                >
-                  {SEE_WHO_PAID_BUTTON}
-                </button>
-              ) : null}
+              {/* Hidden, not removed: a second click must not land on another control. */}
+              <button
+                type="button"
+                className="sandbox-button"
+                style={{ visibility: showWhoPaid ? "hidden" : undefined }}
+                onClick={() => setShowWhoPaid(true)}
+              >
+                {SEE_WHO_PAID_BUTTON}
+              </button>
             </div>
             <a href={HOW_IT_WORKS_HREF}>{HOW_IT_WORKS_LINK}</a>
           </>
@@ -1388,8 +1421,8 @@ function MainPage(props: {
                   disabled={busy !== null}
                   onClick={() => void handleCloseBoth()}
                 >
-                  {busy === "close"
-                    ? BUSY_TEXT.close
+                  {busy === "close" || busy === "close_due"
+                    ? BUSY_TEXT[busy]
                     : takenBack
                       ? CLOSE_ONE_BUTTON
                       : CLOSE_BOTH_BUTTON}
@@ -1437,7 +1470,7 @@ function MainPage(props: {
               </button>
             </div>
             <div className="sandbox-links">
-              {keys && busy === null ? (
+              {keys && booted && busy === null ? (
                 <button
                   type="button"
                   className="sandbox-link-button"
@@ -1492,7 +1525,14 @@ function MainPage(props: {
           <dl className="sandbox-parties">
             <div>
               <dt>Lenders</dt>
-              <dd>{LENDERS_PARTY}.</dd>
+              <dd>
+                {takenBack
+                  ? LENDERS_PARTY_ONE
+                  : directSettled
+                    ? LENDERS_PARTY_BOTH
+                    : LENDERS_PARTY}
+                .
+              </dd>
             </div>
             <div>
               <dt>Buyer</dt>
@@ -1557,7 +1597,7 @@ function MainPage(props: {
     <SandboxPage network={market.network} compact={hasLoan}>
       {networkDown ? (
         <section className="sandbox-alert sandbox-alert-error" role="alert">
-          <h2>{NETWORK_DOWN}</h2>
+          <h2>{downTitle()}</h2>
           {stateError ? <p className="sandbox-muted">{stateError}</p> : null}
           <p>Nothing below is reported as done until the chain answers again.</p>
           <div className="sandbox-actions">
@@ -1653,7 +1693,9 @@ function MainPage(props: {
         </section>
       ) : (
         <>
-          <p className="sandbox-intro">{TWO_LOANS_INTRO}</p>
+          <p className="sandbox-intro">
+            {coveredSettled || takenBack ? TWO_LOANS_TERMS : TWO_LOANS_INTRO}
+          </p>
           {/* The visitor acts first; once the loan has closed, the result leads. */}
           {coveredSettled ? [comparison, action] : [action, comparison]}
         </>
@@ -1795,6 +1837,8 @@ function CloserPage(props: {
   const { market, network, escrow } = props;
   const [read, setRead] = useState<EscrowReadResult | null>(null);
   const [snapshotAt, setSnapshotAt] = useState(0);
+  /** When a step of this run may have been sent without this page seeing it land. */
+  const [unsureSince, setUnsureSince] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -1810,6 +1854,7 @@ function CloserPage(props: {
   const [importError, setImportError] = useState<string | null>(null);
   const [closerKeys, setCloserKeys] = useState<SandboxKey | null>(null);
   const [closeTx, setCloseTx] = useState<{ hash: string; source: string | null } | null>(null);
+  const [closedHere, setClosedHere] = useState(false);
 
   const refresh = async (escrowId: string) => {
     const result = await loadEscrowFor(runtime, escrowId);
@@ -1824,6 +1869,7 @@ function CloserPage(props: {
     } else {
       setNetworkDown(result.network === true);
     }
+    return result;
   };
 
   useEffect(() => {
@@ -1930,6 +1976,13 @@ function CloserPage(props: {
       escrowId: escrow,
       caller: { address: key.address, secret: key.secret },
     });
+    if (outcome.status === "ok") setClosedHere(true);
+    const after = await refresh(escrow);
+    if (outcome.status !== "ok" && after.ok && after.value.loan.status === "Settled") {
+      setNotice(CLOSER_LOST);
+      setBusy(false);
+      return;
+    }
     if (outcome.status === "ok") {
       setCloseTx({ hash: outcome.hash, source: null });
     } else if (outcome.status === "network") {
@@ -1949,7 +2002,6 @@ function CloserPage(props: {
     } else if (outcome.status !== "failed" || outcome.contractCode !== 1) {
       setNotice(failureNotice(outcome));
     }
-    await refresh(escrow);
     setBusy(false);
   };
 
@@ -1968,7 +2020,7 @@ function CloserPage(props: {
     <SandboxPage network={market.network} heading={CLOSER_HEADING}>
       {networkDown ? (
         <section className="sandbox-alert sandbox-alert-error" role="alert">
-          <h2>{NETWORK_DOWN}</h2>
+          <h2>{downTitle()}</h2>
           <div className="sandbox-actions">
             <button
               type="button"
@@ -1999,7 +2051,7 @@ function CloserPage(props: {
       ) : null}
 
       <section className="sandbox-card sandbox-loan">
-        <h2>Close this loan</h2>
+        <h2>{!settled ? CLOSE_THIS_LOAN_BUTTON : closedHere ? CLOSER_WON : CLOSER_ALREADY}</h2>
         {settled ? null : <p className="sandbox-muted">{CLOSER_INTRO}</p>}
         {read === null ? (
           <p className="sandbox-muted">Reading the loan from the chain...</p>
@@ -2037,7 +2089,7 @@ function CloserPage(props: {
                     onClick={() => void handleClose()}
                   >
                     {busy
-                      ? BUSY_TEXT.close
+                      ? BUSY_TEXT.close_due
                       : dueIn !== null && dueIn > 0
                         ? closerWaitText(dueIn)
                         : CLOSE_THIS_LOAN_BUTTON}

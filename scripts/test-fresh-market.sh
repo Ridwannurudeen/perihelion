@@ -408,7 +408,7 @@ copy_repo() {
   ! grep -n 'stellar\.org' "$REPO"/scripts/testnet/{gate_a,health}.sh || die "a public address is left in the copy"
   "$REAL_STELLAR" network add testnet --rpc-url "http://localhost:$PORT/soroban/rpc" \
     --network-passphrase "Test SDF Network ; September 2015" >/dev/null 2>&1 || die "network add failed"
-  "$REAL_STELLAR" network ls --long 2>/dev/null | grep -q "localhost:$PORT" || die "testnet does not point at the private network"
+  grep -q "localhost:$PORT" <<<"$("$REAL_STELLAR" network ls --long 2>/dev/null)" || die "testnet does not point at the private network"
 }
 
 fresh() { NETWORK=testnet MARKET=fresh STELLAR="$REAL_STELLAR" bash "$REPO/scripts/testnet/gate_a.sh" "$@"; }

@@ -152,7 +152,7 @@ jobs:
         run: |
           cd web
           cp test-fixtures/sandbox-market.local.json src/sandbox/market.local.json
-          npm run e2e -- e2e/sandbox.spec.ts
+          npm run e2e -- e2e/sandbox
 
   web-e2e:
     runs-on: ubuntu-latest
