@@ -330,10 +330,14 @@ export function buildEvidenceMap(repoRoot, reader, options = {}) {
     const text = reader.read(rel);
     if (text !== null) addAllFromText(text, "testnet");
   };
-  for (const runs of ["runs-fresh", "runs-plain"]) {
-    for (const rel of [...walkFiles(repoRoot, `deployments/${runs}`), ...Object.keys(fileOverrides)]) {
-      if (rel.startsWith(`deployments/${runs}/testnet-`)) addRunEvidence(rel);
-    }
+  for (const rel of walkFiles(repoRoot, "deployments/runs-fresh")) {
+    if (/^deployments\/runs-fresh\/testnet-[^/]+\//.test(rel)) addRunEvidence(rel);
+  }
+  for (const rel of Object.keys(fileOverrides)) {
+    if (/^deployments\/runs-fresh\/testnet-[^/]+\//.test(rel)) addRunEvidence(rel);
+  }
+  for (const rel of [...walkFiles(repoRoot, "deployments/runs-plain"), ...Object.keys(fileOverrides)]) {
+    if (rel.startsWith("deployments/runs-plain/testnet-")) addRunEvidence(rel);
   }
 
   const releaseText = reader.read("deployments/release.json");
