@@ -23,13 +23,13 @@ Desks not wanting shares should lend directly. The borrower avoids selling, but 
 
 The fee needs a separate contract, tested only locally, and an issuer using our controller.
 
-First target: WisdomTree's WTGX. The larger need: shares that take days to redeem.
+RedStone's October 2026 research counted $3.56 billion of real-world assets on Stellar. Only $4.2 million, about 0.1%, was posted as loan collateral ([source](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/)). The larger need is for fund shares that take days to redeem. Our first integration target is WisdomTree's WTGX, because its rules match what we built. It can often be sold quickly, so the need there is narrower.
 
 ## How it differs
 
-We attach an old idea, a cash-secured put, to one Blend loan. The issuer never approves the pool, and a take-back spares other borrowers.
+We attach an old idea, a cash-secured put, to one loan on unchanged Blend. The issuer approves our cover and each loan's escrow, but never the pool. A take-back spares other borrowers' loans. The price is capital: at least one USDC stays locked for every USDC borrowed.
 
-Our search up to 22 December 2026, not exhaustive, found no other Blend market that does this. Stayput also locks cash first, on its own contracts; its lender bears a take-back. Overdose and Ballast, on Blend, rely on issuer-approved liquidators.
+Our search up to 22 December 2026, not exhaustive, found no other Blend market that does this. Stayput also locks cash first, on its own contracts; its lender bears a take-back. Overdose and Ballast, on Blend, rely on issuer-approved liquidators; Ballast locks no cash per loan.
 
 ## Limits
 
