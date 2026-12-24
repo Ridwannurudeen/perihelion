@@ -32,7 +32,10 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
   const actionCtx = ctx.actionCtx;
 
   const [customAddress, setCustomAddress] = useState("");
-  const [customStatus, setCustomStatus] = useState<boolean | null>(null);
+  const [customStatus, setCustomStatus] = useState<{
+    address: string;
+    authorized: boolean | null;
+  }>({ address: "", authorized: null });
   const [customChecking, setCustomChecking] = useState(false);
   const [mintTarget, setMintTarget] = useState(
     ctx.wallet.signersByRole.borrower?.address ?? "",
@@ -45,7 +48,7 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
   const customValid = customIsAccount || customIsContract;
 
   useEffect(() => {
-    setCustomStatus(null);
+    setCustomStatus({ address: trimmedCustom, authorized: null });
     if (!customValid) {
       setCustomChecking(false);
       return;
@@ -54,7 +57,7 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
     setCustomChecking(true);
     void readGatedAuthorization(ctx.deployment, trimmedCustom).then((status) => {
       if (!cancelled) {
-        setCustomStatus(status);
+        setCustomStatus({ address: trimmedCustom, authorized: status });
         setCustomChecking(false);
       }
     });
@@ -120,7 +123,11 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
     const label = customIsAccount
       ? `account ${shortAddress(target, 6, 5)}`
       : `contract ${shortAddress(target, 6, 5)}`;
-    await authorize(target, allow, label, () => setCustomStatus(allow));
+    await authorize(target, allow, label, () =>
+      setCustomStatus((shown) =>
+        shown.address === target ? { ...shown, authorized: allow } : shown,
+      ),
+    );
   };
 
   const handleMint = async (event: FormEvent) => {
@@ -342,7 +349,7 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
             customChecking ? (
               <Spinner label="Checking…" />
             ) : (
-              <AuthPill status={customStatus} />
+              <AuthPill status={customStatus.authorized} />
             )
           ) : null}
         </div>
