@@ -32,7 +32,10 @@ and does not repay debt left on Blend's backstop, so it does not prevent a
 
 The cover lists its loans in opening order through
 `cover.loan_at(index) -> Option<Address>`, which returns `None` past the last
-loan. The keeper asks `loan_at(0)`, `loan_at(1)`, ... until the first `None`.
+loan. The keeper reads the storage entries behind it with `getLedgerEntries`,
+200 per call, and asks `loan_at` about the first one the RPC does not return,
+so only `None` ends the list. The list only grows, so `watch` keeps it in
+memory and each later cycle asks only past the last loan it knows.
 Each loan escrow's address is derived by the cover from `sha256(XDR([buyer,
 buyer_counter]))`, where `buyer_counter` is that buyer's own persistent counter
 starting at 0. Another buyer's loan never changes a buyer's next address.
@@ -215,7 +218,7 @@ KEEPER_NETWORK=testnet KEEPER_DEPLOYMENT=config.testnet-fresh.example.json \
 The covered market has been live on public testnet since 23 December 2026. `config.testnet-fresh.example.json` holds its addresses, the same ones as in [docs/testnet/covered-market.md](../docs/testnet/covered-market.md). Do not use `deployments/testnet.json` here: it describes the older pool, which has no cover and cannot run a covered loan.
 
 `npm run once` runs one cycle and exits non-zero on a cycle-level error (RPC
-failure, failed send, degraded redemption reads, or a failed post-action
+failure, an incomplete loan list, failed send, degraded redemption reads, or a failed post-action
 orphan re-read); expected contract simulation rejections are normal safe skips.
 `npm run watch` repeats on the interval, logs and continues after a failed
 cycle, and stops cleanly on SIGINT/SIGTERM. A simulation rejection is never a
@@ -224,12 +227,19 @@ transactions whose receipts were checked on chain. The keeper is not deployed
 on testnet.
 
 **When a read fails.** The keeper never acts on a loan it could not
-read in full: a failed read of the loan list or the ledger ends the cycle, and a
-failed read of one loan skips that loan and defers redemptions. The next cycle starts
-after the watch interval (15 seconds by default) and reads everything again, so
-a loan that falls due during a failed cycle is settled by the first later cycle
-that can read it. The log line names the reason, for example
-`cycle failed: fetch failed: connect ETIMEDOUT <address>:443`.
+read in full. A failed read of the ledger ends the cycle. A failed read of the
+loan list keeps the loans found so far, acts on those and defers redemptions; the
+next cycle continues the list where it stopped. A failed read of one loan skips
+that loan and defers redemptions. The next cycle starts after the watch interval
+(15 seconds by default), so a loan that falls due during a failed cycle is
+settled by the first later cycle that can read it. The log line names the reason,
+for example `cycle failed: fetch failed: connect ETIMEDOUT <address>:443`.
+
+**Many tiny loans.** Any two accounts can open a loan with a very small reserve,
+and it stays in the list after it is cancelled. `watch` reads a cancelled loan
+once; loans that are only funded are read again every cycle, 200 per call. Every
+listed loan still adds lines to the log of each cycle. The list scan after a
+start takes one call per 200 loans, and `once` always starts from nothing.
 
 **Slow connections.** Node gives up on each address of a server after 250 ms,
 which is too short on a slow line. The keeper and the verify and export

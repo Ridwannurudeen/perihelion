@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   readSacAuthorized: vi.fn(),
   executeAction: vi.fn(),
   isEscrow: vi.fn(),
+  readLoanEntries: vi.fn(),
 }));
 
 vi.mock("../src/chain.js", async (importOriginal) => {
@@ -20,6 +21,7 @@ vi.mock("../src/chain.js", async (importOriginal) => {
     createIsEscrowReader: () => mocks.isEscrow,
     createEscrowInstanceReader: () => async () => new Set<string>(),
     createLoanAtIndexReader: () => async () => null,
+    createLoanEntriesReader: () => mocks.readLoanEntries,
     readKeeperState: (...args: Parameters<typeof actual.readKeeperState>) =>
       mocks.readKeeperState(...args),
     readLoanStates: (...args: Parameters<typeof actual.readLoanStates>) =>
@@ -129,6 +131,7 @@ describe("keeper cycle", () => {
     mocks.readSacAuthorized.mockReset().mockResolvedValue(true);
     mocks.executeAction.mockReset();
     mocks.isEscrow.mockReset().mockResolvedValue(false);
+    mocks.readLoanEntries.mockReset().mockResolvedValue([]);
   });
 
   it("defers_completion_until_known_orphans_are_synced", async () => {
@@ -219,6 +222,44 @@ describe("keeper cycle", () => {
     const text = lines.join("\n");
     expect(text).toContain("skipped=deferred");
     expect(text).toContain(`loans could not be read, so their orphans are unknown: ${ESCROW}`);
+  });
+
+  it("settles the loans it knows and defers redemptions when the loan list cannot be read", async () => {
+    const due = loan({
+      status: "Open",
+      maturity: 900_000n,
+      cashBalance: 1_000n,
+      outstanding: 975n,
+    });
+    mocks.readLoanEntries
+      .mockResolvedValueOnce([ESCROW, null])
+      .mockRejectedValueOnce(new Error("HTTP 429"));
+    mocks.readKeeperState.mockImplementation(async (_options: unknown, escrows: string[]) =>
+      keeperState({
+        loans: escrows.includes(ESCROW) ? [due] : [],
+        redeemRequests: [READY_REDEEM],
+      }),
+    );
+    mocks.readLoanStates.mockResolvedValue([loan({ outstanding: 0n, noteCollateral: 0n })]);
+    const executed: string[] = [];
+    mocks.executeAction.mockImplementation(async (action: KeeperAction): Promise<ActionOutcome> => {
+      executed.push(action.kind);
+      return { status: "sent", action, hash: "a".repeat(64), ledger: 42, simulationOk: true };
+    });
+
+    const lines: string[] = [];
+    const shared = runtime(lines);
+    await runCycle(shared);
+    expect(executed).toEqual(["settle", "complete_redeem"]);
+
+    executed.length = 0;
+    const report = await runCycle(shared);
+    expect(executed).toEqual(["settle"]);
+    expect(mocks.readLoanEntries.mock.calls).toEqual([[0], [1]]);
+    expect(report.errors).toEqual(["loan list read failed at index 1: HTTP 429"]);
+    const text = lines.join("\n");
+    expect(text).toContain("ERROR loan list read failed at index 1: HTTP 429");
+    expect(text).toContain('skipped=deferred reason="the loan list is incomplete');
   });
 
   it("leaves a ready redemption eligible when a capped settle is skipped for insufficient top-up", async () => {

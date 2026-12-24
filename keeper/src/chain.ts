@@ -26,10 +26,12 @@ import { errorMessage } from "./logger.js";
 export interface LoanReadMemory {
   /** Settled escrows with no outstanding NOTE, cached across cycles. */
   closed: Map<string, LoanState>;
+  /** Escrows in the cover's loan list, in opening order, kept across cycles. */
+  indexed: string[];
 }
 
 export function createLoanReadMemory(): LoanReadMemory {
-  return { closed: new Map() };
+  return { closed: new Map(), indexed: [] };
 }
 
 export interface ChainReadOptions {
@@ -154,6 +156,43 @@ export function createLoanAtIndexReader(
       );
     }
     return escrow;
+  };
+}
+
+function loanEntryLedgerKey(cover: string, index: number): xdr.LedgerKey {
+  return xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(cover).toScAddress(),
+      key: xdr.ScVal.scvVec([
+        xdr.ScVal.scvSymbol("Loan"),
+        xdr.ScVal.scvU64(new xdr.Uint64(BigInt(index))),
+      ]),
+      durability: xdr.ContractDataDurability.persistent(),
+    }),
+  );
+}
+
+/**
+ * Read the cover's `Key::Loan(index)` entries, the ones loan_at returns, in one
+ * call for the 200 indexes from `first` on. Null marks an entry not returned.
+ */
+export function createLoanEntriesReader(
+  rpcUrl: string,
+  cover: string,
+): (first: number) => Promise<Array<string | null>> {
+  const server = new Server(rpcUrl, { allowHttp: rpcUrl.startsWith("http://") });
+  return async (first) => {
+    const keys = Array.from({ length: MAX_LEDGER_KEYS_PER_READ }, (_, offset) =>
+      loanEntryLedgerKey(cover, first + offset),
+    );
+    const response = await server.getLedgerEntries(...keys);
+    const escrows = new Map(
+      response.entries.map((entry) => [
+        entry.key.toXDR("base64"),
+        Address.fromScVal(entry.val.contractData().val()).toString(),
+      ]),
+    );
+    return keys.map((key) => escrows.get(key.toXDR("base64")) ?? null);
   };
 }
 

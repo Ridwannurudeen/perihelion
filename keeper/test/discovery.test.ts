@@ -105,6 +105,98 @@ describe("discoverLoans", () => {
     expect(result.probes).toBe(10_002);
   });
 
+  function numbered(count: number): string[] {
+    return Array.from({ length: count }, (_, index) => {
+      const bytes = Buffer.alloc(32, 0);
+      bytes.writeUInt32BE(index + 1, 28);
+      return StrKey.encodeContract(bytes);
+    });
+  }
+
+  it("reads the list in batches and later asks only past the last known loan", async () => {
+    const loans = numbered(450);
+    const known: string[] = [];
+    const batches: number[] = [];
+    const single: number[] = [];
+    const cycle = () =>
+      discoverLoans({
+        cover: COVER,
+        known,
+        readLoanEntries: async (first) => {
+          batches.push(first);
+          return Array.from({ length: 200 }, (_, offset) => loans[first + offset] ?? null);
+        },
+        loanAt: async (index) => {
+          single.push(index);
+          return loans[index] ?? null;
+        },
+        isEscrow: async () => false,
+      });
+    expect((await cycle()).indexedEscrows).toEqual(loans);
+    expect(batches).toEqual([0, 200, 400]);
+    expect(single).toEqual([450]);
+
+    batches.length = 0;
+    single.length = 0;
+    loans.push(contract(9));
+    const second = await cycle();
+    expect(second.indexedEscrows).toEqual(loans);
+    expect(batches).toEqual([450]);
+    expect(single).toEqual([451]);
+    expect(second.probes).toBe(2);
+  });
+
+  it("asks loan_at for an entry the batch does not return instead of ending the list", async () => {
+    const loans = numbered(5);
+    const result = await discoverLoans({
+      cover: COVER,
+      readLoanEntries: async (first) =>
+        Array.from({ length: 200 }, (_, offset) =>
+          first + offset === 2 ? null : (loans[first + offset] ?? null),
+        ),
+      loanAt: async (index) => loans[index] ?? null,
+      isEscrow: async () => false,
+    });
+    expect(result.indexedEscrows).toEqual(loans);
+  });
+
+  it("keeps the loans it knows when a list read fails and continues there next time", async () => {
+    const loans = numbered(250);
+    const known: string[] = [];
+    const errors: string[] = [];
+    let limited = true;
+    const cycle = () =>
+      discoverLoans({
+        cover: COVER,
+        listedLoans: [contract(7), contract(8)],
+        known,
+        readLoanEntries: async (first) => {
+          if (limited && first === 200) throw new Error("HTTP 429");
+          return Array.from({ length: 200 }, (_, offset) => loans[first + offset] ?? null);
+        },
+        loanAt: async (index) => loans[index] ?? null,
+        isEscrow: async (escrow) => {
+          if (limited && escrow === contract(7)) throw new Error("HTTP 503");
+          return true;
+        },
+        onReadError: (error) => errors.push(error),
+      });
+    const first = await cycle();
+    expect(first.indexedEscrows).toEqual(loans.slice(0, 200));
+    expect(first.listedEscrows).toEqual([contract(8)]);
+    expect(first.ignoredListed).toEqual([]);
+    expect(errors).toEqual([
+      "loan list read failed at index 200: HTTP 429",
+      `listed loan ${contract(7)} could not be checked: HTTP 503`,
+    ]);
+
+    limited = false;
+    const second = await cycle();
+    expect(second.indexedEscrows).toEqual(loans);
+    expect(second.listedEscrows).toEqual([contract(7), contract(8)]);
+    expect(errors).toHaveLength(2);
+  });
+
   it("uses batched escrow instance reads for listed loans when provided", async () => {
     const listed = contract(5);
     const batches: number[] = [];

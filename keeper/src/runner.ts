@@ -3,6 +3,7 @@ import {
   createEscrowInstanceReader,
   createIsEscrowReader,
   createLoanAtIndexReader,
+  createLoanEntriesReader,
   createLoanReadMemory,
   readKeeperState,
   readLoanStates,
@@ -91,13 +92,22 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
     config.cover,
   );
   const readEscrowInstances = createEscrowInstanceReader(config.rpcUrl);
+  const loanMemory = runtime.loanMemory ?? (runtime.loanMemory = createLoanReadMemory());
+  const errors: string[] = [];
   const discovery = await discoverLoans({
     cover: config.cover,
     listedLoans: config.listedLoans,
     isEscrow,
     readEscrowInstances,
     loanAt,
+    readLoanEntries: createLoanEntriesReader(config.rpcUrl, config.cover),
+    known: loanMemory.indexed,
+    onReadError: (error) => {
+      errors.push(error);
+      logger.error(error);
+    },
   });
+  const listComplete = errors.length === 0;
   logger.info(
     `discovery loans=${discovery.escrows.length} indexed=${discovery.indexedEscrows.length} listed=${discovery.listedEscrows.length} ignored=${discovery.ignoredListed.length} probes=${discovery.probes} escrows=${discovery.escrows.join(",") || "none"}`,
   );
@@ -117,13 +127,15 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
     );
     for (const escrow of onlyEscrows) {
       if (!discovery.escrows.includes(escrow)) {
-        logger.warn(`only-escrows ${escrow} is not a loan of this cover`);
+        logger.warn(
+          listComplete
+            ? `only-escrows ${escrow} is not a loan of this cover`
+            : `only-escrows ${escrow} was not found; the loan list is incomplete`,
+        );
       }
     }
   }
 
-  const loanMemory = runtime.loanMemory ?? (runtime.loanMemory = createLoanReadMemory());
-  const errors: string[] = [];
   const readOptions = {
     rpcUrl: config.rpcUrl,
     networkPassphrase: config.networkPassphrase,
@@ -267,10 +279,12 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
   const unread = escrows.filter(
     (escrow) => !state.loans.some((loan) => loan.escrow === escrow),
   );
-  let deferReason: string | null =
-    unread.length > 0
-      ? `loans could not be read, so their orphans are unknown: ${unread.join(", ")}`
-      : null;
+  let deferReason: string | null = null;
+  if (!listComplete) {
+    deferReason = "the loan list is incomplete, so some orphans may be unknown";
+  } else if (unread.length > 0) {
+    deferReason = `loans could not be read, so their orphans are unknown: ${unread.join(", ")}`;
+  }
   if (redeemActions.length > 0 && orphanSensitive.length > 0) {
     const failed = orphanSensitive.filter(({ outcome }) => outcome.status !== "sent");
     if (failed.length > 0) {
