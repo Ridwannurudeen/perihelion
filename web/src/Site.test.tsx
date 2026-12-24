@@ -27,6 +27,7 @@ describe("marketing skip link", () => {
       const html = renderToStaticMarkup(
         createElement(Site, {
           route,
+          sandbox: false,
           children: createElement("p", null, "Body"),
         }),
       );
@@ -60,6 +61,7 @@ describe("marketing skip link", () => {
     const html = renderToStaticMarkup(
       createElement(Site, {
         route: "/",
+        sandbox: false,
         children: createElement("p", null, "Body"),
       }),
     );
@@ -73,10 +75,26 @@ describe("marketing skip link", () => {
       }),
     );
     expect(shown).toContain('href="/try"');
-    expect(shown).toContain('<a class="launch" href="/try">Freeze a loan yourself</a>');
+    expect(shown).toContain('<a class="launch" href="/try">Try to stop a loan</a>');
     const menu = shown.match(/<div id="menu"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
     expect(menu).not.toContain('href="/try"');
     expect(menu).toContain('href="/security#measured"');
     expect((menu.match(/<a /g) ?? []).length).toBeLessThanOrEqual(6);
+  });
+
+  it("gives the sandbox page the same menu, marks it current and leaves its layout to the page", () => {
+    const html = renderToStaticMarkup(
+      createElement(Site, {
+        route: "/try",
+        sandbox: true,
+        children: createElement("main", { id: "content" }, "Sandbox"),
+      }),
+    );
+    expect(html).toContain(
+      '<a class="launch" href="/try" aria-current="page">Try to stop a loan</a>',
+    );
+    expect(html).toContain('<a href="/try" aria-current="page">Try it</a>');
+    expect(html).not.toContain('class="reader"');
+    expect((html.match(/id="content"/g) ?? []).length).toBe(1);
   });
 });

@@ -9,7 +9,9 @@ import {
   parseTitleHistoryForBuild,
   requireEvidenceOnMarket,
   testnetDeploymentForBuild,
+  sandboxMarketsForBuild,
 } from "./site-build";
+import { marketFixture } from "../sandbox/test-support";
 import titleHistory from "../../../deployments/title-history.json";
 import loanFixture from "./fixtures/loan-evidence-local.json";
 import { parseEvidence } from "./evidence";
@@ -281,5 +283,32 @@ describe("release build inputs", () => {
     expect(() => localDeploymentForBuild(true, true)).toThrow(/local\.json/);
     expect(localDeploymentForBuild(false, true)).toBe(false);
     expect(localDeploymentForBuild(true, false)).toBe(true);
+  });
+});
+
+describe("sandbox market files in a build", () => {
+  const files = (testnet: unknown, local: unknown) => (file: string) => {
+    const value = file === "market.testnet.json" ? testnet : local;
+    return value === null ? null : JSON.stringify(value);
+  };
+  const testnet = marketFixture();
+  const local = marketFixture({ network: "local" });
+
+  it("never puts the local market in a public build", () => {
+    expect(Object.keys(sandboxMarketsForBuild(files(testnet, local), true))).toEqual([
+      "market.testnet.json",
+    ]);
+    expect(sandboxMarketsForBuild(files(null, local), true)).toEqual({});
+    expect(Object.keys(sandboxMarketsForBuild(files(null, local), false))).toEqual([
+      "market.local.json",
+    ]);
+  });
+
+  it("stops the build when the public file is broken or holds another network", () => {
+    for (const bad of [{}, local, { ...local, network: "testnet" }]) {
+      expect(() => sandboxMarketsForBuild(files(bad, null), true)).toThrow(
+        /not a complete public testnet market/,
+      );
+    }
   });
 });

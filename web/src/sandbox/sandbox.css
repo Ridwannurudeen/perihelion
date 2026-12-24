@@ -1,0 +1,727 @@
+/* Freeze it yourself sandbox page. It takes the site's palette, type and
+   spacing from landing.css and sits between the site header and footer. */
+
+.sandbox {
+  --sb-paper: #fff;
+  --sb-paper-deep: #f0eee8;
+  --sb-ink-soft: #48443f;
+  --sb-rule-strong: #bbb6ae;
+  --sb-accent-deep: #93290f;
+  --sb-accent-soft: #ffede6;
+  --sb-green: #176444;
+  --sb-green-soft: #eaf4ee;
+  --sb-amber: #805009;
+  --sb-amber-soft: #fff4df;
+  --sb-rust: #9b2534;
+  --sb-rust-soft: #ffeded;
+  --sb-mono: "IBM Plex Mono", ui-monospace, monospace;
+  display: grid;
+  gap: 18px;
+  padding-bottom: 72px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.sandbox > * {
+  min-width: 0;
+}
+
+.sandbox-hero {
+  padding-block: clamp(20px, 2.4vw, 36px) 18px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.sandbox-hero h1 {
+  max-width: 24ch;
+  font-size: clamp(1.8rem, 3.6vw, 3.1rem);
+  line-height: 1.05;
+}
+
+.sandbox-hero p {
+  margin-top: 12px;
+  font-size: clamp(1rem, 1.3vw, 1.2rem);
+}
+
+.sandbox-hero .reader-orbit {
+  width: min(22%, 260px);
+}
+
+.sandbox :is(h1, h2, h3) {
+  margin: 0;
+}
+
+.sandbox ul {
+  padding: 0;
+  list-style: none;
+  font-weight: inherit;
+}
+
+.sandbox ul li {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font-weight: 400;
+}
+
+.sandbox a {
+  display: inline;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.sandbox a:hover {
+  color: var(--sb-accent-deep);
+}
+
+.sandbox code {
+  font-family: var(--sb-mono);
+  font-size: 0.84em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--sb-paper-deep);
+  color: var(--ink);
+}
+
+.sandbox button {
+  font: inherit;
+}
+
+.sandbox input {
+  font: inherit;
+  color: inherit;
+}
+
+/* ---------------------------------------------------------------- meta */
+
+.sandbox-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  font-size: 0.9rem;
+}
+
+.sandbox-network {
+  color: var(--accent);
+}
+
+.sandbox .sandbox-intro {
+  color: var(--ink);
+  font-size: 1.2rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+/* ---------------------------------------------------------------- cards */
+
+.sandbox-card,
+.sandbox-alert {
+  display: grid;
+  gap: 10px;
+  padding: 24px;
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  background: var(--sb-paper);
+}
+
+.sandbox-card h2,
+.sandbox-alert h2 {
+  font-size: 1.35rem;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.sandbox-alert-warn {
+  border-color: #e7c98f;
+  background: var(--sb-amber-soft);
+}
+
+.sandbox-alert-error {
+  border-color: #e3b3ba;
+  background: var(--sb-rust-soft);
+}
+
+.sandbox-alert-info {
+  border-color: #e7c4b8;
+  background: var(--sb-accent-soft);
+  color: var(--ink);
+}
+
+.sandbox-muted {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.sandbox-error {
+  color: var(--sb-rust);
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------ comparison */
+
+.sandbox-center {
+  display: grid;
+  gap: 14px;
+}
+
+.sandbox-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.sandbox-columns-takeback {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.loan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 24px;
+  border-radius: 16px;
+  border: 1px solid var(--sb-rule-strong);
+  background: var(--sb-paper);
+  transition:
+    border-color 180ms ease,
+    background 180ms ease;
+}
+
+.sandbox h2.loan-title {
+  margin: 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink);
+  font-size: 1.02rem;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  font-weight: 650;
+}
+
+.loan-card[data-state="frozen"] {
+  border-color: #c58b25;
+  background: #fffbf2;
+}
+
+.loan-card[data-state="refused"] {
+  border-color: var(--sb-rust);
+  background: var(--sb-rust-soft);
+}
+
+.loan-card[data-state="closed"] {
+  border-color: var(--sb-green);
+  background: var(--sb-green-soft);
+}
+
+.loan-badge {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--sb-rule-strong);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.loan-badge-idle {
+  color: var(--muted);
+  background: var(--sb-paper-deep);
+}
+
+.loan-badge-open {
+  color: var(--sb-green);
+  background: var(--sb-green-soft);
+  border-color: #a9cdb8;
+}
+
+.loan-badge-frozen {
+  color: var(--sb-amber);
+  background: var(--sb-amber-soft);
+  border-color: #d9b46a;
+}
+
+.loan-tag {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.loan-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0;
+  font-size: clamp(2rem, 4.2vw, 3.25rem);
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+
+.sandbox svg.loan-result-icon {
+  display: inline-block;
+  flex: none;
+  max-width: none;
+  margin: 0;
+  width: 0.72em;
+  width: 1cap;
+  height: 0.72em;
+  height: 1cap;
+}
+
+.loan-result-refused .loan-result-icon {
+  color: var(--sb-rust);
+}
+
+.loan-result-closed .loan-result-icon,
+.loan-result-neutral .loan-result-icon {
+  color: var(--sb-green);
+}
+
+.loan-result-refused {
+  color: var(--sb-rust);
+}
+
+.loan-result-closed {
+  color: var(--sb-green);
+}
+
+.loan-result-neutral {
+  color: var(--sb-green);
+}
+
+.loan-line {
+  text-wrap: pretty;
+  color: var(--sb-ink-soft);
+  font-size: 0.95rem;
+  line-height: 1.45;
+}
+
+.sandbox-direct-note {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.sandbox-takeback {
+  padding: 12px 15px;
+  border-left: 3px solid var(--accent);
+  background: var(--sb-accent-soft);
+  border-radius: 0 10px 10px 0;
+  color: var(--sb-ink-soft);
+  font-size: 0.92rem;
+}
+
+.sandbox .sandbox-started-text {
+  margin-top: 10px;
+  color: var(--sb-ink-soft);
+  font-size: 0.9rem;
+}
+
+/* ---------------------------------------------------------------- action */
+
+/* State on the left, the visitor's buttons on the right. */
+.sandbox-action {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 18px 48px;
+  align-items: center;
+}
+
+.sandbox-action > :not(.sandbox-action-state, .sandbox-action-controls) {
+  grid-column: 1 / -1;
+}
+
+.sandbox-action-state,
+.sandbox-action-controls {
+  display: grid;
+  gap: 8px;
+}
+
+.sandbox .sandbox-action-state h2 {
+  font-size: clamp(1.45rem, 2.5vw, 2.1rem);
+  line-height: 1.15;
+}
+
+.sandbox-action-state > p:not(.sandbox-muted) {
+  color: var(--sb-ink-soft);
+  font-size: 1.05rem;
+}
+
+.sandbox-due {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.sandbox-main-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.sandbox-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.sandbox-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  border: 1px solid var(--sb-ink-soft);
+  background: var(--sb-paper);
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 0.95rem;
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+
+.sandbox-button:hover:not(:disabled) {
+  border-color: var(--sb-accent-deep);
+  color: var(--sb-accent-deep);
+}
+
+.sandbox-button:disabled {
+  background: var(--sb-paper-deep);
+  border-color: var(--sb-rule-strong);
+  color: #4a4540;
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.sandbox-button-main {
+  min-height: 52px;
+  padding: 12px 28px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+
+.sandbox-button-main:hover:not(:disabled) {
+  border-color: var(--sb-accent-deep);
+  background: var(--sb-accent-deep);
+  color: #fff;
+}
+
+.sandbox-button-main:disabled {
+  border-color: var(--sb-rule-strong);
+  background: var(--sb-paper-deep);
+  color: #4a4540;
+}
+
+.sandbox-button-quiet {
+  border-color: var(--sb-rule-strong);
+  background: transparent;
+}
+
+.sandbox-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 20px;
+}
+
+.sandbox-link-button {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  min-height: 32px;
+  color: var(--sb-accent-deep);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.sandbox-link-button:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.sandbox-link-button:disabled {
+  color: var(--muted);
+  text-decoration: none;
+  cursor: not-allowed;
+}
+
+.sandbox-import {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--sb-rule-strong);
+}
+
+.sandbox-label {
+  font-size: 0.76rem;
+  letter-spacing: 0.04em;
+  color: var(--sb-ink-soft);
+}
+
+.sandbox-import-row,
+.sandbox-share-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sandbox-import-row input,
+.sandbox-share-row input {
+  flex: 1 1 240px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid var(--sb-rule-strong);
+  border-radius: 10px;
+  background: var(--sb-paper);
+  font-family: var(--sb-mono);
+  font-size: 0.82rem;
+}
+
+.sandbox-share {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--sb-rule-strong);
+}
+
+.loan-card .sandbox-button {
+  align-self: flex-start;
+}
+
+/* ------------------------------------------------------------ outcome */
+
+.sandbox-close-one {
+  font-weight: 700;
+}
+
+.sandbox-whopaid {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--sb-paper);
+}
+
+.sandbox-whopaid h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.sandbox-parties {
+  display: grid;
+  gap: 8px;
+}
+
+.sandbox-parties > div {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+}
+
+.sandbox-parties dt {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.sandbox-parties dd {
+  color: var(--sb-ink-soft);
+  font-size: 0.94rem;
+}
+
+.sandbox-cash {
+  display: grid;
+  gap: 5px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--sb-rule-strong);
+}
+
+.sandbox-cash p {
+  color: var(--sb-ink-soft);
+  font-size: 0.9rem;
+}
+
+.sandbox-cash strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+/* --------------------------------------------------------------- details */
+
+.sandbox-board {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px 28px;
+  align-items: baseline;
+}
+
+.sandbox-details {
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+  font-size: 0.88rem;
+  color: var(--sb-ink-soft);
+}
+
+.sandbox-details > summary {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--sb-ink-soft);
+}
+
+.sandbox-details > summary:hover {
+  color: var(--sb-accent-deep);
+}
+
+.sandbox-details[open] > summary {
+  margin-bottom: 8px;
+}
+
+.sandbox-details > p {
+  margin-top: 4px;
+}
+
+.sandbox-read-list {
+  padding-left: 18px;
+  list-style: disc;
+  display: grid;
+  gap: 4px;
+  color: var(--sb-ink-soft);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.sandbox-read-list li {
+  display: list-item;
+  padding-left: 2px;
+}
+
+.sandbox-read-list li::marker {
+  color: var(--accent);
+}
+
+.sandbox-tx-list {
+  display: grid;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.sandbox-tx {
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.sandbox-tx-label {
+  color: var(--sb-ink-soft);
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------- phone */
+
+@media (max-width: 720px) {
+  .sandbox {
+    gap: 14px;
+    padding-bottom: 40px;
+  }
+
+  .sandbox-hero {
+    padding-block: 18px 14px;
+  }
+
+  .sandbox-meta {
+    font-size: 0.82rem;
+  }
+
+  /* Once a loan is open, the button and both loans fit on one screen. */
+  .sandbox-compact .sandbox-hero {
+    padding-block: 10px;
+  }
+
+  .sandbox-compact .sandbox-hero h1 {
+    font-size: 1.2rem;
+  }
+
+  .sandbox-compact .sandbox-hero .reader-orbit,
+  .sandbox-compact .sandbox-meta > :not(.sandbox-network),
+  .sandbox-compact .sandbox-intro {
+    display: none;
+  }
+
+  .sandbox .sandbox-intro {
+    font-size: 1.05rem;
+  }
+
+  .sandbox-card,
+  .sandbox-alert {
+    padding: 18px;
+  }
+
+  .sandbox-action {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .sandbox-board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Keep the two results side by side on a phone. */
+  .sandbox-columns {
+    gap: 8px;
+  }
+
+  .loan-card {
+    padding: 14px 12px;
+  }
+
+  .sandbox h2.loan-title {
+    font-size: 0.92rem;
+  }
+
+  .loan-result {
+    gap: 5px;
+    font-size: clamp(1.4rem, 7.6vw, 2.25rem);
+  }
+
+  .loan-line {
+    font-size: 0.86rem;
+  }
+
+  .sandbox-main-row,
+  .sandbox-import-row,
+  .sandbox-share-row {
+    display: grid;
+  }
+
+  .sandbox-parties > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1px;
+  }
+}

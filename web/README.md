@@ -66,12 +66,16 @@ to turn on the footer source link.
 
 The build emits one `index.html` per route and a `404.html` page. `_redirects`
 lists every route explicitly and has no catch-all rewrite. The `/try` judge
-sandbox is built only when `src/sandbox/Sandbox.tsx`, its stylesheet and its market
-data file (`market.testnet.json` for release builds, or `market.local.json` for
-local builds) exist; until then no `/try` page or link is published. The site
-has one main menu with at most six entries; the black header button leads to the
-loan evidence and is not repeated in the menu, the rest of the routes link from
-the footer, and each share image is labelled with its
+sandbox is built only when its market file exists in `src/sandbox/`:
+`market.testnet.json`, written by `scripts/sandbox/deploy.sh` and committed, or
+`market.local.json` for local work. A local file never enters a release build or
+a build with `SITE_URL` set, and its page and links open only on a local address,
+so without the testnet file no `/try` page or link is published. With it, the
+black header button and the first home page button lead to the sandbox, and the
+build serves the file at `/deployments/sandbox.json` for the release check. The
+site has one main menu with at most six entries; the black header button leads to the
+loan evidence otherwise and is not repeated in the menu, the rest of the
+routes link from the footer, and each share image is labelled with its
 page heading.
 
 Fixture builds for visual review only live in `web/test-fixtures/`.
@@ -207,6 +211,19 @@ does not pass the schema, a missing or invalid `testnet.json` (or `fresh.json` w
 market files without `MARKET=fresh` or `MARKET=testnet`, a
 `title-history.json` that exists but does not parse, or any non-empty
 `RELEASE_BUILD` value other than `1`.
+
+### Sandbox page browser test
+
+`e2e/sandbox.spec.ts` drives the `/try` page in a real browser against an
+in-memory stand-in for the network (`e2e/sandbox-chain.ts`), so it needs no
+container and sends nothing. It shows how the page behaves, not what the
+contracts do; those are tested in `../sandbox-gates`.
+
+```bash
+cp test-fixtures/sandbox-market.local.json src/sandbox/market.local.json
+npm run e2e -- e2e/sandbox.spec.ts
+rm src/sandbox/market.local.json
+```
 
 ### End-to-end run against the local network
 

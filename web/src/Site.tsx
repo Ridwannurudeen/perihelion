@@ -7,6 +7,7 @@ import {
   type Route,
 } from "./routes";
 import { LogoMark } from "./components/icons";
+import { ReaderOrbit } from "./components/ReaderOrbit";
 import { sandboxAvailable } from "./lib/site-features";
 import { embeddedEvidence, parseEvidence } from "./lib/evidence";
 import {
@@ -38,29 +39,7 @@ function Reader({ route, children }: { route: Article; children: ReactNode }) {
   return (
     <main className="reader" id="content" tabIndex={-1}>
       <header>
-        <svg className="reader-orbit" viewBox="0 0 360 220" aria-hidden="true">
-          <g transform="translate(180 110) rotate(-23)">
-            <circle r="61" fill="#ed491c" />
-            {[36, 52, 68, 84].map((ry) => (
-              <ellipse
-                className="rail"
-                pathLength="1"
-                key={ry}
-                rx="179"
-                ry={ry}
-                stroke="#958c7c"
-                fill="none"
-              />
-            ))}
-            <path
-              d="M-59 34 Q0 38 59 34 M-59 49 Q0 55 59 49"
-              stroke="#fff4dd"
-              fill="none"
-            />
-            <circle r="16" cx="118" cy="51" fill="#201e1b" />
-            <circle r="6" cx="-135" cy="-55" fill="#be3516" />
-          </g>
-        </svg>
+        <ReaderOrbit />
         <h1>{title}</h1>
         <p>
           <Inline text={intro} />
@@ -140,7 +119,7 @@ export function Site({
   children,
   sandbox = sandboxAvailable(),
 }: {
-  route: Exclude<Route, "/app" | "/try"> | null;
+  route: Exclude<Route, "/app"> | null;
   children: ReactNode;
   sandbox?: boolean;
 }) {
@@ -233,13 +212,17 @@ export function Site({
               </a>
             ))}
           </div>
-          <a className="launch" href={main.href}>
+          <a
+            className="launch"
+            href={main.href}
+            aria-current={current(main.href) ? "page" : undefined}
+          >
             {main.label}
           </a>
         </nav>
       </header>
-      {route && route !== "/" ? (
-        <Reader route={route as Article}>{children}</Reader>
+      {route && route !== "/" && route !== "/try" ? (
+        <Reader route={route}>{children}</Reader>
       ) : (
         children
       )}

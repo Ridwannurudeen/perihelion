@@ -241,9 +241,11 @@ export default function Landing({
           <p className="intro-note">
             {publicLoans > 0
               ? "Real runs on Stellar testnet. Test assets, no real money."
-              : marketFile === "fresh.json"
-                ? "Live market on Stellar testnet. No covered loan there yet. No real money."
-                : "Parts are live on Stellar testnet. No covered loan there yet. No real money."}
+              : sandboxReady
+                ? "The sandbox runs covered loans with test money. Our main testnet market has none yet."
+                : marketFile === "fresh.json"
+                  ? "Live market on Stellar testnet. No covered loan there yet. No real money."
+                  : "Parts are live on Stellar testnet. No covered loan there yet. No real money."}
           </p>
         </div>
         <Orbit />

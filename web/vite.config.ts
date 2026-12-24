@@ -26,12 +26,15 @@ import {
   parseReleaseBuildFlag,
   parseTitleHistoryForBuild,
   requireEvidenceOnMarket,
+  sandboxMarketsForBuild,
   testnetDeploymentForBuild,
 } from "./src/lib/site-build.ts";
 
 const LOAN_EVIDENCE_PATH = process.env.LOAN_EVIDENCE_FILE
   ? path.resolve(process.env.LOAN_EVIDENCE_FILE)
   : fileURLToPath(new URL("../deployments/loan-evidence.json", import.meta.url));
+const sandboxPath = (file: string) =>
+  fileURLToPath(new URL(`./src/sandbox/${file}`, import.meta.url));
 const deploymentPath = (file: string) =>
   fileURLToPath(new URL(`../deployments/${file}`, import.meta.url));
 const RELEASE =
@@ -62,6 +65,8 @@ const DEPLOYMENT_ROUTES: Record<string, string> = {
   "/deployments/title-history.json": fileURLToPath(
     new URL("../deployments/title-history.json", import.meta.url),
   ),
+  // The sandbox has its own contracts; the release check reads them here.
+  "/deployments/sandbox.json": sandboxPath("market.testnet.json"),
 };
 
 function readDeployment(route: string): Buffer | null {
@@ -324,13 +329,14 @@ function currentGitCommit(): string {
 
 export default defineConfig(async ({ command }) => {
   const release = RELEASE;
-  const sandboxDir = fileURLToPath(new URL("./src/sandbox", import.meta.url));
-  const sandboxMarket = release
-    ? existsSync(path.join(sandboxDir, "market.testnet.json"))
-    : existsSync(path.join(sandboxDir, "market.testnet.json")) ||
-      existsSync(path.join(sandboxDir, "market.local.json"));
+  const sandboxMarkets = sandboxMarketsForBuild(
+    (file) =>
+      existsSync(sandboxPath(file)) ? readFileSync(sandboxPath(file), "utf8") : null,
+    release || Boolean(process.env.SITE_URL || process.env.CF_PAGES_URL),
+  );
   const sandboxAvailable =
-    sandboxMarket && existsSync(path.join(sandboxDir, "Sandbox.tsx"));
+    "market.testnet.json" in sandboxMarkets ||
+    ("market.local.json" in sandboxMarkets && "local");
   const localDeployment = localDeploymentForBuild(
     existsSync(DEPLOYMENT_ROUTES["/deployments/local.json"]!),
     release,
@@ -388,6 +394,7 @@ export default defineConfig(async ({ command }) => {
       command === "serve" || localDeployment,
     ),
     __SANDBOX_AVAILABLE__: JSON.stringify(sandboxAvailable),
+    __SANDBOX_MARKETS__: JSON.stringify(sandboxMarkets),
     __PRICE_PANEL_FIXTURE__: JSON.stringify(pricePanelFixture),
     __MARKET_FILE__: JSON.stringify(MARKET_FILE),
     __DEPLOYMENT_FILE__: JSON.stringify(deploymentSource),
@@ -399,7 +406,7 @@ export default defineConfig(async ({ command }) => {
       command,
       release,
       buildInfo,
-      sandbox: sandboxAvailable,
+      sandbox: sandboxAvailable !== false,
     }),
   ],
   };

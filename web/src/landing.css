@@ -1262,11 +1262,6 @@ footer [aria-current] {
 .status-earlier[open] summary {
   padding-bottom: 8px;
 }
-/* The sandbox stylesheet sets button color: inherit with higher specificity
-   than its main button rule; keep the main button text white on its accent. */
-.sandbox .sandbox-button-main:not(:disabled) {
-  color: #fff;
-}
 .page-caveats {
   font-size: 0.92rem;
   color: var(--muted);

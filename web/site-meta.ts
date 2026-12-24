@@ -10,6 +10,7 @@ import { shareCard } from "./src/share.ts";
 import { isLoopbackHost } from "./src/lib/loopback.ts";
 import { LANDING_HEADLINE, bootShellHtml } from "./src/boot.ts";
 import { buildReleaseMarker, type ReleaseMarkerInput } from "./src/lib/site-build.ts";
+import { HEADING } from "./src/sandbox/copy.ts";
 
 export interface SiteMetaOptions {
   /** True for a release build: a public SITE_URL/CF_PAGES_URL is required. */
@@ -17,7 +18,7 @@ export interface SiteMetaOptions {
   command?: "serve" | "build";
   /** Commit, market and contract ids recorded in .release-build.json. */
   buildInfo?: Omit<ReleaseMarkerInput, "origin">;
-  /** True only when the judge sandbox data file and page exist. */
+  /** True only when this build embeds a sandbox market. */
   sandbox?: boolean;
 }
 
@@ -112,7 +113,12 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
           const { title, description, image } = metadata(path);
           const canonical =
             path === "/" ? `${origin ?? ""}/` : `${origin ?? ""}${path}`;
-          const headline = path === "/" ? LANDING_HEADLINE : allRoutes[path][1];
+          const headline =
+            path === "/"
+              ? LANDING_HEADLINE
+              : path === "/try"
+                ? HEADING
+                : allRoutes[path][1];
           const shell = bootShellHtml(headline);
           if (!template.includes('data-boot')) {
             throw new Error("Built index.html is missing the boot shell");

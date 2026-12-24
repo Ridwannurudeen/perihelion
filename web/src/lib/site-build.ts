@@ -7,6 +7,7 @@ import { parseDeploymentText, type Deployment } from "./deployment";
 import { parseEvidence } from "./evidence";
 import { CLOCK_SKEW_MS, parseLoanEvidence } from "./loan-evidence";
 import { parseTitleHistory } from "./title";
+import { parseMarketConfig, type MarketConfig } from "../sandbox/market";
 
 export function parseReleaseBuildFlag(value: string | undefined): boolean {
   const trimmed = value?.trim() ?? "";
@@ -337,4 +338,31 @@ export function localDeploymentForBuild(
     );
   }
   return hasLocal;
+}
+
+/**
+ * The sandbox markets this build embeds, by file name. A public build never
+ * carries the local one, so local hashes cannot reach a public page.
+ */
+export function sandboxMarketsForBuild(
+  read: (file: string) => string | null,
+  publicBuild: boolean,
+): Record<string, MarketConfig> {
+  const markets: Record<string, MarketConfig> = {};
+  const testnet = read("market.testnet.json");
+  if (testnet !== null) {
+    const market = parseMarketConfig(JSON.parse(testnet));
+    if (market?.network !== "testnet") {
+      throw new Error(
+        "web/src/sandbox/market.testnet.json is not a complete public testnet market. Fix or remove it before a build.",
+      );
+    }
+    markets["market.testnet.json"] = market;
+  }
+  const local = publicBuild ? null : read("market.local.json");
+  if (local !== null) {
+    const market = parseMarketConfig(JSON.parse(local));
+    if (market?.network === "local") markets["market.local.json"] = market;
+  }
+  return markets;
 }

@@ -1,5 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import {
+  TESTNET_FRIENDBOT_URL,
+  TESTNET_HORIZON_URL,
+  TESTNET_RPC_URL,
+} from "./sandbox/market";
 
 const CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://soroban-testnet.stellar.org https://horizon-testnet.stellar.org https://friendbot.stellar.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
@@ -29,6 +34,13 @@ describe("security headers", () => {
     for (const [name, value] of SECURITY_HEADERS) {
       expect(readme).toContain(`${name}: ${value}`);
       expect(readme).toContain(`${name} "${value}" always;`);
+    }
+  });
+
+  it("lets the sandbox reach every testnet service it uses", () => {
+    const connect = /connect-src ([^;]*)/.exec(CSP)?.[1]?.split(" ") ?? [];
+    for (const url of [TESTNET_RPC_URL, TESTNET_HORIZON_URL, TESTNET_FRIENDBOT_URL]) {
+      expect(connect).toContain(url);
     }
   });
 });

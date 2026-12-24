@@ -12,6 +12,9 @@ import os from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 
+// The site has a /try page only with the sandbox's public market file.
+const sandboxDeployed = existsSync(path.resolve("src/sandbox/market.testnet.json"));
+
 async function serveDirectory(root: string): Promise<{ url: string; server: Server }> {
   const types: Record<string, string> = {
     ".html": "text/html; charset=utf-8",
@@ -121,6 +124,7 @@ test("public navigation reaches real routes, sections and deployment files", asy
     "/docs",
     "/status",
     "/app",
+    ...(sandboxDeployed ? ["/try"] : []),
   ];
   const ids = new Map<string, string[]>();
   const links = new Set<string>();
@@ -163,7 +167,8 @@ test("public navigation reaches real routes, sections and deployment files", asy
       await expect(
         page.locator('meta[name="twitter:image"]'),
       ).toHaveAttribute("content", ogImage ?? "");
-      expect(
+      // The sandbox signs transactions, so it is the one page here that loads the SDK.
+      if (path !== "/try") expect(
         await page.evaluate(() =>
           performance
             .getEntriesByType("resource")
@@ -258,11 +263,14 @@ test("phone menu opens and closes with keyboard and touch", async ({ browser }) 
   const links = await menuBox.locator("a").count();
   expect(links).toBeLessThanOrEqual(6);
   // The black header button carries the main link, so the menu does not repeat it.
-  await expect(menuBox.locator('a[href="/security#measured"]')).toHaveCount(0);
-  await expect(page.locator("header a.launch")).toHaveAttribute(
+  const launch = page.locator("header a.launch");
+  await expect(launch).toHaveAttribute(
     "href",
-    /^\/(app\?loan=frozen|security#measured)$/,
+    sandboxDeployed ? "/try" : /^\/(app\?loan=frozen|security#measured)$/,
   );
+  await expect(
+    menuBox.locator(`a[href="${await launch.getAttribute("href")}"]`),
+  ).toHaveCount(0);
   await context.close();
 });
 

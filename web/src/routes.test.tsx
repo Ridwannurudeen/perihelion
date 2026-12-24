@@ -5,12 +5,14 @@ import {
   documentTitle,
   loanEvidenceMeta,
   metadata,
+  pages,
   resolveRoute,
   routes,
   shareLabel,
   type Route,
 } from "./routes";
 import { Inline } from "./Inline";
+import { HONEST_LINE } from "./sandbox/copy";
 
 it("keeps console aliases on home and isolates public routes", () => {
   const route = (path: string) =>
@@ -36,9 +38,11 @@ it("keeps console aliases on home and isolates public routes", () => {
 it("adds the sandbox page and its title and share image only with its data file", () => {
   expect(Object.keys(availableRoutes(false))).not.toContain("/try");
   expect(Object.keys(availableRoutes(true))).toContain("/try");
-  expect(metadata("/try").title).toBe("Freeze it yourself · Perihelion");
+  expect(Object.keys(pages)).not.toContain("/try");
+  expect(metadata("/try").title).toBe("Try to stop a loan · Perihelion");
+  expect(metadata("/try").description).toContain(HONEST_LINE);
   expect(metadata("/try").image).toBe("/share/try.png");
-  expect(shareLabel("/try")).toBe("Freeze it yourself");
+  expect(shareLabel("/try")).toBe("Try to stop a loan");
 });
 
 it("gives every page a title and share image that name the page", () => {

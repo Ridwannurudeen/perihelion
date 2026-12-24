@@ -32,6 +32,6 @@ export function mainLink(
   sandbox: boolean,
 ): MainLink {
   return sandbox
-    ? { href: sandboxPath(), label: "Freeze a loan yourself" }
+    ? { href: sandboxPath(), label: "Try to stop a loan" }
     : proofLink(loanEvidence, evidence);
 }

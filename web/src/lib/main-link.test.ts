@@ -25,7 +25,7 @@ describe("main link", () => {
   it("prefers the try-out page once it exists", () => {
     expect(mainLink(publicLoans, noRun, true)).toEqual({
       href: "/try",
-      label: "Freeze a loan yourself",
+      label: "Try to stop a loan",
     });
     expect(mainLink(publicLoans, noRun, false)).toEqual(
       proofLink(publicLoans, noRun),

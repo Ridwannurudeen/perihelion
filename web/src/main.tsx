@@ -123,28 +123,19 @@ async function loadPage() {
     const { default: App } = await loadConsole();
     return <App />;
   }
-  if (route === "/try") {
-    const pages = import.meta.glob("./sandbox/Sandbox.tsx");
-    const loadPage = pages["./sandbox/Sandbox.tsx"];
-    const { Site } = await import("./Site");
-    const { default: NotFound } = await import("./pages/NotFound");
-    if (!loadPage) {
-      return (
-        <Site route={null}>
-          <NotFound />
-        </Site>
-      );
-    }
+  // Builds without a sandbox market leave this page out of the bundle.
+  if (__SANDBOX_AVAILABLE__ && route === "/try") {
+    // Install Buffer before evaluating the generated Stellar bindings.
     const { Buffer } = await import("buffer");
     (window as Window & { Buffer?: typeof Buffer }).Buffer ??= Buffer;
-    import.meta.glob("./sandbox/sandbox.css", { eager: true });
-    const loaded = (await loadPage()) as { default: ComponentType };
-    const Sandbox = loaded.default;
+    const [{ default: Sandbox }, { Site }] = await Promise.all([
+      import("./sandbox/Sandbox"),
+      import("./Site"),
+      import("./sandbox/sandbox.css"),
+    ]);
     return (
-      <Site route={null}>
-        <main id="content" tabIndex={-1} className="try-page">
-          <Sandbox />
-        </main>
+      <Site route={route}>
+        <Sandbox />
       </Site>
     );
   }
