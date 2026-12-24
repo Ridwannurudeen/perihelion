@@ -288,11 +288,11 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── src/controller.rs           4 issuer-controller tests with the real cover
 │   ├── src/covered.rs              59 covered-loan happy-path and regression tests
 │   ├── src/dealer.rs               29 dealer-exit tests
-│   ├── src/feed.rs                27 guarded price feed tests
+│   ├── src/feed.rs                 27 guarded price feed tests
 │   ├── src/gate_b.rs (1), gate_cd.rs (9), gate_e.rs (1)
 │   ├── src/governor_attacks.rs     25 governor policy attack tests
 │   ├── src/invariants.rs           8 covered-loan invariant tests (4 property-based, 4 deterministic)
-│   ├── src/pool_default.rs        4 planned-default tests on the shared pool
+│   ├── src/pool_default.rs         4 planned-default tests on the shared pool
 │   ├── src/pool_status.rs          20 on-ice/frozen and auction boundary tests
 │   ├── src/quotes.rs               17 reserve-quote tests
 │   ├── src/valuation.rs            32 valuation-guard tests
