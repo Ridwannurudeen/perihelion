@@ -82,7 +82,7 @@ function LoanStory({ loan, live }: { loan: PublicLoan; live: ReactNode }) {
       {loan.detailsHref ? (
         <p className="public-story-more">
           {loan.moreSteps > 0
-            ? `${loan.moreSteps} more ${loan.moreSteps === 1 ? "step" : "steps"} after this. `
+            ? `The loan's own page lists ${loan.moreSteps} later ${loan.moreSteps === 1 ? "step" : "steps"} too. `
             : null}
           <a href={loan.detailsHref}>See who paid and received what</a>
         </p>
@@ -139,11 +139,14 @@ export function PublicLoans({
           A buyer locks cash (USDC) before a borrower gets a loan against fund
           shares. If the borrower does not repay, the lenders get that cash and
           the buyer gets the shares, even after a freeze. If the issuer takes
-          the shares back, the buyer loses, not the lenders.
+          the shares back, the buyer loses, not the lenders. If the price falls
+          first, bidders can take part of the loan, and the rest of the debt can
+          land on Blend&apos;s safety fund.
         </p>
         <p>
           We ran these loans with our own accounts on Stellar testnet, with test
-          money and a mock price. You need no wallet to read them.{" "}
+          money, a mock price and our own copy of unmodified Blend v2, a lending
+          protocol. You need no wallet to read them.{" "}
           <a href="#role-switcher">Have a wallet? Go to the actions</a>
         </p>
       </div>
@@ -175,7 +178,7 @@ export function PublicLoans({
                   <TransactionLink
                     hash={loan.closeTx}
                     label={`Closing transaction of the ${loan.name}`}
-                    text="Proof"
+                    text="Closing transaction"
                   />
                 </span>
               </li>

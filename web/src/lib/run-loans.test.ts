@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { runLoansForBuild, type RunRecord } from "./run-loans";
 
-const MARKET = { pool: "POOL", cover: "COVER" };
+const MARKET = { pool: "POOL", cover: "COVER", backstop: "BACKSTOP" };
 const hash = (letter: string) => letter.repeat(64);
 
 function receipts(overrides: Record<string, unknown> = {}) {
@@ -77,8 +77,8 @@ const NEIGHBOUR_REPAID: RunRecord = {
 
 describe("loans in the committed run records", () => {
   it("is empty without records or without a market to check them against", () => {
-    expect(runLoansForBuild([], MARKET)).toEqual({ escrows: {}, loans: [] });
-    expect(runLoansForBuild([keeperRun()], null)).toEqual({ escrows: {}, loans: [] });
+    expect(runLoansForBuild([], MARKET)).toEqual({ escrows: {}, loans: [], debtRepayment: null });
+    expect(runLoansForBuild([keeperRun()], null)).toEqual({ escrows: {}, loans: [], debtRepayment: null });
   });
 
   it("reads the loan the keeper closed, with the time of each transaction", () => {
@@ -132,7 +132,7 @@ describe("loans in the committed run records", () => {
   });
 
   it("leaves out other markets, unfinished runs and loans that somebody else closed", () => {
-    const none = { escrows: {}, loans: [] };
+    const none = { escrows: {}, loans: [], debtRepayment: null };
     expect(
       runLoansForBuild([keeperRun({}, { contracts: { ...MARKET, cover: "OTHER" } })], MARKET),
     ).toEqual(none);
@@ -153,5 +153,95 @@ describe("loans in the committed run records", () => {
     expect(() =>
       runLoansForBuild([{ ...keeperRun(), text: "{" }], MARKET),
     ).toThrow(/testnet-1/);
+  });
+});
+
+describe("the debt a liquidated loan left with Blend's safety fund", () => {
+  const LOAN_B: RunRecord = {
+    name: "testnet-3",
+    text: JSON.stringify({
+      run: "3",
+      status: "awaiting-completion",
+      contracts: { pool: "POOL", cover: "COVER" },
+      roles: { holder: "HOLDER" },
+      loanB: {
+        escrow: "ESCROW_B",
+        openTx: hash("1"),
+        settleTx: hash("2"),
+        backstopAbsorbed: "11254004",
+      },
+    }),
+    receipt: receipts({ createdAt: "2026-12-24T14:23:54Z" }),
+  };
+  const TIMES: Record<string, string> = {
+    [hash("a")]: "2026-12-24T14:31:14Z",
+    [hash("b")]: "2026-12-24T14:31:44Z",
+  };
+  const repayment = (
+    record: Record<string, unknown> = {},
+    receipt: RunRecord["receipt"] = (txHash) =>
+      JSON.stringify({ hash: txHash, status: "SUCCESS", createdAt: TIMES[txHash] }),
+  ): RunRecord => ({
+    name: "backstop-testnet-4",
+    text: JSON.stringify({
+      kind: "backstop-repay",
+      pool: "POOL",
+      backstop: "BACKSTOP",
+      repaidBy: "HOLDER",
+      debtBefore: "11254005",
+      debtAfter: "0",
+      usdcPaid: "11254006",
+      lpReceived: "270096",
+      txs: [
+        { label: "backstop_auction_1", hash: hash("a") },
+        { label: "backstop_fill_1", hash: hash("b") },
+      ],
+      ...record,
+    }),
+    receipt,
+  });
+  const read = (record: RunRecord) => runLoansForBuild([record, LOAN_B], MARKET).debtRepayment;
+
+  it("reads who paid it, with both transactions and what came back", () => {
+    expect(read(repayment())).toEqual({
+      closeTx: hash("2"),
+      closedAt: "2026-12-24T14:23:54Z",
+      debt: "1.1254004",
+      paid: "1.1254006",
+      fundTokens: "0.0270096",
+      auction: { time: "2026-12-24T14:31:14Z", txHash: hash("a") },
+      payment: { time: "2026-12-24T14:31:44Z", txHash: hash("b") },
+    });
+    expect(runLoansForBuild([LOAN_B], MARKET).debtRepayment).toBeNull();
+  });
+
+  it("says nothing when the record is not the full repayment of this debt by our own account", () => {
+    for (const other of [
+      { pool: "OTHER" },
+      { backstop: "OTHER" },
+      { repaidBy: "SOMEBODY" },
+      { debtAfter: "1" },
+      { debtBefore: "11254003" },
+      { debtBefore: "11264004" },
+      { txs: [{ label: "backstop_fill_1", hash: hash("b") }] },
+      {
+        txs: [
+          { label: "backstop_auction_1", hash: hash("a") },
+          { label: "backstop_fill_1", hash: hash("b") },
+          { label: "backstop_fill_2", hash: hash("c") },
+        ],
+      },
+    ]) {
+      expect(read(repayment(other)), JSON.stringify(other)).toBeNull();
+    }
+    const earlier = (txHash: string) =>
+      JSON.stringify({ hash: txHash, status: "SUCCESS", createdAt: "2026-12-24T14:00:00Z" });
+    expect(read(repayment({}, earlier))).toBeNull();
+  });
+
+  it("refuses a repayment that its receipts do not back", () => {
+    expect(() => read(repayment({}, () => null))).toThrow(
+      /backstop-testnet-4 has no successful receipt/,
+    );
   });
 });

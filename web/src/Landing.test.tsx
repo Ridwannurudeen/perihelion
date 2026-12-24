@@ -181,6 +181,7 @@ describe("landing links", () => {
       ).replace(/<!-- -->/g, "");
     const neighbour: RunLoans = {
       escrows: {},
+      debtRepayment: null,
       loans: [
         {
           kind: "neighbour",
