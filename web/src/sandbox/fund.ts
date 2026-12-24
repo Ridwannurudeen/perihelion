@@ -54,8 +54,19 @@ class FriendbotTimeout extends Error {
   }
 }
 
+/** The faucet answers with a JSON problem report; show only its words. */
+function problemText(body: string): string {
+  try {
+    const { title, detail } = JSON.parse(body) as { title?: unknown; detail?: unknown };
+    const words = [title, detail].filter((part) => typeof part === "string" && part !== "");
+    return words.length > 0 ? words.join(". ") : body;
+  } catch {
+    return body;
+  }
+}
+
 function friendlyBody(body: string): string {
-  const clean = body.replace(/\s+/g, " ").trim();
+  const clean = problemText(body).replace(/\s+/g, " ").trim();
   return clean.length > 160 ? `${clean.slice(0, 157)}...` : clean;
 }
 
