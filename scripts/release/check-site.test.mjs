@@ -100,8 +100,20 @@ async function startSite(options = {}) {
     files.set(filePath, entry);
   }
 
+  const breaks = new Map(Object.entries(options.breaks ?? {}));
   const server = createServer((req, res) => {
     const rawPath = (req.url ?? "/").split("?")[0] ?? "/";
+    const left = breaks.get(rawPath) ?? 0;
+    if (left > 0) {
+      breaks.set(rawPath, left - 1);
+      if (left % 2 === 0) {
+        res.writeHead(200, { "Content-Length": "1000" });
+        res.write("half an answer", () => req.socket.destroy());
+      } else {
+        req.socket.destroy();
+      }
+      return;
+    }
     let urlPath;
     try {
       urlPath = decodeURIComponent(rawPath);
@@ -197,6 +209,16 @@ test("passes a clean site", async () => {
   assert.deepEqual(result.failures, []);
   assert.equal(result.verifiedEvidence, false);
   assert.equal(result.routesChecked, ROUTES.length);
+});
+
+test("asks again when the connection breaks before or during an answer", async () => {
+  const result = await run({ breaks: { "/app": 2, "/assets/app.js": 1 } });
+  assert.deepEqual(result.failures, []);
+});
+
+test("fails a page whose connection breaks every time", async () => {
+  const result = await run({ breaks: { "/app": 100 } });
+  assertFailure(result, /route \/app: expected 200, got 0 \(.+\)/);
 });
 
 test("CLI exits 0 and 1 with clear lines", async () => {

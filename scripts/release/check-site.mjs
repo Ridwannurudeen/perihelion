@@ -146,13 +146,28 @@ export function readExpectedSecurityHeaders(readmePath = README_PATH) {
   return expected;
 }
 
-function requestUrl(url, timeoutMs = 15_000) {
+// A broken connection is not an answer from the site, so ask again before
+// calling the page bad. An HTTP answer of any status is never repeated.
+export async function requestUrl(url) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await requestOnce(url);
+    } catch (error) {
+      if (attempt === 3) throw error;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 500));
+    }
+  }
+}
+
+function requestOnce(url, timeoutMs = 15_000) {
   return new Promise((resolve, reject) => {
     const lib = url.protocol === "https:" ? https : http;
     const req = lib.request(
       url,
       {
         method: "GET",
+        // Node gives each address only 250 ms by default, too little on a slow line.
+        autoSelectFamilyAttemptTimeout: 4000,
         headers: {
           "user-agent": "http-client/1.0",
           accept: "*/*",
@@ -161,6 +176,7 @@ function requestUrl(url, timeoutMs = 15_000) {
       (res) => {
         const chunks = [];
         res.on("data", (chunk) => chunks.push(chunk));
+        res.on("error", reject);
         res.on("end", () => {
           const headers = new Map();
           const raw = res.rawHeaders ?? [];
