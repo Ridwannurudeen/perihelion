@@ -20,7 +20,13 @@ From the repository root, `make export-evidence NETWORK=testnet MARKET=fresh DEM
 
 **Pending redemption.** If `redemption_completion` is the only unfinished check, the demo run has a recorded request and no completion, and a live RPC read of the cover's `Redeem(holder)` entry confirms the same request (holder, amount, minimum payout and ready ledger), the exporter writes the four loans with the liquidated loan marked `redemption: { status: "pending", requestTx, readyLedger, earliestCompletionTime }`. The cover's temporary GATED balance is accepted only for that pending liquidated loan. The verifier entry for the demo run then says `PENDING`, and the exporter prints `PENDING` for that run, not `PASS`. `earliestCompletionTime` is an estimate from the usual ledger speed; `readyLedger` is exact. Any other unfinished check blocks the export. After completion, a new export replaces the file without the pending marker.
 
-`--quote` is a typed placeholder. The exporter refuses kind `quote-loans` with a clear message until that verifier exists; `quoteLoans` is written as `null`. When a quote-loans verifier and run arrive, the exporter can fill `verifier.quote` and `quoteLoans.loans.{repaid,liquidated,frozen,clawback}` with `fee`, `daysQuoted`, `daysHeld`, `net` and `totals`.
+**Paid-buyer run.** When `scripts/demo-quote.sh` has finished, add its run with one command, from the repository root on Linux or in WSL:
+
+```bash
+make export-evidence NETWORK=testnet MARKET=fresh DEMO=<demo-run-id> ISSUER=<issuer-run-id> QUOTE=<quote-run-id>
+```
+
+Do it within 7 days of the run, while the network still serves the metadata of its transactions. The exporter runs `python3 scripts/export_quote_loans.py <run dir>`, which needs `stellar-cli` and, on testnet, the market file `scripts/testnet/fresh.env`. That script compares every transaction of the run with the network. Its two parts go into `verifier.quote` and `quoteLoans` unchanged. The exporter writes nothing and leaves an existing file as it is when the script ends with any other code than 0 (75 means the network did not answer, so try again), when its output is not the full export of that run, or when the run is on another network or another market. Without `--quote`, `quoteLoans` is `null` and the site shows nothing about paid loans. The fields are described in `docs/quote-loans-format.md`.
 
 ## Shape
 
