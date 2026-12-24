@@ -51,7 +51,12 @@ export interface StandInRequest {
 export type Fault = "stall" | "stall-body" | "error" | { delayMs: number } | null;
 
 /** How a sendTransaction ends for the network and for the caller. */
-export type SendFault = "applied-but-unanswered" | "lost";
+export type SendFault =
+  | "applied-but-unanswered"
+  | "lost"
+  /** Refused, as when an earlier transaction of the same account is waiting or just landed. */
+  | "try-again-later"
+  | "bad-sequence";
 
 const symbol = (name: string): xdr.ScVal => xdr.ScVal.scvSymbol(name);
 const i128 = (value: bigint): xdr.ScVal => nativeToScVal(value, { type: "i128" });
@@ -100,6 +105,11 @@ const RESULT_META = new xdr.TransactionMeta(
 const RESULT = new xdr.TransactionResult({
   feeCharged: new xdr.Int64(1),
   result: xdr.TransactionResultResult.txSuccess([]),
+  ext: new xdr.TransactionResultExt(0),
+}).toXDR("base64");
+const BAD_SEQUENCE = new xdr.TransactionResult({
+  feeCharged: new xdr.Int64(0),
+  result: xdr.TransactionResultResult.txBadSeq(),
   ext: new xdr.TransactionResultExt(0),
 }).toXDR("base64");
 
@@ -251,6 +261,16 @@ export class StandInRpc {
     const hash = tx.hash().toString("hex");
     this.transactions.push({ method: "send", hash });
     const fault = this.sendFault();
+    const latest = { hash, latestLedger: this.ledger, latestLedgerCloseTime: this.now() };
+    if (fault === "try-again-later") {
+      return { answered: true, result: { status: "TRY_AGAIN_LATER", ...latest } };
+    }
+    if (fault === "bad-sequence") {
+      return {
+        answered: true,
+        result: { status: "ERROR", errorResultXdr: BAD_SEQUENCE, ...latest },
+      };
+    }
     if (fault !== "lost" && !this.applied.has(hash)) {
       this.ledger += 1;
       this.applied.set(hash, { envelope, ledger: this.ledger });

@@ -252,6 +252,14 @@ shows even when no lookup is answered. The log calls such a send `unconfirmed`, 
 after a restart the keeper relies on the loan's state and the account's sequence
 number.
 
+**When the network does not take a send.** One key can have only one transaction
+waiting. If the keeper is restarted just after a send, the network refuses the new
+one (`TRY_AGAIN_LATER` or `txBadSeq`) while the first one closes the loan. The log
+then warns `status=not_accepted`, `cycle done` ends with `notAccepted=1`, and the
+next cycle reads the chain again. If that cycle still needs the action and is refused
+too, it is an error (`status=failed`). `once` has no next cycle, so it exits non-zero
+at the first refusal.
+
 **Redemptions wait for loans.** In `watch`, a cycle reads events for about 20
 seconds at most and then continues in the next one (`redemption=incomplete`, not an
 error). After those 20 seconds it starts no further redemption, but it always tries

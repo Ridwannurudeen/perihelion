@@ -204,6 +204,62 @@ describe("an RPC that stops answering", () => {
   }, 10_000);
 });
 
+describe("a send refused because an earlier one from this key is on its way", () => {
+  const levels = (runtime: ReturnType<StandInRpc["runtime"]>): void => {
+    for (const level of ["info", "warn", "error"] as const) {
+      runtime.logger[level] = (message) => void lines.push(`${level.toUpperCase()} ${message}`);
+    }
+  };
+  const errorLines = (): string[] => lines.filter((line) => line.startsWith("ERROR "));
+
+  it.each(["try-again-later", "bad-sequence"] as const)(
+    "is no error in the log when the loan is closed by the next cycle (%s)",
+    async (refusal) => {
+      rpc.loans = [due(1)];
+      rpc.sendFault = () => refusal;
+      const runtime = rpc.runtime(lines);
+      levels(runtime);
+      const first = await runCycle(runtime);
+      expect(first.outcomes.map(({ status }) => status)).toEqual(["not_accepted"]);
+      // "once" has no next cycle, so its report still says that the loan was not closed.
+      expect(first.errors).toHaveLength(1);
+      expect(first.txHashes).toEqual([]);
+      expect(errorLines()).toEqual([]);
+      expect(lines).toContainEqual(
+        expect.stringMatching(
+          new RegExp(`^WARN result action=settle escrow=${contractId(1)} tx=${sentHashes()[0]} status=not_accepted`),
+        ),
+      );
+      expect(lines.at(-1)).toMatch(/cycle done .* sent=0 rejected=0 failed=0 txs=none notAccepted=1$/);
+
+      rpc.loans[0].status = "Settled";
+      const second = await runCycle(runtime);
+      expect(second.errors).toEqual([]);
+      expect(errorLines()).toEqual([]);
+      expect(sentHashes()).toHaveLength(1);
+    },
+  );
+
+  it("is an error when the loan is still open and refused again a cycle later", async () => {
+    rpc.loans = [due(1)];
+    rpc.sendFault = () => "try-again-later";
+    const runtime = rpc.runtime(lines);
+    levels(runtime);
+    await runCycle(runtime);
+    expect(errorLines()).toEqual([]);
+    for (let cycle = 2; cycle <= 3; cycle += 1) {
+      const report = await runCycle(runtime);
+      expect(report.outcomes.map(({ status }) => status)).toEqual(["send_failed"]);
+      expect(errorLines()).toHaveLength(cycle - 1);
+      expect(errorLines().at(-1)).toContain(`tx=${sentHashes().at(-1)} status=failed`);
+    }
+
+    rpc.sendFault = () => null;
+    expect((await runCycle(runtime)).txHashes).toHaveLength(1);
+    expect(rpc.settled).toHaveLength(1);
+  });
+});
+
 describe("redemptions never hold up a due loan", () => {
   it("closes a loan that fell due while the loans were being read", async () => {
     rpc.loans = [loan(1, "Open", rpc.now() + 30)];

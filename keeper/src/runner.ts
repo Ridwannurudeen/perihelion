@@ -52,6 +52,8 @@ export interface KeeperRuntime {
   /** What the log already says about each loan, so an unchanged one is not repeated. */
   loggedLoans?: Map<string, string>;
   unconfirmedSends?: Map<string, UnconfirmedSend>;
+  /** Actions whose send the network did not take in the last cycle. */
+  notAcceptedSends?: Set<string>;
   /** Open loans as last read, to tell which are due when the next cycle starts. */
   openLoans?: { readAt: number; clock: KeeperClock; loans: LoanState[] };
   /** Holder whose redemption was tried last; the next cycle starts after it. */
@@ -115,6 +117,8 @@ function createExecutorContext(runtime: KeeperRuntime): ExecutorContext {
   if (!keypair) {
     throw new Error("keeper keypair is required unless watch-only mode is on");
   }
+  const before = runtime.notAcceptedSends ?? new Set<string>();
+  const now = (runtime.notAcceptedSends = new Set<string>());
   return {
     rpcUrl: config.rpcUrl,
     networkPassphrase: config.networkPassphrase,
@@ -122,6 +126,7 @@ function createExecutorContext(runtime: KeeperRuntime): ExecutorContext {
     keeper: { keypair, address },
     timeoutInSeconds: runtime.timeoutInSeconds ?? 60,
     unconfirmed: runtime.unconfirmedSends ?? (runtime.unconfirmedSends = new Map()),
+    notAccepted: { before, now },
   };
 }
 
@@ -172,7 +177,7 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
       outcome = { status: "send_failed", action, hash: null, error: detail };
     }
     outcomes.push(outcome);
-    if (outcome.status === "send_failed") {
+    if (outcome.status === "send_failed" || outcome.status === "not_accepted") {
       errors.push(`${action.kind} ${subject}: ${outcome.error}`);
     }
     return outcome;
@@ -499,8 +504,9 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
   const txHashes = outcomes.flatMap((outcome) =>
     outcome.status === "sent" ? [outcome.hash] : [],
   );
+  const notAccepted = outcomes.filter((outcome) => outcome.status === "not_accepted").length;
   logger.info(
-    `cycle done ledger=${state.clock.ledgerSequence} sent=${outcomes.filter((outcome) => outcome.status === "sent").length} rejected=${outcomes.filter((outcome) => outcome.status === "simulation_rejected").length} failed=${outcomes.filter((outcome) => outcome.status === "send_failed").length} txs=${txHashes.join(",") || "none"}`,
+    `cycle done ledger=${state.clock.ledgerSequence} sent=${outcomes.filter((outcome) => outcome.status === "sent").length} rejected=${outcomes.filter((outcome) => outcome.status === "simulation_rejected").length} failed=${outcomes.filter((outcome) => outcome.status === "send_failed").length} txs=${txHashes.join(",") || "none"}${notAccepted > 0 ? ` notAccepted=${notAccepted}` : ""}`,
   );
   return {
     startedAt,
