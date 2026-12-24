@@ -475,8 +475,10 @@ export async function verifyPlainTakeBack(input: PlainTakeBackInput): Promise<Pl
       }
       const n = BigInt;
       want(n(r.opened.borrower.shares) === SHARES && n(r.opened.borrower.debt) >= LOAN, "the loan is not on the books after it opened");
-      want(n(r.opened.poolSharesOnBooks) === n(r.opened.poolSharesHeld), "books and shares differ before the take-back");
-      want(n(r.taken_back.poolSharesOnBooks) - n(r.taken_back.poolSharesHeld) === SHARES, "the books are not 20 shares short after the take-back");
+      // An earlier run leaves its closer a claim on shares that no longer exist.
+      const missing = (reading: Reading): bigint => n(reading.poolSharesOnBooks) - n(reading.poolSharesHeld);
+      want(missing(r.opened) >= 0n && missing(r.opened) % SHARES === 0n, "the pool was short of shares before the take-back");
+      want(missing(r.taken_back) - missing(r.opened) === SHARES, "the take-back did not leave the books 20 shares short");
       want(n(r.taken_back.borrower.shares) === SHARES, "Blend's books changed with the take-back");
       want(n(r.refused.poolSharesHeld) === 0n && n(r.refused.borrower.shares) === SHARES, "the pool still held shares at the closing call");
       want(n(r.refused.borrower.debt) >= n(r.taken_back.borrower.debt) && n(r.refused.backstop.debt) === 0n, "the debt changed at the closing call");

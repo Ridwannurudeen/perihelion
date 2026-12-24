@@ -128,6 +128,7 @@ describe("verifyPlainTakeBack", () => {
     ["a smaller debt", "readings", ({ record }) => void (record.readings.refused.borrower.debt = "1")],
     ["a lender's loss", "readings", ({ record }) => void (record.readings.done.lender.lent = "1")],
     ["too little cash for the lender", "readings", ({ record }) => void (record.readings.done.poolCash = "1")],
+    ["a smaller gap after the take-back", "readings", ({ record }) => void (record.readings.taken_back.poolSharesHeld = "10100000000")],
     ["shares left in the pool", "readings", ({ record }) => void (record.readings.refused.poolSharesHeld = "200000000")],
     ["a missing reading", "readings", ({ record }) => void delete (record.readings as Partial<PlainTakeBackRecord["readings"]>).taken_back],
     ["a neighbour that lost shares", "neighbour", ({ record }) => void (record.readings.opened.neighbour.shares = "9999999999")],
@@ -140,6 +141,12 @@ describe("verifyPlainTakeBack", () => {
     ],
   ])("refuses %s", async (_name, check, change) => {
     expect(await failed(change)).toContain(check);
+  });
+
+  it("accepts a pool where an earlier run left a claim on shares that are gone", async () => {
+    const input = load();
+    for (const reading of Object.values(input.record.readings)) reading.poolSharesOnBooks = `${BigInt(reading.poolSharesOnBooks) + 200_000_000n}`;
+    expect((await verifyPlainTakeBack(input)).filter((check) => !check.ok)).toEqual([]);
   });
 
   it("refuses a testnet record of another pool", async () => {
