@@ -56,7 +56,7 @@ class Chain:
             text=True,
         )
 
-    def view(self, contract, function, args=None, source_key=None):
+    def view(self, section, contract, function, args=None, source_key=None):
         cmd = [
             "contract", "invoke", *self._net(), "--source", source_key or self.source_key,
             "--send=no", "--id", contract, "--", function, *(args or []),
@@ -75,13 +75,13 @@ class Chain:
             return text
 
     def positions(self, section, address):
-        return self.view(self.proxies["pool"], "get_positions", ["--address", address])
+        return self.view(section, self.proxies["pool"], "get_positions", ["--address", address])
 
     def has_auction(self, section, user):
         proxy = self.proxies["pool"]
         try:
             value = self.view(
-                proxy, "get_auction",
+                section, proxy, "get_auction",
                 ["--auction_type", "0", "--user", user],
             )
             return value is not None

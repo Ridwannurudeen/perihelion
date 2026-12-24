@@ -740,6 +740,25 @@ check("watch loop C read-only would send update_status", not fc.sent and any(x["
 fc = FakeChain(update=3)
 res = watch.run_pass(fc, cfg, send=True, candidates=[], log=lambda *_: None)
 check("watch loop C --send sends update_status once", len(fc.sent) == 1 and fc.sent[0][2] == "update_status", str(fc.sent))
+
+# Real Chain.view accepts the section argument run_pass uses and sends the
+# contract id, not the section name, to the CLI.
+ch = watch.Chain("/bin/true", "http://rpc", "pass", "key")
+calls = []
+class FakeRun:
+    returncode = 0
+    stdout = '{"status": 0}'
+    stderr = ""
+def fake_run(args, input_text=None):
+    calls.append(list(args))
+    return FakeRun()
+ch._run = fake_run
+ch.view("pool", "C" + "P" * 55, "get_config")
+ok = bool(calls) and "--id" in calls[0]
+idx = calls[0].index("--id") if ok else -1
+check("real watch Chain.view passes the section and contract id correctly",
+      ok and calls[0][idx + 1] == "C" + "P" * 55 and "get_config" in calls[0],
+      str(calls))
 raise SystemExit(1 if failures else 0)
 PY
 }
