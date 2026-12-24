@@ -203,7 +203,7 @@ describe("unknown zero-debt residual collateral previews", () => {
     );
     expect(rendered).toContain("On repay the escrow takes a refundable max");
     expect(rendered).not.toContain("withdraws and burns 500.00 NOTE");
-    expect(rendered).not.toContain("orphaned NOTE needs 0.00 GATED");
+    expect(rendered).not.toContain("left with a bidder needs 0.00 GATED");
   });
 
   it("renders the qualitative settlement explanation before any unknown figures", () => {

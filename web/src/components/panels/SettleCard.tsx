@@ -140,10 +140,10 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
               ? zeroDebtExit &&
                 zeroDebtExit.noteBurned !== null &&
                 zeroDebtExit.orphanBacking !== null
-                ? `Expected path: Blend holds no USDC debt but the escrow still holds ${formatAmount(loan.noteCollateral, "NOTE")} of NOTE collateral. Settle withdraws and burns ${formatAmount(zeroDebtExit.noteBurned, "NOTE")}, reserves ${formatAmount(zeroDebtExit.orphanBacking, "GATED")} for orphaned NOTE backing, and reserves ${
+                ? `Expected path: Blend holds no USDC debt but the escrow still holds ${formatAmount(loan.noteCollateral, "NOTE")} of NOTE collateral. Settle withdraws and burns ${formatAmount(zeroDebtExit.noteBurned, "NOTE")}, reserves ${formatAmount(zeroDebtExit.orphanBacking, "GATED")} for loan receipts (NOTE) left with a bidder, and reserves ${
                     zeroDebtExit.distributable !== null
                       ? formatAmount(zeroDebtExit.distributable, "GATED")
-                      : "the excess above orphan backing (amount unknown from this snapshot)"
+                      : "the excess above those receipts (amount unknown from this snapshot)"
                   } for the borrower's withdrawal while the reserve stays for the buyer's claim${
                     zeroDebtExit.reservedBorrower > 0n
                       ? `; ${formatAmount(zeroDebtExit.reservedBorrower, "GATED")} was already reserved for the borrower's withdrawal`
@@ -153,7 +153,7 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
                       ? " GATED deliveries are deferred while the escrow is not authorized on GATED."
                       : ""
                   }`
-                : `Expected path: Blend holds no USDC debt but the escrow still holds ${formatAmount(loan.noteCollateral, "NOTE")} of NOTE collateral. Settle withdraws and burns the NOTE it can establish, reserves GATED for orphaned NOTE backing, reserves the excess GATED above orphan backing for the borrower's withdrawal, and leaves the reserve for the buyer's claim. The exact NOTE burn, orphan backing and remaining GATED cannot be established from this snapshot: ${zeroDebtExit?.unknownReason ?? "the NOTE backing is unknown"}.${
+                : `Expected path: Blend holds no USDC debt but the escrow still holds ${formatAmount(loan.noteCollateral, "NOTE")} of NOTE collateral. Settle withdraws and burns the NOTE it can establish, reserves GATED for loan receipts (NOTE) left with a bidder, reserves the excess GATED above that for the borrower's withdrawal, and leaves the reserve for the buyer's claim. The exact NOTE burn, the bidder's receipts and the remaining GATED cannot be established from this snapshot: ${zeroDebtExit?.unknownReason ?? "the NOTE backing is unknown"}.${
                     zeroDebtExit && zeroDebtExit.reservedBorrower > 0n
                       ? ` ${formatAmount(zeroDebtExit.reservedBorrower, "GATED")} was already reserved for the borrower's withdrawal.`
                       : ""
@@ -163,7 +163,7 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
                       : ""
                   }`
               : loan.debt === 0n
-                ? "Expected path: Blend holds no debt for this escrow (a full liquidation fill clears it), so settle pools any orphaned NOTE and reserves GATED above orphan backing for the borrower's withdrawal; the reserve stays for the buyer's claim."
+                ? "Expected path: Blend holds no debt for this escrow (a full liquidation fill clears it), so settle moves any loan receipts (NOTE) left with a bidder to the pool and reserves the GATED above them for the borrower's withdrawal; the reserve stays for the buyer's claim."
                 : plan.branch === "coverFill"
                   ? `Expected path: the auction is live with all remaining NOTE in its lot and the debt is above the buyer's share, so the cover fills the decayed auction and the backstop absorbs the residual debt. The escrow pays the cover's bid from up to ${formatUnits(plan.usable)} USDC of reserve; the caller's whole max top-up is pulled before the fill and any unused part is refunded after it.`
                   : plan.usable < loan.usdcCash

@@ -27,37 +27,37 @@ export const ROLE_META: Record<
   borrower: {
     label: "Borrower",
     step: "01",
-    verb: "posts GATED",
+    verb: "borrows USDC",
     blurb:
-      "Posts GATED collateral, opens the loan against Blend, and repays in USDC.",
+      "Puts in fund shares (GATED), borrows USDC from Blend and repays it.",
   },
   buyer: {
     label: "Buyer",
     step: "02",
-    verb: "reserves USDC",
+    verb: "locks USDC",
     blurb:
-      "Reserves USDC for one loan, recovers it on cancel, and claims the collateral after settlement.",
+      "Locks USDC for one loan before it starts. Gets the cash that was not used back, and the shares it paid for.",
   },
   issuer: {
     label: "Issuer",
     step: "03",
-    verb: "approves holders",
+    verb: "approves accounts",
     blurb:
-      "Authorizes the cover, each loan escrow and any redeemer on GATED, and can revoke an account.",
+      "Decides which accounts may hold the shares (GATED), and can freeze an account.",
   },
   liquidator: {
     label: "Outsider",
     step: "04",
-    verb: "fills + redeems",
+    verb: "buys at auction",
     blurb:
-      "Fills a live liquidation auction, then registers, withdraws NOTE and redeems from the shared pool.",
+      "Takes over debt and loan receipts (NOTE) at an auction, then swaps the receipts for shares.",
   },
   stranger: {
     label: "Stranger",
     step: "05",
-    verb: "tests the claims",
+    verb: "tries what should fail",
     blurb:
-      "Tries the attacks the test suite proves fail: take GATED, redeem against an open loan, borrow NOTE.",
+      "Tries to take the shares (GATED), redeem against an open loan and borrow loan receipts (NOTE). Each try should be refused.",
   },
 };
 
@@ -296,7 +296,7 @@ export function canSyncOrphans(ctx: GateContext): GateDecision {
   const loan = needLoan(ctx);
   if (isDecision(loan)) return loan;
   if (loan.status === "Funded") {
-    return deny("Sync orphans is only available once the loan is Open or Settled.");
+    return deny("Leftover loan receipts can only be moved once the loan is Open or Settled.");
   }
   return allow();
 }
@@ -374,7 +374,7 @@ export function participantChecklist(
   const fund: ParticipantStep = !hasSigner
     ? {
         id: "fund",
-        title: "Set a signer and fund XLM",
+        title: "Set an account and fund it with test XLM",
         owner: input.role,
         state: "blocked",
         detail:
@@ -382,7 +382,7 @@ export function participantChecklist(
       }
     : {
         id: "fund",
-        title: "Set a signer and fund XLM",
+        title: "Set an account and fund it with test XLM",
         owner: input.role,
         ...triState(
           input.xlmFunded,
@@ -403,7 +403,9 @@ export function participantChecklist(
         : "unknown";
   const trustline: ParticipantStep = {
     id: "trustline",
-    title: needsUsdc ? "Hold GATED and USDC trustlines" : "Hold a GATED trustline",
+    title: needsUsdc
+      ? "Let the account hold GATED and USDC (trustlines)"
+      : "Let the account hold GATED (a trustline)",
     owner: input.role,
     state: trustlineState,
     detail:
@@ -418,7 +420,7 @@ export function participantChecklist(
 
   const coverApproval: ParticipantStep = {
     id: "cover-approval",
-    title: "Issuer authorizes the cover on GATED",
+    title: "Issuer lets the cover hold the shares (GATED)",
     owner: "issuer",
     ...triState(
       input.coverAuthorized,
@@ -431,14 +433,14 @@ export function participantChecklist(
   const accountApproval: ParticipantStep = !hasSigner
     ? {
         id: "account-approval",
-        title: "Issuer authorizes this account on GATED",
+        title: "Issuer lets this account hold the shares (GATED)",
         owner: "issuer",
         state: "blocked",
         detail: "Set this role's signer address first.",
       }
     : {
         id: "account-approval",
-        title: "Issuer authorizes this account on GATED",
+        title: "Issuer lets this account hold the shares (GATED)",
         owner: "issuer",
         ...triState(
           input.gatedAuthorized,
@@ -450,7 +452,7 @@ export function participantChecklist(
 
   const buyerSignature: ParticipantStep = {
     id: "buyer-signature",
-    title: "Buyer opens a funded escrow",
+    title: "Buyer locks the cash in a new escrow",
     owner: "buyer",
     state: loanExists ? "done" : "todo",
     detail: loanExists
@@ -460,7 +462,7 @@ export function participantChecklist(
 
   const borrowerSignature: ParticipantStep = {
     id: "borrower-signature",
-    title: "Borrower co-signs cover.open_loan",
+    title: "Borrower signs the same loan terms",
     owner: "borrower",
     state: loanExists
       ? "done"
@@ -477,14 +479,14 @@ export function participantChecklist(
   const escrowApproval: ParticipantStep = !loanExists
     ? {
         id: "escrow-approval",
-        title: "Issuer authorizes the loan escrow on GATED",
+        title: "Issuer lets the escrow hold the shares (GATED)",
         owner: "issuer",
         state: "todo",
         detail: "Available once a Funded escrow exists.",
       }
     : {
         id: "escrow-approval",
-        title: "Issuer authorizes the loan escrow on GATED",
+        title: "Issuer lets the escrow hold the shares (GATED)",
         owner: "issuer",
         ...triState(
           input.escrowAuthorized,
@@ -502,7 +504,7 @@ export function participantChecklist(
   const cancelled =
     input.loanStatus === "Settled" && amountsKnown && !drawn;
 
-  const drawTitle = "Borrower posts GATED; buyer signs the same draw";
+  const drawTitle = "Borrower puts in the shares and borrows; buyer signs too";
   const draw: ParticipantStep = !opened
     ? {
         id: "draw",

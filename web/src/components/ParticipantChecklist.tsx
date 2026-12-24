@@ -37,15 +37,17 @@ export function ParticipantChecklist({
   return (
     <details className="participant-guide" open={open}>
       <summary>
-        <span className="eyebrow">Guided participant checklist</span>
+        <span className="eyebrow">Steps to run a loan yourself</span>
         <strong>
-          {done}/{steps.length} complete
+          {signer
+            ? `${done} of ${steps.length} steps done`
+            : `${steps.length} steps`}
         </strong>
       </summary>
       <p className="participant-guide-note">
-        Demonstration preset: buyer reserves 20 USDC, borrower posts 20 GATED
-        and draws 17 USDC. Steps show which role acts next; unknown reads stay
-        marked as unknown.
+        The forms start with this example: the buyer locks 20 USDC, the borrower
+        puts in 20 shares (GATED) and borrows 17 USDC. Each step says who acts.
+        A question mark means the chain could not be read.
       </p>
       <ol className="participant-steps">
         {steps.map((step) => (

@@ -700,14 +700,14 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
     await selectLoan(page, loanB);
     const syncCard = page
       .locator(".action-card")
-      .filter({ hasText: "Sync orphaned NOTE" });
+      .filter({ hasText: "Move leftover loan receipts to the pool" });
     await expect(syncCard.locator(".orphan-count")).toHaveText(
       formatUnitsLikeApp(outstandingBefore),
     );
     const receipt = await clickAndWaitReceipt(
       page,
-      () => syncCard.getByRole("button", { name: "Sync orphans" }).click(),
-      (action) => action === "Sync orphaned NOTE",
+      () => syncCard.getByRole("button", { name: "Move leftover loan receipts" }).click(),
+      (action) => action === "Move leftover loan receipts to the pool",
     );
     await assertConfirmedLocalTx(receipt);
     expect(receipt.summary).toContain(formatUnitsLikeApp(outstandingBefore));
@@ -919,7 +919,7 @@ test("guided 20/20/17 preset rehearsal: disposable participants, trustlines, app
   // disposable participant is generated and funded.
   await expect(page.locator(".role-strip")).toBeVisible();
   await expect(page.locator(".participant-guide")).toContainText(
-    "Guided participant checklist",
+    "Steps to run a loan yourself",
   );
   await expect(
     page.locator('.participant-step[data-step="fund"]'),

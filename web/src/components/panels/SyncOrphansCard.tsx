@@ -32,14 +32,14 @@ export function SyncOrphansCard({ ctx }: { ctx: ConsoleContext }) {
         key,
         actionKey: `sync-orphans:${escrow}`,
         role,
-        action: "Sync orphaned NOTE",
+        action: "Move leftover loan receipts to the pool",
         sources: ["escrow", "cover", "sac"],
         successSummary: (result) =>
           result.pooled === null
-            ? `Sync transaction confirmed for escrow ${shortAddress(escrow, 6, 5)}, but the pooled NOTE balance could not be read before and after.`
+            ? `Transaction confirmed for escrow ${shortAddress(escrow, 6, 5)}, but the pooled NOTE balance could not be read before and after.`
             : result.pooled > 0n
-              ? `Moved ${formatAmount(result.pooled, "NOTE")} of orphaned NOTE from escrow ${shortAddress(escrow, 6, 5)} into the shared pool, with the GATED that backs it.`
-              : `Escrow ${shortAddress(escrow, 6, 5)} had no orphaned NOTE to move into the shared pool.`,
+              ? `Moved ${formatAmount(result.pooled, "NOTE")} of leftover loan receipts from escrow ${shortAddress(escrow, 6, 5)} into the shared pool, with the GATED that backs it.`
+              : `Escrow ${shortAddress(escrow, 6, 5)} had no leftover loan receipts to move into the shared pool.`,
       },
       () => syncOrphansAction(actionCtx, escrow),
     );
@@ -50,13 +50,13 @@ export function SyncOrphansCard({ ctx }: { ctx: ConsoleContext }) {
       <div className="action-head">
         <div>
           <div className="eyebrow">Anyone · Open or Settled</div>
-          <h3>Sync orphaned NOTE</h3>
+          <h3>Move leftover loan receipts to the pool</h3>
         </div>
       </div>
       <p className="action-copy">
-        NOTE that a liquidation filler seized still counts against this escrow
-        until it is pooled. Syncing moves that NOTE and up to the same amount of
-        the escrow's GATED into the shared redemption pool, so every holder
+        Loan receipts (NOTE) that a bidder took at an auction still count
+        against this loan. This moves them, with up to the same number of the
+        loan's shares (GATED), into the shared redemption pool, so every holder
         redeems at one rate.
       </p>
       {loan ? (
@@ -68,7 +68,7 @@ export function SyncOrphansCard({ ctx }: { ctx: ConsoleContext }) {
             Own collateral <strong>{formatUnits(loan.noteBacking)}</strong>
           </span>
           <span>
-            Orphaned{" "}
+            Leftover{" "}
             <strong className="orphan-count">{formatUnits(orphans)}</strong>
           </span>
         </div>
@@ -80,7 +80,7 @@ export function SyncOrphansCard({ ctx }: { ctx: ConsoleContext }) {
         onClick={() => void handleSync()}
         disabled={disabled}
       >
-        {ctx.pendingKey === key ? <Spinner label="Syncing…" /> : "Sync orphans"}
+        {ctx.pendingKey === key ? <Spinner label="Moving…" /> : "Move leftover loan receipts"}
       </button>
     </div>
   );
