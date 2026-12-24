@@ -109,7 +109,7 @@ export const LEFT_REFUSED_LINE =
 export const LEFT_REFUSED_LIFTED_LINE =
   "The close was refused while the shares were frozen. The buyer's cash was not spent, and 800.00 is still owed.";
 export const CHECKED_ONLY =
-  "Checked with the network just now. Nothing was sent, because the network already refuses it.";
+  "Checked with the network. Nothing was sent, because the network already refuses it.";
 export const CHECKED_ONLY_LIFTED = "That was only a check with the network. Nothing was sent.";
 export const RECORD_REFUSAL_BUTTON = "Record the refusal on chain";
 export const TRY_DIRECT_BUTTON = "Try to close the direct loan";

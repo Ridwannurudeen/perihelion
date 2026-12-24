@@ -510,6 +510,8 @@ function MainPage(props: {
   const [keys, setKeys] = useState<SandboxKeys | null>(null);
   const [snapshot, setSnapshot] = useState<SandboxStateSnapshot | null>(null);
   const [snapshotAt, setSnapshotAt] = useState(0);
+  /** When a step of this run may have been sent without this page seeing it land. */
+  const [unsureSince, setUnsureSince] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [networkDown, setNetworkDown] = useState(false);
   const [stateError, setStateError] = useState<string | null>(null);
@@ -580,6 +582,7 @@ function MainPage(props: {
       if (current) {
         setNetworkDown(true);
         setStateError(result.error);
+        setUnsureSince(Date.now());
       }
       return null;
     }
@@ -661,6 +664,7 @@ function MainPage(props: {
     const saved = readKeys(network);
     adoptKeys(saved);
     setResumable(saved !== null);
+    if (saved) setUnsureSince(Date.now());
     void refreshBoard();
     void (async () => {
       if (saved) await refreshState(saved);
@@ -690,7 +694,11 @@ function MainPage(props: {
       ? null
       : networkDown
         ? 5_000
-        : pollDelayMs(snapshot, -(secondsLeft ?? 0)),
+        : pollDelayMs(
+            snapshot,
+            -(secondsLeft ?? 0),
+            unconfirmedRef.current !== null || nowMs - unsureSince < 30_000,
+          ),
   );
   usePolling(refreshBoard, 60_000);
   const ownLoan = snapshot?.seat ? `${progressOf(snapshot)}|${(secondsLeft ?? 0) <= 0}` : null;
@@ -1380,15 +1388,15 @@ function MainPage(props: {
               >
                 {START_AGAIN}
               </button>
-              {!showWhoPaid ? (
-                <button
-                  type="button"
-                  className="sandbox-button"
-                  onClick={() => setShowWhoPaid(true)}
-                >
-                  {SEE_WHO_PAID_BUTTON}
-                </button>
-              ) : null}
+              {/* Hidden, not removed: a second click must not land on another control. */}
+              <button
+                type="button"
+                className="sandbox-button"
+                style={{ visibility: showWhoPaid ? "hidden" : undefined }}
+                onClick={() => setShowWhoPaid(true)}
+              >
+                {SEE_WHO_PAID_BUTTON}
+              </button>
             </div>
             <a href={HOW_IT_WORKS_HREF}>{HOW_IT_WORKS_LINK}</a>
           </>
@@ -1829,6 +1837,8 @@ function CloserPage(props: {
   const { market, network, escrow } = props;
   const [read, setRead] = useState<EscrowReadResult | null>(null);
   const [snapshotAt, setSnapshotAt] = useState(0);
+  /** When a step of this run may have been sent without this page seeing it land. */
+  const [unsureSince, setUnsureSince] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);

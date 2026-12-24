@@ -216,3 +216,32 @@ test("a visitor who is offline is told that, not that Stellar is down", async ({
   chain.down = false;
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
+
+for (const size of [{ width: 1280, height: 800 }, PHONE]) {
+  test(`at ${size.width} px a double click on "See who paid" does not start over`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await startAndFreeze(page);
+    await press(page, "Close both loans");
+    // The answer stands above the button that starts over.
+    const cost = (await page.getByText("The buyer paid about 800 in cash").boundingBox())!;
+    const again = (await page.getByRole("button", { name: "Start again" }).boundingBox())!;
+    if (size === PHONE) expect(cost.y + cost.height).toBeLessThanOrEqual(again.y);
+    await page.getByRole("button", { name: "See who paid" }).dblclick();
+    await expect(page.locator(".sandbox-whopaid")).toBeVisible();
+    await expect(page.locator(".loan-result").last()).toHaveText("Closed");
+    await expect(page).toHaveURL(/\/try$/);
+  });
+}
+
+test("a step sent just before a reload shows up soon, even on a closed loan", async ({ page }) => {
+  await startAndFreeze(page);
+  await press(page, "Close both loans");
+  await expect(page.getByRole("button", { name: "See who paid" })).toBeVisible();
+  await page.reload();
+  await press(page, "See who paid");
+  await expect(page.locator(".sandbox-whopaid")).toContainText("while they are frozen");
+  onlyLoan().frozenAt = 0;
+  await expect(page.locator(".sandbox-whopaid")).not.toContainText("while they are frozen", {
+    timeout: 10_000,
+  });
+});
