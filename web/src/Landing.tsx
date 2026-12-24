@@ -231,10 +231,11 @@ export default function Landing({
             </p>
           ) : null}
           <p className="intro-lede">
-            Perihelion locks a buyer&apos;s USDC before a loan opens on Blend, a
-            lending protocol on Stellar. If the issuer freezes the shares or
-            takes them back, anyone can close the loan from that cash once it is
-            due or in liquidation.
+            Perihelion gives lenders on Blend, a lending protocol on Stellar,
+            cash to fall back on. A buyer, for example a dealer who wants the
+            shares at a discount, locks USDC before the loan opens. If the issuer
+            freezes the shares or takes them back, anyone can close the loan from
+            that cash once it is due.
           </p>
           <div className="intro-actions">
             <a className="launch" href={main.href}>
@@ -322,8 +323,9 @@ export default function Landing({
             loan. On the 1,019 of Franklin Templeton&apos;s BENJI, none can.
           </p>
           <p>
-            So WTGX is our first target. Its issuer must still approve each
-            loan, and has not joined.{" "}
+            So WTGX is our first target. Its issuer would approve each
+            loan&apos;s own contract, never the lending pool. It has not
+            joined.{" "}
             <a href="/market#holders">The scan and the market</a>
           </p>
         </div>
@@ -332,7 +334,7 @@ export default function Landing({
       {pricePanel && priceHomeReady(pricePanel) ? (
         <section className="chapter compact wide" id="price">
           <h2>No price? The covered loan still closes.</h2>
-          <PriceHome data={pricePanel} />
+          <PriceHome />
           <p>
             Before the due date, a covered loan needs a price too.{" "}
             <a href="/security#price">All five price tests</a>

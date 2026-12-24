@@ -49,7 +49,7 @@ describe("price panel for a non-specialist reader", () => {
 
 describe("home price rows", () => {
   it("shows three short rows, the cost included", () => {
-    const home = renderToStaticMarkup(createElement(PriceHome, { data: panel }));
+    const home = renderToStaticMarkup(createElement(PriceHome));
     expect(home).toContain("Price feed stops");
     expect(home).toContain("Feed stops, shares frozen");
     expect(home).toContain("The buyer waits for the shares and bears any fall in their price.");

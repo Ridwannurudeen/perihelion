@@ -13,7 +13,9 @@ import {
   isNegativeAmount,
   isZeroAmount,
   netOf,
+  KEY_STEP,
   short,
+  timeBetween,
 } from "../lib/loan-evidence-view";
 import { publicLoanSentence } from "../lib/loan-count";
 import type { RunLoans } from "../lib/run-loans";
@@ -45,6 +47,14 @@ function stepUrl(
   return step ? explorerUrlFor(evidence, step.txHash) : null;
 }
 
+/** How long after a freeze or take-back the same loan closed. */
+function closedLater(evidence: LoanEvidenceFile, ending: "frozen" | "clawback"): string {
+  const { steps } = evidence.loans[ending];
+  const first = steps.find((step) => step.kind === KEY_STEP[ending]);
+  const close = steps.find((step) => step.kind === "settle");
+  return first && close ? `(settle), ${timeBetween(first.time, close.time)} later` : "(settle)";
+}
+
 /** The repayment of the loan that was open while the shares were taken back. */
 export function neighbourRepayment(
   evidence: LoanEvidenceFile,
@@ -63,7 +73,7 @@ function takenBackText(evidence: LoanEvidenceFile): string {
     isZeroAmount(factAmount(loan, "buyerReturned")) &&
     isZeroAmount(factAmount(loan, "buyerShares"));
   return [
-    `The buyer locked ${factAmount(loan, "reserve")} USDC before the ${factAmount(loan, "borrowed")} USDC loan${lost ? " and lost it" : ""}.`,
+    `The buyer had locked the cash before the loan opened${lost ? ", and lost it" : ""}.`,
     isNegativeAmount(added)
       ? `The closing account added ${short(added)} USDC of interest.`
       : "",
@@ -72,18 +82,26 @@ function takenBackText(evidence: LoanEvidenceFile): string {
     .join(" ");
 }
 
-function Checks({ links }: { links: Array<[string, string | null]> }) {
-  const shown = links.filter((link): link is [string, string] => link[1] !== null);
+/** What the explorer shows after one link: the contract call and when it came. */
+interface Check {
+  text: string;
+  href: string | null;
+  shows?: string;
+}
+
+function Checks({ links }: { links: Check[] }) {
+  const shown = links.filter((link) => link.href !== null);
   if (shown.length < 2) return null;
   return (
     <p>
       Check it on Stellar Expert:{" "}
-      {shown.map(([text, href], index) => (
+      {shown.map(({ text, href, shows }, index) => (
         <Fragment key={text}>
           {index > 0 ? ", then " : null}
-          <a href={href} target="_blank" rel="noreferrer">
+          <a href={href!} target="_blank" rel="noreferrer">
             {text}
           </a>
+          {shows ? ` ${shows}` : null}
         </Fragment>
       ))}
       .
@@ -111,7 +129,10 @@ function Limits() {
     <div className="limits-panel" aria-labelledby="limits-title">
       <h3 id="limits-title">Limits</h3>
       <ul className="limits-list">
-        <li>Test assets, a mock price, and our own accounts.</li>
+        <li>
+          Test assets, a mock price, our own accounts, and our own copy of
+          unmodified Blend v2.
+        </li>
         <li>No outside audit. AI agents reviewed earlier code.</li>
         <li>No real issuer, buyer or lender yet.</li>
       </ul>
@@ -171,14 +192,21 @@ export function LoanProof({
           <>
             <h3>{headlineFor(evidence.loans.frozen)}</h3>
             <p>
-              The buyer locked {factAmount(evidence.loans.frozen, "reserve")}{" "}
-              USDC before the {factAmount(evidence.loans.frozen, "borrowed")}{" "}
-              USDC loan.
+              The money came from the cash the buyer had locked before the loan
+              opened.
             </p>
             <Checks
               links={[
-                ["the freeze", stepUrl(evidence, "frozen", "freeze")],
-                ["the closing", stepUrl(evidence, "frozen", "settle")],
+                {
+                  text: "the freeze",
+                  href: stepUrl(evidence, "frozen", "freeze"),
+                  shows: "(set_authorized, false)",
+                },
+                {
+                  text: "the closing",
+                  href: stepUrl(evidence, "frozen", "settle"),
+                  shows: closedLater(evidence, "frozen"),
+                },
               ]}
             />
           </>
@@ -194,9 +222,17 @@ export function LoanProof({
             </p>
             <Checks
               links={[
-                ["the take-back", stepUrl(evidence, "clawback", "clawback")],
-                ["the closing", stepUrl(evidence, "clawback", "settle")],
-                ["the other loan, repaid", neighbour],
+                {
+                  text: "the take-back",
+                  href: stepUrl(evidence, "clawback", "clawback"),
+                  shows: "(clawback)",
+                },
+                {
+                  text: "the closing",
+                  href: stepUrl(evidence, "clawback", "settle"),
+                  shows: closedLater(evidence, "clawback"),
+                },
+                { text: "the other loan, repaid", href: neighbour },
               ]}
             />
           </>
