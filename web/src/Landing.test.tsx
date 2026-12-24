@@ -88,7 +88,7 @@ describe("landing links", () => {
     expect(html).toContain("The issuer froze the shares. The loan still closed.");
     expect(html).toContain("The issuer took the shares back. The loan still closed.");
     expect(html).toContain(
-      "The locked cash repaid the debt, and the buyer lost it. Another borrower&#x27;s open loan was untouched.",
+      "The buyer&#x27;s locked cash repaid the debt, and the buyer lost what was used. Another borrower&#x27;s open loan was untouched.",
     );
     expect(html.match(/Local test, not public testnet/g)).toHaveLength(2);
     expect(html).not.toContain("took another loan");

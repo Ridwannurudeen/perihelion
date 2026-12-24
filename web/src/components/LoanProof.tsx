@@ -33,7 +33,7 @@ const LOCAL_TEXT =
 const LOCAL_TAKEN_TITLE =
   "The issuer took the shares back. The loan still closed.";
 const LOCAL_TAKEN_TEXT =
-  "The locked cash repaid the debt, and the buyer lost it. Another borrower's open loan was untouched.";
+  "The buyer's locked cash repaid the debt, and the buyer lost what was used. Another borrower's open loan was untouched.";
 
 /** The explorer page of one recorded step, or null when it is not public. */
 function stepUrl(
