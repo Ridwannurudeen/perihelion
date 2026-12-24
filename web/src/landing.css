@@ -160,7 +160,16 @@ dt {
   font-weight: 550;
 }
 .intro p.intro-second + .intro-lede {
-  margin-top: 14px;
+  margin-block: 12px 24px;
+}
+@media (min-width: 901px) {
+  /* One line more: the buttons still fit the first screen of a laptop. */
+  .intro:has(.intro-second) h1 {
+    font-size: clamp(2.9rem, 4.6vw, 4.4rem);
+  }
+  .intro:has(.intro-second) p {
+    max-width: 46ch;
+  }
 }
 .intro .launch {
   background: var(--accent);

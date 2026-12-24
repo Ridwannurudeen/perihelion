@@ -216,6 +216,21 @@ test("public navigation reaches real routes, sections and deployment files", asy
   );
 });
 
+test("the first screen of a laptop shows both buttons, also with the line on the public loans", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  // This line is there only when the site is built with the public records.
+  await page.locator(".intro h1").evaluate((title) => {
+    if (title.nextElementSibling?.classList.contains("intro-second")) return;
+    const line = document.createElement("p");
+    line.className = "intro-second";
+    line.textContent =
+      "The issuer took another loan's shares back. That loan closed too, and a third open loan was untouched.";
+    title.after(line);
+  });
+  await expect(page.locator(".intro-note")).toBeInViewport({ ratio: 1 });
+});
+
 test("phone menus reach articles and their sections", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/");
