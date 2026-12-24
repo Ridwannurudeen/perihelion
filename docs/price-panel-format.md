@@ -46,15 +46,6 @@ Outcome object used by both `plain` and `covered`:
 
 This replaces the old single `canClose` boolean and `whoPays` string with the four answers `borrowerRepays`, `strangerCloses`, `when` and `whoBearsLoss`. A reader must check all four. `strangerCloses` is false in the stopped-feed rows because no new liquidation can start, while `borrowerRepays` stays true and `whoBearsLoss` records that a running auction can still be filled if the filler repays in the same call or fills once the bid is zero.
 
-## Reader changes on `audit/site-join`
-
-The site reader on `audit/site-join` still expects `canClose` and `whoPays`, so `parsePricePanel` returns null for this file and the whole "When the price stops" section disappears. In that lane:
-
-- `web/src/lib/price-panel.ts`: change `PricePanelOutcome` and `parseOutcome` to `borrowerRepays` (boolean), `strangerCloses` (boolean), `when` (non-empty string) and `whoBearsLoss` (non-empty string); reject entries missing any of them.
-- `web/src/components/PricePanel.tsx`: show both booleans, then `when` and `whoBearsLoss`, instead of one "Can close" line; update the static limits copy if it still only describes the no-auction case.
-- `web/test-fixtures/price-side-by-side.json`: replace it with this lane's generated `web/src/feed/side-by-side.json` (five events, including `price falls 18.5% to 0.85` and `stopped feed with shares frozen in both loans`).
-- `web/src/lib/price-panel.test.ts` and `web/src/Landing.test.tsx`: update fixtures and expectations from four events and `canClose`/`whoPays` to five events and the four new outcome fields.
-
 ## One example
 
 ```json
