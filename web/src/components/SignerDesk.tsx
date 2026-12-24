@@ -161,7 +161,11 @@ export function SignerDesk({
     }
     setMessage({
       tone: "ok",
-      text: "Created a throwaway keypair in this browser for this role. Next: Fund XLM, then make sure the account has its GATED/USDC trustlines (the local deploy seeds trustlines for the named role keys).",
+      text:
+        "Created a throwaway keypair in this browser for this role. Next: Fund XLM. To hold GATED or USDC, the account also needs a trustline for each." +
+        (network.deployment.network === "local"
+          ? " The local deploy seeds trustlines for the named role keys."
+          : ""),
     });
   };
 
