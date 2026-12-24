@@ -10,7 +10,7 @@ Build and test inside WSL Ubuntu (or on Linux); the native Windows MSVC toolchai
 rustup target add wasm32v1-none
 export CARGO_TARGET_DIR=$HOME/perihelion-target
 make test-core          # everything but the slow gate tests
-make test-standby       # the 67 slow gate tests, buyer-funded loans, about 20 minutes
+make test-standby       # the 67 slow gate tests, buyer-funded loans, 10 to 20 minutes
 cargo test --workspace   # gate suite, sandbox tests and contract unit tests
 ```
 
