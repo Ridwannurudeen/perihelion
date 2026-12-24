@@ -1,13 +1,13 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import localLoans from "../lib/fixtures/loan-evidence-local.json";
 import How from "./How";
 import Market from "./Market";
 import Security from "./Security";
 import Economics from "./Economics";
 
 const pages = [
-  ["how-it-works", How],
   ["security", Security],
   ["economics", Economics],
 ] as const;
@@ -29,18 +29,28 @@ describe("freeze comparison copy", () => {
     );
   });
 
-  it("describes the freeze test as a liquidation and credits the separate repayment test", () => {
-    const how = renderToStaticMarkup(createElement(How));
-    expect(how).toContain(
-      "In local tests we froze the shares behind two loans during a liquidation.",
+  it("links the frozen loan from How, as a public run only with a testnet file", () => {
+    for (const loanEvidence of [null, localLoans]) {
+      const how = renderToStaticMarkup(createElement(How, { loanEvidence }));
+      expect(how).toContain("In a local test the issuer froze the shares of one loan");
+      expect(how).toContain('href="/security#measured">See the test</a>');
+      expect(how).not.toContain("/app?loan=frozen");
+    }
+    const { fixtureNote: _note, ...withoutNote } = localLoans;
+    const how = renderToStaticMarkup(
+      createElement(How, { loanEvidence: { ...withoutNote, network: "testnet" } }),
     );
-    expect(how).toContain(
-      "A separate test shows the covered borrower can still repay during a freeze.",
-    );
+    expect(how).toContain("On Stellar testnet the issuer froze the shares of one loan");
+    expect(how).toContain('href="/app?loan=frozen">See every step</a>');
+    expect(how).not.toContain("In a local test");
+  });
+
+  it("credits the separate repayment test and says repaying alone clears the direct loan", () => {
     const economics = renderToStaticMarkup(createElement(Economics));
     expect(economics).toContain(
       "the borrower could still repay the covered loan after the issuer revoked the escrow’s share approval",
     );
+    expect(economics).toContain("Repaying alone would clear that debt too.");
     expect(economics).not.toContain("repay_succeeds_with_escrow_deauthorized");
   });
 
@@ -96,10 +106,11 @@ describe("market comparison and first customer copy", () => {
     expect(html).toContain(
       "A cash-secured put is an old idea. We attach one to a single Blend loan. Three things follow: the lender is an ordinary Blend pool with unchanged code, the issuer never has to approve that pool, and taking back one borrower&#x27;s shares leaves other borrowers&#x27; loans alone.",
     );
-    expect(html).toContain(
+    expect(html.replace(/<\/?a\b[^>]*>/g, "")).toContain(
       "The closest design we found is Stayput. It also locks a buyer&#x27;s cash first, but on its own contracts, and its lender bears a take-back.",
     );
     expect(html.indexOf('id="new"')).toBeLessThan(html.indexOf('id="gap"'));
+    expect(html.match(/Stayput/g)).toHaveLength(1);
     expect(html.match(/As of 22 December 2026 we found no other Blend market/g)).toHaveLength(1);
     expect(html).not.toContain("we do not claim to be first or only");
   });

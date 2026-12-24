@@ -113,9 +113,13 @@ export default function Market() {
           loan. Three things follow: the lender is an ordinary Blend pool with
           unchanged code, the issuer never has to approve that pool, and taking
           back one borrower&apos;s shares leaves other borrowers&apos; loans
-          alone. The closest design we found is Stayput. It also locks a buyer&apos;s cash first, but on its
-          own contracts, and its lender bears a take-back. On Blend, Overdose
-          and Ballast rely on liquidators the issuer has approved.
+          alone. The closest design we found is{" "}
+          <a href="https://github.com/Hilda26/stayput">Stayput</a>. It also locks
+          a buyer&apos;s cash first, but on its own contracts, and its lender
+          bears a take-back. On Blend,{" "}
+          <a href="https://github.com/EternalZaeron/overdose">Overdose</a> and{" "}
+          <a href="https://github.com/Ballast667/ballast-contracts">Ballast</a>{" "}
+          rely on liquidators the issuer has approved.
         </p>
         <p>
           As of 22 December 2026 we found no other Blend market, or Blend fork,
@@ -327,18 +331,6 @@ export default function Market() {
             publishes a Stellar restricted-asset adapter and lending prototype.
           </li>
           <li>
-            <a href="https://github.com/Hilda26/stayput">Stayput</a> is the
-            closest design we found. It also locks a buyer&apos;s cash before
-            the loan, but on its own contracts rather than Blend, and its lender
-            bears a share take-back.
-          </li>
-          <li>
-            On Blend,{" "}
-            <a href="https://github.com/EternalZaeron/overdose">Overdose</a> and{" "}
-            <a href="https://github.com/Ballast667/ballast-contracts">
-              Ballast
-            </a>{" "}
-            rely on liquidators the issuer has approved.{" "}
             <a href="https://github.com/BLNT-Protocol/blnt-contracts-v3">
               BLNT V3
             </a>

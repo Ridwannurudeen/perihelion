@@ -1,6 +1,13 @@
 import { FlowPicture } from "../components/FlowPicture";
+import { embeddedLoanEvidence, parseLoanEvidence } from "../lib/loan-evidence";
 
-export default function How() {
+export default function How({
+  loanEvidence = embeddedLoanEvidence(),
+}: {
+  loanEvidence?: unknown;
+}) {
+  const frozenLoanIsPublic =
+    parseLoanEvidence(loanEvidence).evidence?.network === "testnet";
   return (
     <>
       <section id="flow">
@@ -13,8 +20,8 @@ export default function How() {
           pool.
         </p>
         <p className="page-caveats">
-          Test assets, a mock price, and our own accounts. No outside audit; two
-          reviews by AI agents. No real issuer, buyer or lender yet.
+          Test assets, a mock price, and our own accounts. No outside audit; AI
+          agents reviewed earlier code. No real issuer, buyer or lender yet.
         </p>
       </section>
       <section id="steps">
@@ -46,6 +53,19 @@ export default function How() {
             issuer&apos;s approval and waits about a day for the shares.
           </li>
         </ol>
+        <p className="steps-note">
+          {frozenLoanIsPublic ? (
+            <>
+              On Stellar testnet the issuer froze the shares of one loan, and it
+              still closed. <a href="/app?loan=frozen">See every step</a>
+            </>
+          ) : (
+            <>
+              In a local test the issuer froze the shares of one loan, and it
+              still closed. <a href="/security#measured">See the test</a>
+            </>
+          )}
+        </p>
       </section>
       <section id="lifecycle">
         <h2>Three states of a loan</h2>
@@ -120,27 +140,14 @@ export default function How() {
           </g>
         </svg>
       </section>
-      <section id="measured">
-        <h2>What a local test showed</h2>
-        <p>
-          In local tests we froze the shares behind two loans during a
-          liquidation. In our own direct-loan contract (not a plain Blend
-          position), an outsider could not close the loan while the freeze
-          lasted. In the covered loan, an outsider could, using the buyer&apos;s
-          cash. A separate test shows the covered borrower can still repay
-          during a freeze.{" "}
-          <a href="/security#measured">See the test</a>
-        </p>
-      </section>
       <section id="issuer">
         <h2>What the issuer controls</h2>
         <p>
           The issuer approves the cover once, each new escrow and each redeemer.
           Only the issuer can revoke share approval or take shares back. If the
-          issuer takes the shares back, the buyer loses the cash used, and the
-          fee does not cover it. A take-back can reduce the payout for every
-          holder in the shared pool once the loss reaches the pool. The issuer
-          cannot move the loan&apos;s USDC or rewrite its terms. We demonstrate
+          issuer takes the shares back, the buyer loses the cash used. A
+          take-back can reduce the payout for every holder in the shared pool
+          once the loss reaches the pool. The issuer cannot move the loan&apos;s USDC or rewrite its terms. We demonstrate
           an issuer-controlled test asset and publish integration assessments,
           not a regulated issuer integration. The core loan pays no fee; the
           paid buyer uses a separate contract. See{" "}

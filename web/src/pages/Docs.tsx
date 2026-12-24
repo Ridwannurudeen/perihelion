@@ -301,6 +301,14 @@ export default function Docs({
           GATED directly in the pool for comparison. <code>cover-standin</code>{" "}
           supplies a test registry for the issuer controller.
         </p>
+        <p>
+          Share delivery is a separate experiment, and no loan flow uses the
+          title escrow&apos;s payment method. The title desk trusts its admin to
+          open escrows and deliver, and blocks the asset issuer and the current
+          asset contract admin from underwriting. An open sell offer on
+          Stellar&apos;s exchange can lock shares even while the balance looks
+          sufficient.
+        </p>
       </section>
       <section id="addresses">
         <h2>Testnet addresses</h2>

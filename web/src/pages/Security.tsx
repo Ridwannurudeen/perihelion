@@ -256,7 +256,7 @@ export const guarantees = [
 const results = [
   [
     "The issuer freezes the shares",
-    "The covered loan closed from the buyer's cash. Our own direct loan could not be closed by another account during the freeze.",
+    "The covered loan closed from the buyer's cash. The same call failed on our own direct loan, because it also withdraws the shares. Repaying alone would clear that debt too.",
   ],
   [
     "The issuer takes the shares back",
@@ -331,8 +331,8 @@ export default function Security({
           The borrower of a frozen covered loan can still repay.
         </p>
         <p className="page-caveats">
-          Test assets, a mock price, and our own accounts. No outside audit; two
-          reviews by AI agents. <a href="/how-it-works">How the loan works</a>
+          Test assets, a mock price, and our own accounts. No outside audit; AI
+          agents reviewed earlier code. <a href="/how-it-works">How the loan works</a>
         </p>
         <details className="fold">
           <summary>Exact amounts and test names</summary>
@@ -440,35 +440,6 @@ export default function Security({
       </section>
       <section id="limits">
         <h2>Known limits</h2>
-        <h3>Direct destruction of NOTE</h3>
-        <p>
-          Current NOTE source requires the cover&apos;s minter signature, so{" "}
-          <code>burn_from</code> is refused unless both the minter and the
-          spender authorize it (<code>burn_from_requires_minter_and_spender</code>{" "}
-          in <code>contracts/note/src/props.rs</code>, and{" "}
-          <code>note_burn_from_needs_minter_and_cannot_strand_backing</code> in{" "}
-          <code>gates/src/attacks.rs</code>). It rejects negative and zero
-          amounts. NOTE&apos;s standard token event stream is not yet complete,
-          so downstream indexers must not assume full SEP-41 event compliance.
-        </p>
-        <h3>Collateral and governance</h3>
-        <p>
-          A liquidator can borrow other assets against seized NOTE until
-          redemption. Its collateral factor starts at 0.90. The governor can
-          raise it, change the supply cap, enable or disable NOTE and adjust
-          emissions, but it can only keep or lower the backstop take rate. It
-          can only set pool status to active and can only lower minimum
-          collateral or raise the maximum position count.
-        </p>
-        <h3>Backstop and frozen auctions</h3>
-        <p>
-          Anyone can stop new loans on the pool or freeze it if backing falls below
-          100% of the backstop threshold or queued withdrawals reach 50%. A late
-          auction fill can leave a loss with Blend&apos;s backstop. Perihelion
-          does not insure the backstop. In either state, repayment must wait one
-          ledger after auction creation; separate rounding of the debt and bid
-          can require 0.0000001 USDC above the displayed debt.
-        </p>
         <h3>A planned default in the shared pool</h3>
         <p>
           A stranger can borrow USDC against their own USDC deposit, let
@@ -482,13 +453,23 @@ export default function Security({
           make such bids. The tests are in{" "}
           <code>gates/src/pool_default.rs</code>.
         </p>
-        <h3>Title mode</h3>
+        <h3>Backstop and frozen auctions</h3>
         <p>
-          An open sell offer on Stellar&apos;s exchange can lock shares even
-          while the balance looks sufficient. The desk trusts its admin to open
-          escrows and deliver, and blocks the asset issuer and current asset
-          contract admin from underwriting. Share delivery is a separate
-          experiment with recorded testnet runs. No loan flow uses the title escrow&apos;s payment method.
+          Anyone can stop new loans on the pool or freeze it if backing falls below
+          100% of the backstop threshold or queued withdrawals reach 50%. A late
+          auction fill can leave a loss with Blend&apos;s backstop. Perihelion
+          does not insure the backstop. In either state, repayment must wait one
+          ledger after auction creation; separate rounding of the debt and bid
+          can require 0.0000001 USDC above the displayed debt.
+        </p>
+        <h3>Collateral and governance</h3>
+        <p>
+          A liquidator can borrow other assets against seized NOTE until
+          redemption. Its collateral factor starts at 0.90. The governor can
+          raise it, change the supply cap, enable or disable NOTE and adjust
+          emissions, but it can only keep or lower the backstop take rate. It
+          can only set pool status to active and can only lower minimum
+          collateral or raise the maximum position count.
         </p>
       </section>
       <section id="issuer">
@@ -498,8 +479,8 @@ export default function Security({
           approval or claw shares back. It approves the cover, each escrow and
           each redeemer. Those powers do not extend to USDC or the loan terms.
           A buyer may wait indefinitely for approval to receive GATED. If the
-          issuer takes the shares back, the buyer loses the cash used, and the
-          fee does not cover it. The optional issuer controller lets anyone
+          issuer takes the shares back, the buyer loses the cash used. The
+          optional issuer controller lets anyone
           trigger approval for a new registered escrow once after the issuer
           delegates administration.
           After an issuer freeze, only the issuer can lift it, and the loan can
@@ -525,23 +506,10 @@ export default function Security({
           so it does not protect the pool&apos;s lenders from a{" "}
           <a href="#limits">planned default</a>.
         </p>
-        <ul>
-          <li>
-            Sync left-over NOTE on open and settled loans, and retry blocked
-            transfers after reauthorization.
-          </li>
-          <li>
-            Settle during a live auction, at maturity, or when the loan has no
-            debt left, and cover any required top-up. Delete stale auctions at
-            500 ledgers and restart a new 100% auction where configured.
-          </li>
-          <li>
-            Complete ready redemptions for holders. The keeper defers them for
-            the cycle if a sync or settlement fails, is skipped or remains
-            incomplete. An independent caller can still complete a ready
-            request before all losses reach the pool.
-          </li>
-        </ul>
+        <p>
+          Anyone can also complete a ready redemption before all losses reach
+          the shared pool. <a href="/docs#keeper">What our keeper does</a>
+        </p>
       </section>
       <section id="tests">
         <h2>Every attack test by name</h2>

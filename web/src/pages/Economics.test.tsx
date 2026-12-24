@@ -14,7 +14,7 @@ describe("economics page", () => {
     expect(html).toContain("51.60 USDC a year, about 6.1% of the loan");
     expect(html).toContain("About 850 down");
     expect(html).toContain('id="borrower-yearly-cost"');
-    expect(html).toContain("No outside audit; two reviews by AI agents.");
+    expect(html).toContain("No outside audit; AI agents reviewed earlier code.");
     expect(html).toContain("own interest is far below a real one");
   });
 
@@ -26,10 +26,9 @@ describe("economics page", () => {
     expect(text).toContain("This local test locks 850 USDC behind an 850 USDC loan");
   });
 
-  it("names the older flat-fee experiment once and never as the price", () => {
+  it("shows one price and leaves out the older flat-fee experiment", () => {
     const html = renderToStaticMarkup(<Economics loanEvidence={null} />);
-    expect(html.match(/flat 17 USDC fee/g)).toHaveLength(1);
-    expect(html).toContain("It is not our price.");
+    expect(html).not.toContain("17 USDC fee");
     expect(html).not.toContain("4.14\u00d7");
   });
 

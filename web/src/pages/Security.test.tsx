@@ -62,10 +62,24 @@ describe("security page copy", () => {
     expect(html.indexOf('id="price"')).toBeLessThan(html.indexOf("USPC NAV reference price"));
   });
 
-  it("states the current NOTE destruction rule and the controller freeze rule", () => {
+  it("opens the limits with the planned default, then the backstop", () => {
     const html = renderToStaticMarkup(<Security />);
-    expect(html).toContain("Current NOTE source requires the cover&#x27;s minter signature");
-    expect(html).toContain("burn_from_requires_minter_and_spender");
+    const limits = html.slice(html.indexOf('id="limits"'), html.indexOf('id="issuer"'));
+    expect([...limits.matchAll(/<h3>(.*?)<\/h3>/g)].map((match) => match[1])).toEqual([
+      "A planned default in the shared pool",
+      "Backstop and frozen auctions",
+      "Collateral and governance",
+    ]);
+  });
+
+  it("says that repaying alone would clear the direct loan too", () => {
+    expect(renderToStaticMarkup(<Security />)).toContain(
+      "The same call failed on our own direct loan, because it also withdraws the shares. Repaying alone would clear that debt too.",
+    );
+  });
+
+  it("lists the NOTE destruction test and states the controller freeze rule", () => {
+    const html = renderToStaticMarkup(<Security />);
     expect(html).toContain("note_burn_from_needs_minter_and_cannot_strand_backing");
     expect(html).toContain(
       "After an issuer freeze, only the issuer can lift it, and the loan can still be settled.",

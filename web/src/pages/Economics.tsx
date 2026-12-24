@@ -78,13 +78,9 @@ export default function Economics({
           real one. If the share price falls about 0.6%, anyone can start an
           auction and then close the loan, and the borrower loses the shares.
         </p>
-        <p>
-          An older local experiment used 1,000 USDC and a flat 17 USDC fee, about
-          24% a year on a 30-day loan. It is not our price.
-        </p>
         <p className="page-caveats">
-          Test assets, a mock price, and our own accounts. No outside audit; two
-          reviews by AI agents. No real issuer, buyer or lender yet.{" "}
+          Test assets, a mock price, and our own accounts. No outside audit; AI
+          agents reviewed earlier code. No real issuer, buyer or lender yet.{" "}
           <a href="/how-it-works">How the loan works</a>
         </p>
       </section>
@@ -269,7 +265,9 @@ export default function Economics({
                   covered loan after the issuer revoked the escrow’s share
                   approval. In our own direct-loan escrow (not a plain Blend
                   position), an outsider could not close it while the freeze
-                  lasted: debt stayed open with 1,000 shares in Blend. The covered
+                  lasted: its call also withdraws the shares, so debt stayed open
+                  with 1,000 shares in Blend. Repaying alone would clear that debt
+                  too. The covered
                   loan closed to zero debt from the buyer&apos;s cash while the
                   issuer kept the 1,000 shares in escrow; once approval was
                   restored, both loans paid the buyer 149.9995728 USDC and 1,000
