@@ -27,13 +27,13 @@ The fee needs a separate contract, with no checked public result yet, and an iss
 
 On 22 December 2026 we scanned every holder of two tokenized funds on Stellar mainnet. On 592 of the 594 funded accounts of WisdomTree's WTGX, the account's own key can approve a loan. On the 1,019 of Franklin Templeton's BENJI, none can ([result](https://github.com/Ridwannurudeen/perihelion/blob/main/scripts/market/holder-scan-2026-12-22.json), [script](https://github.com/Ridwannurudeen/perihelion/blob/main/scripts/market/holder_scan.py)). So WTGX is our first target. Its issuer must still approve each loan, and has not joined. It can often be sold quickly, so the need there is narrow; it is larger for shares that take days to redeem.
 
-In October 2026 RedStone counted $3.56 billion of real-world assets on Stellar, with only $4.2 million, about 0.1%, in use as lending collateral ([source](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/)). Stellar's foundation names [a tokenized fund share posted as collateral](https://stellar.org/blog/foundation-news/stellar-2026-year-in-review) as a next step.
+In October 2026 only $4.2 million of $3.56 billion in real-world assets on Stellar, about 0.1%, was lending collateral ([RedStone](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/)). Stellar's foundation names [a tokenized fund share posted as collateral](https://stellar.org/blog/foundation-news/stellar-2026-year-in-review) as a next step.
 
 ## How it differs
 
-Locking a buyer's cash first is an old idea. We attach it to one loan, and three things come together: Blend's code is unchanged, the issuer approves our cover and each loan's escrow but never the pool, and a take-back spares the other loans. The price is capital: at least one USDC stays locked for every USDC borrowed.
+Locking a buyer's cash first is an old idea. New here are three things together: Blend's code is unchanged, the issuer never approves the pool, and a take-back spares the other loans. The price is capital: at least one USDC stays locked for every USDC borrowed.
 
-- [Outro](https://github.com/Axlnd3r/ExitFloor) also locks buyers' cash first, for a whole Blend pool, with fewer approvals than ours. The issuer must approve its pool, and we found no handling of a take-back in its repository.
+- [Outro](https://github.com/Axlnd3r/ExitFloor) also locks buyers' cash first, for a whole Blend pool, with fewer approvals than ours. The issuer must approve its pool, and we found nothing on a take-back in its repository.
 - [RWA Guard](https://github.com/Khalid-000-ME/RWA-Guard) freezes a Blend pool within seconds of a freeze or take-back, which stops new loans. It leaves recovering the money to the issuer and the pool operator.
 - [Stayput](https://github.com/Hilda26/stayput) locks a buyer's cash for each loan on its own contracts, and its lender bears a take-back.
 
