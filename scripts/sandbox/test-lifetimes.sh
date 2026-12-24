@@ -72,7 +72,7 @@ PY
 
 cat >"$TMP/server.py" <<'PY'
 import datetime, http.server, json, time
-from chain import get, live_until, name_of, unb64
+from chain import get, live_until, name_of, put, unb64
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -104,7 +104,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif method == "getLedgerEntries":
             result = {"entries": [], "latestLedger": get("seq", 0)}
             for key in request["params"]["keys"]:
-                live = live_until(name_of(unb64(key)))
+                name = name_of(unb64(key))
+                live = live_until(name)
+                reads = get("reads", {})
+                reads[name] = reads.get(name, 0) + 1
+                put("reads", reads)
+                if reads[name] == get("silent", {}).get(name):
+                    return self.answer({"jsonrpc": "2.0", "id": 1})
                 if live is not None:
                     result["entries"].append({"key": key, "xdr": "AAAA", "liveUntilLedgerSeq": live})
         elif method == "getTransaction":
@@ -319,7 +325,79 @@ extend_stage SBX_EXTEND_AGAIN=1
 check "it refuses once the deployer account is locked" test "$RC $(sent_count)" = "1 0"
 check "and leaves the stage as it was" marked
 
-# 5. check.sh
+# 5. One answer of the network holds no result.
+new_sim silent-list
+set_sim silent '{"POOL:Config": 1}'
+extend_stage
+check "an answer without a result while the list is made is not taken for a missing entry" test "$RC $(sent_count)" = "1 0"
+check "and leaves the stage unmarked" not marked
+new_sim silent-send
+set_sim silent '{"POOL:Config": 2}'
+extend_stage
+check "an answer without a result before a send stops the stage" test "$RC" != 0
+check "and nothing is sent for that entry" test -z "$(sent | grep POOL:Config)"
+extend_stage
+check "and the rerun extends what is left, each entry once" test "$RC $(sent_count) $(sent | sort | uniq -d)" = "0 7 "
+check "and marks the stage" marked
+new_sim skipped
+set_sim absent '["POOL:Config"]'
+extend_stage
+check "an entry of the trial loans that is gone does not stop the stage" test "$RC $(sent_count)" = "0 6"
+check "but is named" said "not on the network, so not extended: POOL"
+
+# 6. A stop while the saved files were being written, by this or an earlier version.
+new_sim torn
+set_sim unbuildable '"NOTE:Total"'
+extend_stage
+set_sim unbuildable '""'
+: >"$SIM/state/sandbox.local.extend-plan.json"
+: >"$SIM/state/sandbox.local.extended.json"
+extend_stage
+check "empty saved files do not stop the rerun" test "$RC $(sent_count)" = "0 7"
+check "which marks the stage" marked
+
+# 7. The state files of an earlier version. Its plan names no target ledger.
+old_plan() {
+  python3 - "$SIM/state/sandbox.local.extend-plan.json" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    plan = json.load(f)
+del plan["targetLedger"]
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    json.dump(plan, f)
+PY
+}
+new_sim old-stop
+set_sim unbuildable '"NOTE:Total"'
+extend_stage
+set_sim unbuildable '""'
+old_plan
+# The second extension landed, but the script stopped before it wrote that down.
+python3 - "$SIM/state/sandbox.local.env.recovery.jsonl" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    entries = [json.loads(line) for line in f]
+last = max(i for i, e in enumerate(entries) if e["action"] == "action_done")
+del entries[last]
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    f.writelines(json.dumps(e) + "\n" for e in entries)
+PY
+set_sim seq 6000
+extend_stage
+check "hours after an earlier version stopped half way the rerun finishes" test "$RC" = 0
+check "with every entry of the first run extended again to the new ledger" test "$(sent_count)" = 9
+check "and marks the stage" marked
+new_sim old-mark
+extend_stage
+old_plan
+extend_stage
+check "a mark made by an earlier version is not trusted" test "$RC $(sent_count)" = "1 7"
+check "and the way on is named" said "SBX_EXTEND_AGAIN=1"
+printf 'ACCOUNTS_LOCKED=1\n' >>"$SIM/state/sandbox.local.env"
+extend_stage
+check "unless the accounts are locked and nothing can be sent" test "$RC $(sent_count)" = "0 7"
+
+# 8. check.sh
 new_sim check
 python3 - "$SIM/market.json" "$ESCROW_HASH" <<'PY'
 import json, sys
