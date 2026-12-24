@@ -1,7 +1,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { ParticipantChecklist } from "./ParticipantChecklist";
 import { RoleConsole } from "./RoleConsole";
+import { RolesIntro } from "./RolesIntro";
 import type { ConsoleContext } from "./types";
 import type { Deployment } from "../lib/deployment";
 import { NetworkProvider } from "../lib/network";
@@ -194,6 +196,26 @@ describe("the console for a first visitor", () => {
     expect(render("buyer", signer("local"))).toMatch(/\d of 9 steps done/);
   });
 
+  it("does not count a stranger's finished loan as the visitor's own steps", () => {
+    const steps = (borrower: string, status: "Open" | "Settled") => {
+      const ctx = context("borrower", signer("local"));
+      ctx.wallet.signersByRole.borrower = signer("local");
+      ctx.selectedLoan = {
+        status,
+        gatedAuthorized: true,
+        claimableGated: 0n,
+        usdcCash: 0n,
+        borrowerGated: 0n,
+        loan: { borrower, buyer: "GBUYER", borrowed: 1n, collateral_amount: 1n },
+      } as unknown as ConsoleContext["selectedLoan"];
+      const html = renderToStaticMarkup(createElement(ParticipantChecklist, { ctx }));
+      return html.match(/(\d) of 9 steps done/)![1];
+    };
+    expect(steps("GSOMEONEELSE", "Settled")).toBe("1");
+    expect(steps(ADDRESS, "Settled")).toBe("6");
+    expect(steps("GSOMEONEELSE", "Open")).toBe("5");
+  });
+
   it("does not fold the console once a signer is set", () => {
     const html = render("borrower", signer("local"));
     expect(html).not.toContain('<details class="console-more">');
@@ -217,5 +239,31 @@ describe("the console for a first visitor", () => {
     expect(issuer).toContain('title="mint"');
     expect(issuer).not.toContain(">set_authorized<");
     expect(issuer).not.toContain(">mint<");
+  });
+});
+
+describe("the introduction to the role actions", () => {
+  const intro = (network: "testnet" | "local", sandbox = false) =>
+    renderToStaticMarkup(
+      createElement(RolesIntro, {
+        network,
+        networkLabel: network === "testnet" ? "Stellar Testnet" : "Local network",
+        sandbox,
+        onStranger: () => undefined,
+      }),
+    );
+
+  it("tells a new testnet visitor what works at once and what does not", () => {
+    const html = intro("testnet");
+    expect(html).toContain("Start as the Stranger");
+    expect(html).toContain('href="#role-console"');
+    expect(html).toContain("a new account does not have");
+    expect(html).not.toContain("play the issuer");
+    expect(intro("testnet", true)).toContain('href="/try"');
+  });
+
+  it("does not claim that limit on a local network, where the visitor has the issuer key", () => {
+    expect(intro("local")).not.toContain("a new account does not have");
+    expect(intro("local")).toContain("Everything uses test money on Local network.");
   });
 });

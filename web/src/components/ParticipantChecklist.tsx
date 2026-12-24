@@ -15,7 +15,14 @@ export function ParticipantChecklist({
 }) {
   const signer = ctx.wallet.activeSigner;
   const snapshot = ctx.signerSnapshot;
-  const loan = ctx.selectedLoan;
+  const selected = ctx.selectedLoan;
+  const mine = Object.values(ctx.wallet.signersByRole).some(
+    (item) =>
+      item !== null &&
+      (item.address === selected?.loan.borrower || item.address === selected?.loan.buyer),
+  );
+  // Somebody else's finished loan says nothing about the steps still to do here.
+  const loan = selected?.status === "Settled" && !mine ? null : selected;
   const steps = participantChecklist({
     role: ctx.wallet.activeRole,
     signerAddress: signer?.address ?? null,

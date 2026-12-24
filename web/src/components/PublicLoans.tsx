@@ -1,7 +1,6 @@
 import { useRef, type ReactNode } from "react";
 import { explorerTxUrl } from "../lib/deployment";
 import { formatTimestamp, shortAddress } from "../lib/format";
-import type { LoanStatusName } from "../lib/roles";
 import type { PublicLoan } from "../lib/public-loans";
 import { TrackLoanForm } from "./LoanBoard";
 
@@ -9,14 +8,9 @@ import { TrackLoanForm } from "./LoanBoard";
 export interface OtherLoan {
   escrow: string;
   name: string;
-  status: LoanStatusName | null;
+  /** The chain's last word on it, in plain words. */
+  status: string;
 }
-
-const STATUS_WORDS: Record<LoanStatusName, string> = {
-  Funded: "Cash locked, not borrowed yet",
-  Open: "Open",
-  Settled: "Closed",
-};
 
 function TransactionLink({ hash, label, text }: { hash: string; label: string; text: string }) {
   return (
@@ -55,6 +49,12 @@ function LoanStory({ loan, live }: { loan: PublicLoan; live: ReactNode }) {
           <dt>How it ended</dt>
           <dd>{loan.outcome}</dd>
         </div>
+        {loan.buyer ? (
+          <div>
+            <dt>The buyer in the end</dt>
+            <dd>{loan.buyer}</dd>
+          </div>
+        ) : null}
       </dl>
       <h3>Step by step, from cash locked to closed</h3>
       <ol className="loan-steps">
@@ -137,8 +137,9 @@ export function PublicLoans({
         <h1 id="public-loans-title">Public loans, and how each one ended</h1>
         <p>
           A buyer locks cash (USDC) before a borrower gets a loan against fund
-          shares. If the shares are then frozen or taken back, the loan can
-          still be closed with that cash.
+          shares. If the borrower does not repay, the lenders get that cash and
+          the buyer gets the shares, even after a freeze. If the issuer takes
+          the shares back, the buyer loses, not the lenders.
         </p>
         <p>
           We ran these loans with our own accounts on Stellar testnet, with test
@@ -167,7 +168,10 @@ export function PublicLoans({
                   <span className="public-loan-happened">{loan.happened}</span>
                 </button>
                 <span className="public-loan-foot">
-                  <span className="public-loan-outcome">{loan.outcome}</span>
+                  <span className="public-loan-outcome">
+                    {loan.outcome}
+                    {loan.buyerLoss ? `. The buyer lost ${loan.buyerLoss} USDC` : null}
+                  </span>
                   <TransactionLink
                     hash={loan.closeTx}
                     label={`Closing transaction of the ${loan.name}`}
@@ -193,8 +197,12 @@ export function PublicLoans({
                     >
                       <span className="public-loan-name">{loan.name}</span>
                       <span className="public-loan-happened">
-                        <code>{shortAddress(loan.escrow, 7, 6)}</code>{" "}
-                        {loan.status ? STATUS_WORDS[loan.status] : "Not read yet"}
+                        {loan.name.includes(shortAddress(loan.escrow)) ? null : (
+                          <>
+                            <code>{shortAddress(loan.escrow, 7, 6)}</code>{" "}
+                          </>
+                        )}
+                        {loan.status}
                       </span>
                     </button>
                   </li>
