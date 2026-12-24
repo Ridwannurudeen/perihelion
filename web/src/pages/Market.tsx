@@ -1,6 +1,12 @@
 import { embeddedEvidence, parseEvidence } from "../lib/evidence";
 import { embeddedLoanEvidence, parseLoanEvidence } from "../lib/loan-evidence";
 import { coveredLoanCount } from "../lib/loan-count";
+import {
+  DIRECT_LOAN_PERCENT,
+  exampleFee,
+  exampleFeeOverDirectLoan,
+  PAID_EXAMPLE,
+} from "../lib/paid-example";
 import { sandboxAvailable } from "../lib/site-features";
 
 const blend = "https://api.llama.fi/protocol/blend-pools-v2";
@@ -112,6 +118,43 @@ export default function Market({
   ).publicLoans;
   return (
     <>
+      <section id="buyer">
+        <h2>Why would a dealer lock cash?</h2>
+        <ul>
+          <li>
+            <strong>Who it is.</strong> A dealer already allowed to hold the
+            shares, and willing to own them. It could be the issuer&apos;s own.
+          </li>
+          <li>
+            <strong>What it earns.</strong> In our example it locks{" "}
+            {PAID_EXAMPLE.reserve} USDC behind an {PAID_EXAMPLE.loan} USDC loan
+            for 30 days and is paid {exampleFee(30)} USDC at the start. If the
+            loan is not repaid, it can also collect{" "}
+            {PAID_EXAMPLE.shares.toLocaleString("en-US")} shares for about{" "}
+            {PAID_EXAMPLE.loan} USDC, unless outside bidders took some.
+          </li>
+          <li>
+            <strong>When it should not.</strong> For the fee alone. Lending the
+            same cash at {DIRECT_LOAN_PERCENT}%, our example rate, earns only{" "}
+            {exampleFeeOverDirectLoan(30)} USDC less. If the issuer takes the
+            shares back, the buyer loses about {PAID_EXAMPLE.loan} USDC, as much
+            as about 200 such fees. A dealer that does not want the shares should
+            simply lend.
+          </li>
+          <li>
+            <strong>Who would use it first.</strong> A company that holds
+            WisdomTree&apos;s WTGX and needs USDC after the fund&apos;s 3:30 p.m.
+            cut-off, when the fund&apos;s dealer has paused trading, the
+            position is too large for it, or the company does not want to sell.
+          </li>
+        </ul>
+        <p>
+          We set these terms. No dealer has agreed to them, and we have not yet
+          confirmed with a holder how often this is needed. The fee needs a
+          separate contract and an issuer that uses our controller.{" "}
+          <a href="/economics">What the buyer gets in each ending</a>
+        </p>
+      </section>
       <section id="holders">
         <h2>Who could borrow first?</h2>
         <p>

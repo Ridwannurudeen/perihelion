@@ -2,6 +2,15 @@ import { expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import Market from "./Market";
 
+it("says who the buyer is, what it earns, when it should not and who would use it first", () => {
+  const html = renderToStaticMarkup(<Market sandbox={false} />).replace(/<!-- -->/g, "");
+  expect(html.indexOf('id="buyer"')).toBeLessThan(html.indexOf('id="holders"'));
+  expect(html).toContain("locks 860 USDC behind an 850 USDC loan for 30 days and is paid 4.24 USDC at the start");
+  expect(html).toContain("Lending the same cash at 5%, our example rate, earns only 0.71 USDC less.");
+  expect(html).toContain("A dealer that does not want the shares should simply lend.");
+  expect(html).toContain("No dealer has agreed to them");
+});
+
 it("does not deny the sandbox's public loans once the sandbox is deployed", () => {
   const without = renderToStaticMarkup(<Market sandbox={false} />);
   expect(without).toContain(
