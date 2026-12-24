@@ -14,6 +14,8 @@ function loan(id: string, name: string, letter: string): PublicLoan {
     name,
     happened: `What happened to ${id}.`,
     outcome: "Lenders repaid in full",
+    buyer: id === "clawback" ? "Lost 17 USDC and got no shares" : "Paid 17.00 USDC and got 20 shares",
+    buyerLoss: id === "clawback" ? "17" : null,
     locked: "20",
     lent: "17",
     shares: "20",
@@ -38,7 +40,7 @@ function render(selected: string, loans = LOANS, others: unknown[] = []): string
       others: others.map((name, index) => ({
         escrow: `CADDRESSOFLOAN${index}XYZ`,
         name: String(name),
-        status: "Open" as const,
+        status: "Past due. Anyone can close it now",
       })),
       onTrackLoan: () => null,
       live: "LIVE FIGURES",
@@ -72,6 +74,14 @@ describe("the public loans at the top of the console", () => {
     expect(html.split("What happened to frozen.").length - 1).toBe(2);
   });
 
+  it("says in the list when the buyer lost the cash", () => {
+    const html = render("ESCROW-frozen", [...LOANS, loan("clawback", "Taken-back loan", "e")]);
+    expect(html).toContain("Lenders repaid in full. The buyer lost 17 USDC");
+    expect(html.split("The buyer lost").length - 1).toBe(1);
+    expect(html).toContain("Paid 17.00 USDC and got 20 shares");
+    expect(html).toContain("the buyer loses, not the lenders");
+  });
+
   it("marks the selected loan and tells its steps with a time and a transaction each", () => {
     const html = render("ESCROW-frozen");
     expect(html.split('aria-current="true"').length - 1).toBe(1);
@@ -98,6 +108,7 @@ describe("the public loans at the top of the console", () => {
     const html = render("CADDRESSOFLOAN0XYZ", LOANS, ["Loan 1"]);
     expect(html).toContain("Other loans on this market");
     expect(html).toContain(">Loan 1<");
+    expect(html).toContain("Past due. Anyone can close it now");
     expect(html).toContain("OTHER LOAN PANEL");
     expect(html).not.toContain("The buyer locks 20 USDC");
     expect(render("ESCROW-frozen")).not.toContain("Other loans on this market");

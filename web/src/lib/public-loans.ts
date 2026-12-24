@@ -4,6 +4,8 @@ import type {
   LoanEnding,
   LoanEvidenceFile,
   LoanEvidenceRecord,
+  NetLine,
+  PartyKey,
   QuoteLoanCloser,
   StepKind,
 } from "./loan-evidence";
@@ -11,8 +13,10 @@ import {
   KEY_STEP,
   factAmount,
   formatFixedAmount,
+  isNegativeAmount,
   isZeroAmount,
   lendersRepaidInFull,
+  netOf,
   plainStepLabel,
   short,
 } from "./loan-evidence-view";
@@ -36,6 +40,10 @@ export interface PublicLoan {
   name: string;
   happened: string;
   outcome: string;
+  /** What the buyer paid and got, or null when the records do not say. */
+  buyer: string | null;
+  /** The USDC the buyer lost, when it got no shares for it. */
+  buyerLoss: string | null;
   locked: string;
   lent: string;
   shares: string;
@@ -90,6 +98,24 @@ function endingOutcome(loan: LoanEvidenceRecord): string {
     : `Closed. Blend's safety fund took on ${short(moved)} USDC of debt`;
 }
 
+function buyerResult(
+  loan: { net: Partial<Record<PartyKey, NetLine>> },
+  fee?: string,
+): Pick<PublicLoan, "buyer" | "buyerLoss"> {
+  const cash = netOf(loan, "buyer", "USDC");
+  const shares = netOf(loan, "buyer", "GATED");
+  if (!isNegativeAmount(cash)) {
+    return {
+      buyer: `Got all of the locked USDC back${fee ? ` and earned the ${short(fee)} USDC fee` : ""}`,
+      buyerLoss: null,
+    };
+  }
+  const paid = `${short(cash)} USDC${fee ? " after the fee" : ""}`;
+  return isZeroAmount(shares)
+    ? { buyer: `Lost ${paid} and got no shares`, buyerLoss: short(cash) }
+    : { buyer: `Paid ${paid} and got ${short(shares)} shares`, buyerLoss: null };
+}
+
 function endingLoan(loan: LoanEvidenceRecord, escrows: RunLoans["escrows"]): PublicLoan {
   const opened = loan.steps.findIndex((step) => step.kind === "open");
   const last = Math.max(
@@ -105,6 +131,7 @@ function endingLoan(loan: LoanEvidenceRecord, escrows: RunLoans["escrows"]): Pub
     name: NAMES[loan.ending],
     happened: HAPPENED[loan.ending],
     outcome: endingOutcome(loan),
+    ...buyerResult(loan),
     locked: short(factAmount(loan, "reserve")),
     lent: short(factAmount(loan, "borrowed")),
     shares: short(factAmount(loan, "collateral")),
@@ -152,6 +179,11 @@ function runLoan(loan: RunLoan): PublicLoan {
       ? `Nobody repaid it. Our keeper, a small program, closed it ${loan.secondsAfterDue} seconds after it was due.`
       : "It was open while two other loans were frozen and taken back. They did not touch it.",
     outcome: keeper ? "Lenders repaid in full" : "Repaid by the borrower",
+    buyer:
+      loan.buyerPaid && loan.buyerShares
+        ? `Paid ${short(loan.buyerPaid)} USDC and got ${short(loan.buyerShares)} shares`
+        : null,
+    buyerLoss: null,
     locked: short(loan.reserve),
     lent: short(loan.borrowed),
     shares: short(loan.collateral),
@@ -184,6 +216,7 @@ function paidLoans(evidence: LoanEvidenceFile): PublicLoan[] {
         ? "We lowered the mock price, and the loan was closed before anyone bid."
         : HAPPENED[ending],
       outcome: repaidOutcome(loan),
+      ...buyerResult(loan, loan.fee.amount),
       locked,
       lent,
       shares: formatFixedAmount(String(PAID_EXAMPLE.shares), 0),

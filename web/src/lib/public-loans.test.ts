@@ -29,6 +29,7 @@ const KEEPER: RunLoan = {
   reserve: "20",
   borrowed: "17",
   collateral: "20",
+  buyerPaid: "17.0000043",
   buyerReturned: "2.9999957",
   buyerShares: "20",
   secondsAfterDue: 35,
@@ -38,6 +39,7 @@ const NEIGHBOUR: RunLoan = {
   ...KEEPER,
   kind: "neighbour",
   escrow: "ESCROW_N",
+  buyerPaid: null,
   buyerReturned: null,
   buyerShares: null,
   secondsAfterDue: null,
@@ -102,6 +104,27 @@ describe("the public loans the console lists", () => {
       (loan) => loan.id === "liquidated",
     )!;
     expect(liquidated.outcome).toBe("Closed. Blend's safety fund took on 0.68 USDC of debt");
+  });
+
+  it("says what each loan left the buyer with, and names a loss as a loss", () => {
+    const result = (loans: ReturnType<typeof publicLoans>) =>
+      Object.fromEntries(loans.map((loan) => [loan.id, [loan.buyer, loan.buyerLoss]]));
+    expect(
+      result(publicLoans(EVIDENCE, { escrows: {}, loans: [KEEPER, NEIGHBOUR] }, DEPLOYMENT)),
+    ).toMatchObject({
+      frozen: ["Paid 17.00 USDC and got 20 shares", null],
+      clawback: ["Lost 17 USDC and got no shares", "17"],
+      repaid: ["Got all of the locked USDC back", null],
+      keeper: ["Paid 17.00 USDC and got 20 shares", null],
+      neighbour: [null, null],
+    });
+    expect(
+      result(publicLoans(testnet(paidFixture as Record<string, unknown>), NO_RUNS, DEPLOYMENT)),
+    ).toMatchObject({
+      "paid-frozen": ["Paid 849.86 USDC after the fee and got 1,000 shares", null],
+      "paid-clawback": ["Lost 849.86 USDC after the fee and got no shares", "849.86"],
+      "paid-repaid": ["Got all of the locked USDC back and earned the 0.14 USDC fee", null],
+    });
   });
 
   it("keeps a loan selectable when no record names its escrow", () => {

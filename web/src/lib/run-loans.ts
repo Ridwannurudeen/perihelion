@@ -12,6 +12,8 @@ export interface RunLoan {
   reserve: string;
   borrowed: string;
   collateral: string;
+  /** The locked cash the buyer did not get back. */
+  buyerPaid: string | null;
   buyerReturned: string | null;
   buyerShares: string | null;
   secondsAfterDue: number | null;
@@ -139,6 +141,7 @@ export function runLoansForBuild(
       result.loans.push({
         kind: "keeper",
         ...opened,
+        buyerPaid: amount(String(BigInt(keeper.reserve) - BigInt(keeper.claimedUsdc))),
         buyerReturned: amount(keeper.claimedUsdc),
         buyerShares: amount(keeper.claimedGated),
         secondsAfterDue: keeper.secondsAfterDue,
@@ -162,6 +165,7 @@ export function runLoansForBuild(
       result.loans.push({
         kind: "neighbour",
         ...opened,
+        buyerPaid: null,
         buyerReturned: null,
         buyerShares: null,
         secondsAfterDue: null,

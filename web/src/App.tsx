@@ -51,6 +51,7 @@ import {
 import { formatAge, formatInteger } from "./lib/format";
 import { proofLink } from "./lib/main-link";
 import { NetworkProvider, useNetwork } from "./lib/network";
+import { loanStatusText } from "./lib/loan-status";
 import { loanName, publicLoans } from "./lib/public-loans";
 import {
   deriveMarketReadiness,
@@ -760,9 +761,10 @@ function PerihelionApp({
               .map((ref) => ({
                 escrow: ref.escrow,
                 name: loanName(ref.escrow, ref.label),
-                status:
-                  data?.loans.find((entry) => entry.escrow === ref.escrow)
-                    ?.snapshot?.status ?? null,
+                status: loanStatusText(
+                  data?.loans.find((entry) => entry.escrow === ref.escrow),
+                  ledgerTime,
+                ),
               }))}
             onTrackLoan={trackLoan}
             live={

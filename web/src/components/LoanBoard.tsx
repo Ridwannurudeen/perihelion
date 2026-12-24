@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import type { LoanEntry, LoanSnapshot } from "../lib/chain";
 import type { Deployment, LoanRef } from "../lib/deployment";
 import { auctionTerms, formatBps } from "../lib/auction";
+import { shareBlockText } from "../lib/loan-status";
 import { loanName } from "../lib/public-loans";
 import {
   formatAmount as formatTokenAmount,
@@ -15,6 +16,7 @@ import { assetLabel } from "./types";
 import {
   CodeChip,
   Field,
+  Notice,
   Spinner,
   StatusStamp,
 } from "./ui";
@@ -320,6 +322,7 @@ function LoanDetail({
   ledger: number;
 }) {
   const auction = snapshot.auction;
+  const shareBlock = shareBlockText(snapshot);
   return (
     <article className="panel loan-detail" aria-label="Selected loan">
       <header className="loan-detail-head">
@@ -332,9 +335,7 @@ function LoanDetail({
               display={shortAddress(escrow, 10, 8)}
               full={false}
             />
-            {snapshot.gatedAuthorized === false ? (
-              <span className="flag-warn">The issuer has not approved this escrow to hold the shares, or froze it</span>
-            ) : null}
+            {shareBlock ? <span className="flag-warn">{shareBlock}</span> : null}
           </div>
         </div>
         <div className="loan-detail-stamps">
@@ -346,6 +347,14 @@ function LoanDetail({
           ) : null}
         </div>
       </header>
+
+      {snapshot.status === "Open" && now >= Number(snapshot.loan.maturity) ? (
+        <Notice tone="warn" title="This loan is past due">
+          Any account can close it now. The locked cash pays, and the account
+          that closes it adds what is missing.{" "}
+          <a href="#role-switcher">Pick a role</a> and use Settle loan.
+        </Notice>
+      ) : null}
 
       <LoanFigures snapshot={snapshot} deployment={deployment} now={now} ledger={ledger} />
     </article>
@@ -370,6 +379,7 @@ export function LiveLoan({
 }) {
   const snapshot = entry?.snapshot;
   if (escrow && snapshot) {
+    const shareBlock = shareBlockText(snapshot);
     return (
       <details className="console-more loan-live">
         <summary>
@@ -378,6 +388,7 @@ export function LiveLoan({
         </summary>
         <div className="console-more-body">
           <CodeChip value={escrow} prefix="Escrow" display={shortAddress(escrow, 10, 8)} full={false} />
+          {shareBlock ? <span className="flag-warn">{shareBlock}</span> : null}
           <LoanFigures snapshot={snapshot} deployment={deployment} now={now} ledger={ledger} />
         </div>
       </details>

@@ -91,6 +91,7 @@ describe("loans in the committed run records", () => {
         reserve: "20",
         borrowed: "17",
         collateral: "20",
+        buyerPaid: "17.0000043",
         buyerReturned: "2.9999957",
         buyerShares: "20",
         secondsAfterDue: 35,
@@ -118,6 +119,7 @@ describe("loans in the committed run records", () => {
     expect(loans[0]).toMatchObject({
       kind: "neighbour",
       escrow: "ESCROW_N",
+      buyerPaid: null,
       buyerReturned: null,
       secondsAfterDue: null,
     });
