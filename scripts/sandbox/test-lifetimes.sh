@@ -385,7 +385,7 @@ PY
 set_sim seq 6000
 extend_stage
 check "hours after an earlier version stopped half way the rerun finishes" test "$RC" = 0
-check "with every entry of the first run extended again to the new ledger" test "$(sent_count)" = 9
+check "with all 33 entries extended once more to the new ledger" test "$(sent_count) $(sent | tail -n 33 | sort -u | grep -c .)" = "35 33"
 check "and marks the stage" marked
 new_sim old-mark
 extend_stage

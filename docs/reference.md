@@ -242,7 +242,7 @@ The deployment extends its contracts, their code and every lasting entry that it
 SBX_MIN_LIFETIME_DAYS=60 NETWORK=testnet bash scripts/sandbox/check.sh
 ```
 
-To extend the lifetimes again after a finished deployment, run `deploy.sh` with `SBX_EXTEND_AGAIN=1`. That sends transactions from the deployer account, so it does not work once the accounts are locked.
+To extend the lifetimes again after a finished deployment, run `deploy.sh` with `SBX_EXTEND_AGAIN=1`. That sends transactions from the deployer account, so it does not work once the accounts are locked. A deployment that an earlier version of the script finished was not read back, so a plain rerun stops and asks for the same setting.
 
 ### Keeper
 

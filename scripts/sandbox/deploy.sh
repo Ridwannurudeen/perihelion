@@ -20,6 +20,8 @@
 # the lifetime it was meant to get. SBX_EXTEND_AGAIN=1 repeats a finished extend
 # stage for the entries that are now short of a full lifetime and writes the
 # market file again; it needs the deployer account, so not after LOCK_ACCOUNTS=1.
+# A stage that an earlier version marked done was not read back, so a rerun stops
+# there and asks for that setting.
 set -euo pipefail
 umask 077
 shopt -s inherit_errexit
@@ -779,13 +781,17 @@ run() {
       ledger=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["ledger"])' <<<"$body") || return 1
       journal tx_confirmed label="$label" hash="$h" ledger="$ledger" identity="$identity" attempt="$attempt" || return 1
       postcondition "$label" "$h" || post_rc=$?
-      if [ "$post_rc" -ne 0 ]; then
+      # An extension that landed before this plan was made can be short of it now.
+      if [ "$post_rc" -ne 0 ] && { [ "$post_rc" -ne 2 ] || [[ $label != extend_* ]]; }; then
         echo "## $label confirmed tx $h but postcondition failed (rc=$post_rc); refusing to resubmit" >&2
         return 1
       fi
       journal action_done label="$label" status=ok identity="$identity" attempt="$attempt" || return 1
-      emit_output "$label" "$h"
-      return 0
+      if [ "$post_rc" -eq 0 ]; then
+        emit_output "$label" "$h"
+        return 0
+      fi
+      h=""
     elif [ "$rc" -eq 2 ]; then
       journal tx_failed label="$label" hash="$h" status=FAILED identity="$identity" attempt="$attempt" || return 1
       h=""
@@ -1261,7 +1267,7 @@ postcondition() {
     extend_*)
       [ -n "${EXTEND_TARGET_KEY:-}" ] && [ -n "${EXTEND_TARGET_LEDGER:-}" ] || return 1
       local ttl
-      ttl=$(get_entry_ttl "$EXTEND_TARGET_KEY") || return 2
+      ttl=$(get_entry_ttl "$EXTEND_TARGET_KEY") || return 1
       [ -n "$ttl" ] && [ "$ttl" -ge "$EXTEND_TARGET_LEDGER" ] && return 0 || return 2 ;;
     trial_other_try_direct)
       [ -n "$h" ] || return 2
@@ -2138,7 +2144,7 @@ print(json.dumps(payload.get("result") or {}))
 
 get_entry_ttl() {
   local key_b64=$1
-  rpc_get_entries_json "$key_b64" | python3 -c 'import json,sys; d=json.load(sys.stdin); e=(d.get("entries") or [None])[0]; print(e.get("liveUntilLedgerSeq") if isinstance(e,dict) else "")'
+  rpc_get_entries_json "$key_b64" | python3 -c 'import json,sys; d=json.load(sys.stdin); e=(d["entries"] or [None])[0]; print(e.get("liveUntilLedgerSeq") if isinstance(e,dict) else "")'
 }
 
 trial_loan_of() {
@@ -2156,7 +2162,15 @@ trial_run() {
 stage_extend() {
   local plan=$STATE_DIR/sandbox.$NETWORK.extend-plan.json
   if stage_done STAGE_EXTEND_DONE; then
-    [ "${SBX_EXTEND_AGAIN:-0}" = 1 ] || return 0
+    if [ "${SBX_EXTEND_AGAIN:-0}" != 1 ]; then
+      # An earlier version marked the stage done without reading the entries back,
+      # and its plan names no target ledger.
+      if [ "${ACCOUNTS_LOCKED:-0}" != 1 ] && ! grep -q '"targetLedger"' "$plan" 2>/dev/null; then
+        echo "an earlier version of this script marked the lifetimes as extended without checking them; run the same command with SBX_EXTEND_AGAIN=1" >&2
+        return 1
+      fi
+      return 0
+    fi
     if [ "${ACCOUNTS_LOCKED:-0}" = 1 ]; then
       echo "the deployer account is locked and cannot extend lifetimes; extend the entries in the market file from another account" >&2
       return 1
@@ -2253,7 +2267,7 @@ stage_extend() {
   # --- collect persistent footprint keys of every trial transaction and extend them
   local labels=(trial_start trial_freeze trial_try_direct_refused trial_settle trial_collect_cash trial_unfreeze trial_collect_shares trial_other_start trial_other_take_back trial_other_try_direct trial_other_settle trial_other_collect)
   local ext_json=$STATE_DIR/sandbox.$NETWORK.extended.json
-  [ -f "$ext_json" ] || echo '{}' > "$ext_json"
+  [ -s "$ext_json" ] || echo '{}' > "$ext_json"
   local shared_contracts shared_wasms wf wh
   shared_contracts="$COVER_ADDR,$POOL,$DIRECT_POOL,$NOTE_ADDR,$GOVERNOR_ADDR,$CONTROLLER,$ORACLE,$DIRECT_ORACLE,$SHARE,$CASH,$BLND,$LP,$BACKSTOP,$COMET,$EMITTER,$FACTORY,$DESK"
   shared_wasms="${ESCROW_WASM_HASH:-},${SEAT_WASM_HASH:-},${DIRECT_WASM_HASH:-},${POOL_WASM_HASH:-}"
@@ -2293,7 +2307,9 @@ def rpc_entry(key_b64):
     payload = rpc_call("getLedgerEntries", {"keys": [key_b64]})
     if payload.get("error"):
         raise SystemExit(f"getLedgerEntries error: {payload['error']}")
-    entries = (payload.get("result") or {}).get("entries") or []
+    if not isinstance((payload.get("result") or {}).get("entries"), list):
+        raise SystemExit("getLedgerEntries returned no result")
+    entries = payload["result"]["entries"]
     return entries[0] if entries else None
 
 def latest_sequence():
@@ -2381,7 +2397,10 @@ for wasm in os.environ.get("SBX_SHARED_WASMS", "").split(","):
 saved = {}
 if os.path.exists(PLAN):
     with open(PLAN, encoding="utf-8") as f:
-        saved = json.load(f)
+        try:
+            saved = json.load(f)
+        except ValueError:
+            print("the saved plan is incomplete; making a new one", file=sys.stderr)
 if saved.get("ledgers") == LEDGERS and isinstance(saved.get("targetLedger"), int):
     target = saved["targetLedger"]
 else:
@@ -2397,6 +2416,8 @@ for name, key in raw_keys.items():
     if entry is None:
         if name in shared:
             raise SystemExit(f"shared entry is not live on the network: {name}")
+        if key.get("contract_data", {}).get("durability") == "persistent":
+            print(f"not on the network, so not extended: {key['contract_data']['contract']} {name}")
         continue
     current_ttl = entry.get("liveUntilLedgerSeq")
     kind = "data"
@@ -2429,9 +2450,10 @@ for name, key in raw_keys.items():
         "label": "extend_" + kind + "_" + label_suffix,
         "need": need,
     })
-with open(PLAN, "w", encoding="utf-8") as f:
+with open(PLAN + ".tmp", "w", encoding="utf-8") as f:
     json.dump({"ledgers": LEDGERS, "targetLedger": target, "entries": plan}, f, indent=2, sort_keys=True)
     f.write("\n")
+os.replace(PLAN + ".tmp", PLAN)
 PY
   local rows row target_ledger need label lk_b64 kind contract wasm_hash storage_key
   target_ledger=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["targetLedger"])' "$plan") || return 1
@@ -2488,11 +2510,13 @@ def rpc_entry(key_b64):
     payload = rpc_call("getLedgerEntries", {"keys": [key_b64]})
     if payload.get("error"):
         raise SystemExit(f"getLedgerEntries error: {payload['error']}")
-    entries = (payload.get("result") or {}).get("entries") or []
+    if not isinstance((payload.get("result") or {}).get("entries"), list):
+        raise SystemExit("getLedgerEntries returned no result")
+    entries = payload["result"]["entries"]
     return entries[0] if entries else None
 
 def latest_sequence():
-    return int((rpc_call("getLatestLedger", {}) or {}).get("result", {}).get("sequence", 0))
+    return int(rpc_call("getLatestLedger", {})["result"]["sequence"])
 
 plan = json.load(open(PLAN, encoding="utf-8"))
 ledgers = int(plan["ledgers"])
@@ -2520,9 +2544,10 @@ for e in plan["entries"]:
         kind = "instance" if e.get("instance") else e["kind"]
         short.append(f"  {e['label']} {e.get('contract') or e.get('wasmHash')} {kind}: "
                      f"live until ledger {live_until}, planned at least {plan['targetLedger']}")
-with open(EXT, "w", encoding="utf-8") as f:
+with open(EXT + ".tmp", "w", encoding="utf-8") as f:
     json.dump(extended, f, indent=2, sort_keys=True)
     f.write("\n")
+os.replace(EXT + ".tmp", EXT)
 if short:
     raise SystemExit(f"{len(short)} of {len(plan['entries'])} entries read back short of their planned lifetime:\n"
                      + "\n".join(short) + "\nRun the same command again; it extends only these.")
