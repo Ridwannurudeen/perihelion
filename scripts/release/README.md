@@ -264,7 +264,8 @@ diff <(sudo cat "$BACKUP/sites.txt") <(sites) && echo "ALL SITES AS BEFORE"
 On your computer, in WSL or Linux, inside `tmux` (`tmux new -s deploy`). `SOURCE`
 is the repository whose `main` holds the release commit. The script refuses a
 commit that is not on the local `main`, and a fresh clone also has no stray
-files.
+files. The block deletes `~/perihelion-release` first: a clone left there by an
+earlier release would otherwise be built and deployed again. Keep nothing in it.
 
 <!-- run: computer settings -->
 ```bash
@@ -277,6 +278,8 @@ MARKET=fresh
 
 <!-- run: 4 -->
 ```bash
+cd ~
+rm -rf ~/perihelion-release
 git clone --branch main "$SOURCE" ~/perihelion-release
 cd ~/perihelion-release
 git log -1 --oneline
@@ -315,12 +318,24 @@ On your computer, from the repository root:
 <!-- run: 5 -->
 ```bash
 ssh -o BatchMode=yes "$SSH_HOST" "id -un; test -w $NEW/releases && readlink $NEW/current"
+for i in $(seq 1 25); do ssh -o BatchMode=yes -o ConnectTimeout=10 "$SSH_HOST" true || echo "REFUSED $i"; done
 bash scripts/release/deploy-site.sh --dry-run --market "$MARKET" "$SSH_HOST" "$NEW"
 ```
 
 - The first command must print the deploy user and `releases/initial`, without
   asking for anything. If it asks or fails, correct the key or the folder's
   owner first.
+- The second line logs in 25 times and must print nothing. `REFUSED` usually
+  means that the server limits new logins (`ufw limit` allows five in 30
+  seconds), and the deploy would then stop halfway. Let all logins share one
+  connection: add these lines under this host in `~/.ssh/config` on your
+  computer, wait a minute and run the block again.
+
+  ```
+  ControlMaster auto
+  ControlPath ~/.ssh/perihelion-%C
+  ControlPersist 10m
+  ```
 - The dry run must say `was releases/initial` on the first release. If it says
   `was none`, stop.
 - It does not look at the public address. Step 6 does.
@@ -345,7 +360,8 @@ trying again.
 - `appears 2 times`: an old `add_header` line is still in the server block.
   Correct step 3, then deploy again.
 - `expected 200, got 0`: your line to the server broke, three times in a row.
-  Nothing is wrong with the release. Deploy again on a better line.
+  The check stops asking there, so every later page is named too. Nothing is
+  wrong with the release. Deploy again on a better line.
 - If the connection breaks for longer, run the same command again: see
   "After an interruption".
 - If it says the lock is held, see "Clearing a stale lock" below.

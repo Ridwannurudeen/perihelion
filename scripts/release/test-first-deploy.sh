@@ -358,6 +358,10 @@ git -C "$SOURCE" init -q -b main
 git -C "$SOURCE" add -A
 git -C "$SOURCE" -c user.name="Perihelion Test" -c user.email=test@example.invalid -c commit.gpgsign=false \
   commit -qm "release" || die "could not commit the source copy"
+# The clone an earlier release left behind, one commit old.
+git clone -q "$SOURCE" "$CHECKOUT"
+git -C "$SOURCE" -c user.name="Perihelion Test" -c user.email=test@example.invalid -c commit.gpgsign=false \
+  commit -q --allow-empty -m "next release" || die "could not commit the next release"
 
 echo "== step 4: clone, install and build"
 computer "$LOG" 4
@@ -373,6 +377,7 @@ process.exit(marker.poolId === pool && marker.coverId === cover && marker.market
 computer "$LOG" 5
 check "step 5 logs in without a question and names the release folder" "$LOG" test "$(head -n 2 "$LOG" | tr '\n' ' ')" = "deploy releases/initial "
 check "step 5 says what it would do from releases/initial" "$LOG" grep -q 'was releases/initial' "$LOG"
+check "step 5 counts no refused login" "$LOG" test "$(grep -c '^REFUSED' "$LOG")" = 0
 check "step 5 changed nothing" "$LOG" on_server 'test "$(ls -A /srv/perihelion | tr "\n" " ")" = "current releases "'
 
 on_server "sed -i 's|^    root /srv/perihelion/current;|&\n    add_header X-Content-Type-Options \"nosniff\" always;|' /etc/nginx/sites-available/$SITE && nginx -s reload"
@@ -435,8 +440,10 @@ computer "$LOG" "7 roll back"
 check "a second rollback goes forward to the release again" "$LOG" test "$(live) $(status_of /try)" = "$RELEASE 200"
 block 8 | docker exec -i -u deploy "$CONTAINER" bash -c 'cat >/tmp/step8.sh && bash /tmp/step8.sh' >"$LOG" 2>&1
 check "step 8 goes back by hand as the deploy user" "$LOG" test "$(cat "$LOG") $(title_of /)" = "releases/initial $OLD_TITLE"
+printf '  ControlMaster auto\n  ControlPath %s/shared-%%C\n  ControlPersist 20\n' "$WORK" >>"$WORK/ssh_config"
 computer "$LOG" 6
-check "a deploy after going back by hand works" "$LOG" test "$(status_of /try)" = 200
+check "a deploy after going back by hand works, with all logins over one shared connection" "$LOG" \
+  test "$(status_of /try) $(grep -c '^==> deployed release ' "$LOG")" = "200 1"
 server "$LOG" "go back to the old server"
 visible >"$WORK/visible.after"
 check "going back to the old server gives every answer exactly as before" "$LOG" cmp "$WORK/visible.before" "$WORK/visible.after"
