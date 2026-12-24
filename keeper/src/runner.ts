@@ -264,7 +264,13 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
       orphanSensitive.push({ action, outcome });
     }
   }
-  let deferReason: string | null = null;
+  const unread = escrows.filter(
+    (escrow) => !state.loans.some((loan) => loan.escrow === escrow),
+  );
+  let deferReason: string | null =
+    unread.length > 0
+      ? `loans could not be read, so their orphans are unknown: ${unread.join(", ")}`
+      : null;
   if (redeemActions.length > 0 && orphanSensitive.length > 0) {
     const failed = orphanSensitive.filter(({ outcome }) => outcome.status !== "sent");
     if (failed.length > 0) {

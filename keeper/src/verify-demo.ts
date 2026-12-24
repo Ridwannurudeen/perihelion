@@ -11,6 +11,7 @@ import {
 } from "@stellar/stellar-sdk";
 import { readCoverRedeemRequest, readLoanSettlementState, type LoanSettlementState } from "./chain.js";
 import { errorMessage } from "./logger.js";
+import { prepareNetwork } from "./network.js";
 import { verifyIssuerLoansStory, type IssuerLoansRecord } from "./verify-issuer-loans.js";
 import {
   verifyKeeperLoanStory,
@@ -2766,6 +2767,7 @@ export async function runVerifyCli(
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  prepareNetwork();
   const defaultRunsDir = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
     "..",

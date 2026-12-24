@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Keypair, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { errorMessage } from "./logger.js";
+import { prepareNetwork } from "./network.js";
 import {
   createVerifyDeps,
   listRuns,
@@ -1418,6 +1419,7 @@ export async function runKeeperVerifyCli(
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  prepareNetwork();
   const defaultRunsDir = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
     "..",

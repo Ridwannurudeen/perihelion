@@ -203,6 +203,24 @@ describe("keeper cycle", () => {
     expect(text).toContain("orphans remain");
   });
 
+  it("defers completion when a loan could not be read", async () => {
+    mocks.readKeeperState.mockImplementation(
+      async (options: { onLoanError: (escrow: string, error: string) => void }) => {
+        options.onLoanError(ESCROW, "fetch failed");
+        return keeperState({ redeemRequests: [READY_REDEEM] });
+      },
+    );
+    mocks.isEscrow.mockResolvedValue(true);
+
+    const lines: string[] = [];
+    const report = await runCycle(runtime(lines, 1234, { listedLoans: [ESCROW] }));
+    expect(mocks.executeAction).not.toHaveBeenCalled();
+    expect(report.errors).toEqual([`loan ${ESCROW} read failed: fetch failed`]);
+    const text = lines.join("\n");
+    expect(text).toContain("skipped=deferred");
+    expect(text).toContain(`loans could not be read, so their orphans are unknown: ${ESCROW}`);
+  });
+
   it("leaves a ready redemption eligible when a capped settle is skipped for insufficient top-up", async () => {
     const cappedLoan = loan({
       status: "Open",

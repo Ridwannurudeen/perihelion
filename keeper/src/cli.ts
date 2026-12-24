@@ -2,6 +2,7 @@ import { pathToFileURL } from "node:url";
 import { describeConfig, resolveConfig, type ConfigOverrides } from "./config.js";
 import { loadKeeperKeypair } from "./key.js";
 import { consoleLogger, errorMessage, type Logger } from "./logger.js";
+import { prepareNetwork } from "./network.js";
 import { runReconcileCli } from "./reconciliation.js";
 import { runCycle, runWatch, type CycleReport, type KeeperRuntime } from "./runner.js";
 
@@ -182,5 +183,6 @@ async function main(): Promise<void> {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  prepareNetwork();
   void main();
 }

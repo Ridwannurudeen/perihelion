@@ -10,6 +10,7 @@ import {
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { errorMessage } from "./logger.js";
+import { prepareNetwork } from "./network.js";
 import {
   blendRepaidAmount,
   createVerifyDeps,
@@ -1375,6 +1376,7 @@ export async function runExportCli(
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  prepareNetwork();
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
   void runExportCli(process.argv.slice(2), {
     defaultRunsDir: path.join(repoRoot, "deployments", "runs"),

@@ -141,7 +141,8 @@ this order:
    this cycle fails or is not sent, or a sent one leaves orphans outstanding
    when re-read from chain, every `complete_redeem` is deferred that cycle and
    logged with the reason; a failed post-action re-read is also recorded in the
-   cycle errors. A degraded redemption read also skips them and is recorded in
+   cycle errors. A loan that could not be read defers them too, because its
+   orphans are unknown. A degraded redemption read also skips them and is recorded in
    the cycle errors. The
    call is simulated like every other action; if simulation rejects with the
    cover's `PayoutBelowMin` error (#13), the keeper logs that the holder chose
@@ -221,6 +222,20 @@ cycle, and stops cleanly on SIGINT/SIGTERM. A simulation rejection is never a
 confirmed transaction and has no tx hash; the recorded runs below list only
 transactions whose receipts were checked on chain. The keeper is not deployed
 on testnet.
+
+**When a read fails.** The keeper never acts on a loan it could not
+read in full: a failed read of the loan list or the ledger ends the cycle, and a
+failed read of one loan skips that loan and defers redemptions. The next cycle starts
+after the watch interval (15 seconds by default) and reads everything again, so
+a loan that falls due during a failed cycle is settled by the first later cycle
+that can read it. The log line names the reason, for example
+`cycle failed: fetch failed: connect ETIMEDOUT <address>:443`.
+
+**Slow connections.** Node gives up on each address of a server after 250 ms,
+which is too short on a slow line. The keeper and the verify and export
+commands raise that to 4.5 seconds when they start. To allow more, set
+`NODE_OPTIONS=--network-family-autoselection-attempt-timeout=<ms>`; a value
+above 4500 is kept.
 
 ## Public testnet run on the fresh market
 
