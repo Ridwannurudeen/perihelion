@@ -1,4 +1,4 @@
-import type { Plugin } from "vite";
+import type { Plugin, Rolldown } from "vite";
 import {
   allRoutes,
   availableRoutes,
@@ -55,6 +55,45 @@ function resolveOrigin(release: boolean): string | null {
     );
   }
   return parsed.origin;
+}
+
+/** What main.tsx loads for each page. /app opens either of two pages. */
+const PAGE_MODULES: Record<Route, string[][]> = {
+  "/": [["src/Landing.tsx", "src/Site.tsx"]],
+  "/try": [["src/sandbox/Sandbox.tsx", "src/Site.tsx", "src/sandbox/sandbox.css"]],
+  "/app": [
+    ["src/App.tsx", "src/styles.css"],
+    ["src/LoanEvidence.tsx", "src/styles.css"],
+  ],
+  "/how-it-works": [["src/pages/How.tsx", "src/Site.tsx"]],
+  "/security": [["src/pages/Security.tsx", "src/Site.tsx"]],
+  "/economics": [["src/pages/Economics.tsx", "src/Site.tsx"]],
+  "/market": [["src/pages/Market.tsx", "src/Site.tsx"]],
+  "/docs": [["src/pages/Docs.tsx", "src/Site.tsx"]],
+  "/status": [["src/pages/Status.tsx", "src/Site.tsx"]],
+};
+
+/** The built files of these source modules, with everything they import. */
+function builtFiles(bundle: Rolldown.OutputBundle, modules: string[]): Set<string> {
+  const files = new Set<string>();
+  const add = (fileName: string) => {
+    const output = bundle[fileName];
+    if (files.has(fileName) || output?.type !== "chunk") return;
+    files.add(fileName);
+    for (const css of output.viteMetadata?.importedCss ?? []) files.add(css);
+    output.imports.forEach(add);
+  };
+  for (const module of modules) {
+    const output = Object.values(bundle).find((item) =>
+      item.type === "chunk"
+        ? item.facadeModuleId?.endsWith(`/${module}`)
+        : item.fileName.endsWith(".css") && item.originalFileNames.includes(module),
+    );
+    if (!output) throw new Error(`No built file for ${module}`);
+    if (output.type === "chunk") add(output.fileName);
+    else files.add(output.fileName);
+  }
+  return files;
 }
 
 export function siteMeta(options: SiteMetaOptions = {}): Plugin {
@@ -136,7 +175,21 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
  <meta property="og:image" content="${origin ? `${origin}${image}` : image}" />
  <meta name="twitter:card" content="summary_large_image" />
  <meta name="twitter:image" content="${origin ? `${origin}${image}` : image}" />`;
-          const html = booted.replace(/<title>.*?<\/title>/, head);
+          // Ask for the page's files with the page, instead of one after another.
+          const [first, ...others] = PAGE_MODULES[path].map((modules) =>
+            builtFiles(bundle, modules),
+          );
+          const preloads = [...first!]
+            .filter((file) => others.every((files) => files.has(file)))
+            .filter((file) => !template.includes(`/${file}"`))
+            .map((file) =>
+              file.endsWith(".css")
+                ? `<link rel="preload" as="style" crossorigin href="/${file}">`
+                : `<link rel="modulepreload" crossorigin href="/${file}">`,
+            );
+          const html = booted
+            .replace(/<title>.*?<\/title>/, head)
+            .replace("</head>", `  ${preloads.join("\n    ")}\n  </head>`);
           if (path === "/") index.source = html;
           else emit(path.slice(1) + "/index.html", html);
         }

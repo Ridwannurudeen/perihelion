@@ -420,6 +420,16 @@ test("release build requires a public origin and emits canonical HTML, share ima
       "/status",
       "/app",
     ];
+    const pageChunk: Record<string, string> = {
+      "/": "Landing",
+      "/how-it-works": "How",
+      "/security": "Security",
+      "/economics": "Economics",
+      "/market": "Market",
+      "/docs": "Docs",
+      "/status": "Status",
+      "/app": "loan-evidence",
+    };
     for (const route of paths) {
       const file =
         route === "/"
@@ -447,6 +457,15 @@ test("release build requires a public origin and emits canonical HTML, share ima
       ).toBe(true);
       expect(html).not.toContain("127.0.0.1");
       expect(html).not.toContain("localhost");
+      // The page's own code is asked for with the page, not one file after another.
+      const preloaded = [...html.matchAll(/<link rel="(?:module)?preload"[^>]*href="([^"]+)"/g)].map(
+        (match) => match[1]!,
+      );
+      for (const file of preloaded) expect(existsSync(path.join(releaseOut, file)), file).toBe(true);
+      const own = pageChunk[route];
+      if (own) expect(preloaded.some((file) => file.startsWith(`/assets/${own}-`)), route).toBe(true);
+      // /app also serves the four loan stories, which do not need the console.
+      expect(preloaded.some((file) => file.startsWith("/assets/App-"))).toBe(false);
       if (route === "/") {
         expect(html).toContain(
           "<h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>",
