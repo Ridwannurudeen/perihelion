@@ -129,8 +129,9 @@ export function parseLatestLedgerResponse(
   if (!isRecord(body) || isRecord(body.error) || !isRecord(body.result)) {
     return null;
   }
-  const ledger = finiteNumber(body.result.sequence);
-  const ledgerTime = finiteNumber(body.result.closeTime);
+  const { result } = body;
+  const ledger = finiteNumber(result.sequence ?? result.latestLedger);
+  const ledgerTime = finiteNumber(result.closeTime ?? result.latestLedgerCloseTime);
   if (ledger === null || ledgerTime === null || ledgerTime <= 0) return null;
   return { ledger, ledgerTime };
 }
@@ -251,15 +252,14 @@ export async function readUspcReference(
     if (round === null) return unavailable();
     // Read the ledger after the price so a price that landed between the two
     // calls is stamped against a ledger at least as new as the reading.
-    const ledgerBody = await postRpc(
-      fetchImpl,
-      rpcUrl,
-      "feed-ledger",
-      "getLatestLedger",
-      {},
-      options.signal,
-    );
-    const ledger = parseLatestLedgerResponse(ledgerBody);
+    // getLatestLedger sends the whole ledger, so it is only the second choice.
+    const askLedger = async (method: "getHealth" | "getLatestLedger") =>
+      parseLatestLedgerResponse(
+        await postRpc(fetchImpl, rpcUrl, "feed-ledger", method, {}, options.signal),
+      );
+    const ledger =
+      (await askLedger("getHealth").catch(() => null)) ??
+      (await askLedger("getLatestLedger"));
     if (ledger === null) return unavailable();
     return referenceFromRound(round, ledger);
   } catch {

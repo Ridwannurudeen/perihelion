@@ -93,6 +93,36 @@ function sampleAvailable(): AvailableReferencePrice {
 }
 
 describe("USPC reference price reader", () => {
+  it("does not download a whole ledger when the short health answer says when it closed", async () => {
+    const calls: string[] = [];
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = parseBody(init);
+        calls.push(body.method);
+        if (body.method === "simulateTransaction") return roundReply(body.id);
+        return jsonResponse({
+          jsonrpc: "2.0",
+          id: body.id,
+          result: {
+            status: "healthy",
+            latestLedger: LEDGER_SEQUENCE,
+            latestLedgerCloseTime: String(LEDGER_CLOSE_TIME),
+          },
+        });
+      },
+    );
+    const state = await readUspcReference({
+      rpcUrl: "https://rpc.example",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    expect(calls).toEqual(["simulateTransaction", "getHealth"]);
+    expect(state).toMatchObject({
+      status: "available",
+      ledger: LEDGER_SEQUENCE,
+      ledgerTime: LEDGER_CLOSE_TIME,
+    });
+  });
+
   it("reads USPC from Chainlink's testnet contract after the price", async () => {
     const calls: string[] = [];
     let simulation = "";
@@ -112,7 +142,7 @@ describe("USPC reference price reader", () => {
       rpcUrl: "https://rpc.example",
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
-    expect(calls).toEqual(["simulateTransaction", "getLatestLedger"]);
+    expect(calls).toEqual(["simulateTransaction", "getHealth", "getLatestLedger"]);
     expect(state).toEqual({
       status: "available",
       price: "1.04256899033360",
@@ -221,7 +251,7 @@ describe("USPC reference price reader", () => {
       async (_input: RequestInfo | URL, init?: RequestInit) => {
         const body = parseBody(init);
         if (body.method === "getLatestLedger") return ledgerReply(body.id);
-        transaction = body.params.transaction ?? "";
+        transaction ||= body.params.transaction ?? "";
         return roundReply(body.id);
       },
     );
