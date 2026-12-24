@@ -495,7 +495,7 @@ describe("loan evidence parser", () => {
     const view = parseLoanEvidence(withQuoteData);
     expect(view.available).toBe(true);
     expect(view.evidence?.quoteLoans?.loans.clawback.net.buyer?.amounts.USDC).toBe(
-      "-849.8589334",
+      "-849.8590021",
     );
     expect(view.evidence?.quoteLoans?.loans.repaid.daysQuoted).toBe(1);
 
@@ -516,7 +516,7 @@ describe("loan evidence parser", () => {
     expect(parseLoanEvidence(missingEnding).error).toMatch(/missing frozen/);
 
     expect(view.evidence?.quoteLoans?.terms).toEqual({
-      reserve: { amount: "860", unit: "USDC" },
+      reserve: { amount: "860.0000000", unit: "USDC" },
       sharePrice: "1.00",
       takeoverPrice: "0.99415",
     });
@@ -572,6 +572,8 @@ describe("loan evidence parser", () => {
         paid.loans.clawback = {
           ...JSON.parse(JSON.stringify(paid.loans.repaid)),
           feePaid: paid.loans.clawback.feePaid,
+          closed: paid.loans.clawback.closed,
+          heldSeconds: paid.loans.clawback.heldSeconds,
         };
       }, /clawback\.net does not fit its ending/],
       ["fee of 999", (paid) => {
@@ -580,14 +582,9 @@ describe("loan evidence parser", () => {
       ["buyer 200 down at 0.90", (paid) => {
         const loan = paid.loans.liquidated;
         loan.net.buyer!.amounts.USDC = "-1100";
-        loan.net.borrower!.amounts.USDC = "1099.9999798";
-        loan.valuations = [{
-          sharePrice: "0.90",
-          when: "in a test",
-          values: { borrower: "199.9999798", buyer: "-200", lenders: "0.0000202", issuer: "0" },
-        }];
+        loan.net.borrower!.amounts.USDC = "1099.9999897";
       }, /the buyer paid more USDC than the reserve/],
-      ["94 seconds shown as 300 days", (paid) => {
+      ["26 minutes shown as 300 days", (paid) => {
         paid.loans.frozen.daysHeld = 300;
       }, /frozen\.daysHeld must count each day started/],
       ["reserve of 1,000 with the same fee", (paid) => {
@@ -595,9 +592,10 @@ describe("loan evidence parser", () => {
       }, /fee\.amount is not 6\.00% a year on the reserve/],
       ["one fee transaction for all loans", (paid) => {
         for (const loan of Object.values(paid.loans)) loan.feePaid.txHash = "ab".repeat(32);
-      }, /is listed for both quoteLoans\.repaid and quoteLoans\.liquidated/],
+      }, /is listed for both quoteLoans\.repaid\.feePaid and quoteLoans\.liquidated\.feePaid/],
       ["fee paid after the export", (paid) => {
         paid.loans.repaid.feePaid.at = "2030-01-01T00:00:00Z";
+        paid.loans.repaid.closed.at = "2030-01-01T00:34:55Z";
       }, /repaid\.feePaid is dated after the export/],
     ];
     expect(parseLoanEvidence(paidClone()).error).toBeNull();
@@ -608,10 +606,133 @@ describe("loan evidence parser", () => {
     }
   });
 
+  it("reads every field of the full paid export", () => {
+    const { frozen, liquidated } = parseLoanEvidence(paidClone()).evidence!.quoteLoans!.loans;
+    expect(frozen.heldSeconds).toBe(1560);
+    expect(frozen.lockedSeconds).toBe(1584);
+    expect(frozen.closed).toEqual(paidFixture.quoteLoans.loans.frozen.closed);
+    expect(frozen.failedAttempts).toEqual(paidFixture.quoteLoans.loans.frozen.failedAttempts);
+    expect(frozen.untilUnfreeze).toEqual({ USDC: "-849.8590722", frozenShares: "1000.0000000" });
+    expect(liquidated).not.toHaveProperty("untilUnfreeze");
+    expect(liquidated.valuations.map(({ priceTx }) => priceTx)).toEqual(
+      paidFixture.quoteLoans.loans.liquidated.valuations.map(({ priceTx }) => priceTx),
+    );
+
+    const neverMade = paidClone();
+    neverMade.quoteLoans!.loans.repaid.failedAttempts = [
+      { attempt: 1, reason: "quote_never_made", txHash: null },
+      { attempt: 2, reason: "closed_by_somebody_else", txHash: "ab".repeat(32) },
+    ];
+    neverMade.quoteLoans!.loans.clawback.closed.by = "outsider";
+    expect(parseLoanEvidence(neverMade).error).toBeNull();
+  });
+
+  it("refuses a paid loan that breaks a rule of the full export", () => {
+    type Loans = NonNullable<LoanEvidenceFile["quoteLoans"]>["loans"];
+    const drop = (value: object, key: string) => {
+      delete (value as Record<string, unknown>)[key];
+    };
+    const hash = "ab".repeat(32);
+    const cases: Array<[string, (loans: Loans) => void, RegExp]> = [
+      ["no lockedSeconds", (loans) => drop(loans.repaid, "lockedSeconds"), /repaid is missing lockedSeconds/],
+      ["no closed", (loans) => drop(loans.repaid, "closed"), /repaid is missing closed/],
+      ["no failedAttempts", (loans) => drop(loans.repaid, "failedAttempts"), /repaid is missing failedAttempts/],
+      ["no priceTx", (loans) => drop(loans.repaid.valuations[0]!, "priceTx"), /valuations\[0\] is missing priceTx/],
+      ["no untilUnfreeze", (loans) => drop(loans.frozen, "untilUnfreeze"), /frozen is missing untilUnfreeze/],
+      ["locked for less than it was open", (loans) => {
+        loans.repaid.lockedSeconds = loans.repaid.heldSeconds - 1;
+      }, /lockedSeconds must be an integer no smaller than heldSeconds/],
+      ["locked for part of a second", (loans) => {
+        loans.repaid.lockedSeconds += 0.5;
+      }, /lockedSeconds must be an integer/],
+      ["closed a second later than heldSeconds says", (loans) => {
+        loans.frozen.closed.at = "2026-12-24T10:33:37Z";
+      }, /frozen\.closed\.at must be heldSeconds after feePaid\.at/],
+      ["closed without a real hash", (loans) => {
+        loans.frozen.closed.txHash = "abc";
+      }, /frozen\.closed\.txHash must be 64 hex/],
+      ["closed by an unknown party", (loans) => {
+        loans.frozen.closed.by = "issuer" as "stranger";
+      }, /closed\.by must be borrower, stranger or outsider/],
+      ["repaid by a stranger", (loans) => {
+        loans.repaid.closed.by = "stranger";
+      }, /repaid\.closed\.by must be borrower on a repaid loan/],
+      ["frozen loan closed by the borrower", (loans) => {
+        loans.frozen.closed.by = "borrower";
+      }, /frozen\.closed\.by must not be borrower/],
+      ["extra field in closed", (loans) => {
+        Object.assign(loans.frozen.closed, { note: "x" });
+      }, /closed has unexpected field note/],
+      ["liquidated loan with one valuation", (loans) => {
+        loans.liquidated.valuations.pop();
+      }, /liquidated\.valuations must have two entries/],
+      ["repaid loan with two valuations", (loans) => {
+        loans.repaid.valuations.push(loans.repaid.valuations[0]!);
+      }, /repaid\.valuations must have one entry/],
+      ["valuations in the wrong order", (loans) => {
+        loans.liquidated.valuations.reverse();
+      }, /valuations\[0\]\.sharePrice must be 0\.90/],
+      ["another share price", (loans) => {
+        loans.repaid.valuations[0]!.sharePrice = "1.10";
+      }, /valuations\[0\]\.sharePrice must be 1\.00/],
+      ["price transaction that is no hash", (loans) => {
+        loans.repaid.valuations[0]!.priceTx = "abc";
+      }, /priceTx must be 64 hex/],
+      ["one transaction for both prices", (loans) => {
+        loans.liquidated.valuations[0]!.priceTx = loans.liquidated.valuations[1]!.priceTx;
+      }, /is listed for both the mock price 1\.00 and the mock price 0\.90/],
+      ["two transactions for the price 1.00", (loans) => {
+        loans.clawback.valuations[0]!.priceTx = hash;
+      }, /clawback names another transaction for the mock price 1\.00/],
+      ["attempts with a gap", (loans) => {
+        loans.frozen.failedAttempts[0]!.attempt = 2;
+      }, /failedAttempts must be numbered from 1 without a gap/],
+      ["unknown reason", (loans) => {
+        loans.frozen.failedAttempts[0]!.reason = "bad_luck" as "quote_expired";
+      }, /reason bad_luck is not possible here/],
+      ["reason of another ending", (loans) => {
+        loans.frozen.failedAttempts[0]!.reason = "repay_window_missed";
+      }, /reason repay_window_missed is not possible here/],
+      ["failed attempt without its transaction", (loans) => {
+        loans.frozen.failedAttempts[0]!.txHash = null;
+      }, /txHash must be null only when the quote was never made/],
+      ["transaction for a quote that was never made", (loans) => {
+        loans.frozen.failedAttempts[0]!.reason = "quote_never_made";
+      }, /txHash must be null only when the quote was never made/],
+      ["failed attempt closed by the final close", (loans) => {
+        loans.frozen.failedAttempts[0]!.txHash = loans.frozen.closed.txHash;
+      }, /is listed for both quoteLoans\.frozen\.closed and quoteLoans\.frozen failed attempt 1/],
+      ["one transaction for the draw and the close", (loans) => {
+        loans.repaid.closed.txHash = loans.repaid.feePaid.txHash;
+      }, /is listed for both quoteLoans\.repaid\.feePaid and quoteLoans\.repaid\.closed/],
+      ["untilUnfreeze on another ending", (loans) => {
+        loans.repaid.untilUnfreeze = loans.frozen.untilUnfreeze;
+      }, /repaid has unexpected field untilUnfreeze/],
+      ["other cash until the unfreeze", (loans) => {
+        loans.frozen.untilUnfreeze!.USDC = "-849";
+      }, /untilUnfreeze\.USDC must equal the buyer's net USDC/],
+      ["other frozen shares", (loans) => {
+        loans.frozen.untilUnfreeze!.frozenShares = "999";
+      }, /untilUnfreeze\.frozenShares must equal the shares the buyer received/],
+      ["closed after the export", (loans) => {
+        const { closed, feePaid } = loans.frozen;
+        closed.at = "2026-12-26T00:00:00Z";
+        loans.frozen.heldSeconds = (Date.parse(closed.at) - Date.parse(feePaid.at)) / 1000;
+        loans.frozen.lockedSeconds = loans.frozen.heldSeconds;
+        loans.frozen.daysHeld = 2;
+      }, /frozen\.closed is dated after the export/],
+    ];
+    for (const [label, mutate, message] of cases) {
+      const data = paidClone();
+      mutate(data.quoteLoans!.loans);
+      expect(parseLoanEvidence(data).error, label).toMatch(message);
+    }
+  });
+
   it("lets a bidder take the liquidated paid loan's shares", () => {
     const data = paidClone();
     const loan = data.quoteLoans!.loans.liquidated;
-    loan.net.bidder = { label: "Bidder", amounts: { USDC: "-849.8586503", GATED: "1000" } };
+    loan.net.bidder = { label: "Bidder", amounts: { ...loan.net.buyer!.amounts } };
     loan.net.buyer!.amounts = { USDC: "0", GATED: "0" };
     for (const item of loan.valuations) {
       item.values.bidder = item.values.buyer!;
@@ -672,9 +793,10 @@ describe("loan evidence parser", () => {
       checks: { passed: 1, total: 1 },
     };
     data.quoteLoans = quoteLoans;
+    data.exportedAt = paidClone().exportedAt;
     const view = parseLoanEvidence(data);
     expect(view.available).toBe(true);
-    expect(view.evidence?.quoteLoans?.terms.reserve.amount).toBe("860");
+    expect(view.evidence?.quoteLoans).toEqual(paidClone().quoteLoans);
     expect(view.evidence?.quoteLoans?.terms.takeoverPrice).toBe("0.99415");
   });
 

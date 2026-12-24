@@ -13,6 +13,7 @@ import {
   embeddedLoanEvidence,
   explorerUrlFor,
   parseLoanEvidence,
+  type FailedAttemptReason,
   type LoanEnding,
   type LoanEvidenceFile,
   type LoanEvidenceRecord,
@@ -20,6 +21,7 @@ import {
   type LoanStep,
   type NetLine,
   type PartyKey,
+  type QuoteLoanCloser,
   type StepKind,
   type TokenUnit,
 } from "./lib/loan-evidence";
@@ -58,6 +60,23 @@ const EMPTY_ENDINGS: Record<LoanEnding, string> = {
     "The issuer freezes the shares. They cannot move, so the loan closes from the cash the buyer locked before it started, and the lenders are repaid.",
   clawback:
     "The issuer takes the shares back. There are no shares left to sell, so the loan closes from the cash the buyer locked before it started, and the lenders are repaid.",
+};
+
+const CLOSER_LABELS: Record<QuoteLoanCloser, string> = {
+  borrower: "Borrower",
+  stranger: "Stranger",
+  outsider: "Account outside the run",
+};
+
+const FAILED_ATTEMPTS: Record<FailedAttemptReason, string> = {
+  quote_never_made: "the quote was never made.",
+  quote_expired: "the quote ran out before the borrower used it, so the buyer cancelled it.",
+  closed_by_somebody_else: "another account closed the loan before the borrower repaid it.",
+  repay_window_missed: "the borrower missed the time to repay early.",
+  freeze_window_missed: "the issuer missed the time to freeze the shares, so the loan was closed.",
+  take_back_window_missed:
+    "the issuer missed the time to take the shares back, so the loan was closed.",
+  liquidation_window_missed: "the loan was not liquidated in time, so it was closed.",
 };
 
 const MONTHS = [
@@ -631,6 +650,38 @@ function LoanPanel({
   );
 }
 
+function PaidTransaction({
+  evidence,
+  txHash,
+  what,
+}: {
+  evidence: LoanEvidenceFile;
+  txHash: string;
+  what: string;
+}) {
+  const url = explorerUrlFor(evidence, txHash);
+  return (
+    <>
+      <code title={txHash}>{shortHash(txHash)}</code>
+      {url ? (
+        <>
+          {" "}
+          <a
+            className="loan-tx-link"
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`View ${what} transaction ${shortHash(txHash)} on Stellar Expert (opens in a new tab)`}
+          >
+            View transaction
+            <span aria-hidden="true"> ↗</span>
+          </a>
+        </>
+      ) : null}
+    </>
+  );
+}
+
 function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
   const quoteLoans = evidence.quoteLoans;
   if (!quoteLoans) return null;
@@ -671,6 +722,10 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
       ? `The borrower paid ${formatFixedAmount(fee.amount, 2)} USDC for ${daysQuoted === 1 ? "one day" : `${daysQuoted} days`} each time.`
       : "The borrower paid the fees in the table."
   }`;
+  const failedAttempts = LOAN_ENDINGS.flatMap((ending) =>
+    quoteLoans.loans[ending].failedAttempts.map((failed) => ({ ending, ...failed })),
+  );
+  const { untilUnfreeze } = quoteLoans.loans.frozen;
   // The parser only accepts unpaid lenders on the liquidated loan.
   const liquidatedPool = netOf(quoteLoans.loans.liquidated, "lenders", "USDC");
   const position = (amount: string) =>
@@ -683,6 +738,10 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
           One buyer locked the reserve for each loan and was paid a fee. The fee
           is paid in full when the loan opens and is not refunded if the borrower
           repays early.
+        </p>
+        <p className="loan-why">
+          The share price is a mock that our team sets. Our team runs every
+          account in the run, the stranger included.
         </p>
       </div>
       <section className="loan-outcome-card" aria-label="Result">
@@ -699,6 +758,14 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
           loan. The fee does not price that risk. A real buyer would need a legal
           claim on the borrower or limits on the issuer.
         </p>
+        {untilUnfreeze ? (
+          <p>
+            On the frozen loan, the buyer was{" "}
+            {formatFixedAmount(absoluteAmount(untilUnfreeze.USDC), 2)} USDC down
+            with {short(untilUnfreeze.frozenShares)} shares still frozen, until
+            the issuer lifted the freeze.
+          </p>
+        ) : null}
         <p>
           If the share price falls about {fallLabel}% (to {terms.takeoverPrice} or
           lower), anyone can start an auction and then close the loan. Unless a
@@ -711,8 +778,9 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
             <tr>
               <th scope="col">Ending</th>
               <th scope="col">Fee</th>
-              <th scope="col">Quoted for</th>
+              <th scope="col">Loan open for</th>
               <th scope="col">Cash locked for</th>
+              <th scope="col">Closed by</th>
               {parties.map((party) => (
                 <th scope="col" key={party}>
                   {partyLabel(party)}
@@ -727,14 +795,16 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
                 <tr key={ending}>
                   <th scope="row">{ENDING_LABELS[ending]}</th>
                   <td data-label="Fee">
-                    {formatFixedAmount(loan.fee.amount, 2)} {loan.fee.unit}
-                  </td>
-                  <td data-label="Quoted for">
+                    {formatFixedAmount(loan.fee.amount, 2)} {loan.fee.unit} for{" "}
                     {formatDuration(loan.daysQuoted * 86_400_000)}
                   </td>
-                  <td data-label="Cash locked for">
+                  <td data-label="Loan open for">
                     {formatDuration(loan.heldSeconds * 1000)}
                   </td>
+                  <td data-label="Cash locked for">
+                    {formatDuration(loan.lockedSeconds * 1000)}
+                  </td>
+                  <td data-label="Closed by">{CLOSER_LABELS[loan.closed.by]}</td>
                   {parties.map((party) => (
                     <td key={party} data-label={partyLabel(party)}>
                       {formatNetLine(loan.net[party], orderedUnits, false)}
@@ -747,6 +817,8 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
         </table>
       </div>
       <p className="loan-paid-summary">
+        The buyer's cash is locked from the quote until the first payout, so for
+        longer than the loan is open.{" "}
         {quoteLoans.loans.liquidated.valuations.length > 0
           ? `On the liquidated loan, the buyer is ${quoteLoans.loans.liquidated.valuations
               .map(
@@ -757,38 +829,48 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
           : null}
         After a take-back, the buyer is {position(clawbackNet)}.
       </p>
+      {failedAttempts.length > 0 ? (
+        <section className="loan-section" aria-labelledby="loan-failed-title">
+          <div className="loan-section-head">
+            <h2 id="loan-failed-title">Failed attempts</h2>
+            <p>These were run again. The table shows only the try that counted.</p>
+          </div>
+          <ul className="loan-paid-failed">
+            {failedAttempts.map(({ ending, attempt, reason, txHash }) => (
+              <li key={`${ending}-${attempt}`}>
+                <strong>
+                  {ENDING_LABELS[ending]}, attempt {attempt}:
+                </strong>{" "}
+                {FAILED_ATTEMPTS[reason]}
+                {txHash !== null ? (
+                  <>
+                    {" "}
+                    <PaidTransaction evidence={evidence} txHash={txHash} what="failed attempt" />
+                  </>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       <details className="loan-paid-details">
         <summary>Full paid figures, seven decimals</summary>
         {LOAN_ENDINGS.map((ending) => {
           const loan = quoteLoans.loans[ending];
-          const feeUrl = explorerUrlFor(evidence, loan.feePaid.txHash);
           return (
             <section key={ending} className="loan-paid-detail">
               <h3>{ENDING_LABELS[ending]}</h3>
               <p>
                 Fee {formatFixedAmount(loan.fee.amount, 7)} USDC. Quoted for{" "}
-                {loan.daysQuoted} day{loan.daysQuoted === 1 ? "" : "s"}, held for{" "}
-                {formatDuration(loan.heldSeconds * 1000)} ({loan.daysHeld} day
-                {loan.daysHeld === 1 ? "" : "s"} counted). Fee paid{" "}
+                {loan.daysQuoted} day{loan.daysQuoted === 1 ? "" : "s"}. The loan
+                opened and the fee was paid{" "}
                 <time dateTime={loan.feePaid.at}>{formatTime(loan.feePaid.at)}</time>{" "}
-                in transaction{" "}
-                <code title={loan.feePaid.txHash}>{shortHash(loan.feePaid.txHash)}</code>
-                {feeUrl ? (
-                  <>
-                    {" "}
-                    <a
-                      className="loan-tx-link"
-                      href={feeUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      aria-label={`View fee transaction ${shortHash(loan.feePaid.txHash)} on Stellar Expert (opens in a new tab)`}
-                    >
-                      View transaction
-                      <span aria-hidden="true"> ↗</span>
-                    </a>
-                  </>
-                ) : null}
-                .
+                in <PaidTransaction evidence={evidence} txHash={loan.feePaid.txHash} what="fee" />.
+              </p>
+              <p>
+                Closed{" "}
+                <time dateTime={loan.closed.at}>{formatTime(loan.closed.at)}</time>{" "}
+                in <PaidTransaction evidence={evidence} txHash={loan.closed.txHash} what="closing" />.
               </p>
               <ul className="loan-paid-net">
                 {parties.map((party) => (
@@ -800,7 +882,8 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
               </ul>
               {loan.valuations.map((valuation) => (
                 <p key={`${ending}-${valuation.sharePrice}`}>
-                  At a share price of {valuation.sharePrice} ({valuation.when}):{" "}
+                  At a share price of {valuation.sharePrice} ({valuation.when}, set in{" "}
+                  <PaidTransaction evidence={evidence} txHash={valuation.priceTx} what="price" />):{" "}
                   {parties
                     .map(
                       (party) =>

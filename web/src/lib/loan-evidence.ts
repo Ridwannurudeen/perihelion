@@ -134,21 +134,60 @@ export interface QuoteLoanFeePaid {
   txHash: string;
 }
 
+/** Who sent the transaction that closed the loan; "outsider" is not in the run. */
+export type QuoteLoanCloser = "borrower" | "stranger" | "outsider";
+
+export interface QuoteLoanClosed {
+  at: string;
+  txHash: string;
+  by: QuoteLoanCloser;
+}
+
 export interface QuoteLoanValuation {
   sharePrice: string;
   when: string;
+  /** The transaction that set this mock price. */
+  priceTx: string;
   values: Partial<Record<PartyKey, string>>;
+}
+
+export type FailedAttemptReason =
+  | "quote_never_made"
+  | "quote_expired"
+  | "closed_by_somebody_else"
+  | "repay_window_missed"
+  | "freeze_window_missed"
+  | "take_back_window_missed"
+  | "liquidation_window_missed";
+
+/** An earlier try at the same loan, closed or cancelled before the one shown. */
+export interface QuoteLoanFailedAttempt {
+  attempt: number;
+  reason: FailedAttemptReason;
+  txHash: string | null;
+}
+
+export interface QuoteLoanUntilUnfreeze {
+  USDC: string;
+  frozenShares: string;
 }
 
 export interface QuoteLoanEvidence {
   fee: { amount: string; unit: "USDC" };
   daysQuoted: number;
   daysHeld: number;
+  /** How long the loan was open, from the draw to the close. */
   heldSeconds: number;
+  /** How long the buyer's cash was locked, from the quote to the first release. */
+  lockedSeconds: number;
   feePaid: QuoteLoanFeePaid;
+  closed: QuoteLoanClosed;
   net: Partial<Record<PartyKey, NetLine>>;
   valuations: QuoteLoanValuation[];
+  failedAttempts: QuoteLoanFailedAttempt[];
   totals: Partial<Record<TokenUnit, string>>;
+  /** Only on the frozen loan. */
+  untilUnfreeze?: QuoteLoanUntilUnfreeze;
 }
 
 export interface QuoteLoansTerms {
@@ -355,14 +394,40 @@ const QUOTE_LOAN_KEYS = new Set([
   "daysQuoted",
   "daysHeld",
   "heldSeconds",
+  "lockedSeconds",
   "feePaid",
+  "closed",
   "net",
   "valuations",
+  "failedAttempts",
   "totals",
 ]);
+const FROZEN_QUOTE_LOAN_KEYS = new Set([...QUOTE_LOAN_KEYS, "untilUnfreeze"]);
 const FEE_KEYS = new Set(["amount", "unit"]);
 const FEE_PAID_KEYS = new Set(["at", "txHash"]);
-const VALUATION_KEYS = new Set(["sharePrice", "when", "values"]);
+const CLOSED_KEYS = new Set(["at", "txHash", "by"]);
+const VALUATION_KEYS = new Set(["sharePrice", "when", "priceTx", "values"]);
+const FAILED_ATTEMPT_KEYS = new Set(["attempt", "reason", "txHash"]);
+const UNTIL_UNFREEZE_KEYS = new Set(["USDC", "frozenShares"]);
+/** The mock prices each paid loan is valued at, in this order. */
+const VALUATION_PRICES: Record<LoanEnding, readonly string[]> = {
+  repaid: ["1.00"],
+  liquidated: ["0.90", "1.00"],
+  frozen: ["1.00"],
+  clawback: ["1.00"],
+};
+/** Why an attempt can fail, as scripts/verify_quote_loans.py works it out. */
+const FAILED_ATTEMPT_REASONS: Record<LoanEnding, readonly FailedAttemptReason[]> = {
+  repaid: [
+    "quote_never_made",
+    "quote_expired",
+    "closed_by_somebody_else",
+    "repay_window_missed",
+  ],
+  liquidated: ["quote_never_made", "quote_expired", "liquidation_window_missed"],
+  frozen: ["quote_never_made", "quote_expired", "freeze_window_missed"],
+  clawback: ["quote_never_made", "quote_expired", "take_back_window_missed"],
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1082,6 +1147,79 @@ function paidNetProblem(
   return null;
 }
 
+function parseClosed(
+  ending: LoanEnding,
+  raw: unknown,
+  feePaidAt: string,
+  heldSeconds: number,
+  label: string,
+): QuoteLoanClosed {
+  if (!isRecord(raw)) fail(`${label} must be an object`);
+  expectKeys(raw, CLOSED_KEYS, [...CLOSED_KEYS], label);
+  const at = parseIso(raw.at, `${label}.at`);
+  const txHash = parseHash(raw.txHash, `${label}.txHash`);
+  if (Date.parse(at) - Date.parse(feePaidAt) !== heldSeconds * 1000) {
+    fail(`${label}.at must be heldSeconds after feePaid.at`);
+  }
+  if (raw.by !== "borrower" && raw.by !== "stranger" && raw.by !== "outsider") {
+    fail(`${label}.by must be borrower, stranger or outsider`);
+  }
+  if ((raw.by === "borrower") !== (ending === "repaid")) {
+    fail(
+      ending === "repaid"
+        ? `${label}.by must be borrower on a repaid loan`
+        : `${label}.by must not be borrower unless the loan is repaid`,
+    );
+  }
+  return { at, txHash, by: raw.by };
+}
+
+function parseFailedAttempts(
+  ending: LoanEnding,
+  raw: unknown,
+  label: string,
+): QuoteLoanFailedAttempt[] {
+  if (!Array.isArray(raw)) fail(`${label} must be an array`);
+  return raw.map((item: unknown, index) => {
+    const entry = `${label}[${index}]`;
+    if (!isRecord(item)) fail(`${entry} must be an object`);
+    expectKeys(item, FAILED_ATTEMPT_KEYS, [...FAILED_ATTEMPT_KEYS], entry);
+    if (item.attempt !== index + 1) {
+      fail(`${label} must be numbered from 1 without a gap`);
+    }
+    const reason = FAILED_ATTEMPT_REASONS[ending].find((known) => known === item.reason);
+    if (!reason) fail(`${entry}.reason ${String(item.reason)} is not possible here`);
+    if ((item.txHash === null) !== (reason === "quote_never_made")) {
+      fail(`${entry}.txHash must be null only when the quote was never made`);
+    }
+    return {
+      attempt: index + 1,
+      reason,
+      txHash: item.txHash === null ? null : parseHash(item.txHash, `${entry}.txHash`),
+    };
+  });
+}
+
+/** Until the unfreeze the buyer had its final cash and none of its shares. */
+function parseUntilUnfreeze(
+  raw: unknown,
+  buyer: NetAmounts | undefined,
+  label: string,
+): QuoteLoanUntilUnfreeze {
+  if (!isRecord(raw)) fail(`${label} must be an object`);
+  expectKeys(raw, UNTIL_UNFREEZE_KEYS, [...UNTIL_UNFREEZE_KEYS], label);
+  if (parseAmount(raw.USDC, `${label}.USDC`) !== parseAmount(buyer?.USDC, "buyer USDC")) {
+    fail(`${label}.USDC must equal the buyer's net USDC`);
+  }
+  if (
+    parseAmount(raw.frozenShares, `${label}.frozenShares`) !==
+    parseAmount(buyer?.GATED, "buyer GATED")
+  ) {
+    fail(`${label}.frozenShares must equal the shares the buyer received`);
+  }
+  return { USDC: String(raw.USDC), frozenShares: String(raw.frozenShares) };
+}
+
 function validateQuoteLoan(
   ending: LoanEnding,
   raw: unknown,
@@ -1089,7 +1227,8 @@ function validateQuoteLoan(
 ): QuoteLoanEvidence {
   const label = `quoteLoans.${ending}`;
   if (!isRecord(raw)) fail(`${label} must be an object`);
-  expectKeys(raw, QUOTE_LOAN_KEYS, [...QUOTE_LOAN_KEYS], label);
+  const keys = ending === "frozen" ? FROZEN_QUOTE_LOAN_KEYS : QUOTE_LOAN_KEYS;
+  expectKeys(raw, keys, [...keys], label);
   if (!isRecord(raw.fee)) fail(`${label}.fee must be an object`);
   expectKeys(raw.fee, FEE_KEYS, ["amount", "unit"], `${label}.fee`);
   if (raw.fee.unit !== "USDC") fail(`${label}.fee.unit must be USDC`);
@@ -1121,10 +1260,18 @@ function validateQuoteLoan(
   if (raw.daysHeld !== Math.max(1, Math.ceil(raw.heldSeconds / DAY_SECONDS))) {
     fail(`${label}.daysHeld must count each day started in heldSeconds`);
   }
+  if (
+    typeof raw.lockedSeconds !== "number" ||
+    !Number.isInteger(raw.lockedSeconds) ||
+    raw.lockedSeconds < raw.heldSeconds
+  ) {
+    fail(`${label}.lockedSeconds must be an integer no smaller than heldSeconds`);
+  }
   if (!isRecord(raw.feePaid)) fail(`${label}.feePaid must be an object`);
   expectKeys(raw.feePaid, FEE_PAID_KEYS, [...FEE_PAID_KEYS], `${label}.feePaid`);
   const feePaidAt = parseIso(raw.feePaid.at, `${label}.feePaid.at`);
   const feePaidTx = parseHash(raw.feePaid.txHash, `${label}.feePaid.txHash`);
+  const closed = parseClosed(ending, raw.closed, feePaidAt, raw.heldSeconds, `${label}.closed`);
   if (!isRecord(raw.net)) fail(`${label}.net must be an object`);
   const units = new Set<TokenUnit>();
   for (const entry of Object.values(raw.net)) {
@@ -1162,8 +1309,9 @@ function validateQuoteLoan(
   const parsedNet = parseNet(raw.net, orderedUnits, `${label}.net`);
   const problem = paidNetProblem(ending, parsedNet.net, fee, reserve);
   if (problem) fail(`${label}.net does not fit its ending: ${problem}`);
-  if (!Array.isArray(raw.valuations) || raw.valuations.length === 0) {
-    fail(`${label}.valuations must be a non-empty array`);
+  const prices = VALUATION_PRICES[ending];
+  if (!Array.isArray(raw.valuations) || raw.valuations.length !== prices.length) {
+    fail(`${label}.valuations must have ${prices.length === 1 ? "one entry" : "two entries"}`);
   }
   const netParties = Object.keys(parsedNet.net) as PartyKey[];
   const valuations: QuoteLoanValuation[] = [];
@@ -1172,9 +1320,12 @@ function validateQuoteLoan(
     if (!isRecord(item)) fail(`${vlabel} must be an object`);
     expectKeys(item, VALUATION_KEYS, [...VALUATION_KEYS], vlabel);
     const sharePriceText = String(item.sharePrice);
+    if (item.sharePrice !== prices[index]) {
+      fail(`${vlabel}.sharePrice must be ${prices[index]}`);
+    }
     const sharePrice = parseAmount(item.sharePrice, `${vlabel}.sharePrice`);
-    if (sharePrice <= 0n) fail(`${vlabel}.sharePrice must be above zero`);
     const when = nonEmptyString(item.when, `${vlabel}.when`);
+    const priceTx = parseHash(item.priceTx, `${vlabel}.priceTx`);
     if (!isRecord(item.values)) fail(`${vlabel}.values must be an object`);
     for (const key of Object.keys(item.values)) {
       if (!(PARTY_KEYS as readonly string[]).includes(key)) {
@@ -1207,9 +1358,15 @@ function validateQuoteLoan(
     valuations.push({
       sharePrice: sharePriceText,
       when,
+      priceTx,
       values,
     });
   }
+  const failedAttempts = parseFailedAttempts(
+    ending,
+    raw.failedAttempts,
+    `${label}.failedAttempts`,
+  );
   const totals = validateTotals(
     raw.totals,
     orderedUnits,
@@ -1221,10 +1378,22 @@ function validateQuoteLoan(
     daysQuoted: raw.daysQuoted,
     daysHeld: raw.daysHeld,
     heldSeconds: raw.heldSeconds,
+    lockedSeconds: raw.lockedSeconds,
     feePaid: { at: feePaidAt, txHash: feePaidTx },
+    closed,
     net: parsedNet.net,
     valuations,
+    failedAttempts,
     totals,
+    ...(ending === "frozen"
+      ? {
+          untilUnfreeze: parseUntilUnfreeze(
+            raw.untilUnfreeze,
+            parsedNet.net.buyer?.amounts,
+            `${label}.untilUnfreeze`,
+          ),
+        }
+      : {}),
   };
 }
 
@@ -1290,7 +1459,11 @@ function validateQuoteLoans(raw: unknown): QuoteLoansEvidence {
   return { terms, loans };
 }
 
-/** One transaction belongs to one loan, and nothing happens after the file. */
+/**
+ * One transaction belongs to one loan, each paid-buyer transaction does one
+ * thing, and nothing happens after the file. The paid loans share the
+ * transaction that put the mock price back.
+ */
 function checkHashesAndTimes(
   loans: Record<LoanEnding, LoanEvidenceRecord>,
   quoteLoans: QuoteLoansEvidence | null,
@@ -1318,10 +1491,24 @@ function checkHashesAndTimes(
       }
     }
     if (!quoteLoans) continue;
-    const { feePaid } = quoteLoans.loans[ending];
-    claim(feePaid.txHash, `quoteLoans.${ending}`);
+    const label = `quoteLoans.${ending}`;
+    const { feePaid, closed, failedAttempts, valuations } = quoteLoans.loans[ending];
+    claim(feePaid.txHash, `${label}.feePaid`);
+    claim(closed.txHash, `${label}.closed`);
+    for (const { attempt, txHash } of failedAttempts) {
+      if (txHash !== null) claim(txHash, `${label} failed attempt ${attempt}`);
+    }
+    for (const { sharePrice, priceTx } of valuations) {
+      claim(priceTx, `the mock price ${sharePrice}`);
+      if (sharePrice === "1.00" && priceTx !== quoteLoans.loans.repaid.valuations[0]?.priceTx) {
+        fail(`${label} names another transaction for the mock price 1.00`);
+      }
+    }
     if (Date.parse(feePaid.at) > exported + CLOCK_SKEW_MS) {
-      fail(`quoteLoans.${ending}.feePaid is dated after the export`);
+      fail(`${label}.feePaid is dated after the export`);
+    }
+    if (Date.parse(closed.at) > exported + CLOCK_SKEW_MS) {
+      fail(`${label}.closed is dated after the export`);
     }
   }
 }
