@@ -5,7 +5,11 @@
 # resumable and reuses the gate_a.sh journal, receipt, recovery, lock, fee and
 # account helpers.
 #
-# Usage: NETWORK=local bash scripts/standby/deploy.sh [all|timetable|keys|local_blend|gated|controller|sources|feed|pool|fund|activate|roles|factory|approve|desk|check|status]
+# Usage: NETWORK=local bash scripts/standby/deploy.sh [all|timetable|keys|local_blend|gated|controller|sources|feed|pool|fund|activate|roles|factory|approve|desk|check|status|lifetimes]
+#
+# On testnet, SBY_FUNDER=<key name> creates and funds the eight accounts from
+# that key. lifetimes runs once after loans.sh: it makes the ledger entries of
+# this market and its loans last for months, so the record stays checkable.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -17,9 +21,9 @@ standby_load_settings
 
 STAGE=${1:-all}
 case "$STAGE" in
-  all | timetable | keys | local_blend | gated | controller | sources | feed | pool | fund | activate | roles | factory | approve | desk | check | status) ;;
+  all | timetable | keys | local_blend | gated | controller | sources | feed | pool | fund | activate | roles | factory | approve | desk | check | status | lifetimes) ;;
   *)
-    echo "usage: NETWORK=local|testnet bash scripts/standby/deploy.sh [all|timetable|keys|local_blend|gated|controller|sources|feed|pool|fund|activate|roles|factory|approve|desk|check|status]" >&2
+    echo "usage: NETWORK=local|testnet bash scripts/standby/deploy.sh [all|timetable|keys|local_blend|gated|controller|sources|feed|pool|fund|activate|roles|factory|approve|desk|check|status|lifetimes]" >&2
     exit 2
     ;;
 esac
@@ -80,6 +84,10 @@ if [ "$STAGE" != status ]; then
 fi
 
 # --- standby operation labels --------------------------------------------
+
+post_sby_account() {
+  horizon_account_json "$(addr "perihelion-sby-${1#sby_account_}")" >/dev/null
+}
 
 post_sby_trustline() {
   local label=$1 rest role asset key account body code issuer
@@ -213,7 +221,7 @@ post_sby_queue_test() {
   key=$(printf '{"vec":[{"symbol":"ResInit"},{"address":"%s"}]}' "$TEST" |
     "$S" xdr encode --type ScVal 2>/dev/null | tr -d '\r\n') || return 1
   [ -n "$key" ] || return 1
-  if out=$("$S" contract read "${NET[@]}" --id "$POOL" --key-xdr "$key" --durability temporary --output json 2>/dev/null); then
+  if out=$(read_retry "$S" contract read "${NET[@]}" --id "$POOL" --key-xdr "$key" --durability temporary --output json 2>/dev/null); then
     [ -n "$out" ] && return 0
   fi
   reserve_has "$TEST"
@@ -225,6 +233,7 @@ post_sby_set_test() {
 
 # Our labels take precedence over the generic patterns from gate_a.sh.
 GATE_OPERATIONS=(
+  "sby_account_*|one|post_sby_account"
   "pool_queue_test|one|post_sby_queue_test"
   "pool_set_test|one|post_sby_set_test"
   "sby_source_*_deploy|one|post_sby_source_deploy"
@@ -241,6 +250,32 @@ GATE_OPERATIONS=(
 
 # --- stages ---------------------------------------------------------------
 
+# XLM for each account. Measured on a local network: 113 XLM for everything.
+# Rent on testnet is about twice that, and lifetimes adds up to 40 XLM a file.
+standby_account_xlm() {
+  case "$1" in
+    admin) echo 200 ;;
+    buyer) echo 80 ;;
+    whale) echo 45 ;;
+    *) echo 10 ;;
+  esac
+}
+
+# Each account is created once, with its own label, saved envelope and receipt.
+standby_fund_accounts() {
+  local role key found
+  addr "$SBY_FUNDER" >/dev/null || { echo "SBY_FUNDER names no key in the key store" >&2; return 1; }
+  for role in admin whale gissuer holder buyer borrower guarantor stranger; do
+    key=perihelion-sby-$role
+    "$S" keys address "$key" >/dev/null 2>&1 || "$S" keys generate "$key" >/dev/null || return 1
+    found=$(standby_account_found "$(addr "$key")") || return 1
+    [ "$found" = 0 ] || continue
+    run "sby_account_$role" tx_new_send create-account "${NET[@]}" --source "$SBY_FUNDER" \
+      --destination "$(addr "$key")" --starting-balance "$(($(standby_account_xlm "$role") * ONE))" >/dev/null || return 1
+    echo "created $key with $(standby_account_xlm "$role") XLM from $SBY_FUNDER"
+  done
+}
+
 standby_stage_keys() {
   local role key
   local -a roles=(admin whale gissuer holder buyer borrower guarantor stranger)
@@ -251,6 +286,7 @@ standby_stage_keys() {
       local_friendbot_fund "$key" || return 1
     done
   else
+    if [ -n "${SBY_FUNDER:-}" ]; then standby_fund_accounts || return 1; fi
     standby_require_accounts_on_testnet || return 1
   fi
   save SBY_KEYS_READY 1
@@ -350,7 +386,7 @@ standby_stage_feed() {
   rules=$(SBY_SRC_REFLECTOR="${SBY_SRC_REFLECTOR:-}" SBY_SRC_REDSTONE="${SBY_SRC_REDSTONE:-}" SBY_SRC_CHAINLINK_NAV="${SBY_SRC_CHAINLINK_NAV:-}" SBY_SRC_CHAINLINK_USDC="${SBY_SRC_CHAINLINK_USDC:-}" SBY_SRC_TEST="$SBY_SRC_TEST" python3 "$SCRIPT_DIR/feed_rules.py" rules-json "$NETWORK" "$GATED" "$USDC" "$TEST") || return 2
   body=$(standby_latest_close) || return 1
   now=${body%% *}
-  readings=$(python3 "$SCRIPT_DIR/read_sources.py" "$plan" "$now" "$S" "$CHAIN_NETWORK" "$KEY_PREFIX-admin") || return 1
+  readings=$(python3 "$SCRIPT_DIR/read_sources.py" "$plan" "$now" "$S" "$CHAIN_NETWORK" "$KEY_PREFIX-admin" "$RPC") || return 1
   python3 "$SCRIPT_DIR/feed_rules.py" check-readings "$now" "$plan" "$readings" || return 2
   wasm=$(standby_wasm guardedFeed)
   hash=$(standby_hash guardedFeed)
@@ -628,6 +664,17 @@ PY
   [ "$value" -ge 10300000 ] || { echo "backstop threshold $value is below 10300000" >&2; return 1; }
   save SBY_STANDBY_READY 1
   echo "standby market ready: pool $POOL feed $ORACLE factory $STANDBY_FACTORY desk $STANDBY_DESK"
+}
+
+# The transactions of the loans count too, so this stage reads both lists. Its
+# own transactions go to the combined list and stay out of the record.
+standby_stage_lifetimes() {
+  local all=$STATE_DIR/lifetimes.$NETWORK.txs runs=${PERIHELION_STANDBY_RUNS_DIR:-$ROOT/deployments/runs-standby} f
+  cp "$TXS" "$all" || return 1
+  for f in "$runs/$NETWORK"-*/tx-records.tsv; do
+    if [ -f "$f" ]; then cat "$f" >>"$all"; fi
+  done
+  TXS=$all stage_lifetimes
 }
 
 standby_stage_status() {

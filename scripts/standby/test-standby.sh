@@ -282,6 +282,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         body = json.loads(self.rfile.read(length) or b"{}")
         method = body.get("method")
+        if method == "getHealth":
+            return self.reply(200, {"jsonrpc": "2.0", "id": 1, "result": {"status": "healthy", "latestLedger": 1000}})
         if method == "getTransaction":
             h = (body.get("params") or {}).get("hash", "")
             tx = self.landed(h)
@@ -1099,7 +1101,7 @@ PY
 # changed run.json.
 record_replay_tests() {
   python3 - "$HERE" "$ROOT/deployments/runs-standby/local-20261224164653-4a4f92" "$1" <<'PY'
-import contextlib, copy, io, json, os, shutil, subprocess, sys
+import argparse, contextlib, copy, io, json, os, shutil, subprocess, sys
 here, record, work = sys.argv[1:]
 sys.path.insert(0, here)
 import verify
@@ -1116,18 +1118,22 @@ failures = 0
 def http_json(url, payload=None, timeout=20):
     if payload is None:
         receipt = receipts[url.rsplit("/", 1)[1]]
-        return {"hash": receipt["hash"], "successful": True, "ledger": receipt["ledger"], "created_at": receipt["createdAt"]}
-    if payload["method"] == "getNetwork":
-        return {"result": {"passphrase": good["networkPassphrase"], "protocolVersion": 30}}
-    if payload["method"] == "getLatestLedger":
-        return {"result": {"sequence": 2000, "closeTime": "1798132000"}}
-    return {"result": receipts[payload["params"]["hash"]]["raw"]}
+        return {"hash": receipt["hash"], "successful": True, "ledger": receipt["ledger"], "created_at": receipt["createdAt"],
+                "envelope_xdr": receipt["envelopeXdr"], "result_xdr": receipt["resultXdr"]}
+    # RPC forgets transactions after about 7 days, so the verifier must not ask it for one.
+    assert payload["method"] == "getNetwork", payload["method"]
+    return {"result": {"passphrase": good["networkPassphrase"], "protocolVersion": 31}}
 
 def code_hash(rec, contract):
     for name, entry in good["contracts"].items():
         if entry.get("id") == contract:
             return entry["wasmSha256"]
     return next(entry["wasmSha256"] for entry in sources.values() if entry["id"] == contract)
+
+def as_rule(rule):
+    return {**rule, "sources": [
+        {"Sep40": [s["contract"], s["asset_key"]]} if s["kind"] == "sep40" else {"Chainlink": [s["contract"], s["data_id"]]}
+        for s in rule["sources"]]}
 
 def view(rec, contract, function, *args):
     if contract in loans:
@@ -1146,10 +1152,7 @@ def view(rec, contract, function, *args):
         name = next(n for n in ("share", "cash", "test") if good["feedRules"][n]["asset"] == args[1])
         if function == "first_price":
             return 100000000000000
-        rule = good["feedRules"][name]
-        return {**rule, "sources": [
-            {"Sep40": [s["contract"], s["asset_key"]]} if s["kind"] == "sep40" else {"Chainlink": [s["contract"], s["data_id"]]}
-            for s in rule["sources"]]}
+        return as_rule(good["feedRules"][name])
     return {
         "is_escrow": True, "admin": ids["controller"], "decimals": 14,
         "get_reserve_list": [ids["usdc"], ids["testCollateral"]],
@@ -1209,7 +1212,20 @@ forged["resultMetaXdr"] = xdr("encode", meta.replace(f'"{sent}"', '"10000000000"
 assert forged["resultMetaXdr"] != receipts[forged["hash"]]["resultMetaXdr"]
 rec = copy.deepcopy(good)
 rec["loans"]["S4"]["figures"]["borrowerSharesNet"] = 0
-check("a forged receipt is refused", outcome(rec, [forged]), "network resultMetaXdr differs for S4_pay_out")
+check("a forged receipt is refused", outcome(rec, [forged]), "S4_pay_out do not match its on-chain result")
+
+# The public network already holds the Blend and issuer controller code, so the
+# scripts send no upload for them there.
+rec = copy.deepcopy(good)
+live = ("comet_upload", "emitter_upload", "backstop_upload", "pool_upload", "factory_upload", "controller_upload")
+rec["transactions"] = [t for t in rec["transactions"] if t["label"] not in live]
+for order, entry in enumerate(rec["transactions"], 1):
+    entry["order"] = order
+check("a record without uploads of code that was already live is accepted", outcome(rec), "accepted")
+rec["transactions"] = [t for t in rec["transactions"] if t["label"] != "sby_factory_deploy"]
+for order, entry in enumerate(rec["transactions"], 1):
+    entry["order"] = order
+check("a missing deployment is refused", outcome(rec), "setup transactions are missing")
 
 rec = copy.deepcopy(good)
 rec["feedRules"]["share"]["max_fall_bps"] = 1
@@ -1230,6 +1246,55 @@ rec = copy.deepcopy(good)
 next(t for t in rec["transactions"] if t["label"] == "pool_upload")["function"] = "mint"
 check("a changed upload entry is refused", outcome(rec), "pool_upload recorded contract or function")
 
+# The same receipts as a testnet record: no local price sources, no published
+# next price and no uploads of code that the network already holds. It is built
+# from the script's own files and then verified.
+def as_testnet():
+    out = os.path.join(work, "testnet")
+    shutil.copytree(os.path.join(record, "receipts"), os.path.join(out, "receipts"))
+    order = verify.setup_order_for("testnet")
+    setup = [(t["label"], t["hash"]) for t in good["transactions"]
+             if t["phase"] == "setup" and t["label"] in order and t["label"] not in live]
+    setup.append(("sby_account_buyer", "f" * 64))
+    with open(os.path.join(out, "setup.txs"), "w") as f:
+        f.writelines("%s %s\n" % pair for pair in setup)
+    with open(os.path.join(out, "loans.tsv"), "w") as f:
+        f.writelines("%s\t%s\n" % (t["label"], t["hash"]) for t in good["transactions"]
+                     if t["phase"] == "loan" and t["label"] != "S4_next_price")
+    for name in ("state.env", "progress.env"):
+        open(os.path.join(out, name), "w").close()
+    spec = verify.NETWORKS["testnet"]
+    verify.build_record(argparse.Namespace(
+        run_dir=out, state=os.path.join(out, "state.env"), progress=os.path.join(out, "progress.env"),
+        setup_txs=os.path.join(out, "setup.txs"), setup_receipts=os.path.join(record, "receipts"),
+        tx_records=os.path.join(out, "loans.tsv"), source_revision="", run_id="replay", network="testnet",
+        chain_network=spec["chain"], network_passphrase=spec["passphrase"],
+        rpc_url="https://soroban-testnet.stellar.org", horizon_url="https://horizon-testnet.stellar.org"))
+    return out
+
+real_cli, real_passphrase = verify.run_cli, good["networkPassphrase"]
+def cli(*args, **options):
+    if args[:2] == ("keys", "address"):
+        return good["accounts"][args[2].rsplit("-", 1)[1]]
+    return real_cli(*args, **options)
+def testnet_view(rec, contract, function, *args):
+    if function == "rule":
+        return next(as_rule(rule) for rule in verify.feed_plan_from_record(rec).values()
+                    if isinstance(rule, dict) and rule["asset"] == args[1])
+    return view(rec, contract, function, *args)
+verify.run_cli, verify.cli_view = cli, testnet_view
+verify.tx_hash = lambda envelope, passphrase: hash_once(envelope, real_passphrase)
+good["networkPassphrase"] = verify.NETWORKS["testnet"]["passphrase"]
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        verify.verify_record(as_testnet())
+    result = "accepted"
+except verify.VerifyError as error:
+    result = str(error)
+check("a testnet record is built and accepted without uploads of live code", result, "accepted")
+good["networkPassphrase"] = real_passphrase
+verify.run_cli, verify.cli_view, verify.tx_hash = real_cli, view, hash_once
+
 # A leave_blend that the buyer signed shows nothing about others.
 leave = copy.deepcopy(receipts[hashes["S5_leave_blend"]])
 key = (leave["hash"], leave["resultMetaXdr"])
@@ -1238,6 +1303,244 @@ check("an exit with the buyer's signature is refused", outcome(good), "S5 leave_
 raise SystemExit(1 if failures else 0)
 PY
 }
+
+# --- dropped connections --------------------------------------------------
+
+# The verifier repeats a dropped read. When the network stays away it says so
+# with exit 75, and never as a refusal of the record.
+verifier_network_tests() {
+  mkdir -p "$1/dead"
+  cat >"$1/stellar" <<'EOF'
+#!/usr/bin/env bash
+echo x >>"$COUNT"
+if [ "$(wc -l <"$COUNT")" -le "$DROPS" ]; then echo "error: client error (Connect)" >&2; exit 1; fi
+if [ -n "${ANSWER:-}" ]; then echo "$ANSWER" >&2; exit 1; fi
+echo '"7"'
+EOF
+  chmod +x "$1/stellar"
+  PERIHELION_READ_RETRY_DELAY=0 python3 - "$HERE" "$ROOT/deployments/runs-standby/local-20261224164653-4a4f92" "$1" <<'PY'
+import http.server, json, os, subprocess, sys, threading
+here, record, work = sys.argv[1:]
+sys.path.insert(0, here)
+import verify
+failures = 0
+
+def check(name, got, want):
+    global failures
+    print("PASS" if got == want else "FAIL", name, "" if got == want else repr(got))
+    failures += got != want
+
+def outcome(call, *args):
+    try:
+        return call(*args)
+    except verify.Unreachable:
+        return "unreachable"
+    except verify.VerifyError as error:
+        return "refused: " + str(error)
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    drops = 0
+    def log_message(self, *args):
+        pass
+    def do_GET(self):
+        if Handler.drops:
+            Handler.drops -= 1
+            self.connection.close()
+            return
+        body = json.dumps({"ok": 1}).encode()
+        self.send_response(404 if self.path == "/gone" else 200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+base = "http://127.0.0.1:%d" % server.server_port
+Handler.drops = 3
+check("a dropped web read is repeated", outcome(verify.http_json, base + "/x"), {"ok": 1})
+Handler.drops = 99
+check("a web read that never answers is not a refusal", outcome(verify.http_json, base + "/x"), "unreachable")
+Handler.drops = 0
+check("a transaction the network does not know is refused", outcome(verify.http_json, base + "/gone"),
+      "refused: the network does not know gone")
+
+verify.STELLAR = os.path.join(work, "stellar")
+rec = {"rpcUrl": base, "networkPassphrase": "x", "accounts": {"admin": "G"}}
+def view(name, drops, answer=""):
+    count = os.path.join(work, name)
+    os.environ.update(COUNT=count, DROPS=str(drops), ANSWER=answer)
+    result = outcome(verify.cli_view, rec, "C", "f")
+    return result, len(open(count).readlines())
+check("a dropped contract read is repeated", view("a", 3), (7, 4))
+check("a contract read that never answers is not a refusal", view("b", 99), ("unreachable", 6))
+got, calls = view("c", 0, "HostError: Error(Contract, #4)")
+check("a contract's refusal is not repeated", (got.startswith("refused"), calls), (True, 1))
+
+run = verify.load_json(os.path.join(record, "run.json"))
+run["horizonUrl"], run["rpcUrl"] = "http://127.0.0.1:1", "http://127.0.0.1:1/soroban/rpc"
+verify.write_json(os.path.join(work, "dead", "run.json"), run)
+done = subprocess.run([sys.executable, os.path.join(here, "verify.py"), "verify", os.path.join(work, "dead")],
+                      capture_output=True, text=True)
+check("verify.py says that it could not check", (done.returncode, "could not check" in done.stderr, "REFUSED" in done.stderr),
+      (75, True, False))
+raise SystemExit(1 if failures else 0)
+PY
+}
+
+# fake_reads DIR: a stellar whose reads drop DROPS times and then answer. A read
+# of an auction at a percent above OPEN_AT is refused by the pool.
+fake_reads() {
+  mkdir -p "$1"
+  : >"$1/calls"
+  cat >"$1/stellar" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$CALLS"
+if [ "$(wc -l <"$CALLS")" -le "$DROPS" ]; then echo "error: client error (SendRequest)" >&2; exit 1; fi
+percent=${*: -1}
+case "$*" in
+  *get_auction*) [ "$OPEN_AT" = 1 ] || { echo "HostError: Error(WasmVm, InvalidAction)" >&2; exit 1; } ;;
+  *new_auction*) [ "$percent" -le "$OPEN_AT" ] || { echo "HostError: Error(Contract, #1210)" >&2; exit 1; } ;;
+esac
+echo '{"block":1}'
+EOF
+  chmod +x "$1/stellar"
+}
+
+# A dropped connection must read neither as "no auction" nor as a wrong size.
+auction_read_tests() (
+  fake_reads "$1"
+  export NETWORK=local SBY_STATE_DIR="$1/state" STELLAR="$1/stellar" CALLS="$1/calls" DROPS=0 OPEN_AT=1
+  export PERIHELION_READ_RETRY_DELAY=0
+  # shellcheck disable=SC1091
+  source "$HERE/standby-lib.sh"
+  loans_functions s5_probe_auction || exit 1
+  WORK=$1 POOL=pool HOLDER_KEY=h STRANGER_ADDR=s USDC=u TEST=t
+  want() {
+    local name=$1 rc=$2 text=$3 got got_rc=0
+    shift 3
+    : >"$CALLS"
+    got=$("$@" 2>"$WORK/err") || got_rc=$?
+    [ "$got_rc:$got" = "$rc:$text" ] || { echo "$name: got $got_rc:$got, wanted $rc:$text: $(cat "$WORK/err")"; exit 1; }
+  }
+  want "running auction" 0 1 standby_auction_open user
+  DROPS=3 want "running auction after a drop" 0 1 standby_auction_open user
+  OPEN_AT=0 want "no auction" 0 0 standby_auction_open user
+  DROPS=99 OPEN_AT=0 want "unreadable auction" 1 "" standby_auction_open user
+  OPEN_AT=98 want "auction size" 0 98 s5_probe_auction
+  DROPS=3 OPEN_AT=100 want "auction size after a drop" 0 100 s5_probe_auction
+  DROPS=99 OPEN_AT=100 want "unreadable auction size" 1 "" s5_probe_auction
+)
+
+# RedStone's testnet contract answers with a type that its spec does not list, so
+# stellar-cli cannot print the price. It must be read from RPC instead.
+unprintable_source_test() {
+  mkdir -p "$1"
+  cat >"$1/stellar" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  xdr*) exec "$REAL_STELLAR" "$@" ;;
+  *--build-only*) echo ENVELOPE ;;
+  *decimals) echo 8 ;;
+  *) echo "error: cannot print result Map(...): Missing Entry Sep40PriceData" >&2; exit 1 ;;
+esac
+EOF
+  chmod +x "$1/stellar"
+  REAL_STELLAR="$S" python3 - "$HERE" "$1/stellar" <<'PY'
+import http.server, json, os, subprocess, sys, threading
+here, stellar = sys.argv[1:]
+sys.path.insert(0, here)
+import read_sources
+price = {"map": [{"key": {"symbol": "price"}, "val": {"i128": "99977959"}},
+                 {"key": {"symbol": "timestamp"}, "val": {"u64": "1798109560"}}]}
+answer = subprocess.run([os.environ["REAL_STELLAR"], "xdr", "encode", "--type", "ScVal"], input=json.dumps(price),
+                        capture_output=True, text=True, check=True).stdout.strip()
+seen = []
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def do_POST(self):
+        seen.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        if len(seen) == 1:
+            self.connection.close()
+            return
+        body = json.dumps({"result": {"results": [{"xdr": answer}]}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+got = read_sources.read_one(stellar, "testnet", "key", "http://127.0.0.1:%d" % server.server_port,
+                            {"kind": "sep40", "contract": "C", "asset_key": {"Stellar": "C"}})
+want = {"price14": 99977959000000, "timestamp": 1798109560}
+if got != want or [s["params"]["transaction"] for s in seen] != ["ENVELOPE"] * 2:
+    raise SystemExit("got %r, requests %r" % (got, seen))
+PY
+}
+
+# Accounts are created one by one from the named key: a rerun creates only the
+# missing ones, and an unreadable Horizon creates none.
+fund_accounts_test() (
+  mkdir -p "$1/state"
+  export NETWORK=testnet SBY_STATE_DIR="$1/state" SBY_FUNDER=funder-key PERIHELION_READ_RETRY_DELAY=0
+  "$S" keys generate funder-key >/dev/null 2>&1 || true
+  # shellcheck disable=SC1091
+  source "$HERE/standby-lib.sh"
+  [ "${SBY_FUNDER:-}" = funder-key ] || { echo "SBY_FUNDER from the caller is dropped"; exit 1; }
+  eval "$(sed -n '/^standby_account_xlm() {/,/^}/p; /^standby_fund_accounts() {/,/^}/p' "$HERE/deploy.sh")"
+  : >"$1/sent"
+  STOP_AT=gissuer STATUS=
+  standby_account_found() {
+    [ "$STATUS" != dead ] || return 1
+    if grep -q " $1 " "$SENT"; then echo 1; else echo 0; fi
+  }
+  SENT=$1/sent
+  run() {
+    [ "$1" != "sby_account_$STOP_AT" ] || return 1
+    echo "$1 $(addr "perihelion-sby-${1#sby_account_}") ${*: -1}" >>"$SENT"
+  }
+  STATUS=dead
+  if standby_fund_accounts >/dev/null 2>&1 || [ -s "$SENT" ]; then echo "an unreadable Horizon created accounts"; exit 1; fi
+  STATUS=
+  if standby_fund_accounts >/dev/null 2>&1; then echo "a stopped creation reported success"; exit 1; fi
+  [ "$(wc -l <"$SENT")" = 2 ] || { echo "before the stop: $(cat "$SENT")"; exit 1; }
+  STOP_AT=none
+  standby_fund_accounts >/dev/null || exit 1
+  standby_fund_accounts >/dev/null || exit 1
+  [ "$(wc -l <"$SENT")" = 8 ] && [ "$(sort -u "$SENT" | wc -l)" = 8 ] || { echo "after two reruns: $(cat "$SENT")"; exit 1; }
+  grep -qE '^sby_account_admin G[A-Z2-7]{55} 2000000000$' "$SENT" || { echo "admin funding: $(head -1 "$SENT")"; exit 1; }
+)
+
+# Horizon's 404 means that an account is missing; no answer does not.
+account_found_test() (
+  mkdir -p "$1/landed"
+  fake_server "$1" "$1/port"
+  trap 'kill "$SERVER_PID" 2>/dev/null' EXIT
+  export NETWORK=testnet SBY_STATE_DIR="$1/state" PERIHELION_READ_RETRY_DELAY=0
+  # shellcheck disable=SC1091
+  source "$HERE/standby-lib.sh"
+  HORIZON="http://127.0.0.1:$(cat "$1/port")" RPC=$HORIZON
+  [ "$(standby_account_found GABC)" = 1 ] || { echo "a known account is not found"; exit 1; }
+  [ "$(standby_rpc_latest_ledger)" = 1000 ] || { echo "the latest ledger is not read from getHealth"; exit 1; }
+  HORIZON="$HORIZON/none"
+  [ "$(standby_account_found GABC)" = 0 ] || { echo "a missing account is not reported"; exit 1; }
+  HORIZON=http://127.0.0.1:1
+  if out=$(standby_account_found GABC 2>/dev/null); then echo "a dead Horizon answered '$out'"; exit 1; fi
+)
+
+# The lifetime stage reads the setup and the loans, and leaves the setup list alone.
+lifetimes_test() (
+  mkdir -p "$1/state" "$1/runs/testnet-a"
+  export NETWORK=testnet SBY_STATE_DIR="$1/state" PERIHELION_STANDBY_RUNS_DIR="$1/runs"
+  # shellcheck disable=SC1091
+  source "$HERE/standby-lib.sh"
+  eval "$(sed -n '/^standby_stage_lifetimes() {/,/^}/p' "$HERE/deploy.sh")"
+  echo "pool_deploy aaa" >"$TXS"
+  printf 'S1_open\tbbb\n' >"$1/runs/testnet-a/tx-records.tsv"
+  stage_lifetimes() { cp "$TXS" "$SBY_STATE_DIR/seen"; echo "lifetimes_extend ccc" >>"$TXS"; }
+  standby_stage_lifetimes || exit 1
+  [ "$(awk '{ print $2 }' "$SBY_STATE_DIR/seen" | tr '\n' ' ')" = "aaa bbb " ] || { echo "read: $(cat "$SBY_STATE_DIR/seen")"; exit 1; }
+  [ "$(cat "$STATE_DIR/standby.txs")" = "pool_deploy aaa" ] || { echo "the setup list changed"; exit 1; }
+)
 
 # --- loans.sh: refused openings, late resumes and a missed auction --------
 
@@ -1361,6 +1664,12 @@ EOF
 )
 
 expect "feed rule refusals and acceptances" feed_refusal_tests
+expect "the verifier tells a dropped connection from a refusal" verifier_network_tests "$TEST_ROOT/vernet"
+expect "a dropped connection never reads as no auction or a wrong size" auction_read_tests "$TEST_ROOT/auctionread"
+expect "a price that stellar-cli cannot print is read from RPC" unprintable_source_test "$TEST_ROOT/unprintable"
+expect "funding resumes and creates each account once" fund_accounts_test "$TEST_ROOT/fund"
+expect "a missing account differs from a silent Horizon" account_found_test "$TEST_ROOT/found"
+expect "the lifetime stage covers setup and loans" lifetimes_test "$TEST_ROOT/life"
 mkdir -p "$TEST_ROOT/isolation"
 s5_fill_window_tests() {
   python3 - "$HERE" <<'PY'
@@ -1368,7 +1677,7 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import verify
 failures = []
-for elapsed, should_fail in [(9, True), (189, True), (190, False), (199, False), (200, False), (201, True)]:
+for elapsed, should_fail in [(9, True), (99, True), (100, False), (199, False), (200, False), (201, True)]:
     err = verify.s5_fill_window_error(elapsed)
     if (err is not None) != should_fail:
         failures.append((elapsed, err))

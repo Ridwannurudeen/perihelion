@@ -302,7 +302,7 @@ wait_for_epoch() {
       if [ "$now" -ge "$target" ]; then return 0; fi
       rem=$((target - now))
       echo "waiting: $desc until $(standby_iso_of_epoch "$target") (${rem}s remaining)"
-      if [ "$rem" -gt 30 ]; then sleep 30; else sleep 2; fi
+      if [ "$rem" -gt 3600 ]; then sleep 300; elif [ "$rem" -gt 30 ]; then sleep 30; else sleep 2; fi
     else
       echo "waiting: $desc (ledger close unreadable; retrying)"
       sleep 3
@@ -404,33 +404,6 @@ loan_settle() {
   case "$status" in 3 | TakenOver) ;; *) fail "${X} state after settle is $status, not TakenOver" ;; esac
   local at_var="${X}_SETTLE_AT"
   echo "$X settle tx $LAST_TX closed ${!at_var}"
-}
-
-s4_close_window() {
-  local body now next_day secs_hms next
-  if [ "$NETWORK" != testnet ]; then return 0; fi
-  while :; do
-    body=$(standby_latest_close 2>/dev/null) || { sleep 5; continue; }
-    now=${body%% *}
-    if [ "$now" -lt $((S4_DUE + S4_GRACE + SBY_SETTLE_MARGIN_SECONDS)) ]; then
-      wait_for_epoch $((S4_DUE + S4_GRACE + SBY_SETTLE_MARGIN_SECONDS)) "S4 stranger settle"
-    fi
-    secs_hms=$(python3 -c 'import datetime,sys; print(datetime.datetime.fromtimestamp(int(sys.argv[1]), datetime.timezone.utc).strftime("%H%M%S"))' "$now")
-    if [ "$secs_hms" \< "170245" ]; then
-      return 0
-    fi
-    next=$(python3 - "$now" "$SBY_S4_CLOSE_UTC" <<'PY'
-import datetime, sys
-now = int(sys.argv[1]); hh, mm, ss = (int(x) for x in sys.argv[2].split(":"))
-day = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).replace(hour=hh, minute=mm, second=ss, microsecond=0)
-if day.timestamp() <= now:
-    day += datetime.timedelta(days=1)
-print(int(day.timestamp()))
-PY
-)
-    echo "waiting: S4 closing window missed today; next target $(standby_iso_of_epoch "$next") (before 17:03 UTC)"
-    sleep 30
-  done
 }
 
 publish_next_price() {
@@ -596,13 +569,15 @@ s5_probe_auction() {
   last=
   for pct in $(seq 100 -1 1); do
     err=$WORK/s5.auction.$pct.err
-    if "$S" contract invoke "${NET[@]}" --source "$HOLDER_KEY" --send=no --id "$POOL" -- \
+    if read_retry "$S" contract invoke "${NET[@]}" --source "$HOLDER_KEY" --send=no --id "$POOL" -- \
       new_auction --auction_type 0 --user "$STRANGER_ADDR" --bid "[\"$USDC\"]" --lot "[\"$TEST\"]" --percent "$pct" \
       >/dev/null 2>"$err"; then
       printf '%s\n' "$pct"
       return 0
     fi
     last=$(tail -1 "$err" 2>/dev/null || true)
+    # Only the pool's own answer means that this percent is wrong.
+    grep -qE "$SBY_CONTRACT_ANSWER" "$err" || { echo "no answer from the network at $pct percent: $last" >&2; return 1; }
   done
   printf '%s\n' "$last" >&2
   return 1
@@ -612,7 +587,7 @@ s5_auction() {
   local var=S5_AUCTION_TX percent rc
   [ -n "${!var:-}" ] && return 0
   if resume_prior_tx S5_auction; then loan_record_simple S5 AUCTION; echo "S5 auction tx $LAST_TX"; return 0; else rc=$?; [ "$rc" = 1 ] || fail "cannot recover S5_auction"; fi
-  percent=$(s5_probe_auction 2>"$WORK/s5.probe.err") || fail "stranger position was not auctionable after the price drop: $(tail -2 "$WORK/s5.probe.err" 2>/dev/null)"
+  percent=$(s5_probe_auction 2>"$WORK/s5.probe.err") || fail "no auction size found for the stranger position after the price drop: $(tail -2 "$WORK/s5.probe.err" 2>/dev/null)"
   printf -v S5_AUCTION_PERCENT '%s' "$percent"
   save_progress
   loan_tx S5_auction invoke_with_fee_margin "${NET[@]}" --source "$HOLDER_KEY" --id "$POOL" -- \
@@ -659,7 +634,9 @@ s5_wait_fill_window() {
   local auction block now target announced=0
   auction=$(view "$POOL" get_auction --auction_type 0 --user "$STRANGER_ADDR") || fail "cannot read S5 auction before the fill"
   block=$(printf '%s' "$auction" | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["block"]))') || fail "cannot read S5 auction block"
-  target=$((block + 191))
+  # From here Blend gives the filler half of the lot or more for the whole bid,
+  # and 99 ledgers (about 8 minutes on testnet) are left for a slow line.
+  target=$((block + 101))
   while :; do
     now=$(standby_rpc_latest_ledger 2>/dev/null || echo 0)
     if [[ $now =~ ^[0-9]+$ ]] && [ "$now" -ge "$((block + 200))" ]; then
@@ -676,7 +653,7 @@ s5_wait_fill_window() {
 }
 
 s5_fill_auction() {
-  local var=S5_FILL_AUCTION_TX ledger elapsed pos liab back rc
+  local var=S5_FILL_AUCTION_TX ledger elapsed running pos liab back rc
   [ -n "${!var:-}${S5_FILL_MISSED:-}" ] && return 0
   if resume_prior_tx S5_fill_auction; then loan_record_simple S5 FILL_AUCTION; echo "S5 fill_auction tx $LAST_TX"; return 0; else rc=$?; [ "$rc" = 1 ] || fail "cannot recover S5_fill_auction"; fi
   if ! s5_wait_fill_window; then
@@ -694,10 +671,8 @@ s5_fill_auction() {
     submit --from "$WHALE_ADDR" --spender "$WHALE_ADDR" --to "$WHALE_ADDR" \
     --requests "[{\"request_type\":6,\"address\":\"$STRANGER_ADDR\",\"amount\":\"100\"}]" >/dev/null || fail "S5_fill_auction failed"
   loan_record_simple S5 FILL_AUCTION
-  if "$S" contract invoke "${NET[@]}" --source "$HOLDER_KEY" --send=no --id "$POOL" -- \
-    get_auction --auction_type 0 --user "$STRANGER_ADDR" >/dev/null 2>&1; then
-    fail "stranger still has a Blend auction after the fill"
-  fi
+  running=$(standby_auction_open "$STRANGER_ADDR") || fail "cannot read whether the auction is gone after the fill; run loans.sh again"
+  [ "$running" = 0 ] || fail "stranger still has a Blend auction after the fill"
   pos=$(view "$POOL" get_positions --address "$STRANGER_ADDR") || fail "cannot read stranger positions after fill"
   liab=$(printf '%s' "$pos" | python3 -c '
 import json,sys
@@ -754,7 +729,6 @@ wait_for_epoch $((S2_DUE + S2_GRACE + SBY_SETTLE_MARGIN_SECONDS)) "S2 stranger s
 loan_settle S2
 
 wait_for_epoch $((S4_DUE + S4_GRACE + SBY_SETTLE_MARGIN_SECONDS)) "S4 stranger settle"
-s4_close_window
 loan_settle S4
 
 wait_for_epoch $((S5_DUE + S5_GRACE + SBY_SETTLE_MARGIN_SECONDS)) "S5 stranger settle"
@@ -792,3 +766,6 @@ python3 "$SCRIPT_DIR/verify.py" build \
   --network-passphrase "$NETWORK_PASSPHRASE" --rpc-url "$RPC" --horizon-url "$HORIZON"
 python3 "$SCRIPT_DIR/verify.py" verify "$RUN_DIR"
 echo "standby loans: run $RUN_ID complete"
+if [ "$NETWORK" = testnet ]; then
+  echo "next: NETWORK=testnet bash scripts/standby/deploy.sh lifetimes, so that the record can still be checked in a few months"
+fi

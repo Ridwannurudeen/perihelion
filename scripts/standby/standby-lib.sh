@@ -43,7 +43,7 @@ SBY_PUBLIC_SETTINGS=(
   SBY_OPEN_MARGIN_SECONDS SBY_SETTLE_MARGIN_SECONDS SBY_FINISH_MARGIN_SECONDS
   SBY_FINISH_EXTRA_DAY_SECONDS SBY_PRICE_WAIT_SECONDS SBY_PRICE_POLL_SECONDS
   SBY_LOCAL_PORT SBY_LOCAL_CORE_PORT SBY_LOCAL_NETWORK SBY_STATE_DIR
-  SBY_TESTNET_FUNDING_STROOPS SBY_WATCH_KEY
+  SBY_FUNDER SBY_WATCH_KEY
 )
 
 # Drop inherited market state from another market or checkout before loading
@@ -226,11 +226,11 @@ standby_load_settings() {
     : "${SBY_S5_CLOSE_UTC:=17:01:30}"
     : "${SBY_S4_NEXT_PRICE:=0.92}"
   else
-    : "${SBY_DUE_SECONDS:=3600}"
+    : "${SBY_DUE_SECONDS:=14400}"
     : "${SBY_GRACE_SECONDS:=30}"
     : "${SBY_DELIVER_SECONDS:=604800}"
     : "${SBY_S1_DUE_SECONDS:=$SBY_DUE_SECONDS}"
-    : "${SBY_S2_DUE_SECONDS:=240}"
+    : "${SBY_S2_DUE_SECONDS:=1800}"
     : "${SBY_S3_DUE_SECONDS:=$SBY_DUE_SECONDS}"
     : "${SBY_S4_DUE_SECONDS:=0}"
     : "${SBY_S5_DUE_SECONDS:=0}"
@@ -248,8 +248,10 @@ standby_load_settings() {
     : "${SBY_FINISH_EXTRA_DAY_SECONDS:=86400}"
     : "${SBY_PRICE_WAIT_SECONDS:=90000}"
     : "${SBY_PRICE_POLL_SECONDS:=15}"
-    : "${SBY_S4_CLOSE_UTC:=17:01:30}"
-    : "${SBY_S5_CLOSE_UTC:=17:01:30}"
+    # The daily share price lands about 17:00 to 17:02 UTC, 45 seconds earlier
+    # each day. A closing before it can divide the shares the same day.
+    : "${SBY_S4_CLOSE_UTC:=16:50:00}"
+    : "${SBY_S5_CLOSE_UTC:=16:50:00}"
     : "${SBY_S4_NEXT_PRICE:=0.92}"
   fi
   for name in SBY_DUE_SECONDS SBY_GRACE_SECONDS SBY_DELIVER_SECONDS \
@@ -332,14 +334,16 @@ standby_receipt_time() {
   printf '%s\n' "$TX_AT"
 }
 
+# getHealth answers in 200 bytes; getLatestLedger sends the whole ledger, about
+# 700 KB on testnet, which a slow line cannot read inside an auction.
 standby_rpc_latest_ledger() {
   local body
-  body=$(curl -sf -m 15 -X POST "$RPC" -H 'Content-Type: application/json' \
-    -d '{"jsonrpc":"2.0","id":1,"method":"getLatestLedger"}') || return 1
+  body=$(read_retry curl -sf -m 15 -X POST "$RPC" -H 'Content-Type: application/json' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}') || return 1
   printf '%s' "$body" | python3 -c '
 import json, sys
 d = json.load(sys.stdin).get("result") or {}
-s = d.get("sequence")
+s = d.get("latestLedger")
 if type(s) is not int or s <= 0:
     raise SystemExit(1)
 print(s)
@@ -423,6 +427,7 @@ standby_guard_keys() {
     tidelock-admin tidelock-whale tidelock-gissuer tidelock-holder
     perihelion-fresh-admin perihelion-fresh-whale perihelion-fresh-gissuer perihelion-fresh-holder perihelion-fresh-keeper
     perihelion-local-admin perihelion-local-whale perihelion-local-gissuer perihelion-local-buyer perihelion-local-borrower perihelion-local-stranger perihelion-local-liquidator perihelion-local-desk perihelion-local-underwriter perihelion-local-recipient
+    perihelion-sbx-admin perihelion-sbx-share perihelion-sbx-cash perihelion-sbx-blnd
     perihelion-kpr-admin perihelion-kpr-whale perihelion-kpr-gissuer perihelion-kpr-buyer perihelion-kpr-borrower perihelion-kpr-keeper perihelion-kpr-liquidator
   )
   for name in "${others[@]}"; do
@@ -447,8 +452,9 @@ files = [
     os.path.join(root, "deployments", "local.json"),
     os.path.join(root, "deployments", "local-demo.json"),
     os.path.join(root, "deployments", "fresh.json"),
+    os.path.join(root, "web", "src", "sandbox", "market.testnet.json"),
 ]
-for pattern in ("scripts/testnet/*.env", "scripts/testnet/*.json", "scripts/local/*.env", "scripts/local/*.json"):
+for pattern in ("deployments/runs*/testnet-*/run.json", "scripts/testnet/*.env", "scripts/testnet/*.json", "scripts/local/*.env", "scripts/local/*.json"):
     files.extend(glob.glob(os.path.join(root, pattern)))
 found = set()
 for path in sorted(set(files)):
@@ -467,7 +473,7 @@ standby_guard_state() {
   for name in POOL ORACLE USDC BLND GATED CONTROLLER COMET EMITTER BACKSTOP FACTORY \
     STANDBY_FACTORY STANDBY_DESK SBY_SRC_REFLECTOR SBY_SRC_REDSTONE \
     SBY_SRC_CHAINLINK_NAV SBY_SRC_CHAINLINK_USDC SBY_SRC_BASE SBY_SRC_TEST TEST \
-    S1_ESCROW S2_ESCROW S3_ESCROW S4_ESCROW; do
+    S1_ESCROW S2_ESCROW S3_ESCROW S4_ESCROW S5_ESCROW; do
     value=${!name:-}
     [ -n "$value" ] || continue
     pairs+=("$name=$value")
@@ -536,7 +542,7 @@ print("  runs at once: S5 whale supplies 2000 USDC to the pool and 1000 USDC as 
 print("    S5 admin drops the TCASH price in the guarded feed from 1.00 to 0.80 (interest alone would take days),")
 print("    S5 holder starts the Blend auction, a third account (admin) calls leave_blend(stranger) after a no-auth simulation,")
 print("    then whale fills the auction for its whole bid after the lot ramps (no debt reaches the backstop)")
-print("  waits: S5 fill from auction block+190 to block+200 (about 190s local, 16m testnet); the whale collateral keeps the fill healthy before the bid decays")
+print("  waits: S5 fill from auction block+101 to block+200 (about 100s local, 9m testnet); the whale collateral keeps the fill healthy before the bid decays")
 s2_close = now + s2_due + s2_grace
 print(f"  waits: S2 stranger settle at {iso(s2_close + settle_margin)} ({rel(s2_close + settle_margin)}), after due+grace {s2_due}+{s2_grace}s")
 print(f"  waits: S2 finish after its deadline {iso(s2_close + s2_deliver + finish_margin)} ({rel(s2_close + s2_deliver + finish_margin)}), deliver_within {s2_deliver}s")
@@ -565,8 +571,8 @@ else:
     usable_epoch = update_epoch
     while usable_epoch <= later + settle_margin:
         usable_epoch += gap
-    print(f"  waits: S4 settle at {iso(target4 + settle_margin)} ({rel(target4 + settle_margin)}), due {iso(d4)} grace {s4_grace}s; must land before 17:03 UTC")
-    print(f"  waits: S5 settle at {iso(target5 + settle_margin)} ({rel(target5 + settle_margin)}), due {iso(d5)} grace {s5_grace}s; same window")
+    print(f"  waits: S4 settle at {iso(target4 + settle_margin)} ({rel(target4 + settle_margin)}), due {iso(d4)} grace {s4_grace}s; before that day's price")
+    print(f"  waits: S5 settle at {iso(target5 + settle_margin)} ({rel(target5 + settle_margin)}), due {iso(d5)} grace {s5_grace}s")
     print(f"  waits: the next daily Chainlink USPC NAV price, expected about {iso(update_epoch)} ({rel(update_epoch)})")
     if usable_epoch != update_epoch:
         print(f"  note: that round is stamped before the closing; finish waits for the next round at {iso(usable_epoch)} ({rel(usable_epoch)}) or the fallback day")
@@ -579,6 +585,9 @@ PY
 
 # --- pre-open refusal and no-auth simulation ------------------------------
 
+# The contract answers of scripts/read-retry.sh.
+SBY_CONTRACT_ANSWER='HostError|Error\((Contract|Auth|Value|WasmVm|Storage|Budget)'
+
 # Simulate with a real source account and return 0 only when the simulation
 # succeeds and lists no authorization entries. Return 2 when entries are shown
 # (for leave_blend this means the exit is closed for this caller), 1 on error.
@@ -587,13 +596,13 @@ standby_simulate_no_auth() {
   shift 3
   tmp=$(mktemp -d) || return 1
   mkdir -p "$tmp"
-  if ! "$S" contract invoke --build-only "${NET[@]}" --source "$source" --id "$id" -- "$fn" "$@" >"$tmp/bare" 2>"$tmp/build.err"; then
+  if ! read_retry "$S" contract invoke --build-only "${NET[@]}" --source "$source" --id "$id" -- "$fn" "$@" >"$tmp/bare" 2>"$tmp/build.err"; then
     cat "$tmp/build.err" >&2
     rm -rf "$tmp"
     return 1
   fi
   if ! tr -d '
-' <"$tmp/bare" | "$S" tx simulate "${NET[@]}" --source-account "$source" >"$tmp/sim" 2>"$tmp/sim.err"; then
+' <"$tmp/bare" | read_retry "$S" tx simulate "${NET[@]}" --source-account "$source" >"$tmp/sim" 2>"$tmp/sim.err"; then
     cat "$tmp/sim.err" >&2
     rm -rf "$tmp"
     return 1
@@ -632,6 +641,26 @@ PY
   if [ "$rc" = 2 ]; then
     echo "authorization entries: $out" >&2
   fi
+  return "$rc"
+}
+
+# standby_auction_open USER: print 1 when USER has a Blend auction and 0 when
+# the pool answers that there is none. Fails when the network gave no answer,
+# so a dropped connection never reads as "no auction".
+standby_auction_open() {
+  local err rc=0
+  err=$(mktemp) || return 1
+  read_retry "$S" contract invoke "${NET[@]}" --source "$KEY_PREFIX-admin" --send=no --id "$POOL" -- \
+    get_auction --auction_type 0 --user "$1" >/dev/null 2>"$err" || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo 1
+  elif grep -qE "$SBY_CONTRACT_ANSWER" "$err"; then
+    rc=0
+    echo 0
+  else
+    cat "$err" >&2
+  fi
+  rm -f "$err"
   return "$rc"
 }
 
@@ -686,10 +715,10 @@ standby_preopen_check() {
       rm -rf "$dir"
       return 2
     fi
-    if out=$("$S" contract invoke "${NET[@]}" --source "$KEY_PREFIX-admin" --send=no --id "$POOL" -- get_auction --auction_type 0 --user "$u" 2>"$dir/auction.err"); then
-      auction=1
-    else
-      auction=0
+    if ! auction=$(standby_auction_open "$u"); then
+      echo "preopen refused: cannot read whether $u is being auctioned" >&2
+      rm -rf "$dir"
+      return 2
     fi
     printf '%s\t%s\t%s\n' "$u" "$auction" "$(tr '\n' ' ' <"$dir/pos.json")" >>"$dir/accounts.txt"
   done
@@ -751,16 +780,28 @@ standby_require_keys() {
   done
 }
 
+# Print 1 when Horizon knows the account and 0 when it answers 404. Fails when
+# Horizon gave no answer.
+standby_account_found() {
+  local code
+  code=$(read_retry curl -s -m 20 -o /dev/null -w '%{http_code}' "$HORIZON/accounts/$1") || true
+  case "$code" in
+    200) echo 1 ;;
+    404) echo 0 ;;
+    *) echo "cannot read from Horizon whether account $1 exists (HTTP $code)" >&2; return 1 ;;
+  esac
+}
+
 standby_require_accounts_on_testnet() {
   local role key addr body
   for role in admin whale gissuer holder buyer borrower guarantor stranger; do
     key=perihelion-sby-$role
     addr=$("$S" keys address "$key" 2>/dev/null) || {
-      echo "testnet needs key $key in the stellar-cli key store first; it is never generated or funded automatically on public testnet" >&2
+      echo "testnet needs key $key; set SBY_FUNDER to one of your funded testnet keys to create and fund the eight accounts" >&2
       return 1
     }
     body=$(horizon_account_json "$addr") || {
-      echo "testnet account for $key ($addr) is not funded. Fund it from your own testnet wallet with XLM (no friendbot is called by this script)." >&2
+      echo "testnet account for $key ($addr) cannot be read. If it has no XLM yet, set SBY_FUNDER to one of your funded testnet keys (no friendbot is called by this script)." >&2
       return 1
     }
   done

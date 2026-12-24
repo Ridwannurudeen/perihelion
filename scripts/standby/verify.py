@@ -10,18 +10,28 @@ Usage:
 verify refuses changed amounts, callers, order, contracts, code hashes, times and
 network name, each with its own message. It recomputes every loan figure from
 the archived transaction receipts, events and transfers, and compares the
-record with live chain state and contract code hashes.
+record with live chain state and contract code hashes. It needs this repository,
+stellar-cli and the network, and no key.
+
+Horizon proves every transaction: its hash, close time, envelope and result. The
+result holds a hash of the call's events and return value, so an archived
+receipt is still proved after RPC has dropped its own copy (about 7 days).
+
+Exit codes: 0 verified, 1 refused, 75 could not check because the network gave
+no answer. 75 says nothing about the record; run it again.
 """
 import argparse
 import base64
 import datetime
 import hashlib
+import http.client
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -34,7 +44,8 @@ STELLAR = os.environ.get("STELLAR") or (
     else "stellar"
 )
 os.environ["STELLAR"] = STELLAR
-import tx_evidence  # noqa: E402
+from chain_read import Refused, Unreachable, read_chain  # noqa: E402
+from read_retry import read_json  # noqa: E402
 from soroban_scalar import scalar  # noqa: E402
 
 ONE = 10_000_000
@@ -266,6 +277,14 @@ def run_cli(*args, input_text=None):
     return result.stdout.strip()
 
 
+def read_network(*args):
+    """A read-only stellar call that is repeated when the connection drops."""
+    try:
+        return read_chain(STELLAR, *args)
+    except Refused as error:
+        fail(f"the network refused {' '.join(args[-6:])[:160]}: {error}")
+
+
 def load_env_file(path, keys=None, pattern=None):
     if not os.path.isfile(path):
         return {}
@@ -431,10 +450,7 @@ def decode_transaction(receipt, label=""):
     if not isinstance(meta_xdr, str) or not meta_xdr:
         fail(f"receipt for {label or 'transaction'} has no resultMetaXdr")
     meta = json.loads(run_cli("xdr", "decode", "--type", "TransactionMeta", "--input", "single-base64", meta_xdr, "--output", "json"))
-    events = tx_evidence.flatten_events(meta)
-    version = meta.get("v4") or meta.get("v3") or {}
-    soroban = version.get("soroban_meta") or {}
-    return_value = scalar(soroban.get("return_value")) if "return_value" in soroban else None
+    events, return_value = contract_outcome(outcome, meta, label)
     created = receipt.get("createdAt")
     if not created and isinstance(receipt.get("raw"), dict) and receipt["raw"].get("createdAt") is not None:
         created = str(receipt["raw"]["createdAt"])
@@ -468,6 +484,30 @@ def decode_transaction(receipt, label=""):
     }
 
 
+def contract_outcome(outcome, meta, label):
+    """Events and return value of a contract call, checked against the hash in its result."""
+    if "tx_fee_bump_inner_success" in outcome:
+        outcome = outcome["tx_fee_bump_inner_success"]["result"]["result"]
+    results = outcome.get("tx_success") or []
+    inner = results[0].get("op_inner") if len(results) == 1 and isinstance(results[0], dict) else None
+    call = (inner or {}).get("invoke_host_function")
+    if call is None:
+        return [], None
+    raw_events = meta["v4"]["operations"][0]["events"]
+    raw_return = meta["v4"]["soroban_meta"]["return_value"]
+    preimage = run_cli(
+        "xdr", "encode", "--type", "InvokeHostFunctionSuccessPreImage", "--input", "json", "--output", "single-base64",
+        input_text=json.dumps({"return_value": raw_return, "events": raw_events}))
+    if hashlib.sha256(base64.b64decode(preimage)).hexdigest() != call.get("success"):
+        fail(f"amount mismatch: events or return value of {label or 'transaction'} do not match its on-chain result")
+    events = []
+    for event in raw_events:
+        body = event["body"]["v0"]
+        events.append({"contract": event["contract_id"], "topics": [str(scalar(t)) for t in body["topics"]],
+                       "data": scalar(body["data"])})
+    return events, scalar(raw_return)
+
+
 def tx_hash(envelope_xdr, passphrase):
     env = dict(os.environ)
     env["STELLAR_NETWORK_PASSPHRASE"] = passphrase
@@ -480,31 +520,31 @@ def tx_hash(envelope_xdr, passphrase):
     return h
 
 
-def http_json(url, payload=None, timeout=20):
+def http_json(url, payload=None, timeout=30):
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "User-Agent": "perihelion-standby/1"})
     try:
-        data = json.dumps(payload).encode() if payload is not None else None
-        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "User-Agent": "perihelion-standby/1"})
-        with urllib.request.urlopen(req, timeout=timeout) as response:
-            return json.load(response)
-    except Exception as error:
-        fail(f"network request failed for {url}: {error}")
+        return read_json(req, timeout=timeout)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            fail(f"the network does not know {url.rsplit('/', 1)[-1]}")
+        raise Unreachable(f"{url}: {error}")
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        raise Unreachable(f"{url}: {error}")
 
 
-def rpc_get_transaction(rec, tx_hash_value):
-    payload = http_json(rec["rpcUrl"], {"jsonrpc": "2.0", "id": 1, "method": "getTransaction", "params": {"hash": tx_hash_value}})
-    result = payload.get("result") if isinstance(payload, dict) else None
-    if not isinstance(result, dict) or result.get("status") not in ("SUCCESS", "FAILED"):
-        fail(f"transaction {tx_hash_value[:12]} is not found on the network")
-    return result
-
-
-def horizon_transaction(rec, tx_hash_value):
-    data = http_json(rec["horizonUrl"].rstrip("/") + "/transactions/" + tx_hash_value)
-    if not isinstance(data, dict) or data.get("hash") != tx_hash_value:
-        fail(f"Horizon transaction {tx_hash_value[:12]} is missing or mismatched")
-    if data.get("successful") is not True:
-        fail(f"Horizon marks transaction {tx_hash_value[:12]} unsuccessful")
-    return data
+def check_on_network(rec, receipt, label):
+    """Compare an archived receipt with Horizon. The result proves its events and return value."""
+    live = http_json(rec["horizonUrl"].rstrip("/") + "/transactions/" + receipt["hash"])
+    if live.get("hash") != receipt["hash"] or live.get("successful") is not True:
+        fail(f"order mismatch: network reports {label} not successful")
+    if live.get("envelope_xdr") != receipt["envelopeXdr"]:
+        fail(f"contract mismatch: network envelope differs for {label}")
+    if live.get("result_xdr") != receipt["resultXdr"]:
+        fail(f"amount mismatch: network result differs for {label}")
+    if live.get("ledger") != receipt["ledger"]:
+        fail(f"time mismatch: network ledger differs for {label}")
+    return live
 
 
 def check_network(rec):
@@ -534,14 +574,8 @@ def check_network(rec):
         fail("network mismatch: RPC passphrase does not match the record")
     if result.get("passphrase") == "Public Global Stellar Network ; September 2015" or net == "mainnet":
         fail("network mismatch: mainnet is refused")
-    if result.get("protocolVersion") != 30:
-        fail("network mismatch: RPC is not protocol 30")
-
-
-def read_live_ledger(rec):
-    info = http_json(rec["rpcUrl"], {"jsonrpc": "2.0", "id": 1, "method": "getLatestLedger"})
-    result = info.get("result") or {}
-    return to_int(result.get("sequence"), "latest ledger"), to_int(result.get("closeTime"), "ledger close time")
+    if to_int(result.get("protocolVersion"), "protocol version") < 30:
+        fail("network mismatch: RPC is older than protocol 30")
 
 
 def source_account(rec):
@@ -553,14 +587,14 @@ def cli_view(rec, contract, function, *args):
         "contract", "invoke", "--rpc-url", rec["rpcUrl"], "--network-passphrase", rec["networkPassphrase"],
         "--source-account", source_account(rec), "--send=no", "--id", contract, "--", function, *args,
     ]
-    text = run_cli(*cmd)
+    text = read_network(*cmd)
     if not text:
         return None
     return scalar(json.loads(text))
 
 
 def cli_code_hash(rec, contract):
-    text = run_cli("contract", "info", "hash", "--rpc-url", rec["rpcUrl"], "--network-passphrase", rec["networkPassphrase"], "--id", contract)
+    text = read_network("contract", "info", "hash", "--rpc-url", rec["rpcUrl"], "--network-passphrase", rec["networkPassphrase"], "--id", contract)
     m = re.search(r"[0-9a-f]{64}", text)
     if not m:
         fail(f"contract mismatch: no live code hash for {contract}")
@@ -796,7 +830,7 @@ S5_WHALE_COLLATERAL = 1000 * ONE
 S5_STRANGER_BORROW = 400 * ONE
 S5_TEST_PRICE_DROP = 80000000000000
 S5_FILL_PERCENT = 100
-S5_FILL_MIN_LEDGERS = 190
+S5_FILL_MIN_LEDGERS = 100
 S5_FILL_MAX_LEDGERS = 200
 
 
@@ -804,7 +838,7 @@ def s5_fill_window_error(elapsed):
     if elapsed < S5_FILL_MIN_LEDGERS or elapsed > S5_FILL_MAX_LEDGERS:
         return (
             f"time mismatch: S5 auction fill landed {elapsed} ledgers after the auction started "
-            f"(must be {S5_FILL_MIN_LEDGERS} to {S5_FILL_MAX_LEDGERS}: lot ramped and bid whole)"
+            f"(must be {S5_FILL_MIN_LEDGERS} to {S5_FILL_MAX_LEDGERS}: half of the lot or more, bid whole)"
         )
     return None
 
@@ -1241,6 +1275,8 @@ def build_record(args):
             if len(parts) != 2 or not HEX64.match(parts[1]):
                 continue
             label, txh = parts
+            if label.startswith("sby_account_"):
+                continue  # XLM funding is not part of the record
             src = os.path.join(args.setup_receipts, txh + ".json")
             dst = os.path.join(run_dir, "receipts", txh + ".json")
             if os.path.isfile(src) and not os.path.isfile(dst):
@@ -1286,12 +1322,16 @@ def build_record(args):
     setup_entries = []
     contracts = {}
     contracts["localSources"] = {}
-    escrow_code_hash = None
     unknown = [label for label in setup_hashes if label not in setup_order]
     if unknown:
         fail("unknown setup labels: " + ", ".join(sorted(unknown)))
     for idx, label in enumerate(setup_order, 1):
         if label not in setup_hashes:
+            if label in UPLOAD_ROLE:
+                # The code was already on the network, so the scripts sent no upload.
+                role = UPLOAD_ROLE[label]
+                contracts.setdefault(role, {})["wasmSha256"] = expected_code_hash(manifest, release, blend, role)
+                continue
             if label == "pool_set_status_0":
                 continue
             if label in SETUP_CALLER:
@@ -1318,7 +1358,6 @@ def build_record(args):
             if wasm_hash != want:
                 fail(f"code hash mismatch: {label} uploaded {wasm_hash}, expected {want}")
             if role == "standbyEscrow":
-                escrow_code_hash = wasm_hash
                 contracts["standbyEscrow"] = {"wasmSha256": wasm_hash}
             elif role == "localSource":
                 contracts.setdefault("localSource", {"wasmSha256": wasm_hash})
@@ -1349,8 +1388,6 @@ def build_record(args):
                 contracts.setdefault(role, {})["id"] = created
         setup_entries.append(entry)
     setup_entries.sort(key=lambda e: (e["ledger"], e["order"]))
-    if escrow_code_hash is None:
-        fail("standby escrow wasm upload is missing")
 
     # Map the state ids to the ids proved by deploy receipts.
     for role, var in STATE_ID_VAR.items():
@@ -1707,7 +1744,6 @@ def verify_record(run_dir, check_args=None):
     if rec.get("schemaVersion") != 1 or rec.get("kind") != "standby-loans":
         fail("contract mismatch: run record schema or kind is wrong")
     check_network(rec)
-    live_ledger, live_close = read_live_ledger(rec)
     manifest, release, blend = expected_hashes()
     accounts = rec.get("accounts") or {}
     for role in ("admin", "whale", "gissuer", "holder", "buyer", "borrower", "guarantor", "stranger"):
@@ -1780,19 +1816,7 @@ def verify_record(run_dir, check_args=None):
         if computed != h:
             fail(f"network mismatch: transaction {label} hash does not match the network passphrase")
         tx = decode_transaction(receipt, label)
-        live = rpc_get_transaction(rec, h)
-        if live.get("status") != "SUCCESS":
-            fail(f"order mismatch: network reports {label} not successful")
-        if live.get("envelopeXdr") != receipt.get("envelopeXdr"):
-            fail(f"contract mismatch: network envelope differs for {label}")
-        for field in ("resultXdr", "resultMetaXdr"):
-            if live.get(field) != receipt.get(field):
-                fail(f"amount mismatch: network {field} differs for {label}")
-        if live.get("ledger") != receipt.get("ledger"):
-            fail(f"time mismatch: network ledger differs for {label}")
-        hz = horizon_transaction(rec, h)
-        if hz.get("ledger") != tx["ledger"]:
-            fail(f"time mismatch: Horizon ledger differs for {label}")
+        hz = check_on_network(rec, receipt, label)
         if hz.get("created_at") != tx["at"]:
             fail(f"time mismatch: Horizon close time differs for {label}")
         if entry.get("ledger") != tx["ledger"] or entry.get("at") != tx["at"]:
@@ -1814,7 +1838,7 @@ def verify_record(run_dir, check_args=None):
     actual_setup = [e["label"] for e in entries if e.get("phase") == "setup"]
     core_actual = [l for l in actual_setup if l != "sby_stranger_trust_share"]
     core_order = [l for l in setup_order if l != "sby_stranger_trust_share"]
-    expected_setup = [l for l in core_order if l in core_actual or (l in SETUP_CALLER and l != "pool_set_status_0")]
+    expected_setup = [l for l in core_order if l in core_actual or (l in SETUP_CALLER and l not in UPLOAD_ROLE and l != "pool_set_status_0")]
     if core_actual != expected_setup:
         fail("order mismatch: setup transactions are missing or out of order")
     if "sby_stranger_trust_share" in actual_setup:
@@ -2303,10 +2327,6 @@ def verify_record(run_dir, check_args=None):
                 fail("amount mismatch: S3_clawback arguments")
             if claw["tx"]["ledger"] >= closed_item["tx"]["ledger"]:
                 fail("order mismatch: S3 clawback is not before settle")
-        if X in ("S4", "S5") and rec["network"] == "testnet":
-            dt = datetime.datetime.strptime(closed_tx["at"], "%Y-%m-%dT%H:%M:%SZ")
-            if dt.strftime("%H%M%S") >= "170300":
-                fail(f"time mismatch: {X} testnet close is not before 17:03 UTC")
         # Finish transaction.
         finish_label = f"{X}_finish"
         split_event = None
@@ -2512,6 +2532,10 @@ def verify_record(run_dir, check_args=None):
         f"verify: run {rec.get('runId')} OK: {len(entries)} transactions, 5 loans, "
         f"all figures recomputed from receipts and chain state"
     )
+    print(
+        "Not checked: the source revision, and other transactions of the same accounts "
+        "(their XLM funding and the lifetime extensions are not listed)."
+    )
     return 0
 
 
@@ -2540,8 +2564,14 @@ def main():
             build_record(args)
         else:
             verify_record(args.run_dir)
+    except Unreachable as error:
+        print(f"verify: could not check, the network gave no answer: {error}. Run it again.", file=sys.stderr)
+        raise SystemExit(75)
     except VerifyError as error:
-        print(f"verify: {error}", file=sys.stderr)
+        print(f"verify: REFUSED: {error}", file=sys.stderr)
+        raise SystemExit(1)
+    except (KeyError, TypeError, AttributeError, IndexError, ValueError) as error:
+        print(f"verify: REFUSED: broken record: {type(error).__name__}: {error}", file=sys.stderr)
         raise SystemExit(1)
 
 

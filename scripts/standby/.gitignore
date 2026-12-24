@@ -19,3 +19,4 @@ cargo-target/
 receipts/
 watch-escrows-*.txt
 watch-users-*.txt
+lifetimes.*.txs
