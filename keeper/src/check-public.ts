@@ -325,9 +325,15 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     }
   }
 
+  /** Why a server that did not answer the first question is not asked again. */
+  const silentServers: { horizon?: string; rpc?: string } = {};
   // A network that answered with an error has spoken; anything else is no answer.
-  async function ask<T>(read: () => Promise<T>): Promise<{ value: T } | { error: string; answered: boolean }> {
-    let error = "";
+  async function ask<T>(
+    read: () => Promise<T>,
+    server: "horizon" | "rpc" = "rpc",
+  ): Promise<{ value: T } | { error: string; answered: boolean }> {
+    let error = silentServers[server] ?? "";
+    if (error) return { error, answered: false };
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       if (attempt > 1) await wait(retryDelayMs);
       try {
@@ -343,13 +349,24 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
   }
 
   let reset = false;
-  const historyAnswer = await ask(async () => {
+  const askHistory = ask(async () => {
     const response = await fetchImpl(`${horizonUrl.replace(/\/+$/, "")}/`, { headers: { Accept: "application/json" } });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const { history_elder_ledger: elder, history_latest_ledger: latest } = (await response.json()) as Record<string, unknown>;
     if (typeof elder !== "number" || typeof latest !== "number") throw new Error("no ledger range in the answer");
     return { elder, latest };
+  }, "horizon");
+  const askHealth = ask(async () => {
+    const response = await fetchImpl(rpcUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getHealth" }),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
   });
+  const [historyAnswer, healthAnswer] = await Promise.all([askHistory, askHealth]);
+  if ("error" in historyAnswer) silentServers.horizon = `Horizon did not answer: ${historyAnswer.error}`;
+  if ("error" in healthAnswer) silentServers.rpc = `Stellar's RPC did not answer: ${healthAnswer.error}`;
   const history = "value" in historyAnswer ? historyAnswer.value : null;
   const kept = (ledger: number): boolean =>
     history !== null && ledger >= history.elder && ledger <= history.latest;
@@ -359,8 +376,8 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
   const lookups = new Map<string, HorizonLookup>();
   let silentInRow = 0;
   const lookUp = async (hash: string): Promise<void> => {
-    if (silentInRow >= LOOKUPS_AT_ONCE) {
-      lookups.set(hash, { status: "unreachable", error: "Horizon stopped answering" });
+    if (silentServers.horizon || silentInRow >= LOOKUPS_AT_ONCE) {
+      lookups.set(hash, { status: "unreachable", error: silentServers.horizon ?? "Horizon stopped answering" });
       return;
     }
     const lookup = await fetchHorizonTransaction(horizonUrl, hash, fetchImpl, undefined, retryDelayMs);
@@ -377,7 +394,7 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
   };
   progress(`Looking up ${wanted.size} transactions on Stellar testnet. This takes a minute or two.`);
   await lookUpAll([...wanted]);
-  if (silentInRow < LOOKUPS_AT_ONCE) {
+  if (!silentServers.horizon && silentInRow < LOOKUPS_AT_ONCE) {
     await lookUpAll([...wanted].filter((hash) => lookups.get(hash)?.status === "unreachable"));
   }
 
@@ -406,7 +423,7 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
       if (reset) return { silence: "the test network was reset" };
       return { problem: `Stellar has no transaction ${hash}` };
     }
-    return { silence: `no answer about transaction ${hash}: ${lookup?.error ?? "not asked"}` };
+    return { silence: silentServers.horizon ?? `no answer about transaction ${hash}: ${lookup?.error ?? "not asked"}` };
   };
   for (const hash of wanted) judged.set(hash, judge(hash));
 
@@ -459,8 +476,8 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     const deps = createVerifyDeps({ run: folder, runsDir, record, offline: false, fetchImpl, rpcUrl, horizonUrl });
     const silent = new Map<string, string>();
     const missing: string[] = [];
-    const orSilent = async <T>(check: string, read: () => Promise<T>): Promise<T> => {
-      const answer = await ask(read);
+    const orSilent = async <T>(check: string, read: () => Promise<T>, server?: "horizon"): Promise<T> => {
+      const answer = await ask(read, server);
       if ("value" in answer) return answer.value;
       if (!answer.answered) silent.set(check, answer.error);
       throw new Error(answer.error);
@@ -494,14 +511,20 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     deps.readKeeperLog = () => (existsSync(log) ? readFileSync(log, "utf8") : null);
     deps.publishedMarket = market;
     deps.readChainMeta = async (hash) => {
-      const meta = await fetchChainMeta(rpcUrl, hash, fetchImpl, retryDelayMs);
+      const meta = silentServers.rpc
+        ? { status: "unreachable" as const, error: silentServers.rpc }
+        : await fetchChainMeta(rpcUrl, hash, fetchImpl, retryDelayMs);
       const savedMeta = receipts.get(hash)?.resultMetaXdr;
       if (meta.status !== "unreachable" || !savedMeta) return meta;
       silent.set("receipts_match_chain", meta.error);
       return { status: "found", resultMetaXdr: savedMeta };
     };
     deps.readAccountTransactions = (account) =>
-      orSilent("keeper_history", () => fetchAccountTransactions(horizonUrl, account, fetchImpl, retryDelayMs));
+      orSilent(
+        "keeper_history",
+        () => fetchAccountTransactions(horizonUrl, account, fetchImpl, retryDelayMs),
+        "horizon",
+      );
 
     const manifest = path.join(root, "deployments", "release.json");
     deps.releaseWasmHashes = readReleaseWasmHashes(manifest);
