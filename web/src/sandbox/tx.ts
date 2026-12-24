@@ -17,6 +17,7 @@ import {
 } from "@stellar/stellar-sdk";
 import type { Spec } from "@stellar/stellar-sdk/contract";
 import { Api, assembleTransaction, type Server } from "@stellar/stellar-sdk/rpc";
+import { readLatestLedger, type LatestLedgerSource } from "../lib/latest-ledger";
 import { CostError, requireFeeFits, resourceFeeHeadroom } from "./cost";
 import { hexFromBytes, type ChainClock, type SignedTransactionRecord } from "./send";
 
@@ -57,8 +58,7 @@ export interface FeeStatsLike {
   inclusionFee?: FeeDistributionLike;
 }
 
-export interface SimServer {
-  getLatestLedger(): Promise<{ sequence: number; closeTime: string }>;
+export interface SimServer extends LatestLedgerSource {
   getAccount(address: string): Promise<Account>;
   simulateTransaction(tx: Transaction): Promise<Api.SimulateTransactionResponse>;
   getFeeStats?(): Promise<FeeStatsLike>;
@@ -444,7 +444,7 @@ export async function prepareSignedInvoke<T>(
     conflict: options.conflict,
     attempt: async () => {
       const account = await options.server.getAccount(keypair.publicKey());
-      const ledger = await options.server.getLatestLedger();
+      const ledger = await readLatestLedger(options.server);
       const nowSeconds = closeTimeSeconds(ledger.closeTime);
       const base = buildCallTx({
         account,

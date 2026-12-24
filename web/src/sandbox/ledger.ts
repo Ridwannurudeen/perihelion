@@ -4,17 +4,15 @@
  * chain's clock; the page never uses the browser clock to choose a due time.
  */
 
+import { readLatestLedger, type LatestLedgerSource } from "../lib/latest-ledger";
+
 export interface LatestLedger {
   sequence: number;
   closeTime: number;
 }
 
-export interface LedgerRpc {
-  getLatestLedger(): Promise<{ sequence: number; closeTime?: string }>;
-}
-
 export interface LatestLedgerDeps {
-  rpc?: LedgerRpc | null;
+  rpc?: LatestLedgerSource | null;
   horizonUrl?: string | null;
   fetchImpl?: typeof fetch;
 }
@@ -76,7 +74,7 @@ export async function latestLedger(deps: LatestLedgerDeps): Promise<LatestLedger
   let fallback: LatestLedger | null = null;
   if (deps.rpc) {
     try {
-      const ledger = await deps.rpc.getLatestLedger();
+      const ledger = await readLatestLedger(deps.rpc);
       const sequence = positiveNumber(ledger.sequence);
       const closeTime = timestampSeconds(ledger.closeTime);
       if (sequence !== null && closeTime !== null) {

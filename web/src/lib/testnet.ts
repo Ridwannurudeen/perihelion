@@ -26,6 +26,7 @@ import {
   type EvidenceView,
 } from "./evidence";
 import { formatDuration } from "./format";
+import { readLatestLedger } from "./latest-ledger";
 import { coveredLoanCount, publicLoanSentence } from "./loan-count";
 import type { LoanEvidenceView } from "./loan-evidence";
 
@@ -193,7 +194,7 @@ export async function loadTestnetOverview(
   const server = rpcServer(deployment);
   const { pool, oracle } = previewClients(deployment);
   const { contracts } = deployment;
-  const latest = await server.getLatestLedger();
+  const latest = await readLatestLedger(server);
 
   const keys = [
     instanceKey(contracts.pool),

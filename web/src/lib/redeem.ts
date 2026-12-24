@@ -115,29 +115,6 @@ export async function readPendingNotes(
   );
 }
 
-/**
- * Average seconds per ledger over the last `sample` closed ledgers, measured
- * from their close times, so the countdown matches the network it runs on.
- */
-export async function measureSecondsPerLedger(
-  server: Server,
-  latestLedger: number,
-  sample = 20,
-): Promise<number> {
-  const response = await server.getLedgers({
-    startLedger: Math.max(latestLedger - sample, 1),
-    pagination: { limit: sample + 1 },
-  });
-  const ledgers = response.ledgers;
-  const first = ledgers[0];
-  const last = ledgers[ledgers.length - 1];
-  if (!first || !last || last.sequence <= first.sequence) {
-    throw new Error("Not enough closed ledgers to measure the close time.");
-  }
-  const seconds = Number(last.ledgerCloseTime) - Number(first.ledgerCloseTime);
-  return seconds / (last.sequence - first.sequence);
-}
-
 export interface RedeemCountdown {
   ready: boolean;
   ledgersLeft: number;

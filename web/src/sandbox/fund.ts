@@ -13,6 +13,7 @@ import {
   Transaction,
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
+import { readLatestLedger } from "../lib/latest-ledger";
 import { NETWORK_DOWN } from "./copy";
 import { costFromCode, type CostOutcome } from "./cost";
 import { sandboxStorageKey, type StorageLike } from "./keys";
@@ -294,7 +295,7 @@ async function prepareSecondAccountTx(
     throw new Error("The visitor key does not match the visitor address.");
   }
   const source = await deps.server.getAccount(params.visitor.address);
-  const ledger = await deps.server.getLatestLedger();
+  const ledger = await readLatestLedger(deps.server);
   const closeTime = closeTimeSeconds(ledger.closeTime);
   const stats = await readFeeStats(deps.server, deps.fetchImpl, deps.rpcUrl);
   const inclusionFee = chooseInclusionFee(stats, "visitor");

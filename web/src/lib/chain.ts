@@ -23,9 +23,9 @@ import { isAbsentAuctionError, type AuctionState } from "./auction";
 import type { LoanStatusName } from "./roles";
 import { DEFAULT_RPC_URL, type Deployment } from "./deployment";
 import { describeError, extractErrorMessage } from "./errors";
+import { measureSecondsPerLedger, readLatestLedger } from "./latest-ledger";
 import { mapEntries, mapLookup } from "./maps";
 import {
-  measureSecondsPerLedger,
   readPendingNotes,
   readRedeemRequest,
   type RedeemRequestView,
@@ -301,7 +301,7 @@ export interface MarketSnapshot {
   pooledGated: bigint;
   /** NOTE burned by pending redemption requests and not yet paid out. */
   pendingNotes: bigint;
-  /** Measured from recent ledger close times; null if the RPC could not say. */
+  /** Measured from the close times of the ledgers the RPC keeps; null if the RPC could not say. */
   secondsPerLedger: number | null;
   /** Blend pool status from `pool.get_config().status` (0/1 active, 3 on ice, 5 frozen). */
   poolStatus: number;
@@ -670,7 +670,6 @@ export async function loadDashboard(
 
   const governorId = deployment.contracts.governor;
   const oracleId = deployment.contracts.oracle;
-  const latest = server.getLatestLedger();
   const [
     latestLedger,
     pendingNotes,
@@ -687,13 +686,11 @@ export async function loadDashboard(
     coverConfig,
     oracleDecimals,
   ] = await Promise.all([
-    latest,
+    readLatestLedger(server),
     readPendingNotes(server, deployment.contracts.cover),
     // Only the countdown's time estimate depends on this; the ledger count
-    // stays exact when the RPC cannot serve recent ledgers.
-    latest
-      .then(({ sequence }) => measureSecondsPerLedger(server, sequence))
-      .catch(() => null),
+    // stays exact when the RPC cannot say when its ledgers closed.
+    measureSecondsPerLedger(server).catch(() => null),
     readResult(cover.pooled_notes()),
     readResult(cover.pooled_gated()),
     readResult(pool.get_reserve({ asset: deployment.contracts.note })),
@@ -1095,7 +1092,7 @@ export async function readTitleReadiness(
   const server = rpcServer(deployment);
   let ledger: number | null = null;
   try {
-    const latest = await server.getLatestLedger();
+    const latest = await readLatestLedger(server);
     ledger = latest.sequence;
   } catch {
     ledger = null;
