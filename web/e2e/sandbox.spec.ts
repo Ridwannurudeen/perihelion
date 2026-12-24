@@ -47,7 +47,7 @@ test("a judge sees both endings before the due time, then records the refusal", 
 }) => {
   await startAndFreeze(page);
   await expect(page.locator(".sandbox-action")).toContainText(
-    "You are also the borrower here, so you can close now. After the due time, anyone can.",
+    "Your test key also took out the loan as the borrower, so you can close now. After the due time, anyone can.",
   );
   await press(page, "Close both loans");
   await expectBothEndings(page);
@@ -70,7 +70,7 @@ test("a judge sees both endings before the due time, then records the refusal", 
   chain.skip(70);
   await page.reload();
   await press(page, "Try to close the direct loan");
-  await expect(left(page).locator(".sandbox-tx")).toContainText("Refusal transaction");
+  await expect(left(page).locator(".sandbox-tx")).toContainText("Transaction that recorded the refusal");
   await page.reload();
   await expectBothEndings(page);
   await expect(left(page).locator(".sandbox-tx")).toHaveCount(1);
@@ -87,7 +87,7 @@ test("a checked refusal can be recorded in the same visit once the loan is due",
   chain.skip(70);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await press(page, "Record the refusal on chain");
-  await expect(left(page).locator(".sandbox-tx")).toContainText("Refusal transaction");
+  await expect(left(page).locator(".sandbox-tx")).toContainText("Transaction that recorded the refusal");
   await expect(left(page)).not.toContainText("Nothing was sent");
 });
 

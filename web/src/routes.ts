@@ -17,7 +17,7 @@ export const pages = {
   "/market": [
     "Market",
     "The market for covered loans",
-    "Who can borrow against fund shares on Stellar today, who else is trying, and what nobody has proven yet.",
+    "Why a dealer would lock cash, who can borrow against fund shares on Stellar today, and what nobody has proven yet.",
   ],
   "/docs": [
     "Docs",
@@ -35,7 +35,7 @@ export const tryPage = {
   "/try": [
     "Try it",
     "Try to stop a loan",
-    "You are the issuer. Freeze the shares and see which loan still closes. Test money only: our contract plays issuer, buyer and lender.",
+    "Freeze the shares and see which loan still closes. Test money only. You give the issuer's orders and our contract carries them out. It also plays the buyer and the lender.",
   ],
 } as const;
 

@@ -9,7 +9,7 @@ export const HEADING = "You are the issuer. Try to stop this loan from closing."
 export const DEFAULT_TERM_SECONDS = 60;
 
 export const HONEST_LINE =
-  "Test money only: our contract plays issuer, buyer and lender.";
+  "Test money only. You give the issuer's orders and our contract carries them out. It also plays the buyer and the lender.";
 
 export function networkName(network: SandboxNetwork): string {
   return network === "local" ? "Local Stellar network" : "Public Stellar testnet";
@@ -89,7 +89,7 @@ export const COL_LEFT = "Shares placed in Blend directly";
 export const COL_RIGHT = "Perihelion";
 
 export const DIRECT_NOTE =
-  "Both loans have the same 1,000 of buyer cash set aside. On the left the shares sit in Blend, and our contract pays only if it gets the shares in the same step. Blend works as designed here: it would accept a repayment alone, but only with that contract's approval, which it never gives. On the right the buyer pays first and waits for the shares. That is the risk it takes, for a fee.";
+  "Both loans have the same 1,000 of buyer cash set aside. On the left the shares sit in Blend, and the buyer's cash is paid only in exchange for the shares, in one step. That rule is ours, not Blend's: Blend would accept a repayment that leaves the shares where they are, but we did not give this loan's contract such a call. On the right the buyer pays first and waits for the shares. That is the risk it takes, for a fee.";
 
 export const BUYER_SIDES_NOTE =
   "The direct loan's buyer is our own desk contract and is paid no fee. The covered loan's buyer is paid 0.16.";
@@ -108,6 +108,9 @@ export const LEFT_REFUSED_LINE =
   "The shares cannot move, so the buyer's cash was not spent. 800.00 is still owed.";
 export const LEFT_REFUSED_LIFTED_LINE =
   "The close was refused while the shares were frozen. The buyer's cash was not spent, and 800.00 is still owed.";
+export const REFUSAL_TX_LABEL = "Transaction that recorded the refusal";
+export const REFUSAL_TX_NOTE =
+  "Stellar Expert calls it Successful because our contract recorded the refusal instead of failing.";
 export const CHECKED_ONLY =
   "Checked with the network. Nothing was sent, because the network already refuses it.";
 export const CHECKED_ONLY_LIFTED = "That was only a check with the network. Nothing was sent.";
@@ -160,7 +163,7 @@ export const OPEN_TITLE = "Both loans are open. Freeze the shares.";
 export const FROZEN_TITLE = "The shares are frozen. Try to close both loans.";
 export const TAKEN_BACK_TITLE = "The shares are gone. Close the Perihelion loan.";
 export const CLOSE_NOW_LINE =
-  "You are also the borrower here, so you can close now. After the due time, anyone can.";
+  "Your test key also took out the loan as the borrower, so you can close now. After the due time, anyone can.";
 export const FROZEN_LEFT_LINE =
   "The shares cannot move, so this loan cannot close.";
 export const FROZEN_RIGHT_LINE =
