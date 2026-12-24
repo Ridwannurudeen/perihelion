@@ -56,11 +56,12 @@ export type ExampleAction = keyof ExampleTransactions;
 export const EXAMPLE_ACTIONS: readonly ExampleAction[] = [
   "start",
   "freeze",
-  "unfreeze",
-  "take_back",
   "try_direct",
   "settle",
+  "unfreeze",
   "collect",
+  // The setup run takes the shares back in a second, separate pair of loans.
+  "take_back",
 ];
 
 export interface MarketConfig {
