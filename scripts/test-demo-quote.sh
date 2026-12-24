@@ -83,8 +83,11 @@ finish_loan() {
   setvar "$1_DONE" 1
   save_progress
 }
-usdc_balance() { [ "$1" = PROVIDER ] && echo "$RESERVE" || echo "$BORROWER_BUFFER"; }
-gated_balance() { echo "$SHARES"; }
+# Balances change with the payments, deploys, cancels, draws and repayments.
+balance() { local value; value=$(get "balance_$1_$2"); echo "${value:-0}"; }
+move() { put "balance_$1_$2" "$(($(balance "$1" "$2") + $3))"; }
+usdc_balance() { balance "$1" "$USDC_ASSET"; }
+gated_balance() { balance "$1" "$TGATE"; }
 usdc_debt() { echo 0; }
 cover_outstanding() { echo 0; }
 escrow_positions_empty() { :; }
@@ -142,16 +145,22 @@ apply() {
   for a in "$@"; do
     case "$a" in cancel | draw | release | settle | repay | clawback | set_authorized | new_auction | set_price_stable) fn=$a ;; esac
   done
+  if [ "$1" = tx_new_send ]; then
+    move "$(arg destination "$@")" "$(arg asset "$@")" "$(arg amount "$@")"
+    return 0
+  fi
   if [ "$1" = deploy_with_fee_margin ]; then
     [ "$(arg activation_expiry "$@")" -gt "$now" ] || return 1
     id=$(sim_stellar contract id wasm --salt "$(arg salt "$@")")
     put "quote_$id" 0
     put "expiry_$id" "$(arg activation_expiry "$@")"
     put "maturity_$id" "$(arg maturity "$@")"
+    put "borrower_$id" "$(arg borrower "$@")"
+    move PROVIDER "$USDC_ASSET" "-$RESERVE"
     return 0
   fi
   case "$fn" in
-    cancel) [ "$(get "quote_$id")" = 0 ] && put "quote_$id" 2 ;;
+    cancel) [ "$(get "quote_$id")" = 0 ] && put "quote_$id" 2 && move PROVIDER "$USDC_ASSET" "$RESERVE" ;;
     draw)
       [ "$(get "quote_$id")" = 0 ] && [ "$now" -lt "$(get "expiry_$id")" ] || return 1
       loan=$(arg escrow "$@")
@@ -161,6 +170,8 @@ apply() {
       put "maturity_$loan" "$(get "maturity_$id")"
       echo "\"$loan\"" >>"$SIM/loans"
       put "loan_of_$id" "$loan"
+      put "borrower_$loan" "$(get "borrower_$id")"
+      move "$(get "borrower_$id")" "$TGATE" "-$SHARES"
       ;;
     set_authorized)
       a=$(arg addr "$@")
@@ -174,7 +185,7 @@ apply() {
       put price "$a"
       if [ "$a" != "$PRICE_ONE" ] && [ "$(open_loans | wc -l)" -ne 1 ]; then echo "price dropped with $(open_loans | wc -l) loans open" >>"$SIM/broken"; fi
       ;;
-    repay) [ "$(get "escrow_$id")" = 1 ] && put "escrow_$id" 2 ;;
+    repay) [ "$(get "escrow_$id")" = 1 ] && put "escrow_$id" 2 && move "$(get "borrower_$id")" "$TGATE" "$SHARES" ;;
     settle)
       [ "$(get "escrow_$id")" = 1 ] || return 1
       if [ "$(get auction)" = "$id" ]; then put auction ""; else [ "$now" -ge "$(get "maturity_$id")" ] || return 1; fi
@@ -207,6 +218,7 @@ resume_prior_tx() {
       land "$1" "${saved[@]}" || return 1
       ;;
   esac
+  echo "$1" >>"$SIM/recorded"
   LAST_TX=$1
 }
 # The whole pass, also from inside a loan's subshell.
@@ -224,6 +236,7 @@ tx_run() {
   [ "$fault" != unanswered ] || return 1
   land "$label" "$@" || return 1
   [ "$fault" != landed ] || die
+  echo "$label" >>"$SIM/recorded"
   LAST_TX=$label
 }
 EOF
@@ -234,7 +247,7 @@ new_sim() {
   SIM=$(mktemp -d)
   export SIM SCRIPTS
   mkdir -p "$SIM/tx" "$SIM/runs/run"
-  touch "$SIM/runs/run/progress.env" "$SIM/runs/run/failed-attempts.tsv" "$SIM/runs/run/journal" "$SIM/loans" "$SIM/sent"
+  touch "$SIM/runs/run/progress.env" "$SIM/runs/run/failed-attempts.tsv" "$SIM/runs/run/journal" "$SIM/loans" "$SIM/sent" "$SIM/recorded"
   echo 1000000 >"$SIM/time"
   echo 100000000000000 >"$SIM/price"
 }
@@ -253,9 +266,10 @@ all_passes() {
 saved() { sed -n "s/^$1=//p" "$SIM/runs/run/progress.env"; }
 attempts() { printf '%s %s %s %s' "$(saved Q1_ATTEMPT)" "$(saved Q2_ATTEMPT)" "$(saved Q3_ATTEMPT)" "$(saved Q4_ATTEMPT)"; }
 failed_attempts() { tr '\t\n' ' ;' <"$SIM/runs/run/failed-attempts.tsv"; }
-# good_end ATTEMPTS: all loans done, nothing open, price back, nothing sent twice.
+# good_end ATTEMPTS: all loans done, nothing open, price back, nothing sent
+# twice, and every transaction that landed is in the record.
 good_end() {
-  local problem=
+  local problem= unrecorded
   [ "$(attempts)" = "$1" ] || problem="attempts are $(attempts)"
   [ "$(cat "$SIM/price")" = 100000000000000 ] || problem="price is $(cat "$SIM/price")"
   [ ! -f "$SIM/broken" ] || problem=$(cat "$SIM/broken")
@@ -263,6 +277,8 @@ good_end() {
   for loan in Q1 Q2 Q3 Q4; do [ "$(saved "${loan}_DONE")" = 1 ] || problem="$loan is not finished"; done
   ! grep -qx true "$SIM"/auth_quote_* || problem="a quote is still allowed to hold the shares"
   [ -z "$(sort "$SIM/sent" | uniq -d)" ] || problem="sent twice: $(sort "$SIM/sent" | uniq -d)"
+  unrecorded=$(comm -23 <(sort "$SIM/sent") <(sort -u "$SIM/recorded"))
+  [ -z "$unrecorded" ] || problem="landed but not in the record: $unrecorded"
   if [ -n "$problem" ]; then
     echo "      $problem"
     tail -n 5 "$SIM/out" | sed 's/^/      /'
@@ -334,6 +350,12 @@ unit_tests() {
   echo $((1000000 + 40000)) >"$SIM/time"
   check "an old deploy that never landed is used up before a new attempt (B6)" finishes "1 1 2 1"
   check "the old deploy can no longer land" grep -qx dead "$SIM/tx/q3_deploy_a1"
+  # The last payment landed unseen, and the quote's window is over.
+  new_sim
+  echo "fund_q3_a1_shares:landed" >"$SIM/fault"
+  one_pass
+  echo $((1000000 + 40000)) >"$SIM/time"
+  check "a payment of a missed attempt is in the record" finishes "1 1 2 1"
   # A quote was made but not used in time.
   new_sim
   echo "q3_authorize_a1:lost" >"$SIM/fault"
