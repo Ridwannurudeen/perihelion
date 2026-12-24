@@ -77,7 +77,7 @@ cd "$ROOT/web" || die "cannot enter web"
 [ -d node_modules ] || die "web/node_modules is missing; run npm ci in web first"
 echo "== building fresh release bundle (empty dist first)"
 rm -rf "$ROOT/web/dist"
-if ! RELEASE_BUILD=1 MARKET='' SITE_URL=https://release.example npm run build >"$WORK/build.log" 2>&1; then
+if ! RELEASE_BUILD=1 MARKET=testnet SITE_URL=https://release.example npm run build >"$WORK/build.log" 2>&1; then
   tail -n 40 "$WORK/build.log"
   die "web release build failed"
 fi
