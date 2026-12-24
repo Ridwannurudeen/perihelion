@@ -35,13 +35,13 @@ Optional parts:
 
 ### Experiments
 
-These three run in local tests only. None is deployed on any public network.
+These three and the [guarded price feed](price-feed.md) run in local tests only, on no public network.
 
 **Reserve quote.** `contracts/reserve-quote` adds a prefunded, fixed-term compensated quote that the provider can cancel until drawn: the provider commits its reserve to one quote, the borrower draws it in a single atomic call that opens the covered loan, and the borrower pays a stated premium (in our example 6.00% a year on an 860 USDC reserve behind an 850 USDC loan, 4.24 USDC for 30 days) only if the draw succeeds, while the whole reserve stays in the loan's escrow. It is tested by local gate tests with mocked authorization trees (`gates/src/quotes.rs`). See [pilot.md](pilot.md#2-reserve-provider-decision-sheet) and [ECONOMICS.md](ECONOMICS.md#experimental-quoted-reserve).
 
 **Dealer cash exit.** `contracts/dealer-exit` and `contracts/dealer-holder` let an issuer-approved dealer buy a liquidation bidder's Blend position for USDC without the bidder ever holding NOTE or GATED. Each quote deploys its own minimal holder contract through the deterministic deployer pattern used by `title-desk`, permanently bound to DealerExit, the dealer, the Cover and the quote id, so every quote has a per-quote holder (not a shared holder) for attribution and parallel redemptions. It has no keeper or web integration. Tests are in `gates/src/dealer.rs` (including `happy_path_quote_repays_debt_delivers_note_and_pays_bidder`, `composition_bidder_position_unwinds_to_registered_dealer_under_real_auth`, `two_executed_quotes_support_parallel_same_dealer_redemptions`, `equal_value_cover_request_cannot_cancel_or_complete_quote` and `capped_claim_then_returned_gated_is_swept_to_dealer_once`) plus 3 unit tests in `contracts/dealer-exit`. The holder fixture is `contracts/dealer-exit/testdata/dealer_holder.wasm`; `make verify` rebuilds it and compares it byte for byte. See [ECONOMICS.md](ECONOMICS.md#9-dealer-cash-exit-experimental).
 
-**Valuation guard.** `contracts/valuation-guard` is an optional wrapper that evaluates synthetic, caller-supplied NAV, price observations, market status and dealer capacity before composing into `cover.open_loan`. It is advisory only and can be bypassed: a borrower and buyer can call the frozen `cover.open_loan` directly with their own authorization and skip the guard, and the guard has no recheck when a funded escrow later draws (`direct_cover_admits_while_guard_rejects_impaired_backing`, `draw_is_not_rechecked_after_guard_rejects_closed_market_admission` in `gates/src/valuation.rs`). It does not replace Blend's oracle, which is fixed at pool creation, and it does not change repayment, settlement, claim or redemption paths. It has no keeper or web integration, and the enforced V2 design is unimplemented. Tests are in `gates/src/valuation.rs` (including `guard_admits_healthy_synthetic_inputs_and_composes_open_loan`, `guard_rejects_divergent_quote`, `guard_requires_buyer_and_borrower_authorization`, `guard_rejects_impaired_backing_from_cover`, `repay_completes_after_guard_rejects_closed_market_admission` and `cancel_redeem_returns_note_while_guard_rejects_closed_market_admission`). See [market.md](market.md) for the full limits and the unimplemented V2 design.
+**Valuation guard.** `contracts/valuation-guard` is an optional wrapper that evaluates synthetic, caller-supplied NAV, price observations, market status and dealer capacity before composing into `cover.open_loan`. It is advisory only and can be bypassed: a borrower and buyer can call the frozen `cover.open_loan` directly with their own authorization and skip the guard, and the guard has no recheck when a funded escrow later draws (`direct_cover_admits_while_guard_rejects_impaired_backing`, `draw_is_not_rechecked_after_guard_rejects_closed_market_admission` in `gates/src/valuation.rs`). It does not replace Blend's oracle, which is fixed at pool creation, and it does not change repayment, settlement, claim or redemption paths. It has no keeper or web integration, and the enforced V2 design is unimplemented. Tests are in `gates/src/valuation.rs` (including `guard_admits_healthy_synthetic_inputs_and_composes_open_loan`, `guard_rejects_divergent_quote`, `guard_requires_buyer_and_borrower_authorization`, `guard_rejects_impaired_backing_from_cover`, `repay_completes_after_guard_rejects_closed_market_admission` and `cancel_redeem_returns_note_while_guard_rejects_closed_market_admission`). See [market.md](market.md) for the full limits.
 
 ## Why the raw shares are not listed on Blend
 
@@ -257,6 +257,7 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── dealer-exit/                experimental local-only dealer cash exit
 │   ├── dealer-holder/              minimal per-quote holder deployed by dealer-exit
 │   ├── valuation-guard/            experimental local-only advisory admission wrapper
+│   ├── guarded-feed/               local-only price feed
 │   ├── cover-standin/              test-only stand-in cover for gate (ctl)
 │   ├── title-desk/                 title-mode desk and deliver verdicts
 │   └── title-escrow/               title-mode spender escrow
@@ -273,7 +274,7 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── conformance.md              proposed restricted-collateral conformance suite (no SEP status)
 │   ├── issuer-integration.md       issuer controller lifecycle, integration checklist and assessments
 │   ├── judges.md                   one-screen guide for a judge
-│   ├── submission.md               hackathon submission text
+│   ├── submission.md               submission text
 │   ├── local-demo.md               local demo runbook
 │   ├── video-script.md             demo video shot list (planning only)
 │   └── testnet/

@@ -2,20 +2,20 @@
 
 Perihelion locks a buyer's USDC before a loan opens on Blend. If the issuer freezes the fund shares behind the loan or takes them back, the loan can still close from that cash.
 
-Four links. None needs a wallet, and the first three need no tools.
+Four links. None needs a wallet; the first three need no tools.
 
 1. **The live market.** [The pool on public testnet](https://stellar.expert/explorer/testnet/contract/CDVSLKISHJWSBZKEPQKSHKDLJK2XLSY5QADSTGU4KUH2Y53ZPKFYMOIM). It lists USDC and our receipt token, never the shares. No covered loan has run on it yet. All its [addresses and setup transactions](testnet/covered-market.md) are recorded.
 2. **The site.** [perihelion.gudman.xyz](https://perihelion.gudman.xyz) explains the flow. Its testnet data still comes from our older pool, so use link 1 for the live market.
 3. **The contract that matters.** [`covered-escrow`](../contracts/covered-escrow/src/lib.rs): read `open`, then `settle`. The README has a [short tour](../README.md#a-short-tour-of-covered-escrow).
-4. **The test that proves the point.** `experiment_a_frozen_escrow_settlement_and_recovery` in [`gates/src/audit.rs`](../gates/src/audit.rs) runs two loans on the same terms and freezes the shares behind both. An unrelated account tries to close each one. The comparison loan, with raw shares inside Blend, stays open. The covered loan closes, and the buyer's cash repays the whole debt of about 850 USDC. To run it:
+4. **The test that proves the point.** `experiment_a_frozen_escrow_settlement_and_recovery` in [`gates/src/audit.rs`](../gates/src/audit.rs) runs two loans on the same terms, each with 1,000 USDC locked. The price falls, a liquidation starts, and the issuer freezes the shares behind both. An unrelated account tries to close each one. The covered loan closes, and the buyer's cash repays the whole debt of about 850 USDC. The comparison loan, with raw shares inside Blend, stays open: its one call also withdraws the shares, and the freeze blocks that. [What this comparison leaves out](../README.md#what-works-today). To run it:
 
 ```bash
 git clone https://github.com/Ridwannurudeen/perihelion && cd perihelion
 cargo test -p gates experiment_a_frozen_escrow_settlement_and_recovery
 ```
 
-This needs Linux or WSL and the [tools in the README](../README.md#how-to-run-the-checks). The first build takes longest. `make check-docs` checks these documents against the recorded evidence.
+It needs Linux or WSL and the [tools in the README](../README.md#how-to-run-the-checks). The first build takes longest.
 
-**What this does not prove.** The proof of the frozen loan is a local test against Blend's own contract files, not a public transaction. The assets are test assets, the price is a mock, every account is ours, and there has been no outside or human audit. The issuer must also approve our cover, each loan's escrow and anyone who is to receive the shares. Lenders are not protected from a stranger who defaults on purpose in the shared pool: that can empty Blend's backstop and stop new covered loans, though open ones still close ([details](../SECURITY.md#operational-and-issuer-limits)). The [README](../README.md#limits) lists the other limits.
+**Limits.** The frozen loan is proven in a local test, not yet in public. Test assets, a mock price, our own accounts, no outside or human audit. The issuer must also approve our cover, each loan's escrow and anyone who is to receive the shares. Lenders are not protected from a stranger who defaults on purpose in the shared pool: that can empty Blend's backstop and stop new covered loans, though open ones still close ([details](../SECURITY.md#operational-and-issuer-limits)). The [README](../README.md#limits) lists the other limits.
 
 If you have longer: [who can do what](../SECURITY.md), [market and competitors](market.md), [what each measured experiment showed](ECONOMICS.md#measured-local-experiments), [recorded testnet runs](GATES.md) with [notes on their old line numbers](GATES-notes.md).

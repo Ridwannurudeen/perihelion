@@ -6,9 +6,9 @@ On Stellar, a fund issuer can freeze its shares or take them back. A lender who 
 
 ## Proof
 
-In a local test we froze the shares behind two matched loans. An unrelated account could not close our comparison loan, with raw shares inside Blend. It closed the covered loan, and the buyer's cash repaid all its debt. Our 295-test suite runs on mainnet's Blend pool, factory and backstop files.
+In a local test we froze the shares behind two loans with equal cash locked. An unrelated account closed the covered loan, and the buyer's cash repaid its debt. It could not close our comparison loan, whose call also withdraws raw shares. Our 295-test suite runs on mainnet's Blend pool, factory and backstop files.
 
-Our market has been live on public testnet since 23 December 2026. No covered loan has run yet.
+Our market is live on public testnet. No covered loan has run yet.
 
 ## Who would lock cash for this?
 
@@ -19,7 +19,7 @@ A dealer approved to hold the shares, who wants a discount. Our example: it lock
 - **Frozen:** waits for the issuer to release shares.
 - **Taken back:** loses the cash used, far more than the fee.
 
-The borrower avoids selling, but a price fall of about 0.6% can cost it the shares.
+Desks not wanting shares should lend directly. The borrower avoids selling, but a price fall of about 0.6% can cost it the shares.
 
 The fee needs a separate contract, tested only locally, and an issuer using our controller.
 
@@ -33,13 +33,13 @@ Our search up to 22 December 2026, not exhaustive, found no other Blend market t
 
 ## Limits
 
-- Test assets, a mock price, our own accounts. No real issuer, buyer or lender yet.
+- Test assets, a mock price, our accounts. No real issuer, buyer or lender yet.
 - No outside or human audit; AI agents reviewed earlier code. Not production-ready.
-- The issuer must approve our cover, each loan's escrow, and anyone receiving shares.
-- A freeze does not close the loan by itself. Closing can need extra cash.
+- The issuer must approve our cover, each escrow, and anyone receiving shares.
+- A freeze does not close the loan. Closing can need extra cash.
 - A late auction fill can cost Blend's backstop the whole loan. A stranger's planned default can empty it, cost lenders and stop new loans; open covered loans still close. Our keeper does not prevent that.
 - Queued backstop withdrawals can block closing an auctioned loan at ledgers 201-499.
-- No guaranteed price, return or share delivery. No access to USDC in existing Blend pools.
+- No guaranteed price, return or delivery. No access to USDC in existing Blend pools.
 
 ## Links
 

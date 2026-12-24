@@ -35,6 +35,15 @@ jobs:
       - name: Format, verify (including governor artifacts and release manifest), tests and build
         run: make fmt verify test build
 
+  docs-checker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: node --test scripts/release/*.test.mjs
+
   keeper:
     runs-on: ubuntu-latest
     steps:
