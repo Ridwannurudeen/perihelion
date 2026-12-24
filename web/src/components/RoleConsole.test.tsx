@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { ParticipantChecklist } from "./ParticipantChecklist";
 import { RoleConsole } from "./RoleConsole";
 import { RolesIntro } from "./RolesIntro";
-import { StrangerTry } from "./StrangerTry";
+import { strangerTries } from "../lib/stranger-tries";
+import { StrangerAnswers, StrangerTry } from "./StrangerTry";
 import type { ConsoleContext } from "./types";
 import type { Deployment } from "../lib/deployment";
 import { NetworkProvider } from "../lib/network";
@@ -297,18 +298,33 @@ describe("the stranger's button without a key", () => {
 
   it("says what the button does, needs no key and shows no answer before it is pressed", () => {
     expect(html).toContain('id="stranger-try"');
-    expect(html).toMatch(/<h2[^>]*>Try to take the shares<\/h2>/);
     expect(html).toMatch(/<button[^>]*>Try to take the shares<\/button>/);
-    expect(html).toContain("three test calls");
-    expect(html).toContain("Nothing is signed or sent, so you need no key and no money.");
+    expect(html).toContain("Nothing is sent, no key needed.");
     expect(html).not.toMatch(/[Rr]efused/);
   });
 
-  it("keeps codes and test names in closed technical details", () => {
-    const open = html.replace(/<details[\s\S]*<\/details>/, "");
-    expect(html).toContain("<summary>Technical details</summary>");
-    expect(html).toContain("unauthorized_outsider_cannot_register_or_withdraw_note");
-    expect(html).toContain("#13");
+  it("shows the answers with codes and test names in closed technical details", () => {
+    const tries = strangerTries(DEPLOYMENT);
+    const shown = renderToStaticMarkup(
+      createElement(StrangerAnswers, {
+        tries,
+        answers: tries.map(() => ({
+          status: "refused" as const,
+          plain: "No shares for you.",
+          code: 13,
+          ledger: 42,
+        })),
+        networkLabel: "Stellar Testnet",
+      }),
+    ).replace(/<!-- -->/g, "");
+    const open = shown.replace(/<details[\s\S]*<\/details>/, "");
+    expect(open).toContain("The live contracts refused all three.");
+    expect(open).toContain(
+      "These were three test calls to the contracts on Stellar Testnet, for a made-up account. Nothing was signed or sent.",
+    );
     expect(open).not.toMatch(/#\d|_cannot_/);
+    expect(shown).toContain("<summary>Technical details</summary>");
+    expect(shown).toContain("unauthorized_outsider_cannot_register_or_withdraw_note");
+    expect(shown).toContain("Answer: #13 at ledger 42.");
   });
 });

@@ -53,9 +53,9 @@ describe("the public loans at the top of the console", () => {
   it("says what the screen is and that we ran the loans", () => {
     const html = render("ESCROW-frozen");
     expect(html).toMatch(/<h1[^>]*>Public loans, and how each one ended<\/h1>/);
-    expect(html).toContain("We ran these loans with our own accounts");
+    expect(html).toContain("We ran them on Stellar testnet with our own accounts and test money.");
     expect(html).toContain("You need no wallet to read them.");
-    expect(html).toContain("our own copy of unmodified Blend v2");
+    expect(html).toContain("a mock price and our own copy of unmodified Blend v2");
     expect(html).toContain(
       "If the price falls first, bidders can take part of the loan, and the rest of the debt can land on Blend&#x27;s safety fund.",
     );

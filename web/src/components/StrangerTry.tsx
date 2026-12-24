@@ -1,7 +1,67 @@
 import { useEffect, useRef, useState } from "react";
 import type { Deployment } from "../lib/deployment";
 import { formatInteger } from "../lib/format";
-import { askTry, strangerTries, triesSummary, type TryAnswer } from "../lib/stranger-tries";
+import {
+  askTry,
+  strangerTries,
+  triesSummary,
+  type StrangerTry as Try,
+  type TryAnswer,
+} from "../lib/stranger-tries";
+
+/** What the contracts answered, with the codes and tests folded away. */
+export function StrangerAnswers({
+  tries,
+  answers,
+  networkLabel,
+}: {
+  tries: readonly Try[];
+  answers: readonly TryAnswer[];
+  networkLabel: string;
+}) {
+  return (
+    <div className="panel stranger-try-result">
+      <p className="stranger-try-summary">{triesSummary(answers)}</p>
+      <ol className="stranger-try-answers">
+        {tries.map((item, index) => {
+          const answer = answers[index]!;
+          return (
+            <li key={item.title}>
+              <strong>{item.title}</strong>
+              <span className={`stranger-try-tag ${answer.status}`}>
+                {answer.status === "refused" ? "Refused" : "No result"}
+              </span>
+              <p>{answer.status === "refused" ? answer.plain : answer.message}</p>
+            </li>
+          );
+        })}
+      </ol>
+      <p>
+        These were three test calls to the contracts on {networkLabel},
+        for a made-up account. Nothing was signed or sent.
+      </p>
+      <details className="console-more">
+        <summary>Technical details</summary>
+        <div className="console-more-body">
+          <ul className="stranger-try-details">
+            {tries.map((item, index) => {
+              const answer = answers[index]!;
+              return (
+                <li key={item.title}>
+                  <strong>{item.title}.</strong> {item.detail}
+                  {answer.status === "refused"
+                    ? ` Answer: #${answer.code} at ledger ${formatInteger(answer.ledger)}.`
+                    : null}{" "}
+                  Local tests: <code>{item.tests.join(", ")}</code>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </details>
+    </div>
+  );
+}
 
 /** The outsider's tries as test calls, so a visitor needs no key and no money. */
 export function StrangerTry({
@@ -28,65 +88,30 @@ export function StrangerTry({
   };
 
   return (
-    <section
-      className="panel stranger-try"
-      id="stranger-try"
-      aria-labelledby="stranger-try-title"
-    >
-      <h2 id="stranger-try-title">Try to take the shares</h2>
-      <p>
-        You are a stranger to every loan here. One press makes three test calls
-        to the live contracts on {networkLabel}, for a made-up account. Nothing
-        is signed or sent, so you need no key and no money.
-      </p>
-      <button
-        type="button"
-        className="btn btn-primary"
-        onClick={() => void press()}
-        aria-disabled={loading}
+    <>
+      <section
+        className="panel try-card"
+        id="stranger-try"
+        aria-label="Play a stranger"
       >
-        {loading ? "Asking the contracts…" : "Try to take the shares"}
-      </button>
-      <div role="status" aria-live="polite">
+        <p>
+          <strong>Play a stranger.</strong> Try to take the shares behind these
+          loans. Nothing is sent, no key needed.
+        </p>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => void press()}
+          aria-disabled={loading}
+        >
+          {loading ? "Asking the contracts…" : "Try to take the shares"}
+        </button>
+      </section>
+      <div className="stranger-try" role="status" aria-live="polite">
         {Array.isArray(answers) ? (
-          <>
-            <p className="stranger-try-summary">{triesSummary(answers)}</p>
-            <ol className="stranger-try-answers">
-              {tries.map((item, index) => {
-                const answer = answers[index]!;
-                return (
-                  <li key={item.title}>
-                    <strong>{item.title}</strong>
-                    <span className={`stranger-try-tag ${answer.status}`}>
-                      {answer.status === "refused" ? "Refused" : "No result"}
-                    </span>
-                    <p>{answer.status === "refused" ? answer.plain : answer.message}</p>
-                  </li>
-                );
-              })}
-            </ol>
-          </>
+          <StrangerAnswers tries={tries} answers={answers} networkLabel={networkLabel} />
         ) : null}
       </div>
-      <details className="console-more">
-        <summary>Technical details</summary>
-        <div className="console-more-body">
-          <ul className="stranger-try-details">
-            {tries.map((item, index) => {
-              const answer = Array.isArray(answers) ? answers[index]! : null;
-              return (
-                <li key={item.title}>
-                  <strong>{item.title}.</strong> {item.detail}
-                  {answer?.status === "refused"
-                    ? ` Answer: #${answer.code} at ledger ${formatInteger(answer.ledger)}.`
-                    : null}{" "}
-                  Local tests: <code>{item.tests.join(", ")}</code>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      </details>
-    </section>
+    </>
   );
 }

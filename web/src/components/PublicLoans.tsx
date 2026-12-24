@@ -136,18 +136,8 @@ export function PublicLoans({
       <div className="public-loans-intro">
         <h1 id="public-loans-title">Public loans, and how each one ended</h1>
         <p>
-          A buyer locks cash (USDC) before a borrower gets a loan against fund
-          shares. If the borrower does not repay, the lenders get that cash and
-          the buyer gets the shares, even after a freeze. If the issuer takes
-          the shares back, the buyer loses, not the lenders. If the price falls
-          first, bidders can take part of the loan, and the rest of the debt can
-          land on Blend&apos;s safety fund.
-        </p>
-        <p>
-          We ran these loans with our own accounts on Stellar testnet, with test
-          money, a mock price and our own copy of unmodified Blend v2, a lending
-          protocol. You need no wallet to read them.{" "}
-          <a href="#role-switcher">Have a wallet? Go to the actions</a>
+          Loans against fund shares. A buyer locked cash before each one opened.
+          We ran them on Stellar testnet with our own accounts and test money.
         </p>
       </div>
       <div className="public-loans-grid">
@@ -233,6 +223,20 @@ export function PublicLoans({
           </a>
           {story ? <LoanStory loan={story} live={live} /> : otherLoan}
         </section>
+      </div>
+      <div className="public-loans-notes">
+        <p>
+          If the borrower does not repay, the lenders get the buyer&apos;s cash
+          and the buyer gets the shares, even after a freeze. If the issuer takes
+          the shares back, the buyer loses, not the lenders. If the price falls
+          first, bidders can take part of the loan, and the rest of the debt can
+          land on Blend&apos;s safety fund.
+        </p>
+        <p>
+          These loans used a mock price and our own copy of unmodified Blend v2,
+          a lending protocol. You need no wallet to read them.{" "}
+          <a href="#role-switcher">Have a wallet? Go to the actions</a>
+        </p>
       </div>
     </section>
   );

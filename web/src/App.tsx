@@ -653,6 +653,8 @@ function PerihelionApp({
   const hasLoans = loanRefs.length > 0;
   const recordedEscrows = new Set(recordedLoans.map((loan) => loan.escrow));
   const networkLabel = activeNetwork.label;
+  const showPlayLead =
+    tab === "loans" && deployment.network === "testnet" && sandboxAvailable();
   const showStrangerTry = tab === "loans" && recordedLoans.length > 0 && !showPrelaunch;
   const localAvailable = localDeploymentAvailable();
 
@@ -735,8 +737,13 @@ function PerihelionApp({
             {dashboard.loading ? "Reading…" : "Refresh"}
           </button>
         </div>
-        {tab === "loans" && deployment.network === "testnet" && sandboxAvailable() ? (
-          <PlayLead />
+        {showPlayLead || showStrangerTry ? (
+          <div className="try-row">
+            {showPlayLead ? <PlayLead /> : null}
+            {showStrangerTry ? (
+              <StrangerTry deployment={deployment} networkLabel={networkLabel} />
+            ) : null}
+          </div>
         ) : null}
         {tab === "loans" && recordedLoans.length > 0 ? (
           <PublicLoans
@@ -777,9 +784,6 @@ function PerihelionApp({
               ) : null
             }
           />
-        ) : null}
-        {showStrangerTry ? (
-          <StrangerTry deployment={deployment} networkLabel={networkLabel} />
         ) : null}
         {tab === "loans" ? (
           showPrelaunch ? (
