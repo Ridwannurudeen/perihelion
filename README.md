@@ -50,7 +50,7 @@ Both must leave nothing in Blend. Neither needs the shares to move, so a freeze 
 
 ## How to run the checks
 
-Use Linux or WSL Ubuntu with Rust 1.99.1, the `wasm32v1-none` target and Stellar CLI 30.0.1.
+Use Linux or WSL Ubuntu with Git, Make, a C compiler, Python 3 and rustup, which installs Rust 1.99.1 and the wasm target by itself. Only `make verify` also needs [Stellar CLI 30.0.1](https://github.com/stellar/stellar-cli/releases/tag/v30.0.1).
 
 ```bash
 export CARGO_TARGET_DIR="$HOME/perihelion-target"

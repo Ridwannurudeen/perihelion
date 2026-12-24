@@ -141,6 +141,8 @@ rustup override set 1.99.1
 stellar --version
 ```
 
+The local and testnet demo scripts also need Python's `cryptography` package: `python3 -m pip install -r scripts/requirements.txt`, or `sudo apt install python3-cryptography`.
+
 ### Build and test
 
 ```bash
