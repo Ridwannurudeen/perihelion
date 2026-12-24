@@ -1296,13 +1296,27 @@ def testnet_view(rec, contract, function, *args):
 verify.run_cli, verify.cli_view = cli, testnet_view
 verify.tx_hash = lambda envelope, passphrase: hash_once(envelope, real_passphrase)
 good["networkPassphrase"] = verify.NETWORKS["testnet"]["passphrase"]
-try:
-    with contextlib.redirect_stdout(io.StringIO()):
-        verify.verify_record(as_testnet())
-    result = "accepted"
-except verify.VerifyError as error:
-    result = str(error)
-check("a testnet record is built and accepted without uploads of live code", result, "accepted")
+def testnet_outcome():
+    shutil.rmtree(os.path.join(work, "testnet"), ignore_errors=True)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            verify.verify_record(as_testnet())
+    except verify.VerifyError as error:
+        return str(error)
+    return "accepted"
+check("a testnet record is built and accepted without uploads of live code", testnet_outcome(), "accepted")
+
+# On testnet no price is published by the run, so the record must not claim a
+# daily price for a loan that the contract divided at the edge of the feed's band.
+real_edges = verify.expected_band_edges
+for name in ("S4", "S5"):
+    state = good["loans"][name]["finalState"]
+    edge = good["loans"][name]["priceUsed"]
+    verify.expected_band_edges = lambda rec, shares: {edge}
+    state["band_edge"] = edge
+    check(f"{name} divided at the band's edge is refused", testnet_outcome(), f"{name} was not divided at a price stamped after the closing")
+    state["band_edge"] = 0
+verify.expected_band_edges = real_edges
 good["networkPassphrase"] = real_passphrase
 verify.run_cli, verify.cli_view, verify.tx_hash = real_cli, view, hash_once
 

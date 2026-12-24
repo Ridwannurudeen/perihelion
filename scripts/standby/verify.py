@@ -2347,6 +2347,12 @@ def verify_record(run_dir, check_args=None):
                 fail(f"order mismatch: {X} finish is not after close")
             if X == "S2" and finish_tx["epoch"] < closed_tx["epoch"] + terms["deliver_within"]:
                 fail("time mismatch: S2 finish is before the delivery deadline")
+            # Without a price stamped after the closing, the contract divides at the
+            # band's edge or, one day after the delivery deadline, at the opening price.
+            if X in ("S4", "S5") and (
+                    to_int(event_data_map(split_event["data"]).get("price"), "split price") == state["band_edge"]
+                    or finish_tx["epoch"] >= closed_tx["epoch"] + terms["deliver_within"] + 86400):
+                fail(f"time mismatch: {X} was not divided at a price stamped after the closing")
         if X == "S4" and rec["network"] == "local":
             np_item = step_decoded.get("S4_next_price")
             if not np_item:
