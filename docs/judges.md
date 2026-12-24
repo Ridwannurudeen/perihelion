@@ -16,6 +16,8 @@ cargo test -p gates experiment_a_frozen_escrow_settlement_and_recovery
 
 It needs Linux or WSL and the [tools in the README](../README.md#how-to-run-the-checks). The first build takes longest.
 
+**Check our public records yourself.** In the same clone, with only Node 24 and the internet, go to `keeper/` and run `npm run check:public`. In about two minutes it compares our testnet records with Stellar and prints one line per claim, with a link to the transaction. What is not finished says `OPEN`. What got no answer says `COULD NOT CHECK`.
+
 **Limits.** The frozen loan is proven in a local test, not yet in public. Test assets, a mock price, our own accounts, no outside or human audit. The issuer must also approve our cover, each loan's escrow and anyone who is to receive the shares. Lenders are not protected from a stranger who defaults on purpose in the shared pool: that can empty Blend's backstop and stop new covered loans, though open ones still close ([details](../SECURITY.md#operational-and-issuer-limits)). The [README](../README.md#limits) lists the other limits.
 
 If you have longer: [who can do what](../SECURITY.md), [market and competitors](market.md), [what each measured experiment showed](ECONOMICS.md#measured-local-experiments), [recorded testnet runs](GATES.md) with [notes on their old line numbers](GATES-notes.md).
