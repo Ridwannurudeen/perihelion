@@ -194,10 +194,13 @@ loan_guarantee() {
 setup_terms() {
   local body now target due grace deliver
   local -a xs=(S1 S2 S3 S4 S5)
-  local X due_var
+  local X due_var open_var
   for X in "${xs[@]}"; do
     due_var=${X}_DUE
-    if [ -n "${!due_var:-}" ]; then continue; fi
+    open_var=${X}_OPEN_TX
+    # A loan that was never signed gets new times: after a long stop its old
+    # due time has passed, and the desk would refuse it on every rerun.
+    if [ -n "${!due_var:-}" ] && { [ -n "${!open_var:-}" ] || [ -n "$(journal_tx_info "${X}_open")" ]; }; then continue; fi
     body=$(standby_latest_close) || fail "cannot read latest ledger close time"
     now=${body%% *}
     case "$X" in
@@ -318,8 +321,8 @@ loan_open() {
     save_progress
     return 0
   fi
-  if ! standby_preopen_check; then
-    exit $?
+  if [ -z "$(journal_tx_info "${X}_open")" ]; then
+    standby_preopen_check || exit $?
   fi
   terms=$(terms_json "$X")
   nonce=${!nonce_var}
@@ -655,7 +658,8 @@ s5_wait_fill_window() {
   while :; do
     now=$(standby_rpc_latest_ledger 2>/dev/null || echo 0)
     if [[ $now =~ ^[0-9]+$ ]] && [ "$now" -ge "$((block + 200))" ]; then
-      fail "S5 auction reached ledger $now, at or past block+200 $((block + 200)); a full-bid fill is no longer possible"
+      echo "S5 auction reached ledger $now, at or past block+200 $((block + 200)); a full-bid fill is no longer possible" >&2
+      return 1
     fi
     if [[ $now =~ ^[0-9]+$ ]] && [ "$now" -ge "$target" ]; then return 0; fi
     if [ "$announced" = 0 ]; then
@@ -668,9 +672,14 @@ s5_wait_fill_window() {
 
 s5_fill_auction() {
   local var=S5_FILL_AUCTION_TX ledger elapsed pos liab back rc
-  [ -n "${!var:-}" ] && return 0
+  [ -n "${!var:-}${S5_FILL_MISSED:-}" ] && return 0
   if resume_prior_tx S5_fill_auction; then loan_record_simple S5 FILL_AUCTION; echo "S5 fill_auction tx $LAST_TX"; return 0; else rc=$?; [ "$rc" = 1 ] || fail "cannot recover S5_fill_auction"; fi
-  s5_wait_fill_window
+  if ! s5_wait_fill_window; then
+    S5_FILL_MISSED=1
+    save_progress
+    echo "S5 auction was not filled in time: S2 and S4 are still in Blend beside it. Run watch.sh --send now. This run goes on to close every loan" >&2
+    return 0
+  fi
   if ! ledger=$(standby_rpc_latest_ledger 2>/dev/null); then ledger=$S5_AUCTION_LEDGER; fi
   elapsed=$((ledger - S5_AUCTION_LEDGER - 1))
   if [ "$elapsed" -ge 200 ]; then
@@ -765,6 +774,7 @@ for X in S1 S2 S3 S4 S5; do
 done
 
 standby_sync_active completed
+[ -z "${S5_FILL_MISSED:-}" ] || fail "every loan is closed and paid out, but S5 missed its auction, so this run gives no record"
 source_revision=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
 if [[ ! $source_revision =~ ^[0-9a-f]{40}$ ]] && [ -e "$ROOT/.git" ]; then
   source_revision=$(python3 "$SCRIPTS/source_revision.py" "$ROOT/.git" 2>/dev/null || true)

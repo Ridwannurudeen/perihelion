@@ -1165,6 +1165,69 @@ raise SystemExit(1 if failures else 0)
 PY
 }
 
+# --- loans.sh: refused openings, late resumes and a missed auction --------
+
+# Load single functions of loans.sh without running the script.
+loans_functions() {
+  local name
+  for name in "$@"; do
+    eval "$(sed -n "/^$name() {/,/^}/p" "$HERE/loans.sh")"
+    declare -F "$name" >/dev/null || { echo "loans.sh has no $name"; return 1; }
+  done
+}
+
+loans_refused_open_test() (
+  loans_functions loan_open || exit 1
+  journal_tx_info() { :; }
+  standby_preopen_check() { return 2; }
+  S1_NONCE=1 rc=0
+  (loan_open S1) || rc=$?
+  [ "$rc" = 2 ] || { echo "a refused opening ended with exit $rc, not 2"; exit 1; }
+)
+
+loans_signed_open_test() (
+  loans_functions loan_open || exit 1
+  journal_tx_info() { printf 'signed\x1f%064d\n' 1; }
+  standby_preopen_check() { return 2; }
+  terms_json() { echo '{}'; }
+  loan_guarantee() { echo 0; }
+  loan_tx() { echo recovered >&2; exit 7; }
+  S1_NONCE=1 STANDBY_DESK=desk BUYER_KEY=b BORROWER_KEY=c NET=() rc=0
+  (loan_open S1) || rc=$?
+  [ "$rc" = 7 ] || { echo "a signed opening was not recovered first (exit $rc)"; exit 1; }
+)
+
+loans_late_resume_test() (
+  loans_functions setup_terms || exit 1
+  NETWORK=local
+  for X in S1 S2 S3 S4 S5; do printf -v "SBY_${X}_DUE_SECONDS" 300; printf -v "SBY_${X}_GRACE_SECONDS" 6; printf -v "SBY_${X}_DELIVER_SECONDS" 8; done
+  SBY_GRACE_SECONDS=6 SBY_DELIVER_SECONDS=8 SBY_S4_CLOSE_UTC=17:01:30 SBY_S5_CLOSE_UTC=17:01:30
+  standby_latest_close() { echo "$CLOCK iso 1"; }
+  save_progress() { :; }
+  journal_tx_info() { [ "$1" != S2_open ] || printf 'signed\x1f%064d\n' 1; }
+  CLOCK=1000
+  setup_terms
+  S1_OPEN_TX=landed
+  CLOCK=9000
+  setup_terms
+  [ "$S1_DUE $S2_DUE $S3_DUE $S5_DUE" = "1300 1300 9300 9300" ] || {
+    echo "due times after a late resume: S1 $S1_DUE (open) S2 $S2_DUE (signed) S3 $S3_DUE S5 $S5_DUE (not sent)"
+    exit 1
+  }
+)
+
+loans_missed_fill_test() (
+  loans_functions s5_wait_fill_window s5_fill_auction || exit 1
+  fail() { echo "stopped: $*"; exit 1; }
+  resume_prior_tx() { return 1; }
+  view() { echo '{"block":100}'; }
+  standby_rpc_latest_ledger() { echo 301; }
+  loan_tx() { echo "sent $1"; exit 9; }
+  save_progress() { :; }
+  POOL=pool STRANGER_ADDR=stranger S5_AUCTION_LEDGER=99
+  s5_fill_auction && s5_fill_auction && [ "${S5_FILL_MISSED:-}" = 1 ] && [ -z "${S5_FILL_AUCTION_TX:-}" ]
+)
+
 expect "feed rule refusals and acceptances" feed_refusal_tests
 mkdir -p "$TEST_ROOT/isolation"
 s5_fill_window_tests() {
@@ -1193,6 +1256,10 @@ isolation_tests "$TEST_ROOT/isolation"
 expect "pre-open refusals and watch pass" preopen_and_watch_tests
 expect "watch reads the chain through RPC and alarms on what it cannot read" watch_chain_tests "$TEST_ROOT/watchchain"
 expect "simulation trap sends nothing when the exit is closed" simulation_trap_test "$TEST_ROOT/simtrap"
+expect "a refused opening ends loans.sh with its error code" loans_refused_open_test
+expect "an opening already signed is recovered before the pool is checked" loans_signed_open_test
+expect "a late resume gives loans that are not sent yet a new due time" loans_late_resume_test
+expect "a missed auction does not stop the other loans from closing" loans_missed_fill_test
 mkdir -p "$TEST_ROOT/replay"
 expect "verifier on the saved record and on forged ones" record_replay_tests "$TEST_ROOT/replay"
 
