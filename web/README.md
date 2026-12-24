@@ -2,8 +2,8 @@
 
 A Stellar app for the Perihelion covered-loan story that runs against **testnet
 or a local Stellar network**. It reads every contract id from the deployment
-file this build uses: `deployments/testnet.json`, `deployments/fresh.json` for
-a `MARKET=fresh` build, the preview file passed with `DEPLOYMENT_FILE`, or
+file this build uses: `deployments/fresh.json` when it exists,
+`deployments/testnet.json` otherwise or with `MARKET=testnet`, the preview file passed with `DEPLOYMENT_FILE`, or
 `deployments/local.json` on a local network. The registry and docs name that
 source file, not the testnet route that serves it. It shows each covered loan
 from the chain, lets you switch between five roles (borrower,
@@ -196,7 +196,7 @@ exists, otherwise local. Testnet entries link to Stellar Expert; on the local
 network each confirmed action shows the full tx hash with a **local network**
 label and no explorer link.
 
-The dev server serves `../deployments/testnet.json` (or `../deployments/fresh.json` with `MARKET=fresh`, or the file passed with `DEPLOYMENT_FILE`),
+The dev server serves `../deployments/fresh.json` (or `../deployments/testnet.json` when there is no `fresh.json` or with `MARKET=testnet`, or the file passed with `DEPLOYMENT_FILE`),
 `../deployments/local.json`, `../deployments/evidence.json` (when present) and
 `../deployments/title-history.json` on every request, and the Local network
 switch is available in dev even before `local.json` exists; reload after the

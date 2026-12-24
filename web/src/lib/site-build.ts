@@ -81,7 +81,7 @@ export function marketFileForBuild(
       "Both markets exist in deployments/. Set MARKET=fresh or MARKET=testnet for a release build.",
     );
   }
-  return fresh && !exists("testnet.json") ? "fresh.json" : "testnet.json";
+  return fresh ? "fresh.json" : "testnet.json";
 }
 
 /**
