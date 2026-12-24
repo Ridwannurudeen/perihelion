@@ -796,6 +796,192 @@ EOF
   )
 }
 
+# Watcher against a stub RPC server and a stub CLI, so the real Chain code runs.
+watch_chain_tests() {
+  local dir=$1
+  mkdir -p "$dir"
+  cat >"$dir/stellar-fake" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *"--build-only"*) printf 'BAREENVELOPE\n' ;;
+  *"tx simulate"*) printf 'SIMULATED\n' ;;
+  *"tx decode"*) printf '{"tx":{"tx":{"operations":[{"body":{"invoke_host_function":{"auth":[]}}}]}}}\n' ;;
+  "events "*) echo "No events" ;;
+  *get_auction*) echo "error: client error (SendRequest)" >&2; exit 1 ;;
+  *) echo "unexpected fake stellar call: $*" >&2; exit 9 ;;
+esac
+EOF
+  chmod +x "$dir/stellar-fake"
+  python3 - "$HERE" "$dir/stellar-fake" <<'PY'
+import http.server, json, sys, threading
+here, stellar = sys.argv[1:]
+sys.path.insert(0, here)
+import watch
+
+pool = "C" + "P" * 55
+backstop = "C" + "B" * 55
+factory = "C" + "F" * 55
+usdc = "C" + "U" * 55
+escrow = "C" + "E" * 55
+other = "C" + "D" * 55
+admin, stranger = "G" + "M" * 55, "G" + "D" * 55
+failures = 0
+
+def check(name, ok, detail=""):
+    global failures
+    if ok:
+        print("PASS", name)
+    else:
+        print("FAIL", name, detail)
+        failures += 1
+
+def event(contract, topics, kind="contract"):
+    return {"in_successful_contract_call": True, "event": {
+        "ext": "v0", "contract_id": contract, "type": kind,
+        "body": {"v0": {"topics": topics, "data": "void"}}}}
+
+withdrawal = event(pool, [{"symbol": "withdraw_collateral"}, {"address": usdc}, {"address": escrow}])
+calls = []
+simulation = {}
+event_pages = {}
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        method, params = body["method"], body.get("params") or {}
+        calls.append((method, params))
+        if method == "simulateTransaction":
+            result = simulation
+        elif method == "getHealth":
+            result = {"status": "healthy", "oldestLedger": 7, "latestLedger": 21000}
+        elif method == "getEvents":
+            cursor = (params.get("pagination") or {}).get("cursor", "")
+            result = event_pages[cursor]
+        else:
+            result = {}
+        data = json.dumps({"jsonrpc": "2.0", "id": 1, "result": result}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+chain = watch.Chain(stellar, f"http://127.0.0.1:{server.server_port}", "pass", "key")
+chain.proxies = {"pool": pool, "backstop": backstop, "escrow": ""}
+
+simulation.update({"results": [{"authJson": [], "returnValueJson": "void"}], "eventsJson": [withdrawal]})
+sim = chain.simulate("escrow", escrow, "leave_blend", ["--debtor", admin])
+check("simulate sees the pool's withdraw_collateral event for this escrow",
+      sim["ok"] and sim["auth"] == [] and sim["withdraw_collateral"] is True, str(sim))
+for name, bad in (
+    ("a withdrawal of another account", event(pool, [{"symbol": "withdraw_collateral"}, {"address": usdc}, {"address": other}])),
+    ("a withdrawal event of another contract", event(other, [{"symbol": "withdraw_collateral"}, {"address": usdc}, {"address": escrow}])),
+    ("a diagnostic event", event(pool, [{"symbol": "withdraw_collateral"}, {"address": usdc}, {"address": escrow}], "diagnostic")),
+):
+    simulation["eventsJson"] = [bad]
+    sim = chain.simulate("escrow", escrow, "leave_blend", ["--debtor", admin])
+    check("simulate does not count " + name, sim["ok"] and sim["withdraw_collateral"] is False, str(sim))
+simulation["results"] = [{"authJson": [{"credentials": {"address": {"address": stranger}}}]}]
+sim = chain.simulate("escrow", escrow, "leave_blend", ["--debtor", admin])
+check("simulate returns the authorization entries", sim["ok"] and len(sim["auth"]) == 1, str(sim))
+simulation.clear()
+simulation["error"] = "HostError: Error(Contract, #4)\n\nEvent log"
+sim = chain.simulate("escrow", escrow, "leave_blend", ["--debtor", admin])
+check("simulate reports a refused call", not sim["ok"] and "Error(Contract, #4)" in str(sim["error"]), str(sim))
+
+def cursor(ledger):
+    return f"{ledger << 32:019d}-4294967295"
+event_pages.update({
+    "": {"events": [{"contractId": escrow}], "cursor": cursor(10006), "latestLedger": 21000},
+    cursor(10006): {"events": [], "cursor": cursor(20006), "latestLedger": 21000},
+    cursor(20006): {"events": [{"contractId": other}], "cursor": cursor(21000), "latestLedger": 21000},
+})
+calls.clear()
+try:
+    found = chain.events_standby_opened()
+except Exception as error:
+    found = repr(error)
+check("event scan reads every page up to the newest ledger", found == [escrow, other], str(found))
+filters = [p["filters"] for m, p in calls if m == "getEvents"]
+topic = watch.symbol_topic_filter("standby_opened")
+check("event scan accepts events with more topics than the name",
+      bool(filters) and all(f == [{"type": "contract", "topics": [[topic, "**"]]}] for f in filters), str(filters))
+
+empty = {"liabilities": {}, "collateral": {}}
+reserve = {"config": {"index": 0, "c_factor": 9_500_000, "l_factor": 9_500_000},
+           "data": {"d_rate": 10**12, "b_rate": 10**12}}
+inside = {"liabilities": {"0": 700}, "collateral": {"0": 805}}
+
+class Pass:
+    """run_pass input with one loan; every reply can be replaced."""
+    def __init__(self, state=None, position=None, auction=None, sim=None):
+        self.state = state or {"status": 1, "left_owed": 0}
+        self.position = position or inside
+        self.auction = auction or (lambda user: False)
+        self.sim = sim or {"ok": True, "auth": [], "error": None, "withdraw_collateral": False}
+        self.sent = []
+    def view(self, section, contract, fn, args=None):
+        return {"get_config": {"status": 1}, "pool_data": {"q4w_pct": 0}, "update_status": 1,
+                "is_escrow": True, "get_reserve": reserve, "state": self.state}[fn]
+    def positions(self, section, address):
+        return self.position if address == escrow else empty
+    def has_auction(self, section, user):
+        return self.auction(user)
+    def simulate(self, section, contract, fn, args=None):
+        return self.sim
+    def send(self, section, contract, fn, args=None):
+        self.sent.append(fn)
+
+cfg = {"pool": pool, "backstop": backstop, "factory": factory, "usdc": usdc,
+       "keeper_address": admin, "users": [admin, stranger]}
+
+def run(chain_pass, send=True):
+    logs = []
+    result = watch.run_pass(chain_pass, cfg, send=send, candidates=[escrow], log=logs.append)
+    return result, "\n".join(logs)
+
+left = {"status": 1, "left_owed": 700}
+rest = {"liabilities": {}, "collateral": {"0": 105}}
+p = Pass(left, rest, sim={"ok": True, "auth": [], "error": None, "withdraw_collateral": True})
+result, logs = run(p)
+check("watch --send fetches the rest once the pool has cash", p.sent == ["leave_blend"], logs)
+p = Pass(left, rest)
+result, logs = run(p)
+check("watch sends nothing for the rest while the pool is dry", p.sent == [], logs)
+
+def cut(user):
+    raise watch.ChainError("network", "connection refused")
+result, logs = run(Pass(auction=cut))
+check("watch alarms when an auction cannot be read",
+      "watch ALARM" in logs and "no exit condition" not in logs and bool(result.get("alarms")), logs)
+p = Pass(auction=lambda user: user == stranger,
+         sim={"ok": False, "auth": [], "error": "HostError: Error(Contract, #4)", "withdraw_collateral": False})
+result, logs = run(p)
+check("watch alarms when the pool cannot free enough to repay a loan",
+      p.sent == [] and "watch ALARM" in logs and "USDC" in logs, logs)
+result, logs = run(Pass())
+check("watch raises no alarm on a quiet pass", result.get("alarms") == [] and "ALARM" not in logs, logs)
+
+tries = []
+real_run = chain._run
+def count_run(args, input_text=None):
+    tries.append(args)
+    return real_run(args, input_text)
+chain._run = count_run
+watch.time = type("NoWait", (), {"sleep": staticmethod(lambda seconds: None)})
+try:
+    chain.has_auction("pool", stranger)
+    outcome = "answered"
+except watch.ChainError as error:
+    outcome = error.kind
+check("a failed read is tried again before it counts as unknown", outcome == "network" and len(tries) == 3, f"{outcome} {len(tries)}")
+raise SystemExit(1 if failures else 0)
+PY
+}
+
 expect "feed rule refusals and acceptances" feed_refusal_tests
 mkdir -p "$TEST_ROOT/isolation"
 s5_fill_window_tests() {
@@ -822,6 +1008,7 @@ PY
 expect "S5 fill window and whale collateral rules" s5_fill_window_tests
 isolation_tests "$TEST_ROOT/isolation"
 expect "pre-open refusals and watch pass" preopen_and_watch_tests
+expect "watch reads the chain through RPC and alarms on what it cannot read" watch_chain_tests "$TEST_ROOT/watchchain"
 expect "simulation trap sends nothing when the exit is closed" simulation_trap_test "$TEST_ROOT/simtrap"
 
 stop_every_step_tests "$TEST_ROOT/stop"

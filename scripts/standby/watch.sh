@@ -2,6 +2,7 @@
 # One read-only pass over loops A and C of the buyer-v2 keeper spec for this
 # standby market. With --send, sends allowed calls for escrows the factory
 # confirms. Uses the operator key perihelion-sby-admin (never the buyer).
+# Exit 1: an alarm was raised, or a call is needed and --send was not given.
 #
 # Usage: NETWORK=local|testnet bash scripts/standby/watch.sh [--send]
 set -euo pipefail
@@ -40,7 +41,6 @@ done
 for var in S1_ESCROW S2_ESCROW S3_ESCROW S4_ESCROW S5_ESCROW; do
   if [ -n "${!var:-}" ]; then users+=("${!var}"); fi
 done
-latest=$(standby_rpc_latest_ledger 2>/dev/null || true)
 config=$(python3 - "$NETWORK" "$CHAIN_NETWORK" "$STATE_DIR" "$ROOT" "$POOL" "$BACKSTOP" "$STANDBY_FACTORY" "$USDC" "$key" "${users[@]}" <<'PY'
 import json, sys
 network, chain, state_dir, root, pool, backstop, factory, usdc, key, *users = sys.argv[1:]
@@ -64,7 +64,6 @@ export SBY_WATCH_STELLAR="$S"
 export SBY_WATCH_RPC="$RPC"
 export SBY_WATCH_PASSPHRASE="$NETWORK_PASSPHRASE"
 export SBY_WATCH_KEY="$key"
-export SBY_WATCH_LATEST_LEDGER="$latest"
 if [ "$SEND" = 1 ]; then
   python3 "$SCRIPT_DIR/watch.py" --send
 else

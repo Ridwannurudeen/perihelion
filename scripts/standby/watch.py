@@ -5,7 +5,9 @@ Read-only by default. With --send it sends only allowed calls for escrows that
 the standby factory confirms. A simulated leave_blend that asks for the buyer's
 authorization is treated as "exit closed" and nothing is sent.
 
-Run through watch.sh, which loads the standby network, state and keys.
+Run through watch.sh, which loads the standby network, state and keys. Every
+condition the operator must act on is a line starting with "watch ALARM:". The
+exit code is 1 after an alarm or a call that was needed but not sent, else 0.
 """
 import argparse
 import base64
@@ -14,11 +16,17 @@ import os
 import struct
 import subprocess
 import sys
+import time
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import market_rules  # noqa: E402
 from soroban_scalar import scalar  # noqa: E402
+
+ATTEMPTS = 3
+EVENT_PAGE = 100
+NEED_CASH = "Error(Contract, #4)"
 
 
 class ChainError(Exception):
@@ -56,16 +64,36 @@ class Chain:
             text=True,
         )
 
+    def _rpc(self, method, params):
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+        request = urllib.request.Request(self.rpc, data=body, headers={"Content-Type": "application/json"})
+        for attempt in range(ATTEMPTS):
+            try:
+                with urllib.request.urlopen(request, timeout=20) as reply:
+                    data = json.load(reply)
+                break
+            except (OSError, ValueError) as error:
+                if attempt == ATTEMPTS - 1:
+                    raise ChainError("network", f"{method}: {error}")
+                time.sleep(1)
+        if data.get("error"):
+            raise ChainError("network", f"{method}: {data['error'].get('message')}")
+        return data["result"]
+
     def view(self, section, contract, function, args=None, source_key=None):
         cmd = [
             "contract", "invoke", *self._net(), "--source", source_key or self.source_key,
             "--send=no", "--id", contract, "--", function, *(args or []),
         ]
-        result = self._run(cmd)
-        if result.returncode != 0:
+        for attempt in range(ATTEMPTS):
+            result = self._run(cmd)
+            if result.returncode == 0:
+                break
             err = (result.stderr or result.stdout or "").strip()
             kind = "contract" if ("Error(" in err or "Contract" in err or "HostError" in err) else "network"
-            raise ChainError(kind, " ".join(err.splitlines()[:3])[:300])
+            if kind == "contract" or attempt == ATTEMPTS - 1:
+                raise ChainError(kind, " ".join(err.splitlines()[:3])[:300])
+            time.sleep(1)
         text = (result.stdout or "").strip()
         if not text:
             return None
@@ -91,68 +119,59 @@ class Chain:
             raise
 
     def simulate(self, section, contract, function, args=None, source_key=None):
-        """Simulate with a real source account and report authorization entries."""
-        source_key = source_key or self.source_key
-        args = args or []
+        """Simulate with a real source account.
+
+        Reports the authorization entries and whether the pool would hand this
+        contract collateral back (a withdraw_collateral event of the pool).
+        """
+        failed = {"ok": False, "auth": [], "withdraw_collateral": False}
         build = self._run([
-            "contract", "invoke", "--build-only", *self._net(), "--source", source_key,
-            "--id", contract, "--", function, *args,
+            "contract", "invoke", "--build-only", *self._net(), "--source", source_key or self.source_key,
+            "--id", contract, "--", function, *(args or []),
         ])
         if build.returncode != 0:
             err = (build.stderr or build.stdout or "").strip()
-            return {"ok": False, "auth": [], "error": " ".join(err.splitlines()[:3])[:300], "withdraw_collateral": False}
-        bare = "".join(build.stdout.split())
-        sim = self._run(
-            ["tx", "simulate", *self._net(), "--source-account", source_key],
-            input_text=bare,
-        )
-        if sim.returncode != 0:
-            err = (sim.stderr or sim.stdout or "").strip()
-            return {"ok": False, "auth": [], "error": " ".join(err.splitlines()[:3])[:300], "withdraw_collateral": False}
-        simulated = "".join(sim.stdout.split())
-        dec = self._run(["tx", "decode", "--input", "single-base64", simulated, "--output", "json"])
-        if dec.returncode != 0:
-            err = (dec.stderr or dec.stdout or "").strip()
-            return {"ok": False, "auth": [], "error": " ".join(err.splitlines()[:3])[:300], "withdraw_collateral": False}
+            return {**failed, "error": " ".join(err.splitlines()[:3])[:300]}
         try:
-            data = json.loads(dec.stdout)
-        except Exception as error:
-            return {"ok": False, "auth": [], "error": f"decode: {error}", "withdraw_collateral": False}
-        auth = []
-        for op in (((data.get("tx") or {}).get("tx") or {}).get("operations") or []):
-            body = op.get("body") or {}
-            ihf = body.get("invoke_host_function") or {}
-            for entry in ihf.get("auth") or []:
-                auth.append(entry)
-        withdraw = any("withdraw_collateral" in json.dumps(entry) for entry in auth)
+            result = self._rpc("simulateTransaction", {
+                "transaction": "".join(build.stdout.split()), "xdrFormat": "json",
+            })
+        except ChainError as error:
+            return {**failed, "error": str(error)}
+        if result.get("error"):
+            return {**failed, "error": " ".join(str(result["error"]).splitlines()[:3])[:300]}
+        if not result.get("results"):
+            return {**failed, "error": "the simulation returned no result"}
+        auth = [entry for item in result["results"] for entry in item.get("authJson") or []]
+        withdraw = False
+        for item in result.get("eventsJson") or []:
+            event = item["event"]
+            topics = [scalar(topic) for topic in event["body"]["v0"]["topics"]]
+            if (
+                event["type"] == "contract"
+                and event["contract_id"] == self.proxies["pool"]
+                and topics[0] == "withdraw_collateral"
+                and topics[2] == contract
+            ):
+                withdraw = True
         return {"ok": True, "auth": auth, "error": None, "withdraw_collateral": withdraw}
 
-    def events_standby_opened(self, start_ledger):
-        topic = symbol_topic_filter("standby_opened")
-        cmd = [
-            "events", *self._net(), "--start-ledger", str(start_ledger), "--count", "200",
-            "--output", "json", "--topic", topic,
-        ]
-        result = self._run(cmd)
-        if result.returncode != 0:
-            return []
-        text = (result.stdout or "").strip()
-        if not text:
-            return []
-        try:
-            data = json.loads(text)
-        except Exception:
-            return []
-        if isinstance(data, dict):
-            data = data.get("events") or data.get("_embedded", {}).get("events") or []
+    def events_standby_opened(self):
+        """Contracts that published standby_opened, over all ledgers RPC keeps."""
+        filters = [{"type": "contract", "topics": [[symbol_topic_filter("standby_opened"), "**"]]}]
+        health = self._rpc("getHealth", {})
+        # The oldest ledgers can leave RPC between this call and the next one.
+        start = min(health["oldestLedger"] + 2, health["latestLedger"])
+        params = {"startLedger": start, "filters": filters, "pagination": {"limit": EVENT_PAGE}}
         out = []
-        for ev in data if isinstance(data, list) else []:
-            if not isinstance(ev, dict):
-                continue
-            contract = ev.get("contractId") or ev.get("contract_id") or ev.get("contract")
-            if contract:
-                out.append(contract)
-        return out
+        while True:
+            page = self._rpc("getEvents", params)
+            out.extend(event["contractId"] for event in page["events"])
+            cursor = page["cursor"]
+            reached = int(cursor.split("-")[0]) >> 32
+            if len(page["events"]) < EVENT_PAGE and reached >= page["latestLedger"]:
+                return out
+            params = {"filters": filters, "pagination": {"limit": EVENT_PAGE, "cursor": cursor}}
 
     def send(self, section, contract, function, args=None, source_key=None):
         cmd = [
@@ -241,7 +260,12 @@ def run_pass(chain, cfg, send=False, candidates=None, events=None, log=print):
     has_auction(section, user), simulate(section, contract, fn, args) and
     send(section, contract, fn, args). section is "pool", "backstop" or "escrow".
     """
-    result = {"sent": [], "would_send": [], "closed": [], "refused": [], "escrows": []}
+    result = {"sent": [], "would_send": [], "closed": [], "refused": [], "escrows": [], "alarms": []}
+
+    def alarm(text):
+        result["alarms"].append(text)
+        log("watch ALARM: " + text)
+
     pool = cfg["pool"]
     backstop = cfg["backstop"]
     factory = cfg["factory"]
@@ -258,14 +282,14 @@ def run_pass(chain, cfg, send=False, candidates=None, events=None, log=print):
                 % (pool_data.get("tokens"), pool_data.get("usdc"), pool_data.get("blnd"), q4w)
             )
             if q4w >= 3_000_000:
-                log("watch ALARM: backstop q4w_pct %s >= 3000000" % q4w)
+                alarm("backstop q4w_pct %s >= 3000000" % q4w)
     except ChainError as error:
-        log("watch loop C: backstop pool_data unreadable: %s" % error)
+        alarm("backstop pool_data unreadable: %s" % error)
     try:
         upd = int(chain.view("pool", pool, "update_status"))
     except (ChainError, ValueError, TypeError) as error:
         upd = None
-        log("watch loop C: update_status simulation failed: %s" % error)
+        alarm("update_status simulation failed: %s" % error)
     result["update_status"] = upd
     if upd is not None and upd >= 2 and current < 2:
         if send:
@@ -287,8 +311,8 @@ def run_pass(chain, cfg, send=False, candidates=None, events=None, log=print):
         try:
             confirmed = truthy(chain.view("factory", factory, "is_escrow", ["--escrow", escrow]))
         except ChainError as error:
-            log("watch: cannot confirm escrow %s: %s" % (escrow, error))
-            confirmed = False
+            alarm("cannot confirm escrow %s: %s" % (escrow, error))
+            continue
         if not confirmed:
             log("watch: ignoring unconfirmed escrow %s" % escrow)
             result["refused"].append(escrow)
@@ -301,11 +325,16 @@ def run_pass(chain, cfg, send=False, candidates=None, events=None, log=print):
         except OSError as error:
             log("watch: cannot save escrow file: %s" % error)
 
+    # A failed read is not a "no": the exit conditions stay unknown this pass.
+    unknown = False
+
     def has_auction(user):
+        nonlocal unknown
         try:
             return chain.has_auction("pool", user)
         except ChainError as error:
-            log("watch: auction probe failed for %s: %s" % (user, error))
+            unknown = True
+            alarm("auction of %s unreadable: %s" % (user, error))
             return False
 
     users = list(dict.fromkeys(accepted + [backstop] + list(cfg.get("users", []))))
@@ -319,7 +348,8 @@ def run_pass(chain, cfg, send=False, candidates=None, events=None, log=print):
         if market_rules.is_defaulted(chain.positions("backstop", backstop)):
             default_debtor = backstop
     except ChainError as error:
-        log("watch: backstop positions unreadable: %s" % error)
+        unknown = True
+        alarm("backstop positions unreadable: %s" % error)
     if default_debtor is None:
         for user in users:
             if user == backstop:
@@ -328,24 +358,27 @@ def run_pass(chain, cfg, send=False, candidates=None, events=None, log=print):
                 if market_rules.is_defaulted(chain.positions("pool", user)):
                     default_debtor = user
                     break
-            except ChainError:
-                continue
+            except ChainError as error:
+                unknown = True
+                alarm("positions of %s unreadable: %s" % (user, error))
     pool_status = current
     try:
         pool_status = int(chain.view("pool", pool, "get_config").get("status"))
-    except ChainError:
-        pass
+    except ChainError as error:
+        unknown = True
+        alarm("pool status unreadable: %s" % error)
     try:
         reserve = chain.view("pool", pool, "get_reserve", ["--asset", usdc])
     except ChainError as error:
         reserve = None
-        log("watch: reserve unreadable: %s" % error)
+        unknown = True
+        alarm("reserve unreadable: %s" % error)
 
     for escrow in accepted:
         try:
             state = chain.view("escrow", escrow, "state")
         except ChainError as error:
-            log("watch: escrow %s state unreadable: %s" % (escrow, error))
+            alarm("escrow %s state unreadable: %s" % (escrow, error))
             continue
         if not isinstance(state, dict):
             continue
@@ -356,7 +389,7 @@ def run_pass(chain, cfg, send=False, candidates=None, events=None, log=print):
         try:
             escrow_pos = chain.positions("pool", escrow)
         except ChainError as error:
-            log("watch: escrow %s positions unreadable: %s" % (escrow, error))
+            alarm("escrow %s positions unreadable: %s" % (escrow, error))
             continue
         if left_owed == 0:
             debtor = None
@@ -369,12 +402,21 @@ def run_pass(chain, cfg, send=False, candidates=None, events=None, log=print):
                 debtor, reason = cfg.get("keeper_address") or users[0], f"pool status {pool_status}"
             elif reserve is not None and market_rules.is_thin(reserve, escrow_pos):
                 debtor, reason = cfg.get("keeper_address") or users[0], "thin cushion"
+            if not debtor and unknown:
+                alarm("escrow %s inside Blend: exit conditions unknown, run this pass again now" % escrow)
+                continue
             if not debtor:
                 log("watch: escrow %s inside Blend: no exit condition" % escrow)
                 continue
             sim = chain.simulate("escrow", escrow, "leave_blend", ["--debtor", debtor])
+            if not sim.get("ok") and NEED_CASH in sim["error"]:
+                alarm(
+                    "escrow %s must leave Blend (%s) but the pool cannot free enough to repay the loan: "
+                    "send USDC to the escrow, what is not needed goes to the buyer" % (escrow, reason)
+                )
+                continue
             if not sim.get("ok"):
-                log("watch: escrow %s leave_blend(%s) simulation refused: %s" % (escrow, debtor, sim.get("error")))
+                alarm("escrow %s leave_blend(%s) simulation refused: %s" % (escrow, debtor, sim.get("error")))
                 continue
             if sim.get("auth"):
                 result["closed"].append({"escrow": escrow, "debtor": debtor})
@@ -387,7 +429,7 @@ def run_pass(chain, cfg, send=False, candidates=None, events=None, log=print):
                 try:
                     chain.send("escrow", escrow, "leave_blend", ["--debtor", debtor])
                 except ChainError as error:
-                    log("watch: escrow %s leave_blend send failed: %s" % (escrow, error))
+                    alarm("escrow %s leave_blend send failed: %s" % (escrow, error))
                     continue
                 result["sent"].append({"contract": escrow, "function": "leave_blend", "debtor": debtor})
                 log("watch: sent escrow %s leave_blend(%s) because %s" % (escrow, debtor, reason))
@@ -398,7 +440,7 @@ def run_pass(chain, cfg, send=False, candidates=None, events=None, log=print):
             debtor = cfg.get("keeper_address") or users[0]
             sim = chain.simulate("escrow", escrow, "leave_blend", ["--debtor", debtor])
             if not sim.get("ok"):
-                log("watch: escrow %s fetch-rest simulation refused: %s" % (escrow, sim.get("error")))
+                alarm("escrow %s fetch-rest simulation refused: %s" % (escrow, sim.get("error")))
                 continue
             if sim.get("auth"):
                 log("watch: escrow %s fetch-rest asked for authorization; nothing sent" % escrow)
@@ -410,7 +452,7 @@ def run_pass(chain, cfg, send=False, candidates=None, events=None, log=print):
                 try:
                     chain.send("escrow", escrow, "leave_blend", ["--debtor", debtor])
                 except ChainError as error:
-                    log("watch: escrow %s fetch-rest send failed: %s" % (escrow, error))
+                    alarm("escrow %s fetch-rest send failed: %s" % (escrow, error))
                     continue
                 result["sent"].append({"contract": escrow, "function": "leave_blend", "debtor": debtor})
                 log("watch: sent escrow %s leave_blend(%s) to fetch the rest" % (escrow, debtor))
@@ -442,13 +484,18 @@ def main():
     candidates, store = load_escrow_candidates(root, cfg["network"], cfg["state_dir"], cfg)
     cfg["_remember"] = store
     events = []
+    scan_failed = False
     try:
-        latest_ledger = int(os.environ.get("SBY_WATCH_LATEST_LEDGER", "0") or 0)
-        if latest_ledger > 17000:
-            events = chain.events_standby_opened(latest_ledger - 17000)
-    except Exception as error:
-        print(f"watch: event scan skipped: {error}")
-    run_pass(chain, cfg, send=args.send, candidates=candidates, events=events)
+        events = chain.events_standby_opened()
+    except ChainError as error:
+        scan_failed = True
+        print(f"watch ALARM: event scan failed, new loans may be missing: {error}")
+    try:
+        result = run_pass(chain, cfg, send=args.send, candidates=candidates, events=events)
+    except ChainError as error:
+        sys.exit(f"watch ALARM: pass stopped: {error}")
+    if scan_failed or result["alarms"] or result["would_send"]:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
