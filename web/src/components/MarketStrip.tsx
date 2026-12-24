@@ -20,34 +20,35 @@ export function MarketStrip({ market }: { market: MarketSnapshot }) {
           Shared redemption pool
         </span>
         <span className="market-formula">
-          payout = amount × pooled GATED ÷ pooled NOTE, rounded down · Blend pool:{" "}
-          {poolStatusLabel(market.poolStatus)} ({market.poolStatus})
+          shares (GATED) paid = receipts × shares in the pool ÷ receipts owed,
+          rounded down · Blend pool: {poolStatusLabel(market.poolStatus)} (
+          {market.poolStatus})
         </span>
       </div>
       <div className="market-metrics">
         <div className="market-metric">
-          <div className="market-label">Pooled obligations</div>
+          <div className="market-label">Loan receipts owed shares</div>
           <div key={market.pooledNotes} className="market-value">{formatUnits(supply.obligations)}</div>
           <div className="market-sub">
-            NOTE obligations incl. burned pending claims
+            NOTE left after auctions, with requests that are still waiting
           </div>
         </div>
         <div className="market-metric">
-          <div className="market-label">Burned pending claims</div>
+          <div className="market-label">Redemptions waiting</div>
           <div key={supply.pendingBurned} className="market-value">{formatUnits(supply.pendingBurned)}</div>
           <div className="market-sub">
-            burned by pending redemptions, still in the denominator
+            NOTE given up by holders who have not got their shares yet
           </div>
         </div>
         <div className="market-metric">
-          <div className="market-label">Requestable supply</div>
+          <div className="market-label">Not redeemed yet</div>
           <div key={supply.requestable} className="market-value">{formatUnits(supply.requestable)}</div>
           <div className="market-sub">
-            pooled obligations minus burned pending claims
+            NOTE whose holder can still ask for shares
           </div>
         </div>
         <div className="market-metric">
-          <div className="market-label">Pooled GATED / payout rate</div>
+          <div className="market-label">Shares paid per receipt</div>
           <div key={rate} className="market-value">
             {rate === null ? "No pool yet" : `${rate}`}
             {rate !== null ? <span className="market-unit"> GATED / NOTE</span> : null}
@@ -55,7 +56,7 @@ export function MarketStrip({ market }: { market: MarketSnapshot }) {
           <div className="market-sub">
             {percent === null
               ? "appears once a liquidated loan settles"
-              : `${percent} of face value · pooled GATED ${formatUnits(market.pooledGated)}`}
+              : `${percent} of face value · ${formatUnits(market.pooledGated)} GATED in the pool`}
           </div>
         </div>
       </div>

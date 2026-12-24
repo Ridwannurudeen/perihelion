@@ -149,40 +149,40 @@ export function NotDeployed({
 export function ReadinessStrip({ readiness }: { readiness: MarketReadiness }) {
   const deploymentLabel =
     readiness.deployment.allCore === true
-      ? "pool, NOTE, cover, governor"
+      ? "all deployed"
       : readiness.deployment.allCore === false
         ? "incomplete"
         : "unknown";
   const reserveLabel =
     readiness.reserve.stage === "applied"
-      ? "APPLIED"
+      ? "listed"
       : readiness.reserve.stage === "ready-to-apply"
-        ? "unlocked · ready to apply"
+        ? "ready to list"
         : readiness.reserve.stage === "queued"
-          ? "QUEUED"
+          ? "queued"
           : readiness.reserve.stage === "absent"
-            ? "NOT QUEUED"
-            : "UNKNOWN";
+            ? "not queued"
+            : "unknown";
   const authLabel =
     readiness.authorization === "authorized"
-      ? "cover authorized"
+      ? "approved"
       : readiness.authorization === "not-authorized"
-        ? "cover not authorized"
+        ? "not approved"
         : "unknown";
   return (
     <section className="readiness-strip" aria-label="Market readiness">
       <div className="readiness-item">
-        <span className="eyebrow">Reserve</span>
+        <span className="eyebrow">Loan receipt in the Blend pool</span>
         <strong className={`readiness-value state-${readiness.reserve.stage}`}>
           {reserveLabel}
         </strong>
       </div>
       <div className="readiness-item">
-        <span className="eyebrow">Deployment</span>
+        <span className="eyebrow">Contracts</span>
         <strong className="readiness-value">{deploymentLabel}</strong>
       </div>
       <div className="readiness-item">
-        <span className="eyebrow">Authorization</span>
+        <span className="eyebrow">Cover may hold the shares</span>
         <strong className={`readiness-value state-${readiness.authorization}`}>
           {authLabel}
         </strong>

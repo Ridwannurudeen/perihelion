@@ -179,11 +179,10 @@ export function ReceiptFeed({
   const network = useNetwork();
   const items = receipts.slice(0, 12);
   return (
-    <section className="receipt-feed" aria-label="Action ledger">
+    <section className="receipt-feed" aria-label="Your actions">
       <div className="feed-head">
         <div>
-          <div className="eyebrow">Evidence</div>
-          <h2>Action ledger</h2>
+          <h2>Your actions</h2>
         </div>
         <p className="feed-sub">
           Stored in this browser for this {network.label}{" "}
@@ -198,8 +197,8 @@ export function ReceiptFeed({
           {unavailable
             ? `${network.network === "testnet" ? "Testnet" : "The local network"} is not answering. Nothing was signed or sent.`
             : preview
-              ? "Signing opens when the covered market deploys. Receipts will appear here."
-              : "No actions yet in this deployment. Use a role console and the receipt will appear here."}
+              ? "Signing opens when the covered market deploys. Your actions will appear here."
+              : "You have not sent anything yet. What you do in a role appears here with its transaction."}
         </p>
       ) : (
         <ol className="feed-list">

@@ -196,7 +196,7 @@ export function SignerDesk({
     <section className="signer-desk" aria-label={`Signer for ${meta.label}`}>
       <div className="signer-desk-head">
         <div>
-          <div className="eyebrow">Acting signer · {meta.label}</div>
+          <div className="eyebrow">Account that signs for this role</div>
           {signer ? (
             <div className="signer-address">
               <code title={signer.address}>{signer.address}</code>
@@ -211,8 +211,8 @@ export function SignerDesk({
             </div>
           ) : (
             <p className="signer-empty">
-              No signer for this role yet. Create a local throwaway key, connect
-              Varial (formerly Freighter), or import a secret key below.
+              No signer for this role yet. Make a throwaway test key in this
+              browser, connect Varial (formerly Freighter), or import a secret key.
             </p>
           )}
         </div>

@@ -85,7 +85,7 @@ describe("receipt expiry presentation", () => {
       createElement(ReceiptFeed, { receipts: [], preview: true }),
     );
     expect(preview).toContain(
-      "Signing opens when the covered market deploys. Receipts will appear here.",
+      "Signing opens when the covered market deploys. Your actions will appear here.",
     );
     expect(preview).not.toContain("Use a role console");
     expect(preview).toContain(
@@ -94,7 +94,7 @@ describe("receipt expiry presentation", () => {
 
     const consoleMode = wrapped(createElement(ReceiptFeed, { receipts: [] }));
     expect(consoleMode).toContain(
-      "No actions yet in this deployment. Use a role console and the receipt will appear here.",
+      "You have not sent anything yet. What you do in a role appears here with its transaction.",
     );
     expect(consoleMode).not.toContain(
       "Signing opens when the covered market deploys",
