@@ -28,3 +28,6 @@ scripts/local/local.log
 scripts/local/local.txs
 deployments/local.json
 __pycache__/
+scripts/sandbox/sandbox.local.*
+scripts/sandbox/sandbox.testnet.*
+web/src/sandbox/market.local.json
