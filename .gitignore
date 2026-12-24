@@ -18,6 +18,11 @@ scripts/testnet/fresh*.jsonl
 deployments/local-demo.json
 deployments/runs-fresh/active-*.json
 deployments/runs-fresh/active-*.lock
+deployments/runs-fresh/*/submissions/
+deployments/runs-fresh/*/keeper/keeper.env
+deployments/runs-fresh/*/keeper/keeper.lock
+deployments/runs-fresh/*/preflight-*.log
+deployments/runs-fresh/*/progress.env
 scripts/local/local.env
 scripts/local/local.log
 scripts/local/local.txs
