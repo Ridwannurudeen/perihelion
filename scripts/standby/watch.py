@@ -181,7 +181,8 @@ class Chain:
         result = self._run(cmd)
         if result.returncode != 0:
             err = (result.stderr or result.stdout or "").strip()
-            raise ChainError("send", " ".join(err.splitlines()[-3:])[-300:])
+            wanted = [line for line in err.splitlines() if "Signing transaction" in line]
+            raise ChainError("send", " ".join(" ".join([*wanted, err[max(err.find("error:"), 0):]]).split())[:400])
         return (result.stdout or "").strip()
 
 
@@ -261,6 +262,19 @@ def run_pass(chain, cfg, send=False, candidates=None, events=None, log=print):
     send(section, contract, fn, args). section is "pool", "backstop" or "escrow".
     """
     result = {"sent": [], "would_send": [], "closed": [], "refused": [], "escrows": [], "alarms": []}
+
+    def send_leave(escrow, debtor):
+        # The amounts move with every ledger, so a call can need a step its
+        # simulation did not have. It then fails and changes nothing: simulate
+        # and send again at once, the exit may only stay open for 200 ledgers.
+        for attempt in range(ATTEMPTS):
+            try:
+                chain.send("escrow", escrow, "leave_blend", ["--debtor", debtor])
+                return
+            except ChainError:
+                again = chain.simulate("escrow", escrow, "leave_blend", ["--debtor", debtor])
+                if attempt == ATTEMPTS - 1 or not again.get("ok") or again.get("auth"):
+                    raise
 
     def alarm(text):
         result["alarms"].append(text)
@@ -427,7 +441,7 @@ def run_pass(chain, cfg, send=False, candidates=None, events=None, log=print):
                 continue
             if send:
                 try:
-                    chain.send("escrow", escrow, "leave_blend", ["--debtor", debtor])
+                    send_leave(escrow, debtor)
                 except ChainError as error:
                     alarm("escrow %s leave_blend send failed: %s" % (escrow, error))
                     continue
@@ -450,7 +464,7 @@ def run_pass(chain, cfg, send=False, candidates=None, events=None, log=print):
                 continue
             if send:
                 try:
-                    chain.send("escrow", escrow, "leave_blend", ["--debtor", debtor])
+                    send_leave(escrow, debtor)
                 except ChainError as error:
                     alarm("escrow %s fetch-rest send failed: %s" % (escrow, error))
                     continue

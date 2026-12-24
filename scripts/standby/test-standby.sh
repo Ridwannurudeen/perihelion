@@ -809,7 +809,8 @@ case "$*" in
   "events "*) echo "No events" ;;
   *get_auction*) echo "error: client error (SendRequest)" >&2; exit 1 ;;
   *"--send=yes"*)
-    printf 'Simulating transaction\nSigning transaction: 2d0e\nSending transaction\nerror: transaction submission timeout\n' >&2
+    printf 'Simulating transaction\nSigning transaction: 2d0e\nSending transaction\n' >&2
+    printf 'error: transaction submission failed: Some(\n    TransactionResult {\n        fee_charged: 14046,\n        result: TxFailed,\n        ext: V0,\n    },\n)\n' >&2
     exit 1
     ;;
   *) echo "unexpected fake stellar call: $*" >&2; exit 9 ;;
@@ -956,6 +957,31 @@ p = Pass(left, rest)
 result, logs = run(p)
 check("watch sends nothing for the rest while the pool is dry", p.sent == [], logs)
 
+class FailedSend(Pass):
+    """The first send lands too late for its simulated amounts and fails."""
+    def __init__(self, *args, again=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.again = again or self.sim
+    def send(self, section, contract, fn, args=None):
+        self.sent.append(fn)
+        if len(self.sent) == 1:
+            self.sim = self.again
+            raise watch.ChainError("send", "transaction submission failed")
+
+on_sale = lambda user: user == stranger
+p = FailedSend(auction=on_sale)
+result, logs = run(p)
+check("watch simulates and sends again at once after a failed send",
+      p.sent == ["leave_blend"] * 2 and len(result["sent"]) == 1 and result["alarms"] == [], logs)
+p = FailedSend(left, rest, sim={"ok": True, "auth": [], "error": None, "withdraw_collateral": True})
+result, logs = run(p)
+check("watch fetches the rest again at once after a failed send",
+      p.sent == ["leave_blend"] * 2 and len(result["sent"]) == 1 and result["alarms"] == [], logs)
+p = FailedSend(auction=on_sale, again={"ok": True, "auth": ["buyer"], "error": None, "withdraw_collateral": False})
+result, logs = run(p)
+check("watch does not send again when the exit closed after a failed send",
+      p.sent == ["leave_blend"] and result["sent"] == [] and "send failed" in logs, logs)
+
 def cut(user):
     raise watch.ChainError("network", "connection refused")
 result, logs = run(Pass(auction=cut))
@@ -974,7 +1000,8 @@ try:
     sent_error = ""
 except watch.ChainError as error:
     sent_error = str(error)
-check("a failed send reports the error, not only its progress lines", "submission timeout" in sent_error, sent_error)
+check("a failed send reports the transaction and the error, not its progress lines or tail",
+      "2d0e" in sent_error and "submission failed" in sent_error and "TxFailed" in sent_error, sent_error)
 
 tries = []
 real_run = chain._run
