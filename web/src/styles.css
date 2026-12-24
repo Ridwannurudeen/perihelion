@@ -1195,6 +1195,14 @@ a {
   min-width: 0;
 }
 
+/* Picking a loan low in a long list keeps its story in view beside it. */
+@media (min-width: 901px) {
+  .public-story {
+    position: sticky;
+    top: 92px;
+  }
+}
+
 .public-story.panel {
   padding: 22px 24px;
 }
@@ -1252,7 +1260,8 @@ a {
   padding: 8px 0;
 }
 
-.public-story .loan-step-key {
+.public-story .loan-step-key,
+.public-story .loan-step-key:last-child {
   padding: 8px 12px;
 }
 
