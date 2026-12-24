@@ -1,6 +1,6 @@
 # Quote-loans data for the paid buyer table
 
-The [loan evidence file](loan-evidence.md) (`deployments/loan-evidence.json`) carries the paid
+The [loan evidence file](loan-evidence.md) carries the paid
 buyer results in its top-level `quoteLoans` field. `scripts/export_quote_loans.py`
 writes this shape from a finished run after comparing every transaction with
 the network. `export-evidence --quote <run>` in `keeper/` takes it into the
