@@ -1760,11 +1760,9 @@ export async function verifyRunRecord(
       bidderMovements !== null &&
         noteWithdrawEvent &&
         recordedNoteWithdrawn !== null &&
-        recordedNoteWithdrawn > 0n &&
-        bidder?.gatedAuthorizedWhileHolding === false &&
-        bidder?.gatedBalanceWhileHolding === "0",
+        recordedNoteWithdrawn > 0n,
       bidderMovements ? "archived" : "unavailable",
-      `bidder withdrawal Blend withdraw_collateral NOTE event=${noteWithdrawEvent}; recorded NOTE withdrawn=${String(recordedNoteWithdrawn)}; GATED authorized while holding=${String(bidder?.gatedAuthorizedWhileHolding)}; GATED held=${String(bidder?.gatedBalanceWhileHolding)}`,
+      `bidder withdrawal Blend withdraw_collateral NOTE event=${noteWithdrawEvent}; recorded NOTE withdrawn=${String(recordedNoteWithdrawn)}`,
     );
 
     const fillMovements = movementsOf(loanB.bidderFillTx);
@@ -1799,6 +1797,153 @@ export async function verifyRunRecord(
     );
   } else {
     add("loan_b_buyer_cap", false, "unavailable", "run record has no loanB section");
+  }
+
+  // Each recorded loan transaction is the call, sender and order its label says.
+  if (loanA && loanB) {
+    const { cover, gated, note, oracle, pool, usdc, issuerController } = record.contracts;
+    const bidderAddress = loanB.bidder?.address;
+    const authorizes = (hash: string | undefined, holder: string | undefined): boolean =>
+      (eventsOf(hash) ?? []).some(
+        (event) =>
+          event.contract === gated &&
+          event.name === "set_authorized" &&
+          event.topics[1] === holder &&
+          event.data === true,
+      );
+    const returns = (hash: string | undefined, escrow: string): boolean =>
+      hash !== undefined && decodeReceipt(hash)?.returnValue === escrow;
+    const requests = (args: unknown[], type: number, address: string): boolean =>
+      Array.isArray(args[3]) &&
+      (args[3] as Array<{ request_type?: unknown; address?: unknown }>).some(
+        (request) => request.request_type === type && request.address === address,
+      );
+    const problems: string[] = [];
+    const missing: string[] = [];
+    const checkCall = (
+      name: string,
+      hash: string | undefined,
+      sender: string | null | undefined,
+      contract: string | undefined,
+      functionName: string,
+      matches: (args: unknown[]) => boolean = () => true,
+    ): void => {
+      const envelope = hash === undefined ? undefined : receipts.get(hash)?.envelopeXdr;
+      if (!envelope) {
+        missing.push(`${name}: no receipt for ${String(hash)}`);
+        return;
+      }
+      const calls = decodeContractInvocations(envelope) ?? [];
+      const call = calls[0];
+      if (
+        calls.length !== 1 ||
+        contract === undefined ||
+        call.contractId !== contract ||
+        call.functionName !== functionName ||
+        !matches(call.args)
+      ) {
+        problems.push(`${name}: ${hash} is not the expected ${functionName} call on ${String(contract)}`);
+      }
+      const source = decodeEnvelopeSource(envelope, networkPassphrase);
+      if (sender !== null && source !== sender) {
+        problems.push(`${name}: sent by ${String(source)}, expected ${String(sender)}`);
+      }
+    };
+    for (const [name, loan] of [["loan A", loanA], ["loan B", loanB]] as const) {
+      checkCall(`${name} open`, loan.openTx, buyerAddress, cover, "open_loan", () =>
+        returns(loan.openTx, loan.escrow),
+      );
+      checkCall(
+        `${name} authorize escrow`,
+        loan.authorizeEscrowTx,
+        buyerAddress,
+        issuerController,
+        "authorize_escrow",
+        (args) =>
+          args[0] === cover &&
+          args[1] === loan.escrow &&
+          authorizes(loan.authorizeEscrowTx, loan.escrow),
+      );
+      checkCall(`${name} borrow`, loan.openBorrowTx, borrowerAddress, loan.escrow, "open");
+    }
+    checkCall("loan A repay", loanA.repayTx, borrowerAddress, loanA.escrow, "repay");
+    // The run record does not name the account that sends the price and auction calls.
+    checkCall(
+      "price drop",
+      loanB.priceDropTx,
+      null,
+      oracle,
+      "set_price_stable",
+      ([prices]) =>
+        Array.isArray(prices) && prices.length === 2 && BigInt(prices[1]) < BigInt(prices[0]),
+    );
+    checkCall("auction", loanB.newAuctionTx, null, pool, "new_auction", (args) =>
+      args[0] === 0 && args[1] === loanB.escrow,
+    );
+    checkCall("bidder supply", loanB.bidderSupplyTx, bidderAddress, pool, "submit", (args) =>
+      requests(args, 2, usdc),
+    );
+    checkCall("bidder fill", loanB.bidderFillTx, bidderAddress, pool, "submit", (args) =>
+      requests(args, 6, loanB.escrow),
+    );
+    checkCall("claim", loanB.buyerClaimTx, buyerAddress, loanB.escrow, "claim");
+    checkCall(
+      "register redeemer",
+      loanB.bidder?.registerTx,
+      bidderAddress,
+      cover,
+      "register_redeemer",
+      (args) => args[0] === bidderAddress,
+    );
+    checkCall("bidder withdraw", loanB.bidder?.repayWithdrawTx, bidderAddress, pool, "submit", (args) =>
+      requests(args, 3, note),
+    );
+    if (!loanB.bidder?.authorizeTx || !receipts.has(loanB.bidder.authorizeTx)) {
+      missing.push(`authorize bidder: no receipt for ${String(loanB.bidder?.authorizeTx)}`);
+    } else if (!authorizes(loanB.bidder.authorizeTx, bidderAddress)) {
+      problems.push(`authorize bidder: ${loanB.bidder.authorizeTx} does not authorize the bidder on GATED`);
+    }
+    const sequences: Array<Array<[string, string | undefined]>> = [
+      [
+        ["loan A open", loanA.openTx],
+        ["loan A authorize escrow", loanA.authorizeEscrowTx],
+        ["loan A borrow", loanA.openBorrowTx],
+        ["loan A repay", loanA.repayTx],
+      ],
+      [
+        ["loan B open", loanB.openTx],
+        ["loan B authorize escrow", loanB.authorizeEscrowTx],
+        ["loan B borrow", loanB.openBorrowTx],
+        ["price drop", loanB.priceDropTx],
+        ["auction", loanB.newAuctionTx],
+        ["bidder supply", loanB.bidderSupplyTx],
+        ["bidder fill", loanB.bidderFillTx],
+        ["settle", loanB.settleTx],
+        ["claim", loanB.buyerClaimTx],
+        ["authorize bidder", loanB.bidder?.authorizeTx],
+        ["register redeemer", loanB.bidder?.registerTx],
+        ["bidder withdraw", loanB.bidder?.repayWithdrawTx],
+      ],
+    ];
+    for (const sequence of sequences) {
+      for (let index = 1; index < sequence.length; index += 1) {
+        const [earlierName, earlierHash] = sequence[index - 1];
+        const [laterName, laterHash] = sequence[index];
+        const earlier = receipts.get(String(earlierHash))?.ledger;
+        const later = receipts.get(String(laterHash))?.ledger;
+        if (earlier !== undefined && later !== undefined && earlier >= later) {
+          problems.push(`${laterName} at ledger ${later} is not after ${earlierName} at ledger ${earlier}`);
+        }
+      }
+    }
+    add(
+      "loan_steps",
+      problems.length === 0 && missing.length === 0,
+      missing.length === 0 ? "archived" : "unavailable",
+      problems.length === 0 && missing.length === 0
+        ? "every recorded loan transaction is the call its label names, from the recorded sender and in order; the buyer authorized both escrows through the issuer controller, and the bidder was authorized on GATED only after its auction fill"
+        : [...problems, ...missing].slice(0, 6).join("; "),
+    );
   }
 
   // 5. Redemption request: event from the selected cover, burn, holder, ready ledger.

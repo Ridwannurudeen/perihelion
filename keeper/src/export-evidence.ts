@@ -510,15 +510,12 @@ export function buildEvidence(
         `cannot build verified evidence: loanB.bidder.noteWithdrawn ${String(bidder?.noteWithdrawn)} does not match archived withdraw_collateral NOTE amount ${withdrawnNote.toString()}`,
       );
     }
-    const bidderGatedPhrase =
-      bidder?.gatedAuthorizedWhileHolding === false
-        ? "while not authorized for GATED"
-        : "while authorized for GATED";
+    sourceOf(report, "loan_steps");
     addCell(
       cellsB,
       "bidderPosition",
       observation(
-        `The bidder seized ${bSeized} of collateral and withdrew ${bWithdrawn} ${bidderGatedPhrase} and holding ${bBidderGated}.`,
+        `The bidder seized ${bSeized} of collateral while not authorized for GATED and holding ${bBidderGated}. The issuer then authorized it, and it withdrew ${bWithdrawn}.`,
         bidderCellSource,
       ),
     );
@@ -629,16 +626,9 @@ export function buildEvidence(
     checkOk("contract_identities")
       ? `Deployed live. Cover ${record.contracts.cover} and governor ${record.contracts.governor} are deployed, and every recorded wasm hash matches the live contracts.`
       : null;
-  const authorizationTxCount = [loanA.authorizeEscrowTx, loanB.authorizeEscrowTx].filter(
-    (tx): tx is string => typeof tx === "string" && TX_HASH.test(tx),
-  ).length;
   const authorizationState =
-    loanAOpened && loanBOpened
-      ? `Authorized. The issuer authorized the cover and both loan escrows on GATED before origination${
-          authorizationTxCount > 0
-            ? `, with ${authorizationTxCount} authorization transactions recorded`
-            : ""
-        }.`
+    loanAOpened && loanBOpened && checkOk("loan_steps")
+      ? "Authorized. The issuer approved the cover through its controller. The buyer then authorized both loan escrows on GATED through that controller, with no issuer signature per loan."
       : null;
   const loanBExit = liquidationOk || settlementOk;
   const originationState =

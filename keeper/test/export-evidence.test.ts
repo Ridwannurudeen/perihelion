@@ -33,7 +33,10 @@ import {
   type VerificationSource,
   type VerifyDeps,
 } from "../src/verify-demo";
+import { demoStepEnvelopes } from "./demo-steps";
 
+const CONTROLLER = StrKey.encodeContract(Buffer.alloc(32, 7));
+const ORACLE = StrKey.encodeContract(Buffer.alloc(32, 8));
 const PASS = "Standalone Network ; February 2017";
 const COVER = "CBLWHIFZLL7ZCVN2BKLGCBFH6MSV5NKOL2X43B65OLEJ67YIVZC4IWXR";
 const POOL = "CATFCKNXIRR7YRHXDT57BE2VXRJMK347VPC7BXVCASVBSGB67RUZEBLV";
@@ -96,6 +99,14 @@ function assetAmountMap(asset: string, amount: bigint): xdr.ScVal {
   ]);
 }
 
+function authorizedEvent(holder: string): EventSpec {
+  return {
+    contract: GATED,
+    topics: ["set_authorized", holder],
+    data: xdr.ScVal.scvBool(true),
+  };
+}
+
 function contractEvent(spec: EventSpec): xdr.ContractEvent {
   const topics = spec.topics.map((topic, index) => {
     if (index === 0) return xdr.ScVal.scvSymbol(String(topic));
@@ -113,7 +124,7 @@ function contractEvent(spec: EventSpec): xdr.ContractEvent {
   });
 }
 
-function metaXdr(events: EventSpec[], removals: RemovalSpec[] = []): string {
+function metaXdr(events: EventSpec[], removals: RemovalSpec[] = [], returned?: string): string {
   const wrapped = events.map(
     (spec) =>
       new xdr.TransactionEvent({
@@ -139,7 +150,13 @@ function metaXdr(events: EventSpec[], removals: RemovalSpec[] = []): string {
       txChangesBefore: [],
       operations: [],
       txChangesAfter: changes,
-      sorobanMeta: null,
+      sorobanMeta:
+        returned === undefined
+          ? null
+          : new xdr.SorobanTransactionMetaV2({
+              ext: new xdr.SorobanTransactionMetaExt(0),
+              returnValue: new Address(returned).toScVal(),
+            }),
       events: wrapped,
       diagnosticEvents: [],
     }),
@@ -182,11 +199,20 @@ function envelopeHash(envelopeXdr: string): string {
 
 const TX_LABELS = [
   "aOpen",
+  "aAuthorize",
+  "aBorrow",
   "aRepay",
   "bOpen",
+  "bAuthorize",
+  "bBorrow",
+  "priceDrop",
+  "auction",
+  "bidderSupply",
   "bFill",
   "bSettle",
   "bClaim",
+  "bidderAuthorize",
+  "bidderRegister",
   "bidderWithdraw",
   "request",
   "complete",
@@ -195,13 +221,21 @@ const TX_LABELS = [
 type TxLabel = (typeof TX_LABELS)[number];
 
 const ENVELOPES: Record<TxLabel, string> = {
-  aOpen: paymentEnvelope(BUYER, "aOpen"),
-  aRepay: paymentEnvelope(BORROWER, "aRepay"),
-  bOpen: paymentEnvelope(BUYER, "bOpen"),
-  bFill: paymentEnvelope(OUTSIDER, "bFill"),
+  ...demoStepEnvelopes(PASS, {
+    buyer: BUYER,
+    borrower: BORROWER,
+    bidder: OUTSIDER,
+    admin: ADMIN,
+    cover: COVER,
+    controller: CONTROLLER,
+    oracle: ORACLE,
+    pool: POOL,
+    usdc: USDC,
+    note: NOTE,
+    escrowA: ESCROW_A,
+    escrowB: ESCROW_B,
+  }),
   bSettle: REAL_SETTLE_RECEIPT.envelopeXdr ?? "",
-  bClaim: paymentEnvelope(BUYER, "bClaim"),
-  bidderWithdraw: paymentEnvelope(OUTSIDER, "bidderWithdraw"),
   request: paymentEnvelope(OUTSIDER, "request"),
   complete: paymentEnvelope(ADMIN, "complete"),
 };
@@ -230,6 +264,8 @@ function baseRecord(): RunRecord {
       pool: POOL,
       cover: COVER,
       governor: GOVERNOR,
+      issuerController: CONTROLLER,
+      oracle: ORACLE,
       gated: GATED,
       usdc: USDC,
       note: NOTE,
@@ -254,6 +290,8 @@ function baseRecord(): RunRecord {
       collateral: String(20n * USDC_UNIT),
       borrow: String(17n * USDC_UNIT),
       openTx: hash("aOpen"),
+      authorizeEscrowTx: hash("aAuthorize"),
+      openBorrowTx: hash("aBorrow"),
       repayTx: hash("aRepay"),
       borrowerDebtBeforeRepay: String(17n * USDC_UNIT),
       borrowerRepayMax: String(18n * USDC_UNIT),
@@ -277,7 +315,11 @@ function baseRecord(): RunRecord {
       collateral: String(20n * USDC_UNIT),
       borrow: String(17n * USDC_UNIT),
       openTx: hash("bOpen"),
-      openBorrowTx: hash("bOpen"),
+      authorizeEscrowTx: hash("bAuthorize"),
+      openBorrowTx: hash("bBorrow"),
+      priceDropTx: hash("priceDrop"),
+      newAuctionTx: hash("auction"),
+      bidderSupplyTx: hash("bidderSupply"),
       bidderFillTx: hash("bFill"),
       escrowKept: String(10n * USDC_UNIT),
       escrowDebtBeforeSettle: String(17n * USDC_UNIT),
@@ -297,6 +339,8 @@ function baseRecord(): RunRecord {
       buyerCost: String(8n * USDC_UNIT),
       bidder: {
         address: OUTSIDER,
+        authorizeTx: hash("bidderAuthorize"),
+        registerTx: hash("bidderRegister"),
         repayWithdrawTx: hash("bidderWithdraw"),
         noteCollateralSeized: String(10n * USDC_UNIT),
         noteWithdrawn: String(10n * USDC_UNIT),
@@ -343,17 +387,28 @@ function receiptsFor(
 ): Map<string, ArchivedReceipt> {
   const ledgers: Record<TxLabel, number> = {
     aOpen: 10,
+    aAuthorize: 11,
+    aBorrow: 12,
     aRepay: 20,
     bOpen: 30,
+    bAuthorize: 31,
+    bBorrow: 32,
+    priceDrop: 33,
+    auction: 34,
+    bidderSupply: 35,
     bFill: 40,
     bSettle: 50,
     bClaim: 60,
+    bidderAuthorize: 61,
+    bidderRegister: 62,
     bidderWithdraw: 70,
     request: 100,
     complete: 17_400,
   };
   const events: Record<TxLabel, EventSpec[]> = {
-    aOpen: [
+    aOpen: [],
+    aAuthorize: [authorizedEvent(ESCROW_A)],
+    aBorrow: [
       tokenEvent(GATED, "transfer", 20n * USDC_UNIT, BORROWER, ESCROW_A),
       { contract: POOL, topics: ["supply_collateral", NOTE, ESCROW_A], data: nativeToScVal(1n, { type: "i128" }) },
       tokenEvent(USDC, "transfer", 17n * USDC_UNIT, POOL, BORROWER),
@@ -363,7 +418,14 @@ function receiptsFor(
       { contract: POOL, topics: ["withdraw_collateral", NOTE, ESCROW_A], data: nativeToScVal(1n, { type: "i128" }) },
       tokenEvent(USDC, "transfer", 20n * USDC_UNIT, ESCROW_A, BUYER),
     ],
-    bOpen: [
+    bOpen: [],
+    bAuthorize: [authorizedEvent(ESCROW_B)],
+    priceDrop: [],
+    auction: [],
+    bidderSupply: [],
+    bidderAuthorize: [authorizedEvent(OUTSIDER)],
+    bidderRegister: [],
+    bBorrow: [
       tokenEvent(GATED, "transfer", 20n * USDC_UNIT, BORROWER, ESCROW_B),
       { contract: POOL, topics: ["supply_collateral", NOTE, ESCROW_B], data: nativeToScVal(1n, { type: "i128" }) },
       tokenEvent(USDC, "transfer", 17n * USDC_UNIT, POOL, BORROWER),
@@ -429,13 +491,14 @@ function receiptsFor(
       },
     ],
   };
+  const returned: Partial<Record<TxLabel, string>> = { aOpen: ESCROW_A, bOpen: ESCROW_B };
   const receipts = new Map<string, ArchivedReceipt>();
   for (const tx of record.txs ?? []) {
     const name = TX_LABELS.find((label) => hash(label) === tx.hash);
     if (!name) continue;
     const receipt: ArchivedReceipt =
       name === "bSettle"
-        ? { ...REAL_SETTLE_RECEIPT, hash: tx.hash }
+        ? { ...REAL_SETTLE_RECEIPT, hash: tx.hash, ledger: ledgers[name] }
         : {
             hash: tx.hash,
             status: "SUCCESS",
@@ -446,6 +509,7 @@ function receiptsFor(
             resultMetaXdr: metaXdr(
               options.events?.[name] ?? events[name] ?? [],
               options.omitRedeemRemoval && name === "complete" ? [] : (removals[name] ?? []),
+              returned[name],
             ),
           };
     receipts.set(tx.hash, receipt);
@@ -973,6 +1037,19 @@ describe("verify-demo evidence export", () => {
     expect(errors.join("\n")).toContain("buyerReserveReturned");
   });
 
+  it("says who approved the cover and who authorized the escrows", async () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-authorization-"));
+    const runsDir = path.join(tempDir, "runs");
+    const out = path.join(tempDir, "evidence.json");
+    writeRunFixture(runsDir, baseRecord());
+
+    const result = await runExportCli(exportArgs(runsDir, out), context(runsDir, out));
+    expect(result.exitCode).toBe(0);
+    expect(result.evidence?.states.authorization).toBe(
+      "Authorized. The issuer approved the cover through its controller. The buyer then authorized both loan escrows on GATED through that controller, with no issuer signature per loan.",
+    );
+  });
+
   it("exports the bidder NOTE amounts when they match the archived receipt events", async () => {
     tempDir = mkdtempSync(path.join(tmpdir(), "export-evidence-bidder-match-"));
     const runsDir = path.join(tempDir, "runs");
@@ -983,7 +1060,7 @@ describe("verify-demo evidence export", () => {
     expect(result.exitCode).toBe(0);
     expect(result.evidence?.loans.B.cells.bidderPosition).toEqual({
       display:
-        "The bidder seized 10 NOTE of collateral and withdrew 10 NOTE while not authorized for GATED and holding 0 GATED.",
+        "The bidder seized 10 NOTE of collateral while not authorized for GATED and holding 0 GATED. The issuer then authorized it, and it withdrew 10 NOTE.",
       verification: "archived",
     });
   });
