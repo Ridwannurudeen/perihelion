@@ -9,11 +9,15 @@
 //! After a takeover the buyer must receive its shares by a fixed time. If the
 //! escrow cannot send them by then, because they are frozen or were taken
 //! back, the guarantee held here pays the buyer's cost instead and the claim
-//! on those shares passes to the guarantor. The guarantee needs no price.
+//! on those shares passes to the guarantor. What it pays needs no price. If no
+//! price came by then, everything is one day later.
+//!
+//! Other loans in the pool can cost the buyer its cash. `leave_blend` takes
+//! this loan out of Blend first, and the loan goes on.
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
-    panic_with_error, token, vec, Address, Env, IntoVal, Symbol, Vec,
+    panic_with_error, token, vec, Address, Env, IntoVal, Map, Symbol, TryFromVal, Val, Vec,
 };
 
 mod blend {
@@ -38,8 +42,14 @@ const MIN_RESERVE_BPS: i128 = 11_500;
 const MAX: i128 = 1_000_000_000_000_000_000;
 /// Longest grace and delivery time.
 const MAX_WAIT: u64 = 365 * DAY;
-/// `guarded-feed::Status::BelowBand`.
+/// Time after the delivery deadline in which a buyer whose own account cannot
+/// take the shares still has the guarantee.
+const RECEIVE_WAIT: u64 = 30 * DAY;
+/// `guarded-feed::Status`.
 const BELOW_BAND: u32 = 3;
+const ABOVE_BAND: u32 = 4;
+/// Blend's pool status from which it no longer lends.
+const POOL_ON_ICE: u32 = 2;
 const TTL_THRESHOLD: u32 = 30 * 17_280;
 const TTL_EXTEND_TO: u32 = 90 * 17_280;
 
@@ -74,6 +84,9 @@ pub trait Oracle {
     fn lastprice(e: Env, asset: Asset) -> Option<PriceData>;
     fn decimals(e: Env) -> u32;
     fn status(e: Env, asset: Address) -> u32;
+    fn first_price(e: Env, asset: Address) -> Option<i128>;
+    /// `guarded-feed::Rule`, of which only the band and the age are read here.
+    fn rule(e: Env, asset: Address) -> Option<Map<Symbol, Val>>;
 }
 
 /// Fixed by the factory for every loan in the market.
@@ -137,8 +150,14 @@ pub struct State {
     /// The escrow's Blend collateral and debt at opening, in Blend's units.
     pub supplied: i128,
     pub borrowed: i128,
+    /// The borrower's debt and what the buyer's cash had grown to when the
+    /// loan left Blend, or zero.
+    pub left_owed: i128,
+    pub left_grown: i128,
     pub opening_price: i128,
     pub closed: u64,
+    /// The edge of the feed's band last seen crossed after closing, or zero.
+    pub band_edge: i128,
     pub buyer_prepaid: i128,
     pub guarantor_prepaid: i128,
     /// Buyer cash used by a takeover, after the deposit and unused pay.
@@ -185,6 +204,15 @@ pub struct Repaid {
     pub guarantor_pay: i128,
 }
 
+/// The loan goes on outside Blend with a debt that stands still.
+#[contractevent(topics = ["standby_left_blend"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LeftBlend {
+    #[topic]
+    pub borrower: Address,
+    pub debt: i128,
+}
+
 /// Closed from the buyer's cash.
 #[contractevent(topics = ["standby_closed"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -196,7 +224,6 @@ pub struct Closed {
     pub guarantor_pay: i128,
 }
 
-/// The price is the smallest unit when the feed was below its band.
 #[contractevent(topics = ["shares_split"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Split {
@@ -275,9 +302,17 @@ fn position(e: &Env, m: &Market, s: &State) -> Position {
     let d = p.liabilities.get(r.config.index).unwrap_or(0);
     let b = p.collateral.get(r.config.index).unwrap_or(0);
     let coll = b * r.data.b_rate / SCALAR_12;
+    let (owed, grown) = if s.left_owed > 0 {
+        (s.left_owed, s.left_grown)
+    } else {
+        (
+            ceil_div(s.borrowed * r.data.d_rate, SCALAR_12),
+            s.supplied * r.data.b_rate / SCALAR_12,
+        )
+    };
     Position {
-        owed: ceil_div(s.borrowed * r.data.d_rate, SCALAR_12),
-        grown: s.supplied * r.data.b_rate / SCALAR_12,
+        owed,
+        grown,
         debt: ceil_div(d * r.data.d_rate, SCALAR_12),
         coll,
         other_debt: ceil_div((r.data.d_supply - d) * r.data.d_rate, SCALAR_12),
@@ -350,12 +385,40 @@ fn price(e: &Env, m: &Market) -> Option<(i128, u64)> {
     (age <= DAY && scaled > 0 && scaled <= MAX).then_some((scaled, p.timestamp))
 }
 
+/// The edge of the feed's band, in the units of `price`, while the feed says
+/// the price is past it. Computed as the feed does. The feed does not say when
+/// it read such a price, only that it was within `max_age`, so nothing counts
+/// until every reading from before `closed` is too old.
+fn band_edge(e: &Env, m: &Market, closed: u64) -> Option<i128> {
+    let o = OracleClient::new(e, &m.oracle);
+    let status = o.try_status(&m.shares).ok()?.ok()?;
+    if status != BELOW_BAND && status != ABOVE_BAND {
+        return None;
+    }
+    let rule = o.try_rule(&m.shares).ok()?.ok()??;
+    let max_age = u64::try_from_val(e, &rule.get(Symbol::new(e, "max_age"))?).ok()?;
+    if e.ledger().timestamp() <= closed.checked_add(max_age)? {
+        return None;
+    }
+    let limit = |name| u32::try_from_val(e, &rule.get(Symbol::new(e, name))?).ok();
+    let bps = if status == BELOW_BAND {
+        BPS.checked_sub(limit("max_fall_bps")? as i128)?
+    } else {
+        BPS + limit("max_rise_bps")? as i128
+    };
+    let first = o.try_first_price(&m.shares).ok()?.ok()??;
+    let unit = 10i128.checked_pow(o.try_decimals().ok()?.ok()?)?;
+    let edge = (first / BPS).checked_mul(bps)?.checked_mul(SCALAR_7)? / unit;
+    (1..=MAX).contains(&edge).then_some(edge)
+}
+
 /// Pay earned so far by the buyer, on top of Blend's interest, and by the
-/// guarantor. Neither can exceed what the borrower prepaid.
+/// guarantor. Neither can exceed what the borrower prepaid, and a loss in the
+/// pool is not made good out of it.
 fn earned(e: &Env, t: &Terms, s: &State, interest: i128) -> (i128, i128) {
     let time = e.ledger().timestamp().min(t.due + t.grace) - s.opened;
     (
-        (pay_for(t.loan, t.buyer_rate_bps, time) - interest).clamp(0, s.buyer_prepaid),
+        (pay_for(t.loan, t.buyer_rate_bps, time) - interest.max(0)).clamp(0, s.buyer_prepaid),
         pay_for(t.guarantee, t.guarantor_rate_bps, time).min(s.guarantor_prepaid),
     )
 }
@@ -404,8 +467,11 @@ impl StandbyEscrow {
             opened: 0,
             supplied: 0,
             borrowed: 0,
+            left_owed: 0,
+            left_grown: 0,
             opening_price: 0,
             closed: 0,
+            band_edge: 0,
             buyer_prepaid: 0,
             guarantor_prepaid: 0,
             cost: 0,
@@ -541,9 +607,56 @@ impl StandbyEscrow {
         save(&e, &s);
     }
 
+    /// Repay Blend out of the buyer's cash and keep what is left of it here.
+    /// The loan goes on: the borrower owes the same, without further interest,
+    /// and the buyer and the guarantor earn their agreed pay.
+    ///
+    /// The buyer may do this at any time, and anyone while the pool is a risk
+    /// to the buyer: it is on ice or frozen, interest has almost used up the
+    /// cash cushion, Blend is auctioning `debtor`'s position, or `debtor` owes
+    /// it cash without any collateral. That is how Blend's backstop looks after
+    /// a default, before the loss is spread over the lenders. For the other
+    /// reasons `debtor` can be any address.
+    ///
+    /// If the pool lacks cash, part of the buyer's stays behind. Anyone may
+    /// call again, until all of it is here.
+    pub fn leave_blend(e: Env, debtor: Address) {
+        let (m, t, mut s) = load(&e);
+        let p = position(&e, &m, &s);
+        let left = s.left_owed > 0;
+        if s.status != Status::Open || left && p.coll == 0 {
+            panic_with_error!(&e, Error::WrongState);
+        }
+        let pool = PoolClient::new(&e, &m.pool);
+        let d = pool.get_positions(&debtor);
+        let defaulted = d.collateral.is_empty() && !d.liabilities.is_empty();
+        let on_sale = pool.try_get_auction(&0, &debtor).is_ok_and(|a| a.is_ok());
+        if !left
+            && !defaulted
+            && !on_sale
+            && p.weighted * 100 >= p.debt * 102
+            && pool.get_config().status < POOL_ON_ICE
+        {
+            t.buyer.require_auth();
+        }
+        let cash = token::Client::new(&e, &m.cash).balance(&e.current_contract_address());
+        exit(&e, &m, &p, cash - s.guarantee_left);
+        if left {
+            return;
+        }
+        s.left_owed = p.owed;
+        s.left_grown = p.grown;
+        save(&e, &s);
+        LeftBlend {
+            borrower: t.borrower,
+            debt: p.owed,
+        }
+        .publish(&e);
+    }
+
     /// Close the loan from the buyer's cash. Anyone may call it, unsigned,
-    /// once the grace time is over, shares are missing, the price reached the
-    /// trigger or the cash cushion is nearly used up.
+    /// once the grace time is over, shares are missing or the price reached
+    /// the trigger. A thin cash cushion is a case for `leave_blend` instead.
     pub fn settle(e: Env) {
         let (m, t, mut s) = load(&e);
         if s.status != Status::Open {
@@ -555,7 +668,6 @@ impl StandbyEscrow {
         let now = e.ledger().timestamp();
         if now < t.due + t.grace
             && held >= t.collateral
-            && p.weighted * 100 >= p.debt * 101
             && !price(&e, &m)
                 .is_some_and(|(q, _)| p.owed * BPS >= t.collateral * q / SCALAR_7 * m.trigger_bps)
         {
@@ -585,27 +697,37 @@ impl StandbyEscrow {
     /// Anyone may call it, as often as needed.
     ///
     /// The split uses a price published after closing, so the price that
-    /// closed a loan early never also divides its shares. If none comes
-    /// in time, the opening price is used, or, when the feed says the price is
-    /// below its band, the buyer gets every share.
+    /// closed a loan early never also divides its shares. While the feed says
+    /// the price left its band, a call before the deadline only records that,
+    /// and a call after it uses the edge of the band. With neither, the split
+    /// waits one more day and then uses the recorded edge, or without a record
+    /// the opening price: every daily price then had its chance, and a caller
+    /// that hides the feed from this contract cannot decide the split at the
+    /// deadline.
     pub fn finish(e: Env) {
         let (m, t, mut s) = load(&e);
         if s.status != Status::TakenOver {
             panic_with_error!(&e, Error::WrongState);
         }
-        let late = e.ledger().timestamp() >= s.closed + t.deliver_within;
+        let now = e.ledger().timestamp();
+        let deadline = s.closed + t.deliver_within;
+        let late = now >= deadline;
         if s.buyer_shares == 0 {
             let p = match price(&e, &m) {
                 Some((p, at)) if at > s.closed => p,
-                _ if !late => panic_with_error!(&e, Error::NoPrice),
                 _ => {
-                    let below = OracleClient::new(&e, &m.oracle)
-                        .try_status(&m.shares)
-                        .is_ok_and(|r| r == Ok(BELOW_BAND));
-                    if below {
-                        1
-                    } else {
+                    let seen = band_edge(&e, &m, s.closed);
+                    s.band_edge = seen.unwrap_or(s.band_edge);
+                    let waited = now >= deadline + DAY;
+                    if s.band_edge > 0 && (waited || late && seen.is_some()) {
+                        s.band_edge
+                    } else if waited {
                         s.opening_price
+                    } else if seen.is_some() {
+                        save(&e, &s);
+                        return;
+                    } else {
+                        panic_with_error!(&e, Error::NoPrice)
                     }
                 }
             };
@@ -654,9 +776,11 @@ impl StandbyEscrow {
                 }
                 .publish(&e);
             }
-            // The shares are here and only the receiver's own account refuses
-            // them. If the issuer is the one blocking the receiver, wait.
-            if ready > 0 && !matches!(issuer.try_authorized(&s.receiver), Ok(Ok(false))) {
+            // The shares are here and the receiver's account cannot take them.
+            // The issuer's block looks like the buyer's own reopened line, so
+            // paying would let a buyer sell bad shares at cost. The buyer has
+            // time to name another receiver, then the guarantor is free.
+            if ready > 0 && now >= deadline + RECEIVE_WAIT {
                 release(&e, &t, &mut s);
             }
         }
@@ -668,10 +792,14 @@ impl StandbyEscrow {
 
     /// The buyer names another address to receive the shares. It must be
     /// approved already, or the buyer could hold up the guarantee for free.
+    /// Shares sent to this escrow would never leave again.
     pub fn set_receiver(e: Env, receiver: Address) {
         let (m, t, mut s) = load(&e);
         t.buyer.require_auth();
         check_approved(&e, &m, &receiver);
+        if receiver == e.current_contract_address() {
+            panic_with_error!(&e, Error::NotApproved);
+        }
         s.receiver = receiver;
         save(&e, &s);
     }
@@ -718,11 +846,13 @@ impl StandbyEscrow {
         {
             s.guarantor_left -= to_guarantor;
         }
-        let to_borrower = (shares.balance(&me) - s.buyer_left - s.guarantor_left)
-            .max(0)
-            .min(s.borrower_left);
-        if to_borrower > 0 && shares.try_transfer(&me, &t.borrower, &to_borrower).is_ok() {
-            s.borrower_left -= to_borrower;
+        // Once everyone's part is known, extra shares sent here are the
+        // borrower's too.
+        let divided = s.status == Status::Repaid || s.buyer_shares > 0;
+        let to_borrower = shares.balance(&me) - s.buyer_left - s.guarantor_left;
+        if divided && to_borrower > 0 && shares.try_transfer(&me, &t.borrower, &to_borrower).is_ok()
+        {
+            s.borrower_left = (s.borrower_left - to_borrower).max(0);
         }
         save(&e, &s);
     }

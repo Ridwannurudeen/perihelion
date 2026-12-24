@@ -22,9 +22,10 @@ mod factory {
 mod desk {
     soroban_sdk::contractimport!(file = "testdata/standby_desk.wasm");
 }
-/// The price-feed lane's `guarded-feed`. This file is the only link to it.
+/// The price-feed lane's reviewed `guarded-feed`, the same file as on its
+/// branch. This is the only link to it.
 mod guarded {
-    soroban_sdk::contractimport!(file = "testdata/standby_feed.wasm");
+    soroban_sdk::contractimport!(file = "testdata/guarded_feed.wasm");
 }
 use escrow::{Client as Escrow, Error, Market, State, Status, Terms};
 
@@ -465,6 +466,13 @@ fn issuer_attack(name: &str, guarantee: i128, act: impl Fn(&Solo, &Address)) -> 
         "paid before the deadline"
     );
     pass(&s, 5);
+    if name == "clawback and dead feed" {
+        // Without any price since the closing, all of this is a day later.
+        assert_eq!(x.try_finish(), Err(Ok(code(Error::NoPrice))));
+        pass(&s, DAY);
+    } else {
+        price(&s, U);
+    }
     x.finish();
     row(name, &s, &x, U, 0)
 }
@@ -525,11 +533,23 @@ fn buyer_that_cannot_receive_gets_no_guarantee() {
     unsigned_settle(&s, &x);
     price(&s, 5_000_000);
     pass(&s, 7 * DAY);
+    price(&s, 5_000_000);
+    x.finish();
+    // It has 30 days after the deadline to make room, then the guarantee ends.
+    pass(&s, 30 * DAY - 1);
+    x.finish();
+    assert_eq!(x.state().guarantee_left, 700 * U);
+    pass(&s, 1);
     x.finish();
     let st = x.state();
     assert_eq!((st.guarantee_left, st.guarantor_left), (0, 0));
     assert!(st.buyer_left > 0 && st.guarantor_cash > 700 * U);
-    // An address the issuer never approved cannot be named.
+    // An address the issuer never approved cannot be named, nor can the
+    // escrow itself: shares sent there would never leave again.
+    assert_eq!(
+        x.try_set_receiver(&x.address),
+        Err(Ok(code(Error::NotApproved)))
+    );
     assert_eq!(
         x.try_set_receiver(&Address::generate(&f.env)),
         Err(Ok(code(Error::NotApproved)))
@@ -748,8 +768,11 @@ mod on_the_guarded_feed {
         assert!(refused(s, &t, 1));
         pass(s, 30 * DAY);
         unsigned_settle(s, &x);
-        // The feed is still dead at the delivery deadline: the opening price.
-        pass(s, 7 * DAY);
+        // The feed is still dead a day after the delivery deadline, so every
+        // daily price had its chance: the opening price.
+        pass(s, 8 * DAY - 1);
+        assert_eq!(x.try_finish(), Err(Ok(code(Error::NoPrice))));
+        pass(s, 1);
         x.finish();
         let st = x.state();
         assert_eq!(st.buyer_left, 0);
@@ -774,13 +797,30 @@ mod on_the_guarded_feed {
         }
     }
 
-    /// Known limit. From 98 calls deep inside other contracts the feed cannot
-    /// reach its source and answers "no price". Before the deadline `finish`
-    /// then fails with `NoPrice`. After it, the caller gets the opening price although a newer one
-    /// exists. Whoever would lose by that has the whole delivery time to call
-    /// `finish` first.
+    /// The band's edge in the escrow's seven decimals.
+    fn edge(l: &Live, bps: i128) -> i128 {
+        let first = l.feed.first_price(&l.s.c.f.gated.id).unwrap();
+        first / 10_000 * bps / 10_000_000
+    }
+    fn part_at(x: &Escrow, price: i128) -> i128 {
+        let st = x.state();
+        ((st.cost + st.cost * 200 / 10_000) * U + price - 1) / price
+    }
+    /// 470 lent at 65% of the feed's first price, near the band's floor.
+    fn opened_low(l: &Live) -> Terms {
+        pass(&l.s, DAY);
+        l.publish(NAV * 65 / 100);
+        let mut t = terms(&l.s, 470 * U);
+        (t.loan, t.reserve, t.deposit) = (470 * U, 541 * U, 23 * U);
+        t
+    }
+
+    /// From 98 calls deep inside other contracts the feed cannot reach its
+    /// source and answers "no price". That must not hide a crash from
+    /// `finish`. Once anyone has recorded it the deep call changes nothing,
+    /// and it always has to wait one more day.
     #[test]
-    fn a_deeply_nested_finish_after_the_deadline_misses_the_price() {
+    fn a_deeply_nested_finish_does_not_hide_a_crash() {
         let deep = std::thread::Builder::new().stack_size(1 << 30);
         deep.spawn(deeply_nested_finish).unwrap().join().unwrap();
     }
@@ -796,27 +836,209 @@ mod on_the_guarded_feed {
         // so its source is one too many.
         let deep = |x: &Escrow| {
             let first = RelayClient::new(e, &chain.get_unchecked(0));
-            first.down(&chain.slice(1..DEPTH), &x.address);
+            first.try_down(&chain.slice(1..DEPTH), &x.address).is_ok()
         };
-        let loans = [0, 1].map(|n| open(s, &terms(s, 700 * U), n));
+        let loans = [0, 1, 2].map(|n| open(s, &terms(s, 700 * U), n));
         pass(s, 31 * DAY);
         for x in &loans {
             unsigned_settle(s, x);
         }
-        pass(s, DAY);
-        l.publish(NAV * 80 / 100);
-        let opening = loans[0].state().opening_price;
-        let split = |x: &Escrow| {
-            let st = x.state();
-            let owed = st.cost + st.cost * 200 / 10_000;
-            owed * U / st.buyer_shares
-        };
+        pass(s, 7 * DAY - 5);
+        l.publish(NAV / 2);
         loans[0].finish();
-        assert!((split(&loans[0]) - opening * 80 / 100).abs() < 10);
-        pass(s, 6 * DAY);
+        assert_eq!(loans[0].state().buyer_shares, 0);
+        pass(s, 5);
+        assert!(!deep(&loans[0]));
+        assert!(!deep(&loans[1]));
+        loans[1].finish();
+        pass(s, DAY - 1);
+        assert!(!deep(&loans[0]));
+        assert!(!deep(&loans[2]));
+        pass(s, 1);
+        assert!(deep(&loans[0]));
+        for x in &loans[..2] {
+            assert_eq!(x.state().buyer_shares, 1_000 * U);
+        }
+        // What is left: a crash nobody recorded for a whole day.
+        assert!(deep(&loans[2]));
+        let opening = loans[2].state().opening_price;
+        assert_eq!(loans[2].state().buyer_shares, part_at(&loans[2], opening));
+    }
+
+    #[test]
+    fn a_crash_followed_by_silence_is_not_forgotten() {
+        let l = live();
+        let s = &l.s;
+        let x = open(s, &terms(s, 700 * U), 0);
+        pass(s, 31 * DAY);
+        unsigned_settle(s, &x);
+        pass(s, DAY + 1);
+        l.publish(NAV / 2);
+        x.finish();
+        assert_eq!(x.state().buyer_shares, 0);
+        pass(s, 7 * DAY - 2);
+        assert_eq!(l.feed.status(&s.c.f.gated.id), Feed::NoPrice);
+        assert_eq!(x.try_finish(), Err(Ok(code(Error::NoPrice))));
+        pass(s, 1);
+        x.finish();
+        assert_eq!(x.state().buyer_shares, 1_000 * U);
+    }
+
+    #[test]
+    fn a_recovered_price_beats_a_recorded_crash() {
+        let l = live();
+        let s = &l.s;
+        let x = open(s, &terms(s, 700 * U), 0);
+        pass(s, 31 * DAY);
+        unsigned_settle(s, &x);
+        pass(s, DAY + 1);
+        l.publish(NAV / 2);
+        x.finish();
+        pass(s, DAY);
+        l.publish(NAV * 90 / 100);
+        x.finish();
+        assert_eq!(x.state().buyer_shares, part_at(&x, edge(&l, 9_000)));
+    }
+
+    /// Below the band is not worthless: 8% down from the opening price.
+    #[test]
+    fn below_the_band_splits_at_its_floor() {
+        let l = live();
+        let s = &l.s;
+        let x = open(s, &opened_low(&l), 0);
+        pass(s, 31 * DAY);
+        unsigned_settle(s, &x);
+        pass(s, 7 * DAY);
+        l.publish(NAV * 599 / 1_000);
+        assert_eq!(l.feed.status(&s.c.f.gated.id), Feed::BelowBand);
+        x.finish();
+        assert_eq!(x.state().buyer_shares, part_at(&x, edge(&l, 6_000)));
+        assert!(x.state().borrower_left > 250 * U);
+    }
+
+    /// The same upwards, where the opening price would cost the borrower.
+    #[test]
+    fn above_the_band_splits_at_its_ceiling() {
+        let l = live();
+        let s = &l.s;
+        let x = open(s, &opened_low(&l), 0);
+        pass(s, 31 * DAY);
+        unsigned_settle(s, &x);
+        pass(s, 7 * DAY);
+        l.publish(NAV * 12 / 10);
+        assert_eq!(l.feed.status(&s.c.f.gated.id), Feed::AboveBand);
+        x.finish();
+        assert_eq!(x.state().buyer_shares, part_at(&x, edge(&l, 11_000)));
+    }
+
+    /// A delivery time shorter than the feed's daily rhythm still waits for
+    /// the next price.
+    #[test]
+    fn a_short_delivery_time_waits_for_the_next_daily_price() {
+        let l = live();
+        let s = &l.s;
+        let mut t = terms(s, 700 * U);
+        t.deliver_within = 3_600;
+        let x = open(s, &t, 0);
+        pass(s, 31 * DAY);
+        unsigned_settle(s, &x);
+        pass(s, 3_600);
+        assert_eq!(x.try_finish(), Err(Ok(code(Error::NoPrice))));
+        pass(s, DAY / 2);
         l.publish(NAV * 80 / 100);
-        deep(&loans[1]);
-        assert!((split(&loans[1]) - opening).abs() < 10);
+        x.finish();
+        assert_eq!(x.state().buyer_shares, part_at(&x, edge(&l, 8_000)));
+    }
+
+    /// A crash read before the closing says nothing about the price after it.
+    /// The feed repeats a reading for a day, so for that long nothing outside
+    /// the band is recorded or used.
+    #[test]
+    fn a_reading_from_before_the_closing_never_divides_the_shares() {
+        for (nav, deliver) in [(NAV / 2, 3_600), (NAV * 12 / 10, 3_600), (NAV / 2, 7 * DAY)] {
+            let l = live();
+            let s = &l.s;
+            let mut t = terms(s, 700 * U);
+            t.deliver_within = deliver;
+            let x = open(s, &t, 0);
+            pass(s, 31 * DAY - 3_600);
+            l.publish(nav);
+            pass(s, 3_600);
+            unsigned_settle(s, &x);
+            for _ in 0..24 {
+                assert_eq!(x.try_finish(), Err(Ok(code(Error::NoPrice))));
+                pass(s, 3_600);
+            }
+            assert_eq!(x.state().band_edge, 0);
+            l.publish(NAV);
+            x.finish();
+            assert_eq!(x.state().buyer_shares, part_at(&x, edge(&l, 10_000)));
+        }
+    }
+
+    /// One reading below the band on day 2, four good daily prices, then a quiet
+    /// weekend over the deadline. One call on any good day divides the shares at
+    /// the good price. With none the old record does, and the borrower loses.
+    #[test]
+    fn an_old_record_decides_if_nobody_calls_on_a_good_day() {
+        for (called, percent) in [(true, 10_000), (false, 6_000)] {
+            let l = live();
+            let s = &l.s;
+            let x = open(s, &opened_low(&l), 0);
+            pass(s, 31 * DAY);
+            unsigned_settle(s, &x);
+            pass(s, DAY + 1);
+            l.publish(NAV / 2);
+            x.finish();
+            for _ in 0..4 {
+                pass(s, DAY);
+                l.publish(NAV);
+            }
+            if called {
+                x.finish();
+            }
+            pass(s, 3 * DAY + 1);
+            x.finish();
+            let got = x.state().buyer_shares;
+            assert_eq!(got, part_at(&x, edge(&l, percent)));
+            assert_eq!(got / U, if called { 437 } else { 729 });
+        }
+    }
+
+    /// Crash recorded on day 2, the price is back from day 3 on and nobody
+    /// calls. At the deadline a caller 98 contracts deep hides the live price.
+    /// The record alone decides nothing until a day later.
+    #[test]
+    fn a_deeply_nested_finish_does_not_beat_a_recovered_price() {
+        let deep = std::thread::Builder::new().stack_size(1 << 30);
+        deep.spawn(deeply_nested_after_a_recovery)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+    fn deeply_nested_after_a_recovery() {
+        let l = live();
+        let s = &l.s;
+        let e = &s.c.f.env;
+        let mut chain = soroban_sdk::Vec::new(e);
+        for _ in 0..100 {
+            chain.push_back(e.register(Relay, ()));
+        }
+        let x = open(s, &terms(s, 700 * U), 0);
+        pass(s, 31 * DAY);
+        unsigned_settle(s, &x);
+        pass(s, DAY + 5);
+        l.publish(NAV / 2);
+        x.finish();
+        assert!(x.state().band_edge > 0);
+        for _ in 0..6 {
+            pass(s, DAY);
+            l.publish(NAV * 90 / 100);
+        }
+        let first = RelayClient::new(e, &chain.get_unchecked(0));
+        assert!(first.try_down(&chain.slice(1..DEPTH), &x.address).is_err());
+        x.finish();
+        assert_eq!(x.state().buyer_shares, part_at(&x, edge(&l, 9_000)));
     }
 
     /// A band of 10% would halt before the 90% line at 0.77 is reached.
@@ -905,6 +1127,7 @@ fn each_compiled_file_exports_only_its_own_functions() {
             "__constructor",
             "debt",
             "finish",
+            "leave_blend",
             "open",
             "pay_out",
             "repay",
@@ -1044,10 +1267,14 @@ fn a_closing_never_uses_the_guarantee() {
 /// Nobody closed the loan until its own deposit no longer covers its debt,
 /// and a stranger starts a Blend auction on all of it.
 fn auctioned<'a>(s: &Solo<'a>, deposit: i128) -> (Address, Escrow<'a>) {
+    auctioned_at(s, deposit, 800)
+}
+fn auctioned_at<'a>(s: &Solo<'a>, deposit: i128, buyer_rate: i128) -> (Address, Escrow<'a>) {
     let who = stranger_borrows_to_the_limit(s);
     let mut t = terms(s, 700 * U);
     t.due += 3_000 * DAY;
     t.deposit = deposit;
+    t.buyer_rate_bps = buyer_rate;
     t.guarantor_rate_bps = 0;
     let x = open(s, &t, 0);
     let cash = vec![&s.c.f.env, s.c.f.usdc.id.clone()];
@@ -1091,10 +1318,53 @@ fn a_live_auction_in_a_stopped_pool_delays_the_close_by_500_ledgers() {
     }
 }
 
-/// With shares worth far more than the debt, the thin cushion alone lets
-/// anyone close, before Blend itself would start an auction.
+/// An outsider can delete a stale auction and start the next one before anyone
+/// closes, again and again, and `repay` waits as well. Whoever closes first
+/// after an auction went stale ends it. Leaving Blend in time prevents it.
 #[test]
-fn a_thin_cash_cushion_opens_the_close_before_an_auction_can_start() {
+fn an_auction_in_a_stopped_pool_can_be_restarted_again_and_again() {
+    for status in [2u32, 4] {
+        let s = solo();
+        let (_, x) = auctioned(&s, 100 * U);
+        s.pool.set_status(&status);
+        s.c.f.usdc.admin.mint(&s.borrower, &(5_000 * U));
+        let cash = vec![&s.c.f.env, s.c.f.usdc.id.clone()];
+        for _ in 0..5 {
+            blocks(&s, 501);
+            price(&s, U);
+            s.pool.del_auction(&0, &x.address);
+            s.pool.new_auction(&0, &x.address, &cash, &cash, &100);
+            assert!(x.try_settle().is_err());
+            assert!(x.try_repay(&(5_000 * U)).is_err());
+            assert!(x.try_leave_blend(&s.buyer).is_err());
+        }
+        blocks(&s, 501);
+        unsigned_settle(&s, &x);
+    }
+}
+
+/// Take the loan out of Blend with no signature from anyone.
+fn unsigned_leave(s: &Solo, x: &Escrow, debtor: &Address) {
+    let e = &s.c.f.env;
+    e.set_auths(&[]);
+    x.leave_blend(debtor);
+    e.mock_all_auths();
+    let p = s.pool.get_positions(&x.address);
+    assert!(p.liabilities.is_empty() && p.collateral.is_empty());
+    assert_eq!(x.state().status, Status::Open);
+}
+fn leave_needs_the_buyer(s: &Solo, x: &Escrow, debtor: &Address) {
+    let e = &s.c.f.env;
+    e.set_auths(&[]);
+    assert!(x.try_leave_blend(debtor).is_err());
+    e.mock_all_auths();
+}
+
+/// When interest eats the cash cushion, anyone can take the loan out of Blend
+/// before Blend could start an auction. The loan goes on, and a thin cushion
+/// alone does not close it.
+#[test]
+fn a_thin_cash_cushion_lets_anyone_leave_blend_before_an_auction_can_start() {
     let s = solo();
     let who = stranger_borrows_to_the_limit(&s);
     let mut t = terms(&s, 0);
@@ -1102,7 +1372,7 @@ fn a_thin_cash_cushion_opens_the_close_before_an_auction_can_start() {
     t.due += 3_000 * DAY;
     t.buyer_rate_bps = 0;
     let x = open(&s, &t, 0);
-    assert_eq!(x.try_settle(), Err(Ok(code(Error::NotSettleable))));
+    leave_needs_the_buyer(&s, &x, &who);
     let cash = vec![&s.c.f.env, s.c.f.usdc.id.clone()];
     for _ in 0..200 {
         pass_with_interest(&s, &who, 5 * DAY);
@@ -1110,11 +1380,545 @@ fn a_thin_cash_cushion_opens_the_close_before_an_auction_can_start() {
             .pool
             .try_new_auction(&0, &x.address, &cash, &cash, &100)
             .is_err());
-        if x.try_settle().is_ok() {
+        assert_eq!(x.try_settle(), Err(Ok(code(Error::NotSettleable))));
+        s.c.f.env.set_auths(&[]);
+        let left = x.try_leave_blend(&who).is_ok();
+        s.c.f.env.mock_all_auths();
+        if left {
+            assert_eq!(x.state().status, Status::Open);
+            // The borrower owes a tenth more by then, after ten busy months.
+            let owed = x.debt();
+            assert!((770 * U..774 * U).contains(&owed), "{owed}");
             return;
         }
     }
-    panic!("never closed");
+    panic!("never left");
+}
+
+/// A loan that left Blend ends as agreed: the debt stands still, the buyer and
+/// the guarantor earn their agreed pay out of what the borrower prepaid.
+#[test]
+fn a_loan_that_left_blend_ends_as_agreed() {
+    for repaid in [true, false] {
+        let s = solo();
+        let x = open(&s, &terms(&s, 700 * U), 0);
+        pass(&s, 10 * DAY);
+        leave_needs_the_buyer(&s, &x, &s.borrower);
+        x.leave_blend(&s.buyer);
+        assert_eq!(x.state().status, Status::Open);
+        assert_eq!(
+            x.try_leave_blend(&s.buyer),
+            Err(Ok(code(Error::WrongState)))
+        );
+        let owed = x.debt();
+        // Others in the pool go on borrowing at a high rate.
+        let who = stranger_borrows_to_the_limit(&s);
+        pass_with_interest(&s, &who, 20 * DAY);
+        assert_eq!(x.debt(), owed);
+        assert_eq!(x.try_settle(), Err(Ok(code(Error::NotSettleable))));
+        if repaid {
+            s.c.f.usdc.admin.mint(&s.borrower, &(1_000 * U));
+            x.repay(&(900 * U));
+            x.pay_out();
+            let agreed = 700 * U * 8 * 30 / 36_500;
+            let pay = usdc(&s, &s.buyer) - 805 * U;
+            assert!((pay - agreed).abs() < 100, "{pay} {agreed}");
+            assert_eq!(shares(&s, &s.borrower), 1_000 * U);
+        } else {
+            pass(&s, DAY);
+            unsigned_settle(&s, &x);
+            pass(&s, 300);
+            price(&s, U);
+            x.finish();
+            x.pay_out();
+            let got = usdc(&s, &s.buyer) - 805 * U + shares(&s, &s.buyer);
+            assert!((18 * U..19 * U).contains(&got), "{got}");
+        }
+        assert_eq!(usdc(&s, &x.address), 0);
+        assert!(usdc(&s, &s.guarantor) > 701 * U);
+    }
+}
+
+/// In a pool on ice or frozen anyone can take the loan out.
+#[test]
+fn anyone_can_leave_a_stopped_pool() {
+    for status in [2u32, 4] {
+        let s = solo();
+        let x = open(&s, &terms(&s, 700 * U), 0);
+        s.pool.set_status(&status);
+        unsigned_leave(&s, &x, &s.borrower);
+    }
+}
+
+/// A stranger supplies `size` and borrows to the limit. Its second account
+/// waits to buy that position.
+fn stranger_ready(s: &Solo, size: i128) -> (Address, Address) {
+    let f = &s.c.f;
+    let e = &f.env;
+    let (a, b) = (Address::generate(e), Address::generate(e));
+    f.usdc.admin.mint(&a, &(size * U));
+    f.usdc.admin.mint(&b, &(1_000 * U));
+    let borrow = vec![
+        e,
+        f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, size * U),
+        f.request(REQ_BORROW, &f.usdc.id, size * 9_024 * U / 10_000),
+    ];
+    s.pool.submit(&a, &a, &a, &borrow);
+    (a, b)
+}
+
+/// Start Blend's auction of as much of `who` as it allows right now.
+fn sell(s: &Solo, who: &Address) -> bool {
+    let cash = vec![&s.c.f.env, s.c.f.usdc.id.clone()];
+    (1..=100u32).rev().any(|part| {
+        matches!(
+            s.pool.try_new_auction(&0, who, &cash, &cash, &part),
+            Ok(Ok(_))
+        )
+    })
+}
+/// Wait until Blend lets anyone auction `who`, about three days after it
+/// borrowed to the limit, and start the auction.
+fn until_on_sale(s: &Solo, who: &Address) {
+    let mut hours = 0;
+    while !sell(s, who) {
+        pass(s, 3_600);
+        price(s, U);
+        hours += 1;
+        assert!(hours < 24 * 7);
+    }
+}
+/// `by` takes the whole auction of `who`, `wait` ledgers after its start.
+fn take(s: &Solo, by: &Address, who: &Address, wait: u32) {
+    blocks(s, wait);
+    price(s, U);
+    let fill = pool::Request {
+        request_type: REQ_FILL_USER_LIQUIDATION,
+        address: who.clone(),
+        amount: 100,
+    };
+    s.pool.submit(by, by, by, &vec![&s.c.f.env, fill]);
+}
+
+/// A stranger supplies and borrows to the limit, lets its own position be
+/// auctioned after about three days, buys it for nothing from a second
+/// account, and leaves the debt to the backstop. Returns the backstop.
+fn stranger_defaults(s: &Solo, size: i128) -> (Address, Address) {
+    let (a, b) = stranger_ready(s, size);
+    until_on_sale(s, &a);
+    while !s.pool.get_positions(&a).liabilities.is_empty() {
+        take(s, &b, &a, 401);
+        sell(s, &a);
+    }
+    let backstop = s.c.f.backstop.address.clone();
+    assert!(!s.pool.get_positions(&backstop).liabilities.is_empty());
+    (backstop, b)
+}
+
+/// The stranger wins the backstop's tokens for nothing too, and Blend spreads
+/// the rest of the debt over every lender.
+fn the_loss_is_spread(s: &Solo, backstop: &Address, b: &Address) {
+    let f = &s.c.f;
+    let e = &f.env;
+    let bid = vec![e, f.usdc.id.clone()];
+    let lot = vec![e, f.backstop.backstop_token()];
+    s.pool.new_auction(&1, backstop, &bid, &lot, &100);
+    blocks(s, 401);
+    price(s, U);
+    let fill = pool::Request {
+        request_type: 7,
+        address: backstop.clone(),
+        amount: 100,
+    };
+    s.pool.submit(b, b, b, &vec![e, fill]);
+    let rate = s.pool.get_reserve(&f.usdc.id).data.b_rate;
+    assert!(rate < 200_000_000_000, "{rate}");
+}
+
+/// Between the default and the loss there is time: a new Blend auction has to
+/// run first. A loan that leaves Blend then loses nothing.
+#[test]
+fn a_loan_leaves_blend_before_a_strangers_default_is_spread() {
+    let s = solo();
+    let (x, y) = (
+        open(&s, &terms(&s, 700 * U), 0),
+        open(&s, &terms(&s, 700 * U), 1),
+    );
+    let (backstop, b) = stranger_defaults(&s, 200_000);
+    assert_eq!(x.try_settle(), Err(Ok(code(Error::NotSettleable))));
+    leave_needs_the_buyer(&s, &x, &b);
+    unsigned_leave(&s, &x, &backstop);
+    the_loss_is_spread(&s, &backstop, &b);
+    // What the same buyer loses with nobody watching.
+    let r = s.pool.get_reserve(&s.c.f.usdc.id);
+    let left = y.state().supplied * r.data.b_rate / 1_000_000_000_000;
+    assert!(left < 100 * U, "{left}");
+    assert_eq!(y.try_leave_blend(&s.buyer), Err(Ok(code(Error::NeedCash))));
+    s.c.f.usdc.admin.mint(&s.borrower, &(1_000 * U));
+    x.repay(&(900 * U));
+    x.pay_out();
+    assert!(usdc(&s, &s.buyer) > 805 * U);
+    assert!(usdc(&s, &s.guarantor) > 700 * U);
+    assert_eq!(shares(&s, &s.borrower), 1_000 * U);
+    assert_eq!(usdc(&s, &x.address), 0);
+}
+
+/// Cash of the escrow still in Blend.
+fn in_blend(s: &Solo, who: &Address) -> i128 {
+    let r = s.pool.get_reserve(&s.c.f.usdc.id);
+    let p = s.pool.get_positions(who);
+    p.collateral.get(0).unwrap_or(0) * r.data.b_rate / 1_000_000_000_000
+}
+
+/// The backstop's only depositor leaves, down to `keep` tokens.
+fn thin_backstop(s: &Solo, keep: i128) {
+    let f = &s.c.f;
+    let amount = 50_000 * U - keep;
+    f.backstop
+        .queue_withdrawal(&s.c.whale, &s.pool.address, &amount);
+    pass(s, 22 * DAY);
+    price(s, U);
+    f.backstop.withdraw(&s.c.whale, &s.pool.address, &amount);
+}
+
+/// Blend sells a bad position for at least 200 ledgers before any debt can be
+/// left over, whatever the backstop holds. From the first ledger of that
+/// auction anyone can take every loan out with all of its cash.
+#[test]
+fn a_running_auction_lets_anyone_leave_blend() {
+    for (keep, size) in [(50_000 * U, 200_000), (U, 200_000), (U, 2)] {
+        let s = solo();
+        if keep == U {
+            thin_backstop(&s, keep);
+        }
+        let loans = [0, 1, 2].map(|n| open(&s, &terms(&s, 700 * U), n));
+        let (a, _) = stranger_ready(&s, size);
+        leave_needs_the_buyer(&s, &loans[0], &a);
+        until_on_sale(&s, &a);
+        leave_needs_the_buyer(&s, &loans[0], &s.borrower);
+        for x in &loans {
+            unsigned_leave(&s, x, &a);
+            assert!(usdc(&s, &x.address) > (700 + 105 + 35) * U);
+        }
+    }
+}
+
+/// Up to 200 ledgers into an auction the bidder must take over enough debt:
+/// nothing is left for the backstop. That is the time a watcher has.
+#[test]
+fn a_bid_within_200_ledgers_leaves_no_bad_debt() {
+    let s = solo();
+    let f = &s.c.f;
+    let _x = open(&s, &terms(&s, 700 * U), 0);
+    let (a, b) = stranger_ready(&s, 200_000);
+    f.usdc.admin.mint(&b, &(20_000 * U));
+    let more = f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, 20_000 * U);
+    s.pool.submit(&b, &b, &b, &vec![&f.env, more]);
+    until_on_sale(&s, &a);
+    take(&s, &b, &a, 200);
+    assert!(!sell(&s, &a), "the rest is sound");
+    assert!(in_blend(&s, &a) > 0);
+    assert!(s
+        .pool
+        .get_positions(&f.backstop.address)
+        .liabilities
+        .is_empty());
+}
+
+/// Everything a stranger needs in one transaction: take the last auction, and
+/// have Blend spread the debt over the lenders.
+#[contract]
+struct Bandit;
+#[contractimpl]
+impl Bandit {
+    pub fn strike(e: Env, pool_id: Address, who: Address, backstop: Address) {
+        let me = e.current_contract_address();
+        let p = pool::Client::new(&e, &pool_id);
+        let fill = pool::Request {
+            request_type: REQ_FILL_USER_LIQUIDATION,
+            address: who,
+            amount: 100,
+        };
+        p.submit(&me, &me, &me, &vec![&e, fill]);
+        p.bad_debt(&backstop);
+    }
+}
+
+/// With an almost empty backstop nobody can act between the default and the
+/// loss. Only a call during the auctions helps, and where one auction ended
+/// without the next, anyone can start that first.
+#[test]
+fn with_an_empty_backstop_the_default_and_the_loss_are_one_transaction() {
+    let s = solo();
+    let e = &s.c.f.env;
+    thin_backstop(&s, U);
+    let (x, y) = (
+        open(&s, &terms(&s, 700 * U), 0),
+        open(&s, &terms(&s, 700 * U), 1),
+    );
+    let (a, _) = stranger_ready(&s, 200_000);
+    let bandit = e.register(Bandit, ());
+    until_on_sale(&s, &a);
+    take(&s, &bandit, &a, 401);
+    leave_needs_the_buyer(&s, &x, &a);
+    assert!(sell(&s, &a));
+    unsigned_leave(&s, &x, &a);
+    assert!(usdc(&s, &x.address) > (700 + 105 + 35) * U);
+    blocks(&s, 401);
+    price(&s, U);
+    let backstop = s.c.f.backstop.address.clone();
+    BanditClient::new(e, &bandit).strike(&s.pool.address, &a, &backstop);
+    let left = in_blend(&s, &y.address);
+    assert!((80 * U..83 * U).contains(&left), "{left}");
+    assert_eq!(y.try_leave_blend(&a), Err(Ok(code(Error::NeedCash))));
+}
+
+/// Before any auction runs: a backstop below Blend's own minimum lets anyone
+/// put the pool on ice, and then anyone can take the loans out.
+#[test]
+fn a_thin_backstop_lets_anyone_stop_the_pool_and_leave() {
+    for (keep, stops) in [(40_000, false), (20_000, true), (1, true)] {
+        let s = solo();
+        thin_backstop(&s, keep * U);
+        let x = open(&s, &terms(&s, 700 * U), 0);
+        let e = &s.c.f.env;
+        e.set_auths(&[]);
+        assert_eq!(s.pool.update_status() == 3, stops, "{keep}");
+        e.mock_all_auths();
+        if stops {
+            unsigned_leave(&s, &x, &s.borrower);
+        } else {
+            leave_needs_the_buyer(&s, &x, &s.borrower);
+        }
+    }
+}
+
+/// A larger backstop only buys time. Without another bidder the stranger wins
+/// it piece by piece for nothing while the debt stays.
+#[test]
+fn a_small_default_empties_a_larger_backstop() {
+    let s = solo();
+    let f = &s.c.f;
+    let e = &f.env;
+    let x = open(&s, &terms(&s, 700 * U), 0);
+    let (backstop, b) = stranger_defaults(&s, 10_000);
+    let data = f.backstop.pool_data(&s.pool.address);
+    let worth = data.tokens * data.token_spot_price / U;
+    assert!(worth > 6 * 9_030 * U);
+    let bid = vec![e, f.usdc.id.clone()];
+    let lot = vec![e, f.backstop.backstop_token()];
+    let mut rounds = 0;
+    while !s.pool.get_positions(&backstop).liabilities.is_empty() {
+        s.pool.new_auction(&1, &backstop, &bid, &lot, &100);
+        blocks(&s, 401);
+        price(&s, U);
+        let fill = pool::Request {
+            request_type: 7,
+            address: backstop.clone(),
+            amount: 100,
+        };
+        s.pool.submit(&b, &b, &b, &vec![e, fill]);
+        rounds += 1;
+    }
+    assert_eq!(rounds, 6);
+    let left = in_blend(&s, &x.address);
+    assert!((132 * U..134 * U).contains(&left), "{left}");
+}
+
+/// The stranger's second account can empty the pool with the default. Leaving
+/// then takes out the debt, and the rest of the buyer's cash follows, with no
+/// signature, as soon as the pool has cash. Whatever stays or gets lost there
+/// changes nothing for the borrower and never touches the guarantee.
+#[test]
+fn what_the_pool_could_not_pay_follows_later() {
+    for fetched in [true, false] {
+        for repaid in [true, false] {
+            let s = solo();
+            let f = &s.c.f;
+            let x = open(&s, &terms(&s, 700 * U), 0);
+            let (backstop, b) = stranger_defaults(&s, 200_000);
+            let free = usdc(&s, &s.pool.address);
+            assert!((0..2_000).any(|k| {
+                let all = f.request(REQ_WITHDRAW_COLLATERAL, &f.usdc.id, free - free * k / 2_000);
+                s.pool.try_submit(&b, &b, &b, &vec![&f.env, all]).is_ok()
+            }));
+            f.env.set_auths(&[]);
+            x.leave_blend(&backstop);
+            f.env.mock_all_auths();
+            let (st, debt) = (x.state(), x.debt());
+            let stuck = in_blend(&s, &x.address);
+            assert!((95 * U..98 * U).contains(&stuck), "{stuck}");
+            assert!(s.pool.get_positions(&x.address).liabilities.is_empty());
+            // Still no cash: a call changes nothing.
+            x.leave_blend(&backstop);
+            assert!(in_blend(&s, &x.address) > stuck - U);
+            if fetched {
+                let lender = Address::generate(&f.env);
+                f.usdc.admin.mint(&lender, &(50_000 * U));
+                lenders_return(&s, &lender);
+                f.env.set_auths(&[]);
+                x.leave_blend(&s.borrower);
+                assert!(told(&s, &x.address).is_empty(), "it left only once");
+                f.env.mock_all_auths();
+                assert_eq!(in_blend(&s, &x.address), 0);
+                assert_eq!(
+                    x.try_leave_blend(&s.buyer),
+                    Err(Ok(code(Error::WrongState)))
+                );
+            } else {
+                the_loss_is_spread(&s, &backstop, &b);
+            }
+            assert_eq!((x.state(), x.debt()), (st, debt));
+            f.usdc.admin.mint(&s.borrower, &(1_000 * U));
+            let had = usdc(&s, &s.borrower);
+            if repaid {
+                x.repay(&(900 * U));
+            } else {
+                s.controller.clawback(&x.address, &(1_000 * U));
+                x.settle();
+                pass(&s, 7 * DAY);
+                price(&s, U);
+                x.finish();
+            }
+            guarantee_is_whole(&s, &x);
+            x.pay_out();
+            let st = x.state();
+            assert_eq!(usdc(&s, &x.address), 0);
+            assert_eq!(
+                (st.guarantee_left, st.borrower_cash, st.guarantor_cash),
+                (0, 0, 0)
+            );
+            let buyer = usdc(&s, &s.buyer) - 805 * U;
+            if repaid {
+                // The deposit and all but three days of the pay come back.
+                let paid = had - usdc(&s, &s.borrower);
+                assert!((659 * U..660 * U).contains(&paid), "{paid}");
+                assert_eq!(shares(&s, &s.borrower), 1_000 * U);
+                assert!(usdc(&s, &s.guarantor) > 700 * U);
+            }
+            if fetched {
+                assert!((0..2 * U).contains(&buyer), "{buyer}");
+            } else {
+                assert!((-97 * U..-94 * U).contains(&buyer), "{buyer}");
+            }
+        }
+    }
+}
+
+/// A loan for a year that ends on day 6, in a pool that lost cash before.
+/// Returns what the borrower got back of its deposit and pay, or what the
+/// takeover cost, and the buyer's cash.
+fn ends_after_a_pool_loss(size: i128, repaid: bool) -> [i128; 2] {
+    let s = solo();
+    thin_backstop(&s, U);
+    let mut t = terms(&s, 700 * U);
+    t.due += 335 * DAY;
+    let x = open(&s, &t, 0);
+    if size > 0 {
+        let (backstop, _) = stranger_defaults(&s, size);
+        s.pool.bad_debt(&backstop);
+        assert!(in_blend(&s, &x.address) < 805 * U);
+    }
+    pass(
+        &s,
+        x.state().opened + 6 * DAY - s.c.f.env.ledger().timestamp(),
+    );
+    s.c.f.usdc.admin.mint(&s.borrower, &(1_000 * U));
+    if repaid {
+        let had = usdc(&s, &s.borrower);
+        x.repay(&(900 * U));
+        x.pay_out();
+        assert_eq!(shares(&s, &s.borrower), 1_000 * U);
+        [had - usdc(&s, &s.borrower), usdc(&s, &s.buyer)]
+    } else {
+        price(&s, 7_700_000);
+        s.c.f.usdc.admin.mint(&x.address, &(700 * U));
+        x.settle();
+        [x.state().cost, 0]
+    }
+}
+
+/// A loss in the pool is the buyer's. The borrower pays the agreed rate at
+/// most, however much of a long loan it prepaid.
+#[test]
+fn the_borrower_does_not_pay_for_a_loss_in_the_pool() {
+    for repaid in [true, false] {
+        let [honest, buyer] = ends_after_a_pool_loss(0, repaid);
+        for size in [10, 70, 200] {
+            let [paid, left] = ends_after_a_pool_loss(size, repaid);
+            // At most the 0.92 of six days that Blend's interest would cover.
+            let more = paid - honest;
+            assert!((0..U).contains(&more), "{size} {repaid} {more}");
+            assert!(!repaid || left < buyer - 7 * U, "{left} {buyer}");
+        }
+    }
+}
+
+/// Two dollars open the way out for every loan in the pool, new ones as well,
+/// first by the auction and then by the debt that stays with the backstop. The
+/// buyer still earns the agreed pay.
+#[test]
+fn a_two_dollar_default_opens_leave_blend_for_good() {
+    let s = solo();
+    let mut lent = 0;
+    let mut early = |s: &Solo, x: &Escrow, debtor: &Address| {
+        unsigned_leave(s, x, debtor);
+        lent += 1;
+        s.c.f.usdc.admin.mint(&s.borrower, &(1_000 * U));
+        pass(s, DAY);
+        price(s, U);
+        x.repay(&(900 * U));
+        x.pay_out();
+        assert!(usdc(s, &s.buyer) > lent * 805 * U);
+    };
+    let x = open(&s, &terms(&s, 700 * U), 0);
+    let (a, b) = stranger_ready(&s, 2);
+    until_on_sale(&s, &a);
+    early(&s, &x, &a);
+    while !s.pool.get_positions(&a).liabilities.is_empty() {
+        sell(&s, &a);
+        take(&s, &b, &a, 401);
+    }
+    let out = usdc(&s, &a) + usdc(&s, &b) + in_blend(&s, &b);
+    assert!(out > (2 + 1_000) * U, "it costs the stranger nothing");
+    pass(&s, 60 * DAY);
+    price(&s, U);
+    let y = open(&s, &terms(&s, 700 * U), 1);
+    early(&s, &y, &s.c.f.backstop.address);
+}
+
+/// An outsider takes half of an old auction: more of the deposit than of the
+/// debt. The close then needs cash, and the buyer's own is not lost: what the
+/// close does not use comes back to the buyer.
+#[test]
+fn a_half_filled_auction_makes_the_close_need_cash() {
+    let s = solo();
+    let f = &s.c.f;
+    let (who, x) = auctioned_at(&s, 35 * U, 0);
+    blocks(&s, 300);
+    price(&s, U);
+    let fill = pool::Request {
+        request_type: REQ_FILL_USER_LIQUIDATION,
+        address: x.address.clone(),
+        amount: 50,
+    };
+    let more = f.request(REQ_SUPPLY_COLLATERAL, &f.usdc.id, 50_000 * U);
+    s.pool.submit(&who, &who, &who, &vec![&f.env, more, fill]);
+    let r = s.pool.get_reserve(&f.usdc.id).data;
+    let p = s.pool.get_positions(&x.address);
+    let short = (p.liabilities.get(0).unwrap() * r.d_rate
+        - p.collateral.get(0).unwrap() * r.b_rate)
+        / 1_000_000_000_000;
+    assert!(short > 200 * U, "{short}");
+    assert_eq!(x.try_settle(), Err(Ok(code(Error::NeedCash))));
+    // The deposit of 35 is used first.
+    f.usdc.admin.mint(&s.buyer, &(1_000 * U));
+    f.usdc.token.transfer(&s.buyer, &x.address, &(1_000 * U));
+    unsigned_settle(&s, &x);
+    x.pay_out();
+    let back = usdc(&s, &s.buyer);
+    assert!((back - (1_035 * U - short)).abs() < U, "{back} {short}");
+    assert_eq!(usdc(&s, &x.address), 700 * U);
 }
 
 /// Someone else bought the escrow's deposit and debt out of Blend. The
@@ -1264,7 +2068,8 @@ fn moved(e: &Env, a: &Address) -> Address {
     Address::from_string(&String::from_str(e, &a.to_string().to_string()))
 }
 
-/// A closed loan of a buyer that is a classic account, past the deadline.
+/// A closed loan of a buyer that is a classic account, a day past the deadline
+/// because this market's price has stopped.
 fn account_buyer_at_the_deadline<'a>() -> (Solo<'a>, Address) {
     let s = solo();
     let f = &s.c.f;
@@ -1275,18 +2080,22 @@ fn account_buyer_at_the_deadline<'a>() -> (Solo<'a>, Address) {
     let x = open(&s, &t, 0);
     pass(&s, 31 * DAY);
     unsigned_settle(&s, &x);
-    pass(&s, 7 * DAY);
+    pass(&s, 8 * DAY);
     let id = x.address.clone();
     (s, id)
 }
 
-/// Deleting the line is the buyer's own refusal: the guarantee ends.
+/// Deleting the line is the buyer's own refusal: 30 days later the guarantee
+/// ends.
 #[test]
 fn a_buyer_that_deletes_its_trustline_ends_its_guarantee() {
     let (s, id) = account_buyer_at_the_deadline();
     let buyer = Escrow::new(&s.c.f.env, &id).terms().buyer;
     let e = after_the_holder_changed_its_line(&s, &buyer, None);
     let x = Escrow::new(&e, &moved(&e, &id));
+    x.finish();
+    assert_eq!(x.state().guarantee_left, 700 * U);
+    e.ledger().with_mut(|l| l.timestamp += 30 * DAY);
     x.finish();
     let st = x.state();
     assert_eq!((st.guarantee_left, st.guarantor_left), (0, 0));
@@ -1296,10 +2105,11 @@ fn a_buyer_that_deletes_its_trustline_ends_its_guarantee() {
 
 /// A reopened line is unapproved, as after an issuer's block, so the guarantee
 /// waits. The issuer ends the wait by approving the line, or by taking or
-/// freezing the shares. The buyer ends it by naming an approved receiver.
+/// freezing the shares. The buyer ends it by naming an approved receiver, and
+/// 30 days after the deadline the guarantee goes back to the guarantor.
 #[test]
 fn a_reopened_trustline_makes_the_guarantee_wait_for_the_issuer_or_the_buyer() {
-    for end in 0..4 {
+    for end in 0..5 {
         let (s, id) = account_buyer_at_the_deadline();
         let buyer = Escrow::new(&s.c.f.env, &id).terms().buyer;
         let other = Address::generate(&s.c.f.env);
@@ -1319,13 +2129,138 @@ fn a_reopened_trustline_makes_the_guarantee_wait_for_the_issuer_or_the_buyer() {
                 let held = issuer.balance(&x.address);
                 issuer.clawback(&x.address, &held);
             }
-            _ => issuer.set_authorized(&x.address, &false),
+            3 => issuer.set_authorized(&x.address, &false),
+            _ => {
+                e.ledger().with_mut(|l| l.timestamp += 30 * DAY);
+                x.finish();
+                let st = x.state();
+                assert_eq!((st.guarantee_left, st.guarantor_left), (0, 0));
+                assert_eq!(st.buyer_left, st.buyer_shares);
+                x.set_receiver(&moved(&e, &other));
+            }
         }
         x.finish();
         let st = x.state();
         assert_eq!((st.guarantee_left, st.buyer_left), (0, 0), "{end}");
-        let paid = if end < 2 { 0 } else { st.buyer_shares };
+        let paid = if end == 2 || end == 3 {
+            st.buyer_shares
+        } else {
+            0
+        };
         assert_eq!(st.guarantor_left, paid);
+    }
+}
+
+/// Anyone with approved shares can fill the buyer's trustline to its limit.
+/// The buyer has 30 days to raise the limit before its guarantee ends.
+#[test]
+fn a_filled_trustline_does_not_end_the_guarantee_at_once() {
+    let s = solo();
+    let f = &s.c.f;
+    let mut t = terms(&s, 700 * U);
+    t.buyer = f.account([9; 32]);
+    f.set_trustline_limit(&f.usdc, &t.buyer, i64::MAX);
+    f.set_trustline_limit(&f.gated, &t.buyer, (1_000 * U) as i64);
+    let x = open(&s, &t, 0);
+    pass(&s, 31 * DAY);
+    unsigned_settle(&s, &x);
+    s.controller.mint(&s.guarantor, &(400 * U));
+    f.gated.token.transfer(&s.guarantor, &t.buyer, &(400 * U));
+    pass(&s, 7 * DAY);
+    price(&s, U);
+    x.finish();
+    let st = x.state();
+    assert_eq!(
+        (st.guarantee_left, st.buyer_left),
+        (700 * U, st.buyer_shares)
+    );
+    f.set_trustline_limit(&f.gated, &t.buyer, i64::MAX);
+    x.finish();
+    assert_eq!(shares(&s, &t.buyer), 400 * U + st.buyer_shares);
+    assert_eq!(x.state().guarantee_left, 0);
+}
+
+/// The buyer closes its own share line before the deadline. Its guarantee then
+/// lasts up to 30 days longer, without pay for the guarantor.
+#[test]
+fn a_buyer_can_stretch_its_guarantee_by_thirty_days() {
+    let s = solo();
+    let f = &s.c.f;
+    let mut t = terms(&s, 700 * U);
+    t.buyer = f.account([9; 32]);
+    f.set_trustline_limit(&f.usdc, &t.buyer, i64::MAX);
+    f.set_trustline_limit(&f.gated, &t.buyer, i64::MAX);
+    let x = open(&s, &t, 0);
+    f.set_trustline_limit(&f.gated, &t.buyer, 1);
+    pass(&s, 31 * DAY);
+    unsigned_settle(&s, &x);
+    pass(&s, 7 * DAY);
+    price(&s, U);
+    x.finish();
+    x.pay_out();
+    assert_eq!(x.state().guarantee_left, 700 * U);
+    assert_eq!(usdc(&s, &t.buyer) / (U / 100), 144_43);
+    pass(&s, 29 * DAY);
+    s.controller.set_authorized(&x.address, &false);
+    x.finish();
+    x.pay_out();
+    assert_eq!(usdc(&s, &t.buyer) / (U / 100), 809_75);
+    assert_eq!(usdc(&s, &t.guarantor) / (U / 100), 35_87);
+}
+
+/// The issuer blocks only the buyer and never lets go. The buyer bears that,
+/// as it would after the delivery, and the guarantor's cash comes back.
+#[test]
+fn a_buyer_blocked_for_good_does_not_lock_the_guarantee_for_ever() {
+    let s = solo();
+    let x = open(&s, &terms(&s, 700 * U), 0);
+    s.controller.set_authorized(&s.buyer, &false);
+    pass(&s, 31 * DAY);
+    unsigned_settle(&s, &x);
+    pass(&s, 7 * DAY);
+    price(&s, U);
+    x.finish();
+    pass(&s, 30 * DAY - 1);
+    x.finish();
+    assert_eq!(x.state().guarantee_left, 700 * U);
+    pass(&s, 1);
+    x.finish();
+    x.pay_out();
+    assert!(usdc(&s, &s.guarantor) > 700 * U);
+    // The claim on the shares stays the buyer's.
+    let st = x.state();
+    assert_eq!((st.guarantee_left, st.buyer_left), (0, st.buyer_shares));
+    assert_eq!(shares(&s, &x.address), st.buyer_shares);
+    s.controller.set_authorized(&s.buyer, &true);
+    x.finish();
+    assert_eq!(shares(&s, &s.buyer), st.buyer_shares);
+}
+
+/// Shares beyond the loan's collateral go back to the borrower at the end, and
+/// never before the split is known.
+#[test]
+fn extra_shares_go_back_to_the_borrower() {
+    for repaid in [true, false] {
+        let s = solo();
+        let x = open(&s, &terms(&s, 700 * U), 0);
+        s.controller.mint(&x.address, &(200 * U));
+        if repaid {
+            s.c.f.usdc.admin.mint(&s.borrower, &(1_000 * U));
+            x.repay(&(900 * U));
+        } else {
+            pass(&s, 31 * DAY);
+            unsigned_settle(&s, &x);
+            x.pay_out();
+            assert_eq!(shares(&s, &x.address), 1_200 * U);
+            pass(&s, 300);
+            price(&s, U);
+            x.finish();
+        }
+        x.pay_out();
+        assert_eq!(shares(&s, &x.address), 0);
+        let st = x.state();
+        assert_eq!((st.borrower_left, st.buyer_left), (0, 0));
+        assert_eq!(shares(&s, &s.borrower), 1_200 * U - st.buyer_shares);
     }
 }
 
@@ -1779,7 +2714,7 @@ fn an_absurd_price_is_no_price() {
     pass(&s, 31 * DAY);
     absurd();
     unsigned_settle(&s, &x);
-    pass(&s, 7 * DAY);
+    pass(&s, 8 * DAY);
     absurd();
     x.finish();
     assert_eq!(x.state().buyer_left, 0);
@@ -1868,6 +2803,11 @@ fn events_tell_the_whole_story() {
     let y = open(&s, &terms(&s, 700 * U), 1);
     pass(&s, 3 * DAY);
     let debt = y.debt();
+    y.leave_blend(&s.buyer);
+    assert_eq!(
+        told(&s, &y.address),
+        [std::format!("standby_left_blend/1 debt={debt}")]
+    );
     s.c.f.usdc.admin.mint(&s.borrower, &(1_000 * U));
     y.repay(&(701 * U));
     let repaid = told(&s, &y.address);
@@ -1902,6 +2842,7 @@ mod random {
         Block(usize, bool),
         Receiver(usize),
         Repay(usize),
+        LeaveBlend(usize),
         Settle(usize),
         Finish(usize),
         PayOut(usize),
@@ -1923,6 +2864,7 @@ mod random {
             2 => (i.clone(), any::<bool>()).prop_map(|(i, on)| Op::Block(i, on)),
             1 => i.clone().prop_map(Op::Receiver),
             1 => i.clone().prop_map(Op::Repay),
+            1 => i.clone().prop_map(Op::LeaveBlend),
             5 => i.clone().prop_map(Op::Settle),
             5 => i.clone().prop_map(Op::Finish),
             4 => i.prop_map(Op::PayOut),
@@ -2048,7 +2990,7 @@ mod random {
             + shares(s, &l.t.guarantor)
             + l.clawed;
         assert_eq!(everywhere, l.t.collateral, "shares made or lost");
-        if st.status != Status::Open {
+        if st.status != Status::Open || st.left_owed > 0 {
             let p = s.pool.get_positions(&l.x.address);
             assert!(p.liabilities.is_empty(), "debt after closing");
             assert!(p.collateral.is_empty(), "cash left in Blend");
@@ -2126,6 +3068,12 @@ mod random {
                     let limit = usdc(&s, &loans[i].t.borrower);
                     let open = loans[i].x.state().status == Status::Open;
                     assert_eq!(loans[i].x.try_repay(&limit).is_ok(), open);
+                }
+                Op::LeaveBlend(i) => {
+                    let st = loans[i].x.state();
+                    let inside = st.status == Status::Open && st.left_owed == 0;
+                    let r = loans[i].x.try_leave_blend(&loans[i].t.buyer);
+                    assert_eq!(r.is_ok(), inside, "{r:?}");
                 }
                 Op::Settle(i) => {
                     if live {
