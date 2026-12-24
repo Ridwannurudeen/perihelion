@@ -18,6 +18,9 @@ import subprocess
 import sys
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from read_retry import read_json
+
 STELLAR = os.environ.get("STELLAR", "stellar")
 NAMES = {
     "redeem_requested": "requested",
@@ -148,8 +151,7 @@ def rpc_events(rpc_url, start_ledger, cover):
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getEvents", "params": params}).encode()
         req = urllib.request.Request(rpc_url, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
         try:
-            with urllib.request.urlopen(req, timeout=30) as response:
-                payload = json.load(response)
+            payload = read_json(req, timeout=30)
         except Exception as exc:
             raise IncompleteDiscovery(f"getEvents page {page_number} failed: {exc}")
         if not isinstance(payload, dict) or payload.get("error") is not None:
