@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -101,18 +102,49 @@ describe("settle rule copy matches the frozen contracts", () => {
 });
 
 describe("market comparison and first customer copy", () => {
-  it("opens the market page with the comparison paragraph and says what is new once", () => {
+  it("opens the market page with our own mainnet finding, dated and with its script", () => {
     const html = renderToStaticMarkup(createElement(Market));
     expect(html).toContain(
-      "A cash-secured put is an old idea. We attach one to a single Blend loan. Three things follow: the lender is an ordinary Blend pool with unchanged code, the issuer never has to approve that pool, and taking back one borrower&#x27;s shares leaves other borrowers&#x27; loans alone.",
+      "On 22 December 2026 we scanned the holders of two tokenized funds on Stellar. On 592 of the 594 funded accounts of WisdomTree&#x27;s WTGX, the account&#x27;s own key can approve a loan by itself. On the 1,019 funded accounts of Franklin Templeton&#x27;s BENJI, none can",
     );
-    expect(html.replace(/<\/?a\b[^>]*>/g, "")).toContain(
-      "The closest design we found is Stayput. It also locks a buyer&#x27;s cash first, but on its own contracts, and its lender bears a take-back.",
+    expect(html).toContain("Anyone can repeat the scan:");
+    const order = ['id="holders"', 'id="new"', 'id="gap"'].map((mark) => html.indexOf(mark));
+    expect(order[0]).toBeGreaterThan(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    const scan = JSON.parse(
+      readFileSync(
+        new URL("../../../docs/market-evidence.json", import.meta.url),
+        "utf8",
+      ),
+    ).holderScan;
+    expect(scan.asOf.slice(0, 10)).toBe("2026-12-22");
+    expect(scan.summary.WTGX.fundedAuthorizedAccounts).toBe(594);
+    expect(scan.summary.WTGX.ownMasterKeyCanSignAloneFundedAuthorizedAccounts).toBe(592);
+    expect(scan.summary.BENJI.fundedAuthorizedAccounts).toBe(1019);
+    expect(scan.summary.BENJI.ownMasterKeyCanSignAloneFundedAuthorizedAccounts).toBe(0);
+  });
+
+  it("names the closest rivals once each, with the exact difference", () => {
+    const html = renderToStaticMarkup(createElement(Market));
+    const text = html.replace(/<\/?a\b[^>]*>/g, "");
+    expect(text).toContain(
+      "the lender is a Blend pool with unchanged code, the issuer never has to approve that pool, and taking back one loan&#x27;s shares leaves the other loans alone.",
     );
-    expect(html.indexOf('id="new"')).toBeLessThan(html.indexOf('id="gap"'));
-    expect(html.match(/Stayput/g)).toHaveLength(1);
-    expect(html.match(/As of 22 December 2026 we found no other Blend market/g)).toHaveLength(1);
-    expect(html).not.toContain("we do not claim to be first or only");
+    expect(text).toContain(
+      "Outro also locks buyers&#x27; cash first on unchanged Blend, for a whole pool. One set of approvals serves many loans, where ours needs one for each. Its pool holds the shares, so the issuer must approve the pool. We found no handling of a take-back in its repository.",
+    );
+    expect(text).toContain(
+      "RWA Guard freezes a Blend pool within seconds of an issuer freeze or take-back. That stops new loans. Its README leaves recovering the missing money to the issuer and the pool operator.",
+    );
+    expect(text).toContain(
+      "Stayput also locks a buyer&#x27;s cash for each loan, but on its own contracts, and its lender bears a take-back.",
+    );
+    for (const name of ["Outro", "RWA Guard", "Stayput", "Overdose", "Ballast"]) {
+      expect(text.split(name), name).toHaveLength(2);
+    }
+    expect(html.match(/As of 24 December 2026 we found no other Blend market/g)).toHaveLength(1);
+    expect(text).toContain("Our search was not exhaustive");
+    expect(html).not.toMatch(/closest design|first or only|only we/);
   });
 
   it("uses the same first customer words on the market and paid-buyer pages", () => {
