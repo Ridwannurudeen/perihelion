@@ -138,6 +138,25 @@ export function createIsEscrowReader(
   };
 }
 
+export function createLoanAtIndexReader(
+  rpcUrl: string,
+  networkPassphrase: string,
+  cover: string,
+): (index: number) => Promise<string | null> {
+  const client = new CoverClient(readClientOptions(rpcUrl, networkPassphrase, cover));
+  return async (index: number): Promise<string | null> => {
+    const tx = await client.loan_at({ index: BigInt(index) });
+    const escrow: unknown = tx.result;
+    if (escrow === null || escrow === undefined) return null;
+    if (typeof escrow !== "string" || !StrKey.isValidContract(escrow)) {
+      throw new Error(
+        `cover.loan_at(${index}) returned an invalid escrow address: ${String(escrow)}`,
+      );
+    }
+    return escrow;
+  };
+}
+
 export async function readLedgerClock(rpcUrl: string): Promise<KeeperClock> {
   const server = new Server(rpcUrl, { allowHttp: rpcUrl.startsWith("http://") });
   const latest = await server.getLatestLedger();
@@ -372,6 +391,16 @@ export async function readRedeemRequests(
   return requests;
 }
 
+export async function readCoverRedeemRequest(
+  rpcUrl: string,
+  cover: string,
+  holder: string,
+): Promise<RedeemRequestState | null> {
+  const server = new Server(rpcUrl, { allowHttp: rpcUrl.startsWith("http://") });
+  const requests = await readRedeemRequests(server, cover, [holder]);
+  return requests.find((request) => request.holder === holder) ?? null;
+}
+
 async function readEscrowPosition(
   options: MarketReadOptions,
   escrowId: string,
@@ -559,6 +588,8 @@ function closedLoanState(header: EscrowLoanHeader, outstanding: bigint): LoanSta
   return {
     escrow: header.escrow,
     pool: header.pool,
+    note: header.note,
+    cash: header.cash,
     status: header.status,
     maturity: header.maturity,
     debt: 0n,
@@ -780,6 +811,8 @@ export async function readLoanStates(
         const loanState: LoanState = {
           escrow: header.escrow,
           pool: header.pool,
+          note: header.note,
+          cash: header.cash,
           status: header.status,
           maturity: header.maturity,
           debt,

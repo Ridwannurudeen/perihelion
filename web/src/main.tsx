@@ -29,12 +29,10 @@ async function loadConsole() {
   // Install Buffer before evaluating the generated Stellar bindings.
   const { Buffer } = await import("buffer");
   (window as Window & { Buffer?: typeof Buffer }).Buffer ??= Buffer;
-  const [app, storage] = await Promise.all([
+  const [app] = await Promise.all([
     import("./App"),
-    import("./lib/storage"),
     import("./styles.css"),
   ]);
-  storage.migrateLegacyStorage();
   return app;
 }
 
@@ -105,19 +103,23 @@ if (route) {
 
 async function loadPage() {
   if (route === "/app") {
+    if (new URLSearchParams(location.search).has("loan")) {
+      await import("./styles.css");
+      const { default: LoanEvidencePage } = await import("./LoanEvidence");
+      return <LoanEvidencePage />;
+    }
     const { default: App } = await loadConsole();
     return <App />;
   }
   const { Site } = await import("./Site");
-  if (!route)
+  if (!route) {
+    const { default: NotFound } = await import("./pages/NotFound");
     return (
       <Site route={null}>
-        <main>
-          <h1>Page not found</h1>
-          <a href="/">Return home</a>
-        </main>
+        <NotFound />
       </Site>
     );
+  }
   const { default: Page } = await loaders[route]();
   return (
     <Site route={route}>

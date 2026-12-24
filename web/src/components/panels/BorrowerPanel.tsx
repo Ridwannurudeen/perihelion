@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
   drawPreviewKey,
+  extensionRoleConflict,
   openEscrowAction,
   previewOpenEscrow,
   repayLoanAction,
@@ -12,6 +13,7 @@ import {
   formatAmount,
   formatUnits,
   parseUnits,
+  shortAddress,
 } from "../../lib/format";
 import { auctionWindow } from "../../lib/auction";
 import { DEMO_PRESET, canOpen, canRepay, canWithdrawGated } from "../../lib/roles";
@@ -158,6 +160,14 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
   const openPending = ctx.pendingKey === openKey;
   const repayPending = ctx.pendingKey === repayKey;
 
+  const buyerSigner = loan ? ctx.wallet.resolveSigner(loan.loan.buyer) : null;
+  const awaitingDraw = loan?.status === "Funded";
+  const buyerKeyMissing = awaitingDraw && buyerSigner === null;
+  const roleConflict = extensionRoleConflict(
+    ctx.wallet.activeSigner,
+    buyerSigner,
+  );
+
   const openDisabled =
     !openDecision.allowed ||
     !ctx.actionCtx ||
@@ -167,6 +177,8 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
     collateralZero ||
     borrowZero ||
     Boolean(borrowTooHigh) ||
+    !buyerSigner ||
+    roleConflict !== null ||
     ctx.pendingKey !== null;
 
   const repayDisabled =
@@ -180,7 +192,19 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
   const handleOpen = async (event: FormEvent) => {
     event.preventDefault();
     const actionCtx = ctx.actionCtx;
-    if (!actionCtx || !escrow || !collateral.ok || !borrow.ok) return;
+    if (
+      !actionCtx ||
+      !escrow ||
+      !collateral.ok ||
+      !borrow.ok ||
+      !loan ||
+      !buyerSigner ||
+      roleConflict !== null
+    ) {
+      return;
+    }
+    const borrowerAddress = loan.loan.borrower;
+    const buyerAddress = buyerSigner.address;
     await ctx.performAction(
       {
         key: openKey,
@@ -188,9 +212,9 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
         role,
         action: "Open loan",
         sources: ["escrow", "pool", "note", "sac"],
-        successSummary: `Borrower posted ${formatAmount(collateral.value, "GATED")}, the cover minted the same NOTE as collateral, and Blend lent ${formatAmount(borrow.value, "USDC")}. The loan is now Open.`,
+        successSummary: `Borrower ${shortAddress(borrowerAddress, 6, 5)} posted ${formatAmount(collateral.value, "GATED")} and buyer ${shortAddress(buyerAddress, 6, 5)} signed this exact draw; the cover minted the same NOTE as collateral, and Blend lent ${formatAmount(borrow.value, "USDC")}. The loan is now Open.`,
         successDetail: () =>
-          "Repay in USDC to close it normally; GATED stays in the escrow until settlement.",
+          `Signers: borrower ${borrowerAddress} and buyer ${buyerAddress}. Repay in USDC to close it normally; GATED stays in the escrow until settlement.`,
       },
       () =>
         openEscrowAction(actionCtx, escrow, {
@@ -268,19 +292,19 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
           <span className="action-tag">escrow.open</span>
         </div>
         <p className="action-copy">
-          The borrower posts GATED. The cover mints NOTE 1:1 to the escrow,
-          Blend accepts that NOTE as collateral, and the escrow borrows USDC to
-          the borrower.
+          The borrower posts GATED and the buyer co-signs this exact draw. The
+          cover mints NOTE 1:1 to the escrow, Blend accepts that NOTE as
+          collateral, and the escrow borrows USDC to the borrower.
         </p>
         {snapshot ? (
           <div className="inline-figures">
             <span>
-              Signer GATED <strong>{snapshot.gated === null ? "—" : formatUnits(snapshot.gated)}</strong>
+              Signer GATED <strong>{snapshot.gated === null ? "not available" : formatUnits(snapshot.gated)}</strong>
             </span>
             <span>
               Reserve cap{" "}
               <strong>
-                {loan ? formatUnits(loan.loan.reserve) : "—"} USDC
+                {loan ? formatUnits(loan.loan.reserve) : "none"} USDC
               </strong>
             </span>
           </div>
@@ -319,8 +343,8 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
                   : shownPreview.status === "ok"
                     ? "Simulated draw: accepted at current chain state."
                     : shownPreview.status === "rejected"
-                      ? `Simulated draw: rejected — ${shownPreview.explanation}`
-                      : `Simulated draw unavailable: the RPC read failed before simulation — ${shownPreview.explanation}`}
+                      ? `Simulated draw: rejected, ${shownPreview.explanation}`
+                      : `Simulated draw unavailable: the RPC read failed before simulation, ${shownPreview.explanation}`}
               </span>
             ) : null}
           </p>
@@ -374,6 +398,22 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
           </Field>
         </div>
         <ActionGate reason={openDecision.reason} />
+        {buyerKeyMissing ? (
+          <Notice tone="warn" title="Buyer co-signature needed">
+            The buyer must co-sign this draw. This browser does not hold the
+            buyer key; set it on the Buyer role.
+          </Notice>
+        ) : awaitingDraw && buyerSigner ? (
+          <p className="field-hint">
+            The buyer {buyerSigner.address} will sign this exact draw with this
+            click.
+          </p>
+        ) : null}
+        {awaitingDraw && roleConflict ? (
+          <Notice tone="warn" title="Two extension roles cannot sign together">
+            {roleConflict}
+          </Notice>
+        ) : null}
         {!loan ? <p className="gate-reason">Select a Funded loan first.</p> : null}
         <button type="submit" className="btn btn-primary btn-block" disabled={openDisabled}>
           {openPending ? <Spinner label="Opening loan…" /> : "Open loan"}
@@ -404,7 +444,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
               Signer USDC{" "}
               <strong>
                 {snapshot?.usdc === null || snapshot?.usdc === undefined
-                  ? "—"
+                  ? "not available"
                   : formatUnits(snapshot.usdc)}
               </strong>
             </span>
@@ -444,8 +484,8 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
                   ? `${formatAmount(zeroDebtExit.reservedBorrower, "GATED")} is already reserved for your deferred withdrawal and stays yours. `
                   : ""}
                 {zeroDebtExit.distributable !== null
-                  ? `Repay returns the remaining ${formatAmount(zeroDebtExit.distributable, "GATED")} to you as borrower and the reserve to the buyer. Settling instead leaves that remaining ${formatAmount(zeroDebtExit.distributable, "GATED")} for the buyer's claim.`
-                  : `The exact remaining GATED cannot be established from this snapshot: ${zeroDebtExit.unknownReason ?? "the NOTE backing is unknown"}. On repay the excess above orphan backing and reserved borrower GATED goes to you as borrower; on settle it goes to the buyer's claim.`}
+                  ? `Repay returns the remaining ${formatAmount(zeroDebtExit.distributable, "GATED")} to you as borrower and the reserve to the buyer. Settling instead reserves that remaining ${formatAmount(zeroDebtExit.distributable, "GATED")} for your deferred withdrawal too; the reserve stays for the buyer's claim.`
+                  : `The exact remaining GATED cannot be established from this snapshot: ${zeroDebtExit.unknownReason ?? "the NOTE backing is unknown"}. On repay the excess above orphan backing and reserved borrower GATED goes to you as borrower; on settle it is reserved for your deferred withdrawal.`}
               </>
             ) : (
               <>
@@ -454,9 +494,10 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
                 in Blend. On repay the escrow takes a refundable max, repays
                 nothing, refunds the unused amount, withdraws and burns the NOTE
                 it can establish, and keeps any orphaned NOTE backing reserved
-                for the cover; on settle the excess goes to the buyer&apos;s
-                claim instead. The exact NOTE burn, orphan backing and
-                remaining GATED cannot be established from this snapshot:{" "}
+                for the cover; on settle the excess above orphan backing is
+                reserved for your deferred withdrawal too. The exact NOTE burn,
+                orphan backing and remaining GATED cannot be established from
+                this snapshot:{" "}
                 {zeroDebtExit?.unknownReason ?? "the NOTE backing is unknown"}.
                 {zeroDebtExit && zeroDebtExit.reservedBorrower > 0n
                   ? ` ${formatAmount(zeroDebtExit.reservedBorrower, "GATED")} is still reserved for your deferred withdrawal and stays yours.`
@@ -474,7 +515,7 @@ export function BorrowerPanel({ ctx }: { ctx: ConsoleContext }) {
           hint={
             zeroDebtCollateral
               ? "Refundable maximum: with zero Blend debt, the contract refunds every unit it pulls. The tested path sends the borrower's whole USDC balance."
-              : "Prefilled with the rounded Blend debt plus 1 stroop: a partial-percent auction filled from the cover on an on-ice or frozen pool rounds the cover bid and the remaining debt separately, so exact debt can fall 1 stroop short. Add a little more if interest accrued since the last read; unused USDC is refunded."
+              : "Prefilled with 0.1% on top of the Blend debt for interest accrued since the last read, or your whole USDC balance if that is less, but always at least 1 stroop above the debt. Repay pulls the whole max from your USDC balance and refunds the unused part."
           }
           error={!repay.ok ? repay.error : null}
         >

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { previewModeFor } from "./App";
+import { previewModeFor, readFailureTitle } from "./App";
 
 describe("preview mode", () => {
+  it("names a failed network read as the network not answering", () => {
+    expect(readFailureTitle("testnet")).toBe("Testnet is not answering");
+    expect(readFailureTitle("local")).toBe("The local network is not answering");
+  });
   it("treats testnet with no overview as preview until the read resolves", () => {
     expect(
       previewModeFor({

@@ -35,6 +35,8 @@ export interface ContractIds {
   titleDesk?: string;
   governor?: string;
   oracle?: string;
+  backstop?: string;
+  issuerController?: string;
 }
 
 export interface LoanRef {
@@ -76,6 +78,27 @@ export type DeploymentState =
 
 export function isNetworkName(value: unknown): value is NetworkName {
   return value === "testnet" || value === "local";
+}
+
+export function localDeploymentAvailable(): boolean {
+  try {
+    return typeof __LOCAL_DEPLOYMENT__ === "boolean"
+      ? __LOCAL_DEPLOYMENT__
+      : false;
+  } catch {
+    return false;
+  }
+}
+
+export function preferredNetwork(input: {
+  query: string | null;
+  stored: string | null;
+  localAvailable: boolean;
+}): NetworkName | null {
+  if (isNetworkName(input.query)) return input.query;
+  if (!isNetworkName(input.stored)) return null;
+  if (input.stored === "local" && !input.localAvailable) return null;
+  return input.stored;
 }
 
 export function networkLabel(network: NetworkName): string {
@@ -190,6 +213,12 @@ const CONTRACT_ALIASES = {
   ],
   governor: ["governor", "poolGovernor", "governorId"],
   oracle: ["oracle", "oracleId"],
+  backstop: ["backstop", "backstopId", "backstopContract"],
+  issuerController: [
+    "issuerController",
+    "issuerControllerId",
+    "issuerControllerContract",
+  ],
 } as const;
 
 const REQUIRED_CONTRACTS = [
@@ -204,6 +233,8 @@ const OPTIONAL_CONTRACTS = [
   ["titleDesk", CONTRACT_ALIASES.titleDesk],
   ["governor", CONTRACT_ALIASES.governor],
   ["oracle", CONTRACT_ALIASES.oracle],
+  ["backstop", CONTRACT_ALIASES.backstop],
+  ["issuerController", CONTRACT_ALIASES.issuerController],
 ] as const;
 
 function validateContractId(

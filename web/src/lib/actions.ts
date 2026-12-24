@@ -301,19 +301,15 @@ export interface SubmitOptions<T> {
   afterSign?: (tx: AssembledTransaction<T>) => void;
 }
 
-async function submitAssembled<T>(
-  call: Promise<AssembledTransaction<T>>,
-  ctx: ActionContext,
-  options: SubmitOptions<T> = {},
-): Promise<TxOutcome<T> & { response: Api.GetSuccessfulTransactionResponse }> {
-  const tx = await call;
-  if (tx.simulation && Api.isSimulationError(tx.simulation)) {
-    throw new Error(`Transaction simulation failed: "${tx.simulation.error}"`);
-  }
-  await revalidateSigner(ctx.signer, ctx.deployment.networkPassphrase);
-
-  // Multi-party flows (open_loan needs the borrower as well as the buyer)
-  // sign every G-address auth entry we hold a key for in this browser.
+/**
+ * Multi-party flows (open_loan needs the borrower as well as the buyer, and
+ * escrow.open now needs both the borrower and the buyer) sign every G-address
+ * auth entry we hold a key for in this browser.
+ */
+export async function signCoSignerEntries<T>(
+  tx: Pick<AssembledTransaction<T>, "needsNonInvokerSigningBy" | "signAuthEntries">,
+  ctx: Pick<ActionContext, "signer" | "resolveSigner" | "deployment">,
+): Promise<void> {
   for (const address of tx.needsNonInvokerSigningBy()) {
     if (!address.startsWith("G")) continue;
     const coSigner =
@@ -331,6 +327,61 @@ async function submitAssembled<T>(
       signAuthEntry: coSigner.signAuthEntry,
     });
   }
+}
+
+export const EXTENSION_ROLE_CONFLICT_MESSAGE =
+  "Varial can only sign for its active account, so it cannot sign for both buyer and borrower here. Use a local or imported key for one of the two roles.";
+
+/**
+ * Two extension-backed roles in one browser cannot complete a two-party flow:
+ * the extension signs only for its active account and there is no pause to
+ * switch accounts between the borrower's and the buyer's steps.
+ */
+export function extensionRoleConflict(
+  active: FullSigner | null | undefined,
+  other: FullSigner | null | undefined,
+): string | null {
+  if (
+    active?.kind === "freighter" &&
+    other?.kind === "freighter" &&
+    active.address !== other.address
+  ) {
+    return EXTENSION_ROLE_CONFLICT_MESSAGE;
+  }
+  return null;
+}
+
+async function resimulateApprovedOpenLoan(
+  approval: BorrowerOpenLoanApproval,
+  client: CoverClient,
+): Promise<AssembledTransaction<string>> {
+  const tx = client.fromJSON.open_loan(approval.txJson);
+  await tx.simulate();
+  if (tx.simulation && Api.isSimulationError(tx.simulation)) {
+    throw new Error(`Transaction simulation failed: "${tx.simulation.error}"`);
+  }
+  const remaining = tx
+    .needsNonInvokerSigningBy()
+    .filter((address) => address.startsWith("G"));
+  if (remaining.length > 0) {
+    throw new Error(
+      `Borrower approval is missing or no longer covers this transaction. Missing signer(s): ${remaining.join(", ")}.`,
+    );
+  }
+  return tx;
+}
+
+async function submitAssembled<T>(
+  call: Promise<AssembledTransaction<T>>,
+  ctx: ActionContext,
+  options: SubmitOptions<T> = {},
+): Promise<TxOutcome<T> & { response: Api.GetSuccessfulTransactionResponse }> {
+  const tx = await call;
+  if (tx.simulation && Api.isSimulationError(tx.simulation)) {
+    throw new Error(`Transaction simulation failed: "${tx.simulation.error}"`);
+  }
+  await revalidateSigner(ctx.signer, ctx.deployment.networkPassphrase);
+  await signCoSignerEntries(tx, ctx);
 
   if (options.beforeSign) await options.beforeSign(tx);
   await revalidateSigner(ctx.signer, ctx.deployment.networkPassphrase);
@@ -587,12 +638,27 @@ export async function approveOpenLoanAsBorrower(
   };
 }
 
+/** Next step after a refused open_loan; the borrower approval is already spent. */
+export function openLoanHint(decoded: DecodedError): string | undefined {
+  const refused =
+    decoded.kind === "unknown" && /status ERROR/.test(decoded.raw);
+  if (
+    (decoded.kind === "host" && decoded.errorName === "Auth.InvalidInput") ||
+    (refused && /txBadSeq/.test(decoded.raw))
+  ) {
+    return "The borrower approval expired or the buyer account sent another transaction since. Ask the borrower to approve again, then open the loan.";
+  }
+  return refused
+    ? "The network refused the buyer's transaction. Check the error code and fix the cause, then ask the borrower to approve again."
+    : undefined;
+}
+
 /**
  * Submit a prepared open_loan using the borrower's already-signed
  * authorization and the buyer's envelope signature. The approval must match
  * the exact terms prepared for this deployment.
  */
-export function submitApprovedOpenLoan(
+export async function submitApprovedOpenLoan(
   ctx: ActionContext,
   approval: BorrowerOpenLoanApproval,
   expectedTermsKey: string,
@@ -602,42 +668,50 @@ export function submitApprovedOpenLoan(
     approval.termsKey !== recordedTermsKey ||
     expectedTermsKey !== recordedTermsKey
   ) {
-    return Promise.reject(
-      new Error(
-        "Loan terms changed after the borrower approved them. Ask the borrower to approve the new terms before opening the loan.",
-      ),
+    throw new Error(
+      "Loan terms changed after the borrower approved them. Ask the borrower to approve the new terms before opening the loan.",
     );
   }
   if (approval.terms.buyer !== ctx.signer.address) {
-    return Promise.reject(
-      new Error(
-        `The active signer ${ctx.signer.address} is not the buyer ${approval.terms.buyer} who prepared these terms.`,
-      ),
+    throw new Error(
+      `The active signer ${ctx.signer.address} is not the buyer ${approval.terms.buyer} who prepared these terms.`,
     );
   }
   if (
     approval.borrower !== approval.terms.borrower ||
     approval.authEntries.length === 0
   ) {
-    return Promise.reject(
-      new Error(
-        "The borrower approval does not match these terms or contains no signed authorization entry.",
-      ),
+    throw new Error(
+      "The borrower approval does not match these terms or contains no signed authorization entry.",
     );
   }
   const client = coverClient(ctx);
-  const tx = client.fromJSON.open_loan(approval.txJson);
-  const remaining = tx
+  const prepared = client.fromJSON.open_loan(approval.txJson);
+  const remaining = prepared
     .needsNonInvokerSigningBy()
     .filter((address) => address.startsWith("G"));
   if (remaining.length > 0) {
-    return Promise.reject(
-      new Error(
-        `Borrower approval is missing or no longer covers this transaction. Missing signer(s): ${remaining.join(", ")}.`,
-      ),
+    throw new Error(
+      `Borrower approval is missing or no longer covers this transaction. Missing signer(s): ${remaining.join(", ")}.`,
     );
   }
-  return submitAssembled(Promise.resolve(tx), ctx);
+  // Re-simulate the signed approval before sending so a new loan landing
+  // first, which moves the global loan_at index, gets a fresh footprint. The
+  // per-buyer escrow address and the borrower's signed auth entry stay valid.
+  const fresh = await resimulateApprovedOpenLoan(approval, client);
+  try {
+    return await submitAssembled(Promise.resolve(fresh), ctx);
+  } catch (error) {
+    if (error instanceof OnChainActionError && error.confirmed) {
+      throw new OnChainActionError(
+        `${error.message} Another loan may have landed first. Nothing was reserved; ask the borrower to approve again, then retry.`,
+        error.hash,
+        error.ledger,
+        true,
+      );
+    }
+    throw error;
+  }
 }
 
 export function cancelLoanAction(

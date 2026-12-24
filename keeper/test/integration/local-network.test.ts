@@ -57,6 +57,7 @@ interface BalanceMethods {
 }
 
 interface OracleMethods {
+  decimals: () => Promise<AssembledTransaction<number>>;
   set_price_stable: (
     args: { prices: bigint[] },
     options?: MethodOptions,
@@ -199,13 +200,20 @@ describe("keeper on a local Stellar network", () => {
       const escrowAsBorrower = new EscrowClient(
         clientOptions(deployment, escrow, borrower),
       );
-      await send(
-        await escrowAsBorrower.open({
-          collateral_amount: collateral,
-          borrow_amount: borrow,
-        }),
-        `${label}_open`,
-      );
+      const openEscrow = await escrowAsBorrower.open({
+        collateral_amount: collateral,
+        borrow_amount: borrow,
+      });
+      const openSigners = new Map<string, Keypair>([
+        [borrower.publicKey(), borrower],
+        [buyer.publicKey(), buyer],
+      ]);
+      for (const address of openEscrow.needsNonInvokerSigningBy()) {
+        const signer = openSigners.get(address);
+        if (!signer) throw new Error(`${label}_open: unexpected auth signer ${address}`);
+        await openEscrow.signAuthEntries({ address, signAuthEntry: signer });
+      }
+      await send(openEscrow, `${label}_open`);
       return escrow;
     };
 
@@ -240,8 +248,13 @@ describe("keeper on a local Stellar network", () => {
     const oracle = await ContractClient.from<OracleMethods>(
       clientOptions(deployment, deployment.contracts.oracle, admin),
     );
+    const oracleDecimals = (await oracle.decimals()).result;
+    expect(oracleDecimals).toBe(14);
+    const oracleOne = 10n ** BigInt(oracleDecimals);
     await send(
-      await oracle.set_price_stable({ prices: [ONE, 9_000_000n] }),
+      await oracle.set_price_stable({
+        prices: [oracleOne, (oracleOne * 9n) / 10n],
+      }),
       "oracle_price_drop",
     );
 
@@ -329,7 +342,7 @@ describe("keeper on a local Stellar network", () => {
     );
 
     expect(report.errors).toEqual([]);
-    expect(report.discovery.counterEscrows).toEqual([loan1]);
+    expect(report.discovery.indexedEscrows).toEqual([loan1]);
     expect(report.discovery.listedEscrows).toEqual([]);
     expect(report.outcomes.map((outcome) => outcome.action.kind)).toEqual([
       "sync_orphans",
@@ -353,6 +366,8 @@ describe("keeper on a local Stellar network", () => {
     expect(syncOutcome.hash).toMatch(/^[0-9a-f]{64}$/);
     expect(settleOutcome.hash).toMatch(/^[0-9a-f]{64}$/);
     expect(syncOutcome.hash).not.toBe(settleOutcome.hash);
+    expect(settleOutcome.ledger).not.toBeNull();
+    expect(Number(settleOutcome.ledger)).toBeLessThanOrEqual(auctionBlock + 200);
     console.log(
       `[keeper-txs] sync_orphans=${syncOutcome.hash} settle_live_auction=${settleOutcome.hash}`,
     );
@@ -532,7 +547,7 @@ describe("keeper on a local Stellar network", () => {
         .join("\n"),
     );
     expect(report2.errors).toEqual([]);
-    expect(report2.discovery.counterEscrows).toEqual([loan1, loan2]);
+    expect(report2.discovery.indexedEscrows).toEqual([loan1, loan2]);
     expect(report2.state.redeemRequests).toEqual([
       {
         holder: liquidator.publicKey(),
@@ -632,7 +647,7 @@ describe("keeper on a local Stellar network", () => {
     expect(report4.errors).toEqual([]);
     expect(report4.outcomes).toEqual([]);
     expect(report4.txHashes).toEqual([]);
-    expect(report4.discovery.counterEscrows).toEqual([loan1, loan2]);
+    expect(report4.discovery.indexedEscrows).toEqual([loan1, loan2]);
     expect(report4.decision.marketNotes.join(" ")).toContain("complete_redeem skipped");
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { ActionContext } from "../lib/actions";
 import { deliverTitleAction } from "../lib/actions";
 import {
@@ -22,6 +22,7 @@ import {
   observationLedgerLabel,
   readinessLabel,
   recordedEventsForEscrow,
+  recordedFailingEscrows,
   toOutcomeRecord,
   toStoredDelivery,
   unknownHistoryForEscrow,
@@ -41,13 +42,14 @@ import type {
 } from "../lib/types";
 import type { WalletApi } from "../lib/useWallet";
 import { ReceiptCard } from "./Receipts";
+import { RoleStrip } from "./RoleStrip";
 import { SignerDesk } from "./SignerDesk";
 import { TxLink, CodeChip, Field, Notice, Spinner } from "./ui";
 
 const VERDICT_LEGEND: Array<{ verdict: TitleVerdict; rule: string }> = [
   {
     verdict: "Delivered",
-    rule: "The pull succeeded; the underwriter's shares reached the recipient.",
+    rule: "The pull succeeded; the sender's shares reached the receiver.",
   },
   {
     verdict: "BorrowerSide",
@@ -74,6 +76,24 @@ function verdictTone(verdict: TitleVerdict): string {
     case "Inconclusive":
       return "inconclusive";
   }
+}
+
+function pairedVerdictLabel(verdict: TitleVerdict): string {
+  if (verdict === "UnderwriterSide") return "Sender's side (UnderwriterSide)";
+  if (verdict === "BorrowerSide") return "Receiver's side (BorrowerSide)";
+  return verdictLabel(verdict);
+}
+
+function recordedCaseTx(
+  history: TitleHistoryView,
+  escrow: string,
+): { txHash: string; ledger: number } | null {
+  const event = history.events.find(
+    (item) => item.escrow === escrow && item.kind === "delivery" && item.txHash,
+  );
+  return event?.txHash
+    ? { txHash: event.txHash, ledger: event.ledger }
+    : null;
 }
 
 function ResourceLine({ resources }: { resources?: TitleResourceUse }) {
@@ -104,19 +124,13 @@ function DeliveryResult({
     <div className={`verdict-result tone-${verdictTone(delivery.verdict)}`}>
       {label ? <div className="eyebrow">{label}</div> : null}
       <div className="verdict-result-head">
-        <span className="verdict-stamp">{verdictLabel(delivery.verdict)}</span>
+        <span className="verdict-stamp">{pairedVerdictLabel(delivery.verdict)}</span>
         <span className="verdict-outcomes">
           pull {describeOutcome(delivery.pull)} · probe{" "}
           {describeOutcome(delivery.probe)}
         </span>
       </div>
       <p>{verdictExplanation(delivery.verdict)}</p>
-      {delivery.network === null ? (
-        <p className="field-hint">
-          Legacy result without a recorded network or deployment; shown without
-          an explorer link.
-        </p>
-      ) : null}
       <p className="field-hint">
         Browser-local attempt recorded {formatTimestamp(delivery.time / 1000)}.
       </p>
@@ -166,7 +180,7 @@ function RecordedEventResult({
           : `Recorded delivery attempt · case ${event.caseId}`}
       </div>
       <div className="verdict-result-head">
-        <span className="verdict-stamp">{verdictLabel(event.verdict)}</span>
+        <span className="verdict-stamp">{pairedVerdictLabel(event.verdict)}</span>
         <span className="verdict-outcomes">
           pull {event.pull ? describeOutcome(event.pull) : "unknown"} · probe{" "}
           {event.probe ? describeOutcome(event.probe) : "unknown"}
@@ -236,15 +250,21 @@ export function TitleHistoryPanel({
             />{" "}
             · historical escrow wasm{" "}
             <code>{history.run.escrowWasmHash.slice(0, 8)}</code> · desk wasm{" "}
-            <code>{history.run.deskWasmHash.slice(0, 8)}</code>.{" "}
-            {history.run.escrowWasmProvenance}
+            <code>{history.run.deskWasmHash.slice(0, 8)}</code>.
           </p>
+          <details className="title-provenance">
+            <summary>Build provenance</summary>
+            <p className="title-history-note">
+              {history.run.escrowWasmProvenance}
+            </p>
+          </details>
           <p className="title-history-note">
-            The current desk source also rejects an issuer underwriter at
+            The current desk source also rejects an issuer as the sender at
             opening with <code>DeskError.IssuerUnderwriter (#9103)</code>; case
-            4 ran on the historical desk wasm before that check existed. Cases
-            1, 2 and 3 returned the same pull code #10 or #13 with different
-            probe results, which is what assigns the side.
+            4 ran on the historical desk wasm before that check existed. Cases 1
+            and 2 returned the same pull code, #10. Only the probe told them
+            apart: #10 for the sender&apos;s side, #9001 for the receiver&apos;s
+            side.
           </p>
           {faultPair.length >= 2 ? (
             <div className="title-fault-pair" aria-label="Identical pull error, different probe">
@@ -262,7 +282,7 @@ export function TitleHistoryPanel({
                       pull {event.pull ? describeOutcome(event.pull) : "unknown"}{" "}
                       · probe {event.probe ? describeOutcome(event.probe) : "unknown"}
                     </span>
-                    <span>Verdict {event.verdict}</span>
+                    <span>Verdict {pairedVerdictLabel(event.verdict ?? "Inconclusive")}</span>
                     <p>{event.observation}</p>
                   </div>
                 ))}
@@ -335,14 +355,14 @@ function ReadinessChecks({ report }: { report: TitleReadinessReport }) {
         </div>
       </div>
       <p className="field-hint">
-        Escrow terms: {report.shares.toString()} stroops of shares · underwriter{" "}
-        <code>{shortAddress(report.underwriter, 8, 6)}</code> · recipient{" "}
+        Escrow terms: {report.shares.toString()} stroops of shares · sender{" "}
+        <code>{shortAddress(report.underwriter, 8, 6)}</code> · receiver{" "}
         <code>{shortAddress(report.recipient, 8, 6)}</code> · asset{" "}
         <code>{shortAddress(report.asset, 8, 6)}</code>.
       </p>
       <div className="inline-figures">
         <span>
-          Available seller shares{" "}
+          Available sender shares{" "}
           <strong>
             {report.availableSellerShares === null
               ? "unknown"
@@ -396,7 +416,12 @@ function ReadinessChecks({ report }: { report: TitleReadinessReport }) {
       </ul>
       {report.simulated ? (
         <p className="title-readiness-sim">
-          Simulated deliver: <strong>{verdictLabel(verdictTag(report.simulated))}</strong>{" "}
+          Simulated deliver:{" "}
+          <strong>
+            {report.status === "delivered"
+              ? "Already delivered"
+              : verdictLabel(verdictTag(report.simulated))}
+          </strong>{" "}
           · pull {describeOutcome(toOutcomeRecord(report.simulated.pull))} ·
           probe {describeOutcome(toOutcomeRecord(report.simulated.probe))}
         </p>
@@ -469,7 +494,6 @@ export function TitleMode({
   signerError,
   titleRefs,
   deliveries,
-  legacyDeliveries = {},
   titleHistory,
   onTrackTitleEscrow,
   performAction,
@@ -477,6 +501,7 @@ export function TitleMode({
   pendingKey,
   onRecordDelivery,
   latestReceipt,
+  children,
 }: {
   deployment: Deployment;
   wallet: WalletApi;
@@ -484,7 +509,6 @@ export function TitleMode({
   signerError?: string | null;
   titleRefs: LoanRef[];
   deliveries: TitleDeliveryHistory;
-  legacyDeliveries?: TitleDeliveryHistory;
   titleHistory: TitleHistoryView;
   onTrackTitleEscrow: (escrow: string) => string | null;
   performAction: PerformAction;
@@ -492,6 +516,7 @@ export function TitleMode({
   pendingKey: string | null;
   onRecordDelivery: (delivery: StoredTitleDelivery) => void;
   latestReceipt: ActionReceipt | null;
+  children?: ReactNode;
 }) {
   const network = useNetwork();
   const [trackInput, setTrackInput] = useState("");
@@ -528,7 +553,7 @@ export function TitleMode({
         sources: ["titleDesk"],
         hint: (decoded) =>
           decoded.kind === "host"
-            ? "TitleDesk.deliver requires the desk admin's signature. Set the admin's key on a role (local or imported) or use Freighter with it."
+            ? "TitleDesk.deliver requires the desk admin's signature. Set the admin's key on a role (local or imported) or use Varial (formerly Freighter) with it."
             : undefined,
         successSummary: (result) =>
           `TitleDesk returned ${verdictLabel(verdictTag(result.delivery))} (pull ${describeOutcome(toOutcomeRecord(result.delivery.pull))}, probe ${describeOutcome(toOutcomeRecord(result.delivery.probe))}).`,
@@ -562,55 +587,105 @@ export function TitleMode({
     );
   };
 
-  const legacyEntries = Object.entries(legacyDeliveries).flatMap(
-    ([escrow, attempts]) =>
-      attempts.map((delivery, index) => ({
-        escrow,
-        delivery,
-        key: `${escrow}-legacy-${delivery.txHash || index}`,
+  const recordedEscrowIds = new Set(titleRefs.map((ref) => ref.escrow));
+  const deliveryCases = recordedFailingEscrows(titleHistory, deskId);
+  const escrowEntries = [
+    ...recordedFailingEscrows(titleHistory, deskId)
+      .filter((entry) => !recordedEscrowIds.has(entry.escrow))
+      .map((entry) => ({
+        escrow: entry.escrow,
+        label: entry.label,
+        recordedCase: entry.caseId,
       })),
-  );
-
+    ...titleRefs.map((ref) => ({
+      escrow: ref.escrow,
+      label: ref.label,
+      recordedCase: undefined,
+    })),
+  ];
   return (
     <div className="title-mode">
-      <section className="title-hero">
+      <section className="title-hero title-delivery-card">
         <div className="title-hero-copy">
-          <div className="eyebrow">Title mode · second product</div>
-          <h1>One call. Pull, probe, and name the side that failed.</h1>
+          <div className="eyebrow">Share delivery</div>
+          <h1>A delivery failed. Whose side was it?</h1>
           <p className="title-lede">
-            <code>TitleDesk.deliver(escrow)</code> pulls the underwriter's
-            shares to the borrower's chosen recipient. If the pull fails on a
-            Stellar Asset Contract fault, the desk probes the escrow in the same
-            invocation, so nothing can change in between. The verdict is
-            returned by the transaction itself.
+            The same error can mean the sender locked the shares or the receiver
+            cannot receive them. This contract tells the two apart in one call.
           </p>
-          <p className="title-rule">
-            Only allowlisted SAC codes <code>6, 9, 10, 11, 13</code> assign a
-            side. Everything else is <strong>Inconclusive</strong> and never
-            blames a party. Only the desk admin's signature is accepted, and
-            signing is bound to the recorded desk administrator{" "}
-            {deployment.titleAdmin ? (
-              <code>{shortAddress(deployment.titleAdmin, 6, 6)}</code>
-            ) : (
-              "once the deployment file records it"
-            )}
-            .
-          </p>
-        </div>
-        <div className="verdict-legend" aria-label="Title-mode verdicts">
-          {VERDICT_LEGEND.map(({ verdict, rule }) => (
-            <div
-              key={verdict}
-              className={`legend-card tone-${verdictTone(verdict)}`}
-            >
-              <div className="legend-title">{verdictLabel(verdict)}</div>
-              <p>{rule}</p>
-            </div>
-          ))}
+          {deliveryCases.length > 0 ? (
+            <ul className="title-delivery-cases">
+              {deliveryCases.map((item) => {
+                const tx = recordedCaseTx(titleHistory, item.escrow);
+                return (
+                  <li key={item.caseId}>
+                    <span>
+                      {item.label}:{" "}
+                      {item.verdict === "UnderwriterSide"
+                        ? "sender's side"
+                        : "receiver's side"}
+                    </span>{" "}
+                    {tx ? (
+                      <TxLink
+                        hash={tx.txHash}
+                        ledger={tx.ledger}
+                        network={titleHistory.network ?? "testnet"}
+                      />
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
         </div>
       </section>
 
-      <TitleHistoryPanel history={titleHistory} />
+      <details className="contract-details panel">
+        <summary>Contract details</summary>
+        <div className="contract-details-body">
+          <RoleStrip
+            activeRole={activeRole}
+            onChange={wallet.setActiveRole}
+            showConsoleJump={false}
+          />
+          <div className="title-hero">
+            <div className="title-hero-copy">
+              <p className="title-rule">
+                <code>TitleDesk.deliver(escrow)</code> pulls the sender&apos;s
+                shares to the receiver. If the pull fails on a Stellar Asset
+                Contract fault, the desk probes the escrow in the same
+                invocation, so nothing can change in between. The verdict is
+                returned by the transaction itself.
+              </p>
+              <p className="title-rule">
+                Only allowlisted SAC codes <code>6, 9, 10, 11, 13</code> assign a
+                side. Everything else is <strong>Inconclusive</strong> and never
+                blames a party. Only the desk admin&apos;s signature is accepted,
+                and signing is bound to the recorded desk administrator{" "}
+                {deployment.titleAdmin ? (
+                  <code>{shortAddress(deployment.titleAdmin, 6, 6)}</code>
+                ) : (
+                  "once the deployment file records it"
+                )}
+                .
+              </p>
+            </div>
+            <div className="verdict-legend" aria-label="Title-mode verdicts">
+              {VERDICT_LEGEND.map(({ verdict, rule }) => (
+                <div
+                  key={verdict}
+                  className={`legend-card tone-${verdictTone(verdict)}`}
+                >
+                  <div className="legend-title">
+                    {pairedVerdictLabel(verdict)}
+                  </div>
+                  <p>{rule}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <TitleHistoryPanel history={titleHistory} />
 
       <div className="title-grid">
         <div className="title-main">
@@ -643,14 +718,14 @@ export function TitleMode({
                 title={`TitleDesk is not in ${network.file.replace(/^\//, "")}`}
               >
                 The covered-loan ids loaded, but this file has no{" "}
-                <code>titleDesk</code> contract id. Title mode stays empty until
+                <code>titleDesk</code> contract id. This page stays empty until
                 the deployment adds it. No placeholder desk is used.
               </Notice>
             )}
 
             <div className="title-escrow-head">
               <div className="eyebrow">Title escrows</div>
-              <span className="count-badge">{titleRefs.length}</span>
+              <span className="count-badge">{escrowEntries.length}</span>
               <button
                 type="button"
                 className="btn btn-small btn-ghost"
@@ -660,16 +735,16 @@ export function TitleMode({
               </button>
             </div>
 
-            {titleRefs.length === 0 ? (
+            {escrowEntries.length === 0 ? (
               <p className="rail-empty">
                 No title escrows are listed yet. A testnet demo run (
-                <code>make demo NETWORK=testnet</code>) can add them to{" "}
+                <code>make demo NETWORK=testnet MARKET=fresh</code>) can add them to{" "}
                 <code>titleEscrows</code>, or paste an escrow opened by the desk
                 below.
               </p>
             ) : (
               <ul className="title-escrow-list">
-                {titleRefs.map((ref, index) => {
+                {escrowEntries.map((ref, index) => {
                   const attempts = deliveries[ref.escrow] ?? [];
                   const recorded = recordedEventsForEscrow(
                     titleHistory,
@@ -686,7 +761,9 @@ export function TitleMode({
                       <div className="title-escrow-top">
                         <div>
                           <div className="eyebrow">
-                            Title escrow {String(index + 1).padStart(2, "0")}
+                            {ref.recordedCase
+                              ? `Recorded failing case ${ref.recordedCase}`
+                              : `Title escrow ${String(index + 1).padStart(2, "0")}`}
                           </div>
                           <div className="title-escrow-name">
                             {ref.label ?? "Title-mode escrow"}
@@ -774,35 +851,6 @@ export function TitleMode({
               </ul>
             )}
 
-            {legacyEntries.length > 0 ? (
-              <details className="legacy-title">
-                <summary>
-                  Earlier title results without a recorded deployment (
-                  {legacyEntries.length})
-                </summary>
-                <p className="field-hint">
-                  Saved before title history was scoped to a deployment. Kept
-                  separate and shown without explorer links.
-                </p>
-                <ul className="title-escrow-list">
-                  {legacyEntries.map(({ escrow, delivery, key }) => (
-                    <li key={key} className="title-escrow-item">
-                      <div className="title-escrow-top">
-                        <div>
-                          <div className="eyebrow">Legacy title escrow</div>
-                          <CodeChip
-                            value={escrow}
-                            display={shortAddress(escrow, 8, 6)}
-                          />
-                        </div>
-                      </div>
-                      <DeliveryResult delivery={delivery} />
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            ) : null}
-
             {latestReceipt ? (
               <ReceiptCard
                 receipt={latestReceipt}
@@ -851,7 +899,7 @@ export function TitleMode({
                 liabilities separately.
               </li>
               <li>
-                The underwriter must not be the asset's issuer; the current desk
+                The sender must not be the asset's issuer; the current desk
                 enforces this at opening with{" "}
                 <code>DeskError.IssuerUnderwriter (#9103)</code>. The historical
                 testnet desk in the recorded evidence predates that check.
@@ -908,6 +956,9 @@ export function TitleMode({
           />
         </aside>
       </div>
+          {children}
+        </div>
+      </details>
     </div>
   );
 }

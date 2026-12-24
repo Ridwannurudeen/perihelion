@@ -1,16 +1,40 @@
-import { SorobanDataBuilder } from "@stellar/stellar-sdk";
-import { describe, expect, it } from "vitest";
+import { Keypair, SorobanDataBuilder } from "@stellar/stellar-sdk";
+import { describe, expect, it, vi } from "vitest";
 import type {
   CompleteRedeemAction,
   KeeperAction,
   SettleAction,
+  StartAuctionAction,
   SyncOrphansAction,
 } from "../src/domain";
 import {
+  executeAction,
   FEE_HEADROOM_STROOPS,
   simulateThenSend,
+  type ExecutorContext,
   type SimulatedCall,
 } from "../src/executor";
+
+const poolCalls = vi.hoisted(() => ({
+  newAuction: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock("../src/contracts/pool.js", () => ({
+  Client: class {
+    async new_auction(args: Record<string, unknown>) {
+      poolCalls.newAuction.push(args);
+      return {
+        simulation: {
+          transactionData: new SorobanDataBuilder().setResourceFee(100n),
+        },
+        signAndSend: async () => ({
+          sendTransactionResponse: { hash: "c".repeat(64) },
+          getTransactionResponse: { status: "SUCCESS", ledger: 50 },
+        }),
+      };
+    }
+  },
+}));
 import type { Logger } from "../src/logger";
 
 function simulationData(resourceFee = 100n) {
@@ -240,6 +264,26 @@ describe("simulate before send", () => {
     expect(text).not.toContain("PayoutBelowMin");
   });
 
+  it("logs a TopupTooLow settle skip without sending and names the error", async () => {
+    const lines: string[] = [];
+    const settle: SettleAction = {
+      kind: "settle",
+      escrow: "CESCROW",
+      maxTopup: 0n,
+      auctionBlock: 500,
+      reason: "live liquidation auction",
+    };
+    const tx = call({
+      simulation: { error: "HostError: Error(Contract, #5)" },
+    });
+    const outcome = await simulateThenSend(settle, loggerInto(lines), async () => tx);
+    expect(outcome.status).toBe("simulation_rejected");
+    expect(tx.sends).toBe(0);
+    const text = lines.join("\n");
+    expect(text).toContain("skipped=TopupTooLow");
+    expect(text).toContain("errorName=TopupTooLow");
+  });
+
   it("logs the stale ledger and skips settle when simulation fails with AuctionDecaying", async () => {
     const lines: string[] = [];
     const settle: SettleAction = {
@@ -296,12 +340,30 @@ describe("simulate before send", () => {
       reason: "matured",
     };
     const tx = call({
-      simulation: { error: "HostError: Error(Contract, #10)" },
+      simulation: { error: "HostError: Error(Contract, #20)" },
     });
     const outcome = await simulateThenSend(settle, loggerInto(lines), async () => tx);
     expect(outcome.status).toBe("simulation_rejected");
     expect(tx.sends).toBe(0);
     expect(lines.join("\n")).toContain("errorName=PositionNotEmpty");
+  });
+
+  it("logs the readable LoanMatured name for a settle simulation rejection", async () => {
+    const lines: string[] = [];
+    const settle: SettleAction = {
+      kind: "settle",
+      escrow: "CESCROW",
+      maxTopup: 0n,
+      auctionBlock: null,
+      reason: "matured",
+    };
+    const tx = call({
+      simulation: { error: "HostError: Error(Contract, #21)" },
+    });
+    const outcome = await simulateThenSend(settle, loggerInto(lines), async () => tx);
+    expect(outcome.status).toBe("simulation_rejected");
+    expect(tx.sends).toBe(0);
+    expect(lines.join("\n")).toContain("errorName=LoanMatured");
   });
 
   it("does not label other settle failures or cover errors as AuctionDecaying", async () => {
@@ -336,5 +398,41 @@ describe("simulate before send", () => {
     const text = lines.join("\n");
     expect(text).toContain("action=complete_redeem holder=GHOLDER simulation=ok sending=true");
     expect(text).toContain(`result action=complete_redeem holder=GHOLDER tx=${"a".repeat(64)}`);
+  });
+});
+
+describe("start auction handler", () => {
+  it("simulates then starts a 100% user-liquidation auction with the loan assets", async () => {
+    poolCalls.newAuction.length = 0;
+    const keypair = Keypair.random();
+    const action: StartAuctionAction = {
+      kind: "start_auction",
+      escrow: "CESCROW",
+      pool: "CPOOL",
+      cash: "CUSDC",
+      note: "CNOTE",
+      percent: 100,
+      reason: "start a new 100% auction",
+    };
+    const context: ExecutorContext = {
+      rpcUrl: "http://127.0.0.1:8095/soroban/rpc",
+      networkPassphrase: "Standalone Network ; February 2017",
+      cover: "CCOVER",
+      keeper: { keypair, address: keypair.publicKey() },
+      timeoutInSeconds: 60,
+    };
+    const lines: string[] = [];
+    const outcome = await executeAction(action, context, loggerInto(lines));
+    expect(outcome).toMatchObject({ status: "sent", hash: "c".repeat(64), ledger: 50 });
+    expect(poolCalls.newAuction).toEqual([
+      {
+        auction_type: 0,
+        user: "CESCROW",
+        bid: ["CUSDC"],
+        lot: ["CNOTE"],
+        percent: 100,
+      },
+    ]);
+    expect(lines.join("\n")).toContain("sending=true");
   });
 });

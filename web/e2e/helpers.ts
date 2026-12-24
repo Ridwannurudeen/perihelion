@@ -65,6 +65,11 @@ export function deployment(): LocalDeployment {
   return parsed as LocalDeployment;
 }
 
+function localNetworkArgs(): string[] {
+  const dep = deployment();
+  return ["--rpc-url", dep.rpcUrl, "--network-passphrase", dep.networkPassphrase];
+}
+
 export function stellarBin(): string {
   if (process.env.STELLAR_BIN) return process.env.STELLAR_BIN;
   const local = path.join(os.homedir(), ".local", "bin", "stellar");
@@ -124,8 +129,7 @@ export function latestLedger(): number {
   const run = stellar([
     "ledger",
     "latest",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--output",
     "json",
   ]);
@@ -224,9 +228,8 @@ export function createTrustlines(
       "tx",
       "new",
       "change-trust",
-      "--network",
-      "local",
-      "--source-account",
+      ...localNetworkArgs(),
+    "--source-account",
       secret,
       "--line",
       line,
@@ -244,8 +247,7 @@ export function transferUsdcFromWhale(to: string, amount: bigint): string {
   const run = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-whale",
     "--id",
@@ -510,14 +512,41 @@ export async function openCoveredLoanViaUi(
   return escrow;
 }
 
-export async function setOraclePrice(notePrice: bigint): Promise<string> {
-  const dep = deployment();
-  if (!dep.contracts.oracle) throw new Error("no oracle in deployment");
+export function readOracleDecimals(oracle: string): number {
   const run = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
+    "--source",
+    "perihelion-local-admin",
+    "--send=no",
+    "--id",
+    oracle,
+    "--",
+    "decimals",
+  ]);
+  const decimals = Number(run.stdout.trim().replace(/^"|"$/g, ""));
+  if (!Number.isSafeInteger(decimals) || decimals < 7 || decimals > 18) {
+    throw new Error(`oracle returned invalid decimals: ${run.stdout}`);
+  }
+  return decimals;
+}
+
+/**
+ * Set the mock oracle to a 1.00 USDC quote and `notePrice` quoted in the
+ * 7-decimal token unit. The raw oracle price is scaled by the decimals read
+ * from the oracle contract (the new pool uses 14, never an assumed 7).
+ */
+export async function setOraclePrice(notePrice: bigint): Promise<string> {
+  const dep = deployment();
+  if (!dep.contracts.oracle) throw new Error("no oracle in deployment");
+  const decimals = readOracleDecimals(dep.contracts.oracle);
+  const oracleOne = 10n ** BigInt(decimals);
+  const rawNotePrice = notePrice * 10n ** BigInt(decimals - 7);
+  const run = stellar([
+    "contract",
+    "invoke",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-admin",
     "--id",
@@ -525,11 +554,11 @@ export async function setOraclePrice(notePrice: bigint): Promise<string> {
     "--",
     "set_price_stable",
     "--prices",
-    JSON.stringify([ONE.toString(), notePrice.toString()]),
+    JSON.stringify([oracleOne.toString(), rawNotePrice.toString()]),
   ]);
   const hash = extractTxHash(run.output);
   console.log(
-    `[setup tx] oracle set_price_stable ${notePrice.toString()}: ${hash}`,
+    `[setup tx] oracle set_price_stable ${rawNotePrice.toString()} (${decimals} decimals): ${hash}`,
   );
   return hash;
 }
@@ -540,9 +569,8 @@ export async function startAuction(escrow: string): Promise<string> {
     const args = [
       "contract",
       "invoke",
-      "--network",
-      "local",
-      "--source",
+      ...localNetworkArgs(),
+    "--source",
       "perihelion-local-admin",
       "--id",
       dep.contracts.pool,
@@ -594,8 +622,7 @@ export async function waitForAuctionWindow(
   const run = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-admin",
     "--send=no",
@@ -651,8 +678,7 @@ function strangerPoolSubmit(
   const run = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     IDENTITIES.stranger,
     "--id",
@@ -705,8 +731,7 @@ export function tprobeContract(): string {
     "contract",
     "id",
     "asset",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--asset",
     `TPROBE:${addressFor("perihelion-local-gissuer")}`,
   ])
@@ -738,8 +763,7 @@ export async function openTitleEscrowViaCli(
   const opened = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-gissuer",
     "--id",
@@ -770,9 +794,8 @@ export async function openTitleEscrowViaCli(
     stellar([
       "contract",
       "invoke",
-      "--network",
-      "local",
-      "--source-account",
+      ...localNetworkArgs(),
+    "--source-account",
       approveSecret,
       "--id",
       tprobe,
@@ -784,8 +807,10 @@ export async function openTitleEscrowViaCli(
       escrow,
       "--amount",
       (options.approveAmount ?? shares).toString(),
-      // stellar-cli 27 (Windows e2e host) names this argument expiration_ledger.
-      "--expiration_ledger",
+      // stellar-cli 27 names this argument expiration_ledger; later versions use live_until_ledger.
+      /^stellar 27\./.test(stellar(["--version"]).stdout)
+        ? "--expiration_ledger"
+        : "--live_until_ledger",
       String(liveUntil),
     ]);
   }
@@ -822,8 +847,7 @@ export function createTrustlineWithLimit(
     "tx",
     "new",
     "change-trust",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source-account",
     secret,
     "--line",
@@ -843,8 +867,7 @@ export function authorizeTprobeTrustline(trustor: string): string {
     "tx",
     "new",
     "set-trustline-flags",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-gissuer",
     "--trustor",
@@ -863,8 +886,7 @@ export function mintTprobe(to: string, amount: bigint): string {
   const run = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-gissuer",
     "--id",
@@ -887,8 +909,7 @@ export function sellAllTprobe(secret: string, amount: bigint): string {
     "tx",
     "new",
     "manage-sell-offer",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source-account",
     secret,
     "--selling",
@@ -1048,8 +1069,7 @@ export async function viewI128(
   const run = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-admin",
     "--send=no",
@@ -1085,8 +1105,7 @@ export async function setBuyerUsdcLimit(limit: bigint | null): Promise<string> {
     "tx",
     "new",
     "change-trust",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     IDENTITIES.buyer,
     "--line",
@@ -1105,8 +1124,7 @@ export async function escrowLiabilities(escrow: string): Promise<bigint> {
   const run = stellar([
     "contract",
     "invoke",
-    "--network",
-    "local",
+    ...localNetworkArgs(),
     "--source",
     "perihelion-local-admin",
     "--send=no",

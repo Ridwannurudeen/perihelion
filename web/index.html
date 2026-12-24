@@ -6,9 +6,40 @@
     <meta name="theme-color" content="#faf9f5" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Perihelion · Covered loans on Stellar testnet</title>
+    <style>
+      html {
+        background: #faf9f5;
+      }
+      body {
+        margin: 0;
+      }
+      .boot-shell {
+        box-sizing: border-box;
+        width: min(86%, 1240px);
+        margin: 0 auto;
+        padding: clamp(36px, 5vw, 72px) 0;
+        color: #201e1b;
+        font-family: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+      }
+      .boot-shell p {
+        margin: 0 0 10px;
+        color: #605b54;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .boot-shell h1 {
+        margin: 0;
+        max-width: 14ch;
+        font-size: clamp(3rem, 5.45vw, 4.95rem);
+        font-weight: 550;
+        line-height: 1.02;
+        letter-spacing: -0.04em;
+        text-wrap: balance;
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="boot-shell" data-boot><p>Perihelion</p><h1>If the shares freeze, the cash is already there.</h1></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

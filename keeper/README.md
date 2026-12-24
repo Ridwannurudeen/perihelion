@@ -6,13 +6,18 @@ transactions when its rules and simulation allow:
 - `covered-escrow.sync_orphans()` brings orphaned NOTE and its backing into the
   cover's shared redemption pool. Completion uses the pool totals at the time
   the transaction runs.
-- `covered-escrow.settle(caller, max_topup)` closes a matured loan, or a loan
-  with a live liquidation auction, using escrow cash and any allowed caller
-  top-up. On the bad-debt path, `settle` calls `fill_auction(escrow, amount)`.
-  The cover fills and repays any bid in one `submit`, then withdraws the lot
-  in a second `submit` in the same transaction.
+- `covered-escrow.settle(caller, max_topup)` closes a matured loan, a loan
+  with a live liquidation auction, or a loan with no Blend debt left, using
+  escrow cash and any allowed caller top-up. The caller signs a constant
+  `max_topup`; the contract checks the expected shortfall against it, pulls
+  the whole max top-up once and refunds the unused part. On the bad-debt path,
+  `settle` calls `fill_auction(escrow, amount)`. The cover fills and repays
+  any bid in one `submit`, then withdraws the lot in a second `submit` in the
+  same transaction.
 - Blend `pool.del_auction(0, escrow)` removes a user-liquidation auction that
-  has been stale for Blend's 500-block rule.
+  has been stale for Blend's 500-block rule. When `KEEPER_RESTART_AUCTIONS` is
+  enabled, the keeper may then start a new 100% user-liquidation auction on a
+  partially liquidated loan and settle it once its bid has decayed.
 - `cover.complete_redeem(holder)` completes a pending two-step redemption once
   `ready_ledger` has passed.
 
@@ -21,23 +26,18 @@ own funds unless configured, and logs every decision with its reason.
 
 ## How loans are discovered
 
-The cover has no enumeration view and `open_loan` publishes no contract event,
-so the keeper derives every escrow address from the cover itself:
+The cover lists its loans in opening order through
+`cover.loan_at(index) -> Option<Address>`, which returns `None` past the last
+loan. The keeper asks `loan_at(0)`, `loan_at(1)`, ... until the first `None`.
+Each loan escrow's address is derived by the cover from `sha256(XDR([buyer,
+buyer_counter]))`, where `buyer_counter` is that buyer's own persistent counter
+starting at 0. Another buyer's loan never changes a buyer's next address.
 
-1. `cover.open_loan` increments a `LoanCounter` starting at 0 and deploys an
-   escrow with `deployer().with_current_contract(salt)`, where `salt` is the
-   counter as a big-endian `u64` in the last 8 bytes of a 32-byte salt.
-2. Contract addresses depend only on the deployer, salt and network id. For
-   counter `n = 0, 1, 2, ...`, the keeper computes the escrow address and asks
-   the permissionless `cover.is_escrow(address)` view until the first `false`.
-3. Escrows listed in the deployment file's `loans` array (ids or `{escrow}`)
-   are checked with `is_escrow` and merged in after the counter scan. This is
-   a fallback for any future change to the salt scheme; entries the cover does
-   not know are logged and ignored.
-
-This needs no event history, no indexer, and no deployment-file update when a
-loan is opened: it is the most direct source of truth available on this
-contract.
+Escrows listed in the deployment file's `loans` array (ids or `{escrow}`) are
+checked with `is_escrow` and merged in after the index scan. This is a fallback
+for any deployment that lists loans separately; entries the cover does not
+know are logged and ignored. The scan needs no event history, no indexer, and
+no deployment-file update when a loan is opened.
 
 ## How pending redemptions are discovered
 
@@ -101,24 +101,37 @@ this order:
    `skipped=SyncBlocked`. The contract returns `SyncBlocked` for a rejected
    positive GATED transfer, while zero-backed orphans are recorded without a
    transfer even when the escrow or cover is deauthorized.
-2. **settle** when the loan is `Open`, either a user-liquidation auction is
-   live or `ledger.timestamp >= maturity`. Without a live auction the keeper
-   requires the proportional-cap `shortfall <= maxTopup` and
-   `shortfall <= keeperCash`, and schedules `settle` with `max_topup` equal to
-   that required top-up; if the cap makes the shortfall exceed the policy or
-   keeper cash the action is skipped without sending, and a pending ready
-   redemption is still eligible. With a live
-   auction it simulates regardless of nominal debt versus escrow cash, so a
-   decayed or zero-bid fill can settle; the escrow still enforces
-   `max_topup` at simulation and a rejected simulation is never sent. The
-   default `maxTopup` is 0. If simulation fails with the escrow's
-   `AuctionDecaying` error (#8, raised for both `settle` and `repay` while a
-   decaying auction is fresh on an inactive pool), the keeper logs
-   `auction.block + 500`, the ledger at which the auction goes stale, and
-   skips the action without sending. Once the auction is stale the existing
-   `del_auction` rule applies.
-3. **del_auction** when a user-liquidation auction exists and is stale.
-4. **complete_redeem** (market-wide, after all loan actions) for every pending
+2. **settle** when the loan is `Open` and either a user-liquidation auction is
+   live, `ledger.timestamp >= maturity`, or the loan has no Blend debt left
+   (`debt == 0n`, even with collateral left). The keeper settles a live
+   auction at once (inside the contract's 200-ledger full-bid window when it
+   can); without a live auction it requires the proportional-cap
+   `shortfall <= maxTopup` and `shortfall <= keeperCash`, and schedules
+   `settle` with `max_topup` at the spending ceiling; if the shortfall exceeds
+   the policy or keeper cash the action is skipped without sending, and a
+   pending ready redemption is still eligible. With a live auction it
+   simulates regardless of nominal debt versus escrow cash, so a decayed or
+   zero-bid fill can settle; the escrow still enforces `max_topup` and pulls
+   the whole value once, refunding the unused part. A rejected simulation is
+   never sent. The default `maxTopup` is 0. If simulation fails with
+   `TopupTooLow`, the keeper logs `skipped=TopupTooLow` and sends nothing. If
+   simulation fails with the escrow's `AuctionDecaying` error (#8, raised for
+   both `settle` and `repay` while a decaying auction is fresh on an inactive
+   pool), the keeper logs `auction.block + 500`, the ledger at which the
+   auction goes stale, and skips the action without sending. Once the auction
+   is stale the `del_auction` rule applies.
+3. **start_auction** only when `KEEPER_RESTART_AUCTIONS=true` (default off),
+   the loan is `Open`, has debt, has lost collateral to a partial
+   liquidation, and has no live auction (for example after `del_auction`
+   deleted a stale one). Before maturity it starts a new 100% user-liquidation
+   auction of all kept NOTE against the cash debt. At or after maturity it
+   does so only when the reserve-path shortfall exceeds the configured
+   spending ceiling, because a matured loan whose shortfall fits the ceiling
+   can settle without an auction. The keeper then returns to the `settle` rule
+   on later cycles and sends `settle` once the decayed bid can be covered. It
+   never starts an auction while the setting is off.
+4. **del_auction** when a user-liquidation auction exists and is stale.
+5. **complete_redeem** (market-wide, after all loan actions) for every pending
    request whose `ready_ledger <= ledger.sequence`. Requests before their ready
    ledger are logged and skipped. When any `sync_orphans` or `settle` action
    this cycle fails or is not sent, or a sent one leaves orphans outstanding
@@ -133,11 +146,16 @@ this order:
    can call `cancel_redeem(holder)` to recover their NOTE and release the
    pending reservation. A new request starts a fresh delay.
 
-All four may be emitted in one pass: syncing first brings losses into the
+The rules may emit actions in one pass: syncing first brings losses into the
 shared pool even if settlement later fails; settlement clears a live auction
-itself; a stale auction stays planned after settle so it can proceed if
-settlement is not possible or its simulation fails. If settle succeeds, the
-later `del_auction` simulation sees no auction and is skipped without sending.
+itself; a stale auction stays planned after settle in the decision, but the
+runner deletes it in the same cycle only when the settle action was rejected
+in simulation with `TopupTooLow`. If settle was sent, failed to send, or was
+rejected for another reason, `del_auction` is skipped and retried next cycle.
+A loan with no settle planned keeps its stale-auction delete. When settle
+fails with `TopupTooLow` on a stale auction, `del_auction` deletes it; on the
+next cycle an enabled keeper starts the new 100% auction and later settles
+once decayed. If settle succeeds, `del_auction` is skipped for that cycle.
 Settlement calls `escrow.settle`; on a decayed partial-liquidation fill the
 escrow invokes the cover's `fill_auction(escrow, amount)` internally, which
 fills the auction and repays any bid in one `submit`, then withdraws the lot
@@ -162,7 +180,9 @@ and optionally `loans`.
 | Deployment file | `KEEPER_DEPLOYMENT` | `--deployment` | repo-root `deployments/<network>.json` (resolved from the compiled module URL, so it works in ESM and from `keeper/dist`) |
 | Keeper key | `KEEPER_SECRET` (S...) or `KEEPER_IDENTITY` | `--identity` | none; one is required |
 | stellar-cli binary | `STELLAR_BIN` | | `stellar` |
-| Max own top-up | `KEEPER_MAX_TOPUP` | `--max-topup` | `0` (never top up) |
+| Max own top-up | `KEEPER_MAX_TOPUP` | `--max-topup` | `0` (never top up). Max own USDC top-up per loan settlement, in stroops; total spending is limited only by the keeper's balance. |
+| Restart stale auctions | `KEEPER_RESTART_AUCTIONS` | `--restart-auctions true\|false` | `false` (never start an auction) |
+| Watch-only | `KEEPER_WATCH_ONLY` | `--watch-only` | `false`; reads and logs decisions with no key and sends nothing; refuses a non-zero top-up |
 | Redeemer candidates | `KEEPER_REDEEMERS` (comma-separated) | | deployment `redeemers` and address values in `roles` |
 | Watch interval | `KEEPER_INTERVAL_MS` | `--interval-ms` | `15000` |
 
@@ -186,7 +206,7 @@ KEEPER_NETWORK=testnet KEEPER_DEPLOYMENT=../deployments/testnet.json \
   KEEPER_IDENTITY="<funded-stellar-cli-identity>" npm run watch
 ```
 
-Run the testnet command once the covered market is deployed on testnet.
+Run the testnet command once a covered market is deployed on a new pool. The older pool that unlocks on 26 December has a 7-decimal price feed and lists the raw shares, so the frozen contracts refuse a covered loan on it; covered loans need a new pool with at least 14 oracle decimals.
 
 `npm run once` runs one cycle and exits non-zero on a cycle-level error (RPC
 failure, failed send, degraded redemption reads, or a failed post-action
@@ -196,6 +216,136 @@ cycle, and stops cleanly on SIGINT/SIGTERM. A simulation rejection is never a
 confirmed transaction and has no tx hash; the recorded runs below list only
 transactions whose receipts were checked on chain. The keeper is not deployed
 on testnet.
+
+## Public testnet run on the fresh market
+
+Use the fresh-market deployment example `keeper/config.testnet-fresh.example.json`
+(same shape as `deployments/testnet.json`). It holds the fresh market contract
+ids from the testnet fresh state file. Confirm the cover and governor are
+deployed in that state file before starting a keyed keeper.
+
+**Own key.** Create and use only `perihelion-fresh-keeper` for the keeper. It
+pays its own XLM fees and calls only permissionless entry points. It must never
+be the admin, issuer, buyer or borrower key, and never import or share those
+keys. Check its address differs from every role key in the fresh state file:
+
+```bash
+stellar keys address perihelion-fresh-keeper
+```
+
+**Start, stop, log.** `scripts/testnet/keeper-run.sh` starts the keeper in
+`watch` mode with one log and one lock, waits for the keeper's first good cycle
+before it reports success, and shows the keeper's error if it exits or fails
+that cycle. It stops with SIGTERM (watch mode logs `watch stopped` and exits),
+and restarts it as a fresh cycle that re-reads chain state and simulates every
+action before sending. A second start is refused while the lock is held. `stop`
+only signals a pid when the lock is held and `/proc/<pid>/cmdline` names this
+keeper command, so a stale pid file cannot kill another process. The default log
+is `keeper/run/keeper.log`; `KEEPER_RUN_DIR` moves the log, pid and lock files.
+It never deletes chain data.
+
+```bash
+export KEEPER_NETWORK=testnet
+export KEEPER_DEPLOYMENT=keeper/config.testnet-fresh.example.json
+export KEEPER_IDENTITY=perihelion-fresh-keeper
+scripts/testnet/keeper-run.sh start
+scripts/testnet/keeper-run.sh status
+tail -f keeper/run/keeper.log
+scripts/testnet/keeper-run.sh stop
+scripts/testnet/keeper-run.sh restart
+```
+
+Build the keeper first with `cd keeper && npm ci && npm run build`, and
+check the keeper's identity address with `stellar keys address`. The keeper
+never prints a secret.
+
+**What it will and will not do.** In watch mode it discovers every loan through
+`cover.loan_at`, reads each loan and Blend position, and calls only:
+`covered-escrow.sync_orphans()` for orphaned NOTE, `covered-escrow.settle(...)`
+for a matured loan, a live liquidation auction, or a loan with zero Blend debt,
+`pool.del_auction(0, escrow)` for a stale user-liquidation auction, and
+`cover.complete_redeem(holder)` once a pending request's ready ledger has
+passed. With the defaults (`KEEPER_MAX_TOPUP=0`, `KEEPER_RESTART_AUCTIONS=false`)
+it spends none of its own USDC and never starts an auction. It simulates every
+action first and sends nothing when simulation rejects. It will not borrow,
+repay, liquidate, register redeemers, cancel a redemption, manage issuer or
+admin roles, move funds between accounts, or act on a healthy loan before
+maturity. It needs its own XLM for transaction fees.
+
+**Watch-only start.** `KEEPER_WATCH_ONLY=true` or `--watch-only` runs `once` or
+`watch` with no key at all. It reads the same contract state, writes the same
+decision lines, logs `watch-only action=... would_send=false` and
+`cycle done ... sent=0 ... watchOnly=true`, and never loads a key, signs or
+sends. It refuses a non-zero `KEEPER_MAX_TOPUP` because it cannot read a keeper
+balance. This is the safe way to prove the config and reads against public
+testnet before giving it a key.
+
+```bash
+KEEPER_WATCH_ONLY=true KEEPER_DEPLOYMENT=keeper/config.testnet-fresh.example.json \
+  node keeper/dist/cli.js once
+```
+
+**Do not disturb the four recorded evidence loans.** The keeper has no
+allow-list or ignore-list: discovery reads every loan from `cover.loan_at` and
+the `loans` list only adds entries, so it cannot be told to skip an escrow. On
+those four loans it would:
+
+- Loan A (repaid): if the borrower repays before maturity and the escrow is
+  `Settled` with no orphans, the keeper does nothing. If the loan is still
+  `Open` at maturity or debt-free with collateral left, it would call
+  `settle` and take the recorded exit.
+- Loan B (auction and named stranger settlement): a live auction makes `settle`
+  eligible immediately. The keeper would call `settle` before the unapproved
+  bidder fills the decayed auction or before the named stranger settles, and
+  would call `sync_orphans` after a partial fill leaves orphaned NOTE.
+- Loan C (frozen shares): the reserve is above the debt, so the shortfall is
+  zero. At maturity, or once Blend debt is zero and no auction is live, the
+  keeper with the default `KEEPER_MAX_TOPUP=0` calls `settle` as the caller
+  and replaces the named stranger as the settlement caller.
+- Loan D (clawed-back shares): the reserve equals the borrowed amount, so
+  accrued interest leaves a nonzero shortfall until debt is zero. In the
+  recorded flow with no live auction the keeper with `KEEPER_MAX_TOPUP=0` logs
+  `settle skipped: cash shortfall ... exceeds configured max top-up 0` and
+  sends nothing, so it leaves the named stranger's settle alone. If the
+  operator raised `KEEPER_MAX_TOPUP` above that shortfall and funded the
+  keeper with USDC, it would call `settle` as the caller and replace the named
+  stranger. With a live auction the shortfall gate is bypassed and simulation
+  decides.
+- Isolation loan (the fifth loan opened by the issuer run): `demo-issuer.sh`
+  opens an isolation loan alongside Loans C and D, with a reserve of 20 USDC,
+  17 USDC borrowed, and a maturity 3 days later. It stays untouched during the
+  issuer run, and the four-loan evidence file does not include it. A keyed
+  keeper would settle it at maturity on its own (the 20 USDC reserve above the
+  17 USDC loan covers the interest shortfall, and there is no auction). Decide
+  whether that is wanted; to keep it untouched, stop the keyed keeper before
+  its maturity.
+- Any pending redemption that reaches its ready ledger would be completed by
+  the keeper's `complete_redeem` rule.
+
+Plan: keep the keyed keeper stopped until all four evidence loans have finished
+and their transactions are recorded. The evidence scripts record a
+`keeper_requirement` note and treat a settle by another caller as a stopped
+run, not their proof. Then open one extra covered loan for the keeper alone
+(not one of the four evidence loans, with reserve covering the debt so the
+shortfall is zero and no auction), and start the keeper with
+`perihelion-fresh-keeper`. It settles that extra loan at maturity on its own.
+
+**Keeper-loan demo and verifier.** `make demo-keeper NETWORK=testnet MARKET=fresh` opens loan K with a reserve that covers principal and interest, starts the keeper with `perihelion-fresh-keeper` and `KEEPER_MAX_TOPUP=0`, waits for the keeper's settle, collects the buyer's cash and shares, and refuses to run while another loan or a waiting redemption needs attention.
+`make verify-keeper-loan NETWORK=testnet MARKET=fresh` checks from archived receipts that the keeper's account was the closing transaction source and caller, lenders were made whole, the buyer got its shares and change, and the keeper did nothing else on the market.
+
+To prove "the keeper closed a loan on public testnet without a person", record
+from its log:
+
+```text
+result action=settle escrow=<extra escrow> tx=<settle tx hash> ledger=<n> status=SUCCESS
+```
+
+Then confirm on public testnet: the transaction hash is `SUCCESS`; its source
+account and the `settle` argument `caller` are both the `perihelion-fresh-keeper`
+address; the invoked contract is the extra escrow and `max_topup` is `0`; the
+escrow's `loan()` changed from `Open` to `Settled`; `pool.get_positions(escrow)`
+is empty; and `cover.outstanding(escrow)` is `0`. The settle transaction hash
+is the proof hash; the human-only open and funding hashes are separate.
 
 ## Reconciliation report
 
@@ -237,8 +387,9 @@ borrowers and buyers, holders named in cover events, and GATED transfer
 counterparties touching the cover or an escrow; the cover, pool, GATED, NOTE,
 cash and escrow addresses themselves are excluded.
 
-The collection reads `cover.is_escrow` through the deterministic counter scan
-and the listed loans, escrow `loan()` state, Blend `get_positions` and
+The collection reads loans through `cover.loan_at(index)` and the listed
+loans (each confirmed with `cover.is_escrow`), escrow `loan()` state, Blend
+`get_positions` and
 `get_reserve`, `get_auction`, cover `pooled_notes`/`pooled_gated`, cover
 `PendingNotes` and escrow `BorrowerGated` contract-instance storage, GATED,
 NOTE and cash SAC balances and GATED `authorized` checks, the note contract's
@@ -386,24 +537,25 @@ maximum observed ledger; it forces `consistent: false` and `complete: false`.
 separate from `maxObservedLedger`, so `endLedger < cutoffLedger` remains
 diagnosable.
 
-Discovery has its own ledger probe. `createIsEscrowReader` observes every
-`is_escrow` simulation, including negative counter-scan probes and listed-loan
-probes, and the earliest observation is recorded as `discovery.isEscrow`. A
-stale negative discovery therefore makes provenance stale: collection retries
-and discovers the loan instead of accepting a short loan list.
+Discovery has its own ledger probe. Every `cover.loan_at(index)` and listed
+loan `is_escrow` simulation is observed, and the earliest observation is
+recorded as `discovery.isEscrow`. A stale discovery observation therefore
+makes provenance stale: collection retries and discovers the loan instead of
+accepting a short loan list.
 
 Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection when NOTE moves from a wallet into Blend between reads`, `accepts an unchanged multi-ledger control after revalidation`, `rejects persistently stale mixed-ledger observations that double NOTE exposure`, `retries stale negative escrow discovery before accepting the collection` and `marks coverage inconsistent when values keep changing across retries`. The same file covers the read-only CLI pipeline with `runs read-only collection with pagination, holder batching, storage decoding and malformed event isolation` and `keeps extra holders with their provided source only`.
 
 ## Tests
 
-- `npm test` runs 223 Vitest unit tests across 14 files: position/orphan/shortfall rounding,
+- `npm test` runs the Vitest unit suite: position/orphan/shortfall rounding,
   every decision rule and boundary (including pending redeem readiness, the
-  payout-floor log, zero-bid live-auction settle simulation, degraded
-  redemption skipping, action ordering, deferred redemption after failed or
-  incomplete sync, and `AuctionDecaying` stale-ledger logging), rule-plugin
-  dispatch, config/key parsing (secrets never echoed), deterministic discovery
-  including `redeem_requested` event decoding, redemption read isolation, and
-  the simulate-before-send executor including `SyncBlocked` skips and
+  payout-floor log, zero-bid live-auction settle simulation, debt-free
+  settlement, opt-in stale-auction restart, degraded redemption skipping,
+  action ordering, deferred redemption after failed or incomplete sync, and
+  `AuctionDecaying` and `TopupTooLow` skip logging), rule-plugin dispatch,
+  config/key parsing (secrets never echoed), `loan_at` discovery including
+  `redeem_requested` event decoding, redemption read isolation, and the
+  simulate-before-send executor including `SyncBlocked` skips and
   transport-error propagation. `test/reconciliation.test.ts` decodes RPC event
   fixtures recorded from the local network and covers repaid, liquidated with
   orphans, deferred delivery, pending redemption, completed redemption and
@@ -439,8 +591,8 @@ Tests in `test/reconciliation-collect.test.ts` cover this: `retries collection w
 ## Verify a demo run (`make verify-demo`)
 
 `src/verify-demo.ts` (compiled to `dist/verify-demo.js`, invoked by
-`make verify-demo NETWORK=local|testnet [RUN=<id>] [OFFLINE=1] [JSON=1]`) is a
-read-only verifier for the per-run records under `deployments/runs/`. It
+`make verify-demo NETWORK=local|testnet [MARKET=fresh] [RUN=<id>] [OFFLINE=1] [JSON=1]`) is a
+read-only verifier for the per-run records under `deployments/runs/` (testnet fresh runs under `deployments/runs-fresh/`). It
 validates the recorded source revision, network, contract identities, every
 transaction receipt (archived metadata or a live read-only RPC lookup),
 transaction-specific token movements (covered opening sends zero GATED to
@@ -456,9 +608,12 @@ the required live checks as unavailable.
 ## Export verified evidence (`make export-evidence`)
 
 `src/export-evidence.ts` (compiled to `dist/export-evidence.js`, invoked by
-`make export-evidence NETWORK=local|testnet RUN=<id> [OUT=<path>] [DRY_RUN=1]`
+`make export-evidence NETWORK=local|testnet [MARKET=fresh] RUN=<id> [OUT=<path>] [DRY_RUN=1]`
 or `npm run export-evidence -- --network ... --run ...`) turns a verified demo
-run into `deployments/evidence.json` for the web Status page. It reads the run's
+run into `deployments/evidence.json` for the web Status page. The four-ending
+export uses `npm run export-evidence -- --network testnet --market fresh --demo
+<demo-run-id> --issuer <issuer-run-id>` and writes `deployments/loan-evidence.json`
+(see `docs/loan-evidence.md`). It reads the run's
 `run.json`, `journal.jsonl` and archived receipts, runs the `verify-demo` checks
 in-process and refuses to write anything (printing the failing checks and
 exiting non-zero) unless every required check passes. Completion checks are
@@ -513,11 +668,12 @@ drops the NOTE price, starts a liquidation auction, waits a few blocks and
 partially fills it to create orphaned NOTE, then runs the keeper once. It
 asserts:
 
-- discovery found loan1 by counter even though the deployment file's `loans`
-  list is empty;
+- discovery found loan1 through `cover.loan_at(0)` even though the deployment
+  file's `loans` list is empty;
 - the keeper logged `sync_orphans` and `settle` with reasons and sent both
   transactions (`sync_orphans` tx and `settle` tx hashes printed and checked
-  `SUCCESS` on chain);
+  `SUCCESS` on chain), settling the live auction inside its 200-ledger
+  window;
 - loan1 is `Settled`, its auction is gone, outstanding is zero, and the shared
   pool holds the orphaned NOTE;
 - a liquidator who owns the seized NOTE registers as a redeemer, withdraws the
@@ -725,14 +881,18 @@ mined in this run; rule and executor coverage is in the unit tests.
 Actions are split between pure decision rules and executor handlers:
 
 - `src/domain.ts` exports `LoanRule`, `MarketRule`, and `RuleSet`. Loan rules
-  cover `sync_orphans`, `settle` and `del_auction`; the market rule covers
-  `complete_redeem` using the `redeemRequests` read from cover storage.
+  cover `sync_orphans`, `settle`, opt-in `start_auction` and `del_auction`;
+  the market rule covers `complete_redeem` using the `redeemRequests` read
+  from cover storage.
 - `src/executor.ts` dispatches actions through a typed handler map, including
   `complete_redeem` against the cover client.
 - `src/contracts/cover.ts` is generated from the current cover wasm
-  (`stellar contract bindings typescript`) and includes `request_redeem`,
-  `complete_redeem`, `cancel_redeem`, `register_redeemer`, `fill_auction(escrow, amount)` and
-  the `redeem_requested`, `redeem_completed` and `redeem_cancelled` event specs.
+  (`stellar contract bindings typescript`) and includes `loan_at`,
+  `request_redeem`, `complete_redeem`, `cancel_redeem`, `register_redeemer`,
+  `fill_auction(escrow, amount)`, `CoverError.OracleDecimalsTooLow = 15` and
+  the `loan_funded`, `redeem_requested`, `redeem_completed` and
+  `redeem_cancelled` event specs.
 - `src/contracts/covered-escrow.ts` is generated from the current escrow wasm
-  and includes `withdraw_gated`, `EscrowError.AuctionDecaying = 8` and
-  `EscrowError.SyncBlocked = 9`.
+  and includes `withdraw_gated`, `EscrowError.AuctionDecaying = 8`,
+  `EscrowError.SyncBlocked = 9`, `EscrowError.PositionNotEmpty = 20` and
+  `EscrowError.LoanMatured = 21`.

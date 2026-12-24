@@ -1,21 +1,52 @@
 import { siteMeta } from "./site-meta.ts";
 import { defineConfig, runnerImport, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseDeploymentText } from "./src/lib/deployment.ts";
-import type { LandingReads } from "./src/LandingStats";
+import {
+  Account,
+  Address,
+  BASE_FEE,
+  Contract,
+  Keypair,
+  TransactionBuilder,
+  nativeToScVal,
+  xdr,
+} from "@stellar/stellar-sdk";
+import type { Deployment } from "./src/lib/deployment.ts";
+import type { LiveProofReads, ProofQuery } from "./src/lib/liveProof.ts";
+import {
+  localDeploymentForBuild,
+  marketFileForBuild,
+  parseEvidenceForBuild,
+  parseLoanEvidenceForBuild,
+  parseReleaseBuildFlag,
+  parseTitleHistoryForBuild,
+  requireEvidenceOnMarket,
+  testnetDeploymentForBuild,
+} from "./src/lib/site-build.ts";
+
+const LOAN_EVIDENCE_PATH = process.env.LOAN_EVIDENCE_FILE
+  ? path.resolve(process.env.LOAN_EVIDENCE_FILE)
+  : fileURLToPath(new URL("../deployments/loan-evidence.json", import.meta.url));
+const deploymentPath = (file: string) =>
+  fileURLToPath(new URL(`../deployments/${file}`, import.meta.url));
+const MARKET_FILE = marketFileForBuild(process.env.MARKET, (file) =>
+  existsSync(deploymentPath(file)),
+);
 
 const DEPLOYMENT_ROUTES: Record<string, string> = {
-  "/deployments/testnet.json": fileURLToPath(
-    new URL("../deployments/testnet.json", import.meta.url),
-  ),
+  // The site always loads this route, whichever market the build is for.
+  "/deployments/testnet.json": deploymentPath(MARKET_FILE),
   "/deployments/local.json": fileURLToPath(
     new URL("../deployments/local.json", import.meta.url),
   ),
   "/deployments/evidence.json": fileURLToPath(
     new URL("../deployments/evidence.json", import.meta.url),
   ),
+  "/deployments/loan-evidence.json": LOAN_EVIDENCE_PATH,
   "/deployments/title-history.json": fileURLToPath(
     new URL("../deployments/title-history.json", import.meta.url),
   ),
@@ -28,36 +59,36 @@ function readDeployment(route: string): Buffer | null {
 }
 
 /**
- * Read the generated two-loan evidence file at build time. Missing or
- * unreadable evidence stays `null`, which renders the honest pending state.
+ * Read the generated two-loan evidence file at build time. A missing file
+ * stays `null` (the honest pending state); a malformed file fails a release
+ * build instead of silently shipping as pending.
  */
-function readEvidence(): unknown {
+function readEvidence(release: boolean): unknown {
   const file = DEPLOYMENT_ROUTES["/deployments/evidence.json"];
-  if (!file || !existsSync(file)) return null;
-  try {
-    return JSON.parse(readFileSync(file, "utf8")) as unknown;
-  } catch {
-    return null;
-  }
+  const raw = file && existsSync(file) ? readFileSync(file, "utf8") : null;
+  return parseEvidenceForBuild(raw, release);
 }
 
-function readTitleHistory(): unknown {
+function readLoanEvidence(release: boolean, deployment: Deployment | null): unknown {
+  const file = DEPLOYMENT_ROUTES["/deployments/loan-evidence.json"];
+  const raw = file && existsSync(file) ? readFileSync(file, "utf8") : null;
+  return parseLoanEvidenceForBuild(raw, release, deployment);
+}
+
+function readTitleHistory(release: boolean, deployment: Deployment | null): unknown {
   const file = DEPLOYMENT_ROUTES["/deployments/title-history.json"];
-  if (!file || !existsSync(file)) return null;
-  try {
-    return JSON.parse(readFileSync(file, "utf8")) as unknown;
-  } catch {
-    return null;
-  }
+  const raw = file && existsSync(file) ? readFileSync(file, "utf8") : null;
+  return parseTitleHistoryForBuild(raw, release, deployment);
 }
 
 /**
- * Serve `../deployments/testnet.json` (written by `make demo NETWORK=testnet`) and
+ * Serve the market's deployment file (`../deployments/testnet.json`, or
+ * `fresh.json` with MARKET=fresh, written by the demo scripts) and
  * `../deployments/local.json` (written by `scripts/local/deploy.sh`) in dev
  * and preview, and copy each into the build when it exists. A missing file
  * answers 404 so the app can show its honest "not deployed yet" screen.
  */
-function deploymentFilePlugin(): Plugin {
+function deploymentFilePlugin(leftOut: readonly string[]): Plugin {
   const middleware = (
     req: { url?: string },
     res: {
@@ -95,7 +126,7 @@ function deploymentFilePlugin(): Plugin {
     generateBundle() {
       let emitted = 0;
       for (const route of Object.keys(DEPLOYMENT_ROUTES)) {
-        const body = readDeployment(route);
+        const body = leftOut.includes(route) ? null : readDeployment(route);
         if (body === null) continue;
         emitted += 1;
         this.emitFile({
@@ -128,43 +159,165 @@ function sourceRepoUrl(): string {
   }
 }
 
-// Pre-encode only unsigned getter calls. The browser simulates them against
-// the current ledger without downloading the SDK or a snapshot of prices.
-async function landingReads(): Promise<LandingReads | null> {
-  const state = parseDeploymentText(
-    readDeployment("/deployments/testnet.json")?.toString(),
-  );
-  if (state.status !== "ready" || state.deployment.network !== "testnet")
-    return null;
-  const {
-    module: { previewClients },
-  } = await runnerImport<typeof import("./src/lib/testnet")>(
-    "./src/lib/testnet.ts",
-  );
-  const { pool, oracle } = previewClients(state.deployment);
-  if (!oracle) return null;
-  const { contracts, rpcUrl } = state.deployment;
-  const options = { simulate: false, timeoutInSeconds: 0 };
-  const price = (id: string) =>
-    oracle.lastprice({ asset: { tag: "Stellar", values: [id] } }, options);
-  const [list, base, scale, usdc, gated, notePrice] = await Promise.all([
-    pool.get_reserve_list(options),
-    oracle.base(options),
-    oracle.decimals(options),
-    price(contracts.usdc),
-    price(contracts.gated),
-    price(contracts.note),
-  ]);
+// Pre-encode unsigned simulations for the live proof. The browser posts each
+// transaction to simulateTransaction without downloading the SDK.
+function proofTransaction(
+  contractId: string,
+  method: string,
+  args: xdr.ScVal[],
+  networkPassphrase: string,
+): string {
+  const source = Keypair.random().publicKey();
+  return new TransactionBuilder(new Account(source, "0"), {
+    fee: BASE_FEE,
+    networkPassphrase,
+  })
+    .addOperation(new Contract(contractId).call(method, ...args))
+    .setTimeout(0)
+    .build()
+    .toXDR();
+}
+
+async function testnetProofs(
+  deployment: Deployment | null,
+  release: boolean,
+): Promise<LiveProofReads | null> {
+  if (!deployment || deployment.network !== "testnet") return null;
+  const { contracts, rpcUrl, networkPassphrase } = deployment;
+  const stranger = Keypair.random().publicKey();
+  const queries: ProofQuery[] = [
+    {
+      id: "note-transfer",
+      kind: "note-transfer",
+      label: "Send one to a stranger",
+      contractName: "NOTE",
+      contractId: contracts.note,
+      transaction: proofTransaction(
+        contracts.note,
+        "transfer",
+        [
+          new Address(contracts.pool).toScVal(),
+          new Address(stranger).toScVal(),
+          nativeToScVal(10_000_000n, { type: "i128" }),
+        ],
+        networkPassphrase,
+      ),
+    },
+  ];
+  const deskId = contracts.titleDesk;
+  if (deskId) {
+    const {
+      module: { parseTitleHistory, recordedFailingEscrows },
+    } = await runnerImport<typeof import("./src/lib/title.ts")>(
+      "./src/lib/title.ts",
+    );
+    const history = parseTitleHistory(readTitleHistory(release, deployment));
+    for (const item of recordedFailingEscrows(history, deskId)) {
+      queries.push({
+        id: `title-case-${item.caseId}`,
+        kind: "title-deliver",
+        label: item.label,
+        contractName: "TitleDesk",
+        contractId: deskId,
+        escrow: item.escrow,
+        transaction: proofTransaction(
+          deskId,
+          "deliver",
+          [new Address(item.escrow).toScVal()],
+          networkPassphrase,
+        ),
+        recorded: {
+          verdict: item.verdict,
+          pull: item.pull,
+          probe: item.probe,
+          ...(item.date ? { date: item.date } : {}),
+        },
+      });
+    }
+  }
   return {
     rpcUrl,
-    note: contracts.note,
-    queries: [list, base, scale, usdc, gated, notePrice].map((call) =>
-      call.raw!.build().toXDR(),
-    ),
+    queries,
+    noteBalance: {
+      contractId: contracts.note,
+      pool: contracts.pool,
+      transaction: proofTransaction(
+        contracts.note,
+        "balance",
+        [new Address(contracts.pool).toScVal()],
+        networkPassphrase,
+      ),
+    },
   };
 }
 
-export default defineConfig(async ({ command }) => ({
+function currentGitCommit(): string {
+  const webDir = fileURLToPath(new URL(".", import.meta.url));
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: webDir,
+      encoding: "utf8",
+    }).trim();
+  } catch {
+    // Fall through to reading the .git pointer, for a linked worktree whose
+    // .git file holds a Windows gitdir path while building under WSL or Linux.
+  }
+  try {
+    let dir = webDir;
+    for (;;) {
+      const dotGit = path.join(dir, ".git");
+      if (existsSync(dotGit)) {
+        if (statSync(dotGit).isDirectory()) {
+          return execFileSync("git", ["--git-dir", dotGit, "rev-parse", "HEAD"], {
+            encoding: "utf8",
+          }).trim();
+        }
+        const match = readFileSync(dotGit, "utf8").match(/^gitdir:\s*(.+)\s*$/m);
+        if (!match) return "";
+        let gitDir = match[1].trim();
+        const drive = gitDir.match(/^([A-Za-z]):\/(.*)$/);
+        if (drive && process.platform !== "win32") {
+          gitDir = `/mnt/${drive[1].toLowerCase()}/${drive[2]}`;
+        } else if (!path.isAbsolute(gitDir)) {
+          gitDir = path.resolve(dir, gitDir);
+        }
+        return execFileSync("git", ["--git-dir", gitDir, "rev-parse", "HEAD"], {
+          encoding: "utf8",
+        }).trim();
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) return "";
+      dir = parent;
+    }
+  } catch {
+    return "";
+  }
+}
+
+export default defineConfig(async ({ command }) => {
+  const release =
+    parseReleaseBuildFlag(process.env.RELEASE_BUILD) ||
+    process.env.CF_PAGES === "1";
+  const localDeployment = localDeploymentForBuild(
+    existsSync(DEPLOYMENT_ROUTES["/deployments/local.json"]!),
+    release,
+  );
+  const deploymentText = readDeployment("/deployments/testnet.json")?.toString() ?? null;
+  const testnetDeployment = testnetDeploymentForBuild(deploymentText, release, MARKET_FILE);
+  const evidence = readEvidence(release);
+  const loanEvidence = readLoanEvidence(release, testnetDeployment);
+  if (release) requireEvidenceOnMarket(evidence, loanEvidence, deploymentText);
+  const titleHistory = readTitleHistory(release, testnetDeployment);
+  const buildInfo = release
+    ? {
+        commit: currentGitCommit(),
+        market: MARKET_FILE === "fresh.json" ? "fresh" : "testnet",
+        poolId: testnetDeployment?.contracts.pool ?? "",
+        coverId: testnetDeployment?.contracts.cover ?? "",
+        builtAt: new Date().toISOString(),
+      }
+    : undefined;
+  return {
   build: {
     rolldownOptions: {
       output: {
@@ -180,17 +333,25 @@ export default defineConfig(async ({ command }) => ({
     },
   },
   define: {
-    __TESTNET_READS__: JSON.stringify(await landingReads()),
-    __EVIDENCE__: JSON.stringify(readEvidence()),
-    __TITLE_HISTORY__: JSON.stringify(readTitleHistory()),
+    __TESTNET_PROOFS__: JSON.stringify(
+      await testnetProofs(testnetDeployment, release),
+    ),
+    __EVIDENCE__: JSON.stringify(evidence),
+    __LOAN_EVIDENCE__: JSON.stringify(loanEvidence),
+    __TITLE_HISTORY__: JSON.stringify(titleHistory),
     __SITE_REPO_URL__: JSON.stringify(sourceRepoUrl()),
+    __LOCAL_DEPLOYMENT__: JSON.stringify(
+      command === "serve" || localDeployment,
+    ),
   },
   plugins: [
     react(),
-    deploymentFilePlugin(),
+    deploymentFilePlugin(titleHistory === null ? ["/deployments/title-history.json"] : []),
     siteMeta({
       command,
-      release: process.env.RELEASE_BUILD === "1" || process.env.CF_PAGES === "1",
+      release,
+      buildInfo,
     }),
   ],
-}));
+  };
+});

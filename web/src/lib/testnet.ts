@@ -394,7 +394,7 @@ const SHORT_MONTHS = [
 /** Short UTC day and month, e.g. `26 Dec`. */
 export function formatShortDate(epochSeconds: number): string {
   const date = new Date(epochSeconds * 1000);
-  if (Number.isNaN(date.getTime())) return "26 Dec";
+  if (Number.isNaN(date.getTime())) return "unknown";
   return `${date.getUTCDate()} ${SHORT_MONTHS[date.getUTCMonth()] ?? "Dec"}`;
 }
 
@@ -674,6 +674,15 @@ export function deriveMarketReadiness(input: {
     blockers.push("NOTE lending factor is unknown");
   } else if (noteLFactor !== 0) {
     blockers.push("NOTE lending factor is not zero");
+  }
+  const oracleDecimals =
+    overview?.oracle.decimals ?? market?.oracleDecimals ?? null;
+  if (oracleDecimals === null) {
+    blockers.push("Pool oracle decimals are unknown");
+  } else if (oracleDecimals < 14) {
+    blockers.push(
+      `Pool oracle has ${oracleDecimals} decimals; the cover needs at least 14`,
+    );
   }
   const originationReady = blockers.length === 0;
   const derivedDemo = demoCompletionFromEvidence(

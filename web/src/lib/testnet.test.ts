@@ -63,6 +63,7 @@ describe("queued reserve decoding", () => {
 describe("testnet read-only formatting", () => {
   it("formats oracle prices by decimals", () => {
     expect(formatOraclePrice(10_000_000n, 7)).toBe("1.00");
+    expect(formatOraclePrice(100_000_000_000_000n, 14)).toBe("1.00");
     expect(formatOraclePrice(12_345_670n, 7)).toBe("1.234567");
     expect(formatOraclePrice(1_500_000n, 6)).toBe("1.50");
     expect(formatOraclePrice(0n, 7)).toBe("0.00");
@@ -148,7 +149,7 @@ function overview(overrides: Partial<TestnetOverview> = {}): TestnetOverview {
     },
     note: { name: "Note", symbol: "NOTE", decimals: 7 },
     noteReserve: { applied: null, queued },
-    oracle: { base: null, decimals: 7, resolution: 300, prices: [] },
+    oracle: { base: null, decimals: 14, resolution: 300, prices: [] },
     coverAuthorized: null,
     coverConfig: {
       pool: DEPLOYMENT.contracts.pool,
@@ -209,7 +210,7 @@ describe("market readiness states", () => {
     expect(readiness.origination.ready).toBe(false);
     expect(readiness.nextCondition).toContain("queued");
     expect(readiness.demo.status).toBe("pending");
-    expect(readiness.demo.detail).toContain("pending, runs 26");
+    expect(readiness.demo.detail).toContain("pending:");
   });
 
   it("distinguishes unlocked-but-not-applied, applied and partially deployed states", () => {
@@ -678,5 +679,55 @@ describe("market readiness states", () => {
     expect(readiness.origination.blockers).toContain(
       "NOTE lending factor is unknown",
     );
+  });
+
+  it("blocks origination when the price feed has fewer than 14 decimals or is unknown", () => {
+    const base = {
+      deployed: {
+        pool: true,
+        note: true,
+        cover: true,
+        governor: true,
+        oracle: true,
+        titleDesk: true,
+      },
+      noteReserve: { applied: appliedReserve(), queued: null },
+      coverAuthorized: true,
+    };
+    const seven = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({
+        ...base,
+        oracle: { base: null, decimals: 7, resolution: 300, prices: [] },
+      }),
+      market: null,
+    });
+    expect(seven.origination.ready).toBe(false);
+    expect(seven.origination.blockers).toContain(
+      "Pool oracle has 7 decimals; the cover needs at least 14",
+    );
+
+    const unknown = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({
+        ...base,
+        oracle: { base: null, decimals: null, resolution: 300, prices: [] },
+      }),
+      market: null,
+    });
+    expect(unknown.origination.ready).toBe(false);
+    expect(unknown.origination.blockers).toContain(
+      "Pool oracle decimals are unknown",
+    );
+
+    const fourteen = deriveMarketReadiness({
+      deployment: DEPLOYMENT,
+      overview: overview({
+        ...base,
+        oracle: { base: null, decimals: 14, resolution: 300, prices: [] },
+      }),
+      market: null,
+    });
+    expect(fourteen.origination.ready).toBe(true);
   });
 });

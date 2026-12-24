@@ -47,12 +47,10 @@ export interface ActionReceipt {
   rawError?: string;
   detail?: string;
   testProof?: string;
-  /** Network that produced this receipt; null for unscoped legacy records. */
+  /** Network that produced this receipt. */
   network?: NetworkName | null;
   /** Deployment scope that produced this receipt. */
   scope?: string;
-  /** Old records without recorded provenance are shown unlinked. */
-  legacy?: boolean;
 }
 
 export type TitleVerdict =
@@ -86,10 +84,8 @@ export interface StoredTitleDelivery {
   txHash: string;
   ledger: number | null;
   time: number;
-  /** Network that produced this result; null for unscoped legacy records. */
+  /** Network that produced this result. */
   network?: NetworkName | null;
-  /** Old records without recorded provenance are shown unlinked. */
-  legacy?: boolean;
   /** Measured simulated and submitted resources for this delivery. */
   resources?: TitleResourceUse;
 }

@@ -1520,6 +1520,81 @@ export async function verifyIssuerLoansStory(ctx: IssuerStoryContext): Promise<v
     );
   }
 
+  // Results written in the run record equal the ones in the receipts.
+  {
+    const problems: string[] = [];
+    const usdcMoved = (data: ReceiptData | null, from?: string, to?: string): bigint | null =>
+      data
+        ? sumTransfers(
+            data.movements,
+            contracts.usdc,
+            (movement) =>
+              movement.kind === "transfer" && movement.from === from && movement.to === to,
+          )
+        : null;
+    const strangerCost = (data: ReceiptData | null, escrow?: string): bigint | null => {
+      const paid = usdcMoved(data, stranger, escrow);
+      const refunded = usdcMoved(data, escrow, stranger);
+      return paid === null || refunded === null ? null : paid - refunded;
+    };
+    const repaidC = usdcMoved(settleCData, escrowC, contracts.pool);
+    const repaidD = usdcMoved(settleDData, escrowD, contracts.pool);
+    const claimedShares = claimSharesData
+      ? sumTransfers(
+          claimSharesData.movements,
+          contracts.gated,
+          (movement) =>
+            movement.kind === "transfer" && movement.from === escrowC && movement.to === buyerC,
+        )
+      : null;
+    const clawedBack = clawbackData?.events.find(
+      (event) =>
+        event.contract === contracts.gated &&
+        event.name === "clawback" &&
+        event.topics[1] === escrowD,
+    );
+    const amounts: Array<[string, unknown, bigint | null]> = [
+      ["loanC.debtRepaidFromReceipt", loanC?.debtRepaidFromReceipt, repaidC],
+      ["loanC.strangerCost", loanC?.strangerCost, strangerCost(settleCData, escrowC)],
+      ["loanC.claimCashUsdc", loanC?.claimCashUsdc, usdcMoved(claimCashData, escrowC, buyerC)],
+      ["loanC.claimedGated", loanC?.claimedGated, claimedShares],
+      ["loanD.clawedBackGated", loanD?.clawedBackGated, clawedBack ? parseAmount(clawedBack.data) : null],
+      ["loanD.debtRepaidFromReceipt", loanD?.debtRepaidFromReceipt, repaidD],
+      ["loanD.strangerCost", loanD?.strangerCost, strangerCost(settleDData, escrowD)],
+      [
+        "loanD.shortfall",
+        loanD?.shortfall,
+        repaidD === null || loanDReserveMeasured === null ? null : repaidD - loanDReserveMeasured,
+      ],
+    ];
+    for (const [name, recorded, measured] of amounts) {
+      if (measured === null || parseAmount(recorded) !== measured) {
+        problems.push(`${name} recorded=${String(recorded)} receipts=${String(measured)}`);
+      }
+    }
+    for (const [name, loan, data] of [
+      ["loanC", loanC, settleCData],
+      ["loanD", loanD, settleDData],
+    ] as const) {
+      if (!data || loan?.settleCaller?.address !== data.source) {
+        problems.push(`${name}.settleCaller recorded=${String(loan?.settleCaller?.address)} receipts=${String(data?.source)}`);
+      }
+      if (!data || parseInteger(loan?.settleLedger) !== data.receipt.ledger) {
+        problems.push(`${name}.settleLedger recorded=${String(loan?.settleLedger)} receipts=${String(data?.receipt.ledger)}`);
+      }
+    }
+    if (loanD?.loanDebtRepaidInFull !== true) problems.push("loanD.loanDebtRepaidInFull is not true");
+    if (isolation?.untouched !== true) problems.push("isolation.untouched is not true");
+    add(
+      "recorded_results",
+      problems.length === 0,
+      "archived",
+      problems.length === 0
+        ? "recorded repayments, costs, claims, clawback, settlers and settle ledgers of Loans C and D equal the receipts"
+        : problems.slice(0, 6).join("; "),
+    );
+  }
+
   // 27. Isolation receipts: neither settle changes the isolation loan entries.
   {
     const problems: string[] = [];

@@ -57,6 +57,7 @@ export enum Status {
 
 
 
+
 export const EscrowError = {
   1: {message:"WrongState"},
   2: {message:"ReserveBelowLoan"},
@@ -66,8 +67,12 @@ export const EscrowError = {
   6: {message:"MaxBelowDebt"},
   7: {message:"NoteBorrowable"},
   8: {message:"AuctionDecaying"},
-  9: {message:"SyncBlocked"}
+  9: {message:"SyncBlocked"},
+  20: {message:"PositionNotEmpty"},
+  21: {message:"LoanMatured"}
 }
+
+
 
 
 
@@ -81,7 +86,10 @@ export interface Client {
    * Construct and simulate a open transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
    * The borrower deposits GATED, the cover mints the same amount of NOTE
    * to the escrow, and the escrow supplies it and borrows USDC in one
-   * `submit`. Only once.
+   * `submit`. Both the borrower and the buyer authorize this exact
+   * collateral and draw. Only once, and only before maturity: at or after
+   * the loan's maturity time a funded loan cannot be opened, only
+   * cancelled.
    */
   open: ({collateral_amount, borrow_amount}: {collateral_amount: i128, borrow_amount: i128}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
 
@@ -104,7 +112,9 @@ export interface Client {
    * (Blend refunds any excess above the debt to the escrow, which returns
    * it to the borrower), withdraws and burns the NOTE, deleting a live
    * liquidation auction first if there is one, takes back the GATED above
-   * any orphaned NOTE, and returns the unused reserve to the buyer.
+   * any orphaned NOTE, and returns the unused reserve to the buyer. Only
+   * the borrower may call it; anyone may close an emptied escrow through
+   * `settle`.
    */
   repay: ({max_amount}: {max_amount: i128}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
 
@@ -119,11 +129,16 @@ export interface Client {
    * Construct and simulate a settle transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
    * Repay the whole debt and withdraw the NOTE in one `submit`, deleting a
    * live liquidation auction first if there is one, then burn the
-   * withdrawn NOTE. If the escrow's cash is below the debt, the caller
-   * tops up the shortfall, which must not exceed `max_topup`. GATED stays
-   * in the escrow for the buyer's `claim`. Anyone may call it once a
-   * liquidation auction is live or the loan has matured; the borrower may
-   * call it at any time.
+   * withdrawn NOTE. The caller's signed top-up is the constant `max_topup`.
+   * The expected shortfall (the debt, or the scaled bid on the bad-debt
+   * path, minus `usable`) is checked against `max_topup` first; only then
+   * is `max_topup` pulled once, and the unused part is refunded after the
+   * exit. GATED stays in the escrow for the buyer's `claim`, except that
+   * after a debt-free settlement any excess is reserved for the borrower
+   * through `BorrowerGated` and `withdraw_gated`. Anyone may call it once a
+   * liquidation auction is live, the loan has matured, or the escrow has
+   * no Blend debt; the borrower may call it at any time. The Blend position
+   * must be empty before `Settled` is stored.
    */
   settle: ({caller, max_topup}: {caller: string, max_topup: i128}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
 
@@ -166,15 +181,18 @@ export class Client extends ContractClient {
         "AAAAAwAAAAAAAAAAAAAABlN0YXR1cwAAAAAAAwAAAAAAAAAGRnVuZGVkAAAAAAAAAAAAAAAAAARPcGVuAAAAAQAAAAAAAAAHU2V0dGxlZAAAAAAC",
         "AAAABQAAAAAAAAAAAAAACENhc2hIZWxkAAAAAQAAAAljYXNoX2hlbGQAAAAAAAACAAAAAAAAAAVidXllcgAAAAAAABMAAAABAAAAAAAAAAZhbW91bnQAAAAAAAsAAAAAAAAAAA==",
         "AAAABQAAAAAAAAAAAAAACUdhdGVkSGVsZAAAAAAAAAEAAAAKZ2F0ZWRfaGVsZAAAAAAAAgAAAAAAAAAFYnV5ZXIAAAAAAAATAAAAAQAAAAAAAAAGYW1vdW50AAAAAAALAAAAAAAAAAA=",
-        "AAAABAAAAAAAAAAAAAAAC0VzY3Jvd0Vycm9yAAAAAAkAAAAAAAAACldyb25nU3RhdGUAAAAAAAEAAAAAAAAAEFJlc2VydmVCZWxvd0xvYW4AAAACAAAAAAAAAA1Ob3RTZXR0bGVhYmxlAAAAAAAAAwAAAAAAAAAOTm90aGluZ1RvQ2xhaW0AAAAAAAQAAAAAAAAAC1RvcHVwVG9vTG93AAAAAAUAAAAAAAAADE1heEJlbG93RGVidAAAAAYAAAAAAAAADk5vdGVCb3Jyb3dhYmxlAAAAAAAHAAAAAAAAAA9BdWN0aW9uRGVjYXlpbmcAAAAACAAAAAAAAAALU3luY0Jsb2NrZWQAAAAACQ==",
+        "AAAABQAAAAAAAAAAAAAACkxvYW5PcGVuZWQAAAAAAAEAAAALbG9hbl9vcGVuZWQAAAAABAAAAAAAAAAIYm9ycm93ZXIAAAATAAAAAQAAAAAAAAAFYnV5ZXIAAAAAAAATAAAAAAAAAAAAAAAKY29sbGF0ZXJhbAAAAAAACwAAAAAAAAAAAAAACGJvcnJvd2VkAAAACwAAAAAAAAAC",
+        "AAAABAAAAAAAAAAAAAAAC0VzY3Jvd0Vycm9yAAAAAAsAAAAAAAAACldyb25nU3RhdGUAAAAAAAEAAAAAAAAAEFJlc2VydmVCZWxvd0xvYW4AAAACAAAAAAAAAA1Ob3RTZXR0bGVhYmxlAAAAAAAAAwAAAAAAAAAOTm90aGluZ1RvQ2xhaW0AAAAAAAQAAAAAAAAAC1RvcHVwVG9vTG93AAAAAAUAAAAAAAAADE1heEJlbG93RGVidAAAAAYAAAAAAAAADk5vdGVCb3Jyb3dhYmxlAAAAAAAHAAAAAAAAAA9BdWN0aW9uRGVjYXlpbmcAAAAACAAAAAAAAAALU3luY0Jsb2NrZWQAAAAACQAAAAAAAAAQUG9zaXRpb25Ob3RFbXB0eQAAABQAAAAAAAAAC0xvYW5NYXR1cmVkAAAAABU=",
+        "AAAABQAAAAAAAAAAAAAAC0xvYW5TZXR0bGVkAAAAAAEAAAAMbG9hbl9zZXR0bGVkAAAAAgAAAAAAAAAIYm9ycm93ZXIAAAATAAAAAQAAAAAAAAAFYnV5ZXIAAAAAAAATAAAAAAAAAAI=",
+        "AAAABQAAAAAAAAAAAAAADUxvYW5DYW5jZWxsZWQAAAAAAAABAAAADmxvYW5fY2FuY2VsbGVkAAAAAAACAAAAAAAAAAVidXllcgAAAAAAABMAAAABAAAAAAAAAAdyZXNlcnZlAAAAAAsAAAAAAAAAAA==",
         "AAAABQAAAAAAAAAAAAAADkdhdGVkV2l0aGRyYXduAAAAAAABAAAAD2dhdGVkX3dpdGhkcmF3bgAAAAACAAAAAAAAAAhib3Jyb3dlcgAAABMAAAABAAAAAAAAAAZhbW91bnQAAAAAAAsAAAAAAAAAAA==",
         "AAAABQAAAAAAAAAAAAAAEUJvcnJvd2VyR2F0ZWRIZWxkAAAAAAAAAQAAABNib3Jyb3dlcl9nYXRlZF9oZWxkAAAAAAIAAAAAAAAACGJvcnJvd2VyAAAAEwAAAAEAAAAAAAAABmFtb3VudAAAAAAACwAAAAAAAAAA",
         "AAAAAAAAAAAAAAAEbG9hbgAAAAAAAAABAAAH0AAAAARMb2Fu",
-        "AAAAAAAAAJtUaGUgYm9ycm93ZXIgZGVwb3NpdHMgR0FURUQsIHRoZSBjb3ZlciBtaW50cyB0aGUgc2FtZSBhbW91bnQgb2YgTk9URQp0byB0aGUgZXNjcm93LCBhbmQgdGhlIGVzY3JvdyBzdXBwbGllcyBpdCBhbmQgYm9ycm93cyBVU0RDIGluIG9uZQpgc3VibWl0YC4gT25seSBvbmNlLgAAAAAEb3BlbgAAAAIAAAAAAAAAEWNvbGxhdGVyYWxfYW1vdW50AAAAAAAACwAAAAAAAAANYm9ycm93X2Ftb3VudAAAAAAAAAsAAAAA",
+        "AAAAAAAAAVRUaGUgYm9ycm93ZXIgZGVwb3NpdHMgR0FURUQsIHRoZSBjb3ZlciBtaW50cyB0aGUgc2FtZSBhbW91bnQgb2YgTk9URQp0byB0aGUgZXNjcm93LCBhbmQgdGhlIGVzY3JvdyBzdXBwbGllcyBpdCBhbmQgYm9ycm93cyBVU0RDIGluIG9uZQpgc3VibWl0YC4gQm90aCB0aGUgYm9ycm93ZXIgYW5kIHRoZSBidXllciBhdXRob3JpemUgdGhpcyBleGFjdApjb2xsYXRlcmFsIGFuZCBkcmF3LiBPbmx5IG9uY2UsIGFuZCBvbmx5IGJlZm9yZSBtYXR1cml0eTogYXQgb3IgYWZ0ZXIKdGhlIGxvYW4ncyBtYXR1cml0eSB0aW1lIGEgZnVuZGVkIGxvYW4gY2Fubm90IGJlIG9wZW5lZCwgb25seQpjYW5jZWxsZWQuAAAABG9wZW4AAAACAAAAAAAAABFjb2xsYXRlcmFsX2Ftb3VudAAAAAAAAAsAAAAAAAAADWJvcnJvd19hbW91bnQAAAAAAAALAAAAAA==",
         "AAAAAAAAAd9UaGUgYnV5ZXIgcHVsbHMgYWxsIHJlbWFpbmluZyBHQVRFRCBpbiB0aGUgZXNjcm93ICh0aGUgZXhjZXNzIGFib3ZlCmFueSBvcnBoYW5lZCBOT1RFJ3Mgb3V0c3RhbmRpbmcgY291bnQgYW5kIHRoZSBib3Jyb3dlcidzIGRlZmVycmVkCmNvbGxhdGVyYWwpIGFuZCBhbnkgdW51c2VkIGNhc2ggYWZ0ZXIgc2V0dGxlbWVudC4gRWFjaCBhc3NldAptb3ZlcyBvbmx5IGlmIGl0cyByZWxlYXNhYmxlIGFtb3VudCBpcyBwb3NpdGl2ZTsgaXQgZmFpbHMgb25seSB3aGVuCmJvdGggYXJlIHplcm8uIElmIHRoZSBpc3N1ZXIgaGFzIHJldm9rZWQgdGhlIGJ1eWVyLCB0aGUgR0FURUQgdHJhbnNmZXIKZmFpbHMgaGFybWxlc3NseSBhbmQgdGhlIGNhc2ggaXMgc3RpbGwgZGVsaXZlcmVkOyB0aGUgR0FURUQgc3RheXMKbG9ja2VkIGluIHRoZSBlc2Nyb3cgYW5kIGEgYGdhdGVkX2hlbGRgIGV2ZW50IHJlcG9ydHMgdGhlIGJ1eWVyIGFuZAp0aGUgYW1vdW50LgAAAAAFY2xhaW0AAAAAAAAAAAAAAA==",
-        "AAAAAAAAAVVUaGUgYm9ycm93ZXIgY2xvc2VzIHRoZSBsb2FuIG5vcm1hbGx5OiBwYXlzIHVwIHRvIGBtYXhfYW1vdW50YCBvZiBVU0RDCihCbGVuZCByZWZ1bmRzIGFueSBleGNlc3MgYWJvdmUgdGhlIGRlYnQgdG8gdGhlIGVzY3Jvdywgd2hpY2ggcmV0dXJucwppdCB0byB0aGUgYm9ycm93ZXIpLCB3aXRoZHJhd3MgYW5kIGJ1cm5zIHRoZSBOT1RFLCBkZWxldGluZyBhIGxpdmUKbGlxdWlkYXRpb24gYXVjdGlvbiBmaXJzdCBpZiB0aGVyZSBpcyBvbmUsIHRha2VzIGJhY2sgdGhlIEdBVEVEIGFib3ZlCmFueSBvcnBoYW5lZCBOT1RFLCBhbmQgcmV0dXJucyB0aGUgdW51c2VkIHJlc2VydmUgdG8gdGhlIGJ1eWVyLgAAAAAAAAVyZXBheQAAAAAAAAEAAAAAAAAACm1heF9hbW91bnQAAAAAAAsAAAAA",
+        "AAAAAAAAAalUaGUgYm9ycm93ZXIgY2xvc2VzIHRoZSBsb2FuIG5vcm1hbGx5OiBwYXlzIHVwIHRvIGBtYXhfYW1vdW50YCBvZiBVU0RDCihCbGVuZCByZWZ1bmRzIGFueSBleGNlc3MgYWJvdmUgdGhlIGRlYnQgdG8gdGhlIGVzY3Jvdywgd2hpY2ggcmV0dXJucwppdCB0byB0aGUgYm9ycm93ZXIpLCB3aXRoZHJhd3MgYW5kIGJ1cm5zIHRoZSBOT1RFLCBkZWxldGluZyBhIGxpdmUKbGlxdWlkYXRpb24gYXVjdGlvbiBmaXJzdCBpZiB0aGVyZSBpcyBvbmUsIHRha2VzIGJhY2sgdGhlIEdBVEVEIGFib3ZlCmFueSBvcnBoYW5lZCBOT1RFLCBhbmQgcmV0dXJucyB0aGUgdW51c2VkIHJlc2VydmUgdG8gdGhlIGJ1eWVyLiBPbmx5CnRoZSBib3Jyb3dlciBtYXkgY2FsbCBpdDsgYW55b25lIG1heSBjbG9zZSBhbiBlbXB0aWVkIGVzY3JvdyB0aHJvdWdoCmBzZXR0bGVgLgAAAAAAAAVyZXBheQAAAAAAAAEAAAAAAAAACm1heF9hbW91bnQAAAAAAAsAAAAA",
         "AAAAAAAAAIhUaGUgYnV5ZXIgcmVjb3ZlcnMgdGhlIHJlc2VydmUgZnJvbSBhIGxvYW4gdGhhdCB3YXMgZnVuZGVkIGJ1dCBuZXZlcgpvcGVuZWQuIENhbmNlbGxpbmcgc2V0dGxlcyB0aGUgZXNjcm93IHNvIGl0IGNhbm5vdCBiZSBvcGVuZWQgbGF0ZXIuAAAABmNhbmNlbAAAAAAAAAAAAAA=",
-        "AAAAAAAAAalSZXBheSB0aGUgd2hvbGUgZGVidCBhbmQgd2l0aGRyYXcgdGhlIE5PVEUgaW4gb25lIGBzdWJtaXRgLCBkZWxldGluZyBhCmxpdmUgbGlxdWlkYXRpb24gYXVjdGlvbiBmaXJzdCBpZiB0aGVyZSBpcyBvbmUsIHRoZW4gYnVybiB0aGUKd2l0aGRyYXduIE5PVEUuIElmIHRoZSBlc2Nyb3cncyBjYXNoIGlzIGJlbG93IHRoZSBkZWJ0LCB0aGUgY2FsbGVyCnRvcHMgdXAgdGhlIHNob3J0ZmFsbCwgd2hpY2ggbXVzdCBub3QgZXhjZWVkIGBtYXhfdG9wdXBgLiBHQVRFRCBzdGF5cwppbiB0aGUgZXNjcm93IGZvciB0aGUgYnV5ZXIncyBgY2xhaW1gLiBBbnlvbmUgbWF5IGNhbGwgaXQgb25jZSBhCmxpcXVpZGF0aW9uIGF1Y3Rpb24gaXMgbGl2ZSBvciB0aGUgbG9hbiBoYXMgbWF0dXJlZDsgdGhlIGJvcnJvd2VyIG1heQpjYWxsIGl0IGF0IGFueSB0aW1lLgAAAAAAAAZzZXR0bGUAAAAAAAIAAAAAAAAABmNhbGxlcgAAAAAAEwAAAAAAAAAJbWF4X3RvcHVwAAAAAAAACwAAAAA=",
+        "AAAAAAAAAyVSZXBheSB0aGUgd2hvbGUgZGVidCBhbmQgd2l0aGRyYXcgdGhlIE5PVEUgaW4gb25lIGBzdWJtaXRgLCBkZWxldGluZyBhCmxpdmUgbGlxdWlkYXRpb24gYXVjdGlvbiBmaXJzdCBpZiB0aGVyZSBpcyBvbmUsIHRoZW4gYnVybiB0aGUKd2l0aGRyYXduIE5PVEUuIFRoZSBjYWxsZXIncyBzaWduZWQgdG9wLXVwIGlzIHRoZSBjb25zdGFudCBgbWF4X3RvcHVwYC4KVGhlIGV4cGVjdGVkIHNob3J0ZmFsbCAodGhlIGRlYnQsIG9yIHRoZSBzY2FsZWQgYmlkIG9uIHRoZSBiYWQtZGVidApwYXRoLCBtaW51cyBgdXNhYmxlYCkgaXMgY2hlY2tlZCBhZ2FpbnN0IGBtYXhfdG9wdXBgIGZpcnN0OyBvbmx5IHRoZW4KaXMgYG1heF90b3B1cGAgcHVsbGVkIG9uY2UsIGFuZCB0aGUgdW51c2VkIHBhcnQgaXMgcmVmdW5kZWQgYWZ0ZXIgdGhlCmV4aXQuIEdBVEVEIHN0YXlzIGluIHRoZSBlc2Nyb3cgZm9yIHRoZSBidXllcidzIGBjbGFpbWAsIGV4Y2VwdCB0aGF0CmFmdGVyIGEgZGVidC1mcmVlIHNldHRsZW1lbnQgYW55IGV4Y2VzcyBpcyByZXNlcnZlZCBmb3IgdGhlIGJvcnJvd2VyCnRocm91Z2ggYEJvcnJvd2VyR2F0ZWRgIGFuZCBgd2l0aGRyYXdfZ2F0ZWRgLiBBbnlvbmUgbWF5IGNhbGwgaXQgb25jZSBhCmxpcXVpZGF0aW9uIGF1Y3Rpb24gaXMgbGl2ZSwgdGhlIGxvYW4gaGFzIG1hdHVyZWQsIG9yIHRoZSBlc2Nyb3cgaGFzCm5vIEJsZW5kIGRlYnQ7IHRoZSBib3Jyb3dlciBtYXkgY2FsbCBpdCBhdCBhbnkgdGltZS4gVGhlIEJsZW5kIHBvc2l0aW9uCm11c3QgYmUgZW1wdHkgYmVmb3JlIGBTZXR0bGVkYCBpcyBzdG9yZWQuAAAAAAAABnNldHRsZQAAAAAAAgAAAAAAAAAGY2FsbGVyAAAAAAATAAAAAAAAAAltYXhfdG9wdXAAAAAAAAALAAAAAA==",
         "AAAAAAAAALpCcmluZyBhbnkgb3JwaGFuZWQgTk9URSBiYWNraW5nIGludG8gdGhlIGNvdmVyJ3Mgc2hhcmVkIHJlZGVtcHRpb24gcG9vbC4KQW55b25lIG1heSBjYWxsIGl0IHdoaWxlIHRoZSBsb2FuIGlzIE9wZW4gb3IgU2V0dGxlZC4gRmFpbHMgd2l0aApgU3luY0Jsb2NrZWRgIGlmIHRoZSBHQVRFRCB0cmFuc2ZlciBpcyByZWplY3RlZC4AAAAAAAxzeW5jX29ycGhhbnMAAAAAAAAAAA==",
         "AAAAAAAAADtUaGUgYnV5ZXIgcmVzZXJ2ZXMgYHJlc2VydmVgIG9mIGBjYXNoYCBmb3IgdGhpcyBsb2FuIGFsb25lLgAAAAANX19jb25zdHJ1Y3RvcgAAAAAAAAkAAAAAAAAABWNvdmVyAAAAAAAAEwAAAAAAAAAEcG9vbAAAABMAAAAAAAAABWdhdGVkAAAAAAAAEwAAAAAAAAAEbm90ZQAAABMAAAAAAAAABGNhc2gAAAATAAAAAAAAAAhib3Jyb3dlcgAAABMAAAAAAAAABWJ1eWVyAAAAAAAAEwAAAAAAAAAHcmVzZXJ2ZQAAAAALAAAAAAAAAAhtYXR1cml0eQAAAAYAAAAA",
         "AAAAAAAAAH9QdWxsIHRoZSBib3Jyb3dlcidzIGRlZmVycmVkIEdBVEVEIGFmdGVyIHJlcGF5bWVudC4gSWYgdGhlIHRyYW5zZmVyCmZhaWxzLCB0aGUgZW50aXRsZW1lbnQgcmVtYWlucyBhdmFpbGFibGUgZm9yIGEgbGF0ZXIgcmV0cnkuAAAAAA53aXRoZHJhd19nYXRlZAAAAAAAAAAAAAA=" ]),

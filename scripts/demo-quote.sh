@@ -593,6 +593,7 @@ market_clash() {
   if [ "$what" = open ]; then
     price=$(oracle_price_for "$NOTE_ADDR") || again "cannot read the price"
     [ "$price" = "$PRICE_ONE" ] || { echo "the share price is $price, not 1.00"; return 0; }
+    if backstop_debt_clash; then return 0; fi
     return 1
   fi
   if [ -f "$RUNS_DIR/active-issuer-$NETWORK.json" ]; then
@@ -1275,7 +1276,7 @@ else
   now=$(chain_now) || fail "cannot read the network's time"
   skew=$(($(date +%s) - now))
   [ "${skew#-}" -le 300 ] || fail "this PC's clock is $skew seconds off the network's; correct it first"
-  if clash drop; then fail "a new run cannot start: $CLASH"; fi
+  if clash drop || clash open; then fail "a new run cannot start: $CLASH"; fi
   confirm_oracle_baseline || fail "a new run needs the price at 1.00"
   echo "Starting run $RUN_ID at source revision $SOURCE_REVISION"
   journal run_start run="$RUN_ID" sourceRevision="$SOURCE_REVISION"

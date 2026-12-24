@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   sendTransaction: vi.fn(),
   ledger: { latest: 25_000, tx: 25_000 },
   isEscrow: null as null | ((escrow: string) => Promise<{ result: boolean; ledger: number }>),
+  loanAt: null as null | ((index: number) => Promise<{ result: string | null; ledger: number }>),
   escrowLoan: null as null | ((contractId: string) => unknown),
   coverGatedBalance: 4_000_000_000n,
   pooledNotes: 5_000_000_000n,
@@ -111,6 +112,13 @@ vi.mock("../src/contracts/cover.js", () => ({
       }
       return txResult(false, mocks.ledger.tx);
     }
+    async loan_at({ index }: { index: bigint }) {
+      if (mocks.loanAt) {
+        const { result, ledger } = await mocks.loanAt(Number(index));
+        return txResult(result, ledger);
+      }
+      return txResult(null, mocks.ledger.tx);
+    }
     async pooled_notes() {
       return txResult(mocks.pooledNotes, mocks.ledger.tx);
     }
@@ -164,8 +172,11 @@ import {
   reconcileCoveredMarket,
   resolveReconciliationConfig,
 } from "../src/reconciliation";
-import { escrowAddressForCounter } from "../src/discovery";
 import type { Logger } from "../src/logger";
+
+function escrowAddressForCounter(_cover: string, index: number, _passphrase: string): string {
+  return Address.contract(Buffer.alloc(32, index + 1)).toString();
+}
 
 function account(seed: number): string {
   const bytes = Buffer.alloc(32, 0);
@@ -252,6 +263,7 @@ describe("reconciliation CLI collection pipeline", () => {
     mocks.holder0 = "";
     mocks.ledger = { latest: 25_000, tx: 25_000 };
     mocks.isEscrow = null;
+    mocks.loanAt = null;
     mocks.escrowLoan = null;
     mocks.coverGatedBalance = 4_000_000_000n;
     mocks.pooledNotes = 5_000_000_000n;
@@ -764,14 +776,14 @@ describe("reconciliation CLI collection pipeline", () => {
     mocks.coverGatedBalance = 0n;
     mocks.pooledNotes = 0n;
     mocks.pooledGated = 0n;
-    const probes = [
-      { result: false, ledger: 25_000 },
-      { result: true, ledger: 25_001 },
-      { result: false, ledger: 25_001 },
+    const probes: Array<{ result: string | null; ledger: number }> = [
+      { result: null, ledger: 25_000 },
+      { result: escrow, ledger: 25_001 },
+      { result: null, ledger: 25_001 },
     ];
     let probeCalls = 0;
-    mocks.isEscrow = async () => {
-      const probe = probes[probeCalls] ?? { result: false, ledger: 25_001 };
+    mocks.loanAt = async () => {
+      const probe = probes[probeCalls] ?? { result: null, ledger: 25_001 };
       probeCalls += 1;
       return probe;
     };

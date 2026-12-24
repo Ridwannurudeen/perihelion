@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   describeConfig,
   NETWORK_DEFAULTS,
+  parseBooleanOption,
   parseIntervalMs,
   parseListedLoans,
   parseNetworkName,
@@ -55,6 +56,9 @@ describe("config primitives", () => {
     expect(() => parseIntervalMs("0")).toThrow();
     expect(() => parseIntervalMs("1.5")).toThrow();
     expect(parseNonNegativeBigInt("0", "x")).toBe(0n);
+    expect(parseBooleanOption("true", "x")).toBe(true);
+    expect(parseBooleanOption(" FALSE ", "x")).toBe(false);
+    expect(() => parseBooleanOption("yes", "x")).toThrow(/true.*false/);
     expect(parseNonNegativeBigInt("170141183460469231731687303715884105727", "x")).toBe(
       (1n << 127n) - 1n,
     );
@@ -106,6 +110,7 @@ describe("resolveConfig", () => {
     expect(config.gated).toBe(GATED);
     expect(config.listedLoans).toEqual([ESCROW, COVER]);
     expect(config.maxTopup).toBe(0n);
+    expect(config.restartAuctions).toBe(false);
     expect(config.intervalMs).toBe(15_000);
     expect(config.key).toEqual({ kind: "secret", secret: "Ssecret-value-not-real" });
   });
@@ -154,6 +159,28 @@ describe("resolveConfig", () => {
     });
   });
 
+  it("defaults restart auctions off and accepts only an explicit opt-in", () => {
+    const file = writeDeployment(deployment());
+    const off = resolveConfig({ deploymentPath: file }, { KEEPER_SECRET: "Sx" });
+    expect(off.restartAuctions).toBe(false);
+    const envOn = resolveConfig(
+      { deploymentPath: file },
+      { KEEPER_SECRET: "Sx", KEEPER_RESTART_AUCTIONS: "true" },
+    );
+    expect(envOn.restartAuctions).toBe(true);
+    const flagOff = resolveConfig(
+      { deploymentPath: file, restartAuctions: "false" },
+      { KEEPER_SECRET: "Sx", KEEPER_RESTART_AUCTIONS: "true" },
+    );
+    expect(flagOff.restartAuctions).toBe(false);
+    expect(() =>
+      resolveConfig(
+        { deploymentPath: file },
+        { KEEPER_SECRET: "Sx", KEEPER_RESTART_AUCTIONS: "sometimes" },
+      ),
+    ).toThrow(/restart auctions must be/);
+  });
+
   it("prefers KEEPER_SECRET over KEEPER_IDENTITY", () => {
     const file = writeDeployment(deployment());
     const config = resolveConfig(
@@ -190,6 +217,41 @@ describe("resolveConfig", () => {
     );
   });
 
+  it("allows watch-only mode without a key and refuses a keeper top-up", () => {
+    const file = writeDeployment(deployment());
+    const config = resolveConfig(
+      { deploymentPath: file, watchOnly: "true" },
+      {},
+    );
+    expect(config.watchOnly).toBe(true);
+    expect(config.key).toEqual({ kind: "none" });
+    const text = describeConfig(config);
+    expect(text).toContain("key=none(watch-only)");
+    expect(text).toContain("watchOnly=true");
+    expect(() =>
+      resolveConfig(
+        { deploymentPath: file, watchOnly: "true", maxTopup: "1" },
+        {},
+      ),
+    ).toThrow(/watch-only.*top-up/i);
+    expect(() =>
+      resolveConfig({ deploymentPath: file }, {}),
+    ).toThrow(/KEEPER_SECRET or KEEPER_IDENTITY/);
+  });
+
+  it("accepts KEEPER_WATCH_ONLY=true from the environment", () => {
+    const file = writeDeployment(deployment());
+    const config = resolveConfig(
+      { deploymentPath: file },
+      { KEEPER_WATCH_ONLY: "true" },
+    );
+    expect(config.watchOnly).toBe(true);
+    expect(config.key).toEqual({ kind: "none" });
+    expect(() =>
+      resolveConfig({ deploymentPath: file }, { KEEPER_WATCH_ONLY: "maybe" }),
+    ).toThrow(/watch only/);
+  });
+
   it("never prints the keeper secret in its description", () => {
     const file = writeDeployment(deployment());
     const config = resolveConfig(
@@ -201,6 +263,24 @@ describe("resolveConfig", () => {
     expect(text).toContain("key=env:KEEPER_SECRET");
     expect(text).toContain(`cover=${COVER}`);
     expect(text).toContain("redeemers=0");
+  });
+
+  it("never prints RPC credentials, paths or query tokens in its description", () => {
+    const file = writeDeployment(
+      deployment({
+        rpcUrl: "https://user:password@rpc.example.com:8443/v1/secret-key-path?api_key=SECRET123",
+      }),
+    );
+    const config = resolveConfig(
+      { deploymentPath: file },
+      { KEEPER_SECRET: "Senv-secret" },
+    );
+    const text = describeConfig(config);
+    expect(text).not.toContain("SECRET123");
+    expect(text).not.toContain("secret-key-path");
+    expect(text).not.toContain("password");
+    expect(text).not.toContain("user");
+    expect(text).toContain("rpc=https://rpc.example.com:8443");
   });
 
   it("collects redeemer candidates from deployment redeemers, roles, and KEEPER_REDEEMERS", () => {
@@ -327,6 +407,8 @@ describe("CLI argument parsing", () => {
         "1000",
         "--max-topup",
         "5",
+        "--restart-auctions",
+        "true",
       ]),
     ).toEqual({
       mode: "once",
@@ -337,6 +419,7 @@ describe("CLI argument parsing", () => {
         identity: "id",
         intervalMs: "1000",
         maxTopup: "5",
+        restartAuctions: "true",
       },
       help: false,
     });

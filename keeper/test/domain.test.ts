@@ -29,6 +29,8 @@ function loan(overrides: Partial<LoanState> = {}): LoanState {
   return {
     escrow: "CESCROW1",
     pool: POOL,
+    note: "CNOTE",
+    cash: "CCASH",
     status: "Open",
     maturity: NOW + 1_000n,
     debt: 850n,
@@ -217,8 +219,8 @@ describe("settle rule", () => {
     expect(actions[0].reason).toContain("live liquidation auction and matured");
   });
 
-  it("settles an emptied Open loan before maturity without an auction", () => {
-    const actions = actionsOf(
+  it("settles a debt-free Open loan before maturity even with collateral left and no auction", () => {
+    const noCollateral = actionsOf(
       loan({
         maturity: NOW + 1_000n,
         debt: 0n,
@@ -228,31 +230,32 @@ describe("settle rule", () => {
         auction: null,
       }),
     );
-    expect(actions).toMatchObject([
+    expect(noCollateral).toMatchObject([
       { kind: "settle", maxTopup: 0n, auctionBlock: null },
     ]);
-    expect(actions[0].reason).toContain("no debt and no collateral");
-  });
-
-  it("leaves debt or collateral before maturity to the borrower", () => {
-    const withCollateral = evaluateLoan(
+    expect(noCollateral[0].reason).toContain("no Blend debt");
+    const withCollateral = actionsOf(
       loan({
         maturity: NOW + 1_000n,
         debt: 0n,
         noteCollateral: 1n,
-        outstanding: 0n,
+        outstanding: 1n,
         auction: null,
       }),
-      context(),
     );
-    expect(withCollateral.actions).toEqual([]);
-    expect(withCollateral.notes.join(" ")).toContain("no live auction");
+    expect(withCollateral).toMatchObject([
+      { kind: "settle", maxTopup: 0n, auctionBlock: null },
+    ]);
+    expect(withCollateral[0].reason).toContain("no Blend debt");
+  });
+
+  it("leaves debt with collateral before maturity without an auction to the borrower", () => {
     const withDebt = evaluateLoan(
       loan({
         maturity: NOW + 1_000n,
         debt: 1n,
-        noteCollateral: 0n,
-        outstanding: 0n,
+        noteCollateral: 1n,
+        outstanding: 1n,
         auction: null,
       }),
       context({ policy: { maxTopup: 1_000n } }),
@@ -481,6 +484,94 @@ describe("settle rule", () => {
     expect(funded.notes.join(" ")).toContain("loan is Funded");
     const settled = evaluateLoan(loan({ status: "Settled", maturity: NOW }), context());
     expect(settled.notes.join(" ")).toContain("loan is Settled");
+  });
+});
+
+describe("start_auction rule after a stale auction delete", () => {
+  const partial = () =>
+    loan({
+      maturity: NOW + 10_000n,
+      reserve: 1_000n,
+      collateralAmount: 1_000n,
+      noteCollateral: 500n,
+      debt: 850n,
+      cashBalance: 1_000n,
+      keeperCashBalance: 0n,
+      outstanding: 500n,
+      auction: null,
+    });
+
+  it("does nothing by default and says the opt-in is off", () => {
+    const evaluation = evaluateLoan(partial(), context());
+    expect(evaluation.actions).toEqual([]);
+    expect(evaluation.notes.join(" ")).toContain("restart auctions is disabled");
+  });
+
+  it("starts a new 100% auction when enabled and the shortfall exceeds the ceiling", () => {
+    const actions = actionsOf(
+      partial(),
+      context({ policy: { maxTopup: 0n, restartAuctions: true } }),
+    );
+    expect(actions).toEqual([
+      {
+        kind: "start_auction",
+        escrow: "CESCROW1",
+        pool: POOL,
+        cash: "CCASH",
+        note: "CNOTE",
+        percent: 100,
+        reason: expect.stringContaining("start a new 100% auction"),
+      },
+    ]);
+    expect(actions[0]?.reason).toContain("settle once it decays");
+  });
+
+  it("does not restart with a live auction or a matured loan whose shortfall fits the ceiling", () => {
+    const live = evaluateLoan(
+      loan({ ...partial(), auction: { block: LEDGER - 600 } }),
+      context({ policy: { maxTopup: 0n, restartAuctions: true } }),
+    );
+    expect(live.actions.map((action) => action.kind)).not.toContain("start_auction");
+
+    const maturedFits = evaluateLoan(
+      loan({ ...partial(), maturity: NOW, keeperCashBalance: 1_000n }),
+      context({ policy: { maxTopup: 1_000n, restartAuctions: true } }),
+    );
+    expect(maturedFits.actions.map((action) => action.kind)).not.toContain(
+      "start_auction",
+    );
+    expect(maturedFits.notes.join(" ")).toContain("matured loan shortfall");
+  });
+
+  it("restarts before maturity even when the shortfall fits the ceiling", () => {
+    const actions = actionsOf(
+      loan({ ...partial(), keeperCashBalance: 1_000n }),
+      context({ policy: { maxTopup: 1_000n, restartAuctions: true } }),
+    );
+    expect(actions).toMatchObject([{ kind: "start_auction", percent: 100 }]);
+    expect(actions[0]?.reason).toContain("before maturity");
+  });
+
+  it("restarts a matured loan when the shortfall exceeds the ceiling", () => {
+    const actions = actionsOf(
+      loan({ ...partial(), maturity: NOW }),
+      context({ policy: { maxTopup: 0n, restartAuctions: true } }),
+    );
+    expect(actions).toMatchObject([{ kind: "start_auction", percent: 100 }]);
+    expect(actions[0]?.reason).toContain("matured loan");
+  });
+
+  it("settles a live restarted auction with the decayed bid simulation", () => {
+    const actions = actionsOf(
+      loan({
+        ...partial(),
+        auction: { block: LEDGER - 400 },
+      }),
+      context({ policy: { maxTopup: 0n, restartAuctions: true } }),
+    );
+    expect(actions).toMatchObject([
+      { kind: "settle", maxTopup: 0n, auctionBlock: LEDGER - 400 },
+    ]);
   });
 });
 

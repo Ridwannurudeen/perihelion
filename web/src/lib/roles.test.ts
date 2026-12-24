@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   DEMO_PRESET,
-  ROLE_ACTIONS,
   canAuthorizeGated,
   canCancel,
   canCancelRedeem,
@@ -17,7 +16,6 @@ import {
   canSettle,
   canStrangerAttack,
   canWithdrawGated,
-  evaluateGates,
   participantChecklist,
   type GateContext,
   type LoanGateState,
@@ -57,37 +55,7 @@ function ctx(overrides: Partial<GateContext> = {}): GateContext {
   };
 }
 
-describe("role action matrix", () => {
-  it("gives each role its own actions plus the anyone actions", () => {
-    expect(ROLE_ACTIONS.buyer).toEqual([
-      "open_loan",
-      "cancel",
-      "claim",
-      "settle",
-      "sync_orphans",
-    ]);
-    expect(ROLE_ACTIONS.borrower).toEqual([
-      "open", "repay", "withdraw_gated", "settle", "sync_orphans",
-    ]);
-    expect(ROLE_ACTIONS.issuer).toEqual(["authorize_gated", "settle", "sync_orphans"]);
-    expect(ROLE_ACTIONS.liquidator).toEqual([
-      "fill_auction",
-      "register_redeemer",
-      "request_redeem",
-      "complete_redeem",
-      "cancel_redeem",
-      "settle",
-      "sync_orphans",
-    ]);
-    expect(ROLE_ACTIONS.stranger).toEqual([
-      "stranger_attack",
-      "complete_redeem",
-      "cancel_redeem",
-      "settle",
-      "sync_orphans",
-    ]);
-  });
-
+describe("role gating", () => {
   it("requires a signer for every gated action", () => {
     const noActor = ctx({ actor: null });
     expect(canOpenLoan(noActor).allowed).toBe(false);
@@ -163,7 +131,7 @@ describe("borrower gating", () => {
       loan: loan({ status: "Settled", borrowerGated: 700n, gatedAuthorized: null }),
     }).allowed).toBe(true);
   });
-  it("opens only a Funded loan as its borrower", () => {
+  it("opens only a Funded loan as its borrower before maturity", () => {
     expect(
       canOpen(
         ctx({ role: "borrower", actor: BORROWER, loan: loan({ status: "Funded" }) }),
@@ -182,6 +150,38 @@ describe("borrower gating", () => {
         ctx({ role: "buyer", actor: BORROWER, loan: loan({ status: "Funded" }) }),
       ).allowed,
     ).toBe(false);
+    const atMaturity = canOpen(
+      ctx({
+        role: "borrower",
+        actor: BORROWER,
+        now: NOW,
+        loan: loan({ status: "Funded", maturity: NOW }),
+      }),
+    );
+    expect(atMaturity).toEqual({
+      allowed: false,
+      reason: "This loan is past its due date. The buyer can cancel it.",
+    });
+    expect(
+      canOpen(
+        ctx({
+          role: "borrower",
+          actor: BORROWER,
+          now: NOW + 1,
+          loan: loan({ status: "Funded", maturity: NOW }),
+        }),
+      ).allowed,
+    ).toBe(false);
+    expect(
+      canOpen(
+        ctx({
+          role: "borrower",
+          actor: BORROWER,
+          now: NOW,
+          loan: loan({ status: "Funded", maturity: NOW + 1 }),
+        }),
+      ).allowed,
+    ).toBe(true);
   });
 
   it("repays only an Open loan as its borrower", () => {
@@ -237,7 +237,7 @@ describe("anyone can settle once allowed", () => {
     ).toBe(true);
   });
 
-  it("lets anyone settle an emptied Open loan before maturity and leaves collateral to the borrower", () => {
+  it("lets anyone settle an Open loan with no Blend debt left before maturity, even with collateral left", () => {
     expect(
       canSettle(
         ctx({
@@ -260,7 +260,16 @@ describe("anyone can settle once allowed", () => {
           }),
         }),
       ).allowed,
-    ).toBe(false);
+    ).toBe(true);
+    expect(
+      canSettle(
+        ctx({
+          role: "stranger",
+          actor: OTHER,
+          loan: loan({ maturity: NOW + 100, debt: 0n, collateral: 1n }),
+        }),
+      ).allowed,
+    ).toBe(true);
     expect(
       canSettle(
         ctx({
@@ -430,16 +439,6 @@ describe("liquidator and stranger gating", () => {
     expect(canStrangerAttack(ctx({ role: "issuer", actor: OTHER })).allowed).toBe(
       false,
     );
-  });
-
-  it("evaluates the full gate set", () => {
-    const gates = evaluateGates(
-      ctx({ role: "stranger", actor: OTHER, loan: loan({ auctionState: "present" }) }),
-    );
-    expect(gates.stranger_attack.allowed).toBe(true);
-    expect(gates.settle.allowed).toBe(true);
-    expect(gates.fill_auction.allowed).toBe(false);
-    expect(gates.claim.allowed).toBe(false);
   });
 });
 

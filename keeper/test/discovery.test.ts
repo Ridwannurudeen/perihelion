@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { Address, Contract, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import {
@@ -5,118 +6,84 @@ import {
   isSimulationError,
   parseLedgerCloseTime,
 } from "../src/chain";
-import {
-  discoverLoans,
-  escrowAddressForCounter,
-} from "../src/discovery";
+import { discoverLoans } from "../src/discovery";
 
 const COVER = "CBDCKAM7MNRFYRZTW744GW7452FEZ2WGG42WHESKEFQXZXAXVKPIJ3AW";
 const PASSPHRASE = "Standalone Network ; February 2017";
 
-describe("deterministic escrow derivation", () => {
-  it("derives valid, stable, counter-specific contract ids", () => {
-    const zero = escrowAddressForCounter(COVER, 0, PASSPHRASE);
-    const again = escrowAddressForCounter(COVER, 0, PASSPHRASE);
-    const one = escrowAddressForCounter(COVER, 1, PASSPHRASE);
-    const otherNetwork = escrowAddressForCounter(
-      COVER,
-      0,
-      "Test SDF Network ; September 2015",
-    );
-    expect(zero).toBe(again);
-    expect(zero).not.toBe(one);
-    expect(zero).not.toBe(otherNetwork);
-    expect(StrKey.isValidContract(zero)).toBe(true);
-    expect(StrKey.isValidContract(one)).toBe(true);
-  });
-
-  it("rejects negative or non-integer counters", () => {
-    expect(() => escrowAddressForCounter(COVER, -1, PASSPHRASE)).toThrow();
-    expect(() => escrowAddressForCounter(COVER, 1.5, PASSPHRASE)).toThrow();
-  });
-});
+function contract(n: number): string {
+  return Address.contract(Buffer.alloc(32, n)).toString();
+}
 
 describe("discoverLoans", () => {
-  function derivedMap(counters: number[]): Set<string> {
-    return new Set(counters.map((counter) => escrowAddressForCounter(COVER, counter, PASSPHRASE)));
-  }
-
-  it("scans counters until the first non-escrow and merges verified deployment loans", async () => {
-    const known = derivedMap([0, 1, 2, 5]);
-    const listed = [
-      escrowAddressForCounter(COVER, 0, PASSPHRASE),
-      escrowAddressForCounter(COVER, 5, PASSPHRASE),
-      "CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAXKJRRAJ5MMQKTBW5ZJY3ICX",
-    ];
+  it("reads loan_at in opening order and stops at the first None", async () => {
+    const first = contract(1);
+    const second = contract(2);
+    const listed = [first, contract(9), "CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAXKJRRAJ5MMQKTBW5ZJY3ICX"];
     let probes = 0;
     const result = await discoverLoans({
       cover: COVER,
-      networkPassphrase: PASSPHRASE,
       listedLoans: listed,
-      isEscrow: async (escrow) => {
+      loanAt: async (index) => {
         probes += 1;
-        return known.has(escrow);
+        return index === 0 ? first : index === 1 ? second : null;
       },
+      isEscrow: async (escrow) => escrow === contract(9),
     });
-    expect(result.counterEscrows).toEqual([
-      escrowAddressForCounter(COVER, 0, PASSPHRASE),
-      escrowAddressForCounter(COVER, 1, PASSPHRASE),
-      escrowAddressForCounter(COVER, 2, PASSPHRASE),
-    ]);
-    expect(result.listedEscrows).toEqual([
-      escrowAddressForCounter(COVER, 5, PASSPHRASE),
-    ]);
+    expect(result.indexedEscrows).toEqual([first, second]);
+    expect(result.listedEscrows).toEqual([contract(9)]);
     expect(result.ignoredListed).toEqual([
       "CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAXKJRRAJ5MMQKTBW5ZJY3ICX",
     ]);
-    expect(result.escrows).toEqual([
-      escrowAddressForCounter(COVER, 0, PASSPHRASE),
-      escrowAddressForCounter(COVER, 1, PASSPHRASE),
-      escrowAddressForCounter(COVER, 2, PASSPHRASE),
-      escrowAddressForCounter(COVER, 5, PASSPHRASE),
-    ]);
-    expect(result.probes).toBe(4); // counters 0..3
-    expect(probes).toBe(6); // plus the two non-duplicate listed entries
+    expect(result.escrows).toEqual([first, second, contract(9)]);
+    expect(probes).toBe(3);
+    expect(result.probes).toBe(5);
   });
 
-  it("handles an empty cover with one probe", async () => {
+  it("handles an empty cover with one loan_at probe", async () => {
     let probes = 0;
     const result = await discoverLoans({
       cover: COVER,
-      networkPassphrase: PASSPHRASE,
-      isEscrow: async () => {
+      loanAt: async () => {
         probes += 1;
-        return false;
+        return null;
       },
+      isEscrow: async () => false,
     });
     expect(result.escrows).toEqual([]);
-    expect(result.counterEscrows).toEqual([]);
+    expect(result.indexedEscrows).toEqual([]);
     expect(result.probes).toBe(1);
     expect(probes).toBe(1);
   });
 
-  it("finds loans listed by the deployment file past a counter gap", async () => {
-    const known = derivedMap([0, 2]);
-    const result = await discoverLoans({
-      cover: COVER,
-      networkPassphrase: PASSPHRASE,
-      listedLoans: [escrowAddressForCounter(COVER, 2, PASSPHRASE)],
-      isEscrow: async (escrow) => known.has(escrow),
-    });
-    expect(result.counterEscrows).toEqual([
-      escrowAddressForCounter(COVER, 0, PASSPHRASE),
-    ]);
-    expect(result.listedEscrows).toEqual([
-      escrowAddressForCounter(COVER, 2, PASSPHRASE),
-    ]);
-    expect(result.escrows).toHaveLength(2);
+  it("rejects when loan_at fails instead of treating it as the end of the list", async () => {
+    await expect(
+      discoverLoans({
+        cover: COVER,
+        loanAt: async (index) => {
+          if (index === 0) return contract(1);
+          throw new Error("fetch failed");
+        },
+        isEscrow: async () => false,
+      }),
+    ).rejects.toThrow("fetch failed");
+  });
+
+  it("rejects an invalid escrow id returned by loan_at", async () => {
+    await expect(
+      discoverLoans({
+        cover: COVER,
+        loanAt: async () => "not-a-contract",
+        isEscrow: async () => false,
+      }),
+    ).rejects.toThrow(/loan_at\(0\) returned an invalid contract id/);
   });
 
   it("refuses to silently truncate when the scan cap is reached", async () => {
     await expect(
       discoverLoans({
         cover: COVER,
-        networkPassphrase: PASSPHRASE,
+        loanAt: async (index) => contract(index + 1),
         isEscrow: async () => true,
         maxScan: 3,
       }),
@@ -127,49 +94,46 @@ describe("discoverLoans", () => {
     let calls = 0;
     const result = await discoverLoans({
       cover: COVER,
-      networkPassphrase: PASSPHRASE,
-      isEscrow: async () => {
+      loanAt: async (index) => {
         calls += 1;
-        return calls <= 10_001;
+        return index <= 10_000 ? contract(index % 250 + 1) : null;
       },
+      isEscrow: async () => false,
     });
-    expect(result.counterEscrows).toHaveLength(10_001);
+    expect(calls).toBe(10_002);
+    expect(result.indexedEscrows).toHaveLength(10_001);
     expect(result.probes).toBe(10_002);
   });
 
-  it("uses batched escrow instance reads when provided", async () => {
-    const existing = derivedMap(Array.from({ length: 250 }, (_, index) => index));
+  it("uses batched escrow instance reads for listed loans when provided", async () => {
+    const listed = contract(5);
     const batches: number[] = [];
     const result = await discoverLoans({
       cover: COVER,
-      networkPassphrase: PASSPHRASE,
+      listedLoans: [listed],
+      loanAt: async () => null,
       readEscrowInstances: async (candidates) => {
         batches.push(candidates.length);
-        return new Set(candidates.filter((candidate) => existing.has(candidate)));
-      },
-      isEscrow: async () => {
-        throw new Error("unbatched probe should not be used for the counter scan");
+        return new Set(candidates.filter((candidate) => candidate === listed));
       },
     });
-    expect(result.counterEscrows).toHaveLength(250);
-    expect(result.probes).toBe(251);
-    expect(batches).toEqual([200, 200]);
+    expect(result.listedEscrows).toEqual([listed]);
+    expect(result.probes).toBe(2);
+    expect(batches).toEqual([1]);
   });
 
-  it("deduplicates listed loans that the counter scan already found", async () => {
-    const known = derivedMap([0]);
+  it("deduplicates listed loans already found through loan_at", async () => {
+    const escrow = contract(1);
+    expect(StrKey.isValidContract(escrow)).toBe(true);
     const result = await discoverLoans({
       cover: COVER,
-      networkPassphrase: PASSPHRASE,
-      listedLoans: [
-        escrowAddressForCounter(COVER, 0, PASSPHRASE),
-        escrowAddressForCounter(COVER, 0, PASSPHRASE),
-      ],
-      isEscrow: async (escrow) => known.has(escrow),
+      listedLoans: [escrow, escrow],
+      loanAt: async (index) => (index === 0 ? escrow : null),
+      isEscrow: async () => true,
     });
-    expect(result.counterEscrows).toHaveLength(1);
+    expect(result.indexedEscrows).toEqual([escrow]);
     expect(result.listedEscrows).toEqual([]);
-    expect(result.escrows).toHaveLength(1);
+    expect(result.escrows).toEqual([escrow]);
   });
 });
 

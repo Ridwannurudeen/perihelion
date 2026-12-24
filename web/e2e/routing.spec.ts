@@ -58,28 +58,55 @@ test("landing stays independent of the console and accepts legacy tab links", as
     if (request.resourceType() === "script") scripts.push(request.url());
   });
   await page.goto("/");
-  await expect(page.locator(".landing-stats")).toBeVisible();
+  await expect(page.locator(".live-proof")).toBeVisible();
   await page.locator("#tests a").first().click();
-  await expect(page.locator("article p:target code")).toHaveText(
-    "revoked_buyer_cannot_block_settlement",
-    { timeout: 3000 },
-  );
-  await expect(page.locator("article p:target")).toBeInViewport();
+  await expect(page.locator("main.reader h1")).toHaveText("Security");
+  await expect(page.locator("#scope")).toBeVisible();
   await page.goBack();
-  await expect(page.locator(".landing-stats")).toBeVisible();
+  await expect(page.locator(".live-proof")).toBeVisible();
   expect(
     scripts.filter((url) => /\/App[.-]|stellar-sdk|\/contracts\//.test(url)),
   ).toEqual([]);
 
   await page.goto("/#title");
   const current = page.locator('.main-tab[aria-current="page"]');
-  await expect(current).toHaveText("Title mode");
+  await expect(current).toHaveText("Share delivery");
   await page.evaluate(() => {
     window.location.hash = "loans";
   });
   await expect(current).toHaveText("Covered loans");
   await page.getByRole("link", { name: "Perihelion home" }).click();
-  await expect(page.locator(".landing-stats")).toBeVisible();
+  await expect(page.locator(".live-proof")).toBeVisible();
+});
+
+test("proof buttons keep focus with aria-disabled and Try again returns focus", async ({
+  page,
+}) => {
+  await page.route("https://soroban-testnet.stellar.org/**", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await route.fulfill({ status: 502, body: "bad gateway" }).catch(() => undefined);
+  });
+  await page.goto("/");
+  const question = page.locator(".proof-card").first().locator(".proof-btn").first();
+  await expect(question).toHaveText("Send one to a stranger");
+  await question.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".proof-pending")).toHaveText("Asking testnet…");
+  await expect(question).toHaveText("Simulating…");
+  await expect(question).toHaveAttribute("aria-disabled", "true");
+  await expect(question).toHaveCSS("cursor", "wait");
+  expect(
+    await page.evaluate(() => document.activeElement?.textContent),
+  ).toBe("Simulating…");
+  const retry = page.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  await retry.focus();
+  await page.keyboard.press("Enter");
+  await expect(question).toHaveText("Simulating…");
+  expect(
+    await page.evaluate(() => document.activeElement?.textContent),
+  ).toBe("Simulating…");
+  await expect(question).toHaveAttribute("aria-disabled", "true");
 });
 
 test("public navigation reaches real routes, sections and deployment files", async ({
@@ -205,6 +232,20 @@ test("phone menus reach articles and their sections", async ({ page }) => {
   ).toBe(true);
 });
 
+test("status and market tables do not scroll the page sideways on a phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const path of ["/status", "/market"]) {
+    await page.goto(path);
+    await expect(page.locator("table").first()).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      path,
+    ).toBeLessThanOrEqual(375);
+  }
+});
+
 function runViteBuild(
   outDir: string,
   extraEnv: Record<string, string | undefined>,
@@ -235,6 +276,10 @@ function runViteBuild(
 test("release build requires a public origin and emits canonical HTML, share images, sitemap and deployment JSON", async ({
   page,
 }) => {
+  test.skip(
+    existsSync(path.resolve(process.cwd(), "../deployments/local.json")),
+    "deployments/local.json exists in this worktree, so the release guard refuses the build by design. Remove it or run this spec on a clean checkout.",
+  );
   test.setTimeout(300_000);
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), "perihelion-build-"));
   try {
@@ -283,6 +328,16 @@ test("release build requires a public origin and emits canonical HTML, share ima
       ).toBe(true);
       expect(html).not.toContain("127.0.0.1");
       expect(html).not.toContain("localhost");
+      if (route === "/") {
+        expect(html).toContain(
+          "<h1>If the shares freeze, the cash is already there.</h1>",
+        );
+      } else {
+        expect(html).not.toContain(
+          "<h1>If the shares freeze, the cash is already there.</h1>",
+        );
+        expect(html).toContain("data-boot");
+      }
     }
     const shareFiles = readdirSync(path.join(releaseOut, "share"));
     const pngFiles = shareFiles.filter((name) => name.endsWith(".png"));
@@ -309,6 +364,7 @@ test("release build requires a public origin and emits canonical HTML, share ima
     expect(readFileSync(path.join(releaseOut, "robots.txt"), "utf8")).toContain(
       `Sitemap: ${origin}/sitemap.xml`,
     );
+    expect(existsSync(path.join(releaseOut, "404.html"))).toBe(true);
     const deployment = JSON.parse(
       readFileSync(path.join(releaseOut, "deployments", "testnet.json"), "utf8"),
     ) as { network?: string };
@@ -326,7 +382,7 @@ test("release build requires a public origin and emits canonical HTML, share ima
     const served = await serveDirectory(releaseOut);
     try {
       await page.goto(`${served.url}/`);
-      await expect(page.locator(".landing-stats")).toBeVisible();
+      await expect(page.locator(".live-proof")).toBeVisible();
       const source = page.locator('footer a', { hasText: "Source" });
       await expect(source).toBeVisible();
       await expect(source).toHaveAttribute(

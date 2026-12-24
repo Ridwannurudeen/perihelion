@@ -19,7 +19,7 @@ function BalancePill({
   tone: "gated" | "usdc" | "note";
 }) {
   const text =
-    value === null || value === undefined ? "—" : formatUnits(value, { minFractionDigits: 2 });
+    value === null || value === undefined ? "not available" : formatUnits(value, { minFractionDigits: 2 });
   const title =
     value !== null && value !== undefined
       ? `${formatUnits(value)} ${label}`
@@ -33,6 +33,59 @@ function BalancePill({
       <span className="balance-pill-label">{label}</span>
       <strong key={text}>{text}</strong>
     </span>
+  );
+}
+
+export function ImportKeyForm({
+  role,
+  secretInput,
+  importError,
+  onSecretChange,
+  onSubmit,
+  disabled = false,
+}: {
+  role: Role;
+  secretInput: string;
+  importError: string | null;
+  onSecretChange: (value: string) => void;
+  onSubmit: (event: FormEvent) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <form className="import-form" onSubmit={onSubmit}>
+      <p className="signer-note signer-import-warning">
+        Testnet only. Never paste a mainnet key. A pasted secret stays in this
+        browser&apos;s localStorage unencrypted and is used only to sign
+        transactions here.
+      </p>
+      <label className="field-label" htmlFor={`import-secret-${role}`}>
+        Stellar secret key (starts with S)
+      </label>
+      <div className="import-row">
+        <input
+          id={`import-secret-${role}`}
+          className="input mono"
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="S…"
+          value={secretInput}
+          onChange={(event) => onSecretChange(event.target.value)}
+          disabled={disabled}
+        />
+        <button type="submit" className="btn btn-small" disabled={disabled}>
+          Use key
+        </button>
+      </div>
+      {secretInput.trim() ? (
+        <p className="field-hint">
+          {addressFromSecret(secretInput)
+            ? "Valid Stellar secret key."
+            : "Not a valid Stellar secret key."}
+        </p>
+      ) : null}
+      {importError ? <p className="field-error">{importError}</p> : null}
+    </form>
   );
 }
 
@@ -63,14 +116,23 @@ export function SignerDesk({
   const meta = ROLE_META[role];
   const signerIssue = wallet.issueForRole(role);
   const freighterStatus = wallet.freighterStatus;
+  const savedSecretMode =
+    slot?.mode === "local" || slot?.mode === "imported" ? slot.mode : null;
+  const confirmReplaceSecret = (): boolean => {
+    if (!savedSecretMode) return true;
+    return window.confirm(
+      `Replace the ${savedSecretMode === "local" ? "local" : "imported"} key for this role? The old key is deleted from this browser and cannot be recovered.`,
+    );
+  };
 
   const handleConnectFreighter = async () => {
+    if (!confirmReplaceSecret()) return;
     setBusy("freighter");
     setMessage(null);
     const result = await wallet.connectFreighter(role);
     setBusy(null);
     if (!result.ok) {
-      setMessage({ tone: "error", text: result.error ?? "Freighter could not connect." });
+      setMessage({ tone: "error", text: result.error ?? "Varial could not connect." });
       return;
     }
     if (result.notice) {
@@ -82,8 +144,8 @@ export function SignerDesk({
       tone: "ok",
       text:
         expected?.mode === "freighter"
-          ? `Freighter connected for ${meta.label}: expected account ${expected.address}.`
-          : "Freighter connected for this role.",
+          ? `Varial connected for ${meta.label}: expected account ${expected.address}.`
+          : "Varial connected for this role.",
     });
   };
 
@@ -92,7 +154,15 @@ export function SignerDesk({
       setMessage({ tone: "error", text: wallet.slotsError });
       return;
     }
-    wallet.generateLocalKey(role);
+    if (!confirmReplaceSecret()) return;
+    const result = wallet.generateLocalKey(role);
+    if (!result.ok) {
+      setMessage({
+        tone: "error",
+        text: result.error ?? "The local key could not be saved in this browser.",
+      });
+      return;
+    }
     setMessage({
       tone: "ok",
       text: "Created a throwaway keypair in this browser for this role. Next: Fund XLM, then make sure the account has its GATED/USDC trustlines (the local deploy seeds trustlines for the named role keys).",
@@ -101,6 +171,7 @@ export function SignerDesk({
 
   const handleImport = (event: FormEvent) => {
     event.preventDefault();
+    if (!confirmReplaceSecret()) return;
     const result = wallet.importSecret(role, secretInput);
     if (!result.ok) {
       setImportError(result.error ?? "That key could not be imported.");
@@ -136,7 +207,7 @@ export function SignerDesk({
               <CopyButton text={signer.address} label="Copy signer address" />
               <span className="mode-badge">
                 {slot?.mode === "freighter"
-                  ? "Freighter"
+                  ? "Varial"
                   : slot?.mode === "imported"
                     ? "Imported key"
                     : "Local throwaway key"}
@@ -145,7 +216,7 @@ export function SignerDesk({
           ) : (
             <p className="signer-empty">
               No signer for this role yet. Create a local throwaway key, connect
-              Freighter, or import a secret key below.
+              Varial (formerly Freighter), or import a secret key below.
             </p>
           )}
         </div>
@@ -183,7 +254,7 @@ export function SignerDesk({
       {slot?.mode === "freighter" ? (
         <div className="signer-freighter-binding">
           <p className="signer-note">
-            Expected Freighter account for {meta.label}:{" "}
+            Expected Varial account for {meta.label}:{" "}
             <code>{slot.address}</code>. The extension reports{" "}
             <code>{freighterStatus.address ?? "no account"}</code>
             {freighterStatus.network ? (
@@ -195,7 +266,7 @@ export function SignerDesk({
             .
           </p>
           {signerIssue ? (
-            <Notice tone="error" title="Freighter signing is blocked">
+            <Notice tone="error" title="Varial signing is blocked">
               {signerIssue}
             </Notice>
           ) : null}
@@ -204,11 +275,21 @@ export function SignerDesk({
 
       <div className="signer-actions">
         {slot?.mode !== "local" || !signer ? (
-          <button type="button" className="btn btn-small" onClick={handleGenerate}>
+          <button
+            type="button"
+            className="btn btn-small"
+            onClick={handleGenerate}
+            disabled={busy !== null}
+          >
             {signer ? "New local key" : "Generate local key"}
           </button>
         ) : (
-          <button type="button" className="btn btn-small btn-ghost" onClick={handleGenerate}>
+          <button
+            type="button"
+            className="btn btn-small btn-ghost"
+            onClick={handleGenerate}
+            disabled={busy !== null}
+          >
             Rotate local key
           </button>
         )}
@@ -218,12 +299,13 @@ export function SignerDesk({
           onClick={() => void handleConnectFreighter()}
           disabled={busy !== null}
         >
-          {busy === "freighter" ? <Spinner label="Waiting for Freighter…" /> : slot?.mode === "freighter" ? "Reconnect Freighter" : "Use Freighter"}
+          {busy === "freighter" ? <Spinner label="Waiting for Varial…" /> : slot?.mode === "freighter" ? "Reconnect Varial" : "Use Varial"}
         </button>
         <button
           type="button"
           className="btn btn-small btn-ghost"
           onClick={() => setImportOpen((open) => !open)}
+          disabled={busy !== null}
           aria-expanded={importOpen}
         >
           {importOpen ? "Close import" : "Import key"}
@@ -242,8 +324,23 @@ export function SignerDesk({
             <button
               type="button"
               className="btn btn-small btn-quiet"
+              disabled={busy !== null}
               onClick={() => {
-                wallet.clearSigner(role);
+                if (
+                  !window.confirm(
+                    "Remove this role's signer from this browser? Its key is deleted and cannot be recovered.",
+                  )
+                ) {
+                  return;
+                }
+                const result = wallet.clearSigner(role);
+                if (!result.ok) {
+                  setMessage({
+                    tone: "error",
+                    text: result.error ?? "The signer could not be removed from this browser.",
+                  });
+                  return;
+                }
                 setMessage(null);
               }}
             >
@@ -254,35 +351,17 @@ export function SignerDesk({
       </div>
 
       {importOpen ? (
-        <form className="import-form" onSubmit={handleImport}>
-          <label className="field-label" htmlFor={`import-secret-${role}`}>
-            Stellar secret key (starts with S)
-          </label>
-          <div className="import-row">
-            <input
-              id={`import-secret-${role}`}
-              className="input mono"
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="S…"
-              value={secretInput}
-              onChange={(event) => {
-                setSecretInput(event.target.value);
-                setImportError(null);
-              }}
-            />
-            <button type="submit" className="btn btn-small">
-              Use key
-            </button>
-          </div>
-          {secretInput.trim() ? (
-            <p className="field-hint">
-              {addressFromSecret(secretInput) ? "Valid Stellar secret key." : "Not a valid Stellar secret key."}
-            </p>
-          ) : null}
-          {importError ? <p className="field-error">{importError}</p> : null}
-        </form>
+        <ImportKeyForm
+          role={role}
+          secretInput={secretInput}
+          importError={importError}
+          onSecretChange={(value) => {
+            setSecretInput(value);
+            setImportError(null);
+          }}
+          onSubmit={handleImport}
+          disabled={busy !== null}
+        />
       ) : null}
 
       {slot?.mode !== "freighter" && signer ? (

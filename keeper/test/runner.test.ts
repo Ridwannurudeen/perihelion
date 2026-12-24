@@ -19,6 +19,7 @@ vi.mock("../src/chain.js", async (importOriginal) => {
     ...actual,
     createIsEscrowReader: () => mocks.isEscrow,
     createEscrowInstanceReader: () => async () => new Set<string>(),
+    createLoanAtIndexReader: () => async () => null,
     readKeeperState: (...args: Parameters<typeof actual.readKeeperState>) =>
       mocks.readKeeperState(...args),
     readLoanStates: (...args: Parameters<typeof actual.readLoanStates>) =>
@@ -28,9 +29,13 @@ vi.mock("../src/chain.js", async (importOriginal) => {
   };
 });
 
-vi.mock("../src/executor.js", () => ({
-  executeAction: (...args: unknown[]) => mocks.executeAction(...args),
-}));
+vi.mock("../src/executor.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/executor.js")>();
+  return {
+    ...actual,
+    executeAction: (...args: unknown[]) => mocks.executeAction(...args),
+  };
+});
 
 import { runCycle, runWatch, type CycleReport, type KeeperRuntime } from "../src/runner";
 
@@ -50,7 +55,11 @@ function loggerInto(lines: string[]): Logger {
   };
 }
 
-function runtime(lines: string[], intervalMs = 1234): KeeperRuntime {
+function runtime(
+  lines: string[],
+  intervalMs = 1234,
+  overrides: Partial<ResolvedConfig> = {},
+): KeeperRuntime {
   const pair = Keypair.random();
   const config: ResolvedConfig = {
     network: "local",
@@ -64,7 +73,9 @@ function runtime(lines: string[], intervalMs = 1234): KeeperRuntime {
     redeemers: [],
     key: { kind: "secret", secret: pair.secret() },
     maxTopup: 0n,
+    restartAuctions: false,
     intervalMs,
+    ...overrides,
   };
   return {
     config,
@@ -227,6 +238,216 @@ describe("keeper cycle", () => {
     const text = lines.join("\n");
     expect(text).toContain("shortfall 100 exceeds configured max top-up 0");
     expect(report.errors).toEqual([]);
+  });
+
+  it("keeps a stale auction when settle send fails this cycle", async () => {
+    const staleAuctionLoan = loan({
+      status: "Open",
+      maturity: 5_000_000n,
+      debt: 400n,
+      cashBalance: 1_000n,
+      reserve: 1_000n,
+      collateralAmount: 1_000n,
+      noteCollateral: 500n,
+      outstanding: 500n,
+      auction: { block: 1_500 },
+    });
+    mocks.readKeeperState.mockResolvedValue(
+      keeperState({ loans: [staleAuctionLoan] }),
+    );
+    const executed: string[] = [];
+    mocks.executeAction.mockImplementation(
+      async (action: KeeperAction): Promise<ActionOutcome> => {
+        executed.push(action.kind);
+        if (action.kind === "settle") {
+          return {
+            status: "send_failed",
+            action,
+            hash: null,
+            error: "rpc unavailable",
+          };
+        }
+        return {
+          status: "sent",
+          action,
+          hash: "a".repeat(64),
+          ledger: 42,
+          simulationOk: true,
+        };
+      },
+    );
+
+    const lines: string[] = [];
+    const report = await runCycle(runtime(lines));
+
+    expect(executed).toEqual(["settle"]);
+    expect(report.outcomes.map((outcome) => outcome.action.kind)).toEqual(["settle"]);
+    expect(lines.join("\n")).toContain("action=del_auction");
+    expect(lines.join("\n")).toContain("skipped=true");
+  });
+
+  it("deletes a stale auction after settle simulation rejects with TopupTooLow", async () => {
+    const staleAuctionLoan = loan({
+      status: "Open",
+      maturity: 5_000_000n,
+      debt: 400n,
+      cashBalance: 1_000n,
+      reserve: 1_000n,
+      collateralAmount: 1_000n,
+      noteCollateral: 500n,
+      outstanding: 500n,
+      auction: { block: 1_500 },
+    });
+    mocks.readKeeperState.mockResolvedValue(
+      keeperState({ loans: [staleAuctionLoan] }),
+    );
+    const executed: string[] = [];
+    mocks.executeAction.mockImplementation(
+      async (action: KeeperAction): Promise<ActionOutcome> => {
+        executed.push(action.kind);
+        if (action.kind === "settle") {
+          return {
+            status: "simulation_rejected",
+            action,
+            error: "HostError: Error(Contract, #5) TopupTooLow",
+          };
+        }
+        return {
+          status: "sent",
+          action,
+          hash: "b".repeat(64),
+          ledger: 42,
+          simulationOk: true,
+        };
+      },
+    );
+
+    const report = await runCycle(runtime([]));
+
+    expect(executed).toEqual(["settle", "del_auction"]);
+    expect(report.outcomes.map((outcome) => outcome.action.kind)).toEqual([
+      "settle",
+      "del_auction",
+    ]);
+  });
+
+  it("keeps a stale auction when settle is rejected for another reason", async () => {
+    const staleAuctionLoan = loan({
+      status: "Open",
+      maturity: 5_000_000n,
+      debt: 400n,
+      cashBalance: 1_000n,
+      reserve: 1_000n,
+      collateralAmount: 1_000n,
+      noteCollateral: 500n,
+      outstanding: 500n,
+      auction: { block: 1_500 },
+    });
+    mocks.readKeeperState.mockResolvedValue(
+      keeperState({ loans: [staleAuctionLoan] }),
+    );
+    const executed: string[] = [];
+    mocks.executeAction.mockImplementation(
+      async (action: KeeperAction): Promise<ActionOutcome> => {
+        executed.push(action.kind);
+        if (action.kind === "settle") {
+          return {
+            status: "simulation_rejected",
+            action,
+            error: "HostError: Error(Contract, #10)",
+          };
+        }
+        return {
+          status: "sent",
+          action,
+          hash: "d".repeat(64),
+          ledger: 42,
+          simulationOk: true,
+        };
+      },
+    );
+
+    const lines: string[] = [];
+    await runCycle(runtime(lines));
+
+    expect(executed).toEqual(["settle"]);
+    expect(lines.join("\n")).toContain("action=del_auction");
+    expect(lines.join("\n")).toContain("skipped=true");
+  });
+
+  it("does not delete a stale auction after a successful settle", async () => {
+    const staleAuctionLoan = loan({
+      status: "Open",
+      maturity: 5_000_000n,
+      debt: 400n,
+      cashBalance: 1_000n,
+      reserve: 1_000n,
+      collateralAmount: 1_000n,
+      noteCollateral: 500n,
+      outstanding: 500n,
+      auction: { block: 1_500 },
+    });
+    mocks.readKeeperState.mockResolvedValue(
+      keeperState({ loans: [staleAuctionLoan] }),
+    );
+    const executed: string[] = [];
+    mocks.executeAction.mockImplementation(
+      async (action: KeeperAction): Promise<ActionOutcome> => {
+        executed.push(action.kind);
+        return {
+          status: "sent",
+          action,
+          hash: "c".repeat(64),
+          ledger: 42,
+          simulationOk: true,
+        };
+      },
+    );
+
+    await runCycle(runtime([]));
+
+    expect(executed).toEqual(["settle"]);
+  });
+
+  it("obeys the auction restart switch", async () => {
+    const partlyLiquidatedLoan = loan({
+      status: "Open",
+      maturity: 5_000_000n,
+      debt: 600n,
+      cashBalance: 1_000n,
+      reserve: 1_000n,
+      collateralAmount: 1_000n,
+      noteCollateral: 500n,
+      outstanding: 500n,
+      auction: null,
+    });
+    mocks.readKeeperState.mockResolvedValue(
+      keeperState({ loans: [partlyLiquidatedLoan] }),
+    );
+    const executed: string[] = [];
+    mocks.executeAction.mockImplementation(
+      async (action: KeeperAction): Promise<ActionOutcome> => {
+        executed.push(action.kind);
+        return {
+          status: "sent",
+          action,
+          hash: "d".repeat(64),
+          ledger: 42,
+          simulationOk: true,
+        };
+      },
+    );
+
+    await runCycle(runtime([], 1234, { restartAuctions: false }));
+    expect(executed).not.toContain("start_auction");
+
+    executed.length = 0;
+    const lines: string[] = [];
+    const report = await runCycle(runtime(lines, 1234, { restartAuctions: true }));
+    expect(executed.filter((kind) => kind === "start_auction")).toHaveLength(1);
+    expect(report.outcomes.map((outcome) => `${outcome.action.kind}:${outcome.status}`)).toEqual([
+      "start_auction:sent",
+    ]);
   });
 
   it("event_rpc_failure_does_not_block_matured_settlement", async () => {

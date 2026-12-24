@@ -7,19 +7,25 @@ each covered loan from the chain, lets you switch between five roles (borrower,
 buyer, issuer, outsider/liquidator, stranger), tries the attacks the test suite
 proves fail, and has a second tab for `TitleDesk.deliver` verdicts.
 
-On testnet today the NOTE reserve is still queued until the 26 Dec 2026
-reserve unlock and the governor and cover are not deployed yet, so testnet mode
-shows a **read-only preview** instead of the market: pool status and reserves,
-NOTE metadata, the queued reserve state and unlock countdown, and oracle
-prices. It reads only and sends no testnet transactions.
+On testnet today the governor and cover are not deployed yet, so testnet mode
+shows a **testnet preview**: a short panel that says the four loans have not
+run yet, with every deployment, reserve, NOTE metadata and oracle detail inside
+one closed **Contract details** section. It reads only and sends no testnet
+transactions. The NOTE reserve that unlocks on 26 Dec 2026 is on the older
+pool, whose price feed has 7 decimals and which lists the raw shares, so with
+the frozen contracts it cannot run a covered loan; covered loans will run on a
+new pool with a price feed of at least 14 decimals.
 
 No mock balances or placeholder contract ids ship in the app. Until a
 deployment file exists the app shows a clear **not deployed yet** state.
 
-The public site keeps `/status#trace` as **Trace a loan**: Loan A and Loan B
-side by side, driven only by the generated `deployments/evidence.json` read at
-build time. Until that file exists every observed result says
-“Pending · runs 26–27 Dec”; no values or transaction links are invented.
+The public home page tells the covered-loan story, checks the market numbers,
+and asks the live testnet contracts two no-wallet questions (a NOTE transfer
+refusal and a share-delivery verdict). The `/status#trace` **Trace a loan**
+table shows Loan A and Loan B side by side, driven only by the generated
+`deployments/evidence.json` read at build time. Until that file exists every
+observed result is pending; no dates, values or transaction links are invented.
+The home page switches its “What is real today” text from the same evidence.
 `/app` adds a guided participant checklist (funding, trustlines, issuer
 approvals, buyer and borrower signatures, escrow approval, draw and exit) and
 the 20/20/17 demonstration preset.
@@ -52,6 +58,92 @@ share SVGs, `sitemap.xml`, `robots.txt` and the deployment JSON. A plain
 metadata with a warning. Set `SITE_REPO_URL` to a public https repository URL
 to turn on the footer source link.
 
+## Deploy and server requirements
+
+The build emits one `index.html` per route and a `404.html` page. `_redirects`
+lists every route explicitly and has no catch-all rewrite. The web server must:
+
+- serve `404.html` with HTTP status 404 for any path that is not a built route,
+  never a 200 fallback to `/index.html`;
+- treat `_redirects` and `_headers` as deployment configuration, not public
+  files (Cloudflare Pages consumes them; on nginx deny them explicitly, for
+  example `location = /_redirects { return 404; }`);
+- serve `/deployments/testnet.json`, `/deployments/title-history.json` and the
+  `/share/*` images as static files.
+
+Send these five exact security headers on every response (served from
+`public/_headers` on Cloudflare Pages; add them as `add_header ... always;`
+lines on nginx):
+
+```
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://soroban-testnet.stellar.org https://horizon-testnet.stellar.org https://friendbot.stellar.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+Referrer-Policy: strict-origin-when-cross-origin
+Permissions-Policy: geolocation=(), microphone=(), camera=()
+```
+
+### nginx setup
+
+`_headers` and `_redirects` are Cloudflare Pages files; nginx ignores them.
+The full server block lives at `deploy/nginx/perihelion.conf.example`. It is a
+server block to adapt, not a default site: replace the host name, certificate
+and ACME webroot placeholders, keep port 80 for certificate renewal and the
+HTTPS redirect, and keep the 443 block with the certificate lines. It sets all
+five security headers at the same level (an `add_header` inside a `location`
+drops all inherited headers, so cache policy is also set once from a `map` on
+`$uri`), serves the real 404 page, denies the config files, caches hashed
+assets for a year, sends no cache for HTML, `/deployments/*.json` and
+`/assets/font-licenses.txt`, and enables gzip. The essential lines:
+
+```nginx
+map $uri $perihelion_cache_control {
+    default "no-cache";
+    "~^/assets/.+-[A-Za-z0-9_-]{8}\.(?:js|css|woff2?|png|svg|jpe?g|gif|webp|ico|wasm)$" "public, max-age=31536000, immutable";
+}
+server {
+add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://soroban-testnet.stellar.org https://horizon-testnet.stellar.org https://friendbot.stellar.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+add_header X-Content-Type-Options "nosniff" always;
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
+add_header Cache-Control $perihelion_cache_control always;
+error_page 404 /404.html;
+location = /404.html   { internal; }
+location = /_headers   { return 404; }
+location = /_redirects { return 404; }
+location / { try_files $uri $uri/index.html =404; }
+}
+```
+
+After applying it, check `/`, `/app`, `/app?network=testnet`, and `/nope`
+(404), and confirm all five security headers with `curl -I`.
+
+Build and deploy the release with
+`scripts/release/deploy-site.sh --market <testnet|fresh> <ssh-host> <remote-dir>`
+after emptying `web/dist` and building with `RELEASE_BUILD=1` and the matching
+`MARKET`. It refuses a dirty tree, a commit not on `main`, a marker whose
+commit, market, pool id or cover id does not match the current commit and
+requested market, a bundle with links, unknown files or secret patterns, or a
+failed local `check-site.mjs`; takes a lock folder on the server; requires an
+existing `current` symlink; uploads into a new dated folder; swaps the
+`current` symlink in one step; runs `check-site.mjs` at `PUBLIC_URL` (default:
+the release build's origin) byte for byte against `web/dist`; and switches back
+automatically if that check fails, printing `Restored` only after reading the
+link back and checking the public page. `--dry-run` prints every step and
+changes nothing, and `--rollback` goes to the last release that passed its
+check. `scripts/release/test-deploy.sh` runs the whole flow in a throwaway
+nginx container. The coordinator checklist is in `scripts/release/README.md`.
+
+### Rebuild after changing deployment files
+
+Always rebuild the site after changing `deployments/testnet.json`,
+`deployments/evidence.json` or `deployments/title-history.json`. `/app` and
+`/docs` read the deployment JSON at run time, but the live proof transactions,
+the home page evidence state and the embedded title history are fixed at build
+time. Replacing only the JSON on the server leaves the proof and home page on
+the old build.
+
 ### Tests
 
 `npm test` runs the Vitest suite. The Playwright config uses
@@ -77,11 +169,18 @@ label and no explorer link.
 
 The dev server serves `../deployments/testnet.json`,
 `../deployments/local.json`, `../deployments/evidence.json` (when present) and
-`../deployments/title-history.json` on every request, so reload after any of
-those files changes.
-`npm run preview` does the same from the root files. `npm run build` copies
-whichever files exist into `dist/deployments/`; if neither exists the build
-prints a warning and the built app shows the not-deployed state.
+`../deployments/title-history.json` on every request, and the Local network
+switch is available in dev even before `local.json` exists; reload after the
+deployment file changes. The live proof queries, evidence state and title
+history are embedded when Vite starts, so restart the dev server after changing
+those files. `npm run preview` serves the root files the same way. `npm run
+build` copies whichever files exist into `dist/deployments/`; if neither exists
+the build prints a warning and the built app shows the not-deployed state.
+
+A release build (`RELEASE_BUILD=1` or `CF_PAGES=1`) also fails on evidence that
+does not pass the schema, a missing or invalid `testnet.json`, a
+`title-history.json` that exists but does not parse, or any non-empty
+`RELEASE_BUILD` value other than `1`.
 
 ### End-to-end run against the local network
 
@@ -189,10 +288,8 @@ likely to write:
 
 `/status#trace` reads this file at build time (`__EVIDENCE__`), and
 `/deployments/evidence.json` is served/copied when present. If the file is
-missing or fails schema validation the page says “Pending · runs 26–27 Dec”
-and shows no invented values.
-
-The parser validates the schema strictly:
+missing or fails schema validation the page shows no values and says pending
+without inventing dates. The parser validates the schema strictly:
 
 - `network` is required and must be `testnet` or `local`.
 - `loans` is required and contains Loan `A` and Loan `B` records.
@@ -461,12 +558,14 @@ never discard a confirmed hash.
 
 **Repay margin** (`src/lib/repay.ts`)
 
-- The max repay field is prefilled with the rounded Blend debt plus 1 stroop.
+- The max repay field is prefilled with 0.1% on top of the Blend debt for
+  interest accrued since the last read, or the borrower's whole USDC balance if
+  that is less, but always at least 1 stroop above the debt.
   On a partial-percent liquidation auction on an on-ice or frozen pool, repay
   first has the cover fill the auction's share and then repays the rest; the
   full debt and the cover bid round up separately, so exact rounded debt can
   leave the remaining debt 1 stroop short and revert. The "Use debt + 0.1%"
-  shortcut adds a larger interest buffer; unused USDC is refunded.
+  shortcut restores the buffer after an edit; unused USDC is refunded.
 
 **Recent activity feed** (`src/components/RecentActivity.tsx`, `src/lib/events.ts`)
 
@@ -551,6 +650,17 @@ both exact signer addresses. Each submission attempt consumes its approval;
 after a failed or expired attempt, the borrower approves fresh terms before
 the buyer retries. Pending or unknown submissions are reconciled using the
 same borrower, reserve, requested term and buyer identity across ledger refreshes.
+The borrower's authorization entry lasts about 8 minutes (100 ledgers); after
+that the borrower approves again.
+
+`escrow.open` needs the borrower's and buyer's authorization for the exact
+collateral and draw. After it succeeds the receipt names both the borrower and
+the buyer.
+
+Two extension-backed roles in one browser cannot complete `open_loan` or
+`escrow.open`: Varial can only sign for its active account, so it cannot sign
+for both buyer and borrower here. Use a local or imported key for one of the
+two roles. The console disables the action and says so before signing.
 
 Secrets stay in this browser and are only used to sign transactions; never
 paste a mainnet key. Each role has a **Fund XLM** button for Friendbot. The app
@@ -563,7 +673,7 @@ the on-chain auth rules; the chain remains the final authority.
 
 | Role | Actions in the console |
 |---|---|
-| Borrower | `escrow.open(collateral, borrow)`, `escrow.repay(max)`, `escrow.withdraw_gated()`; settle |
+| Borrower | `escrow.open(collateral, borrow)` (the borrower posts GATED and signs; the buyer co-signs that exact draw from a key in this browser, and the receipt records both signers), `escrow.repay(max)`, `escrow.withdraw_gated()`; settle |
 | Buyer | `cover.open_loan(borrower, buyer, reserve, maturity)`, `cancel` while Funded, `claim` once Settled; settle; track/open a loan |
 | Issuer | GATED `set_authorized(target, true/false)` for the cover, selected escrow or any address; GATED `mint`; settle |
 | Outsider / liquidator | fill a live auction (`pool.submit` with request type 6), repay own Blend USDC debt, withdraw seized NOTE (the 2× request shape the contracts and tests use), `cover.register_redeemer`, `cover.request_redeem(holder, amount, min_payout)`, `cover.complete_redeem(holder)`; settle; sync orphans |
@@ -588,8 +698,7 @@ from the action ledger. On testnet a testnet-origin hash links to
 `https://stellar.expert/explorer/testnet/tx/<hash>`; a local-origin receipt
 always shows the full hash with a **local network** label even while viewing
 testnet, and the reverse holds too. Receipts, signer slots and title history
-are scoped to the network/market/desk/local generation; unscoped legacy
-records appear separately with no explorer links.
+are scoped to the network/market/desk/local generation.
 
 The shared monetary parser rejects ambiguous comma decimals (`1,50`),
 malformed grouping and values above i128, while accepting grouped thousands
@@ -636,7 +745,7 @@ an address with no GATED trustline at all fails earlier at the SAC with
 `SAC #13 (trustline missing)` because the SAC's `authorized` call errors before
 the cover can return its own code.
 
-## Title mode
+## Who is at fault? (title mode)
 
 A second tab calls `TitleDesk.deliver(escrow)` and renders the returned
 `Delivery { verdict, pull, probe }`:
@@ -652,7 +761,7 @@ A second tab calls `TitleDesk.deliver(escrow)` and renders the returned
 Rejected calls are not verdicts: `deliver` on an escrow the desk did not open
 fails simulation with `DeskError.UnknownEscrow (#9101)`, and `open_escrow`
 rejects a non-SAC asset with `NotStellarAsset (#9102)` and an issuer
-underwriter with `IssuerUnderwriter (#9103)`.
+as the sender with `IssuerUnderwriter (#9103)`.
 
 The verdict is shown in the escrow row, with `pull` and `probe` outcome labels
 and the tx hash. Browser-local attempts are stored per escrow as a
@@ -675,7 +784,7 @@ ledger order: case 5 Delivered (ledger 6322177), case 1 UnderwriterSide
 side by side because both pull faults are SAC #10 and only the probe separates
 them. The historical escrow wasm `c4e8da4c…` and desk wasm `7ecdc6fd…` are
 labelled with their provenance; the current fixture differs and the current
-desk source adds the issuer-underwriter opening rejection. Unrecorded history
+desk source adds the issuer-as-sender opening rejection. Unrecorded history
 stays explicitly unknown: the 13 `run1_` and 21 `run2_` transactions from two
 superseded gate versions have no retained per-case verdicts, and the second
 manifest escrow's "title mode dry run (delivered happy path)" label has no
@@ -684,18 +793,19 @@ matching transaction or ledger in the recorded files.
 ### Title readiness report and measured delivery resources
 
 Each title escrow gets a readiness report read from chain and Horizon data at
-an observation ledger: available seller shares (SAC balance minus Horizon
+an observation ledger: available sender shares (SAC balance minus Horizon
 selling liabilities), exchange selling liabilities, receiver capacity
 (trustline limit minus balance and buying liabilities), allowance to the
 escrow, and both trustline authorizations. Missing trustlines (#13),
-deauthorization (#11), insufficient capacity, locked seller shares, revoked or
+deauthorization (#11), insufficient capacity, locked sender shares, revoked or
 expired allowances and unreadable Horizon/SAC reads each show their own
 blocked or unknown state. An issuer recipient is reported as issuer redemption
 with ordinary receiver trustline capacity marked not applicable. The report
 also simulates `deliver()` read-only. Only a `Delivered` simulation can make
 the report ready; definitive delivery failures (`BorrowerSide` or
-`UnderwriterSide`) block it, and `Inconclusive` or unavailable simulations
-stay unknown. The atomic deliver transaction remains final.
+`UnderwriterSide`) block it, `AlreadyPulled` (#9003) shows `Already delivered`,
+and other `Inconclusive` or unavailable simulations stay unknown. The atomic
+deliver transaction remains final.
 
 `deliverTitleAction` applies headroom before signing because a failed pull
 writes back the allowance entry at full size even when simulation drops
@@ -712,11 +822,8 @@ yet, and distinguishes current source behavior from the historical desk.
 
 ## Tests and files
 
-`npm test` runs the Vitest suite (31 test files, 334 tests in this checkout).
+`npm test` runs the Vitest suite.
 
-- `src/components/LegacySignerNotice.test.tsx` — legacy signer recovery notice
-  deletion: retains the notice on a failed delete and dismisses it only after
-  the old record is verified absent.
 - `src/lib/activityFeed.test.ts` — activity feed coordinator: coalesces
   identical queries, invalidates only on a query-identity change, and retains
   the last successful result on empty windows or failed refreshes.
@@ -741,7 +848,7 @@ yet, and distinguishes current source behavior from the historical desk.
 - `src/lib/title.test.ts` — recorded Gate F history chronology, malformed-input
   rejection, recorded transaction provenance with swapped hashes and retry or
   unknown separation, desk-admin restriction, and readiness diagnostics for
-  ready, locked seller, receiver limit, missing trustline, issuer redemption,
+  ready, locked sender, receiver limit, missing trustline, issuer redemption,
   allowance, deauthorized, unreadable-Horizon and simulated-verdict inputs.
 - `src/lib/chain.test.ts` — dashboard merge timestamps and Horizon trustline
   parsing that rejects incomplete balance or liability responses.
@@ -773,11 +880,10 @@ yet, and distinguishes current source behavior from the historical desk.
   buyer claim preview, partial withdrawal amounts and the withdrawal error label.
 - `src/lib/events.test.ts` — redemption and escrow event decoding and
   filtering, the confirmed withdrawal amount, unknown events, tx hashes and ledger ordering.
-- `src/lib/storage.test.ts` — legacy browser storage migration, existing-value
-  preservation, failed copies, provenance scoping per network/market/desk,
-  per-role Freighter expected addresses and ambiguous legacy Freighter slots,
-  preserved title attempt history across retries, and unlinked legacy
-  receipts/title results.
+- `src/lib/storage.test.ts` — scoped signers, active role, receipts and title
+  history per network/market/desk, existing-value preservation, failed
+  persistence, per-role extension expected addresses and unreadable slots,
+  unresolved receipt retention and preserved title attempt history across retries.
 - `src/lib/auction.test.ts` — the live-auction phases around the decaying
   window and stale `del_auction` threshold.
 - `src/lib/testnet.test.ts` — queued reserve decoding, oracle price
@@ -863,8 +969,10 @@ Still unverified here:
   leaves the auction live, which takes the cover-fill path, and a full fill
   leaves no debt); unit tests cover that math, including the buyer's-share cap;
 
-- testnet writes, because the pool governor and cover deploy after the
-  26 Dec 2026 NOTE reserve unlock; live testnet reads are covered by
+- testnet writes, because the covered market is not deployed on the older
+  26 Dec 2026 pool (7-decimal oracle feed and raw shares), and the frozen
+  contracts need a new pool with at least 14 oracle decimals; live testnet
+  reads are covered by
   `e2e/testnet.spec.ts` (pool status/reserves, NOTE metadata, queued NOTE
   reserve and unlock countdown, oracle prices) and send no transactions;
 - Freighter popups/signing in the browser extension (the local throwaway and

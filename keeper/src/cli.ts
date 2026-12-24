@@ -26,6 +26,7 @@ const VALUE_FLAGS: Record<string, keyof ConfigOverrides> = {
   "--identity": "identity",
   "--interval-ms": "intervalMs",
   "--max-topup": "maxTopup",
+  "--restart-auctions": "restartAuctions",
 };
 
 const RECONCILE_VALUE_FLAGS: Record<string, keyof ConfigOverrides> = {
@@ -77,6 +78,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       i += 1;
       continue;
     }
+    if (arg === "--watch-only") {
+      overrides.watchOnly = "true";
+      continue;
+    }
     const key = VALUE_FLAGS[arg];
     if (!key) throw new Error(`unknown option "${arg}"`);
     if (i + 1 >= argv.length) throw new Error(`option "${arg}" needs a value`);
@@ -95,9 +100,12 @@ Options:
   --deployment <path>          deployments/<network>.json path
   --identity <name>            stellar-cli identity (default: KEEPER_IDENTITY)
   --interval-ms <ms>           watch interval (default: KEEPER_INTERVAL_MS or 15000)
-  --max-topup <stroops>        max own USDC top-up for settle (default: 0)
+  --max-topup <stroops>        max own USDC top-up per loan settlement, in stroops; total spending is limited only by the keeper's balance (default: 0)
+  --restart-auctions <bool>    start a new 100% auction after a stale delete (default: false)
+  --watch-only                 read, decide and log actions without a key or sending
 
-Keeper secret: KEEPER_SECRET (S...) or KEEPER_IDENTITY / --identity.
+Keeper secret: KEEPER_SECRET (S...) or KEEPER_IDENTITY / --identity; not needed with --watch-only
+or KEEPER_WATCH_ONLY=true.
 Redeemer candidates: deployment redeemers/roles plus KEEPER_REDEEMERS (comma-separated).
 
 Read-only reconciliation report:
@@ -134,14 +142,16 @@ export async function runCli(
     throw new Error("choose a run mode: once, watch or reconcile");
   }
   const config = resolveConfig(parsed.overrides, env);
-  const keeper = loadKeeperKeypair(config.key);
+  const keeper = config.watchOnly ? null : loadKeeperKeypair(config.key);
   const runtime: KeeperRuntime = {
     config,
-    keypair: keeper.keypair,
-    address: keeper.address,
+    keypair: keeper ? keeper.keypair : null,
+    address: keeper ? keeper.address : "none",
     logger,
   };
-  logger.info(`keeper start ${describeConfig(config)} address=${keeper.address}`);
+  logger.info(
+    `keeper start ${describeConfig(config)} address=${runtime.address}${config.watchOnly ? " watchOnly=true" : ""}`,
+  );
   if (parsed.mode === "once") {
     const report = await runCycle(runtime);
     if (report.errors.length > 0) {

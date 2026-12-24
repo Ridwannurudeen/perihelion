@@ -1,6 +1,101 @@
 const blend = "https://api.llama.fi/protocol/blend-pools-v2";
 
+function scanFileUrl(): string | null {
+  try {
+    const base =
+      typeof __SITE_REPO_URL__ === "string" ? __SITE_REPO_URL__.trim() : "";
+    if (!base) return null;
+    return `${base.replace(/\/$/, "")}/blob/HEAD/scripts/market/holder-scan-2026-12-22.json`;
+  } catch {
+    return null;
+  }
+}
+
+const issuerAccounts = [
+  {
+    issuer: "WisdomTree",
+    asset: "WTGX, WTSY",
+    approval: "Yes",
+    revoke: "Yes",
+    clawback: "Yes",
+    account: [
+      {
+        code: "WTGX",
+        id: "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      },
+      {
+        code: "WTSY",
+        id: "GB3ZUC7FGDEEBXY3BDEJWMPNGBFA66YRI4QQT6PBO3ZT6F33S7RL36VF",
+      },
+    ],
+    read: "22 Dec 2026",
+  },
+  {
+    issuer: "Franklin Templeton",
+    asset: "BENJI",
+    approval: "Yes",
+    revoke: "Yes",
+    clawback: "Yes",
+    account: [
+      {
+        code: "BENJI",
+        id: "GBHNGLLIE3KWGKCHIKMHJ5HVZHYIK7WTBE4QF5PLAKL4CJGSEU7HZIW5",
+      },
+    ],
+    read: "22 Dec 2026",
+  },
+  {
+    issuer: "Ondo",
+    asset: "USDY",
+    approval: "No",
+    revoke: "Yes",
+    clawback: "Yes",
+    account: [{ code: "USDY", id: "GAJMPX5N...TADAZ6" }],
+    read: "19 Dec 2026",
+  },
+  {
+    issuer: "Etherfuse",
+    asset: "CETES, USTRY, TESOURO",
+    approval: "No",
+    revoke: "Yes",
+    clawback: "Yes",
+    account: [{ code: "Etherfuse", id: "GCRYUGD5...4LATMYWC" }],
+    read: "19 Dec 2026",
+  },
+  {
+    issuer: "Paxos",
+    asset: "PYUSD",
+    approval: "No",
+    revoke: "Yes",
+    clawback: "Yes",
+    account: [{ code: "PYUSD", id: "GDQE7IXJ...ZTU2V5" }],
+    read: "19 Dec 2026",
+  },
+  {
+    issuer: "Circle",
+    asset: "USDC, EURC",
+    approval: "No",
+    revoke: "Yes",
+    clawback: "No",
+    account: [
+      { code: "USDC", id: "GA5ZSEJY...K4KZVN" },
+      { code: "EURC", id: "GDHU6WRG...4ITNPP2" },
+    ],
+    read: "19 Dec 2026",
+  },
+  {
+    issuer: "Matrixdock",
+    asset: "XAUm",
+    approval: "No",
+    revoke: "No",
+    clawback: "No",
+    account: [{ code: "XAUm", id: "GC2JDS2F...OZ272IXAUM" }],
+    read: "19 Dec 2026",
+  },
+];
+
 export default function Market() {
+  const scanUrl = scanFileUrl();
   return (
     <>
       <section id="gap">
@@ -15,27 +110,31 @@ export default function Market() {
             <tr>
               <th scope="col">Measure</th>
               <th scope="col">Value</th>
+              <th scope="col">Date</th>
               <th scope="col">Source</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <th scope="row">Distributed asset value on Stellar</th>
-              <td>$4.92B</td>
+              <td>About $4.9 billion</td>
+              <td>21 Dec 2026</td>
               <td>
                 <a href="https://app.rwa.xyz/networks/stellar">RWA.xyz</a>
               </td>
             </tr>
             <tr>
               <th scope="row">Total value locked in Blend v2</th>
-              <td>$97.23M</td>
+              <td>About $90.0M</td>
+              <td>21 Dec 2026</td>
               <td>
                 <a href={blend}>DefiLlama</a>
               </td>
             </tr>
             <tr>
               <th scope="row">Borrowed on Blend v2</th>
-              <td>$12.03M</td>
+              <td>About $12.0M</td>
+              <td>21 Dec 2026</td>
               <td>
                 <a href={blend}>DefiLlama</a>
               </td>
@@ -43,6 +142,7 @@ export default function Market() {
             <tr>
               <th scope="row">CETES and TESOURO combined</th>
               <td>About $8,800</td>
+              <td>19 Dec 2026</td>
               <td>
                 <a href={blend}>DefiLlama</a>
               </td>
@@ -51,8 +151,8 @@ export default function Market() {
         </table>
         <p>
           The last row adds about $8,200 in CETES and $551 in TESOURO. DefiLlama
-          can miss unpriced assets. We found no evidence of a Blend pool
-          accepting an asset that requires issuer approval, but we haven’t
+          can miss unpriced assets. We found no Blend pool on Stellar mainnet
+          accepting an asset that requires issuer approval, but we have not
           checked every reserve. Network issuance alone tells us little about
           demand for loans.
         </p>
@@ -61,29 +161,85 @@ export default function Market() {
             RedStone’s 16 October 2026 research
           </a>{" "}
           reports $3.56B of distributed RWA on Stellar, $4.2M posted as lending
-          collateral and 0.118% utilization, with 83% of RWA value lacking an
-          on-chain trading market. Templar’s co-founder identified approved
-          liquidation participants and dependable redemption as obstacles to
-          lending against restricted fund tokens.
+          collateral, about 0.1%, with 83% of RWA value lacking an on-chain
+          trading market. Templar’s co-founder identified approved liquidation
+          participants and dependable redemption as obstacles to lending
+          against restricted fund tokens.
         </p>
       </section>
       <section id="authorization">
         <h2>Who can hold the collateral?</h2>
         <p>
-          Of seven issuers we checked on Stellar that day, two required approval
-          before a new holder could receive tokens. They were{" "}
-          <a href="https://horizon.stellar.org/accounts/GBHNGLLIE3KWGKCHIKMHJ5HVZHYIK7WTBE4QF5PLAKL4CJGSEU7HZIW5">
-            Franklin Templeton for BENJI
-          </a>{" "}
-          and{" "}
-          <a href="https://horizon.stellar.org/accounts/GB3ZUC7FGDEEBXY3BDEJWMPNGBFA66YRI4QQT6PBO3ZT6F33S7RL36VF">
-            WisdomTree for WTSY
-          </a>
-          . Six could revoke access and five enabled clawback. These are{" "}
+          Of the seven issuers in the table below, two require approval before a
+          new holder can receive tokens, six can revoke access and five can take
+          shares back. These are{" "}
           <a href="https://developers.stellar.org/docs/tokens/control-asset-access">
             separate issuer controls
           </a>
-          .
+          . WisdomTree and Franklin Templeton were read on 22 December 2026;
+          the other five on 19 December 2026.
+        </p>
+        <div className="trace-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Issuer</th>
+                <th scope="col">Asset</th>
+                <th scope="col">Approval required</th>
+                <th scope="col">Can revoke</th>
+                <th scope="col">Can take back</th>
+                <th scope="col">Issuer account</th>
+                <th scope="col">Read</th>
+              </tr>
+            </thead>
+            <tbody>
+              {issuerAccounts.map((row) => (
+                <tr key={row.issuer}>
+                  <th scope="row">{row.issuer}</th>
+                  <td>{row.asset}</td>
+                  <td>{row.approval}</td>
+                  <td>{row.revoke}</td>
+                  <td>{row.clawback}</td>
+                  <td>
+                    {row.account.map(({ code, id }, index) => (
+                      <span key={`${row.issuer}-${id}`}>
+                        {index > 0 ? " " : null}
+                        {id.startsWith("G") && id.length === 56 ? (
+                          <a
+                            href={`https://horizon.stellar.org/accounts/${id}`}
+                            title={`${code} issuer account`}
+                          >
+                            <code>{id}</code>
+                          </a>
+                        ) : (
+                          <code title={code}>{id}</code>
+                        )}
+                      </span>
+                    ))}
+                  </td>
+                  <td>{row.read}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Our first target is WisdomTree&apos;s WTGX. On 22 December its issuer
+          required approval and could revoke access and take shares back. 594
+          approved accounts held a balance, about 1.45 million shares in all,
+          and on 592 of them the holder&apos;s own key can approve a loan.{" "}
+          <a href="https://horizon.stellar.org/accounts?asset=WTGX:GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6">
+            Horizon lists the accounts with a WTGX trustline
+          </a>
+          ; the recorded scan is{" "}
+          {scanUrl ? (
+            <a href={scanUrl}>
+              <code>holder-scan-2026-12-22.json</code>
+            </a>
+          ) : (
+            <code>holder-scan-2026-12-22.json</code>
+          )}
+          . WisdomTree has not signed up.
         </p>
         <p>
           The distinction matters in a liquidation. In a local test with GATED
@@ -116,12 +272,16 @@ export default function Market() {
             winner takes on the wait for redemption.
           </li>
           <li>
-            <a href="https://www.templarfi.org/blog/precept">
-              Templar Precept
+            <a href="https://github.com/Templar-Protocol/precept">Templar Precept</a>{" "}
+            is a fork of Blend v2.{" "}
+            <a href="https://github.com/Templar-Protocol/precept/blob/main/docs/official-markets.md">
+              Its docs
             </a>{" "}
-            already offers configurable lending markets and professional
-            liquidators; compliance hooks and restricted liquidation appear in
-            its 2027 roadmap.
+            say no official market is live yet, though{" "}
+            <a href="https://defillama.com/protocol/templar-precept">
+              DefiLlama
+            </a>{" "}
+            tracks about $3.6M supplied on Stellar (21 Dec).
           </li>
           <li>
             <a href="https://resources.symbiotic.fi/closing-the-liquidation-gap-in-onchain-rwa-lending-with-redstone">
@@ -136,12 +296,32 @@ export default function Market() {
             <a href="https://github.com/monalika-walia/Leontief">Leontief</a>{" "}
             publishes a Stellar restricted-asset adapter and lending prototype.
           </li>
+          <li>
+            <a href="https://github.com/Hilda26/stayput">Stayput</a> is the
+            closest design we found. It also locks a buyer&apos;s cash before
+            the loan, but on its own contracts rather than Blend, and its lender
+            bears a share take-back.
+          </li>
+          <li>
+            On Blend,{" "}
+            <a href="https://github.com/EternalZaeron/overdose">Overdose</a> and{" "}
+            <a href="https://github.com/Ballast667/ballast-contracts">
+              Ballast
+            </a>{" "}
+            rely on liquidators the issuer has approved.{" "}
+            <a href="https://github.com/BLNT-Protocol/blnt-contracts-v3">
+              BLNT V3
+            </a>
+            , derived from Blend, adds permissioned pools and accounting for
+            shares taken back.
+          </li>
         </ul>
         <p>
-          None of these is a verified deployed equivalent combining open
-          auction participation, restricted custody, precommitted cash,
-          independent settlement and delayed delivery on unmodified Blend. We
-          make no worldwide or Stellar-wide first claim.
+          As of 22 December 2026 we found no other Blend market, or Blend fork,
+          that repays a frozen or taken-back loan from cash locked before it
+          opened. Our search was not exhaustive, and we do not claim to be first
+          or only. Our own covered loans have run locally, not yet on a public
+          network.
         </p>
       </section>
       <section id="stellar">
@@ -173,12 +353,13 @@ export default function Market() {
           Perihelion asks a buyer to commit USDC to a specific loan before the
           borrower draws funds. That is reserve cash for conditional settlement
           and recovery, not a guaranteed exit price. The borrower can repay at
-          any time; anyone else can call <code>settle</code> only after
-          maturity or while a liquidation auction is live, subject to funding
-          and pool state. On an on-ice or frozen pool, ordinary exits with a
-          live auction wait during elapsed ledgers 201–499. The caller must
-          cover any shortfall above the usable reserve and has no on-chain
-          right to reimbursement.
+          any time; anyone else can call <code>settle</code> once a liquidation
+          auction is live, the loan matures, or the loan has no debt left,
+          subject to funding and pool state. On an on-ice or frozen pool,
+          ordinary exits with a live auction wait during elapsed ledgers
+          201–499. The caller signs a constant max top-up; the contract pulls
+          the whole limit and refunds the unused part, and the caller has no
+          on-chain right to reimbursement.
         </p>
         <p>
           GATED stays in escrow. Blend sees only NOTE, a restricted receipt.
@@ -210,54 +391,19 @@ export default function Market() {
           confirmed reserve buyer. We demonstrate an issuer-controlled test
           asset and publish integration assessments for WisdomTree and Spiko.
           Issuers must approve the cover, each escrow and each redeemer, and can
-          still claw back assets; losses from an unsynchronized escrow enter the
+          still take back assets; losses from an unsynchronized escrow enter the
           shared rate only after sync. Buyers lock cash for one loan at a time
           and earn no interest. The <a href="/economics">buyer examples</a> show
-          when that trade can lose money. In matched local gate tests against
-          Blend v2’s pinned wasm (not testnet), a third party cannot settle the
-          directly collateralized loan while the escrow is frozen: the settle
-          fails and 850.0004272 USDC debt stays with 1,000 raw GATED in Blend.
-          The covered loan settles to zero debt while the issuer’s revocation
-          keeps the 1,000 GATED shares reserved in the escrow, and the buyer
-          recovers 149.9995728 USDC; once authorization is restored, the direct
-          settle and claim and the covered buyer claim succeed, ending with
-          149.9995728 USDC and 1,000 GATED for the buyer in both. Those are
-          local <code>gates/src/audit.rs</code> results{" "}
-          <code>experiment_a_normal_settlement_matched_direct_and_covered</code>{" "}
-          and <code>experiment_a_frozen_escrow_settlement_and_recovery</code>.
-          The public testnet two-loan lifecycle stays pending.
+          when that trade can lose money.
         </p>
         <p>
-          Local gate tests also measured the liquidation timing controls: prompt
-          and delayed no-fill settles leave 0 backstop change at 850.0000015
-          and 850.0004272 USDC escrow debt, with buyers receiving 149.9999985
-          and 149.9995728 USDC plus 1,000 GATED. A delayed settle after a 99%
-          outside fill carries 429.2502158 USDC debt; the buyer spends
-          4.2500022 USDC and receives 995.7499978 USDC plus 10 GATED, the
-          bidder owed 420.7502115 USDC after settlement, repaid it in full,
-          then redeemed 990 GATED, and backstop liability changes by
-          +4,250,000,000 dTokens (debt accounting units).
-          On the full-reserve loan, zero and 4,271-stroop top-ups fail{" "}
-          <code>TopupTooLow</code> against the 4,272-stroop (0.0004272 USDC)
-          shortfall, while 4,272 stroops succeeds; on ice or frozen, age 300
-          fails <code>AuctionDecaying</code> and age 500 succeeds with the
-          buyer spending 850.0007111 USDC and backstop change 0. The pool is
-          never authorized for GATED and holds 0 raw GATED at every checked
-          stage, with 1,000 GATED moving borrower to escrow, escrow to cover
-          and cover to bidder. Matched auction positions are 1,000 tokens each
-          with 425.0002136 USDC debt and a 100 USDC extra borrow; the funded
-          mixed-fill test asserts zero and shortfall-1 top-ups fail{" "}
-          <code>TopupTooLow</code>, exact funding succeeds, and USDC and 1,000
-          GATED are conserved. See <code>gates/src/audit.rs</code>{" "}
-          (<code>experiment_b_liquidation_timing_controls</code>,{" "}
-          <code>experiment_b_insufficient_funding_and_zero_contribution</code>,{" "}
-          <code>experiment_b_inactive_pool_waiting_periods</code>,{" "}
-          <code>experiment_c_pool_never_authorized_for_gated</code>,{" "}
-          <code>experiment_d_matched_auction_positions_and_approval_paths</code>
-          ), <code>gates/src/gate_cd.rs</code>{" "}
-          (<code>stranger_settles_intact_direct_escrow_at_exact_maturity_and_buyer_claims_both</code>
-          ) and <code>gates/src/pool_status.rs</code>{" "}
-          (<code>funded_mixed_fill_settles_and_reconciles_cash</code>).
+          In local tests we froze the shares behind two loans during a
+          liquidation. In our own direct-loan contract (not a plain Blend
+          position), an outsider could not close the loan while the freeze
+          lasted. In the covered loan, an outsider could, using the buyer&apos;s
+          cash. A separate test shows the covered borrower can still repay
+          during a freeze.{" "}
+          <a href="/security#measured">See the test</a>
         </p>
         <p>
           Someone must also submit settlement, backing updates and redemption

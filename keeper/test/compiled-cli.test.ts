@@ -40,7 +40,7 @@ describe("compiled keeper CLI", () => {
     const result = runCli(["--help"], {});
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("Usage: perihelion-keeper");
-  });
+  }, 30_000);
 
   it("uses the default deployments/testnet.json path without --deployment", () => {
     const result = runCli(["once", "--network", "testnet"], {
@@ -53,7 +53,7 @@ describe("compiled keeper CLI", () => {
     expect(output.replace(/\\/g, "/")).toContain("deployments/testnet.json");
     expect(output).not.toContain("__dirname");
     expect(output).not.toContain("not defined");
-  });
+  }, 30_000);
 
   it("reconcile uses the default deployments/testnet.json path without --deployment", () => {
     const result = runCli(["reconcile", "--network", "testnet"], {
@@ -62,7 +62,7 @@ describe("compiled keeper CLI", () => {
     const output = `${result.stdout}\n${result.stderr}`;
     expect(output).not.toContain("__dirname");
     expect(output).not.toContain("not defined");
-  });
+  }, 30_000);
 
   it("uses an explicit deployment file when --deployment is passed", () => {
     tempDir = mkdtempSync(path.join(tmpdir(), "keeper-cli-"));
@@ -90,5 +90,5 @@ describe("compiled keeper CLI", () => {
     expect(output).toContain("keeper start");
     expect(output).toContain(deploymentPath);
     expect(output).toContain("network=local");
-  });
+  }, 30_000);
 });

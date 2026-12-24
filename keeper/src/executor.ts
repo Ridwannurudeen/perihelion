@@ -115,6 +115,14 @@ function isSyncBlocked(detail: string): boolean {
   );
 }
 
+export function isTopupTooLow(detail: string): boolean {
+  return (
+    /TopupTooLow/i.test(detail) ||
+    /Error\(Contract,\s*#?5\)/i.test(detail) ||
+    /\bcontract error\b[^0-9]*5\b/i.test(detail)
+  );
+}
+
 function logRejected(action: KeeperAction, logger: Logger, detail: string): void {
   let skipNote = "";
   if (action.kind === "complete_redeem" && isPayoutBelowMin(detail)) {
@@ -128,6 +136,8 @@ function logRejected(action: KeeperAction, logger: Logger, detail: string): void
     }
   } else if (action.kind === "sync_orphans" && isSyncBlocked(detail)) {
     skipNote = ` skipped=SyncBlocked note="GATED authorization blocked the transfer; retry after the escrow and cover are authorized"`;
+  } else if (action.kind === "settle" && isTopupTooLow(detail)) {
+    skipNote = ` skipped=TopupTooLow note="shortfall exceeds max_topup; a stale auction is deleted by del_auction and restarted only when restart auctions is enabled"`;
   }
   const escrowError =
     action.kind === "settle" || action.kind === "sync_orphans"
@@ -227,6 +237,21 @@ const HANDLERS: { [K in KeeperAction["kind"]]: HandlerFor<K> } = {
     return simulateThenSend(action, logger, () =>
       pool.del_auction(
         { auction_type: AUCTION_USER_LIQUIDATION, user: action.escrow },
+        timeoutOptions(context),
+      ),
+    );
+  },
+  start_auction: (action, context, logger) => {
+    const pool = new PoolClient(writeClientOptions(context, action.pool));
+    return simulateThenSend(action, logger, () =>
+      pool.new_auction(
+        {
+          auction_type: AUCTION_USER_LIQUIDATION,
+          user: action.escrow,
+          bid: [action.cash],
+          lot: [action.note],
+          percent: action.percent,
+        },
         timeoutOptions(context),
       ),
     );

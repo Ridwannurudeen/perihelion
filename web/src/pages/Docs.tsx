@@ -1,47 +1,212 @@
-const addresses = [
-  ["NOTE", "CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLAZXH2BVNE4CSMNDDD"],
-  ["Blend pool", "CCMOGYRS62B33N33PIJOHPUVVGEE4ZCLBFFRTRBJWGO7LN3KQY6OHZK2"],
-  ["Mock oracle", "CDXAJLARN654GDOULJBIDXNSCPJRCWW2JNMKUA6R5WQUSMI74O2ID22B"],
-  ["GATED (testnet asset code TGATE)", "CBJPS6B7DWTFDLK6KJRXF6BJDFB6L7SZL7NVTCTYVQVVQPOF3BC4A7SB"],
-  ["USDC", "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU"],
-  [
-    "Pool factory v2",
-    "CDV6RX4CGPCOKGTBFS52V3LMWQGZN3LCQTXF5RVPOOCG4XVMHXQ4NTF6",
-  ],
-  ["Backstop v2", "CBDVWXT433PRVTUNM56C3JREF3HIZHRBA64NB2C3B2UNCKIS65ZYCLZA"],
-  ["Comet LP", "CA5UTUUPHYL5K22UBRUVC37EARZUGYOSGK3IKIXG2JLCC5ZZLI4BDWDM"],
-  ["BLND", "CB22KRA3YZVCNCQI64JQ5WE7UY2VAV7WFLK6A2JN3HEX56T2EDAFO7QF"],
-  ["TGATE issuer", "GDQQYR2ESI3I3Q2RNEGXLWVTBZDKTM3T675ENNYFYSEDAOSIFJEJWER6"],
-  [
-    "Pool and oracle admin",
-    "GCD27DD7TVOCMRUOKJMEXXL26YI2CTW2TVV2MMYGUSF2TFOB6G2FDMIA",
-  ],
-  ["USDC lender", "GAKV4AOPD3YKIHGYW2BCMBNCRWH4HEOM3JNTCDDO2WXRY5B2KIG2H7EH"],
-  [
-    "TGATE borrower",
-    "GCJNU3U2OEHBHFE3NOEYWNOLQGVFD3A32KJ3XVMZSDISULND6WYR5M4F",
-  ],
-  ["Title desk", "CCPAXTFSD2RVCKYVGNY6BKFHY2D2AMB2F3IU44DIGKGLNYE4HMO6YKEQ"],
-  ["Desk admin", "GCIDICGQ7STMXYFRRLKDEEPFHXHLSCNZRR6G2DPF37VFRPUMJHTMGUZ6"],
-  [
-    "Title escrow (case 5)",
-    "CDQMT2ZPNYGIA5THSBTP52QV7AYKX7NPAXKJRRAJ5MMQKTBW5ZJY3ICX",
-  ],
-  ["TPROBE issuer", "GC4GH7OFK6YHRVY7CVE74QPGIKPDP7JB6P22H5OFZZAOUQ77I6CGNPJ6"],
-  ["TPROBE", "CD2QASF7HE76GV55SNYS2VJH5S4HKXT2SGGERAJWUEK5I6MA2BHADOMR"],
-  ["TCASH", "CBS7VFVVGF4MRHEF6FNBUNG6ZARMWRI5FA3BVOL5KPWE3AWMKLCKRLHU"],
-  ["TCTL", "CAAJNNZCO5UG24HTILVSZKGQD7MIC5FANZ7NDMMVNIUDAXDI6FUGNPFW"],
-  [
-    "TCTL controller",
-    "CAGVAEIUQMZVMNB4RHIZWHX4JGAUOHIUPRRRSOGK5545CY4NLDJBJMXD",
-  ],
-  [
-    "Stand-in cover",
-    "CCBMTB7YRQAM44XHI2NCHGDMGS3NADZJT6XUON3CAOWRYQVSUTHUURGC",
-  ],
+import { useEffect, useState, type ReactNode } from "react";
+import { readContractPresence } from "../lib/contractPresence";
+
+const CONTRACT_LABELS: Array<[string, string]> = [
+  ["note", "NOTE"],
+  ["pool", "Blend pool"],
+  ["oracle", "Mock oracle"],
+  ["gated", "GATED (testnet asset code TGATE)"],
+  ["usdc", "USDC"],
+  ["cover", "Cover"],
+  ["governor", "Pool governor"],
+  ["titleDesk", "Title desk"],
+  ["titleProbe", "TPROBE"],
+  ["titleCash", "TCASH"],
+  ["factory", "Pool factory v2"],
+  ["backstop", "Backstop v2"],
+  ["comet", "Comet LP"],
+  ["blnd", "BLND"],
 ];
 
-export default function Docs() {
+const LOCAL_ACCOUNT_LABELS: Array<[string, string]> = [
+  ["issuer", "TGATE issuer"],
+  ["admin", "Pool and oracle admin"],
+  ["titleAdmin", "Desk admin"],
+];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function deploymentAddressRows(raw: unknown): Array<[string, string]> {
+  if (!isRecord(raw)) return [];
+  const contracts = isRecord(raw.contracts) ? raw.contracts : raw;
+  const rows: Array<[string, string]> = [];
+  const seen = new Set<string>();
+  const push = (name: string, value: unknown, prefix: string) => {
+    if (typeof value !== "string") return;
+    const id = value.trim();
+    if (!id.match(new RegExp(`^${prefix}[A-Z2-7]{55}$`))) return;
+    if (seen.has(name)) return;
+    seen.add(name);
+    rows.push([name, id]);
+  };
+  for (const [key, label] of CONTRACT_LABELS) {
+    push(label, contracts[key], "C");
+  }
+  for (const [key, label] of LOCAL_ACCOUNT_LABELS) {
+    push(label, raw[key], "G");
+  }
+  const escrows = Array.isArray(raw.titleEscrows)
+    ? raw.titleEscrows
+    : [];
+  for (const entry of escrows) {
+    if (typeof entry === "string") {
+      push("Title escrow", entry, "C");
+    } else if (isRecord(entry)) {
+      const label =
+        typeof entry.label === "string" && entry.label.trim() !== ""
+          ? entry.label.trim()
+          : "title escrow";
+      push(`Title escrow (${label})`, entry.escrow, "C");
+    }
+  }
+  return rows;
+}
+
+export interface DeploymentAddressEntry {
+  label: string;
+  id: string;
+  planned: boolean;
+}
+
+const PLANNED_LABELS = new Set(["Cover", "Pool governor"]);
+
+export function deploymentAddressEntries(
+  raw: unknown,
+  deployed?: { cover: boolean; governor: boolean },
+): DeploymentAddressEntry[] {
+  return deploymentAddressRows(raw).map(([label, id]) => ({
+    label,
+    id,
+    planned:
+      PLANNED_LABELS.has(label) &&
+      !(label === "Cover" ? deployed?.cover : deployed?.governor),
+  }));
+}
+
+export default function Docs({
+  rawDeployment,
+  deployed,
+}: {
+  rawDeployment?: unknown;
+  deployed?: { cover: boolean; governor: boolean };
+}) {
+  const [raw, setRaw] = useState<unknown>(
+    rawDeployment === undefined ? null : rawDeployment,
+  );
+  const [loading, setLoading] = useState(rawDeployment === undefined);
+  const [readError, setReadError] = useState<string | null>(null);
+  const [liveDeployed, setLiveDeployed] = useState<
+    { cover: boolean; governor: boolean } | undefined
+  >(deployed);
+
+  useEffect(() => {
+    if (rawDeployment !== undefined) return;
+    let cancelled = false;
+    fetch("/deployments/testnet.json", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error(`the deployment file returned ${response.status}`);
+        }
+        return (await response.json()) as unknown;
+      })
+      .then((value) => {
+        if (cancelled) return;
+        setRaw(value);
+        setLoading(false);
+        const record = isRecord(value) ? value : null;
+        const contracts = record && isRecord(record.contracts) ? record.contracts : null;
+        const cover = contracts && typeof contracts.cover === "string" ? contracts.cover : null;
+        const governor =
+          contracts && typeof contracts.governor === "string"
+            ? contracts.governor
+            : null;
+        const rpcUrl =
+          record && typeof record.rpcUrl === "string" && record.rpcUrl.trim() !== ""
+            ? record.rpcUrl.trim()
+            : "https://soroban-testnet.stellar.org";
+        if (!cover) return;
+        const ids = [cover, ...(governor ? [governor] : [])];
+        void Promise.race([
+          readContractPresence(rpcUrl, ids),
+          new Promise<null>((resolve) => {
+            setTimeout(() => resolve(null), 15_000);
+          }),
+        ])
+          .then((presence) => {
+            if (cancelled || !presence) return;
+            setLiveDeployed({
+              cover: presence[cover] === true,
+              governor: governor ? presence[governor] === true : false,
+            });
+          })
+          .catch(() => {
+            // Keep the safe planned labels when the live read is unavailable.
+          });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setReadError(
+          "The testnet deployment file could not be read, so no contract addresses are shown.",
+        );
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rawDeployment]);
+
+  const rows = deploymentAddressEntries(raw, liveDeployed);
+
+  let addressBody: ReactNode;
+  if (loading) {
+    addressBody = <p>Reading the deployment file…</p>;
+  } else if (readError) {
+    addressBody = <p>{readError}</p>;
+  } else if (rows.length === 0) {
+    addressBody = (
+      <p>
+        The deployment file has no contract addresses yet. No placeholder ids
+        are shown.
+      </p>
+    );
+  } else {
+    addressBody = (
+      <table>
+        <thead>
+          <tr>
+            <th>Contract or account</th>
+            <th>Address</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ label, id, planned }) => (
+            <tr key={`${label}-${id}`}>
+              <th scope="row">{label}</th>
+              <td>
+                {planned ? (
+                  <>
+                    <code>{id}</code>{" "}
+                    <span className="deployment-planned">
+                      planned address, not deployed yet
+                    </span>
+                  </>
+                ) : (
+                  <a
+                    href={`https://stellar.expert/explorer/testnet/${id.startsWith("C") ? "contract" : "account"}/${id}`}
+                  >
+                    <code>{id}</code>
+                  </a>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+
   return (
     <>
       <section id="architecture">
@@ -76,8 +241,9 @@ export default function Docs() {
             <tr>
               <th scope="row">NOTE</th>
               <td>
-                Implements SEP-41. Transfers can only move between the pool and
-                a registered holder.
+                Implements the SEP-41 token functions, without the standard
+                token events. Transfers can only move between the pool and a
+                registered holder.
               </td>
             </tr>
             <tr>
@@ -91,7 +257,13 @@ export default function Docs() {
               <th scope="row">Issuer controller</th>
               <td>
                 Optionally takes over asset administration so anyone can
-                authorize an escrow registered by an approved cover.
+                authorize a new escrow registered by an approved cover once.
+                After an issuer freeze, only the issuer can lift it, and the
+                loan can still be settled. The testnet run used the earlier{" "}
+                <code>b62ff3b0</code> build, before that rule; the current build
+                is{" "}
+                <code>6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522</code>
+                .
               </td>
             </tr>
             <tr>
@@ -104,8 +276,8 @@ export default function Docs() {
             <tr>
               <th scope="row">Title escrow</th>
               <td>
-                Uses the underwriter’s allowance to send shares directly to a
-                fixed recipient.
+                Uses the sender’s allowance to send shares directly to a fixed
+                receiver.
               </td>
             </tr>
           </tbody>
@@ -119,33 +291,12 @@ export default function Docs() {
       <section id="addresses">
         <h2>Testnet addresses</h2>
         <p>
-          Recorded through 20 December 2026. The{" "}
-          <a href="/deployments/testnet.json">deployment file</a> also lists
-          precomputed cover and governor addresses. Both deployments are{" "}
-          <a href="/status">still pending</a>.
+          Read from the{" "}
+          <a href="/deployments/testnet.json">deployment file</a> when this page
+          loads. The <a href="/status">testnet status page</a> keeps the
+          recorded run history.
         </p>
-        <table>
-          <thead>
-            <tr>
-              <th>Contract or account</th>
-              <th>Address on Stellar Expert</th>
-            </tr>
-          </thead>
-          <tbody>
-            {addresses.map(([name, id]) => (
-              <tr key={id}>
-                <th scope="row">{name}</th>
-                <td>
-                  <a
-                    href={`https://stellar.expert/explorer/testnet/${id.startsWith("C") ? "contract" : "account"}/${id}`}
-                  >
-                    <code>{id}</code>
-                  </a>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {addressBody}
       </section>
       <section id="toolchain">
         <h2>Toolchain</h2>
@@ -189,8 +340,8 @@ make test`}</code>
         <p>
           When finished, run <code>bash scripts/local/stop.sh</code> from the
           root. For a separate, scripted rehearsal on port 8020, use{" "}
-          <code>make demo NETWORK=local</code>. Omitting the network option
-          targets testnet.
+          <code>make demo NETWORK=local</code>. You must name the network, local
+          or testnet; without it the command stops.
         </p>
       </section>
       <section id="web">

@@ -62,6 +62,67 @@ const runtime = vi.hoisted(() => {
   return { state, depsChanged, render };
 });
 
+type HookSnapshot = {
+  states: unknown[];
+  memoValues: Array<{ value: unknown; deps?: unknown[] }>;
+  callbackValues: Array<{ fn: unknown; deps?: unknown[] }>;
+  committedEffects: Array<{ deps?: unknown[]; cleanup?: () => void }>;
+};
+
+const instances = new Map<string, HookSnapshot>();
+
+function saveInstance(name: string): void {
+  instances.set(name, {
+    states: [...runtime.state.states],
+    memoValues: runtime.state.memoValues.map((entry) => ({
+      value: entry.value,
+      deps: entry.deps ? [...entry.deps] : undefined,
+    })),
+    callbackValues: runtime.state.callbackValues.map((entry) => ({
+      fn: entry.fn,
+      deps: entry.deps ? [...entry.deps] : undefined,
+    })),
+    committedEffects: runtime.state.committedEffects.map((entry) => ({
+      deps: entry.deps ? [...entry.deps] : undefined,
+      cleanup: entry.cleanup,
+    })),
+  });
+}
+
+function loadInstance(name: string): void {
+  const snapshot = instances.get(name);
+  runtime.state.states = snapshot ? [...snapshot.states] : [];
+  runtime.state.memoValues = snapshot
+    ? snapshot.memoValues.map((entry) => ({
+        value: entry.value,
+        deps: entry.deps ? [...entry.deps] : undefined,
+      }))
+    : [];
+  runtime.state.callbackValues = snapshot
+    ? snapshot.callbackValues.map((entry) => ({
+        fn: entry.fn,
+        deps: entry.deps ? [...entry.deps] : undefined,
+      }))
+    : [];
+  runtime.state.committedEffects = snapshot
+    ? snapshot.committedEffects.map((entry) => ({
+        deps: entry.deps ? [...entry.deps] : undefined,
+        cleanup: entry.cleanup,
+      }))
+    : [];
+  runtime.state.stateIndex = 0;
+  runtime.state.memoIndex = 0;
+  runtime.state.callbackIndex = 0;
+  runtime.state.pendingEffects = [];
+}
+
+function renderInstance<T>(name: string, hook: () => T): T {
+  loadInstance(name);
+  const result = runtime.render(hook);
+  saveInstance(name);
+  return result;
+}
+
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
   return {
@@ -110,6 +171,18 @@ vi.mock("react", async (importOriginal) => {
 
 import { Keypair } from "@stellar/stellar-sdk";
 import { useWallet } from "./useWallet";
+
+const walletMock = vi.hoisted(() => ({
+  requestFreighterAddress: vi.fn(),
+}));
+
+vi.mock("./wallet", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./wallet")>();
+  return {
+    ...actual,
+    requestFreighterAddress: walletMock.requestFreighterAddress,
+  };
+});
 
 function memoryStorage(values: Record<string, string>): Storage {
   const entries = new Map(Object.entries(values));
@@ -181,6 +254,105 @@ describe("wallet signer hydration", () => {
     expect(wallet.slotsError).toBeNull();
     expect(wallet.slots).toEqual(existing);
     expect(store.getItem(KEY)).toBe(raw);
+  });
+
+  it("keeps keys created in another tab and refreshes slots on a storage event", () => {
+    const store = memoryStorage({});
+    const target = Object.assign(new EventTarget(), { localStorage: store });
+    vi.stubGlobal("window", target);
+    runtime.state.reset();
+    instances.clear();
+    const passphrase = "Standalone Network ; February 2017";
+
+    renderInstance("tab1", () => useWallet(passphrase, "local.market"));
+    let tab2 = renderInstance("tab2", () =>
+      useWallet(passphrase, "local.market"),
+    );
+    const borrowerSecret = Keypair.random().secret();
+    expect(tab2.importSecret("borrower", borrowerSecret).ok).toBe(true);
+    tab2 = renderInstance("tab2", () => useWallet(passphrase, "local.market"));
+
+    let tab1 = renderInstance("tab1", () =>
+      useWallet(passphrase, "local.market"),
+    );
+    expect(tab1.generateLocalKey("buyer").ok).toBe(true);
+    tab1 = renderInstance("tab1", () => useWallet(passphrase, "local.market"));
+    const stored = JSON.parse(store.getItem(KEY) ?? "{}") as Record<
+      string,
+      unknown
+    >;
+    expect(Object.keys(stored).sort()).toEqual(["borrower", "buyer"]);
+    expect((stored.borrower as { secret: string }).secret).toBe(borrowerSecret);
+
+    const event = new Event("storage");
+    Object.defineProperty(event, "key", { value: KEY });
+    loadInstance("tab1");
+    target.dispatchEvent(event);
+    saveInstance("tab1");
+    tab1 = renderInstance("tab1", () => useWallet(passphrase, "local.market"));
+    expect((tab1.slots.borrower as { secret: string } | undefined)?.secret).toBe(
+      borrowerSecret,
+    );
+  });
+
+  it("reports a refused signer write instead of keeping the slot in state", () => {
+    const store = memoryStorage({});
+    const setItem = store.setItem.bind(store);
+    store.setItem = (key, value) => {
+      if (key === KEY) throw new Error("QuotaExceededError");
+      setItem(key, value);
+    };
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: store }));
+    runtime.state.reset();
+    instances.clear();
+    const wallet = renderInstance("tab1", () =>
+      useWallet("Standalone Network ; February 2017", "local.market"),
+    );
+    const result = wallet.generateLocalKey("buyer");
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("Browser storage refused");
+    expect(store.getItem(KEY)).toBeNull();
+  });
+
+  it("leaves the slot alone when its key changed while Varial was open", async () => {
+    const store = memoryStorage({});
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: store }));
+    runtime.state.reset();
+    instances.clear();
+    walletMock.requestFreighterAddress.mockReset();
+    let approve: (address: string) => void = () => undefined;
+    walletMock.requestFreighterAddress.mockReturnValue(
+      new Promise<string>((resolve) => {
+        approve = resolve;
+      }),
+    );
+    const passphrase = "Standalone Network ; February 2017";
+    let tab1 = renderInstance("tab1", () =>
+      useWallet(passphrase, "local.market"),
+    );
+    const connecting = tab1.connectFreighter("borrower");
+    let tab2 = renderInstance("tab2", () =>
+      useWallet(passphrase, "local.market"),
+    );
+    const secret = Keypair.random().secret();
+    expect(tab2.importSecret("borrower", secret).ok).toBe(true);
+    renderInstance("tab2", () => useWallet(passphrase, "local.market"));
+    loadInstance("tab1");
+    approve(Keypair.random().publicKey());
+    const result = await connecting;
+    saveInstance("tab1");
+    expect(result).toEqual({
+      ok: false,
+      error:
+        "This role's key changed while Varial was open. Connect again to replace it.",
+    });
+    const stored = JSON.parse(store.getItem(KEY) ?? "{}") as Record<
+      string,
+      { mode: string; secret?: string }
+    >;
+    expect(stored.borrower).toEqual({ mode: "imported", secret });
+    tab1 = renderInstance("tab1", () => useWallet(passphrase, "local.market"));
+    expect(tab1.slots.borrower).toEqual({ mode: "imported", secret });
   });
 
   it("preserves invalid JSON instead of overwriting it with empty slots", () => {

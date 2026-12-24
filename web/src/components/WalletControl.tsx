@@ -95,31 +95,31 @@ function shortIssueCopy(
   if (/network mismatch/i.test(issue)) {
     const actual = freighterNetworkLabel(networkPassphrase, network);
     return {
-      text: `Freighter is on ${actual}. Switch it to ${expected} and connect again.`,
+      text: `Varial (formerly Freighter) is on ${actual}. Switch it to ${expected} and connect again.`,
       title: issue,
     };
   }
   if (/account mismatch/i.test(issue)) {
     return {
-      text: `Freighter switched accounts. Open the account you approved on ${expected} and connect again.`,
+      text: `Varial switched accounts. Open the account you approved on ${expected} and connect again.`,
       title: issue,
     };
   }
   if (/did not report its network/i.test(issue)) {
     return {
-      text: `Freighter did not report its network. Set it to ${expected} and connect again.`,
+      text: `Varial did not report its network. Set it to ${expected} and connect again.`,
       title: issue,
     };
   }
   if (/did not report an account|Unlock the extension/i.test(issue)) {
     return {
-      text: `Unlock Freighter with an account on ${expected} and connect again.`,
+      text: `Unlock Varial with an account on ${expected} and connect again.`,
       title: issue,
     };
   }
   if (/account check failed/i.test(issue)) {
     return {
-      text: `Could not read the Freighter account on ${expected}. Check the extension and try again.`,
+      text: `Could not read the Varial account on ${expected}. Check the extension and try again.`,
       title: issue,
     };
   }
@@ -132,7 +132,7 @@ export type WalletPreviewMode =
   | null;
 
 function looksMissingFreighter(message: string): boolean {
-  return /not installed|extension.*not found|freighter.*not found/i.test(message);
+  return /not installed|extension.*not found|(?:freighter|varial).*not found/i.test(message);
 }
 
 export function WalletControl({
@@ -320,13 +320,13 @@ export function WalletControl({
             setMissing(true);
           } else {
             setError({
-              text: result.error ?? "Freighter could not connect.",
+              text: result.error ?? "Varial could not connect.",
             });
           }
           return;
         }
         if (!result.address) {
-          setError({ text: "Freighter did not return an account." });
+          setError({ text: "Varial did not return an account." });
           return;
         }
         setPreviewAddress(result.address);
@@ -335,7 +335,7 @@ export function WalletControl({
       }
       const result = await wallet.connectFreighter(wallet.activeRole);
       if (!result.ok) {
-        setError({ text: result.error ?? "Freighter could not connect." });
+        setError({ text: result.error ?? "Varial could not connect." });
         return;
       }
       if (result.notice) {
@@ -428,7 +428,7 @@ export function WalletControl({
         <button
           ref={triggerRef}
           type="button"
-          className="btn btn-small btn-header wallet-trigger"
+          className="btn btn-small wallet-trigger"
           onClick={() => {
             setNoticeRevealed(true);
             setOpen((value) => !value);
@@ -447,7 +447,7 @@ export function WalletControl({
       ) : preview === null ? (
         <button
           type="button"
-          className="btn btn-small btn-header wallet-trigger"
+          className="btn btn-small wallet-trigger"
           disabled
         >
           <WalletIcon />
@@ -457,7 +457,7 @@ export function WalletControl({
         <button
           ref={triggerRef}
           type="button"
-          className="btn btn-small btn-header wallet-trigger"
+          className="btn btn-small wallet-trigger"
           onClick={() => void handleConnect()}
           disabled={busy !== null}
           title={silentNotice?.text}
@@ -465,13 +465,13 @@ export function WalletControl({
           {busy === "connect" || busy === "approve" ? (
             <Spinner
               label={
-                busy === "approve" ? "Approve in Freighter…" : "Connecting…"
+                busy === "approve" ? "Approve in Varial…" : "Connecting…"
               }
             />
           ) : (
             <>
               <WalletIcon />
-              {silentNotice ? "Freighter blocked" : "Connect wallet"}
+              {silentNotice ? "Varial blocked" : "Connect wallet"}
             </>
           )}
         </button>
@@ -480,9 +480,9 @@ export function WalletControl({
       {missing ? (
         <div className="wallet-error" role="alert">
           <span>
-            Freighter is not installed in this browser.{" "}
+            Varial (formerly Freighter) is not installed in this browser.{" "}
             <a href={FREIGHTER_INSTALL_URL} target="_blank" rel="noreferrer">
-              Get Freighter
+              Get Varial
             </a>{" "}
             and reload this page.
           </span>
@@ -545,8 +545,8 @@ export function WalletControl({
           {preview ? (
             <p className="wallet-panel-note">
               {preview === "overview-read-failed"
-                ? "The network read failed, so this page is read-only until it loads."
-                : "Signing opens when the covered market deploys on testnet after the 26 Dec reserve unlock. Until then this page reads chain state only and sends no transactions."}
+                ? "Testnet is not answering, so this page is read-only until it loads."
+                : "Signing opens when the covered market deploys on testnet. Until then this page reads chain state only and sends no transactions."}
             </p>
           ) : null}
 

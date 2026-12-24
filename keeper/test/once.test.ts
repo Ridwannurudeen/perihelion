@@ -28,6 +28,7 @@ vi.mock("../src/chain.js", async (importOriginal) => {
     ...actual,
     createIsEscrowReader: () => async () => false,
     createEscrowInstanceReader: () => async () => new Set<string>(),
+    createLoanAtIndexReader: () => async () => null,
     readKeeperState: async () => {
       if (!mocks.state) throw new Error("test state not set");
       return mocks.state;
@@ -193,6 +194,30 @@ afterEach(() => {
 });
 
 describe("once mode outcome reporting", () => {
+  it("watch_only_once_reads_state_logs_actions_and_sends_nothing", async () => {
+    mocks.state = keeperState({ loans: [MATURED_LOAN] });
+    const watchEnv: NodeJS.ProcessEnv = {
+      ...env,
+      KEEPER_WATCH_ONLY: "true",
+    };
+    delete watchEnv.KEEPER_SECRET;
+    const lines: string[] = [];
+
+    const report = await runCli(["once"], watchEnv, loggerInto(lines));
+    if (!report) throw new Error("watch-only once returned no report");
+    expect(report.outcomes).toEqual([]);
+    expect(report.txHashes).toEqual([]);
+    expect(report.decision.actions.map((action) => action.kind)).toEqual(["settle"]);
+    expect(mocks.settleBuilds).toBe(0);
+    expect(mocks.settleSends).toBe(0);
+    expect(mocks.syncBuilds).toBe(0);
+    expect(mocks.redeemBuilds).toBe(0);
+    const text = lines.join("\n");
+    expect(text).toContain("watch-only action=settle");
+    expect(text).toContain("sent=0");
+    expect(text).toContain("watchOnly=true");
+  });
+
   it("transport_failure_during_build_fails_once_mode", async () => {
     mocks.state = keeperState({ loans: [MATURED_LOAN] });
     mocks.escrowBuildError = new Error("connect ETIMEDOUT 127.0.0.1:8010");

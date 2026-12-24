@@ -255,12 +255,12 @@ else
   exit 1
 fi
 
-say "Building existing backstop debt with scripts/demo.sh on the same market"
+say "Running scripts/demo.sh on the same market and repaying the backstop debt it leaves"
 if (cd "$ROOT" && PERIHELION_LOCAL_READY=1 PERIHELION_RUNS_DIR="$TEST_ROOT/demo-runs" \
   PERIHELION_JOURNAL="$TEST_ROOT/journal/demo.jsonl" \
   PERIHELION_RECEIPTS_DIR="$TEST_ROOT/receipts-demo" \
-  bash scripts/demo.sh) >"$TEST_ROOT/demo.log" 2>&1; then
-  pass "pre-existing market demo completed and left backstop debt"
+  bash scripts/demo.sh && PERIHELION_RUNS_DIR="$TEST_ROOT/demo-runs" bash scripts/repay-backstop.sh) >"$TEST_ROOT/demo.log" 2>&1; then
+  pass "pre-existing market demo completed and its backstop debt was repaid"
 else
   tail -n 60 "$TEST_ROOT/demo.log" >&2
   fail "pre-existing market demo"
@@ -486,7 +486,7 @@ for loan_name in ("loanC", "loanD"):
     assert after["poolUsdcSupplyBTokens"]["value"] == before["poolUsdcSupplyBTokens"]["value"]
     assert before["backstopDTokens"]["unit"] == "dTokens"
     assert after["backstopDTokens"]["value"] == before["backstopDTokens"]["value"]
-assert int(record["readings"]["loanC"]["beforeSettle"]["backstopDTokens"]["value"]) > 0
+assert int(record["readings"]["loanC"]["beforeSettle"]["backstopDTokens"]["value"]) == 0
 assert record["loanD"]["loanDebtRepaidInFull"] is True
 assert "lenderRepaidInFull" not in record["loanD"]
 assert int(record["loanD"]["shortfall"]) > 0

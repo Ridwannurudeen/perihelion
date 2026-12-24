@@ -9,7 +9,7 @@ import {
 } from "./components/DeploymentStates";
 import { Header, headerWalletPreviewMode, type AppTab } from "./components/Header";
 import { LandingIntro } from "./components/LandingIntro";
-import { LegacySignerNotice } from "./components/LegacySignerNotice";
+import LiveProof from "./LiveProof";
 import { LoanBoard } from "./components/LoanBoard";
 import { MarketStrip } from "./components/MarketStrip";
 import { ReceiptFeed } from "./components/Receipts";
@@ -31,6 +31,7 @@ import {
 import { loadDashboard, type DashboardData } from "./lib/chain";
 import {
   NETWORK_LABEL,
+  localDeploymentAvailable,
   marketKey,
   signerScope,
   titleScope,
@@ -58,8 +59,6 @@ import { RefreshCoordinator } from "./lib/refresh";
 import {
   STORAGE_KEYS,
   appendTitleDelivery,
-  loadLegacyReceipts,
-  loadLegacyTitleDeliveries,
   loadReceipts,
   loadStringList,
   loadTitleDeliveries,
@@ -88,6 +87,12 @@ interface DashboardState {
   error: string | null;
 }
 
+export function readFailureTitle(network: NetworkName): string {
+  return network === "testnet"
+    ? "Testnet is not answering"
+    : "The local network is not answering";
+}
+
 export function previewModeFor(input: {
   network: NetworkName;
   overview: { deployed: { cover: boolean; governor: boolean } } | null;
@@ -98,6 +103,30 @@ export function previewModeFor(input: {
     return !input.overview.deployed.cover || !input.overview.deployed.governor;
   }
   return input.network === "testnet";
+}
+
+export const OVERVIEW_READ_TIMEOUT_MS = 15_000;
+
+async function loadTestnetOverviewWithin(
+  deployment: Deployment,
+): Promise<TestnetOverview> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      loadTestnetOverview(deployment),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error("The testnet overview read timed out after 15 seconds."),
+            ),
+          OVERVIEW_READ_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 export default function App() {
@@ -266,10 +295,11 @@ function PerihelionApp({
     setDashboard((previous) => ({
       ...previous,
       loading: true,
+      error: previous.data ? previous.error : null,
     }));
     try {
       if (deployment.network === "testnet" && !deployedKnownRef.current) {
-        const nextOverview = await loadTestnetOverview(deployment);
+        const nextOverview = await loadTestnetOverviewWithin(deployment);
         if (!coordinatorRef.current.isCurrent(gen)) return;
         setOverview(nextOverview);
         if (!nextOverview.deployed.cover || !nextOverview.deployed.governor) {
@@ -347,15 +377,9 @@ function PerihelionApp({
   );
   const receiptsRef = useRef<ActionReceipt[]>([]);
   receiptsRef.current = receipts;
-  const [legacyReceipts] = useState<ActionReceipt[]>(() =>
-    loadLegacyReceipts(),
-  );
 
   const [titleDeliveries, setTitleDeliveries] = useState<TitleDeliveryHistory>(
     () => loadTitleDeliveries(titleStorageScope),
-  );
-  const [legacyTitleDeliveries] = useState<TitleDeliveryHistory>(() =>
-    loadLegacyTitleDeliveries(),
   );
   const titleHistory = useMemo(
     () => parseTitleHistory(embeddedTitleHistory()),
@@ -607,6 +631,7 @@ function PerihelionApp({
       ? `Ledger ${formatInteger(overview.ledger)}`
       : null;
   const networkLabel = activeNetwork.label;
+  const localAvailable = localDeploymentAvailable();
 
   return (
     <div className="app-shell">
@@ -623,12 +648,6 @@ function PerihelionApp({
         onNetworkChange={onNetworkChange}
         wallet={{ wallet, deployment, preview: headerPreview }}
       />
-      <LegacySignerNotice
-        scope={storageKey}
-        networkLabel={NETWORK_LABEL[deployment.network]}
-        canRecoverPreviousTestnet={deployment.network === "testnet"}
-        onRecovered={() => window.location.reload()}
-      />
       {blockedMessage ? (
         <Notice
           tone="warn"
@@ -638,19 +657,62 @@ function PerihelionApp({
           {blockedMessage}
         </Notice>
       ) : null}
-      {tab === "title" || data !== null ? (
+      {tab === "loans" && data !== null ? (
         <RoleStrip
           activeRole={wallet.activeRole}
           onChange={wallet.setActiveRole}
-          showConsoleJump={tab !== "title"}
+          showConsoleJump
         />
       ) : null}
 
       <main className="workspace" id="main-workspace" tabIndex={-1}>
+        <div className="mobile-status" aria-label="Network and refresh">
+          <div
+            className="mobile-network-switch"
+            role="group"
+            aria-label="Network"
+          >
+            <button
+              type="button"
+              className={`mobile-switch-btn ${
+                deployment.network === "testnet" ? "active" : ""
+              }`}
+              onClick={() => onNetworkChange("testnet")}
+              aria-pressed={deployment.network === "testnet"}
+            >
+              Testnet
+            </button>
+            {localAvailable ? (
+              <button
+                type="button"
+                className={`mobile-switch-btn ${
+                  deployment.network === "local" ? "active" : ""
+                }`}
+                onClick={() => onNetworkChange("local")}
+                aria-pressed={deployment.network === "local"}
+              >
+                Local
+              </button>
+            ) : null}
+          </div>
+          <span className="mobile-network-pill">{networkLabel}</span>
+          {updatedLabel ? (
+            <span className="mobile-updated">{updatedLabel}</span>
+          ) : null}
+          <button
+            type="button"
+            className="btn btn-small mobile-refresh"
+            onClick={() => void refresh()}
+            disabled={dashboard.loading}
+          >
+            {dashboard.loading ? "Reading…" : "Refresh"}
+          </button>
+        </div>
+        <LiveProof />
         {tab === "loans" ? (
-          showPrelaunch && overview ? (
+          showPrelaunch ? (
             <>
-              {dashboard.error ? (
+              {overview && dashboard.error ? (
                 <Notice tone="warn" title="Refresh failed" className="refresh-warning">
                   Showing the last successful read. The latest refresh failed:{" "}
                   {dashboard.error}
@@ -660,7 +722,28 @@ function PerihelionApp({
                 overview={overview}
                 deployment={deployment}
                 evidence={evidence}
-              />
+                failure={
+                  !overview && dashboard.error
+                    ? { onRetry: () => void refresh() }
+                    : null
+                }
+              >
+                <DeploymentCard
+                  deployment={deployment}
+                  overview={overview}
+                  onReloadDeployment={onReloadDeployment}
+                />
+                <ReceiptFeed
+                  receipts={receipts}
+                  preview={previewMode}
+                  unavailable={Boolean(dashboard.error) && data === null}
+                  onRecheck={(receipt) => {
+                    if (!receipt.txHash) return;
+                    const fresh = receipts.find((item) => item.id === receipt.id);
+                    if (fresh) recheckReceipt(fresh);
+                  }}
+                />
+              </TestnetPreview>
             </>
           ) : data && market && consoleCtx ? (
             <>
@@ -707,20 +790,24 @@ function PerihelionApp({
             <div className="panel loading-panel">
               <Notice
                 tone="error"
-                title={`Could not read the ${networkLabel} contracts`}
+                title={readFailureTitle(activeNetwork.network)}
               >
                 {dashboard.error}
               </Notice>
               <p>
-                The app only displays what it reads from the chain. Check the
-                RPC URL in <code>{activeNetwork.file}</code> and try again.
+                The browser could not read the {networkLabel} contracts. Nothing
+                was signed or sent.{" "}
+                <a href="/status#transactions">
+                  See the recorded testnet transactions
+                </a>
+                .
               </p>
               <button
                 type="button"
                 className="btn btn-primary"
                 onClick={() => void refresh()}
               >
-                Retry read
+                Retry
               </button>
             </div>
           ) : (
@@ -745,7 +832,6 @@ function PerihelionApp({
             signerError={data?.signerError ?? null}
             titleRefs={titleRefs}
             deliveries={titleDeliveries}
-            legacyDeliveries={legacyTitleDeliveries}
             titleHistory={titleHistory}
             onTrackTitleEscrow={trackTitleEscrow}
             performAction={performAction}
@@ -757,24 +843,44 @@ function PerihelionApp({
                 receipt.action.startsWith("TitleDesk.deliver"),
               ) ?? null
             }
-          />
+          >
+            <ReceiptFeed
+              receipts={receipts}
+              preview={previewMode}
+              unavailable={Boolean(dashboard.error) && data === null}
+              onRecheck={(receipt) => {
+                if (!receipt.txHash) return;
+                const fresh = receipts.find((item) => item.id === receipt.id);
+                if (fresh) recheckReceipt(fresh);
+              }}
+            />
+            <DeploymentCard
+              deployment={deployment}
+              overview={overview}
+              onReloadDeployment={onReloadDeployment}
+            />
+          </TitleMode>
         )}
 
-        <ReceiptFeed
-          receipts={receipts}
-          legacyReceipts={legacyReceipts}
-          preview={previewMode}
-          onRecheck={(receipt) => {
-            if (!receipt.txHash) return;
-            const fresh = receipts.find((item) => item.id === receipt.id);
-            if (fresh) recheckReceipt(fresh);
-          }}
-        />
-        <DeploymentCard
-          deployment={deployment}
-          overview={overview}
-          onReloadDeployment={onReloadDeployment}
-        />
+        {showPrelaunch || tab === "title" ? null : (
+          <>
+            <ReceiptFeed
+              receipts={receipts}
+              preview={previewMode}
+              unavailable={Boolean(dashboard.error) && data === null}
+              onRecheck={(receipt) => {
+                if (!receipt.txHash) return;
+                const fresh = receipts.find((item) => item.id === receipt.id);
+                if (fresh) recheckReceipt(fresh);
+              }}
+            />
+            <DeploymentCard
+              deployment={deployment}
+              overview={overview}
+              onReloadDeployment={onReloadDeployment}
+            />
+          </>
+        )}
         <footer className="site-footer">
           <span>
             Perihelion demo on {networkLabel}. Ledger figures are read from the

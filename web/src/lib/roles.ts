@@ -65,43 +65,6 @@ export function isRole(value: unknown): value is Role {
   return typeof value === "string" && (ROLES as readonly string[]).includes(value);
 }
 
-export type GateAction =
-  | "open_loan"
-  | "cancel"
-  | "claim"
-  | "open"
-  | "repay"
-  | "withdraw_gated"
-  | "settle"
-  | "authorize_gated"
-  | "fill_auction"
-  | "register_redeemer"
-  | "request_redeem"
-  | "complete_redeem"
-  | "cancel_redeem"
-  | "sync_orphans"
-  | "stranger_attack";
-
-/**
- * The actions each role's console owns. Anyone may settle once allowed and
- * sync a loan's orphaned NOTE; anyone may complete a ready redemption.
- */
-export const ROLE_ACTIONS: Record<Role, readonly GateAction[]> = {
-  borrower: ["open", "repay", "withdraw_gated", "settle", "sync_orphans"],
-  buyer: ["open_loan", "cancel", "claim", "settle", "sync_orphans"],
-  issuer: ["authorize_gated", "settle", "sync_orphans"],
-  liquidator: [
-    "fill_auction",
-    "register_redeemer",
-    "request_redeem",
-    "complete_redeem",
-    "cancel_redeem",
-    "settle",
-    "sync_orphans",
-  ],
-  stranger: ["stranger_attack", "complete_redeem", "cancel_redeem", "settle", "sync_orphans"],
-};
-
 export type LoanStatusName = "Funded" | "Open" | "Settled";
 
 export interface LoanGateState {
@@ -109,7 +72,7 @@ export interface LoanGateState {
   borrower: string;
   buyer: string;
   maturity: number;
-  /** USDC debt in Blend, used to recognize an emptied escrow. */
+  /** USDC debt in Blend; zero means the loan has no Blend debt left. */
   debt: bigint;
   /** Remaining Blend collateral position (NOTE); zero means fully seized. */
   collateral: bigint;
@@ -197,6 +160,9 @@ export function canOpen(ctx: GateContext): GateDecision {
   if (loan.status !== "Funded") {
     return deny(`Open is only available while Funded (this loan is ${loan.status}).`);
   }
+  if (ctx.now >= loan.maturity) {
+    return deny("This loan is past its due date. The buyer can cancel it.");
+  }
   if (ctx.actor !== loan.borrower) {
     return deny(
       `Connected signer is not this loan's borrower (${shortAddress(loan.borrower)}).`,
@@ -240,8 +206,8 @@ export function canWithdrawGated(ctx: GateContext): GateDecision {
 
 /**
  * Anyone may settle once a liquidation auction is live, the loan has matured,
- * or the escrow has no debt and no collateral. With collateral left before
- * maturity only the borrower may settle. Mirrors `covered-escrow::settle`.
+ * or the loan has no Blend debt left, even with collateral left. The borrower
+ * may settle at any time. Mirrors `covered-escrow::settle`.
  */
 export function canSettle(ctx: GateContext): GateDecision {
   if (!ctx.actor) return actorMissing();
@@ -253,14 +219,14 @@ export function canSettle(ctx: GateContext): GateDecision {
   if (ctx.actor === loan.borrower) return allow();
   if (loan.auctionState === "present") return allow();
   if (ctx.now >= loan.maturity) return allow();
-  if (loan.debt === 0n && loan.collateral === 0n) return allow();
+  if (loan.debt === 0n) return allow();
   if (loan.auctionState === "unknown") {
     return deny(
-      "Auction state is unknown; settle unlocks for non-borrowers once the auction read succeeds, the loan matures, or the escrow has no debt and no collateral.",
+      "Auction state is unknown; settle unlocks for non-borrowers once the auction read succeeds, the loan matures, or the loan has no debt left.",
     );
   }
   return deny(
-    "Settle unlocks for non-borrowers when a liquidation auction is live, the loan matures, or the escrow has no debt and no collateral.",
+    "Settle unlocks for non-borrowers when a liquidation auction is live, the loan matures, or the loan has no debt left.",
   );
 }
 
@@ -272,7 +238,7 @@ export function canAuthorizeGated(ctx: GateContext): GateDecision {
   }
   if (ctx.actor !== ctx.gatedAdmin) {
     return deny(
-      `Only the GATED admin (${shortAddress(ctx.gatedAdmin)}) can authorize accounts. Import that key or use Freighter with it.`,
+      `Only the GATED admin (${shortAddress(ctx.gatedAdmin)}) can authorize accounts. Import that key or use Varial (formerly Freighter) with it.`,
     );
   }
   return allow();
@@ -339,26 +305,6 @@ export function canStrangerAttack(ctx: GateContext): GateDecision {
   if (ctx.role !== "stranger") return deny("Attacks live in the stranger panel.");
   if (!ctx.actor) return actorMissing();
   return allow();
-}
-
-export function evaluateGates(ctx: GateContext): Record<GateAction, GateDecision> {
-  return {
-    open_loan: canOpenLoan(ctx),
-    cancel: canCancel(ctx),
-    claim: canClaim(ctx),
-    open: canOpen(ctx),
-    repay: canRepay(ctx),
-    withdraw_gated: canWithdrawGated(ctx),
-    settle: canSettle(ctx),
-    authorize_gated: canAuthorizeGated(ctx),
-    fill_auction: canFillAuction(ctx),
-    register_redeemer: canRegisterRedeemer(ctx),
-    request_redeem: canRequestRedeem(ctx),
-    complete_redeem: canCompleteRedeem(ctx),
-    cancel_redeem: canCancelRedeem(ctx),
-    sync_orphans: canSyncOrphans(ctx),
-    stranger_attack: canStrangerAttack(ctx),
-  };
 }
 
 export type ChecklistState = "done" | "todo" | "unknown" | "blocked";
@@ -432,7 +378,7 @@ export function participantChecklist(
         owner: input.role,
         state: "blocked",
         detail:
-          "Generate a local key, import one, or connect Freighter for this role, then use Fund XLM.",
+          "Generate a local key, import one, or connect Varial (formerly Freighter) for this role, then use Fund XLM.",
       }
     : {
         id: "fund",
@@ -556,51 +502,52 @@ export function participantChecklist(
   const cancelled =
     input.loanStatus === "Settled" && amountsKnown && !drawn;
 
+  const drawTitle = "Borrower posts GATED; buyer signs the same draw";
   const draw: ParticipantStep = !opened
     ? {
         id: "draw",
-        title: "Borrower posts GATED and draws USDC",
+        title: drawTitle,
         owner: "borrower",
         state: "todo",
         detail:
-          "Open the loan with the 20 GATED collateral / 17 USDC draw preset after issuer approval.",
+          "Open the loan with the 20 GATED collateral / 17 USDC draw preset after issuer approval. The buyer signs the same draw.",
       }
     : !amountsKnown
       ? {
           id: "draw",
-          title: "Borrower posts GATED and draws USDC",
+          title: drawTitle,
           owner: "borrower",
           state: "unknown",
           detail:
-            "The recorded borrow and collateral amounts could not be read, so a cancellation cannot be distinguished from a drawn loan.",
+            "The recorded borrow and collateral amounts could not be read, so a cancellation cannot be distinguished from a drawn loan; if a draw happened, the borrower posted GATED and the buyer signed the same draw.",
         }
       : cancelled
         ? {
             id: "draw",
-            title: "Borrower posts GATED and draws USDC",
+            title: drawTitle,
             owner: "borrower",
             state: "blocked",
             detail:
-              "The loan was cancelled while Funded: the borrower never posted GATED or drew USDC.",
+              "The loan was cancelled while Funded: the borrower never posted GATED, the buyer never signed a draw, and no USDC was drawn.",
           }
         : drawn
           ? {
               id: "draw",
-              title: "Borrower posts GATED and draws USDC",
+              title: drawTitle,
               owner: "borrower",
               state: "done",
               detail:
                 input.loanStatus === "Open"
-                  ? "The loan is open: GATED is in escrow and Blend lent USDC."
-                  : "The loan was drawn and is now settled.",
+                  ? "The loan is open: the borrower posted GATED, the buyer signed the same draw, and Blend lent USDC."
+                  : "The borrower posted GATED, the buyer signed the same draw, and the loan was drawn and is now settled.",
             }
           : {
               id: "draw",
-              title: "Borrower posts GATED and draws USDC",
+              title: drawTitle,
               owner: "borrower",
               state: "todo",
               detail:
-                "Open the loan with the 20 GATED collateral / 17 USDC draw preset after issuer approval.",
+                "Open the loan with the 20 GATED collateral / 17 USDC draw preset after issuer approval. The buyer signs the same draw.",
             };
 
   const claimsKnown =
@@ -675,7 +622,7 @@ export function participantChecklist(
             owner: "borrower",
             state: "todo",
             detail:
-              "The borrower can repay in USDC; anyone may settle once an auction is live, the loan matures, or the escrow has no debt and no collateral.",
+              "The borrower can repay in USDC; anyone may settle once a liquidation auction is live, the loan matures, or the loan has no debt left.",
           }
         : {
             id: "exit",

@@ -1,5 +1,45 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { headerWalletPreviewMode } from "./Header";
+import { Header, headerWalletPreviewMode } from "./Header";
+
+describe("header network switch", () => {
+  it("hides the Local switch when no local deployment is embedded", () => {
+    const hosted = renderToStaticMarkup(
+      createElement(Header, {
+        network: "testnet",
+        onNetworkChange: () => undefined,
+        localAvailable: false,
+      }),
+    );
+    expect(hosted).toContain("Testnet");
+    expect(hosted).not.toContain(">Local<");
+
+    const local = renderToStaticMarkup(
+      createElement(Header, {
+        network: "testnet",
+        onNetworkChange: () => undefined,
+        localAvailable: true,
+      }),
+    );
+    expect(local).toContain(">Local<");
+  });
+
+  it("names the tab Share delivery", () => {
+    const html = renderToStaticMarkup(
+      createElement(Header, {
+        tab: "title",
+        onTab: () => undefined,
+        network: "testnet",
+        onNetworkChange: () => undefined,
+        localAvailable: true,
+      }),
+    );
+    expect(html).toContain(">Share delivery<");
+    expect(html).not.toContain(">Who is at fault?<");
+    expect(html).not.toContain(">Title mode<");
+  });
+});
 
 const base = {
   tab: "loans" as const,

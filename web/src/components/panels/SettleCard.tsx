@@ -92,7 +92,7 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
         sources: ["escrow", "cover", "pool", "note", "sac"],
         hint: (decoded) =>
           decoded.errorName === "AuctionDecaying" && window
-            ? `EscrowError.AuctionDecaying: the pool is not active and the live auction's bid has decayed. Ordinary settlement goes stale at ledger ${window.staleAt}; a qualifying bad-debt cover fill can still run.`
+            ? `EscrowError.AuctionDecaying: the pool is not active and the live auction's bid has decayed. The auction goes stale at ledger ${window.staleAt}, and ordinary settlement works from then; a qualifying bad-debt cover fill can still run before that.`
             : undefined,
         successSummary: (result) => settlementSummary(result),
         successDetail: () =>
@@ -113,12 +113,11 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
       </div>
       <p className="action-copy">
         One call repays the debt, withdraws and burns NOTE and deletes any live
-        auction. The borrower can settle any time; anyone can settle once an
-        auction is live, the loan matures, or the escrow has no debt and no
-        collateral. Settle pulls the whole max top-up first, and the unused
-        part comes back to the caller after the call. Once liquidation took
-        part of the NOTE, the reserve pays at most the buyer&apos;s share of
-        the debt.
+        auction. The borrower can settle any time; anyone can settle once a
+        liquidation auction is live, the loan matures, or the loan has no debt
+        left. Settle pulls the whole max top-up first, and the unused part
+        comes back to the caller after the call. Once liquidation took part of
+        the NOTE, the reserve pays at most the buyer&apos;s share of the debt.
       </p>
       {loan && plan && loanPlan && forecastSupported ? (
         <>
@@ -142,30 +141,30 @@ export function SettleCard({ ctx }: { ctx: ConsoleContext }) {
               ? zeroDebtExit &&
                 zeroDebtExit.noteBurned !== null &&
                 zeroDebtExit.orphanBacking !== null
-                ? `Expected path: Blend holds no USDC debt but the escrow still holds ${formatAmount(loan.noteCollateral, "NOTE")} of NOTE collateral. Settle withdraws and burns ${formatAmount(zeroDebtExit.noteBurned, "NOTE")}, reserves ${formatAmount(zeroDebtExit.orphanBacking, "GATED")} for orphaned NOTE backing and leaves ${
+                ? `Expected path: Blend holds no USDC debt but the escrow still holds ${formatAmount(loan.noteCollateral, "NOTE")} of NOTE collateral. Settle withdraws and burns ${formatAmount(zeroDebtExit.noteBurned, "NOTE")}, reserves ${formatAmount(zeroDebtExit.orphanBacking, "GATED")} for orphaned NOTE backing, and reserves ${
                     zeroDebtExit.distributable !== null
                       ? formatAmount(zeroDebtExit.distributable, "GATED")
                       : "the excess above orphan backing (amount unknown from this snapshot)"
-                  } and the reserve for the buyer's claim${
+                  } for the borrower's withdrawal while the reserve stays for the buyer's claim${
                     zeroDebtExit.reservedBorrower > 0n
-                      ? `; ${formatAmount(zeroDebtExit.reservedBorrower, "GATED")} stays reserved for the borrower's withdrawal`
+                      ? `; ${formatAmount(zeroDebtExit.reservedBorrower, "GATED")} was already reserved for the borrower's withdrawal`
                       : ""
-                  }. Borrower repay instead returns the remaining GATED to the borrower.${
+                  }. Borrower repay returns the same remaining GATED to the borrower.${
                     loan.gatedAuthorized === false
                       ? " GATED deliveries are deferred while the escrow is not authorized on GATED."
                       : ""
                   }`
-                : `Expected path: Blend holds no USDC debt but the escrow still holds ${formatAmount(loan.noteCollateral, "NOTE")} of NOTE collateral. Settle withdraws and burns the NOTE it can establish, reserves GATED for orphaned NOTE backing, and leaves the excess and the reserve for the buyer's claim. The exact NOTE burn, orphan backing and remaining GATED cannot be established from this snapshot: ${zeroDebtExit?.unknownReason ?? "the NOTE backing is unknown"}.${
+                : `Expected path: Blend holds no USDC debt but the escrow still holds ${formatAmount(loan.noteCollateral, "NOTE")} of NOTE collateral. Settle withdraws and burns the NOTE it can establish, reserves GATED for orphaned NOTE backing, reserves the excess GATED above orphan backing for the borrower's withdrawal, and leaves the reserve for the buyer's claim. The exact NOTE burn, orphan backing and remaining GATED cannot be established from this snapshot: ${zeroDebtExit?.unknownReason ?? "the NOTE backing is unknown"}.${
                     zeroDebtExit && zeroDebtExit.reservedBorrower > 0n
-                      ? ` ${formatAmount(zeroDebtExit.reservedBorrower, "GATED")} stays reserved for the borrower's withdrawal.`
+                      ? ` ${formatAmount(zeroDebtExit.reservedBorrower, "GATED")} was already reserved for the borrower's withdrawal.`
                       : ""
-                  } Borrower repay instead returns the excess GATED to the borrower.${
+                  } Borrower repay returns the same excess GATED to the borrower.${
                     loan.gatedAuthorized === false
                       ? " GATED deliveries are deferred while the escrow is not authorized on GATED."
                       : ""
                   }`
               : loan.debt === 0n
-                ? "Expected path: Blend holds no debt for this escrow (a full liquidation fill clears it), so settle only burns any NOTE left and pools any orphaned NOTE; the reserve stays for the buyer's claim."
+                ? "Expected path: Blend holds no debt for this escrow (a full liquidation fill clears it), so settle pools any orphaned NOTE and reserves GATED above orphan backing for the borrower's withdrawal; the reserve stays for the buyer's claim."
                 : plan.branch === "coverFill"
                   ? `Expected path: the auction is live with all remaining NOTE in its lot and the debt is above the buyer's share, so the cover fills the decayed auction and the backstop absorbs the residual debt. The escrow pays the cover's bid from up to ${formatUnits(plan.usable)} USDC of reserve; the caller's whole max top-up is pulled before the fill and any unused part is refunded after it.`
                   : plan.usable < loan.usdcCash

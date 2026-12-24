@@ -3,7 +3,9 @@ import {
   DEPLOYMENT_FILES,
   deploymentFileFor,
   isNetworkName,
+  localDeploymentAvailable,
   parseDeploymentText,
+  preferredNetwork,
   type DeploymentState,
   type NetworkName,
 } from "../lib/deployment";
@@ -78,10 +80,13 @@ export function useDeployment(): {
   state: DeploymentLoadState;
   reload: () => void;
 } {
-  const [network, setNetworkState] = useState<NetworkName | null>(() => {
-    const preferred = readQueryNetwork() ?? readStoredValue("network");
-    return isNetworkName(preferred) ? preferred : null;
-  });
+  const [network, setNetworkState] = useState<NetworkName | null>(() =>
+    preferredNetwork({
+      query: readQueryNetwork(),
+      stored: readStoredValue("network"),
+      localAvailable: localDeploymentAvailable(),
+    }),
+  );
   const [state, setState] = useState<DeploymentLoadState>({ status: "loading" });
   const [tick, setTick] = useState(0);
 
@@ -106,6 +111,7 @@ export function useDeployment(): {
   }, [network, tick]);
 
   const setNetwork = useCallback((next: NetworkName) => {
+    if (next === "local" && !localDeploymentAvailable()) return;
     writeStoredValue("network", next);
     try {
       const url = new URL(window.location.href);

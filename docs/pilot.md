@@ -1,6 +1,6 @@
 # Pilot brief: first customer, reserve provider and issuer fit
 
-**Status:** written material for the pilot proposition. It records a hypothesis and the questions to ask; it is not a term sheet, a quote, an endorsement or evidence of participation. **No user, reserve buyer or issuer has signed up.** No borrower, dealer, letter of intent or issuer approval exists yet. Outreach is handled separately by the owner.
+**Status:** written material for the pilot proposition. It records a hypothesis and the questions to ask; it is not a term sheet, a quote, an endorsement or evidence of participation. **No real issuer, buyer or lender has joined.** No borrower, dealer, letter of intent or issuer approval exists yet. Outreach is handled separately by the owner.
 
 ## 1. The first situation: a WTGX treasury after the daily cutoff
 
@@ -22,7 +22,7 @@ The issuer already expects this use. Its [WTGXX FAQ](https://dataspanapi.wisdomt
 
 **Spiko** is larger still (nine funds, about $2.4 billion on Stellar at the 19 December [rwa.xyz](https://app.rwa.xyz/networks/stellar) check), but its tokens use a Soroban permission manager and redemption manager rather than the classic issuer flags Perihelion reads. Supporting Spiko needs a dedicated adapter and tests against its contracts, described in [docs/issuer-integration.md](issuer-integration.md). It is not supported today.
 
-**Evidence today is local only.** The covered-loan behaviour is shown by local gate tests against Blend v2's pinned wasm (`gates/src/audit.rs`, `gates/src/attacks.rs`, `gates/src/covered.rs`) and a local-network demo rehearsal on 21 December (`docs/local-demo.md`). There is no covered loan on public testnet yet. See [docs/conformance.md](conformance.md) for the test names and measured results.
+**Evidence today is local only.** The covered-loan behaviour is shown by local gate tests against Blend v2's pinned wasm (`gates/src/audit.rs`, `gates/src/attacks.rs`, `gates/src/covered.rs`) and a local-network demo rehearsal on 21 December (`docs/local-demo.md`). There is no covered loan on public testnet yet. The 26 December pool's 7-decimal price feed and raw share listing mean the frozen contracts refuse a covered loan on it; covered loans need a new pool with at least 14 oracle decimals. See [docs/conformance.md](conformance.md) for the test names and measured results.
 
 ## 2. Reserve-provider decision sheet
 
@@ -35,7 +35,7 @@ The four choices below use the same 17 USDC short-term financing need and the re
 | **1. Lend 17 USDC directly** | Advances 17 USDC to the treasury. | Interest set by the loan agreement (no rate is set by Perihelion contracts). | About 0.070 USDC opportunity cost over 30 days at an illustrative 5% (`17 * 0.05 * 30 / 365`); full borrower credit risk; no share collateral unless separately negotiated. |
 | **2. Buy fund shares when available** | Buys WTGX shares outright and later resells or redeems them. | A discount to net asset value or a resale spread. | Price can fall; redemption waits; the buyer bears any issuer freeze or clawback on the whole holding. |
 | **3. Lock 20 USDC as a Perihelion reserve** | Commits 20 USDC to one loan's escrow; one reserve backs one loan only. | No contract fee or interest in the core contracts. Upside is receiving the shares at the capped settlement cost if the borrower defaults. At the 0.90 mock price, 20 shares are valued at 18 USDC: about 1 USDC paper margin on a 17 USDC debt, before costs. | 30-day opportunity cost about 0.0822 USDC at 5% (`20 * 0.05 * 30 / 365`), about 0.48% of the 17 USDC loan. On repayment the buyer earns nothing. The buyer bears price risk, delivery delay, and any issuer clawback. |
-| **4. Commit a quoted reserve (experimental)** | Locks 1,000 USDC behind a fixed-term quote; one quote backs one loan. | A stated premium paid by the borrower only if the draw succeeds: 17 USDC on an 850 USDC loan, 2.00% of the loan and 1.70% of committed reserve for the tested immediate-repayment outcome. | 30-day opportunity cost about 4.11 USDC on 1,000 USDC at 5%. The premium is 4.14 times that illustrative cost. On settlement the buyer receives leftover cash and shares subject to issuer authorization; a clawback can leave it with cash only. |
+| **4. Commit a quoted reserve (experimental)** | Locks 1,000 USDC behind a fixed-term quote; one quote backs one loan. | A stated premium paid by the borrower only if the draw succeeds: 17 USDC on an 850 USDC loan, 2.00% of the loan and 1.70% of committed reserve for the tested immediate-repayment outcome. | 30-day opportunity cost about 4.11 USDC on 1,000 USDC at 5%. The premium is 4.14 times that illustrative cost. The main gain is the take-over discount rather than the fee: a price fall of about 0.6% lets the buyer take all the shares for the debt. On settlement the buyer receives leftover cash and shares subject to issuer authorization; a take-back can leave it with cash only, and the fee does not cover that loss (net loss 833 USDC including the 17 USDC premium on the measured 1,000 USDC reserve). See [docs/ECONOMICS.md](ECONOMICS.md). |
 
 **The quoted reserve is a local experiment.** `contracts/reserve-quote` is proven by 17 local gate tests with mocked authorization trees (`gates/src/quotes.rs`), not deployed on testnet or mainnet and not part of the next testnet deployment. The 1.70% is a gross return on committed reserve for an immediate repayment in a test; it is not an annual or 30-day yield. A 2.00% flat premium on an 850 USDC loan is about 24% a year if charged over 30 days, or about 243% a year if the money is needed for only three days (arithmetic, not a quote). October's institutional repo on Stellar cost 3.98% a year, against a sovereign bond (USDM1) rather than fund shares ([Dealroom](https://dealroom.co/news/165429-first-institutional-repo-on-stellar-runs-72-automated-rolls-at-3-98/)). That shows the pricing problem plainly: the reserve buyer must be paid by the day or given a lower loan-to-value, or its cash must earn while it waits, before a desk would prefer this to lending directly. The measured quote terms and opportunity-cost arithmetic are in [docs/ECONOMICS.md](ECONOMICS.md#experimental-quoted-reserve).
 
@@ -52,7 +52,7 @@ The four choices below use the same 17 USDC short-term financing need and the re
 
 ## 3. Issuer fit
 
-These are assessments from public sources, not approvals or partnerships. No user, reserve buyer or issuer has signed up.
+These are assessments from public sources, not approvals or partnerships. No real issuer, buyer or lender has joined.
 
 ### WisdomTree WTGX (first assessment)
 

@@ -42,14 +42,14 @@ describe("extension-backed role bindings", () => {
     expect(freighterSlotIssue(BUYER, PASSPHRASE, status())).toBeNull();
     expect(
       freighterSlotIssue(BUYER, PASSPHRASE, status({ address: OTHER })),
-    ).toContain("Freighter account mismatch");
+    ).toContain("Varial (formerly Freighter) account mismatch");
     expect(
       freighterSlotIssue(
         BUYER,
         PASSPHRASE,
         status({ networkPassphrase: "Test SDF Network ; September 2015" }),
       ),
-    ).toContain("Freighter network mismatch");
+    ).toContain("Varial (formerly Freighter) network mismatch");
     expect(
       freighterSlotIssue(
         BUYER,
@@ -66,7 +66,7 @@ describe("extension-backed role bindings", () => {
         PASSPHRASE,
         status({ error: "Freighter is locked" }),
       ),
-    ).toContain("Freighter account check failed");
+    ).toContain("Varial (formerly Freighter) account check failed");
   });
 
   it("keeps the expected address per slot without any shared global address", () => {

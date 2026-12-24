@@ -1,5 +1,5 @@
 /**
- * Parser for the generated two-loan evidence file (`deployments/evidence.json`,
+ * Parser for the generated covered-loan evidence file (`deployments/evidence.json`,
  * embedded at build time). It validates the schema, respects explicit pending
  * states, displays only verified observations and builds explorer links only
  * from a validated hash on matching testnet provenance.
@@ -879,7 +879,9 @@ function indexLoans(
   const entries: [unknown, unknown][] = [];
   if (Array.isArray(source)) {
     for (const item of source) {
-      if (!isRecord(item)) continue;
+      if (!isRecord(item)) {
+        return { ok: false, error: "loan entry must be an object" };
+      }
       const identities = normalizedEntries(item).filter((entry) => LOAN_ID_FIELDS.includes(entry.key));
       if (identities.length > 1) {
         return { ok: false, error: "loan has duplicate identity field" };
@@ -891,8 +893,13 @@ function indexLoans(
   }
   const loans = new Map<"A" | "B", unknown>();
   for (const [name, value] of entries) {
+    if (typeof name !== "string" || name.trim() === "") {
+      return { ok: false, error: "loan entry is missing a loan name" };
+    }
     const label = loanLabel(name);
-    if (!label) continue;
+    if (!label) {
+      return { ok: false, error: `unknown loan '${name}'` };
+    }
     if (loans.has(label)) {
       return { ok: false, error: `duplicate loan ${label}` };
     }
@@ -1006,8 +1013,25 @@ export function parseEvidence(raw: unknown): EvidenceView {
   };
 }
 
+/** Number of recorded loans in validated testnet evidence. */
+export function verifiedTestnetLoanCount(
+  evidence: EvidenceView | null | undefined,
+): number {
+  if (
+    !evidence ||
+    !evidence.loaded ||
+    evidence.error ||
+    evidence.network !== "testnet"
+  ) {
+    return 0;
+  }
+  return [evidence.loans.A, evidence.loans.B].filter(
+    (loan) => loan.status === "recorded",
+  ).length;
+}
+
 /**
- * Derive the finished two-loan demonstration state only from explicit,
+ * Derive the finished covered-loan demonstration state only from explicit,
  * verified outcomes tied to matching transaction kinds on the same network.
  */
 export function demoCompletionFromEvidence(
@@ -1018,13 +1042,13 @@ export function demoCompletionFromEvidence(
     return {
       status: "pending",
       detail:
-        "The two-loan demonstration is pending, runs 26–27 Dec: no validated evidence is loaded.",
+        "The covered-loan demonstration is pending: no validated evidence is loaded.",
     };
   }
   if (evidence.network !== network) {
     return {
       status: "pending",
-      detail: `The demonstration is pending, runs 26–27 Dec: evidence is for ${evidence.network ?? "an unknown network"}, not ${network}.`,
+      detail: `The demonstration is pending: evidence is for ${evidence.network ?? "an unknown network"}, not ${network}.`,
     };
   }
   const a = evidence.loans.A;
@@ -1062,7 +1086,7 @@ export function demoCompletionFromEvidence(
   if (!redemptionComplete) missing.push("Loan B completed redemption");
   return {
     status: "pending",
-    detail: `The two-loan demonstration is pending: validated, matching-network evidence is needed for ${missing.join(", ")}.`,
+    detail: `The covered-loan demonstration is pending: validated, matching-network evidence is needed for ${missing.join(", ")}.`,
   };
 }
 

@@ -92,14 +92,25 @@ export function verdictLabel(verdict: TitleVerdict): string {
 export function verdictExplanation(verdict: TitleVerdict): string {
   switch (verdict) {
     case "Delivered":
-      return "The pull succeeded; the underwriter's shares reached the recipient.";
+      return "The pull succeeded; the sender's shares reached the receiver.";
     case "BorrowerSide":
-      return "The pull hit an asset fault and the probe then returned ProbeOk (#9001): the fault is on the borrower's side.";
+      return "The pull hit an asset fault and the probe then returned ProbeOk (#9001): the fault is on the receiver's side.";
     case "UnderwriterSide":
-      return "Both the pull and the probe hit an allowlisted Stellar Asset Contract fault: the fault is on the underwriter's side.";
+      return "Both the pull and the probe hit an allowlisted Stellar Asset Contract fault: the fault is on the sender's side.";
     case "Inconclusive":
       return "The failure is outside the allowlist (for example AlreadyPulled #9003 or a host error). No side is blamed.";
   }
+}
+
+export function isAlreadyDelivered(
+  verdict: TitleVerdict | null,
+  pull: OutcomeRecord | null,
+): boolean {
+  return (
+    verdict === "Inconclusive" &&
+    pull?.tag === "Contract" &&
+    pull.code === 9003
+  );
 }
 
 /**
@@ -462,6 +473,84 @@ export function recordedEventsForEscrow(
   return history.events.filter((event) => event.escrow === escrow);
 }
 
+const FAILING_CASE_LABELS: Record<string, string> = {
+  "1": "Shares tied up in a sell order",
+  "2": "Receiver's limit too low",
+  "3": "Receiver not set up",
+};
+
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+function recordedDateLabel(history: TitleHistoryView): string | undefined {
+  const raw = history.run?.date ?? history.recordedAt;
+  if (!raw) return undefined;
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) return undefined;
+  const date = new Date(parsed);
+  return `${date.getUTCDate()} ${SHORT_MONTHS[date.getUTCMonth()] ?? ""}`.trim();
+}
+
+export interface RecordedFailingEscrow {
+  caseId: string;
+  escrow: string;
+  label: string;
+  verdict: "UnderwriterSide" | "BorrowerSide";
+  pull: OutcomeRecord;
+  probe: OutcomeRecord | null;
+  date?: string;
+}
+
+/**
+ * Recorded delivery cases that name a side and belong to the desk currently in
+ * the deployment file. The live answer is never returned here.
+ */
+export function recordedFailingEscrows(
+  history: TitleHistoryView,
+  deskId: string | undefined,
+): RecordedFailingEscrow[] {
+  if (!history.loaded || !deskId || history.run?.desk !== deskId) return [];
+  const seen = new Set<string>();
+  const cases: RecordedFailingEscrow[] = [];
+  for (const event of history.events) {
+    if (event.kind !== "delivery") continue;
+    if (
+      event.verdict !== "UnderwriterSide" &&
+      event.verdict !== "BorrowerSide"
+    ) {
+      continue;
+    }
+    if (!event.pull) continue;
+    if (seen.has(event.escrow)) continue;
+    seen.add(event.escrow);
+    const date = recordedDateLabel(history);
+    cases.push({
+      caseId: event.caseId,
+      escrow: event.escrow,
+      label: FAILING_CASE_LABELS[event.caseId] ?? event.caseLabel,
+      verdict: event.verdict,
+      pull: event.pull,
+      probe: event.probe,
+      ...(date ? { date } : {}),
+    });
+  }
+  return cases.sort(
+    (a, b) => Number(a.caseId) - Number(b.caseId) || a.caseId.localeCompare(b.caseId),
+  );
+}
+
 export function unknownHistoryForEscrow(
   history: TitleHistoryView,
   escrow: string,
@@ -559,7 +648,7 @@ export interface TitleReadinessReport {
   simulationError: string | null;
   horizonError: string | null;
   sacError: string | null;
-  status: "ready" | "blocked" | "unknown";
+  status: "ready" | "blocked" | "unknown" | "delivered";
 }
 
 /**
@@ -581,50 +670,50 @@ export function buildTitleReadiness(
   if (inputs.sellerTrustline === false) {
     checks.push({
       id: "seller-authorization",
-      label: "Underwriter authorization",
+      label: "Sender authorization",
       status: "blocked",
       value: "no trustline",
-      detail: "The underwriter has no trustline for this asset (SAC #13).",
+      detail: "The sender has no trustline for this asset (SAC #13).",
     });
   } else if (inputs.sellerAuthorized === true) {
     checks.push({
       id: "seller-authorization",
-      label: "Underwriter authorization",
+      label: "Sender authorization",
       status: "ok",
       value: "authorized",
-      detail: "The asset issuer has authorized the underwriter's trustline.",
+      detail: "The asset issuer has authorized the sender's trustline.",
     });
   } else if (inputs.sellerAuthorized === false) {
     checks.push({
       id: "seller-authorization",
-      label: "Underwriter authorization",
+      label: "Sender authorization",
       status: "blocked",
       value: "not authorized",
       detail:
-        "The underwriter's trustline is not authorized (SAC #11); the issuer must authorize it.",
+        "The sender's trustline is not authorized (SAC #11); the issuer must authorize it.",
     });
   } else {
     checks.push({
       id: "seller-authorization",
-      label: "Underwriter authorization",
+      label: "Sender authorization",
       status: "unknown",
       value: "unknown",
-      detail: "The underwriter's authorization could not be read.",
+      detail: "The sender's authorization could not be read.",
     });
   }
 
   if (inputs.sellerTrustline === false) {
     checks.push({
       id: "seller-shares",
-      label: "Available seller shares",
+      label: "Available sender shares",
       status: "blocked",
       value: "no trustline",
-      detail: "The underwriter has no trustline for this asset (SAC #13).",
+      detail: "The sender has no trustline for this asset (SAC #13).",
     });
   } else if (available !== null && inputs.sellerTrustlineInfo) {
     checks.push({
       id: "seller-shares",
-      label: "Available seller shares",
+      label: "Available sender shares",
       status: available >= shares ? "ok" : "blocked",
       value: sharesText(available),
       detail: `Trustline balance ${sharesText(inputs.sellerTrustlineInfo.balance)} minus selling liabilities ${sharesText(inputs.sellerTrustlineInfo.sellingLiabilities)} leaves ${sharesText(available)} available for the ${sharesText(shares)} delivery.`,
@@ -632,7 +721,7 @@ export function buildTitleReadiness(
   } else if (inputs.sellerBalance !== null) {
     checks.push({
       id: "seller-shares",
-      label: "Available seller shares",
+      label: "Available sender shares",
       status: "unknown",
       value: sharesText(inputs.sellerBalance),
       detail:
@@ -641,10 +730,10 @@ export function buildTitleReadiness(
   } else {
     checks.push({
       id: "seller-shares",
-      label: "Available seller shares",
+      label: "Available sender shares",
       status: "unknown",
       value: "unknown",
-      detail: "The underwriter's share balance could not be read.",
+      detail: "The sender's share balance could not be read.",
     });
   }
 
@@ -661,7 +750,7 @@ export function buildTitleReadiness(
       value: sharesText(sellingLiabilities ?? 0n),
       detail:
         sellingLiabilities === 0n
-          ? "The underwriter has no selling liabilities on this asset."
+          ? "The sender has no selling liabilities on this asset."
           : `A resting SDEX sell offer locks ${sharesText(sellingLiabilities ?? 0n)}. The SAC balance still reports the full balance, so balance alone does not prove deliverability.`,
     });
   } else {
@@ -672,7 +761,7 @@ export function buildTitleReadiness(
       value: "unknown",
       detail:
         inputs.horizonError ??
-        "Horizon trustline data for the underwriter could not be read.",
+        "Horizon trustline data for the sender could not be read.",
     });
   }
 
@@ -685,7 +774,7 @@ export function buildTitleReadiness(
       detail:
         inputs.allowance >= shares
           ? `The escrow is approved to spend the ${sharesText(shares)} delivery.`
-          : `The allowance is below ${sharesText(shares)}; an expired allowance reads as 0. The underwriter must approve the escrow.`,
+          : `The allowance is below ${sharesText(shares)}; an expired allowance reads as 0. The sender must approve the escrow.`,
     });
   } else {
     checks.push({
@@ -701,45 +790,45 @@ export function buildTitleReadiness(
   if (issuerRecipient) {
     checks.push({
       id: "receiver-authorization",
-      label: "Recipient authorization",
+      label: "Receiver authorization",
       status: "ok",
       value: "issuer redemption",
       detail:
-        "The recipient is the asset issuer. The desk permits an issuer recipient because delivered shares are redeemed to the issuer account, so no recipient trustline or trustline authorization is required.",
+        "The receiver is the asset issuer. The desk permits an issuer receiver because delivered shares are redeemed to the issuer account, so no receiver trustline or trustline authorization is required.",
     });
   } else if (inputs.recipientTrustline === false) {
     checks.push({
       id: "receiver-authorization",
-      label: "Recipient authorization",
+      label: "Receiver authorization",
       status: "blocked",
       value: "no trustline",
       detail:
-        "The recipient has no trustline for this asset (SAC #13). Creating a trustline always comes first; separate issuer authorization is required only when the asset has the AUTH_REQUIRED_FLAG set.",
+        "The receiver has no trustline for this asset (SAC #13). Creating a trustline always comes first; separate issuer authorization is required only when the asset has the AUTH_REQUIRED_FLAG set.",
     });
   } else if (inputs.recipientAuthorized === true) {
     checks.push({
       id: "receiver-authorization",
-      label: "Recipient authorization",
+      label: "Receiver authorization",
       status: "ok",
       value: "authorized",
-      detail: "The asset issuer has authorized the recipient's trustline.",
+      detail: "The asset issuer has authorized the receiver's trustline.",
     });
   } else if (inputs.recipientAuthorized === false) {
     checks.push({
       id: "receiver-authorization",
-      label: "Recipient authorization",
+      label: "Receiver authorization",
       status: "blocked",
       value: "not authorized",
       detail:
-        "The recipient's trustline is not authorized (SAC #11); the issuer must authorize it.",
+        "The receiver's trustline is not authorized (SAC #11); the issuer must authorize it.",
     });
   } else {
     checks.push({
       id: "receiver-authorization",
-      label: "Recipient authorization",
+      label: "Receiver authorization",
       status: "unknown",
       value: "unknown",
-      detail: "The recipient's authorization could not be read.",
+      detail: "The receiver's authorization could not be read.",
     });
   }
 
@@ -750,7 +839,7 @@ export function buildTitleReadiness(
       status: "ok",
       value: "not applicable",
       detail:
-        "The recipient is the asset issuer; ordinary trustline limit and buying-liability capacity do not apply to issuer redemption.",
+        "The receiver is the asset issuer; ordinary trustline limit and buying-liability capacity do not apply to issuer redemption.",
     });
   } else if (inputs.recipientTrustline === false) {
     checks.push({
@@ -758,7 +847,7 @@ export function buildTitleReadiness(
       label: "Receiver capacity",
       status: "blocked",
       value: "no trustline",
-      detail: "The recipient has no trustline for this asset.",
+      detail: "The receiver has no trustline for this asset.",
     });
   } else if (capacity !== null && inputs.recipientTrustlineInfo) {
     checks.push({
@@ -776,7 +865,7 @@ export function buildTitleReadiness(
       value: "unknown",
       detail:
         inputs.horizonError ??
-        "Horizon trustline data for the recipient could not be read.",
+        "Horizon trustline data for the receiver could not be read.",
     });
   }
 
@@ -784,8 +873,9 @@ export function buildTitleReadiness(
     const verdict = verdictTag(inputs.simulated);
     const pull = toOutcomeRecord(inputs.simulated.pull);
     const probe = toOutcomeRecord(inputs.simulated.probe);
+    const alreadyDelivered = isAlreadyDelivered(verdict, pull);
     const simulationStatus: ReadinessStatus =
-      verdict === "Delivered"
+      alreadyDelivered || verdict === "Delivered"
         ? "ok"
         : verdict === "Inconclusive"
           ? "unknown"
@@ -794,9 +884,10 @@ export function buildTitleReadiness(
       id: "simulated-delivery",
       label: "Simulated delivery",
       status: simulationStatus,
-      value: verdictLabel(verdict),
-      detail:
-        verdict === "Delivered"
+      value: alreadyDelivered ? "Already delivered" : verdictLabel(verdict),
+      detail: alreadyDelivered
+        ? `A read-only deliver simulation returned Inconclusive with pull ${describeOutcome(pull)} (AlreadyPulled). The shares were already delivered; no side is blamed.`
+        : verdict === "Delivered"
           ? `A read-only deliver simulation returned Delivered (pull ${describeOutcome(pull)}, probe ${describeOutcome(probe)}). The atomic transaction remains final.`
           : `${verdictExplanation(verdict)} Simulated pull ${describeOutcome(pull)}, probe ${describeOutcome(probe)}.`,
     });
@@ -812,9 +903,22 @@ export function buildTitleReadiness(
     });
   }
 
+  const simulatedPull = inputs.simulated
+    ? toOutcomeRecord(inputs.simulated.pull)
+    : null;
+  const alreadyDelivered = isAlreadyDelivered(
+    inputs.simulated ? verdictTag(inputs.simulated) : null,
+    simulatedPull,
+  );
   const hasBlocked = checks.some((check) => check.status === "blocked");
   const hasUnknown = checks.some((check) => check.status === "unknown");
-  const status = hasBlocked ? "blocked" : hasUnknown ? "unknown" : "ready";
+  const status = alreadyDelivered
+    ? "delivered"
+    : hasBlocked
+      ? "blocked"
+      : hasUnknown
+        ? "unknown"
+        : "ready";
 
   return {
     escrow: inputs.escrow,
@@ -838,12 +942,16 @@ export function buildTitleReadiness(
   };
 }
 
-export function readinessLabel(status: TitleReadinessReport["status"]): string {
+export function readinessLabel(
+  status: TitleReadinessReport["status"],
+): string {
   switch (status) {
     case "ready":
       return "Ready at this observation";
     case "blocked":
       return "Blocked at this observation";
+    case "delivered":
+      return "Already delivered";
     case "unknown":
       return "Unknown at this observation";
   }

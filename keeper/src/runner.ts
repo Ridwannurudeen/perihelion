@@ -2,6 +2,7 @@ import type { Keypair } from "@stellar/stellar-sdk";
 import {
   createEscrowInstanceReader,
   createIsEscrowReader,
+  createLoanAtIndexReader,
   createLoanReadMemory,
   readKeeperState,
   readLoanStates,
@@ -23,12 +24,18 @@ import {
   type LoanState,
   type RuleSet,
 } from "./domain.js";
-import { executeAction, type ActionOutcome, type ExecutorContext } from "./executor.js";
+import {
+  executeAction,
+  isTopupTooLow,
+  type ActionOutcome,
+  type ExecutorContext,
+} from "./executor.js";
 import { errorMessage, type Logger } from "./logger.js";
 
 export interface KeeperRuntime {
   config: ResolvedConfig;
-  keypair: Keypair;
+  /** Null in watch-only mode, where no key is loaded and nothing is sent. */
+  keypair: Keypair | null;
   address: string;
   logger: Logger;
   rules?: RuleSet;
@@ -78,16 +85,21 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
     config.networkPassphrase,
     config.cover,
   );
+  const loanAt = createLoanAtIndexReader(
+    config.rpcUrl,
+    config.networkPassphrase,
+    config.cover,
+  );
   const readEscrowInstances = createEscrowInstanceReader(config.rpcUrl);
   const discovery = await discoverLoans({
     cover: config.cover,
-    networkPassphrase: config.networkPassphrase,
     listedLoans: config.listedLoans,
     isEscrow,
     readEscrowInstances,
+    loanAt,
   });
   logger.info(
-    `discovery loans=${discovery.escrows.length} counter=${discovery.counterEscrows.length} listed=${discovery.listedEscrows.length} ignored=${discovery.ignoredListed.length} probes=${discovery.probes} escrows=${discovery.escrows.join(",") || "none"}`,
+    `discovery loans=${discovery.escrows.length} indexed=${discovery.indexedEscrows.length} listed=${discovery.listedEscrows.length} ignored=${discovery.ignoredListed.length} probes=${discovery.probes} escrows=${discovery.escrows.join(",") || "none"}`,
   );
   for (const ignored of discovery.ignoredListed) {
     logger.warn(`discovery ignored listed loan ${ignored}: cover.is_escrow returned false`);
@@ -132,7 +144,11 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
       `redeem holder=${request.holder} amount=${request.amount} minPayout=${request.minPayout} readyLedger=${request.readyLedger} ready=${ready}`,
     );
   }
-  const decision = decide(state, { maxTopup: config.maxTopup }, runtime.rules ?? DEFAULT_RULES);
+  const decision = decide(
+    state,
+    { maxTopup: config.maxTopup, restartAuctions: config.restartAuctions },
+    runtime.rules ?? DEFAULT_RULES,
+  );
 
   const notesByEscrow = new Map(decision.loans.map((entry) => [entry.escrow, entry.notes]));
   for (const loan of state.loans) {
@@ -148,6 +164,29 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
   }
   for (const note of decision.marketNotes) {
     logger.info(`decision market notes="${note}"`);
+  }
+  if (config.watchOnly) {
+    for (const action of decision.actions) {
+      logger.info(
+        `watch-only action=${action.kind} ${actionSubject(action)} would_send=false reason="${action.reason}"`,
+      );
+    }
+    logger.info(
+      `cycle done ledger=${state.clock.ledgerSequence} sent=0 rejected=0 failed=0 txs=none watchOnly=true planned=${decision.actions.length}`,
+    );
+    return {
+      startedAt,
+      clock: state.clock,
+      discovery,
+      state,
+      decision,
+      outcomes: [],
+      txHashes: [],
+      errors,
+    };
+  }
+  if (!keypair) {
+    throw new Error("keeper keypair is required unless watch-only mode is on");
   }
   const executorContext: ExecutorContext = {
     rpcUrl: config.rpcUrl,
@@ -183,8 +222,26 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
     action: Extract<KeeperAction, { kind: "sync_orphans" | "settle" }>;
     outcome: ActionOutcome;
   }> = [];
+  const settleOutcomes = new Map<string, ActionOutcome>();
   for (const action of loanActions) {
+    if (action.kind === "del_auction") {
+      const settleOutcome = settleOutcomes.get(action.escrow);
+      if (settleOutcome !== undefined) {
+        const topupRejected =
+          settleOutcome.status === "simulation_rejected" &&
+          isTopupTooLow(settleOutcome.error);
+        if (!topupRejected) {
+          logger.warn(
+            `decision action=del_auction escrow=${action.escrow} skipped=true reason="settle ${settleOutcome.status} this cycle; keep the live auction and retry del_auction next cycle"`,
+          );
+          continue;
+        }
+      }
+    }
     const outcome = await runAction(action);
+    if (action.kind === "settle") {
+      settleOutcomes.set(action.escrow, outcome);
+    }
     if (action.kind === "sync_orphans" || action.kind === "settle") {
       orphanSensitive.push({ action, outcome });
     }

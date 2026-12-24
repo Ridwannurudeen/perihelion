@@ -538,6 +538,16 @@ dr = int(res["data"]["d_rate"])
 print((dt * dr + 10**12 - 1) // 10**12 if dt else 0)' "$pos" "$reserve"
 }
 
+# Loan B can leave a debt on Blend's backstop. While it is there, print why no
+# loan may start and how to repair it, and return 0. An unreadable debt counts
+# as one. Returns 1 when the backstop owes nothing.
+backstop_debt_clash() {
+  local owed
+  owed=$(usdc_debt "$BACKSTOP") || { echo "cannot read what the backstop of the pool owes"; return 0; }
+  [ "$owed" != 0 ] || return 1
+  echo "the backstop of the pool owes $(fmt_amt "$owed") USDC. Repay it first: make repay-backstop $(demo_make_args)"
+}
+
 note_collateral() {
   local pos reserve
   pos=$(view "$POOL" get_positions --address "$1") || return 1

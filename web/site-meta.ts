@@ -7,11 +7,15 @@ import {
 } from "./src/routes.ts";
 import { shareCard } from "./src/share.ts";
 import { isLoopbackHost } from "./src/lib/loopback.ts";
+import { LANDING_HEADLINE, bootShellHtml } from "./src/boot.ts";
+import { buildReleaseMarker, type ReleaseMarkerInput } from "./src/lib/site-build.ts";
 
 export interface SiteMetaOptions {
   /** True for a release build: a public SITE_URL/CF_PAGES_URL is required. */
   release?: boolean;
   command?: "serve" | "build";
+  /** Commit, market and contract ids recorded in .release-build.json. */
+  buildInfo?: Omit<ReleaseMarkerInput, "origin">;
 }
 
 /**
@@ -52,6 +56,9 @@ function resolveOrigin(release: boolean): string | null {
 export function siteMeta(options: SiteMetaOptions = {}): Plugin {
   const release = options.release === true;
   const origin = resolveOrigin(release);
+  if (release && !options.buildInfo) {
+    throw new Error("Release build needs buildInfo for .release-build.json");
+  }
   const paths = Object.keys(routes) as Route[];
   const assets = new Map<string, [string, string]>();
   for (const path of paths) {
@@ -99,6 +106,15 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
           const { title, description, image } = metadata(path);
           const canonical =
             path === "/" ? `${origin ?? ""}/` : `${origin ?? ""}${path}`;
+          const headline = path === "/" ? LANDING_HEADLINE : routes[path][1];
+          const shell = bootShellHtml(headline);
+          if (!template.includes('data-boot')) {
+            throw new Error("Built index.html is missing the boot shell");
+          }
+          const booted = template.replace(
+            /<div class="boot-shell" data-boot>[\s\S]*?<\/div>/,
+            shell,
+          );
           const head = `<title>${title}</title>
  <meta name="description" content="${description}" />
  ${origin ? `<link rel="canonical" href="${canonical}" />` : ""}
@@ -108,9 +124,38 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
  <meta property="og:image" content="${origin ? `${origin}${image}` : image}" />
  <meta name="twitter:card" content="summary_large_image" />
  <meta name="twitter:image" content="${origin ? `${origin}${image}` : image}" />`;
-          const html = template.replace(/<title>.*?<\/title>/, head);
+          const html = booted.replace(/<title>.*?<\/title>/, head);
           if (path === "/") index.source = html;
           else emit(path.slice(1) + "/index.html", html);
+        }
+        const notFoundShell = template.replace(
+          /<div class="boot-shell" data-boot>[\s\S]*?<\/div>/,
+          bootShellHtml("Page not found"),
+        );
+        const notFoundHead = `<title>Page not found · Perihelion</title>
+ <meta name="description" content="The requested page was not found on Perihelion." />
+ <meta name="robots" content="noindex" />`;
+        emit(
+          "404.html",
+          notFoundShell.replace(/<title>.*?<\/title>/, notFoundHead),
+        );
+        if (release) {
+          if (!options.buildInfo) {
+            throw new Error(
+              "Release build is missing buildInfo for .release-build.json",
+            );
+          }
+          emit(
+            ".release-build.json",
+            buildReleaseMarker({
+              origin,
+              commit: options.buildInfo.commit,
+              market: options.buildInfo.market,
+              poolId: options.buildInfo.poolId,
+              coverId: options.buildInfo.coverId,
+              builtAt: options.buildInfo.builtAt,
+            }),
+          );
         }
         for (const [url, [, source]] of assets) emit(url.slice(1), source);
       },

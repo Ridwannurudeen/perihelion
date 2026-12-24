@@ -32,6 +32,8 @@ export interface ConfigOverrides {
   identity?: string;
   intervalMs?: string;
   maxTopup?: string;
+  restartAuctions?: string;
+  watchOnly?: string;
 }
 
 export interface ResolvedConfig {
@@ -47,6 +49,10 @@ export interface ResolvedConfig {
   redeemers: string[];
   key: KeySource;
   maxTopup: bigint;
+  /** Opt-in to starting a new 100% auction after a stale delete. Default off. */
+  restartAuctions: boolean;
+  /** Read, decide and log actions without a key, signing, or sending. */
+  watchOnly: boolean;
   intervalMs: number;
 }
 
@@ -78,6 +84,13 @@ export function parseNonNegativeBigInt(raw: string, label: string): bigint {
   const value = BigInt(raw.trim());
   if (value > MAX_I128) throw new Error(`${label} exceeds i128 range`);
   return value;
+}
+
+export function parseBooleanOption(raw: string, label: string): boolean {
+  const value = raw.trim().toLowerCase();
+  if (value === "true") return true;
+  if (value === "false") return false;
+  throw new Error(`${label} must be "true" or "false", got "${raw}"`);
 }
 
 export function parseIntervalMs(raw: string): number {
@@ -261,10 +274,33 @@ export function resolveConfig(
       ? deployment.networkPassphrase
       : defaults.networkPassphrase;
 
+  const watchOnly = parseBooleanOption(
+    overrides.watchOnly ?? env.KEEPER_WATCH_ONLY ?? "false",
+    "watch only",
+  );
+  const maxTopup = parseNonNegativeBigInt(
+    overrides.maxTopup ?? env.KEEPER_MAX_TOPUP ?? "0",
+    "max top-up",
+  );
+  const restartAuctions = parseBooleanOption(
+    overrides.restartAuctions ?? env.KEEPER_RESTART_AUCTIONS ?? "false",
+    "restart auctions",
+  );
+  const intervalMs = parseIntervalMs(
+    overrides.intervalMs ?? env.KEEPER_INTERVAL_MS ?? String(DEFAULT_INTERVAL_MS),
+  );
+
   const secret = nonEmpty(env.KEEPER_SECRET);
   const identity = nonEmpty(overrides.identity ?? env.KEEPER_IDENTITY);
   let key: KeySource;
-  if (secret !== undefined) {
+  if (watchOnly) {
+    if (maxTopup > 0n) {
+      throw new Error(
+        "watch-only mode cannot top up or read a keeper USDC balance; leave max top-up at 0",
+      );
+    }
+    key = { kind: "none" };
+  } else if (secret !== undefined) {
     key = { kind: "secret", secret };
   } else if (identity !== undefined) {
     key = {
@@ -275,14 +311,6 @@ export function resolveConfig(
   } else {
     throw new Error("set KEEPER_SECRET or KEEPER_IDENTITY (or pass --identity <name>)");
   }
-
-  const maxTopup = parseNonNegativeBigInt(
-    overrides.maxTopup ?? env.KEEPER_MAX_TOPUP ?? "0",
-    "max top-up",
-  );
-  const intervalMs = parseIntervalMs(
-    overrides.intervalMs ?? env.KEEPER_INTERVAL_MS ?? String(DEFAULT_INTERVAL_MS),
-  );
 
   return {
     network,
@@ -296,16 +324,30 @@ export function resolveConfig(
     redeemers,
     key,
     maxTopup,
+    restartAuctions,
+    watchOnly,
     intervalMs,
   };
 }
 
+function describeRpcUrl(rpcUrl: string): string {
+  try {
+    return new URL(rpcUrl).origin;
+  } catch {
+    return "invalid-url";
+  }
+}
+
 export function describeConfig(config: ResolvedConfig): string {
   const keyDescription =
-    config.key.kind === "secret" ? "env:KEEPER_SECRET" : `identity:${config.key.identity}`;
+    config.key.kind === "secret"
+      ? "env:KEEPER_SECRET"
+      : config.key.kind === "identity"
+        ? `identity:${config.key.identity}`
+        : "none(watch-only)";
   return [
     `network=${config.network}`,
-    `rpc=${config.rpcUrl}`,
+    `rpc=${describeRpcUrl(config.rpcUrl)}`,
     `deployment=${config.deploymentPath}`,
     `cover=${config.cover}`,
     `pool=${config.pool}`,
@@ -313,6 +355,8 @@ export function describeConfig(config: ResolvedConfig): string {
     `redeemers=${config.redeemers.length}`,
     `key=${keyDescription}`,
     `maxTopup=${config.maxTopup}`,
+    `restartAuctions=${config.restartAuctions}`,
+    `watchOnly=${config.watchOnly}`,
     `intervalMs=${config.intervalMs}`,
   ].join(" ");
 }

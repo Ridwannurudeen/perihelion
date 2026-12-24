@@ -60,10 +60,10 @@ const WALLET = {
   },
   activeSignerIssue: null,
   issueForRole: () => null,
-  generateLocalKey: () => undefined,
+  generateLocalKey: () => ({ ok: true }),
   importSecret: () => ({ ok: false, error: "not used" }),
   connectFreighter: async () => ({ ok: false, error: "not used" }),
-  clearSigner: () => undefined,
+  clearSigner: () => ({ ok: true }),
   resolveSigner: () => null,
 } satisfies WalletApi;
 
@@ -101,6 +101,7 @@ describe("deployment state copy", () => {
   it("labels planned contracts without explorer links until they deploy", () => {
     const deployment: Deployment = {
       ...DEPLOYMENT,
+      noteReserve: { unlockAt: "2026-12-26T13:47:55Z" },
       contracts: {
         ...DEPLOYMENT.contracts,
         governor: "CAV65UVWOSUBTY3FOKTKTZD3AJ3XYCQXPCV32WRUSMILME3OVN3HV6OS",
@@ -125,9 +126,8 @@ describe("deployment state copy", () => {
         }),
       }),
     );
-    expect(rendered).toContain(
-      "planned address · deploys after 26 Dec unlock",
-    );
+    expect(rendered).toContain("planned address · not deployed yet");
+    expect(rendered).not.toContain("26 Dec");
     expect(rendered).toContain("Planned addresses are not on chain yet.");
     expect(rendered).not.toContain(
       `https://stellar.expert/explorer/testnet/contract/${deployment.contracts.cover}`,
@@ -170,7 +170,7 @@ describe("deployment state copy", () => {
     expect(rendered).not.toContain(
       "Planned addresses are not on chain yet.",
     );
-    expect(rendered).not.toContain("deploys after 26 Dec unlock");
+    expect(rendered).not.toContain("planned address · not deployed yet");
     expect(rendered).toContain(
       `https://stellar.expert/explorer/testnet/contract/${deployment.contracts.cover}`,
     );
@@ -209,6 +209,8 @@ describe("deployment state copy", () => {
     expect(rendered).not.toContain(
       "Planned addresses are not on chain yet.",
     );
+    expect(rendered).toContain("not checked");
+    expect(rendered.match(/not checked/g)?.length).toBe(2);
   });
 
   it("runs the web dev server from the repository root", () => {
@@ -258,7 +260,7 @@ describe("deployment state copy", () => {
     expect(localhost).not.toContain("—");
   });
 
-  it("names make demo NETWORK=testnet as the testnet deployment file writer", () => {
+  it("names make demo NETWORK=testnet MARKET=fresh as the testnet deployment file writer", () => {
     const rendered = renderToStaticMarkup(
       createElement(NotDeployed, {
         network: "testnet",
@@ -266,10 +268,35 @@ describe("deployment state copy", () => {
         onReload: () => undefined,
       }),
     );
-    expect(rendered).toContain("make demo NETWORK=testnet");
-    expect(rendered).toContain("26 Dec NOTE reserve unlock");
+    expect(rendered).toContain("make demo NETWORK=testnet MARKET=fresh");
+    expect(rendered).toContain("covered-market demo on Stellar Testnet");
     expect(rendered).toContain("Stellar Testnet");
+    expect(rendered).toContain("Varial (formerly Freighter)");
+    expect(rendered).not.toContain("or Freighter");
     expect(rendered).not.toContain("ops lane");
+  });
+
+  it("uses the Varial name in the title signer panel", () => {
+    const rendered = renderToStaticMarkup(
+      createElement(NetworkProvider, {
+        deployment: DEPLOYMENT,
+        children: createElement(TitleMode, {
+          deployment: DEPLOYMENT,
+          wallet: WALLET,
+          signerSnapshot: null,
+          titleRefs: [],
+          deliveries: {},
+          titleHistory: HISTORY,
+          onTrackTitleEscrow: () => null,
+          performAction: PERFORM_ACTION,
+          actionCtx: null,
+          pendingKey: null,
+          onRecordDelivery: () => undefined,
+          latestReceipt: null,
+        }),
+      }),
+    );
+    expect(rendered).toContain("Varial (formerly Freighter)");
   });
 
   it("does not call the title demo an ops demo", () => {
@@ -293,7 +320,7 @@ describe("deployment state copy", () => {
       }),
     );
     expect(rendered).toContain(
-      "A testnet demo run (<code>make demo NETWORK=testnet</code>) can add them to <code>titleEscrows</code>",
+      "A testnet demo run (<code>make demo NETWORK=testnet MARKET=fresh</code>) can add them to <code>titleEscrows</code>",
     );
     expect(rendered).not.toContain("ops demo");
   });

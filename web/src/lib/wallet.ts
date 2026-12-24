@@ -103,13 +103,13 @@ export async function readFreighterStatus(): Promise<FreighterStatus> {
     if (addressResult.error || !addressResult.address) {
       error = walletMessage(
         addressResult.error,
-        "Freighter did not report its current account.",
+        "Varial (formerly Freighter) did not report its current account.",
       );
     } else {
       address = addressResult.address;
     }
   } catch (cause) {
-    error = walletMessage(cause, "Freighter could not be reached.");
+    error = walletMessage(cause, "Varial (formerly Freighter) could not be reached.");
   }
   if (address) {
     try {
@@ -117,14 +117,14 @@ export async function readFreighterStatus(): Promise<FreighterStatus> {
       if (networkResult.error) {
         error = walletMessage(
           networkResult.error,
-          "Freighter did not report its current network.",
+          "Varial (formerly Freighter) did not report its current network.",
         );
       } else {
         networkPassphrase = networkResult.networkPassphrase ?? null;
         network = networkResult.network ?? null;
       }
     } catch (cause) {
-      error = walletMessage(cause, "Freighter network could not be read.");
+      error = walletMessage(cause, "Varial (formerly Freighter) network could not be read.");
     }
   }
   return { address, networkPassphrase, network, error };
@@ -141,19 +141,19 @@ export function freighterSlotIssue(
   status: FreighterStatus,
 ): string | null {
   if (status.error) {
-    return `Freighter account check failed: ${status.error}`;
+    return `Varial (formerly Freighter) account check failed: ${status.error}`;
   }
   if (!status.address) {
-    return "Freighter did not report an account. Unlock the extension with the expected account or reconnect this role.";
+    return "Varial (formerly Freighter) did not report an account. Unlock the extension with the expected account or reconnect this role.";
   }
   if (status.address !== expectedAddress) {
-    return `Freighter account mismatch: this role expects ${expectedAddress}, but Freighter currently reports ${status.address}. Switch Freighter back to the expected account or reconnect this role.`;
+    return `Varial (formerly Freighter) account mismatch: this role expects ${expectedAddress}, but Varial currently reports ${status.address}. Switch Varial back to the expected account or reconnect this role.`;
   }
   if (!status.networkPassphrase) {
-    return "Freighter did not report its network, so signing is blocked until it can be checked.";
+    return "Varial (formerly Freighter) did not report its network, so signing is blocked until it can be checked.";
   }
   if (status.networkPassphrase !== expectedPassphrase) {
-    return `Freighter network mismatch: this app is bound to "${expectedPassphrase}", but Freighter reports "${status.networkPassphrase}"${status.network ? ` (${status.network})` : ""}. Switch Freighter's network before signing.`;
+    return `Varial (formerly Freighter) network mismatch: this app is bound to "${expectedPassphrase}", but Varial reports "${status.networkPassphrase}"${status.network ? ` (${status.network})` : ""}. Switch Varial's network before signing.`;
   }
   return null;
 }
@@ -188,13 +188,13 @@ export function freighterSigner(
         throw new Error(
           walletMessage(
             result.error,
-            "Freighter did not return a signed transaction. Is the extension installed and unlocked?",
+            "Varial (formerly Freighter) did not return a signed transaction. Is the extension installed and unlocked?",
           ),
         );
       }
       if (result.signerAddress && result.signerAddress !== address) {
         throw new Error(
-          `Freighter signed with ${result.signerAddress}, but this role expects ${address}.`,
+          `Varial (formerly Freighter) signed with ${result.signerAddress}, but this role expects ${address}.`,
         );
       }
       return {
@@ -212,13 +212,13 @@ export function freighterSigner(
         throw new Error(
           walletMessage(
             result.error,
-            "Freighter did not sign the authorization entry.",
+            "Varial (formerly Freighter) did not sign the authorization entry.",
           ),
         );
       }
       if (result.signerAddress && result.signerAddress !== address) {
         throw new Error(
-          `Freighter signed the authorization entry with ${result.signerAddress}, but this role expects ${address}.`,
+          `Varial (formerly Freighter) signed the authorization entry with ${result.signerAddress}, but this role expects ${address}.`,
         );
       }
       return {
@@ -252,7 +252,7 @@ export async function requestFreighterAddress(): Promise<string> {
     throw new Error(
       walletMessage(
         result.error,
-        "Freighter did not return an address. Install or unlock the extension and allow this network in Freighter.",
+        "Varial (formerly Freighter) did not return an address. Install or unlock the extension and allow this network in Varial.",
       ),
     );
   }

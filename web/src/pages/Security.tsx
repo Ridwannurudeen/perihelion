@@ -1,4 +1,4 @@
-const guarantees = [
+export const guarantees = [
   {
     id: "reserves",
     title: "Buyer and borrower protections",
@@ -113,6 +113,10 @@ const guarantees = [
       [
         "note_b_rate_stays_one_with_zero_l_factor",
         "At a zero borrowing factor, the tested NOTE supply and debt rates stay at one over 100,000 blocks.",
+      ],
+      [
+        "note_burn_from_needs_minter_and_cannot_strand_backing",
+        "A holder or its approved spender cannot burn NOTE without the cover’s signature.",
       ],
     ],
   },
@@ -242,13 +246,14 @@ export default function Security() {
       <section id="scope">
         <h2>Scope of the tests</h2>
         <p>
-          Two internal reviews ran on 19 December 2026. Perihelion has had
-          <strong> no external audit</strong>. The local tests run against
-          pinned, unmodified Blend v2 contracts. They cover specific scenarios
-          and cannot establish how every market or issuer will behave.
+          AI agents ran two automated reviews on 19 December 2026. No human
+          audit and <strong>no external audit</strong> has been done. The local
+          tests run against pinned, unmodified Blend v2 contracts. They cover
+          specific scenarios and cannot establish how every market or issuer
+          will behave.
         </p>
         <p>
-          The cases below pair all 51 attack tests with the behavior they check,
+          The cases below pair all 52 attack tests with the behavior they check,
           plus one separate covered-loan repayment test (
           <code>buyer_claim_excludes_deferred_borrower_gated</code>) for GATED
           owed to the borrower. The{" "}
@@ -264,8 +269,9 @@ export default function Security() {
           recovery; delivery can remain pending until the issuer authorizes the
           recipient and backing conditions permit it. Anyone cannot settle any
           loan immediately: the borrower may call <code>settle</code> at any
-          time, while anyone else is eligible only after maturity or during a
-          live liquidation auction, subject to funding and pool state.
+          time, while anyone else is eligible once a liquidation auction is
+          live, the loan matures, or the loan has no debt left, subject to
+          funding and pool state.
         </p>
         <p>
           Liquidation does not eliminate debt. The escrow can close while
@@ -281,30 +287,41 @@ export default function Security() {
           operations without the standard Stellar token event stream. We do not
           have a regulated issuer integration; we demonstrate an issuer-controlled
           test asset and publish integration assessments. The testnet deployment
-          does not match the latest source everywhere: NOTE is the earlier
+          does not match the latest source everywhere: NOTE is the earlier{" "}
           <code>7ced86fc</code> build, the recorded title-escrow artifact{" "}
           <code>c4e8da4c</code> matched the fixture at <code>1d751e1</code>{" "}
-          while the current fixture is <code>5d5b2b23</code>, and cover,
-          covered escrow and governor are not deployed yet.
+          while the current fixture is <code>5d5b2b23</code>, the issuer
+          controller ran as <code>b62ff3b0</code>, before the rule that only
+          the issuer can lift a freeze (current build{" "}
+          <code>6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522</code>
+          ), and cover, covered escrow and governor are not deployed yet. The 26
+          December pool&apos;s price feed has 7 decimals and it lists the raw
+          shares, so with the frozen contracts it cannot run a covered loan;
+          covered loans will run on a new pool with a price feed of at least 14
+          decimals.
         </p>
       </section>
       <section id="measured">
         <h2>What local gate experiments measured</h2>
-        <p>
+        <p id="experiment_a_frozen_escrow_settlement_and_recovery">
           These are local gate tests against Blend v2’s pinned wasm, not
           testnet results. The matched issuer freeze{" "}
           <code>experiment_a_normal_settlement_matched_direct_and_covered</code>{" "}
           and <code>experiment_a_frozen_escrow_settlement_and_recovery</code>{" "}
           (<code>gates/src/audit.rs</code>) shows both markets settling
           normally to zero debt, with the buyer recovering 149.9995728 USDC and
-          1,000 GATED. With the escrow deauthorized on GATED, a third party
-          cannot settle the directly collateralized loan: 850.0004272 USDC debt
-          stays <code>Open</code> with 1,000 raw GATED in Blend. The covered
-          loan settles to zero debt while the issuer’s revocation keeps the
-          1,000 GATED shares reserved in the escrow, and the buyer recovers
-          149.9995728 USDC; after authorization is restored, the direct settle
-          and claim and the covered buyer claim succeed, ending with 149.9995728
-          USDC and 1,000 GATED for the buyer in both.
+          1,000 GATED. With the escrow deauthorized on GATED, the borrower
+          could still repay the covered loan
+          (<code>repay_succeeds_with_escrow_deauthorized</code>). In our
+          version of a direct loan (the team’s own escrow, not a plain Blend
+          position), an outsider could not close it while the freeze lasted:
+          the settle failed and debt stayed <code>Open</code> with 1,000 raw
+          GATED in Blend. The covered loan settles to zero debt using
+          the buyer’s cash while the issuer’s revocation keeps the 1,000 GATED
+          shares reserved in the escrow, and the buyer recovers 149.9995728
+          USDC; after authorization is restored, the direct settle and claim
+          and the covered buyer claim succeed, ending with 149.9995728 USDC and
+          1,000 GATED for the buyer in both.
         </p>
         <p>
           The liquidation timing controls{" "}
@@ -313,7 +330,7 @@ export default function Security() {
           and <code>experiment_b_inactive_pool_waiting_periods</code>{" "}
           (<code>gates/src/audit.rs</code>) leave backstop liability change 0
           for prompt and delayed no-fill settles at 850.0000015 and
-          850.0004272 USDC debt, with buyers receiving 149.9999985 and
+          about 850.0004 USDC debt, with buyers receiving 149.9999985 and
           149.9995728 USDC plus 1,000 GATED. After a 99% outside fill, delayed
           settlement carries 429.2502158 USDC debt; the buyer spends 4.2500022
           USDC and receives 995.7499978 USDC plus 10 GATED, the bidder owed
@@ -352,7 +369,15 @@ export default function Security() {
           (<code>gates/src/pool_status.rs</code>) asserts zero and{" "}
           <code>shortfall - 1</code> top-ups fail <code>TopupTooLow</code>,
           exact funding succeeds, USDC nets to 0 and GATED is conserved at
-          1,000. The public testnet two-loan lifecycle stays pending.
+          1,000.{" "}
+          <code>stranger_settles_zero_debt_with_collateral_left_before_maturity</code>{" "}
+          and{" "}
+          <code>debt_free_leftover_gated_belongs_to_borrower_after_maturity</code>{" "}
+          show that a debt-free loan can settle before maturity and leftover
+          GATED is reserved for the borrower.{" "}
+          <code>fourteen_decimal_oracle_lets_dust_auction_restart_and_settle</code>{" "}
+          shows a new 100% auction after a stale delete settles once it decays.
+          The public testnet four-loan lifecycle stays pending.
         </p>
       </section>
       {guarantees.map(({ id, title, tests }) => (
@@ -383,11 +408,16 @@ export default function Security() {
         </p>
         <p>
           The optional issuer controller lets anyone trigger approval for a
-          registered escrow after the issuer delegates administration. Its
-          testnet run used a stand-in cover. The real cover was tested locally.
-          We have no regulated issuer integration, approval or partnership;
-          WisdomTree and Spiko assessments are written material, not an
-          integration.
+          new registered escrow after the issuer delegates administration.
+          Anyone can approve a new registered escrow once. After an issuer
+          freeze, only the issuer can lift it, and the loan can still be
+          settled. Its testnet run used a stand-in cover and the earlier{" "}
+          <code>b62ff3b0</code> build, before that issuer-only rule; the current
+          build is{" "}
+          <code>6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522</code>
+          . The real cover was tested locally. We have no regulated issuer
+          integration, approval or partnership; WisdomTree and Spiko assessments
+          are written material, not an integration.
         </p>
       </section>
       <section id="keeper">
@@ -404,8 +434,9 @@ export default function Security() {
             proceed without transferring GATED.
           </li>
           <li>
-            Settle during a live auction or at maturity and cover any required
-            top-up. Delete stale auctions at 500 ledgers.
+            Settle during a live auction, at maturity, or when the loan has no
+            debt left, and cover any required top-up. Delete stale auctions at
+            500 ledgers and restart a new 100% auction where configured.
           </li>
           <li>
             Complete ready redemptions for holders. The keeper defers them for
@@ -419,11 +450,18 @@ export default function Security() {
         <h2>Known limits</h2>
         <h3>Direct destruction of NOTE</h3>
         <p>
-          The low-severity C02 disclosure concerns <code>burn_from</code>. A
-          holder or approved spender can destroy that holder’s NOTE outside the
-          cover’s redemption process. The holder loses the burned value, the
-          matching GATED stays in the cover and other holders’ shares remain
-          unchanged.
+          The low-severity C02 disclosure concerns <code>burn_from</code> in the
+          NOTE build deployed on testnet (<code>7ced86fc</code>). In that build
+          a holder or approved spender can destroy that holder’s NOTE outside
+          the cover’s redemption process. The holder loses the burned value,
+          the matching GATED stays in the cover and other holders’ shares
+          remain unchanged. Current source also requires the cover’s minter
+          signature, so <code>burn_from</code> is refused unless both the
+          minter and the spender authorize it. The tests are{" "}
+          <code>burn_from_requires_minter_and_spender</code>{" "}
+          (<code>contracts/note/src/props.rs</code>) and{" "}
+          <code>note_burn_from_needs_minter_and_cannot_strand_backing</code>{" "}
+          (<code>gates/src/attacks.rs</code>).
         </p>
         <p>
           The immutable testnet NOTE predates stricter amount checks. It rejects
@@ -436,10 +474,10 @@ export default function Security() {
         <p>
           A liquidator can borrow other assets against seized NOTE until
           redemption. Its collateral factor starts at 0.90. The governor can
-          raise it, change the supply cap, enable or disable NOTE, adjust
-          emissions and change the backstop take rate. It can only set pool
-          status to active and can only lower minimum collateral or raise the
-          maximum position count.
+          raise it, change the supply cap, enable or disable NOTE and adjust
+          emissions, but it can only keep or lower the backstop take rate. It
+          can only set pool status to active and can only lower minimum
+          collateral or raise the maximum position count.
         </p>
         <h3>Backstop and frozen auctions</h3>
         <p>

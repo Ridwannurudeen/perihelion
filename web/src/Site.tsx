@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { pages, type Article } from "./routes";
-import { ExternalIcon, LogoMark } from "./components/icons";
+import { LogoMark } from "./components/icons";
 import { Inline } from "./Inline";
 import "./landing.css";
 
@@ -10,8 +10,8 @@ function sourceRepoUrl(): string {
 
 export function Launch() {
   return (
-    <a className="launch" href="/app">
-      Open app <ExternalIcon size={18} />
+    <a className="launch" href="/app?network=testnet">
+      Open app
     </a>
   );
 }
@@ -30,7 +30,7 @@ function Reader({ route, children }: { route: Article; children: ReactNode }) {
     );
   }, []);
   return (
-    <main className="reader">
+    <main className="reader" id="content" tabIndex={-1}>
       <header>
         <svg className="reader-orbit" viewBox="0 0 360 220" aria-hidden="true">
           <g transform="translate(180 110) rotate(-23)">
@@ -122,7 +122,7 @@ export function Site({
     const steps = ".lifecycle, #mechanism li + li h3";
     document.querySelectorAll(steps).forEach((item) => reveal.observe(item));
     document
-      .querySelectorAll(steps + ", .reader-orbit, .landing-stats")
+      .querySelectorAll(steps + ", .reader-orbit")
       .forEach((item) => visibility.observe(item));
     return () => {
       reveal.disconnect();
@@ -136,6 +136,9 @@ export function Site({
   ));
   return (
     <>
+      <a className="skip-link" href="#content">
+        Skip to content
+      </a>
       <header className="mast">
         <nav
           aria-label="Main"

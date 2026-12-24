@@ -409,13 +409,11 @@ describe("title readiness report", () => {
         .filter((item) => item.id !== "simulated-delivery")
         .every((item) => item.status === "ok"),
     ).toBe(true);
-    expect(inconclusive.status).toBe("unknown");
-    expect(readinessLabel(inconclusive.status)).toBe(
-      "Unknown at this observation",
-    );
-    expect(check(inconclusive, "simulated-delivery")?.status).toBe("unknown");
+    expect(inconclusive.status).toBe("delivered");
+    expect(readinessLabel(inconclusive.status)).toBe("Already delivered");
+    expect(check(inconclusive, "simulated-delivery")?.status).toBe("ok");
     expect(check(inconclusive, "simulated-delivery")?.value).toBe(
-      "Inconclusive",
+      "Already delivered",
     );
 
     const failed = buildTitleReadiness(

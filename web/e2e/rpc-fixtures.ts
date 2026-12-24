@@ -283,6 +283,9 @@ function simulateResultFor(
     if (fn === "decimals") return u32(7);
     if (fn === "balance") return i128(0n);
   }
+  if (contractId === IDS.oracle) {
+    if (fn === "decimals") return u32(14);
+  }
   if (contractId === IDS.gated) {
     if (fn === "authorized") {
       if (kind === "operational") return boolVal(true);

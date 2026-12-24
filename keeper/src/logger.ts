@@ -22,5 +22,18 @@ export const consoleLogger: Logger = {
 
 export function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null) {
+    const record = error as { message?: unknown; code?: unknown };
+    if (typeof record.message === "string" && record.message.trim().length > 0) {
+      const code = record.code;
+      if (
+        (typeof code === "number" && Number.isFinite(code)) ||
+        (typeof code === "string" && code.trim().length > 0)
+      ) {
+        return `${record.message} (code ${String(code)})`;
+      }
+      return record.message;
+    }
+  }
   return String(error);
 }

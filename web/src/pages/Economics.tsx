@@ -69,19 +69,26 @@ export default function Economics() {
           buyer’s reserve pays at most 500 USDC and the caller must provide the
           other 100 USDC. When a qualifying cover fill runs, the caller’s
           shortfall is calculated against the cover’s actual auction bid instead:
-          a 425 USDC bid against a 500 USDC buyer share needs no top-up. Only the
-          buyer can cancel before the borrower draws funds. After that, the buyer can call for settlement during a live
-          auction or after maturity. If the shortfall exceeds the caller’s{" "}
-          <code>max_topup</code>, settlement fails. The reserve can stay locked
-          until someone covers the difference or the borrower repays.
+          a 425 USDC bid against a 500 USDC buyer share needs no top-up. The
+          auction must be at least 200 ledgers old and its lot must be all the
+          remaining NOTE. The caller signs a constant <code>max_topup</code>;
+          the contract checks the expected shortfall against it, pulls the whole
+          max_topup once and refunds the unused part after the call. If the
+          shortfall exceeds <code>max_topup</code>, settlement fails. Only the
+          buyer can cancel before the borrower draws funds. After that, anyone
+          can settle once a liquidation auction is live, the loan matures, or
+          the loan has no debt left. After a debt-free settlement, leftover
+          GATED above orphaned NOTE backing is reserved for the borrower, not
+          the buyer. The reserve can stay locked until someone covers the
+          difference or the borrower repays.
         </p>
       </section>
       <section id="quoted-reserve">
         <h2>Quoted reserve (experimental)</h2>
         <p>
           A separate contract, <code>reserve-quote</code>, is an experimental
-          local-only contract in this checkout and is not part of the 26
-          December testnet deployment. It has no testnet or mainnet deployment.
+          local-only contract in this checkout and is not part of the planned
+          testnet loans. It has no testnet or mainnet deployment.
           It holds a reserve provider’s USDC and lets a quoted borrower draw it
           in one atomic call that opens the covered loan and then pays a stated
           premium from the borrower to the provider. The premium is paid only
@@ -203,14 +210,22 @@ export default function Economics() {
           testnet results. In the matched issuer freeze{" "}
           <code>experiment_a_normal_settlement_matched_direct_and_covered</code>{" "}
           and <code>experiment_a_frozen_escrow_settlement_and_recovery</code>{" "}
-          (<code>gates/src/audit.rs</code>), a third party cannot settle the
-          directly collateralized loan with the escrow deauthorized on GATED:
-          850.0004272 USDC debt stays <code>Open</code> with 1,000 raw GATED in
-          Blend. The covered loan settles to zero debt while the issuer’s
-          revocation keeps the 1,000 GATED shares reserved in the escrow, and
-          the buyer recovers 149.9995728 USDC; once authorization is restored,
-          the direct settle and claim and the covered buyer claim succeed,
-          ending with 149.9995728 USDC and 1,000 GATED for the buyer in both.
+          (<code>gates/src/audit.rs</code>), the borrower could still repay the
+          covered loan with the escrow deauthorized on GATED. In our version of
+          a direct loan (the team’s own escrow, not a plain Blend position), an
+          outsider could not close it while the freeze lasted: the settle failed
+          and debt stayed <code>Open</code> with 1,000 raw GATED in Blend. The
+          covered loan settled to zero debt using the buyer’s cash while the
+          issuer’s revocation kept the 1,000 GATED shares reserved in the
+          escrow, and the buyer recovered 149.9995728 USDC; once authorization
+          is restored, the direct settle and claim and the covered buyer claim
+          succeed, ending with 149.9995728 USDC and 1,000 GATED for the buyer
+          in both.
+        </p>
+        <p>
+          Repayment while the escrow is deauthorized on GATED is shown
+          separately by <code>repay_succeeds_with_escrow_deauthorized</code>{" "}
+          (<code>gates/src/covered.rs</code>).
         </p>
         <p>
           The liquidation timing controls{" "}
@@ -219,7 +234,7 @@ export default function Economics() {
           and <code>experiment_b_inactive_pool_waiting_periods</code>{" "}
           (<code>gates/src/audit.rs</code>) leave backstop liability change 0
           for prompt and delayed no-fill settles at 850.0000015 and
-          850.0004272 USDC debt, with buyers receiving 149.9999985 and
+          about 850.0004 USDC debt, with buyers receiving 149.9999985 and
           149.9995728 USDC plus 1,000 GATED. After a 99% outside fill, delayed
           settlement carries 429.2502158 USDC debt; the buyer spends 4.2500022
           USDC and receives 995.7499978 USDC plus 10 GATED, the bidder owed
@@ -229,9 +244,17 @@ export default function Economics() {
           full-reserve loan, zero and 4,271-stroop top-ups fail{" "}
           <code>TopupTooLow</code> against the 4,272-stroop (0.0004272 USDC)
           shortfall, while 4,272 stroops succeeds with the buyer spending
-          850.0000000 USDC and receiving 1,000 GATED. On ice or frozen, age 300
-          fails <code>AuctionDecaying</code> and age 500 succeeds with the
-          buyer spending 850.0007111 USDC and backstop change 0.
+          850.0000000 USDC and receiving 1,000 GATED; settle pulls the whole
+          signed <code>max_topup</code> once and refunds the unused part. On ice
+          or frozen, age 300 fails <code>AuctionDecaying</code> and age 500
+          succeeds with the buyer spending 850.0007111 USDC and backstop change
+          0.{" "}
+          <code>stranger_settles_zero_debt_with_collateral_left_before_maturity</code>{" "}
+          and{" "}
+          <code>debt_free_leftover_gated_belongs_to_borrower_after_maturity</code>{" "}
+          show the debt-free trigger and the borrower leftover, and{" "}
+          <code>fourteen_decimal_oracle_lets_dust_auction_restart_and_settle</code>{" "}
+          shows a new 100% auction after a stale delete settling once decayed.
         </p>
         <p>
           The pool is never authorized for GATED and holds 0 raw GATED at every
@@ -257,7 +280,7 @@ export default function Economics() {
           <code>shortfall - 1</code> top-ups fail <code>TopupTooLow</code>,
           exact caller funding succeeds, USDC nets to 0 across buyer, caller,
           borrower, escrow, pool, cover and liquidator, and GATED is conserved
-          at 1,000 across buyer, cover and escrow. The public testnet two-loan
+          at 1,000 across buyer, cover and escrow. The public testnet four-loan
           lifecycle stays pending.
         </p>
       </section>

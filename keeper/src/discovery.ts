@@ -1,66 +1,34 @@
-import { Address, StrKey, hash, xdr } from "@stellar/stellar-sdk";
+import { StrKey } from "@stellar/stellar-sdk";
 
 export interface DiscoveryResult {
-  /** Every discovered escrow, deterministic counter order first. */
+  /** Every discovered escrow, in loan_at order first. */
   escrows: string[];
-  /** Escrows derived from the cover's loan counter. */
-  counterEscrows: string[];
-  /** Escrows listed in the deployment file that were not already found by counter. */
+  /** Escrows listed by cover.loan_at(0), loan_at(1), ... in opening order. */
+  indexedEscrows: string[];
+  /** Escrows listed in the deployment file that were not already found by index. */
   listedEscrows: string[];
   /** Listed escrows the cover does not know about. */
   ignoredListed: string[];
-  /** Number of is_escrow probes used by the counter scan. */
+  /** Number of loan_at and listed-loan probes used by discovery. */
   probes: number;
 }
 
 export interface DiscoveryParams {
   cover: string;
-  networkPassphrase: string;
   listedLoans?: readonly string[];
   isEscrow?: (escrow: string) => Promise<boolean>;
-  /** Batched existence check over derived candidate escrow contract ids. */
+  /** Batched existence check over listed candidate escrow contract ids. */
   readEscrowInstances?: (escrows: readonly string[]) => Promise<Set<string>>;
+  /** cover.loan_at(index): escrow in opening order, or null past the end. */
+  loanAt: (index: number) => Promise<string | null>;
   maxScan?: number;
 }
 
-const INSTANCE_SCAN_BATCH = 200;
-
 /**
- * The cover deploys loan escrows with `deployer().with_current_contract(salt)`
- * where `salt` is the loan counter (`u64` big-endian in the last 8 bytes,
- * starting at 0). The contract id depends only on the cover address, the salt
- * and the network id, so every loan can be derived without events or a cover
- * list view and then confirmed with the permissionless `is_escrow` view.
- */
-export function escrowAddressForCounter(
-  cover: string,
-  counter: number,
-  networkPassphrase: string,
-): string {
-  if (!Number.isSafeInteger(counter) || counter < 0) {
-    throw new Error(`loan counter must be a non-negative safe integer: ${counter}`);
-  }
-  const salt = Buffer.alloc(32);
-  salt.writeBigUInt64BE(BigInt(counter), 24);
-  const networkId = hash(Buffer.from(networkPassphrase, "utf8"));
-  const preimage = xdr.HashIdPreimage.envelopeTypeContractId(
-    new xdr.HashIdPreimageContractId({
-      networkId,
-      contractIdPreimage: xdr.ContractIdPreimage.contractIdPreimageFromAddress(
-        new xdr.ContractIdPreimageFromAddress({
-          address: new Address(cover).toScAddress(),
-          salt,
-        }),
-      ),
-    }),
-  );
-  return StrKey.encodeContract(hash(preimage.toXDR()));
-}
-
-/**
- * Discover all loans for a cover. The deterministic counter scan is the
- * primary source; any escrows listed in the deployment file are verified
- * with `is_escrow` and merged in so a future cover change cannot hide loans.
+ * Discover all loans for a cover through cover.loan_at(index), which returns
+ * the escrow in opening order and None past the last loan. Escrows listed in
+ * the deployment file are verified with is_escrow and merged in so a
+ * deployment listing can never hide loans.
  */
 export async function discoverLoans(params: DiscoveryParams): Promise<DiscoveryResult> {
   const maxScan = params.maxScan;
@@ -72,65 +40,32 @@ export async function discoverLoans(params: DiscoveryParams): Promise<DiscoveryR
     }
     throw new Error("discoverLoans requires isEscrow or readEscrowInstances");
   };
-  const scanned: string[] = [];
+  const indexed: string[] = [];
   let probes = 0;
-  if (params.readEscrowInstances) {
-    let counter = 0;
-    while (maxScan === undefined || counter < maxScan) {
-      const remaining = maxScan === undefined ? INSTANCE_SCAN_BATCH : maxScan - counter;
-      const size = Math.min(INSTANCE_SCAN_BATCH, remaining);
-      if (size <= 0) break;
-      const candidates = Array.from({ length: size }, (_, index) =>
-        escrowAddressForCounter(params.cover, counter + index, params.networkPassphrase),
+  for (let index = 0; ; index += 1) {
+    if (maxScan !== undefined && index >= maxScan) {
+      throw new Error(
+        `loan discovery reached the scan cap of ${maxScan}; refusing to truncate loans silently`,
       );
-      const existing = await params.readEscrowInstances(candidates);
-      const firstMissing = candidates.findIndex((candidate) => !existing.has(candidate));
-      if (firstMissing === -1) {
-        scanned.push(...candidates);
-        probes += candidates.length;
-        counter += candidates.length;
-        if (maxScan !== undefined && scanned.length >= maxScan) {
-          throw new Error(
-            `loan discovery reached the scan cap of ${maxScan}; refusing to truncate loans silently`,
-          );
-        }
-        continue;
-      }
-      scanned.push(...candidates.slice(0, firstMissing));
-      probes += firstMissing + 1;
-      if (maxScan !== undefined && scanned.length >= maxScan) {
-        throw new Error(
-          `loan discovery reached the scan cap of ${maxScan}; refusing to truncate loans silently`,
-        );
-      }
-      break;
     }
-  } else {
-    const isEscrow = params.isEscrow;
-    if (!isEscrow) throw new Error("discoverLoans requires isEscrow or readEscrowInstances");
-    for (let counter = 0; ; counter += 1) {
-      const candidate = escrowAddressForCounter(
-        params.cover,
-        counter,
-        params.networkPassphrase,
+    const escrow = await params.loanAt(index);
+    probes += 1;
+    if (escrow === null) break;
+    if (typeof escrow !== "string" || !StrKey.isValidContract(escrow)) {
+      throw new Error(
+        `cover.loan_at(${index}) returned an invalid contract id: ${JSON.stringify(escrow)}`,
       );
-      probes += 1;
-      if (!(await isEscrow(candidate))) break;
-      scanned.push(candidate);
-      if (maxScan !== undefined && counter === maxScan - 1) {
-        throw new Error(
-          `loan discovery reached the scan cap of ${maxScan}; refusing to truncate loans silently`,
-        );
-      }
     }
+    indexed.push(escrow);
   }
 
-  const escrows = [...scanned];
+  const escrows = [...indexed];
   const listedEscrows: string[] = [];
   const ignoredListed: string[] = [];
   const seen = new Set(escrows);
   for (const listed of params.listedLoans ?? []) {
     if (seen.has(listed)) continue;
+    probes += 1;
     if (await checkEscrow(listed)) {
       seen.add(listed);
       escrows.push(listed);
@@ -139,5 +74,11 @@ export async function discoverLoans(params: DiscoveryParams): Promise<DiscoveryR
       ignoredListed.push(listed);
     }
   }
-  return { escrows, counterEscrows: scanned, listedEscrows, ignoredListed, probes };
+  return {
+    escrows,
+    indexedEscrows: indexed,
+    listedEscrows,
+    ignoredListed,
+    probes,
+  };
 }

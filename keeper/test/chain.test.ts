@@ -230,6 +230,25 @@ describe("readKeeperState redemption isolation", () => {
     });
     expect(degraded.redeemRequests).toEqual([]);
   });
+
+  it("logs the real text of a JSON-RPC discovery error object without secrets", async () => {
+    mocks.getHealth.mockResolvedValue({ oldestLedger: 1, latestLedger: 500 });
+    const secret = "S" + "A".repeat(55);
+    mocks.getEvents.mockRejectedValue({
+      code: -32602,
+      message: "startLedger is older than the retained ledger range",
+      data: { secret },
+    });
+
+    const state = await readKeeperState(options(), [IDS.escrow]);
+
+    expect(state.redemption.status).toBe("incomplete");
+    expect(state.redemption.error).toContain(
+      "startLedger is older than the retained ledger range",
+    );
+    expect(state.redemption.error).not.toContain("[object Object]");
+    expect(state.redemption.error).not.toContain(secret);
+  });
 });
 
 describe("redeem_requested event discovery pagination", () => {

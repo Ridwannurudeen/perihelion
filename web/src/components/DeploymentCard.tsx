@@ -15,6 +15,7 @@ export function DeploymentCard({
 }) {
   const network = useNetwork();
   const unknown = deployment.network === "testnet" && !overview;
+  const plannedLabel = "planned address · not deployed yet";
   const rows: Array<{
     label: string;
     id: string;
@@ -85,10 +86,10 @@ export function DeploymentCard({
             <div key={row.label} className="deployment-row">
               <div className="deployment-row-label">
                 <span className="deployment-label">{row.label}</span>
-                {row.planned ? (
-                  <span className="deployment-planned">
-                    planned address · deploys after 26 Dec unlock
-                  </span>
+                {row.unknown ? (
+                  <span className="deployment-planned">not checked</span>
+                ) : row.planned ? (
+                  <span className="deployment-planned">{plannedLabel}</span>
                 ) : null}
               </div>
               <CodeChip
