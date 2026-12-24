@@ -10,17 +10,15 @@ describe("loans tab before any loan exists", () => {
         proof: { href: "/security#measured", label: "See the test" },
         networkLabel: "Stellar Testnet",
         onTrackLoan: () => null,
-        children: "POOL DETAILS",
       }),
     );
     expect(html).toContain("No covered loan to show here yet.");
     expect(html).toContain('href="/security#measured">See the test</a>');
     expect(html).toContain('href="#role-console">Set up an account</a>');
     const folds = html.match(/<details class="console-more">[\s\S]*?<\/details>/g) ?? [];
-    expect(folds).toHaveLength(2);
+    expect(folds).toHaveLength(1);
     expect(folds[0]).toContain("Track a loan by its address");
     expect(folds[0]).toContain('id="track-loan"');
-    expect(folds[1]).toContain("POOL DETAILS");
     expect(html).not.toContain("<details class=\"console-more\" open");
   });
 });

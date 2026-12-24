@@ -8,7 +8,7 @@ file this build uses: `deployments/fresh.json` when it exists,
 source file, not the testnet route that serves it. It shows each covered loan
 from the chain, lets you switch between five roles (borrower,
 buyer, issuer, outsider/liquidator, stranger), tries the attacks the test suite
-proves fail, and has a second tab for `TitleDesk.deliver` verdicts.
+proves fail, and has an extra tab for `TitleDesk.deliver` verdicts, which no loan uses.
 
 `deployments/testnet.json` describes the older pool, whose governor and cover
 were never deployed, so testnet mode with that file shows a **testnet
@@ -524,7 +524,7 @@ regeneration works if the interface changes.
 
 **Loan view** (Covered loans tab)
 
-- readiness strip with separate reserve, deployment, authorization,
+- in the closed "For developers" section: readiness strip with separate reserve, deployment, authorization,
   origination and completed-demo states;
 - status: Funded / Open / Settled;
 - reserve, posted collateral, Blend debt, maturity (UTC + countdown);
@@ -780,9 +780,21 @@ instead of guessing. Host errors such as `Error(Context, InvalidAction)` map to
 `HostError · Context.InvalidAction`. Simulation rejections are shown before any
 send; if a transaction reaches the chain and fails, its real hash is linked.
 
-## Stranger panel (the claim, tested live)
+## Stranger tries (the claim, tested live)
 
-The panel sends real calls and shows whatever the chain returns.
+"Try to take the shares" on `/app` needs no key and no funding. It simulates
+three calls on the live contracts for a random address whose key is thrown
+away, and signs and sends nothing (`src/lib/stranger-tries.ts`). Only these
+codes count as a refusal; any other answer, or none, shows as "No result":
+
+| Try | Call | Codes that count |
+|---|---|---|
+| Sign up as a holder of the shares | `cover.register_redeemer(stranger)` | `#13` from the share token (no trustline) |
+| Cash in a loan receipt for shares | `cover.request_redeem(stranger, 1 NOTE, 0)` | `CoverError.ExceedsOutstanding (#6)` or `NoteError.InsufficientBalance (#2)` |
+| Borrow a loan receipt from the lending pool | `pool.submit(supply 100 USDC, borrow 1 NOTE)` | `PoolError.InvalidUtilRate (#1207)` |
+
+The Stranger role below it makes the same tries with a real account. It sends
+a call that passes the simulation and shows whatever the chain returns.
 
 | Attack | Call | Test proof | Expected rejection |
 |---|---|---|---|
@@ -805,7 +817,7 @@ the cover can return its own code.
 
 ## Who is at fault? (title mode)
 
-A second tab calls `TitleDesk.deliver(escrow)` and renders the returned
+The "Extra tool: share delivery" tab calls `TitleDesk.deliver(escrow)` and renders the returned
 `Delivery { verdict, pull, probe }`:
 
 - **Delivered** — pull `Ok`;

@@ -795,7 +795,7 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
     const tprobe = tprobeContract();
     const before = await sacBalance(tprobe, recipient);
 
-    await page.getByRole("button", { name: "Share delivery", exact: true }).click();
+    await page.getByRole("button", { name: "Extra tool: share delivery", exact: true }).click();
     await expect(page.locator(".title-mode")).toBeVisible();
     await page.locator(".title-mode > .contract-details > summary").click();
     await switchRole(page, "issuer");
@@ -1217,7 +1217,7 @@ test("title history, admin restriction, readiness diagnostics and measured deliv
   const unlockedUnderwriter = addressFor("perihelion-local-underwriter");
   const defaultRecipient = addressFor("perihelion-local-recipient");
 
-  await page.getByRole("button", { name: "Share delivery", exact: true }).click();
+  await page.getByRole("button", { name: "Extra tool: share delivery", exact: true }).click();
   await expect(page.locator(".title-mode")).toBeVisible();
   await page.locator(".title-mode > .contract-details > summary").click();
 

@@ -50,6 +50,23 @@ const RECORDED_TESTNET = {
   },
 };
 
+interface FixtureStep {
+  kind: string;
+  time: string;
+  txHash: string;
+}
+
+/** How long after the first step the loan closed, as the page must say it. */
+function laterText(steps: FixtureStep[], first: string): string {
+  const time = (kind: string) => Date.parse(steps.find((step) => step.kind === kind)!.time);
+  const seconds = (time("settle") - time(first)) / 1000;
+  const unit = (value: number, name: string) =>
+    value === 0 ? "" : `${value} ${name}${value === 1 ? "" : "s"}`;
+  return `${[unit(Math.floor(seconds / 60), "minute"), unit(seconds % 60, "second")]
+    .filter(Boolean)
+    .join(" ")} later`;
+}
+
 const actionsOf = (html: string) =>
   html.match(/class="intro-actions"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
 
@@ -73,7 +90,7 @@ describe("landing links", () => {
       "<h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>",
     );
     expect(html).toContain(
-      "If the issuer freezes the shares or takes them back, anyone can close the loan from that cash once it is due or in liquidation.",
+      "Perihelion gives lenders on Blend, a lending protocol on Stellar, cash to fall back on. A buyer, for example a dealer who wants the shares at a discount, locks USDC before the loan opens. If the issuer freezes the shares or takes them back, anyone can close the loan from that cash once it is due.",
     );
     const order = [
       "<h1>",
@@ -94,7 +111,12 @@ describe("landing links", () => {
     expect(html).not.toContain("took another loan");
     expect(html).toContain("No outside audit. AI agents reviewed earlier code.");
     expect(html).toContain("No real issuer, buyer or lender yet.");
-    expect(html).toContain("Test assets, a mock price, and our own accounts.");
+    expect(html).toContain(
+      "Test assets, a mock price, our own accounts, and our own copy of unmodified Blend v2.",
+    );
+    expect(html).toContain(
+      "Its issuer would approve each loan&#x27;s own contract, never the lending pool. It has not joined.",
+    );
     expect(html).toContain(
       "If the issuer takes the shares back, the buyer loses about 850 USDC and the fee does not cover it.",
     );
@@ -149,7 +171,7 @@ describe("landing links", () => {
   it("shows the frozen result from a testnet evidence file and links all four endings", () => {
     const html = renderToStaticMarkup(
       createElement(Landing, { evidence: null, loanEvidence: testnetFixture }),
-    );
+    ).replace(/<!-- -->/g, "");
     expect(html).toContain(
       "The issuer froze the shares, a separate test account closed the loan, and the lenders were repaid.",
     );
@@ -158,12 +180,13 @@ describe("landing links", () => {
     for (const ending of ["frozen", "repaid", "liquidated", "clawback"]) {
       expect(html).toContain(`href="/app?loan=${ending}"`);
     }
-    const { steps } = (localFixture.loans as Record<string, { steps: Array<{ kind: string; txHash: string }> }>).frozen!;
+    const { steps } = (localFixture.loans as Record<string, { steps: FixtureStep[] }>).frozen!;
     const hashOf = (kind: string) => steps.find((step) => step.kind === kind)!.txHash;
     const link = (kind: string, text: string) =>
       `<a href="https://stellar.expert/explorer/testnet/tx/${hashOf(kind)}" target="_blank" rel="noreferrer">${text}</a>`;
+    const later = laterText(steps, "freeze");
     expect(html).toContain(
-      `Check it on Stellar Expert: ${link("freeze", "the freeze")}, then ${link("settle", "the closing")}.`,
+      `Check it on Stellar Expert: ${link("freeze", "the freeze")} (set_authorized, false), then ${link("settle", "the closing")} (settle), ${later}.`,
     );
     expect(html).toContain("Real runs on Stellar testnet. Test assets, no real money.");
     expect(html).not.toContain("No covered loan there yet");
@@ -171,7 +194,7 @@ describe("landing links", () => {
   });
 
   it("shows the public taken-back loan beside the frozen one, on the first screen too", () => {
-    const { steps } = (localFixture.loans as Record<string, { steps: Array<{ kind: string; txHash: string }> }>).clawback!;
+    const { steps } = (localFixture.loans as Record<string, { steps: FixtureStep[] }>).clawback!;
     const hashOf = (kind: string) => steps.find((step) => step.kind === kind)!.txHash;
     const link = (hash: string, text: string) =>
       `<a href="https://stellar.expert/explorer/testnet/tx/${hash}" target="_blank" rel="noreferrer">${text}</a>`;
@@ -181,6 +204,7 @@ describe("landing links", () => {
       ).replace(/<!-- -->/g, "");
     const neighbour: RunLoans = {
       escrows: {},
+      debtRepayment: null,
       loans: [
         {
           kind: "neighbour",
@@ -204,10 +228,10 @@ describe("landing links", () => {
     expect(html).toContain(
       "The issuer took the shares back, a separate test account closed the loan, and the lenders were repaid.",
     );
-    expect(html).toContain("and lost it.");
+    expect(html).toContain("The buyer had locked the cash before the loan opened, and lost it.");
     expect(html).toContain("Another loan that was open at the time was untouched.");
     expect(html).toContain(
-      `Check it on Stellar Expert: ${link(hashOf("clawback"), "the take-back")}, then ${link(hashOf("settle"), "the closing")}, then ${link(HASH_A, "the other loan, repaid")}.`,
+      `Check it on Stellar Expert: ${link(hashOf("clawback"), "the take-back")} (clawback), then ${link(hashOf("settle"), "the closing")} (settle), ${laterText(steps, "clawback")}, then ${link(HASH_A, "the other loan, repaid")}.`,
     );
     // Both public loans had the same test borrower, so the site may not say "another borrower".
     expect(html).not.toContain("Another borrower");
@@ -244,6 +268,17 @@ describe("landing links", () => {
     expect(shown).not.toContain("Tested locally.");
   });
 
+  it("uses one set of loan numbers, the paid example", () => {
+    for (const loanEvidence of [null, localFixture, testnetFixture]) {
+      const text = renderToStaticMarkup(createElement(Landing, { evidence: null, loanEvidence }))
+        .replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+      const amounts = [...text.matchAll(/(\d[\d,.]*) (?:USDC|shares|loans?)\b/g)].map((match) => match[1]);
+      expect(new Set(amounts)).toEqual(
+        new Set(loanEvidence === testnetFixture ? ["860", "850", "1,000", "0.01"] : ["860", "850", "1,000"]),
+      );
+    }
+  });
+
   it("puts the two stopped-feed rows and the cost on the home page and links the rest", () => {
     const html = renderToStaticMarkup(createElement(Landing, { evidence: null }));
     expect(html).toContain("No price? The covered loan still closes.");
@@ -252,7 +287,7 @@ describe("landing links", () => {
     expect(html).toContain("What it costs");
     expect(html).toContain("The borrower can still repay.");
     expect(html.replace(/<!-- -->/g, "")).toContain(
-      "Local test: two 850 USDC loans on the same shares and price feed. Only the covered loan has a due date. It has 1,000 USDC locked in this test.",
+      "Local test: two equal loans on the same shares and price feed. Only the covered loan has a due date, and it has more cash locked than in the example above.",
     );
     expect(html).toContain('href="/security#price">All five price tests</a>');
     expect(html).not.toContain("USPC NAV reference price");

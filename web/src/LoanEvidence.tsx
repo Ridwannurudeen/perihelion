@@ -3,6 +3,7 @@ import { LogoMark } from "./components/icons";
 import {
   absoluteAmount,
   factAmount,
+  formatDuration,
   formatFixedAmount,
   headlineFor,
   isNegativeAmount,
@@ -11,8 +12,10 @@ import {
   netOf,
   plainStepLabel,
   short,
+  timeBetween,
   KEY_STEP,
 } from "./lib/loan-evidence-view";
+import { embeddedRunLoans, type DebtRepayment, type RunLoans } from "./lib/run-loans";
 import {
   ENDING_LABELS,
   LOAN_ENDINGS,
@@ -127,25 +130,6 @@ function formatTime(iso: string): string {
   const minutes = String(date.getUTCMinutes()).padStart(2, "0");
   const seconds = String(date.getUTCSeconds()).padStart(2, "0");
   return `${day} ${month} ${year}, ${hours}:${minutes}:${seconds} UTC`;
-}
-
-function formatDuration(ms: number): string {
-  const totalSeconds = Math.round(ms / 1000);
-  if (totalSeconds < 60) {
-    return `${totalSeconds} second${totalSeconds === 1 ? "" : "s"}`;
-  }
-  const days = Math.floor(totalSeconds / 86400);
-  const hours = Math.floor((totalSeconds % 86400) / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  const parts: string[] = [];
-  if (days > 0) parts.push(`${days} day${days === 1 ? "" : "s"}`);
-  if (hours > 0) parts.push(`${hours} hour${hours === 1 ? "" : "s"}`);
-  if (minutes > 0) parts.push(`${minutes} minute${minutes === 1 ? "" : "s"}`);
-  if (seconds > 0 && days === 0) {
-    parts.push(`${seconds} second${seconds === 1 ? "" : "s"}`);
-  }
-  return parts.slice(0, 2).join(" ") || "0 seconds";
 }
 
 function loanOpenDuration(loan: LoanEvidenceRecord): string | null {
@@ -273,14 +257,86 @@ function costLine(loan: LoanEvidenceRecord): string {
   }
 }
 
+/** Who paid the debt the closing left, from the run records, with each transaction. */
+function DebtPayment({
+  evidence,
+  repayment,
+}: {
+  evidence: LoanEvidenceFile;
+  repayment: DebtRepayment;
+}) {
+  const debt = short(repayment.debt);
+  const steps = [
+    {
+      text: `The loan closes ${debt} USDC short, and that debt moves to Blend's safety fund`,
+      time: repayment.closedAt,
+      txHash: repayment.closeTx,
+    },
+    {
+      text: "An auction starts: whoever pays the debt gets a part of the fund's own deposit",
+      ...repayment.auction,
+    },
+    {
+      text: `Our own account pays ${short(repayment.paid)} USDC and gets ${repayment.fundTokens} of the fund's deposit tokens. The fund owes nothing after this.`,
+      ...repayment.payment,
+    },
+  ];
+  return (
+    <section className="loan-section" id="loan-debt" aria-labelledby="loan-debt-title">
+      <div className="loan-section-head">
+        <h2 id="loan-debt-title">The missing {debt} USDC, and who paid it</h2>
+        <p>
+          Anyone may take that auction; here our own account did. In general the
+          safety fund carries such a debt with its own deposits. The amounts by party below do not include this payment.
+        </p>
+      </div>
+      <ol className="loan-steps">
+        {steps.map((step, index) => (
+          <li key={step.txHash} className="loan-step">
+            <span className="loan-step-number" aria-hidden="true">
+              {index + 1}
+            </span>
+            <div className="loan-step-body">
+              <h3>{step.text}</h3>
+              <p className="loan-step-meta">
+                <time dateTime={step.time}>{formatTime(step.time)}</time>
+                <span aria-hidden="true"> · </span>
+                <code title={step.txHash}>{shortHash(step.txHash)}</code>
+                <span aria-hidden="true"> · </span>
+                <a
+                  className="loan-tx-link"
+                  href={explorerUrlFor(evidence, step.txHash) ?? undefined}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={`Open transaction ${step.txHash} on Stellar Expert`}
+                  aria-label={`View transaction ${shortHash(step.txHash)} on Stellar Expert (opens in a new tab)`}
+                >
+                  View transaction
+                  <span aria-hidden="true"> ↗</span>
+                </a>
+              </p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 function LoanPanel({
   evidence,
   ending,
+  debtRepayment,
 }: {
   evidence: LoanEvidenceFile;
   ending: LoanEnding;
+  debtRepayment: DebtRepayment | null;
 }) {
   const loan = evidence.loans[ending];
+  const repayment =
+    debtRepayment && loan.steps.some((step) => step.txHash === debtRepayment.closeTx)
+      ? debtRepayment
+      : null;
   const units = (Object.keys(loan.totals) as TokenUnit[]).filter((unit) =>
     ["USDC", "GATED", "NOTE"].includes(unit),
   );
@@ -366,6 +422,13 @@ function LoanPanel({
       <section className="loan-outcome-card" aria-label="Result">
         <p>{resultLine(loan)}</p>
         <p>{costLine(loan)}</p>
+        {repayment ? (
+          <p>
+            Our own account then paid that debt,{" "}
+            {timeBetween(repayment.closedAt, repayment.payment.time)} after the
+            closing. <a href="#loan-debt">See the transactions</a>
+          </p>
+        ) : null}
       </section>
       <p className="loan-outcome-note">
         Positive means received and negative means paid. Every amount comes
@@ -445,6 +508,8 @@ function LoanPanel({
           })}
         </ol>
       </section>
+
+      {repayment ? <DebtPayment evidence={evidence} repayment={repayment} /> : null}
 
       <section className="loan-section" aria-labelledby="loan-net-title">
         <div className="loan-section-head">
@@ -890,11 +955,13 @@ function SourceDetails({ evidence }: { evidence: LoanEvidenceFile }) {
 export interface LoanEvidencePageProps {
   rawEvidence?: unknown;
   initialLoan?: string | null;
+  runLoans?: RunLoans;
 }
 
 export default function LoanEvidencePage({
   rawEvidence,
   initialLoan,
+  runLoans = embeddedRunLoans(),
 }: LoanEvidencePageProps) {
   const raw = rawEvidence === undefined ? embeddedLoanEvidence() : rawEvidence;
   const view = useMemo(() => parseLoanEvidence(raw), [raw]);
@@ -1079,7 +1146,11 @@ export default function LoanEvidencePage({
         {selected === "paid" ? (
           <PaidBuyerTable evidence={evidence} />
         ) : (
-          <LoanPanel evidence={evidence} ending={selected} />
+          <LoanPanel
+            evidence={evidence}
+            ending={selected}
+            debtRepayment={runLoans.debtRepayment}
+          />
         )}
         <SourceDetails evidence={evidence} />
       </main>

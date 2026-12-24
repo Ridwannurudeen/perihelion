@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ParticipantChecklist } from "./ParticipantChecklist";
 import { RoleConsole } from "./RoleConsole";
 import { RolesIntro } from "./RolesIntro";
+import { StrangerTry } from "./StrangerTry";
 import type { ConsoleContext } from "./types";
 import type { Deployment } from "../lib/deployment";
 import { NetworkProvider } from "../lib/network";
@@ -77,7 +78,7 @@ const ACTIONS: Record<Role, string[]> = {
     "Register as a redeemer",
     "Request redemption",
   ],
-  stranger: ["Take the GATED", "Redeem against an open loan", "Borrow NOTE from Blend"],
+  stranger: ["Take the shares", "Redeem against an open loan", "Borrow loan receipts from Blend"],
 };
 
 function signer(kind: "local" | "freighter"): FullSigner {
@@ -229,6 +230,23 @@ describe("the console for a first visitor", () => {
     expect(stranger).toContain("no transaction is sent");
   });
 
+  it("leaves the steps to run a loan out of the stranger's role", () => {
+    for (const active of [null, signer("local")]) {
+      expect(render("stranger", active)).not.toContain("Steps to run a loan yourself");
+      expect(render("buyer", active)).toContain("Steps to run a loan yourself");
+    }
+  });
+
+  it("keeps the stranger's error codes and test names in closed details", () => {
+    const html = render("stranger", signer("local"));
+    const open = html.replace(/<details(?![^>]* open)[\s\S]*?<\/details>/g, "");
+    expect(html).toContain("CoverError.NotAuthorized (#7)");
+    expect(html).toContain("outsider_fill_cannot_take_note_or_gated");
+    expect(open).not.toMatch(/#\d|cannot_|CoverError|PoolError|NoteError/);
+    expect(open).toContain("Try to register as redeemer");
+    expect(open).toContain("Try to borrow NOTE");
+  });
+
   it("moves contract function names into tooltips instead of visible tags", () => {
     const borrower = render("borrower", signer("local"));
     expect(borrower).toContain('title="escrow.open"');
@@ -249,27 +267,48 @@ describe("the console for a first visitor", () => {
 });
 
 describe("the introduction to the role actions", () => {
-  const intro = (network: "testnet" | "local", sandbox = false) =>
+  const intro = (network: "testnet" | "local", strangerTry = true) =>
     renderToStaticMarkup(
       createElement(RolesIntro, {
         network,
         networkLabel: network === "testnet" ? "Stellar Testnet" : "Local network",
-        sandbox,
-        onStranger: () => undefined,
+        strangerTry,
       }),
     );
 
   it("tells a new testnet visitor what works at once and what does not", () => {
     const html = intro("testnet");
-    expect(html).toContain("Start as the Stranger");
-    expect(html).toContain('href="#role-console"');
+    expect(html).toContain('<a href="#stranger-try">Start as the Stranger</a>');
+    expect(html).toContain("press one button and watch the live contracts refuse. No key needed.");
     expect(html).toContain("a new account does not have");
-    expect(html).not.toContain("play the issuer");
-    expect(intro("testnet", true)).toContain('href="/try"');
+    expect(intro("testnet", false)).not.toContain("#stranger-try");
   });
 
   it("does not claim that limit on a local network, where the visitor has the issuer key", () => {
     expect(intro("local")).not.toContain("a new account does not have");
     expect(intro("local")).toContain("Everything uses test money on Local network.");
+  });
+});
+
+describe("the stranger's button without a key", () => {
+  const html = renderToStaticMarkup(
+    createElement(StrangerTry, { deployment: DEPLOYMENT, networkLabel: "Stellar Testnet" }),
+  );
+
+  it("says what the button does, needs no key and shows no answer before it is pressed", () => {
+    expect(html).toContain('id="stranger-try"');
+    expect(html).toMatch(/<h2[^>]*>Try to take the shares<\/h2>/);
+    expect(html).toMatch(/<button[^>]*>Try to take the shares<\/button>/);
+    expect(html).toContain("three test calls");
+    expect(html).toContain("Nothing is signed or sent, so you need no key and no money.");
+    expect(html).not.toMatch(/[Rr]efused/);
+  });
+
+  it("keeps codes and test names in closed technical details", () => {
+    const open = html.replace(/<details[\s\S]*<\/details>/, "");
+    expect(html).toContain("<summary>Technical details</summary>");
+    expect(html).toContain("unauthorized_outsider_cannot_register_or_withdraw_note");
+    expect(html).toContain("#13");
+    expect(open).not.toMatch(/#\d|_cannot_/);
   });
 });

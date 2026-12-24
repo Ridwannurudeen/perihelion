@@ -20,9 +20,23 @@ export interface RunLoan {
   steps: Array<{ kind: StepKind; time: string; txHash: string }>;
 }
 
+/** The debt a liquidated loan left with the backstop, and our own account's payment of it. */
+export interface DebtRepayment {
+  /** The transaction that closed the loan and moved the debt. */
+  closeTx: string;
+  closedAt: string;
+  debt: string;
+  paid: string;
+  /** What the account got for it, in tokens of the backstop's own deposit. */
+  fundTokens: string;
+  auction: { time: string; txHash: string };
+  payment: { time: string; txHash: string };
+}
+
 export interface RunLoans {
   escrows: Record<string, string>;
   loans: RunLoan[];
+  debtRepayment: DebtRepayment | null;
 }
 
 /** One folder under deployments/runs or deployments/runs-fresh. */
@@ -60,7 +74,7 @@ interface RunFile {
   status?: string;
   contracts?: { pool?: string; cover?: string };
   loanA?: OpenedLoan;
-  loanB?: OpenedLoan;
+  loanB?: OpenedLoan & { settleTx?: string; backstopAbsorbed?: string };
   loanC?: OpenedLoan;
   loanD?: OpenedLoan;
   loanK?: KeeperLoan;
@@ -68,6 +82,15 @@ interface RunFile {
   issuerRun?: string;
   escrow?: string;
   repayTx?: string;
+  roles?: { holder?: string };
+  pool?: string;
+  backstop?: string;
+  repaidBy?: string;
+  debtBefore?: string;
+  debtAfter?: string;
+  usdcPaid?: string;
+  lpReceived?: string;
+  txs?: Array<{ label: string; hash: string }>;
 }
 
 /** Units of 0.0000001 as a decimal without trailing zeros. */
@@ -87,7 +110,11 @@ function parseRun(record: RunRecord): RunFile {
   }
 }
 
-function step(record: RunRecord, kind: StepKind, txHash: string): RunLoan["steps"][number] {
+function confirmed(
+  record: RunRecord,
+  name: string,
+  txHash: string,
+): { time: string; txHash: string } {
   const text = record.receipt(txHash);
   const receipt = text
     ? (JSON.parse(text) as { hash?: string; status?: string; createdAt?: string })
@@ -99,10 +126,14 @@ function step(record: RunRecord, kind: StepKind, txHash: string): RunLoan["steps
     Number.isNaN(Date.parse(receipt.createdAt))
   ) {
     throw new Error(
-      `the run record ${record.name} has no successful receipt for its ${kind} transaction ${txHash}`,
+      `the run record ${record.name} has no successful receipt for its ${name} transaction ${txHash}`,
     );
   }
-  return { kind, time: receipt.createdAt, txHash };
+  return { time: receipt.createdAt, txHash };
+}
+
+function step(record: RunRecord, kind: StepKind, txHash: string): RunLoan["steps"][number] {
+  return { kind, ...confirmed(record, kind, txHash) };
 }
 
 function openedLoan(record: RunRecord, loan: OpenedLoan) {
@@ -119,11 +150,61 @@ function openedLoan(record: RunRecord, loan: OpenedLoan) {
   };
 }
 
+/** Interest may grow the debt by a little between the closing and the payment. */
+const DEBT_GROWTH = 10_000n;
+
+function debtRepayment(
+  demo: { record: RunRecord; file: RunFile },
+  files: ReadonlyArray<{ record: RunRecord; file: RunFile }>,
+  market: { pool: string; backstop?: string },
+): DebtRepayment | null {
+  const { settleTx, backstopAbsorbed } = demo.file.loanB ?? {};
+  if (!settleTx || !backstopAbsorbed || backstopAbsorbed === "0") return null;
+  const closed = confirmed(demo.record, "settle", settleTx);
+  for (const { record, file } of files) {
+    if (
+      file.kind !== "backstop-repay" ||
+      file.pool !== market.pool ||
+      file.backstop !== market.backstop ||
+      file.repaidBy !== demo.file.roles?.holder ||
+      file.debtAfter !== "0" ||
+      !file.debtBefore ||
+      !file.usdcPaid ||
+      !file.lpReceived
+    ) {
+      continue;
+    }
+    const grown = BigInt(file.debtBefore) - BigInt(backstopAbsorbed);
+    if (grown < 0n || grown >= DEBT_GROWTH) continue;
+    const [auctionTx, paymentTx, ...more] = file.txs ?? [];
+    if (
+      !auctionTx?.label.startsWith("backstop_auction_") ||
+      !paymentTx?.label.startsWith("backstop_fill_") ||
+      more.length > 0
+    ) {
+      continue;
+    }
+    const auction = confirmed(record, "auction", auctionTx.hash);
+    const payment = confirmed(record, "payment", paymentTx.hash);
+    if (Date.parse(auction.time) < Date.parse(closed.time)) continue;
+    return {
+      closeTx: settleTx,
+      closedAt: closed.time,
+      debt: amount(backstopAbsorbed),
+      paid: amount(file.usdcPaid),
+      fundTokens: amount(file.lpReceived),
+      auction,
+      payment,
+    };
+  }
+  return null;
+}
+
 export function runLoansForBuild(
   records: readonly RunRecord[],
-  market: { pool: string; cover: string } | null,
+  market: { pool: string; cover: string; backstop?: string } | null,
 ): RunLoans {
-  const result: RunLoans = { escrows: {}, loans: [] };
+  const result: RunLoans = { escrows: {}, loans: [], debtRepayment: null };
   if (!market) return result;
   const files = records.map((record) => ({ record, file: parseRun(record) }));
   for (const { record, file } of files) {
@@ -131,6 +212,7 @@ export function runLoansForBuild(
     for (const loan of [file.loanA, file.loanB, file.loanC, file.loanD, file.loanK, file.isolation]) {
       if (loan) result.escrows[loan.openTx] = loan.escrow;
     }
+    result.debtRepayment ??= debtRepayment({ record, file }, files, market);
     if (file.status !== "completed") continue;
     const keeper = file.loanK;
     if (file.kind === "keeper-loan" && keeper && keeper.settledByOther === null) {
@@ -176,7 +258,7 @@ export function runLoansForBuild(
   return result;
 }
 
-const NO_RUN_LOANS: RunLoans = { escrows: {}, loans: [] };
+const NO_RUN_LOANS: RunLoans = { escrows: {}, loans: [], debtRepayment: null };
 
 /** Read the build-time embedded run loans without failing in tests. */
 export function embeddedRunLoans(): RunLoans {

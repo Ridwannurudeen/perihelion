@@ -447,6 +447,47 @@ describe("loan evidence screen", () => {
     expect(render(outside, "paid")).toContain('data-label="Closed by">Account outside the run<');
   });
 
+  it("shows who paid the missing part of the liquidated loan, with its transactions", () => {
+    const { fixtureNote: _note, ...local } = fixture;
+    const data = { ...local, network: "testnet" };
+    const close = base.loans.liquidated.steps.find((step) => step.kind === "settle")!;
+    const after = (seconds: number) =>
+      new Date(Date.parse(close.time) + seconds * 1000).toISOString();
+    const debtRepayment = {
+      closeTx: close.txHash,
+      closedAt: close.time,
+      debt: "0.6758127",
+      paid: "0.6758129",
+      fundTokens: "0.0270096",
+      auction: { time: after(440), txHash: "a".repeat(64) },
+      payment: { time: after(470), txHash: "b".repeat(64) },
+    };
+    const page = (initialLoan: LoanEnding, closeTx = close.txHash) =>
+      decode(
+        renderToStaticMarkup(
+          createElement(LoanEvidencePage, {
+            rawEvidence: data,
+            initialLoan,
+            runLoans: { escrows: {}, loans: [], debtRepayment: { ...debtRepayment, closeTx } },
+          }),
+        ).replace(/<!-- -->/g, ""),
+      );
+    const html = page("liquidated");
+    expect(html).toContain("The missing 0.68 USDC, and who paid it");
+    expect(html).toContain("Our own account pays 0.68 USDC");
+    expect(html).toContain(
+      'Our own account then paid that debt, 7 minutes 50 seconds after the closing. <a href="#loan-debt">See the transactions</a>',
+    );
+    expect(html).toContain("In general the safety fund carries such a debt with its own deposits.");
+    expect(html).toContain("The amounts by party below do not include this payment.");
+    const section = html.slice(html.indexOf('id="loan-debt"'), html.indexOf('id="loan-net-title"'));
+    for (const hash of [close.txHash, "a".repeat(64), "b".repeat(64)]) {
+      expect(section).toContain(`href="https://stellar.expert/explorer/testnet/tx/${hash}"`);
+    }
+    expect(page("frozen")).not.toContain("who paid it");
+    expect(page("liquidated", "c".repeat(64))).not.toContain("who paid it");
+  });
+
   it("does not call a paid loan liquidated, because nobody bid in its auction", () => {
     const file = JSON.parse(JSON.stringify(paidFixture)) as typeof paidFixture;
     const loans: Record<string, { closed: { by: string }; failedAttempts: unknown[] }> =

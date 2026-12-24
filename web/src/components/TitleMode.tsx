@@ -607,8 +607,12 @@ export function TitleMode({
     <div className="title-mode">
       <section className="title-hero title-delivery-card">
         <div className="title-hero-copy">
-          <div className="eyebrow">Share delivery</div>
-          <h1>A delivery failed. Whose side was it?</h1>
+          <div className="eyebrow">Extra tool, separate from the loans</div>
+          <h1>A share delivery failed. Whose side was it?</h1>
+          <p className="title-lede">
+            Shares also change hands outside a loan, for example when a buyer
+            sells them on. No covered loan uses this contract.
+          </p>
           <p className="title-lede">
             The same error can mean the sender locked the shares or the receiver
             cannot receive them. This contract tells the two apart in one call.

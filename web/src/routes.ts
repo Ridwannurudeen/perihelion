@@ -49,7 +49,7 @@ export const routes = {
   "/app": [
     "Loan console",
     "Loan console",
-    "Explore covered loans and share delivery on Stellar testnet or a local network.",
+    "Follow covered loans step by step on Stellar testnet or a local network.",
   ],
 } as const;
 

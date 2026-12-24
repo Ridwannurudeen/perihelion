@@ -17,7 +17,7 @@ const DEPLOYMENT = {
   network: "testnet" as const,
   contracts: { cover: EVIDENCE.contracts.cover!, pool: EVIDENCE.contracts.pool! },
 };
-const NO_RUNS: RunLoans = { escrows: {}, loans: [] };
+const NO_RUNS: RunLoans = { escrows: {}, loans: [], debtRepayment: null };
 const step = (kind: RunLoan["steps"][number]["kind"], letter: string) => ({
   kind,
   time: "2026-12-24T12:00:00Z",
@@ -51,7 +51,7 @@ describe("the public loans the console lists", () => {
   it("shows the frozen loan first, by a plain name, with amounts, outcome and proof", () => {
     const loans = publicLoans(
       EVIDENCE,
-      { escrows: { [frozenOpen]: "ESCROW_C" }, loans: [NEIGHBOUR, KEEPER] },
+      { ...NO_RUNS, escrows: { [frozenOpen]: "ESCROW_C" }, loans: [NEIGHBOUR, KEEPER] },
       DEPLOYMENT,
     );
     expect(loans.map((loan) => loan.name)).toEqual([
@@ -106,11 +106,43 @@ describe("the public loans the console lists", () => {
     expect(liquidated.outcome).toBe("Closed. Blend's safety fund took on 0.68 USDC of debt");
   });
 
+  it("adds who paid the debt the liquidated loan left, only for that very loan", () => {
+    const closeStep = EVIDENCE.loans.liquidated.steps.find((item) => item.kind === "settle")!;
+    const after = (seconds: number) =>
+      new Date(Date.parse(closeStep.time) + seconds * 1000).toISOString();
+    const debtRepayment = {
+      closeTx: closeStep.txHash,
+      closedAt: closeStep.time,
+      debt: "0.6758127",
+      paid: "0.6758129",
+      fundTokens: "0.0270096",
+      auction: { time: after(440), txHash: "a".repeat(64) },
+      payment: { time: after(470), txHash: "b".repeat(64) },
+    };
+    const liquidated = (runs: RunLoans) =>
+      publicLoans(EVIDENCE, runs, DEPLOYMENT).find((loan) => loan.id === "liquidated")!;
+    const paid = liquidated({ ...NO_RUNS, debtRepayment });
+    expect(paid.outcome).toBe(
+      "Closed 0.68 USDC short. Blend's safety fund took on that debt, and our own account paid it 7 minutes 50 seconds later",
+    );
+    expect(paid.steps.map((item) => item.txHash)).toEqual([
+      ...liquidated(NO_RUNS).steps.map((item) => item.txHash),
+      debtRepayment.auction.txHash,
+      debtRepayment.payment.txHash,
+    ]);
+    expect(paid.steps.slice(-2).map((item) => item.text)).toEqual([
+      "An auction starts for the 0.68 USDC the safety fund owes",
+      "Our own account pays the 0.68 USDC. The fund owes nothing after this.",
+    ]);
+    const other = { ...debtRepayment, closeTx: "c".repeat(64) };
+    expect(liquidated({ ...NO_RUNS, debtRepayment: other })).toEqual(liquidated(NO_RUNS));
+  });
+
   it("says what each loan left the buyer with, and names a loss as a loss", () => {
     const result = (loans: ReturnType<typeof publicLoans>) =>
       Object.fromEntries(loans.map((loan) => [loan.id, [loan.buyer, loan.buyerLoss]]));
     expect(
-      result(publicLoans(EVIDENCE, { escrows: {}, loans: [KEEPER, NEIGHBOUR] }, DEPLOYMENT)),
+      result(publicLoans(EVIDENCE, { ...NO_RUNS, loans: [KEEPER, NEIGHBOUR] }, DEPLOYMENT)),
     ).toMatchObject({
       frozen: ["Paid 17.00 USDC and got 20 shares", null],
       clawback: ["Lost 17 USDC and got no shares", "17"],
@@ -137,7 +169,7 @@ describe("the public loans the console lists", () => {
   it("tells what happened to the keeper loan and the neighbour loan", () => {
     const [keeper, neighbour] = publicLoans(
       EVIDENCE,
-      { escrows: {}, loans: [KEEPER, NEIGHBOUR] },
+      { ...NO_RUNS, loans: [KEEPER, NEIGHBOUR] },
       DEPLOYMENT,
     ).slice(4);
     expect(keeper).toMatchObject({

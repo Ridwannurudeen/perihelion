@@ -59,13 +59,14 @@ function lockedCash(data: PricePanelData): string {
   return data.setup.reserve.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
-export function PriceHome({ data }: { data: PricePanelData }) {
+/** No amounts: the home page uses one set of loan numbers, the paid example. */
+export function PriceHome() {
   return (
     <>
       <p>
-        Local test: two {data.setup.loan} loans on the same shares and price
-        feed. Only the covered loan has a due date. It has {lockedCash(data)}{" "}
-        locked in this test.
+        Local test: two equal loans on the same shares and price feed. Only the
+        covered loan has a due date, and it has more cash locked than in the
+        example above.
       </p>
       <PriceTable heading="What happens" rows={HOME_ROWS} />
     </>

@@ -1,5 +1,3 @@
-import { embeddedMarketFile } from "../lib/market-file";
-
 /** The words the role actions use, explained before the first action. */
 export function ConsoleTerms() {
   return (
@@ -25,12 +23,7 @@ export function ConsoleTerms() {
       </div>
       <div>
         <dt>Blend</dt>
-        <dd>
-          The lending pool that lends the USDC. Its code is not changed.
-          {embeddedMarketFile() === "fresh.json"
-            ? " We deployed this copy ourselves."
-            : null}
-        </dd>
+        <dd>The lending pool that lends the USDC. Its code is not changed.</dd>
       </div>
     </dl>
   );
