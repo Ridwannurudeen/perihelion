@@ -18,6 +18,14 @@ describe("economics page", () => {
     expect(html).toContain("own interest is far below a real one");
   });
 
+  it("names the reserve each local test really locked", () => {
+    const text = renderToStaticMarkup(<Economics loanEvidence={null} />)
+      .replace(/<!-- -->/g, "")
+      .replace(/\s+/g, " ");
+    expect(text).toContain("They lock 1,000 USDC, and the top-up test locks 850,");
+    expect(text).toContain("This local test locks 850 USDC behind an 850 USDC loan");
+  });
+
   it("names the older flat-fee experiment once and never as the price", () => {
     const html = renderToStaticMarkup(<Economics loanEvidence={null} />);
     expect(html.match(/flat 17 USDC fee/g)).toHaveLength(1);

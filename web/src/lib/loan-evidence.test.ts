@@ -534,6 +534,9 @@ describe("loan evidence parser", () => {
     const backwards = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
     backwards.quoteLoans!.terms.takeoverPrice = "1.01";
     expect(parseLoanEvidence(backwards).error).toMatch(/takeoverPrice must not exceed sharePrice/);
+    const invented = paidClone();
+    invented.quoteLoans!.terms.takeoverPrice = "0.5";
+    expect(parseLoanEvidence(invented).error).toMatch(/takeoverPrice does not match the loan/);
 
     const noReserve = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
     noReserve.quoteLoans!.terms.reserve.amount = "-1";

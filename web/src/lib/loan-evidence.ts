@@ -1228,6 +1228,15 @@ function validateQuoteLoan(
   };
 }
 
+/**
+ * The price at which an auction can start: the loan over the shares at the
+ * pool's factors (0.90 for the receipt, 0.95 for USDC), rounded down to five
+ * decimals like scripts/export_quote_loans.py.
+ */
+function auctionPrice(borrowed: bigint, shares: bigint): bigint {
+  return ((borrowed * 100_000_000n) / (shares * 855n)) * 100n;
+}
+
 function validateQuoteLoans(raw: unknown): QuoteLoansEvidence {
   if (!isRecord(raw)) fail("quoteLoans must be an object or null");
   expectKeys(raw, QUOTE_LOANS_KEYS, ["terms", "loans"], "quoteLoans");
@@ -1270,6 +1279,13 @@ function validateQuoteLoans(raw: unknown): QuoteLoansEvidence {
       fail(`quoteLoans.loans is missing ${ending}`);
     }
     loans[ending] = validateQuoteLoan(ending, raw.loans[ending], reserve);
+  }
+  const { fee, net } = loans.clawback;
+  const borrowed =
+    parseAmount(net.borrower?.amounts.USDC, "borrower USDC") + parseAmount(fee.amount, "fee");
+  const shares = -parseAmount(net.borrower?.amounts.GATED, "borrower GATED");
+  if (takeoverPrice !== auctionPrice(borrowed, shares)) {
+    fail("quoteLoans.terms.takeoverPrice does not match the loan and its shares");
   }
   return { terms, loans };
 }

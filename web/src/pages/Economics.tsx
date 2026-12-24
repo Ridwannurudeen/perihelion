@@ -190,6 +190,10 @@ export default function Economics({
         <details className="fold">
           <summary>A worked example</summary>
           <p>
+            This local test locks 850 USDC behind an 850 USDC loan, not the{" "}
+            {PAID_EXAMPLE.reserve} USDC of the example above.
+          </p>
+          <p>
             A liquidator takes a NOTE position and matching debt. The shares
             backing those receipts go to the shared redemption pool held by the
             cover. The buyer&apos;s spending limit falls in proportion to the NOTE
@@ -247,8 +251,8 @@ export default function Economics({
           <summary>Results of the local experiments</summary>
           <p>
             These are local tests against Blend&apos;s pinned contract code, not
-            testnet results. They lock 1,000 USDC, not the{" "}
-            {PAID_EXAMPLE.reserve} USDC of the example above.
+            testnet results. They lock 1,000 USDC, and the top-up test locks
+            850, not the {PAID_EXAMPLE.reserve} USDC of the example above.
           </p>
           <table>
             <thead>

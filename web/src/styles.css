@@ -4840,8 +4840,13 @@ a {
 
   .loan-table th,
   .loan-table td {
-    padding: 9px 8px;
+    padding: 9px 4px;
     font-size: 13px;
+  }
+
+  .loan-table th:last-child,
+  .loan-table td:last-child {
+    padding-right: 0;
   }
 
   .loan-table thead th {
