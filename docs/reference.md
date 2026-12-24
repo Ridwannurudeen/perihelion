@@ -43,6 +43,18 @@ These three and the [guarded price feed](price-feed.md) have run locally only, o
 
 **Valuation guard.** `contracts/valuation-guard` is an optional wrapper that evaluates synthetic, caller-supplied NAV, price observations, market status and dealer capacity before composing into `cover.open_loan`. It is advisory only and can be bypassed: a borrower and buyer can call the frozen `cover.open_loan` directly with their own authorization and skip the guard, and the guard has no recheck when a funded escrow later draws (`direct_cover_admits_while_guard_rejects_impaired_backing`, `draw_is_not_rechecked_after_guard_rejects_closed_market_admission` in `gates/src/valuation.rs`). It does not replace Blend's oracle, which is fixed at pool creation, and it does not change repayment, settlement, claim or redemption paths. It has no keeper or web integration, and the enforced V2 design is unimplemented. Tests are in `gates/src/valuation.rs` (including `guard_admits_healthy_synthetic_inputs_and_composes_open_loan`, `guard_rejects_divergent_quote`, `guard_requires_buyer_and_borrower_authorization`, `guard_rejects_impaired_backing_from_cover`, `repay_completes_after_guard_rejects_closed_market_admission` and `cancel_redeem_returns_note_while_guard_rejects_closed_market_admission`). See [market.md](market.md) for the full limits.
 
+### The judge sandbox
+
+`/try` on the site lets a visitor play the issuer: start two equal loans, freeze the shares or take them back, then try to close both. It is a separate market with test money. The page appears only in a build that holds the sandbox's public market file, `market.testnet.json`, which `scripts/sandbox/deploy.sh` writes; without that file the site has no `/try` page and no link to it.
+
+| Contract | Path | Role |
+|---|---|---|
+| Sandbox desk | `contracts/sandbox-desk` | Demo only. Plays issuer, reserve buyer and lender. Each visitor gets a covered loan and a direct loan through `loan-escrow` on equal terms. Has no owner, no withdraw and no setter; issuer actions reach only the caller's own loans. |
+| Sandbox seat | `contracts/sandbox-seat` | One reserve buyer per visitor, so visitors at the same time do not change each other's escrow address. |
+| Sandbox oracle | `contracts/sandbox-oracle` | A fixed price of 1.00, always stamped with the current ledger time. No admin and no setter. |
+
+The other parts are the same builds as in the covered market. `sandbox_wasms_match_release` compares the cover, NOTE, pool governor, covered escrow and issuer controller files with `deployments/release.json`. The direct loan uses a small contract of ours, not a plain Blend position.
+
 ## Why the raw shares are not listed on Blend
 
 On a stock Blend v2 pool that lists GATED directly, the issuer cannot stop an unapproved party from taking over the collateral through liquidation. In the test `before_unapproved_filler_wins_and_token_stays_in_pool` (`gates/src/gate_b.rs`), an approved holder supplies 1,000 GATED and borrows 850 USDC. The price is marked down to 0.90 and a liquidation auction opens. A stranger with no GATED authorization fills the auction, holds the GATED position, and borrows 100 USDC against it. The issuer's authorization stops the stranger from withdrawing GATED, and the pool's GATED balance is unchanged, but the collateral position now belongs to the stranger.
@@ -154,9 +166,11 @@ make test
 make clean-clone
 ```
 
-`make verify` checks the pinned Blend hashes, rebuilds the covered-escrow, title-escrow, pool-governor, dealer-holder, cover, note, title-desk, issuer-controller and reserve-quote wasm and compares the covered-escrow, title-escrow and dealer-holder artifacts with their fixtures; it then runs `scripts/verify-release.py` against `deployments/release.json`. `make test` runs the gates with four test threads and then tests the rest of the workspace. Run one Cargo test command at a time per target directory. `make clean-clone` clones the current committed branch into a temporary directory, runs Rust and npm checks, and checks the Make targets and script paths named in the README. To select a specific ref, run `make clean-clone REF=<commit>`.
+`make verify` checks the pinned Blend hashes, rebuilds the covered-escrow, title-escrow, pool-governor, dealer-holder, cover, note, title-desk, issuer-controller and reserve-quote wasm and compares the covered-escrow, title-escrow and dealer-holder artifacts with their fixtures; it then runs `scripts/verify-release.py` against `deployments/release.json`. `make test` runs the gates with four test threads, then the sandbox tests, then the rest of the workspace. Run one Cargo test command at a time per target directory. `make clean-clone` clones the current committed branch into a temporary directory, runs Rust and npm checks, and checks the Make targets and script paths named in the README. To select a specific ref, run `make clean-clone REF=<commit>`.
 
 There are 307 gate tests and 92 contract unit tests, counted from `#[test]` in the source. The last full run was made before the newest gate test was added; every test in it passed. No test log is stored in the repository. The [repository layout](#repository-layout) lists the gate tests by file. The contract unit tests are in `contracts/cover` (1), `contracts/pool-governor` (4), `contracts/note` (19), `contracts/title-desk` (28), `contracts/title-escrow` (21), `contracts/issuer-controller` (15), `contracts/cover-standin` (1) and `contracts/dealer-exit` (3). The NOTE and title property tests are in `props.rs` modules. The gate suite runs against Blend v2's unmodified wasm pinned in `blend-wasm/`; the hashes are in `blend-wasm/SHA256SUMS`. `web/` and `keeper/` each have a Vitest suite run with `npm test`; `keeper/` also has a separate local-network test with `npm run test:integration`.
+
+The 16 tests in `sandbox-gates/src/sandbox.rs` are counted separately. They run the [judge sandbox](#the-judge-sandbox) contracts against the same Blend files: `cargo test -p sandbox-gates`.
 
 After changing a contract whose wasm is loaded by another crate's tests, rebuild and refresh its fixture before testing.
 
@@ -211,6 +225,16 @@ npm run e2e -- e2e/local.spec.ts
 
 See [web/README.md](../web/README.md) for deployment files and the testnet preview.
 
+### Judge sandbox
+
+```bash
+bash scripts/sandbox/test-scripts.sh
+NETWORK=local bash scripts/sandbox/deploy.sh
+NETWORK=local bash scripts/sandbox/check.sh
+```
+
+The first command sends no transaction; part of it reads public testnet. The second starts its own local Stellar container on port 8031, deploys the sandbox market and writes a local market file that git ignores. The third only reads that market. Two longer tests use containers of their own: `scripts/sandbox/test-deploy.sh` stops the deployment after every stage and resumes it, and `scripts/sandbox/test-recovery.sh` covers refused sends, lost replies, expired transactions and dropped connections. For the page's browser test, see [web/README.md](../web/README.md#sandbox-page-browser-test).
+
 ### Keeper
 
 After `bash scripts/local/deploy.sh` has written `deployments/local.json`, run from the repository root. The local deploy seeds and funds the identity used in this example. Run one pass with `npm run once` or run continuously with `npm run watch`.
@@ -262,6 +286,9 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── valuation-guard/            experimental local-only advisory admission wrapper
 │   ├── guarded-feed/               local-only price feed
 │   ├── cover-standin/              test-only stand-in cover for gate (ctl)
+│   ├── sandbox-desk/               demo only: plays issuer, buyer and lender in the judge sandbox
+│   ├── sandbox-seat/               demo only: one reserve buyer per sandbox visitor
+│   ├── sandbox-oracle/             demo only: fixed price of 1.00 for the sandbox
 │   ├── title-desk/                 title-mode desk and deliver verdicts
 │   └── title-escrow/               title-mode spender escrow
 ├── docs/
@@ -302,6 +329,8 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── src/valuation.rs            32 valuation-guard tests
 │   ├── src/lib.rs, fixture.rs, blend.rs
 │   └── testdata/covered_escrow.wasm  built escrow wasm loaded by fixture.rs
+├── sandbox-gates/                  tests of the judge sandbox contracts, with the builds it deploys
+├── scripts/sandbox/                deploys and checks the judge sandbox market
 ├── keeper/                         TypeScript keeper with local integration and long-redemption scripts
 └── scripts/testnet/                gate_a.sh, gate_f.sh, gate_ctl.sh with saved env and txs
 ```

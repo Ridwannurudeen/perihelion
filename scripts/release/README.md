@@ -68,6 +68,10 @@ script never deletes a release folder and never removes the `current` link.
    `web/dist/deployments/testnet.json` are the ones you expect, and that
    `web/dist/.release-build.json` names the current commit, the market, the
    same pool and cover ids, and a build time.
+   If the sandbox is deployed, `web/src/sandbox/market.testnet.json` must be
+   committed before this build: `web/dist/try/index.html` and
+   `web/dist/deployments/sandbox.json` are then both in the bundle. Without that
+   file neither is, and the site has no link to `/try`.
    - If the build fails or the marker does not match: stop and rebuild after
      fixing the checkout. Do not copy an old `web/dist`.
 5. From the repository root, run the dry run with the same market:

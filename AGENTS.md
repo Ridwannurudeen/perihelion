@@ -10,7 +10,7 @@ Build and test inside WSL Ubuntu (or on Linux); the native Windows MSVC toolchai
 rustup target add wasm32v1-none
 export CARGO_TARGET_DIR=$HOME/perihelion-target
 cargo test -p gates      # gate suite, about 90 seconds
-cargo test --workspace   # gate suite plus contract unit tests
+cargo test --workspace   # gate suite, sandbox tests and contract unit tests
 ```
 
 Always set `CARGO_TARGET_DIR` to a folder under your home directory, never a Windows path, and export it once per shell session. Run one `cargo test` at a time against a shared target directory; two checkouts sharing a target directory can otherwise run each other's test binary. The gate suite is slow because every Blend call runs in the wasm VM. The root `Makefile` provides `make test`, `make build` and `make verify` for the workspace tests, contract builds and wasm verification.
@@ -42,7 +42,7 @@ The comments at the top of `gates/src/fixture.rs` and in the test module of `con
 
 ## Where things live
 
-- `contracts/cover`, `contracts/covered-escrow`, `contracts/note`, `contracts/pool-governor`: the covered-loan market. `contracts/loan-escrow`: direct-collateral escrow used by gates (c) and (d). `contracts/title-desk`, `contracts/title-escrow`: title mode.
+- `contracts/cover`, `contracts/covered-escrow`, `contracts/note`, `contracts/pool-governor`: the covered-loan market. `contracts/loan-escrow`: direct-collateral escrow used by gates (c) and (d). `contracts/title-desk`, `contracts/title-escrow`: title mode. `contracts/sandbox-desk`, `contracts/sandbox-seat`, `contracts/sandbox-oracle`: the judge sandbox at `/try`, deployed as its own market by `scripts/sandbox/deploy.sh`; its 16 tests are in `sandbox-gates/src/sandbox.rs`, apart from the gate suite, and load the wasm in `sandbox-gates/testdata/`.
 - The 92 contract tests are in `contracts/cover` (1), `contracts/cover-standin` (1), `contracts/dealer-exit` (3), `contracts/issuer-controller` (15), `contracts/note` (19), `contracts/pool-governor` (4), `contracts/title-desk` (28) and `contracts/title-escrow` (21). NOTE and both title crates also have `props.rs` test modules.
 - The 307 gate tests are in `gates/src/attacks.rs` (53), `audit.rs` (10), `controller.rs` (4), `covered.rs` (59), `dealer.rs` (29), `feed.rs` (27), `gate_b.rs` (1), `gate_cd.rs` (9), `gate_e.rs` (1), `governor_attacks.rs` (25), `invariants.rs` (8), `pool_default.rs` (12), `pool_status.rs` (20), `quotes.rs` (17) and `valuation.rs` (32). Shared helpers are in `gates/src/fixture.rs` (`Fixture`, `CoverFixture`) and in `gates/src/attacks.rs:51-197,897-951` (`open_loan_id`, `sign_settle`, `sign_repay`, `sign_claim`, `open_liquidation_loan`, `fill_full_auction`, `fill_half_auction`, `sync_orphans`), with additional signing helpers in other test modules; Blend clients are generated in `gates/src/blend.rs`.
 - Testnet scripts are `scripts/testnet/gate_a.sh`, `scripts/testnet/gate_f.sh` and `scripts/testnet/gate_ctl.sh`. They run in WSL, are idempotent by stage, save state in `gate_*.env`, log tx hashes in `gate_*.txs` and full output in `gate_*.log`. `gate_a.sh` and `gate_f.sh` need `NETWORK` set. `NETWORK=testnet MARKET=fresh` selects the live covered market and uses the `fresh.*` files; without `MARKET=fresh`, `gate_a.sh` works on the older pool.
