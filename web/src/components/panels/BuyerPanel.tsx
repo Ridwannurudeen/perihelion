@@ -328,7 +328,7 @@ export function BuyerPanel({
           GATED / {DEMO_PRESET.borrow} USDC draw.
         </p>
         {originationBlocked && readiness ? (
-          <Notice tone="warn" title="Origination is not ready yet">
+          <Notice tone="warn" title="New loans cannot open yet">
             {readiness.origination.blockers.join(". ")}. Exit actions on
             existing loans stay available, but opening a new loan waits until
             the pool's price feed has at least 14 decimals, the reserve is

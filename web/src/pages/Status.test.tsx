@@ -3,10 +3,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import Status from "./Status";
 import fixture from "../lib/fixtures/loan-evidence-local.json";
+import paidFixture from "../../test-fixtures/loan-evidence-paid.json";
 
 const loanLocal = fixture as Record<string, unknown>;
 const { fixtureNote: _loanNote, ...loanWithoutNote } = loanLocal;
 const TESTNET_LOAN_EVIDENCE = { ...loanWithoutNote, network: "testnet" };
+
+const { fixtureNote: _paidNote, ...paidWithoutNote } = paidFixture;
+const PAID_TESTNET_EVIDENCE = { ...paidWithoutNote, network: "testnet" };
 
 const HASH = "a".repeat(64);
 const DEPLOYMENT = {
@@ -33,9 +37,10 @@ describe("status page plan and evidence states", () => {
     expect(html).toContain(
       "Four covered loans are planned on Stellar testnet. None has run yet.",
     );
-    expect(html).toContain(
-      "No covered loan has run on public testnet yet. Each result will appear here with its transactions.",
-    );
+    expect(html.match(/None has run yet\./g)).toHaveLength(1);
+    expect(html).toContain("Results appear here with their transactions.");
+    expect(html).not.toContain("Origination");
+    expect(html).not.toContain("Completed demo");
     expect(html).not.toContain("trace-table");
     expect(html).not.toContain("Loan A observed transactions");
     expect(html.indexOf('id="transactions"')).toBeLessThan(
@@ -96,7 +101,6 @@ describe("status page plan and evidence states", () => {
     );
     expect(html).toContain("4 covered loans have run on Stellar testnet.");
     expect(html).not.toContain("None has run yet.");
-    expect(html).not.toContain("No covered loan has run on public testnet yet.");
     expect(html).not.toContain('<th scope="row">Next</th>');
     expect(html).not.toContain("Four covered loans on a new pool");
     expect(html).toContain("See the four loan endings with every transaction");
@@ -133,7 +137,13 @@ describe("status page plan and evidence states", () => {
     expect(html).not.toContain("our first pool can be applied from");
     expect(html).not.toContain("26 Dec 2026");
     expect(html).not.toContain('<th scope="row">26 Dec</th>');
-    expect(html).toContain("Four covered loans are planned on Stellar testnet. None has run yet.");
+    expect(html).toContain(
+      "The market has been live since 23 December 2026. No covered loan has run on it yet. Four are next: repaid, liquidated, frozen and taken back.",
+    );
+    expect(html).toContain(
+      "We deployed that code ourselves, including the pool factory and backstop.",
+    );
+    expect(html).not.toContain("official testnet factory");
   });
 
   it("keeps first pool text and its unlock date in a build from testnet.json", () => {
@@ -149,7 +159,7 @@ describe("status page plan and evidence states", () => {
     expect(html).toContain("our first pool can be applied");
   });
 
-  it("puts the live market first, then loans, mocks, plan and folded earlier tests in a fresh build", () => {
+  it("puts the loans first, then the live market, mocks, plan and folded earlier tests in a fresh build", () => {
     const pool = "CDVSLKISHJWSBZKEPQKSHKDLJK2XLSY5QADSTGU4KUH2Y53ZPKFYMOIM";
     const cover = "CAZAUOG3MUKJX6I2QKYRN3DLPGGYH44HLBVFORLE3374QRUZQCOA7D5S";
     const html = renderToStaticMarkup(
@@ -182,12 +192,15 @@ describe("status page plan and evidence states", () => {
     const mocks = html.indexOf('id="mocks"');
     const plan = html.indexOf('id="schedule"');
     const earlier = html.indexOf('id="transactions"');
-    expect(live).toBeGreaterThan(-1);
-    expect(live).toBeLessThan(trace);
-    expect(trace).toBeLessThan(mocks);
+    expect(trace).toBeGreaterThan(-1);
+    expect(trace).toBeLessThan(live);
+    expect(live).toBeLessThan(mocks);
     expect(mocks).toBeLessThan(plan);
     expect(plan).toBeLessThan(earlier);
-    expect(html.indexOf("Market states")).toBeLessThan(trace);
+    expect(html).toContain("Our lending pool on Stellar testnet");
+    expect(html).toContain(
+      "The cover and governor are deployed. Each loan gets its own escrow when it opens.",
+    );
   });
 
   it("uses the shared count with loan evidence and hides the first pool plan in a fresh build", () => {
@@ -204,5 +217,23 @@ describe("status page plan and evidence states", () => {
     expect(html).not.toContain("<h2>Reserve unlock</h2>");
     expect(html).not.toContain("26 Dec");
     expect(html).toContain("Earlier tests on our first pool");
+  });
+
+  it("counts the paid loans too and drops the redemption row once the shares were paid out", () => {
+    const render = (rawLoanEvidence: unknown) =>
+      renderToStaticMarkup(
+        createElement(Status, {
+          rawEvidence: null,
+          rawDeployment: DEPLOYMENT,
+          rawLoanEvidence,
+          marketFile: "fresh.json",
+        }),
+      );
+    expect(render(PAID_TESTNET_EVIDENCE)).toContain(
+      "4 paid buyer loans have run on Stellar testnet.",
+    );
+    expect(render(PAID_TESTNET_EVIDENCE)).not.toContain("After the request");
+    expect(render(null)).toContain("After the request");
+    expect(render(null)).not.toContain("paid buyer loans");
   });
 });

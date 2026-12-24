@@ -19,15 +19,15 @@ const HEADLINE_ENDINGS: Record<LoanEnding, { repaid: string; notRepaid: string }
   },
   frozen: {
     repaid:
-      "The issuer froze the shares, a stranger closed the loan, and the lenders were repaid.",
+      "The issuer froze the shares, another account closed the loan, and the lenders were repaid.",
     notRepaid:
-      "The issuer froze the shares, a stranger closed the loan, and the lenders were not repaid in full.",
+      "The issuer froze the shares, another account closed the loan, and the lenders were not repaid in full.",
   },
   clawback: {
     repaid:
-      "The issuer took the shares back, a stranger closed the loan, and the lenders were repaid.",
+      "The issuer took the shares back, another account closed the loan, and the lenders were repaid.",
     notRepaid:
-      "The issuer took the shares back, a stranger closed the loan, and the lenders were not repaid in full.",
+      "The issuer took the shares back, another account closed the loan, and the lenders were not repaid in full.",
   },
 };
 

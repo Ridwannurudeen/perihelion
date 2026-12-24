@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   EVIDENCE_CELLS,
-  demoCompletionFromEvidence,
   embeddedEvidence,
   parseEvidence,
 } from "../lib/evidence";
@@ -48,8 +47,6 @@ const STATE_LABELS: Array<[string, string]> = [
   ["reserve", "Reserve"],
   ["deployment", "Deployment"],
   ["authorization", "Authorization"],
-  ["origination", "Origination"],
-  ["demo", "Completed demo"],
 ];
 
 const PENDING_STATES: Record<string, string> = {
@@ -59,15 +56,13 @@ const PENDING_STATES: Record<string, string> = {
     "Not recorded in the evidence file. Live state is read on the app preview.",
   authorization:
     "Not recorded in the evidence file. The issuer must approve the cover for the test shares before a loan can open.",
-  origination:
-    "Not recorded in the evidence file. Waits on a new pool with a price feed of at least 14 decimal places, the receipt token reserve, the deployed cover and governor, and the issuer's approval of the cover.",
 };
 
 const FRESH_PENDING_STATES: Record<string, string> = {
   reserve: "The receipt reserve is applied on the new pool.",
-  deployment: "The cover, governor and escrow contracts are deployed on the new pool.",
+  deployment:
+    "The cover and governor are deployed. Each loan gets its own escrow when it opens.",
   authorization: "The issuer approved the cover for the share asset.",
-  origination: "The four covered loans have not run yet.",
 };
 
 function parseDeploymentPool(raw: unknown): string | null {
@@ -176,18 +171,22 @@ export default function Status({
   const [deploymentRaw, setDeploymentRaw] = useState<unknown>(
     rawDeployment === undefined ? null : rawDeployment,
   );
+  const [readFailed, setReadFailed] = useState(false);
   useEffect(() => {
     if (rawDeployment !== undefined) return;
     let cancelled = false;
     fetch("/deployments/testnet.json", { cache: "no-store" })
-      .then((response) =>
-        response.ok ? (response.json() as Promise<unknown>) : null,
-      )
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`the deployment file returned ${response.status}`);
+        }
+        return response.json() as Promise<unknown>;
+      })
       .then((value) => {
         if (!cancelled) setDeploymentRaw(value);
       })
       .catch(() => {
-        if (!cancelled) setDeploymentRaw(null);
+        if (!cancelled) setReadFailed(true);
       });
     return () => {
       cancelled = true;
@@ -204,7 +203,6 @@ export default function Status({
   const publicLoans = loanCount.publicLoans;
   const publicLoanEvidence = loanCount.source === "loan-evidence";
   const isFresh = (marketFile ?? embeddedMarketFile()) === "fresh.json";
-  const derivedDemo = demoCompletionFromEvidence(evidence, "testnet");
   const testnetRunRecorded =
     evidence.loaded &&
     evidence.network === "testnet" &&
@@ -222,25 +220,6 @@ export default function Status({
         if (key === "authorization") {
           return [key, "The issuer approved the cover and each loan account."];
         }
-        if (key === "origination") return [key, publicLoanSentence(publicLoans)];
-        if (key === "demo") {
-          const paid = paidBuyerLoanSentence(
-            loanCount.paidLoans,
-            loanEvidence.evidence?.network === "testnet",
-          );
-          return [
-            key,
-            `${publicLoanSentence(publicLoans)}${paid ? ` ${paid}` : ""}`,
-          ];
-        }
-      }
-      if (key === "demo") {
-        return [
-          key,
-          isFresh && !evidence.loaded
-            ? "The four covered loans have not run yet."
-            : derivedDemo.detail,
-        ];
       }
       const exported =
         evidence.network === "testnet" ? evidence.states[key] : undefined;
@@ -254,7 +233,21 @@ export default function Status({
   const poolUrl = deploymentPool
     ? `https://stellar.expert/explorer/testnet/contract/${deploymentPool}`
     : null;
-  const opening = publicLoanSentence(publicLoans);
+  const paidLoans = paidBuyerLoanSentence(
+    loanCount.paidLoans,
+    loanEvidence.evidence?.network === "testnet",
+  );
+  const opening =
+    publicLoans > 0
+      ? publicLoanSentence(publicLoans)
+      : isFresh
+        ? "The market has been live since 23 December 2026. No covered loan has run on it yet. Four are next: repaid, liquidated, frozen and taken back."
+        : publicLoanSentence(publicLoans);
+  const redemptionDone =
+    publicLoanEvidence &&
+    loanEvidence.evidence?.loans.liquidated.steps.some(
+      (step) => step.kind === "redeem_complete",
+    );
 
   const statesTable = (
     <table>
@@ -282,7 +275,7 @@ export default function Status({
       <p>
         {deploymentPool ? (
           <>
-            This page is built for pool <code>{deploymentPool}</code>.{" "}
+            Our lending pool on Stellar testnet: <code>{deploymentPool}</code>.{" "}
           </>
         ) : null}
         The <a href="/app?network=testnet">testnet console</a> reads the pool,
@@ -297,14 +290,17 @@ export default function Status({
       <h2>Live market</h2>
       {deploymentPool && poolUrl ? (
         <p>
-          This page is built for pool{" "}
+          Our lending pool on Stellar testnet:{" "}
           <a href={poolUrl} target="_blank" rel="noreferrer">
             <code>{deploymentPool}</code>
-          </a>{" "}
-          on Stellar Expert.
+          </a>
         </p>
       ) : (
-        <p>The deployment file has not listed a pool address yet.</p>
+        <p>
+          {readFailed
+            ? "The deployment file could not be read."
+            : "The deployment file has not listed a pool address yet."}
+        </p>
       )}
       {deployedContracts.length > 0 ? (
         <>
@@ -353,25 +349,18 @@ export default function Status({
       <p>
         {opening}{" "}
         {publicLoanEvidence
-          ? "The four loan endings, with every step and its transaction, are on the loan evidence page."
-          : "The demonstration preset is 20 test shares as collateral, a 20 USDC buyer reserve and a 17 USDC draw. Observed values below come only from the generated evidence file; until that file exists every result stays pending."}
+          ? `Every step and its transaction is on the loan evidence page.${paidLoans ? ` ${paidLoans}` : ""}`
+          : "Each demo loan uses 20 test shares, a 20 USDC buyer reserve and a 17 USDC loan. Results appear here with their transactions."}
       </p>
       {!evidence.loaded ? (
         <>
           {publicLoanEvidence ? (
-            <p className="trace-pending" role="status">
-              The four covered loans have run on Stellar testnet.{" "}
+            <p>
               <a href="/app?loan=frozen">
                 See the four loan endings with every transaction
               </a>
-              .
             </p>
-          ) : (
-            <p className="trace-pending" role="status">
-              No covered loan has run on public testnet yet. Each result will
-              appear here with its transactions.
-            </p>
-          )}
+          ) : null}
           {evidence.error ? (
             <p className="trace-meta">
               Evidence could not be read ({evidence.error}); no values are
@@ -451,18 +440,15 @@ export default function Status({
           })}
         </>
       )}
-      <p className="trace-foot">
-        This record comes from the generated evidence file, read when the site
-        is built. Verified observations are shown exactly as recorded there
-        and are never inferred from a price difference. A read-only check, run
-        separately, recomputes a recorded run from its receipts, token
-        movements and current chain state.{" "}
-        {testnetRunRecorded
-          ? "This recorded testnet run has been checked that way."
-          : publicLoanEvidence
-            ? "The loan evidence file records the verifier result for each run."
-            : "That check has run on a local run, not yet on a recorded testnet covered-market run."}
-      </p>
+      {testnetRunRecorded || publicLoanEvidence ? (
+        <p className="trace-foot">
+          A separate read-only check recomputes a recorded run from its receipts,
+          token movements and current chain state.{" "}
+          {testnetRunRecorded
+            ? "This recorded testnet run has been checked that way."
+            : "The loan evidence file records the result for each run."}
+        </p>
+      ) : null}
       {loanEvidence.available && (evidence.loaded || !publicLoanEvidence) ? (
         <p>
           <a href="/app?loan=frozen">
@@ -477,8 +463,10 @@ export default function Status({
     <section id="mocks">
       <h2>What’s mocked and controlled</h2>
       <p>
-        The pool runs Blend&apos;s standard v2 contracts from the official
-        testnet factory. The team controls the test issuer, sets prices by
+        {isFresh
+          ? "The pool runs Blend's standard v2 code. We deployed that code ourselves, including the pool factory and backstop."
+          : "The pool runs Blend's standard v2 contracts from the official testnet factory."}{" "}
+        The team controls the test issuer, sets prices by
         hand in a team-controlled test price source (including the receipt
         markdown), funds the accounts that supply liquidity, borrow, fill
         auctions and buy or borrow in the demo, and holds the keys for each
@@ -509,10 +497,12 @@ export default function Status({
         : "Four covered loans on a new pool with a more precise price feed (at least 14 decimal places) that we deploy ourselves from Blend's standard v2 code: one repaid, one liquidated, one with its shares frozen, one with its shares taken back.",
     ]);
   }
-  planRows.push([
-    "After the request",
-    "Complete the redemption about 24 hours after the redemption request, once 17,280 ledgers have passed. The ledger count determines readiness, so the exact time can change.",
-  ]);
+  if (!redemptionDone) {
+    planRows.push([
+      "After the request",
+      "Complete the redemption about 24 hours after the redemption request, once 17,280 ledgers have passed. The ledger count determines readiness, so the exact time can change.",
+    ]);
+  }
   const planSection =
     planRows.length > 0 ? (
       <section id="schedule">
@@ -599,8 +589,8 @@ export default function Status({
   if (isFresh) {
     return (
       <>
-        {liveMarketSection}
         {traceSection}
+        {liveMarketSection}
         {mocksSection}
         {planSection}
         {transactionsSection}

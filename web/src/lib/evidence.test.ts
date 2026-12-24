@@ -1,7 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { parseEvidence, verifiedTestnetLoanCount } from "./evidence";
+import { demoCompletionFromEvidence, parseEvidence } from "./evidence";
+import { coveredLoanCount } from "./loan-count";
 import Status from "../pages/Status";
 import sampleEvidence from "./fixtures/evidence-exporter-sample.json";
 import localEvidence from "./fixtures/sample-evidence-local.json";
@@ -10,6 +11,9 @@ import testnetPendingRedemption from "./fixtures/sample-evidence-testnet-redempt
 
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
+
+const demoDetail = (raw: unknown) =>
+  demoCompletionFromEvidence(parseEvidence(raw), "testnet").detail;
 
 function validEvidence(): Record<string, unknown> {
   return {
@@ -64,19 +68,16 @@ function validEvidence(): Record<string, unknown> {
 
 describe("generated evidence parser", () => {
   it("counts recorded testnet loans from parsed evidence only", () => {
-    expect(verifiedTestnetLoanCount(null)).toBe(0);
-    expect(verifiedTestnetLoanCount(parseEvidence(validEvidence()))).toBe(2);
-    expect(verifiedTestnetLoanCount(parseEvidence(localEvidence))).toBe(0);
+    const publicLoans = (raw: unknown) =>
+      coveredLoanCount(null, parseEvidence(raw)).publicLoans;
+    expect(publicLoans(null)).toBe(0);
+    expect(publicLoans(validEvidence())).toBe(2);
+    expect(publicLoans(localEvidence)).toBe(0);
     expect(
-      verifiedTestnetLoanCount(
-        parseEvidence({
-          ...validEvidence(),
-          loans: {
-            A: { status: "pending" },
-            B: { status: "pending" },
-          },
-        }),
-      ),
+      publicLoans({
+        ...validEvidence(),
+        loans: { A: { status: "pending" }, B: { status: "pending" } },
+      }),
     ).toBe(0);
   });
 
@@ -413,13 +414,9 @@ describe("generated evidence parser", () => {
       const view = parseEvidence(data);
       expect(view.loaded).toBe(false);
       expect(view.error).toContain("duplicate entry for redemption");
-      const rendered = renderToStaticMarkup(
-        createElement(Status, { rawEvidence: data }),
+      expect(demoDetail(data)).toContain(
+        "The covered-loan demonstration is pending",
       );
-      expect(rendered).not.toContain(
-        "Validated, matching-network evidence records",
-      );
-      expect(rendered).toContain("The covered-loan demonstration is pending");
     }
   });
 
@@ -450,15 +447,11 @@ describe("generated evidence parser", () => {
       },
     };
     const view = parseEvidence(data);
-    const rendered = renderToStaticMarkup(
-      createElement(Status, { rawEvidence: data }),
-    );
     expect({
       loaded: view.loaded,
       borrowed: view.loans.A.cells.borrowed,
-      pending: rendered.includes("The covered-loan demonstration is pending"),
-      recorded: rendered.includes("Validated, matching-network evidence records"),
-    }).toEqual({ loaded: false, borrowed: undefined, pending: true, recorded: false });
+      demo: demoCompletionFromEvidence(view, "testnet").status,
+    }).toEqual({ loaded: false, borrowed: undefined, demo: "pending" });
     expect(view.error).toContain("duplicate");
   });
 
@@ -670,9 +663,6 @@ describe("generated evidence parser", () => {
     );
     expect(rendered).toContain("recomputes a recorded run from its receipts");
     expect(rendered).toContain("This recorded testnet run has been checked that way.");
-    expect(rendered).not.toContain(
-      "not yet on a recorded testnet covered-market run",
-    );
     expect(rendered).not.toContain("verifier is");
 
     const pendingData = validEvidence();
@@ -688,9 +678,7 @@ describe("generated evidence parser", () => {
       '<td class="trace-pending-cell">Pending</td>',
     );
     expect(pendingRendered).not.toContain("Repaid and GATED returned");
-    expect(pendingRendered).toContain(
-      "not yet on a recorded testnet covered-market run",
-    );
+    expect(pendingRendered).not.toContain("recomputes a recorded run");
 
     const invalid = renderToStaticMarkup(
       createElement(Status, {
@@ -722,8 +710,7 @@ describe("generated evidence parser", () => {
     expect(rendered).toContain("Applied. NOTE");
     expect(rendered).toContain("Deployed live.");
     expect(rendered).toContain("Authorized.");
-    expect(rendered).toContain("Originated.");
-    expect(rendered).toContain(
+    expect(demoDetail(raw)).toContain(
       "Validated, matching-network evidence records Loan A repayment",
     );
     expect(rendered).toContain(
@@ -734,7 +721,6 @@ describe("generated evidence parser", () => {
     );
     expect(rendered).not.toContain(">Pending<");
     expect(rendered).not.toContain("Pending · no recorded testnet evidence yet.");
-    expect(rendered).not.toContain("not yet on a recorded testnet covered-market run");
     expect(rendered).not.toContain("The team must then apply the reserve");
     expect(rendered).not.toContain("have run on a local network only");
   });
@@ -750,8 +736,7 @@ describe("generated evidence parser", () => {
     expect(rendered).toContain("Applied. NOTE");
     expect(rendered).toContain("Deployed live.");
     expect(rendered).toContain("Authorized.");
-    expect(rendered).toContain("Originated.");
-    expect(rendered).toContain(
+    expect(demoDetail(raw)).toContain(
       "Validated, matching-network evidence records Loan A repayment",
     );
     expect(rendered).toContain(
@@ -766,10 +751,6 @@ describe("generated evidence parser", () => {
     );
     expect(rendered).not.toContain("The team must then apply the reserve");
     expect(rendered).not.toContain("have run on a local network only");
-    expect(rendered).not.toContain(
-      "not yet on a recorded testnet covered-market run",
-    );
-    expect(rendered).not.toContain("The covered-loan demonstration is pending");
   });
 
   it("renders a verified testnet run with pending redemption without contradicting its states", () => {
@@ -784,10 +765,8 @@ describe("generated evidence parser", () => {
     expect(rendered).toContain("Applied. NOTE");
     expect(rendered).toContain("Deployed live.");
     expect(rendered).toContain("Authorized.");
-    expect(rendered).toContain("Originated.");
-    expect(rendered).toContain("The covered-loan demonstration is pending");
-    expect(rendered).not.toContain(
-      "Validated, matching-network evidence records",
+    expect(demoDetail(raw)).toContain(
+      "The covered-loan demonstration is pending",
     );
     expect(rendered).toContain(
       "The reserve is applied and the escrow, governor and cover contracts are deployed",
@@ -798,9 +777,6 @@ describe("generated evidence parser", () => {
     expect(rendered).toContain("This recorded testnet run has been checked that way.");
     expect(rendered).not.toContain("The team must then apply the reserve");
     expect(rendered).not.toContain("have run on a local network only");
-    expect(rendered).not.toContain(
-      "not yet on a recorded testnet covered-market run",
-    );
     expect(rendered).not.toContain(
       "The covered loan flow and keeper are recorded",
     );
@@ -823,11 +799,7 @@ describe("generated evidence parser", () => {
     expect(rendered).toContain(
       "The issuer must approve the cover for the test shares before a loan can open.",
     );
-    expect(rendered).toContain(
-      "Waits on a new pool with a price feed of at least 14 decimal places",
-    );
-    expect(rendered).toContain("The demonstration is pending");
-    expect(rendered).toContain("evidence is for local, not testnet");
+    expect(demoDetail(raw)).toContain("evidence is for local, not testnet");
     expect(rendered).not.toContain("Applied. NOTE");
     expect(rendered).not.toContain("Deployed live.");
     expect(rendered).not.toContain("Authorized. The issuer authorized");
@@ -840,10 +812,7 @@ describe("generated evidence parser", () => {
     );
     expect(rendered).not.toContain("The reserve is applied");
     expect(rendered).not.toContain(
-      "This recorded testnet run's receipts",
-    );
-    expect(rendered).toContain(
-      "not yet on a recorded testnet covered-market run",
+      "This recorded testnet run has been checked that way.",
     );
   });
 
@@ -856,7 +825,7 @@ describe("generated evidence parser", () => {
     );
   });
 
-  it("keeps the public Status demonstration pending for complete local evidence", () => {
+  it("keeps the public demonstration pending for complete local evidence", () => {
     const localData = validEvidence();
     localData.network = "local";
     const loans = localData.loans as Record<string, Record<string, unknown>>;
@@ -889,18 +858,14 @@ describe("generated evidence parser", () => {
     const parsed = parseEvidence(localData);
     expect(parsed.loaded).toBe(true);
     expect(parsed.network).toBe("local");
-    const rendered = renderToStaticMarkup(
-      createElement(Status, { rawEvidence: localData }),
-    );
-    expect(rendered).toContain("The demonstration is pending");
-    expect(rendered).toContain("evidence is for local, not testnet");
-    expect(rendered).not.toContain(
-      "Validated, matching-network evidence records",
-    );
-    expect(rendered).not.toContain("completed locally");
+    expect(demoDetail(localData)).toContain("The demonstration is pending");
+    expect(demoDetail(localData)).toContain("evidence is for local, not testnet");
+    expect(
+      renderToStaticMarkup(createElement(Status, { rawEvidence: localData })),
+    ).not.toContain("completed locally");
   });
 
-  it("derives the Status completed-demo state from structured outcomes, not supplied state text", () => {
+  it("derives the completed-demo state from structured outcomes, not supplied state text", () => {
     const data = validEvidence();
     const loans = data.loans as Record<string, Record<string, unknown>>;
     const repayHash = "e".repeat(64);
@@ -928,11 +893,9 @@ describe("generated evidence parser", () => {
       },
     };
     data.states = { demo: "FAKE-COMPLETED-TEXT" };
-    const failed = renderToStaticMarkup(
-      createElement(Status, { rawEvidence: data }),
+    expect(demoDetail(data)).toContain(
+      "The covered-loan demonstration is pending",
     );
-    expect(failed).toContain("The covered-loan demonstration is pending");
-    expect(failed).not.toContain("FAKE-COMPLETED-TEXT");
 
     const completed = validEvidence();
     const completedLoans = completed.loans as Record<string, Record<string, unknown>>;
@@ -959,12 +922,8 @@ describe("generated evidence parser", () => {
       },
     };
     completed.states = { demo: "stale pending text" };
-    const recorded = renderToStaticMarkup(
-      createElement(Status, { rawEvidence: completed }),
-    );
-    expect(recorded).toContain(
+    expect(demoDetail(completed)).toContain(
       "Validated, matching-network evidence records Loan A repayment",
     );
-    expect(recorded).not.toContain("stale pending text");
   });
 });

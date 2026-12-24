@@ -257,7 +257,7 @@ export function IssuerPanel({ ctx }: { ctx: ConsoleContext }) {
       <div className="action-card">
         <div className="action-head">
           <div>
-            <div className="eyebrow">Per-loan gate</div>
+            <div className="eyebrow">Per-loan approval</div>
             <h3>Selected loan escrow on GATED</h3>
           </div>
           <AuthPill status={escrowStatus} />

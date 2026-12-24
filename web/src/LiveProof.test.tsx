@@ -11,7 +11,7 @@ const READS: LiveProofReads = {
     {
       id: "note-transfer",
       kind: "note-transfer",
-      label: "Send one to a stranger",
+      label: "Try to send it",
       contractName: "NOTE",
       contractId: "CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLAZXH2BVNE4CSMNDDD",
       transaction: "note-query",
@@ -58,7 +58,7 @@ describe("LiveProof", () => {
   it("renders the controls as data without printing a stored answer", () => {
     const html = renderToStaticMarkup(createElement(LiveProof, { reads: READS }));
     expect(html).toContain("Ask the live contracts.");
-    expect(html).toContain("Can a stranger receive the loan receipt?");
+    expect(html).toContain("Can the loan receipt go to an unregistered account?");
     expect(html).toContain(
       "When a covered loan opens, Blend holds a receipt for the shares, called NOTE. Only the lending pool and registered accounts may hold one. This asks the live contract to send one to an account that is not registered.",
     );
@@ -66,7 +66,7 @@ describe("LiveProof", () => {
     expect(html).toContain("A separate tool: share delivery");
     expect(html).toContain("A share delivery failed. Whose side was it?");
     expect(html).toContain("Only the desk&#x27;s admin can send this call for real.");
-    expect(html).toContain("Send one to a stranger");
+    expect(html).toContain("Try to send it");
     expect(html).toContain("Shares tied up in a sell order");
     expect(html).toContain("Receiver&#x27;s limit too low");
     expect(html).toContain(
@@ -91,25 +91,28 @@ describe("LiveProof", () => {
     const html = renderToStaticMarkup(
       createElement(LiveProof, { reads: receiptOnly }),
     );
-    expect(html).toContain("Can a stranger receive the loan receipt?");
+    expect(html).toContain("Can the loan receipt go to an unregistered account?");
     expect(html).not.toContain("A share delivery failed. Whose side was it?");
     expect(html).not.toContain("A separate tool: share delivery");
     expect(html).toContain('class="proof-grid single"');
   });
 
-  it("hides the share delivery card on the home page when showDelivery is false", () => {
+  it("shows only the one question on the home page when showDelivery is false", () => {
     const html = renderToStaticMarkup(
       createElement(LiveProof, { reads: READS, showDelivery: false }),
     );
-    expect(html).toContain("Can a stranger receive the loan receipt?");
+    expect(html).toContain("Ask the live contract.");
+    expect(html).toContain(
+      "Can the loan receipt go to an unregistered account? Stellar testnet answers. Nothing is signed or sent.",
+    );
+    expect(html).toContain("Try to send it");
     expect(html).not.toContain("A share delivery failed. Whose side was it?");
     expect(html).not.toContain("A separate tool: share delivery");
-    expect(html).toContain('class="proof-grid single"');
   });
 
   it("says when no testnet proof is embedded in the build", () => {
     const html = renderToStaticMarkup(createElement(LiveProof, { reads: null }));
     expect(html).toContain("No Stellar testnet proof is embedded in this build");
-    expect(html).not.toContain("Can a stranger receive the loan receipt?");
+    expect(html).not.toContain("Can the loan receipt go to an unregistered account?");
   });
 });

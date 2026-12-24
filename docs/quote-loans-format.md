@@ -62,11 +62,11 @@ Each ending has exactly these fields:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `fee` | `{ "amount": string, "unit": "USDC" }` | The fee paid to the buyer. `amount` must not be negative. |
-| `daysQuoted` | non-negative integer | Quoted term in days. The fee sentence uses this value. |
-| `daysHeld` | non-negative integer | Days the buyer's USDC was locked, counting each day started. |
+| `fee` | `{ "amount": string, "unit": "USDC" }` | The fee paid to the buyer. `amount` must be 6.00% a year on the reserve for `daysQuoted` days, rounded up to the seventh decimal: `ceil(reserve * 600 * daysQuoted / (10000 * 365))` in the smallest unit of USDC, as `scripts/quote_terms.py` works it out. |
+| `daysQuoted` | positive integer | Quoted term in days. The fee sentence uses this value. |
+| `daysHeld` | positive integer | Days the buyer's USDC was locked, counting each day started: `max(1, ceil(heldSeconds / 86400))`. |
 | `heldSeconds` | non-negative integer | Seconds the buyer's USDC was locked. Q2 would read as a 1-day loan from `daysHeld` although it was open for about a minute. |
-| `feePaid` | `{ "at": ISO time, "txHash": 64-hex string }` | The time and transaction in which the loan opened. The fee is paid in full at the draw. |
+| `feePaid` | `{ "at": ISO time, "txHash": 64-hex string }` | The time and transaction in which the loan opened. The fee is paid in full at the draw. The time must not be after `exportedAt`, and the hash must not appear in another loan. |
 | `net` | object | Net result for each party, keyed by `borrower`, `buyer`, `lenders`, `issuer`, and optionally `stranger`, `bidder` or `cover`. All four required parties must be present. Cash and shares are separate movements and are never valued in `net`. |
 | `valuations` | non-empty array | The net result for each party at one or more named share prices. Each entry has `sharePrice`, `when` and `values`. Q2 has two entries, at `0.90` and `1.00`; the other three have one at `1.00`. Every party in `net` must appear in `values`, and `values[party] = net[party].USDC + net[party].GATED x sharePrice`. The values must sum to zero. |
 | `totals` | object | Sum of the net lines for each unit. Every unit present must sum to exactly `0`. |
@@ -89,9 +89,19 @@ Each `valuations` entry has exactly:
   strings. The parser computes every value from `net` and rejects any mismatch
   or non-zero sum, so a mix of cash and share values cannot hide in the file.
 
+`net` must also be possible for the ending it names:
+
+- `repaid`: the buyer's USDC equals the fee and no shares change hands.
+- `liquidated` and `frozen`: the buyer pays USDC and receives every share the
+  borrower gave up. On `liquidated` a bidder may receive the shares instead.
+- `clawback`: the buyer pays USDC and receives no shares, and the issuer holds
+  every share the borrower gave up.
+- The buyer never pays more than the reserve less the fee, and the lenders may
+  end below zero only on `liquidated`.
+
 `totals` must list exactly the same units as `net` and each value must be
-`"0"` after the amounts add up. A missing ending, an unknown field, a negative
-fee, a wrong unit, a negative or malformed decimal, a valuation that does not
+`"0"` after the amounts add up. A missing ending, an unknown field, a fee
+that does not follow the terms, a wrong unit, a negative or malformed decimal, a valuation that does not
 equal the cash plus shares at its named price, or totals that do not add up
 are rejected.
 
@@ -130,7 +140,7 @@ local test data, not a public testnet run.
       "daysQuoted": 1,
       "daysHeld": 1,
       "heldSeconds": 71,
-      "feePaid": { "at": "2026-12-23T16:44:40Z", "txHash": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
+      "feePaid": { "at": "2026-12-23T11:42:00Z", "txHash": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
       "net": {
         "borrower": { "label": "Borrower", "amounts": { "USDC": "849.8586301", "GATED": "-1000" } },
         "buyer": { "label": "Buyer", "amounts": { "USDC": "-849.8586503", "GATED": "1000" } },
@@ -189,16 +199,17 @@ A complete file also carries the rest of the loan evidence fields (`schemaVersio
 
 ## What the page shows from it
 
-The paid buyer table shows cash and shares as separate movements, never a
+The paid buyer has its own tab, "Paid buyer", at `/app?loan=paid`. The table shows cash and shares as separate movements, never a
 total that already counts the shares. It rounds to two decimals in the table
 and keeps seven decimals in the folded details. The fee sentence uses
 `daysQuoted`, and each ending's `feePaid` time and transaction and
 `heldSeconds` appear in the details. The page also shows the 860 USDC reserve
 from `terms.reserve`, the price fall sentence computed from `terms.sharePrice`
 and `terms.takeoverPrice`: "If the share price falls about 0.6% (to 0.99415 or
-lower), anyone can close the loan and the buyer gets all the shares for the
-debt.", and these three lines from the `valuations`:
+lower), anyone can start an auction and then close the loan. Unless a bidder
+takes them first, the buyer gets all the shares for the debt.", and this
+summary from the `valuations`:
 
-> With shares at 0.90, the buyer is ahead by about 50 USDC. With shares at
-> 1.00, by about 150 USDC. After a take-back, the buyer is down by about
-> 850 USDC.
+> On the liquidated loan, the buyer is ahead by about 50 USDC with shares at
+> 0.90 and ahead by about 150 USDC with shares at 1.00. After a take-back, the
+> buyer is down by about 850 USDC.

@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import fixture from "./fixtures/loan-evidence-local.json";
+import { readFileSync } from "node:fs";
 import { parseLoanEvidenceForBuild } from "./site-build";
 import type { Deployment } from "./deployment";
+
+const manifest = readFileSync(
+  new URL("../../../deployments/release.json", import.meta.url),
+  "utf8",
+);
+const { templates } = JSON.parse(manifest) as {
+  templates: Record<string, { sha256: string }>;
+};
 
 const fixtureContracts = (fixture as { contracts: Record<string, string> })
   .contracts;
@@ -13,6 +22,12 @@ const { fixtureNote: _fixtureNote, ...fixtureWithoutNote } = fixture as Record<
 const relabelledTestnet = {
   ...fixtureWithoutNote,
   network: "testnet",
+  wasmHashes: {
+    note: templates.note!.sha256,
+    governor: templates.poolGovernor!.sha256,
+    cover: templates.cover!.sha256,
+    coveredEscrow: templates.coveredEscrow!.sha256,
+  },
 };
 const testnetJson = JSON.stringify(relabelledTestnet);
 const matchingDeployment: Deployment = {
@@ -98,14 +113,46 @@ describe("loan evidence build guard", () => {
 
   it("accepts complete testnet loan evidence matched to the deployment on a release build", () => {
     expect(
-      parseLoanEvidenceForBuild(testnetJson, true, matchingDeployment),
+      parseLoanEvidenceForBuild(testnetJson, true, matchingDeployment, manifest),
     ).toMatchObject({
       network: "testnet",
       kind: "loan-evidence",
     });
   });
 
-  it("keeps malformed JSON as missing outside release builds", () => {
-    expect(parseLoanEvidenceForBuild("{ not json", false)).toBeNull();
+  it("refuses broken JSON and another market's testnet file in preview builds too", () => {
+    for (const raw of ["", "{ not json", localJson.slice(0, 500)]) {
+      expect(() => parseLoanEvidenceForBuild(raw, false)).toThrow(
+        /loan-evidence\.json is not valid JSON/,
+      );
+    }
+    expect(() =>
+      parseLoanEvidenceForBuild(testnetJson, false, otherDeployment),
+    ).toThrow(/contract pool .* does not match the testnet deployment/);
+    expect(
+      parseLoanEvidenceForBuild(testnetJson, false, matchingDeployment),
+    ).toMatchObject({ network: "testnet" });
+  });
+
+  it("refuses testnet evidence from code that was not released", () => {
+    const other = { ...relabelledTestnet, wasmHashes: fixture.wasmHashes };
+    expect(() =>
+      parseLoanEvidenceForBuild(JSON.stringify(other), true, matchingDeployment, manifest),
+    ).toThrow(/wasm hash note .* is not the released build/);
+    expect(() =>
+      parseLoanEvidenceForBuild(testnetJson, true, matchingDeployment, null),
+    ).toThrow(/release\.json is missing/);
+  });
+
+  it("refuses a file exported after the build", () => {
+    expect(() =>
+      parseLoanEvidenceForBuild(
+        testnetJson,
+        true,
+        matchingDeployment,
+        manifest,
+        Date.parse("2026-12-22T00:00:00Z"),
+      ),
+    ).toThrow(/exported in the future/);
   });
 });

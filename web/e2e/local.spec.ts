@@ -410,7 +410,7 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
     expect(refreshedPriceTx).toMatch(/^[0-9a-f]{64}$/);
 
     await selectLoan(page, loanA);
-    await page.locator(".btn-header").click();
+    await page.locator(".console-refresh").click();
     await expect(page.locator(".loan-detail .auction-live")).toBeVisible({
       timeout: 30_000,
     });
@@ -674,7 +674,7 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
     expect(repayTx).toMatch(/^[0-9a-f]{64}$/);
 
     await selectLoan(page, loanB);
-    await page.locator(".btn-header").click();
+    await page.locator(".console-refresh").click();
     await switchRole(page, "stranger");
     const withdrawButton = page.getByRole("button", {
       name: "Try to withdraw seized NOTE from Blend",
@@ -744,7 +744,7 @@ test("stranger attacks, liquidation settle, two-step redeem, sync, cover-fill se
     expect(await fillAuctionViaCli(loanC, 50)).toMatch(/^[0-9a-f]{64}$/);
 
     await selectLoan(page, loanC);
-    await page.locator(".btn-header").click();
+    await page.locator(".console-refresh").click();
     await expect(page.locator(".loan-detail .auction-live")).toBeVisible({
       timeout: 30_000,
     });
@@ -1032,7 +1032,7 @@ test("guided 20/20/17 preset rehearsal: disposable participants, trustlines, app
   await assertConfirmedLocalTx(mintReceipt);
 
   await switchRole(page, "buyer");
-  await expect(page.locator(".readiness-strip")).toContainText("Origination");
+  await expect(page.locator(".readiness-strip")).toContainText("New loans");
   await expect(page.locator(".readiness-strip")).toContainText("ready");
   await expect(page.locator("#loan-borrower")).toHaveValue(borrowerAddress, {
     timeout: 30_000,

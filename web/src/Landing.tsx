@@ -4,15 +4,16 @@ import {
   embeddedLoanEvidence,
   parseLoanEvidence,
 } from "./lib/loan-evidence";
-import { coveredLoanCount, paidBuyerLoanSentence, publicLoanSentence } from "./lib/loan-count";
-import {
-  sandboxAvailable as embeddedSandboxAvailable,
-  sandboxPath,
-} from "./lib/site-features";
+import { coveredLoanCount } from "./lib/loan-count";
+import { mainLink, proofLink } from "./lib/main-link";
+import { embeddedMarketFile, type MarketFile } from "./lib/market-file";
+import { PAID_EXAMPLE } from "./lib/paid-example";
+import { sandboxAvailable as embeddedSandboxAvailable } from "./lib/site-features";
 import { ms, position, track } from "./motion";
 import LiveProof from "./LiveProof";
 import { LoanProof } from "./components/LoanProof";
 import { PriceHome } from "./components/PricePanel";
+import { priceHomeReady } from "./lib/price-copy";
 import { embeddedPricePanel } from "./lib/price-panel";
 
 function Orbit() {
@@ -189,10 +190,12 @@ export default function Landing({
   evidence,
   loanEvidence,
   sandbox,
+  marketFile = embeddedMarketFile(),
 }: {
   evidence?: unknown;
   loanEvidence?: unknown;
   sandbox?: boolean;
+  marketFile?: MarketFile;
 }) {
   const view =
     evidence === undefined ? parseEvidence(embeddedEvidence()) : parseEvidence(evidence);
@@ -201,130 +204,109 @@ export default function Landing({
   );
   const sandboxReady =
     sandbox === undefined ? embeddedSandboxAvailable() : sandbox;
-  const loanEndingsReady = loanView.available;
-  const publicLoanEvidence =
-    loanView.available &&
-    loanView.evidence !== null &&
-    loanView.evidence.network === "testnet";
-  const counts = coveredLoanCount(loanView, view);
-  const loanCount = counts.publicLoans;
-  const loansHaveRun = loanCount > 0;
-  const publicLoans = publicLoanEvidence || loansHaveRun;
-  const hasPaidLoans =
-    loanView.available && loanView.evidence?.quoteLoans != null;
-  const paidSentence = paidBuyerLoanSentence(
-    counts.paidLoans,
-    loanView.evidence?.network === "testnet",
-  );
+  const { publicLoans } = coveredLoanCount(loanView, view);
+  const paidLoansArePublic =
+    loanView.evidence?.network === "testnet" &&
+    loanView.evidence.quoteLoans !== null;
+  const main = mainLink(loanView, view, sandboxReady);
+  const proof = proofLink(loanView, view);
+  const pricePanel = embeddedPricePanel();
   return (
     <main id="content" tabIndex={-1}>
       <section className="intro">
         <div>
           <h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>
           <p className="intro-lede">
-            Perihelion locks a buyer&apos;s USDC before a Blend loan opens, so
-            that cash can repay the loan if the shares are frozen, taken back,
-            or the borrower defaults.
+            Perihelion locks a buyer&apos;s USDC before a Blend loan opens. If
+            the shares are frozen or taken back, that cash can still repay the
+            loan.
           </p>
           <div className="intro-actions">
-            {loanEndingsReady ? (
-              <a className="launch" href="/app?loan=frozen">
-                See the four loan endings
-              </a>
-            ) : loansHaveRun ? (
-              <a className="launch" href="/status#trace">
-                See the recorded loans
-              </a>
-            ) : (
-              <a className="launch" href="/security#measured">
-                See what is proven
-              </a>
-            )}
+            <a className="launch" href={main.href}>
+              {main.label === "See the test"
+                ? "See the frozen loan test"
+                : main.label}
+            </a>
             {sandboxReady ? (
-              <a className="trace-link" href={sandboxPath()}>
-                Freeze a loan yourself
+              <a className="trace-link" href={proof.href}>
+                {proof.label}
               </a>
             ) : (
               <a className="trace-link" href="#live-proof">
-                Try the live contracts
+                Ask the live contract
               </a>
             )}
           </div>
           <p className="intro-note">
-            {publicLoans
-              ? "Stellar testnet. Test assets, no real money."
-              : "Tested locally against Blend's own code. Parts are live on Stellar testnet; the covered loans there are next. No real money."}
+            {publicLoans > 0
+              ? "Real runs on Stellar testnet. Test assets, no real money."
+              : marketFile === "fresh.json"
+                ? "Live market on Stellar testnet. No covered loan there yet. No real money."
+                : "Parts are live on Stellar testnet. No covered loan there yet. No real money."}
           </p>
         </div>
         <Orbit />
       </section>
 
-      <LoanProof view={loanView} publicLoanCount={loanCount} />
-
-      <section className="chapter compact price-home" id="price">
-        <h2>No price? The covered loan still closes.</h2>
-        <div>
-          <p>
-            When the price feed stops, a plain Blend loan cannot be liquidated
-            until the price returns. A covered loan can still close when it is
-            due, using the cash already locked. Local test, with a price copied
-            from testnet. The plain loan&apos;s borrower can still repay while
-            no auction is running.
-          </p>
-          <PriceHome data={embeddedPricePanel()} />
-          <p className="price-home-more">
-            <a href="/security#price">See all five price events</a>
-          </p>
-        </div>
-      </section>
-
-      <LiveProof showDelivery={false} />
+      <LoanProof
+        view={loanView}
+        publicLoanCount={publicLoans}
+        marketFile={marketFile}
+      />
 
       <section className="chapter compact" id="buyer">
-        <h2>Why would a buyer do this?</h2>
+        <h2>Why would a buyer lock cash?</h2>
         <div>
           <p>
-            For the shares, at a discount. The buyer we have in mind is a
-            dealer already allowed to hold them. In our example the buyer locks
-            1,000 USDC behind an 850 USDC loan and the borrower pays a fee up
-            front. If the borrower repays, the buyer keeps the fee and gets the
-            cash back. If not, the buyer gets 1,000 shares for about 850 USDC.
-            The risk is a take-back: the buyer then loses the cash used, and
-            the fee does not cover it.{" "}
-            {hasPaidLoans
-              ? `The paid-buyer results are in the loan evidence.${paidSentence ? ` ${paidSentence}` : ""}`
-              : "The paid version is tested locally only."}{" "}
-            <a href="/economics">See worked examples</a>
+            To get the shares at a discount. Think of a dealer already allowed
+            to hold them.
           </p>
+          <dl className="deal">
+            <div>
+              <dt>{PAID_EXAMPLE.reserve} USDC</dt>
+              <dd>locked behind an {PAID_EXAMPLE.loan} USDC loan</dd>
+            </div>
+            <div>
+              <dt>{PAID_EXAMPLE.rate} a year</dt>
+              <dd>
+                fee on the {PAID_EXAMPLE.reserve}, paid up front by the borrower
+              </dd>
+            </div>
+            <div>
+              <dt>About {PAID_EXAMPLE.loan} USDC</dt>
+              <dd>
+                for {PAID_EXAMPLE.shares.toLocaleString("en-US")} shares if the
+                borrower does not repay
+              </dd>
+            </div>
+          </dl>
           <p>
-            The borrower pays for speed and for keeping the shares. If the loan
-            is not repaid, the borrower loses them.
+            If the issuer takes the shares back, the buyer loses about{" "}
+            {PAID_EXAMPLE.loan} USDC and the fee does not cover it. For the
+            borrower, a price fall of about 0.6% can cost them the shares.{" "}
+            {paidLoansArePublic ? (
+              <a href="/app?loan=paid">Run on testnet.</a>
+            ) : (
+              "Tested locally."
+            )}{" "}
+            <a href="/economics">Full example</a>
           </p>
         </div>
       </section>
 
-      <section className="chapter compact" id="tests">
-        <h2>Where the detail is</h2>
-        <div>
+      {pricePanel && priceHomeReady(pricePanel) ? (
+        <section className="chapter compact wide" id="price">
+          <h2>No price? The covered loan still closes.</h2>
+          <p>Local test: two equal loans, same shares and price feed.</p>
+          <PriceHome />
           <p>
-            Local tests check repayment, frozen and taken-back shares, isolated
-            losses and redemption limits.{" "}
-            <a href="/security">See what the tests prove</a>
+            Before the due date, a covered loan needs a price too.{" "}
+            <a href="/security#price">All five price tests</a>
           </p>
-          <p>
-            {loansHaveRun
-              ? `${publicLoanSentence(loanCount)} Every transaction is public.`
-              : "The lending pool, receipt contract and share delivery tool are on Stellar testnet. Four covered loans are next."}{" "}
-            <a href="/status">See testnet status</a>. Seven issuers checked,
-            and how much reaches Blend.{" "}
-            <a href="/market#authorization">See the market and the sources</a>.{" "}
-            <a href="/security#price">
-              What happens to each loan when the price feed stops
-            </a>
-            .
-          </p>
-        </div>
-      </section>
+        </section>
+      ) : null}
+
+      <LiveProof showDelivery={false} />
     </main>
   );
 }

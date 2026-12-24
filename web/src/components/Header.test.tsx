@@ -12,7 +12,8 @@ describe("header network switch", () => {
         localAvailable: false,
       }),
     );
-    expect(hosted).toContain("Testnet");
+    expect(hosted).not.toContain("network-switch");
+    expect(hosted).toContain("Stellar Testnet");
     expect(hosted).not.toContain(">Local<");
 
     const local = renderToStaticMarkup(

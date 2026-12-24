@@ -1,21 +1,25 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { availableRoutes, pages, type Article, type Route } from "./routes";
+import {
+  availableRoutes,
+  pages,
+  routes,
+  type Article,
+  type Route,
+} from "./routes";
 import { LogoMark } from "./components/icons";
 import { sandboxAvailable } from "./lib/site-features";
-import { loanEvidenceHref } from "./lib/loan-evidence";
+import { embeddedEvidence, parseEvidence } from "./lib/evidence";
+import {
+  embeddedLoanEvidence,
+  loanEvidenceHref,
+  parseLoanEvidence,
+} from "./lib/loan-evidence";
+import { mainLink } from "./lib/main-link";
 import { Inline } from "./Inline";
 import "./landing.css";
 
 function sourceRepoUrl(): string {
   return typeof __SITE_REPO_URL__ === "string" ? __SITE_REPO_URL__ : "";
-}
-
-export function Launch() {
-  return (
-    <a className="launch" href="/app?network=testnet">
-      Open app
-    </a>
-  );
 }
 
 function Reader({ route, children }: { route: Article; children: ReactNode }) {
@@ -109,8 +113,7 @@ const MAIN_MENU_ORDER = [
 ] as const;
 
 function navLinks(sandbox: boolean): NavLink[] {
-  const routes = availableRoutes(sandbox);
-  const routeLinks = Object.entries(routes)
+  const routeLinks = Object.entries(availableRoutes(sandbox))
     .filter(([url]) => url !== "/app" && url !== "/")
     .map(([url, [label]]) => ({ href: url, label }));
   const evidence: NavLink = {
@@ -119,9 +122,7 @@ function navLinks(sandbox: boolean): NavLink[] {
   };
   const all: NavLink[] = [evidence, ...routeLinks];
   const orderKey = (href: string) =>
-    href === "/app?loan=frozen" ||
-    href === "/security" ||
-    href === "/security#measured"
+    href === "/app?loan=frozen" || href === "/security#measured"
       ? "loan-evidence"
       : href;
   const order = new Map<string, number>(
@@ -177,7 +178,12 @@ export function Site({
     };
   }, []);
   const links = navLinks(sandbox);
-  const menuLinks = links.slice(0, 6);
+  const main = mainLink(
+    parseLoanEvidence(embeddedLoanEvidence()),
+    parseEvidence(embeddedEvidence()),
+    sandbox,
+  );
+  const menuLinks = links.filter(({ href }) => href !== main.href).slice(0, 6);
   const current = (href: string) => route === href;
   return (
     <>
@@ -227,7 +233,9 @@ export function Site({
               </a>
             ))}
           </div>
-          <Launch />
+          <a className="launch" href={main.href}>
+            {main.label}
+          </a>
         </nav>
       </header>
       {route && route !== "/" ? (
@@ -249,6 +257,7 @@ export function Site({
             {label}
           </a>
         ))}
+        <a href="/app?network=testnet">{routes["/app"][0]}</a>
         {sourceRepoUrl() ? (
           <a href={sourceRepoUrl()}>Source</a>
         ) : null}

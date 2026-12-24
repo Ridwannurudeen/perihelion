@@ -12,7 +12,7 @@ export const pages = {
   "/economics": [
     "Economics",
     "Buyer economics",
-    "A buyer earns no pool interest on the reserve. See what comes back in USDC and shares when a loan is repaid or settled.",
+    "What the buyer pays, earns and can lose on one loan.",
   ],
   "/market": [
     "Market",
@@ -27,7 +27,7 @@ export const pages = {
   "/status": [
     "Status",
     "Testnet status",
-    "What is on Stellar testnet today, the recorded transactions, and the plan for the four covered loans.",
+    "Recorded transactions and current state on Stellar testnet.",
   ],
 } as const;
 
@@ -47,7 +47,7 @@ export const routes = {
   ],
   ...pages,
   "/app": [
-    "Open app",
+    "Loan console",
     "Loan console",
     "Explore covered loans and share delivery on Stellar testnet or a local network.",
   ],

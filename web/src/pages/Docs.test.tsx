@@ -72,6 +72,14 @@ describe("docs addresses", () => {
     expect(html).toContain(
       `href="https://stellar.expert/explorer/testnet/contract/${NEW_POOL}"`,
     );
+    const unread = renderToStaticMarkup(
+      createElement(Docs, { rawDeployment: withGovernor }),
+    );
+    expect(unread).not.toContain("planned address, not deployed yet");
+    expect(unread.match(/not checked/g)).toHaveLength(2);
+    expect(unread).toContain(
+      `href="https://stellar.expert/explorer/testnet/contract/${withGovernor.contracts.cover}"`,
+    );
     const live = renderToStaticMarkup(
       createElement(Docs, {
         rawDeployment: withGovernor,
@@ -79,6 +87,7 @@ describe("docs addresses", () => {
       }),
     );
     expect(live).not.toContain("planned address, not deployed yet");
+    expect(live).not.toContain("not checked");
     expect(live).toContain(
       `href="https://stellar.expert/explorer/testnet/contract/${withGovernor.contracts.cover}"`,
     );

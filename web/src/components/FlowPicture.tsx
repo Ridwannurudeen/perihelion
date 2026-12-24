@@ -4,7 +4,7 @@ export function FlowPicture() {
       <svg
         role="img"
         aria-label="The buyer locks USDC in the loan escrow. The borrower puts the shares in the same escrow. The escrow gives Blend a receipt for the shares and Blend lends USDC to the borrower. The issuer approves, freezes or takes back the shares in the escrow."
-        viewBox="0 0 720 300"
+        viewBox="0 0 720 380"
         width="100%"
       >
         <defs>
@@ -20,46 +20,47 @@ export function FlowPicture() {
             <path d="M0 0L10 5L0 10z" fill="#605b54" />
           </marker>
         </defs>
-        <g
-          fill="#f3efe6"
-          stroke="#201e1b"
-          strokeWidth="1.5"
-          textAnchor="middle"
-          fontSize="15"
-        >
-          <rect x="20" y="30" width="150" height="60" rx="12" />
-          <rect x="20" y="210" width="150" height="60" rx="12" />
-          <rect x="285" y="120" width="150" height="60" rx="12" />
-          <rect x="550" y="120" width="150" height="60" rx="12" />
-          <rect x="550" y="30" width="150" height="60" rx="12" />
+        <g fill="#f3efe6" stroke="#201e1b" strokeWidth="1.5">
+          <rect x="10" y="20" width="150" height="60" rx="12" />
+          <rect x="285" y="20" width="150" height="60" rx="12" />
+          <rect x="285" y="160" width="150" height="60" rx="12" />
+          <rect x="560" y="160" width="150" height="60" rx="12" />
+          <rect x="10" y="300" width="150" height="60" rx="12" />
         </g>
-        <g fill="#201e1b" textAnchor="middle" fontSize="16" fontWeight="600">
-          <text x="95" y="66">Buyer</text>
-          <text x="95" y="246">Borrower</text>
-          <text x="360" y="156">Escrow</text>
-          <text x="625" y="156">Blend pool</text>
-          <text x="625" y="66">Issuer</text>
+        <g fill="#201e1b" textAnchor="middle" fontSize="19" fontWeight="600">
+          <text x="85" y="57">Buyer</text>
+          <text x="360" y="57">Issuer</text>
+          <text x="360" y="197">Escrow</text>
+          <text x="635" y="197">Blend pool</text>
+          <text x="85" y="337">Borrower</text>
         </g>
         <g
           fill="none"
           stroke="#605b54"
-          strokeWidth="1.6"
+          strokeWidth="1.8"
           markerEnd="url(#flow-arrow)"
         >
-          <path d="M170 60C220 60 235 120 285 140" />
-          <path d="M170 240C220 240 235 180 285 162" />
-          <path d="M435 150H548" />
-          <path d="M548 170C500 205 230 205 172 246" />
-          <path d="M625 90C625 105 500 105 435 135" />
+          <path d="M85 80V175H283" />
+          <path d="M85 300V205H283" />
+          <path d="M360 80V158" />
+          <path d="M435 190H558" />
+          <path d="M635 220V330H162" />
         </g>
-        <g fill="#605b54" fontSize="12.5" textAnchor="middle">
-          <text x="205" y="88">USDC reserve</text>
-          <text x="205" y="238">shares</text>
-          <text x="492" y="140">receipt (NOTE)</text>
-          <text x="360" y="206">USDC loan</text>
-          <text x="535" y="103">approve, freeze, take back</text>
+        <g fill="#605b54" fontSize="18">
+          <text x="97" y="163">cash, locked first</text>
+          <text x="97" y="232">shares</text>
+          <text x="372" y="125">can freeze or take back</text>
+          <text x="497" y="178" textAnchor="middle">receipt</text>
+          <text x="398" y="318" textAnchor="middle">USDC loan</text>
         </g>
       </svg>
+      <ol className="flow-list">
+        <li>The buyer locks cash in the escrow.</li>
+        <li>The borrower puts in the shares.</li>
+        <li>The escrow gives Blend a receipt.</li>
+        <li>Blend lends USDC to the borrower.</li>
+        <li>The issuer can freeze or take back the shares.</li>
+      </ol>
       <figcaption>
         The buyer&apos;s USDC and the borrower&apos;s shares stay in the escrow.
         Blend holds only a receipt for the shares, and the issuer controls who

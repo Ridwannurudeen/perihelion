@@ -68,8 +68,9 @@ lists every route explicitly and has no catch-all rewrite. The `/try` judge
 sandbox is built only when `src/sandbox/Sandbox.tsx`, its stylesheet and its market
 data file (`market.testnet.json` for release builds, or `market.local.json` for
 local builds) exist; until then no `/try` page or link is published. The site
-has one main menu with at most six entries, including Loan evidence; the rest
-of the routes link from the footer, and each share image is labelled with its
+has one main menu with at most six entries; the black header button leads to the
+loan evidence and is not repeated in the menu, the rest of the routes link from
+the footer, and each share image is labelled with its
 page heading.
 
 Fixture builds for visual review only live in `web/test-fixtures/`.
@@ -172,7 +173,8 @@ build` copies whichever files exist into `dist/deployments/`; if neither exists
 the build prints a warning and the built app shows the not-deployed state.
 
 A release build (`RELEASE_BUILD=1` or `CF_PAGES=1`) also fails on evidence that
-does not pass the schema, a missing or invalid `testnet.json` (or `fresh.json` with `MARKET=fresh`), a
+does not pass the schema, a missing or invalid `testnet.json` (or `fresh.json` with `MARKET=fresh`), both
+market files without `MARKET=fresh` or `MARKET=testnet`, a
 `title-history.json` that exists but does not parse, or any non-empty
 `RELEASE_BUILD` value other than `1`.
 

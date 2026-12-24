@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { formatOraclePrice } from "./format";
 import type { Deployment } from "./deployment";
 import { parseEvidence } from "./evidence";
+import { parseLoanEvidence } from "./loan-evidence";
+import loanEvidenceFixture from "./fixtures/loan-evidence-local.json";
 import {
   deriveMarketReadiness,
   formatShortDate,
@@ -255,6 +257,23 @@ describe("market readiness states", () => {
     expect(partial.authorization).toBe("not-authorized");
     expect(partial.origination.ready).toBe(false);
     expect(partial.nextCondition).toBe("Pool governor is not deployed");
+  });
+
+  it("counts the demo as recorded from public loan evidence, never from a local file", () => {
+    const demo = (raw: unknown) =>
+      deriveMarketReadiness({
+        deployment: DEPLOYMENT,
+        overview: null,
+        market: null,
+        loanEvidence: parseLoanEvidence(raw),
+      }).demo;
+    const { fixtureNote: _note, ...withoutNote } = loanEvidenceFixture;
+    expect(demo({ ...withoutNote, network: "testnet" })).toEqual({
+      status: "recorded",
+      detail: "4 covered loans have run on Stellar testnet.",
+    });
+    expect(demo(loanEvidenceFixture).status).toBe("pending");
+    expect(demo(null).status).toBe("pending");
   });
 
   it("marks an operational market ready and keeps unknown reads unknown", () => {

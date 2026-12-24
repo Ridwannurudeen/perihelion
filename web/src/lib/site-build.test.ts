@@ -152,11 +152,15 @@ describe("release build inputs", () => {
     expect(marketFileForBuild(undefined, both)).toBe("testnet.json");
     expect(marketFileForBuild("", both)).toBe("testnet.json");
     expect(marketFileForBuild("fresh", both)).toBe("fresh.json");
+    expect(marketFileForBuild("testnet", both, true)).toBe("testnet.json");
+    expect(marketFileForBuild("fresh", both, true)).toBe("fresh.json");
+    expect(() => marketFileForBuild("", both, true)).toThrow(/Both markets exist/);
+    expect(marketFileForBuild("", (file) => file === "testnet.json", true)).toBe("testnet.json");
     expect(marketFileForBuild(undefined, (file) => file === "fresh.json")).toBe("fresh.json");
     expect(marketFileForBuild(undefined, () => false)).toBe("testnet.json");
     expect(marketFileForBuild("fresh", (file) => file === "testnet.json")).toBe("fresh.json");
-    for (const market of ["Fresh", "testnet", "old"]) {
-      expect(() => marketFileForBuild(market, both)).toThrow(/MARKET must be empty or fresh/);
+    for (const market of ["Fresh", "Testnet", "old"]) {
+      expect(() => marketFileForBuild(market, both)).toThrow(/MARKET must be empty, fresh or testnet/);
     }
     expect(() => testnetDeploymentForBuild(null, true, "fresh.json")).toThrow(
       /deployments\/fresh\.json is not ready for a release build: the file is missing/,

@@ -412,7 +412,7 @@ export function LiquidatorPanel({ ctx }: { ctx: ConsoleContext }) {
       <form className="action-card" onSubmit={handleRegister} title="cover.register_redeemer">
         <div className="action-head">
           <div>
-            <div className="eyebrow">Outsider · redeemer gate</div>
+            <div className="eyebrow">Outsider · redeemer approval</div>
             <h3>Register as a redeemer</h3>
           </div>
         </div>

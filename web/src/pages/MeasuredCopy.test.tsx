@@ -8,7 +8,6 @@ import Economics from "./Economics";
 
 const pages = [
   ["how-it-works", How],
-  ["market", Market],
   ["security", Security],
   ["economics", Economics],
 ] as const;
@@ -56,13 +55,11 @@ describe("freeze comparison copy", () => {
 describe("settle rule copy matches the frozen contracts", () => {
   const settleRule = "a liquidation auction is live, the loan matures, or the loan has no debt left";
 
-  it("names the settle rule on How, Security and Market", () => {
+  it("names the settle rule on How and Security", () => {
     const how = renderToStaticMarkup(createElement(How));
     expect(how).toContain(settleRule);
     const security = renderToStaticMarkup(createElement(Security));
     expect(security).toContain(`once ${settleRule}`);
-    const market = renderToStaticMarkup(createElement(Market));
-    expect(market).toContain(settleRule);
   });
 
   it("explains the whole max top-up pull, the 200-ledger fill age and the borrower leftover", () => {
@@ -97,7 +94,7 @@ describe("market comparison and first customer copy", () => {
   it("opens the market page with the comparison paragraph and says what is new once", () => {
     const html = renderToStaticMarkup(createElement(Market));
     expect(html).toContain(
-      "A cash-secured put is an old idea. We attach one to a single Blend loan. Three things follow: the lender is an ordinary Blend pool with unchanged code, the issuer never has to approve that pool, and the loan can close while the shares are frozen.",
+      "A cash-secured put is an old idea. We attach one to a single Blend loan. Three things follow: the lender is an ordinary Blend pool with unchanged code, the issuer never has to approve that pool, and the loan can close when due, even with the shares frozen.",
     );
     expect(html).toContain(
       "The closest design we found is Stayput. It also locks a buyer&#x27;s cash first, but on its own contracts, and its lender bears a take-back.",

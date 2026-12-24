@@ -188,7 +188,7 @@ export function ReadinessStrip({ readiness }: { readiness: MarketReadiness }) {
         </strong>
       </div>
       <div className="readiness-item">
-        <span className="eyebrow">Origination</span>
+        <span className="eyebrow">New loans</span>
         <strong
           className={`readiness-value ${
             readiness.origination.ready ? "state-ready" : "state-blocked"

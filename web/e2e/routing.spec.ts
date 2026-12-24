@@ -59,9 +59,9 @@ test("landing stays independent of the console and accepts legacy tab links", as
   });
   await page.goto("/");
   await expect(page.locator(".live-proof")).toBeVisible();
-  await page.locator("#tests a").first().click();
+  await page.locator("#price a").first().click();
   await expect(page.locator("main.reader h1")).toHaveText("Security");
-  await expect(page.locator("#scope")).toBeVisible();
+  await expect(page.locator("#price")).toBeVisible();
   await page.goBack();
   await expect(page.locator(".live-proof")).toBeVisible();
   expect(
@@ -87,8 +87,8 @@ test("proof buttons keep focus with aria-disabled and Try again returns focus", 
     await route.fulfill({ status: 502, body: "bad gateway" }).catch(() => undefined);
   });
   await page.goto("/");
-  const question = page.locator(".proof-card").first().locator(".proof-btn").first();
-  await expect(question).toHaveText("Send one to a stranger");
+  const question = page.locator("#live-proof .proof-btn").first();
+  await expect(question).toHaveText("Try to send it");
   await question.focus();
   await page.keyboard.press("Enter");
   await expect(page.locator(".proof-pending")).toHaveText("Asking testnet…");
@@ -257,13 +257,12 @@ test("phone menu opens and closes with keyboard and touch", async ({ browser }) 
   await expect(menuBox).toBeHidden();
   const links = await menuBox.locator("a").count();
   expect(links).toBeLessThanOrEqual(6);
-  expect(
-    await menuBox.locator("a", { hasText: "Loan evidence" }).count(),
-  ).toBe(1);
-  const evidenceHref = await menuBox
-    .locator("a", { hasText: "Loan evidence" })
-    .getAttribute("href");
-  expect(evidenceHref).toMatch(/^(\/app\?loan=frozen|\/security#measured)$/);
+  // The black header button carries the main link, so the menu does not repeat it.
+  await expect(menuBox.locator('a[href="/security#measured"]')).toHaveCount(0);
+  await expect(page.locator("header a.launch")).toHaveAttribute(
+    "href",
+    /^\/(app\?loan=frozen|security#measured)$/,
+  );
   await context.close();
 });
 
@@ -283,7 +282,7 @@ test("public pages stay usable when testnet and the deployment file do not answe
   );
   await expect(page.locator("#proof")).toBeVisible();
   await expect(page.locator(".limits-panel")).toBeVisible();
-  const question = page.locator(".proof-card .proof-btn").first();
+  const question = page.locator("#live-proof .proof-btn").first();
   await question.click();
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   await page.goto("/status");
@@ -292,6 +291,25 @@ test("public pages stay usable when testnet and the deployment file do not answe
   await page.goto("/docs");
   await expect(page.locator("main.reader h1")).toHaveText("Developer docs");
   await expect(page.locator("#addresses")).toBeVisible();
+});
+
+test("the price table keeps its columns apart on a wide screen", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  for (const path of ["/", "/security"]) {
+    await page.goto(path);
+    const row = page.locator("#price .price-table tbody tr").first();
+    await expect(row).toBeVisible();
+    const [plain, covered] = await row
+      .locator("td")
+      .evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect()));
+    expect(covered!.left, path).toBeGreaterThanOrEqual(plain!.right);
+    expect(covered!.top, path).toBe(plain!.top);
+  }
+});
+
+test("a link to one group of tests opens it", async ({ page }) => {
+  await page.goto("/security#redemption");
+  await expect(page.locator("details#redemption")).toHaveAttribute("open", "");
 });
 
 test("status and market tables do not scroll the page sideways on a phone", async ({

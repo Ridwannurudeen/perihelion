@@ -22,7 +22,7 @@ describe("marketing skip link", () => {
     expect(html).toMatch(/<main class="reader"[^>]*id="content"/);
   });
 
-  it("has one menu with Loan evidence and at most six entries, and the rest in the footer", () => {
+  it("has one menu of at most six entries, one black button for the best proof, and the rest in the footer", () => {
     for (const route of ["/", "/security", "/docs", "/status"] as const) {
       const html = renderToStaticMarkup(
         createElement(Site, {
@@ -33,12 +33,13 @@ describe("marketing skip link", () => {
       expect(html).not.toContain('aria-label="Key pages"');
       expect(html).not.toContain("quick-links");
       const menu = html.match(/<div id="menu"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
-      expect(menu).toContain(">Loan evidence</a>");
-      expect(menu).toContain('href="/security#measured"');
+      expect(menu).not.toContain('href="/security#measured"');
+      expect(html).toContain(
+        '<a class="launch" href="/security#measured">See the test</a>',
+      );
+      expect(html).toContain('href="/app?network=testnet"');
       expect(menu).not.toContain("/app?loan=frozen");
-      expect(menu).not.toContain('href="/status"');
       expect((menu.match(/<a /g) ?? []).length).toBeLessThanOrEqual(6);
-      expect(html).toContain('href="/security#measured"');
       expect(html).toContain('href="/security"');
       expect(html).toContain('href="/docs"');
       expect(html).toContain('href="/status"');
@@ -72,8 +73,10 @@ describe("marketing skip link", () => {
       }),
     );
     expect(shown).toContain('href="/try"');
-    expect(shown).toContain(">Try it</a>");
+    expect(shown).toContain('<a class="launch" href="/try">Freeze a loan yourself</a>');
     const menu = shown.match(/<div id="menu"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
-    expect((menu.match(/<a /g) ?? []).length).toBe(6);
+    expect(menu).not.toContain('href="/try"');
+    expect(menu).toContain('href="/security#measured"');
+    expect((menu.match(/<a /g) ?? []).length).toBeLessThanOrEqual(6);
   });
 });

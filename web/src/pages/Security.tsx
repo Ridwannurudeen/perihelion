@@ -1,10 +1,11 @@
+import { useLayoutEffect } from "react";
 import { embeddedEvidence, parseEvidence } from "../lib/evidence";
 import { embeddedLoanEvidence, parseLoanEvidence } from "../lib/loan-evidence";
 import { embeddedPricePanel } from "../lib/price-panel";
 import { coveredLoanCount } from "../lib/loan-count";
 import { PricePanel } from "../components/PricePanel";
 import { PriceReference } from "../feed/PriceReference";
-import { FlowPicture } from "../components/FlowPicture";
+import { embeddedMarketFile, type MarketFile } from "../lib/market-file";
 
 export const guarantees = [
   {
@@ -45,7 +46,7 @@ export const guarantees = [
       ],
       [
         "settle_succeeds_with_cover_deauthorized",
-        "A revoked cover cannot block settlement. Orphan backing stays reserved until a later sync.",
+        "A revoked cover cannot block settlement. Backing for left-over NOTE stays reserved until a later sync.",
       ],
       [
         "settle_succeeds_with_escrow_deauthorized",
@@ -85,7 +86,7 @@ export const guarantees = [
         "note_unborrowable_with_zero_l_factor_alone",
         "A zero borrowing factor alone stops borrowing, even with permissive utilization limits.",
       ],
-      ["dust_note_borrow_fails", "Even a one-stroop NOTE loan fails."],
+      ["dust_note_borrow_fails", "Even a loan of 0.0000001 NOTE fails."],
       [
         "open_loan_rejects_borrowable_note_reserve",
         "The cover checks that NOTE cannot be borrowed before moving the buyer’s USDC.",
@@ -158,7 +159,7 @@ export const guarantees = [
       ],
       [
         "bad_debt_settle_pulls_topup_before_filling_a_bid_above_cash",
-        "The escrow collects a required top-up before filling a bid above its cash. A limit one stroop too low leaves the loan open.",
+        "The escrow collects a required top-up before filling a bid above its cash. A limit 0.0000001 USDC too low leaves the loan open.",
       ],
     ],
   },
@@ -168,7 +169,7 @@ export const guarantees = [
     tests: [
       [
         "orphaned_note_redeems_from_shared_pool",
-        "An approved, registered holder can redeem orphaned NOTE at the shared pool rate.",
+        "An approved, registered holder can redeem left-over NOTE at the shared pool rate.",
       ],
       [
         "redeem_cannot_drain_unsettled_backing",
@@ -176,7 +177,7 @@ export const guarantees = [
       ],
       [
         "open_loan_orphans_join_pool_before_settlement",
-        "An open loan can pool its orphaned NOTE before settlement. After sync, both tested holders share the loss in either redemption order.",
+        "An open loan can pool its left-over NOTE before settlement. After sync, both tested holders share the loss in either redemption order.",
       ],
       [
         "sync_orphans_is_idempotent",
@@ -188,11 +189,11 @@ export const guarantees = [
       ],
       [
         "pool_orphans_and_sync_orphans_auth",
-        "Anyone may trigger a sync, but only a registered escrow can authorize pooling its orphans.",
+        "Anyone may trigger a sync, but only a registered escrow can authorize pooling its left-over NOTE.",
       ],
       [
         "pool_orphans_cap_boundaries_authorized",
-        "One orphan above the escrow’s count is rejected without moving accounting. The exact count is accepted, and an impaired escrow pools its orphans with zero GATED backing.",
+        "One unit of left-over NOTE above the escrow’s count is rejected without moving accounting. The exact count is accepted, and an impaired escrow pools its left-over NOTE with zero GATED backing.",
       ],
       [
         "clawback_loss_is_shared_pro_rata",
@@ -248,203 +249,186 @@ export const guarantees = [
   },
 ];
 
-export default function Security() {
+const results = [
+  [
+    "The issuer freezes the shares",
+    "The covered loan closed from the buyer's cash. Our own direct loan could not be closed by another account during the freeze.",
+  ],
+  [
+    "The issuer takes the shares back",
+    "The lenders were repaid. The buyer lost the cash used.",
+  ],
+  ["One loan goes bad", "Other loans kept their own cash and shares."],
+  [
+    "Shares of a covered loan inside Blend",
+    "None, at every step we checked.",
+  ],
+  ["Late auction", "Unpaid debt can move to Blend's safety fund."],
+] as const;
+
+/** Opens the folded list that holds the test or group named in the address. */
+function useOpenLinkedFold(): void {
+  useLayoutEffect(() => {
+    const open = () => {
+      document
+        .getElementById(location.hash.slice(1))
+        ?.closest("details")
+        ?.setAttribute("open", "");
+    };
+    open();
+    window.addEventListener("hashchange", open);
+    return () => window.removeEventListener("hashchange", open);
+  }, []);
+}
+
+export default function Security({
+  marketFile = embeddedMarketFile(),
+  loanEvidence = embeddedLoanEvidence(),
+}: {
+  marketFile?: MarketFile;
+  loanEvidence?: unknown;
+}) {
+  useOpenLinkedFold();
+  const { publicLoans } = coveredLoanCount(
+    parseLoanEvidence(loanEvidence),
+    parseEvidence(embeddedEvidence()),
+  );
+  const controllerState =
+    marketFile === "fresh.json"
+      ? `The current build runs on our testnet market and has approved the real cover.${publicLoans > 0 ? "" : " No covered loan has used it there yet."}`
+      : "Its testnet run used a stand-in cover; the real cover was tested locally.";
   return (
     <>
-      <section id="scope">
-        <h2>The five parties</h2>
-        <FlowPicture />
+      <section id="measured">
+        <h2>What we tested</h2>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">What we tested</th>
+              <th scope="col">Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            {results.map(([tested, result]) => (
+              <tr key={tested}>
+                <th scope="row">{tested}</th>
+                <td>{result}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
         <p>
-          This page covers the contracts and the local tests. The test names
-          below run against Blend&apos;s pinned, unmodified v2 contracts, part
-          of 264 tests against Blend&apos;s own contract files. They cover
-          specific scenarios and cannot establish how every market or issuer
-          will behave.
-        </p>
-        <p>
-          The loan closes from the cash when it is due or in liquidation, not
-          at the moment of the freeze. The paid buyer uses a separate contract
-          from the core loan.
+          Local tests against Blend&apos;s own, unchanged contract code: 291 of
+          them. Our direct loan is our own contract, not a plain Blend position.
+          The borrower of a frozen covered loan can still repay.
         </p>
         <p className="page-caveats">
-          This is a test: test assets, a mock price, and every account is ours.
-          No outside audit has been done; two reviews were run by AI agents. No
-          real issuer, buyer or lender has joined.
+          Test assets, a mock price, and our own accounts. No outside audit; two
+          reviews by AI agents. <a href="/how-it-works">How the loan works</a>
         </p>
-      </section>
-      <section id="measured">
-        <h2>What local tests measured</h2>
-        <p>
-          These are local tests against Blend v2&apos;s pinned wasm, not
-          testnet results.
-        </p>
-        <div className="trace-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Local test</th>
-                <th scope="col">Measured result</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row">Issuer freezes the shares</th>
-                <td>
-                  In{" "}
-                  <code>experiment_a_normal_settlement_matched_direct_and_covered</code>{" "}
-                  and{" "}
-                  <code>experiment_a_frozen_escrow_settlement_and_recovery</code>{" "}
-                  (<code>gates/src/audit.rs</code>), both markets settle to zero
-                  debt and the buyer recovers 149.9995728 USDC and 1,000 GATED.
-                  With the escrow deauthorized on GATED, the borrower could
-                  still repay the covered loan after the issuer revoked the
-                  escrow&apos;s share approval (
-                  <code>repay_succeeds_with_escrow_deauthorized</code>). In our
-                  direct-loan version (our own escrow, not a plain Blend
-                  position), an outsider could not close it while the freeze
-                  lasted: the close failed and debt stayed <code>Open</code>{" "}
-                  with 1,000 raw GATED in Blend. The covered loan closed from
-                  the buyer&apos;s cash while the issuer kept the 1,000 GATED in
-                  escrow; after approval was restored, both paid the buyer
-                  149.9995728 USDC and 1,000 GATED.
-                </td>
-              </tr>
-              <tr>
-                <th scope="row">Liquidation timing</th>
-                <td>
-                  Prompt or delayed no-fill closes leave backstop liability
-                  unchanged. After a 99% outside fill, a delayed settlement
-                  carries 429.2502158 USDC debt; the buyer spends 4.2500022 USDC
-                  and receives 995.7499978 USDC plus 10 GATED, the bidder owes
-                  420.7502115 USDC, repays it and redeems 990 GATED, and
-                  backstop liability changes by +4,250,000,000 debt units. On
-                  the full-reserve loan, 0 and 4,271-stroop top-ups fail{" "}
-                  <code>TopupTooLow</code> against the 4,272-stroop (0.0004272
-                  USDC) shortfall, while 4,272 stroops succeeds. On an on-ice or
-                  frozen pool, age 300 fails <code>AuctionDecaying</code> and
-                  age 500 succeeds with the buyer spending 850.0007111 USDC and
-                  no backstop change.
-                </td>
-              </tr>
-              <tr>
-                <th scope="row">Shares stay out of Blend</th>
-                <td>
-                  The pool is never authorized for GATED and holds 0 raw GATED
-                  at every checked stage (
-                  <code>experiment_c_pool_never_authorized_for_gated</code>). In{" "}
-                  <code>experiment_d_matched_auction_positions_and_approval_paths</code>
-                  , both bidders hold 1,000 tokens each, with 425.0002136 USDC
-                  debt and an extra 100 USDC borrow. After both repay, restricted
-                  withdrawal fails before approval; covered registration fails
-                  before issuer approval (<code>CoverError::NotAuthorized</code>
-                  ); direct delivery needs only issuer approval, and covered
-                  delivery needs registration, withdrawal, a request, the
-                  17,280-ledger delay and completion. Final bidder GATED is
-                  1,000 in both.
-                </td>
-              </tr>
-              <tr>
-                <th scope="row">Maturity and leftovers</th>
-                <td>
-                  The direct loan settles at exact maturity and fails{" "}
-                  <code>NotSettleable</code> one second earlier (
-                  <code>stranger_settles_intact_direct_escrow_at_exact_maturity_and_buyer_claims_both</code>
-                  ). A debt-free loan can settle before maturity and leftover
-                  GATED is reserved for the borrower (
-                  <code>stranger_settles_zero_debt_with_collateral_left_before_maturity</code>
-                  ,{" "}
-                  <code>debt_free_leftover_gated_belongs_to_borrower_after_maturity</code>
-                  ).
-                </td>
-              </tr>
-              <tr>
-                <th scope="row">Mixed fill and funding</th>
-                <td>
-                  <code>funded_mixed_fill_settles_and_reconciles_cash</code> (
-                  <code>gates/src/pool_status.rs</code>) shows zero and{" "}
-                  <code>shortfall - 1</code> top-ups fail{" "}
-                  <code>TopupTooLow</code>, exact funding succeeds, USDC nets to
-                  0 and GATED is conserved at 1,000.
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <details className="fold">
+          <summary>Exact amounts and test names</summary>
+          <div className="trace-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Local test</th>
+                  <th scope="col">Measured result</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Issuer freezes the shares</th>
+                  <td>
+                    In{" "}
+                    <code>experiment_a_normal_settlement_matched_direct_and_covered</code>{" "}
+                    and{" "}
+                    <code>experiment_a_frozen_escrow_settlement_and_recovery</code>{" "}
+                    (<code>gates/src/audit.rs</code>), both markets settle to zero
+                    debt and the buyer recovers 149.9995728 USDC and 1,000 GATED.
+                    With the escrow deauthorized on GATED, the borrower could
+                    still repay the covered loan after the issuer revoked the
+                    escrow&apos;s share approval (
+                    <code>repay_succeeds_with_escrow_deauthorized</code>). In our
+                    direct-loan version (our own escrow, not a plain Blend
+                    position), an outsider could not close it while the freeze
+                    lasted: the close failed and debt stayed <code>Open</code>{" "}
+                    with 1,000 raw GATED in Blend. The covered loan closed from
+                    the buyer&apos;s cash while the issuer kept the 1,000 GATED in
+                    escrow; after approval was restored, both paid the buyer
+                    149.9995728 USDC and 1,000 GATED.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Liquidation timing</th>
+                  <td>
+                    Prompt or delayed no-fill closes leave backstop liability
+                    unchanged. After a 99% outside fill, a delayed settlement
+                    carries 429.2502158 USDC debt; the buyer spends 4.2500022 USDC
+                    and receives 995.7499978 USDC plus 10 GATED, the bidder owes
+                    420.7502115 USDC, repays it and redeems 990 GATED, and
+                    backstop liability changes by +4,250,000,000 debt units. On
+                    the full-reserve loan, top-ups of 0 and 0.0004271 USDC fail{" "}
+                    <code>TopupTooLow</code> against the 0.0004272
+                    USDC shortfall, while 0.0004272 USDC succeeds. On a stopped (on-ice) or
+                    frozen pool, age 300 fails <code>AuctionDecaying</code> and
+                    age 500 succeeds with the buyer spending 850.0007111 USDC and
+                    no backstop change.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Shares stay out of Blend</th>
+                  <td>
+                    The pool is never authorized for GATED and holds 0 raw GATED
+                    at every checked stage (
+                    <code>experiment_c_pool_never_authorized_for_gated</code>). In{" "}
+                    <code>experiment_d_matched_auction_positions_and_approval_paths</code>
+                    , both bidders hold 1,000 tokens each, with 425.0002136 USDC
+                    debt and an extra 100 USDC borrow. After both repay, restricted
+                    withdrawal fails before approval; covered registration fails
+                    before issuer approval (<code>CoverError::NotAuthorized</code>
+                    ); direct delivery needs only issuer approval, and covered
+                    delivery needs registration, withdrawal, a request, the
+                    17,280-ledger delay and completion. Final bidder GATED is
+                    1,000 in both.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Maturity and leftovers</th>
+                  <td>
+                    The direct loan settles at exact maturity and fails{" "}
+                    <code>NotSettleable</code> one second earlier (
+                    <code>stranger_settles_intact_direct_escrow_at_exact_maturity_and_buyer_claims_both</code>
+                    ). A debt-free loan can settle before maturity and leftover
+                    GATED is reserved for the borrower (
+                    <code>stranger_settles_zero_debt_with_collateral_left_before_maturity</code>
+                    ,{" "}
+                    <code>debt_free_leftover_gated_belongs_to_borrower_after_maturity</code>
+                    ).
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Mixed fill and funding</th>
+                  <td>
+                    <code>funded_mixed_fill_settles_and_reconciles_cash</code> (
+                    <code>gates/src/pool_status.rs</code>) shows zero and{" "}
+                    <code>shortfall - 1</code> top-ups fail{" "}
+                    <code>TopupTooLow</code>, exact funding succeeds, USDC nets to
+                    0 and GATED is conserved at 1,000.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
       </section>
       <section id="price">
         <h2>When the price stops</h2>
-        <div className="price-pair">
-          <PricePanel data={embeddedPricePanel()} />
+        <PricePanel data={embeddedPricePanel()} />
+        <details className="fold">
+          <summary>A live reference price our loans do not use</summary>
           <PriceReference />
-        </div>
-        <p className="price-note">
-          A stranger here means any account that is not the borrower, buyer or
-          issuer. In our recorded tests, the account that closed the frozen loan
-          was a separate test account of ours.
-        </p>
-      </section>
-      {guarantees.map(({ id, title, tests }) => (
-        <section key={id} id={id}>
-          <h2>{title}</h2>
-          {tests.map(([name, claim]) => (
-            <p key={name} id={name}>
-              {claim}
-              <br />
-              <code>{name}</code>
-            </p>
-          ))}
-        </section>
-      ))}
-      <section id="issuer">
-        <h2>Issuer powers</h2>
-        <p>
-          Holders need issuer approval to receive GATED. The issuer can revoke
-          approval or claw shares back. It approves the cover, each escrow and
-          each redeemer. Those powers do not extend to USDC or the loan terms.
-          A buyer may wait indefinitely for approval to receive GATED. If the
-          issuer takes the shares back, the buyer loses the cash used, and the
-          fee does not cover it. The optional issuer controller lets anyone
-          trigger approval for a new registered escrow once after the issuer
-          delegates administration.
-          After an issuer freeze, only the issuer can lift it, and the loan can
-          still be settled. Its testnet run used a stand-in cover; the real
-          cover was tested locally. We have no regulated issuer integration,
-          approval or partnership; WisdomTree and Spiko assessments are written
-          material, not an integration.
-        </p>
-        <p>
-          A clawback from an escrow can reduce the buyer&apos;s recovery. Its
-          effect on the shared redemption rate appears when orphaned NOTE joins
-          the pool. A clawback from the cover affects the rate immediately. The
-          contracts cannot restore confiscated backing.
-        </p>
-      </section>
-      <section id="keeper">
-        <h2>Keeper responsibilities</h2>
-        <p>
-          Anyone can perform the keeper&apos;s public calls. Anyone can settle
-          once a liquidation auction is live, the loan matures, or the loan has
-          no debt left. The protocol pays no fee or reimbursement, and the
-          keeper has only run locally. Without someone acting, a loan or
-          redemption can remain pending.
-        </p>
-        <ul>
-          <li>
-            Sync orphaned NOTE on open and settled loans, and retry blocked
-            transfers after reauthorization.
-          </li>
-          <li>
-            Settle during a live auction, at maturity, or when the loan has no
-            debt left, and cover any required top-up. Delete stale auctions at
-            500 ledgers and restart a new 100% auction where configured.
-          </li>
-          <li>
-            Complete ready redemptions for holders. The keeper defers them for
-            the cycle if a sync or settlement fails, is skipped or remains
-            incomplete. An independent caller can still complete a ready
-            request before all losses reach the pool.
-          </li>
-        </ul>
+        </details>
       </section>
       <section id="limits">
         <h2>Known limits</h2>
@@ -470,21 +454,88 @@ export default function Security() {
         </p>
         <h3>Backstop and frozen auctions</h3>
         <p>
-          Anyone can move the pool on ice or freeze it if backing falls below
+          Anyone can stop new loans on the pool or freeze it if backing falls below
           100% of the backstop threshold or queued withdrawals reach 50%. A late
           auction fill can leave a loss with Blend&apos;s backstop. Perihelion
-          does not insure the backstop. On ice or frozen, repayment must wait one
+          does not insure the backstop. In either state, repayment must wait one
           ledger after auction creation; separate rounding of the debt and bid
-          can require one stroop above the displayed debt.
+          can require 0.0000001 USDC above the displayed debt.
         </p>
         <h3>Title mode</h3>
         <p>
           An open sell offer on Stellar&apos;s exchange can lock shares even
           while the balance looks sufficient. The desk trusts its admin to open
           escrows and deliver, and blocks the asset issuer and current asset
-          contract admin from underwriting. Share delivery is an experiment,
-          local only. No loan flow uses the title escrow&apos;s payment method.
+          contract admin from underwriting. Share delivery is a separate
+          experiment with recorded testnet runs. No loan flow uses the title escrow&apos;s payment method.
         </p>
+      </section>
+      <section id="issuer">
+        <h2>Issuer powers</h2>
+        <p>
+          Holders need issuer approval to receive GATED. The issuer can revoke
+          approval or claw shares back. It approves the cover, each escrow and
+          each redeemer. Those powers do not extend to USDC or the loan terms.
+          A buyer may wait indefinitely for approval to receive GATED. If the
+          issuer takes the shares back, the buyer loses the cash used, and the
+          fee does not cover it. The optional issuer controller lets anyone
+          trigger approval for a new registered escrow once after the issuer
+          delegates administration.
+          After an issuer freeze, only the issuer can lift it, and the loan can
+          still be settled. {controllerState} We have no regulated issuer integration,
+          approval or partnership; WisdomTree and Spiko assessments are written
+          material, not an integration.
+        </p>
+        <p>
+          A clawback from an escrow can reduce the buyer&apos;s recovery. Its
+          effect on the shared redemption rate appears when left-over NOTE joins
+          the pool. A clawback from the cover affects the rate immediately. The
+          contracts cannot restore confiscated backing.
+        </p>
+      </section>
+      <section id="keeper">
+        <h2>Keeper responsibilities</h2>
+        <p>
+          Anyone can perform the keeper&apos;s public calls. Anyone can settle
+          once a liquidation auction is live, the loan matures, or the loan has
+          no debt left. The protocol pays no fee or reimbursement, and the
+          keeper has only run locally. Without someone acting, a loan or
+          redemption can remain pending.
+        </p>
+        <ul>
+          <li>
+            Sync left-over NOTE on open and settled loans, and retry blocked
+            transfers after reauthorization.
+          </li>
+          <li>
+            Settle during a live auction, at maturity, or when the loan has no
+            debt left, and cover any required top-up. Delete stale auctions at
+            500 ledgers and restart a new 100% auction where configured.
+          </li>
+          <li>
+            Complete ready redemptions for holders. The keeper defers them for
+            the cycle if a sync or settlement fails, is skipped or remains
+            incomplete. An independent caller can still complete a ready
+            request before all losses reach the pool.
+          </li>
+        </ul>
+      </section>
+      <section id="tests">
+        <h2>Every attack test by name</h2>
+        {guarantees.map(({ id, title, tests }) => (
+          <details className="fold" key={id} id={id}>
+            <summary>
+              {title}: {tests.length} tests
+            </summary>
+            {tests.map(([name, claim]) => (
+              <p key={name} id={name}>
+                {claim}
+                <br />
+                <code>{name}</code>
+              </p>
+            ))}
+          </details>
+        ))}
       </section>
       <section id="mocks">
         <h2>What is mocked</h2>

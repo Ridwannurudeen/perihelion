@@ -13,10 +13,39 @@ export default function How() {
           pool.
         </p>
         <p className="page-caveats">
-          This is a test: test assets, a mock price, and every account is ours.
-          No outside audit has been done; two reviews were run by AI agents. No
-          real issuer, buyer or lender has joined.
+          Test assets, a mock price, and our own accounts. No outside audit; two
+          reviews by AI agents. No real issuer, buyer or lender yet.
         </p>
+      </section>
+      <section id="steps">
+        <h2>Six steps</h2>
+        <ol>
+          <li>
+            <strong>The buyer locks cash.</strong> One escrow per loan. Until the
+            borrower draws, only the buyer can cancel.
+          </li>
+          <li>
+            <strong>The borrower draws.</strong> The shares go into the escrow,
+            Blend gets a receipt and lends USDC.
+          </li>
+          <li>
+            <strong>The borrower repays.</strong> The buyer gets the cash back
+            and the borrower gets the shares.
+          </li>
+          <li>
+            <strong>Or someone closes it.</strong> When the loan is due or in
+            liquidation, anyone can close it from the locked cash. A freeze alone
+            does not close it.
+          </li>
+          <li>
+            <strong>The buyer collects.</strong> The unused cash and the shares,
+            once the issuer allows the transfer.
+          </li>
+          <li>
+            <strong>If a bidder won the auction,</strong> the bidder needs the
+            issuer&apos;s approval and waits about a day for the shares.
+          </li>
+        </ol>
       </section>
       <section id="lifecycle">
         <h2>Three states of a loan</h2>
@@ -91,126 +120,6 @@ export default function How() {
           </g>
         </svg>
       </section>
-      <section id="fund">
-        <h2>Fund the reserve</h2>
-        <p>
-          The buyer and borrower both approve opening the loan, with a reserve
-          amount and a maturity date. The cover checks that the issuer allows
-          it to hold the shares, that the pool governor protects the right
-          receipt and cash assets, and that nobody can borrow the receipt token.
-        </p>
-        <p>
-          The cover creates an escrow and registers it for the receipt token.
-          The escrow takes the reserve from the buyer. While the loan is{" "}
-          <strong>Funded</strong>, only the buyer can cancel it. Cancelling
-          returns the reserve and permanently closes the loan.
-        </p>
-      </section>
-      <section id="borrow">
-        <h2>Borrow USDC</h2>
-        <p>
-          Once the issuer authorises this escrow, the borrower deposits the
-          shares and opens the loan. The buyer must also sign the exact
-          collateral and draw amounts, and a loan at or past maturity cannot be
-          opened. The cover issues one receipt for each share deposited. In one
-          transaction the escrow supplies the receipt to Blend and borrows USDC
-          for the borrower, up to the reserve.
-        </p>
-      </section>
-      <section id="repay">
-        <h2>Repay the debt</h2>
-        <p>
-          Only the borrower can repay, and the amount must cover the current
-          Blend debt. The escrow refunds any excess, clears an auction if
-          needed and destroys only the receipt it withdraws. The buyer gets the
-          full reserve back. The borrower gets the shares left after setting
-          aside backing for receipts taken in a liquidation. That full return
-          of shares assumes there has been no earlier partial liquidation and
-          the issuer allows the transfer. If either transfer fails, the loan
-          still closes and the buyer or borrower can retry the claim.
-        </p>
-      </section>
-      <section id="liquidation">
-        <h2>Fill a liquidation auction</h2>
-        <p>
-          If the loan becomes unhealthy, anyone can fill a Blend liquidation
-          auction after its delay. The liquidator takes on debt and receives a
-          collateral position in Blend. This requires no issuer approval.
-          Withdrawing the underlying receipt requires registration with the
-          issuer. A fill can leave the loan open; the receipt that moved to the
-          liquidator still has a claim on shares in the escrow, called an
-          orphaned receipt. A late auction fill can leave a loss with
-          Blend&apos;s backstop.
-        </p>
-      </section>
-      <section id="settle">
-        <h2>Settle and claim</h2>
-        <p>
-          The borrower can close the loan at any time while it is open. Anyone
-          else can close it once a liquidation auction is live, the loan
-          matures, or the loan has no debt left. The loan closes from the cash
-          when it is due or in liquidation, not at the moment of the freeze.
-          The caller signs a maximum top-up. The contract checks the expected
-          shortfall against that limit first, pulls the whole max top-up once,
-          and refunds the unused part after the call. The caller has no legal
-          right to be reimbursed.
-        </p>
-        <p>
-          Normally the escrow uses the buyer&apos;s reserve and any top-up to
-          clear the debt, closes the auction and destroys the receipt it
-          recovers. After a partial liquidation, the buyer&apos;s cash is capped
-          at the lower of the reserve and the reserve multiplied by the share
-          of collateral kept. If the remaining auction covers all remaining
-          collateral, the debt exceeds that share and the auction is at least
-          200 ledgers old, the cover can fill the discounted bid. Match debt
-          moves to the bidder and residual debt can move to Blend&apos;s
-          backstop. After a debt-free close, any shares left above orphaned
-          receipt backing are reserved for the borrower, not paid to the buyer.
-        </p>
-        <p>
-          For ordinary exits on an on-ice or frozen pool with a live auction,
-          the cover can fill at the whole bid up to ledger 200. From ledger 201
-          to 499 the exit waits while the auction is decaying. From ledger 500
-          the escrow deletes the stale auction and exits at the full debt. A
-          qualifying bad-debt fill needs the auction to be at least 200 ledgers
-          old and can have a zero bid from elapsed ledger 400. Once the loan is{" "}
-          <strong>Settled</strong>, only the buyer can claim unused USDC and the
-          shares left after borrower and orphan reservations. See the{" "}
-          <a href="/economics">worked examples</a>.
-        </p>
-      </section>
-      <section id="sync">
-        <h2>Sync orphaned receipts</h2>
-        <p>
-          Anyone can synchronise orphaned receipts while a loan is Open or
-          Settled. The escrow compares receipts still outstanding with the
-          collateral still in Blend. It adds the difference and its available
-          share backing to the cover&apos;s shared redemption pool, after
-          setting aside any shares owed to the borrower. Repayment and
-          settlement also try this step. If issuer restrictions block a
-          transfer, the escrow keeps the backing reserved and anyone can retry
-          once the issuer restores approval. A loss from a clawback on an
-          unsynchronised escrow enters the shared rate only after that
-          loan&apos;s orphaned receipts are synced; a loss from shares already
-          in the cover&apos;s pool lowers the rate immediately.
-        </p>
-      </section>
-      <section id="redeem">
-        <h2>Redeem a receipt for shares</h2>
-        <p>
-          The issuer authorises the liquidator to hold shares. The liquidator
-          registers as a redeemer and can withdraw receipts once the position
-          meets Blend&apos;s requirements. Only the holder can request a payout:
-          this destroys their receipts immediately and reserves the same amount
-          against pooled receipts. The holder sets a minimum payout and can
-          have one request pending. After 17,280 ledgers, about 24 hours, anyone
-          can complete a request and the authorised holder receives their share
-          of available pooled shares at completion, rounded down. A zero payout
-          or one below the minimum leaves the request pending. Only the holder
-          can cancel a request to recover the destroyed receipts and free the
-          reservation.
-        </p>
-      </section>
       <section id="measured">
         <h2>What a local test showed</h2>
         <p>
@@ -237,6 +146,119 @@ export default function How() {
           paid buyer uses a separate contract. See{" "}
           <a href="/security">security guarantees and limits</a>.
         </p>
+      </section>
+      <section id="rules">
+        <h2>Exact rules</h2>
+        <details className="fold">
+          <summary>Ledgers, top-ups and left-over receipts</summary>
+          <h3 id="fund">Fund the reserve</h3>
+          <p>
+            The buyer and borrower both approve opening the loan, with a reserve
+            amount and a maturity date. The cover checks that the issuer allows
+            it to hold the shares, that the pool governor protects the right
+            receipt and cash assets, and that nobody can borrow the receipt token.
+          </p>
+          <p>
+            The cover creates an escrow and registers it for the receipt token.
+            The escrow takes the reserve from the buyer. While the loan is{" "}
+            <strong>Funded</strong>, only the buyer can cancel it. Cancelling
+            returns the reserve and permanently closes the loan.
+          </p>
+          <h3 id="borrow">Borrow USDC</h3>
+          <p>
+            Once the issuer authorises this escrow, the borrower deposits the
+            shares and opens the loan. The buyer must also sign the exact
+            collateral and draw amounts, and a loan at or past maturity cannot be
+            opened. The cover issues one receipt for each share deposited. In one
+            transaction the escrow supplies the receipt to Blend and borrows USDC
+            for the borrower, up to the reserve.
+          </p>
+          <h3 id="repay">Repay the debt</h3>
+          <p>
+            Only the borrower can repay, and the amount must cover the current
+            Blend debt. The escrow refunds any excess, clears an auction if
+            needed and destroys only the receipt it withdraws. The buyer gets the
+            full reserve back. The borrower gets the shares left after setting
+            aside backing for receipts taken in a liquidation. That full return
+            of shares assumes there has been no earlier partial liquidation and
+            the issuer allows the transfer. If either transfer fails, the loan
+            still closes and the buyer or borrower can retry the claim.
+          </p>
+          <h3 id="liquidation">Fill a liquidation auction</h3>
+          <p>
+            If the loan becomes unhealthy, anyone can fill a Blend liquidation
+            auction after its delay. The liquidator takes on debt and receives a
+            collateral position in Blend. This requires no issuer approval.
+            Withdrawing the underlying receipt requires registration with the
+            issuer. A fill can leave the loan open; the receipt that moved to the
+            liquidator still has a claim on shares in the escrow, called a
+            left-over receipt. A late auction fill can leave a loss with
+            Blend&apos;s backstop.
+          </p>
+          <h3 id="settle">Settle and claim</h3>
+          <p>
+            The borrower can close the loan at any time while it is open. Anyone
+            else can close it once a liquidation auction is live, the loan
+            matures, or the loan has no debt left. The loan closes from the cash
+            when it is due or in liquidation, not at the moment of the freeze.
+            The caller signs a maximum top-up. The contract checks the expected
+            shortfall against that limit first, pulls the whole max top-up once,
+            and refunds the unused part after the call. The caller has no legal
+            right to be reimbursed.
+          </p>
+          <p>
+            Normally the escrow uses the buyer&apos;s reserve and any top-up to
+            clear the debt, closes the auction and destroys the receipt it
+            recovers. After a partial liquidation, the buyer&apos;s cash is capped
+            at the lower of the reserve and the reserve multiplied by the share
+            of collateral kept. If the remaining auction covers all remaining
+            collateral, the debt exceeds that share and the auction is at least
+            200 ledgers old, the cover can fill the discounted bid. Matching debt
+            moves to the bidder and residual debt can move to Blend&apos;s
+            backstop. After a debt-free close, any shares left above left-over
+            receipt backing are reserved for the borrower, not paid to the buyer.
+          </p>
+          <p>
+            For ordinary exits with a live auction, on a pool that has stopped new
+            loans or is frozen,
+            the cover can fill at the whole bid up to ledger 200. From ledger 201
+            to 499 the exit waits while the auction is decaying. From ledger 500
+            the escrow deletes the stale auction and exits at the full debt. A
+            qualifying bad-debt fill needs the auction to be at least 200 ledgers
+            old and can have a zero bid from elapsed ledger 400. Once the loan is{" "}
+            <strong>Settled</strong>, only the buyer can claim unused USDC and the
+            shares left after borrower and receipt reservations. See the{" "}
+            <a href="/economics">worked examples</a>.
+          </p>
+          <h3 id="sync">Sync left-over receipts</h3>
+          <p>
+            Anyone can synchronise left-over receipts while a loan is Open or
+            Settled. The escrow compares receipts still outstanding with the
+            collateral still in Blend. It adds the difference and its available
+            share backing to the cover&apos;s shared redemption pool, after
+            setting aside any shares owed to the borrower. Repayment and
+            settlement also try this step. If issuer restrictions block a
+            transfer, the escrow keeps the backing reserved and anyone can retry
+            once the issuer restores approval. A loss from a clawback on an
+            unsynchronised escrow enters the shared rate only after that
+            loan&apos;s left-over receipts are synced; a loss from shares already
+            in the cover&apos;s pool lowers the rate immediately.
+          </p>
+          <h3 id="redeem">Redeem a receipt for shares</h3>
+          <p>
+            The issuer authorises the liquidator to hold shares. The liquidator
+            registers as a redeemer and can withdraw receipts once the position
+            meets Blend&apos;s requirements. Only the holder can request a payout:
+            this destroys their receipts immediately and reserves the same amount
+            against pooled receipts. The holder sets a minimum payout and can
+            have one request pending. After 17,280 ledgers, about 24 hours, anyone
+            can complete a request and the authorised holder receives their share
+            of available pooled shares at completion, rounded down. A zero payout
+            or one below the minimum leaves the request pending. Only the holder
+            can cancel a request to recover the destroyed receipts and free the
+            reservation.
+          </p>
+        </details>
       </section>
     </>
   );

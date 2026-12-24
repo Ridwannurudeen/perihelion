@@ -112,7 +112,7 @@ export default function Market() {
           A cash-secured put is an old idea. We attach one to a single Blend
           loan. Three things follow: the lender is an ordinary Blend pool with
           unchanged code, the issuer never has to approve that pool, and the
-          loan can close while the shares are frozen. The closest design we
+          loan can close when due, even with the shares frozen. The closest design we
           found is Stayput. It also locks a buyer&apos;s cash first, but on its
           own contracts, and its lender bears a take-back. On Blend, Overdose
           and Ballast rely on liquidators the issuer has approved.
@@ -129,7 +129,7 @@ export default function Market() {
       <section id="gap">
         <h2>How much reaches Blend?</h2>
         <p>
-          On 19 December 2026, RWA.xyz counted 86 real-world assets on Stellar.
+          On 21 December 2026, RWA.xyz counted 86 real-world assets on Stellar.
           Only two were visible in DefiLlama’s priced balances for Blend v2,
           both from Etherfuse.
         </p>
@@ -237,7 +237,7 @@ export default function Market() {
                             href={`https://horizon.stellar.org/accounts/${id}`}
                             title={`${code} issuer account`}
                           >
-                            <code>{id}</code>
+                            <code>{`${id.slice(0, 8)}...${id.slice(-6)}`}</code>
                           </a>
                         ) : (
                           <code title={code}>{id}</code>
@@ -353,7 +353,7 @@ export default function Market() {
           <a href="https://api.llama.fi/protocol/templar-lending">
             Templar Lending
           </a>{" "}
-          had $10.8M locked on Stellar and $9.47M borrowed on 19 December. Its
+          had about $9.5M borrowed on Stellar on 19 December. Its
           markets include deJAAA and deJTRSY.{" "}
           <a href="https://stellar.org/press/centrifuge-brings-derwa-to-stellar-launching-with-usd20m-into-dejtrsy-and-dejaaa">
             Centrifuge’s launch announcement
@@ -369,29 +369,6 @@ export default function Market() {
           assets. It uses restricted credit vaults built on a token standard
           for regulated assets. Perihelion has no live deposits to compare with
           these markets.
-        </p>
-      </section>
-      <section id="approach">
-        <h2>A buyer before the auction</h2>
-        <p>
-          Perihelion asks a buyer to commit USDC to a specific loan before the
-          borrower draws funds. That cash is kept for settling the loan if
-          needed, not a guaranteed exit price. The borrower can repay at
-          any time; anyone else can close the loan once a liquidation auction is
-          live, the loan matures, or the loan has no debt left, if funding and
-          pool state allow. On an on-ice or frozen pool, ordinary exits with a
-          live auction wait between 201 and 499 elapsed ledgers. The caller
-          signs a maximum top-up; the contract pulls the whole limit and refunds
-          the unused part, and the caller has no legal right to reimbursement.
-        </p>
-        <p>
-          The restricted shares stay in escrow. Blend sees only a restricted
-          receipt token called NOTE. Anyone can fill the auction on unmodified
-          Blend v2. To withdraw NOTE and redeem it for a share of pooled shares,
-          a holder needs issuer approval and registration. A liquidation fill
-          does not eliminate debt: it moves matching debt to the bidder and can
-          move residual debt to Blend’s backstop. See{" "}
-          <a href="/how-it-works">how settlement and redemption work</a>.
         </p>
       </section>
       <section id="risks">
@@ -415,24 +392,19 @@ export default function Market() {
           confirmed reserve buyer. We demonstrate an issuer-controlled test
           asset and publish integration assessments for WisdomTree and Spiko.
           Issuers must approve the cover, each escrow and each redeemer, and can
-          still take back assets; losses from an unsynchronised escrow enter the
-          shared rate only after it is synchronised. Buyers lock cash for one
+          still take back assets; losses in one escrow reach the shared rate only
+          once someone updates it. Buyers lock cash for one
           loan at a time and earn no interest. The <a href="/economics">buyer
           examples</a> show when that trade can lose money.
         </p>
         <p>
-          In local tests we froze the shares behind two loans during a
-          liquidation. In our own direct-loan contract (not a plain Blend
-          position), an outsider could not close the loan while the freeze
-          lasted. In the covered loan, an outsider could, using the buyer&apos;s
-          cash. A separate test shows the covered borrower can still repay
-          during a freeze.{" "}
-          <a href="/security#measured">See the test</a>
-        </p>
-        <p>
           Someone must also submit settlement, backing updates and redemption
           transactions. The contracts pay no reward for doing so. The keeper has
-          run locally. See the <a href="/status">testnet deployment record</a>.
+          run locally.
+        </p>
+        <p>
+          No issuer, buyer or lender has joined. The next step is one issuer that
+          will approve the escrow and one dealer that will lock cash.
         </p>
       </section>
     </>

@@ -41,7 +41,7 @@ export const ROLE_META: Record<
   issuer: {
     label: "Issuer",
     step: "03",
-    verb: "gates GATED",
+    verb: "approves holders",
     blurb:
       "Authorizes the cover, each loan escrow and any redeemer on GATED, and can revoke an account.",
   },

@@ -122,7 +122,7 @@ export function TestnetPreview({
                 will appear when the read finishes.
               </p>
               <div className="prelaunch-actions">
-                <a className="launch" href="#live-proof">
+                <a className="launch" href="/#live-proof">
                   Try the live contracts
                 </a>
                 <a className="trace-link" href="/status#schedule">
@@ -175,7 +175,7 @@ export function TestnetPreview({
         <h1>{panel.title}</h1>
         <p className="prelaunch-body">{panel.body}</p>
         <div className="prelaunch-actions">
-          <a className="launch" href="#live-proof">
+          <a className="launch" href="/#live-proof">
             Try the live contracts
           </a>
           <a className="trace-link" href="/status#schedule">

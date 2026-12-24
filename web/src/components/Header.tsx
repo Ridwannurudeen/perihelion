@@ -6,7 +6,7 @@ import {
 } from "../lib/deployment";
 import type { WalletApi } from "../lib/useWallet";
 import { loanEvidenceHref } from "../lib/loan-evidence";
-import { LogoMark, RefreshIcon } from "./icons";
+import { LogoMark } from "./icons";
 import { WalletControl, type WalletPreviewMode } from "./WalletControl";
 
 export type AppTab = "loans" | "title";
@@ -41,9 +41,6 @@ export function headerWalletPreviewMode(input: {
 export function Header({
   tab,
   onTab,
-  refreshing = false,
-  onRefresh,
-  updatedLabel,
   network,
   onNetworkChange,
   localAvailable = localDeploymentAvailable(),
@@ -51,9 +48,6 @@ export function Header({
 }: {
   tab?: AppTab;
   onTab?: (tab: AppTab) => void;
-  refreshing?: boolean;
-  onRefresh?: () => void;
-  updatedLabel?: string | null;
   network?: NetworkName | null;
   onNetworkChange?: (network: NetworkName) => void;
   localAvailable?: boolean;
@@ -95,7 +89,7 @@ export function Header({
           <a className="header-evidence" href={loanEvidenceHref()}>
             Loan evidence
           </a>
-          {onNetworkChange ? (
+          {onNetworkChange && localAvailable ? (
             <div
               className="network-switch"
               role="group"
@@ -111,44 +105,28 @@ export function Header({
               >
                 Testnet
               </button>
-              {localAvailable ? (
-                <button
-                  type="button"
-                  className={`network-switch-btn ${
-                    network === "local" ? "active" : ""
-                  }`}
-                  onClick={() => onNetworkChange("local")}
-                  aria-pressed={network === "local"}
-                >
-                  Local
-                </button>
-              ) : null}
+              <button
+                type="button"
+                className={`network-switch-btn ${
+                  network === "local" ? "active" : ""
+                }`}
+                onClick={() => onNetworkChange("local")}
+                aria-pressed={network === "local"}
+              >
+                Local
+              </button>
             </div>
           ) : null}
           <span className="network-pill">
             <span className="live-dot" aria-hidden="true" />
             {network ? NETWORK_LABEL[network] : "Stellar"}
           </span>
-          {updatedLabel ? (
-            <span className="updated-label">{updatedLabel}</span>
-          ) : null}
           {wallet ? (
             <WalletControl
               wallet={wallet.wallet}
               deployment={wallet.deployment}
               preview={wallet.preview}
             />
-          ) : null}
-          {onRefresh ? (
-            <button
-              type="button"
-              className="btn btn-small btn-header"
-              onClick={onRefresh}
-              disabled={refreshing}
-            >
-              <RefreshIcon spinning={refreshing} />
-              {refreshing ? "Reading…" : "Refresh"}
-            </button>
           ) : null}
         </div>
       </div>

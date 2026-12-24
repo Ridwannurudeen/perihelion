@@ -628,6 +628,7 @@ footer [aria-current] {
   border-top: 1px solid var(--rule);
 }
 .reader p + p,
+.reader p + ul,
 .reader li + li {
   margin-top: 1em;
 }
@@ -692,7 +693,7 @@ footer [aria-current] {
 .reader td code {
   font-size: 0.87em;
 }
-.reader :is(#outcomes, #liquidation) :is(td, th:not(:first-child)) {
+.reader :is(#paid-loan, #liquidation) :is(td, th:not(:first-child)) {
   text-align: right;
 }
 .reader pre {
@@ -974,16 +975,6 @@ footer [aria-current] {
   color: var(--accent);
   margin-bottom: 12px;
 }
-.proof-result {
-  font-size: 1.1rem;
-  font-weight: 600;
-  color: var(--ink);
-  margin-bottom: 6px;
-}
-.proof-facts,
-.proof-note,
-.proof-compare,
-.price-note,
 .price-limits {
   font-size: 0.94rem;
   color: var(--muted);
@@ -1063,31 +1054,6 @@ footer [aria-current] {
 
 /* ------------------------------------------------------------ real price */
 
-.price-note {
-  color: var(--ink-soft);
-}
-.price-setup {
-  font-size: 0.94rem;
-  color: var(--muted);
-  margin-top: 10px;
-}
-.price-label {
-  display: inline-block;
-  margin-right: 6px;
-  padding: 2px 8px;
-  border: 1px solid #c98d80;
-  border-radius: 999px;
-  background: #fff8f2;
-  color: #7c3a2e;
-  font-size: 0.78rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-}
-.price-table-scroll {
-  overflow-x: auto;
-  margin-top: 18px;
-}
 .price-table {
   width: 100%;
   border-collapse: collapse;
@@ -1105,25 +1071,11 @@ footer [aria-current] {
   background: #efede6;
   font-weight: 600;
 }
-.price-event-name {
-  display: block;
-  font-weight: 600;
-  color: var(--ink);
-}
 .price-feed-status {
   display: block;
   font-size: 0.82rem;
   font-weight: 400;
   color: var(--muted);
-}
-.price-outcome {
-  display: grid;
-  gap: 3px;
-  font-size: 0.92rem;
-  color: var(--muted);
-}
-.price-outcome strong {
-  color: var(--ink);
 }
 @media (max-width: 900px) {
   .proof-columns {
@@ -1193,9 +1145,6 @@ footer [aria-current] {
     text-transform: uppercase;
     color: var(--muted);
   }
-  .price-table-scroll {
-    overflow-x: visible;
-  }
 }
 
 /* ------------------------------------------------------------ price pair */
@@ -1264,8 +1213,7 @@ footer [aria-current] {
   padding: 10px 12px;
   margin-bottom: 12px;
 }
-.price-reference-note,
-.price-reference-review {
+.price-reference-note {
   font-size: 0.88rem;
   color: var(--muted);
   margin-top: 10px;
@@ -1284,97 +1232,20 @@ footer [aria-current] {
   border-top: 0;
   padding-block: 0;
 }
-.price-intro {
-  font-size: 0.98rem;
-  color: var(--ink-soft);
-  margin-top: 10px;
-}
-.price-events {
-  display: grid;
-  gap: 14px;
-  margin-top: 18px;
-}
-.price-event {
-  border: 1px solid var(--rule);
-  border-radius: 14px;
-  padding: 14px 16px;
-  background: #fff;
-}
-.price-event-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 4px 12px;
-  margin-bottom: 10px;
-}
-.price-event-head h3 {
-  margin: 0;
-  font-size: 1.15rem;
-  line-height: 1.2;
-}
 .price-feed-status {
   margin: 0;
   font-size: 0.85rem;
   color: var(--muted);
 }
-.price-loans {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+.fold,
+.price-details {
+  margin-top: 18px;
 }
-.price-loan {
-  background: var(--paper);
-  border: 1px solid var(--rule);
-  border-radius: 10px;
-  padding: 10px 12px;
-  min-width: 0;
-}
-.price-loan h4 {
-  margin: 0 0 6px;
-  font-size: 1rem;
-  font-weight: 700;
-  color: var(--ink);
-}
-.price-answers {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.price-answers div {
-  margin: 0;
-}
-.price-answers dt {
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: var(--ink-soft);
-}
-.price-answers dd {
-  margin: 2px 0 0;
-  font-size: 0.92rem;
-  line-height: 1.4;
-  color: var(--ink);
-}
-.price-answers dd strong {
-  font-weight: 700;
-  color: var(--ink);
-}
-.price-full {
-  margin-top: 8px;
-  font-size: 0.85rem;
-  color: var(--ink-soft);
-}
-.price-full summary {
+.fold > summary,
+.price-details > summary {
   cursor: pointer;
   font-weight: 600;
-  color: var(--ink-soft);
-  min-height: 32px;
-  display: flex;
-  align-items: center;
-}
-.price-full p {
-  margin: 6px 0 0;
+  padding-block: 8px;
 }
 .status-earlier {
   margin-top: 54px;
@@ -1391,27 +1262,11 @@ footer [aria-current] {
 .status-earlier[open] summary {
   padding-bottom: 8px;
 }
-@media (max-width: 640px) {
-  .price-loans {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 /* The sandbox stylesheet sets button color: inherit with higher specificity
    than its main button rule; keep the main button text white on its accent. */
 .sandbox .sandbox-button-main:not(:disabled) {
   color: #fff;
 }
-.price-loans {
-  align-items: start;
-}
-.reader .price-loan,
-.reader .price-loan + .price-loan {
-  margin-top: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--rule);
-}
-
 .page-caveats {
   font-size: 0.92rem;
   color: var(--muted);
@@ -1434,19 +1289,60 @@ footer [aria-current] {
   font-size: 0.92rem;
   color: var(--muted);
 }
-.price-home .price-table {
-  margin-top: 16px;
+.flow-list {
+  display: none;
 }
-.price-home-more {
-  margin-top: 14px;
+@media (max-width: 700px) {
+  .flow-picture svg {
+    display: none;
+  }
+  .flow-list {
+    display: block;
+    margin-bottom: 14px;
+  }
+  .flow-list li + li {
+    margin-top: 8px;
+  }
 }
-.price-home-points {
-  margin-top: 16px;
-  font-size: 0.98rem;
+.chapter.compact.wide {
+  display: block;
+}
+.chapter.compact.wide h2 {
+  max-width: none;
+  margin-bottom: 14px;
+}
+.wide .price-table {
+  table-layout: fixed;
+  margin-block: 18px;
+}
+.wide .price-table th:first-child {
+  width: 24%;
+}
+.deal {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  margin: 22px 0;
+}
+.deal dt {
+  font-size: 1.5rem;
+  font-weight: 600;
   color: var(--ink);
 }
-.price-home-points p + p {
-  margin-top: 8px;
+.deal dd {
+  margin: 4px 0 0;
+}
+.chapter.compact + .live-proof {
+  margin-block: 0 64px;
+}
+@media (max-width: 740px) {
+  .deal {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .wide .price-table th:first-child {
+    width: 100%;
+  }
 }
 .loan-paid-summary {
   margin-top: 16px;

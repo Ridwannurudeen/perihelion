@@ -33,13 +33,17 @@ const LOAN_EVIDENCE_PATH = process.env.LOAN_EVIDENCE_FILE
   : fileURLToPath(new URL("../deployments/loan-evidence.json", import.meta.url));
 const deploymentPath = (file: string) =>
   fileURLToPath(new URL(`../deployments/${file}`, import.meta.url));
-const MARKET_FILE = marketFileForBuild(process.env.MARKET, (file) =>
-  existsSync(deploymentPath(file)),
+const RELEASE =
+  parseReleaseBuildFlag(process.env.RELEASE_BUILD) ||
+  process.env.CF_PAGES === "1";
+const MARKET_FILE = marketFileForBuild(
+  process.env.MARKET,
+  (file) => existsSync(deploymentPath(file)),
+  RELEASE,
 );
 const deploymentOverride = deploymentFileOverride(
   process.env.DEPLOYMENT_FILE,
-  parseReleaseBuildFlag(process.env.RELEASE_BUILD) ||
-    process.env.CF_PAGES === "1",
+  RELEASE,
 );
 
 const DEPLOYMENT_ROUTES: Record<string, string> = {
@@ -79,7 +83,13 @@ function readEvidence(release: boolean): unknown {
 function readLoanEvidence(release: boolean, deployment: Deployment | null): unknown {
   const file = DEPLOYMENT_ROUTES["/deployments/loan-evidence.json"];
   const raw = file && existsSync(file) ? readFileSync(file, "utf8") : null;
-  return parseLoanEvidenceForBuild(raw, release, deployment);
+  const manifest = deploymentPath("release.json");
+  return parseLoanEvidenceForBuild(
+    raw,
+    release,
+    deployment,
+    existsSync(manifest) ? readFileSync(manifest, "utf8") : null,
+  );
 }
 
 function readTitleHistory(release: boolean, deployment: Deployment | null): unknown {
@@ -206,7 +216,7 @@ async function testnetProofs(
     {
       id: "note-transfer",
       kind: "note-transfer",
-      label: "Send one to a stranger",
+      label: "Try to send it",
       contractName: "NOTE",
       contractId: contracts.note,
       transaction: proofTransaction(
@@ -269,9 +279,7 @@ async function testnetProofs(
 }
 
 export default defineConfig(async ({ command }) => {
-  const release =
-    parseReleaseBuildFlag(process.env.RELEASE_BUILD) ||
-    process.env.CF_PAGES === "1";
+  const release = RELEASE;
   const sandboxDir = fileURLToPath(new URL("./src/sandbox", import.meta.url));
   const sandboxMarket = release
     ? existsSync(path.join(sandboxDir, "market.testnet.json"))

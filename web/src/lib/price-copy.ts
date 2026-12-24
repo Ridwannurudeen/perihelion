@@ -55,12 +55,6 @@ function coveredFacts(outcome: PricePanelOutcome): CoveredFacts {
   };
 }
 
-export interface PriceHomeRow {
-  title: string;
-  plain: string;
-  covered: string;
-}
-
 function eventByPrefix(data: PricePanelData, prefix: string): PricePanelEvent | null {
   return data.events.find((item) => item.event.startsWith(prefix)) ?? null;
 }
@@ -76,19 +70,19 @@ function plainCloseSentence(event: PricePanelEvent): string {
   if (plain.strangerCloses) {
     const ledgers = grab(plain.whoBearsLoss, /Liquidator at (\d+) ledgers/);
     return ledgers
-      ? `A stranger can start a Blend auction and fill it at ${ledgers} ledgers.`
-      : "A stranger can start a Blend auction and fill it.";
+      ? `Anyone can start a Blend auction and fill it at ${ledgers} ledgers.`
+      : "Anyone can start a Blend auction and fill it.";
   }
   if (/normal price/i.test(event.event)) {
-    return "A stranger cannot liquidate this healthy loan.";
+    return "Nobody else can liquidate this healthy loan.";
   }
   if (/too high|refused/i.test(event.feedStatus)) {
-    return "A stranger cannot start a new liquidation while the price is refused.";
+    return "Nobody can start a new liquidation while the price is refused.";
   }
   if (/stopped/i.test(event.feedStatus)) {
-    return "A stranger cannot start a new liquidation until the price returns.";
+    return "Nobody can start a new liquidation until the price returns.";
   }
-  return "A stranger cannot close it in this event.";
+  return "Nobody else can close it in this event.";
 }
 
 function plainLossSentence(event: PricePanelEvent): string {
@@ -101,11 +95,13 @@ function plainLossSentence(event: PricePanelEvent): string {
     const [, , taken, worth, debt, profit] = liquidator;
     const backstop = grab(text, /backstop (?:carries )?(\d[\d,]*(?:\.\d+)?)/);
     const returns = grab(text, /After price returns to ([\d.]+)/);
-    const lead = returns ? `Once the price returns to ${returns}, ` : "";
+    const lead = returns
+      ? `Once the price returns to ${returns}, a liquidator`
+      : "A liquidator";
     const tail = backstop
-      ? ` Blend's backstop carries ${backstop} USDC of debt.`
+      ? ` Blend's safety fund takes on ${backstop} USDC of debt.`
       : "";
-    return `${lead}a liquidator takes ${shares(taken ?? null)} worth ${money(worth ?? null)}, takes on ${money(debt ?? null)} of debt and makes ${money(profit ?? null)}.${tail}`;
+    return `${lead} takes ${shares(taken ?? null)} worth ${money(worth ?? null)}, takes on ${money(debt ?? null)} of debt and makes ${money(profit ?? null)}.${tail}`;
   }
   if (/no loss/i.test(text)) {
     if (/running auction/i.test(text)) {
@@ -116,7 +112,7 @@ function plainLossSentence(event: PricePanelEvent): string {
     }
     return "There is no loss if the borrower repays and keeps the shares.";
   }
-  return "No loss is recorded in this event.";
+  throw new Error(`Price test "${event.event}" has an unknown loss text: ${text}`);
 }
 
 function coveredCloseSentence(
@@ -124,10 +120,11 @@ function coveredCloseSentence(
   event: PricePanelEvent,
 ): string {
   const { covered } = event;
+  if (!covered.strangerCloses) return "Nobody else could close it in this test.";
   const text = covered.when;
   const early = grab(text, /At ([\d.]+) a stranger can start an auction/);
   if (early) {
-    return `At a price of ${early} a stranger can start an auction and close the loan before the due date.`;
+    return `At a price of ${early} anyone can start an auction and close the loan before the due date.`;
   }
   const days = data.setup.maturityDays;
   if (/while stopped, frozen/i.test(text)) {
@@ -188,32 +185,84 @@ function coveredLossSentence(data: PricePanelData, event: PricePanelEvent): stri
   return sentences.join(" ");
 }
 
-export function priceHomeRows(data: PricePanelData): PriceHomeRow[] {
-  const rows: PriceHomeRow[] = [];
-  for (const prefix of ["stopped feed", "stopped feed with shares frozen in both loans"]) {
+/**
+ * The home page says the covered loan closes without a price and the plain one
+ * waits. It may only say so while both stopped-feed tests show it.
+ */
+export function priceHomeReady(data: PricePanelData): boolean {
+  return ["stopped feed", "stopped feed with shares frozen"].every((prefix) => {
     const event = eventByPrefix(data, prefix);
-    if (!event) continue;
-    const title = /frozen/i.test(prefix)
-      ? "Feed stopped and shares frozen"
-      : "Price feed stopped";
-    rows.push({
-      title,
-      plain: `${plainRepaySentence(event.plain)} ${plainCloseSentence(event)} ${plainLossSentence(event)}`.replace(/\s+/g, " ").trim(),
-      covered: `${coveredCloseSentence(data, event)} ${coveredLossSentence(data, event)}`.replace(/\s+/g, " ").trim(),
-    });
-  }
-  return rows;
+    return (
+      event !== null && event.covered.strangerCloses && !event.plain.strangerCloses
+    );
+  });
 }
 
-export interface SecurityPriceRow {
-  event: string;
+export interface PriceSummaryRow {
+  title: string;
+  plain: string;
+  covered: string;
+}
+
+function shortPrice(price: string): string {
+  return String(Number(Number(price).toFixed(4)));
+}
+
+function safetyFundDebt(event: PricePanelEvent): string | null {
+  return grab(event.plain.whoBearsLoss, /backstop (?:carries )?(\d[\d,]*(?:\.\d+)?)/);
+}
+
+function summaryRow(event: PricePanelEvent): PriceSummaryRow {
+  const { covered, plain } = event;
+  const refused = /above band|too high|refused/i.test(
+    `${event.feedStatus} ${event.event}`,
+  );
+  const stopped = /stopped/i.test(event.feedStatus);
+  const frozen = /frozen/i.test(event.event);
+  const debt = safetyFundDebt(event);
+  let title = `Normal price, ${shortPrice(event.price ?? "")}`;
+  let plainText = "Healthy, so nobody else can close it.";
+  if (stopped) {
+    title = frozen ? "Feed stopped, shares frozen" : "Feed stopped";
+    plainText = "No new liquidation until the price returns.";
+    const returns = grab(plain.whoBearsLoss, /After price returns to ([\d.]+)/);
+    if (frozen && debt && returns) {
+      plainText = `Waits. At ${returns} the safety fund takes on ${money(debt)}.`;
+    }
+  } else if (refused) {
+    title = "Price ten times too high";
+    plainText = "Price refused. Nobody else can close it.";
+  } else if (plain.strangerCloses) {
+    title = `Price falls to ${shortPrice(event.price ?? "")}`;
+    plainText = `Liquidated.${debt ? ` Blend's safety fund takes on ${money(debt)} of debt.` : ""}`;
+  }
+  let coveredText = "Anyone can close it when due.";
+  if (!covered.strangerCloses) {
+    coveredText = "Nobody else could close it.";
+  } else if (/start an auction and close before due/i.test(covered.when)) {
+    const facts = coveredFacts(covered);
+    coveredText = `Can close early. Buyer pays ${facts.spends} for shares worth ${facts.worth}.`;
+  } else if (frozen) {
+    coveredText = "Closes when due. Frozen shares wait for the buyer.";
+  } else if (stopped || refused) {
+    coveredText = "Closes when due, without a price.";
+  }
+  return { title, plain: plainText, covered: coveredText };
+}
+
+export function priceSummaryRows(data: PricePanelData): PriceSummaryRow[] {
+  return data.events.map(summaryRow);
+}
+
+export interface PriceTestDetail {
+  title: string;
   price: string | null;
   feedStatus: string;
   plain: string[];
   covered: string[];
 }
 
-export function securityPriceRows(data: PricePanelData): SecurityPriceRow[] {
+export function priceTestDetails(data: PricePanelData): PriceTestDetail[] {
   return data.events.map((event) => {
     const plainSentences = [
       plainRepaySentence(event.plain),
@@ -223,10 +272,10 @@ export function securityPriceRows(data: PricePanelData): SecurityPriceRow[] {
     const coveredSentences = [
       coveredCloseSentence(data, event),
       coveredLossSentence(data, event),
-      "Before the due date, a stranger cannot close it while no auction is running.",
+      "Before the due date, nobody else can close it while no auction is running.",
     ];
     return {
-      event: event.event,
+      title: summaryRow(event).title,
       price: event.price,
       feedStatus: event.feedStatus,
       plain: plainSentences,
@@ -246,33 +295,11 @@ export function priceLimits(data: PricePanelData): string {
   const parts: string[] = [];
   if (range) {
     parts.push(
-      `On an on-ice or frozen pool an ordinary exit waits while the auction runs from ledger ${range[1]} to ${range[2]}.`,
+      `When the pool has stopped new loans or is frozen, an ordinary exit waits while an auction runs from ledger ${range[1]} to ${range[2]}.`,
     );
   }
   if (fill) {
     parts.push(`In this test a liquidator fills a plain loan auction at ${fill[1]} ledgers.`);
   }
   return parts.join(" ");
-}
-
-export interface PriceHomeSummary {
-  stopped: string;
-  plain: string;
-  cost: string;
-}
-
-export function priceHomeSummary(data: PricePanelData): PriceHomeSummary | null {
-  const stopped = eventByPrefix(data, "stopped feed");
-  if (!stopped) return null;
-  const facts = coveredFacts(stopped.covered);
-  const days = data.setup.maturityDays;
-  const shareCount = sharesText(data.setup.shares);
-  const spent = facts.spends ? money(facts.spends) : "the cash";
-  const locked = facts.locks ? money(facts.locks) : "the reserve";
-  return {
-    stopped: `The feed stopped, and at the due time a separate account still closed the covered loan. The locked cash repaid ${spent} and the buyer received the ${shareCount} shares.`,
-    plain:
-      "On the same stopped feed nobody could start liquidating the plain Blend loan, though its borrower could still repay while no auction ran.",
-    cost: `The cost: the buyer locks ${locked} for ${days} days and bears any fall in price, a borrower who misses the date loses all ${shareCount} shares, and before the due date the covered loan has to wait for the price too.`,
-  };
 }

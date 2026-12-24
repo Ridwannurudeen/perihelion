@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import fixture from "./fixtures/loan-evidence-local.json";
+import paidFixture from "../../test-fixtures/loan-evidence-paid.json";
 import {
   explorerUrlFor,
   parseLoanEvidence,
@@ -82,82 +83,8 @@ function pendingFixture(): LoanEvidenceFile {
   return data;
 }
 
-function withQuote(base: LoanEvidenceFile): LoanEvidenceFile {
-  const quoteLoan = (
-    fee: string,
-    daysQuoted: number,
-    daysHeld: number,
-    buyerUsdc: string,
-  ) => {
-    const borrowerUsdc =
-      buyerUsdc.startsWith("-") ? buyerUsdc.slice(1) : buyerUsdc;
-    const borrowerValue =
-      buyerUsdc === "0"
-        ? "0"
-        : buyerUsdc.startsWith("-")
-          ? buyerUsdc.slice(1)
-          : `-${buyerUsdc}`;
-    return {
-      fee: { amount: fee, unit: "USDC" as const },
-      daysQuoted,
-      daysHeld,
-      heldSeconds: daysHeld * 60,
-      feePaid: {
-        at: "2026-12-23T11:00:00Z",
-        txHash: "a".repeat(64),
-      },
-      net: {
-        borrower: {
-          label: "Borrower",
-          amounts: { USDC: borrowerUsdc, GATED: "0" },
-        },
-        buyer: {
-          label: "Buyer",
-          amounts: { USDC: buyerUsdc, GATED: "0" },
-        },
-        lenders: { label: "Lenders", amounts: { USDC: "0", GATED: "0" } },
-        issuer: { label: "Issuer", amounts: { USDC: "0", GATED: "0" } },
-      },
-      valuations: [
-        {
-          sharePrice: "1.00",
-          when: "in the local test",
-          values: {
-            borrower: borrowerValue,
-            buyer: buyerUsdc,
-            lenders: "0",
-            issuer: "0",
-          },
-        },
-      ],
-      totals: { USDC: "0", GATED: "0" },
-    };
-  };
-  return {
-    ...base,
-    verifier: {
-      ...base.verifier,
-      quote: {
-        run: "quote-local-test",
-        result: "PASS",
-        offline: false,
-        checks: { passed: 1, total: 1 },
-      },
-    },
-    quoteLoans: {
-      terms: {
-        reserve: { amount: "860", unit: "USDC" },
-        sharePrice: "1.00",
-        takeoverPrice: "0.99415",
-      },
-      loans: {
-        repaid: quoteLoan("0.4241096", 3, 3, "0"),
-        liquidated: quoteLoan("0.1413699", 1, 1, "0"),
-        frozen: quoteLoan("0.1413699", 1, 1, "0"),
-        clawback: quoteLoan("0.1413699", 1, 1, "-849.88"),
-      },
-    },
-  };
+function paidClone(): LoanEvidenceFile {
+  return JSON.parse(JSON.stringify(paidFixture)) as LoanEvidenceFile;
 }
 
 describe("loan evidence parser", () => {
@@ -274,7 +201,9 @@ describe("loan evidence parser", () => {
     expect(parseLoanEvidence(onlyLoan).error).toMatch(/pending.*without/);
 
     for (const name of ["issuer", "quote"] as const) {
-      const other = withQuote(pendingFixture());
+      const other = pendingFixture();
+      other.quoteLoans = paidClone().quoteLoans;
+      other.verifier.quote = paidClone().verifier.quote;
       other.verifier[name] = { ...other.verifier.demo };
       expect(parseLoanEvidence(other).error, name).toMatch(
         new RegExp(`verifier\\.${name}\\.pending is only allowed on verifier\\.demo`),
@@ -562,13 +491,13 @@ describe("loan evidence parser", () => {
   });
 
   it("validates quote-loans data strictly when it exists", () => {
-    const withQuoteData = withQuote(clone());
+    const withQuoteData = paidClone();
     const view = parseLoanEvidence(withQuoteData);
     expect(view.available).toBe(true);
     expect(view.evidence?.quoteLoans?.loans.clawback.net.buyer?.amounts.USDC).toBe(
-      "-849.88",
+      "-849.8589334",
     );
-    expect(view.evidence?.quoteLoans?.loans.repaid.daysQuoted).toBe(3);
+    expect(view.evidence?.quoteLoans?.loans.repaid.daysQuoted).toBe(1);
 
     const noVerifier = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
     delete noVerifier.verifier.quote;
@@ -621,6 +550,101 @@ describe("loan evidence parser", () => {
     const badFeePaid = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
     badFeePaid.quoteLoans!.loans.repaid.feePaid.txHash = "abc";
     expect(parseLoanEvidence(badFeePaid).error).toMatch(/feePaid\.txHash/);
+  });
+
+  it("refuses paid loans whose figures cannot belong to the ending they name", () => {
+    type Paid = NonNullable<LoanEvidenceFile["quoteLoans"]>;
+    const cases: Array<[string, (paid: Paid) => void, RegExp]> = [
+      ["net amounts all zero", (paid) => {
+        for (const loan of Object.values(paid.loans)) {
+          for (const line of Object.values(loan.net)) line.amounts = { USDC: "0", GATED: "0" };
+          for (const item of loan.valuations) {
+            for (const party of Object.keys(item.values)) {
+              item.values[party as "buyer"] = "0";
+            }
+          }
+        }
+      }, /repaid\.net does not fit its ending: the buyer's USDC must equal the fee/],
+      ["take-back replaced by the repaid loan", (paid) => {
+        paid.loans.clawback = {
+          ...JSON.parse(JSON.stringify(paid.loans.repaid)),
+          feePaid: paid.loans.clawback.feePaid,
+        };
+      }, /clawback\.net does not fit its ending/],
+      ["fee of 999", (paid) => {
+        paid.loans.repaid.fee.amount = "999";
+      }, /repaid\.fee\.amount is not 6\.00% a year/],
+      ["buyer 200 down at 0.90", (paid) => {
+        const loan = paid.loans.liquidated;
+        loan.net.buyer!.amounts.USDC = "-1100";
+        loan.net.borrower!.amounts.USDC = "1099.9999798";
+        loan.valuations = [{
+          sharePrice: "0.90",
+          when: "in a test",
+          values: { borrower: "199.9999798", buyer: "-200", lenders: "0.0000202", issuer: "0" },
+        }];
+      }, /the buyer paid more USDC than the reserve/],
+      ["94 seconds shown as 300 days", (paid) => {
+        paid.loans.frozen.daysHeld = 300;
+      }, /frozen\.daysHeld must count each day started/],
+      ["reserve of 1,000 with the same fee", (paid) => {
+        paid.terms.reserve.amount = "1000";
+      }, /fee\.amount is not 6\.00% a year on the reserve/],
+      ["one fee transaction for all loans", (paid) => {
+        for (const loan of Object.values(paid.loans)) loan.feePaid.txHash = "ab".repeat(32);
+      }, /is listed for both quoteLoans\.repaid and quoteLoans\.liquidated/],
+      ["fee paid after the export", (paid) => {
+        paid.loans.repaid.feePaid.at = "2030-01-01T00:00:00Z";
+      }, /repaid\.feePaid is dated after the export/],
+    ];
+    expect(parseLoanEvidence(paidClone()).error).toBeNull();
+    for (const [label, mutate, message] of cases) {
+      const data = paidClone();
+      mutate(data.quoteLoans!);
+      expect(parseLoanEvidence(data).error, label).toMatch(message);
+    }
+  });
+
+  it("lets a bidder take the liquidated paid loan's shares", () => {
+    const data = paidClone();
+    const loan = data.quoteLoans!.loans.liquidated;
+    loan.net.bidder = { label: "Bidder", amounts: { USDC: "-849.8586503", GATED: "1000" } };
+    loan.net.buyer!.amounts = { USDC: "0", GATED: "0" };
+    for (const item of loan.valuations) {
+      item.values.bidder = item.values.buyer!;
+      item.values.buyer = "0";
+    }
+    expect(parseLoanEvidence(data).error).toBeNull();
+  });
+
+  it("refuses empty, shared and impossible transactions and dates in the main loans", () => {
+    const zero = clone();
+    zero.loans.frozen.steps[0]!.txHash = "0".repeat(64);
+    expect(parseLoanEvidence(zero).error).toMatch(/must not be all zeros/);
+
+    const shared = clone();
+    shared.loans.frozen.steps[0]!.txHash = shared.loans.repaid.steps[0]!.txHash;
+    expect(parseLoanEvidence(shared).error).toMatch(
+      /is listed for both loan repaid and loan frozen/,
+    );
+
+    const future = clone();
+    for (const step of future.loans.frozen.steps) {
+      step.time = step.time.replace("2026", "2030");
+    }
+    expect(parseLoanEvidence(future).error).toMatch(
+      /frozen step open is dated after the runs were last updated/,
+    );
+
+    const early = clone();
+    early.exportedAt = "2001-01-01T00:00:00Z";
+    expect(parseLoanEvidence(early).error).toMatch(/generatedAt is after exportedAt/);
+
+    for (const time of ["2026", "2026-12-23", "2026-12-23T12:00:00", "23 December 2026"]) {
+      const loose = clone();
+      loose.exportedAt = time;
+      expect(parseLoanEvidence(loose).error, time).toMatch(/full ISO timestamp in UTC/);
+    }
   });
 
   it("accepts the documented quote-loans example", () => {
