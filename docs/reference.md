@@ -183,6 +183,15 @@ stellar contract build --locked --package dealer-holder
 cp "$CARGO_TARGET_DIR/wasm32v1-none/release/dealer_holder.wasm" contracts/dealer-exit/testdata/dealer_holder.wasm
 ```
 
+### Check the public records
+
+```bash
+cd keeper
+npm run check:public
+```
+
+This needs only Node.js 24 and the internet. It installs the keeper's packages, builds it and runs `keeper/src/check-public.ts`, which reads the testnet records in `deployments/` and `scripts/testnet/` and checks them against Stellar with the same verifiers as `make verify-demo` and `make verify-keeper-loan`. See [what each line means](../keeper/README.md#check-every-public-claim-npm-run-checkpublic).
+
 ### Local demo
 
 ```bash

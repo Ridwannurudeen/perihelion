@@ -192,6 +192,8 @@ export interface SubmitResult<T> {
   ledger: number | null;
   result?: T;
   message?: string;
+  /** The network's reason for a rejected transaction. */
+  code?: string;
 }
 
 function parseValue<T>(
@@ -352,6 +354,7 @@ async function handleError<T>(
       hash: record.hash,
       ledger: null,
       message: `The network refused the signed transaction (${code}).`,
+      code,
     };
   }
   if (code !== undefined && REPLACEABLE_CODES.has(code) && !record.resendUsed && options.buildResend) {

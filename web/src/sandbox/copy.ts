@@ -235,6 +235,45 @@ export function recordLaterText(dueInSeconds: number): string {
   return `In ${dueInSeconds} s you can record this refusal on chain.`;
 }
 
+/** Why a step cannot be paid for: the network's limit, the account, or a crowd. */
+export type CostReason = "limit" | "balance" | "crowded";
+
+export const COST_TITLES: Record<CostReason, string> = {
+  limit: "Stellar's test network is too expensive right now.",
+  balance: "This account does not have enough test XLM.",
+  crowded: "Stellar's test network is crowded right now.",
+};
+export const COST_WAYS_ON: Record<CostReason, string> = {
+  limit: "The price rises and falls with the network. Try again later, or look at the recorded run.",
+  balance: "A new test account comes with fresh test XLM.",
+  crowded: "This usually passes in a few minutes. Try again, or look at the recorded run.",
+};
+export const NEW_TEST_ACCOUNT = "Use a new test account";
+
+function testXlm(stroops: bigint): string {
+  const xlm = Number(stroops) / 10_000_000;
+  return xlm < 100 ? xlm.toFixed(2) : Math.round(xlm).toLocaleString("en-US");
+}
+
+export function costMessage(
+  reason: CostReason,
+  starting: boolean,
+  figures: { needed: bigint; available: bigint } | null,
+): string {
+  const outcome = starting ? "No loan was opened." : "Nothing changed on the chain.";
+  if (reason === "crowded") {
+    return `Many people are using the test network, and it asks for a higher fee than this page offered. ${outcome}`;
+  }
+  if (figures === null) {
+    return `This account does not have enough test XLM for this step. ${outcome}`;
+  }
+  if (reason === "balance") {
+    return `A whole run needs up to about ${testXlm(figures.needed)} test XLM, and this account can spend ${testXlm(figures.available)}. ${outcome}`;
+  }
+  const step = starting ? "Opening both loans" : "This step";
+  return `${step} would cost about ${testXlm(figures.needed)} test XLM. The network allows at most ${Math.floor(Number(figures.available) / 10_000_000)} for one transaction. ${outcome}`;
+}
+
 /** What the page is doing right now, shown on the button that started it. */
 export const BUSY_TEXT = {
   start: "Starting...",

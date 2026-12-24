@@ -274,8 +274,8 @@ describe("start transaction building", () => {
       visitor: { address: visitor.publicKey(), secret: visitor.secret() },
       readState: async () => JSON.stringify({ seat: null }),
     });
-    expect(prepared.newFee).toBe(2_100_000n);
-    expect(prepared.tx.fee).toBe("2100000");
+    expect(prepared.newFee).toBe(101_100_000n);
+    expect(prepared.tx.fee).toBe("101100000");
   });
 });
 

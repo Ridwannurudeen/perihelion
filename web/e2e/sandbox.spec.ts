@@ -220,6 +220,62 @@ test("lifting the freeze gives true costs, no dead button, and a way to close th
   await expect(page.getByText("The network no longer keeps the events")).toHaveCount(0);
 });
 
+test("a start that costs too much opens no loan and offers a way on", async ({ page }) => {
+  const message =
+    "Opening both loans would cost about 757 test XLM. The network allows at most 429 for one transaction. No loan was opened.";
+  chain.next.set("start", [{ status: "cost", reason: "limit", message }]);
+  await page.goto("/try");
+  await press(page, "Start two loans");
+  const panel = page.getByRole("alert");
+  await expect(panel).toContainText("Stellar's test network is too expensive right now.");
+  await expect(panel).toContainText(message);
+  await expect(panel.getByText(/^Recorded run on a local network/)).toBeVisible();
+  expect(chain.loans.size).toBe(0);
+  const visitor = await storedVisitor(page);
+  await panel.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByRole("button", { name: "Freeze the shares" })).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  expect(await storedVisitor(page)).toBe(visitor);
+});
+
+test("an account that runs short is replaced by a new one", async ({ page }) => {
+  chain.next.set("start", [{ status: "cost", reason: "balance", message: "Too little test XLM." }]);
+  await page.goto("/try");
+  await press(page, "Start two loans");
+  await expect(page.getByRole("alert")).toContainText("Too little test XLM.");
+  const visitor = await storedVisitor(page);
+  await press(page, "Use a new test account");
+  await expect(page.getByRole("button", { name: "Freeze the shares" })).toBeVisible();
+  expect(await storedVisitor(page)).not.toBe(visitor);
+});
+
+test("the visitor closes a due loan when the second account cannot pay", async ({ page }) => {
+  const short = { status: "cost", reason: "balance", message: "Too little test XLM." };
+  await startAndFreeze(page);
+  chain.skip(70);
+  await page.reload();
+  chain.next.set("settle", [short]);
+  await press(page, "Close both loans");
+  await expectBothEndings(page);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  const [loan] = [...chain.loans.values()];
+  const closers = chain.calls.filter((call) => call.method === "settle").map((call) => call.args[1]);
+  expect(closers).toHaveLength(2);
+  expect(closers[0]).not.toBe(loan!.visitor);
+  expect(closers[1]).toBe(loan!.visitor);
+});
+
+test("a step that costs too much leaves the open loan as it was", async ({ page }) => {
+  await page.goto("/try");
+  await press(page, "Start two loans");
+  chain.next.set("issuer", [{ status: "cost", reason: "limit", message: "Too dear." }]);
+  await press(page, "Freeze the shares");
+  await expect(page.getByRole("alert")).toContainText("Too dear.");
+  await press(page, "Freeze the shares");
+  await expect(page.getByRole("button", { name: "Close both loans" })).toBeEnabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("a take-back is still shown as one when the network has dropped the events", async ({
   page,
 }) => {

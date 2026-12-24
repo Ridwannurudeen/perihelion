@@ -60,7 +60,16 @@ Both must leave nothing in Blend. Neither needs the shares to move, so a freeze 
 
 ## How to run the checks
 
-Use Linux or WSL Ubuntu with Git, Make, a C compiler, Python 3 and rustup, which installs Rust 1.99.1 and the wasm target by itself. Only `make verify` also needs [Stellar CLI 30.0.1](https://github.com/stellar/stellar-cli/releases/tag/v30.0.1).
+**Our public records.** You need only Node 24 and the internet, on Windows, Mac or Linux. It takes about two minutes:
+
+```bash
+cd keeper
+npm run check:public
+```
+
+It installs what it needs and compares the testnet records in this repository with Stellar. Each claim gets one line with a link to its transaction: `PASS`, `FAIL`, `OPEN` for what is not finished, or `COULD NOT CHECK` when the network gives no answer.
+
+**The contracts.** Use Linux or WSL Ubuntu with Git, Make, a C compiler, Python 3 and rustup, which installs Rust 1.99.1 and the wasm target by itself. Only `make verify` also needs [Stellar CLI 30.0.1](https://github.com/stellar/stellar-cli/releases/tag/v30.0.1).
 
 ```bash
 export CARGO_TARGET_DIR="$HOME/perihelion-target"

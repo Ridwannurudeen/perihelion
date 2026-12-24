@@ -689,6 +689,35 @@ each check's evidence source: `live`, `archived`, `observed`, `simulated` or
 `unavailable`. `--offline` runs receipt checks from archived metadata and reports
 the required live checks as unavailable.
 
+## Check every public claim (`npm run check:public`)
+
+`npm run check:public` installs the packages, builds and runs
+`src/check-public.ts`. It needs Node 24 and the internet, no wallet, no key and
+no other tool. It reads the testnet records in `deployments/runs-fresh/`,
+`deployments/runs/`, `deployments/fresh.json`, the site's evidence files and the
+`scripts/testnet/*.txs` lists, asks Horizon about every transaction they name,
+and runs the verifiers above on each run. It sends nothing.
+
+It prints one line per claim, with a link to the transaction or contract:
+
+- `PASS`: the record agrees with the network.
+- `FAIL`: Stellar has no such transaction, it failed, it differs from the saved
+  receipt, or a verifier check failed. The reason follows in brackets.
+- `OPEN`: not finished, for example a redemption still in its waiting time.
+- `COULD NOT CHECK`: the network gave no answer, testnet was reset, or a saved
+  receipt or a check is missing here. It is never counted as a pass or a failure.
+
+The exit code is 0 when everything passed or is open, 1 when a claim failed, and
+75 when nothing failed but something could not be checked. Options go after `--`:
+`--root <repository>`, `--rpc-url <url>` and `--horizon-url <url>`.
+
+Two limits. The amounts of the loans with a paid buyer are checked by
+`make verify-quote`, which needs Python; this command checks only that their
+transactions succeeded. Horizon gives a transaction's envelope and result, which
+fix its events and return value. Balances and positions before and after are read
+from the saved receipts, except for the keeper loan, where they are compared with
+the RPC for as long as it keeps them.
+
 ## Export verified evidence (`make export-evidence`)
 
 `src/export-evidence.ts` (compiled to `dist/export-evidence.js`, invoked by

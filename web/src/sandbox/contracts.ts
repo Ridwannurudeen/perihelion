@@ -33,6 +33,7 @@ import {
   type BoardResult,
 } from "./board";
 import { CLOSER_NOT_OURS, NETWORK_DOWN } from "./copy";
+import { costFromCode, costFromError, type CostOutcome } from "./cost";
 import {
   accountExistsOnHorizon,
   ensureVisitorFunded,
@@ -732,6 +733,7 @@ export type ActionOutcome<T> =
       confirmedByChainRead: boolean;
       message?: string;
     }
+  | CostOutcome
   | { status: "network"; message: string; detail?: string }
   | {
       status: "failed";
@@ -786,6 +788,8 @@ function mapSubmitResult<T>(
     };
   }
   if (result.outcome === "rejected") {
+    const cost = costFromCode(result.code, false);
+    if (cost) return cost;
     return {
       status: "failed",
       hash: result.hash,
@@ -911,6 +915,8 @@ async function invokeAction<T>(options: {
   try {
     prepared = await prepare();
   } catch (error) {
+    const cost = costFromError(error, false);
+    if (cost) return cost;
     const detail = error instanceof Error ? error.message : String(error);
     if (error instanceof SimulationFailureError) {
       if (error.network) {
