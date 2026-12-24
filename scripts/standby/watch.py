@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""One pass over loops A (exit watch) and C (backstop watch) of the keeper spec.
+"""One pass over the exit watch (loop A) and the backstop watch (loop C).
+
+Loop C asks whether Blend would stop the pool. Loop A takes a loan out of Blend
+when a position in the pool is auctioned or in default, the pool is stopped, or
+the cushion of the loan is thin. It knows the accounts of the pool from the
+pool's own events and keeps them in a file, because RPC forgets old events.
 
 Read-only by default. With --send it sends only allowed calls for escrows that
 the standby factory confirms. A simulated leave_blend that asks for the buyer's
@@ -66,7 +71,7 @@ class Chain:
 
     def _rpc(self, method, params):
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
-        request = urllib.request.Request(self.rpc, data=body, headers={"Content-Type": "application/json"})
+        request = urllib.request.Request(self.rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
         for attempt in range(ATTEMPTS):
             try:
                 with urllib.request.urlopen(request, timeout=20) as reply:
@@ -157,21 +162,32 @@ class Chain:
         return {"ok": True, "auth": auth, "error": None, "withdraw_collateral": withdraw}
 
     def events_standby_opened(self):
-        """Contracts that published standby_opened, over all ledgers RPC keeps."""
+        """Contracts that published standby_opened."""
         filters = [{"type": "contract", "topics": [[symbol_topic_filter("standby_opened"), "**"]]}]
+        return [event["contractId"] for event in self._events(filters)]
+
+    def events_pool_users(self):
+        """Accounts that borrowed from the pool or were put up for auction."""
+        filters = [{"type": "contract", "contractIds": [self.proxies["pool"]], "topics": [
+            [symbol_topic_filter("borrow"), "*", "*"], [symbol_topic_filter("new_auction"), "*", "*"],
+        ]}]
+        return list(dict.fromkeys(scalar(event["topicJson"][2]) for event in self._events(filters)))
+
+    def _events(self, filters):
+        """Matching events over all ledgers RPC keeps."""
         health = self._rpc("getHealth", {})
         # The oldest ledgers can leave RPC between this call and the next one.
         start = min(health["oldestLedger"] + 2, health["latestLedger"])
-        params = {"startLedger": start, "filters": filters, "pagination": {"limit": EVENT_PAGE}}
+        params = {"startLedger": start, "filters": filters, "pagination": {"limit": EVENT_PAGE}, "xdrFormat": "json"}
         out = []
         while True:
             page = self._rpc("getEvents", params)
-            out.extend(event["contractId"] for event in page["events"])
+            out.extend(page["events"])
             cursor = page["cursor"]
             reached = int(cursor.split("-")[0]) >> 32
             if len(page["events"]) < EVENT_PAGE and reached >= page["latestLedger"]:
                 return out
-            params = {"filters": filters, "pagination": {"limit": EVENT_PAGE, "cursor": cursor}}
+            params = {"filters": filters, "pagination": {"limit": EVENT_PAGE, "cursor": cursor}, "xdrFormat": "json"}
 
     def send(self, section, contract, function, args=None, source_key=None):
         cmd = [
@@ -228,14 +244,14 @@ def load_escrow_candidates(root, network, state_dir, cfg):
     return out, store
 
 
-def remember_escrows(store, accepted):
+def remember(store, accepted):
     existing = []
     if os.path.isfile(store):
         existing = [line.strip() for line in open(store, encoding="utf-8") if line.strip()]
     changed = False
-    for escrow in accepted:
-        if escrow not in existing:
-            existing.append(escrow)
+    for value in accepted:
+        if value not in existing:
+            existing.append(value)
             changed = True
     if changed:
         os.makedirs(os.path.dirname(store), exist_ok=True)
@@ -307,9 +323,12 @@ def run_pass(chain, cfg, send=False, candidates=None, events=None, log=print):
     result["update_status"] = upd
     if upd is not None and upd >= 2 and current < 2:
         if send:
-            chain.send("pool", pool, "update_status")
-            result["sent"].append({"contract": pool, "function": "update_status"})
-            log("watch loop C: sent pool.update_status (status %s)" % upd)
+            try:
+                chain.send("pool", pool, "update_status")
+                result["sent"].append({"contract": pool, "function": "update_status"})
+                log("watch loop C: sent pool.update_status (status %s)" % upd)
+            except ChainError as error:
+                alarm("pool.update_status send failed: %s" % error)
         else:
             result["would_send"].append({"contract": pool, "function": "update_status"})
             log("watch loop C: would send pool.update_status (status would become %s)" % upd)
@@ -335,7 +354,7 @@ def run_pass(chain, cfg, send=False, candidates=None, events=None, log=print):
     result["escrows"] = accepted
     if cfg.get("_remember"):
         try:
-            remember_escrows(cfg["_remember"], accepted)
+            remember(cfg["_remember"], accepted)
         except OSError as error:
             log("watch: cannot save escrow file: %s" % error)
 
@@ -504,6 +523,16 @@ def main():
     except ChainError as error:
         scan_failed = True
         print(f"watch ALARM: event scan failed, new loans may be missing: {error}")
+    user_store = os.path.join(cfg["state_dir"], f"watch-users-{cfg['network']}.txt")
+    if os.path.isfile(user_store):
+        cfg["users"] += open(user_store, encoding="utf-8").read().split()
+    try:
+        found = chain.events_pool_users()
+        remember(user_store, found)
+        cfg["users"] += found
+    except (ChainError, OSError) as error:
+        scan_failed = True
+        print(f"watch ALARM: account scan failed, new borrowers may be missing: {error}")
     try:
         result = run_pass(chain, cfg, send=args.send, candidates=candidates, events=events)
     except ChainError as error:

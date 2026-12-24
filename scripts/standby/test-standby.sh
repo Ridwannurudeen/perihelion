@@ -741,6 +741,19 @@ fc = FakeChain(update=3)
 res = watch.run_pass(fc, cfg, send=True, candidates=[], log=lambda *_: None)
 check("watch loop C --send sends update_status once", len(fc.sent) == 1 and fc.sent[0][2] == "update_status", str(fc.sent))
 
+# A failed update_status must not keep the loans from leaving.
+class NoStatusSend(FakeChain):
+    def send(self, section, contract, fn, args=None):
+        if fn == "update_status":
+            raise watch.ChainError("send", "transaction submission failed")
+        return super().send(section, contract, fn, args)
+fc = NoStatusSend(auction=True, update=3)
+try:
+    res = watch.run_pass(fc, cfg, send=True, candidates=[escrow], log=lambda *_: None)
+except watch.ChainError as error:
+    res = {"alarms": [], "stopped": str(error)}
+check("watch takes loans out although update_status failed", [x[2] for x in fc.sent] == ["leave_blend"] and len(res["alarms"]) == 1, str(res))
+
 # Real Chain.view accepts the section argument run_pass uses and sends the
 # contract id, not the section name, to the CLI.
 ch = watch.Chain("/bin/true", "http://rpc", "pass", "key")
@@ -855,6 +868,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        # Testnet's RPC refuses Python's own User-Agent.
+        if self.headers["User-Agent"].startswith("Python-urllib"):
+            self.send_error(403)
+            return
         method, params = body["method"], body.get("params") or {}
         calls.append((method, params))
         if method == "simulateTransaction":
@@ -914,6 +931,26 @@ filters = [p["filters"] for m, p in calls if m == "getEvents"]
 topic = watch.symbol_topic_filter("standby_opened")
 check("event scan accepts events with more topics than the name",
       bool(filters) and all(f == [{"type": "contract", "topics": [[topic, "**"]]}] for f in filters), str(filters))
+
+# Anyone can borrow from the pool, so its accounts come from its own events.
+newcomer = "G" + "N" * 55
+event_pages.clear()
+event_pages[""] = {"events": [
+    {"contractId": pool, "topicJson": [{"symbol": "borrow"}, {"address": usdc}, {"address": newcomer}]},
+    {"contractId": pool, "topicJson": [{"symbol": "new_auction"}, {"u32": 0}, {"address": stranger}]},
+    {"contractId": pool, "topicJson": [{"symbol": "borrow"}, {"address": usdc}, {"address": newcomer}]},
+], "cursor": cursor(21000), "latestLedger": 21000}
+calls.clear()
+try:
+    found = chain.events_pool_users()
+except Exception as error:
+    found = repr(error)
+check("event scan finds every account that borrowed or is on auction", found == [newcomer, stranger], str(found))
+asked = [p for m, p in calls if m == "getEvents"]
+check("event scan asks for the pool's events only",
+      bool(asked) and asked[0]["filters"] == [{"type": "contract", "contractIds": [pool], "topics": [
+          [watch.symbol_topic_filter("borrow"), "*", "*"], [watch.symbol_topic_filter("new_auction"), "*", "*"]]}]
+      and asked[0].get("xdrFormat") == "json", str(asked))
 
 empty = {"liabilities": {}, "collateral": {}}
 reserve = {"config": {"index": 0, "c_factor": 9_500_000, "l_factor": 9_500_000},
@@ -1228,6 +1265,32 @@ loans_missed_fill_test() (
   s5_fill_auction && s5_fill_auction && [ "${S5_FILL_MISSED:-}" = 1 ] && [ -z "${S5_FILL_AUCTION_TX:-}" ]
 )
 
+# watch.sh --send while loans.sh holds its lock, which can be for a day.
+watch_lock_test() (
+  local dir=$1 rc=0 name
+  mkdir -p "$dir/state/locks"
+  cat >"$dir/stellar-fake" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  "keys address perihelion-sby-admin") echo GAFHPJM7H6GH3TNSGGCIEC7A7FKN5HZAV6YPOOFYN66EF3ZR2PFCSMGO ;;
+  *) echo "error: client error (SendRequest)" >&2; exit 1 ;;
+esac
+EOF
+  chmod +x "$dir/stellar-fake"
+  {
+    echo "SBY_NETWORK_MARK=local"
+    echo "SBY_STANDBY_READY=1"
+    for name in USDC BLND GATED BLEND_ISSUER CONTROLLER POOL ORACLE STANDBY_FACTORY STANDBY_DESK BACKSTOP COMET FACTORY TEST SBY_SRC_TEST; do
+      echo "$name=C$(printf 'A%.0s' $(seq 55))"
+    done
+  } >"$dir/state/standby.local.env"
+  exec 8>"$dir/state/locks/active-sby-local.lock"
+  flock -x 8
+  NETWORK=local SBY_LOCAL_PORT=1 SBY_STATE_DIR="$dir/state" STELLAR="$dir/stellar-fake" \
+    timeout 60 bash "$HERE/watch.sh" --send >"$dir/out" 2>&1 8>&- || rc=$?
+  grep -qF "watch ALARM" "$dir/out" || { echo "exit $rc: $(cat "$dir/out")"; exit 1; }
+)
+
 expect "feed rule refusals and acceptances" feed_refusal_tests
 mkdir -p "$TEST_ROOT/isolation"
 s5_fill_window_tests() {
@@ -1256,6 +1319,7 @@ isolation_tests "$TEST_ROOT/isolation"
 expect "pre-open refusals and watch pass" preopen_and_watch_tests
 expect "watch reads the chain through RPC and alarms on what it cannot read" watch_chain_tests "$TEST_ROOT/watchchain"
 expect "simulation trap sends nothing when the exit is closed" simulation_trap_test "$TEST_ROOT/simtrap"
+expect "watch --send does not wait for a running loans.sh" watch_lock_test "$TEST_ROOT/watchlock"
 expect "a refused opening ends loans.sh with its error code" loans_refused_open_test
 expect "an opening already signed is recovered before the pool is checked" loans_signed_open_test
 expect "a late resume gives loans that are not sent yet a new due time" loans_late_resume_test

@@ -22,8 +22,7 @@ mod factory {
 mod desk {
     soroban_sdk::contractimport!(file = "testdata/standby_desk.wasm");
 }
-/// The price-feed lane's reviewed `guarded-feed`, the same file as on its
-/// branch. This is the only link to it.
+/// The reviewed `guarded-feed`. This is the only link to it.
 mod guarded {
     soroban_sdk::contractimport!(file = "testdata/guarded_feed.wasm");
 }

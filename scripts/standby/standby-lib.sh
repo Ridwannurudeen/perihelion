@@ -635,8 +635,9 @@ PY
   return "$rc"
 }
 
-# Before opening a loan, gather the live pool state and refuse the four cases
-# from the keeper specification under C. Reads only; sends nothing.
+# Before opening a loan, gather the live pool state and refuse a running
+# auction, a debt on the backstop, an unsafe position and a stopped pool. Reads
+# only; sends nothing.
 standby_preopen_check() {
   local tmp dir config reserve reserve_test price_usdc price_test feed_decimals backstop update out u addr auction
   local -a users=() seen=()

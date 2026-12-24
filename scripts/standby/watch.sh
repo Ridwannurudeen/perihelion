@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# One read-only pass over loops A and C of the buyer-v2 keeper spec for this
-# standby market. With --send, sends allowed calls for escrows the factory
+# One read-only pass of watch.py over this standby market. With --send, sends allowed calls for escrows the factory
 # confirms. Uses the operator key perihelion-sby-admin (never the buyer).
 # Exit 1: an alarm was raised, or a call is needed and --send was not given.
 #
@@ -27,8 +26,10 @@ standby_load_state
 standby_guard_state
 standby_require_setup_state
 standby_require_keys admin
+# Not the lock of deploy.sh and loans.sh: loans.sh can hold that for a day, and
+# an exit may stay open for 200 ledgers only.
 if [ "$SEND" = 1 ]; then
-  standby_lock
+  lock_demo_network "$STATE_DIR/locks" "sby-watch-$NETWORK"
 fi
 
 key=${SBY_WATCH_KEY:-perihelion-sby-admin}
