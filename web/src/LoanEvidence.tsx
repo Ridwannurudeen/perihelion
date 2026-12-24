@@ -33,6 +33,12 @@ const TAB_ORDER: readonly LoanEnding[] = [
   "clawback",
 ];
 
+/** The paid loan of this kind had no bidder: it was closed while the auction was open. */
+const PAID_ENDING_LABELS: Record<LoanEnding, string> = {
+  ...ENDING_LABELS,
+  liquidated: "Closed during an auction",
+};
+
 const WHY_IT_MATTERS: Record<LoanEnding, string> = {
   repaid:
     "This is one of the two ordinary endings. The borrower repaid the loan and took back the shares.",
@@ -76,7 +82,8 @@ const FAILED_ATTEMPTS: Record<FailedAttemptReason, string> = {
   freeze_window_missed: "the issuer missed the time to freeze the shares, so the loan was closed.",
   take_back_window_missed:
     "the issuer missed the time to take the shares back, so the loan was closed.",
-  liquidation_window_missed: "the loan was not liquidated in time, so it was closed.",
+  liquidation_window_missed:
+    "the run missed the time to close the loan during an auction, so the loan was closed later.",
 };
 
 const MONTHS = [
@@ -774,7 +781,7 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
               const loan = quoteLoans.loans[ending];
               return (
                 <tr key={ending}>
-                  <th scope="row">{ENDING_LABELS[ending]}</th>
+                  <th scope="row">{PAID_ENDING_LABELS[ending]}</th>
                   <td data-label="Fee">
                     {formatFixedAmount(loan.fee.amount, 2)} {loan.fee.unit} for{" "}
                     {formatDuration(loan.daysQuoted * 86_400_000)}
@@ -801,7 +808,7 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
         The buyer's cash is locked from the quote until the first payout, so for
         longer than the loan is open.{" "}
         {quoteLoans.loans.liquidated.valuations.length > 0
-          ? `On the liquidated loan, the buyer is ${quoteLoans.loans.liquidated.valuations
+          ? `On the loan closed during an auction, the buyer is ${quoteLoans.loans.liquidated.valuations
               .map(
                 ({ sharePrice: price, values }) =>
                   `${position(values.buyer ?? "0")} with shares at ${price}`,
@@ -814,7 +821,7 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
         <p className="loan-paid-summary">
           An account outside the run closed{" "}
           {closedOutside.length === 1 ? "this loan" : "these loans"}:{" "}
-          {closedOutside.map((ending) => ENDING_LABELS[ending]).join(", ")}. The
+          {closedOutside.map((ending) => PAID_ENDING_LABELS[ending]).join(", ")}. The
           file does not say whose account it is. It may be our own keeper.
         </p>
       ) : null}
@@ -828,7 +835,7 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
             {failedAttempts.map(({ ending, attempt, reason, txHash }) => (
               <li key={`${ending}-${attempt}`}>
                 <strong>
-                  {ENDING_LABELS[ending]}, attempt {attempt}:
+                  {PAID_ENDING_LABELS[ending]}, attempt {attempt}:
                 </strong>{" "}
                 {FAILED_ATTEMPTS[reason]}
                 {txHash !== null ? (
@@ -848,7 +855,7 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
           const loan = quoteLoans.loans[ending];
           return (
             <section key={ending} className="loan-paid-detail">
-              <h3>{ENDING_LABELS[ending]}</h3>
+              <h3>{PAID_ENDING_LABELS[ending]}</h3>
               <p>
                 Fee {formatFixedAmount(loan.fee.amount, 7)} USDC. Quoted for{" "}
                 {loan.daysQuoted} day{loan.daysQuoted === 1 ? "" : "s"}. The loan

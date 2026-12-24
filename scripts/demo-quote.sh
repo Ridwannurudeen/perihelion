@@ -2,7 +2,7 @@
 # Perihelion paid-buyer run: four covered loans whose buyer is paid through the
 # reserve-quote contract. Test assets, a mock price, accounts run by our team.
 #
-#   Q2 liquidated: runs alone and first, in minutes. The mock price drops to
+#   Q2 price fell: runs alone and first, in minutes. The mock price drops to
 #                  0.90, an auction starts, a stranger closes the loan, and the
 #                  price goes back to 1.00.
 #   Q4 taken back: the issuer takes the 1,000 shares back right after the loan

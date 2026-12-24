@@ -410,7 +410,7 @@ describe("loan evidence screen", () => {
     expect(html).toContain("-849.86 USDC, +1,000 GATED");
     expect(html).toContain('data-label="Fee">0.14 USDC for 1 day</td>');
     expect(html).toContain(
-      "On the liquidated loan, the buyer is ahead by about 50 USDC with shares at 0.90 and ahead by about 150 USDC with shares at 1.00. After a take-back, the buyer is down by about 850 USDC.",
+      "On the loan closed during an auction, the buyer is ahead by about 50 USDC with shares at 0.90 and ahead by about 150 USDC with shares at 1.00. After a take-back, the buyer is down by about 850 USDC.",
     );
     expect(html).toContain("Full paid figures, seven decimals");
     expect(html).toContain("0.1413699 USDC");
@@ -429,6 +429,26 @@ describe("loan evidence screen", () => {
     const outside = JSON.parse(JSON.stringify(paidFixture)) as typeof paidFixture;
     outside.quoteLoans.loans.clawback.closed.by = "outsider";
     expect(render(outside, "paid")).toContain('data-label="Closed by">Account outside the run<');
+  });
+
+  it("does not call a paid loan liquidated, because nobody bid in its auction", () => {
+    const file = JSON.parse(JSON.stringify(paidFixture)) as typeof paidFixture;
+    const loans: Record<string, { closed: { by: string }; failedAttempts: unknown[] }> =
+      file.quoteLoans.loans;
+    loans.liquidated!.closed.by = "outsider";
+    loans.liquidated!.failedAttempts = [
+      { attempt: 1, reason: "liquidation_window_missed", txHash: "ab".repeat(32) },
+    ];
+    const html = decode(render(file, "paid"));
+    const page = html.slice(html.indexOf('<article class="loan-panel loan-paid"'), html.indexOf("</article>"));
+    expect(page).toContain('<th scope="row">Closed during an auction</th>');
+    expect(page).toContain("<h3>Closed during an auction</h3>");
+    expect(page).toContain("closed this loan: Closed during an auction.");
+    expect(page).toContain(
+      "<strong>Closed during an auction, attempt 1:</strong> the run missed the time to close the loan during an auction, so the loan was closed later.",
+    );
+    expect(page).not.toMatch(/liquidat/i);
+    expect(html).toMatch(/href="\/app\?loan=liquidated"[^>]*>(?:<[^>]*>)*Liquidated</);
   });
 
   it("does not claim an outside account that closed a paid loan", () => {

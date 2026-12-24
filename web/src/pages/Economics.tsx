@@ -7,7 +7,7 @@ const YEARLY_PERCENT = ((Number(YEARLY_FEE) / PAID_EXAMPLE.loan) * 100).toFixed(
 const outcomes = [
   ["Repaid", "860", "0", "Keeps the fee"],
   [
-    "Liquidated or frozen",
+    "Closed during an auction, or frozen",
     "about 10",
     "1,000",
     "About 150 ahead with shares at 1.00, 50 ahead at 0.90",

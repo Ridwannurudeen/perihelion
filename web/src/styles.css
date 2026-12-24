@@ -4683,7 +4683,7 @@ a {
 }
 
 .loan-paid-table tbody th {
-  white-space: nowrap;
+  min-width: 100px;
 }
 
 .loan-source {
