@@ -454,7 +454,7 @@ quote_status_of() {
 }
 
 rpc_call() {
-  curl -sf -m 15 -X POST "$RPC" -H 'Content-Type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\"}"
+  read_retry curl -sf -m 15 -X POST "$RPC" -H 'Content-Type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\"}"
 }
 
 # Close time of the latest ledger the RPC knows. The local clock is never used.
@@ -502,12 +502,12 @@ scripts, rpc, contract, name, address, start = sys.argv[1:]
 sys.dont_write_bytecode = True
 sys.path.insert(0, scripts)
 import quote_terms as qt
+from read_retry import read_json
 
 def call(method, params):
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
     request = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        payload = json.load(response)
+    payload = read_json(request, timeout=30)
     if "result" not in payload:
         raise SystemExit("RPC refused %s: %s" % (method, payload.get("error")))
     return payload["result"]
@@ -974,7 +974,7 @@ retire_loan() {
 # Prints live or none.
 auction_state() {
   local out
-  if out=$("$S" contract invoke "${NET[@]}" --source "$ADMIN_KEY" --send=no --id "$POOL" -- \
+  if out=$(read_retry "$S" contract invoke "${NET[@]}" --source "$ADMIN_KEY" --send=no --id "$POOL" -- \
     get_auction --auction_type 0 --user "$1" 2>&1); then
     echo live
   elif grep -q HostError <<<"$out"; then
@@ -1063,7 +1063,7 @@ run_q4() {
 # Prints refused or accepted.
 try_unfreeze() {
   local out
-  if out=$("$S" contract invoke "${NET[@]}" --source "$STRANGER_KEY" --send=no --id "$CONTROLLER" -- \
+  if out=$(read_retry "$S" contract invoke "${NET[@]}" --source "$STRANGER_KEY" --send=no --id "$CONTROLLER" -- \
     authorize_escrow --cover "$COVER" --escrow "$Q3_ESCROW" 2>&1); then
     echo accepted
   elif grep -qF 'Error(Contract, #3)' <<<"$out"; then
@@ -1202,7 +1202,7 @@ PY
   [ "$value" = "$GOVERNOR" ] || { echo "the pool's admin is $value, not the governor" >&2; return 1; }
   value=$(view "$POOL" get_config | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])') || return 1
   [[ $value =~ ^[01]$ ]] || { echo "the pool's status is $value, expected active (0 or 1)" >&2; return 1; }
-  value=$("$S" contract read "${NET[@]}" --id "$CONTROLLER" --output json) || return 1
+  value=$(read_retry "$S" contract read "${NET[@]}" --id "$CONTROLLER" --output json) || return 1
   [[ $value == *"$GATED_ISSUER"* ]] || { echo "the controller's owner is not the share issuer $GATED_ISSUER" >&2; return 1; }
   value=$(gated_authorized "$COVER") || return 1
   [ "$value" = true ] || { echo "the cover is not allowed to hold the shares" >&2; return 1; }

@@ -553,7 +553,7 @@ print(int(pos.get("liabilities", {}).get(idx, "0")))' "$pos" "$reserve"
 
 rpc_latest_ledger() {
   local body
-  body=$(curl -sf -m 15 -X POST "$RPC" -H 'Content-Type: application/json' \
+  body=$(read_retry curl -sf -m 15 -X POST "$RPC" -H 'Content-Type: application/json' \
     -d '{"jsonrpc":"2.0","id":1,"method":"getLatestLedger"}') || return 1
   printf '%s' "$body" | python3 -c '
 import json, sys
@@ -583,7 +583,7 @@ wait_rpc_ledger() {
 rpc_latest_close() {
   local seq body
   seq=$(rpc_latest_ledger) || return 1
-  body=$(curl -sf -m 15 "$HORIZON/ledgers/$seq") || return 1
+  body=$(read_retry curl -sf -m 15 "$HORIZON/ledgers/$seq") || return 1
   printf '%s' "$body" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
@@ -860,15 +860,16 @@ PY
 find_settle_tx() {
   local escrow=$1 open_ledger=${2:-0}
   python3 - "$S" "$RPC" "$HORIZON" "$NETWORK_PASSPHRASE" "$escrow" "$open_ledger" <<'PY'
-import json, subprocess, sys, urllib.request
+import json, os, subprocess, sys, urllib.request
+sys.path.insert(0, os.environ["PERIHELION_READ_RETRY_DIR"])
+from read_retry import read_json
 stellar, rpc, horizon, passphrase, escrow, open_ledger = sys.argv[1:]
 open_ledger = int(open_ledger or 0)
 
 def rpc_call(method, params):
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
     req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "perihelion/1"})
-    with urllib.request.urlopen(req, timeout=30) as response:
-        payload = json.load(response)
+    payload = read_json(req, timeout=30)
     if "error" in payload:
         raise RuntimeError(str(payload["error"]))
     return payload.get("result") or {}
@@ -897,8 +898,7 @@ while True:
 
 def horizon_json(path):
     req = urllib.request.Request(horizon.rstrip("/") + path, headers={"Accept": "application/json", "User-Agent": "perihelion/1"})
-    with urllib.request.urlopen(req, timeout=30) as response:
-        return json.load(response)
+    return read_json(req, timeout=30)
 
 matches = []
 for tx_hash in hashes:
@@ -981,7 +981,7 @@ ensure_keeper_account() {
   KEEPER=$address
   assert_keeper_distinct "$KEEPER" before-open || return 1
   body=$(mktemp)
-  code=$(curl -s -m 10 -o "$body" -w '%{http_code}' "$HORIZON/accounts/$KEEPER" || true)
+  code=$(read_retry curl -s -m 10 -o "$body" -w '%{http_code}' "$HORIZON/accounts/$KEEPER" || true)
   if [ "$code" = "200" ]; then
     existing_balance=$(holder_xlm_stroops "$KEEPER") || {
       rm -f "$body"

@@ -80,7 +80,7 @@ HOLDER=$(addr "$HOLDER_KEY")
 [[ $HOLDER =~ ^G[A-Z2-7]{55}$ ]] || { echo "key $HOLDER_KEY has no valid address" >&2; exit 1; }
 
 rpc_latest_ledger() {
-  curl -sf -m 15 -X POST "$RPC" -H 'Content-Type: application/json' \
+  read_retry curl -sf -m 15 -X POST "$RPC" -H 'Content-Type: application/json' \
     -d '{"jsonrpc":"2.0","id":1,"method":"getLatestLedger"}' |
     python3 -c 'import json, sys; print(int(json.load(sys.stdin)["result"]["sequence"]))'
 }
@@ -100,7 +100,7 @@ wait_rpc_ledger() {
 # read_auction: the ledger the backstop's auction counts from, or none.
 read_auction() {
   local out
-  if out=$("$S" contract invoke "${NET[@]}" --source "$HOLDER_KEY" --send=no --id "$POOL" -- \
+  if out=$(read_retry "$S" contract invoke "${NET[@]}" --source "$HOLDER_KEY" --send=no --id "$POOL" -- \
     get_auction --auction_type 1 --user "$BACKSTOP" 2>&1); then
     grep -oE '"block": *"?[0-9]+' <<<"$out" | grep -oE '[0-9]+$'
   elif grep -q HostError <<<"$out"; then
