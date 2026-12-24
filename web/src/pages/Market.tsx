@@ -1,6 +1,7 @@
 import { embeddedEvidence, parseEvidence } from "../lib/evidence";
 import { embeddedLoanEvidence, parseLoanEvidence } from "../lib/loan-evidence";
 import { coveredLoanCount } from "../lib/loan-count";
+import { sandboxAvailable } from "../lib/site-features";
 
 const blend = "https://api.llama.fi/protocol/blend-pools-v2";
 
@@ -98,7 +99,11 @@ const issuerAccounts = [
   },
 ];
 
-export default function Market() {
+export default function Market({
+  sandbox = sandboxAvailable(),
+}: {
+  sandbox?: boolean;
+}) {
   const scanUrl = scanFileUrl();
   const publicLoans = coveredLoanCount(
     parseLoanEvidence(embeddedLoanEvidence()),
@@ -127,7 +132,9 @@ export default function Market() {
           opened. Our search was not exhaustive.{" "}
           {publicLoans > 0
             ? "Our own covered loans have run on Stellar testnet."
-            : "Our own covered loans have run locally, not yet on a public network."}
+            : sandbox
+              ? "Our own covered loans have run locally and in our test sandbox, not yet on our main testnet market."
+              : "Our own covered loans have run locally, not yet on a public network."}
         </p>
       </section>
       <section id="gap">
