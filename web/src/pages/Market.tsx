@@ -156,8 +156,7 @@ export default function Market({
         </p>
         <p>
           As of 24 December 2026 we found no other Blend market, or Blend fork,
-          that repays a frozen or taken-back loan from cash locked before it
-          opened. Our search was not exhaustive, and we read
+          that does all three. Our search was not exhaustive, and we read
           other projects&apos; documents, not all of their code.{" "}
           {publicLoans > 0
             ? "Our own covered loans have run on Stellar testnet."
