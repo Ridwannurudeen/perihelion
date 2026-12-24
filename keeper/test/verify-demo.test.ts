@@ -71,6 +71,7 @@ const RELEASE_HASHES = {
   governor: RELEASE_MANIFEST.templates.poolGovernor.sha256,
   cover: RELEASE_MANIFEST.templates.cover.sha256,
   coveredEscrow: RELEASE_MANIFEST.templates.coveredEscrow.sha256,
+  issuerController: RELEASE_MANIFEST.templates.issuerController.sha256,
 };
 
 const USDC_UNIT = 10_000_000n;
@@ -419,6 +420,16 @@ function receiptsFor(record: RunRecord): Map<string, ArchivedReceipt> {
     aRepay: [
       tokenEvent(GATED, "transfer", 20n * USDC_UNIT, ESCROW_A, BORROWER),
       { contract: POOL, topics: ["withdraw_collateral", NOTE, ESCROW_A], data: nativeToScVal(1n, { type: "i128" }) },
+      tokenEvent(USDC, "transfer", 18n * USDC_UNIT, BORROWER, ESCROW_A),
+      {
+        contract: POOL,
+        topics: ["repay", USDC, ESCROW_A],
+        data: xdr.ScVal.scvVec([
+          nativeToScVal(17n * USDC_UNIT, { type: "i128" }),
+          nativeToScVal(17n * USDC_UNIT, { type: "i128" }),
+        ]),
+      },
+      tokenEvent(USDC, "transfer", 1n * USDC_UNIT, ESCROW_A, BORROWER),
       tokenEvent(USDC, "transfer", 20n * USDC_UNIT, ESCROW_A, BUYER),
     ],
     bOpen: [],
@@ -629,6 +640,7 @@ describe("transaction meta and envelope decoding", () => {
       "cover",
       "coveredEscrow",
       "coveredEscrow",
+      "issuerController",
     ]);
     const entries = wasmInstanceEntries(record);
     const result = JSON.stringify({ result: { entries } });
@@ -883,6 +895,62 @@ describe("verifyRunRecord", () => {
         : { status: "not_found" as const };
     };
     expect((await steps(early, deps))?.detail).toContain("authorize bidder at ledger 39 is not after claim");
+  });
+
+  it("fails when recorded loan terms differ from the archived calls", async () => {
+    for (const loan of ["loanA", "loanB"] as const) {
+      for (const field of ["reserve", "collateral", "borrow"] as const) {
+        const record = baseRecord();
+        record[loan]![field] = String(BigInt(record[loan]![field]) + 100_000n);
+        const report = await verifyRunRecord(record, depsFor(record));
+        const steps = report.checks.find((check) => check.id === "loan_steps");
+        expect(steps?.ok, `${loan}.${field}`).toBe(false);
+        expect(steps?.detail).toContain(
+          `loan ${loan === "loanA" ? "A" : "B"} ${field === "reserve" ? "open" : "borrow"}:`,
+        );
+      }
+    }
+  });
+
+  it("fails when the recorded loan A repayment differs from the repay receipt", async () => {
+    const check = async (edit: (loan: NonNullable<RunRecord["loanA"]>) => void) => {
+      const record = baseRecord();
+      edit(record.loanA!);
+      const report = await verifyRunRecord(record, depsFor(record));
+      return report.checks.find((entry) => entry.id === "loan_a_borrower_usdc");
+    };
+    expect((await check(() => undefined))?.ok).toBe(true);
+    // Interest between the script's read and the repayment is not an error.
+    expect(
+      (await check((loan) => { loan.borrowerDebtBeforeRepay = String(17n * USDC_UNIT - 1n); }))?.ok,
+    ).toBe(true);
+    expect(
+      (await check((loan) => { loan.borrowerDebtBeforeRepay = String(17n * USDC_UNIT + 1n); }))?.ok,
+    ).toBe(false);
+    expect(
+      (await check((loan) => {
+        loan.borrowerUsdcBalanceAfter = "5000000";
+        loan.borrowerUsdcSpent = "175000000";
+      }))?.ok,
+    ).toBe(false);
+  });
+
+  it("fails when the issuer controller runs other code than the release or has no recorded hash", async () => {
+    const live = async (record: RunRecord, deps = depsFor(record)) =>
+      (await verifyRunRecord(record, deps)).checks.find((check) => check.id === "contract_wasm_live");
+    expect(await live(baseRecord())).toMatchObject({ ok: true });
+
+    const record = baseRecord();
+    const deps = depsFor(record);
+    deps.readLiveWasmHashes = async (runRecord: RunRecord) => ({
+      ...liveHashesFor(runRecord),
+      [CONTROLLER]: "e".repeat(64),
+    });
+    expect((await live(record, deps))?.detail).toContain("issuerController");
+
+    const missing = baseRecord();
+    delete missing.contractWasmHashes!.issuerController;
+    expect((await live(missing))?.ok).toBe(false);
   });
 
   it("requires distinct loan escrow identities even when both record fields agree", async () => {
@@ -1202,7 +1270,7 @@ describe("verifyRunRecord", () => {
     );
     writeFileSync(manifestPath, JSON.stringify(release), "utf8");
     expect(readReleaseWasmHashes(manifestPath)).toEqual({
-      templates: { ...RELEASE_HASHES, issuerController: release.templates.issuerController.sha256 },
+      templates: RELEASE_HASHES,
       instances: {
         "testnet:CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLAZXH2BVNE4CSMNDDD":
           "7ced86fcf8dbbd1140d4e4a99d63266ab738addeac058582571ce4cdd3d5a26d",
@@ -1301,7 +1369,7 @@ describe("verifyRunRecord", () => {
     });
     const liveCheck = partial.checks.find((check) => check.id === "contract_wasm_live");
     expect(liveCheck?.ok).toBe(false);
-    expect(liveCheck?.detail).toContain("4 checked");
+    expect(liveCheck?.detail).toContain("5 checked");
   });
 
   it("fails when a receipt is missing, unsuccessful, mismatched, or a covered open sends GATED to Blend", async () => {
