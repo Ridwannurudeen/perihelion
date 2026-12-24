@@ -213,13 +213,18 @@ for round in $(seq 1 12); do
   fi
   # The LP tokens given up grow with every ledger, and from 200 ledgers on part
   # of the debt stays behind, so fill at the first ledger that Blend accepts.
-  wait_rpc_ledger "$auction" || exit 1
+  # After 400 ledgers the auction moves no debt at all. Take it before a
+  # stranger does, with nothing to repay, and start a new one.
+  text="$HOLDER_KEY took over the auctioned debt and repaid it in the same transaction"
   requests="{\"request_type\":7,\"address\":\"$BACKSTOP\",\"amount\":\"100\"}"
-  if [ "$ledger" -lt $((auction + 390)) ]; then
+  if [ "$ledger" -lt $((auction + 380)) ]; then
+    wait_rpc_ledger "$auction" || exit 1
     requests+=",{\"request_type\":5,\"address\":\"$USDC\",\"amount\":\"$LIMIT\"}"
+  else
+    wait_rpc_ledger $((auction + 400)) || exit 1
+    text="$HOLDER_KEY took an auction that no longer moves any debt; a new one follows"
   fi
-  send fill "$HOLDER_KEY took over the auctioned debt and repaid it in the same transaction" \
-    submit --from "$HOLDER" --spender "$HOLDER" --to "$HOLDER" --requests "[$requests]"
+  send fill "$text" submit --from "$HOLDER" --spender "$HOLDER" --to "$HOLDER" --requests "[$requests]"
 done
 
 # The network's answers can be a ledger behind the transaction.
