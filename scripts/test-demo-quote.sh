@@ -426,6 +426,12 @@ unit_tests() {
   printf '%s {"status":1}\n' "$mine" >"$TMP/status"
   other_open_loan "$mine" >/dev/null 2>&1 || rc=$?
   check "a loan that cannot be read is not taken for a closed one" test "$rc" = 2
+  eval "$(sed -n '/^refuse_open_loans() {/,/^}/p' "$SCRIPTS/demo.sh")"
+  printf '%s {"status":1}\n%s {"status":1}\n' "$mine" "$theirs" >"$TMP/status"
+  rc=0
+  (ESCROW1=$mine ESCROW2='' refuse_open_loans) 2>/dev/null || rc=$?
+  check "demo.sh stops before Loan B while another loan is open" test "$rc" = 1
+  check "but not for its own two loans" eval "ESCROW1=$mine ESCROW2=$theirs refuse_open_loans"
   unset -f view
   check "no paid loan waits for a step" test -z "$(quote_step_soon)"
   touch "$TMP/active-quote-testnet.json"
@@ -433,6 +439,11 @@ unit_tests() {
   check "the next step is two hours away" test -z "$(quote_step_soon)"
   date -d '+50 minutes' +%s >"$TMP/quote-testnet.next"
   check "a step in 50 minutes is reported" test -n "$(quote_step_soon)"
+
+  rc=0
+  NETWORK=testnet MARKET=fresh PERIHELION_RUNS_DIR="$TMP" bash "$SCRIPTS/demo-issuer.sh" >"$TMP/issuer.out" 2>&1 || rc=$?
+  check "demo-issuer.sh starts no new run then" test "$rc$(grep -c 'has a step at' "$TMP/issuer.out")" = 11
+  check "and leaves no run folder" test -z "$(ls -d "$TMP"/testnet-* 2>/dev/null)"
 
   # Refused before the run is even loaded: the way to put the price back is printed.
   mkdir -p "$TMP/gone"

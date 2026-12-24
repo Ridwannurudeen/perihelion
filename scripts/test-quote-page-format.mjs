@@ -3,7 +3,9 @@
 //   node scripts/test-quote-page-format.mjs WEB_DIR QUOTE_PART.json
 //
 // WEB_DIR is a web folder with src/lib/loan-evidence.ts, its paid fixture and
-// installed packages. The quote part replaces the one in the fixture.
+// installed packages. The quote part replaces the one in the fixture, which is
+// dated now because its own date can be older than the run. Until the page knows
+// the new fields, use the output of export_quote_loans.py --basic.
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -30,6 +32,7 @@ try {
   const part = read(partFile);
   const page = () => {
     const file = read(join(webDir, "test-fixtures/loan-evidence-paid.json"));
+    file.exportedAt = new Date().toISOString();
     file.verifier.quote = structuredClone(part.verifier.quote);
     file.quoteLoans = structuredClone(part.quoteLoans);
     return file;
