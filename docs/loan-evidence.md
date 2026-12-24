@@ -26,12 +26,12 @@ From the repository root, `make export-evidence NETWORK=testnet MARKET=fresh DEM
 make export-evidence NETWORK=testnet MARKET=fresh DEMO=<demo-run-id> ISSUER=<issuer-run-id> QUOTE=<quote-run-id>
 ```
 
-Do it within 7 days of the run, while the network still serves the metadata of its transactions. The exporter runs `python3 scripts/export_quote_loans.py <run dir>`, which needs `stellar-cli` and, on testnet, the market file `scripts/testnet/fresh.env`. That script compares every transaction of the run with the network. Its two parts go into `verifier.quote` and `quoteLoans` unchanged. The exporter writes nothing and leaves an existing file as it is when the script ends with any other code than 0 (75 means the network did not answer, so try again), when its output is not the full export of that run, or when the run is on another network or another market. Without `--quote`, `quoteLoans` is `null` and the site shows nothing about paid loans. An export without `--quote` refuses to replace a file that already has paid loans, because after about 7 days that run cannot be exported again. Any later export, for example after a redemption completes, needs `QUOTE=` too. To drop the paid loans on purpose, move the old file away first. The fields are described in `docs/quote-loans-format.md`.
+Do it within 7 days of the run, while the network still serves the metadata of its transactions. The exporter runs `python3 scripts/export_quote_loans.py <run dir>`, which needs `stellar-cli` and, on testnet, the market file `scripts/testnet/fresh.env`. That script compares every transaction of the run with the network. Its two parts go into `verifier.quote` and `quoteLoans` unchanged. The exporter writes nothing and leaves an existing file as it is when the script ends with any other code than 0 (75 means the network did not answer, so try again), when its output is not the full export of that run, or when the run is on another network, another market or another commit. Without `--quote`, `quoteLoans` is `null` and the site shows nothing about paid loans. An export without `--quote` refuses to replace a file that already has paid loans, because after about 7 days that run cannot be exported again. Any later export, for example after a redemption completes, needs `QUOTE=` too. To drop the paid loans on purpose, move the old file away first. The fields are described in `docs/quote-loans-format.md`.
 
 **Before a release.** The site parser cannot see an invented transaction hash or a dropped failed attempt. While the network still serves the run's metadata, compare the finished file with the run once more. It must exit 0:
 
 ```bash
-python3 scripts/export_quote_loans.py deployments/runs-fresh/<quote-run-id> --check deployments/loan-evidence.json
+python3 scripts/export_quote_loans.py deployments/runs-fresh/testnet-<quote-run-id> --check deployments/loan-evidence.json
 ```
 
 ## Shape
