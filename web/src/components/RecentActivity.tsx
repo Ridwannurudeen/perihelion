@@ -30,6 +30,10 @@ function eventTitle(event: ActivityEvent): string {
       return "GATED withdrawn";
     case "cash_held":
       return "USDC cash held for buyer";
+    case "loan_opened":
+      return "Loan started";
+    case "loan_settled":
+      return "Loan closed";
     case "other":
       return event.name;
   }
@@ -51,6 +55,10 @@ function eventDetail(event: ActivityEvent): string {
       return `${shortAddress(event.account, 6, 5)} withdrew ${formatAmount(event.amount, "GATED")}`;
     case "cash_held":
       return `${formatAmount(event.amount, "USDC")} kept in escrow for ${shortAddress(event.account, 6, 5)}`;
+    case "loan_opened":
+      return `${shortAddress(event.account, 6, 5)} put in ${formatAmount(event.collateral, "GATED")} and borrowed ${formatAmount(event.borrowed, "USDC")}`;
+    case "loan_settled":
+      return `the loan of borrower ${shortAddress(event.account, 6, 5)}`;
     case "other":
       return event.summary;
   }
@@ -143,9 +151,8 @@ export function RecentActivity({
           <h2>Recent activity</h2>
         </div>
         <p className="activity-sub">
-          Recent cover redemption events for the selected holder, plus events
-          from the selected loan escrow. Repay and open do not appear here; their
-          evidence is the receipt and transaction hash.
+          What the selected loan's escrow reported on the chain in the last
+          week, and any redemptions by the holder whose address you enter.
         </p>
       </div>
 
@@ -196,8 +203,9 @@ export function RecentActivity({
         <p>
           Cover: <code>redeem_requested</code>, <code>redeem_completed</code>,{" "}
           <code>redeem_cancelled</code>. Escrow: <code>gated_held</code>,{" "}
-          <code>cash_held</code>, <code>borrower_gated_held</code> and{" "}
-          <code>gated_withdrawn</code>.
+          <code>cash_held</code>, <code>borrower_gated_held</code>,{" "}
+          <code>gated_withdrawn</code>, <code>loan_opened</code> and{" "}
+          <code>loan_settled</code>.
         </p>
       </details>
 

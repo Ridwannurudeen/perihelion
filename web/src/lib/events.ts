@@ -73,6 +73,16 @@ export type ActivityEvent =
       amount: bigint;
     })
   | (ActivityEventBase & {
+      kind: "loan_opened";
+      account: string;
+      borrowed: bigint;
+      collateral: bigint;
+    })
+  | (ActivityEventBase & {
+      kind: "loan_settled";
+      account: string;
+    })
+  | (ActivityEventBase & {
       kind: "other";
       summary: string;
     });
@@ -313,6 +323,17 @@ export function decodeActivityEvent(
       account,
       amount: value.value,
     };
+  }
+
+  if (role === "escrow" && name === "loan_opened" && account !== null && value.ok) {
+    const borrowed = bigintField(value.value, "borrowed");
+    const collateral = bigintField(value.value, "collateral");
+    if (borrowed !== null && collateral !== null) {
+      return { ...base, kind: "loan_opened", account, borrowed, collateral };
+    }
+  }
+  if (role === "escrow" && name === "loan_settled" && account !== null) {
+    return { ...base, kind: "loan_settled", account };
   }
 
   const decodedValue =

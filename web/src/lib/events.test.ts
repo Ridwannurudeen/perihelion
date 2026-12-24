@@ -184,6 +184,38 @@ describe("decodeActivityEvent", () => {
     },
   );
 
+  it("decodes the start and the end of a loan with its amounts", () => {
+    const borrower = holderAddress();
+    const buyer = holderAddress();
+    const ids = { coverId: COVER, escrowId: ESCROW };
+    const opened = decodeActivityEvent(
+      raw({
+        contractId: ESCROW,
+        topics: [xdr.ScVal.scvSymbol("loan_opened"), new Address(borrower).toScVal()],
+        value: nativeToScVal(
+          { borrowed: 170_000_000n, buyer: new Address(buyer), collateral: 200_000_000n },
+          { type: { borrowed: ["symbol", "i128"], buyer: ["symbol"], collateral: ["symbol", "i128"] } },
+        ),
+      }),
+      ids,
+    );
+    expect(opened).toMatchObject({
+      kind: "loan_opened",
+      account: borrower,
+      borrowed: 170_000_000n,
+      collateral: 200_000_000n,
+    });
+    const settled = decodeActivityEvent(
+      raw({
+        contractId: ESCROW,
+        topics: [xdr.ScVal.scvSymbol("loan_settled"), new Address(borrower).toScVal()],
+        value: nativeToScVal({ buyer: new Address(buyer) }, { type: { buyer: ["symbol"] } }),
+      }),
+      ids,
+    );
+    expect(settled).toMatchObject({ kind: "loan_settled", account: borrower });
+  });
+
   it("keeps recovery events with a mismatched contract or malformed amount generic", () => {
     const account = holderAddress();
     const topics = [
