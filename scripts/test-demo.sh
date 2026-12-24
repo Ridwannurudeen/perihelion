@@ -4579,7 +4579,7 @@ else
   fail "NOTE_QUEUED_AT was saved despite the failed receipt lookup"
 fi
 if stage note_queue >"$TEST_ROOT/note-queue-recover.log" 2>&1 &&
-  grep '"action": "tx_confirmed"' "$LOCAL_STATE_DIR/gate_a.local.env.recovery.jsonl" | grep -q '"label": "pool_queue_note"'; then
+  grep -q '"label": "pool_queue_note"' <<<"$(grep '"action": "tx_confirmed"' "$LOCAL_STATE_DIR/gate_a.local.env.recovery.jsonl")"; then
   pass "note_queue recovered the recorded tx after restart"
 else
   tail -n 40 "$TEST_ROOT/note-queue-recover.log" >&2

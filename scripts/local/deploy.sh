@@ -37,7 +37,7 @@ preflight() {
   command -v docker >/dev/null || { echo "preflight: docker is required" >&2; missing=1; }
   command -v cargo >/dev/null || { echo "preflight: cargo is required to build contract wasm" >&2; missing=1; }
   if command -v rustup >/dev/null; then
-    rustup target list --installed 2>/dev/null | grep -qx wasm32v1-none || {
+    grep -qx wasm32v1-none <<<"$(rustup target list --installed 2>/dev/null)" || {
       echo "preflight: Rust target wasm32v1-none is missing; run: rustup target add wasm32v1-none" >&2
       missing=1
     }
