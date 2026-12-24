@@ -11,10 +11,11 @@ import { PAID_EXAMPLE } from "./lib/paid-example";
 import { sandboxAvailable as embeddedSandboxAvailable } from "./lib/site-features";
 import { ms, position, track } from "./motion";
 import LiveProof from "./LiveProof";
-import { LoanProof } from "./components/LoanProof";
+import { LoanProof, neighbourRepayment } from "./components/LoanProof";
 import { PriceHome } from "./components/PricePanel";
 import { priceHomeReady } from "./lib/price-copy";
 import { embeddedPricePanel } from "./lib/price-panel";
+import { embeddedRunLoans, type RunLoans } from "./lib/run-loans";
 
 function Orbit() {
   const stage = useRef<HTMLDivElement>(null);
@@ -189,11 +190,13 @@ function Orbit() {
 export default function Landing({
   evidence,
   loanEvidence,
+  runLoans = embeddedRunLoans(),
   sandbox,
   marketFile = embeddedMarketFile(),
 }: {
   evidence?: unknown;
   loanEvidence?: unknown;
+  runLoans?: RunLoans;
   sandbox?: boolean;
   marketFile?: MarketFile;
 }) {
@@ -205,9 +208,10 @@ export default function Landing({
   const sandboxReady =
     sandbox === undefined ? embeddedSandboxAvailable() : sandbox;
   const { publicLoans } = coveredLoanCount(loanView, view);
+  const publicEvidence =
+    loanView.evidence?.network === "testnet" ? loanView.evidence : null;
   const paidLoansArePublic =
-    loanView.evidence?.network === "testnet" &&
-    loanView.evidence.quoteLoans !== null;
+    publicEvidence !== null && publicEvidence.quoteLoans !== null;
   const main = mainLink(loanView, view, sandboxReady);
   const proof = proofLink(loanView, view);
   const pricePanel = embeddedPricePanel();
@@ -216,11 +220,21 @@ export default function Landing({
       <section className="intro">
         <div>
           <h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>
+          {publicEvidence ? (
+            <p className="intro-second">
+              The issuer took another loan&apos;s shares back. That loan closed
+              too
+              {neighbourRepayment(publicEvidence, runLoans)
+                ? ", and a third open loan was untouched"
+                : null}
+              .
+            </p>
+          ) : null}
           <p className="intro-lede">
-            On Stellar, a fund issuer can freeze its shares or take them back.
             Perihelion locks a buyer&apos;s USDC before a loan opens on Blend, a
-            lending protocol. Anyone can then close the loan from that cash once
-            it is due or in liquidation.
+            lending protocol on Stellar. If the issuer freezes the shares or
+            takes them back, anyone can close the loan from that cash once it is
+            due or in liquidation.
           </p>
           <div className="intro-actions">
             <a className="launch" href={main.href}>
@@ -253,6 +267,7 @@ export default function Landing({
 
       <LoanProof
         view={loanView}
+        runLoans={runLoans}
         publicLoanCount={publicLoans}
         marketFile={marketFile}
       />
@@ -262,9 +277,7 @@ export default function Landing({
         <div>
           <p>
             To get the shares at a discount. Think of a dealer already allowed
-            to hold them. In October 2026 RedStone counted $3.56 billion of
-            real-world assets on Stellar. Only $4.2 million was lending
-            collateral. <a href="/market#gap">Sources</a>
+            to hold them.
           </p>
           <dl className="deal">
             <div>
@@ -295,6 +308,23 @@ export default function Landing({
               "Tested locally."
             )}{" "}
             <a href="/economics">Full example</a>
+          </p>
+        </div>
+      </section>
+
+      <section className="chapter compact" id="borrower">
+        <h2>Who could borrow first?</h2>
+        <div>
+          <p>
+            We scanned the holders of two tokenized funds on Stellar on 22
+            December 2026. On 592 of the 594 funded accounts of
+            WisdomTree&apos;s WTGX, the account&apos;s own key can approve a
+            loan. On the 1,019 of Franklin Templeton&apos;s BENJI, none can.
+          </p>
+          <p>
+            So WTGX is our first target. Its issuer must still approve each
+            loan, and has not joined.{" "}
+            <a href="/market#holders">The scan and the market</a>
           </p>
         </div>
       </section>

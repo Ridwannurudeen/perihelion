@@ -154,6 +154,14 @@ p,
 dt {
   color: var(--muted);
 }
+.intro p.intro-second {
+  margin-block: 22px 0;
+  color: var(--ink);
+  font-weight: 550;
+}
+.intro p.intro-second + .intro-lede {
+  margin-top: 14px;
+}
 .intro .launch {
   background: var(--accent);
   padding: 16px 27px;
@@ -950,6 +958,12 @@ footer [aria-current] {
   gap: clamp(16px, 2.4vw, 30px);
   align-items: stretch;
 }
+.proof-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.proof-pair .limits-panel {
+  grid-column: 1 / -1;
+}
 .proof-panel,
 .limits-panel {
   border: 1px solid var(--rule);
@@ -980,11 +994,14 @@ footer [aria-current] {
   color: var(--muted);
   margin-top: 10px;
 }
+.proof-endings-label {
+  margin-top: 22px;
+}
 .proof-endings {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin: 18px 0;
+  margin: 10px 0 18px;
   padding: 0;
   list-style: none;
   font-weight: 600;
@@ -1080,6 +1097,18 @@ footer [aria-current] {
 @media (max-width: 900px) {
   .proof-columns {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (min-width: 901px) {
+  .proof-pair .limits-list {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 24px;
+  }
+  .proof-pair .limits-list li + li {
+    border: 0;
+    margin: 0;
+    padding: 0;
   }
 }
 @media (max-width: 740px) {

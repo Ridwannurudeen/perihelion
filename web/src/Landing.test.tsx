@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import Landing from "./Landing";
 import fixture from "./lib/fixtures/loan-evidence-local.json";
+import type { RunLoans } from "./lib/run-loans";
 
 const localFixture = fixture as Record<string, unknown>;
 const { fixtureNote: _note, ...fixtureWithoutNote } = localFixture;
@@ -72,19 +73,25 @@ describe("landing links", () => {
       "<h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>",
     );
     expect(html).toContain(
-      "Anyone can then close the loan from that cash once it is due or in liquidation.",
+      "If the issuer freezes the shares or takes them back, anyone can close the loan from that cash once it is due or in liquidation.",
     );
     const order = [
       "<h1>",
       'id="proof"',
       'id="buyer"',
+      'id="borrower"',
       'id="price"',
       'id="live-proof"',
     ].map((mark) => html.indexOf(mark));
     expect(order[0]).toBeGreaterThan(-1);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(html).toContain("The issuer froze the shares. The loan still closed.");
-    expect(html).toContain("Local test, not public testnet");
+    expect(html).toContain("The issuer took the shares back. The loan still closed.");
+    expect(html).toContain(
+      "The buyer&#x27;s locked cash repaid the debt, and the buyer lost what was used. Another borrower&#x27;s open loan was untouched.",
+    );
+    expect(html.match(/Local test, not public testnet/g)).toHaveLength(2);
+    expect(html).not.toContain("took another loan");
     expect(html).toContain("No outside audit. AI agents reviewed earlier code.");
     expect(html).toContain("No real issuer, buyer or lender yet.");
     expect(html).toContain("Test assets, a mock price, and our own accounts.");
@@ -92,8 +99,9 @@ describe("landing links", () => {
       "If the issuer takes the shares back, the buyer loses about 850 USDC and the fee does not cover it.",
     );
     expect(html).toContain(
-      "In October 2026 RedStone counted $3.56 billion of real-world assets on Stellar. Only $4.2 million was lending collateral.",
+      "On 592 of the 594 funded accounts of WisdomTree&#x27;s WTGX, the account&#x27;s own key can approve a loan. On the 1,019 of Franklin Templeton&#x27;s BENJI, none can.",
     );
+    expect(html).toContain('href="/market#holders">The scan and the market</a>');
     const actions = actionsOf(html);
     expect((actions.match(/<a /g) ?? []).length).toBe(2);
     expect(actions).toContain(
@@ -160,6 +168,54 @@ describe("landing links", () => {
     expect(html).toContain("Real runs on Stellar testnet. Test assets, no real money.");
     expect(html).not.toContain("No covered loan there yet");
     expect(html).not.toContain("Local test, not public testnet");
+  });
+
+  it("shows the public taken-back loan beside the frozen one, on the first screen too", () => {
+    const { steps } = (localFixture.loans as Record<string, { steps: Array<{ kind: string; txHash: string }> }>).clawback!;
+    const hashOf = (kind: string) => steps.find((step) => step.kind === kind)!.txHash;
+    const link = (hash: string, text: string) =>
+      `<a href="https://stellar.expert/explorer/testnet/tx/${hash}" target="_blank" rel="noreferrer">${text}</a>`;
+    const render = (runLoans?: RunLoans) =>
+      renderToStaticMarkup(
+        createElement(Landing, { evidence: null, loanEvidence: testnetFixture, runLoans }),
+      ).replace(/<!-- -->/g, "");
+    const neighbour: RunLoans = {
+      escrows: {},
+      loans: [
+        {
+          kind: "neighbour",
+          escrow: "C",
+          reserve: "20",
+          borrowed: "17",
+          collateral: "20",
+          buyerPaid: null,
+          buyerReturned: null,
+          buyerShares: null,
+          secondsAfterDue: null,
+          steps: [{ kind: "repay", time: "2026-12-24T16:10:49Z", txHash: HASH_A }],
+        },
+      ],
+    };
+    const html = render(neighbour);
+    const intro = html.slice(0, html.indexOf('id="proof"'));
+    expect(intro).toContain(
+      "The issuer took another loan&#x27;s shares back. That loan closed too, and a third open loan was untouched.",
+    );
+    expect(html).toContain(
+      "The issuer took the shares back, a separate test account closed the loan, and the lenders were repaid.",
+    );
+    expect(html).toContain("and lost it.");
+    expect(html).toContain("Another loan that was open at the time was untouched.");
+    expect(html).toContain(
+      `Check it on Stellar Expert: ${link(hashOf("clawback"), "the take-back")}, then ${link(hashOf("settle"), "the closing")}, then ${link(HASH_A, "the other loan, repaid")}.`,
+    );
+    // Both public loans had the same test borrower, so the site may not say "another borrower".
+    expect(html).not.toContain("Another borrower");
+
+    const alone = render();
+    expect(alone).toContain("The issuer took another loan&#x27;s shares back. That loan closed too.");
+    expect(alone).not.toContain("untouched");
+    expect(alone).not.toContain("the other loan, repaid");
   });
 
   it("labels local test data honestly and never presents it as public proof", () => {
