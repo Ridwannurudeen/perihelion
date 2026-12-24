@@ -1,22 +1,53 @@
-import { it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { paidFee, PAID_EXAMPLE } from "../lib/paid-example";
+import paidFixture from "../../test-fixtures/loan-evidence-paid.json";
 import Economics from "./Economics";
 
-it("states the experimental quoted-reserve terms and caveats", () => {
-  const html = renderToStaticMarkup(<Economics />);
-  expect(html).toContain('id="quoted-reserve"');
-  expect(html).toContain("Quoted reserve (experimental)");
-  expect(html).toContain("not part of the planned testnet loans");
-  expect(html).toContain("gates/src/quotes.rs");
-  expect(html).toContain(
-    "draw_pays_premium_only_on_success_and_preserves_reserve",
-  );
-  expect(html).toContain(
-    "settle_release_claims_leftover_cash_and_collateral_for_the_provider",
-  );
-  expect(html).toContain("not an annual or 30-day yield");
-  expect(html).toContain("4.1095890 USDC");
-  expect(html).toContain("4.14×");
-  expect(html).toContain("50 USDC paper gain");
-  expect(html).not.toContain("50 USDC paper valuation");
+const { fixtureNote: _note, ...withoutNote } = paidFixture;
+
+describe("economics page", () => {
+  it("gives the one paid example with fees worked out from its rate", () => {
+    const html = renderToStaticMarkup(<Economics loanEvidence={null} />);
+    expect(html).toContain("The buyer locks 860 USDC behind an 850 USDC loan");
+    expect(html).toContain("0.14 USDC for one day, 4.24 USDC for 30 days");
+    expect(html).toContain("51.60 USDC a year, about 6.1% of the loan");
+    expect(html).toContain("About 850 down");
+    expect(html).toContain('id="borrower-yearly-cost"');
+    expect(html).toContain("No outside audit; two reviews by AI agents.");
+    expect(html).toContain("own interest is far below a real one");
+  });
+
+  it("names the reserve each local test really locked", () => {
+    const text = renderToStaticMarkup(<Economics loanEvidence={null} />)
+      .replace(/<!-- -->/g, "")
+      .replace(/\s+/g, " ");
+    expect(text).toContain("They lock 1,000 USDC, and the top-up test locks 850,");
+    expect(text).toContain("This local test locks 850 USDC behind an 850 USDC loan");
+  });
+
+  it("names the older flat-fee experiment once and never as the price", () => {
+    const html = renderToStaticMarkup(<Economics loanEvidence={null} />);
+    expect(html.match(/flat 17 USDC fee/g)).toHaveLength(1);
+    expect(html).toContain("It is not our price.");
+    expect(html).not.toContain("4.14\u00d7");
+  });
+
+  it("says the paid loans ran on testnet only when the public file has them", () => {
+    const local = renderToStaticMarkup(<Economics loanEvidence={paidFixture} />);
+    expect(local).toContain("Public test loans are next.");
+    const shown = renderToStaticMarkup(
+      <Economics loanEvidence={{ ...withoutNote, network: "testnet" }} />,
+    );
+    expect(shown).toContain("Four paid loans have run on Stellar testnet.");
+    expect(shown).toContain('href="/app?loan=paid"');
+    expect(shown).not.toContain("Public test loans are next.");
+  });
+
+  it("uses the same terms and fee as the recorded paid loans", () => {
+    const { terms, loans } = paidFixture.quoteLoans;
+    expect(terms.reserve.amount).toBe(String(PAID_EXAMPLE.reserve));
+    const fee = paidFee(BigInt(PAID_EXAMPLE.reserve) * 10_000_000n, 1);
+    expect(loans.repaid.fee.amount).toBe(`0.${fee}`);
+  });
 });

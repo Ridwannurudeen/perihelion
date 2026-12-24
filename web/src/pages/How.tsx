@@ -1,7 +1,53 @@
+import { FlowPicture } from "../components/FlowPicture";
+
 export default function How() {
   return (
     <>
       <section id="flow">
+        <h2>The five parties</h2>
+        <FlowPicture />
+        <p>
+          Each loan has its own escrow. It holds the buyer&apos;s USDC reserve
+          and the borrower&apos;s restricted shares. Blend accepts a receipt for
+          those shares as collateral, and the shares stay outside the lending
+          pool.
+        </p>
+        <p className="page-caveats">
+          Test assets, a mock price, and our own accounts. No outside audit; two
+          reviews by AI agents. No real issuer, buyer or lender yet.
+        </p>
+      </section>
+      <section id="steps">
+        <h2>Six steps</h2>
+        <ol>
+          <li>
+            <strong>The buyer locks cash.</strong> One escrow per loan. Until the
+            borrower draws, only the buyer can cancel.
+          </li>
+          <li>
+            <strong>The borrower draws.</strong> The shares go into the escrow,
+            Blend gets a receipt and lends USDC.
+          </li>
+          <li>
+            <strong>The borrower repays.</strong> The buyer gets the cash back
+            and the borrower gets the shares.
+          </li>
+          <li>
+            <strong>Or someone closes it.</strong> When the loan is due or in
+            liquidation, anyone can close it from the locked cash. A freeze alone
+            does not close it.
+          </li>
+          <li>
+            <strong>The buyer collects.</strong> The unused cash and the shares,
+            once the issuer allows the transfer.
+          </li>
+          <li>
+            <strong>If a bidder won the auction,</strong> the bidder needs the
+            issuer&apos;s approval and waits about a day for the shares.
+          </li>
+        </ol>
+      </section>
+      <section id="lifecycle">
         <h2>Three states of a loan</h2>
         <svg
           className="lifecycle"
@@ -73,158 +119,6 @@ export default function How() {
             </text>
           </g>
         </svg>
-        <p>
-          Each loan has its own escrow. It holds the buyer’s USDC reserve and
-          the borrower’s restricted asset, GATED. Blend takes a receipt called
-          NOTE as collateral. GATED stays outside the lending pool.
-        </p>
-      </section>
-      <section id="fund">
-        <h2>Fund the reserve</h2>
-        <p>
-          The buyer and borrower both sign <code>cover.open_loan</code> with a
-          reserve and maturity date. The cover contract checks that the issuer
-          has approved it to hold GATED, that the pool governor guards the
-          correct NOTE and cash assets, and that nobody can borrow NOTE.
-        </p>
-        <p>
-          The cover creates a new escrow and registers it to hold NOTE. The
-          escrow pulls the reserve from the buyer. While the loan is{" "}
-          <strong>Funded</strong>, only the buyer can call <code>cancel</code>.
-          That returns the reserve and permanently closes the loan.
-        </p>
-      </section>
-      <section id="borrow">
-        <h2>Borrow USDC</h2>
-        <p>
-          Once the issuer authorizes this escrow, the borrower calls{" "}
-          <code>escrow.open</code> and deposits GATED. The buyer must also sign
-          the exact collateral and draw amounts, and a loan at or past maturity
-          cannot be opened. The escrow checks again that NOTE’s borrowing
-          factor is zero. The cover mints one NOTE per GATED deposited.
-        </p>
-        <p>
-          In one transaction the escrow supplies NOTE to Blend and borrows USDC
-          for the borrower, up to the reserve. The loan is now{" "}
-          <strong>Open</strong>.
-        </p>
-      </section>
-      <section id="repay">
-        <h2>Repay the debt</h2>
-        <p>
-          Only the borrower can call <code>repay(max_amount)</code>. The amount
-          must cover the current Blend debt. The escrow refunds any excess,
-          clears the auction if needed and burns only the NOTE it withdraws.
-        </p>
-        <p>
-          The buyer gets the full reserve back. The borrower gets the GATED left
-          after setting aside backing for NOTE taken in a liquidation. That full
-          return of shares assumes there has been no earlier partial liquidation
-          and the issuer allows the transfer. If either transfer fails, the loan
-          still closes. The buyer can retry with <code>claim</code> and the
-          borrower with <code>withdraw_gated</code>.
-        </p>
-      </section>
-      <section id="liquidation">
-        <h2>Fill a liquidation auction</h2>
-        <p>
-          If the position becomes unhealthy, anyone can fill a Blend liquidation
-          auction after its delay. The liquidator takes on debt and receives a
-          collateral position in Blend. This requires no issuer approval.
-          Withdrawing the underlying NOTE requires registration.
-        </p>
-        <p>
-          A fill can leave the loan open. The NOTE that moved to the
-          liquidator’s position still has a claim on GATED in the escrow. The
-          contracts call this orphaned NOTE.
-        </p>
-      </section>
-      <section id="settle">
-        <h2>Settle and claim</h2>
-        <p>
-          The borrower can call <code>settle(caller, max_topup)</code> at any
-          time while the loan is open. Anyone else can call it once a
-          liquidation auction is live, the loan matures, or the loan has no debt
-          left. The caller signs a constant <code>max_topup</code>. The
-          contract checks the expected shortfall against it first, pulls the
-          whole max top-up once, and refunds the unused part after the call; the
-          caller has no on-chain right to reimbursement.
-        </p>
-        <p>
-          Normally, the escrow uses the buyer’s reserve and any top-up to clear
-          the debt, closes the auction and burns the NOTE it recovers. After a
-          partial fill, the buyer’s cash is capped at{" "}
-          <code>min(reserve, reserve × kept ÷ collateral)</code>; if the
-          remaining auction covers all remaining collateral, the debt exceeds
-          that share and the auction is at least 200 ledgers old, the cover can
-          fill the discounted bid. Blend moves residual debt to its backstop. A
-          liquidation fill does not eliminate the debt: matching debt moves to
-          the bidder and residual debt can move to the backstop. After a
-          debt-free settlement, any GATED left above orphaned NOTE backing is
-          reserved for the borrower, not paid to the buyer.
-        </p>
-        <p>
-          For ordinary exits on an on-ice or frozen pool with a live auction, the
-          cover can fill at the whole bid up to block 200; elapsed ledgers
-          201–499 wait with <code>AuctionDecaying</code>; from 500 the escrow
-          deletes the stale auction and exits at the full debt. On an active
-          pool the normal auction deletion path applies. A qualifying bad-debt
-          fill needs the auction to be at least 200 ledgers old and can have a
-          zero bid from elapsed ledger 400.
-        </p>
-        <p>
-          Once the loan is <strong>Settled</strong>, only the buyer can call{" "}
-          <code>claim</code> for unused USDC and the GATED left after borrower
-          and orphan reservations. The buyer can retry blocked transfers later.
-          See the <a href="/economics">worked examples</a>.
-        </p>
-      </section>
-      <section id="sync">
-        <h2>Sync orphaned NOTE</h2>
-        <p>
-          Anyone can call <code>sync_orphans</code> while a loan is Open or
-          Settled. The escrow compares outstanding NOTE with the collateral
-          still in Blend. It adds the difference and its available GATED backing
-          to the cover’s shared redemption pool. It sets aside any GATED owed to
-          the borrower first.
-        </p>
-        <p>
-          Repayment and settlement also attempt this step. If issuer
-          restrictions block a transfer, the escrow keeps the backing reserved
-          and explicit sync returns <code>SyncBlocked</code>. Anyone can retry
-          once the issuer restores approval. A clawback loss from an
-          unsynchronized escrow enters the shared rate only after that loan’s
-          orphans are synced; a loss from the cover’s pooled GATED lowers the
-          rate immediately. The cover holds pooled GATED in one market-wide
-          custody balance, not per-loan buckets.
-        </p>
-      </section>
-      <section id="redeem">
-        <h2>Redeem NOTE for GATED</h2>
-        <h3>Register and withdraw</h3>
-        <p>
-          The issuer authorizes the liquidator to hold GATED. The liquidator
-          signs <code>register_redeemer</code> and can withdraw NOTE once the
-          position meets Blend’s requirements.
-        </p>
-        <h3>Request a payout</h3>
-        <p>
-          Only the holder can sign <code>request_redeem</code>. This burns their
-          NOTE immediately and reserves the same amount against pooled NOTE. The
-          holder sets a minimum payout and can have one request pending.
-        </p>
-        <h3>Complete or cancel</h3>
-        <p>
-          After 17,280 ledgers anyone can call <code>complete_redeem</code>. The
-          authorized holder receives their share of available pooled GATED at
-          completion, rounded down. A zero payout or one below the minimum
-          leaves the request pending.
-        </p>
-        <p>
-          Only the holder can call <code>cancel_redeem</code> to recover the
-          burned NOTE and free the reservation. A new request restarts the
-          delay.
-        </p>
       </section>
       <section id="measured">
         <h2>What a local test showed</h2>
@@ -242,16 +136,129 @@ export default function How() {
         <h2>What the issuer controls</h2>
         <p>
           The issuer approves the cover once, each new escrow and each redeemer.
-          Only the issuer can revoke GATED approval or claw back GATED. A
-          clawback can reduce the payout for every holder in the shared pool
-          once the loss reaches the pool. The issuer cannot move the loan’s USDC
-          or rewrite its terms. Delivery can remain pending until the issuer
-          authorizes the recipient and backing conditions permit it; no exit
-          price, return or payout is guaranteed. We demonstrate an
-          issuer-controlled test asset and publish integration assessments, not
-          a regulated issuer integration. See{" "}
+          Only the issuer can revoke share approval or take shares back. If the
+          issuer takes the shares back, the buyer loses the cash used, and the
+          fee does not cover it. A take-back can reduce the payout for every
+          holder in the shared pool once the loss reaches the pool. The issuer
+          cannot move the loan&apos;s USDC or rewrite its terms. We demonstrate
+          an issuer-controlled test asset and publish integration assessments,
+          not a regulated issuer integration. The core loan pays no fee; the
+          paid buyer uses a separate contract. See{" "}
           <a href="/security">security guarantees and limits</a>.
         </p>
+      </section>
+      <section id="rules">
+        <h2>Exact rules</h2>
+        <details className="fold">
+          <summary>Ledgers, top-ups and left-over receipts</summary>
+          <h3 id="fund">Fund the reserve</h3>
+          <p>
+            The buyer and borrower both approve opening the loan, with a reserve
+            amount and a maturity date. The cover checks that the issuer allows
+            it to hold the shares, that the pool governor protects the right
+            receipt and cash assets, and that nobody can borrow the receipt token.
+          </p>
+          <p>
+            The cover creates an escrow and registers it for the receipt token.
+            The escrow takes the reserve from the buyer. While the loan is{" "}
+            <strong>Funded</strong>, only the buyer can cancel it. Cancelling
+            returns the reserve and permanently closes the loan.
+          </p>
+          <h3 id="borrow">Borrow USDC</h3>
+          <p>
+            Once the issuer authorises this escrow, the borrower deposits the
+            shares and opens the loan. The buyer must also sign the exact
+            collateral and draw amounts, and a loan at or past maturity cannot be
+            opened. The cover issues one receipt for each share deposited. In one
+            transaction the escrow supplies the receipt to Blend and borrows USDC
+            for the borrower, up to the reserve.
+          </p>
+          <h3 id="repay">Repay the debt</h3>
+          <p>
+            Only the borrower can repay, and the amount must cover the current
+            Blend debt. The escrow refunds any excess, clears an auction if
+            needed and destroys only the receipt it withdraws. The buyer gets the
+            full reserve back. The borrower gets the shares left after setting
+            aside backing for receipts taken in a liquidation. That full return
+            of shares assumes there has been no earlier partial liquidation and
+            the issuer allows the transfer. If either transfer fails, the loan
+            still closes and the buyer or borrower can retry the claim.
+          </p>
+          <h3 id="liquidation">Fill a liquidation auction</h3>
+          <p>
+            If the loan becomes unhealthy, anyone can fill a Blend liquidation
+            auction after its delay. The liquidator takes on debt and receives a
+            collateral position in Blend. This requires no issuer approval.
+            Withdrawing the underlying receipt requires registration with the
+            issuer. A fill can leave the loan open; the receipt that moved to the
+            liquidator still has a claim on shares in the escrow, called a
+            left-over receipt. A late auction fill can leave a loss with
+            Blend&apos;s backstop.
+          </p>
+          <h3 id="settle">Settle and claim</h3>
+          <p>
+            The borrower can close the loan at any time while it is open. Anyone
+            else can close it once a liquidation auction is live, the loan
+            matures, or the loan has no debt left. The loan closes from the cash
+            when it is due or in liquidation, not at the moment of the freeze.
+            The caller signs a maximum top-up. The contract checks the expected
+            shortfall against that limit first, pulls the whole max top-up once,
+            and refunds the unused part after the call. The caller has no legal
+            right to be reimbursed.
+          </p>
+          <p>
+            Normally the escrow uses the buyer&apos;s reserve and any top-up to
+            clear the debt, closes the auction and destroys the receipt it
+            recovers. After a partial liquidation, the buyer&apos;s cash is capped
+            at the lower of the reserve and the reserve multiplied by the share
+            of collateral kept. If the remaining auction covers all remaining
+            collateral, the debt exceeds that share and the auction is at least
+            200 ledgers old, the cover can fill the discounted bid. Matching debt
+            moves to the bidder and residual debt can move to Blend&apos;s
+            backstop. After a debt-free close, any shares left above left-over
+            receipt backing are reserved for the borrower, not paid to the buyer.
+          </p>
+          <p>
+            For ordinary exits with a live auction, on a pool that has stopped new
+            loans or is frozen,
+            the cover can fill at the whole bid up to ledger 200. From ledger 201
+            to 499 the exit waits while the auction is decaying. From ledger 500
+            the escrow deletes the stale auction and exits at the full debt. A
+            qualifying bad-debt fill needs the auction to be at least 200 ledgers
+            old and can have a zero bid from elapsed ledger 400. Once the loan is{" "}
+            <strong>Settled</strong>, only the buyer can claim unused USDC and the
+            shares left after borrower and receipt reservations. See the{" "}
+            <a href="/economics">worked examples</a>.
+          </p>
+          <h3 id="sync">Sync left-over receipts</h3>
+          <p>
+            Anyone can synchronise left-over receipts while a loan is Open or
+            Settled. The escrow compares receipts still outstanding with the
+            collateral still in Blend. It adds the difference and its available
+            share backing to the cover&apos;s shared redemption pool, after
+            setting aside any shares owed to the borrower. Repayment and
+            settlement also try this step. If issuer restrictions block a
+            transfer, the escrow keeps the backing reserved and anyone can retry
+            once the issuer restores approval. A loss from a clawback on an
+            unsynchronised escrow enters the shared rate only after that
+            loan&apos;s left-over receipts are synced; a loss from shares already
+            in the cover&apos;s pool lowers the rate immediately.
+          </p>
+          <h3 id="redeem">Redeem a receipt for shares</h3>
+          <p>
+            The issuer authorises the liquidator to hold shares. The liquidator
+            registers as a redeemer and can withdraw receipts once the position
+            meets Blend&apos;s requirements. Only the holder can request a payout:
+            this destroys their receipts immediately and reserves the same amount
+            against pooled receipts. The holder sets a minimum payout and can
+            have one request pending. After 17,280 ledgers, about 24 hours, anyone
+            can complete a request and the authorised holder receives their share
+            of available pooled shares at completion, rounded down. A zero payout
+            or one below the minimum leaves the request pending. Only the holder
+            can cancel a request to recover the destroyed receipts and free the
+            reservation.
+          </p>
+        </details>
       </section>
     </>
   );

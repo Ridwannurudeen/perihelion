@@ -1,0 +1,705 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import fixture from "./fixtures/loan-evidence-local.json";
+import paidFixture from "../../test-fixtures/loan-evidence-paid.json";
+import {
+  explorerUrlFor,
+  parseLoanEvidence,
+  type LoanEnding,
+  type LoanEvidenceFile,
+} from "./loan-evidence";
+
+function clone(): LoanEvidenceFile {
+  return JSON.parse(JSON.stringify(fixture)) as LoanEvidenceFile;
+}
+
+const SCALE = 10_000_000n;
+
+function toStroops(text: string): bigint {
+  const negative = text.startsWith("-");
+  const body = negative ? text.slice(1) : text;
+  const [whole, fraction = ""] = body.split(".");
+  const value =
+    BigInt(whole || "0") * SCALE + BigInt((fraction + "0000000").slice(0, 7));
+  return negative ? -value : value;
+}
+
+function fromStroops(stroops: bigint): string {
+  const negative = stroops < 0n;
+  const absolute = negative ? -stroops : stroops;
+  const whole = absolute / SCALE;
+  const fraction = (absolute % SCALE)
+    .toString()
+    .padStart(7, "0")
+    .replace(/0+$/, "");
+  return `${negative && absolute !== 0n ? "-" : ""}${whole}${fraction ? `.${fraction}` : ""}`;
+}
+
+function makeLendersNegative(data: LoanEvidenceFile, ending: LoanEnding): void {
+  const loan = data.loans[ending];
+  const borrow = loan.flows.find(
+    (flow) =>
+      flow.step === "borrow" &&
+      flow.from === "lenders" &&
+      flow.to === "borrower" &&
+      flow.unit === "USDC",
+  )!;
+  const lendersNet = toStroops(loan.net.lenders!.amounts.USDC!);
+  const delta = lendersNet + 1n;
+  const newBorrow = toStroops(borrow.amount) + delta;
+  borrow.amount = fromStroops(newBorrow);
+  loan.facts.find((fact) => fact.id === "borrowed")!.amount = fromStroops(newBorrow);
+  const newLenders = lendersNet - delta;
+  loan.net.lenders!.amounts.USDC = fromStroops(newLenders);
+  loan.facts.find((fact) => fact.id === "lendersNet")!.amount = fromStroops(newLenders);
+  loan.net.borrower!.amounts.USDC = fromStroops(
+    toStroops(loan.net.borrower!.amounts.USDC!) + delta,
+  );
+}
+
+function pendingFixture(): LoanEvidenceFile {
+  const data = clone();
+  const loan = data.loans.liquidated;
+  const request = loan.steps.find((step) => step.kind === "redeem_request")!;
+  loan.steps = loan.steps.filter((step) => step.kind !== "redeem_complete");
+  loan.flows = loan.flows.filter((flow) => flow.step !== "redeem_complete");
+  loan.net.bidder!.amounts.GATED = "0";
+  loan.net.cover = {
+    label: "Redemption pool",
+    amounts: { USDC: "0", GATED: "19.8" },
+  };
+  loan.redemption = {
+    status: "pending",
+    requestTx: request.txHash,
+    readyLedger: request.ledger + 17_280,
+    earliestCompletionTime: "2026-12-20T19:48:00Z",
+  };
+  data.verifier.demo = {
+    ...data.verifier.demo,
+    result: "PENDING",
+    checks: { passed: 1, total: 2 },
+    pending: ["redemption_completion"],
+  };
+  return data;
+}
+
+function paidClone(): LoanEvidenceFile {
+  return JSON.parse(JSON.stringify(paidFixture)) as LoanEvidenceFile;
+}
+
+describe("loan evidence parser", () => {
+  it("accepts the clearly named local test fixture", () => {
+    const view = parseLoanEvidence(fixture);
+    expect(view.status).toBe("ready");
+    expect(view.available).toBe(true);
+    expect(view.error).toBeNull();
+    expect(view.evidence?.network).toBe("local");
+    expect(view.evidence?.loans.frozen.steps.map((step) => step.kind)).toEqual([
+      "open",
+      "authorize",
+      "borrow",
+      "freeze",
+      "settle",
+      "claim_cash",
+      "reauthorize",
+      "claim_shares",
+    ]);
+    expect(view.evidence?.loans.frozen.net.buyer?.amounts.USDC).toBe(
+      "-17.0000076",
+    );
+    expect(view.evidence?.loans.clawback.net.issuer?.amounts.GATED).toBe("20");
+    expect(view.evidence?.quoteLoans).toBeNull();
+    expect(view.evidence?.fixtureNote).toContain("mixes two recorded local runs");
+    expect(view.evidence?.fixtureNote).toContain("typed in by hand");
+    expect(
+      view.evidence?.loans.liquidated.facts.find(
+        (fact) => fact.id === "backstopAbsorbed",
+      )?.amount,
+    ).toBe("0.6834");
+  });
+
+  it("refuses a repaid, frozen or taken-back loan whose lenders end below zero", () => {
+    for (const ending of ["repaid", "frozen", "clawback"] as const) {
+      const data = clone();
+      makeLendersNegative(data, ending);
+      const view = parseLoanEvidence(data);
+      expect(view.available, ending).toBe(false);
+      expect(view.status, ending).toBe("invalid");
+      expect(view.error, ending).toMatch(/lenders\.amounts\.USDC must not be negative|net\.lenders\.USDC must not be negative/);
+    }
+  });
+
+  it("requires backstopAbsorbed on a liquidation and zero elsewhere", () => {
+    const missing = clone();
+    missing.loans.liquidated.facts = missing.loans.liquidated.facts.filter(
+      (fact) => fact.id !== "backstopAbsorbed",
+    );
+    expect(parseLoanEvidence(missing).error).toMatch(/missing fact backstopAbsorbed/);
+
+    const nonZero = clone();
+    nonZero.loans.repaid.facts.find((fact) => fact.id === "backstopAbsorbed")!.amount =
+      "0.1";
+    expect(parseLoanEvidence(nonZero).error).toMatch(/backstopAbsorbed must be 0/);
+
+    const negative = clone();
+    negative.loans.liquidated.facts.find(
+      (fact) => fact.id === "backstopAbsorbed",
+    )!.amount = "-0.1";
+    expect(parseLoanEvidence(negative).error).toMatch(
+      /backstopAbsorbed must not be negative/,
+    );
+  });
+
+  it("accepts a pending liquidation cover share balance and refuses it elsewhere", () => {
+    const pending = pendingFixture();
+    const view = parseLoanEvidence(pending);
+    expect(view.available).toBe(true);
+    expect(view.evidence?.loans.liquidated.redemption).toMatchObject({
+      status: "pending",
+      readyLedger: 17829,
+    });
+    expect(view.evidence?.loans.liquidated.net.cover?.amounts.GATED).toBe("19.8");
+
+    const onRepaid = clone();
+    onRepaid.loans.repaid.redemption = pending.loans.liquidated.redemption;
+    const repaidView = parseLoanEvidence(onRepaid);
+    expect(repaidView.error).toMatch(/only allowed on a liquidated loan/);
+
+    const noMarker = pendingFixture();
+    noMarker.loans.liquidated = JSON.parse(
+      JSON.stringify(pending.loans.liquidated),
+    ) as LoanEvidenceFile["loans"]["liquidated"];
+    delete noMarker.loans.liquidated.redemption;
+    const noMarkerView = parseLoanEvidence(noMarker);
+    expect(noMarkerView.available).toBe(false);
+    expect(noMarkerView.error).toMatch(/flows leave a balance at cover for GATED/);
+
+    const wrongReady = pendingFixture();
+    wrongReady.loans.liquidated.redemption!.readyLedger = 17828;
+    expect(parseLoanEvidence(wrongReady).error).toMatch(/plus 17280/);
+
+    const withComplete = pendingFixture();
+    withComplete.loans.liquidated.steps.push({
+      kind: "redeem_complete",
+      label: "Complete redemption",
+      time: "2026-12-20T19:43:17Z",
+      ledger: 17852,
+      txHash: "8".repeat(64),
+    });
+    expect(parseLoanEvidence(withComplete).error).toMatch(
+      /pending but a redeem_complete step is present/,
+    );
+  });
+
+  it("allows pending only on the liquidated loan and its verifier, together", () => {
+    const onlyVerifier = pendingFixture();
+    onlyVerifier.loans.liquidated = clone().loans.liquidated;
+    expect(parseLoanEvidence(onlyVerifier).error).toMatch(/pending.*without/);
+
+    const onlyLoan = pendingFixture();
+    onlyLoan.verifier.demo = clone().verifier.demo;
+    expect(parseLoanEvidence(onlyLoan).error).toMatch(/pending.*without/);
+
+    for (const name of ["issuer", "quote"] as const) {
+      const other = pendingFixture();
+      other.quoteLoans = paidClone().quoteLoans;
+      other.verifier.quote = paidClone().verifier.quote;
+      other.verifier[name] = { ...other.verifier.demo };
+      expect(parseLoanEvidence(other).error, name).toMatch(
+        new RegExp(`verifier\\.${name}\\.pending is only allowed on verifier\\.demo`),
+      );
+    }
+
+    const calledPass = pendingFixture();
+    calledPass.verifier.demo.result = "PASS";
+    expect(parseLoanEvidence(calledPass).error).toMatch(/result must be PENDING/);
+    const calledPending = clone();
+    calledPending.verifier.demo.result = "PENDING";
+    expect(parseLoanEvidence(calledPending).error).toMatch(/result must be PASS/);
+  });
+
+  it("follows the real run's debt from the borrow to the backstop", () => {
+    const loan = parseLoanEvidence(fixture).evidence!.loans.liquidated;
+    expect(loan.net.lenders?.amounts.USDC).toBe("-0.6833969");
+    expect(loan.debt?.map(({ kind, amount }) => [kind, amount])).toEqual([
+      ["borrowed", "17"],
+      ["moved", "0.6834"],
+      ["repaid", "0.1598001"],
+      ["repaid", "16.156803"],
+    ]);
+  });
+
+  it("refuses a backstop amount that contradicts the receipts", () => {
+    const setAmount = (data: LoanEvidenceFile, amount: string) => {
+      const loan = data.loans.liquidated;
+      loan.facts.find((fact) => fact.id === "backstopAbsorbed")!.amount = amount;
+    };
+    const moved = (data: LoanEvidenceFile) =>
+      data.loans.liquidated.debt!.find((entry) => entry.kind === "moved")!;
+    const cases: Array<[string, (data: LoanEvidenceFile) => void, RegExp]> = [
+      ["zero", (data) => setAmount(data, "0"), /backstop amount does not match/],
+      ["999 USDC", (data) => setAmount(data, "999"), /backstop amount does not match/],
+      ["one stroop", (data) => setAmount(data, "0.6834001"), /backstop amount does not match/],
+      [
+        "amount and entry",
+        (data) => {
+          setAmount(data, "999");
+          moved(data).amount = "999";
+        },
+        /moved amount does not match its debt shares/,
+      ],
+      [
+        "amount, entry and shares",
+        (data) => {
+          setAmount(data, "0.7834");
+          moved(data).amount = "0.7834";
+          moved(data).dTokens = "7833998";
+        },
+        /debt shares do not add up/,
+      ],
+      [
+        "shares moved from the bidder's repayment",
+        (data) => {
+          setAmount(data, "1.6834002");
+          moved(data).amount = "1.6834002";
+          moved(data).dTokens = "16833998";
+          const paid = data.loans.liquidated.debt![3]!;
+          paid.dTokens = "151567990";
+          paid.amount = "15.1568028";
+        },
+        /pool's cash does not match/,
+      ],
+      [
+        "more than was borrowed",
+        (data) => {
+          const high = "2000000000000000";
+          const debt = data.loans.liquidated.debt!;
+          for (const entry of debt.slice(1)) entry.dRate = high;
+          debt[1]!.dTokens = "169918405";
+          debt[1]!.amount = "33983.681";
+          debt[2]!.dTokens = "799";
+          debt[3]!.dTokens = "80784";
+          setAmount(data, "33983.681");
+        },
+        /more than was borrowed/,
+      ],
+      ["falling rate", (data) => { moved(data).dRate = "1000000000001"; }, /debt rate went down/],
+      ["no entries", (data) => { data.loans.liquidated.debt = []; }, /debt/],
+      ["missing entries", (data) => { delete data.loans.liquidated.debt; }, /debt is required/],
+      [
+        "unknown transaction",
+        (data) => { moved(data).txHash = "9".repeat(64); },
+        /has no step/,
+      ],
+      [
+        "on another ending",
+        (data) => { data.loans.repaid.debt = data.loans.liquidated.debt; },
+        /only allowed on a liquidated loan/,
+      ],
+    ];
+    for (const [label, mutate, pattern] of cases) {
+      const data = clone();
+      mutate(data);
+      const view = parseLoanEvidence(data);
+      expect(view.available, label).toBe(false);
+      expect(view.error, label).toMatch(pattern);
+    }
+  });
+
+  it("refuses a pool shortfall the moved debt does not explain", () => {
+    const data = clone();
+    const loan = data.loans.liquidated;
+    const paidOut = loan.flows.find(
+      (flow) => flow.step === "bidder_withdraw" && flow.from === "lenders",
+    )!;
+    paidOut.amount = "27.9999999";
+    loan.net.lenders!.amounts.USDC = "-7.6833969";
+    loan.net.bidder!.amounts.USDC = "-9.156803";
+    loan.facts.find((fact) => fact.id === "lendersNet")!.amount = "-7.6833969";
+    expect(parseLoanEvidence(data).error).toMatch(/pool's cash does not match/);
+  });
+
+  it("requires the export time", () => {
+    const data = clone();
+    delete (data as Partial<LoanEvidenceFile>).exportedAt;
+    expect(parseLoanEvidence(data).error).toMatch(/missing exportedAt/);
+  });
+
+  it("rejects net lines changed by equal and opposite amounts", () => {
+    const data = clone();
+    const repaid = data.loans.repaid;
+    repaid.net.borrower!.amounts.USDC = "-0.0000002";
+    repaid.net.buyer!.amounts.USDC = "0.0000001";
+    const view = parseLoanEvidence(data);
+    expect(view.available).toBe(false);
+    expect(view.error).toMatch(/does not match the flows/);
+  });
+
+  it("rejects flows that leave a balance at escrow or cover", () => {
+    const escrow = clone();
+    escrow.loans.repaid.flows.push({
+      step: "repay",
+      from: "escrow",
+      to: "buyer",
+      amount: "1",
+      unit: "USDC",
+    });
+    expect(parseLoanEvidence(escrow).error).toMatch(
+      /flows leave a balance at escrow for USDC/,
+    );
+
+    const cover = clone();
+    cover.loans.liquidated.flows.push({
+      step: "claim",
+      from: "cover",
+      to: "buyer",
+      amount: "1",
+      unit: "GATED",
+    });
+    expect(parseLoanEvidence(cover).error).toMatch(
+      /flows leave a balance at cover for GATED/,
+    );
+  });
+
+  it("rejects a flow from an unknown party", () => {
+    const data = clone();
+    data.loans.frozen.flows[0]!.from = "not-a-party" as never;
+    expect(parseLoanEvidence(data).error).toMatch(/is not a known party/);
+  });
+
+  it("keeps a missing file as not run yet and never invents data", () => {
+    const view = parseLoanEvidence(null);
+    expect(view.status).toBe("missing");
+    expect(view.available).toBe(false);
+    expect(view.error).toBeNull();
+    expect(view.evidence).toBeNull();
+  });
+
+  it("rejects an unknown kind, network or ending", () => {
+    for (const [label, mutate] of [
+      ["kind", (data: LoanEvidenceFile) => { (data as { kind: string }).kind = "other"; }],
+      ["network", (data: LoanEvidenceFile) => { (data as { network: string }).network = "mainnet"; }],
+      ["ending", (data: LoanEvidenceFile) => { data.loans.frozen.ending = "repaid"; }],
+      ["unknown loan", (data: LoanEvidenceFile) => {
+        (data.loans as Record<string, unknown>).extra = data.loans.frozen;
+      }],
+      ["missing loan", (data: LoanEvidenceFile) => {
+        delete (data.loans as Partial<Record<string, unknown>>).clawback;
+      }],
+      ["top-level field", (data: LoanEvidenceFile) => {
+        (data as unknown as Record<string, unknown>).extra = true;
+      }],
+    ] as const) {
+      const data = clone();
+      mutate(data);
+      const view = parseLoanEvidence(data);
+      expect(view.available, label).toBe(false);
+      expect(view.status, label).toBe("invalid");
+      expect(view.error, label).toBeTruthy();
+    }
+  });
+
+  it("rejects a missing step, bad hash or changed order", () => {
+    const missing = clone();
+    missing.loans.frozen.steps = missing.loans.frozen.steps.filter(
+      (step) => step.kind !== "freeze",
+    );
+    expect(parseLoanEvidence(missing).error).toMatch(/missing required step freeze/);
+
+    const missingLiquidation = clone();
+    missingLiquidation.loans.liquidated.steps =
+      missingLiquidation.loans.liquidated.steps.filter(
+        (step) => step.kind !== "liquidation",
+      );
+    expect(parseLoanEvidence(missingLiquidation).error).toMatch(
+      /missing required step liquidation/,
+    );
+
+    const badHash = clone();
+    badHash.loans.frozen.steps[0]!.txHash = "abcd";
+    expect(parseLoanEvidence(badHash).error).toMatch(/64 hex/);
+
+    const badWasm = clone();
+    badWasm.wasmHashes.cover = "not-a-hash";
+    expect(parseLoanEvidence(badWasm).error).toMatch(/64 hex/);
+
+    const swapped = clone();
+    const [first, second] = swapped.loans.frozen.steps;
+    swapped.loans.frozen.steps[0] = second!;
+    swapped.loans.frozen.steps[1] = first!;
+    expect(parseLoanEvidence(swapped).error).toMatch(/ledger order|time order/);
+
+    const wrongOrder = clone();
+    const freeze = wrongOrder.loans.frozen.steps.find((step) => step.kind === "freeze")!;
+    const settle = wrongOrder.loans.frozen.steps.find((step) => step.kind === "settle")!;
+    freeze.kind = "settle";
+    settle.kind = "freeze";
+    const view = parseLoanEvidence(wrongOrder);
+    expect(view.available).toBe(false);
+  });
+
+  it("rejects altered amounts, totals, flows and facts", () => {
+    const cases: Array<[string, (data: LoanEvidenceFile) => void]> = [
+      ["fact amount", (data) => { data.loans.frozen.facts[0]!.amount = "21"; }],
+      ["flow amount", (data) => { data.loans.frozen.flows[0]!.amount = "21"; }],
+      ["net amount", (data) => {
+        data.loans.frozen.net.buyer!.amounts.USDC = "-17";
+      }],
+      ["totals", (data) => { data.loans.frozen.totals.USDC = "1"; }],
+      ["clawback flow", (data) => { data.loans.clawback.flows[0]!.amount = "19"; }],
+      ["liquidation net", (data) => {
+        data.loans.liquidated.net.bidder!.amounts.GATED = "20";
+      }],
+      ["missing fact", (data) => {
+        data.loans.repaid.facts = data.loans.repaid.facts.filter(
+          (fact) => fact.id !== "lendersNet",
+        );
+      }],
+    ];
+    for (const [label, mutate] of cases) {
+      const data = clone();
+      mutate(data);
+      const view = parseLoanEvidence(data);
+      expect(view.available, label).toBe(false);
+      expect(view.status, label).toBe("invalid");
+      expect(view.error, label).toBeTruthy();
+    }
+  });
+
+  it("rejects missing roles and verifier results that are not a full pass", () => {
+    const roles = clone();
+    roles.loans.frozen.roles = roles.loans.frozen.roles.filter(
+      (role) => role.role !== "issuer",
+    );
+    expect(parseLoanEvidence(roles).error).toMatch(/missing role issuer/);
+
+    const failed = clone();
+    failed.verifier.demo.result = "FAIL" as "PASS";
+    expect(parseLoanEvidence(failed).error).toMatch(/result must be PASS/);
+
+    const offline = clone();
+    (offline.verifier.demo as { offline: boolean }).offline = true;
+    expect(parseLoanEvidence(offline).error).toMatch(/offline must be false/);
+
+    const unchecked = clone();
+    unchecked.verifier.issuer.checks.total = 2;
+    expect(parseLoanEvidence(unchecked).error).toMatch(/passed and total/);
+
+    const badRevision = clone();
+    badRevision.sourceRevision = "abc";
+    expect(parseLoanEvidence(badRevision).error).toMatch(/40-hex/);
+  });
+
+  it("validates quote-loans data strictly when it exists", () => {
+    const withQuoteData = paidClone();
+    const view = parseLoanEvidence(withQuoteData);
+    expect(view.available).toBe(true);
+    expect(view.evidence?.quoteLoans?.loans.clawback.net.buyer?.amounts.USDC).toBe(
+      "-849.8589334",
+    );
+    expect(view.evidence?.quoteLoans?.loans.repaid.daysQuoted).toBe(1);
+
+    const noVerifier = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    delete noVerifier.verifier.quote;
+    expect(parseLoanEvidence(noVerifier).error).toMatch(/verifier\.quote/);
+
+    const badTotals = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    badTotals.quoteLoans!.loans.clawback.totals.USDC = "1";
+    expect(parseLoanEvidence(badTotals).error).toMatch(/does not add up/);
+
+    const badDays = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    badDays.quoteLoans!.loans.repaid.daysHeld = -1;
+    expect(parseLoanEvidence(badDays).error).toMatch(/daysHeld/);
+
+    const missingEnding = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    delete (missingEnding.quoteLoans!.loans as Partial<Record<string, unknown>>).frozen;
+    expect(parseLoanEvidence(missingEnding).error).toMatch(/missing frozen/);
+
+    expect(view.evidence?.quoteLoans?.terms).toEqual({
+      reserve: { amount: "860", unit: "USDC" },
+      sharePrice: "1.00",
+      takeoverPrice: "0.99415",
+    });
+
+    const missingTerms = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    delete (
+      missingTerms.quoteLoans as Partial<NonNullable<LoanEvidenceFile["quoteLoans"]>>
+    ).terms;
+    expect(parseLoanEvidence(missingTerms).error).toMatch(/quoteLoans is missing terms/);
+
+    const wrongUnit = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    wrongUnit.quoteLoans!.terms.reserve.unit = "GATED" as "USDC";
+    expect(parseLoanEvidence(wrongUnit).error).toMatch(/reserve\.unit must be USDC/);
+
+    const backwards = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    backwards.quoteLoans!.terms.takeoverPrice = "1.01";
+    expect(parseLoanEvidence(backwards).error).toMatch(/takeoverPrice must not exceed sharePrice/);
+    const invented = paidClone();
+    invented.quoteLoans!.terms.takeoverPrice = "0.5";
+    expect(parseLoanEvidence(invented).error).toMatch(/takeoverPrice does not match the loan/);
+
+    const noReserve = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    noReserve.quoteLoans!.terms.reserve.amount = "-1";
+    expect(parseLoanEvidence(noReserve).error).toMatch(/reserve\.amount must be above zero/);
+
+    const wrongValue = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    wrongValue.quoteLoans!.loans.repaid.valuations[0]!.values.buyer = "0.5";
+    expect(parseLoanEvidence(wrongValue).error).toMatch(/must equal net USDC plus GATED/);
+
+    const missingHeld = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    delete (missingHeld.quoteLoans!.loans.repaid as unknown as Record<string, unknown>).heldSeconds;
+    expect(parseLoanEvidence(missingHeld).error).toMatch(/missing heldSeconds/);
+
+    const badFeePaid = JSON.parse(JSON.stringify(withQuoteData)) as LoanEvidenceFile;
+    badFeePaid.quoteLoans!.loans.repaid.feePaid.txHash = "abc";
+    expect(parseLoanEvidence(badFeePaid).error).toMatch(/feePaid\.txHash/);
+  });
+
+  it("refuses paid loans whose figures cannot belong to the ending they name", () => {
+    type Paid = NonNullable<LoanEvidenceFile["quoteLoans"]>;
+    const cases: Array<[string, (paid: Paid) => void, RegExp]> = [
+      ["net amounts all zero", (paid) => {
+        for (const loan of Object.values(paid.loans)) {
+          for (const line of Object.values(loan.net)) line.amounts = { USDC: "0", GATED: "0" };
+          for (const item of loan.valuations) {
+            for (const party of Object.keys(item.values)) {
+              item.values[party as "buyer"] = "0";
+            }
+          }
+        }
+      }, /repaid\.net does not fit its ending: the buyer's USDC must equal the fee/],
+      ["take-back replaced by the repaid loan", (paid) => {
+        paid.loans.clawback = {
+          ...JSON.parse(JSON.stringify(paid.loans.repaid)),
+          feePaid: paid.loans.clawback.feePaid,
+        };
+      }, /clawback\.net does not fit its ending/],
+      ["fee of 999", (paid) => {
+        paid.loans.repaid.fee.amount = "999";
+      }, /repaid\.fee\.amount is not 6\.00% a year/],
+      ["buyer 200 down at 0.90", (paid) => {
+        const loan = paid.loans.liquidated;
+        loan.net.buyer!.amounts.USDC = "-1100";
+        loan.net.borrower!.amounts.USDC = "1099.9999798";
+        loan.valuations = [{
+          sharePrice: "0.90",
+          when: "in a test",
+          values: { borrower: "199.9999798", buyer: "-200", lenders: "0.0000202", issuer: "0" },
+        }];
+      }, /the buyer paid more USDC than the reserve/],
+      ["94 seconds shown as 300 days", (paid) => {
+        paid.loans.frozen.daysHeld = 300;
+      }, /frozen\.daysHeld must count each day started/],
+      ["reserve of 1,000 with the same fee", (paid) => {
+        paid.terms.reserve.amount = "1000";
+      }, /fee\.amount is not 6\.00% a year on the reserve/],
+      ["one fee transaction for all loans", (paid) => {
+        for (const loan of Object.values(paid.loans)) loan.feePaid.txHash = "ab".repeat(32);
+      }, /is listed for both quoteLoans\.repaid and quoteLoans\.liquidated/],
+      ["fee paid after the export", (paid) => {
+        paid.loans.repaid.feePaid.at = "2030-01-01T00:00:00Z";
+      }, /repaid\.feePaid is dated after the export/],
+    ];
+    expect(parseLoanEvidence(paidClone()).error).toBeNull();
+    for (const [label, mutate, message] of cases) {
+      const data = paidClone();
+      mutate(data.quoteLoans!);
+      expect(parseLoanEvidence(data).error, label).toMatch(message);
+    }
+  });
+
+  it("lets a bidder take the liquidated paid loan's shares", () => {
+    const data = paidClone();
+    const loan = data.quoteLoans!.loans.liquidated;
+    loan.net.bidder = { label: "Bidder", amounts: { USDC: "-849.8586503", GATED: "1000" } };
+    loan.net.buyer!.amounts = { USDC: "0", GATED: "0" };
+    for (const item of loan.valuations) {
+      item.values.bidder = item.values.buyer!;
+      item.values.buyer = "0";
+    }
+    expect(parseLoanEvidence(data).error).toBeNull();
+  });
+
+  it("refuses empty, shared and impossible transactions and dates in the main loans", () => {
+    const zero = clone();
+    zero.loans.frozen.steps[0]!.txHash = "0".repeat(64);
+    expect(parseLoanEvidence(zero).error).toMatch(/must not be all zeros/);
+
+    const shared = clone();
+    shared.loans.frozen.steps[0]!.txHash = shared.loans.repaid.steps[0]!.txHash;
+    expect(parseLoanEvidence(shared).error).toMatch(
+      /is listed for both loan repaid and loan frozen/,
+    );
+
+    const future = clone();
+    for (const step of future.loans.frozen.steps) {
+      step.time = step.time.replace("2026", "2030");
+    }
+    expect(parseLoanEvidence(future).error).toMatch(
+      /frozen step open is dated after the runs were last updated/,
+    );
+
+    const early = clone();
+    early.exportedAt = "2001-01-01T00:00:00Z";
+    expect(parseLoanEvidence(early).error).toMatch(/generatedAt is after exportedAt/);
+
+    for (const time of ["2026", "2026-12-23", "2026-12-23T12:00:00", "23 December 2026"]) {
+      const loose = clone();
+      loose.exportedAt = time;
+      expect(parseLoanEvidence(loose).error, time).toMatch(/full ISO timestamp in UTC/);
+    }
+  });
+
+  it("accepts the documented quote-loans example", () => {
+    const doc = readFileSync(
+      new URL("../../../docs/quote-loans-format.md", import.meta.url),
+      "utf8",
+    );
+    const example = doc.indexOf("## One valid example");
+    const start = doc.indexOf("```json", example);
+    const end = doc.indexOf("```", start + 7);
+    if (start < 0 || end < 0) {
+      throw new Error("quote-loans format doc has no json example");
+    }
+    const quoteLoans = JSON.parse(
+      doc.slice(start + 7, end).trim(),
+    ) as LoanEvidenceFile["quoteLoans"];
+    const data = clone();
+    data.verifier.quote = {
+      run: "quote-doc-example",
+      result: "PASS",
+      offline: false,
+      checks: { passed: 1, total: 1 },
+    };
+    data.quoteLoans = quoteLoans;
+    const view = parseLoanEvidence(data);
+    expect(view.available).toBe(true);
+    expect(view.evidence?.quoteLoans?.terms.reserve.amount).toBe("860");
+    expect(view.evidence?.quoteLoans?.terms.takeoverPrice).toBe("0.99415");
+  });
+
+  it("builds explorer links only for testnet evidence", () => {
+    const local = parseLoanEvidence(fixture).evidence!;
+    expect(explorerUrlFor(local, local.loans.frozen.steps[0]!.txHash)).toBeNull();
+    const testnet = clone();
+    delete testnet.fixtureNote;
+    testnet.network = "testnet";
+    const view = parseLoanEvidence(testnet);
+    expect(view.available).toBe(true);
+    const url = explorerUrlFor(
+      view.evidence!,
+      view.evidence!.loans.frozen.steps[0]!.txHash,
+    );
+    expect(url).toBe(
+      `https://stellar.expert/explorer/testnet/tx/${view.evidence!.loans.frozen.steps[0]!.txHash}`,
+    );
+  });
+
+  it("refuses to relabel the marked local fixture as testnet", () => {
+    const relabelled = clone();
+    relabelled.network = "testnet";
+    const view = parseLoanEvidence(relabelled);
+    expect(view.available).toBe(false);
+    expect(view.error).toMatch(/fixtureNote marks local test data/);
+  });
+});

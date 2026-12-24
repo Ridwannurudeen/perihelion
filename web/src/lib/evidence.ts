@@ -1013,23 +1013,6 @@ export function parseEvidence(raw: unknown): EvidenceView {
   };
 }
 
-/** Number of recorded loans in validated testnet evidence. */
-export function verifiedTestnetLoanCount(
-  evidence: EvidenceView | null | undefined,
-): number {
-  if (
-    !evidence ||
-    !evidence.loaded ||
-    evidence.error ||
-    evidence.network !== "testnet"
-  ) {
-    return 0;
-  }
-  return [evidence.loans.A, evidence.loans.B].filter(
-    (loan) => loan.status === "recorded",
-  ).length;
-}
-
 /**
  * Derive the finished covered-loan demonstration state only from explicit,
  * verified outcomes tied to matching transaction kinds on the same network.

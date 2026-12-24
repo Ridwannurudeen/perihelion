@@ -8,7 +8,7 @@ import {
   ReadinessStrip,
 } from "./components/DeploymentStates";
 import { Header, headerWalletPreviewMode, type AppTab } from "./components/Header";
-import { LandingIntro } from "./components/LandingIntro";
+import { NoLoanYet } from "./components/NoLoanYet";
 import LiveProof from "./LiveProof";
 import { LoanBoard } from "./components/LoanBoard";
 import { MarketStrip } from "./components/MarketStrip";
@@ -41,7 +41,13 @@ import {
 } from "./lib/deployment";
 import { describeError } from "./lib/errors";
 import { embeddedEvidence, parseEvidence } from "./lib/evidence";
+import {
+  embeddedLoanEvidence,
+  loanEvidenceHref,
+  parseLoanEvidence,
+} from "./lib/loan-evidence";
 import { formatAge, formatInteger } from "./lib/format";
+import { proofLink } from "./lib/main-link";
 import { NetworkProvider, useNetwork } from "./lib/network";
 import {
   deriveMarketReadiness,
@@ -544,6 +550,10 @@ function PerihelionApp({
       : null;
 
   const evidence = useMemo(() => parseEvidence(embeddedEvidence()), []);
+  const loanEvidence = useMemo(
+    () => parseLoanEvidence(embeddedLoanEvidence()),
+    [],
+  );
   const readiness = useMemo<MarketReadiness>(
     () =>
       deriveMarketReadiness({
@@ -551,8 +561,9 @@ function PerihelionApp({
         overview,
         market,
         evidence,
+        loanEvidence,
       }),
-    [deployment, overview, market, evidence],
+    [deployment, overview, market, evidence, loanEvidence],
   );
 
   const trackLoan = (raw: string): string | null => {
@@ -626,10 +637,11 @@ function PerihelionApp({
     error: dashboard.error,
   });
   const updatedLabel = data
-    ? `Ledger ${formatInteger(data.market.ledger)} · updated ${formatAge(nowMs - data.fetchedAt)}`
+    ? `Ledger ${formatInteger(data.market.ledger)} · updated ${formatAge(Math.max(0, nowMs - data.fetchedAt))}`
     : overview
       ? `Ledger ${formatInteger(overview.ledger)}`
       : null;
+  const hasLoans = loanRefs.length > 0;
   const networkLabel = activeNetwork.label;
   const localAvailable = localDeploymentAvailable();
 
@@ -641,9 +653,6 @@ function PerihelionApp({
       <Header
         tab={tab}
         onTab={setTab}
-        refreshing={dashboard.loading}
-        onRefresh={() => void refresh()}
-        updatedLabel={updatedLabel}
         network={deployment.network}
         onNetworkChange={onNetworkChange}
         wallet={{ wallet, deployment, preview: headerPreview }}
@@ -666,23 +675,23 @@ function PerihelionApp({
       ) : null}
 
       <main className="workspace" id="main-workspace" tabIndex={-1}>
-        <div className="mobile-status" aria-label="Network and refresh">
-          <div
-            className="mobile-network-switch"
-            role="group"
-            aria-label="Network"
-          >
-            <button
-              type="button"
-              className={`mobile-switch-btn ${
-                deployment.network === "testnet" ? "active" : ""
-              }`}
-              onClick={() => onNetworkChange("testnet")}
-              aria-pressed={deployment.network === "testnet"}
+        <div className="console-status" aria-label="Network and refresh">
+          {localAvailable ? (
+            <div
+              className="mobile-network-switch"
+              role="group"
+              aria-label="Network"
             >
-              Testnet
-            </button>
-            {localAvailable ? (
+              <button
+                type="button"
+                className={`mobile-switch-btn ${
+                  deployment.network === "testnet" ? "active" : ""
+                }`}
+                onClick={() => onNetworkChange("testnet")}
+                aria-pressed={deployment.network === "testnet"}
+              >
+                Testnet
+              </button>
               <button
                 type="button"
                 className={`mobile-switch-btn ${
@@ -693,22 +702,22 @@ function PerihelionApp({
               >
                 Local
               </button>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
           <span className="mobile-network-pill">{networkLabel}</span>
           {updatedLabel ? (
-            <span className="mobile-updated">{updatedLabel}</span>
+            <span className="updated-label">{updatedLabel}</span>
           ) : null}
           <button
             type="button"
-            className="btn btn-small mobile-refresh"
+            className="btn btn-small console-refresh"
             onClick={() => void refresh()}
             disabled={dashboard.loading}
           >
             {dashboard.loading ? "Reading…" : "Refresh"}
           </button>
         </div>
-        <LiveProof />
+        {tab === "title" ? <LiveProof showDelivery /> : null}
         {tab === "loans" ? (
           showPrelaunch ? (
             <>
@@ -722,6 +731,7 @@ function PerihelionApp({
                 overview={overview}
                 deployment={deployment}
                 evidence={evidence}
+                loanEvidence={loanEvidence}
                 failure={
                   !overview && dashboard.error
                     ? { onRetry: () => void refresh() }
@@ -747,37 +757,64 @@ function PerihelionApp({
             </>
           ) : data && market && consoleCtx ? (
             <>
-              <ReadinessStrip readiness={readiness} />
-              <LandingIntro />
-              <MarketStrip market={market} />
+              {hasLoans ? (
+                <>
+                  <ReadinessStrip readiness={readiness} />
+                  <MarketStrip market={market} />
+                </>
+              ) : null}
               {dashboard.error ? (
                 <Notice tone="warn" title="Refresh failed" className="refresh-warning">
                   Showing the last successful read (ledger{" "}
                   {formatInteger(market.ledger)}, updated{" "}
-                  {formatAge(nowMs - data.fetchedAt)}). The latest refresh
+                  {formatAge(Math.max(0, nowMs - data.fetchedAt))}). The latest refresh
                   failed: {dashboard.error}
                 </Notice>
               ) : null}
               <div className="loans-layout">
                 <div className="loan-column">
-                  <LoanBoard
-                    deployment={deployment}
-                    loanRefs={loanRefs}
-                    entries={data.loans}
-                    selectedEscrow={effectiveSelected}
-                    onSelect={setSelectedEscrow}
-                    onTrackLoan={trackLoan}
-                    now={ledgerTime}
-                    ledger={market.ledger}
-                    loading={dashboard.loading}
-                    dataUnavailable={Boolean(dashboard.error)}
-                  />
-                  <RecentActivity
-                    deployment={deployment}
-                    escrowId={effectiveSelected}
-                    defaultHolder={activeSignerAddress}
-                    refreshKey={data.fetchedAt}
-                  />
+                  {hasLoans ? (
+                    <>
+                      <LoanBoard
+                        deployment={deployment}
+                        loanRefs={loanRefs}
+                        entries={data.loans}
+                        selectedEscrow={effectiveSelected}
+                        onSelect={setSelectedEscrow}
+                        onTrackLoan={trackLoan}
+                        now={ledgerTime}
+                        ledger={market.ledger}
+                        loading={dashboard.loading}
+                        dataUnavailable={Boolean(dashboard.error)}
+                      />
+                      <RecentActivity
+                        deployment={deployment}
+                        escrowId={effectiveSelected}
+                        defaultHolder={activeSignerAddress}
+                        refreshKey={data.fetchedAt}
+                      />
+                    </>
+                  ) : (
+                    <NoLoanYet
+                      proof={proofLink(loanEvidence, evidence)}
+                      networkLabel={networkLabel}
+                      onTrackLoan={trackLoan}
+                    >
+                      <ReadinessStrip readiness={readiness} />
+                      <MarketStrip market={market} />
+                      <RecentActivity
+                        deployment={deployment}
+                        escrowId={effectiveSelected}
+                        defaultHolder={activeSignerAddress}
+                        refreshKey={data.fetchedAt}
+                      />
+                      <DeploymentCard
+                        deployment={deployment}
+                        overview={overview}
+                        onReloadDeployment={onReloadDeployment}
+                      />
+                    </NoLoanYet>
+                  )}
                 </div>
                 <RoleConsole
                   ctx={consoleCtx}
@@ -874,19 +911,21 @@ function PerihelionApp({
                 if (fresh) recheckReceipt(fresh);
               }}
             />
-            <DeploymentCard
-              deployment={deployment}
-              overview={overview}
-              onReloadDeployment={onReloadDeployment}
-            />
+            {data === null || hasLoans ? (
+              <DeploymentCard
+                deployment={deployment}
+                overview={overview}
+                onReloadDeployment={onReloadDeployment}
+              />
+            ) : null}
           </>
         )}
         <footer className="site-footer">
           <span>
             Perihelion demo on {networkLabel}. Ledger figures are read from the
-            chain on load and refresh. Demonstration inputs are team-controlled:
-            test assets, a mock price oracle, funded demo accounts and local or
-            wallet keys. Nothing here is mainnet.
+            chain on load and refresh. Test assets, a mock price and our own
+            accounts. Nothing here is mainnet.{" "}
+            <a href={loanEvidenceHref()}>Loan evidence</a>
           </span>
         </footer>
       </main>

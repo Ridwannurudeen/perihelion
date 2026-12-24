@@ -1,9 +1,12 @@
 # Perihelion web app
 
 A Stellar app for the Perihelion covered-loan story that runs against **testnet
-or a local Stellar network**. It reads every contract id from
-`deployments/testnet.json` or `deployments/local.json` at the repo root, shows
-each covered loan from the chain, lets you switch between five roles (borrower,
+or a local Stellar network**. It reads every contract id from the deployment
+file this build uses: `deployments/testnet.json`, `deployments/fresh.json` for
+a `MARKET=fresh` build, the preview file passed with `DEPLOYMENT_FILE`, or
+`deployments/local.json` on a local network. The registry and docs name that
+source file, not the testnet route that serves it. It shows each covered loan
+from the chain, lets you switch between five roles (borrower,
 buyer, issuer, outsider/liquidator, stranger), tries the attacks the test suite
 proves fail, and has a second tab for `TitleDesk.deliver` verdicts.
 
@@ -62,15 +65,35 @@ to turn on the footer source link.
 ## Deploy and server requirements
 
 The build emits one `index.html` per route and a `404.html` page. `_redirects`
-lists every route explicitly and has no catch-all rewrite. The web server must:
+lists every route explicitly and has no catch-all rewrite. The `/try` judge
+sandbox is built only when `src/sandbox/Sandbox.tsx`, its stylesheet and its market
+data file (`market.testnet.json` for release builds, or `market.local.json` for
+local builds) exist; until then no `/try` page or link is published. The site
+has one main menu with at most six entries; the black header button leads to the
+loan evidence and is not repeated in the menu, the rest of the routes link from
+the footer, and each share image is labelled with its
+page heading.
+
+Fixture builds for visual review only live in `web/test-fixtures/`.
+`LOAN_EVIDENCE_FILE` and `PRICE_PANEL_FILE` load them in non-release builds;
+release builds ignore the price fixture path and refuse local loan evidence.
+The fixture files are not bundled into the app; the price-panel unit test reads
+the price fixture from that folder.
+
+The web server must:
 
 - serve `404.html` with HTTP status 404 for any path that is not a built route,
   never a 200 fallback to `/index.html`;
 - treat `_redirects` and `_headers` as deployment configuration, not public
   files (Cloudflare Pages consumes them; on nginx deny them explicitly, for
   example `location = /_redirects { return 404; }`);
-- serve `/deployments/testnet.json`, `/deployments/title-history.json` and the
-  `/share/*` images as static files.
+- serve `/deployments/testnet.json`, `/deployments/title-history.json`,
+  `/deployments/loan-evidence.json` when built and the `/share/*` images as
+  static files. A `MARKET=fresh` build copies `deployments/fresh.json` to the
+  `/deployments/testnet.json` path, and the app labels it `fresh.json`. `/app?loan=<ending>` shows the four-ending loan evidence and
+  uses `share/evidence.png`; the optional `web/src/feed/side-by-side.json`
+  price comparison panel and `quoteLoans` paid-buyer table stay hidden until
+  their data exists.
 
 Send these five exact security headers on every response (served from
 `public/_headers` on Cloudflare Pages; add them as `add_header ... always;`
@@ -110,7 +133,8 @@ After applying it, check `/`, `/app`, `/app?network=testnet`, and `/nope`
 ### Rebuild after changing deployment files
 
 Always rebuild the site after changing `deployments/testnet.json`,
-`deployments/evidence.json` or `deployments/title-history.json`. `/app` and
+`deployments/fresh.json`, `deployments/evidence.json` or
+`deployments/title-history.json`. `/app` and
 `/docs` read the deployment JSON at run time, but the live proof transactions,
 the home page evidence state and the embedded title history are fixed at build
 time. Replacing only the JSON on the server leaves the proof and home page on
@@ -139,7 +163,7 @@ exists, otherwise local. Testnet entries link to Stellar Expert; on the local
 network each confirmed action shows the full tx hash with a **local network**
 label and no explorer link.
 
-The dev server serves `../deployments/testnet.json`,
+The dev server serves `../deployments/testnet.json` (or `../deployments/fresh.json` with `MARKET=fresh`, or the file passed with `DEPLOYMENT_FILE`),
 `../deployments/local.json`, `../deployments/evidence.json` (when present) and
 `../deployments/title-history.json` on every request, and the Local network
 switch is available in dev even before `local.json` exists; reload after the
@@ -150,7 +174,8 @@ build` copies whichever files exist into `dist/deployments/`; if neither exists
 the build prints a warning and the built app shows the not-deployed state.
 
 A release build (`RELEASE_BUILD=1` or `CF_PAGES=1`) also fails on evidence that
-does not pass the schema, a missing or invalid `testnet.json`, a
+does not pass the schema, a missing or invalid `testnet.json` (or `fresh.json` with `MARKET=fresh`), both
+market files without `MARKET=fresh` or `MARKET=testnet`, a
 `title-history.json` that exists but does not parse, or any non-empty
 `RELEASE_BUILD` value other than `1`.
 

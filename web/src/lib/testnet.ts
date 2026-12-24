@@ -26,6 +26,8 @@ import {
   type EvidenceView,
 } from "./evidence";
 import { formatDuration } from "./format";
+import { coveredLoanCount, publicLoanSentence } from "./loan-count";
+import type { LoanEvidenceView } from "./loan-evidence";
 
 export interface QueuedReserveConfig {
   index: number;
@@ -472,8 +474,7 @@ export function deriveMarketReadiness(input: {
   overview: TestnetOverview | null;
   market: MarketSnapshot | null;
   evidence?: EvidenceView | null;
-  demoStatus?: "pending" | "recorded" | "unknown";
-  demoDetail?: string;
+  loanEvidence?: LoanEvidenceView | null;
 }): MarketReadiness {
   const { deployment, overview, market } = input;
   const ledgerTime = overview?.ledgerTime ?? market?.ledgerTime ?? null;
@@ -689,15 +690,18 @@ export function deriveMarketReadiness(input: {
     input.evidence,
     deployment.network,
   );
-  const demoStatus = input.demoStatus ?? derivedDemo.status;
-  const demoDetail = input.demoDetail ?? derivedDemo.detail;
+  const loanCount = coveredLoanCount(input.loanEvidence);
+  const demo: MarketReadiness["demo"] =
+    deployment.network === "testnet" && loanCount.source === "loan-evidence"
+      ? { status: "recorded", detail: publicLoanSentence(loanCount.publicLoans) }
+      : derivedDemo;
 
   return {
     reserve,
     deployment: deploymentState,
     authorization,
     origination: { ready: originationReady, blockers },
-    demo: { status: demoStatus, detail: demoDetail },
+    demo,
     nextCondition: blockers[0] ?? null,
   };
 }

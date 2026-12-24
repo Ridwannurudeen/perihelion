@@ -1,11 +1,18 @@
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
-import { routes, type Route } from "../src/routes.ts";
+import { allRoutes, shareLabel, type Route } from "../src/routes.ts";
 import { shareCard } from "../src/share.ts";
 
 const outDir = fileURLToPath(new URL("../public/share/", import.meta.url));
 mkdirSync(outDir, { recursive: true });
+
+const cards: Array<[string, string]> = (Object.keys(allRoutes) as Route[])
+  .map((path): [string, string] => [
+    path === "/" ? "home" : path.slice(1),
+    shareLabel(path),
+  ])
+  .concat([["evidence", "Loan evidence"]]);
 
 const browser = await chromium.launch();
 try {
@@ -13,12 +20,10 @@ try {
     viewport: { width: 1200, height: 630 },
     deviceScaleFactor: 1,
   });
-  for (const path of Object.keys(routes) as Route[]) {
-    const label = path === "/" ? "Covered loans on Stellar" : routes[path][0];
+  for (const [name, label] of cards) {
     await page.setContent(
       `<!doctype html><html><body style="margin:0;background:#faf9f5">${shareCard(label)}</body></html>`,
     );
-    const name = path === "/" ? "home" : path.slice(1);
     await page.screenshot({
       path: `${outDir}${name}.png`,
       type: "png",

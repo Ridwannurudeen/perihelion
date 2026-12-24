@@ -1,5 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { readContractPresence } from "../lib/contractPresence";
+import {
+  deploymentFileDisplay,
+  embeddedMarketFile,
+  type MarketFile,
+} from "../lib/market-file";
 
 const CONTRACT_LABELS: Array<[string, string]> = [
   ["note", "NOTE"],
@@ -67,39 +72,44 @@ export function deploymentAddressRows(raw: unknown): Array<[string, string]> {
 export interface DeploymentAddressEntry {
   label: string;
   id: string;
-  planned: boolean;
+  state: "live" | "planned" | "not checked";
 }
 
-const PLANNED_LABELS = new Set(["Cover", "Pool governor"]);
+interface DeployedState {
+  cover: boolean;
+  governor: boolean;
+}
 
 export function deploymentAddressEntries(
   raw: unknown,
-  deployed?: { cover: boolean; governor: boolean },
+  deployed?: DeployedState,
 ): DeploymentAddressEntry[] {
-  return deploymentAddressRows(raw).map(([label, id]) => ({
-    label,
-    id,
-    planned:
-      PLANNED_LABELS.has(label) &&
-      !(label === "Cover" ? deployed?.cover : deployed?.governor),
-  }));
+  return deploymentAddressRows(raw).map(([label, id]) => {
+    const key =
+      label === "Cover" ? "cover" : label === "Pool governor" ? "governor" : null;
+    if (key === null) return { label, id, state: "live" };
+    if (!deployed) return { label, id, state: "not checked" };
+    return { label, id, state: deployed[key] ? "live" : "planned" };
+  });
 }
 
 export default function Docs({
   rawDeployment,
   deployed,
+  marketFile = embeddedMarketFile(),
 }: {
   rawDeployment?: unknown;
-  deployed?: { cover: boolean; governor: boolean };
+  deployed?: DeployedState;
+  marketFile?: MarketFile;
 }) {
   const [raw, setRaw] = useState<unknown>(
     rawDeployment === undefined ? null : rawDeployment,
   );
   const [loading, setLoading] = useState(rawDeployment === undefined);
   const [readError, setReadError] = useState<string | null>(null);
-  const [liveDeployed, setLiveDeployed] = useState<
-    { cover: boolean; governor: boolean } | undefined
-  >(deployed);
+  const [liveDeployed, setLiveDeployed] = useState<DeployedState | undefined>(
+    deployed,
+  );
 
   useEffect(() => {
     if (rawDeployment !== undefined) return;
@@ -142,7 +152,7 @@ export default function Docs({
             });
           })
           .catch(() => {
-            // Keep the safe planned labels when the live read is unavailable.
+            // The rows stay labelled "not checked" when the live read fails.
           });
       })
       .catch(() => {
@@ -181,11 +191,11 @@ export default function Docs({
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ label, id, planned }) => (
+          {rows.map(({ label, id, state }) => (
             <tr key={`${label}-${id}`}>
               <th scope="row">{label}</th>
               <td>
-                {planned ? (
+                {state === "planned" ? (
                   <>
                     <code>{id}</code>{" "}
                     <span className="deployment-planned">
@@ -193,11 +203,16 @@ export default function Docs({
                     </span>
                   </>
                 ) : (
-                  <a
-                    href={`https://stellar.expert/explorer/testnet/${id.startsWith("C") ? "contract" : "account"}/${id}`}
-                  >
-                    <code>{id}</code>
-                  </a>
+                  <>
+                    <a
+                      href={`https://stellar.expert/explorer/testnet/${id.startsWith("C") ? "contract" : "account"}/${id}`}
+                    >
+                      <code>{id}</code>
+                    </a>
+                    {state === "not checked" ? (
+                      <span className="deployment-planned"> not checked</span>
+                    ) : null}
+                  </>
                 )}
               </td>
             </tr>
@@ -259,11 +274,10 @@ export default function Docs({
                 Optionally takes over asset administration so anyone can
                 authorize a new escrow registered by an approved cover once.
                 After an issuer freeze, only the issuer can lift it, and the
-                loan can still be settled. The testnet run used the earlier{" "}
-                <code>b62ff3b0</code> build, before that rule; the current build
-                is{" "}
-                <code>6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522</code>
-                .
+                loan can still be settled.{" "}
+                {marketFile === "fresh.json"
+                  ? "Its first testnet run used an earlier build and a stand-in cover. The current build runs on our testnet market and has approved the real cover."
+                  : "Its testnet run used an earlier build, before that rule, and a stand-in cover; the current build was tested locally."}
               </td>
             </tr>
             <tr>
@@ -291,10 +305,11 @@ export default function Docs({
       <section id="addresses">
         <h2>Testnet addresses</h2>
         <p>
-          Read from the{" "}
-          <a href="/deployments/testnet.json">deployment file</a> when this page
-          loads. The <a href="/status">testnet status page</a> keeps the
-          recorded run history.
+          These are our testnet addresses, from{" "}
+          <a href="/deployments/testnet.json">{deploymentFileDisplay("testnet")}</a>
+          . The{" "}
+          <a href="/status">testnet status page</a> keeps the recorded run
+          history.
         </p>
         {addressBody}
       </section>
@@ -381,7 +396,7 @@ npm test
 KEEPER_NETWORK=local KEEPER_IDENTITY=perihelion-local-stranger npm run once`}</code>
         </pre>
         <p>
-          The keeper syncs orphaned NOTE, settles eligible loans, removes stale
+          The keeper syncs left-over NOTE, settles eligible loans, removes stale
           auctions and completes ready redemptions. It simulates every action
           before signing. It skips rejected calls, retries blocked syncs on
           later passes and defaults to zero USDC top-up.

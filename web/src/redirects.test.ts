@@ -17,6 +17,7 @@ describe("static redirects", () => {
 
   it("serves the built app route explicitly and keeps the deployment files", () => {
     expect(redirects).toContain("/app /app/index.html 200");
+    expect(redirects).toContain("/try /try/index.html 200");
     expect(redirects).toContain("/deployments/* /deployments/:splat 200");
   });
 });

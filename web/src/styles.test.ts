@@ -16,3 +16,20 @@ describe("network status dot", () => {
     expect(dot).not.toContain("var(--accent)");
   });
 });
+
+describe("loan result table on phones", () => {
+  it("keeps the shares column inside a 375 pixel screen", () => {
+    expect(styles).toMatch(
+      /\.loan-table td \{\s*padding: 9px 4px;\s*font-size: 13px;\s*\}\s*\.loan-table th:last-child,\s*\.loan-table td:last-child \{\s*padding-right: 0;/,
+    );
+  });
+});
+
+describe("skip link at rest", () => {
+  it("moves the skip link off screen until it is focused", () => {
+    const skip = rule(".skip-link");
+    expect(skip).toContain("transform: translateY(-220%);");
+    const focus = rule(".skip-link:focus");
+    expect(focus).toContain("transform: translateY(0);");
+  });
+});

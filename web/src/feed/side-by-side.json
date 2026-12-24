@@ -1,0 +1,42 @@
+{
+  "label": "local",
+  "note": "Local test using test sources, not copied contract code; made-up prices except first prices copied from testnet. Not live.",
+  "setup": {"shares": 1000, "loan": "850 USDC", "reserve": "1000 USDC", "maturityDays": 30, "firstPrice": "1.04256899033360", "shareSource": "Share uses 1 test source carrying the copied USPC NAV first price", "cashSources": "Cash uses 2 test cash sources within the rule's spread limit"},
+  "events": [
+    {
+      "event": "normal price",
+      "price": "1.04256899033360",
+      "feedStatus": "live",
+      "plain": {"borrowerRepays": true, "strangerCloses": false, "when": "The borrower can repay while no auction is running; during one, active pools need full repayment deleting it; iced or frozen refuse; no due date.", "whoBearsLoss": "No loss; borrower keeps shares or loan stays open; a stranger cannot liquidate this healthy loan."},
+      "covered": {"borrowerRepays": true, "strangerCloses": true, "when": "At 30-day maturity any caller closes it. Iced or frozen wait auction 201 to 499. Before due no auction means a stranger cannot close.", "whoBearsLoss": "Late borrower loses 191.80 USDC of share value to buyer; buyer locks 1000.00, spends 850.77, gets 149.23 back; shares worth 1042.57; top-up if above reserve."}
+    },
+    {
+      "event": "price falls 18.5% to 0.85",
+      "price": "0.85",
+      "feedStatus": "live",
+      "plain": {"borrowerRepays": true, "strangerCloses": true, "when": "The borrower can repay while no auction is running; during one, active pools need full repayment deleting it; iced or frozen refuse; no due date.", "whoBearsLoss": "Liquidator at 202 ledgers takes 1000.00 shares worth 850.00, assumes 846.52 debt, profits 3.48; backstop carries 4.25."},
+      "covered": {"borrowerRepays": true, "strangerCloses": true, "when": "At 0.85 a stranger can start an auction and close before due; before the due time a stranger cannot close it with no auction running.", "whoBearsLoss": "Buyer locks 1000.00, spends 850.77, gets 149.23 back, shares worth 850.00, down 0.77; iced or frozen wait auction 201 to 499; top-up if above reserve."}
+    },
+    {
+      "event": "ten times too high",
+      "price": "10.4256899033360",
+      "feedStatus": "above band, no price",
+      "plain": {"borrowerRepays": true, "strangerCloses": false, "when": "The borrower can repay while no auction is running; during one, active pools need full repayment deleting it; iced or frozen refuse; no due date.", "whoBearsLoss": "No loss while price refused; borrower repays and keeps shares; running auction fills only if filler repays or bid is zero."},
+      "covered": {"borrowerRepays": true, "strangerCloses": true, "when": "At 30-day maturity any caller closes while price refused; iced or frozen wait auction 201 to 499; before due no auction, a stranger cannot close.", "whoBearsLoss": "Buyer locks 1000.00, spends 850.77, gets 149.23 back; shares worth 1042.57 at last accepted price; buyer bears loss; caller tops up above reserve."}
+    },
+    {
+      "event": "stopped feed",
+      "price": null,
+      "feedStatus": "stopped, no price",
+      "plain": {"borrowerRepays": true, "strangerCloses": false, "when": "The borrower can repay while no auction is running; during one, active pools need full repayment deleting it; iced or frozen refuse; no due date.", "whoBearsLoss": "No loss when borrower repays; running auction fills only if filler repays same call or bid is zero; backstop carries debt."},
+      "covered": {"borrowerRepays": true, "strangerCloses": true, "when": "At 30-day maturity any caller closes while feed stopped; iced or frozen wait auction 201 to 499; before due no auction, a stranger cannot close.", "whoBearsLoss": "Buyer locks 1000.00, spends 850.81, gets 149.19 back; shares worth 1042.57 at last accepted price; buyer bears loss; caller tops up above reserve."}
+    },
+    {
+      "event": "stopped feed with shares frozen in both loans",
+      "price": null,
+      "feedStatus": "stopped with shares frozen in both loans, no price",
+      "plain": {"borrowerRepays": true, "strangerCloses": false, "when": "The borrower can repay while no auction is running; during one, active pools need full repayment deleting it; iced or frozen refuse; no due date.", "whoBearsLoss": "After price returns to 0.85 liquidator at 202 ledgers takes 1000.00 shares worth 850.00, assumes 846.52 debt, profits 3.48; backstop 4.25; GATED waits for unfreeze."},
+      "covered": {"borrowerRepays": true, "strangerCloses": true, "when": "At 30-day maturity any caller closes while stopped, frozen; iced or frozen wait auction 201 to 499; before due no auction, a stranger cannot close.", "whoBearsLoss": "Buyer locks 1000.00, spends 850.77, gets 149.23 back; shares worth 850.00 once price returns to 0.85; buyer bears loss; frozen shares wait; caller tops up."}
+    }
+  ]
+}

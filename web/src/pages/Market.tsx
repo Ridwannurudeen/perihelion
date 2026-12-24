@@ -1,3 +1,7 @@
+import { embeddedEvidence, parseEvidence } from "../lib/evidence";
+import { embeddedLoanEvidence, parseLoanEvidence } from "../lib/loan-evidence";
+import { coveredLoanCount } from "../lib/loan-count";
+
 const blend = "https://api.llama.fi/protocol/blend-pools-v2";
 
 function scanFileUrl(): string | null {
@@ -96,12 +100,36 @@ const issuerAccounts = [
 
 export default function Market() {
   const scanUrl = scanFileUrl();
+  const publicLoans = coveredLoanCount(
+    parseLoanEvidence(embeddedLoanEvidence()),
+    parseEvidence(embeddedEvidence()),
+  ).publicLoans;
   return (
     <>
+      <section id="new">
+        <h2>What is new</h2>
+        <p>
+          A cash-secured put is an old idea. We attach one to a single Blend
+          loan. Three things follow: the lender is an ordinary Blend pool with
+          unchanged code, the issuer never has to approve that pool, and the
+          loan can close when due, even with the shares frozen. The closest design we
+          found is Stayput. It also locks a buyer&apos;s cash first, but on its
+          own contracts, and its lender bears a take-back. On Blend, Overdose
+          and Ballast rely on liquidators the issuer has approved.
+        </p>
+        <p>
+          As of 22 December 2026 we found no other Blend market, or Blend fork,
+          that repays a frozen or taken-back loan from cash locked before it
+          opened. Our search was not exhaustive.{" "}
+          {publicLoans > 0
+            ? "Our own covered loans have run on Stellar testnet."
+            : "Our own covered loans have run locally, not yet on a public network."}
+        </p>
+      </section>
       <section id="gap">
         <h2>How much reaches Blend?</h2>
         <p>
-          On 19 December 2026, RWA.xyz counted 86 real-world assets on Stellar.
+          On 21 December 2026, RWA.xyz counted 86 real-world assets on Stellar.
           Only two were visible in DefiLlama’s priced balances for Blend v2,
           both from Etherfuse.
         </p>
@@ -209,7 +237,7 @@ export default function Market() {
                             href={`https://horizon.stellar.org/accounts/${id}`}
                             title={`${code} issuer account`}
                           >
-                            <code>{id}</code>
+                            <code>{`${id.slice(0, 8)}...${id.slice(-6)}`}</code>
                           </a>
                         ) : (
                           <code title={code}>{id}</code>
@@ -224,29 +252,31 @@ export default function Market() {
           </table>
         </div>
         <p>
-          Our first target is WisdomTree&apos;s WTGX. On 22 December its issuer
-          required approval and could revoke access and take shares back. 594
-          approved accounts held a balance, about 1.45 million shares in all,
-          and on 592 of them the holder&apos;s own key can approve a loan.{" "}
+          Our first integration target is WisdomTree&apos;s WTGX, because its
+          rules match what we built and most funded accounts can sign for
+          themselves. It can be sold or redeemed quickly, so the need there is
+          narrow: an empty dealer inventory, a large position, or a holder who
+          does not want to sell. The larger need is shares that take days or
+          weeks to redeem. No issuer has joined yet.
+        </p>
+        <p>
+          On 22 December WTGX&apos;s issuer required approval and could revoke
+          access and take shares back. 594 approved accounts held a balance,
+          about 1.45 million shares in all, and on 592 of them the
+          holder&apos;s own key can approve a loan.{" "}
           <a href="https://horizon.stellar.org/accounts?asset=WTGX:GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6">
             Horizon lists the accounts with a WTGX trustline
           </a>
-          ; the recorded scan is{" "}
-          {scanUrl ? (
-            <a href={scanUrl}>
-              <code>holder-scan-2026-12-22.json</code>
-            </a>
-          ) : (
-            <code>holder-scan-2026-12-22.json</code>
-          )}
-          . WisdomTree has not signed up.
+          ; the recorded account scan is also{" "}
+          {scanUrl ? <a href={scanUrl}>available here</a> : "in the repository"}.
         </p>
         <p>
-          The distinction matters in a liquidation. In a local test with GATED
-          listed directly, an approved Blend pool took the tokens. An unapproved
-          bidder then won the collateral position and borrowed another 100 USDC
-          against it. The issuer could block withdrawal, but the bidder already
-          controlled the position inside Blend.
+          The distinction matters in a liquidation. In a local test where
+          Blend accepted the shares directly, an approved Blend pool took the
+          tokens. An unapproved bidder then won the collateral position and
+          borrowed another 100 USDC against it. The issuer could block
+          withdrawal, but the bidder already controlled the position inside
+          Blend.
         </p>
       </section>
       <section id="liquidators">
@@ -316,13 +346,6 @@ export default function Market() {
             shares taken back.
           </li>
         </ul>
-        <p>
-          As of 22 December 2026 we found no other Blend market, or Blend fork,
-          that repays a frozen or taken-back loan from cash locked before it
-          opened. Our search was not exhaustive, and we do not claim to be first
-          or only. Our own covered loans have run locally, not yet on a public
-          network.
-        </p>
       </section>
       <section id="stellar">
         <h2>Credit already exists on Stellar</h2>
@@ -330,7 +353,7 @@ export default function Market() {
           <a href="https://api.llama.fi/protocol/templar-lending">
             Templar Lending
           </a>{" "}
-          had $10.8M locked on Stellar and $9.47M borrowed on 19 December. Its
+          had about $9.5M borrowed on Stellar on 19 December. Its
           markets include deJAAA and deJTRSY.{" "}
           <a href="https://stellar.org/press/centrifuge-brings-derwa-to-stellar-launching-with-usd20m-into-dejtrsy-and-dejaaa">
             Centrifuge’s launch announcement
@@ -343,32 +366,9 @@ export default function Market() {
             Ascend received $1M
           </a>{" "}
           from the Stellar Development Foundation for its work on regulated
-          assets. It uses permissioned credit vaults built around ERC-3643.
-          Perihelion has no live deposits to compare with these markets.
-        </p>
-      </section>
-      <section id="approach">
-        <h2>A buyer before the auction</h2>
-        <p>
-          Perihelion asks a buyer to commit USDC to a specific loan before the
-          borrower draws funds. That is reserve cash for conditional settlement
-          and recovery, not a guaranteed exit price. The borrower can repay at
-          any time; anyone else can call <code>settle</code> once a liquidation
-          auction is live, the loan matures, or the loan has no debt left,
-          subject to funding and pool state. On an on-ice or frozen pool,
-          ordinary exits with a live auction wait during elapsed ledgers
-          201–499. The caller signs a constant max top-up; the contract pulls
-          the whole limit and refunds the unused part, and the caller has no
-          on-chain right to reimbursement.
-        </p>
-        <p>
-          GATED stays in escrow. Blend sees only NOTE, a restricted receipt.
-          Anyone can fill the auction on unmodified Blend v2. To withdraw NOTE
-          and redeem for a share of pooled GATED, a holder needs issuer approval
-          and registration. A liquidation fill does not eliminate debt: it
-          moves matching debt to the bidder and can move residual debt to
-          Blend’s backstop. See{" "}
-          <a href="/how-it-works">how settlement and redemption work</a>.
+          assets. It uses restricted credit vaults built on a token standard
+          for regulated assets. Perihelion has no live deposits to compare with
+          these markets.
         </p>
       </section>
       <section id="risks">
@@ -384,31 +384,27 @@ export default function Market() {
           identify pricing, approved liquidation participants and dependable
           redemption as barriers. Even assets without approval requirements have
           little visible use on Blend. A reserve cannot correct a bad price.
-          Perihelion still uses a mock oracle and has no production price guard.
+          Perihelion still uses a test price source and has no production
+          safeguard on prices.
         </p>
         <p>
           We have no issuer commitment, no regulated issuer integration and no
           confirmed reserve buyer. We demonstrate an issuer-controlled test
           asset and publish integration assessments for WisdomTree and Spiko.
           Issuers must approve the cover, each escrow and each redeemer, and can
-          still take back assets; losses from an unsynchronized escrow enter the
-          shared rate only after sync. Buyers lock cash for one loan at a time
-          and earn no interest. The <a href="/economics">buyer examples</a> show
-          when that trade can lose money.
-        </p>
-        <p>
-          In local tests we froze the shares behind two loans during a
-          liquidation. In our own direct-loan contract (not a plain Blend
-          position), an outsider could not close the loan while the freeze
-          lasted. In the covered loan, an outsider could, using the buyer&apos;s
-          cash. A separate test shows the covered borrower can still repay
-          during a freeze.{" "}
-          <a href="/security#measured">See the test</a>
+          still take back assets; losses in one escrow reach the shared rate only
+          once someone updates it. Buyers lock cash for one
+          loan at a time and earn no interest. The <a href="/economics">buyer
+          examples</a> show when that trade can lose money.
         </p>
         <p>
           Someone must also submit settlement, backing updates and redemption
           transactions. The contracts pay no reward for doing so. The keeper has
-          run locally. See the <a href="/status">testnet deployment record</a>.
+          run locally.
+        </p>
+        <p>
+          No issuer, buyer or lender has joined. The next step is one issuer that
+          will approve the escrow and one dealer that will lock cash.
         </p>
       </section>
     </>

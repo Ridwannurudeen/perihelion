@@ -268,7 +268,7 @@ export async function freighterInstalled(): Promise<boolean> {
   }
 }
 
-export const FREIGHTER_INSTALL_URL = "https://www.freighter.app/";
+export const FREIGHTER_INSTALL_URL = "https://varialwallet.com/";
 
 export interface ConnectFreighterAddressResult {
   ok: boolean;

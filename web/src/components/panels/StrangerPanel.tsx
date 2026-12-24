@@ -280,12 +280,15 @@ export function StrangerPanel({ ctx }: { ctx: ConsoleContext }) {
           </span>
         </div>
         <p className="action-copy">
-          An open loan's GATED sits in its escrow and is not in the shared
-          redemption pool. Calling{" "}
-          <code>cover.request_redeem(stranger, amount, 0)</code> against that
-          backing fails with <code>CoverError.ExceedsOutstanding (#6)</code>{" "}
-          when the amount is above the pool's unrequested NOTE. If the stranger
-          holds no NOTE and the pool has room, the burn fails with{" "}
+          An open loan&apos;s GATED sits in its escrow and is not in the shared
+          redemption pool. Calling the cover&apos;s{" "}
+          <span title="Contract call: cover.request_redeem(stranger, amount, 0)">
+            redemption request
+          </span>{" "}
+          against that backing fails with{" "}
+          <code>CoverError.ExceedsOutstanding (#6)</code> when the amount is
+          above the pool&apos;s unrequested NOTE. If the stranger holds no NOTE
+          and the pool has room, the burn fails with{" "}
           <code>NoteError.InsufficientBalance (#2)</code> instead.
         </p>
         <form className="attack-form" onSubmit={handleRedeem}>

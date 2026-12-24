@@ -55,12 +55,6 @@ test("1280x720 polish: labels, visible focus and no horizontal overflow across r
   await expect(page.locator(".updated-label")).toContainText(
     /Ledger [\d,]+ · updated/,
   );
-  await expect(page.locator(".landing-intro")).toContainText(
-    "What Perihelion does",
-  );
-  await expect(page.locator(".landing-intro")).toContainText(
-    /Borrower[\s\S]*Buyer[\s\S]*Issuer[\s\S]*Outsider[\s\S]*Stranger/,
-  );
 
   await page.locator("body").click({ position: { x: 4, y: 4 } });
   const missingFocus: string[] = [];
@@ -140,6 +134,4 @@ test("375px mobile and keyboard access: jump link, field associations and no ove
     });
     expect(fieldIssues, role).toEqual([]);
   }
-
-  await expect(page.locator(".landing-intro")).not.toContainText("on the right");
 });

@@ -6,6 +6,7 @@ import {
   handleRpcFixture,
   type FixtureKind,
 } from "./rpc-fixtures";
+import { openMarketDetails } from "./market-details";
 
 interface TestnetDeployment {
   rpcUrl: string;
@@ -136,7 +137,7 @@ test("deterministic RPC fixtures exercise the actual app routing and readiness s
     await page.goto("/app?network=testnet");
     await expect(
       page.locator(".prelaunch-panel h1, .market-strip").first(),
-    ).toBeVisible({ timeout: 60_000 });
+    ).toBeAttached({ timeout: 60_000 });
   };
 
   await open("queued");
@@ -183,9 +184,9 @@ test("deterministic RPC fixtures exercise the actual app routing and readiness s
   );
 
   await open("operational");
-  await expect(page.locator(".market-strip")).toBeVisible({ timeout: 60_000 });
+  await openMarketDetails(page);
   await expect(page.locator(".readiness-strip")).toBeVisible();
-  await expect(page.locator(".readiness-strip")).toContainText("Origination");
+  await expect(page.locator(".readiness-strip")).toContainText("New loans");
   await expect(page.locator(".readiness-strip .state-ready")).toContainText(
     "ready",
   );
@@ -237,7 +238,7 @@ test("tracked title escrows load and save under the desk-scoped key wired in App
     });
   });
   await page.goto("/app?network=testnet");
-  await expect(page.locator(".market-strip")).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator(".market-strip")).toBeAttached({ timeout: 60_000 });
   await page.getByRole("button", { name: "Share delivery", exact: true }).click();
   await expect(page.locator(".title-mode")).toBeVisible();
   await page.locator(".title-mode > .contract-details > summary").click();
@@ -307,7 +308,7 @@ test("live testnet read-only preview makes no testnet writes", async ({
   // live read test (failure states are asserted by the separate test above).
   await expect(
     page.locator(".prelaunch-panel, .market-strip").first(),
-  ).toBeVisible({ timeout: 90_000 });
+  ).toBeAttached({ timeout: 90_000 });
   await expect(page.locator(".notice-error")).toHaveCount(0);
   const prelaunch = page.locator(".prelaunch-panel");
   if ((await prelaunch.count()) > 0) {
@@ -321,9 +322,7 @@ test("live testnet read-only preview makes no testnet writes", async ({
       page.getByRole("button", { name: /Open loan|Settle loan|Repay loan/i }),
     ).toHaveCount(0);
   } else {
-    await expect(page.locator(".market-strip")).toBeVisible({
-      timeout: 60_000,
-    });
+    await openMarketDetails(page);
     await expect(page.locator(".readiness-strip")).toBeVisible();
   }
   // Exercise both tabs in the live read-only check.
@@ -333,7 +332,7 @@ test("live testnet read-only preview makes no testnet writes", async ({
   await page.getByRole("button", { name: "Covered loans", exact: true }).click();
   await expect(
     page.locator(".prelaunch-panel, .market-strip").first(),
-  ).toBeVisible({ timeout: 60_000 });
+  ).toBeAttached({ timeout: 60_000 });
   await expect(page.locator(".contract-details")).toContainText(
     "deployments/testnet.json",
   );

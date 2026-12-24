@@ -46,13 +46,12 @@ export function SyncOrphansCard({ ctx }: { ctx: ConsoleContext }) {
   };
 
   return (
-    <div className="action-card action-card-anyone">
+    <div className="action-card action-card-anyone" title="escrow.sync_orphans">
       <div className="action-head">
         <div>
           <div className="eyebrow">Anyone · Open or Settled</div>
           <h3>Sync orphaned NOTE</h3>
         </div>
-        <span className="action-tag">escrow.sync_orphans</span>
       </div>
       <p className="action-copy">
         NOTE that a liquidation filler seized still counts against this escrow

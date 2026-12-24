@@ -5,7 +5,7 @@ import type { ActivityQuery, ActivityResult } from "./events";
 function result(label: string): ActivityResult {
   return {
     events: [],
-    range: { fromLedger: 1, toLedger: 10 },
+    range: { fromLedger: 1, toLedger: 10, oldestLedger: 1 },
     complete: true,
     scannedPages: 1,
     incompleteReason: label,

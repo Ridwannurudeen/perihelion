@@ -1,6 +1,15 @@
 import { it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { documentTitle, resolveRoute, routes, metadata } from "./routes";
+import {
+  availableRoutes,
+  documentTitle,
+  loanEvidenceMeta,
+  metadata,
+  resolveRoute,
+  routes,
+  shareLabel,
+  type Route,
+} from "./routes";
 import { Inline } from "./Inline";
 
 it("keeps console aliases on home and isolates public routes", () => {
@@ -11,11 +20,40 @@ it("keeps console aliases on home and isolates public routes", () => {
     expect(route(path)).toBe("/app");
   expect(route("/docs/?network=testnet#title")).toBe("/docs");
   expect(route("/missing")).toBeNull();
+  expect(route("/try")).toBeNull();
+  expect(
+    resolveRoute(new URL("/try", "http://localhost"), true),
+  ).toBe("/try");
+  expect(
+    resolveRoute(new URL("/missing", "http://localhost"), true),
+  ).toBeNull();
   expect(documentTitle(null)).toBe("Page not found · Perihelion");
   expect(documentTitle("/")).toBe(metadata("/").title);
   expect(metadata("/status").description).not.toContain("**");
   expect(metadata("/").image).toBe("/share/home.png");
 });
+
+it("adds the sandbox page and its title and share image only with its data file", () => {
+  expect(Object.keys(availableRoutes(false))).not.toContain("/try");
+  expect(Object.keys(availableRoutes(true))).toContain("/try");
+  expect(metadata("/try").title).toBe("Freeze it yourself · Perihelion");
+  expect(metadata("/try").image).toBe("/share/try.png");
+  expect(shareLabel("/try")).toBe("Freeze it yourself");
+});
+
+it("gives every page a title and share image that name the page", () => {
+  for (const path of [
+    ...Object.keys(availableRoutes(true)),
+    "/app",
+  ] as Route[]) {
+    const meta = metadata(path);
+    expect(meta.title).toBe(`${shareLabel(path)} · Perihelion`);
+    expect(meta.image).toMatch(/^\/share\/[a-z-]+\.png$/);
+  }
+  expect(loanEvidenceMeta.title).toBe("Loan evidence · Perihelion");
+  expect(loanEvidenceMeta.image).toBe("/share/evidence.png");
+});
+
 it("renders only inline markdown emphasis and code, escaping markup", () => {
   expect(
     renderToStaticMarkup(

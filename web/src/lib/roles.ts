@@ -41,7 +41,7 @@ export const ROLE_META: Record<
   issuer: {
     label: "Issuer",
     step: "03",
-    verb: "gates GATED",
+    verb: "approves holders",
     blurb:
       "Authorizes the cover, each loan escrow and any redeemer on GATED, and can revoke an account.",
   },
@@ -455,7 +455,7 @@ export function participantChecklist(
     state: loanExists ? "done" : "todo",
     detail: loanExists
       ? "A covered loan escrow exists for this market."
-      : "The buyer reserves USDC with cover.open_loan (default preset 20 USDC).",
+      : "The buyer reserves USDC through the cover (default preset 20 USDC).",
   };
 
   const borrowerSignature: ParticipantStep = {
@@ -471,7 +471,7 @@ export function participantChecklist(
       ? "Both buyer and borrower authorizations were signed when the escrow opened."
       : input.borrowerKeyPresent
         ? "The borrower's key is in this browser; use Borrower approves terms in the Buyer console so the borrower signs the authorization entry in a separate session before the buyer signs the envelope."
-        : "Set the borrower's key in this browser, or have the borrower sign the open_loan authorization.",
+        : "Set the borrower's key in this browser, or have the borrower sign the loan authorization.",
   };
 
   const escrowApproval: ParticipantStep = !loanExists

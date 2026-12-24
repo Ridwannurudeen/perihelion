@@ -139,13 +139,9 @@ export function SignerDesk({
       setMessage({ tone: "warn", text: result.notice });
       return;
     }
-    const expected = wallet.slots[role];
     setMessage({
       tone: "ok",
-      text:
-        expected?.mode === "freighter"
-          ? `Varial connected for ${meta.label}: expected account ${expected.address}.`
-          : "Varial connected for this role.",
+      text: `Varial connected for ${meta.label}: expected account ${result.address}.`,
     });
   };
 

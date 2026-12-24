@@ -1,8 +1,21 @@
 import { createElement } from "react";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import Landing from "./Landing";
+import fixture from "./lib/fixtures/loan-evidence-local.json";
 
+const localFixture = fixture as Record<string, unknown>;
+const { fixtureNote: _note, ...fixtureWithoutNote } = localFixture;
+const testnetFixture = { ...fixtureWithoutNote, network: "testnet" };
+const paidFixture = JSON.parse(
+  readFileSync(
+    new URL("../test-fixtures/loan-evidence-paid.json", import.meta.url),
+    "utf8",
+  ),
+) as Record<string, unknown>;
+const { fixtureNote: _paidNote, ...paidWithoutNote } = paidFixture;
+const paidTestnetFixture = { ...paidWithoutNote, network: "testnet" };
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
 const RECORDED_TESTNET = {
@@ -36,6 +49,9 @@ const RECORDED_TESTNET = {
   },
 };
 
+const actionsOf = (html: string) =>
+  html.match(/class="intro-actions"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
+
 function internalLinkHtml(html: string): string[] {
   return Array.from(html.matchAll(/<a[^>]*href="\/[^"]*"[^>]*>[\s\S]*?<\/a>/g), (match) => match[0]);
 }
@@ -50,88 +66,164 @@ describe("landing links", () => {
     }
   });
 
-  it("opens with the real story and the pre-launch proof button", () => {
+  it("opens with the problem, then the proof, the buyer, the price and the live question", () => {
     const html = renderToStaticMarkup(createElement(Landing, { evidence: null }));
     expect(html).toContain(
-      "<h1>If the shares freeze, the cash is already there.</h1>",
+      "<h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>",
     );
-    expect(html).toContain('href="#live-proof"');
-    expect(html).toContain("Try the live contracts");
-    expect(html).toContain('href="#mechanism"');
-    expect(html).toContain("How it works");
     expect(html).toContain(
-      "Tested locally against Blend&#x27;s own code. Parts are live on Stellar testnet; the first covered loan there is next. No real money.",
+      "If the shares are frozen or taken back, that cash can still repay the loan.",
     );
-    expect(html).toContain("<h2>Every loan starts with a buyer</h2>");
-    expect(html).not.toContain("Trace a loan");
+    const order = [
+      "<h1>",
+      'id="proof"',
+      'id="buyer"',
+      'id="price"',
+      'id="live-proof"',
+    ].map((mark) => html.indexOf(mark));
+    expect(order[0]).toBeGreaterThan(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(html).toContain("The issuer froze the shares. The loan still closed.");
+    expect(html).toContain("Local test, not public testnet");
+    expect(html).toContain("No outside audit. Two reviews by AI agents.");
+    expect(html).toContain("No real issuer, buyer or lender yet.");
+    expect(html).toContain("Test assets, a mock price, and our own accounts.");
+    expect(html).toContain(
+      "If the issuer takes the shares back, the buyer loses about 850 USDC and the fee does not cover it.",
+    );
+    const actions = actionsOf(html);
+    expect((actions.match(/<a /g) ?? []).length).toBe(2);
+    expect(actions).toContain(
+      '<a class="launch" href="/security#measured">See the frozen loan test</a>',
+    );
+    expect(actions).toContain('href="#live-proof">Ask the live contract</a>');
     expect(html).not.toContain("/status#trace");
+    expect(html).not.toContain('href="/try"');
   });
 
-  it("tells the verified market story without test names", () => {
-    const html = renderToStaticMarkup(createElement(Landing, { evidence: null }));
-    expect(html).toContain("Why it matters");
-    expect(html).toContain("Why would a buyer do this?");
-    expect(html).toContain("What we checked");
-    expect(html).toContain("What is real today");
-    expect(html).toContain("two required approval");
-    expect(html).toContain("six could revoke access");
-    expect(html).toContain("five could take tokens back");
-    expect(html).toContain("about $4.9 billion");
-    expect(html).toContain("about 24,300 accounts");
-    expect(html).toContain("$8,800");
-    expect(html).toContain("On 21 December 2026 there was about");
-    expect(html).toContain("On 19 December 2026 we found about");
-    expect(html).toContain("Today the buyer earns no fee when a loan is repaid.");
-    expect(html).toContain("We have tested a paid version in local tests only. It is not deployed.");
-    expect(html).toContain("What is real today");
-    expect(html).toContain("No outside audit has been done.");
-    expect(html).toContain("Next, we will run four covered loans there: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back.");
-    expect(html).toContain("With the shares frozen, the buyer&#x27;s cash still repaid the loan.");
-    expect(html).toContain("With the shares taken back, the buyer&#x27;s cash still repaid the loan.");
-    expect(html).toContain(
-      "Each of these has an automated local test against Blend&#x27;s own contract code.",
+  it("shows two first-screen buttons, the try-out page first once it exists and the proof beside it", () => {
+    const shown = actionsOf(
+      renderToStaticMarkup(createElement(Landing, { evidence: null, sandbox: true })),
     );
-    expect(html).toContain('href="/security#experiment_a_frozen_escrow_settlement_and_recovery"');
-    expect(html).toContain('href="/security#clawback_on_one_loan_is_isolated"');
-    expect(html).toContain('href="/market#authorization"');
-    expect(html).toContain("Many companies that issue tokens on Stellar keep control");
-    const visible = html.replace(/href="[^"]*"/g, "");
-    expect(visible).not.toContain("revoked_buyer_cannot_block_settlement");
-    expect(visible).not.toContain("buyer_claim_excludes_deferred_borrower_gated");
+    expect((shown.match(/<a /g) ?? []).length).toBe(2);
+    expect(shown).toContain('<a class="launch" href="/try">Freeze a loan yourself</a>');
+    expect(shown).toContain('href="/security#measured">See the test</a>');
+    const withResult = actionsOf(
+      renderToStaticMarkup(
+        createElement(Landing, { evidence: null, sandbox: true, loanEvidence: testnetFixture }),
+      ),
+    );
+    expect((withResult.match(/<a /g) ?? []).length).toBe(2);
+    expect(withResult).toContain('<a class="launch" href="/try">Freeze a loan yourself</a>');
+    expect(withResult).toContain('href="/app?loan=frozen">See the frozen loan</a>');
+  });
+
+  it("gives the one paid example and links to the full version", () => {
+    const html = renderToStaticMarkup(createElement(Landing, { evidence: null }));
+    expect(html).toContain("Why would a buyer lock cash?");
+    expect(html).toContain("860 USDC");
+    expect(html).toContain("locked behind an 850 USDC loan");
+    expect(html).toContain("6.00% a year");
+    expect(html).toContain("fee on the 860, paid up front by the borrower");
+    expect(html).toContain("a price fall of about 0.6% can cost them the shares");
+    expect(html).toContain("Tested locally.");
+    expect(html).toContain('href="/economics">Full example</a>');
+    expect(html).not.toContain("17 USDC");
     expect(html).not.toContain("GATED");
-    expect(html).not.toContain("850.0004272");
+  });
+
+  it("shows the frozen result from a testnet evidence file and links all four endings", () => {
+    const html = renderToStaticMarkup(
+      createElement(Landing, { evidence: null, loanEvidence: testnetFixture }),
+    );
+    expect(html).toContain(
+      "The issuer froze the shares, another account closed the loan, and the lenders were repaid.",
+    );
+    expect(html).toContain('<a class="launch" href="/app?loan=frozen">See the frozen loan</a>');
+    for (const ending of ["frozen", "repaid", "liquidated", "clawback"]) {
+      expect(html).toContain(`href="/app?loan=${ending}"`);
+    }
+    const settle = (localFixture.loans as Record<string, { steps: Array<{ kind: string; txHash: string }> }>).frozen!.steps.find(
+      (step) => step.kind === "settle",
+    )!;
+    expect(html).toContain(
+      `href="https://stellar.expert/explorer/testnet/tx/${settle.txHash}"`,
+    );
+    expect(html).toContain("The closing transaction on Stellar Expert");
+    expect(html).toContain("Real runs on Stellar testnet. Test assets, no real money.");
+    expect(html).not.toContain("No covered loan there yet");
+    expect(html).not.toContain("Local test, not public testnet");
+  });
+
+  it("labels local test data honestly and never presents it as public proof", () => {
+    const html = renderToStaticMarkup(
+      createElement(Landing, { evidence: null, loanEvidence: localFixture }),
+    );
+    expect(html).toContain("Local test, not public testnet");
+    expect(html).toContain("No covered loan there yet.");
+    expect(html).not.toContain("Real runs on Stellar testnet");
+    expect(html).not.toContain("The closing transaction on Stellar Expert");
+    expect(actionsOf(html)).toContain('href="/security#measured"');
+  });
+
+  it("says the paid loans ran on testnet only when public quote-loans data exists", () => {
+    for (const loanEvidence of [null, localFixture, testnetFixture, paidFixture]) {
+      const html = renderToStaticMarkup(
+        createElement(Landing, { evidence: null, loanEvidence }),
+      );
+      expect(html).toContain("Tested locally.");
+      expect(html).not.toContain("/app?loan=paid");
+    }
+    const shown = renderToStaticMarkup(
+      createElement(Landing, { evidence: null, loanEvidence: paidTestnetFixture }),
+    );
+    expect(shown).toContain('<a href="/app?loan=paid">Run on testnet.</a>');
+    expect(shown).not.toContain("Tested locally.");
+  });
+
+  it("puts the two stopped-feed rows and the cost on the home page and links the rest", () => {
+    const html = renderToStaticMarkup(createElement(Landing, { evidence: null }));
+    expect(html).toContain("No price? The covered loan still closes.");
+    expect(html).toContain("Price feed stops");
+    expect(html).toContain("Feed stops, shares frozen");
+    expect(html).toContain("What it costs");
+    expect(html).toContain("The borrower can still repay.");
+    expect(html).toContain('href="/security#price">All five price tests</a>');
+    expect(html).not.toContain("USPC NAV reference price");
   });
 
   it("points at the recorded loans, not a dead four-loan link, from evidence", () => {
     const html = renderToStaticMarkup(
       createElement(Landing, { evidence: RECORDED_TESTNET }),
     );
-    expect(html).not.toContain("Next, we will run four covered loans there:");
-    expect(html).toContain("2 covered loans have run on Stellar testnet.");
-    expect(html).toContain('href="/status#trace"');
-    expect(html).toContain("See the recorded loans");
-    expect(html).not.toContain("See the four loans");
+    expect(html).toContain('<a class="launch" href="/status#trace">See the recorded loans</a>');
+    expect(html).toContain("Real runs on Stellar testnet.");
     expect(html).not.toContain("/app?loan=frozen");
-    expect(html).not.toContain("Try the live contracts");
+    expect(html).not.toContain("No covered loan there yet");
   });
 
-  it.each([
-    [1, "1 covered loan has run on Stellar testnet."],
-    [2, "2 covered loans have run on Stellar testnet."],
-  ])("uses the recorded loans link for %i recorded loan", (count, line) => {
-    const loans: Record<string, unknown> = {
-      A: RECORDED_TESTNET.loans.A,
-    };
-    if (count === 2) loans.B = RECORDED_TESTNET.loans.B;
-    else loans.B = { status: "pending" };
+  it("prefers the loan evidence when both evidence files exist", () => {
     const html = renderToStaticMarkup(
       createElement(Landing, {
-        evidence: { network: "testnet", loans },
+        evidence: RECORDED_TESTNET,
+        loanEvidence: testnetFixture,
       }),
     );
-    expect(html).toContain(line);
-    expect(html).toContain('href="/status#trace"');
-    expect(html).toContain("See the recorded loans");
-    expect(html).not.toContain("See the four loans");
+    expect(html).toContain('<a class="launch" href="/app?loan=frozen">See the frozen loan</a>');
+    expect(html).not.toContain("/status#trace");
+  });
+
+  it("names the live market only in a build for it", () => {
+    const note = (marketFile: "fresh.json" | "testnet.json") =>
+      renderToStaticMarkup(
+        createElement(Landing, { evidence: null, loanEvidence: null, marketFile }),
+      );
+    expect(note("fresh.json")).toContain(
+      "Live market on Stellar testnet. No covered loan there yet. No real money.",
+    );
+    expect(note("fresh.json")).toContain("See the live market");
+    expect(note("testnet.json")).toContain(
+      "Parts are live on Stellar testnet. No covered loan there yet. No real money.",
+    );
   });
 });

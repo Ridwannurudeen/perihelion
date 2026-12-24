@@ -37,14 +37,15 @@ a {
 a:hover {
   color: var(--accent);
 }
-:is(a, button):focus-visible {
+:is(a, button, summary, [tabindex]):focus-visible {
   outline: 3px solid #275b94;
   outline-offset: 4px;
 }
 .skip-link {
   position: fixed;
   left: 12px;
-  top: -100px;
+  top: 12px;
+  transform: translateY(-220%);
   z-index: 100;
   padding: 9px 14px;
   background: #fff;
@@ -56,7 +57,7 @@ a:hover {
   box-shadow: 0 4px 14px rgb(65 47 28 / 6%);
 }
 .skip-link:focus {
-  top: 12px;
+  transform: translateY(0);
 }
 a svg {
   flex: none;
@@ -102,7 +103,7 @@ footer {
   display: grid;
   align-items: center;
   grid-template-columns: 51% 49%;
-  padding-block: clamp(36px, 3.3vw, 52px);
+  padding-block: clamp(36px, 3.3vw, 52px) clamp(20px, 1.8vw, 28px);
 }
 .orrery {
   position: relative;
@@ -234,6 +235,13 @@ dt {
 .chapter + .chapter,
 footer {
   border-top: 1px solid var(--rule);
+}
+.chapter.compact {
+  padding-block: clamp(28px, 3.4vw, 52px);
+  font-size: 1rem;
+}
+.chapter.compact h2 {
+  font-size: clamp(1.5rem, 2.5vw, 2.2rem);
 }
 h2 {
   font-size: clamp(2.4rem, 4.2vw, 4rem);
@@ -620,6 +628,7 @@ footer [aria-current] {
   border-top: 1px solid var(--rule);
 }
 .reader p + p,
+.reader p + ul,
 .reader li + li {
   margin-top: 1em;
 }
@@ -684,7 +693,7 @@ footer [aria-current] {
 .reader td code {
   font-size: 0.87em;
 }
-.reader :is(#outcomes, #liquidation) :is(td, th:not(:first-child)) {
+.reader :is(#paid-loan, #liquidation) :is(td, th:not(:first-child)) {
   text-align: right;
 }
 .reader pre {
@@ -916,4 +925,458 @@ footer [aria-current] {
   .trace-table th:first-child {
     width: 36%;
   }
+}
+
+/* ------------------------------------------------------------ proof and limits */
+
+.proof-section {
+  display: block;
+  padding-block: clamp(22px, 2vw, 34px) clamp(36px, 4.5vw, 72px);
+}
+.proof-section h2 {
+  font-size: clamp(1.95rem, 3.2vw, 2.8rem);
+  margin-bottom: 18px;
+}
+.price-panel {
+  display: block;
+}
+.price-panel h2 {
+  font-size: clamp(1.95rem, 3.2vw, 2.8rem);
+  margin-bottom: 18px;
+}
+.proof-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: clamp(16px, 2.4vw, 30px);
+  align-items: stretch;
+}
+.proof-panel,
+.limits-panel {
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  padding: clamp(20px, 2.5vw, 32px);
+  background: #fff;
+}
+.proof-panel h3,
+.limits-panel h3 {
+  font-size: clamp(1.45rem, 2.3vw, 2rem);
+  line-height: 1.15;
+  margin-bottom: 12px;
+}
+.limits-panel {
+  border-color: #c98d80;
+  background: #fff8f2;
+}
+.eyebrow {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.8rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 12px;
+}
+.price-limits {
+  font-size: 0.94rem;
+  color: var(--muted);
+  margin-top: 10px;
+}
+.proof-endings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 18px 0;
+  padding: 0;
+  list-style: none;
+  font-weight: 600;
+}
+.proof-endings li + li {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.proof-endings a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 7px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.proof-endings a:hover,
+.proof-endings a:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.proof-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 14px;
+}
+.proof-actions .launch,
+.proof-actions .trace-link {
+  font-size: 0.98rem;
+  text-decoration: none;
+}
+.proof-actions .launch {
+  color: #fff;
+}
+.proof-actions .launch:hover,
+.proof-actions .launch:focus-visible {
+  color: #fff;
+  background: #96270e;
+}
+.proof-actions .trace-link {
+  color: var(--ink);
+}
+.proof-actions .trace-link:hover,
+.proof-actions .trace-link:focus-visible {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+.limits-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  font-size: 1.05rem;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.limits-list li + li {
+  border-top: 1px solid #e5c8bd;
+  padding-top: 14px;
+  margin-top: 14px;
+}
+
+/* ------------------------------------------------------------ real price */
+
+.price-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.98rem;
+  line-height: 1.45;
+  text-align: left;
+}
+.price-table th,
+.price-table td {
+  border-bottom: 1px solid var(--rule);
+  padding: 12px 10px;
+  vertical-align: top;
+}
+.price-table thead th {
+  background: #efede6;
+  font-weight: 600;
+}
+.price-feed-status {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+@media (max-width: 900px) {
+  .proof-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 740px) {
+  .intro {
+    padding-block: 18px 10px;
+  }
+  .intro h1 {
+    font-size: clamp(2.15rem, 9.6vw, 3.4rem);
+  }
+  .intro p.intro-lede {
+    margin-block: 14px 16px;
+  }
+  .intro-actions {
+    gap: 8px 10px;
+  }
+  .intro-actions .trace-link {
+    min-height: 44px;
+    padding: 10px 16px;
+    font-size: 0.95rem;
+  }
+  .intro .intro-note {
+    margin-top: 10px;
+  }
+  .orrery {
+    width: min(100%, 170px);
+    margin-top: 8px;
+  }
+  .proof-section {
+    padding-block: 18px 30px;
+  }
+  .proof-panel,
+  .limits-panel {
+    padding: 18px;
+  }
+  .price-table,
+  .price-table tbody,
+  .price-table tr,
+  .price-table th,
+  .price-table td {
+    display: block;
+    width: 100%;
+  }
+  .price-table thead {
+    display: none;
+  }
+  .price-table tr {
+    border-bottom: 1px solid var(--rule);
+    padding: 12px 0;
+  }
+  .price-table th,
+  .price-table td {
+    border: 0;
+    padding: 4px 0;
+    text-align: left;
+  }
+  .price-table td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+}
+
+/* ------------------------------------------------------------ price pair */
+
+.price-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(270px, 0.75fr);
+  gap: clamp(24px, 4vw, 56px);
+  align-items: start;
+  border-top: 1px solid var(--rule);
+  padding-block: clamp(64px, 8vw, 132px);
+}
+.price-pair .price-panel {
+  padding-block: 0;
+  border-top: 0;
+}
+.price-pair .price-panel h2,
+.price-reference h2 {
+  font-size: clamp(1.65rem, 2.6vw, 2.35rem);
+  line-height: 1.08;
+  margin-bottom: 16px;
+}
+.price-reference {
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  padding: clamp(18px, 2.2vw, 26px);
+  background: #fff;
+  font-size: 0.96rem;
+  line-height: 1.5;
+}
+.price-reference-value {
+  font-size: clamp(1.5rem, 2.4vw, 2rem);
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 14px;
+}
+.price-reference-message {
+  color: var(--ink-soft);
+}
+.price-reference-details {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.price-reference-details div {
+  display: grid;
+  gap: 2px;
+}
+.price-reference-details dt {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.price-reference-details dd code {
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+.price-reference-warning {
+  color: #7c3a2e;
+  background: #fff8f2;
+  border: 1px solid #c98d80;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.price-reference-note {
+  font-size: 0.88rem;
+  color: var(--muted);
+  margin-top: 10px;
+}
+@media (max-width: 1000px) {
+  .price-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ------------------------------------------------------------ price answers */
+
+.reader .price-pair {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px;
+  border-top: 0;
+  padding-block: 0;
+}
+.price-feed-status {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.fold,
+.price-details {
+  margin-top: 18px;
+}
+.fold > summary,
+.price-details > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 8px;
+}
+.status-earlier {
+  margin-top: 54px;
+  padding-top: 0;
+  border-top: 1px solid var(--rule);
+}
+.status-earlier summary {
+  cursor: pointer;
+  font-size: clamp(1.45rem, 2.2vw, 1.9rem);
+  font-weight: 600;
+  line-height: 1.15;
+  padding: 18px 0;
+}
+.status-earlier[open] summary {
+  padding-bottom: 8px;
+}
+/* The sandbox stylesheet sets button color: inherit with higher specificity
+   than its main button rule; keep the main button text white on its accent. */
+.sandbox .sandbox-button-main:not(:disabled) {
+  color: #fff;
+}
+.page-caveats {
+  font-size: 0.92rem;
+  color: var(--muted);
+  margin-top: 18px;
+}
+.flow-picture {
+  margin: 0 0 22px;
+}
+.flow-picture svg {
+  display: block;
+  max-width: 720px;
+  margin: 0 auto 10px;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  background: #fff;
+}
+.flow-picture figcaption {
+  max-width: 62ch;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+.flow-list {
+  display: none;
+}
+@media (max-width: 700px) {
+  .flow-picture svg {
+    display: none;
+  }
+  .flow-list {
+    display: block;
+    margin-bottom: 14px;
+  }
+  .flow-list li + li {
+    margin-top: 8px;
+  }
+}
+.chapter.compact.wide {
+  display: block;
+}
+.chapter.compact.wide h2 {
+  max-width: none;
+  margin-bottom: 14px;
+}
+.wide .price-table {
+  table-layout: fixed;
+  margin-block: 18px;
+}
+.wide .price-table th:first-child {
+  width: 24%;
+}
+.deal {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  margin: 22px 0;
+}
+.deal dt {
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.deal dd {
+  margin: 4px 0 0;
+}
+.chapter.compact + .live-proof {
+  margin-block: 0 64px;
+}
+@media (max-width: 740px) {
+  .deal {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .wide .price-table th:first-child {
+    width: 100%;
+  }
+}
+.loan-paid-summary {
+  margin-top: 16px;
+  font-weight: 550;
+}
+.loan-paid-details {
+  margin-top: 18px;
+}
+.loan-paid-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.loan-paid-detail {
+  margin-top: 18px;
+}
+.loan-paid-detail h3 {
+  margin-bottom: 6px;
+}
+.loan-paid-detail p + p,
+.loan-paid-detail p + ul {
+  margin-top: 0.7em;
+}
+.loan-paid-net {
+  margin-top: 0.6em;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-weight: 500;
+}
+.loan-paid-net li + li {
+  border: 0;
+  margin: 0;
+  padding: 0;
 }

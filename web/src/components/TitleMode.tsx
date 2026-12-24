@@ -214,12 +214,12 @@ export function TitleHistoryPanel({
   return (
     <section
       className="title-history panel"
-      aria-label="Recorded Gate F title history"
+      aria-label="Recorded share deliveries"
     >
       <div className="rail-head">
         <div>
           <div className="eyebrow">
-            Recorded Gate F evidence ·{" "}
+            Recorded testnet run ·{" "}
             {history.run?.date ?? history.recordedAt ?? "testnet"}
           </div>
           <h2>Historical deliveries, chronologically</h2>
@@ -237,7 +237,7 @@ export function TitleHistoryPanel({
         <>
           <p className="title-history-note">
             From <code>{history.source.document ?? "docs/testnet/gate-f.md"}</code>{" "}
-            and the recorded gate files:{" "}
+            and the recorded run files:{" "}
             <CodeChip
               value={history.run.desk}
               prefix="Desk"

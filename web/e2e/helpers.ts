@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
+import { openMarketDetails } from "./market-details";
 import { Address, Keypair, type xdr } from "@stellar/stellar-sdk";
 import { Server } from "@stellar/stellar-sdk/rpc";
 
@@ -268,10 +269,8 @@ export function transferUsdcFromWhale(to: string, amount: bigint): string {
 
 export async function openLocalApp(page: Page): Promise<void> {
   await page.goto("/app?network=local&motion=off");
-  await expect(page.locator(".deployment-card")).toBeVisible({
-    timeout: 60_000,
-  });
-  await expect(page.locator(".market-strip")).toBeVisible();
+  await openMarketDetails(page);
+  await expect(page.locator(".deployment-card")).toBeVisible();
   await expect(page.locator(".role-console")).toBeVisible();
 }
 

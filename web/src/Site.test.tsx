@@ -21,4 +21,62 @@ describe("marketing skip link", () => {
     expect(html).toContain('<a class="skip-link" href="#content">Skip to content</a>');
     expect(html).toMatch(/<main class="reader"[^>]*id="content"/);
   });
+
+  it("has one menu of at most six entries, one black button for the best proof, and the rest in the footer", () => {
+    for (const route of ["/", "/security", "/docs", "/status"] as const) {
+      const html = renderToStaticMarkup(
+        createElement(Site, {
+          route,
+          children: createElement("p", null, "Body"),
+        }),
+      );
+      expect(html).not.toContain('aria-label="Key pages"');
+      expect(html).not.toContain("quick-links");
+      const menu = html.match(/<div id="menu"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
+      expect(menu).not.toContain('href="/security#measured"');
+      expect(html).toContain(
+        '<a class="launch" href="/security#measured">See the test</a>',
+      );
+      expect(html).toContain('href="/app?network=testnet"');
+      expect(menu).not.toContain("/app?loan=frozen");
+      expect((menu.match(/<a /g) ?? []).length).toBeLessThanOrEqual(6);
+      expect(html).toContain('href="/security"');
+      expect(html).toContain('href="/docs"');
+      expect(html).toContain('href="/status"');
+      expect(html).toContain('href="/market"');
+    }
+    const security = renderToStaticMarkup(
+      createElement(Site, {
+        route: "/security",
+        children: createElement("p", null, "Body"),
+      }),
+    );
+    expect(security).toMatch(
+      /<a href="\/security" aria-current="page">Security<\/a>/,
+    );
+  });
+
+  it("keeps the sandbox link and page hidden until its data file exists", () => {
+    const html = renderToStaticMarkup(
+      createElement(Site, {
+        route: "/",
+        children: createElement("p", null, "Body"),
+      }),
+    );
+    expect(html).not.toContain('href="/try"');
+    expect(html).not.toContain("Try it");
+    const shown = renderToStaticMarkup(
+      createElement(Site, {
+        route: "/",
+        sandbox: true,
+        children: createElement("p", null, "Body"),
+      }),
+    );
+    expect(shown).toContain('href="/try"');
+    expect(shown).toContain('<a class="launch" href="/try">Freeze a loan yourself</a>');
+    const menu = shown.match(/<div id="menu"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
+    expect(menu).not.toContain('href="/try"');
+    expect(menu).toContain('href="/security#measured"');
+    expect((menu.match(/<a /g) ?? []).length).toBeLessThanOrEqual(6);
+  });
 });

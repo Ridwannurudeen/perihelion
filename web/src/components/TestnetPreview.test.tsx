@@ -5,6 +5,13 @@ import { TestnetPreview, prelaunchMessage } from "./TestnetPreview";
 import type { Deployment } from "../lib/deployment";
 import { NetworkProvider } from "../lib/network";
 import type { TestnetOverview } from "../lib/testnet";
+import { parseLoanEvidence, type LoanEvidenceView } from "../lib/loan-evidence";
+import fixture from "../lib/fixtures/loan-evidence-local.json";
+
+const loanLocal = fixture as Record<string, unknown>;
+const { fixtureNote: _loanNote, ...loanWithoutNote } = loanLocal;
+const TESTNET_LOAN_EVIDENCE = { ...loanWithoutNote, network: "testnet" };
+const PARSED_LOAN_EVIDENCE: LoanEvidenceView = parseLoanEvidence(TESTNET_LOAN_EVIDENCE);
 
 const DEPLOYMENT: Deployment = {
   network: "testnet",
@@ -71,6 +78,7 @@ function render(
   deployment = DEPLOYMENT,
   overview: TestnetOverview | null = OVERVIEW,
   failure: { onRetry: () => void } | null = null,
+  loanEvidence: LoanEvidenceView | null = null,
 ): string {
   return renderToStaticMarkup(
     createElement(NetworkProvider, {
@@ -79,6 +87,7 @@ function render(
         overview,
         deployment,
         evidence: null,
+        loanEvidence,
         failure,
       }),
     }),
@@ -92,7 +101,7 @@ describe("prelaunch panel", () => {
     expect(html).toContain(
       "The lending pool, the test price feed and the receipt contract are on Stellar testnet. The contracts that open covered loans are not. Next, we will run four covered loans on a new pool with at least a 14-decimal price feed: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back. Until then, you can test the rules of the contracts already there.",
     );
-    expect(html).toContain('href="#live-proof"');
+    expect(html).toContain('href="/#live-proof"');
     expect(html).toContain("Try the live contracts");
     expect(html).toContain('href="/status#schedule"');
     expect(html).toContain("See the plan");
@@ -237,5 +246,52 @@ describe("prelaunch panel", () => {
     const ran = prelaunchMessage({ overview: OVERVIEW, evidence: parsed });
     expect(ran.title).toBe("Covered loans have run on Stellar testnet.");
     expect(ran.body).not.toContain("Until they are");
+  });
+
+  it("uses the loan evidence count in the preview and drops the next-four-loans text", () => {
+    const panel = prelaunchMessage({
+      overview: OVERVIEW,
+      evidence: null,
+      loanEvidence: PARSED_LOAN_EVIDENCE,
+    });
+    expect(panel.title).toBe("Covered loans have run on Stellar testnet.");
+    expect(panel.body).not.toContain("Next, we will run four covered loans");
+    const html = render(DEPLOYMENT, OVERVIEW, null, PARSED_LOAN_EVIDENCE);
+    expect(html).toContain("Covered loans have run on Stellar testnet.");
+    expect(html).not.toContain("The four loans have not run yet.");
+    expect(html).not.toContain("Next, we will run four covered loans");
+  });
+
+  it("stays at four when the older evidence also records loans", () => {
+    const parsed = {
+      loaded: true,
+      error: null,
+      generatedAt: null,
+      sourceRevision: null,
+      network: "testnet",
+      states: {},
+      loans: {
+        A: {
+          status: "recorded" as const,
+          cells: { borrowed: "17 USDC" },
+          transactions: [],
+          outcomes: {},
+        },
+        B: {
+          status: "recorded" as const,
+          cells: { exit: "Liquidation" },
+          transactions: [],
+          outcomes: {},
+        },
+      },
+    };
+    const panel = prelaunchMessage({
+      overview: OVERVIEW,
+      evidence: parsed,
+      loanEvidence: PARSED_LOAN_EVIDENCE,
+    });
+    expect(panel.title).toBe("Covered loans have run on Stellar testnet.");
+    expect(panel.body).not.toContain("2 covered loans");
+    expect(panel.body).not.toContain("Next, we will run four covered loans");
   });
 });

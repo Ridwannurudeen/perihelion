@@ -59,9 +59,9 @@ test("landing stays independent of the console and accepts legacy tab links", as
   });
   await page.goto("/");
   await expect(page.locator(".live-proof")).toBeVisible();
-  await page.locator("#tests a").first().click();
+  await page.locator("#price a").first().click();
   await expect(page.locator("main.reader h1")).toHaveText("Security");
-  await expect(page.locator("#scope")).toBeVisible();
+  await expect(page.locator("#price")).toBeVisible();
   await page.goBack();
   await expect(page.locator(".live-proof")).toBeVisible();
   expect(
@@ -87,8 +87,8 @@ test("proof buttons keep focus with aria-disabled and Try again returns focus", 
     await route.fulfill({ status: 502, body: "bad gateway" }).catch(() => undefined);
   });
   await page.goto("/");
-  const question = page.locator(".proof-card").first().locator(".proof-btn").first();
-  await expect(question).toHaveText("Send one to a stranger");
+  const question = page.locator("#live-proof .proof-btn").first();
+  await expect(question).toHaveText("Try to send it");
   await question.focus();
   await page.keyboard.press("Enter");
   await expect(page.locator(".proof-pending")).toHaveText("Asking testnet…");
@@ -142,10 +142,8 @@ test("public navigation reaches real routes, sections and deployment files", asy
     ).toBeVisible();
     titles.add(await page.title());
     if (path !== "/app") {
-      await expect(page.locator('nav [aria-current="page"]')).toHaveAttribute(
-        "href",
-        path,
-      );
+      const current = page.locator('header [aria-current="page"], footer [aria-current="page"]').first();
+      await expect(current).toHaveAttribute("href", path);
       const origin = new URL(page.url()).origin;
       await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
         "href",
@@ -230,6 +228,88 @@ test("phone menus reach articles and their sections", async ({ page }) => {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
+});
+
+test("phone menu opens and closes with keyboard and touch", async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 375, height: 812 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await context.newPage();
+  await page.goto("/");
+  const menu = page.locator('nav[aria-label="Main"] > button');
+  const menuBox = page.locator("#menu");
+  await menu.focus();
+  await page.keyboard.press("Enter");
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await expect(menuBox).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await expect(menu).toBeFocused();
+  await expect(menuBox).toBeHidden();
+  await menu.tap();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await expect(menuBox).toBeVisible();
+  const close = page.getByRole("button", { name: "Close" });
+  await close.tap();
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await expect(menuBox).toBeHidden();
+  const links = await menuBox.locator("a").count();
+  expect(links).toBeLessThanOrEqual(6);
+  // The black header button carries the main link, so the menu does not repeat it.
+  await expect(menuBox.locator('a[href="/security#measured"]')).toHaveCount(0);
+  await expect(page.locator("header a.launch")).toHaveAttribute(
+    "href",
+    /^\/(app\?loan=frozen|security#measured)$/,
+  );
+  await context.close();
+});
+
+test("public pages stay usable when testnet and the deployment file do not answer", async ({
+  page,
+}) => {
+  await page.route(
+    /(soroban-testnet\.stellar\.org|horizon-testnet\.stellar\.org|friendbot\.stellar\.org)/,
+    (route) => route.abort(),
+  );
+  await page.route("**/deployments/testnet.json", (route) =>
+    route.fulfill({ status: 503, body: "not answering" }),
+  );
+  await page.goto("/");
+  await expect(page.locator("h1")).toHaveText(
+    "When an issuer freezes the shares, a lender has nothing to sell.",
+  );
+  await expect(page.locator("#proof")).toBeVisible();
+  await expect(page.locator(".limits-panel")).toBeVisible();
+  const question = page.locator("#live-proof .proof-btn").first();
+  await question.click();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await page.goto("/status");
+  await expect(page.locator("main.reader h1")).toHaveText("Testnet status");
+  await expect(page.locator("#transactions")).toBeVisible();
+  await page.goto("/docs");
+  await expect(page.locator("main.reader h1")).toHaveText("Developer docs");
+  await expect(page.locator("#addresses")).toBeVisible();
+});
+
+test("the price table keeps its columns apart on a wide screen", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  for (const path of ["/", "/security"]) {
+    await page.goto(path);
+    const row = page.locator("#price .price-table tbody tr").first();
+    await expect(row).toBeVisible();
+    const [plain, covered] = await row
+      .locator("td")
+      .evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect()));
+    expect(covered!.left, path).toBeGreaterThanOrEqual(plain!.right);
+    expect(covered!.top, path).toBe(plain!.top);
+  }
+});
+
+test("a link to one group of tests opens it", async ({ page }) => {
+  await page.goto("/security#redemption");
+  await expect(page.locator("details#redemption")).toHaveAttribute("open", "");
 });
 
 test("status and market tables do not scroll the page sideways on a phone", async ({
@@ -330,11 +410,11 @@ test("release build requires a public origin and emits canonical HTML, share ima
       expect(html).not.toContain("localhost");
       if (route === "/") {
         expect(html).toContain(
-          "<h1>If the shares freeze, the cash is already there.</h1>",
+          "<h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>",
         );
       } else {
         expect(html).not.toContain(
-          "<h1>If the shares freeze, the cash is already there.</h1>",
+          "<h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>",
         );
         expect(html).toContain("data-boot");
       }
