@@ -39,3 +39,47 @@ export function prepareNetwork(): void {
     }
   };
 }
+
+/** Twice the slowest answer seen from the public testnet RPC on a slow line. */
+const REQUEST_TIMEOUT_MS = 15_000;
+
+/**
+ * Methods not asked again in place after a timeout. A send must first be looked
+ * up by its hash, and the event scan is optional, so its next try is a cycle later.
+ */
+const NOT_REPEATED = new Set(["sendTransaction", "getHealth", "getEvents"]);
+
+function rpcMethod(init: RequestInit | undefined): string | null {
+  if (typeof init?.body !== "string") return null;
+  const method: unknown = (JSON.parse(init.body) as { method?: unknown }).method;
+  return typeof method === "string" ? method : null;
+}
+
+/**
+ * Node waits five minutes for an answer that never comes. This ends each RPC
+ * request, body included, after `timeoutMs` and repeats a read once.
+ */
+export function limitRequestTime(timeoutMs = REQUEST_TIMEOUT_MS): void {
+  const nodeFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const method = rpcMethod(init);
+    const attempts = method === null || NOT_REPEATED.has(method) ? 1 : 2;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const response = await nodeFetch(input, {
+          ...init,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        await response.clone().arrayBuffer();
+        return response;
+      } catch (error) {
+        if (!(error instanceof Error) || error.name !== "TimeoutError") throw error;
+        if (attempt === attempts) {
+          throw new Error(
+            `${method ?? "request"} was not answered within ${timeoutMs / 1000} seconds`,
+          );
+        }
+      }
+    }
+  };
+}
