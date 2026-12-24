@@ -2,7 +2,7 @@ import { siteMeta } from "./site-meta.ts";
 import { defineConfig, runnerImport, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -17,6 +17,7 @@ import {
 } from "@stellar/stellar-sdk";
 import type { Deployment } from "./src/lib/deployment.ts";
 import type { LiveProofReads, ProofQuery } from "./src/lib/liveProof.ts";
+import { runLoansForBuild, type RunLoans } from "./src/lib/run-loans.ts";
 import {
   deploymentFileOverride,
   localDeploymentForBuild,
@@ -96,6 +97,26 @@ function readLoanEvidence(release: boolean, deployment: Deployment | null): unkn
     deployment,
     existsSync(manifest) ? readFileSync(manifest, "utf8") : null,
   );
+}
+
+/** The market's committed run records: runs-fresh for fresh.json, otherwise runs. */
+function readRunLoans(deployment: Deployment | null): RunLoans {
+  const runs = deploymentPath(MARKET_FILE === "fresh.json" ? "runs-fresh" : "runs");
+  const records = (existsSync(runs) ? readdirSync(runs).sort() : []).flatMap((name) => {
+    const file = ["run.json", "repay.json"]
+      .map((candidate) => path.join(runs, name, candidate))
+      .find((candidate) => existsSync(candidate));
+    if (!file) return [];
+    return {
+      name,
+      text: readFileSync(file, "utf8"),
+      receipt: (txHash: string) => {
+        const receipt = path.join(runs, name, "receipts", `${txHash}.json`);
+        return existsSync(receipt) ? readFileSync(receipt, "utf8") : null;
+      },
+    };
+  });
+  return runLoansForBuild(records, deployment?.contracts ?? null);
 }
 
 function readTitleHistory(release: boolean, deployment: Deployment | null): unknown {
@@ -388,6 +409,7 @@ export default defineConfig(async ({ command }) => {
     ),
     __EVIDENCE__: JSON.stringify(evidence),
     __LOAN_EVIDENCE__: JSON.stringify(loanEvidence),
+    __RUN_LOANS__: JSON.stringify(readRunLoans(testnetDeployment)),
     __TITLE_HISTORY__: JSON.stringify(titleHistory),
     __SITE_REPO_URL__: JSON.stringify(sourceRepoUrl()),
     __LOCAL_DEPLOYMENT__: JSON.stringify(
