@@ -473,7 +473,8 @@ export default function Security({
           USDC was enough to empty the backstop and take 18% of the lenders&apos;
           money. Covered loans that were already open still closed, and the
           buyer paid only its own loan&apos;s debt, but new covered loans
-          stopped. A bid at auction ledger 200 prevented it; our keeper does not
+          stopped, and Blend refused a new deposit into the emptied backstop. A
+          bid at auction ledger 200 prevented the default; our keeper does not
           make such bids. The tests are in{" "}
           <code>gates/src/pool_default.rs</code>.
         </p>

@@ -200,9 +200,15 @@ fn planned_default_empties_backstop_and_open_covered_loans_still_close() {
     let gain = usdc_balance(&cf, &stranger) + usdc_balance(&cf, &second) - STAKE;
     assert!(gain > 18_000 * SCALAR_7, "stranger gained {gain}");
 
-    // New covered loans stop, and the governor cannot turn the pool back on.
+    // New covered loans stop. The governor cannot turn the pool back on, and
+    // Blend refuses a deposit into a backstop whose shares are worth nothing.
     assert_eq!(f.pool.update_status(), ON_ICE);
     assert!(cf.governor.try_set_status(&0).is_err());
+    assert_eq!(
+        f.backstop
+            .try_deposit(&cf.whale, &f.pool.address, &(50_000 * SCALAR_7)),
+        Err(Ok(Error::from_contract_error(1005)))
+    );
     let borrower = f.approved_holder(COLLATERAL);
     let buyer = f.approved_holder(0);
     f.usdc.admin.mint(&buyer, &RESERVE);

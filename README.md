@@ -66,7 +66,7 @@ The first build takes longest. [All commands](docs/reference.md#commands).
 - If Blend's pool is on ice or frozen, a loan in a live auction normally cannot close from ledger 201 to 499 of that auction. Whoever can queue half of Blend's backstop for withdrawal can cause this, and so can a stranger who empties it.
 - If the shares are taken back, the buyer loses the cash that closed the loan. Liquidators share one redemption pool, so they can lose too.
 - A late auction fill can leave a loss with Blend's backstop, up to the whole loan.
-- A stranger with USDC can default on purpose in the shared pool, empty the backstop and take part of the lenders' money. Covered loans that are already open still close, but new ones stop. Our keeper does not prevent this. [Details and tests](SECURITY.md#operational-and-issuer-limits).
+- A stranger with USDC can default on purpose in the shared pool, empty the backstop and take part of the lenders' money. Covered loans that are already open still close, but new ones stop, and Blend refuses a new deposit into the emptied backstop. Our keeper does not prevent this. [Details and tests](SECURITY.md#operational-and-issuer-limits).
 - No guaranteed price, return or share delivery, and no production price guard. The market cannot use USDC in existing Blend pools.
 - Paying the buyer a fee needs a separate contract, `reserve-quote`, tested locally so far, and an issuer that uses our `issuer-controller`.
 
