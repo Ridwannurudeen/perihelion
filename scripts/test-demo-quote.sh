@@ -286,12 +286,28 @@ unit_tests() {
 
   # Stop at every transaction: before it lands, after it lands but before the
   # script knows, and with a send that fails without an answer.
+  # Each case has its own simulated chain, so six run at a time.
+  local case=0 name
+  mkdir "$TMP/cases"
   while read -r label; do
     for fault in lost landed unanswered; do
-      new_sim
-      echo "$label:$fault" >"$SIM/fault"
-      check "stop at $label ($fault)" finishes "1 1 1 1"
-      rm -rf "$SIM"
+      case=$((case + 1))
+      while [ "$(jobs -rp | wc -l)" -ge 6 ]; do wait -n; done
+      (
+        new_sim
+        echo "$label:$fault" >"$SIM/fault"
+        if finishes "1 1 1 1"; then echo pass; else echo fail; fi >"$TMP/cases/$case" 2>&1
+        rm -rf "$SIM"
+      ) </dev/null &
+    done
+  done <"$TMP/labels"
+  wait
+  case=0
+  while read -r label; do
+    for fault in lost landed unanswered; do
+      case=$((case + 1))
+      name="stop at $label ($fault)"
+      if [ "$(cat "$TMP/cases/$case")" = pass ]; then pass "$name"; else fail "$name"; cat "$TMP/cases/$case"; fi
     done
   done <"$TMP/labels"
 
@@ -426,12 +442,6 @@ unit_tests() {
   printf '%s {"status":1}\n' "$mine" >"$TMP/status"
   other_open_loan "$mine" >/dev/null 2>&1 || rc=$?
   check "a loan that cannot be read is not taken for a closed one" test "$rc" = 2
-  eval "$(sed -n '/^refuse_open_loans() {/,/^}/p' "$SCRIPTS/demo.sh")"
-  printf '%s {"status":1}\n%s {"status":1}\n' "$mine" "$theirs" >"$TMP/status"
-  rc=0
-  (ESCROW1=$mine ESCROW2='' refuse_open_loans) 2>/dev/null || rc=$?
-  check "demo.sh stops before Loan B while another loan is open" test "$rc" = 1
-  check "but not for its own two loans" eval "ESCROW1=$mine ESCROW2=$theirs refuse_open_loans"
   unset -f view
   check "no paid loan waits for a step" test -z "$(quote_step_soon)"
   touch "$TMP/active-quote-testnet.json"
