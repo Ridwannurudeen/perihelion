@@ -22,6 +22,7 @@ describe("loan result table on phones", () => {
     expect(styles).toMatch(
       /\.loan-table td \{\s*padding: 9px 4px;\s*font-size: 13px;\s*\}\s*\.loan-table th:last-child,\s*\.loan-table td:last-child \{\s*padding-right: 0;/,
     );
+    expect(styles).toMatch(/\.loan-table tbody th \{\s*white-space: normal;/);
   });
 });
 
