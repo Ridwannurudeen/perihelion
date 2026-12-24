@@ -1507,7 +1507,7 @@ fund_accounts_test() (
   standby_fund_accounts >/dev/null || exit 1
   standby_fund_accounts >/dev/null || exit 1
   [ "$(wc -l <"$SENT")" = 8 ] && [ "$(sort -u "$SENT" | wc -l)" = 8 ] || { echo "after two reruns: $(cat "$SENT")"; exit 1; }
-  grep -qE '^sby_account_admin G[A-Z2-7]{55} 2000000000$' "$SENT" || { echo "admin funding: $(head -1 "$SENT")"; exit 1; }
+  grep -qE '^sby_account_admin G[A-Z2-7]{55} 5000000000$' "$SENT" || { echo "admin funding: $(head -1 "$SENT")"; exit 1; }
 )
 
 # Horizon's 404 means that an account is missing; no answer does not.

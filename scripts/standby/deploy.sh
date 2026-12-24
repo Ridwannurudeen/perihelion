@@ -250,13 +250,13 @@ GATE_OPERATIONS=(
 
 # --- stages ---------------------------------------------------------------
 
-# XLM for each account. Measured on a local network: 113 XLM for everything.
-# Rent on testnet is about twice that, and lifetimes adds up to 40 XLM a file.
+# XLM for each account. Local fees: admin 143 (68 for the setup, 75 for the
+# lifetimes), buyer 29, whale 17. Fees on testnet are about twice that.
 standby_account_xlm() {
   case "$1" in
-    admin) echo 200 ;;
-    buyer) echo 80 ;;
-    whale) echo 45 ;;
+    admin) echo 500 ;;
+    buyer) echo 150 ;;
+    whale) echo 100 ;;
     *) echo 10 ;;
   esac
 }
