@@ -1,6 +1,6 @@
 # Quote-loans data for the paid buyer table
 
-The loan evidence file (`deployments/loan-evidence.json`) carries the paid
+The [loan evidence file](loan-evidence.md) carries the paid
 buyer results in its top-level `quoteLoans` field. The paid buyer lane changes
 its record into this shape before export, so the site parser
 (`web/src/lib/loan-evidence.ts`) and the paid buyer verifier describe the same
@@ -62,7 +62,7 @@ Each ending has exactly these fields:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `fee` | `{ "amount": string, "unit": "USDC" }` | The fee paid to the buyer. `amount` must be 6.00% a year on the reserve for `daysQuoted` days, rounded up to the seventh decimal: `ceil(reserve * 600 * daysQuoted / (10000 * 365))` in the smallest unit of USDC, as `scripts/quote_terms.py` works it out. |
+| `fee` | `{ "amount": string, "unit": "USDC" }` | The fee paid to the buyer. `amount` must be 6.00% a year on the reserve for `daysQuoted` days, rounded up to the seventh decimal: `ceil(reserve * 600 * daysQuoted / (10000 * 365))` in the smallest unit of USDC. |
 | `daysQuoted` | positive integer | Quoted term in days. The fee sentence uses this value. |
 | `daysHeld` | positive integer | Days the buyer's USDC was locked, counting each day started: `max(1, ceil(heldSeconds / 86400))`. |
 | `heldSeconds` | non-negative integer | Seconds the buyer's USDC was locked. Q2 would read as a 1-day loan from `daysHeld` although it was open for about a minute. |

@@ -2,13 +2,13 @@
 
 On Stellar, a fund issuer can freeze its shares or take them back. A lender who took them as collateral then has nothing to sell.
 
-**Perihelion locks a buyer's USDC before the loan opens.** If the shares are frozen or taken back, or the borrower defaults, anyone can close the loan from that cash once it is due or in liquidation. The lender is a Blend pool. The shares never enter Blend, and Blend's code is unchanged.
+**Perihelion locks a buyer's USDC before the loan opens.** If the shares are frozen or taken back, or the borrower defaults, anyone can close the loan from that cash once it is due or in liquidation. The lender is a Blend pool with unchanged code. The shares never enter it.
 
 ## Proof
 
-In a local test we froze the shares behind two loans on the same terms. An unrelated account could not close our comparison loan, with raw shares inside Blend. It closed the covered loan, and the buyer's cash repaid the whole Blend debt. Our 264-test suite runs on mainnet's Blend pool, factory and backstop files.
+In a local test we froze the shares behind two matched loans. An unrelated account could not close our comparison loan, with raw shares inside Blend. It closed the covered loan, and the buyer's cash repaid all its debt. Our 295-test suite runs on mainnet's Blend pool, factory and backstop files.
 
-Our market has been live on public testnet since 23 December 2026. No covered loan has run on it yet.
+Our market is live on public testnet since 23 December 2026. No covered loan has run yet.
 
 ## Who would lock cash for this?
 
@@ -23,13 +23,13 @@ The borrower avoids selling, but a price fall of about 0.6% can cost it the shar
 
 The fee needs a separate contract, tested only locally, and an issuer using our controller.
 
-Our first target is WisdomTree's WTGX. The larger need is shares that take days to redeem.
+First target: WisdomTree's WTGX. The larger need: shares that take days to redeem.
 
 ## How it differs
 
-A cash-secured put is an old idea. We attach one to a single Blend loan. The issuer never has to approve the pool, and the loan can close while the shares are frozen.
+We attach an old idea, a cash-secured put, to one Blend loan. The issuer never approves the pool, and the loan can close while shares are frozen.
 
-Our search up to 22 December 2026, not exhaustive, found no other Blend market that does this. Stayput also locks cash first, but on its own contracts, and its lender bears a take-back. Overdose and Ballast, on Blend, rely on issuer-approved liquidators.
+Our search up to 22 December 2026, not exhaustive, found no other Blend market that does this. Stayput also locks cash first, on its own contracts; its lender bears a take-back. Overdose and Ballast, on Blend, rely on issuer-approved liquidators.
 
 ## Limits
 
@@ -37,9 +37,9 @@ Our search up to 22 December 2026, not exhaustive, found no other Blend market t
 - No outside or human audit; AI agents reviewed earlier code. Not production-ready.
 - The issuer must approve our cover, each loan's escrow, and anyone receiving shares.
 - A freeze does not close the loan by itself. Closing can need extra cash.
-- A late auction fill can cost Blend's backstop the whole loan.
-- Queued backstop withdrawals can block closing an auctioned loan from ledger 201 to 499.
-- No guaranteed price, return or share delivery. Our market cannot use USDC in existing Blend pools.
+- A late auction fill can cost Blend's backstop the whole loan. A stranger's planned default can empty it, cost lenders and stop new loans; open covered loans still close. Our keeper does not prevent that.
+- Queued backstop withdrawals can block closing an auctioned loan at ledgers 201-499.
+- No guaranteed price, return or share delivery. No access to USDC in existing Blend pools.
 
 ## Links
 

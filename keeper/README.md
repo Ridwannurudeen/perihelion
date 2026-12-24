@@ -24,6 +24,10 @@ transactions when its rules and simulation allow:
 It never sends a transaction that simulation rejects, never tops up from its
 own funds unless configured, and logs every decision with its reason.
 
+It only looks at covered loans. It does not bid on other positions in the pool
+and does not repay debt left on Blend's backstop, so it does not prevent a
+[planned default in the shared pool](../SECURITY.md#operational-and-issuer-limits).
+
 ## How loans are discovered
 
 The cover lists its loans in opening order through

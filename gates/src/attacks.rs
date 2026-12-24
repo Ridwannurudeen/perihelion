@@ -86,7 +86,7 @@ fn redeem_note(cf: &CoverFixture, holder: &Address, amount: i128) -> i128 {
     cf.f.gated.token.balance(holder) - before
 }
 
-fn open_loan_id(
+pub(crate) fn open_loan_id(
     cf: &CoverFixture,
     borrower: &Address,
     buyer: &Address,

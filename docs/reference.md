@@ -154,7 +154,7 @@ make clean-clone
 
 `make verify` checks the pinned Blend hashes, rebuilds the covered-escrow, title-escrow, pool-governor, dealer-holder, cover, note, title-desk, issuer-controller and reserve-quote wasm and compares the covered-escrow, title-escrow and dealer-holder artifacts with their fixtures; it then runs `scripts/verify-release.py` against `deployments/release.json`. `make test` runs the gates with four test threads and then tests the rest of the workspace. Run one Cargo test command at a time per target directory. `make clean-clone` clones the current committed branch into a temporary directory, runs Rust and npm checks, and checks the Make targets and script paths named in the README. To select a specific ref, run `make clean-clone REF=<commit>`.
 
-The last recorded run of `cargo test --locked -p gates` passed all 264 gate tests, and `cargo test --locked --workspace --exclude gates` passed all 92 contract unit tests (counted from `#[test]` in `contracts/`). No test log is stored in the repository. The [repository layout](#repository-layout) lists the gate tests by file. The contract unit tests are in `contracts/cover` (1), `contracts/pool-governor` (4), `contracts/note` (19), `contracts/title-desk` (28), `contracts/title-escrow` (21), `contracts/issuer-controller` (15), `contracts/cover-standin` (1) and `contracts/dealer-exit` (3). The NOTE and title property tests are in `props.rs` modules. The gate suite runs against Blend v2's unmodified wasm pinned in `blend-wasm/`; the hashes are in `blend-wasm/SHA256SUMS`. `web/` and `keeper/` each have a Vitest suite run with `npm test`; `keeper/` also has a separate local-network test with `npm run test:integration`.
+The last recorded run of `cargo test --locked -p gates` passed all 295 gate tests, and `cargo test --locked --workspace --exclude gates` passed all 92 contract unit tests (counted from `#[test]` in `contracts/`). No test log is stored in the repository. The [repository layout](#repository-layout) lists the gate tests by file. The contract unit tests are in `contracts/cover` (1), `contracts/pool-governor` (4), `contracts/note` (19), `contracts/title-desk` (28), `contracts/title-escrow` (21), `contracts/issuer-controller` (15), `contracts/cover-standin` (1) and `contracts/dealer-exit` (3). The NOTE and title property tests are in `props.rs` modules. The gate suite runs against Blend v2's unmodified wasm pinned in `blend-wasm/`; the hashes are in `blend-wasm/SHA256SUMS`. `web/` and `keeper/` each have a Vitest suite run with `npm test`; `keeper/` also has a separate local-network test with `npm run test:integration`.
 
 After changing a contract whose wasm is loaded by another crate's tests, rebuild and refresh its fixture before testing.
 
@@ -220,7 +220,7 @@ KEEPER_IDENTITY=perihelion-local-stranger npm run once
 KEEPER_IDENTITY=perihelion-local-stranger npm run watch
 ```
 
-The keeper simulates `sync_orphans` before signing. It logs and skips `SyncBlocked` (#9), retries on later cycles if orphans remain, and can sync zero-backed orphans because they need no GATED transfer. See [keeper/README.md](../keeper/README.md) for configuration and integration tests.
+The keeper simulates `sync_orphans` before signing. It logs and skips `SyncBlocked` (#9), retries on later cycles if orphans remain, and can sync zero-backed orphans because they need no GATED transfer. It only looks at covered loans, so it does not prevent a [planned default in the shared pool](../SECURITY.md#operational-and-issuer-limits). See [keeper/README.md](../keeper/README.md) for configuration and integration tests.
 
 `npm run reconcile` in `keeper/` produces a read-only issuer and transfer-agent reconciliation report from on-chain contract state and events as `reconciliation.json` and `reconciliation.md` (see [keeper/README.md](../keeper/README.md#reconciliation-report)).
 
@@ -288,9 +288,11 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── src/controller.rs           4 issuer-controller tests with the real cover
 │   ├── src/covered.rs              59 covered-loan happy-path and regression tests
 │   ├── src/dealer.rs               29 dealer-exit tests
+│   ├── src/feed.rs                27 guarded price feed tests
 │   ├── src/gate_b.rs (1), gate_cd.rs (9), gate_e.rs (1)
 │   ├── src/governor_attacks.rs     25 governor policy attack tests
 │   ├── src/invariants.rs           8 covered-loan invariant tests (4 property-based, 4 deterministic)
+│   ├── src/pool_default.rs        4 planned-default tests on the shared pool
 │   ├── src/pool_status.rs          20 on-ice/frozen and auction boundary tests
 │   ├── src/quotes.rs               17 reserve-quote tests
 │   ├── src/valuation.rs            32 valuation-guard tests

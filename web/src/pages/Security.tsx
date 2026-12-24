@@ -264,6 +264,10 @@ const results = [
     "None, at every step we checked.",
   ],
   ["Late auction", "Unpaid debt can move to Blend's safety fund."],
+  [
+    "A stranger defaults on purpose in the pool",
+    "Blend's safety fund was emptied and the lenders lost money. Covered loans that were already open still closed.",
+  ],
 ] as const;
 
 /** Opens the folded list that holds the test or group named in the address. */
@@ -318,7 +322,7 @@ export default function Security({
           </tbody>
         </table>
         <p>
-          Local tests against Blend&apos;s own, unchanged contract code: 291 of
+          Local tests against Blend&apos;s own, unchanged contract code: 295 of
           them. Our direct loan is our own contract, not a plain Blend position.
           The borrower of a frozen covered loan can still repay.
         </p>
@@ -461,6 +465,18 @@ export default function Security({
           ledger after auction creation; separate rounding of the debt and bid
           can require 0.0000001 USDC above the displayed debt.
         </p>
+        <h3>A planned default in the shared pool</h3>
+        <p>
+          A stranger can borrow USDC against their own USDC deposit, let
+          interest make the position liquidatable and, if nobody else bids in
+          time, take the deposit back without the debt. In a local test, 2,000
+          USDC was enough to empty the backstop and take 18% of the lenders&apos;
+          money. Covered loans that were already open still closed, and the
+          buyer paid only its own loan&apos;s debt, but new covered loans
+          stopped. A bid at auction ledger 200 prevented it; our keeper does not
+          make such bids. The tests are in{" "}
+          <code>gates/src/pool_default.rs</code>.
+        </p>
         <h3>Title mode</h3>
         <p>
           An open sell offer on Stellar&apos;s exchange can lock shares even
@@ -500,7 +516,9 @@ export default function Security({
           once a liquidation auction is live, the loan matures, or the loan has
           no debt left. The protocol pays no fee or reimbursement, and the
           keeper has only run locally. Without someone acting, a loan or
-          redemption can remain pending.
+          redemption can remain pending. The keeper only looks at covered loans,
+          so it does not protect the pool&apos;s lenders from a{" "}
+          <a href="#limits">planned default</a>.
         </p>
         <ul>
           <li>

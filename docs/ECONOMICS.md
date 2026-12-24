@@ -64,7 +64,7 @@ The tests `settle_with_topup_covers_accrued_interest` and `settle_with_topup_too
 - **Impaired NOTE shares later loans.** The redemption pool is market-wide with no time limit, so an impaired unredeemed NOTE also shares the backing of loans opened later. Use a new market when a pool is materially impaired.
 - **After a take-back, empty NOTE still counts as Blend collateral.** After a clawback leaves NOTE unbacked, Blend still prices it as collateral until borrowing is switched off; the loss falls on the backstop and then lenders. Operators should queue the USDC reserve with `enabled = false` after such a clawback.
 - **Oracle precision.** A pool needs an oracle with at least 14 decimals; `cover.open_loan` refuses a lower-decimal oracle (`OracleDecimalsTooLow`, 15). A 7-decimal oracle can leave a 1-stroop NOTE remainder worth zero, so Blend refuses a new auction and only the borrower can settle until maturity.
-- **Backstop queue can block exits.** Whoever can queue half the backstop can block ordinary exits for a live auction from ledger 201 to 499 (`AuctionDecaying`). The operator must hold more than half the backstop and never queue it; the keeper must settle every live auction within 200 ledgers.
+- **Backstop queue can block exits.** Whoever can queue half the backstop can block ordinary exits for a live auction from ledger 201 to 499 (`AuctionDecaying`). The operator must hold more than half the backstop and never queue it; the keeper must settle every live auction within 200 ledgers. A stranger's [planned default in the shared pool](../SECURITY.md#operational-and-issuer-limits) can also empty the backstop, and our keeper does not prevent that.
 
 ## Exits: who pays and who gets what
 

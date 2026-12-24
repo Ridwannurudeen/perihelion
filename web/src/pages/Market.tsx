@@ -400,7 +400,8 @@ export default function Market() {
         <p>
           Someone must also submit settlement, backing updates and redemption
           transactions. The contracts pay no reward for doing so. The keeper has
-          run locally.
+          run locally. It does not protect the pool&apos;s lenders from a stranger
+          who <a href="/security#limits">defaults on purpose</a>.
         </p>
         <p>
           No issuer, buyer or lender has joined. The next step is one issuer that

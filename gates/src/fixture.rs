@@ -382,7 +382,7 @@ impl<'a> Fixture<'a> {
         self.start_liquidation_of(&self.note.id, user)
     }
 
-    fn start_liquidation_of(&self, collateral: &Address, user: &Address) -> pool::AuctionData {
+    pub fn start_liquidation_of(&self, collateral: &Address, user: &Address) -> pool::AuctionData {
         let e = &self.env;
         for percent in (1..=100u32).rev() {
             if let Ok(Ok(auction)) = self.pool.try_new_auction(

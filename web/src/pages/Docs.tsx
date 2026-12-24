@@ -399,7 +399,9 @@ KEEPER_NETWORK=local KEEPER_IDENTITY=perihelion-local-stranger npm run once`}</c
           The keeper syncs left-over NOTE, settles eligible loans, removes stale
           auctions and completes ready redemptions. It simulates every action
           before signing. It skips rejected calls, retries blocked syncs on
-          later passes and defaults to zero USDC top-up.
+          later passes and defaults to zero USDC top-up. It only looks at covered
+          loans and does not protect the pool&apos;s lenders from a{" "}
+          <a href="/security#limits">planned default</a>.
         </p>
       </section>
     </>
