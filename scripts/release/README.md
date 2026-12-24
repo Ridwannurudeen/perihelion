@@ -60,8 +60,9 @@ script never deletes a release folder and never removes the `current` link.
    MARKET=fresh RELEASE_BUILD=1 SITE_URL=https://your-host.example npm run build
    ```
 
-   Use `MARKET=` (empty) for the first testnet pool, or `MARKET=fresh` for the
-   fresh market. Building from an empty `web/dist` also keeps a hand-edited
+   Use `MARKET=testnet` for the first testnet pool, or `MARKET=fresh` for the
+   fresh market. When both deployment files exist, a release build refuses an
+   empty `MARKET`. Building from an empty `web/dist` also keeps a hand-edited
    route page or a stray text asset out of the bundle; the bundle checks cannot
    tell either from normal page text. Confirm that the pool and cover ids in
    `web/dist/deployments/testnet.json` are the ones you expect, and that

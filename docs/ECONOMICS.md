@@ -274,7 +274,7 @@ For the partial fill, `s` is set by Blend's auction and the tests assert only `s
 
 ## Experimental quoted reserve
 
-`contracts/reserve-quote` is an **experimental local-only contract** in this checkout. It is tested only by **LOCAL gate tests with mocked authorization trees** (`gates/src/quotes.rs`, 17 tests using `MockAuth`/`MockAuthInvoke`; they model the invocation tree locally and do not exercise actual transaction signatures, and no testnet or mainnet transactions were sent). **It is not part of any testnet deployment** and has no testnet or mainnet deployment.
+`contracts/reserve-quote` is an **experimental local-only contract** in this checkout. Its 17 gate tests (`gates/src/quotes.rs`) are local and mock the authorization trees (`MockAuth`/`MockAuthInvoke`), so they check no real signatures. `scripts/demo-quote.sh` (`make demo-quote`) runs the contract with signed transactions: four paid loans, one repaid, one liquidated, one frozen and one taken back. A full run finished on a local Stellar network on 24 December 2026. `scripts/verify_quote_loans.py` accepted its 78 transactions; the record is not in the repository. **Nothing has run in public yet:** the contract has no testnet or mainnet deployment and no transactions there.
 
 **Our example.** The buyer locks 860 USDC behind an 850 USDC loan on 1,000 shares. The borrower pays a fee of 6.00% a year on the 860, counted by the day and paid when the loan opens: `860 * 0.06 * 30 / 365 = 4.24` USDC for 30 days, 0.14 for one day. Over a year that is 51.60 USDC, about 6.1% of the loan, before Blend's interest. We set this rate; it is not a market price. The contract stores the fee as a fixed `premium`, paid only if the draw succeeds and not refunded on early repayment. The whole reserve stays in the loan's escrow.
 
@@ -325,7 +325,7 @@ Draw pays the provider 17 USDC. Repayment returns 1,000 USDC to the quote. Relea
 
 ### Quote tests (`gates/src/quotes.rs`, 17)
 
-All are LOCAL gate tests with mocked authorization trees; no testnet or mainnet transactions were sent, and the contract is not part of any testnet deployment.
+All are LOCAL gate tests with mocked authorization trees. The signed local run is described [above](#experimental-quoted-reserve); no testnet or mainnet transactions were sent.
 
 - `draw_pays_premium_only_on_success_and_preserves_reserve`: the 1,000/850/17 repayment path, the intact reserve in escrow after draw, the 1,017 USDC provider cash after release, a rejected replay, and a repeat `release()` failing `NothingToRelease` with balances unchanged.
 - `settle_release_claims_leftover_cash_and_collateral_for_the_provider`: the settlement table above, GATED delivered to the provider, and a repeat `release()` failing `NothingToRelease` with balances unchanged.

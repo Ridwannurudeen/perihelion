@@ -43,7 +43,7 @@ Two companion comparisons live outside `audit.rs`:
 
 ## 3. Experimental reserve-quote tests (local-only)
 
-The compensated reserve quote is an **experimental local-only contract** in this checkout and is **not part of any testnet deployment**; it has no testnet or mainnet deployment. Its 17 tests are in `gates/src/quotes.rs` and are **LOCAL gate tests with mocked authorization trees** (`MockAuth`/`MockAuthInvoke`); they do not exercise actual transaction signatures, and no testnet or mainnet transactions were sent. Reproduce them from a normal clone with `cargo test -p gates` (or `cargo test -p gates <test-name>`).
+The compensated reserve quote is an **experimental local-only contract** in this checkout: it has no testnet or mainnet deployment and no transactions there. Its 17 tests are in `gates/src/quotes.rs` and are **LOCAL gate tests with mocked authorization trees** (`MockAuth`/`MockAuthInvoke`), so they check no real signatures. `scripts/demo-quote.sh` (`make demo-quote`) runs the contract with signed transactions: four paid loans, one repaid, one liquidated, one frozen and one taken back. A full run finished on a local Stellar network on 24 December 2026. `scripts/verify_quote_loans.py` accepted its 78 transactions; the record is not in the repository. Reproduce them from a normal clone with `cargo test -p gates` (or `cargo test -p gates <test-name>`).
 
 | Question | Test name | File | Result |
 |---|---|---|---|
