@@ -1020,6 +1020,151 @@ raise SystemExit(1 if failures else 0)
 PY
 }
 
+# The whole verifier on the saved local record, with the network's answers
+# replayed from the receipts. A forged receipt must be refused, not only a
+# changed run.json.
+record_replay_tests() {
+  python3 - "$HERE" "$ROOT/deployments/runs-standby/local-20261224164653-4a4f92" "$1" <<'PY'
+import contextlib, copy, io, json, os, shutil, subprocess, sys
+here, record, work = sys.argv[1:]
+sys.path.insert(0, here)
+import verify
+
+good = verify.load_json(os.path.join(record, "run.json"))
+hashes = {t["label"]: t["hash"] for t in good["transactions"]}
+receipts = {h: verify.load_json(os.path.join(record, "receipts", h + ".json")) for h in hashes.values()}
+ids = {name: entry.get("id") for name, entry in good["contracts"].items() if name != "localSources"}
+sources = good["contracts"]["localSources"]
+loans = {loan["escrow"]: loan for loan in good["loans"].values()}
+roles = {good["accounts"][role]: entry for role, entry in good["balances"].items()}
+failures = 0
+
+def http_json(url, payload=None, timeout=20):
+    if payload is None:
+        receipt = receipts[url.rsplit("/", 1)[1]]
+        return {"hash": receipt["hash"], "successful": True, "ledger": receipt["ledger"], "created_at": receipt["createdAt"]}
+    if payload["method"] == "getNetwork":
+        return {"result": {"passphrase": good["networkPassphrase"], "protocolVersion": 30}}
+    if payload["method"] == "getLatestLedger":
+        return {"result": {"sequence": 2000, "closeTime": "1798132000"}}
+    return {"result": receipts[payload["params"]["hash"]]["raw"]}
+
+def code_hash(rec, contract):
+    for name, entry in good["contracts"].items():
+        if entry.get("id") == contract:
+            return entry["wasmSha256"]
+    return next(entry["wasmSha256"] for entry in sources.values() if entry["id"] == contract)
+
+def view(rec, contract, function, *args):
+    if contract in loans:
+        loan = loans[contract]
+        if function == "terms":
+            return loan["terms"]
+        return {**loan["finalState"], "borrower_cash": 0, "guarantor_cash": 0, "receiver": good["accounts"]["buyer"]}
+    if function == "balance":
+        kind = "usdc" if contract == ids["usdc"] else "shares"
+        if args[1] in roles:
+            return roles[args[1]][kind]
+        return loans[args[1]]["figures"]["escrowUsdcLeft" if kind == "usdc" else "escrowSharesLeft"]
+    if function == "authorized":
+        return args[1] == ids["standbyFactory"]
+    if function in ("rule", "first_price"):
+        name = next(n for n in ("share", "cash", "test") if good["feedRules"][n]["asset"] == args[1])
+        if function == "first_price":
+            return 100000000000000
+        rule = good["feedRules"][name]
+        return {**rule, "sources": [
+            {"Sep40": [s["contract"], s["asset_key"]]} if s["kind"] == "sep40" else {"Chainlink": [s["contract"], s["data_id"]]}
+            for s in rule["sources"]]}
+    return {
+        "is_escrow": True, "admin": ids["controller"], "decimals": 14,
+        "get_reserve_list": [ids["usdc"], ids["testCollateral"]],
+        "get_config": {"oracle": ids["oracle"], "min_collateral": 10**14, "status": 0},
+        "pool_data": {"blnd": 10**14, "usdc": 10**12, "shares": 10}, "user_balance": {"shares": 10},
+        "get_positions": {"liabilities": {}, "collateral": {}},
+    }[function]
+
+verify.http_json, verify.cli_code_hash, verify.cli_view = http_json, code_hash, view
+
+# The same receipts are decoded many times below.
+decoded = {}
+real_decode, real_hash = verify.decode_transaction, verify.tx_hash
+def decode_once(receipt, label=""):
+    key = (receipt["hash"], receipt["resultMetaXdr"])
+    if key not in decoded:
+        decoded[key] = real_decode(receipt, label)
+    return copy.deepcopy(decoded[key])
+def hash_once(envelope, passphrase):
+    if envelope not in decoded:
+        decoded[envelope] = real_hash(envelope, passphrase)
+    return decoded[envelope]
+verify.decode_transaction, verify.tx_hash = decode_once, hash_once
+
+def outcome(rec, changed=None):
+    run = os.path.join(work, "record")
+    shutil.rmtree(run, ignore_errors=True)
+    shutil.copytree(os.path.join(record, "receipts"), os.path.join(run, "receipts"))
+    verify.write_json(os.path.join(run, "run.json"), rec)
+    for receipt in changed or []:
+        verify.write_json(os.path.join(run, "receipts", receipt["hash"] + ".json"), receipt)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            verify.verify_record(run)
+    except verify.VerifyError as error:
+        return str(error)
+    return "accepted"
+
+def check(name, got, want):
+    global failures
+    if want in got:
+        print("PASS", name)
+    else:
+        print("FAIL", name, "-", got)
+        failures += 1
+
+check("the saved record is accepted", outcome(good), "accepted")
+
+# S4's last receipt now says the borrower got every share back.
+def xdr(way, text, *output):
+    return subprocess.run([verify.STELLAR, "xdr", way, "--type", "TransactionMeta", *output],
+                          input=text, capture_output=True, text=True, check=True).stdout.strip()
+forged = copy.deepcopy(receipts[hashes["S4_pay_out"]])
+sent = good["loans"]["S4"]["borrowerShares"]
+meta = xdr("decode", forged["resultMetaXdr"], "--input", "single-base64", "--output", "json")
+forged["resultMetaXdr"] = xdr("encode", meta.replace(f'"{sent}"', '"10000000000"'))
+assert forged["resultMetaXdr"] != receipts[forged["hash"]]["resultMetaXdr"]
+rec = copy.deepcopy(good)
+rec["loans"]["S4"]["figures"]["borrowerSharesNet"] = 0
+check("a forged receipt is refused", outcome(rec, [forged]), "network resultMetaXdr differs for S4_pay_out")
+
+rec = copy.deepcopy(good)
+rec["feedRules"]["share"]["max_fall_bps"] = 1
+check("changed feed rules are refused", outcome(rec), "feed rules")
+rec = copy.deepcopy(good)
+del rec["loans"]["S5"]["payouts"]
+check("missing payouts are refused", outcome(rec), "S5 payouts")
+rec = copy.deepcopy(good)
+rec["loans"]["S4"]["borrowerShares"] = 10**10
+check("changed borrower shares are refused", outcome(rec), "S4 borrower shares")
+rec = copy.deepcopy(good)
+rec["loans"]["S2"]["steps"][2]["at"] = good["loans"]["S2"]["openedAt"]
+check("a changed step time is refused", outcome(rec), "S2 step S2_settle")
+rec = copy.deepcopy(good)
+next(t for t in rec["transactions"] if t["label"] == "pool_set_status_0")["phase"] = "other"
+check("a transaction outside setup and loans is refused", outcome(rec), "phase")
+rec = copy.deepcopy(good)
+next(t for t in rec["transactions"] if t["label"] == "pool_upload")["function"] = "mint"
+check("a changed upload entry is refused", outcome(rec), "pool_upload recorded contract or function")
+
+# A leave_blend that the buyer signed shows nothing about others.
+leave = copy.deepcopy(receipts[hashes["S5_leave_blend"]])
+key = (leave["hash"], leave["resultMetaXdr"])
+decoded[key]["ops"][0]["auth"] = [{"address": good["accounts"]["buyer"], "signed": True}]
+check("an exit with the buyer's signature is refused", outcome(good), "S5 leave_blend carries an authorization")
+raise SystemExit(1 if failures else 0)
+PY
+}
+
 expect "feed rule refusals and acceptances" feed_refusal_tests
 mkdir -p "$TEST_ROOT/isolation"
 s5_fill_window_tests() {
@@ -1048,6 +1193,8 @@ isolation_tests "$TEST_ROOT/isolation"
 expect "pre-open refusals and watch pass" preopen_and_watch_tests
 expect "watch reads the chain through RPC and alarms on what it cannot read" watch_chain_tests "$TEST_ROOT/watchchain"
 expect "simulation trap sends nothing when the exit is closed" simulation_trap_test "$TEST_ROOT/simtrap"
+mkdir -p "$TEST_ROOT/replay"
+expect "verifier on the saved record and on forged ones" record_replay_tests "$TEST_ROOT/replay"
 
 stop_every_step_tests "$TEST_ROOT/stop"
 real_tx_tests "$TEST_ROOT/realtx"

@@ -1052,6 +1052,8 @@ def s5_receipt_facts(txs, escrow, accounts, pool, usdc, test_token, test_source)
     largs = leave_op.get("args") or []
     if len(largs) != 1 or str(largs[0]) != stranger:
         fail("contract mismatch: S5_leave_blend debtor is not stranger")
+    if leave_op.get("auth"):
+        fail("caller mismatch: S5 leave_blend carries an authorization, so the exit was not open to everyone")
     leave_debt = left_blend_debt_from_tx(leave_tx, escrow, borrower)
     if leave_tx["ledger"] <= auction_tx["ledger"]:
         fail("order mismatch: S5 leave_blend was not after the Blend auction started")
@@ -1760,6 +1762,8 @@ def verify_record(run_dir, check_args=None):
             fail("order mismatch: transaction order field is not sequential")
         label = entry.get("label")
         h = entry.get("hash")
+        if entry.get("phase") not in ("setup", "loan"):
+            fail(f"order mismatch: {label} has no known phase")
         if not isinstance(label, str) or label in seen_labels:
             fail("order mismatch: duplicate or invalid transaction label")
         if not isinstance(h, str) or not HEX64.match(h) or h in seen_hashes:
@@ -1781,6 +1785,9 @@ def verify_record(run_dir, check_args=None):
             fail(f"order mismatch: network reports {label} not successful")
         if live.get("envelopeXdr") != receipt.get("envelopeXdr"):
             fail(f"contract mismatch: network envelope differs for {label}")
+        for field in ("resultXdr", "resultMetaXdr"):
+            if live.get(field) != receipt.get(field):
+                fail(f"amount mismatch: network {field} differs for {label}")
         if live.get("ledger") != receipt.get("ledger"):
             fail(f"time mismatch: network ledger differs for {label}")
         hz = horizon_transaction(rec, h)
@@ -1798,9 +1805,8 @@ def verify_record(run_dir, check_args=None):
         if op.get("kind") == "invoke":
             if entry.get("contract") != op.get("contract") or entry.get("function") != op.get("function"):
                 fail(f"contract mismatch: {label} recorded contract or function differs from its envelope")
-        elif op.get("kind") == "create":
-            if entry.get("function") != op.get("kind"):
-                fail(f"contract mismatch: {label} recorded function differs from its envelope")
+        elif entry.get("contract") != "" or entry.get("function") != op.get("kind"):
+            fail(f"contract mismatch: {label} recorded contract or function differs from its envelope")
         decoded[label] = {"entry": entry, "receipt": receipt, "tx": tx}
 
     # Canonical order of setup and loan steps.
@@ -1992,6 +1998,8 @@ def verify_record(run_dir, check_args=None):
     if to_int(cli_view(rec, oracle, "decimals"), "feed decimals") != 14:
         fail("contract mismatch: feed decimals are not 14")
     plan = feed_plan_from_record(rec)
+    if rec.get("feedRules") != plan:
+        fail("contract mismatch: recorded feed rules differ from the settings table")
     def canon_asset(a):
         if isinstance(a, dict) and len(a) == 1:
             k, v = next(iter(a.items()))
@@ -2078,6 +2086,8 @@ def verify_record(run_dir, check_args=None):
             tx = item["tx"]
             if step.get("hash") != item["entry"]["hash"]:
                 fail(f"order mismatch: {X} step {step.get('label')} hash differs from the transaction list")
+            if step.get("ledger") != tx["ledger"] or step.get("at") != tx["at"]:
+                fail(f"time mismatch: {X} step {step.get('label')} ledger or time differs")
             if step.get("caller") != tx["source"]:
                 fail(f"caller mismatch: {X} step {step.get('label')} caller differs")
             if step.get("contract") != item["entry"]["contract"] or step.get("function") != item["entry"]["function"]:
@@ -2465,12 +2475,13 @@ def verify_record(run_dir, check_args=None):
             "guarantorPayout": expected["guarantorPayout"],
         }
         rec_payouts = loan.get("payouts")
-        if rec_payouts is not None:
-            if not isinstance(rec_payouts, dict):
-                fail(f"amount mismatch: {X} payouts are not a mapping")
-            for key, value in loan_payouts.items():
-                if to_int(rec_payouts.get(key), key) != value:
-                    fail(f"amount mismatch: {X} recorded payout {key} differs from recomputed {value}")
+        if not isinstance(rec_payouts, dict):
+            fail(f"amount mismatch: {X} payouts are missing")
+        for key, value in loan_payouts.items():
+            if to_int(rec_payouts.get(key), key) != value:
+                fail(f"amount mismatch: {X} recorded payout {key} differs from recomputed {value}")
+        if to_int(loan.get("borrowerShares"), "borrowerShares") != figures["splitBorrowerShares"]:
+            fail(f"amount mismatch: {X} borrower shares differ from the split")
         final_state = {k: state[k] for k in ("status", "opened", "closed", "cost", "buyer_shares", "buyer_left", "guarantor_left", "borrower_left", "guarantee_left", "opening_price", "supplied", "borrowed", "buyer_prepaid", "guarantor_prepaid", "left_owed", "left_grown", "band_edge")}
         rec_state = loan.get("finalState") or {}
         if set(rec_state) != set(final_state):
