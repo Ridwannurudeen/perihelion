@@ -759,6 +759,11 @@ function buildFixture(options: {
       settleCaller: { address: STRANGER },
       settleMaxTopup: "0",
       settleTx: hashes.loanC_settle,
+      settleLedger: specs.loanC_settle.ledger,
+      debtRepaidFromReceipt: String(REPAID_C),
+      strangerCost: "0",
+      claimCashUsdc: String(UNUSED_C),
+      claimedGated: String(COLLATERAL),
       claimCashTx: hashes.loanC_claim_cash,
       reauthorizeTx: hashes.loanC_reauthorize,
       claimSharesTx: hashes.loanC_claim_shares,
@@ -780,6 +785,12 @@ function buildFixture(options: {
       settleCaller: { address: STRANGER },
       settleMaxTopup: String(MAX_TOPUP),
       settleTx: hashes.loanD_settle,
+      settleLedger: specs.loanD_settle.ledger,
+      clawedBackGated: String(COLLATERAL),
+      debtRepaidFromReceipt: String(REPAID_D),
+      shortfall: String(SHORTFALL_D),
+      strangerCost: String(SHORTFALL_D),
+      loanDebtRepaidInFull: true,
       settledByOther: null,
     },
     isolation: {
@@ -791,7 +802,7 @@ function buildFixture(options: {
       openTx: hashes.isolation_open,
       authorizeEscrowTx: hashes.isolation_authorize_escrow,
       openBorrowTx: hashes.isolation_open_borrow,
-      untracked: false,
+      untouched: true,
     },
   };
   options.configureRecord?.(record);
@@ -872,6 +883,7 @@ const ISSUER_CHECK_IDS = [
   "stranger_exact_cost",
   "stranger_funding_disclosed",
   "buyer_loss",
+  "recorded_results",
   "isolation_receipts",
   "isolation_live",
 ];
@@ -1018,6 +1030,30 @@ describe("verify issuer-loans", () => {
   it("tampers escrow_authorization", async () => {
     const fixture = buildFixture({ configureRecord: (record) => { record.loanD!.authorizeEscrowTx = record.loanC!.authorizeEscrowTx; } });
     expect(checkOf(await verify(fixture), "escrow_authorization")?.ok).toBe(false);
+  });
+
+  it("rejects recorded results that differ from the receipts", async () => {
+    const edits: Array<[string, (record: IssuerLoansRecord) => void]> = [
+      ["loanC.claimedGated", (record) => { record.loanC!.claimedGated = "999999999"; }],
+      ["loanC.claimCashUsdc", (record) => { record.loanC!.claimCashUsdc = "999999999"; }],
+      ["loanC.debtRepaidFromReceipt", (record) => { record.loanC!.debtRepaidFromReceipt = "1"; }],
+      ["loanC.strangerCost", (record) => { record.loanC!.strangerCost = "1"; }],
+      ["loanC.settleCaller", (record) => { record.loanC!.settleCaller = { address: BUYER }; }],
+      ["loanC.settleLedger", (record) => { record.loanC!.settleLedger = 1; }],
+      ["loanD.clawedBackGated", (record) => { record.loanD!.clawedBackGated = "1"; }],
+      ["loanD.debtRepaidFromReceipt", (record) => { record.loanD!.debtRepaidFromReceipt = "1"; }],
+      ["loanD.strangerCost", (record) => { record.loanD!.strangerCost = "0"; }],
+      ["loanD.shortfall", (record) => { record.loanD!.shortfall = "0"; }],
+      ["loanD.settleCaller", (record) => { record.loanD!.settleCaller = { address: BUYER }; }],
+      ["loanD.settleLedger", (record) => { delete record.loanD!.settleLedger; }],
+      ["loanD.loanDebtRepaidInFull", (record) => { record.loanD!.loanDebtRepaidInFull = false; }],
+      ["isolation.untouched", (record) => { record.isolation!.untouched = false; }],
+    ];
+    for (const [name, configureRecord] of edits) {
+      const check = checkOf(await verify(buildFixture({ configureRecord })), "recorded_results");
+      expect(check?.ok, name).toBe(false);
+      expect(check?.detail).toContain(name);
+    }
   });
 
   it("rejects issuer actions that bypass the recorded controller", async () => {

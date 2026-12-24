@@ -42,7 +42,10 @@ import {
   type ArchivedReceipt,
   type RunRecord,
 } from "../src/verify-demo";
+import { demoStepEnvelopes } from "./demo-steps";
 
+const CONTROLLER = StrKey.encodeContract(Buffer.alloc(32, 7));
+const ORACLE = StrKey.encodeContract(Buffer.alloc(32, 8));
 const PASS = "Standalone Network ; February 2017";
 const COVER = "CBLWHIFZLL7ZCVN2BKLGCBFH6MSV5NKOL2X43B65OLEJ67YIVZC4IWXR";
 const POOL = "CATFCKNXIRR7YRHXDT57BE2VXRJMK347VPC7BXVCASVBSGB67RUZEBLV";
@@ -98,6 +101,14 @@ function tokenEvent(
   };
 }
 
+function authorizedEvent(holder: string): EventSpec {
+  return {
+    contract: GATED,
+    topics: ["set_authorized", holder],
+    data: xdr.ScVal.scvBool(true),
+  };
+}
+
 function contractEvent(spec: EventSpec): xdr.ContractEvent {
   const topics = spec.topics.map((topic, index) => {
     if (index === 0) return xdr.ScVal.scvSymbol(String(topic));
@@ -115,7 +126,7 @@ function contractEvent(spec: EventSpec): xdr.ContractEvent {
   });
 }
 
-function metaXdr(events: EventSpec[], removals: RemovalSpec[] = []): string {
+function metaXdr(events: EventSpec[], removals: RemovalSpec[] = [], returned?: string): string {
   const wrapped = events.map(
     (spec) =>
       new xdr.TransactionEvent({
@@ -141,7 +152,13 @@ function metaXdr(events: EventSpec[], removals: RemovalSpec[] = []): string {
       txChangesBefore: [],
       operations: [],
       txChangesAfter: changes,
-      sorobanMeta: null,
+      sorobanMeta:
+        returned === undefined
+          ? null
+          : new xdr.SorobanTransactionMetaV2({
+              ext: new xdr.SorobanTransactionMetaExt(0),
+              returnValue: new Address(returned).toScVal(),
+            }),
       events: wrapped,
       diagnosticEvents: [],
     }),
@@ -193,11 +210,20 @@ function envelopeHash(envelopeXdr: string): string {
 
 const TX_LABELS = [
   "aOpen",
+  "aAuthorize",
+  "aBorrow",
   "aRepay",
   "bOpen",
+  "bAuthorize",
+  "bBorrow",
+  "priceDrop",
+  "auction",
+  "bidderSupply",
   "bFill",
   "bSettle",
   "bClaim",
+  "bidderAuthorize",
+  "bidderRegister",
   "bidderWithdraw",
   "request",
   "complete",
@@ -206,13 +232,21 @@ const TX_LABELS = [
 type TxLabel = (typeof TX_LABELS)[number];
 
 const ENVELOPES: Record<TxLabel, string> = {
-  aOpen: paymentEnvelope(BUYER, "aOpen"),
-  aRepay: paymentEnvelope(BORROWER, "aRepay"),
-  bOpen: paymentEnvelope(BUYER, "bOpen"),
-  bFill: paymentEnvelope(OUTSIDER, "bFill"),
+  ...demoStepEnvelopes(PASS, {
+    buyer: BUYER,
+    borrower: BORROWER,
+    bidder: OUTSIDER,
+    admin: ADMIN,
+    cover: COVER,
+    controller: CONTROLLER,
+    oracle: ORACLE,
+    pool: POOL,
+    usdc: USDC,
+    note: NOTE,
+    escrowA: ESCROW_A,
+    escrowB: ESCROW_B,
+  }),
   bSettle: REAL_SETTLE_RECEIPT.envelopeXdr ?? "",
-  bClaim: paymentEnvelope(BUYER, "bClaim"),
-  bidderWithdraw: paymentEnvelope(OUTSIDER, "bidderWithdraw"),
   request: paymentEnvelope(OUTSIDER, "request"),
   complete: paymentEnvelope(ADMIN, "complete"),
 };
@@ -242,6 +276,8 @@ function baseRecord(): RunRecord {
       pool: POOL,
       cover: COVER,
       governor: GOVERNOR,
+      issuerController: CONTROLLER,
+      oracle: ORACLE,
       gated: GATED,
       usdc: USDC,
       note: NOTE,
@@ -263,6 +299,8 @@ function baseRecord(): RunRecord {
       collateral: String(20n * USDC_UNIT),
       borrow: String(17n * USDC_UNIT),
       openTx: hash("aOpen"),
+      authorizeEscrowTx: hash("aAuthorize"),
+      openBorrowTx: hash("aBorrow"),
       repayTx: hash("aRepay"),
       borrowerDebtBeforeRepay: String(17n * USDC_UNIT),
       borrowerRepayMax: String(18n * USDC_UNIT),
@@ -286,7 +324,11 @@ function baseRecord(): RunRecord {
       collateral: String(20n * USDC_UNIT),
       borrow: String(17n * USDC_UNIT),
       openTx: hash("bOpen"),
-      openBorrowTx: hash("bOpen"),
+      authorizeEscrowTx: hash("bAuthorize"),
+      openBorrowTx: hash("bBorrow"),
+      priceDropTx: hash("priceDrop"),
+      newAuctionTx: hash("auction"),
+      bidderSupplyTx: hash("bidderSupply"),
       bidderFillTx: hash("bFill"),
       escrowKept: String(10n * USDC_UNIT),
       escrowDebtBeforeSettle: String(17n * USDC_UNIT),
@@ -306,6 +348,8 @@ function baseRecord(): RunRecord {
       buyerCost: String(8n * USDC_UNIT),
       bidder: {
         address: OUTSIDER,
+        authorizeTx: hash("bidderAuthorize"),
+        registerTx: hash("bidderRegister"),
         repayWithdrawTx: hash("bidderWithdraw"),
         noteCollateralSeized: String(10n * USDC_UNIT),
         noteWithdrawn: String(10n * USDC_UNIT),
@@ -346,17 +390,28 @@ function baseRecord(): RunRecord {
 function receiptsFor(record: RunRecord): Map<string, ArchivedReceipt> {
   const ledgers: Record<TxLabel, number> = {
     aOpen: 10,
+    aAuthorize: 11,
+    aBorrow: 12,
     aRepay: 20,
     bOpen: 30,
+    bAuthorize: 31,
+    bBorrow: 32,
+    priceDrop: 33,
+    auction: 34,
+    bidderSupply: 35,
     bFill: 40,
     bSettle: 50,
     bClaim: 60,
+    bidderAuthorize: 61,
+    bidderRegister: 62,
     bidderWithdraw: 70,
     request: 100,
     complete: 17_400,
   };
   const events: Record<TxLabel, EventSpec[]> = {
-    aOpen: [
+    aOpen: [],
+    aAuthorize: [authorizedEvent(ESCROW_A)],
+    aBorrow: [
       tokenEvent(GATED, "transfer", 20n * USDC_UNIT, BORROWER, ESCROW_A),
       { contract: POOL, topics: ["supply_collateral", NOTE, ESCROW_A], data: nativeToScVal(1n, { type: "i128" }) },
       tokenEvent(USDC, "transfer", 17n * USDC_UNIT, POOL, BORROWER),
@@ -366,7 +421,14 @@ function receiptsFor(record: RunRecord): Map<string, ArchivedReceipt> {
       { contract: POOL, topics: ["withdraw_collateral", NOTE, ESCROW_A], data: nativeToScVal(1n, { type: "i128" }) },
       tokenEvent(USDC, "transfer", 20n * USDC_UNIT, ESCROW_A, BUYER),
     ],
-    bOpen: [
+    bOpen: [],
+    bAuthorize: [authorizedEvent(ESCROW_B)],
+    priceDrop: [],
+    auction: [],
+    bidderSupply: [],
+    bidderAuthorize: [authorizedEvent(OUTSIDER)],
+    bidderRegister: [],
+    bBorrow: [
       tokenEvent(GATED, "transfer", 20n * USDC_UNIT, BORROWER, ESCROW_B),
       { contract: POOL, topics: ["supply_collateral", NOTE, ESCROW_B], data: nativeToScVal(1n, { type: "i128" }) },
       tokenEvent(USDC, "transfer", 17n * USDC_UNIT, POOL, BORROWER),
@@ -413,13 +475,14 @@ function receiptsFor(record: RunRecord): Map<string, ArchivedReceipt> {
       },
     ],
   };
+  const returned: Partial<Record<TxLabel, string>> = { aOpen: ESCROW_A, bOpen: ESCROW_B };
   const receipts = new Map<string, ArchivedReceipt>();
   for (const tx of record.txs ?? []) {
     const name = TX_LABELS.find((label) => hash(label) === tx.hash);
     if (!name) continue;
     const receipt: ArchivedReceipt =
       name === "bSettle"
-        ? { ...REAL_SETTLE_RECEIPT, hash: tx.hash }
+        ? { ...REAL_SETTLE_RECEIPT, hash: tx.hash, ledger: ledgers[name] }
         : {
             hash: tx.hash,
             status: "SUCCESS",
@@ -427,7 +490,7 @@ function receiptsFor(record: RunRecord): Map<string, ArchivedReceipt> {
             createdAt: "2026-12-20T00:00:00Z",
             envelopeXdr: ENVELOPES[name],
             resultXdr: successResultXdr(),
-            resultMetaXdr: metaXdr(events[name] ?? [], removals[name] ?? []),
+            resultMetaXdr: metaXdr(events[name] ?? [], removals[name] ?? [], returned[name]),
           };
     receipts.set(tx.hash, receipt);
   }
@@ -620,6 +683,7 @@ describe("verifyRunRecord", () => {
         "loan_b_buyer_claim",
         "loan_b_bidder_note_position",
         "loan_b_bidder_fill_unauthorized",
+        "loan_steps",
         "redemption_request",
         "redemption_completion",
         "redemption_completion_transfer",
@@ -770,6 +834,55 @@ describe("verifyRunRecord", () => {
     const report = await verifyRunRecord(record, deps, { expectedRevision: record.sourceRevision });
     expect(report.checks.find((check) => check.id === "contract_wasm_live")?.ok).toBe(false);
     expect(report.ok).toBe(false);
+  });
+
+  it("fails when a recorded loan step is another transaction, sender or order", async () => {
+    const steps = async (record: RunRecord, deps = depsFor(record)) =>
+      (await verifyRunRecord(record, deps)).checks.find((check) => check.id === "loan_steps");
+    expect(await steps(baseRecord())).toMatchObject({ ok: true, source: "archived" });
+
+    const fields: Array<[string, (record: RunRecord, value: string) => void]> = [
+      ["aOpen", (record, value) => { record.loanA!.openTx = value; }],
+      ["aAuthorize", (record, value) => { record.loanA!.authorizeEscrowTx = value; }],
+      ["bOpen", (record, value) => { record.loanB!.openTx = value; }],
+      ["bAuthorize", (record, value) => { record.loanB!.authorizeEscrowTx = value; }],
+      ["priceDrop", (record, value) => { record.loanB!.priceDropTx = value; }],
+      ["auction", (record, value) => { record.loanB!.newAuctionTx = value; }],
+      ["bidderSupply", (record, value) => { record.loanB!.bidderSupplyTx = value; }],
+      ["bidderAuthorize", (record, value) => { record.loanB!.bidder!.authorizeTx = value; }],
+      ["bidderRegister", (record, value) => { record.loanB!.bidder!.registerTx = value; }],
+    ];
+    for (const [step, set] of fields) {
+      for (const [other] of [...fields, ["bClaim"] as const]) {
+        if (other === step) continue;
+        const record = baseRecord();
+        set(record, hash(other));
+        expect((await steps(record))?.ok, `${step} replaced by ${other}`).toBe(false);
+      }
+    }
+
+    const wrongBuyer = baseRecord();
+    wrongBuyer.accounts!.buyer = { address: STRANGER };
+    expect((await steps(wrongBuyer))?.detail).toContain("loan A authorize escrow: sent by");
+
+    const wrongController = baseRecord();
+    wrongController.contracts.issuerController = COVER;
+    expect((await steps(wrongController))?.ok).toBe(false);
+
+    const early = baseRecord();
+    const deps = depsFor(early);
+    const original = deps.loadReceipt;
+    deps.loadReceipt = async (txHash: string) => {
+      const receipt = await original(txHash);
+      return receipt && txHash === hash("bidderAuthorize") ? { ...receipt, ledger: 39 } : receipt;
+    };
+    deps.readHorizonTransaction = async (txHash: string) => {
+      const receipt = await deps.loadReceipt(txHash);
+      return receipt
+        ? { status: "found" as const, ledger: receipt.ledger, createdAt: receipt.createdAt }
+        : { status: "not_found" as const };
+    };
+    expect((await steps(early, deps))?.detail).toContain("authorize bidder at ledger 39 is not after claim");
   });
 
   it("requires distinct loan escrow identities even when both record fields agree", async () => {
@@ -1232,6 +1345,8 @@ describe("verifyRunRecord", () => {
 
     const badRecord = baseRecord();
     const badDeps = depsFor(badRecord);
+    const borrowReceipt = await badDeps.loadReceipt(hash("aBorrow"));
+    if (!borrowReceipt) throw new Error("missing fixture receipt");
     const withGatedToPool = metaXdr([
       tokenEvent(GATED, "transfer", 20n * USDC_UNIT, BORROWER, ESCROW_A),
       tokenEvent(GATED, "transfer", 1n, ESCROW_A, POOL),
@@ -1239,8 +1354,8 @@ describe("verifyRunRecord", () => {
       tokenEvent(USDC, "transfer", 17n * USDC_UNIT, POOL, BORROWER),
     ]);
     badDeps.loadReceipt = async (txHash: string) =>
-      txHash === hash("aOpen")
-        ? { ...openReceipt, resultMetaXdr: withGatedToPool }
+      txHash === hash("aBorrow")
+        ? { ...borrowReceipt, resultMetaXdr: withGatedToPool }
         : receiptsFor(badRecord).get(txHash) ?? null;
     const bad = await verifyRunRecord(badRecord, badDeps);
     expect(bad.ok).toBe(false);
