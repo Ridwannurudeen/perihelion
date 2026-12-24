@@ -229,7 +229,7 @@ tx_new_send() {
   local source tmp rc=0 h
   source=$(command_source_value "$@") || { echo "tx new: --source is required" >&2; return 1; }
   tmp=$(mktemp -d) || return 1
-  if ! "$S" tx new "$@" --build-only >"$tmp/bare" 2>"$tmp/build.err"; then
+  if ! read_retry "$S" tx new "$@" --build-only >"$tmp/bare" 2>"$tmp/build.err"; then
     cat "$tmp/build.err" >&2
     rm -rf "$tmp"
     return 1

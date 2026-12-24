@@ -69,7 +69,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
-        self.send_response(404)
+        self.send_response(503 if self.path.startswith("/friendbot") else 404)
+        self.end_headers()
+
+    # POST always fails with 503; the caller counts the attempts.
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        with open(directory / "requests.log", "a", encoding="utf-8") as f:
+            f.write(self.path + "\n")
+        self.send_response(503)
         self.end_headers()
 
     def log_message(self, *args):
@@ -188,6 +196,7 @@ out=$(read_retry "$TMP/stellar" tx simulate "${NET[@]}" --source-account buyer <
 rc=$?
 check "tx simulate: succeeds after two failures" test "$rc" = 0 -a "$out" = '"42"'
 check "tx simulate: stdin kept for every attempt" test "$(cat "$TMP/stdin/stdin.1" "$TMP/stdin/stdin.2" "$TMP/stdin/stdin.3")" = "$(printf 'SIGNED-ENVELOPE\nSIGNED-ENVELOPE\nSIGNED-ENVELOPE')"
+unset STELLAR_STDIN_DIR
 
 # --- shared helper, HTTP ----------------------------------------------------
 export STELLAR_MODE=transient STELLAR_FAIL=0
@@ -234,6 +243,121 @@ rc=0
 out=$(horizon_latest_close 2>"$TMP/err") || rc=$?
 check "horizon_latest_close permanent failure still fails" test "$rc" -ne 0 -a -z "$out"
 check "horizon_latest_close permanent failure tried every attempt" test "$(http_requests)" = 3
+
+# --- what counts as a read --------------------------------------------------
+# A call that sends, or that the helper cannot recognise as a read, runs once.
+once() { # NAME ARGS...: the fake stellar fails and must be called once
+  local name=$1
+  shift
+  stellar_reset
+  STELLAR_MODE=permanent read_retry "$TMP/stellar" "$@" >/dev/null 2>&1 </dev/null
+  check "runs once: $name" test "$(stellar_calls)" = 1
+}
+again() { # NAME ARGS...: the fake stellar fails and must be called three times
+  local name=$1
+  shift
+  stellar_reset
+  STELLAR_MODE=permanent read_retry "$TMP/stellar" "$@" >/dev/null 2>&1 </dev/null
+  check "is retried: $name" test "$(stellar_calls)" = 3
+}
+flags=(contract invoke --id Cx --send=default)
+once "invoke without --send=no" contract invoke --id Cx -- balance
+once "invoke --send=default from an array" "${flags[@]}" -- balance
+once "--send=no after the separator" contract invoke --id Cx -- f --send=no
+once "--build-only after the separator" contract invoke --id Cx -- f --build-only
+once "a later --send=yes" contract invoke --send=no --send=yes --id Cx -- f
+once "a later --send yes" contract invoke --build-only --send yes --id Cx -- f
+once "tx sign" tx sign --sign-with-key k
+once "tx new without --build-only" tx new payment --source k
+once "contract deploy without --build-only" contract deploy --wasm w
+once "contract upload without --build-only" contract upload --wasm w
+again "tx new --build-only" tx new payment --source k --build-only
+again "contract upload --build-only" contract upload --build-only --wasm w
+again "contract deploy --build-only" contract deploy --build-only --wasm w -- --cover Cx
+again "contract asset deploy --build-only" contract asset deploy --build-only --asset native
+for STELLAR_ERROR in 'error: Request rejected `503`' 'error: Request rejected `429`' 'error: client error (Connect)' \
+  'error: error reading a body from connection' 'error: Request timeout'; do
+  export STELLAR_ERROR
+  again "stellar-cli 30.0.1 prints $STELLAR_ERROR" ledger latest
+done
+unset STELLAR_ERROR
+STELLAR_ERROR='error: no matching contract data entries were found' once "a missing entry" contract read --id Cx
+
+curl_tries() { # NAME COUNT ARGS...
+  local name=$1 count=$2
+  shift 2
+  http_reset
+  read_retry curl "$@" >/dev/null 2>&1
+  check "curl: $name" test "$(http_requests)" = "$count"
+}
+send='{"jsonrpc":"2.0","id":1,"method":"sendTransaction"}'
+read='{"jsonrpc":"2.0","id":1,"method":"getHealth"}'
+curl_tries "JSON-RPC read is retried" 3 -sf -m 5 -X POST "$URL/rpc" -H 'Content-Type: application/json' -d "$read"
+curl_tries "JSON-RPC send runs once" 1 -sf -m 5 -X POST "$URL/rpc" -d "$send"
+curl_tries "send hidden in joined options runs once" 1 -sfd "$send" "$URL/rpc"
+curl_tries "send beside a read in one batch runs once" 1 -sf -X POST "$URL/rpc" -d "[$read,$send]"
+curl_tries "faucet call runs once" 1 -sf "$URL/friendbot?addr=GX"
+printf '{"fail":2}\n' >"$TMP/state.json"
+http_reset
+out=$(read_retry curl -s -m 5 -o "$TMP/body" -w '%{http_code}' "$URL/ledgers")
+check "curl -w: two 503 answers then 200" test "$out" = 200 -a "$(http_requests)" = 3
+http_reset
+out=$(read_retry curl -s -m 5 -o "$TMP/body" -w '%{http_code}' "$URL/transactions/x")
+check "curl -w: 404 is an answer, asked once" test "$out" = 404 -a "$(http_requests)" = 1
+
+py_tries() { # NAME COUNT BODY
+  http_reset
+  PYTHONPATH="$SCRIPTS" python3 -B -c '
+import sys, urllib.request
+from read_retry import read_json
+try:
+    read_json(urllib.request.Request(sys.argv[1], data=sys.argv[2].encode()), timeout=5)
+except urllib.error.HTTPError as error:
+    sys.exit(0 if error.code == 503 else 1)
+sys.exit(1)' "$URL/rpc" "$3"
+  check "python: $1, same exception" test "$?" = 0 -a "$(http_requests)" = "$2"
+}
+py_tries "JSON-RPC read is retried" 3 "$read"
+py_tries "JSON-RPC send runs once" 1 "$send"
+py_tries "batch with a send runs once" 1 "[$read,$send]"
+
+# --- total wait -------------------------------------------------------------
+# A simulated clock: sleeping and failing calls only move SECONDS forward.
+waits() { # NAME CALL_SECONDS CALLS LONGEST
+  local tries longest
+  read -r tries longest < <(
+    unset PERIHELION_READ_RETRY_ATTEMPTS PERIHELION_READ_RETRY_DELAY RECEIPT_DELAY READ_DELAY
+    n=0
+    call_seconds=$2
+    sleep() { SECONDS=$((SECONDS + $1)); }
+    slow() { n=$((n + 1)); SECONDS=$((SECONDS + call_seconds)); echo "client error (Connect)" >&2; return 1; }
+    SECONDS=0
+    read_retry slow ledger latest 2>/dev/null
+    echo "$n $SECONDS"
+  )
+  check "$1: $tries calls in $longest seconds" test "$tries" = "$3" -a "$longest" -le "$4"
+}
+waits "refused connections" 0 7 22
+waits "15 second timeouts" 15 2 32
+waits "30 second timeouts" 30 2 62
+waits "60 second timeouts" 60 2 122
+py_waits=$(env -u PERIHELION_READ_RETRY_ATTEMPTS -u PERIHELION_READ_RETRY_DELAY PYTHONPATH="$SCRIPTS" python3 -B -c '
+import time, urllib.request
+import read_retry
+now = [0.0]
+calls = []
+def urlopen(request, timeout):
+    calls.append(1)
+    now[0] += timeout
+    raise TimeoutError
+urllib.request.urlopen = urlopen
+time.monotonic = lambda: now[0]
+time.sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)
+try:
+    read_retry.read_json("http://x/", timeout=30)
+except TimeoutError:
+    print(len(calls), int(now[0]))')
+check "python 30 second timeouts: $py_waits" test "$py_waits" = "2 61"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

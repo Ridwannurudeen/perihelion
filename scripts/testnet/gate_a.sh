@@ -3526,7 +3526,7 @@ PY
 # build_extend_tx SOURCE: one transaction that extends every key in LIFETIME_BATCH.
 build_extend_tx() {
   local carrier
-  carrier=$("$S" tx new bump-sequence "${NET[@]}" --source "$1" --bump-to 0 --build-only | "$S" tx decode --output json) || return 1
+  carrier=$(read_retry "$S" tx new bump-sequence "${NET[@]}" --source "$1" --bump-to 0 --build-only | "$S" tx decode --output json) || return 1
   python3 - "$carrier" "$LIFETIME_BATCH" "$LIFETIME_EXTEND" <<'PY' | "$S" tx encode --input json
 import json, sys
 envelope = json.loads(sys.argv[1])
