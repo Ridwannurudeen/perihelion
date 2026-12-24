@@ -54,6 +54,8 @@ export interface ResolvedConfig {
   /** Read, decide and log actions without a key, signing, or sending. */
   watchOnly: boolean;
   intervalMs: number;
+  /** When set, the keeper acts on these escrows only and on no redemption. */
+  onlyEscrows: string[] | null;
 }
 
 interface DeploymentContractMap {
@@ -184,6 +186,19 @@ function parseEnvRedeemers(raw: string | undefined): string[] {
     addUnique(redeemers, [trimmed]);
   }
   return redeemers;
+}
+
+/** Set but empty is an error, so a lost value can never mean every loan. */
+function parseOnlyEscrows(raw: string | undefined): string[] | null {
+  if (raw === undefined) return null;
+  const escrows = [...new Set(raw.split(",").map((part) => part.trim()).filter((part) => part.length > 0))];
+  if (escrows.length === 0) throw new Error("KEEPER_ONLY_ESCROWS is set but names no escrow");
+  for (const escrow of escrows) {
+    if (!StrKey.isValidContract(escrow)) {
+      throw new Error(`KEEPER_ONLY_ESCROWS entry is not a valid contract id: "${escrow}"`);
+    }
+  }
+  return escrows;
 }
 
 function readDeploymentFile(filePath: string): DeploymentJson {
@@ -327,6 +342,7 @@ export function resolveConfig(
     restartAuctions,
     watchOnly,
     intervalMs,
+    onlyEscrows: parseOnlyEscrows(env.KEEPER_ONLY_ESCROWS),
   };
 }
 
@@ -358,5 +374,6 @@ export function describeConfig(config: ResolvedConfig): string {
     `restartAuctions=${config.restartAuctions}`,
     `watchOnly=${config.watchOnly}`,
     `intervalMs=${config.intervalMs}`,
+    `onlyEscrows=${config.onlyEscrows === null ? "all" : config.onlyEscrows.join(",")}`,
   ].join(" ");
 }

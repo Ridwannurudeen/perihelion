@@ -105,6 +105,23 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
     logger.warn(`discovery ignored listed loan ${ignored}: cover.is_escrow returned false`);
   }
 
+  const { onlyEscrows } = config;
+  const escrows =
+    onlyEscrows === null
+      ? discovery.escrows
+      : discovery.escrows.filter((escrow) => onlyEscrows.includes(escrow));
+  if (onlyEscrows !== null) {
+    const ignored = discovery.escrows.filter((escrow) => !onlyEscrows.includes(escrow));
+    logger.info(
+      `only-escrows acting=${escrows.join(",") || "none"} ignored=${ignored.join(",") || "none"} redemptions=ignored`,
+    );
+    for (const escrow of onlyEscrows) {
+      if (!discovery.escrows.includes(escrow)) {
+        logger.warn(`only-escrows ${escrow} is not a loan of this cover`);
+      }
+    }
+  }
+
   const loanMemory = runtime.loanMemory ?? (runtime.loanMemory = createLoanReadMemory());
   const errors: string[] = [];
   const readOptions = {
@@ -122,7 +139,7 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
       logger.error(detail);
     },
   };
-  const state = await readKeeperState(readOptions, discovery.escrows);
+  const state = await readKeeperState(readOptions, escrows);
   logger.info(
     `cycle start ledger=${state.clock.ledgerSequence} time=${state.clock.ledgerTimestamp} loans=${state.loans.length} redeemRequests=${state.redeemRequests.length} redemption=${state.redemption.status}`,
   );
@@ -144,10 +161,11 @@ export async function runCycle(runtime: KeeperRuntime): Promise<CycleReport> {
       `redeem holder=${request.holder} amount=${request.amount} minPayout=${request.minPayout} readyLedger=${request.readyLedger} ready=${ready}`,
     );
   }
+  const rules = runtime.rules ?? DEFAULT_RULES;
   const decision = decide(
     state,
     { maxTopup: config.maxTopup, restartAuctions: config.restartAuctions },
-    runtime.rules ?? DEFAULT_RULES,
+    onlyEscrows === null ? rules : { ...rules, market: [] },
   );
 
   const notesByEscrow = new Map(decision.loans.map((entry) => [entry.escrow, entry.notes]));

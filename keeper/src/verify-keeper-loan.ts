@@ -1,11 +1,16 @@
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { Keypair, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import { errorMessage } from "./logger.js";
 import {
   createVerifyDeps,
   listRuns,
   parseVerifyArgs,
   readReleaseWasmHashes,
   resolveExpectedRevision,
+  resolveVerifyEndpoints,
   verifyRunRecord,
   type ArchivedReceipt,
   type ContractDataChange,
@@ -20,6 +25,9 @@ import {
 } from "./verify-demo.js";
 
 type JsonObject = Record<string, unknown>;
+
+/** "At its due time" means within this many seconds. scripts/demo-keeper.sh uses the same limit. */
+export const SETTLE_LIMIT_SECONDS = 120;
 
 export interface KeeperLoanParty {
   key?: string;
@@ -43,6 +51,7 @@ export interface KeeperLoanRecord {
   settleTx?: string | null;
   settleLedger?: number | string | null;
   settleAt?: string | null;
+  secondsAfterDue?: number | string | null;
   settledByOther?: {
     tx?: string;
     caller?: string;
@@ -64,6 +73,144 @@ export interface KeeperLoansRecord extends RunRecord {
   accounts?: Record<string, { key?: string; address: string }>;
   escrows?: Record<string, string>;
   loanK?: KeeperLoanRecord;
+  keeper?: { log?: string; logSha256?: string | null; [key: string]: unknown };
+}
+
+export type ChainMetaLookup =
+  | { status: "found"; resultMetaXdr: string }
+  | { status: "not_found"; oldestLedger: number }
+  | { status: "unreachable"; error: string };
+
+export interface AccountTransaction {
+  hash: string;
+  source: string;
+  ledger: number;
+}
+
+const READ_ATTEMPTS = 3;
+
+async function readJson(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  retryDelayMs: number,
+): Promise<JsonObject> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const response = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(10_000) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return (await response.json()) as JsonObject;
+    } catch (error) {
+      if (attempt === READ_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    }
+  }
+}
+
+export async function fetchChainMeta(
+  rpcUrl: string,
+  hash: string,
+  fetchImpl: typeof fetch = fetch,
+  retryDelayMs = 500,
+): Promise<ChainMetaLookup> {
+  try {
+    const payload = await readJson(
+      fetchImpl,
+      rpcUrl,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getTransaction", params: { hash } }),
+      },
+      retryDelayMs,
+    );
+    const result = asObject(payload.result);
+    if (result?.status === "SUCCESS" && typeof result.resultMetaXdr === "string") {
+      return { status: "found", resultMetaXdr: result.resultMetaXdr };
+    }
+    if (result?.status === "NOT_FOUND" && typeof result.oldestLedger === "number") {
+      return { status: "not_found", oldestLedger: result.oldestLedger };
+    }
+    return { status: "unreachable", error: "unexpected getTransaction answer" };
+  } catch (error) {
+    return { status: "unreachable", error: errorMessage(error) };
+  }
+}
+
+export async function fetchAccountTransactions(
+  horizonUrl: string,
+  account: string,
+  fetchImpl: typeof fetch = fetch,
+  retryDelayMs = 500,
+): Promise<AccountTransaction[]> {
+  const pageSize = 200;
+  const base = `${horizonUrl.replace(/\/+$/, "")}/accounts/${account}/transactions?order=asc&limit=${pageSize}`;
+  const transactions: AccountTransaction[] = [];
+  let cursor = "";
+  for (;;) {
+    const payload = await readJson(
+      fetchImpl,
+      `${base}${cursor}`,
+      { headers: { Accept: "application/json" } },
+      retryDelayMs,
+    );
+    const records = asObject(payload._embedded)?.records;
+    if (!Array.isArray(records)) throw new Error("invalid Horizon account history");
+    for (const raw of records) {
+      const entry = asObject(raw);
+      const ledger = parseInteger(entry?.ledger);
+      if (typeof entry?.hash !== "string" || typeof entry.source_account !== "string" || ledger === null) {
+        throw new Error("invalid Horizon account history");
+      }
+      transactions.push({ hash: entry.hash, source: entry.source_account, ledger });
+    }
+    if (records.length < pageSize) return transactions;
+    cursor = `&cursor=${encodeURIComponent(String(asObject(records[records.length - 1])?.paging_token))}`;
+  }
+}
+
+/** Whether the account itself signed the transaction; the hash alone does not cover signatures. */
+function signedBy(envelopeXdr: string, networkPassphrase: string, account: string): boolean {
+  try {
+    const tx = TransactionBuilder.fromXDR(envelopeXdr, networkPassphrase);
+    const key = Keypair.fromPublicKey(account);
+    return tx.signatures.some((entry) => key.verify(tx.hash(), entry.signature()));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The result of a contract call is the hash of its return value and events, so
+ * a saved receipt whose events were edited no longer matches its own result.
+ */
+export function receiptContentsProblem(receipt: ArchivedReceipt): string | null {
+  try {
+    const result = xdr.TransactionResult.fromXDR(receipt.resultXdr ?? "", "base64").result();
+    const operations = result.results();
+    if (operations.length !== 1) return "result does not hold exactly one operation";
+    const committed = operations[0].tr().invokeHostFunctionResult().success();
+    const meta = xdr.TransactionMeta.fromXDR(receipt.resultMetaXdr ?? "", "base64");
+    const returnValue =
+      meta.switch() === 4 ? meta.v4().sorobanMeta()?.returnValue() : meta.v3().sorobanMeta()?.returnValue();
+    const events =
+      meta.switch() === 4 ? meta.v4().operations()[0].events() : (meta.v3().sorobanMeta()?.events() ?? []);
+    if (!returnValue) return "metadata holds no return value";
+    const preimage = new xdr.InvokeHostFunctionSuccessPreImage({ returnValue, events });
+    return createHash("sha256").update(preimage.toXDR()).digest().equals(committed)
+      ? null
+      : "events or return value do not match the transaction result";
+  } catch (error) {
+    return `result or metadata cannot be decoded: ${errorMessage(error)}`;
+  }
+}
+
+/** Metadata without the diagnostic events, which depend on the settings of the node that served it. */
+function comparableMeta(resultMetaXdr: string): string {
+  const meta = xdr.TransactionMeta.fromXDR(resultMetaXdr, "base64");
+  if (meta.switch() === 4) meta.v4().diagnosticEvents([]);
+  else meta.v3().sorobanMeta()?.diagnosticEvents([]);
+  return meta.toXDR("base64");
 }
 
 type AddCheck = (
@@ -448,9 +595,9 @@ function expectedTxLabels(record: KeeperLoansRecord): Array<{
 }> {
   const loan = record.loanK;
   return [
-    { path: "loanK.openTx", hash: loan?.openTx, pattern: /^loanK_open$/ },
-    { path: "loanK.authorizeEscrowTx", hash: loan?.authorizeEscrowTx, pattern: /^loanK_authorize_escrow$/ },
-    { path: "loanK.openBorrowTx", hash: loan?.openBorrowTx, pattern: /^loanK_open_borrow$/ },
+    { path: "loanK.openTx", hash: loan?.openTx, pattern: /^loanK_open(_r\d+)?$/ },
+    { path: "loanK.authorizeEscrowTx", hash: loan?.authorizeEscrowTx, pattern: /^loanK_authorize_escrow(_r\d+)?$/ },
+    { path: "loanK.openBorrowTx", hash: loan?.openBorrowTx, pattern: /^loanK_open_borrow(_r\d+)?$/ },
     { path: "loanK.settleTx", hash: asString(loan?.settleTx) || undefined, pattern: /^loanK_settle$/ },
     { path: "loanK.claimTx", hash: loan?.claimTx, pattern: /^loanK_claim$/ },
   ];
@@ -702,7 +849,8 @@ export async function verifyKeeperLoanStory(ctx: KeeperStoryContext): Promise<vo
     );
   }
 
-  // 6. Ledger and timestamp order, including closing at or after the due time.
+  // 6. Ledger and timestamp order, including closing at the due time or shortly after.
+  let secondsAfterDue: number | null = null;
   {
     const problems: string[] = [];
     if (!openData || !borrowData || !settleData || !claimData) {
@@ -724,6 +872,17 @@ export async function verifyKeeperLoanStory(ctx: KeeperStoryContext): Promise<vo
         }
         if (settleTime < openMaturity) {
           problems.push(`settle receipt time ${settleData.receipt.createdAt} before maturity ${openMaturity}`);
+        }
+        secondsAfterDue = settleTime - openMaturity;
+        if (secondsAfterDue > SETTLE_LIMIT_SECONDS) {
+          problems.push(
+            `closed ${secondsAfterDue} seconds after the due time, limit ${SETTLE_LIMIT_SECONDS}`,
+          );
+        }
+        if (parseInteger(loan?.secondsAfterDue) !== secondsAfterDue) {
+          problems.push(
+            `recorded secondsAfterDue ${String(loan?.secondsAfterDue)} != receipt ${secondsAfterDue}`,
+          );
         }
       }
       if (openData.receipt.ledger > borrowData.receipt.ledger) {
@@ -757,7 +916,7 @@ export async function verifyKeeperLoanStory(ctx: KeeperStoryContext): Promise<vo
       problems.length === 0,
       "archived",
       problems.length === 0
-        ? `open and draw are before maturity ${String(openMaturity)}; closing receipt time ${settleData?.receipt.createdAt} is at or after maturity; ledger order open <= draw < close < claim`
+        ? `open and draw are before maturity ${String(openMaturity)}; closed ${String(secondsAfterDue)} seconds after the due time (limit ${SETTLE_LIMIT_SECONDS}), receipt time ${settleData?.receipt.createdAt}; ledger order open <= draw < close < claim`
         : problems.join("; "),
     );
   }
@@ -775,6 +934,12 @@ export async function verifyKeeperLoanStory(ctx: KeeperStoryContext): Promise<vo
     } else {
       if (settleData.source !== keeper) {
         problems.push(`settle tx source ${String(settleData.source)} != keeper ${String(keeper)}`);
+      }
+      if (
+        !validAccount(keeper) ||
+        !signedBy(settleData.receipt.envelopeXdr ?? "", ctx.networkPassphrase, keeper)
+      ) {
+        problems.push(`settle transaction has no valid signature of keeper ${String(keeper)}`);
       }
       if (loan?.settleSource !== undefined && loan.settleSource !== keeper) {
         problems.push(`recorded settleSource ${String(loan.settleSource)} != keeper ${String(keeper)}`);
@@ -814,7 +979,7 @@ export async function verifyKeeperLoanStory(ctx: KeeperStoryContext): Promise<vo
       problems.length === 0,
       "archived",
       problems.length === 0
-        ? `settle receipt source and caller are keeper ${String(keeper)} with max_topup 0 and no keeper USDC transfer`
+        ? `settle receipt source, signature and caller are keeper ${String(keeper)} with max_topup 0 and no keeper USDC transfer`
         : problems.join("; "),
     );
   }
@@ -981,15 +1146,169 @@ export async function verifyKeeperLoanStory(ctx: KeeperStoryContext): Promise<vo
         : problems.slice(0, 8).join("; "),
     );
   }
+
+  // 12. The saved receipts of loan K carry the events their results commit to.
+  const loanReceipts = expectedTxLabels(record).map((entry) => ({
+    name: entry.path,
+    hash: entry.hash,
+    receipt: entry.hash ? ctx.receipts.get(entry.hash) : undefined,
+  }));
+  {
+    const problems = loanReceipts.flatMap(({ name, receipt }) => {
+      const problem = receipt ? receiptContentsProblem(receipt) : "receipt missing";
+      return problem ? [`${name}: ${problem}`] : [];
+    });
+    add(
+      "receipt_contents",
+      problems.length === 0,
+      "archived",
+      problems.length === 0
+        ? `events and return values of ${loanReceipts.length} loan K receipts match the hash in their transaction results`
+        : problems.join("; "),
+    );
+  }
+
+  // 13. The same receipts, read again from Horizon and the RPC.
+  if (ctx.offline) {
+    add(
+      "receipts_match_chain",
+      true,
+      "unavailable",
+      "receipts not checked against the chain; run without --offline",
+      true,
+    );
+  } else {
+    const problems: string[] = [];
+    let expired = 0;
+    for (const { name, hash, receipt } of loanReceipts) {
+      if (!hash || !receipt) {
+        problems.push(`${name}: receipt missing`);
+        continue;
+      }
+      const horizon = await ctx.deps.readHorizonTransaction?.(hash);
+      if (horizon?.status !== "found") {
+        problems.push(`${name}: Horizon lookup ${horizon?.status ?? "not configured"}`);
+      } else if (horizon.envelopeXdr !== receipt.envelopeXdr || horizon.resultXdr !== receipt.resultXdr) {
+        problems.push(`${name}: saved envelope or result differs from Horizon`);
+      }
+      const chain = await ctx.deps.readChainMeta?.(hash);
+      if (chain?.status === "found") {
+        if (comparableMeta(chain.resultMetaXdr) !== comparableMeta(receipt.resultMetaXdr ?? "")) {
+          problems.push(`${name}: saved metadata differs from the RPC`);
+        }
+      } else if (chain?.status === "not_found" && receipt.ledger < chain.oldestLedger) {
+        expired += 1;
+      } else {
+        problems.push(
+          `${name}: RPC lookup ${chain?.status === "unreachable" ? chain.error : (chain?.status ?? "not configured")}`,
+        );
+      }
+    }
+    add(
+      "receipts_match_chain",
+      problems.length === 0,
+      "live",
+      problems.length === 0
+        ? `envelopes, signatures and results of ${loanReceipts.length} loan K receipts equal Horizon's` +
+            (expired === 0
+              ? "; their full metadata equals the RPC's"
+              : `; the RPC no longer keeps ${expired} of them, so the storage changes of ${expired} rest on the saved receipts`)
+        : problems.join("; "),
+    );
+  }
+
+  // 14. Every contract address is the one this repository publishes for the market.
+  {
+    const published = ctx.deps.publishedMarket;
+    if (published === undefined && record.network === "local") {
+      add("published_market", true, "archived", "local network; there is no published market to compare with");
+    } else {
+      const expected = published?.contracts ?? {};
+      const names = [
+        "pool", "oracle", "gated", "usdc", "note", "cover", "governor", "backstop", "issuerController",
+      ];
+      const problems = published
+        ? names
+            .filter((name) => !validContract(expected[name]) || contracts[name] !== expected[name])
+            .map((name) => `${name} is ${String(contracts[name])}, published ${String(expected[name])}`)
+        : ["deployments/fresh.json is missing"];
+      add(
+        "published_market",
+        problems.length === 0,
+        "archived",
+        problems.length === 0
+          ? `all ${names.length} contract addresses equal the market file committed in this repository`
+          : problems.join("; "),
+      );
+    }
+  }
+
+  // 15. From opening to claim the keeper's account sent the closing and nothing else.
+  if (ctx.offline) {
+    add("keeper_history", true, "unavailable", "the keeper account's history needs a live read", true);
+  } else {
+    let ok = false;
+    let detail = "opening or claim receipt missing, or no account history reader";
+    if (openData && claimData && validAccount(keeper) && ctx.deps.readAccountTransactions) {
+      const first = openData.receipt.ledger;
+      const last = claimData.receipt.ledger;
+      try {
+        const sent = (await ctx.deps.readAccountTransactions(keeper)).filter((tx) => tx.source === keeper);
+        const during = sent.filter((tx) => tx.ledger >= first && tx.ledger <= last);
+        ok = during.length === 1 && during[0].hash === loan?.settleTx;
+        detail = `from loan K's opening (ledger ${first}) to the buyer's claim (ledger ${last}) the keeper's account sent ${during.length} successful transaction(s): ${during.map((tx) => tx.hash).join(",") || "none"}; ${sent.filter((tx) => tx.ledger < first).length} before, ${sent.filter((tx) => tx.ledger > last).length} after`;
+      } catch (error) {
+        detail = `the keeper account's history is unavailable: ${errorMessage(error)}`;
+      }
+    }
+    add("keeper_history", ok, "live", detail);
+  }
+
+  // 16. The keeper's own log names the closing transaction. This is the operator's file, not chain proof.
+  {
+    const log = ctx.deps.readKeeperLog?.() ?? null;
+    const problems: string[] = [];
+    if (log === null) {
+      problems.push("keeper/keeper.log is missing from the run folder");
+    } else {
+      const sha256 = createHash("sha256").update(log).digest("hex");
+      if (record.keeper?.logSha256 !== sha256) {
+        problems.push(`recorded logSha256 ${String(record.keeper?.logSha256)} != ${sha256}`);
+      }
+      const results = log.split("\n").filter((line) => line.includes("result action="));
+      const closing = results.filter(
+        (line) =>
+          line.includes(`result action=settle escrow=${String(escrow)} tx=${String(loan?.settleTx)} `) &&
+          line.trimEnd().endsWith("status=SUCCESS"),
+      );
+      if (closing.length !== 1) {
+        problems.push(`${closing.length} log lines record the keeper sending ${String(loan?.settleTx)}`);
+      }
+      const others = results.filter((line) => line.includes("status=SUCCESS")).length - closing.length;
+      if (others !== 0) problems.push(`the log records ${others} other sent transaction(s)`);
+    }
+    add(
+      "keeper_log",
+      problems.length === 0,
+      "archived",
+      problems.length === 0
+        ? `the keeper's log records it sending ${String(loan?.settleTx)} and nothing else; the log is the operator's own file, and the chain proves only which key signed`
+        : problems.join("; "),
+    );
+  }
 }
 
 const USAGE = `Usage: verify-keeper-loan [--network local|testnet] [--market fresh] [--run <id>] [--runs-dir <path>] [--expected-revision <commit>] [--rpc-url <url>] [--horizon-url <url>] [--offline] [--json]
 
 Read-only verification of a Perihelion keeper-loan run record. Checks from
-receipts that Loan K opened, drew its reserve, matured, was settled after its
-due time by the keeper account as transaction source, repaid lenders in full,
-returned the buyer's shares and change, and that the keeper account did nothing
-else on the market.`;
+receipts that Loan K opened, was drawn, was settled at most ${SETTLE_LIMIT_SECONDS} seconds after its
+due time in a transaction the keeper's account signed and sent, repaid lenders
+in full and returned the buyer's shares and change. The keeper's log must record
+that transaction, and on testnet every contract must be the one in
+deployments/fresh.json. Without --offline it also compares the receipts with the
+chain and checks that the keeper's account sent nothing else between the opening
+and the buyer's claim. It proves which key signed, not that nobody pressed
+anything.`;
 
 export async function runKeeperVerifyCli(
   argv: readonly string[],
@@ -1038,6 +1357,19 @@ export async function runKeeperVerifyCli(
     horizonUrl: options.horizonUrl,
   });
   deps.releaseWasmHashes = readReleaseWasmHashes(manifestPath);
+  const logPath = path.join(options.runsDir, selected.run, "keeper", "keeper.log");
+  deps.readKeeperLog = () => (existsSync(logPath) ? readFileSync(logPath, "utf8") : null);
+  if (record.network === "testnet") {
+    const marketPath = path.join(repoRoot, "deployments", "fresh.json");
+    deps.publishedMarket = existsSync(marketPath)
+      ? (JSON.parse(readFileSync(marketPath, "utf8")) as { contracts?: Record<string, string> })
+      : null;
+  }
+  if (!options.offline) {
+    const { rpcUrl, horizonUrl } = resolveVerifyEndpoints(record.network, options);
+    deps.readChainMeta = (hash) => fetchChainMeta(rpcUrl, hash, fetchImpl);
+    deps.readAccountTransactions = (account) => fetchAccountTransactions(horizonUrl, account, fetchImpl);
+  }
   const { workspace, expected } = resolveExpectedRevision(
     repoRoot,
     manifestPath,

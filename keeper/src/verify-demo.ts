@@ -12,7 +12,12 @@ import {
 import { readCoverRedeemRequest, readLoanSettlementState, type LoanSettlementState } from "./chain.js";
 import { errorMessage } from "./logger.js";
 import { verifyIssuerLoansStory, type IssuerLoansRecord } from "./verify-issuer-loans.js";
-import { verifyKeeperLoanStory, type KeeperLoansRecord } from "./verify-keeper-loan.js";
+import {
+  verifyKeeperLoanStory,
+  type AccountTransaction,
+  type ChainMetaLookup,
+  type KeeperLoansRecord,
+} from "./verify-keeper-loan.js";
 
 export type NetworkName = "local" | "testnet";
 
@@ -637,7 +642,7 @@ export async function fetchRpcTransaction(
 }
 
 export type HorizonLookup =
-  | { status: "found"; ledger: number; createdAt: string }
+  | { status: "found"; ledger: number; createdAt: string; envelopeXdr?: string; resultXdr?: string }
   | { status: "not_found" }
   | { status: "failed" }
   | { status: "unreachable"; error: string };
@@ -681,6 +686,8 @@ export async function fetchHorizonTransaction(
           ledger?: unknown;
           created_at?: unknown;
           successful?: unknown;
+          envelope_xdr?: unknown;
+          result_xdr?: unknown;
         };
         if (payload.successful === false) return { status: "failed" };
         const rawLedger = payload.ledger;
@@ -698,7 +705,13 @@ export async function fetchHorizonTransaction(
         ) {
           return { status: "unreachable", error: "invalid Horizon transaction response" };
         }
-        return { status: "found", ledger, createdAt: payload.created_at };
+        return {
+          status: "found",
+          ledger,
+          createdAt: payload.created_at,
+          ...(typeof payload.envelope_xdr === "string" ? { envelopeXdr: payload.envelope_xdr } : {}),
+          ...(typeof payload.result_xdr === "string" ? { resultXdr: payload.result_xdr } : {}),
+        };
       }
     } catch (error) {
       lastError = errorMessage(error);
@@ -902,6 +915,14 @@ export interface VerifyDeps {
   releaseWasmHashes?: ReleaseWasmHashes | null;
   /** Horizon transaction ledger and close time for a recorded transaction hash. */
   readHorizonTransaction?: (hash: string) => Promise<HorizonLookup>;
+  /** Keeper loan: the RPC's own metadata of a transaction, never the archived copy. */
+  readChainMeta?: (hash: string) => Promise<ChainMetaLookup>;
+  /** Keeper loan: every successful transaction that involves an account, oldest first. */
+  readAccountTransactions?: (account: string) => Promise<AccountTransaction[]>;
+  /** Keeper loan: the text of the run's keeper log, or null when it is missing. */
+  readKeeperLog?: () => string | null;
+  /** Keeper loan: the committed market file; undefined on a local network, null when missing. */
+  publishedMarket?: { contracts?: Record<string, string> } | null;
   readLiveSettlementState?: (record: RunRecord, escrow: string) => Promise<LoanSettlementState | null>;
   /** Read a pending cover Redeem(holder) entry, or null when none is stored. */
   readPendingRedeemRequest?: (
