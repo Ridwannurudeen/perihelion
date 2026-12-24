@@ -3,7 +3,7 @@
   "product": "Perihelion",
   "sourceRevision": "736143c34f6a1ebdabacee8f4db9c71a932285ce",
   "contractSourceRevision": "736143c34f6a1ebdabacee8f4db9c71a932285ce",
-  "demoSourceRevision": null,
+  "demoSourceRevision": "955b40ad7505bc826887725226cd4a7ed6727292",
   "notes": "Template hashes are the deterministic current-source builds checked by `make verify`. A deployedWasmHash is recorded only where an on-chain executable or recorded evidence established it; null means not deployed or not established.",
   "templates": {
     "coveredEscrow": {
