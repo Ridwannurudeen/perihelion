@@ -225,6 +225,17 @@ isolation_tests() {
   else
     fail "refuses the older pool state (rc=$rc): $out"
   fi
+  # The live covered market's record is not in every checkout, so these are listed in the script.
+  local pair missed=0
+  for pair in POOL=CDVSLKISHJWSBZKEPQKSHKDLJK2XLSY5QADSTGU4KUH2Y53ZPKFYMOIM \
+    ORACLE=CBMMXIDYONFECGNQT2UQSXD6E77GZM34MUHGHZJCZCOX37GT66EVZVVW \
+    SBY_SRC_TEST=CBMMXIDYONFECGNQT2UQSXD6E77GZM34MUHGHZJCZCOX37GT66EVZVVW; do
+    printf 'SBY_NETWORK_MARK=testnet\n%s\n' "$pair" >"$dir/standby.env"
+    out=$(NETWORK=testnet SBY_STATE_DIR="$dir" bash -c 'source "$1/scripts/standby/standby-lib.sh"; standby_load_state; standby_guard_state' _ "$ROOT" 2>&1) || true
+    grep -qF "${pair#*=} belongs to another market" <<<"$out" || { missed=1; echo "accepted $pair: $out"; }
+  done
+  rm -f "$dir/standby.env"
+  if [ "$missed" = 0 ]; then pass "refuses the live market's pool and price feed"; else fail "the live market's pool or price feed is accepted"; fi
   printf 'SBY_NETWORK_MARK=testnet\n' >"$dir/standby.local.env"
   out=$(NETWORK=local SBY_STATE_DIR="$dir" bash -c 'source "$1/scripts/standby/standby-lib.sh"' _ "$ROOT" 2>&1)
   rc=$?
@@ -1558,7 +1569,7 @@ own_record_test() (
   source "$HERE/standby-lib.sh"
   ROOT=$1
   got=$(standby_forbidden_addresses) || exit 1
-  [ "$got" = "$other" ] || { echo "guarded: $got"; exit 1; }
+  grep -qx "$other" <<<"$got" && ! grep -qx "$own" <<<"$got" || { echo "guarded: $got"; exit 1; }
 )
 
 # The lifetime stage reads the setup and the loans, and leaves the setup list alone.

@@ -458,7 +458,20 @@ for pattern in ("deployments/runs*/testnet-*/run.json", "scripts/testnet/*.env",
     files.extend(glob.glob(os.path.join(root, pattern)))
 # This market's own records are not another market's.
 files = [path for path in files if os.sep + "runs-standby" + os.sep not in path]
-found = set()
+# The live covered market of 23 December 2026. Its record is not in every
+# checkout, so its shared contracts are named here as well.
+found = {
+    "CDVSLKISHJWSBZKEPQKSHKDLJK2XLSY5QADSTGU4KUH2Y53ZPKFYMOIM",  # pool
+    "CBMMXIDYONFECGNQT2UQSXD6E77GZM34MUHGHZJCZCOX37GT66EVZVVW",  # price feed
+    "CAW4H4N7V3JC45B26DEBABRNAWIUCG3OXKZK4FTXIOJ7WHXON2PNAWC6",  # USDC
+    "CCJ3W7CY7BMTX2O2PGPZ7QSCHVDXLOX2R3ARU5SOAAIHIEEQZBM2HZNN",  # BLND
+    "CB4LNCDG27R7LPY3KG5O6I4BCKBEJGVUY2U7IVRXDLF5NSE5JYY356EY",  # shares
+    "CBEJCDQVC7FQVZ63WU5ROE56KG2E7ZS7Y257K4UXCGQO3LBSCD2YW5SA",  # issuer controller
+    "CASF6XZPUJKEO5L3EMRSY5TXKDRG7X6QZUBIMW7MINOUAHG5SSXNVFTZ",  # comet
+    "CCFUH6S7GC7XBZPXXQAILESFNM3V5TOLNOTTHQ6EGNCOJRBN6NQIL4DP",  # emitter
+    "CC4AQL72G35X5ZRWGG2Z5RC3BXRQIIJAWY2BMOWXWJGGFZ6VV5LT2ADD",  # backstop
+    "CC5YG76JZSOG4J64OUWGDMSFZCZD6PTHYJGHTXWDV7QM2NU7HUJJUAU6",  # pool factory
+}
 for path in sorted(set(files)):
     if not os.path.isfile(path):
         continue
