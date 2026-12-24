@@ -10,7 +10,7 @@ const outcomes = [
     "Closed during an auction, or frozen",
     "about 10",
     "1,000",
-    "About 150 ahead with shares at 1.00, 50 ahead at 0.90",
+    "On paper, at the mock price: about 150 ahead with shares at 1.00, 50 ahead at 0.90",
   ],
   ["Taken back", "about 10", "0", "About 850 down"],
 ] as const;
@@ -68,9 +68,9 @@ export default function Economics({
         </table>
         <p>
           If a bidder takes part in the auction, the buyer gets fewer shares or
-          none. Frozen shares arrive only after the issuer lifts the freeze. The
-          results leave out the cost of tying up the cash, and a real sale price
-          could differ.
+          none. Frozen shares arrive only after the issuer lifts the freeze. No
+          share was sold, and a real sale price could differ. The results leave
+          out the cost of tying up the cash.
         </p>
         <p id="borrower-yearly-cost">
           For the borrower, a fee of {PAID_EXAMPLE.rate} on {PAID_EXAMPLE.reserve}{" "}

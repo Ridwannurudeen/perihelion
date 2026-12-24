@@ -391,6 +391,9 @@ describe("loan evidence screen", () => {
     expect(other).not.toContain("loan-paid-table");
     const shown = decode(render(paidFixture, "paid"));
     expect(shown).toMatch(/href="\/app\?loan=paid"[^>]*aria-current="page"/);
+    expect(shown).toContain(
+      "The fee a paid buyer earned, and the cash it lost when the shares were taken back.</h1>",
+    );
     expect(shown).toContain("The lenders were repaid in full.");
     expect(shown).toContain(
       "A buyer locked 860 test USDC in each loan. The borrower paid 0.14 USDC for one day each time.",
@@ -410,9 +413,10 @@ describe("loan evidence screen", () => {
     expect(html).toContain("-849.86 USDC, +1,000 GATED");
     expect(html).toContain('data-label="Fee">0.14 USDC for 1 day</td>');
     expect(html).toContain(
-      "On the loan closed during an auction, the buyer is ahead by about 50 USDC with shares at 0.90 and ahead by about 150 USDC with shares at 1.00. After a take-back, the buyer is down by about 850 USDC.",
+      "On the loan closed during an auction, nobody bid, so the buyer got all 1,000 shares. On paper, at the mock price, it is ahead by about 50 USDC with shares at 0.90 and ahead by about 150 USDC with shares at 1.00. No share was sold. After a take-back, the buyer is down by about 850 USDC.",
     );
     expect(html).toContain("Full paid figures, seven decimals");
+    expect(html).toContain("On paper, at a mock share price of 0.90 (");
     expect(html).toContain("0.1413699 USDC");
     expect(html).toContain("24 Dec 2026, 09:32:19 UTC");
   });

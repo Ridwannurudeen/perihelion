@@ -13,6 +13,8 @@ describe("economics page", () => {
     expect(html).toContain("0.14 USDC for one day, 4.24 USDC for 30 days");
     expect(html).toContain("51.60 USDC a year, about 6.1% of the loan");
     expect(html).toContain("About 850 down");
+    expect(html).toContain("On paper, at the mock price: about 150 ahead with shares at 1.00, 50 ahead at 0.90");
+    expect(html).toMatch(/No\s+share was sold, and a real sale price could differ\./);
     expect(html).toContain('id="borrower-yearly-cost"');
     expect(html).toContain("No outside audit; AI agents reviewed earlier code.");
     expect(html).toContain("own interest is far below a real one");

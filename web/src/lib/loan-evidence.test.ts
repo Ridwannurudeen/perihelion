@@ -804,6 +804,9 @@ describe("loan evidence parser", () => {
       ["invented price source", ({ loans }) => {
         loans.frozen.valuations[0]!.when = "real market price on Stellar mainnet";
       }, /frozen\.valuations\[0\]\.when must be "after the unfreeze"/],
+      ["auction loan where the buyer got only part of the shares", ({ loans: { liquidated } }) => {
+        move(liquidated, "buyer", "issuer", "100", "GATED");
+      }, /liquidated.*the buyer must hold the shares/],
       ["bidder takes the shares", ({ loans: { liquidated } }) => {
         liquidated.net.bidder = { label: "Bidder", amounts: { USDC: "0", GATED: "0" } };
         move(liquidated, "bidder", "buyer", "849.8586404");

@@ -58,8 +58,9 @@ inputs as:
 `loans` has exactly the four endings `repaid`, `liquidated`, `frozen` and
 `clawback`. The paid buyer run maps its four records as Q1 = `repaid`,
 Q2 = `liquidated`, Q3 = `frozen`, Q4 = `clawback`. All four must be present.
-`liquidated` is only the key. No bidder took part in Q2: the loan was closed from
-the buyer's cash while its liquidation auction was open. The page calls it
+`liquidated` is only the key. Nobody bid on Q2: the loan was closed from
+the buyer's cash while its liquidation auction was open. The parser holds the
+file to that: the buyer must pay the whole debt and get every share. The page calls it
 "Closed during an auction".
 
 Each ending has exactly these fields:
@@ -259,6 +260,7 @@ lower), anyone can start an auction and then close the loan. Unless a bidder
 takes them first, the buyer gets all the shares for the debt.", and this
 summary from the `valuations`:
 
-> On the loan closed during an auction, the buyer is ahead by about 50 USDC with
-> shares at 0.90 and ahead by about 150 USDC with shares at 1.00. After a
+> On the loan closed during an auction, nobody bid, so the buyer got all 1,000
+> shares. On paper, at the mock price, it is ahead by about 50 USDC with shares at
+> 0.90 and ahead by about 150 USDC with shares at 1.00. No share was sold. After a
 > take-back, the buyer is down by about 850 USDC.

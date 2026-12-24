@@ -33,7 +33,11 @@ const TAB_ORDER: readonly LoanEnding[] = [
   "clawback",
 ];
 
-/** The paid loan of this kind had no bidder: it was closed while the auction was open. */
+/**
+ * Nobody bid on the paid loan of this kind: it was closed while the auction was
+ * open. The parser refuses the file unless the buyer paid the whole debt and got
+ * every share, which a bid would have changed.
+ */
 const PAID_ENDING_LABELS: Record<LoanEnding, string> = {
   ...ENDING_LABELS,
   liquidated: "Closed during an auction",
@@ -694,6 +698,7 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
   if (!quoteLoans) return null;
   const parties: PartyKey[] = ["borrower", "buyer", "lenders", "issuer"];
   const orderedUnits: TokenUnit[] = ["USDC", "GATED"];
+  const auctionShares = short(netOf(quoteLoans.loans.liquidated, "buyer", "GATED"));
   const clawbackNet = netOf(quoteLoans.loans.clawback, "buyer", "USDC");
   const clawbackFee = quoteLoans.loans.clawback.fee.amount;
   const terms = quoteLoans.terms;
@@ -726,7 +731,7 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
   return (
     <article className="loan-panel loan-paid" aria-labelledby="loan-headline">
       <div className="loan-intro">
-        <h1 id="loan-headline">What a paid buyer earned and lost.</h1>
+        <h1 id="loan-headline">The fee a paid buyer earned, and the cash it lost when the shares were taken back.</h1>
         <p className="loan-why">
           One buyer locked the reserve for each loan and was paid a fee. The fee
           is paid in full when the loan opens and is not refunded if the borrower
@@ -808,12 +813,12 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
         The buyer's cash is locked from the quote until the first payout, so for
         longer than the loan is open.{" "}
         {quoteLoans.loans.liquidated.valuations.length > 0
-          ? `On the loan closed during an auction, the buyer is ${quoteLoans.loans.liquidated.valuations
+          ? `On the loan closed during an auction, nobody bid, so the buyer got all ${auctionShares} shares. On paper, at the mock price, it is ${quoteLoans.loans.liquidated.valuations
               .map(
                 ({ sharePrice: price, values }) =>
                   `${position(values.buyer ?? "0")} with shares at ${price}`,
               )
-              .join(" and ")}. `
+              .join(" and ")}. No share was sold. `
           : null}
         After a take-back, the buyer is {position(clawbackNet)}.
       </p>
@@ -878,7 +883,7 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
               </ul>
               {loan.valuations.map((valuation) => (
                 <p key={`${ending}-${valuation.sharePrice}`}>
-                  At a share price of {valuation.sharePrice} ({valuation.when}, set in{" "}
+                  On paper, at a mock share price of {valuation.sharePrice} ({valuation.when}, set in{" "}
                   <PaidTransaction evidence={evidence} txHash={valuation.priceTx} what="price" />):{" "}
                   {parties
                     .map(
