@@ -808,6 +808,10 @@ case "$*" in
   *"tx decode"*) printf '{"tx":{"tx":{"operations":[{"body":{"invoke_host_function":{"auth":[]}}}]}}}\n' ;;
   "events "*) echo "No events" ;;
   *get_auction*) echo "error: client error (SendRequest)" >&2; exit 1 ;;
+  *"--send=yes"*)
+    printf 'Simulating transaction\nSigning transaction: 2d0e\nSending transaction\nerror: transaction submission timeout\n' >&2
+    exit 1
+    ;;
   *) echo "unexpected fake stellar call: $*" >&2; exit 9 ;;
 esac
 EOF
@@ -964,6 +968,13 @@ check("watch alarms when the pool cannot free enough to repay a loan",
       p.sent == [] and "watch ALARM" in logs and "USDC" in logs, logs)
 result, logs = run(Pass())
 check("watch raises no alarm on a quiet pass", result.get("alarms") == [] and "ALARM" not in logs, logs)
+
+try:
+    chain.send("escrow", escrow, "leave_blend", ["--debtor", admin])
+    sent_error = ""
+except watch.ChainError as error:
+    sent_error = str(error)
+check("a failed send reports the error, not only its progress lines", "submission timeout" in sent_error, sent_error)
 
 tries = []
 real_run = chain._run

@@ -181,7 +181,7 @@ class Chain:
         result = self._run(cmd)
         if result.returncode != 0:
             err = (result.stderr or result.stdout or "").strip()
-            raise ChainError("send", " ".join(err.splitlines()[:3])[:300])
+            raise ChainError("send", " ".join(err.splitlines()[-3:])[-300:])
         return (result.stdout or "").strip()
 
 
