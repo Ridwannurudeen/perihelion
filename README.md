@@ -14,13 +14,13 @@ These are local tests. The 307-test suite runs against Blend's own contract file
 |---|---|
 | Frozen: an unrelated account closes our loan, and the buyer's cash repays the whole debt | `experiment_a_frozen_escrow_settlement_and_recovery` |
 | Taken back: once due, an unrelated account closes the loan from the buyer's cash, and another borrower's open loan is untouched | `stranger_closes_taken_back_loan_when_due_and_other_open_loan_is_untouched` |
-| Frozen: the same call fails on our comparison loan, which has the same cash locked but raw shares inside Blend | `experiment_a_frozen_escrow_settlement_and_recovery` |
+| Frozen: the same call fails on our comparison loan, which has the same cash locked but puts the shares themselves inside Blend | `experiment_a_frozen_escrow_settlement_and_recovery` |
 | The buyer can cancel before the loan opens, but not after | `buyer_can_cancel_funded_escrow` |
 | A liquidator without the issuer's approval never gets the shares | `outsider_fill_cannot_take_note_or_gated` |
 
 The market is live on public Stellar testnet since 23 December 2026: [addresses and setup transactions](docs/testnet/covered-market.md). No covered loan has run yet.
 
-The comparison loan's call failed because it also takes the shares out. [Repaying alone clears its debt, even in a freeze](SECURITY.md#raw-shares-with-the-same-cash).
+The comparison loan's call failed because it also takes the shares out. [Repaying alone clears its debt, even in a freeze](SECURITY.md#raw-shares-with-the-same-cash). So why use ours? Because that loan keeps its shares in Blend: the issuer must approve the pool, and a take-back can fall on another borrower. In ours the issuer never approves the pool, and taking back one loan's shares leaves the other loans alone.
 
 ## Who needs it, and what is new
 
@@ -28,7 +28,11 @@ The comparison loan's call failed because it also takes the shares out. [Repayin
 
 In October 2026 only $4.2 million of $3.56 billion in real-world assets on Stellar, about 0.1%, was lending collateral ([RedStone](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/)).
 
-In our example the buyer, a dealer allowed to hold the shares, locks 860 USDC behind an 850 USDC loan for 30 days and is paid 4.24. If the loan is not repaid, it can collect 1,000 shares for about 850 USDC, unless outside bidders took some.
+**Why would a buyer lock cash?** The buyer is a dealer already allowed to hold the shares. It could be the issuer's own.
+
+- **What it earns.** In our example it locks 860 USDC behind an 850 USDC loan for 30 days and is paid 4.24 at the start. If the loan is not repaid, it can also collect 1,000 shares for about 850 USDC, unless outside bidders took some.
+- **When it should not.** For the fee alone. Lending the same cash at 5%, our example rate, earns only 0.71 USDC less, and one take-back costs as much as about 200 such fees. A dealer that does not want the shares should [simply lend](docs/pilot.md#2-reserve-provider-decision-sheet).
+- **Who would use it first.** A company that holds WTGX and needs USDC after the fund's 3:30 p.m. cut-off, when the fund's dealer has paused trading, the position is too large for it, or the company does not want to sell. We have [not yet confirmed](docs/pilot.md#1-a-wtgx-treasury-after-the-daily-cut-off) with a holder how often that happens.
 
 **What is new is three things together: the loan works on unchanged Blend, the issuer never approves the pool, and a take-back spares the other loans.** The price is capital: at least one USDC stays locked for every USDC borrowed. The closest projects we found:
 
@@ -43,8 +47,8 @@ Our search, not exhaustive, found [no other Blend market that does all three](do
 Four contracts are the product. The [optional parts](docs/reference.md#contracts) are separate.
 
 - [`covered-escrow`](contracts/covered-escrow/src/lib.rs) holds one loan: the buyer's USDC, the shares and the Blend debt.
-- [`cover`](contracts/cover/src/lib.rs) creates the escrows and issues NOTE.
-- [`note`](contracts/note/src/lib.rs) is the receipt Blend takes as collateral. Only registered holders can withdraw it.
+- [`cover`](contracts/cover/src/lib.rs) creates the escrows and issues NOTE, a receipt for the shares in them.
+- [`note`](contracts/note/src/lib.rs) is that receipt. Blend takes it as collateral, never the shares. Only registered holders can withdraw it.
 - [`pool-governor`](contracts/pool-governor/src/lib.rs) is the pool's admin. Its owner cannot push a live loan into liquidation through settings.
 
 ### A short tour of `covered-escrow`
@@ -54,7 +58,7 @@ Four contracts are the product. The [optional parts](docs/reference.md#contracts
 `settle` closes the loan from the buyer's cash:
 
 1. **The normal way.** The whole Blend debt is repaid. The buyer pays up to its share: all its cash, if no bidder took collateral. The caller adds what is missing, up to a limit it signed.
-2. **After a late partial liquidation.** A bidder has taken part of the collateral, and the debt left is more than the buyer's share. The cover takes the rest. The buyer pays at most its share, and Blend's backstop takes the remaining debt. The file's opening comment has the conditions.
+2. **After a late partial liquidation.** A bidder has taken part of the collateral, and the debt left is more than the buyer's share. The `cover` contract takes the rest. The buyer pays at most its share, and Blend's backstop takes the remaining debt. The file's opening comment has the conditions.
 
 Both must leave nothing in Blend. Neither needs the shares to move, so a freeze cannot stop them. The buyer collects later with `claim`.
 
@@ -75,9 +79,9 @@ make test     # every contract and gate test
 
 - Testnet only, with test assets, a mock price and our accounts. No real issuer, buyer or lender has joined.
 - No outside or human audit. AI agents reviewed the code on 19 December 2026, and it has changed since. [Not production-ready](SECURITY.md).
-- The issuer must approve our cover once, each loan's escrow, and anyone receiving shares.
+- The issuer must approve our `cover` contract once, each loan's escrow, and anyone receiving shares.
 - A freeze does not close a loan. The borrower can close it at any time. Others can once it is due, in a live auction or free of debt, perhaps adding cash.
-- If Blend's pool is on ice or frozen, a loan in a live auction normally cannot close for about 25 minutes (300 ledgers). Whoever queues half of the backstop for withdrawal, or empties it, can cause this.
+- If Blend pauses new borrowing in the pool (its "on ice" and "frozen" states), a loan in a live auction normally cannot close for about 25 minutes (300 ledgers). Whoever queues half of the backstop for withdrawal, or empties it, can cause this.
 - If the shares are taken back, the buyer loses the cash that closed the loan. Liquidators can lose too.
 - Lenders are not fully protected. A late auction fill can cost Blend's backstop the whole loan. A stranger with USDC, or NOTE from a liquidation, can default on purpose, empty the backstop, which cannot be refilled, and take part of the lenders' money. New loans then stop; open covered loans still close. Our keeper does not prevent this. [Details and tests](SECURITY.md#operational-and-issuer-limits).
 - No guaranteed price, return or share delivery, and no production price guard. The market cannot use USDC in existing Blend pools.
