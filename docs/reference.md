@@ -236,7 +236,7 @@ NETWORK=local bash scripts/sandbox/check.sh
 
 The first command sends no transaction; part of it reads public testnet. The second runs the lifetime stage and the lifetime check against a stand-in network on this computer. The third starts its own local Stellar container on port 8031, deploys the sandbox market and writes a local market file that git ignores. The fourth only reads that market. Two longer tests use containers of their own: `scripts/sandbox/test-deploy.sh` stops the deployment after every stage and resumes it, and `scripts/sandbox/test-recovery.sh` covers refused sends, lost replies, expired transactions and dropped connections. For the page's browser test, see [web/README.md](../web/README.md#sandbox-page-browser-test).
 
-The deployment extends every ledger entry the sandbox uses to 180 days, reads each one back and only then marks that step done. If some are short, it names them, and the same command extends only those. `check.sh` fails when the shortest lifetime is below 150 days, so it passes for the first 30 days after the extension. Later, name a lower limit in whole days:
+The deployment extends its contracts, their code and every lasting entry that its trial loans used to 180 days, reads each one back and only then marks that step done. If some are short, it names them, and the same command extends only those. `check.sh` fails when the shortest lifetime is below 150 days, so it passes for the first 30 days after the extension. Later, name a lower limit in whole days:
 
 ```bash
 SBX_MIN_LIFETIME_DAYS=60 NETWORK=testnet bash scripts/sandbox/check.sh
