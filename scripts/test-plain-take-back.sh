@@ -31,14 +31,17 @@ SCENARIOS=("$@")
 [ "$#" -gt 0 ] || SCENARIOS=(stops straight refused taken)
 
 clean() {
-  local key
+  local key run
+  local -a keys=("$PREFIX"-{admin,whale,gissuer,holder})
   [ "${KEEP:-0}" = 0 ] || { echo "kept $CONTAINER and $LOCAL_STATE_DIR"; return 0; }
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   stellar network rm "$LOCAL_NETWORK_NAME" >/dev/null 2>&1 || true
   # Only the keys of this local network: the four of the pool and the runs' own.
-  for key in "$PREFIX"-{admin,whale,gissuer,holder} $(cat "$LOCAL_STATE_DIR/run-keys" 2>/dev/null); do
-    stellar keys rm "$key" >/dev/null 2>&1 || true
+  for run in "$PERIHELION_RUNS_DIR"/local-*/; do
+    run=$(basename "$run")
+    keys+=("tplain-${run#local-}-borrower" "tplain-${run#local-}-closer")
   done
+  for key in "${keys[@]}"; do stellar keys rm --force "$key" >/dev/null 2>&1 || true; done
   rm -rf "$LOCAL_STATE_DIR"
 }
 trap clean EXIT
@@ -83,11 +86,6 @@ ADMIN_KEY=$PREFIX-admin
 fail() { echo "FAIL: $*" >&2; exit 1; }
 start_run() { bash "$SCRIPTS/plain-take-back.sh"; }
 newest() { ls -d "$PERIHELION_RUNS_DIR"/local-*/ | sort | tail -n1; }
-remember_keys() {
-  local run
-  run=$(basename "$(newest)")
-  printf 'tplain-%s-borrower\ntplain-%s-closer\n' "${run#local-}" "${run#local-}" >>"$LOCAL_STATE_DIR/run-keys"
-}
 ready() { CHECK_ONLY=1 start_run | grep -q '^READY' || fail "the pool is not in order after $1"; }
 
 # sent_twice FOLDER: every transaction of the two new accounts must be in the
@@ -144,20 +142,17 @@ for scenario in "${SCENARIOS[@]}"; do
           grep -q "Run the same command again\|run the same command again\|not resubmitting" "$LOCAL_STATE_DIR/out.log" || { cat "$LOCAL_STATE_DIR/out.log" >&2; fail "the run ended with exit code $rc"; }
         fi
       done
-      remember_keys
       cat "$LOCAL_STATE_DIR/out.log"
       sent_twice "$(newest)"
       echo "finished after $kills stops"
       ;;
     straight)
       start_run
-      remember_keys
       sent_twice "$(newest)"
       ready straight
       ;;
     refused | taken)
       until_text 'starts Blend'
-      remember_keys
       run=$(basename "$(newest)")
       closer="tplain-${run#local-}-closer"
       if [ "$scenario" = refused ]; then
