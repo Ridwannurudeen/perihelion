@@ -532,10 +532,11 @@ def next_close(close_at):
 print(f"Timetable ({net}, taken from ledger close {iso(now)}):")
 print("  runs at once: open S1, S2, S3, S4 and S5 through the desk (buyer, borrower and, where set, guarantor sign)")
 print("  runs at once: S1 repay by the borrower then pay_out; S3 issuer clawback then stranger settle (shares missing); S2 issuer freeze")
-print("  runs at once: S5 whale supplies 2000 USDC to the pool, stranger supplies 500 test collateral TCASH and borrows 400 USDC,")
+print("  runs at once: S5 whale supplies 2000 USDC to the pool and 1000 USDC as Blend collateral, stranger supplies 500 test collateral TCASH and borrows 400 USDC,")
 print("    S5 admin drops the TCASH price in the guarded feed from 1.00 to 0.80 (interest alone would take days),")
 print("    S5 holder starts the Blend auction, a third account (admin) calls leave_blend(stranger) after a no-auth simulation,")
-print("    then whale fills the auction within 200 ledgers so no debt is left on the backstop")
+print("    then whale fills the auction for its whole bid after the lot ramps (no debt reaches the backstop)")
+print("  waits: S5 fill from auction block+190 to block+200 (about 190s local, 16m testnet); the whale collateral keeps the fill healthy before the bid decays")
 s2_close = now + s2_due + s2_grace
 print(f"  waits: S2 stranger settle at {iso(s2_close + settle_margin)} ({rel(s2_close + settle_margin)}), after due+grace {s2_due}+{s2_grace}s")
 print(f"  waits: S2 finish after its deadline {iso(s2_close + s2_deliver + finish_margin)} ({rel(s2_close + s2_deliver + finish_margin)}), deliver_within {s2_deliver}s")

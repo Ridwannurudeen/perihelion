@@ -779,6 +779,28 @@ EOF
 
 expect "feed rule refusals and acceptances" feed_refusal_tests
 mkdir -p "$TEST_ROOT/isolation"
+s5_fill_window_tests() {
+  python3 - "$HERE" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import verify
+failures = []
+for elapsed, should_fail in [(9, True), (189, True), (190, False), (199, False), (200, False), (201, True)]:
+    err = verify.s5_fill_window_error(elapsed)
+    if (err is not None) != should_fail:
+        failures.append((elapsed, err))
+if verify.S5_WHALE_COLLATERAL != 1000 * 10_000_000:
+    failures.append(("whale collateral", verify.S5_WHALE_COLLATERAL))
+if "S5_whale_collateral" not in verify.LOAN_GLOBAL_ORDER:
+    failures.append(("order", "S5_whale_collateral missing"))
+elif verify.LOAN_GLOBAL_ORDER.index("S5_whale_collateral") != verify.LOAN_GLOBAL_ORDER.index("S5_lender_supply") + 1:
+    failures.append(("order", "S5_whale_collateral is not after S5_lender_supply"))
+if failures:
+    print(failures)
+    raise SystemExit(1)
+PY
+}
+expect "S5 fill window and whale collateral rules" s5_fill_window_tests
 isolation_tests "$TEST_ROOT/isolation"
 expect "pre-open refusals and watch pass" preopen_and_watch_tests
 expect "simulation trap sends nothing when the exit is closed" simulation_trap_test "$TEST_ROOT/simtrap"

@@ -519,6 +519,17 @@ loan_pay_out() {
 
 # --- S5: the exit from Blend ---------------------------------------------
 
+s5_whale_collateral() {
+  local var=S5_WHALE_COLLATERAL_TX amount=$((1000 * ONE)) rc
+  [ -n "${!var:-}" ] && return 0
+  if resume_prior_tx S5_whale_collateral; then loan_record_simple S5 WHALE_COLLATERAL; echo "S5 whale collateral tx $LAST_TX"; return 0; else rc=$?; [ "$rc" = 1 ] || fail "cannot recover S5_whale_collateral"; fi
+  loan_tx S5_whale_collateral invoke_with_fee_margin "${NET[@]}" --source "$WHALE_KEY" --id "$POOL" -- \
+    submit --from "$WHALE_ADDR" --spender "$WHALE_ADDR" --to "$WHALE_ADDR" \
+    --requests "[{\"request_type\":2,\"address\":\"$USDC\",\"amount\":\"$amount\"}]" >/dev/null || fail "S5_whale_collateral failed"
+  loan_record_simple S5 WHALE_COLLATERAL
+  echo "S5 whale collateral tx $LAST_TX (whale supplied $amount USDC as collateral for the auction fill)"
+}
+
 s5_lender_supply() {
   local var=S5_LENDER_SUPPLY_TX amount=$((2000 * ONE)) rc
   [ -n "${!var:-}" ] && return 0
@@ -636,10 +647,30 @@ print("0" if not pos(d.get("liabilities")) else "debt")')
   echo "S5 leave_blend tx $LAST_TX (admin called leave_blend on stranger ${elapsed} ledgers after the auction; left_owed $left_owed, pool debt zero)"
 }
 
+s5_wait_fill_window() {
+  local auction block now target announced=0
+  auction=$(view "$POOL" get_auction --auction_type 0 --user "$STRANGER_ADDR") || fail "cannot read S5 auction before the fill"
+  block=$(printf '%s' "$auction" | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["block"]))') || fail "cannot read S5 auction block"
+  target=$((block + 191))
+  while :; do
+    now=$(standby_rpc_latest_ledger 2>/dev/null || echo 0)
+    if [[ $now =~ ^[0-9]+$ ]] && [ "$now" -ge "$((block + 200))" ]; then
+      fail "S5 auction reached ledger $now, at or past block+200 $((block + 200)); a full-bid fill is no longer possible"
+    fi
+    if [[ $now =~ ^[0-9]+$ ]] && [ "$now" -ge "$target" ]; then return 0; fi
+    if [ "$announced" = 0 ]; then
+      echo "waiting: S5 auction block $block lot ramp and bid window; fill after ledger $target and by $((block + 200)) (latest $now)"
+      announced=1
+    fi
+    sleep 2
+  done
+}
+
 s5_fill_auction() {
   local var=S5_FILL_AUCTION_TX ledger elapsed pos liab back rc
   [ -n "${!var:-}" ] && return 0
   if resume_prior_tx S5_fill_auction; then loan_record_simple S5 FILL_AUCTION; echo "S5 fill_auction tx $LAST_TX"; return 0; else rc=$?; [ "$rc" = 1 ] || fail "cannot recover S5_fill_auction"; fi
+  s5_wait_fill_window
   if ! ledger=$(standby_rpc_latest_ledger 2>/dev/null); then ledger=$S5_AUCTION_LEDGER; fi
   elapsed=$((ledger - S5_AUCTION_LEDGER - 1))
   if [ "$elapsed" -ge 200 ]; then
@@ -653,6 +684,16 @@ s5_fill_auction() {
     get_auction --auction_type 0 --user "$STRANGER_ADDR" >/dev/null 2>&1; then
     fail "stranger still has a Blend auction after the fill"
   fi
+  pos=$(view "$POOL" get_positions --address "$STRANGER_ADDR") || fail "cannot read stranger positions after fill"
+  liab=$(printf '%s' "$pos" | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+def pos(m):
+    if isinstance(m, dict):
+        return any(int(v)>0 for v in m.values())
+    return False
+print("0" if not pos(d.get("liabilities")) else "debt")')
+  [ "$liab" = 0 ] || fail "stranger still has Blend debt after the auction fill"
   back=$(view "$POOL" get_positions --address "$BACKSTOP") || fail "cannot read backstop positions after fill"
   liab=$(printf '%s' "$back" | python3 -c '
 import json,sys
@@ -668,6 +709,7 @@ print("0" if not pos(d.get("liabilities")) else "debt")')
 
 s5_run_exit_demo() {
   s5_lender_supply
+  s5_whale_collateral
   s5_stranger_supply
   s5_stranger_borrow
   s5_price_drop

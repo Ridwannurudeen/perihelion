@@ -102,15 +102,15 @@ LOAN_STEPS = {
     "S3": ["S3_open", "S3_clawback", "S3_settle", "S3_finish", "S3_pay_out"],
     "S4": ["S4_open", "S4_settle", "S4_next_price", "S4_finish", "S4_pay_out"],
     "S5": [
-        "S5_open", "S5_lender_supply", "S5_stranger_supply", "S5_stranger_borrow",
-        "S5_price_drop", "S5_auction", "S5_leave_blend", "S5_fill_auction",
-        "S5_settle", "S5_finish", "S5_pay_out",
+        "S5_open", "S5_lender_supply", "S5_whale_collateral", "S5_stranger_supply",
+        "S5_stranger_borrow", "S5_price_drop", "S5_auction", "S5_leave_blend",
+        "S5_fill_auction", "S5_settle", "S5_finish", "S5_pay_out",
     ],
 }
 LOAN_GLOBAL_ORDER = [
     "S1_open", "S2_open", "S3_open", "S4_open", "S5_open",
     "S1_repay", "S1_pay_out", "S3_clawback", "S2_freeze", "S3_settle",
-    "S5_lender_supply", "S5_stranger_supply", "S5_stranger_borrow",
+    "S5_lender_supply", "S5_whale_collateral", "S5_stranger_supply", "S5_stranger_borrow",
     "S5_price_drop", "S5_auction", "S5_leave_blend", "S5_fill_auction",
     "S2_settle", "S4_settle", "S5_settle", "S4_next_price",
     "S2_finish", "S3_finish", "S4_finish", "S5_finish",
@@ -792,9 +792,21 @@ def loan_figures(step_txs, usdc, shares, accounts, escrow, state, closed_event, 
 
 S5_TEST_SUPPLY = 500 * ONE
 S5_LENDER_SUPPLY = 2000 * ONE
+S5_WHALE_COLLATERAL = 1000 * ONE
 S5_STRANGER_BORROW = 400 * ONE
 S5_TEST_PRICE_DROP = 80000000000000
 S5_FILL_PERCENT = 100
+S5_FILL_MIN_LEDGERS = 190
+S5_FILL_MAX_LEDGERS = 200
+
+
+def s5_fill_window_error(elapsed):
+    if elapsed < S5_FILL_MIN_LEDGERS or elapsed > S5_FILL_MAX_LEDGERS:
+        return (
+            f"time mismatch: S5 auction fill landed {elapsed} ledgers after the auction started "
+            f"(must be {S5_FILL_MIN_LEDGERS} to {S5_FILL_MAX_LEDGERS}: lot ramped and bid whole)"
+        )
+    return None
 
 
 def positive_map(mapping):
@@ -943,6 +955,19 @@ def s5_receipt_facts(txs, escrow, accounts, pool, usdc, test_token, test_source)
     if sum_transfer(lend_tx, usdc, whale, pool) != S5_LENDER_SUPPLY:
         fail("amount mismatch: S5_lender_supply transfer")
 
+    collateral_tx = txs["S5_whale_collateral"]
+    if collateral_tx["source"] != whale:
+        fail("caller mismatch: S5_whale_collateral was not sent by whale")
+    collateral_op = collateral_tx["ops"][0]
+    if collateral_op.get("contract") != pool or collateral_op.get("function") != "submit":
+        fail("contract mismatch: S5_whale_collateral did not call the pool")
+    frm, spender, to, requests = submit_parts(collateral_op)
+    if frm != whale or spender != whale or to != whale:
+        fail("contract mismatch: S5_whale_collateral submit accounts")
+    single_request(requests, 2, asset=usdc, amount=S5_WHALE_COLLATERAL)
+    if sum_transfer(collateral_tx, usdc, whale, pool) != S5_WHALE_COLLATERAL:
+        fail("amount mismatch: S5_whale_collateral transfer")
+
     supply_tx = txs["S5_stranger_supply"]
     if supply_tx["source"] != stranger:
         fail("caller mismatch: S5_stranger_supply was not sent by stranger")
@@ -1052,8 +1077,9 @@ def s5_receipt_facts(txs, escrow, accounts, pool, usdc, test_token, test_source)
     if fill_event.get("block") is not None and fill_event["block"] != event_block:
         fail("amount mismatch: S5 fill_auction event block differs from the auction")
     fill_elapsed = fill_tx["ledger"] - event_block
-    if fill_elapsed < 0 or fill_elapsed > 200:
-        fail(f"time mismatch: S5 auction fill landed {fill_elapsed} ledgers after the auction started")
+    window_error = s5_fill_window_error(fill_elapsed)
+    if window_error:
+        fail(window_error)
     for ev in find_events(fill_tx["events"], pool, "bad_debt"):
         fail("amount mismatch: S5 auction fill left debt on the backstop")
 
@@ -1508,6 +1534,9 @@ def build_record(args):
             backstop_live = view(contracts["pool"]["id"], "get_positions", "--address", contracts["backstop"]["id"])
             if positive_map(backstop_live.get("liabilities")):
                 fail("amount mismatch: backstop has liabilities after the auction fill")
+            stranger_live = view(contracts["pool"]["id"], "get_positions", "--address", facts["stranger"])
+            if positive_map(stranger_live.get("liabilities")):
+                fail("amount mismatch: S5 stranger still has Blend debt after the auction fill")
             s5_fields = dict(facts)
         # Split formula check.
         if split_event:
@@ -2195,6 +2224,9 @@ def verify_record(run_dir, check_args=None):
             backstop_live = cli_view(rec, pool, "get_positions", "--address", contracts["backstop"]["id"])
             if positive_map(backstop_live.get("liabilities")):
                 fail("amount mismatch: backstop has liabilities after the auction fill")
+            stranger_live = cli_view(rec, pool, "get_positions", "--address", facts["stranger"])
+            if positive_map(stranger_live.get("liabilities")):
+                fail("amount mismatch: S5 stranger still has Blend debt after the auction fill")
             rec_fill = loan.get("fillAuction") or {}
             if str(rec_fill.get("caller")) != facts["fillAuction"]["caller"]:
                 fail("caller mismatch: S5 fill_auction caller differs")
