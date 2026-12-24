@@ -256,7 +256,7 @@ export const guarantees = [
 const results = [
   [
     "The issuer freezes the shares",
-    "The covered loan closed from the buyer's cash. The same call failed on our own direct loan, because it also withdraws the shares. Repaying alone would clear that debt too.",
+    "The covered loan closed from the buyer's cash. The same call failed on our own direct loan, because it also withdraws the shares. Repaying alone would clear that debt too. But that loan keeps its shares in Blend, so the issuer must approve the pool, and a take-back can fall on another borrower.",
   ],
   [
     "The issuer takes the shares back",
