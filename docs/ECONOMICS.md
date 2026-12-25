@@ -247,9 +247,9 @@ After a partial clawback the borrower is paid before orphan backing, up to what 
 
 ## Experimental quoted reserve
 
-`contracts/reserve-quote` is an **experimental contract**. Its 17 gate tests (`gates/src/quotes.rs`) are local and mock the authorization trees (`MockAuth`/`MockAuthInvoke`), so they check no real signatures.
+`contracts/reserve-quote` is an **experimental contract**. Its 17 gate tests (`gates/src/quotes.rs`) are local and mock the authorization trees (`MockAuth`/`MockAuthInvoke`), so they check no real signatures. **No public result yet:** four paid loans were opened on public testnet on 24 December 2026. They are not all finished and checked yet, so we claim no result from them. The contract has no mainnet deployment.
 
-`scripts/demo-quote.sh` (`make demo-quote`) runs the contract with signed transactions: four paid loans, one repaid, one closed during a liquidation auction, one frozen and one taken back. A full run finished on a local Stellar network on 24 December 2026. `scripts/verify_quote_loans.py` accepted its 78 transactions; the record is not in the repository. **No public result yet:** four paid loans were opened on public testnet on 24 December 2026. They are not all finished and checked yet, so we claim no result from them. The contract has no mainnet deployment.
+`scripts/demo-quote.sh` (`make demo-quote`) runs the contract with signed transactions: four paid loans, one repaid, one closed during a liquidation auction, one frozen and one taken back. A full run finished on a local Stellar network on 24 December 2026. `scripts/verify_quote_loans.py` accepted its 78 transactions; the record is not in the repository.
 
 **Our example.** The fee of 6.00% a year is on the 860 USDC reserve, counted by the day: `860 * 0.06 * 30 / 365 = 4.24` USDC for 30 days, 0.14 for one day. Over a year that is 51.60 USDC, about 6.1% of the loan, before Blend's interest. The contract stores the fee as a fixed `premium` (`contracts/reserve-quote/src/lib.rs:440-444`). It is paid only if the draw succeeds, is not refunded on early repayment, and never comes out of the reserve.
 
