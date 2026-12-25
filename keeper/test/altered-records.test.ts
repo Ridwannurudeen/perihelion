@@ -360,6 +360,20 @@ describe("a record that says something else than its transactions", () => {
     expect(lines.filter(({ status }) => status === "FAIL" || status === "COULD NOT CHECK").map(formatLine)).toEqual([]);
   });
 
+  it("blames nothing in a copy without the records of the runs", async () => {
+    const root = recordsFolder([MARKET, EVIDENCE, TITLE, OLDER_POOL, RELEASE, SUMS]);
+    const lines = await run(root);
+    put(root, MARKET, { ...files[MARKET], networkPassphrase: "another network" });
+    const altered = await run(root);
+    rmSync(root, { recursive: true, force: true });
+    expect(lines.filter(({ status }) => status === "FAIL").map(formatLine)).toEqual([]);
+    expect(lines.find(({ text }) => text.startsWith("Site's market file"))).toMatchObject({
+      status: "COULD NOT CHECK",
+      reason: "this copy has no record of the demo run that it lists",
+    });
+    expect(altered.find(({ text }) => text.startsWith("Site's market file"))).toMatchObject({ status: "FAIL" });
+  });
+
   it("could not check any of them without a network", async () => {
     const root = recordsFolder(Object.keys(files).filter((name) => /\.json$|SUMS$/.test(name)));
     networkDown = true;

@@ -1128,9 +1128,11 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
   const publishedFiles = async (): Promise<ClaimLine[]> =>
     (
       await Promise.all([
-        checkFile(market, { text: "Site's market file: its contracts, accounts and listed loans are those of the recorded runs" }, () => ({
-          failures: marketFileProblems(market as MarketFile, freshRuns, title),
-        })),
+        checkFile(market, { text: "Site's market file: its contracts, accounts and listed loans are those of the recorded runs" }, () => {
+          if (freshRuns.some(({ record }) => (record.kind ?? "demo") === "demo")) return { failures: marketFileProblems(market as MarketFile, freshRuns, title) };
+          const rest = { ...(market as MarketFile), loans: [], lastDemo: undefined };
+          return { failures: marketFileProblems(rest, freshRuns, title), unanswered: ["this copy has no record of the demo run that it lists"] };
+        }),
         checkFile(evidence, { text: "Site's loan evidence: every amount, party, step and time is what the recorded transactions give" }, () =>
           checkEvidence(evidence as LoanEvidenceFile)),
         checkFile(title, { text: "Site's title mode history: every verdict, party and share amount is what Stellar recorded" }, () =>
