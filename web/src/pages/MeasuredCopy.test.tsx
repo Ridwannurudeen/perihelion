@@ -51,7 +51,7 @@ describe("freeze comparison copy", () => {
     expect(economics).toContain(
       "the borrower could still repay the covered loan after the issuer revoked the escrow’s share approval",
     );
-    expect(economics).toContain("Repaying alone would clear that debt too.");
+    expect(economics).toContain("Repaying alone would clear that debt too, but its shares stay in Blend, where the issuer must approve the pool and a take-back can fall on another borrower.");
     expect(economics).not.toContain("repay_succeeds_with_escrow_deauthorized");
   });
 

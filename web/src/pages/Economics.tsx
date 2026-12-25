@@ -268,7 +268,9 @@ export default function Economics({
                   position), an outsider could not close it while the freeze
                   lasted: its call also withdraws the shares, so debt stayed open
                   with 1,000 shares in Blend. Repaying alone would clear that debt
-                  too. The covered
+                  too, but its shares stay in Blend, where the issuer must
+                  approve the pool and a take-back can fall on another
+                  borrower. The covered
                   loan closed to zero debt from the buyer&apos;s cash while the
                   issuer kept the 1,000 shares in escrow; once approval was
                   restored, both loans paid the buyer 149.9995728 USDC and 1,000

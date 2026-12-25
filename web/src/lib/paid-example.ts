@@ -23,3 +23,13 @@ export function paidFee(reserve: bigint, days: number): bigint {
 export function exampleFee(days: number): string {
   return (Number(paidFee(BigInt(PAID_EXAMPLE.reserve) * UNITS, days)) / 1e7).toFixed(2);
 }
+
+/** Yearly rate of the direct loan we compare with. Our example, not market data. */
+export const DIRECT_LOAN_PERCENT = 5;
+
+/** How much more the fee pays than lending the same cash directly, in USDC. */
+export function exampleFeeOverDirectLoan(days: number): string {
+  const interest = (PAID_EXAMPLE.reserve * DIRECT_LOAN_PERCENT * days) / 100 / 365;
+  const fee = Number(paidFee(BigInt(PAID_EXAMPLE.reserve) * UNITS, days)) / 1e7;
+  return (fee - interest).toFixed(2);
+}

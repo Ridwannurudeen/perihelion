@@ -74,7 +74,7 @@ describe("security page copy", () => {
 
   it("says that repaying alone would clear the direct loan too", () => {
     expect(renderToStaticMarkup(<Security />)).toContain(
-      "The same call failed on our own direct loan, because it also withdraws the shares. Repaying alone would clear that debt too.",
+      "The same call failed on our own direct loan, because it also withdraws the shares. Repaying alone would clear that debt too. But that loan keeps its shares in Blend, so the issuer must approve the pool, and a take-back can fall on another borrower.",
     );
   });
 
