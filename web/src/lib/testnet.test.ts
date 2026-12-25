@@ -408,6 +408,37 @@ describe("market readiness states", () => {
     );
   });
 
+  it("does not call the contracts deployed when neither read reached the governor", () => {
+    const read = (governorNote: string | null) =>
+      deriveMarketReadiness({
+        deployment: DEPLOYMENT,
+        overview: null,
+        market: {
+          ledger: 1,
+          ledgerTime: 1,
+          pooledNotes: 0n,
+          pooledGated: 0n,
+          pendingNotes: 0n,
+          secondsPerLedger: 5,
+          poolStatus: 0,
+          noteReserve: appliedReserve(),
+          usdcReserve: appliedReserve(),
+          gatedAdmin: null,
+          coverAuthorized: true,
+          poolAdmin: DEPLOYMENT.contracts.governor ?? null,
+          governorNote,
+          governorCash: governorNote === null ? null : DEPLOYMENT.contracts.usdc,
+          coverConfig: null,
+        },
+      });
+    const unread = read(null);
+    expect(unread.deployment.governor).toBeNull();
+    expect(unread.deployment.allCore).toBeNull();
+    expect(unread.origination.blockers).toContain("Pool governor state is unknown");
+    expect(unread.origination.blockers).not.toContain("Pool governor is not deployed");
+    expect(read(DEPLOYMENT.contracts.note).deployment.allCore).toBe(true);
+  });
+
   it("requires structured verified completion outcomes tied to matching transactions", () => {
     const listed = deriveMarketReadiness({
       deployment: { ...DEPLOYMENT, loans: [{ escrow: "CBS7VFVVGF4MRHEF6FNBUNG6ZARMWRI5FA3BVOL5KPWE3AWMKLCKRLHU" }] },

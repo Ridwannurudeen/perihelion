@@ -530,22 +530,25 @@ export function deriveMarketReadiness(input: {
 
   let deploymentState: MarketReadiness["deployment"];
   if (market) {
+    // The dashboard may be here before the overview, or without it. Only an
+    // answer from the governor itself then shows that it is deployed.
+    const governor = overview
+      ? overview.deployed.governor
+      : market.governorNote !== null || market.governorCash !== null
+        ? true
+        : null;
     deploymentState = {
       pool: true,
       note: true,
       cover: true,
-      governor: overview ? overview.deployed.governor : deployment.contracts.governor ? true : null,
+      governor,
       oracle: overview ? overview.deployed.oracle : deployment.contracts.oracle ? true : null,
       titleDesk: overview
         ? overview.deployed.titleDesk
         : deployment.contracts.titleDesk
           ? true
           : null,
-      allCore: overview
-        ? overview.deployed.governor
-        : deployment.contracts.governor
-          ? true
-          : null,
+      allCore: governor,
     };
   } else if (overview) {
     const d = overview.deployed;
@@ -617,7 +620,11 @@ export function deriveMarketReadiness(input: {
   }
   if (deploymentState.cover !== true) blockers.push("Cover is not deployed");
   if (deploymentState.governor !== true) {
-    blockers.push("Pool governor is not deployed");
+    blockers.push(
+      market && deploymentState.governor === null && deployment.contracts.governor
+        ? "Pool governor state is unknown"
+        : "Pool governor is not deployed",
+    );
   } else {
     if (poolAdmin === null) {
       blockers.push("Pool admin is unknown");
