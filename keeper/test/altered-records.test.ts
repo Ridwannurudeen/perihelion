@@ -333,6 +333,14 @@ describe("the paid buyer's loans", () => {
     });
   });
 
+  it("cannot compare the run's market in a copy without the market file", async () => {
+    rmSync(path.join(root, MARKET));
+    expect(await line(`Run ${files[PAID].run}: the live market`)).toMatchObject({
+      status: "COULD NOT CHECK",
+      reason: "deployments/fresh.json is not in this copy",
+    });
+  });
+
   it("fails the run when a contract of a loan runs other code", async () => {
     const { escrow } = files[PAID].figures.q1;
     const released = instances.get(escrow) as ContractInstance;

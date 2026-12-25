@@ -847,7 +847,11 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
       text: `Run ${record.run}: the live market's contracts, the released code, the fixed time windows and separate accounts`,
       link: contractLink(contracts.cover),
       hashes: [],
-      ...both({ failures: [...misnamed(folder, record), ...run.runProblems(market?.contracts ?? {}, released)] }, codeNow),
+      ...both(
+        { failures: [...misnamed(folder, record), ...run.runProblems(market?.contracts ?? contracts, released)] },
+        market ? {} : { unanswered: ["deployments/fresh.json is not in this copy"] },
+        codeNow,
+      ),
     };
     const inList = completed ? read(() => run.listProblems()) : {};
     const unlisted = completed
