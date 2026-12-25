@@ -38,3 +38,23 @@ test("one run works with the keyboard alone and says each step", async ({ page }
   await page.keyboard.press("Enter");
   await expect(page.locator(".sandbox-whopaid")).toBeFocused();
 });
+
+test("a second press while a step runs sends nothing twice", async ({ page, context }) => {
+  await page.goto("/try");
+  const twice = async (target: Page, name: string) => {
+    await target.getByRole("button", { name, exact: true }).focus();
+    await target.keyboard.press("Enter");
+    await target.keyboard.press("Enter");
+  };
+  await twice(page, "Start two loans");
+  await expect(said(page)).toHaveText("Both loans are open. Freeze the shares.");
+  await twice(page, "Freeze the shares");
+  await expect(said(page)).toHaveText("The shares are frozen. Try to close both loans.");
+  const [loan] = [...chain.loans.values()];
+  chain.skip(70);
+  const closer = await context.newPage();
+  await closer.goto(`/try?close=${loan.escrow}`);
+  await twice(closer, "Close this loan");
+  await expect(closer.getByRole("heading", { name: "You closed this loan" })).toBeVisible();
+  expect(["start", "issuer", "settle"].map((step) => chain.countOf(step))).toEqual([1, 1, 1]);
+});
