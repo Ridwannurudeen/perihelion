@@ -47,11 +47,14 @@ let live: NonNullable<PublicCheckOptions["live"]>;
 let horizonDown: boolean | ((hash: string) => boolean);
 let history: { history_elder_ledger: number; history_latest_ledger: number };
 let checks: VerificationCheck[];
+/** The first ledger that the stand-in RPC still keeps, once it has forgotten the transactions. */
+let rpcKeepsFrom: number | null;
 
 beforeEach(() => {
   root = mkdtempSync(path.join(tmpdir(), "check-public-"));
   chain = new Map();
   horizonDown = false;
+  rpcKeepsFrom = null;
   history = { history_elder_ledger: 2, history_latest_ledger: 5_000 };
   checks = [];
   live = {
@@ -211,6 +214,7 @@ const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => 
   if (down) throw new TypeError("fetch failed");
   if (init?.method === "POST") {
     const { params } = JSON.parse(String(init.body)) as { params?: { hash?: string } };
+    if (params?.hash && rpcKeepsFrom !== null) return Response.json({ result: { status: "NOT_FOUND", oldestLedger: rpcKeepsFrom } });
     const saved = chain.get(params?.hash ?? "");
     return Response.json({ result: saved ? { status: "SUCCESS", resultMetaXdr: saved.resultMetaXdr } : { entries: [] } });
   }
@@ -368,6 +372,21 @@ describe("the public claims check", () => {
     const { repay } = demoRun();
     chain.set(repay.hash, { ...repay, envelopeXdr: transaction().envelopeXdr });
     expect(find(await run(), "Repaid loan").status).toBe("FAIL");
+  });
+
+  it("compares the balances of a saved receipt with the RPC for as long as it keeps them", async () => {
+    const { repay } = demoRun();
+    const meta = xdr.TransactionMeta.fromXDR(repay.resultMetaXdr ?? "", "base64");
+    meta.v4().operations([]);
+    chain.set(repay.hash, { ...repay, resultMetaXdr: meta.toXDR("base64") });
+    expect(find(await run(), "Repaid loan")).toMatchObject({
+      status: "FAIL",
+      reason: `saved receipt of ${repay.hash}: its changes differ from Stellar's`,
+    });
+    rpcKeepsFrom = 4_000;
+    expect(find(await run(), "Repaid loan").status).toBe("PASS");
+    rpcKeepsFrom = 1;
+    expect(find(await run(), "Repaid loan").status).toBe("COULD NOT CHECK");
   });
 
   it("fails a claim when one of its verifier checks fails, and leaves the others alone", async () => {
