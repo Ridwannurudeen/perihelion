@@ -1767,6 +1767,8 @@ def verify_record(run_dir, check_args=None):
             fail("code hash mismatch: controller differs from deployments/release.json")
     if contracts["standbyEscrow"].get("wasmSha256") != expected_code_hash(manifest, release, blend, "standbyEscrow"):
         fail("code hash mismatch: standbyEscrow does not match the manifest")
+    if (contracts.get("localSource") or {}).get("wasmSha256") != expected_code_hash(manifest, release, blend, "localSource"):
+        fail("code hash mismatch: localSource does not match the manifest")
     ls = contracts.get("localSources")
     want_sources = {"base", "test"} | ({"reflector", "redstone", "nav", "usdc"} if rec["network"] == "local" else set())
     if not isinstance(ls, dict) or set(ls) != want_sources:
@@ -1802,6 +1804,8 @@ def verify_record(run_dir, check_args=None):
             fail(f"order mismatch: {label} has no known phase")
         if not isinstance(label, str) or label in seen_labels:
             fail("order mismatch: duplicate or invalid transaction label")
+        if entry.get("loan") != (label[:2] if entry["phase"] == "loan" else None):
+            fail(f"order mismatch: {label} is recorded under the wrong loan")
         if not isinstance(h, str) or not HEX64.match(h) or h in seen_hashes:
             fail("order mismatch: duplicate or invalid transaction hash")
         seen_labels.add(label)
@@ -1859,6 +1863,8 @@ def verify_record(run_dir, check_args=None):
             fail(f"order mismatch: {b['label']} is earlier than {a['label']}")
     # Step lists inside each loan must match the actual order.
     for X in rec.get("loans", {}):
+        if rec["loans"][X].get("loan") != X:
+            fail(f"order mismatch: {X} is recorded as {rec['loans'][X].get('loan')}")
         loan_steps = [s.get("label") for s in rec["loans"][X].get("steps", [])]
         want = [label for label in LOAN_STEPS[X] if not (label == "S4_next_price" and rec["network"] != "local")]
         if loan_steps != want:
@@ -2116,6 +2122,8 @@ def verify_record(run_dir, check_args=None):
                 fail(f"caller mismatch: {X} step {step.get('label')} caller differs")
             if step.get("contract") != item["entry"]["contract"] or step.get("function") != item["entry"]["function"]:
                 fail(f"contract mismatch: {X} step {step.get('label')} contract or function differs")
+            if step != item["entry"]:
+                fail(f"order mismatch: {X} step {step['label']} differs from its transaction")
             step_decoded[step["label"]] = item
         open_item = step_decoded[f"{X}_open"]
         open_tx = open_item["tx"]

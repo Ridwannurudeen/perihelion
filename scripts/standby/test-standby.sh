@@ -1210,6 +1210,14 @@ def check(name, got, want):
         print("FAIL", name, "-", got)
         failures += 1
 
+def renumber(rec):
+    numbers = {}
+    for order, entry in enumerate(rec["transactions"], 1):
+        entry["order"] = numbers[entry["label"]] = order
+    for loan in rec["loans"].values():
+        for step in loan["steps"]:
+            step["order"] = numbers.get(step["label"], step["order"])
+
 check("the saved record is accepted", outcome(good), "accepted")
 
 # S4's last receipt now says the borrower got every share back.
@@ -1230,12 +1238,10 @@ check("a forged receipt is refused", outcome(rec, [forged]), "S4_pay_out do not 
 rec = copy.deepcopy(good)
 live = ("comet_upload", "emitter_upload", "backstop_upload", "pool_upload", "factory_upload", "controller_upload")
 rec["transactions"] = [t for t in rec["transactions"] if t["label"] not in live]
-for order, entry in enumerate(rec["transactions"], 1):
-    entry["order"] = order
+renumber(rec)
 check("a record without uploads of code that was already live is accepted", outcome(rec), "accepted")
 rec["transactions"] = [t for t in rec["transactions"] if t["label"] != "sby_factory_deploy"]
-for order, entry in enumerate(rec["transactions"], 1):
-    entry["order"] = order
+renumber(rec)
 check("a missing deployment is refused", outcome(rec), "setup transactions are missing")
 
 rec = copy.deepcopy(good)
@@ -1256,6 +1262,18 @@ check("a transaction outside setup and loans is refused", outcome(rec), "phase")
 rec = copy.deepcopy(good)
 next(t for t in rec["transactions"] if t["label"] == "pool_upload")["function"] = "mint"
 check("a changed upload entry is refused", outcome(rec), "pool_upload recorded contract or function")
+rec = copy.deepcopy(good)
+next(t for t in rec["transactions"] if t["label"] == "S5_leave_blend")["loan"] = "S1"
+check("a transaction given to another loan is refused", outcome(rec), "S5_leave_blend is recorded under the wrong loan")
+rec = copy.deepcopy(good)
+rec["loans"]["S5"]["steps"][0]["loan"] = "S1"
+check("a step that differs from its transaction is refused", outcome(rec), "S5 step S5_open differs")
+rec = copy.deepcopy(good)
+rec["loans"]["S5"]["loan"] = "S1"
+check("a loan under another name is refused", outcome(rec), "S5 is recorded as S1")
+rec = copy.deepcopy(good)
+rec["contracts"]["localSource"]["wasmSha256"] = "0" * 64
+check("a changed code hash of the test sources is refused", outcome(rec), "localSource does not match")
 
 # The same receipts as a testnet record: no local price sources, no published
 # next price and no uploads of code that the network already holds. It is built
