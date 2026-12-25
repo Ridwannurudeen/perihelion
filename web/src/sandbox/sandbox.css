@@ -536,7 +536,7 @@
   border-radius: 10px;
   background: var(--sb-paper);
   font-family: var(--sb-mono);
-  font-size: 0.82rem;
+  font-size: 1rem;
 }
 
 .sandbox-share {

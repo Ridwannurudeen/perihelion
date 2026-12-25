@@ -151,6 +151,13 @@ test("retrying a busy faucet keeps asking for the same account", async ({ page }
   expect(new Set(asked).size).toBe(1);
 });
 
+test("an iPhone does not zoom the page when a text box is tapped", async ({ page }) => {
+  await page.goto("/try");
+  await press(page, "Use my own testnet wallet");
+  // Safari on a phone zooms into any box with text smaller than 16 px.
+  await expect(page.locator('input[type="password"]')).toHaveCSS("font-size", "16px");
+});
+
 for (const from of ["first screen", "faucet panel"] as const) {
   test(`my own wallet from the ${from} starts the loan and survives a reload`, async ({
     page,
