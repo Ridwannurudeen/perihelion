@@ -19,15 +19,6 @@ export function testNote(termSeconds: number = DEFAULT_TERM_SECONDS): string {
   return `Test shares, test dollars, a fixed price of 1.00. A loan is due ${termSeconds} seconds after it starts, so you can watch it close.`;
 }
 
-export const TEST_NOTE = testNote();
-
-export function disclosureText(
-  network: SandboxNetwork,
-  termSeconds: number = DEFAULT_TERM_SECONDS,
-): string {
-  return `${networkName(network)}. ${testNote(termSeconds)} A contract we wrote plays the issuer, the reserve buyer and the lender. The second account was made by your browser and has no role in the loan.`;
-}
-
 export const TEAM_CONTROL_NOTE =
   "The team still controls the test assets, the direct pool's settings and both pools' backstop deposits.";
 

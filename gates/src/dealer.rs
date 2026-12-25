@@ -1,4 +1,4 @@
-//! Priority 44: cash exit for a permanently ineligible bidder. The bidder
+//! Dealer exit: cash for a permanently ineligible bidder. The bidder
 //! fills a covered-loan liquidation auction, then unwinds its Blend position
 //! into a per-quote holder bound to an issuer-approved dealer without ever
 //! holding NOTE or GATED.

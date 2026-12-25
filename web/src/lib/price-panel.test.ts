@@ -73,7 +73,7 @@ describe("price panel data", () => {
     expect(parsed?.events[0]?.price).toBeNull();
   });
 
-  it("accepts the price feed lane's updated fixture", () => {
+  it("accepts the price feed's updated fixture", () => {
     const fixture = JSON.parse(
       readFileSync(
         new URL("../../test-fixtures/price-side-by-side.json", import.meta.url),

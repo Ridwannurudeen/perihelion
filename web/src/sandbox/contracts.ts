@@ -7,8 +7,6 @@
 
 import {
   Address,
-  Keypair,
-  StrKey,
   TransactionBuilder,
   scValToNative,
   xdr,
@@ -61,7 +59,6 @@ import {
   type FreezeEvidence,
   type SandboxReader,
   type SandboxStateResult,
-  type SeatView,
   type ShareRead,
   type VisitorEvent,
   type VisitorHistory,
@@ -649,14 +646,6 @@ export async function loadState(
 ): Promise<SandboxStateResult> {
   const resolved = resolveRuntime(runtime);
   return readSandboxState(resolved.reader, visitor, expectedCloser);
-}
-
-export async function loadSeat(
-  runtime: SandboxRuntime,
-  visitor: string,
-): Promise<SeatView | null> {
-  const resolved = resolveRuntime(runtime);
-  return resolved.reader.loanOf(visitor);
 }
 
 export async function loadFreezeEvidenceFor(
@@ -1270,20 +1259,4 @@ export function closeLinkFor(
 export function shortAddress(address: string): string {
   if (address.length <= 12) return address;
   return `${address.slice(0, 5)}...${address.slice(-5)}`;
-}
-
-export function validContractId(value: string | null): string | null {
-  return value && StrKey.isValidContract(value) ? value : null;
-}
-
-export function publicKeyOf(secret: string): string | null {
-  try {
-    return Keypair.fromSecret(secret).publicKey();
-  } catch {
-    return null;
-  }
-}
-
-export function addressScVal(address: string): xdr.ScVal {
-  return new Address(address).toScVal();
 }

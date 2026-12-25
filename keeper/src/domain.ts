@@ -1,6 +1,5 @@
 export const SCALAR_12 = 1_000_000_000_000n;
 export const AUCTION_USER_LIQUIDATION = 0;
-export const AUCTION_FULL_BID_BLOCKS = 200;
 export const BLEND_AUCTION_STALE_BLOCKS = 500;
 
 export type LoanStatus = "Funded" | "Open" | "Settled";
