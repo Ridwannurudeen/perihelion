@@ -296,6 +296,8 @@ function redemptionFields(problems: FieldProblems, record: RunRecord, book: Rece
   done("payout", () => book.moved(completion.tx, gated, cover, holder));
   done("completedLedger", () => book.tx(completion.tx).ledger);
   done("completedAt", () => book.tx(completion.tx).at);
+  done("eventTx", () => book.event(completion.tx, cover, "redeem_completed") && completion.tx);
+  done("eventLedger", () => book.tx(completion.tx).ledger);
   done("amountBurned", () => terms().amount);
   done("minPayout", () => terms().min_payout);
   done("readyLedger", () => terms().ready_ledger);

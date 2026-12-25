@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -398,6 +398,50 @@ describe("the public claims check", () => {
       throw new TypeError("fetch failed");
     };
     expect(find(await run(), "Redemption").status).toBe("COULD NOT CHECK");
+  });
+
+  it("holds a finished redemption to the transaction that paid it", async () => {
+    const { request } = demoRun();
+    const file = path.join(root, "deployments/runs-fresh/testnet-one/run.json");
+    const record = JSON.parse(readFileSync(file, "utf8")) as RunRecord;
+    const holder = new Address(SENDER.publicKey()).toScVal();
+    const symbol = (name: string) => nativeToScVal(name, { type: "symbol" });
+    const paid = transaction({ contract: COVER, name: "complete_redeem" }, [
+      contractEvent(
+        CONTRACTS.gated,
+        [symbol("transfer"), new Address(COVER).toScVal(), holder, nativeToScVal(`GATED:${SENDER.publicKey()}`, { type: "string" })],
+        nativeToScVal(6n, { type: "i128" }),
+      ),
+      contractEvent(COVER, [symbol("redeem_completed"), holder], nativeToScVal(6n, { type: "i128" })),
+    ]);
+    const completion = {
+      holder: SENDER.publicKey(), tx: paid.hash, payout: "6", amountBurned: "7", minPayout: "6", readyLedger: 5_720,
+      completedLedger: paid.ledger, completedAt: AT, completedBy: SENDER.publicKey(), eventTx: paid.hash, eventLedger: paid.ledger,
+    };
+    const finish = (change: Record<string, unknown> = {}) =>
+      save("testnet-one", "run.json", {
+        ...record, status: "completed", txs: [...(record.txs ?? []), { label: "redeem_complete", hash: paid.hash }],
+        redeemCompletion: { ...completion, ...change },
+      }, [paid]);
+    checks = checks.map((item) => ({ ...item, ok: true }));
+    finish();
+    expect(find(await run(), "Redemption")).toEqual({
+      status: "PASS",
+      text: "Redemption: the bidder's NOTE exchanged for shares after the wait of about a day",
+      link: `https://stellar.expert/explorer/testnet/tx/${paid.hash}`,
+    });
+    const other = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 9));
+    const altered = {
+      holder: other, payout: "7", amountBurned: "8", minPayout: "7", readyLedger: 5_721, completedLedger: 1,
+      completedAt: "2026-12-24T15:00:01Z", completedBy: other, eventTx: request.hash, eventLedger: 1,
+    };
+    for (const [name, value] of Object.entries(altered)) {
+      finish({ [name]: value });
+      expect(find(await run(), "Redemption")).toMatchObject({
+        status: "FAIL",
+        reason: expect.stringContaining(`redeemCompletion.${name} is recorded as`) as string,
+      });
+    }
   });
 
   it("shows an unfinished run as open", async () => {
