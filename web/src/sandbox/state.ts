@@ -144,6 +144,11 @@ export interface SandboxStateSnapshot {
   frozen: boolean;
   takenBack: boolean;
   coveredSettled: boolean;
+  /**
+   * True when the borrower repaid the settled loan, false when the buyer's cash
+   * closed it, null while the loan is open or the cash is not read yet.
+   */
+  repaid: boolean | null;
   directSettled: boolean;
   directClosedBeforeFreeze: boolean;
   directClosedAfterFreeze: boolean;
@@ -157,6 +162,27 @@ export interface SandboxStateSnapshot {
   isDue: boolean;
   readLedger: number;
   readCloseTime: number;
+}
+
+/** The buyer gets a fee of 0.16 at the start, so less than 1.00 in all is a late read. */
+const LATE_READ_CASH = 10_000_000n;
+
+/**
+ * A repay sends the whole reserve back to the buyer. A close from the buyer's
+ * cash leaves about 200 in the escrow, which the buyer can collect later. Each
+ * balance can come from a node that lags, so only the buyer's own balance
+ * proves a repay, and the two together prove the other close.
+ */
+export function repaidFromCash(
+  covered: Pick<CoveredLoanView, "status" | "reserve">,
+  buyerCash: bigint | null,
+  escrowCash: bigint | null,
+): boolean | null {
+  if (covered.status !== "Settled" || buyerCash === null) return null;
+  if (buyerCash >= covered.reserve) return true;
+  if (escrowCash === null) return null;
+  const left = buyerCash + escrowCash;
+  return left > LATE_READ_CASH && left < covered.reserve ? false : null;
 }
 
 export function classifySandboxState(input: ClassifyInput): SandboxStateSnapshot {
@@ -198,6 +224,7 @@ export function classifySandboxState(input: ClassifyInput): SandboxStateSnapshot
       frozen: false,
       takenBack: false,
       coveredSettled: false,
+      repaid: null,
       directSettled: false,
       directClosedBeforeFreeze: false,
       directClosedAfterFreeze: false,
@@ -363,6 +390,7 @@ export function classifySandboxState(input: ClassifyInput): SandboxStateSnapshot
     frozen: freshFrozen,
     takenBack,
     coveredSettled,
+    repaid: covered ? repaidFromCash(covered, base.buyerCash, base.escrowCash) : null,
     directSettled,
     directClosedBeforeFreeze,
     directClosedAfterFreeze,

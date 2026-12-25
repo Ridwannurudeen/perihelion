@@ -67,13 +67,20 @@ describe("how often the page reads the chain", () => {
     takenBackAt: 0,
   };
   it("slows down when little can change", () => {
-    const open = { seat, coveredSettled: false, eventsRead: true };
+    const open = { seat, coveredSettled: false, repaid: null, eventsRead: true };
+    const ended = { ...open, coveredSettled: true, repaid: false };
     expect(pollDelayMs(null, 0)).toBe(5_000);
     expect(pollDelayMs(open, -30)).toBe(4_000);
     expect(pollDelayMs(open, 600)).toBe(20_000);
-    expect(pollDelayMs({ ...open, coveredSettled: true }, 600)).toBe(60_000);
-    expect(pollDelayMs({ ...open, coveredSettled: true, eventsRead: false }, 600)).toBe(5_000);
-    expect(pollDelayMs({ ...open, coveredSettled: true }, 600, true)).toBe(4_000);
+    expect(pollDelayMs(ended, 600)).toBe(60_000);
+    expect(pollDelayMs({ ...ended, repaid: true }, 600)).toBe(60_000);
+    expect(pollDelayMs({ ...ended, eventsRead: false }, 600)).toBe(5_000);
+    expect(pollDelayMs(ended, 600, true)).toBe(4_000);
+  });
+
+  it("reads again soon while it is not known who paid the lenders", () => {
+    const unread = { seat, coveredSettled: true, repaid: null, eventsRead: true };
+    expect(pollDelayMs(unread, 600)).toBe(5_000);
   });
 });
 
