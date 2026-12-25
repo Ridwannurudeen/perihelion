@@ -20,17 +20,20 @@ Sections:
 - [What is assumed](#assumed-vs-implemented) and [what the code does not define](#what-the-code-does-not-define)
 - [Measured local experiments](#measured-local-experiments), and [the dealer cash exit](#9-dealer-cash-exit-experimental)
 
-GATED means the issuer's shares and NOTE our receipt for them. Every formula is taken from the contracts in this checkout. Test names refer to `gates/src/attacks.rs`, `gates/src/covered.rs` or `gates/src/pool_status.rs` unless another file is named. The numbers after the example above are test values, not market data.
-
 ## What the buyer earns and risks
+
+GATED means the issuer's shares and NOTE our receipt for them. Every formula is taken from the contracts in this checkout. Test names refer to `gates/src/attacks.rs`, `gates/src/covered.rs` or `gates/src/pool_status.rs` unless another file is named. The numbers after the example above are test values, not market data.
 
 ### Earnings
 
 - **Repaid.** The buyer gets exactly its reserve back and no GATED, so the core contracts leave it with zero (`open_then_borrower_repays_gets_gated_back_buyer_gets_reserve`).
 - **Settled.** The buyer gives up the part of the reserve that repays Blend. It receives the rest, plus the GATED that no bidder took. If the loan has no Blend debt left at settlement, that GATED goes to the borrower instead.
 - **The gain is the discount.** In the tests the buyer spends 850 USDC and receives 1,000 GATED. At the mock price of 0.90 that is worth 900 USDC, a margin of 50 USDC. This is a paper valuation before risk, expenses and the cost of idle cash; it is not a guaranteed return, and it depends on the price of GATED at claim time.
-- **The reserve earns nothing while it waits.** It is never supplied to Blend. It must be at least the principal, and one reserve cannot back a second loan (`second_loan_needs_its_own_reserve`). What is not used comes back and can back another loan.
 - **Fees.** The core contracts have no fee, spread, origination fee or performance fee. The only charge is the borrower's premium in the experimental [`reserve-quote`](#experimental-quoted-reserve).
+
+### Capital efficiency
+
+**The reserve earns nothing while it waits.** It is never supplied to Blend. It must be at least the principal, and one reserve cannot back a second loan (`second_loan_needs_its_own_reserve`). What is not used comes back and can back another loan.
 
 ### Risks
 
