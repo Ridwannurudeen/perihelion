@@ -323,6 +323,17 @@ describe("a record that says something else than its transactions", () => {
     ]);
   });
 
+  it("fails a record that says somebody else closed a loan that our own account closed", async () => {
+    const root = recordsFolder([ISSUER, MARKET, RELEASE, SUMS]);
+    const { settleTx: tx, settleLedger: ledger, settleAt: at, settleCaller } = files[ISSUER].loanC;
+    const record = structuredClone(files[ISSUER]);
+    record.loanC.settledByOther = { tx, ledger, at, caller: settleCaller.address };
+    put(root, ISSUER, record);
+    const line = (await run(root)).find(({ text }) => text.startsWith("Frozen loan"));
+    rmSync(root, { recursive: true, force: true });
+    expect(line).toMatchObject({ status: "FAIL", reason: expect.stringMatching(/^loanC\.settledByOther is recorded as somebody else/) });
+  });
+
   it("fails evidence that names another run than the records", async () => {
     const root = recordsFolder(Object.keys(files).filter((name) => /\.json$|SUMS$/.test(name)));
     for (const name of ["demo", "issuer", "quote"]) {

@@ -403,6 +403,14 @@ function settlementFields(
   problems.field(part, `${part}.settleCaller.address`, loan.settleCaller?.address, caller);
   problems.field(part, `${part}.settleCaller.role`, (loan.settleCaller as { role?: string } | undefined)?.role, () =>
     caller() === stranger ? "stranger" : "another account");
+  const { settledByOther: other } = loan;
+  if (other) {
+    problems.field(part, `${part}.settledByOther`, "somebody else", () => (caller() === stranger ? "our separate account" : "somebody else"));
+    problems.field(part, `${part}.settledByOther.caller`, other.caller, caller);
+    problems.field(part, `${part}.settledByOther.tx`, other.tx, () => settleTx);
+    problems.field(part, `${part}.settledByOther.ledger`, other.ledger, () => book.tx(settleTx).ledger);
+    problems.field(part, `${part}.settledByOther.at`, other.at, () => book.tx(settleTx).at);
+  }
   check("settleLedger", () => book.tx(settleTx).ledger);
   check("settleAt", () => book.tx(settleTx).at);
   check("settleMaxTopup", () => String(book.tx(settleTx).call?.args[1]));

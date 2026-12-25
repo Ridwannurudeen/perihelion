@@ -737,6 +737,7 @@ Limits:
 - Not compared, because no transaction holds them: readings of the whole pool
   between two transactions, simulations that were refused, the times at which a
   script wrote a file, key names and step labels, and descriptions in words.
+  `release.json` is checked by `make verify-release`.
 - The operator accounts' own transactions during the paid run are compared only by
   `make verify-quote`, which needs Python.
 
