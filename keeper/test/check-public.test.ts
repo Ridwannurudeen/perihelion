@@ -12,6 +12,7 @@ import {
   Networks,
   Operation,
   StrKey,
+  type Transaction,
   TransactionBuilder,
   nativeToScVal,
   xdr,
@@ -535,6 +536,41 @@ describe("the public claims check", () => {
     expect(find(lines, "Live market setup").status).toBe("FAIL");
     expect(find(lines, "Pool code").status).toBe("FAIL");
     expect(find(lines, "Pool assets").status).toBe("FAIL");
+  });
+
+  it("goes on when one saved receipt is damaged", async () => {
+    const { repay } = demoRun();
+    put(`deployments/runs-fresh/testnet-one/receipts/${repay.hash}.json`, "{");
+    const lines = await run();
+    expect(find(lines, "Record testnet-one")).toMatchObject({
+      status: "FAIL",
+      reason: expect.stringContaining(`saved receipt of ${repay.hash}: `) as string,
+    });
+    expect(find(lines, "Pool code").status).toBe("PASS");
+  });
+
+  it("reads a transaction whose fee somebody else paid", async () => {
+    const settled = contractEvent(ESCROW, [nativeToScVal("loan_settled", { type: "symbol" })], xdr.ScVal.scvVoid());
+    const inner = transaction({ contract: ESCROW, name: "repay" }, [settled]);
+    chain.clear();
+    const signed = TransactionBuilder.fromXDR(inner.envelopeXdr ?? "", Networks.TESTNET) as Transaction;
+    const bumped = TransactionBuilder.buildFeeBumpTransaction(Keypair.random(), "200", signed, Networks.TESTNET);
+    const result = xdr.TransactionResult.fromXDR(inner.resultXdr ?? "", "base64");
+    const paid = new xdr.TransactionResult({
+      feeCharged: result.feeCharged(),
+      result: xdr.TransactionResultResult.txFeeBumpInnerSuccess(new xdr.InnerTransactionResultPair({
+        transactionHash: signed.hash(),
+        result: xdr.InnerTransactionResult.fromXDR(result.toXDR()),
+      })),
+      ext: result.ext(),
+    });
+    const repay = { ...inner, hash: bumped.hash().toString("hex"), envelopeXdr: bumped.toXDR(), resultXdr: paid.toXDR("base64") };
+    chain.set(repay.hash, repay);
+    save("isolation-testnet-one", "repay.json", {
+      kind: "isolation-repay", network: "testnet", escrow: ESCROW, status: "Settled",
+      repaidBy: SENDER.publicKey(), repayTx: repay.hash, ledger: repay.ledger, repaidAt: AT,
+    }, [repay]);
+    expect(find(await run(), "Third loan repaid")).toMatchObject({ status: "PASS" });
   });
 
   it("does not skip a record it cannot read or does not know", async () => {

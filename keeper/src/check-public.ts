@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { Contract, StrKey, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { Contract, StrKey, scValToNative } from "@stellar/stellar-sdk";
 import { Server } from "@stellar/stellar-sdk/rpc";
 import { readCoverRedeemRequest, readLoanSettlementState, type LoanSettlementState } from "./chain.js";
 import { Client as PoolClient } from "./contracts/pool.js";
@@ -55,6 +55,7 @@ import {
   comparableMeta,
   fetchAccountTransactions,
   fetchChainMeta,
+  operationResults,
   receiptContentsProblem,
   type ChainMetaLookup,
   type KeeperLoansRecord,
@@ -324,7 +325,12 @@ function readLists(root: string): Array<{ title: string; hashes: string[] }> {
 
 function readDeployment<T>(root: string, name: string): T | null {
   const file = path.join(root, "deployments", name);
-  return existsSync(file) ? (readJson(file) as T) : null;
+  if (!existsSync(file)) return null;
+  try {
+    return readJson(file) as T;
+  } catch (error) {
+    throw new Error(`deployments/${name} cannot be read: ${errorMessage(error)}`);
+  }
 }
 
 function createLiveReads(rpcUrl: string): LiveReads {
@@ -367,8 +373,7 @@ function createLiveReads(rpcUrl: string): LiveReads {
 function receiptProblem(receipt: ArchivedReceipt): string | null {
   const envelope = validateReceiptEnvelope(receipt, PASS_PHRASES.testnet, receipt.hash);
   if (envelope) return envelope;
-  const operations = xdr.TransactionResult.fromXDR(receipt.resultXdr ?? "", "base64").result().results();
-  return operations[0]?.tr().switch().name === "invokeHostFunction" ? receiptContentsProblem(receipt) : null;
+  return operationResults(receipt.resultXdr)[0]?.tr().switch().name === "invokeHostFunction" ? receiptContentsProblem(receipt) : null;
 }
 
 export async function checkPublicRecords(options: PublicCheckOptions): Promise<ClaimLine[]> {
@@ -381,7 +386,7 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
   const retryDelayMs = options.retryDelayMs ?? 500;
   const progress = options.progress ?? (() => undefined);
 
-  const { records, broken } = readRecords(root);
+  const { records: readable, broken } = readRecords(root);
   const lists = readLists(root);
   const market = readDeployment<MarketFile>(root, "fresh.json");
   const evidence = readDeployment<LoanEvidenceFile>(root, "loan-evidence.json");
@@ -397,13 +402,19 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     ...lists.flatMap((list) => list.hashes),
     ...[evidence, title, olderPool].flatMap(hashesIn),
   ]);
-  for (const { folder, runsDir, record } of records) {
+  const records = readable.filter(({ folder, runsDir, record }) => {
     for (const hash of hashesIn(record)) {
       wanted.add(hash);
-      const receipt = readArchivedReceipt(runsDir, folder, hash);
-      if (receipt) receipts.set(hash, receipt);
+      try {
+        const receipt = readArchivedReceipt(runsDir, folder, hash);
+        if (receipt) receipts.set(hash, receipt);
+      } catch (error) {
+        broken.push(brokenRecord(folder, new Error(`saved receipt of ${hash}: ${errorMessage(error)}`)));
+        return false;
+      }
     }
-  }
+    return true;
+  });
 
   /** Why a server that did not answer the first question is not asked again. */
   const silentServers: { horizon?: string; rpc?: string } = {};
@@ -1188,7 +1199,13 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   prepareNetwork();
   limitRequestTime();
-  const lines = await checkPublicRecords(options);
+  let lines: ClaimLine[];
+  try {
+    lines = await checkPublicRecords(options);
+  } catch (error) {
+    console.log(`COULD NOT CHECK: ${errorMessage(error)}`);
+    return 75;
+  }
   for (const line of lines) console.log(formatLine(line));
   const count = (status: ClaimStatus): number => lines.filter((line) => line.status === status).length;
   console.log(
@@ -1197,7 +1214,8 @@ async function main(argv: readonly string[]): Promise<number> {
   return exitCodeFor(lines);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node names this file by its real path, also when the folder was reached through a link.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   void main(process.argv.slice(2)).then((exitCode) => {
     process.exitCode = exitCode;
   });

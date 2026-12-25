@@ -181,14 +181,21 @@ function signedBy(envelopeXdr: string, networkPassphrase: string, account: strin
   }
 }
 
+/** The results of a transaction's operations, also when another account paid its fee. */
+export function operationResults(resultXdr: string | undefined): xdr.OperationResult[] {
+  const outcome = xdr.TransactionResult.fromXDR(resultXdr ?? "", "base64").result();
+  return outcome.switch().name === "txFeeBumpInnerSuccess"
+    ? outcome.innerResultPair().result().result().results()
+    : outcome.results();
+}
+
 /**
  * The result of a contract call is the hash of its return value and events, so
  * a saved receipt whose events were edited no longer matches its own result.
  */
 export function receiptContentsProblem(receipt: ArchivedReceipt): string | null {
   try {
-    const result = xdr.TransactionResult.fromXDR(receipt.resultXdr ?? "", "base64").result();
-    const operations = result.results();
+    const operations = operationResults(receipt.resultXdr);
     if (operations.length !== 1) return "result does not hold exactly one operation";
     const committed = operations[0].tr().invokeHostFunctionResult().success();
     const meta = xdr.TransactionMeta.fromXDR(receipt.resultMetaXdr ?? "", "base64");
