@@ -278,6 +278,7 @@ const results = [
 function useOpenLinkedFold(): void {
   useLayoutEffect(() => {
     const open = () => {
+      if (!location.hash) return;
       document
         .getElementById(location.hash.slice(1))
         ?.closest("details")

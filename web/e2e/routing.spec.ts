@@ -580,3 +580,16 @@ test("release build requires a public origin and emits canonical HTML, share ima
     rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+
+test("the security page looks for a linked part only when the address names one", async ({ page }) => {
+  await page.addInitScript(() => {
+    const find = document.getElementById.bind(document);
+    document.getElementById = (id) => {
+      if (id === "") document.documentElement.dataset.emptyLookup = "yes";
+      return find(id);
+    };
+  });
+  await page.goto("/security");
+  await expect(page.locator("#redemption")).toBeAttached();
+  await expect(page.locator("html")).not.toHaveAttribute("data-empty-lookup", "yes");
+});
