@@ -159,7 +159,7 @@ If a liquidation already cleared the debt, `repay` works the same way and refund
 | Pool | none | `d` USDC; the NOTE collateral is returned and burned |
 | Orphaned-NOTE holder | none | a claim on `min(C, s)` GATED in the shared pool |
 
-If the loan has no Blend debt left, those GATED go to the borrower and not to the buyer, here and in section 3 ([rule 9](../SECURITY.md#invariants-and-the-tests-that-pin-them)).
+If the loan has no Blend debt left, that GATED goes to the borrower and not to the buyer, here and in section 3 ([rule 9](../SECURITY.md#invariants-and-the-tests-that-pin-them)).
 
 Test: `settle_with_topup_covers_accrued_interest` (the borrower's balance falls by the shortfall, the escrow cash ends at zero, and the GATED stays in the escrow).
 
@@ -226,7 +226,7 @@ Tests: `redeem_delay_and_min_payout` (too early at `REDEEM_DELAY - 1`, completes
 
 ### 6. Clawback
 
-Clawback is an issuer action on the GATED Stellar Asset Contract, not a Perihelion entry point. The buyer of the loan it hits loses the shares and keeps the cash left after the debt. Orphaned-NOTE holders share what the one pool is short of pro rata, whether the clawback hits an escrow or the cover. Other loans' borrowers and buyers are not affected. There is no insurance fund or other payout.
+Clawback is an issuer action on the GATED Stellar Asset Contract, not a Perihelion entry point. If the loan it hits is not repaid, its buyer loses the shares and keeps the cash left after the debt. Orphaned-NOTE holders share any shortfall of the one pool pro rata, whether the clawback hits an escrow or the cover. Other loans' borrowers and buyers are not affected. There is no insurance fund or other payout.
 
 - **Before any liquidation** (`clawback_on_one_loan_is_isolated`). The issuer takes back loan A's 1,000 GATED. The cover refuses more NOTE for it (`InsufficientBacking`). On settlement the reserve pays the debt, and the buyer receives `R - debt_a` USDC and no GATED. Loans B and C, opened later, settle and repay normally.
 - **From an escrow after full fills** (`clawback_loss_is_shared_pro_rata`). Two loans of 1,000 GATED are fully filled, and 1,000 GATED are taken from loan A. After both settle, `pooled_notes = 2,000` and `pooled_gated = 1,000`. Each bidder gets `floor(1,000 * 1,000 / 2,000) = 500` GATED for its 1,000 NOTE.
