@@ -69,9 +69,14 @@ const sent = [...chain].map(([hash, { ledger, envelopeXdr }]) => ({
 
 let networkDown = false;
 
+/** What an odd network says instead: an answer, or null for the usual one. */
+let odd: ((url: string, init?: RequestInit) => Response | null) | null = null;
+
 const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
   if (networkDown) throw new TypeError("fetch failed");
   const url = String(input);
+  const oddAnswer = odd?.(url, init);
+  if (oddAnswer) return oddAnswer;
   if (init?.method === "POST") {
     const { params } = JSON.parse(String(init.body)) as { params?: { hash?: string } };
     const known = chain.get(params?.hash ?? "");
@@ -131,15 +136,19 @@ const live: NonNullable<PublicCheckOptions["live"]> = {
 /** The verifiers' answers for the unaltered records, so that only the comparison can notice a change. */
 const reports = new Map<string, VerificationReport>();
 
-const verify: typeof verifyRunRecord = async (record, deps, options) => {
-  const known = reports.get(record.kind ?? "demo");
-  if (known) return known;
+const verifyAgain: typeof verifyRunRecord = async (record, deps, options) => {
   const code = record.contractWasmHashes as Record<string, string>;
   const liveCode = Object.fromEntries([
     ...Object.entries(record.contracts).map(([name, address]) => [address, code[name]]),
     ...Object.values(record.escrows ?? {}).map((escrow) => [escrow, code.coveredEscrow]),
   ]);
-  const report = await verifyRunRecord(record, { ...deps, readLiveWasmHashes: async () => liveCode }, options);
+  return verifyRunRecord(record, { ...deps, readLiveWasmHashes: async () => liveCode }, options);
+};
+
+const verify: typeof verifyRunRecord = async (record, deps, options) => {
+  const known = reports.get(record.kind ?? "demo");
+  if (known) return known;
+  const report = await verifyAgain(record, deps, options);
   reports.set(record.kind ?? "demo", report);
   return report;
 };
@@ -234,6 +243,53 @@ function eachValue(title: string, file: string, beside: string[], notCompared: R
     });
   });
 }
+
+describe("a network that forgets, refuses or answers with something else", () => {
+  const isTransaction = (url: string): boolean => /transactions\/[0-9a-f]{64}$/.test(url);
+  const forgotten = (oldestLedger: number): Response => Response.json({ result: { status: "NOT_FOUND", oldestLedger } });
+  const horizon = (url: string, history: { elder: number; latest: number }): Response =>
+    isTransaction(url) ? Response.json({}, { status: 404 })
+    : url.includes("/accounts/") ? Response.json({ _embedded: { records: [] } })
+    : Response.json({ history_elder_ledger: history.elder, history_latest_ledger: history.latest });
+  const check = async (answer: NonNullable<typeof odd>): Promise<ClaimLine[]> => {
+    const root = recordsFolder(Object.keys(files).filter((name) => /\.json$|SUMS$/.test(name)));
+    odd = answer;
+    try {
+      return await checkPublicRecords({ root, fetchImpl, live, verify: verifyAgain, retryDelayMs: 0 });
+    } finally {
+      odd = null;
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  it("passes and says so when the RPC has forgotten every transaction", async () => {
+    const lines = await check((_url, init) => (init?.method === "POST" ? forgotten(6_999_000) : null));
+    expect(lines.filter(({ status }) => status === "FAIL" || status === "COULD NOT CHECK").map(formatLine)).toEqual([]);
+    const told = lines.filter(({ status, reason }) => status === "PASS" && /which the RPC no longer keeps$/.test(reason ?? ""));
+    expect(told.map(({ text }) => text.replace(/:.*/, ""))).toEqual([
+      "Third loan repaid",
+      "Backstop debt",
+      ...[ISSUER, DEMO, KEEPER, PAID].map((name) => `Run ${files[name].run}`),
+    ]);
+    expect(told[2].reason).toBe("the balances of 35 of 35 transactions come from the saved receipts, which the RPC no longer keeps");
+  });
+
+  const cases: Array<[string, NonNullable<typeof odd>]> = [
+    ["has forgotten everything, on Horizon too", (url, init) =>
+      init?.method === "POST" ? forgotten(6_999_000) : horizon(url, { elder: 6_999_000, latest: 7_000_000 })],
+    ["was reset", (url, init) => (init?.method === "POST" ? forgotten(2) : horizon(url, { elder: 2, latest: 90 }))],
+    ["has an RPC node that knows none of the transactions", (_url, init) => (init?.method === "POST" ? forgotten(1) : null)],
+    ["has a Horizon node that knows none of the transactions", (url) => (isTransaction(url) && !Object.keys(fixture.horizon).some((hash) => url.endsWith(hash)) ? Response.json({}, { status: 404 }) : null)],
+    ["refuses every request", () => new Response("Too many requests", { status: 429 })],
+    ["answers with a login page", () => new Response("<html>Sign in</html>", { headers: { "Content-Type": "text/html" } })],
+    ["answers with nothing of use", () => Response.json({})],
+  ];
+  it.each(cases)("blames no record when the network %s", async (_name, answer) => {
+    const lines = await check(answer);
+    expect(lines.filter(({ status }) => status === "FAIL").map(formatLine)).toEqual([]);
+    expect(lines.filter(({ status }) => status === "COULD NOT CHECK").length).toBeGreaterThan(0);
+  });
+});
 
 describe("the paid buyer's loans", () => {
   let root: string;

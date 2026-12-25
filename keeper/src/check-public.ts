@@ -91,6 +91,8 @@ failed, 75 when nothing failed but something could not be checked.`;
 const EXPLORER = "https://stellar.expert/explorer/testnet";
 const LOOKUPS_AT_ONCE = 8;
 const LEDGER_SECONDS = 5;
+/** Horizon starts a new testnet well below this ledger. A later start means that it removed old ledgers. */
+const WHOLE_HISTORY = 1_000;
 const NOT_FINISHED = "not finished in this copy of the records";
 
 export type ClaimStatus = "PASS" | "FAIL" | "OPEN" | "COULD NOT CHECK";
@@ -140,6 +142,14 @@ interface RecordLines {
 
 type Trouble = Pick<Claim, "failures" | "unanswered">;
 
+/** What the network says against a transaction, or why it says nothing. */
+interface Judgement {
+  problem?: string;
+  silence?: string;
+  /** The RPC no longer keeps the balances, so only the saved receipt has them. */
+  forgotten?: boolean;
+}
+
 interface Claim {
   text: string;
   link: string;
@@ -147,6 +157,8 @@ interface Claim {
   failures?: readonly string[];
   unanswered?: readonly string[];
   open?: string | null;
+  /** What a reader should know about a claim that holds. */
+  note?: string;
 }
 
 /** One loan or step of a run, with the verifier's checks that speak about it. */
@@ -480,7 +492,7 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
   }
 
   /** The balances in a receipt are not part of its hash, so they are compared while the RPC keeps them. */
-  const judgeChanges = (hash: string, receipt: ArchivedReceipt): { problem?: string; silence?: string } => {
+  const judgeChanges = (hash: string, receipt: ArchivedReceipt): Judgement => {
     const meta = metas.get(hash);
     if (meta?.status === "found") {
       const saved = receipt.resultMetaXdr ?? "";
@@ -488,13 +500,13 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
         ? {}
         : { problem: `saved receipt of ${hash}: its changes differ from Stellar's` };
     }
-    if (meta?.status === "not_found" && receipt.ledger < meta.oldestLedger) return {};
+    if (meta?.status === "not_found" && receipt.ledger < meta.oldestLedger) return { forgotten: true };
     return { silence: meta?.status === "unreachable" ? meta.error : `Stellar's RPC does not know transaction ${hash}` };
   };
 
   /** Whether Stellar agrees with a transaction, and what it said if not. */
-  const judged = new Map<string, { problem?: string; silence?: string }>();
-  const judge = (hash: string, failedOnPurpose = false): { problem?: string; silence?: string } => {
+  const judged = new Map<string, Judgement>();
+  const judge = (hash: string, failedOnPurpose = false): Judgement => {
     const lookup = lookups.get(hash);
     const receipt = receipts.get(hash);
     if (lookup?.status === "failed") return { problem: `transaction ${hash} failed on Stellar` };
@@ -516,6 +528,10 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
         return { silence: `the test network no longer keeps ledger ${receipt.ledger}` };
       }
       if (reset) return { silence: "the test network was reset" };
+      if (metas.get(hash)?.status === "found") return { silence: `Horizon does not know transaction ${hash}, Stellar's RPC does` };
+      if (!receipt && history.elder > WHOLE_HISTORY) {
+        return { silence: `the test network no longer keeps ledgers before ${history.elder}` };
+      }
       return { problem: `Stellar has no transaction ${hash}` };
     }
     return { silence: silentServers.horizon ?? `no answer about transaction ${hash}: ${lookup?.error ?? "not asked"}` };
@@ -531,9 +547,18 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
       ["FAIL", claim.failures?.[0]],
       ["COULD NOT CHECK", claim.unanswered?.[0] ?? verdicts.find(({ silence }) => silence)?.silence],
       ["OPEN", claim.open],
+      ["PASS", claim.note],
     ];
     const [status, reason] = settled.find(([, found]) => found) ?? ["PASS" as const, null];
     return { status, text, link: claim.link, ...(reason ? { reason } : {}) };
+  };
+
+  /** Says so when the balances of a record's transactions could not be compared any more. */
+  const balancesNote = (hashes: readonly string[]): Pick<Claim, "note"> => {
+    const forgotten = hashes.filter((hash) => judged.get(hash)?.forgotten).length;
+    return forgotten === 0 ? {} : {
+      note: `the balances of ${forgotten} of ${hashes.length} transactions come from the saved receipts, which the RPC no longer keeps`,
+    };
   };
 
   const both = (...troubles: Trouble[]): Trouble => ({
@@ -628,15 +653,20 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     deps.publishedMarket = market;
     deps.readChainMeta = async (hash) => {
       const meta = metas.get(hash) ?? { status: "unreachable" as const, error: `no saved receipt of ${hash} in this copy` };
-      const savedMeta = receipts.get(hash)?.resultMetaXdr;
-      if (meta.status !== "unreachable" || !savedMeta) return meta;
-      silent.set("receipts_match_chain", meta.error);
-      return { status: "found", resultMetaXdr: savedMeta };
+      const receipt = receipts.get(hash);
+      const silence = receipt?.resultMetaXdr && meta.status !== "found" ? judgeChanges(hash, receipt).silence : undefined;
+      if (!receipt?.resultMetaXdr || !silence) return meta;
+      silent.set("receipts_match_chain", silence);
+      return { status: "found", resultMetaXdr: receipt.resultMetaXdr };
     };
     deps.readAccountTransactions = (account) =>
       orSilent(
         "keeper_history",
-        () => fetchAccountTransactions(horizonUrl, account, fetchImpl, retryDelayMs),
+        () => {
+          const lost = hashesIn(record).map((hash) => receipts.get(hash)).find((receipt) => receipt && !kept(receipt.ledger));
+          if (lost) throw new Error(`the test network no longer keeps ledger ${lost.ledger}`);
+          return fetchAccountTransactions(horizonUrl, account, fetchImpl, retryDelayMs);
+        },
         "horizon",
       );
 
@@ -719,6 +749,7 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
       text: `Run ${record.run}: all ${hashes.length} recorded transactions succeeded, with the saved contents`,
       link: hashes.length > 0 ? txLink(hashes[hashes.length - 1]) : contractLink(record.contracts.cover),
       hashes,
+      ...balancesNote(hashes),
       ...checked,
     };
   };
@@ -825,10 +856,12 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
   const checkPlainTakeBack = async ({ folder, runsDir }: SavedRecord, record: PlainTakeBackRecord): Promise<ClaimLine> => {
     const refused = record.txs.find(({ label }) => label === "close")?.hash;
     const unanswered = withoutReceipt(record);
+    const hashes = hashesIn(record.txs).filter((hash) => hash !== refused);
     const claim: Claim = {
       text: "Same take-back on plain Blend: the closing call failed, and the debt went to Blend's backstop",
       link: refused ? txLink(refused) : contractLink(record.contracts.pool),
-      hashes: hashesIn(record.txs).filter((hash) => hash !== refused),
+      hashes,
+      ...balancesNote(hashes),
       unanswered,
     };
     if (unanswered.length > 0) return line(claim);
@@ -890,6 +923,7 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
       text: "Third loan repaid: later the borrower repaid it early",
       link: txLink(record.repayTx),
       hashes: [record.repayTx],
+      ...balancesNote([record.repayTx]),
     };
     const { receipt, name, problem } = callFrom(record.repayTx, record.repaidBy, record.escrow);
     if (!receipt) return line(receipts.has(record.repayTx) ? { ...claim, failures: [problem ?? ""] } : { ...claim, unanswered: [problem ?? ""] });
@@ -917,6 +951,7 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
       text: "Backstop debt: our holder account paid what the liquidated loan left on Blend's backstop",
       link: hashes.length > 0 ? txLink(hashes[hashes.length - 1]) : contractLink(record.backstop),
       hashes,
+      ...balancesNote(hashes),
     };
     if (!market) return line({ ...claim, unanswered: ["deployments/fresh.json is not in this copy"] });
     for (const hash of hashes) {

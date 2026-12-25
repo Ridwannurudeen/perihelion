@@ -731,7 +731,8 @@ Limits:
 - Horizon gives a transaction's envelope and result, which fix its events and
   return value. Balances and positions before and after come from the saved
   receipts. They are compared with the RPC for as long as it keeps them, about a
-  week.
+  week. After that the claim still passes, and the line about the run's
+  transactions says how many balances rest on the saved receipts alone.
 - A debt read while interest was running must lie between what the transactions
   before and after it give, so a change of a few units there does not show.
 - Not compared, because no transaction holds them: readings of the whole pool
