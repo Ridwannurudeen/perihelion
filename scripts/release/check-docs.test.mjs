@@ -104,6 +104,15 @@ test("fails a missing relative link", async () => {
   );
 });
 
+test("fails a code link whose line does not hold the named function", async () => {
+  const link = "[`settle`](contracts/covered-escrow/src/lib.rs#L1)";
+  await addedFailure(
+    "README.md",
+    `See ${link}.`,
+    /line link contracts\/covered-escrow\/src\/lib\.rs#L1 does not show settle/,
+  );
+});
+
 test("fails a missing heading link", async () => {
   await addedFailure(
     "README.md",

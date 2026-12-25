@@ -10,13 +10,15 @@ The buyer is a dealer who would take the shares at a discount. Once a loan is du
 
 These are local tests. The 307-test suite runs against Blend's own contract files.
 
-| What we claim | Test that shows it |
-|---|---|
-| Frozen: an unrelated account closes our loan, and the buyer's cash repays the whole debt | `experiment_a_frozen_escrow_settlement_and_recovery` |
-| Taken back: once due, an unrelated account closes the loan from the buyer's cash, and another borrower's open loan is untouched | `stranger_closes_taken_back_loan_when_due_and_other_open_loan_is_untouched` |
-| Frozen: the same call fails on our comparison loan, which has the same cash locked but puts the shares themselves inside Blend | `experiment_a_frozen_escrow_settlement_and_recovery` |
-| The buyer can cancel before the loan opens, but not after | `buyer_can_cancel_funded_escrow` |
-| A liquidator without the issuer's approval never gets the shares | `outsider_fill_cannot_take_note_or_gated` |
+| What we claim | Contract function | Test that shows it |
+|---|---|---|
+| Frozen: an unrelated account closes our loan, and the buyer's cash repays the whole debt | [`settle`](contracts/covered-escrow/src/lib.rs#L678) | [`experiment_a_frozen_escrow_settlement_and_recovery`](gates/src/audit.rs#L451) |
+| Taken back: once due, an unrelated account closes the loan from the buyer's cash, and another borrower's open loan is untouched | [`settle`](contracts/covered-escrow/src/lib.rs#L678) | [`stranger_closes_taken_back_loan_when_due_and_other_open_loan_is_untouched`](gates/src/attacks.rs#L3944) |
+| Frozen: the same call fails on our comparison loan, which has the same cash locked but puts the shares themselves inside Blend | [`settle`](contracts/loan-escrow/src/lib.rs#L190) in `loan-escrow` | [`experiment_a_frozen_escrow_settlement_and_recovery`](gates/src/audit.rs#L451) |
+| The buyer can cancel before the loan opens, but not after | [`cancel`](contracts/covered-escrow/src/lib.rs#L511) | [`buyer_can_cancel_funded_escrow`](gates/src/attacks.rs#L1789) |
+| A liquidator without the issuer's approval never gets the shares | [`check_transfer`](contracts/note/src/lib.rs#L171) in `note` | [`outsider_fill_cannot_take_note_or_gated`](gates/src/attacks.rs#L230) |
+
+More: [every rule with its tests](SECURITY.md#invariants-and-the-tests-that-pin-them), and [random sequences of calls](gates/src/invariants.rs) over two or three loans that check the balances after each step.
 
 The market is live on public Stellar testnet since 23 December 2026: [addresses and setup transactions](docs/testnet/covered-market.md). No covered loan has run yet.
 
@@ -53,14 +55,14 @@ Four contracts are the product. The [optional parts](docs/reference.md#contracts
 
 ### A short tour of `covered-escrow`
 
-`open` needs the borrower's and the buyer's signatures for the exact amounts, and refuses a loan larger than the locked cash. It then takes the shares, posts NOTE to Blend and sends the USDC to the borrower.
+[`open`](contracts/covered-escrow/src/lib.rs#L454) needs the borrower's and the buyer's signatures for the exact amounts, and refuses a loan larger than the locked cash. It then takes the shares, posts NOTE to Blend and sends the USDC to the borrower.
 
-`settle` closes the loan from the buyer's cash:
+[`settle`](contracts/covered-escrow/src/lib.rs#L678) closes the loan from the buyer's cash:
 
 1. **The normal way.** The whole Blend debt is repaid. The buyer pays up to its share: all its cash, if no bidder took collateral. The caller adds what is missing, up to a limit it signed.
 2. **After a late partial liquidation.** A bidder has taken part of the collateral, and the debt left is more than the buyer's share. The `cover` contract takes the rest. The buyer pays at most its share, and Blend's backstop takes the remaining debt. The file's opening comment has the conditions.
 
-Both must leave nothing in Blend. Neither needs the shares to move, so a freeze cannot stop them. The buyer collects later with `claim`.
+Both must leave nothing in Blend. Neither needs the shares to move, so a freeze cannot stop them. The buyer collects later with [`claim`](contracts/covered-escrow/src/lib.rs#L844).
 
 ## How to run the checks
 

@@ -1087,6 +1087,14 @@ export async function checkDocs(options = {}) {
             }
           }
         }
+        for (const match of line.matchAll(/\[`(\w+)`\]\(([^)\s#]+)#L(\d+)\)/g)) {
+          const [, name, link, number] = match;
+          const source = reader.read(path.posix.join(path.posix.dirname(file), link));
+          if (source === null) continue;
+          if (!new RegExp(`\\b${name}\\b`).test(splitLines(source)[Number(number) - 1] ?? "")) {
+            fail(file, lineNo, `line link ${link}#L${number} does not show ${name}`);
+          }
+        }
       }
       if (!inFence) {
         for (const match of line.matchAll(/`([^`\n]+)`/g)) {
