@@ -8,6 +8,7 @@ import {
   type StrangerTry as Try,
   type TryAnswer,
 } from "../lib/stranger-tries";
+import { withTimeLimit } from "../lib/time-limit";
 
 /** What the contracts answered, with the codes and tests folded away. */
 export function StrangerAnswers({
@@ -82,7 +83,7 @@ export function StrangerTry({
     const current = new AbortController();
     controller.current = current;
     setAnswers("loading");
-    const signal = AbortSignal.any([current.signal, AbortSignal.timeout(15_000)]);
+    const signal = withTimeLimit(current.signal);
     const next = await Promise.all(tries.map((item) => askTry(deployment.rpcUrl, item, signal)));
     if (!current.signal.aborted) setAnswers(next);
   };

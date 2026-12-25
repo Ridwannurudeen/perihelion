@@ -112,6 +112,18 @@ test("proof buttons keep focus with aria-disabled and Try again returns focus", 
   await expect(question).toHaveAttribute("aria-disabled", "true");
 });
 
+test("the live question is answered in a Safari older than 17.4", async ({ page }) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(AbortSignal, "any");
+  });
+  await page.route("https://soroban-testnet.stellar.org/**", (route) =>
+    route.fulfill({ status: 502, body: "bad gateway" }),
+  );
+  await page.goto("/");
+  await page.locator("#live-proof .proof-btn").first().click();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+});
+
 test("public navigation reaches real routes, sections and deployment files", async ({
   page,
 }) => {

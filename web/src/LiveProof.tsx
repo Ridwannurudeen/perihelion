@@ -9,6 +9,7 @@ import {
   type ProofQuery,
   type ProofQueryKind,
 } from "./lib/liveProof";
+import { withTimeLimit } from "./lib/time-limit";
 import "./liveProof.css";
 
 declare const __TESTNET_PROOFS__: LiveProofReads | null;
@@ -64,10 +65,7 @@ export default function LiveProof({
     if (!reads || !balanceTransaction) return;
     const controller = new AbortController();
     balanceController.current = controller;
-    const signal = AbortSignal.any([
-      controller.signal,
-      AbortSignal.timeout(15_000),
-    ]);
+    const signal = withTimeLimit(controller.signal);
     void loadNoteBalance(reads, signal).then((balance) => {
       if (!controller.signal.aborted) setNoteBalance(balance);
     });
@@ -104,10 +102,7 @@ export default function LiveProof({
       ...previous,
       [group]: { queryId: query.id, status: "loading" },
     }));
-    const signal = AbortSignal.any([
-      controller.signal,
-      AbortSignal.timeout(15_000),
-    ]);
+    const signal = withTimeLimit(controller.signal);
     const outcome = await loadProofAnswer(reads, query, signal);
     if (controller.signal.aborted) return;
     setAnswers((previous) =>
