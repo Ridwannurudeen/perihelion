@@ -1093,8 +1093,13 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     if (unanswered.length > 0) return { unanswered };
     const pending = file.verifier.demo.result === "PENDING";
     const finishedSince = pending && Boolean(demo.record.redeemCompletion);
+    // The run as it was when the file was written, with only the payout still to come.
+    const waiting = {
+      record: { ...demo.record, redeemCompletion: null },
+      report: { ...demo.report, checks: demo.report.checks.map((check) => (check.id === "redemption_completion" ? { ...check, ok: false } : check)) },
+    };
     const rebuilt = await buildLoanEvidence({
-      demo: finishedSince ? { ...demo, record: { ...demo.record, redeemCompletion: null } } : demo,
+      demo: finishedSince ? waiting : demo,
       issuer,
       loadReceipt: async (hash) => receipts.get(hash) ?? null,
       pendingRedemption: pending,

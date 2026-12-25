@@ -388,6 +388,24 @@ describe("a record that says something else than its transactions", () => {
     expect(lines.filter(({ status }) => status !== "COULD NOT CHECK").map(formatLine)).toEqual([]);
   });
 
+  it("shows files written before the redemption finished as open or right, not as wrong", async () => {
+    const root = recordsFolder(Object.keys(files).filter((name) => /\.json$|SUMS$/.test(name)));
+    const { requestTx: tx, holder } = files[DEMO].redeemRequest;
+    put(root, DEMO, { ...files[DEMO], status: "completed", updatedAt: "2026-12-26T09:00:00Z", redeemCompletion: { tx, holder } });
+    const finished: typeof verify = async (record, deps, options) => {
+      const report = await verifyAgain(record, deps, options);
+      const checks = report.checks.map((check) => (/^redemption_|^status$/.test(check.id) ? { ...check, ok: true } : check));
+      return { ...report, ok: true, result: "PASS", checks };
+    };
+    const check = async (start: string): Promise<ClaimLine | undefined> =>
+      (await checkPublicRecords({ root, fetchImpl, live, verify: finished, retryDelayMs: 0 })).find(({ text }) => text.startsWith(start));
+    expect(await check("Site's loan evidence")).toMatchObject({ status: "OPEN", reason: "it was written before the redemption finished" });
+    expect(await check("Site's market file")).toMatchObject({ status: "PASS" });
+    put(root, EVIDENCE, change(files[EVIDENCE], ["loans", "repaid", "facts", 0, "amount"]));
+    expect(await check("Site's loan evidence")).toMatchObject({ status: "FAIL" });
+    rmSync(root, { recursive: true, force: true });
+  });
+
   it("names the altered value in the line of the file that the site reads", async () => {
     const root = recordsFolder(Object.keys(files).filter((name) => /\.json$|SUMS$/.test(name)));
     put(root, EVIDENCE, change(files[EVIDENCE], ["loans", "repaid", "facts", 0, "amount"]));
