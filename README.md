@@ -67,7 +67,7 @@ cd keeper
 npm run check:public
 ```
 
-It installs what it needs and compares the testnet records in this repository with Stellar. Each claim gets one line with a link to its transaction: `PASS`, `FAIL`, `OPEN` for what is not finished, or `COULD NOT CHECK` when the network gives no answer.
+It installs what it needs and compares the testnet records in this repository with Stellar: the amounts, parties, steps and times, for the loans with a paid buyer too. Each claim gets one line with a link to its transaction: `PASS`, `FAIL`, `OPEN` for what is not finished, or `COULD NOT CHECK` when the network gives no answer.
 
 **The contracts.** Use Linux or WSL Ubuntu with Git, Make, a C compiler, Python 3 and rustup, which installs Rust 1.99.1 and the wasm target by itself. Only `make verify` also needs [Stellar CLI 30.0.1](https://github.com/stellar/stellar-cli/releases/tag/v30.0.1).
 

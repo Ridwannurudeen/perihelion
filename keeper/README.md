@@ -698,11 +698,25 @@ no other tool. It reads the testnet records in `deployments/runs-fresh/`,
 `scripts/testnet/*.txs` lists, asks Horizon about every transaction they name,
 and runs the verifiers above on each run. It sends nothing.
 
+It then reads from the transactions what each record says about them, and
+compares the two:
+
+- **Our loans:** reserve, loan, debt, repayments, costs, balances, the accounts
+  that paid and received, ledgers and times, and the redemption.
+- **Loans with a paid buyer:** price changes, fee, reserve, who paid and who
+  received, what the lenders got back and the buyer's result, the same figures as
+  `make verify-quote`. The line shows the main ones. When the run is finished,
+  the check also looks for transactions of its accounts that the record leaves out.
+- **Files the site reads:** `loan-evidence.json` is built again from the records
+  and compared value by value. `fresh.json` must match the runs, and
+  `title-history.json` and `testnet.json` must match Stellar.
+
 It prints one line per claim, with a link to the transaction or contract:
 
 - `PASS`: the record agrees with the network.
 - `FAIL`: Stellar has no such transaction, it failed, it differs from the saved
-  receipt, or a verifier check failed. The reason follows in brackets.
+  receipt, a recorded value is not what the transactions say, or a verifier
+  check failed. The reason follows in brackets.
 - `OPEN`: not finished, for example a redemption still in its waiting time.
 - `COULD NOT CHECK`: the network gave no answer, testnet was reset, or a saved
   receipt or a check is missing here. It is never counted as a pass or a failure.
@@ -712,12 +726,19 @@ The exit code is 0 when everything passed or is open, 1 when a claim failed, and
 not install the packages. Options go after `--`:
 `--root <repository>`, `--rpc-url <url>` and `--horizon-url <url>`.
 
-Two limits. The amounts of the loans with a paid buyer are checked by
-`make verify-quote`, which needs Python; this command checks only that their
-transactions succeeded. Horizon gives a transaction's envelope and result, which
-fix its events and return value. Balances and positions before and after are read
-from the saved receipts, except for the keeper loan, where they are compared with
-the RPC for as long as it keeps them.
+Limits:
+
+- Horizon gives a transaction's envelope and result, which fix its events and
+  return value. Balances and positions before and after come from the saved
+  receipts. They are compared with the RPC for as long as it keeps them, about a
+  week.
+- A debt read while interest was running must lie between what the transactions
+  before and after it give, so a change of a few units there does not show.
+- Not compared, because no transaction holds them: readings of the whole pool
+  between two transactions, simulations that were refused, the times at which a
+  script wrote a file, key names and step labels, and descriptions in words.
+- The operator accounts' own transactions during the paid run are compared only by
+  `make verify-quote`, which needs Python.
 
 ## Export verified evidence (`make export-evidence`)
 
