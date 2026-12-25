@@ -27,6 +27,17 @@
   min-width: 0;
 }
 
+/* Read out by a screen reader, never shown. */
+.sandbox-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .sandbox-hero {
   padding-block: clamp(20px, 2.4vw, 36px) 18px;
   border-bottom: 1px solid var(--rule);
@@ -423,12 +434,12 @@
     border-color 120ms ease;
 }
 
-.sandbox-button:hover:not(:disabled) {
+.sandbox-button:hover:not(:disabled, [aria-disabled="true"]) {
   border-color: var(--sb-accent-deep);
   color: var(--sb-accent-deep);
 }
 
-.sandbox-button:disabled {
+.sandbox-button:is(:disabled, [aria-disabled="true"]) {
   background: var(--sb-paper-deep);
   border-color: var(--sb-rule-strong);
   color: #4a4540;
@@ -446,13 +457,13 @@
   font-weight: 650;
 }
 
-.sandbox-button-main:hover:not(:disabled) {
+.sandbox-button-main:hover:not(:disabled, [aria-disabled="true"]) {
   border-color: var(--sb-accent-deep);
   background: var(--sb-accent-deep);
   color: #fff;
 }
 
-.sandbox-button-main:disabled {
+.sandbox-button-main:is(:disabled, [aria-disabled="true"]) {
   border-color: var(--sb-rule-strong);
   background: var(--sb-paper-deep);
   color: #4a4540;

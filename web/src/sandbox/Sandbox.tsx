@@ -271,6 +271,15 @@ function ResultIcon(props: { kind: "check" | "cross" }) {
   );
 }
 
+/** The step or its result, for a visitor who hears the page instead of seeing it. */
+function Said(props: { text: string }) {
+  return (
+    <p className="sandbox-said" role="status">
+      {props.text}
+    </p>
+  );
+}
+
 function SandboxPage(props: {
   network: SandboxNetwork;
   heading?: string;
@@ -751,6 +760,18 @@ function MainPage(props: {
     if (ownLoan !== null) void refreshBoard();
   }, [ownLoan]);
 
+  const resultRef = useRef<HTMLElement>(null);
+  const whoPaidRef = useRef<HTMLDivElement>(null);
+  const closeAsked = useRef(false);
+  const closedNow = snapshot?.coveredSettled ?? false;
+  useEffect(() => {
+    // The button just pressed now starts over, so go to the result instead.
+    if (closedNow && closeAsked.current) resultRef.current?.focus({ preventScroll: true });
+  }, [closedNow]);
+  useEffect(() => {
+    if (showWhoPaid) whoPaidRef.current?.focus({ preventScroll: true });
+  }, [showWhoPaid]);
+
   const resetRun = () => {
     adoptKeys(null);
     setSnapshot(null);
@@ -920,6 +941,7 @@ function MainPage(props: {
   const handleCloseBoth = () =>
     run("close", async () => {
       if (!keys || !snapshot?.seat) return;
+      closeAsked.current = true;
       const loan = snapshot.seat;
       const due = liveDueIn !== null && liveDueIn <= 0;
       if (due) setBusy("close_due");
@@ -976,6 +998,7 @@ function MainPage(props: {
       void refreshBoard();
       const fresh = await refreshPast(keys, settled.status === "ok" ? settled.ledger : null);
       setNotice(null);
+      closeAsked.current = fresh?.coveredSettled ?? false;
       if (settled.status !== "ok" && !fresh?.coveredSettled) showFailure(settled, fresh);
       else if (direct && direct.status !== "ok" && !fresh?.directSettled) {
         showFailure(direct, fresh);
@@ -1184,6 +1207,19 @@ function MainPage(props: {
     snapshot?.closeTx?.hash ??
     txLog.find((entry) => entry.label === CLOSE_COVERED_LABEL)?.hash;
   const transactions = transactionList(snapshot?.events ?? [], txLog);
+  const openTitle = takenBack ? TAKEN_BACK_TITLE : frozen ? FROZEN_TITLE : OPEN_TITLE;
+  const directResult = directSettled
+    ? RESULT_CLOSED
+    : refusedOnChain || checkedRefused
+      ? RESULT_REFUSED
+      : null;
+  const said = busy
+    ? BUSY_TEXT[busy]
+    : coveredSettled
+      ? `${directResult && !takenBack ? `${COL_LEFT}: ${directResult}. ` : ""}${COL_RIGHT}: ${RESULT_CLOSED}.`
+      : hasLoan
+        ? openTitle
+        : "";
 
   const frozenBadge = frozen ? (
     <span className="loan-badge loan-badge-frozen">Frozen</span>
@@ -1376,7 +1412,13 @@ function MainPage(props: {
       : null;
 
   const comparison = (
-    <section key="comparison" className="sandbox-center" aria-label="Two equal loans">
+    <section
+      key="comparison"
+      className="sandbox-center"
+      aria-label="Two equal loans"
+      ref={resultRef}
+      tabIndex={-1}
+    >
       {takenBack ? <p className="sandbox-takeback">{TAKEBACK_NOTICE}</p> : null}
       <div className={`sandbox-columns${takenBack ? " sandbox-columns-takeback" : ""}`}>
         {!takenBack ? leftColumn() : null}
@@ -1401,7 +1443,7 @@ function MainPage(props: {
           </>
         ) : seat && snapshot ? (
           <>
-            <h2>{takenBack ? TAKEN_BACK_TITLE : frozen ? FROZEN_TITLE : OPEN_TITLE}</h2>
+            <h2>{openTitle}</h2>
             <p>
               <span className="sandbox-due">{dueTextFor(liveDueIn, takenBack)}</span>
               {dueNow ? null : (
@@ -1428,6 +1470,7 @@ function MainPage(props: {
           <p className="sandbox-muted">{STORAGE_BLOCKED}</p>
         ) : null}
       </div>
+      {/* A button that waits is not `disabled`, because that drops the keyboard's place. */}
       <div className="sandbox-action-controls">
         {coveredSettled ? (
           <>
@@ -1459,7 +1502,7 @@ function MainPage(props: {
                 <button
                   type="button"
                   className="sandbox-button sandbox-button-main"
-                  disabled={busy !== null}
+                  aria-disabled={busy !== null}
                   onClick={() => void handleIssuer("freeze")}
                 >
                   {busy === "freeze" || busy === "take_back"
@@ -1470,7 +1513,7 @@ function MainPage(props: {
                 <button
                   type="button"
                   className="sandbox-button sandbox-button-main"
-                  disabled={busy !== null}
+                  aria-disabled={busy !== null}
                   onClick={() => void handleCloseBoth()}
                 >
                   {busy === "close" || busy === "close_due"
@@ -1509,7 +1552,8 @@ function MainPage(props: {
               <button
                 type="button"
                 className="sandbox-button sandbox-button-main"
-                disabled={cannotStart || (keys !== null && !booted)}
+                disabled={busy === null && (cannotStart || (keys !== null && !booted))}
+                aria-disabled={busy !== null}
                 onClick={() => void (resumable ? handleResume() : handleStart())}
               >
                 {busy
@@ -1572,7 +1616,7 @@ function MainPage(props: {
         </div>
       ) : null}
       {coveredSettled && snapshot && showWhoPaid ? (
-        <div className="sandbox-whopaid">
+        <div className="sandbox-whopaid" ref={whoPaidRef} tabIndex={-1}>
           <h3>Who paid</h3>
           <dl className="sandbox-parties">
             <div>
@@ -1647,6 +1691,7 @@ function MainPage(props: {
 
   return (
     <SandboxPage network={market.network} compact={hasLoan}>
+      <Said text={said} />
       {networkDown ? (
         <section className="sandbox-alert sandbox-alert-error" role="alert">
           <h2>{downTitle()}</h2>
@@ -2081,8 +2126,11 @@ function CloserPage(props: {
     setFaucetIssue(null);
   };
 
+  const closedTitle = closedHere ? CLOSER_WON : CLOSER_ALREADY;
+
   return (
     <SandboxPage network={market.network} heading={CLOSER_HEADING}>
+      <Said text={busy ? BUSY_TEXT.close_due : settled ? closedTitle : ""} />
       {networkDown ? (
         <section className="sandbox-alert sandbox-alert-error" role="alert">
           <h2>{downTitle()}</h2>
@@ -2125,7 +2173,7 @@ function CloserPage(props: {
       ) : null}
 
       <section className="sandbox-card sandbox-loan">
-        <h2>{!settled ? CLOSE_THIS_LOAN_BUTTON : closedHere ? CLOSER_WON : CLOSER_ALREADY}</h2>
+        <h2>{settled ? closedTitle : CLOSE_THIS_LOAN_BUTTON}</h2>
         {settled ? null : <p className="sandbox-muted">{CLOSER_INTRO}</p>}
         {read === null ? (
           <p className="sandbox-muted">Reading the loan from the chain...</p>
@@ -2159,7 +2207,8 @@ function CloserPage(props: {
                   <button
                     type="button"
                     className="sandbox-button sandbox-button-main"
-                    disabled={busy || dueIn === null || dueIn > 0}
+                    disabled={!busy && (dueIn === null || dueIn > 0)}
+                    aria-disabled={busy}
                     onClick={() => void handleClose()}
                   >
                     {busy
