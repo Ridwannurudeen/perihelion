@@ -1,4 +1,4 @@
-//! Attack tests for variant B, the covered loan over a NOTE reserve.
+//! Attack tests on the covered loan, which gives Blend NOTE instead of the shares.
 
 use cover::CoverError;
 use covered_escrow::{CoveredEscrow, CoveredEscrowClient, EscrowError, Status};

@@ -1,4 +1,4 @@
-//! Happy paths for variant B: the covered loan over a NOTE reserve. GATED
+//! Normal paths of the covered loan over a NOTE reserve. GATED
 //! stays in the per-loan escrow; the cover mints NOTE 1:1 against it.
 
 use cover::CoverError;
