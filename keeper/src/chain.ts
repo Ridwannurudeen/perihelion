@@ -99,7 +99,7 @@ interface SacBalanceClient {
   ) => Promise<AssembledTransaction<bigint>>;
 }
 
-function readClientOptions(
+export function readClientOptions(
   rpcUrl: string,
   networkPassphrase: string,
   contractId: string,
@@ -134,7 +134,7 @@ export function isSimulationError(error: unknown): boolean {
   );
 }
 
-function statusName(status: Status): LoanStatus {
+export function statusName(status: Status): LoanStatus {
   if (status === Status.Funded) return "Funded";
   if (status === Status.Open) return "Open";
   if (status === Status.Settled) return "Settled";
@@ -161,14 +161,27 @@ export function positionAmount(map: PositionMapLike, index: number): bigint {
   return map instanceof Map ? (map.get(index) ?? 0n) : 0n;
 }
 
+export type LedgerObserver = (ledger: number) => void;
+
+export interface SimulationLedger {
+  simulation?: { latestLedger?: number };
+}
+
+export function recordSimulationLedger(tx: SimulationLedger, observe?: LedgerObserver): void {
+  const ledger = tx.simulation?.latestLedger;
+  if (typeof ledger === "number") observe?.(ledger);
+}
+
 export function createIsEscrowReader(
   rpcUrl: string,
   networkPassphrase: string,
   cover: string,
+  observe?: LedgerObserver,
 ): (escrow: string) => Promise<boolean> {
   const client = new CoverClient(readClientOptions(rpcUrl, networkPassphrase, cover));
   return async (escrow: string): Promise<boolean> => {
     const tx = await client.is_escrow({ escrow });
+    recordSimulationLedger(tx, observe);
     return tx.result;
   };
 }
@@ -177,10 +190,12 @@ export function createLoanAtIndexReader(
   rpcUrl: string,
   networkPassphrase: string,
   cover: string,
+  observe?: LedgerObserver,
 ): (index: number) => Promise<string | null> {
   const client = new CoverClient(readClientOptions(rpcUrl, networkPassphrase, cover));
   return async (index: number): Promise<string | null> => {
     const tx = await client.loan_at({ index: BigInt(index) });
+    recordSimulationLedger(tx, observe);
     const escrow: unknown = tx.result;
     if (escrow === null || escrow === undefined) return null;
     if (typeof escrow !== "string" || !StrKey.isValidContract(escrow)) {
@@ -470,6 +485,7 @@ export async function readRedeemRequests(
   server: Server,
   cover: string,
   holders: readonly string[],
+  observe?: LedgerObserver,
 ): Promise<RedeemRequestState[]> {
   const unique = [...new Set(holders)];
   if (unique.length === 0) return [];
@@ -483,6 +499,7 @@ export async function readRedeemRequests(
       return ledgerKey;
     });
     const response = await server.getLedgerEntries(...ledgerKeys);
+    if (typeof response.latestLedger === "number") observe?.(response.latestLedger);
     const entriesByKey = new Map(
       response.entries.map((entry) => [entry.key.toXDR("base64"), entry]),
     );
