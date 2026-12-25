@@ -5,12 +5,9 @@ import { StrKey, xdr } from "@stellar/stellar-sdk";
 import {
   Client as ContractClient,
   type AssembledTransaction,
-  type ClientOptions,
   type MethodOptions,
 } from "@stellar/stellar-sdk/contract";
 import { Api, Server } from "@stellar/stellar-sdk/rpc";
-import { Status } from "./contracts/covered-escrow.js";
-import { Client as CoverClient } from "./contracts/cover.js";
 import type { Client as PoolClient, Reserve } from "./contracts/pool.js";
 import {
   NETWORK_DEFAULTS,
@@ -21,14 +18,21 @@ import {
   type NetworkName,
 } from "./config.js";
 import {
+  createIsEscrowReader,
+  createLoanAtIndexReader,
   decodeRedeemRequest,
   decodeRedeemRequestedEvent,
   isSimulationError,
   parseLedgerCloseTime,
   positionAmount,
+  readClientOptions,
   readLedgerClock,
+  readRedeemRequests,
+  recordSimulationLedger,
   redeemRequestLedgerKey,
   redeemRequestStorageKey,
+  statusName,
+  type LedgerObserver,
   type PositionMapLike,
   type RedeemRequestedEvent,
 } from "./chain.js";
@@ -36,13 +40,13 @@ import {
   AUCTION_USER_LIQUIDATION,
   debtFromPosition,
   noteCollateralFromPosition,
-  type LoanStatus,
-  type RedeemRequestState,
 } from "./domain.js";
 import { errorMessage } from "./logger.js";
 
 export {
   NETWORK_DEFAULTS,
+  createIsEscrowReader,
+  createLoanAtIndexReader,
   decodeRedeemRequest,
   decodeRedeemRequestedEvent,
   isSimulationError,
@@ -50,11 +54,21 @@ export {
   parseListedLoans,
   parseNetworkName,
   positionAmount,
+  readClientOptions,
   readLedgerClock,
+  readRedeemRequests,
+  recordSimulationLedger,
   redeemRequestLedgerKey,
   redeemRequestStorageKey,
+  statusName,
 };
-export type { NetworkDefaults, NetworkName, PositionMapLike, RedeemRequestedEvent };
+export type {
+  LedgerObserver,
+  NetworkDefaults,
+  NetworkName,
+  PositionMapLike,
+  RedeemRequestedEvent,
+};
 
 export interface KeylessDeployment {
   network: NetworkName;
@@ -270,26 +284,6 @@ export function sanitizeRpcOrigin(rpcUrl: string, network: string): string {
   }
 }
 
-export function readClientOptions(
-  rpcUrl: string,
-  networkPassphrase: string,
-  contractId: string,
-): ClientOptions {
-  return {
-    contractId,
-    rpcUrl,
-    networkPassphrase,
-    allowHttp: rpcUrl.startsWith("http://"),
-  };
-}
-
-export function statusName(status: Status): LoanStatus {
-  if (status === Status.Funded) return "Funded";
-  if (status === Status.Open) return "Open";
-  if (status === Status.Settled) return "Settled";
-  throw new Error(`unknown escrow status value ${String(status)}`);
-}
-
 export interface PoolPosition {
   collateral: PositionMapLike;
   liabilities: PositionMapLike;
@@ -337,52 +331,6 @@ export interface SacClient {
 export type ReadResult<T> =
   | { value: T; error: null }
   | { value: null; error: string };
-
-export type LedgerObserver = (ledger: number) => void;
-
-export interface SimulationLedger {
-  simulation?: { latestLedger?: number };
-}
-
-export function recordSimulationLedger(tx: SimulationLedger, observe?: LedgerObserver): void {
-  const ledger = tx.simulation?.latestLedger;
-  if (typeof ledger === "number") observe?.(ledger);
-}
-
-export function createIsEscrowReader(
-  rpcUrl: string,
-  networkPassphrase: string,
-  cover: string,
-  observe?: LedgerObserver,
-): (escrow: string) => Promise<boolean> {
-  const client = new CoverClient(readClientOptions(rpcUrl, networkPassphrase, cover));
-  return async (escrow: string): Promise<boolean> => {
-    const tx = await client.is_escrow({ escrow });
-    recordSimulationLedger(tx, observe);
-    return tx.result;
-  };
-}
-
-export function createLoanAtIndexReader(
-  rpcUrl: string,
-  networkPassphrase: string,
-  cover: string,
-  observe?: LedgerObserver,
-): (index: number) => Promise<string | null> {
-  const client = new CoverClient(readClientOptions(rpcUrl, networkPassphrase, cover));
-  return async (index: number): Promise<string | null> => {
-    const tx = await client.loan_at({ index: BigInt(index) });
-    recordSimulationLedger(tx, observe);
-    const escrow: unknown = tx.result;
-    if (escrow === null || escrow === undefined) return null;
-    if (typeof escrow !== "string" || !StrKey.isValidContract(escrow)) {
-      throw new Error(
-        `cover.loan_at(${index}) returned an invalid escrow address: ${String(escrow)}`,
-      );
-    }
-    return escrow;
-  };
-}
 
 export function createSacClientCache(
   rpcUrl: string,
@@ -507,33 +455,6 @@ export async function readLedgerEntriesByKey(
     }
   }
   return found;
-}
-
-/**
- * Read each candidate holder's cover Redeem(holder) entry directly, in
- * batches of at most 200 ledger keys (Stellar RPC's per-request limit).
- * Holders come from `redeem_requested` events plus the configured candidates,
- * and the storage entry decides whether the request is still pending.
- */
-export async function readRedeemRequests(
-  server: Server,
-  cover: string,
-  holders: readonly string[],
-  observe?: LedgerObserver,
-): Promise<RedeemRequestState[]> {
-  const unique = [...new Set(holders)];
-  if (unique.length === 0) return [];
-  const keysByHolder = new Map(
-    unique.map((holder) => [holder, redeemRequestLedgerKey(cover, holder)] as const),
-  );
-  const entries = await readLedgerEntriesByKey(server, [...keysByHolder.values()], observe);
-  const requests: RedeemRequestState[] = [];
-  for (const [holder, key] of keysByHolder) {
-    const entry = entries.get(keyId(key));
-    if (!entry) continue;
-    requests.push(decodeRedeemRequest(holder, entry.val.contractData().val()));
-  }
-  return requests;
 }
 
 const EVENT_PAGE_LIMIT = 100;

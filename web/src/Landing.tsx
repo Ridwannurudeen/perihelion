@@ -7,7 +7,11 @@ import {
 import { coveredLoanCount } from "./lib/loan-count";
 import { mainLink, proofLink } from "./lib/main-link";
 import { embeddedMarketFile, type MarketFile } from "./lib/market-file";
-import { PAID_EXAMPLE } from "./lib/paid-example";
+import {
+  DIRECT_LOAN_PERCENT,
+  exampleFeeOverDirectLoan,
+  PAID_EXAMPLE,
+} from "./lib/paid-example";
 import { sandboxAvailable as embeddedSandboxAvailable } from "./lib/site-features";
 import { ms, position, track } from "./motion";
 import LiveProof from "./LiveProof";
@@ -222,8 +226,8 @@ export default function Landing({
           <h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>
           {publicEvidence ? (
             <p className="intro-second">
-              The issuer took another loan&apos;s shares back. That loan closed
-              too
+              On testnet our test issuer froze one loan&apos;s shares and took
+              back another&apos;s. Both loans closed
               {neighbourRepayment(publicEvidence, runLoans)
                 ? ", and a third open loan was untouched"
                 : null}
@@ -277,8 +281,9 @@ export default function Landing({
         <h2>Why would a buyer lock cash?</h2>
         <div>
           <p>
-            To get the shares at a discount. Think of a dealer already allowed
-            to hold them.
+            The buyer is a dealer already allowed to hold these shares. It could
+            be the issuer&apos;s own. It earns a fee, and the right to the
+            shares at a discount if the borrower does not repay.
           </p>
           <dl className="deal">
             <div>
@@ -300,9 +305,16 @@ export default function Landing({
             </div>
           </dl>
           <p>
-            If the issuer takes the shares back, the buyer loses about{" "}
-            {PAID_EXAMPLE.loan} USDC and the fee does not cover it. For the
-            borrower, a price fall of about 0.6% can cost them the shares.{" "}
+            <strong>When it should not.</strong> Lending the same cash at{" "}
+            {DIRECT_LOAN_PERCENT}%, our example rate, earns only{" "}
+            {exampleFeeOverDirectLoan(30)} USDC less over 30 days. A dealer that
+            does not want the shares should simply lend. If the issuer takes the
+            shares back, the buyer loses about {PAID_EXAMPLE.loan} USDC and the
+            fee does not cover it.
+          </p>
+          <p>
+            For the borrower, a price fall of about 0.6% can cost them the
+            shares.{" "}
             {paidLoansArePublic ? (
               <a href="/app?loan=paid">Run on testnet.</a>
             ) : (
@@ -314,8 +326,15 @@ export default function Landing({
       </section>
 
       <section className="chapter compact" id="borrower">
-        <h2>Who could borrow first?</h2>
+        <h2>Who would use it first?</h2>
         <div>
+          <p>
+            A company that holds WisdomTree&apos;s WTGX and needs USDC after the
+            fund&apos;s cut-off, 3:30 p.m. in New York, when the fund&apos;s
+            dealer has paused trading, the position is too large for it, or the
+            company does not want to sell. We have not yet confirmed with a
+            holder how often that happens.
+          </p>
           <p>
             We scanned the holders of two tokenized funds on Stellar on 22
             December 2026. On 592 of the 594 approved accounts that hold

@@ -18,9 +18,8 @@ RESERVE = 860 * 10_000_000  # 860 test USDC in stroops
 COVER = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
 ZERO_NETWORK = bytes(32)
 
-# Escrow vectors recorded by the frozen cover's own test host
-# (design-probes/final/test.rs, VEC lines): network id 32 zero bytes,
-# cover above, buyer -> escrow, counter 0.
+# Escrow addresses recorded from the frozen cover in Soroban's test host:
+# network id 32 zero bytes, cover above, buyer -> escrow, counter 0.
 VECTORS = [
     (
         "CB23DHAF2S5O46J73ROD7TPKEXWHUFW2H52ZS75Z5YYYZR567R3Q3TDL",

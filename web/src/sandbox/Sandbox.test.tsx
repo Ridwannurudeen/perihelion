@@ -32,7 +32,7 @@ describe("sandbox page copy", () => {
       "You are the issuer. Try to stop this loan from closing.",
     );
     expect(copy.HONEST_LINE).toBe(
-      "Test money only: our contract plays issuer, buyer and lender.",
+      "Test money only. You give the issuer's orders and our contract carries them out. It also plays the buyer and the lender.",
     );
     expect(copy.networkName("local")).toBe("Local Stellar network");
     expect(copy.networkName("testnet")).toBe("Public Stellar testnet");
@@ -82,7 +82,13 @@ describe("sandbox page copy", () => {
     );
     expect(copy.USE_OWN_WALLET).toBe("Use my own testnet wallet");
     expect(copy.DIRECT_NOTE).toBe(
-      "Both loans have the same 1,000 of buyer cash set aside. On the left the shares sit in Blend, and our contract pays only if it gets the shares in the same step. Blend works as designed here: it would accept a repayment alone, but only with that contract's approval, which it never gives. On the right the buyer pays first and waits for the shares. That is the risk it takes, for a fee.",
+      "Both loans have the same 1,000 of buyer cash set aside. On the left the shares sit in Blend, and the buyer's cash is paid only in exchange for the shares, in one step. That rule is ours, not Blend's: Blend would accept a repayment that leaves the shares where they are, but we did not give this loan's contract such a call. On the right the buyer pays first and waits for the shares. That is the risk it takes, for a fee.",
+    );
+    expect(copy.CLOSE_NOW_LINE).toBe(
+      "Your test key also took out the loan as the borrower, so you can close now. After the due time, anyone can.",
+    );
+    expect(copy.REFUSAL_TX_NOTE).toBe(
+      "Stellar Expert calls it Successful because our contract recorded the refusal instead of failing.",
     );
     expect(copy.WHAT_IT_COST_LABEL).toBe("What it cost");
     expect(copy.COST_TAKEBACK).toBe(

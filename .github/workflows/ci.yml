@@ -44,6 +44,21 @@ jobs:
           node-version: "24"
       - run: node --test scripts/release/*.test.mjs
 
+  # Loan and keeper scripts against stand-ins for the network: no container, no
+  # testnet, nothing sent.
+  script-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: python3 scripts/test_quote_terms.py
+      - run: bash scripts/test-read-retry.sh
+      - run: bash scripts/test-run-guards.sh
+      - run: bash keeper/test/keeper-run.test.sh
+
   keeper:
     runs-on: ubuntu-latest
     steps:

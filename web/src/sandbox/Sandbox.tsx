@@ -70,6 +70,8 @@ import {
   COL_LEFT,
   COL_RIGHT,
   DIRECT_NOTE,
+  REFUSAL_TX_LABEL,
+  REFUSAL_TX_NOTE,
   BUYER_SIDES_NOTE,
   FREEZE_BUTTON,
   TAKE_BACK_BUTTON,
@@ -1230,12 +1232,17 @@ function MainPage(props: {
             {frozen ? LEFT_REFUSED_LINE : LEFT_REFUSED_LIFTED_LINE}
           </p>
           {refusalHash ? (
-            <TxLink
-              market={market}
-              label="Refusal transaction"
-              hash={refusalHash}
-              ledger={null}
-            />
+            <>
+              <TxLink
+                market={market}
+                label={REFUSAL_TX_LABEL}
+                hash={refusalHash}
+                ledger={null}
+              />
+              {market.network === "testnet" ? (
+                <p className="sandbox-muted">{REFUSAL_TX_NOTE}</p>
+              ) : null}
+            </>
           ) : !refusedOnChain ? (
             <p className="sandbox-muted">{frozen ? CHECKED_ONLY : CHECKED_ONLY_LIFTED}</p>
           ) : null}

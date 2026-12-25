@@ -1,4 +1,4 @@
-//! Priority 4 experiments A–D, run against the pinned Blend wasm and the
+//! Matched experiments A to D, run against the pinned Blend wasm and the
 //! covered-market contracts. Each test asserts the measured outcome.
 
 use cover::CoverError;

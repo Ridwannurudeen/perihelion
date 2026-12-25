@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rebuild the Perihelion contracts and regenerate the TypeScript bindings the web
-# app imports. Run from anywhere; uses only the web lane's Cargo target dir.
+# app imports. Run from anywhere; uses its own Cargo target dir.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

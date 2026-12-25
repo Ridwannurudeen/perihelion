@@ -2,7 +2,7 @@
 # Failure-path and full rehearsal harness for scripts/demo-keeper.sh on an
 # isolated LOCAL network (container stellar-perihelion-keeper-loan, port 8093,
 # state and run records under $HOME/keeper-loan-test). It never touches the
-# testnet files, the scripted local rehearsal network, or another lane's
+# testnet files, the scripted local rehearsal network, or another test's
 # container.
 #
 # Cases: offline older-pool refusal, keeper role collision refusal, then the

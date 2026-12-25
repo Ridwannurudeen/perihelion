@@ -329,7 +329,7 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │       ├── gate-a.md               gate (a) testnet run
 │       ├── gate-f.md               gate (f) testnet run
 │       ├── gate-ctl.md             issuer-controller testnet run with cover-standin
-│       └── runbook-dec26.md        testnet runbook for the older pool
+│       └── runbook-dec26.md        the older pool (history), and what loans on the live market need
 ├── gates/                          integration tests against Blend's pinned wasm
 │   ├── src/attacks.rs              53 attack and regression tests
 │   ├── src/audit.rs                10 matched comparison tests

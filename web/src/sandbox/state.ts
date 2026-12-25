@@ -159,8 +159,6 @@ export interface SandboxStateSnapshot {
   readCloseTime: number;
 }
 
-const ZERO_SHARE: ShareRead = { authorized: true, balance: 0n };
-
 export function classifySandboxState(input: ClassifyInput): SandboxStateSnapshot {
   const { ledger, seat } = input;
   const covered = input.covered;
@@ -601,8 +599,4 @@ export async function readSandboxState(
       error: error instanceof Error ? error.message : "The chain read failed.",
     };
   }
-}
-
-export function shareReadOrZero(read: ShareRead | null | undefined): ShareRead {
-  return read ?? ZERO_SHARE;
 }

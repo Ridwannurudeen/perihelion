@@ -1030,12 +1030,16 @@ a {
 
 .public-loans-intro {
   display: grid;
+  gap: 8px;
+}
+
+.public-loans-notes {
+  display: grid;
   grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
   gap: 8px 36px;
 }
 
 .public-loans-intro h1 {
-  grid-column: 1 / -1;
   margin: 0;
   font-family: var(--font-display);
   font-size: clamp(26px, 2.5vw, 34px);
@@ -1045,7 +1049,8 @@ a {
   text-wrap: balance;
 }
 
-.public-loans-intro p {
+.public-loans-intro p,
+.public-loans-notes p {
   margin: 0;
   max-width: 74ch;
   font-size: 15px;
@@ -1054,7 +1059,7 @@ a {
   color: var(--ink-soft);
 }
 
-.public-loans-intro a,
+.public-loans-notes a,
 .public-story-more a {
   color: var(--accent-deep);
   font-weight: 600;
@@ -1313,36 +1318,41 @@ a {
 
 /* ------------------------------------------------------------ first tries */
 
-.play-lead {
+.try-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 24px;
-  padding: 16px 20px;
+  column-gap: 18px;
 }
 
-.play-lead p {
+.try-card {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 14px 20px;
+}
+
+.try-card p {
   margin: 0;
-  font-size: 16px;
+  max-width: 62ch;
+  font-size: 15px;
   line-height: 1.45;
 }
 
-.stranger-try {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 20px 24px;
+.try-card .btn {
+  flex: none;
 }
 
-.stranger-try h2 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 26px;
-  font-weight: 600;
-  line-height: 1.1;
-  letter-spacing: -0.02em;
+.stranger-try {
+  flex-basis: 100%;
+}
+
+.stranger-try-result {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 18px 20px;
 }
 
 .stranger-try p {
@@ -1359,7 +1369,7 @@ a {
   color: var(--ink);
 }
 
-.stranger-try .btn[aria-disabled="true"] {
+.try-card .btn[aria-disabled="true"] {
   cursor: wait;
   opacity: 0.65;
 }
@@ -1367,7 +1377,7 @@ a {
 .stranger-try-answers {
   display: grid;
   gap: 12px;
-  margin: 10px 0 0;
+  margin: 0;
   padding-left: 22px;
 }
 
@@ -3705,9 +3715,30 @@ a {
 }
 
 @media (max-width: 900px) {
-  .public-loans-intro,
+  .public-loans-notes,
   .public-loans-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .try-row {
+    column-gap: 12px;
+  }
+
+  .try-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .try-card p {
+    font-size: 14px;
+    line-height: 1.4;
+  }
+
+  .try-card .btn {
+    padding-inline: 8px;
+    font-size: 14px;
   }
 
   .public-story-back {

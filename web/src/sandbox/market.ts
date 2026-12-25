@@ -86,7 +86,6 @@ export const TESTNET_HORIZON_URL = "https://horizon-testnet.stellar.org";
 export const TESTNET_FRIENDBOT_URL = "https://friendbot.stellar.org";
 export const TESTNET_EXPLORER = "https://stellar.expert/explorer/testnet";
 
-const NETWORKS: readonly SandboxNetwork[] = ["local", "testnet"];
 const HEX_64 = /^[0-9a-fA-F]{64}$/;
 const CONTRACT_KEYS: readonly (keyof SandboxContracts)[] = [
   "desk",
@@ -320,8 +319,4 @@ export function explorerAccountUrl(
   return network === "testnet" && StrKey.isValidEd25519PublicKey(id)
     ? `${TESTNET_EXPLORER}/account/${id}`
     : null;
-}
-
-export function isSandboxNetwork(value: unknown): value is SandboxNetwork {
-  return typeof value === "string" && NETWORKS.includes(value as SandboxNetwork);
 }

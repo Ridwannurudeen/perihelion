@@ -1001,9 +1001,9 @@ fn mock_price_keys() {
     );
 }
 
-/// The committed sandbox test wasms: the frozen market builds match
-/// deployments/release.json, issuer_controller matches the fixed controller,
-/// and loan_escrow matches the fresh build hash (it is not in the manifest).
+/// The committed sandbox test wasms: the five market builds match
+/// deployments/release.json. loan_escrow and the three sandbox contracts are
+/// not in it; their hashes are pinned here and `make verify` rebuilds them.
 #[test]
 fn sandbox_wasms_match_release() {
     use std::fs;

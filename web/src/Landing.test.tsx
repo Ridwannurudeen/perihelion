@@ -108,7 +108,7 @@ describe("landing links", () => {
       "The buyer&#x27;s locked cash repaid the debt, and the buyer lost what was used. Another borrower&#x27;s open loan was untouched.",
     );
     expect(html.match(/Local test, not public testnet/g)).toHaveLength(2);
-    expect(html).not.toContain("took another loan");
+    expect(html).not.toContain("On testnet our test issuer");
     expect(html).toContain("No outside audit. AI agents reviewed earlier code.");
     expect(html).toContain("No real issuer, buyer or lender yet.");
     expect(html).toContain(
@@ -161,7 +161,13 @@ describe("landing links", () => {
     expect(html).toContain("locked behind an 850 USDC loan");
     expect(html).toContain("6.00% a year");
     expect(html).toContain("fee on the 860, paid up front by the borrower");
+    expect(html).toContain(
+      "Lending the same cash at 5%, our example rate, earns only 0.71 USDC less over 30 days. A dealer that does not want the shares should simply lend.",
+    );
     expect(html).toContain("a price fall of about 0.6% can cost them the shares");
+    expect(html).toContain(
+      "needs USDC after the fund&#x27;s cut-off, 3:30 p.m. in New York, when the fund&#x27;s dealer has paused trading, the position is too large for it, or the company does not want to sell.",
+    );
     expect(html).toContain("Tested locally.");
     expect(html).toContain('href="/economics">Full example</a>');
     expect(html).not.toContain("17 USDC");
@@ -223,7 +229,7 @@ describe("landing links", () => {
     const html = render(neighbour);
     const intro = html.slice(0, html.indexOf('id="proof"'));
     expect(intro).toContain(
-      "The issuer took another loan&#x27;s shares back. That loan closed too, and a third open loan was untouched.",
+      "On testnet our test issuer froze one loan&#x27;s shares and took back another&#x27;s. Both loans closed, and a third open loan was untouched.",
     );
     expect(html).toContain(
       "The issuer took the shares back, a separate test account closed the loan, and the lenders were repaid.",
@@ -237,7 +243,7 @@ describe("landing links", () => {
     expect(html).not.toContain("Another borrower");
 
     const alone = render();
-    expect(alone).toContain("The issuer took another loan&#x27;s shares back. That loan closed too.");
+    expect(alone).toContain("Both loans closed.");
     expect(alone).not.toContain("untouched");
     expect(alone).not.toContain("the other loan, repaid");
   });
@@ -274,7 +280,7 @@ describe("landing links", () => {
         .replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
       const amounts = [...text.matchAll(/(\d[\d,.]*) (?:USDC|shares|loans?)\b/g)].map((match) => match[1]);
       expect(new Set(amounts)).toEqual(
-        new Set(loanEvidence === testnetFixture ? ["860", "850", "1,000", "0.01"] : ["860", "850", "1,000"]),
+        new Set(loanEvidence === testnetFixture ? ["860", "850", "1,000", "0.71", "0.01"] : ["860", "850", "1,000", "0.71"]),
       );
     }
   });
