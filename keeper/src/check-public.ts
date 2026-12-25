@@ -2,13 +2,36 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { xdr } from "@stellar/stellar-sdk";
+import { Contract, StrKey, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { Server } from "@stellar/stellar-sdk/rpc";
 import { readCoverRedeemRequest, readLoanSettlementState, type LoanSettlementState } from "./chain.js";
 import { Client as PoolClient } from "./contracts/pool.js";
+import { buildLoanEvidence, type LoanEvidenceFile } from "./loan-evidence.js";
 import { errorMessage } from "./logger.js";
 import { limitRequestTime, prepareNetwork } from "./network.js";
+import {
+  evidenceProblems,
+  marketFileProblems,
+  olderPoolProblems,
+  titleContractProblems,
+  titleHistoryProblems,
+  type ContractInstance,
+  type MarketFile,
+  type OlderPoolFile,
+  type TitleHistory,
+} from "./published-files.js";
 import { readClientOptions } from "./reads.js";
+import { MissingReceipt, ReceiptBook } from "./receipt-book.js";
+import {
+  backstopRepayFields,
+  demoFields,
+  isolationRepayFields,
+  issuerFields,
+  keeperFields,
+  type BackstopRepayRecord,
+  type FieldProblems,
+  type IsolationRepayRecord,
+} from "./recorded-fields.js";
 import {
   PASS_PHRASES,
   VERIFY_NETWORK_ENDPOINTS,
@@ -25,11 +48,16 @@ import {
   type ArchivedReceipt,
   type HorizonLookup,
   type RunRecord,
+  type VerificationReport,
 } from "./verify-demo.js";
+import type { IssuerLoansRecord } from "./verify-issuer-loans.js";
 import {
+  comparableMeta,
   fetchAccountTransactions,
   fetchChainMeta,
   receiptContentsProblem,
+  type ChainMetaLookup,
+  type KeeperLoansRecord,
 } from "./verify-keeper-loan.js";
 import {
   chainReader,
@@ -40,6 +68,17 @@ import {
   type PlainTakeBackInput,
   type PlainTakeBackRecord,
 } from "./verify-plain-take-back.js";
+import {
+  PAID_LOAN_NAMES,
+  PaidRun,
+  decimalAmount,
+  firstDifference,
+  quotePageParts,
+  takeoverPrice,
+  type PaidLoanFigures,
+  type PaidLoanName,
+  type QuoteLoansRecord,
+} from "./verify-quote-loans.js";
 
 const USAGE = `Usage: check-public [--root <repository>] [--rpc-url <url>] [--horizon-url <url>]
 
@@ -71,6 +110,9 @@ export interface LiveReads {
   reserveList(contracts: Contracts): Promise<string[]>;
   settlement(contracts: Contracts, escrow: string): Promise<LoanSettlementState>;
   pendingRedeem(contracts: Contracts, holder: string): Promise<PendingRedeem | null>;
+  instances(contracts: string[]): Promise<Map<string, ContractInstance>>;
+  /** The pool's own factors for the shares behind a loan and for its debt. */
+  riskFactors(contracts: Contracts): Promise<{ collateral: number; liability: number }>;
 }
 
 export interface PublicCheckOptions {
@@ -84,33 +126,10 @@ export interface PublicCheckOptions {
   progress?: (message: string) => void;
 }
 
-interface IsolationRepay {
-  kind: "isolation-repay";
-  network: string;
-  escrow: string;
-  repaidBy: string;
-  repayTx: string;
-  ledger: number;
-}
-
-interface BackstopRepay {
-  kind: "backstop-repay";
-  network: string;
-  pool: string;
-  backstop: string;
-  repaidBy: string;
-  usdcPaid: string;
-  txs: Array<{ hash: string }>;
-}
-
-type QuoteRecord = RunRecord & {
-  loans: Record<string, { steps?: Record<string, string> } | undefined>;
-};
-
 interface SavedRecord {
   folder: string;
   runsDir: string;
-  record: RunRecord | IsolationRepay | BackstopRepay | PlainTakeBackRecord;
+  record: RunRecord | IsolationRepayRecord | BackstopRepayRecord | PlainTakeBackRecord;
 }
 
 /** The lines of one record: what it shows, then what holds for the run as a whole. */
@@ -118,6 +137,8 @@ interface RecordLines {
   shown: ClaimLine[];
   run: ClaimLine[];
 }
+
+type Trouble = Pick<Claim, "failures" | "unanswered">;
 
 interface Claim {
   text: string;
@@ -130,6 +151,8 @@ interface Claim {
 
 /** One loan or step of a run, with the verifier's checks that speak about it. */
 interface Story {
+  /** The loan's name in the record. */
+  name: string;
   text: string;
   part(record: RunRecord): unknown;
   /** The transaction that finished it; without one the story is still open. */
@@ -144,12 +167,14 @@ function field(value: unknown, name: string): string | undefined {
 
 const DEMO_STORIES: readonly Story[] = [
   {
+    name: "loanA",
     text: "Repaid loan: the borrower repaid, the buyer got its cash back and the borrower its shares",
     part: (record) => record.loanA,
     last: (record) => record.loanA?.repayTx,
     checks: /^loan_(a_.*|steps)$/,
   },
   {
+    name: "loanB",
     text: "Liquidated loan: after a late auction, a separate test account closed the rest from the buyer's cash",
     part: (record) => record.loanB,
     last: (record) => record.loanB?.settleTx,
@@ -160,6 +185,7 @@ const DEMO_STORIES: readonly Story[] = [
 const ISSUER_SHARED = "roles_distinct|issuer_identity|escrow_authorization|open_terms|covered_open|order|recorded_results";
 const ISSUER_STORIES: readonly Story[] = [
   {
+    name: "loanC",
     text: "Frozen loan: closed from the buyer's cash while the issuer had its shares frozen",
     part: (record) => record.loanC,
     last: (record) => field(record.loanC, "settleTx"),
@@ -168,6 +194,7 @@ const ISSUER_STORIES: readonly Story[] = [
     ),
   },
   {
+    name: "loanD",
     text: "Taken-back loan: closed when due, after the issuer took its shares back",
     part: (record) => record.loanD,
     last: (record) => field(record.loanD, "settleTx"),
@@ -176,6 +203,7 @@ const ISSUER_STORIES: readonly Story[] = [
     ),
   },
   {
+    name: "isolation",
     text: "Third loan: open while those two closed, and changed by neither",
     part: (record) => record.isolation,
     last: (record) => field(record.isolation, "openBorrowTx"),
@@ -189,6 +217,7 @@ const RUN_CHECKS =
 
 const KEEPER_STORIES: readonly Story[] = [
   {
+    name: "loanK",
     text: "Keeper loan: our keeper's own account closed it within two minutes after it was due",
     part: (record) => record.loanK,
     last: (record) => field(record.loanK, "settleTx"),
@@ -201,7 +230,7 @@ const KIND_ORDER: ReadonlyArray<string | undefined> = [
   "issuer-loans", "isolation-repay", "plain-take-back", undefined, "demo", "backstop-repay", "keeper-loan", "quote-loans",
 ];
 
-const PAID_LOANS: Readonly<Record<string, string>> = {
+const PAID_LOANS: Readonly<Record<PaidLoanName, string>> = {
   q1: "repaid loan",
   q2: "loan closed during an auction",
   q3: "frozen loan",
@@ -220,6 +249,7 @@ const isHash = (value: unknown): value is string =>
   typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const txLink = (hash: string): string => `${EXPLORER}/tx/${hash}`;
 const contractLink = (contract: string): string => `${EXPLORER}/contract/${contract}`;
+const signedAmount = (units: string): string => (units.startsWith("-") ? "" : "+") + decimalAmount(units);
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const millis = (time: string): number => (/^\d+$/.test(time) ? Number(time) * 1000 : Date.parse(time));
 
@@ -249,6 +279,7 @@ function readRecords(root: string): { records: SavedRecord[]; broken: ClaimLine[
       try {
         const record = readJson(file) as SavedRecord["record"];
         if (record.network === "testnet") records.push({ folder: entry.name, runsDir, record });
+        else if (record.network !== "local") throw new Error(`unknown network "${String(record.network)}"`);
       } catch (error) {
         broken.push(brokenRecord(entry.name, error));
       }
@@ -274,16 +305,14 @@ function readLists(root: string): Array<{ title: string; hashes: string[] }> {
     const hashes = readFileSync(path.join(folder, name), "utf8").split(/\s+/).filter(isHash);
     lists.push({ title: TRANSACTION_LISTS[name] ?? `List ${name}`, hashes });
   }
-  for (const [name, title] of [
-    ["loan-evidence.json", "Site evidence, loans"],
-    ["title-history.json", "Site evidence, title mode"],
-  ]) {
-    const file = path.join(root, "deployments", name);
-    if (existsSync(file)) lists.push({ title, hashes: hashesIn(readJson(file)) });
-  }
   return lists
     .map(({ title, hashes }) => ({ title, hashes: [...new Set(hashes)] }))
     .filter(({ hashes }) => hashes.length > 0);
+}
+
+function readDeployment<T>(root: string, name: string): T | null {
+  const file = path.join(root, "deployments", name);
+  return existsSync(file) ? (readJson(file) as T) : null;
 }
 
 function createLiveReads(rpcUrl: string): LiveReads {
@@ -298,6 +327,27 @@ function createLiveReads(rpcUrl: string): LiveReads {
     settlement: ({ cover, pool }, escrow) =>
       readLoanSettlementState({ rpcUrl, networkPassphrase, cover, pool }, escrow),
     pendingRedeem: ({ cover }, holder) => readCoverRedeemRequest(rpcUrl, cover, holder),
+    instances: async (contracts) => {
+      const server = new Server(rpcUrl, { allowHttp: rpcUrl.startsWith("http://") });
+      const { entries } = await server.getLedgerEntries(...contracts.map((contract) => new Contract(contract).getFootprint()));
+      return new Map(entries.map(({ val }) => {
+        const data = val.contractData();
+        const instance = data.val().instance();
+        const executable = instance.executable();
+        return [
+          StrKey.encodeContract(Buffer.from(data.contract().contractId() as unknown as Uint8Array)),
+          {
+            code: executable.switch().name === "contractExecutableWasm" ? Buffer.from(executable.wasmHash()).toString("hex") : null,
+            storage: (instance.storage() ?? []).map((entry): [unknown, unknown] => [scValToNative(entry.key()), scValToNative(entry.val())]),
+          },
+        ];
+      }));
+    },
+    riskFactors: async ({ pool, note, usdc }) => {
+      const client = new PoolClient(readClientOptions(rpcUrl, networkPassphrase, pool));
+      const [shares, debt] = await Promise.all([note, usdc].map((asset) => client.get_reserve({ asset })));
+      return { collateral: shares.result.config.c_factor, liability: debt.result.config.l_factor };
+    },
   };
 }
 
@@ -321,11 +371,20 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
 
   const { records, broken } = readRecords(root);
   const lists = readLists(root);
-  const marketFile = path.join(root, "deployments", "fresh.json");
-  const market = existsSync(marketFile) ? (readJson(marketFile) as { contracts: Contracts }) : null;
+  const market = readDeployment<MarketFile>(root, "fresh.json");
+  const evidence = readDeployment<LoanEvidenceFile>(root, "loan-evidence.json");
+  const title = readDeployment<TitleHistory>(root, "title-history.json");
+  const olderPool = readDeployment<OlderPoolFile>(root, "testnet.json");
+  const release = readDeployment<{
+    templates: Record<string, { sha256: string }>;
+    instances?: Array<{ network: string; instance: string; address: string; deployedWasmHash: string | null }>;
+  }>(root, "release.json");
 
   const receipts = new Map<string, ArchivedReceipt>();
-  const wanted = new Set(lists.flatMap((list) => list.hashes));
+  const wanted = new Set([
+    ...lists.flatMap((list) => list.hashes),
+    ...[evidence, title, olderPool].flatMap(hashesIn),
+  ]);
   for (const { folder, runsDir, record } of records) {
     for (const hash of hashesIn(record)) {
       wanted.add(hash);
@@ -393,19 +452,45 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     silentInRow = lookup.status === "unreachable" ? silentInRow + 1 : 0;
     lookups.set(hash, lookup);
   };
-  const lookUpAll = async (hashes: string[]): Promise<void> => {
+  const forEachHash = async (hashes: Iterable<string>, look: (hash: string) => Promise<void>): Promise<void> => {
     const queue = [...hashes];
     await Promise.all(
       Array.from({ length: LOOKUPS_AT_ONCE }, async () => {
-        for (let hash = queue.pop(); hash !== undefined; hash = queue.pop()) await lookUp(hash);
+        for (let hash = queue.pop(); hash !== undefined; hash = queue.pop()) await look(hash);
       }),
     );
   };
+
+  /** What the RPC keeps of a transaction for about a week: every balance and entry that it changed. */
+  const metas = new Map<string, ChainMetaLookup>();
+  let silentMetasInRow = 0;
+  const lookUpMeta = async (hash: string): Promise<void> => {
+    if (silentServers.rpc || silentMetasInRow >= LOOKUPS_AT_ONCE) {
+      metas.set(hash, { status: "unreachable", error: silentServers.rpc ?? "Stellar's RPC stopped answering" });
+      return;
+    }
+    const meta = await fetchChainMeta(rpcUrl, hash, fetchImpl, retryDelayMs);
+    silentMetasInRow = meta.status === "unreachable" ? silentMetasInRow + 1 : 0;
+    metas.set(hash, meta);
+  };
   progress(`Looking up ${wanted.size} transactions on Stellar testnet. This takes a minute or two.`);
-  await lookUpAll([...wanted]);
+  await Promise.all([forEachHash(wanted, lookUp), forEachHash(receipts.keys(), lookUpMeta)]);
   if (!silentServers.horizon && silentInRow < LOOKUPS_AT_ONCE) {
-    await lookUpAll([...wanted].filter((hash) => lookups.get(hash)?.status === "unreachable"));
+    await forEachHash([...wanted].filter((hash) => lookups.get(hash)?.status === "unreachable"), lookUp);
   }
+
+  /** The balances in a receipt are not part of its hash, so they are compared while the RPC keeps them. */
+  const judgeChanges = (hash: string, receipt: ArchivedReceipt): { problem?: string; silence?: string } => {
+    const meta = metas.get(hash);
+    if (meta?.status === "found") {
+      const saved = receipt.resultMetaXdr ?? "";
+      return meta.resultMetaXdr === saved || comparableMeta(meta.resultMetaXdr) === comparableMeta(saved)
+        ? {}
+        : { problem: `saved receipt of ${hash}: its changes differ from Stellar's` };
+    }
+    if (meta?.status === "not_found" && receipt.ledger < meta.oldestLedger) return {};
+    return { silence: meta?.status === "unreachable" ? meta.error : `Stellar's RPC does not know transaction ${hash}` };
+  };
 
   /** Whether Stellar agrees with a transaction, and what it said if not. */
   const judged = new Map<string, { problem?: string; silence?: string }>();
@@ -422,7 +507,8 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
           millis(lookup.createdAt) === millis(receipt.createdAt) &&
           lookup.envelopeXdr === receipt.envelopeXdr &&
           lookup.resultXdr === receipt.resultXdr);
-      return same ? {} : { problem: `Stellar's transaction ${hash} differs from the saved receipt` };
+      if (!same) return { problem: `Stellar's transaction ${hash} differs from the saved receipt` };
+      return receipt && !failedOnPurpose ? judgeChanges(hash, receipt) : {};
     }
     if (lookup?.status === "not_found") {
       if (!history) return { silence: "Stellar did not say which ledgers it still keeps" };
@@ -449,6 +535,23 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     const [status, reason] = settled.find(([, found]) => found) ?? ["PASS" as const, null];
     return { status, text, link: claim.link, ...(reason ? { reason } : {}) };
   };
+
+  const both = (...troubles: Trouble[]): Trouble => ({
+    failures: troubles.flatMap(({ failures = [] }) => failures),
+    unanswered: troubles.flatMap(({ unanswered = [] }) => unanswered),
+  });
+
+  const bookOf = (hashes: readonly string[], { usdc, gated, note }: Contracts): ReceiptBook =>
+    new ReceiptBook(hashes, receipts, { usdc, gated, note }, PASS_PHRASES.testnet);
+
+  /** What a part of a record says differently from its own transactions. */
+  const recorded = (fields: FieldProblems, ...parts: string[]): Trouble => ({
+    failures: parts.flatMap((part) => fields.wrong.get(part) ?? []),
+    unanswered: parts.flatMap((part) => fields.missing.get(part) ?? []),
+  });
+
+  /** The verified runs, for the site's evidence that was built from them. */
+  const reports = new Map<string, { record: RunRecord; report: VerificationReport; unanswered: string[] }>();
 
   const checkRedemption = async (record: RunRecord): Promise<Pick<Claim, "failures" | "unanswered" | "open">> => {
     const request = record.redeemRequest;
@@ -479,6 +582,10 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     const time = minutes < 60 ? `${minutes} minutes` : hours === 1 ? "1 hour" : `${hours} hours`;
     return { open: `the wait ends at ledger ${request.readyLedger}, in about ${time}` };
   };
+
+  /** A run's folder carries its name. */
+  const misnamed = (folder: string, { run }: { run: string }): string[] =>
+    folder === `testnet-${run}` ? [] : [`run is recorded as ${run}, its folder is ${folder}`];
 
   const checkRun = async (saved: SavedRecord, record: RunRecord, stories: readonly Story[]): Promise<RecordLines> => {
     const { folder, runsDir } = saved;
@@ -520,9 +627,7 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     deps.readKeeperLog = () => (existsSync(log) ? readFileSync(log, "utf8") : null);
     deps.publishedMarket = market;
     deps.readChainMeta = async (hash) => {
-      const meta = silentServers.rpc
-        ? { status: "unreachable" as const, error: silentServers.rpc }
-        : await fetchChainMeta(rpcUrl, hash, fetchImpl, retryDelayMs);
+      const meta = metas.get(hash) ?? { status: "unreachable" as const, error: `no saved receipt of ${hash} in this copy` };
       const savedMeta = receipts.get(hash)?.resultMetaXdr;
       if (meta.status !== "unreachable" || !savedMeta) return meta;
       silent.set("receipts_match_chain", meta.error);
@@ -538,14 +643,25 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     const manifest = path.join(root, "deployments", "release.json");
     deps.releaseWasmHashes = readReleaseWasmHashes(manifest);
     const { workspace, expected } = resolveExpectedRevision(root, manifest, "testnet");
-    const { checks } = await verify(record, deps, {
+    const report = await verify(record, deps, {
       network: "testnet",
       workspaceRevision: workspace?.revision ?? null,
       expectedRevision: expected?.revision ?? null,
       expectedRevisionSource: expected?.source ?? null,
       offline: false,
     });
-    const outcome = (belongs: (id: string) => boolean): Pick<Claim, "failures" | "unanswered"> => {
+    const { checks } = report;
+    reports.set(record.run, {
+      record,
+      report,
+      unanswered: [...silent.values(), ...missing.map((hash) => `no saved receipt of ${hash} in this copy`)],
+    });
+    const book = bookOf(hashesIn(record), record.contracts);
+    const fields =
+      stories === ISSUER_STORIES ? issuerFields(record as IssuerLoansRecord, book)
+      : stories === KEEPER_STORIES ? keeperFields(record as KeeperLoansRecord, book)
+      : demoFields(record, book, market?.contracts.backstop);
+    const outcome = (belongs: (id: string) => boolean): Trouble => {
       const failures: string[] = [];
       const unanswered: string[] = [];
       for (const { id, ok, detail } of checks.filter((check) => belongs(check.id))) {
@@ -561,7 +677,7 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
       const last = story.last(record);
       const hashes = hashesIn(story.part(record));
       return last
-        ? { text: story.text, link: txLink(last), hashes, ...outcome((id) => story.checks.test(id)) }
+        ? { text: story.text, link: txLink(last), hashes, ...both(outcome((id) => story.checks.test(id)), recorded(fields, story.name)) }
         : { text: story.text, link: contractLink(record.contracts.cover), hashes, open: NOT_FINISHED };
     });
     const unfinished = claims.some((claim) => claim.open);
@@ -576,8 +692,7 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
         text: "Redemption: the bidder's NOTE exchanged for shares after the wait of about a day",
         link: last ? txLink(last) : contractLink(record.contracts.cover),
         hashes: [...hashesIn(request), ...hashesIn(completion)],
-        failures: [...(verified.failures ?? []), ...(now.failures ?? [])],
-        unanswered: [...(verified.unanswered ?? []), ...(now.unanswered ?? [])],
+        ...both(verified, now, recorded(fields, "redeemRequest", "redeemCompletion")),
         open: now.open,
       });
     }
@@ -590,7 +705,7 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
       text: `Run ${record.run}: its contracts run the released code`,
       link: contractLink(record.contracts.cover),
       hashes: [],
-      ...outcome((id) => !told(id)),
+      ...both({ failures: misnamed(folder, record) }, outcome((id) => !told(id)), recorded(fields, "run")),
     };
     return {
       shown: claims.map(line),
@@ -598,7 +713,7 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     };
   };
 
-  const allTransactions = (record: RunRecord, checked: Pick<Claim, "failures" | "unanswered">): Claim => {
+  const allTransactions = (record: RunRecord, checked: Trouble): Claim => {
     const hashes = [...new Set(hashesIn(record.txs))];
     return {
       text: `Run ${record.run}: all ${hashes.length} recorded transactions succeeded, with the saved contents`,
@@ -608,25 +723,103 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     };
   };
 
-  const withoutReceipt = (record: QuoteRecord | PlainTakeBackRecord): string[] =>
+  const withoutReceipt = (record: Pick<RunRecord, "txs"> | PlainTakeBackRecord): string[] =>
     hashesIn(record.txs)
       .filter((hash) => !receipts.has(hash))
       .map((hash) => `no saved receipt of ${hash} in this copy`);
 
-  const checkPaidLoans = (record: QuoteRecord): RecordLines => ({
-    shown: Object.entries(PAID_LOANS).map(([name, title]) => {
-      const steps = record.loans[name]?.steps ?? {};
-      const hashes = Object.values(steps).filter(isHash);
-      const last = steps.close ?? hashes[hashes.length - 1];
-      return line({
-        text: `Paid buyer, ${title}: every recorded step succeeded (amounts: make verify-quote, needs Python)`,
-        link: last ? txLink(last) : contractLink(record.contracts.cover),
-        hashes,
-        open: steps.revoke ? null : NOT_FINISHED,
-      });
-    }),
-    run: [line(allTransactions(record, { unanswered: withoutReceipt(record) }))],
-  });
+  /** The paid run whose four loans were all read, for the page that shows it. */
+  let paidRun: { record: QuoteLoansRecord; figures: Record<PaidLoanName, PaidLoanFigures> } | null = null;
+
+  const checkPaidLoans = async (folder: string, record: QuoteLoansRecord): Promise<RecordLines> => {
+    const { contracts } = record;
+    const templates = release?.templates ?? {};
+    const released = Object.fromEntries(
+      ["issuerController", "cover", "coveredEscrow", "note", "governor", "reserveQuote"].map((name) =>
+        [name, templates[name === "governor" ? "poolGovernor" : name]?.sha256]),
+    );
+    const listed = hashesIn(record.txs);
+    const run = new PaidRun(record, bookOf(listed, contracts), released.reserveQuote ?? "");
+    /** What a read of the receipts says, or why it cannot be said. */
+    const read = <T>(measure: () => T): Trouble & { value?: T } => {
+      try {
+        return { value: measure() };
+      } catch (error) {
+        return error instanceof MissingReceipt ? { unanswered: [error.message] } : { failures: [errorMessage(error)] };
+      }
+    };
+    const completed = record.status === "completed";
+    const figures: Partial<Record<PaidLoanName, PaidLoanFigures>> = {};
+    const shown = await Promise.all(
+      PAID_LOAN_NAMES.map(async (name) => {
+        const loan = record.loans[name];
+        const steps = loan?.steps ?? {};
+        const last = steps.close ?? Object.values(steps).pop();
+        const hashes = loan ? run.attempts(name).flatMap((attempt) => Object.values(attempt.steps)) : [];
+        if (name === "q2") hashes.push(...record.priceChanges);
+        const claim: Claim = {
+          text: `Paid buyer, ${PAID_LOANS[name]}`,
+          link: last ? txLink(last) : contractLink(contracts.cover),
+          hashes,
+        };
+        const stray = hashes.find((hash) => !listed.includes(hash));
+        if (stray) return line({ ...claim, failures: [`the run's list leaves out transaction ${stray}`] });
+        if (!loan || (!run.finished(name) && !completed)) {
+          return line({ ...claim, ...(loan ? both(read(() => run.readOpenLoan(name))) : {}), open: NOT_FINISHED });
+        }
+        const { value: found, ...trouble } = read(() => run.readLoan(name));
+        if (!found) return line({ ...claim, ...trouble });
+        figures[name] = found;
+        const kept = record.figures && firstDifference(record.figures[name], found, name);
+        const answer = await ask(() => live.settlement(contracts, found.escrow));
+        const now: Trouble =
+          "error" in answer ? { [answer.answered ? "failures" : "unanswered"]: [answer.error] }
+          : answer.value.status === "Settled" && answer.value.debt === 0n ? {}
+          : { failures: [`the loan is ${answer.value.status} on Stellar and owes ${answer.value.debt}`] };
+        const results = found.results.map(
+          ({ buyer, sharePrice }) => `${signedAmount(buyer.value)} USDC with a share at ${(Number(sharePrice) / 1e14).toFixed(2)}`,
+        );
+        return line({
+          ...claim,
+          text:
+            `${claim.text}: the buyer locked ${Number(decimalAmount(found.reserve))} USDC and was paid a fee of ${decimalAmount(found.fee)}, ` +
+            `the lenders got ${decimalAmount(found.debtAtClose)} back, and the buyer's result is ${results.join(" or ")}`,
+          ...both({ failures: kept ? [kept] : [] }, now),
+        });
+      }),
+    );
+    if (PAID_LOAN_NAMES.every((name) => figures[name])) {
+      paidRun = { record, figures: figures as Record<PaidLoanName, PaidLoanFigures> };
+    }
+    const expectedCode = new Map([
+      ...["issuerController", "cover", "note", "governor"].map((name) => [contracts[name], released[name]] as const),
+      ...Object.values(figures).flatMap(({ quote, escrow }) => [[quote, released.reserveQuote] as const, [escrow, released.coveredEscrow] as const]),
+    ]);
+    const code = await ask(() => live.instances([...expectedCode.keys()]));
+    const other = "value" in code && [...expectedCode].find(([contract, hash]) => code.value.get(contract)?.code !== hash);
+    const codeNow: Trouble =
+      "error" in code ? { [code.answered ? "failures" : "unanswered"]: [code.error] }
+      : other ? { [reset ? "unanswered" : "failures"]: [`contract ${other[0]} does not run the released code on Stellar`] }
+      : {};
+    const terms: Claim = {
+      text: `Run ${record.run}: the live market's contracts, the released code, the fixed time windows and separate accounts`,
+      link: contractLink(contracts.cover),
+      hashes: [],
+      ...both({ failures: [...misnamed(folder, record), ...run.runProblems(market?.contracts ?? {}, released)] }, codeNow),
+    };
+    const inList = completed ? read(() => run.listProblems()) : {};
+    const unlisted = completed
+      ? await Promise.all(Object.values(record.accounts).map(async (account): Promise<Trouble> => {
+          const answer = await ask(() => fetchAccountTransactions(horizonUrl, account, fetchImpl, retryDelayMs), "horizon");
+          if ("error" in answer) return { unanswered: [answer.error] };
+          const extra = answer.value.find(({ hash, source }) => source === account && !listed.includes(hash));
+          return extra ? { failures: [`the record leaves out transaction ${extra.hash}`] } : {};
+        }))
+      : [];
+    const checked = both({ failures: inList.value ?? inList.failures, unanswered: inList.unanswered }, { unanswered: withoutReceipt(record) }, ...unlisted);
+    const sent = { ...allTransactions(record as unknown as RunRecord, checked), open: completed ? null : NOT_FINISHED };
+    return { shown, run: [line(terms), line(sent)] };
+  };
 
   /** The plain Blend half of the take-back pair. Its closing call failed on purpose. */
   const checkPlainTakeBack = async ({ folder, runsDir }: SavedRecord, record: PlainTakeBackRecord): Promise<ClaimLine> => {
@@ -692,7 +885,7 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     return { receipt, name: call.functionName };
   };
 
-  const checkIsolationRepay = async (record: IsolationRepay): Promise<ClaimLine> => {
+  const checkIsolationRepay = async (record: IsolationRepayRecord): Promise<ClaimLine> => {
     const claim: Claim = {
       text: "Third loan repaid: later the borrower repaid it early",
       link: txLink(record.repayTx),
@@ -704,16 +897,21 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
       return line({ ...claim, failures: ["the recorded transaction did not repay this loan"] });
     }
     if (!market) return line({ ...claim, unanswered: ["deployments/fresh.json is not in this copy"] });
+    const opened = records
+      .map((saved) => saved.record as IssuerLoansRecord)
+      .find(({ kind, isolation }) => kind === "issuer-loans" && isolation?.escrow === record.escrow);
+    const book = bookOf([record.repayTx, ...(opened ? hashesIn(opened.txs) : [])], market.contracts);
+    const fields = recorded(isolationRepayFields(record, book, opened), "repay");
     const answer = await ask(() => live.settlement(market.contracts, record.escrow));
     if ("error" in answer) {
-      return line({ ...claim, [answer.answered ? "failures" : "unanswered"]: [answer.error] });
+      return line({ ...claim, ...both(fields, { [answer.answered ? "failures" : "unanswered"]: [answer.error] }) });
     }
     const { status, debt, positionEmpty, outstanding } = answer.value;
     const closed = status === "Settled" && debt === 0n && positionEmpty && outstanding === 0n;
-    return line(closed ? claim : { ...claim, failures: [`the loan is ${status} on Stellar and owes ${debt}`] });
+    return line({ ...claim, ...both(fields, closed ? {} : { failures: [`the loan is ${status} on Stellar and owes ${debt}`] }) });
   };
 
-  const checkBackstopRepay = (record: BackstopRepay): ClaimLine => {
+  const checkBackstopRepay = (record: BackstopRepayRecord): ClaimLine => {
     const hashes = hashesIn(record.txs);
     const claim: Claim = {
       text: "Backstop debt: our holder account paid what the liquidated loan left on Blend's backstop",
@@ -721,29 +919,18 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
       hashes,
     };
     if (!market) return line({ ...claim, unanswered: ["deployments/fresh.json is not in this copy"] });
-    let paid = 0n;
-    let owes: unknown = null;
     for (const hash of hashes) {
-      const { receipt, problem } = callFrom(hash, record.repaidBy, record.pool);
-      if (!receipt?.resultMetaXdr) {
-        return line({ ...claim, [receipts.has(hash) ? "failures" : "unanswered"]: [problem ?? `no saved receipt of ${hash} in this copy`] });
-      }
-      const { movements, contractDataChanges } = decodeTransactionMeta(receipt.resultMetaXdr, [market.contracts.usdc]);
-      for (const { from, to, amount } of movements) {
-        if (from === record.repaidBy) paid += amount ?? 0n;
-        if (to === record.repaidBy) paid -= amount ?? 0n;
-      }
-      for (const { contract, key, value, kind } of contractDataChanges) {
-        const mine = Array.isArray(key) && key[0] === "Positions" && key[1] === record.backstop;
-        if (contract === record.pool && mine && kind === "updated") {
-          owes = Object.keys((value as { liabilities: Record<string, unknown> }).liabilities).length;
-        }
-      }
+      const { problem } = callFrom(hash, record.repaidBy, record.pool);
+      if (problem) return line({ ...claim, [receipts.has(hash) ? "failures" : "unanswered"]: [problem] });
     }
-    const failures: string[] = [];
-    if (String(paid) !== record.usdcPaid) failures.push(`the transactions paid ${paid}, the record says ${record.usdcPaid}`);
-    if (owes !== 0) failures.push("the transactions did not leave the backstop without a debt");
-    return line({ ...claim, failures });
+    const book = bookOf(hashes, market.contracts);
+    const { collateral, debtShares } = book.position(hashes[hashes.length - 1], record.pool, record.backstop, "after");
+    return line({
+      ...claim,
+      ...both(recorded(backstopRepayFields(record, book), "repay"), {
+        failures: collateral === 0n && debtShares === 0n ? [] : ["the transactions did not leave the backstop without a debt"],
+      }),
+    });
   };
 
   const checkRecord = async (saved: SavedRecord): Promise<RecordLines> => {
@@ -757,13 +944,13 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
         case "keeper-loan":
           return await checkRun(saved, record as RunRecord, KEEPER_STORIES);
         case "quote-loans":
-          return checkPaidLoans(record as QuoteRecord);
+          return await checkPaidLoans(folder, record as unknown as QuoteLoansRecord);
         case "plain-take-back":
           return { shown: [await checkPlainTakeBack(saved, record as PlainTakeBackRecord)], run: [] };
         case "isolation-repay":
-          return { shown: [await checkIsolationRepay(record as IsolationRepay)], run: [] };
+          return { shown: [await checkIsolationRepay(record as IsolationRepayRecord)], run: [] };
         case "backstop-repay":
-          return { shown: [checkBackstopRepay(record as BackstopRepay)], run: [] };
+          return { shown: [checkBackstopRepay(record as BackstopRepayRecord)], run: [] };
         default:
           return {
             shown: [],
@@ -822,14 +1009,98 @@ export async function checkPublicRecords(options: PublicCheckOptions): Promise<C
     ];
   };
 
+  const freshRuns = records.flatMap(({ folder, runsDir, record }) =>
+    path.basename(runsDir) === "runs-fresh" && "contracts" in record ? [{ folder, record: record as RunRecord }] : [],
+  );
+
+  /** A published file: what it lists is on Stellar, and what it says is what the records or Stellar say. */
+  const checkFile = async (file: object | null, claim: Omit<Claim, "hashes" | "link">, compare: () => Promise<Trouble & Pick<Claim, "open">> | (Trouble & Pick<Claim, "open">)): Promise<ClaimLine[]> => {
+    if (!file) return [];
+    const hashes = [...new Set(hashesIn(file))];
+    const link = hashes.length > 0 ? txLink(hashes[hashes.length - 1]) : EXPLORER;
+    try {
+      const compared = await compare();
+      const silence = { unanswered: silentServers.horizon ? [silentServers.horizon] : [] };
+      return [line({ ...claim, hashes, link, ...both(compared, silence), open: compared.open })];
+    } catch (error) {
+      return [line({ ...claim, hashes, link, failures: [errorMessage(error)] })];
+    }
+  };
+
+  const checkEvidence = async (file: LoanEvidenceFile): Promise<Trouble & Pick<Claim, "open">> => {
+    /** A run that the file names and this copy lacks: wrong if the copy has another run of that kind. */
+    const absent = (name: "demo" | "issuer" | "quote", run: string | undefined, others: string[]): Trouble =>
+      others.length > 0
+        ? { failures: [`verifier.${name}.run is recorded as ${run}, the records have ${others.join(" and ")}`] }
+        : { unanswered: [`this copy has no finished record of run ${run}`] };
+    const verified = (issuerRuns: boolean): string[] =>
+      [...reports.values()].map(({ record }) => record).filter(({ kind }) => (issuerRuns ? kind === "issuer-loans" : (kind ?? "demo") === "demo")).map(({ run }) => run);
+    const { demo: demoSummary, issuer: issuerSummary, quote } = file.verifier;
+    const [demo, issuer] = [demoSummary, issuerSummary].map(({ run }) => reports.get(run));
+    if (!demo) return absent("demo", demoSummary.run, verified(false));
+    if (!issuer) return absent("issuer", issuerSummary.run, verified(true));
+    const unanswered = [...demo.unanswered, ...issuer.unanswered];
+    if (unanswered.length > 0) return { unanswered };
+    const pending = file.verifier.demo.result === "PENDING";
+    const finishedSince = pending && Boolean(demo.record.redeemCompletion);
+    const rebuilt = await buildLoanEvidence({
+      demo: finishedSince ? { ...demo, record: { ...demo.record, redeemCompletion: null } } : demo,
+      issuer,
+      loadReceipt: async (hash) => receipts.get(hash) ?? null,
+      pendingRedemption: pending,
+      exportedAt: file.exportedAt,
+    });
+    if (file.quoteLoans) {
+      if (!paidRun || paidRun.record.run !== quote?.run) return absent("quote", quote?.run, paidRun ? [paidRun.record.run] : []);
+      const factors = await ask(() => live.riskFactors(rebuilt.contracts));
+      if ("error" in factors) return { [factors.answered ? "failures" : "unanswered"]: [factors.error] };
+      const parts = quotePageParts(paidRun.record, paidRun.figures, takeoverPrice(factors.value.collateral, factors.value.liability));
+      rebuilt.verifier.quote = parts.verifier.quote;
+      rebuilt.quoteLoans = parts.quoteLoans;
+      if (Date.parse(paidRun.record.updatedAt ?? "") > Date.parse(rebuilt.generatedAt)) rebuilt.generatedAt = paidRun.record.updatedAt ?? "";
+    }
+    return {
+      failures: evidenceProblems(file, rebuilt, finishedSince),
+      ...(finishedSince ? { open: "it was written before the redemption finished" } : {}),
+    };
+  };
+
+  const checkTitle = async (history: TitleHistory): Promise<Trouble> => {
+    const contracts = [...new Set([history.run.desk, ...history.events.map(({ escrow }) => escrow)])];
+    const fromTransactions = titleHistoryProblems(history, (hash) => lookups.get(hash));
+    const answer = await ask(() => live.instances(contracts));
+    if ("error" in answer) return both({ failures: fromTransactions }, { unanswered: [answer.error] });
+    const absent = contracts.find((contract) => !answer.value.has(contract));
+    if (absent) return both({ failures: fromTransactions }, { [reset ? "unanswered" : "failures"]: [`Stellar does not show contract ${absent}`] });
+    return { failures: [...fromTransactions, ...titleContractProblems(history, (contract) => answer.value.get(contract) as ContractInstance)] };
+  };
+
+  const publishedFiles = async (): Promise<ClaimLine[]> =>
+    (
+      await Promise.all([
+        checkFile(market, { text: "Site's market file: its contracts, accounts and listed loans are those of the recorded runs" }, () => ({
+          failures: marketFileProblems(market as MarketFile, freshRuns, title),
+        })),
+        checkFile(evidence, { text: "Site's loan evidence: every amount, party, step and time is what the recorded transactions give" }, () =>
+          checkEvidence(evidence as LoanEvidenceFile)),
+        checkFile(title, { text: "Site's title mode history: every verdict, party and share amount is what Stellar recorded" }, () =>
+          checkTitle(title as TitleHistory)),
+        checkFile(olderPool, { text: "Older pool's file: its contracts, and the day NOTE was queued and can be listed" }, () => ({
+          failures: olderPoolProblems(olderPool as OlderPoolFile, title, release?.instances ?? [], lookups.get(olderPool?.noteReserve?.queueTx ?? "")),
+        })),
+      ])
+    ).flat();
+
   progress(`Checking ${records.length} saved records with the repository's verifiers.`);
   records.sort((a, b) => KIND_ORDER.indexOf(a.record.kind) - KIND_ORDER.indexOf(b.record.kind));
   const [recordLines, marketLines] = await Promise.all([Promise.all(records.map(checkRecord)), checkMarket()]);
+  const fileLines = await publishedFiles();
   return [
     ...recordLines.flatMap(({ shown }) => shown),
     ...marketLines,
     ...recordLines.flatMap(({ run }) => run),
     ...broken,
+    ...fileLines,
     ...lists.map(({ title, hashes }) =>
       line({
         text: `${title}: all ${hashes.length} recorded transactions succeeded`,
