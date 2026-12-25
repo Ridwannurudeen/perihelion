@@ -745,7 +745,9 @@ describe("generated evidence parser", () => {
     expect(rendered).toContain(
       "The covered loan flow is recorded in the verified testnet evidence above.",
     );
-    expect(rendered).toContain("The keeper has run on a local network only.");
+    expect(rendered).toContain(
+      "The keeper has run on a local network and closed a loan on testnet.",
+    );
     expect(rendered).not.toContain(
       "The covered loan flow and keeper are recorded",
     );
@@ -808,7 +810,7 @@ describe("generated evidence parser", () => {
       "so these contracts cannot run a covered loan on it. Covered loans will run on a new pool with a price feed of at least 14 decimal places.",
     );
     expect(rendered).toContain(
-      "The covered loan flow and keeper have run on a local network only",
+      "Our loans and our keeper have run on our newer pool on Stellar testnet.",
     );
     expect(rendered).not.toContain("The reserve is applied");
     expect(rendered).not.toContain(

@@ -229,8 +229,8 @@ orphan re-read); expected contract simulation rejections are normal safe skips.
 `npm run watch` repeats on the interval, logs and continues after a failed
 cycle, and stops cleanly on SIGINT/SIGTERM. A simulation rejection is never a
 confirmed transaction and has no tx hash; the recorded runs below list only
-transactions whose receipts were checked on chain. The keeper is not deployed
-on testnet.
+transactions whose receipts were checked on chain. The keeper closed a
+loan on testnet ([transaction](https://stellar.expert/explorer/testnet/tx/10d5d8ef91d4a123d50b98b2c4ff0a639302d08ec619a9162d6c94f68dd80bc9)). It does not run there all the time.
 
 **When a read fails.** The keeper never acts on a loan it could not
 read in full. A failed read of the ledger ends the cycle. A failed read of the

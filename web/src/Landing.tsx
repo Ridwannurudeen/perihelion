@@ -223,7 +223,7 @@ export default function Landing({
     <main id="content" tabIndex={-1}>
       <section className="intro">
         <div>
-          <h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>
+          <h1>The issuer froze the shares. The loan still closed.</h1>
           {publicEvidence ? (
             <p className="intro-second">
               On testnet our test issuer froze one loan&apos;s shares and took

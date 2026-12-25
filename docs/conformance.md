@@ -2,7 +2,7 @@
 
 **Status:** an executable reference suite and a **proposed integration practice** for restricted-collateral lending on unmodified Blend v2. It has **no official Stellar standard or SEP status**; it is not a ratified test suite, certification or issuer approval.
 
-The suite answers nine integration questions plus the matched comparisons with a direct-collateral loan. Every result below is a **local gate test** against Blend v2's unmodified wasm pinned in `blend-wasm/` unless marked otherwise. The covered market is [live on public testnet](testnet/covered-market.md); no covered loan has run on it yet.
+The suite answers nine integration questions plus the matched comparisons with a direct-collateral loan. Every result below is a **local gate test** against Blend v2's unmodified wasm pinned in `blend-wasm/` unless marked otherwise. The covered market is [live on public testnet](testnet/covered-market.md). Covered loans have run on it, among them one repaid, one liquidated, one frozen and one taken back.
 
 ## 1. The questions an issuer or lending protocol can ask
 
@@ -43,7 +43,7 @@ Two companion comparisons live outside `audit.rs`:
 
 ## 3. Experimental reserve-quote tests (local-only)
 
-The compensated reserve quote is an **experimental contract** with no mainnet deployment. Four paid loans were opened on public testnet on 24 December 2026. They are not all finished and checked yet, so we claim no result from them. Its 17 tests are in `gates/src/quotes.rs` and are **LOCAL gate tests with mocked authorization trees** (`MockAuth`/`MockAuthInvoke`), so they check no real signatures. `scripts/demo-quote.sh` (`make demo-quote`) runs the contract with signed transactions: four paid loans, one repaid, one closed during a liquidation auction, one frozen and one taken back. A full run finished on a local Stellar network on 24 December 2026. `scripts/verify_quote_loans.py` accepted its 78 transactions; the record is not in the repository. Reproduce the 17 tests from a normal clone with `cargo test -p gates` (or `cargo test -p gates <test-name>`).
+The compensated reserve quote is an **experimental contract**. It ran on public testnet with our own accounts ([results](market.md)) and has no mainnet deployment. Its 17 tests are in `gates/src/quotes.rs` and are **LOCAL gate tests with mocked authorization trees** (`MockAuth`/`MockAuthInvoke`), so they check no real signatures. `scripts/demo-quote.sh` (`make demo-quote`) runs the contract with signed transactions: four paid loans, one repaid, one closed during a liquidation auction, one frozen and one taken back. A full run finished on a local Stellar network on 24 December 2026. `scripts/verify_quote_loans.py` accepted its 78 transactions; the record is not in the repository. Reproduce the 17 tests from a normal clone with `cargo test -p gates` (or `cargo test -p gates <test-name>`).
 
 | Question | Test name | File | Result |
 |---|---|---|---|

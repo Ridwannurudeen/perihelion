@@ -646,7 +646,8 @@ export default function Status({
             </p>
             <p>
               The covered loan flow is recorded in the verified testnet evidence
-              above. The keeper has run on a local network only.
+              above. The keeper has run on a local network and closed a loan on
+              testnet.
             </p>
           </>
         ) : (
@@ -670,8 +671,8 @@ export default function Status({
             </p>
             <p>
               {publicLoanEvidence
-                ? "The four covered loans have run on Stellar testnet. The keeper has run on a local network only."
-                : "The covered loan flow and keeper have run on a local network only until the public four-loan run records its transactions."}
+                ? "The four covered loan endings have run on Stellar testnet. The keeper has run on a local network and closed a loan on testnet."
+                : "Our loans and our keeper have run on our newer pool on Stellar testnet. This build does not include their records."}
             </p>
           </>
         )}

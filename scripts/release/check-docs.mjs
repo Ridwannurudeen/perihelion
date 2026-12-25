@@ -331,7 +331,7 @@ export function buildEvidenceMap(repoRoot, reader, options = {}) {
     if (text !== null) addAllFromText(text, "testnet");
   };
   for (const rel of walkFiles(repoRoot, "deployments/runs-fresh")) {
-    if (/^deployments\/runs-fresh\/testnet-[^/]+\//.test(rel)) addRunEvidence(rel);
+    if (/^deployments\/runs-fresh\/(?:backstop-|isolation-)?testnet-[^/]+\//.test(rel)) addRunEvidence(rel);
   }
   for (const rel of Object.keys(fileOverrides)) {
     if (/^deployments\/runs-fresh\/testnet-[^/]+\//.test(rel)) addRunEvidence(rel);

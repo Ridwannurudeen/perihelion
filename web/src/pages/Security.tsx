@@ -501,11 +501,17 @@ export default function Security({
         <p>
           Anyone can perform the keeper&apos;s public calls. Anyone can settle
           once a liquidation auction is live, the loan matures, or the loan has
-          no debt left. The protocol pays no fee or reimbursement, and the
-          keeper has only run locally. Without someone acting, a loan or
+          no debt left. The protocol pays no fee or reimbursement. Without someone acting, a loan or
           redemption can remain pending. The keeper only looks at covered loans,
           so it does not protect the pool&apos;s lenders from a{" "}
           <a href="#limits">planned default</a>.
+        </p>
+        <p>
+          Our keeper has run locally and closed a loan on Stellar testnet,
+          35 seconds after its due time (
+          <a href="https://stellar.expert/explorer/testnet/tx/10d5d8ef91d4a123d50b98b2c4ff0a639302d08ec619a9162d6c94f68dd80bc9">transaction</a>,{" "}
+          <a href="https://stellar.expert/explorer/testnet/account/GBCT6OSSXM26ZDO7WYF7D5FHUDLZRDGAYL52YWY6LS5P53Q47KHC7PGB">account</a>
+          ). The chain proves which key signed, not that nobody pressed anything.
         </p>
         <p>
           Anyone can also complete a ready redemption before all losses reach

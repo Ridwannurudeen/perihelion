@@ -1,5 +1,5 @@
 export const LANDING_HEADLINE =
-  "When an issuer freezes the shares, a lender has nothing to sell.";
+  "The issuer froze the shares. The loan still closed.";
 
 export function bootShellHtml(headline: string): string {
   return `<div class="boot-shell" data-boot><p>Perihelion</p><h1>${headline}</h1></div>`;

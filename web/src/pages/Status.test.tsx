@@ -84,7 +84,7 @@ describe("status page plan and evidence states", () => {
         rawDeployment: DEPLOYMENT,
       }),
     );
-    expect(html).toContain("1 covered loan has run on Stellar testnet.");
+    expect(html).toContain("Covered loans have run on Stellar testnet.");
     expect(html).not.toContain(
       "Four covered loans are planned on Stellar testnet. None has run yet.",
     );
@@ -118,14 +118,14 @@ describe("status page plan and evidence states", () => {
         marketFile: "testnet.json",
       }),
     );
-    expect(html).toContain("4 covered loans have run on Stellar testnet.");
+    expect(html).toContain("Covered loans have run on Stellar testnet.");
     expect(html).not.toContain("None has run yet.");
     expect(html).not.toContain('<th scope="row">Next</th>');
     expect(html).not.toContain("Four covered loans on a new pool");
     expect(html).toContain("See the four loan endings with every transaction");
   });
 
-  it("still says four when both evidence files exist, never the older two", () => {
+  it("gives no total when both evidence files exist", () => {
     const html = renderToStaticMarkup(
       createElement(Status, {
         rawEvidence: RECORDED,
@@ -134,9 +134,9 @@ describe("status page plan and evidence states", () => {
         marketFile: "testnet.json",
       }),
     );
-    expect(html).toContain("4 covered loans have run on Stellar testnet.");
-    expect(html).not.toContain("1 covered loan has run on Stellar testnet.");
-    expect(html).not.toContain("2 covered loans have run on Stellar testnet.");
+    expect(html).toContain("Covered loans have run on Stellar testnet.");
+    expect(html).not.toContain("4 covered loans");
+    expect(html).not.toContain("2 covered loans");
   });
 
   it("puts the old pool transactions under their own heading and reason in a fresh build", () => {
@@ -231,7 +231,7 @@ describe("status page plan and evidence states", () => {
         marketFile: "fresh.json",
       }),
     );
-    expect(html).toContain("4 covered loans have run on Stellar testnet.");
+    expect(html).toContain("Covered loans have run on Stellar testnet.");
     expect(html).not.toContain("our first pool can be applied");
     expect(html).not.toContain("<h2>Reserve unlock</h2>");
     expect(html).not.toContain("26 Dec");

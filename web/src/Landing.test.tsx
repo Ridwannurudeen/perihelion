@@ -87,7 +87,7 @@ describe("landing links", () => {
   it("opens with the problem, then the proof, the buyer, the price and the live question", () => {
     const html = renderToStaticMarkup(createElement(Landing, { evidence: null }));
     expect(html).toContain(
-      "<h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>",
+      "<h1>The issuer froze the shares. The loan still closed.</h1>",
     );
     expect(html).toContain(
       "Perihelion gives lenders on Blend, a lending protocol on Stellar, cash to fall back on. A buyer, for example a dealer who wants the shares at a discount, locks USDC before the loan opens. If the issuer freezes the shares or takes them back, anyone can close the loan from that cash once it is due. The borrower can repay at any time before that.",

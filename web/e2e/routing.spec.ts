@@ -313,7 +313,7 @@ test("public pages stay usable when testnet and the deployment file do not answe
   );
   await page.goto("/");
   await expect(page.locator("h1")).toHaveText(
-    "When an issuer freezes the shares, a lender has nothing to sell.",
+    "The issuer froze the shares. The loan still closed.",
   );
   await expect(page.locator("#proof")).toBeVisible();
   await expect(page.locator(".limits-panel")).toBeVisible();
@@ -481,11 +481,11 @@ test("release build requires a public origin and emits canonical HTML, share ima
       expect(preloaded.some((file) => file.startsWith("/assets/App-"))).toBe(false);
       if (route === "/") {
         expect(html).toContain(
-          "<h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>",
+          "<h1>The issuer froze the shares. The loan still closed.</h1>",
         );
       } else {
         expect(html).not.toContain(
-          "<h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>",
+          "<h1>The issuer froze the shares. The loan still closed.</h1>",
         );
         expect(html).toContain("data-boot");
       }

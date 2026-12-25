@@ -8,7 +8,7 @@ The buyer is a dealer who would take the shares at a discount. Once a loan is du
 
 ## What works today
 
-These are local tests. The 307-test suite runs against Blend's own contract files.
+We ran it on public testnet. The issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) one loan's shares, and a separate test account [closed the loan](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) with nothing but cash locked before it began. The issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) another loan's shares. That loan [closed too](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7): its buyer lost the locked cash, the closing account paid the interest, and [a third open loan](docs/testnet/covered-market.md#loans) was untouched. Other loans were [repaid](https://stellar.expert/explorer/testnet/tx/35543ebeb7de8aae07927c1061267f68affab07113a8234a322c96575d63b195) and [liquidated](https://stellar.expert/explorer/testnet/tx/90969ab99fd51025ffd6a51d91dd43a3517c8c8eac2fceef108a7812bcf81e3d). In the liquidated one, 1.1254004 USDC of the debt went to Blend's backstop, and we repaid it. The table below shows local tests. The 307-test suite runs against Blend's own contract files.
 
 | What we claim | Contract function | Test that shows it |
 |---|---|---|
@@ -20,7 +20,7 @@ These are local tests. The 307-test suite runs against Blend's own contract file
 
 More: [every rule with its tests](SECURITY.md#invariants-and-the-tests-that-pin-them), and [random sequences of calls](gates/src/invariants.rs) over two or three loans that check the balances after each step.
 
-The market is live on public Stellar testnet since 23 December 2026: [addresses and setup transactions](docs/testnet/covered-market.md). No covered loan has run yet.
+The market is live on public Stellar testnet since 23 December 2026: [addresses, setup and loan transactions](docs/testnet/covered-market.md). It is our own deployment of Blend v2, not Blend's official one.
 
 The comparison loan's call failed because it also takes the shares out. [Repaying alone clears its debt, even in a freeze](SECURITY.md#raw-shares-with-the-same-cash). So why use ours? Because that loan keeps its shares in Blend: the issuer must approve the pool, and a take-back can fall on another borrower. In ours the issuer never approves the pool, and taking back one loan's shares leaves the other loans alone.
 
@@ -96,7 +96,7 @@ make test     # every contract and gate test
 - If the shares are taken back, the buyer loses the cash that closed the loan. Liquidators can lose too.
 - Lenders are not fully protected. A late auction fill can cost Blend's backstop the whole loan. A stranger with USDC, or NOTE from a liquidation, can default on purpose, empty the backstop, which cannot be refilled, and take part of the lenders' money. New loans then stop; open covered loans still close. Our keeper does not prevent this. [Details and tests](SECURITY.md#operational-and-issuer-limits).
 - No guaranteed price, return or share delivery, and no production price guard. The market cannot use USDC in existing Blend pools.
-- Paying the buyer a fee needs a separate contract, `reserve-quote`, and an issuer that uses our `issuer-controller`. Four paid loans were opened on testnet on 24 December 2026; we claim no result from them yet.
+- Paying the buyer a fee needs a separate contract, `reserve-quote`, and an issuer that uses our `issuer-controller`. It ran on public testnet with our own accounts and a rate we set: [results](docs/market.md).
 
 ## Read more
 

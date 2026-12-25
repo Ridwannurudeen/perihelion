@@ -253,7 +253,7 @@ After a partial clawback the borrower is paid before orphan backing, up to what 
 
 ## Experimental quoted reserve
 
-`contracts/reserve-quote` is an **experimental contract**. Its 17 gate tests (`gates/src/quotes.rs`) are local and mock the authorization trees (`MockAuth`/`MockAuthInvoke`), so they check no real signatures. **No public result yet:** four paid loans were opened on public testnet on 24 December 2026. They are not all finished and checked yet, so we claim no result from them. The contract has no mainnet deployment.
+`contracts/reserve-quote` is an **experimental contract**. It ran on public testnet with signed transactions from our own accounts ([results](market.md)). Its 17 gate tests (`gates/src/quotes.rs`) are local and mock the authorization trees (`MockAuth`/`MockAuthInvoke`), so they check no real signatures. It has no mainnet deployment.
 
 `scripts/demo-quote.sh` (`make demo-quote`) runs the contract with signed transactions: four paid loans, one repaid, one closed during a liquidation auction, one frozen and one taken back. A full run finished on a local Stellar network on 24 December 2026. `scripts/verify_quote_loans.py` accepted its 78 transactions; the record is not in the repository.
 
@@ -313,7 +313,7 @@ Everything described above under earnings, reserve and exits is implemented, wit
 ## What the code does not define
 
 - **Liquidation price or bonus.** Blend's auction sets `s`, `b` and the debt a bidder takes; Perihelion computes none of them.
-- **A reward for callers** of `settle`, `sync_orphans` or `complete_redeem`. The keeper in `keeper/` (merged in `fa2cf91`) is meant to make these calls on a schedule; its local-network integration run is recorded in `keeper/README.md`, it is not deployed on testnet, and its [long-redemption run](../keeper/test/local/long-redeem.result.md) passed on a local Stellar network.
+- **A reward for callers** of `settle`, `sync_orphans` or `complete_redeem`. The keeper in `keeper/` (merged in `fa2cf91`) is meant to make these calls on a schedule; its local-network integration run is recorded in `keeper/README.md`, it closed a loan on testnet but does not run there all the time, and its [long-redemption run](../keeper/test/local/long-redeem.result.md) passed on a local Stellar network.
 - **Recourse after a clawback or revocation.** A revoked buyer cannot redirect GATED, and shares taken back are simply gone from the escrow or the cover.
 - **Off-chain valuation or a legal claim.** The contracts define no legal rights.
 

@@ -270,7 +270,7 @@ describe("market readiness states", () => {
     const { fixtureNote: _note, ...withoutNote } = loanEvidenceFixture;
     expect(demo({ ...withoutNote, network: "testnet" })).toEqual({
       status: "recorded",
-      detail: "4 covered loans have run on Stellar testnet.",
+      detail: "Covered loans have run on Stellar testnet.",
       redemptionPending: false,
     });
     expect(demo(loanEvidenceFixture).status).toBe("pending");

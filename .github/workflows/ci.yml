@@ -43,6 +43,7 @@ jobs:
         with:
           node-version: "24"
       - run: node --test scripts/release/*.test.mjs
+      - run: make check-docs
 
   # Loan and keeper scripts against stand-ins for the network: no container, no
   # testnet, nothing sent.

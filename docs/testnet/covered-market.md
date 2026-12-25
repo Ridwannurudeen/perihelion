@@ -1,10 +1,10 @@
 # The covered market on public testnet
 
-This market has been live on public Stellar testnet since 23 December 2026. **No covered loan has run on it yet.** Everything here is a test: the shares, the USDC and the BLND are tokens we issue, the price is a mock we set, and every account is ours.
+This market has been live on public Stellar testnet since 23 December 2026. Covered loans have run on it, among them one repaid, one liquidated, one frozen and one taken back. See [Loans](#loans). Everything here is a test: the shares, the USDC and the BLND are tokens we issue, the price is a mock we set, and every account is ours.
 
 It is our own deployment of Blend v2, made from the pinned files in `blend-wasm/`. The pool, factory and backstop files are the ones Blend v2.1 runs on mainnet; the Comet file is version 1, and mainnet uses 1.1. It is not Blend's official testnet deployment. The pool lists two assets, USDC and NOTE, and its price feed has 14 decimals. The older pool in [gate-a.md](gate-a.md) is separate and cannot run a covered loan.
 
-The addresses, hashes and transactions below are copied from the state and transaction files written by `scripts/testnet/gate_a.sh` with `MARKET=fresh`, run from revision `e858973`. The setup transactions landed between 13:55 and 14:47 UTC on 23 December 2026, in ledgers 6402089 to 6402717. All of them succeeded.
+The addresses and setup transactions below are copied from `scripts/testnet/fresh.env` and `scripts/testnet/fresh.txs`, written by `scripts/testnet/gate_a.sh` with `MARKET=fresh`, run from revision `e858973`. The setup transactions landed between 13:55 and 14:47 UTC on 23 December 2026, in ledgers 6402089 to 6402717. All of them succeeded.
 
 ## Our contracts
 
@@ -14,7 +14,7 @@ The addresses, hashes and transactions below are copied from the state and trans
 | NOTE | [`CAU25Q5VOBEYAYQITOMAFPQYTX6JNJSN2G3IYZ2V43TDQ473YNIPPLQB`](https://stellar.expert/explorer/testnet/contract/CAU25Q5VOBEYAYQITOMAFPQYTX6JNJSN2G3IYZ2V43TDQ473YNIPPLQB) | `c073b625803815d661c07ef46998d4dc61bf4b05a6190e9038a07f4374690b1a` |
 | Pool governor | [`CC43OPK4SJYAMDNDU7T55NPEEXO5JUTF3ROND2XC2PQQ6LPLC2MD54TD`](https://stellar.expert/explorer/testnet/contract/CC43OPK4SJYAMDNDU7T55NPEEXO5JUTF3ROND2XC2PQQ6LPLC2MD54TD) | `88d451a5cd82364e8f7da18cb96fcee01dd96c2c71894074cd8fe0df64c1d697` |
 | Issuer controller, admin of the test shares | [`CBEJCDQVC7FQVZ63WU5ROE56KG2E7ZS7Y257K4UXCGQO3LBSCD2YW5SA`](https://stellar.expert/explorer/testnet/contract/CBEJCDQVC7FQVZ63WU5ROE56KG2E7ZS7Y257K4UXCGQO3LBSCD2YW5SA) | `6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522` |
-| Covered escrow, one deployed per loan | none yet | `8d3640f299c4ef66f49e006d04283a21dd164a728e1513cd92318899f9977bd8` |
+| Covered escrow, one deployed per loan | listed under [Loans](#loans) | `8d3640f299c4ef66f49e006d04283a21dd164a728e1513cd92318899f9977bd8` |
 
 These are the code hashes in `deployments/release.json`, so the live contracts are built from the current contract source.
 
@@ -33,6 +33,46 @@ These are the code hashes in `deployments/release.json`, so the live contracts a
 | Test BLND | [`CCJ3W7CY7BMTX2O2PGPZ7QSCHVDXLOX2R3ARU5SOAAIHIEEQZBM2HZNN`](https://stellar.expert/explorer/testnet/contract/CCJ3W7CY7BMTX2O2PGPZ7QSCHVDXLOX2R3ARU5SOAAIHIEEQZBM2HZNN) |
 
 The pool's code hash is `a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e`, the same as `blend-wasm/pool.wasm`.
+
+## Loans
+
+Copied from the run records in `deployments/runs-fresh/`. The loans were run from revision `955b40ad7505bc826887725226cd4a7ed6727292`. The records of the later repayments do not name a revision. In "Cash locked" the buyer's cash goes into the loan's escrow, before the borrower gets anything.
+
+| Loan | Escrow | Cash locked | How it closed | Closing transaction | Sent by |
+|---|---|---|---|---|---|
+| K | [escrow](https://stellar.expert/explorer/testnet/contract/CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM) | [link](https://stellar.expert/explorer/testnet/tx/61d1b8526d83759281b0af66bc51c3c7589f1c9b41bdb279f5e696643db75543) | Closed 35 seconds after its due time | [`10d5d8ef91d4a123d50b98b2c4ff0a639302d08ec619a9162d6c94f68dd80bc9`](https://stellar.expert/explorer/testnet/tx/10d5d8ef91d4a123d50b98b2c4ff0a639302d08ec619a9162d6c94f68dd80bc9) | our keeper's account |
+| Repaid | [escrow](https://stellar.expert/explorer/testnet/contract/CBE5FHQCNFMAXRSX7AWIFX5ERKPDPCIVTZL3PLJXD7CJ6YN73H5BUTOX) | [link](https://stellar.expert/explorer/testnet/tx/6f60b7a4cbd4ef89f6ac6c23637842249930ea2152d298375f63d2a40ca6d984) | The borrower repaid. The buyer got its cash back and the borrower its shares | [`35543ebeb7de8aae07927c1061267f68affab07113a8234a322c96575d63b195`](https://stellar.expert/explorer/testnet/tx/35543ebeb7de8aae07927c1061267f68affab07113a8234a322c96575d63b195) | borrower |
+| Liquidated | [escrow](https://stellar.expert/explorer/testnet/contract/CBL3KKBRNPC6Y4IBHRTTMHLSPB6UETCP74VHRGP4KQO5TC3ZBWJVZAGX) | [link](https://stellar.expert/explorer/testnet/tx/8f4fc8bb4f456a3b626aeb5985ba5e88e5b1edad66c6d6b116799f789986d262) | We [lowered the mock price](https://stellar.expert/explorer/testnet/tx/e77f8bb2e9b6b5ac63111d0cdf4523c0c540fb5507c422bb1ec11fdd3549c76f) to 0.90. A bidder without the issuer's approval [took 99%](https://stellar.expert/explorer/testnet/tx/9151bf6083902b4d8d8980643d85ec5138634442934375441202f238e81c242c) in a late auction. A separate test account closed the rest | [`90969ab99fd51025ffd6a51d91dd43a3517c8c8eac2fceef108a7812bcf81e3d`](https://stellar.expert/explorer/testnet/tx/90969ab99fd51025ffd6a51d91dd43a3517c8c8eac2fceef108a7812bcf81e3d) | separate test account |
+| Frozen | [escrow](https://stellar.expert/explorer/testnet/contract/CAJRQ54RVN6VB5243RZQBRY55SYMWW7BFYQNRJLJE4TICBFMYAWRRDMU) | [link](https://stellar.expert/explorer/testnet/tx/e1c6b4d7703af546c60276b1fa0bf0339d653bda0b04e8ededda070f3128f45f) | Closed when due, while the shares were frozen. [Freeze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) before, [unfreeze](https://stellar.expert/explorer/testnet/tx/2b4195848cf84e5d9e888a5c8971d01ea8c5f5d8af3b9f4f113981539c37815e) after. The buyer [collected the shares](https://stellar.expert/explorer/testnet/tx/c25bcaf21a68c8af59b6542de287ed695baa65d67a33d5f2f0e3e83016b8f5e4) after the unfreeze | [`b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c`](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) | separate test account |
+| Taken back | [escrow](https://stellar.expert/explorer/testnet/contract/CBN56PVOMDP7IDHDDFQOPKACGSYA5XVZUAJRENZEKKG72C47ZEXFYEIG) | [link](https://stellar.expert/explorer/testnet/tx/66c1f718fa78c291870fe5aeaa77b8b1f9c7cf319fe5b513d50abc5fe9e3ea73) | Closed when due, after the issuer [took the shares back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) | [`34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7`](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7) | separate test account, which paid 0.0000066 USDC of interest from money we gave it |
+| Isolation | [escrow](https://stellar.expert/explorer/testnet/contract/CAF264UCLB6VJQC2M7NN4XHI6BWIKGCM5IJB4FBOUAEBNNJAINKQLU3T) | [link](https://stellar.expert/explorer/testnet/tx/a6a9b6b9b6220c28cead77c337f95f2da8390819ebe620e4057d8925bd9409c1) | Open while the two above closed, and not changed by either. Then repaid early by the borrower | [`20630e2fef76f7287ef7e2db787668f0e27e084075da0a8b65394ed122416558`](https://stellar.expert/explorer/testnet/tx/20630e2fef76f7287ef7e2db787668f0e27e084075da0a8b65394ed122416558) | borrower |
+
+Loan K was closed 35 seconds after its due time by a transaction from our keeper's own account ([transaction](https://stellar.expert/explorer/testnet/tx/10d5d8ef91d4a123d50b98b2c4ff0a639302d08ec619a9162d6c94f68dd80bc9), [account](https://stellar.expert/explorer/testnet/account/GBCT6OSSXM26ZDO7WYF7D5FHUDLZRDGAYL52YWY6LS5P53Q47KHC7PGB)). The [keeper's log](../../deployments/runs-fresh/testnet-20261224122348-335f37/keeper/keeper.log) records it sending that transaction. The chain proves which key signed, not that nobody pressed anything.
+
+In the liquidated loan the buyer paid 0.1385501 USDC and [got](https://stellar.expert/explorer/testnet/tx/e3cf535e65f7ed6da0ace2f0d901f45892f628f09dc5d96dda2c0792ca318041) 0.2 shares. By our script's measurement, 1.1254004 USDC of the debt went to Blend's backstop. This is the late auction case from the README's limits.
+
+We then repaid the backstop's debt ourselves: our holder account took it over in Blend's own bad debt auction and paid 1.1254006 USDC, after the change it got back, in the same transaction ([link](https://stellar.expert/explorer/testnet/tx/9e0a998d69a2161fd4e4887739ccf4fc775c6392461a8aa207cf48bb64644f19)). It received 0.0270096 of the backstop's LP tokens. The backstop owed nothing afterwards.
+
+The bidder of the liquidated loan, approved by then, asked to exchange its NOTE for shares ([request](https://stellar.expert/explorer/testnet/tx/6f30a231c645a3e2aff043856b4e392c56da330921c61e88f5eef927f8564f59)) and received 19.8 shares 17,331 ledgers later ([completion](https://stellar.expert/explorer/testnet/tx/31684061a168c69ec5a86b92d315c609ba8b995848ec9be68d54bbb14d77fff1)).
+
+In the taken-back loan the buyer lost its 17 USDC and got no shares.
+
+Four more loans had a buyer that was paid a fee: [repaid](https://stellar.expert/explorer/testnet/tx/167a95421cda2647c0f01ef9c0d65f5cd306db77ab3b37bba129e89f9f887a0e), [closed during a liquidation auction](https://stellar.expert/explorer/testnet/tx/81f5155f28f6304f2a60c4ca096ddc53a60d3c63234bb94cd1b1eeda85cfa443), [frozen](https://stellar.expert/explorer/testnet/tx/ada97744810f35ad1600f0738f1364eff6b7ad05fa9cc5996c41e984a43b2cdc) and [taken back](https://stellar.expert/explorer/testnet/tx/07c595328926467e7330f4243d6c1d478facc9c9de8647254fafde5249c110dc). Their figures are in [the market document](../market.md).
+
+### Check them yourself
+
+These commands only read. They need Linux or WSL with Node 24. Run them from the repository root.
+The check of the paid loans also needs Python 3 and Stellar CLI 30.0.1.
+
+```bash
+(cd keeper && npm ci)
+make verify-keeper-loan NETWORK=testnet MARKET=fresh RUN=20261224122348-335f37   # loan K
+make verify-demo NETWORK=testnet MARKET=fresh RUN=20261224135523-81ecf1   # repaid and liquidated
+make verify-demo NETWORK=testnet MARKET=fresh RUN=20261224153850-300fa6   # frozen and taken back
+make verify-quote NETWORK=testnet MARKET=fresh RUN=20261224143909-8ec5b4   # paid buyer
+```
+
+The public network keeps full transactions for about 7 days. After that, add `OFFLINE=1` to check the saved receipts without the network.
 
 ## Setup transactions
 

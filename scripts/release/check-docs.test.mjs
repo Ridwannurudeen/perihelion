@@ -55,10 +55,11 @@ test("baseline findings are only the uncommitted live market records and the unc
 
 test("the same finding is listed once and output is capped at 20 lines per file", () => {
   assert.equal(new Set(BASE.failures).size, BASE.failures.length);
-  assert.ok(BASE.failures.some((line) => line.startsWith("docs/testnet/covered-market.md:")));
-  const covered = BASE.failures.filter((line) => line.startsWith("docs/testnet/covered-market.md:"));
-  assert.ok(covered.length > 20);
-  const formatted = formatFailureLines(BASE.failures);
+  const failures = Array.from(
+    { length: 25 },
+    (_, i) => `docs/testnet/covered-market.md:${i + 1}: made-up finding ${i + 1}`,
+  );
+  const formatted = formatFailureLines(failures);
   const coveredPrinted = formatted.filter((line) => line.startsWith("docs/testnet/covered-market.md:"));
   assert.equal(coveredPrinted.length, 21);
   assert.match(coveredPrinted[20], /^docs\/testnet\/covered-market\.md: and \d+ more$/);

@@ -65,7 +65,7 @@ describe("covered loan count", () => {
     );
     expect(count).toEqual({ publicLoans: 4, paidLoans: 0, source: "loan-evidence" });
     expect(publicLoanSentence(count.publicLoans)).toBe(
-      "4 covered loans have run on Stellar testnet.",
+      "Covered loans have run on Stellar testnet.",
     );
   });
 
@@ -76,7 +76,7 @@ describe("covered loan count", () => {
     );
     expect(count).toEqual({ publicLoans: 4, paidLoans: 0, source: "loan-evidence" });
     expect(publicLoanSentence(count.publicLoans)).toBe(
-      "4 covered loans have run on Stellar testnet.",
+      "Covered loans have run on Stellar testnet.",
     );
   });
 
@@ -87,12 +87,8 @@ describe("covered loan count", () => {
     expect(
       coveredLoanCount(parseLoanEvidence(null), parseEvidence(oldEvidence(2))),
     ).toEqual({ publicLoans: 2, paidLoans: 0, source: "evidence" });
-    expect(publicLoanSentence(1)).toBe(
-      "1 covered loan has run on Stellar testnet.",
-    );
-    expect(publicLoanSentence(2)).toBe(
-      "2 covered loans have run on Stellar testnet.",
-    );
+    expect(publicLoanSentence(1)).toBe("Covered loans have run on Stellar testnet.");
+    expect(publicLoanSentence(2)).toBe("Covered loans have run on Stellar testnet.");
   });
 
   it("does not count local test data as a public loan", () => {

@@ -1,8 +1,8 @@
 # Runbook: the older testnet pool, and loans on the live market
 
-**Status on 23 December 2026:** the older testnet pool `TidelockGateA` (`CCMOGYRS62B33N33PIJOHPUVVGEE4ZCLBFFRTRBJWGO7LN3KQY6OHZK2`) has a 7-decimal price feed and lists raw TGATE. The frozen contracts refuse a covered loan on it: `cover.open_loan` requires an oracle with at least 14 decimals (`CoverError::OracleDecimalsTooLow`, 15) and a pool whose admin is the matching governor, and the governor's `accept_admin` refuses a pool that lists any asset other than USDC and NOTE (`GovernorError::UnsafeReserve`, 4). Do not deploy a cover or governor on that pool, and do not run the covered-market demo on it with the frozen contracts. The earlier version of this runbook planned that run; those steps are no longer valid.
+**Status on 24 December 2026:** the older testnet pool `TidelockGateA` (`CCMOGYRS62B33N33PIJOHPUVVGEE4ZCLBFFRTRBJWGO7LN3KQY6OHZK2`) has a 7-decimal price feed and lists raw TGATE. The frozen contracts refuse a covered loan on it: `cover.open_loan` requires an oracle with at least 14 decimals (`CoverError::OracleDecimalsTooLow`, 15) and a pool whose admin is the matching governor, and the governor's `accept_admin` refuses a pool that lists any asset other than USDC and NOTE (`GovernorError::UnsafeReserve`, 4). Do not deploy a cover or governor on that pool, and do not run the covered-market demo on it with the frozen contracts. The earlier version of this runbook planned that run; those steps are no longer valid.
 
-The older NOTE contract is deployed at `CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLAZXH2BVNE4CSMNDDD` (wasm `7ced86fc...`, built before the NOTE validation changes; see [docs/testnet/gate-a.md](gate-a.md)). Its Blend reserve queue unlocks at `2026-12-26T13:47:55Z` (`scripts/testnet/gate_a.env`). Applying it with `NETWORK=testnet bash scripts/testnet/gate_a.sh note_apply` changes the older pool only; it does not make that pool usable for a covered loan. Applying it is optional and cannot be undone, because Blend cannot remove a reserve. Covered loans use the separate [live covered market](covered-market.md). No covered loan has run on it yet.
+The older NOTE contract is deployed at `CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLAZXH2BVNE4CSMNDDD` (wasm `7ced86fc...`, built before the NOTE validation changes; see [docs/testnet/gate-a.md](gate-a.md)). Its Blend reserve queue unlocks at `2026-12-26T13:47:55Z` (`scripts/testnet/gate_a.env`). Applying it with `NETWORK=testnet bash scripts/testnet/gate_a.sh note_apply` changes the older pool only; it does not make that pool usable for a covered loan. Applying it is optional and cannot be undone, because Blend cannot remove a reserve. Covered loans use the separate [live covered market](covered-market.md). Covered loans have run on it, among them one repaid, one liquidated, one frozen and one taken back.
 
 ## What a covered loan needs
 
@@ -17,7 +17,7 @@ The older NOTE contract is deployed at `CAHGCS5O3SGQ3FORDGAVZTLY2S5HVUC3UGYCYYLA
 
 ## Finish a run on the live market
 
-Use these steps only for a run on the live market, never on the older pool. They need the market's saved state (`scripts/testnet/fresh.env`), the run's folder and the operator's keys. The state file is not in the repository yet.
+Use these steps only for a run on the live market, never on the older pool. They need the market's saved state (`scripts/testnet/fresh.env`), the run's folder and the operator's keys.
 
 1. Within 30 minutes of the end of `make demo`: `make repay-backstop NETWORK=testnet MARKET=fresh`. Loan B leaves a debt on Blend's backstop, and the scripts start no other loan until it is repaid.
 2. `make demo-request NETWORK=testnet MARKET=fresh RUN=<run>` and keep the printed transaction hash.

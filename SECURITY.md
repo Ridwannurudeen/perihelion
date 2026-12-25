@@ -228,7 +228,7 @@ Open a GitHub issue in this repository. Include the affected contract and commit
 
 ## Keeper responsibilities
 
-No privileged keeper key is needed for safety, but someone has to send some of the public calls. The keeper in `keeper/` does this. It has run on a local network only. `keeper/README.md` records its integration run of 19 December 2026:
+No privileged keeper key is needed for safety, but someone has to send some of the public calls. The keeper in `keeper/` does this. It has run on a local network, and it closed a loan on public testnet (tx `10d5d8ef91d4a123d50b98b2c4ff0a639302d08ec619a9162d6c94f68dd80bc9`). `keeper/README.md` records its integration run of 19 December 2026:
 
 - It found a loan by counter and sent `sync_orphans` (`3b4d978e0e4ab41d6e917a6e88b200a6186100117ebb8718081de49f94feef2f`), `settle` while an auction was live (`890536f2101c7f7eb8285a19d79bbf4b4668198669c67f41d3c8d8029f49ac31`) and `settle` after maturity (`5066ba6eeaab6c81b8e3b4cb5649ce8cba311cc54f96c24d4fd7027e4ef7e2ad`).
 - It found a pending redemption in the cover's storage and skipped it before `ready_ledger`. In the [long-redemption run](keeper/test/local/long-redeem.result.md) on a local Stellar network its `complete_redeem` transaction `4deacd86a43ab4f26d2eee283e101148a7b5c4907dfaf883eba556afd11e369a` landed at ledger 17,481 and paid the holder 17.5 GATED at the pro-rata pool rate.

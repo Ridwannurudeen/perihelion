@@ -18,7 +18,7 @@ deployment, reserve, NOTE metadata and oracle detail inside one closed
 The older pool cannot run a covered loan: its price feed has 7 decimals and it
 lists the raw shares.
 The [covered market](../docs/testnet/covered-market.md) is a separate pool, live
-on public testnet since 23 December 2026. No covered loan has run on it yet.
+on public testnet since 23 December 2026. Covered loans have run on it, among them one repaid, one liquidated, one frozen and one taken back.
 
 No mock balances or placeholder contract ids ship in the app. Until a
 deployment file exists the app shows a clear **not deployed yet** state.
@@ -1040,8 +1040,8 @@ Still unverified here:
   leaves the auction live, which takes the cover-fill path, and a full fill
   leaves no debt); unit tests cover that math, including the buyer's-share cap;
 
-- testnet writes: no covered loan has run on the live covered market yet, and
-  the older pool in `deployments/testnet.json` cannot run one (7-decimal oracle
+- testnet writes from the app: scripts sent the loans on the live covered
+  market, and the older pool in `deployments/testnet.json` cannot run one (7-decimal oracle
   feed and raw shares); live testnet reads of the older pool are covered by
   `e2e/testnet.spec.ts` (pool status/reserves, NOTE metadata, queued NOTE
   reserve and unlock countdown, oracle prices) and send no transactions;

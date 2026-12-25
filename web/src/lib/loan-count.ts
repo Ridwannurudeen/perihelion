@@ -42,7 +42,7 @@ export function publicLoanSentence(count: number): string {
   if (count <= 0) {
     return "Four covered loans are planned on Stellar testnet. None has run yet.";
   }
-  return `${count} covered ${count === 1 ? "loan has" : "loans have"} run on Stellar testnet.`;
+  return "Covered loans have run on Stellar testnet.";
 }
 
 export function paidBuyerLoanSentence(count: number, testnet = true): string {

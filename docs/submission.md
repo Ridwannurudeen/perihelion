@@ -6,9 +6,9 @@ The buyer is a dealer who would take the shares at a discount. Once a loan is du
 
 ## Proof
 
-In a local test we froze the shares behind two loans with equal cash locked. An unrelated account closed the covered loan, and the buyer's cash repaid its debt. It could not close our comparison loan, whose call also withdraws raw shares; repaying alone works. Our 307-test suite runs on mainnet's Blend pool, factory and backstop files.
+We ran it on public testnet, on our own deployment of Blend v2. The issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) one loan's shares, and a separate test account [closed the loan](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) with nothing but cash locked before it began. The issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) another loan's shares. That loan [closed too](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7): its buyer lost the locked cash, the closing account paid the interest, and a third open loan was untouched. Other loans were [repaid](https://stellar.expert/explorer/testnet/tx/35543ebeb7de8aae07927c1061267f68affab07113a8234a322c96575d63b195) and [liquidated](https://stellar.expert/explorer/testnet/tx/90969ab99fd51025ffd6a51d91dd43a3517c8c8eac2fceef108a7812bcf81e3d). In the liquidated one, 1.1254004 USDC of the debt went to Blend's backstop, and we repaid it.
 
-Our market is live on public testnet. No covered loan has run yet.
+In a local test of two frozen loans with equal cash locked, the same kind of call closed only the covered one. The other's call also withdraws raw shares; repaying alone works. But then the shares sit in Blend: the issuer must approve the pool, and a take-back can fall on another borrower. Our 307-test suite runs on mainnet's Blend pool, factory and backstop files.
 
 ## Who would lock cash for this?
 
@@ -21,7 +21,7 @@ A dealer approved to hold the shares. In our example it locks 860 USDC behind an
 
 Desks not wanting shares should lend directly. The borrower avoids selling, but a price fall of about 0.6% can cost it the shares.
 
-The fee needs a separate contract, with no checked public result yet, and an issuer using our controller.
+The fee needs a separate contract and an issuer using our controller. On public testnet, with our own accounts, a buyer locked 860 test USDC for up to a day and was paid 0.1413699 ([repaid](https://stellar.expert/explorer/testnet/tx/167a95421cda2647c0f01ef9c0d65f5cd306db77ab3b37bba129e89f9f887a0e)). When the shares were [taken back](https://stellar.expert/explorer/testnet/tx/07c595328926467e7330f4243d6c1d478facc9c9de8647254fafde5249c110dc), it was down 849.8809133 after the fee. The fee does not cover that risk.
 
 ## Who could borrow first
 
