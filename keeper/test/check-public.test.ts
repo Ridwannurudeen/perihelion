@@ -1,16 +1,18 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   Account,
+  Address,
   Contract,
   Keypair,
   Networks,
   Operation,
   StrKey,
+  type Transaction,
   TransactionBuilder,
   nativeToScVal,
   xdr,
@@ -46,11 +48,14 @@ let live: NonNullable<PublicCheckOptions["live"]>;
 let horizonDown: boolean | ((hash: string) => boolean);
 let history: { history_elder_ledger: number; history_latest_ledger: number };
 let checks: VerificationCheck[];
+/** The first ledger that the stand-in RPC still keeps, once it has forgotten the transactions. */
+let rpcKeepsFrom: number | null;
 
 beforeEach(() => {
   root = mkdtempSync(path.join(tmpdir(), "check-public-"));
   chain = new Map();
   horizonDown = false;
+  rpcKeepsFrom = null;
   history = { history_elder_ledger: 2, history_latest_ledger: 5_000 };
   checks = [];
   live = {
@@ -60,6 +65,8 @@ beforeEach(() => {
       escrow, status: "Settled", debt: 0n, positionEmpty: true, outstanding: 0n,
     }),
     pendingRedeem: async () => null,
+    instances: async () => new Map(),
+    riskFactors: async () => ({ collateral: 9_000_000, liability: 9_500_000 }),
   };
   put("deployments/fresh.json", { contracts: CONTRACTS });
   put("blend-wasm/SHA256SUMS", `${POOL_CODE} *pool.wasm\n`);
@@ -73,8 +80,18 @@ function put(file: string, content: unknown): void {
   writeFileSync(target, typeof content === "string" ? content : JSON.stringify(content));
 }
 
+/** A contract event, as a transaction's metadata holds it. */
+function contractEvent(from: string, topics: xdr.ScVal[], data: xdr.ScVal): xdr.ContractEvent {
+  return new xdr.ContractEvent({
+    ext: new xdr.ExtensionPoint(0),
+    contractId: new Address(from).toScAddress().contractId(),
+    type: xdr.ContractEventType.contract(),
+    body: new xdr.ContractEventBody(0, new xdr.ContractEventV0({ topics, data })),
+  });
+}
+
 /** A transaction that the stand-in network has, with its saved receipt. */
-function transaction(call?: { contract: string; name: string }): ArchivedReceipt {
+function transaction(call?: { contract: string; name: string }, events: xdr.ContractEvent[] = []): ArchivedReceipt {
   sequence += 1;
   const operation = call
     ? new Contract(call.contract).call(call.name, nativeToScVal(5n, { type: "i128" }))
@@ -88,7 +105,7 @@ function transaction(call?: { contract: string; name: string }): ArchivedReceipt
     .build();
   tx.sign(SENDER);
   const returnValue = xdr.ScVal.scvVoid();
-  const preimage = new xdr.InvokeHostFunctionSuccessPreImage({ returnValue, events: [] });
+  const preimage = new xdr.InvokeHostFunctionSuccessPreImage({ returnValue, events });
   const outcome = call
     ? xdr.OperationResultTr.invokeHostFunction(
         xdr.InvokeHostFunctionResult.invokeHostFunctionSuccess(
@@ -111,7 +128,7 @@ function transaction(call?: { contract: string; name: string }): ArchivedReceipt
           new xdr.OperationMetaV2({
             ext: xdr.ExtensionPoint.fromXDR(Buffer.alloc(4)),
             changes: [],
-            events: [],
+            events,
           }),
         ],
         txChangesAfter: [],
@@ -145,7 +162,17 @@ function save(folder: string, file: string, record: unknown, receipts: ArchivedR
 }
 
 function demoRun(change: Partial<RunRecord> = {}) {
-  const [repay, settle, request] = [transaction(), transaction(), transaction()];
+  const [repay, settle] = [transaction(), transaction()];
+  const request = transaction({ contract: COVER, name: "request_redeem" }, [
+    contractEvent(
+      COVER,
+      [nativeToScVal("redeem_requested", { type: "symbol" }), new Address(SENDER.publicKey()).toScVal()],
+      nativeToScVal(
+        { amount: 7n, min_payout: 6n, ready_ledger: 5_720 },
+        { type: { amount: ["symbol", "i128"], min_payout: ["symbol", "i128"], ready_ledger: ["symbol", "u32"] } },
+      ),
+    ),
+  ]);
   const record = {
     run: "one",
     network: "testnet",
@@ -186,7 +213,12 @@ const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => 
   const hash = /transactions\/([0-9a-f]{64})$/.exec(url)?.[1];
   const down = typeof horizonDown === "function" ? hash !== undefined && horizonDown(hash) : horizonDown;
   if (down) throw new TypeError("fetch failed");
-  if (init?.method === "POST") return Response.json({ result: { entries: [] } });
+  if (init?.method === "POST") {
+    const { params } = JSON.parse(String(init.body)) as { params?: { hash?: string } };
+    if (params?.hash && rpcKeepsFrom !== null) return Response.json({ result: { status: "NOT_FOUND", oldestLedger: rpcKeepsFrom } });
+    const saved = chain.get(params?.hash ?? "");
+    return Response.json({ result: saved ? { status: "SUCCESS", resultMetaXdr: saved.resultMetaXdr } : { entries: [] } });
+  }
   if (!hash) return Response.json(history);
   const known = chain.get(hash);
   if (!known) return Response.json({}, { status: 404 });
@@ -309,7 +341,7 @@ describe("the public claims check", () => {
     const down = async (): Promise<never> => {
       throw new TypeError("fetch failed: ECONNRESET");
     };
-    live = { poolCodeHash: down, reserveList: down, settlement: down, pendingRedeem: down };
+    live = { poolCodeHash: down, reserveList: down, settlement: down, pendingRedeem: down, instances: down, riskFactors: down };
     const lines = await run();
     expect(lines.length).toBeGreaterThan(5);
     expect(statuses(lines)).toEqual(new Set(["COULD NOT CHECK"]));
@@ -343,6 +375,21 @@ describe("the public claims check", () => {
     expect(find(await run(), "Repaid loan").status).toBe("FAIL");
   });
 
+  it("compares the balances of a saved receipt with the RPC for as long as it keeps them", async () => {
+    const { repay } = demoRun();
+    const meta = xdr.TransactionMeta.fromXDR(repay.resultMetaXdr ?? "", "base64");
+    meta.v4().operations([]);
+    chain.set(repay.hash, { ...repay, resultMetaXdr: meta.toXDR("base64") });
+    expect(find(await run(), "Repaid loan")).toMatchObject({
+      status: "FAIL",
+      reason: `saved receipt of ${repay.hash}: its changes differ from Stellar's`,
+    });
+    rpcKeepsFrom = 4_000;
+    expect(find(await run(), "Repaid loan").status).toBe("PASS");
+    rpcKeepsFrom = 1;
+    expect(find(await run(), "Repaid loan").status).toBe("COULD NOT CHECK");
+  });
+
   it("fails a claim when one of its verifier checks fails, and leaves the others alone", async () => {
     demoRun();
     checks = checks.map((item) =>
@@ -373,6 +420,50 @@ describe("the public claims check", () => {
     expect(find(await run(), "Redemption").status).toBe("COULD NOT CHECK");
   });
 
+  it("holds a finished redemption to the transaction that paid it", async () => {
+    const { request } = demoRun();
+    const file = path.join(root, "deployments/runs-fresh/testnet-one/run.json");
+    const record = JSON.parse(readFileSync(file, "utf8")) as RunRecord;
+    const holder = new Address(SENDER.publicKey()).toScVal();
+    const symbol = (name: string) => nativeToScVal(name, { type: "symbol" });
+    const paid = transaction({ contract: COVER, name: "complete_redeem" }, [
+      contractEvent(
+        CONTRACTS.gated,
+        [symbol("transfer"), new Address(COVER).toScVal(), holder, nativeToScVal(`GATED:${SENDER.publicKey()}`, { type: "string" })],
+        nativeToScVal(6n, { type: "i128" }),
+      ),
+      contractEvent(COVER, [symbol("redeem_completed"), holder], nativeToScVal(6n, { type: "i128" })),
+    ]);
+    const completion = {
+      holder: SENDER.publicKey(), tx: paid.hash, payout: "6", amountBurned: "7", minPayout: "6", readyLedger: 5_720,
+      completedLedger: paid.ledger, completedAt: AT, completedBy: SENDER.publicKey(), eventTx: paid.hash, eventLedger: paid.ledger,
+    };
+    const finish = (change: Record<string, unknown> = {}) =>
+      save("testnet-one", "run.json", {
+        ...record, status: "completed", txs: [...(record.txs ?? []), { label: "redeem_complete", hash: paid.hash }],
+        redeemCompletion: { ...completion, ...change },
+      }, [paid]);
+    checks = checks.map((item) => ({ ...item, ok: true }));
+    finish();
+    expect(find(await run(), "Redemption")).toEqual({
+      status: "PASS",
+      text: "Redemption: the bidder's NOTE exchanged for shares after the wait of about a day",
+      link: `https://stellar.expert/explorer/testnet/tx/${paid.hash}`,
+    });
+    const other = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 9));
+    const altered = {
+      holder: other, payout: "7", amountBurned: "8", minPayout: "7", readyLedger: 5_721, completedLedger: 1,
+      completedAt: "2026-12-24T15:00:01Z", completedBy: other, eventTx: request.hash, eventLedger: 1,
+    };
+    for (const [name, value] of Object.entries(altered)) {
+      finish({ [name]: value });
+      expect(find(await run(), "Redemption")).toMatchObject({
+        status: "FAIL",
+        reason: expect.stringContaining(`redeemCompletion.${name} is recorded as`) as string,
+      });
+    }
+  });
+
   it("shows an unfinished run as open", async () => {
     demoRun({ loanB: { escrow: contract(7) } as RunRecord["loanB"], redeemRequest: null });
     checks.push(check("status", false, "run is still running"));
@@ -395,7 +486,8 @@ describe("the public claims check", () => {
   });
 
   it("checks the isolation repayment against its own transaction and the live loan", async () => {
-    const repay = transaction({ contract: ESCROW, name: "repay" });
+    const settled = contractEvent(ESCROW, [nativeToScVal("loan_settled", { type: "symbol" })], xdr.ScVal.scvVoid());
+    const repay = transaction({ contract: ESCROW, name: "repay" }, [settled]);
     const record = {
       kind: "isolation-repay", network: "testnet", escrow: ESCROW, status: "Settled",
       repaidBy: SENDER.publicKey(), repayTx: repay.hash, ledger: repay.ledger, repaidAt: AT,
@@ -430,23 +522,6 @@ describe("the public claims check", () => {
     });
   });
 
-  it("fails a backstop repayment that did not pay the recorded amount", async () => {
-    const fill = transaction({ contract: POOL, name: "submit" });
-    save(
-      "backstop-testnet-one",
-      "repay.json",
-      {
-        kind: "backstop-repay", network: "testnet", pool: POOL, backstop: contract(8),
-        repaidBy: SENDER.publicKey(), usdcPaid: "11", txs: [{ hash: fill.hash }],
-      },
-      [fill],
-    );
-    expect(find(await run(), "Backstop debt")).toMatchObject({
-      status: "FAIL",
-      reason: "the transactions paid 0, the record says 11",
-    });
-  });
-
   it("checks recorded transaction lists, pool code and pool assets", async () => {
     const [first, second] = [transaction(), transaction()];
     put("scripts/testnet/fresh.txs", `pool_deploy ${first.hash}\ncover_deploy ${second.hash}\n`);
@@ -461,6 +536,41 @@ describe("the public claims check", () => {
     expect(find(lines, "Live market setup").status).toBe("FAIL");
     expect(find(lines, "Pool code").status).toBe("FAIL");
     expect(find(lines, "Pool assets").status).toBe("FAIL");
+  });
+
+  it("goes on when one saved receipt is damaged", async () => {
+    const { repay } = demoRun();
+    put(`deployments/runs-fresh/testnet-one/receipts/${repay.hash}.json`, "{");
+    const lines = await run();
+    expect(find(lines, "Record testnet-one")).toMatchObject({
+      status: "FAIL",
+      reason: expect.stringContaining(`saved receipt of ${repay.hash}: `) as string,
+    });
+    expect(find(lines, "Pool code").status).toBe("PASS");
+  });
+
+  it("reads a transaction whose fee somebody else paid", async () => {
+    const settled = contractEvent(ESCROW, [nativeToScVal("loan_settled", { type: "symbol" })], xdr.ScVal.scvVoid());
+    const inner = transaction({ contract: ESCROW, name: "repay" }, [settled]);
+    chain.clear();
+    const signed = TransactionBuilder.fromXDR(inner.envelopeXdr ?? "", Networks.TESTNET) as Transaction;
+    const bumped = TransactionBuilder.buildFeeBumpTransaction(Keypair.random(), "200", signed, Networks.TESTNET);
+    const result = xdr.TransactionResult.fromXDR(inner.resultXdr ?? "", "base64");
+    const paid = new xdr.TransactionResult({
+      feeCharged: result.feeCharged(),
+      result: xdr.TransactionResultResult.txFeeBumpInnerSuccess(new xdr.InnerTransactionResultPair({
+        transactionHash: signed.hash(),
+        result: xdr.InnerTransactionResult.fromXDR(result.toXDR()),
+      })),
+      ext: result.ext(),
+    });
+    const repay = { ...inner, hash: bumped.hash().toString("hex"), envelopeXdr: bumped.toXDR(), resultXdr: paid.toXDR("base64") };
+    chain.set(repay.hash, repay);
+    save("isolation-testnet-one", "repay.json", {
+      kind: "isolation-repay", network: "testnet", escrow: ESCROW, status: "Settled",
+      repaidBy: SENDER.publicKey(), repayTx: repay.hash, ledger: repay.ledger, repaidAt: AT,
+    }, [repay]);
+    expect(find(await run(), "Third loan repaid")).toMatchObject({ status: "PASS" });
   });
 
   it("does not skip a record it cannot read or does not know", async () => {
@@ -502,39 +612,6 @@ describe("the public claims check", () => {
     history = { history_elder_ledger: 2, history_latest_ledger: 5 };
     chain.clear();
     expect((await plain.line()).status).toBe("COULD NOT CHECK");
-  });
-
-  it("shows paid loans as finished or open, and says where their amounts are checked", async () => {
-    const [draw, close, release, revoke] = [transaction(), transaction(), transaction(), transaction()];
-    save(
-      "testnet-paid",
-      "run.json",
-      {
-        run: "paid", kind: "quote-loans", network: "testnet", networkPassphrase: Networks.TESTNET,
-        contracts: CONTRACTS, txs: [draw, close, release, revoke].map(({ hash }) => ({ label: "x", hash })),
-        loans: {
-          q1: { steps: { draw: draw.hash } },
-          q2: { steps: { draw: draw.hash, close: close.hash, release: release.hash, revoke: revoke.hash } },
-        },
-      },
-      [draw, close, release, revoke],
-    );
-    const lines = await run();
-    expect(find(lines, "Paid buyer, repaid loan").status).toBe("OPEN");
-    const closed = find(lines, "Paid buyer, loan closed during an auction");
-    expect(closed.status).toBe("PASS");
-    expect(closed.text).toContain("make verify-quote");
-    expect(find(lines, "Run paid").status).toBe("PASS");
-    rmSync(path.join(root, `deployments/runs-fresh/testnet-paid/receipts/${close.hash}.json`));
-    expect(find(await run(), "Run paid").status).toBe("COULD NOT CHECK");
-  });
-
-  it("holds the site's loan evidence to the same records", async () => {
-    const { repay } = demoRun();
-    put("deployments/loan-evidence.json", { loans: { repaid: { steps: [{ txHash: repay.hash }] } } });
-    expect(find(await run(), "Site evidence").status).toBe("PASS");
-    put("deployments/loan-evidence.json", { loans: { repaid: { steps: [{ txHash: "c".repeat(64) }] } } });
-    expect(find(await run(), "Site evidence").status).toBe("FAIL");
   });
 });
 

@@ -190,7 +190,7 @@ cd keeper
 npm run check:public
 ```
 
-This needs only Node.js 24 and the internet. It installs the keeper's packages, builds it and runs `keeper/src/check-public.ts`, which reads the testnet records in `deployments/` and `scripts/testnet/` and checks them against Stellar with the same verifiers as `make verify-demo` and `make verify-keeper-loan`. See [what each line means](../keeper/README.md#check-every-public-claim-npm-run-checkpublic).
+This needs only Node.js 24 and the internet. It installs the keeper's packages, builds it and runs `keeper/src/check-public.ts`, which reads the testnet records in `deployments/` and `scripts/testnet/` and checks them against Stellar with the same verifiers as `make verify-demo` and `make verify-keeper-loan`. It then compares the recorded amounts, parties, steps and times with what the transactions moved, for the loans with a paid buyer as well, and builds the site's loan evidence again from them. See [what each line means](../keeper/README.md#check-every-public-claim-npm-run-checkpublic).
 
 ### Local demo
 

@@ -97,6 +97,8 @@ export interface RedeemCompletionRecord {
   verified?: boolean;
   settledBy?: string;
   pendingEntryRemoved?: boolean;
+  eventTx?: string;
+  eventLedger?: number;
 }
 
 export interface LoanARecord {

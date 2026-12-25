@@ -1,5 +1,5 @@
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -255,3 +255,27 @@ describe.skipIf(process.platform !== "linux")(
     }, 60_000);
   },
 );
+
+describe("compiled check of the public records", () => {
+  const check = (keeper: string, ...args: string[]) =>
+    spawnSync(process.execPath, [path.join(keeper, "dist", "check-public.js"), ...args], { encoding: "utf8" });
+
+  it("runs from a folder that is reached through a link", () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "check-public-link-"));
+    const link = path.join(tempDir, "keeper");
+    symlinkSync(KEEPER_DIR, link, "junction");
+    const { status, stdout } = check(link, "--help");
+    expect(stdout).toContain("Usage: check-public");
+    expect(status).toBe(0);
+  });
+
+  it("says in one line that it could not check when a file of this copy is damaged", () => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "check-public-damaged-"));
+    mkdirSync(path.join(tempDir, "deployments"));
+    writeFileSync(path.join(tempDir, "deployments", "fresh.json"), "{");
+    const { status, stdout, stderr } = check(KEEPER_DIR, "--root", tempDir);
+    expect(stdout).toMatch(/^COULD NOT CHECK: deployments\/fresh\.json cannot be read: .+\n$/);
+    expect(stderr).toBe("");
+    expect(status).toBe(75);
+  });
+});
