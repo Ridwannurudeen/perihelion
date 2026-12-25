@@ -239,7 +239,8 @@ export default function Landing({
             cash to fall back on. A buyer, for example a dealer who wants the
             shares at a discount, locks USDC before the loan opens. If the issuer
             freezes the shares or takes them back, anyone can close the loan from
-            that cash once it is due.
+            that cash once it is due. The borrower can repay at any time before
+            that.
           </p>
           <div className="intro-actions">
             <a className="launch" href={main.href}>

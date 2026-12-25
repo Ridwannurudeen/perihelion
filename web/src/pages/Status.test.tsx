@@ -90,6 +90,25 @@ describe("status page plan and evidence states", () => {
     );
   });
 
+  it("says it is reading the deployment file until the file has loaded", () => {
+    const loading = renderToStaticMarkup(
+      createElement(Status, {
+        rawLoanEvidence: TESTNET_LOAN_EVIDENCE,
+        marketFile: "fresh.json",
+      }),
+    );
+    expect(loading).toContain("Reading the deployment file.");
+    expect(loading).not.toContain("has not listed a pool address yet");
+    const withoutPool = renderToStaticMarkup(
+      createElement(Status, {
+        rawDeployment: DEPLOYMENT,
+        rawLoanEvidence: TESTNET_LOAN_EVIDENCE,
+        marketFile: "fresh.json",
+      }),
+    );
+    expect(withoutPool).toContain("has not listed a pool address yet");
+  });
+
   it("counts four from the loan evidence alone and drops the pending and next text", () => {
     const html = renderToStaticMarkup(
       createElement(Status, {

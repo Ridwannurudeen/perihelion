@@ -322,7 +322,9 @@ export default function Status({
         <p>
           {readFailed
             ? "The deployment file could not be read."
-            : "The deployment file has not listed a pool address yet."}
+            : deploymentRaw === null
+              ? "Reading the deployment file."
+              : "The deployment file has not listed a pool address yet."}
         </p>
       )}
       {deployedContracts.length > 0 ? (

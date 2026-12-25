@@ -90,7 +90,7 @@ describe("landing links", () => {
       "<h1>When an issuer freezes the shares, a lender has nothing to sell.</h1>",
     );
     expect(html).toContain(
-      "Perihelion gives lenders on Blend, a lending protocol on Stellar, cash to fall back on. A buyer, for example a dealer who wants the shares at a discount, locks USDC before the loan opens. If the issuer freezes the shares or takes them back, anyone can close the loan from that cash once it is due.",
+      "Perihelion gives lenders on Blend, a lending protocol on Stellar, cash to fall back on. A buyer, for example a dealer who wants the shares at a discount, locks USDC before the loan opens. If the issuer freezes the shares or takes them back, anyone can close the loan from that cash once it is due. The borrower can repay at any time before that.",
     );
     const order = [
       "<h1>",
