@@ -1,0 +1,13 @@
+{
+  "kind": "isolation-repay",
+  "issuerRun": "20261224153850-300fa6",
+  "network": "testnet",
+  "escrow": "CAF264UCLB6VJQC2M7NN4XHI6BWIKGCM5IJB4FBOUAEBNNJAINKQLU3T",
+  "status": "Settled",
+  "repaidBy": "GDRZ5C5RQVUCBS4N23SV6XKTAGFHMNNENGL44ETOJ62SOOIVF7RHNOO3",
+  "repayTx": "20630e2fef76f7287ef7e2db787668f0e27e084075da0a8b65394ed122416558",
+  "ledger": 6420998,
+  "repaidAt": "2026-12-24T16:10:49Z",
+  "maturity": 1798386659,
+  "secondsBeforeDue": 258010
+}

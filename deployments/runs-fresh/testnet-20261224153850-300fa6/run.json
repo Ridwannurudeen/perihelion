@@ -1,0 +1,651 @@
+{
+  "schemaVersion": 1,
+  "kind": "issuer-loans",
+  "run": "20261224153850-300fa6",
+  "network": "testnet",
+  "status": "completed",
+  "sourceRevision": "955b40ad7505bc826887725226cd4a7ed6727292",
+  "createdAt": "2026-12-24T15:39:11Z",
+  "updatedAt": "2026-12-24T16:10:12Z",
+  "networkPassphrase": "Test SDF Network ; September 2015",
+  "stateFile": "deployments/fresh.json",
+  "chainNetwork": "testnet",
+  "rpcUrl": "https://soroban-testnet.stellar.org",
+  "horizonUrl": "https://horizon-testnet.stellar.org",
+  "contracts": {
+    "pool": "CDVSLKISHJWSBZKEPQKSHKDLJK2XLSY5QADSTGU4KUH2Y53ZPKFYMOIM",
+    "oracle": "CBMMXIDYONFECGNQT2UQSXD6E77GZM34MUHGHZJCZCOX37GT66EVZVVW",
+    "gated": "CB4LNCDG27R7LPY3KG5O6I4BCKBEJGVUY2U7IVRXDLF5NSE5JYY356EY",
+    "usdc": "CAW4H4N7V3JC45B26DEBABRNAWIUCG3OXKZK4FTXIOJ7WHXON2PNAWC6",
+    "note": "CAU25Q5VOBEYAYQITOMAFPQYTX6JNJSN2G3IYZ2V43TDQ473YNIPPLQB",
+    "cover": "CAZAUOG3MUKJX6I2QKYRN3DLPGGYH44HLBVFORLE3374QRUZQCOA7D5S",
+    "governor": "CC43OPK4SJYAMDNDU7T55NPEEXO5JUTF3ROND2XC2PQQ6LPLC2MD54TD",
+    "backstop": "CC4AQL72G35X5ZRWGG2Z5RC3BXRQIIJAWY2BMOWXWJGGFZ6VV5LT2ADD",
+    "issuerController": "CBEJCDQVC7FQVZ63WU5ROE56KG2E7ZS7Y257K4UXCGQO3LBSCD2YW5SA"
+  },
+  "contractWasmHashes": {
+    "note": "c073b625803815d661c07ef46998d4dc61bf4b05a6190e9038a07f4374690b1a",
+    "governor": "88d451a5cd82364e8f7da18cb96fcee01dd96c2c71894074cd8fe0df64c1d697",
+    "cover": "6ccae64a1bc691ff754cdaed85d195e4ba03d3766c1fab8e95b889e52f4f070a",
+    "coveredEscrow": "8d3640f299c4ef66f49e006d04283a21dd164a728e1513cd92318899f9977bd8",
+    "issuerController": "6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522"
+  },
+  "roles": {
+    "issuer": "GBAS6JCBMYNANJYCPJJJWXQJTQUKUTRPLEXNGGWGK2QRZJMDU3YPQCQW",
+    "holder": "GD3WKAXFFO6QIUVFNHRYHUHAUUZXWAB66XHXRZWB7RFE7YCPGNHVQTEF",
+    "admin": "GD35BT73KGMBU5JXTZ7S2XMCB6RHEJ63CIDXEFKAFUX4OHD6MFDOXN5F"
+  },
+  "accounts": {
+    "buyer": {
+      "key": "tdemo-20261224153850-300fa6-buyer",
+      "address": "GCLNNQLYLV4JCH34KG2XC2WVWOLZNVYSHNMRXG7F5LBR7YONNEZM2W3F"
+    },
+    "buyerD": {
+      "key": "tdemo-20261224153850-300fa6-buyer-d",
+      "address": "GDITPJ6RVVIKO2BPWW3N6FD2MUCLPJYCFOBGRGHD6FJPKND2CSVUHC2I"
+    },
+    "borrower": {
+      "key": "tdemo-20261224153850-300fa6-borrower",
+      "address": "GDRZ5C5RQVUCBS4N23SV6XKTAGFHMNNENGL44ETOJ62SOOIVF7RHNOO3"
+    },
+    "stranger": {
+      "key": "tdemo-20261224153850-300fa6-stranger",
+      "address": "GAWH7SMHBJ6NWPFQCZJ66VLOPGGVFVGIJGEGVP6ZDBZE5L67YAUBX4OI"
+    }
+  },
+  "escrows": {
+    "loanC": "CAJRQ54RVN6VB5243RZQBRY55SYMWW7BFYQNRJLJE4TICBFMYAWRRDMU",
+    "loanD": "CBN56PVOMDP7IDHDDFQOPKACGSYA5XVZUAJRENZEKKG72C47ZEXFYEIG",
+    "isolation": "CAF264UCLB6VJQC2M7NN4XHI6BWIKGCM5IJB4FBOUAEBNNJAINKQLU3T"
+  },
+  "txs": [
+    {
+      "label": "fund_tdemo-20261224153850-300fa6-buyer_xlm",
+      "hash": "cff21a5be54c577570bb901a5119930947c88fa4c4cfc837468d5214075f5812"
+    },
+    {
+      "label": "fund_tdemo-20261224153850-300fa6-buyer-d_xlm",
+      "hash": "50526cf1de4509b89f8f6026669e1e060bd21b5141d904ee63436b557cad7df7"
+    },
+    {
+      "label": "fund_tdemo-20261224153850-300fa6-borrower_xlm",
+      "hash": "a3117a196e0876d3ed992c7193c6a6319455f492bb8f61ce4d5c0da0a45c3a9a"
+    },
+    {
+      "label": "fund_tdemo-20261224153850-300fa6-stranger_xlm",
+      "hash": "3505ba8faeace0546c49c2ed310e408c9e835632a75881bb8c8e848f4819de76"
+    },
+    {
+      "label": "buyer_usdc_trust",
+      "hash": "66bc7f910697511af8e8c672ecad5c89559b82e1e073b37aa877da45e6d5979b"
+    },
+    {
+      "label": "buyer_gated_trust",
+      "hash": "f3eaebd2a4ff4d91ec900339025cea7456b9811de11f31b9df28d355d4e150ab"
+    },
+    {
+      "label": "buyerD_usdc_trust",
+      "hash": "1eb3ce8f923d478830011c2e86079be5f686dcff01a233e557ea939a430beaa7"
+    },
+    {
+      "label": "buyerD_gated_trust",
+      "hash": "23c9cc9d60c433687658815e284823da7170fb8aae1c7ae75cb5e128bdd672f5"
+    },
+    {
+      "label": "borrower_usdc_trust",
+      "hash": "5a9cdd42a71a539defaae1a1a6820276881a9cff36f408ccd1890d85a7b9c560"
+    },
+    {
+      "label": "borrower_gated_trust",
+      "hash": "f284b5afae520047a13be27cadb2c9de164219c46cf39f93f44197da59cff65b"
+    },
+    {
+      "label": "stranger_usdc_trust",
+      "hash": "1362c5ab7e158f12062ebcf7aa03830df4949890dacf607afe698c3e1ab583c3"
+    },
+    {
+      "label": "stranger_gated_trust",
+      "hash": "556a1885d94fd4ef0763dc60607e2903865e550aff7fc060a277a8d78c4435c5"
+    },
+    {
+      "label": "buyer_gated_auth",
+      "hash": "c2e704699de2f638e07dde197d68af204ae2731006ab0cdd2e18e14403b3e81b"
+    },
+    {
+      "label": "buyerD_gated_auth",
+      "hash": "3865cf7dba7a3e86b464b7c28b01077a88f593493e0d33d4b8145c84c70f6e2b"
+    },
+    {
+      "label": "borrower_gated_auth",
+      "hash": "239f9ff52556d01c9e547b9eb30519ce480983c4c81afbb1de741d40cb74c633"
+    },
+    {
+      "label": "borrower_gated_mint",
+      "hash": "5b911d1db92c472776acf4c16c3dc94ec61cea0f924a3167c19620171373c724"
+    },
+    {
+      "label": "buyer_usdc_fund",
+      "hash": "afb8aa37fdecec4a6e5f15fb0dbcb6322d5f70b4f45dcc6ec04a9bfa8f6b915e"
+    },
+    {
+      "label": "buyerD_usdc_fund",
+      "hash": "d1d69bec51fb6bd5fe75fef23971c9e3dbd8e64cdb3a30798993d0a71692324c"
+    },
+    {
+      "label": "loanD_stranger_fund",
+      "hash": "2bcb222626e2e69a9b8f19436baa687c991df30960cf7d72af4bd40c19898e2a"
+    },
+    {
+      "label": "loanC_open",
+      "hash": "e1c6b4d7703af546c60276b1fa0bf0339d653bda0b04e8ededda070f3128f45f"
+    },
+    {
+      "label": "loanC_authorize_escrow",
+      "hash": "ee7bf6a45d9d4f124d73369c1a826c3316c6c80107acd7003bbd612fda53de12"
+    },
+    {
+      "label": "loanC_open_borrow",
+      "hash": "92126df28434c32e77e0dea92dd3b1de0c1a00a44fe8119c5069bbbb8c4e814a"
+    },
+    {
+      "label": "loanD_open",
+      "hash": "66c1f718fa78c291870fe5aeaa77b8b1f9c7cf319fe5b513d50abc5fe9e3ea73"
+    },
+    {
+      "label": "loanD_authorize_escrow",
+      "hash": "9532618fbfdd226171920d35b1a28b28de77dbf76987de98332a56eb0c4cd452"
+    },
+    {
+      "label": "loanD_open_borrow",
+      "hash": "62dc3e9beb82ebb5fc776dd3c7915c180effb550ce2281c279994bf4a2c8b8ed"
+    },
+    {
+      "label": "isolation_open",
+      "hash": "a6a9b6b9b6220c28cead77c337f95f2da8390819ebe620e4057d8925bd9409c1"
+    },
+    {
+      "label": "isolation_authorize_escrow",
+      "hash": "ed84f7c3dec20ff6c8209468a93f5a8495fc2da18a6f212cf06da97264790daa"
+    },
+    {
+      "label": "isolation_open_borrow",
+      "hash": "11607b4fc71db419f7affa9e25064c3439322efd8e53353b9cb53cfac5c52e6d"
+    },
+    {
+      "label": "loanC_deauthorize",
+      "hash": "326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50"
+    },
+    {
+      "label": "loanD_clawback",
+      "hash": "c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de"
+    },
+    {
+      "label": "loanC_settle",
+      "hash": "b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c"
+    },
+    {
+      "label": "loanC_claim_cash",
+      "hash": "16e8f78275a6124985640112effbd5d81588419a7d25d99a6c830b8b65ddc048"
+    },
+    {
+      "label": "loanC_reauthorize",
+      "hash": "2b4195848cf84e5d9e888a5c8971d01ea8c5f5d8af3b9f4f113981539c37815e"
+    },
+    {
+      "label": "loanC_claim_shares",
+      "hash": "c25bcaf21a68c8af59b6542de287ed695baa65d67a33d5f2f0e3e83016b8f5e4"
+    },
+    {
+      "label": "loanD_settle",
+      "hash": "34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7"
+    }
+  ],
+  "loanC": {
+    "escrow": "CAJRQ54RVN6VB5243RZQBRY55SYMWW7BFYQNRJLJE4TICBFMYAWRRDMU",
+    "reserve": "200000000",
+    "borrow": "170000000",
+    "collateral": "200000000",
+    "maturity": 1798128114,
+    "openTx": "e1c6b4d7703af546c60276b1fa0bf0339d653bda0b04e8ededda070f3128f45f",
+    "authorizeEscrowTx": "ee7bf6a45d9d4f124d73369c1a826c3316c6c80107acd7003bbd612fda53de12",
+    "openBorrowTx": "92126df28434c32e77e0dea92dd3b1de0c1a00a44fe8119c5069bbbb8c4e814a",
+    "freezeTx": "326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50",
+    "strangerAuthorizeRefused": true,
+    "freezeVerified": true,
+    "escrowAuthBeforeSettle": false,
+    "escrowAuthAfterSettle": false,
+    "settleCaller": {
+      "role": "stranger",
+      "key": "tdemo-20261224153850-300fa6-stranger",
+      "address": "GAWH7SMHBJ6NWPFQCZJ66VLOPGGVFVGIJGEGVP6ZDBZE5L67YAUBX4OI"
+    },
+    "settleMaxTopup": "0",
+    "settleTx": "b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c",
+    "settleLedger": 6420906,
+    "settleAt": "2026-12-24T16:03:09Z",
+    "debtBeforeSettle": "170000055",
+    "dTokensBeforeSettle": "169999698",
+    "debtRepaidFromReceipt": "170000058",
+    "escrowDebtAfter": "0",
+    "escrowCollateralAfter": "0",
+    "escrowPositionEmpty": true,
+    "escrowGatedAfterSettle": "200000000",
+    "escrowUsdcAfterSettle": "29999942",
+    "escrowStatusAfter": "Settled",
+    "coverOutstandingAfter": "0",
+    "unusedCash": "29999942",
+    "strangerUsdcBeforeSettle": "10000000",
+    "strangerUsdcAfterSettle": "10000000",
+    "strangerCost": "0",
+    "claimCashTx": "16e8f78275a6124985640112effbd5d81588419a7d25d99a6c830b8b65ddc048",
+    "claimCashUsdc": "29999942",
+    "claimGatedHeldEvent": true,
+    "claimGatedHeldAmount": "200000000",
+    "buyerUsdcBeforeClaim": "0",
+    "buyerGatedBeforeClaim": "0",
+    "buyerAuthorizedBeforeClaim": true,
+    "buyerUsdcAfterCashClaim": "29999942",
+    "buyerGatedAfterCashClaim": "0",
+    "escrowGatedAfterCashClaim": "200000000",
+    "reauthorizeTx": "2b4195848cf84e5d9e888a5c8971d01ea8c5f5d8af3b9f4f113981539c37815e",
+    "claimSharesTx": "c25bcaf21a68c8af59b6542de287ed695baa65d67a33d5f2f0e3e83016b8f5e4",
+    "claimedGated": "200000000",
+    "buyerGatedAfterShares": "200000000",
+    "escrowGatedAfterShares": "0",
+    "backstopDTokensFinal": "0",
+    "frozenProof": "freezeLedger=6420793 settleLedger=6420906 claimLedger=6420929 reauthorizeLedger=6420939 priorAuthorized=false priorLastModifiedLedger=6420793 priorAmount=200000000",
+    "settledByOther": null,
+    "cancelledAttempts": []
+  },
+  "loanD": {
+    "escrow": "CBN56PVOMDP7IDHDDFQOPKACGSYA5XVZUAJRENZEKKG72C47ZEXFYEIG",
+    "reserve": "170000000",
+    "borrow": "170000000",
+    "collateral": "200000000",
+    "maturity": 1798128294,
+    "openTx": "66c1f718fa78c291870fe5aeaa77b8b1f9c7cf319fe5b513d50abc5fe9e3ea73",
+    "authorizeEscrowTx": "9532618fbfdd226171920d35b1a28b28de77dbf76987de98332a56eb0c4cd452",
+    "openBorrowTx": "62dc3e9beb82ebb5fc776dd3c7915c180effb550ce2281c279994bf4a2c8b8ed",
+    "clawbackTx": "c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de",
+    "clawedBackGated": "200000000",
+    "clawbackVerified": true,
+    "maxTopup": "10000000",
+    "strangerFundTx": "2bcb222626e2e69a9b8f19436baa687c991df30960cf7d72af4bd40c19898e2a",
+    "strangerFundingPayer": "GD3WKAXFFO6QIUVFNHRYHUHAUUZXWAB66XHXRZWB7RFE7YCPGNHVQTEF",
+    "strangerHeldMaxTopup": true,
+    "settleCaller": {
+      "role": "stranger",
+      "key": "tdemo-20261224153850-300fa6-stranger",
+      "address": "GAWH7SMHBJ6NWPFQCZJ66VLOPGGVFVGIJGEGVP6ZDBZE5L67YAUBX4OI"
+    },
+    "settleTx": "34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7",
+    "settleLedger": 6420963,
+    "settleAt": "2026-12-24T16:07:54Z",
+    "debtBeforeSettle": "170000063",
+    "dTokensBeforeSettle": "169999689",
+    "debtRepaidFromReceipt": "170000066",
+    "shortfall": "66",
+    "strangerUsdcBeforeSettle": "10000000",
+    "strangerUsdcAfterSettle": "9999934",
+    "strangerGrossPaid": "10000000",
+    "strangerRefund": "9999934",
+    "strangerCost": "66",
+    "escrowDebtAfter": "0",
+    "escrowCollateralAfter": "0",
+    "escrowPositionEmpty": true,
+    "escrowGatedAfter": "0",
+    "escrowUsdcAfter": "0",
+    "escrowStatusAfter": "Settled",
+    "coverOutstandingAfter": "0",
+    "loanDebtRepaidInFull": true,
+    "buyer": {
+      "key": "tdemo-20261224153850-300fa6-buyer-d",
+      "address": "GDITPJ6RVVIKO2BPWW3N6FD2MUCLPJYCFOBGRGHD6FJPKND2CSVUHC2I",
+      "reservePaid": "170000000",
+      "cashReturned": "0",
+      "gatedClawedBack": "200000000",
+      "gatedReceived": "0",
+      "usdcBeforeSettle": "0",
+      "usdcAfterSettle": "0",
+      "gatedAfterSettle": "0",
+      "loss": "the 17.0000000 USDC cash reserve is spent and the 20.0000000 GATED shares were clawed back\\; buyer received 0.0000000 USDC and 0.0000000 GATED"
+    },
+    "settledByOther": null,
+    "cancelledAttempts": []
+  },
+  "isolation": {
+    "escrow": "CAF264UCLB6VJQC2M7NN4XHI6BWIKGCM5IJB4FBOUAEBNNJAINKQLU3T",
+    "reserve": "200000000",
+    "borrow": "170000000",
+    "collateral": "200000000",
+    "maturity": 1798386659,
+    "openTx": "a6a9b6b9b6220c28cead77c337f95f2da8390819ebe620e4057d8925bd9409c1",
+    "authorizeEscrowTx": "ed84f7c3dec20ff6c8209468a93f5a8495fc2da18a6f212cf06da97264790daa",
+    "openBorrowTx": "11607b4fc71db419f7affa9e25064c3439322efd8e53353b9cb53cfac5c52e6d",
+    "usdcReserveBefore": "200000000",
+    "usdcReserveAfterLoanC": "200000000",
+    "usdcReserveAfterLoanD": "200000000",
+    "dTokensBefore": "169999681",
+    "dTokensAfterLoanC": "169999681",
+    "dTokensAfterLoanD": "169999681",
+    "debtBefore": "170000004",
+    "debtAfterLoanC": "170000045",
+    "debtAfterLoanD": "170000065",
+    "gatedBefore": "200000000",
+    "gatedAfterLoanC": "200000000",
+    "gatedAfterLoanD": "200000000",
+    "authorizedBefore": "true",
+    "authorizedAfterLoanC": "true",
+    "authorizedAfterLoanD": "true",
+    "noteCollateralBefore": "200000000",
+    "noteCollateralAfterLoanC": "200000000",
+    "noteCollateralAfterLoanD": "200000000",
+    "coverOutstandingBefore": "200000000",
+    "coverOutstandingAfterLoanC": "200000000",
+    "coverOutstandingAfterLoanD": "200000000",
+    "statusBefore": "Open",
+    "statusAfterLoanC": "Open",
+    "statusAfterLoanD": "Open",
+    "ledgerBefore": 6420787,
+    "ledgerAfterLoanC": 6420918,
+    "ledgerAfterLoanD": 6420980,
+    "untouched": true,
+    "cancelledAttempts": []
+  },
+  "readings": {
+    "loanC": {
+      "beforeOpen": {
+        "ledger": 6420709,
+        "poolUsdcBalance": {
+          "value": "974500000736",
+          "unit": "USDC",
+          "ledger": 6420709
+        },
+        "poolUsdcSupplyBTokens": {
+          "value": "1000000000000",
+          "unit": "bTokens",
+          "ledger": 6420709
+        },
+        "poolUsdcSupplyUsdc": {
+          "value": "1000000016634",
+          "unit": "USDC",
+          "ledger": 6420709
+        },
+        "poolUsdcLiabilitiesDTokens": {
+          "value": "25499973057",
+          "unit": "dTokens",
+          "ledger": 6420709
+        },
+        "poolUsdcLiabilitiesUsdc": {
+          "value": "25500017752",
+          "unit": "USDC",
+          "ledger": 6420709
+        },
+        "poolUsdcBRate": {
+          "value": "1000000016634",
+          "unit": "rate",
+          "ledger": 6420709
+        },
+        "poolUsdcDRate": {
+          "value": "1000001752719",
+          "unit": "rate",
+          "ledger": 6420709
+        },
+        "backstopDebtUsdc": {
+          "value": "0",
+          "unit": "USDC",
+          "ledger": 6420709
+        },
+        "backstopDTokens": {
+          "value": "0",
+          "unit": "dTokens",
+          "ledger": 6420709
+        }
+      },
+      "beforeSettle": {
+        "ledger": 6420899,
+        "poolUsdcBalance": {
+          "value": "973990000736",
+          "unit": "USDC",
+          "ledger": 6420899
+        },
+        "poolUsdcSupplyBTokens": {
+          "value": "1000000000000",
+          "unit": "bTokens",
+          "ledger": 6420899
+        },
+        "poolUsdcSupplyUsdc": {
+          "value": "1000000024723",
+          "unit": "USDC",
+          "ledger": 6420899
+        },
+        "poolUsdcLiabilitiesDTokens": {
+          "value": "26009972125",
+          "unit": "dTokens",
+          "ledger": 6420899
+        },
+        "poolUsdcLiabilitiesUsdc": {
+          "value": "26010026740",
+          "unit": "USDC",
+          "ledger": 6420899
+        },
+        "poolUsdcBRate": {
+          "value": "1000000024723",
+          "unit": "rate",
+          "ledger": 6420899
+        },
+        "poolUsdcDRate": {
+          "value": "1000002099757",
+          "unit": "rate",
+          "ledger": 6420899
+        },
+        "backstopDebtUsdc": {
+          "value": "0",
+          "unit": "USDC",
+          "ledger": 6420899
+        },
+        "backstopDTokens": {
+          "value": "0",
+          "unit": "dTokens",
+          "ledger": 6420899
+        }
+      },
+      "afterSettle": {
+        "ledger": 6420908,
+        "poolUsdcBalance": {
+          "value": "974160000794",
+          "unit": "USDC",
+          "ledger": 6420908
+        },
+        "poolUsdcSupplyBTokens": {
+          "value": "1000000000000",
+          "unit": "bTokens",
+          "ledger": 6420908
+        },
+        "poolUsdcSupplyUsdc": {
+          "value": "1000000025108",
+          "unit": "USDC",
+          "ledger": 6420908
+        },
+        "poolUsdcLiabilitiesDTokens": {
+          "value": "25839972427",
+          "unit": "dTokens",
+          "ledger": 6420908
+        },
+        "poolUsdcLiabilitiesUsdc": {
+          "value": "25840027110",
+          "unit": "USDC",
+          "ledger": 6420908
+        },
+        "poolUsdcBRate": {
+          "value": "1000000025108",
+          "unit": "rate",
+          "ledger": 6420908
+        },
+        "poolUsdcDRate": {
+          "value": "1000002116195",
+          "unit": "rate",
+          "ledger": 6420908
+        },
+        "backstopDebtUsdc": {
+          "value": "0",
+          "unit": "USDC",
+          "ledger": 6420908
+        },
+        "backstopDTokens": {
+          "value": "0",
+          "unit": "dTokens",
+          "ledger": 6420908
+        }
+      }
+    },
+    "loanD": {
+      "beforeOpen": {
+        "ledger": 6420731,
+        "poolUsdcBalance": {
+          "value": "974330000736",
+          "unit": "USDC",
+          "ledger": 6420731
+        },
+        "poolUsdcSupplyBTokens": {
+          "value": "1000000000000",
+          "unit": "bTokens",
+          "ledger": 6420731
+        },
+        "poolUsdcSupplyUsdc": {
+          "value": "1000000017558",
+          "unit": "USDC",
+          "ledger": 6420731
+        },
+        "poolUsdcLiabilitiesDTokens": {
+          "value": "25669972755",
+          "unit": "dTokens",
+          "ledger": 6420731
+        },
+        "poolUsdcLiabilitiesUsdc": {
+          "value": "25670018779",
+          "unit": "USDC",
+          "ledger": 6420731
+        },
+        "poolUsdcBRate": {
+          "value": "1000000017558",
+          "unit": "rate",
+          "ledger": 6420731
+        },
+        "poolUsdcDRate": {
+          "value": "1000001792902",
+          "unit": "rate",
+          "ledger": 6420731
+        },
+        "backstopDebtUsdc": {
+          "value": "0",
+          "unit": "USDC",
+          "ledger": 6420731
+        },
+        "backstopDTokens": {
+          "value": "0",
+          "unit": "dTokens",
+          "ledger": 6420731
+        }
+      },
+      "beforeSettle": {
+        "ledger": 6420956,
+        "poolUsdcBalance": {
+          "value": "974160000794",
+          "unit": "USDC",
+          "ledger": 6420956
+        },
+        "poolUsdcSupplyBTokens": {
+          "value": "1000000000000",
+          "unit": "bTokens",
+          "ledger": 6420956
+        },
+        "poolUsdcSupplyUsdc": {
+          "value": "1000000027186",
+          "unit": "USDC",
+          "ledger": 6420956
+        },
+        "poolUsdcLiabilitiesDTokens": {
+          "value": "25839972427",
+          "unit": "dTokens",
+          "ledger": 6420956
+        },
+        "poolUsdcLiabilitiesUsdc": {
+          "value": "25840029419",
+          "unit": "USDC",
+          "ledger": 6420956
+        },
+        "poolUsdcBRate": {
+          "value": "1000000027186",
+          "unit": "rate",
+          "ledger": 6420956
+        },
+        "poolUsdcDRate": {
+          "value": "1000002205549",
+          "unit": "rate",
+          "ledger": 6420956
+        },
+        "backstopDebtUsdc": {
+          "value": "0",
+          "unit": "USDC",
+          "ledger": 6420956
+        },
+        "backstopDTokens": {
+          "value": "0",
+          "unit": "dTokens",
+          "ledger": 6420956
+        }
+      },
+      "afterSettle": {
+        "ledger": 6420965,
+        "poolUsdcBalance": {
+          "value": "974330000860",
+          "unit": "USDC",
+          "ledger": 6420965
+        },
+        "poolUsdcSupplyBTokens": {
+          "value": "1000000000000",
+          "unit": "bTokens",
+          "ledger": 6420965
+        },
+        "poolUsdcSupplyUsdc": {
+          "value": "1000000027567",
+          "unit": "USDC",
+          "ledger": 6420965
+        },
+        "poolUsdcLiabilitiesDTokens": {
+          "value": "25669972738",
+          "unit": "dTokens",
+          "ledger": 6420965
+        },
+        "poolUsdcLiabilitiesUsdc": {
+          "value": "25670029776",
+          "unit": "USDC",
+          "ledger": 6420965
+        },
+        "poolUsdcBRate": {
+          "value": "1000000027567",
+          "unit": "rate",
+          "ledger": 6420965
+        },
+        "poolUsdcDRate": {
+          "value": "1000002221955",
+          "unit": "rate",
+          "ledger": 6420965
+        },
+        "backstopDebtUsdc": {
+          "value": "0",
+          "unit": "USDC",
+          "ledger": 6420965
+        },
+        "backstopDTokens": {
+          "value": "0",
+          "unit": "dTokens",
+          "ledger": 6420965
+        }
+      }
+    }
+  },
+  "redeemRequest": null,
+  "redeemCompletion": null
+}

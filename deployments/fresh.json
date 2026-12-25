@@ -1,0 +1,273 @@
+{
+  "network": "testnet",
+  "networkPassphrase": "Test SDF Network ; September 2015",
+  "rpcUrl": "https://soroban-testnet.stellar.org",
+  "horizonUrl": "https://horizon-testnet.stellar.org",
+  "contracts": {
+    "pool": "CDVSLKISHJWSBZKEPQKSHKDLJK2XLSY5QADSTGU4KUH2Y53ZPKFYMOIM",
+    "oracle": "CBMMXIDYONFECGNQT2UQSXD6E77GZM34MUHGHZJCZCOX37GT66EVZVVW",
+    "gated": "CB4LNCDG27R7LPY3KG5O6I4BCKBEJGVUY2U7IVRXDLF5NSE5JYY356EY",
+    "usdc": "CAW4H4N7V3JC45B26DEBABRNAWIUCG3OXKZK4FTXIOJ7WHXON2PNAWC6",
+    "note": "CAU25Q5VOBEYAYQITOMAFPQYTX6JNJSN2G3IYZ2V43TDQ473YNIPPLQB",
+    "cover": "CAZAUOG3MUKJX6I2QKYRN3DLPGGYH44HLBVFORLE3374QRUZQCOA7D5S",
+    "governor": "CC43OPK4SJYAMDNDU7T55NPEEXO5JUTF3ROND2XC2PQQ6LPLC2MD54TD",
+    "backstop": "CC4AQL72G35X5ZRWGG2Z5RC3BXRQIIJAWY2BMOWXWJGGFZ6VV5LT2ADD",
+    "issuerController": "CBEJCDQVC7FQVZ63WU5ROE56KG2E7ZS7Y257K4UXCGQO3LBSCD2YW5SA"
+  },
+  "roles": {
+    "issuer": "GBAS6JCBMYNANJYCPJJJWXQJTQUKUTRPLEXNGGWGK2QRZJMDU3YPQCQW",
+    "holder": "GD3WKAXFFO6QIUVFNHRYHUHAUUZXWAB66XHXRZWB7RFE7YCPGNHVQTEF",
+    "admin": "GD35BT73KGMBU5JXTZ7S2XMCB6RHEJ63CIDXEFKAFUX4OHD6MFDOXN5F"
+  },
+  "loans": [
+    {
+      "escrow": "CBE5FHQCNFMAXRSX7AWIFX5ERKPDPCIVTZL3PLJXD7CJ6YN73H5BUTOX",
+      "label": "demo 20261224135523-81ecf1 loan A (repaid)"
+    },
+    {
+      "escrow": "CBL3KKBRNPC6Y4IBHRTTMHLSPB6UETCP74VHRGP4KQO5TC3ZBWJVZAGX",
+      "label": "demo 20261224135523-81ecf1 loan B (liquidated)"
+    }
+  ],
+  "issuer": "GBAS6JCBMYNANJYCPJJJWXQJTQUKUTRPLEXNGGWGK2QRZJMDU3YPQCQW",
+  "titleAdmin": "GCIDICGQ7STMXYFRRLKDEEPFHXHLSCNZRR6G2DPF37VFRPUMJHTMGUZ6",
+  "lastRun": "20261224135523-81ecf1",
+  "titleEscrows": [],
+  "lastDemo": {
+    "run": "20261224135523-81ecf1",
+    "runDir": "testnet-20261224135523-81ecf1",
+    "status": "completed",
+    "sourceRevision": "955b40ad7505bc826887725226cd4a7ed6727292",
+    "updatedAt": "2026-12-25T14:40:43Z",
+    "network": "testnet",
+    "contracts": {
+      "pool": "CDVSLKISHJWSBZKEPQKSHKDLJK2XLSY5QADSTGU4KUH2Y53ZPKFYMOIM",
+      "oracle": "CBMMXIDYONFECGNQT2UQSXD6E77GZM34MUHGHZJCZCOX37GT66EVZVVW",
+      "gated": "CB4LNCDG27R7LPY3KG5O6I4BCKBEJGVUY2U7IVRXDLF5NSE5JYY356EY",
+      "usdc": "CAW4H4N7V3JC45B26DEBABRNAWIUCG3OXKZK4FTXIOJ7WHXON2PNAWC6",
+      "note": "CAU25Q5VOBEYAYQITOMAFPQYTX6JNJSN2G3IYZ2V43TDQ473YNIPPLQB",
+      "cover": "CAZAUOG3MUKJX6I2QKYRN3DLPGGYH44HLBVFORLE3374QRUZQCOA7D5S",
+      "governor": "CC43OPK4SJYAMDNDU7T55NPEEXO5JUTF3ROND2XC2PQQ6LPLC2MD54TD",
+      "backstop": "CC4AQL72G35X5ZRWGG2Z5RC3BXRQIIJAWY2BMOWXWJGGFZ6VV5LT2ADD",
+      "issuerController": "CBEJCDQVC7FQVZ63WU5ROE56KG2E7ZS7Y257K4UXCGQO3LBSCD2YW5SA"
+    },
+    "accounts": {
+      "buyer": {
+        "key": "tdemo-20261224135523-81ecf1-buyer",
+        "address": "GCOTFOCXTPVPGJROS4ZHWEU6CNQMNF5QM2LZBZTYPALLML42GCPAFIAQ"
+      },
+      "borrower": {
+        "key": "tdemo-20261224135523-81ecf1-borrower",
+        "address": "GBUWKG5CU42BFH5A5YSRFJ5PL3VCA437VN73TJYAXNVQRLRAOHYWQ4U2"
+      },
+      "outsider": {
+        "key": "tdemo-20261224135523-81ecf1-outsider",
+        "address": "GABIT4V3OBPN2TQNB4EL776VWDGUHIAF5AVC7DWNEPJQW4YBTW64KCYM"
+      },
+      "stranger": {
+        "key": "tdemo-20261224135523-81ecf1-stranger",
+        "address": "GBNJMRXC4DYJSU4PTGLHMTH2CH5H3BLRDQA3NF2KVZMHLUWW6HCUFAFW"
+      }
+    },
+    "escrows": {
+      "loan1": "CBE5FHQCNFMAXRSX7AWIFX5ERKPDPCIVTZL3PLJXD7CJ6YN73H5BUTOX",
+      "loan2": "CBL3KKBRNPC6Y4IBHRTTMHLSPB6UETCP74VHRGP4KQO5TC3ZBWJVZAGX"
+    },
+    "txs": [
+      {
+        "label": "fund_tdemo-20261224135523-81ecf1-buyer_xlm",
+        "hash": "044b3ac2ff45ef43f78b6e7812009aad4022f28a7aecbd39c8559ae531b1851f"
+      },
+      {
+        "label": "fund_tdemo-20261224135523-81ecf1-borrower_xlm",
+        "hash": "0ba12b1c4be7e648d2f6067b172f57b918a99e2d39786c04150053b249c2f960"
+      },
+      {
+        "label": "fund_tdemo-20261224135523-81ecf1-outsider_xlm",
+        "hash": "e4e26df85f2709ff730b1a0ef7c020b31d9c467c2a88760d46b46e86498a710e"
+      },
+      {
+        "label": "fund_tdemo-20261224135523-81ecf1-stranger_xlm",
+        "hash": "c992735919d97191c90b0e1c80df6ab1be45c7228883d8fb05e5750739e65ea4"
+      },
+      {
+        "label": "buyer_usdc_trust",
+        "hash": "b1c2adacfbd1418ab97f6baf618ad0748aec370c5d338e5e747291dccab772ac"
+      },
+      {
+        "label": "borrower_usdc_trust",
+        "hash": "c4124b0540f968821bd08af5a0c8e2ac86bdbee57e777c845c59cf883799d5de"
+      },
+      {
+        "label": "outsider_usdc_trust",
+        "hash": "034fad75247b71e3a038154291cef4f01538d43311f08b2ac9c032349f22a70c"
+      },
+      {
+        "label": "stranger_usdc_trust",
+        "hash": "e60a34e3fdcb19f84593049d3b48c4db0517cf76cba63e818e07628d57b8ea40"
+      },
+      {
+        "label": "buyer_gated_trust",
+        "hash": "9a7514a8f66bcfb5671be43dd622c77765ee31159b38bac3a6135ff89a9fff16"
+      },
+      {
+        "label": "borrower_gated_trust",
+        "hash": "26c120d663fb5f353e2371d9f4dcbf20af0fa690dbeffee8e48aa481d88d13d8"
+      },
+      {
+        "label": "outsider_gated_trust",
+        "hash": "7fad35fcd96f2381b35382ebe87a86d3257daa109509c929f595550cc60bf735"
+      },
+      {
+        "label": "buyer_gated_auth",
+        "hash": "0c9d68fffbaa2a61c9da08d21a8b5aee9d342350e2ab9f8773e01e7be39aad72"
+      },
+      {
+        "label": "borrower_gated_auth",
+        "hash": "1d54d65171dd6b48d92dd1a76f1c56734215f9e9b6b43c8966793389be29cb93"
+      },
+      {
+        "label": "borrower_gated_mint",
+        "hash": "a40465528f1257447270908e53b005e4dda40095ad84e7218ac85a2afb9c056a"
+      },
+      {
+        "label": "buyer_usdc_fund",
+        "hash": "88ea5c34f879bacdfd76f6a52aa26218adf7ca6c7b38ec24efcd303c4740cb03"
+      },
+      {
+        "label": "borrower_usdc_buffer",
+        "hash": "ae75ef9152358b3ce56d483e4f3845c3cf5b346078ea65564f73da369dcd8856"
+      },
+      {
+        "label": "outsider_usdc_fund",
+        "hash": "d88af1ecc0391db7bff22bb59742d84751e20a9a09f9bd28be613a94014d43db"
+      },
+      {
+        "label": "loanA_open",
+        "hash": "6f60b7a4cbd4ef89f6ac6c23637842249930ea2152d298375f63d2a40ca6d984"
+      },
+      {
+        "label": "loanA_authorize_escrow",
+        "hash": "2f9861cf4aaa51f8e0660eee633ba96178e413324c175af08fec871694fb28fc"
+      },
+      {
+        "label": "loanA_open_borrow",
+        "hash": "94d70792cc959fe761e93891b7c79bb39067ba5bc0ce48d95d94822cae0c8812"
+      },
+      {
+        "label": "loanA_repay",
+        "hash": "35543ebeb7de8aae07927c1061267f68affab07113a8234a322c96575d63b195"
+      },
+      {
+        "label": "loanB_open",
+        "hash": "8f4fc8bb4f456a3b626aeb5985ba5e88e5b1edad66c6d6b116799f789986d262"
+      },
+      {
+        "label": "loanB_authorize_escrow",
+        "hash": "965ebc307bff288f9667f93ee846c0d445c5363b0e2a50bff3cd505b0c50d885"
+      },
+      {
+        "label": "loanB_open_borrow",
+        "hash": "d5976e065ae69accdf7d13f71847c59f93334f8d7fe7241f6ef3a4f704fd88e0"
+      },
+      {
+        "label": "loanB_price_drop",
+        "hash": "e77f8bb2e9b6b5ac63111d0cdf4523c0c540fb5507c422bb1ec11fdd3549c76f"
+      },
+      {
+        "label": "loanB_new_auction",
+        "hash": "0555692f96c86f5f77ce4ff352a44deafb3eddefcbf8ff98b6d46f8708acb03e"
+      },
+      {
+        "label": "outsider_supply_collateral",
+        "hash": "26f40ada0db814ff76800f8cff733ba14bf67704c9e990c45d73fcac1605b109"
+      },
+      {
+        "label": "loanB_fill",
+        "hash": "9151bf6083902b4d8d8980643d85ec5138634442934375441202f238e81c242c"
+      },
+      {
+        "label": "loanB_settle",
+        "hash": "90969ab99fd51025ffd6a51d91dd43a3517c8c8eac2fceef108a7812bcf81e3d"
+      },
+      {
+        "label": "loanB_claim",
+        "hash": "e3cf535e65f7ed6da0ace2f0d901f45892f628f09dc5d96dda2c0792ca318041"
+      },
+      {
+        "label": "outsider_authorize_gated",
+        "hash": "3de132f7e6dabc41790578cc902bb15b5e10cc553624a743243841ec155f4b1b"
+      },
+      {
+        "label": "outsider_register_redeemer",
+        "hash": "79894013d303c4aed684d2fdf39799c94898d0da05c708aa239ec44179f774e8"
+      },
+      {
+        "label": "outsider_repay_withdraw",
+        "hash": "82a6ec9b7513aeec8d2dae5494abf1f4e3639a8bf34bcbaa23794efc27845651"
+      },
+      {
+        "label": "oracle_restore",
+        "hash": "e1b6d27b8a864d03e13b13e905a67c2933162b94d5ce3d9e3f5f527b9be11f19"
+      },
+      {
+        "label": "sweep_buyer",
+        "hash": "4843e3c6bf0386a3a2340aad8b225427fcbcc3d91434fa08b26b0dc96a4242a0"
+      },
+      {
+        "label": "sweep_borrower",
+        "hash": "92d355f93a8f23f02595e2d5a4f0a91aec1a023a5f76ebd0208d47925e5d38ec"
+      },
+      {
+        "label": "sweep_outsider",
+        "hash": "08bc94fcb65263f5fe06470751d650d58b5a9b3f4bbacee4e1e0acd749687d33"
+      },
+      {
+        "label": "request_redeem",
+        "hash": "6f30a231c645a3e2aff043856b4e392c56da330921c61e88f5eef927f8564f59"
+      },
+      {
+        "label": "redeem_complete",
+        "hash": "31684061a168c69ec5a86b92d315c609ba8b995848ec9be68d54bbb14d77fff1"
+      }
+    ],
+    "redeemRequest": {
+      "holder": "GABIT4V3OBPN2TQNB4EL776VWDGUHIAF5AVC7DWNEPJQW4YBTW64KCYM",
+      "holderKey": "tdemo-20261224135523-81ecf1-outsider",
+      "amount": "198000000",
+      "minPayout": "198000000",
+      "expectedPayout": "198000000",
+      "pooledNotesAtRequest": "198000000",
+      "pooledGatedAtRequest": "198000000",
+      "requestLedger": 6419838,
+      "readyLedger": 6437118,
+      "delayLedgers": 17280,
+      "requestTx": "6f30a231c645a3e2aff043856b4e392c56da330921c61e88f5eef927f8564f59",
+      "requestedAt": "2026-12-24T14:34:09Z",
+      "holderGatedBalanceAtRequest": "0",
+      "prematureCompletionCheck": {
+        "caller": "GBNJMRXC4DYJSU4PTGLHMTH2CH5H3BLRDQA3NF2KVZMHLUWW6HCUFAFW",
+        "callerKey": "tdemo-20261224135523-81ecf1-stranger",
+        "result": "rejected",
+        "expected": "RedeemTooEarly"
+      }
+    },
+    "redeemCompletion": {
+      "holder": "GABIT4V3OBPN2TQNB4EL776VWDGUHIAF5AVC7DWNEPJQW4YBTW64KCYM",
+      "tx": "31684061a168c69ec5a86b92d315c609ba8b995848ec9be68d54bbb14d77fff1",
+      "payout": "198000000",
+      "amountBurned": "198000000",
+      "minPayout": "198000000",
+      "readyLedger": 6437118,
+      "completedLedger": 6437169,
+      "completedAt": "2026-12-25T14:38:24Z",
+      "completedByKey": "tdemo-20261224135523-81ecf1-outsider",
+      "completedBy": "GABIT4V3OBPN2TQNB4EL776VWDGUHIAF5AVC7DWNEPJQW4YBTW64KCYM",
+      "verified": true,
+      "settledBy": "holder",
+      "pendingEntryRemoved": true,
+      "eventTx": "31684061a168c69ec5a86b92d315c609ba8b995848ec9be68d54bbb14d77fff1",
+      "eventLedger": 6437169
+    }
+  }
+}

@@ -1,0 +1,648 @@
+{
+  "schemaVersion": 2,
+  "kind": "quote-loans",
+  "run": "20261224143909-8ec5b4",
+  "network": "testnet",
+  "networkPassphrase": "Test SDF Network ; September 2015",
+  "status": "completed",
+  "sourceRevision": "955b40ad7505bc826887725226cd4a7ed6727292",
+  "createdAt": "2026-12-24T14:40:06Z",
+  "updatedAt": "2026-12-25T13:20:15Z",
+  "contracts": {
+    "pool": "CDVSLKISHJWSBZKEPQKSHKDLJK2XLSY5QADSTGU4KUH2Y53ZPKFYMOIM",
+    "oracle": "CBMMXIDYONFECGNQT2UQSXD6E77GZM34MUHGHZJCZCOX37GT66EVZVVW",
+    "gated": "CB4LNCDG27R7LPY3KG5O6I4BCKBEJGVUY2U7IVRXDLF5NSE5JYY356EY",
+    "usdc": "CAW4H4N7V3JC45B26DEBABRNAWIUCG3OXKZK4FTXIOJ7WHXON2PNAWC6",
+    "note": "CAU25Q5VOBEYAYQITOMAFPQYTX6JNJSN2G3IYZ2V43TDQ473YNIPPLQB",
+    "cover": "CAZAUOG3MUKJX6I2QKYRN3DLPGGYH44HLBVFORLE3374QRUZQCOA7D5S",
+    "governor": "CC43OPK4SJYAMDNDU7T55NPEEXO5JUTF3ROND2XC2PQQ6LPLC2MD54TD",
+    "issuerController": "CBEJCDQVC7FQVZ63WU5ROE56KG2E7ZS7Y257K4UXCGQO3LBSCD2YW5SA",
+    "backstop": "CC4AQL72G35X5ZRWGG2Z5RC3BXRQIIJAWY2BMOWXWJGGFZ6VV5LT2ADD"
+  },
+  "contractWasmHashes": {
+    "issuerController": "6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522",
+    "cover": "6ccae64a1bc691ff754cdaed85d195e4ba03d3766c1fab8e95b889e52f4f070a",
+    "coveredEscrow": "8d3640f299c4ef66f49e006d04283a21dd164a728e1513cd92318899f9977bd8",
+    "note": "c073b625803815d661c07ef46998d4dc61bf4b05a6190e9038a07f4374690b1a",
+    "governor": "88d451a5cd82364e8f7da18cb96fcee01dd96c2c71894074cd8fe0df64c1d697",
+    "reserveQuote": "4ee06ec3ea4ac91acf40140760175725b5686053515211d864a8fb6c3c0f7aa8"
+  },
+  "roles": {
+    "issuer": "GBAS6JCBMYNANJYCPJJJWXQJTQUKUTRPLEXNGGWGK2QRZJMDU3YPQCQW",
+    "holder": "GD3WKAXFFO6QIUVFNHRYHUHAUUZXWAB66XHXRZWB7RFE7YCPGNHVQTEF",
+    "admin": "GD35BT73KGMBU5JXTZ7S2XMCB6RHEJ63CIDXEFKAFUX4OHD6MFDOXN5F"
+  },
+  "accounts": {
+    "provider": "GDFSU7DMFKUALXPB5EG2UXTOCFCV7GNDPZ2RFUTGZDFJBUDTIX2VFV5Y",
+    "stranger": "GADFZYMFDQFAHDRSI6OTEKKIRPAAF6THFSGYS5IYK4POTK3Y6UL7PWPO",
+    "q1Borrower": "GDPT3S6MP5DERVPYIZEPMICMIN5SHE6HBC353JOLU2LWVZ6U3TDHJ54L",
+    "q2Borrower": "GB5YUTYBRTS4RK7J4R2AKC6EPGRG3BTT6DTCZK7VZK2MJGYORP4IRA7X",
+    "q3Borrower": "GA2EEQIEUAK56JC3WNV2NQUPEIR5AD3G7VFPUQSS5ZEIGUFBZWXFUQWX",
+    "q4Borrower": "GBAYWBR3YGCQCEQ47TFRKIM2SQARPKL2HJ3COYU64PJXQBGAHT6F3ABL"
+  },
+  "windows": {
+    "freezeFrom": 3600,
+    "freezeUntil": 1800,
+    "repayUntil": 1800
+  },
+  "txs": [
+    {
+      "label": "fund_tquote-20261224143909-8ec5b4-provider_xlm",
+      "hash": "f9bf597836cfa14f39694773edea3cb3619919798ba5d4abc26be4d57cff214a"
+    },
+    {
+      "label": "account_provider_usdc_trust",
+      "hash": "4614d7c4b4abe6e70373a34fd6fc21807a466092c45a70a5f52273db896c69c7"
+    },
+    {
+      "label": "account_provider_shares_trust",
+      "hash": "af5e50b1c635a119ce1036f9d14e8248d22f1e7bcfcc9682742ed200eabefbfd"
+    },
+    {
+      "label": "account_provider_shares_allowed",
+      "hash": "4f59e6f12fb6e8200ef46e4bc9308b527f8b6522ef483dd19666b3be04bb69df"
+    },
+    {
+      "label": "fund_tquote-20261224143909-8ec5b4-stranger_xlm",
+      "hash": "9f0053cc780747a49a0f16804f6197f8c54419c35092e6ac853b81cb3fab9220"
+    },
+    {
+      "label": "account_stranger_usdc_trust",
+      "hash": "4f6562a00225d9e1af16002fd84cbd03aa0cc96ec314d8ddbd000cd000d70a74"
+    },
+    {
+      "label": "account_stranger_shares_trust",
+      "hash": "2712e68d8640060358d9011967087ecbd8c49e1f9a6ee9da4df00a24e62e7cda"
+    },
+    {
+      "label": "fund_tquote-20261224143909-8ec5b4-q1-borrower_xlm",
+      "hash": "f5f0d68ceac0c0696489356914e26e3dcf4078c240d2f9bff7e214234c56f8a1"
+    },
+    {
+      "label": "account_q1_borrower_usdc_trust",
+      "hash": "99b71973b5d9120441eb2fd3a2c6c80f7ab0876937e3b282e6964e93a56096bc"
+    },
+    {
+      "label": "account_q1_borrower_shares_trust",
+      "hash": "39c88d861a35eca699c65dcbc30371a816afceb8ab4ec08523f1833d2a3746e5"
+    },
+    {
+      "label": "account_q1_borrower_shares_allowed",
+      "hash": "311cd1f106624006929eaddb368618c32b12bc818d79d998afc20c6c825a10fd"
+    },
+    {
+      "label": "fund_tquote-20261224143909-8ec5b4-q2-borrower_xlm",
+      "hash": "a21b6f096a4b80366e257f77ac664005830fc5414e7898c5db568f6173039b44"
+    },
+    {
+      "label": "account_q2_borrower_usdc_trust",
+      "hash": "f75d172d5b8271b1c8b6769ed249f412ea4cdae4feed56f31dfda355e55893c4"
+    },
+    {
+      "label": "account_q2_borrower_shares_trust",
+      "hash": "1f3e081a80838ca6571e65e48392a491715918696ab3829460ecb920dba45fb0"
+    },
+    {
+      "label": "account_q2_borrower_shares_allowed",
+      "hash": "efd1acfcbf22f6a10dc146aa7f8720c4fa4a9eae691fee2f48efb05b45190a19"
+    },
+    {
+      "label": "fund_tquote-20261224143909-8ec5b4-q3-borrower_xlm",
+      "hash": "077769e52bff1ffc0b3a941f89cb5f04d89a814657473c757ec7b2fe7847af4d"
+    },
+    {
+      "label": "account_q3_borrower_usdc_trust",
+      "hash": "4806db35959653a3952de144f73bbc56930e24d9aa49796c6e8cb3c6f4dae40e"
+    },
+    {
+      "label": "account_q3_borrower_shares_trust",
+      "hash": "61a6f60152d485eff1f17e2422ba9dbfa31ab62ea17a9b794ef5dbe4f384240c"
+    },
+    {
+      "label": "account_q3_borrower_shares_allowed",
+      "hash": "7b0f8d70724a4fe8145512e911255a3f29be876c870302b325bbe3b1ff502616"
+    },
+    {
+      "label": "fund_tquote-20261224143909-8ec5b4-q4-borrower_xlm",
+      "hash": "00b10f33fcb8199a18adf4d544c4f001a686137c7b7f2b521559b4e0164a10cb"
+    },
+    {
+      "label": "account_q4_borrower_usdc_trust",
+      "hash": "f7782fd72181d4bc2a05d2b8f3cb721aed3ae2ce73b9d46205d5ebf4a76f3e16"
+    },
+    {
+      "label": "account_q4_borrower_shares_trust",
+      "hash": "5dc5748b55fb04cf2ccf205585f9707ca09f7e38d996918e542eb867571dea80"
+    },
+    {
+      "label": "account_q4_borrower_shares_allowed",
+      "hash": "bff0b37d87fad66e7d333106b94b283c252ac7ad0ba07b28f807615e20c8da13"
+    },
+    {
+      "label": "quote_wasm_upload",
+      "hash": "f10edf629bacf00b6b5a1d4730ac09270d1cc9949843d51cb6953928d6ce096f"
+    },
+    {
+      "label": "fund_q2_a1_buyer",
+      "hash": "4ba2c0de205ce276f603dad824d5c82774badb3c7ee973644ef700086b697d69"
+    },
+    {
+      "label": "fund_q2_a1_borrower",
+      "hash": "081616f77c23970375395511bcdd15104e4397ba4d5d2de37c342f5b2fe6dac8"
+    },
+    {
+      "label": "fund_q2_a1_shares",
+      "hash": "40b62d787ff9d90dd6f6287a00b8318da3f4115664290e8d364fe5ef2877a243"
+    },
+    {
+      "label": "q2_deploy_a1",
+      "hash": "426caa90ed88e9a07e866ac3104ddeb4ca605f7621dde321dec314cf0d48a3e8"
+    },
+    {
+      "label": "q2_authorize_a1",
+      "hash": "d65a62356179f4035402816785a246e8dcde46cf90a195617e62f2c3ffb0b7ba"
+    },
+    {
+      "label": "q2_draw_a1",
+      "hash": "97997e10b9c09c291bf58268a607bca0c16a0c0ce490ca10c092d4040feac3ee"
+    },
+    {
+      "label": "price_down_1",
+      "hash": "877a6755b1f78eac19b54b5b4e0f327422a4487e1428f312fb8fc2267cdd4a6c"
+    },
+    {
+      "label": "q2_auction_a1",
+      "hash": "ab16d4b95c062e8fa87884add2701515b66b394c368ab648a58288b997c6aa2d"
+    },
+    {
+      "label": "q2_close_a1",
+      "hash": "81f5155f28f6304f2a60c4ca096ddc53a60d3c63234bb94cd1b1eeda85cfa443"
+    },
+    {
+      "label": "price_up_2",
+      "hash": "baefa47cf5fb9820004189e902431ca3de2d165f2d2eed1d38f098413da6f7f5"
+    },
+    {
+      "label": "q2_release_a1",
+      "hash": "cb7e11e0da02acef1099951b6f7dfb3a58e36c564ffe6f2030a8eb40394346f8"
+    },
+    {
+      "label": "q2_revoke_a1",
+      "hash": "5052f047050f3f2bdc83751584a664b9d3a50b65b66fe820b885d095d0880d7d"
+    },
+    {
+      "label": "fund_q4_a1_buyer",
+      "hash": "b10b6dadaecec17f2cdca4291c910b1abffd47437b214107f14ad0861e5c927f"
+    },
+    {
+      "label": "fund_q4_a1_borrower",
+      "hash": "5b29e003c6cbf939b40c1b3d178a6f3988eefc46e94c30464c7ca743ff008690"
+    },
+    {
+      "label": "fund_q4_a1_shares",
+      "hash": "5a8dfd0bc8d2d04f4747d0b0093feec4b7356925909ee3da82eb4b8e626956bf"
+    },
+    {
+      "label": "q4_deploy_a1",
+      "hash": "03d2ccd875264f30bc4650cac78c2a19e3c648d348e6a58ea814ef9cb2d908c0"
+    },
+    {
+      "label": "q4_authorize_a1",
+      "hash": "0c4b56c4f0fe56a256b3ceca205d65ff7234ba78aa53594cd97acc53db206e97"
+    },
+    {
+      "label": "q4_draw_a1",
+      "hash": "2a4e13fb8d7e499318764532e16cf911503669b46ae0d5df166521d9b2cae889"
+    },
+    {
+      "label": "q4_clawback_a1",
+      "hash": "171f45d20236a819cef264e3d8ece5f57d3619445b3e42096a4f13a6755d9cfa"
+    },
+    {
+      "label": "fund_q3_a1_buyer",
+      "hash": "a5cbe3d6c314c204a730da79a9daa3302d6530fade7f3677453a784b1ae65a7d"
+    },
+    {
+      "label": "fund_q3_a1_borrower",
+      "hash": "55b3e1c79458971e7c0ab578f889749efb1850e3a81906940614eb73c0a08e6c"
+    },
+    {
+      "label": "fund_q3_a1_shares",
+      "hash": "58d3db97d93a6281d440b28979652cc099bdbe2a0fcc39d07913bfdfe16d983f"
+    },
+    {
+      "label": "q3_deploy_a1",
+      "hash": "591e471fd7ce43777a94474b6d384751f7facc54e0d677826121a19fcaa0a994"
+    },
+    {
+      "label": "q3_authorize_a1",
+      "hash": "4b975ac50220eb2960f38e1df59594cc4599097f8478a8e42aef4e0ff54e1e02"
+    },
+    {
+      "label": "q3_draw_a1",
+      "hash": "42e21fc49a3c439a874d69c79291cb63e6dfb8299f1a97d0b32e31991a5aecfb"
+    },
+    {
+      "label": "fund_q1_a1_buyer",
+      "hash": "c5e88bc2d2fcf90b04eb095a55d016fbd4858e6f7cf200fe25d754e7b991039d"
+    },
+    {
+      "label": "fund_q1_a1_borrower",
+      "hash": "715375646818396a9c80e1222a76b3c811688b18403d4e2a0a96c7e7e8a96a7a"
+    },
+    {
+      "label": "fund_q1_a1_shares",
+      "hash": "7b434b002bcaf189ba48d4c1935d33b5024c82b65b24356d6d4e2b30eae11f52"
+    },
+    {
+      "label": "q1_deploy_a1",
+      "hash": "444d44d0d04fe3778801c285f679d489aae9e59af48e35e5baa2b75de8739748"
+    },
+    {
+      "label": "q1_authorize_a1",
+      "hash": "d6efbd45228440d2136cbfe54dcef53c912d80b8ef216f3863b077aca9071608"
+    },
+    {
+      "label": "q1_draw_a1",
+      "hash": "1f0d5a5f68e08d2efcf3deeb5523fffa0587642e0093f877293a5a07397fe1bc"
+    },
+    {
+      "label": "q4_close_a1",
+      "hash": "07c595328926467e7330f4243d6c1d478facc9c9de8647254fafde5249c110dc"
+    },
+    {
+      "label": "q4_release_a1",
+      "hash": "3bed7b7c74aa889ba2ec80e6251520b02e1ea74eca6c5d51db4c1ca7e5097660"
+    },
+    {
+      "label": "q4_revoke_a1",
+      "hash": "d9614b33c30fdd5f28eac74784eefd83303819418328a1102b63512fdb580a01"
+    },
+    {
+      "label": "q3_freeze_a1",
+      "hash": "87f74b596fa7259f2e7471fee70e29eab12ec1aba1e2da9601d6cd3a42e103d8"
+    },
+    {
+      "label": "q3_close_a1",
+      "hash": "ada97744810f35ad1600f0738f1364eff6b7ad05fa9cc5996c41e984a43b2cdc"
+    },
+    {
+      "label": "q3_release_cash_a1",
+      "hash": "5042a5f8a10cc6711f7968dd7fd212769ae38ecdad3a79852aaefac05e686b9d"
+    },
+    {
+      "label": "q3_unfreeze_a1",
+      "hash": "65a50bea738cc44cd28c8ac0fb279f0b06826928b219ca4acc971bab5ec6e113"
+    },
+    {
+      "label": "q3_release_shares_a1",
+      "hash": "be4bb92222a0bc719c66b2c040a8f75cbdedc4d087192b888cfc23702a97fe4b"
+    },
+    {
+      "label": "q3_revoke_a1",
+      "hash": "eaa565701f17a0664fce5222089acab6c04a0ce30ff9242fe8ed98f7ce6072a3"
+    },
+    {
+      "label": "q1_close_a1",
+      "hash": "167a95421cda2647c0f01ef9c0d65f5cd306db77ab3b37bba129e89f9f887a0e"
+    },
+    {
+      "label": "q1_release_a1",
+      "hash": "a061a42270c9636625180dc13b86b24d61316978ad551fd2921409a39e8fd28e"
+    },
+    {
+      "label": "q1_revoke_a1",
+      "hash": "0038c0bf3f6ff9c401676e99db18d8a546ea3347b7d68a577fcc8e5103fc4403"
+    }
+  ],
+  "loans": {
+    "q1": {
+      "attempt": 1,
+      "steps": {
+        "deploy": "444d44d0d04fe3778801c285f679d489aae9e59af48e35e5baa2b75de8739748",
+        "authorize": "d6efbd45228440d2136cbfe54dcef53c912d80b8ef216f3863b077aca9071608",
+        "draw": "1f0d5a5f68e08d2efcf3deeb5523fffa0587642e0093f877293a5a07397fe1bc",
+        "close": "167a95421cda2647c0f01ef9c0d65f5cd306db77ab3b37bba129e89f9f887a0e",
+        "release": "a061a42270c9636625180dc13b86b24d61316978ad551fd2921409a39e8fd28e",
+        "revoke": "0038c0bf3f6ff9c401676e99db18d8a546ea3347b7d68a577fcc8e5103fc4403"
+      },
+      "failedAttempts": []
+    },
+    "q2": {
+      "attempt": 1,
+      "steps": {
+        "deploy": "426caa90ed88e9a07e866ac3104ddeb4ca605f7621dde321dec314cf0d48a3e8",
+        "authorize": "d65a62356179f4035402816785a246e8dcde46cf90a195617e62f2c3ffb0b7ba",
+        "draw": "97997e10b9c09c291bf58268a607bca0c16a0c0ce490ca10c092d4040feac3ee",
+        "auction": "ab16d4b95c062e8fa87884add2701515b66b394c368ab648a58288b997c6aa2d",
+        "close": "81f5155f28f6304f2a60c4ca096ddc53a60d3c63234bb94cd1b1eeda85cfa443",
+        "release": "cb7e11e0da02acef1099951b6f7dfb3a58e36c564ffe6f2030a8eb40394346f8",
+        "revoke": "5052f047050f3f2bdc83751584a664b9d3a50b65b66fe820b885d095d0880d7d"
+      },
+      "failedAttempts": []
+    },
+    "q3": {
+      "attempt": 1,
+      "steps": {
+        "deploy": "591e471fd7ce43777a94474b6d384751f7facc54e0d677826121a19fcaa0a994",
+        "authorize": "4b975ac50220eb2960f38e1df59594cc4599097f8478a8e42aef4e0ff54e1e02",
+        "draw": "42e21fc49a3c439a874d69c79291cb63e6dfb8299f1a97d0b32e31991a5aecfb",
+        "freeze": "87f74b596fa7259f2e7471fee70e29eab12ec1aba1e2da9601d6cd3a42e103d8",
+        "close": "ada97744810f35ad1600f0738f1364eff6b7ad05fa9cc5996c41e984a43b2cdc",
+        "release_cash": "5042a5f8a10cc6711f7968dd7fd212769ae38ecdad3a79852aaefac05e686b9d",
+        "unfreeze": "65a50bea738cc44cd28c8ac0fb279f0b06826928b219ca4acc971bab5ec6e113",
+        "release_shares": "be4bb92222a0bc719c66b2c040a8f75cbdedc4d087192b888cfc23702a97fe4b",
+        "revoke": "eaa565701f17a0664fce5222089acab6c04a0ce30ff9242fe8ed98f7ce6072a3"
+      },
+      "failedAttempts": []
+    },
+    "q4": {
+      "attempt": 1,
+      "steps": {
+        "deploy": "03d2ccd875264f30bc4650cac78c2a19e3c648d348e6a58ea814ef9cb2d908c0",
+        "authorize": "0c4b56c4f0fe56a256b3ceca205d65ff7234ba78aa53594cd97acc53db206e97",
+        "draw": "2a4e13fb8d7e499318764532e16cf911503669b46ae0d5df166521d9b2cae889",
+        "clawback": "171f45d20236a819cef264e3d8ece5f57d3619445b3e42096a4f13a6755d9cfa",
+        "close": "07c595328926467e7330f4243d6c1d478facc9c9de8647254fafde5249c110dc",
+        "release": "3bed7b7c74aa889ba2ec80e6251520b02e1ea74eca6c5d51db4c1ca7e5097660",
+        "revoke": "d9614b33c30fdd5f28eac74784eefd83303819418328a1102b63512fdb580a01"
+      },
+      "failedAttempts": []
+    }
+  },
+  "priceChanges": [
+    "877a6755b1f78eac19b54b5b4e0f327422a4487e1428f312fb8fc2267cdd4a6c",
+    "baefa47cf5fb9820004189e902431ca3de2d165f2d2eed1d38f098413da6f7f5"
+  ],
+  "simulations": [
+    "While Q3 was frozen, a stranger's authorize_escrow was refused with error 3 (IssuerDecides). This was a simulation: nothing was sent and no receipt exists."
+  ],
+  "figures": {
+    "q1": {
+      "quote": "CAEBD6XP4BNKTQDMNGTD37CG3AA6H6SX2J4D3FH6APBVX7C5MAEGQCXZ",
+      "escrow": "CDEXI6I76H6FCV45NJNJVA23N3IPTT4T56JJKNTQMA2LXDOPNOYTIQ6J",
+      "borrower": "GDPT3S6MP5DERVPYIZEPMICMIN5SHE6HBC353JOLU2LWVZ6U3TDHJ54L",
+      "reserve": "8600000000",
+      "collateral": "10000000000",
+      "borrowed": "8500000000",
+      "fee": "1413699",
+      "quotedAt": "2026-12-24T15:20:54Z",
+      "quoteExpiresAt": "2026-12-24T21:15:59Z",
+      "dueAt": "2026-12-25T14:15:59Z",
+      "openedAt": "2026-12-24T15:22:19Z",
+      "openedLedger": 6420416,
+      "closedAt": "2026-12-25T13:16:24Z",
+      "closedLedger": 6436185,
+      "closedBy": "GDPT3S6MP5DERVPYIZEPMICMIN5SHE6HBC353JOLU2LWVZ6U3TDHJ54L",
+      "closedByOther": false,
+      "daysQuoted": 1,
+      "daysHeld": 1,
+      "heldSeconds": 78845,
+      "lockedSeconds": 79115,
+      "debtAtClose": "8500239715",
+      "interest": "239715",
+      "unusedReserve": "99760285",
+      "poolCashBeforeClose": "991500454306",
+      "poolCashAfterClose": "1000000694021",
+      "results": [
+        {
+          "at": "mock price 1.00",
+          "sharePrice": "100000000000000",
+          "borrower": {
+            "cash": "-1653414",
+            "shares": "0",
+            "value": "-1653414"
+          },
+          "buyer": {
+            "cash": "1413699",
+            "shares": "0",
+            "value": "1413699"
+          },
+          "lenders": {
+            "cash": "239715",
+            "shares": "0",
+            "value": "239715"
+          },
+          "issuer": {
+            "cash": "0",
+            "shares": "0",
+            "value": "0"
+          }
+        }
+      ],
+      "failedAttempts": []
+    },
+    "q2": {
+      "priceChanges": [
+        {
+          "tx": "877a6755b1f78eac19b54b5b4e0f327422a4487e1428f312fb8fc2267cdd4a6c",
+          "ledger": 6420125,
+          "at": "2026-12-24T14:58:04Z",
+          "sharePrice": "90000000000000"
+        },
+        {
+          "tx": "baefa47cf5fb9820004189e902431ca3de2d165f2d2eed1d38f098413da6f7f5",
+          "ledger": 6420156,
+          "at": "2026-12-24T15:00:39Z",
+          "sharePrice": "100000000000000"
+        }
+      ],
+      "sharePriceAtClose": "90000000000000",
+      "auctionLedger": 6420132,
+      "auctionStartedBy": "GD35BT73KGMBU5JXTZ7S2XMCB6RHEJ63CIDXEFKAFUX4OHD6MFDOXN5F",
+      "quote": "CBCKJ5PFEQUZAMB25FFZBDN7VQMHRN332QFFWSATYWC7FXU4L3OYP3QZ",
+      "escrow": "CAKSGKCRXWWGHMB6Q2SEMCSTXNCR77RGFSLWJNSH2TAXE5CAYZ6IXW4Q",
+      "borrower": "GB5YUTYBRTS4RK7J4R2AKC6EPGRG3BTT6DTCZK7VZK2MJGYORP4IRA7X",
+      "reserve": "8600000000",
+      "collateral": "10000000000",
+      "borrowed": "8500000000",
+      "fee": "1413699",
+      "quotedAt": "2026-12-24T14:53:54Z",
+      "quoteExpiresAt": "2026-12-24T20:50:29Z",
+      "dueAt": "2026-12-25T13:50:29Z",
+      "openedAt": "2026-12-24T14:56:04Z",
+      "openedLedger": 6420101,
+      "closedAt": "2026-12-24T14:59:39Z",
+      "closedLedger": 6420144,
+      "closedBy": "GADFZYMFDQFAHDRSI6OTEKKIRPAAF6THFSGYS5IYK4POTK3Y6UL7PWPO",
+      "closedByOther": false,
+      "daysQuoted": 1,
+      "daysHeld": 1,
+      "heldSeconds": 215,
+      "lockedSeconds": 445,
+      "debtAtClose": "8500000609",
+      "interest": "609",
+      "unusedReserve": "99999391",
+      "poolCashBeforeClose": "991500000127",
+      "poolCashAfterClose": "1000000000736",
+      "results": [
+        {
+          "at": "mock price 0.90, when the auction began",
+          "sharePrice": "90000000000000",
+          "borrower": {
+            "cash": "8498586301",
+            "shares": "-10000000000",
+            "value": "-501413699"
+          },
+          "buyer": {
+            "cash": "-8498586910",
+            "shares": "10000000000",
+            "value": "501413090"
+          },
+          "lenders": {
+            "cash": "609",
+            "shares": "0",
+            "value": "609"
+          },
+          "issuer": {
+            "cash": "0",
+            "shares": "0",
+            "value": "0"
+          }
+        },
+        {
+          "at": "mock price 1.00, after the price was put back",
+          "sharePrice": "100000000000000",
+          "borrower": {
+            "cash": "8498586301",
+            "shares": "-10000000000",
+            "value": "-1501413699"
+          },
+          "buyer": {
+            "cash": "-8498586910",
+            "shares": "10000000000",
+            "value": "1501413090"
+          },
+          "lenders": {
+            "cash": "609",
+            "shares": "0",
+            "value": "609"
+          },
+          "issuer": {
+            "cash": "0",
+            "shares": "0",
+            "value": "0"
+          }
+        }
+      ],
+      "failedAttempts": []
+    },
+    "q3": {
+      "freezeAt": "2026-12-25T11:09:34Z",
+      "freezeLedger": 6434663,
+      "frozenSecondsBeforeDue": 3415,
+      "unfreezeAt": "2026-12-25T12:08:39Z",
+      "unfreezeLedger": 6435372,
+      "lastChangeBeforeUnfreeze": 6434663,
+      "buyerCashUntilUnfreeze": "-8498816846",
+      "quote": "CBTFPUMW77YBOR6U7CZ2VNKOJ5WD4JYL4ANAO3PGSM4I3C4ULQL2NJOT",
+      "escrow": "CDULLK5ML6EDCKUW75ZVZTROJLZQ35STMY2HL5ROGX3SYGWZ32W2N4FS",
+      "borrower": "GA2EEQIEUAK56JC3WNV2NQUPEIR5AD3G7VFPUQSS5ZEIGUFBZWXFUQWX",
+      "reserve": "8600000000",
+      "collateral": "10000000000",
+      "borrowed": "8500000000",
+      "fee": "1413699",
+      "quotedAt": "2026-12-24T15:11:49Z",
+      "quoteExpiresAt": "2026-12-24T21:06:29Z",
+      "dueAt": "2026-12-25T12:06:29Z",
+      "openedAt": "2026-12-24T15:15:34Z",
+      "openedLedger": 6420335,
+      "closedAt": "2026-12-25T12:07:04Z",
+      "closedLedger": 6435353,
+      "closedBy": "GADFZYMFDQFAHDRSI6OTEKKIRPAAF6THFSGYS5IYK4POTK3Y6UL7PWPO",
+      "closedByOther": false,
+      "daysQuoted": 1,
+      "daysHeld": 1,
+      "heldSeconds": 75090,
+      "lockedSeconds": 75370,
+      "debtAtClose": "8500230545",
+      "interest": "230545",
+      "unusedReserve": "99769455",
+      "poolCashBeforeClose": "983000223761",
+      "poolCashAfterClose": "991500454306",
+      "results": [
+        {
+          "at": "mock price 1.00",
+          "sharePrice": "100000000000000",
+          "borrower": {
+            "cash": "8498586301",
+            "shares": "-10000000000",
+            "value": "-1501413699"
+          },
+          "buyer": {
+            "cash": "-8498816846",
+            "shares": "10000000000",
+            "value": "1501183154"
+          },
+          "lenders": {
+            "cash": "230545",
+            "shares": "0",
+            "value": "230545"
+          },
+          "issuer": {
+            "cash": "0",
+            "shares": "0",
+            "value": "0"
+          }
+        }
+      ],
+      "failedAttempts": []
+    },
+    "q4": {
+      "takenBackAt": "2026-12-24T15:06:09Z",
+      "takenBackLedger": 6420222,
+      "quote": "CAKAAWZT3OX23PTHHM3TLN5N7LNHEQ5BQV7NO3D6II27AHDOT2DXJ5OR",
+      "escrow": "CBHXTQE5FPVE4NRAOSEGJYBAFGSCNJWTRBPDSZPNJR3DGKU4YDXDDWWI",
+      "borrower": "GBAYWBR3YGCQCEQ47TFRKIM2SQARPKL2HJ3COYU64PJXQBGAHT6F3ABL",
+      "reserve": "8600000000",
+      "collateral": "10000000000",
+      "borrowed": "8500000000",
+      "fee": "1413699",
+      "quotedAt": "2026-12-24T15:04:19Z",
+      "quoteExpiresAt": "2026-12-24T21:02:29Z",
+      "dueAt": "2026-12-25T10:02:29Z",
+      "openedAt": "2026-12-24T15:05:34Z",
+      "openedLedger": 6420215,
+      "closedAt": "2026-12-25T11:07:34Z",
+      "closedLedger": 6434639,
+      "closedBy": "GADFZYMFDQFAHDRSI6OTEKKIRPAAF6THFSGYS5IYK4POTK3Y6UL7PWPO",
+      "closedByOther": false,
+      "daysQuoted": 1,
+      "daysHeld": 1,
+      "heldSeconds": 72120,
+      "lockedSeconds": 72270,
+      "debtAtClose": "8500222832",
+      "interest": "222832",
+      "unusedReserve": "99777168",
+      "poolCashBeforeClose": "974500000929",
+      "poolCashAfterClose": "983000223761",
+      "results": [
+        {
+          "at": "mock price 1.00",
+          "sharePrice": "100000000000000",
+          "borrower": {
+            "cash": "8498586301",
+            "shares": "-10000000000",
+            "value": "-1501413699"
+          },
+          "buyer": {
+            "cash": "-8498809133",
+            "shares": "0",
+            "value": "-8498809133"
+          },
+          "lenders": {
+            "cash": "222832",
+            "shares": "0",
+            "value": "222832"
+          },
+          "issuer": {
+            "cash": "0",
+            "shares": "10000000000",
+            "value": "10000000000"
+          }
+        }
+      ],
+      "failedAttempts": []
+    }
+  }
+}

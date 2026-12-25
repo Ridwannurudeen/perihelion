@@ -1,0 +1,25 @@
+{
+  "kind": "backstop-repay",
+  "network": "testnet",
+  "pool": "CDVSLKISHJWSBZKEPQKSHKDLJK2XLSY5QADSTGU4KUH2Y53ZPKFYMOIM",
+  "backstop": "CC4AQL72G35X5ZRWGG2Z5RC3BXRQIIJAWY2BMOWXWJGGFZ6VV5LT2ADD",
+  "repaidBy": "GD3WKAXFFO6QIUVFNHRYHUHAUUZXWAB66XHXRZWB7RFE7YCPGNHVQTEF",
+  "debtBefore": "11254005",
+  "debtAfter": "0",
+  "usdcPaid": "11254006",
+  "lpReceived": "270096",
+  "txs": [
+    {
+      "label": "backstop_auction_1",
+      "hash": "99ef5fa6507575bff8ed84c06aa7743c208954e168ff1b98ab105a406ad57878",
+      "ledger": 6419803,
+      "at": "2026-12-24T14:31:14Z"
+    },
+    {
+      "label": "backstop_fill_1",
+      "hash": "9e0a998d69a2161fd4e4887739ccf4fc775c6392461a8aa207cf48bb64644f19",
+      "ledger": 6419809,
+      "at": "2026-12-24T14:31:44Z"
+    }
+  ]
+}

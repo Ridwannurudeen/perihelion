@@ -1,0 +1,128 @@
+2026-12-24T13:07:58.181Z INFO keeper start network=testnet rpc=https://soroban-testnet.stellar.org deployment=/mnt/c/Users/gudma/OneDrive/Desktop/GITHUB-FILES/tidelock-lanes/a-market/deployments/fresh.json cover=CAZAUOG3MUKJX6I2QKYRN3DLPGGYH44HLBVFORLE3374QRUZQCOA7D5S pool=CDVSLKISHJWSBZKEPQKSHKDLJK2XLSY5QADSTGU4KUH2Y53ZPKFYMOIM gated=CB4LNCDG27R7LPY3KG5O6I4BCKBEJGVUY2U7IVRXDLF5NSE5JYY356EY redeemers=3 key=identity:perihelion-fresh-keeper maxTopup=0 restartAuctions=false watchOnly=false intervalMs=5000 onlyEscrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM address=GBCT6OSSXM26ZDO7WYF7D5FHUDLZRDGAYL52YWY6LS5P53Q47KHC7PGB
+2026-12-24T13:08:04.302Z ERROR cycle failed: fetch failed
+2026-12-24T13:08:04.303Z INFO waiting intervalMs=5000
+2026-12-24T13:08:04.375Z INFO watch stopped
+2026-12-24T13:08:23.585Z INFO keeper start network=testnet rpc=https://soroban-testnet.stellar.org deployment=/mnt/c/Users/gudma/OneDrive/Desktop/GITHUB-FILES/tidelock-lanes/a-market/deployments/fresh.json cover=CAZAUOG3MUKJX6I2QKYRN3DLPGGYH44HLBVFORLE3374QRUZQCOA7D5S pool=CDVSLKISHJWSBZKEPQKSHKDLJK2XLSY5QADSTGU4KUH2Y53ZPKFYMOIM gated=CB4LNCDG27R7LPY3KG5O6I4BCKBEJGVUY2U7IVRXDLF5NSE5JYY356EY redeemers=3 key=identity:perihelion-fresh-keeper maxTopup=0 restartAuctions=false watchOnly=false intervalMs=5000 onlyEscrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM address=GBCT6OSSXM26ZDO7WYF7D5FHUDLZRDGAYL52YWY6LS5P53Q47KHC7PGB
+2026-12-24T13:08:34.177Z ERROR cycle failed: fetch failed
+2026-12-24T13:08:34.244Z INFO waiting intervalMs=5000
+2026-12-24T13:08:34.277Z INFO watch stopped
+2026-12-24T13:08:50.762Z INFO keeper start network=testnet rpc=https://soroban-testnet.stellar.org deployment=/mnt/c/Users/gudma/OneDrive/Desktop/GITHUB-FILES/tidelock-lanes/a-market/deployments/fresh.json cover=CAZAUOG3MUKJX6I2QKYRN3DLPGGYH44HLBVFORLE3374QRUZQCOA7D5S pool=CDVSLKISHJWSBZKEPQKSHKDLJK2XLSY5QADSTGU4KUH2Y53ZPKFYMOIM gated=CB4LNCDG27R7LPY3KG5O6I4BCKBEJGVUY2U7IVRXDLF5NSE5JYY356EY redeemers=3 key=identity:perihelion-fresh-keeper maxTopup=0 restartAuctions=false watchOnly=false intervalMs=5000 onlyEscrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM address=GBCT6OSSXM26ZDO7WYF7D5FHUDLZRDGAYL52YWY6LS5P53Q47KHC7PGB
+2026-12-24T13:08:57.445Z INFO discovery loans=1 indexed=1 listed=0 ignored=0 probes=2 escrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM
+2026-12-24T13:08:57.446Z INFO only-escrows acting=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM ignored=none redemptions=ignored
+2026-12-24T13:09:33.146Z INFO cycle start ledger=6418816 time=1798117739 loans=1 redeemRequests=0 redemption=ok
+2026-12-24T13:09:33.147Z INFO loan CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM status=Open maturity=1798118154 debt=170000019 cash=200000000 shortfall=0 outstanding=200000000 ownNote=200000000 orphans=0 auction=none
+2026-12-24T13:09:33.148Z INFO decision loan=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM action=none notes="sync_orphans skipped: no orphaned NOTE (outstanding 200000000 <= own NOTE 200000000); settle skipped: no live auction and ledger time 1798117739 < maturity 1798118154; del_auction skipped: no user liquidation auction"
+2026-12-24T13:09:33.148Z INFO cycle done ledger=6418816 sent=0 rejected=0 failed=0 txs=none
+2026-12-24T13:09:33.148Z INFO waiting intervalMs=5000
+2026-12-24T13:09:40.621Z INFO discovery loans=1 indexed=1 listed=0 ignored=0 probes=2 escrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM
+2026-12-24T13:09:40.622Z INFO only-escrows acting=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM ignored=none redemptions=ignored
+2026-12-24T13:10:13.623Z INFO cycle start ledger=6418824 time=1798117779 loans=1 redeemRequests=0 redemption=ok
+2026-12-24T13:10:13.624Z INFO loan CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM status=Open maturity=1798118154 debt=170000021 cash=200000000 shortfall=0 outstanding=200000000 ownNote=200000000 orphans=0 auction=none
+2026-12-24T13:10:13.624Z INFO decision loan=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM action=none notes="sync_orphans skipped: no orphaned NOTE (outstanding 200000000 <= own NOTE 200000000); settle skipped: no live auction and ledger time 1798117779 < maturity 1798118154; del_auction skipped: no user liquidation auction"
+2026-12-24T13:10:13.625Z INFO cycle done ledger=6418824 sent=0 rejected=0 failed=0 txs=none
+2026-12-24T13:10:13.625Z INFO waiting intervalMs=5000
+2026-12-24T13:10:20.666Z INFO discovery loans=1 indexed=1 listed=0 ignored=0 probes=2 escrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM
+2026-12-24T13:10:20.666Z INFO only-escrows acting=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM ignored=none redemptions=ignored
+2026-12-24T13:10:40.969Z INFO cycle start ledger=6418832 time=1798117819 loans=1 redeemRequests=0 redemption=incomplete
+2026-12-24T13:10:40.974Z WARN cycle redemption discovery=incomplete detail="event discovery failed: startLedger must be within the ledger range: 6297876 - 6418835 (code -32600)" holders=0 note="authoritative storage reads succeeded; completion limited to known holders"
+2026-12-24T13:10:40.987Z INFO loan CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM status=Open maturity=1798118154 debt=170000023 cash=200000000 shortfall=0 outstanding=200000000 ownNote=200000000 orphans=0 auction=none
+2026-12-24T13:10:41.008Z INFO decision loan=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM action=none notes="sync_orphans skipped: no orphaned NOTE (outstanding 200000000 <= own NOTE 200000000); settle skipped: no live auction and ledger time 1798117819 < maturity 1798118154; del_auction skipped: no user liquidation auction"
+2026-12-24T13:10:41.012Z INFO cycle done ledger=6418832 sent=0 rejected=0 failed=0 txs=none
+2026-12-24T13:10:41.013Z INFO waiting intervalMs=5000
+2026-12-24T13:10:52.615Z INFO discovery loans=1 indexed=1 listed=0 ignored=0 probes=2 escrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM
+2026-12-24T13:10:52.615Z INFO only-escrows acting=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM ignored=none redemptions=ignored
+2026-12-24T13:11:05.785Z INFO cycle start ledger=6418838 time=1798117849 loans=1 redeemRequests=0 redemption=ok
+2026-12-24T13:11:05.785Z INFO loan CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM status=Open maturity=1798118154 debt=170000025 cash=200000000 shortfall=0 outstanding=200000000 ownNote=200000000 orphans=0 auction=none
+2026-12-24T13:11:05.789Z INFO decision loan=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM action=none notes="sync_orphans skipped: no orphaned NOTE (outstanding 200000000 <= own NOTE 200000000); settle skipped: no live auction and ledger time 1798117849 < maturity 1798118154; del_auction skipped: no user liquidation auction"
+2026-12-24T13:11:05.789Z INFO cycle done ledger=6418838 sent=0 rejected=0 failed=0 txs=none
+2026-12-24T13:11:05.790Z INFO waiting intervalMs=5000
+2026-12-24T13:11:16.833Z ERROR cycle failed: fetch failed
+2026-12-24T13:11:16.835Z INFO waiting intervalMs=5000
+2026-12-24T13:11:28.532Z INFO discovery loans=1 indexed=1 listed=0 ignored=0 probes=2 escrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM
+2026-12-24T13:11:28.533Z INFO only-escrows acting=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM ignored=none redemptions=ignored
+2026-12-24T13:11:40.795Z INFO cycle start ledger=6418846 time=1798117889 loans=1 redeemRequests=0 redemption=ok
+2026-12-24T13:11:40.795Z INFO loan CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM status=Open maturity=1798118154 debt=170000027 cash=200000000 shortfall=0 outstanding=200000000 ownNote=200000000 orphans=0 auction=none
+2026-12-24T13:11:40.795Z INFO decision loan=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM action=none notes="sync_orphans skipped: no orphaned NOTE (outstanding 200000000 <= own NOTE 200000000); settle skipped: no live auction and ledger time 1798117889 < maturity 1798118154; del_auction skipped: no user liquidation auction"
+2026-12-24T13:11:40.796Z INFO cycle done ledger=6418846 sent=0 rejected=0 failed=0 txs=none
+2026-12-24T13:11:40.796Z INFO waiting intervalMs=5000
+2026-12-24T13:11:51.918Z ERROR cycle failed: fetch failed
+2026-12-24T13:11:51.919Z INFO waiting intervalMs=5000
+2026-12-24T13:12:02.943Z ERROR cycle failed: fetch failed
+2026-12-24T13:12:02.943Z INFO waiting intervalMs=5000
+2026-12-24T13:12:09.466Z INFO discovery loans=1 indexed=1 listed=0 ignored=0 probes=2 escrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM
+2026-12-24T13:12:09.470Z INFO only-escrows acting=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM ignored=none redemptions=ignored
+2026-12-24T13:12:36.398Z INFO cycle start ledger=6418854 time=1798117929 loans=1 redeemRequests=0 redemption=ok
+2026-12-24T13:12:36.399Z INFO loan CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM status=Open maturity=1798118154 debt=170000029 cash=200000000 shortfall=0 outstanding=200000000 ownNote=200000000 orphans=0 auction=none
+2026-12-24T13:12:36.399Z INFO decision loan=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM action=none notes="sync_orphans skipped: no orphaned NOTE (outstanding 200000000 <= own NOTE 200000000); settle skipped: no live auction and ledger time 1798117929 < maturity 1798118154; del_auction skipped: no user liquidation auction"
+2026-12-24T13:12:36.400Z INFO cycle done ledger=6418854 sent=0 rejected=0 failed=0 txs=none
+2026-12-24T13:12:36.400Z INFO waiting intervalMs=5000
+2026-12-24T13:12:46.725Z INFO discovery loans=1 indexed=1 listed=0 ignored=0 probes=2 escrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM
+2026-12-24T13:12:46.725Z INFO only-escrows acting=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM ignored=none redemptions=ignored
+2026-12-24T13:13:01.846Z ERROR loan CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM read failed: fetch failed
+2026-12-24T13:13:42.107Z INFO cycle start ledger=6418861 time=1798117964 loans=0 redeemRequests=0 redemption=ok
+2026-12-24T13:13:42.108Z INFO cycle done ledger=6418861 sent=0 rejected=0 failed=0 txs=none
+2026-12-24T13:13:42.108Z INFO waiting intervalMs=5000
+2026-12-24T13:13:54.247Z ERROR cycle failed: fetch failed
+2026-12-24T13:13:54.249Z INFO waiting intervalMs=5000
+2026-12-24T13:14:05.270Z ERROR cycle failed: fetch failed
+2026-12-24T13:14:05.270Z INFO waiting intervalMs=5000
+2026-12-24T13:14:12.183Z INFO discovery loans=1 indexed=1 listed=0 ignored=0 probes=2 escrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM
+2026-12-24T13:14:12.184Z INFO only-escrows acting=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM ignored=none redemptions=ignored
+2026-12-24T13:14:24.343Z INFO cycle start ledger=6418878 time=1798118049 loans=1 redeemRequests=0 redemption=ok
+2026-12-24T13:14:24.345Z INFO loan CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM status=Open maturity=1798118154 debt=170000036 cash=200000000 shortfall=0 outstanding=200000000 ownNote=200000000 orphans=0 auction=none
+2026-12-24T13:14:24.345Z INFO decision loan=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM action=none notes="sync_orphans skipped: no orphaned NOTE (outstanding 200000000 <= own NOTE 200000000); settle skipped: no live auction and ledger time 1798118049 < maturity 1798118154; del_auction skipped: no user liquidation auction"
+2026-12-24T13:14:24.346Z INFO cycle done ledger=6418878 sent=0 rejected=0 failed=0 txs=none
+2026-12-24T13:14:24.347Z INFO waiting intervalMs=5000
+2026-12-24T13:14:30.685Z INFO discovery loans=1 indexed=1 listed=0 ignored=0 probes=2 escrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM
+2026-12-24T13:14:30.685Z INFO only-escrows acting=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM ignored=none redemptions=ignored
+2026-12-24T13:14:40.263Z ERROR loan CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM read failed: fetch failed
+2026-12-24T13:14:55.895Z INFO cycle start ledger=6418882 time=1798118069 loans=0 redeemRequests=0 redemption=incomplete
+2026-12-24T13:14:55.895Z WARN cycle redemption discovery=incomplete detail="event discovery failed: fetch failed" holders=0 note="authoritative storage reads succeeded; completion limited to known holders"
+2026-12-24T13:14:55.896Z INFO cycle done ledger=6418882 sent=0 rejected=0 failed=0 txs=none
+2026-12-24T13:14:55.896Z INFO waiting intervalMs=5000
+2026-12-24T13:15:02.496Z INFO discovery loans=1 indexed=1 listed=0 ignored=0 probes=2 escrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM
+2026-12-24T13:15:02.497Z INFO only-escrows acting=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM ignored=none redemptions=ignored
+2026-12-24T13:15:11.983Z INFO cycle start ledger=6418888 time=1798118099 loans=1 redeemRequests=0 redemption=ok
+2026-12-24T13:15:11.984Z INFO loan CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM status=Open maturity=1798118154 debt=170000038 cash=200000000 shortfall=0 outstanding=200000000 ownNote=200000000 orphans=0 auction=none
+2026-12-24T13:15:11.984Z INFO decision loan=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM action=none notes="sync_orphans skipped: no orphaned NOTE (outstanding 200000000 <= own NOTE 200000000); settle skipped: no live auction and ledger time 1798118099 < maturity 1798118154; del_auction skipped: no user liquidation auction"
+2026-12-24T13:15:11.986Z INFO cycle done ledger=6418888 sent=0 rejected=0 failed=0 txs=none
+2026-12-24T13:15:11.986Z INFO waiting intervalMs=5000
+2026-12-24T13:15:18.179Z INFO discovery loans=1 indexed=1 listed=0 ignored=0 probes=2 escrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM
+2026-12-24T13:15:18.197Z INFO only-escrows acting=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM ignored=none redemptions=ignored
+2026-12-24T13:15:26.381Z INFO cycle start ledger=6418891 time=1798118114 loans=1 redeemRequests=0 redemption=ok
+2026-12-24T13:15:26.382Z INFO loan CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM status=Open maturity=1798118154 debt=170000039 cash=200000000 shortfall=0 outstanding=200000000 ownNote=200000000 orphans=0 auction=none
+2026-12-24T13:15:26.382Z INFO decision loan=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM action=none notes="sync_orphans skipped: no orphaned NOTE (outstanding 200000000 <= own NOTE 200000000); settle skipped: no live auction and ledger time 1798118114 < maturity 1798118154; del_auction skipped: no user liquidation auction"
+2026-12-24T13:15:26.383Z INFO cycle done ledger=6418891 sent=0 rejected=0 failed=0 txs=none
+2026-12-24T13:15:26.383Z INFO waiting intervalMs=5000
+2026-12-24T13:15:33.850Z INFO discovery loans=1 indexed=1 listed=0 ignored=0 probes=2 escrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM
+2026-12-24T13:15:33.850Z INFO only-escrows acting=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM ignored=none redemptions=ignored
+2026-12-24T13:15:43.117Z INFO cycle start ledger=6418894 time=1798118129 loans=1 redeemRequests=0 redemption=ok
+2026-12-24T13:15:43.117Z INFO loan CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM status=Open maturity=1798118154 debt=170000040 cash=200000000 shortfall=0 outstanding=200000000 ownNote=200000000 orphans=0 auction=none
+2026-12-24T13:15:43.117Z INFO decision loan=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM action=none notes="sync_orphans skipped: no orphaned NOTE (outstanding 200000000 <= own NOTE 200000000); settle skipped: no live auction and ledger time 1798118129 < maturity 1798118154; del_auction skipped: no user liquidation auction"
+2026-12-24T13:15:43.117Z INFO cycle done ledger=6418894 sent=0 rejected=0 failed=0 txs=none
+2026-12-24T13:15:43.117Z INFO waiting intervalMs=5000
+2026-12-24T13:15:49.494Z INFO discovery loans=1 indexed=1 listed=0 ignored=0 probes=2 escrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM
+2026-12-24T13:15:49.495Z INFO only-escrows acting=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM ignored=none redemptions=ignored
+2026-12-24T13:15:53.970Z INFO cycle start ledger=6418898 time=1798118149 loans=1 redeemRequests=0 redemption=incomplete
+2026-12-24T13:15:53.973Z WARN cycle redemption discovery=incomplete detail="event discovery failed: startLedger must be within the ledger range: 6297940 - 6418899 (code -32600)" holders=0 note="authoritative storage reads succeeded; completion limited to known holders"
+2026-12-24T13:15:53.976Z INFO loan CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM status=Open maturity=1798118154 debt=170000041 cash=200000000 shortfall=0 outstanding=200000000 ownNote=200000000 orphans=0 auction=none
+2026-12-24T13:15:53.977Z INFO decision loan=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM action=none notes="sync_orphans skipped: no orphaned NOTE (outstanding 200000000 <= own NOTE 200000000); settle skipped: no live auction and ledger time 1798118149 < maturity 1798118154; del_auction skipped: no user liquidation auction"
+2026-12-24T13:15:53.979Z INFO cycle done ledger=6418898 sent=0 rejected=0 failed=0 txs=none
+2026-12-24T13:15:53.981Z INFO waiting intervalMs=5000
+2026-12-24T13:16:02.552Z INFO discovery loans=1 indexed=1 listed=0 ignored=0 probes=2 escrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM
+2026-12-24T13:16:02.553Z INFO only-escrows acting=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM ignored=none redemptions=ignored
+2026-12-24T13:16:26.998Z INFO cycle start ledger=6418900 time=1798118159 loans=1 redeemRequests=0 redemption=ok
+2026-12-24T13:16:26.998Z INFO loan CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM status=Open maturity=1798118154 debt=170000042 cash=200000000 shortfall=0 outstanding=200000000 ownNote=200000000 orphans=0 auction=none
+2026-12-24T13:16:26.999Z INFO decision loan=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM action=settle(settle allowed: matured; escrow cash covers debt (debt 170000042, escrow cash 200000000)) notes="sync_orphans skipped: no orphaned NOTE (outstanding 200000000 <= own NOTE 200000000); del_auction skipped: no user liquidation auction"
+2026-12-24T13:16:27.000Z INFO action=settle escrow=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM reason="settle allowed: matured; escrow cash covers debt (debt 170000042, escrow cash 200000000)"
+2026-12-24T13:16:27.607Z INFO decision action=settle escrow=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM simulation=ok sending=true reason="settle allowed: matured; escrow cash covers debt (debt 170000042, escrow cash 200000000)"
+2026-12-24T13:16:29.804Z INFO result action=settle escrow=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM tx=10d5d8ef91d4a123d50b98b2c4ff0a639302d08ec619a9162d6c94f68dd80bc9 ledger=6418906 status=SUCCESS
+2026-12-24T13:16:29.826Z INFO cycle done ledger=6418900 sent=1 rejected=0 failed=0 txs=10d5d8ef91d4a123d50b98b2c4ff0a639302d08ec619a9162d6c94f68dd80bc9
+2026-12-24T13:16:29.873Z INFO waiting intervalMs=5000
+2026-12-24T13:16:54.896Z INFO discovery loans=1 indexed=1 listed=0 ignored=0 probes=2 escrows=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM
+2026-12-24T13:16:54.917Z INFO only-escrows acting=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM ignored=none redemptions=ignored
+2026-12-24T13:17:06.914Z INFO cycle start ledger=6418911 time=1798118214 loans=1 redeemRequests=0 redemption=ok
+2026-12-24T13:17:06.936Z INFO loan CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM status=Settled maturity=1798118154 debt=0 cash=0 shortfall=0 outstanding=0 ownNote=0 orphans=0 auction=none
+2026-12-24T13:17:06.943Z INFO decision loan=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM action=none notes="sync_orphans skipped: no orphaned NOTE (outstanding 0 <= own NOTE 0); settle skipped: loan is Settled; del_auction skipped: no user liquidation auction"
+2026-12-24T13:17:06.946Z INFO cycle done ledger=6418911 sent=0 rejected=0 failed=0 txs=none
+2026-12-24T13:17:06.948Z INFO watch stopped

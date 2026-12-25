@@ -1,0 +1,281 @@
+{"action": "run_start", "network": "testnet", "run": "20261224143909-8ec5b4", "sourceRevision": "955b40ad7505bc826887725226cd4a7ed6727292", "ts": "2026-12-24T14:40:05Z"}
+{"action": "run_resume", "network": "testnet", "run": "20261224143909-8ec5b4", "ts": "2026-12-24T14:41:30Z"}
+{"action": "tx_signed", "hash": "f9bf597836cfa14f39694773edea3cb3619919798ba5d4abc26be4d57cff214a", "label": "fund_tquote-20261224143909-8ec5b4-provider_xlm", "network": "testnet", "ts": "2026-12-24T14:41:43Z"}
+{"action": "tx_signed", "hash": "f9bf597836cfa14f39694773edea3cb3619919798ba5d4abc26be4d57cff214a", "label": "fund_tquote-20261224143909-8ec5b4-provider_xlm", "network": "testnet", "ts": "2026-12-24T14:41:43Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:41:49Z", "hash": "f9bf597836cfa14f39694773edea3cb3619919798ba5d4abc26be4d57cff214a", "label": "fund_tquote-20261224143909-8ec5b4-provider_xlm", "ledger": "6419930", "network": "testnet", "ts": "2026-12-24T14:42:01Z"}
+{"action": "receipt_archived", "hash": "f9bf597836cfa14f39694773edea3cb3619919798ba5d4abc26be4d57cff214a", "network": "testnet", "ts": "2026-12-24T14:42:03Z"}
+{"action": "demo_account_funded", "address": "GDFSU7DMFKUALXPB5EG2UXTOCFCV7GNDPZ2RFUTGZDFJBUDTIX2VFV5Y", "key": "tquote-20261224143909-8ec5b4-provider", "network": "testnet", "payer": "perihelion-fresh-holder", "ts": "2026-12-24T14:42:04Z", "xlmStroops": "1000000000"}
+{"action": "tx_signed", "hash": "4614d7c4b4abe6e70373a34fd6fc21807a466092c45a70a5f52273db896c69c7", "label": "account_provider_usdc_trust", "network": "testnet", "ts": "2026-12-24T14:42:06Z"}
+{"action": "tx_signed", "hash": "4614d7c4b4abe6e70373a34fd6fc21807a466092c45a70a5f52273db896c69c7", "label": "account_provider_usdc_trust", "network": "testnet", "ts": "2026-12-24T14:42:06Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:42:09Z", "hash": "4614d7c4b4abe6e70373a34fd6fc21807a466092c45a70a5f52273db896c69c7", "label": "account_provider_usdc_trust", "ledger": "6419934", "network": "testnet", "ts": "2026-12-24T14:42:14Z"}
+{"action": "receipt_archived", "hash": "4614d7c4b4abe6e70373a34fd6fc21807a466092c45a70a5f52273db896c69c7", "network": "testnet", "ts": "2026-12-24T14:42:16Z"}
+{"action": "tx_signed", "hash": "af5e50b1c635a119ce1036f9d14e8248d22f1e7bcfcc9682742ed200eabefbfd", "label": "account_provider_shares_trust", "network": "testnet", "ts": "2026-12-24T14:42:18Z"}
+{"action": "tx_signed", "hash": "af5e50b1c635a119ce1036f9d14e8248d22f1e7bcfcc9682742ed200eabefbfd", "label": "account_provider_shares_trust", "network": "testnet", "ts": "2026-12-24T14:42:18Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:42:24Z", "hash": "af5e50b1c635a119ce1036f9d14e8248d22f1e7bcfcc9682742ed200eabefbfd", "label": "account_provider_shares_trust", "ledger": "6419937", "network": "testnet", "ts": "2026-12-24T14:42:37Z"}
+{"action": "receipt_archived", "hash": "af5e50b1c635a119ce1036f9d14e8248d22f1e7bcfcc9682742ed200eabefbfd", "network": "testnet", "ts": "2026-12-24T14:42:40Z"}
+{"action": "tx_signed", "hash": "4f59e6f12fb6e8200ef46e4bc9308b527f8b6522ef483dd19666b3be04bb69df", "label": "account_provider_shares_allowed", "network": "testnet", "ts": "2026-12-24T14:42:42Z"}
+{"action": "tx_signed", "hash": "4f59e6f12fb6e8200ef46e4bc9308b527f8b6522ef483dd19666b3be04bb69df", "label": "account_provider_shares_allowed", "network": "testnet", "ts": "2026-12-24T14:42:42Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:42:49Z", "hash": "4f59e6f12fb6e8200ef46e4bc9308b527f8b6522ef483dd19666b3be04bb69df", "label": "account_provider_shares_allowed", "ledger": "6419942", "network": "testnet", "ts": "2026-12-24T14:43:15Z"}
+{"action": "receipt_archived", "hash": "4f59e6f12fb6e8200ef46e4bc9308b527f8b6522ef483dd19666b3be04bb69df", "network": "testnet", "ts": "2026-12-24T14:43:16Z"}
+{"action": "tx_signed", "hash": "9f0053cc780747a49a0f16804f6197f8c54419c35092e6ac853b81cb3fab9220", "label": "fund_tquote-20261224143909-8ec5b4-stranger_xlm", "network": "testnet", "ts": "2026-12-24T14:43:19Z"}
+{"action": "tx_signed", "hash": "9f0053cc780747a49a0f16804f6197f8c54419c35092e6ac853b81cb3fab9220", "label": "fund_tquote-20261224143909-8ec5b4-stranger_xlm", "network": "testnet", "ts": "2026-12-24T14:43:19Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:43:24Z", "hash": "9f0053cc780747a49a0f16804f6197f8c54419c35092e6ac853b81cb3fab9220", "label": "fund_tquote-20261224143909-8ec5b4-stranger_xlm", "ledger": "6419949", "network": "testnet", "ts": "2026-12-24T14:43:31Z"}
+{"action": "receipt_archived", "hash": "9f0053cc780747a49a0f16804f6197f8c54419c35092e6ac853b81cb3fab9220", "network": "testnet", "ts": "2026-12-24T14:43:33Z"}
+{"action": "demo_account_funded", "address": "GADFZYMFDQFAHDRSI6OTEKKIRPAAF6THFSGYS5IYK4POTK3Y6UL7PWPO", "key": "tquote-20261224143909-8ec5b4-stranger", "network": "testnet", "payer": "perihelion-fresh-holder", "ts": "2026-12-24T14:43:33Z", "xlmStroops": "1000000000"}
+{"action": "tx_signed", "hash": "4f6562a00225d9e1af16002fd84cbd03aa0cc96ec314d8ddbd000cd000d70a74", "label": "account_stranger_usdc_trust", "network": "testnet", "ts": "2026-12-24T14:43:36Z"}
+{"action": "tx_signed", "hash": "4f6562a00225d9e1af16002fd84cbd03aa0cc96ec314d8ddbd000cd000d70a74", "label": "account_stranger_usdc_trust", "network": "testnet", "ts": "2026-12-24T14:43:36Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:43:39Z", "hash": "4f6562a00225d9e1af16002fd84cbd03aa0cc96ec314d8ddbd000cd000d70a74", "label": "account_stranger_usdc_trust", "ledger": "6419952", "network": "testnet", "ts": "2026-12-24T14:43:44Z"}
+{"action": "receipt_archived", "hash": "4f6562a00225d9e1af16002fd84cbd03aa0cc96ec314d8ddbd000cd000d70a74", "network": "testnet", "ts": "2026-12-24T14:43:46Z"}
+{"action": "tx_signed", "hash": "2712e68d8640060358d9011967087ecbd8c49e1f9a6ee9da4df00a24e62e7cda", "label": "account_stranger_shares_trust", "network": "testnet", "ts": "2026-12-24T14:43:49Z"}
+{"action": "tx_signed", "hash": "2712e68d8640060358d9011967087ecbd8c49e1f9a6ee9da4df00a24e62e7cda", "label": "account_stranger_shares_trust", "network": "testnet", "ts": "2026-12-24T14:43:49Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:43:54Z", "hash": "2712e68d8640060358d9011967087ecbd8c49e1f9a6ee9da4df00a24e62e7cda", "label": "account_stranger_shares_trust", "ledger": "6419955", "network": "testnet", "ts": "2026-12-24T14:44:05Z"}
+{"action": "receipt_archived", "hash": "2712e68d8640060358d9011967087ecbd8c49e1f9a6ee9da4df00a24e62e7cda", "network": "testnet", "ts": "2026-12-24T14:44:07Z"}
+{"action": "tx_signed", "hash": "f5f0d68ceac0c0696489356914e26e3dcf4078c240d2f9bff7e214234c56f8a1", "label": "fund_tquote-20261224143909-8ec5b4-q1-borrower_xlm", "network": "testnet", "ts": "2026-12-24T14:44:09Z"}
+{"action": "tx_signed", "hash": "f5f0d68ceac0c0696489356914e26e3dcf4078c240d2f9bff7e214234c56f8a1", "label": "fund_tquote-20261224143909-8ec5b4-q1-borrower_xlm", "network": "testnet", "ts": "2026-12-24T14:44:09Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:44:14Z", "hash": "f5f0d68ceac0c0696489356914e26e3dcf4078c240d2f9bff7e214234c56f8a1", "label": "fund_tquote-20261224143909-8ec5b4-q1-borrower_xlm", "ledger": "6419959", "network": "testnet", "ts": "2026-12-24T14:44:24Z"}
+{"action": "receipt_archived", "hash": "f5f0d68ceac0c0696489356914e26e3dcf4078c240d2f9bff7e214234c56f8a1", "network": "testnet", "ts": "2026-12-24T14:44:26Z"}
+{"action": "demo_account_funded", "address": "GDPT3S6MP5DERVPYIZEPMICMIN5SHE6HBC353JOLU2LWVZ6U3TDHJ54L", "key": "tquote-20261224143909-8ec5b4-q1-borrower", "network": "testnet", "payer": "perihelion-fresh-holder", "ts": "2026-12-24T14:44:27Z", "xlmStroops": "1000000000"}
+{"action": "tx_signed", "hash": "99b71973b5d9120441eb2fd3a2c6c80f7ab0876937e3b282e6964e93a56096bc", "label": "account_q1_borrower_usdc_trust", "network": "testnet", "ts": "2026-12-24T14:44:30Z"}
+{"action": "tx_signed", "hash": "99b71973b5d9120441eb2fd3a2c6c80f7ab0876937e3b282e6964e93a56096bc", "label": "account_q1_borrower_usdc_trust", "network": "testnet", "ts": "2026-12-24T14:44:30Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:44:34Z", "hash": "99b71973b5d9120441eb2fd3a2c6c80f7ab0876937e3b282e6964e93a56096bc", "label": "account_q1_borrower_usdc_trust", "ledger": "6419963", "network": "testnet", "ts": "2026-12-24T14:44:42Z"}
+{"action": "receipt_archived", "hash": "99b71973b5d9120441eb2fd3a2c6c80f7ab0876937e3b282e6964e93a56096bc", "network": "testnet", "ts": "2026-12-24T14:44:44Z"}
+{"action": "tx_signed", "hash": "39c88d861a35eca699c65dcbc30371a816afceb8ab4ec08523f1833d2a3746e5", "label": "account_q1_borrower_shares_trust", "network": "testnet", "ts": "2026-12-24T14:44:46Z"}
+{"action": "tx_signed", "hash": "39c88d861a35eca699c65dcbc30371a816afceb8ab4ec08523f1833d2a3746e5", "label": "account_q1_borrower_shares_trust", "network": "testnet", "ts": "2026-12-24T14:44:46Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:44:49Z", "hash": "39c88d861a35eca699c65dcbc30371a816afceb8ab4ec08523f1833d2a3746e5", "label": "account_q1_borrower_shares_trust", "ledger": "6419966", "network": "testnet", "ts": "2026-12-24T14:44:56Z"}
+{"action": "receipt_archived", "hash": "39c88d861a35eca699c65dcbc30371a816afceb8ab4ec08523f1833d2a3746e5", "network": "testnet", "ts": "2026-12-24T14:44:59Z"}
+{"action": "tx_signed", "hash": "311cd1f106624006929eaddb368618c32b12bc818d79d998afc20c6c825a10fd", "label": "account_q1_borrower_shares_allowed", "network": "testnet", "ts": "2026-12-24T14:45:02Z"}
+{"action": "tx_signed", "hash": "311cd1f106624006929eaddb368618c32b12bc818d79d998afc20c6c825a10fd", "label": "account_q1_borrower_shares_allowed", "network": "testnet", "ts": "2026-12-24T14:45:03Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:45:09Z", "hash": "311cd1f106624006929eaddb368618c32b12bc818d79d998afc20c6c825a10fd", "label": "account_q1_borrower_shares_allowed", "ledger": "6419970", "network": "testnet", "ts": "2026-12-24T14:45:22Z"}
+{"action": "receipt_archived", "hash": "311cd1f106624006929eaddb368618c32b12bc818d79d998afc20c6c825a10fd", "network": "testnet", "ts": "2026-12-24T14:45:25Z"}
+{"action": "tx_signed", "hash": "a21b6f096a4b80366e257f77ac664005830fc5414e7898c5db568f6173039b44", "label": "fund_tquote-20261224143909-8ec5b4-q2-borrower_xlm", "network": "testnet", "ts": "2026-12-24T14:45:32Z"}
+{"action": "tx_signed", "hash": "a21b6f096a4b80366e257f77ac664005830fc5414e7898c5db568f6173039b44", "label": "fund_tquote-20261224143909-8ec5b4-q2-borrower_xlm", "network": "testnet", "ts": "2026-12-24T14:45:32Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:45:39Z", "hash": "a21b6f096a4b80366e257f77ac664005830fc5414e7898c5db568f6173039b44", "label": "fund_tquote-20261224143909-8ec5b4-q2-borrower_xlm", "ledger": "6419976", "network": "testnet", "ts": "2026-12-24T14:45:55Z"}
+{"action": "receipt_archived", "hash": "a21b6f096a4b80366e257f77ac664005830fc5414e7898c5db568f6173039b44", "network": "testnet", "ts": "2026-12-24T14:45:57Z"}
+{"action": "demo_account_funded", "address": "GB5YUTYBRTS4RK7J4R2AKC6EPGRG3BTT6DTCZK7VZK2MJGYORP4IRA7X", "key": "tquote-20261224143909-8ec5b4-q2-borrower", "network": "testnet", "payer": "perihelion-fresh-holder", "ts": "2026-12-24T14:45:58Z", "xlmStroops": "1000000000"}
+{"action": "tx_signed", "hash": "f75d172d5b8271b1c8b6769ed249f412ea4cdae4feed56f31dfda355e55893c4", "label": "account_q2_borrower_usdc_trust", "network": "testnet", "ts": "2026-12-24T14:46:01Z"}
+{"action": "tx_signed", "hash": "f75d172d5b8271b1c8b6769ed249f412ea4cdae4feed56f31dfda355e55893c4", "label": "account_q2_borrower_usdc_trust", "network": "testnet", "ts": "2026-12-24T14:46:01Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:46:04Z", "hash": "f75d172d5b8271b1c8b6769ed249f412ea4cdae4feed56f31dfda355e55893c4", "label": "account_q2_borrower_usdc_trust", "ledger": "6419981", "network": "testnet", "ts": "2026-12-24T14:46:13Z"}
+{"action": "receipt_archived", "hash": "f75d172d5b8271b1c8b6769ed249f412ea4cdae4feed56f31dfda355e55893c4", "network": "testnet", "ts": "2026-12-24T14:46:15Z"}
+{"action": "tx_signed", "hash": "1f3e081a80838ca6571e65e48392a491715918696ab3829460ecb920dba45fb0", "label": "account_q2_borrower_shares_trust", "network": "testnet", "ts": "2026-12-24T14:46:17Z"}
+{"action": "tx_signed", "hash": "1f3e081a80838ca6571e65e48392a491715918696ab3829460ecb920dba45fb0", "label": "account_q2_borrower_shares_trust", "network": "testnet", "ts": "2026-12-24T14:46:18Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:46:24Z", "hash": "1f3e081a80838ca6571e65e48392a491715918696ab3829460ecb920dba45fb0", "label": "account_q2_borrower_shares_trust", "ledger": "6419985", "network": "testnet", "ts": "2026-12-24T14:46:32Z"}
+{"action": "receipt_archived", "hash": "1f3e081a80838ca6571e65e48392a491715918696ab3829460ecb920dba45fb0", "network": "testnet", "ts": "2026-12-24T14:46:34Z"}
+{"action": "tx_signed", "hash": "efd1acfcbf22f6a10dc146aa7f8720c4fa4a9eae691fee2f48efb05b45190a19", "label": "account_q2_borrower_shares_allowed", "network": "testnet", "ts": "2026-12-24T14:46:37Z"}
+{"action": "tx_signed", "hash": "efd1acfcbf22f6a10dc146aa7f8720c4fa4a9eae691fee2f48efb05b45190a19", "label": "account_q2_borrower_shares_allowed", "network": "testnet", "ts": "2026-12-24T14:46:37Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:46:39Z", "hash": "efd1acfcbf22f6a10dc146aa7f8720c4fa4a9eae691fee2f48efb05b45190a19", "label": "account_q2_borrower_shares_allowed", "ledger": "6419988", "network": "testnet", "ts": "2026-12-24T14:46:57Z"}
+{"action": "receipt_archived", "hash": "efd1acfcbf22f6a10dc146aa7f8720c4fa4a9eae691fee2f48efb05b45190a19", "network": "testnet", "ts": "2026-12-24T14:47:02Z"}
+{"action": "tx_signed", "hash": "077769e52bff1ffc0b3a941f89cb5f04d89a814657473c757ec7b2fe7847af4d", "label": "fund_tquote-20261224143909-8ec5b4-q3-borrower_xlm", "network": "testnet", "ts": "2026-12-24T14:47:08Z"}
+{"action": "tx_signed", "hash": "077769e52bff1ffc0b3a941f89cb5f04d89a814657473c757ec7b2fe7847af4d", "label": "fund_tquote-20261224143909-8ec5b4-q3-borrower_xlm", "network": "testnet", "ts": "2026-12-24T14:47:09Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:47:14Z", "hash": "077769e52bff1ffc0b3a941f89cb5f04d89a814657473c757ec7b2fe7847af4d", "label": "fund_tquote-20261224143909-8ec5b4-q3-borrower_xlm", "ledger": "6419995", "network": "testnet", "ts": "2026-12-24T14:47:24Z"}
+{"action": "receipt_archived", "hash": "077769e52bff1ffc0b3a941f89cb5f04d89a814657473c757ec7b2fe7847af4d", "network": "testnet", "ts": "2026-12-24T14:47:28Z"}
+{"action": "demo_account_funded", "address": "GA2EEQIEUAK56JC3WNV2NQUPEIR5AD3G7VFPUQSS5ZEIGUFBZWXFUQWX", "key": "tquote-20261224143909-8ec5b4-q3-borrower", "network": "testnet", "payer": "perihelion-fresh-holder", "ts": "2026-12-24T14:47:31Z", "xlmStroops": "1000000000"}
+{"action": "tx_signed", "hash": "4806db35959653a3952de144f73bbc56930e24d9aa49796c6e8cb3c6f4dae40e", "label": "account_q3_borrower_usdc_trust", "network": "testnet", "ts": "2026-12-24T14:47:35Z"}
+{"action": "tx_signed", "hash": "4806db35959653a3952de144f73bbc56930e24d9aa49796c6e8cb3c6f4dae40e", "label": "account_q3_borrower_usdc_trust", "network": "testnet", "ts": "2026-12-24T14:47:36Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:47:39Z", "hash": "4806db35959653a3952de144f73bbc56930e24d9aa49796c6e8cb3c6f4dae40e", "label": "account_q3_borrower_usdc_trust", "ledger": "6420000", "network": "testnet", "ts": "2026-12-24T14:47:52Z"}
+{"action": "receipt_archived", "hash": "4806db35959653a3952de144f73bbc56930e24d9aa49796c6e8cb3c6f4dae40e", "network": "testnet", "ts": "2026-12-24T14:47:55Z"}
+{"action": "tx_signed", "hash": "61a6f60152d485eff1f17e2422ba9dbfa31ab62ea17a9b794ef5dbe4f384240c", "label": "account_q3_borrower_shares_trust", "network": "testnet", "ts": "2026-12-24T14:48:02Z"}
+{"action": "tx_signed", "hash": "61a6f60152d485eff1f17e2422ba9dbfa31ab62ea17a9b794ef5dbe4f384240c", "label": "account_q3_borrower_shares_trust", "network": "testnet", "ts": "2026-12-24T14:48:03Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:48:09Z", "hash": "61a6f60152d485eff1f17e2422ba9dbfa31ab62ea17a9b794ef5dbe4f384240c", "label": "account_q3_borrower_shares_trust", "ledger": "6420006", "network": "testnet", "ts": "2026-12-24T14:48:22Z"}
+{"action": "receipt_archived", "hash": "61a6f60152d485eff1f17e2422ba9dbfa31ab62ea17a9b794ef5dbe4f384240c", "network": "testnet", "ts": "2026-12-24T14:48:24Z"}
+{"action": "tx_signed", "hash": "7b0f8d70724a4fe8145512e911255a3f29be876c870302b325bbe3b1ff502616", "label": "account_q3_borrower_shares_allowed", "network": "testnet", "ts": "2026-12-24T14:48:28Z"}
+{"action": "tx_signed", "hash": "7b0f8d70724a4fe8145512e911255a3f29be876c870302b325bbe3b1ff502616", "label": "account_q3_borrower_shares_allowed", "network": "testnet", "ts": "2026-12-24T14:48:28Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:48:34Z", "hash": "7b0f8d70724a4fe8145512e911255a3f29be876c870302b325bbe3b1ff502616", "label": "account_q3_borrower_shares_allowed", "ledger": "6420011", "network": "testnet", "ts": "2026-12-24T14:48:47Z"}
+{"action": "receipt_archived", "hash": "7b0f8d70724a4fe8145512e911255a3f29be876c870302b325bbe3b1ff502616", "network": "testnet", "ts": "2026-12-24T14:48:49Z"}
+{"action": "tx_signed", "hash": "00b10f33fcb8199a18adf4d544c4f001a686137c7b7f2b521559b4e0164a10cb", "label": "fund_tquote-20261224143909-8ec5b4-q4-borrower_xlm", "network": "testnet", "ts": "2026-12-24T14:48:51Z"}
+{"action": "tx_signed", "hash": "00b10f33fcb8199a18adf4d544c4f001a686137c7b7f2b521559b4e0164a10cb", "label": "fund_tquote-20261224143909-8ec5b4-q4-borrower_xlm", "network": "testnet", "ts": "2026-12-24T14:48:51Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:48:54Z", "hash": "00b10f33fcb8199a18adf4d544c4f001a686137c7b7f2b521559b4e0164a10cb", "label": "fund_tquote-20261224143909-8ec5b4-q4-borrower_xlm", "ledger": "6420015", "network": "testnet", "ts": "2026-12-24T14:49:08Z"}
+{"action": "receipt_archived", "hash": "00b10f33fcb8199a18adf4d544c4f001a686137c7b7f2b521559b4e0164a10cb", "network": "testnet", "ts": "2026-12-24T14:49:09Z"}
+{"action": "demo_account_funded", "address": "GBAYWBR3YGCQCEQ47TFRKIM2SQARPKL2HJ3COYU64PJXQBGAHT6F3ABL", "key": "tquote-20261224143909-8ec5b4-q4-borrower", "network": "testnet", "payer": "perihelion-fresh-holder", "ts": "2026-12-24T14:49:09Z", "xlmStroops": "1000000000"}
+{"action": "tx_signed", "hash": "f7782fd72181d4bc2a05d2b8f3cb721aed3ae2ce73b9d46205d5ebf4a76f3e16", "label": "account_q4_borrower_usdc_trust", "network": "testnet", "ts": "2026-12-24T14:49:11Z"}
+{"action": "tx_signed", "hash": "f7782fd72181d4bc2a05d2b8f3cb721aed3ae2ce73b9d46205d5ebf4a76f3e16", "label": "account_q4_borrower_usdc_trust", "network": "testnet", "ts": "2026-12-24T14:49:11Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:49:14Z", "hash": "f7782fd72181d4bc2a05d2b8f3cb721aed3ae2ce73b9d46205d5ebf4a76f3e16", "label": "account_q4_borrower_usdc_trust", "ledger": "6420019", "network": "testnet", "ts": "2026-12-24T14:49:22Z"}
+{"action": "receipt_archived", "hash": "f7782fd72181d4bc2a05d2b8f3cb721aed3ae2ce73b9d46205d5ebf4a76f3e16", "network": "testnet", "ts": "2026-12-24T14:49:25Z"}
+{"action": "tx_signed", "hash": "5dc5748b55fb04cf2ccf205585f9707ca09f7e38d996918e542eb867571dea80", "label": "account_q4_borrower_shares_trust", "network": "testnet", "ts": "2026-12-24T14:49:26Z"}
+{"action": "tx_signed", "hash": "5dc5748b55fb04cf2ccf205585f9707ca09f7e38d996918e542eb867571dea80", "label": "account_q4_borrower_shares_trust", "network": "testnet", "ts": "2026-12-24T14:49:26Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:49:29Z", "hash": "5dc5748b55fb04cf2ccf205585f9707ca09f7e38d996918e542eb867571dea80", "label": "account_q4_borrower_shares_trust", "ledger": "6420022", "network": "testnet", "ts": "2026-12-24T14:49:34Z"}
+{"action": "receipt_archived", "hash": "5dc5748b55fb04cf2ccf205585f9707ca09f7e38d996918e542eb867571dea80", "network": "testnet", "ts": "2026-12-24T14:49:35Z"}
+{"action": "tx_signed", "hash": "bff0b37d87fad66e7d333106b94b283c252ac7ad0ba07b28f807615e20c8da13", "label": "account_q4_borrower_shares_allowed", "network": "testnet", "ts": "2026-12-24T14:49:37Z"}
+{"action": "tx_signed", "hash": "bff0b37d87fad66e7d333106b94b283c252ac7ad0ba07b28f807615e20c8da13", "label": "account_q4_borrower_shares_allowed", "network": "testnet", "ts": "2026-12-24T14:49:37Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:49:39Z", "hash": "bff0b37d87fad66e7d333106b94b283c252ac7ad0ba07b28f807615e20c8da13", "label": "account_q4_borrower_shares_allowed", "ledger": "6420024", "network": "testnet", "ts": "2026-12-24T14:49:43Z"}
+{"action": "receipt_archived", "hash": "bff0b37d87fad66e7d333106b94b283c252ac7ad0ba07b28f807615e20c8da13", "network": "testnet", "ts": "2026-12-24T14:49:45Z"}
+{"action": "tx_signed", "hash": "f10edf629bacf00b6b5a1d4730ac09270d1cc9949843d51cb6953928d6ce096f", "label": "quote_wasm_upload", "network": "testnet", "ts": "2026-12-24T14:49:59Z"}
+{"action": "tx_signed", "hash": "f10edf629bacf00b6b5a1d4730ac09270d1cc9949843d51cb6953928d6ce096f", "label": "quote_wasm_upload", "network": "testnet", "ts": "2026-12-24T14:50:00Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:50:04Z", "hash": "f10edf629bacf00b6b5a1d4730ac09270d1cc9949843d51cb6953928d6ce096f", "label": "quote_wasm_upload", "ledger": "6420029", "network": "testnet", "ts": "2026-12-24T14:50:16Z"}
+{"action": "receipt_archived", "hash": "f10edf629bacf00b6b5a1d4730ac09270d1cc9949843d51cb6953928d6ce096f", "network": "testnet", "ts": "2026-12-24T14:50:25Z"}
+{"action": "tx_signed", "hash": "4ba2c0de205ce276f603dad824d5c82774badb3c7ee973644ef700086b697d69", "label": "fund_q2_a1_buyer", "network": "testnet", "ts": "2026-12-24T14:51:26Z"}
+{"action": "tx_signed", "hash": "4ba2c0de205ce276f603dad824d5c82774badb3c7ee973644ef700086b697d69", "label": "fund_q2_a1_buyer", "network": "testnet", "ts": "2026-12-24T14:51:27Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:51:29Z", "hash": "4ba2c0de205ce276f603dad824d5c82774badb3c7ee973644ef700086b697d69", "label": "fund_q2_a1_buyer", "ledger": "6420046", "network": "testnet", "ts": "2026-12-24T14:51:34Z"}
+{"action": "receipt_archived", "hash": "4ba2c0de205ce276f603dad824d5c82774badb3c7ee973644ef700086b697d69", "network": "testnet", "ts": "2026-12-24T14:51:36Z"}
+{"action": "tx_signed", "hash": "081616f77c23970375395511bcdd15104e4397ba4d5d2de37c342f5b2fe6dac8", "label": "fund_q2_a1_borrower", "network": "testnet", "ts": "2026-12-24T14:52:06Z"}
+{"action": "tx_signed", "hash": "081616f77c23970375395511bcdd15104e4397ba4d5d2de37c342f5b2fe6dac8", "label": "fund_q2_a1_borrower", "network": "testnet", "ts": "2026-12-24T14:52:07Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:52:29Z", "hash": "081616f77c23970375395511bcdd15104e4397ba4d5d2de37c342f5b2fe6dac8", "label": "fund_q2_a1_borrower", "ledger": "6420058", "network": "testnet", "ts": "2026-12-24T14:52:53Z"}
+{"action": "receipt_archived", "hash": "081616f77c23970375395511bcdd15104e4397ba4d5d2de37c342f5b2fe6dac8", "network": "testnet", "ts": "2026-12-24T14:52:57Z"}
+{"action": "tx_signed", "hash": "40b62d787ff9d90dd6f6287a00b8318da3f4115664290e8d364fe5ef2877a243", "label": "fund_q2_a1_shares", "network": "testnet", "ts": "2026-12-24T14:53:11Z"}
+{"action": "tx_signed", "hash": "40b62d787ff9d90dd6f6287a00b8318da3f4115664290e8d364fe5ef2877a243", "label": "fund_q2_a1_shares", "network": "testnet", "ts": "2026-12-24T14:53:12Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:53:14Z", "hash": "40b62d787ff9d90dd6f6287a00b8318da3f4115664290e8d364fe5ef2877a243", "label": "fund_q2_a1_shares", "ledger": "6420067", "network": "testnet", "ts": "2026-12-24T14:53:25Z"}
+{"action": "receipt_archived", "hash": "40b62d787ff9d90dd6f6287a00b8318da3f4115664290e8d364fe5ef2877a243", "network": "testnet", "ts": "2026-12-24T14:53:26Z"}
+{"action": "tx_signed", "hash": "426caa90ed88e9a07e866ac3104ddeb4ca605f7621dde321dec314cf0d48a3e8", "label": "q2_deploy_a1", "network": "testnet", "ts": "2026-12-24T14:53:49Z"}
+{"action": "tx_signed", "hash": "426caa90ed88e9a07e866ac3104ddeb4ca605f7621dde321dec314cf0d48a3e8", "label": "q2_deploy_a1", "network": "testnet", "ts": "2026-12-24T14:53:50Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:53:54Z", "hash": "426caa90ed88e9a07e866ac3104ddeb4ca605f7621dde321dec314cf0d48a3e8", "label": "q2_deploy_a1", "ledger": "6420075", "network": "testnet", "ts": "2026-12-24T14:54:10Z"}
+{"action": "receipt_archived", "hash": "426caa90ed88e9a07e866ac3104ddeb4ca605f7621dde321dec314cf0d48a3e8", "network": "testnet", "ts": "2026-12-24T14:54:11Z"}
+{"action": "tx_signed", "hash": "d65a62356179f4035402816785a246e8dcde46cf90a195617e62f2c3ffb0b7ba", "label": "q2_authorize_a1", "network": "testnet", "ts": "2026-12-24T14:54:48Z"}
+{"action": "tx_signed", "hash": "d65a62356179f4035402816785a246e8dcde46cf90a195617e62f2c3ffb0b7ba", "label": "q2_authorize_a1", "network": "testnet", "ts": "2026-12-24T14:54:48Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:54:54Z", "hash": "d65a62356179f4035402816785a246e8dcde46cf90a195617e62f2c3ffb0b7ba", "label": "q2_authorize_a1", "ledger": "6420087", "network": "testnet", "ts": "2026-12-24T14:55:31Z"}
+{"action": "receipt_archived", "hash": "d65a62356179f4035402816785a246e8dcde46cf90a195617e62f2c3ffb0b7ba", "network": "testnet", "ts": "2026-12-24T14:55:36Z"}
+{"action": "tx_signed", "hash": "97997e10b9c09c291bf58268a607bca0c16a0c0ce490ca10c092d4040feac3ee", "label": "q2_draw_a1", "network": "testnet", "ts": "2026-12-24T14:55:57Z"}
+{"action": "tx_signed", "hash": "97997e10b9c09c291bf58268a607bca0c16a0c0ce490ca10c092d4040feac3ee", "label": "q2_draw_a1", "network": "testnet", "ts": "2026-12-24T14:55:57Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:56:04Z", "hash": "97997e10b9c09c291bf58268a607bca0c16a0c0ce490ca10c092d4040feac3ee", "label": "q2_draw_a1", "ledger": "6420101", "network": "testnet", "ts": "2026-12-24T14:56:13Z"}
+{"action": "receipt_archived", "hash": "97997e10b9c09c291bf58268a607bca0c16a0c0ce490ca10c092d4040feac3ee", "network": "testnet", "ts": "2026-12-24T14:56:16Z"}
+{"action": "tx_signed", "hash": "877a6755b1f78eac19b54b5b4e0f327422a4487e1428f312fb8fc2267cdd4a6c", "label": "price_down_1", "network": "testnet", "ts": "2026-12-24T14:57:59Z"}
+{"action": "tx_signed", "hash": "877a6755b1f78eac19b54b5b4e0f327422a4487e1428f312fb8fc2267cdd4a6c", "label": "price_down_1", "network": "testnet", "ts": "2026-12-24T14:57:59Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:58:04Z", "hash": "877a6755b1f78eac19b54b5b4e0f327422a4487e1428f312fb8fc2267cdd4a6c", "label": "price_down_1", "ledger": "6420125", "network": "testnet", "ts": "2026-12-24T14:58:15Z"}
+{"action": "receipt_archived", "hash": "877a6755b1f78eac19b54b5b4e0f327422a4487e1428f312fb8fc2267cdd4a6c", "network": "testnet", "ts": "2026-12-24T14:58:18Z"}
+{"action": "tx_signed", "hash": "ab16d4b95c062e8fa87884add2701515b66b394c368ab648a58288b997c6aa2d", "label": "q2_auction_a1", "network": "testnet", "ts": "2026-12-24T14:58:33Z"}
+{"action": "tx_signed", "hash": "ab16d4b95c062e8fa87884add2701515b66b394c368ab648a58288b997c6aa2d", "label": "q2_auction_a1", "network": "testnet", "ts": "2026-12-24T14:58:34Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:58:39Z", "hash": "ab16d4b95c062e8fa87884add2701515b66b394c368ab648a58288b997c6aa2d", "label": "q2_auction_a1", "ledger": "6420132", "network": "testnet", "ts": "2026-12-24T14:58:51Z"}
+{"action": "receipt_archived", "hash": "ab16d4b95c062e8fa87884add2701515b66b394c368ab648a58288b997c6aa2d", "network": "testnet", "ts": "2026-12-24T14:58:55Z"}
+{"action": "tx_signed", "hash": "81f5155f28f6304f2a60c4ca096ddc53a60d3c63234bb94cd1b1eeda85cfa443", "label": "q2_close_a1", "network": "testnet", "ts": "2026-12-24T14:59:35Z"}
+{"action": "tx_signed", "hash": "81f5155f28f6304f2a60c4ca096ddc53a60d3c63234bb94cd1b1eeda85cfa443", "label": "q2_close_a1", "network": "testnet", "ts": "2026-12-24T14:59:35Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T14:59:39Z", "hash": "81f5155f28f6304f2a60c4ca096ddc53a60d3c63234bb94cd1b1eeda85cfa443", "label": "q2_close_a1", "ledger": "6420144", "network": "testnet", "ts": "2026-12-24T14:59:47Z"}
+{"action": "receipt_archived", "hash": "81f5155f28f6304f2a60c4ca096ddc53a60d3c63234bb94cd1b1eeda85cfa443", "network": "testnet", "ts": "2026-12-24T14:59:51Z"}
+{"action": "action_resumed", "hash": "877a6755b1f78eac19b54b5b4e0f327422a4487e1428f312fb8fc2267cdd4a6c", "label": "price_down_1", "network": "testnet", "ts": "2026-12-24T15:00:32Z"}
+{"action": "tx_signed", "hash": "baefa47cf5fb9820004189e902431ca3de2d165f2d2eed1d38f098413da6f7f5", "label": "price_up_2", "network": "testnet", "ts": "2026-12-24T15:00:36Z"}
+{"action": "tx_signed", "hash": "baefa47cf5fb9820004189e902431ca3de2d165f2d2eed1d38f098413da6f7f5", "label": "price_up_2", "network": "testnet", "ts": "2026-12-24T15:00:36Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:00:39Z", "hash": "baefa47cf5fb9820004189e902431ca3de2d165f2d2eed1d38f098413da6f7f5", "label": "price_up_2", "ledger": "6420156", "network": "testnet", "ts": "2026-12-24T15:00:45Z"}
+{"action": "receipt_archived", "hash": "baefa47cf5fb9820004189e902431ca3de2d165f2d2eed1d38f098413da6f7f5", "network": "testnet", "ts": "2026-12-24T15:00:47Z"}
+{"action": "tx_signed", "hash": "cb7e11e0da02acef1099951b6f7dfb3a58e36c564ffe6f2030a8eb40394346f8", "label": "q2_release_a1", "network": "testnet", "ts": "2026-12-24T15:01:14Z"}
+{"action": "tx_signed", "hash": "cb7e11e0da02acef1099951b6f7dfb3a58e36c564ffe6f2030a8eb40394346f8", "label": "q2_release_a1", "network": "testnet", "ts": "2026-12-24T15:01:14Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:01:19Z", "hash": "cb7e11e0da02acef1099951b6f7dfb3a58e36c564ffe6f2030a8eb40394346f8", "label": "q2_release_a1", "ledger": "6420164", "network": "testnet", "ts": "2026-12-24T15:01:34Z"}
+{"action": "receipt_archived", "hash": "cb7e11e0da02acef1099951b6f7dfb3a58e36c564ffe6f2030a8eb40394346f8", "network": "testnet", "ts": "2026-12-24T15:01:42Z"}
+{"action": "tx_signed", "hash": "5052f047050f3f2bdc83751584a664b9d3a50b65b66fe820b885d095d0880d7d", "label": "q2_revoke_a1", "network": "testnet", "ts": "2026-12-24T15:02:08Z"}
+{"action": "tx_signed", "hash": "5052f047050f3f2bdc83751584a664b9d3a50b65b66fe820b885d095d0880d7d", "label": "q2_revoke_a1", "network": "testnet", "ts": "2026-12-24T15:02:08Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:02:14Z", "hash": "5052f047050f3f2bdc83751584a664b9d3a50b65b66fe820b885d095d0880d7d", "label": "q2_revoke_a1", "ledger": "6420175", "network": "testnet", "ts": "2026-12-24T15:02:23Z"}
+{"action": "receipt_archived", "hash": "5052f047050f3f2bdc83751584a664b9d3a50b65b66fe820b885d095d0880d7d", "network": "testnet", "ts": "2026-12-24T15:02:24Z"}
+{"action": "action_resumed", "hash": "baefa47cf5fb9820004189e902431ca3de2d165f2d2eed1d38f098413da6f7f5", "label": "price_up_2", "network": "testnet", "ts": "2026-12-24T15:02:31Z"}
+{"action": "tx_signed", "hash": "b10b6dadaecec17f2cdca4291c910b1abffd47437b214107f14ad0861e5c927f", "label": "fund_q4_a1_buyer", "network": "testnet", "ts": "2026-12-24T15:03:00Z"}
+{"action": "tx_signed", "hash": "b10b6dadaecec17f2cdca4291c910b1abffd47437b214107f14ad0861e5c927f", "label": "fund_q4_a1_buyer", "network": "testnet", "ts": "2026-12-24T15:03:00Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:03:04Z", "hash": "b10b6dadaecec17f2cdca4291c910b1abffd47437b214107f14ad0861e5c927f", "label": "fund_q4_a1_buyer", "ledger": "6420185", "network": "testnet", "ts": "2026-12-24T15:03:10Z"}
+{"action": "receipt_archived", "hash": "b10b6dadaecec17f2cdca4291c910b1abffd47437b214107f14ad0861e5c927f", "network": "testnet", "ts": "2026-12-24T15:03:11Z"}
+{"action": "tx_signed", "hash": "5b29e003c6cbf939b40c1b3d178a6f3988eefc46e94c30464c7ca743ff008690", "label": "fund_q4_a1_borrower", "network": "testnet", "ts": "2026-12-24T15:03:21Z"}
+{"action": "tx_signed", "hash": "5b29e003c6cbf939b40c1b3d178a6f3988eefc46e94c30464c7ca743ff008690", "label": "fund_q4_a1_borrower", "network": "testnet", "ts": "2026-12-24T15:03:21Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:03:24Z", "hash": "5b29e003c6cbf939b40c1b3d178a6f3988eefc46e94c30464c7ca743ff008690", "label": "fund_q4_a1_borrower", "ledger": "6420189", "network": "testnet", "ts": "2026-12-24T15:03:34Z"}
+{"action": "receipt_archived", "hash": "5b29e003c6cbf939b40c1b3d178a6f3988eefc46e94c30464c7ca743ff008690", "network": "testnet", "ts": "2026-12-24T15:03:36Z"}
+{"action": "tx_signed", "hash": "5a8dfd0bc8d2d04f4747d0b0093feec4b7356925909ee3da82eb4b8e626956bf", "label": "fund_q4_a1_shares", "network": "testnet", "ts": "2026-12-24T15:03:45Z"}
+{"action": "tx_signed", "hash": "5a8dfd0bc8d2d04f4747d0b0093feec4b7356925909ee3da82eb4b8e626956bf", "label": "fund_q4_a1_shares", "network": "testnet", "ts": "2026-12-24T15:03:45Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:03:49Z", "hash": "5a8dfd0bc8d2d04f4747d0b0093feec4b7356925909ee3da82eb4b8e626956bf", "label": "fund_q4_a1_shares", "ledger": "6420194", "network": "testnet", "ts": "2026-12-24T15:03:54Z"}
+{"action": "receipt_archived", "hash": "5a8dfd0bc8d2d04f4747d0b0093feec4b7356925909ee3da82eb4b8e626956bf", "network": "testnet", "ts": "2026-12-24T15:03:55Z"}
+{"action": "tx_signed", "hash": "03d2ccd875264f30bc4650cac78c2a19e3c648d348e6a58ea814ef9cb2d908c0", "label": "q4_deploy_a1", "network": "testnet", "ts": "2026-12-24T15:04:15Z"}
+{"action": "tx_signed", "hash": "03d2ccd875264f30bc4650cac78c2a19e3c648d348e6a58ea814ef9cb2d908c0", "label": "q4_deploy_a1", "network": "testnet", "ts": "2026-12-24T15:04:15Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:04:19Z", "hash": "03d2ccd875264f30bc4650cac78c2a19e3c648d348e6a58ea814ef9cb2d908c0", "label": "q4_deploy_a1", "ledger": "6420200", "network": "testnet", "ts": "2026-12-24T15:04:26Z"}
+{"action": "receipt_archived", "hash": "03d2ccd875264f30bc4650cac78c2a19e3c648d348e6a58ea814ef9cb2d908c0", "network": "testnet", "ts": "2026-12-24T15:04:28Z"}
+{"action": "tx_signed", "hash": "0c4b56c4f0fe56a256b3ceca205d65ff7234ba78aa53594cd97acc53db206e97", "label": "q4_authorize_a1", "network": "testnet", "ts": "2026-12-24T15:04:55Z"}
+{"action": "tx_signed", "hash": "0c4b56c4f0fe56a256b3ceca205d65ff7234ba78aa53594cd97acc53db206e97", "label": "q4_authorize_a1", "network": "testnet", "ts": "2026-12-24T15:04:57Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:04:59Z", "hash": "0c4b56c4f0fe56a256b3ceca205d65ff7234ba78aa53594cd97acc53db206e97", "label": "q4_authorize_a1", "ledger": "6420208", "network": "testnet", "ts": "2026-12-24T15:05:14Z"}
+{"action": "receipt_archived", "hash": "0c4b56c4f0fe56a256b3ceca205d65ff7234ba78aa53594cd97acc53db206e97", "network": "testnet", "ts": "2026-12-24T15:05:17Z"}
+{"action": "tx_signed", "hash": "2a4e13fb8d7e499318764532e16cf911503669b46ae0d5df166521d9b2cae889", "label": "q4_draw_a1", "network": "testnet", "ts": "2026-12-24T15:05:29Z"}
+{"action": "tx_signed", "hash": "2a4e13fb8d7e499318764532e16cf911503669b46ae0d5df166521d9b2cae889", "label": "q4_draw_a1", "network": "testnet", "ts": "2026-12-24T15:05:30Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:05:34Z", "hash": "2a4e13fb8d7e499318764532e16cf911503669b46ae0d5df166521d9b2cae889", "label": "q4_draw_a1", "ledger": "6420215", "network": "testnet", "ts": "2026-12-24T15:05:45Z"}
+{"action": "receipt_archived", "hash": "2a4e13fb8d7e499318764532e16cf911503669b46ae0d5df166521d9b2cae889", "network": "testnet", "ts": "2026-12-24T15:05:47Z"}
+{"action": "tx_signed", "hash": "171f45d20236a819cef264e3d8ece5f57d3619445b3e42096a4f13a6755d9cfa", "label": "q4_clawback_a1", "network": "testnet", "ts": "2026-12-24T15:06:01Z"}
+{"action": "tx_signed", "hash": "171f45d20236a819cef264e3d8ece5f57d3619445b3e42096a4f13a6755d9cfa", "label": "q4_clawback_a1", "network": "testnet", "ts": "2026-12-24T15:06:01Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:06:09Z", "hash": "171f45d20236a819cef264e3d8ece5f57d3619445b3e42096a4f13a6755d9cfa", "label": "q4_clawback_a1", "ledger": "6420222", "network": "testnet", "ts": "2026-12-24T15:06:25Z"}
+{"action": "receipt_archived", "hash": "171f45d20236a819cef264e3d8ece5f57d3619445b3e42096a4f13a6755d9cfa", "network": "testnet", "ts": "2026-12-24T15:06:27Z"}
+{"action": "tx_signed", "hash": "a5cbe3d6c314c204a730da79a9daa3302d6530fade7f3677453a784b1ae65a7d", "label": "fund_q3_a1_buyer", "network": "testnet", "ts": "2026-12-24T15:08:03Z"}
+{"action": "tx_signed", "hash": "a5cbe3d6c314c204a730da79a9daa3302d6530fade7f3677453a784b1ae65a7d", "label": "fund_q3_a1_buyer", "network": "testnet", "ts": "2026-12-24T15:08:04Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:08:09Z", "hash": "a5cbe3d6c314c204a730da79a9daa3302d6530fade7f3677453a784b1ae65a7d", "label": "fund_q3_a1_buyer", "ledger": "6420246", "network": "testnet", "ts": "2026-12-24T15:09:04Z"}
+{"action": "receipt_archived", "hash": "a5cbe3d6c314c204a730da79a9daa3302d6530fade7f3677453a784b1ae65a7d", "network": "testnet", "ts": "2026-12-24T15:09:13Z"}
+{"action": "tx_signed", "hash": "55b3e1c79458971e7c0ab578f889749efb1850e3a81906940614eb73c0a08e6c", "label": "fund_q3_a1_borrower", "network": "testnet", "ts": "2026-12-24T15:09:34Z"}
+{"action": "tx_signed", "hash": "55b3e1c79458971e7c0ab578f889749efb1850e3a81906940614eb73c0a08e6c", "label": "fund_q3_a1_borrower", "network": "testnet", "ts": "2026-12-24T15:09:34Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:09:39Z", "hash": "55b3e1c79458971e7c0ab578f889749efb1850e3a81906940614eb73c0a08e6c", "label": "fund_q3_a1_borrower", "ledger": "6420264", "network": "testnet", "ts": "2026-12-24T15:10:31Z"}
+{"action": "receipt_archived", "hash": "55b3e1c79458971e7c0ab578f889749efb1850e3a81906940614eb73c0a08e6c", "network": "testnet", "ts": "2026-12-24T15:10:38Z"}
+{"action": "tx_signed", "hash": "58d3db97d93a6281d440b28979652cc099bdbe2a0fcc39d07913bfdfe16d983f", "label": "fund_q3_a1_shares", "network": "testnet", "ts": "2026-12-24T15:11:04Z"}
+{"action": "tx_signed", "hash": "58d3db97d93a6281d440b28979652cc099bdbe2a0fcc39d07913bfdfe16d983f", "label": "fund_q3_a1_shares", "network": "testnet", "ts": "2026-12-24T15:11:04Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:11:14Z", "hash": "58d3db97d93a6281d440b28979652cc099bdbe2a0fcc39d07913bfdfe16d983f", "label": "fund_q3_a1_shares", "ledger": "6420283", "network": "testnet", "ts": "2026-12-24T15:11:36Z"}
+{"action": "receipt_archived", "hash": "58d3db97d93a6281d440b28979652cc099bdbe2a0fcc39d07913bfdfe16d983f", "network": "testnet", "ts": "2026-12-24T15:11:37Z"}
+{"action": "tx_signed", "hash": "591e471fd7ce43777a94474b6d384751f7facc54e0d677826121a19fcaa0a994", "label": "q3_deploy_a1", "network": "testnet", "ts": "2026-12-24T15:11:46Z"}
+{"action": "tx_signed", "hash": "591e471fd7ce43777a94474b6d384751f7facc54e0d677826121a19fcaa0a994", "label": "q3_deploy_a1", "network": "testnet", "ts": "2026-12-24T15:11:46Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:11:49Z", "hash": "591e471fd7ce43777a94474b6d384751f7facc54e0d677826121a19fcaa0a994", "label": "q3_deploy_a1", "ledger": "6420290", "network": "testnet", "ts": "2026-12-24T15:12:17Z"}
+{"action": "receipt_archived", "hash": "591e471fd7ce43777a94474b6d384751f7facc54e0d677826121a19fcaa0a994", "network": "testnet", "ts": "2026-12-24T15:12:24Z"}
+{"action": "tx_signed", "hash": "4b975ac50220eb2960f38e1df59594cc4599097f8478a8e42aef4e0ff54e1e02", "label": "q3_authorize_a1", "network": "testnet", "ts": "2026-12-24T15:14:04Z"}
+{"action": "tx_signed", "hash": "4b975ac50220eb2960f38e1df59594cc4599097f8478a8e42aef4e0ff54e1e02", "label": "q3_authorize_a1", "network": "testnet", "ts": "2026-12-24T15:14:05Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:14:14Z", "hash": "4b975ac50220eb2960f38e1df59594cc4599097f8478a8e42aef4e0ff54e1e02", "label": "q3_authorize_a1", "ledger": "6420319", "network": "testnet", "ts": "2026-12-24T15:14:42Z"}
+{"action": "receipt_archived", "hash": "4b975ac50220eb2960f38e1df59594cc4599097f8478a8e42aef4e0ff54e1e02", "network": "testnet", "ts": "2026-12-24T15:14:50Z"}
+{"action": "tx_signed", "hash": "42e21fc49a3c439a874d69c79291cb63e6dfb8299f1a97d0b32e31991a5aecfb", "label": "q3_draw_a1", "network": "testnet", "ts": "2026-12-24T15:15:18Z"}
+{"action": "tx_signed", "hash": "42e21fc49a3c439a874d69c79291cb63e6dfb8299f1a97d0b32e31991a5aecfb", "label": "q3_draw_a1", "network": "testnet", "ts": "2026-12-24T15:15:18Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:15:34Z", "hash": "42e21fc49a3c439a874d69c79291cb63e6dfb8299f1a97d0b32e31991a5aecfb", "label": "q3_draw_a1", "ledger": "6420335", "network": "testnet", "ts": "2026-12-24T15:15:53Z"}
+{"action": "receipt_archived", "hash": "42e21fc49a3c439a874d69c79291cb63e6dfb8299f1a97d0b32e31991a5aecfb", "network": "testnet", "ts": "2026-12-24T15:15:57Z"}
+{"action": "tx_signed", "hash": "c5e88bc2d2fcf90b04eb095a55d016fbd4858e6f7cf200fe25d754e7b991039d", "label": "fund_q1_a1_buyer", "network": "testnet", "ts": "2026-12-24T15:16:21Z"}
+{"action": "tx_signed", "hash": "c5e88bc2d2fcf90b04eb095a55d016fbd4858e6f7cf200fe25d754e7b991039d", "label": "fund_q1_a1_buyer", "network": "testnet", "ts": "2026-12-24T15:16:22Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:16:24Z", "hash": "c5e88bc2d2fcf90b04eb095a55d016fbd4858e6f7cf200fe25d754e7b991039d", "label": "fund_q1_a1_buyer", "ledger": "6420345", "network": "testnet", "ts": "2026-12-24T15:16:46Z"}
+{"action": "receipt_archived", "hash": "c5e88bc2d2fcf90b04eb095a55d016fbd4858e6f7cf200fe25d754e7b991039d", "network": "testnet", "ts": "2026-12-24T15:16:53Z"}
+{"action": "tx_signed", "hash": "715375646818396a9c80e1222a76b3c811688b18403d4e2a0a96c7e7e8a96a7a", "label": "fund_q1_a1_borrower", "network": "testnet", "ts": "2026-12-24T15:18:21Z"}
+{"action": "tx_signed", "hash": "715375646818396a9c80e1222a76b3c811688b18403d4e2a0a96c7e7e8a96a7a", "label": "fund_q1_a1_borrower", "network": "testnet", "ts": "2026-12-24T15:18:21Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:18:24Z", "hash": "715375646818396a9c80e1222a76b3c811688b18403d4e2a0a96c7e7e8a96a7a", "label": "fund_q1_a1_borrower", "ledger": "6420369", "network": "testnet", "ts": "2026-12-24T15:18:33Z"}
+{"action": "receipt_archived", "hash": "715375646818396a9c80e1222a76b3c811688b18403d4e2a0a96c7e7e8a96a7a", "network": "testnet", "ts": "2026-12-24T15:18:35Z"}
+{"action": "tx_signed", "hash": "7b434b002bcaf189ba48d4c1935d33b5024c82b65b24356d6d4e2b30eae11f52", "label": "fund_q1_a1_shares", "network": "testnet", "ts": "2026-12-24T15:18:49Z"}
+{"action": "tx_signed", "hash": "7b434b002bcaf189ba48d4c1935d33b5024c82b65b24356d6d4e2b30eae11f52", "label": "fund_q1_a1_shares", "network": "testnet", "ts": "2026-12-24T15:18:50Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:18:54Z", "hash": "7b434b002bcaf189ba48d4c1935d33b5024c82b65b24356d6d4e2b30eae11f52", "label": "fund_q1_a1_shares", "ledger": "6420375", "network": "testnet", "ts": "2026-12-24T15:19:41Z"}
+{"action": "receipt_archived", "hash": "7b434b002bcaf189ba48d4c1935d33b5024c82b65b24356d6d4e2b30eae11f52", "network": "testnet", "ts": "2026-12-24T15:19:52Z"}
+{"action": "tx_signed", "hash": "444d44d0d04fe3778801c285f679d489aae9e59af48e35e5baa2b75de8739748", "label": "q1_deploy_a1", "network": "testnet", "ts": "2026-12-24T15:20:46Z"}
+{"action": "tx_signed", "hash": "444d44d0d04fe3778801c285f679d489aae9e59af48e35e5baa2b75de8739748", "label": "q1_deploy_a1", "network": "testnet", "ts": "2026-12-24T15:20:46Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:20:54Z", "hash": "444d44d0d04fe3778801c285f679d489aae9e59af48e35e5baa2b75de8739748", "label": "q1_deploy_a1", "ledger": "6420399", "network": "testnet", "ts": "2026-12-24T15:21:13Z"}
+{"action": "receipt_archived", "hash": "444d44d0d04fe3778801c285f679d489aae9e59af48e35e5baa2b75de8739748", "network": "testnet", "ts": "2026-12-24T15:21:19Z"}
+{"action": "tx_signed", "hash": "d6efbd45228440d2136cbfe54dcef53c912d80b8ef216f3863b077aca9071608", "label": "q1_authorize_a1", "network": "testnet", "ts": "2026-12-24T15:21:54Z"}
+{"action": "tx_signed", "hash": "d6efbd45228440d2136cbfe54dcef53c912d80b8ef216f3863b077aca9071608", "label": "q1_authorize_a1", "network": "testnet", "ts": "2026-12-24T15:21:54Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:21:59Z", "hash": "d6efbd45228440d2136cbfe54dcef53c912d80b8ef216f3863b077aca9071608", "label": "q1_authorize_a1", "ledger": "6420412", "network": "testnet", "ts": "2026-12-24T15:22:07Z"}
+{"action": "receipt_archived", "hash": "d6efbd45228440d2136cbfe54dcef53c912d80b8ef216f3863b077aca9071608", "network": "testnet", "ts": "2026-12-24T15:22:08Z"}
+{"action": "tx_signed", "hash": "1f0d5a5f68e08d2efcf3deeb5523fffa0587642e0093f877293a5a07397fe1bc", "label": "q1_draw_a1", "network": "testnet", "ts": "2026-12-24T15:22:17Z"}
+{"action": "tx_signed", "hash": "1f0d5a5f68e08d2efcf3deeb5523fffa0587642e0093f877293a5a07397fe1bc", "label": "q1_draw_a1", "network": "testnet", "ts": "2026-12-24T15:22:17Z"}
+{"action": "tx_confirmed", "at": "2026-12-24T15:22:19Z", "hash": "1f0d5a5f68e08d2efcf3deeb5523fffa0587642e0093f877293a5a07397fe1bc", "label": "q1_draw_a1", "ledger": "6420416", "network": "testnet", "ts": "2026-12-24T15:22:27Z"}
+{"action": "receipt_archived", "hash": "1f0d5a5f68e08d2efcf3deeb5523fffa0587642e0093f877293a5a07397fe1bc", "network": "testnet", "ts": "2026-12-24T15:22:29Z"}
+{"action": "run_resume", "network": "testnet", "run": "20261224143909-8ec5b4", "ts": "2026-12-25T06:24:55Z"}
+{"action": "action_resumed", "hash": "baefa47cf5fb9820004189e902431ca3de2d165f2d2eed1d38f098413da6f7f5", "label": "price_up_2", "network": "testnet", "ts": "2026-12-25T06:25:11Z"}
+{"action": "tx_signed", "hash": "07c595328926467e7330f4243d6c1d478facc9c9de8647254fafde5249c110dc", "label": "q4_close_a1", "network": "testnet", "ts": "2026-12-25T11:07:25Z"}
+{"action": "tx_signed", "hash": "07c595328926467e7330f4243d6c1d478facc9c9de8647254fafde5249c110dc", "label": "q4_close_a1", "network": "testnet", "ts": "2026-12-25T11:07:25Z"}
+{"action": "tx_confirmed", "at": "2026-12-25T11:07:34Z", "hash": "07c595328926467e7330f4243d6c1d478facc9c9de8647254fafde5249c110dc", "label": "q4_close_a1", "ledger": "6434639", "network": "testnet", "ts": "2026-12-25T11:07:56Z"}
+{"action": "receipt_archived", "hash": "07c595328926467e7330f4243d6c1d478facc9c9de8647254fafde5249c110dc", "network": "testnet", "ts": "2026-12-25T11:07:58Z"}
+{"action": "tx_signed", "hash": "3bed7b7c74aa889ba2ec80e6251520b02e1ea74eca6c5d51db4c1ca7e5097660", "label": "q4_release_a1", "network": "testnet", "ts": "2026-12-25T11:08:42Z"}
+{"action": "tx_signed", "hash": "3bed7b7c74aa889ba2ec80e6251520b02e1ea74eca6c5d51db4c1ca7e5097660", "label": "q4_release_a1", "network": "testnet", "ts": "2026-12-25T11:08:42Z"}
+{"action": "tx_confirmed", "at": "2026-12-25T11:08:49Z", "hash": "3bed7b7c74aa889ba2ec80e6251520b02e1ea74eca6c5d51db4c1ca7e5097660", "label": "q4_release_a1", "ledger": "6434654", "network": "testnet", "ts": "2026-12-25T11:08:55Z"}
+{"action": "receipt_archived", "hash": "3bed7b7c74aa889ba2ec80e6251520b02e1ea74eca6c5d51db4c1ca7e5097660", "network": "testnet", "ts": "2026-12-25T11:08:56Z"}
+{"action": "tx_signed", "hash": "d9614b33c30fdd5f28eac74784eefd83303819418328a1102b63512fdb580a01", "label": "q4_revoke_a1", "network": "testnet", "ts": "2026-12-25T11:09:00Z"}
+{"action": "tx_signed", "hash": "d9614b33c30fdd5f28eac74784eefd83303819418328a1102b63512fdb580a01", "label": "q4_revoke_a1", "network": "testnet", "ts": "2026-12-25T11:09:01Z"}
+{"action": "tx_confirmed", "at": "2026-12-25T11:09:09Z", "hash": "d9614b33c30fdd5f28eac74784eefd83303819418328a1102b63512fdb580a01", "label": "q4_revoke_a1", "ledger": "6434658", "network": "testnet", "ts": "2026-12-25T11:09:20Z"}
+{"action": "receipt_archived", "hash": "d9614b33c30fdd5f28eac74784eefd83303819418328a1102b63512fdb580a01", "network": "testnet", "ts": "2026-12-25T11:09:22Z"}
+{"action": "tx_signed", "hash": "87f74b596fa7259f2e7471fee70e29eab12ec1aba1e2da9601d6cd3a42e103d8", "label": "q3_freeze_a1", "network": "testnet", "ts": "2026-12-25T11:09:29Z"}
+{"action": "tx_signed", "hash": "87f74b596fa7259f2e7471fee70e29eab12ec1aba1e2da9601d6cd3a42e103d8", "label": "q3_freeze_a1", "network": "testnet", "ts": "2026-12-25T11:09:29Z"}
+{"action": "tx_confirmed", "at": "2026-12-25T11:09:34Z", "hash": "87f74b596fa7259f2e7471fee70e29eab12ec1aba1e2da9601d6cd3a42e103d8", "label": "q3_freeze_a1", "ledger": "6434663", "network": "testnet", "ts": "2026-12-25T11:09:39Z"}
+{"action": "receipt_archived", "hash": "87f74b596fa7259f2e7471fee70e29eab12ec1aba1e2da9601d6cd3a42e103d8", "network": "testnet", "ts": "2026-12-25T11:09:41Z"}
+{"action": "tx_signed", "hash": "ada97744810f35ad1600f0738f1364eff6b7ad05fa9cc5996c41e984a43b2cdc", "label": "q3_close_a1", "network": "testnet", "ts": "2026-12-25T12:07:00Z"}
+{"action": "tx_signed", "hash": "ada97744810f35ad1600f0738f1364eff6b7ad05fa9cc5996c41e984a43b2cdc", "label": "q3_close_a1", "network": "testnet", "ts": "2026-12-25T12:07:00Z"}
+{"action": "tx_confirmed", "at": "2026-12-25T12:07:04Z", "hash": "ada97744810f35ad1600f0738f1364eff6b7ad05fa9cc5996c41e984a43b2cdc", "label": "q3_close_a1", "ledger": "6435353", "network": "testnet", "ts": "2026-12-25T12:07:07Z"}
+{"action": "receipt_archived", "hash": "ada97744810f35ad1600f0738f1364eff6b7ad05fa9cc5996c41e984a43b2cdc", "network": "testnet", "ts": "2026-12-25T12:07:11Z"}
+{"action": "tx_signed", "hash": "5042a5f8a10cc6711f7968dd7fd212769ae38ecdad3a79852aaefac05e686b9d", "label": "q3_release_cash_a1", "network": "testnet", "ts": "2026-12-25T12:07:53Z"}
+{"action": "tx_signed", "hash": "5042a5f8a10cc6711f7968dd7fd212769ae38ecdad3a79852aaefac05e686b9d", "label": "q3_release_cash_a1", "network": "testnet", "ts": "2026-12-25T12:07:53Z"}
+{"action": "tx_confirmed", "at": "2026-12-25T12:07:59Z", "hash": "5042a5f8a10cc6711f7968dd7fd212769ae38ecdad3a79852aaefac05e686b9d", "label": "q3_release_cash_a1", "ledger": "6435364", "network": "testnet", "ts": "2026-12-25T12:08:15Z"}
+{"action": "receipt_archived", "hash": "5042a5f8a10cc6711f7968dd7fd212769ae38ecdad3a79852aaefac05e686b9d", "network": "testnet", "ts": "2026-12-25T12:08:22Z"}
+{"action": "tx_signed", "hash": "65a50bea738cc44cd28c8ac0fb279f0b06826928b219ca4acc971bab5ec6e113", "label": "q3_unfreeze_a1", "network": "testnet", "ts": "2026-12-25T12:08:33Z"}
+{"action": "tx_signed", "hash": "65a50bea738cc44cd28c8ac0fb279f0b06826928b219ca4acc971bab5ec6e113", "label": "q3_unfreeze_a1", "network": "testnet", "ts": "2026-12-25T12:08:33Z"}
+{"action": "tx_confirmed", "at": "2026-12-25T12:08:39Z", "hash": "65a50bea738cc44cd28c8ac0fb279f0b06826928b219ca4acc971bab5ec6e113", "label": "q3_unfreeze_a1", "ledger": "6435372", "network": "testnet", "ts": "2026-12-25T12:08:42Z"}
+{"action": "receipt_archived", "hash": "65a50bea738cc44cd28c8ac0fb279f0b06826928b219ca4acc971bab5ec6e113", "network": "testnet", "ts": "2026-12-25T12:08:44Z"}
+{"action": "tx_signed", "hash": "be4bb92222a0bc719c66b2c040a8f75cbdedc4d087192b888cfc23702a97fe4b", "label": "q3_release_shares_a1", "network": "testnet", "ts": "2026-12-25T12:09:02Z"}
+{"action": "tx_signed", "hash": "be4bb92222a0bc719c66b2c040a8f75cbdedc4d087192b888cfc23702a97fe4b", "label": "q3_release_shares_a1", "network": "testnet", "ts": "2026-12-25T12:09:02Z"}
+{"action": "tx_confirmed", "at": "2026-12-25T12:09:04Z", "hash": "be4bb92222a0bc719c66b2c040a8f75cbdedc4d087192b888cfc23702a97fe4b", "label": "q3_release_shares_a1", "ledger": "6435377", "network": "testnet", "ts": "2026-12-25T12:09:14Z"}
+{"action": "receipt_archived", "hash": "be4bb92222a0bc719c66b2c040a8f75cbdedc4d087192b888cfc23702a97fe4b", "network": "testnet", "ts": "2026-12-25T12:09:15Z"}
+{"action": "tx_signed", "hash": "eaa565701f17a0664fce5222089acab6c04a0ce30ff9242fe8ed98f7ce6072a3", "label": "q3_revoke_a1", "network": "testnet", "ts": "2026-12-25T12:09:21Z"}
+{"action": "tx_signed", "hash": "eaa565701f17a0664fce5222089acab6c04a0ce30ff9242fe8ed98f7ce6072a3", "label": "q3_revoke_a1", "network": "testnet", "ts": "2026-12-25T12:09:21Z"}
+{"action": "tx_confirmed", "at": "2026-12-25T12:09:24Z", "hash": "eaa565701f17a0664fce5222089acab6c04a0ce30ff9242fe8ed98f7ce6072a3", "label": "q3_revoke_a1", "ledger": "6435381", "network": "testnet", "ts": "2026-12-25T12:09:56Z"}
+{"action": "receipt_archived", "hash": "eaa565701f17a0664fce5222089acab6c04a0ce30ff9242fe8ed98f7ce6072a3", "network": "testnet", "ts": "2026-12-25T12:09:57Z"}
+{"action": "tx_signed", "hash": "167a95421cda2647c0f01ef9c0d65f5cd306db77ab3b37bba129e89f9f887a0e", "label": "q1_close_a1", "network": "testnet", "ts": "2026-12-25T13:16:21Z"}
+{"action": "tx_signed", "hash": "167a95421cda2647c0f01ef9c0d65f5cd306db77ab3b37bba129e89f9f887a0e", "label": "q1_close_a1", "network": "testnet", "ts": "2026-12-25T13:16:21Z"}
+{"action": "tx_confirmed", "at": "2026-12-25T13:16:24Z", "hash": "167a95421cda2647c0f01ef9c0d65f5cd306db77ab3b37bba129e89f9f887a0e", "label": "q1_close_a1", "ledger": "6436185", "network": "testnet", "ts": "2026-12-25T13:16:35Z"}
+{"action": "receipt_archived", "hash": "167a95421cda2647c0f01ef9c0d65f5cd306db77ab3b37bba129e89f9f887a0e", "network": "testnet", "ts": "2026-12-25T13:16:39Z"}
+{"action": "tx_signed", "hash": "a061a42270c9636625180dc13b86b24d61316978ad551fd2921409a39e8fd28e", "label": "q1_release_a1", "network": "testnet", "ts": "2026-12-25T13:19:20Z"}
+{"action": "tx_signed", "hash": "a061a42270c9636625180dc13b86b24d61316978ad551fd2921409a39e8fd28e", "label": "q1_release_a1", "network": "testnet", "ts": "2026-12-25T13:19:20Z"}
+{"action": "tx_confirmed", "at": "2026-12-25T13:19:29Z", "hash": "a061a42270c9636625180dc13b86b24d61316978ad551fd2921409a39e8fd28e", "label": "q1_release_a1", "ledger": "6436222", "network": "testnet", "ts": "2026-12-25T13:19:40Z"}
+{"action": "receipt_archived", "hash": "a061a42270c9636625180dc13b86b24d61316978ad551fd2921409a39e8fd28e", "network": "testnet", "ts": "2026-12-25T13:19:42Z"}
+{"action": "tx_signed", "hash": "0038c0bf3f6ff9c401676e99db18d8a546ea3347b7d68a577fcc8e5103fc4403", "label": "q1_revoke_a1", "network": "testnet", "ts": "2026-12-25T13:19:49Z"}
+{"action": "tx_signed", "hash": "0038c0bf3f6ff9c401676e99db18d8a546ea3347b7d68a577fcc8e5103fc4403", "label": "q1_revoke_a1", "network": "testnet", "ts": "2026-12-25T13:19:49Z"}
+{"action": "tx_confirmed", "at": "2026-12-25T13:19:49Z", "hash": "0038c0bf3f6ff9c401676e99db18d8a546ea3347b7d68a577fcc8e5103fc4403", "label": "q1_revoke_a1", "ledger": "6436226", "network": "testnet", "ts": "2026-12-25T13:19:59Z"}
+{"action": "receipt_archived", "hash": "0038c0bf3f6ff9c401676e99db18d8a546ea3347b7d68a577fcc8e5103fc4403", "network": "testnet", "ts": "2026-12-25T13:19:57Z"}
+{"action": "run_completed", "network": "testnet", "run": "20261224143909-8ec5b4", "ts": "2026-12-25T13:30:30Z"}

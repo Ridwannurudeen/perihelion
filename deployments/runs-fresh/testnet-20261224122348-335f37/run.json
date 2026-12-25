@@ -1,0 +1,165 @@
+{
+  "schemaVersion": 1,
+  "kind": "keeper-loan",
+  "run": "20261224122348-335f37",
+  "network": "testnet",
+  "status": "completed",
+  "sourceRevision": "955b40ad7505bc826887725226cd4a7ed6727292",
+  "createdAt": "2026-12-24T12:24:11Z",
+  "updatedAt": "2026-12-24T13:50:00Z",
+  "networkPassphrase": "Test SDF Network ; September 2015",
+  "stateFile": "deployments/fresh.json",
+  "chainNetwork": "testnet",
+  "rpcUrl": "https://soroban-testnet.stellar.org",
+  "horizonUrl": "https://horizon-testnet.stellar.org",
+  "contracts": {
+    "pool": "CDVSLKISHJWSBZKEPQKSHKDLJK2XLSY5QADSTGU4KUH2Y53ZPKFYMOIM",
+    "oracle": "CBMMXIDYONFECGNQT2UQSXD6E77GZM34MUHGHZJCZCOX37GT66EVZVVW",
+    "gated": "CB4LNCDG27R7LPY3KG5O6I4BCKBEJGVUY2U7IVRXDLF5NSE5JYY356EY",
+    "usdc": "CAW4H4N7V3JC45B26DEBABRNAWIUCG3OXKZK4FTXIOJ7WHXON2PNAWC6",
+    "note": "CAU25Q5VOBEYAYQITOMAFPQYTX6JNJSN2G3IYZ2V43TDQ473YNIPPLQB",
+    "cover": "CAZAUOG3MUKJX6I2QKYRN3DLPGGYH44HLBVFORLE3374QRUZQCOA7D5S",
+    "governor": "CC43OPK4SJYAMDNDU7T55NPEEXO5JUTF3ROND2XC2PQQ6LPLC2MD54TD",
+    "backstop": "CC4AQL72G35X5ZRWGG2Z5RC3BXRQIIJAWY2BMOWXWJGGFZ6VV5LT2ADD",
+    "issuerController": "CBEJCDQVC7FQVZ63WU5ROE56KG2E7ZS7Y257K4UXCGQO3LBSCD2YW5SA"
+  },
+  "contractWasmHashes": {
+    "note": "c073b625803815d661c07ef46998d4dc61bf4b05a6190e9038a07f4374690b1a",
+    "governor": "88d451a5cd82364e8f7da18cb96fcee01dd96c2c71894074cd8fe0df64c1d697",
+    "cover": "6ccae64a1bc691ff754cdaed85d195e4ba03d3766c1fab8e95b889e52f4f070a",
+    "coveredEscrow": "8d3640f299c4ef66f49e006d04283a21dd164a728e1513cd92318899f9977bd8",
+    "issuerController": "6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522"
+  },
+  "roles": {
+    "issuer": "GBAS6JCBMYNANJYCPJJJWXQJTQUKUTRPLEXNGGWGK2QRZJMDU3YPQCQW",
+    "holder": "GD3WKAXFFO6QIUVFNHRYHUHAUUZXWAB66XHXRZWB7RFE7YCPGNHVQTEF",
+    "admin": "GD35BT73KGMBU5JXTZ7S2XMCB6RHEJ63CIDXEFKAFUX4OHD6MFDOXN5F"
+  },
+  "accounts": {
+    "buyer": {
+      "key": "tdemo-20261224122348-335f37-buyer",
+      "address": "GC6OIQEQMHTZWKPU75WOGJTIEX2Z5RIIQR6DMMZA23RVFX36LYCDA5DP"
+    },
+    "borrower": {
+      "key": "tdemo-20261224122348-335f37-borrower",
+      "address": "GD7A5UASGS5VBTKR4KMME2I377MH2KQI3UT7RDXNAQ4ZHEUQTZLT4VCP"
+    },
+    "keeper": {
+      "key": "perihelion-fresh-keeper",
+      "address": "GBCT6OSSXM26ZDO7WYF7D5FHUDLZRDGAYL52YWY6LS5P53Q47KHC7PGB"
+    }
+  },
+  "escrows": {
+    "loanK": "CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM"
+  },
+  "txs": [
+    {
+      "label": "fund_keeper_xlm",
+      "hash": "cac231aeedf49a282830ac3eeee6bcb6bd48946b6e94ffc3fe24eeb75aba3d2c"
+    },
+    {
+      "label": "fund_tdemo-20261224122348-335f37-buyer_xlm",
+      "hash": "65c6b0551c01d7f64bb6616cb5e8ca4c8fa8f5c9e61aa819efacac598186ec69"
+    },
+    {
+      "label": "fund_tdemo-20261224122348-335f37-borrower_xlm",
+      "hash": "50d2d6d38e41deadcfea923ba1cb70b8ba936d33209ed297f06c2eba972e3baf"
+    },
+    {
+      "label": "buyer_usdc_trust",
+      "hash": "47949163a13ef5b2c6cb6b49c72de4b5906112f5e81788fc7a43d17ee037d3ad"
+    },
+    {
+      "label": "buyer_gated_trust",
+      "hash": "665c0b3cc6272af6fb824854a4fa7d85199cbee440dda7062bf0e284e8e48449"
+    },
+    {
+      "label": "borrower_usdc_trust",
+      "hash": "02b2962b65cde9d1eb38d9de781490c963820f74f4b7e721d6ed580f8a25edc6"
+    },
+    {
+      "label": "borrower_gated_trust",
+      "hash": "8f2c7ec06e4bdd90dd2d928efc1a44929b3808a82b25c2e885eae79f57848673"
+    },
+    {
+      "label": "buyer_gated_auth",
+      "hash": "fefd5e31a5ca308f390d911f91dd754ee24b3d15266c25b4fe7f65f849a53e75"
+    },
+    {
+      "label": "borrower_gated_auth",
+      "hash": "1a8ed36333b86c8d2e26da6e751dc8f465e8938ce5b22263a3e75852e8cef2a0"
+    },
+    {
+      "label": "borrower_gated_mint",
+      "hash": "dc3321e7fb9e41464c0e572a17187802ab50f5742b04e8d1dbed176c6eafad17"
+    },
+    {
+      "label": "buyer_usdc_fund",
+      "hash": "b6a7456f489c5091c72bc83e89e9935c6a59ee2d679c34964f5823913bd93ac0"
+    },
+    {
+      "label": "loanK_open",
+      "hash": "61d1b8526d83759281b0af66bc51c3c7589f1c9b41bdb279f5e696643db75543"
+    },
+    {
+      "label": "loanK_authorize_escrow",
+      "hash": "baf88b5a352342fa0db1f856da428a6f6cf7187ca9422d47e7828b6d0a0e8a9f"
+    },
+    {
+      "label": "loanK_open_borrow",
+      "hash": "e6360511500c1f2f3e0785d02afe86a36f5c2ac6999b86ac744ce9efff600220"
+    },
+    {
+      "label": "loanK_settle",
+      "hash": "10d5d8ef91d4a123d50b98b2c4ff0a639302d08ec619a9162d6c94f68dd80bc9"
+    },
+    {
+      "label": "loanK_claim",
+      "hash": "7cbd8684c7f5c2a714b54a7f0da91cc85cf97c2fc17ba32d625ef156c8df89fc"
+    }
+  ],
+  "loanK": {
+    "escrow": "CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM",
+    "reserve": "200000000",
+    "borrow": "170000000",
+    "collateral": "200000000",
+    "maturity": 1798118154,
+    "openTx": "61d1b8526d83759281b0af66bc51c3c7589f1c9b41bdb279f5e696643db75543",
+    "authorizeEscrowTx": "baf88b5a352342fa0db1f856da428a6f6cf7187ca9422d47e7828b6d0a0e8a9f",
+    "openBorrowTx": "e6360511500c1f2f3e0785d02afe86a36f5c2ac6999b86ac744ce9efff600220",
+    "keeper": {
+      "key": "perihelion-fresh-keeper",
+      "address": "GBCT6OSSXM26ZDO7WYF7D5FHUDLZRDGAYL52YWY6LS5P53Q47KHC7PGB"
+    },
+    "keeperMaxTopup": "0",
+    "settleCaller": {
+      "role": "keeper",
+      "key": "perihelion-fresh-keeper",
+      "address": "GBCT6OSSXM26ZDO7WYF7D5FHUDLZRDGAYL52YWY6LS5P53Q47KHC7PGB"
+    },
+    "settleSource": "GBCT6OSSXM26ZDO7WYF7D5FHUDLZRDGAYL52YWY6LS5P53Q47KHC7PGB",
+    "settleTx": "10d5d8ef91d4a123d50b98b2c4ff0a639302d08ec619a9162d6c94f68dd80bc9",
+    "settleLedger": 6418906,
+    "settleAt": "2026-12-24T13:16:29Z",
+    "secondsAfterDue": 35,
+    "settledByOther": null,
+    "debtRepaid": "170000043",
+    "unusedCash": "29999957",
+    "claimTx": "7cbd8684c7f5c2a714b54a7f0da91cc85cf97c2fc17ba32d625ef156c8df89fc",
+    "claimedUsdc": "29999957",
+    "claimedGated": "200000000"
+  },
+  "keeper": {
+    "key": "perihelion-fresh-keeper",
+    "address": "GBCT6OSSXM26ZDO7WYF7D5FHUDLZRDGAYL52YWY6LS5P53Q47KHC7PGB",
+    "maxTopup": "0",
+    "log": "keeper/keeper.log",
+    "logSha256": "3acd1bcec6f03cb20f7ed2d490ecac864a4dfbdb8461437ed421892587b2ee55",
+    "settleLogLines": [
+      "2026-12-24T13:16:29.804Z INFO result action=settle escrow=CB3ZMRRDMGYABNOFXLIFAPIMLQJYC4BSPRNDIZP6DNQYEGW2645APHYM tx=10d5d8ef91d4a123d50b98b2c4ff0a639302d08ec619a9162d6c94f68dd80bc9 ledger=6418906 status=SUCCESS"
+    ],
+    "runScript": "scripts/testnet/keeper-run.sh"
+  },
+  "redeemRequest": null,
+  "redeemCompletion": null
+}
