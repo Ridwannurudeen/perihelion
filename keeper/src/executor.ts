@@ -113,50 +113,31 @@ export interface SimulatedCall {
   }>;
 }
 
-function isPayoutBelowMin(detail: string): boolean {
+/** The text names the contract error, or shows its number. */
+function matchesError(detail: string, name: string, code: number): boolean {
   return (
-    /PayoutBelowMin/i.test(detail) ||
-    /Error\(Contract,\s*#?13\)/i.test(detail) ||
-    /\bcontract error\b[^0-9]*13\b/i.test(detail)
-  );
-}
-
-function isAuctionDecaying(detail: string): boolean {
-  return (
-    /AuctionDecaying/i.test(detail) ||
-    /Error\(Contract,\s*#?8\)/i.test(detail) ||
-    /\bcontract error\b[^0-9]*8\b/i.test(detail)
-  );
-}
-
-function isSyncBlocked(detail: string): boolean {
-  return (
-    /SyncBlocked/i.test(detail) ||
-    /Error\(Contract,\s*#?9\)/i.test(detail) ||
-    /\bcontract error\b[^0-9]*9\b/i.test(detail)
+    new RegExp(name, "i").test(detail) ||
+    new RegExp(`Error\\(Contract,\\s*#?${code}\\)`, "i").test(detail) ||
+    new RegExp(`\\bcontract error\\b[^0-9]*${code}\\b`, "i").test(detail)
   );
 }
 
 export function isTopupTooLow(detail: string): boolean {
-  return (
-    /TopupTooLow/i.test(detail) ||
-    /Error\(Contract,\s*#?5\)/i.test(detail) ||
-    /\bcontract error\b[^0-9]*5\b/i.test(detail)
-  );
+  return matchesError(detail, "TopupTooLow", 5);
 }
 
 function logRejected(action: KeeperAction, logger: Logger, detail: string): void {
   let skipNote = "";
-  if (action.kind === "complete_redeem" && isPayoutBelowMin(detail)) {
+  if (action.kind === "complete_redeem" && matchesError(detail, "PayoutBelowMin", 13)) {
     skipNote = ` skipped=PayoutBelowMin minPayout=${action.minPayout} note="holder chose this payout floor; skipping without sending"`;
-  } else if (action.kind === "settle" && isAuctionDecaying(detail)) {
+  } else if (action.kind === "settle" && matchesError(detail, "AuctionDecaying", 8)) {
     if (action.auctionBlock === null) {
       skipNote = ` skipped=AuctionDecaying note="auction is decaying; wait until auction block + ${BLEND_AUCTION_STALE_BLOCKS}, then del_auction applies"`;
     } else {
       const staleLedger = action.auctionBlock + BLEND_AUCTION_STALE_BLOCKS;
       skipNote = ` skipped=AuctionDecaying auctionBlock=${action.auctionBlock} staleAtLedger=${staleLedger} note="auction is decaying; auction stale at ledger ${staleLedger}, then del_auction applies"`;
     }
-  } else if (action.kind === "sync_orphans" && isSyncBlocked(detail)) {
+  } else if (action.kind === "sync_orphans" && matchesError(detail, "SyncBlocked", 9)) {
     skipNote = ` skipped=SyncBlocked note="GATED authorization blocked the transfer; retry after the escrow and cover are authorized"`;
   } else if (action.kind === "settle" && isTopupTooLow(detail)) {
     skipNote = ` skipped=TopupTooLow note="shortfall exceeds max_topup; a stale auction is deleted by del_auction and restarted only when restart auctions is enabled"`;
