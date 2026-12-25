@@ -1,6 +1,6 @@
 # Buyer economics
 
-**Who pays whom.** The borrower pays Blend's interest to the pool's USDC lenders. If the loan uses our separate fee contract, the borrower also pays the buyer a fixed fee when the loan opens. If the loan is not repaid, the buyer's locked cash pays the debt and the buyer can collect the shares.
+**Who pays whom.** The buyer is the party that locks cash for one loan. The borrower pays Blend's interest to the pool's USDC lenders. If the loan uses our separate, experimental fee contract, the borrower also pays the buyer a fixed fee when the loan opens. If the loan is not repaid, the buyer's locked cash pays the debt and the buyer can collect the shares.
 
 **One worked example.** The buyer locks 860 USDC behind an 850 USDC loan on 1,000 shares. The borrower pays the buyer 6.00% a year on the 860: 4.24 USDC for 30 days. We set this rate; it is not a market price.
 
@@ -22,7 +22,7 @@ Sections:
 
 ## What the buyer earns and risks
 
-GATED means the issuer's shares and NOTE our receipt for them. Every formula is taken from the contracts in this checkout. Test names refer to `gates/src/attacks.rs`, `gates/src/covered.rs` or `gates/src/pool_status.rs` unless another file is named. The numbers after the example above are test values, not market data.
+GATED means the issuer's shares and NOTE our receipt for them. The escrow is the contract that holds one loan's shares and the buyer's cash; the cover is the contract that issues NOTE for all loans. Every formula is taken from the contracts in this checkout. Test names refer to `gates/src/attacks.rs`, `gates/src/covered.rs` or `gates/src/pool_status.rs` unless another file is named. The numbers after the example above are test values, not market data.
 
 ### Earnings
 
@@ -71,7 +71,8 @@ At **open** the escrow takes `1,000 USDC` from the buyer and `1,000 GATED` from 
 | **Repay**, no bidder | 0 | 1,000 USDC | Borrower pays `d` and gets 1,000 GATED back |
 | **Settle** by the borrower, or by anyone after maturity, `d = 850` | 850 | 150 USDC + 1,000 GATED (worth 900 at 0.90) | The caller pays and receives nothing |
 | **Settle** with `d = 1,040 > R` | 1,000 | 1,000 GATED (worth 900 at 0.90) | The caller adds 40 and is not repaid |
-| **Full liquidation** (`s = 1,000`, `d = 0`), then settle | 0 | 1,000 USDC | The bidder repays the debt it took and redeems 1,000 GATED |
+| **Take-back of all 1,000 shares**, no bidder, then settle, `d = 850` | 850 | 150 USDC, no shares | Other loans are not touched |
+| **Full liquidation** (`s = 1,000`, `d = 0`), then settle | 0 | 1,000 USDC | The bidder repays the debt it took and redeems 1,000 GATED; after a late fill the backstop carries the rest of the debt |
 | **Partial liquidation**, ordinary path | `min(d, buyer_cap)` | The rest of the USDC + `1,000 - s` GATED | The caller adds `d - buyer_cap` if `d` is higher; the bidder redeems `s` GATED |
 | **The same, with the cap** (`d = 600`, `s = 500`, `kept = 500`) | 500 | 500 USDC + 500 GATED | The caller adds 100 and has no claim on it; the bidder redeems 500 GATED |
 | **Late 99% fill** (at 299 elapsed ledgers, `kept = 10`, `d = 425.0427129`, `b = 4.2925022`) | 4.2925022 | 995.7074978 USDC + 10 GATED | The backstop carries 4,207,500,000 `dTokens`, about 420.7502 USDC; the bidder redeems 990 GATED |
@@ -158,6 +159,8 @@ If a liquidation already cleared the debt, `repay` works the same way and refund
 | Pool | none | `d` USDC; the NOTE collateral is returned and burned |
 | Orphaned-NOTE holder | none | a claim on `min(C, s)` GATED in the shared pool |
 
+If the loan has no Blend debt left, those GATED go to the borrower and not to the buyer, here and in section 3 ([rule 9](../SECURITY.md#invariants-and-the-tests-that-pin-them)).
+
 Test: `settle_with_topup_covers_accrued_interest` (the borrower's balance falls by the shortfall, the escrow cash ends at zero, and the GATED stays in the escrow).
 
 ### 3. Settle by a stranger after maturity, while an auction is live, or when the loan is debt-free
@@ -170,7 +173,7 @@ Tests after maturity: `full_liquidation_fill_still_settles`, `zero_debt_with_col
 
 When Blend marks the position unhealthy, a liquidation auction can start. While it is live, anyone may `settle`, or a bidder can fill it with Blend's `FillUserLiquidation`.
 
-- **The debt moves, it does not disappear.** The bidder takes NOTE and a matching part of the debt, which it must repay in full before it can withdraw the NOTE (`liquidator_withdraws_note`). Blend sets the split; the tests assert `outsider_debt > 0`, not the exact amount.
+- **The debt moves, it does not disappear.** The bidder takes NOTE and a matching part of the debt. In the tests it repays that debt in full before it withdraws the NOTE (the helper `liquidator_withdraws_note`). Blend sets the split; the tests assert `outsider_debt > 0`, not the exact amount.
 - **The bidder holds no shares yet.** It must be approved by the issuer and registered with `register_redeemer`. Then it withdraws the NOTE and redeems it ([section 5](#5-shared-redemption-pool-and-two-step-redemption)).
 - **The backing moves by a sync.** The escrow counts orphans as its outstanding NOTE minus its own NOTE collateral, rounded up. It then sends `min(GATED held, orphans)` to the cover, never touching GATED reserved for the borrower ([rules 8 and 10](../SECURITY.md#invariants-and-the-tests-that-pin-them)).
 - **Auction age.** Blend sets an auction's block one ledger ahead. Tests that call `jump_blocks(300)` therefore act at 299 elapsed ledgers; those in `gates/src/pool_status.rs` use the stated age exactly.
@@ -223,7 +226,7 @@ Tests: `redeem_delay_and_min_payout` (too early at `REDEEM_DELAY - 1`, completes
 
 ### 6. Clawback
 
-Clawback is an issuer action on the GATED Stellar Asset Contract, not a Perihelion entry point. Orphaned-NOTE holders bear its loss pro rata through the one pool, whether it hits an escrow or the cover. Other loans' borrowers and buyers are not affected. There is no insurance fund or other payout.
+Clawback is an issuer action on the GATED Stellar Asset Contract, not a Perihelion entry point. The buyer of the loan it hits loses the shares and keeps the cash left after the debt. Orphaned-NOTE holders share what the one pool is short of pro rata, whether the clawback hits an escrow or the cover. Other loans' borrowers and buyers are not affected. There is no insurance fund or other payout.
 
 - **Before any liquidation** (`clawback_on_one_loan_is_isolated`). The issuer takes back loan A's 1,000 GATED. The cover refuses more NOTE for it (`InsufficientBacking`). On settlement the reserve pays the debt, and the buyer receives `R - debt_a` USDC and no GATED. Loans B and C, opened later, settle and repay normally.
 - **From an escrow after full fills** (`clawback_loss_is_shared_pro_rata`). Two loans of 1,000 GATED are fully filled, and 1,000 GATED are taken from loan A. After both settle, `pooled_notes = 2,000` and `pooled_gated = 1,000`. Each bidder gets `floor(1,000 * 1,000 / 2,000) = 500` GATED for its 1,000 NOTE.
@@ -318,7 +321,7 @@ Everything described above under earnings, reserve and exits is implemented, wit
 
 These are **LOCAL gate-test results** against Blend v2's pinned wasm and the repository contracts; no testnet or mainnet transactions were sent. Unless a line says otherwise, tests are in `gates/src/audit.rs` and both loans have equal terms: 1,000 GATED, 850 USDC borrowed, 1,000 USDC reserve, mock price 0.90, auction age 300 ledgers, no earlier fill. The direct loan is `loan-escrow`, which puts the shares themselves in Blend.
 
-**A. Matched issuer freeze** (`experiment_a_normal_settlement_matched_direct_and_covered`, `experiment_a_frozen_escrow_settlement_and_recovery`). A third party tries to settle both loans at a debt of 850.0004272 USDC:
+**A. Matched issuer freeze** (`experiment_a_normal_settlement_matched_direct_and_covered`, `experiment_a_frozen_escrow_settlement_and_recovery`). A third party tries to settle both loans at a debt of 850.0004272 USDC. A direct loan can also clear its debt in a freeze if it repays without withdrawing in the same call, which `loan-escrow` does not do; [what still sets covered loans apart](../SECURITY.md#raw-shares-with-the-same-cash).
 
 | Case | Direct loan | Covered loan |
 |---|---|---|
