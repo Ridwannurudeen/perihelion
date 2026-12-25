@@ -214,7 +214,8 @@ market files without `MARKET=fresh` or `MARKET=testnet`, a
 
 ### Sandbox page browser test
 
-`e2e/sandbox.spec.ts` and `e2e/sandbox-visit.spec.ts` drive the `/try` page in
+`e2e/sandbox.spec.ts`, `e2e/sandbox-visit.spec.ts` and
+`e2e/sandbox-keyboard.spec.ts` drive the `/try` page in
 a real browser against an in-memory stand-in for the network
 (`e2e/sandbox-chain.ts`), so they need no container and send nothing. They show
 how the page behaves, not what the contracts do; those are tested in
