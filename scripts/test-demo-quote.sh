@@ -443,7 +443,7 @@ unit_tests() {
   one_pass || rc=$?
   check "a loan that stays open after its close is still an error" test "$rc" = 3
 
-  # What this lane checks for the other scripts on the same market.
+  # What the paid run checks for the other scripts on the same market.
   eval "$(sed -n '/^other_open_loan() {/,/^}/p;/^quote_step_soon() {/,/^}/p' "$SCRIPTS/demo-lib.sh")"
   COVER=cover RUNS_DIR=$TMP NETWORK=testnet
   view() {

@@ -89,4 +89,4 @@ LOAN_EVIDENCE_FILE=src/lib/fixtures/loan-evidence-local.json npm run dev
 LOAN_EVIDENCE_FILE=src/lib/fixtures/loan-evidence-local.json npm run build
 ```
 
-When a matched pair of runs exists (the loans lane produces one in its rehearsal), replace the fixture with a real export. Without `LOAN_EVIDENCE_FILE`, the build reads `deployments/loan-evidence.json` when present and otherwise shows the not-run-yet state. The screen labels test assets, the mock price and accounts run by our team; it does not claim a real issuer, buyer or lender took part, or that an outside audit was done.
+When a matched pair of runs exists, replace the fixture with a real export. Without `LOAN_EVIDENCE_FILE`, the build reads `deployments/loan-evidence.json` when present and otherwise shows the not-run-yet state. The screen labels test assets, the mock price and accounts run by our team; it does not claim a real issuer, buyer or lender took part, or that an outside audit was done.

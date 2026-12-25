@@ -49,8 +49,9 @@ function parseOutcome(raw: unknown): PricePanelOutcome | null {
 }
 
 /**
- * Read the guarded price comparison file written by the price feed lane. A
- * missing or malformed file hides the panel instead of showing a partial one.
+ * Read the guarded price comparison file written by the gates test
+ * `side_by_side_plain_blend_and_covered_loan_events`. A missing or malformed
+ * file hides the panel instead of showing a partial one.
  */
 export function parsePricePanel(raw: unknown): PricePanelData | null {
   if (!isRecord(raw)) return null;
@@ -107,7 +108,7 @@ export function parsePricePanel(raw: unknown): PricePanelData | null {
 
 const modules = import.meta.glob("../feed/side-by-side.json", { eager: true });
 
-/** The panel stays hidden until the price feed lane's data file exists. */
+/** The panel stays hidden until the price feed's data file exists. */
 export function embeddedPricePanel(): PricePanelData | null {
   try {
     if (typeof __PRICE_PANEL_FIXTURE__ !== "undefined" && __PRICE_PANEL_FIXTURE__ !== null) {

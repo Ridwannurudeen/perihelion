@@ -2,7 +2,7 @@
 # Failure-path and resume test harness for scripts/demo-issuer.sh on an
 # isolated LOCAL network (container stellar-issuer-test, port 8061, state and
 # run records under $HOME/issuer-loans-test). It never touches the testnet
-# files, the scripted local rehearsal network, or another lane's container.
+# files, the scripted local rehearsal network, or another test's container.
 #
 # Cases: interruptions after confirmation checkpoints (Loan C open, freeze,
 # settle, Loan D settle), lost replies to a cancel and to both settles, an open
