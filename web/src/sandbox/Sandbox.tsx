@@ -793,6 +793,7 @@ function MainPage(props: {
     setFaucetIssue(null);
     setCostIssue(null);
     secondReadyRef.current = false;
+    closeAsked.current = false;
   };
 
   /** Forget this tab's run, but never delete keys that another tab has saved since. */

@@ -58,3 +58,30 @@ test("a second press while a step runs sends nothing twice", async ({ page, cont
   await expect(closer.getByRole("heading", { name: "You closed this loan" })).toBeVisible();
   expect(["start", "issuer", "settle"].map((step) => chain.countOf(step))).toEqual([1, 1, 1]);
 });
+
+test("a loan that somebody else closes later does not move the keyboard's place", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/try");
+  const press = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await press("Start two loans");
+  await press("Freeze the shares");
+  await press("Close both loans");
+  await expect(said(page)).toHaveText(/Perihelion: Closed\.$/);
+  await press("Start again");
+  await press("Start two loans");
+  await press("Freeze the shares");
+  await expect(said(page)).toHaveText("The shares are frozen. Try to close both loans.");
+  const details = page.locator("summary").last();
+  await details.focus();
+  chain.skip(70);
+  const second = [...chain.loans.values()].at(-1)!;
+  const closer = await context.newPage();
+  await closer.goto(`/try?close=${second.escrow}`);
+  await closer.getByRole("button", { name: "Close this loan", exact: true }).click();
+  await expect(closer.getByRole("heading", { name: "You closed this loan" })).toBeVisible();
+  await page.bringToFront();
+  await expect(said(page)).toHaveText(/Perihelion: Closed\.$/);
+  await expect(details).toBeFocused();
+});
