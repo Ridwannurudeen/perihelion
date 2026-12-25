@@ -271,6 +271,7 @@ describe("a network that forgets, refuses or answers with something else", () =>
       "Backstop debt",
       ...[ISSUER, DEMO, KEEPER, PAID].map((name) => `Run ${files[name].run}`),
     ]);
+    expect(told.map(({ reason }) => /\d+ of \d+/.exec(reason ?? "")?.[0])).toEqual(["1 of 1", "2 of 2", "35 of 35", "38 of 38", "16 of 16", "67 of 67"]);
     expect(told[2].reason).toBe("the balances of 35 of 35 transactions come from the saved receipts, which the RPC no longer keeps");
   });
 

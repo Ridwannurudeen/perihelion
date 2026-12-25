@@ -5,16 +5,19 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ReceiptBook } from "../src/receipt-book";
 import { demoFields } from "../src/recorded-fields";
 import { verifyRunRecord, type ArchivedReceipt, type RunRecord } from "../src/verify-demo";
-import { PAID_LOAN_NAMES, PaidRun, firstDifference, type QuoteLoansRecord } from "../src/verify-quote-loans";
+import { PAID_LOAN_NAMES, PaidRun, firstDifference, quotePageParts, type QuoteLoansRecord } from "../src/verify-quote-loans";
 
 /**
  * Two finished rehearsals on a private chain. In the paid run the freeze of the
  * third loan came too late, so that loan was made again, and the operator put
  * the price back by hand. The other run waited its day and paid the bidder out.
  */
-const fixture = JSON.parse(
+const { paidPart, ...fixture } = JSON.parse(
   gunzipSync(readFileSync(new URL("fixtures/finished-records.json.gz", import.meta.url))).toString("utf8"),
-) as Record<"paid" | "redemption", { record: any; receipts: Record<string, ArchivedReceipt> }>;
+) as Record<"paid" | "redemption", { record: any; receipts: Record<string, ArchivedReceipt> }> & {
+  /** What scripts/export_quote_loans.py writes for the paid run. */
+  paidPart: ReturnType<typeof quotePageParts>;
+};
 
 let record: any;
 let receipts: Map<string, ArchivedReceipt>;
@@ -58,6 +61,13 @@ describe("a finished paid run with a second try and a price set by hand", () => 
     expect(paid().readLoan("q3").failedAttempts).toMatchObject([{ attempt: 1, reason: "freeze_window_missed" }]);
     expect(record.txs.some(({ label }: { label: string }) => label.startsWith("price_by_hand_"))).toBe(true);
     expect(paid().readLoan("q2").priceChanges).toHaveLength(7);
+  });
+
+  it("gives the site the same loans as scripts/export_quote_loans.py", () => {
+    const run = paid();
+    const read = () => Object.fromEntries(PAID_LOAN_NAMES.map((name) => [name, run.readLoan(name)])) as Parameters<typeof quotePageParts>[1];
+    expect(quotePageParts(record, read(), "0.99415")).toEqual(paidPart);
+    expect(paidPart.quoteLoans.loans.frozen.failedAttempts).toHaveLength(1);
   });
 
   it("fails a first try with another reason, number or missing step", () => {
