@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { Plugin, Rolldown } from "vite";
 import {
   allRoutes,
@@ -58,14 +59,18 @@ function resolveOrigin(release: boolean): string | null {
   return parsed.origin;
 }
 
-/** What main.tsx loads for each page. /app opens either of two pages. */
+const practiceApp = existsSync(new URL("./src/app/market.testnet.json", import.meta.url));
+
+/** What main.tsx loads for each page. Other addresses of /app open other pages from the same file. */
 const PAGE_MODULES: Record<Route, string[][]> = {
   "/": [["src/Landing.tsx", "src/Site.tsx"]],
   "/try": [["src/sandbox/Sandbox.tsx", "src/Site.tsx", "src/sandbox/sandbox.css"]],
-  "/app": [
-    ["src/App.tsx", "src/styles.css"],
-    ["src/LoanEvidence.tsx", "src/styles.css"],
-  ],
+  "/app": practiceApp
+    ? [["src/app/PracticeApp.tsx", "src/app/client.ts", "src/Site.tsx", "src/app/app.css"]]
+    : [
+        ["src/App.tsx", "src/styles.css"],
+        ["src/LoanEvidence.tsx", "src/styles.css"],
+      ],
   "/how-it-works": [["src/pages/How.tsx", "src/Site.tsx"]],
   "/security": [["src/pages/Security.tsx", "src/Site.tsx"]],
   "/economics": [["src/pages/Economics.tsx", "src/Site.tsx"]],
@@ -151,7 +156,7 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
         }
         for (const path of paths) {
           // Without the practice market /app is the console.
-          const consoleOnly = path === "/app" && !options.sandbox;
+          const consoleOnly = path === "/app" && !options.sandbox && !practiceApp;
           const { title, description, image } = consoleOnly
             ? consoleMeta
             : metadata(path);

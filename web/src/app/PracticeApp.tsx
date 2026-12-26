@@ -200,8 +200,8 @@ function Welcome() {
         <p className="app-small">{text.START_NOTE}</p>
       </div>
       <figure className="app-example">
-        <LoanMap loan={EXAMPLE} viewer={{ me: "you", program: "program", now: 0 }} />
         <figcaption>{text.EXAMPLE_CAPTION}</figcaption>
+        <LoanMap loan={EXAMPLE} viewer={{ me: "you", program: "program", now: 0 }} />
       </figure>
     </header>
   );

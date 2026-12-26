@@ -77,7 +77,7 @@ describe("marketing skip link", () => {
     );
     expect(shown).toContain('href="/try"');
     expect(shown).toContain('<a class="launch" href="/app">Open app</a>');
-    expect(shown).toContain('<a href="/app">Borrow</a>');
+    expect(shown).toContain('<a href="/app">Open app</a>');
     const menu = shown.match(/<div id="menu"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
     expect(menu).not.toContain('href="/try"');
     expect(menu).toContain('href="/security#measured"');
@@ -109,7 +109,7 @@ describe("marketing skip link", () => {
       );
     const html = site("/app");
     expect(html).not.toContain('class="launch"');
-    expect(html).toContain('<a href="/app" aria-current="page">Borrow</a>');
+    expect(html).toContain('<a href="/app" aria-current="page">Open app</a>');
     expect(html).toContain('<a href="/app?network=testnet">Loan console</a>');
     expect(html).not.toContain('class="reader"');
     expect((html.match(/id="content"/g) ?? []).length).toBe(1);

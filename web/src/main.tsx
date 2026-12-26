@@ -10,7 +10,7 @@ import {
 } from "./routes";
 import { sandboxAvailable } from "./lib/site-features";
 import { configuredOrigin } from "./lib/canonical";
-import { loadChain, loadDrill, opensPracticeApp } from "./app/available";
+import { loadChain, loadDrill, opensPracticeApp, practiceAppHere } from "./app/available";
 import "./fonts.css";
 import "./motion.css";
 import { installMotion } from "./motion";
@@ -51,12 +51,13 @@ if (!container) {
 }
 
 const route = resolveRoute(location, sandboxAvailable());
+const appReady = practiceAppHere || sandboxAvailable();
 const loanEvidencePage =
   route === "/app" && new URLSearchParams(location.search).has("loan");
 const consolePage =
   route === "/app" &&
   !loanEvidencePage &&
-  opensConsole(location, sandboxAvailable());
+  opensConsole(location, appReady);
 const appMeta = loanEvidencePage
   ? loanEvidenceMeta
   : consolePage

@@ -438,6 +438,7 @@ export const done = {
   repay: "Repaid and closed.",
   collectShares: "Your shares are back in your account.",
   close: "The locked cash paid.",
+  closeKept: (loan: string) => `The locked cash paid. You keep the ${loan} test dollars.`,
   closeOther: "You closed it. You paid nothing.",
   freeze: "The shares are frozen.",
   unfreeze: "The freeze is lifted.",

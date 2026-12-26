@@ -7,10 +7,12 @@ import { Icon } from "./icons";
 import { useMarket, type Busy, type Tab } from "./market";
 import {
   clockTime,
+  dollars,
   loanCard,
   mapOf,
   money,
   otherSide,
+  roleIn,
   tidied,
   type Button as LoanButton,
   type LoanAction,
@@ -385,10 +387,15 @@ export const entriesOf = (history: HistoryEntry[] | null, loan: Loan) =>
 export function useLoanAction() {
   const { chain, run, viewer } = useMarket();
   return (action: LoanAction, loan: Loan) => {
-    const stranger = loan.borrower !== viewer.me && loan.backer !== viewer.me;
+    const role = roleIn(loan, viewer.me);
+    const closed = {
+      borrower: text.done.closeKept(dollars(loan.loan)),
+      backer: text.done.close,
+      other: text.done.closeOther,
+    };
     const steps: Record<LoanAction, [() => ReturnType<typeof chain.repay>, string]> = {
       repay: [() => chain.repay(loan), text.done.repay],
-      close: [() => chain.close(loan), stranger ? text.done.closeOther : text.done.close],
+      close: [() => chain.close(loan), closed[role]],
       freeze: [() => chain.freeze(loan), text.done.freeze],
       unfreeze: [() => chain.unfreeze(loan), text.done.unfreeze],
       takeBack: [() => chain.takeBack(loan), text.done.takeBack],

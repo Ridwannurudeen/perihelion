@@ -957,6 +957,7 @@ body:has(.app) .mast {
 
 .app-vault > p {
   grid-column: 1 / -1;
+  justify-self: center;
   color: inherit;
   font-size: 0.85rem;
   text-align: center;
@@ -1039,6 +1040,13 @@ body:has(.app) .mast {
   stroke-linecap: round;
   stroke-width: 1.3;
   opacity: 0.3;
+}
+
+/* The crystal's lines stop before they reach any words. */
+.app-map[data-cold] :is(.app-map-who, .app-flow span, .app-vault > p) {
+  width: fit-content;
+  background: #12365f;
+  box-shadow: 0 0 5px 5px #12365f;
 }
 
 .app-map[data-cold] .app-flow {
