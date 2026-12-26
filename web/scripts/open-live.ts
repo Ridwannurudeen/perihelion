@@ -24,6 +24,7 @@ type FailureKind = import("../src/app/chain-types.ts").FailureKind;
 type Loan = import("../src/app/chain-types.ts").Loan;
 type Result<T> = import("../src/app/chain-types.ts").Result<T>;
 type Snapshot = import("../src/app/chain-types.ts").Snapshot;
+type WalletPort = import("../src/app/signer.ts").WalletPort;
 type StorageLike = import("../src/sandbox/keys.ts").StorageLike;
 type SendTransport = import("../src/sandbox/send.ts").SendTransport;
 
@@ -62,6 +63,7 @@ async function load<T>(path: string): Promise<T> {
 }
 const { createAppChain, parseAppMarket } = await load<ClientModule>("../src/app/client.ts");
 const { rpcTransport } = await load<SendModule>("../src/sandbox/send.ts");
+const { Keypair, TransactionBuilder } = await import("@stellar/stellar-sdk");
 const { Server } = (await import("@stellar/stellar-sdk/rpc")) as RpcModule;
 
 const parsed = parseAppMarket(JSON.parse(readFileSync(resolve(marketFile), "utf8")));
@@ -94,6 +96,27 @@ function memory(): StorageLike {
     key: (index) => [...data.keys()][index] ?? null,
     get length() {
       return data.size;
+    },
+  };
+}
+
+/** Stands in for Freighter: an account of its own that signs whatever it is asked to. */
+function standInWallet(): WalletPort {
+  const keypair = Keypair.random();
+  const address = keypair.publicKey();
+  return {
+    installed: async () => true,
+    request: async () => address,
+    status: async () => ({
+      address,
+      networkPassphrase: market.networkPassphrase,
+      network: market.network,
+      error: null,
+    }),
+    sign: async (_, passphrase, envelope) => {
+      const tx = TransactionBuilder.fromXDR(envelope, passphrase);
+      tx.sign(keypair);
+      return tx.toXDR();
     },
   };
 }
@@ -425,6 +448,26 @@ const flows: Record<string, (flow: string) => Promise<void>> = {
     await pia.does("takes out the rest", (chain) => chain.takeOut("all"));
     await pia.sees("nothing lent", ({ account }) => account!.lent === 0n);
     await pia.holds("the cash back", (cash) => cash >= GIVEN - 5n);
+  },
+
+  "a wallet, no faucet yet": async (flow) => {
+    const pat = await new Person(flow, "Pat").start();
+    await pat.does("posts an ask", (chain) => chain.ask(SHARES, LOAN, HOUR, UNIT));
+    const rae = new Person(flow, "Rae");
+    rae.chain = createAppChain(market, { storage: rae.storage, wallet: standInWallet() });
+    rae.address = await rae.does("connects a wallet", (chain) => chain.connectFreighter());
+    const ask = await rae.asked(pat);
+    const none = "not-enough";
+    await rae.isRefused("borrows with no test money", none, (chain) => chain.borrow(SHARES, LOAN, HOUR));
+    await rae.isRefused("asks with none", none, (chain) => chain.ask(SHARES, LOAN, HOUR, UNIT));
+    await rae.isRefused("backs with none", none, (chain) => chain.back(ask));
+    await rae.isRefused("funds our program with none", none, (chain) => chain.fundProgramLoan(SHARES, LOAN, HOUR));
+    await rae.does("gets test money", (chain) => chain.faucet());
+    const escrow = await rae.does("borrows from our program", (chain) => chain.borrow(SHARES, LOAN, HOUR));
+    const loan = await rae.loan(escrow, "an open loan", isOpen);
+    await rae.does("repays", (chain) => chain.repay(loan));
+    await rae.holds("all the shares", (_, shares) => shares === GIVEN);
+    await pat.does("takes the ask down", (chain) => chain.cancelAsk());
   },
 
   "a lost transaction": async (flow) => {

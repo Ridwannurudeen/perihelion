@@ -79,6 +79,25 @@ describe("what a refusal means", () => {
     expect(step.whenLentOut!().whenLentOut).toBeUndefined();
   });
 
+  it("knows a token's and the pool's numbers when the node does not say who refused", () => {
+    const alone = (code: number) => ({ code, contract: null, message: "" });
+    const step = actions.borrow(ME, 10n, 8n, 300);
+    expect(step.explain(alone(13)).detail).toBe("Get test money first.");
+    expect(step.explain(alone(1207))).toBe(LENT_OUT);
+    expect(step.explain(alone(5)).kind).toBe("ask-taken");
+    expect(actions.collectBacking(quoted).explain(alone(11)).kind).toBe("not-due");
+  });
+
+  it("sends an account the faucet never filled there first", () => {
+    const refusal = { code: 13, contract: market.contracts.share, message: "" };
+    const nothing = { kind: "not-enough", detail: "Get test money first." };
+    expect(actions.ask(ME, 10n, 8n, 300, 1n).explain(refusal)).toEqual(nothing);
+    expect(actions.borrow(ME, 10n, 8n, 300).explain(refusal)).toEqual(nothing);
+    const cash = { ...refusal, contract: market.contracts.cash };
+    expect(actions.back(ME, ASK).explain(cash)).toEqual(nothing);
+    expect(actions.fundProgramLoan(ME, 10n, 8n, 300).explain(cash)).toEqual(nothing);
+  });
+
   it("says when a borrower no longer holds the shares", () => {
     const { detail } = actions.back(ME, ASK).explain({ code: 39, contract: DESK, message: "" });
     expect(detail).toBe("The borrower no longer holds the shares this ask promised.");
