@@ -104,4 +104,12 @@ describe("the transaction list", () => {
       ]).map((entry) => entry.hash),
     ).toEqual(["a", "b", "d", "c", "e"]);
   });
+
+  it("calls the close a repay only when the borrower repaid", () => {
+    const events: VisitorEvent[] = [{ kind: "covered_closed", ledger: 20, txHash: "c" }];
+    const label = (repaid: boolean | null) => transactionList(events, [], repaid)[0]!.label;
+    expect(label(true)).toBe("Repay the covered loan");
+    expect(label(false)).toBe("Close the covered loan");
+    expect(label(null)).toBe("Close the covered loan");
+  });
 });
