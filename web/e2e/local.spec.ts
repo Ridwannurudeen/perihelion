@@ -865,33 +865,43 @@ test("accepted max top-up stays fixed across two successive estimate changes", a
       .toBe(true);
     return found;
   };
+  // Interest moves the estimate by 0.0000001 every few seconds, so a newer one
+  // can appear right after a click. Accept until no newer estimate is waiting.
+  const acceptEstimate = async (): Promise<string> => {
+    const notice = settleCard.locator(".estimate-update strong");
+    let accepted = "";
+    await expect(async () => {
+      accepted = stripUsdc(await notice.innerText({ timeout: 1000 }));
+      await settleCard
+        .getByRole("button", {
+          name: `Use updated estimate (${accepted} USDC)`,
+          exact: true,
+        })
+        .click({ timeout: 1000 });
+      await expect(topupField).toHaveValue(accepted, { timeout: 1000 });
+      await expect(notice).toHaveCount(0, { timeout: 1000 });
+    }).toPass({ timeout: 15_000 });
+    return accepted;
+  };
 
   await expect(topupField).toBeVisible({ timeout: 30_000 });
   await topupField.fill("1");
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(topupField).toHaveValue("1");
   await expect(settleCard.locator(".estimate-update")).toBeVisible();
-  await settleCard
-    .getByRole("button", { name: /Use updated estimate/ })
-    .click();
-  await expect(topupField).not.toHaveValue("1");
-  const acceptedFirst = await topupField.inputValue();
-  await expect(settleCard.locator(".estimate-update")).toHaveCount(0);
+  const acceptedFirst = await acceptEstimate();
+  expect(acceptedFirst).not.toBe("1");
 
   transferUsdcFromWhale(loan, 50_000n);
   const estimateSecond = await readChangedEstimate(acceptedFirst);
   expect(estimateSecond).not.toBe(acceptedFirst);
   await expect(topupField).toHaveValue(acceptedFirst);
-  await settleCard
-    .getByRole("button", { name: /Use updated estimate/ })
-    .click();
-  await expect(topupField).toHaveValue(estimateSecond);
-  await expect(settleCard.locator(".estimate-update")).toHaveCount(0);
+  const acceptedSecond = await acceptEstimate();
 
   transferUsdcFromWhale(loan, 40_000n);
-  const estimateThird = await readChangedEstimate(estimateSecond);
-  expect(estimateThird).not.toBe(estimateSecond);
-  await expect(topupField).toHaveValue(estimateSecond);
+  const estimateThird = await readChangedEstimate(acceptedSecond);
+  expect(estimateThird).not.toBe(acceptedSecond);
+  await expect(topupField).toHaveValue(acceptedSecond);
 
   const receipt = await clickAndWaitReceipt(
     page,
