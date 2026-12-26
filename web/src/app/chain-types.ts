@@ -70,7 +70,11 @@ export interface Snapshot {
   mine: Loan[];
   asks: Ask[];
   recent: Loan[];
+  /** Parts that could not be read this time and show the last known value, or nothing yet. Absent when all were read. */
+  stale?: SnapshotPart[];
 }
+
+export type SnapshotPart = "limits" | "pool" | "account" | "mine" | "asks" | "recent";
 
 export interface HistoryEntry {
   hash: string;
@@ -82,6 +86,10 @@ export interface HistoryEntry {
 
 export type FailureKind =
   | "wallet-refused"
+  /** The wallet is installed but gave no account: it is locked, or on another account. */
+  | "wallet-locked"
+  /** No wallet extension answered in this browser. */
+  | "wallet-missing"
   | "wrong-network"
   | "offline"
   | "unknown-result"
