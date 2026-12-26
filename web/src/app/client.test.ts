@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import { Keypair } from "@stellar/stellar-sdk";
+import type { Server } from "@stellar/stellar-sdk/rpc";
+import { LOCAL_PASSPHRASE } from "../sandbox/market";
+import { memoryStorage } from "../sandbox/test-support";
+import type { AppChainDeps } from "./client";
+import { createAppChain } from "./client";
+import type { WalletPort } from "./signer";
+import { appMarket, FakeNetwork } from "./test-support";
+
+const market = appMarket();
+const HOLDER = Keypair.random().publicKey();
+
+function setup(deps: AppChainDeps = {}) {
+  const network = new FakeNetwork();
+  const storage = memoryStorage();
+  const asked: string[] = [];
+  const base: AppChainDeps = {
+    storage,
+    server: {
+      ...network.server,
+      getLedgerEntries: async () => ({ entries: [], latestLedger: network.ledger }),
+    } as unknown as Server,
+    transport: network.transport,
+    fetchImpl: (async (input: string | URL | Request) => {
+      asked.push(String(input));
+      return String(input).includes("/accounts/")
+        ? new Response("", { status: 404 })
+        : network.fetchImpl(input);
+    }) as typeof fetch,
+    sleep: network.sleep,
+    random: () => 0,
+    ...deps,
+  };
+  return { network, storage, asked, open: () => createAppChain(market, base) };
+}
+
+const wallet = (overrides: Partial<WalletPort> = {}): WalletPort => ({
+  installed: async () => true,
+  request: async () => HOLDER,
+  status: async () => ({
+    address: HOLDER,
+    networkPassphrase: market.networkPassphrase,
+    network: "TESTNET",
+    error: null,
+  }),
+  sign: async () => Promise.reject(new Error("User declined")),
+  ...overrides,
+});
+
+describe("the app's chain", () => {
+  it("does nothing without an account", async () => {
+    const { open, network } = setup();
+    const chain = open();
+    expect(chain.kind).toBeNull();
+    expect(await chain.faucet()).toMatchObject({ ok: false, kind: "refused" });
+    expect(await chain.history()).toEqual([]);
+    expect(network.simulated).toEqual([]);
+  });
+
+  it("makes a test account, fills it, and is still that account after a reload", async () => {
+    const funded = setup();
+    funded.network.fetchImpl = (async () => new Response("{}", { status: 200 })) as never;
+    const chain = funded.open();
+    const steps: number[] = [];
+    const started = await chain.startTestAccount((step) => steps.push(step));
+    expect(started).toMatchObject({ ok: true, hash: funded.network.done[0] });
+    expect(steps).toEqual([1, 2]);
+    expect(chain.kind).toBe("test-account");
+    const again = funded.open();
+    expect(again.kind).toBe("test-account");
+    const second = await again.startTestAccount(() => undefined);
+    expect(second.ok && started.ok && second.value === started.value).toBe(true);
+    chain.forget();
+    expect(chain.kind).toBeNull();
+    expect(funded.open().kind).toBeNull();
+  });
+
+  it("sends the key nowhere", async () => {
+    const { open, storage, asked, network } = setup();
+    network.fetchImpl = (async () => new Response("{}", { status: 200 })) as never;
+    await open().startTestAccount(() => undefined);
+    const secret = Object.values(storage.dump()).find((value) => /^S[A-Z2-7]{55}$/.test(value));
+    expect(secret).toBeDefined();
+    expect(asked.join()).not.toContain(secret);
+    expect(
+      Object.entries(storage.dump()).filter(([, value]) => value.includes(secret!)),
+    ).toHaveLength(1);
+  });
+
+  it("connects a wallet, keeps it across a reload and passes a refusal on", async () => {
+    const { open, network } = setup({ wallet: wallet() });
+    network.fetchImpl = (async () => new Response("{}", { status: 200 })) as never;
+    expect(await open().connectFreighter()).toEqual({ ok: true, hash: "", value: HOLDER });
+    const chain = open();
+    expect(chain.kind).toBe("freighter");
+    expect(await chain.faucet()).toMatchObject({ ok: false, kind: "wallet-refused" });
+    expect(network.offers).toEqual([]);
+  });
+
+  it("connects nothing on the wrong network", async () => {
+    const { open } = setup({
+      wallet: wallet({
+        status: async () => ({
+          address: HOLDER,
+          networkPassphrase: LOCAL_PASSPHRASE,
+          network: "STANDALONE",
+          error: null,
+        }),
+      }),
+    });
+    const chain = open();
+    expect(await chain.connectFreighter()).toMatchObject({ ok: false, kind: "wrong-network" });
+    expect(chain.kind).toBeNull();
+  });
+});

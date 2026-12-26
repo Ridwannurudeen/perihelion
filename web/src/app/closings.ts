@@ -1,0 +1,200 @@
+/**
+ * How a closed loan ended, read from the transaction that closed it. The
+ * escrow itself says only "settled", and once both sides have collected, its
+ * balances say nothing either. A closing never changes, so each is read once.
+ */
+
+import { Address as ScAddress, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { Api, type Server } from "@stellar/stellar-sdk/rpc";
+import type { StorageLike } from "../sandbox/keys";
+import type { Address, Ending } from "./chain-types";
+import { APP_STORAGE_PREFIX } from "./signer";
+
+export interface Closing {
+  ending: Exclude<Ending, null>;
+  /** What the pool received for the debt. */
+  paid: bigint;
+}
+
+export interface ClosingLoan {
+  escrow: Address;
+  /** The buyer of the escrow: the paid buyer contract, or the backer of a program loan. */
+  buyer: Address;
+  reserve: bigint;
+  /** The loan did not close before this time. */
+  notBefore: number;
+}
+
+export type ClosingServer = Pick<Server, "getHealth" | "getEvents" | "getTransaction">;
+
+/** Transactions opened for one page read; the rest follow on the next one. */
+const MAX_PER_READ = 10;
+const MAX_PAGES = 40;
+/** Shorter than a real ledger, so that an estimate lands early rather than late. */
+const SHORT_LEDGER_SECONDS = 4;
+
+function topicText(topic: xdr.ScVal | undefined): string | null {
+  if (!topic) return null;
+  try {
+    const value = scValToNative(topic) as unknown;
+    return typeof value === "string" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function transferAmount(data: xdr.ScVal): bigint {
+  const value = scValToNative(data) as unknown;
+  if (typeof value === "bigint") return value;
+  const amount = (value as { amount?: unknown } | null)?.amount;
+  if (typeof amount !== "bigint") throw new Error("A transfer has no readable amount.");
+  return amount;
+}
+
+/**
+ * `repay` hands the whole locked cash back in the same transaction. `settle`
+ * never does: it leaves what the debt did not use in the escrow.
+ */
+export function closingFrom(
+  events: readonly xdr.ContractEvent[],
+  loan: ClosingLoan,
+  cashId: Address,
+  poolId: Address,
+): Closing {
+  let paid = 0n;
+  let returned = false;
+  for (const event of events) {
+    const id = event.contractId();
+    if (!id) continue;
+    const contract = ScAddress.fromScAddress(
+      xdr.ScAddress.scAddressTypeContract(id),
+    ).toString();
+    const body = event.body().v0();
+    const topics = body.topics();
+    const name = topicText(topics[0]);
+    if (contract === loan.escrow && name === "cash_held") returned = true;
+    if (contract !== cashId || name !== "transfer") continue;
+    const from = topicText(topics[1]);
+    const to = topicText(topics[2]);
+    const amount = transferAmount(body.data());
+    if (from === loan.escrow && to === poolId) paid += amount;
+    if (from === poolId && to === loan.escrow) paid -= amount;
+    if (from === loan.escrow && to === loan.buyer && amount === loan.reserve) returned = true;
+  }
+  return { ending: returned ? "repaid" : "paid-by-cash", paid };
+}
+
+export class Closings {
+  private readonly server: ClosingServer;
+  private readonly storage: StorageLike;
+  private readonly key: string;
+  private readonly cashId: Address;
+  private readonly poolId: Address;
+  private readonly deployedLedger: number;
+  private readonly known = new Map<Address, Closing>();
+  /** Closing transactions seen in the events, by escrow. */
+  private readonly hashes = new Map<Address, string>();
+  private scannedFrom = Number.POSITIVE_INFINITY;
+  private cursor: string | null = null;
+
+  constructor(options: {
+    server: ClosingServer;
+    storage: StorageLike;
+    scope: string;
+    cashId: Address;
+    poolId: Address;
+    deployedLedger: number;
+  }) {
+    this.server = options.server;
+    this.storage = options.storage;
+    this.key = `${APP_STORAGE_PREFIX}${options.scope}.closings`;
+    this.cashId = options.cashId;
+    this.poolId = options.poolId;
+    this.deployedLedger = options.deployedLedger;
+    this.restore();
+  }
+
+  get(escrow: Address): Closing | null {
+    return this.known.get(escrow) ?? null;
+  }
+
+  /** Look for the closings of these loans, most wanted first. */
+  async learn(loans: readonly ClosingLoan[], now: number): Promise<void> {
+    const wanted = loans.filter(({ escrow }) => !this.known.has(escrow));
+    if (wanted.length === 0) return;
+    if (wanted.some(({ escrow }) => !this.hashes.has(escrow))) await this.scan(wanted, now);
+    const found = wanted.filter(({ escrow }) => this.hashes.has(escrow)).slice(0, MAX_PER_READ);
+    await Promise.all(
+      found.map(async (loan) => {
+        const tx = await this.server.getTransaction(this.hashes.get(loan.escrow)!);
+        if (tx.status !== Api.GetTransactionStatus.SUCCESS) return;
+        const events = tx.events.contractEventsXdr.flat();
+        this.known.set(loan.escrow, closingFrom(events, loan, this.cashId, this.poolId));
+      }),
+    );
+    this.save();
+  }
+
+  /**
+   * Read the market's "loan settled" events, on from where the last read
+   * ended. One request covers about 10,000 ledgers, so an empty page is not
+   * the end.
+   */
+  private async scan(wanted: readonly ClosingLoan[], now: number): Promise<void> {
+    const health = await this.server.getHealth();
+    const oldestClose = Math.min(...wanted.map(({ notBefore }) => notBefore));
+    const estimate =
+      health.latestLedger - Math.ceil(Math.max(0, now - oldestClose) / SHORT_LEDGER_SECONDS);
+    const start = Math.max(health.oldestLedger, this.deployedLedger, estimate);
+    if (start < this.scannedFrom) {
+      this.scannedFrom = start;
+      this.cursor = null;
+    }
+    const filters: Parameters<Server["getEvents"]>[0]["filters"] = [
+      {
+        type: "contract",
+        topics: [[xdr.ScVal.scvSymbol("loan_settled").toXDR("base64"), "*"]],
+      },
+    ];
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const read = await this.server.getEvents(
+        this.cursor === null
+          ? { startLedger: start, filters, limit: 100 }
+          : { cursor: this.cursor, filters, limit: 100 },
+      );
+      for (const event of read.events) {
+        if (event.contractId) this.hashes.set(event.contractId.contractId(), event.txHash);
+      }
+      if (read.cursor === "" || read.cursor === this.cursor) return;
+      this.cursor = read.cursor;
+      const at = /^(\d+)-/.exec(read.cursor);
+      if (read.events.length < 100 && (!at || Number(BigInt(at[1]!) >> 32n) >= health.latestLedger)) {
+        return;
+      }
+    }
+  }
+
+  private restore(): void {
+    try {
+      const saved = JSON.parse(this.storage.getItem(this.key) ?? "[]") as [
+        Address,
+        Closing["ending"],
+        string,
+      ][];
+      for (const [escrow, ending, paid] of saved) {
+        this.known.set(escrow, { ending, paid: BigInt(paid) });
+      }
+    } catch {
+      // Unreadable: the closings are read from the chain again.
+    }
+  }
+
+  private save(): void {
+    const list = [...this.known].map(([escrow, { ending, paid }]) => [escrow, ending, String(paid)]);
+    try {
+      this.storage.setItem(this.key, JSON.stringify(list.slice(-200)));
+    } catch {
+      // Kept in memory for this page only.
+    }
+  }
+}

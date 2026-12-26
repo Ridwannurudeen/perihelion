@@ -104,12 +104,21 @@ export type Result<T = null> =
   | { ok: true; hash: string; value: T }
   | { ok: false; kind: FailureKind; hash: string | null; detail: string };
 
+/** Where a pressed button is. The same envelope is offered again silently; only a fresh one is a new `attempt`. */
+export interface Progress {
+  phase: "preparing" | "signing" | "sent";
+  /** 1 for the first transaction. 2 and up when the network never took the one before. */
+  attempt: number;
+}
+
 /** Everything a screen may ask of the chain. The fake and the real client both implement it. */
 export interface AppChain {
   kind: "test-account" | "freighter" | null;
   startTestAccount(onStep: (step: 1 | 2) => void): Promise<Result<Address>>;
   connectFreighter(): Promise<Result<Address>>;
   forget(): void;
+  /** Called at each step of every signed call, until the returned function is called. */
+  onProgress?(listener: (progress: Progress) => void): () => void;
   read(): Promise<Snapshot>;
   history(): Promise<HistoryEntry[]>;
   faucet(): Promise<Result>;
