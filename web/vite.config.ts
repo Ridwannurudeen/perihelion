@@ -69,6 +69,8 @@ const DEPLOYMENT_ROUTES: Record<string, string> = {
   ),
   // The sandbox has its own contracts; the release check reads them here.
   "/deployments/sandbox.json": sandboxPath("market.testnet.json"),
+  // The record of the app's two practice markets, for the same check.
+  "/deployments/open.json": deploymentPath("open.json"),
 };
 
 function readDeployment(route: string): Buffer | null {

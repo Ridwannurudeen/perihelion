@@ -568,6 +568,21 @@ test("fails a sandbox market file without its page, and the page without its fil
   );
 });
 
+test("accepts the practice markets' contracts and transactions only when their record is served", async () => {
+  const openId = `C${"E".repeat(55)}`;
+  const hash = "5e".repeat(32);
+  const appJs = `${defaultAppJs()}\nconst practice = ["${openId}", "${hash}"];\n`;
+  const body = JSON.stringify({
+    schemaVersion: 1,
+    markets: { open: { network: "testnet", contracts: { desk: openId }, transactions: { ask: hash } } },
+  });
+  const record = { body, type: "application/json; charset=utf-8" };
+  assert.deepEqual((await run({ appJs, extraFiles: { "/deployments/open.json": record } })).failures, []);
+  const without = await run({ appJs });
+  assertFailure(without, new RegExp(`contract id ${openId}`));
+  assertFailure(without, new RegExp(`transaction hash ${hash}`));
+});
+
 test("fails when the served sandbox market is not byte for byte the build file", async () => {
   const dist = mkdtempSync(path.join(tmpdir(), "check-site-dist-"));
   try {
