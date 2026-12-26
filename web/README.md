@@ -30,13 +30,18 @@ table shows Loan A and Loan B side by side, driven only by the generated
 `deployments/evidence.json` read at build time. Until that file exists every
 observed result is pending; no dates, values or transaction links are invented.
 The home page switches its “What is real today” text from the same evidence.
-`/app` adds a guided participant checklist (funding, trustlines, issuer
+`/app` is the borrow page when the build has the practice market: one practice
+loan against test fund shares, with no wallet, on the same market and saved
+test account as `/try`. The full loan console is at `/app?view=console`; every
+older `/app` address with `network=` or a hash such as `#title` still opens it,
+and a build without the practice market opens it at plain `/app`. The console
+has a guided participant checklist (funding, trustlines, issuer
 approvals, buyer and borrower signatures, escrow approval, draw and exit) and
 the 20/20/17 demonstration preset.
 
-The app header has a Connect wallet control: it connects Freighter for the active role in the console, or in preview mode shows the connected address's live XLM, GATED, USDC and NOTE reads with Friendbot funding and no contract transactions.
+The console header has a Connect wallet control: it connects Freighter for the active role in the console, or in preview mode shows the connected address's live XLM, GATED, USDC and NOTE reads with Friendbot funding and no contract transactions.
 
-## Run it (inside WSL)
+## Run it (Node 24)
 
 ```bash
 cd web
@@ -144,7 +149,7 @@ location / { try_files $uri $uri/index.html =404; }
 }
 ```
 
-After applying it, check `/`, `/app`, `/app?network=testnet`, and `/nope`
+After applying it, check `/`, `/app`, `/app?view=console`, and `/nope`
 (404), and confirm all five security headers with `curl -I`.
 
 Build and deploy the release with
@@ -167,7 +172,7 @@ nginx container. The coordinator checklist is in `scripts/release/README.md`.
 
 Always rebuild the site after changing `deployments/testnet.json`,
 `deployments/fresh.json`, `deployments/evidence.json` or
-`deployments/title-history.json`. `/app` and
+`deployments/title-history.json`. The console at `/app?view=console` and
 `/docs` read the deployment JSON at run time, but the live proof transactions,
 the home page evidence state and the embedded title history are fixed at build
 time. Replacing only the JSON on the server leaves the proof and home page on
@@ -783,7 +788,7 @@ send; if a transaction reaches the chain and fails, its real hash is linked.
 
 ## Stranger tries (the claim, tested live)
 
-"Try to take the shares" on `/app` needs no key and no funding. It simulates
+"Try to take the shares" on `/app?view=console` needs no key and no funding. It simulates
 three calls on the live contracts for a random address whose key is thrown
 away, and signs and sends nothing (`src/lib/stranger-tries.ts`). Only these
 codes count as a refusal; any other answer, or none, shows as "No result":

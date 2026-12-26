@@ -54,6 +54,7 @@ import {
   parseSeatNative,
   readFreezeEvidence,
   readSandboxState,
+  repaidFromCash,
   type CoveredLoanView,
   type DirectLoanView,
   type FreezeEvidence,
@@ -1108,6 +1109,62 @@ export async function settleCoveredAction(
   try {
     const loan = await resolved.reader.coveredLoan(params.escrowId);
     if (loan.status === "Settled" && outcome.hash) {
+      return {
+        status: "ok",
+        hash: outcome.hash,
+        ledger: null,
+        result: undefined,
+        confirmedByChainRead: true,
+        message: "Confirmed by a fresh chain read.",
+      };
+    }
+  } catch {
+    return { status: "network", message: NETWORK_DOWN };
+  }
+  return outcome;
+}
+
+/** More than the debt can grow to. The loan's contract refunds the rest in the same transaction. */
+const REPAY_MAX_AMOUNT = 1_000_0000000n;
+
+/** Repay the covered loan as its borrower. Works at any time while it is open, frozen or not. */
+export async function repayCoveredAction(
+  runtime: SandboxRuntime,
+  params: { escrowId: string; borrower: { address: string; secret: string } },
+): Promise<ActionOutcome<null>> {
+  const resolved = resolveRuntime(runtime);
+  const escrow = new EscrowClient(
+    sandboxClientOptions(resolved.market, params.escrowId),
+  );
+  const readState = async (): Promise<string> => {
+    const [loan, share] = await Promise.all([
+      resolved.reader.coveredLoan(params.escrowId),
+      resolved.reader.shareState(params.escrowId),
+    ]);
+    return JSON.stringify({
+      status: loan.status,
+      maturity: loan.maturity,
+      authorized: share.authorized,
+      balance: share.balance.toString(),
+    });
+  };
+  const outcome = await invokeAction<null>({
+    runtime,
+    spec: escrow.spec,
+    contractId: params.escrowId,
+    method: "repay",
+    args: { max_amount: REPAY_MAX_AMOUNT },
+    signer: params.borrower,
+    label: "repay",
+    readState,
+    feeKind: "visitor",
+  });
+  if (outcome.status !== "pending") return outcome;
+  try {
+    const loan = await resolved.reader.coveredLoan(params.escrowId);
+    // Someone else can close a due loan first, so a settled loan alone proves nothing.
+    const buyerCash = (await resolved.reader.cashBalance?.(loan.buyer)) ?? null;
+    if (repaidFromCash(loan, buyerCash, null) && outcome.hash) {
       return {
         status: "ok",
         hash: outcome.hash,

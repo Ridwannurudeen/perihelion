@@ -1,9 +1,11 @@
 import { StrictMode, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  consoleMeta,
   documentTitle,
   loanEvidenceMeta,
   metadata,
+  opensConsole,
   resolveRoute,
 } from "./routes";
 import { sandboxAvailable } from "./lib/site-features";
@@ -50,6 +52,15 @@ if (!container) {
 const route = resolveRoute(location, sandboxAvailable());
 const loanEvidencePage =
   route === "/app" && new URLSearchParams(location.search).has("loan");
+const consolePage =
+  route === "/app" &&
+  !loanEvidencePage &&
+  opensConsole(location, sandboxAvailable());
+const appMeta = loanEvidencePage
+  ? loanEvidenceMeta
+  : consolePage
+    ? consoleMeta
+    : null;
 if (location.pathname === "/") {
   if (route === "/app")
     history.replaceState(null, "", "/app" + location.search + location.hash);
@@ -59,15 +70,15 @@ if (location.pathname === "/") {
         location.replace("/app" + location.search + location.hash);
     });
 }
+if (route === "/app" && !appMeta)
+  window.addEventListener("hashchange", () => {
+    if (opensConsole(location, true)) location.reload();
+  });
 
-document.title = loanEvidencePage
-  ? loanEvidenceMeta.title
-  : documentTitle(route);
+document.title = appMeta?.title ?? documentTitle(route);
 
 if (route) {
-  const { description, image } = loanEvidencePage
-    ? loanEvidenceMeta
-    : metadata(route);
+  const { description, image } = appMeta ?? metadata(route);
   const meta =
     document.querySelector<HTMLMetaElement>('meta[name="description"]') ??
     document.createElement("meta");
@@ -114,17 +125,17 @@ if (route) {
 }
 
 async function loadPage() {
-  if (route === "/app") {
-    if (new URLSearchParams(location.search).has("loan")) {
-      await import("./styles.css");
-      const { default: LoanEvidencePage } = await import("./LoanEvidence");
-      return <LoanEvidencePage />;
-    }
+  if (loanEvidencePage) {
+    await import("./styles.css");
+    const { default: LoanEvidencePage } = await import("./LoanEvidence");
+    return <LoanEvidencePage />;
+  }
+  if (consolePage) {
     const { default: App } = await loadConsole();
     return <App />;
   }
-  // Builds without a sandbox market leave this page out of the bundle.
-  if (__SANDBOX_AVAILABLE__ && route === "/try") {
+  // Builds without a sandbox market leave these pages out of the bundle.
+  if (__SANDBOX_AVAILABLE__ && (route === "/try" || route === "/app")) {
     // Install Buffer before evaluating the generated Stellar bindings.
     const { Buffer } = await import("buffer");
     (window as Window & { Buffer?: typeof Buffer }).Buffer ??= Buffer;
@@ -135,7 +146,7 @@ async function loadPage() {
     ]);
     return (
       <Site route={route}>
-        <Sandbox />
+        <Sandbox face={route === "/app" ? "borrower" : "issuer"} />
       </Site>
     );
   }

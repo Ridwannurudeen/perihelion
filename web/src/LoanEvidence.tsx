@@ -33,6 +33,7 @@ import {
   type StepKind,
   type TokenUnit,
 } from "./lib/loan-evidence";
+import { sandboxAvailable } from "./lib/site-features";
 
 const TAB_ORDER: readonly LoanEnding[] = [
   "frozen",
@@ -997,7 +998,7 @@ export default function LoanEvidencePage({
             Docs
           </a>
           <a className="btn btn-small btn-header" href="/app">
-            Loan console
+            {sandboxAvailable() ? "Borrow test dollars" : "Loan console"}
           </a>
         </div>
       </div>

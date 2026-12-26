@@ -282,9 +282,10 @@ export default function Landing({
         <h2>Why would a buyer lock cash?</h2>
         <div>
           <p>
-            The buyer is a dealer already allowed to hold these shares. It could
-            be the issuer&apos;s own. It earns a fee, and the right to the
-            shares at a discount if the borrower does not repay.
+            The buyer is a dealer willing to own these shares. It needs the
+            issuer&apos;s approval to receive them, not to lock the cash. It
+            earns a fee, and the right to the shares at a discount if the
+            borrower does not repay.
           </p>
           <dl className="deal">
             <div>

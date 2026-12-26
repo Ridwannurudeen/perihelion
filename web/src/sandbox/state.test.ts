@@ -4,6 +4,7 @@ import {
   parseSeatNative,
   readFreezeEvidence,
   readSandboxState,
+  repaidFromCash,
   startLedgerFor,
   type CoveredLoanView,
   type DirectLoanView,
@@ -521,6 +522,71 @@ describe("event order decides the result", () => {
     expect(state.orderUnknown).toBe(true);
     // The network still has the events, so the page must not say they are gone.
     expect(state.eventsRead).toBe(false);
+  });
+});
+
+describe("who paid the lenders", () => {
+  const RESERVE = 10_000_000_000n;
+  const FEE = 1_643_836n;
+  const LEFT = 1_999_998_000n;
+  const settled = covered({ status: "Settled" });
+
+  it("is a repay once the buyer has its whole reserve back", () => {
+    expect(repaidFromCash(settled, RESERVE + FEE, 0n)).toBe(true);
+    expect(repaidFromCash(settled, RESERVE, null)).toBe(true);
+    // The escrow's balance came from a node that lags.
+    expect(repaidFromCash(settled, RESERVE + FEE, RESERVE)).toBe(true);
+  });
+
+  it("is not a repay when the buyer's cash paid, before and after the buyer collects", () => {
+    expect(repaidFromCash(settled, FEE, LEFT)).toBe(false);
+    expect(repaidFromCash(settled, FEE + LEFT, 0n)).toBe(false);
+    // The escrow's balance is from before the buyer collected.
+    expect(repaidFromCash(settled, FEE + LEFT, LEFT)).toBe(false);
+  });
+
+  it("does not guess from a stale balance", () => {
+    // Either close looks like this while the escrow's balance is a late read.
+    expect(repaidFromCash(settled, FEE, RESERVE)).toBeNull();
+    expect(repaidFromCash(settled, FEE + LEFT, RESERVE)).toBeNull();
+    // Only the buyer's balance is a late read, after a repay or a collect.
+    expect(repaidFromCash(settled, FEE, 0n)).toBeNull();
+  });
+
+  it("is unknown while the loan is open or the cash was not read", () => {
+    expect(repaidFromCash(covered(), RESERVE + FEE, 0n)).toBeNull();
+    expect(repaidFromCash(settled, null, null)).toBeNull();
+    expect(repaidFromCash(settled, FEE, null)).toBeNull();
+  });
+
+  it("is on the snapshot in every state", async () => {
+    const read = async (status: "Open" | "Settled", buyerCash: bigint, escrowCash: bigint) => {
+      const result = await readSandboxState(
+        {
+          latestLedger: async () => LEDGER,
+          loanOf: async () => seat(),
+          coveredLoan: async () => covered({ status }),
+          directLoan: async () => direct(),
+          shareState: async () => SHARES_FROZEN,
+          cashBalance: async (address) => (address === contractId(31) ? buyerCash : escrowCash),
+        },
+        "GVISITOR",
+      );
+      if (!result.ok) throw new Error(result.error);
+      return result.state.repaid;
+    };
+    expect(await read("Open", FEE, RESERVE)).toBeNull();
+    expect(await read("Settled", RESERVE + FEE, 0n)).toBe(true);
+    expect(await read("Settled", FEE, LEFT)).toBe(false);
+    const none = classifySandboxState({
+      ledger: LEDGER,
+      seat: null,
+      covered: null,
+      direct: null,
+      escrowShares: null,
+      directShares: null,
+    });
+    expect(none.repaid).toBeNull();
   });
 });
 

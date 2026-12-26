@@ -780,3 +780,301 @@
     gap: 1px;
   }
 }
+
+/* ---------------------------------------------------------------- borrow */
+
+/* The borrower's page: one ticket, and beside it what can happen next. */
+.borrow > .borrow-alerts {
+  display: contents;
+}
+
+/* A step's message floats at the bottom, so it never moves the buttons. */
+.borrow-alerts > p.sandbox-alert {
+  position: sticky;
+  bottom: 12px;
+  z-index: 1;
+  order: 1;
+  padding: 14px 18px;
+  box-shadow: 0 6px 24px rgb(31 29 26 / 14%);
+}
+
+.borrow-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 520px) minmax(0, 1fr);
+  gap: 20px clamp(24px, 4vw, 56px);
+  align-items: start;
+  margin-top: 10px;
+}
+
+.borrow-ticket {
+  gap: 0;
+  padding: 28px;
+  border-color: var(--sb-rule-strong);
+}
+
+.borrow-grid[data-state="frozen"] .borrow-ticket {
+  border-color: #c58b25;
+  background: #fffbf2;
+}
+
+.borrow-ticket-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 1.8rem;
+}
+
+.borrow .borrow-ticket-head h2 {
+  font-size: 1.5rem;
+}
+
+.borrow-ticket-head .loan-badge {
+  flex: none;
+  align-self: center;
+}
+
+.borrow-badge-taken {
+  color: var(--sb-rust);
+  background: var(--sb-rust-soft);
+  border-color: #e3b3ba;
+}
+
+.borrow-rows {
+  margin-block: 14px 22px;
+}
+
+.borrow-rows > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 10px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.borrow-rows dt {
+  flex: none;
+  font-size: 1rem;
+}
+
+.borrow-rows dd {
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 600;
+  text-align: right;
+}
+
+.borrow .borrow-button {
+  width: 100%;
+  min-height: 52px;
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+
+/* Room for three lines, so a longer note does not push the next card down. */
+.borrow-note {
+  min-height: 4.5em;
+  margin-top: 14px;
+  font-size: 0.95rem;
+}
+
+.borrow-next {
+  align-content: start;
+  gap: 14px;
+  min-height: 310px;
+  padding: 28px;
+  background: transparent;
+}
+
+.borrow-next h2 {
+  font-size: 1.5rem;
+}
+
+.borrow-next > p:not(.sandbox-muted) {
+  max-width: 60ch;
+  color: var(--sb-ink-soft);
+}
+
+.borrow-next > .borrow-button {
+  max-width: 420px;
+  margin-top: 6px;
+}
+
+.borrow-take {
+  justify-self: start;
+  min-height: 44px;
+}
+
+.borrow-take[aria-disabled="true"] {
+  color: var(--muted);
+  text-decoration: none;
+  cursor: not-allowed;
+}
+
+.borrow-steps {
+  display: grid;
+  gap: 16px;
+  max-width: 56ch;
+  padding: 0;
+  list-style: none;
+  counter-reset: borrow-step;
+}
+
+.borrow .borrow-steps li {
+  display: grid;
+  grid-template-columns: 1.6rem minmax(0, 1fr);
+  padding: 0;
+  margin: 0;
+  border: 0;
+  color: var(--sb-ink-soft);
+  font-size: 1.05rem;
+  font-weight: 400;
+  text-wrap: pretty;
+  counter-increment: borrow-step;
+}
+
+.borrow-steps li::before {
+  content: counter(borrow-step) ".";
+  color: var(--accent);
+  font-weight: 650;
+}
+
+/* Before a loan there is one thing to do, so only the ticket looks like a card. */
+.borrow-grid:is([data-state="first"], [data-state="reading"]) .borrow-next {
+  border-color: transparent;
+}
+
+.borrow-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 24px;
+}
+
+.borrow-links > span {
+  margin-right: -16px;
+}
+
+.borrow .borrow-links a {
+  display: inline-flex;
+  min-height: 44px;
+}
+
+.borrow-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 32px;
+  margin-top: 14px;
+}
+
+.borrow-folds .sandbox-details {
+  padding-block: 4px;
+}
+
+.borrow-folds .sandbox-details > summary {
+  min-height: 44px;
+}
+
+.borrow-folds .sandbox-details[open] {
+  padding-bottom: 16px;
+}
+
+.borrow-folds .sandbox-read-list {
+  max-width: 80ch;
+  gap: 8px;
+  font-size: 0.92rem;
+}
+
+.borrow-options {
+  display: grid;
+  gap: 16px;
+  justify-items: start;
+  max-width: 640px;
+}
+
+.borrow-options > .sandbox-import {
+  width: 100%;
+  padding-top: 0;
+  border-top: 0;
+}
+
+@media (max-width: 900px) {
+  .borrow-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .borrow-next > .borrow-button {
+    max-width: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .borrow .sandbox-hero .reader-orbit,
+  .borrow.sandbox-compact .sandbox-hero p {
+    display: none;
+  }
+
+  .borrow .sandbox-hero {
+    padding-block: 8px 0;
+    border-bottom: 0;
+  }
+
+  .borrow .sandbox-hero h1 {
+    font-size: 1.6rem;
+  }
+
+  .borrow .sandbox-hero p {
+    margin-top: 6px;
+    font-size: 0.95rem;
+    line-height: 1.4;
+  }
+
+  .borrow-grid {
+    gap: 12px;
+    margin-top: 0;
+  }
+
+  .borrow-ticket,
+  .borrow-next {
+    padding: 16px;
+  }
+
+  .borrow .borrow-ticket-head h2,
+  .borrow-next h2 {
+    font-size: 1.25rem;
+  }
+
+  .borrow-rows {
+    margin-block: 4px 14px;
+  }
+
+  .borrow-rows > div {
+    padding-block: 6px;
+  }
+
+  .borrow-rows dt,
+  .borrow-rows dd {
+    font-size: 0.95rem;
+  }
+
+  .borrow-note {
+    min-height: 4.2em;
+    margin-top: 10px;
+    font-size: 0.9rem;
+    line-height: 1.4;
+  }
+
+  .borrow-next {
+    gap: 10px;
+  }
+}
+
+/* These two headings already say what the badge says, and must stay on one line. */
+@media (max-width: 480px) {
+  .borrow-ticket-head > :is(.borrow-badge-taken, .loan-badge-idle) {
+    display: none;
+  }
+}

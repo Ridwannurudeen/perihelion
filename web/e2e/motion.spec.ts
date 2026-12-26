@@ -6,11 +6,11 @@ test("the freeze hook renders finished artwork without an active clock", async (
   page,
 }) => {
   for (const [path, selector] of [
-    ["/", ".transit"],
-    ["/how-it-works", ".lifecycle"],
-    ["/app", "#main-workspace"],
-  ]) {
-    await page.goto(path + "?motion=off");
+    ["/?motion=off", ".transit"],
+    ["/how-it-works?motion=off", ".lifecycle"],
+    ["/app?view=console&motion=off", "#main-workspace"],
+  ] as const) {
+    await page.goto(path);
     await expect(page.locator(selector)).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("data-motion", "off");
     expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);

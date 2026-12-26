@@ -53,13 +53,13 @@ export function directStep(
  * `unsure` means a step may have been sent that this page has not seen land.
  */
 export function pollDelayMs(
-  state: Pick<SandboxStateSnapshot, "seat" | "coveredSettled" | "eventsRead"> | null,
+  state: Pick<SandboxStateSnapshot, "seat" | "coveredSettled" | "repaid" | "eventsRead"> | null,
   secondsPastDue: number,
   unsure = false,
 ): number {
   if (!state?.seat || !state.eventsRead) return 5_000;
   if (unsure) return 4_000;
-  if (state.coveredSettled) return 60_000;
+  if (state.coveredSettled) return state.repaid === null ? 5_000 : 60_000;
   return secondsPastDue < 60 ? 4_000 : 20_000;
 }
 
@@ -70,6 +70,7 @@ export interface TxEntry {
 }
 
 export const CLOSE_COVERED_LABEL = "Close the covered loan";
+export const REPAY_COVERED_LABEL = "Repay the covered loan";
 
 const EVENT_LABELS: Record<VisitorEventKind, string> = {
   started: "Start two loans",
@@ -85,12 +86,16 @@ const EVENT_LABELS: Record<VisitorEventKind, string> = {
 export function transactionList(
   events: readonly VisitorEvent[],
   log: readonly TxEntry[],
+  repaid: boolean | null = null,
 ): TxEntry[] {
   const byHash = new Map<string, TxEntry>();
   for (const event of events) {
     if (event.txHash && !byHash.has(event.txHash)) {
       byHash.set(event.txHash, {
-        label: EVENT_LABELS[event.kind],
+        label:
+          event.kind === "covered_closed" && repaid
+            ? REPAY_COVERED_LABEL
+            : EVENT_LABELS[event.kind],
         hash: event.txHash,
         ledger: event.ledger,
       });

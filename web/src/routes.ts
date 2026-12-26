@@ -47,9 +47,9 @@ export const routes = {
   ],
   ...pages,
   "/app": [
-    "Loan console",
-    "Loan console",
-    "Follow covered loans step by step on Stellar testnet or a local network.",
+    "Borrow",
+    "Borrow against fund shares",
+    "Open a practice loan against test fund shares on Stellar testnet and repay it. No wallet needed.",
   ],
 } as const;
 
@@ -64,6 +64,14 @@ export function availableRoutes(
 ): Record<string, RouteEntry> {
   return sandbox ? { ...routes, ...tryPage } : { ...routes };
 }
+
+/** The console at /app?view=console, and at plain /app without the practice market. */
+export const consoleMeta = {
+  title: "Loan console · Perihelion",
+  description:
+    "Follow covered loans step by step on Stellar testnet or a local network.",
+  image: "/share/home.png",
+};
 
 export const loanEvidenceMeta = {
   title: "Loan evidence · Perihelion",
@@ -90,6 +98,20 @@ export function resolveRoute(
     return "/app";
   const known: Record<string, unknown> = sandbox ? allRoutes : routes;
   return Object.hasOwn(known, path) ? (path as Route) : null;
+}
+
+/** /app is the borrow page. Its older addresses, and builds without the practice market, open the console. */
+export function opensConsole(
+  { search, hash }: Pick<Location, "search" | "hash">,
+  sandbox: boolean,
+): boolean {
+  const query = new URLSearchParams(search);
+  return (
+    !sandbox ||
+    query.get("view") === "console" ||
+    query.has("network") ||
+    (hash !== "" && hash !== "#content")
+  );
 }
 
 export function shareImagePath(

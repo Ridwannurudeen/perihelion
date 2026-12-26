@@ -189,7 +189,7 @@ test("after both loans have closed no sentence is left over from before", async 
   await expect(main(page)).toHaveText("Closing, about 20 seconds...");
   await press(page, "See who paid");
   await expect(page.locator(".sandbox-intro")).not.toContainText("Freeze the shares");
-  await expect(page.locator(".sandbox-meta")).toContainText("A loan is due 60 seconds after it starts");
+  await expect(page.locator(".sandbox-meta")).toContainText("A loan started on this page is due 60 seconds after it starts");
   await press(page, "Lift the freeze");
   await expect(page.locator(".sandbox-whopaid")).toContainText("repaid in full on the right.");
   await press(page, "Try to close the direct loan");

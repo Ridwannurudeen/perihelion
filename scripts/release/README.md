@@ -384,7 +384,7 @@ node scripts/release/check-site.mjs "https://$HOST" --dist web/dist
 - On the server, run the step 3 renewal block and
   `diff <(sudo cat "$BACKUP/sites.txt") <(sites)` again. The only difference
   allowed is this site's own title.
-- Open `/`, `/app`, `/app?loan=frozen` and, with the sandbox, `/try` in a browser.
+- Open `/`, `/app`, `/app?view=console`, `/app?loan=frozen` and, with the sandbox, `/try` in a browser. With the sandbox `/app` is the borrow page, without it the console.
 
 **If any check fails, go back one release:**
 

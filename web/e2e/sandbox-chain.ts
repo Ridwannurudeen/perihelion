@@ -1,8 +1,9 @@
 /**
- * A small in-memory chain for the /try page. It replaces
+ * A small in-memory chain for the /try and /app pages. It replaces
  * src/sandbox/contracts.ts in the browser, so a test can run the whole page
  * without a network. The rules match the contracts: before the due time only
- * the borrower closes, and frozen shares refuse the direct close.
+ * the borrower closes, the borrower can repay at any time while the loan is
+ * open, and frozen shares refuse the direct close.
  */
 import type { BrowserContext } from "@playwright/test";
 import { StrKey } from "@stellar/stellar-sdk";
@@ -148,7 +149,7 @@ export class FakeChain {
           escrow: this.id(),
           seat: this.id(),
           direct: this.id(),
-          maturity: this.closeTime() + 60,
+          maturity: this.closeTime() + (args[1] as number),
           frozenAt: 0,
           takenBackAt: 0,
           covered: "Open",
@@ -179,6 +180,21 @@ export class FakeChain {
       }
       case "settle":
         return this.settle(args[0] as string, args[1] as string, await sent());
+      case "repay": {
+        const loan = byEscrow(args[0])!;
+        const hash = await sent();
+        if (loan.covered === "Settled") return this.failed(1);
+        loan.covered = "Settled";
+        loan.buyerCash += loan.escrowCash;
+        loan.escrowCash = 0n;
+        loan.events.push({
+          kind: "covered_closed",
+          ledger: this.ledger(),
+          txHash: hash,
+          source: loan.visitor,
+        });
+        return this.done(hash);
+      }
       case "try_direct": {
         const loan = own(args[0])!;
         if (now < loan.maturity) return this.failed(3);
@@ -309,10 +325,11 @@ export const ensureVisitorFundedAction = async (runtime, address) => {
   try { return await ask("fund", address); }
   catch (error) { return { status: "busy", message: error.message }; }
 };
-export const startSandboxLoans = (runtime, p) => act("start", p.visitor.address);
+export const startSandboxLoans = (runtime, p) => act("start", p.visitor.address, p.termSeconds);
 export const issuerAction = (runtime, p) => act("issuer", p.visitor.address, p.action);
 export const checkDirectClose = (runtime, p) => ask("check", p.directId, p.borrower);
 export const settleCoveredAction = (runtime, p) => act("settle", p.escrowId, p.caller.address);
+export const repayCoveredAction = (runtime, p) => act("repay", p.escrowId);
 export const tryDirectAction = (runtime, p) => act("try_direct", p.visitor.address);
 export const settleDirectAction = (runtime, p) => act("settle_direct", p.directId);
 export const collectAction = (runtime, p) => act("collect", p.seatId);

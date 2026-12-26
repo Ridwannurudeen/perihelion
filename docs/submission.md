@@ -2,17 +2,21 @@
 
 Perihelion is for USDC loans against tokenized fund shares that the issuer can freeze or take back. **A buyer's USDC is locked before each loan opens, so the lender can still be paid when the shares are frozen or gone.**
 
-The buyer is a dealer who would take the shares at a discount. Once a loan is due or in liquidation, anyone can close it from that cash. The lender is a Blend pool with unchanged code, and the shares never enter it.
+The buyer is a dealer who would take the shares at a discount. Once a loan is due or in liquidation, anyone can close it from that cash. The lender is a pool on Blend, a lending protocol on Stellar. Blend's code is unchanged, and the shares never enter the pool.
+
+## Try it
+
+No wallet is needed. [Play the issuer](https://perihelion.gudman.xyz/try) and try to stop a practice loan from closing, or [borrow 800 test dollars](https://perihelion.gudman.xyz/app) and repay them. Every step is a real testnet transaction.
 
 ## Proof
 
-We ran it on public testnet, on our own deployment of Blend v2. The issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) one loan's shares, and a separate test account [closed the loan](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) with nothing but cash locked before it began. The issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) another loan's shares. That loan [closed too](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7): its buyer lost the locked cash, the closing account paid the interest, and a third open loan was untouched. Other loans were [repaid](https://stellar.expert/explorer/testnet/tx/35543ebeb7de8aae07927c1061267f68affab07113a8234a322c96575d63b195) and [liquidated](https://stellar.expert/explorer/testnet/tx/90969ab99fd51025ffd6a51d91dd43a3517c8c8eac2fceef108a7812bcf81e3d). In the liquidated one, 1.1254004 USDC of the debt went to Blend's backstop, and we repaid it.
+We ran it on public testnet, on our own deployment of Blend v2. The issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) one loan's shares, and a separate test account [closed the loan](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) with nothing but cash locked before it began. The issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) another loan's shares. That loan [closed too](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7): its buyer lost the locked cash, the closing account paid the interest, and a third open loan was untouched. These two loans lent 17 test USDC each; four later loans with a paid buyer lent 850 each. Other loans were [repaid](https://stellar.expert/explorer/testnet/tx/35543ebeb7de8aae07927c1061267f68affab07113a8234a322c96575d63b195) and [liquidated](https://stellar.expert/explorer/testnet/tx/90969ab99fd51025ffd6a51d91dd43a3517c8c8eac2fceef108a7812bcf81e3d). In the liquidated one, 1.1254004 USDC of the debt fell on Blend's backstop, the pool's safety fund, and we repaid it.
 
-In a local test of two frozen loans with equal cash locked, the same kind of call closed only the covered one. The other's call also withdraws raw shares; repaying alone works. But then the shares sit in Blend: the issuer must approve the pool, and a take-back can fall on another borrower. Our 374-test suite runs on mainnet's Blend pool, factory and backstop files.
+In a local test of two frozen loans with equal cash locked, the same kind of call closed only the covered one. The other keeps its shares in Blend, and its call also withdraws them; repaying alone works. But there the issuer must approve the pool, and a take-back can fall on another borrower. Our 374-test suite runs on mainnet's Blend pool, factory and backstop files.
 
 ## Who would lock cash for this?
 
-A dealer approved to hold the shares. In our example it locks 860 USDC behind an 850 USDC loan. The borrower pays 6.00% a year on the 860 up front, 4.24 USDC for 30 days, plus Blend's interest. The buyer:
+A dealer who wants the shares. It needs the issuer's approval to receive them, not to lock the cash. In our example it locks 860 USDC behind an 850 USDC loan. The borrower pays 6.00% a year on the 860 up front, 4.24 USDC for 30 days, plus Blend's interest. The buyer:
 
 - **Repaid:** gets the cash back, keeps the fee.
 - **Not repaid:** can collect 1,000 shares for about 850 USDC, unless outside bidders took some.
@@ -21,7 +25,7 @@ A dealer approved to hold the shares. In our example it locks 860 USDC behind an
 
 Desks not wanting shares should lend directly. The borrower avoids selling, but a price fall of about 0.6% can cost it the shares.
 
-The fee needs a separate contract and an issuer using our controller. On public testnet, with our own accounts, a buyer locked 860 test USDC for up to a day and was paid 0.1413699 ([repaid](https://stellar.expert/explorer/testnet/tx/167a95421cda2647c0f01ef9c0d65f5cd306db77ab3b37bba129e89f9f887a0e)). When the shares were [taken back](https://stellar.expert/explorer/testnet/tx/07c595328926467e7330f4243d6c1d478facc9c9de8647254fafde5249c110dc), it was down 849.8809133 after the fee. The fee does not cover that risk.
+The fee needs a separate contract, and an issuer that uses our `issuer-controller` contract. On public testnet, with our own accounts, a buyer locked 860 test USDC for up to a day and was paid 0.1413699 ([repaid](https://stellar.expert/explorer/testnet/tx/167a95421cda2647c0f01ef9c0d65f5cd306db77ab3b37bba129e89f9f887a0e)). When the shares were [taken back](https://stellar.expert/explorer/testnet/tx/07c595328926467e7330f4243d6c1d478facc9c9de8647254fafde5249c110dc), it was down 849.8809133 after the fee. The fee does not cover that risk.
 
 ## Who could borrow first
 
@@ -31,25 +35,26 @@ In October 2026 only $4.2 million of $3.56 billion in real-world assets on Stell
 
 ## How it differs
 
-Locking a buyer's cash first is an old idea. New here are three things together: Blend's code is unchanged, the issuer never approves the pool, and a take-back spares the other loans. The price is capital: at least one USDC stays locked for every USDC borrowed.
+Locking a buyer's cash first is an old idea. In a search on 25 December 2026 that was not exhaustive, we found no other project on any chain where cash that a buyer locked for one loan before it opened still goes to the lender after the fund company freezes the pledged shares or takes them back; in the closest ones we read that lock a buyer's cash ahead, such a freeze stops the payment and a take-back is the lender's loss or is not handled. That covers on-chain projects; in ordinary finance, a cash-backed guarantee has long done this.
 
-- [Outro](https://github.com/Axlnd3r/ExitFloor) also locks buyers' cash first, for a whole Blend pool, with fewer approvals than ours. The issuer must approve its pool, and we found nothing on a take-back in its repository.
-- [RWA Guard](https://github.com/Khalid-000-ME/RWA-Guard) freezes a Blend pool within seconds of a freeze or take-back, which stops new loans. It leaves recovering the money to the issuer and the pool operator.
-- [Stayput](https://github.com/Hilda26/stayput) locks a buyer's cash for each loan on its own contracts, and its lender bears a take-back.
+- [Stayput](https://github.com/Hilda26/stayput) is the closest: its buyer pays only for shares the borrower's account can still hand over, so a freeze makes its lender wait and a take-back can cost its lender money. Ours pays the lender from the locked cash in both cases, once the loan is due or in liquidation, and it is our buyer who waits or loses.
+- [Outro](https://github.com/Axlnd3r/ExitFloor) also locks buyers' cash first, for a whole Blend pool, with fewer approvals than ours. The issuer must approve its pool, and we found no handling of a take-back in its repository.
+- [Standby](https://github.com/kunal-drall/Standby), on another chain, locks buyers' cash for each loan too. When the issuer pauses its shares, that loan cannot be settled.
+- [Covenant](https://github.com/jemaa3/covenant) makes the issuer repay the lender before it can take shares back. The issuer has to set up its pool or its Blend adapter, and no buyer's cash is locked ahead.
 
-Our search up to 24 December 2026, not exhaustive, found no other Blend market that does all three. [More competitors](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/market.md).
+On Blend, three things come together: the code is unchanged, the issuer never approves the pool, and a take-back spares the other loans. The same search found no other Blend market that does all three. The price is capital: at least one USDC stays locked for every USDC borrowed. [More competitors](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/market.md).
 
 ## Limits
 
 - Test assets, a mock price, our accounts. No real issuer, buyer or lender yet.
 - No outside or human audit; AI agents reviewed earlier code. Not production-ready.
-- The issuer must approve our cover, each escrow, and anyone receiving shares.
+- The issuer must approve our `cover` contract, the contract that holds each loan, and anyone receiving shares.
 - A freeze does not close the loan. Closing can need extra cash.
-- A late auction fill can cost Blend's backstop the whole loan. A stranger's planned default can empty it, cost lenders and stop new loans; open covered loans still close. Our keeper does not prevent that.
-- Queued backstop withdrawals can block closing an auctioned loan at ledgers 201-499.
+- A late bid in a liquidation can cost Blend's backstop the whole loan. A stranger's planned default can empty it, cost lenders and stop new loans; open covered loans still close. Our closing bot does not prevent that.
+- Large queued withdrawals from the backstop can block closing a loan in liquidation for about 25 minutes.
 - No guaranteed price, return or delivery. No access to USDC in existing Blend pools.
 
 ## Links
 
-- [Site](https://perihelion.gudman.xyz) (shows our older pool)
+- [Site](https://perihelion.gudman.xyz)
 - [Code](https://github.com/Ridwannurudeen/perihelion), [judges' page](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/judges.md), [live market](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/testnet/covered-market.md), [security](https://github.com/Ridwannurudeen/perihelion/blob/main/SECURITY.md)

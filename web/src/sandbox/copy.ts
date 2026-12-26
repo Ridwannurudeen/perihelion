@@ -7,6 +7,8 @@ import type { SandboxNetwork } from "./market";
 
 export const HEADING = "You are the issuer. Try to stop this loan from closing.";
 export const DEFAULT_TERM_SECONDS = 60;
+/** The desk allows 600 at most. The last minute is left for a clock that runs ahead. */
+export const BORROWER_TERM_SECONDS = 540;
 
 export const HONEST_LINE =
   "Test money only. You give the issuer's orders and our contract carries them out. It also plays the buyer and the lender.";
@@ -16,7 +18,7 @@ export function networkName(network: SandboxNetwork): string {
 }
 
 export function testNote(termSeconds: number = DEFAULT_TERM_SECONDS): string {
-  return `Test shares, test dollars, a fixed price of 1.00. A loan is due ${termSeconds} seconds after it starts, so you can watch it close.`;
+  return `Test shares, test dollars, a fixed price of 1.00. A loan started on this page is due ${termSeconds} seconds after it starts, so you can watch it close.`;
 }
 
 export const TEAM_CONTROL_NOTE =
@@ -182,6 +184,9 @@ export const CLOSED_BY_OTHER =
   "Another account closed your loan before you did. That is how it is meant to work.";
 export const CLOSED_BEFORE_FREEZE =
   "Your loan came due and someone closed it before your freeze or take-back, so this run shows nothing about a freeze.";
+export const REPAID_TITLE = "You repaid this loan";
+export const REPAID_LINE =
+  "You paid the lenders back yourself, so the buyer's cash was released unused.";
 export const START_NEW_RUN = "Start a new run";
 export const FINISHED_RUN_LINK = "No time? See a finished run";
 
@@ -278,6 +283,7 @@ export const BUSY_TEXT = {
   close: "Closing, about 10 seconds...",
   close_due: "Closing, about 20 seconds...",
   direct: "Asking the network...",
+  repay: "Repaying...",
   collect: "Paying the buyer, about 10 seconds...",
   lift: "Lifting the freeze, about 25 seconds...",
 } as const;

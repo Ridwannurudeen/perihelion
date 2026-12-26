@@ -75,6 +75,8 @@ export const USPC_NAV_FEED_ID = "016e06407e0003320000000000000000000000000000000
 
 // Built only with the sandbox's public market file.
 export const SANDBOX_ROUTE = ["/try", "Try to stop a loan · Perihelion"];
+// With that file /app is the borrow page, without it the console.
+export const SANDBOX_APP_TITLE = "Borrow against fund shares · Perihelion";
 
 export const NOT_FOUND_TITLE = "Page not found · Perihelion";
 
@@ -383,7 +385,9 @@ export async function checkSite(baseUrl, options = {}) {
   const titles = new Map();
   const routeResponses = [];
   const sandboxServed = (await get("/deployments/sandbox.json")).status === 200;
-  const routes = sandboxServed ? [...ROUTES, SANDBOX_ROUTE] : ROUTES;
+  const routes = sandboxServed
+    ? [...ROUTES.map(([route, title]) => [route, route === "/app" ? SANDBOX_APP_TITLE : title]), SANDBOX_ROUTE]
+    : ROUTES;
   if (!sandboxServed && (await get(SANDBOX_ROUTE[0])).status === 200) {
     fail(`route ${SANDBOX_ROUTE[0]}: served without /deployments/sandbox.json`);
   }

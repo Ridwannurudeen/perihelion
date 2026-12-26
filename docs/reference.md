@@ -47,7 +47,7 @@ The dealer exit, the valuation guard, the [guarded price feed](price-feed.md) an
 
 ### The judge sandbox
 
-`/try` on the site lets a visitor play the issuer: start two equal loans, freeze the shares or take them back, then try to close both. It is a separate market with test money. The page appears only in a build that holds the sandbox's public market file, `market.testnet.json`, which `scripts/sandbox/deploy.sh` writes; without that file the site has no `/try` page and no link to it.
+Two pages of the site use it, with no wallet. `/app` lets a visitor borrow 800 test dollars, then repay, or freeze the shares or take them away. `/try` lets a visitor play the issuer: start two equal loans, freeze the shares or take them back, then try to close both. It is a separate market with test money. Both pages need the sandbox's public market file, `market.testnet.json`, which `scripts/sandbox/deploy.sh` writes. In a build without it there is no `/try`, and `/app` opens the loan console, which is otherwise at `/app?view=console`.
 
 | Contract | Path | Role |
 |---|---|---|
@@ -213,11 +213,11 @@ make demo-complete NETWORK=testnet MARKET=fresh RUN=<run> REQUEST_TX=<hash>
 make demo-issuer NETWORK=testnet MARKET=fresh
 ```
 
-`make health NETWORK=testnet MARKET=fresh` runs the read-only `scripts/testnet/health.sh` check. Every demo target requires an explicit `NETWORK`. `make demo NETWORK=testnet MARKET=fresh` runs `scripts/demo.sh` using the saved market state and the `perihelion-fresh-*` Stellar CLI identities. Testnet commands need `MARKET=fresh`, which selects the [live covered market](testnet/covered-market.md): a pool with only USDC and NOTE and a 14-decimal price feed. They read its saved state from `scripts/testnet/fresh.env`; the demo commands also need our keys. The scripts refuse the older pool, whose queued NOTE reserve unlocks at `2026-12-26T13:47:55Z` and cannot host a covered loan with the frozen contracts. The recorded run is `20261224135523-81ecf1`. The commands run both loans, stop at a durable pause after the bidder withdraws NOTE, and write `deployments/runs-fresh/testnet-<run>/` (`run.json`, `journal.jsonl`, archived receipts) and the story hashes in `scripts/testnet/demo.fresh.txs`. `make demo-request NETWORK=testnet MARKET=fresh RUN=<run>` sends the redemption request for that run, and `make demo-complete NETWORK=testnet MARKET=fresh RUN=<run> REQUEST_TX=<hash>` completes it once the 17,280-ledger delay has passed. `make verify-demo NETWORK=testnet MARKET=fresh RUN=<run>` checks the recorded run read-only. `make demo-issuer NETWORK=testnet MARKET=fresh` runs the issuer-loans demo; `make repay-isolation` with its `RUN=<run>` then repays the third loan it leaves open. `make demo-keeper` opens a loan that the keeper closes, and `make verify-keeper-loan` checks it. `make demo-quote` runs the four paid loans; `make verify-quote` and `make export-quote` read a finished run and need `RUN=<run>`. See the [testnet runbook](testnet/runbook-dec26.md).
+`make health NETWORK=testnet MARKET=fresh` runs the read-only `scripts/testnet/health.sh` check. Every demo target requires an explicit `NETWORK`. `make demo NETWORK=testnet MARKET=fresh` runs `scripts/demo.sh` using the saved market state and the `perihelion-fresh-*` Stellar CLI identities. Testnet commands need `MARKET=fresh`, which selects the [live covered market](testnet/covered-market.md): a pool with only USDC and NOTE and a 14-decimal price feed. They read its saved state from `scripts/testnet/fresh.env`; the demo commands also need our keys. The scripts refuse the older pool, which cannot host a covered loan with the frozen contracts. The recorded run is `20261224135523-81ecf1`. The commands run both loans, stop at a durable pause after the bidder withdraws NOTE, and write `deployments/runs-fresh/testnet-<run>/` (`run.json`, `journal.jsonl`, archived receipts) and the story hashes in `scripts/testnet/demo.fresh.txs`. `make demo-request NETWORK=testnet MARKET=fresh RUN=<run>` sends the redemption request for that run, and `make demo-complete NETWORK=testnet MARKET=fresh RUN=<run> REQUEST_TX=<hash>` completes it once the 17,280-ledger delay has passed. `make verify-demo NETWORK=testnet MARKET=fresh RUN=<run>` checks the recorded run read-only. `make demo-issuer NETWORK=testnet MARKET=fresh` runs the issuer-loans demo; `make repay-isolation` with its `RUN=<run>` then repays the third loan it leaves open. `make demo-keeper` opens a loan that the keeper closes, and `make verify-keeper-loan` checks it. `make demo-quote` runs the four paid loans; `make verify-quote` and `make export-quote` read a finished run and need `RUN=<run>`. See the [testnet runbook](testnet/runbook-dec26.md).
 
 ### Web app
 
-From the repository root, deploy the local market, then install and run the web app. Open `http://localhost:5173/?network=local` for the local deployment.
+With Node.js 24, `npm ci` and `npm run dev` in `web/` serve the site at `http://localhost:5173`, reading public testnet. To use a local market instead, deploy it from the repository root before you start the app, then open `http://localhost:5173/?network=local`.
 
 ```bash
 bash scripts/local/deploy.sh
@@ -327,6 +327,10 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── buyer-funded.md             optional buyer-funded loans: how they work, risks, limits
 │   ├── judges.md                   one-screen guide for a judge
 │   ├── submission.md               submission text
+│   ├── loan-evidence.md            format of the site's loan evidence file
+│   ├── price-feed.md               the guarded price feed, run locally only
+│   ├── price-panel-format.md       format of the price panel's data
+│   ├── quote-loans-format.md       format of the paid loans' data
 │   ├── local-demo.md               local demo runbook
 │   └── testnet/
 │       ├── covered-market.md       the live covered market: addresses, hashes, setup transactions
@@ -354,7 +358,9 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 ├── sandbox-gates/                  tests of the judge sandbox contracts, with the builds it deploys
 ├── scripts/sandbox/                deploys and checks the judge sandbox market
 ├── scripts/standby/                sets up, runs, watches and verifies buyer-funded loans
+├── deployments/                    addresses, release hashes and run records
 ├── deployments/runs-standby/       the record of the local buyer-funded run
+├── web/                            the site: loan evidence, borrow page, issuer page and console
 ├── keeper/                         TypeScript keeper with local integration and long-redemption scripts
 └── scripts/testnet/                gate_a.sh, gate_f.sh, gate_ctl.sh with saved env and txs
 ```

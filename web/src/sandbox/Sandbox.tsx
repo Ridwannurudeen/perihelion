@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { ReaderOrbit } from "../components/ReaderOrbit";
+import { BorrowerFace } from "./BorrowerFace";
 import {
   checkDirectClose,
   collectAction,
@@ -21,6 +22,7 @@ import {
   loadEscrowFor,
   loadFreezeEvidenceFor,
   loadState,
+  repayCoveredAction,
   settleCoveredAction,
   settleDirectAction,
   shortAddress,
@@ -33,6 +35,7 @@ import {
 } from "./contracts";
 import {
   HEADING,
+  BORROWER_TERM_SECONDS,
   DEFAULT_TERM_SECONDS,
   HONEST_LINE,
   networkName,
@@ -129,6 +132,8 @@ import {
   START_CONFLICT,
   CLOSED_BY_OTHER,
   CLOSED_BEFORE_FREEZE,
+  REPAID_TITLE,
+  REPAID_LINE,
   START_NEW_RUN,
   FINISHED_RUN_LINK,
   NOT_DEPLOYED_TITLE,
@@ -185,6 +190,7 @@ import type { FreezeEvidence, SandboxStateSnapshot, SeatView } from "./state";
 import { looksLikeNetworkError } from "./tx";
 import {
   CLOSE_COVERED_LABEL,
+  REPAY_COVERED_LABEL,
   costText,
   directStep,
   pollDelayMs,
@@ -445,7 +451,10 @@ function ImportWalletForm(props: {
   );
 }
 
-export default function Sandbox() {
+/** Whose seat the visitor takes: the issuer on /try, the borrower on /app. */
+type Face = "issuer" | "borrower";
+
+export default function Sandbox({ face = "issuer" }: { face?: Face }) {
   const location =
     typeof window !== "undefined"
       ? window.location
@@ -481,7 +490,7 @@ export default function Sandbox() {
     );
   }
 
-  return <MainPage market={market} network={network} location={location} />;
+  return <MainPage face={face} market={market} network={network} location={location} />;
 }
 
 /** Read again and again, never two reads at once, and not while the tab is hidden. */
@@ -545,11 +554,12 @@ function progressOf(state: SandboxStateSnapshot): string {
 }
 
 function MainPage(props: {
+  face: Face;
   market: MarketConfig;
   network: SandboxNetwork;
   location: { origin: string; pathname: string };
 }) {
-  const { market, network } = props;
+  const { face, market, network } = props;
 
   const [booted, setBooted] = useState(false);
   const [keys, setKeys] = useState<SandboxKeys | null>(null);
@@ -562,6 +572,8 @@ function MainPage(props: {
   const [stateError, setStateError] = useState<string | null>(null);
   const [busy, setBusy] = useState<BusyStep | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** The raw error behind the notice, which the borrower page keeps out of the alert. */
+  const [failureDetail, setFailureDetail] = useState<string | null>(null);
   const runtime: SandboxRuntime = useMemo(
     () => ({ market, onBusy: (message: string) => setNotice(message) }),
     [market],
@@ -599,6 +611,8 @@ function MainPage(props: {
   };
 
   const refreshBoard = async () => {
+    // The borrower page has no loan board.
+    if (face === "borrower") return;
     const result = await loadBoard(runtime);
     // An answer from a node that lags must not replace a newer one.
     setBoard((shown) =>
@@ -671,6 +685,11 @@ function MainPage(props: {
     // Without a fresh read the "not answering" panel already says what happened.
     if (!fresh) return;
     unconfirmedRef.current = outcome.status === "pending" ? progressOf(fresh) : null;
+    if (face === "borrower" && outcome.status === "failed") {
+      setFailureDetail(outcome.detail ?? null);
+      setNotice(failureNotice({ ...outcome, detail: undefined }));
+      return;
+    }
     setNotice(failureNotice(outcome));
   };
 
@@ -680,6 +699,7 @@ function MainPage(props: {
     unconfirmedRef.current = null;
     setBusy(step);
     setNotice(null);
+    setFailureDetail(null);
     setCostIssue(null);
     try {
       await work();
@@ -688,7 +708,11 @@ function MainPage(props: {
       const active = visitorRef.current === keys?.visitor.address ? keys : null;
       const fresh = active ? await refreshState(active) : null;
       if (fresh || !active) {
-        setNotice(looksLikeNetworkError(detail) ? NOT_SENT : `${NOT_CONFIRMED} (${detail})`);
+        if (looksLikeNetworkError(detail)) setNotice(NOT_SENT);
+        else if (face === "borrower") {
+          setFailureDetail(detail);
+          setNotice(NOT_CONFIRMED);
+        } else setNotice(`${NOT_CONFIRMED} (${detail})`);
       }
     } finally {
       busyRef.current = false;
@@ -792,6 +816,7 @@ function MainPage(props: {
     setStateError(null);
     setFaucetIssue(null);
     setCostIssue(null);
+    setFailureDetail(null);
     secondReadyRef.current = false;
     closeAsked.current = false;
   };
@@ -817,10 +842,11 @@ function MainPage(props: {
       address: activeKeys.visitor.address,
       secret: activeKeys.visitor.secret,
     };
-    let outcome = await startSandboxLoans(runtime, { visitor });
+    const termSeconds = face === "borrower" ? BORROWER_TERM_SECONDS : DEFAULT_TERM_SECONDS;
+    let outcome = await startSandboxLoans(runtime, { visitor, termSeconds });
     if (outcome.status === "conflict" && !(await refreshState(activeKeys))?.seat) {
       setNotice(START_CONFLICT);
-      outcome = await startSandboxLoans(runtime, { visitor });
+      outcome = await startSandboxLoans(runtime, { visitor, termSeconds });
     }
     if (outcome.status === "started") {
       addTx("Start two loans", outcome.hash, outcome.ledger);
@@ -897,6 +923,28 @@ function MainPage(props: {
       const fresh = await refreshPast(keys, outcome.status === "ok" ? outcome.ledger : null);
       if (outcome.status !== "ok") showFailure(outcome, fresh);
       else setNotice(null);
+    });
+
+  /** The borrower pays the lenders back. The buyer's cash is released unused. */
+  const handleRepay = () =>
+    run("repay", async () => {
+      if (!keys || !snapshot?.seat) return;
+      const outcome = await repayCoveredAction(runtime, {
+        escrowId: snapshot.seat.escrow,
+        borrower: { address: keys.visitor.address, secret: keys.visitor.secret },
+      });
+      if (outcome.status === "ok") addTx(REPAY_COVERED_LABEL, outcome.hash, outcome.ledger);
+      if (outcome.status === "pending") {
+        addTx(`${REPAY_COVERED_LABEL} (unconfirmed)`, outcome.hash, null);
+      }
+      void refreshBoard();
+      const fresh = await refreshPast(keys, outcome.status === "ok" ? outcome.ledger : null);
+      setNotice(null);
+      // Code 1: someone else closed the due loan first, which the next read shows.
+      const closedFirst = outcome.status === "failed" && outcome.contractCode === 1;
+      if (outcome.status !== "ok" && !closedFirst && !fresh?.coveredSettled) {
+        showFailure(outcome, fresh);
+      }
     });
 
   /** The chain's clock decides when a loan is due, and it moves once per ledger. */
@@ -1003,7 +1051,13 @@ function MainPage(props: {
       setNotice(null);
       closeAsked.current = fresh?.coveredSettled ?? false;
       if (settled.status !== "ok" && !fresh?.coveredSettled) showFailure(settled, fresh);
-      else if (direct && direct.status !== "ok" && !fresh?.directSettled) {
+      else if (
+        // The borrower page has no control for the direct loan, so it only says it is open.
+        face === "issuer" &&
+        direct &&
+        direct.status !== "ok" &&
+        !fresh?.directSettled
+      ) {
         showFailure(direct, fresh);
       }
       try {
@@ -1179,6 +1233,7 @@ function MainPage(props: {
   const frozen = snapshot?.frozen ?? false;
   const closedByOther =
     kind === "closed-after-freeze" && snapshot?.closedByVisitor === false;
+  const repaid = snapshot?.repaid === true;
   const beforeFreeze = kind === "closed-before-freeze";
   const orderUnknown = snapshot?.orderUnknown ?? false;
   const hasLoan = seat !== null;
@@ -1200,6 +1255,8 @@ function MainPage(props: {
   const refusedHere =
     directOutcome?.status === "ok" && directOutcome.result === false;
   const refusedOnChain = snapshot?.directRefused === true || refusedHere;
+  const refusalHash =
+    (refusedHere ? directOutcome.hash : null) ?? snapshot?.refusalTxHash ?? null;
   const checkedRefused = directCheck?.refused === true;
   const directSettled = snapshot?.directSettled ?? false;
   const buyerShares = snapshot?.buyerShares ?? 0n;
@@ -1209,7 +1266,11 @@ function MainPage(props: {
   const coveredCloseHash =
     snapshot?.closeTx?.hash ??
     txLog.find((entry) => entry.label === CLOSE_COVERED_LABEL)?.hash;
-  const transactions = transactionList(snapshot?.events ?? [], txLog);
+  const transactions = transactionList(
+    snapshot?.events ?? [],
+    txLog,
+    snapshot?.repaid,
+  );
   const openTitle = takenBack ? TAKEN_BACK_TITLE : frozen ? FROZEN_TITLE : OPEN_TITLE;
   const directResult = directSettled
     ? RESULT_CLOSED
@@ -1218,11 +1279,13 @@ function MainPage(props: {
       : null;
   const said = busy
     ? BUSY_TEXT[busy]
-    : coveredSettled
-      ? `${directResult && !takenBack ? `${COL_LEFT}: ${directResult}. ` : ""}${COL_RIGHT}: ${RESULT_CLOSED}.`
-      : hasLoan
-        ? openTitle
-        : "";
+    : repaid
+      ? REPAID_TITLE
+      : coveredSettled
+        ? `${directResult && !takenBack ? `${COL_LEFT}: ${directResult}. ` : ""}${COL_RIGHT}: ${RESULT_CLOSED}.`
+        : hasLoan
+          ? openTitle
+          : "";
 
   const frozenBadge = frozen ? (
     <span className="loan-badge loan-badge-frozen">Frozen</span>
@@ -1257,8 +1320,6 @@ function MainPage(props: {
         </>
       );
     } else if (refused) {
-      const refusalHash =
-        (refusedHere ? directOutcome.hash : null) ?? snapshot.refusalTxHash;
       body = (
         <>
           <p className="loan-result loan-result-refused">
@@ -1697,13 +1758,14 @@ function MainPage(props: {
     </section>
   );
 
-  return (
-    <SandboxPage network={market.network} compact={hasLoan}>
-      <Said text={said} />
+  const alerts = (
+    <>
       {networkDown ? (
         <section className="sandbox-alert sandbox-alert-error" role="alert">
           <h2>{downTitle()}</h2>
-          {stateError ? <p className="sandbox-muted">{stateError}</p> : null}
+          {stateError && face === "issuer" ? (
+            <p className="sandbox-muted">{stateError}</p>
+          ) : null}
           <p>Nothing below is reported as done until the chain answers again.</p>
           <div className="sandbox-actions">
             <button type="button" className="sandbox-button" onClick={handleNetworkRetry}>
@@ -1759,7 +1821,63 @@ function MainPage(props: {
           {notice}
         </p>
       ) : null}
+    </>
+  );
 
+  if (face === "borrower") {
+    return (
+      <BorrowerFace
+        network={market.network}
+        locked={Boolean(market.locked)}
+        snapshot={snapshot}
+        dueInSeconds={liveDueIn}
+        busy={busy}
+        booted={booted}
+        resumable={resumable}
+        startBlocked={faucetIssue !== null || savedLoan !== null}
+        storageBlocked={storageBlocked}
+        accounts={keys && { visitor: keys.visitor.address, second: keys.second.address }}
+        importedKey={keys?.visitor.kind === "imported"}
+        directChecked={checkedRefused}
+        directRefused={refusedOnChain}
+        refusalTxHash={refusalHash}
+        transactions={transactions}
+        renderTransaction={(entry) => (
+          <TxLink
+            market={market}
+            label={entry.label}
+            hash={entry.hash}
+            ledger={entry.ledger}
+          />
+        )}
+        failureDetail={failureDetail ?? (networkDown ? stateError : null)}
+        alerts={alerts}
+        // As on /try, a pasted key never replaces the keys of a loan on this page.
+        walletForm={
+          hasLoan ? null : (
+            <ImportWalletForm
+              id="sandbox-import-main"
+              savesKey={!storageBlocked}
+              error={importError}
+              onUseWallet={(secret) => void handleUseWallet(secret, false)}
+            />
+          )
+        }
+        onBorrow={() => void (resumable ? handleResume() : handleStart())}
+        onBorrowAgain={() => void handleStart()}
+        onRepay={() => void handleRepay()}
+        onFreeze={() => void handleIssuer("freeze")}
+        onTakeBack={() => void handleIssuer("take_back")}
+        onCloseWithCash={() => void handleCloseBoth()}
+        onStartOver={handleStartAgain}
+      />
+    );
+  }
+
+  return (
+    <SandboxPage network={market.network} compact={hasLoan}>
+      <Said text={said} />
+      {alerts}
       {closedByOther ? (
         <section className="sandbox-alert sandbox-alert-info" role="status">
           <p>{CLOSED_BY_OTHER}</p>
@@ -1774,10 +1892,10 @@ function MainPage(props: {
         </section>
       ) : null}
 
-      {beforeFreeze && snapshot ? (
+      {(repaid || beforeFreeze) && snapshot ? (
         <section className="sandbox-card sandbox-result">
-          <h2>Closed before the freeze</h2>
-          <p>{CLOSED_BEFORE_FREEZE}</p>
+          <h2>{repaid ? REPAID_TITLE : "Closed before the freeze"}</h2>
+          <p>{repaid ? REPAID_LINE : CLOSED_BEFORE_FREEZE}</p>
           <div className="sandbox-actions">
             <button
               type="button"

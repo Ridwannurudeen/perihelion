@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest";
 import Sandbox, { formatDollars, yesNo } from "./Sandbox";
+import * as borrowerCopy from "./borrower-copy";
 import * as copy from "./copy";
 import { networkName } from "./copy";
 
 function allCopyStrings(): string[] {
   const values: string[] = [];
-  for (const [name, value] of Object.entries(copy)) {
+  for (const [name, value] of [
+    ...Object.entries(copy),
+    ...Object.entries(borrowerCopy),
+  ]) {
     if (name === "FORBIDDEN_PHRASES") continue;
     if (typeof value === "string") values.push(value);
-    if (Array.isArray(value)) {
-      for (const item of value) if (typeof item === "string") values.push(item);
-    }
+    else if (typeof value === "object") values.push(...Object.values(value));
   }
   return values;
 }
@@ -49,7 +51,7 @@ describe("sandbox page copy", () => {
       "The direct loan's buyer is our own desk contract and is paid no fee. The covered loan's buyer is paid 0.16.",
     );
     expect(copy.testNote(120)).toBe(
-      "Test shares, test dollars, a fixed price of 1.00. A loan is due 120 seconds after it starts, so you can watch it close.",
+      "Test shares, test dollars, a fixed price of 1.00. A loan started on this page is due 120 seconds after it starts, so you can watch it close.",
     );
     expect(copy.testNote(45)).toContain("45 seconds");
     expect(copy.DEFAULT_TERM_SECONDS).toBe(60);
@@ -118,6 +120,11 @@ describe("sandbox page copy", () => {
       "Your loan came due and someone closed it before your freeze or take-back, so this run shows nothing about a freeze.",
     );
     expect(copy.START_NEW_RUN).toBe("Start a new run");
+    expect(copy.REPAID_TITLE).toBe("You repaid this loan");
+    expect(copy.REPAID_LINE).toBe(
+      "You paid the lenders back yourself, so the buyer's cash was released unused.",
+    );
+    expect(copy.BUSY_TEXT.repay).toBe("Repaying...");
     expect(copy.TEAM_KEYS_NOTE).toBe(
       "The team still controls the test assets, the direct pool's settings and both pools' backstop deposits.",
     );

@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Account, Address, xdr } from "@stellar/stellar-sdk";
+import {
+  Account,
+  Address,
+  Keypair,
+  SorobanDataBuilder,
+  Transaction,
+  TransactionBuilder,
+  scValToNative,
+  xdr,
+} from "@stellar/stellar-sdk";
 import { Server } from "@stellar/stellar-sdk/rpc";
 import { Client as EscrowClient } from "../contracts/covered-escrow";
 import { Client as DeskClient } from "./bindings/sandbox-desk/src";
@@ -12,10 +21,12 @@ import {
   cursorLedger,
   loadEscrowFor,
   makeSandboxReader,
+  repayCoveredAction,
   sandboxClientOptions,
 } from "./contracts";
-import type { SandboxReader } from "./state";
-import { contractId, marketFixture } from "./test-support";
+import type { SendTransport } from "./send";
+import type { CoveredLoanView, SandboxReader } from "./state";
+import { contractId, marketFixture, memoryStorage } from "./test-support";
 
 describe("sandbox contract wiring", () => {
   it("decodes contract error codes from simulation messages", () => {
@@ -298,6 +309,143 @@ describe("sandbox contract wiring", () => {
       await expect(check("HostError: Error(Contract, #1)")).rejects.toThrow("#1");
       await expect(check("HostError: Error(Contract, #110)")).rejects.toThrow("#110");
       await expect(check(null)).resolves.toEqual({ refused: false, ledger: 77 });
+    });
+  });
+
+  describe("repaying the covered loan", () => {
+    const CLOSE_TIME = 1_800_000_000;
+    const RESERVE = 10_000_000_000n;
+    const borrower = Keypair.random();
+
+    /** `lands` runs when the network takes the transaction; its answer is the status of the hash. */
+    const repay = async (options: {
+      lands?: (chain: { status: CoveredLoanView["status"]; buyerCash: bigint }) => void;
+      hash?: "SUCCESS" | "FAILED" | "NOT_FOUND";
+      simulationError?: string;
+    }) => {
+      const market = marketFixture();
+      const chain = { status: "Open" as CoveredLoanView["status"], buyerCash: 1_643_836n };
+      const sent: Transaction[] = [];
+      let now = CLOSE_TIME;
+      const server = {
+        getLatestLedger: async () => ({ sequence: 100, closeTime: String(CLOSE_TIME) }),
+        getFeeStats: async () => ({
+          sorobanInclusionFee: { p90: "100" },
+          inclusionFee: { p90: "100" },
+          latestLedger: 100,
+        }),
+        getAccount: async (address: string) => new Account(address, "5"),
+        simulateTransaction: async () =>
+          options.simulationError
+            ? { id: "1", latestLedger: 100, events: [], _parsed: true, error: options.simulationError }
+            : {
+                id: "1",
+                latestLedger: 100,
+                events: [],
+                _parsed: true,
+                transactionData: new SorobanDataBuilder().setResources(1_000_000, 10_000, 5_000),
+                minResourceFee: "100000",
+                result: { auth: [], retval: xdr.ScVal.scvVoid() },
+              },
+      } as unknown as Server;
+      const transport: SendTransport = {
+        send: async (signedXdr) => {
+          sent.push(
+            TransactionBuilder.fromXDR(signedXdr, market.networkPassphrase) as Transaction,
+          );
+          options.lands?.(chain);
+          return { status: "PENDING" };
+        },
+        get: async () => ({ status: options.hash ?? "SUCCESS", ledger: 77 }),
+      };
+      const reader: SandboxReader = {
+        latestLedger: async () => ({ sequence: 100, closeTime: CLOSE_TIME }),
+        loanOf: async () => null,
+        coveredLoan: async () => ({
+          status: chain.status,
+          maturity: CLOSE_TIME + 540,
+          reserve: RESERVE,
+          buyer: contractId(31),
+          borrower: borrower.publicKey(),
+        }),
+        directLoan: async () => {
+          throw new Error("a repay does not touch the direct loan");
+        },
+        shareState: async () => ({ authorized: false, balance: RESERVE }),
+        cashBalance: async (address) => {
+          expect(address).toBe(contractId(31));
+          return chain.buyerCash;
+        },
+      };
+      const outcome = await repayCoveredAction(
+        {
+          market,
+          server,
+          transport,
+          reader,
+          storage: memoryStorage(),
+          clock: () => now,
+          sleep: async (ms) => {
+            now += ms / 1000;
+          },
+          random: () => 0,
+          fetchImpl: async () => new Response("", { status: 200 }),
+        },
+        {
+          escrowId: contractId(30),
+          borrower: { address: borrower.publicKey(), secret: borrower.secret() },
+        },
+      );
+      return { outcome, sent };
+    };
+
+    it("sends one repay of at most 1,000, signed by the borrower", async () => {
+      const { outcome, sent } = await repay({});
+      expect(outcome).toMatchObject({ status: "ok", ledger: 77, confirmedByChainRead: false });
+      expect(sent).toHaveLength(1);
+      const tx = sent[0]!;
+      expect(tx.source).toBe(borrower.publicKey());
+      expect(borrower.verify(tx.hash(), tx.signatures[0]!.signature())).toBe(true);
+      const invoke = tx
+        .toEnvelope()
+        .v1()
+        .tx()
+        .operations()[0]!
+        .body()
+        .invokeHostFunctionOp()
+        .hostFunction()
+        .invokeContract();
+      expect(Address.fromScAddress(invoke.contractAddress()).toString()).toBe(contractId(30));
+      expect(String(invoke.functionName())).toBe("repay");
+      expect(invoke.args().map((arg) => scValToNative(arg))).toEqual([1_000_0000000n]);
+    });
+
+    it("counts a lost reply as repaid only when the buyer has its cash back", async () => {
+      const repaid = await repay({
+        hash: "NOT_FOUND",
+        lands: (chain) => {
+          chain.status = "Settled";
+          chain.buyerCash += RESERVE;
+        },
+      });
+      expect(repaid.outcome).toMatchObject({ status: "ok", confirmedByChainRead: true });
+      // Someone else closed the due loan with the buyer's cash first.
+      const closed = await repay({
+        hash: "NOT_FOUND",
+        lands: (chain) => {
+          chain.status = "Settled";
+        },
+      });
+      expect(closed.outcome.status).toBe("pending");
+      expect(closed.sent).toHaveLength(1);
+    });
+
+    it("gives the contract's code when the loan is already closed", async () => {
+      const { outcome, sent } = await repay({
+        simulationError: "HostError: Error(Contract, #1)",
+      });
+      expect(outcome).toMatchObject({ status: "failed", contractCode: 1 });
+      expect(sent).toHaveLength(0);
     });
   });
 
