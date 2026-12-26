@@ -136,6 +136,8 @@ export class FakeNetwork {
   simulationError: (method: string, count: number) => string | null = () => null;
   /** Hashes the RPC node does not know although they landed. */
   readonly hiddenFromRpc = new Set<string>();
+  /** Whether the visitor's account is on the network yet. */
+  funded = true;
   answer: (offer: Seen) => xdr.ScVal = () => xdr.ScVal.scvVoid();
 
   readonly sleep = async (ms: number): Promise<void> => {
@@ -180,7 +182,10 @@ export class FakeNetwork {
   readonly server = {
     getLatestLedger: async () => ({ sequence: this.ledger, closeTime: String(this.now) }),
     getFeeStats: async () => ({ sorobanInclusionFee: { p90: "100" } }),
-    getAccount: async (address: string) => new Account(address, String(this.sequence)),
+    getAccount: async (address: string) => {
+      if (!this.funded) throw new Error(`Account not found: ${address}`);
+      return new Account(address, String(this.sequence));
+    },
     simulateTransaction: async (tx: Transaction) => {
       const method = String(
         tx.toEnvelope().v1().tx().operations()[0]!
