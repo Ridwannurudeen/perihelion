@@ -564,6 +564,40 @@ impl Net {
         let a = (self.addr(from), self.addr(to), amount);
         self.on(from, asset, "transfer", a).unwrap();
     }
+    /// Set what the pool says it was lent and has lent out.
+    fn set_pool(&mut self, supplied: i128, lent: i128) {
+        let c = ScAddress::from(self.m.pool.clone());
+        let cash = ScVal::Address(ScAddress::from(self.m.cash.clone()));
+        let mut done = 0;
+        for (k, (e, _)) in self.state.iter_mut() {
+            let (LedgerKey::ContractData(k), LedgerEntryData::ContractData(d)) = (k, &mut e.data)
+            else {
+                continue;
+            };
+            let want = ScVal::Vec(Some(
+                v![ScVal::Symbol(sym("ResData")), cash.clone()]
+                    .try_into()
+                    .unwrap(),
+            ));
+            let (true, ScVal::Map(Some(m))) = (k.contract == c && k.key == want, &mut d.val) else {
+                continue;
+            };
+            let mut all = m.to_vec();
+            for x in all.iter_mut() {
+                for (name, amount) in [("b_supply", supplied), ("d_supply", lent)] {
+                    if x.key == ScVal::Symbol(sym(name)) {
+                        x.val = ScVal::I128(Int128Parts {
+                            hi: (amount >> 64) as i64,
+                            lo: amount as u64,
+                        });
+                        done += 1;
+                    }
+                }
+            }
+            *m = ScMap(all.try_into().unwrap());
+        }
+        assert_eq!(done, 2);
+    }
     /// Raise a fresh visitor's shares (and the equal cash balance with them), to
     /// stand in for many accounts.
     fn give_shares(&mut self, who: &AccountId, amount: i128) {
@@ -1782,6 +1816,11 @@ fn going_around_the_desk_locks_nobody_out() {
     refused(n.draw(&a), 36);
     assert_eq!(n.asks().len(), 1);
     let l3 = n.back(&c, &a).unwrap();
+    // Both loans drawn directly keep their place in the borrower's book.
+    assert_eq!(
+        n.book(&a),
+        vec![&n.env, l3.clone(), l2.clone(), n.book(&b).get(1).unwrap()]
+    );
     assert!(direct(&mut n, &l2).is_err());
     n.draw(&a).unwrap();
     n.act(&a, "freeze", &l2).unwrap();
@@ -1845,6 +1884,10 @@ fn a_lent_out_pool_can_be_refilled() {
     println!("{loans} of the largest loans lend the pool out");
     assert!(loans >= 2_000);
     assert!(e.contains("#1207)"), "{e}");
+    // Cash sent straight to the pool is not lent by it and blocks nothing.
+    let cash = n.m.cash.clone();
+    let a = (n.addr(&bot), n.m.pool.clone(), 10_000_000 * S7);
+    n.on(&bot, &cash, "transfer", a).unwrap();
     // Another visitor is turned away too.
     let a = (n.addr(&j), 10_000 * S7, 8_000 * S7, n.now() + MIN5);
     refused(n.desk(&j, "borrow", a), 1207);
@@ -1853,6 +1896,35 @@ fn a_lent_out_pool_can_be_refilled() {
     let l = n.borrow(&j, 1_000 * S7, 800 * S7, MIN5);
     n.on(&j, &l.escrow, "repay", (810 * S7,)).unwrap();
     n.borrow(&bot, 10_000 * S7, 8_000 * S7, MIN5);
+}
+
+/// However often the pool was refilled, it can be refilled again when it is
+/// lent out. The pool's own totals are set here in place of thousands of loans.
+#[test]
+fn refill_works_at_any_pool_size() {
+    for size in [20_000_000, 100_000_000, 10_000_000_000i128] {
+        let mut n = Net::new();
+        let j = acct(1);
+        n.faucet(&j);
+        let d = n.desk.clone();
+        // Cash sent straight to the pool changes nothing.
+        n.give_shares(&j, 20_000_000 * S7);
+        let (cash, x) = (n.m.cash.clone(), n.addr(&j));
+        let a = (x, n.m.pool.clone(), 10_000_000 * S7);
+        n.on(&j, &cash, "transfer", a).unwrap();
+        n.set_pool(size * S7, size * S7 * 74 / 100);
+        refused(n.tap(&j, &d, "refill"), 40);
+        n.set_pool(size * S7, size * S7 * 95 / 100);
+        let a = (n.addr(&j), 1_000 * S7, 800 * S7, n.now() + MIN5);
+        refused(n.desk(&j, "borrow", a), 1207);
+        let mut times = 0;
+        while n.tap(&j, &d, "refill").is_ok() {
+            times += 1;
+        }
+        println!("pool of {size}: {times} refills");
+        assert!(times >= 1 && (size < 1_000_000_000 || times >= 5));
+        n.borrow(&j, 1_000 * S7, 800 * S7, MIN5);
+    }
 }
 
 /// Lending: an ordinary visitor puts cash in and takes it all out again.
@@ -1903,6 +1975,6 @@ fn open_wasms_match_release() {
     assert!(manifest.contains(&sha(wasm!("reserve_quote"))));
     assert_eq!(
         sha(wasm!("open_desk")),
-        "8ad56b336da53bc27bccc45bd5eb2b9973d9dc131fb050334ff2db199f9a90f5"
+        "006d308ef3581bda6e04d0f4c460018e1f48908fa7d62296dace03adf4161f33"
     );
 }
