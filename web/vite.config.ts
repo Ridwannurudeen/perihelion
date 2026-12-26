@@ -19,6 +19,7 @@ import type { Deployment } from "./src/lib/deployment.ts";
 import type { LiveProofReads, ProofQuery } from "./src/lib/liveProof.ts";
 import { runLoansForBuild, type RunLoans } from "./src/lib/run-loans.ts";
 import {
+  appMarketNetwork,
   deploymentFileOverride,
   localDeploymentForBuild,
   marketFileForBuild,
@@ -192,6 +193,20 @@ function deploymentFilePlugin(leftOut: readonly string[]): Plugin {
   };
 }
 
+/** APP_MARKET=local: the practice app reads market.local.json and market.drill.local.json. */
+function localAppMarketPlugin(): Plugin {
+  return {
+    name: "perihelion-local-app-market",
+    enforce: "pre",
+    transform(code, id) {
+      return id.split("?")[0]!.endsWith("/src/app/available.ts")
+        ? code.replace("./market.testnet.json", "./market.local.json")
+            .replace("./market.drill.testnet.json", "./market.drill.local.json")
+        : undefined;
+    },
+  };
+}
+
 function sourceRepoUrl(): string {
   const raw = process.env.SITE_REPO_URL?.trim() ?? "";
   if (!raw) return "";
@@ -350,10 +365,11 @@ function currentGitCommit(): string {
 
 export default defineConfig(async ({ command }) => {
   const release = RELEASE;
+  const publicBuild = release || Boolean(process.env.SITE_URL || process.env.CF_PAGES_URL);
   const sandboxMarkets = sandboxMarketsForBuild(
     (file) =>
       existsSync(sandboxPath(file)) ? readFileSync(sandboxPath(file), "utf8") : null,
-    release || Boolean(process.env.SITE_URL || process.env.CF_PAGES_URL),
+    publicBuild,
   );
   const sandboxAvailable =
     "market.testnet.json" in sandboxMarkets ||
@@ -422,6 +438,7 @@ export default defineConfig(async ({ command }) => {
     __DEPLOYMENT_FILE__: JSON.stringify(deploymentSource),
   },
   plugins: [
+    ...(appMarketNetwork(process.env.APP_MARKET, publicBuild) === "local" ? [localAppMarketPlugin()] : []),
     react(),
     deploymentFilePlugin(titleHistory === null ? ["/deployments/title-history.json"] : []),
     siteMeta({
