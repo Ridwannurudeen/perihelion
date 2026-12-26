@@ -1,12 +1,15 @@
 """Plan, list and read back the lifetimes of a practice market's entries.
 
   lifetimes.py plan STELLAR RPC HORIZON JOURNAL PLAN LEDGERS CONTRACTS WASMS
-  lifetimes.py rows PLAN
+  lifetimes.py batches PLAN
+  lifetimes.py build STELLAR NETWORK SOURCE LEDGERS FEE KEY...
+  lifetimes.py reached RPC LEDGER KEY...
   lifetimes.py record RPC PLAN OUT
   lifetimes.py check RPC RECORD MARKET
 
 The plan holds the persistent entries that the desk's deployment and the trial
-touched, plus every shared contract and its code. curl is used on purpose: the
+touched, plus every shared contract and its code. One transaction can extend
+many entries, so they are sent in batches. curl is used on purpose: the
 public RPC refuses Python's default client. Nothing here sends a transaction.
 """
 import hashlib
@@ -16,6 +19,9 @@ import subprocess
 import sys
 
 INSTANCE = "ledger_key_contract_instance"
+# The network allows 200 entries and 200,000 bytes in one transaction.
+BATCH_ENTRIES = 25
+BATCH_BYTES = 100_000
 
 
 def curl(*args):
@@ -36,8 +42,8 @@ def rpc_call(rpc, method, params):
     return payload["result"]
 
 
-def live_until(rpc, keys):
-    """Last live ledger per key; a key that is not on the network is absent."""
+def read_entries(rpc, keys):
+    """Each key's entry; a key that is not on the network is absent."""
     found = {}
     for start in range(0, len(keys), 50):
         entries = rpc_call(rpc, "getLedgerEntries", {"keys": keys[start:start + 50]}).get("entries")
@@ -48,8 +54,13 @@ def live_until(rpc, keys):
         for entry in entries:
             if not isinstance(entry.get("liveUntilLedgerSeq"), int):
                 raise SystemExit(f"entry {entry.get('key')} has no lifetime")
-            found[entry["key"]] = entry["liveUntilLedgerSeq"]
+            found[entry["key"]] = entry
     return found
+
+
+def live_until(rpc, keys):
+    """Last live ledger per key; a key that is not on the network is absent."""
+    return {key: entry["liveUntilLedgerSeq"] for key, entry in read_entries(rpc, keys).items()}
 
 
 def latest_ledger(rpc):
@@ -129,7 +140,8 @@ def plan(stellar, rpc, horizon, journal, path, ledgers, contracts, wasms):
             target = saved["targetLedger"]
 
     encoded = {name: xdr("encode", "LedgerKey", json.dumps(key)) for name, key in keys.items()}
-    live = live_until(rpc, list(encoded.values()))
+    found = read_entries(rpc, list(encoded.values()))
+    live = {key: entry["liveUntilLedgerSeq"] for key, entry in found.items()}
     entries = []
     for name, key in keys.items():
         lk = encoded[name]
@@ -138,35 +150,65 @@ def plan(stellar, rpc, horizon, journal, path, ledgers, contracts, wasms):
                 raise SystemExit(f"shared entry is not live on the network: {name}")
             print(f"not on the network, so not extended: {name}")
             continue
-        entry = {"key": lk, "contract": "", "wasmHash": "", "storageKey": ""}
+        entry = {"key": lk, "contract": "", "wasmHash": "", "bytes": len(found[lk]["xdr"]) * 3 // 4 + len(lk)}
         if "contract_code" in key:
             entry.update(kind="code", wasmHash=key["contract_code"]["hash"])
         else:
             data = key["contract_data"]
             entry["contract"] = data["contract"]
-            if data["key"] == INSTANCE:
-                entry["kind"] = "instance"
-            else:
-                entry.update(kind="data", storageKey=xdr("encode", "ScVal", json.dumps(data["key"])))
-        entry["label"] = f"extend_{entry['kind']}_{hashlib.sha256(lk.encode()).hexdigest()[:12]}"
+            entry["kind"] = "instance" if data["key"] == INSTANCE else "data"
         entry["need"] = live[lk] < target
         entries.append(entry)
     write_json(path, {"ledgers": ledgers, "targetLedger": target, "entries": entries})
     print(f"{sum(e['need'] for e in entries)} of {len(entries)} entries need a longer lifetime")
 
 
-def rows(path):
+def batches(path):
+    """Print a label and the keys of each batch that has an entry to extend.
+
+    The batches are cut from the whole list, so a rerun finds the same ones."""
     with open(path, encoding="utf-8") as f:
-        for e in json.load(f)["entries"]:
-            print("1" if e["need"] else "0", e["label"], e["key"], e["kind"],
-                  e["contract"] or "-", e["wasmHash"] or "-", e["storageKey"] or "-", sep="\t")
+        entries = json.load(f)["entries"]
+    groups, size = [[]], 0
+    for e in sorted(entries, key=lambda e: (e["kind"], e["key"])):
+        if groups[-1] and (len(groups[-1]) == BATCH_ENTRIES or size + e["bytes"] > BATCH_BYTES):
+            groups.append([])
+            size = 0
+        groups[-1].append(e)
+        size += e["bytes"]
+    for group in groups:
+        if any(e["need"] for e in group):
+            keys = " ".join(e["key"] for e in group)
+            print(f"extend_{hashlib.sha256(keys.encode()).hexdigest()[:12]}", keys, sep="\t")
+
+
+def build(stellar, network, source, ledgers, fee, *keys):
+    """Print an unsigned transaction that extends all the keys."""
+    def run(*args, value=None):
+        return subprocess.run([stellar, *args], input=value, text=True, capture_output=True, check=True).stdout.strip()
+
+    # The command line extends the entries of one contract at a time. Take its
+    # transaction and name all the entries in it.
+    tx = json.loads(run("tx", "decode", "--input", "single-base64", "--output", "json", value=run(
+        "contract", "extend", "--network", network, "--source", source, "--ledgers-to-extend", ledgers,
+        "--wasm-hash", "0" * 64, "--build-only", "--inclusion-fee", fee)))
+    tx["tx"]["tx"]["ext"]["v1"]["resources"]["footprint"]["read_only"] = [
+        json.loads(run("xdr", "decode", "--type", "LedgerKey", "--input", "single-base64", "--output", "json", value=key))
+        for key in sorted(keys)]
+    print(run("tx", "encode", "--input", "json", value=json.dumps(tx)))
+
+
+def reached(rpc, ledger, *keys):
+    """Exit 0 when every key lives until the ledger, 2 when one does not."""
+    live = live_until(rpc, list(keys))
+    sys.exit(0 if all(live.get(key, 0) >= int(ledger) for key in keys) else 2)
 
 
 def record(rpc, path, out):
     with open(path, encoding="utf-8") as f:
         saved = json.load(f)
     live = live_until(rpc, [e["key"] for e in saved["entries"]])
-    short = [f"  {e['label']} {e['contract'] or e['wasmHash']}: live until ledger {live.get(e['key'])}, "
+    short = [f"  {e['kind']} {e['contract'] or e['wasmHash']}: live until ledger {live.get(e['key'])}, "
              f"planned at least {saved['targetLedger']}"
              for e in saved["entries"] if live.get(e["key"], 0) < saved["targetLedger"]]
     if short:
@@ -192,4 +234,4 @@ def check(rpc, path, market):
 
 
 if __name__ == "__main__":
-    {"plan": plan, "rows": rows, "record": record, "check": check}[sys.argv[1]](*sys.argv[2:])
+    {"plan": plan, "batches": batches, "build": build, "reached": reached, "record": record, "check": check}[sys.argv[1]](*sys.argv[2:])

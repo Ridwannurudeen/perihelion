@@ -221,6 +221,10 @@ postcondition() {
     trial_drill_stop_close) loan_status_is "$DRILL_STOP_ESCROW" 2 ;;
     # A drill lapses by itself, so only the receipt can show that it landed.
     trial_drill_*) [ -n "$h" ] && return 0 || return 2 ;;
+    extend_*)
+      local rc=0
+      python3 "$OPEN_DIR/lifetimes.py" reached "$RPC" "$EXTEND_TARGET_LEDGER" "${EXTEND_KEYS[@]}" || rc=$?
+      return "$rc" ;;
     lock_trial_visitor) horizon_master_weight_zero "$TRIAL_VISITOR_ADDR" ;;
     lock_trial_second) horizon_master_weight_zero "$TRIAL_SECOND_ADDR" ;;
     lock_trial_other) horizon_master_weight_zero "$TRIAL_OTHER_ADDR" ;;
@@ -545,6 +549,10 @@ stage_trial() {
 }
 
 # --------------------------------------------------------------- lifetimes
+# Stands in for the stellar command in run(): prints the unsigned transaction.
+extend_batch() {
+  python3 "$OPEN_DIR/lifetimes.py" build "$S" "$CHAIN_NETWORK" "$ADMIN_KEY" "$EXTEND_LEDGERS" "$TX_INCLUSION_FEE" "${EXTEND_KEYS[@]}"
+}
 stage_extend() {
   local plan=$STATE_DIR/extend-plan.json
   if stage_done STAGE_EXTEND_DONE; then
@@ -564,22 +572,16 @@ stage_extend() {
   for f in cover covered_escrow note pool_governor issuer_controller; do wasms+=,$(file_hash "$WASM_DIR/$f.wasm"); done
   for f in pool backstop comet emitter pool_factory; do wasms+=,$(file_hash "$BLEND_WASM/$f.wasm"); done
   python3 "$OPEN_DIR/lifetimes.py" plan "$S" "$RPC" "$HORIZON" "$RECOVERY" "$plan" "$EXTEND_LEDGERS" "$contracts" "$wasms"
-  local rows row target need label key kind contract hash storage
-  target=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["targetLedger"])' "$plan")
-  rows=$(python3 "$OPEN_DIR/lifetimes.py" rows "$plan")
+  local rows row
+  EXTEND_TARGET_LEDGER=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["targetLedger"])' "$plan")
+  rows=$(python3 "$OPEN_DIR/lifetimes.py" batches "$plan")
   # The list is held in an array and stdin is closed to the commands, so nothing
   # that reads standard input can take the rest of the list.
   mapfile -t rows <<<"$rows"
   for row in "${rows[@]}"; do
-    IFS=$'\t' read -r need label key kind contract hash storage <<<"$row"
-    [ "$need" = 1 ] || continue
-    local -a cmd=("$S" contract extend "${NET[@]}" --source "$ADMIN_KEY" --ledgers-to-extend "$EXTEND_LEDGERS")
-    case "$kind" in
-      code) cmd+=(--wasm-hash "$hash") ;;
-      instance) cmd+=(--contract-id "$contract") ;;
-      *) cmd+=(--contract-id "$contract" --key-xdr "$storage" --durability persistent) ;;
-    esac
-    EXTEND_TARGET_KEY=$key EXTEND_TARGET_LEDGER=$target run "$label" "${cmd[@]}" >/dev/null </dev/null || return 1
+    [ -n "$row" ] || continue
+    read -ra EXTEND_KEYS <<<"${row#*$'\t'}"
+    run "${row%%$'\t'*}" extend_batch contract --source "$ADMIN_KEY" >/dev/null </dev/null || return 1
   done
   python3 "$OPEN_DIR/lifetimes.py" record "$RPC" "$plan" "$STATE_DIR/extended.json"
   stage_mark STAGE_EXTEND_DONE extend
