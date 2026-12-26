@@ -229,7 +229,8 @@ function DrillPage({ stale, retry, onSaid }: { stale: boolean; retry: () => void
               </div>
             ) : null}
           </div>
-          <LoanMap loan={loan} viewer={viewer} />
+          {/* The map says the shares can be sold, which is not so while there is no price. */}
+          {path === "falls" || closed ? <LoanMap loan={loan} viewer={viewer} /> : null}
         </div>
       )}
       <Others view={view} />
