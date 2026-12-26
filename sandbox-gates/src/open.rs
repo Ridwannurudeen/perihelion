@@ -15,7 +15,7 @@ use soroban_sdk::{
     token::StellarAssetClient,
     vec, Address, BytesN, Env, IntoVal, String as SStr, TryFromVal, Val, Vec as SVec,
 };
-use std::{format, println, rc::Rc, string::String, vec as v, vec::Vec};
+use std::{format, println, rc::Rc, string::String, sync::OnceLock, vec as v, vec::Vec};
 
 const S7: i128 = 10_000_000;
 /// Public testnet, read 22 Dec 2026: 120,960 ledgers, about 7 days.
@@ -79,8 +79,40 @@ fn sym(s: &str) -> ScSymbol {
     ScSymbol(s.try_into().unwrap())
 }
 
+/// The deployed market, set up once and copied for every test.
+struct Base {
+    state: State,
+    info: LedgerInfo,
+    ids: [ScAddress; 7],
+}
+static BASE: OnceLock<Base> = OnceLock::new();
+
 impl Net {
     fn new() -> Net {
+        let base = BASE.get_or_init(Net::deploy);
+        let e = Env::default();
+        let id = |i: usize| Address::try_from_val(&e, &base.ids[i]).unwrap();
+        let mut n = Net {
+            events: v![],
+            state: base.state.clone(),
+            info: base.info.clone(),
+            desk: id(0),
+            m: Market {
+                cover: id(1),
+                controller: id(2),
+                pool: id(3),
+                gated: id(4),
+                note: id(5),
+                cash: id(6),
+            },
+            env: e,
+        };
+        for s in 0..120u8 {
+            n.fund(acct(s));
+        }
+        n
+    }
+    fn deploy() -> Base {
         let e = Env::default();
         e.mock_all_auths_allowing_non_root_auth();
         e.cost_estimate().budget().reset_unlimited();
@@ -276,18 +308,20 @@ impl Net {
             // deployment starts at the network minimum.
             state.insert(*k, (*v, t.map(|t| t.max(1000 + MIN_TTL - 1))));
         }
-        let mut n = Net {
-            events: v![],
+        let ids = [
+            &desk,
+            &m.cover,
+            &m.controller,
+            &m.pool,
+            &m.gated,
+            &m.note,
+            &m.cash,
+        ];
+        Base {
             state,
             info,
-            env: e,
-            desk,
-            m,
-        };
-        for s in 0..120u8 {
-            n.fund(acct(s));
+            ids: ids.map(|a| ScAddress::from(a.clone())),
         }
-        n
     }
     fn fund(&mut self, a: AccountId) {
         let k = LedgerKey::Account(LedgerKeyAccount {
@@ -532,6 +566,19 @@ impl Net {
     fn send(&mut self, asset: &Address, from: &AccountId, to: &AccountId, amount: i128) {
         let a = (self.addr(from), self.addr(to), amount);
         self.on(from, asset, "transfer", a).unwrap();
+    }
+    /// Raise a fresh visitor's shares (and the equal cash balance with them), to
+    /// stand in for many accounts.
+    fn give_shares(&mut self, who: &AccountId, amount: i128) {
+        let before = self.shares(who);
+        for (k, (e, _)) in self.state.iter_mut() {
+            if let (LedgerKey::Trustline(k), LedgerEntryData::Trustline(t)) = (k, &mut e.data) {
+                if k.account_id == *who && t.flags & 1 == 1 && t.balance as i128 == before {
+                    t.balance = amount as i64;
+                }
+            }
+        }
+        assert_eq!(self.shares(who), amount);
     }
     fn faucet(&mut self, who: &AccountId) {
         let a = self.addr(who);
@@ -1353,10 +1400,15 @@ fn amounts_and_times_are_bounded() {
         let a = (n.addr(&acct(2)), me.clone(), by);
         refused(n.desk(&acct(2), "back", a), 2);
     }
-    // The largest and the smallest loan both open and close.
+    // The largest and the smallest loan both open and close. The smallest pays
+    // the smallest fee.
     for (shares, loan) in [(12_5000000, 10 * S7), (9_900 * S7, 7_920 * S7)] {
         let l = n.borrow(&j, shares, loan, MIN5);
+        assert!(l.fee >= 100_000);
         n.on(&j, &l.escrow, "repay", (loan * 101 / 100,)).unwrap();
+        let l = n.house_fund(&j, shares, loan);
+        n.act(&j, "house_open", &l).unwrap();
+        n.act(&j, "house_repay", &l).unwrap();
     }
 }
 
@@ -1665,6 +1717,146 @@ fn farming_the_house_harms_nobody() {
     }
 }
 
+/// A borrower who swaps the ask while a backer is signing gets nothing: the
+/// signature covers the terms the backer saw.
+#[test]
+fn a_swapped_ask_does_not_take_the_backers_cash() {
+    let mut n = Net::new();
+    let (a, b) = (acct(1), acct(2));
+    n.faucet(&a);
+    n.faucet(&b);
+    let (d, e, me) = (n.desk.clone(), n.env.clone(), n.addr(&a));
+    // Shares, loan, term, fee: one worse term at a time.
+    let good = (1_000 * S7, 500 * S7, MIN5, FEE);
+    for worse in [
+        (1_250 * S7, good.1, good.2, good.3),
+        (good.0, 800 * S7, good.2, good.3),
+        (good.0, good.1, 7 * 86_400, good.3),
+        (good.0, good.1, good.2, 100_000),
+        good,
+    ] {
+        let post = |n: &mut Net, x: (i128, i128, u64, i128)| {
+            let x = (me.clone(), x.0, x.1, x.2, x.3);
+            n.desk(&acct(1), "ask", x).unwrap();
+        };
+        post(&mut n, good);
+        let x = (n.addr(&b), me.clone(), n.now() + 600).into_val(&e);
+        let (t, _, _) = n.sim(b.clone(), &d, "back", x).unwrap();
+        n.cancel_ask(&a).unwrap();
+        post(&mut n, worse);
+        // The same terms posted again are fine; any other are refused.
+        assert_eq!(n.apply(&t).is_ok(), worse == good);
+        if worse != good {
+            assert_eq!(n.cash(&b), 10_000 * S7);
+            n.cancel_ask(&a).unwrap();
+        }
+    }
+}
+
+/// A borrower may call the paid buyer contract without the desk. Whatever they
+/// do there, both sides keep every call the desk gives them.
+#[test]
+fn going_around_the_desk_locks_nobody_out() {
+    let mut n = Net::new();
+    let (a, b, c) = (acct(1), acct(2), acct(3));
+    for x in [&a, &b, &c] {
+        n.faucet(x);
+    }
+    let direct = |n: &mut Net, l: &LoanRef| {
+        let x = (l.shares, l.loan, l.escrow.clone());
+        n.on(&acct(1), &l.quote, "draw", x)
+    };
+    // Drawn directly after turning the backer away: an ordinary open loan.
+    n.ask(&a, 1_000 * S7, 800 * S7).unwrap();
+    let l = n.back(&b, &a).unwrap();
+    n.cancel_ask(&a).unwrap();
+    direct(&mut n, &l).unwrap();
+    n.act(&b, "freeze", &l).unwrap();
+    n.act(&a, "unfreeze", &l).unwrap();
+    // Drawn directly with the ask still up: the ask is open for another backer.
+    n.ask(&a, 1_000 * S7, 800 * S7).unwrap();
+    let l2 = n.back(&b, &a).unwrap();
+    direct(&mut n, &l2).unwrap();
+    refused(n.draw(&a), 36);
+    assert_eq!(n.asks().len(), 1);
+    let l3 = n.back(&c, &a).unwrap();
+    assert!(direct(&mut n, &l2).is_err());
+    n.draw(&a).unwrap();
+    n.act(&a, "freeze", &l2).unwrap();
+    // Closed inside the ten minutes: the returned cash is not a backing.
+    n.ask(&a, 1_000 * S7, 800 * S7).unwrap();
+    let l4 = n.back(&b, &a).unwrap();
+    direct(&mut n, &l4).unwrap();
+    n.on(&a, &l4.escrow, "repay", (810 * S7,)).unwrap();
+    assert_eq!(n.asks().len(), 1);
+    // Too late to draw, with or without the desk.
+    let l5 = n.back(&c, &a).unwrap();
+    n.wait(600);
+    assert!(direct(&mut n, &l5).is_err());
+    n.tap(&c, &l5.quote, "cancel").unwrap();
+    assert!(direct(&mut n, &l5).is_err());
+    // A stranger pays the full amount into a withdrawn backing: it stays
+    // withdrawn, and the ask stays open.
+    let l6 = n.back(&c, &a).unwrap();
+    n.tap(&c, &l6.quote, "cancel").unwrap();
+    let (cash, x) = (n.m.cash.clone(), n.addr(&b));
+    n.on(&b, &cash, "transfer", (x, l6.quote.clone(), 1_000 * S7))
+        .unwrap();
+    refused(n.draw(&a), 36);
+    assert_eq!(n.asks().len(), 1);
+    n.back(&c, &a).unwrap();
+    n.draw(&a).unwrap();
+    // Every loan above still ends the ordinary way.
+    n.wait(900);
+    for (l, who) in [(&l, &b), (&l3, &c)] {
+        n.settle(&acct(9), l).unwrap();
+        n.tap(who, &l.quote, "release").unwrap();
+    }
+    n.settle(&acct(9), &l2).unwrap();
+    n.act(&b, "unfreeze", &l2).unwrap();
+    for l in [&l2, &l4] {
+        n.tap(&b, &l.quote, "release").unwrap();
+    }
+    assert_eq!(n.shares(&b), 12_000 * S7);
+    assert_eq!(n.shares(&c), 11_000 * S7);
+}
+
+/// A script lends the whole pool out for a week. Anyone can put cash back in,
+/// but only then.
+#[test]
+fn a_lent_out_pool_can_be_refilled() {
+    let mut n = Net::new();
+    let (bot, j) = (acct(1), acct(2));
+    n.faucet(&bot);
+    n.faucet(&j);
+    n.give_shares(&bot, 30_000_000 * S7);
+    let d = n.desk.clone();
+    refused(n.tap(&j, &d, "refill"), 40);
+    let mut loans = 0;
+    let e = loop {
+        let a = (
+            n.addr(&bot),
+            10_000 * S7,
+            8_000 * S7,
+            n.now() + 7 * 86_400,
+        );
+        match n.desk(&bot, "borrow", a) {
+            Ok(_) => loans += 1,
+            Err(e) => break e,
+        }
+    };
+    println!("{loans} of the largest loans lend the pool out");
+    assert!(loans >= 2_000);
+    assert!(e.contains("#1207)"), "{e}");
+    let a = (n.addr(&j), 1_000 * S7, 800 * S7, n.now() + MIN5);
+    n.desk(&j, "borrow", a).unwrap_err();
+    n.tap(&j, &d, "refill").unwrap();
+    refused(n.tap(&j, &d, "refill"), 40);
+    let l = n.borrow(&j, 1_000 * S7, 800 * S7, MIN5);
+    n.on(&j, &l.escrow, "repay", (810 * S7,)).unwrap();
+    n.borrow(&bot, 10_000 * S7, 8_000 * S7, MIN5);
+}
+
 /// Lending: an ordinary visitor puts cash in and takes it all out again.
 #[test]
 fn a_visitor_lends_and_withdraws() {
@@ -1711,5 +1903,5 @@ fn open_wasms_match_release() {
     };
     let manifest = include_str!("../../deployments/release.json");
     assert!(manifest.contains(&sha(wasm!("reserve_quote"))));
-    assert_eq!(sha(wasm!("open_desk")), "OPEN_DESK_HASH");
+    assert_eq!(sha(wasm!("open_desk")), "8ad56b336da53bc27bccc45bd5eb2b9973d9dc131fb050334ff2db199f9a90f5");
 }
