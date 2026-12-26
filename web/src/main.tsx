@@ -10,6 +10,7 @@ import {
 } from "./routes";
 import { sandboxAvailable } from "./lib/site-features";
 import { configuredOrigin } from "./lib/canonical";
+import { loadChain, loadDrill, opensPracticeApp, practiceAppHere } from "./app/available";
 import "./fonts.css";
 import "./motion.css";
 import { installMotion } from "./motion";
@@ -50,12 +51,13 @@ if (!container) {
 }
 
 const route = resolveRoute(location, sandboxAvailable());
+const appReady = practiceAppHere || sandboxAvailable();
 const loanEvidencePage =
   route === "/app" && new URLSearchParams(location.search).has("loan");
 const consolePage =
   route === "/app" &&
   !loanEvidencePage &&
-  opensConsole(location, sandboxAvailable());
+  opensConsole(location, appReady);
 const appMeta = loanEvidencePage
   ? loanEvidenceMeta
   : consolePage
@@ -133,6 +135,24 @@ async function loadPage() {
   if (consolePage) {
     const { default: App } = await loadConsole();
     return <App />;
+  }
+  if (route === "/app" && opensPracticeApp(location.search)) {
+    // Install Buffer before evaluating the Stellar client.
+    const { Buffer } = await import("buffer");
+    (window as Window & { Buffer?: typeof Buffer }).Buffer ??= Buffer;
+    const [{ PracticeApp }, { Site }, chain, drill] = await Promise.all([
+      import("./app/PracticeApp"),
+      import("./Site"),
+      loadChain(location.search),
+      loadDrill(location.search),
+      import("./app/app.css"),
+    ]);
+    if (chain)
+      return (
+        <Site route={route}>
+          <PracticeApp chain={chain} drill={drill && <drill.Screen connect={drill.connect} />} />
+        </Site>
+      );
   }
   // Builds without a sandbox market leave these pages out of the bundle.
   if (__SANDBOX_AVAILABLE__ && (route === "/try" || route === "/app")) {

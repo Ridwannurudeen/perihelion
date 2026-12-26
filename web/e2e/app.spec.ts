@@ -1,0 +1,308 @@
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+
+const APP = "/app?fake";
+const START = "Start with a free test account";
+const PHONE = { width: 375, height: 667 };
+
+/** One market in this process, so that separate browsers meet on it. */
+function sharedMarket() {
+  let saved: string | null = null;
+  return async (context: BrowserContext) => {
+    await context.exposeFunction("perihelionFakeLoad", () => saved);
+    await context.exposeFunction("perihelionFakeSave", (state: string) => {
+      saved = state;
+    });
+  };
+}
+
+const main = (page: Page) => page.getByRole("main");
+const loan = (page: Page) => main(page).getByRole("article").first();
+const notice = (page: Page) => page.locator(".app-notice");
+const balance = (page: Page, name: string) =>
+  page.locator(".app-account dl > div").filter({ hasText: name }).locator("dd");
+
+async function press(page: Page, name: string | RegExp) {
+  await main(page).getByRole("button", { name }).first().click();
+  await expect(page.locator("[data-busy]")).toHaveCount(0);
+}
+const tab = (page: Page, name: string) =>
+  page.getByRole("navigation", { name: "App" }).getByRole("link", { name }).click();
+const advance = (page: Page, seconds: number) =>
+  page.evaluate((by) => window.perihelionFake!.advance(by), seconds);
+
+async function start(page: Page, address = APP) {
+  await page.goto(address);
+  await press(page, START);
+  await expect(balance(page, "Test dollars")).toContainText("10,000.00");
+}
+
+/** The page as it is after a reload still says the same thing. */
+async function reloaded(page: Page, title: string | RegExp) {
+  await expect(main(page).getByRole("heading", { name: title }).first()).toBeVisible();
+  await page.reload();
+  await expect(main(page).getByRole("heading", { name: title }).first()).toBeVisible();
+}
+
+/** Nothing sticks out sideways, no word is cut in two, and the jump link stays out of sight. */
+async function expectTidy(page: Page, where: string) {
+  const faults = await page.evaluate(() => {
+    const found: string[] = [];
+    if (document.documentElement.scrollWidth > innerWidth)
+      found.push(`sideways by ${document.documentElement.scrollWidth - innerWidth}`);
+    const skip = document.querySelector(".skip-link")!;
+    if (skip.getBoundingClientRect().bottom > 0) found.push("the jump link shows");
+    const walker = document.createTreeWalker(document.querySelector("main")!, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      const parent = node.parentElement!;
+      if (parent.closest(".app-link-text, .app-address, .app-said, .app-tab-long, svg") || !parent.checkVisibility()) continue;
+      const box = parent.closest("button, dd, dt, strong, li, p, h1, h2, h3, a, span")!;
+      if (getComputedStyle(parent).display !== "inline" && parent.scrollWidth > parent.clientWidth + 1)
+        found.push(`too wide: ${box.textContent}`);
+      for (const word of node.data.matchAll(/[^\s-]+/g)) {
+        const range = document.createRange();
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        const tops = new Set([...range.getClientRects()].filter(({ width }) => width > 0).map(({ top }) => Math.round(top)));
+        if (tops.size > 1) found.push(`cut in two: ${word[0]}`);
+      }
+    }
+    return found;
+  });
+  expect(faults, where).toEqual([]);
+}
+
+test("a visitor borrows and repays, with the balances and a reload at each step", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await start(page);
+  await press(page, "Borrow 800.00 test dollars");
+  await expect(balance(page, "Test dollars")).toContainText("+799.84");
+  await expect(balance(page, "Test shares")).toContainText("9,000");
+  await expect(notice(page).getByRole("link", { name: /Proof/ })).toHaveAttribute("href", /stellar\.expert\/explorer\/testnet\/tx\//);
+  await reloaded(page, "You owe 800.00 test dollars");
+  await press(page, "Repay the loan");
+  await expect(balance(page, "Test shares")).toContainText("10,000");
+  await reloaded(page, "The loan is repaid");
+  await press(page, "Borrow again");
+  await expect(main(page).getByRole("textbox", { name: "You borrow" })).toHaveValue("800");
+  expect(errors).toEqual([]);
+});
+
+test("a freeze turns the loan cold, and the locked cash pays the lenders", async ({ page }) => {
+  await start(page);
+  await press(page, /^Borrow 800/);
+  await press(page, "Freeze the shares");
+  await expect(loan(page).locator(".app-map")).toHaveAttribute("data-cold", "true");
+  await reloaded(page, "Your shares are frozen");
+  await press(page, "Let the locked cash pay");
+  await expect(notice(page)).toContainText("You keep the 800.00 test dollars");
+  await reloaded(page, "The lenders were paid in full");
+  await expect(loan(page)).toContainText("Paid in full");
+  await tab(page, "My positions");
+  await expect(main(page)).toContainText("Froze the shares");
+  await main(page).getByRole("button", { name: "Details" }).click();
+  await expect(loan(page)).toContainText("Lenders paid in full");
+});
+
+test("a lifted freeze, a repay under a freeze, and shares taken away", async ({ page }) => {
+  await start(page, "/app?fake&tab=issuer");
+  await press(page, "Open a practice loan to freeze");
+  await press(page, "Freeze the shares");
+  await press(page, "Lift the freeze");
+  await press(page, "Freeze the shares");
+  await tab(page, "Borrow");
+  await press(page, "Repay instead");
+  await expect(loan(page)).toContainText("Shares still frozen");
+  await press(page, "Lift the freeze");
+  await press(page, "Get my shares");
+  await expect(balance(page, "Test shares")).toContainText("10,000");
+  await press(page, "Borrow again");
+  await press(page, /^Borrow 800/);
+  await press(page, "Take the shares away instead");
+  await press(page, "Let the locked cash pay");
+  await expect(loan(page)).toContainText(/Lost 7\d\d\.\d\d test dollars/);
+});
+
+test("a visitor lends and takes it out again", async ({ page }) => {
+  await start(page, "/app?fake&tab=lend");
+  await main(page).getByRole("textbox", { name: "You lend" }).fill("2500");
+  await press(page, "Lend 2,500.00 test dollars");
+  await expect(balance(page, "Lent")).toContainText("+2,500.00");
+  await reloaded(page, "Your deposit");
+  await main(page).getByRole("radio", { name: "Take out" }).check();
+  await main(page).getByRole("button", { name: "Max" }).click();
+  await press(page, /^Take out 2,500\.00/);
+  await expect(balance(page, "Test dollars")).toContainText("10,000.00");
+  await expect(balance(page, "Lent")).toContainText("\u22122,500.00");
+});
+
+test("a visitor backs a loan to our program, cancels one, and is paid back", async ({ page }) => {
+  await start(page, "/app?fake&tab=back");
+  await press(page, "Lock 1,000.00 test dollars");
+  await reloaded(page, "You locked 1,000.00 test dollars for this loan");
+  await press(page, "Cancel and take my cash back");
+  await expect(balance(page, "Test dollars")).toContainText("10,000.00");
+  await press(page, "Back another loan");
+  await press(page, "Lock 1,000.00 test dollars");
+  await press(page, "Let our program borrow");
+  await reloaded(page, "You locked 1,000.00 test dollars for this loan");
+  await press(page, "Have our program repay");
+  await expect(main(page).getByRole("heading", { name: "The loan is repaid" })).toBeVisible();
+  const collect = main(page).getByRole("button", { name: /^Collect/ });
+  if (await collect.count()) await press(page, /^Collect/);
+  await expect(balance(page, "Test dollars")).toContainText("10,000.16");
+});
+
+async function twoPeople(browser: Browser) {
+  const share = sharedMarket();
+  const visitor = async () => {
+    const context = await browser.newContext({ viewport: PHONE, permissions: ["clipboard-read", "clipboard-write"] });
+    await share(context);
+    return context.newPage();
+  };
+  const borrower = await visitor();
+  await start(borrower);
+  await borrower.getByRole("radio", { name: "Another person" }).check();
+  await press(borrower, "Post my ask");
+  await reloaded(borrower, "Your ask is posted");
+  await main(borrower).getByRole("button", { name: "Copy the link" }).click();
+  const link = await borrower.evaluate(() => navigator.clipboard.readText());
+  expect(new URL(link).searchParams.get("ask")).toMatch(/^G[A-Z2-7]{55}$/);
+  const buyer = await visitor();
+  await buyer.goto(link);
+  await expect(main(buyer)).toContainText("You were sent this ask");
+  await press(buyer, START);
+  await press(buyer, "Lock 1,000.00 test dollars");
+  await reloaded(buyer, "You locked 1,000.00 test dollars for this loan");
+  return { borrower, buyer };
+}
+
+test("two people in two browsers meet through a link", async ({ browser }) => {
+  const { borrower, buyer } = await twoPeople(browser);
+  // Nobody reloads: the borrower's page finds the buyer on its own.
+  await press(borrower, "Borrow 800.00 test dollars now");
+  await expect(balance(borrower, "Test shares")).toContainText("9,000");
+  await expect(loan(buyer)).toContainText("Freeze the shares");
+  await press(buyer, "Freeze the shares");
+  await expect(main(borrower).getByRole("heading", { name: "Your shares are frozen" })).toBeVisible();
+  await press(borrower, "Let the locked cash pay");
+  await expect(main(buyer).getByRole("heading", { name: "The lenders were paid in full" })).toBeVisible();
+  await press(buyer, /^Collect/);
+  await borrower.context().close();
+  await buyer.context().close();
+});
+
+test("a buyer takes the cash back, and one press asks again", async ({ browser }) => {
+  const { borrower, buyer } = await twoPeople(browser);
+  await press(buyer, "Take my cash back");
+  await expect(balance(buyer, "Test dollars")).toContainText("10,000.00");
+  await expect(main(borrower).getByRole("heading", { name: "The buyer took the cash back" })).toBeVisible();
+  await borrower.reload();
+  await press(borrower, "Ask again");
+  await expect(main(borrower).getByRole("heading", { name: "Your ask is posted" })).toBeVisible();
+  await press(borrower, "Take the ask down");
+  await borrower.context().close();
+  await buyer.context().close();
+});
+
+test("a failed step says why, sends nothing twice and can be pressed again", async ({ page }) => {
+  await start(page);
+  await page.evaluate(() => window.perihelionFake!.fail("borrow", "offline"));
+  await press(page, /^Borrow 800/);
+  await expect(notice(page)).toHaveAttribute("data-tone", /bad|warn/);
+  await expect(balance(page, "Test dollars")).toContainText("10,000.00");
+  await page.evaluate(() => window.perihelionFake!.edit((state) => void (state.delay = 400)));
+  const button = main(page).getByRole("button", { name: /^Borrow 800/ });
+  await button.dblclick();
+  await expect(main(page).getByRole("heading", { name: /You owe/ })).toBeVisible();
+  expect(await page.evaluate(async () => (await window.perihelionFake!.state()).loans.length)).toBe(1);
+});
+
+test("a wrong amount is put right with one press", async ({ page }) => {
+  await start(page);
+  await main(page).getByRole("textbox", { name: "You borrow" }).fill("9000");
+  await expect(main(page)).toContainText("You have 10,000 test shares");
+  await main(page).getByRole("button", { name: "Use 8,000.00" }).click();
+  await expect(main(page).getByRole("textbox", { name: "You borrow" })).toHaveValue("8,000");
+  await expect(main(page).getByRole("textbox", { name: "You put up" })).toHaveValue("10,000");
+  await press(page, "Borrow 8,000.00 test dollars");
+  await expect(balance(page, "Test shares")).toContainText("0");
+});
+
+test("the keyboard alone borrows, freezes and closes", async ({ page }) => {
+  await page.goto(APP);
+  await expect(main(page).getByRole("button", { name: START }).first()).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".skip-link")).toBeFocused();
+  await expect(page.locator(".skip-link")).toBeInViewport();
+  const goTo = async (name: string | RegExp) => {
+    const target = main(page).getByRole("button", { name }).first();
+    await expect(target).toBeVisible();
+    for (let step = 0; step < 60; step += 1) {
+      if (await target.evaluate((element) => element === document.activeElement)) return;
+      await page.keyboard.press("Tab");
+    }
+    throw new Error(`The keyboard never reached ${String(name)}`);
+  };
+  for (const name of [START, /^Borrow 800/, "Freeze the shares", "Let the locked cash pay"]) {
+    await goTo(name);
+    await page.keyboard.press("Enter");
+    // The answer takes the focus, so the next Tab goes on from there.
+    await expect(notice(page)).toBeFocused();
+  }
+  await expect(main(page).getByRole("heading", { name: "The lenders were paid in full" })).toBeVisible();
+});
+
+test("the balances and the loan's title are on a phone's screen after every step", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.goto(APP);
+  const tabs = page.getByRole("navigation", { name: "App" });
+  await expect(tabs).toBeInViewport({ ratio: 1 });
+  await expect(main(page).getByRole("button", { name: START }).first()).toBeInViewport({ ratio: 1 });
+  await expect(main(page).getByText(/^An example:/)).toBeInViewport({ ratio: 1 });
+  await press(page, START);
+  for (const [name, title] of [
+    [/^Borrow 800/, /You owe/],
+    ["Freeze the shares", "Your shares are frozen"],
+    ["Let the locked cash pay", "The lenders were paid in full"],
+  ] as const) {
+    await press(page, name);
+    await expect(balance(page, "Test dollars")).toBeInViewport({ ratio: 1 });
+    await expect(main(page).getByRole("heading", { name: title }).first()).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".skip-link")).not.toBeInViewport();
+  }
+});
+
+for (const width of [320, 360, 375, 414, 768, 1024, 1280, 1440])
+  test(`nothing breaks at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width < 700 ? 667 : 800 });
+    await page.goto(APP);
+    await expect(main(page).getByRole("button", { name: START }).first()).toBeVisible();
+    await expectTidy(page, "first visit");
+    await press(page, START);
+    await expectTidy(page, "borrow form");
+    await press(page, /^Borrow 800/);
+    await expectTidy(page, "open");
+    await press(page, "Freeze the shares");
+    await expectTidy(page, "frozen");
+    await press(page, "Let the locked cash pay");
+    await expectTidy(page, "paid");
+    await tab(page, "Lend");
+    await press(page, /^Lend 1/);
+    await expectTidy(page, "lent");
+    await tab(page, "Back a loan");
+    await expectTidy(page, "back");
+    await press(page, /^Lock 1/);
+    await expectTidy(page, "locked");
+    await press(page, "Let our program borrow");
+    await tab(page, "Issuer");
+    await press(page, "Take the shares away instead");
+    await expectTidy(page, "taken");
+    await advance(page, 400);
+    await page.reload();
+    await expect(main(page).getByRole("article").first()).toBeVisible();
+    await expectTidy(page, "due");
+    await tab(page, "My positions");
+    await expectTidy(page, "positions");
+  });

@@ -1,0 +1,301 @@
+import { describe, expect, it } from "vitest";
+import type { AppChain, Loan, Result, Snapshot } from "./chain-types";
+import { createFakeChain, fakeControl, memoryStore } from "./fake-chain";
+import {
+  DEFAULT_BORROW,
+  againTerms,
+  backForm,
+  backStage,
+  borrowForm,
+  borrowStage,
+  clockTime,
+  countdown,
+  dollars,
+  failureText,
+  issuerLoans,
+  lendForm,
+  loanCard,
+  mapOf,
+  poolUse,
+  takeOutForm,
+  termLabel,
+  tidied,
+  toCollect,
+  untouchedLoan,
+  type Viewer,
+} from "./view";
+
+const U = 10_000_000n;
+const none = new Set<string>();
+
+function must<T>(result: Result<T>): T {
+  if (!result.ok) throw new Error(`${result.kind}: ${result.detail}`);
+  return result.value;
+}
+
+async function market() {
+  const store = memoryStore();
+  const control = fakeControl(store);
+  await control.edit(() => undefined);
+  const visitor = async () => {
+    const chain = createFakeChain(store);
+    must(await chain.startTestAccount(() => undefined));
+    return chain;
+  };
+  return { control, me: await visitor(), them: await visitor() };
+}
+
+const eyes = (snapshot: Snapshot): Viewer => ({
+  me: snapshot.account?.address ?? null,
+  program: snapshot.program,
+  now: snapshot.now,
+});
+
+/** The newest loan as this visitor sees it. */
+async function seen(chain: AppChain) {
+  const snapshot = await chain.read();
+  const loan = snapshot.mine[0]!;
+  return { snapshot, loan, card: loanCard(loan, eyes(snapshot)), map: mapOf(loan, eyes(snapshot)) };
+}
+
+const newest = async (chain: AppChain): Promise<Loan> => (await chain.read()).mine[0]!;
+const buttons = ({ main, second }: ReturnType<typeof loanCard>) => [main?.action ?? null, second?.action ?? null];
+
+describe("numbers", () => {
+  it("writes amounts, times and terms the same way everywhere", () => {
+    expect(dollars(1_234_5678901n)).toBe("1,234.57");
+    expect(tidied("1000")).toBe("1,000");
+    expect(tidied("1,000.50")).toBe("1,000.5");
+    expect(tidied("a lot")).toBe("a lot");
+    expect([countdown(-3), countdown(299), countdown(3_600), countdown(90_000)]).toEqual([
+      "0:00",
+      "4:59",
+      "1:00:00",
+      "1 d 1 h",
+    ]);
+    expect(clockTime(1_766_750_400, 1_766_750_000, "UTC")).toBe("12:00");
+    expect(clockTime(1_766_836_800, 1_766_750_000, "UTC")).toBe("27 Dec, 12:00");
+    expect(termLabel(300)).toBe("5 minutes");
+  });
+});
+
+describe("the forms", () => {
+  it("lets a visitor try the borrow form before there is an account", async () => {
+    const snapshot = await createFakeChain().read();
+    const form = borrowForm(DEFAULT_BORROW, snapshot, false);
+    expect(form).toMatchObject({ press: "start", problem: null, sharesText: "1,000", loan: 800n * U });
+    expect(dollars(form.fee!)).toBe("0.16");
+  });
+
+  it("offers one press that puts a wrong amount right", async () => {
+    const { me } = await market();
+    const snapshot = await me.read();
+    const at = (more: Partial<typeof DEFAULT_BORROW>) => borrowForm({ ...DEFAULT_BORROW, ...more }, snapshot, true);
+    expect(at({}).press).toBe("send");
+    expect(at({ loan: "9000" }).problem?.fix?.value).toBe("8,000");
+    expect(at({ loan: "9000" }).press).toBe("blocked");
+    expect(at({ loan: "900", shares: "1000" }).problem).toMatchObject({ field: "loan", fix: { value: "800" } });
+    expect(at({ loan: "0.001" }).problem?.field).toBe("loan");
+    expect(at({ loan: "" }).problem?.field).toBe("loan");
+    expect(at({ person: true, fee: "0.001" }).problem?.field).toBe("fee");
+    // The fix must itself pass.
+    expect(at({ loan: at({ loan: "9000" }).problem!.fix!.value }).problem).toBeNull();
+    expect(lendForm("20000", snapshot, true).problem?.fix?.value).toBe("10,000");
+    expect(lendForm("0", snapshot, true).press).toBe("blocked");
+    expect(takeOutForm("1", 0n).press).toBe("blocked");
+    expect(backForm("1000", 300, snapshot, true)).toMatchObject({ press: "send", loan: 800n * U });
+    expect(backForm("0.01", 300, snapshot, true).problem?.fix).toBeDefined();
+  });
+
+  it("says how much of the pool is lent without rounding a little to nothing", () => {
+    expect(poolUse({ supplied: 20_000_000n * U, borrowed: 0n })).not.toBe(
+      poolUse({ supplied: 20_000_000n * U, borrowed: 800n * U }),
+    );
+  });
+});
+
+describe("a loan with our program", () => {
+  it("goes from open to repaid", async () => {
+    const { control, me } = await market();
+    must(await me.borrow(1_000n * U, 800n * U, 300));
+    let { card, map, loan, snapshot } = await seen(me);
+    expect(card).toMatchObject({ role: "borrower", badge: { tone: "good" }, freeze: { take: true }, settled: false });
+    expect(card.title).toBe("You owe 800.00 test dollars");
+    expect(buttons(card)).toEqual(["repay", null]);
+    expect(map).toMatchObject({ cold: false, shares: { look: "held" }, cash: { look: "held", amount: "1,000.00" } });
+    expect(borrowStage(snapshot, none).live).toHaveLength(1);
+
+    await control.advance(301);
+    ({ card, loan } = await seen(me));
+    expect(card.badge.tone).toBe("warn");
+    expect(buttons(card)).toEqual(["repay", "close"]);
+
+    must(await me.repay(loan));
+    ({ card, map, snapshot, loan } = await seen(me));
+    expect(card.end?.rows.map(({ part, tone }) => [part, tone])).toEqual([
+      ["lenders", "good"],
+      ["borrower", "good"],
+      ["buyer", "good"],
+    ]);
+    expect(card.settled).toBe(true);
+    expect(map.lenders.paid).toBe(true);
+    expect(map.borrowerPay?.look).toBe("done");
+    expect(borrowStage(snapshot, none)).toMatchObject({ live: [], last: { escrow: loan.escrow } });
+    expect(borrowStage(snapshot, new Set([loan.escrow])).last).toBeNull();
+    expect(issuerLoans(snapshot, none)).toEqual([]);
+  });
+
+  it("is frozen, then paid by the locked cash", async () => {
+    const { me } = await market();
+    must(await me.borrow(1_000n * U, 800n * U, 300));
+    must(await me.freeze(await newest(me)));
+    const frozen = await seen(me);
+    expect(frozen.card.badge.tone).toBe("cold");
+    expect(frozen.card.freeze).toBeNull();
+    expect(buttons(frozen.card)).toEqual(["close", "unfreeze"]);
+    expect(frozen.map).toMatchObject({
+      cold: true,
+      shares: { look: "frozen" },
+      sharesPay: { look: "shut" },
+      cashPay: { look: "open" },
+      lenders: { paid: false },
+    });
+
+    must(await me.close(frozen.loan));
+    const paid = await seen(me);
+    expect(paid.card.end?.heading).toBe("The lenders were paid in full");
+    expect(paid.card.end?.rows.map(({ tone }) => tone)).toEqual(["good", "plain", "cold"]);
+    expect(paid.map).toMatchObject({ cold: true, cash: { look: "gone" }, cashPay: { look: "done" }, lenders: { paid: true } });
+    // The fund's page keeps the ending until the visitor puts it away.
+    expect(issuerLoans(paid.snapshot, none)).toHaveLength(1);
+    expect(issuerLoans(paid.snapshot, new Set([paid.loan.escrow]))).toEqual([]);
+  });
+
+  it("can be repaid while frozen, and the shares wait for the freeze to end", async () => {
+    const { me } = await market();
+    must(await me.borrow(1_000n * U, 800n * U, 300));
+    must(await me.freeze(await newest(me)));
+    must(await me.repay(await newest(me)));
+    let now = await seen(me);
+    expect(buttons(now.card)).toEqual(["unfreeze", null]);
+    expect(now.map.sharesMove).toMatchObject({ way: "up", look: "shut" });
+    must(await me.unfreeze(now.loan));
+    now = await seen(me);
+    expect(buttons(now.card)).toEqual(["collectShares", null]);
+    must(await me.collectShares(now.loan));
+    expect((await seen(me)).card.settled).toBe(true);
+  });
+
+  it("shows the buyer's loss when the fund takes the shares", async () => {
+    const { me } = await market();
+    must(await me.borrow(1_000n * U, 800n * U, 300));
+    must(await me.takeBack(await newest(me)));
+    const taken = await seen(me);
+    expect(buttons(taken.card)).toEqual(["close", null]);
+    expect(taken.map).toMatchObject({ cold: false, shares: { look: "taken", amount: "0" } });
+    must(await me.close(taken.loan));
+    expect((await seen(me)).card.end?.rows.map(({ tone }) => tone)).toEqual(["good", "plain", "bad"]);
+  });
+});
+
+describe("a loan between two people", () => {
+  it("shows each side its own next step", async () => {
+    const { control, me, them } = await market();
+    must(await me.ask(1_000n * U, 800n * U, 3_600, U));
+    const asked = await me.read();
+    expect(borrowStage(asked, none).ask?.fee).toBe(U);
+    must(await them.back(asked.account!.address));
+
+    const ready = await seen(me);
+    expect(buttons(ready.card)).toEqual(["draw", null]);
+    expect(ready.map).toMatchObject({ shares: { look: "gone" }, sharesMove: { look: "later" }, cashMove: { look: "done" } });
+    const waiting = await seen(them);
+    expect(waiting.card.role).toBe("backer");
+    expect(buttons(waiting.card)).toEqual([null, "cancelBacking"]);
+    expect(backStage(waiting.snapshot, none).live).toHaveLength(1);
+
+    must(await me.draw());
+    const open = await seen(them);
+    expect(buttons(open.card)).toEqual([null, null]);
+    expect(open.card.freeze).toEqual({ take: true });
+
+    await control.advance(4_300);
+    const due = await seen(them);
+    expect(buttons(due.card)).toEqual(["close", null]);
+    must(await them.close(due.loan));
+    const closed = await seen(them);
+    expect(buttons(closed.card)).toEqual(["collectBacking", null]);
+    expect(toCollect(closed.loan)).toContain("1,000 shares");
+    must(await them.collectBacking(closed.loan));
+    const done = await seen(them);
+    expect(done.card.settled).toBe(true);
+    expect(backStage(done.snapshot, none)).toMatchObject({ live: [], last: { escrow: done.loan.escrow } });
+  });
+
+  it("offers the same terms again after the buyer takes the cash back", async () => {
+    const { me, them } = await market();
+    must(await me.ask(1_000n * U, 800n * U, 3_600, U));
+    must(await them.back((await me.read()).account!.address));
+    must(await them.cancelBacking(await newest(them)));
+    const { snapshot, card, loan } = await seen(me);
+    expect(card.title).toBe("The buyer took the cash back");
+    expect(borrowStage(snapshot, none)).toMatchObject({ ask: null, live: [], last: { escrow: loan.escrow } });
+    expect(againTerms(loan)).toEqual({ shares: 1_000n * U, loan: 800n * U, term: 3_600, fee: U });
+    const { shares, loan: amount, term, fee } = againTerms(loan);
+    must(await me.ask(shares, amount, term, fee));
+  });
+
+  it("lets the 10 minutes pass", async () => {
+    const { control, me, them } = await market();
+    must(await me.ask(1_000n * U, 800n * U, 3_600, U));
+    must(await them.back((await me.read()).account!.address));
+    await control.advance(660);
+    const mine = await seen(me);
+    expect(mine.card.title).toBe("You did not borrow in time");
+    expect(borrowStage(mine.snapshot, none).live).toEqual([]);
+    expect(buttons((await seen(them)).card)).toEqual(["cancelBacking", null]);
+  });
+
+  it("lets anyone close a due loan, and nothing before that", async () => {
+    const { control, me, them } = await market();
+    must(await them.borrow(1_000n * U, 800n * U, 300));
+    const other = async () => {
+      const snapshot = await me.read();
+      const loan = snapshot.recent[0]!;
+      return { snapshot, card: loanCard(loan, eyes(snapshot)) };
+    };
+    expect(buttons((await other()).card)).toEqual([null, null]);
+    expect((await other()).card.freeze).toBeNull();
+    await control.advance(301);
+    const due = await other();
+    expect(buttons(due.card)).toEqual(["close", null]);
+    expect(backStage(due.snapshot, none).due).toHaveLength(1);
+  });
+});
+
+describe("backing our program", () => {
+  it("opens, repays and pays the visitor back", async () => {
+    const { me } = await market();
+    must(await me.fundProgramLoan(1_000n * U, 800n * U, 300));
+    expect(buttons((await seen(me)).card)).toEqual(["openProgramLoan", "cancelBacking"]);
+    must(await me.openProgramLoan(await newest(me)));
+    expect(buttons((await seen(me)).card)).toEqual(["repayProgramLoan", null]);
+    must(await me.repayProgramLoan(await newest(me)));
+    expect((await seen(me)).card.end?.heading).toBe("The loan is repaid");
+  });
+
+  it("finds another open loan that a freeze left alone", async () => {
+    const { me, them } = await market();
+    must(await them.borrow(1_000n * U, 800n * U, 300));
+    must(await me.borrow(1_000n * U, 800n * U, 300));
+    const mine = await newest(me);
+    must(await me.freeze(mine));
+    const other = untouchedLoan(await me.read(), await newest(me));
+    expect(other?.escrow).not.toBe(mine.escrow);
+    expect(other?.shareState).toBe("free");
+  });
+});
+
+it("explains a refused top-up in its own words", () => {
+  expect(failureText("refused", "faucet")).not.toBe(failureText("refused", "repay"));
+});
