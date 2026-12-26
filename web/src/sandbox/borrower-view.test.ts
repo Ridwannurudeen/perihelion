@@ -124,7 +124,7 @@ describe("the ticket", () => {
 
   it("never says the shares came back", () => {
     expect(values(view(REPAID))["Your shares"]).toBe("stay in the practice market");
-    expect(values(view({ ...REPAID, frozen: true }))["Your shares"]).toBe("frozen in the practice market");
+    expect(values(view({ ...REPAID, frozen: true }))["Your shares"]).toBe("stay in the market, frozen");
     expect(values(view({ ...REPAID, takenBack: true }))["Your shares"]).toBe("taken by the issuer");
     expect(values(view(CLOSED))["Your shares"]).toBe("go to the buyer");
     expect(values(view({ ...CLOSED, frozen: true }))["Your shares"]).toBe(

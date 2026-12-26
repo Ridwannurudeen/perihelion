@@ -24,7 +24,7 @@ test.beforeEach(async ({ context }) => {
   chain = await useFakeChain(context);
 });
 
-const PHONE = { width: 390, height: 780 };
+const PHONE = { width: 375, height: 780 };
 const BORROW = "Borrow 800 test dollars";
 const REPAY = "Repay instead";
 const FREEZE = "Freeze my shares";
@@ -174,7 +174,7 @@ test("a frozen loan can still be repaid, and the page does not promise the share
   await borrowAndFreeze(page);
   await press(page, REPAY);
   await expect(title(page, REPAID)).toBeVisible();
-  await expectRow(page, "Your shares", "frozen in the practice market");
+  await expectRow(page, "Your shares", "stay in the market, frozen");
 });
 
 test("shares taken away: the buyer's cash pays and the page names the buyer's loss", async ({ page }) => {
@@ -298,7 +298,7 @@ test("a loan past its due time can still be repaid, or closed by a second accoun
   await press(page, PAY_FROM_CASH);
   await expect(title(page, CLOSED)).toBeVisible();
   await expectRow(page, "Closed by", "a second test account");
-  await page.setViewportSize({ width: 375, height: 812 });
+  await page.setViewportSize(PHONE);
   const closedBy = page.locator(".borrow-ticket dl > div", { hasText: "Closed by" });
   expect((await closedBy.boundingBox())!.height, "one line on a phone").toBeLessThan(40);
   // Once the loans are due, the second loan's refusal goes on the chain.
