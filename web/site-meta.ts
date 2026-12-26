@@ -2,6 +2,7 @@ import type { Plugin, Rolldown } from "vite";
 import {
   allRoutes,
   availableRoutes,
+  consoleMeta,
   metadata,
   shareImagePath,
   type Route,
@@ -149,7 +150,11 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
           );
         }
         for (const path of paths) {
-          const { title, description, image } = metadata(path);
+          // Without the practice market /app is the console.
+          const consoleOnly = path === "/app" && !options.sandbox;
+          const { title, description, image } = consoleOnly
+            ? consoleMeta
+            : metadata(path);
           const canonical =
             path === "/" ? `${origin ?? ""}/` : `${origin ?? ""}${path}`;
           const headline =
@@ -157,7 +162,9 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
               ? LANDING_HEADLINE
               : path === "/try"
                 ? HEADING
-                : allRoutes[path][1];
+                : consoleOnly
+                  ? "Loan console"
+                  : allRoutes[path][1];
           const shell = bootShellHtml(headline);
           if (!template.includes('data-boot')) {
             throw new Error("Built index.html is missing the boot shell");

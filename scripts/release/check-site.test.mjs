@@ -11,6 +11,7 @@ import {
   checkSite,
   readExpectedSecurityHeaders,
   ROUTES,
+  SANDBOX_APP_TITLE,
   SANDBOX_ROUTE,
   USPC_NAV_FEED_ID,
 } from "./check-site.mjs";
@@ -535,14 +536,28 @@ const sandboxId = `C${"D".repeat(55)}`;
 const sandboxBody = JSON.stringify({ network: "testnet", contracts: { desk: sandboxId } });
 const tryPage = { body: defaultHtml("/try"), type: "text/html; charset=utf-8" };
 const sandboxFile = { body: sandboxBody, type: "application/json; charset=utf-8" };
+const borrowHtml = (route, html) =>
+  route === "/app" ? html.replace(/<title>.*?<\/title>/, `<title>${SANDBOX_APP_TITLE}</title>`) : html;
 
 test("checks the sandbox page and accepts its contracts when its market file is served", async () => {
   const result = await run({
     appJs: `${defaultAppJs()}\nconst desk = "${sandboxId}";\n`,
+    routeHtml: borrowHtml,
     extraFiles: { "/try": tryPage, "/deployments/sandbox.json": sandboxFile },
   });
   assert.deepEqual(result.failures, []);
   assert.equal(result.routesChecked, ROUTES.length + 1);
+});
+
+test("expects the borrow page at /app with the sandbox and the console without it", async () => {
+  assertFailure(
+    await run({ extraFiles: { "/try": tryPage, "/deployments/sandbox.json": sandboxFile } }),
+    /route \/app: expected title "Borrow against fund shares · Perihelion", got "Loan console · Perihelion"/,
+  );
+  assertFailure(
+    await run({ routeHtml: borrowHtml }),
+    /route \/app: expected title "Loan console · Perihelion", got "Borrow against fund shares · Perihelion"/,
+  );
 });
 
 test("fails a sandbox market file without its page, and the page without its file", async () => {

@@ -2,9 +2,11 @@ import { it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   availableRoutes,
+  consoleMeta,
   documentTitle,
   loanEvidenceMeta,
   metadata,
+  opensConsole,
   pages,
   resolveRoute,
   routes,
@@ -43,6 +45,33 @@ it("adds the sandbox page and its title and share image only with its data file"
   expect(metadata("/try").description).toContain(HONEST_LINE);
   expect(metadata("/try").image).toBe("/share/try.png");
   expect(shareLabel("/try")).toBe("Try to stop a loan");
+});
+
+it("opens the borrow page at /app and the console at every older address", () => {
+  const consoleAt = (path: string, sandbox = true) =>
+    opensConsole(new URL(path, "http://localhost"), sandbox);
+  for (const path of [
+    "/app",
+    "/app#",
+    "/app#content",
+    "/app?motion=off",
+    "/app?view=borrow",
+  ]) {
+    expect(consoleAt(path), path).toBe(false);
+    expect(consoleAt(path, false), path).toBe(true);
+  }
+  for (const path of [
+    "/app?view=console",
+    "/app?network=testnet",
+    "/app?network=local#content",
+    "/app#title",
+    "/app#loans",
+    "/app#role-console",
+  ])
+    expect(consoleAt(path), path).toBe(true);
+  expect(metadata("/app").title).toBe("Borrow against fund shares · Perihelion");
+  expect(metadata("/app").image).toBe("/share/app.png");
+  expect(consoleMeta.title).toBe("Loan console · Perihelion");
 });
 
 it("gives every page a title and share image that name the page", () => {

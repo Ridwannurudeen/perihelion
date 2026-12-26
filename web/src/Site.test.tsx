@@ -38,7 +38,8 @@ describe("marketing skip link", () => {
       expect(html).toContain(
         '<a class="launch" href="/security#measured">See the test</a>',
       );
-      expect(html).toContain('href="/app?network=testnet"');
+      expect(html).toContain('<a href="/app?network=testnet">Loan console</a>');
+      expect(html).not.toContain('href="/app"');
       expect(menu).not.toContain("/app?loan=frozen");
       expect((menu.match(/<a /g) ?? []).length).toBeLessThanOrEqual(6);
       expect(html).toContain('href="/security"');
@@ -75,7 +76,8 @@ describe("marketing skip link", () => {
       }),
     );
     expect(shown).toContain('href="/try"');
-    expect(shown).toContain('<a class="launch" href="/try">Try to stop a loan</a>');
+    expect(shown).toContain('<a class="launch" href="/app">Borrow test dollars</a>');
+    expect(shown).toContain('<a href="/app">Borrow</a>');
     const menu = shown.match(/<div id="menu"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
     expect(menu).not.toContain('href="/try"');
     expect(menu).toContain('href="/security#measured"');
@@ -90,11 +92,27 @@ describe("marketing skip link", () => {
         children: createElement("main", { id: "content" }, "Sandbox"),
       }),
     );
-    expect(html).toContain(
-      '<a class="launch" href="/try" aria-current="page">Try to stop a loan</a>',
-    );
+    expect(html).toContain('<a class="launch" href="/app">Borrow test dollars</a>');
     expect(html).toContain('<a href="/try" aria-current="page">Try it</a>');
     expect(html).not.toContain('class="reader"');
     expect((html.match(/id="content"/g) ?? []).length).toBe(1);
+  });
+
+  it("marks the borrow page current in the footer and points its button at the freeze", () => {
+    const site = (route: "/app" | "/docs") =>
+      renderToStaticMarkup(
+        createElement(Site, {
+          route,
+          sandbox: true,
+          children: createElement("main", { id: "content" }, "Page"),
+        }),
+      );
+    const html = site("/app");
+    expect(html).toContain('<a class="launch" href="/try">Try to stop a loan</a>');
+    expect(html).toContain('<a href="/app" aria-current="page">Borrow</a>');
+    expect(html).toContain('<a href="/app?network=testnet">Loan console</a>');
+    expect(html).not.toContain('class="reader"');
+    expect((html.match(/id="content"/g) ?? []).length).toBe(1);
+    expect(site("/docs")).toContain('<a class="launch" href="/try">Try to stop a loan</a>');
   });
 });

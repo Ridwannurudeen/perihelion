@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   availableRoutes,
   pages,
-  routes,
   type Article,
   type Route,
 } from "./routes";
@@ -119,7 +118,7 @@ export function Site({
   children,
   sandbox = sandboxAvailable(),
 }: {
-  route: Exclude<Route, "/app"> | null;
+  route: Route | null;
   children: ReactNode;
   sandbox?: boolean;
 }) {
@@ -162,6 +161,10 @@ export function Site({
     parseEvidence(embeddedEvidence()),
     sandbox,
   );
+  const launch =
+    sandbox && (route === "/" || route === "/try")
+      ? { href: "/app", label: "Borrow test dollars" }
+      : main;
   const menuLinks = links.filter(({ href }) => href !== main.href).slice(0, 6);
   const current = (href: string) => route === href;
   return (
@@ -214,14 +217,14 @@ export function Site({
           </div>
           <a
             className="launch"
-            href={main.href}
-            aria-current={current(main.href) ? "page" : undefined}
+            href={launch.href}
+            aria-current={current(launch.href) ? "page" : undefined}
           >
-            {main.label}
+            {launch.label}
           </a>
         </nav>
       </header>
-      {route && route !== "/" && route !== "/try" ? (
+      {route && route !== "/" && route !== "/try" && route !== "/app" ? (
         <Reader route={route}>{children}</Reader>
       ) : (
         children
@@ -240,7 +243,12 @@ export function Site({
             {label}
           </a>
         ))}
-        <a href="/app?network=testnet">{routes["/app"][0]}</a>
+        {sandbox ? (
+          <a href="/app" aria-current={current("/app") ? "page" : undefined}>
+            Borrow
+          </a>
+        ) : null}
+        <a href="/app?network=testnet">Loan console</a>
         {sourceRepoUrl() ? (
           <a href={sourceRepoUrl()}>Source</a>
         ) : null}

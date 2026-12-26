@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import LoanEvidencePage from "./LoanEvidence";
 import { headlineFor } from "./lib/loan-evidence-view";
 import fixture from "./lib/fixtures/loan-evidence-local.json";
@@ -108,6 +108,8 @@ function decode(html: string): string {
 }
 
 describe("loan evidence screen", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it("says the loans have not run yet and shows what the four endings will cover", () => {
     const html = render(null, "frozen");
     const text = decode(html);
@@ -139,6 +141,13 @@ describe("loan evidence screen", () => {
     expect(html).not.toContain("loan-tab");
   });
 
+  it("opens the borrow page from the header when the practice market is built", () => {
+    vi.stubGlobal("__SANDBOX_AVAILABLE__", true);
+    const html = render(fixture, null);
+    expect(html).toContain('href="/app">Borrow test dollars</a>');
+    expect(html).not.toContain("Loan console");
+  });
+
   it("defaults to the frozen loan, first in the tabs, and shows the local label", () => {
     const html = render(fixture, null);
     const text = decode(html);
@@ -156,7 +165,7 @@ describe("loan evidence screen", () => {
     expect(html).not.toContain("quick-links");
     expect(html).toContain('href="/security"');
     expect(html).toContain('href="/docs"');
-    expect(html).toContain('href="/app"');
+    expect(html).toContain('href="/app">Loan console</a>');
     const freezeTabStart = html.indexOf('class="loan-tabs"');
     const frozenTab = html.indexOf('href="/app?loan=frozen"', freezeTabStart);
     const repaidTab = html.indexOf('href="/app?loan=repaid"');
