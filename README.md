@@ -82,7 +82,7 @@ Four contracts are the product. The [optional parts](docs/reference.md#contracts
 
 ## An extra option beside it
 
-In a [buyer-funded loan](docs/buyer-funded.md) an approved buyer lends its own cash through a separate Blend pool, so no other lender is needed. A guarantor can add cash that pays the buyer if the issuer freezes or takes the shares. A direct loan would pay that buyer more. It has run on local networks only, and the four contracts above do not use it.
+In a [buyer-funded loan](docs/buyer-funded.md) an approved buyer lends its own cash through a separate Blend pool, so no other lender is needed. A guarantor can add cash that pays the buyer if the issuer freezes or takes the shares. A direct loan would pay that buyer more. Five such loans ran on public testnet on 26 December 2026, with test assets and our own accounts: [record](deployments/runs-standby/testnet-20261226120059-9128dc/run.json). `npm run check:public` below does not cover them, they have [their own check](docs/buyer-funded.md). The four contracts above do not use them.
 
 **The main risk: when Blend starts an auction in that pool, somebody has about 17 minutes to take the buyer's cash out, or the buyer can lose most of it.** In a local test where nobody did, 805 USDC became 81. No guarantee covers that, and no service of ours watches for it today.
 

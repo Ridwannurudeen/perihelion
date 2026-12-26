@@ -71,7 +71,7 @@ cp "$CARGO_TARGET_DIR/wasm32v1-none/release/guarded_feed.wasm" gates/testdata/gu
 cargo test -p gates feed
 ```
 
-The SHA-256 of the built file `gates/testdata/guarded_feed.wasm` is `4f64cfda6048472cc13ebcbe4bc9113e28278a75d7875ac115ea124495ae20b5`. This work was not deployed on testnet and no transactions were sent.
+The SHA-256 of the built file `gates/testdata/guarded_feed.wasm` is `4f64cfda6048472cc13ebcbe4bc9113e28278a75d7875ac115ea124495ae20b5`. One instance ran on public testnet in the buyer-funded run on 26 December 2026: [record](../deployments/runs-standby/testnet-20261226120059-9128dc/run.json).
 
 ## Limits to keep saying
 

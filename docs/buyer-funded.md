@@ -2,7 +2,21 @@
 
 An optional second kind of loan. The covered loan, where any lender can fund the loan, stays the main product. This one is close to a direct loan by an approved buyer, and a direct loan would pay that buyer more. What is different: the cash is proven in advance, anyone can close the loan, and if the issuer freezes or takes the shares held for the loan, the buyer has its money back by a fixed date. A block on the buyer's own account is not covered.
 
-**Status.** Local tests only, on the pinned Blend v2 files. Test assets, no outside audit, no real buyer or issuer, and nobody has agreed to be a guarantor. Nothing here is on a public network. A firm promise to buy may be a regulated product.
+**Status.** Five loans ran on public testnet on 26 December 2026, on the pinned Blend v2 files, in a separate pool. Test assets, our own accounts in every role, no outside audit, no real buyer or issuer, and nobody has agreed to be a guarantor. A firm promise to buy may be a regulated product.
+
+| Loan | What happened | Change in the buyer's balance | Transaction that decides it |
+|---|---|---|---|
+| S1 | repaid | +0.0051316 USDC | [repay](https://stellar.expert/explorer/testnet/tx/ecc6baa43fa9d2c5c68f714159be1c84194c1eec86b0ff98a8546c29734e27b9) |
+| S2 | shares frozen, guarantee paid | +0.0061042 USDC | [guarantee used](https://stellar.expert/explorer/testnet/tx/54a548e5cc978738d51bf037b2ddfcea9134150de30ff24e5d40a96a95972ae4) |
+| S3 | shares taken back, no guarantee | -664.975591 USDC | [taken back](https://stellar.expert/explorer/testnet/tx/883d08b4dee7f0b782ebbf891b50d89b3e97fef5b23ba65a13008e2197f3da24) |
+| S4 | not repaid, divided at the next daily price | -664.9778234 USDC, +650.1369535 shares | [divided](https://stellar.expert/explorer/testnet/tx/ed52af520fe11f12bf16ddf80560e26846c11ffb17a47d022e51563abd529792) |
+| S5 | taken out of Blend after a price fall in the pool, then not repaid and divided | -664.9712429 USDC, +650.1300688 shares | [left Blend](https://stellar.expert/explorer/testnet/tx/f0e60b4fb01e3d5fc7c7b4f7b7d86f7f02d0fc5b17be55a9ecd041a6f2f66af1) |
+
+Network fees are left out. No loan was open for more than 5 hours, so the buyer earned very little. In S2 the issuer [froze](https://stellar.expert/explorer/testnet/tx/373a6bdf1f597bf9d93e41cad83033fc9ad6527dbd44657ef84bab276d4832de) the shares and a separate account of ours [closed the loan](https://stellar.expert/explorer/testnet/tx/0aece726710dd8e7956b0917fbab657b25323c27042d452d2e38b01dcece56fb). In S5 we made the price of a test token fall, and another of our accounts took the buyer's cash out of Blend 17 ledgers after the auction began. The auction was then [filled](https://stellar.expert/explorer/testnet/tx/efaa379d2e548f6cbc73ae1eb35d9284ecb35af9895f613598447250c18aafad) and left no debt behind, so this run does not show the loss described below.
+
+Check it with Python 3 and stellar-cli 30.0.1: `python3 scripts/standby/verify.py verify deployments/runs-standby/testnet-20261226120059-9128dc`
+
+Two of these transactions, the [listing of the test token in the pool](https://stellar.expert/explorer/testnet/tx/00fbe3451541c305045e3b8b9b4ab24e5030ab6d4646ff4aceff81be14bf89b9) and the [closing of S3](https://stellar.expert/explorer/testnet/tx/0f17840780df43e7d8a13e7d0edd133eac17b079178525ff8c07c5a2993e87a5), went through, but timeouts lost our copies of their receipts. We fetched both from the network again after the last loan was paid out. The check compares every receipt with the network. The raw working journal of the run stays out of the repository, because it holds folder paths of our computer.
 
 **This loan depends on somebody acting in time.** `scripts/standby/watch.sh --send` does it in one pass when somebody runs it. No service runs it all the time today, and a live market must not open without one.
 
