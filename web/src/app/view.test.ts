@@ -20,6 +20,7 @@ import {
   poolUse,
   programFee,
   takeOutForm,
+  yearlyFee,
   termLabel,
   tidied,
   toCollect,
@@ -80,6 +81,18 @@ describe("numbers", () => {
     expect(clockTime(1_766_836_800, 1_766_750_000, "UTC")).toBe("27 Dec, 12:00");
     expect(termLabel(300)).toBe("5 minutes");
     expect(dollars(programFee(10n * U, 300))).toBe("0.01");
+  });
+
+  it("says what a fee comes to in a year on the locked cash", () => {
+    const month = 30 * 86_400;
+    expect(yearlyFee(programFee(1_000n * U, 300), 1_000n * U, 300)).toBe(
+      "That is about 6% a year on the cash you lock, with a short loan counted as one day.",
+    );
+    expect(yearlyFee(programFee(1_000n * U, month), 1_000n * U, month)).toBe(
+      "That is about 6% a year on the cash you lock.",
+    );
+    expect(yearlyFee(2n * U, 1_000n * U, month)).toBe("That is about 2.4% a year on the cash you lock.");
+    expect(yearlyFee(U / 100n, 1_000n * U, month)).toBe("That is less than 0.1% a year on the cash you lock.");
   });
 });
 

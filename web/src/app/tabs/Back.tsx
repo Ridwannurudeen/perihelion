@@ -3,7 +3,7 @@ import type { Ask } from "../chain-types";
 import * as text from "../copy";
 import { useMarket } from "../market";
 import { AmountField, Choice, FormPress, LoanView, Press, Rows } from "../parts";
-import { backForm, backStage, dollars, money, nameOf, shareCount, termLabel, typed } from "../view";
+import { backForm, backStage, dollars, money, nameOf, shareCount, termLabel, typed, yearlyFee } from "../view";
 
 /** Each due loan is a card of its own, and a busy day can leave thirty. */
 const DUE_SHOWN = 2;
@@ -19,6 +19,7 @@ function AskRow({ ask, invited }: { ask: Ask; invited: boolean }) {
         {invited ? <span className="app-tag">{text.back.invited}</span> : null}
         <p>{text.back.borrows(dollars(ask.loan), shareCount(ask.shares), termLabel(ask.term))}</p>
         <p className="app-earn">{(mine ? text.back.offer : text.back.earn)(dollars(ask.fee))}</p>
+        {mine ? null : <p className="app-small">{yearlyFee(ask.fee, ask.shares, ask.term)}</p>}
       </div>
       <div className="app-actions">
         {mine ? (
@@ -126,6 +127,9 @@ export function Back() {
                 { label: text.back.fee, value: form.fee === null ? "" : money(form.fee) },
               ]}
             />
+            {form.fee === null || !form.amount ? null : (
+              <p className="app-small">{yearlyFee(form.fee, form.amount, term)}</p>
+            )}
             <div className="app-actions">
               <FormPress
                 id="fund"

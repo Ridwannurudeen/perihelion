@@ -60,6 +60,14 @@ export function programFee(reserve: bigint, term: number): bigint {
   return fee < UNIT / 100n ? UNIT / 100n : fee;
 }
 
+/** What a buyer's fee comes to in a year on the cash locked. A loan of under a day counts as one day. */
+export function yearlyFee(fee: bigint, reserve: bigint, term: number): string {
+  const whole = reserve * BigInt(Math.max(term, 86_400));
+  const tenths = (fee * 365n * 86_400n * 1_000n + whole / 2n) / whole;
+  const rate = tenths >= 100n || tenths % 10n === 0n ? `${tenths / 10n}` : `${tenths / 10n}.${tenths % 10n}`;
+  return text.back.yearly(tenths === 0n ? "less than 0.1" : `about ${rate}`, term < 86_400);
+}
+
 /* ------------------------------------------------------------------ forms */
 
 export interface Problem {

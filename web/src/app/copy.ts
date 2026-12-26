@@ -367,6 +367,8 @@ export const back = {
     `Wants ${loan} test dollars against ${shares} shares for ${term}`,
   earn: (fee: string) => `You earn ${fee} test dollars`,
   offer: (fee: string) => `You offer a fee of ${fee} test dollars`,
+  yearly: (rate: string, short: boolean) =>
+    `That is ${rate}% a year on the cash you lock${short ? ", with a short loan counted as one day" : ""}.`,
   lock: (amount: string) => `Lock ${amount} test dollars`,
   mine: "Your own ask. Another account has to back it.",
   invited: "You were sent this ask",
