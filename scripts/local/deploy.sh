@@ -108,12 +108,59 @@ addr() {
 }
 clean() { sed -e "s|$HOME|~|g" -e '/ TRACE \| DEBUG /d'; }
 
+# landed HASH: wait for a sent transaction and print the address or hash it returned.
+# Exit code 3: 20 more ledgers closed without it, so the network dropped it.
+landed() {
+  python3 - "$RPC" "$1" <<'PY'
+import json, sys, time, urllib.request
+rpc, tx = sys.argv[1:3]
+body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getTransaction", "params": {"hash": tx, "xdrFormat": "json"}}).encode()
+deadline = time.monotonic() + 180
+first = None
+while time.monotonic() < deadline:
+    request = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "http-client/1.0"})
+    try:
+        result = json.load(urllib.request.urlopen(request, timeout=10)).get("result") or {}
+    except OSError:
+        result = {}
+    if result.get("status") == "FAILED":
+        sys.exit("tx %s failed on the network" % tx)
+    if result.get("status") == "SUCCESS":
+        meta = next(iter(result["resultMetaJson"].values()))
+        value = (meta.get("soroban_meta") or {}).get("return_value")
+        if isinstance(value, dict):
+            print(value.get("address") or value.get("bytes") or "")
+        sys.exit(0)
+    if result.get("status") == "NOT_FOUND":
+        first = first or result["latestLedger"]
+        if result["latestLedger"] >= first + 20:
+            print("tx %s was dropped by the network" % tx, file=sys.stderr)
+            sys.exit(3)
+    time.sleep(1)
+sys.exit("tx %s is not on the network after 3 minutes" % tx)
+PY
+}
+
 # run LABEL CMD...: run a command, log its output, record its tx hash, print stdout.
 run() {
-  local label=$1 out err h
+  local label=$1 out err h rc
   shift
   err=$(mktemp)
-  if ! out=$("$@" 2>"$err"); then
+  for _ in 1 2 3 4 5; do
+    rc=0
+    out=$("$@" 2>"$err") || rc=$?
+    # The CLI stops waiting after half a minute. The transaction can land later.
+    if [ "$rc" = 0 ] || ! grep -q 'transaction submission timeout' "$err"; then break; fi
+    h=$(grep 'Signing transaction:' "$err" | grep -oE '[0-9a-f]{64}' | tail -n1)
+    rc=0
+    out=$(landed "$h" 2>>"$err") || rc=$?
+    # The next try has the same sequence number, so only one of the two can land.
+    if [ "$rc" = 3 ]; then continue; fi
+    # `contract deploy` uploads the wasm first. That answers with a hash, and
+    # the contract itself is still to come.
+    if [ "$rc" != 0 ] || [ "${2:-} ${3:-}" != "contract deploy" ] || [[ ! $out =~ ^[0-9a-f]{64}$ ]]; then break; fi
+  done
+  if [ "$rc" != 0 ]; then
     { echo "## $label FAILED"; clean <"$err"; } | tee -a "$LOG" >&2
     rm -f "$err"
     return 1
@@ -167,7 +214,7 @@ upload_wasm() {
 
 deploy_sac() {
   local label=$1 src=$2 asset=$3 id
-  run "$label" $S contract asset deploy "${NET[@]}" --source "$src" --asset "$asset" >/dev/null
+  run "$label" $S contract asset deploy "${NET[@]}" --source "$src" --asset "$asset" >/dev/null || return 1
   id=$($S contract id asset "${NET[@]}" --asset "$asset" | tr -d '"\r\n ')
   [[ $id =~ ^C[A-Z2-7]{55}$ ]] || { echo "$label returned '$id', not a contract id" >&2; return 1; }
   printf '%s\n' "$id"
