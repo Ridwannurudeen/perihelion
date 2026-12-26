@@ -56,7 +56,7 @@ async function expectRow(page: Page, label: string, value: string | RegExp) {
 }
 
 async function borrow(page: Page) {
-  await page.goto("/app");
+  await page.goto("/app?view=borrow");
   await press(page, BORROW);
   await expect(title(page, "Your loan is open")).toBeVisible();
   await expect(button(page, FREEZE)).toBeEnabled();
@@ -79,7 +79,7 @@ for (const height of [812, 667]) {
     page,
   }) => {
     await page.setViewportSize({ width: 375, height });
-    await page.goto("/app");
+    await page.goto("/app?view=borrow");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
       "Try a loan that survives a freeze",
     );
@@ -108,7 +108,7 @@ test("a visitor borrows, repays and still sees the repaid loan after a reload", 
   page,
 }) => {
   chain.stepMs = 500;
-  await page.goto("/app");
+  await page.goto("/app?view=borrow");
   await expect(title(page, "What happens")).toBeVisible();
   await press(page, BORROW);
   await expect(button(page, "1 of 2: making your test account")).toBeVisible();
@@ -333,7 +333,7 @@ test("the same loan is on /app and /try, with the same due time", async ({
   await expect(page.getByText(/Both loans are due in 5\d\d s/)).toBeVisible();
   await press(page, "Freeze the shares");
   await expect(button(page, "Close both loans")).toBeEnabled();
-  await page.goto("/app");
+  await page.goto("/app?view=borrow");
   await expect(title(page, "Your shares are frozen")).toBeVisible();
   await press(page, REPAY);
   await expect(title(page, REPAID)).toBeVisible();
@@ -471,7 +471,7 @@ test("a closed loan is not called repaid while its cash has not been read", asyn
   await expect(main(page)).not.toContainText("The buyer paid about 800");
   await expect(main(page)).not.toContainText("before your freeze");
   await expect(button(page, "See who paid")).toHaveCount(0);
-  await page.goto("/app");
+  await page.goto("/app?view=borrow");
   await expect(title(page, "This loan is closed")).toBeVisible();
   loan.buyerCash += 10_000_000_000n;
   await expect(title(page, REPAID)).toBeVisible();
@@ -527,7 +527,7 @@ test("the keyboard alone runs the loan, and a second press sends nothing twice",
   page,
 }) => {
   chain.stepMs = 500;
-  await page.goto("/app");
+  await page.goto("/app?view=borrow");
   const twice = async (name: string) => {
     await expect(button(page, name)).toBeEnabled();
     await button(page, name).focus();
@@ -575,7 +575,7 @@ test("an own wallet from /try borrows here, and a new test account starts over",
   await expect(
     page.getByText("Using the wallet you supplied as the visitor key."),
   ).toBeVisible();
-  await page.goto("/app");
+  await page.goto("/app?view=borrow");
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
   await press(page, BORROW);
   await expect(title(page, "Your loan is open")).toBeVisible();
@@ -625,7 +625,7 @@ test("a wallet pasted in a second tab is answered with the first tab's loan", as
 }) => {
   const a = await context.newPage();
   const b = await context.newPage();
-  await a.goto("/app");
+  await a.goto("/app?view=borrow");
   await b.goto("/try");
   await expect(button(b, "Start two loans")).toBeEnabled();
   await press(a, BORROW);
@@ -644,8 +644,8 @@ test("a loan opened in another tab is offered instead of a second one", async ({
 }) => {
   const a = await context.newPage();
   const b = await context.newPage();
-  await a.goto("/app");
-  await b.goto("/app");
+  await a.goto("/app?view=borrow");
+  await b.goto("/app?view=borrow");
   await expect(button(b, BORROW)).toBeEnabled();
   await press(a, BORROW);
   await expect(title(a, "Your loan is open")).toBeVisible();
@@ -665,7 +665,7 @@ test("the borrow page does not load the console, and says where it is", async ({
   page.on("request", (request) => {
     if (request.resourceType() === "script") scripts.push(request.url());
   });
-  await page.goto("/app");
+  await page.goto("/app?view=borrow");
   await expect(button(page, BORROW)).toBeVisible();
   await expect(page.locator("#main-workspace")).toHaveCount(0);
   expect(scripts.filter((url) => /\/App[.-]/.test(url))).toEqual([]);
