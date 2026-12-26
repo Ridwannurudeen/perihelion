@@ -205,6 +205,27 @@ describe("across a reload", () => {
     expect(network.offers).toHaveLength(offered);
   });
 
+  it("offers the same envelope again when the reload cut it off before the network had it", async () => {
+    const { signer, borrow, network, make } = setup();
+    network.reply = () => {
+      throw new Error("the page was closed");
+    };
+    const { get } = network.transport;
+    network.transport.get = async () => {
+      throw new Error("the page was closed");
+    };
+    await make().run(signer, borrow());
+    network.transport.get = get;
+    network.reply = () => null;
+    network.now = network.offers[0]!.maxTime - 20;
+    const next = make();
+    await next.resume(signer.address);
+    await next.resume(signer.address);
+    expect(network.done).toEqual([network.offers[0]!.hash]);
+    expect(next.sent(signer.address)).toMatchObject([{ hash: network.done[0] }]);
+    expect(next.leftOpen(signer.address)).toBeNull();
+  });
+
   it("names the call a closed page left open until its result is known", async () => {
     const { signer, borrow, network, make } = setup();
     const { get } = network.transport;

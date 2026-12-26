@@ -246,10 +246,16 @@ const PATHS = {
     await stranger.tab("Back a loan");
     const short = `${address.slice(0, 4)}`;
     const due = stranger.main.getByRole("article").filter({ hasText: "A loan between other people" }).filter({ hasText: short }).filter({ hasText: address.slice(-4) });
-    await idle(() => due.first().waitFor({ timeout: DUE_MS }));
+    await idle(async () => {
+      const more = stranger.button(/^Show \d+ more$/);
+      for (const end = Date.now() + DUE_MS; !(await due.count()); await sleep(1_000)) {
+        must(Date.now() < end, "the borrower's loan among the due ones");
+        if (await more.count()) await more.click();
+      }
+    });
     const at = Date.now();
     await due.first().getByRole("button", { name: "Close this due loan" }).click();
-    await stranger.see(stranger.main.locator(".app-notice").filter({ hasText: "You closed it. You paid nothing." }), "the closed loan");
+    await stranger.see(stranger.main.locator(".app-notice").filter({ hasText: /You closed .*paid nothing/ }), "the closed loan");
     presses.push({ path: path.label, name: "stranger", label: "Close this due loan", took: Date.now() - at });
     console.log(`${seconds(Date.now() - began).padStart(7)}s  ${seconds(Date.now() - at).padStart(6)}s  ${path.label}  stranger: Close this due loan`);
     must((await stranger.balance("Test dollars")) === 10_000, "the stranger paid nothing");

@@ -98,7 +98,7 @@ export const useThis = (amount: string) => `Use ${amount}`;
 export const borrowButton = (amount: string) => `Borrow ${amount} test dollars`;
 export const BORROW_PLAIN = "Borrow test dollars";
 export const POST_ASK = "Post my ask";
-export const personDue = (term: string) => `${term} and 10 minutes after a buyer locks the cash`;
+export const personDue = (term: string) => `${term} after the 10 minutes you get to borrow`;
 export const BORROW_MORE = "Take another loan";
 export const BORROW_AGAIN = "Borrow again";
 export const CLOSE_FORM = "Not now";
@@ -185,7 +185,8 @@ export const loan = {
   takenRepay: "If you repay now, you pay in full and get no shares back.",
   collectCash: (parts: string) => `Collect ${parts}`,
   stranger: "A loan between other people",
-  strangerText: "It is past due, so anyone may close it. The locked cash pays the lenders. You pay nothing.",
+  strangerText:
+    "It was not repaid in time. So that the lenders never wait for one person, anyone may close it. The locked cash pays them. You pay and earn nothing.",
   cancelledTitle: "Cancelled",
   cancelledText: (cash: string) => `The loan never opened. The ${cash} went back to the buyer.`,
 } as const;
@@ -256,7 +257,7 @@ export const map = {
 
 export const freeze = {
   title: "What if the fund freezes these shares?",
-  text: "A fund can freeze its shares or take them back. Give that order on this loan and see who gets paid.",
+  text: "A fund can freeze its shares or take them back, for example on a court order. Give that order on this loan and see who gets paid.",
   button: "Freeze the shares",
   take: "Take the shares away instead",
   lift: "Lift the freeze",
@@ -336,13 +337,13 @@ export const lend = {
   rateValue: "about 1% a year",
   pool: "In the pool now",
   poolValue: (cash: string) => `${cash} test dollars`,
-  poolNote: "Our program put almost all of it in, so that there is something to borrow.",
+  poolNote: "Our program put almost all of it in, and little is borrowed. So your part of the interest is tiny here.",
   used: "Borrowed right now",
   out_: "Take it out",
   outValue: "any time the pool has cash",
   deposit: "Your deposit",
   depositNote:
-    "Little of the pool is borrowed, so interest here is close to nothing. That is why this shows seven decimals.",
+    "Little of the pool is borrowed, so interest here is close to nothing. That is why this shows seven decimals. The pool rounds the last one down.",
   none: "You have not lent anything yet.",
   why: "Why freezing a borrower's shares does not hurt you",
   whySteps: [
@@ -359,7 +360,7 @@ export const lend = {
 export const back = {
   title: "Back a loan",
   intro:
-    "Be the buyer: lock cash for one loan and earn a fee when it opens. If the borrower repays, the cash comes back. If not, it pays the lenders and you get the shares below their price.",
+    "Be the buyer, a kind of guarantor: lock cash for one loan and earn a fee when it opens. If the borrower repays, the cash comes back. If not, it pays the lenders and you get shares worth more than you paid.",
   asks: "People asking now",
   none: "Nobody is asking right now. Our program can be your borrower.",
   borrows: (loan: string, shares: string, term: string) =>
@@ -378,6 +379,7 @@ export const back = {
   programPlain: "Lock test dollars",
   dueList: "Past due: anyone may close these",
   dueNote: "Close a loan you have no part in. The locked cash pays the lenders. You pay nothing.",
+  dueMore: (count: number) => `Show ${count} more`,
   another: "Back another loan",
   risk: "What a buyer risks",
   risks: (locked: string, loan: string, shares: string, fee: string) => [
@@ -431,7 +433,7 @@ export const positions = {
 export const drill = {
   title: "Auction drill",
   intro:
-    "Take a test loan, make the price fail, and see who gets paid. This is a small market of its own, so nothing here touches your other loans.",
+    "Take a test loan, make the price fail, and see who gets paid. The drill has test money of its own, so your balances above and your other loans stay as they are.",
 } as const;
 
 /* ------------------------------------------------------- waiting, results */
@@ -456,7 +458,7 @@ export const done = {
   collectShares: "Your shares are back in your account.",
   close: "The locked cash paid.",
   closeKept: (loan: string) => `The locked cash paid. You keep the ${loan} test dollars.`,
-  closeOther: "You closed it. You paid nothing.",
+  closeOther: "You closed someone else's loan. The locked cash paid, and you paid nothing.",
   freeze: "The shares are frozen.",
   unfreeze: "The freeze is lifted.",
   takeBack: "The fund took the shares.",
@@ -505,3 +507,4 @@ export const PENDING_LOST = "Your last step did not go through, so nothing chang
 export const OPEN_IN_EXPLORER = "Open on stellar.expert";
 export const NEW_WINDOW = "opens in a new tab";
 export const COPY_ADDRESS = "Copy the address";
+export const COPY_FAILED = "Copy it by hand";

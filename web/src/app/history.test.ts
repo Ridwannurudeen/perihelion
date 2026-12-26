@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Account, type Transaction } from "@stellar/stellar-sdk";
+import { Account, Operation, TransactionBuilder, type Transaction } from "@stellar/stellar-sdk";
 import { buildCallTx } from "../sandbox/tx";
 import { Actions } from "./actions";
 import type { HistoryEntry, Loan } from "./chain-types";
@@ -66,6 +66,29 @@ describe("the history", () => {
       ["cc", START + 60], ["bb", START + 30], ["aa", START],
     ]);
     expect(entries[2]).toMatchObject({ label: "Borrowed", escrow: loan.escrow });
+  });
+
+  it("names the new account and the steps of the auction drill", async () => {
+    const opened = new TransactionBuilder(new Account(ME, "1"), { fee: "100", networkPassphrase: market.networkPassphrase })
+      .addOperation(Operation.createAccount({ destination: ME, startingBalance: "1" }))
+      .setTimeout(0)
+      .build()
+      .toXDR();
+    const at = new Date(START * 1000).toISOString();
+    const entries = await readHistory({
+      market,
+      address: ME,
+      sent: [],
+      elsewhere: new Map([["dd", "Lowered the price"]]),
+      fetchImpl: horizon([
+        { hash: "dd", created_at: at, envelope_xdr: "" },
+        { hash: "ee", created_at: at, envelope_xdr: opened },
+      ]),
+    });
+    expect(entries.map(({ label }) => label)).toEqual([
+      "Auction drill: Lowered the price",
+      "The test network opened the account",
+    ]);
   });
 
   it("still shows this browser's own list when Horizon is down", async () => {
