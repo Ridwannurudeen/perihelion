@@ -1,12 +1,12 @@
 # Perihelion
 
-Perihelion is for USDC loans against tokenized fund shares that the issuer can freeze or take back. **A buyer's USDC is locked before each loan opens, so the lender can still be paid when the shares are frozen or gone.**
+Perihelion is for USDC loans against tokenized fund shares that the issuer can freeze or take back. **Before each loan opens, a dealer who wants the shares locks at least as much USDC as is lent, so the lender can still be paid when the shares are frozen or gone.**
 
-The buyer is a dealer who would take the shares at a discount. Once a loan is due or in liquidation, anyone can close it from that cash. The lender is a pool on Blend, a lending protocol on Stellar. Blend's code is unchanged, and the shares never enter the pool.
+We call that dealer the buyer: if the loan is not repaid, it can take the shares at a discount. Once a loan is due or in liquidation, anyone can close it from that cash. The lender is a pool on Blend, a lending protocol on Stellar. Blend's code is unchanged, and the shares never enter the pool.
 
 ## Try it
 
-No wallet is needed. [Play the issuer](https://perihelion.gudman.xyz/try) and try to stop a practice loan from closing, or [borrow 800 test dollars](https://perihelion.gudman.xyz/app) and repay them. Every step is a real testnet transaction.
+No wallet is needed. [Borrow 800 test dollars](https://perihelion.gudman.xyz/app), freeze your own shares, then repay or let the locked cash pay the lenders. Or [play the issuer](https://perihelion.gudman.xyz/try) and try to stop a practice loan from closing. Every step is a real testnet transaction.
 
 ## Proof
 
