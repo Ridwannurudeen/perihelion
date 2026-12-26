@@ -134,24 +134,21 @@ describe("landing links", () => {
     expect(html).not.toContain('href="/try"');
   });
 
-  it("shows two first-screen buttons, the try-out page first once it exists and the proof beside it", () => {
+  it("shows two first-screen buttons once the practice market exists: borrow first, then the issuer's seat", () => {
     const shown = actionsOf(
       renderToStaticMarkup(createElement(Landing, { evidence: null, sandbox: true })),
     );
     expect((shown.match(/<a /g) ?? []).length).toBe(2);
-    expect(shown).toContain('<a class="launch" href="/try">Try to stop a loan</a>');
-    expect(shown).toContain('href="/security#measured">See the test</a>');
+    expect(shown).toContain('<a class="launch" href="/app">Borrow test dollars</a>');
+    expect(shown).toContain('href="/try">Play the issuer</a>');
     expect(
       renderToStaticMarkup(createElement(Landing, { evidence: null, sandbox: true })),
     ).not.toContain("No covered loan there yet");
-    const withResult = actionsOf(
-      renderToStaticMarkup(
-        createElement(Landing, { evidence: null, sandbox: true, loanEvidence: testnetFixture }),
-      ),
+    const withResult = renderToStaticMarkup(
+      createElement(Landing, { evidence: null, sandbox: true, loanEvidence: testnetFixture }),
     );
-    expect((withResult.match(/<a /g) ?? []).length).toBe(2);
-    expect(withResult).toContain('<a class="launch" href="/try">Try to stop a loan</a>');
-    expect(withResult).toContain('href="/app?loan=frozen">See the frozen loan</a>');
+    expect(actionsOf(withResult)).toBe(shown);
+    expect(withResult).toContain('href="/app?loan=frozen"');
   });
 
   it("gives the one paid example and links to the full version", () => {

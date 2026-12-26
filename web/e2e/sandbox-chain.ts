@@ -182,6 +182,7 @@ export class FakeChain {
         return this.settle(args[0] as string, args[1] as string, await sent());
       case "repay": {
         const loan = byEscrow(args[0])!;
+        if (args[1] !== loan.visitor) throw new Error("Only the borrower may repay.");
         const hash = await sent();
         if (loan.covered === "Settled") return this.failed(1);
         loan.covered = "Settled";
@@ -329,7 +330,7 @@ export const startSandboxLoans = (runtime, p) => act("start", p.visitor.address,
 export const issuerAction = (runtime, p) => act("issuer", p.visitor.address, p.action);
 export const checkDirectClose = (runtime, p) => ask("check", p.directId, p.borrower);
 export const settleCoveredAction = (runtime, p) => act("settle", p.escrowId, p.caller.address);
-export const repayCoveredAction = (runtime, p) => act("repay", p.escrowId);
+export const repayCoveredAction = (runtime, p) => act("repay", p.escrowId, p.borrower.address);
 export const tryDirectAction = (runtime, p) => act("try_direct", p.visitor.address);
 export const settleDirectAction = (runtime, p) => act("settle_direct", p.directId);
 export const collectAction = (runtime, p) => act("collect", p.seatId);

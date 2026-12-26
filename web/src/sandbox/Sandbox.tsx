@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { ReaderOrbit } from "../components/ReaderOrbit";
 import { BorrowerFace } from "./BorrowerFace";
+import { NOT_ANSWERING_LINE, OFFLINE_LINE } from "./borrower-copy";
 import {
   checkDirectClose,
   collectAction,
@@ -58,6 +59,7 @@ import {
   SECRET_NOT_SAVED_WARNING,
   SAVED_LOAN_TITLE,
   SAVED_LOAN_LINE,
+  SAVED_LOAN_UNREAD,
   OPEN_SAVED_LOAN,
   START_NEW_LOAN,
   START_TWO_LOANS,
@@ -134,6 +136,8 @@ import {
   CLOSED_BEFORE_FREEZE,
   REPAID_TITLE,
   REPAID_LINE,
+  CLOSED_UNREAD_TITLE,
+  CLOSED_UNREAD_LINE,
   START_NEW_RUN,
   FINISHED_RUN_LINK,
   NOT_DEPLOYED_TITLE,
@@ -163,6 +167,7 @@ import {
   type BusyStep,
 } from "./copy";
 import type { CostOutcome } from "./cost";
+import { ResultIcon } from "./ResultIcon";
 import {
   TEST_KEYS_LABEL,
   browserStorage,
@@ -248,37 +253,6 @@ function TxLink(props: {
   );
 }
 
-function ResultIcon(props: { kind: "check" | "cross" }) {
-  return (
-    <svg
-      className="loan-result-icon"
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <circle cx="12" cy="12" r="12" fill="currentColor" />
-      {props.kind === "cross" ? (
-        <path
-          d="M8 8l8 8M16 8l-8 8"
-          fill="none"
-          stroke="#fff"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-        />
-      ) : (
-        <path
-          d="M6.8 12.4l3.4 3.4 7-7.2"
-          fill="none"
-          stroke="#fff"
-          strokeWidth="2.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      )}
-    </svg>
-  );
-}
-
 /** The step or its result, for a visitor who hears the page instead of seeing it. */
 function Said(props: { text: string }) {
   return (
@@ -348,7 +322,8 @@ function FaucetPanel(props: {
   kind: "busy" | "failed";
   detail?: string;
   onRetry: () => void;
-  onUseWallet: (secret: string) => void;
+  /** Missing on the borrower page, which takes no secret keys. */
+  onUseWallet?: (secret: string) => void;
   importError: string | null;
   savesKey: boolean;
 }) {
@@ -361,15 +336,17 @@ function FaucetPanel(props: {
         <button type="button" className="sandbox-button" onClick={props.onRetry}>
           {RETRY}
         </button>
-        <button
-          type="button"
-          className="sandbox-button sandbox-button-quiet"
-          onClick={() => setShow((value) => !value)}
-        >
-          {USE_OWN_WALLET}
-        </button>
+        {props.onUseWallet ? (
+          <button
+            type="button"
+            className="sandbox-button sandbox-button-quiet"
+            onClick={() => setShow((value) => !value)}
+          >
+            {USE_OWN_WALLET}
+          </button>
+        ) : null}
       </div>
-      {show ? (
+      {show && props.onUseWallet ? (
         <ImportWalletForm
           id="sandbox-import-faucet"
           error={props.importError}
@@ -938,12 +915,16 @@ function MainPage(props: {
         addTx(`${REPAY_COVERED_LABEL} (unconfirmed)`, outcome.hash, null);
       }
       void refreshBoard();
-      const fresh = await refreshPast(keys, outcome.status === "ok" ? outcome.ledger : null);
-      setNotice(null);
-      // Code 1: someone else closed the due loan first, which the next read shows.
+      let fresh = await refreshPast(keys, outcome.status === "ok" ? outcome.ledger : null);
+      // Code 1: someone else closed the due loan first, which a node that lags shows late.
       const closedFirst = outcome.status === "failed" && outcome.contractCode === 1;
-      if (outcome.status !== "ok" && !closedFirst && !fresh?.coveredSettled) {
-        showFailure(outcome, fresh);
+      for (let retry = 0; closedFirst && fresh && !fresh.coveredSettled && retry < 5; retry += 1) {
+        await defaultSleep(1000);
+        fresh = await refreshState(keys);
+      }
+      setNotice(null);
+      if (outcome.status !== "ok" && !fresh?.coveredSettled) {
+        showFailure(closedFirst ? { status: "pending" } : outcome, fresh);
       }
     });
 
@@ -1203,21 +1184,35 @@ function MainPage(props: {
     void refreshBoard();
   };
 
+  /** Saving a pasted key overwrites the saved ones, so never while they own a loan. */
+  const mayReplaceKeys = async (secret: string): Promise<boolean> => {
+    const pasted = keyFromSecret(secret);
+    const saved = readKeys(network);
+    if (!pasted || !saved || saved.visitor.address === pasted.address) return true;
+    const found = await loadState(runtime, saved.visitor.address, saved.second.address);
+    if (!found.ok) setImportError(SAVED_LOAN_UNREAD);
+    else if (found.state.seat) setSavedLoan(saved);
+    return found.ok && !found.state.seat;
+  };
+
   const handleUseWallet = async (secret: string, fromFaucet: boolean) => {
-    const result = saveImportedVisitor(network, secret);
-    if (!result.ok) {
-      setImportError(result.error);
-      return;
-    }
-    setImportError(null);
-    setShowImport(false);
-    if (fromFaucet) {
-      await handleStart({ keys: result.keys });
-      return;
-    }
-    setResumable(false);
-    adoptKeys(result.keys);
-    await refreshState(result.keys);
+    const pasted: { keys: SandboxKeys | null } = { keys: null };
+    await run("start", async () => {
+      setImportError(null);
+      if (!(await mayReplaceKeys(secret))) return;
+      const result = saveImportedVisitor(network, secret);
+      if (!result.ok) {
+        setImportError(result.error);
+        return;
+      }
+      pasted.keys = result.keys;
+      setShowImport(false);
+      if (fromFaucet) return;
+      setResumable(false);
+      adoptKeys(result.keys);
+      await refreshState(result.keys);
+    });
+    if (pasted.keys && fromFaucet) await handleStart({ keys: pasted.keys });
   };
 
   const handleNetworkRetry = async () => {
@@ -1234,6 +1229,8 @@ function MainPage(props: {
   const closedByOther =
     kind === "closed-after-freeze" && snapshot?.closedByVisitor === false;
   const repaid = snapshot?.repaid === true;
+  /** Closed, but the cash that tells a repayment from a cash close is not read yet. */
+  const closedUnread = coveredSettled && snapshot?.repaid === null;
   const beforeFreeze = kind === "closed-before-freeze";
   const orderUnknown = snapshot?.orderUnknown ?? false;
   const hasLoan = seat !== null;
@@ -1505,7 +1502,12 @@ function MainPage(props: {
   const action = (
     <section key="action" className="sandbox-card sandbox-action">
       <div className="sandbox-action-state">
-        {coveredSettled && snapshot ? (
+        {closedUnread ? (
+          <>
+            <h2>{CLOSED_UNREAD_TITLE}</h2>
+            <p>{CLOSED_UNREAD_LINE}</p>
+          </>
+        ) : coveredSettled && snapshot ? (
           <>
             <h2>{WHAT_IT_COST_LABEL}</h2>
             <p>{costText(snapshot)}</p>
@@ -1553,14 +1555,16 @@ function MainPage(props: {
                 {START_AGAIN}
               </button>
               {/* Hidden, not removed: a second click must not land on another control. */}
-              <button
-                type="button"
-                className="sandbox-button"
-                style={{ visibility: showWhoPaid ? "hidden" : undefined }}
-                onClick={() => setShowWhoPaid(true)}
-              >
-                {SEE_WHO_PAID_BUTTON}
-              </button>
+              {closedUnread ? null : (
+                <button
+                  type="button"
+                  className="sandbox-button"
+                  style={{ visibility: showWhoPaid ? "hidden" : undefined }}
+                  onClick={() => setShowWhoPaid(true)}
+                >
+                  {SEE_WHO_PAID_BUTTON}
+                </button>
+              )}
             </div>
             <a href={HOW_IT_WORKS_HREF}>{HOW_IT_WORKS_LINK}</a>
           </>
@@ -1684,7 +1688,7 @@ function MainPage(props: {
           {shareStatus ? <p className="sandbox-muted">{shareStatus}</p> : null}
         </div>
       ) : null}
-      {coveredSettled && snapshot && showWhoPaid ? (
+      {coveredSettled && snapshot && !closedUnread && showWhoPaid ? (
         <div className="sandbox-whopaid" ref={whoPaidRef} tabIndex={-1}>
           <h3>Who paid</h3>
           <dl className="sandbox-parties">
@@ -1760,12 +1764,17 @@ function MainPage(props: {
 
   const alerts = (
     <>
-      {networkDown ? (
+      {networkDown && face === "borrower" ? (
+        <section className="sandbox-alert sandbox-alert-error borrow-strip" role="alert">
+          <p>{navigator.onLine ? NOT_ANSWERING_LINE : OFFLINE_LINE}</p>
+          <button type="button" className="sandbox-button" onClick={handleNetworkRetry}>
+            {RETRY}
+          </button>
+        </section>
+      ) : networkDown ? (
         <section className="sandbox-alert sandbox-alert-error" role="alert">
           <h2>{downTitle()}</h2>
-          {stateError && face === "issuer" ? (
-            <p className="sandbox-muted">{stateError}</p>
-          ) : null}
+          {stateError ? <p className="sandbox-muted">{stateError}</p> : null}
           <p>Nothing below is reported as done until the chain answers again.</p>
           <div className="sandbox-actions">
             <button type="button" className="sandbox-button" onClick={handleNetworkRetry}>
@@ -1784,7 +1793,9 @@ function MainPage(props: {
           importError={importError}
           savesKey={!storageBlocked}
           onRetry={() => void handleStart()}
-          onUseWallet={(secret) => void handleUseWallet(secret, true)}
+          onUseWallet={
+            face === "issuer" ? (secret) => void handleUseWallet(secret, true) : undefined
+          }
         />
       ) : null}
 
@@ -1838,9 +1849,6 @@ function MainPage(props: {
         storageBlocked={storageBlocked}
         accounts={keys && { visitor: keys.visitor.address, second: keys.second.address }}
         importedKey={keys?.visitor.kind === "imported"}
-        directChecked={checkedRefused}
-        directRefused={refusedOnChain}
-        refusalTxHash={refusalHash}
         transactions={transactions}
         renderTransaction={(entry) => (
           <TxLink
@@ -1852,17 +1860,6 @@ function MainPage(props: {
         )}
         failureDetail={failureDetail ?? (networkDown ? stateError : null)}
         alerts={alerts}
-        // As on /try, a pasted key never replaces the keys of a loan on this page.
-        walletForm={
-          hasLoan ? null : (
-            <ImportWalletForm
-              id="sandbox-import-main"
-              savesKey={!storageBlocked}
-              error={importError}
-              onUseWallet={(secret) => void handleUseWallet(secret, false)}
-            />
-          )
-        }
         onBorrow={() => void (resumable ? handleResume() : handleStart())}
         onBorrowAgain={() => void handleStart()}
         onRepay={() => void handleRepay()}
@@ -1892,7 +1889,7 @@ function MainPage(props: {
         </section>
       ) : null}
 
-      {(repaid || beforeFreeze) && snapshot ? (
+      {(repaid || (beforeFreeze && !closedUnread)) && snapshot ? (
         <section className="sandbox-card sandbox-result">
           <h2>{repaid ? REPAID_TITLE : "Closed before the freeze"}</h2>
           <p>{repaid ? REPAID_LINE : CLOSED_BEFORE_FREEZE}</p>

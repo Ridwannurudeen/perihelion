@@ -33,7 +33,7 @@ Self-host the Latin WOFF2 faces from Fontsource. DM Sans carries the wordmark, v
 
 ## Components and states
 
-`/app` is the borrow page: one practice loan with one main button, in the same shell and styles as `/try`. The console is at `/app?view=console`, linked from the footer and the borrow page. Its brand returns home. In the console, keep the network switch, loan and title tabs, role selector, signer desk and receipts in the same workflow. The network switch and tabs use text and pressed or current state. Preserve the skip link and visible focus outlines.
+`/app` is the borrow page: one practice loan with one filled button that is always the next step of the story (borrow, freeze, let the buyer's cash pay), in the same shell and styles as `/try`. The console is at `/app?view=console`, linked from the footer and the borrow page's options. Its brand returns home. In the console, keep the network switch, loan and title tabs, role selector, signer desk and receipts in the same workflow. The network switch and tabs use text and pressed or current state. Preserve the skip link and visible focus outlines.
 
 The landing page requests unsigned simulations for the reserve list and oracle data. Its build uses the same clients as the preview. Rebuild when deployment IDs or the RPC endpoint change. Show unavailable values when reads fail. Label mock prices, the reserve timelock and the later market deployment separately. Each guarantee links to a named gate test.
 

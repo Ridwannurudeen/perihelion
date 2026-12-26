@@ -98,7 +98,7 @@ describe("marketing skip link", () => {
     expect((html.match(/id="content"/g) ?? []).length).toBe(1);
   });
 
-  it("marks the borrow page current in the footer and points its button at the freeze", () => {
+  it("marks the borrow page current in the footer and leaves its one button alone", () => {
     const site = (route: "/app" | "/docs") =>
       renderToStaticMarkup(
         createElement(Site, {
@@ -108,7 +108,7 @@ describe("marketing skip link", () => {
         }),
       );
     const html = site("/app");
-    expect(html).toContain('<a class="launch" href="/try">Try to stop a loan</a>');
+    expect(html).not.toContain('class="launch"');
     expect(html).toContain('<a href="/app" aria-current="page">Borrow</a>');
     expect(html).toContain('<a href="/app?network=testnet">Loan console</a>');
     expect(html).not.toContain('class="reader"');
