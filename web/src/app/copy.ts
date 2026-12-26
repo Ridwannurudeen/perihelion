@@ -257,7 +257,7 @@ export const map = {
 
 export const freeze = {
   title: "What if the fund freezes these shares?",
-  text: "A fund can freeze its shares or take them back, for example on a court order. Give that order on this loan and see who gets paid.",
+  text: "A fund can freeze its shares or take them back. Give that order on this loan and see who gets paid.",
   button: "Freeze the shares",
   take: "Take the shares away instead",
   lift: "Lift the freeze",
@@ -360,7 +360,7 @@ export const lend = {
 export const back = {
   title: "Back a loan",
   intro:
-    "Be the buyer, a kind of guarantor: lock cash for one loan and earn a fee when it opens. If the borrower repays, the cash comes back. If not, it pays the lenders and you get shares worth more than you paid.",
+    "Be the buyer, a kind of guarantor: lock cash for one loan and earn a fee when it opens. If the borrower repays, the cash comes back. If not, it pays the lenders and the shares become yours. You take the risk that they are frozen or lose value.",
   asks: "People asking now",
   none: "Nobody is asking right now. Our program can be your borrower.",
   borrows: (loan: string, shares: string, term: string) =>

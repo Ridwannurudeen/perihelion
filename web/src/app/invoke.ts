@@ -192,6 +192,8 @@ export class Sender {
   /** The newest ledger that holds one of our calls; a read from before it is old. */
   confirmedLedger = 0;
   readonly listeners = new Set<(progress: Progress) => void>();
+  /** Envelopes the network turned down. Their hash may still be found, but sending them again is no use. */
+  private readonly turnedDown = new Set<string>();
 
   constructor(deps: SenderDeps) {
     this.deps = deps;
@@ -223,7 +225,7 @@ export class Sender {
       this.confirmed(address, record, found.ledger ?? 0, null);
     } else if (found.status === "FAILED") {
       this.clear(address, record.hash);
-    } else if (!(await this.isOver(record))) {
+    } else if (!this.turnedDown.has(record.hash) && !(await this.isOver(record))) {
       await this.offerAgain(record);
     }
   }
@@ -624,7 +626,8 @@ export class Sender {
    */
   private async offerAgain(record: SignedTransactionRecord): Promise<void> {
     try {
-      await this.deps.transport.send(record.xdr);
+      const { status } = await this.deps.transport.send(record.xdr);
+      if (status === "ERROR") this.turnedDown.add(record.hash);
     } catch {
       // The next look at the hash decides.
     }
