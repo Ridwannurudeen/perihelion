@@ -332,6 +332,22 @@ test("a copy that the browser refuses says so", async ({ page }) => {
   await expect(main(page).getByRole("button", { name: "Copy it by hand" })).toBeVisible();
 });
 
+test("transactions that are still being read are not called none", async ({ page }) => {
+  await start(page);
+  await page.evaluate(() => window.perihelionFake!.edit((state) => void (state.delay = 500)));
+  await page.addInitScript(() => {
+    const said = ((window as unknown as { said: string[] }).said = []) as string[];
+    new MutationObserver(() => {
+      const text = document.querySelector("[aria-labelledby=activity]")?.textContent;
+      if (text) said.push(text);
+    }).observe(document, { childList: true, subtree: true, characterData: true });
+  });
+  await page.goto(`${APP}&tab=positions`);
+  await expect(main(page)).toContainText("Got test money");
+  const said = await page.evaluate(() => (window as unknown as { said: string[] }).said.join("\n"));
+  expect(said).not.toContain("No transactions yet.");
+});
+
 test("a wrong amount is put right with one press", async ({ page }) => {
   await start(page);
   await main(page).getByRole("textbox", { name: "You borrow" }).fill("9000");

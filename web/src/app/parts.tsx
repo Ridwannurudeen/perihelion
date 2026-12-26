@@ -510,7 +510,7 @@ export function LoanView({ loan, after }: { loan: Loan; after?: ReactNode }) {
         </div>
         {pictureFirst ? null : picture}
         <div className="app-loan-past">
-          <LoanSteps entries={entriesOf(history, loan)} />
+          <LoanSteps entries={entriesOf(history ?? null, loan)} />
           {touched && card.end ? (
             <p>
               <a href="/try">{text.end.compare}</a>

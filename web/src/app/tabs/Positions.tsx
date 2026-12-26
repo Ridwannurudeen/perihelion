@@ -51,7 +51,9 @@ export function Positions() {
       </div>
       <section className="app-side" aria-labelledby="activity">
         <h2 id="activity">{text.positions.activity}</h2>
-        {history === null ? (
+        {history === undefined ? (
+          <p>{text.READING}</p>
+        ) : history === null ? (
           <p>{text.positions.historyFailed}</p>
         ) : history.length === 0 ? (
           <p>{text.positions.noHistory}</p>

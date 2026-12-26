@@ -155,7 +155,7 @@ function Others({ view }: { view: DrillView }) {
 
 function DrillPage({ stale, retry, onSaid }: { stale: boolean; retry: () => void; onSaid: () => void }) {
   const { snapshot, history, viewer, notice } = useDrill();
-  const view = drillView(snapshot, history);
+  const view = drillView(snapshot, history ?? null);
   const { loan, path, steps, closed, note } = view;
   const page = useRef<HTMLDivElement>(null);
   useEffect(() => {

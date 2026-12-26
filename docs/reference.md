@@ -263,7 +263,7 @@ npm test
 npm run dev
 ```
 
-For the browser tests, use a fresh local deployment and run from `web/`. Playwright starts Vite on port 5173 or reuses the running dev server outside CI.
+For the browser tests, use a fresh local deployment and run from `web/`. Playwright starts its own Vite server on port 5177; set `E2E_PORT` to change it.
 
 ```bash
 npx playwright install chromium

@@ -7,7 +7,7 @@ export const LEAD =
   "A fund can freeze its shares, and an ordinary loan against them is then stuck. Here a buyer locks cash before each loan opens, so the lenders are still paid.";
 export const START = "Start with a free test account";
 export const START_NOTE = "No sign-up. You get 10,000 test dollars and 10,000 test fund shares.";
-export const USE_FREIGHTER = "Use my Freighter wallet";
+export const USE_FREIGHTER = "Use my Varial (formerly Freighter) wallet";
 export const START_STEPS = {
   1: "1 of 2: making your test account",
   2: "2 of 2: sending you test money",
@@ -35,7 +35,7 @@ export const GOT_MONEY = "Your test money is here.";
 export const ACCOUNT = "Account";
 export const TEST_ACCOUNT_NOTE =
   "This account lives in this browser only. If you clear the browser's data, it is gone. It holds test money, so nothing of value is lost.";
-export const FREIGHTER_NOTE = "This is your own Freighter wallet, on Stellar's test network.";
+export const FREIGHTER_NOTE = "This is your own Varial (formerly Freighter) wallet, on Stellar's test network.";
 export const FORGET_TEST = "Leave this test account";
 export const FORGET_TEST_SURE = "Leave it for good? Its loans stay on the network, but you can no longer act on them.";
 export const FORGET_YES = "Yes, leave it";
@@ -445,8 +445,8 @@ export const sending = {
   usual: "Sent. The test network usually answers in 5 to 30 seconds.",
   slow: "Still waiting. The test network is slow right now. Nothing is lost and you do not need to press again.",
   again: "The network is slow. Sending it again. Only one of the two can go through.",
-  wallet: "Confirm it in your Freighter wallet.",
-  walletAgain: "The network is slow. Please confirm it once more in Freighter. Only one of the two can go through.",
+  wallet: "Confirm it in your Varial wallet.",
+  walletAgain: "The network is slow. Please confirm it once more in Varial. Only one of the two can go through.",
 } as const;
 
 export const done = {
@@ -473,12 +473,12 @@ export const done = {
 } as const;
 
 export const FAILED: Record<FailureKind, string> = {
-  "wallet-refused": "You declined it in Freighter, so nothing happened. Press the button to try again.",
-  "wallet-locked": "Freighter gave no account. Unlock it, pick your account, then try again.",
-  "wallet-account": "Freighter is on another account, so nothing happened.",
-  "wallet-failed": "Freighter did not sign this step, so nothing happened.",
-  "wallet-missing": "There is no Freighter wallet in this browser. Use a free test account instead, or install Freighter.",
-  "wrong-network": "Freighter is on another network. Switch it to Testnet, then try again.",
+  "wallet-refused": "You declined it in Varial, so nothing happened. Press the button to try again.",
+  "wallet-locked": "Varial gave no account. Unlock it, pick your account, then try again.",
+  "wallet-account": "Varial is on another account, so nothing happened.",
+  "wallet-failed": "Varial did not sign this step, so nothing happened.",
+  "wallet-missing": "There is no Varial (formerly Freighter) wallet in this browser. Use a free test account instead, or install Varial.",
+  "wrong-network": "Varial is on another network. Switch it to Testnet, then try again.",
   offline: "The test network could not be reached, so nothing was sent. Check your connection and try again.",
   "unknown-result":
     "We could not confirm whether this went through. This page is reading the network again. Check your balance before you press again.",

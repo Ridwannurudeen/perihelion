@@ -38,7 +38,8 @@ export interface Market {
   snapshot: Snapshot;
   viewer: Viewer;
   signedIn: boolean;
-  history: HistoryEntry[] | null;
+  /** Undefined until the first read, null when it failed. */
+  history: HistoryEntry[] | null | undefined;
   busy: Busy | null;
   notice: Notice | null;
   dismiss(): void;
@@ -134,7 +135,7 @@ export function MarketProvider({
 }) {
   const [read, setSnapshot] = useState(initial);
   const [blank] = useState(() => (chain.kind === null ? (chain.blank?.() ?? null) : null));
-  const [history, setHistory] = useState<HistoryEntry[] | null>([]);
+  const [history, setHistory] = useState<HistoryEntry[] | null>();
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState<Omit<Busy, "seconds"> | null>(null);
   const [pressedAt, setPressedAt] = useState(0);

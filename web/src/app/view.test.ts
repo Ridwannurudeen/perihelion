@@ -381,7 +381,7 @@ it("says what changed, and not that a loan ended when it may have just opened", 
 
 it("passes on what the wallet said when nobody declined", () => {
   expect(failureText("wallet-account", "repay", "Switch it back to GABC...WXYZ.")).toBe(
-    "Freighter is on another account, so nothing happened. Switch it back to GABC...WXYZ.",
+    "Varial is on another account, so nothing happened. Switch it back to GABC...WXYZ.",
   );
   expect(failureText("wallet-failed", "repay", "It signed something other than this step.")).toContain(
     "It signed something other than this step.",
