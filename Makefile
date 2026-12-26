@@ -22,17 +22,23 @@ QUOTE_RUN_DIR = $(or $(RUNS_DIR),deployments/runs$(if $(filter testnet,$(NETWORK
 export CARGO_TARGET_DIR
 export NETWORK
 
-.PHONY: all fmt test build verify verify-release verify-demo export-evidence demo demo-request demo-complete demo-issuer repay-backstop repay-isolation plain-take-back verify-plain-take-back demo-quote verify-quote export-quote demo-keeper verify-keeper-loan test-demo health clean-clone check-docs
+.PHONY: all fmt test test-core test-standby build verify verify-release verify-demo export-evidence demo demo-request demo-complete demo-issuer repay-backstop repay-isolation plain-take-back verify-plain-take-back demo-quote verify-quote export-quote demo-keeper verify-keeper-loan test-demo health clean-clone check-docs
 
 all: fmt test build verify
 
 fmt:
 	cargo fmt --all -- --check
 
-test:
-	cargo test -p gates -- --test-threads=4
+test: test-core test-standby
+
+# The two gate commands use the same filter, so each test is in exactly one.
+test-core:
+	cargo test -p gates -- --test-threads=4 --skip standby::
 	cargo test -p sandbox-gates -- --test-threads=4
 	cargo test --workspace --exclude gates --exclude sandbox-gates
+
+test-standby:
+	cargo test -p gates standby:: -- --test-threads=4
 
 build:
 	$(STELLAR) contract build --locked

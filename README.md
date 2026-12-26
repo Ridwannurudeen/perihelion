@@ -33,7 +33,7 @@ The app's [practice markets](docs/reference.md#the-practice-markets) put three s
 
 ## What the tests show
 
-These are local tests. The 307-test suite runs against Blend's own contract files.
+These are local tests. The 374-test suite runs against Blend's own contract files.
 
 | What we claim | Contract function | Test that shows it |
 |---|---|---|
@@ -79,6 +79,12 @@ Four contracts are the product. The [optional parts](docs/reference.md#contracts
 [`open`](contracts/covered-escrow/src/lib.rs#L454) needs the borrower's and the buyer's signatures for the exact amounts, and refuses a loan larger than the locked cash. It then takes the shares, posts NOTE to Blend and sends the USDC to the borrower.
 
 [`settle`](contracts/covered-escrow/src/lib.rs#L678) closes the loan. The buyer's cash repays the whole Blend debt, and the caller adds what is missing, up to a limit it signed. After a late partial liquidation the buyer pays at most its share, and Blend's backstop takes the remaining debt. Either way nothing is left in Blend, and the shares need not move, so a freeze cannot stop it. The buyer collects later with [`claim`](contracts/covered-escrow/src/lib.rs#L844).
+
+## An extra option beside it
+
+In a [buyer-funded loan](docs/buyer-funded.md) an approved buyer lends its own cash through a separate Blend pool, so no other lender is needed. A guarantor can add cash that pays the buyer if the issuer freezes or takes the shares. A direct loan would pay that buyer more. It has run on local networks only, and the four contracts above do not use it.
+
+**The main risk: when Blend starts an auction in that pool, somebody has about 17 minutes to take the buyer's cash out, or the buyer can lose most of it.** In a local test where nobody did, 805 USDC became 81. No guarantee covers that, and no service of ours watches for it today.
 
 ## How to run the checks
 

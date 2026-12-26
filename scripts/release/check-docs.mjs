@@ -333,8 +333,11 @@ export function buildEvidenceMap(repoRoot, reader, options = {}) {
   for (const rel of walkFiles(repoRoot, "deployments/runs-fresh")) {
     if (/^deployments\/runs-fresh\/(?:backstop-|isolation-)?testnet-[^/]+\//.test(rel)) addRunEvidence(rel);
   }
+  for (const rel of walkFiles(repoRoot, "deployments/runs-standby")) {
+    if (/^deployments\/runs-standby\/testnet-[^/]+\//.test(rel)) addRunEvidence(rel);
+  }
   for (const rel of Object.keys(fileOverrides)) {
-    if (/^deployments\/runs-fresh\/testnet-[^/]+\//.test(rel)) addRunEvidence(rel);
+    if (/^deployments\/runs-(?:fresh|standby)\/testnet-[^/]+\//.test(rel)) addRunEvidence(rel);
   }
   for (const rel of [...walkFiles(repoRoot, "deployments/runs-plain"), ...Object.keys(fileOverrides)]) {
     if (rel.startsWith("deployments/runs-plain/testnet-")) addRunEvidence(rel);

@@ -35,11 +35,13 @@ Optional parts:
 
 ### Experiments
 
-The dealer exit, the valuation guard and the [guarded price feed](price-feed.md) have run locally only, on no public network.
+The dealer exit, the valuation guard, the [guarded price feed](price-feed.md) and the buyer-funded loans have run locally only, on no public network.
 
 **Reserve quote.** `contracts/reserve-quote` adds a prefunded, fixed-term compensated quote that the provider can cancel until drawn: the provider commits its reserve to one quote, the borrower draws it in a single atomic call that opens the covered loan, and the borrower pays a stated premium (in our example 6.00% a year on an 860 USDC reserve behind an 850 USDC loan, 4.24 USDC for 30 days) only if the draw succeeds, while the whole reserve stays in the loan's escrow. It is tested by local gate tests with mocked authorization trees (`gates/src/quotes.rs`) and by a full local network run with signed transactions (`scripts/demo-quote.sh`). It also ran on public testnet with our own accounts ([results](market.md)). In the [practice market](#the-practice-markets) every loan a visitor borrows goes through it, whether our program or another person locks the cash. See [pilot.md](pilot.md#2-reserve-provider-decision-sheet) and [ECONOMICS.md](ECONOMICS.md#experimental-quoted-reserve).
 
 **Dealer cash exit.** `contracts/dealer-exit` and `contracts/dealer-holder` let an issuer-approved dealer buy a liquidation bidder's Blend position for USDC without the bidder ever holding NOTE or GATED. Each quote deploys its own minimal holder contract through the deterministic deployer pattern used by `title-desk`, permanently bound to DealerExit, the dealer, the Cover and the quote id, so every quote has a per-quote holder (not a shared holder) for attribution and parallel redemptions. It has no keeper or web integration. Tests are in `gates/src/dealer.rs` (including `happy_path_quote_repays_debt_delivers_note_and_pays_bidder`, `composition_bidder_position_unwinds_to_registered_dealer_under_real_auth`, `two_executed_quotes_support_parallel_same_dealer_redemptions`, `equal_value_cover_request_cannot_cancel_or_complete_quote` and `capped_claim_then_returned_gated_is_swept_to_dealer_once`) plus 3 unit tests in `contracts/dealer-exit`. The holder fixture is `contracts/dealer-exit/testdata/dealer_holder.wasm`; `make verify` rebuilds it and compares it byte for byte. See [ECONOMICS.md](ECONOMICS.md#9-dealer-cash-exit-experimental).
+
+**Buyer-funded loans.** `contracts/standby-escrow`, `contracts/standby-factory` and `contracts/standby-desk` are a second, optional kind of loan, in which an approved buyer's own cash funds the loan through a separate Blend pool. The buyer can lose most of that cash if nobody calls the exit in time. Tests are in `gates/src/standby.rs`. [How it works, who gains and loses, and all limits](buyer-funded.md).
 
 **Valuation guard.** `contracts/valuation-guard` is an optional wrapper that evaluates synthetic, caller-supplied NAV, price observations, market status and dealer capacity before composing into `cover.open_loan`. It is advisory only and can be bypassed: a borrower and buyer can call the frozen `cover.open_loan` directly with their own authorization and skip the guard, and the guard has no recheck when a funded escrow later draws (`direct_cover_admits_while_guard_rejects_impaired_backing`, `draw_is_not_rechecked_after_guard_rejects_closed_market_admission` in `gates/src/valuation.rs`). It does not replace Blend's oracle, which is fixed at pool creation, and it does not change repayment, settlement, claim or redemption paths. It has no keeper or web integration, and the enforced V2 design is unimplemented. Tests are in `gates/src/valuation.rs` (including `guard_admits_healthy_synthetic_inputs_and_composes_open_loan`, `guard_rejects_divergent_quote`, `guard_requires_buyer_and_borrower_authorization`, `guard_rejects_impaired_backing_from_cover`, `repay_completes_after_guard_rejects_closed_market_admission` and `cancel_redeem_returns_note_while_guard_rejects_closed_market_admission`). See [market.md](market.md) for the full limits.
 
@@ -196,9 +198,9 @@ make test
 make clean-clone
 ```
 
-`make verify` checks the pinned Blend hashes, rebuilds the covered-escrow, title-escrow, pool-governor, dealer-holder, cover, note, title-desk, issuer-controller and reserve-quote wasm and compares the covered-escrow, title-escrow and dealer-holder artifacts with their fixtures; it then runs `scripts/verify-release.py` against `deployments/release.json`. `make test` runs the gates with four test threads, then the tests of the demo contracts, then the rest of the workspace. Run one Cargo test command at a time per target directory. `make clean-clone` clones the current committed branch into a temporary directory, runs Rust and npm checks, and checks the Make targets and script paths named in the README. To select a specific ref, run `make clean-clone REF=<commit>`.
+`make verify` checks the pinned Blend hashes, rebuilds the covered-escrow, title-escrow, pool-governor, dealer-holder, cover, note, title-desk, issuer-controller and reserve-quote wasm and compares the covered-escrow, title-escrow and dealer-holder artifacts with their fixtures; it then runs `scripts/verify-release.py` against `deployments/release.json`. `make test` runs the gates with four test threads, then the tests of the demo contracts, then the rest of the workspace, and then the slow gate tests for buyer-funded loans. Run one Cargo test command at a time per target directory. `make clean-clone` clones the current committed branch into a temporary directory, runs Rust and npm checks, and checks the Make targets and script paths named in the README. To select a specific ref, run `make clean-clone REF=<commit>`.
 
-There are 307 gate tests and 92 contract unit tests, counted from `#[test]` in the source. The last full run was made before the newest gate test was added; every test in it passed. No test log is stored in the repository. The [repository layout](#repository-layout) lists the gate tests by file. The contract unit tests are in `contracts/cover` (1), `contracts/pool-governor` (4), `contracts/note` (19), `contracts/title-desk` (28), `contracts/title-escrow` (21), `contracts/issuer-controller` (15), `contracts/cover-standin` (1) and `contracts/dealer-exit` (3). The NOTE and title property tests are in `props.rs` modules. The gate suite runs against Blend v2's unmodified wasm pinned in `blend-wasm/`; the hashes are in `blend-wasm/SHA256SUMS`. `web/` and `keeper/` each have a Vitest suite run with `npm test`; `keeper/` also has a separate local-network test with `npm run test:integration`.
+There are 374 gate tests and 92 contract unit tests, counted from `#[test]` in the source. The last full run was made before the newest gate test was added; every test in it passed. No test log is stored in the repository. 67 of the gate tests, in `gates/src/standby.rs`, are for the [buyer-funded loans](buyer-funded.md) and take 10 to 20 minutes; `make test-standby` runs only them and `make test-core` runs everything else. The [repository layout](#repository-layout) lists the gate tests by file. The contract unit tests are in `contracts/cover` (1), `contracts/pool-governor` (4), `contracts/note` (19), `contracts/title-desk` (28), `contracts/title-escrow` (21), `contracts/issuer-controller` (15), `contracts/cover-standin` (1) and `contracts/dealer-exit` (3). The NOTE and title property tests are in `props.rs` modules. The gate suite runs against Blend v2's unmodified wasm pinned in `blend-wasm/`; the hashes are in `blend-wasm/SHA256SUMS`. `web/` and `keeper/` each have a Vitest suite run with `npm test`; `keeper/` also has a separate local-network test with `npm run test:integration`.
 
 The demo contracts have their own tests, counted separately and run against the same Blend files with `cargo test -p sandbox-gates`:
 
@@ -353,6 +355,7 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── dealer-holder/              minimal per-quote holder deployed by dealer-exit
 │   ├── valuation-guard/            experimental local-only advisory admission wrapper
 │   ├── guarded-feed/               local-only price feed
+│   ├── standby-desk/, standby-escrow/, standby-factory/  local-only buyer-funded loans
 │   ├── cover-standin/              test-only stand-in cover for gate (ctl)
 │   ├── open-desk/                  demo only: test money, asks, issuer orders and the missing side in the app
 │   ├── drill-desk/                 demo only: lowers or stops one loan's price in the auction drill
@@ -374,6 +377,7 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── reference-architecture.md   reusable restricted-collateral arrangement and direct-collateral controls
 │   ├── conformance.md              proposed restricted-collateral conformance suite (no SEP status)
 │   ├── issuer-integration.md       issuer controller lifecycle, integration checklist and assessments
+│   ├── buyer-funded.md             optional buyer-funded loans: how they work, risks, limits
 │   ├── judges.md                   one-screen guide for a judge
 │   ├── submission.md               submission text
 │   ├── loan-evidence.md            format of the site's loan evidence file
@@ -400,13 +404,16 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── src/pool_default.rs         12 planned-default and USDC collateral factor tests
 │   ├── src/pool_status.rs          20 on-ice/frozen and auction boundary tests
 │   ├── src/quotes.rs               17 reserve-quote tests
+│   ├── src/standby.rs              67 buyer-funded loan tests (slow)
 │   ├── src/valuation.rs            32 valuation-guard tests
 │   ├── src/lib.rs, fixture.rs, blend.rs
 │   └── testdata/covered_escrow.wasm  built escrow wasm loaded by fixture.rs
 ├── sandbox-gates/                  tests of the demo contracts, with the builds the scripts deploy
 ├── scripts/open/                   deploys and checks the app's two practice markets
 ├── scripts/sandbox/                deploys and checks the judge sandbox market
+├── scripts/standby/                sets up, runs, watches and verifies buyer-funded loans
 ├── deployments/                    addresses, release hashes and run records
+├── deployments/runs-standby/       the record of the local buyer-funded run
 ├── web/                            the site: the app, issuer page, loan evidence and console
 ├── keeper/                         TypeScript keeper with local integration and long-redemption scripts
 └── scripts/testnet/                gate_a.sh, gate_f.sh, gate_ctl.sh with saved env and txs
