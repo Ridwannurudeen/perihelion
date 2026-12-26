@@ -380,8 +380,8 @@ export class Sender {
         const signed = TransactionBuilder.fromXDR(xdrText, this.deps.networkPassphrase);
         if (hexFromBytes(signed.hash()) !== hash) {
           throw new WalletError(
-            "wallet-refused",
-            "The wallet signed something other than this step, so it was not sent.",
+            "wallet-failed",
+            "It signed something other than this step.",
           );
         }
         const lost = ranOut && metaOf(ranOut);
@@ -402,7 +402,11 @@ export class Sender {
         // The contract may refuse only because the earlier envelope did land.
         const seen = ranOut && metaOf(ranOut)?.key === step.key && (await this.lookAll(ranOut));
         if (seen) return this.finish(signer, step, seen.record, seen.found);
-        return { ok: false, hash: lastHash, ...this.explainError(error, step) };
+        const why = this.explainError(error, step);
+        // One went out before this, from this press or an earlier one of the same button.
+        const sent = lastHash ?? (ranOut && metaOf(ranOut)?.key === step.key ? ranOut.hash : null);
+        if (sent && (why.kind === "offline" || why.kind.startsWith("wallet-"))) return unknown(sent);
+        return { ok: false, hash: lastHash, ...why };
       }
       try {
         savePending(this.deps.storage, this.deps.scope, record);

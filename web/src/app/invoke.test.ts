@@ -5,9 +5,9 @@ import { memoryStorage } from "../sandbox/test-support";
 import { coverLoanIndexFromKey } from "../sandbox/start";
 import { DEFAULT_INSTRUCTION_MARGIN } from "../sandbox/tx";
 import { Actions } from "./actions";
-import type { Progress } from "./chain-types";
+import type { Loan, Progress } from "./chain-types";
 import { LENT_OUT, refusalFrom, Sender, type SenderDeps } from "./invoke";
-import { testAccountSigner, type AppSigner } from "./signer";
+import { testAccountSigner, WalletError, type AppSigner } from "./signer";
 import { accountId, appMarket, contractFrom, DESK, FakeNetwork, loanRefVal } from "./test-support";
 
 const market = appMarket();
@@ -82,7 +82,8 @@ describe("sending one call", () => {
       ).length;
     await sender.run(signer, actions.borrow(me, 1000n, 800n, 300));
     expect(spare()).toBe(100);
-    await sender.run(signer, actions.draw(me));
+    network.foreseen = loanRefVal(contractFrom("shown"), me);
+    await sender.run(signer, actions.draw(me, { escrow: contractFrom("shown") } as Loan));
     expect(spare()).toBe(100);
     await sender.run(signer, actions.fundProgramLoan(me, 1000n, 800n, 300));
     expect(spare()).toBe(100);
@@ -320,6 +321,37 @@ describe("refusals and surprises", () => {
     expect(new Set(network.offers.map(({ method }) => method))).toEqual(new Set(["borrow"]));
   });
 
+  it("opens only the loan that was shown", async () => {
+    const { sender, signer, network } = setup();
+    const draw = (name: string) =>
+      sender.run(signer, actions.draw(signer.address, { escrow: contractFrom(name) } as Loan));
+    network.foreseen = loanRefVal(contractFrom("newer"), signer.address);
+    expect(await draw("shown")).toMatchObject({ ok: false, kind: "already-ended" });
+    expect(network.offers).toEqual([]);
+    expect((await draw("newer")).ok).toBe(true);
+  });
+
+  it("does not say that nothing was sent once an envelope went out", async () => {
+    const { signer, borrow, network, make } = setup();
+    network.drop = () => true;
+    let signed = 0;
+    const tired: AppSigner = {
+      ...signer,
+      sign: (tx) =>
+        ++signed === 1
+          ? signer.sign(tx)
+          : Promise.reject(new WalletError("wallet-refused", "User declined")),
+    };
+    const declined = await make().run(tired, borrow());
+    const { hash } = network.offers[0]!;
+    expect(declined).toMatchObject({ ok: false, kind: "unknown-result", hash });
+    // The next press of the same button, now without a network, still knows of it.
+    network.unreachable = () => true;
+    expect(await make().run(signer, borrow())).toMatchObject({ ok: false, kind: "unknown-result", hash });
+    const other = await make().run(signer, actions.faucet(signer.address));
+    expect(other).toMatchObject({ ok: false, kind: "offline", hash: null });
+  });
+
   it("waits for a slow node instead of calling the account missing", async () => {
     const { sender, signer, borrow, network } = setup();
     let asked = 0;
@@ -375,7 +407,7 @@ describe("refusals and surprises", () => {
         return other.toXDR();
       },
     };
-    expect(await sender.run(wallet, borrow())).toMatchObject({ ok: false, kind: "wallet-refused" });
+    expect(await sender.run(wallet, borrow())).toMatchObject({ ok: false, kind: "wallet-failed" });
     expect(network.offers).toEqual([]);
   });
 

@@ -219,7 +219,7 @@ describe("a loan between two people", () => {
     expect(buttons(waiting.card)).toEqual([null, "cancelBacking"]);
     expect(backStage(waiting.snapshot, none).live).toHaveLength(1);
 
-    must(await me.draw());
+    must(await me.draw(await newest(me)));
     const open = await seen(them);
     expect(buttons(open.card)).toEqual([null, null]);
     expect(open.card.freeze).toEqual({ take: true });
@@ -357,6 +357,15 @@ it("explains a refused top-up in its own words", () => {
 it("says what changed, and not that a loan ended when it may have just opened", () => {
   const said = failureText("already-ended", "cancelBacking", "This backing is not at that stage any more.");
   expect(said).toBe("This changed while you were looking. This backing is not at that stage any more.");
+});
+
+it("passes on what the wallet said when nobody declined", () => {
+  expect(failureText("wallet-account", "repay", "Switch it back to GABC...WXYZ.")).toBe(
+    "Freighter is on another account, so nothing happened. Switch it back to GABC...WXYZ.",
+  );
+  expect(failureText("wallet-failed", "repay", "It signed something other than this step.")).toContain(
+    "It signed something other than this step.",
+  );
 });
 
 it("does not guess how a closed loan ended", () => {

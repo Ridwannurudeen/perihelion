@@ -90,8 +90,12 @@ export interface HistoryEntry {
 
 export type FailureKind =
   | "wallet-refused"
-  /** The wallet is installed but gave no account: it is locked, or on another account. */
+  /** The wallet is installed but gave no account: it is locked. */
   | "wallet-locked"
+  /** The wallet is on another account than the one connected here. */
+  | "wallet-account"
+  /** The wallet did not sign, or signed something else, and nobody declined. */
+  | "wallet-failed"
   /** No wallet extension answered in this browser. */
   | "wallet-missing"
   | "wrong-network"
@@ -134,7 +138,8 @@ export interface AppChain {
   cancelAsk(): Promise<Result>;
   /** Takes the ask as the visitor saw it, and signs only if the contract would lock cash for exactly that. */
   back(ask: Ask): Promise<Result<Address>>;
-  draw(): Promise<Result<Address>>;
+  /** Takes the loan the visitor saw, and signs only if it is still the one that would open. */
+  draw(loan: Loan): Promise<Result<Address>>;
   repay(loan: Loan): Promise<Result>;
   collectShares(loan: Loan): Promise<Result>;
   close(loan: Loan): Promise<Result>;

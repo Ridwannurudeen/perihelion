@@ -540,12 +540,14 @@ export function createFakeChain(
         return { value: made.escrow, escrow: made.escrow };
       }),
 
-    draw: () =>
+    draw: (shown) =>
       send("draw", "Borrowed", (state, me, now) => {
         const loan =
           state.loans.find(
             (item) => item.state === "waiting" && item.borrower === me && now <= item.drawBy,
           ) ?? refuse("refused", "NoLoan");
+        if (loan.escrow !== shown.escrow)
+          refuse("already-ended", "Another buyer locked cash for you since. Look at the new loan first.");
         openLoan(state, loan, now);
         state.asks = state.asks.filter((ask) => ask.borrower !== me);
         return { value: loan.escrow, escrow: loan.escrow };

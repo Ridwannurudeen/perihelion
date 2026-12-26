@@ -22,6 +22,9 @@ type Codes = Partial<Record<number, Explained>>;
 
 const say = (kind: FailureKind, detail: string): Explained => ({ kind, detail });
 
+const ASK_CHANGED = say("ask-taken", "This ask is not the one you were shown any more.");
+const DRAW_CHANGED = say("already-ended", "Another buyer locked cash for you since. Look at the new loan first.");
+
 const DESK: Codes = {
   1: say("refused", "The amounts are outside what this market allows."),
   2: say("refused", "The due time is outside what this market allows."),
@@ -188,19 +191,12 @@ export class Actions {
     args: Step<Address>["args"],
     opensLoan: boolean,
     explain: Codes = {},
-    expected?: (made: LoanRef) => boolean,
+    check?: (made: LoanRef) => Explained | null,
   ): Step<Address> {
     return this.step<Address>("desk", this.market.contracts.desk, method, args, {
       key,
       opensLoan,
-      ...(expected
-        ? {
-            check: (native: unknown) =>
-              expected(native as LoanRef)
-                ? null
-                : say("ask-taken", "This ask is not the one you were shown any more."),
-          }
-        : {}),
+      ...(check ? { check: (native: unknown) => check(native as LoanRef) } : {}),
       parse: (native) => {
         const { escrow } = native as LoanRef;
         if (typeof escrow !== "string") throw new Error("The desk named no loan.");
@@ -277,12 +273,21 @@ export class Actions {
         made.shares === shares &&
         made.loan === loan &&
         made.fee === fee &&
-        made.maturity - made.draw_by === BigInt(term),
+        made.maturity - made.draw_by === BigInt(term)
+          ? null
+          : ASK_CHANGED,
     );
   }
 
-  draw(me: Address): Step<Address> {
-    return this.opening("draw", "", () => ({ visitor: me }), true);
+  draw(me: Address, { escrow }: Loan): Step<Address> {
+    return this.opening(
+      "draw",
+      escrow,
+      () => ({ visitor: me }),
+      true,
+      {},
+      (made) => (made.escrow === escrow ? null : DRAW_CHANGED),
+    );
   }
 
   /** `most` may be more than the debt: the escrow returns the rest in the same transaction. */

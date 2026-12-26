@@ -313,9 +313,9 @@ const flows: Record<string, (flow: string) => Promise<void>> = {
     const ask = await gus.asked(fay);
     const escrow = await gus.does("locks cash for Fay", (chain) => chain.back(ask));
     await gus.loan(escrow, "a waiting loan", ({ state }) => state === "waiting");
-    await fay.loan(escrow, "a waiting loan", ({ state }) => state === "waiting");
+    const ready = await fay.loan(escrow, "a waiting loan", ({ state }) => state === "waiting");
     await hal.isRefused("backs the same ask", "ask-taken", (chain) => chain.back(ask));
-    const drawn = await fay.does("borrows", (chain) => chain.draw());
+    const drawn = await fay.does("borrows", (chain) => chain.draw(ready));
     check(drawn === escrow, "the loan drawn is the loan backed");
     const loan = await fay.loan(escrow, "an open loan", isOpen);
     await gus.holds("the fee earned", (cash) => cash === GIVEN - SHARES + fee);
@@ -337,8 +337,8 @@ const flows: Record<string, (flow: string) => Promise<void>> = {
     await jon.sees("Ida's ask", ({ asks }) => asks.some(({ borrower }) => borrower === ida.address));
     const ask = await jon.asked(ida);
     const escrow = await jon.does("locks cash for Ida", (chain) => chain.back(ask));
-    await ida.loan(escrow, "a waiting loan", ({ state }) => state === "waiting");
-    await ida.does("borrows", (chain) => chain.draw());
+    const ready = await ida.loan(escrow, "a waiting loan", ({ state }) => state === "waiting");
+    await ida.does("borrows", (chain) => chain.draw(ready));
     const loan = await ida.loan(escrow, "an open loan", isOpen);
     await ida.does("freezes the shares", (chain) => chain.freeze(loan));
     await ida.does("lets the locked cash pay", (chain) => chain.close(loan));
@@ -384,6 +384,7 @@ const flows: Record<string, (flow: string) => Promise<void>> = {
     await lee.sees("Kim's ask on the board again", onBoard);
     const escrow = await lee.does("locks cash once more", (chain) => chain.back(ask));
     check(escrow !== first, "a loan of its own");
+    await kim.isRefused("borrows from an old page", "already-ended", (chain) => chain.draw(withdrawn));
     await kim.does("turns Lee away", (chain) => chain.cancelAsk());
     const loan = await lee.loan(
       escrow,
@@ -393,7 +394,7 @@ const flows: Record<string, (flow: string) => Promise<void>> = {
     await lee.does("takes the cash back", (chain) => chain.cancelBacking(loan));
     await lee.loan(escrow, "a cancelled loan", ({ state }) => state === "cancelled");
     await lee.holds("all cash back", (cash) => cash === GIVEN);
-    check(!(await kim.chain.draw()).ok, "Kim cannot borrow any more");
+    check(!(await kim.chain.draw(loan)).ok, "Kim cannot borrow any more");
   },
 
   "our program repays": async (flow) => {

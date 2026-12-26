@@ -60,10 +60,11 @@ describe("the wallet", () => {
   it.each([
     ["wallet-missing", wallet({ installed: async () => false })],
     ["wallet-locked", wallet({ status: status(null, null) })],
-    ["wallet-locked", wallet({ status: status(OTHER, TESTNET_PASSPHRASE) })],
+    ["wallet-account", wallet({ status: status(OTHER, TESTNET_PASSPHRASE) })],
     ["wallet-locked", wallet({ status: status(ME.publicKey(), null) })],
     ["wrong-network", wallet({ status: status(ME.publicKey(), LOCAL_PASSPHRASE) })],
     ["wallet-refused", wallet({ sign: async () => Promise.reject(new Error("User declined")) })],
+    ["wallet-failed", wallet({ sign: async () => Promise.reject(new Error("Internal error")) })],
   ] as const)("says %s when it does not sign", async (kind, port) => {
     const signer = walletSigner(ME.publicKey(), TESTNET_PASSPHRASE, port);
     await expect(signer.sign(tx())).rejects.toMatchObject({ kind });

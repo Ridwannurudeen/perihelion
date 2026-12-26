@@ -210,7 +210,7 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
     ask: (shares, loan, term, fee) => act((me) => actions.ask(me, shares, loan, term, fee)),
     cancelAsk: () => act((me) => actions.cancelAsk(me)),
     back: (ask) => act((me) => actions.back(me, ask)),
-    draw: () => act((me) => actions.draw(me)),
+    draw: (loan) => act((me) => actions.draw(me, loan)),
     repay,
     collectShares: (loan) => act(() => actions.collectShares(loan)),
     close: (loan) => act((me) => actions.close(me, loan)),

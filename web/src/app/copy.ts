@@ -471,6 +471,8 @@ export const done = {
 export const FAILED: Record<FailureKind, string> = {
   "wallet-refused": "You declined it in Freighter, so nothing happened. Press the button to try again.",
   "wallet-locked": "Freighter gave no account. Unlock it, pick your account, then try again.",
+  "wallet-account": "Freighter is on another account, so nothing happened.",
+  "wallet-failed": "Freighter did not sign this step, so nothing happened.",
   "wallet-missing": "There is no Freighter wallet in this browser. Use a free test account instead, or install Freighter.",
   "wrong-network": "Freighter is on another network. Switch it to Testnet, then try again.",
   offline: "The test network could not be reached, so nothing was sent. Check your connection and try again.",

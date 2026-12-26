@@ -849,7 +849,7 @@ export const isWaiting = (snapshot: Snapshot) =>
   snapshot.asks.some((ask) => ask.borrower === snapshot.account?.address);
 
 /** Failures whose detail says what happened, in a sentence of its own. */
-const WITH_DETAIL: ReadonlySet<FailureKind> = new Set(["already-ended"]);
+const WITH_DETAIL: ReadonlySet<FailureKind> = new Set(["already-ended", "wallet-account", "wallet-failed"]);
 
 export const failureText = (kind: FailureKind, action: string, detail: string) =>
   action === "faucet" && kind === "refused"

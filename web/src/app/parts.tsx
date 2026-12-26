@@ -403,7 +403,7 @@ export function useLoanAction() {
       collectShares: [() => chain.collectShares(loan), text.done.collectShares],
       draw: [
         async () => {
-          const result = await chain.draw();
+          const result = await chain.draw(loan);
           return result.ok ? { ...result, value: null } : result;
         },
         text.done.borrow,
