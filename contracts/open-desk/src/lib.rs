@@ -52,6 +52,7 @@ const FUNDED: u32 = 0;
 const OPEN: u32 = 1;
 /// `reserve-quote`: the cash is locked and not drawn.
 const ACTIVE: u32 = 0;
+const DRAWN: u32 = 1;
 const DAY_IN_LEDGERS: u32 = 17280;
 const TTL_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
 const TTL_EXTEND_TO: u32 = 90 * DAY_IN_LEDGERS;
@@ -88,7 +89,7 @@ pub enum DeskError {
     WrongState = 38,
     /// The borrower no longer holds the shares the ask promised.
     BorrowerShort = 39,
-    /// The pool still has cash to lend.
+    /// The pool has lent out less than three quarters of its cash.
     PoolHasCash = 40,
 }
 #[contracttype]
@@ -547,11 +548,14 @@ impl OpenDesk {
         e.storage().instance().set(&Key::Config, &config);
     }
 
-    /// Lend the pool more test cash once three quarters of a seed is out. Open
-    /// to anyone, so nobody can leave the market with nothing to lend.
+    /// Lend the pool more test cash once three quarters of what it was lent is
+    /// out. Open to anyone, so nobody can leave the market with nothing to lend.
+    /// It asks what share is out, not what cash the pool holds: Blend stops
+    /// lending at a share, and anyone can send the pool cash.
     pub fn refill(e: Env) {
         let m = market(&e).market;
-        if token::Client::new(&e, &m.cash).balance(&m.pool) >= SEED / 4 {
+        let r = blend::Client::new(&e, &m.pool).get_reserve(&m.cash).data;
+        if r.d_supply * r.d_rate * 4 < r.b_supply * r.b_rate * 3 {
             panic_with_error!(&e, DeskError::PoolHasCash);
         }
         seed_pool(&e, &m);
@@ -692,8 +696,10 @@ impl OpenDesk {
         if let Some(escrow) = backed {
             let loan = Key::Loan(escrow);
             let mut l: LoanRef = store.get(&loan).unwrap();
-            l.draw_by = l.draw_by.min(e.ledger().timestamp());
-            save(&e, &loan, &l);
+            if QuoteClient::new(&e, &l.quote).status() != DRAWN {
+                l.draw_by = l.draw_by.min(e.ledger().timestamp());
+                save(&e, &loan, &l);
+            }
             store.remove(&key);
         }
         drop_ask(&e, &visitor);
@@ -765,12 +771,15 @@ impl OpenDesk {
         // So settled shares can pass through the quote to the backer.
         ControllerClient::new(&e, &c.market.controller).set_authorized(&l.quote, &true);
         save(&e, &Key::Loan(l.escrow.clone()), &l);
-        // A backing this one replaces leaves the borrower's book, so nobody can
-        // push real loans out of it by backing and withdrawing.
+        // An unused backing this one replaces leaves the borrower's book, so
+        // nobody can push real loans out of it by backing and withdrawing.
         let backed = Key::Backed(borrower.clone());
         let book = Key::Book(borrower);
-        if let Some(old) = store.get(&backed) {
-            forget(&e, &book, &old);
+        if let Some(old) = store.get::<_, Address>(&backed) {
+            let past: LoanRef = store.get(&Key::Loan(old.clone())).unwrap();
+            if QuoteClient::new(&e, &past.quote).status() != DRAWN {
+                forget(&e, &book, &old);
+            }
         }
         save(&e, &backed, &l.escrow);
         remember(&e, &book, &l.escrow, MAX_BOOK);

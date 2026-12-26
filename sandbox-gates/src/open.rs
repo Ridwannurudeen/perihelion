@@ -567,6 +567,40 @@ impl Net {
         let a = (self.addr(from), self.addr(to), amount);
         self.on(from, asset, "transfer", a).unwrap();
     }
+    /// Set what the pool says it was lent and has lent out.
+    fn set_pool(&mut self, supplied: i128, lent: i128) {
+        let c = ScAddress::from(self.m.pool.clone());
+        let cash = ScVal::Address(ScAddress::from(self.m.cash.clone()));
+        let mut done = 0;
+        for (k, (e, _)) in self.state.iter_mut() {
+            let (LedgerKey::ContractData(k), LedgerEntryData::ContractData(d)) = (k, &mut e.data)
+            else {
+                continue;
+            };
+            let want = ScVal::Vec(Some(
+                v![ScVal::Symbol(sym("ResData")), cash.clone()]
+                    .try_into()
+                    .unwrap(),
+            ));
+            let (true, ScVal::Map(Some(m))) = (k.contract == c && k.key == want, &mut d.val) else {
+                continue;
+            };
+            let mut all = m.to_vec();
+            for x in all.iter_mut() {
+                for (name, amount) in [("b_supply", supplied), ("d_supply", lent)] {
+                    if x.key == ScVal::Symbol(sym(name)) {
+                        x.val = ScVal::I128(Int128Parts {
+                            hi: (amount >> 64) as i64,
+                            lo: amount as u64,
+                        });
+                        done += 1;
+                    }
+                }
+            }
+            *m = ScMap(all.try_into().unwrap());
+        }
+        assert_eq!(done, 2);
+    }
     /// Raise a fresh visitor's shares (and the equal cash balance with them), to
     /// stand in for many accounts.
     fn give_shares(&mut self, who: &AccountId, amount: i128) {
@@ -1419,18 +1453,15 @@ fn wrong_order_says_why() {
     let (new, b) = (acct(1), acct(2));
     n.faucet(&b);
     let (me, t) = (n.addr(&new), n.now() + MIN5);
-    // No test money yet.
+    // No test money yet: the asset contract says there is no trust line (13).
     for f in ["borrow", "house_fund"] {
-        refused(
-            n.desk(&new, f, (me.clone(), 1_000 * S7, 800 * S7, t)),
-            32,
-        );
+        refused(n.desk(&new, f, (me.clone(), 1_000 * S7, 800 * S7, t)), 13);
     }
-    refused(n.ask(&new, 1_000 * S7, 800 * S7), 32);
+    refused(n.ask(&new, 1_000 * S7, 800 * S7), 13);
     refused(n.draw(&new), 4);
     refused(n.back(&b, &new), 4);
     n.ask(&b, 1_000 * S7, 800 * S7).unwrap();
-    refused(n.back(&new, &b), 32);
+    refused(n.back(&new, &b), 13);
     let a = (me.clone(), me);
     refused(n.desk(&new, "freeze", a), 9);
     assert_eq!(n.book(&new).len(), 0);
@@ -1478,7 +1509,8 @@ fn a_signature_survives_a_slow_landing() {
         let (t, _, s) = n.sim(who.clone(), &d, f, args).unwrap();
         within_limits(&t, &s);
         n.wait(115);
-        n.apply(&t).unwrap_or_else(|x| panic!("{f}, {days} days: {x}"));
+        n.apply(&t)
+            .unwrap_or_else(|x| panic!("{f}, {days} days: {x}"));
     }
 }
 
@@ -1495,7 +1527,10 @@ fn a_full_board_drops_its_oldest_ask() {
         n.ask(&acct(i), 1_000 * S7, 800 * S7).unwrap();
     }
     let first = n.ask_of(&acct(1)).unwrap();
-    assert_eq!((n.asks().len(), n.asks().get(0).unwrap()), (30, first.clone()));
+    assert_eq!(
+        (n.asks().len(), n.asks().get(0).unwrap()),
+        (30, first.clone())
+    );
     n.ask(&late, 1_000 * S7, 800 * S7).unwrap();
     let board = n.asks();
     assert_eq!(board.len(), 30);
@@ -1694,7 +1729,11 @@ fn farming_the_house_harms_nobody() {
         n.wait(MIN5);
         n.settle(&bot, &l).unwrap();
     }
-    println!("bot after four rounds: cash {} shares {}", n.cash(&bot) / S7, n.shares(&bot) / S7);
+    println!(
+        "bot after four rounds: cash {} shares {}",
+        n.cash(&bot) / S7,
+        n.shares(&bot) / S7
+    );
     assert!(n.bal(&m.cash, &m.pool) >= pool);
     n.on(&victim, &own.escrow, "repay", (810 * S7,)).unwrap();
     assert_eq!(n.shares(&victim), 10_000 * S7);
@@ -1780,6 +1819,11 @@ fn going_around_the_desk_locks_nobody_out() {
     refused(n.draw(&a), 36);
     assert_eq!(n.asks().len(), 1);
     let l3 = n.back(&c, &a).unwrap();
+    // Both loans drawn directly keep their place in the borrower's book.
+    assert_eq!(
+        n.book(&a),
+        vec![&n.env, l3.clone(), l2.clone(), n.book(&b).get(1).unwrap()]
+    );
     assert!(direct(&mut n, &l2).is_err());
     n.draw(&a).unwrap();
     n.act(&a, "freeze", &l2).unwrap();
@@ -1834,12 +1878,7 @@ fn a_lent_out_pool_can_be_refilled() {
     refused(n.tap(&j, &d, "refill"), 40);
     let mut loans = 0;
     let e = loop {
-        let a = (
-            n.addr(&bot),
-            10_000 * S7,
-            8_000 * S7,
-            n.now() + 7 * 86_400,
-        );
+        let a = (n.addr(&bot), 10_000 * S7, 8_000 * S7, n.now() + 7 * 86_400);
         match n.desk(&bot, "borrow", a) {
             Ok(_) => loans += 1,
             Err(e) => break e,
@@ -1848,13 +1887,47 @@ fn a_lent_out_pool_can_be_refilled() {
     println!("{loans} of the largest loans lend the pool out");
     assert!(loans >= 2_000);
     assert!(e.contains("#1207)"), "{e}");
-    let a = (n.addr(&j), 1_000 * S7, 800 * S7, n.now() + MIN5);
-    n.desk(&j, "borrow", a).unwrap_err();
+    // Cash sent straight to the pool is not lent by it and blocks nothing.
+    let cash = n.m.cash.clone();
+    let a = (n.addr(&bot), n.m.pool.clone(), 10_000_000 * S7);
+    n.on(&bot, &cash, "transfer", a).unwrap();
+    // Another visitor is turned away too.
+    let a = (n.addr(&j), 10_000 * S7, 8_000 * S7, n.now() + MIN5);
+    refused(n.desk(&j, "borrow", a), 1207);
     n.tap(&j, &d, "refill").unwrap();
     refused(n.tap(&j, &d, "refill"), 40);
     let l = n.borrow(&j, 1_000 * S7, 800 * S7, MIN5);
     n.on(&j, &l.escrow, "repay", (810 * S7,)).unwrap();
     n.borrow(&bot, 10_000 * S7, 8_000 * S7, MIN5);
+}
+
+/// However often the pool was refilled, it can be refilled again when it is
+/// lent out. The pool's own totals are set here in place of thousands of loans.
+#[test]
+fn refill_works_at_any_pool_size() {
+    for size in [20_000_000, 100_000_000, 10_000_000_000i128] {
+        let mut n = Net::new();
+        let j = acct(1);
+        n.faucet(&j);
+        let d = n.desk.clone();
+        // Cash sent straight to the pool changes nothing.
+        n.give_shares(&j, 20_000_000 * S7);
+        let (cash, x) = (n.m.cash.clone(), n.addr(&j));
+        let a = (x, n.m.pool.clone(), 10_000_000 * S7);
+        n.on(&j, &cash, "transfer", a).unwrap();
+        n.set_pool(size * S7, size * S7 * 74 / 100);
+        refused(n.tap(&j, &d, "refill"), 40);
+        n.set_pool(size * S7, size * S7 * 95 / 100);
+        let a = (n.addr(&j), 1_000 * S7, 800 * S7, n.now() + MIN5);
+        refused(n.desk(&j, "borrow", a), 1207);
+        let mut times = 0;
+        while n.tap(&j, &d, "refill").is_ok() {
+            times += 1;
+        }
+        println!("pool of {size}: {times} refills");
+        assert!(times >= 1 && (size < 1_000_000_000 || times >= 5));
+        n.borrow(&j, 1_000 * S7, 800 * S7, MIN5);
+    }
 }
 
 /// Lending: an ordinary visitor puts cash in and takes it all out again.
@@ -1903,5 +1976,8 @@ fn open_wasms_match_release() {
     };
     let manifest = include_str!("../../deployments/release.json");
     assert!(manifest.contains(&sha(wasm!("reserve_quote"))));
-    assert_eq!(sha(wasm!("open_desk")), "8ad56b336da53bc27bccc45bd5eb2b9973d9dc131fb050334ff2db199f9a90f5");
+    assert_eq!(
+        sha(wasm!("open_desk")),
+        "006d308ef3581bda6e04d0f4c460018e1f48908fa7d62296dace03adf4161f33"
+    );
 }
