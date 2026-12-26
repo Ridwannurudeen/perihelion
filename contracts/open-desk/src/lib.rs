@@ -21,8 +21,8 @@ mod blend {
 }
 
 const UNIT: i128 = 1_0000000;
-/// Lent once to the pool at deployment: 100 billion test dollars.
-pub const SEED: i128 = 100_000_000_000 * UNIT;
+/// Lent once to the pool at deployment: 20 million test dollars.
+pub const SEED: i128 = 20_000_000 * UNIT;
 /// The faucet tops an account up to this much of each asset.
 pub const FAUCET: i128 = 10_000 * UNIT;
 /// The faucet's total for one account, of each asset.
@@ -36,13 +36,16 @@ pub const MIN_TERM: u64 = 300;
 pub const MAX_TERM: u64 = 7 * DAY;
 /// How long a borrower has to draw after a backer locks cash.
 pub const DRAW_WINDOW: u64 = 600;
-/// Slack on a signed due time, for the time between signing and landing.
-pub const GRACE: u64 = 60;
+/// Slack on a signed due time, for the time between signing and landing:
+/// a person may take up to 100 seconds to approve in a wallet.
+pub const GRACE: u64 = 120;
+/// Our program draws in the same call it locks cash in.
+const HOUSE_DRAW: u64 = 60;
 /// An ask nobody backed lapses after this.
 pub const ASK_LIFE: u64 = 3600;
 pub const MAX_ASKS: u32 = 30;
-pub const MAX_RECENT: u32 = 30;
-pub const MAX_BOOK: u32 = 20;
+pub const MAX_RECENT: u32 = 100;
+pub const MAX_BOOK: u32 = 50;
 const DAY: u64 = 86_400;
 const FUNDED: u32 = 0;
 const OPEN: u32 = 1;
@@ -63,6 +66,7 @@ pub enum DeskError {
     AskTaken = 5,
     NotParty = 6,
     NotAnAccount = 7,
+    /// Never raised: a full board drops its oldest ask.
     BoardFull = 8,
     NoLoan = 9,
     /// The loan holds no shares to freeze or take.
@@ -79,6 +83,8 @@ pub enum DeskError {
     OwnAsk = 37,
     /// The house loan is not at the stage this call needs.
     WrongState = 38,
+    /// The borrower no longer holds the shares the ask promised.
+    BorrowerShort = 39,
 }
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -150,9 +156,9 @@ enum Key {
     Given(Address),
     Asks,
     Ask(Address),
-    /// The backed loan a borrower has not drawn yet.
+    /// The last backing of a borrower's ask, until it is drawn or replaced.
     Backed(Address),
-    /// How many loans our program backed for this account.
+    /// How many paid buyer contracts this account had deployed.
     Count(Address),
     Loan(Address),
     Book(Address),
@@ -264,6 +270,13 @@ fn remember(e: &Env, key: &Key, escrow: &Address, cap: u32) {
     all.push_front(escrow.clone());
     save(e, key, &all);
 }
+fn forget(e: &Env, key: &Key, escrow: &Address) {
+    let mut all: Vec<Address> = list(e, key);
+    if let Some(i) = all.first_index_of(escrow) {
+        all.remove(i);
+        save(e, key, &all);
+    }
+}
 fn loans(e: &Env, key: &Key) -> Vec<LoanRef> {
     let mut out = Vec::new(e);
     for escrow in list::<Address>(e, key).iter() {
@@ -308,6 +321,20 @@ fn check_holds(e: &Env, asset: &Address, who: &Address, amount: i128) {
     if token::Client::new(e, asset).balance(who) < amount {
         panic_with_error!(e, DeskError::NotEnough);
     }
+}
+/// Let `who` hold the shares, so nothing is missing when they are collected.
+fn admit(e: &Env, m: &Market, who: &Address) {
+    token::StellarAssetClient::new(e, &m.gated).trust(who);
+    ControllerClient::new(e, &m.controller).set_authorized(who, &true);
+}
+/// A new salt for each paid buyer contract the signing account pays to deploy.
+fn next_salt(e: &Env, visitor: &Address) -> BytesN<32> {
+    let key = Key::Count(visitor.clone());
+    let count: u32 = e.storage().persistent().get(&key).unwrap_or(0);
+    save(e, &key, &(count + 1));
+    e.crypto()
+        .sha256(&(visitor.clone(), count).to_xdr(e))
+        .to_bytes()
 }
 /// The escrow the cover deploys for `buyer`'s first loan.
 fn first_escrow(e: &Env, cover: &Address, buyer: &Address) -> Address {
@@ -425,6 +452,10 @@ fn house_loan(e: &Env, backer: &Address, escrow: &Address, status: u32) -> LoanR
     if l.borrower != e.current_contract_address() {
         panic_with_error!(e, DeskError::NotParty);
     }
+    check_status(e, escrow, status);
+    l
+}
+fn check_status(e: &Env, escrow: &Address, status: u32) {
     let key = Symbol::new(e, "status");
     let now: u32 = EscrowClient::new(e, escrow)
         .loan()
@@ -434,13 +465,16 @@ fn house_loan(e: &Env, backer: &Address, escrow: &Address, status: u32) -> LoanR
     if now != status {
         panic_with_error!(e, DeskError::WrongState);
     }
-    l
 }
+/// The shares an open loan holds. Before a draw nothing is deployed at
+/// `escrow`, so the balance is checked first. Once the loan has ended its
+/// shares belong to one side, and the other may not touch them.
 fn shares_held(e: &Env, m: &Market, escrow: &Address) -> i128 {
     let held = token::Client::new(e, &m.gated).balance(escrow);
     if held == 0 {
         panic_with_error!(e, DeskError::NothingHeld);
     }
+    check_status(e, escrow, OPEN);
     held
 }
 fn acted(e: &Env, visitor: Address, l: &LoanRef, action: u32) {
@@ -459,6 +493,18 @@ fn drop_ask(e: &Env, borrower: &Address) {
         board.remove(i as u32);
         save(e, &Key::Asks, &board);
     }
+}
+/// Whether a backer's cash is locked for `borrower` and can still be drawn. The
+/// cash leaves the paid buyer contract when it is drawn or cancelled, so the
+/// balance answers without running that contract for every ask on the board.
+fn is_backed(e: &Env, cash: &Address, borrower: &Address) -> bool {
+    let store = e.storage().persistent();
+    let Some(escrow) = store.get(&Key::Backed(borrower.clone())) else {
+        return false;
+    };
+    let l: LoanRef = store.get(&Key::Loan(escrow)).unwrap();
+    e.ledger().timestamp() < l.draw_by
+        && token::Client::new(e, cash).balance(&l.quote) >= l.reserve
 }
 fn is_live(e: &Env, ask: &Ask) -> bool {
     e.ledger().timestamp() < ask.posted + ASK_LIFE
@@ -507,8 +553,7 @@ impl OpenDesk {
         let cash = token::StellarAssetClient::new(&e, &m.cash);
         let gated = token::StellarAssetClient::new(&e, &m.gated);
         cash.trust(&visitor);
-        gated.trust(&visitor);
-        issuer.set_authorized(&visitor, &true);
+        admit(&e, &m, &visitor);
         let need_cash = (FAUCET - cash.balance(&visitor)).max(0);
         let need_shares = (FAUCET - gated.balance(&visitor)).max(0);
         let give_cash = need_cash.min(FAUCET_CAP - given.cash);
@@ -542,13 +587,7 @@ impl OpenDesk {
         let c = market(&e);
         check_holds(&e, &c.market.gated, &visitor, shares);
         let me = e.current_contract_address();
-        let count_key = Key::Count(visitor.clone());
-        let count: u32 = e.storage().persistent().get(&count_key).unwrap_or(0);
-        save(&e, &count_key, &(count + 1));
-        let salt = e
-            .crypto()
-            .sha256(&(visitor.clone(), count).to_xdr(&e))
-            .to_bytes();
+        let salt = next_salt(&e, &visitor);
         let mut l = LoanRef {
             quote: me.clone(),
             escrow: me.clone(),
@@ -559,7 +598,7 @@ impl OpenDesk {
             reserve: shares,
             fee: house_fee(&e, shares, loan, maturity),
             maturity,
-            draw_by: e.ledger().timestamp() + GRACE,
+            draw_by: e.ledger().timestamp() + HOUSE_DRAW,
             frozen_at: 0,
             taken_back_at: 0,
         };
@@ -580,18 +619,17 @@ impl OpenDesk {
         if !(MIN_TERM..=MAX_TERM).contains(&term) {
             panic_with_error!(&e, DeskError::BadTerm);
         }
-        check_holds(&e, &market(&e).market.gated, &visitor, shares);
+        let m = market(&e).market;
+        check_holds(&e, &m.gated, &visitor, shares);
+        if is_backed(&e, &m.cash, &visitor) {
+            panic_with_error!(&e, DeskError::AskTaken);
+        }
         let store = e.storage().persistent();
         let key = Key::Ask(visitor.clone());
         if store.get::<_, Ask>(&key).is_some_and(|a| is_live(&e, &a)) {
             panic_with_error!(&e, DeskError::AskExists);
         }
-        if let Some(escrow) = store.get::<_, Address>(&Key::Backed(visitor.clone())) {
-            let l: LoanRef = store.get(&Key::Loan(escrow)).unwrap();
-            if e.ledger().timestamp() < l.draw_by && QuoteClient::new(&e, &l.quote).status() == 0 {
-                panic_with_error!(&e, DeskError::AskTaken);
-            }
-        }
+        store.remove(&Key::Backed(visitor.clone()));
         let new = Ask {
             borrower: visitor.clone(),
             shares,
@@ -606,10 +644,11 @@ impl OpenDesk {
                 board.push_back(a);
             }
         }
-        // A full board only hides the ask: its own link still works.
-        if board.len() < MAX_ASKS {
-            board.push_back(new.clone());
+        // An ask dropped from a full board still works by its own link.
+        while board.len() >= MAX_ASKS {
+            board.pop_front();
         }
+        board.push_back(new.clone());
         save(&e, &Key::Asks, &board);
         save(&e, &key, &new);
         Asked {
@@ -623,31 +662,45 @@ impl OpenDesk {
     }
 
     /// Take the ask down, and turn away a backer whose loan is not drawn yet.
-    /// That backer takes the cash back with the quote's own `cancel`.
+    /// The backing then shows as ended, and that backer takes the cash back
+    /// with the quote's own `cancel`.
     pub fn cancel_ask(e: Env, visitor: Address) {
         visitor.require_auth();
         let store = e.storage().persistent();
-        let backed = Key::Backed(visitor.clone());
-        if !store.has(&Key::Ask(visitor.clone())) && !store.has(&backed) {
+        let key = Key::Backed(visitor.clone());
+        let backed: Option<Address> = store.get(&key);
+        if backed.is_none() && !store.has(&Key::Ask(visitor.clone())) {
             panic_with_error!(&e, DeskError::NoAsk);
         }
-        store.remove(&backed);
+        if let Some(escrow) = backed {
+            let loan = Key::Loan(escrow);
+            let mut l: LoanRef = store.get(&loan).unwrap();
+            l.draw_by = l.draw_by.min(e.ledger().timestamp());
+            save(&e, &loan, &l);
+            store.remove(&key);
+        }
         drop_ask(&e, &visitor);
     }
 
-    /// The live asks on the board, oldest first.
+    /// The live asks on the board that nobody is backing, oldest first. An ask
+    /// comes back when its backer withdraws or the time to draw runs out.
     pub fn asks(e: Env) -> Vec<Ask> {
+        let cash = market(&e).market.cash;
         let mut out = Vec::new(&e);
         for a in list::<Ask>(&e, &Key::Asks).iter() {
-            if is_live(&e, &a) {
+            if is_live(&e, &a) && !is_backed(&e, &cash, &a.borrower) {
                 out.push_back(a);
             }
         }
         out
     }
 
-    /// The live ask of one account, also when the board was full.
+    /// The ask of one account that can be backed now, also when it was dropped
+    /// from a full board.
     pub fn ask_of(e: Env, who: Address) -> Option<Ask> {
+        if is_backed(&e, &market(&e).market.cash, &who) {
+            return None;
+        }
         e.storage()
             .persistent()
             .get(&Key::Ask(who))
@@ -662,21 +715,21 @@ impl OpenDesk {
             panic_with_error!(&e, DeskError::OwnAsk);
         }
         check_time(&e, draw_by, DRAW_WINDOW, DRAW_WINDOW);
+        let c = market(&e);
+        if is_backed(&e, &c.market.cash, &borrower) {
+            panic_with_error!(&e, DeskError::AskTaken);
+        }
         let store = e.storage().persistent();
-        let ask = match store.get::<_, Ask>(&Key::Ask(borrower.clone())) {
+        let ask: Ask = match store.get(&Key::Ask(borrower.clone())) {
             Some(ask) if is_live(&e, &ask) => ask,
-            _ if store.has(&Key::Backed(borrower.clone())) => {
-                panic_with_error!(&e, DeskError::AskTaken)
-            }
             _ => panic_with_error!(&e, DeskError::NoAsk),
         };
-        let c = market(&e);
+        if token::Client::new(&e, &c.market.gated).balance(&borrower) < ask.shares {
+            panic_with_error!(&e, DeskError::BorrowerShort);
+        }
         check_holds(&e, &c.market.cash, &backer, ask.shares);
-        drop_ask(&e, &borrower);
-        let salt = e
-            .crypto()
-            .sha256(&(borrower.clone(), backer.clone(), ask.posted).to_xdr(&e))
-            .to_bytes();
+        admit(&e, &c.market, &backer);
+        let salt = next_salt(&e, &backer);
         let me = e.current_contract_address();
         let mut l = LoanRef {
             quote: me.clone(),
@@ -696,8 +749,15 @@ impl OpenDesk {
         // So settled shares can pass through the quote to the backer.
         ControllerClient::new(&e, &c.market.controller).set_authorized(&l.quote, &true);
         save(&e, &Key::Loan(l.escrow.clone()), &l);
-        save(&e, &Key::Backed(borrower.clone()), &l.escrow);
-        remember(&e, &Key::Book(borrower), &l.escrow, MAX_BOOK);
+        // A backing this one replaces leaves the borrower's book, so nobody can
+        // push real loans out of it by backing and withdrawing.
+        let backed = Key::Backed(borrower.clone());
+        let book = Key::Book(borrower);
+        if let Some(old) = store.get(&backed) {
+            forget(&e, &book, &old);
+        }
+        save(&e, &backed, &l.escrow);
+        remember(&e, &book, &l.escrow, MAX_BOOK);
         remember(&e, &Key::Book(backer), &l.escrow, MAX_BOOK);
         announce_backed(&e, &l);
         l
@@ -722,6 +782,7 @@ impl OpenDesk {
         }
         check_holds(&e, &market(&e).market.gated, &visitor, l.shares);
         store.remove(&key);
+        drop_ask(&e, &visitor);
         quote.draw(&l.shares, &l.loan, &l.escrow);
         opened(&e, &l);
         l
@@ -735,6 +796,7 @@ impl OpenDesk {
         check_time(&e, maturity, MIN_TERM, MAX_TERM);
         let m = market(&e).market;
         check_holds(&e, &m.cash, &backer, shares);
+        admit(&e, &m, &backer);
         let me = e.current_contract_address();
         let escrow = CoverClient::new(&e, &m.cover).open_loan(&me, &backer, &shares, &maturity);
         let l = LoanRef {
@@ -790,12 +852,12 @@ impl OpenDesk {
         EscrowClient::new(&e, &escrow).repay(&max);
     }
 
-    /// The newest 30 opened loans of the whole market, newest first.
+    /// The newest 100 opened loans of the whole market, newest first.
     pub fn recent(e: Env) -> Vec<LoanRef> {
         loans(&e, &Key::Recent)
     }
 
-    /// The issuer freezes the shares behind one of the visitor's loans.
+    /// The issuer freezes the shares behind one of the visitor's open loans.
     pub fn freeze(e: Env, visitor: Address, escrow: Address) {
         let mut l = own_loan(&e, &visitor, &escrow);
         let m = market(&e).market;
@@ -805,7 +867,7 @@ impl OpenDesk {
         acted(&e, visitor, &l, 1);
     }
 
-    /// The issuer lifts the freeze.
+    /// The issuer lifts the freeze, also after the loan has ended.
     pub fn unfreeze(e: Env, visitor: Address, escrow: Address) {
         let mut l = own_loan(&e, &visitor, &escrow);
         if l.frozen_at == 0 {
@@ -816,7 +878,7 @@ impl OpenDesk {
         acted(&e, visitor, &l, 0);
     }
 
-    /// The issuer takes back every share the loan holds.
+    /// The issuer takes back every share an open loan holds.
     pub fn take_back(e: Env, visitor: Address, escrow: Address) {
         let mut l = own_loan(&e, &visitor, &escrow);
         let m = market(&e).market;
@@ -826,7 +888,7 @@ impl OpenDesk {
         acted(&e, visitor, &l, 2);
     }
 
-    /// The newest 20 loans an account took or backed, newest first.
+    /// The newest 50 loans an account took or backed, newest first.
     pub fn book(e: Env, who: Address) -> Vec<LoanRef> {
         loans(&e, &Key::Book(who))
     }
