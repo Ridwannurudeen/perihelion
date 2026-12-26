@@ -28,6 +28,7 @@ export const LABELS = {
   house_fund: "Locked cash for our program's loan",
   house_open: "Let our program borrow",
   house_repay: "Had our program repay",
+  refill: "Put more test money in the pool",
   cancel: "Took the locked cash back",
   claim: "Collected from a backed loan",
   release: "Collected from a backed loan",

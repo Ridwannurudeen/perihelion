@@ -138,6 +138,8 @@ export class FakeNetwork {
   readonly hiddenFromRpc = new Set<string>();
   /** Whether the visitor's account is on the network yet. */
   funded = true;
+  /** What a simulation says the call would answer. */
+  foreseen: xdr.ScVal = xdr.ScVal.scvVoid();
   answer: (offer: Seen) => xdr.ScVal = () => xdr.ScVal.scvVoid();
 
   readonly sleep = async (ms: number): Promise<void> => {
@@ -203,7 +205,7 @@ export class FakeNetwork {
           : {
               transactionData: new SorobanDataBuilder().setResources(1_000_000, 10_000, 5_000),
               minResourceFee: "100000",
-              result: { auth: [], retval: xdr.ScVal.scvVoid() },
+              result: { auth: [], retval: this.foreseen },
             }),
       } as unknown as Api.SimulateTransactionResponse;
     },

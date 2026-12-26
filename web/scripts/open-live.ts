@@ -19,6 +19,7 @@ type ClientModule = typeof import("../src/app/client.ts");
 type SendModule = typeof import("../src/sandbox/send.ts");
 type RpcModule = typeof import("@stellar/stellar-sdk/rpc");
 type AppChain = import("../src/app/chain-types.ts").AppChain;
+type Ask = import("../src/app/chain-types.ts").Ask;
 type FailureKind = import("../src/app/chain-types.ts").FailureKind;
 type Loan = import("../src/app/chain-types.ts").Loan;
 type Result<T> = import("../src/app/chain-types.ts").Result<T>;
@@ -161,6 +162,12 @@ class Person {
     }
   }
 
+  /** Another person's ask, as this one's page shows it. */
+  async asked(borrower: Person): Promise<Ask> {
+    const find = ({ asks }: Snapshot) => asks.find((ask) => ask.borrower === borrower.address);
+    return find(await this.sees(`${borrower.name}'s ask`, (view) => find(view) !== undefined))!;
+  }
+
   /** The loan as this person's page shows it, once it looks as expected. */
   async loan(escrow: string, text: string, wantedLoan: (loan: Loan) => boolean): Promise<Loan> {
     const pick = (view: Snapshot) => view.mine.find((loan) => loan.escrow === escrow);
@@ -280,10 +287,11 @@ const flows: Record<string, (flow: string) => Promise<void>> = {
     const fee = 2n * UNIT;
     await fay.does("posts an ask", (chain) => chain.ask(SHARES, LOAN, HOUR, fee));
     await gus.sees("Fay's ask", ({ asks }) => asks.some(({ borrower }) => borrower === fay.address));
-    const escrow = await gus.does("locks cash for Fay", (chain) => chain.back(fay.address));
+    const ask = await gus.asked(fay);
+    const escrow = await gus.does("locks cash for Fay", (chain) => chain.back(ask));
     await gus.loan(escrow, "a waiting loan", ({ state }) => state === "waiting");
     await fay.loan(escrow, "a waiting loan", ({ state }) => state === "waiting");
-    await hal.isRefused("backs the same ask", "ask-taken", (chain) => chain.back(fay.address));
+    await hal.isRefused("backs the same ask", "ask-taken", (chain) => chain.back(ask));
     const drawn = await fay.does("borrows", (chain) => chain.draw());
     check(drawn === escrow, "the loan drawn is the loan backed");
     const loan = await fay.loan(escrow, "an open loan", isOpen);
@@ -304,7 +312,8 @@ const flows: Record<string, (flow: string) => Promise<void>> = {
     ]);
     await ida.does("posts an ask", (chain) => chain.ask(SHARES, LOAN, HOUR, UNIT));
     await jon.sees("Ida's ask", ({ asks }) => asks.some(({ borrower }) => borrower === ida.address));
-    const escrow = await jon.does("locks cash for Ida", (chain) => chain.back(ida.address));
+    const ask = await jon.asked(ida);
+    const escrow = await jon.does("locks cash for Ida", (chain) => chain.back(ask));
     await ida.loan(escrow, "a waiting loan", ({ state }) => state === "waiting");
     await ida.does("borrows", (chain) => chain.draw());
     const loan = await ida.loan(escrow, "an open loan", isOpen);
@@ -338,14 +347,19 @@ const flows: Record<string, (flow: string) => Promise<void>> = {
     await kim.isRefused("posts a second one", "refused", (chain) => chain.ask(SHARES, LOAN, HOUR, UNIT));
     await kim.does("takes it down", (chain) => chain.cancelAsk());
     await kim.sees("no ask", (view) => !onBoard(view));
-    await kim.does("posts another", (chain) => chain.ask(SHARES, LOAN, HOUR, UNIT));
-    await lee.sees("Kim's ask", onBoard);
-    const first = await lee.does("locks cash for Kim", (chain) => chain.back(kim.address));
+    await kim.does("posts another", (chain) => chain.ask(SHARES, LOAN, HOUR, 2n * UNIT));
+    const dearer = await lee.asked(kim);
+    await kim.does("takes that one down too", (chain) => chain.cancelAsk());
+    await kim.does("posts one with a smaller fee", (chain) => chain.ask(SHARES, LOAN, HOUR, UNIT));
+    await lee.isRefused("backs the ask from an old page", "ask-taken", (chain) => chain.back(dearer));
+    const ask = await lee.asked(kim);
+    check(ask.fee === UNIT, "the page shows the smaller fee");
+    const first = await lee.does("locks cash for Kim", (chain) => chain.back(ask));
     await kim.sees("no ask while it is backed", (view) => !onBoard(view));
     const withdrawn = await lee.loan(first, "a waiting loan", ({ state }) => state === "waiting");
     await lee.does("changes his mind and takes the cash back", (chain) => chain.cancelBacking(withdrawn));
     await lee.sees("Kim's ask on the board again", onBoard);
-    const escrow = await lee.does("locks cash once more", (chain) => chain.back(kim.address));
+    const escrow = await lee.does("locks cash once more", (chain) => chain.back(ask));
     check(escrow !== first, "a loan of its own");
     await kim.does("turns Lee away", (chain) => chain.cancelAsk());
     const loan = await lee.loan(
