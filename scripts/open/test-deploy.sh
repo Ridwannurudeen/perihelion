@@ -86,7 +86,9 @@ A=$TMP/a
 STAGES=(keys flags assets predict blend oracles pools market admins backstop desk readback trial extend market_json)
 for stage in "${STAGES[@]}"; do
   if [ "$stage" = desk ]; then
-    deploy "$A" SBX_TEST_CRASH_AFTER_SEND_LABEL=desk_deploy; expect 99 "stop right after the desk was sent"
+    # The stop happens in a subshell of the deployment, so it arrives as exit 1.
+    deploy "$A" SBX_TEST_CRASH_AFTER_SEND_LABEL=desk_deploy; expect 1 "stop right after the desk was sent"
+    grep -q 'injected crash after send for desk_deploy' "$TMP/current.log" || die "the stop was not the injected one"
   fi
   deploy "$A" SBX_TEST_CRASH_AFTER_STAGE="$stage"; expect 99 "stop after stage $stage"
 done

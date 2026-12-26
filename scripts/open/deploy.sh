@@ -187,9 +187,6 @@ postcondition() {
     trial_house_fund) book_has "$TRIAL_SECOND_ADDR" $((PAIR_ROUND + 1)) ;;
     trial_house_open) loan_status_is "$HOUSE_ESCROW" 1 ;;
     trial_house_repay) loan_status_is "$HOUSE_ESCROW" 2 ;;
-    trial_house_claim)
-      value=$(view "$CASH" balance --id "$HOUSE_ESCROW") || return 2
-      [ "$(trimval "$value")" = 0 ] && return 0 || return 2 ;;
     *) shared_postcondition "$@" ;;
   esac
 }
@@ -452,14 +449,13 @@ stage_trial() {
   run trial_unfreeze invoke_node "$TRIAL_SECOND" "$DESK" unfreeze "[$(A "$s"),$(A "$PAIR_ESCROW")]" >/dev/null
   run trial_collect_shares invoke_node "$TRIAL_SECOND" "$PAIR_QUOTE" release "[]" >/dev/null
 
-  # Back a loan the desk takes, and collect after it repays.
+  # Back a loan the desk takes, then the desk repays and the cash comes back.
   run trial_house_fund invoke_node "$TRIAL_SECOND" "$DESK" house_fund \
     "[$(A "$s"),$(I "$TRIAL_SHARES"),$(I "$TRIAL_LOAN"),$(IN "$TRIAL_TERM")]" >/dev/null
   loan=$(desk_loan "$s" "${PAIR_LAPSED:-} $PAIR_ESCROW")
   save HOUSE_ESCROW "${loan% *}"
   run trial_house_open invoke_node "$TRIAL_SECOND" "$DESK" house_open "[$(A "$s"),$(A "$HOUSE_ESCROW")]" >/dev/null
   run trial_house_repay invoke_node "$TRIAL_SECOND" "$DESK" house_repay "[$(A "$s"),$(A "$HOUSE_ESCROW")]" >/dev/null
-  run trial_house_claim invoke_node "$TRIAL_SECOND" "$HOUSE_ESCROW" claim "[]" >/dev/null
   local escrow
   for escrow in "$BORROW_ESCROW" "$PAIR_ESCROW" "$HOUSE_ESCROW"; do
     expect_code "loan contract $escrow" "$escrow" "$WASM_DIR/covered_escrow.wasm"
