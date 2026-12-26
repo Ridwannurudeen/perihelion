@@ -1,0 +1,126 @@
+/** The one interface between the app's screens and the chain. Amounts are in stroops, 7 decimals; times are Unix seconds. */
+
+export type Address = string;
+
+export type LoanState = "waiting" | "open" | "closed" | "cancelled";
+export type Ending = "repaid" | "paid-by-cash" | null;
+export type ShareState = "free" | "frozen" | "taken-back";
+
+export interface Ask {
+  borrower: Address;
+  shares: bigint;
+  loan: bigint;
+  term: number;
+  fee: bigint;
+  posted: number;
+}
+
+export interface Loan {
+  escrow: Address;
+  /** The paid buyer contract, or null when a visitor backs our own program's loan directly. */
+  quote: Address | null;
+  borrower: Address;
+  backer: Address;
+  shares: bigint;
+  loan: bigint;
+  reserve: bigint;
+  fee: bigint;
+  maturity: number;
+  drawBy: number;
+  state: LoanState;
+  ending: Ending;
+  shareState: ShareState;
+  /** What the loan owes now, interest included. Zero once closed. */
+  debt: bigint;
+  /** What the lenders were paid at the close, or null while open or unread. */
+  paid: bigint | null;
+  /** Cash and shares the borrower or the backer can still collect. */
+  borrowerShares: bigint;
+  backerCash: bigint;
+  backerShares: bigint;
+}
+
+export interface Account {
+  address: Address;
+  cash: bigint;
+  shares: bigint;
+  lent: bigint;
+}
+
+export interface Pool {
+  supplied: bigint;
+  borrowed: bigint;
+}
+
+export interface Limits {
+  minLoan: bigint;
+  maxLoan: bigint;
+  faucet: bigint;
+  minTerm: number;
+  maxTerm: number;
+}
+
+export interface Snapshot {
+  now: number;
+  /** The address of our own program, so that a screen can say "our program". */
+  program: Address;
+  limits: Limits;
+  pool: Pool;
+  account: Account | null;
+  mine: Loan[];
+  asks: Ask[];
+  recent: Loan[];
+}
+
+export interface HistoryEntry {
+  hash: string;
+  at: number;
+  /** What the visitor did, in the screen's own words, or null when only the chain knows. */
+  label: string | null;
+  escrow: Address | null;
+}
+
+export type FailureKind =
+  | "wallet-refused"
+  | "wrong-network"
+  | "offline"
+  | "unknown-result"
+  | "ask-taken"
+  | "board-full"
+  | "not-due"
+  | "already-ended"
+  | "not-enough"
+  | "refused";
+
+export type Result<T = null> =
+  | { ok: true; hash: string; value: T }
+  | { ok: false; kind: FailureKind; hash: string | null; detail: string };
+
+/** Everything a screen may ask of the chain. The fake and the real client both implement it. */
+export interface AppChain {
+  kind: "test-account" | "freighter" | null;
+  startTestAccount(onStep: (step: 1 | 2) => void): Promise<Result<Address>>;
+  connectFreighter(): Promise<Result<Address>>;
+  forget(): void;
+  read(): Promise<Snapshot>;
+  history(): Promise<HistoryEntry[]>;
+  faucet(): Promise<Result>;
+  borrow(shares: bigint, loan: bigint, term: number): Promise<Result<Address>>;
+  ask(shares: bigint, loan: bigint, term: number, fee: bigint): Promise<Result>;
+  cancelAsk(): Promise<Result>;
+  back(borrower: Address): Promise<Result<Address>>;
+  draw(): Promise<Result<Address>>;
+  repay(loan: Loan): Promise<Result>;
+  collectShares(loan: Loan): Promise<Result>;
+  close(loan: Loan): Promise<Result>;
+  freeze(loan: Loan): Promise<Result>;
+  unfreeze(loan: Loan): Promise<Result>;
+  takeBack(loan: Loan): Promise<Result>;
+  lend(amount: bigint): Promise<Result>;
+  takeOut(amount: bigint | "all"): Promise<Result>;
+  fundProgramLoan(shares: bigint, loan: bigint, term: number): Promise<Result<Address>>;
+  cancelBacking(loan: Loan): Promise<Result>;
+  openProgramLoan(loan: Loan): Promise<Result>;
+  repayProgramLoan(loan: Loan): Promise<Result>;
+  collectBacking(loan: Loan): Promise<Result>;
+}
