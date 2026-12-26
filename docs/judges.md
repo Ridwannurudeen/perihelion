@@ -2,6 +2,8 @@
 
 Perihelion is for USDC loans against tokenized fund shares that the issuer can freeze or take back. **Before each loan opens, a dealer who wants the shares locks at least as much USDC as is lent, so the lender can still be paid when the shares are frozen or gone.** We call that dealer the buyer. The borrower can close it from that cash at any time. Once it is due or in liquidation, anyone can.
 
+[Watch the film](https://youtu.be/N64U09xBCAU), three minutes, with a live test on testnet. Or try it yourself:
+
 ## One minute in the app
 
 Open [the app](https://perihelion.gudman.xyz/app). No wallet is needed. Press four buttons. They send real testnet transactions with test money:

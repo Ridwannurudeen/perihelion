@@ -12,7 +12,7 @@ We call that dealer the buyer: if the loan is not repaid, it can take the shares
 
 *The app after a freeze, pictured in a local run without the network. Live, each step is a testnet transaction.*
 
-[Site](https://perihelion.gudman.xyz) · [One screen for judges](docs/judges.md) · [Run the checks](#how-to-run-the-checks) · [Limits](#limits)
+[Watch the film, 3 minutes](https://youtu.be/N64U09xBCAU) · [Site](https://perihelion.gudman.xyz) · [One screen for judges](docs/judges.md) · [Run the checks](#how-to-run-the-checks) · [Limits](#limits)
 
 ## What you can do in the app
 
