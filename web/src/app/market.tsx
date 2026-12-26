@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { Address, AppChain, HistoryEntry, Result, Snapshot } from "./chain-types";
+import type { Address, AppChain, HistoryEntry, Progress, Result, Snapshot } from "./chain-types";
 import * as text from "./copy";
 import { DEFAULT_BORROW, failureText, isWaiting, type BorrowInput, type Viewer } from "./view";
 
@@ -28,6 +28,8 @@ export interface Busy {
   /** Seconds since the press, for honest waiting words. */
   seconds: number;
   step: 1 | 2 | null;
+  /** Where the transaction is, once the chain has said so. */
+  progress: Progress | null;
 }
 
 export interface Market {
@@ -157,6 +159,11 @@ export function MarketProvider({
     else setHistory([]);
   }, [chain]);
 
+  useEffect(
+    () => chain.onProgress?.((progress) => setBusy((now) => now && { ...now, progress })),
+    [chain],
+  );
+
   const waiting = snapshot ? isWaiting(snapshot) : false;
   useEffect(() => {
     void refresh();
@@ -201,7 +208,7 @@ export function MarketProvider({
       if (running.current) return false;
       running.current = true;
       setPressedAt(Date.now());
-      setBusy({ key, step: null });
+      setBusy({ key, step: null, progress: null });
       setNotice(null);
       let result: Result<T>;
       try {
@@ -250,7 +257,7 @@ export function MarketProvider({
       start: () =>
         void run(
           "start",
-          () => chain.startTestAccount((step) => setBusy({ key: "start", step })),
+          () => chain.startTestAccount((step) => setBusy({ key: "start", step, progress: null })),
           text.GOT_MONEY,
         ),
       connect: () => void run("connect", () => chain.connectFreighter(), "Your wallet is connected."),

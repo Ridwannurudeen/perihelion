@@ -56,9 +56,12 @@ export function TabLink({ to, children }: { to: Tab; children: ReactNode }) {
 
 export function waitingText(busy: Busy, wallet: boolean): string {
   if (busy.step) return text.START_STEPS[busy.step];
-  if (busy.seconds >= 30) return text.sending.slow;
-  if (wallet && busy.seconds >= 2) return text.sending.wallet;
-  return busy.seconds >= 3 ? text.sending.usual : text.sending.first;
+  const { progress, seconds } = busy;
+  if (wallet && (progress ? progress.phase === "signing" : seconds >= 2))
+    return progress && progress.attempt > 1 ? text.sending.walletAgain : text.sending.wallet;
+  if (progress && progress.attempt > 1) return text.sending.again;
+  if (seconds >= 30) return text.sending.slow;
+  return (progress ? progress.phase === "sent" : seconds >= 3) ? text.sending.usual : text.sending.first;
 }
 
 export function Press({

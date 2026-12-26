@@ -420,10 +420,12 @@ export const drill = {
 /* ------------------------------------------------------- waiting, results */
 
 export const sending = {
-  first: "Sending to Stellar's test network",
+  first: "Getting it ready",
   usual: "Sent. The test network usually answers in 5 to 30 seconds.",
   slow: "Still waiting. The test network is slow right now. Nothing is lost and you do not need to press again.",
+  again: "The network is slow. Sending it again. Only one of the two can go through.",
   wallet: "Confirm it in your Freighter wallet.",
+  walletAgain: "The network is slow. Please confirm it once more in Freighter. Only one of the two can go through.",
 } as const;
 
 export const done = {
