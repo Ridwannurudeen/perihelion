@@ -10,7 +10,7 @@ import type { Address, AppChain, Loan, Result } from "./chain-types";
 import { Closings } from "./closings";
 import { readHistory } from "./history";
 import { Sender, type Step } from "./invoke";
-import { chainPort, MarketReader } from "./reads";
+import { ANSWER_LIMIT_MS, chainPort, MarketReader } from "./reads";
 import {
   AccountStore,
   appStorage,
@@ -44,7 +44,10 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
   const storage = appStorage(sandboxStorage(deps.storage));
   const server =
     deps.server ?? new Server(market.rpcUrl, { allowHttp: market.rpcUrl.startsWith("http://") });
-  const fetchImpl = deps.fetchImpl ?? ((input, init) => fetch(input, init));
+  if (!deps.server) server.httpClient.defaults.timeout = ANSWER_LIMIT_MS;
+  const fetchImpl =
+    deps.fetchImpl ??
+    ((input, init) => fetch(input, { signal: AbortSignal.timeout(ANSWER_LIMIT_MS), ...init }));
   const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   const random = deps.random ?? Math.random;
   const wallet = deps.wallet ?? freighterPort;
@@ -219,11 +222,11 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
       return () => sender.listeners.delete(listener);
     },
 
-    async read() {
+    async read(invited) {
       const me = signer?.address ?? null;
       // A call left open by a closed page is looked up here. It never blocks the page.
       if (me) await sender.resume(me).catch(() => undefined);
-      return reader.read(me);
+      return reader.read(me, invited);
     },
 
     async history() {
@@ -237,7 +240,7 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
     borrow: (shares, loan, term) => act((me) => actions.borrow(me, shares, loan, term)),
     ask: (shares, loan, term, fee) => act((me) => actions.ask(me, shares, loan, term, fee)),
     cancelAsk: () => act((me) => actions.cancelAsk(me)),
-    back: (borrower) => act((me) => actions.back(me, borrower)),
+    back: (ask) => act((me) => actions.back(me, ask)),
     draw: () => act((me) => actions.draw(me)),
     repay,
     collectShares: (loan) => act(() => actions.collectShares(loan)),

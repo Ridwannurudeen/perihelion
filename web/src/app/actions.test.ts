@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Actions, EVERYTHING, explainRefusal } from "./actions";
-import type { Loan } from "./chain-types";
+import type { Ask, Loan } from "./chain-types";
+import { LENT_OUT } from "./invoke";
 import { accountId, appMarket, contractFrom, DESK } from "./test-support";
 
 const market = appMarket();
@@ -9,6 +10,8 @@ const ME = accountId(5);
 const NOW = 1_800_000_000;
 const quoted = { escrow: contractFrom("escrow"), quote: contractFrom("quote") } as Loan;
 const program = { escrow: contractFrom("escrow"), quote: null } as Loan;
+
+const ASK: Ask = { borrower: accountId(6), shares: 10n, loan: 8n, term: 300, fee: 1n, posted: 7 };
 
 const why = (code: number, contract: string | null, target: "desk" | "escrow" | "quote" | "pool", id: string) =>
   explainRefusal({ code, contract, message: "" }, target, id, market).kind;
@@ -21,7 +24,7 @@ describe("the calls behind the buttons", () => {
     expect(actions.fundProgramLoan(ME, 10n, 8n, 3600).args(NOW)).toMatchObject({
       maturity: BigInt(NOW + 3600),
     });
-    expect(actions.back(ME, accountId(6)).args(NOW)).toMatchObject({ draw_by: BigInt(NOW + 600) });
+    expect(actions.back(ME, ASK).args(NOW)).toMatchObject({ draw_by: BigInt(NOW + 600) });
     expect(actions.ask(ME, 10n, 8n, 300, 1n).args(NOW)).toMatchObject({ term: 300n, fee: 1n });
   });
 
@@ -41,6 +44,16 @@ describe("the calls behind the buttons", () => {
     });
   });
 
+  it("locks cash only for the ask as it was shown", () => {
+    const step = actions.back(ME, ASK);
+    const made = { shares: 10n, loan: 8n, fee: 1n, draw_by: 600n, maturity: 900n };
+    expect(step.check!(made)).toBeNull();
+    for (const other of [{ shares: 11n }, { loan: 7n }, { fee: 2n }, { maturity: 901n }]) {
+      expect(step.check!({ ...made, ...other })).toMatchObject({ kind: "ask-taken" });
+    }
+    expect(actions.back(ME, { ...ASK, fee: 2n }).key).not.toBe(step.key);
+  });
+
   it("gives different amounts different keys, and the same amounts the same key", () => {
     const key = (loan: bigint) => actions.borrow(ME, 1000n, loan, 300).key;
     expect(key(800n)).toBe(key(800n));
@@ -56,11 +69,42 @@ describe("what a refusal means", () => {
     expect(why(3, quoted.escrow, "escrow", quoted.escrow)).toBe("not-due");
     expect(why(3, DESK, "desk", DESK)).toBe("refused");
     expect(why(10, market.contracts.cash, "pool", market.contracts.pool)).toBe("not-enough");
-    expect(why(1207, market.contracts.pool, "pool", market.contracts.pool)).toBe("not-enough");
+  });
+
+  it("tells a pool that is lent out from an account that holds too little", () => {
+    const step = actions.borrow(ME, 10n, 8n, 300);
+    const refusal = { code: 1207, contract: market.contracts.pool, message: "" };
+    expect(step.explain(refusal)).toBe(LENT_OUT);
+    expect(step.whenLentOut!()).toMatchObject({ contractId: DESK, method: "refill" });
+    expect(step.whenLentOut!().whenLentOut).toBeUndefined();
+  });
+
+  it("knows a token's and the pool's numbers when the node does not say who refused", () => {
+    const alone = (code: number) => ({ code, contract: null, message: "" });
+    const step = actions.borrow(ME, 10n, 8n, 300);
+    expect(step.explain(alone(13)).detail).toBe("Get test money first.");
+    expect(step.explain(alone(1207))).toBe(LENT_OUT);
+    expect(step.explain(alone(5)).kind).toBe("ask-taken");
+    expect(actions.collectBacking(quoted).explain(alone(11)).kind).toBe("not-due");
+  });
+
+  it("sends an account the faucet never filled there first", () => {
+    const refusal = { code: 13, contract: market.contracts.share, message: "" };
+    const nothing = { kind: "not-enough", detail: "Get test money first." };
+    expect(actions.ask(ME, 10n, 8n, 300, 1n).explain(refusal)).toEqual(nothing);
+    expect(actions.borrow(ME, 10n, 8n, 300).explain(refusal)).toEqual(nothing);
+    const cash = { ...refusal, contract: market.contracts.cash };
+    expect(actions.back(ME, ASK).explain(cash)).toEqual(nothing);
+    expect(actions.fundProgramLoan(ME, 10n, 8n, 300).explain(cash)).toEqual(nothing);
+  });
+
+  it("says when a borrower no longer holds the shares", () => {
+    const { detail } = actions.back(ME, ASK).explain({ code: 39, contract: DESK, message: "" });
+    expect(detail).toBe("The borrower no longer holds the shares this ask promised.");
   });
 
   it("tells a backer that a vanished ask is taken", () => {
-    const step = actions.back(ME, accountId(6));
+    const step = actions.back(ME, ASK);
     for (const code of [4, 5]) {
       expect(step.explain({ code, contract: DESK, message: "" }).kind).toBe("ask-taken");
     }

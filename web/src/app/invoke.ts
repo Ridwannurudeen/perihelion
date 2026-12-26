@@ -73,6 +73,9 @@ export interface Explained {
   detail: string;
 }
 
+/** The pool has no cash for this. The desk can put more in. */
+export const LENT_OUT: Explained = { kind: "refused", detail: "The pool is lent out right now." };
+
 export interface Step<T> {
   /** Same key, same intention: a second press joins the first. */
   key: string;
@@ -85,6 +88,10 @@ export interface Step<T> {
   args: (now: number) => object;
   /** The call opens a loan on the cover, which numbers all loans in one list. */
   opensLoan?: boolean;
+  /** Looks at the simulated answer before anything is signed, and says what is wrong with it. */
+  check?: (native: unknown) => Explained | null;
+  /** What to do once before trying again when the answer was `LENT_OUT`. */
+  whenLentOut?: () => Step<null>;
   parse: (native: unknown) => T;
   escrow: (value: T) => Address | null;
   explain: (refusal: Refusal) => Explained;
@@ -157,6 +164,13 @@ export function refusalFrom(message: string): Refusal {
   return { contract, code: Number(headline[1]), message };
 }
 
+/** The call would work, but not as the visitor was told. */
+class ChangedError extends Error {
+  constructor(readonly explained: Explained) {
+    super(explained.detail);
+  }
+}
+
 function textOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -177,7 +191,7 @@ export class Sender {
     const id = `${signer.address}|${step.key}`;
     const joined = this.inFlight.get(id);
     if (joined) return joined as Promise<Result<T>>;
-    const mine = this.inTurn(signer.address, () => this.execute(signer, step)).finally(() =>
+    const mine = this.inTurn(signer.address, () => this.carryOut(signer, step)).finally(() =>
       this.inFlight.delete(id),
     );
     this.inFlight.set(id, mine);
@@ -292,6 +306,18 @@ export class Sender {
     }
     this.confirmed(signer.address, record, found.ledger, step.escrow(value));
     return { ok: true, hash: record.hash, value };
+  }
+
+  /** Both tries and the refill between them are one press, so nothing else comes in between. */
+  private async carryOut<T>(signer: AppSigner, step: Step<T>): Promise<Result<T>> {
+    const first = await this.execute(signer, step);
+    if (first.ok || first.detail !== LENT_OUT.detail || !step.whenLentOut) return first;
+    // An envelope that is still open could land yet. It is settled first, by the next press.
+    if (this.pending(signer.address)) return first;
+    const refilled = await this.execute(signer, step.whenLentOut());
+    if (!refilled.ok && refilled.kind !== "refused") return refilled;
+    // Refused means that someone else was faster.
+    return this.execute(signer, step);
   }
 
   private async execute<T>(signer: AppSigner, step: Step<T>): Promise<Result<T>> {
@@ -422,6 +448,7 @@ export class Sender {
   }
 
   private explainError<T>(error: unknown, step: Step<T>): Explained {
+    if (error instanceof ChangedError) return error.explained;
     if (error instanceof WalletError) return { kind: error.kind, detail: error.message };
     if (error instanceof CostError) {
       return error.reason === "balance"
@@ -493,10 +520,13 @@ export class Sender {
               : {}),
           },
         );
-        return { ok: true, value: { tx, newFee, maxTime: now + signer.timeLimitSeconds } };
+        const answer = simulation.result?.retval;
+        return { ok: true, value: { tx, newFee, answer, maxTime: now + signer.timeLimitSeconds } };
       },
     });
-    const { tx, newFee, maxTime } = simulated.value;
+    const { tx, newFee, answer, maxTime } = simulated.value;
+    const wrong = step.check?.(step.spec.funcResToNative(step.method, answer!));
+    if (wrong) throw new ChangedError(wrong);
     if (step.opensLoan) await requireRunFunds(server, signer.address, newFee);
     return { tx, sequence: tx.sequence, maxTime };
   }
