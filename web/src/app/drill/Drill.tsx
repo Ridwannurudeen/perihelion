@@ -21,12 +21,12 @@ function useDrill() {
   return { ...market, chain: market.chain as DrillChain, snapshot: market.snapshot as DrillSnapshot };
 }
 
-function OpenLoan({ again = false }: { again?: boolean }) {
+function OpenLoan({ again = false, kind = "main" }: { again?: boolean; kind?: "main" | "plain" }) {
   const { chain, run, snapshot } = useDrill();
   return (
     <Press
       id="open-test-loan"
-      kind="main"
+      kind={kind}
       onPress={() =>
         void run("open-test-loan", () => chain.openTestLoan(snapshot.account!.shares), text.open.done)
       }
@@ -220,19 +220,18 @@ function DrillPage({ stale, retry, onSaid }: { stale: boolean; retry: () => void
         <div className="app-pair">
           <div>
             <PathCard path={path} steps={steps} loan={loan} note={note} main />
-            {closed ? (
-              <div className="app-actions">
-                {loan.borrowerShares > 0n ? (
-                  <LoanPress loan={loan} kind="plain" button={{ action: "collectShares", label: app.act.collectShares }} />
-                ) : null}
-                <OpenLoan again />
-              </div>
-            ) : null}
+            <div className="app-actions">
+              {closed && loan.borrowerShares > 0n ? (
+                <LoanPress loan={loan} kind="plain" button={{ action: "collectShares", label: app.act.collectShares }} />
+              ) : null}
+              <OpenLoan again kind={closed ? "main" : "plain"} />
+            </div>
           </div>
           {/* The map says the shares can be sold, which is not so while there is no price. */}
           {path === "falls" || closed ? <LoanMap loan={loan} viewer={viewer} /> : null}
         </div>
       )}
+      <p className="app-small">{text.feed}</p>
       <Others view={view} />
     </div>
   );

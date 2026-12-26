@@ -95,6 +95,22 @@ impl Drills {
         );
         self.on(who, &p, "new_auction", a)
     }
+    /// A bid for `percent` of what is left in Blend's auction, paid at once.
+    fn bid(&mut self, who: &AccountId, l: &LoanRef, percent: i128) {
+        let (m, b) = (self.m.clone(), self.addr(who));
+        let request = |request_type, address: &Address, amount| pool::Request {
+            request_type,
+            address: address.clone(),
+            amount,
+        };
+        let requests = vec![
+            &self.env,
+            request(6, &l.escrow, percent),
+            request(5, &m.cash, 900 * S7),
+        ];
+        let a = (b.clone(), b.clone(), b, requests);
+        self.on(who, &m.pool, "submit", a).unwrap();
+    }
     /// Open, whole and not for sale.
     fn assert_untouched(&mut self, l: &LoanRef) {
         assert_eq!(self.loan_status(&l.escrow), 1);
@@ -162,7 +178,10 @@ fn price_falls_for_one_loan_and_anyone_closes_it_during_the_auction() {
         key: ScVal::Symbol(sym(key)),
         val,
     };
-    let which = v![entry("auct_type", ScVal::U32(0)), entry("user", user.clone())];
+    let which = v![
+        entry("auct_type", ScVal::U32(0)),
+        entry("user", user.clone())
+    ];
     let which = ScVal::Map(Some(ScMap(which.try_into().unwrap())));
     for (contract, name, id) in [(&n.drill, "Drill", user), (&n.m.pool, "Auction", which)] {
         let key = v![ScVal::Symbol(sym(name)), id];
@@ -462,23 +481,55 @@ fn an_outside_bid_does_not_stop_the_close() {
     n.drill(&j, "lower", &l).unwrap();
     n.drill(&j, "start_auction", &l).unwrap();
     n.tick(100);
-    let (m, b) = (n.m.clone(), n.addr(&bidder));
-    let bid = |request_type, address: &Address, amount| pool::Request {
-        request_type,
-        address: address.clone(),
-        amount,
-    };
-    let requests = vec![&n.env, bid(6, &l.escrow, 100), bid(5, &m.cash, 900 * S7)];
-    n.on(
-        &bidder,
-        &m.pool,
-        "submit",
-        (b.clone(), b.clone(), b, requests),
-    )
-    .unwrap();
+    let m = n.m.clone();
+    n.bid(&bidder, &l, 100);
     assert_eq!(n.auction(&l), None);
     assert_eq!(n.shares(&bidder), shares);
     n.drill(&acct(3), "close", &l).unwrap();
     assert_eq!(n.loan_status(&l.escrow), 2);
     assert_eq!(n.bal(&m.cash, &l.escrow), l.reserve);
+}
+
+/// Someone takes half of a late auction for a quarter of the debt. The
+/// locked cash still closes the loan with no top-up.
+#[test]
+fn a_loan_closes_after_a_partial_late_fill() {
+    let mut n = Drills::new();
+    let (j, bidder) = (acct(1), acct(5));
+    let l = n.open(&j, 1_000 * S7, 800 * S7);
+    n.faucet(&bidder);
+    n.drill(&j, "lower", &l).unwrap();
+    n.drill(&j, "start_auction", &l).unwrap();
+    n.tick(301);
+    n.bid(&bidder, &l, 50);
+    assert!(n.auction(&l).is_some());
+    n.drill(&acct(3), "close", &l).unwrap();
+    assert_eq!(n.loan_status(&l.escrow), 2);
+}
+
+/// A tiny early bid followed by a large late one leaves more debt than the
+/// locked cash may pay for the shares still there. The drill's close adds no
+/// money, so it is refused. Anyone who tops the loan up closes it.
+#[test]
+fn early_and_late_partial_fills_can_need_a_top_up() {
+    let mut n = Drills::new();
+    let (j, bidder, friend) = (acct(1), acct(5), acct(6));
+    let l = n.open(&j, 1_000 * S7, 800 * S7);
+    n.faucet(&bidder);
+    n.faucet(&friend);
+    n.drill(&j, "lower", &l).unwrap();
+    n.drill(&j, "start_auction", &l).unwrap();
+    n.tick(2);
+    n.bid(&bidder, &l, 1);
+    n.tick(390);
+    n.bid(&bidder, &l, 90);
+    refused(n.drill(&acct(3), "close", &l), 5);
+    assert_eq!(n.loan_status(&l.escrow), 1);
+    let (cash, escrow, a) = (n.m.cash.clone(), l.escrow.clone(), n.addr(&friend));
+    let before = n.bal(&cash, &a);
+    n.on(&friend, &escrow, "settle", (a.clone(), 800 * S7))
+        .unwrap();
+    println!("top-up used {}", before - n.bal(&cash, &a));
+    assert!(n.bal(&cash, &a) < before);
+    assert_eq!(n.loan_status(&l.escrow), 2);
 }

@@ -70,11 +70,14 @@ export const paths: Record<Path, Words> = {
 };
 
 export const bid = {
-  open: "Someone bid in the auction and paid the lenders. You can still close the loan.",
-  closed: "Someone's bid in the auction had already paid the lenders, so the locked cash goes back to the buyer.",
+  open: "Someone took the auction, so your loan owes nothing now. You can still close it.",
+  closed: "The auction had already cleared the debt, so the locked cash goes back to the buyer.",
 } as const;
-export const closedByOther = "Someone else closed your loan. During an auction, or once a loan is due, anyone may.";
-export const closedPlain = "This test loan is closed.";
+/** For a loan whose close this page did not send: it does not know who closed it, or when. */
+export const closed = "Closed.";
+export const anyoneMay = "During an auction, or once a loan is due, anyone may close it.";
+export const feed =
+  "This demo uses your loan's price only while it starts the auction or closes the loan. The feed itself stays at 1.00 for everyone.";
 export const backIn = (time: string) => `If you stop here, the price goes back to 1.00 in ${time}.`;
 
 export const others = {

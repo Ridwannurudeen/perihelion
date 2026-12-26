@@ -77,7 +77,7 @@ export function drillView(snapshot: DrillSnapshot, history: HistoryEntry[] | nul
   view.path = path;
   const closeHash = hashOf(LABELS.close);
   if (path === null) {
-    if (view.closed) view.note = closeHash ? text.closedPlain : text.closedByOther;
+    if (view.closed) view.note = text.closed;
     return view;
   }
 
@@ -103,12 +103,16 @@ export function drillView(snapshot: DrillSnapshot, history: HistoryEntry[] | nul
       "close",
       view.closed,
       auctioned,
-      byBid ? text.bid.closed : words.close.after(loan.paid === null ? null : dollars(loan.paid), dollars(loan.loan)),
+      byBid
+        ? text.bid.closed
+        : closeHash
+          ? words.close.after(loan.paid === null ? null : dollars(loan.paid), dollars(loan.loan))
+          : text.closed,
       closeHash,
     ),
   ];
   if (paidOff) view.note = text.bid.open;
-  else if (view.closed && history !== null && !closeHash) view.note = text.closedByOther;
+  else if (view.closed && history !== null && !closeHash) view.note = text.anyoneMay;
   else if (!view.closed && !drill.auction && drill.price !== null)
     view.note = text.backIn(countdown(Math.max(0, drill.until - snapshot.now)));
   return view;

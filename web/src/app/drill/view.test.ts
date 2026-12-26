@@ -103,8 +103,10 @@ describe("the drill, step by step", () => {
     expect(seen.auctions.map(({ escrow }) => escrow)).toEqual([mine.escrow]);
     must(await them.closeDrilled(mine));
     const after = await look(me);
-    expect(after).toMatchObject({ closed: true, note: text.closedByOther });
-    expect(after.steps[2]).toMatchObject({ state: "done", hash: null });
+    expect(after).toMatchObject({ closed: true, note: text.anyoneMay });
+    expect(after.steps[2]).toMatchObject({ state: "done", hash: null, say: text.closed });
+    // An unread history cannot say who closed it either.
+    expect(drillView(await me.read(), null).note).toBe(text.closed);
   });
 
   it("says so when a bid had already paid the lenders", async () => {
