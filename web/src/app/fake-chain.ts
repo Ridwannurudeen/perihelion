@@ -61,7 +61,7 @@ interface FakeLoan {
   backerShares: bigint;
 }
 
-export type FakeMethod = Exclude<keyof AppChain, "kind" | "forget">;
+export type FakeMethod = Exclude<keyof AppChain, "kind" | "forget" | "blank">;
 
 export interface FakeState {
   /** Seconds this market's clock runs ahead of the real one. */
@@ -416,6 +416,17 @@ export function createFakeChain(
     forget() {
       session.set(null);
     },
+
+    blank: () => ({
+      now: Math.floor(Date.now() / 1000),
+      program: newState().program,
+      limits: FAKE_LIMITS,
+      pool: { supplied: 0n, borrowed: 0n },
+      account: null,
+      mine: [],
+      asks: [],
+      recent: [],
+    }),
 
     async read(invited) {
       await settleIn();

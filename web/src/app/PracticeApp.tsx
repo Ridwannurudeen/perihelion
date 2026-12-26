@@ -239,7 +239,19 @@ function NoticeBox() {
   );
 }
 
-function Page({ tabs, drill, stale, retry }: { tabs: readonly Tab[]; drill: ReactNode; stale: boolean; retry: () => void }) {
+function Page({
+  tabs,
+  drill,
+  stale,
+  reading,
+  retry,
+}: {
+  tabs: readonly Tab[];
+  drill: ReactNode;
+  stale: boolean;
+  reading: boolean;
+  retry: () => void;
+}) {
   const { signedIn, tab, busy, notice, chain, viewer, snapshot, putAway } = useMarket();
   const open = snapshot.recent.filter((loan) => loan.state === "open").length;
   // Once there is a loan to look at, it takes the place of the tab's own title.
@@ -263,7 +275,7 @@ function Page({ tabs, drill, stale, retry }: { tabs: readonly Tab[]; drill: Reac
       </p>
       {stale || snapshot.stale ? (
         <p className="app-note" data-tone="warn">
-          {stale ? text.READ_FAILED : text.PART_STALE}{" "}
+          {reading ? text.READ_NEVER : stale ? text.READ_FAILED : text.PART_STALE}{" "}
           <button type="button" className="app-press app-press-link" onClick={retry}>
             {text.RETRY}
           </button>
@@ -281,7 +293,7 @@ function Page({ tabs, drill, stale, retry }: { tabs: readonly Tab[]; drill: Reac
         {shown ? <shown.Screen /> : drill}
       </div>
       <p className="app-foot">
-        {text.FOOT} {text.rightNow(open, snapshot.asks.length)}{" "}
+        {text.FOOT} {reading ? `${text.READING}.` : text.rightNow(open, snapshot.asks.length)}{" "}
         {tab === "positions" ? null : <TabLink to="positions">{text.TABS.positions.label}</TabLink>}
       </p>
     </main>
@@ -318,7 +330,9 @@ export function PracticeApp({
         </main>
       )}
     >
-      {({ stale, retry }) => <Page tabs={tabs} drill={drill} stale={stale} retry={retry} />}
+      {({ stale, reading, retry }) => (
+        <Page tabs={tabs} drill={drill} stale={stale} reading={reading} retry={retry} />
+      )}
     </MarketProvider>
   );
 }

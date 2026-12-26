@@ -131,6 +131,8 @@ export interface AppChain {
   forget(): void;
   /** Called at each step of every signed call, until the returned function is called. */
   onProgress?(listener: (progress: Progress) => void): () => void;
+  /** What to draw for a new visitor before the first read has answered. */
+  blank?(): Snapshot;
   /** `invited` is an account whose ask is shown too when the public list lacks it. Anything else is ignored. */
   read(invited?: Address | null): Promise<Snapshot>;
   history(): Promise<HistoryEntry[]>;

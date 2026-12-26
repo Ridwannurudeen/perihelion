@@ -255,6 +255,23 @@ test("a reload in the middle of a step says so, then says how it went", async ({
   await expect(main(page)).not.toContainText("still on its way");
 });
 
+test("a new visitor can start at once, before the network has answered", async ({ page }) => {
+  await page.goto(APP);
+  await expect(main(page)).not.toContainText("Reading the test network");
+  await page.evaluate(() => window.perihelionFake!.edit((state) => void (state.delay = 4000)));
+  await page.reload();
+  await expect(main(page).getByRole("button", { name: START }).first()).toBeVisible({ timeout: 2500 });
+  await expect(main(page)).toContainText("Reading the test network.");
+  await expect(main(page)).not.toContainText("Reading the test network", { timeout: 8000 });
+  // A list that has not been read is never shown as empty.
+  await page.goto(`${APP}&tab=positions`);
+  await expect(main(page)).toContainText("Reading the test network");
+  await expect(main(page).getByRole("navigation", { name: "App" })).toHaveCount(0);
+  await page.goto(APP);
+  await main(page).getByRole("button", { name: START }).first().click();
+  await expect(balance(page, "Test dollars")).toContainText("10,000.00", { timeout: 20_000 });
+});
+
 test("a wrong amount is put right with one press", async ({ page }) => {
   await start(page);
   await main(page).getByRole("textbox", { name: "You borrow" }).fill("9000");

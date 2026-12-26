@@ -10,7 +10,7 @@ import type { Address, AppChain, Loan, Result } from "./chain-types";
 import { Closings } from "./closings";
 import { readHistory } from "./history";
 import { Sender, type Step } from "./invoke";
-import { ANSWER_LIMIT_MS, chainPort, MarketReader } from "./reads";
+import { ANSWER_LIMIT_MS, chainPort, DESK_LIMITS, MarketReader } from "./reads";
 import {
   AccountStore,
   appStorage,
@@ -186,6 +186,16 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
       signer = null;
     },
 
+    blank: () => ({
+      now: Math.floor(Date.now() / 1000),
+      program: market.contracts.desk,
+      limits: DESK_LIMITS,
+      pool: { supplied: 0n, borrowed: 0n },
+      account: null,
+      mine: [],
+      asks: [],
+      recent: [],
+    }),
     onProgress(listener) {
       sender.listeners.add(listener);
       return () => sender.listeners.delete(listener);

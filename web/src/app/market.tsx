@@ -129,9 +129,11 @@ export function MarketProvider({
   /** A state to draw at once, for tests. */
   initial?: Snapshot | null;
   loading: (failed: boolean, retry: () => void) => ReactNode;
-  children: (state: { stale: boolean; retry: () => void }) => ReactNode;
+  /** `reading` until the first answer of the network is on the page. */
+  children: (state: { stale: boolean; reading: boolean; retry: () => void }) => ReactNode;
 }) {
-  const [snapshot, setSnapshot] = useState(initial);
+  const [read, setSnapshot] = useState(initial);
+  const [blank] = useState(() => (chain.kind === null ? (chain.blank?.() ?? null) : null));
   const [history, setHistory] = useState<HistoryEntry[] | null>([]);
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState<Omit<Busy, "seconds"> | null>(null);
@@ -142,6 +144,8 @@ export function MarketProvider({
   const [search, setSearch] = useState(() => (typeof location === "undefined" ? "" : location.search));
   const [borrowInput, setBorrowInput] = useState(DEFAULT_BORROW);
   const [putAway, setPutAway] = useState<ReadonlySet<Address>>(savedPutAway);
+  // Only borrowing needs nothing from the network first. Elsewhere an empty list would be untrue.
+  const snapshot = read ?? (tab === "borrow" ? blank : null);
   const readAt = useRef(0);
   const started = useRef(0);
   const shown = useRef(0);
@@ -198,7 +202,7 @@ export function MarketProvider({
     };
   }, [refresh]);
 
-  const often = waiting || stale || snapshot?.stale !== undefined || snapshot === null || tab === "back";
+  const often = waiting || stale || read?.stale !== undefined || read === null || tab === "back";
   const pending = snapshot?.pending !== undefined;
   useEffect(() => {
     const timer = setInterval(
@@ -321,5 +325,5 @@ export function MarketProvider({
 
   const retry = () => void refresh();
   if (!market) return loading(stale, retry);
-  return <MarketContext.Provider value={market}>{children({ stale, retry })}</MarketContext.Provider>;
+  return <MarketContext.Provider value={market}>{children({ stale, reading: read === null, retry })}</MarketContext.Provider>;
 }
