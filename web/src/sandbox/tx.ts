@@ -301,7 +301,7 @@ export function isAlreadyStartedError(message: string): boolean {
 }
 
 export function looksLikeNetworkError(message: string): boolean {
-  return /fetch|network|timeout|timed out|ECONN|ENOTFOUND|EAI_AGAIN|socket|502|503|504/i.test(
+  return /no ledger close time|fetch|network|timeout|timed out|ECONN|ENOTFOUND|EAI_AGAIN|socket|502|503|504/i.test(
     message,
   );
 }

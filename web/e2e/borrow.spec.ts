@@ -369,6 +369,8 @@ test("a visitor who is offline is told so and can go on afterwards", async ({ pa
   await context.setOffline(true);
   chain.down = true;
   await expect(page.getByText("This device is offline.")).toBeVisible();
+  const raw = (await page.locator(".sandbox-transactions p code").textContent())!;
+  await expect(page.getByRole("alert")).not.toContainText(raw);
   await context.setOffline(false);
   chain.down = false;
   await expect(page.getByRole("alert")).toHaveCount(0);
