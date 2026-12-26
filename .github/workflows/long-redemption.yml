@@ -2,9 +2,6 @@ name: long-redemption
 
 on:
   workflow_dispatch:
-  schedule:
-    # Weekly unattended keeper long-redemption proof (separate from push CI).
-    - cron: "17 3 * * 0"
 
 jobs:
   long-redeem:

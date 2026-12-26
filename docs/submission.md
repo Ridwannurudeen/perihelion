@@ -4,9 +4,13 @@ Perihelion is for USDC loans against tokenized fund shares that the issuer can f
 
 The buyer is a dealer who would take the shares at a discount. Once a loan is due or in liquidation, anyone can close it from that cash. The lender is a Blend pool with unchanged code, and the shares never enter it.
 
+## Try it
+
+No wallet is needed. [Play the issuer](https://perihelion.gudman.xyz/try) and try to stop a practice loan from closing, or [borrow 800 test dollars](https://perihelion.gudman.xyz/app) and repay them. Every step is a real testnet transaction.
+
 ## Proof
 
-We ran it on public testnet, on our own deployment of Blend v2. The issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) one loan's shares, and a separate test account [closed the loan](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) with nothing but cash locked before it began. The issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) another loan's shares. That loan [closed too](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7): its buyer lost the locked cash, the closing account paid the interest, and a third open loan was untouched. Other loans were [repaid](https://stellar.expert/explorer/testnet/tx/35543ebeb7de8aae07927c1061267f68affab07113a8234a322c96575d63b195) and [liquidated](https://stellar.expert/explorer/testnet/tx/90969ab99fd51025ffd6a51d91dd43a3517c8c8eac2fceef108a7812bcf81e3d). In the liquidated one, 1.1254004 USDC of the debt went to Blend's backstop, and we repaid it.
+We ran it on public testnet, on our own deployment of Blend v2. The issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) one loan's shares, and a separate test account [closed the loan](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) with nothing but cash locked before it began. The issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) another loan's shares. That loan [closed too](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7): its buyer lost the locked cash, the closing account paid the interest, and a third open loan was untouched. These two loans lent 17 test USDC each; four later loans with a paid buyer lent 850 each. Other loans were [repaid](https://stellar.expert/explorer/testnet/tx/35543ebeb7de8aae07927c1061267f68affab07113a8234a322c96575d63b195) and [liquidated](https://stellar.expert/explorer/testnet/tx/90969ab99fd51025ffd6a51d91dd43a3517c8c8eac2fceef108a7812bcf81e3d). In the liquidated one, 1.1254004 USDC of the debt went to Blend's backstop, and we repaid it.
 
 In a local test of two frozen loans with equal cash locked, the same kind of call closed only the covered one. The other's call also withdraws raw shares; repaying alone works. But then the shares sit in Blend: the issuer must approve the pool, and a take-back can fall on another borrower. Our 307-test suite runs on mainnet's Blend pool, factory and backstop files.
 
@@ -52,5 +56,5 @@ On Blend, three things come together: the code is unchanged, the issuer never ap
 
 ## Links
 
-- [Site](https://perihelion.gudman.xyz) (shows our older pool)
+- [Site](https://perihelion.gudman.xyz)
 - [Code](https://github.com/Ridwannurudeen/perihelion), [judges' page](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/judges.md), [live market](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/testnet/covered-market.md), [security](https://github.com/Ridwannurudeen/perihelion/blob/main/SECURITY.md)
