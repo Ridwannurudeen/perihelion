@@ -21,7 +21,8 @@ mod blend {
 }
 
 const UNIT: i128 = 1_0000000;
-/// Lent once to the pool at deployment: 20 million test dollars.
+/// Lent to the pool at deployment, and again by each `refill`: 20 million
+/// test dollars.
 pub const SEED: i128 = 20_000_000 * UNIT;
 /// The faucet tops an account up to this much of each asset.
 pub const FAUCET: i128 = 10_000 * UNIT;
@@ -49,6 +50,8 @@ pub const MAX_BOOK: u32 = 50;
 const DAY: u64 = 86_400;
 const FUNDED: u32 = 0;
 const OPEN: u32 = 1;
+/// `reserve-quote`: the cash is locked and not drawn.
+const ACTIVE: u32 = 0;
 const DAY_IN_LEDGERS: u32 = 17280;
 const TTL_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
 const TTL_EXTEND_TO: u32 = 90 * DAY_IN_LEDGERS;
@@ -85,6 +88,8 @@ pub enum DeskError {
     WrongState = 38,
     /// The borrower no longer holds the shares the ask promised.
     BorrowerShort = 39,
+    /// The pool still has cash to lend.
+    PoolHasCash = 40,
 }
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -310,10 +315,11 @@ fn check_time(e: &Env, at: u64, min: u64, max: u64) {
     }
 }
 /// 6% a year on the reserve, by the nearest whole day and at least one, so
-/// the seconds between signing and landing do not change a signed fee.
+/// the seconds between signing and landing do not change a signed fee. A small
+/// loan pays the smallest fee.
 fn house_fee(e: &Env, reserve: i128, loan: i128, maturity: u64) -> i128 {
     let days = ((maturity - e.ledger().timestamp() + DAY / 2) / DAY).max(1);
-    let fee = (reserve * 6 * days as i128 + 36_499) / 36_500;
+    let fee = ((reserve * 6 * days as i128 + 36_499) / 36_500).max(MIN_FEE);
     check_fee(e, fee, loan);
     fee
 }
@@ -494,17 +500,33 @@ fn drop_ask(e: &Env, borrower: &Address) {
         save(e, &Key::Asks, &board);
     }
 }
-/// Whether a backer's cash is locked for `borrower` and can still be drawn. The
-/// cash leaves the paid buyer contract when it is drawn or cancelled, so the
-/// balance answers without running that contract for every ask on the board.
-fn is_backed(e: &Env, cash: &Address, borrower: &Address) -> bool {
+/// Whether a backer's cash is locked for `borrower` and can still be drawn.
+fn is_backed(e: &Env, borrower: &Address) -> bool {
     let store = e.storage().persistent();
     let Some(escrow) = store.get(&Key::Backed(borrower.clone())) else {
         return false;
     };
     let l: LoanRef = store.get(&Key::Loan(escrow)).unwrap();
-    e.ledger().timestamp() < l.draw_by
-        && token::Client::new(e, cash).balance(&l.quote) >= l.reserve
+    e.ledger().timestamp() < l.draw_by && QuoteClient::new(e, &l.quote).status() == ACTIVE
+}
+/// Make `SEED` of test cash and lend it to the pool.
+fn seed_pool(e: &Env, m: &Market) {
+    let me = e.current_contract_address();
+    token::StellarAssetClient::new(e, &m.cash).mint(&me, &SEED);
+    e.authorize_as_current_contract(vec![e, transfer_entry(e, &m.cash, &m.pool, SEED)]);
+    blend::Client::new(e, &m.pool).submit(
+        &me,
+        &me,
+        &me,
+        &vec![
+            e,
+            blend::Request {
+                request_type: 0,
+                address: m.cash.clone(),
+                amount: SEED,
+            },
+        ],
+    );
 }
 fn is_live(e: &Env, ask: &Ask) -> bool {
     e.ledger().timestamp() < ask.posted + ASK_LIFE
@@ -521,22 +543,18 @@ impl OpenDesk {
         let issuer = ControllerClient::new(&e, &m.controller);
         issuer.approve_cover(&m.cover);
         issuer.set_authorized(&me, &true);
-        token::StellarAssetClient::new(&e, &m.cash).mint(&me, &SEED);
-        e.authorize_as_current_contract(vec![&e, transfer_entry(&e, &m.cash, &m.pool, SEED)]);
-        blend::Client::new(&e, &m.pool).submit(
-            &me,
-            &me,
-            &me,
-            &vec![
-                &e,
-                blend::Request {
-                    request_type: 0,
-                    address: m.cash.clone(),
-                    amount: SEED,
-                },
-            ],
-        );
+        seed_pool(&e, m);
         e.storage().instance().set(&Key::Config, &config);
+    }
+
+    /// Lend the pool more test cash once three quarters of a seed is out. Open
+    /// to anyone, so nobody can leave the market with nothing to lend.
+    pub fn refill(e: Env) {
+        let m = market(&e).market;
+        if token::Client::new(&e, &m.cash).balance(&m.pool) >= SEED / 4 {
+            panic_with_error!(&e, DeskError::PoolHasCash);
+        }
+        seed_pool(&e, &m);
     }
 
     /// Top the visitor up to 10,000 test dollars and 10,000 test shares.
@@ -619,9 +637,8 @@ impl OpenDesk {
         if !(MIN_TERM..=MAX_TERM).contains(&term) {
             panic_with_error!(&e, DeskError::BadTerm);
         }
-        let m = market(&e).market;
-        check_holds(&e, &m.gated, &visitor, shares);
-        if is_backed(&e, &m.cash, &visitor) {
+        check_holds(&e, &market(&e).market.gated, &visitor, shares);
+        if is_backed(&e, &visitor) {
             panic_with_error!(&e, DeskError::AskTaken);
         }
         let store = e.storage().persistent();
@@ -685,10 +702,9 @@ impl OpenDesk {
     /// The live asks on the board that nobody is backing, oldest first. An ask
     /// comes back when its backer withdraws or the time to draw runs out.
     pub fn asks(e: Env) -> Vec<Ask> {
-        let cash = market(&e).market.cash;
         let mut out = Vec::new(&e);
         for a in list::<Ask>(&e, &Key::Asks).iter() {
-            if is_live(&e, &a) && !is_backed(&e, &cash, &a.borrower) {
+            if is_live(&e, &a) && !is_backed(&e, &a.borrower) {
                 out.push_back(a);
             }
         }
@@ -698,7 +714,7 @@ impl OpenDesk {
     /// The ask of one account that can be backed now, also when it was dropped
     /// from a full board.
     pub fn ask_of(e: Env, who: Address) -> Option<Ask> {
-        if is_backed(&e, &market(&e).market.cash, &who) {
+        if is_backed(&e, &who) {
             return None;
         }
         e.storage()
@@ -716,7 +732,7 @@ impl OpenDesk {
         }
         check_time(&e, draw_by, DRAW_WINDOW, DRAW_WINDOW);
         let c = market(&e);
-        if is_backed(&e, &c.market.cash, &borrower) {
+        if is_backed(&e, &borrower) {
             panic_with_error!(&e, DeskError::AskTaken);
         }
         let store = e.storage().persistent();
@@ -777,7 +793,7 @@ impl OpenDesk {
             panic_with_error!(&e, DeskError::Lapsed);
         }
         let quote = QuoteClient::new(&e, &l.quote);
-        if quote.status() != 0 {
+        if quote.status() != ACTIVE {
             panic_with_error!(&e, DeskError::Withdrawn);
         }
         check_holds(&e, &market(&e).market.gated, &visitor, l.shares);
