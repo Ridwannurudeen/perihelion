@@ -149,6 +149,7 @@ export const BADGE = {
   waiting: "Waiting",
   repaid: "Repaid",
   cash: "Paid by cash",
+  closed: "Closed",
   cancelled: "Cancelled",
 } as const;
 
@@ -249,6 +250,8 @@ export const map = {
   willLend: (loan: string) => `will lend ${loan}`,
   owed: (debt: string) => `are owed ${debt}`,
   paidInFull: (paid: string) => `paid in full: ${paid}`,
+  notHere: "not here any more",
+  unread: "could not be read yet",
 } as const;
 
 export const freeze = {
@@ -276,6 +279,7 @@ export const act = {
 export const end = {
   headingPaid: "The lenders were paid in full",
   headingRepaid: "The loan is repaid",
+  headingUnread: "Closed. How it ended could not be read yet.",
   lenders: "The lenders",
   borrower: "The borrower",
   buyer: "The buyer",
@@ -475,8 +479,10 @@ export const FAILED: Record<FailureKind, string> = {
   "ask-taken": "Someone else backed this loan a moment ago, or the ask was taken down. The list is up to date now.",
   "board-full": "The list of asks is full. Let our program lock the cash, or try again in a few minutes.",
   "not-due": "This loan is not due yet, so the network refused. Try again after the due time.",
-  "already-ended": "This loan already ended. Here is how.",
+  "already-ended": "This changed while you were looking.",
   "not-enough": "There was not enough in your account for this. Get more test money or use a smaller amount.",
+  "no-fees":
+    "This account is out of test XLM, which pays the network's fees, and the free faucet did not send more yet. Wait a minute, then press the button again. It asks for more by itself.",
   refused: "The network refused this step, so nothing changed. Try again, or use another amount.",
 };
 export const FAUCET_REFUSED =

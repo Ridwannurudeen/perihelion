@@ -102,6 +102,8 @@ export type FailureKind =
   | "not-due"
   | "already-ended"
   | "not-enough"
+  /** Too little test XLM for the network fee, and the faucet did not send more. */
+  | "no-fees"
   | "refused";
 
 export type Result<T = null> =

@@ -138,6 +138,10 @@ export class FakeNetwork {
   readonly hiddenFromRpc = new Set<string>();
   /** Whether the visitor's account is on the network yet. */
   funded = true;
+  /** The visitor's test XLM, in stroops. */
+  balance = 100_000_000_000n;
+  /** Whether the node leaves this question about an account without an answer. */
+  unreachable: () => boolean = () => false;
   /** What a simulation says the call would answer. */
   foreseen: xdr.ScVal = xdr.ScVal.scvVoid();
   answer: (offer: Seen) => xdr.ScVal = () => xdr.ScVal.scvVoid();
@@ -184,9 +188,34 @@ export class FakeNetwork {
   readonly server = {
     getLatestLedger: async () => ({ sequence: this.ledger, closeTime: String(this.now) }),
     getFeeStats: async () => ({ sorobanInclusionFee: { p90: "100" } }),
+    // As in the SDK, whatever goes wrong is called a missing account.
     getAccount: async (address: string) => {
-      if (!this.funded) throw new Error(`Account not found: ${address}`);
+      if (!this.funded || this.unreachable()) throw new Error(`Account not found: ${address}`);
       return new Account(address, String(this.sequence));
+    },
+    getLedgerEntries: async (...keys: xdr.LedgerKey[]) => {
+      if (this.unreachable()) throw new Error("timeout of 10000ms exceeded");
+      const wanted = keys.filter((key) => key.switch().name === "account" && this.funded);
+      return {
+        latestLedger: this.ledger,
+        entries: wanted.map((key) => ({
+          key,
+          val: xdr.LedgerEntryData.account(
+            new xdr.AccountEntry({
+              accountId: key.account().accountId(),
+              balance: xdr.Int64.fromString(String(this.balance)),
+              seqNum: xdr.Int64.fromString(String(this.sequence)),
+              numSubEntries: 0,
+              inflationDest: null,
+              flags: 0,
+              homeDomain: "",
+              thresholds: Buffer.from([1, 0, 0, 0]),
+              signers: [],
+              ext: xdr.AccountEntryExt.fromXDR("AAAAAA==", "base64"),
+            }),
+          ),
+        })),
+      };
     },
     simulateTransaction: async (tx: Transaction) => {
       const method = String(

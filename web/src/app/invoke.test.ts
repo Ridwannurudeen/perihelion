@@ -6,7 +6,7 @@ import { coverLoanIndexFromKey } from "../sandbox/start";
 import { DEFAULT_INSTRUCTION_MARGIN } from "../sandbox/tx";
 import { Actions } from "./actions";
 import type { Progress } from "./chain-types";
-import { LENT_OUT, refusalFrom, Sender } from "./invoke";
+import { LENT_OUT, refusalFrom, Sender, type SenderDeps } from "./invoke";
 import { testAccountSigner, type AppSigner } from "./signer";
 import { accountId, appMarket, contractFrom, DESK, FakeNetwork, loanRefVal } from "./test-support";
 
@@ -20,7 +20,7 @@ function setup(storage = memoryStorage(), network = new FakeNetwork()) {
     ["borrow", "back", "draw", "house_fund"].includes(offer.method)
       ? loanRefVal(contractFrom(offer.hash), keypair.publicKey())
       : xdr.ScVal.scvVoid();
-  const make = () =>
+  const make = (more: Partial<SenderDeps> = {}) =>
     new Sender({
       server: network.server,
       transport: network.transport,
@@ -34,6 +34,7 @@ function setup(storage = memoryStorage(), network = new FakeNetwork()) {
       fetchImpl: network.fetchImpl,
       sleep: network.sleep,
       random: () => 0,
+      ...more,
     });
   const signer = testAccountSigner(keypair.secret());
   const borrow = () => actions.borrow(signer.address, 1000n * UNIT, 800n * UNIT, 3600);
@@ -317,6 +318,41 @@ describe("refusals and surprises", () => {
     network.simulationError = () => (network.offers.length > 0 ? lentOut : null);
     expect(await sender.run(signer, borrow())).toMatchObject({ ok: false, ...LENT_OUT });
     expect(new Set(network.offers.map(({ method }) => method))).toEqual(new Set(["borrow"]));
+  });
+
+  it("waits for a slow node instead of calling the account missing", async () => {
+    const { sender, signer, borrow, network } = setup();
+    let asked = 0;
+    network.unreachable = () => ++asked <= 2;
+    expect((await sender.run(signer, borrow())).ok).toBe(true);
+    network.unreachable = () => true;
+    const result = await sender.run(signer, actions.faucet(signer.address));
+    expect(result).toMatchObject({ ok: false, kind: "offline", hash: null });
+    expect(network.offers).toHaveLength(1);
+  });
+
+  it("gets more test XLM when the account ran out, and goes on as one press", async () => {
+    const { signer, borrow, network, make } = setup();
+    let empty = true;
+    network.reply = () => (empty ? { status: "ERROR", code: "txInsufficientBalance" } : null);
+    const asked: string[] = [];
+    const topUp = async (address: string) => {
+      asked.push(address);
+      empty = false;
+      return true;
+    };
+    expect((await make({ topUp }).run(signer, borrow())).ok).toBe(true);
+    expect(asked).toEqual([signer.address]);
+    expect(network.done).toHaveLength(1);
+  });
+
+  it("says that the test XLM ran out when no more came", async () => {
+    const { signer, borrow, network, make } = setup();
+    const empty = { ok: false, kind: "no-fees" };
+    network.reply = () => ({ status: "ERROR", code: "txInsufficientBalance" });
+    expect(await make({ topUp: async () => false }).run(signer, borrow())).toMatchObject(empty);
+    network.funded = false;
+    expect(await make().run(signer, borrow())).toMatchObject(empty);
   });
 
   it("names the contract an error started in", () => {

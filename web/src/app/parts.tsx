@@ -348,6 +348,7 @@ export function LoanMap({ loan, viewer }: { loan: Loan; viewer: Viewer }) {
 }
 
 export function EndTable({ end }: { end: NonNullable<LoanCard["end"]> }) {
+  if (end.rows.length === 0) return null;
   return (
     <ul className="app-end">
       {end.rows.map((row) => (

@@ -322,7 +322,7 @@ export function createFakeChain(
   };
 
   const repayWith = (state: FakeState, loan: FakeLoan, payer: Address, now: number) => {
-    if (loan.state !== "open") refuse("already-ended", "WrongState");
+    if (loan.state !== "open") refuse("already-ended", "The loan is not at this stage any more.");
     const debt = debtOf(loan, now);
     take(state, payer, "cash", debt);
     state.borrowed -= loan.loan;
@@ -338,7 +338,7 @@ export function createFakeChain(
     send(method, label, (state, me) => {
       const found = find(state, loan.escrow);
       if (me !== found.borrower && me !== found.backer) refuse("refused", "NotParty");
-      if (to !== "free" && found.state !== "open") refuse("already-ended", "WrongState");
+      if (to !== "free" && found.state !== "open") refuse("already-ended", "The loan is not at this stage any more.");
       if (!from.includes(found.shareState)) refuse("refused", "already done");
       found.shareState = to;
       if (to === "taken-back") {
@@ -572,7 +572,7 @@ export function createFakeChain(
     close: (loan) =>
       send("close", "Closed the loan with the locked cash", (state, me, now) => {
         const found = find(state, loan.escrow);
-        if (found.state !== "open") refuse("already-ended", "WrongState");
+        if (found.state !== "open") refuse("already-ended", "The loan is not at this stage any more.");
         if (me !== found.borrower && now < found.maturity) refuse("not-due", "NotSettleable");
         const debt = debtOf(found, now);
         state.borrowed -= found.loan;
@@ -633,7 +633,7 @@ export function createFakeChain(
       send("cancelBacking", "Took the locked cash back", (state, me) => {
         const found = find(state, loan.escrow);
         if (me !== found.backer) refuse("refused", "not the backer");
-        if (found.state !== "waiting") refuse("already-ended", "WrongState");
+        if (found.state !== "waiting") refuse("already-ended", "The loan is not at this stage any more.");
         found.state = "cancelled";
         give(state, me, "cash", found.shares);
         return { value: null, escrow: found.escrow };
@@ -643,7 +643,7 @@ export function createFakeChain(
       send("openProgramLoan", "Let our program borrow", (state, me, now) => {
         const found = find(state, loan.escrow);
         if (me !== found.backer || found.borrower !== state.program) refuse("refused", "NotParty");
-        if (found.state !== "waiting") refuse("already-ended", "WrongState");
+        if (found.state !== "waiting") refuse("already-ended", "The loan is not at this stage any more.");
         if (now >= found.maturity) refuse("refused", "LoanMatured");
         openLoan(state, found, now);
         return { value: null, escrow: found.escrow };

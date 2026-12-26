@@ -43,6 +43,7 @@ import {
   type SimServerLike,
 } from "../sandbox/tx";
 import type { Address, FailureKind, HistoryEntry, Progress, Result } from "./chain-types";
+import { readAccount, type EntryServer } from "./account";
 import { APP_STORAGE_PREFIX, WalletError, type AppSigner } from "./signer";
 
 /** One press sends at most a first envelope and three fresh ones. */
@@ -76,6 +77,11 @@ export interface Explained {
 /** The pool has no cash for this. The desk can put more in. */
 export const LENT_OUT: Explained = { kind: "refused", detail: "The pool is lent out right now." };
 
+const NO_FEES: Explained = {
+  kind: "no-fees",
+  detail: "This account has too little test XLM for the network fee.",
+};
+
 export interface Step<T> {
   /** Same key, same intention: a second press joins the first. */
   key: string;
@@ -98,7 +104,7 @@ export interface Step<T> {
 }
 
 export interface SenderDeps {
-  server: SimServerLike & BalanceServer;
+  server: SimServerLike & BalanceServer & EntryServer;
   transport: SendTransport;
   storage: StorageLike;
   /** Names the market in saved records, so another market never reads them. */
@@ -111,6 +117,8 @@ export interface SenderDeps {
   fetchImpl: typeof fetch;
   sleep: (ms: number) => Promise<void>;
   random: () => number;
+  /** Gets an account more test XLM for the network fees. False when it did not come. */
+  topUp?: (address: Address) => Promise<boolean>;
 }
 
 interface Meta {
@@ -308,9 +316,12 @@ export class Sender {
     return { ok: true, hash: record.hash, value };
   }
 
-  /** Both tries and the refill between them are one press, so nothing else comes in between. */
+  /** All tries and what happens between them are one press, so nothing else comes in between. */
   private async carryOut<T>(signer: AppSigner, step: Step<T>): Promise<Result<T>> {
-    const first = await this.execute(signer, step);
+    let first = await this.execute(signer, step);
+    if (!first.ok && first.kind === "no-fees" && (await this.deps.topUp?.(signer.address))) {
+      first = await this.execute(signer, step);
+    }
     if (first.ok || first.detail !== LENT_OUT.detail || !step.whenLentOut) return first;
     // An envelope that is still open could land yet. It is settled first, by the next press.
     if (this.pending(signer.address)) return first;
@@ -452,14 +463,12 @@ export class Sender {
     if (error instanceof WalletError) return { kind: error.kind, detail: error.message };
     if (error instanceof CostError) {
       return error.reason === "balance"
-        ? { kind: "not-enough", detail: "This account has too little test XLM for the network fee." }
+        ? NO_FEES
         : { kind: "refused", detail: "The network's fee is too high right now. Try again later." };
     }
-    if (error instanceof StartConflictError) return step.explain(refusalFrom(error.message));
     const message = textOf(error);
-    if (/account not found/i.test(message)) {
-      return { kind: "not-enough", detail: "This account does not exist on the test network yet." };
-    }
+    if (/^account not found/i.test(message)) return NO_FEES;
+    if (error instanceof StartConflictError) return step.explain(refusalFrom(message));
     if (error instanceof SimulationFailureError && !error.network) {
       return step.explain(refusalFrom(message));
     }
@@ -483,9 +492,9 @@ export class Sender {
       sleep: this.deps.sleep,
       random: this.deps.random,
       conflict: (error) =>
-        /account not found/i.test(error) || (/Error\(Contract,/.test(error) && ++refusals > 1),
+        /^account not found/i.test(error) || (/Error\(Contract,/.test(error) && ++refusals > 1),
       attempt: async () => {
-        const account = await server.getAccount(signer.address);
+        const { account } = await readAccount(server, signer.address);
         const now = await this.now();
         const base = buildCallTx({
           account,
@@ -677,9 +686,7 @@ function unknown(hash: string): Result<never> {
 }
 
 function explainCode(code: string | null): Explained {
-  if (code === "txInsufficientBalance") {
-    return { kind: "not-enough", detail: "This account has too little test XLM for the network fee." };
-  }
+  if (code === "txInsufficientBalance" || code === "txNoAccount") return NO_FEES;
   return {
     kind: "refused",
     detail: `The network refused the transaction${code ? ` (${code})` : ""}. Try again.`,

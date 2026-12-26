@@ -351,5 +351,37 @@ it("says what a deposit would earn", () => {
 });
 
 it("explains a refused top-up in its own words", () => {
-  expect(failureText("refused", "faucet")).not.toBe(failureText("refused", "repay"));
+  expect(failureText("refused", "faucet", "")).not.toBe(failureText("refused", "repay", ""));
+});
+
+it("says what changed, and not that a loan ended when it may have just opened", () => {
+  const said = failureText("already-ended", "cancelBacking", "This backing is not at that stage any more.");
+  expect(said).toBe("This changed while you were looking. This backing is not at that stage any more.");
+});
+
+it("does not guess how a closed loan ended", () => {
+  const me = "GME";
+  const viewer = { me, program: "CPROGRAM", now: 1000 };
+  const closed: Loan = {
+    escrow: "CLOAN", quote: "CQUOTE", borrower: "GOTHER", backer: me,
+    shares: 1000n * U, loan: 800n * U, reserve: 1000n * U, fee: U, maturity: 900, drawBy: 100,
+    state: "closed", ending: null, shareState: "taken-back", debt: 0n, paid: null,
+    borrowerShares: 0n, backerCash: 200n * U, backerShares: 0n,
+  };
+  const card = loanCard(closed, viewer);
+  expect(card).toMatchObject({
+    title: "Closed. How it ended could not be read yet.",
+    badge: { label: "Closed", tone: "plain" },
+    end: { rows: [] },
+    main: { action: "collectBacking" },
+  });
+  const map = mapOf(closed, viewer);
+  expect(map).toMatchObject({
+    lenders: { paid: false },
+    cash: { look: "held", amount: "200.00" },
+    sharesMove: null, cashMove: null, sharesPay: null, cashPay: null, borrowerPay: null,
+  });
+  expect(JSON.stringify([card.title, card.end, map])).not.toMatch(/kept|paid (back|in)|repa/i);
+  const read = { ...closed, ending: "repaid" as const, paid: 800n * U };
+  expect(loanCard(read, viewer).badge.label).toBe("Repaid");
 });

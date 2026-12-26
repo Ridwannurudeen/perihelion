@@ -235,7 +235,7 @@ export function MarketProvider({
           ? { tone: "good", text: said, hash: result.hash || null, detail: null }
           : {
               tone: result.kind === "already-ended" || result.kind === "wallet-refused" ? "info" : "bad",
-              text: failureText(result.kind, key),
+              text: failureText(result.kind, key, result.detail),
               hash: result.hash,
               detail: result.kind === "refused" ? result.detail : null,
             },
