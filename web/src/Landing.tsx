@@ -4,7 +4,7 @@ import {
   embeddedLoanEvidence,
   parseLoanEvidence,
 } from "./lib/loan-evidence";
-import { practiceAppHere } from "./app/available";
+import { drillHere, practiceAppHere } from "./lib/practice-app";
 import { coveredLoanCount } from "./lib/loan-count";
 import { proofLink } from "./lib/main-link";
 import { embeddedMarketFile, type MarketFile } from "./lib/market-file";
@@ -379,6 +379,11 @@ export default function Landing({
           <p>
             Before the due date, a covered loan needs a price too.{" "}
             <a href="/security#price">All five price tests</a>
+            {drillHere ? (
+              <>
+                . <a href="/app?tab=drill">Stop the price yourself</a>
+              </>
+            ) : null}
           </p>
         </section>
       ) : null}

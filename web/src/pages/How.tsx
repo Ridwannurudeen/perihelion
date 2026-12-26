@@ -1,10 +1,15 @@
 import { FlowPicture } from "../components/FlowPicture";
 import { embeddedLoanEvidence, parseLoanEvidence } from "../lib/loan-evidence";
+import { drillHere, practiceAppHere } from "../lib/practice-app";
 
 export default function How({
   loanEvidence = embeddedLoanEvidence(),
+  app = practiceAppHere,
+  drill = drillHere,
 }: {
   loanEvidence?: unknown;
+  app?: boolean;
+  drill?: boolean;
 }) {
   const frozenLoanIsPublic =
     parseLoanEvidence(loanEvidence).evidence?.network === "testnet";
@@ -63,6 +68,46 @@ export default function How({
           )}
         </p>
       </section>
+      {app ? (
+        <section id="yourself">
+          <h2>Do it yourself</h2>
+          <p>
+            On Stellar testnet, with free test money. Our program plays whoever
+            is missing.
+          </p>
+          <ul>
+            <li>
+              <a href="/app">Borrow</a>, freeze the shares and let the locked
+              cash pay, or repay and get the shares back.
+            </li>
+            <li>
+              <a href="/app?tab=back">Be the buyer</a>: lock cash, cancel before
+              the loan opens, or collect after it ends. Loans past due are there
+              too, for anyone to close.
+            </li>
+            <li>
+              <a href="/app?tab=issuer">Play the issuer</a>: freeze a
+              loan&apos;s shares, lift the freeze or take them back.
+            </li>
+            {drill ? (
+              <li>
+                <a href="/app?tab=drill">Cut or stop the price</a> of a test
+                loan&apos;s shares, start Blend&apos;s auction and close the loan.
+              </li>
+            ) : null}
+            <li>
+              <a href="/app?tab=lend">Lend</a> to the pool and take the money
+              out.
+            </li>
+          </ul>
+          <p>
+            Bidding in an auction and exchanging a won receipt for shares, step
+            six, are not in the app. Both ran on testnet:{" "}
+            <a href="/app?loan=liquidated">the bid</a> and{" "}
+            <a href="/status">the exchange</a>.
+          </p>
+        </section>
+      ) : null}
       <section id="lifecycle">
         <h2>Three states of a loan</h2>
         <svg
@@ -143,10 +188,13 @@ export default function How({
           Only the issuer can revoke share approval or take shares back. If the
           issuer takes the shares back, the buyer loses the cash used. A
           take-back can reduce the payout for every holder in the shared pool
-          once the loss reaches the pool. The issuer cannot move the loan&apos;s USDC or rewrite its terms. We demonstrate
-          an issuer-controlled test asset and publish integration assessments,
-          not a regulated issuer integration. The core loan pays no fee; the
-          paid buyer uses a separate contract. See{" "}
+          once the loss reaches the pool. The issuer cannot move the
+          loan&apos;s USDC or rewrite its terms. We use a test asset whose issuer
+          we control. No real issuer has joined.
+          {app
+            ? " In the app either side of a loan may give the issuer's order on it. A real issuer decides alone."
+            : null}{" "}
+          The core loan pays no fee; the paid buyer uses a separate contract. See{" "}
           <a href="/security">security guarantees and limits</a>.
         </p>
       </section>

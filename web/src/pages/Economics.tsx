@@ -1,5 +1,6 @@
 import { embeddedLoanEvidence, parseLoanEvidence } from "../lib/loan-evidence";
 import { exampleFee, PAID_EXAMPLE } from "../lib/paid-example";
+import { practiceAppHere } from "../lib/practice-app";
 
 const YEARLY_FEE = exampleFee(365);
 const YEARLY_PERCENT = ((Number(YEARLY_FEE) / PAID_EXAMPLE.loan) * 100).toFixed(1);
@@ -17,8 +18,10 @@ const outcomes = [
 
 export default function Economics({
   loanEvidence = embeddedLoanEvidence(),
+  app = practiceAppHere,
 }: {
   loanEvidence?: unknown;
+  app?: boolean;
 }) {
   const { evidence } = parseLoanEvidence(loanEvidence);
   const paidLoansArePublic =
@@ -45,6 +48,13 @@ export default function Economics({
           ) : (
             "The paid version has run on a local network. Four paid loans were opened on Stellar testnet on 24 December 2026. We show their results only once all four are finished and checked."
           )}
+          {app ? (
+            <>
+              {" "}
+              <a href="/app?tab=back">Be the buyer yourself</a> with test money
+              and earn a fee at the same 6% a year, with a minimum of one day.
+            </>
+          ) : null}
         </p>
         <table>
           <thead>

@@ -6,6 +6,7 @@ import { coveredLoanCount } from "../lib/loan-count";
 import { PricePanel } from "../components/PricePanel";
 import { PriceReference } from "../feed/PriceReference";
 import { embeddedMarketFile, type MarketFile } from "../lib/market-file";
+import { drillHere, practiceAppHere } from "../lib/practice-app";
 
 export const guarantees = [
   {
@@ -293,9 +294,13 @@ function useOpenLinkedFold(): void {
 export default function Security({
   marketFile = embeddedMarketFile(),
   loanEvidence = embeddedLoanEvidence(),
+  app = practiceAppHere,
+  drill = drillHere,
 }: {
   marketFile?: MarketFile;
   loanEvidence?: unknown;
+  app?: boolean;
+  drill?: boolean;
 }) {
   useOpenLinkedFold();
   const { publicLoans } = coveredLoanCount(
@@ -331,6 +336,18 @@ export default function Security({
           them. Our direct loan is our own contract, not a plain Blend position.
           The borrower of a frozen covered loan can still repay.
         </p>
+        {app ? (
+          <p>
+            You can try these on testnet:{" "}
+            <a href="/app?tab=issuer">freeze or take back a loan&apos;s shares</a>
+            {drill ? (
+              <>
+                , or <a href="/app?tab=drill">cut or stop their price</a>
+              </>
+            ) : null}
+            , then close the loan.
+          </p>
+        ) : null}
         <p className="page-caveats">
           Test assets, a mock price, and our own accounts. No outside audit; AI
           agents reviewed earlier code. <a href="/how-it-works">How the loan works</a>
@@ -507,7 +524,7 @@ export default function Security({
           <a href="#limits">planned default</a>.
         </p>
         <p>
-          Our keeper has run locally and closed a loan on Stellar testnet,
+          Our keeper has run locally and closed one public loan on testnet,
           35 seconds after its due time (
           <a href="https://stellar.expert/explorer/testnet/tx/10d5d8ef91d4a123d50b98b2c4ff0a639302d08ec619a9162d6c94f68dd80bc9">transaction</a>,{" "}
           <a href="https://stellar.expert/explorer/testnet/account/GBCT6OSSXM26ZDO7WYF7D5FHUDLZRDGAYL52YWY6LS5P53Q47KHC7PGB">account</a>
@@ -538,13 +555,24 @@ export default function Security({
       <section id="mocks">
         <h2>What is mocked</h2>
         <p>
-          The team controls issuer keys, oracle prices, lenders, buyers,
-          borrowers and auction bidders. Most local calls use simulated
+          In our tests and recorded loans the team controls issuer keys, oracle
+          prices, lenders, buyers, borrowers and auction bidders. Most local calls use simulated
           authorization. Targeted tests for settlement, repayment, redemption
           requests and pooling check the authorization tree with only the
           caller&apos;s signature mocked. Redemption completion runs without
           authorization entries.
         </p>
+        {app ? (
+          <p>
+            In the app the money, the shares and the price are ours too, and our
+            program plays whoever is missing. Either side of a loan may give the
+            issuer&apos;s order on it.
+            {drill
+              ? " A lowered or stopped price holds only inside that loan's own transactions."
+              : null}{" "}
+            The accounts that made the test assets can still sign.
+          </p>
+        ) : null}
       </section>
     </>
   );

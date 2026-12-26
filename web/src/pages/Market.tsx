@@ -7,6 +7,7 @@ import {
   exampleFeeOverDirectLoan,
   PAID_EXAMPLE,
 } from "../lib/paid-example";
+import { practiceAppHere } from "../lib/practice-app";
 import { sandboxAvailable } from "../lib/site-features";
 
 const blend = "https://api.llama.fi/protocol/blend-pools-v2";
@@ -107,8 +108,10 @@ const issuerAccounts = [
 
 export default function Market({
   sandbox = sandboxAvailable(),
+  app = practiceAppHere,
 }: {
   sandbox?: boolean;
+  app?: boolean;
 }) {
   const scanUrl = scanFileUrl("holder-scan-2026-12-22.json");
   const scriptUrl = scanFileUrl("holder_scan.py");
@@ -155,6 +158,11 @@ export default function Market({
           confirmed with a holder how often this is needed. The fee needs a
           separate contract and an issuer that uses our controller.{" "}
           <a href="/economics">What the buyer gets in each ending</a>
+          {app ? (
+            <>
+              . <a href="/app?tab=back">Play the buyer on testnet</a>
+            </>
+          ) : null}
         </p>
       </section>
       <section id="holders">

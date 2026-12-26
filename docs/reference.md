@@ -8,7 +8,7 @@ The details behind the [README](../README.md): every contract, the loan step by 
 - **Issuers** whose shares are pledged but must stay under their approval and take-back rules.
 - **Reserve buyers** who lock USDC for one loan and take the shares if it is not repaid.
 - **Blend's USDC suppliers**, who need a way to be repaid when the shares are frozen or taken back.
-- **The two sides of a share delivery** who need a neutral, on-chain verdict on who failed to deliver (title mode).
+- **The two sides of a share delivery** who want an on-chain record of which side failed (title mode). The desk's admin runs the check, so it is not a neutral verdict.
 
 ## Contracts
 
@@ -37,15 +37,45 @@ Optional parts:
 
 The dealer exit, the valuation guard and the [guarded price feed](price-feed.md) have run locally only, on no public network.
 
-**Reserve quote.** `contracts/reserve-quote` adds a prefunded, fixed-term compensated quote that the provider can cancel until drawn: the provider commits its reserve to one quote, the borrower draws it in a single atomic call that opens the covered loan, and the borrower pays a stated premium (in our example 6.00% a year on an 860 USDC reserve behind an 850 USDC loan, 4.24 USDC for 30 days) only if the draw succeeds, while the whole reserve stays in the loan's escrow. It is tested by local gate tests with mocked authorization trees (`gates/src/quotes.rs`) and by a full local network run with signed transactions (`scripts/demo-quote.sh`). It also ran on public testnet with our own accounts ([results](market.md)). See [pilot.md](pilot.md#2-reserve-provider-decision-sheet) and [ECONOMICS.md](ECONOMICS.md#experimental-quoted-reserve).
+**Reserve quote.** `contracts/reserve-quote` adds a prefunded, fixed-term compensated quote that the provider can cancel until drawn: the provider commits its reserve to one quote, the borrower draws it in a single atomic call that opens the covered loan, and the borrower pays a stated premium (in our example 6.00% a year on an 860 USDC reserve behind an 850 USDC loan, 4.24 USDC for 30 days) only if the draw succeeds, while the whole reserve stays in the loan's escrow. It is tested by local gate tests with mocked authorization trees (`gates/src/quotes.rs`) and by a full local network run with signed transactions (`scripts/demo-quote.sh`). It also ran on public testnet with our own accounts ([results](market.md)). In the [practice market](#the-practice-markets) every loan a visitor borrows goes through it, whether our program or another person locks the cash. See [pilot.md](pilot.md#2-reserve-provider-decision-sheet) and [ECONOMICS.md](ECONOMICS.md#experimental-quoted-reserve).
 
 **Dealer cash exit.** `contracts/dealer-exit` and `contracts/dealer-holder` let an issuer-approved dealer buy a liquidation bidder's Blend position for USDC without the bidder ever holding NOTE or GATED. Each quote deploys its own minimal holder contract through the deterministic deployer pattern used by `title-desk`, permanently bound to DealerExit, the dealer, the Cover and the quote id, so every quote has a per-quote holder (not a shared holder) for attribution and parallel redemptions. It has no keeper or web integration. Tests are in `gates/src/dealer.rs` (including `happy_path_quote_repays_debt_delivers_note_and_pays_bidder`, `composition_bidder_position_unwinds_to_registered_dealer_under_real_auth`, `two_executed_quotes_support_parallel_same_dealer_redemptions`, `equal_value_cover_request_cannot_cancel_or_complete_quote` and `capped_claim_then_returned_gated_is_swept_to_dealer_once`) plus 3 unit tests in `contracts/dealer-exit`. The holder fixture is `contracts/dealer-exit/testdata/dealer_holder.wasm`; `make verify` rebuilds it and compares it byte for byte. See [ECONOMICS.md](ECONOMICS.md#9-dealer-cash-exit-experimental).
 
 **Valuation guard.** `contracts/valuation-guard` is an optional wrapper that evaluates synthetic, caller-supplied NAV, price observations, market status and dealer capacity before composing into `cover.open_loan`. It is advisory only and can be bypassed: a borrower and buyer can call the frozen `cover.open_loan` directly with their own authorization and skip the guard, and the guard has no recheck when a funded escrow later draws (`direct_cover_admits_while_guard_rejects_impaired_backing`, `draw_is_not_rechecked_after_guard_rejects_closed_market_admission` in `gates/src/valuation.rs`). It does not replace Blend's oracle, which is fixed at pool creation, and it does not change repayment, settlement, claim or redemption paths. It has no keeper or web integration, and the enforced V2 design is unimplemented. Tests are in `gates/src/valuation.rs` (including `guard_admits_healthy_synthetic_inputs_and_composes_open_loan`, `guard_rejects_divergent_quote`, `guard_requires_buyer_and_borrower_authorization`, `guard_rejects_impaired_backing_from_cover`, `repay_completes_after_guard_rejects_closed_market_admission` and `cancel_redeem_returns_note_while_guard_rejects_closed_market_admission`). See [market.md](market.md) for the full limits.
 
+### The practice markets
+
+[The app](https://perihelion.gudman.xyz/app) lets a visitor play every side of a covered loan on public testnet, with a free test account kept in the browser or with Freighter. It uses two markets that `scripts/open/deploy.sh` sets up. It writes their addresses to `market.testnet.json` and `market.drill.testnet.json` in `web/src/app`, and the setup transactions of both to `open.json` in `deployments`. In a build without the first file, `/app` opens the older borrow page.
+
+| Tab | What a visitor can do |
+|---|---|
+| [Borrow](https://perihelion.gudman.xyz/app?tab=borrow) | Borrow 10 to 8,000 test dollars for 5 minutes, 1 hour or 1 day, up to 80% of the shares put up. Our program locks the cash at once, or the visitor posts an ask and sends its link to another person. Repay, and the shares come back in the same transaction. |
+| [Lend](https://perihelion.gudman.xyz/app?tab=lend) | Lend to the pool, and take the money out while the pool has cash. |
+| [Back a loan](https://perihelion.gudman.xyz/app?tab=back) | Lock cash for a person's ask or for a loan our program takes, and earn the fee when it opens. Cancel before it opens. Afterwards collect the cash, or the shares if the loan was not repaid. Loans past due are listed here, and anyone can close one without paying. |
+| [Issuer](https://perihelion.gudman.xyz/app?tab=issuer) | Freeze the shares of a loan the visitor is part of, lift the freeze, or take the shares back. If another loan is open, the page shows that it was not touched. |
+| [My positions](https://perihelion.gudman.xyz/app?tab=positions) | Every loan and deposit, with a transaction link for each step. |
+| [Auction drill](https://perihelion.gudman.xyz/app?tab=drill) | On a second market: lower the price of one test loan and start Blend's own auction, or stop the price and see Blend refuse, then close the loan from the locked cash. |
+
+The cover, covered escrow, NOTE, pool governor, issuer controller, reserve quote and Blend are the same builds as in the covered market. Around them stand contracts written for the demo:
+
+| Contract | Path | Role |
+|---|---|---|
+| Open desk | `contracts/open-desk` | Demo only. Gives out test money, keeps the list of asks, carries out a visitor's issuer orders and plays the side that is missing. It owns the market's issuer controller and issues its test cash. Has no owner, no withdraw and no setter. |
+| Drill oracle | `contracts/drill-oracle` | Demo only. The drill market's price feed: 1.00, unless the drill desk sets another price or none inside one of its own calls. The first practice market uses the fixed `contracts/sandbox-oracle`. |
+| Drill desk | `contracts/drill-desk` | Demo only. Remembers a lowered or stopped price for one loan for 15 minutes, starts Blend's auction and closes the loan at that price. Has no owner, no setter and no money. |
+
+What the demo does not show:
+
+- **Everything is test money.** We made the shares, the dollars and the price. The faucet tops an account up to 10,000 of each, once a minute, up to 50,000 of each in all.
+- **Our program plays the side that is missing.** It provided nearly all of the pool's cash. It is the buyer when no person is, and the borrower when a visitor wants to back a loan and nobody asks.
+- **Either side of a loan may give the issuer's order, on that loan only and while it is open.** Either may lift a freeze later too. This is the demo desk's rule, so that a visitor can play the issuer. A real issuer decides alone, and can act on any holder.
+- **A drill's price holds only inside that loan's own transactions.** The drill desk sets the price, makes one call to Blend or to the loan, and puts 1.00 back in the same transaction. Every other visitor reads 1.00 throughout. In a real market the price would fall for everyone.
+- **Our setup accounts can still sign.** They made the test assets, and nothing on chain stops them from issuing more or acting on a holder. `"locked": false` in the market files says so. `LOCK_ACCOUNTS=1` ends it for good.
+- **Two steps have no button.** Bidding in an auction, and exchanging a won receipt for shares after about a day, are recorded in the [covered market](testnet/covered-market.md) only.
+
 ### The judge sandbox
 
-Two pages of the site use it, with no wallet. `/app` lets a visitor borrow 800 test dollars, then repay, or freeze the shares or take them away. `/try` lets a visitor play the issuer: start two equal loans, freeze the shares or take them back, then try to close both. It is a separate market with test money. Both pages need the sandbox's public market file, `market.testnet.json`, which `scripts/sandbox/deploy.sh` writes. In a build without it there is no `/try`, and `/app` opens the loan console, which is otherwise at `/app?view=console`.
+[`/try`](https://perihelion.gudman.xyz/try) sets a covered loan beside an ordinary one with the same cash locked. A visitor starts both, freezes the shares or takes them back, then tries to close both. The ordinary loan's refusal is checked without sending it; once the loan is due, the visitor can record it on chain. This is a market of its own, set up by `scripts/sandbox/deploy.sh`, which writes `market.testnet.json`. Without that file there is no `/try`. The older borrow page at `/app?view=borrow` uses the same market, and the loan console is at `/app?view=console`.
 
 | Contract | Path | Role |
 |---|---|---|
@@ -166,11 +196,17 @@ make test
 make clean-clone
 ```
 
-`make verify` checks the pinned Blend hashes, rebuilds the covered-escrow, title-escrow, pool-governor, dealer-holder, cover, note, title-desk, issuer-controller and reserve-quote wasm and compares the covered-escrow, title-escrow and dealer-holder artifacts with their fixtures; it then runs `scripts/verify-release.py` against `deployments/release.json`. `make test` runs the gates with four test threads, then the sandbox tests, then the rest of the workspace. Run one Cargo test command at a time per target directory. `make clean-clone` clones the current committed branch into a temporary directory, runs Rust and npm checks, and checks the Make targets and script paths named in the README. To select a specific ref, run `make clean-clone REF=<commit>`.
+`make verify` checks the pinned Blend hashes, rebuilds the covered-escrow, title-escrow, pool-governor, dealer-holder, cover, note, title-desk, issuer-controller and reserve-quote wasm and compares the covered-escrow, title-escrow and dealer-holder artifacts with their fixtures; it then runs `scripts/verify-release.py` against `deployments/release.json`. `make test` runs the gates with four test threads, then the tests of the demo contracts, then the rest of the workspace. Run one Cargo test command at a time per target directory. `make clean-clone` clones the current committed branch into a temporary directory, runs Rust and npm checks, and checks the Make targets and script paths named in the README. To select a specific ref, run `make clean-clone REF=<commit>`.
 
 There are 307 gate tests and 92 contract unit tests, counted from `#[test]` in the source. The last full run was made before the newest gate test was added; every test in it passed. No test log is stored in the repository. The [repository layout](#repository-layout) lists the gate tests by file. The contract unit tests are in `contracts/cover` (1), `contracts/pool-governor` (4), `contracts/note` (19), `contracts/title-desk` (28), `contracts/title-escrow` (21), `contracts/issuer-controller` (15), `contracts/cover-standin` (1) and `contracts/dealer-exit` (3). The NOTE and title property tests are in `props.rs` modules. The gate suite runs against Blend v2's unmodified wasm pinned in `blend-wasm/`; the hashes are in `blend-wasm/SHA256SUMS`. `web/` and `keeper/` each have a Vitest suite run with `npm test`; `keeper/` also has a separate local-network test with `npm run test:integration`.
 
-The 16 tests in `sandbox-gates/src/sandbox.rs` are counted separately. They run the [judge sandbox](#the-judge-sandbox) contracts against the same Blend files: `cargo test -p sandbox-gates`.
+The demo contracts have their own tests, counted separately and run against the same Blend files with `cargo test -p sandbox-gates`:
+
+- 37 tests in `sandbox-gates/src/open.rs`: the [practice market](#the-practice-markets).
+- 11 tests in `sandbox-gates/src/drill.rs`: the auction drill.
+- 16 tests in `sandbox-gates/src/sandbox.rs`: the [judge sandbox](#the-judge-sandbox).
+
+Among them: `two_people_meet`, `buyer_cancels_before_the_house_loan_opens`, `stranger_closes_a_due_loan`, `stranger_cannot_freeze`, `price_falls_for_one_loan_and_anyone_closes_it_during_the_auction` and `price_stops_blend_refuses_and_the_loan_still_closes`. They load the builds in `sandbox-gates/testdata/`, the files the scripts upload. `make verify` does not rebuild the open desk, the drill desk or the drill oracle.
 
 After changing a contract whose wasm is loaded by another crate's tests, rebuild and refresh its fixture before testing.
 
@@ -233,6 +269,20 @@ npm run e2e -- e2e/local.spec.ts
 ```
 
 See [web/README.md](../web/README.md) for deployment files and the testnet preview.
+
+### Practice markets
+
+Run in WSL or Linux with Stellar CLI 30.0.1 and Node.js 24. `MARKET` is `open` for the app's market or `drill` for the auction drill.
+
+```bash
+MARKET=open NETWORK=local bash scripts/open/deploy.sh
+MARKET=open NETWORK=local bash scripts/open/check.sh
+bash scripts/open/test-deploy.sh
+```
+
+The first command starts its own local Stellar container on port 8071, deploys the market, runs trial loans and writes a local market file that git ignores. The second only reads. The third stops a deployment after every stage and resumes it, on a container of its own. With `NETWORK=testnet`, `deploy.sh` sends real testnet transactions, and the same command continues after a stop. Its state and keys stay outside the repository, in `~/perihelion-open-state` or `~/perihelion-drill-state`.
+
+`node web/scripts/open-live.ts <market file>` runs the flows of the app's market from fresh accounts through the same client the page uses, and exits 1 if any fails.
 
 ### Judge sandbox
 
@@ -304,6 +354,9 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── valuation-guard/            experimental local-only advisory admission wrapper
 │   ├── guarded-feed/               local-only price feed
 │   ├── cover-standin/              test-only stand-in cover for gate (ctl)
+│   ├── open-desk/                  demo only: test money, asks, issuer orders and the missing side in the app
+│   ├── drill-desk/                 demo only: lowers or stops one loan's price in the auction drill
+│   ├── drill-oracle/               demo only: the auction drill's price feed
 │   ├── sandbox-desk/               demo only: plays issuer, buyer and lender in the judge sandbox
 │   ├── sandbox-seat/               demo only: one reserve buyer per sandbox visitor
 │   ├── sandbox-oracle/             demo only: fixed price of 1.00 for the sandbox
@@ -350,10 +403,11 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── src/valuation.rs            32 valuation-guard tests
 │   ├── src/lib.rs, fixture.rs, blend.rs
 │   └── testdata/covered_escrow.wasm  built escrow wasm loaded by fixture.rs
-├── sandbox-gates/                  tests of the judge sandbox contracts, with the builds it deploys
+├── sandbox-gates/                  tests of the demo contracts, with the builds the scripts deploy
+├── scripts/open/                   deploys and checks the app's two practice markets
 ├── scripts/sandbox/                deploys and checks the judge sandbox market
 ├── deployments/                    addresses, release hashes and run records
-├── web/                            the site: loan evidence, borrow page, issuer page and console
+├── web/                            the site: the app, issuer page, loan evidence and console
 ├── keeper/                         TypeScript keeper with local integration and long-redemption scripts
 └── scripts/testnet/                gate_a.sh, gate_f.sh, gate_ctl.sh with saved env and txs
 ```
@@ -361,7 +415,7 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 ## What is mocked
 
 - **The issuer.** GATED, TGATE and TPROBE are Stellar test assets whose issuer flags (auth required, revocable, clawback) we set and whose issuer keys we hold (`GDQQYR2...` for the older pool's TGATE, `GC4GH7O...` for TPROBE; the live covered market's TGATE has its own issuer). Authorization, minting and clawback are controlled by us, not by a real fund administrator.
-- **The price oracle.** Tests use Blend's mock oracle (`blend-wasm/oracle_mock.wasm`, hash `66c0b87b...`). Tests set the price to values including 1.00, 0.99, 0.90 and 0.85. On testnet our oracle contracts run the same mock wasm: `CDXAJLAR...` for the older pool and `CBMMXIDY...` for the [covered market](testnet/covered-market.md). Our scripts set the prices on both with the mock's `set_price_stable`. The mock reports such a price with the current time, so it never reaches Blend's 24-hour age limit.
+- **The price oracle.** Tests use Blend's mock oracle (`blend-wasm/oracle_mock.wasm`, hash `66c0b87b...`). Tests set the price to values including 1.00, 0.99, 0.90 and 0.85. On testnet our oracle contracts run the same mock wasm: `CDXAJLAR...` for the older pool and `CBMMXIDY...` for the [covered market](testnet/covered-market.md). Our scripts set the prices on both with the mock's `set_price_stable`. The practice markets use the demo feeds [above](#the-practice-markets). The mock reports such a price with the current time, so it never reaches Blend's 24-hour age limit.
 - **Liquidity providers and bidders.** The USDC lender, backstop depositor and liquidation fillers are test accounts we create and fund with minted test tokens: `whale` in the local fixture (100,000 USDC supplied to the pool, 50,000 LP shares deposited to the backstop), `tidelock-whale` on the older testnet pool and `perihelion-fresh-whale` on the covered market. Buyers, borrowers, liquidators and outsiders in the tests are generated or throwaway keypairs we control.
 - **Auth in local tests.** Local tests use the Soroban test environment. Most `settle`, `repay`, `request_redeem` and `pool_orphans` tests check auth by mocking only the caller's own signature for that call; setup and many other calls use `mock_all_auths()`. `complete_redeem` is permissionless and tested with no auth entries. The escrow authorizes the pool's token pulls itself with `authorize_as_current_contract`. Blend itself is not mocked: the tests load Blend v2's unmodified wasm pinned in `blend-wasm/` (hashes in `blend-wasm/SHA256SUMS`).
 - **Testnet assets and accounts.** All assets are testnet tokens with no value. On the older pool, Blend's test issuer provides USDC and BLND and the backstop was funded through Blend's faucet, as described in [SECURITY.md](../SECURITY.md#known-limits). On the covered market we issue the test shares, USDC and BLND ourselves. Gate (f) uses throwaway classic accounts (`tidelock-u1`, `tidelock-u2`, `tidelock-u3`, `tidelock-u5`, `tidelock-bok`, `tidelock-blim`, `tidelock-bnone`) and adds a flat 4,096 write bytes and 1,000,000 stroops of resource fee to every `deliver` transaction because simulation under-counts write bytes for failed deliveries (`docs/testnet/gate-f.md`, finding 1).

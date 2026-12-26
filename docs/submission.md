@@ -6,11 +6,13 @@ We call that dealer the buyer: if the loan is not repaid, it can take the shares
 
 ## Try it
 
-No wallet is needed. [Borrow 800 test dollars](https://perihelion.gudman.xyz/app), freeze your own shares, then repay or let the buyer's cash pay the lenders. Or [play the issuer](https://perihelion.gudman.xyz/try) and try to stop a practice loan from closing. Every step that changes a loan is a real testnet transaction.
+No wallet is needed, and it takes about a minute. In [the app](https://perihelion.gudman.xyz/app) press "Start with a free test account", "Borrow 800.00 test dollars", "Freeze the shares" and "Let the locked cash pay". The lenders are paid while the shares are still frozen. Then see [the same freeze stop an ordinary loan](https://perihelion.gudman.xyz/try).
+
+In the same app you can also repay and get your shares back, [back a loan](https://perihelion.gudman.xyz/app?tab=back) with your own test cash, [take the shares back as the issuer](https://perihelion.gudman.xyz/app?tab=issuer), [cut or stop the price](https://perihelion.gudman.xyz/app?tab=drill) and still close the loan, [lend](https://perihelion.gudman.xyz/app?tab=lend), and close a stranger's loan once it is due. Each step is a testnet transaction with a link. It is all test money, and our program plays whoever is missing.
 
 ## Proof
 
-We ran it on public testnet, on our own deployment of Blend v2. The issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) one loan's shares, and a separate test account [closed the loan](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) with nothing but cash locked before it began. The issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) another loan's shares. That loan [closed too](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7): its buyer lost the locked cash, the closing account paid the interest, and a third open loan was untouched. These two loans lent 17 test USDC each; four later loans with a paid buyer lent 850 each. Other loans were [repaid](https://stellar.expert/explorer/testnet/tx/35543ebeb7de8aae07927c1061267f68affab07113a8234a322c96575d63b195) and [liquidated](https://stellar.expert/explorer/testnet/tx/90969ab99fd51025ffd6a51d91dd43a3517c8c8eac2fceef108a7812bcf81e3d). In the liquidated one, 1.1254004 USDC of the debt fell on Blend's backstop, the pool's safety fund, and we repaid it.
+These runs are on record on public testnet, on our own deployment of Blend v2. The issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) one loan's shares, and a separate test account [closed the loan](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) with nothing but cash locked before it began. The issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) another loan's shares. That loan [closed too](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7): its buyer lost the locked cash, the closing account paid the interest, and a third open loan was untouched. These two loans lent 17 test USDC each; four later loans with a paid buyer lent 850 each. Other loans were [repaid](https://stellar.expert/explorer/testnet/tx/35543ebeb7de8aae07927c1061267f68affab07113a8234a322c96575d63b195) and [liquidated](https://stellar.expert/explorer/testnet/tx/90969ab99fd51025ffd6a51d91dd43a3517c8c8eac2fceef108a7812bcf81e3d). In the liquidated one, 1.1254004 USDC of the debt fell on Blend's backstop, the pool's safety fund, and we repaid it.
 
 In a local test of two frozen loans with equal cash locked, the same kind of call closed only the covered one. The other keeps its shares in Blend, and its call also withdraws them; repaying alone works. But there the issuer must approve the pool, and a take-back can fall on another borrower. Our 307-test suite runs on mainnet's Blend pool, factory and backstop files.
 
@@ -46,11 +48,12 @@ On Blend, three things come together: the code is unchanged, the issuer never ap
 
 ## Limits
 
-- Test assets, a mock price, our accounts. No real issuer, buyer or lender yet.
+- Test assets and a mock price. The recorded loans used our accounts. No real issuer, buyer or lender yet.
+- In the app either side of a loan may give the issuer's order on it. A real issuer decides alone.
 - No outside or human audit; AI agents reviewed earlier code. Not production-ready.
 - The issuer must approve our `cover` contract, the contract that holds each loan, and anyone receiving shares.
 - A freeze does not close the loan. Closing can need extra cash.
-- A late bid in a liquidation can cost Blend's backstop the whole loan. A stranger's planned default can empty it, cost lenders and stop new loans; open covered loans still close. Our closing bot does not prevent that.
+- A late bid in a liquidation can cost Blend's backstop the whole loan. A stranger's planned default can empty it, cost lenders and stop new loans; open covered loans still close. Our closing bot, which closed one public loan, does not prevent that.
 - Large queued withdrawals from the backstop can block closing a loan in liquidation for about 25 minutes.
 - No guaranteed price, return or delivery. No access to USDC in existing Blend pools.
 

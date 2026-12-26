@@ -24,17 +24,23 @@ No mock balances or placeholder contract ids ship in the app. Until a
 deployment file exists the app shows a clear **not deployed yet** state.
 
 The public home page tells the covered-loan story, checks the market numbers,
-and asks the live testnet contracts two no-wallet questions (a NOTE transfer
-refusal and a share-delivery verdict). The `/status#trace` **Trace a loan**
+and asks the live testnet contracts one no-wallet question: whether a stranger
+can move the loan receipt. The second question, a share-delivery verdict, is in
+the console's share-delivery tab. The `/status#trace` **Trace a loan**
 table shows Loan A and Loan B side by side, driven only by the generated
 `deployments/evidence.json` read at build time. Until that file exists every
 observed result is pending; no dates, values or transaction links are invented.
 The home page switches its “What is real today” text from the same evidence.
-`/app` is the borrow page when the build has the practice market: one practice
-loan against test fund shares, with no wallet, on the same market and saved
-test account as `/try`. The full loan console is at `/app?view=console`; every
-older `/app` address with `network=` or a hash such as `#title` still opens it,
-and a build without the practice market opens it at plain `/app`. The console
+`/app` is the app (`src/app/`) when the build has its market file: a visitor
+borrows, lends, backs a loan, plays the issuer or runs the auction drill with
+test money, using a test account kept in the browser or Freighter. See
+[the practice markets](../docs/reference.md#the-practice-markets). The older
+borrow page, on the same market and saved test account as `/try`, is at
+`/app?view=borrow`, and at plain `/app` in a build without the app's market. The
+full loan console is at `/app?view=console`; every older `/app` address with
+`network=` or a hash such as `#title` still opens it, and a build with neither
+market opens it at plain `/app`. Only our accounts can open loans in the console
+on testnet; to open one yourself, use the app. The console
 has a guided participant checklist (funding, trustlines, issuer
 approvals, buyer and borrower signatures, escrow approval, draw and exit) and
 the 20/20/17 demonstration preset.
@@ -82,6 +88,12 @@ site has one main menu with at most six entries; the black header button leads t
 loan evidence otherwise and is not repeated in the menu, the rest of the
 routes link from the footer, and each share image is labelled with its
 page heading.
+
+The app at `/app` is built the same way from `src/app/market.testnet.json`, and
+its auction drill from `src/app/market.drill.testnet.json`. Both are written by
+`scripts/open/deploy.sh` and committed, never by hand. The home, How it works,
+Security, Docs, Economics and Market pages link to the app only when its file is
+there (`src/lib/practice-app.ts`).
 
 Fixture builds for visual review only live in `web/test-fixtures/`.
 `LOAN_EVIDENCE_FILE` and `PRICE_PANEL_FILE` load them in non-release builds;
@@ -230,6 +242,21 @@ how the page behaves, not what the contracts do; those are tested in
 cp test-fixtures/sandbox-market.local.json src/sandbox/market.local.json
 npm run e2e -- e2e/sandbox
 rm src/sandbox/market.local.json
+```
+
+### App browser test
+
+`e2e/app.spec.ts` and `e2e/drill.spec.ts` drive `/app` against a market in
+memory (`src/app/fake-chain.ts`), so they send nothing. On a development server
+`/app?fake` opens the same thing by hand; no release build includes it. Signing
+with Freighter is tested in `src/app/signer.test.ts` with a stand-in; the real
+extension has not been tried with this page.
+
+To run the app's own client against a deployed market, with fresh accounts and
+real testnet transactions:
+
+```bash
+node scripts/open-live.ts src/app/market.testnet.json
 ```
 
 ### What a visit costs

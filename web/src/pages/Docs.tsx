@@ -5,6 +5,7 @@ import {
   embeddedMarketFile,
   type MarketFile,
 } from "../lib/market-file";
+import { drillHere, practiceAppHere } from "../lib/practice-app";
 
 const CONTRACT_LABELS: Array<[string, string]> = [
   ["note", "NOTE"],
@@ -97,10 +98,14 @@ export default function Docs({
   rawDeployment,
   deployed,
   marketFile = embeddedMarketFile(),
+  app = practiceAppHere,
+  drill = drillHere,
 }: {
   rawDeployment?: unknown;
   deployed?: DeployedState;
   marketFile?: MarketFile;
+  app?: boolean;
+  drill?: boolean;
 }) {
   const [raw, setRaw] = useState<unknown>(
     rawDeployment === undefined ? null : rawDeployment,
@@ -304,12 +309,42 @@ export default function Docs({
         <p>
           Share delivery is a separate experiment, and no loan flow uses the
           title escrow&apos;s payment method. The title desk trusts its admin to
-          open escrows and deliver, and blocks the asset issuer and the current
+          open escrows and deliver, so its answer is a record and not a neutral
+          verdict. It blocks the asset issuer and the current
           asset contract admin from underwriting. An open sell offer on
           Stellar&apos;s exchange can lock shares even while the balance looks
           sufficient.
         </p>
       </section>
+      {app ? (
+        <section id="app-contracts">
+          <h2>The app&apos;s demo contracts</h2>
+          <p>
+            <a href="/app">The app</a> uses the contracts above on a market of
+            its own. Demo contracts around them let a visitor play every side.
+            They have no owner and no withdraw function.
+          </p>
+          <ul>
+            <li>
+              <code>open-desk</code> gives out test money, keeps the asks,
+              approves each loan&apos;s escrow, carries out a visitor&apos;s
+              issuer orders and plays the side that is missing.
+            </li>
+            {drill ? (
+              <li>
+                <code>drill-desk</code> and <code>drill-oracle</code> lower or
+                stop the price for one loan, only inside that loan&apos;s own
+                transactions.
+              </li>
+            ) : null}
+          </ul>
+          <p>
+            <code>MARKET=open NETWORK=local bash scripts/open/deploy.sh</code>{" "}
+            starts the same market on your computer, and{" "}
+            <code>cargo test -p sandbox-gates</code> runs its tests.
+          </p>
+        </section>
+      ) : null}
       <section id="addresses">
         <h2>Testnet addresses</h2>
         <p>
