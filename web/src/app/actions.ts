@@ -1,5 +1,6 @@
 /** Every signed call of the app, and what a refusal of each one means. */
 
+import { StrKey } from "@stellar/stellar-sdk";
 import type { Spec } from "@stellar/stellar-sdk/contract";
 import { Client as EscrowClient, EscrowError } from "../contracts/covered-escrow";
 import { Client as PoolClient, PoolError } from "../contracts/pool";
@@ -117,7 +118,7 @@ export function explainRefusal(
 }
 
 /** The interface is the same at every escrow and every quote; the address is given per call. */
-const ANY_CONTRACT = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
+const ANY_CONTRACT = StrKey.encodeContract(new Uint8Array(32));
 
 export class Actions {
   private readonly market: AppMarket;
