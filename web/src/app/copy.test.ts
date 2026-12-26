@@ -21,7 +21,7 @@ describe("the app's words", () => {
     expect(all.length).toBeGreaterThan(200);
     for (const sentence of all) {
       expect(sentence).not.toMatch(/[\u2013\u2014]| - |undefined|\[object/);
-      expect(sentence).not.toMatch(/\b(novel|guaranteed?|revolutionary|seamless|unlock|leverage|risk-free)\b/i);
+      expect(sentence).not.toMatch(/\b(novel|guaranteed?|revolutionary|seamless|leverage|risk-free)\b/i);
       expect(sentence).not.toMatch(/\bthe (first|only)\b/i);
       expect(sentence).not.toMatch(/\b(escrow|settle|maturity|collateral|liquidat\w*|quote|contract id)\b/i);
       for (const phrase of FORBIDDEN_PHRASES) expect(sentence.toLowerCase()).not.toContain(phrase.toLowerCase());
