@@ -31,12 +31,12 @@ In October 2026 only $4.2 million of $3.56 billion in real-world assets on Stell
 
 ## How it differs
 
-Locking a buyer's cash first is an old idea. In a search on 25 December 2026 that was not exhaustive, we found no other project on any chain where cash that a buyer locked for one loan before it opened still goes to the lender after the fund company freezes the pledged shares or takes them back; in the closest ones we read, such a freeze stops the payment and a take-back is the lender's loss or is not handled. That covers on-chain projects; in ordinary finance, a cash-backed guarantee has long done this.
+Locking a buyer's cash first is an old idea. In a search on 25 December 2026 that was not exhaustive, we found no other project on any chain where cash that a buyer locked for one loan before it opened still goes to the lender after the fund company freezes the pledged shares or takes them back; in the closest ones we read that lock a buyer's cash for one loan, such a freeze stops the payment and a take-back is the lender's loss or is not handled. That covers on-chain projects; in ordinary finance, a cash-backed guarantee has long done this.
 
 - [Stayput](https://github.com/Hilda26/stayput) is the closest: its buyer pays only for shares the borrower's account can still hand over, so a freeze makes its lender wait and a take-back can cost its lender money. Ours pays the lender from the locked cash in both cases, once the loan is due or in liquidation, and it is our buyer who waits or loses.
 - [Outro](https://github.com/Axlnd3r/ExitFloor) also locks buyers' cash first, for a whole Blend pool, with fewer approvals than ours. The issuer must approve its pool, and we found no handling of a take-back in its repository.
 - [Standby](https://github.com/kunal-drall/Standby), on another chain, locks buyers' cash for each loan too. When the issuer pauses its shares, that loan cannot be settled.
-- [Covenant](https://github.com/jemaa3/covenant) makes the issuer repay the lender before it can take shares back. It runs its own pool, and no buyer's cash is locked ahead.
+- [Covenant](https://github.com/jemaa3/covenant) makes the issuer repay the lender before it can take shares back. It runs its own pool, and since 26 December also works with an unchanged Blend pool that the issuer names. No buyer's cash is locked ahead.
 
 On Blend, three things come together: the code is unchanged, the issuer never approves the pool, and a take-back spares the other loans. The same search found no other Blend market that does all three. The price is capital: at least one USDC stays locked for every USDC borrowed. [More competitors](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/market.md).
 

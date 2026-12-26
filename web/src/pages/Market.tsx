@@ -197,8 +197,9 @@ export default function Market({
           found no other project on any chain where cash that a buyer locked for
           one loan before it opened still goes to the lender after the fund
           company freezes the pledged shares or takes them back; in the closest
-          ones we read, such a freeze stops the payment and a take-back is the
-          lender&apos;s loss or is not handled. That covers on-chain projects;
+          ones we read that lock a buyer&apos;s cash for one loan, such a freeze
+          stops the payment and a take-back is the lender&apos;s loss or is not
+          handled. That covers on-chain projects;
           in ordinary finance, a cash-backed guarantee has long done this.
         </p>
         <p>
@@ -243,7 +244,8 @@ export default function Market({
           <li>
             <a href="https://github.com/jemaa3/covenant">Covenant</a> makes the
             issuer repay the lender before it can take shares back. It runs its
-            own pool, and no buyer&apos;s cash is locked ahead.
+            own pool, and since 26 December also works with an unchanged Blend
+            pool that the issuer names. No buyer&apos;s cash is locked ahead.
           </li>
           <li>
             <a href="https://github.com/Khalid-000-ME/RWA-Guard">RWA Guard</a>{" "}
