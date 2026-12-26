@@ -205,6 +205,23 @@ describe("across a reload", () => {
     expect(network.offers).toHaveLength(offered);
   });
 
+  it("names the call a closed page left open until its result is known", async () => {
+    const { signer, borrow, network, make } = setup();
+    const { get } = network.transport;
+    network.transport.get = async () => {
+      throw new Error("offline");
+    };
+    await make().run(signer, borrow());
+    const offer = network.offers[0]!;
+    const next = make();
+    expect(next.leftOpen(signer.address)).toEqual({ hash: offer.hash, until: offer.maxTime + 10 });
+    network.transport.get = get;
+    const running = next.run(signer, borrow());
+    expect(next.leftOpen(signer.address)).toBeNull();
+    await running;
+    expect(next.leftOpen(signer.address)).toBeNull();
+  });
+
   it("goes on in the same place when the saved envelope never landed", async () => {
     const { signer, borrow, network, make } = setup();
     network.drop = () => true;

@@ -84,6 +84,17 @@ describe("the app's chain", () => {
     expect((await open().startTestAccount(() => undefined)).ok).toBe(true);
   });
 
+  it("asks nobody for an account that is not there yet, so the browser logs no error", async () => {
+    const { open, network, asked } = setup();
+    network.funded = false;
+    network.fetchImpl = (async () => {
+      network.funded = true;
+      return new Response("{}");
+    }) as typeof fetch;
+    expect((await open().startTestAccount(() => undefined)).ok).toBe(true);
+    expect(asked.filter((url) => url.includes("/accounts/"))).toEqual([]);
+  });
+
   it("says why when the faucet refuses every time", async () => {
     const { open, network } = setup();
     network.funded = false;

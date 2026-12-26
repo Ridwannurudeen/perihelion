@@ -5,7 +5,7 @@ import type { AppChain, Loan, Snapshot } from "./chain-types";
 import * as text from "./copy";
 import { Icon } from "./icons";
 import { MarketProvider, scrollToBalances, useMarket, type Tab } from "./market";
-import { accountUrl, LoanMap, OutLink, Press, TabLink, txUrl, waitingText } from "./parts";
+import { accountUrl, LoanMap, OutLink, Press, StillOnItsWay, TabLink, txUrl, waitingText } from "./parts";
 import { Back } from "./tabs/Back";
 import { Borrow } from "./tabs/Borrow";
 import { Issuer } from "./tabs/Issuer";
@@ -272,6 +272,7 @@ function Page({ tabs, drill, stale, retry }: { tabs: readonly Tab[]; drill: Reac
       {signedIn ? <AccountBar key={viewer.me} /> : <Welcome />}
       <Tabs tabs={tabs} />
       <NoticeBox />
+      {tab === "drill" ? null : <StillOnItsWay />}
       <div className="app-screen" key={tab}>
         <div className={hasLoan ? "app-said" : "app-title"}>
           <Heading>{title}</Heading>

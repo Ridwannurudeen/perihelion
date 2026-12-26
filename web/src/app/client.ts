@@ -195,7 +195,9 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
       const me = signer?.address ?? null;
       // A call left open by a closed page is looked up here. It never blocks the page.
       if (me) await sender.resume(me).catch(() => undefined);
-      return reader.read(me, invited);
+      const snapshot = await reader.read(me, invited);
+      const pending = me && sender.leftOpen(me);
+      return pending && pending.until > snapshot.now ? { ...snapshot, pending } : snapshot;
     },
 
     async history() {

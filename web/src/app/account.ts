@@ -2,7 +2,7 @@
 
 import { Account, Keypair, xdr } from "@stellar/stellar-sdk";
 import type { Server } from "@stellar/stellar-sdk/rpc";
-import { accountExistsOnHorizon, ensureVisitorFunded } from "../sandbox/fund";
+import { ensureVisitorFunded } from "../sandbox/fund";
 import type { StorageLike } from "../sandbox/keys";
 import type { AppMarket } from "./app-market";
 import type { Address } from "./chain-types";
@@ -67,7 +67,8 @@ export class Funding {
           network: market.network,
           fetchImpl,
           storage,
-          accountExists: (who) => accountExistsOnHorizon(market.horizonUrl, who, fetchImpl),
+          // Not Horizon: it answers 404 for a new account, which a browser logs as an error.
+          accountExists: exists,
         });
         if (outcome.status === "already" || outcome.status === "funded") return;
         if (attempt === FUNDING_TRIES) throw new Error(outcome.message);

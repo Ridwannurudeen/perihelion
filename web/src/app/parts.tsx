@@ -54,6 +54,16 @@ export function TabLink({ to, children }: { to: Tab; children: ReactNode }) {
   );
 }
 
+/** Said after a reload in the middle of a step, until the network has answered. */
+export function StillOnItsWay() {
+  const { snapshot, busy } = useMarket();
+  return snapshot.pending && !busy ? (
+    <p className="app-note" role="status">
+      <span className="app-spin" aria-hidden="true" /> {text.PENDING}
+    </p>
+  ) : null;
+}
+
 /* ----------------------------------------------------------------- press */
 
 export function waitingText(busy: Busy, wallet: boolean): string {

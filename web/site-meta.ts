@@ -59,7 +59,7 @@ function resolveOrigin(release: boolean): string | null {
   return parsed.origin;
 }
 
-const practiceApp = existsSync(new URL("./src/app/market.testnet.json", import.meta.url));
+const practiceApp = existsSync(new URL(`./src/app/market.${process.env.APP_MARKET || "testnet"}.json`, import.meta.url));
 
 /** What main.tsx loads for each page. Other addresses of /app open other pages from the same file. */
 const PAGE_MODULES: Record<Route, string[][]> = {

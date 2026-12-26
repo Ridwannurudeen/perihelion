@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  appMarketNetwork,
   buildReleaseMarker,
   deploymentFileOverride,
   localDeploymentForBuild,
@@ -310,5 +311,18 @@ describe("sandbox market files in a build", () => {
         /not a complete public testnet market/,
       );
     }
+  });
+});
+
+describe("the practice app's market in a build", () => {
+  it("is the public one unless a local build asks for the local one", () => {
+    expect(appMarketNetwork(undefined, false)).toBe("testnet");
+    expect(appMarketNetwork("testnet", true)).toBe("testnet");
+    expect(appMarketNetwork("local", false)).toBe("local");
+  });
+
+  it("never lets a public build carry the local one", () => {
+    expect(() => appMarketNetwork("local", true)).toThrow(/local build only/);
+    expect(() => appMarketNetwork("mainnet", false)).toThrow(/APP_MARKET/);
   });
 });

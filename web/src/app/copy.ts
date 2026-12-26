@@ -498,6 +498,10 @@ export const READ_FAILED =
 export const PART_STALE = "Part of this page could not be read just now and may be out of date. This page keeps trying.";
 export const READ_NEVER = "Stellar's test network is not answering, so there is nothing to show yet. This page keeps trying.";
 export const RETRY = "Try again now";
+export const PENDING =
+  "Your last step is still on its way. Its result shows here by itself, usually within 30 seconds.";
+export const PENDING_DONE = "Your last step went through.";
+export const PENDING_LOST = "Your last step did not go through, so nothing changed. You can press the button again.";
 export const OPEN_IN_EXPLORER = "Open on stellar.expert";
 export const NEW_WINDOW = "opens in a new tab";
 export const COPY_ADDRESS = "Copy the address";
