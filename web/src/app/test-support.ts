@@ -205,7 +205,7 @@ export class FakeNetwork {
   };
 
   /** Horizon: the latest ledger, and every transaction that landed. */
-  readonly fetchImpl = (async (input: string | URL | Request) => {
+  fetchImpl = (async (input: string | URL | Request) => {
     const url = String(input);
     if (url.includes("/ledgers?")) {
       return Response.json({
