@@ -91,6 +91,13 @@ describe("the forms", () => {
     expect(dollars(form.fee!)).toBe("0.16");
   });
 
+  it("offers a person the very fee the box shows", async () => {
+    const snapshot = await (await market()).me.read();
+    const form = borrowForm({ ...DEFAULT_BORROW, person: true }, snapshot, true);
+    expect(form.feeText).toBe("0.17");
+    expect(form.fee).toBe(1_700_000n);
+  });
+
   it("offers one press that puts a wrong amount right", async () => {
     const { me } = await market();
     const snapshot = await me.read();

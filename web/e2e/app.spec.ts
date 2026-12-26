@@ -272,6 +272,66 @@ test("a new visitor can start at once, before the network has answered", async (
   await expect(balance(page, "Test dollars")).toContainText("10,000.00", { timeout: 20_000 });
 });
 
+test("the message about a finished loan sits above that loan, also when another one is still open", async ({ page }) => {
+  await start(page, "/app?fake&tab=back");
+  await press(page, "Lock 1,000.00 test dollars");
+  await press(page, "Let our program borrow");
+  await page.evaluate(() =>
+    window.perihelionFake!.edit((state) => {
+      const [mine] = state.loans;
+      state.loans.push({ ...mine!, escrow: `C${"B".repeat(55)}` });
+    }),
+  );
+  await page.reload();
+  await expect(main(page).getByRole("article")).toHaveCount(2);
+  await press(page, "Have our program repay");
+  await expect(notice(page)).toBeVisible();
+  await expect(loan(page).getByRole("heading").first()).toHaveText("The loan is repaid");
+});
+
+test("a change of balance is said once and is gone on the next tab", async ({ page }) => {
+  await start(page, "/app?fake&tab=lend");
+  await press(page, /^Lend /);
+  await expect(balance(page, "Lent")).toContainText("+");
+  await tab(page, "My positions");
+  await expect(balance(page, "Lent")).toContainText("1,000.00");
+  await expect(balance(page, "Lent")).not.toContainText("+");
+});
+
+test("two due loans show at first, and the rest on one press", async ({ page }) => {
+  await start(page);
+  await press(page, /^Borrow 800/);
+  await page.evaluate(() =>
+    window.perihelionFake!.edit((state) => {
+      const [mine] = state.loans;
+      state.loans = [..."BCDEF"].map((letter) => ({
+        ...mine!,
+        escrow: `C${letter.repeat(55)}`,
+        borrower: `G${letter.repeat(55)}`,
+      }));
+      state.ahead += 100_000;
+    }),
+  );
+  await tab(page, "Back a loan");
+  await page.reload();
+  const due = main(page).getByRole("region", { name: "Past due: anyone may close these" });
+  await expect(due.getByRole("article")).toHaveCount(2);
+  await due.getByRole("button", { name: "Show 3 more" }).click();
+  await expect(due.getByRole("article")).toHaveCount(5);
+});
+
+test("a copy that the browser refuses says so", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: () => Promise.reject(new Error("refused")) },
+    });
+  });
+  await start(page);
+  await main(page).getByText("Account", { exact: false }).first().click();
+  await main(page).getByRole("button", { name: "Copy the address" }).click();
+  await expect(main(page).getByRole("button", { name: "Copy it by hand" })).toBeVisible();
+});
+
 test("a wrong amount is put right with one press", async ({ page }) => {
   await start(page);
   await main(page).getByRole("textbox", { name: "You borrow" }).fill("9000");

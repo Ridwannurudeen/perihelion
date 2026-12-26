@@ -116,7 +116,9 @@ export function borrowForm(
   const needed = loan === null ? null : centsUp((loan * 10n + 7n) / 8n);
   const parsedShares = input.shares === null ? null : parseUnits(input.shares);
   const shares = parsedShares === null ? needed : parsedShares.ok ? parsedShares.value : null;
-  const suggested = shares === null ? null : programFee(shares, input.term);
+  const atLeast = shares === null ? null : programFee(shares, input.term);
+  // What a person is offered is what the box says, so it is a whole cent.
+  const suggested = atLeast !== null && input.person ? centsUp(atLeast) : atLeast;
   const parsedFee = input.fee === null ? null : parseUnits(input.fee);
   const fee = !input.person || parsedFee === null ? suggested : parsedFee.ok ? parsedFee.value : null;
   const maxShares = cents(held.shares);
@@ -186,7 +188,7 @@ export function borrowForm(
     shares,
     fee,
     sharesText: input.shares ?? (shares === null ? "" : typed(shares)),
-    feeText: input.fee ?? (suggested === null ? "" : typed(centsUp(suggested))),
+    feeText: input.fee ?? (suggested === null ? "" : typed(suggested)),
     maxLoan,
     maxShares,
     problem: broke

@@ -205,6 +205,72 @@ describe("across a reload", () => {
     expect(network.offers).toHaveLength(offered);
   });
 
+  /** A press whose page closed after saving the envelope and before the network had it. */
+  async function cutOff() {
+    const { signer, borrow, network, make } = setup();
+    const { get } = network.transport;
+    const closed = () => {
+      throw new Error("the page was closed");
+    };
+    network.reply = closed;
+    network.transport.get = closed;
+    await make().run(signer, borrow());
+    network.transport.get = get;
+    network.reply = () => null;
+    const offer = network.offers[0]!;
+    network.now = offer.maxTime - 20;
+    network.offers.length = 0;
+    return { me: signer.address, network, offer, next: make() };
+  }
+
+  it("offers the same envelope again when the reload cut it off before the network had it", async () => {
+    const { me, network, offer, next } = await cutOff();
+    await next.resume(me);
+    await next.resume(me);
+    expect(network.done).toEqual([offer.hash]);
+    expect(next.sent(me)).toMatchObject([{ hash: offer.hash }]);
+    expect(next.leftOpen(me)).toBeNull();
+  });
+
+  it.each(["DUPLICATE", "TRY_AGAIN_LATER"] as const)(
+    "keeps waiting when the network answers %s to an envelope offered again",
+    async (status) => {
+      const { me, network, offer, next } = await cutOff();
+      network.reply = () => ({ status });
+      await next.resume(me);
+      await next.resume(me);
+      expect(new Set(network.offers.map(({ hash }) => hash))).toEqual(new Set([offer.hash]));
+      expect(next.leftOpen(me)?.hash).toBe(offer.hash);
+      expect(next.sent(me)).toEqual([]);
+      network.land(offer);
+      await next.resume(me);
+      expect(next.sent(me)).toMatchObject([{ hash: offer.hash }]);
+    },
+  );
+
+  it("offers a turned down envelope no more, and still finds it if it had landed", async () => {
+    const { me, network, offer, next } = await cutOff();
+    network.reply = () => ({ status: "ERROR", code: "txBadSeq" });
+    await next.resume(me);
+    await next.resume(me);
+    expect(network.offers).toHaveLength(1);
+    expect(next.leftOpen(me)).toEqual({ hash: offer.hash, until: offer.maxTime + 10 });
+    network.land(offer);
+    await next.resume(me);
+    expect(next.sent(me)).toMatchObject([{ hash: offer.hash }]);
+  });
+
+  it("finds the names that this browser saved for another market, for this account alone", async () => {
+    const { signer, borrow, storage, make } = setup();
+    const drill = make({ scope: "testnet.drill" });
+    const { hash } = (await drill.run(signer, borrow())) as { hash: string };
+    storage.setItem("perihelion.app.v1.broken.sent." + signer.address, "not a list");
+    const { label } = drill.sent(signer.address)[0]!;
+    expect(make().namesElsewhere(signer.address)).toEqual(new Map([[hash, label]]));
+    expect(drill.namesElsewhere(signer.address)).toEqual(new Map());
+    expect(make().namesElsewhere(accountId(9))).toEqual(new Map());
+  });
+
   it("names the call a closed page left open until its result is known", async () => {
     const { signer, borrow, network, make } = setup();
     const { get } = network.transport;

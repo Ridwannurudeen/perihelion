@@ -38,7 +38,7 @@ export interface DrillChain extends AppChain {
 export const LABELS = {
   move: { falls: "Lowered the price", stops: "Stopped the price" },
   auction: { falls: "Started Blend's auction", stops: "Tried Blend's auction" },
-  close: "Closed the loan in the drill",
+  close: "Closed the loan",
 } as const;
 
 export async function openTestLoan(chain: AppChain, shares: bigint): Promise<Result<Address>> {

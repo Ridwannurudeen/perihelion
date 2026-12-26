@@ -5,7 +5,7 @@ import type { AppChain, Loan, Snapshot } from "./chain-types";
 import * as text from "./copy";
 import { Icon } from "./icons";
 import { MarketProvider, scrollToBalances, useMarket, type Tab } from "./market";
-import { accountUrl, LoanMap, OutLink, Press, StillOnItsWay, TabLink, txUrl, waitingText } from "./parts";
+import { accountUrl, CopyButton, LoanMap, OutLink, Press, StillOnItsWay, TabLink, txUrl, waitingText } from "./parts";
 import { Back } from "./tabs/Back";
 import { Borrow } from "./tabs/Borrow";
 import { Issuer } from "./tabs/Issuer";
@@ -63,13 +63,14 @@ function Balance({
   /** Leave it out while it is zero and nothing has just happened to it. */
   spare?: boolean;
 }) {
-  const { busy } = useMarket();
+  const { busy, tab } = useMarket();
   const last = useRef(raw);
   const [change, setChange] = useState(0n);
   const step = busy?.key;
   useEffect(() => {
     if (step) setChange(0n);
   }, [step]);
+  useEffect(() => setChange(0n), [tab]);
   useEffect(() => {
     const difference = raw - last.current;
     last.current = raw;
@@ -93,7 +94,6 @@ function Balance({
 function AccountBar() {
   const { chain, run, snapshot, forget } = useMarket();
   const [sure, setSure] = useState(false);
-  const [copied, setCopied] = useState(false);
   const account = snapshot.account!;
   const wallet = chain.kind === "freighter";
   const topUp = () => void run("faucet", () => chain.faucet(), text.GOT_MONEY);
@@ -123,13 +123,9 @@ function AccountBar() {
                   {text.TOP_UP}
                 </Press>
               ) : null}
-              <button
-                type="button"
-                className="app-press app-press-small"
-                onClick={() => void navigator.clipboard.writeText(account.address).then(() => setCopied(true))}
-              >
-                {copied ? text.ask.copied : text.COPY_ADDRESS}
-              </button>
+              <CopyButton what={account.address} kind="small">
+                {text.COPY_ADDRESS}
+              </CopyButton>
               <OutLink href={accountUrl(account.address)}>{text.OPEN_IN_EXPLORER}</OutLink>
             </div>
             <p>{wallet ? text.FREIGHTER_NOTE : text.TEST_ACCOUNT_NOTE}</p>

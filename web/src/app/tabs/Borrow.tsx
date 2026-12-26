@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Ask, Loan } from "../chain-types";
 import * as text from "../copy";
 import { askLink, useMarket } from "../market";
-import { AmountField, Choice, FormPress, LoanView, Press, Rows } from "../parts";
+import { AmountField, Choice, CopyButton, FormPress, LoanView, Press, Rows } from "../parts";
 import {
   againTerms,
   askIsBack,
@@ -44,7 +44,6 @@ function HowItEnds({ form }: { form: BorrowForm }) {
 function AskCard({ ask }: { ask: Ask }) {
   const { chain, run, snapshot, viewer } = useMarket();
   const back = askIsBack(ask, snapshot);
-  const [copied, setCopied] = useState(false);
   const link = askLink(location.origin, location.search, ask.borrower);
   return (
     <article className="app-card" aria-labelledby="my-ask">
@@ -66,13 +65,9 @@ function AskCard({ ask }: { ask: Ask }) {
       />
       <p>{text.ask.share}</p>
       <div className="app-actions">
-        <button
-          type="button"
-          className="app-press app-press-main"
-          onClick={() => void navigator.clipboard.writeText(link).then(() => setCopied(true))}
-        >
-          {copied ? text.ask.copied : text.ask.copy}
-        </button>
+        <CopyButton what={link} kind="main">
+          {text.ask.copy}
+        </CopyButton>
         <Press id="cancelAsk" onPress={() => void run("cancelAsk", () => chain.cancelAsk(), text.done.cancelAsk)}>
           {text.ask.cancel}
         </Press>
@@ -109,9 +104,7 @@ export function Borrow() {
 
   return (
     <>
-      {stage.live.map((loan) => (
-        <LoanView key={loan.escrow} loan={loan} />
-      ))}
+      {/* The newest loan's ending comes first, so that the message above it is about that loan. */}
       {stage.last && !stage.ask ? (
         <LoanView
           loan={stage.last}
@@ -133,6 +126,9 @@ export function Borrow() {
           }
         />
       ) : null}
+      {stage.live.map((loan) => (
+        <LoanView key={loan.escrow} loan={loan} />
+      ))}
       {stage.ask ? <AskCard ask={stage.ask} /> : null}
       {busyElsewhere && !more ? (
         stage.last ? null : (

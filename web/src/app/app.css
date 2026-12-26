@@ -457,7 +457,8 @@ body:has(.app) .mast {
 
 .app-card h2,
 .app-side h2,
-.app-list h2 {
+.app-list h2,
+.app-due h2 {
   font-size: 1.3rem;
   line-height: 1.2;
 }
@@ -467,6 +468,18 @@ body:has(.app) .mast {
   gap: 14px;
   align-content: start;
   max-width: 520px;
+}
+
+.app-due {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  margin-top: 28px;
+}
+
+.app-due > .app-card {
+  width: 100%;
+  margin: 8px 0 0;
 }
 
 @media (min-width: 961px) {
@@ -1323,14 +1336,18 @@ body:has(.app) .mast {
 
 .app-line-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px 12px;
+  gap: 8px;
   padding-block: 10px;
+}
+
+.app-line-head > :not(:first-child) {
+  flex: none;
 }
 
 .app-line-head > :first-child {
   display: grid;
+  min-width: 0;
   margin-right: auto;
 }
 

@@ -5,6 +5,9 @@ import { useMarket } from "../market";
 import { AmountField, Choice, FormPress, LoanView, Press, Rows } from "../parts";
 import { backForm, backStage, dollars, money, nameOf, shareCount, termLabel, typed } from "../view";
 
+/** Each due loan is a card of its own, and a busy day can leave thirty. */
+const DUE_SHOWN = 2;
+
 function AskRow({ ask, invited }: { ask: Ask; invited: boolean }) {
   const { chain, run, viewer, signedIn, start } = useMarket();
   const mine = ask.borrower === viewer.me;
@@ -43,6 +46,7 @@ export function Back() {
   const [amount, setAmount] = useState("1,000");
   const [term, setTerm] = useState(300);
   const [more, setMore] = useState(false);
+  const [allDue, setAllDue] = useState(false);
   const stage = backStage(snapshot, putAway);
   const form = backForm(amount, term, snapshot, signedIn);
   const asks = [...stage.asks].sort((a, b) => Number(b.borrower === invited) - Number(a.borrower === invited));
@@ -63,9 +67,6 @@ export function Back() {
 
   return (
     <>
-      {stage.live.map((loan) => (
-        <LoanView key={loan.escrow} loan={loan} />
-      ))}
       {stage.last ? (
         <LoanView
           loan={stage.last}
@@ -76,6 +77,9 @@ export function Back() {
           }
         />
       ) : null}
+      {stage.live.map((loan) => (
+        <LoanView key={loan.escrow} loan={loan} />
+      ))}
       {inviteGone ? <p className="app-note">{text.back.gone}</p> : null}
       {formAway && asks.length === 0 ? (
         <p>
@@ -156,12 +160,17 @@ export function Back() {
       </div>
       )}
       {stage.due.length > 0 ? (
-        <section aria-labelledby="due-loans">
+        <section className="app-due" aria-labelledby="due-loans">
           <h2 id="due-loans">{text.back.dueList}</h2>
           <p>{text.back.dueNote}</p>
-          {stage.due.map((loan) => (
+          {(allDue ? stage.due : stage.due.slice(0, DUE_SHOWN)).map((loan) => (
             <LoanView key={loan.escrow} loan={loan} />
           ))}
+          {!allDue && stage.due.length > DUE_SHOWN ? (
+            <button type="button" className="app-press app-press-plain" onClick={() => setAllDue(true)}>
+              {text.back.dueMore(stage.due.length - DUE_SHOWN)}
+            </button>
+          ) : null}
         </section>
       ) : null}
     </>

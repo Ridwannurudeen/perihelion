@@ -213,7 +213,7 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
     async history() {
       const me = signer?.address;
       return me
-        ? readHistory({ market, address: me, sent: sender.sent(me), fetchImpl })
+        ? readHistory({ market, address: me, sent: sender.sent(me), elsewhere: sender.namesElsewhere(me), fetchImpl })
         : [];
     },
 

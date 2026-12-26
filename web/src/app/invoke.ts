@@ -192,6 +192,8 @@ export class Sender {
   /** The newest ledger that holds one of our calls; a read from before it is old. */
   confirmedLedger = 0;
   readonly listeners = new Set<(progress: Progress) => void>();
+  /** Envelopes the network turned down. Their hash may still be found, but sending them again is no use. */
+  private readonly turnedDown = new Set<string>();
 
   constructor(deps: SenderDeps) {
     this.deps = deps;
@@ -209,9 +211,10 @@ export class Sender {
   }
 
   /**
-   * After a reload: look the saved call up once, without sending anything. One
-   * that is not found stays saved, because the next press needs its place in
-   * the sequence to be sure that nothing is carried out twice.
+   * After a reload: look the saved call up once. The reload may have cut it off
+   * before it reached the network, so the same signed envelope is offered again
+   * while it is valid; it can land only once. One that is not found stays saved,
+   * because the next press needs its place in the sequence.
    */
   async resume(address: Address): Promise<void> {
     if (this.queues.has(address)) return;
@@ -222,6 +225,8 @@ export class Sender {
       this.confirmed(address, record, found.ledger ?? 0, null);
     } else if (found.status === "FAILED") {
       this.clear(address, record.hash);
+    } else if (!this.turnedDown.has(record.hash) && !(await this.isOver(record))) {
+      await this.offerAgain(record);
     }
   }
 
@@ -275,6 +280,24 @@ export class Sender {
     };
     mine.then(done, done);
     return mine;
+  }
+
+  /** Names of this account's calls on this site's other market, the auction drill. */
+  namesElsewhere(address: Address): Map<string, string> {
+    const { storage } = this.deps;
+    const names = new Map<string, string>();
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (!key?.startsWith(APP_STORAGE_PREFIX) || !key.endsWith(`.sent.${address}`)) continue;
+      if (key === this.sentKey(address)) continue;
+      try {
+        for (const { hash, label } of JSON.parse(storage.getItem(key)!) as HistoryEntry[])
+          if (label) names.set(hash, label);
+      } catch {
+        // Not a list of ours. Those rows keep their plain name.
+      }
+    }
+    return names;
   }
 
   private confirmed(
@@ -603,7 +626,8 @@ export class Sender {
    */
   private async offerAgain(record: SignedTransactionRecord): Promise<void> {
     try {
-      await this.deps.transport.send(record.xdr);
+      const { status } = await this.deps.transport.send(record.xdr);
+      if (status === "ERROR") this.turnedDown.add(record.hash);
     } catch {
       // The next look at the hash decides.
     }
