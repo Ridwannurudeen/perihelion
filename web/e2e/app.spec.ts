@@ -194,12 +194,14 @@ test("two people in two browsers meet through a link", async ({ browser }) => {
   await buyer.context().close();
 });
 
-test("a buyer takes the cash back, and one press asks again", async ({ browser }) => {
+test("a buyer takes the cash back: the ask is open again, and one press renews it later", async ({ browser }) => {
   const { borrower, buyer } = await twoPeople(browser);
   await press(buyer, "Take my cash back");
   await expect(balance(buyer, "Test dollars")).toContainText("10,000.00");
-  await expect(main(borrower).getByRole("heading", { name: "The buyer took the cash back" })).toBeVisible();
+  await expect(main(borrower)).toContainText("took it back before you borrowed. Your ask is open again.");
+  await advance(borrower, 3_700);
   await borrower.reload();
+  await expect(main(borrower).getByRole("heading", { name: "The buyer took the cash back" })).toBeVisible();
   await press(borrower, "Ask again");
   await expect(main(borrower).getByRole("heading", { name: "Your ask is posted" })).toBeVisible();
   await press(borrower, "Take the ask down");

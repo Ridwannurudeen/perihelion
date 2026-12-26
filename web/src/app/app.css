@@ -1043,8 +1043,7 @@ body:has(.app) .mast {
 }
 
 /* The crystal's lines stop before they reach any words. */
-.app-map[data-cold] :is(.app-map-who, .app-flow span, .app-vault > p) {
-  width: fit-content;
+.app-map[data-cold] .app-vault > p {
   background: #12365f;
   box-shadow: 0 0 5px 5px #12365f;
 }

@@ -4,6 +4,7 @@ import { createFakeChain, fakeControl, memoryStore } from "./fake-chain";
 import {
   DEFAULT_BORROW,
   againTerms,
+  askIsBack,
   backForm,
   backStage,
   borrowForm,
@@ -17,6 +18,7 @@ import {
   loanCard,
   mapOf,
   poolUse,
+  programFee,
   takeOutForm,
   termLabel,
   tidied,
@@ -77,6 +79,7 @@ describe("numbers", () => {
     expect(clockTime(1_766_750_400, 1_766_750_000, "UTC")).toBe("12:00");
     expect(clockTime(1_766_836_800, 1_766_750_000, "UTC")).toBe("27 Dec, 12:00");
     expect(termLabel(300)).toBe("5 minutes");
+    expect(dollars(programFee(10n * U, 300))).toBe("0.01");
   });
 });
 
@@ -206,7 +209,7 @@ describe("a loan between two people", () => {
     must(await me.ask(1_000n * U, 800n * U, 3_600, U));
     const asked = await me.read();
     expect(borrowStage(asked, none).ask?.fee).toBe(U);
-    must(await them.back(asked.account!.address));
+    must(await them.back(asked.asks[0]!));
 
     const ready = await seen(me);
     expect(buttons(ready.card)).toEqual(["draw", null]);
@@ -234,24 +237,36 @@ describe("a loan between two people", () => {
     expect(backStage(done.snapshot, none)).toMatchObject({ live: [], last: { escrow: done.loan.escrow } });
   });
 
-  it("offers the same terms again after the buyer takes the cash back", async () => {
-    const { me, them } = await market();
+  it("opens the ask again after the buyer takes the cash back, and later offers the same terms", async () => {
+    const { control, me, them } = await market();
     must(await me.ask(1_000n * U, 800n * U, 3_600, U));
-    must(await them.back((await me.read()).account!.address));
+    must(await them.back((await me.read()).asks[0]!));
     must(await them.cancelBacking(await newest(them)));
+    const back = await me.read();
+    expect(askIsBack(borrowStage(back, none).ask!, back)).toMatch(/took it back/);
+    await control.advance(3_700);
     const { snapshot, card, loan } = await seen(me);
     expect(card.title).toBe("The buyer took the cash back");
     expect(borrowStage(snapshot, none)).toMatchObject({ ask: null, live: [], last: { escrow: loan.escrow } });
     expect(againTerms(loan)).toEqual({ shares: 1_000n * U, loan: 800n * U, term: 3_600, fee: U });
+    // The due time is counted from a clock a little off the buyer's, so the term is one that the form offers.
+    expect(againTerms({ ...loan, maturity: loan.drawBy + 3_650 }).term).toBe(3_600);
+    expect(againTerms({ ...loan, maturity: loan.drawBy + 3_590 }).term).toBe(300);
     const { shares, loan: amount, term, fee } = againTerms(loan);
     must(await me.ask(shares, amount, term, fee));
+    // A new ask is not the one that came back.
+    const fresh = await me.read();
+    expect(askIsBack(borrowStage(fresh, none).ask!, fresh)).toBeNull();
   });
 
   it("lets the 10 minutes pass", async () => {
     const { control, me, them } = await market();
     must(await me.ask(1_000n * U, 800n * U, 3_600, U));
-    must(await them.back((await me.read()).account!.address));
+    must(await them.back((await me.read()).asks[0]!));
     await control.advance(660);
+    const open = await me.read();
+    expect(askIsBack(borrowStage(open, none).ask!, open)).toMatch(/10 minutes passed/);
+    await control.advance(3_600);
     const mine = await seen(me);
     expect(mine.card.title).toBe("You did not borrow in time");
     expect(borrowStage(mine.snapshot, none).live).toEqual([]);
@@ -309,6 +324,24 @@ it("leads with the buyer's own loss, not with the lenders", async () => {
   expect(card.title).toMatch(/^You lost 7\d\d\.\d\d test dollars$|^You lost 80\d\.\d\d test dollars$/);
   expect(card.badge.tone).toBe("plain");
   expect(map.buyer.line).toMatch(/^lost /);
+});
+
+it("tells a borrower when newer asks pushed theirs off the public list", async () => {
+  const { control, me, them } = await market();
+  must(await me.ask(1_000n * U, 800n * U, 3_600, U));
+  const mine = (await me.read()).asks[0]!;
+  expect(mine.unlisted).toBeUndefined();
+  await control.edit((state) => {
+    for (let other = 0; other < 50; other += 1) {
+      state.asks.push({ ...mine, borrower: `G${other}` });
+      state.accounts[`G${other}`] = { ...state.accounts[mine.borrower]! };
+    }
+  });
+  expect(borrowStage(await me.read(), none).ask?.unlisted).toBe(true);
+  expect((await them.read()).asks).toHaveLength(50);
+  // The link still leads to it for the borrower's friend.
+  expect((await them.read(mine.borrower)).asks).toHaveLength(51);
+  must(await them.back(mine));
 });
 
 it("says what a deposit would earn", () => {
