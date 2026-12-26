@@ -812,12 +812,17 @@
   border-color: var(--sb-rule-strong);
 }
 
+.borrow-grid[data-state="frozen"] .borrow-ticket {
+  border-color: #c58b25;
+  background: #fffbf2;
+}
+
 .borrow-ticket-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 32px;
+  min-height: 1.8rem;
 }
 
 .borrow .borrow-ticket-head h2 {
@@ -860,7 +865,7 @@
   text-align: right;
 }
 
-.borrow-button {
+.borrow .borrow-button {
   width: 100%;
   min-height: 52px;
   font-size: 1.05rem;
@@ -916,11 +921,16 @@
   counter-reset: borrow-step;
 }
 
-.borrow-steps li {
+.borrow .borrow-steps li {
   display: grid;
   grid-template-columns: 1.6rem minmax(0, 1fr);
+  padding: 0;
+  margin: 0;
+  border: 0;
   color: var(--sb-ink-soft);
   font-size: 1.05rem;
+  font-weight: 400;
+  text-wrap: pretty;
   counter-increment: borrow-step;
 }
 
@@ -1059,5 +1069,12 @@
 
   .borrow-next {
     gap: 10px;
+  }
+}
+
+/* These two headings already say what the badge says, and must stay on one line. */
+@media (max-width: 480px) {
+  .borrow-ticket-head > :is(.borrow-badge-taken, .loan-badge-idle) {
+    display: none;
   }
 }
