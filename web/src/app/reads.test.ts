@@ -323,6 +323,31 @@ describe("one picture of the market", () => {
     expect(view.stale).toEqual(["recent"]);
   });
 
+  it("asks for a loan's entries until it is over, and not after", async () => {
+    const asked: number[] = [];
+    const closed = new Ledger()
+      .quote(loan.quote, QuoteStatus.Drawn)
+      .escrow(loan.escrow, EscrowStatus.Settled)
+      .balance(cash, loan.quote, 3n);
+    const market = reader(
+      ledger,
+      {
+        recent: () => seenAt([loan]),
+        entries: (keys) => {
+          asked.push(keys.length);
+          return seenAt(closed.entries);
+        },
+      },
+      ended({ ending: "repaid", paid: 9n }),
+    );
+    expect((await market.read(null)).recent).toMatchObject([{ backerCash: 3n }]);
+    closed.balance(cash, loan.quote, 0n);
+    const last = await market.read(null);
+    expect(last.recent).toMatchObject([{ state: "closed", ending: "repaid", backerCash: 0n }]);
+    expect((await market.read(null)).recent).toEqual(last.recent);
+    expect(asked).toEqual([7, 7]);
+  });
+
   it("throws only when nothing at all could be read", async () => {
     const offline = async () => {
       throw new Error("offline");

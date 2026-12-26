@@ -280,6 +280,16 @@ export function loanFrom(
   };
 }
 
+/** Ended, read, and with nothing left to collect: this loan never looks different again. */
+function isOver(loan: Loan): boolean {
+  return (
+    loan.state === "cancelled" ||
+    (loan.state === "closed" &&
+      loan.ending !== null &&
+      loan.borrowerShares + loan.backerCash + loan.backerShares === 0n)
+  );
+}
+
 function askFrom(ask: DeskAsk): Ask {
   return {
     borrower: ask.borrower,
@@ -308,6 +318,8 @@ export class MarketReader {
   private last: Snapshot | null = null;
   private refs = new Map<Address, LoanRef[]>();
   private recentRefs: LoanRef[] | null = null;
+  /** Loans that are over. Their entries are not asked for again. */
+  private readonly over = new Map<Address, Loan>();
 
   constructor(options: {
     port: ChainPort;
@@ -396,10 +408,11 @@ export class MarketReader {
     const accountKeys = me
       ? [trustlineKey(me, cash), trustlineKey(me, share), positionsKey(pool, me)]
       : [];
+    const changing = [...mineList, ...recentList].filter(({ escrow }) => !this.over.has(escrow));
     const keys = new Map<string, xdr.LedgerKey>();
     for (const key of [
       ...accountKeys,
-      ...[...mineList, ...recentList].flatMap((ref) => loanKeys(ref, this.market)),
+      ...changing.flatMap((ref) => loanKeys(ref, this.market)),
     ]) {
       keys.set(key.toXDR("base64"), key);
     }
@@ -413,7 +426,7 @@ export class MarketReader {
     if (failedOutright && !this.last) throw failures[0];
 
     const time = now ?? this.last?.now ?? Math.floor(Date.now() / 1000);
-    if (entries) await this.learnClosings([...mineList, ...recentList], entries, time);
+    if (entries) await this.learnClosings(changing, entries, time);
 
     const before = this.last?.account?.address === (me ?? undefined) ? this.last : null;
     const known = new Map<Address, Loan>();
@@ -422,9 +435,13 @@ export class MarketReader {
     }
     const loans = (refs: LoanRef[], name: "mine" | "recent") =>
       refs.flatMap((ref) => {
+        const over = this.over.get(ref.escrow);
+        if (over) return [over];
         if (entries) {
           try {
-            return [loanFrom(ref, entries, reserve, this.market, this.closings)];
+            const loan = loanFrom(ref, entries, reserve, this.market, this.closings);
+            if (isOver(loan)) this.over.set(ref.escrow, loan);
+            return [loan];
           } catch {
             stale.add(name);
           }
