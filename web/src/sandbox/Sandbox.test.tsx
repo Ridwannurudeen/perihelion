@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest";
 import Sandbox, { formatDollars, yesNo } from "./Sandbox";
+import * as borrowerCopy from "./borrower-copy";
 import * as copy from "./copy";
 import { networkName } from "./copy";
 
 function allCopyStrings(): string[] {
   const values: string[] = [];
-  for (const [name, value] of Object.entries(copy)) {
+  for (const [name, value] of [
+    ...Object.entries(copy),
+    ...Object.entries(borrowerCopy),
+  ]) {
     if (name === "FORBIDDEN_PHRASES") continue;
     if (typeof value === "string") values.push(value);
-    if (Array.isArray(value)) {
-      for (const item of value) if (typeof item === "string") values.push(item);
-    }
+    else if (typeof value === "object") values.push(...Object.values(value));
   }
   return values;
 }
