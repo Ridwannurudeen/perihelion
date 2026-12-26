@@ -144,7 +144,7 @@ describe("loan evidence screen", () => {
   it("opens the borrow page from the header when the practice market is built", () => {
     vi.stubGlobal("__SANDBOX_AVAILABLE__", true);
     const html = render(fixture, null);
-    expect(html).toContain('href="/app">Borrow test dollars</a>');
+    expect(html).toContain('href="/app">Open app</a>');
     expect(html).not.toContain("Loan console");
   });
 

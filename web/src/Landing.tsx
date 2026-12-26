@@ -248,7 +248,7 @@ export default function Landing({
             {sandboxReady ? (
               <>
                 <a className="launch" href="/app">
-                  Borrow test dollars
+                  Open app
                 </a>
                 <a className="trace-link" href={sandboxPath()}>
                   Play the issuer

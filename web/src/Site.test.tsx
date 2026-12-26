@@ -76,7 +76,7 @@ describe("marketing skip link", () => {
       }),
     );
     expect(shown).toContain('href="/try"');
-    expect(shown).toContain('<a class="launch" href="/app">Borrow test dollars</a>');
+    expect(shown).toContain('<a class="launch" href="/app">Open app</a>');
     expect(shown).toContain('<a href="/app">Borrow</a>');
     const menu = shown.match(/<div id="menu"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
     expect(menu).not.toContain('href="/try"');
@@ -92,7 +92,7 @@ describe("marketing skip link", () => {
         children: createElement("main", { id: "content" }, "Sandbox"),
       }),
     );
-    expect(html).toContain('<a class="launch" href="/app">Borrow test dollars</a>');
+    expect(html).toContain('<a class="launch" href="/app">Open app</a>');
     expect(html).toContain('<a href="/try" aria-current="page">Try it</a>');
     expect(html).not.toContain('class="reader"');
     expect((html.match(/id="content"/g) ?? []).length).toBe(1);
@@ -113,6 +113,6 @@ describe("marketing skip link", () => {
     expect(html).toContain('<a href="/app?network=testnet">Loan console</a>');
     expect(html).not.toContain('class="reader"');
     expect((html.match(/id="content"/g) ?? []).length).toBe(1);
-    expect(site("/docs")).toContain('<a class="launch" href="/try">Try to stop a loan</a>');
+    expect(site("/docs")).toContain('<a class="launch" href="/app">Open app</a>');
   });
 });

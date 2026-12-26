@@ -491,11 +491,11 @@ test("on a phone the button and both loans fit on the first screen", async ({ pa
 
 test("the home page opens the borrow page from its header and its first button, and the sandbox from the second", async ({ page }) => {
   await page.goto("/");
-  await page.locator("header").getByRole("link", { name: "Borrow test dollars" }).click();
+  await page.locator("header").getByRole("link", { name: "Open app" }).click();
   await expect(page).toHaveURL(/\/app$/);
   await expect(page.getByRole("button", { name: "Borrow 800 test dollars" })).toBeVisible();
   await page.goto("/");
-  await page.locator("main").getByRole("link", { name: "Borrow test dollars" }).click();
+  await page.locator("main").getByRole("link", { name: "Open app" }).click();
   await expect(page).toHaveURL(/\/app$/);
   await page.goto("/");
   await page.locator("main").getByRole("link", { name: "Play the issuer" }).click();

@@ -165,8 +165,8 @@ export function Site({
   const launch =
     sandbox && route === "/app"
       ? null
-      : sandbox && (route === "/" || route === "/try")
-        ? { href: "/app", label: "Borrow test dollars" }
+      : sandbox
+        ? { href: "/app", label: "Open app" }
         : main;
   const menuLinks = links.filter(({ href }) => href !== main.href).slice(0, 6);
   const current = (href: string) => route === href;
