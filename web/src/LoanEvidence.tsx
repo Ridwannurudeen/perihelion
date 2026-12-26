@@ -998,7 +998,7 @@ export default function LoanEvidencePage({
             Docs
           </a>
           <a className="btn btn-small btn-header" href="/app">
-            {sandboxAvailable() ? "Borrow test dollars" : "Loan console"}
+            {sandboxAvailable() ? "Open app" : "Loan console"}
           </a>
         </div>
       </div>

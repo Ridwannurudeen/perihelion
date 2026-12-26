@@ -139,7 +139,7 @@ describe("landing links", () => {
       renderToStaticMarkup(createElement(Landing, { evidence: null, sandbox: true })),
     );
     expect((shown.match(/<a /g) ?? []).length).toBe(2);
-    expect(shown).toContain('<a class="launch" href="/app">Borrow test dollars</a>');
+    expect(shown).toContain('<a class="launch" href="/app">Open app</a>');
     expect(shown).toContain('href="/try">Play the issuer</a>');
     expect(
       renderToStaticMarkup(createElement(Landing, { evidence: null, sandbox: true })),
