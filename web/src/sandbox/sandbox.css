@@ -1158,6 +1158,42 @@
   padding: 8px 16px;
 }
 
+/* Two equal columns while the right one is too narrow for full-size boxes. */
+@media (min-width: 901px) and (max-width: 1279px) {
+  .borrow-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 620px), (min-width: 901px) and (max-width: 1279px) {
+  .borrow-parties {
+    gap: 16px;
+  }
+
+  .borrow-parties > div {
+    padding: 10px 8px;
+  }
+
+  .borrow-parties strong {
+    font-size: 1.05rem;
+  }
+
+  .borrow-parties dd {
+    font-size: 0.8rem;
+  }
+
+  .borrow-parties[data-paid-by] > div[data-tone="paid"]::before {
+    left: -16px;
+    width: 16px;
+    font-size: 1.05rem;
+  }
+
+  .borrow-parties[data-paid-by="buyer"] > div[data-tone="paid"]::before {
+    right: -16px;
+    left: auto;
+  }
+}
+
 @media (max-width: 900px) {
   .borrow-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -1249,31 +1285,14 @@
     width: 1.4rem;
     height: 1.4rem;
   }
+}
 
-  .borrow-parties {
-    gap: 16px;
-  }
-
+@media (max-width: 360px) {
   .borrow-parties > div {
-    padding: 10px 8px;
+    padding: 10px 4px;
   }
 
   .borrow-parties strong {
-    font-size: 1.05rem;
-  }
-
-  .borrow-parties dd {
-    font-size: 0.8rem;
-  }
-
-  .borrow-parties[data-paid-by] > div[data-tone="paid"]::before {
-    left: -16px;
-    width: 16px;
-    font-size: 1.05rem;
-  }
-
-  .borrow-parties[data-paid-by="buyer"] > div[data-tone="paid"]::before {
-    right: -16px;
-    left: auto;
+    font-size: 0.9rem;
   }
 }

@@ -8,7 +8,7 @@ We call that dealer the buyer: if the loan is not repaid, it can take the shares
 
 **Try it, no wallet needed:** [borrow 800 test dollars](https://perihelion.gudman.xyz/app), or [play the issuer and try to stop a loan](https://perihelion.gudman.xyz/try).
 
-<img src="docs/images/frozen-loan.png" width="680" alt="The borrow page after a freeze. Left: a loan of 800 test dollars against 1,000 frozen shares, with 1,000 test dollars locked by a buyer and a button to repay. Right: nobody can sell the shares now, but the borrower can repay or let the locked cash pay the lenders.">
+<img src="docs/images/frozen-loan.png" width="680" alt="The borrow page after a freeze. Left: a loan of 800 test dollars against 1,000 frozen shares, with 1,000 set aside by a buyer, a button that lets the buyer's cash pay the lenders, and one to repay instead. Right: who holds what, the borrower's frozen shares, the 800 still owed to the lenders and the buyer's cash ready to pay.">
 
 *The borrow page after a freeze, pictured in a local test run. The live page makes real testnet transactions.*
 
