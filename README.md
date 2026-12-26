@@ -24,7 +24,7 @@ The market is live on public Stellar testnet since 23 December 2026: [addresses,
 
 The comparison loan's call failed because it also takes the shares out. [Repaying alone clears its debt, even in a freeze](SECURITY.md#raw-shares-with-the-same-cash). So why use ours? Because that loan keeps its shares in Blend: the issuer must approve the pool, and a take-back can fall on another borrower. In ours the issuer never approves the pool, and taking back one loan's shares leaves the other loans alone.
 
-## Who needs it, and what is new
+## Who needs it, and how it differs
 
 **On 22 December 2026 we scanned every holder of two tokenized funds on Stellar mainnet. On 592 of the 594 approved accounts that hold WisdomTree's WTGX, the account's own key can approve a loan. On the 1,019 that hold Franklin Templeton's BENJI, none can** ([result](scripts/market/holder-scan-2026-12-22.json), [script](scripts/market/holder_scan.py)). So WTGX is our [first target](docs/pilot.md). Its issuer must still approve each loan, and has not joined.
 
@@ -36,13 +36,16 @@ In October 2026 only $4.2 million of $3.56 billion in real-world assets on Stell
 - **When it should not.** For the fee alone. Lending the same cash at 5%, our example rate, earns only 0.71 USDC less, and one take-back costs as much as about 200 such fees. A dealer that does not want the shares should [simply lend](docs/pilot.md#2-reserve-provider-decision-sheet).
 - **Who would use it first.** A company that holds WTGX and needs USDC after the fund's cut-off, 3:30 p.m. in New York, when the fund's dealer has paused trading, the position is too large for it, or the company does not want to sell. We have [not yet confirmed](docs/pilot.md#1-a-wtgx-treasury-after-the-daily-cut-off) with a holder how often that happens.
 
-**What is new is three things together: the loan works on unchanged Blend, the issuer never approves the pool, and a take-back spares the other loans.** The price is capital: at least one USDC stays locked for every USDC borrowed. The closest projects we found:
+**Locking a buyer's cash for one loan is not our idea. What happens to it after a freeze or a take-back is the difference.** In a search on 25 December 2026 that was not exhaustive, we found no other project on any chain where cash that a buyer locked for one loan before it opened still goes to the lender after the fund company freezes the pledged shares or takes them back; in the closest ones we read, such a freeze stops the payment and a take-back is the lender's loss or is not handled. That covers on-chain projects; in ordinary finance, a cash-backed guarantee has long done this.
 
-- [Outro](https://github.com/Axlnd3r/ExitFloor) also locks buyers' cash first, for a whole Blend pool, with fewer approvals than ours. The issuer must approve its pool, and we found nothing on a take-back in its repository.
-- [RWA Guard](https://github.com/Khalid-000-ME/RWA-Guard) freezes a Blend pool within seconds of a freeze or take-back, which stops new loans. It leaves recovering the money to the issuer and the pool operator.
-- [Stayput](https://github.com/Hilda26/stayput) locks a buyer's cash for each loan on its own contracts, and its lender bears a take-back.
+The closest projects we found, nearest first:
 
-Our search, not exhaustive, found [no other Blend market that does all three](docs/market.md#4-competitors-and-prior-art).
+- [Stayput](https://github.com/Hilda26/stayput) is the closest: its buyer pays only for shares the borrower's account can still hand over, so a freeze makes its lender wait and a take-back can cost its lender money. Ours pays the lender from the locked cash in both cases, once the loan is due or in liquidation, and it is our buyer who waits or loses.
+- [Outro](https://github.com/Axlnd3r/ExitFloor) also locks buyers' cash first, for a whole Blend pool, with fewer approvals than ours. The issuer must approve its pool, and we found no handling of a take-back in its repository.
+- [Standby](https://github.com/kunal-drall/Standby), on another chain, locks buyers' cash for each loan too. When the issuer pauses its shares, that loan cannot be settled.
+- [Covenant](https://github.com/jemaa3/covenant) makes the issuer repay the lender before it can take shares back. It runs its own pool, and no buyer's cash is locked ahead.
+
+On Blend, three things come together: the code is unchanged, the issuer never approves the pool, and a take-back spares the other loans. The same search found [no other Blend market that does all three](docs/market.md#4-competitors-and-prior-art). The price is capital: at least one USDC stays locked for every USDC borrowed.
 
 ## The contracts
 

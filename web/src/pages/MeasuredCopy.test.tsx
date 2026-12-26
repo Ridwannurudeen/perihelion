@@ -137,14 +137,17 @@ describe("market comparison and first customer copy", () => {
       "RWA Guard freezes a Blend pool within seconds of an issuer freeze or take-back. That stops new loans. Its README leaves recovering the missing money to the issuer and the pool operator.",
     );
     expect(text).toContain(
-      "Stayput also locks a buyer&#x27;s cash for each loan, but on its own contracts, and its lender bears a take-back.",
+      "Stayput is the closest: its buyer pays only for shares the borrower&#x27;s account can still hand over, so a freeze makes its lender wait and a take-back can cost its lender money. Ours pays the lender from the locked cash in both cases, once the loan is due or in liquidation, and it is our buyer who waits or loses.",
     );
-    for (const name of ["Outro", "RWA Guard", "Stayput", "Overdose", "Ballast"]) {
+    for (const name of ["Outro", "Covenant", "RWA Guard", "Overdose", "Ballast"]) {
       expect(text.split(name), name).toHaveLength(2);
     }
-    expect(html.match(/As of 24 December 2026 we found no other Blend market/g)).toHaveLength(1);
-    expect(text).toContain("Our search was not exhaustive");
-    expect(html).not.toMatch(/closest design|first or only|only we/);
+    const links = ["Hilda26/stayput", "Axlnd3r/ExitFloor", "kunal-drall/Standby", "jemaa3/covenant", "Khalid-000-ME/RWA-Guard"].map((repo) => html.indexOf(repo));
+    expect(links[0]).toBeGreaterThan(-1);
+    expect(links).toEqual([...links].sort((a, b) => a - b));
+    expect(html.match(/In a search on 25 December 2026 that was not exhaustive, we found no other project on any chain/g)).toHaveLength(1);
+    expect(text).toContain("The same search found no other Blend market, or Blend fork, that does all three.");
+    expect(html).not.toMatch(/closest design|first or only|only we|What is new/);
   });
 
   it("uses the same first customer words on the market and paid-buyer pages", () => {

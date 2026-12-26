@@ -12,7 +12,7 @@ In a local test of two frozen loans with equal cash locked, the same kind of cal
 
 ## Who would lock cash for this?
 
-A dealer approved to hold the shares. In our example it locks 860 USDC behind an 850 USDC loan. The borrower pays 6.00% a year on the 860 up front, 4.24 USDC for 30 days, plus Blend's interest. The buyer:
+A dealer who wants the shares. It needs the issuer's approval to receive them, not to lock the cash. In our example it locks 860 USDC behind an 850 USDC loan. The borrower pays 6.00% a year on the 860 up front, 4.24 USDC for 30 days, plus Blend's interest. The buyer:
 
 - **Repaid:** gets the cash back, keeps the fee.
 - **Not repaid:** can collect 1,000 shares for about 850 USDC, unless outside bidders took some.
@@ -31,13 +31,14 @@ In October 2026 only $4.2 million of $3.56 billion in real-world assets on Stell
 
 ## How it differs
 
-Locking a buyer's cash first is an old idea. New here are three things together: Blend's code is unchanged, the issuer never approves the pool, and a take-back spares the other loans. The price is capital: at least one USDC stays locked for every USDC borrowed.
+Locking a buyer's cash first is an old idea. In a search on 25 December 2026 that was not exhaustive, we found no other project on any chain where cash that a buyer locked for one loan before it opened still goes to the lender after the fund company freezes the pledged shares or takes them back; in the closest ones we read, such a freeze stops the payment and a take-back is the lender's loss or is not handled. That covers on-chain projects; in ordinary finance, a cash-backed guarantee has long done this.
 
-- [Outro](https://github.com/Axlnd3r/ExitFloor) also locks buyers' cash first, for a whole Blend pool, with fewer approvals than ours. The issuer must approve its pool, and we found nothing on a take-back in its repository.
-- [RWA Guard](https://github.com/Khalid-000-ME/RWA-Guard) freezes a Blend pool within seconds of a freeze or take-back, which stops new loans. It leaves recovering the money to the issuer and the pool operator.
-- [Stayput](https://github.com/Hilda26/stayput) locks a buyer's cash for each loan on its own contracts, and its lender bears a take-back.
+- [Stayput](https://github.com/Hilda26/stayput) is the closest: its buyer pays only for shares the borrower's account can still hand over, so a freeze makes its lender wait and a take-back can cost its lender money. Ours pays the lender from the locked cash in both cases, once the loan is due or in liquidation, and it is our buyer who waits or loses.
+- [Outro](https://github.com/Axlnd3r/ExitFloor) also locks buyers' cash first, for a whole Blend pool, with fewer approvals than ours. The issuer must approve its pool, and we found no handling of a take-back in its repository.
+- [Standby](https://github.com/kunal-drall/Standby), on another chain, locks buyers' cash for each loan too. When the issuer pauses its shares, that loan cannot be settled.
+- [Covenant](https://github.com/jemaa3/covenant) makes the issuer repay the lender before it can take shares back. It runs its own pool, and no buyer's cash is locked ahead.
 
-Our search up to 24 December 2026, not exhaustive, found no other Blend market that does all three. [More competitors](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/market.md).
+On Blend, three things come together: the code is unchanged, the issuer never approves the pool, and a take-back spares the other loans. The same search found no other Blend market that does all three. The price is capital: at least one USDC stays locked for every USDC borrowed. [More competitors](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/market.md).
 
 ## Limits
 

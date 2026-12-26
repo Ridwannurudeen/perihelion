@@ -122,8 +122,9 @@ export default function Market({
         <h2>Why would a dealer lock cash?</h2>
         <ul>
           <li>
-            <strong>Who it is.</strong> A dealer already allowed to hold the
-            shares, and willing to own them. It could be the issuer&apos;s own.
+            <strong>Who it is.</strong> A dealer willing to own the shares. It
+            needs the issuer&apos;s approval to receive them, not to lock the
+            cash. It could be the issuer&apos;s own dealer.
           </li>
           <li>
             <strong>What it earns.</strong> In our example it locks{" "}
@@ -189,27 +190,44 @@ export default function Market({
         </p>
       </section>
       <section id="new">
-        <h2>What is new</h2>
+        <h2>How it differs</h2>
         <p>
-          Locking a buyer&apos;s cash first is an old idea. We attach it to a
-          single Blend loan, and three things come together: the lender is a
-          Blend pool with unchanged code, the issuer never has to approve that
-          pool, and taking back one loan&apos;s shares leaves the other loans
-          alone. The price is capital: at least one USDC stays locked for every
-          USDC borrowed.
+          Locking a buyer&apos;s cash for one loan before it opens is an old
+          idea. In a search on 25 December 2026 that was not exhaustive, we
+          found no other project on any chain where cash that a buyer locked for
+          one loan before it opened still goes to the lender after the fund
+          company freezes the pledged shares or takes them back; in the closest
+          ones we read, such a freeze stops the payment and a take-back is the
+          lender&apos;s loss or is not handled. That covers on-chain projects;
+          in ordinary finance, a cash-backed guarantee has long done this.
         </p>
         <p>
-          As of 24 December 2026 we found no other Blend market, or Blend fork,
-          that does all three. Our search was not exhaustive, and we read
-          other projects&apos; documents, not all of their code.{" "}
+          On Blend, three things come together: the lender is a Blend pool with
+          unchanged code, the issuer never has to approve that pool, and taking
+          back one loan&apos;s shares leaves the other loans alone. The same
+          search found no other Blend market, or Blend fork, that does all three.
+          We read other projects&apos; documents, not all of their code. The
+          price is capital: at least one USDC stays locked for every USDC
+          borrowed.{" "}
           {publicLoans > 0
             ? "Our own covered loans have run on Stellar testnet."
             : sandbox
               ? "Our own covered loans have run locally and in our test sandbox, not yet on our main testnet market."
               : "Our own covered loans have run locally, not yet on a public network."}
         </p>
-        <p>The closest projects we found, all tried on Stellar testnet:</p>
+        <p>
+          The closest projects we found, nearest first. All but Standby have run
+          on Stellar testnet:
+        </p>
         <ul>
+          <li>
+            <a href="https://github.com/Hilda26/stayput">Stayput</a> is the
+            closest: its buyer pays only for shares the borrower&apos;s account
+            can still hand over, so a freeze makes its lender wait and a
+            take-back can cost its lender money. Ours pays the lender from the
+            locked cash in both cases, once the loan is due or in liquidation,
+            and it is our buyer who waits or loses.
+          </li>
           <li>
             <a href="https://github.com/Axlnd3r/ExitFloor">Outro</a> also locks
             buyers&apos; cash first on unchanged Blend, for a whole pool. One
@@ -218,15 +236,20 @@ export default function Market({
             found no handling of a take-back in its repository.
           </li>
           <li>
+            <a href="https://github.com/kunal-drall/Standby">Standby</a>, built
+            for another chain, locks buyers&apos; cash for each loan too. When
+            the issuer pauses its shares, that loan cannot be settled.
+          </li>
+          <li>
+            <a href="https://github.com/jemaa3/covenant">Covenant</a> makes the
+            issuer repay the lender before it can take shares back. It runs its
+            own pool, and no buyer&apos;s cash is locked ahead.
+          </li>
+          <li>
             <a href="https://github.com/Khalid-000-ME/RWA-Guard">RWA Guard</a>{" "}
             freezes a Blend pool within seconds of an issuer freeze or
             take-back. That stops new loans. Its README leaves recovering the
             missing money to the issuer and the pool operator.
-          </li>
-          <li>
-            <a href="https://github.com/Hilda26/stayput">Stayput</a> also locks a
-            buyer&apos;s cash for each loan, but on its own contracts, and its
-            lender bears a take-back.
           </li>
           <li>
             <a href="https://github.com/EternalZaeron/overdose">Overdose</a> and{" "}
@@ -251,8 +274,16 @@ export default function Market({
             RedStone
           </a>{" "}
           counted about 0.1% in use as lending collateral: $4.2 million of $3.56
-          billion. Issuers can take back 97.8% of the $1.16 billion issued as
-          classic Stellar assets, and 83% of the value has no on-chain market.
+          billion.
+        </p>
+        <p>
+          The same report describes why. If the issuer freezes the shares a pool
+          holds, its lenders are left with an unsecured loan. If the issuer takes
+          them back, nothing is behind the loan. The co-founder and CEO of
+          Templar, which lends on Stellar, says there that gated fund tokens
+          would need “approved liquidators” and a dependable way to redeem
+          before it could responsibly lend against them. RedStone sells price
+          feeds and a liquidation service. Neither has reviewed our project.
         </p>
         <p>
           On 21 December 2026, RWA.xyz counted 86 real-world assets on Stellar.
@@ -421,7 +452,7 @@ export default function Market({
             use committed liquidation capital or deferred claims against
             redemption proceeds.{" "}
             <a href="https://github.com/monalika-walia/Leontief">Leontief</a>{" "}
-            publishes a Stellar restricted-asset adapter and lending prototype.
+            publishes a vault adapter for restricted assets on Stellar.
           </li>
           <li>
             <a href="https://github.com/BLNT-Protocol/blnt-contracts-v3">
@@ -462,12 +493,7 @@ export default function Market({
           <a href="https://www.redstone.finance/blog/from-issuance-to-markets-pricing-rwas-on-stellar/">
             RedStone
           </a>{" "}
-          and{" "}
-          <a href="https://www.redstone.finance/research/next-phase-rwa-stellar-2026/">
-            Templar’s co-founder
-          </a>{" "}
-          identify pricing, approved liquidation participants and dependable
-          redemption as barriers. Even assets without approval requirements have
+          also names pricing as a barrier. Even assets without approval requirements have
           little visible use on Blend. A reserve cannot correct a bad price.
           Perihelion still uses a test price source and has no production
           safeguard on prices.
