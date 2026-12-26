@@ -41,6 +41,8 @@ const ENTRIES_PER_CALL = 200;
 /** A node behind our own last transaction is asked again. */
 const FRESH_TRIES = 5;
 const FRESH_WAIT_MS = 1000;
+/** A read that failed sooner than this is made once more. After a long wait the next page read is the retry. */
+const QUICK_FAILURE_MS = 5000;
 /** Bounds on when a loan opened, from the desk's draw window and longest term. */
 const DRAW_SPAN_SECONDS = 700;
 const LONGEST_TERM_SECONDS = 7 * 86_400 + 60;
@@ -349,10 +351,21 @@ export class MarketReader {
     this.newerThan = options.newerThan;
   }
 
+  private async askTwice<T>(ask: () => Promise<Seen<T>>): Promise<Seen<T>> {
+    const from = Date.now();
+    try {
+      return await ask();
+    } catch (error) {
+      if (Date.now() - from > QUICK_FAILURE_MS) throw error;
+      await this.sleep(FRESH_WAIT_MS);
+      return ask();
+    }
+  }
+
   /** Ask again while the answering node is behind our own last transaction. */
   private async fresh<T>(ask: () => Promise<Seen<T>>): Promise<T> {
     for (let attempt = 1; ; attempt += 1) {
-      const answer = await ask();
+      const answer = await this.askTwice(ask);
       if (answer.ledger >= this.newerThan()) return answer.value;
       if (attempt === FRESH_TRIES) throw new Error("The network's node is behind.");
       await this.sleep(FRESH_WAIT_MS);
@@ -403,7 +416,7 @@ export class MarketReader {
     };
     const [now, limits, asks, myAsk, guestAsk, recentRefs, bookRefs, reserve] = await Promise.all([
       part([], this.port.now()),
-      this.limits ?? part(["limits"], this.port.limits().then(({ value }) => limitsFrom(value))),
+      this.limits ?? part(["limits"], this.fresh(() => this.port.limits()).then(limitsFrom)),
       part(["asks"], this.fresh(() => this.port.asks())),
       // An ask dropped from a full board still works. Its owner still sees it.
       me ? part(["asks"], this.fresh(() => this.port.askOf(me))) : null,

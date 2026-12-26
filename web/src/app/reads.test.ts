@@ -384,6 +384,16 @@ describe("one picture of the market", () => {
     expect(view.stale).toBeUndefined();
   });
 
+  it("makes a read that failed quickly once more", async () => {
+    let asked = 0;
+    const asks = async () => {
+      if (++asked === 1) throw new Error("connection reset");
+      return seenAt<DeskAsk[]>([]);
+    };
+    expect((await reader(ledger, { asks }).read(ME)).stale).toBeUndefined();
+    expect(asked).toBe(2);
+  });
+
   it("shows an own ask that is not on the full board", async () => {
     const mine = { borrower: ME, shares: 10n, loan: 8n, term: 300n, fee: 1n, posted: 5n };
     const view = await reader(ledger, { askOf: () => seenAt<DeskAsk | undefined>(mine) }).read(ME);
