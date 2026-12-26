@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { scValToNative, xdr } from "@stellar/stellar-sdk";
 import type { Server } from "@stellar/stellar-sdk/rpc";
 import { contractId, memoryStorage } from "../../sandbox/test-support";
@@ -52,6 +52,23 @@ describe("the drill market's client", () => {
     expect(await chain.closeDrilled(loan)).toMatchObject({ ok: true });
     expect(network.offers.map(({ method }) => method)).toEqual(["lower", "stop", "start_auction", "close"]);
     for (const { args } of network.offers) expect(scValToNative(args[1]!)).toBe(ESCROW);
+  });
+
+  it("gives every request a time limit", async () => {
+    const limits: unknown[] = [];
+    vi.stubGlobal("fetch", async (_: unknown, init?: RequestInit) => {
+      limits.push(init?.signal);
+      throw new Error("no network in this test");
+    });
+    const storage = memoryStorage();
+    const accounts = new AccountStore(appStorage(storage), "testnet");
+    accounts.ensureTestSecret();
+    accounts.setActive({ kind: "test-account", address: "" });
+    const chain = createDrillChain(parseDrillMarket(file())!, { storage, sleep: async () => undefined });
+    expect(await chain.closeDrilled(loan)).toMatchObject({ ok: false, kind: "offline" });
+    vi.unstubAllGlobals();
+    expect(limits.length).toBeGreaterThan(0);
+    expect(limits.every((signal) => signal instanceof AbortSignal)).toBe(true);
   });
 
   it("names a refusal by the contract's code", async () => {

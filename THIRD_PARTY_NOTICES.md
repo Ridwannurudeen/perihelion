@@ -34,7 +34,7 @@ What the AGPL-3.0 license text says about passing on a compiled copy: section 6 
 
 Perihelion's own contract sources under `contracts/` do not contain Comet source: they have no Comet references, depend only on `soroban-sdk` (and `proptest` in dev-dependencies), and an exact long-line comparison with the tagged CometDEX Rust sources matched only standard SEP-41 token function signatures in `contracts/note/src/lib.rs`. The pinned `comet.wasm` is used as a deployed fixture by tests and the local demo, not linked into any contract build.
 
-Compiled wasm fixtures under `gates/testdata/` and `contracts/dealer-exit/testdata/`, `contracts/title-desk/testdata/` are builds of this repository's own contracts, not third-party artifacts.
+Compiled wasm fixtures under `gates/testdata/`, `sandbox-gates/testdata/`, `contracts/dealer-exit/testdata/` and `contracts/title-desk/testdata/` are builds of this repository's own contracts, not third-party artifacts.
 
 ## Fonts
 

@@ -43,6 +43,7 @@ import {
   type SimServerLike,
 } from "../sandbox/tx";
 import type { Address, FailureKind, HistoryEntry, Progress, Result } from "./chain-types";
+import { readAccount, type EntryServer } from "./account";
 import { APP_STORAGE_PREFIX, WalletError, type AppSigner } from "./signer";
 
 /** One press sends at most a first envelope and three fresh ones. */
@@ -58,6 +59,8 @@ const BUSY_WAIT_MS = 2000;
 /** How long the second opinion on a lost envelope may take. */
 const LANDED_TRIES = 10;
 const MAX_SENT_ENTRIES = 100;
+/** A node can show a ledger this much later than it closed. */
+const LATE_READ_SECONDS = 10;
 /** The network's answers that mean this envelope is dead and a new one is fine. */
 const REPLACEABLE_CODES = new Set(["txBadSeq", "txTooLate", "txSorobanInvalid"]);
 
@@ -75,6 +78,11 @@ export interface Explained {
 
 /** The pool has no cash for this. The desk can put more in. */
 export const LENT_OUT: Explained = { kind: "refused", detail: "The pool is lent out right now." };
+
+const NO_FEES: Explained = {
+  kind: "no-fees",
+  detail: "This account has too little test XLM for the network fee.",
+};
 
 export interface Step<T> {
   /** Same key, same intention: a second press joins the first. */
@@ -98,7 +106,7 @@ export interface Step<T> {
 }
 
 export interface SenderDeps {
-  server: SimServerLike & BalanceServer;
+  server: SimServerLike & BalanceServer & EntryServer;
   transport: SendTransport;
   storage: StorageLike;
   /** Names the market in saved records, so another market never reads them. */
@@ -111,6 +119,8 @@ export interface SenderDeps {
   fetchImpl: typeof fetch;
   sleep: (ms: number) => Promise<void>;
   random: () => number;
+  /** Gets an account more test XLM for the network fees. False when it did not come. */
+  topUp?: (address: Address) => Promise<boolean>;
 }
 
 interface Meta {
@@ -182,6 +192,8 @@ export class Sender {
   /** The newest ledger that holds one of our calls; a read from before it is old. */
   confirmedLedger = 0;
   readonly listeners = new Set<(progress: Progress) => void>();
+  /** Envelopes the network turned down. Their hash may still be found, but sending them again is no use. */
+  private readonly turnedDown = new Set<string>();
 
   constructor(deps: SenderDeps) {
     this.deps = deps;
@@ -199,9 +211,10 @@ export class Sender {
   }
 
   /**
-   * After a reload: look the saved call up once, without sending anything. One
-   * that is not found stays saved, because the next press needs its place in
-   * the sequence to be sure that nothing is carried out twice.
+   * After a reload: look the saved call up once. The reload may have cut it off
+   * before it reached the network, so the same signed envelope is offered again
+   * while it is valid; it can land only once. One that is not found stays saved,
+   * because the next press needs its place in the sequence.
    */
   async resume(address: Address): Promise<void> {
     if (this.queues.has(address)) return;
@@ -212,7 +225,15 @@ export class Sender {
       this.confirmed(address, record, found.ledger ?? 0, null);
     } else if (found.status === "FAILED") {
       this.clear(address, record.hash);
+    } else if (!this.turnedDown.has(record.hash) && !(await this.isOver(record))) {
+      await this.offerAgain(record);
     }
+  }
+
+  /** A saved call that nobody on this page waits for, and until when it can still land. */
+  leftOpen(address: Address): { hash: string; until: number } | null {
+    const record = this.queues.has(address) ? null : this.pending(address);
+    return record && { hash: record.hash, until: record.maxTime + LATE_READ_SECONDS };
   }
 
   /** The calls this browser saw confirmed, newest first. */
@@ -259,6 +280,24 @@ export class Sender {
     };
     mine.then(done, done);
     return mine;
+  }
+
+  /** Names of this account's calls on this site's other market, the auction drill. */
+  namesElsewhere(address: Address): Map<string, string> {
+    const { storage } = this.deps;
+    const names = new Map<string, string>();
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (!key?.startsWith(APP_STORAGE_PREFIX) || !key.endsWith(`.sent.${address}`)) continue;
+      if (key === this.sentKey(address)) continue;
+      try {
+        for (const { hash, label } of JSON.parse(storage.getItem(key)!) as HistoryEntry[])
+          if (label) names.set(hash, label);
+      } catch {
+        // Not a list of ours. Those rows keep their plain name.
+      }
+    }
+    return names;
   }
 
   private confirmed(
@@ -308,9 +347,12 @@ export class Sender {
     return { ok: true, hash: record.hash, value };
   }
 
-  /** Both tries and the refill between them are one press, so nothing else comes in between. */
+  /** All tries and what happens between them are one press, so nothing else comes in between. */
   private async carryOut<T>(signer: AppSigner, step: Step<T>): Promise<Result<T>> {
-    const first = await this.execute(signer, step);
+    let first = await this.execute(signer, step);
+    if (!first.ok && first.kind === "no-fees" && (await this.deps.topUp?.(signer.address))) {
+      first = await this.execute(signer, step);
+    }
     if (first.ok || first.detail !== LENT_OUT.detail || !step.whenLentOut) return first;
     // An envelope that is still open could land yet. It is settled first, by the next press.
     if (this.pending(signer.address)) return first;
@@ -369,8 +411,8 @@ export class Sender {
         const signed = TransactionBuilder.fromXDR(xdrText, this.deps.networkPassphrase);
         if (hexFromBytes(signed.hash()) !== hash) {
           throw new WalletError(
-            "wallet-refused",
-            "The wallet signed something other than this step, so it was not sent.",
+            "wallet-failed",
+            "It signed something other than this step.",
           );
         }
         const lost = ranOut && metaOf(ranOut);
@@ -391,7 +433,11 @@ export class Sender {
         // The contract may refuse only because the earlier envelope did land.
         const seen = ranOut && metaOf(ranOut)?.key === step.key && (await this.lookAll(ranOut));
         if (seen) return this.finish(signer, step, seen.record, seen.found);
-        return { ok: false, hash: lastHash, ...this.explainError(error, step) };
+        const why = this.explainError(error, step);
+        // One went out before this, from this press or an earlier one of the same button.
+        const sent = lastHash ?? (ranOut && metaOf(ranOut)?.key === step.key ? ranOut.hash : null);
+        if (sent && (why.kind === "offline" || why.kind.startsWith("wallet-"))) return unknown(sent);
+        return { ok: false, hash: lastHash, ...why };
       }
       try {
         savePending(this.deps.storage, this.deps.scope, record);
@@ -452,14 +498,12 @@ export class Sender {
     if (error instanceof WalletError) return { kind: error.kind, detail: error.message };
     if (error instanceof CostError) {
       return error.reason === "balance"
-        ? { kind: "not-enough", detail: "This account has too little test XLM for the network fee." }
+        ? NO_FEES
         : { kind: "refused", detail: "The network's fee is too high right now. Try again later." };
     }
-    if (error instanceof StartConflictError) return step.explain(refusalFrom(error.message));
     const message = textOf(error);
-    if (/account not found/i.test(message)) {
-      return { kind: "not-enough", detail: "This account does not exist on the test network yet." };
-    }
+    if (/^account not found/i.test(message)) return NO_FEES;
+    if (error instanceof StartConflictError) return step.explain(refusalFrom(message));
     if (error instanceof SimulationFailureError && !error.network) {
       return step.explain(refusalFrom(message));
     }
@@ -483,9 +527,9 @@ export class Sender {
       sleep: this.deps.sleep,
       random: this.deps.random,
       conflict: (error) =>
-        /account not found/i.test(error) || (/Error\(Contract,/.test(error) && ++refusals > 1),
+        /^account not found/i.test(error) || (/Error\(Contract,/.test(error) && ++refusals > 1),
       attempt: async () => {
-        const account = await server.getAccount(signer.address);
+        const { account } = await readAccount(server, signer.address);
         const now = await this.now();
         const base = buildCallTx({
           account,
@@ -582,7 +626,8 @@ export class Sender {
    */
   private async offerAgain(record: SignedTransactionRecord): Promise<void> {
     try {
-      await this.deps.transport.send(record.xdr);
+      const { status } = await this.deps.transport.send(record.xdr);
+      if (status === "ERROR") this.turnedDown.add(record.hash);
     } catch {
       // The next look at the hash decides.
     }
@@ -677,9 +722,7 @@ function unknown(hash: string): Result<never> {
 }
 
 function explainCode(code: string | null): Explained {
-  if (code === "txInsufficientBalance") {
-    return { kind: "not-enough", detail: "This account has too little test XLM for the network fee." };
-  }
+  if (code === "txInsufficientBalance" || code === "txNoAccount") return NO_FEES;
   return {
     kind: "refused",
     detail: `The network refused the transaction${code ? ` (${code})` : ""}. Try again.`,

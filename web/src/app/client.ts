@@ -1,16 +1,16 @@
 /** The app's chain: one object that reads the market and carries out every button. */
 
 import { Server } from "@stellar/stellar-sdk/rpc";
-import { accountExistsOnHorizon, ensureVisitorFunded } from "../sandbox/fund";
 import { sandboxStorage, type StorageLike } from "../sandbox/keys";
 import { rpcTransport, type SendTransport } from "../sandbox/send";
+import { Funding } from "./account";
 import { Actions } from "./actions";
 import type { AppMarket } from "./app-market";
 import type { Address, AppChain, Loan, Result } from "./chain-types";
 import { Closings } from "./closings";
 import { readHistory } from "./history";
 import { Sender, type Step } from "./invoke";
-import { ANSWER_LIMIT_MS, chainPort, MarketReader } from "./reads";
+import { ANSWER_LIMIT_MS, chainPort, DESK_LIMITS, MarketReader } from "./reads";
 import {
   AccountStore,
   appStorage,
@@ -36,18 +36,25 @@ export interface AppChainDeps {
   random?: () => number;
 }
 
-const FUNDING_TRIES = 3;
-const FUNDING_WAIT_MS = 3000;
-const ACCOUNT_POLLS = 20;
-
-export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppChain {
-  const storage = appStorage(sandboxStorage(deps.storage));
+/** The two ways out to the network. A request without an answer is given up after a while. */
+export function connections(
+  market: AppMarket,
+  deps: AppChainDeps,
+): { server: Server; fetchImpl: typeof fetch } {
   const server =
     deps.server ?? new Server(market.rpcUrl, { allowHttp: market.rpcUrl.startsWith("http://") });
   if (!deps.server) server.httpClient.defaults.timeout = ANSWER_LIMIT_MS;
-  const fetchImpl =
-    deps.fetchImpl ??
-    ((input, init) => fetch(input, { signal: AbortSignal.timeout(ANSWER_LIMIT_MS), ...init }));
+  return {
+    server,
+    fetchImpl:
+      deps.fetchImpl ??
+      ((input, init) => fetch(input, { signal: AbortSignal.timeout(ANSWER_LIMIT_MS), ...init })),
+  };
+}
+
+export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppChain {
+  const storage = appStorage(sandboxStorage(deps.storage));
+  const { server, fetchImpl } = connections(market, deps);
   const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   const random = deps.random ?? Math.random;
   const wallet = deps.wallet ?? freighterPort;
@@ -55,6 +62,7 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
   const scope = `${network}.${contracts.desk}`;
 
   const accounts = new AccountStore(storage, network);
+  const funding = new Funding({ market, server, storage, fetchImpl, sleep });
   const sender = new Sender({
     server,
     transport: deps.transport ?? rpcTransport(server, networkPassphrase),
@@ -68,6 +76,7 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
     fetchImpl,
     sleep,
     random,
+    topUp: (address) => funding.topUp(address),
   });
   const reader = new MarketReader({
     port: chainPort(market, server, fetchImpl),
@@ -114,46 +123,6 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
     }
   }
 
-  /**
-   * Test XLM for the network fees. The faucet's answer can be slow or lost
-   * although it paid, so the account itself says when it is there.
-   */
-  async function fund(address: Address): Promise<void> {
-    const exists = () =>
-      server.getAccount(address).then(
-        () => true,
-        () => false,
-      );
-    if (await exists()) return;
-    const pay = async () => {
-      for (let attempt = 1; ; attempt += 1) {
-        const outcome = await ensureVisitorFunded({
-          friendbotUrl: market.friendbotUrl,
-          address,
-          network,
-          fetchImpl,
-          storage,
-          accountExists: (who) => accountExistsOnHorizon(market.horizonUrl, who, fetchImpl),
-        });
-        if (outcome.status === "already" || outcome.status === "funded") return;
-        if (attempt === FUNDING_TRIES) throw new Error(outcome.message);
-        await sleep(FUNDING_WAIT_MS);
-      }
-    };
-    let answer: "waiting" | "paid" | Error = "waiting";
-    void pay().then(
-      () => (answer = "paid"),
-      (error: unknown) => (answer = error instanceof Error ? error : new Error(String(error))),
-    );
-    for (let polls = 0; !(await exists()); await sleep(1000)) {
-      const now = answer as "waiting" | "paid" | Error;
-      if (now instanceof Error) throw now;
-      if (now === "paid" && ++polls === ACCOUNT_POLLS) {
-        throw new Error("The new account is not on the network yet.");
-      }
-    }
-  }
-
   async function repay(loan: Loan): Promise<Result> {
     if (!signer) return act(() => actions.repay(loan, 0n));
     let owed: { debt: bigint; cash: bigint };
@@ -185,7 +154,7 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
       try {
         onStep(1);
         const account = testAccountSigner(accounts.ensureTestSecret());
-        await fund(account.address);
+        await funding.create(account.address);
         accounts.setActive({ kind: account.kind, address: account.address });
         signer = account;
         onStep(2);
@@ -203,7 +172,7 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
     async connectFreighter() {
       try {
         const address = await connectWallet(wallet, networkPassphrase);
-        await fund(address);
+        await funding.create(address);
         accounts.setActive({ kind: "freighter", address });
         signer = walletSigner(address, networkPassphrase, wallet);
         return { ok: true, hash: "", value: address };
@@ -217,6 +186,16 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
       signer = null;
     },
 
+    blank: () => ({
+      now: Math.floor(Date.now() / 1000),
+      program: market.contracts.desk,
+      limits: DESK_LIMITS,
+      pool: { supplied: 0n, borrowed: 0n },
+      account: null,
+      mine: [],
+      asks: [],
+      recent: [],
+    }),
     onProgress(listener) {
       sender.listeners.add(listener);
       return () => sender.listeners.delete(listener);
@@ -226,13 +205,15 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
       const me = signer?.address ?? null;
       // A call left open by a closed page is looked up here. It never blocks the page.
       if (me) await sender.resume(me).catch(() => undefined);
-      return reader.read(me, invited);
+      const snapshot = await reader.read(me, invited);
+      const pending = me && sender.leftOpen(me);
+      return pending && pending.until > snapshot.now ? { ...snapshot, pending } : snapshot;
     },
 
     async history() {
       const me = signer?.address;
       return me
-        ? readHistory({ market, address: me, sent: sender.sent(me), fetchImpl })
+        ? readHistory({ market, address: me, sent: sender.sent(me), elsewhere: sender.namesElsewhere(me), fetchImpl })
         : [];
     },
 
@@ -241,7 +222,7 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
     ask: (shares, loan, term, fee) => act((me) => actions.ask(me, shares, loan, term, fee)),
     cancelAsk: () => act((me) => actions.cancelAsk(me)),
     back: (ask) => act((me) => actions.back(me, ask)),
-    draw: () => act((me) => actions.draw(me)),
+    draw: (loan) => act((me) => actions.draw(me, loan)),
     repay,
     collectShares: (loan) => act(() => actions.collectShares(loan)),
     close: (loan) => act((me) => actions.close(me, loan)),

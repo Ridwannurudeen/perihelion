@@ -366,3 +366,19 @@ export function sandboxMarketsForBuild(
   }
   return markets;
 }
+
+/**
+ * APP_MARKET=local builds the practice app on the local network's market files
+ * instead of the public ones. A public build refuses it.
+ */
+export function appMarketNetwork(
+  value: string | undefined,
+  publicBuild: boolean,
+): "testnet" | "local" {
+  if (!value || value === "testnet") return "testnet";
+  if (value !== "local") throw new Error(`APP_MARKET must be testnet or local, not "${value}".`);
+  if (publicBuild) {
+    throw new Error("APP_MARKET=local is for a local build only. Local addresses are never published.");
+  }
+  return "local";
+}

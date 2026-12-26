@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Keypair } from "@stellar/stellar-sdk";
 import type { Server } from "@stellar/stellar-sdk/rpc";
 import { LOCAL_PASSPHRASE } from "../sandbox/market";
@@ -17,10 +17,7 @@ function setup(deps: AppChainDeps = {}) {
   const asked: string[] = [];
   const base: AppChainDeps = {
     storage,
-    server: {
-      ...network.server,
-      getLedgerEntries: async () => ({ entries: [], latestLedger: network.ledger }),
-    } as unknown as Server,
+    server: network.server as unknown as Server,
     transport: network.transport,
     fetchImpl: (async (input: string | URL | Request) => {
       asked.push(String(input));
@@ -87,6 +84,17 @@ describe("the app's chain", () => {
     expect((await open().startTestAccount(() => undefined)).ok).toBe(true);
   });
 
+  it("asks nobody for an account that is not there yet, so the browser logs no error", async () => {
+    const { open, network, asked } = setup();
+    network.funded = false;
+    network.fetchImpl = (async () => {
+      network.funded = true;
+      return new Response("{}");
+    }) as typeof fetch;
+    expect((await open().startTestAccount(() => undefined)).ok).toBe(true);
+    expect(asked.filter((url) => url.includes("/accounts/"))).toEqual([]);
+  });
+
   it("says why when the faucet refuses every time", async () => {
     const { open, network } = setup();
     network.funded = false;
@@ -96,6 +104,35 @@ describe("the app's chain", () => {
       kind: "offline",
       detail: expect.stringContaining("closed today") as string,
     });
+  });
+
+  it("asks the faucet again when an old account has run out of test XLM", async () => {
+    const { open, network } = setup();
+    await open().startTestAccount(() => undefined);
+    network.balance = 0n;
+    network.reply = () =>
+      network.balance === 0n ? { status: "ERROR", code: "txInsufficientBalance" } : null;
+    const horizon = network.fetchImpl;
+    network.fetchImpl = (async (input: string | URL | Request) => {
+      if (!String(input).includes("friendbot")) return horizon(input);
+      network.balance = 100_000_000_000n;
+      return new Response("{}");
+    }) as typeof fetch;
+    expect((await open().lend(1000n)).ok).toBe(true);
+  });
+
+  it("gives every request a time limit", async () => {
+    const limits: unknown[] = [];
+    vi.stubGlobal("fetch", async (_: unknown, init?: RequestInit) => {
+      limits.push(init?.signal);
+      throw new Error("no network in this test");
+    });
+    const chain = createAppChain(market, { storage: memoryStorage(), sleep: async () => undefined });
+    await chain.startTestAccount(() => undefined);
+    await chain.read().catch(() => undefined);
+    vi.unstubAllGlobals();
+    expect(limits.length).toBeGreaterThan(0);
+    expect(limits.every((signal) => signal instanceof AbortSignal)).toBe(true);
   });
 
   it("sends the key nowhere", async () => {

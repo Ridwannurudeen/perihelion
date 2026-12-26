@@ -37,7 +37,7 @@ export interface AppSigner {
 
 export type WalletFailure = Extract<
   FailureKind,
-  "wallet-refused" | "wallet-locked" | "wallet-missing" | "wrong-network"
+  "wallet-refused" | "wallet-locked" | "wallet-account" | "wallet-failed" | "wallet-missing" | "wrong-network"
 >;
 
 export class WalletError extends Error {
@@ -105,6 +105,15 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** A visitor who said no, or a wallet that failed for a reason of its own. */
+function notSigned(error: unknown): WalletError {
+  const message = messageOf(error);
+  return new WalletError(
+    /declin|reject|denied|cancel/i.test(message) ? "wallet-refused" : "wallet-failed",
+    message,
+  );
+}
+
 function requireNetwork(status: FreighterStatus, networkPassphrase: string): void {
   if (status.networkPassphrase === networkPassphrase) return;
   throw new WalletError(
@@ -135,15 +144,15 @@ export function walletSigner(
       }
       if (status.address !== address) {
         throw new WalletError(
-          "wallet-locked",
-          `The wallet is on another account. Switch it back to ${address}, or connect again.`,
+          "wallet-account",
+          `Switch it back to ${address.slice(0, 4)}...${address.slice(-4)}, or connect again.`,
         );
       }
       requireNetwork(status, networkPassphrase);
       try {
         return await port.sign(address, networkPassphrase, tx.toXDR());
       } catch (error) {
-        throw new WalletError("wallet-refused", messageOf(error));
+        throw notSigned(error);
       }
     },
   };
@@ -162,7 +171,7 @@ export async function connectWallet(
     address = await port.request();
   } catch (error) {
     const message = messageOf(error);
-    throw new WalletError(/lock/i.test(message) ? "wallet-locked" : "wallet-refused", message);
+    throw /lock/i.test(message) ? new WalletError("wallet-locked", message) : notSigned(error);
   }
   requireNetwork(await port.status(), networkPassphrase);
   return address;

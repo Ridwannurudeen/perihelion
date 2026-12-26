@@ -20,6 +20,7 @@ import {
   poolUse,
   programFee,
   takeOutForm,
+  yearlyFee,
   termLabel,
   tidied,
   toCollect,
@@ -81,6 +82,18 @@ describe("numbers", () => {
     expect(termLabel(300)).toBe("5 minutes");
     expect(dollars(programFee(10n * U, 300))).toBe("0.01");
   });
+
+  it("says what a fee comes to in a year on the locked cash", () => {
+    const month = 30 * 86_400;
+    expect(yearlyFee(programFee(1_000n * U, 300), 1_000n * U, 300)).toBe(
+      "That is about 6% a year on the cash you lock, with a short loan counted as one day.",
+    );
+    expect(yearlyFee(programFee(1_000n * U, month), 1_000n * U, month)).toBe(
+      "That is about 6% a year on the cash you lock.",
+    );
+    expect(yearlyFee(2n * U, 1_000n * U, month)).toBe("That is about 2.4% a year on the cash you lock.");
+    expect(yearlyFee(U / 100n, 1_000n * U, month)).toBe("That is less than 0.1% a year on the cash you lock.");
+  });
 });
 
 describe("the forms", () => {
@@ -89,6 +102,13 @@ describe("the forms", () => {
     const form = borrowForm(DEFAULT_BORROW, snapshot, false);
     expect(form).toMatchObject({ press: "start", problem: null, sharesText: "1,000", loan: 800n * U });
     expect(dollars(form.fee!)).toBe("0.16");
+  });
+
+  it("offers a person the very fee the box shows", async () => {
+    const snapshot = await (await market()).me.read();
+    const form = borrowForm({ ...DEFAULT_BORROW, person: true }, snapshot, true);
+    expect(form.feeText).toBe("0.17");
+    expect(form.fee).toBe(1_700_000n);
   });
 
   it("offers one press that puts a wrong amount right", async () => {
@@ -219,7 +239,7 @@ describe("a loan between two people", () => {
     expect(buttons(waiting.card)).toEqual([null, "cancelBacking"]);
     expect(backStage(waiting.snapshot, none).live).toHaveLength(1);
 
-    must(await me.draw());
+    must(await me.draw(await newest(me)));
     const open = await seen(them);
     expect(buttons(open.card)).toEqual([null, null]);
     expect(open.card.freeze).toEqual({ take: true });
@@ -351,5 +371,46 @@ it("says what a deposit would earn", () => {
 });
 
 it("explains a refused top-up in its own words", () => {
-  expect(failureText("refused", "faucet")).not.toBe(failureText("refused", "repay"));
+  expect(failureText("refused", "faucet", "")).not.toBe(failureText("refused", "repay", ""));
+});
+
+it("says what changed, and not that a loan ended when it may have just opened", () => {
+  const said = failureText("already-ended", "cancelBacking", "This backing is not at that stage any more.");
+  expect(said).toBe("This changed while you were looking. This backing is not at that stage any more.");
+});
+
+it("passes on what the wallet said when nobody declined", () => {
+  expect(failureText("wallet-account", "repay", "Switch it back to GABC...WXYZ.")).toBe(
+    "Freighter is on another account, so nothing happened. Switch it back to GABC...WXYZ.",
+  );
+  expect(failureText("wallet-failed", "repay", "It signed something other than this step.")).toContain(
+    "It signed something other than this step.",
+  );
+});
+
+it("does not guess how a closed loan ended", () => {
+  const me = "GME";
+  const viewer = { me, program: "CPROGRAM", now: 1000 };
+  const closed: Loan = {
+    escrow: "CLOAN", quote: "CQUOTE", borrower: "GOTHER", backer: me,
+    shares: 1000n * U, loan: 800n * U, reserve: 1000n * U, fee: U, maturity: 900, drawBy: 100,
+    state: "closed", ending: null, shareState: "taken-back", debt: 0n, paid: null,
+    borrowerShares: 0n, backerCash: 200n * U, backerShares: 0n,
+  };
+  const card = loanCard(closed, viewer);
+  expect(card).toMatchObject({
+    title: "Closed. How it ended could not be read yet.",
+    badge: { label: "Closed", tone: "plain" },
+    end: { rows: [] },
+    main: { action: "collectBacking" },
+  });
+  const map = mapOf(closed, viewer);
+  expect(map).toMatchObject({
+    lenders: { paid: false },
+    cash: { look: "held", amount: "200.00" },
+    sharesMove: null, cashMove: null, sharesPay: null, cashPay: null, borrowerPay: null,
+  });
+  expect(JSON.stringify([card.title, card.end, map])).not.toMatch(/kept|paid (back|in)|repa/i);
+  const read = { ...closed, ending: "repaid" as const, paid: 800n * U };
+  expect(loanCard(read, viewer).badge.label).toBe("Repaid");
 });

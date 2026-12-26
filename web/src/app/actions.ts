@@ -1,5 +1,6 @@
 /** Every signed call of the app, and what a refusal of each one means. */
 
+import { StrKey } from "@stellar/stellar-sdk";
 import type { Spec } from "@stellar/stellar-sdk/contract";
 import { Client as EscrowClient, EscrowError } from "../contracts/covered-escrow";
 import { Client as PoolClient, PoolError } from "../contracts/pool";
@@ -21,6 +22,9 @@ const WITHDRAW = 1;
 type Codes = Partial<Record<number, Explained>>;
 
 const say = (kind: FailureKind, detail: string): Explained => ({ kind, detail });
+
+const ASK_CHANGED = say("ask-taken", "This ask is not the one you were shown any more.");
+const DRAW_CHANGED = say("already-ended", "Another buyer locked cash for you since. Look at the new loan first.");
 
 const DESK: Codes = {
   1: say("refused", "The amounts are outside what this market allows."),
@@ -114,7 +118,7 @@ export function explainRefusal(
 }
 
 /** The interface is the same at every escrow and every quote; the address is given per call. */
-const ANY_CONTRACT = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
+const ANY_CONTRACT = StrKey.encodeContract(new Uint8Array(32));
 
 export class Actions {
   private readonly market: AppMarket;
@@ -188,19 +192,12 @@ export class Actions {
     args: Step<Address>["args"],
     opensLoan: boolean,
     explain: Codes = {},
-    expected?: (made: LoanRef) => boolean,
+    check?: (made: LoanRef) => Explained | null,
   ): Step<Address> {
     return this.step<Address>("desk", this.market.contracts.desk, method, args, {
       key,
       opensLoan,
-      ...(expected
-        ? {
-            check: (native: unknown) =>
-              expected(native as LoanRef)
-                ? null
-                : say("ask-taken", "This ask is not the one you were shown any more."),
-          }
-        : {}),
+      ...(check ? { check: (native: unknown) => check(native as LoanRef) } : {}),
       parse: (native) => {
         const { escrow } = native as LoanRef;
         if (typeof escrow !== "string") throw new Error("The desk named no loan.");
@@ -277,12 +274,21 @@ export class Actions {
         made.shares === shares &&
         made.loan === loan &&
         made.fee === fee &&
-        made.maturity - made.draw_by === BigInt(term),
+        made.maturity - made.draw_by === BigInt(term)
+          ? null
+          : ASK_CHANGED,
     );
   }
 
-  draw(me: Address): Step<Address> {
-    return this.opening("draw", "", () => ({ visitor: me }), true);
+  draw(me: Address, { escrow }: Loan): Step<Address> {
+    return this.opening(
+      "draw",
+      escrow,
+      () => ({ visitor: me }),
+      true,
+      {},
+      (made) => (made.escrow === escrow ? null : DRAW_CHANGED),
+    );
   }
 
   /** `most` may be more than the debt: the escrow returns the rest in the same transaction. */

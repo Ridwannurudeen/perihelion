@@ -76,6 +76,8 @@ export interface Snapshot {
   recent: Loan[];
   /** Parts that could not be read this time and show the last known value, or nothing yet. Absent when all were read. */
   stale?: SnapshotPart[];
+  /** A step sent before this page was loaded, while the network can still carry it out. */
+  pending?: { hash: string; until: number };
 }
 
 export type SnapshotPart = "limits" | "pool" | "account" | "mine" | "asks" | "recent";
@@ -90,8 +92,12 @@ export interface HistoryEntry {
 
 export type FailureKind =
   | "wallet-refused"
-  /** The wallet is installed but gave no account: it is locked, or on another account. */
+  /** The wallet is installed but gave no account: it is locked. */
   | "wallet-locked"
+  /** The wallet is on another account than the one connected here. */
+  | "wallet-account"
+  /** The wallet did not sign, or signed something else, and nobody declined. */
+  | "wallet-failed"
   /** No wallet extension answered in this browser. */
   | "wallet-missing"
   | "wrong-network"
@@ -102,6 +108,8 @@ export type FailureKind =
   | "not-due"
   | "already-ended"
   | "not-enough"
+  /** Too little test XLM for the network fee, and the faucet did not send more. */
+  | "no-fees"
   | "refused";
 
 export type Result<T = null> =
@@ -123,6 +131,8 @@ export interface AppChain {
   forget(): void;
   /** Called at each step of every signed call, until the returned function is called. */
   onProgress?(listener: (progress: Progress) => void): () => void;
+  /** What to draw for a new visitor before the first read has answered. */
+  blank?(): Snapshot;
   /** `invited` is an account whose ask is shown too when the public list lacks it. Anything else is ignored. */
   read(invited?: Address | null): Promise<Snapshot>;
   history(): Promise<HistoryEntry[]>;
@@ -132,7 +142,8 @@ export interface AppChain {
   cancelAsk(): Promise<Result>;
   /** Takes the ask as the visitor saw it, and signs only if the contract would lock cash for exactly that. */
   back(ask: Ask): Promise<Result<Address>>;
-  draw(): Promise<Result<Address>>;
+  /** Takes the loan the visitor saw, and signs only if it is still the one that would open. */
+  draw(loan: Loan): Promise<Result<Address>>;
   repay(loan: Loan): Promise<Result>;
   collectShares(loan: Loan): Promise<Result>;
   close(loan: Loan): Promise<Result>;

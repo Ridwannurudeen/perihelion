@@ -60,6 +60,14 @@ export function programFee(reserve: bigint, term: number): bigint {
   return fee < UNIT / 100n ? UNIT / 100n : fee;
 }
 
+/** What a buyer's fee comes to in a year on the cash locked. A loan of under a day counts as one day. */
+export function yearlyFee(fee: bigint, reserve: bigint, term: number): string {
+  const whole = reserve * BigInt(Math.max(term, 86_400));
+  const tenths = (fee * 365n * 86_400n * 1_000n + whole / 2n) / whole;
+  const rate = tenths >= 100n || tenths % 10n === 0n ? `${tenths / 10n}` : `${tenths / 10n}.${tenths % 10n}`;
+  return text.back.yearly(tenths === 0n ? "less than 0.1" : `about ${rate}`, term < 86_400);
+}
+
 /* ------------------------------------------------------------------ forms */
 
 export interface Problem {
@@ -116,7 +124,9 @@ export function borrowForm(
   const needed = loan === null ? null : centsUp((loan * 10n + 7n) / 8n);
   const parsedShares = input.shares === null ? null : parseUnits(input.shares);
   const shares = parsedShares === null ? needed : parsedShares.ok ? parsedShares.value : null;
-  const suggested = shares === null ? null : programFee(shares, input.term);
+  const atLeast = shares === null ? null : programFee(shares, input.term);
+  // What a person is offered is what the box says, so it is a whole cent.
+  const suggested = atLeast !== null && input.person ? centsUp(atLeast) : atLeast;
   const parsedFee = input.fee === null ? null : parseUnits(input.fee);
   const fee = !input.person || parsedFee === null ? suggested : parsedFee.ok ? parsedFee.value : null;
   const maxShares = cents(held.shares);
@@ -186,7 +196,7 @@ export function borrowForm(
     shares,
     fee,
     sharesText: input.shares ?? (shares === null ? "" : typed(shares)),
-    feeText: input.fee ?? (suggested === null ? "" : typed(centsUp(suggested))),
+    feeText: input.fee ?? (suggested === null ? "" : typed(suggested)),
     maxLoan,
     maxShares,
     problem: broke
@@ -374,6 +384,7 @@ function interestSoFar({ debt, loan }: Loan): string {
 function badgeOf(loan: Loan, now: number): LoanCard["badge"] {
   if (loan.state === "cancelled") return { label: text.BADGE.cancelled, tone: "plain" };
   if (loan.state === "waiting") return { label: text.BADGE.waiting, tone: "plain" };
+  if (loan.state === "closed" && loan.ending === null) return { label: text.BADGE.closed, tone: "plain" };
   if (loan.state === "closed")
     return loan.ending === "repaid"
       ? { label: text.BADGE.repaid, tone: "good" }
@@ -386,6 +397,7 @@ function badgeOf(loan: Loan, now: number): LoanCard["badge"] {
 
 export function endOf(loan: Loan, viewer: Viewer): LoanCard["end"] {
   if (loan.state !== "closed") return null;
+  if (loan.ending === null) return { heading: text.end.headingUnread, rows: [] };
   const paidRaw = loan.paid ?? loan.loan;
   const paid = dollars(paidRaw);
   const shares = shareCount(loan.shares);
@@ -591,7 +603,7 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
 
   const collect = toCollect(loan);
   const paid = loan.paid ?? loan.loan;
-  const lost = role === "backer" && taken && loan.ending !== "repaid" && paid > loan.fee;
+  const lost = role === "backer" && taken && loan.ending === "paid-by-cash" && paid > loan.fee;
   const waitsForShares =
     frozen && ((role === "borrower" && loan.borrowerShares > 0n) || (role === "backer" && loan.backerShares > 0n));
   const main: Button | null =
@@ -690,6 +702,30 @@ export function mapOf(loan: Loan, viewer: Viewer): LoanMap {
       borrowerPay: null,
       lenders: { line: words.owed(money(loan.debt)), paid: false },
     };
+
+  if (loan.ending === null) {
+    const left = loan.borrowerShares + loan.backerShares;
+    return {
+      cold: frozen && left > 0n,
+      borrower: { who: borrower, line: words.got(lent) },
+      buyer: { who: buyer, line: words.earned(fee) },
+      shares: taken
+        ? held
+        : left > 0n
+          ? { ...held, amount: shareCount(left) }
+          : { look: "gone", amount: "0", line: words.notHere },
+      cash:
+        loan.backerCash > 0n
+          ? { ...cash, amount: dollars(loan.backerCash) }
+          : { look: "gone", amount: "0.00", line: words.notHere },
+      sharesMove: null,
+      cashMove: null,
+      sharesPay: null,
+      cashPay: null,
+      borrowerPay: null,
+      lenders: { line: words.unread, paid: false },
+    };
+  }
 
   const paid = loan.paid ?? loan.loan;
   const lenders = { line: words.paidInFull(money(paid)), paid: true };
@@ -822,5 +858,12 @@ export const isWaiting = (snapshot: Snapshot) =>
   snapshot.mine.some((loan) => loan.state === "open" || loan.state === "waiting") ||
   snapshot.asks.some((ask) => ask.borrower === snapshot.account?.address);
 
-export const failureText = (kind: FailureKind, action: string) =>
-  action === "faucet" && kind === "refused" ? text.FAUCET_REFUSED : text.FAILED[kind];
+/** Failures whose detail says what happened, in a sentence of its own. */
+const WITH_DETAIL: ReadonlySet<FailureKind> = new Set(["already-ended", "wallet-account", "wallet-failed"]);
+
+export const failureText = (kind: FailureKind, action: string, detail: string) =>
+  action === "faucet" && kind === "refused"
+    ? text.FAUCET_REFUSED
+    : WITH_DETAIL.has(kind)
+      ? `${text.FAILED[kind]} ${detail}`
+      : text.FAILED[kind];

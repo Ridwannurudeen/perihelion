@@ -838,6 +838,7 @@ const allowedDeployments = new Set([
   "deployments/evidence.json",
   "deployments/loan-evidence.json",
   "deployments/sandbox.json",
+  "deployments/open.json",
 ]);
 const routeDirs = new Set([
   "how-it-works",

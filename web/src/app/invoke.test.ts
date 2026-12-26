@@ -5,9 +5,9 @@ import { memoryStorage } from "../sandbox/test-support";
 import { coverLoanIndexFromKey } from "../sandbox/start";
 import { DEFAULT_INSTRUCTION_MARGIN } from "../sandbox/tx";
 import { Actions } from "./actions";
-import type { Progress } from "./chain-types";
-import { LENT_OUT, refusalFrom, Sender } from "./invoke";
-import { testAccountSigner, type AppSigner } from "./signer";
+import type { Loan, Progress } from "./chain-types";
+import { LENT_OUT, refusalFrom, Sender, type SenderDeps } from "./invoke";
+import { testAccountSigner, WalletError, type AppSigner } from "./signer";
 import { accountId, appMarket, contractFrom, DESK, FakeNetwork, loanRefVal } from "./test-support";
 
 const market = appMarket();
@@ -20,7 +20,7 @@ function setup(storage = memoryStorage(), network = new FakeNetwork()) {
     ["borrow", "back", "draw", "house_fund"].includes(offer.method)
       ? loanRefVal(contractFrom(offer.hash), keypair.publicKey())
       : xdr.ScVal.scvVoid();
-  const make = () =>
+  const make = (more: Partial<SenderDeps> = {}) =>
     new Sender({
       server: network.server,
       transport: network.transport,
@@ -34,6 +34,7 @@ function setup(storage = memoryStorage(), network = new FakeNetwork()) {
       fetchImpl: network.fetchImpl,
       sleep: network.sleep,
       random: () => 0,
+      ...more,
     });
   const signer = testAccountSigner(keypair.secret());
   const borrow = () => actions.borrow(signer.address, 1000n * UNIT, 800n * UNIT, 3600);
@@ -81,7 +82,8 @@ describe("sending one call", () => {
       ).length;
     await sender.run(signer, actions.borrow(me, 1000n, 800n, 300));
     expect(spare()).toBe(100);
-    await sender.run(signer, actions.draw(me));
+    network.foreseen = loanRefVal(contractFrom("shown"), me);
+    await sender.run(signer, actions.draw(me, { escrow: contractFrom("shown") } as Loan));
     expect(spare()).toBe(100);
     await sender.run(signer, actions.fundProgramLoan(me, 1000n, 800n, 300));
     expect(spare()).toBe(100);
@@ -203,6 +205,89 @@ describe("across a reload", () => {
     expect(network.offers).toHaveLength(offered);
   });
 
+  /** A press whose page closed after saving the envelope and before the network had it. */
+  async function cutOff() {
+    const { signer, borrow, network, make } = setup();
+    const { get } = network.transport;
+    const closed = () => {
+      throw new Error("the page was closed");
+    };
+    network.reply = closed;
+    network.transport.get = closed;
+    await make().run(signer, borrow());
+    network.transport.get = get;
+    network.reply = () => null;
+    const offer = network.offers[0]!;
+    network.now = offer.maxTime - 20;
+    network.offers.length = 0;
+    return { me: signer.address, network, offer, next: make() };
+  }
+
+  it("offers the same envelope again when the reload cut it off before the network had it", async () => {
+    const { me, network, offer, next } = await cutOff();
+    await next.resume(me);
+    await next.resume(me);
+    expect(network.done).toEqual([offer.hash]);
+    expect(next.sent(me)).toMatchObject([{ hash: offer.hash }]);
+    expect(next.leftOpen(me)).toBeNull();
+  });
+
+  it.each(["DUPLICATE", "TRY_AGAIN_LATER"] as const)(
+    "keeps waiting when the network answers %s to an envelope offered again",
+    async (status) => {
+      const { me, network, offer, next } = await cutOff();
+      network.reply = () => ({ status });
+      await next.resume(me);
+      await next.resume(me);
+      expect(new Set(network.offers.map(({ hash }) => hash))).toEqual(new Set([offer.hash]));
+      expect(next.leftOpen(me)?.hash).toBe(offer.hash);
+      expect(next.sent(me)).toEqual([]);
+      network.land(offer);
+      await next.resume(me);
+      expect(next.sent(me)).toMatchObject([{ hash: offer.hash }]);
+    },
+  );
+
+  it("offers a turned down envelope no more, and still finds it if it had landed", async () => {
+    const { me, network, offer, next } = await cutOff();
+    network.reply = () => ({ status: "ERROR", code: "txBadSeq" });
+    await next.resume(me);
+    await next.resume(me);
+    expect(network.offers).toHaveLength(1);
+    expect(next.leftOpen(me)).toEqual({ hash: offer.hash, until: offer.maxTime + 10 });
+    network.land(offer);
+    await next.resume(me);
+    expect(next.sent(me)).toMatchObject([{ hash: offer.hash }]);
+  });
+
+  it("finds the names that this browser saved for another market, for this account alone", async () => {
+    const { signer, borrow, storage, make } = setup();
+    const drill = make({ scope: "testnet.drill" });
+    const { hash } = (await drill.run(signer, borrow())) as { hash: string };
+    storage.setItem("perihelion.app.v1.broken.sent." + signer.address, "not a list");
+    const { label } = drill.sent(signer.address)[0]!;
+    expect(make().namesElsewhere(signer.address)).toEqual(new Map([[hash, label]]));
+    expect(drill.namesElsewhere(signer.address)).toEqual(new Map());
+    expect(make().namesElsewhere(accountId(9))).toEqual(new Map());
+  });
+
+  it("names the call a closed page left open until its result is known", async () => {
+    const { signer, borrow, network, make } = setup();
+    const { get } = network.transport;
+    network.transport.get = async () => {
+      throw new Error("offline");
+    };
+    await make().run(signer, borrow());
+    const offer = network.offers[0]!;
+    const next = make();
+    expect(next.leftOpen(signer.address)).toEqual({ hash: offer.hash, until: offer.maxTime + 10 });
+    network.transport.get = get;
+    const running = next.run(signer, borrow());
+    expect(next.leftOpen(signer.address)).toBeNull();
+    await running;
+    expect(next.leftOpen(signer.address)).toBeNull();
+  });
+
   it("goes on in the same place when the saved envelope never landed", async () => {
     const { signer, borrow, network, make } = setup();
     network.drop = () => true;
@@ -319,6 +404,72 @@ describe("refusals and surprises", () => {
     expect(new Set(network.offers.map(({ method }) => method))).toEqual(new Set(["borrow"]));
   });
 
+  it("opens only the loan that was shown", async () => {
+    const { sender, signer, network } = setup();
+    const draw = (name: string) =>
+      sender.run(signer, actions.draw(signer.address, { escrow: contractFrom(name) } as Loan));
+    network.foreseen = loanRefVal(contractFrom("newer"), signer.address);
+    expect(await draw("shown")).toMatchObject({ ok: false, kind: "already-ended" });
+    expect(network.offers).toEqual([]);
+    expect((await draw("newer")).ok).toBe(true);
+  });
+
+  it("does not say that nothing was sent once an envelope went out", async () => {
+    const { signer, borrow, network, make } = setup();
+    network.drop = () => true;
+    let signed = 0;
+    const tired: AppSigner = {
+      ...signer,
+      sign: (tx) =>
+        ++signed === 1
+          ? signer.sign(tx)
+          : Promise.reject(new WalletError("wallet-refused", "User declined")),
+    };
+    const declined = await make().run(tired, borrow());
+    const { hash } = network.offers[0]!;
+    expect(declined).toMatchObject({ ok: false, kind: "unknown-result", hash });
+    // The next press of the same button, now without a network, still knows of it.
+    network.unreachable = () => true;
+    expect(await make().run(signer, borrow())).toMatchObject({ ok: false, kind: "unknown-result", hash });
+    const other = await make().run(signer, actions.faucet(signer.address));
+    expect(other).toMatchObject({ ok: false, kind: "offline", hash: null });
+  });
+
+  it("waits for a slow node instead of calling the account missing", async () => {
+    const { sender, signer, borrow, network } = setup();
+    let asked = 0;
+    network.unreachable = () => ++asked <= 2;
+    expect((await sender.run(signer, borrow())).ok).toBe(true);
+    network.unreachable = () => true;
+    const result = await sender.run(signer, actions.faucet(signer.address));
+    expect(result).toMatchObject({ ok: false, kind: "offline", hash: null });
+    expect(network.offers).toHaveLength(1);
+  });
+
+  it("gets more test XLM when the account ran out, and goes on as one press", async () => {
+    const { signer, borrow, network, make } = setup();
+    let empty = true;
+    network.reply = () => (empty ? { status: "ERROR", code: "txInsufficientBalance" } : null);
+    const asked: string[] = [];
+    const topUp = async (address: string) => {
+      asked.push(address);
+      empty = false;
+      return true;
+    };
+    expect((await make({ topUp }).run(signer, borrow())).ok).toBe(true);
+    expect(asked).toEqual([signer.address]);
+    expect(network.done).toHaveLength(1);
+  });
+
+  it("says that the test XLM ran out when no more came", async () => {
+    const { signer, borrow, network, make } = setup();
+    const empty = { ok: false, kind: "no-fees" };
+    network.reply = () => ({ status: "ERROR", code: "txInsufficientBalance" });
+    expect(await make({ topUp: async () => false }).run(signer, borrow())).toMatchObject(empty);
+    network.funded = false;
+    expect(await make().run(signer, borrow())).toMatchObject(empty);
+  });
+
   it("names the contract an error started in", () => {
     const [outer, inner] = [contractFrom("outer"), contractFrom("inner")];
     const log = [
@@ -339,7 +490,7 @@ describe("refusals and surprises", () => {
         return other.toXDR();
       },
     };
-    expect(await sender.run(wallet, borrow())).toMatchObject({ ok: false, kind: "wallet-refused" });
+    expect(await sender.run(wallet, borrow())).toMatchObject({ ok: false, kind: "wallet-failed" });
     expect(network.offers).toEqual([]);
   });
 

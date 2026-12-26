@@ -34,6 +34,8 @@ export const LABELS = {
   release: "Collected from a backed loan",
 } as const;
 
+const ACCOUNT_OPENED = "The test network opened the account";
+
 const ESCROW_CALLS = new Set(["repay", "withdraw_gated", "settle", "cancel", "claim"]);
 const DESK_LOAN_CALLS = new Set(["freeze", "unfreeze", "take_back", "house_open", "house_repay"]);
 
@@ -47,6 +49,7 @@ export function describeEnvelope(
     const parsed = TransactionBuilder.fromXDR(envelope, market.networkPassphrase);
     const tx = "innerTransaction" in parsed ? parsed.innerTransaction : parsed;
     const operation = tx.operations[0];
+    if (operation?.type === "createAccount") return { label: ACCOUNT_OPENED, escrow: null };
     if (operation?.type !== "invokeHostFunction") return none;
     if (operation.func.switch() !== xdr.HostFunctionType.hostFunctionTypeInvokeContract()) {
       return none;
@@ -80,9 +83,11 @@ export async function readHistory(options: {
   market: AppMarket;
   address: Address;
   sent: readonly HistoryEntry[];
+  /** Names of calls made on the auction drill's market, which this one cannot read. */
+  elsewhere?: ReadonlyMap<string, string>;
   fetchImpl: typeof fetch;
 }): Promise<HistoryEntry[]> {
-  const { market, address, sent, fetchImpl } = options;
+  const { market, address, sent, elsewhere, fetchImpl } = options;
   let onChain: HistoryEntry[];
   try {
     const response = await fetchImpl(
@@ -106,6 +111,8 @@ export async function readHistory(options: {
   const joined = onChain.map((entry) => {
     const mine = own.get(entry.hash);
     own.delete(entry.hash);
+    const drill = elsewhere?.get(entry.hash);
+    if (!mine && drill) return { ...entry, label: `Auction drill: ${drill}`, escrow: null };
     return mine ? { ...mine, at: entry.at, escrow: mine.escrow ?? entry.escrow } : entry;
   });
   return [...joined, ...own.values()].sort((a, b) => b.at - a.at);

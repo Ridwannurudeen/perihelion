@@ -379,8 +379,9 @@ node scripts/release/check-site.mjs "https://$HOST" --dist web/dist
 - `current` must be the new release and `previous` the one before, on the first
   release `releases/initial`.
 - The check must print `OK` with 8 routes, or 9 with the sandbox. It compares
-  the home page, `/deployments/testnet.json`, `/deployments/loan-evidence.json`
-  and `/deployments/sandbox.json` byte for byte with the build.
+  the home page, `/deployments/testnet.json`, `/deployments/loan-evidence.json`,
+  `/deployments/sandbox.json` and `/deployments/open.json` byte for byte with
+  the build.
 - On the server, run the step 3 renewal block and
   `diff <(sudo cat "$BACKUP/sites.txt") <(sites)` again. The only difference
   allowed is this site's own title.

@@ -42,7 +42,7 @@
   list-style: none;
 }
 
-.drill-steps > li {
+.app .drill-steps > li {
   position: relative;
   display: grid;
   grid-template-columns: 26px minmax(0, 1fr);
@@ -50,7 +50,7 @@
   padding-bottom: 22px;
 }
 
-.drill-steps > li:last-child {
+.app .drill-steps > li:last-child {
   padding-bottom: 0;
 }
 

@@ -73,6 +73,7 @@ export function useMarket(): Market {
 const PUT_AWAY = "perihelion.app.put-away";
 const POLL_SECONDS = 5;
 const IDLE_POLL_SECONDS = 20;
+const PENDING_POLL_SECONDS = 2;
 const READ_LIMIT_MS = 20_000;
 
 function savedPutAway(): Set<Address> {
@@ -128,9 +129,11 @@ export function MarketProvider({
   /** A state to draw at once, for tests. */
   initial?: Snapshot | null;
   loading: (failed: boolean, retry: () => void) => ReactNode;
-  children: (state: { stale: boolean; retry: () => void }) => ReactNode;
+  /** `reading` until the first answer of the network is on the page. */
+  children: (state: { stale: boolean; reading: boolean; retry: () => void }) => ReactNode;
 }) {
-  const [snapshot, setSnapshot] = useState(initial);
+  const [read, setSnapshot] = useState(initial);
+  const [blank] = useState(() => (chain.kind === null ? (chain.blank?.() ?? null) : null));
   const [history, setHistory] = useState<HistoryEntry[] | null>([]);
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState<Omit<Busy, "seconds"> | null>(null);
@@ -141,15 +144,20 @@ export function MarketProvider({
   const [search, setSearch] = useState(() => (typeof location === "undefined" ? "" : location.search));
   const [borrowInput, setBorrowInput] = useState(DEFAULT_BORROW);
   const [putAway, setPutAway] = useState<ReadonlySet<Address>>(savedPutAway);
+  // Only borrowing needs nothing from the network first. Elsewhere an empty list would be untrue.
+  const snapshot = read ?? (tab === "borrow" ? blank : null);
   const readAt = useRef(0);
   const started = useRef(0);
   const shown = useRef(0);
   const running = useRef(false);
+  /** The step an earlier page had sent, until its result is known. */
+  const leftOpen = useRef<string | null>(null);
 
   const refresh = useCallback(async () => {
     const turn = ++started.current;
+    let next: Snapshot;
     try {
-      const next = await withLimit(chain.read(new URLSearchParams(location.search).get("ask")));
+      next = await withLimit(chain.read(new URLSearchParams(location.search).get("ask")));
       // A slower, older read never replaces a newer one.
       if (turn < shown.current) return;
       shown.current = turn;
@@ -160,9 +168,19 @@ export function MarketProvider({
       if (turn >= shown.current) setStale(true);
       return;
     }
-    if (chain.kind)
-      await withLimit(chain.history()).then(setHistory, () => setHistory(null));
-    else setHistory([]);
+    const past = chain.kind ? await withLimit(chain.history()).catch(() => null) : [];
+    setHistory(past);
+    const before = leftOpen.current;
+    leftOpen.current = next.pending?.hash ?? null;
+    // A step pressed on this page says itself how it went.
+    if (!before || leftOpen.current || running.current || !chain.kind) return;
+    const landed = past?.some(({ hash }) => hash === before);
+    setNotice({
+      tone: landed ? "good" : "info",
+      text: landed ? text.PENDING_DONE : text.PENDING_LOST,
+      hash: landed ? before : null,
+      detail: null,
+    });
   }, [chain]);
 
   useEffect(
@@ -184,16 +202,17 @@ export function MarketProvider({
     };
   }, [refresh]);
 
-  const often = waiting || stale || snapshot?.stale !== undefined || snapshot === null || tab === "back";
+  const often = waiting || stale || read?.stale !== undefined || read === null || tab === "back";
+  const pending = snapshot?.pending !== undefined;
   useEffect(() => {
     const timer = setInterval(
       () => {
         if (!document.hidden && !running.current) void refresh();
       },
-      (often ? POLL_SECONDS : IDLE_POLL_SECONDS) * 1000,
+      (pending ? PENDING_POLL_SECONDS : often ? POLL_SECONDS : IDLE_POLL_SECONDS) * 1000,
     );
     return () => clearInterval(timer);
-  }, [often, refresh]);
+  }, [pending, often, refresh]);
 
   useEffect(() => {
     const timer = setInterval(() => setTick((value) => value + 1), 1000);
@@ -234,8 +253,8 @@ export function MarketProvider({
         result.ok
           ? { tone: "good", text: said, hash: result.hash || null, detail: null }
           : {
-              tone: result.kind === "already-ended" || result.kind === "wallet-refused" ? "info" : "bad",
-              text: failureText(result.kind, key),
+              tone: result.kind === "already-ended" || result.kind.startsWith("wallet-") ? "info" : "bad",
+              text: failureText(result.kind, key, result.detail),
               hash: result.hash,
               detail: result.kind === "refused" ? result.detail : null,
             },
@@ -306,5 +325,5 @@ export function MarketProvider({
 
   const retry = () => void refresh();
   if (!market) return loading(stale, retry);
-  return <MarketContext.Provider value={market}>{children({ stale, retry })}</MarketContext.Provider>;
+  return <MarketContext.Provider value={market}>{children({ stale, reading: read === null, retry })}</MarketContext.Provider>;
 }

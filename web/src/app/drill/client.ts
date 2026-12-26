@@ -1,13 +1,13 @@
 /** The drill market on the network: the app's own client, and four calls to the drill desk. */
 
 import { Address as ScAddress, scValToNative, StrKey, xdr } from "@stellar/stellar-sdk";
-import { Server } from "@stellar/stellar-sdk/rpc";
 import { sandboxStorage } from "../../sandbox/keys";
 import { rpcTransport } from "../../sandbox/send";
+import { Funding } from "../account";
 import { explainRefusal } from "../actions";
 import { parseAppMarket, type AppMarket } from "../app-market";
 import type { Address, FailureKind, Loan, Result } from "../chain-types";
-import { createAppChain, type AppChainDeps } from "../client";
+import { connections, createAppChain, type AppChainDeps } from "../client";
 import { Sender, type Explained, type Step } from "../invoke";
 import { clientOptions } from "../reads";
 import { AccountStore, appStorage, freighterPort, testAccountSigner, walletSigner, type AppSigner } from "../signer";
@@ -75,12 +75,12 @@ export const auctionKey = (pool: Address, escrow: Address): xdr.LedgerKey =>
 
 export function createDrillChain(market: DrillMarket, deps: AppChainDeps = {}): DrillChain {
   const { networkPassphrase, network, contracts, drill } = market;
-  const server =
-    deps.server ?? new Server(market.rpcUrl, { allowHttp: market.rpcUrl.startsWith("http://") });
+  const { server, fetchImpl } = connections(market, deps);
   const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   const storage = appStorage(sandboxStorage(deps.storage));
   const accounts = new AccountStore(storage, network);
-  const chain = createAppChain(market, { ...deps, server });
+  const chain = createAppChain(market, { ...deps, server, fetchImpl });
+  const funding = new Funding({ market, server, storage, fetchImpl, sleep });
   // The same scope as the app's sender, so both look up each other's unfinished
   // call and share one list of confirmed ones.
   const sender = new Sender({
@@ -93,9 +93,10 @@ export function createDrillChain(market: DrillMarket, deps: AppChainDeps = {}): 
     horizonUrl: market.horizonUrl,
     coverId: contracts.cover,
     firstLoanIndex: market.firstLoanIndex,
-    fetchImpl: deps.fetchImpl ?? ((input, init) => fetch(input, init)),
+    fetchImpl,
     sleep,
     random: deps.random ?? Math.random,
+    topUp: (address) => funding.topUp(address),
   });
   const { spec } = new DrillClient(clientOptions(market, drill));
 

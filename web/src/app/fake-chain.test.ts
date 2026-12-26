@@ -111,7 +111,7 @@ describe("the practice market in memory", () => {
     expect(kindOf(await borrower.ask(1_000n * U, 800n * U, 3_600, U))).toBe("refused");
     must(await backer.back(asked));
     expect(kindOf(await other.back(asked))).toBe("ask-taken");
-    must(await borrower.draw());
+    must(await borrower.draw(await newest(borrower)));
     expect(kindOf(await backer.cancelBacking(await newest(backer)))).toBe("already-ended");
     expect((await holdings(backer)).cash).toBe(9_001n * U);
 
@@ -132,12 +132,24 @@ describe("the practice market in memory", () => {
     expect((await holdings(backer)).shares).toBe(11_000n * U);
   });
 
+  it("opens only the loan the borrower was shown", async () => {
+    const { chains } = await visitors(3);
+    must(await chains[0].ask(1_000n * U, 800n * U, 3_600, U));
+    const ask = (await chains[1].read()).asks[0]!;
+    must(await chains[1].back(ask));
+    const shown = await newest(chains[0]);
+    must(await chains[1].cancelBacking(await newest(chains[1])));
+    must(await chains[2].back(ask));
+    expect(kindOf(await chains[0].draw(shown))).toBe("already-ended");
+    must(await chains[0].draw(await newest(chains[0])));
+  });
+
   it("returns the cash when the borrower never draws", async () => {
     const { control, chains, addresses } = await visitors(2);
     must(await chains[0].ask(1_000n * U, 800n * U, 300, U));
     must(await chains[1].back((await chains[1].read()).asks[0]!));
     await control.advance(601);
-    expect(kindOf(await chains[0].draw())).toBe("refused");
+    expect(kindOf(await chains[0].draw(await newest(chains[0])))).toBe("refused");
     must(await chains[1].cancelBacking(await newest(chains[1])));
     expect((await holdings(chains[1])).cash).toBe(10_000n * U);
     expect((await newest(chains[1])).state).toBe("cancelled");

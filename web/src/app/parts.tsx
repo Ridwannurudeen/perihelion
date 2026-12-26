@@ -54,6 +54,34 @@ export function TabLink({ to, children }: { to: Tab; children: ReactNode }) {
   );
 }
 
+/** Copies a text that is also on the page, and says so when the browser will not. */
+export function CopyButton({ what, kind, children }: { what: string; kind: "main" | "small"; children: ReactNode }) {
+  const [said, setSaid] = useState<string | null>(null);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(what);
+      setSaid(text.ask.copied);
+    } catch {
+      setSaid(text.COPY_FAILED);
+    }
+  };
+  return (
+    <button type="button" className={`app-press app-press-${kind}`} onClick={() => void copy()}>
+      {said ?? children}
+    </button>
+  );
+}
+
+/** Said after a reload in the middle of a step, until the network has answered. */
+export function StillOnItsWay() {
+  const { snapshot, busy } = useMarket();
+  return snapshot.pending && !busy ? (
+    <p className="app-note" role="status">
+      <span className="app-spin" aria-hidden="true" /> {text.PENDING}
+    </p>
+  ) : null;
+}
+
 /* ----------------------------------------------------------------- press */
 
 export function waitingText(busy: Busy, wallet: boolean): string {
@@ -348,6 +376,7 @@ export function LoanMap({ loan, viewer }: { loan: Loan; viewer: Viewer }) {
 }
 
 export function EndTable({ end }: { end: NonNullable<LoanCard["end"]> }) {
+  if (end.rows.length === 0) return null;
   return (
     <ul className="app-end">
       {end.rows.map((row) => (
@@ -402,7 +431,7 @@ export function useLoanAction() {
       collectShares: [() => chain.collectShares(loan), text.done.collectShares],
       draw: [
         async () => {
-          const result = await chain.draw();
+          const result = await chain.draw(loan);
           return result.ok ? { ...result, value: null } : result;
         },
         text.done.borrow,
