@@ -37,3 +37,5 @@ __pycache__/
 scripts/sandbox/sandbox.local.*
 scripts/sandbox/sandbox.testnet.*
 web/src/sandbox/market.local.json
+web/src/app/market.local.json
+web/src/app/market.drill.local.json
