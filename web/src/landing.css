@@ -327,6 +327,7 @@ code {
 }
 footer {
   flex-wrap: wrap;
+  gap: 4px clamp(18px, 2.2vw, 32px);
   padding-block: 40px;
 }
 @media (max-width: 900px) {

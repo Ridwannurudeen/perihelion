@@ -1763,7 +1763,9 @@ function MainPage(props: {
       {networkDown ? (
         <section className="sandbox-alert sandbox-alert-error" role="alert">
           <h2>{downTitle()}</h2>
-          {stateError ? <p className="sandbox-muted">{stateError}</p> : null}
+          {stateError && face === "issuer" ? (
+            <p className="sandbox-muted">{stateError}</p>
+          ) : null}
           <p>Nothing below is reported as done until the chain answers again.</p>
           <div className="sandbox-actions">
             <button type="button" className="sandbox-button" onClick={handleNetworkRetry}>
@@ -1848,7 +1850,7 @@ function MainPage(props: {
             ledger={entry.ledger}
           />
         )}
-        failureDetail={failureDetail}
+        failureDetail={failureDetail ?? (networkDown ? stateError : null)}
         alerts={alerts}
         // As on /try, a pasted key never replaces the keys of a loan on this page.
         walletForm={

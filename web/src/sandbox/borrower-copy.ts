@@ -176,6 +176,6 @@ export const REAL_NOTES = [
 
 export const YOUR_TRANSACTIONS = "Your transactions";
 export const NO_TRANSACTIONS = "Nothing has been sent yet.";
-export const LAST_ERROR = "The last step's error:";
+export const LAST_ERROR = "The last error:";
 export const MORE_OPTIONS = "More options";
 export const START_OVER = "Start over with a new test account";

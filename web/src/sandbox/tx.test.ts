@@ -10,6 +10,7 @@ import {
 } from "@stellar/stellar-sdk";
 import { Api } from "@stellar/stellar-sdk/rpc";
 import { Client as DeskClient } from "./bindings/sandbox-desk/src";
+import { latestLedger } from "./ledger";
 import { marketFixture } from "./test-support";
 import {
   DEFAULT_INSTRUCTION_MARGIN,
@@ -20,6 +21,7 @@ import {
   VISITOR_FEE_MIN,
   chooseInclusionFee,
   decorateAssembledTransaction,
+  looksLikeNetworkError,
   prepareSignedInvoke,
   sorobanDataOf,
 } from "./tx";
@@ -269,4 +271,10 @@ describe("prepareSignedInvoke margins", () => {
     expect(data.resourceFee().toString()).toBe("300000");
     expect(prepared.tx.fee).toBe("800000");
   });
+});
+
+it("blames the network when no server gives the ledger's time", async () => {
+  const error = await latestLedger({ rpc: null, horizonUrl: null }).catch(String);
+  expect(looksLikeNetworkError(String(error))).toBe(true);
+  expect(looksLikeNetworkError("Error(Contract, #3)")).toBe(false);
 });
