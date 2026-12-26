@@ -250,7 +250,7 @@ export function Site({
         ))}
         {sandbox ? (
           <a href="/app" aria-current={current("/app") ? "page" : undefined}>
-            Borrow
+            Open app
           </a>
         ) : null}
         <a href="/app?network=testnet">Loan console</a>

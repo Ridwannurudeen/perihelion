@@ -670,7 +670,7 @@ test("the borrow page does not load the console, and says where it is", async ({
   await expect(page.locator("#main-workspace")).toHaveCount(0);
   expect(scripts.filter((url) => /\/App[.-]/.test(url))).toEqual([]);
   await expect(
-    page.locator("footer").getByRole("link", { name: "Borrow", exact: true }),
+    page.locator("footer").getByRole("link", { name: "Open app", exact: true }),
   ).toHaveAttribute("aria-current", "page");
   await expect(page.locator("header a.launch")).toHaveCount(0);
   await page.getByText("More options").click();
