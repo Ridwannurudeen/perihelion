@@ -6,9 +6,9 @@ import { coverLoanIndexFromKey } from "../sandbox/start";
 import { DEFAULT_INSTRUCTION_MARGIN } from "../sandbox/tx";
 import { Actions } from "./actions";
 import type { Progress } from "./chain-types";
-import { refusalFrom, Sender } from "./invoke";
+import { LENT_OUT, refusalFrom, Sender } from "./invoke";
 import { testAccountSigner, type AppSigner } from "./signer";
-import { appMarket, contractFrom, DESK, FakeNetwork, loanRefVal } from "./test-support";
+import { accountId, appMarket, contractFrom, DESK, FakeNetwork, loanRefVal } from "./test-support";
 
 const market = appMarket();
 const actions = new Actions(market);
@@ -271,6 +271,52 @@ describe("refusals and surprises", () => {
     const result = await sender.run(signer, borrow());
     expect(result).toMatchObject({ ok: false, kind: "refused" });
     expect(network.offers).toHaveLength(1);
+  });
+
+  it("signs nothing when the simulated answer is not what the visitor was shown", async () => {
+    const { sender, signer, network } = setup();
+    const borrower = accountId(6);
+    network.foreseen = loanRefVal(contractFrom("new"), borrower);
+    const shown = { borrower, shares: 10n, loan: 8n, term: 240, fee: 1n, posted: 1 };
+    const changed = await sender.run(signer, actions.back(signer.address, { ...shown, fee: 2n }));
+    expect(changed).toMatchObject({ ok: false, kind: "ask-taken" });
+    expect(network.offers).toEqual([]);
+    expect((await sender.run(signer, actions.back(signer.address, shown))).ok).toBe(true);
+  });
+
+  const lentOut = `HostError: Error(Contract, #1207)\n   0: [Diagnostic Event] contract:${market.contracts.pool}, topics:[error, Error(Contract, #1207)], data:"x"`;
+
+  it("fills a pool that is lent out and goes on, still as one press", async () => {
+    const { sender, signer, borrow, network } = setup();
+    let filled = false;
+    network.simulationError = (method) => (method === "borrow" && !filled ? lentOut : null);
+    const land = network.land.bind(network);
+    network.land = (offer) => {
+      if (offer.method === "refill") filled = true;
+      land(offer);
+    };
+    const [first, second] = await Promise.all([
+      sender.run(signer, borrow()),
+      sender.run(signer, borrow()),
+    ]);
+    expect(first.ok).toBe(true);
+    expect(second).toEqual(first);
+    expect(network.offers.map(({ method }) => method)).toEqual(["refill", "borrow"]);
+  });
+
+  it("says that the pool is lent out when filling it did not help", async () => {
+    const { sender, signer, borrow, network } = setup();
+    network.simulationError = (method) => (method === "borrow" ? lentOut : null);
+    expect(await sender.run(signer, borrow())).toMatchObject({ ok: false, ...LENT_OUT });
+    expect(network.offers.map(({ method }) => method)).toEqual(["refill"]);
+  });
+
+  it("does not fill the pool while an earlier envelope could still land", async () => {
+    const { sender, signer, borrow, network } = setup();
+    network.drop = () => true;
+    network.simulationError = () => (network.offers.length > 0 ? lentOut : null);
+    expect(await sender.run(signer, borrow())).toMatchObject({ ok: false, ...LENT_OUT });
+    expect(new Set(network.offers.map(({ method }) => method))).toEqual(new Set(["borrow"]));
   });
 
   it("names the contract an error started in", () => {

@@ -13,6 +13,10 @@ export interface Ask {
   term: number;
   fee: bigint;
   posted: number;
+  /** The visitor's own ask, which newer ones pushed off the public list. A link to it still works. */
+  unlisted?: true;
+  /** The visitor's own ask for more shares than the account now holds. Nobody else is shown it. */
+  short?: true;
 }
 
 export interface Loan {
@@ -119,13 +123,15 @@ export interface AppChain {
   forget(): void;
   /** Called at each step of every signed call, until the returned function is called. */
   onProgress?(listener: (progress: Progress) => void): () => void;
-  read(): Promise<Snapshot>;
+  /** `invited` is an account whose ask is shown too when the public list lacks it. Anything else is ignored. */
+  read(invited?: Address | null): Promise<Snapshot>;
   history(): Promise<HistoryEntry[]>;
   faucet(): Promise<Result>;
   borrow(shares: bigint, loan: bigint, term: number): Promise<Result<Address>>;
   ask(shares: bigint, loan: bigint, term: number, fee: bigint): Promise<Result>;
   cancelAsk(): Promise<Result>;
-  back(borrower: Address): Promise<Result<Address>>;
+  /** Takes the ask as the visitor saw it, and signs only if the contract would lock cash for exactly that. */
+  back(ask: Ask): Promise<Result<Address>>;
   draw(): Promise<Result<Address>>;
   repay(loan: Loan): Promise<Result>;
   collectShares(loan: Loan): Promise<Result>;

@@ -11,6 +11,7 @@ import {
   Asset,
   Keypair,
   scValToNative,
+  StrKey,
   xdr,
 } from "@stellar/stellar-sdk";
 import { Api, type Server } from "@stellar/stellar-sdk/rpc";
@@ -139,6 +140,18 @@ export function trustlineKey(holder: Address, asset: { code: string; issuer: Add
       asset: new Asset(asset.code, asset.issuer).toTrustLineXDRObject(),
     }),
   );
+}
+
+/** Where an account or a contract keeps its shares. */
+function sharesKey(holder: Address, market: AppMarket): xdr.LedgerKey {
+  return StrKey.isValidContract(holder)
+    ? shareBalanceKey(market.contracts.share, holder)
+    : trustlineKey(holder, market.assets.share);
+}
+
+function sharesHeld(entries: Entries, holder: Address, market: AppMarket): bigint {
+  const entry = find(entries, sharesKey(holder, market));
+  return StrKey.isValidContract(holder) ? sacBalance(entry).amount : trustlineBalance(entry);
 }
 
 function find(entries: Entries, key: xdr.LedgerKey): xdr.LedgerEntryData | null {
@@ -374,7 +387,9 @@ export class MarketReader {
     };
   }
 
-  async read(me: Address | null): Promise<Snapshot> {
+  async read(me: Address | null, invited?: Address | null): Promise<Snapshot> {
+    const guest =
+      invited && invited !== me && StrKey.isValidEd25519PublicKey(invited) ? invited : null;
     const stale = new Set<SnapshotPart>();
     const failures: unknown[] = [];
     const part = async <T>(names: SnapshotPart[], work: Promise<T>): Promise<T | null> => {
@@ -386,12 +401,13 @@ export class MarketReader {
         return null;
       }
     };
-    const [now, limits, asks, myAsk, recentRefs, bookRefs, reserve] = await Promise.all([
+    const [now, limits, asks, myAsk, guestAsk, recentRefs, bookRefs, reserve] = await Promise.all([
       part([], this.port.now()),
       this.limits ?? part(["limits"], this.port.limits().then(({ value }) => limitsFrom(value))),
       part(["asks"], this.fresh(() => this.port.asks())),
       // An ask dropped from a full board still works. Its owner still sees it.
       me ? part(["asks"], this.fresh(() => this.port.askOf(me))) : null,
+      guest ? part(["asks"], this.fresh(() => this.port.askOf(guest))) : null,
       part(["recent"], this.fresh(() => this.port.recent())),
       me ? part(["mine"], this.fresh(() => this.port.book(me))) : [],
       part(["pool"], this.fresh(() => this.port.cashReserve())),
@@ -403,6 +419,14 @@ export class MarketReader {
     const recentList = this.recentRefs ?? [];
     const mineList = (me && this.refs.get(me)) || [];
 
+    const board = asks?.map(askFrom) ?? null;
+    if (board && myAsk && !board.some(({ borrower }) => borrower === me)) {
+      board.push({ ...askFrom(myAsk), unlisted: true });
+    }
+    if (board && guestAsk && !board.some(({ borrower }) => borrower === guest)) {
+      board.push(askFrom(guestAsk));
+    }
+
     const { pool } = this.market.contracts;
     const { cash, share } = this.market.assets;
     const accountKeys = me
@@ -413,10 +437,13 @@ export class MarketReader {
     for (const key of [
       ...accountKeys,
       ...changing.flatMap((ref) => loanKeys(ref, this.market)),
+      ...(board ?? []).map(({ borrower }) => sharesKey(borrower, this.market)),
     ]) {
       keys.set(key.toXDR("base64"), key);
     }
-    const loanParts: SnapshotPart[] = me ? ["mine", "recent", "account"] : ["recent"];
+    const loanParts: SnapshotPart[] = me
+      ? ["mine", "recent", "account", "asks"]
+      : ["recent", "asks"];
     const entries =
       keys.size > 0
         ? await part(loanParts, this.fresh(() => this.port.entries([...keys.values()])))
@@ -468,8 +495,14 @@ export class MarketReader {
       }
     }
 
-    const board = asks ? asks.map(askFrom) : (this.last?.asks ?? []);
-    if (myAsk && !board.some((ask) => ask.borrower === me)) board.push(askFrom(myAsk));
+    // An ask whose shares are gone cannot be backed. Only its owner still sees it, to take it down.
+    const shown =
+      board && entries
+        ? board.flatMap((ask): Ask[] => {
+            if (sharesHeld(entries, ask.borrower, this.market) >= ask.shares) return [ask];
+            return ask.borrower === me ? [{ ...ask, short: true }] : [];
+          })
+        : (this.last?.asks ?? []);
 
     const snapshot: Snapshot = {
       now: time,
@@ -478,7 +511,7 @@ export class MarketReader {
       pool: reserve ? poolFrom(reserve) : (this.last?.pool ?? { supplied: 0n, borrowed: 0n }),
       account,
       mine: loans(mineList, "mine"),
-      asks: board,
+      asks: shown,
       recent: loans(recentList, "recent"),
       ...(stale.size > 0 ? { stale: [...stale] } : {}),
     };

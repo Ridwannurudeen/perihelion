@@ -6,9 +6,9 @@ import { Client as PoolClient, PoolError } from "../contracts/pool";
 import type { AppMarket } from "./app-market";
 import { Client as DeskClient, DeskError, type LoanRef } from "./bindings/open-desk";
 import { Client as QuoteClient, QuoteError } from "./bindings/reserve-quote";
-import type { Address, FailureKind, Loan } from "./chain-types";
+import type { Address, Ask, FailureKind, Loan } from "./chain-types";
 import { LABELS } from "./history";
-import type { Explained, Refusal, Step } from "./invoke";
+import { LENT_OUT, type Explained, type Refusal, type Step } from "./invoke";
 import { clientOptions } from "./reads";
 
 /** How long a borrower has to draw after a backer locks cash. */
@@ -41,6 +41,7 @@ const DESK: Codes = {
   37: say("refused", "You cannot back your own ask."),
   38: say("already-ended", "The loan is not at this stage any more."),
   39: say("refused", "The borrower no longer holds the shares this ask promised."),
+  40: say("refused", "The pool still has cash to lend."),
 };
 
 const ESCROW: Codes = {
@@ -68,7 +69,7 @@ const TOKEN: Codes = {
 const POOL: Codes = {
   10: say("not-enough", "The account has not lent that much."),
   1206: say("refused", "The pool is not taking this right now."),
-  1207: say("not-enough", "The pool is lent out right now."),
+  1207: LENT_OUT,
 };
 
 type Target = "desk" | "escrow" | "quote" | "pool";
@@ -133,6 +134,7 @@ export class Actions {
       key?: string;
       label?: string;
       opensLoan?: boolean;
+      check?: Step<T>["check"];
       parse: Step<T>["parse"];
       escrow: Step<T>["escrow"];
       explain?: Codes;
@@ -146,6 +148,8 @@ export class Actions {
       method,
       args,
       ...(more.opensLoan ? { opensLoan: true } : {}),
+      ...(more.check ? { check: more.check } : {}),
+      ...(method === "refill" ? {} : { whenLentOut: () => this.refill() }),
       parse: more.parse,
       escrow: more.escrow,
       explain: (refusal) => {
@@ -178,10 +182,19 @@ export class Actions {
     args: Step<Address>["args"],
     opensLoan: boolean,
     explain: Codes = {},
+    expected?: (made: LoanRef) => boolean,
   ): Step<Address> {
     return this.step<Address>("desk", this.market.contracts.desk, method, args, {
       key,
       opensLoan,
+      ...(expected
+        ? {
+            check: (native: unknown) =>
+              expected(native as LoanRef)
+                ? null
+                : say("ask-taken", "This ask is not the one you were shown any more."),
+          }
+        : {}),
       parse: (native) => {
         const { escrow } = native as LoanRef;
         if (typeof escrow !== "string") throw new Error("The desk named no loan.");
@@ -190,6 +203,11 @@ export class Actions {
       escrow: (escrow) => escrow,
       explain,
     });
+  }
+
+  /** Anyone may put more test money in a pool that is almost lent out. */
+  private refill(): Step<null> {
+    return this.order("refill", {});
   }
 
   private onEscrow(escrow: Address, method: string, args: object): Step<null> {
@@ -241,13 +259,19 @@ export class Actions {
     return this.order("cancel_ask", { visitor: me });
   }
 
-  back(me: Address, borrower: Address): Step<Address> {
+  back(me: Address, ask: Ask): Step<Address> {
+    const { borrower, shares, loan, term, fee } = ask;
     return this.opening(
       "back",
-      borrower,
+      `${borrower}.${shares}.${loan}.${term}.${fee}.${ask.posted}`,
       (now) => ({ backer: me, borrower, draw_by: BigInt(now + DRAW_WINDOW_SECONDS) }),
       false,
       { 4: say("ask-taken", "This ask is not there any more.") },
+      (made) =>
+        made.shares === shares &&
+        made.loan === loan &&
+        made.fee === fee &&
+        made.maturity - made.draw_by === BigInt(term),
     );
   }
 

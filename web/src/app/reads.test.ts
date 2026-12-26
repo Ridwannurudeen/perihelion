@@ -290,8 +290,9 @@ describe("one picture of the market", () => {
     ["recent", ["recent"]],
     ["book", ["mine"]],
     ["limits", ["limits"]],
-    ["entries", ["mine", "recent", "account"]],
+    ["entries", ["mine", "recent", "account", "asks"]],
   ] as const)("keeps the page when %s cannot be read", async (name, parts) => {
+    ledger.line(OTHER, market.assets.share, 1n);
     const ask = { borrower: OTHER, shares: 1n, loan: 1n, term: 300n, fee: 1n, posted: 1n };
     let broken = false;
     const port: Partial<ChainPort> = {
@@ -300,17 +301,17 @@ describe("one picture of the market", () => {
       book: () => seenAt([loan]),
     };
     const working = { ...port, limits: () => seenAt([80n, 100n, 300n, 604800n] as const), entries: () => seenAt(ledger.entries) };
-    const market = reader(ledger, {
+    const pages = reader(ledger, {
       ...working,
       [name]: async (...args: never[]) => {
         if (broken) throw new Error("offline");
         return (working[name] as (...rest: never[]) => unknown)(...args);
       },
     });
-    const { stale: none, ...before } = await market.read(ME);
+    const { stale: none, ...before } = await pages.read(ME);
     expect(none).toBeUndefined();
     broken = true;
-    const { stale, ...after } = await market.read(ME);
+    const { stale, ...after } = await pages.read(ME);
     expect(after).toEqual(before);
     // The limits never change, so a second read does not ask for them.
     expect(stale ?? []).toEqual(name === "limits" ? [] : parts);
@@ -386,6 +387,33 @@ describe("one picture of the market", () => {
   it("shows an own ask that is not on the full board", async () => {
     const mine = { borrower: ME, shares: 10n, loan: 8n, term: 300n, fee: 1n, posted: 5n };
     const view = await reader(ledger, { askOf: () => seenAt<DeskAsk | undefined>(mine) }).read(ME);
-    expect(view.asks).toEqual([{ borrower: ME, shares: 10n, loan: 8n, term: 300, fee: 1n, posted: 5 }]);
+    expect(view.asks).toEqual([{ borrower: ME, shares: 10n, loan: 8n, term: 300, fee: 1n, posted: 5, unlisted: true }]);
+  });
+
+  const askOf = (borrower: string, shares = 10n): DeskAsk => ({ borrower, shares, loan: 8n, term: 300n, fee: 1n, posted: 5n });
+
+  it("adds the ask of an invited account when the board lacks it", async () => {
+    const wanted: string[] = [];
+    const pages = reader(new Ledger().line(OTHER, market.assets.share, 10n), {
+      askOf: (who) => {
+        wanted.push(who);
+        return seenAt<DeskAsk | undefined>(who === OTHER ? askOf(OTHER) : undefined);
+      },
+    });
+    expect((await pages.read(null, OTHER)).asks).toMatchObject([{ borrower: OTHER }]);
+    expect((await pages.read(ME)).asks).toEqual([]);
+    expect((await pages.read(null, "not an account")).asks).toEqual([]);
+    expect((await pages.read(null, DESK)).asks).toEqual([]);
+    expect(wanted).toEqual([OTHER, ME]);
+  });
+
+  it("leaves out an ask whose shares are gone, except for its owner", async () => {
+    const short = new Ledger().line(ME, market.assets.share, 9n).line(OTHER, market.assets.share, 10n);
+    const port = { asks: () => seenAt([askOf(ME), askOf(OTHER), askOf(contractFrom("a contract"))]) };
+    expect((await reader(short, port).read(null)).asks).toMatchObject([{ borrower: OTHER }]);
+    expect((await reader(short, port).read(ME)).asks).toMatchObject([
+      { borrower: ME, short: true },
+      { borrower: OTHER },
+    ]);
   });
 });
