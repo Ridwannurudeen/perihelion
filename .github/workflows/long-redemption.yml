@@ -6,7 +6,7 @@ on:
 jobs:
   long-redeem:
     runs-on: ubuntu-latest
-    timeout-minutes: 480
+    timeout-minutes: 360 # GitHub stops a hosted job after six hours
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,11 +21,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install stellar-cli 30.0.1 and Python cryptography
         run: |
-          curl -sSfL -o /tmp/stellar-cli.tar.gz https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz
+          curl -sSfL --retry 5 --retry-all-errors -o /tmp/stellar-cli.tar.gz https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz
           echo "48c70074020e09af0a3ebbd2bf62d53c9aec47935e49a112d3cd90fb4e37658f  /tmp/stellar-cli.tar.gz" | sha256sum -c -
           tar -xzf /tmp/stellar-cli.tar.gz -C /tmp stellar
           sudo install -m 0755 /tmp/stellar /usr/local/bin/stellar
-          sudo apt-get update -qq && sudo apt-get install -y python3-cryptography
+          echo CARGO_NET_RETRY=10 >>"$GITHUB_ENV" # set after rust-cache, whose key covers CARGO_*
+          python3 -c 'import cryptography' || { sudo apt-get update -qq && sudo apt-get install -y python3-cryptography; }
       - name: Install keeper dependencies
         working-directory: keeper
         run: npm ci
