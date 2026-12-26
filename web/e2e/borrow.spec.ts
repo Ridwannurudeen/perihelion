@@ -191,7 +191,6 @@ test("shares taken away: the locked cash pays and the page names the buyer's los
   );
   await expect(main(page)).not.toContainText("gave up the shares");
   await expect(main(page)).toContainText("There is nothing to compare here.");
-  await expect(main(page)).toContainText("The comparison loan is still open.");
 });
 
 test("shares taken away: a repay says no shares come back", async ({ page }) => {
@@ -277,13 +276,20 @@ for (const frozen of [false, true]) {
 
 test("a loan past its due time can still be repaid, or closed by a second account", async ({ page }) => {
   await borrowAndFreeze(page);
+  const before = await mainButton(page).boundingBox();
   chain.skip(600);
   await expectRow(page, "Due", "past due");
+  expect(await mainButton(page).boundingBox()).toEqual(before);
   await expect(main(page)).toContainText("This loan is past due. You can still repay it.");
   await expect(button(page, REPAY)).toBeEnabled();
   await press(page, PAY_FROM_CASH);
   await expect(title(page, "Closed with the locked cash")).toBeVisible();
   await expectRow(page, "Closed by", "a second test account");
+  // Once the loans are due, the comparison loan's refusal goes on the chain.
+  await expect(main(page)).toContainText(
+    "The comparison loan was refused on the chain, by the same rule of ours.",
+  );
+  expect(chain.countOf("try_direct")).toBe(1);
 });
 
 test("a repay that comes too late shows the loan somebody else closed, not an error", async ({ page }) => {
