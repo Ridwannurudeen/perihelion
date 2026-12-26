@@ -41,7 +41,7 @@ the 20/20/17 demonstration preset.
 
 The console header has a Connect wallet control: it connects Freighter for the active role in the console, or in preview mode shows the connected address's live XLM, GATED, USDC and NOTE reads with Friendbot funding and no contract transactions.
 
-## Run it (inside WSL)
+## Run it (Node 24)
 
 ```bash
 cd web

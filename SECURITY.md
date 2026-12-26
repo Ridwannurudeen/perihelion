@@ -2,7 +2,7 @@
 
 The contracts hold test assets only. No outside audit and no human audit has been done. Do not treat these contracts as production-ready.
 
-**Who can lose what.** If the issuer takes the shares back and the loan is not repaid, the buyer loses the cash that closes it. A bidder who won shares in a liquidation can lose them to a take-back too. Blend's backstop, then the USDC lenders, can lose to a late liquidation or to a stranger who defaults on purpose. A borrower who does not repay loses its shares; one who repays after a take-back gets only the shares the issuer left.
+**Who can lose what.** If the issuer takes the shares back and the loan is not repaid, the buyer loses the cash that closes it. A bidder who won shares in a liquidation can lose them to a take-back too. Blend's backstop (the pool's safety fund), then the USDC lenders, can lose to a late liquidation or to a stranger who defaults on purpose. A borrower who does not repay loses its shares; one who repays after a take-back gets only the shares the issuer left.
 
 **What our local tests show, against Blend's own contract files.** An unrelated account closes a frozen loan from the buyer's cash once it is due or in a live auction. Taking back one loan's shares leaves other borrowers and buyers alone. A liquidator without the issuer's approval never gets the shares. The pool admin's owner cannot push a live loan into liquidation through settings.
 
