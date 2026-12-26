@@ -199,7 +199,8 @@ export default function Market({
           company freezes the pledged shares or takes them back; in the closest
           ones we read that lock a buyer&apos;s cash ahead, such a freeze stops
           the payment and a take-back is the lender&apos;s loss or is not
-          handled. That covers on-chain projects; in ordinary finance, a cash-backed guarantee has long done this.
+          handled. That covers on-chain projects; in ordinary finance, a
+          cash-backed guarantee has long done this.
         </p>
         <p>
           On Blend, three things come together: the lender is a Blend pool with
