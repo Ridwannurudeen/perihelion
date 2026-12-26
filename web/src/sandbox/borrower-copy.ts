@@ -67,7 +67,7 @@ export const PAID_NOTHING = "nothing";
 export const SHARES_TO_BUYER = "go to the buyer";
 export const SHARES_OWED_FROZEN = "held for the buyer, frozen";
 export const CASH_PAID_LENDERS = "paid the lenders 800.00";
-export const BY_SECOND = "someone else (a second account)";
+export const BY_SECOND = "a second test account";
 export const BY_OTHER = "someone else";
 
 export const WHO_IS_THE_BUYER = "Who is the buyer?";

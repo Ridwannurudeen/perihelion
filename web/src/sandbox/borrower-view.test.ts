@@ -135,7 +135,7 @@ describe("the ticket", () => {
   it("names who closed the loan only when it was somebody else", () => {
     const by = (source: string | null) =>
       values(view({ ...CLOSED, ...closedBy(source) }))["Closed by"];
-    expect(by(SECOND)).toBe("someone else (a second account)");
+    expect(by(SECOND)).toBe("a second test account");
     expect(by("someone")).toBe("someone else");
     expect(by(VISITOR)).toBeUndefined();
     expect(by(null)).toBeUndefined();

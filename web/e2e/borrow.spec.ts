@@ -297,7 +297,10 @@ test("a loan past its due time can still be repaid, or closed by a second accoun
   await expect(button(page, REPAY)).toBeEnabled();
   await press(page, PAY_FROM_CASH);
   await expect(title(page, CLOSED)).toBeVisible();
-  await expectRow(page, "Closed by", "someone else (a second account)");
+  await expectRow(page, "Closed by", "a second test account");
+  await page.setViewportSize({ width: 375, height: 812 });
+  const closedBy = page.locator(".borrow-ticket dl > div", { hasText: "Closed by" });
+  expect((await closedBy.boundingBox())!.height, "one line on a phone").toBeLessThan(40);
   // Once the loans are due, the second loan's refusal goes on the chain.
   expect(chain.countOf("try_direct")).toBe(1);
 });
