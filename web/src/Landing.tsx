@@ -377,7 +377,7 @@ export default function Landing({
           <h2>No price? The covered loan still closes.</h2>
           <PriceHome />
           <p>
-            Before the due date, a covered loan needs a price too.{" "}
+            Before the due date, only the borrower can close it without a price.{" "}
             <a href="/security#price">All five price tests</a>
             {drillHere ? (
               <>

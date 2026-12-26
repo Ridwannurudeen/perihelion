@@ -51,8 +51,9 @@ export default function Economics({
           {app ? (
             <>
               {" "}
-              <a href="/app?tab=back">Be the buyer yourself</a> with test money
-              and earn a fee at the same 6% a year, with a minimum of one day.
+              <a href="/app?tab=back">Be the buyer yourself</a> with test money.
+              Our program pays the same 6% a year, for at least one day; a person
+              offers a fee of their own.
             </>
           ) : null}
         </p>

@@ -202,7 +202,7 @@ There are 307 gate tests and 92 contract unit tests, counted from `#[test]` in t
 
 The demo contracts have their own tests, counted separately and run against the same Blend files with `cargo test -p sandbox-gates`:
 
-- 37 tests in `sandbox-gates/src/open.rs`: the [practice market](#the-practice-markets).
+- 38 tests in `sandbox-gates/src/open.rs`: the [practice market](#the-practice-markets).
 - 11 tests in `sandbox-gates/src/drill.rs`: the auction drill.
 - 16 tests in `sandbox-gates/src/sandbox.rs`: the [judge sandbox](#the-judge-sandbox).
 
