@@ -214,22 +214,32 @@ for (const size of [{ width: 1280, height: 800 }, PHONE]) {
       chain.stepMs = 700;
       await borrow(page);
       await expect(mainButton(page)).toHaveText(REPAY);
-      // Measured in the page, because the focus may scroll it.
-      const place = () =>
-        mainButton(page).evaluate((node) => node.getBoundingClientRect().top + scrollY);
+      await button(page, FREEZE).scrollIntoViewIfNeeded();
+      const box = (await mainButton(page).boundingBox())!;
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const place = async () => (await mainButton(page).boundingBox())!.y;
+      const isUnderPointer = () =>
+        page.evaluate(
+          ({ x, y }) => document.elementFromPoint(x, y)?.closest(".sandbox-button-main") !== null,
+          point,
+        );
       const top = await place();
       await press(page, FREEZE);
       await expect(page.getByText("Freezing, about 10 seconds...").first()).toBeVisible();
       expect(await place()).toBe(top);
       await expect(title(page, "Your shares are frozen")).toBeVisible();
       expect(await place()).toBe(top);
-      await press(page, ending === "repay" ? REPAY : PAY_FROM_CASH);
+      expect(await isUnderPointer()).toBe(true);
+      await expect(button(page, PAY_FROM_CASH)).toBeInViewport({ ratio: 1 });
+      if (ending === "repay") await page.mouse.click(point.x, point.y);
+      else await press(page, PAY_FROM_CASH);
       await expect(
         page.getByText(ending === "repay" ? "Repaying..." : "Closing, about 10 seconds...").first(),
       ).toBeVisible();
       expect(await place()).toBe(top);
       await expect(mainButton(page)).toHaveText(AGAIN);
       expect(await place()).toBe(top);
+      expect(await isUnderPointer()).toBe(true);
       expect(await sideways(page)).toBeLessThanOrEqual(0);
     });
   }
