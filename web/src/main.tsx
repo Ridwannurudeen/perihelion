@@ -10,6 +10,7 @@ import {
 } from "./routes";
 import { sandboxAvailable } from "./lib/site-features";
 import { configuredOrigin } from "./lib/canonical";
+import { loadChain, loadDrill, opensPracticeApp } from "./app/available";
 import "./fonts.css";
 import "./motion.css";
 import { installMotion } from "./motion";
@@ -133,6 +134,23 @@ async function loadPage() {
   if (consolePage) {
     const { default: App } = await loadConsole();
     return <App />;
+  }
+  if (route === "/app" && opensPracticeApp(location.search)) {
+    // Install Buffer before evaluating the Stellar client.
+    const { Buffer } = await import("buffer");
+    (window as Window & { Buffer?: typeof Buffer }).Buffer ??= Buffer;
+    const [{ PracticeApp }, { Site }, chain, drill] = await Promise.all([
+      import("./app/PracticeApp"),
+      import("./Site"),
+      loadChain(location.search),
+      loadDrill(),
+      import("./app/app.css"),
+    ]);
+    return (
+      <Site route={route}>
+        <PracticeApp chain={chain} drill={drill && <drill.Screen market={drill.market} />} />
+      </Site>
+    );
   }
   // Builds without a sandbox market leave these pages out of the bundle.
   if (__SANDBOX_AVAILABLE__ && (route === "/try" || route === "/app")) {

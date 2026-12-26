@@ -1,0 +1,443 @@
+/** Every sentence the practice app shows. Amounts arrive already formatted. */
+
+import type { FailureKind } from "./chain-types";
+
+export const HEADING = "Try a loan that survives a freeze";
+export const LEAD =
+  "Borrow, lend or back a loan with free test money. A buyer locks cash before each loan opens, so if the fund freezes the shares, the lenders are still paid.";
+export const START = "Start with a free test account";
+export const START_NOTE = "No sign-up. You get 10,000 test dollars and 10,000 test fund shares.";
+export const USE_FREIGHTER = "Use my Freighter wallet";
+export const START_STEPS = {
+  1: "1 of 2: making your test account",
+  2: "2 of 2: sending you test money",
+} as const;
+export const FOOT =
+  "Test money only, on Stellar's public test network. We made the shares, the dollars and the price. Where nobody else is present, our program plays that side.";
+export const NOT_OURS = "Practice only";
+
+export const TABS = {
+  borrow: { label: "Borrow", short: "Borrow" },
+  lend: { label: "Lend", short: "Lend" },
+  back: { label: "Back a loan", short: "Back a loan" },
+  issuer: { label: "Issuer", short: "Issuer" },
+  positions: { label: "My positions", short: "Positions" },
+  drill: { label: "Auction drill", short: "Drill" },
+} as const;
+
+/* ---------------------------------------------------------------- account */
+
+export const TEST_DOLLARS = "Test dollars";
+export const TEST_SHARES = "Test shares";
+export const LENT = "Lent";
+export const GET_TEST_MONEY = "Get test money";
+export const TOP_UP = "Get more test money";
+export const GOT_MONEY = "Your test money is here.";
+export const ACCOUNT = "Account";
+export const TEST_ACCOUNT_NOTE =
+  "This account lives in this browser only. If you clear the browser's data, it is gone. It holds test money, so nothing of value is lost.";
+export const FREIGHTER_NOTE = "This is your own Freighter wallet, on Stellar's test network.";
+export const FORGET_TEST = "Leave this test account";
+export const FORGET_TEST_SURE = "Leave it for good? Its loans stay on the network, but you can no longer act on them.";
+export const FORGET_YES = "Yes, leave it";
+export const FORGET_NO = "Keep it";
+export const DISCONNECT = "Disconnect the wallet";
+export const NO_MONEY = "This account has no test money yet.";
+
+export const marketFacts = {
+  supplied: "Lent to the pool",
+  open: "Open loans",
+  asks: "Asks waiting for a buyer",
+} as const;
+
+/* ----------------------------------------------------------------- borrow */
+
+export const BORROW_TITLE = "Borrow test dollars";
+export const BORROW_INTRO = "Put up fund shares, get dollars, keep the shares when you repay.";
+export const YOU_BORROW = "You borrow";
+export const YOU_PUT_UP = "You put up";
+export const DOLLARS = "test dollars";
+export const SHARES = "test shares";
+export const FOR_HOW_LONG = "Pay it back within";
+export const TERMS = [
+  { seconds: 300, label: "5 minutes" },
+  { seconds: 3_600, label: "1 hour" },
+  { seconds: 86_400, label: "1 day" },
+] as const;
+export const MAX = "Max";
+export const WHO_LOCKS = "Who locks the cash behind it?";
+export const PROGRAM_NOW = "Our program, now";
+export const PERSON_LATER = "Another person";
+export const PERSON_NOTE =
+  "Your ask goes on a public list. When someone locks the cash, you have 10 minutes to borrow.";
+export const FEE_OFFER = "Fee you offer the buyer";
+export const termRows = {
+  locked: "Cash a buyer locks first",
+  fee: "Fee to the buyer, once",
+  interest: "Interest to the lenders",
+  interestValue: "about 1% a year",
+  due: "Due",
+} as const;
+export const borrowLimit = (max: string) => `Up to ${max}`;
+export const sharesAuto = "Set for you, at 80% of the shares' price";
+export const sharesHave = (have: string) => `You have ${have}`;
+export const overLimit = (max: string, shares: string) =>
+  `You can borrow up to ${max} against ${shares} shares.`;
+export const borrowMost = (max: string) => `One loan can be ${max} at most.`;
+export const borrowLeast = (min: string) => `Borrow at least ${min}.`;
+export const notEnoughShares = (have: string) =>
+  `You have ${have} test shares. Get more test money first.`;
+export const notEnoughSharesFull = (have: string) =>
+  `You have ${have} test shares left. Borrow less, or repay a loan to get shares back.`;
+export const feeLeast = "Offer at least 0.01.";
+export const useThis = (amount: string) => `Use ${amount}`;
+export const borrowButton = (amount: string) => `Borrow ${amount} test dollars`;
+export const BORROW_PLAIN = "Borrow test dollars";
+export const POST_ASK = "Post my ask";
+export const personDue = (term: string) => `${term} after a buyer locks the cash, plus 10 minutes`;
+export const BORROW_MORE = "Take another loan";
+export const BORROW_AGAIN = "Borrow again";
+export const CLOSE_FORM = "Not now";
+
+export const outcomes = {
+  title: "How it can end",
+  repay: "You repay",
+  repayText: (debt: string, shares: string, locked: string) =>
+    `You pay back ${debt} plus a little interest. Your ${shares} shares return. The buyer's ${locked} was never needed.`,
+  default: "You do not repay",
+  defaultText: (loan: string) =>
+    `The locked cash pays the lenders. You keep the ${loan}, and the buyer gets your shares.`,
+  freeze: "The fund freezes the shares",
+  freezeText: "Nobody can sell them. The locked cash still pays the lenders. You can try this on your loan.",
+} as const;
+
+export const ask = {
+  title: "Your ask is posted",
+  text: (loan: string, shares: string) =>
+    `You ask for ${loan} against ${shares} shares. When someone locks the cash, you have 10 minutes to borrow. This page watches for it.`,
+  share: "Send this link to a friend, or open it in a private window to play the buyer yourself.",
+  copy: "Copy the link",
+  copied: "Copied",
+  cancel: "Take the ask down",
+  until: "Stays on the list until",
+} as const;
+
+export const lapsed = (backer: string) =>
+  `The 10 minutes passed, so this loan did not open. ${backer} can take the cash back.`;
+export const LAPSED_TITLE = "You did not borrow in time";
+export const LAPSED_AGAIN = "Start a new loan";
+
+/* ------------------------------------------------------------------ loans */
+
+export const BADGE = {
+  open: "Open",
+  due: "Past due",
+  frozen: "Frozen",
+  taken: "Taken back",
+  waiting: "Waiting",
+  repaid: "Repaid",
+  cash: "Paid by the locked cash",
+  cancelled: "Cancelled",
+} as const;
+
+export const loan = {
+  owe: (amount: string) => `You owe ${amount}`,
+  borrowerFrozen: "Your shares are frozen",
+  borrowerTaken: "The fund took your shares",
+  ready: (backer: string, cash: string) => `${backer} locked ${cash} for your loan`,
+  readyText: (time: string) => `Your loan is ready. Borrow within ${time}, or the buyer can take the cash back.`,
+  locked: (cash: string) => `Your ${cash} is locked for this loan`,
+  lockedFrozen: "The shares behind your cash are frozen",
+  lockedTaken: "The fund took the shares behind your cash",
+  waitingPerson: (who: string, time: string) =>
+    `${who} has ${time} left to borrow. You earn the fee when they do.`,
+  waitingGone: (who: string) => `${who} did not borrow in time. Your cash is yours to take back.`,
+  waitingProgram:
+    "The loan is not open yet, so you can still change your mind. A buyer can cancel only before the loan opens.",
+  waitingProgramLate: "The due time passed before this loan opened. Take your cash back.",
+  earned: (fee: string) => `You earned the ${fee} fee.`,
+  personOpen: (time: string) =>
+    `Nothing to do until it is due. If the borrower has not repaid by ${time}, close the loan with your locked cash and get the shares.`,
+  programOpen: (time: string) =>
+    `Have our program repay, or wait and see what a buyer risks: from ${time} you can close it with your locked cash.`,
+  due: "This loan is past due. Close it, and the locked cash pays the lenders.",
+  borrowerDue: "This loan is past due. You can still repay. Anyone may now close it with the locked cash.",
+  frozenText: (locked: string) =>
+    `Nobody can sell or move them, so the shares alone could not pay the lenders now. The ${locked} locked before the loan opened still can.`,
+  takenText: (locked: string) =>
+    `The shares are gone from the loan. The ${locked} locked before it opened is still there for the lenders.`,
+  takenRepay: "If you repay now, you pay in full and get no shares back.",
+  collectCash: (parts: string) => `Collect ${parts}`,
+  stranger: "A loan between other people",
+  strangerText: "It is past due, so anyone may close it. The locked cash pays the lenders. You pay nothing.",
+  cancelledTitle: "Cancelled",
+  cancelledText: (cash: string) => `The loan never opened. The ${cash} went back to the buyer.`,
+} as const;
+
+export const row = {
+  yourShares: "Shares in the loan",
+  lockedBy: "Cash locked by",
+  borrower: "Borrower",
+  interest: "Interest so far",
+  dueIn: "Due in",
+  due: "Due",
+  borrowWithin: "Borrow within",
+  fee: "Fee",
+  owed: "Owed to the lenders",
+  type: "Kind of buyer",
+  paidBuyer: "paid buyer contract",
+  plainBuyer: "your own account",
+} as const;
+
+export const YOU = "You";
+export const PROGRAM = "Our program";
+export const program = "our program";
+
+export const picture = {
+  shares: "Shares",
+  locked: "Locked cash",
+  owed: "Owed",
+  free: "held by the loan",
+  frozen: "frozen",
+  taken: "taken back by the fund",
+  paid: "paid the lenders",
+  rest: "back to the buyer",
+  unused: "back to the buyer, unused",
+  none: "nothing",
+  returned: "back with the borrower",
+  toBuyer: "for the buyer",
+} as const;
+
+export const freeze = {
+  title: "What if the fund freezes these shares?",
+  text: "A fund can freeze its shares or take them back. Give that order on this loan and see who gets paid.",
+  button: "Freeze the shares",
+  take: "Take the shares away instead",
+  lift: "Lift the freeze",
+  note: "You give the fund's order. Our contract carries it out, on this loan only.",
+} as const;
+
+export const act = {
+  repay: "Repay the loan",
+  repayAnyway: "Repay instead",
+  close: "Let the locked cash pay the lenders",
+  closeDue: "Close this due loan",
+  collectShares: "Get my shares",
+  draw: (amount: string) => `Borrow ${amount} now`,
+  takeBack: "Take my cash back",
+  cancel: "Cancel and take my cash back",
+  openProgram: (amount: string) => `Let our program borrow ${amount}`,
+  repayProgram: "Our program repays now",
+} as const;
+
+export const end = {
+  headingPaid: "The lenders were paid in full",
+  headingRepaid: "The loan is repaid",
+  lenders: "The lenders",
+  borrower: "The borrower",
+  buyer: "The buyer",
+  you: "you",
+  paidInFull: "Paid in full",
+  byCash: (paid: string) => `Got ${paid} from the cash locked before the loan opened.`,
+  byBorrower: (paid: string) => `Got ${paid} from the borrower.`,
+  sharesBack: "Shares back",
+  sharesBackText: (paid: string, shares: string, fee: string) =>
+    `Paid ${paid} and the ${fee} fee. Has the ${shares} shares again.`,
+  sharesHeld: "Shares still frozen",
+  sharesHeldText: (paid: string, shares: string) =>
+    `Paid ${paid}. The ${shares} shares wait in the loan until the freeze is lifted.`,
+  sharesReady: "Shares ready to collect",
+  sharesReadyText: (paid: string, shares: string) =>
+    `Paid ${paid}. The freeze is lifted, so the ${shares} shares can be collected.`,
+  sharesLost: "Lost the shares",
+  sharesLostText: (paid: string, shares: string) =>
+    `Paid ${paid}, but the fund had taken the ${shares} shares.`,
+  keptCash: (loan: string) => `Kept the ${loan}`,
+  gaveUp: (shares: string) => `Did not repay, so gave up the ${shares} shares.`,
+  tookAway: (shares: string) => `Did not repay. The fund took the ${shares} shares.`,
+  cashBack: (fee: string) => `Earned ${fee}`,
+  cashBackText: (locked: string) => `The locked ${locked} was not needed.`,
+  gotShares: (shares: string) => `Got ${shares} shares`,
+  gotSharesText: (paid: string, fee: string, rest: string) =>
+    `Paid ${paid} for them, earned the ${fee} fee, gets ${rest} back.`,
+  frozenShares: (shares: string) => `Owed ${shares} frozen shares`,
+  frozenSharesText: (paid: string, fee: string, rest: string) =>
+    `Paid ${paid}, earned the ${fee} fee, gets ${rest} back. Holds no shares until the freeze is lifted. That is the risk a buyer is paid for.`,
+  lost: (net: string) => `Lost ${net}`,
+  lostText: (paid: string, fee: string, rest: string) =>
+    `Paid ${paid} and gets no shares, because the fund took them. Earned ${fee} and gets ${rest} back. The fee does not cover that risk.`,
+  compare: "See the same freeze stop an ordinary loan",
+} as const;
+
+/* ------------------------------------------------------------------- lend */
+
+export const lend = {
+  title: "Lend test dollars",
+  intro: "Your dollars go into the pool that every loan here borrows from.",
+  amount: "You lend",
+  out: "You take out",
+  lendMode: "Lend",
+  outMode: "Take out",
+  have: (cash: string) => `You have ${cash}`,
+  lent: (cash: string) => `You lent ${cash}`,
+  button: (amount: string) => `Lend ${amount} test dollars`,
+  plain: "Lend test dollars",
+  outButton: (amount: string) => `Take out ${amount} test dollars`,
+  outAll: "Take out everything",
+  rate: "Rate on borrowed dollars",
+  rateValue: "about 1% a year",
+  used: "Borrowed right now",
+  out_: "Take it out",
+  outValue: "any time, while the pool has spare cash",
+  deposit: "Your deposit",
+  depositNote:
+    "Almost all of this pool's cash was lent by our program and little is borrowed, so interest here is close to nothing. That is why this shows seven decimals.",
+  none: "You have not lent anything yet.",
+  why: "Why freezing a borrower's shares does not hurt you",
+  whySteps: [
+    "Each loan from this pool has cash locked behind it, more than the loan itself, before it opens.",
+    "If a borrower does not repay, that cash pays the pool. Nobody has to sell the shares.",
+    "So a freeze or a take-back hits the buyer who was paid for that risk, and the pool is paid.",
+  ],
+  tooMuch: (have: string) => `You have ${have} test dollars.`,
+  tooMuchOut: (have: string) => `You have lent ${have}.`,
+} as const;
+
+/* ------------------------------------------------------------------- back */
+
+export const back = {
+  title: "Back a loan",
+  intro:
+    "Lock cash for one loan and earn a fee when it opens. If the borrower repays, you get the cash back. If not, your cash pays the lenders and you get the shares.",
+  asks: "People asking now",
+  none: "Nobody is asking right now. Our program can be your borrower.",
+  borrows: (loan: string, shares: string, term: string) =>
+    `Wants ${loan} against ${shares} shares for ${term}`,
+  earn: (fee: string) => `You earn ${fee}`,
+  lock: (amount: string) => `Lock ${amount}`,
+  mine: "Your own ask. Another account has to back it.",
+  invited: "You were sent this ask",
+  gone: "This ask is no longer waiting. Someone backed it, or it was taken down.",
+  program: "Back a loan to our program",
+  youLock: "You lock",
+  programBorrows: "Our program borrows",
+  fee: "You earn",
+  programButton: (amount: string) => `Lock ${amount} test dollars`,
+  programPlain: "Lock test dollars",
+  dueList: "Past due: anyone may close these",
+  dueNote: "Close a loan you have no part in. The locked cash pays the lenders. You pay nothing.",
+  another: "Back another loan",
+  risk: "What a buyer risks",
+  risks: (locked: string, loan: string, shares: string, fee: string) => [
+    { when: "The borrower repays", what: `You get ${locked} back and keep the ${fee} fee.` },
+    { when: "The borrower does not", what: `Your cash pays the lenders about ${loan}. You get ${shares} shares and the rest back.` },
+    { when: "The fund freezes the shares", what: "You pay the same, and wait for the shares until the freeze is lifted." },
+    { when: "The fund takes them back", what: `You lose about ${loan}. The fee does not cover that.` },
+  ],
+  lockLeast: (min: string) => `Lock at least ${min}.`,
+  lockMost: (max: string) => `Lock ${max} at most.`,
+} as const;
+
+/* ----------------------------------------------------------------- issuer */
+
+export const issuer = {
+  title: "Play the issuer",
+  intro:
+    "The issuer is the fund that made the shares. It can freeze them or take them back from any holder. Give that order on a loan you are part of.",
+  none: "You need an open loan first. This opens one for you: 800.00 against 1,000 shares, due in 5 minutes, backed by our program.",
+  open: "Open a practice loan to freeze",
+  loan: (who: string) => `Loan with ${who}`,
+  untouched: "Another loan, not touched",
+  untouchedText: (shares: string, locked: string) =>
+    `Your order reached one loan only. This other open loan still has its ${shares} shares and ${locked} of locked cash.`,
+  steps: "What each order does",
+  orders: [
+    { name: "Freeze", text: "The shares stay where they are. Nobody can move them until you lift it." },
+    { name: "Take back", text: "The shares leave the loan for good. The loan and its locked cash stay." },
+    { name: "Then", text: "Let the locked cash pay, and see that the lenders are paid either way." },
+  ],
+} as const;
+
+/* -------------------------------------------------------------- positions */
+
+export const positions = {
+  title: "My positions",
+  took: "Loans I took",
+  backs: "Loans I back",
+  lent: "Money I lent",
+  activity: "Everything I did",
+  empty: "Nothing yet. Borrow, lend or back a loan and it shows here.",
+  noHistory: "No transactions yet.",
+  historyFailed: "The list of transactions could not be read just now.",
+  details: "Details",
+  hide: "Hide",
+  withWho: (who: string) => `with ${who}`,
+  tx: "Transactions",
+  chainOnly: "Transaction",
+  view: "View",
+} as const;
+
+export const drill = {
+  title: "Auction drill",
+  intro: "Lower the price of the test shares in a small market of its own and see the auction.",
+} as const;
+
+/* ------------------------------------------------------- waiting, results */
+
+export const sending = {
+  first: "Sending to Stellar's test network",
+  usual: "Sent. The test network usually answers in 5 to 30 seconds.",
+  slow: "Still waiting. The test network is slow right now. Nothing is lost and you do not need to press again.",
+  wallet: "Confirm it in your Freighter wallet.",
+} as const;
+
+export const done = {
+  link: "See the transaction",
+  borrow: (amount: string) =>
+    `Your loan is open. Our program locked cash for it first, then you got ${amount} test dollars.`,
+  draw: (amount: string) => `Your loan is open. You got ${amount} test dollars.`,
+  ask: "Your ask is on the list.",
+  cancelAsk: "Your ask is taken down.",
+  back: "Your cash is locked. The borrower has 10 minutes to borrow.",
+  fund: "Your cash is locked. The loan is not open yet.",
+  repay: "Repaid. The loan is closed.",
+  collectShares: "Your shares are back in your account.",
+  close: "The locked cash paid the lenders.",
+  closeOther: "You closed a loan you are not part of. The locked cash paid the lenders. You paid nothing.",
+  freeze: "The shares are frozen.",
+  unfreeze: "The freeze is lifted.",
+  takeBack: "The fund took the shares back.",
+  lend: (amount: string) => `You lent ${amount} test dollars.`,
+  takeOut: (amount: string) => `You took out ${amount} test dollars.`,
+  cancelBacking: "Your cash is back in your account.",
+  openProgram: "The loan is open and the fee is yours.",
+  repayProgram: "Our program repaid. Your cash is back in your account.",
+  collect: "Collected. It is in your account.",
+} as const;
+
+export const FAILED: Record<FailureKind, string> = {
+  "wallet-refused": "You declined it in Freighter, so nothing happened. Press the button to try again.",
+  "wrong-network": "Freighter is on another network. Switch it to Testnet, then try again.",
+  offline: "The test network could not be reached, so nothing was sent. Check your connection and try again.",
+  "unknown-result":
+    "We could not confirm whether this went through. This page is reading the network again. Check your balance before you press again.",
+  "ask-taken": "Someone else backed this loan a moment ago, or the ask was taken down. The list is up to date now.",
+  "board-full": "The list of asks is full. Let our program lock the cash, or try again in a few minutes.",
+  "not-due": "This loan is not due yet, so the network refused. Try again after the due time.",
+  "already-ended": "This loan already ended. Here is how.",
+  "not-enough": "There was not enough in your account for this. Get more test money or use a smaller amount.",
+  refused: "The network refused this step, so nothing changed. Try again, or use another amount.",
+};
+export const FAUCET_REFUSED =
+  "No test money this time. One account can top up once a minute, up to 50,000 in all.";
+export const WHAT_IT_SAID = "What the network said";
+export const DISMISS = "Close";
+
+export const READING = "Reading the test network";
+export const READ_FAILED =
+  "Stellar's test network is not answering. What you see may be out of date. This page keeps trying.";
+export const READ_NEVER = "Stellar's test network is not answering, so there is nothing to show yet. This page keeps trying.";
+export const RETRY = "Try again now";
+export const OPEN_IN_EXPLORER = "Open on stellar.expert";
+export const NEW_WINDOW = "opens in a new tab";
+export const COPY_ADDRESS = "Copy the address";

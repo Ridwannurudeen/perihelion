@@ -1,0 +1,292 @@
+/** Reads the market, runs one step at a time, and tells the screens about both. */
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import type { Address, AppChain, HistoryEntry, Result, Snapshot } from "./chain-types";
+import * as text from "./copy";
+import { DEFAULT_BORROW, failureText, isWaiting, type BorrowInput, type Viewer } from "./view";
+
+export type Tab = keyof typeof text.TABS;
+
+export interface Notice {
+  tone: "good" | "bad" | "info";
+  text: string;
+  hash: string | null;
+  detail: string | null;
+}
+
+export interface Busy {
+  key: string;
+  /** Seconds since the press, for honest waiting words. */
+  seconds: number;
+  step: 1 | 2 | null;
+}
+
+export interface Market {
+  chain: AppChain;
+  /** The latest state, with its clock running on between reads. */
+  snapshot: Snapshot;
+  viewer: Viewer;
+  signedIn: boolean;
+  history: HistoryEntry[] | null;
+  busy: Busy | null;
+  notice: Notice | null;
+  dismiss(): void;
+  run<T>(key: string, step: () => Promise<Result<T>>, said: string): Promise<boolean>;
+  start(): void;
+  connect(): void;
+  forget(): void;
+  tab: Tab;
+  hrefOf(tab: Tab): string;
+  goTo(tab: Tab): void;
+  invited: Address | null;
+  borrowInput: BorrowInput;
+  setBorrowInput(input: BorrowInput): void;
+  putAway: ReadonlySet<Address>;
+  hide(escrow: Address): void;
+}
+
+const MarketContext = createContext<Market | null>(null);
+
+export function useMarket(): Market {
+  const market = useContext(MarketContext);
+  if (!market) throw new Error("useMarket needs a MarketProvider above it");
+  return market;
+}
+
+const PUT_AWAY = "perihelion.app.put-away";
+const POLL_SECONDS = 5;
+const IDLE_POLL_SECONDS = 20;
+const READ_LIMIT_MS = 20_000;
+
+function savedPutAway(): Set<Address> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(PUT_AWAY) ?? "[]");
+    return new Set(Array.isArray(saved) ? saved.map(String) : []);
+  } catch {
+    // Storage is blocked or holds something else: nothing is put away yet.
+    return new Set();
+  }
+}
+
+export function tabFrom(search: string, tabs: readonly Tab[]): Tab {
+  const query = new URLSearchParams(search);
+  const wanted = query.get("tab");
+  if (wanted && (tabs as readonly string[]).includes(wanted)) return wanted as Tab;
+  return query.has("ask") ? "back" : "borrow";
+}
+
+export function tabHref(tab: Tab, search: string): string {
+  const query = new URLSearchParams(search);
+  query.delete("ask");
+  if (tab === "borrow") query.delete("tab");
+  else query.set("tab", tab);
+  const rest = query.toString().replace(/=(?=&|$)/g, "");
+  return `/app${rest ? `?${rest}` : ""}`;
+}
+
+export function askLink(origin: string, search: string, borrower: Address): string {
+  const query = new URLSearchParams(search);
+  query.delete("tab");
+  query.set("ask", borrower);
+  return `${origin}/app?${query.toString().replace(/=(?=&|$)/g, "")}`;
+}
+
+const withLimit = <T,>(work: Promise<T>) =>
+  Promise.race([
+    work,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("The read took too long")), READ_LIMIT_MS),
+    ),
+  ]);
+
+export function MarketProvider({
+  chain,
+  tabs,
+  initial = null,
+  loading,
+  children,
+}: {
+  chain: AppChain;
+  tabs: readonly Tab[];
+  /** A state to draw at once, for tests. */
+  initial?: Snapshot | null;
+  loading: (failed: boolean, retry: () => void) => ReactNode;
+  children: (state: { stale: boolean; retry: () => void }) => ReactNode;
+}) {
+  const [snapshot, setSnapshot] = useState(initial);
+  const [history, setHistory] = useState<HistoryEntry[] | null>([]);
+  const [stale, setStale] = useState(false);
+  const [busy, setBusy] = useState<Omit<Busy, "seconds"> | null>(null);
+  const [pressedAt, setPressedAt] = useState(0);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [tick, setTick] = useState(0);
+  const [tab, setTab] = useState(() => tabFrom(typeof location === "undefined" ? "" : location.search, tabs));
+  const [search, setSearch] = useState(() => (typeof location === "undefined" ? "" : location.search));
+  const [borrowInput, setBorrowInput] = useState(DEFAULT_BORROW);
+  const [putAway, setPutAway] = useState<ReadonlySet<Address>>(savedPutAway);
+  const readAt = useRef(0);
+  const started = useRef(0);
+  const shown = useRef(0);
+  const running = useRef(false);
+
+  const refresh = useCallback(async () => {
+    const turn = ++started.current;
+    try {
+      const next = await withLimit(chain.read());
+      // A slower, older read never replaces a newer one.
+      if (turn < shown.current) return;
+      shown.current = turn;
+      readAt.current = Date.now();
+      setSnapshot(next);
+      setStale(false);
+    } catch {
+      if (turn >= shown.current) setStale(true);
+      return;
+    }
+    if (chain.kind)
+      await withLimit(chain.history()).then(setHistory, () => setHistory(null));
+    else setHistory([]);
+  }, [chain]);
+
+  const waiting = snapshot ? isWaiting(snapshot) : false;
+  useEffect(() => {
+    void refresh();
+    const onFocus = () => {
+      if (!document.hidden) void refresh();
+    };
+    document.addEventListener("visibilitychange", onFocus);
+    window.addEventListener("online", onFocus);
+    return () => {
+      document.removeEventListener("visibilitychange", onFocus);
+      window.removeEventListener("online", onFocus);
+    };
+  }, [refresh]);
+
+  const often = waiting || stale || snapshot === null || tab === "back";
+  useEffect(() => {
+    const timer = setInterval(
+      () => {
+        if (!document.hidden && !running.current) void refresh();
+      },
+      (often ? POLL_SECONDS : IDLE_POLL_SECONDS) * 1000,
+    );
+    return () => clearInterval(timer);
+  }, [often, refresh]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setTick((value) => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const onMove = () => {
+      setSearch(location.search);
+      setTab(tabFrom(location.search, tabs));
+    };
+    window.addEventListener("popstate", onMove);
+    return () => window.removeEventListener("popstate", onMove);
+  }, [tabs]);
+
+  const run = useCallback(
+    async <T,>(key: string, step: () => Promise<Result<T>>, said: string) => {
+      if (running.current) return false;
+      running.current = true;
+      setPressedAt(Date.now());
+      setBusy({ key, step: null });
+      setNotice(null);
+      let result: Result<T>;
+      try {
+        result = await step();
+      } catch (error) {
+        result = {
+          ok: false,
+          kind: "unknown-result",
+          hash: null,
+          detail: error instanceof Error ? error.message : String(error),
+        };
+      }
+      await refresh();
+      running.current = false;
+      setBusy(null);
+      setNotice(
+        result.ok
+          ? { tone: "good", text: said, hash: result.hash || null, detail: null }
+          : {
+              tone: result.kind === "already-ended" || result.kind === "wallet-refused" ? "info" : "bad",
+              text: failureText(result.kind, key),
+              hash: result.hash,
+              detail: result.kind === "refused" ? result.detail : null,
+            },
+      );
+      return result.ok;
+    },
+    [refresh],
+  );
+
+  const market = useMemo<Market | null>(() => {
+    if (!snapshot) return null;
+    const now = readAt.current
+      ? snapshot.now + Math.floor((Date.now() - readAt.current) / 1000)
+      : snapshot.now;
+    return {
+      chain,
+      snapshot: { ...snapshot, now },
+      viewer: { me: snapshot.account?.address ?? null, program: snapshot.program, now },
+      signedIn: chain.kind !== null && snapshot.account !== null,
+      history,
+      busy: busy && { ...busy, seconds: Math.floor((Date.now() - pressedAt) / 1000) },
+      notice,
+      dismiss: () => setNotice(null),
+      run,
+      start: () =>
+        void run(
+          "start",
+          () => chain.startTestAccount((step) => setBusy({ key: "start", step })),
+          text.GOT_MONEY,
+        ),
+      connect: () => void run("connect", () => chain.connectFreighter(), "Your wallet is connected."),
+      forget: () => {
+        chain.forget();
+        setNotice(null);
+        void refresh();
+      },
+      tab,
+      hrefOf: (to) => tabHref(to, search),
+      goTo: (to) => {
+        window.history.pushState(null, "", tabHref(to, search));
+        setSearch(location.search);
+        setTab(to);
+        setNotice(null);
+        window.scrollTo({ top: 0 });
+      },
+      invited: new URLSearchParams(search).get("ask"),
+      borrowInput,
+      setBorrowInput,
+      putAway,
+      hide: (escrow) => {
+        const next = new Set(putAway).add(escrow);
+        setPutAway(next);
+        setNotice(null);
+        try {
+          localStorage.setItem(PUT_AWAY, JSON.stringify([...next].slice(-50)));
+        } catch {
+          // Without storage the ending comes back after a reload, which is harmless.
+        }
+      },
+    };
+    // `tick` keeps the clock and the waiting words moving.
+  }, [snapshot, history, busy, pressedAt, notice, tab, search, borrowInput, putAway, tick, chain, run, refresh]);
+
+  const retry = () => void refresh();
+  if (!market) return loading(stale, retry);
+  return <MarketContext.Provider value={market}>{children({ stale, retry })}</MarketContext.Provider>;
+}
