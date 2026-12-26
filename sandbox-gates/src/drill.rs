@@ -30,24 +30,33 @@ impl std::ops::DerefMut for Drills {
 impl Drills {
     fn new() -> Drills {
         let mut n = Net::new();
-        let (e, m) = (n.env.clone(), n.m.clone());
-        let oracle = pool::Client::new(&e, &m.pool).get_config().oracle;
-        let drill = Address::generate(&e);
-        // No constructor here may need a signature: `Net::new` left none.
+        // `Net` keeps the market outside its environment, so it is loaded into
+        // one that can register contracts and then read back.
+        let e = as_env(&n);
+        e.cost_estimate().budget().reset_unlimited();
+        let here = |a: &Address| Address::try_from_val(&e, &ScAddress::from(a.clone())).unwrap();
+        let (pool, cover) = (here(&n.m.pool), here(&n.m.cover));
+        let (cash, note) = (here(&n.m.cash), here(&n.m.note));
+        let oracle = pool::Client::new(&e, &pool).get_config().oracle;
+        let id = ScAddress::Contract(ContractId(Hash([0xd1; 32])));
+        let drill = Address::try_from_val(&e, &id).unwrap();
+        // No constructor here may need a signature: this environment has none.
         e.register_at(
             &oracle,
             wasm!("drill_oracle"),
-            (m.cash.clone(), m.note.clone(), drill.clone()),
+            (cash.clone(), note.clone(), drill.clone()),
         );
         e.register_at(
             &drill,
             wasm!("drill_desk"),
-            (oracle.clone(), m.pool, m.cover, m.cash, m.note),
+            (oracle.clone(), pool, cover, cash, note),
         );
         for (k, (v, t)) in e.to_ledger_snapshot().ledger_entries {
             n.state
                 .insert(*k, (*v, t.map(|t| t.max(1000 + MIN_TTL - 1))));
         }
+        let back = |a: Address| Address::try_from_val(&n.env, &ScAddress::from(a)).unwrap();
+        let (drill, oracle) = (back(drill), back(oracle));
         Drills { n, drill, oracle }
     }
     fn open(&mut self, who: &AccountId, shares: i128, loan: i128) -> LoanRef {
@@ -119,24 +128,25 @@ impl Drills {
         assert_eq!(self.auction(l), None);
         refused(self.blend_auction(&acct(9), l), HEALTHY);
     }
-    /// The live state as an environment that can run a test contract.
-    fn as_env(&self) -> Env {
-        Env::from_ledger_snapshot(LedgerSnapshot {
-            protocol_version: self.info.protocol_version,
-            sequence_number: self.info.sequence_number,
-            timestamp: self.info.timestamp,
-            network_id: self.info.network_id,
-            base_reserve: self.info.base_reserve,
-            min_persistent_entry_ttl: self.info.min_persistent_entry_ttl,
-            min_temp_entry_ttl: self.info.min_temp_entry_ttl,
-            max_entry_ttl: self.info.max_entry_ttl,
-            ledger_entries: self
-                .state
-                .iter()
-                .map(|(k, (e, t))| (Box::new(k.clone()), (Box::new(e.clone()), *t)))
-                .collect(),
-        })
-    }
+}
+
+/// The live state as an environment that can run a test contract.
+fn as_env(n: &Net) -> Env {
+    Env::from_ledger_snapshot(LedgerSnapshot {
+        protocol_version: n.info.protocol_version,
+        sequence_number: n.info.sequence_number,
+        timestamp: n.info.timestamp,
+        network_id: n.info.network_id,
+        base_reserve: n.info.base_reserve,
+        min_persistent_entry_ttl: n.info.min_persistent_entry_ttl,
+        min_temp_entry_ttl: n.info.min_temp_entry_ttl,
+        max_entry_ttl: n.info.max_entry_ttl,
+        ledger_entries: n
+            .state
+            .iter()
+            .map(|(k, (e, t))| (Box::new(k.clone()), (Box::new(e.clone()), *t)))
+            .collect(),
+    })
 }
 
 /// One visitor's price falls. Blend starts its own auction on that loan, a
@@ -354,7 +364,7 @@ fn a_failed_step_leaves_the_price_at_one() {
     let (j, stranger) = (acct(1), acct(3));
     let mine = n.open(&j, 1_000 * S7, 800 * S7);
     n.drill(&j, "lower", &mine).unwrap();
-    let lowered = n.as_env();
+    let lowered = as_env(&n);
     // Two starts signed at once: the second lands on a running auction.
     let (d, a) = (n.drill.clone(), (n.addr(&j), mine.escrow.clone()));
     let args: SVec<Val> = a.into_val(&n.env);
@@ -363,7 +373,7 @@ fn a_failed_step_leaves_the_price_at_one() {
     n.apply(&t).unwrap();
     assert!(n.apply(&t).is_err());
     n.assert_market_price();
-    let started = n.as_env();
+    let started = as_env(&n);
 
     // Closing too early fails inside the loan; starting twice inside Blend.
     for (e, f, who) in [
