@@ -161,10 +161,13 @@ export function Site({
     parseEvidence(embeddedEvidence()),
     sandbox,
   );
+  // The borrow page has its own one button, so nothing up here competes with it.
   const launch =
-    sandbox && (route === "/" || route === "/try")
-      ? { href: "/app", label: "Borrow test dollars" }
-      : main;
+    sandbox && route === "/app"
+      ? null
+      : sandbox && (route === "/" || route === "/try")
+        ? { href: "/app", label: "Borrow test dollars" }
+        : main;
   const menuLinks = links.filter(({ href }) => href !== main.href).slice(0, 6);
   const current = (href: string) => route === href;
   return (
@@ -215,13 +218,15 @@ export function Site({
               </a>
             ))}
           </div>
-          <a
-            className="launch"
-            href={launch.href}
-            aria-current={current(launch.href) ? "page" : undefined}
-          >
-            {launch.label}
-          </a>
+          {launch ? (
+            <a
+              className="launch"
+              href={launch.href}
+              aria-current={current(launch.href) ? "page" : undefined}
+            >
+              {launch.label}
+            </a>
+          ) : null}
         </nav>
       </header>
       {route && route !== "/" && route !== "/try" && route !== "/app" ? (

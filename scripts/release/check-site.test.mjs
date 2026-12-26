@@ -552,11 +552,11 @@ test("checks the sandbox page and accepts its contracts when its market file is 
 test("expects the borrow page at /app with the sandbox and the console without it", async () => {
   assertFailure(
     await run({ extraFiles: { "/try": tryPage, "/deployments/sandbox.json": sandboxFile } }),
-    /route \/app: expected title "Borrow against fund shares · Perihelion", got "Loan console · Perihelion"/,
+    /route \/app: expected title "Try a loan that survives a freeze · Perihelion", got "Loan console · Perihelion"/,
   );
   assertFailure(
     await run({ routeHtml: borrowHtml }),
-    /route \/app: expected title "Loan console · Perihelion", got "Borrow against fund shares · Perihelion"/,
+    /route \/app: expected title "Loan console · Perihelion", got "Try a loan that survives a freeze · Perihelion"/,
   );
 });
 

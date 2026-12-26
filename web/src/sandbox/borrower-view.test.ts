@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as text from "./borrower-copy";
-import { FORBIDDEN_PHRASES, TAKEBACK_NOTICE } from "./copy";
+import { FORBIDDEN_PHRASES } from "./copy";
 import { borrowerView, clockText, type BorrowInput } from "./borrower-view";
 import { contractId } from "./test-support";
 
@@ -19,7 +19,6 @@ const OPEN: NonNullable<BorrowInput["snapshot"]> = {
   repaid: null,
   frozen: false,
   takenBack: false,
-  directSettled: false,
   closeTx: null,
 };
 const BASE: BorrowInput = {
@@ -30,8 +29,6 @@ const BASE: BorrowInput = {
   resumable: false,
   accounts: { visitor: VISITOR, second: SECOND },
   importedKey: false,
-  directChecked: false,
-  directRefused: false,
 };
 
 const view = (snapshot: Partial<typeof OPEN> | null, over: Partial<BorrowInput> = {}) =>
@@ -61,58 +58,97 @@ describe("the loan's state", () => {
 describe("the ticket", () => {
   it("offers the loan, and says what the page is doing after the press", () => {
     const first = view(null, { accounts: null }).ticket;
-    expect(first.button).toBe("Borrow 800 test dollars");
-    expect(first.badge).toBeNull();
-    expect(first.rows.at(-1)).toEqual({ label: "Due", value: "9 minutes after it opens" });
-    expect(view(null, { busy: "fund" }).ticket.button).toBe("1 of 2: making your test account");
-    expect(view(null, { busy: "open" }).ticket.button).toBe("2 of 2: opening your loan");
-    expect(view(null, { importedKey: true }).ticket.note).not.toContain("makes a free test account");
+    expect(first.main).toEqual({ step: "borrow", label: "Borrow 800 test dollars" });
+    expect(first.repay).toBeNull();
+    expect(first.badge.label).toBe("Test money");
+    expect(first.rows.map((row) => row.label)).toEqual([
+      "You put up",
+      "You borrow",
+      "Set aside by a buyer",
+    ]);
+    expect(first.note).toContain("Fee 0.16, taken from the 800. Due 9 minutes after it opens.");
+    expect(first.note).toContain("Makes a free test account");
+    const label = (busy: BorrowInput["busy"]) => view(null, { busy }).ticket.main.label;
+    expect(label("fund")).toBe("1 of 2: making your test account");
+    expect(label("open")).toBe("2 of 2: opening your loan");
+    const own = view(null, { importedKey: true }).ticket.note;
+    expect(own).toContain("Fee 0.16");
+    expect(own).not.toContain("Makes a free test account");
   });
 
   it("claims nothing about a saved loan before it is read", () => {
     const reading = view(null, { resumable: true, booted: false }).ticket;
     expect(reading.heading).toBe("Reading your saved loan");
     expect(new Set(reading.rows.map((row) => row.value))).toEqual(new Set(["Reading..."]));
-    expect(reading.button).toBe("Reading your loan...");
-    expect(view(null, { resumable: true }).ticket.button).toBe("Resume my loan");
+    expect(reading.main.label).toBe("Reading your loan...");
+    expect(view(null, { resumable: true }).ticket.main.label).toBe("Resume my loan");
   });
 
-  it("lets the borrower repay in every open state, past due too", () => {
-    for (const over of [{}, { frozen: true }, { takenBack: true }]) {
-      expect(view(over).ticket.button).toBe("Repay the loan");
+  it("leads with the freeze, then with the buyer's cash, and always offers the repay", () => {
+    const steps = [
+      [{}, "freeze", "Freeze my shares"],
+      [{ frozen: true }, "close", "Let the buyer's cash pay the lenders"],
+      [{ takenBack: true }, "close", "Let the buyer's cash pay the lenders"],
+    ] as const;
+    for (const [over, step, label] of steps) {
+      const { ticket } = view(over);
+      expect(ticket.main).toEqual({ step, label });
+      expect(ticket.repay).toBe("Repay instead");
       expect(values(view(over))["Due in"]).toBe("8:42");
       const late = view(over, { dueInSeconds: 0 });
-      expect(late.ticket.button).toBe("Repay the loan");
-      expect(late.ticket.heading).toBe(view(over).ticket.heading);
+      expect(late.ticket.main).toEqual(ticket.main);
+      expect(late.ticket.repay).toBe("Repay instead");
+      expect(late.ticket.heading).toBe(ticket.heading);
       expect(values(late)["Due"]).toBe("past due");
       expect(late.ticket.note).toContain("Anyone can now close it");
+      // The progress shows on the button that was pressed.
+      const repaying = view(over, { busy: "repay" }).ticket;
+      expect(repaying.repay).toBe("Repaying...");
+      expect(repaying.main.label).toBe(label);
     }
-    expect(view({}, { busy: "repay" }).ticket.button).toBe("Repaying...");
-    // Another step shows its progress on its own button.
-    expect(view({}, { busy: "freeze" }).ticket.button).toBe("Repay the loan");
-    expect(view({}, { busy: "freeze" }).card.action?.label).toContain("Freezing");
-    expect(values(view({ frozen: true }))["You put up"]).toBe("1,000 shares, frozen");
-    expect(values(view({ takenBack: true }))["You put up"]).toBe("taken by the issuer");
+    expect(view({}, { busy: "freeze" }).ticket.main.label).toContain("Freezing");
+    expect(view({}, { busy: "take_back" }).ticket.main.label).toContain("Taking back");
+    expect(view({ frozen: true }, { busy: "close" }).ticket.main.label).toContain("Closing");
+    expect(view({}, { busy: "freeze" }).ticket.repay).toBe("Repay instead");
+    expect(view({ frozen: true }).ticket.rows[1]).toEqual({
+      label: "You put up",
+      value: "1,000 shares, frozen",
+      tone: "frozen",
+    });
+    expect(view({ takenBack: true }).ticket.rows[1]).toEqual({
+      label: "You put up",
+      value: "taken by the issuer",
+      tone: "taken",
+    });
   });
 
   it("never says the shares came back", () => {
-    expect(values(view(REPAID))["Your shares"]).toBe("kept in the contract");
-    expect(values(view({ ...REPAID, frozen: true }))["Your shares"]).toBe("kept, still frozen");
+    expect(values(view(REPAID))["Your shares"]).toBe("stay in the practice market");
+    expect(values(view({ ...REPAID, frozen: true }))["Your shares"]).toBe("stay in the market, frozen");
     expect(values(view({ ...REPAID, takenBack: true }))["Your shares"]).toBe("taken by the issuer");
     expect(values(view(CLOSED))["Your shares"]).toBe("go to the buyer");
     expect(values(view({ ...CLOSED, frozen: true }))["Your shares"]).toBe(
-      "owed to the buyer, frozen",
+      "held for the buyer, frozen",
     );
   });
 
-  it("names who closed the loan by the account that sent it", () => {
+  it("names who closed the loan only when it was somebody else", () => {
     const by = (source: string | null) =>
       values(view({ ...CLOSED, ...closedBy(source) }))["Closed by"];
-    expect(by(VISITOR)).toBe("you");
     expect(by(SECOND)).toBe("a second test account");
-    expect(by("someone")).toBe("another account");
-    expect(by(null)).toBe("not known");
-    expect(values(view(CLOSED))["Closed by"]).toBe("not known");
+    expect(by("someone")).toBe("someone else");
+    expect(by(VISITOR)).toBeUndefined();
+    expect(by(null)).toBeUndefined();
+    expect(values(view(CLOSED))["Closed by"]).toBeUndefined();
+    expect(values(view(REPAID))["Closed by"]).toBeUndefined();
+  });
+
+  it("offers the freeze again only to somebody who has not seen it", () => {
+    const again = (over: Partial<typeof OPEN>) => view(over).ticket.main;
+    expect(again(REPAID)).toEqual({ step: "again", label: "Borrow again and try the freeze" });
+    expect(again({ ...REPAID, frozen: true }).label).toBe("Borrow again");
+    expect(again({ ...REPAID, takenBack: true }).label).toBe("Borrow again");
+    expect(again({ ...CLOSED, frozen: true })).toEqual({ step: "again", label: "Borrow again" });
   });
 
   it("does not guess who paid while the cash is unread", () => {
@@ -121,33 +157,39 @@ describe("the ticket", () => {
     expect(values(unread)).toMatchObject({
       "You paid back": "Reading...",
       "Your shares": "Reading...",
-      "Locked cash": "Reading...",
+      "Buyer's cash": "Reading...",
     });
     expect(unread.card.title).toBe("Reading...");
-    expect(unread.ticket.button).toBe("Borrow again");
+    expect(unread.ticket.main.label).toBe("Borrow again");
   });
 });
 
 describe("the second card", () => {
-  it("offers the freeze, then only the locked cash", () => {
-    expect(view({}).card).toMatchObject({
-      action: { step: "freeze", label: "Freeze my shares" },
-      offerTakeBack: true,
-    });
-    for (const over of [{ frozen: true }, { takenBack: true }]) {
-      expect(view(over).card).toMatchObject({
-        action: { step: "close", label: "Let the locked cash pay" },
-        offerTakeBack: false,
-      });
-    }
-    expect(view(CLOSED).card.action).toBeNull();
-    expect(view(REPAID).card.action).toBeNull();
+  it("shows who holds what, and whose cash paid the lenders", () => {
+    const parties = (over: Partial<typeof OPEN>) =>
+      view(over).card.parties?.map(({ who, what, detail }) => `${who}: ${what} ${detail}`);
+    expect(parties({ frozen: true })).toEqual([
+      "You: 1,000 shares, frozen",
+      "Lenders: 800.00 still owed",
+      "Buyer: 1,000.00 cash ready to pay",
+    ]);
+    expect(parties({ takenBack: true })?.[0]).toBe("You: 0 shares, all taken");
+    expect(parties({ ...CLOSED, frozen: true })).toEqual([
+      "You: 800.00 yours to keep",
+      "Lenders: 800.00 paid in full",
+      "Buyer: 800.00 paid, waits for the shares",
+    ]);
+    expect(parties({ ...CLOSED, takenBack: true })?.[2]).toBe("Buyer: 800.00 paid, gets no shares");
+    expect(view(CLOSED).card.paidBy).toBe("buyer");
+    expect(view(REPAID).card.paidBy).toBe("you");
+    expect(view({ frozen: true }).card.paidBy).toBeNull();
+    expect(view({ coveredSettled: true }).card.parties).toBeNull();
   });
 
   it("tells a close with frozen shares, taken shares and free shares apart", () => {
     const [free] = view(CLOSED).card.body;
     expect(free).toBe(
-      "The lenders got their 800.00 from the cash the buyer locked before your loan opened. You kept the 800.00 you borrowed and gave up the shares.",
+      "The lenders got their 800.00 from the cash the buyer set aside before your loan opened. You kept the 800.00 you borrowed and gave up the shares.",
     );
     expect(view({ ...CLOSED, frozen: true }).card.body[0]).toBe(
       `Your shares could not be sold. ${free}`,
@@ -158,29 +200,16 @@ describe("the second card", () => {
     expect(taken).toContain("The buyer lost about 800 and was paid 0.16.");
   });
 
-  it("says about the comparison loan only what was seen", () => {
-    const line = (
-      snapshot: Partial<typeof OPEN>,
-      over: Partial<BorrowInput> = {},
-    ) => view({ ...CLOSED, ...snapshot }, over).card.body[1];
-    expect(line({ frozen: true })).toBe("The comparison loan is still open.");
-    expect(line({ frozen: true }, { directChecked: true })).toContain("It would be refused");
-    expect(line({ frozen: false }, { directChecked: true })).toBe(
-      "The comparison loan is still open.",
-    );
-    expect(line({ frozen: true }, { directChecked: true, directRefused: true })).toContain(
-      "was refused on the chain",
-    );
-    expect(line({ directSettled: true }, { directRefused: true })).toBe(
-      "The comparison loan closed too.",
-    );
-    expect(line({ takenBack: true }, { directChecked: true })).toContain(TAKEBACK_NOTICE);
-    expect(view({ ...CLOSED, frozen: true }, { directRefused: true }).card.showRefusal).toBe(true);
-    expect(view({ ...CLOSED, frozen: true }, { directChecked: true }).card.showRefusal).toBe(false);
+  it("links to the second loan only where the issuer's page shows two", () => {
+    const links = (over: Partial<typeof OPEN>) => view({ ...CLOSED, ...over }).card.links;
+    expect(links({ frozen: true })).toEqual([
+      { href: "/try", label: "See both loans side by side", needsEvidence: false },
+    ]);
+    expect(links({ takenBack: true })).toEqual([]);
   });
 
   it("does not promise the shares after a repay, and says when they were taken", () => {
-    expect(view(REPAID).card.body[0]).toContain("does not send them back");
+    expect(view(REPAID).card.body[0]).toContain("your shares are not sent back");
     expect(view({ ...REPAID, takenBack: true }).card.body[0]).toContain("got nothing back");
   });
 });
@@ -197,7 +226,7 @@ describe("the page's sentences", () => {
                 { ...settled, ...closedBy(source), frozen, takenBack },
                 { dueInSeconds },
               ).ticket;
-              expect(rows).toHaveLength(5);
+              expect(rows).toHaveLength(4);
               for (const { label, value } of rows)
                 expect(`${label}${value}`.length, `${label}: ${value}`).toBeLessThanOrEqual(40);
             }
@@ -219,10 +248,8 @@ describe("the page's sentences", () => {
     expect(strings).not.toMatch(/[\u2013\u2014]/);
   });
 
-  it("names the two loans where the shared note says left and right", () => {
-    expect(text.REAL_NOTES.join(" ")).not.toMatch(/On the (left|right)/);
-    expect(text.REAL_NOTES.join(" ")).toContain("In the comparison loan the shares sit in Blend");
-    expect(text.REAL_NOTES.join(" ")).toContain("In your loan the buyer pays first");
+  it("says that a second loan opens beside the visitor's own", () => {
+    expect(text.REAL_NOTES.join(" ")).toContain("opens a second loan of 800 in your test account");
   });
 
   it("counts the due time down in minutes and seconds", () => {

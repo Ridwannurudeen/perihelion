@@ -59,6 +59,8 @@ export const SECRET_NOT_SAVED_WARNING =
   "Testnet key only. This page does not save it. Never paste a key that holds real money.";
 export const SAVED_LOAN_TITLE = "You already have a loan in this browser.";
 export const SAVED_LOAN_LINE = "Open it or start a new one. A new one replaces its saved keys.";
+export const SAVED_LOAN_UNREAD =
+  "The loan saved in this browser could not be read, so its key was not replaced. Try again.";
 export const OPEN_SAVED_LOAN = "Open it";
 export const START_NEW_LOAN = "Start a new one";
 
@@ -187,6 +189,8 @@ export const CLOSED_BEFORE_FREEZE =
 export const REPAID_TITLE = "You repaid this loan";
 export const REPAID_LINE =
   "You paid the lenders back yourself, so the buyer's cash was released unused.";
+export const CLOSED_UNREAD_TITLE = "This loan is closed";
+export const CLOSED_UNREAD_LINE = "Reading how it closed...";
 export const START_NEW_RUN = "Start a new run";
 export const FINISHED_RUN_LINK = "No time? See a finished run";
 
