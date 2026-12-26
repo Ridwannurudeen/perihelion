@@ -324,11 +324,13 @@ export function LoanMap({ loan, viewer }: { loan: Loan; viewer: Viewer }) {
       </div>
       {map.borrowerPay ? (
         <Move flow={map.borrowerPay} side="both" />
-      ) : (
+      ) : map.sharesPay || map.cashPay ? (
         <>
           <Move flow={map.sharesPay} side="shares" />
           <Move flow={map.cashPay} side="cash" />
         </>
+      ) : (
+        <span className="app-map-gap" />
       )}
       <div className="app-map-lenders" data-paid={map.lenders.paid || undefined}>
         {map.lenders.paid ? <Icon name="check" size={20} /> : null}

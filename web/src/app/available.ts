@@ -8,9 +8,13 @@ import type { ComponentType } from "react";
 import type { AppChain } from "./chain-types";
 
 const markets = import.meta.glob<unknown>("./market.testnet.json", { import: "default" });
-const clients = import.meta.glob<{ createAppChain: (market: unknown) => AppChain }>("./client.ts");
-const drillMarkets = import.meta.glob<unknown>("./drill.testnet.json", { import: "default" });
-const drillScreens = import.meta.glob<{ default: ComponentType<{ market: unknown }> }>("./tabs/Drill.tsx");
+const clients = import.meta.glob<{
+  /** Null when the file is not a deployed market. */
+  parseAppMarket: (value: unknown) => object | null;
+  createAppChain: (market: object) => AppChain;
+}>("./client.ts");
+const drillMarkets = import.meta.glob<unknown>("./market.drill.testnet.json", { import: "default" });
+const drillScreens = import.meta.glob<{ default: ComponentType<{ market: unknown }> }>("./drill/Drill.tsx");
 
 const one = <T,>(found: Record<string, () => Promise<T>>) => Object.values(found)[0];
 
@@ -23,24 +27,24 @@ const loadDrillScreen = one(drillScreens);
 export const wantsFake = (search: string): boolean =>
   import.meta.env.DEV && new URLSearchParams(search).has("fake");
 
+/** This build has the new market and its client, so /app is the practice app. */
+export const practiceAppHere = loadMarket !== undefined && loadClient !== undefined;
+
 /** Plain /app is the practice app; `?view=borrow` keeps the older borrow page. */
 export function opensPracticeApp(search: string): boolean {
-  if (wantsFake(search)) return true;
-  return (
-    loadMarket !== undefined &&
-    loadClient !== undefined &&
-    new URLSearchParams(search).get("view") !== "borrow"
-  );
+  return wantsFake(search) || (practiceAppHere && new URLSearchParams(search).get("view") !== "borrow");
 }
 
-export async function loadChain(search: string): Promise<AppChain> {
+/** The chain behind the screens, or null when the market's file says it is not deployed. */
+export async function loadChain(search: string): Promise<AppChain | null> {
   if (import.meta.env.DEV && wantsFake(search)) {
     const { developmentChain } = await import("./fake-browser");
     return developmentChain();
   }
-  if (!loadMarket || !loadClient) throw new Error("This build has no practice market.");
-  const [market, { createAppChain }] = await Promise.all([loadMarket(), loadClient()]);
-  return createAppChain(market);
+  if (!loadMarket || !loadClient) return null;
+  const [file, { parseAppMarket, createAppChain }] = await Promise.all([loadMarket(), loadClient()]);
+  const market = parseAppMarket(file);
+  return market && createAppChain(market);
 }
 
 /** The auction drill's screen, or null until its market and screen are here. */

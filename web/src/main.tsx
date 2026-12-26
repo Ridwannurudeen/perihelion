@@ -146,11 +146,12 @@ async function loadPage() {
       loadDrill(),
       import("./app/app.css"),
     ]);
-    return (
-      <Site route={route}>
-        <PracticeApp chain={chain} drill={drill && <drill.Screen market={drill.market} />} />
-      </Site>
-    );
+    if (chain)
+      return (
+        <Site route={route}>
+          <PracticeApp chain={chain} drill={drill && <drill.Screen market={drill.market} />} />
+        </Site>
+      );
   }
   // Builds without a sandbox market leave these pages out of the bundle.
   if (__SANDBOX_AVAILABLE__ && (route === "/try" || route === "/app")) {

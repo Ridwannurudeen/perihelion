@@ -143,7 +143,7 @@ export const BADGE = {
   taken: "Taken back",
   waiting: "Waiting",
   repaid: "Repaid",
-  cash: "Paid by the locked cash",
+  cash: "Paid by cash",
   cancelled: "Cancelled",
 } as const;
 
@@ -162,7 +162,7 @@ export const loan = {
   waitingProgram:
     "The loan is not open yet, so you can still change your mind. A buyer can cancel only before the loan opens.",
   waitingProgramLate: "The due time passed before this loan opened. Take your cash back.",
-  earned: (fee: string) => `You earned the ${fee} fee.`,
+  earned: (fee: string) => `You earned a fee of ${fee}.`,
   personOpen: (time: string) =>
     `Nothing to do until it is due. If the borrower has not repaid by ${time}, close the loan with your locked cash and get the shares.`,
   programOpen: (time: string) =>
@@ -254,7 +254,7 @@ export const freeze = {
 export const act = {
   repay: "Repay the loan",
   repayAnyway: "Repay instead",
-  close: "Let the locked cash pay the lenders",
+  close: "Let the locked cash pay",
   closeDue: "Close this due loan",
   collectShares: "Get my shares",
   draw: (amount: string) => `Borrow ${amount} test dollars now`,

@@ -4,6 +4,7 @@ import {
   embeddedLoanEvidence,
   parseLoanEvidence,
 } from "./lib/loan-evidence";
+import { practiceAppHere } from "./app/available";
 import { coveredLoanCount } from "./lib/loan-count";
 import { proofLink } from "./lib/main-link";
 import { embeddedMarketFile, type MarketFile } from "./lib/market-file";
@@ -269,6 +270,13 @@ export default function Landing({
               </>
             )}
           </div>
+          {sandboxReady ? (
+            <p className="intro-note">
+              {practiceAppHere
+                ? "In the app: borrow, lend, back a loan or freeze the shares, with free test money. No sign-up."
+                : "In the app: borrow test dollars, freeze the shares and see the lenders paid. No sign-up."}
+            </p>
+          ) : null}
           <p className="intro-note">
             {publicLoans > 0
               ? "Real runs on Stellar testnet. Test assets, no real money."

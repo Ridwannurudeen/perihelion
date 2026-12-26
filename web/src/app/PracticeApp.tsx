@@ -51,7 +51,18 @@ function Tabs({ tabs }: { tabs: readonly Tab[] }) {
 }
 
 /** A balance, with what the last step did to it under it until the next one. */
-function Balance({ label, raw, show }: { label: string; raw: bigint; show: (raw: bigint) => string }) {
+function Balance({
+  label,
+  raw,
+  show,
+  spare = false,
+}: {
+  label: string;
+  raw: bigint;
+  show: (raw: bigint) => string;
+  /** Leave it out while it is zero and nothing has just happened to it. */
+  spare?: boolean;
+}) {
   const { busy } = useMarket();
   const last = useRef(raw);
   const [change, setChange] = useState(0n);
@@ -64,6 +75,7 @@ function Balance({ label, raw, show }: { label: string; raw: bigint; show: (raw:
     last.current = raw;
     if (difference !== 0n) setChange(difference);
   }, [raw]);
+  if (spare && raw === 0n && change === 0n) return null;
   const size = show(change < 0n ? -change : change);
   return (
     <div>
@@ -91,7 +103,7 @@ function AccountBar() {
       <dl>
         <Balance label={text.TEST_DOLLARS} raw={account.cash} show={dollars} />
         <Balance label={text.TEST_SHARES} raw={account.shares} show={shareCount} />
-        {account.lent > 0n ? <Balance label={text.LENT} raw={account.lent} show={dollars} /> : null}
+        <Balance label={text.LENT} raw={account.lent} show={dollars} spare />
       </dl>
       {account.cash === 0n && account.shares === 0n ? (
         <Press id="faucet" kind="small" onPress={topUp}>
