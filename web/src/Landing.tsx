@@ -5,14 +5,17 @@ import {
   parseLoanEvidence,
 } from "./lib/loan-evidence";
 import { coveredLoanCount } from "./lib/loan-count";
-import { mainLink, proofLink } from "./lib/main-link";
+import { proofLink } from "./lib/main-link";
 import { embeddedMarketFile, type MarketFile } from "./lib/market-file";
 import {
   DIRECT_LOAN_PERCENT,
   exampleFeeOverDirectLoan,
   PAID_EXAMPLE,
 } from "./lib/paid-example";
-import { sandboxAvailable as embeddedSandboxAvailable } from "./lib/site-features";
+import {
+  sandboxAvailable as embeddedSandboxAvailable,
+  sandboxPath,
+} from "./lib/site-features";
 import { ms, position, track } from "./motion";
 import LiveProof from "./LiveProof";
 import { LoanProof, neighbourRepayment } from "./components/LoanProof";
@@ -216,7 +219,6 @@ export default function Landing({
     loanView.evidence?.network === "testnet" ? loanView.evidence : null;
   const paidLoansArePublic =
     publicEvidence !== null && publicEvidence.quoteLoans !== null;
-  const main = mainLink(loanView, view, sandboxReady);
   const proof = proofLink(loanView, view);
   const pricePanel = embeddedPricePanel();
   return (
@@ -243,20 +245,29 @@ export default function Landing({
             that.
           </p>
           <div className="intro-actions">
-            <a className="launch" href={main.href}>
-              {main.label === "See the test"
-                ? "See the frozen loan test"
-                : main.label}
-            </a>
             {sandboxReady ? (
-              <a className="trace-link" href={proof.href}>
-                {proof.label}
-              </a>
-            ) : publicLoans === 0 ? (
-              <a className="trace-link" href="#live-proof">
-                Ask the live contract
-              </a>
-            ) : null}
+              <>
+                <a className="launch" href="/app">
+                  Borrow test dollars
+                </a>
+                <a className="trace-link" href={sandboxPath()}>
+                  Play the issuer
+                </a>
+              </>
+            ) : (
+              <>
+                <a className="launch" href={proof.href}>
+                  {proof.label === "See the test"
+                    ? "See the frozen loan test"
+                    : proof.label}
+                </a>
+                {publicLoans === 0 ? (
+                  <a className="trace-link" href="#live-proof">
+                    Ask the live contract
+                  </a>
+                ) : null}
+              </>
+            )}
           </div>
           <p className="intro-note">
             {publicLoans > 0

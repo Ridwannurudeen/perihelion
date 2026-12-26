@@ -76,7 +76,7 @@ export const USPC_NAV_FEED_ID = "016e06407e0003320000000000000000000000000000000
 // Built only with the sandbox's public market file.
 export const SANDBOX_ROUTE = ["/try", "Try to stop a loan · Perihelion"];
 // With that file /app is the borrow page, without it the console.
-export const SANDBOX_APP_TITLE = "Borrow against fund shares · Perihelion";
+export const SANDBOX_APP_TITLE = "Try a loan that survives a freeze · Perihelion";
 
 export const NOT_FOUND_TITLE = "Page not found · Perihelion";
 
