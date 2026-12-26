@@ -10,6 +10,8 @@ The buyer is a dealer who would take the shares at a discount. Once a loan is du
 
 <img src="docs/images/frozen-loan.png" width="680" alt="The borrow page after a freeze. Left: a loan of 800 test dollars against 1,000 frozen shares, with 1,000 test dollars locked by a buyer and a button to repay. Right: nobody can sell the shares now, but the borrower can repay or let the locked cash pay the lenders.">
 
+*The borrow page after a freeze, pictured in a local test run. The live page makes real testnet transactions.*
+
 [Site](https://perihelion.gudman.xyz) · [One screen for judges](docs/judges.md) · [Run the checks](#how-to-run-the-checks) · [Limits](#limits)
 
 ## What works today
