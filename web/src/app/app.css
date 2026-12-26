@@ -727,6 +727,7 @@ body:has(.app) .mast {
 }
 
 .app-spin {
+  display: inline-block;
   width: 18px;
   height: 18px;
   border: 2.5px solid currentColor;

@@ -222,6 +222,39 @@ test("a failed step says why, sends nothing twice and can be pressed again", asy
   expect(await page.evaluate(async () => (await window.perihelionFake!.state()).loans.length)).toBe(1);
 });
 
+test("a reload in the middle of a step says so, then says how it went", async ({ page }) => {
+  await start(page);
+  const hash = "a".repeat(64);
+  const leaveOpen = () =>
+    page.evaluate(
+      (id) =>
+        window.perihelionFake!.edit((state) => {
+          state.pending = { who: Object.keys(state.accounts)[0]!, hash: id, until: Date.now() / 1000 + 600 };
+        }),
+      hash,
+    );
+  await leaveOpen();
+  await page.reload();
+  await expect(main(page)).toContainText("Your last step is still on its way.");
+  await page.evaluate(
+    (id) =>
+      window.perihelionFake!.edit((state) => {
+        state.history.unshift({ who: state.pending!.who, hash: id, at: 1, label: "Borrowed", escrow: null });
+        delete state.pending;
+      }),
+    hash,
+  );
+  await expect(notice(page)).toContainText("Your last step went through.");
+  await expect(notice(page).getByRole("link", { name: /Proof/ })).toHaveAttribute("href", new RegExp(hash));
+  await page.evaluate(() => window.perihelionFake!.edit((state) => void (state.history = [])));
+  await leaveOpen();
+  await page.reload();
+  await expect(main(page)).toContainText("Your last step is still on its way.");
+  await page.evaluate(() => window.perihelionFake!.edit((state) => void delete state.pending));
+  await expect(notice(page)).toContainText("Your last step did not go through, so nothing changed.");
+  await expect(main(page)).not.toContainText("still on its way");
+});
+
 test("a wrong amount is put right with one press", async ({ page }) => {
   await start(page);
   await main(page).getByRole("textbox", { name: "You borrow" }).fill("9000");

@@ -76,6 +76,8 @@ export interface Snapshot {
   recent: Loan[];
   /** Parts that could not be read this time and show the last known value, or nothing yet. Absent when all were read. */
   stale?: SnapshotPart[];
+  /** A step sent before this page was loaded, while the network can still carry it out. */
+  pending?: { hash: string; until: number };
 }
 
 export type SnapshotPart = "limits" | "pool" | "account" | "mine" | "asks" | "recent";

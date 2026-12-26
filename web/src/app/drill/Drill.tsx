@@ -5,7 +5,7 @@ import type { Loan } from "../chain-types";
 import * as app from "../copy";
 import { Icon } from "../icons";
 import { MarketProvider, useMarket, type Tab } from "../market";
-import { LoanMap, LoanPress, OutLink, Press, txUrl } from "../parts";
+import { LoanMap, LoanPress, OutLink, Press, StillOnItsWay, txUrl } from "../parts";
 import { dollars } from "../view";
 import type { DrillChain, DrillSnapshot, Path } from "./chain";
 import * as text from "./copy";
@@ -168,7 +168,7 @@ function DrillPage({ stale, retry, onSaid }: { stale: boolean; retry: () => void
   }, [notice]);
   const said = notice?.tone === "good" ? notice : null;
   // The steps carry their own words. Only what happened elsewhere is said here.
-  const elsewhere = said && (said.text === text.others.done || said.text === app.done.collectShares) ? said : null;
+  const elsewhere = said && [text.others.done, app.done.collectShares, app.PENDING_DONE].includes(said.text) ? said : null;
   return (
     <div ref={page} className="app-stack drill">
       <p className="app-said" role="status">
@@ -183,6 +183,7 @@ function DrillPage({ stale, retry, onSaid }: { stale: boolean; retry: () => void
         </p>
       ) : null}
       <Failure />
+      <StillOnItsWay />
       {elsewhere ? (
         <p className="app-note">
           {elsewhere.text} {elsewhere.hash ? <OutLink href={txUrl(elsewhere.hash)}>{app.done.link}</OutLink> : null}

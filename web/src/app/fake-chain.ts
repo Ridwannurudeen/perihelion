@@ -77,6 +77,8 @@ export interface FakeState {
   loans: FakeLoan[];
   asks: Ask[];
   history: (HistoryEntry & { who: Address })[];
+  /** A step that a closed page had sent, for tests of a reload. */
+  pending?: { who: Address; hash: string; until: number };
   /** Used up in order: the next call of that name fails this way. */
   failures: { method: FakeMethod; kind: FailureKind }[];
 }
@@ -457,6 +459,9 @@ export function createFakeChain(
               : [],
         ),
         recent: state.loans.slice(0, 30).map(shown),
+        ...(state.pending?.who === me && state.pending.until > now
+          ? { pending: { hash: state.pending.hash, until: state.pending.until } }
+          : {}),
       };
     },
 

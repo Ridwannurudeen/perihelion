@@ -58,6 +58,8 @@ const BUSY_WAIT_MS = 2000;
 /** How long the second opinion on a lost envelope may take. */
 const LANDED_TRIES = 10;
 const MAX_SENT_ENTRIES = 100;
+/** A node can show a ledger this much later than it closed. */
+const LATE_READ_SECONDS = 10;
 /** The network's answers that mean this envelope is dead and a new one is fine. */
 const REPLACEABLE_CODES = new Set(["txBadSeq", "txTooLate", "txSorobanInvalid"]);
 
@@ -213,6 +215,12 @@ export class Sender {
     } else if (found.status === "FAILED") {
       this.clear(address, record.hash);
     }
+  }
+
+  /** A saved call that nobody on this page waits for, and until when it can still land. */
+  leftOpen(address: Address): { hash: string; until: number } | null {
+    const record = this.queues.has(address) ? null : this.pending(address);
+    return record && { hash: record.hash, until: record.maxTime + LATE_READ_SECONDS };
   }
 
   /** The calls this browser saw confirmed, newest first. */

@@ -1,7 +1,7 @@
 /** The app's chain: one object that reads the market and carries out every button. */
 
 import { Server } from "@stellar/stellar-sdk/rpc";
-import { accountExistsOnHorizon, ensureVisitorFunded } from "../sandbox/fund";
+import { ensureVisitorFunded } from "../sandbox/fund";
 import { sandboxStorage, type StorageLike } from "../sandbox/keys";
 import { rpcTransport, type SendTransport } from "../sandbox/send";
 import { Actions } from "./actions";
@@ -133,7 +133,8 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
           network,
           fetchImpl,
           storage,
-          accountExists: (who) => accountExistsOnHorizon(market.horizonUrl, who, fetchImpl),
+          // Not Horizon: it answers 404 for a new account, which a browser logs as an error.
+          accountExists: exists,
         });
         if (outcome.status === "already" || outcome.status === "funded") return;
         if (attempt === FUNDING_TRIES) throw new Error(outcome.message);
@@ -226,7 +227,9 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
       const me = signer?.address ?? null;
       // A call left open by a closed page is looked up here. It never blocks the page.
       if (me) await sender.resume(me).catch(() => undefined);
-      return reader.read(me, invited);
+      const snapshot = await reader.read(me, invited);
+      const pending = me && sender.leftOpen(me);
+      return pending && pending.until > snapshot.now ? { ...snapshot, pending } : snapshot;
     },
 
     async history() {

@@ -73,6 +73,7 @@ export function useMarket(): Market {
 const PUT_AWAY = "perihelion.app.put-away";
 const POLL_SECONDS = 5;
 const IDLE_POLL_SECONDS = 20;
+const PENDING_POLL_SECONDS = 2;
 const READ_LIMIT_MS = 20_000;
 
 function savedPutAway(): Set<Address> {
@@ -145,11 +146,14 @@ export function MarketProvider({
   const started = useRef(0);
   const shown = useRef(0);
   const running = useRef(false);
+  /** The step an earlier page had sent, until its result is known. */
+  const leftOpen = useRef<string | null>(null);
 
   const refresh = useCallback(async () => {
     const turn = ++started.current;
+    let next: Snapshot;
     try {
-      const next = await withLimit(chain.read(new URLSearchParams(location.search).get("ask")));
+      next = await withLimit(chain.read(new URLSearchParams(location.search).get("ask")));
       // A slower, older read never replaces a newer one.
       if (turn < shown.current) return;
       shown.current = turn;
@@ -160,9 +164,19 @@ export function MarketProvider({
       if (turn >= shown.current) setStale(true);
       return;
     }
-    if (chain.kind)
-      await withLimit(chain.history()).then(setHistory, () => setHistory(null));
-    else setHistory([]);
+    const past = chain.kind ? await withLimit(chain.history()).catch(() => null) : [];
+    setHistory(past);
+    const before = leftOpen.current;
+    leftOpen.current = next.pending?.hash ?? null;
+    // A step pressed on this page says itself how it went.
+    if (!before || leftOpen.current || running.current || !chain.kind) return;
+    const landed = past?.some(({ hash }) => hash === before);
+    setNotice({
+      tone: landed ? "good" : "info",
+      text: landed ? text.PENDING_DONE : text.PENDING_LOST,
+      hash: landed ? before : null,
+      detail: null,
+    });
   }, [chain]);
 
   useEffect(
@@ -185,15 +199,16 @@ export function MarketProvider({
   }, [refresh]);
 
   const often = waiting || stale || snapshot?.stale !== undefined || snapshot === null || tab === "back";
+  const pending = snapshot?.pending !== undefined;
   useEffect(() => {
     const timer = setInterval(
       () => {
         if (!document.hidden && !running.current) void refresh();
       },
-      (often ? POLL_SECONDS : IDLE_POLL_SECONDS) * 1000,
+      (pending ? PENDING_POLL_SECONDS : often ? POLL_SECONDS : IDLE_POLL_SECONDS) * 1000,
     );
     return () => clearInterval(timer);
-  }, [often, refresh]);
+  }, [pending, often, refresh]);
 
   useEffect(() => {
     const timer = setInterval(() => setTick((value) => value + 1), 1000);
