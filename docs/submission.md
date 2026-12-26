@@ -6,7 +6,7 @@ We call that dealer the buyer: if the loan is not repaid, it can take the shares
 
 ## Try it
 
-No wallet is needed. [Borrow 800 test dollars](https://perihelion.gudman.xyz/app), freeze your own shares, then repay or let the locked cash pay the lenders. Or [play the issuer](https://perihelion.gudman.xyz/try) and try to stop a practice loan from closing. Every step is a real testnet transaction.
+No wallet is needed. [Borrow 800 test dollars](https://perihelion.gudman.xyz/app), freeze your own shares, then repay or let the buyer's cash pay the lenders. Or [play the issuer](https://perihelion.gudman.xyz/try) and try to stop a practice loan from closing. Every step that changes a loan is a real testnet transaction.
 
 ## Proof
 
