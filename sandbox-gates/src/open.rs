@@ -546,6 +546,10 @@ impl Net {
         let a = (self.addr(who), shares, loan, MIN5, FEE);
         self.desk(who, "ask", a)
     }
+    fn cancel_ask(&mut self, who: &AccountId) -> Result<ScVal, String> {
+        let a = (self.addr(who),);
+        self.desk(who, "cancel_ask", a)
+    }
     fn back(&mut self, who: &AccountId, borrower: &AccountId) -> Result<LoanRef, String> {
         let a = (self.addr(who), self.addr(borrower), self.now() + 600);
         self.desk(who, "back", a).map(|v| self.read(&v))
@@ -586,6 +590,9 @@ impl Net {
     }
     fn asks(&self) -> SVec<Ask> {
         self.read(&self.view(&self.desk, "asks", SVec::new(&self.env)))
+    }
+    fn ask_of(&self, who: &AccountId) -> Option<Ask> {
+        self.read(&self.view(&self.desk, "ask_of", self.one(who)))
     }
     fn cash(&self, who: &AccountId) -> i128 {
         self.bal(&self.m.cash, &self.addr(who))
@@ -658,18 +665,21 @@ fn many(i: u32) -> AccountId {
     AccountId(PublicKey::PublicKeyTypeEd25519(Uint256(k)))
 }
 
+fn field(s: &str, name: &str) -> u64 {
+    let rest = &s[s.find(&format!("{name} ")).unwrap() + name.len() + 1..];
+    rest.split(' ').next().unwrap().parse().unwrap()
+}
 /// Panics if a call would not fit a testnet transaction.
 fn within_limits(t: &Tx, s: &str) {
-    let field = |name: &str| -> u64 {
-        let rest = &s[s.find(&format!("{name} ")).unwrap() + name.len() + 1..];
-        rest.split(' ').next().unwrap().parse().unwrap()
-    };
+    within_work(t, s);
+    assert!(field(s, "events") <= MAX_EVENT_BYTES as u64, "{s}");
+}
+fn within_work(t: &Tx, s: &str) {
     let fp = &t.res.footprint;
     assert!(t.res.instructions <= MAX_INSTRUCTIONS, "{s}");
-    assert!(field("mem") <= MAX_MEMORY, "{s}");
+    assert!(field(s, "mem") <= MAX_MEMORY, "{s}");
     assert!(t.res.write_bytes <= MAX_WRITE_BYTES, "{s}");
     assert!(t.res.disk_read_bytes <= MAX_DISK_READ_BYTES, "{s}");
-    assert!(field("events") <= MAX_EVENT_BYTES as u64, "{s}");
     assert!(fp.read_write.len() <= MAX_WRITE_ENTRIES, "{s}");
     assert!(
         fp.read_only.len() + fp.read_write.len() <= MAX_FOOTPRINT,
@@ -864,10 +874,9 @@ fn unbacked_ask_expires() {
     n.ask(&a, 500 * S7, 400 * S7).unwrap();
     let board = n.asks();
     assert_eq!((board.len(), board.get(0).unwrap().loan), (1, 400 * S7));
-    let who = (n.addr(&a),);
-    n.desk(&a, "cancel_ask", who.clone()).unwrap();
+    n.cancel_ask(&a).unwrap();
     assert_eq!(n.asks().len(), 0);
-    refused(n.desk(&a, "cancel_ask", who), 4);
+    refused(n.cancel_ask(&a), 4);
     refused(n.back(&b, &a), 4);
 }
 
@@ -886,22 +895,186 @@ fn undrawn_backing_is_cancelled() {
     refused(n.draw(&a), 35);
     n.tap(&b, &l.quote, "cancel").unwrap();
     assert_eq!(n.cash(&b), 10_000 * S7);
-    // The backer changes their mind inside the ten minutes.
-    n.ask(&a, 1_000 * S7, 800 * S7).unwrap();
+    // The backer changes their mind inside the ten minutes. The ask is still
+    // there, so it needs no new one.
+    refused(n.ask(&a, 1_000 * S7, 800 * S7), 3);
     let l = n.back(&b, &a).unwrap();
     n.tap(&b, &l.quote, "cancel").unwrap();
     refused(n.draw(&a), 36);
     // The borrower turns the backer away.
-    n.ask(&a, 1_000 * S7, 800 * S7).unwrap();
     let l = n.back(&b, &a).unwrap();
-    let who = (n.addr(&a),);
-    n.desk(&a, "cancel_ask", who).unwrap();
+    n.cancel_ask(&a).unwrap();
     refused(n.draw(&a), 4);
     n.tap(&b, &l.quote, "cancel").unwrap();
     assert_eq!(n.cash(&b), 10_000 * S7);
     n.ask(&a, 1_000 * S7, 800 * S7).unwrap();
     n.back(&b, &a).unwrap();
     n.draw(&a).unwrap();
+}
+
+/// A backer who withdraws, or a borrower who lets the time pass, puts the ask
+/// back on the board, and even the same backer may take it again.
+#[test]
+fn a_withdrawn_backing_lists_the_ask_again() {
+    let mut n = Net::new();
+    let (a, b, c) = (acct(1), acct(2), acct(3));
+    for x in [&a, &b, &c] {
+        n.faucet(x);
+    }
+    let real = n.borrow(&a, 100 * S7, 80 * S7, 86_400);
+    n.ask(&a, 1_000 * S7, 800 * S7).unwrap();
+    let ask = n.asks().get(0).unwrap();
+    // More rounds than a book holds: the borrower's own loan stays in it.
+    for i in 0..52 {
+        let l = n.back(&b, &a).unwrap();
+        assert_eq!((n.asks().len(), n.ask_of(&a)), (0, None));
+        n.tap(&b, &l.quote, "cancel").unwrap();
+        assert_eq!(n.asks(), vec![&n.env, ask.clone()], "{i}");
+        assert_eq!(n.ask_of(&a), Some(ask.clone()));
+        let book = n.book(&a);
+        assert_eq!(book, vec![&n.env, l, real.clone()]);
+    }
+    assert_eq!(n.book(&b).len(), 50);
+    // Not drawn in time: listed again, and a new backing can be drawn while
+    // the first backer's cash is still waiting to be fetched.
+    let late = n.back(&b, &a).unwrap();
+    refused(n.back(&c, &a), 5);
+    n.wait(600);
+    assert_eq!(n.asks().len(), 1);
+    let l = n.back(&c, &a).unwrap();
+    assert_eq!(n.draw(&a).unwrap(), l);
+    assert_eq!((n.asks().len(), n.ask_of(&a)), (0, None));
+    n.tap(&b, &late.quote, "cancel").unwrap();
+    assert_eq!(n.cash(&b), 10_000 * S7);
+    // The ask is used up.
+    refused(n.back(&b, &a), 4);
+    n.ask(&a, 1_000 * S7, 800 * S7).unwrap();
+}
+
+/// A new ask forgets the backing before it.
+#[test]
+fn a_new_ask_clears_a_stale_backing() {
+    let mut n = Net::new();
+    let (a, b) = (acct(1), acct(2));
+    n.faucet(&a);
+    n.faucet(&b);
+    n.ask(&a, 1_000 * S7, 800 * S7).unwrap();
+    let old = n.back(&b, &a).unwrap();
+    n.wait(3600);
+    assert_eq!(n.asks().len(), 0);
+    refused(n.draw(&a), 35);
+    n.ask(&a, 500 * S7, 400 * S7).unwrap();
+    refused(n.draw(&a), 4);
+    // Taking the new ask down leaves the old backing's time as it was.
+    n.cancel_ask(&a).unwrap();
+    assert_eq!(n.book(&b).get(0).unwrap(), old);
+    n.tap(&b, &old.quote, "cancel").unwrap();
+}
+
+/// Both books show a backing the borrower turned away as ended at once.
+#[test]
+fn turning_a_backer_away_shows_in_both_books() {
+    let mut n = Net::new();
+    let (a, b) = (acct(1), acct(2));
+    n.faucet(&a);
+    n.faucet(&b);
+    n.ask(&a, 1_000 * S7, 800 * S7).unwrap();
+    let l = n.back(&b, &a).unwrap();
+    n.cancel_ask(&a).unwrap();
+    let want = LoanRef {
+        draw_by: n.now(),
+        ..l.clone()
+    };
+    assert!(want.draw_by < l.draw_by);
+    assert_eq!(n.book(&a).get(0).unwrap(), want);
+    assert_eq!(n.book(&b).get(0).unwrap(), want);
+    refused(n.cancel_ask(&a), 4);
+    refused(n.back(&b, &a), 4);
+    // One that had lapsed keeps its own time.
+    n.ask(&a, 1_000 * S7, 800 * S7).unwrap();
+    let l = n.back(&b, &a).unwrap();
+    n.wait(700);
+    n.cancel_ask(&a).unwrap();
+    assert_eq!(n.book(&a).get(0).unwrap(), l);
+}
+
+#[test]
+fn a_borrower_without_the_shares_is_not_backed() {
+    let mut n = Net::new();
+    let (a, b) = (acct(1), acct(2));
+    n.faucet(&a);
+    n.faucet(&b);
+    n.ask(&a, 1_000 * S7, 800 * S7).unwrap();
+    let gated = n.m.gated.clone();
+    n.send(&gated, &a, &b, 9_000 * S7 + 1);
+    refused(n.back(&b, &a), 39);
+    assert_eq!(n.cash(&b), 10_000 * S7);
+    n.send(&gated, &b, &a, 1);
+    n.back(&b, &a).unwrap();
+}
+
+/// A backer whose cash came from a friend, and who never used the faucet, can
+/// still collect the shares of a loan that was not repaid.
+#[test]
+fn a_backer_without_the_faucet_collects_the_shares() {
+    let mut n = Net::new();
+    let (a, friend) = (acct(1), acct(2));
+    n.faucet(&a);
+    n.faucet(&friend);
+    let m = n.m.clone();
+    for (who, house) in [(acct(3), false), (acct(4), true)] {
+        let me = (n.addr(&who),);
+        n.on(&who, &m.cash, "trust", me).unwrap();
+        n.send(&m.cash, &friend, &who, 1_000 * S7);
+        let (l, at, f) = if house {
+            let l = n.house_fund(&who, 1_000 * S7, 800 * S7);
+            n.act(&who, "house_open", &l).unwrap();
+            (l.clone(), l.escrow, "claim")
+        } else {
+            n.ask(&a, 1_000 * S7, 800 * S7).unwrap();
+            let l = n.back(&who, &a).unwrap();
+            n.draw(&a).unwrap();
+            (l.clone(), l.quote, "release")
+        };
+        n.wait(900);
+        n.settle(&friend, &l).unwrap();
+        n.tap(&who, &at, f).unwrap();
+        assert_eq!(n.shares(&who), 1_000 * S7);
+    }
+}
+
+/// Once a loan has ended its shares belong to one side only, so neither side
+/// can freeze or take them any more. A freeze from before can still be lifted.
+#[test]
+fn an_ended_loan_is_out_of_the_issuers_reach() {
+    let mut n = Net::new();
+    let (a, b) = (acct(1), acct(2));
+    n.faucet(&a);
+    n.faucet(&b);
+    // Not repaid: the shares are the backer's, still in the loan.
+    n.ask(&a, 1_000 * S7, 800 * S7).unwrap();
+    let l = n.back(&b, &a).unwrap();
+    n.draw(&a).unwrap();
+    n.wait(900);
+    n.settle(&acct(3), &l).unwrap();
+    for who in [&a, &b] {
+        refused(n.act(who, "freeze", &l), 38);
+        refused(n.act(who, "take_back", &l), 38);
+    }
+    n.tap(&b, &l.quote, "release").unwrap();
+    assert_eq!(n.shares(&b), 11_000 * S7);
+    // Repaid while frozen: the shares are the borrower's, still in the loan.
+    n.ask(&a, 1_000 * S7, 800 * S7).unwrap();
+    let l = n.back(&b, &a).unwrap();
+    n.draw(&a).unwrap();
+    n.act(&b, "freeze", &l).unwrap();
+    n.on(&a, &l.escrow, "repay", (810 * S7,)).unwrap();
+    refused(n.act(&b, "take_back", &l), 38);
+    refused(n.act(&b, "freeze", &l), 38);
+    n.act(&a, "unfreeze", &l).unwrap();
+    refused(n.act(&b, "freeze", &l), 38);
+    n.tap(&a, &l.escrow, "withdraw_gated").unwrap();
+    assert_eq!(n.shares(&a), 9_000 * S7);
 }
 
 /// Nobody can use an issuer order to spoil a loan before it is drawn.
@@ -919,6 +1092,14 @@ fn no_issuer_order_before_the_shares_arrive() {
         refused(n.act(&b, "take_back", l), 30);
         refused(n.act(&b, "unfreeze", l), 31);
     }
+    // Anyone may have the house loan approved early and send it a share.
+    let m = n.m.clone();
+    let x = (m.cover.clone(), h.escrow.clone());
+    n.on(&a, &m.controller, "authorize_escrow", x).unwrap();
+    let x = (n.addr(&a), h.escrow.clone(), S7);
+    n.on(&a, &m.gated, "transfer", x).unwrap();
+    refused(n.act(&b, "freeze", &h), 38);
+    refused(n.act(&b, "take_back", &h), 38);
     n.draw(&a).unwrap();
     n.act(&b, "house_open", &h).unwrap();
 }
@@ -1146,7 +1327,7 @@ fn amounts_and_times_are_bounded() {
         ] {
             refused(n.desk(&j, f, (me.clone(), shares, loan, t)), 1);
         }
-        for due in [0, n.now(), n.now() + 239, n.now() + 604_861, u64::MAX] {
+        for due in [0, n.now(), n.now() + 179, n.now() + 604_921, u64::MAX] {
             let a = (me.clone(), 1_000 * S7, 800 * S7, due);
             refused(n.desk(&j, f, a), 2);
         }
@@ -1168,7 +1349,7 @@ fn amounts_and_times_are_bounded() {
     }
     n.ask(&j, 1_000 * S7, 800 * S7).unwrap();
     n.faucet(&acct(2));
-    for by in [0, n.now() + 539, n.now() + 661, u64::MAX] {
+    for by in [0, n.now() + 479, n.now() + 721, u64::MAX] {
         let a = (n.addr(&acct(2)), me.clone(), by);
         refused(n.desk(&acct(2), "back", a), 2);
     }
@@ -1244,13 +1425,15 @@ fn a_signature_survives_a_slow_landing() {
         };
         let (t, _, s) = n.sim(who.clone(), &d, f, args).unwrap();
         within_limits(&t, &s);
-        n.tick(11);
+        n.wait(115);
         n.apply(&t).unwrap_or_else(|x| panic!("{f}, {days} days: {x}"));
     }
 }
 
+/// Bots cannot keep a new visitor off the board; at worst an older ask loses
+/// its place and is still reached by its own link.
 #[test]
-fn a_full_board_hides_but_keeps_an_ask() {
+fn a_full_board_drops_its_oldest_ask() {
     let mut n = Net::new();
     let (late, b) = (acct(40), acct(41));
     n.faucet(&late);
@@ -1259,16 +1442,17 @@ fn a_full_board_hides_but_keeps_an_ask() {
         n.faucet(&acct(i));
         n.ask(&acct(i), 1_000 * S7, 800 * S7).unwrap();
     }
+    let first = n.ask_of(&acct(1)).unwrap();
+    assert_eq!((n.asks().len(), n.asks().get(0).unwrap()), (30, first.clone()));
     n.ask(&late, 1_000 * S7, 800 * S7).unwrap();
     let board = n.asks();
     assert_eq!(board.len(), 30);
-    assert_eq!(board.get(0).unwrap().borrower, n.addr(&acct(1)));
-    let who = n.one(&late);
-    let seen: Option<Ask> = n.read(&n.view(&n.desk, "ask_of", who));
-    assert_eq!(seen.unwrap().borrower, n.addr(&late));
-    // The link still meets a backer, and the board is as it was.
-    n.back(&b, &late).unwrap();
-    n.draw(&late).unwrap();
+    assert_eq!(board.get(0).unwrap().borrower, n.addr(&acct(2)));
+    assert_eq!(board.get(29).unwrap().borrower, n.addr(&late));
+    // The link of the dropped ask still meets a backer.
+    assert_eq!(n.ask_of(&acct(1)).unwrap(), first);
+    n.back(&b, &acct(1)).unwrap();
+    n.draw(&acct(1)).unwrap();
     assert_eq!(n.asks().len(), 30);
     // An hour later the board is empty for the next ask.
     n.wait(3600);
@@ -1324,7 +1508,7 @@ fn fifty_openings_in_one_ledger() {
         println!("spare keys {extra}: {ok} of {k}");
         assert_eq!(ok, want);
         if extra > 0 {
-            assert_eq!(n.recent().len(), 30);
+            assert_eq!(n.recent().len(), 40);
         }
     }
 }
@@ -1341,14 +1525,14 @@ fn budget_of_every_call_fits_testnet() {
         n.faucet(&acct(i));
         n.ask(&acct(i), 1_000 * S7, 800 * S7).unwrap();
     }
-    for i in 0..30 {
+    for i in 0..100 {
         n.borrow(&a, 12_5000000, 10 * S7, MIN5);
-        if i < 20 {
+        if i < 50 {
             n.house_fund(&b, 12_5000000, 10 * S7);
         }
     }
-    assert_eq!((n.book(&a).len(), n.book(&b).len()), (20, 20));
-    assert_eq!(n.recent().len(), 30);
+    assert_eq!((n.book(&a).len(), n.book(&b).len()), (50, 50));
+    assert_eq!(n.recent().len(), 100);
     println!("== the heaviest case of every call");
     n.wait(60);
     n.faucet(&a);
@@ -1373,13 +1557,36 @@ fn budget_of_every_call_fits_testnet() {
     n.wait(900);
     n.settle(&acct(3), &person).unwrap();
     n.tap(&b, &person.quote, "release").unwrap();
-    let who = (n.addr(&a),);
-    for (f, args) in [("asks", None), ("recent", None), ("book", Some(who))] {
-        let args = match args {
-            Some(x) => x.into_val(&n.env),
-            None => SVec::new(&n.env),
-        };
-        println!("{f}: {}", n.sim(acct(0), &n.desk, f, args).unwrap().2);
+}
+
+/// The reads at their fullest: 100 recent loans, a book of 50, and a board of
+/// 30 asks that are all backed. A read is simulated, never sent, so only the
+/// work limits count; the size of its answer is printed.
+#[test]
+fn full_reads_fit() {
+    let mut n = Net::new();
+    let (a, b) = (acct(1), acct(2));
+    n.faucet(&a);
+    n.faucet(&b);
+    for _ in 0..100 {
+        n.borrow(&a, 12_5000000, 10 * S7, MIN5);
+    }
+    for i in 10..40 {
+        n.faucet(&acct(i));
+        n.ask(&acct(i), 12_5000000, 10 * S7).unwrap();
+    }
+    for i in 10..40 {
+        n.back(&b, &acct(i)).unwrap();
+    }
+    assert_eq!(n.asks().len(), 0);
+    let who = n.one(&a);
+    let none = SVec::new(&n.env);
+    for (f, args) in [("asks", none.clone()), ("recent", none), ("book", who)] {
+        let (t, v, s) = n.sim(acct(0), &n.desk, f, args).unwrap();
+        println!("{f}: {s}");
+        let size = v.to_xdr(Limits::none()).unwrap().len() as u32;
+        println!("{f} answers {size} bytes");
+        within_work(&t, &s);
     }
 }
 
@@ -1400,8 +1607,8 @@ fn quiet_months() {
         println!("== {days} idle days");
         refused(n.draw(&a), 35);
         n.tap(&b, &backed.quote, "cancel").unwrap();
-        n.settle(&acct(3), &old).unwrap();
         n.act(&a, "freeze", &old).unwrap();
+        n.settle(&acct(3), &old).unwrap();
         n.act(&a, "unfreeze", &old).unwrap();
         n.faucet(&a);
         n.borrow(&a, 1_000 * S7, 800 * S7, MIN5);
@@ -1477,6 +1684,21 @@ fn a_visitor_lends_and_withdraws() {
         println!("cash {}", n.cash(&j));
     }
     assert!((9_999_9999990..=10_000 * S7 + 10).contains(&n.cash(&j)));
+    // The pool is small enough for one loan's interest to reach its lenders,
+    // and large enough for 2,000 of the largest loans at once.
+    let rate = |n: &Net| -> i128 {
+        let a = (m.cash.clone(),).into_val(&n.env);
+        let r: pool::Reserve = n.read(&n.view(&m.pool, "get_reserve", a));
+        r.data.b_rate
+    };
+    let before = rate(&n);
+    let l = n.borrow(&j, 1_000 * S7, 800 * S7, 3600);
+    n.wait(3600);
+    n.on(&j, &l.escrow, "repay", (810 * S7,)).unwrap();
+    println!("lenders' rate {before} to {}", rate(&n));
+    assert!(rate(&n) > before);
+    assert_eq!(open_desk::SEED, 20_000_000 * S7);
+    assert!(open_desk::SEED * 95 / 100 / open_desk::MAX_LOAN >= 2_000);
 }
 
 /// The two files only this market uses. The rest are checked in `sandbox.rs`.
