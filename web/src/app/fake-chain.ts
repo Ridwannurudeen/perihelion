@@ -21,6 +21,8 @@ const UNIT = 10_000_000n;
 const YEAR = 365n * 86_400n;
 const DRAW_WINDOW = 600;
 const ASK_LIFE = 3_600;
+/** How many asks the public list holds. */
+const BOARD = 50;
 const FAUCET_WAIT = 60;
 
 export const FAKE_LIMITS: Snapshot["limits"] = {
@@ -184,12 +186,23 @@ function debtOf(loan: FakeLoan, now: number): bigint {
   return loan.loan + (loan.loan * seconds) / (YEAR * 100n) + 1n;
 }
 
-/** 6% a year on the locked cash, for at least one day, rounded up. */
+/** 6% a year on the locked cash, for at least one day, rounded up, and never below 0.01. */
 export function programFee(reserve: bigint, term: number): bigint {
   const seconds = BigInt(Math.max(term, 86_400));
   const whole = YEAR * 100n;
-  return (reserve * 6n * seconds + whole - 1n) / whole;
+  const fee = (reserve * 6n * seconds + whole - 1n) / whole;
+  return fee < UNIT / 100n ? UNIT / 100n : fee;
 }
+
+/** A buyer's cash is locked for this borrower's ask, and there is time left to use it. */
+const isBacked = (state: FakeState, borrower: Address, now: number) =>
+  state.loans.some(
+    (loan) => loan.borrower === borrower && loan.quote && loan.state === "waiting" && now < loan.drawBy,
+  );
+
+/** Asks that can be backed now, oldest first. One comes back by itself when its buyer withdraws. */
+const liveAsks = (state: FakeState, now: number) =>
+  state.asks.filter((ask) => now - ask.posted < ASK_LIFE && !isBacked(state, ask.borrower, now));
 
 /** Which account this browser holds: `session` keeps it over a reload. */
 export interface FakeSession {
@@ -402,7 +415,7 @@ export function createFakeChain(
       session.set(null);
     },
 
-    async read() {
+    async read(invited) {
       await settleIn();
       const state = await control.state();
       const planned = state.failures.findIndex(({ method }) => method === "read");
@@ -432,7 +445,13 @@ export function createFakeChain(
           .filter((loan) => me !== null && (loan.borrower === me || loan.backer === me))
           .slice(0, 20)
           .map(shown),
-        asks: state.asks.filter((ask) => now - ask.posted < ASK_LIFE),
+        asks: liveAsks(state, now).flatMap((ask, at, live) =>
+          live.length - at <= BOARD
+            ? [ask]
+            : ask.borrower === me || ask.borrower === invited
+              ? [{ ...ask, unlisted: true as const }]
+              : [],
+        ),
         recent: state.loans.slice(0, 30).map(shown),
       };
     },
@@ -471,11 +490,9 @@ export function createFakeChain(
         amountsHold(shares, loan, term);
         if (fee < UNIT / 100n) refuse("refused", "BadAmount");
         if (accountOf(state, me).shares < shares) refuse("not-enough", "not enough shares");
-        if (state.loans.some((loan) => loan.borrower === me && loan.quote && loan.state === "waiting" && now < loan.drawBy))
-          refuse("refused", "AskTaken");
-        state.asks = state.asks.filter((ask) => now - ask.posted < ASK_LIFE);
-        if (state.asks.some((ask) => ask.borrower === me)) refuse("refused", "AskExists");
-        if (state.asks.length >= 30) state.asks.shift();
+        if (isBacked(state, me, now)) refuse("refused", "AskTaken");
+        if (liveAsks(state, now).some((ask) => ask.borrower === me)) refuse("refused", "AskExists");
+        state.asks = state.asks.filter((ask) => ask.borrower !== me);
         state.asks.push({ borrower: me, shares, loan, term, fee, posted: now });
         return { value: null };
       }),
@@ -490,13 +507,11 @@ export function createFakeChain(
 
     back: (borrower) =>
       send("back", "Locked cash for a loan", (state, me, now) => {
-        const at = state.asks.findIndex((ask) => ask.borrower === borrower);
-        if (at < 0) refuse("ask-taken", "AskTaken");
-        const { shares, loan, term, fee } = state.asks[at]!;
+        const { shares, loan, term, fee } =
+          liveAsks(state, now).find((ask) => ask.borrower === borrower) ?? refuse("ask-taken", "AskTaken");
         if (me === borrower) refuse("refused", "NotParty");
         if (accountOf(state, borrower).shares < shares) refuse("refused", "the borrower no longer has the shares");
         take(state, me, "cash", shares);
-        state.asks.splice(at, 1);
         const made = newLoan(
           state,
           now,
@@ -521,6 +536,7 @@ export function createFakeChain(
             (item) => item.state === "waiting" && item.borrower === me && now <= item.drawBy,
           ) ?? refuse("refused", "NoLoan");
         openLoan(state, loan, now);
+        state.asks = state.asks.filter((ask) => ask.borrower !== me);
         return { value: loan.escrow, escrow: loan.escrow };
       }),
 

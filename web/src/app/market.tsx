@@ -149,7 +149,7 @@ export function MarketProvider({
   const refresh = useCallback(async () => {
     const turn = ++started.current;
     try {
-      const next = await withLimit(chain.read());
+      const next = await withLimit(chain.read(new URLSearchParams(location.search).get("ask")));
       // A slower, older read never replaces a newer one.
       if (turn < shown.current) return;
       shown.current = turn;

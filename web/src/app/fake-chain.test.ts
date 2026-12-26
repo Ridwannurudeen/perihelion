@@ -103,7 +103,8 @@ describe("the practice market in memory", () => {
     must(await backer.back(addresses[0]!));
     must(await backer.cancelBacking(await newest(backer)));
     expect((await holdings(backer)).cash).toBe(10_000n * U);
-    must(await borrower.ask(1_000n * U, 800n * U, 3_600, U));
+    // The ask is open again by itself, so posting a second one is refused.
+    expect(kindOf(await borrower.ask(1_000n * U, 800n * U, 3_600, U))).toBe("refused");
     must(await backer.back(addresses[0]!));
     expect(kindOf(await other.back(addresses[0]!))).toBe("ask-taken");
     must(await borrower.draw());

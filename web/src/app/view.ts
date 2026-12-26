@@ -5,6 +5,8 @@ import type { Account, Address, Ask, FailureKind, Limits, Loan, Pool, Snapshot }
 import * as text from "./copy";
 
 const UNIT = 10_000_000n;
+/** A borrower has this long after a buyer locks the cash. */
+const DRAW_WINDOW = 600;
 
 /* ---------------------------------------------------------------- numbers */
 
@@ -51,10 +53,11 @@ export const termLabel = (seconds: number) =>
       ? `${seconds / 3_600} hours`
       : `${Math.round(seconds / 60)} minutes`);
 
-/** 6% a year on the locked cash for the term, at least one day, rounded up. */
+/** 6% a year on the locked cash for the term, at least one day, rounded up, and never below 0.01. */
 export function programFee(reserve: bigint, term: number): bigint {
   const whole = 365n * 86_400n * 100n;
-  return (reserve * 6n * BigInt(Math.max(term, 86_400)) + whole - 1n) / whole;
+  const fee = (reserve * 6n * BigInt(Math.max(term, 86_400)) + whole - 1n) / whole;
+  return fee < UNIT / 100n ? UNIT / 100n : fee;
 }
 
 /* ------------------------------------------------------------------ forms */
@@ -783,13 +786,20 @@ export function backStage(snapshot: Snapshot, putAway: ReadonlySet<Address>) {
   };
 }
 
-/** The same terms once more, after a buyer withdrew or the 10 minutes passed. */
+/** The same terms once more, for an ask that is gone. The term is one the form offers. */
 export const againTerms = ({ shares, loan, fee, maturity, drawBy }: Loan) => ({
   shares,
   loan,
-  term: maturity - drawBy,
+  term: [...text.TERMS].reverse().find(({ seconds }) => seconds <= maturity - drawBy)?.seconds ?? text.TERMS[0].seconds,
   fee,
 });
+
+/** Why a borrower's ask is back on the list after a buyer had locked cash for it, or null. */
+export function askIsBack(ask: Ask, { mine, program }: Snapshot): string | null {
+  const last = mine.find((loan) => loan.borrower === ask.borrower);
+  if (!last || last.backer === program || last.drawBy - DRAW_WINDOW < ask.posted) return null;
+  return last.state === "cancelled" ? text.ask.withdrawn : last.state === "waiting" ? text.ask.lapsed : null;
+}
 
 /** Open loans, or else how the newest one ended if the fund had touched its shares. */
 export function issuerLoans(snapshot: Snapshot, putAway: ReadonlySet<Address>): Loan[] {

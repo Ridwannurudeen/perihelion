@@ -5,6 +5,7 @@ import { askLink, useMarket } from "../market";
 import { AmountField, Choice, FormPress, LoanView, Press, Rows } from "../parts";
 import {
   againTerms,
+  askIsBack,
   borrowForm,
   borrowStage,
   clockTime,
@@ -41,18 +42,26 @@ function HowItEnds({ form }: { form: BorrowForm }) {
 }
 
 function AskCard({ ask }: { ask: Ask }) {
-  const { chain, run, viewer } = useMarket();
+  const { chain, run, snapshot, viewer } = useMarket();
+  const back = askIsBack(ask, snapshot);
   const [copied, setCopied] = useState(false);
   const link = askLink(location.origin, location.search, ask.borrower);
   return (
     <article className="app-card" aria-labelledby="my-ask">
       <h2 id="my-ask">{text.ask.title}</h2>
+      {ask.unlisted ? (
+        <p className="app-note" data-tone="warn">
+          {text.ask.unlisted}
+        </p>
+      ) : back ? (
+        <p className="app-note">{back}</p>
+      ) : null}
       <p className="app-lead">{text.ask.text(money(ask.loan), shareCount(ask.shares))}</p>
       <Rows
         rows={[
           { label: text.FOR_HOW_LONG, value: termLabel(ask.term) },
           { label: text.termRows.fee, value: money(ask.fee) },
-          { label: text.ask.until, value: clockTime(ask.posted + 3_600, viewer.now) },
+          ...(ask.unlisted ? [] : [{ label: text.ask.until, value: clockTime(ask.posted + 3_600, viewer.now) }]),
         ]}
       />
       <p>{text.ask.share}</p>
