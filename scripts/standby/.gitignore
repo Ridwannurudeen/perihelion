@@ -1,0 +1,22 @@
+# Local standby state, logs, locks and saved envelopes are not evidence.
+standby.local.env
+standby.local.env.recovery.jsonl
+standby.local.txs
+standby.local.log
+standby.local.log.journal.jsonl
+standby.local.env.lock
+standby.env.lock
+locks/
+submissions/
+state/
+*.lock
+*.log
+*.journal.jsonl
+*.recovery.jsonl
+__pycache__/
+test-tmp/
+cargo-target/
+receipts/
+watch-escrows-*.txt
+watch-users-*.txt
+lifetimes.*.txs

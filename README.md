@@ -8,7 +8,7 @@ The buyer is a dealer who would take the shares at a discount. Once a loan is du
 
 ## What works today
 
-We ran it on public testnet. The issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) one loan's shares, and a separate test account [closed the loan](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) with nothing but cash locked before it began. The issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) another loan's shares. That loan [closed too](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7): its buyer lost the locked cash, the closing account paid the interest, and [a third open loan](docs/testnet/covered-market.md#loans) was untouched. Other loans were [repaid](https://stellar.expert/explorer/testnet/tx/35543ebeb7de8aae07927c1061267f68affab07113a8234a322c96575d63b195) and [liquidated](https://stellar.expert/explorer/testnet/tx/90969ab99fd51025ffd6a51d91dd43a3517c8c8eac2fceef108a7812bcf81e3d). In the liquidated one, 1.1254004 USDC of the debt went to Blend's backstop, and we repaid it. The table below shows local tests. The 307-test suite runs against Blend's own contract files.
+We ran it on public testnet. The issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) one loan's shares, and a separate test account [closed the loan](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) with nothing but cash locked before it began. The issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) another loan's shares. That loan [closed too](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7): its buyer lost the locked cash, the closing account paid the interest, and [a third open loan](docs/testnet/covered-market.md#loans) was untouched. Other loans were [repaid](https://stellar.expert/explorer/testnet/tx/35543ebeb7de8aae07927c1061267f68affab07113a8234a322c96575d63b195) and [liquidated](https://stellar.expert/explorer/testnet/tx/90969ab99fd51025ffd6a51d91dd43a3517c8c8eac2fceef108a7812bcf81e3d). In the liquidated one, 1.1254004 USDC of the debt went to Blend's backstop, and we repaid it. The table below shows local tests. The 374-test suite runs against Blend's own contract files.
 
 | What we claim | Contract function | Test that shows it |
 |---|---|---|
@@ -63,6 +63,12 @@ Four contracts are the product. The [optional parts](docs/reference.md#contracts
 2. **After a late partial liquidation.** A bidder has taken part of the collateral, and the debt left is more than the buyer's share. The `cover` contract takes the rest. The buyer pays at most its share, and Blend's backstop takes the remaining debt. The file's opening comment has the conditions.
 
 Both must leave nothing in Blend. Neither needs the shares to move, so a freeze cannot stop them. The buyer collects later with [`claim`](contracts/covered-escrow/src/lib.rs#L844).
+
+## An extra option beside it
+
+**The main risk first: the buyer can lose most of its cash if nobody calls the exit in time.** When Blend starts an auction in the pool, somebody has about 17 minutes to take the buyer's cash out. In a local test where nobody did, 805 USDC became 81. No guarantee covers that, and today no service of ours watches for it.
+
+In a [buyer-funded loan](docs/buyer-funded.md) an approved buyer lends its own cash through a separate Blend pool, so no other lender is needed. A guarantor can add cash that pays the buyer if the issuer freezes or takes the shares. It is close to a direct loan by that buyer, which would pay the buyer more. It has run on local networks only, and the four contracts above do not use it.
 
 ## How to run the checks
 

@@ -451,6 +451,22 @@ test("reads runs-plain records of testnet and not of a local network", async () 
   assert.equal(await missing("local-run-1"), 1);
 });
 
+test("accepts a public buyer-funded record as evidence, not a local one", async () => {
+  const publicHash = "d".repeat(64);
+  const localHash = "e".repeat(64);
+  const original = readDoc("README.md");
+  const result = await checkDocs({
+    files: {
+      "README.md": `${original}
+Transactions \`${publicHash}\` and \`${localHash}\` ran on public testnet.`,
+      "deployments/runs-standby/testnet-run-1/run.json": JSON.stringify({ network: "testnet", tx: publicHash }),
+      "deployments/runs-standby/local-run-1/run.json": JSON.stringify({ network: "local", tx: localHash }),
+    },
+  });
+  assert.equal(result.failures.some((line) => line.includes(publicHash)), false);
+  assert.equal(result.failures.some((line) => line.includes(localHash)), true);
+});
+
 test("deduplicates the same finding on one line", async () => {
   const hash = "c".repeat(64);
   const original = readDoc("README.md");
