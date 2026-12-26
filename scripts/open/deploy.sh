@@ -6,8 +6,8 @@
 #   MARKET=open  NETWORK=testnet bash scripts/open/deploy.sh
 #   MARKET=drill NETWORK=testnet bash scripts/open/deploy.sh
 #
-# MARKET also picks the price feed: open has a fixed price, drill has the demo
-# feed whose price can be lowered or stopped (see market.sh).
+# MARKET also picks the price feed: open has a fixed price; drill has the demo
+# feed and the drill desk, which moves the price of one loan at a time.
 #
 # The transaction journal, the recovery of interrupted sends, the fee bids and
 # the setup of Blend are those of scripts/sandbox/deploy.sh, which this script
@@ -22,7 +22,8 @@
 #
 # OPEN_EXTEND_AGAIN=1 repeats a finished lifetime stage for the entries that are
 # now short of a full lifetime. LOCK_ACCOUNTS=1 with SBX_LOCK_CONFIRMED=1 takes
-# the four setup accounts' power to sign away for ever.
+# the four setup accounts' and the three trial accounts' power to sign away for
+# ever.
 set -euo pipefail
 umask 077
 shopt -s inherit_errexit
@@ -82,6 +83,8 @@ ALL_KEYS=("$ADMIN_KEY" "$SHARE_KEY" "$CASH_KEY" "$BLND_KEY" "$TRIAL_VISITOR" "$T
 WASM_DIR=${OPEN_WASM_DIR:-$WASM_DIR}
 DESK_WASM=$WASM_DIR/open_desk.wasm
 QUOTE_WASM=$WASM_DIR/reserve_quote.wasm
+DRILL_WASM=$WASM_DIR/drill_desk.wasm
+SALT_DRILL=00000000000000000000000000000000000000000000000000000000000000c1
 if [ "$PRICE_FEED" = drill ]; then ORACLE_WASM=$WASM_DIR/drill_oracle.wasm; else ORACLE_WASM=$WASM_DIR/sandbox_oracle.wasm; fi
 # The shared collision checks name the older market's second feed.
 DIRECT_ORACLE=""
@@ -107,6 +110,28 @@ for check in check_collisions check_predicted_collisions check_predicted_forbid;
   eval "$(declare -f "$check" | sed "1s/$check/shared_$check/")"
   eval "$check() { shared_$check || exit $REFUSED; }"
 done
+
+# The shared script replaces a local network that misses one answer, and with it
+# everything deployed there. Here a running network is waited for and never
+# replaced. It gets a Docker network of its own: on the default one, an interface
+# left behind by another container can answer for the same address.
+eval "$(declare -f ensure_local_network | sed '1s/ensure_local_network/shared_ensure_local_network/')"
+ensure_local_network() {
+  [ "$NETWORK" = local ] || return 0
+  local name=stellar-$LOCAL_CONTAINER try
+  if ! docker ps --format '{{.Names}}' | grep -qx "$name"; then
+    echo "starting local Stellar network ($name on port $LOCAL_PORT)" >&2
+    docker network inspect "$LOCAL_CONTAINER" >/dev/null 2>&1 || docker network create "$LOCAL_CONTAINER" >/dev/null || return 1
+    docker run -d --rm --name "$name" --network "$LOCAL_CONTAINER" -p "127.0.0.1:$LOCAL_PORT:8000" \
+      stellar/quickstart:latest --local --enable rpc,horizon --protocol-version 30 >/dev/null || return 1
+  fi
+  for try in $(seq 1 240); do
+    if rpc_healthy; then shared_ensure_local_network; return; fi
+    sleep 1
+  done
+  echo "the local network $name runs but does not answer; it was left as it is" >&2
+  return 1
+}
 
 forbid_files() {
   shared_forbid_files
@@ -187,6 +212,18 @@ postcondition() {
     trial_house_fund) book_has "$TRIAL_SECOND_ADDR" $((PAIR_ROUND + 1)) ;;
     trial_house_open) loan_status_is "$HOUSE_ESCROW" 1 ;;
     trial_house_repay) loan_status_is "$HOUSE_ESCROW" 2 ;;
+    drill_deploy)
+      value=$(contract_wasm_hash "$DRILL") || return $?
+      [ "$value" = "$DRILL_WASM_HASH" ] && return 0 || return 1 ;;
+    trial_drill_borrow) book_has "$TRIAL_VISITOR_ADDR" 2 ;;
+    trial_drill_stop_borrow) book_has "$TRIAL_VISITOR_ADDR" 3 ;;
+    trial_drill_close) loan_status_is "$DRILL_LOWER_ESCROW" 2 ;;
+    trial_drill_stop_close) loan_status_is "$DRILL_STOP_ESCROW" 2 ;;
+    # A drill lapses by itself, so only the receipt can show that it landed.
+    trial_drill_*) [ -n "$h" ] && return 0 || return 2 ;;
+    lock_trial_visitor) horizon_master_weight_zero "$TRIAL_VISITOR_ADDR" ;;
+    lock_trial_second) horizon_master_weight_zero "$TRIAL_SECOND_ADDR" ;;
+    lock_trial_other) horizon_master_weight_zero "$TRIAL_OTHER_ADDR" ;;
     *) shared_postcondition "$@" ;;
   esac
 }
@@ -222,7 +259,7 @@ stage_predict() {
   local pair name salt
   for pair in "ORACLE:$SALT_ORACLE" "NOTE_ADDR:$SALT_NOTE" "GOVERNOR_ADDR:$SALT_GOVERNOR" "COVER_ADDR:$SALT_COVER" \
     "CONTROLLER:$SALT_CONTROLLER" "DESK:$SALT_DESK" "COMET:$SALT_COMET" "EMITTER:$SALT_EMITTER" \
-    "BACKSTOP:$SALT_BACKSTOP" "FACTORY:$SALT_FACTORY"; do
+    "BACKSTOP:$SALT_BACKSTOP" "FACTORY:$SALT_FACTORY" "DRILL:$SALT_DRILL"; do
     name=${pair%%:*} salt=${pair#*:}
     [ -n "${!name:-}" ] || save_contract "$name" "$(predict_id "$salt")"
   done
@@ -236,7 +273,9 @@ stage_oracles() {
   save ORACLE_WASM_HASH "$(file_hash "$ORACLE_WASM")"
   upload_if_needed oracle_wasm_upload "$ORACLE_WASM" "$ORACLE_WASM_HASH" || return 1
   if [ -z "${ORACLE_DEPLOYED:-}" ]; then
-    deploy_salted oracle_deploy "$ORACLE_WASM" "$SALT_ORACLE" "$ORACLE" --cash "$CASH" --note "$NOTE_ADDR" >/dev/null
+    local -a feed_args=(--cash "$CASH" --note "$NOTE_ADDR")
+    if [ "$MARKET" = drill ]; then feed_args+=(--drill "$DRILL"); fi
+    deploy_salted oracle_deploy "$ORACLE_WASM" "$SALT_ORACLE" "$ORACLE" "${feed_args[@]}" >/dev/null
     save ORACLE_DEPLOYED 1
   fi
   postcondition oracle_ready "" || { echo "the price feed did not answer with 1.00 at 14 decimals" >&2; return 1; }
@@ -289,6 +328,12 @@ stage_desk() {
     deploy_salted desk_deploy "$DESK_WASM" "$SALT_DESK" "$DESK" --config "$cfg" >/dev/null
     save DESK_DEPLOYED 1
   fi
+  if [ "$MARKET" = drill ] && [ -z "${DRILL_DEPLOYED:-}" ]; then
+    save DRILL_WASM_HASH "$(file_hash "$DRILL_WASM")"
+    deploy_salted drill_deploy "$DRILL_WASM" "$SALT_DRILL" "$DRILL" --oracle "$ORACLE" --pool "$POOL" \
+      --cover "$COVER_ADDR" --cash "$CASH" --note "$NOTE_ADDR" >/dev/null
+    save DRILL_DEPLOYED 1
+  fi
   stage_mark STAGE_DESK_DONE desk
 }
 
@@ -323,6 +368,7 @@ stage_readback() {
   expect_code governor "$GOVERNOR_ADDR" "$WASM_DIR/pool_governor.wasm"
   expect_code controller "$CONTROLLER" "$WASM_DIR/issuer_controller.wasm"
   expect_code desk "$DESK" "$DESK_WASM"
+  if [ "$MARKET" = drill ]; then expect_code "drill desk" "$DRILL" "$DRILL_WASM"; fi
   expect_code "price feed" "$ORACLE" "$ORACLE_WASM"
   expect_code pool "$POOL" "$BLEND_WASM/pool.wasm"
   local hash
@@ -409,6 +455,33 @@ trial_pair() {
   done
 }
 
+# One drill: borrow, move the loan's price, ask for Blend's auction, close. A
+# drill lapses after fifteen minutes, so a run that was stopped for longer moves
+# the price again under a label of its own.
+trial_drill() { # LABEL PREFIX, METHOD, VARIABLE for the loan's address, KNOWN loans
+  local prefix=$1 method=$2 escrow_name=$3 known=$4 visitor=$TRIAL_VISITOR_ADDR rounds=$3_ROUND loan suffix price
+  if [ -z "${!escrow_name:-}" ]; then
+    run "${prefix}borrow" invoke_node "$TRIAL_VISITOR" "$DESK" borrow \
+      "[$(A "$visitor"),$(I "$TRIAL_SHARES"),$(I "$TRIAL_LOAN"),$(IN "$TRIAL_TERM")]" >/dev/null || return 1
+    loan=$(desk_loan "$visitor" "$known") || return 1
+    save "$escrow_name" "${loan% *}"
+  fi
+  local escrow=${!escrow_name}
+  if loan_status_is "$escrow" 1; then
+    [ -n "${!rounds:-}" ] || save "$rounds" 1
+    while :; do
+      suffix=""
+      if [ "${!rounds}" -gt 1 ]; then suffix=_${!rounds}; fi
+      run "$prefix$method$suffix" invoke_node "$TRIAL_VISITOR" "$DRILL" "$method" "[$(A "$visitor"),$(A "$escrow")]" >/dev/null || return 1
+      price=$(view_checked "$DRILL" price_of --escrow "$escrow") || return 1
+      [ "$(trimval "$price")" = null ] || break
+      save "$rounds" $((${!rounds} + 1))
+    done
+    run "${prefix}auction" invoke_node "$TRIAL_VISITOR" "$DRILL" start_auction "[$(A "$visitor"),$(A "$escrow")]" >/dev/null || return 1
+  fi
+  run "${prefix}close" invoke_node "$TRIAL_VISITOR" "$DRILL" close "[$(A "$visitor"),$(A "$escrow")]" >/dev/null || return 1
+}
+
 # Every path a visitor has, once, with throwaway accounts. It proves the market
 # and collects the storage entries whose lifetime has to be extended.
 stage_trial() {
@@ -418,8 +491,9 @@ stage_trial() {
   save TRIAL_VISITOR_ADDR "$(addr "$TRIAL_VISITOR")"
   save TRIAL_SECOND_ADDR "$(addr "$TRIAL_SECOND")"
   save TRIAL_OTHER_ADDR "$(addr "$TRIAL_OTHER")"
-  v=$TRIAL_VISITOR_ADDR s=$TRIAL_SECOND_ADDR o=$TRIAL_OTHER_ADDR
+  # The shared check uses the name v itself, so the short names come after it.
   check_collisions || return 1
+  v=$TRIAL_VISITOR_ADDR s=$TRIAL_SECOND_ADDR o=$TRIAL_OTHER_ADDR
 
   run trial_faucet_visitor invoke_node "$TRIAL_VISITOR" "$DESK" faucet "[$(A "$v")]" >/dev/null
   run trial_faucet_second invoke_node "$TRIAL_SECOND" "$DESK" faucet "[$(A "$s")]" >/dev/null
@@ -461,6 +535,12 @@ stage_trial() {
     expect_code "loan contract $escrow" "$escrow" "$WASM_DIR/covered_escrow.wasm"
   done
   expect_code "paid buyer $PAIR_QUOTE" "$PAIR_QUOTE" "$QUOTE_WASM"
+
+  if [ "$MARKET" = drill ]; then
+    trial_drill trial_drill_ lower DRILL_LOWER_ESCROW "$BORROW_ESCROW" || return 1
+    trial_drill trial_drill_stop_ stop DRILL_STOP_ESCROW "$BORROW_ESCROW $DRILL_LOWER_ESCROW" || return 1
+    postcondition oracle_ready "" || { echo "the price feed is not back at 1.00 after the drills" >&2; return 1; }
+  fi
   stage_mark STAGE_TRIAL_DONE trial
 }
 
@@ -480,6 +560,7 @@ stage_extend() {
   local contracts wasms f
   contracts="$COVER_ADDR,$POOL,$NOTE_ADDR,$GOVERNOR_ADDR,$CONTROLLER,$ORACLE,$SHARE,$CASH,$BLND,$LP,$BACKSTOP,$COMET,$EMITTER,$FACTORY,$DESK"
   wasms=$(file_hash "$DESK_WASM"),$(file_hash "$QUOTE_WASM"),$(file_hash "$ORACLE_WASM")
+  if [ "$MARKET" = drill ]; then contracts+=,$DRILL wasms+=,$(file_hash "$DRILL_WASM"); fi
   for f in cover covered_escrow note pool_governor issuer_controller; do wasms+=,$(file_hash "$WASM_DIR/$f.wasm"); done
   for f in pool backstop comet emitter pool_factory; do wasms+=,$(file_hash "$BLEND_WASM/$f.wasm"); done
   python3 "$OPEN_DIR/lifetimes.py" plan "$S" "$RPC" "$HORIZON" "$RECOVERY" "$plan" "$EXTEND_LEDGERS" "$contracts" "$wasms"
@@ -509,9 +590,10 @@ stage_market_json() {
   local name
   for name in NETWORK MARKET PRICE_FEED PASSPHRASE RPC HORIZON FRIENDBOT ADMIN_ADDR SHARE_ADDR CASH_ADDR BLND_ISSUER_ADDR \
     SHARE_CODE CASH_CODE SHARE CASH NOTE_ADDR COVER_ADDR GOVERNOR_ADDR CONTROLLER DESK ORACLE POOL BLND LP BACKSTOP COMET \
-    EMITTER FACTORY ESCROW_WASM_HASH QUOTE_WASM_HASH POOL_WASM_HASH DESK_WASM_HASH ORACLE_WASM_HASH; do
+    EMITTER FACTORY TRIAL_VISITOR_ADDR TRIAL_SECOND_ADDR TRIAL_OTHER_ADDR ESCROW_WASM_HASH QUOTE_WASM_HASH POOL_WASM_HASH DESK_WASM_HASH ORACLE_WASM_HASH; do
     export "OPEN_OUT_$name=${!name}"
   done
+  if [ "$MARKET" = drill ]; then export "OPEN_OUT_DRILL=$DRILL" "OPEN_OUT_DRILL_WASM_HASH=$DRILL_WASM_HASH"; fi
   OPEN_OUT_CONTROLLER_WASM_HASH=$(file_hash "$WASM_DIR/issuer_controller.wasm") OPEN_OUT_LOCKED=${ACCOUNTS_LOCKED:-0} \
     python3 "$OPEN_DIR/write_market.py" "$RECOVERY" "$STATE_DIR/extended.json" "$MARKET_OUT" "$OPEN_RECORD"
   stage_mark STAGE_MARKET_JSON_DONE market_json
@@ -522,6 +604,9 @@ stage_lock() {
   run lock_share "$S" tx new set-options "${NET[@]}" --source "$SHARE_KEY" --master-weight 0 >/dev/null
   run lock_cash "$S" tx new set-options "${NET[@]}" --source "$CASH_KEY" --master-weight 0 >/dev/null
   run lock_blnd "$S" tx new set-options "${NET[@]}" --source "$BLND_KEY" --master-weight 0 >/dev/null
+  run lock_trial_visitor "$S" tx new set-options "${NET[@]}" --source "$TRIAL_VISITOR" --master-weight 0 >/dev/null
+  run lock_trial_second "$S" tx new set-options "${NET[@]}" --source "$TRIAL_SECOND" --master-weight 0 >/dev/null
+  run lock_trial_other "$S" tx new set-options "${NET[@]}" --source "$TRIAL_OTHER" --master-weight 0 >/dev/null
   run lock_admin "$S" tx new set-options "${NET[@]}" --source "$ADMIN_KEY" --master-weight 0 >/dev/null
   save ACCOUNTS_LOCKED 1
   # The public files say whether the accounts are locked, so write them again.
@@ -532,19 +617,22 @@ stage_lock() {
 main() {
   if [ "${LOCK_ACCOUNTS:-0}" = 1 ] && [ "${SBX_LOCK_CONFIRMED:-0}" != 1 ]; then
     cat >&2 <<MSG
-LOCK_ACCOUNTS=1 sets the master weight to 0 on the four setup accounts of the $MARKET market.
+LOCK_ACCOUNTS=1 sets the master weight to 0 on the four setup accounts
+and the three trial accounts of the $MARKET market.
 It ends for ever:
   - using the governor: reserve changes, status or pool settings
   - withdrawing the 4,000,000 backstop shares
   - changing the shares' flags from the issuer account
-  - using those four accounts' XLM, and rerunning any stage that signs with them
+  - using those accounts' XLM, and rerunning any stage that signs with them
 Visitors can still use the market, and any account can still pay to extend lifetimes.
 Set SBX_LOCK_CONFIRMED=1 with the owner's approval to go ahead.
 MSG
     return 2
   fi
   local f
-  for f in "$DESK_WASM" "$ORACLE_WASM"; do [ -f "$f" ] || refuse "$f is missing"; done
+  local -a needed=("$DESK_WASM" "$ORACLE_WASM")
+  if [ "$MARKET" = drill ]; then needed+=("$DRILL_WASM"); fi
+  for f in "${needed[@]}"; do [ -f "$f" ] || refuse "$f is missing"; done
   verify_frozen_wasm "$WASM_DIR" || return "$REFUSED"
   ensure_local_network
   verify_saved_state_live || return 1

@@ -2,8 +2,8 @@
 # Settings of the open practice markets, shared by deploy.sh and check.sh.
 #
 # MARKET=open   the practice market of the app; the price is fixed at 1.00
-# MARKET=drill  the small auction drill market; its demo price feed can be
-#               lowered or stopped for a short time
+# MARKET=drill  the auction drill market; a visitor can lower or stop the price
+#               of their own loan, inside one call at a time
 #
 # Every market has its own keys, state directory and output files. This file
 # sends nothing and creates nothing.

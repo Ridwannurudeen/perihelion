@@ -83,6 +83,7 @@ runs pool "$M_pool" "$(file_hash "$OPEN_ROOT/blend-wasm/pool.wasm")"
 runs desk "$M_desk" "$(file_hash "$WASM_DIR/open_desk.wasm")"
 if [ "$PRICE_FEED" = drill ]; then feed=drill_oracle; else feed=sandbox_oracle; fi
 runs "price feed" "$M_oracle" "$(file_hash "$WASM_DIR/$feed.wasm")"
+if [ "$MARKET" = drill ]; then runs "drill desk" "$M_drill" "$(file_hash "$WASM_DIR/drill_desk.wasm")"; fi
 for pair in "reserveQuote:reserve_quote" "coveredEscrow:covered_escrow"; do
   name=M_${pair%%:*}WasmHash
   if [ "${!name}" = "$(file_hash "$WASM_DIR/${pair#*:}.wasm")" ]; then ok "${pair%%:*} hash in the market file is the released one"; else fail "${pair%%:*} hash in the market file is ${!name}"; fi
@@ -106,17 +107,25 @@ import json, sys
 sys.exit(1 if any(json.load(sys.stdin)["flags"].values()) else 0)' <<<"$body"; then
   ok "the test dollars carry no approval flag"
 else fail "the cash issuer has a flag set, or is unreadable"; fi
+trial=$(python3 - "$OPEN_RECORD" "$MARKET" <<'PY'
+import json, re, sys
+accounts = json.load(open(sys.argv[1], encoding="utf-8"))["markets"][sys.argv[2]]["trialAccounts"]
+if len(accounts) != 3 or not all(re.fullmatch(r"G[A-Z2-7]{55}", a) for a in accounts):
+    raise SystemExit("the record does not name the three trial accounts")
+print(*accounts)
+PY
+) || fail "the trial accounts could not be read from $OPEN_RECORD"
 signing=()
-for who in "$M_DEPLOYER" "$M_ISSUER_share" "$M_ISSUER_cash" "$M_ISSUER_backstop"; do
+for who in $trial "$M_DEPLOYER" "$M_ISSUER_share" "$M_ISSUER_cash" "$M_ISSUER_backstop"; do
   if ! body=$(account "$who"); then fail "account $who could not be read"; continue; fi
   if python3 -c 'import json,sys; sys.exit(0 if any(s["weight"] > 0 for s in json.load(sys.stdin)["signers"]) else 1)' <<<"$body"; then signing+=("$who"); fi
 done
 if [ "$M_LOCKED" = 1 ] || [ "${OPEN_REQUIRE_LOCKED:-0}" = 1 ]; then
-  if [ "${#signing[@]}" -eq 0 ]; then ok "no setup account can sign any more"; else fail "these setup accounts can still sign: ${signing[*]}"; fi
+  if [ "${#signing[@]}" -eq 0 ]; then ok "no setup or trial account can sign any more"; else fail "these accounts can still sign: ${signing[*]}"; fi
 elif [ "${#signing[@]}" -eq 0 ]; then
   fail "no setup account can sign, but the market file says the accounts are not locked"
 else
-  ok "not locked: ${#signing[@]} setup accounts can still sign, and the market file says so"
+  ok "not locked: ${#signing[@]} setup and trial accounts can still sign, and the market file says so"
 fi
 
 # --- pool, reserves, backstop
@@ -147,7 +156,6 @@ for asset in cash note; do
   if ! price=$(view "$M_oracle" lastprice --asset "{\"Stellar\":\"${!id}\"}"); then fail "the $asset price could not be read"; continue; fi
   price=$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["price"] if d else "none")' <<<"$price")
   if [ "$price" = 100000000000000 ]; then ok "$asset price 1.00"
-  elif [ "$MARKET:$asset" = drill:note ]; then ok "NOTE price $price: a drill is running"
   else fail "$asset price is $price, expected 1.00"; fi
 done
 

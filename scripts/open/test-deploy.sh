@@ -35,6 +35,7 @@ cleanup() {
     return
   fi
   docker rm -f "stellar-$CONTAINER" >/dev/null 2>&1 || true
+  docker network rm "$CONTAINER" >/dev/null 2>&1 || true
   rm -rf "$TMP"
 }
 trap cleanup EXIT

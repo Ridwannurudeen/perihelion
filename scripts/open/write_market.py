@@ -95,12 +95,15 @@ market = {
     },
     "updatedAt": now,
 }
+if market["market"] == "drill":
+    market["contracts"] |= {"drill": v("DRILL"), "drillWasmHash": v("DRILL_WASM_HASH")}
 record = {"schemaVersion": 1, "markets": {}}
 if os.path.exists(record_out):
     with open(record_out, encoding="utf-8") as f:
         record = json.load(f)
 record["markets"][market["market"]] = {
     **market,
+    "trialAccounts": [v("TRIAL_VISITOR_ADDR"), v("TRIAL_SECOND_ADDR"), v("TRIAL_OTHER_ADDR")],
     "transactions": {label: {"hash": tx, "ledger": ledgers[tx]} for label, tx in transactions.items()},
     "extendedEntries": extended,
 }
