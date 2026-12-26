@@ -445,7 +445,7 @@ export function LoanView({ loan, after }: { loan: Loan; after?: ReactNode }) {
   const picture = loan.state === "cancelled" ? null : <LoanMap loan={loan} viewer={viewer} />;
   const rows = card.rows.length > 0 ? <Rows rows={card.rows} /> : null;
   return (
-    <article className="app-card app-loan" aria-labelledby={heading}>
+    <article className="app-card app-loan" aria-labelledby={heading} data-hurt={(touched && loan.state === "open") || undefined}>
       <header>
         <h2 id={heading}>{card.title}</h2>
         <Badge {...card.badge} />

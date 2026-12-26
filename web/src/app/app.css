@@ -318,6 +318,31 @@ body:has(.app) .mast {
 }
 
 @media (max-width: 350px) {
+  .app-account {
+    column-gap: 10px;
+  }
+
+  .app-account > dl {
+    flex-wrap: wrap;
+    column-gap: 9px;
+  }
+
+  .app-account dt {
+    font-size: 0.72rem;
+  }
+
+  .app-account dd {
+    font-size: 0.9rem;
+  }
+
+  .app-change {
+    font-size: 0.76rem;
+  }
+
+  .app-account summary {
+    font-size: 0.82rem;
+  }
+
   .app-tabs a {
     font-size: 0.69rem;
   }
@@ -809,13 +834,6 @@ body:has(.app) .mast {
   line-height: 1.15;
 }
 
-@container (max-width: 500px) {
-  /* The title already says it, and a phone has no room to say it twice. */
-  .app-loan > header .app-badge:not([data-tone="warn"]) {
-    display: none;
-  }
-}
-
 .app .app-lead {
   color: var(--ink);
 }
@@ -948,8 +966,8 @@ body:has(.app) .mast {
   display: grid;
   align-content: start;
   min-width: 0;
-  min-height: 84px;
-  padding: 12px;
+  min-height: 78px;
+  padding: 10px 12px;
   border: 1px solid transparent;
   border-radius: 10px;
   background: var(--app-card);
@@ -1099,6 +1117,32 @@ body:has(.app) .mast {
   }
   to {
     clip-path: inset(0 0 0 0 round 10px);
+  }
+}
+
+@container (max-width: 500px) {
+  .app-map {
+    padding: 12px;
+  }
+
+  .app-flow {
+    height: 46px;
+    font-size: 0.86rem;
+  }
+
+  .app-map-lenders {
+    padding-inline: 8px;
+    font-size: 0.86rem;
+  }
+
+  /* After a freeze the way out sits right under the picture, the words after it. */
+  [data-hurt] .app-lead {
+    order: 1;
+  }
+
+  /* The title already says it, and a phone has no room to say it twice. */
+  .app-loan > header .app-badge:not([data-tone="warn"]) {
+    display: none;
   }
 }
 

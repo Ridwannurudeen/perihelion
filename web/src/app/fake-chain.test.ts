@@ -101,9 +101,13 @@ describe("the practice market in memory", () => {
     expect(kindOf(await borrower.ask(1_000n * U, 800n * U, 3_600, U))).toBe("refused");
     expect((await backer.read()).asks).toHaveLength(1);
     must(await backer.back(addresses[0]!));
+    must(await backer.cancelBacking(await newest(backer)));
+    expect((await holdings(backer)).cash).toBe(10_000n * U);
+    must(await borrower.ask(1_000n * U, 800n * U, 3_600, U));
+    must(await backer.back(addresses[0]!));
     expect(kindOf(await other.back(addresses[0]!))).toBe("ask-taken");
-    expect(kindOf(await backer.cancelBacking(await newest(backer)))).toBe("not-due");
     must(await borrower.draw());
+    expect(kindOf(await backer.cancelBacking(await newest(backer)))).toBe("already-ended");
     expect((await holdings(backer)).cash).toBe(9_001n * U);
 
     const loan = await newest(backer);
