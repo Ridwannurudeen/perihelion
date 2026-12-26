@@ -208,7 +208,7 @@ export function Borrow() {
                 label={
                   input.person
                     ? text.POST_ASK
-                    : form.loan === null
+                    : form.loan === null || form.press === "blocked"
                       ? text.BORROW_PLAIN
                       : text.borrowButton(dollars(form.loan))
                 }

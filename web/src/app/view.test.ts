@@ -22,6 +22,7 @@ import {
   tidied,
   toCollect,
   untouchedLoan,
+  yearlyInterest,
   type Viewer,
 } from "./view";
 
@@ -100,6 +101,7 @@ describe("the forms", () => {
     expect(at({ person: true, fee: "0.001" }).problem?.field).toBe("fee");
     // The fix must itself pass.
     expect(at({ loan: at({ loan: "9000" }).problem!.fix!.value }).problem).toBeNull();
+    expect(at({ person: true, fee: "5000" }).problem).toMatchObject({ field: "fee", fix: { value: "80" } });
     expect(lendForm("20000", snapshot, true).problem?.fix?.value).toBe("10,000");
     expect(lendForm("0", snapshot, true).press).toBe("blocked");
     expect(takeOutForm("1", 0n).press).toBe("blocked");
@@ -294,6 +296,25 @@ describe("backing our program", () => {
     expect(other?.escrow).not.toBe(mine.escrow);
     expect(other?.shareState).toBe("free");
   });
+});
+
+it("leads with the buyer's own loss, not with the lenders", async () => {
+  const { control, me } = await market();
+  must(await me.fundProgramLoan(1_000n * U, 800n * U, 300));
+  must(await me.openProgramLoan(await newest(me)));
+  must(await me.takeBack(await newest(me)));
+  await control.advance(4_300);
+  must(await me.close(await newest(me)));
+  const { card, map } = await seen(me);
+  expect(card.title).toMatch(/^You lost 7\d\d\.\d\d test dollars$|^You lost 80\d\.\d\d test dollars$/);
+  expect(card.badge.tone).toBe("plain");
+  expect(map.buyer.line).toMatch(/^lost /);
+});
+
+it("says what a deposit would earn", () => {
+  const pool = { supplied: 20_000_000n * U, borrowed: 800n * U };
+  expect(yearlyInterest(1_000n * U, pool)).toMatch(/^under 0\.01/);
+  expect(yearlyInterest(1_000n * U, { ...pool, borrowed: 10_000_000n * U })).toBe("5.00 test dollars");
 });
 
 it("explains a refused top-up in its own words", () => {

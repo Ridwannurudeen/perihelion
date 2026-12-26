@@ -6,10 +6,12 @@ import { dollars, issuerLoans, shareCount, untouchedLoan } from "../view";
 const UNIT = 10_000_000n;
 
 export function Issuer() {
-  const { chain, run, snapshot, signedIn, start, putAway, hide } = useMarket();
+  const { chain, run, snapshot, signedIn, start, putAway } = useMarket();
   const loans = issuerLoans(snapshot, putAway);
   const ordered = loans.find((loan) => loan.shareState !== "free");
   const other = ordered ? untouchedLoan(snapshot, ordered) : null;
+  const practice = () =>
+    void run("practice", () => chain.borrow(1_000n * UNIT, 800n * UNIT, 300), text.done.borrow);
   return (
     <div className={loans.length === 0 ? "app-pair" : "app-stack"}>
       <div>
@@ -18,17 +20,7 @@ export function Issuer() {
             <p>{text.issuer.none}</p>
             <div className="app-actions">
               {signedIn ? (
-                <Press
-                  id="practice"
-                  kind="main"
-                  onPress={() =>
-                    void run(
-                      "practice",
-                      () => chain.borrow(1_000n * UNIT, 800n * UNIT, 300),
-                      text.done.borrow,
-                    )
-                  }
-                >
+                <Press id="practice" kind="main" onPress={practice}>
                   {text.issuer.open}
                 </Press>
               ) : (
@@ -45,9 +37,9 @@ export function Issuer() {
               loan={loan}
               after={
                 loan.state === "closed" ? (
-                  <button type="button" className="app-press app-press-main" onClick={() => hide(loan.escrow)}>
+                  <Press id="practice" kind="main" onPress={practice}>
                     {text.issuer.again}
-                  </button>
+                  </Press>
                 ) : undefined
               }
             />

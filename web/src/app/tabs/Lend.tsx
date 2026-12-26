@@ -3,7 +3,7 @@ import { formatUnits } from "../../lib/format";
 import * as text from "../copy";
 import { useMarket } from "../market";
 import { AmountField, Choice, FormPress, Rows } from "../parts";
-import { dollars, lendForm, poolUse, sevenDecimals, takeOutForm, typed } from "../view";
+import { dollars, lendForm, poolUse, sevenDecimals, takeOutForm, typed, yearlyInterest } from "../view";
 
 export function Lend() {
   const { chain, run, snapshot, signedIn } = useMarket();
@@ -69,6 +69,7 @@ export function Lend() {
             <Rows
               rows={[
                 { label: text.lend.rate, value: text.lend.rateValue },
+                { label: text.lend.earn, value: yearlyInterest(form.amount ?? 0n, snapshot.pool) },
                 { label: text.lend.pool, value: text.lend.poolValue(formatUnits(snapshot.pool.supplied, { minFractionDigits: 0, maxFractionDigits: 0 })) },
                 { label: text.lend.used, value: poolUse(snapshot.pool) },
                 { label: text.lend.out_, value: text.lend.outValue },
@@ -82,7 +83,7 @@ export function Lend() {
               press={form.press}
               problemField="lend-amount"
               label={
-                form.amount === null
+                form.amount === null || form.press === "blocked"
                   ? text.lend.plain
                   : taking
                     ? text.lend.outButton(dollars(form.amount))

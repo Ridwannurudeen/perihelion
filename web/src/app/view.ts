@@ -167,6 +167,13 @@ export function borrowForm(
     if (input.person && parsedFee && !parsedFee.ok) return { field: "fee", message: parsedFee.error };
     if (input.person && fee !== null && fee < UNIT / 100n)
       return { field: "fee", message: text.feeLeast };
+    const mostFee = cents(loan / 10n);
+    if (input.person && fee !== null && fee > mostFee && mostFee >= UNIT / 100n)
+      return {
+        field: "fee",
+        message: text.feeMost(dollars(mostFee)),
+        fix: { label: text.useThis(dollars(mostFee)), value: typed(mostFee) },
+      };
     return null;
   })();
 
@@ -225,7 +232,7 @@ export const lendForm = (
   input: string,
   { account, limits }: Pick<Snapshot, "account" | "limits">,
   signedIn: boolean,
-) => amountForm(input, holdings(signedIn ? account : null, limits).cash, signedIn, text.lend.tooMuch, true);
+) => amountForm(input, cents(holdings(signedIn ? account : null, limits).cash), signedIn, text.lend.tooMuch, true);
 
 export const takeOutForm = (input: string, lent: bigint) =>
   amountForm(input, lent, true, text.lend.tooMuchOut, false);
@@ -270,6 +277,12 @@ export function backForm(
     loan: amount === null ? null : cents((amount * 8n) / 10n),
     fee: amount === null ? null : programFee(amount, term),
   };
+}
+
+/** What this deposit would earn in a year at the pool's use right now, at 1% on what is borrowed. */
+export function yearlyInterest(amount: bigint, { supplied, borrowed }: Pool): string {
+  const earned = supplied === 0n ? 0n : (amount * borrowed) / (supplied * 100n);
+  return earned < UNIT / 100n ? text.lend.earnTiny : money(earned);
 }
 
 /** The share of the pool that is lent out, in words that stay true near zero. */
@@ -538,7 +551,7 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
             ? text.loan.borrowerTaken
             : text.loan.owe(dollars(loan.debt)),
         text: frozen
-          ? text.loan.frozenText(locked)
+          ? `${text.loan.frozenText(locked)} ${text.loan.repayFrozen}`
           : taken
             ? text.loan.takenText(locked)
             : due
@@ -574,6 +587,8 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
   }
 
   const collect = toCollect(loan);
+  const paid = loan.paid ?? loan.loan;
+  const lost = role === "backer" && taken && loan.ending !== "repaid" && paid > loan.fee;
   const waitsForShares =
     frozen && ((role === "borrower" && loan.borrowerShares > 0n) || (role === "backer" && loan.backerShares > 0n));
   const main: Button | null =
@@ -586,7 +601,9 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
           : null;
   return {
     ...base,
-    title: end!.heading,
+    title: lost ? text.loan.backerLost(money(paid - loan.fee)) : end!.heading,
+    badge: lost ? { ...badge, tone: "plain" } : badge,
+    text: lost ? text.loan.backerLostText : null,
     main,
     second: waitsForShares && main?.action !== "unfreeze" ? lift : null,
     settled: main === null,
@@ -703,7 +720,7 @@ export function mapOf(loan: Loan, viewer: Viewer): LoanMap {
   return {
     cold: frozen,
     borrower: { who: borrower, line: words.kept(lent) },
-    buyer: { who: buyer, line: words.earned(fee) },
+    buyer: { who: buyer, line: taken && paid > loan.fee ? words.lost(dollars(paid - loan.fee)) : words.earned(fee) },
     shares: taken
       ? held
       : frozen

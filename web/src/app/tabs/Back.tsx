@@ -15,7 +15,7 @@ function AskRow({ ask, invited }: { ask: Ask; invited: boolean }) {
         <strong>{mine ? text.YOU : nameOf(ask.borrower, viewer)}</strong>
         {invited ? <span className="app-tag">{text.back.invited}</span> : null}
         <p>{text.back.borrows(dollars(ask.loan), shareCount(ask.shares), termLabel(ask.term))}</p>
-        <p className="app-earn">{text.back.earn(dollars(ask.fee))}</p>
+        <p className="app-earn">{(mine ? text.back.offer : text.back.earn)(dollars(ask.fee))}</p>
       </div>
       <div className="app-actions">
         {mine ? (
@@ -127,7 +127,7 @@ export function Back() {
                 id="fund"
                 press={form.press}
                 problemField="back-amount"
-                label={form.amount === null ? text.back.programPlain : text.back.programButton(dollars(form.amount))}
+                label={form.amount === null || form.press === "blocked" ? text.back.programPlain : text.back.programButton(dollars(form.amount))}
                 onPress={send}
               />
             </div>
