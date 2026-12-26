@@ -390,7 +390,7 @@ export class MarketReader {
       part([], this.port.now()),
       this.limits ?? part(["limits"], this.port.limits().then(({ value }) => limitsFrom(value))),
       part(["asks"], this.fresh(() => this.port.asks())),
-      // An ask posted while the board was full is not on it. Its owner still sees it.
+      // An ask dropped from a full board still works. Its owner still sees it.
       me ? part(["asks"], this.fresh(() => this.port.askOf(me))) : null,
       part(["recent"], this.fresh(() => this.port.recent())),
       me ? part(["mine"], this.fresh(() => this.port.book(me))) : [],
