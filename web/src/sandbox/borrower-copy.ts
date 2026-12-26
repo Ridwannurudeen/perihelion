@@ -106,7 +106,7 @@ export const BORROW_BUSY_TEXT: Record<BusyStep, string> = {
 export const WHAT_HAPPENS_TITLE = "What happens";
 export const WHAT_HAPPENS_STEPS = [
   "You get 1,000 test fund shares and borrow 800 against them.",
-  "A buyer has already set aside 1,000 in cash to cover your loan.",
+  "Before it opens, a buyer sets aside 1,000 in cash to cover it.",
   "Freeze the shares, then let that cash pay the lenders.",
 ] as const;
 export const NO_TIME = "No time?";
