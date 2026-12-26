@@ -58,7 +58,6 @@ The comments at the top of `gates/src/fixture.rs` and in the test module of `con
 - Any claim in docs or tests must match the code on this branch, a test name, or a recorded transaction in `scripts/testnet/*.txs` or `docs/testnet/*.md`. If code and an older doc disagree, fix the doc or report the disagreement; do not invent behaviour or hashes.
 - Never edit recorded evidence files by hand: `blend-wasm/SHA256SUMS`, the pinned wasm files in `blend-wasm/`, `docs/GATES.md`, `docs/testnet/gate-a.md`, `docs/testnet/gate-f.md`, and the saved run outputs in `scripts/testnet/` (`gate_*` and `fresh.*` `.env`, `.txs` and `.log` files). Regenerate script outputs only by rerunning the testnet scripts, which need the local `tidelock-*` identities (`perihelion-fresh-*` for the live covered market) in the stellar-cli key store.
 - Never invent testnet contract IDs or transaction hashes. The covered market is live on testnet since 23 December 2026 (`docs/testnet/covered-market.md`). The older pool, whose NOTE reserve is queued until `2026-12-26T13:47:55Z`, has a 7-decimal price feed and lists the raw shares, so the frozen contracts refuse a covered loan on it.
-- Do not add attribution of any kind to commits, code or docs.
 - Keep new features out of scope unless asked: the code on this branch is the evidence.
 
 ## Before claiming done
