@@ -7,6 +7,7 @@ entry per market: every transaction and every extended lifetime. Values come
 from OPEN_OUT_* variables that deploy.sh exports. No keys are written.
 """
 import datetime
+import fcntl
 import json
 import os
 import re
@@ -97,6 +98,9 @@ market = {
 }
 if market["market"] == "drill":
     market["contracts"] |= {"drill": v("DRILL"), "drillWasmHash": v("DRILL_WASM_HASH")}
+# Both markets write to one record, and may be deployed at the same time.
+record_lock = open(os.path.join(tempfile.gettempdir(), f"perihelion-open-record.{os.getuid()}.lock"), "w")
+fcntl.flock(record_lock, fcntl.LOCK_EX)
 record = {"schemaVersion": 1, "markets": {}}
 if os.path.exists(record_out):
     with open(record_out, encoding="utf-8") as f:
