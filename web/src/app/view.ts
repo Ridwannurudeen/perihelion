@@ -9,12 +9,17 @@ const UNIT = 10_000_000n;
 /* ---------------------------------------------------------------- numbers */
 
 export const dollars = (raw: bigint) => formatUnits(raw, { minFractionDigits: 2, maxFractionDigits: 2 });
+export const money = (raw: bigint) => `${dollars(raw)} ${text.DOLLARS}`;
 export const exact = (raw: bigint) => formatUnits(raw, { minFractionDigits: 2 });
 export const sevenDecimals = (raw: bigint) => formatUnits(raw, { minFractionDigits: 7 });
 export const shareCount = (raw: bigint) => formatUnits(raw, { minFractionDigits: 0, maxFractionDigits: 2 });
-/** What an amount looks like inside a box: no grouping, no spare zeros. */
-export const typed = (raw: bigint) =>
-  formatUnits(raw, { minFractionDigits: 0 }).replace(/,/g, "");
+/** What an amount looks like inside a box: no spare zeros. */
+export const typed = (raw: bigint) => formatUnits(raw, { minFractionDigits: 0 });
+/** The same amount once the visitor leaves the box, or their own text when it is not an amount. */
+export function tidied(input: string): string {
+  const parsed = parseUnits(input);
+  return parsed.ok ? typed(parsed.value) : input;
+}
 
 /** Rounded down to whole cents, so that a Max always passes its own limit. */
 const cents = (raw: bigint) => raw - (raw % 100_000n);
@@ -344,6 +349,12 @@ export const otherSide = (loan: Loan, viewer: Viewer) =>
 export const isDue = (loan: Loan, now: number) => loan.state === "open" && now >= loan.maturity;
 const hasLapsed = (loan: Loan, now: number) => loan.state === "waiting" && now > loan.drawBy;
 
+function interestSoFar({ debt, loan }: Loan): string {
+  const interest = debt > loan ? debt - loan : 0n;
+  if (interest === 0n) return text.row.interestNone;
+  return interest < UNIT / 100n ? text.row.interestTiny : money(interest);
+}
+
 function badgeOf(loan: Loan, now: number): LoanCard["badge"] {
   if (loan.state === "cancelled") return { label: text.BADGE.cancelled, tone: "plain" };
   if (loan.state === "waiting") return { label: text.BADGE.waiting, tone: "plain" };
@@ -432,7 +443,7 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
   const role = roleIn(loan, viewer.me);
   const badge = badgeOf(loan, now);
   const end = endOf(loan, viewer);
-  const locked = dollars(loan.reserve);
+  const locked = money(loan.reserve);
   const due = isDue(loan, now);
   const frozen = loan.shareState === "frozen";
   const taken = loan.shareState === "taken-back";
@@ -440,6 +451,13 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
   const pay: Button = { action: "close", label: text.act.close };
   const base = { role, badge, end, rows: [], text: null, main: null, second: null, freeze: null, settled: false };
 
+  if (loan.state === "cancelled" && role === "borrower" && loan.backer !== program)
+    return {
+      ...base,
+      title: text.WITHDRAWN_TITLE,
+      text: text.withdrawn(nameOf(loan.backer, viewer, true)),
+      settled: true,
+    };
   if (loan.state === "cancelled")
     return { ...base, title: text.loan.cancelledTitle, text: text.loan.cancelledText(locked), settled: true };
 
@@ -447,7 +465,7 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
     const left = countdown(loan.drawBy - now);
     const rows = [
       { label: text.row.borrower, value: nameOf(loan.borrower, viewer, true) },
-      { label: text.row.fee, value: dollars(loan.fee) },
+      { label: text.row.fee, value: money(loan.fee) },
       { label: text.row.due, value: clockTime(loan.maturity, now) },
     ];
     if (role === "borrower")
@@ -471,7 +489,7 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
         rows,
         main: late
           ? { action: "cancelBacking", label: text.act.takeBack }
-          : { action: "openProgramLoan", label: text.act.openProgram(dollars(loan.loan)) },
+          : { action: "openProgramLoan", label: text.act.openProgram },
         second: late ? null : { action: "cancelBacking", label: text.act.cancel },
       };
     }
@@ -484,14 +502,20 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
           rows: rows.slice(0, 1),
           main: { action: "cancelBacking", label: text.act.takeBack },
         }
-      : { ...base, title: text.loan.locked(locked), text: text.loan.waitingPerson(who, left), rows };
+      : {
+          ...base,
+          title: text.loan.locked(locked),
+          text: text.loan.waitingPerson(who, left),
+          rows,
+          second: { action: "cancelBacking", label: text.act.takeBack },
+        };
   }
 
   if (loan.state === "open") {
     const rows = [
       ...(role === "borrower" ? [] : [{ label: text.row.borrower, value: nameOf(loan.borrower, viewer) }]),
-      ...(role === "backer" ? [{ label: text.row.fee, value: dollars(loan.fee) }] : []),
-      { label: text.row.interest, value: exact(loan.debt > loan.loan ? loan.debt - loan.loan : 0n) },
+      ...(role === "backer" ? [{ label: text.row.fee, value: money(loan.fee) }] : []),
+      { label: text.row.interest, value: interestSoFar(loan) },
       due
         ? { label: text.row.due, value: clockTime(loan.maturity, now) }
         : { label: text.row.dueIn, value: `${countdown(loan.maturity - now)} (${clockTime(loan.maturity, now)})` },
@@ -535,7 +559,7 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
       ...base,
       title: frozen ? text.loan.lockedFrozen : taken ? text.loan.lockedTaken : text.loan.locked(locked),
       text: [
-        frozen ? text.loan.frozenText(locked) : taken ? text.loan.takenText(locked) : text.loan.earned(dollars(loan.fee)),
+        frozen ? text.loan.frozenText(locked) : taken ? text.loan.takenText(locked) : text.loan.earned(money(loan.fee)),
         due
           ? text.loan.due
           : loan.borrower === program
@@ -569,6 +593,134 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
   };
 }
 
+/* ---------------------------------------------------------- the picture */
+
+export interface Flow {
+  say: string;
+  way: "down" | "up";
+  /** done: it moved. open: it can move. shut: it cannot. later: not yet. */
+  look: "done" | "open" | "shut" | "later";
+}
+
+export interface LoanMap {
+  /** The fund's freeze is on, or was on when the loan ended. */
+  cold: boolean;
+  borrower: { who: string; line: string };
+  buyer: { who: string; line: string };
+  shares: { look: "held" | "frozen" | "gone" | "taken"; amount: string; line: string };
+  cash: { look: "held" | "gone"; amount: string; line: string };
+  /** Between the people and the contract. */
+  sharesMove: Flow | null;
+  cashMove: Flow | null;
+  /** Between the contract and the lenders. */
+  sharesPay: Flow | null;
+  cashPay: Flow | null;
+  /** The borrower's own money, straight to the lenders. */
+  borrowerPay: Flow | null;
+  lenders: { line: string; paid: boolean };
+}
+
+/** Who holds what, and how money can move or has moved, on one loan that was not cancelled. */
+export function mapOf(loan: Loan, viewer: Viewer): LoanMap {
+  const words = text.map;
+  const count = shareCount(loan.shares);
+  const lent = dollars(loan.loan);
+  const fee = dollars(loan.fee);
+  const frozen = loan.shareState === "frozen";
+  const taken = loan.shareState === "taken-back";
+  const down = (say: string, look: Flow["look"]): Flow => ({ say, way: "down", look });
+  const up = (say: string, look: Flow["look"] = "done"): Flow => ({ say, way: "up", look });
+  const borrower = words.who(words.borrower, nameOf(loan.borrower, viewer));
+  const buyer = words.who(words.buyer, nameOf(loan.backer, viewer));
+  const held: LoanMap["shares"] = taken
+    ? { look: "taken", amount: "0", line: words.taken }
+    : { look: frozen ? "frozen" : "held", amount: count, line: frozen ? words.frozen : words.shares };
+  const cash: LoanMap["cash"] = { look: "held", amount: dollars(loan.reserve), line: words.cash };
+
+  if (loan.state === "waiting" || loan.state === "cancelled")
+    return {
+      cold: false,
+      borrower: { who: borrower, line: words.willGet(lent) },
+      buyer: { who: buyer, line: words.earns(fee) },
+      shares: { look: "gone", amount: "0", line: words.notYet },
+      cash,
+      sharesMove: down(words.sharesLater, "later"),
+      cashMove: down(words.cashIn(dollars(loan.reserve)), "done"),
+      sharesPay: null,
+      cashPay: null,
+      borrowerPay: null,
+      lenders: { line: words.willLend(money(loan.loan)), paid: false },
+    };
+
+  if (loan.state === "open")
+    return {
+      cold: frozen,
+      borrower: { who: borrower, line: words.got(lent) },
+      buyer: { who: buyer, line: words.earned(fee) },
+      shares: held,
+      cash,
+      sharesMove: down(words.sharesIn(count), "done"),
+      cashMove: down(words.cashIn(dollars(loan.reserve)), "done"),
+      sharesPay: frozen
+        ? down(words.cannotSell, "shut")
+        : taken
+          ? down(words.nothingToSell, "shut")
+          : down(words.canSell, "later"),
+      cashPay: down(frozen || taken ? words.canStillPay : words.canPay, "open"),
+      borrowerPay: null,
+      lenders: { line: words.owed(money(loan.debt)), paid: false },
+    };
+
+  const paid = loan.paid ?? loan.loan;
+  const lenders = { line: words.paidInFull(money(paid)), paid: true };
+  if (loan.ending === "repaid") {
+    const waits = loan.borrowerShares > 0n;
+    return {
+      cold: frozen && waits,
+      borrower: { who: borrower, line: words.repaid(dollars(paid)) },
+      buyer: { who: buyer, line: words.earned(fee) },
+      shares: taken
+        ? held
+        : waits
+          ? { ...held, line: frozen ? words.frozenForBorrower : words.shares }
+          : { look: "gone", amount: "0", line: words.toBorrower },
+      cash: { look: "gone", amount: "0.00", line: words.returned },
+      sharesMove: taken
+        ? null
+        : !waits
+          ? up(words.sharesBack(count))
+          : frozen
+            ? up(words.sharesStuck, "shut")
+            : up(words.sharesReady(count), "open"),
+      cashMove: up(words.cashBack(dollars(loan.reserve))),
+      sharesPay: null,
+      cashPay: null,
+      borrowerPay: down(words.paidByBorrower(dollars(paid)), "done"),
+      lenders,
+    };
+  }
+  const rest = loan.reserve > paid ? loan.reserve - paid : 0n;
+  return {
+    cold: frozen,
+    borrower: { who: borrower, line: words.kept(lent) },
+    buyer: { who: buyer, line: words.earned(fee) },
+    shares: taken
+      ? held
+      : frozen
+        ? { ...held, line: words.frozenForBuyer }
+        : loan.backerShares > 0n
+          ? { ...held, line: words.forBuyer }
+          : { look: "gone", amount: "0", line: words.toBuyer },
+    cash: { look: "gone", amount: dollars(paid), line: words.spent },
+    sharesMove: null,
+    cashMove: up(words.cashBack(dollars(rest))),
+    sharesPay: frozen ? down(words.cannotSell, "shut") : taken ? down(words.nothingToSell, "shut") : null,
+    cashPay: down(words.paid(dollars(paid)), "done"),
+    borrowerPay: null,
+    lenders,
+  };
+}
+
 /* ------------------------------------------------------- which loan where */
 
 export interface BorrowStage {
@@ -593,7 +745,7 @@ export function borrowStage(snapshot: Snapshot, putAway: ReadonlySet<Address>): 
     ask: snapshot.asks.find((ask) => ask.borrower === me) ?? null,
     live,
     last:
-      newest && !live.includes(newest) && newest.state !== "cancelled" && !putAway.has(newest.escrow)
+      newest && !live.includes(newest) && !putAway.has(newest.escrow)
         ? newest
         : null,
   };
@@ -614,7 +766,22 @@ export function backStage(snapshot: Snapshot, putAway: ReadonlySet<Address>) {
   };
 }
 
-export const issuerLoans = (snapshot: Snapshot) => snapshot.mine.filter((loan) => loan.state === "open");
+/** The same terms once more, after a buyer withdrew or the 10 minutes passed. */
+export const againTerms = ({ shares, loan, fee, maturity, drawBy }: Loan) => ({
+  shares,
+  loan,
+  term: maturity - drawBy,
+  fee,
+});
+
+/** Open loans, or else how the newest one ended if the fund had touched its shares. */
+export function issuerLoans(snapshot: Snapshot, putAway: ReadonlySet<Address>): Loan[] {
+  const open = snapshot.mine.filter((loan) => loan.state === "open");
+  const newest = snapshot.mine[0];
+  return open.length === 0 && newest?.state === "closed" && newest.shareState !== "free" && !putAway.has(newest.escrow)
+    ? [newest]
+    : open;
+}
 
 /** Another open loan, to show that an order on one loan leaves it alone. */
 export const untouchedLoan = (snapshot: Snapshot, ordered: Loan) =>

@@ -98,7 +98,7 @@ function newState(): FakeState {
     delay: 0,
     serial: 0,
     program: randomKey("C"),
-    supplied: 100_000_000_000n * UNIT,
+    supplied: 20_000_000n * UNIT,
     borrowed: 0n,
     accounts: {},
     loans: [],
@@ -325,6 +325,7 @@ export function createFakeChain(
     send(method, label, (state, me) => {
       const found = find(state, loan.escrow);
       if (me !== found.borrower && me !== found.backer) refuse("refused", "NotParty");
+      if (to !== "free" && found.state !== "open") refuse("already-ended", "WrongState");
       if (!from.includes(found.shareState)) refuse("refused", "already done");
       found.shareState = to;
       if (to === "taken-back") {
@@ -470,9 +471,11 @@ export function createFakeChain(
         amountsHold(shares, loan, term);
         if (fee < UNIT / 100n) refuse("refused", "BadAmount");
         if (accountOf(state, me).shares < shares) refuse("not-enough", "not enough shares");
+        if (state.loans.some((loan) => loan.borrower === me && loan.quote && loan.state === "waiting" && now < loan.drawBy))
+          refuse("refused", "AskTaken");
         state.asks = state.asks.filter((ask) => now - ask.posted < ASK_LIFE);
         if (state.asks.some((ask) => ask.borrower === me)) refuse("refused", "AskExists");
-        if (state.asks.length >= 30) refuse("board-full", "BoardFull");
+        if (state.asks.length >= 30) state.asks.shift();
         state.asks.push({ borrower: me, shares, loan, term, fee, posted: now });
         return { value: null };
       }),
@@ -491,6 +494,7 @@ export function createFakeChain(
         if (at < 0) refuse("ask-taken", "AskTaken");
         const { shares, loan, term, fee } = state.asks[at]!;
         if (me === borrower) refuse("refused", "NotParty");
+        if (accountOf(state, borrower).shares < shares) refuse("refused", "the borrower no longer has the shares");
         take(state, me, "cash", shares);
         state.asks.splice(at, 1);
         const made = newLoan(
@@ -599,11 +603,10 @@ export function createFakeChain(
       }),
 
     cancelBacking: (loan) =>
-      send("cancelBacking", "Took the locked cash back", (state, me, now) => {
+      send("cancelBacking", "Took the locked cash back", (state, me) => {
         const found = find(state, loan.escrow);
         if (me !== found.backer) refuse("refused", "not the backer");
         if (found.state !== "waiting") refuse("already-ended", "WrongState");
-        if (found.quote && now <= found.drawBy) refuse("not-due", "the borrower still has time");
         found.state = "cancelled";
         give(state, me, "cash", found.shares);
         return { value: null, escrow: found.escrow };

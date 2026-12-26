@@ -1,6 +1,6 @@
 import type { Tab } from "./market";
 
-const PATHS: Record<Tab | "lock" | "check" | "out", string> = {
+const PATHS: Record<Tab | "lock" | "check" | "cross" | "out", string> = {
   borrow: "M12 3v11m0 0-4-4m4 4 4-4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3",
   lend: "M12 14V3m0 0L8 7m4-4 4 4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3",
   back: "M12 3l7.5 3v5.5c0 4.6-3.1 7.9-7.5 9.5-4.4-1.6-7.5-4.9-7.5-9.5V6zM9 12l2.2 2.2L15.3 10",
@@ -9,6 +9,7 @@ const PATHS: Record<Tab | "lock" | "check" | "out", string> = {
   drill: "M3 5l6 7 4-4 8 9m0 0v-5m0 5h-5",
   lock: "M6 11h12v9H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11",
   check: "M5 12.5l4.5 4.5L19 7.5",
+  cross: "M6 6l12 12M18 6L6 18",
   out: "M9 6h9v9M18 6L7 17",
 };
 

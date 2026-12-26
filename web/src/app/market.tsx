@@ -171,7 +171,7 @@ export function MarketProvider({
     };
   }, [refresh]);
 
-  const often = waiting || stale || snapshot === null || tab === "back";
+  const often = waiting || stale || snapshot?.stale !== undefined || snapshot === null || tab === "back";
   useEffect(() => {
     const timer = setInterval(
       () => {

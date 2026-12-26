@@ -3,7 +3,7 @@ import type { Ask } from "../chain-types";
 import * as text from "../copy";
 import { useMarket } from "../market";
 import { AmountField, Choice, FormPress, LoanView, Press, Rows } from "../parts";
-import { backForm, backStage, dollars, nameOf, shareCount, termLabel, typed } from "../view";
+import { backForm, backStage, dollars, money, nameOf, shareCount, termLabel, typed } from "../view";
 
 function AskRow({ ask, invited }: { ask: Ask; invited: boolean }) {
   const { chain, run, viewer, signedIn, start } = useMarket();
@@ -40,8 +40,9 @@ function AskRow({ ask, invited }: { ask: Ask; invited: boolean }) {
 
 export function Back() {
   const { chain, run, snapshot, signedIn, invited, putAway, hide } = useMarket();
-  const [amount, setAmount] = useState("1000");
+  const [amount, setAmount] = useState("1,000");
   const [term, setTerm] = useState(300);
+  const [more, setMore] = useState(false);
   const stage = backStage(snapshot, putAway);
   const form = backForm(amount, term, snapshot, signedIn);
   const asks = [...stage.asks].sort((a, b) => Number(b.borrower === invited) - Number(a.borrower === invited));
@@ -50,6 +51,9 @@ export function Back() {
     invited !== snapshot.account?.address &&
     !asks.some((ask) => ask.borrower === invited) &&
     !snapshot.mine.some((loan) => loan.borrower === invited);
+
+  // A loan under way comes first; the form for another one waits behind a link.
+  const formAway = (stage.live.length > 0 || stage.last !== null) && !more;
 
   const send = () => {
     const { amount: locked, loan } = form;
@@ -73,6 +77,13 @@ export function Back() {
         />
       ) : null}
       {inviteGone ? <p className="app-note">{text.back.gone}</p> : null}
+      {formAway && asks.length === 0 ? (
+        <p>
+          <button type="button" className="app-press app-press-link" onClick={() => setMore(true)}>
+            {text.back.another}
+          </button>
+        </p>
+      ) : (
       <div className="app-pair">
         <div className={asks.length === 0 ? "app-asks-last" : undefined}>
           <section className="app-card" aria-labelledby="asks">
@@ -107,8 +118,8 @@ export function Back() {
             />
             <Rows
               rows={[
-                { label: text.back.programBorrows, value: form.loan === null ? "" : dollars(form.loan) },
-                { label: text.back.fee, value: form.fee === null ? "" : dollars(form.fee) },
+                { label: text.back.programBorrows, value: form.loan === null ? "" : money(form.loan) },
+                { label: text.back.fee, value: form.fee === null ? "" : money(form.fee) },
               ]}
             />
             <div className="app-actions">
@@ -143,6 +154,7 @@ export function Back() {
           </section>
         </div>
       </div>
+      )}
       {stage.due.length > 0 ? (
         <section aria-labelledby="due-loans">
           <h2 id="due-loans">{text.back.dueList}</h2>

@@ -41,7 +41,9 @@ export function Positions() {
           <section className="app-list" aria-label={text.positions.lent}>
             <h2>{text.positions.lent}</h2>
             <p className="app-line app-line-head">
-              <strong>{sevenDecimals(lent)}</strong>
+              <strong>
+                {sevenDecimals(lent)} {text.DOLLARS}
+              </strong>
               <TabLink to="lend">{text.lend.outMode}</TabLink>
             </p>
           </section>
@@ -57,9 +59,8 @@ export function Positions() {
           <ol className="app-activity">
             {history.map((entry) => (
               <li key={entry.hash}>
-                <span>{entry.label ?? text.positions.chainOnly}</span>
+                <OutLink href={txUrl(entry.hash)}>{entry.label ?? text.positions.chainOnly}</OutLink>
                 <time dateTime={new Date(entry.at * 1000).toISOString()}>{clockTime(entry.at, viewer.now)}</time>
-                <OutLink href={txUrl(entry.hash)}>{text.positions.view}</OutLink>
               </li>
             ))}
           </ol>

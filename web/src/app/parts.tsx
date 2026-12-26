@@ -6,17 +6,20 @@ import * as text from "./copy";
 import { Icon } from "./icons";
 import { useMarket, type Busy, type Tab } from "./market";
 import {
-  dollars,
+  clockTime,
   loanCard,
-  nameOf,
+  mapOf,
+  money,
   otherSide,
-  shareCount,
+  tidied,
   type Button as LoanButton,
   type LoanAction,
   type LoanCard,
+  type Flow,
   type Press,
   type Problem,
   type Tone,
+  type Viewer,
 } from "./view";
 
 export const txUrl = (hash: string) => `https://stellar.expert/explorer/testnet/tx/${hash}`;
@@ -172,6 +175,10 @@ export function AmountField({
           aria-invalid={problem !== null}
           aria-describedby={`${id}-hint`}
           onChange={(event) => onChange(event.target.value)}
+          onBlur={() => {
+            const tidy = tidied(value);
+            if (tidy !== value) onChange(tidy);
+          }}
         />
         <span className="app-unit">{unit}</span>
         {max !== undefined ? (
@@ -251,66 +258,85 @@ export function Badge({ label, tone }: { label: string; tone: Tone }) {
 
 /* ----------------------------------------------------------------- a loan */
 
-/** The whole loan drawn to one scale: the shares, the locked cash, and what is owed. */
-export function LoanPicture({ loan, backer }: { loan: Loan; backer: string }) {
-  const percent = (part: bigint) => `${Number((part * 1000n) / (loan.reserve || 1n)) / 10}%`;
-  const paidByCash = loan.ending === "paid-by-cash";
-  const paid = loan.paid ?? loan.loan;
-  const shares =
-    loan.shareState === "taken-back"
-      ? { state: "taken", note: text.picture.taken }
-      : loan.shareState === "frozen"
-        ? { state: "frozen", note: text.picture.frozen }
-        : loan.ending === "repaid"
-          ? { state: "gone", note: text.picture.returned }
-          : paidByCash
-            ? { state: "gone", note: text.picture.toBuyer }
-            : { state: "held", note: text.picture.free };
-  const owed = loan.state === "open" ? loan.debt : 0n;
+const ARROW = { down: "M12 0v42M5 35l7 7 7-7", up: "M12 44V2M5 9l7-7 7 7" };
+/** The way is cut: the line stops at a cross and only a trace goes on. */
+const CUT = "M12 0v13M6 16l12 12M18 16L6 28";
+
+function Move({ flow, side }: { flow: Flow | null; side: "shares" | "cash" | "both" }) {
   return (
-    <dl className="app-picture">
-      <div data-part="shares" data-state={shares.state}>
-        <dt>{text.picture.shares}</dt>
-        <dd>
+    <div className="app-flow" data-side={side} data-way={flow?.way} data-look={flow?.look ?? "none"}>
+      {flow ? (
+        <>
+          <svg width="24" height="44" viewBox="0 0 24 44" aria-hidden="true">
+            <path d={flow.look === "shut" ? CUT : ARROW[flow.way]} />
+          </svg>
+          <span>{flow.say}</span>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+const ARMS = [0, 60, 120, 180, 240, 300];
+
+/** A snow crystal, drawn as plain lines from its middle. */
+function Crystal() {
+  return (
+    <svg className="app-crystal" viewBox="-100 -100 200 200" aria-hidden="true">
+      {ARMS.map((turn) => (
+        <path
+          key={turn}
+          transform={`rotate(${turn})`}
+          d="M0 0V-94M0-24l12-10M0-24l-12-10M0-46l22-18M0-46l-22-18M0-68l14-12M0-68l-14-12"
+        />
+      ))}
+    </svg>
+  );
+}
+
+/** Who holds what on one loan, and which way the money can move. */
+export function LoanMap({ loan, viewer }: { loan: Loan; viewer: Viewer }) {
+  const map = mapOf(loan, viewer);
+  return (
+    <figure className="app-map" data-cold={map.cold || undefined} aria-label={text.map.title}>
+      {map.cold ? <Crystal /> : null}
+      {[map.borrower, map.buyer].map(({ who, line }) => (
+        <div className="app-map-who" key={who}>
+          <strong>{who}</strong>
+          <span>{line}</span>
+        </div>
+      ))}
+      <Move flow={map.sharesMove} side="shares" />
+      <Move flow={map.cashMove} side="cash" />
+      <div className="app-vault">
+        <p>{text.map.contract}</p>
+        <div data-hold="shares" data-look={map.shares.look}>
           <strong>
-            {loan.shareState === "frozen" ? <Icon name="lock" size={15} /> : null}
-            {shareCount(loan.shares)}
-          </strong>{" "}
-          {shares.note}
-        </dd>
-        <span className="app-bar" aria-hidden="true">
-          <i style={{ width: "100%" }} />
-        </span>
+            {map.shares.look === "frozen" ? <Icon name="lock" size={20} /> : null}
+            {map.shares.amount}
+          </strong>
+          <span>{map.shares.line}</span>
+        </div>
+        <div data-hold="cash" data-look={map.cash.look}>
+          <strong>{map.cash.amount}</strong>
+          <span>{map.cash.line}</span>
+        </div>
       </div>
-      <div data-part="cash" data-state={loan.state === "closed" && !paidByCash ? "gone" : "held"}>
-        <dt>{text.picture.locked}</dt>
-        <dd>
-          {paidByCash ? (
-            <>
-              <strong>{dollars(paid)}</strong> {text.picture.paid}, <strong>{dollars(loan.reserve - paid)}</strong>{" "}
-              {text.picture.rest}
-            </>
-          ) : (
-            <>
-              <strong>{dollars(loan.reserve)}</strong>{" "}
-              {loan.state === "closed" ? text.picture.unused : text.picture.by(backer)}
-            </>
-          )}
-        </dd>
-        <span className="app-bar" aria-hidden="true">
-          <i style={{ width: paidByCash ? percent(paid) : "100%" }} />
-        </span>
+      {map.borrowerPay ? (
+        <Move flow={map.borrowerPay} side="both" />
+      ) : (
+        <>
+          <Move flow={map.sharesPay} side="shares" />
+          <Move flow={map.cashPay} side="cash" />
+        </>
+      )}
+      <div className="app-map-lenders" data-paid={map.lenders.paid || undefined}>
+        {map.lenders.paid ? <Icon name="check" size={20} /> : null}
+        <p>
+          <strong>{text.map.lenders}</strong> {map.lenders.line}
+        </p>
       </div>
-      <div data-part="owed" data-state={owed === 0n ? "gone" : "held"}>
-        <dt>{text.picture.owed}</dt>
-        <dd>
-          <strong>{owed === 0n ? text.picture.none : dollars(owed)}</strong>
-        </dd>
-        <span className="app-bar" aria-hidden="true">
-          <i style={{ width: percent(owed) }} />
-        </span>
-      </div>
-    </dl>
+    </figure>
   );
 }
 
@@ -330,6 +356,7 @@ export function EndTable({ end }: { end: NonNullable<LoanCard["end"]> }) {
 
 /** Every step this visitor made on one loan, oldest first, each with its transaction. */
 export function LoanSteps({ entries }: { entries: HistoryEntry[] }) {
+  const { viewer } = useMarket();
   if (entries.length === 0) return null;
   return (
     <div className="app-steps">
@@ -337,8 +364,8 @@ export function LoanSteps({ entries }: { entries: HistoryEntry[] }) {
       <ol>
         {[...entries].reverse().map((entry) => (
           <li key={entry.hash}>
-            <span>{entry.label ?? text.positions.chainOnly}</span>
-            <OutLink href={txUrl(entry.hash)}>{text.positions.view}</OutLink>
+            <OutLink href={txUrl(entry.hash)}>{entry.label ?? text.positions.chainOnly}</OutLink>
+            <time dateTime={new Date(entry.at * 1000).toISOString()}>{clockTime(entry.at, viewer.now)}</time>
           </li>
         ))}
       </ol>
@@ -366,7 +393,7 @@ export function useLoanAction() {
           const result = await chain.draw();
           return result.ok ? { ...result, value: null } : result;
         },
-        text.done.draw(dollars(loan.loan)),
+        text.done.borrow,
       ],
       cancelBacking: [() => chain.cancelBacking(loan), text.done.cancelBacking],
       openProgramLoan: [() => chain.openProgramLoan(loan), text.done.openProgram],
@@ -407,38 +434,43 @@ export function LoanView({ loan, after }: { loan: Loan; after?: ReactNode }) {
   const { viewer, history } = useMarket();
   const card = loanCard(loan, viewer);
   const heading = useId();
+  const touched = loan.shareState !== "free";
+  // While nothing has gone wrong the buttons lead. After that, the picture does.
+  const pictureFirst = touched || loan.state === "closed";
+  const picture = loan.state === "cancelled" ? null : <LoanMap loan={loan} viewer={viewer} />;
+  const rows = card.rows.length > 0 ? <Rows rows={card.rows} /> : null;
   return (
-    <article className="app-card app-loan" aria-labelledby={heading} data-share-state={loan.shareState}>
+    <article className="app-card app-loan" aria-labelledby={heading}>
       <header>
         <h2 id={heading}>{card.title}</h2>
         <Badge {...card.badge} />
       </header>
       <div className="app-loan-parts">
-        <div>
+        {pictureFirst ? picture : null}
+        <div className="app-loan-do">
           {card.text ? <p className="app-lead">{card.text}</p> : null}
           {card.end ? <EndTable end={card.end} /> : null}
-          {loan.state === "open" || loan.state === "closed" ? (
-            <LoanPicture loan={loan} backer={nameOf(loan.backer, viewer)} />
-          ) : null}
-          {card.rows.length > 0 ? <Rows rows={card.rows} /> : null}
+          {touched ? null : rows}
           {card.main || card.second || after ? (
             <div className="app-actions">
               {card.main ? <LoanPress loan={loan} button={card.main} kind="main" /> : null}
               {card.second ? <LoanPress loan={loan} button={card.second} kind="plain" /> : null}
+              {card.role === "borrower" && loan.state === "open" && touched ? (
+                <>
+                  <LoanPress loan={loan} kind="link" button={{ action: "repay", label: text.act.repayAnyway }} />
+                  {loan.shareState === "taken-back" ? <p className="app-small">{text.loan.takenRepay}</p> : null}
+                </>
+              ) : null}
               {after}
             </div>
           ) : null}
-          {card.role === "borrower" && loan.state === "open" && loan.shareState !== "free" ? (
-            <div className="app-actions">
-              <LoanPress loan={loan} kind="link" button={{ action: "repay", label: text.act.repayAnyway }} />
-              {loan.shareState === "taken-back" ? <p className="app-small">{text.loan.takenRepay}</p> : null}
-            </div>
-          ) : null}
-        </div>
-        <div>
+          {touched ? rows : null}
           {card.freeze ? <FreezeBox loan={loan} /> : null}
+        </div>
+        {pictureFirst ? null : picture}
+        <div className="app-loan-past">
           <LoanSteps entries={entriesOf(history, loan)} />
-          {loan.shareState !== "free" && card.end ? (
+          {touched && card.end ? (
             <p>
               <a href="/try">{text.end.compare}</a>
             </p>
@@ -459,7 +491,7 @@ export function LoanRow({ loan }: { loan: Loan }) {
     <li className="app-line">
       <div className="app-line-head">
         <div>
-          <strong>{dollars(loan.loan)}</strong>
+          <strong>{money(loan.loan)}</strong>
           <span>{text.positions.withWho(otherSide(loan, viewer))}</span>
         </div>
         <Badge {...card.badge} />

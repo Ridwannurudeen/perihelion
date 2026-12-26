@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { formatUnits } from "../../lib/format";
 import * as text from "../copy";
 import { useMarket } from "../market";
 import { AmountField, Choice, FormPress, Rows } from "../parts";
@@ -7,7 +8,7 @@ import { dollars, lendForm, poolUse, sevenDecimals, takeOutForm, typed } from ".
 export function Lend() {
   const { chain, run, snapshot, signedIn } = useMarket();
   const [mode, setMode] = useState<"lend" | "out">("lend");
-  const [amounts, setAmounts] = useState({ lend: "1000", out: "" });
+  const [amounts, setAmounts] = useState({ lend: "1,000", out: "" });
   const lent = signedIn ? (snapshot.account?.lent ?? 0n) : 0n;
   const taking = mode === "out" && lent > 0n;
   const outText = amounts.out === "" ? typed(lent) : amounts.out;
@@ -68,11 +69,13 @@ export function Lend() {
             <Rows
               rows={[
                 { label: text.lend.rate, value: text.lend.rateValue },
+                { label: text.lend.pool, value: text.lend.poolValue(formatUnits(snapshot.pool.supplied, { minFractionDigits: 0, maxFractionDigits: 0 })) },
                 { label: text.lend.used, value: poolUse(snapshot.pool) },
                 { label: text.lend.out_, value: text.lend.outValue },
               ]}
             />
           )}
+          {taking ? null : <p className="app-small">{text.lend.poolNote}</p>}
           <div className="app-actions">
             <FormPress
               id="lend"

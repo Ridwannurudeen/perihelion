@@ -1,13 +1,15 @@
 import { useState } from "react";
-import type { Ask } from "../chain-types";
+import type { Ask, Loan } from "../chain-types";
 import * as text from "../copy";
 import { askLink, useMarket } from "../market";
 import { AmountField, Choice, FormPress, LoanView, Press, Rows } from "../parts";
 import {
+  againTerms,
   borrowForm,
   borrowStage,
   clockTime,
   dollars,
+  money,
   shareCount,
   termLabel,
   typed,
@@ -45,11 +47,11 @@ function AskCard({ ask }: { ask: Ask }) {
   return (
     <article className="app-card" aria-labelledby="my-ask">
       <h2 id="my-ask">{text.ask.title}</h2>
-      <p className="app-lead">{text.ask.text(dollars(ask.loan), shareCount(ask.shares))}</p>
+      <p className="app-lead">{text.ask.text(money(ask.loan), shareCount(ask.shares))}</p>
       <Rows
         rows={[
           { label: text.FOR_HOW_LONG, value: termLabel(ask.term) },
-          { label: text.termRows.fee, value: dollars(ask.fee) },
+          { label: text.termRows.fee, value: money(ask.fee) },
           { label: text.ask.until, value: clockTime(ask.posted + 3_600, viewer.now) },
         ]}
       />
@@ -81,12 +83,18 @@ export function Borrow() {
   const change = (part: Partial<typeof input>) => setBorrowInput({ ...input, ...part });
   const problemOn = (field: "loan" | "shares" | "fee") => (form.problem?.field === field ? form.problem : null);
 
+  /** After a buyer withdrew or the time ran out: the same ask once more, or a new form. */
+  const askAgain = (loan: Loan) => {
+    const { shares, loan: amount, term, fee } = againTerms(loan);
+    void run("again", () => chain.ask(shares, amount, term, fee), text.done.ask);
+  };
+
   const send = async () => {
     const { shares, loan, fee } = form;
     if (shares === null || loan === null || fee === null) return;
     const ok = input.person
       ? await run("borrow", () => chain.ask(shares, loan, input.term, fee), text.done.ask)
-      : await run("borrow", () => chain.borrow(shares, loan, input.term), text.done.borrow(dollars(loan)));
+      : await run("borrow", () => chain.borrow(shares, loan, input.term), text.done.borrow);
     if (ok) setMore(false);
   };
 
@@ -95,13 +103,24 @@ export function Borrow() {
       {stage.live.map((loan) => (
         <LoanView key={loan.escrow} loan={loan} />
       ))}
-      {stage.last ? (
+      {stage.last && !stage.ask ? (
         <LoanView
           loan={stage.last}
           after={
-            <button type="button" className="app-press app-press-main" onClick={() => hide(stage.last!.escrow)}>
-              {stage.last.state === "waiting" ? text.LAPSED_AGAIN : text.BORROW_AGAIN}
-            </button>
+            stage.last.state === "closed" ? (
+              <button type="button" className="app-press app-press-main" onClick={() => hide(stage.last!.escrow)}>
+                {text.BORROW_AGAIN}
+              </button>
+            ) : (
+              <>
+                <Press id="again" kind="main" onPress={() => askAgain(stage.last!)}>
+                  {text.ASK_AGAIN}
+                </Press>
+                <button type="button" className="app-press app-press-plain" onClick={() => hide(stage.last!.escrow)}>
+                  {text.LAPSED_AGAIN}
+                </button>
+              </>
+            )
           }
         />
       ) : null}
@@ -168,10 +187,10 @@ export function Borrow() {
             ) : null}
             <Rows
               rows={[
-                { label: text.termRows.locked, value: form.shares === null ? "" : dollars(form.shares) },
+                { label: text.termRows.locked, value: form.shares === null ? "" : money(form.shares) },
                 ...(input.person
                   ? []
-                  : [{ label: text.termRows.fee, value: form.fee === null ? "" : dollars(form.fee) }]),
+                  : [{ label: text.termRows.fee, value: form.fee === null ? "" : money(form.fee) }]),
                 { label: text.termRows.interest, value: text.termRows.interestValue },
                 {
                   label: text.termRows.due,

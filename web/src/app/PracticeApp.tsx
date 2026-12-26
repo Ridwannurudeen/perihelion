@@ -5,7 +5,7 @@ import type { AppChain, Loan, Snapshot } from "./chain-types";
 import * as text from "./copy";
 import { Icon } from "./icons";
 import { MarketProvider, useMarket, type Tab } from "./market";
-import { accountUrl, LoanPicture, OutLink, Press, TabLink, txUrl, waitingText } from "./parts";
+import { accountUrl, LoanMap, OutLink, Press, TabLink, txUrl, waitingText } from "./parts";
 import { Back } from "./tabs/Back";
 import { Borrow } from "./tabs/Borrow";
 import { Issuer } from "./tabs/Issuer";
@@ -50,30 +50,29 @@ function Tabs({ tabs }: { tabs: readonly Tab[] }) {
   );
 }
 
-/** A balance, with what the last step did to it shown beside it for a moment. */
+/** A balance, with what the last step did to it under it until the next one. */
 function Balance({ label, raw, show }: { label: string; raw: bigint; show: (raw: bigint) => string }) {
+  const { busy } = useMarket();
   const last = useRef(raw);
-  const [change, setChange] = useState<bigint | null>(null);
+  const [change, setChange] = useState(0n);
+  const step = busy?.key;
   useEffect(() => {
-    if (raw === last.current) return;
+    if (step) setChange(0n);
+  }, [step]);
+  useEffect(() => {
     const difference = raw - last.current;
     last.current = raw;
-    setChange(difference);
-    const timer = setTimeout(() => setChange(null), 9_000);
-    return () => clearTimeout(timer);
+    if (difference !== 0n) setChange(difference);
   }, [raw]);
-  const shown = change === null ? "" : show(change < 0n ? -change : change);
+  const size = show(change < 0n ? -change : change);
   return (
     <div>
       <dt>{label}</dt>
       <dd>
         {show(raw)}
-        {change !== null && /[1-9]/.test(shown) ? (
-          <span className="app-change" data-tone={change > 0n ? "good" : "plain"}>
-            {change > 0n ? "+" : "−"}
-            {shown}
-          </span>
-        ) : null}
+        <span className="app-change" data-tone={change > 0n ? "good" : "plain"}>
+          {/[1-9]/.test(size) ? `${change > 0n ? "+" : "\u2212"}${size}` : null}
+        </span>
       </dd>
     </div>
   );
@@ -85,36 +84,42 @@ function AccountBar() {
   const [copied, setCopied] = useState(false);
   const account = snapshot.account!;
   const wallet = chain.kind === "freighter";
+  const topUp = () => void run("faucet", () => chain.faucet(), text.GOT_MONEY);
   const low = account.cash < snapshot.limits.faucet || account.shares < snapshot.limits.faucet;
   return (
     <section className="app-account" aria-label={text.ACCOUNT}>
       <dl>
         <Balance label={text.TEST_DOLLARS} raw={account.cash} show={dollars} />
         <Balance label={text.TEST_SHARES} raw={account.shares} show={shareCount} />
-        <Balance label={text.LENT} raw={account.lent} show={dollars} />
+        {account.lent > 0n ? <Balance label={text.LENT} raw={account.lent} show={dollars} /> : null}
       </dl>
-      <div className="app-account-actions">
-        {low ? (
-          <Press id="faucet" kind="small" onPress={() => void run("faucet", () => chain.faucet(), text.GOT_MONEY)}>
-            {account.cash === 0n && account.shares === 0n ? text.GET_TEST_MONEY : text.TOP_UP}
-          </Press>
-        ) : null}
-        <details>
-          <summary>
-            {text.ACCOUNT} <span className="app-mono">{`${account.address.slice(0, 4)}…${account.address.slice(-4)}`}</span>
-          </summary>
-          <div className="app-account-more">
+      {account.cash === 0n && account.shares === 0n ? (
+        <Press id="faucet" kind="small" onPress={topUp}>
+          {text.GET_TEST_MONEY}
+        </Press>
+      ) : null}
+      <details>
+        <summary>
+          {text.ACCOUNT}{" "}
+          <span className="app-mono">{`${account.address.slice(0, 4)}\u2026${account.address.slice(-4)}`}</span>
+        </summary>
+        <div className="app-account-more">
             <p className="app-mono app-address">{account.address}</p>
-            <p>
+            <div className="app-links">
+              {low ? (
+                <Press id="top-up" kind="small" onPress={topUp}>
+                  {text.TOP_UP}
+                </Press>
+              ) : null}
               <button
                 type="button"
                 className="app-press app-press-small"
                 onClick={() => void navigator.clipboard.writeText(account.address).then(() => setCopied(true))}
               >
                 {copied ? text.ask.copied : text.COPY_ADDRESS}
-              </button>{" "}
+              </button>
               <OutLink href={accountUrl(account.address)}>{text.OPEN_IN_EXPLORER}</OutLink>
-            </p>
+            </div>
             <p>{wallet ? text.FREIGHTER_NOTE : text.TEST_ACCOUNT_NOTE}</p>
             {wallet ? (
               <button type="button" className="app-press app-press-link" onClick={forget}>
@@ -135,9 +140,8 @@ function AccountBar() {
                 {text.FORGET_TEST}
               </button>
             )}
-          </div>
-        </details>
-      </div>
+        </div>
+      </details>
     </section>
   );
 }
@@ -148,12 +152,12 @@ const UNIT = 10_000_000n;
 const EXAMPLE: Loan = {
   escrow: "",
   quote: null,
-  borrower: "",
-  backer: "",
+  borrower: "you",
+  backer: "program",
   shares: 1_000n * UNIT,
   loan: 800n * UNIT,
   reserve: 1_000n * UNIT,
-  fee: 0n,
+  fee: 1_643_836n,
   maturity: 0,
   drawBy: 0,
   state: "open",
@@ -184,11 +188,8 @@ function Welcome() {
         <p className="app-small">{text.START_NOTE}</p>
       </div>
       <figure className="app-example">
-        <figcaption>
-          <strong>{text.example.title}</strong>
-          <span>{text.example.text}</span>
-        </figcaption>
-        <LoanPicture loan={EXAMPLE} backer={text.end.buyer.toLowerCase()} />
+        <LoanMap loan={EXAMPLE} viewer={{ me: "you", program: "program", now: 0 }} />
+        <figcaption>{text.EXAMPLE_CAPTION}</figcaption>
       </figure>
     </header>
   );
@@ -200,8 +201,9 @@ function NoticeBox() {
   useEffect(() => {
     if (!notice || !box.current) return;
     box.current.focus({ preventScroll: true });
-    // The balances above it changed too, so show them together.
-    window.scrollTo({ top: 0 });
+    // The balances changed too. A phone spends its first lines on them, not on the site's header.
+    const page = box.current.parentElement!;
+    window.scrollTo({ top: innerWidth <= 760 ? page.offsetTop + parseFloat(getComputedStyle(page).paddingTop) : 0 });
   }, [notice]);
   if (!notice) return null;
   return (
@@ -209,7 +211,9 @@ function NoticeBox() {
       <div>
         <p>
           {notice.tone === "good" ? <Icon name="check" size={20} /> : null}
-          {notice.text}
+          <span>
+            {notice.text} {notice.hash ? <OutLink href={txUrl(notice.hash)}>{text.done.link}</OutLink> : null}
+          </span>
         </p>
         {notice.detail ? (
           <details>
@@ -217,10 +221,9 @@ function NoticeBox() {
             <p className="app-mono">{notice.detail}</p>
           </details>
         ) : null}
-        {notice.hash ? <OutLink href={txUrl(notice.hash)}>{text.done.link}</OutLink> : null}
       </div>
-      <button type="button" className="app-press app-press-link" onClick={dismiss}>
-        {text.DISMISS}
+      <button type="button" className="app-dismiss" aria-label={text.DISMISS} onClick={dismiss}>
+        <Icon name="cross" size={20} />
       </button>
     </div>
   );
@@ -238,7 +241,7 @@ function Page({ tabs, drill, stale, retry }: { tabs: readonly Tab[]; drill: Reac
         : null;
   const hasLoan =
     (underWay !== null && (underWay.live.length > 0 || underWay.last !== null)) ||
-    (tab === "issuer" && issuerLoans(snapshot).length > 0);
+    (tab === "issuer" && issuerLoans(snapshot, putAway).length > 0);
   const { title, intro, Screen } =
     tab === "drill" ? { ...text.drill, Screen: () => drill } : SCREENS[tab];
   const Heading = signedIn ? "h1" : "h2";
@@ -247,9 +250,9 @@ function Page({ tabs, drill, stale, retry }: { tabs: readonly Tab[]; drill: Reac
       <p className="app-said" role="status">
         {busy ? waitingText(busy, chain.kind === "freighter") : (notice?.text ?? "")}
       </p>
-      {stale ? (
+      {stale || snapshot.stale ? (
         <p className="app-note" data-tone="warn">
-          {text.READ_FAILED}{" "}
+          {stale ? text.READ_FAILED : text.PART_STALE}{" "}
           <button type="button" className="app-press app-press-link" onClick={retry}>
             {text.RETRY}
           </button>

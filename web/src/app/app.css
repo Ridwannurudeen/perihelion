@@ -112,11 +112,11 @@
   gap: 14px;
 }
 
-.app-hero p {
+.app-hero > div p {
   max-width: 52ch;
 }
 
-.app-hero p:not(.app-small),
+.app-hero > div p:not(.app-small),
 .app-loading p {
   font-size: 1.1rem;
 }
@@ -127,59 +127,61 @@
 
 .app-example {
   display: grid;
-  gap: 16px;
+  gap: 10px;
   margin: 0;
-  padding: 18px;
-  border-radius: 16px;
-  background: var(--app-cold-soft);
 }
 
 .app-example figcaption {
-  display: grid;
-  gap: 4px;
-  color: var(--app-soft);
-  font-size: 0.95rem;
-}
-
-.app-example strong {
-  color: var(--ink);
-}
-
-.app-example .app-bar {
-  background: #fff;
+  color: var(--muted);
+  font-size: 0.9rem;
 }
 
 /* -------------------------------------------------------------- account */
 
+/* Balances stay in sight, with what the last step did to them. */
 .app-account {
-  display: grid;
-  gap: 10px;
-  margin-bottom: 14px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px 16px;
+  margin-bottom: 6px;
+  padding-block: 10px 4px;
+  background: var(--paper);
+}
+
+/* An open account panel is as tall as a page, so it scrolls with it. */
+.app-account:has(details[open]) {
+  position: static;
+  flex-wrap: wrap;
 }
 
 .app-account > dl {
-  display: grid;
-  grid-template-columns: repeat(3, auto);
-  justify-content: space-between;
-  gap: 4px 12px;
+  display: flex;
+  gap: 4px clamp(14px, 5vw, 44px);
+  margin-right: auto;
 }
 
 .app-account dt {
   font-size: 0.82rem;
+  white-space: nowrap;
 }
 
 .app-account dd {
-  position: relative;
-  font-size: clamp(1.02rem, 4.4vw, 1.45rem);
+  font-size: clamp(1rem, 4.4vw, 1.45rem);
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.3;
 }
 
+/* The line is always there, so nothing below it moves when a balance does. */
 .app-change {
   display: block;
+  height: 1.25rem;
   font-size: 0.86rem;
   letter-spacing: 0;
+  line-height: 1.25rem;
   color: var(--app-soft);
 }
 
@@ -187,12 +189,9 @@
   color: var(--app-green);
 }
 
-.app-account-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 4px 12px;
+/* The page above scrolls away on this page: the balances take that place. */
+body:has(.app) .mast {
+  position: static;
 }
 
 .app summary {
@@ -201,6 +200,7 @@
   cursor: pointer;
   font-size: 0.92rem;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .app-account details[open] {
@@ -212,6 +212,12 @@
   gap: 10px;
   max-width: 62ch;
   padding: 4px 0 12px;
+}
+
+@media (max-width: 760px) {
+  .app-account summary .app-mono {
+    display: none;
+  }
 }
 
 .app .app-address {
@@ -323,12 +329,11 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
-  margin-bottom: 18px;
-  padding: 8px 8px 8px 16px;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding-left: 14px;
   border-radius: 12px;
   background: var(--app-deep);
-  scroll-margin-top: 100px;
 }
 
 .app-notice:focus-visible {
@@ -338,9 +343,26 @@
 .app-notice > div > p {
   display: flex;
   gap: 8px;
-  padding-top: 9px;
+  padding-block: 10px;
   color: var(--ink);
   font-weight: 600;
+}
+
+.app-dismiss {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  cursor: pointer;
+}
+
+.app-dismiss:hover {
+  color: var(--app-accent-deep);
 }
 
 .app-notice[data-tone="good"] {
@@ -425,28 +447,13 @@
   }
 
   .app-hero {
-    grid-template-columns: minmax(0, 1fr) 400px;
+    grid-template-columns: minmax(0, 1fr) 440px;
     align-items: center;
     gap: 64px;
   }
 
   .app-side {
     padding-top: 20px;
-  }
-
-  .app-account {
-    grid-template-columns: 1fr auto;
-    align-items: start;
-  }
-
-  .app-account > dl {
-    justify-content: start;
-    column-gap: 44px;
-  }
-
-  .app-account-actions {
-    justify-content: flex-end;
-    max-width: 480px;
   }
 }
 
@@ -738,28 +745,40 @@
 
 .app-loan-parts {
   display: grid;
-  gap: 18px;
+  gap: 20px;
 }
 
-.app-loan-parts > div {
+.app-loan-do,
+.app-loan-past {
   display: grid;
   gap: 18px;
   align-content: start;
   min-width: 0;
 }
 
-.app-loan-parts > div:empty {
+.app-loan-past:empty {
   display: none;
 }
 
 @container (min-width: 820px) {
   .app-loan-parts {
-    grid-template-columns: minmax(0, 480px) minmax(0, 1fr);
-    gap: 48px;
+    grid-template: auto 1fr / minmax(0, 1fr) minmax(0, 500px);
+    gap: 24px 48px;
   }
 
-  .app-loan-parts:has(> div:last-child:empty) {
-    grid-template-columns: minmax(0, 480px);
+  .app-loan-do {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+
+  .app-map {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .app-loan-past {
+    grid-column: 2;
+    grid-row: 2;
   }
 }
 
@@ -775,14 +794,22 @@
 
 .app-loan > header {
   display: flex;
-  flex-wrap: wrap-reverse;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 8px 12px;
 }
 
 .app-loan > header h2 {
-  font-size: 1.45rem;
+  font-size: clamp(1.45rem, 2.6vw, 1.9rem);
+  line-height: 1.15;
+}
+
+@container (max-width: 500px) {
+  /* The title already says it, and a phone has no room to say it twice. */
+  .app-loan > header .app-badge:not([data-tone="warn"]) {
+    display: none;
+  }
 }
 
 .app .app-lead {
@@ -819,84 +846,250 @@
   color: var(--app-rust);
 }
 
-.app-picture {
+/* ------------------------------------------------------------ who holds what */
+
+.app-map {
+  position: relative;
   display: grid;
-  gap: 12px;
-}
-
-.app-picture > div {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 4px 12px;
-}
-
-.app-picture dt {
-  color: var(--ink);
-  font-size: 0.95rem;
-}
-
-.app-picture dd {
-  font-size: 0.95rem;
-  text-align: right;
-}
-
-.app-picture strong {
-  white-space: nowrap;
-}
-
-.app-picture dd .app-icon {
-  margin-right: 4px;
-  vertical-align: -2px;
-}
-
-.app-bar {
-  grid-column: 1 / -1;
-  height: 12px;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 10px;
   overflow: hidden;
-  border-radius: 4px;
+  margin: 0;
+  padding: 16px;
+  border-radius: 14px;
   background: var(--app-deep);
+  color: var(--ink);
 }
 
-.app-bar i {
-  display: block;
-  height: 100%;
-  border-radius: 4px;
-  transition:
-    width 0.7s cubic-bezier(0.16, 1, 0.3, 1),
-    background-color 0.3s;
+.app-map > * {
+  position: relative;
+  min-width: 0;
 }
 
-[data-part="shares"] .app-bar i {
-  background: var(--app-soft);
+.app-map-who {
+  display: grid;
+  align-content: end;
+  padding-inline: 12px 4px;
+  font-size: 0.93rem;
+  line-height: 1.35;
 }
 
-[data-part="cash"] .app-bar i {
-  background: var(--app-green);
+.app-map-who strong {
+  font-weight: 600;
 }
 
-[data-part="owed"] .app-bar i {
-  background: var(--accent);
+.app-flow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 52px;
+  padding-left: 8px;
+  color: var(--app-soft);
+  font-size: 0.9rem;
+  line-height: 1.2;
 }
 
-[data-part="shares"][data-state="frozen"] .app-bar i {
-  background: var(--app-cold);
+.app-flow svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.5;
 }
 
-[data-part="shares"][data-state="frozen"] dd {
-  color: var(--app-cold-deep);
+.app-flow[data-look="later"] svg {
+  opacity: 0.75;
+  stroke-dasharray: 1 6;
 }
 
-:is([data-part="shares"][data-state="taken"], [data-part="shares"][data-state="gone"], [data-part="cash"][data-state="gone"]) .app-bar i {
-  background: transparent;
-}
-
-[data-part="shares"][data-state="taken"] dd {
+.app-flow[data-look="shut"] {
   color: var(--app-rust);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .app-bar i {
-    transition: none;
+.app-flow[data-side="cash"],
+.app-flow[data-side="both"] {
+  color: var(--app-green);
+}
+
+.app-flow[data-side="both"] {
+  grid-column: 1 / -1;
+  justify-content: center;
+}
+
+:is(.app-flow[data-look="open"], .app-flow[data-look="done"]) span {
+  font-weight: 600;
+}
+
+.app-vault {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+}
+
+.app-vault > p {
+  grid-column: 1 / -1;
+  color: inherit;
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.app-vault > div {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  min-height: 84px;
+  padding: 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--app-card);
+  font-size: 0.88rem;
+  line-height: 1.3;
+}
+
+.app-vault strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: clamp(1.3rem, 6vw, 1.6rem);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.25;
+}
+
+[data-hold="cash"][data-look="held"] {
+  color: var(--app-green);
+}
+
+.app-vault > div:is([data-look="gone"], [data-look="taken"]) {
+  border: 1px dashed var(--app-line);
+  background: none;
+  color: var(--app-soft);
+}
+
+.app-vault > div[data-look="taken"] {
+  border-color: var(--app-rust);
+  color: var(--app-rust);
+}
+
+.app-map-lenders {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: var(--app-card);
+  font-size: 0.95rem;
+}
+
+.app-map-lenders p {
+  color: inherit;
+}
+
+.app-map-lenders[data-paid] {
+  background: var(--app-green);
+  color: #fff;
+}
+
+/* The freeze: the picture goes cold, the shares turn to ice, the cash stays warm. */
+.app-map[data-cold] {
+  background: #12365f;
+  color: #fff;
+}
+
+.app-crystal {
+  position: absolute !important;
+  top: 50%;
+  left: 25%;
+  width: 460px;
+  height: 460px;
+  translate: -50% -50%;
+  fill: none;
+  stroke: #7fb0e6;
+  stroke-linecap: round;
+  stroke-width: 1.3;
+  opacity: 0.3;
+}
+
+.app-map[data-cold] .app-flow {
+  color: #d3e4f7;
+}
+
+.app-map[data-cold] .app-flow:is([data-side="cash"], [data-side="both"]) {
+  color: #9be8bf;
+}
+
+.app-map[data-cold] .app-flow[data-look="shut"] {
+  color: #ffc2b3;
+}
+
+.app-map[data-cold] [data-look="frozen"] {
+  border-color: #fff;
+  background: linear-gradient(155deg, #fff 0%, #cfe3f8 55%, #a9cbef 100%);
+  color: #12365f;
+}
+
+.app-map[data-cold] [data-hold="cash"][data-look="held"] {
+  background: #dff5e8;
+}
+
+.app-map[data-cold] .app-vault > [data-look="gone"] {
+  border-color: #9fc0e4;
+  color: #d3e4f7;
+}
+
+.app-map[data-cold] .app-map-lenders {
+  color: var(--ink);
+}
+
+.app-map[data-cold] .app-map-lenders[data-paid] {
+  background: #9be8bf;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-crystal {
+    animation: app-grow 1.4s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .app-map[data-cold] [data-look="frozen"] {
+    animation: app-ice 0.9s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .app-map-lenders[data-paid] {
+    animation: app-lit 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .app-map {
+    transition: background-color 0.5s;
+  }
+}
+
+@keyframes app-grow {
+  from {
+    clip-path: circle(0);
+    rotate: -30deg;
+  }
+  to {
+    clip-path: circle(72%);
+    rotate: 0deg;
+  }
+}
+
+@keyframes app-ice {
+  from {
+    filter: brightness(1.6) blur(3px);
+  }
+}
+
+@keyframes app-lit {
+  from {
+    clip-path: inset(0 100% 0 0 round 10px);
+  }
+  to {
+    clip-path: inset(0 0 0 0 round 10px);
   }
 }
 
@@ -966,18 +1159,15 @@
 .app-activity li {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 0 14px;
   border-bottom: 1px solid var(--rule);
 }
 
-.app-steps li > span,
-.app-activity li > span {
-  margin-right: auto;
-}
-
-.app-activity time {
+.app :is(.app-steps, .app-activity) time {
   color: var(--muted);
   font-size: 0.9rem;
+  white-space: nowrap;
 }
 
 /* ---------------------------------------------------------------- sides */
