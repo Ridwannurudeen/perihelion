@@ -245,7 +245,7 @@ test("the first screen of a laptop shows both buttons, also with the line on the
       "The issuer took another loan's shares back. That loan closed too, and a third open loan was untouched.";
     title.after(line);
   });
-  await expect(page.locator(".intro-note")).toBeInViewport({ ratio: 1 });
+  for (const note of await page.locator(".intro-note").all()) await expect(note).toBeInViewport({ ratio: 1 });
 });
 
 test("phone menus reach articles and their sections", async ({ page }) => {

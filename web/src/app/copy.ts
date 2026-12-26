@@ -318,7 +318,7 @@ export const lend = {
   lendMode: "Lend",
   outMode: "Take out",
   earn: "You would earn in a year",
-  earnTiny: "under 0.01 test dollars, as little is borrowed",
+  earnTiny: "under 0.01 test dollars",
   have: (cash: string) => `You have ${cash}`,
   lent: (cash: string) => `You lent ${cash}`,
   button: (amount: string) => `Lend ${amount} test dollars`,
