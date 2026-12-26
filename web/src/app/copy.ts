@@ -125,6 +125,7 @@ export const ask = {
   cancel: "Take the ask down",
   until: "Stays on the list until",
   unlisted: "Not on the public list right now. Share your link, or cancel and post again.",
+  short: "You no longer hold the shares for this ask, so nobody can back it. Take it down and post a smaller one.",
   withdrawn: "A buyer had locked cash and took it back before you borrowed. Your ask is open again.",
   lapsed: "A buyer had locked cash, but the 10 minutes passed. Your ask is open again.",
 } as const;

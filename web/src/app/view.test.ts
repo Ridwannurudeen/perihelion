@@ -209,7 +209,7 @@ describe("a loan between two people", () => {
     must(await me.ask(1_000n * U, 800n * U, 3_600, U));
     const asked = await me.read();
     expect(borrowStage(asked, none).ask?.fee).toBe(U);
-    must(await them.back(asked.account!.address));
+    must(await them.back(asked.asks[0]!));
 
     const ready = await seen(me);
     expect(buttons(ready.card)).toEqual(["draw", null]);
@@ -240,7 +240,7 @@ describe("a loan between two people", () => {
   it("opens the ask again after the buyer takes the cash back, and later offers the same terms", async () => {
     const { control, me, them } = await market();
     must(await me.ask(1_000n * U, 800n * U, 3_600, U));
-    must(await them.back((await me.read()).account!.address));
+    must(await them.back((await me.read()).asks[0]!));
     must(await them.cancelBacking(await newest(them)));
     const back = await me.read();
     expect(askIsBack(borrowStage(back, none).ask!, back)).toMatch(/took it back/);
@@ -262,7 +262,7 @@ describe("a loan between two people", () => {
   it("lets the 10 minutes pass", async () => {
     const { control, me, them } = await market();
     must(await me.ask(1_000n * U, 800n * U, 3_600, U));
-    must(await them.back((await me.read()).account!.address));
+    must(await them.back((await me.read()).asks[0]!));
     await control.advance(660);
     const open = await me.read();
     expect(askIsBack(borrowStage(open, none).ask!, open)).toMatch(/10 minutes passed/);
@@ -332,13 +332,16 @@ it("tells a borrower when newer asks pushed theirs off the public list", async (
   const mine = (await me.read()).asks[0]!;
   expect(mine.unlisted).toBeUndefined();
   await control.edit((state) => {
-    for (let other = 0; other < 50; other += 1) state.asks.push({ ...mine, borrower: `G${other}` });
+    for (let other = 0; other < 50; other += 1) {
+      state.asks.push({ ...mine, borrower: `G${other}` });
+      state.accounts[`G${other}`] = { ...state.accounts[mine.borrower]! };
+    }
   });
   expect(borrowStage(await me.read(), none).ask?.unlisted).toBe(true);
   expect((await them.read()).asks).toHaveLength(50);
   // The link still leads to it for the borrower's friend.
   expect((await them.read(mine.borrower)).asks).toHaveLength(51);
-  must(await them.back(mine.borrower));
+  must(await them.back(mine));
 });
 
 it("says what a deposit would earn", () => {

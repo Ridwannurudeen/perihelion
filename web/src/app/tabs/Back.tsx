@@ -24,7 +24,7 @@ function AskRow({ ask, invited }: { ask: Ask; invited: boolean }) {
           <Press
             id={id}
             kind={invited ? "main" : "plain"}
-            onPress={() => void run(id, () => chain.back(ask.borrower), text.done.back)}
+            onPress={() => void run(id, () => chain.back(ask), text.done.back)}
           >
             {text.back.lock(dollars(ask.shares))}
           </Press>

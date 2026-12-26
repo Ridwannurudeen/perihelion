@@ -446,7 +446,11 @@ export function createFakeChain(
           .slice(0, 20)
           .map(shown),
         asks: liveAsks(state, now).flatMap((ask, at, live) =>
-          live.length - at <= BOARD
+          accountOf(state, ask.borrower).shares < ask.shares
+            ? ask.borrower === me
+              ? [{ ...ask, short: true as const }]
+              : []
+            : live.length - at <= BOARD
             ? [ask]
             : ask.borrower === me || ask.borrower === invited
               ? [{ ...ask, unlisted: true as const }]
@@ -505,10 +509,17 @@ export function createFakeChain(
         return { value: null };
       }),
 
-    back: (borrower) =>
+    back: (seenAsk) =>
       send("back", "Locked cash for a loan", (state, me, now) => {
-        const { shares, loan, term, fee } =
-          liveAsks(state, now).find((ask) => ask.borrower === borrower) ?? refuse("ask-taken", "AskTaken");
+        const { borrower, shares, loan, term, fee } =
+          liveAsks(state, now).find(
+            (ask) =>
+              ask.borrower === seenAsk.borrower &&
+              ask.shares === seenAsk.shares &&
+              ask.loan === seenAsk.loan &&
+              ask.term === seenAsk.term &&
+              ask.fee === seenAsk.fee,
+          ) ?? refuse("ask-taken", "AskTaken");
         if (me === borrower) refuse("refused", "NotParty");
         if (accountOf(state, borrower).shares < shares) refuse("refused", "the borrower no longer has the shares");
         take(state, me, "cash", shares);

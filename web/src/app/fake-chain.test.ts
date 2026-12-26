@@ -95,18 +95,22 @@ describe("the practice market in memory", () => {
   });
 
   it("lets two people meet: ask, lock, draw, default, close, collect", async () => {
-    const { control, chains, addresses } = await visitors(3);
+    const { control, chains } = await visitors(3);
     const [borrower, backer, other] = chains;
     must(await borrower.ask(1_000n * U, 800n * U, 3_600, U));
     expect(kindOf(await borrower.ask(1_000n * U, 800n * U, 3_600, U))).toBe("refused");
-    expect((await backer.read()).asks).toHaveLength(1);
-    must(await backer.back(addresses[0]!));
+    const { asks } = await backer.read();
+    expect(asks).toHaveLength(1);
+    const asked = asks[0]!;
+    // Terms other than the ones shown lock nothing.
+    expect(kindOf(await backer.back({ ...asked, fee: 2n * U }))).toBe("ask-taken");
+    must(await backer.back(asked));
     must(await backer.cancelBacking(await newest(backer)));
     expect((await holdings(backer)).cash).toBe(10_000n * U);
     // The ask is open again by itself, so posting a second one is refused.
     expect(kindOf(await borrower.ask(1_000n * U, 800n * U, 3_600, U))).toBe("refused");
-    must(await backer.back(addresses[0]!));
-    expect(kindOf(await other.back(addresses[0]!))).toBe("ask-taken");
+    must(await backer.back(asked));
+    expect(kindOf(await other.back(asked))).toBe("ask-taken");
     must(await borrower.draw());
     expect(kindOf(await backer.cancelBacking(await newest(backer)))).toBe("already-ended");
     expect((await holdings(backer)).cash).toBe(9_001n * U);
@@ -131,7 +135,7 @@ describe("the practice market in memory", () => {
   it("returns the cash when the borrower never draws", async () => {
     const { control, chains, addresses } = await visitors(2);
     must(await chains[0].ask(1_000n * U, 800n * U, 300, U));
-    must(await chains[1].back(addresses[0]!));
+    must(await chains[1].back((await chains[1].read()).asks[0]!));
     await control.advance(601);
     expect(kindOf(await chains[0].draw())).toBe("refused");
     must(await chains[1].cancelBacking(await newest(chains[1])));

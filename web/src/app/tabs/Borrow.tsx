@@ -49,9 +49,9 @@ function AskCard({ ask }: { ask: Ask }) {
   return (
     <article className="app-card" aria-labelledby="my-ask">
       <h2 id="my-ask">{text.ask.title}</h2>
-      {ask.unlisted ? (
+      {ask.short || ask.unlisted ? (
         <p className="app-note" data-tone="warn">
-          {text.ask.unlisted}
+          {ask.short ? text.ask.short : text.ask.unlisted}
         </p>
       ) : back ? (
         <p className="app-note">{back}</p>
