@@ -920,24 +920,20 @@ exec "$REAL_STELLAR" "$@"
 EOF
 chmod +x "$TEST_ROOT/crash-tools/stellar-lost-reply"
 
-# set_open_margin RUNS SECONDS: a huge margin makes every open look too late.
-set_open_margin() {
-  sed -i "s/^OPEN_MARGIN_SECONDS=.*/OPEN_MARGIN_SECONDS=$2/" "$1"/local-*/progress.env
-}
-
 say "Lost replies and late resumes keep one run going without a wrong record"
 LOST_RUNS="$TEST_ROOT/runs-lost"
 mkdir -p "$LOST_RUNS"
 LOST_ENV=(REAL_STELLAR="$RETRY_STELLAR" NET_NAME="$NET_NAME" "$RESUME_MATURITY")
+# A huge margin makes every open look too late. The run reads it from its environment at every start.
+TOO_LATE="PERIHELION_ISSUER_OPEN_MARGIN_SECONDS=100000"
 
 # Loan C's open landed, the process died, and the margin is gone at the resume.
 rc=0
 PATH="$TEST_ROOT/crash-tools:$PATH" REAL_MV="$REAL_MV" CRASH_LABEL=loanC_open_borrow \
   CRASH_PROGRESS_VAR=LOAN_C_BORROW_TX CRASH_MARKER="$TEST_ROOT/lost-open.marker" \
   run_issuer_env "$LOST_RUNS" "$TEST_ROOT/lost-1.log" "$RESUME_MATURITY" || rc=$?
-set_open_margin "$LOST_RUNS" 100000
 rc2=0
-run_issuer_env "$LOST_RUNS" "$TEST_ROOT/lost-2.log" "${LOST_ENV[@]}" || rc2=$?
+run_issuer_env "$LOST_RUNS" "$TEST_ROOT/lost-2.log" "${LOST_ENV[@]}" "$TOO_LATE" || rc2=$?
 if [ "$rc" -ne 0 ] && [ -f "$TEST_ROOT/lost-open.marker" ] && [ "$rc2" -ne 0 ] &&
   grep -q "Recovered confirmed loanC_open_borrow" "$TEST_ROOT/lost-2.log" &&
   grep -q "not enough time before loanD maturity" "$TEST_ROOT/lost-2.log" &&
@@ -950,7 +946,6 @@ fi
 
 # Loan D's open was signed and never sent: past the margin it is canceled. The
 # reply to that cancel is lost.
-set_open_margin "$LOST_RUNS" 10
 rc=0
 run_issuer_env "$LOST_RUNS" "$TEST_ROOT/lost-3.log" "${LOST_ENV[@]}" \
   STELLAR="$TEST_ROOT/crash-tools/stellar-signed" CRASH_KIND=never CRASH_TARGET=loanD_open_borrow \
@@ -963,9 +958,8 @@ if [ "$rc" -eq 0 ] || [ ! -f "$TEST_ROOT/lost-never.marker" ] ||
   tail -n 40 "$TEST_ROOT/lost-3.log" >&2
   fail "could not leave a signed and never sent loanD_open_borrow behind"
 fi
-set_open_margin "$LOST_RUNS" 100000
 rc=0
-run_issuer_env "$LOST_RUNS" "$TEST_ROOT/lost-4.log" "${LOST_ENV[@]}" \
+run_issuer_env "$LOST_RUNS" "$TEST_ROOT/lost-4.log" "${LOST_ENV[@]}" "$TOO_LATE" \
   STELLAR="$TEST_ROOT/crash-tools/stellar-lost-reply" LOST_TARGET=loanD_cancel_r1 \
   LOST_MARKER="$TEST_ROOT/lost-cancel.marker" || rc=$?
 if [ "$rc" -ne 0 ] && [ -f "$TEST_ROOT/lost-cancel.marker" ] &&
@@ -978,7 +972,7 @@ else
 fi
 # The refund is already with the buyer when the cancel is recovered.
 rc=0
-run_issuer_env "$LOST_RUNS" "$TEST_ROOT/lost-5.log" "${LOST_ENV[@]}" || rc=$?
+run_issuer_env "$LOST_RUNS" "$TEST_ROOT/lost-5.log" "${LOST_ENV[@]}" "$TOO_LATE" || rc=$?
 if [ "$rc" -ne 0 ] && grep -q "Recovered confirmed loanD_cancel_r1" "$TEST_ROOT/lost-5.log" &&
   grep -q "recovered 17.0000000 USDC reserve" "$TEST_ROOT/lost-5.log" &&
   [ "$(wc -l <"$LOST_DIR/cancelled-attempts.tsv")" = 1 ]; then
@@ -988,7 +982,6 @@ else
   fail "recovery of a landed cancel"
 fi
 
-set_open_margin "$LOST_RUNS" 10
 for lost_loan in C D; do
   lost_target="loan${lost_loan}_settle"
   rc=0
