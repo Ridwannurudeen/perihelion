@@ -161,6 +161,11 @@ for scenario in "${SCENARIOS[@]}"; do
         # The admin plays the stranger, who posts USDC and takes the debt.
         admin=$(addr "$ADMIN_KEY")
         borrower=$(addr "tplain-${run#local-}-borrower")
+        # Blend offers no shares in the auction's first ledger. A call simulated
+        # then does not list them, and fails when it lands one ledger later.
+        start=$(stellar contract invoke "${NET[@]}" --source "$ADMIN_KEY" --send=no --id "$POOL" -- \
+          get_auction --auction_type 0 --user "$borrower" 2>/dev/null | grep -oE '"block": *"?[0-9]+' | grep -oE '[0-9]+$')
+        until [ "$(stellar ledger latest "${NET[@]}" --output json | python3 -c 'import json, sys; print(json.load(sys.stdin)["sequence"])')" -gt "$start" ]; do sleep 1; done
         stellar contract invoke "${NET[@]}" --source "$ADMIN_KEY" --id "$POOL" -- submit --from "$admin" --spender "$admin" --to "$admin" \
           --requests "[{\"request_type\":2,\"address\":\"$USDC\",\"amount\":\"1000000000\"},{\"request_type\":6,\"address\":\"$borrower\",\"amount\":\"100\"}]" >/dev/null
       fi
