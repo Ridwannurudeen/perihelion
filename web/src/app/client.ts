@@ -111,28 +111,42 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
     }
   }
 
-  /** Test XLM for the network fees. The node can be a moment behind the faucet. */
+  /**
+   * Test XLM for the network fees. The faucet's answer can be slow or lost
+   * although it paid, so the account itself says when it is there.
+   */
   async function fund(address: Address): Promise<void> {
-    for (let attempt = 1; ; attempt += 1) {
-      const outcome = await ensureVisitorFunded({
-        friendbotUrl: market.friendbotUrl,
-        address,
-        network,
-        fetchImpl,
-        storage,
-        accountExists: (who) => accountExistsOnHorizon(market.horizonUrl, who, fetchImpl),
-      });
-      if (outcome.status === "already" || outcome.status === "funded") break;
-      if (attempt === FUNDING_TRIES) throw new Error(outcome.message);
-      await sleep(FUNDING_WAIT_MS);
-    }
-    for (let poll = 1; ; poll += 1) {
-      try {
-        await server.getAccount(address);
-        return;
-      } catch (error) {
-        if (poll === ACCOUNT_POLLS) throw error;
-        await sleep(1000);
+    const exists = () =>
+      server.getAccount(address).then(
+        () => true,
+        () => false,
+      );
+    if (await exists()) return;
+    const pay = async () => {
+      for (let attempt = 1; ; attempt += 1) {
+        const outcome = await ensureVisitorFunded({
+          friendbotUrl: market.friendbotUrl,
+          address,
+          network,
+          fetchImpl,
+          storage,
+          accountExists: (who) => accountExistsOnHorizon(market.horizonUrl, who, fetchImpl),
+        });
+        if (outcome.status === "already" || outcome.status === "funded") return;
+        if (attempt === FUNDING_TRIES) throw new Error(outcome.message);
+        await sleep(FUNDING_WAIT_MS);
+      }
+    };
+    let answer: "waiting" | "paid" | Error = "waiting";
+    void pay().then(
+      () => (answer = "paid"),
+      (error: unknown) => (answer = error instanceof Error ? error : new Error(String(error))),
+    );
+    for (let polls = 0; !(await exists()); await sleep(1000)) {
+      const now = answer as "waiting" | "paid" | Error;
+      if (now instanceof Error) throw now;
+      if (now === "paid" && ++polls === ACCOUNT_POLLS) {
+        throw new Error("The new account is not on the network yet.");
       }
     }
   }
