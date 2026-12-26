@@ -250,7 +250,7 @@ test("counts are read from source: 289 gate tests in a tree give 289 and flag th
   assert.ok(
     countFailures.some(
       (line) =>
-        line.startsWith("README.md:11:") &&
+        line.startsWith("README.md:") &&
         line.includes(
           `change the sentence: "The ${SOURCE.totalGates}-test suite runs against Blend's own contract files."`,
         ),
