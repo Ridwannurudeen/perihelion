@@ -702,7 +702,7 @@ test("every old console address still opens the console", async ({ page }) => {
   }
   await page.goto("about:blank");
   await page.goto("/app#content");
-  await expect(button(page, BORROW)).toBeVisible();
+  await expect(button(page, "Start with a free test account").first()).toBeVisible();
   await expect(page.locator("#main-workspace")).toHaveCount(0);
   await page.goto("/app?loan=frozen");
   await expect(main(page).getByRole("heading", { level: 1 })).toBeVisible();

@@ -386,7 +386,7 @@ function runViteBuild(
   outDir: string,
   extraEnv: Record<string, string | undefined>,
 ): { status: number; output: string } {
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  const env: NodeJS.ProcessEnv = { MARKET: "fresh", ...process.env };
   delete env.SITE_URL;
   delete env.CF_PAGES_URL;
   delete env.CF_PAGES;
