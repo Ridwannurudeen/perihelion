@@ -63,7 +63,7 @@ const QUOTE: Codes = {
 const TOKEN: Codes = {
   10: say("not-enough", "The account holds too little for this."),
   11: say("refused", "The shares are frozen, so they cannot move."),
-  13: say("not-enough", "This account has no test money yet. Get some first."),
+  13: say("not-enough", "Get test money first."),
 };
 
 const POOL: Codes = {
@@ -81,7 +81,11 @@ const TARGETS: Record<Target, { codes: Codes; names: Partial<Record<number, { me
   pool: { codes: POOL, names: PoolError },
 };
 
-/** Error numbers repeat between contracts, so the contract that refused decides. */
+/**
+ * Error numbers repeat between contracts, so the contract that refused decides.
+ * Some nodes send the number alone. Then one the called contract does not have
+ * came from a contract it called: a token or the pool.
+ */
 export function explainRefusal(
   refusal: Refusal,
   target: Target,
@@ -101,7 +105,9 @@ export function explainRefusal(
           ? "pool"
           : null;
   const codes = token ? TOKEN : from ? TARGETS[from].codes : {};
-  const known = codes[code];
+  const passedOn =
+    contract === null && !TARGETS[target].names[code] ? (TOKEN[code] ?? POOL[code]) : undefined;
+  const known = codes[code] ?? passedOn;
   if (known) return known;
   const name = from && !token ? TARGETS[from].names[code]?.message : undefined;
   return say("refused", `The contract refused this (${name ?? "error"} ${code}).`);

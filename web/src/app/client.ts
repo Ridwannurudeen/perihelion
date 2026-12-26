@@ -10,7 +10,7 @@ import type { Address, AppChain, Loan, Result } from "./chain-types";
 import { Closings } from "./closings";
 import { readHistory } from "./history";
 import { Sender, type Step } from "./invoke";
-import { chainPort, MarketReader } from "./reads";
+import { ANSWER_LIMIT_MS, chainPort, MarketReader } from "./reads";
 import {
   AccountStore,
   appStorage,
@@ -36,8 +36,6 @@ export interface AppChainDeps {
   random?: () => number;
 }
 
-/** A request without an answer is given up, so that the next one can be made. */
-const ANSWER_LIMIT_MS = 10_000;
 const FUNDING_TRIES = 3;
 const FUNDING_WAIT_MS = 3000;
 const ACCOUNT_POLLS = 20;
