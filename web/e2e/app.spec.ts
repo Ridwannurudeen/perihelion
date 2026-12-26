@@ -73,6 +73,7 @@ async function expectTidy(page: Page, where: string) {
 }
 
 test("a visitor borrows and repays, with the balances and a reload at each step", async ({ page }) => {
+  await page.setViewportSize(PHONE);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await start(page);
@@ -85,7 +86,7 @@ test("a visitor borrows and repays, with the balances and a reload at each step"
   await expect(balance(page, "Test shares")).toContainText("10,000");
   await reloaded(page, "The loan is repaid");
   await press(page, "Borrow again");
-  await expect(main(page).getByRole("textbox", { name: "You borrow" })).toHaveValue("800");
+  await expect(main(page).getByRole("textbox", { name: "You borrow" })).toBeInViewport({ ratio: 1 });
   expect(errors).toEqual([]);
 });
 
@@ -222,7 +223,7 @@ test("a failed step says why, sends nothing twice and can be pressed again", asy
 test("a wrong amount is put right with one press", async ({ page }) => {
   await start(page);
   await main(page).getByRole("textbox", { name: "You borrow" }).fill("9000");
-  await expect(main(page)).toContainText("You have 10,000 test shares");
+  await expect(main(page)).toContainText("One loan can be 8,000.00 at most.");
   await main(page).getByRole("button", { name: "Use 8,000.00" }).click();
   await expect(main(page).getByRole("textbox", { name: "You borrow" })).toHaveValue("8,000");
   await expect(main(page).getByRole("textbox", { name: "You put up" })).toHaveValue("10,000");

@@ -4,7 +4,7 @@ import type { FailureKind } from "./chain-types";
 
 export const HEADING = "Try a loan that survives a freeze";
 export const LEAD =
-  "Borrow, lend or back a loan with free test money. A buyer locks cash before each loan opens, so if the fund freezes the shares, the lenders are still paid.";
+  "A fund can freeze its shares, and an ordinary loan against them is then stuck. Here a buyer locks cash before each loan opens, so the lenders are still paid.";
 export const START = "Start with a free test account";
 export const START_NOTE = "No sign-up. You get 10,000 test dollars and 10,000 test fund shares.";
 export const USE_FREIGHTER = "Use my Freighter wallet";
@@ -56,7 +56,7 @@ export const rightNow = (open: number, asks: number) => {
 /* ----------------------------------------------------------------- borrow */
 
 export const BORROW_TITLE = "Borrow test dollars";
-export const BORROW_INTRO = "Put up fund shares, get dollars, keep the shares when you repay.";
+export const BORROW_INTRO = "Put up fund shares, get dollars, get the shares back when you repay.";
 export const YOU_BORROW = "You borrow";
 export const YOU_PUT_UP = "You put up";
 export const DOLLARS = "test dollars";
@@ -93,11 +93,12 @@ export const notEnoughShares = (have: string) =>
 export const notEnoughSharesFull = (have: string) =>
   `You have ${have} test shares left. Borrow less, or repay a loan to get shares back.`;
 export const feeLeast = "Offer at least 0.01.";
+export const feeMost = (most: string) => `That is more than a tenth of the loan. Offer ${most} at most.`;
 export const useThis = (amount: string) => `Use ${amount}`;
 export const borrowButton = (amount: string) => `Borrow ${amount} test dollars`;
 export const BORROW_PLAIN = "Borrow test dollars";
 export const POST_ASK = "Post my ask";
-export const personDue = (term: string) => `${term} after a buyer locks the cash, plus 10 minutes`;
+export const personDue = (term: string) => `${term} and 10 minutes after a buyer locks the cash`;
 export const BORROW_MORE = "Take another loan";
 export const BORROW_AGAIN = "Borrow again";
 export const CLOSE_FORM = "Not now";
@@ -150,6 +151,9 @@ export const BADGE = {
 export const loan = {
   owe: (amount: string) => `You owe ${amount} test dollars`,
   borrowerFrozen: "Your shares are frozen",
+  repayFrozen: "You can also repay, but the shares stay stuck until the freeze is lifted.",
+  backerLost: (net: string) => `You lost ${net}`,
+  backerLostText: "The fund took the shares, so your locked cash paid the lenders and you got nothing for it.",
   borrowerTaken: "The fund took your shares",
   ready: (backer: string, cash: string) => `${backer} locked ${cash} for your loan`,
   readyText: (time: string) => `Your loan is ready. Borrow within ${time}, or the buyer can take the cash back.`,
@@ -211,6 +215,7 @@ export const map = {
   repaid: (paid: string) => `paid back ${paid}`,
   earns: (fee: string) => `earns ${fee}`,
   earned: (fee: string) => `earned ${fee}`,
+  lost: (net: string) => `lost ${net}`,
   sharesIn: (shares: string) => `${shares} shares in`,
   cashIn: (cash: string) => `${cash} in, first`,
   sharesLater: "shares come next",
@@ -287,7 +292,7 @@ export const end = {
   sharesLostText: (paid: string, shares: string) =>
     `Paid ${paid}, but the fund had taken the ${shares} shares.`,
   keptCash: (loan: string) => `Kept the ${loan} test dollars`,
-  gaveUp: (shares: string) => `Did not repay, so gave up the ${shares} shares.`,
+  gaveUp: (shares: string) => `Did not repay, so gave up the ${shares} shares, priced at ${shares} test dollars.`,
   tookAway: (shares: string) => `Did not repay. The fund took the ${shares} shares.`,
   cashBack: (fee: string) => `Earned ${fee} test dollars`,
   cashBackText: (locked: string) => `The locked ${locked} was not needed.`,
@@ -312,6 +317,8 @@ export const lend = {
   out: "You take out",
   lendMode: "Lend",
   outMode: "Take out",
+  earn: "You would earn in a year",
+  earnTiny: "under 0.01 test dollars, as little is borrowed",
   have: (cash: string) => `You have ${cash}`,
   lent: (cash: string) => `You lent ${cash}`,
   button: (amount: string) => `Lend ${amount} test dollars`,
@@ -344,12 +351,13 @@ export const lend = {
 export const back = {
   title: "Back a loan",
   intro:
-    "Lock cash for one loan and earn a fee when it opens. If the borrower repays, you get the cash back. If not, your cash pays the lenders and you get the shares.",
+    "Be the buyer: lock cash for one loan and earn a fee when it opens. If the borrower repays, the cash comes back. If not, it pays the lenders and you get the shares below their price.",
   asks: "People asking now",
   none: "Nobody is asking right now. Our program can be your borrower.",
   borrows: (loan: string, shares: string, term: string) =>
     `Wants ${loan} test dollars against ${shares} shares for ${term}`,
   earn: (fee: string) => `You earn ${fee} test dollars`,
+  offer: (fee: string) => `You offer a fee of ${fee} test dollars`,
   lock: (amount: string) => `Lock ${amount} test dollars`,
   mine: "Your own ask. Another account has to back it.",
   invited: "You were sent this ask",
@@ -366,9 +374,9 @@ export const back = {
   risk: "What a buyer risks",
   risks: (locked: string, loan: string, shares: string, fee: string) => [
     { when: "The borrower repays", what: `You get ${locked} back and keep the ${fee} fee.` },
-    { when: "The borrower does not", what: `Your cash pays the lenders about ${loan}. You get ${shares} shares and the rest back.` },
+    { when: "The borrower does not", what: `Your cash pays the lenders about ${loan}. For that you get ${shares} shares, priced at ${shares}, and the rest of your cash back.` },
     { when: "The fund freezes the shares", what: "You pay the same, and wait for the shares until the freeze is lifted." },
-    { when: "The fund takes them back", what: `You lose about ${loan}. The fee does not cover that.` },
+    { when: "The fund takes them back", what: `You lose about ${loan}. This is the risk to weigh against the fee and the cheaper shares.` },
   ],
   lockLeast: (min: string) => `Lock at least ${min}.`,
   lockMost: (max: string) => `Lock ${max} at most.`,
@@ -390,7 +398,7 @@ export const issuer = {
   orders: [
     { name: "Freeze", text: "The shares stay where they are. Nobody can move them until you lift it." },
     { name: "Take back", text: "The shares leave the loan for good. The loan and its locked cash stay." },
-    { name: "Then", text: "Let the locked cash pay, and see that the lenders are paid either way." },
+    { name: "Then", text: "The borrower can let the locked cash pay at once. Everyone else can once the loan is due. The lenders are paid either way." },
   ],
 } as const;
 

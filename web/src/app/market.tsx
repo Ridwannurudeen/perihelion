@@ -56,6 +56,12 @@ export interface Market {
   hide(escrow: Address): void;
 }
 
+/** A phone spends its first lines on the balances, not on the site's header. */
+export function scrollToBalances() {
+  const page = document.getElementById("content")!;
+  window.scrollTo({ top: innerWidth <= 760 ? page.offsetTop + parseFloat(getComputedStyle(page).paddingTop) : 0 });
+}
+
 const MarketContext = createContext<Market | null>(null);
 
 export function useMarket(): Market {
@@ -283,6 +289,11 @@ export function MarketProvider({
         const next = new Set(putAway).add(escrow);
         setPutAway(next);
         setNotice(null);
+        // The button just pressed is gone, so the visitor goes to the top of what took its place.
+        requestAnimationFrame(() => {
+          document.getElementById("content")!.focus({ preventScroll: true });
+          scrollToBalances();
+        });
         try {
           localStorage.setItem(PUT_AWAY, JSON.stringify([...next].slice(-50)));
         } catch {

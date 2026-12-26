@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 
 import type { AppChain, Loan, Snapshot } from "./chain-types";
 import * as text from "./copy";
 import { Icon } from "./icons";
-import { MarketProvider, useMarket, type Tab } from "./market";
+import { MarketProvider, scrollToBalances, useMarket, type Tab } from "./market";
 import { accountUrl, LoanMap, OutLink, Press, TabLink, txUrl, waitingText } from "./parts";
 import { Back } from "./tabs/Back";
 import { Borrow } from "./tabs/Borrow";
@@ -213,9 +213,7 @@ function NoticeBox() {
   useEffect(() => {
     if (!notice || !box.current) return;
     box.current.focus({ preventScroll: true });
-    // The balances changed too. A phone spends its first lines on them, not on the site's header.
-    const page = box.current.parentElement!;
-    window.scrollTo({ top: innerWidth <= 760 ? page.offsetTop + parseFloat(getComputedStyle(page).paddingTop) : 0 });
+    scrollToBalances();
   }, [notice]);
   if (!notice) return null;
   return (
