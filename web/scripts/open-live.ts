@@ -319,6 +319,7 @@ const flows: Record<string, (flow: string) => Promise<void>> = {
         seen.backerShares === SHARES &&
         seen.backerCash === SHARES - seen.paid!,
     );
+    await ida.isRefused("takes back shares that are Jon's now", "already-ended", (chain) => chain.takeBack(loan));
     await jon.does("collects the cash that is left", (chain) => chain.collectBacking(loan));
     await jon.holds("no shares while they are frozen", (_, shares) => shares === GIVEN);
     await jon.does("lifts the freeze", (chain) => chain.unfreeze(loan));
@@ -339,9 +340,19 @@ const flows: Record<string, (flow: string) => Promise<void>> = {
     await kim.sees("no ask", (view) => !onBoard(view));
     await kim.does("posts another", (chain) => chain.ask(SHARES, LOAN, HOUR, UNIT));
     await lee.sees("Kim's ask", onBoard);
-    const escrow = await lee.does("locks cash for Kim", (chain) => chain.back(kim.address));
+    const first = await lee.does("locks cash for Kim", (chain) => chain.back(kim.address));
+    await kim.sees("no ask while it is backed", (view) => !onBoard(view));
+    const withdrawn = await lee.loan(first, "a waiting loan", ({ state }) => state === "waiting");
+    await lee.does("changes his mind and takes the cash back", (chain) => chain.cancelBacking(withdrawn));
+    await lee.sees("Kim's ask on the board again", onBoard);
+    const escrow = await lee.does("locks cash once more", (chain) => chain.back(kim.address));
+    check(escrow !== first, "a loan of its own");
     await kim.does("turns Lee away", (chain) => chain.cancelAsk());
-    const loan = await lee.loan(escrow, "a waiting loan", ({ state }) => state === "waiting");
+    const loan = await lee.loan(
+      escrow,
+      "a waiting loan whose time is over",
+      ({ state, drawBy, maturity }) => state === "waiting" && drawBy < maturity - HOUR,
+    );
     await lee.does("takes the cash back", (chain) => chain.cancelBacking(loan));
     await lee.loan(escrow, "a cancelled loan", ({ state }) => state === "cancelled");
     await lee.holds("all cash back", (cash) => cash === GIVEN);

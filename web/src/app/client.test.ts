@@ -76,6 +76,28 @@ describe("the app's chain", () => {
     expect(funded.open().kind).toBeNull();
   });
 
+  it("does not wait for a faucet whose answer never comes once the account is there", async () => {
+    const { open, network } = setup();
+    network.funded = false;
+    network.fetchImpl = ((input: string | URL | Request) => {
+      if (!String(input).includes("friendbot")) return Promise.resolve(new Response("{}"));
+      network.funded = true;
+      return new Promise<Response>(() => undefined);
+    }) as typeof fetch;
+    expect((await open().startTestAccount(() => undefined)).ok).toBe(true);
+  });
+
+  it("says why when the faucet refuses every time", async () => {
+    const { open, network } = setup();
+    network.funded = false;
+    network.fetchImpl = (async () => new Response("closed today", { status: 400 })) as typeof fetch;
+    expect(await open().startTestAccount(() => undefined)).toMatchObject({
+      ok: false,
+      kind: "offline",
+      detail: expect.stringContaining("closed today") as string,
+    });
+  });
+
   it("sends the key nowhere", async () => {
     const { open, storage, asked, network } = setup();
     network.fetchImpl = (async () => new Response("{}", { status: 200 })) as never;

@@ -40,6 +40,7 @@ const DESK: Codes = {
   36: say("already-ended", "The backer took the cash back."),
   37: say("refused", "You cannot back your own ask."),
   38: say("already-ended", "The loan is not at this stage any more."),
+  39: say("refused", "The borrower no longer holds the shares this ask promised."),
 };
 
 const ESCROW: Codes = {
