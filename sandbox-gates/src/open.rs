@@ -1419,18 +1419,15 @@ fn wrong_order_says_why() {
     let (new, b) = (acct(1), acct(2));
     n.faucet(&b);
     let (me, t) = (n.addr(&new), n.now() + MIN5);
-    // No test money yet.
+    // No test money yet: the asset contract says there is no trust line (13).
     for f in ["borrow", "house_fund"] {
-        refused(
-            n.desk(&new, f, (me.clone(), 1_000 * S7, 800 * S7, t)),
-            32,
-        );
+        refused(n.desk(&new, f, (me.clone(), 1_000 * S7, 800 * S7, t)), 13);
     }
-    refused(n.ask(&new, 1_000 * S7, 800 * S7), 32);
+    refused(n.ask(&new, 1_000 * S7, 800 * S7), 13);
     refused(n.draw(&new), 4);
     refused(n.back(&b, &new), 4);
     n.ask(&b, 1_000 * S7, 800 * S7).unwrap();
-    refused(n.back(&new, &b), 32);
+    refused(n.back(&new, &b), 13);
     let a = (me.clone(), me);
     refused(n.desk(&new, "freeze", a), 9);
     assert_eq!(n.book(&new).len(), 0);
@@ -1478,7 +1475,8 @@ fn a_signature_survives_a_slow_landing() {
         let (t, _, s) = n.sim(who.clone(), &d, f, args).unwrap();
         within_limits(&t, &s);
         n.wait(115);
-        n.apply(&t).unwrap_or_else(|x| panic!("{f}, {days} days: {x}"));
+        n.apply(&t)
+            .unwrap_or_else(|x| panic!("{f}, {days} days: {x}"));
     }
 }
 
@@ -1495,7 +1493,10 @@ fn a_full_board_drops_its_oldest_ask() {
         n.ask(&acct(i), 1_000 * S7, 800 * S7).unwrap();
     }
     let first = n.ask_of(&acct(1)).unwrap();
-    assert_eq!((n.asks().len(), n.asks().get(0).unwrap()), (30, first.clone()));
+    assert_eq!(
+        (n.asks().len(), n.asks().get(0).unwrap()),
+        (30, first.clone())
+    );
     n.ask(&late, 1_000 * S7, 800 * S7).unwrap();
     let board = n.asks();
     assert_eq!(board.len(), 30);
@@ -1694,7 +1695,11 @@ fn farming_the_house_harms_nobody() {
         n.wait(MIN5);
         n.settle(&bot, &l).unwrap();
     }
-    println!("bot after four rounds: cash {} shares {}", n.cash(&bot) / S7, n.shares(&bot) / S7);
+    println!(
+        "bot after four rounds: cash {} shares {}",
+        n.cash(&bot) / S7,
+        n.shares(&bot) / S7
+    );
     assert!(n.bal(&m.cash, &m.pool) >= pool);
     n.on(&victim, &own.escrow, "repay", (810 * S7,)).unwrap();
     assert_eq!(n.shares(&victim), 10_000 * S7);
@@ -1834,12 +1839,7 @@ fn a_lent_out_pool_can_be_refilled() {
     refused(n.tap(&j, &d, "refill"), 40);
     let mut loans = 0;
     let e = loop {
-        let a = (
-            n.addr(&bot),
-            10_000 * S7,
-            8_000 * S7,
-            n.now() + 7 * 86_400,
-        );
+        let a = (n.addr(&bot), 10_000 * S7, 8_000 * S7, n.now() + 7 * 86_400);
         match n.desk(&bot, "borrow", a) {
             Ok(_) => loans += 1,
             Err(e) => break e,
@@ -1848,8 +1848,9 @@ fn a_lent_out_pool_can_be_refilled() {
     println!("{loans} of the largest loans lend the pool out");
     assert!(loans >= 2_000);
     assert!(e.contains("#1207)"), "{e}");
-    let a = (n.addr(&j), 1_000 * S7, 800 * S7, n.now() + MIN5);
-    n.desk(&j, "borrow", a).unwrap_err();
+    // Another visitor is turned away too.
+    let a = (n.addr(&j), 10_000 * S7, 8_000 * S7, n.now() + MIN5);
+    refused(n.desk(&j, "borrow", a), 1207);
     n.tap(&j, &d, "refill").unwrap();
     refused(n.tap(&j, &d, "refill"), 40);
     let l = n.borrow(&j, 1_000 * S7, 800 * S7, MIN5);
@@ -1903,5 +1904,8 @@ fn open_wasms_match_release() {
     };
     let manifest = include_str!("../../deployments/release.json");
     assert!(manifest.contains(&sha(wasm!("reserve_quote"))));
-    assert_eq!(sha(wasm!("open_desk")), "8ad56b336da53bc27bccc45bd5eb2b9973d9dc131fb050334ff2db199f9a90f5");
+    assert_eq!(
+        sha(wasm!("open_desk")),
+        "8ad56b336da53bc27bccc45bd5eb2b9973d9dc131fb050334ff2db199f9a90f5"
+    );
 }
