@@ -40,6 +40,9 @@ macro_rules! wasm {
     };
 }
 
+#[path = "drill.rs"]
+mod drill;
+
 struct Net {
     state: State,
     info: LedgerInfo,

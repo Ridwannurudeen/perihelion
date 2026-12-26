@@ -144,13 +144,13 @@ async function loadPage() {
       import("./app/PracticeApp"),
       import("./Site"),
       loadChain(location.search),
-      loadDrill(),
+      loadDrill(location.search),
       import("./app/app.css"),
     ]);
     if (chain)
       return (
         <Site route={route}>
-          <PracticeApp chain={chain} drill={drill && <drill.Screen market={drill.market} />} />
+          <PracticeApp chain={chain} drill={drill && <drill.Screen connect={drill.connect} />} />
         </Site>
       );
   }

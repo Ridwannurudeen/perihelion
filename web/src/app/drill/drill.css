@@ -1,0 +1,119 @@
+/* The auction drill. Colours and shapes come from app.css. */
+
+.drill {
+  gap: 20px;
+}
+
+.drill-choose {
+  display: grid;
+  gap: 4px;
+}
+
+.drill-choose h2 {
+  font-size: 1.3rem;
+  line-height: 1.2;
+}
+
+.drill-plans {
+  display: grid;
+  gap: 18px;
+}
+
+.drill-plans .app-card {
+  align-content: start;
+  max-width: none;
+  margin-bottom: 0;
+}
+
+@media (min-width: 761px) {
+  .drill-plans {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.app .drill-real {
+  color: var(--app-soft);
+}
+
+.drill-steps {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drill-steps > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 14px;
+  padding-bottom: 22px;
+}
+
+.drill-steps > li:last-child {
+  padding-bottom: 0;
+}
+
+/* The line that joins one step to the next. */
+.drill-steps > li:not(:last-child)::before {
+  position: absolute;
+  top: 26px;
+  bottom: 0;
+  left: 12px;
+  width: 2px;
+  background: var(--rule);
+  content: "";
+}
+
+.drill-steps > li > div {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  min-width: 0;
+}
+
+.drill-steps h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 26px;
+}
+
+.drill-mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--app-line);
+  border-radius: 50%;
+  background: var(--app-card);
+}
+
+.drill-steps > [data-state="next"] .drill-mark {
+  border-color: var(--accent);
+}
+
+.drill-steps > [data-state="done"] .drill-mark {
+  border-color: var(--app-green);
+  background: var(--app-green-soft);
+  color: var(--app-green);
+}
+
+.drill-steps > [data-state="done"] p {
+  color: var(--ink);
+}
+
+.drill-others {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drill-others li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+}

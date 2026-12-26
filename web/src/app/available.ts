@@ -6,6 +6,7 @@
 
 import type { ComponentType } from "react";
 import type { AppChain } from "./chain-types";
+import type { DrillChain } from "./drill/chain";
 
 const markets = import.meta.glob<unknown>("./market.testnet.json", { import: "default" });
 const clients = import.meta.glob<{
@@ -14,14 +15,12 @@ const clients = import.meta.glob<{
   createAppChain: (market: object) => AppChain;
 }>("./client.ts");
 const drillMarkets = import.meta.glob<unknown>("./market.drill.testnet.json", { import: "default" });
-const drillScreens = import.meta.glob<{ default: ComponentType<{ market: unknown }> }>("./drill/Drill.tsx");
 
 const one = <T,>(found: Record<string, () => Promise<T>>) => Object.values(found)[0];
 
 const loadMarket = one(markets);
 const loadClient = one(clients);
 const loadDrillMarket = one(drillMarkets);
-const loadDrillScreen = one(drillScreens);
 
 /** `/app?fake` on a development server runs the app on the market in memory. */
 export const wantsFake = (search: string): boolean =>
@@ -47,9 +46,22 @@ export async function loadChain(search: string): Promise<AppChain | null> {
   return market && createAppChain(market);
 }
 
-/** The auction drill's screen, or null until its market and screen are here. */
-export async function loadDrill(): Promise<{ Screen: ComponentType<{ market: unknown }>; market: unknown } | null> {
-  if (!loadDrillMarket || !loadDrillScreen) return null;
-  const [market, screen] = await Promise.all([loadDrillMarket(), loadDrillScreen()]);
-  return { Screen: screen.default, market };
+/** The auction drill's screen and its chain, or null until its market is deployed. */
+export async function loadDrill(
+  search: string,
+): Promise<{ Screen: ComponentType<{ connect: () => DrillChain }>; connect: () => DrillChain } | null> {
+  if (import.meta.env.DEV && wantsFake(search)) {
+    // Asked for by name, so that the other browser tests see the five tabs they were written for.
+    if (!new URLSearchParams(search).has("drill")) return null;
+    const [screen, { developmentDrill }] = await Promise.all([import("./drill/Drill"), import("./drill/fake")]);
+    return { Screen: screen.default, connect: developmentDrill };
+  }
+  if (!loadDrillMarket) return null;
+  const [file, screen, { createDrillChain, parseDrillMarket }] = await Promise.all([
+    loadDrillMarket(),
+    import("./drill/Drill"),
+    import("./drill/client"),
+  ]);
+  const market = parseDrillMarket(file);
+  return market && { Screen: screen.default, connect: () => createDrillChain(market) };
 }

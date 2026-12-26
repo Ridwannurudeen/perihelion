@@ -414,7 +414,8 @@ export const positions = {
 
 export const drill = {
   title: "Auction drill",
-  intro: "Lower the price of the test shares in a small market of its own and see the auction.",
+  intro:
+    "Take a test loan, make the price fail, and see who gets paid. This is a small market of its own, so nothing here touches your other loans.",
 } as const;
 
 /* ------------------------------------------------------- waiting, results */

@@ -254,8 +254,9 @@ function Page({ tabs, drill, stale, retry }: { tabs: readonly Tab[]; drill: Reac
   const hasLoan =
     (underWay !== null && (underWay.live.length > 0 || underWay.last !== null)) ||
     (tab === "issuer" && issuerLoans(snapshot, putAway).length > 0);
-  const { title, intro, Screen } =
-    tab === "drill" ? { ...text.drill, Screen: () => drill } : SCREENS[tab];
+  // The drill is one element from the start: a component made here would start over on every tick.
+  const shown = tab === "drill" ? null : SCREENS[tab];
+  const { title, intro } = shown ?? text.drill;
   const Heading = signedIn ? "h1" : "h2";
   return (
     <main id="content" tabIndex={-1} className="app">
@@ -278,7 +279,7 @@ function Page({ tabs, drill, stale, retry }: { tabs: readonly Tab[]; drill: Reac
           <Heading>{title}</Heading>
           {intro ? <p>{intro}</p> : null}
         </div>
-        <Screen />
+        {shown ? <shown.Screen /> : drill}
       </div>
       <p className="app-foot">
         {text.FOOT} {text.rightNow(open, snapshot.asks.length)}{" "}
